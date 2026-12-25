@@ -19,15 +19,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../test_helper.dart';
-
-class _FakeBookDao extends Fake implements BookDao {
-  _FakeBookDao(this.shelf);
-
-  final List<Book> shelf;
-
-  @override
-  Future<List<Book>> getInBookshelf() async => List.of(shelf);
-}
+import '../../support/shelf_fakes.dart';
 
 class _FakeBookSourceDao extends Fake implements BookSourceDao {
   @override
@@ -93,7 +85,7 @@ void main() {
       ..registerSingleton<SharedPreferences>(
         await SharedPreferences.getInstance(),
       )
-      ..registerSingleton<BookDao>(_FakeBookDao(books))
+      ..registerSingleton<BookDao>(ShelfBookDao(books))
       ..registerSingleton<BookSourceDao>(_FakeBookSourceDao())
       ..registerSingleton<ChapterDao>(_FakeChapterDao());
     addTearDown(GetIt.instance.reset);

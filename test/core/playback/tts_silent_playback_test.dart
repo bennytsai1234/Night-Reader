@@ -8,16 +8,7 @@ import 'package:night_reader/core/playback/system_playback.dart';
 import 'package:night_reader/core/playback/tts_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// 開媒體工作階段時一直不回應的系統。
-class _SilentAudioPlatform extends AudioServicePlatform {
-  final _never = Completer<void>();
-
-  @override
-  void setHandlerCallbacks(AudioHandlerCallbacks callbacks) {}
-
-  @override
-  Future<void> configure(ConfigureRequest request) => _never.future;
-}
+import '../../support/playback_fakes.dart';
 
 /// 系統一直不回應媒體工作階段時，第一次按朗讀最多等
 /// [SystemPlayback.launchWait] 就照樣念，不停在「朗讀中」卻沒有聲音。另一個
@@ -48,7 +39,7 @@ void main() {
       }
       return 1;
     });
-    AudioServicePlatform.instance = _SilentAudioPlatform();
+    AudioServicePlatform.instance = SilentAudioPlatform();
 
     unawaited(TTSService().speak('甲。'));
     final deadline = DateTime.now().add(

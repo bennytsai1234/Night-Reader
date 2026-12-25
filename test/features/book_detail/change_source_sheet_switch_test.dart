@@ -17,6 +17,8 @@ import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 
+import '../../support/opener.dart';
+
 /// 換源清單一打開就搜尋；這裡不給結果，讀書源一直等著，清單留在搜尋中。
 class _PendingSourceDao extends Fake implements BookSourceDao {
   @override
@@ -69,20 +71,15 @@ void main() {
     SwitchToSource switchTo,
   ) async {
     late Future<PreparedSourceSwitch?> shown;
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () => shown = ChangeSourceSheet.showForSwitch(
-              context: context,
-              book: book,
-              switchTo: switchTo,
-            ),
-            child: const Text('換源'),
-          ),
-        ),
+    await pumpOpener(
+      tester,
+      (context) => shown = ChangeSourceSheet.showForSwitch(
+        context: context,
+        book: book,
+        switchTo: switchTo,
       ),
+      label: '換源',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
     );
     await tester.tap(find.text('換源'));
     await tester.pump(const Duration(seconds: 1));

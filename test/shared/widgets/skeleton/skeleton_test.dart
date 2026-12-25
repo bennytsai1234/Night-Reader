@@ -986,7 +986,7 @@ void main() {
       final label = dark ? 'dark' : 'light';
       final background = dark ? Colors.black : Colors.white;
 
-      Future<List<int>> redAt(List<Offset> points) async {
+      List<int> redAt(List<Offset> points) {
         return [
           for (final p in points)
             skeletonRed(p.dx.toInt(), p.dy.toInt(), background: background),
@@ -1024,9 +1024,9 @@ void main() {
         // 減少動態時畫的是半透明的單色，接著換回呼吸。
         await tester.pumpWidget(page(still: true, key: const ValueKey(1)));
         await tester.pumpWidget(page(still: false, key: const ValueKey(1)));
-        final reused = await redAt(const [Offset(10, 10)]);
+        final reused = redAt(const [Offset(10, 10)]);
         await tester.pumpWidget(page(still: false, key: const ValueKey(2)));
-        final fresh = await redAt(const [Offset(10, 10)]);
+        final fresh = redAt(const [Offset(10, 10)]);
         expect(reused, fresh);
       });
 
@@ -1066,7 +1066,7 @@ void main() {
             ),
           ),
         );
-        final [shape, reference] = await redAt(const [
+        final [shape, reference] = redAt(const [
           Offset(10, 30),
           Offset(10, 50),
         ]);

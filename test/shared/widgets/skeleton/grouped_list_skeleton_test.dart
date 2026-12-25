@@ -11,6 +11,7 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:provider/provider.dart';
 
 import '../../../support/skeleton_match.dart';
+import '../../../support/opener.dart';
 
 /// 各種一般的列：列首圖示、數值、箭頭、副標、開關、勾選、步進、自由
 /// 內容、卡片第一列的粗字資料、說明列與說明文件的段落標題。
@@ -70,22 +71,13 @@ Future<void> _push(
   tester.platformDispatcher.textScaleFactorTestValue = textScale;
   addTearDown(tester.view.reset);
   addTearDown(tester.platformDispatcher.clearAllTestValues);
-  await tester.pumpWidget(
-    MaterialApp(
-      theme: buildAppTheme(AppStyle.paper, Brightness.light),
-      home: Builder(
-        builder: (context) => Scaffold(
-          body: Center(
-            child: TextButton(
-              onPressed: () =>
-                  Navigator.of(context)
-                      .push(MaterialPageRoute<void>(builder: (_) => page())),
-              child: const Text('開啟'),
-            ),
-          ),
-        ),
-      ),
-    ),
+  await pumpOpener(
+    tester,
+    (context) =>
+        Navigator.of(context)
+            .push(MaterialPageRoute<void>(builder: (_) => page())),
+    label: '開啟',
+    theme: buildAppTheme(AppStyle.paper, Brightness.light),
   );
   await tester.tap(find.text('開啟'));
   await tester.pump();

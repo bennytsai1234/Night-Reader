@@ -75,12 +75,15 @@ void main() {
     await db.close();
   });
 
-  ReaderProgressController controllerReading(List<BookChapter> opened) {
+  ReaderProgressController controllerReading(
+    List<BookChapter> opened, {
+    ChapterDao? dao,
+  }) {
     final repository = ReaderChapterRepository(
       book: book,
       initialChapters: opened,
       bookDao: bookDao,
-      chapterDao: chapterDao,
+      chapterDao: dao ?? chapterDao,
       sourceDao: BookSourceDao(db),
     );
     final controller = ReaderProgressController(
@@ -128,19 +131,7 @@ void main() {
         }),
       );
     });
-    final repository = ReaderChapterRepository(
-      book: book,
-      initialChapters: opened,
-      bookDao: bookDao,
-      chapterDao: racingDao,
-      sourceDao: BookSourceDao(db),
-    );
-    final controller = ReaderProgressController(
-      book: book,
-      repository: repository,
-      bookDao: bookDao,
-    );
-    controllers.add(controller);
+    final controller = controllerReading(opened, dao: racingDao);
 
     await controller.saveImmediately(
       const ReaderLocation(chapterIndex: 1, charOffset: 30),

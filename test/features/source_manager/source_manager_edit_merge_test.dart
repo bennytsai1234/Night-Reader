@@ -9,6 +9,8 @@ import 'package:night_reader/core/source_check/check_source_service.dart';
 import 'package:night_reader/features/source_manager/source_manager_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/settle_io.dart';
+
 BookSource _source(
   String url, {
   int order = 0,
@@ -19,13 +21,6 @@ BookSource _source(
   searchUrl: searchUrl,
   customOrder: order,
 );
-
-Future<void> _until(bool Function() done) async {
-  for (var i = 0; i < 400 && !done(); i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 5));
-  }
-  expect(done(), isTrue, reason: '等不到');
-}
 
 void main() {
   late AppDatabase db;
@@ -55,7 +50,9 @@ void main() {
       'edited, and its rules, when duplicates merge', () async {
     final provider = SourceManagerProvider(entrance: Future<void>.value());
     addTearDown(provider.dispose);
-    await _until(() => !provider.isLoading && provider.totalSourceCount == 1);
+    await waitUntil(
+      () => !provider.isLoading && provider.totalSourceCount == 1,
+    );
 
     // 編輯頁開著時，同步或匯入帶進同網站的重複書源：照原本的規則會留下
     // 網址在前面的 #a。
@@ -85,7 +82,9 @@ void main() {
       'kept', () async {
     final provider = SourceManagerProvider(entrance: Future<void>.value());
     addTearDown(provider.dispose);
-    await _until(() => !provider.isLoading && provider.totalSourceCount == 1);
+    await waitUntil(
+      () => !provider.isLoading && provider.totalSourceCount == 1,
+    );
     await dao.upsert(_source('https://a.example#c', order: 2));
     await provider.beginEditing('https://a.example#c');
 

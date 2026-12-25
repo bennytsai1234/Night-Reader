@@ -16,6 +16,7 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import '../support/app_harness.dart';
 import '../support/navigation_budget.dart';
 import '../support/screenshot.dart';
+import '../support/opener.dart';
 
 void main() {
   setUpAll(loadScreenshotFonts);
@@ -42,20 +43,11 @@ void main() {
         ],
         invalidCount: 0,
       );
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(AppStyle.paper, Brightness.light),
-          home: Builder(
-            builder: (context) => Scaffold(
-              body: Center(
-                child: TextButton(
-                  onPressed: () => showReplaceRuleImportSheet(context, preview),
-                  child: const Text('打開匯入預覽'),
-                ),
-              ),
-            ),
-          ),
-        ),
+      await pumpOpener(
+        tester,
+        (context) => showReplaceRuleImportSheet(context, preview),
+        label: '打開匯入預覽',
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
       );
       await tester.pump();
 

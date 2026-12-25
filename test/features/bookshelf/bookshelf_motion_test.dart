@@ -15,6 +15,7 @@ class _Shelf extends StatefulWidget {
     this.grid = false,
     this.animate = true,
     this.keyed = true,
+    this.onTap,
   });
 
   final List<String> urls;
@@ -23,6 +24,9 @@ class _Shelf extends StatefulWidget {
 
   /// true 時清單元素依 key 沿用（書卡換位）；false 時依索引重建（書卡重新建立）。
   final bool keyed;
+
+  /// 有值時每本書都可點。
+  final ValueChanged<String>? onTap;
 
   @override
   State<_Shelf> createState() => _ShelfState();
@@ -51,7 +55,11 @@ class _ShelfState extends State<_Shelf> with TickerProviderStateMixin {
       key: widget.keyed ? ValueKey(url) : null,
       id: url,
       motion: motion,
-      child: SizedBox(height: _rowHeight, child: Text(url)),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap == null ? null : () => widget.onTap!(url),
+        child: SizedBox(height: _rowHeight, child: Text(url)),
+      ),
     );
     return Directionality(
       textDirection: TextDirection.ltr,
@@ -61,53 +69,6 @@ class _ShelfState extends State<_Shelf> with TickerProviderStateMixin {
               itemCount: urls.length,
               itemBuilder: (context, index) => item(urls[index]),
             ),
-    );
-  }
-}
-
-/// 每本書可點的書架，給點擊測試用。
-class _TapShelf extends StatefulWidget {
-  const _TapShelf({super.key, required this.urls, required this.onTap});
-
-  final List<String> urls;
-  final ValueChanged<String> onTap;
-
-  @override
-  State<_TapShelf> createState() => _TapShelfState();
-}
-
-class _TapShelfState extends State<_TapShelf> with TickerProviderStateMixin {
-  late final BookshelfLayoutMotion motion = BookshelfLayoutMotion(
-    vsync: this,
-    onRemovalsFaded: () => setState(() {}),
-  );
-
-  @override
-  void dispose() {
-    motion.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final urls = motion.update(widget.urls, grid: false, animate: true);
-    return Directionality(
-      textDirection: TextDirection.ltr,
-      child: ListView(
-        children: [
-          for (final url in urls)
-            BookshelfMotionItem(
-              key: ValueKey(url),
-              id: url,
-              motion: motion,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => widget.onTap(url),
-                child: SizedBox(height: _rowHeight, child: Text(url)),
-              ),
-            ),
-        ],
-      ),
     );
   }
 }
@@ -262,7 +223,7 @@ void main() {
 
   testWidgets('淡出途中書又回來，從當下的濃淡淡回來，之後照常可點', (tester) async {
     final tapped = <String>[];
-    Widget shelf(List<String> urls) => _TapShelf(urls: urls, onTap: tapped.add);
+    Widget shelf(List<String> urls) => _Shelf(urls: urls, onTap: tapped.add);
 
     await tester.pumpWidget(shelf(const ['a', 'b', 'c']));
     await tester.pumpWidget(shelf(const ['b', 'c']));
@@ -290,7 +251,7 @@ void main() {
 
   testWidgets('一起淡出的書只回來一本，其他的照常淡完拿掉', (tester) async {
     final tapped = <String>[];
-    Widget shelf(List<String> urls) => _TapShelf(urls: urls, onTap: tapped.add);
+    Widget shelf(List<String> urls) => _Shelf(urls: urls, onTap: tapped.add);
 
     await tester.pumpWidget(shelf(const ['a', 'b', 'c']));
     await tester.pumpWidget(shelf(const ['c']));
@@ -320,9 +281,9 @@ void main() {
 
   testWidgets('淡完才回來的書也會淡回來', (tester) async {
     final tapped = <String>[];
-    final shelf = GlobalKey<_TapShelfState>();
+    final shelf = GlobalKey<_ShelfState>();
     Widget build(List<String> urls) =>
-        _TapShelf(key: shelf, urls: urls, onTap: tapped.add);
+        _Shelf(key: shelf, urls: urls, onTap: tapped.add);
 
     await tester.pumpWidget(build(const ['a', 'b']));
     await tester.pumpWidget(build(const ['b']));
@@ -388,7 +349,7 @@ void main() {
 
   testWidgets('換位中的書卡不接點擊，到位後恢復', (tester) async {
     final tapped = <String>[];
-    Widget shelf(List<String> urls) => _TapShelf(urls: urls, onTap: tapped.add);
+    Widget shelf(List<String> urls) => _Shelf(urls: urls, onTap: tapped.add);
 
     await tester.pumpWidget(shelf(const ['a', 'b', 'c']));
     await tester.pumpWidget(shelf(const ['c', 'a', 'b']));

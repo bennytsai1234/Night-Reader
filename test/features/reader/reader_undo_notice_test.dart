@@ -6,6 +6,7 @@ import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 
 import '../../support/app_harness.dart';
 import '../../support/navigation_budget.dart';
+import '../../support/settle_io.dart';
 
 void main() {
   testWidgets('連加兩個書籤，按「復原」一次拿掉兩個', (tester) async {
@@ -24,12 +25,7 @@ void main() {
         chapterTitle: '第三章',
         excerpt: excerpt,
       ));
-      for (var i = 0; i < 5; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 20)),
-        );
-        await tester.pump();
-      }
+      await settleIo(tester);
     }
 
     await addBookmark(5, '第一個');
@@ -40,12 +36,7 @@ void main() {
     final added = (await tester.runAsync(getIt<BookmarkDao>().getAll))!;
     expect(added.map((item) => item.excerpt), unorderedEquals(['第一個', '第二個']));
     await tester.tap(find.text('復原'));
-    for (var i = 0; i < 5; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-    }
+    await settleIo(tester);
 
     final kept = (await tester.runAsync(getIt<BookmarkDao>().getAll))!;
     expect(kept, isEmpty);

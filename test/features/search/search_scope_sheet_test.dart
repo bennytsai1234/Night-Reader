@@ -16,6 +16,8 @@ import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_shapes.dart';
 
+import '../../support/opener.dart';
+
 /// 讀書源要等測試放行（[load]）。
 class _HeldSourceDao extends Fake implements BookSourceDao {
   final Completer<List<BookSource>> load = Completer();
@@ -84,23 +86,16 @@ void main() {
     tester.view.physicalSize = const Size(393, 852);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: TextButton(
-              onPressed: () => SearchScopeSheet.show(
-                context,
-                currentScope: SearchScope('小說'),
-                groups: const ['小說', '常用'],
-                onScopeChanged: (scope) => applied.add(scope.toString()),
-              ),
-              child: const Text('開'),
-            ),
-          ),
-        ),
+    await pumpOpener(
+      tester,
+      (context) => SearchScopeSheet.show(
+        context,
+        currentScope: SearchScope('小說'),
+        groups: const ['小說', '常用'],
+        onScopeChanged: (scope) => applied.add(scope.toString()),
       ),
+      label: '開',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
     );
     await tester.tap(find.text('開'));
     await tester.pumpAndSettle();

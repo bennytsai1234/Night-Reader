@@ -6,6 +6,8 @@ import 'package:night_reader/features/replace_rule/widgets/replace_rule_import_s
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 
+import '../../support/opener.dart';
+
 void main() {
   testWidgets('匯入預覽列出每一條，已有的預設不勾，勾了才一起匯入', (tester) async {
     tester.view.physicalSize = const Size(1080, 2400);
@@ -29,19 +31,11 @@ void main() {
       invalidCount: 2,
     );
     List<ReplaceRule>? chosen;
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: Scaffold(
-          body: Builder(
-            builder: (context) => TextButton(
-              onPressed: () async =>
-                  chosen = await showReplaceRuleImportSheet(context, preview),
-              child: const Text('open'),
-            ),
-          ),
-        ),
-      ),
+    await pumpOpener(
+      tester,
+      (context) async =>
+          chosen = await showReplaceRuleImportSheet(context, preview),
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
     );
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();

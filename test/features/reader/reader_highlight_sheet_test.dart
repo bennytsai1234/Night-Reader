@@ -4,6 +4,7 @@ import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/features/reader/features/highlight/reader_highlight_sheet.dart';
 
 import '../../support/tap_reach.dart';
+import '../../support/opener.dart';
 
 void main() {
   final highlight = Highlight(
@@ -18,23 +19,15 @@ void main() {
   ) async {
     final saved = <Highlight>[];
     final deleted = <Highlight>[];
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Builder(
-            builder: (context) => TextButton(
-              onPressed: () => showModalBottomSheet<void>(
-                context: context,
-                isScrollControlled: true,
-                builder: (_) => ReaderHighlightSheet(
-                  highlight: highlight,
-                  onChanged: saved.add,
-                  onDelete: deleted.add,
-                ),
-              ),
-              child: const Text('open'),
-            ),
-          ),
+    await pumpOpener(
+      tester,
+      (context) => showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        builder: (_) => ReaderHighlightSheet(
+          highlight: highlight,
+          onChanged: saved.add,
+          onDelete: deleted.add,
         ),
       ),
     );

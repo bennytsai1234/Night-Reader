@@ -18,6 +18,8 @@ import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/background_jobs.dart';
+
 /// 校驗出搜尋失效：和真的校驗一樣，結果的書源帶著校驗標記與錯誤註解。
 Future<SourceCheckIsolateHandle> _searchBroken(
   BookSource source,
@@ -330,7 +332,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 5));
     }
     // 按下去之後、開始之前，別件（例如自動換源）佔了位置。
-    final other = _Other();
+    final other = IdleBackgroundJob();
     expect(
       BackgroundWork.instance.begin(
         other,
@@ -364,7 +366,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 5));
     }
     // AI 找書、自動換源這些不經過書源管理的工作。
-    final other = _Other();
+    final other = IdleBackgroundJob();
     BackgroundWork.instance.begin(
       other,
       const BackgroundWorkStatus(title: '自動換源', text: ''),
@@ -377,15 +379,4 @@ void main() {
     expect(provider.canResumeSourceCheck, isTrue);
     expect(heard, greaterThan(0), reason: '「繼續」跟著亮起來');
   });
-}
-
-class _Other implements BackgroundJob {
-  @override
-  void pauseFromSystem() {}
-
-  @override
-  void endFromSystem() {}
-
-  @override
-  void openFromNotification() {}
 }

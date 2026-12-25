@@ -13,12 +13,7 @@ import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-const _service = (
-  baseUrl: 'https://ai.example/v1',
-  apiKey: 'k',
-  model: 'm',
-  effort: '',
-);
+import '../../support/fake_ai.dart';
 
 BookSource _s(String name) =>
     BookSource(bookSourceUrl: 'https://$name.example', bookSourceName: name);
@@ -26,7 +21,7 @@ BookSource _s(String name) =>
 SourceRepairBatch _batch(List<(String, RepairOutcome?)> rows) {
   final batch = SourceRepairBatch(
     sources: [for (final (name, _) in rows) _s(name)],
-    service: _service,
+    service: testAiService,
   );
   for (var i = 0; i < rows.length; i++) {
     batch.items[i]
@@ -63,7 +58,7 @@ void main() {
     final deleted = <String>[];
     final batch = SourceRepairBatch(
       sources: [_s('甲'), _s('乙')],
-      service: _service,
+      service: testAiService,
       delete: (urls, _) async {
         deleted.addAll(urls);
         return urls;
@@ -86,7 +81,7 @@ void main() {
     var attempts = 0;
     final batch = SourceRepairBatch(
       sources: [_s('甲')],
-      service: _service,
+      service: testAiService,
       delete: (urls, _) async {
         if (++attempts == 1) throw StateError('寫入失敗');
         return urls;
@@ -115,7 +110,7 @@ void main() {
     final deleted = <String>[];
     final batch = SourceRepairBatch(
       sources: [_s('甲'), _s('乙')],
-      service: _service,
+      service: testAiService,
       delete: (urls, _) async {
         deleted.addAll(urls);
         return urls;
@@ -186,14 +181,15 @@ void main() {
       ..stageDone = 0
       ..stageTotal = 1;
     final working = batch.items.first;
-    working.session = AiRepairSession(source: working.source, service: _service)
-      ..job.steps.add(
-        AiRepairStep(
-          '第 2 輪',
-          detail: 'AI 改了搜尋，試抓中…',
-          kind: AiRepairStepKind.round,
-        ),
-      );
+    working.session =
+        AiRepairSession(source: working.source, service: testAiService)
+          ..job.steps.add(
+            AiRepairStep(
+              '第 2 輪',
+              detail: 'AI 改了搜尋，試抓中…',
+              kind: AiRepairStepKind.round,
+            ),
+          );
 
     await _pump(tester, batch);
 

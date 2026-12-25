@@ -51,6 +51,9 @@ void main() {
     await CacheManager().delete(tokenKey);
     await CacheManager().delete(otherKey);
     await source.setVariable(null);
+    await CacheManager().delete(source.loginInfoCacheKey);
+    await CacheManager().delete(source.loginHeaderCacheKey);
+    await CookieStore().removeCookie(url);
   });
 
   /// 試抓：開場拿原本的書源時跑 [opening]，拿改好的草稿（正文規則是
@@ -190,11 +193,6 @@ void main() {
   // 規則 JS 在校驗草稿時寫的登入資料與登入標頭（含 Cookie）也留在草稿：沒
   // 採用時原書源的值不動、網站 Cookie 不被清。
   test('login data a discarded draft wrote stays out of the source', () async {
-    addTearDown(() async {
-      await CacheManager().delete(source.loginInfoCacheKey);
-      await CacheManager().delete(source.loginHeaderCacheKey);
-      await CookieStore().removeCookie(url);
-    });
     await CacheManager().put(source.loginInfoCacheKey, '{"user":"real"}');
     await CacheManager().put(source.loginHeaderCacheKey, '{"X-Token":"real"}');
     await CookieStore().setCookie(url, 'sid=real');
@@ -219,11 +217,6 @@ void main() {
   test(
     'a repair that is applied takes the login data the draft wrote',
     () async {
-      addTearDown(() async {
-        await CacheManager().delete(source.loginInfoCacheKey);
-        await CacheManager().delete(source.loginHeaderCacheKey);
-        await CookieStore().removeCookie(url);
-      });
       await CacheManager().put(
         source.loginHeaderCacheKey,
         '{"X-Token":"real"}',
@@ -255,11 +248,6 @@ void main() {
   // 書源程式在草稿裡登出（刪掉登入資訊與登入標頭）、修復採用了：書源的也
   // 刪掉，網站 Cookie 同登出一起清。
   test('a repair that is applied takes the logout the draft did', () async {
-    addTearDown(() async {
-      await CacheManager().delete(source.loginInfoCacheKey);
-      await CacheManager().delete(source.loginHeaderCacheKey);
-      await CookieStore().removeCookie(url);
-    });
     await CacheManager().put(source.loginInfoCacheKey, '{"user":"real"}');
     await CacheManager().put(source.loginHeaderCacheKey, '{"X-Token":"real"}');
     await CookieStore().setCookie(url, 'sid=real');

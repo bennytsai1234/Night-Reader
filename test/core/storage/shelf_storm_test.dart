@@ -20,21 +20,7 @@ import 'package:path_provider_platform_interface/path_provider_platform_interfac
 
 import '../../support/heavy.dart';
 import '../../support/shuffled_database.dart';
-
-class _Paths extends PathProviderPlatform {
-  _Paths(this.root);
-
-  final String root;
-
-  @override
-  Future<String?> getApplicationDocumentsPath() async => p.join(root, 'docs');
-
-  @override
-  Future<String?> getApplicationSupportPath() async => p.join(root, 'support');
-
-  @override
-  Future<String?> getTemporaryPath() async => p.join(root, 'temp');
-}
+import '../../support/path_providers.dart';
 
 const _titles = ['第一章 夜航', '第二章 霧', '第三章 燈塔'];
 const _v1 = '\n第一章 夜航\n船在夜裡出港。\n第二章 霧\n霧從海上來。\n第三章 燈塔\n燈還亮著。\n';
@@ -77,7 +63,7 @@ Future<void> _storm(Random random, List<String> log) async {
     NativeDatabase.memory().interceptWith(shuffle),
   );
   final previous = PathProviderPlatform.instance;
-  PathProviderPlatform.instance = _Paths(root.path);
+  PathProviderPlatform.instance = RootPaths(root.path);
   GetIt.instance.registerSingleton<AppDatabase>(db);
   // 書架頁照這個通知記得手上的書換到哪個網址。
   final moves = <String, String>{};

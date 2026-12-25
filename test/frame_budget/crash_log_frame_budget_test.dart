@@ -19,6 +19,7 @@ import '../support/app_harness.dart';
 import '../support/crash_logs.dart';
 import '../support/navigation_budget.dart';
 import '../support/screenshot.dart';
+import '../support/opener.dart';
 
 void main() {
   setUpAll(loadScreenshotFonts);
@@ -36,22 +37,12 @@ void main() {
       await tester.runAsync(() => directory.delete(recursive: true));
     });
 
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: Center(
-              child: TextButton(
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(builder: (_) => const CrashLogPage()),
-                ),
-                child: const Text('打開崩潰日誌'),
-              ),
-            ),
-          ),
-        ),
-      ),
+    await pumpOpener(
+      tester,
+      (context) => Navigator.of(context)
+          .push(MaterialPageRoute<void>(builder: (_) => const CrashLogPage())),
+      label: '打開崩潰日誌',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
     );
     await tester.pump();
 

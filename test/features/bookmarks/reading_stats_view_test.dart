@@ -17,6 +17,8 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/settle_io.dart';
+
 class _OwnPathProvider extends PathProviderPlatform {
   _OwnPathProvider(this.path);
 
@@ -58,16 +60,6 @@ void main() {
     appDir.deleteSync(recursive: true);
   });
 
-  /// 讓檔案與資料庫的讀取在真實事件迴圈上完成，再把結果畫出來。
-  Future<void> settle(WidgetTester tester) async {
-    for (var i = 0; i < 5; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-    }
-  }
-
   Future<void> pumpPage(WidgetTester tester) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -75,7 +67,7 @@ void main() {
         home: Scaffold(body: ReadingStatsView(memory: ReadingStatsMemory())),
       ),
     );
-    await settle(tester);
+    await settleIo(tester);
   }
 
   SyncRecord otherPhone(int seconds, {String book = '夜雨聽書'}) => SyncRecord(
@@ -88,17 +80,19 @@ void main() {
     },
   );
 
+  Future<void> readTenMinutes(WidgetTester tester, String bookName) =>
+      tester.runAsync(
+        () => ReadRecordDao(db)
+            .upsert(ReadRecord(bookName: bookName, readTime: 600, lastRead: 3)),
+      );
+
   testWidgets('開著的閱讀統計收到別台的時間後，不用重進就加上去', (tester) async {
-    await tester.runAsync(
-      () =>
-          ReadRecordDao(db)
-              .upsert(ReadRecord(bookName: '夜雨聽書', readTime: 600, lastRead: 3)),
-    );
+    await readTenMinutes(tester, '夜雨聽書');
     await pumpPage(tester);
     expect(find.text('10 分鐘'), findsWidgets);
 
     await tester.runAsync(() => sync.apply({'phone-b': otherPhone(1200)}));
-    await settle(tester);
+    await settleIo(tester);
     expect(find.text('30 分鐘'), findsWidgets);
 
     // 別台再讀了、又多一本書。
@@ -108,7 +102,7 @@ void main() {
         'phone-c': otherPhone(60, book: '山海經'),
       }),
     );
-    await settle(tester);
+    await settleIo(tester);
     expect(find.text('40 分鐘'), findsWidgets);
     expect(find.text('山海經'), findsOneWidget);
   });
@@ -133,11 +127,7 @@ void main() {
   });
 
   testWidgets('沒聽過有聲書時照舊一組', (tester) async {
-    await tester.runAsync(
-      () =>
-          ReadRecordDao(db)
-              .upsert(ReadRecord(bookName: '長夜將盡', readTime: 600, lastRead: 3)),
-    );
+    await readTenMinutes(tester, '長夜將盡');
     await pumpPage(tester);
 
     // 只有一組時不標「閱讀」「收聽」（卡片外不放小字，ADR 0076）。
@@ -147,14 +137,10 @@ void main() {
   });
 
   testWidgets('同步後重讀時不閃一格轉圈', (tester) async {
-    await tester.runAsync(
-      () =>
-          ReadRecordDao(db)
-              .upsert(ReadRecord(bookName: '夜雨聽書', readTime: 600, lastRead: 3)),
-    );
+    await readTenMinutes(tester, '夜雨聽書');
     await pumpPage(tester);
     await tester.runAsync(() => sync.apply({'phone-b': otherPhone(1200)}));
-    // 照 settle 的步驟一格一格看，每一格都不該是轉圈。
+    // 照 settleIo 的步驟一格一格看，每一格都不該是轉圈。
     for (var i = 0; i < 5; i++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 20)),
@@ -179,7 +165,7 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: SizedBox()));
 
     await tester.runAsync(() => sync.apply({'phone-b': otherPhone(60)}));
-    await settle(tester);
+    await settleIo(tester);
 
     expect(tester.takeException(), isNull);
   });

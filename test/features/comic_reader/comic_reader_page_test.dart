@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:get_it/get_it.dart';
@@ -38,6 +37,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../support/reader_menu.dart';
 import '../../support/real_work.dart';
 import 'comic_test_pages.dart';
+import '../../support/volume_keys.dart';
 
 /// 開著的書抓到另一台的進度：照 [pulled] 給。
 class _CloudSync extends SyncService {
@@ -166,17 +166,7 @@ void main() {
     });
 
     testWidgets('紙蓋著時音量鍵照常調音量、點一下叫出選單', (tester) async {
-      const channel = MethodChannel('night_reader/reader_device');
-      final paging = <bool>[];
-      final messenger =
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      messenger.setMockMethodCallHandler(channel, (call) async {
-        if (call.method == 'setVolumeKeyPaging') {
-          paging.add(call.arguments as bool);
-        }
-        return null;
-      });
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final paging = watchVolumeKeyPaging();
       final source = FakeComicSource();
       final gate = Completer<void>();
       source.pageGates[(1, 2)] = gate;
@@ -256,15 +246,20 @@ void main() {
     expect(find.text('漫畫偏好').hitTestable(), findsOneWidget);
   });
 
-  testWidgets('捲動後把第幾話第幾張存進書裡', (tester) async {
-    await open(tester);
+  /// 往下捲一段，等進度寫進資料庫，再把那本書讀出來。
+  Future<Book> scrollAndSave(WidgetTester tester) async {
     await tester.drag(find.byType(ComicStripView), const Offset(0, -700));
     await settle(tester);
     await tester.pump(const Duration(milliseconds: 500));
     await settle(tester);
-    final saved = (await tester.runAsync(
+    return (await tester.runAsync(
       () => getIt<BookDao>().getByUrl(book.bookUrl),
     ))!;
+  }
+
+  testWidgets('捲動後把第幾話第幾張存進書裡', (tester) async {
+    await open(tester);
+    final saved = await scrollAndSave(tester);
     expect(saved.chapterIndex, 1);
     expect(saved.charOffset, 3);
     expect(saved.durChapterTitle, '第2話');
@@ -290,14 +285,7 @@ void main() {
       await getIt<BookDao>().upsert(stored);
     });
 
-    await tester.drag(find.byType(ComicStripView), const Offset(0, -700));
-    await settle(tester);
-    await tester.pump(const Duration(milliseconds: 500));
-    await settle(tester);
-
-    final saved = (await tester.runAsync(
-      () => getIt<BookDao>().getByUrl(book.bookUrl),
-    ))!;
+    final saved = await scrollAndSave(tester);
     expect(saved.chapterIndex, 2);
     expect(saved.durChapterTitle, '第2話');
   });
@@ -322,14 +310,7 @@ void main() {
       });
     });
 
-    await tester.drag(find.byType(ComicStripView), const Offset(0, -700));
-    await settle(tester);
-    await tester.pump(const Duration(milliseconds: 500));
-    await settle(tester);
-
-    final saved = (await tester.runAsync(
-      () => getIt<BookDao>().getByUrl(book.bookUrl),
-    ))!;
+    final saved = await scrollAndSave(tester);
     expect(saved.chapterIndex, 2);
     expect(saved.durChapterTitle, '第2話');
   });
@@ -372,14 +353,7 @@ void main() {
       MovedChapters.record(book.bookUrl, const {});
     });
 
-    await tester.drag(find.byType(ComicStripView), const Offset(0, -700));
-    await settle(tester);
-    await tester.pump(const Duration(milliseconds: 500));
-    await settle(tester);
-
-    final saved = (await tester.runAsync(
-      () => getIt<BookDao>().getByUrl(book.bookUrl),
-    ))!;
+    final saved = await scrollAndSave(tester);
     expect(saved.chapterIndex, 2);
     expect(saved.durChapterTitle, '第2話 風起');
   });
@@ -652,28 +626,10 @@ void main() {
   });
 
   group('音量鍵', () {
-    const channel = MethodChannel('night_reader/reader_device');
-    TestDefaultBinaryMessenger messenger() =>
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    final paging = <bool>[];
-
-    setUp(() {
-      paging.clear();
-      messenger().setMockMethodCallHandler(channel, (call) async {
-        if (call.method == 'setVolumeKeyPaging') {
-          paging.add(call.arguments as bool);
-        }
-        return null;
-      });
-    });
-    tearDown(() => messenger().setMockMethodCallHandler(channel, null));
+    final paging = recordVolumeKeyPaging();
 
     Future<void> press(WidgetTester tester, {required bool down}) async {
-      await messenger().handlePlatformMessage(
-        channel.name,
-        channel.codec.encodeMethodCall(MethodCall('volumeKey', down)),
-        (_) {},
-      );
+      await sendVolumeKey(down: down);
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pump(AppMotion.scroll + const Duration(milliseconds: 40));
     }

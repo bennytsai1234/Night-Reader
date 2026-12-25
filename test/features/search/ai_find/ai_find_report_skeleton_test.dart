@@ -14,6 +14,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../support/screenshot.dart';
 import '../../../support/skeleton_match.dart';
+import '../../../support/opener.dart';
 
 SearchBook _book(String name, String kind) => SearchBook(
   bookUrl: 'https://a.test/$name',
@@ -45,20 +46,15 @@ void main() {
       rounds: 9,
       tokens: 213000,
     );
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => AiFindPage(prefs: prefs, record: record),
-              ),
-            ),
-            child: const Text('開啟'),
-          ),
+    await pumpOpener(
+      tester,
+      (context) => Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => AiFindPage(prefs: prefs, record: record),
         ),
       ),
+      label: '開啟',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
     );
     await tester.tap(find.text('開啟'));
     await tester.pump();

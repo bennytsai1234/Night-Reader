@@ -6,7 +6,6 @@ import 'package:drift/drift.dart'
     show QueryRow, ResultSetImplementation, Selectable, Variable;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
@@ -37,6 +36,7 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_text.dart';
 
 import '../../support/skeleton_handoff.dart';
+import '../../support/book_detail_fakes.dart';
 
 import 'package:night_reader/shared/theme/app_tokens.dart';
 
@@ -88,15 +88,6 @@ class _FakeBookDao extends Fake implements BookDao {
 class _NoRows extends Fake implements Selectable<QueryRow> {
   @override
   Future<QueryRow?> getSingleOrNull() async => null;
-}
-
-class _FakeChapterDao extends Fake implements ChapterDao {
-  _FakeChapterDao(this._chapters);
-
-  final List<BookChapter> _chapters;
-
-  @override
-  Future<List<BookChapter>> getByBook(String bookUrl) async => _chapters;
 }
 
 class _FakeSourceDao extends Fake implements BookSourceDao {
@@ -168,12 +159,6 @@ void main() {
   setUp(() => UnifiedCovers.enabled.value = false);
   tearDown(() => UnifiedCovers.enabled.value = UnifiedCovers.defaultEnabled);
 
-  void register<T extends Object>(T instance) {
-    final getIt = GetIt.instance;
-    if (getIt.isRegistered<T>()) getIt.unregister<T>();
-    getIt.registerSingleton<T>(instance);
-  }
-
   Future<void> pumpDetail(
     WidgetTester tester,
     Book book, {
@@ -186,9 +171,9 @@ void main() {
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
     bookDao = _FakeBookDao(stored ?? book);
-    register<BookDao>(bookDao);
-    register<ChapterDao>(
-      _FakeChapterDao(
+    replaceSingleton<BookDao>(bookDao);
+    replaceSingleton<ChapterDao>(
+      FixedChapterDao(
         chapters ??
             [
               for (var i = 0; i < 40; i++)
@@ -202,7 +187,7 @@ void main() {
       ),
     );
     sourceDao = _FakeSourceDao();
-    register<BookSourceDao>(sourceDao);
+    replaceSingleton<BookSourceDao>(sourceDao);
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(AppStyle.paper, brightness),

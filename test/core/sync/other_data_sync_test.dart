@@ -25,30 +25,7 @@ import 'package:night_reader/core/sync/sync_kind.dart';
 import 'package:night_reader/core/sync/sync_records.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
 import 'package:night_reader/core/sync/sync_settings.dart';
-import 'package:night_reader/core/sync/sync_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-
-class _MemoryStore with SyncStoreBlobs implements SyncStore {
-  final Map<String, String> files = {};
-
-  @override
-  Future<void> check() async {}
-
-  @override
-  Future<SyncFile?> read(String name) async =>
-      files[name] == null ? null : SyncFile(files[name]!);
-
-  @override
-  Future<String?> version(String name) async => null;
-
-  @override
-  Future<void> write(
-    String name,
-    String content, {
-    String? ifVersion,
-    bool ifAbsent = false,
-  }) async => files[name] = content;
-}
 
 class _StatsPhone {
   _StatsPhone({
@@ -68,14 +45,14 @@ class _StatsPhone {
 }
 
 void main() {
-  late _MemoryStore store;
+  late MemorySyncStore store;
   late Directory temp;
 
   // 兩台手機各一個資料庫，是刻意的。
   setUpAll(() => driftRuntimeOptions.dontWarnAboutMultipleDatabases = true);
 
   setUp(() async {
-    store = _MemoryStore();
+    store = MemorySyncStore();
     temp = await Directory.systemTemp.createTemp('nr-sync-settings');
     addTearDown(() => temp.delete(recursive: true));
   });
@@ -228,35 +205,6 @@ void main() {
       expect((await b.others()).books['夜航']!.readTime, 15 * 60);
     });
 
-    test('time restored from the other phone\'s backup is not counted '
-        'twice', () async {
-      final a = await statsPhone('a');
-      await read(a, '夜航', 10);
-      await a.sync.syncAll();
-      final aId = await SyncSettings(a.prefs).deviceId();
-
-      // B 還原了 A 的備份（10 分鐘），之後自己又讀了 5 分鐘。
-      final b = await statsPhone('b');
-      final records = await a.dao.getAll();
-      final days = await a.dao.getAllDays();
-      await b.dao.restoreReadingStats(records: records, days: days);
-      await RestoredStats.remember(
-        b.prefs,
-        from: aId,
-        records: records,
-        days: days,
-      );
-      await read(b, '夜航', 5);
-      await b.sync.syncAll();
-      await a.sync.syncAll();
-
-      // A：自己的 10 分鐘 + B 自己讀的 5 分鐘。
-      expect((await a.others()).books['夜航']!.readTime, 5 * 60);
-      // B：這台的 15 分鐘（含還原的 10 分鐘）+ A 那筆扣掉還原的部分。
-      final bLocal = (await b.dao.getByBookName('夜航'))!.readTime;
-      expect(bLocal + (await b.others()).books['夜航']!.readTime, 15 * 60);
-    });
-
     /// [to] 還原 [from] 的備份（同 `RestoreService` 還原閱讀統計）。
     Future<void> restore(_StatsPhone to, _StatsPhone from, {String? id}) async {
       final records = await from.dao.getAll();
@@ -269,6 +217,27 @@ void main() {
         days: days,
       );
     }
+
+    test('time restored from the other phone\'s backup is not counted '
+        'twice', () async {
+      final a = await statsPhone('a');
+      await read(a, '夜航', 10);
+      await a.sync.syncAll();
+      final aId = await SyncSettings(a.prefs).deviceId();
+
+      // B 還原了 A 的備份（10 分鐘），之後自己又讀了 5 分鐘。
+      final b = await statsPhone('b');
+      await restore(b, a, id: aId);
+      await read(b, '夜航', 5);
+      await b.sync.syncAll();
+      await a.sync.syncAll();
+
+      // A：自己的 10 分鐘 + B 自己讀的 5 分鐘。
+      expect((await a.others()).books['夜航']!.readTime, 5 * 60);
+      // B：這台的 15 分鐘（含還原的 10 分鐘）+ A 那筆扣掉還原的部分。
+      final bLocal = (await b.dao.getByBookName('夜航'))!.readTime;
+      expect(bLocal + (await b.others()).books['夜航']!.readTime, 15 * 60);
+    });
 
     /// [phone] 這台送上去的、別台看到的每本書秒數（[on] 那台看）。
     Future<int> uploadedBy(_StatsPhone on, String book) async =>

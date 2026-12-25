@@ -5,22 +5,17 @@ import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_row.dart';
 
+import '../../support/opener.dart';
+
 void main() {
   /// 開確認框，回傳等結果的 Future。
   Future<Future<({bool restoreSettings})?>> open(WidgetTester tester) async {
     late Future<({bool restoreSettings})?> result;
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.kraft, Brightness.light),
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: TextButton(
-              onPressed: () => result = confirmRestore(context),
-              child: const Text('開'),
-            ),
-          ),
-        ),
-      ),
+    await pumpOpener(
+      tester,
+      (context) => result = confirmRestore(context),
+      label: '開',
+      theme: buildAppTheme(AppStyle.kraft, Brightness.light),
     );
     await tester.tap(find.text('開'));
     await tester.pumpAndSettle();

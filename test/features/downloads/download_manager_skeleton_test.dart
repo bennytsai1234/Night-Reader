@@ -1,7 +1,6 @@
 // 背景下載佇列推入時的骨架（ADR 0029）：摘要與每一列各自訂閱下載服務，
 // 骨架照現在的值算、不訂閱。下載服務是全域唯一的，和其他用它的測試分開
 // 放在自己的檔案。
-import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -18,6 +17,7 @@ import 'package:provider/provider.dart';
 import '../../support/app_harness.dart';
 import '../../support/screenshot.dart';
 import '../../support/skeleton_match.dart';
+import '../../support/download_manager.dart';
 
 void main() {
   testWidgets('有任務時推入，骨架就和摘要與任務列一樣', (tester) async {
@@ -25,12 +25,7 @@ void main() {
     late DownloadService service;
     await tester.runAsync(() async {
       await setUpApp();
-      service = DownloadService();
-      final loaded = Completer<void>();
-      void onLoaded() => loaded.complete();
-      service.addListener(onLoaded);
-      await loaded.future;
-      service.removeListener(onLoaded);
+      service = await openDownloadService();
     });
     service.tasks.addAll([
       DownloadTask(

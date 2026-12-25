@@ -1,23 +1,16 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/features/reader/features/settings/reader_prefs_repository.dart';
 
 import '../../support/app_harness.dart';
 import '../../support/navigation_budget.dart';
+import '../../support/volume_keys.dart';
 
 // 翻頁的「保留行數」與音量鍵「反向」：照存好的設定打開真的閱讀器，用音量
 // 鍵翻頁，量捲了多遠、往哪個方向。
 void main() {
-  const channel = MethodChannel('night_reader/reader_device');
-  TestDefaultBinaryMessenger messenger() =>
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-
-  setUp(() {
-    messenger().setMockMethodCallHandler(channel, (call) async => null);
-  });
-  tearDown(() => messenger().setMockMethodCallHandler(channel, null));
+  recordVolumeKeyPaging();
 
   // 一行的高度照預設的字號與行高。
   final defaults = ReaderPrefsSnapshot.defaults();
@@ -40,11 +33,7 @@ void main() {
   }
 
   Future<void> pressVolume(WidgetTester tester, {required bool down}) async {
-    await messenger().handlePlatformMessage(
-      channel.name,
-      channel.codec.encodeMethodCall(MethodCall('volumeKey', down)),
-      (_) {},
-    );
+    await sendVolumeKey(down: down);
     await rest(tester);
   }
 

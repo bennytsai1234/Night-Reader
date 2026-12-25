@@ -1,18 +1,12 @@
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
-import 'package:night_reader/core/chinese/chinese_utils.dart';
 import 'package:night_reader/features/search/search_model.dart';
+
+import '../../support/chinese_dictionary.dart';
 
 /// 搜尋結果逐個書源併入時只重算有變動的書名；結果要和一次全部分組相同。
 void main() {
-  setUpAll(() {
-    ChineseUtils.initializeFromDictionaryData([
-      for (final path in ChineseUtils.dictionaryAssetPaths)
-        File(path).readAsStringSync(),
-    ]);
-  });
+  setUpAll(loadChineseDictionary);
 
   SearchBook book(String origin, String name, String? author) => SearchBook(
     bookUrl: '$origin/$name',

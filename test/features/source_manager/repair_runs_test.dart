@@ -22,13 +22,7 @@ import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 
 import '../../support/fake_ai.dart';
-
-const _service = (
-  baseUrl: 'https://ai.example/v1',
-  apiKey: 'k',
-  model: 'm',
-  effort: '',
-);
+import '../../support/background_jobs.dart';
 
 /// 存在記憶體裡的暫停存檔。
 class _MemoryFile extends PausedWorkFile {
@@ -97,7 +91,7 @@ BookSource _s(String name) =>
 SourceRepairBatch _batch({Completer<void>? gate, int count = 2}) =>
     SourceRepairBatch(
       sources: [for (var i = 0; i < count; i++) _s('s$i')],
-      service: _service,
+      service: testAiService,
       recheck: (urls, progress, _) async {
         if (gate != null) {
           progress(1);
@@ -192,7 +186,7 @@ void main() {
     final answering = Completer<void>();
     final session = AiRepairSession(
       source: _s('one'),
-      service: _service,
+      service: testAiService,
       check: (source, _) async {
         await checking.future;
         return SourceCheckIsolateResult(
@@ -251,7 +245,7 @@ void main() {
       final marked = <String>[];
       final session = AiRepairSession(
         source: _s('unstable'),
-        service: _service,
+        service: testAiService,
         check: (source, _) async => SourceCheckIsolateResult(
           stage: 'content',
           message: '正文為空',
@@ -618,7 +612,7 @@ void main() {
     /// 沒給 [gate] 時等到取消就停。
     AiRepairSession slowToStop(Completer<void>? gate) => AiRepairSession(
       source: _s('one'),
-      service: _service,
+      service: testAiService,
       check: (source, _) async => SourceCheckIsolateResult(
         stage: 'content',
         message: '正文為空',
@@ -820,7 +814,7 @@ void main() {
       final gate = Completer<void>();
       SourceRepairBatch batchOf(List<BookSource> sources) => SourceRepairBatch(
         sources: sources,
-        service: _service,
+        service: testAiService,
         done: doneGone,
         delete: (urls, _) async => urls,
         recheck: (urls, _, _) async {
@@ -875,7 +869,7 @@ void main() {
       final file = _MemoryFile();
       AiRepairSession session({required bool blocks}) => AiRepairSession(
         source: _s('one'),
-        service: _service,
+        service: testAiService,
         check: (source, _) async => SourceCheckIsolateResult(
           stage: 'content',
           message: '正文為空',
@@ -1092,7 +1086,9 @@ void main() {
     await _flush();
     await run.end();
     expect(run.isFinished, isTrue);
-    reopening.complete(AiRepairSession(source: _s('a'), service: _service));
+    reopening.complete(
+      AiRepairSession(source: _s('a'), service: testAiService),
+    );
     await resuming;
     expect(run.session, same(original), reason: '晚到的新修復不換上去');
     expect(run.isFinished, isTrue);
@@ -1111,7 +1107,7 @@ void main() {
       expect(work.isBusy, isTrue, reason: '按下去就佔住，別件開不了');
 
       // 推入動畫還在播：刪書源的自動換源排在後面（ADR 0069）。
-      final other = _Other();
+      final other = IdleBackgroundJob();
       var otherStarted = false;
       unawaited(
         work.beginAfterCurrent(other, switching).then((_) {
@@ -1158,7 +1154,7 @@ void main() {
       final paused = repairs.current!;
       expect(work.isBusy, isFalse, reason: '暫停中的不佔位置');
 
-      final other = _Other();
+      final other = IdleBackgroundJob();
       work.begin(other, switching);
       final next = runOf(_batch());
       expect(repairs.adopt(next), isFalse);
@@ -1249,7 +1245,7 @@ void main() {
     );
     var heard = 0;
     run.addListener(() => heard++);
-    final other = _Other();
+    final other = IdleBackgroundJob();
     work.begin(other, const BackgroundWorkStatus(title: '校驗書源', text: ''));
     expect(run.canResume, isFalse);
     work.end(other);
@@ -1257,15 +1253,4 @@ void main() {
     expect(heard, 2, reason: '佔住、空出各通知一次');
     run.dispose();
   });
-}
-
-class _Other implements BackgroundJob {
-  @override
-  void pauseFromSystem() {}
-
-  @override
-  void endFromSystem() {}
-
-  @override
-  void openFromNotification() {}
 }

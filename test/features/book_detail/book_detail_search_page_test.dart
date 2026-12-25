@@ -2,13 +2,14 @@ import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/app_database.dart';
-import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/features/book_detail/book_detail_provider.dart';
+
+import '../../support/book_detail_fakes.dart';
 
 /// 搜尋結果直接是詳情頁時（書源把這一頁交給詳情用，同 Legado 的
 /// `SearchBook.infoHtml`），點進詳情不重抓：這頁帶著搜尋時那一頁去解析，
@@ -52,7 +53,7 @@ void main() {
       sourceDao: db.bookSourceDao,
       chapterContentDao: db.readerChapterContentDao,
       service: service,
-      downloadService: _Downloads(),
+      downloadService: IdleDownloads(),
     );
     addTearDown(provider.dispose);
     final deadline = DateTime.now().add(const Duration(seconds: 2));
@@ -148,16 +149,4 @@ class _RecordingSource extends BookSourceService {
         index: i,
       ),
   ];
-}
-
-/// 加入書架時排的整本下載：這裡不下載。
-class _Downloads implements DownloadService {
-  @override
-  Future<void> keepShelfBookDownloaded(
-    String bookUrl, {
-    bool hasNewChapters = false,
-  }) async {}
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

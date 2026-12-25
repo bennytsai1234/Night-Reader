@@ -1,19 +1,13 @@
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/source_switch/same_book.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
-import 'package:night_reader/core/chinese/chinese_utils.dart';
 import 'package:night_reader/features/search/search_model.dart';
+
+import '../../support/chinese_dictionary.dart';
 
 /// 繁簡通搜：輸入哪一種寫法都搜兩邊，兩邊回傳的同一本書併成一張。
 void main() {
-  setUpAll(() {
-    ChineseUtils.initializeFromDictionaryData([
-      for (final path in ChineseUtils.dictionaryAssetPaths)
-        File(path).readAsStringSync(),
-    ]);
-  });
+  setUpAll(loadChineseDictionary);
 
   SearchBook book(String origin, String name, String author) => SearchBook(
     bookUrl: '$origin/$name',

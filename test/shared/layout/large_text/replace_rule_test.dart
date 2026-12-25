@@ -3,7 +3,6 @@ import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/core/ai_replace_rule/ai_replace_rule_generator.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
-import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/features/reader/features/replace_rule/reader_replace_rule_page.dart';
 import 'package:night_reader/features/replace_rule/ai_replace_rule_sheet.dart';
 import 'package:night_reader/features/replace_rule/replace_rule_exchange.dart';
@@ -13,26 +12,6 @@ import '../../../support/app_harness.dart';
 import '../../../support/large_text.dart';
 
 const _notice = '【閒話區】今天有雙倍積分，留言即可領取';
-
-final _rules = [
-  ReplaceRule(
-    id: 1,
-    name: '移除每一章結尾的作者閒話與活動公告',
-    group: '廣告',
-    pattern: r'(?m)^【(?:閒話區|作者閒話區)】[^\r\n]*$',
-    scope: '夜雨聽書',
-    order: 1,
-  ),
-  ReplaceRule(
-    id: 2,
-    name: '錯字',
-    pattern: '夜語',
-    replacement: '夜雨',
-    isRegex: false,
-    isEnabled: false,
-    order: 2,
-  ),
-];
 
 OpenScreen _rulePage([List<String> then = const []]) =>
     page(() => const ReaderReplaceRulePage(), then: then);
@@ -53,7 +32,7 @@ OpenScreen _aiRules({List<String> then = const []}) => (tester) async {
       ),
       generate: (_, _) async => (
         suggestions: [
-          for (final rule in _rules)
+          for (final rule in sampleReplaceRules)
             AiReplaceRuleSuggestion(
               rule: rule,
               changedCount: 12,
@@ -78,7 +57,7 @@ void main() {
     await checkLargeText(
       tester,
       reopen: const {'rules_menu'},
-      seed: () => getIt<ReplaceRuleDao>().upsertAll(_rules),
+      seed: () => getIt<ReplaceRuleDao>().upsertAll(sampleReplaceRules),
       prefs: {
         AiRepairSettings.serviceKey:
             '{"baseUrl":"https://api.ai.example/v1","apiKey":"k","model":"m"}',
@@ -106,7 +85,7 @@ void main() {
             context,
             ReplaceRuleImportPreview(
               items: [
-                for (final (i, rule) in _rules.indexed)
+                for (final (i, rule) in sampleReplaceRules.indexed)
                   ReplaceRuleImportItem(rule, ReplaceRuleImportState.values[i]),
               ],
               invalidCount: 3,

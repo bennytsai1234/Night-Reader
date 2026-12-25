@@ -5,32 +5,36 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/widgets/skeleton/cover_reveal.dart';
 
 void main() {
+  /// [child] 放在等封面的 [reveal] 底下。
+  Future<void> pumpUnder(
+    WidgetTester tester,
+    CoverReveal reveal,
+    Widget child,
+  ) => tester.pumpWidget(
+    Directionality(
+      textDirection: TextDirection.ltr,
+      child: CoverRevealScope(reveal: reveal, child: child),
+    ),
+  );
+
   testWidgets('slots under a waiting reveal are built one per frame, and '
       'the wait ends only after all of them are', (tester) async {
     final reveal = CoverReveal(CoverWait.onDevice);
-    await tester.pumpWidget(
-      Directionality(
-        textDirection: TextDirection.ltr,
-        child: CoverRevealScope(
-          reveal: reveal,
-          child: Column(
-            children: [
-              for (var i = 0; i < 3; i++)
-                CoverRevealSlot(
-                  placeholder: const SizedBox(height: 10),
-                  child: SizedBox(height: 10, child: Text('書$i')),
-                ),
-            ],
-          ),
-        ),
+    await pumpUnder(
+      tester,
+      reveal,
+      Column(
+        children: [
+          for (var i = 0; i < 3; i++)
+            CoverRevealSlot(
+              placeholder: const SizedBox(height: 10),
+              child: SizedBox(height: 10, child: Text('書$i')),
+            ),
+        ],
       ),
     );
     var settled = false;
-    unawaited(
-      reveal.settle().then((_) {
-        settled = true;
-      }),
-    );
+    unawaited(reveal.settle().then((_) => settled = true));
 
     expect(find.textContaining('書'), findsNothing, reason: '第一幀只佔位置');
     for (var built = 1; built <= 3; built++) {
@@ -51,27 +55,19 @@ void main() {
     final reveal = CoverReveal(CoverWait.onDevice);
     // 和換場一樣，外層排進來的那一幀就開始等。
     var settled = false;
-    unawaited(
-      reveal.settle().then((_) {
-        settled = true;
-      }),
-    );
-    await tester.pumpWidget(
-      Directionality(
-        textDirection: TextDirection.ltr,
-        child: CoverRevealScope(
-          reveal: reveal,
-          child: CoverRevealSlot(
-            child: Column(
-              children: [
-                for (var i = 0; i < 2; i++)
-                  CoverRevealSlot(
-                    placeholder: const SizedBox(height: 10),
-                    child: SizedBox(height: 10, child: Text('書$i')),
-                  ),
-              ],
-            ),
-          ),
+    unawaited(reveal.settle().then((_) => settled = true));
+    await pumpUnder(
+      tester,
+      reveal,
+      CoverRevealSlot(
+        child: Column(
+          children: [
+            for (var i = 0; i < 2; i++)
+              CoverRevealSlot(
+                placeholder: const SizedBox(height: 10),
+                child: SizedBox(height: 10, child: Text('書$i')),
+              ),
+          ],
         ),
       ),
     );
@@ -93,28 +89,24 @@ void main() {
       'first frame, and still waits for their covers', (tester) async {
     // 開 App 的書架在骨架收住呼吸、畫面靜止後才準備：一次建好，不分幀。
     final reveal = CoverReveal(CoverWait.onDevice, paced: false);
-    await tester.pumpWidget(
-      Directionality(
-        textDirection: TextDirection.ltr,
-        child: CoverRevealScope(
-          reveal: reveal,
-          child: CoverRevealSlot(
-            child: Column(
-              children: [
-                for (var i = 0; i < 3; i++)
-                  CoverRevealSlot(
-                    placeholder: const SizedBox(height: 10),
-                    child: Builder(
-                      builder: (context) {
-                        // 像封面：建的時候還在等待中就登記。
-                        CoverRevealScope.waitingOf(context)?.add('封面$i');
-                        return SizedBox(height: 10, child: Text('書$i'));
-                      },
-                    ),
-                  ),
-              ],
-            ),
-          ),
+    await pumpUnder(
+      tester,
+      reveal,
+      CoverRevealSlot(
+        child: Column(
+          children: [
+            for (var i = 0; i < 3; i++)
+              CoverRevealSlot(
+                placeholder: const SizedBox(height: 10),
+                child: Builder(
+                  builder: (context) {
+                    // 像封面：建的時候還在等待中就登記。
+                    CoverRevealScope.waitingOf(context)?.add('封面$i');
+                    return SizedBox(height: 10, child: Text('書$i'));
+                  },
+                ),
+              ),
+          ],
         ),
       ),
     );
@@ -152,11 +144,7 @@ void main() {
       ),
     );
     var settled = false;
-    unawaited(
-      reveal.settle().then((_) {
-        settled = true;
-      }),
-    );
+    unawaited(reveal.settle().then((_) => settled = true));
     for (var i = 0; i < 5; i++) {
       await tester.pump();
     }
@@ -177,15 +165,7 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(reveal.waiting, isFalse);
-    await tester.pumpWidget(
-      Directionality(
-        textDirection: TextDirection.ltr,
-        child: CoverRevealScope(
-          reveal: reveal,
-          child: const CoverRevealSlot(child: Text('書')),
-        ),
-      ),
-    );
+    await pumpUnder(tester, reveal, const CoverRevealSlot(child: Text('書')));
     expect(find.text('書'), findsOneWidget);
   });
 }

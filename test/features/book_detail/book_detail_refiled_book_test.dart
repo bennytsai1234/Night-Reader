@@ -2,9 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
-import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/models/book/book.dart';
-import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/core/storage/book_storage_service.dart';
@@ -12,6 +10,8 @@ import 'package:night_reader/features/book_detail/book_detail_provider.dart';
 import 'package:path/path.dart' as p;
 
 import '../../support/lost_local_book.dart';
+import '../../support/book_detail_fakes.dart';
+import '../../support/chapters_read_once.dart';
 
 /// 停在書籍詳情時本地書換到新檔案：之後的操作都作用在新位置，書架上不會
 /// 又多出舊位置的那一本。
@@ -34,7 +34,7 @@ void main() {
       chapterDao: chapters ?? lost.db.chapterDao,
       sourceDao: lost.db.bookSourceDao,
       chapterContentDao: lost.db.readerChapterContentDao,
-      downloadService: _Downloads(),
+      downloadService: IdleDownloads(),
       coverStorage: covers ?? _Covers(),
       bookStorageService: BookStorageService(
         bookDao: lost.db.bookDao,
@@ -219,7 +219,7 @@ void main() {
   test('載入時讀完書才換檔、目錄讀不到舊位置的：載完目錄不是空的', () async {
     final provider = detailOf(
       await lost.held(),
-      chapters: _ChaptersReadOnce(lost.db, lost.refile),
+      chapters: ChaptersReadOnce(lost.db, lost.refile),
     );
     await ready(provider);
 
@@ -264,21 +264,6 @@ void main() {
   });
 }
 
-/// 第一次讀目錄之前先做 [onRead]。
-class _ChaptersReadOnce extends ChapterDao {
-  _ChaptersReadOnce(super.db, this.onRead);
-
-  Future<void> Function()? onRead;
-
-  @override
-  Future<List<BookChapter>> getByBook(String bookUrl) async {
-    final hook = onRead;
-    onRead = null;
-    await hook?.call();
-    return super.getByBook(bookUrl);
-  }
-}
-
 /// 不連網：封面存成書的資料夾裡的一個檔。
 class _Covers implements BookCoverStorageService {
   /// 下一次存封面的途中做這件事，做完才存好。
@@ -297,17 +282,6 @@ class _Covers implements BookCoverStorageService {
     await file.writeAsBytes([4, 5, 6]);
     book.customCoverLocalPath = file.path;
   }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-class _Downloads implements DownloadService {
-  @override
-  Future<void> keepShelfBookDownloaded(
-    String bookUrl, {
-    bool hasNewChapters = false,
-  }) async {}
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

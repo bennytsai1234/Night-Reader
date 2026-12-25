@@ -41,57 +41,13 @@ import '../../support/drag_reorder.dart';
 import '../../support/glass_motion.dart';
 import '../../support/haptics.dart';
 import '../../support/tap_reach.dart';
-
-class _OwnPathProvider extends PathProviderPlatform {
-  _OwnPathProvider(this.path);
-
-  final String path;
-
-  @override
-  Future<String?> getApplicationSupportPath() async => path;
-
-  @override
-  Future<String?> getTemporaryPath() async => path;
-
-  @override
-  Future<String?> getApplicationDocumentsPath() async => path;
-
-  @override
-  Future<String?> getApplicationCachePath() async => path;
-}
-
-/// 可以把書源讀取卡住的 DAO，用來觀察「重新載入中」的畫面。
-class _GatedSourceDao extends BookSourceDao {
-  _GatedSourceDao(super.db);
-
-  Completer<void>? gate;
-
-  @override
-  Future<List<BookSource>> getAllPart() async {
-    await gate?.future;
-    return super.getAllPart();
-  }
-
-  @override
-  Future<void> updateEnabledByUrl(String url, bool enabled) async {
-    await gate?.future;
-    return super.updateEnabledByUrl(url, enabled);
-  }
-}
+import '../../support/path_providers.dart';
+import '../../support/settle_io.dart';
+import '../../support/source_daos.dart';
 
 void main() {
   late AppDatabase db;
-  late _GatedSourceDao gatedDao;
-
-  /// 讓 DAO 查詢在真實事件迴圈上完成，再把結果畫出來。
-  Future<void> settleQueries(WidgetTester tester) async {
-    for (var i = 0; i < 5; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-    }
-  }
+  late GatedSourceDao gatedDao;
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
@@ -100,7 +56,7 @@ void main() {
       await SharedPreferences.getInstance(),
     );
     db = AppDatabase.forTesting(NativeDatabase.memory());
-    gatedDao = _GatedSourceDao(db);
+    gatedDao = GatedSourceDao(db);
     GetIt.instance.registerSingleton<BookSourceDao>(gatedDao);
     // 編輯頁把書源換網址時，書、搜尋結果與正文跟著搬。
     GetIt.instance.registerLazySingleton<BookDao>(() => BookDao(db));
@@ -134,7 +90,7 @@ void main() {
         home: const SourceManagerPage(),
       ),
     );
-    await settleQueries(tester);
+    await settleIo(tester);
   }
 
   testWidgets('lists every source row', (tester) async {
@@ -313,7 +269,7 @@ void main() {
       provider.allSources.firstWhere((s) => s.bookSourceName == '書源1'),
     );
     await tester.tap(find.text('刪除').last);
-    await settleQueries(tester);
+    await settleIo(tester);
     expect(find.text('已刪除書源'), findsNothing);
     gate.complete();
     gatedDao.gate = null;
@@ -323,7 +279,7 @@ void main() {
 
     await openConfirm();
     await tester.tap(find.text('刪除').last);
-    await settleQueries(tester);
+    await settleIo(tester);
     await tester.pumpAndSettle();
     expect(find.text('書源1'), findsNothing);
     expect(find.text('已刪除書源'), findsOneWidget);
@@ -359,7 +315,7 @@ void main() {
       const Duration(milliseconds: 650),
     );
     await tester.pumpAndSettle();
-    await settleQueries(tester);
+    await settleIo(tester);
     await tester.pumpAndSettle();
     final saved = (await tester.runAsync(gatedDao.getAllPart))!
       ..sort((a, b) => a.customOrder.compareTo(b.customOrder));
@@ -376,7 +332,7 @@ void main() {
 
   group('長按直接拖著排', () {
     Future<List<String>> saved(WidgetTester tester) async {
-      await settleQueries(tester);
+      await settleIo(tester);
       await tester.pumpAndSettle();
       final sources = (await tester.runAsync(gatedDao.getAllPart))!
         ..sort((a, b) => a.customOrder.compareTo(b.customOrder));
@@ -791,7 +747,7 @@ void main() {
     await tester.runAsync(
       () => provider.toggleEnabled(provider.allSources.first),
     );
-    await settleQueries(tester);
+    await settleIo(tester);
 
     expect(find.text('書源0'), findsOneWidget);
     expect(find.text('書源1'), findsNothing);
@@ -1250,7 +1206,7 @@ void main() {
         final headerHeight = tester.getSize(find.byType(GlassNavHeader)).height;
 
         gatedDao.gate!.complete();
-        await settleQueries(tester);
+        await settleIo(tester);
         await tester.pumpAndSettle();
 
         expect(find.byType(SourceListSkeleton), findsNothing);
@@ -1273,7 +1229,7 @@ void main() {
       await pumpPage(tester);
       final skeletonTop = tester.getTopLeft(skeletonRows().first).dy;
       gatedDao.gate!.complete();
-      await settleQueries(tester);
+      await settleIo(tester);
       await tester.pumpAndSettle();
       expect(
         tester.getTopLeft(find.byType(SourceItemTile).first).dy,
@@ -1290,7 +1246,7 @@ void main() {
       // 上次讀到 3 個書源，骨架就畫 3 列。
       expect(skeletonRows(), findsNWidgets(3));
       gatedDao.gate!.complete();
-      await settleQueries(tester);
+      await settleIo(tester);
     });
 
     testWidgets('a record of 3 but none read this time: straight to the empty '
@@ -1309,7 +1265,7 @@ void main() {
       expect(skeletonRows(), findsNWidgets(3));
       expect(find.text('尚未加入書源'), findsNothing);
       gatedDao.gate!.complete();
-      await settleQueries(tester);
+      await settleIo(tester);
       // 骨架不先變形，直接換成空頁。
       await tester.pumpAndSettle();
       expect(find.byType(SourceListSkeleton), findsNothing);
@@ -1341,7 +1297,7 @@ void main() {
       await pumpPage(tester);
       final remembered = rowMarks();
       gatedDao.gate!.complete();
-      await settleQueries(tester);
+      await settleIo(tester);
       await tester.pump();
       // 讀到後、換場前照真正的書源畫：每一條都沒變，骨架不會先變一次樣子。
       final loaded = rowMarks();
@@ -1361,7 +1317,7 @@ void main() {
       // 搜尋中校驗完成或同步通知重讀：畫面上只剩一個書源。
       provider.setSearchQuery('書源2');
       await tester.runAsync(() => provider.loadSources(showLoading: false));
-      await settleQueries(tester);
+      await settleIo(tester);
       await tester.pumpWidget(const SizedBox());
 
       // 下次打開搜尋回到空白，骨架照全部書源的手動順序畫。
@@ -1376,7 +1332,7 @@ void main() {
         ['書源0', '書源1', '書源2'],
       );
       gatedDao.gate!.complete();
-      await settleQueries(tester);
+      await settleIo(tester);
     });
 
     testWidgets('no sources last time: search box and toolbar stay, greyed', (
@@ -1400,7 +1356,7 @@ void main() {
       expect(find.text('尚未加入書源'), findsNothing);
 
       gatedDao.gate!.complete();
-      await settleQueries(tester);
+      await settleIo(tester);
       await tester.pumpAndSettle();
       expect(find.text('尚未加入書源'), findsOneWidget);
       expect(find.byType(SearchField), findsOneWidget);
@@ -1427,7 +1383,7 @@ void main() {
         expect(find.byType(SelectActionBar), findsOneWidget);
 
         gatedDao.gate!.complete();
-        await settleQueries(tester);
+        await settleIo(tester);
         await tester.pumpAndSettle();
         expect(find.text('書源0'), findsOneWidget);
         expect(prefs.get('source_manager_last_count'), 3);
@@ -1450,7 +1406,7 @@ void main() {
       );
 
       gatedDao.gate!.complete();
-      await settleQueries(tester);
+      await settleIo(tester);
       await tester.pumpAndSettle();
 
       // 搜尋框一直在，讀完發現有書源只是變成能用，頁首不長高、清單不讓位。
@@ -1471,7 +1427,7 @@ void main() {
       GetIt.instance.registerSingleton<CacheDao>(CacheDao(db));
       final appDir = io.Directory.systemTemp.createTempSync('nr-source-sync-');
       final previous = PathProviderPlatform.instance;
-      PathProviderPlatform.instance = _OwnPathProvider(appDir.path);
+      PathProviderPlatform.instance = SinglePath(appDir.path);
       addTearDown(() {
         PathProviderPlatform.instance = previous;
         appDir.deleteSync(recursive: true);
@@ -1494,7 +1450,7 @@ void main() {
       Map<String, SyncRecord> remote,
     ) async {
       await tester.runAsync(() => sync.apply(remote));
-      await settleQueries(tester);
+      await settleIo(tester);
     }
 
     testWidgets('開著的書源管理跟著新增、修改、刪除更新，不用手動重讀', (tester) async {
@@ -1568,11 +1524,11 @@ void main() {
       await tester.pump();
       // 返回動畫還在播：還沒讀。
       await tester.pump(const Duration(milliseconds: 50));
-      await settleQueries(tester);
+      await settleIo(tester);
       expect(find.text('別台新增'), findsNothing);
 
       await tester.pumpAndSettle();
-      await settleQueries(tester);
+      await settleIo(tester);
       expect(find.text('別台新增'), findsOneWidget);
     });
   });
@@ -1604,7 +1560,7 @@ void main() {
     );
     expect(provider.isMutationBusy, isTrue);
     await tester.tap(find.text('刪除').last);
-    await settleQueries(tester);
+    await settleIo(tester);
     expect(find.textContaining('已刪除'), findsNothing);
     gate.complete();
     gatedDao.gate = null;
@@ -1614,7 +1570,7 @@ void main() {
 
     await openConfirm();
     await tester.tap(find.text('刪除').last);
-    await settleQueries(tester);
+    await settleIo(tester);
     await tester.pumpAndSettle();
     expect(provider.totalSourceCount, 1);
     expect(find.text('已刪除 2 個書源'), findsOneWidget);

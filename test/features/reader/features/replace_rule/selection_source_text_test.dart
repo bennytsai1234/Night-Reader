@@ -1,27 +1,21 @@
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/engine/reader/chinese_text_converter.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
-import 'package:night_reader/core/chinese/chinese_utils.dart';
 import 'package:night_reader/features/reader/chapter/reader_content.dart';
 import 'package:night_reader/features/reader/chapter/reader_content_transformer.dart';
 import 'package:night_reader/features/reader/features/replace_rule/selection_source_text.dart';
 import 'package:night_reader/features/reader/text_view/overlay/selection_service.dart';
+
+import '../../../../support/chinese_dictionary.dart';
 
 /// 選字「隱藏」的契約：用真的內容轉換流程排出畫面上的段落，選其中一段的
 /// 字，找回原文建成規則接在既有規則之後，再排一次，那一段只少了選到的字，
 /// 其他段落不受影響。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(() {
-    ChineseUtils.initializeFromDictionaryData([
-      for (final path in ChineseUtils.dictionaryAssetPaths)
-        File(path).readAsStringSync(),
-    ]);
-  });
+  setUpAll(loadChineseDictionary);
 
   final book = Book(
     bookUrl: 'http://hide.test',

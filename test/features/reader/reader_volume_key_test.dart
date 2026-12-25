@@ -1,37 +1,19 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/features/settings/reading_settings_page.dart';
 
 import '../../support/app_harness.dart';
 import '../../support/navigation_budget.dart';
+import '../../support/volume_keys.dart';
 
 // 音量鍵由 MainActivity 攔下（見 reader_volume_keys.dart）：測試記下閱讀器
 // 告訴原生端「現在攔不攔」，並代替原生端送來攔下的音量鍵。
 void main() {
-  const channel = MethodChannel('night_reader/reader_device');
-  TestDefaultBinaryMessenger messenger() =>
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-  final paging = <bool>[];
-
-  setUp(() {
-    paging.clear();
-    messenger().setMockMethodCallHandler(channel, (call) async {
-      if (call.method == 'setVolumeKeyPaging') {
-        paging.add(call.arguments as bool);
-      }
-      return null;
-    });
-  });
-  tearDown(() => messenger().setMockMethodCallHandler(channel, null));
+  final paging = recordVolumeKeyPaging();
 
   Future<void> pressVolume(WidgetTester tester, {required bool down}) async {
-    await messenger().handlePlatformMessage(
-      channel.name,
-      channel.codec.encodeMethodCall(MethodCall('volumeKey', down)),
-      (_) {},
-    );
+    await sendVolumeKey(down: down);
     await rest(tester);
   }
 

@@ -49,15 +49,14 @@ void main() {
     ]);
   });
 
-  test('a var declared by one chapter rule does not reach the next', () async {
-    // Legado 每次執行 JS 都是新的作用域；「還沒定義才算」的寫法每章都要
-    // 重新算，不能沿用前一章留下的值。
+  Future<List<String>> chapterTitles(String nameRule, {String? jsLib}) async {
     final source = BookSource.fromJson({
       'bookSourceName': '共用引擎',
       'bookSourceUrl': 'https://js.test',
+      'jsLib': ?jsLib,
       'ruleToc': {
         'chapterList': 'class.list@a',
-        'chapterName': 'a@text@js:if (typeof seen === "undefined") { var seen = result; } seen',
+        'chapterName': nameRule,
         'chapterUrl': 'a@href',
       },
     });
@@ -72,15 +71,24 @@ void main() {
         '<a href="/book/1.html">第一章</a>'
         '<a href="/book/2.html">第二章</a>'
         '</div></body></html>';
-
     final result = await ChapterListParser.parse(
       source: source,
       book: book,
       body: html,
       baseUrl: book.tocUrl,
     );
+    return [for (final chapter in result.chapters) chapter.title];
+  }
 
-    expect(result.chapters.map((c) => c.title), ['第一章', '第二章']);
+  test('a var declared by one chapter rule does not reach the next', () async {
+    // Legado 每次執行 JS 都是新的作用域；「還沒定義才算」的寫法每章都要
+    // 重新算，不能沿用前一章留下的值。
+    expect(
+      await chapterTitles(
+        'a@text@js:if (typeof seen === "undefined") { var seen = result; } seen',
+      ),
+      ['第一章', '第二章'],
+    );
   });
 
   test('each search result rule sees its own item', () async {
@@ -118,37 +126,6 @@ void main() {
   });
 
   group('globals a chapter rule creates', () {
-    Future<List<String>> chapterTitles(String nameRule, {String? jsLib}) async {
-      final source = BookSource.fromJson({
-        'bookSourceName': '共用引擎',
-        'bookSourceUrl': 'https://js.test',
-        'jsLib': ?jsLib,
-        'ruleToc': {
-          'chapterList': 'class.list@a',
-          'chapterName': nameRule,
-          'chapterUrl': 'a@href',
-        },
-      });
-      final book = Book(
-        bookUrl: 'https://js.test/book/',
-        origin: 'https://js.test',
-        name: '共用引擎',
-        tocUrl: 'https://js.test/book/',
-      );
-      const html =
-          '<html><body><div class="list">'
-          '<a href="/book/1.html">第一章</a>'
-          '<a href="/book/2.html">第二章</a>'
-          '</div></body></html>';
-      final result = await ChapterListParser.parse(
-        source: source,
-        book: book,
-        body: html,
-        baseUrl: book.tocUrl,
-      );
-      return [for (final chapter in result.chapters) chapter.title];
-    }
-
     test('an undeclared assignment does not reach the next chapter', () async {
       // 沒有 var 的賦值在非嚴格模式下掛到全域；Legado 每次執行是新的作用域，
       // 下一章看不到。

@@ -74,6 +74,11 @@ class _World {
     random: Random(1),
   );
 
+  Future<void> seed(Book book, {String? loginUrl}) async {
+    await addSource(loginUrl: loginUrl);
+    await addBook(book);
+  }
+
   Future<void> addSource({String? loginUrl}) => sources.upsert(
     BookSource(
       bookSourceUrl: _sourceUrl,
@@ -144,10 +149,7 @@ void main() {
   ) async {
     final book = _book();
     world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
-    await tester.runAsync(() async {
-      await world.addSource();
-      await world.addBook(book);
-    });
+    await tester.runAsync(() => world.seed(book));
 
     await open(tester, book);
     expect(find.byType(SkeletonSwitcher), findsOneWidget);
@@ -175,10 +177,7 @@ void main() {
       support: root.path,
       temporary: root.path,
     ));
-    await tester.runAsync(() async {
-      await world.addSource();
-      await world.addBook(book);
-    });
+    await tester.runAsync(() => world.seed(book));
     await open(tester, book);
     await settle(tester);
     expect(find.byIcon(Icons.download_done_rounded), findsNothing);
@@ -248,10 +247,7 @@ void main() {
           '(${style.name}, ${brightness.name})', (tester) async {
         final book = _book();
         world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
-        await tester.runAsync(() async {
-          await world.addSource();
-          await world.addBook(book);
-        });
+        await tester.runAsync(() => world.seed(book));
         await open(tester, book, style: style, brightness: brightness);
         await settle(tester);
 
@@ -284,10 +280,7 @@ void main() {
   testWidgets('opening scrolls to the episode being played', (tester) async {
     final book = _book(chapterIndex: 30);
     world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
-    await tester.runAsync(() async {
-      await world.addSource();
-      await world.addBook(book);
-    });
+    await tester.runAsync(() => world.seed(book));
 
     await open(tester, book);
     await settle(tester);
@@ -307,10 +300,7 @@ void main() {
     ) async {
       final book = _book();
       world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
-      await tester.runAsync(() async {
-        await world.addSource();
-        await world.addBook(book);
-      });
+      await tester.runAsync(() => world.seed(book));
       await open(tester, book);
       await settle(tester);
 
@@ -371,10 +361,7 @@ void main() {
       'the finger and seeks where it is let go', (tester) async {
     final book = _book();
     world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
-    await tester.runAsync(() async {
-      await world.addSource();
-      await world.addBook(book);
-    });
+    await tester.runAsync(() => world.seed(book));
     await open(tester, book);
     await settle(tester);
     expect(world.player.playing, isTrue);
@@ -434,10 +421,7 @@ void main() {
     });
     final book = _book().copyWith(name: 'Night Over Rivers');
     world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
-    await tester.runAsync(() async {
-      await world.addSource();
-      await world.addBook(book);
-    });
+    await tester.runAsync(() => world.seed(book));
     tester.view
       ..physicalSize = const Size(1179, 2556)
       ..devicePixelRatio = 3;
@@ -506,10 +490,7 @@ void main() {
   testWidgets('an episode that fails to play shows the reason', (tester) async {
     final book = _book();
     world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
-    await tester.runAsync(() async {
-      await world.addSource();
-      await world.addBook(book);
-    });
+    await tester.runAsync(() => world.seed(book));
 
     await open(tester, book);
     await settle(tester);
@@ -530,10 +511,7 @@ void main() {
   ) async {
     final book = _book();
     world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
-    await tester.runAsync(() async {
-      await world.addSource();
-      await world.addBook(book);
-    });
+    await tester.runAsync(() => world.seed(book));
 
     // 雲端進度晚到：開書先照這台的位置播，正文（集數清單）已經在畫面上。
     final gate = Completer<void>();
@@ -580,10 +558,9 @@ void main() {
       'same failure is announced once', (tester) async {
     final book = _book();
     world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
-    await tester.runAsync(() async {
-      await world.addSource(loginUrl: '$_sourceUrl/login');
-      await world.addBook(book);
-    });
+    await tester.runAsync(
+      () => world.seed(book, loginUrl: '$_sourceUrl/login'),
+    );
 
     await open(tester, book);
     await settle(tester);

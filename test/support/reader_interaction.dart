@@ -67,7 +67,8 @@ Future<void> pumpReaderReveal(WidgetTester tester) async {
 /// 最後一次寫進資料庫的閱讀進度（章、字）。
 ({int chapter, int pos})? savedReaderProgress;
 
-class _FakeBookDao extends Fake implements BookDao {
+/// 只收閱讀進度，記在 [savedReaderProgress]。
+class FakeReaderBookDao extends Fake implements BookDao {
   @override
   Future<int?> updateProgress(
     String bookUrl,
@@ -82,7 +83,8 @@ class _FakeBookDao extends Fake implements BookDao {
   }
 }
 
-class _FakeChapterDao extends Fake implements ChapterDao {
+/// 沒有存目錄的書。
+class FakeReaderChapterDao extends Fake implements ChapterDao {
   @override
   Future<int?> indexOfUrl(String bookUrl, String url) async => null;
 
@@ -96,7 +98,7 @@ class _FakeChapterDao extends Fake implements ChapterDao {
   }) => action();
 }
 
-class _FakeSourceDao extends Fake implements BookSourceDao {}
+class FakeReaderSourceDao extends Fake implements BookSourceDao {}
 
 /// 釋放 [runtime]；已經釋放過就不再釋放。
 void disposeReaderRuntime(ReaderRuntime runtime) {
@@ -145,6 +147,25 @@ const ReaderStylePreferences readerTestStyle = ReaderStylePreferences(
   textIndent: 2,
 );
 
+/// [readerTestStyle] 排在 [size] 這麼大的正文區；[fontSize] 換字級。
+ReaderLayoutSpec readerTestSpec({
+  Size size = readerTestSize,
+  double? fontSize,
+}) => ReaderLayoutSpec.fromViewport(
+  viewportSize: size,
+  style: ReaderLayoutStyle(
+    fontSize: fontSize ?? readerTestStyle.fontSize,
+    lineHeight: readerTestStyle.lineHeight,
+    letterSpacing: readerTestStyle.letterSpacing,
+    paragraphSpacing: readerTestStyle.paragraphSpacing,
+    paddingTop: readerTestStyle.paddingTop,
+    paddingBottom: readerTestStyle.paddingBottom,
+    paddingLeft: readerTestStyle.paddingLeft,
+    paddingRight: readerTestStyle.paddingRight,
+    textIndent: readerTestStyle.textIndent,
+  ),
+);
+
 BookChapter readerTestChapter(int index, {int paragraphs = 80}) => BookChapter(
   url: 'chapter_$index',
   title: '第 $index 章',
@@ -165,6 +186,7 @@ ReaderRuntime makeReaderRuntime({
   ),
   ReaderTestContentLoader? contentLoader,
   Set<int> locked = const <int>{},
+  Size size = readerTestSize,
 }) {
   final book = Book(
     bookUrl: 'http://interaction.test',
@@ -173,7 +195,7 @@ ReaderRuntime makeReaderRuntime({
     origin: 'local',
     originName: '本地',
   );
-  final bookDao = _FakeBookDao();
+  final bookDao = FakeReaderBookDao();
   final repository = ReaderChapterRepository(
     book: book,
     initialChapters: List<BookChapter>.generate(
@@ -185,8 +207,8 @@ ReaderRuntime makeReaderRuntime({
     contentLoader:
         contentLoader ?? (_, chapter) => Future<String?>.value(chapter.content),
     bookDao: bookDao,
-    chapterDao: _FakeChapterDao(),
-    sourceDao: _FakeSourceDao(),
+    chapterDao: FakeReaderChapterDao(),
+    sourceDao: FakeReaderSourceDao(),
   );
   return ReaderRuntime(
     book: book,
@@ -196,20 +218,7 @@ ReaderRuntime makeReaderRuntime({
       repository: repository,
       bookDao: bookDao,
     ),
-    initialLayoutSpec: ReaderLayoutSpec.fromViewport(
-      viewportSize: readerTestSize,
-      style: ReaderLayoutStyle(
-        fontSize: readerTestStyle.fontSize,
-        lineHeight: readerTestStyle.lineHeight,
-        letterSpacing: readerTestStyle.letterSpacing,
-        paragraphSpacing: readerTestStyle.paragraphSpacing,
-        paddingTop: readerTestStyle.paddingTop,
-        paddingBottom: readerTestStyle.paddingBottom,
-        paddingLeft: readerTestStyle.paddingLeft,
-        paddingRight: readerTestStyle.paddingRight,
-        textIndent: readerTestStyle.textIndent,
-      ),
-    ),
+    initialLayoutSpec: readerTestSpec(size: size),
     initialLocation: initialLocation,
   );
 }
@@ -226,6 +235,7 @@ final class ReaderInteractionHarness {
   Future<void> pumpReader(
     WidgetTester tester, {
     ReaderRuntime? customRuntime,
+    Size size = readerTestSize,
     bool waitForOpen = true,
     ReaderTtsHighlight? ttsHighlight,
     ReaderSkeletonPageStore? skeletonPages,
@@ -234,7 +244,7 @@ final class ReaderInteractionHarness {
     VoidCallback? onSelectionBlocked,
     ValueListenable<List<ReaderHighlightMark>>? highlights,
   }) async {
-    tester.view.physicalSize = readerTestSize * scale;
+    tester.view.physicalSize = size * scale;
     tester.view.devicePixelRatio = scale;
     addTearDown(tester.view.reset);
     final owned = runtime = customRuntime ?? makeReaderRuntime();

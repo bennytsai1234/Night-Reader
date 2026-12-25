@@ -11,20 +11,7 @@ import 'package:night_reader/core/network/network_service.dart';
 import 'package:night_reader/core/source/source_interaction.dart';
 
 import '../../../test_helper.dart';
-
-/// 記下書源送到登入頁的訊息。
-class _RecordingHandler implements SourceInteractionHandler {
-  final List<SourceMessage> messages = [];
-
-  @override
-  Future<String?> browse(SourceBrowseRequest request) async => null;
-
-  @override
-  Future<String?> verificationCode(SourceCodeRequest request) async => null;
-
-  @override
-  void message(SourceMessage message) => messages.add(message);
-}
+import '../../../support/recorded_source_messages.dart';
 
 void main() {
   setupTestDI();
@@ -375,7 +362,7 @@ void main() {
 
     test('toasts reach the login page only from its own actions', () async {
       JsExtensions(runtime).inject();
-      final handler = _RecordingHandler();
+      final handler = RecordedSourceMessages();
       SourceInteraction.handler = handler;
       addTearDown(() => SourceInteraction.handler = null);
 

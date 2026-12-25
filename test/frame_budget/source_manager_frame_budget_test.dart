@@ -19,6 +19,7 @@ import '../support/app_harness.dart';
 import '../support/navigation_budget.dart';
 import '../support/screenshot.dart';
 import '../support/source_manager_fixture.dart';
+import '../support/opener.dart';
 
 void main() {
   setUpAll(loadScreenshotFonts);
@@ -35,24 +36,13 @@ void main() {
     });
 
     for (final round in ['第一輪', '第二輪']) {
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(AppStyle.paper, Brightness.light),
-          home: Builder(
-            builder: (context) => Scaffold(
-              body: Center(
-                child: TextButton(
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const SourceManagerPage(),
-                    ),
-                  ),
-                  child: const Text('打開書源管理'),
-                ),
-              ),
-            ),
-          ),
+      await pumpOpener(
+        tester,
+        (context) => Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => const SourceManagerPage()),
         ),
+        label: '打開書源管理',
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
       );
       await tester.pump();
       await measureNavigation(

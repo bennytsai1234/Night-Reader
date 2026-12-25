@@ -17,6 +17,8 @@ import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/source_switch/source_switch_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/background_jobs.dart';
+
 /// 每個書源的網站：搜得到《夜雨》，目錄是第 1 到 10 章。[searches] 記下
 /// 搜了哪些書源；[gate] 給了就等它完成才回搜尋結果（模擬搜很久）。
 class _Sites extends BookSourceService {
@@ -96,17 +98,6 @@ class _Lease implements SourceSwitchOperationLease {
 
   @override
   void rolledBack() => didRollBack = true;
-}
-
-class _OtherJob implements BackgroundJob {
-  @override
-  void pauseFromSystem() {}
-
-  @override
-  void endFromSystem() {}
-
-  @override
-  void openFromNotification() {}
 }
 
 Book _book(String origin, {String name = '夜雨', bool shelf = true}) => Book(
@@ -356,7 +347,7 @@ void main() {
     () async {
       await launched();
       await shelve(_book('old'));
-      final other = _OtherJob();
+      final other = IdleBackgroundJob();
       work.begin(other, const BackgroundWorkStatus(title: '校驗書源', text: ''));
 
       await db.bookSourceDao.deleteByUrl('old');

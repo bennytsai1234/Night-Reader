@@ -62,19 +62,19 @@ class _Harness {
       ),
     );
     if (!started) model.start();
-    await settle(tester);
+    await _settle(tester);
   }
+}
 
-  /// 等假來源的非同步工作（讀圖、解碼）與畫面。
-  Future<void> settle(WidgetTester tester) async {
-    for (var i = 0; i < 4; i++) {
-      await waitForRealWork(
-        tester,
-        comicImagesSettled,
-        limit: const Duration(milliseconds: 30),
-      );
-      await tester.pump(const Duration(milliseconds: 300));
-    }
+/// 等假來源的非同步工作（讀圖、解碼）與畫面。
+Future<void> _settle(WidgetTester tester) async {
+  for (var i = 0; i < 4; i++) {
+    await waitForRealWork(
+      tester,
+      comicImagesSettled,
+      limit: const Duration(milliseconds: 30),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
   }
 }
 
@@ -135,14 +135,7 @@ void main() {
         ),
       );
       model.start();
-      for (var i = 0; i < 4; i++) {
-        await waitForRealWork(
-          tester,
-          comicImagesSettled,
-          limit: const Duration(milliseconds: 30),
-        );
-        await tester.pump(const Duration(milliseconds: 300));
-      }
+      await _settle(tester);
     }
 
     ComicStripModel modelOf() => ComicStripModel(
@@ -218,7 +211,7 @@ void main() {
     expect(harness.source.requestedChapters, [1, 2, 0, 3]);
 
     await tester.drag(find.byType(ComicStripView), const Offset(0, -1200));
-    await harness.settle(tester);
+    await _settle(tester);
     expect(harness.last.chapterIndex, 2);
   });
 
@@ -226,7 +219,7 @@ void main() {
     final harness = _Harness(FakeComicSource(pagesPerChapter: 2));
     await harness.pump(tester);
     await tester.drag(find.byType(ComicStripView), const Offset(0, 700));
-    await harness.settle(tester);
+    await _settle(tester);
     expect(find.text('已達盡頭'), findsOneWidget);
     expect(find.text('這一章：'), findsOneWidget);
     expect(harness.source.requestedChapters, isNot(contains(-1)));
@@ -240,11 +233,11 @@ void main() {
     expect(find.text('這張圖載不到'), findsOneWidget);
     expect(find.text('圖抓不到'), findsOneWidget);
     await tester.tap(find.text('用網頁開啟'));
-    await harness.settle(tester);
+    await _settle(tester);
     expect(opened, ['https://example.com/0/0-0.png']);
     source.failingPages.clear();
     await tester.tap(find.text('重試'));
-    await harness.settle(tester);
+    await _settle(tester);
     expect(find.text('這張圖載不到'), findsNothing);
     expect(harness.last, const ComicLocation(0, 0));
   });
@@ -267,7 +260,7 @@ void main() {
     expect(find.text('用網頁開啟'), findsOneWidget);
     expect(find.text('重試'), findsNothing);
     await tester.tap(find.text('前往驗證'));
-    await harness.settle(tester);
+    await _settle(tester);
     expect(find.text('這張圖載不到'), findsNothing);
   });
 
@@ -279,7 +272,7 @@ void main() {
 
     source.failingChapters.clear();
     await tester.tap(find.text('重試'));
-    await harness.settle(tester);
+    await _settle(tester);
     expect(find.textContaining('抓不到'), findsNothing);
     expect(harness.last, const ComicLocation(0, 0));
   });
@@ -304,7 +297,7 @@ void main() {
     expect(find.text('重試'), findsNothing);
 
     await tester.tap(find.text('登入'));
-    await harness.settle(tester);
+    await _settle(tester);
     expect(runs, 1);
     // 重抓錨點那一話，放上去後先拿後面兩話。
     expect(source.requestedChapters, [0, 0, 1, 2]);
@@ -323,12 +316,12 @@ void main() {
       ),
     );
     await tester.tap(find.text('登入'));
-    await harness.settle(tester);
+    await _settle(tester);
     expect(source.requestedChapters, [0]);
     expect(find.text('登入'), findsNothing);
 
     await tester.tap(find.text('重試'));
-    await harness.settle(tester);
+    await _settle(tester);
     expect(source.requestedChapters, [0, 0]);
     expect(find.text('登入'), findsOneWidget);
     expect(find.text('重試'), findsNothing);
@@ -366,13 +359,13 @@ void main() {
     await harness.pump(tester);
 
     await tester.drag(find.byType(ComicStripView), const Offset(0, -300));
-    await harness.settle(tester);
+    await _settle(tester);
     final before = _scrollPixels(tester);
     final location = harness.last;
 
     // 第一張的圖到了：比例 2.0，比骨架的 1.42 高。
     source.pageGates[(0, 0)]!.complete();
-    await harness.settle(tester);
+    await _settle(tester);
     final grew = 400 * (2.0 - ComicStripModel.defaultAspectRatio);
     expect(_scrollPixels(tester), closeTo(before + grew, 0.5));
     expect(harness.last.pageIndex, location.pageIndex);
@@ -406,7 +399,7 @@ void main() {
 
     // 圖的比例 2.0，骨架是 1.42：圖高 800，一半是 400。
     source.pageGates[(0, 0)]!.complete();
-    await harness.settle(tester);
+    await _settle(tester);
     expect(_scrollPixels(tester), closeTo(400, 0.5));
     expect(harness.last.pageIndex, 0);
     expect(harness.last.fraction, closeTo(0.5, 0.001));
@@ -423,12 +416,12 @@ void main() {
         .state<ScrollableState>(find.byType(Scrollable))
         .position
         .jumpTo(4100);
-    await harness.settle(tester);
+    await _settle(tester);
     expect(harness.last.pageIndex, 10);
     expect(harness.last.fraction, closeTo(0.25, 0.001));
 
     tester.view.physicalSize = const Size(800, 800);
-    await harness.settle(tester);
+    await _settle(tester);
 
     expect(harness.last.pageIndex, 10);
     expect(harness.last.fraction, closeTo(0.25, 0.001));
@@ -445,7 +438,7 @@ void main() {
         .state<ScrollableState>(find.byType(Scrollable))
         .position
         .jumpTo(4100);
-    await harness.settle(tester);
+    await _settle(tester);
     await tester.fling(
       find.byType(ComicStripView),
       const Offset(0, -300),
@@ -487,13 +480,13 @@ void main() {
         .position;
     // 第 1 話的 3 張各高 600：換章分隔從 1800 開始。
     position.jumpTo(1800);
-    await harness.settle(tester);
+    await _settle(tester);
     final height = tester.getSize(separator).height;
     position.jumpTo(1800 + height / 2);
-    await harness.settle(tester);
+    await _settle(tester);
 
     tester.view.physicalSize = const Size(800, 400);
-    await harness.settle(tester);
+    await _settle(tester);
 
     // 轉之前分隔在畫面頂端的中間：轉之後分隔留在頂端、還在中間，不是把
     // 分隔捲過去、停在下一話第一張的頂端。

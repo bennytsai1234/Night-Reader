@@ -16,6 +16,7 @@ import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 
 import '../../support/app_harness.dart';
 import '../../support/navigation_budget.dart';
+import '../../support/reader_menu.dart';
 
 const _bookName = '本地測試';
 
@@ -58,14 +59,6 @@ Future<Book> _seedWrongCharsetBook(WidgetTester tester) async {
   return book;
 }
 
-Future<void> _openMore(WidgetTester tester) async {
-  final more = find.byTooltip('更多');
-  await tester.tap(
-    more.evaluate().isNotEmpty ? more.last : find.bySemanticsLabel('更多').last,
-  );
-  await settle(tester, const Duration(milliseconds: 600));
-}
-
 void main() {
   setUpAll(() async {
     _dir = await Directory.systemTemp.createTemp('reader_local_charset');
@@ -93,7 +86,7 @@ void main() {
     await openReader(tester, _bookName);
     await showReaderMenu(tester);
 
-    await _openMore(tester);
+    await openReaderMore(tester);
     expect(find.text('設定編碼'), findsOneWidget);
     await tester.tap(find.text('設定編碼'));
     await settle(tester, const Duration(milliseconds: 600));
@@ -179,7 +172,7 @@ void main() {
     await openReader(tester);
     await showReaderMenu(tester);
 
-    await _openMore(tester);
+    await openReaderMore(tester);
     final row = find.text('設定編碼');
     await tester.scrollUntilVisible(
       row,

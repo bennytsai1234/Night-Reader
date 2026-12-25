@@ -8,6 +8,7 @@ import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/source_check/check_source_service.dart';
 import 'package:night_reader/core/source_check/source_check_isolate.dart';
+import 'package:night_reader/core/source_check/source_check_verdict.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// 校驗寫回結果時，書源在校驗途中被別處改了或刪了（發現頁的編輯、刪除，
@@ -44,17 +45,7 @@ void main() {
     final checked = BookSource.fromJson(source.toJson())
       ..removeInvalidGroups()
       ..removeErrorComment()
-      ..addHealthGroups(
-        const SourceRuntimeHealth(
-          category: SourceHealthCategory.searchBroken,
-          label: searchBrokenSourceGroupTag,
-          description: '搜尋規則已失效',
-          allowsSearch: false,
-          allowsReading: true,
-          cleanupCandidate: false,
-          quarantined: false,
-        ),
-      )
+      ..addHealthGroups(searchRuleBrokenHealth)
       ..addErrorComment('搜尋連結規則為空')
       ..bookSourceType = 2
       ..lastUpdateTime = 99;

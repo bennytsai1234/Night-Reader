@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/dao/download_dao.dart';
@@ -14,11 +12,11 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
-import 'package:provider/provider.dart';
 
 import '../../support/app_harness.dart';
 import '../../support/drag_reorder.dart';
 import '../../support/screenshot.dart';
+import '../../support/download_manager.dart';
 
 /// 下載服務是單例，整個檔只載入一次（第二次不會再通知載入完成）。
 DownloadService? _service;
@@ -28,12 +26,7 @@ Future<DownloadService> loadService(WidgetTester tester) async {
   late DownloadService service;
   await tester.runAsync(() async {
     await setUpApp();
-    service = DownloadService();
-    final loaded = Completer<void>();
-    void onLoaded() => loaded.complete();
-    service.addListener(onLoaded);
-    await loaded.future;
-    service.removeListener(onLoaded);
+    service = await openDownloadService();
   });
   return _service = service;
 }
@@ -59,15 +52,7 @@ void main() {
       ),
     ]);
     service.update();
-    await tester.pumpWidget(
-      ChangeNotifierProvider<DownloadService>.value(
-        value: service,
-        child: MaterialApp(
-          theme: buildAppTheme(AppStyle.paper, Brightness.light),
-          home: const DownloadManagerPage(),
-        ),
-      ),
-    );
+    await pumpDownloadManager(tester, service);
     await tester.pumpAndSettle();
     final rebuilt = <Widget>[];
     final previous = debugOnRebuildDirtyWidget;
@@ -130,15 +115,7 @@ void main() {
         }
       });
       service.update();
-      await tester.pumpWidget(
-        ChangeNotifierProvider<DownloadService>.value(
-          value: service,
-          child: MaterialApp(
-            theme: buildAppTheme(AppStyle.paper, Brightness.light),
-            home: const DownloadManagerPage(),
-          ),
-        ),
-      );
+      await pumpDownloadManager(tester, service);
       await tester.pumpAndSettle();
       addTearDown(() {
         service
@@ -238,15 +215,7 @@ void main() {
     }
     addTearDown(service.tasks.clear);
     service.update();
-    await tester.pumpWidget(
-      ChangeNotifierProvider<DownloadService>.value(
-        value: service,
-        child: MaterialApp(
-          theme: buildAppTheme(AppStyle.paper, Brightness.light),
-          home: const DownloadManagerPage(),
-        ),
-      ),
-    );
+    await pumpDownloadManager(tester, service);
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('更多'));
     await tester.pumpAndSettle();
@@ -290,12 +259,7 @@ void main() {
     ]);
     service.update();
     final theme = buildAppTheme(AppStyle.kraft, Brightness.light);
-    await tester.pumpWidget(
-      ChangeNotifierProvider<DownloadService>.value(
-        value: service,
-        child: MaterialApp(theme: theme, home: const DownloadManagerPage()),
-      ),
-    );
+    await pumpDownloadManager(tester, service, theme: theme);
     await tester.pumpAndSettle();
 
     final line = tester
@@ -390,15 +354,7 @@ void main() {
         task('丙書', DownloadTask.statusPaused),
       ]);
     service.update();
-    await tester.pumpWidget(
-      ChangeNotifierProvider<DownloadService>.value(
-        value: service,
-        child: MaterialApp(
-          theme: buildAppTheme(AppStyle.paper, Brightness.light),
-          home: const DownloadManagerPage(),
-        ),
-      ),
-    );
+    await pumpDownloadManager(tester, service);
     await tester.pumpAndSettle();
 
     // 已完成的任務以前刪了什麼都不說；現在也有提示與「復原」。

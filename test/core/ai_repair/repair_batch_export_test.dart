@@ -8,12 +8,7 @@ import 'package:night_reader/core/ai_repair/repair_batch_export.dart';
 import 'package:night_reader/core/ai_repair/source_repair_batch.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 
-const _service = (
-  baseUrl: 'https://ai.example/v1',
-  apiKey: 'k',
-  model: 'm',
-  effort: '',
-);
+import '../../support/fake_ai.dart';
 
 void main() {
   late Directory directory;
@@ -28,7 +23,7 @@ void main() {
         BookSource(bookSourceUrl: 'https://a.example', bookSourceName: '甲'),
         BookSource(bookSourceUrl: 'https://b.example', bookSourceName: '乙'),
       ],
-      service: _service,
+      service: testAiService,
     )..tokensUsed = 1234;
     final repaired = batch.items.first;
     repaired
@@ -37,7 +32,7 @@ void main() {
       ..tokens = 1234
       ..session = AiRepairSession(
         source: repaired.source,
-        service: _service,
+        service: testAiService,
         logDirectory: () async => directory,
       );
     repaired.session!.log

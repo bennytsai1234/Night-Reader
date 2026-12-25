@@ -7,9 +7,24 @@ import 'package:night_reader/features/reader/chapter/reader_content.dart';
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
 import 'package:night_reader/features/reader/text_view/overlay/selection_service.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
+import 'package:night_reader/features/reader/text_view/text/text_preprocessor.dart';
 
 import '../../support/app_harness.dart';
 import '../../support/navigation_budget.dart';
+
+/// 從閱讀器選單的「更多」按「書籤」，等它存好。
+Future<void> addBookmark(WidgetTester tester) async {
+  await showReaderMenu(tester);
+  await tester.tap(find.byTooltip('更多').last);
+  await settle(tester, const Duration(milliseconds: 600));
+  await tester.tap(find.text('書籤'));
+  for (var i = 0; i < 20; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+}
 
 /// 閱讀器「更多」的「書籤」：在畫面頂端那一句的開頭留一個，和在那裡選字
 /// 按「書籤」存的是同一筆（章、章內位置、錨點、摘錄都一樣）。
@@ -34,23 +49,22 @@ void main() {
         : paragraph.end - 1;
 
     // 在同一個位置選一個字按「書籤」，存下來的會是什麼。
-    final blocks = _blocksOf(content);
+    final blocks = await const TextPreprocessor(useIsolate: false).process(
+      ChapterText(
+        id: content.chapterIndex,
+        title: content.title,
+        paragraphs: content.paragraphs,
+        displayText: content.displayText,
+        contentHash: content.contentHash,
+      ),
+    );
     final selected = ReaderTextSelection(
       blocks: blocks,
       epoch: LayoutEpoch.initial,
       range: ChapterTextRange(offset, offset + 1),
     ).asBookmark;
 
-    await showReaderMenu(tester);
-    await tester.tap(find.byTooltip('更多').last);
-    await settle(tester, const Duration(milliseconds: 600));
-    await tester.tap(find.text('書籤'));
-    for (var i = 0; i < 20; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-      await tester.pump(const Duration(milliseconds: 50));
-    }
+    await addBookmark(tester);
 
     final saved = (await tester.runAsync(getIt<BookmarkDao>().getAll))!.single;
     expect(saved.chapterIndex, selected.location.chapterIndex);
@@ -61,16 +75,7 @@ void main() {
     expect(find.text('已加入書籤'), findsOneWidget);
 
     // 同一句再按一次：不再存，說已經有了。
-    await showReaderMenu(tester);
-    await tester.tap(find.byTooltip('更多').last);
-    await settle(tester, const Duration(milliseconds: 600));
-    await tester.tap(find.text('書籤'));
-    for (var i = 0; i < 20; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-      await tester.pump(const Duration(milliseconds: 50));
-    }
+    await addBookmark(tester);
     expect(await tester.runAsync(getIt<BookmarkDao>().getAll), hasLength(1));
     // 叫出選單那一下點在提示外面，「復原」已經收起，說已經有了的提示直接顯示。
     expect(find.text('復原'), findsNothing);
@@ -98,43 +103,4 @@ void main() {
   }
   final end = content.displayText.length;
   return (start: end - content.paragraphs.last.length, end: end, offset: end);
-}
-
-/// 和閱讀器排出來的一樣：標題一塊，每段正文一塊（插圖不影響段落範圍）。
-ChapterBlocks _blocksOf(ReaderContent content) {
-  final blocks = <ChapterBlock>[];
-  if (content.title.isNotEmpty) {
-    blocks.add(
-      ChapterBlock(
-        key: BlockKey(chapterIndex: content.chapterIndex, blockIndex: 0),
-        text: content.title,
-        charRange: ChapterTextRange(0, content.title.length),
-        sourceParagraphIndex: -1,
-        isTitle: true,
-      ),
-    );
-  }
-  var start = content.bodyStartOffset;
-  for (var i = 0; i < content.paragraphs.length; i++) {
-    final paragraph = content.paragraphs[i];
-    blocks.add(
-      ChapterBlock(
-        key: BlockKey(
-          chapterIndex: content.chapterIndex,
-          blockIndex: blocks.length,
-        ),
-        text: paragraph,
-        charRange: ChapterTextRange(start, start + paragraph.length),
-        sourceParagraphIndex: i,
-      ),
-    );
-    start += paragraph.length + 2;
-  }
-  return ChapterBlocks(
-    chapterIndex: content.chapterIndex,
-    title: content.title,
-    displayText: content.displayText,
-    contentHash: content.contentHash,
-    blocks: blocks,
-  );
 }

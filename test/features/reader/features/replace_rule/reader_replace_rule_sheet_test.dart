@@ -10,6 +10,8 @@ import 'package:night_reader/features/reader/features/replace_rule/reader_replac
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 
+import '../../../../support/settle_io.dart';
+
 void main() {
   late AppDatabase db;
   late ReplaceRuleDao dao;
@@ -22,14 +24,8 @@ void main() {
   tearDown(() => db.close());
 
   /// 讀資料庫與試跑的 isolate 都是真的非同步，和假時鐘輪流推進。
-  Future<void> settle(WidgetTester tester) async {
-    for (var i = 0; i < 6; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 50)),
-      );
-      await tester.pump();
-    }
-  }
+  Future<void> settle(WidgetTester tester) =>
+      settleIo(tester, rounds: 6, wait: const Duration(milliseconds: 50));
 
   Future<void> openSheet(
     WidgetTester tester, {

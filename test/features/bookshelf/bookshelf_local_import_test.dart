@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/native.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/app_database.dart';
@@ -26,6 +25,7 @@ import 'package:path_provider_platform_interface/path_provider_platform_interfac
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../test_helper.dart';
+import '../../support/opener.dart';
 
 class _DirPathProvider extends PathProviderPlatform {
   _DirPathProvider(this.path);
@@ -383,20 +383,15 @@ void main() {
 
   testWidgets('更新的提示框：按「更新」是更新，按「另加一本」或關掉是另加', (tester) async {
     final answers = <bool>[];
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () async => answers.add(
-              await askLocalBookUpdate(
-                context,
-                Book(bookUrl: 'local://連載.txt', name: '連載', author: '某人'),
-              ),
-            ),
-            child: const Text('匯入'),
-          ),
+    await pumpOpener(
+      tester,
+      (context) async => answers.add(
+        await askLocalBookUpdate(
+          context,
+          Book(bookUrl: 'local://連載.txt', name: '連載', author: '某人'),
         ),
       ),
+      label: '匯入',
     );
 
     for (final label in ['更新', '另加一本']) {

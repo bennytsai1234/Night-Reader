@@ -136,45 +136,43 @@ Future<String> _sourceJs(Map<String, dynamic> sourceJson, String code) =>
       }
     });
 
-/// 在書源 isolate 裡照書源校驗的方式記請求與回應，抓 [chapterUrl] 的正文；
-/// 傳回記下的行與看起來是暫時性失敗的回應數。
+/// 在書源 isolate 裡抓 [chapterUrl] 的正文，請求與回應記進 [log]。
+Future<void> _logContentRequests(
+  RequestLog log,
+  Map<String, dynamic> sourceJson,
+  String chapterUrl,
+) {
+  final source = BookSource.fromJson(sourceJson);
+  return log.run(
+    () => BookSourceService().getContent(
+      source,
+      Book(bookUrl: chapterUrl, origin: source.bookSourceUrl),
+      BookChapter(title: '第一章', url: chapterUrl, bookUrl: chapterUrl),
+    ),
+  );
+}
+
+/// 照書源校驗的方式記；傳回記下的行與看起來是暫時性失敗的回應數。
 Future<(List<String>, int)> _contentRequestLogInSourceIsolate(
   Map<String, dynamic> sourceJson,
   String chapterUrl,
 ) => _onTestServer((_) async {
-  final source = BookSource.fromJson(sourceJson);
-  final book = Book(bookUrl: chapterUrl, origin: source.bookSourceUrl);
   final log = RequestLog(responsePreview: RequestLog.diagnosisPreview);
-  await log.run(
-    () => BookSourceService().getContent(
-      source,
-      book,
-      BookChapter(title: '第一章', url: chapterUrl, bookUrl: chapterUrl),
-    ),
-  );
+  await _logContentRequests(log, sourceJson, chapterUrl);
   return (log.lines, log.transientResponses);
 });
 
-/// 同 [_contentRequestLogInSourceIsolate]，照 AI 修書源試抓的方式記：網頁
-/// 精簡過給 AI 看，另外留整頁原文；傳回兩份。
+/// 照 AI 修書源試抓的方式記：網頁精簡過給 AI 看，另外留整頁原文；傳回兩份。
 Future<(List<String>, List<LoggedPage>)> _probeRequestLogInSourceIsolate(
   Map<String, dynamic> sourceJson,
   String chapterUrl,
 ) => _onTestServer((_) async {
-  final source = BookSource.fromJson(sourceJson);
-  final book = Book(bookUrl: chapterUrl, origin: source.bookSourceUrl);
   final log = RequestLog(
     responsePreview: 6000,
     digestPages: true,
     keepPages: true,
   );
-  await log.run(
-    () => BookSourceService().getContent(
-      source,
-      book,
-      BookChapter(title: '第一章', url: chapterUrl, bookUrl: chapterUrl),
-    ),
-  );
+  await _logContentRequests(log, sourceJson, chapterUrl);
   return (log.lines, log.pages);
 });
 
@@ -194,15 +192,15 @@ Future<String> _cookieStoreInSourceIsolate(String url) =>
 const _gbkScript = 'function gbkGreet() { return "夜裡讀書，窗外下著小雨，一盞燈陪我讀完這一章。"; }';
 const _gbkGreeting = '夜裡讀書，窗外下著小雨，一盞燈陪我讀完這一章。';
 
-/// 在書源 isolate 用規則 JS 的 `java.cacheFile` 抓 [url]，自己接住丟出的錯誤：
-/// 回 `returned`（拿到內容或空字串）或 `threw`。
-Future<String> _cacheFileCaught(String url, {CancelToken? cancelToken}) =>
+/// 在書源 isolate 跑規則 JS 的 [call]，自己接住丟出的錯誤：回 `returned`
+/// （拿到內容、空字串或錯誤文字）或 `threw`。
+Future<String> _callCaught(String call, {CancelToken? cancelToken}) =>
     _onTestServer((_) async {
       final engine = JsEngine();
       try {
         return '${engine.evaluate('''
           var got;
-          try { java.cacheFile("$url"); got = "returned"; }
+          try { $call; got = "returned"; }
           catch (e) { got = "threw"; }
           got
         ''')}';
@@ -211,22 +209,11 @@ Future<String> _cacheFileCaught(String url, {CancelToken? cancelToken}) =>
       }
     }, cancelToken: cancelToken);
 
-/// 在書源 isolate 用規則 JS 的 `java.ajax` 抓 [url]，自己接住丟出的錯誤：
-/// 回 `returned`（拿到結果或錯誤文字）或 `threw`。
+Future<String> _cacheFileCaught(String url, {CancelToken? cancelToken}) =>
+    _callCaught('java.cacheFile("$url")', cancelToken: cancelToken);
+
 Future<String> _ajaxCaught(String url, {CancelToken? cancelToken}) =>
-    _onTestServer((_) async {
-      final engine = JsEngine();
-      try {
-        return '${engine.evaluate('''
-          var got;
-          try { java.ajax("$url"); got = "returned"; }
-          catch (e) { got = "threw"; }
-          got
-        ''')}';
-      } finally {
-        engine.dispose();
-      }
-    }, cancelToken: cancelToken);
+    _callCaught('java.ajax("$url")', cancelToken: cancelToken);
 
 /// 在書源 isolate 用規則 JS 的 [call]（`java.connect`、`java.get` 這類交回
 /// 回應物件的呼叫）抓網址，自己接住丟出的錯誤：拿到回應時回

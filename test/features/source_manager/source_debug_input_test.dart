@@ -9,6 +9,7 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 
 import '../../test_helper.dart';
 import '../../support/alert_action.dart';
+import '../../support/opener.dart';
 
 /// 除錯前問關鍵字，同 Legado `BookSourceDebugActivity`：預先填校驗關鍵字，
 /// 校驗關鍵字與第一個發現分類點了就用它除錯。
@@ -23,23 +24,16 @@ void main() {
     List<ExploreKind> kinds = const [],
   }) async {
     pushed.clear();
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        navigatorObservers: [_Pushes(pushed)],
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: TextButton(
-              onPressed: () => SourceManagerDialogs.showDebugInput(
-                context,
-                source,
-                loadExploreKinds: (_) async => kinds,
-              ),
-              child: const Text('除錯'),
-            ),
-          ),
-        ),
+    await pumpOpener(
+      tester,
+      (context) => SourceManagerDialogs.showDebugInput(
+        context,
+        source,
+        loadExploreKinds: (_) async => kinds,
       ),
+      label: '除錯',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
+      navigatorObservers: [_Pushes(pushed)],
     );
     await tester.tap(find.text('除錯'));
     await tester.pumpAndSettle();

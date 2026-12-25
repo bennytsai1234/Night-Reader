@@ -10,7 +10,6 @@ import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
-import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/features/reader/features/highlight/reader_highlight_sheet.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
@@ -19,26 +18,6 @@ import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import '../../../support/app_harness.dart';
 import '../../../support/large_text.dart';
 import '../../../support/login_wall_seeds.dart';
-
-final _rules = [
-  ReplaceRule(
-    id: 1,
-    name: '移除每一章結尾的作者閒話與活動公告',
-    group: '廣告',
-    pattern: r'(?m)^【(?:閒話區|作者閒話區)】[^\r\n]*$',
-    scope: '夜雨聽書',
-    order: 1,
-  ),
-  ReplaceRule(
-    id: 2,
-    name: '錯字',
-    pattern: '夜語',
-    replacement: '夜雨',
-    isRegex: false,
-    isEnabled: false,
-    order: 2,
-  ),
-];
 
 final _highlight = Highlight(
   id: 1,
@@ -79,7 +58,7 @@ Future<void> _seed() async {
     ),
   ]);
   await getIt<BookSourceDao>().upsert(lockedSource());
-  await getIt<ReplaceRuleDao>().upsertAll(_rules);
+  await getIt<ReplaceRuleDao>().upsertAll(sampleReplaceRules);
   await getIt<BookmarkDao>().upsertAll([
     Bookmark(
       id: 1,

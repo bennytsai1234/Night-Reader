@@ -91,6 +91,14 @@ Map<BlockKey, double> _worldTops(WidgetTester tester) {
   return tops;
 }
 
+/// 等捲動停妥，讀出存進書裡的位置。
+Future<ReaderLocation> _savedPlace(ReaderInteractionHarness reader) async {
+  await reader.viewport.settleScroll!();
+  return ReaderLocation.fromJson(
+    jsonDecode(reader.runtime.book.readerAnchorJson!) as Map<String, dynamic>,
+  );
+}
+
 /// 先捲 [jump]，再拖 [drag] 停住離開；回傳停住時各段的位置與存下的完整
 /// 錨點。
 Future<(Map<BlockKey, double>, ReaderLocation)> _stopAndLeave(
@@ -111,10 +119,7 @@ Future<(Map<BlockKey, double>, ReaderLocation)> _stopAndLeave(
   final before = _worldTops(tester);
   await gesture.cancel();
   await tester.pumpAndSettle(_step);
-  await reader.viewport.settleScroll!();
-  final saved = ReaderLocation.fromJson(
-    jsonDecode(reader.runtime.book.readerAnchorJson!) as Map<String, dynamic>,
-  );
+  final saved = await _savedPlace(reader);
   return (before, saved);
 }
 
@@ -184,11 +189,7 @@ void main() {
       await tester.pumpAndSettle(_step);
       final before = _worldTops(tester);
       expect(before.keys.map((key) => key.chapterIndex), containsAll([0, 1]));
-      await reader.viewport.settleScroll!();
-      final saved = ReaderLocation.fromJson(
-        jsonDecode(reader.runtime.book.readerAnchorJson!)
-            as Map<String, dynamic>,
-      );
+      final saved = await _savedPlace(reader);
       await _open(tester, reader, at: saved);
       _expectSamePlace(before, _worldTops(tester));
       expect(saved.chapterIndex, 1);
@@ -213,10 +214,7 @@ void main() {
       next.value - viewport.top,
       lessThan(AnchorManager.anchorOffsetInViewport(viewport.height)),
     );
-    await reader.viewport.settleScroll!();
-    final saved = ReaderLocation.fromJson(
-      jsonDecode(reader.runtime.book.readerAnchorJson!) as Map<String, dynamic>,
-    );
+    final saved = await _savedPlace(reader);
     expect(saved.chapterIndex, 0);
   });
 
@@ -237,10 +235,7 @@ void main() {
     await _open(tester, reader, at: saved);
     _expectSamePlace(before, _worldTops(tester));
     // 再存一次重開也不動。
-    await reader.viewport.settleScroll!();
-    final again = ReaderLocation.fromJson(
-      jsonDecode(reader.runtime.book.readerAnchorJson!) as Map<String, dynamic>,
-    );
+    final again = await _savedPlace(reader);
     await _open(tester, reader, at: again);
     _expectSamePlace(before, _worldTops(tester));
   });

@@ -3,13 +3,11 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
-import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/features/book_detail/book_detail_page.dart';
 import 'package:night_reader/features/book_detail/book_detail_provider.dart';
 import 'package:night_reader/features/book_detail/widgets/book_info_header.dart';
@@ -19,6 +17,9 @@ import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:provider/provider.dart';
+
+import '../../support/book_detail_fakes.dart';
+import '../../support/source_daos.dart';
 
 /// 詳情讀的書：可以換成閱讀器寫回來的那一份。
 class _StoredBookDao extends Fake implements BookDao {
@@ -51,11 +52,6 @@ class _StoredChapterDao extends Fake implements ChapterDao {
       List<BookChapter>.of(_chapters);
 }
 
-class _NoSourceDao extends Fake implements BookSourceDao {
-  @override
-  Future<BookSource?> getByUrl(String url) async => null;
-}
-
 void main() {
   const bookUrl = 'https://s.example/book/1';
   const chapterCount = 40;
@@ -75,20 +71,14 @@ void main() {
     totalChapterNum: chapterCount,
   )..isInBookshelf = true;
 
-  void register<T extends Object>(T instance) {
-    final getIt = GetIt.instance;
-    if (getIt.isRegistered<T>()) getIt.unregister<T>();
-    getIt.registerSingleton<T>(instance);
-  }
-
   /// 開詳情、等載入完成，回傳這一頁的 Provider。
   Future<BookDetailProvider> pumpDetail(WidgetTester tester) async {
     tester.view.physicalSize = const Size(1080, 2340);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
     bookDao = _StoredBookDao(bookWith());
-    register<BookDao>(bookDao);
-    register<ChapterDao>(
+    replaceSingleton<BookDao>(bookDao);
+    replaceSingleton<ChapterDao>(
       _StoredChapterDao([
         for (var i = 0; i < chapterCount; i++)
           BookChapter(
@@ -99,7 +89,7 @@ void main() {
           ),
       ]),
     );
-    register<BookSourceDao>(_NoSourceDao());
+    replaceSingleton<BookSourceDao>(SingleSourceDao(null));
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(AppStyle.paper, Brightness.light),

@@ -3,24 +3,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/reader/screen/reader_volume_keys.dart';
 
+import '../../support/volume_keys.dart';
+
 // MainActivity 的攔截狀態只看閱讀器最後送的值；這裡記下送了什麼，
 // 並代替原生端送「Activity 重建了」的通知。
 void main() {
-  const channel = MethodChannel('night_reader/reader_device');
-  TestDefaultBinaryMessenger messenger() =>
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-  final paging = <bool>[];
-
-  setUp(() {
-    paging.clear();
-    messenger().setMockMethodCallHandler(channel, (call) async {
-      if (call.method == 'setVolumeKeyPaging') {
-        paging.add(call.arguments as bool);
-      }
-      return null;
-    });
-  });
-  tearDown(() => messenger().setMockMethodCallHandler(channel, null));
+  final paging = recordVolumeKeyPaging();
 
   Widget reader({required bool enabled, Key? key}) => MaterialApp(
     home: ReaderVolumeKeys(
@@ -46,11 +34,7 @@ void main() {
     await tester.pumpWidget(reader(enabled: true));
     expect(paging, [true]);
 
-    await messenger().handlePlatformMessage(
-      channel.name,
-      channel.codec.encodeMethodCall(const MethodCall('volumeKeyReset')),
-      (_) {},
-    );
+    await sendFromReaderDevice(const MethodCall('volumeKeyReset'));
     expect(paging, [true, true]);
 
     await tester.pumpWidget(const SizedBox());

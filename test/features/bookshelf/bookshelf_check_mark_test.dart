@@ -12,12 +12,24 @@ void main() {
     author: '作者',
   );
 
-  Widget host({required bool selecting}) => MaterialApp(
+  Widget host({
+    required bool selecting,
+    bool selected = false,
+    bool animate = true,
+  }) => MaterialApp(
+    builder: (context, child) => MediaQuery(
+      data: MediaQuery.of(context).copyWith(disableAnimations: !animate),
+      child: child!,
+    ),
     home: Scaffold(
       body: Center(
         child: SizedBox(
           width: 360,
-          child: BookshelfListCard(book: book, selecting: selecting),
+          child: BookshelfListCard(
+            book: book,
+            selecting: selecting,
+            selected: selected,
+          ),
         ),
       ),
     ),
@@ -57,20 +69,8 @@ void main() {
   testWidgets('the tick and the card tint change together with the fill', (
     tester,
   ) async {
-    Widget card({required bool selected}) => MaterialApp(
-      home: Scaffold(
-        body: Center(
-          child: SizedBox(
-            width: 360,
-            child: BookshelfListCard(
-              book: book,
-              selecting: true,
-              selected: selected,
-            ),
-          ),
-        ),
-      ),
-    );
+    Widget card({required bool selected}) =>
+        host(selecting: true, selected: selected);
     double tickShown() => tester
         .widget<FadeTransition>(
           find
@@ -109,42 +109,21 @@ void main() {
   });
 
   group('with animations turned off', () {
-    Widget card({
-      required bool selecting,
-      bool selected = false,
-      bool disable = true,
-    }) => MaterialApp(
-      builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(context).copyWith(disableAnimations: disable),
-        child: child!,
-      ),
-      home: Scaffold(
-        body: Center(
-          child: SizedBox(
-            width: 360,
-            child: BookshelfListCard(
-              book: book,
-              selecting: selecting,
-              selected: selected,
-            ),
-          ),
-        ),
-      ),
-    );
-
     testWidgets('selecting lands the slot, tick and tint at once', (
       tester,
     ) async {
-      await tester.pumpWidget(card(selecting: false));
-      await tester.pumpWidget(card(selecting: true));
+      await tester.pumpWidget(host(selecting: false, animate: false));
+      await tester.pumpWidget(host(selecting: true, animate: false));
       await tester.pump();
       expect(tester.hasRunningAnimations, isFalse);
 
-      await tester.pumpWidget(card(selecting: true, selected: true));
+      await tester.pumpWidget(
+        host(selecting: true, selected: true, animate: false),
+      );
       await tester.pump();
       expect(tester.hasRunningAnimations, isFalse);
 
-      await tester.pumpWidget(card(selecting: false));
+      await tester.pumpWidget(host(selecting: false, animate: false));
       await tester.pump();
       expect(tester.hasRunningAnimations, isFalse);
     });
@@ -152,15 +131,15 @@ void main() {
     testWidgets('turning animations off mid-change lands it at once', (
       tester,
     ) async {
-      await tester.pumpWidget(card(selecting: true, disable: false));
+      await tester.pumpWidget(host(selecting: true));
       await tester.pumpAndSettle();
-      await tester.pumpWidget(
-        card(selecting: true, selected: true, disable: false),
-      );
+      await tester.pumpWidget(host(selecting: true, selected: true));
       await tester.pump(AppMotion.menu ~/ 4);
       expect(tester.hasRunningAnimations, isTrue);
 
-      await tester.pumpWidget(card(selecting: true, selected: true));
+      await tester.pumpWidget(
+        host(selecting: true, selected: true, animate: false),
+      );
       await tester.pump();
       expect(tester.hasRunningAnimations, isFalse);
     });

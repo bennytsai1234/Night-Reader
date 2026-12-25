@@ -16,6 +16,9 @@ import 'package:night_reader/features/source_manager/ai_repair/repair_runs.dart'
 import 'package:night_reader/features/source_manager/source_manager_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/background_jobs.dart';
+import '../../support/settle_io.dart';
+
 /// 可以把讀清單卡住的 DAO。[gate] 卡在讀之前；[hold] 開著時每一次讀先讀好、
 /// 回傳前各自卡在 [held] 的一個 completer，一個一個放行。
 class _GatedDao extends BookSourceDao {
@@ -102,30 +105,12 @@ class _NoFile extends PausedWorkFile {
   Future<void> close() async {}
 }
 
-class _Other implements BackgroundJob {
-  @override
-  void pauseFromSystem() {}
-
-  @override
-  void endFromSystem() {}
-
-  @override
-  void openFromNotification() {}
-}
-
 BookSource _source(String url, {int order = 0}) => BookSource(
   bookSourceUrl: url,
   bookSourceName: url,
   searchUrl: '/s?q={{key}}',
   customOrder: order,
 );
-
-Future<void> _until(bool Function() done) async {
-  for (var i = 0; i < 400 && !done(); i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 5));
-  }
-  expect(done(), isTrue, reason: '等不到');
-}
 
 void main() {
   late AppDatabase db;
@@ -168,7 +153,7 @@ void main() {
       mergeDuplicates: mergeDuplicates,
     );
     addTearDown(provider.dispose);
-    await _until(() => !provider.isLoading && provider.totalSourceCount > 0);
+    await waitUntil(() => !provider.isLoading && provider.totalSourceCount > 0);
     return provider;
   }
 
@@ -208,7 +193,7 @@ void main() {
     expect(provider.totalSourceCount, 0);
 
     merge.gate.complete();
-    await _until(() => !provider.isLoading);
+    await waitUntil(() => !provider.isLoading);
     expect(provider.totalSourceCount, 3);
     expect(provider.lastMergedDuplicates, 1);
     expect(provider.isMutationBusy, isFalse);
@@ -221,7 +206,7 @@ void main() {
 
     dao.hold = true;
     final deleting = provider.deleteSelected();
-    await _until(() => dao.held.length == 1);
+    await waitUntil(() => dao.held.length == 1);
     expect(provider.isMutationBusy, isTrue);
     expect(provider.isSourceLocked('https://b.example'), isTrue);
     expect(provider.canReorder, isFalse);
@@ -244,10 +229,10 @@ void main() {
 
     dao.hold = true;
     final deleting = provider.deleteSelected();
-    await _until(() => dao.held.length == 1);
+    await waitUntil(() => dao.held.length == 1);
     // 校驗做完、同步套用這類背景重讀，蓋過批次作業自己的重讀。
     final background = provider.loadSources(showLoading: false);
-    await _until(() => dao.held.length == 2);
+    await waitUntil(() => dao.held.length == 2);
 
     dao.held[0].complete();
     await deleting;
@@ -268,9 +253,9 @@ void main() {
 
     dao.hold = true;
     final importing = provider.importSources([_source('https://new.example')]);
-    await _until(() => dao.held.length == 1);
+    await waitUntil(() => dao.held.length == 1);
     final background = provider.loadSources(showLoading: false);
-    await _until(() => dao.held.length == 2);
+    await waitUntil(() => dao.held.length == 2);
 
     dao.held[0].complete();
     await importing;
@@ -304,8 +289,8 @@ void main() {
     provider.toggleSelect('https://c.example');
     await provider.deleteSelected();
 
-    await _until(() => !provider.isMutationBusy);
-    await _until(() => provider.totalSourceCount == 2);
+    await waitUntil(() => !provider.isMutationBusy);
+    await waitUntil(() => provider.totalSourceCount == 2);
     expect(await dao.getByUrl('https://a.example#copy'), isNull);
   });
 
@@ -325,7 +310,7 @@ void main() {
 
     dao.updating!.complete();
     await toggling;
-    await _until(() => provider.totalSourceCount == 3);
+    await waitUntil(() => provider.totalSourceCount == 3);
     expect(await dao.getByUrl('https://a.example#copy'), isNull);
     expect(
       (await dao.getByUrl('https://b.example'))!.enabled,
@@ -345,7 +330,7 @@ void main() {
           : merge.call(sources, preferredUrl: preferredUrl),
     );
     // AI 找書、自動換源這些做完不會讓書源管理重讀的工作。
-    final other = _Other();
+    final other = IdleBackgroundJob();
     BackgroundWork.instance.begin(
       other,
       const BackgroundWorkStatus(title: '自動換源', text: ''),
@@ -356,7 +341,7 @@ void main() {
     expect(provider.totalSourceCount, 4);
 
     BackgroundWork.instance.end(other);
-    await _until(() => provider.totalSourceCount == 3);
+    await waitUntil(() => provider.totalSourceCount == 3);
     expect(await dao.getByUrl('https://a.example#copy'), isNull);
   });
 
@@ -411,7 +396,7 @@ void main() {
 
       expect(await run.batch.deleteGone({'https://a.example'}), 1);
       expect(run.isRunning, isTrue);
-      await _until(() => provider.totalSourceCount == 2);
+      await waitUntil(() => provider.totalSourceCount == 2);
 
       gate.complete();
       await run.batch.completion;
@@ -430,8 +415,8 @@ void main() {
       run.pauseNow();
       gate.complete();
       await run.batch.completion;
-      await _until(() => run.isPaused);
-      await _until(
+      await waitUntil(() => run.isPaused);
+      await waitUntil(
         () => provider.allSources.any((s) => s.bookSourceName == '修好的'),
       );
     });
@@ -534,7 +519,7 @@ void main() {
 
     merge.gate.complete();
     await reload;
-    await _until(() => answered);
+    await waitUntil(() => answered);
     expect(opened, isNull);
     expect(await dao.getByUrl('https://a.example#copy'), isNull);
   });
@@ -572,7 +557,7 @@ void main() {
     // 校驗做完、同步套用這類背景重讀，正好在第一次讀清單併重複書源時開始。
     dao.hold = true;
     final reload = provider.loadSources(showLoading: false);
-    await _until(() => dao.held.length == 1);
+    await waitUntil(() => dao.held.length == 1);
     // 讀到的是併之前的清單，回來時還在併。
     dao.hold = false;
     dao.held.single.complete();
@@ -581,7 +566,7 @@ void main() {
 
     merge.gate.complete();
     await reload;
-    await _until(() => !provider.isLoading);
+    await waitUntil(() => !provider.isLoading);
     expect(provider.totalSourceCount, 3);
     expect(
       provider.allSources.map((s) => s.bookSourceUrl),
@@ -608,7 +593,7 @@ void main() {
 
     merge.gate.complete();
     await reload;
-    await _until(() => !provider.isLoading);
+    await waitUntil(() => !provider.isLoading);
     expect(provider.totalSourceCount, 3);
     expect(await dao.getByUrl('https://b.example#copy'), isNull);
   });
@@ -625,7 +610,7 @@ void main() {
       // 併的途中讀到併之前的清單，併完才回來。
       dao.hold = true;
       final reload = provider.loadSources(showLoading: false);
-      await _until(() => dao.held.length == 1);
+      await waitUntil(() => dao.held.length == 1);
       dao.hold = false;
       merge.gate.complete();
       await merging;

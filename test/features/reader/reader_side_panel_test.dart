@@ -16,6 +16,8 @@ void main() {
   late int closes;
 
   setUp(() {
+    panel = ReaderSidePanelController();
+    addTearDown(panel.dispose);
     panelBuilds = 0;
     bodyTaps = 0;
     bodyDowns = 0;
@@ -28,8 +30,6 @@ void main() {
     ValueNotifier<Brightness>? brightness,
     bool heavy = false,
   }) async {
-    panel = ReaderSidePanelController();
-    addTearDown(panel.dispose);
     late StateSetter rebuildPage;
     var pageBuilds = 0;
     await tester.pumpWidget(
@@ -309,8 +309,6 @@ void main() {
 
   testWidgets('scrolling up and down in the open panel leaves the panel in '
       'place: no slide runs', (tester) async {
-    panel = ReaderSidePanelController();
-    addTearDown(panel.dispose);
     await tester.pumpWidget(
       MaterialApp(
         home: ReaderSidePanel(
@@ -370,8 +368,6 @@ void main() {
   testWidgets('a screen reader skips the covered page whenever the panel is '
       'on screen, also while the finger pulls it out', (tester) async {
     final semantics = tester.ensureSemantics();
-    panel = ReaderSidePanelController();
-    addTearDown(panel.dispose);
     await tester.pumpWidget(
       MaterialApp(
         home: ReaderSidePanel(
@@ -413,8 +409,6 @@ void main() {
 
   testWidgets('a drag that starts while the slide is held hands the panel '
       'to the finger: the held slide never runs', (tester) async {
-    panel = ReaderSidePanelController();
-    addTearDown(panel.dispose);
     await tester.pumpWidget(
       MaterialApp(
         home: ReaderSidePanel(
@@ -448,8 +442,6 @@ void main() {
 
   testWidgets('focus moves into the open panel, also one pulled out from the '
       'edge, and leaves the page underneath', (tester) async {
-    panel = ReaderSidePanelController();
-    addTearDown(panel.dispose);
     final bodyFocus = FocusNode();
     final panelFocus = FocusNode();
     addTearDown(bodyFocus.dispose);
@@ -512,8 +504,6 @@ void main() {
 
   testWidgets('focus goes back to the page the moment closing starts, not a '
       'frame into the slide', (tester) async {
-    panel = ReaderSidePanelController();
-    addTearDown(panel.dispose);
     final bodyFocus = FocusNode();
     final panelFocus = FocusNode();
     addTearDown(bodyFocus.dispose);
@@ -793,8 +783,6 @@ void main() {
 
   testWidgets('closing from the open notice, or opening again from the close '
       'notice, leaves the panel settled', (tester) async {
-    panel = ReaderSidePanelController();
-    addTearDown(panel.dispose);
     var closeOnOpen = true;
     var reopenOnClose = false;
     openChanges = [];

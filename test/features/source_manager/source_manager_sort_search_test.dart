@@ -8,6 +8,8 @@ import 'package:night_reader/core/source_check/check_source_service.dart';
 import 'package:night_reader/features/source_manager/source_manager_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/source_manager_fixture.dart';
+
 void main() {
   late AppDatabase db;
   late BookSourceDao dao;
@@ -50,21 +52,12 @@ void main() {
     await GetIt.instance.reset();
   });
 
-  Future<SourceManagerProvider> loaded() async {
-    final provider = SourceManagerProvider(entrance: Future<void>.value());
-    addTearDown(provider.dispose);
-    while (provider.isLoading || provider.totalSourceCount == 0) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
-    return provider;
-  }
-
   List<String> shown(SourceManagerProvider p) => [
     for (final s in p.sources) s.bookSourceName,
   ];
 
   test('按更新時間排序新的在前，倒序時舊的在前', () async {
-    final provider = await loaded();
+    final provider = await loadedSourceManager();
 
     provider.setSortMode(4);
     expect(shown(provider), ['乙', '丙', '甲']);
@@ -74,7 +67,7 @@ void main() {
   });
 
   test('搜尋框也比對分組名稱', () async {
-    final provider = await loaded();
+    final provider = await loadedSourceManager();
 
     provider.setSearchQuery('武俠');
     expect(shown(provider), ['甲']);

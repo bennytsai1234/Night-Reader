@@ -85,15 +85,25 @@ class _Service implements HttpClientAdapter {
   void close({bool force = false}) {}
 }
 
+/// 不逐字送的一則回覆，內容是 [content]。
+Map<String, Object> _okChat(String content) => {
+  'choices': [
+    {
+      'message': {'role': 'assistant', 'content': content},
+    },
+  ],
+};
+
 AiChatClient _client(
   HttpClientAdapter adapter, {
   String apiKey = 'sk-1',
   String effort = '',
   String baseUrl = 'https://ai.example/v1/',
+  String model = 'm',
 }) => AiChatClient((
   baseUrl: baseUrl,
   apiKey: apiKey,
-  model: 'm',
+  model: model,
   effort: effort,
 ), dio: Dio()..httpClientAdapter = adapter);
 
@@ -110,13 +120,7 @@ void main() {
   });
 
   test('sends the model and conversation, reads the first choice', () async {
-    final service = _Service(200, {
-      'choices': [
-        {
-          'message': {'role': 'assistant', 'content': '{"action":"give_up"}'},
-        },
-      ],
-    });
+    final service = _Service(200, _okChat('{"action":"give_up"}'));
 
     final reply = await _client(service)
         .complete([const AiMessage.system('說明'), const AiMessage.user('書源')]);
@@ -279,13 +283,7 @@ void main() {
   });
 
   test('a local service without a key sends no Authorization', () async {
-    final service = _Service(200, {
-      'choices': [
-        {
-          'message': {'content': 'ok'},
-        },
-      ],
-    });
+    final service = _Service(200, _okChat('ok'));
 
     await _client(service, apiKey: '').complete([const AiMessage.user('hi')]);
 
@@ -293,13 +291,7 @@ void main() {
   });
 
   test('OpenCode requests reuse a session within one conversation', () async {
-    final service = _Service(200, {
-      'choices': [
-        {
-          'message': {'content': 'OK'},
-        },
-      ],
-    });
+    final service = _Service(200, _okChat('OK'));
     const baseUrl = 'https://opencode.ai/inference/go/openai/v1';
     final client = _client(service, baseUrl: baseUrl);
 
@@ -321,13 +313,7 @@ void main() {
   });
 
   test('the OpenCode header never leaks to other providers', () async {
-    final response = {
-      'choices': [
-        {
-          'message': {'content': 'OK'},
-        },
-      ],
-    };
+    final response = _okChat('OK');
     final regular = _Service(200, response);
     await _client(regular).complete([const AiMessage.user('hi')]);
     expect(regular.request!.headers.containsKey('x-opencode-session'), isFalse);
@@ -566,13 +552,7 @@ void main() {
     test(
       'a tool without parameters is sent without a parameter schema',
       () async {
-        final service = _Service(200, {
-          'choices': [
-            {
-              'message': {'content': 'ok'},
-            },
-          ],
-        });
+        final service = _Service(200, _okChat('ok'));
         await _client(service).complete(
           [const AiMessage.user('hi')],
           tools: [(name: 'shelf', description: '書架', parameters: const {})],
@@ -587,13 +567,7 @@ void main() {
 
     test('once any reply carried thinking, every reply sends the thinking '
         'field (DeepSeek wants it on each)', () async {
-      final service = _Service(200, {
-        'choices': [
-          {
-            'message': {'content': 'ok'},
-          },
-        ],
-      });
+      final service = _Service(200, _okChat('ok'));
       await _client(service).complete([
         const AiMessage.user('hi'),
         const AiMessage.assistant('a', reasoning: '想'),
@@ -606,13 +580,7 @@ void main() {
       expect((sent[3] as Map)['reasoning_content'], '');
       expect((sent[0] as Map).containsKey('reasoning_content'), isFalse);
 
-      final plain = _Service(200, {
-        'choices': [
-          {
-            'message': {'content': 'ok'},
-          },
-        ],
-      });
+      final plain = _Service(200, _okChat('ok'));
       await _client(plain).complete([
         const AiMessage.user('hi'),
         const AiMessage.assistant('a'),
@@ -671,13 +639,7 @@ void main() {
         ),
       ]);
 
-      final next = _Service(200, {
-        'choices': [
-          {
-            'message': {'content': 'ok'},
-          },
-        ],
-      });
+      final next = _Service(200, _okChat('ok'));
       await _client(next).complete([
         const AiMessage.user('hi'),
         AiMessage.reply(reply),
@@ -843,13 +805,7 @@ void main() {
         {'type': 'reasoning.encrypted', 'data': 'enc', 'id': 'r1'},
       ]);
 
-      final next = _Service(200, {
-        'choices': [
-          {
-            'message': {'content': 'ok'},
-          },
-        ],
-      });
+      final next = _Service(200, _okChat('ok'));
       await _client(next).complete([
         const AiMessage.user('hi'),
         AiMessage.reply(reply),
@@ -1180,12 +1136,13 @@ void main() {
       HttpClientAdapter adapter, {
       String model = 'claude-haiku-5-5',
       String effort = '',
-    }) => AiChatClient((
+    }) => _client(
+      adapter,
       baseUrl: base,
       apiKey: claudeKey,
       model: model,
       effort: effort,
-    ), dio: Dio()..httpClientAdapter = adapter);
+    );
 
     String event(Map<String, Object?> data) =>
         'event: ${data['type']}\ndata: ${jsonEncode(data)}\n\n';

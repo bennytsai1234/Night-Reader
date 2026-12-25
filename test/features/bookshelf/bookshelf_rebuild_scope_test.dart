@@ -5,43 +5,18 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_book_tiles.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
-import 'package:provider/provider.dart';
 
 import '../../support/app_harness.dart';
+import '../../support/shelf_fakes.dart';
 
 /// 一幀裡重建的書卡與頁首數；[freshCards] 是第一次換上畫面的新書卡
 /// （換排序後的新清單整份都是新的元素）。[cards] 只算已經建過的重建。
 typedef _FrameBuilds = ({int cards, int freshCards, int headers});
 
 void main() {
-  /// 開 App、等背景工作跑完，回到書架（網格）。
-  Future<BookshelfProvider> launch(WidgetTester tester) async {
-    setUpPhone(tester);
-    await tester.runAsync(() async {
-      await setUpApp(prefs: const {'bookshelf_is_grid': true});
-      await seedLibrary(withContent: false);
-    });
-    await pumpApp(tester);
-    await settle(tester, const Duration(seconds: 3));
-    expect(find.byType(BookshelfGridTile), findsWidgets);
-    return tester.element(find.byType(BookshelfPage)).read<BookshelfProvider>();
-  }
-
-  Future<void> close(WidgetTester tester) async {
-    await tester.pumpWidget(const SizedBox.shrink());
-    await settle(tester, const Duration(seconds: 3));
-    await tester.pump(const Duration(minutes: 1));
-  }
-
-  Finder tileOf(String name) => find.ancestor(
-    of: find.text(name),
-    matching: find.byType(BookshelfGridTile),
-  );
-
   /// 點選單上的字；選單在最上層，取最後一個。
   Future<void> tapText(WidgetTester tester, String text) async {
     await tester.tap(find.text(text).last);
@@ -97,8 +72,8 @@ void main() {
 
   testWidgets('turning automatic updates off notifies neither the shelf nor '
       'its cards', (tester) async {
-    final provider = await launch(tester);
-    await tester.longPress(tileOf('星河彼岸'));
+    final provider = await launchBookshelf(tester);
+    await tester.longPress(shelfTile('星河彼岸'));
     await settle(tester, const Duration(milliseconds: 600));
 
     var notified = 0;
@@ -109,14 +84,14 @@ void main() {
     );
     expect(notified, 0, reason: '設定寫回資料庫，不必通知整個書架');
     expectQuietFrames(frames);
-    await close(tester);
+    await closeBookshelf(tester);
   });
 
   testWidgets('checking one book notifies neither the shelf nor its cards', (
     tester,
   ) async {
-    final provider = await launch(tester);
-    await tester.longPress(tileOf('夜雨聽書'));
+    final provider = await launchBookshelf(tester);
+    await tester.longPress(shelfTile('夜雨聽書'));
     await settle(tester, const Duration(milliseconds: 600));
 
     var notified = 0;
@@ -127,24 +102,24 @@ void main() {
     );
     expect(notified, 0, reason: '單本檢查不佔批次進度，也不通知整個書架');
     expectQuietFrames(frames);
-    await close(tester);
+    await closeBookshelf(tester);
   });
 
   testWidgets('a shelf notification rebuilds neither the cards nor the '
       'header', (tester) async {
-    final provider = await launch(tester);
+    final provider = await launchBookshelf(tester);
     // 分組改名、同步設定這些更新會通知書架；書架上看得到的都沒變時，
     // 清單與頁首不跟著重建。
     final frames = await countFrames(tester, () async {
       provider.notifyListeners();
     });
     expectQuietFrames(frames);
-    await close(tester);
+    await closeBookshelf(tester);
   });
 
   testWidgets('switching the sort mode rebuilds the new list once, then '
       'cross-fades it without rebuilding', (tester) async {
-    final provider = await launch(tester);
+    final provider = await launchBookshelf(tester);
     await tester.tap(find.byTooltip('整理書架').last);
     await settle(tester, const Duration(milliseconds: 600));
     await tapText(tester, '排序與篩選');
@@ -170,6 +145,6 @@ void main() {
         reason: '第 $i 幀不再重建清單：交叉淡化開始時清單已經是新的',
       );
     }
-    await close(tester);
+    await closeBookshelf(tester);
   });
 }

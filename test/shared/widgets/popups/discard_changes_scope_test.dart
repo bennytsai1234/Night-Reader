@@ -5,38 +5,33 @@ import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/popups/discard_changes_scope.dart';
 
+import '../../../support/opener.dart';
+
 void main() {
   Future<void> open(
     WidgetTester tester, {
     required ValueNotifier<bool> dirty,
     ValueNotifier<bool>? blocked,
   }) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: TextButton(
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => ValueListenableBuilder<bool>(
-                    valueListenable: dirty,
-                    builder: (_, isDirty, _) => ValueListenableBuilder<bool>(
-                      valueListenable: blocked ?? ValueNotifier(false),
-                      builder: (_, isBlocked, _) => DiscardChangesScope(
-                        dirty: isDirty,
-                        blocked: isBlocked,
-                        child: const Scaffold(body: Text('表單')),
-                      ),
-                    ),
-                  ),
-                ),
+    await pumpOpener(
+      tester,
+      (context) => Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => ValueListenableBuilder<bool>(
+            valueListenable: dirty,
+            builder: (_, isDirty, _) => ValueListenableBuilder<bool>(
+              valueListenable: blocked ?? ValueNotifier(false),
+              builder: (_, isBlocked, _) => DiscardChangesScope(
+                dirty: isDirty,
+                blocked: isBlocked,
+                child: const Scaffold(body: Text('表單')),
               ),
-              child: const Text('開'),
             ),
           ),
         ),
       ),
+      label: '開',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
     );
     await tester.tap(find.text('開'));
     await tester.pumpAndSettle();

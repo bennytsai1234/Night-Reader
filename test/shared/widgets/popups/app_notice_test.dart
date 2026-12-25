@@ -790,14 +790,7 @@ void main() {
   List<Element> painted() => find
       .byWidgetPredicate((w) => w.runtimeType.toString() == '_NoticeFramePaint')
       .evaluate()
-      .where((e) {
-        final render = e.renderObject!;
-        try {
-          return (render as dynamic).shown as bool;
-        } on NoSuchMethodError {
-          return true;
-        }
-      })
+      .where((e) => (e.renderObject! as dynamic).shown as bool)
       .toList();
 
   Rect rectOf(Element e) {
