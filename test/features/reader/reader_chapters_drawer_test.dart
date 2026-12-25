@@ -486,6 +486,46 @@ void main() {
       expect(find.text('第21章 雨落'), findsOneWidget);
     });
 
+    testWidgets('搜尋後收起面板，打開的同時目錄換掉：列出整份新目錄', (tester) async {
+      final shown = ValueNotifier(true);
+      final current = ValueNotifier(0);
+      addTearDown(shown.dispose);
+      addTearDown(current.dispose);
+      Widget panel(List<BookChapter> chapters) => MaterialApp(
+        home: Scaffold(
+          body: ReaderChaptersDrawer(
+            chapters: chapters,
+            currentChapter: current,
+            titleFor: (index) => chapters[index].title,
+            onChapterTap: (_) {},
+            shown: shown,
+          ),
+        ),
+      );
+      await tester.pumpWidget(panel(chapters));
+      await tester.pumpAndSettle();
+      await search(tester, '風起');
+      expect(find.text('2/40 章'), findsOneWidget);
+      shown.value = false;
+      await tester.pumpAndSettle();
+
+      final replaced = [
+        for (var i = 0; i < 3; i++)
+          BookChapter(url: '/n/$i', title: '新${i + 1}章 風起'),
+      ];
+      shown.value = true;
+      await tester.pumpWidget(panel(replaced));
+      await tester.pumpAndSettle();
+      expect(find.text('共 3 章'), findsOneWidget);
+      for (final chapter in replaced) {
+        expect(find.text(chapter.title), findsOneWidget);
+      }
+
+      await search(tester, '新2');
+      expect(find.text('1/3 章'), findsOneWidget);
+      expect(find.text('新2章 風起'), findsOneWidget);
+    });
+
     testWidgets('沒有對得到的章：寫「找不到相符章節」，可以清除搜尋', (tester) async {
       await pump(tester);
       await search(tester, '沒有這章');
