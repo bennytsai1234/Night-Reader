@@ -503,10 +503,12 @@ bool _isWordChar(String c) {
 const String _beforeRegex = '(,=:[!&|?{};+-*%<>~^';
 
 /// `location.href = "…"`、`window.location = '…'`、`location.replace("…")`
-/// 這類。
+/// 這類。名稱剛好以 location 結尾的變數（`relocation`）與別的物件的
+/// `item.location` 不算。
 final RegExp _locationAssign = RegExp(
-  r'''location(?:\.href)?\s*=\s*["']([^"']+)["']|'''
-  r'''location\.(?:replace|assign)\(\s*["']([^"']+)["']''',
+  r'''(?<![\w$.])(?:(?:window|self|top|parent|document|globalThis|this)\.)*'''
+  r'''location(?:(?:\.href)?\s*=\s*["']([^"']+)["']|'''
+  r'''\.(?:replace|assign)\(\s*["']([^"']+)["'])''',
 );
 
 /// `<meta http-equiv="refresh" content="0;url=…">`。

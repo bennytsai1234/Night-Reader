@@ -54,7 +54,10 @@ class CloudflareInterceptor extends Interceptor {
         if (err.requestOptions.extra[_retriedKey] == true) {
           // 通過了檢查，重送還是被擋：通行 Cookie 沒被網站接受。記下來，
           // 下一章不必再開瀏覽器等一次。
-          await CloudflareClearance.markRejected(err.requestOptions.uri);
+          await CloudflareClearance.markRejected(
+            err.requestOptions.uri,
+            SourceNetPolicy.of(err.requestOptions),
+          );
           handler.next(_wrap(err, ChallengeNotPassedException()));
           return;
         }

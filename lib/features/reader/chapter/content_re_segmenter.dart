@@ -93,7 +93,8 @@ abstract final class ContentReSegmenter {
       buffer.addAll(line.codeUnits);
     }
 
-    // 預分段：”“ 切成 ”\n“；”。“ 切成 ”。\n“；”。xxx 切成 ”。\nxxx。
+    // 預分段：”“ 切成 ”\n“。中間兩條照抄 Legado 的寫法：`(？。！?!~)` 是整串
+    // 照順序比，不是任選一個，一般的 ”。“ 要等 [_findNewLines] 才換行。
     p = String.fromCharCodes(buffer)
         .replaceAll(RegExp('["”“]+\\s*["”“]+'), '”\n“')
         .replaceAllMapped(RegExp('["”“]+(？。！?!~)["”“]+'), (m) => '”${m[1]}\n“')
