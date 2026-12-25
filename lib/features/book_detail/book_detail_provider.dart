@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/sync/read_stats_sync.dart';
@@ -15,7 +14,6 @@ import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
-import 'package:night_reader/core/models/book/reader_chapter_content.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/book/toc_search.dart';
 import 'package:night_reader/core/models/book/toc_volumes.dart';
@@ -323,6 +321,7 @@ class BookDetailProvider extends ChangeNotifier {
               SourceHealthCategory.healthy);
 
   String _searchQuery = '';
+  final TocSearch _tocSearch = TocSearch();
   bool _isReversed = false;
   bool _disposed = false;
   bool get isReversed => _isReversed;
@@ -1003,10 +1002,7 @@ class BookDetailProvider extends ChangeNotifier {
     _shownCurrent = current;
     var positions = groupsVolumes
         ? _volumes.rows(_collapsedVolumes)
-        : [
-            for (var i = 0; i < _allChapters.length; i++)
-              if (tocTitleMatches(_allChapters[i].title, _searchQuery)) i,
-          ];
+        : _tocSearch.matches(_allChapters, _searchQuery);
     if (_isReversed) positions = positions.reversed.toList();
     // 位置、目錄或分卷的樣子沒變就沿用手上的清單：閱讀進度之後的通知不會
     // 讓目錄的列重建（ADR 0037）。
@@ -1503,31 +1499,27 @@ class BookDetailProvider extends ChangeNotifier {
 
   Future<void> _refreshCacheStatus({bool notify = true}) async {
     final epoch = _bookEpoch;
-    final chapterContentDao = _chapterContentDao;
-    final entries = chapterContentDao == null
-        ? const <ReaderChapterContentEntry>[]
-        : await chapterContentDao.getEntriesByBookUrls(<String>[_book.bookUrl]);
-    // 只算目前目錄裡的章節（依網址）；舊目錄留下的正文不算進進度。
-    final readableUrls = {
-      for (final chapter in _allChapters)
-        if (chapterHasContent(chapter)) chapter.url,
-    };
-    final storedUrls = <String>{};
-    var contentBytes = 0;
-    for (final entry in entries) {
-      if (entry.origin != _book.origin ||
-          !entry.isReady ||
-          !entry.hasDisplayContent) {
-        continue;
-      }
-      if (readableUrls.contains(entry.chapterUrl)) {
-        storedUrls.add(entry.chapterUrl);
-      }
-      final content = entry.content;
-      if (content != null && content.isNotEmpty) {
-        contentBytes += utf8.encode(content).length;
-      }
+    final origin = _book.origin;
+    // 只拿每章的大小：整本正文搬到主 isolate 再逐章編碼，幾千章的書會停住
+    // 畫面。
+    final bytesByUrl =
+        await _chapterContentDao?.getStoredContentBytes(
+          origin: origin,
+          bookUrl: _book.bookUrl,
+          displayableOnly: true,
+        ) ??
+        const <String, int>{};
+    // 查的途中書源換了網址，正文已經改記新網址（[_followMove]）：照新的重算。
+    if (epoch == _bookEpoch && origin != _book.origin) {
+      return _refreshCacheStatus(notify: notify);
     }
+    // 只算目前目錄裡的章節（依網址）；舊目錄留下的正文不算進進度。
+    final storedUrls = {
+      for (final chapter in _allChapters)
+        if (chapterHasContent(chapter) && bytesByUrl.containsKey(chapter.url))
+          chapter.url,
+    };
+    var contentBytes = bytesByUrl.values.fold(0, (sum, bytes) => sum + bytes);
 
     if (!_book.isLocal) {
       contentBytes += await BookIllustrationStorage.sizeOf(_book);
@@ -1592,6 +1584,7 @@ class BookDetailProvider extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _debounce?.cancel();
+    _tocSearch.clear();
     _switchSub?.cancel();
     _moveSub?.cancel();
     _inUse.release();

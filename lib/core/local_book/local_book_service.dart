@@ -1635,14 +1635,27 @@ class LocalBookService {
         : await mapPosition(current.chapterIndex, current.charOffset);
     // 書籤與標註記的是顯示的章名（可能套過繁簡轉換與標題規則），用照章名
     // 找章的同一套對回舊目錄；對不到的（別的書留下的）不動。
+    // 一次對完再換算位置：同一份舊目錄的索引共用，不跨過等待。
+    final oldToc = ChapterMatcher(oldChapters);
+    final bookmarkChapters = [
+      for (final item in oldBookmarks)
+        oldToc.align(
+          oldIndex: item.chapterIndex,
+          oldTitle: item.chapterTitle,
+          oldTotalCount: 0,
+        ),
+    ];
+    final highlightChapters = [
+      for (final item in oldHighlights)
+        oldToc.align(
+          oldIndex: item.chapterIndex,
+          oldTitle: item.chapterTitle,
+          oldTotalCount: 0,
+        ),
+    ];
     final movedBookmarks = <Bookmark>[];
-    for (final item in oldBookmarks) {
-      final found = alignChapter(
-        oldIndex: item.chapterIndex,
-        oldTitle: item.chapterTitle,
-        oldTotalCount: 0,
-        newChapters: oldChapters,
-      );
+    for (final (i, item) in oldBookmarks.indexed) {
+      final found = bookmarkChapters[i];
       if (!found.matched || same(found.index)) continue;
       final mapped = await mapPosition(found.index, item.charOffset);
       movedBookmarks.add(
@@ -1658,13 +1671,8 @@ class LocalBookService {
       );
     }
     final movedHighlights = <Highlight>[];
-    for (final item in oldHighlights) {
-      final found = alignChapter(
-        oldIndex: item.chapterIndex,
-        oldTitle: item.chapterTitle,
-        oldTotalCount: 0,
-        newChapters: oldChapters,
-      );
+    for (final (i, item) in oldHighlights.indexed) {
+      final found = highlightChapters[i];
       if (!found.matched || same(found.index)) continue;
       final mapped = await mapPosition(found.index, item.charOffset);
       movedHighlights.add(

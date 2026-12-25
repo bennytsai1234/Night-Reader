@@ -655,6 +655,98 @@ void main() {
     expect(savedHighlight.anchor, isNull);
   });
 
+  test('改編碼時，舊目錄裡對不到的書籤與標註照舊不動，對得到的照樣搬', () async {
+    final file = File(p.join(picked.path, '混合.txt'));
+    final text = [
+      for (final title in ['第一章 開始', '第二章 結束']) '$title\n${'正文內容。' * 100}\n',
+    ].join();
+    await file.writeAsBytes(EncodingDetect.encodeWithCharset(text, 'GBK'));
+    final parsed = await TxtParser(file).splitChapters(charset: 'GBK');
+    final book = Book(
+      bookUrl: 'local://${file.path}',
+      origin: 'local',
+      originName: '本地',
+      name: '混合',
+      author: '本地',
+      isInBookshelf: true,
+      charset: 'GBK',
+    );
+    await bookDao.upsert(book);
+    await chapterDao.insertChapters(
+      LocalBookService().chaptersOf(book, [
+        for (final chapter in parsed.chapters)
+          (
+            title: chapter['title'] as String,
+            start: chapter['start'] as int,
+            end: chapter['end'] as int,
+            isVolume: false,
+          ),
+      ]),
+    );
+    // 對不到的夾在對得到的中間：別的書留下的，沒有章號也沒有同名的章。
+    const marks = [(9, '第二章 結束'), (7, '別處留下的'), (0, '第一章 開始')];
+    await bookmarkDao.upsertAll([
+      for (final (i, (chapter, title)) in marks.indexed)
+        Bookmark(
+          id: i + 1,
+          bookName: book.name,
+          bookAuthor: book.author,
+          chapterIndex: chapter,
+          chapterTitle: title,
+          charOffset: 20,
+          anchor: '{}',
+        ),
+    ]);
+    await highlightDao.upsertAll([
+      for (final (i, (chapter, title)) in marks.indexed)
+        Highlight(
+          id: i + 1,
+          bookName: book.name,
+          bookAuthor: book.author,
+          chapterIndex: chapter,
+          chapterTitle: title,
+          charOffset: 20,
+          anchor: '{}',
+          quote: '正文',
+        ),
+    ]);
+
+    final updated = await LocalBookService().changeCharset(
+      (await bookDao.getByUrl(book.bookUrl))!,
+      'GB18030',
+      bookDao: bookDao,
+      chapterDao: chapterDao,
+      bookmarkDao: bookmarkDao,
+      highlightDao: highlightDao,
+      contentDao: contentDao,
+    );
+    expect(updated, isNotNull);
+
+    const expected = {
+      1: (1, '第二章 結束', 20, null),
+      2: (7, '別處留下的', 20, '{}'),
+      3: (0, '第一章 開始', 20, null),
+    };
+    expect({
+      for (final item in await bookmarkDao.getAll())
+        item.id: (
+          item.chapterIndex,
+          item.chapterTitle,
+          item.charOffset,
+          item.anchor,
+        ),
+    }, expected);
+    expect({
+      for (final item in await highlightDao.getAll())
+        item.id: (
+          item.chapterIndex,
+          item.chapterTitle,
+          item.charOffset,
+          item.anchor,
+        ),
+    }, expected);
+  });
+
   test('改編碼後「前言」當成的簡介照新編碼重讀', () async {
     final file = File(p.join(picked.path, '簡介.txt'));
     await file.writeAsBytes(
