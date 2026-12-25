@@ -126,9 +126,9 @@ void main() {
 
       final login = (await dao.getByUrl('https://login.example'))!;
       expect(login.bookSourceGroup, isNull);
-      expect(login.isCleanupCandidate, isFalse);
+      expect(login.runtimeHealth.cleanupCandidate, isFalse);
 
-      expect(provider.allGroups, ['精選']);
+      expect(provider.groups, ['精選']);
     },
   );
 
@@ -156,7 +156,7 @@ void main() {
       final provider = await loadedProvider();
       expect(await provider.clearCheckMarks({source.bookSourceUrl}), 1);
       final cleared = (await dao.getByUrl(source.bookSourceUrl))!;
-      expect(cleared.isCleanupCandidate, isFalse);
+      expect(cleared.runtimeHealth.cleanupCandidate, isFalse);
       expect(cleared.hasGroupTag(aiUnfixableSourceGroupTag), isFalse);
       expect(cleared.bookSourceGroup, '精選');
       expect(cleared.bookSourceComment, '作者的說明');
@@ -181,7 +181,7 @@ void main() {
 
     final quarantined = (await dao.getByUrl('https://quarantined.example'))!;
     expect(quarantined.searchUrl, '/new?q={{key}}');
-    expect(quarantined.isQuarantined, isFalse);
+    expect(quarantined.runtimeHealth.quarantined, isFalse);
     expect(await dao.getByUrl('https://login.example'), isNull);
   });
 
@@ -193,7 +193,7 @@ void main() {
     final login = (await dao.getByUrl('https://login.example'))!;
     expect(login.bookSourceGroup, isNull);
     final quarantined = (await dao.getByUrl('https://quarantined.example'))!;
-    expect(quarantined.isQuarantined, isTrue);
+    expect(quarantined.runtimeHealth.quarantined, isTrue);
   });
 
   test('clearing marks also forgets when the source was checked, so a batch '

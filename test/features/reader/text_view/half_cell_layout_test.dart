@@ -8,6 +8,8 @@ import 'package:night_reader/features/reader/text_view/layout/reader_paragraph_l
 import 'package:night_reader/features/reader/text_view/layout/visual_line_layout_engine.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 
+import '../../../support/text_layout.dart';
+
 /// 英數字段補到半格、emoji 佔一格、行高固定。
 ///
 /// 測試字型（`test/fixtures/fonts/mixed_width_test.ttf`）的字寬：漢字與

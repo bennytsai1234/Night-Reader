@@ -301,7 +301,8 @@ void main() {
     final provider = await loaded(mergeDuplicates: merge.call);
     // 批次作業開始前，同步剛帶進一個重複的書源。
     await dao.upsert(_source('https://a.example#copy', order: 3));
-    await provider.deleteSourcesByUrls(['https://c.example']);
+    provider.toggleSelect('https://c.example');
+    await provider.deleteSelected();
 
     await _until(() => !provider.isMutationBusy);
     await _until(() => provider.totalSourceCount == 2);
@@ -469,7 +470,8 @@ void main() {
     expect(provider.isMutationBusy, isTrue);
     expect(provider.isSourceLocked('https://b.example'), isFalse);
 
-    await provider.deleteSourcesByUrls(['https://c.example']);
+    provider.toggleSelect('https://c.example');
+    await provider.deleteSelected();
     expect(await dao.getByUrl('https://c.example'), isNotNull);
     // 預覽面板開著時才忙起來的：說書源管理在忙，不是「沒有匯入書源」。
     Object? refused;

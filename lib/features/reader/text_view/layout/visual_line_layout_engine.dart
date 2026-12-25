@@ -145,25 +145,6 @@ final class VisualLineLayoutEngine {
   /// 量出來只有浮點誤差。
   static const double _cellTolerance = 0.05;
 
-  VisualLineBlockPlan planBlock({
-    required String text,
-    required int start,
-    required int maxBlockChars,
-    required BlockTextStyle textStyle,
-    required double contentWidth,
-    required double? cellWidth,
-    required int indentChars,
-  }) => planBlockSteps(
-    text: text,
-    start: start,
-    maxBlockChars: maxBlockChars,
-    textStyle: textStyle,
-    contentWidth: contentWidth,
-    cellWidth: cellWidth,
-    indentChars: indentChars,
-    probe: ParagraphProbe(),
-  ).firstWhere((plan) => plan != null)!;
-
   /// 量字中途以 null 交還時間。同一視窗已確定的行依序分批交出。
   Iterable<VisualLineBlockPlan?> planBlockSteps({
     required ParagraphProbe probe,

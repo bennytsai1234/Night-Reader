@@ -12,19 +12,6 @@ import 'package:night_reader/core/utils/encoder_utils.dart';
 class ExploreUrlParser {
   static const String _cacheName = 'explore';
 
-  /// 解析發現規則，不讀寫快取。
-  static List<ExploreKind> parse(String? exploreUrl, {BookSource? source}) {
-    if (exploreUrl == null || exploreUrl.isEmpty) return [];
-
-    try {
-      final resolved = _resolveSync(exploreUrl, source: source);
-      return _parseResolvedValue(resolved);
-    } catch (e) {
-      AppLog.e('ExploreUrl 解析失敗: $e', error: e);
-      return [ExploreKind(title: 'ERROR:${e.toString()}', url: e.toString())];
-    }
-  }
-
   /// 解析發現規則；JS 規則算出的分類存進快取，下次直接用（對標 Legado
   /// 的 exploreKinds 快取）。
   static Future<List<ExploreKind>> parseAsync(

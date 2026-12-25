@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
@@ -10,10 +9,8 @@ import '../diagnostics/app_log_service.dart';
 import 'app_storage_paths.dart';
 
 /// AppCache - 磁碟快取工具 (原 Android utils/ACache.kt)
-/// 支援 String, JSON, Bytes 與過期時間管理
+/// 存文字，照大小與數量上限淘汰最舊的。
 class AppCache {
-  static const int timeHour = 3600;
-  static const int timeDay = timeHour * 24;
   static const int maxSize = 1000 * 1000 * 50; // 50 MB
   static const int maxCount = 1000000;
 
@@ -49,13 +46,8 @@ class AppCache {
   // ============ String 資料 讀寫 ============
   // =======================================
 
-  Future<void> put(String key, String value, [int? saveTime]) async {
-    final file = _getFile(key);
-    var content = value;
-    if (saveTime != null && saveTime > 0) {
-      content = _createDateInfo(saveTime) + value;
-    }
-    await file.writeAsString(content);
+  Future<void> put(String key, String value) async {
+    await _getFile(key).writeAsString(value);
     await _trimCache();
   }
 
@@ -64,16 +56,11 @@ class AppCache {
     if (!file.existsSync()) return null;
 
     try {
-      final text = await file.readAsString();
-      if (!_isDue(text)) {
-        return _clearDateInfo(text);
-      } else {
-        await file.delete();
-      }
+      return await file.readAsString();
     } catch (e, s) {
       AppLog.put('Unexpected Error', error: e, stackTrace: s);
+      return null;
     }
-    return null;
   }
 
   Future<void> remove(String key) async {
@@ -90,65 +77,6 @@ class AppCache {
   File _getFile(String key) {
     final fileName = sha256.convert(utf8.encode(key)).toString();
     return File(p.join(cacheDir.path, fileName));
-  }
-
-  String _createDateInfo(int seconds) {
-    final currentTime = DateTime.now().millisecondsSinceEpoch;
-    return '$currentTime-$seconds ';
-  }
-
-  bool _isDue(String str) {
-    return _isDueBytes(
-      Uint8List.fromList(
-        str.substring(0, str.length > 32 ? 32 : str.length).codeUnits,
-      ),
-    );
-  }
-
-  bool _isDueBytes(Uint8List data) {
-    try {
-      final info = _getDateInfo(data);
-      if (info != null) {
-        final saveTime = int.parse(info[0]);
-        final deleteAfter = int.parse(info[1]);
-        if (DateTime.now().millisecondsSinceEpoch >
-            saveTime + deleteAfter * 1000) {
-          return true;
-        }
-      }
-    } catch (e, s) {
-      AppLog.put('Unexpected Error', error: e, stackTrace: s);
-    }
-    return false;
-  }
-
-  List<String>? _getDateInfo(Uint8List data) {
-    if (data.length > 15 && data[13] == 45) {
-      // '-' is 45
-      final spaceIndex = data.indexOf(32); // ' ' is 32
-      if (spaceIndex > 14) {
-        final saveDate = String.fromCharCodes(data.sublist(0, 13));
-        final deleteAfter = String.fromCharCodes(data.sublist(14, spaceIndex));
-        if (int.tryParse(saveDate) == null ||
-            int.tryParse(deleteAfter) == null) {
-          return null;
-        }
-        return [saveDate, deleteAfter];
-      }
-    }
-    return null;
-  }
-
-  String? _clearDateInfo(String str) {
-    final prefix = Uint8List.fromList(
-      str.substring(0, str.length > 32 ? 32 : str.length).codeUnits,
-    );
-    if (_getDateInfo(prefix) == null) return str;
-    final spaceIndex = str.indexOf(' ');
-    if (spaceIndex > 14) {
-      return str.substring(spaceIndex + 1);
-    }
-    return str;
   }
 
   Future<void> _trimCache() async {

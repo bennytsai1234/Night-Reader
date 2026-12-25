@@ -238,11 +238,7 @@ class AiFindSession extends ChangeNotifier {
   /// 使用者按繼續或結束）、做完（[outcome] 有值）。
   WorkPhase get phase => _phase;
 
-  bool get isRunning => _phase.active;
   bool get isFinished => _phase == WorkPhase.finished;
-
-  /// 按了暫停、正在等進行中的搜尋停下。
-  bool get isPausing => _phase == WorkPhase.pausing;
 
   bool get isPaused => _phase == WorkPhase.paused;
 

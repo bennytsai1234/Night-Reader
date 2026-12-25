@@ -982,3 +982,16 @@ void main() {
     });
   });
 }
+
+extension on BookshelfExchangeService {
+  /// 解析並匯入書架檔 [text]。
+  Future<BookshelfImportResult> importFromText(
+    String text, {
+    void Function(int done, int total)? onSearchProgress,
+    CancelToken? cancelToken,
+  }) async => importFile(
+    await BookshelfExchangeService.parse(text),
+    onSearchProgress: onSearchProgress,
+    cancelToken: cancelToken,
+  );
+}

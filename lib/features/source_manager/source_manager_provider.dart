@@ -667,7 +667,6 @@ class SourceManagerProvider with ChangeNotifier {
   int get selectedSourceCount => _selectedUrls.length;
   bool isSourceSelected(String url) => _selectedUrls.contains(url);
   List<String> _allGroups = [];
-  List<String> get allGroups => List<String>.unmodifiable(_allGroups);
 
   /// 篩選「沒有異常」：校驗沒有標上「異常」的書源（含還沒校驗過的）。
   static const String noAbnormalFilter = '沒有異常';
@@ -1616,18 +1615,6 @@ class SourceManagerProvider with ChangeNotifier {
       }
       await loadSources();
       return changed.length;
-    } finally {
-      _endBatchOperation();
-    }
-  }
-
-  Future<void> deleteSourcesByUrls(Iterable<String> urls) async {
-    final normalized = urls.toSet().toList();
-    if (normalized.isEmpty || !_beginBatchOperation()) return;
-    try {
-      await _dao.deleteByUrls(normalized);
-      _selectedUrls.removeAll(normalized);
-      await loadSources();
     } finally {
       _endBatchOperation();
     }

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/background_work/work_phase.dart';
 import 'package:night_reader/core/ai_find/ai_find_library.dart';
 import 'package:night_reader/core/ai_find/ai_find_prompt.dart';
 import 'package:night_reader/core/ai_find/ai_find_session.dart';
@@ -1214,7 +1215,7 @@ void main() {
         await find.start();
         expect(find.outcome, AiFindOutcome.unfinished);
         expect(find.failure, contains(reason));
-        expect(find.isRunning, isFalse);
+        expect(find.phase.active, isFalse);
         expect(
           find.rounds.where((r) => r.state == AiRepairStepState.running),
           isEmpty,
@@ -1627,7 +1628,7 @@ void main() {
       final running = find.start();
       await pumpEventQueue();
       find.pause();
-      expect(find.isPausing, isTrue);
+      expect(find.phase, WorkPhase.pausing);
       await running.timeout(const Duration(seconds: 5));
       expect(lib.searchCancelled, isTrue);
       expect(find.isPaused, isTrue);

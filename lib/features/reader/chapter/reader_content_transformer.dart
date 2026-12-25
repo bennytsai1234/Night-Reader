@@ -515,7 +515,6 @@ bool _isQuoteClosingFollower(int rune) {
 /// 半形括號在 CJK 脈絡下成對轉全形：`()`→`（）`、`[]`→`【】`
 /// （`【】` 隨後由 [_mapCjkOnlyPunctuation] 統一轉 `「」`）。
 /// 同行成對＋逐對 CJK 脈絡判定；純西文（`f(x)`、`[1]`）不動。
-@visibleForTesting
 String normalizeBracketRunes(List<int> runes) {
   final cjkBefore = _cjkContextCounts(runes);
   final output = List<String>.generate(

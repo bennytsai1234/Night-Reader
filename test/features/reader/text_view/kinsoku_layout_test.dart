@@ -8,6 +8,8 @@ import 'package:night_reader/features/reader/text_view/layout/reader_paragraph_l
 import 'package:night_reader/features/reader/text_view/layout/visual_line_layout_engine.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 
+import '../../../support/text_layout.dart';
+
 /// 換行做避頭尾，被拉字的行把空隙攤進字距，每個字距最多 1/4 格（ADR 0026）。
 ///
 /// 測試字型（`test/fixtures/fonts/mixed_width_test.ttf`）：漢字與全形標點

@@ -16,7 +16,7 @@ void main() {
   });
 
   SearchBook book(String origin, String name, String author) => SearchBook(
-    bookUrl: '$origin/book',
+    bookUrl: '$origin/$name',
     name: name,
     author: author,
     origin: origin,
@@ -31,7 +31,7 @@ void main() {
 
   test('the same book from a traditional and a simplified site is one card '
       'that matches the keyword exactly', () {
-    final cards = SearchModel.aggregateForTest(
+    final cards = SearchModel.cardsOf(
       [
         book('https://tw.example', '鬥數星盤', '林家三郎'),
         book('https://cn.example', '斗数星盘', '林家三郎'),

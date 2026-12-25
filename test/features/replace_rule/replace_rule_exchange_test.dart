@@ -242,3 +242,11 @@ void main() {
     });
   });
 }
+
+extension on ReplaceRuleImportPreview {
+  /// 匯入面板一開始勾著的規則。
+  List<ReplaceRule> get defaultSelection => [
+    for (final item in items)
+      if (item.selectedByDefault) item.rule,
+  ];
+}

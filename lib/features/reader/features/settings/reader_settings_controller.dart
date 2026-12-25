@@ -415,8 +415,6 @@ class ReaderSettingsController extends ChangeNotifier {
     );
   }
 
-  void setFontSize(double value) => setTypography(fontSize: value);
-
   void setTypography({
     double? fontSize,
     double? titleFontSize,

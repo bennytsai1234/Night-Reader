@@ -34,10 +34,6 @@ mixin BookshelfUpdateMixin on BookshelfProviderBase {
       ValueNotifier(const {});
   Timer? _updateBadgeTimer;
 
-  /// 書卡角標：有新章節（+N）或檢查失敗（!）；沒有就是 null。
-  BookUpdateCheckResult? updateBadgeOf(String bookUrl) =>
-      updateBadges.value[bookUrl];
-
   /// 下拉或開 App 的書架檢查是否進行中；多選的「檢查更新」看
   /// [updatingCount]。測試以此確認真正的書架檢查已完成。
   final ValueNotifier<bool> checkingShelf = ValueNotifier(false);

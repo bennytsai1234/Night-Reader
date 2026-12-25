@@ -13,36 +13,25 @@ import 'storage_metrics.dart';
 
 /// 一次清除快取預計會清掉多少、包含哪些類別。
 class CacheUsage {
-  const CacheUsage({
-    required this.bytes,
-    required this.categories,
-    required this.skipped,
-  });
+  const CacheUsage({required this.bytes, required this.categories});
 
   /// 現在清得掉的位元組數（大約）。
   final int bytes;
 
   /// 這次會清掉的類別，只有真的有內容的。
   final List<String> categories;
-
-  /// 因為正在使用而這次不動的類別。
-  final List<String> skipped;
 }
 
 /// 清除快取的結果。
 class CacheClearResult {
   const CacheClearResult({
     required this.freedBytes,
-    required this.cleared,
-    required this.skipped,
     required this.failures,
     this.firstError,
   });
 
   /// 這次真的清掉的位元組數。
   final int freedBytes;
-  final List<String> cleared;
-  final List<String> skipped;
 
   /// 清不掉的類別；有值時 [firstError] 是第一個錯誤。
   final List<String> failures;
@@ -110,38 +99,29 @@ class CacheCleaner {
   final bool Function() _hasRunningTransfer;
   final DateTime Function() _now;
 
-  /// 現在清得掉的內容；正在使用的類別列在 [CacheUsage.skipped]。
+  /// 現在清得掉的內容；正在使用的類別不算。
   Future<CacheUsage> measure() async {
     final targets = await _targets();
     var bytes = 0;
     final categories = <String>[];
-    final skipped = <String>[];
     for (final target in targets) {
-      if (target.skipReason != null) {
-        skipped.add(target.label);
-        continue;
-      }
+      if (target.skipReason != null) continue;
       final size = await _sizeOf(target.paths);
       if (size <= 0) continue;
       bytes += size;
       categories.add(target.label);
     }
-    return CacheUsage(bytes: bytes, categories: categories, skipped: skipped);
+    return CacheUsage(bytes: bytes, categories: categories);
   }
 
   /// 清掉可以清的；正在使用的類別留著。
   Future<CacheClearResult> clear() async {
     final targets = await _targets();
     var freed = 0;
-    final cleared = <String>[];
-    final skipped = <String>[];
     final failures = <String>[];
     Object? firstError;
     for (final target in targets) {
-      if (target.skipReason != null) {
-        skipped.add(target.label);
-        continue;
-      }
+      if (target.skipReason != null) continue;
       final before = await _sizeOf(target.paths);
       try {
         await target.clear();
@@ -156,16 +136,10 @@ class CacheCleaner {
         continue;
       }
       final after = await _sizeOf(target.paths);
-      final delta = before - after;
-      if (delta > 0) {
-        freed += delta;
-        cleared.add(target.label);
-      }
+      if (before > after) freed += before - after;
     }
     return CacheClearResult(
       freedBytes: freed,
-      cleared: cleared,
-      skipped: skipped,
       failures: failures,
       firstError: firstError,
     );

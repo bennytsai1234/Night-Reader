@@ -28,12 +28,7 @@ class _FakeCacheCleaner extends CacheCleaner {
   @override
   Future<CacheClearResult> clear() async {
     clears++;
-    return CacheClearResult(
-      freedBytes: usage.bytes,
-      cleared: usage.categories,
-      skipped: usage.skipped,
-      failures: const [],
-    );
+    return CacheClearResult(freedBytes: usage.bytes, failures: const []);
   }
 }
 
@@ -168,7 +163,6 @@ void main() {
       const CacheUsage(
         bytes: 13 * 1024 * 1024,
         categories: ['封面與圖片快取', '發現頁快取', '閱讀排版快取', '暫存檔'],
-        skipped: [],
       ),
     );
     await pumpPage(tester, cacheCleaner: cleaner);
@@ -199,7 +193,6 @@ void main() {
       const CacheUsage(
         bytes: 12 * 1024 * 1024 + 300 * 1024,
         categories: ['封面與圖片快取', '暫存檔'],
-        skipped: [],
       ),
     );
     await pumpPage(tester, cacheCleaner: cleaner);
@@ -217,7 +210,7 @@ void main() {
 
   testWidgets('nothing to clear says so without a dialog', (tester) async {
     final cleaner = _FakeCacheCleaner(
-      const CacheUsage(bytes: 0, categories: [], skipped: []),
+      const CacheUsage(bytes: 0, categories: []),
     );
     await pumpPage(tester, cacheCleaner: cleaner);
 

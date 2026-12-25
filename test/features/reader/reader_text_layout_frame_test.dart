@@ -6,6 +6,8 @@ import 'package:night_reader/features/reader/text_view/layout/visual_line_layout
 import 'package:night_reader/features/reader/text_view/layout/reader_paragraph_layout.dart';
 import 'package:night_reader/features/reader/layout/reader_layout_spec.dart';
 
+import '../../support/text_layout.dart';
+
 void main() {
   // 18 號字的字格約 18 寬，這個內容寬湊整數個字格後還剩大半格。
   const contentWidth = 390.0;

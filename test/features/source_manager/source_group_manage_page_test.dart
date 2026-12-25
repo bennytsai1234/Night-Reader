@@ -109,7 +109,7 @@ void main() {
       () => dao.getByUrl('https://s1.example'),
     );
     expect(saved!.groupTags, {'🔥 精選'});
-    expect(provider.allGroups, ['🔥 精選']);
+    expect(provider.groups, ['🔥 精選']);
     expect(find.text('🔥 精選'), findsOneWidget);
   });
 
@@ -151,7 +151,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('沒選書源，沒有建立「ZZ組」'), findsOneWidget);
-    expect(provider.allGroups, isEmpty);
+    expect(provider.groups, isEmpty);
   });
 
   testWidgets('刪除分組後提示已刪除；清單被別的工作占住沒刪成時不提示', (tester) async {

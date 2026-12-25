@@ -125,13 +125,6 @@ final class ParagraphCache {
     return _consumers[cacheKey]?.firstOrNull?.entry;
   }
 
-  void put(
-    BlockKey key,
-    LayoutEpoch epoch,
-    ui.Paragraph paragraph, {
-    ui.Color bakedColor = const ui.Color(0xFF000000),
-  }) => putGroup([key], const [0.0], epoch, paragraph, bakedColor: bakedColor);
-
   void putGroup(
     List<BlockKey> keys,
     List<double> localTops,

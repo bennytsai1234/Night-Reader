@@ -39,7 +39,7 @@ void main() {
       model.mergeForTest(batch, '系統', false);
     }
 
-    final atOnce = SearchModel.aggregateForTest(
+    final atOnce = SearchModel.cardsOf(
       [for (final batch in batches) ...batch],
       '系統',
       false,

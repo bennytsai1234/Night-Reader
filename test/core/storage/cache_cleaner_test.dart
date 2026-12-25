@@ -197,14 +197,12 @@ void main() {
       usage.categories,
       containsAll(['封面與圖片快取', '發現頁快取', '閱讀排版快取', '暫存檔']),
     );
-    expect(usage.skipped, isEmpty);
 
     final result = await cleaner().clear();
 
     expect(coverCacheCleared, 1);
     expect(result.freedBytes, greaterThan(0));
     expect(result.failures, isEmpty);
-    expect(result.cleared, containsAll(['封面與圖片快取', '發現頁快取', '閱讀排版快取', '暫存檔']));
 
     for (final file in [
       cover,
@@ -307,11 +305,10 @@ void main() {
     final cover = writeCache('temp/libCachedImageData/cover.jpg');
 
     final usage = await cleaner().measure();
-    expect(usage.skipped, contains('閱讀排版快取'));
+    expect(usage.categories, isNot(contains('閱讀排版快取')));
 
-    final result = await cleaner().clear();
+    await cleaner().clear();
 
-    expect(result.skipped, contains('閱讀排版快取'));
     expect(metrics.existsSync(), isTrue);
     expect(plan.existsSync(), isTrue);
     expect(cover.existsSync(), isFalse);
@@ -339,12 +336,10 @@ void main() {
     final export = writeCache('temp/exports/backup.zip');
 
     final usage = await cleaner().measure();
-    expect(usage.skipped, contains('發現頁快取'));
     expect(usage.categories, isNot(contains('發現頁快取')));
 
-    final result = await cleaner().clear();
+    await cleaner().clear();
 
-    expect(result.skipped, contains('發現頁快取'));
     expect(explore.existsSync(), isTrue);
     expect(draft.existsSync(), isTrue);
     expect(unzipped.existsSync(), isTrue);

@@ -697,18 +697,6 @@ class SearchModel {
     _mergeItems(newBooks, searchKey, precision);
   }
 
-  /// 對一組原始書直接執行重算式合併並回傳結果，
-  /// 不經網路 / DB / callback（測試用純函式）。
-  static List<SearchBook> aggregateForTest(
-    List<SearchBook> rawBooks,
-    String searchKey,
-    bool precision,
-  ) {
-    final model = SearchModel(callback: const _SilentCallback());
-    rawBooks.forEach(model._groups.add);
-    return model._rebuild(searchKey, precision);
-  }
-
   /// 逐源原始結果 [rawBooks] 合成搜尋頁的合併卡，和同一次搜尋邊收邊併的
   /// 結果一樣（同源去重、分組；讀回暫停的搜尋時用）。
   static List<SearchBook> cardsOf(
