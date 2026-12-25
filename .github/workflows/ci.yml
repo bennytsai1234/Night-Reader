@@ -39,6 +39,10 @@ jobs:
   # 的，有新的一次就取消舊的：舊提交的結果已經沒有用，留著只會讓新的一次排在
   # 它後面。發版呼叫的（帶 ref）不取消：每次合併各發一版，發版前的驗證要跑完
   # （ADR 0049）。
+  #
+  # 三種檢查只用到 Flutter 的一部分，用不到的先刪再存快取，每台少下載約一半
+  # （.github/scripts/trim_flutter.sh）。快取另用自己的名稱，不和打包的共用。補發舊版時
+  # 流程是新的、內容是舊提交，還沒有這支腳本就不清理。
   codegen:
     name: Drift code is current
     runs-on: ubuntu-latest
@@ -75,6 +79,8 @@ jobs:
           flutter-version: '3.47.2'
           channel: stable
           cache: true
+          cache-key: 'flutter-ci-:os:-:arch:-:version:-:hash:'
+      - run: '[ ! -f .github/scripts/trim_flutter.sh ] || bash .github/scripts/trim_flutter.sh'
       - run: flutter pub get
         if: steps.verified.outputs.cache-hit != 'true'
       # 只存編譯好的產生器（約 30 秒），產生過程每次從頭跑。build_runner 會核對編譯時
@@ -123,6 +129,8 @@ jobs:
           flutter-version: '3.47.2'
           channel: stable
           cache: true
+          cache-key: 'flutter-ci-:os:-:arch:-:version:-:hash:'
+      - run: '[ ! -f .github/scripts/trim_flutter.sh ] || bash .github/scripts/trim_flutter.sh'
       - run: flutter pub get
       # 各組共用同一份原生檔。sqlite3 的建置程序會核對完整 SHA-256。
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -215,6 +223,8 @@ jobs:
           flutter-version: '3.47.2'
           channel: stable
           cache: true
+          cache-key: 'flutter-ci-:os:-:arch:-:version:-:hash:'
+      - run: '[ ! -f .github/scripts/trim_flutter.sh ] || bash .github/scripts/trim_flutter.sh'
       - run: flutter pub get
       - name: Check formatting
         # *.g.dart 由 build_runner 產生，格式不在這裡把關。
