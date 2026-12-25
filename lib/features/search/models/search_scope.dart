@@ -74,17 +74,18 @@ class SearchScope {
     save();
   }
 
+  static Future<List<BookSource>> _searchable(BookSourceDao dao) async => [
+    for (final source in await dao.getEnabled())
+      if (source.isSearchEnabledByRuntime) source,
+  ];
+
   /// 取得搜尋範圍內的書源列表 (對標 getBookSourceParts)
   Future<List<BookSource>> getBookSources() async {
     final dao = getIt<BookSourceDao>();
 
     if (_scope.isEmpty) {
       // 全部啟用書源
-      return _sortSources(
-        (await dao.getEnabled())
-            .where((source) => source.isSearchEnabledByRuntime)
-            .toList(),
-      );
+      return _sortSources(await _searchable(dao));
     }
 
     if (_scope.contains('::')) {
@@ -97,18 +98,12 @@ class SearchScope {
         return _sortSources([source]);
       }
       _scope = '';
-      return _sortSources(
-        (await dao.getEnabled())
-            .where((source) => source.isSearchEnabledByRuntime)
-            .toList(),
-      );
+      return _sortSources(await _searchable(dao));
     }
 
     // 分組模式
     final groups = _scope.split(',').where((s) => s.isNotEmpty).toList();
-    final allEnabled = (await dao.getEnabled())
-        .where((source) => source.isSearchEnabledByRuntime)
-        .toList();
+    final allEnabled = await _searchable(dao);
     final result = <BookSource>[];
     final validGroups = <String>[];
 
@@ -125,11 +120,7 @@ class SearchScope {
     // 若分組內已無可用書源，退回全部
     if (result.isEmpty) {
       _scope = '';
-      return _sortSources(
-        (await dao.getEnabled())
-            .where((source) => source.isSearchEnabledByRuntime)
-            .toList(),
-      );
+      return _sortSources(await _searchable(dao));
     }
 
     // 清理無效分組

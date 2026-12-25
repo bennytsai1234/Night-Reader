@@ -115,25 +115,9 @@ final class HighlightMarksPainter extends CustomPainter {
       final a = old.items[i];
       final b = items[i];
       if (a.color != b.color || a.style != b.style) return true;
-      if (!_sameBoxes(a.boxes, b.boxes)) return true;
+      if (!sameLineBoxes(a.boxes, b.boxes)) return true;
     }
     return false;
-  }
-
-  static bool _sameBoxes(List<LineBox> a, List<LineBox> b) {
-    if (identical(a, b)) return true;
-    if (a.length != b.length) return false;
-    for (var i = 0; i < a.length; i += 1) {
-      final x = a[i];
-      final y = b[i];
-      if (x.left != y.left ||
-          x.top != y.top ||
-          x.right != y.right ||
-          x.bottom != y.bottom) {
-        return false;
-      }
-    }
-    return true;
   }
 }
 

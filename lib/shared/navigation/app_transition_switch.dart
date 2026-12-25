@@ -83,14 +83,15 @@ class _AppTransitionSwitchState extends State<AppTransitionSwitch> {
     builder: (context, _) {
       final size = MediaQuery.sizeOf(context);
       final outgoing = widget.outgoing;
+      Widget restingIncoming() => _posed(
+        widget.incoming,
+        top: const TopPose(),
+        under: const UnderPose(),
+        size: size,
+        background: widget.incomingBackground,
+      );
       if (outgoing == null) {
-        final incoming = _posed(
-          widget.incoming,
-          top: const TopPose(),
-          under: const UnderPose(),
-          size: size,
-          background: widget.incomingBackground,
-        );
+        final incoming = restingIncoming();
         // 舊頁的外殼留在元件樹裡、只換掉裡面的圖：收尾那一幀不必卸下整串
         // 轉場元件（省去 1–2ms 的 FINALIZE TREE），也不更動 Stack 的順序。
         // 靜止時全為原樣，不開圖層、不畫任何東西、不攔觸控與讀屏。
@@ -114,13 +115,7 @@ class _AppTransitionSwitchState extends State<AppTransitionSwitch> {
         return Stack(
           fit: StackFit.expand,
           children: [
-            _posed(
-              widget.incoming,
-              top: const TopPose(),
-              under: const UnderPose(),
-              size: size,
-              background: widget.incomingBackground,
-            ),
+            restingIncoming(),
             ExcludeSemantics(
               key: _outgoingKey,
               child: _posed(

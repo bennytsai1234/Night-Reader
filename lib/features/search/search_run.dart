@@ -97,7 +97,7 @@ enum _Phase {
 }
 
 /// 進度的訂閱與結果清單分開，書源每次送出或回來不必重建搜尋結果。
-class _ProgressUpdates extends ChangeNotifier {
+class SearchProgressUpdates extends ChangeNotifier {
   void publish() => notifyListeners();
 }
 
@@ -188,7 +188,7 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
   /// 縮成重試的數量。
   int searchedSourceCount = 0;
 
-  final _ProgressUpdates _progress = _ProgressUpdates();
+  final SearchProgressUpdates _progress = SearchProgressUpdates();
   Listenable get progressUpdates => _progress;
 
   /// 接著搜暫停的搜尋時，前面已經搜完的書源數與失敗：進度接著數。

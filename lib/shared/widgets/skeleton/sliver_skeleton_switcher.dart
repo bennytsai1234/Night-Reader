@@ -427,17 +427,7 @@ class _RenderSliverRevealLayer extends RenderProxySliver
   bool get revealSweep => _sweep;
 
   @override
-  void attach(PipelineOwner owner) {
-    super.attach(owner);
-    _presence.addListener(revealChanged);
-    syncRevealPartial();
-  }
-
-  @override
-  void detach() {
-    _presence.removeListener(revealChanged);
-    super.detach();
-  }
+  Animation<double> get revealPresence => _presence;
 
   @override
   bool get alwaysNeedsCompositing => child != null && revealPartial;

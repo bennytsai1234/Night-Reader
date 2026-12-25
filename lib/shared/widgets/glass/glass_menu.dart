@@ -311,12 +311,6 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
       );
       menuTop = previewRect.bottom + AppSpacing.md;
       menuBelow = true;
-      // 預覽很高（例如橫向）時下方放不下整個選單：選單高度只取剩下的空間、
-      // 改成可捲動，最後幾項才不會畫到螢幕外。至少留一列的高度。
-      menuMaxHeight = math.max(
-        screen.height - safe.bottom - edge - menuTop,
-        AppGlass.menuRowHeight,
-      );
     } else {
       final spaceBelow = screen.height - safe.bottom - edge - anchor.bottom;
       menuBelow =
@@ -332,21 +326,22 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
           screen.height - safe.bottom - edge - clampedMenuHeight,
         ),
       );
-      // 位置照估的高度算；實際的列可能比估的高（字放大後標籤換成兩行），
-      // 選單的上限要照放好的位置剩下的空間，放不下的捲動。
-      if (menuBelow) {
-        menuMaxHeight = math.max(
-          screen.height - safe.bottom - edge - menuTop,
-          AppGlass.menuRowHeight,
-        );
-      } else {
-        final bottom = menuTop + clampedMenuHeight;
-        menuBottom = screen.height - bottom;
-        menuMaxHeight = math.max(
-          bottom - safe.top - edge,
-          AppGlass.menuRowHeight,
-        );
-      }
+    }
+    // 位置照估的高度算；實際的列可能比估的高（字放大後標籤換成兩行），預覽
+    // 也可能很高（例如橫向）：選單的上限要照放好的位置剩下的空間，放不下的
+    // 捲動，最後幾項才不會畫到螢幕外。至少留一列的高度。
+    if (menuBelow) {
+      menuMaxHeight = math.max(
+        screen.height - safe.bottom - edge - menuTop,
+        AppGlass.menuRowHeight,
+      );
+    } else {
+      final bottom = menuTop + clampedMenuHeight;
+      menuBottom = screen.height - bottom;
+      menuMaxHeight = math.max(
+        bottom - safe.top - edge,
+        AppGlass.menuRowHeight,
+      );
     }
 
     final curved = CurvedAnimation(

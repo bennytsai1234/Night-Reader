@@ -456,15 +456,9 @@ class SearchModel {
         _appendRawBooks(filteredBooks);
         _schedulePublish(key, precisionSearch);
       }
-    } on DioException catch (e) {
-      if (e.type == DioExceptionType.cancel || stale()) return;
-      _failedCount++;
-      callback.onSearchFailure(
-        SearchFailure(source: source, message: userErrorReason(e)),
-      );
-      AppLog.e('搜尋失敗 [${source.bookSourceName}]: $e', error: e);
     } catch (e) {
-      if (stale()) return;
+      final cancelled = e is DioException && e.type == DioExceptionType.cancel;
+      if (cancelled || stale()) return;
       _failedCount++;
       callback.onSearchFailure(
         SearchFailure(source: source, message: userErrorReason(e)),

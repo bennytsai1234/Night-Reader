@@ -452,9 +452,7 @@ class AppAlert<T> extends StatelessWidget {
     final chrome = AppChrome.of(context);
     final scheme = Theme.of(context).colorScheme;
     final media = MediaQuery.of(context);
-    final danger = Theme.of(context).brightness == Brightness.dark
-        ? AppPalette.rustDark
-        : AppPalette.rust;
+    final danger = context.danger;
     // 提示框裡只有兩種字級：標題與按鈕 17，其餘 15（說明、自訂內容）。
     final bodyStyle = AppTextStyles.bodyBase.copyWith(color: scheme.onSurface);
     final labelStyle = AppTextStyles.bodyMd.copyWith(
@@ -946,10 +944,7 @@ class _AppActionSheet<T> extends StatelessWidget {
                                 size: 22,
                                 // 危險項目的圖示和文字同為危險色。
                                 color: actions[i].destructive
-                                    ? (Theme.of(context).brightness ==
-                                              Brightness.dark
-                                          ? AppPalette.rustDark
-                                          : AppPalette.rust)
+                                    ? context.danger
                                     : scheme.onSurface.withValues(alpha: 0.8),
                               ),
                         trailing: anySelected

@@ -28,36 +28,17 @@ ThemeData buildAppTheme(
     );
   }
   colors = colors.withContrast(contrast.factor);
-  final primaryContainer = Color.alphaBlend(
-    colors.primary.withValues(
-      alpha: brightness == Brightness.light ? 0.14 : 0.24,
-    ),
-    colors.surface,
-  );
-  final secondaryContainer = Color.alphaBlend(
-    colors.secondary.withValues(
-      alpha: brightness == Brightness.light ? 0.13 : 0.22,
-    ),
-    colors.surface,
-  );
-
   final scheme =
-      ColorScheme.fromSeed(
-        seedColor: colors.primary,
-        brightness: brightness,
+      _withSurfaceRoles(
+        ColorScheme.fromSeed(seedColor: colors.primary, brightness: brightness),
+        colors,
       ).copyWith(
         primary: colors.primary,
         onPrimary: colors.onPrimary,
-        primaryContainer: primaryContainer,
         onPrimaryContainer: colors.text,
         secondary: colors.secondary,
-        secondaryContainer: secondaryContainer,
         onSecondaryContainer: colors.text,
-        surface: colors.surface,
         onSurface: colors.text,
-        onSurfaceVariant: colors.textMuted,
-        outline: colors.border,
-        outlineVariant: colors.border.withValues(alpha: 0.72),
         // 危險色用設計的赭石（同 context.danger），不用 Material 預設紅。
         error: brightness == Brightness.light
             ? AppPalette.rust
@@ -227,22 +208,8 @@ ThemeData sheetThemeOf(ThemeData base) {
     return base;
   }
   final colors = palette.raisedForSheet();
-  final scheme = base.colorScheme;
   return base.copyWith(
-    colorScheme: scheme.copyWith(
-      primaryContainer: Color.alphaBlend(
-        colors.primary.withValues(alpha: 0.24),
-        colors.surface,
-      ),
-      secondaryContainer: Color.alphaBlend(
-        colors.secondary.withValues(alpha: 0.22),
-        colors.surface,
-      ),
-      surface: colors.surface,
-      onSurfaceVariant: colors.textMuted,
-      outline: colors.border,
-      outlineVariant: colors.border.withValues(alpha: 0.72),
-    ),
+    colorScheme: _withSurfaceRoles(base.colorScheme, colors),
     scaffoldBackgroundColor: colors.background,
     cardTheme: base.cardTheme.copyWith(color: colors.surface),
     bottomSheetTheme: base.bottomSheetTheme.copyWith(
@@ -258,7 +225,7 @@ ThemeData sheetThemeOf(ThemeData base) {
         if (extension is! AppChrome) extension,
       AppChrome.derive(
         brightness: base.brightness,
-        primary: scheme.primary,
+        primary: base.colorScheme.primary,
         background: colors.background,
         surface: colors.surface,
         bar: colors.bar,
@@ -270,5 +237,20 @@ ThemeData sheetThemeOf(ThemeData base) {
         glassStrength: chrome.glassStrength,
       ),
     ],
+  );
+}
+
+/// 卡片、淡底色塊與框線照 [colors] 的底色調，深色時淡底濃一點。
+ColorScheme _withSurfaceRoles(ColorScheme scheme, StylePalette colors) {
+  final light = scheme.brightness == Brightness.light;
+  Color container(Color role, double alpha) =>
+      Color.alphaBlend(role.withValues(alpha: alpha), colors.surface);
+  return scheme.copyWith(
+    primaryContainer: container(colors.primary, light ? 0.14 : 0.24),
+    secondaryContainer: container(colors.secondary, light ? 0.13 : 0.22),
+    surface: colors.surface,
+    onSurfaceVariant: colors.textMuted,
+    outline: colors.border,
+    outlineVariant: colors.border.withValues(alpha: 0.72),
   );
 }

@@ -206,18 +206,6 @@ class ReaderLayoutSpec {
          viewportSize: viewportSize,
          contentHeight: contentHeight,
          style: style,
-       ),
-       presentationSignature = Object.hash(
-         _buildLayoutSignature(
-           contentWidth: contentWidth,
-           style: style,
-           cellWidth: cellWidth,
-         ),
-         _buildViewportSignature(
-           viewportSize: viewportSize,
-           contentHeight: contentHeight,
-           style: style,
-         ),
        );
 
   final Size viewportSize;
@@ -256,7 +244,8 @@ class ReaderLayoutSpec {
   final int viewportSignature;
 
   /// Detects either text-layout or viewport-geometry changes.
-  final int presentationSignature;
+  int get presentationSignature =>
+      Object.hash(layoutSignature, viewportSignature);
 
   /// Shared anchor offset calculation — the vertical position in the viewport
   /// used as the reference point for location capture and restore.

@@ -644,9 +644,7 @@ class GlassTextButton extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final enabled = onPressed != null;
     final color = destructive
-        ? (Theme.of(context).brightness == Brightness.dark
-              ? AppPalette.rustDark
-              : AppPalette.rust)
+        ? context.danger
         : emphasized
         ? scheme.primary
         : scheme.onSurface;
@@ -748,11 +746,7 @@ class PlainTextAction extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final enabled = onPressed != null;
-    final base = destructive
-        ? (Theme.of(context).brightness == Brightness.dark
-              ? AppPalette.rustDark
-              : AppPalette.rust)
-        : scheme.primary;
+    final base = destructive ? context.danger : scheme.primary;
     final style = (small ? AppTextStyles.uiSm : AppTextStyles.bodyBase)
         .copyWith(
           height: 1.2,

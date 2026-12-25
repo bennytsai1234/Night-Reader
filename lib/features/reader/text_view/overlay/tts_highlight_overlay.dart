@@ -56,23 +56,7 @@ final class TtsHighlightPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(TtsHighlightPainter oldDelegate) {
-    return !_sameBoxes(oldDelegate.sentence, sentence) ||
+    return !sameLineBoxes(oldDelegate.sentence, sentence) ||
         oldDelegate.color != color;
-  }
-
-  static bool _sameBoxes(List<LineBox> a, List<LineBox> b) {
-    if (identical(a, b)) return true;
-    if (a.length != b.length) return false;
-    for (var i = 0; i < a.length; i += 1) {
-      final x = a[i];
-      final y = b[i];
-      if (x.left != y.left ||
-          x.top != y.top ||
-          x.right != y.right ||
-          x.bottom != y.bottom) {
-        return false;
-      }
-    }
-    return true;
   }
 }

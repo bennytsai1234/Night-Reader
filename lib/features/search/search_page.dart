@@ -580,6 +580,12 @@ class _SearchViewState extends State<SearchView> {
       );
     }
 
+    final searchAll = AppStateAction(
+      label: '切換至全部書源',
+      icon: Icons.public_rounded,
+      onPressed: () =>
+          provider.updateSearchScope(provider.searchScope..updateAll()),
+    );
     if (provider.lastSearchKey.isNotEmpty && provider.totalSources == 0) {
       final scoped = !provider.searchScope.isAll;
       // 照類別搜時（頁首有類別膠囊）寫出是哪一類的書源。
@@ -590,13 +596,7 @@ class _SearchViewState extends State<SearchView> {
         icon: Icons.source_outlined,
         title: scoped ? '目前範圍沒有可搜尋的$sources' : '尚未加入可搜尋的書源',
         actions: [
-          if (scoped)
-            AppStateAction(
-              label: '切換至全部書源',
-              icon: Icons.public_rounded,
-              onPressed: () =>
-                  provider.updateSearchScope(provider.searchScope..updateAll()),
-            ),
+          if (scoped) searchAll,
           AppStateAction(
             label: '管理書源',
             icon: Icons.source_outlined,
@@ -620,13 +620,7 @@ class _SearchViewState extends State<SearchView> {
             icon: Icons.tune_rounded,
             onPressed: provider.togglePrecisionSearch,
           ),
-        if (!provider.searchScope.isAll)
-          AppStateAction(
-            label: '切換至全部書源',
-            icon: Icons.public_rounded,
-            onPressed: () =>
-                provider.updateSearchScope(provider.searchScope..updateAll()),
-          ),
+        if (!provider.searchScope.isAll) searchAll,
       ];
       return AppStateView(
         icon: Icons.search_off,

@@ -198,17 +198,7 @@ class RenderSkeletonRevealLayer extends RenderProxyBox
       _isIncoming ? incoming : 1 - incoming;
 
   @override
-  void attach(PipelineOwner owner) {
-    super.attach(owner);
-    _presence.addListener(revealChanged);
-    syncRevealPartial();
-  }
-
-  @override
-  void detach() {
-    _presence.removeListener(revealChanged);
-    super.detach();
-  }
+  Animation<double> get revealPresence => _presence;
 
   @override
   bool get alwaysNeedsCompositing => child != null && revealPartial;
@@ -228,10 +218,26 @@ class RenderSkeletonRevealLayer extends RenderProxyBox
 /// 直接畫、不另開圖層；整頁淡時一層透明度，由左而右時一層橫向漸層的遮罩
 /// （每個位置的濃度是 [alphaAt]）。
 ///
-/// 用它的 render object 掛上去、開始聽進度之後呼叫 [syncRevealPartial]，
-/// 進度或方式變了時呼叫 [revealChanged]，`alwaysNeedsCompositing` 照
+/// 掛著的時候跟著 [revealPresence] 重畫；進度的來源或方式換了時由用它的
+/// render object 呼叫 [revealChanged]，`alwaysNeedsCompositing` 照
 /// [revealPartial] 回答。
 mixin SkeletonRevealPainting on RenderObject {
+  /// 這一層自己出現的進度。
+  Animation<double> get revealPresence;
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    revealPresence.addListener(revealChanged);
+    syncRevealPartial();
+  }
+
+  @override
+  void detach() {
+    revealPresence.removeListener(revealChanged);
+    super.detach();
+  }
+
   /// 換場進度：0 還沒開始、1 換好，是經過的時間比例、不套曲線。
   double get revealProgress;
 
