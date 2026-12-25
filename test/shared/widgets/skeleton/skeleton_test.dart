@@ -998,7 +998,6 @@ void main() {
         tester.view.physicalSize = const Size(200, 200);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
-        final boundary = GlobalKey();
         Widget page({required bool still, required Key key}) => MaterialApp(
           theme: ThemeData(
             brightness: dark ? Brightness.dark : Brightness.light,
@@ -1009,7 +1008,6 @@ void main() {
               disableAnimations: still,
             ),
             child: RepaintBoundary(
-              key: boundary,
               child: ColoredBox(
                 color: background,
                 child: Align(
@@ -1037,14 +1035,12 @@ void main() {
         tester.view.physicalSize = const Size(200, 200);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
-        final boundary = GlobalKey();
         await tester.pumpWidget(
           MaterialApp(
             theme: ThemeData(
               brightness: dark ? Brightness.dark : Brightness.light,
             ),
             home: RepaintBoundary(
-              key: boundary,
               child: ColoredBox(
                 color: background,
                 child: Skeleton(
