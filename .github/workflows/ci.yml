@@ -96,16 +96,17 @@ jobs:
           key: sqlite3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pubspec.lock') }}
       # 每台第一次編譯都要把整個 App 與套件編一遍（約 17 秒），從存好的結果接著編約 4 秒。
       # 編譯器會逐檔比對原始碼內容，改過、刪掉的都重編，檔案壞了就從頭編，和本機連續
-      # 跑 flutter test 一樣。每週換新的一份，免得和現在的程式越差越多。發版（帶 ref）
-      # 一律從頭編譯。
-      - name: Compile cache week
-        id: week
-        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # 跑 flutter test 一樣。只有 beta 存，每週換一份，免得和現在的程式越差越多；PR 只讀，
+      # 不然每個 PR 各存一份會把 Flutter 的快取擠掉。發版（帶 ref）一律從頭編譯。
+      - name: Name this week's compile cache
+        id: compiled
+        run: echo "key=test-compile-$RUNNER_OS-$RUNNER_ARCH-${{ hashFiles('pubspec.lock', '.github/workflows/ci.yml') }}-$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: restored
         if: ${{ !inputs.ref }}
         with:
           path: build/test_cache
-          key: test-compile-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pubspec.lock', '.github/workflows/ci.yml') }}-${{ steps.week.outputs.week }}
+          key: ${{ steps.compiled.outputs.key }}
           restore-keys: test-compile-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pubspec.lock', '.github/workflows/ci.yml') }}-
       - name: Run tests (shard ${{ matrix.shard }} of 8)
         env:
@@ -144,6 +145,11 @@ jobs:
           fi
           flutter test --no-pub --reporter compact \
             --file-reporter "json:$RUNNER_TEMP/test-times.json" "${shard[@]}"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name == 'push' && github.ref == 'refs/heads/beta' && !inputs.ref && matrix.shard == 1 && steps.restored.outputs.cache-hit != 'true'
+        with:
+          path: build/test_cache
+          key: ${{ steps.compiled.outputs.key }}
       # 每個測試檔載入與執行各花多久，用來平均分組、找變慢的檔。
       - uses: actions/upload-artifact@v7
         if: always()
