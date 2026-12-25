@@ -106,7 +106,8 @@ class TTSService extends ChangeNotifier {
   List<Map<String, String>> get voices =>
       List<Map<String, String>>.unmodifiable(_voices);
 
-  /// 依顯示名稱排序的音色。設定頁常重建，排序結果只在音色清單換掉時重算。
+  /// 依顯示名稱排序的音色。朗讀時每個字都會通知監聽者，設定頁跟著重建；
+  /// 排序結果只在音色清單換掉時重算。
   List<Map<String, String>> get sortedVoices {
     if (!identical(_sortedVoicesSource, _voices)) {
       _sortedVoicesSource = _voices;
@@ -315,6 +316,10 @@ class TTSService extends ChangeNotifier {
       AppLog.e('TTSService: TTS error: $msg');
       _reportFailure(TtsFailure.engine);
     });
+
+    // 念到下一個字也通知：手指拖著正文時換句，跟隨會被拒，放手後靠這裡
+    // 補跟上（ReaderTtsHighlightFollower）。引擎不回報進度時等下一句。
+    _flutterTts.setProgressHandler((_, _, _, _) => notifyListeners());
 
     _languages = await _flutterTts.getLanguages;
     // 優先繁中 → 簡中 → 第一個可用語言
