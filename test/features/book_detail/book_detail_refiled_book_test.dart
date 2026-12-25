@@ -24,9 +24,10 @@ void main() {
 
   BookDetailProvider detailOf(
     Book book, {
-    BookCoverStorageService? covers,
+    _Covers? covers,
     ChapterDao? chapters,
   }) {
+    final storage = covers ?? _Covers();
     final provider = BookDetailProvider(
       AggregatedSearchBook(book: book, sources: []),
       entrance: Future<void>.value(),
@@ -35,7 +36,7 @@ void main() {
       sourceDao: lost.db.bookSourceDao,
       chapterContentDao: lost.db.readerChapterContentDao,
       downloadService: IdleDownloads(),
-      coverStorage: covers ?? _Covers(),
+      coverStorage: storage,
       bookStorageService: BookStorageService(
         bookDao: lost.db.bookDao,
         chapterDao: lost.db.chapterDao,
@@ -43,7 +44,7 @@ void main() {
     );
     addTearDown(() async {
       provider.dispose();
-      await pumpEventQueue();
+      await storage.finish();
     });
     return provider;
   }
@@ -56,9 +57,7 @@ void main() {
     await pumpEventQueue();
   }
 
-  Future<BookDetailProvider> openDetail({
-    BookCoverStorageService? covers,
-  }) async {
+  Future<BookDetailProvider> openDetail({_Covers? covers}) async {
     final provider = detailOf(await lost.held(), covers: covers);
     await ready(provider);
     expect(provider.totalChapterCount, 3);
@@ -269,8 +268,29 @@ class _Covers implements BookCoverStorageService {
   /// 下一次存封面的途中做這件事，做完才存好。
   Future<void> Function()? onStore;
 
+  final _storing = <Future<void>>[];
+
+  /// 詳情頁在背景存封面，不等它。測試結束前等寫檔都做完，之後才能關資料庫、
+  /// 刪暫存資料夾；存好後可能照新位置再存一次，所以等到沒有新的為止。存的
+  /// 途中換檔會移走舊資料夾而存不成，由詳情頁處理，這裡只等它結束。
+  Future<void> finish() async {
+    await pumpEventQueue();
+    while (_storing.isNotEmpty) {
+      final storing = [..._storing];
+      _storing.clear();
+      await Future.wait(storing);
+      await pumpEventQueue();
+    }
+  }
+
   @override
-  Future<void> ensureDisplayCoverStored(Book book) async {
+  Future<void> ensureDisplayCoverStored(Book book) {
+    final storing = _store(book);
+    _storing.add(storing.then((_) {}, onError: (_) {}));
+    return storing;
+  }
+
+  Future<void> _store(Book book) async {
     final source = book.customCoverUrl ?? '';
     if (source.isEmpty) return;
     final dir = await LostLocalBook.assetsDirOf(book);
