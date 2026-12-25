@@ -23,6 +23,8 @@ import 'package:provider/provider.dart';
 import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 
 import '../../support/app_harness.dart';
+import '../../support/temp_roots.dart';
+import '../../support/opener.dart';
 
 const _comicSource =
     '[{"bookSourceGroup":"漫画书源","bookSourceName":"🌟示范漫画站",'
@@ -98,24 +100,6 @@ void main() {
       service.dispose();
       service.showSearch = (_, _) async {};
     });
-
-    Future<BuildContext> pumpHost(WidgetTester tester) async {
-      late BuildContext context;
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(AppStyle.paper, Brightness.light),
-          home: Scaffold(
-            body: Builder(
-              builder: (c) {
-                context = c;
-                return const SizedBox();
-              },
-            ),
-          ),
-        ),
-      );
-      return context;
-    }
 
     /// app_links 的連結串流在測試裡沒有原生端；只讓 listen 成功、不送連結。
     void mockAppLinksEvents() {
@@ -295,8 +279,7 @@ void main() {
     }
 
     testWidgets('TXT 走本地書匯入', (tester) async {
-      final dir = Directory.systemTemp.createTempSync('nr_open_with');
-      addTearDown(() => dir.deleteSync(recursive: true));
+      final dir = tempFolderSync();
       final file = File('${dir.path}/夜航.txt')..writeAsStringSync('正文');
       final (context, shelf) = await pumpHost(tester);
 
@@ -314,8 +297,7 @@ void main() {
     });
 
     testWidgets('EPUB 走本地書匯入', (tester) async {
-      final dir = Directory.systemTemp.createTempSync('nr_open_with');
-      addTearDown(() => dir.deleteSync(recursive: true));
+      final dir = tempFolderSync();
       final file = File('${dir.path}/夜航.epub')..writeAsBytesSync([1, 2, 3]);
       final (context, shelf) = await pumpHost(tester);
 
@@ -332,8 +314,7 @@ void main() {
     });
 
     testWidgets('沒有副檔名時照 MIME 當 TXT 匯入', (tester) async {
-      final dir = Directory.systemTemp.createTempSync('nr_open_with');
-      addTearDown(() => dir.deleteSync(recursive: true));
+      final dir = tempFolderSync();
       final file = File('${dir.path}/夜航')..writeAsStringSync('正文');
       final (context, shelf) = await pumpHost(tester);
 
@@ -352,8 +333,7 @@ void main() {
     });
 
     testWidgets('沒有副檔名時照 MIME 當 EPUB 匯入', (tester) async {
-      final dir = Directory.systemTemp.createTempSync('nr_open_with');
-      addTearDown(() => dir.deleteSync(recursive: true));
+      final dir = tempFolderSync();
       final file = File('${dir.path}/夜航')..writeAsBytesSync([1, 2, 3]);
       final (context, shelf) = await pumpHost(tester);
 
@@ -372,8 +352,7 @@ void main() {
     });
 
     testWidgets('沒有副檔名的書源 JSON 照 MIME 開匯入', (tester) async {
-      final dir = Directory.systemTemp.createTempSync('nr_open_with');
-      addTearDown(() => dir.deleteSync(recursive: true));
+      final dir = tempFolderSync();
       final file = File('${dir.path}/書源')..writeAsStringSync(_comicSource);
       final (context, shelf) = await pumpHost(tester);
 
@@ -393,8 +372,7 @@ void main() {
     });
 
     testWidgets('不支援的分享檔案說不能開啟', (tester) async {
-      final dir = Directory.systemTemp.createTempSync('nr_open_with');
-      addTearDown(() => dir.deleteSync(recursive: true));
+      final dir = tempFolderSync();
       final file = File('${dir.path}/簡章.pdf')..writeAsBytesSync([1, 2, 3]);
       final (context, shelf) = await pumpHost(tester);
 
@@ -414,8 +392,7 @@ void main() {
     });
 
     testWidgets('書源 JSON 照現有的匯入流程開匯入預覽', (tester) async {
-      final dir = Directory.systemTemp.createTempSync('nr_open_with');
-      addTearDown(() => dir.deleteSync(recursive: true));
+      final dir = tempFolderSync();
       final file = File('${dir.path}/7720.json')
         ..writeAsStringSync(_comicSource);
       final (context, shelf) = await pumpHost(tester);
@@ -437,8 +414,7 @@ void main() {
     });
 
     testWidgets('iPhone 的 file:// 也走同一條：TXT 匯入', (tester) async {
-      final dir = Directory.systemTemp.createTempSync('nr_open_with');
-      addTearDown(() => dir.deleteSync(recursive: true));
+      final dir = tempFolderSync();
       final txt = File('${dir.path}/夜航.txt')..writeAsStringSync('正文');
       final (context, shelf) = await pumpHost(tester);
 
@@ -448,8 +424,7 @@ void main() {
     });
 
     testWidgets('加入途中書被移出書架：說書已移出，不說失敗', (tester) async {
-      final dir = Directory.systemTemp.createTempSync('nr_open_with');
-      addTearDown(() => dir.deleteSync(recursive: true));
+      final dir = tempFolderSync();
       final txt = File('${dir.path}/夜航.txt')..writeAsStringSync('正文');
       final (context, shelf) = await pumpHost(tester);
       shelf.failure = LocalBookRemovedException();
@@ -461,8 +436,7 @@ void main() {
     });
 
     testWidgets('不認得的副檔名說不能開啟', (tester) async {
-      final dir = Directory.systemTemp.createTempSync('nr_open_with');
-      addTearDown(() => dir.deleteSync(recursive: true));
+      final dir = tempFolderSync();
       final pdf = File('${dir.path}/簡章.pdf')..writeAsBytesSync([1, 2, 3]);
       final (context, shelf) = await pumpHost(tester);
 
@@ -502,24 +476,6 @@ void main() {
       service.showSearch = (_, _) async {};
       await db.close();
     });
-
-    Future<BuildContext> pumpHost(WidgetTester tester) async {
-      late BuildContext context;
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(AppStyle.paper, Brightness.light),
-          home: Scaffold(
-            body: Builder(
-              builder: (c) {
-                context = c;
-                return const SizedBox();
-              },
-            ),
-          ),
-        ),
-      );
-      return context;
-    }
 
     testWidgets('對得上書源時抓到詳情，打開書籍詳情讓讀者決定加入', (tester) async {
       final context = await pumpHost(tester);

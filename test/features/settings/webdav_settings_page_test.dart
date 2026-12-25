@@ -7,7 +7,6 @@ import 'package:flutter_test/flutter_test.dart';
 import '../../support/sync_store_blobs.dart';
 
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
-import 'package:night_reader/core/sync/sync_base_storage.dart';
 import 'package:night_reader/core/sync/sync_kind.dart';
 import 'package:night_reader/core/sync/sync_merge.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
@@ -52,24 +51,22 @@ class _Store with SyncStoreBlobs implements SyncStore {
   }) async {}
 }
 
-class _MemoryBases extends SyncBaseStorage {
-  final Map<String, Map<String, Object?>> files = {};
-
+class _MemoryBases extends MemorySyncBases {
   /// 寫不進去（例如手機空間滿了）。
   Object? writeError;
 
   @override
-  Future<Map<String, Object?>> readJson(String name) async =>
-      Map.of(files[name] ?? const {});
-
-  @override
   Future<void> writeJson(String name, Map<String, Object?> json) async {
     if (writeError case final error?) throw error;
-    files[name] = Map.of(json);
+    return super.writeJson(name, json);
   }
+}
 
-  @override
-  Future<void> clear() async => files.clear();
+/// 填網址，按「連線並開始全面同步」。
+Future<void> connect(WidgetTester tester, String url) async {
+  await tester.enterText(find.byType(TextField).at(0), url);
+  await tester.pump();
+  await tester.tap(find.text('連線並開始全面同步'));
 }
 
 void main() {
@@ -123,9 +120,7 @@ void main() {
 
   testWidgets('a wrong password is shown and nothing is saved', (tester) async {
     await pump(tester, _Store(fail: '帳號或密碼不對'));
-    await tester.enterText(find.byType(TextField).at(0), 'https://dav.example');
-    await tester.pump();
-    await tester.tap(find.text('連線並開始全面同步'));
+    await connect(tester, 'https://dav.example');
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     await tester.pumpAndSettle();
 
@@ -137,9 +132,7 @@ void main() {
     final bases = _MemoryBases()
       ..writeError = const FileSystemException('disk');
     await pump(tester, _Store(), bases: bases);
-    await tester.enterText(find.byType(TextField).at(0), 'https://dav.example');
-    await tester.pump();
-    await tester.tap(find.text('連線並開始全面同步'));
+    await connect(tester, 'https://dav.example');
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     await tester.pumpAndSettle();
 
@@ -152,9 +145,7 @@ void main() {
     final gate = Completer<void>();
     final store = _Store(fail: '連不上', beforeCheck: gate.future);
     await pump(tester, store);
-    await tester.enterText(find.byType(TextField).at(0), 'https://a.example');
-    await tester.pump();
-    await tester.tap(find.text('連線並開始全面同步'));
+    await connect(tester, 'https://a.example');
     await tester.pump();
     expect(find.text('連線中…'), findsOneWidget);
 
@@ -182,9 +173,7 @@ void main() {
 
     await tester.tap(find.text('WebDAV'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).at(0), 'https://dav.example');
-    await tester.pump();
-    await tester.tap(find.text('連線並開始全面同步'));
+    await connect(tester, 'https://dav.example');
     await waitForStatus(
       tester,
       sync,
@@ -221,12 +210,7 @@ void main() {
 
       await tester.tap(find.text('WebDAV'));
       await tester.pumpAndSettle();
-      await tester.enterText(
-        find.byType(TextField).at(0),
-        'https://dav.example',
-      );
-      await tester.pump();
-      await tester.tap(find.text('連線並開始全面同步'));
+      await connect(tester, 'https://dav.example');
       await waitForStatus(
         tester,
         sync,

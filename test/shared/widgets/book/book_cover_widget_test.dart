@@ -335,6 +335,17 @@ void main() {
         .presence
         .value;
 
+    /// 讓檔案真的讀完、解碼好，直到開始換場。
+    Future<void> untilRevealing(WidgetTester tester) async {
+      for (var i = 0; i < 200 && revealed(tester) == 0; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(revealed(tester), greaterThan(0));
+    }
+
     bool allDrawn() => find
         .byType(RawImage)
         .evaluate()
@@ -354,15 +365,7 @@ void main() {
       expect(find.byType(SkeletonBox), findsOneWidget);
 
       // 讀到、解碼好：換場開始時兩張封面都已經畫得出來，之後不再各自淡入。
-      var started = false;
-      for (var i = 0; i < 200 && !started; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 5)),
-        );
-        await tester.pump(const Duration(milliseconds: 16));
-        started = revealed(tester) > 0;
-      }
-      expect(started, isTrue);
+      await untilRevealing(tester);
       expect(find.byType(RawImage), findsNWidgets(2));
       expect(allDrawn(), isTrue, reason: '換場開始時封面都到位');
       for (var i = 0; i < 50; i++) {
@@ -390,15 +393,7 @@ void main() {
       expect(revealed(tester), 0, reason: '手機裡有的封面讀得再慢都等');
 
       cache.release(network);
-      var started = false;
-      for (var i = 0; i < 200 && !started; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 5)),
-        );
-        await tester.pump(const Duration(milliseconds: 16));
-        started = revealed(tester) > 0;
-      }
-      expect(started, isTrue);
+      await untilRevealing(tester);
       expect(allDrawn(), isTrue, reason: '換場開始時封面已經到位');
     });
 
@@ -430,15 +425,7 @@ void main() {
       }
       expect(revealed(tester), 0, reason: '照書源抓的封面在快取裡也等');
 
-      var started = false;
-      for (var i = 0; i < 200 && !started; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 5)),
-        );
-        await tester.pump(const Duration(milliseconds: 16));
-        started = revealed(tester) > 0;
-      }
-      expect(started, isTrue);
+      await untilRevealing(tester);
       expect(allDrawn(), isTrue, reason: '換場開始時封面已經到位');
     });
 

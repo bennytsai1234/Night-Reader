@@ -11,6 +11,13 @@ Future<Directory> tempFolder([String prefix = 'nr_test']) async {
   return folder;
 }
 
+/// 同 [tempFolder]，給時間是假的、等不了檔案的測試。
+Directory tempFolderSync() {
+  final folder = Directory.systemTemp.createTempSync('nr_test');
+  addTearDown(() => folder.deleteSync(recursive: true));
+  return folder;
+}
+
 /// App 的文件、支援與暫存都放在一個暫存資料夾，測試結束時刪掉。
 Future<Directory> useTempRoots() async {
   final root = await tempFolder();

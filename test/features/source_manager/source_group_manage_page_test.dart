@@ -50,6 +50,22 @@ void main() {
     }
   }
 
+  Future<SourceManagerProvider> openPage(WidgetTester tester) async {
+    final provider = SourceManagerProvider(entrance: Future<void>.value());
+    addTearDown(provider.dispose);
+    await tester.pumpWidget(
+      ChangeNotifierProvider<SourceManagerProvider>.value(
+        value: provider,
+        child: MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: const SourceGroupManagePage(),
+        ),
+      ),
+    );
+    await settle(tester);
+    return provider;
+  }
+
   testWidgets('a new group is created from the sources picked for it', (
     tester,
   ) async {
@@ -64,18 +80,7 @@ void main() {
         );
       }
     });
-    final provider = SourceManagerProvider(entrance: Future<void>.value());
-    addTearDown(provider.dispose);
-    await tester.pumpWidget(
-      ChangeNotifierProvider<SourceManagerProvider>.value(
-        value: provider,
-        child: MaterialApp(
-          theme: buildAppTheme(AppStyle.paper, Brightness.light),
-          home: const SourceGroupManagePage(),
-        ),
-      ),
-    );
-    await settle(tester);
+    final provider = await openPage(tester);
 
     await tester.tap(find.bySemanticsLabel('新增分組').first);
     await tester.pumpAndSettle();
@@ -109,18 +114,7 @@ void main() {
         BookSource(bookSourceUrl: 'https://s0.example', bookSourceName: '書源0'),
       ),
     );
-    final provider = SourceManagerProvider(entrance: Future<void>.value());
-    addTearDown(provider.dispose);
-    await tester.pumpWidget(
-      ChangeNotifierProvider<SourceManagerProvider>.value(
-        value: provider,
-        child: MaterialApp(
-          theme: buildAppTheme(AppStyle.paper, Brightness.light),
-          home: const SourceGroupManagePage(),
-        ),
-      ),
-    );
-    await settle(tester);
+    final provider = await openPage(tester);
 
     await tester.tap(find.bySemanticsLabel('新增分組').first);
     await tester.pumpAndSettle();
@@ -152,18 +146,7 @@ void main() {
         ),
       ),
     );
-    final provider = SourceManagerProvider(entrance: Future<void>.value());
-    addTearDown(provider.dispose);
-    await tester.pumpWidget(
-      ChangeNotifierProvider<SourceManagerProvider>.value(
-        value: provider,
-        child: MaterialApp(
-          theme: buildAppTheme(AppStyle.paper, Brightness.light),
-          home: const SourceGroupManagePage(),
-        ),
-      ),
-    );
-    await settle(tester);
+    final provider = await openPage(tester);
     Future<void> openConfirm() async {
       await tester.tap(find.text('精選'));
       await tester.pumpAndSettle();

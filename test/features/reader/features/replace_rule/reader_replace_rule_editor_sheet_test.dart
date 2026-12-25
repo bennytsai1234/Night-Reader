@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/replace_rule/widgets/replace_edit_form.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
@@ -15,6 +14,7 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton_text.dart';
 
 import '../../../../support/opener.dart';
 import '../../../../support/screen.dart';
+import '../../../../support/clipboard.dart';
 
 /// 打開編輯畫面後等第一次試跑跑完（試跑在另一個 isolate，結果區在那之前是
 /// 呼吸中的骨架），再等畫面靜止。
@@ -83,23 +83,7 @@ void main() {
     });
 
     testWidgets('試跑結果可以選取，長按有中文工具列、複製得到整段字', (tester) async {
-      String? copied;
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        (call) async {
-          if (call.method == 'Clipboard.setData') {
-            copied =
-                (call.arguments as Map<Object?, Object?>)['text'] as String?;
-          }
-          return null;
-        },
-      );
-      addTearDown(
-        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          SystemChannels.platform,
-          null,
-        ),
-      );
+      final clipboard = useClipboard(tester);
       final input = TextEditingController(text: '甲乙');
       addTearDown(input.dispose);
       await tester.pumpWidget(
@@ -121,9 +105,9 @@ void main() {
       expect(find.text('複製'), findsOneWidget, reason: '中文的系統選字工具列');
       await tester.tap(find.text('複製'));
       await tester.pump();
-      expect(copied, isNotNull);
-      expect(copied, isNotEmpty);
-      expect('甲乙丙丁', contains(copied!));
+      expect(clipboard.text, isNotNull);
+      expect(clipboard.text, isNotEmpty);
+      expect('甲乙丙丁', contains(clipboard.text!));
     });
   });
 
@@ -290,32 +274,16 @@ void main() {
   });
 
   group('複製、貼上一條規則', () {
-    late String? clipboard;
+    late TestClipboard clipboard;
 
     Future<void> openEditor(
       WidgetTester tester, {
       required ReplaceRule rule,
       required Future<void> Function(ReplaceRule rule) onSave,
+      String? copied,
     }) async {
       useScreen(tester, const Size(1080, 2400), 3);
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        (call) async {
-          switch (call.method) {
-            case 'Clipboard.setData':
-              clipboard = (call.arguments as Map)['text'] as String?;
-            case 'Clipboard.getData':
-              return clipboard == null ? null : {'text': clipboard};
-          }
-          return null;
-        },
-      );
-      addTearDown(
-        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          SystemChannels.platform,
-          null,
-        ),
-      );
+      clipboard = useClipboard(tester)..text = copied;
       await pumpOpener(
         tester,
         (context) => ReaderReplaceRuleEditorSheet.show(
@@ -339,7 +307,6 @@ void main() {
     }
 
     testWidgets('複製規則：畫面上的這條寫成 Legado 讀得懂的 JSON', (tester) async {
-      clipboard = null;
       await openEditor(
         tester,
         rule: ReplaceRule(
@@ -353,7 +320,7 @@ void main() {
       );
       await tapRow(tester, '複製規則');
 
-      final copied = jsonDecode(clipboard!) as Map<String, dynamic>;
+      final copied = jsonDecode(clipboard.text!) as Map<String, dynamic>;
       expect(copied['id'], 1700000000001);
       expect(copied['name'], '去廣告');
       expect(copied['pattern'], '廣告');
@@ -363,22 +330,22 @@ void main() {
     });
 
     testWidgets('貼上規則：欄位換成剪貼簿那一條，編號與順序留著這一條的', (tester) async {
-      clipboard = jsonEncode({
-        'id': 99,
-        'name': '貼來的',
-        'group': '淨化',
-        'pattern': r'\d+',
-        'replacement': '#',
-        'scopeTitle': 1,
-        'scopeContent': 0,
-        'isRegex': true,
-        'isEnabled': false,
-        'timeoutMillisecond': 1234,
-        'order': 50,
-      });
       ReplaceRule? saved;
       await openEditor(
         tester,
+        copied: jsonEncode({
+          'id': 99,
+          'name': '貼來的',
+          'group': '淨化',
+          'pattern': r'\d+',
+          'replacement': '#',
+          'scopeTitle': 1,
+          'scopeContent': 0,
+          'isRegex': true,
+          'isEnabled': false,
+          'timeoutMillisecond': 1234,
+          'order': 50,
+        }),
         rule: ReplaceRule(id: 7, name: '原本的', pattern: 'a', order: 3),
         onSave: (rule) async => saved = rule,
       );
@@ -399,10 +366,10 @@ void main() {
     });
 
     testWidgets('剪貼簿裡不是規則時提示，欄位不動', (tester) async {
-      clipboard = 'hello';
       ReplaceRule? saved;
       await openEditor(
         tester,
+        copied: 'hello',
         rule: ReplaceRule(id: 7, name: '原本的', pattern: 'a'),
         onSave: (rule) async => saved = rule,
       );

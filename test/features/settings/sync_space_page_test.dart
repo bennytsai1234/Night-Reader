@@ -10,7 +10,6 @@ import '../../support/opener.dart';
 
 import 'package:night_reader/core/sync/google_drive_auth.dart';
 import 'package:night_reader/core/sync/sync_kind.dart';
-import 'package:night_reader/core/sync/sync_base_storage.dart';
 import 'package:night_reader/core/sync/sync_merge.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
 import 'package:night_reader/core/sync/sync_settings.dart';
@@ -83,25 +82,25 @@ class _Auth implements GoogleDriveAuth {
 }
 
 /// 上次同步的紀錄放在記憶體，不碰檔案。
-class _MemoryBases extends SyncBaseStorage {
-  final Map<String, Map<String, Object?>> files = {};
-
+class _MemoryBases extends MemorySyncBases {
   /// 清不掉（例如手機空間滿了）。
   Object? clearError;
 
   @override
-  Future<Map<String, Object?>> readJson(String name) async =>
-      Map.of(files[name] ?? const {});
-
-  @override
-  Future<void> writeJson(String name, Map<String, Object?> json) async =>
-      files[name] = Map.of(json);
-
-  @override
   Future<void> clear() async {
     if (clearError case final error?) throw error;
-    files.clear();
+    return super.clear();
   }
+}
+
+/// 從同步空間進 WebDAV，填網址，按「連線並開始全面同步」。
+Future<void> connectWebDav(WidgetTester tester, String url) async {
+  await tester.tap(find.text('WebDAV'));
+  await tester.pumpAndSettle();
+  await tester.enterText(find.byType(TextField).at(0), url);
+  await tester.pump();
+  await tester.tap(find.text('連線並開始全面同步'));
+  await tester.pump();
 }
 
 void main() {
@@ -305,12 +304,7 @@ void main() {
       store: store,
       kinds: (_) => [EmptySourceKind()],
     );
-    await tester.tap(find.text('WebDAV'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).at(0), 'https://dav.example');
-    await tester.pump();
-    await tester.tap(find.text('連線並開始全面同步'));
-    await tester.pump();
+    await connectWebDav(tester, 'https://dav.example');
     await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
     expect(find.text('停用同步'), findsNothing);
@@ -366,15 +360,7 @@ void main() {
       final gate = Completer<void>();
       final store = _Store(beforeCheck: gate.future);
       final sync = await open(tester, store);
-      await tester.tap(find.text('WebDAV'));
-      await tester.pumpAndSettle();
-      await tester.enterText(
-        find.byType(TextField).at(0),
-        'https://dav.example',
-      );
-      await tester.pump();
-      await tester.tap(find.text('連線並開始全面同步'));
-      await tester.pump();
+      await connectWebDav(tester, 'https://dav.example');
       for (var i = 0; i < 2; i++) {
         await tester.tap(find.byTooltip('返回'));
         await tester.pumpAndSettle();
@@ -440,12 +426,7 @@ void main() {
     }
 
     Future<void> connectAndLeave(WidgetTester tester, String url) async {
-      await tester.tap(find.text('WebDAV'));
-      await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField).at(0), url);
-      await tester.pump();
-      await tester.tap(find.textContaining('全面同步'));
-      await tester.pump();
+      await connectWebDav(tester, url);
       await tester.tap(find.byTooltip('返回'));
       await tester.pumpAndSettle();
     }
@@ -502,12 +483,7 @@ void main() {
   testWidgets('返回途中連上 WebDAV：不會多退一頁，照樣全面同步', (tester) async {
     final gate = Completer<void>();
     await pump(tester, _Auth(), store: _Store(beforeCheck: gate.future));
-    await tester.tap(find.text('WebDAV'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).at(0), 'https://dav.example');
-    await tester.pump();
-    await tester.tap(find.text('連線並開始全面同步'));
-    await tester.pump();
+    await connectWebDav(tester, 'https://dav.example');
     await tester.tap(find.byTooltip('返回'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));

@@ -15,6 +15,7 @@ import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../support/opener.dart';
+import '../../../support/screen.dart';
 
 class _NoSources extends Fake implements BookSourceDao {
   @override
@@ -77,9 +78,7 @@ void main() {
     bool canPop = true,
     bool withField = false,
   }) async {
-    tester.view.physicalSize = const Size(400, 800);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+    useScreen(tester, const Size(400, 800), 1);
     await pumpOpener(
       tester,
       (context) {
@@ -395,9 +394,7 @@ void main() {
   });
 
   testWidgets('動作表：從選項中間往下拉也能收起', (tester) async {
-    tester.view.physicalSize = const Size(400, 800);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+    useScreen(tester, const Size(400, 800), 1);
     await pumpOpener(
       tester,
       (context) => showAppActionSheet<String>(
@@ -424,9 +421,7 @@ void main() {
 
   testWidgets('搜尋範圍面板：沒有改過選取，從頁首往下拉收起一次', (tester) async {
     GetIt.instance.registerSingleton<BookSourceDao>(_NoSources());
-    tester.view.physicalSize = const Size(400, 800);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+    useScreen(tester, const Size(400, 800), 1);
     await pumpOpener(
       tester,
       (context) => SearchScopeSheet.show(

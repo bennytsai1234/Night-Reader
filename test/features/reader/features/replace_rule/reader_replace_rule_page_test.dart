@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/app_database.dart';
@@ -19,6 +18,8 @@ import '../../../../support/drag_reorder.dart';
 import '../../../../support/haptics.dart';
 import '../../../../support/tap_reach.dart';
 import '../../../../support/settle_io.dart';
+import '../../../../support/clipboard.dart';
+import '../../../../support/screen.dart';
 
 void main() {
   late AppDatabase db;
@@ -37,9 +38,7 @@ void main() {
   });
 
   Future<void> openPage(WidgetTester tester) async {
-    tester.view.physicalSize = const Size(1080, 2400);
-    tester.view.devicePixelRatio = 3;
-    addTearDown(tester.view.reset);
+    useScreen(tester, const Size(1080, 2400), 3);
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(AppStyle.paper, Brightness.light),
@@ -393,22 +392,7 @@ void main() {
     expect(find.text('替換規則'), findsOneWidget);
   });
   testWidgets('多選後匯出選中的規則：照套用順序複製成 Legado 讀得懂的 JSON', (tester) async {
-    String? copied;
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      SystemChannels.platform,
-      (call) async {
-        if (call.method == 'Clipboard.setData') {
-          copied = (call.arguments as Map)['text'] as String?;
-        }
-        return null;
-      },
-    );
-    addTearDown(
-      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        null,
-      ),
-    );
+    final clipboard = useClipboard(tester);
     await addRules(tester);
     await openPage(tester);
     await settleIo(tester);
@@ -426,7 +410,7 @@ void main() {
     await tester.tap(find.text('匯出選中'));
     await settleIo(tester);
 
-    final exported = jsonDecode(copied!) as List<dynamic>;
+    final exported = jsonDecode(clipboard.text!) as List<dynamic>;
     expect(
       [for (final rule in exported) (rule as Map)['name']],
       ['去廣告', '去空白'],

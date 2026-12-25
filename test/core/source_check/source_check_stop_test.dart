@@ -9,6 +9,7 @@ import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/source_check/check_source_service.dart';
 import 'package:night_reader/core/source_check/source_check_isolate.dart';
+import 'package:night_reader/core/source_check/source_check_verdict.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/settle_io.dart';
@@ -73,17 +74,7 @@ void main() {
           );
         }
         final checked = BookSource.fromJson(source.toJson())
-          ..addHealthGroups(
-            const SourceRuntimeHealth(
-              category: SourceHealthCategory.searchBroken,
-              label: searchBrokenSourceGroupTag,
-              description: '搜尋規則已失效',
-              allowsSearch: false,
-              allowsReading: true,
-              cleanupCandidate: false,
-              quarantined: false,
-            ),
-          );
+          ..addHealthGroups(searchRuleBrokenHealth);
         return SourceCheckIsolateHandle(
           result: Future.value(
             SourceCheckIsolateResult(

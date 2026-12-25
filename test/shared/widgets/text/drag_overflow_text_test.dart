@@ -11,6 +11,12 @@ import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
 void main() {
+  /// 放不下、可以左右拖的那一層。
+  final dragView = find.descendant(
+    of: find.byType(DragOverflowText),
+    matching: find.byType(SingleChildScrollView),
+  );
+
   const longLabel = '這是一個非常非常長的書籍名稱，需要讓讀者手動拖動查看';
 
   Widget testPage(String label, {int maxLines = 1, double width = 112}) {
@@ -94,13 +100,7 @@ void main() {
         ),
       ),
     );
-    expect(
-      find.descendant(
-        of: find.byType(DragOverflowText),
-        matching: find.byType(SingleChildScrollView),
-      ),
-      findsNothing,
-    );
+    expect(dragView, findsNothing);
     expect(find.text(label), findsOneWidget);
   });
 
@@ -110,13 +110,9 @@ void main() {
     const label = '這是一個非常非常長的書籍名稱，需要讓讀者手動拖動查看';
     await tester.pumpWidget(testPage(label));
 
-    final view = find.descendant(
-      of: find.byType(DragOverflowText),
-      matching: find.byType(SingleChildScrollView),
-    );
-    expect(view, findsOneWidget);
+    expect(dragView, findsOneWidget);
     final scrollable = find.descendant(
-      of: view,
+      of: dragView,
       matching: find.byType(Scrollable),
     );
     final position = tester.state<ScrollableState>(scrollable).position;
@@ -128,7 +124,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(position.pixels, 0, reason: '文字不會自動滾動');
 
-    await tester.drag(view, const Offset(-80, 0));
+    await tester.drag(dragView, const Offset(-80, 0));
     await tester.pumpAndSettle();
     expect(position.pixels, greaterThan(0));
   });
@@ -137,22 +133,10 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(testPage('兩行以內的文字內容', maxLines: 2));
-    expect(
-      find.descendant(
-        of: find.byType(DragOverflowText),
-        matching: find.byType(SingleChildScrollView),
-      ),
-      findsNothing,
-    );
+    expect(dragView, findsNothing);
 
     await tester.pumpWidget(testPage('兩行也放不下的特別特別長的書名與作者資訊', maxLines: 2));
-    expect(
-      find.descendant(
-        of: find.byType(DragOverflowText),
-        matching: find.byType(SingleChildScrollView),
-      ),
-      findsOneWidget,
-    );
+    expect(dragView, findsOneWidget);
   });
 
   testWidgets('an overflowing two-line label keeps its first line wrapped and '
@@ -181,12 +165,8 @@ void main() {
       hasLength(1),
       reason: '第一行照常換行',
     );
-    final view = find.descendant(
-      of: find.byType(DragOverflowText),
-      matching: find.byType(SingleChildScrollView),
-    );
     expect(
-      tester.getTopLeft(view).dy,
+      tester.getTopLeft(dragView).dy,
       greaterThan(tester.getTopLeft(find.text(texts.first)).dy),
       reason: '可拖的是第二行',
     );

@@ -717,23 +717,33 @@ void main() {
       expect((await b.shelf()).single.charset, 'UTF-8');
     });
 
+    /// 每一話的圖照 [heights] 給的高度，話名可以和圖無關。
+    Future<Book> importNamed(
+      _Phone phone,
+      String folder,
+      Map<String, int> heights,
+    ) async {
+      phone.use();
+      final work = Directory(p.join(phone.root.path, 'picked', folder, '夜行'));
+      for (final MapEntry(key: name, value: height) in heights.entries) {
+        final dir = Directory(p.join(work.path, name))
+          ..createSync(recursive: true);
+        File(p.join(dir.path, '1.png'))
+            .writeAsBytesSync(stripedPng(4, height, 0x102030, 0x405060));
+      }
+      return (await LocalComicService(
+        bookDao: phone.books,
+        chapterDao: phone.chapters,
+      ).importPath(work.path))!;
+    }
+
     test('a local comic goes up one chapter file each, joins the other '
         'shelf, and a chapter added later reaches the same book there '
         '(ADR 0052)', () async {
-      Future<Book> importComic(_Phone phone, List<String> chapterNames) async {
-        phone.use();
-        final work = Directory(p.join(phone.root.path, 'picked', '夜行'));
-        for (final (i, name) in chapterNames.indexed) {
-          final dir = Directory(p.join(work.path, name))
-            ..createSync(recursive: true);
-          File(p.join(dir.path, '1.png'))
-              .writeAsBytesSync(stripedPng(4, 10 + i, 0x102030, 0x405060));
-        }
-        return (await LocalComicService(
-          bookDao: phone.books,
-          chapterDao: phone.chapters,
-        ).importPath(work.path))!;
-      }
+      Future<Book> importComic(_Phone phone, List<String> chapterNames) =>
+          importNamed(phone, '', {
+            for (final (i, name) in chapterNames.indexed) name: 10 + i,
+          });
 
       final mine = await importComic(a, ['第1話', '第2話']);
       final upload = await a.localBooks().plan();
@@ -792,23 +802,10 @@ void main() {
 
     group('local comics imported on both phones', () {
       /// 每一話的圖照話名決定，兩台匯入同一話就是同一個檔。
-      Future<Book> importComic(_Phone phone, List<String> chapterNames) async {
-        phone.use();
-        final work = Directory(
-          p.join(phone.root.path, 'picked', chapterNames.join()),
-        );
-        for (final name in chapterNames) {
-          final dir = Directory(p.join(work.path, '夜行', name))
-            ..createSync(recursive: true);
-          File(p.join(dir.path, '1.png')).writeAsBytesSync(
-            stripedPng(4, 10 + name.codeUnits[1], 0x102030, 0x405060),
-          );
-        }
-        return (await LocalComicService(
-          bookDao: phone.books,
-          chapterDao: phone.chapters,
-        ).importPath(p.join(work.path, '夜行')))!;
-      }
+      Future<Book> importComic(_Phone phone, List<String> chapterNames) =>
+          importNamed(phone, chapterNames.join(), {
+            for (final name in chapterNames) name: 10 + name.codeUnits[1],
+          });
 
       Future<void> sync(_Phone phone) async {
         final plan = await phone.localBooks().plan();
@@ -824,26 +821,6 @@ void main() {
               .map((c) => c.title),
           titles,
         );
-      }
-
-      /// 每一話的圖照 [heights] 給的高度，話名可以和圖無關。
-      Future<Book> importNamed(
-        _Phone phone,
-        String folder,
-        Map<String, int> heights,
-      ) async {
-        phone.use();
-        final work = Directory(p.join(phone.root.path, 'picked', folder, '夜行'));
-        for (final MapEntry(key: name, value: height) in heights.entries) {
-          final dir = Directory(p.join(work.path, name))
-            ..createSync(recursive: true);
-          File(p.join(dir.path, '1.png'))
-              .writeAsBytesSync(stripedPng(4, height, 0x102030, 0x405060));
-        }
-        return (await LocalComicService(
-          bookDao: phone.books,
-          chapterDao: phone.chapters,
-        ).importPath(work.path))!;
       }
 
       test('a chapter file missing here is downloaded back, not counted as '
@@ -1281,19 +1258,7 @@ void main() {
       await blocked.writeAsString('不是資料夾');
       final lostPath = p.join(blocked.path, '夜航.txt');
       final lostUrl = 'local://$lostPath';
-      final chapters = await b.chapters.getByBook(book.bookUrl);
-      await b.db.transaction(() async {
-        await b.books.deleteByUrl(book.bookUrl);
-        await b.books.upsert(progressed.copyWith(bookUrl: lostUrl));
-        await b.chapters.deleteByBook(book.bookUrl);
-        await b.chapters.insertChapters([
-          for (final chapter in chapters)
-            chapter.copyWith(
-              bookUrl: lostUrl,
-              url: '$lostUrl#${chapter.index}',
-            ),
-        ]);
-      });
+      await b.moveBook(progressed, lostUrl);
       File(LocalBookService.filePathOf(book)).deleteSync();
 
       final plan = await b.localBooks().plan();

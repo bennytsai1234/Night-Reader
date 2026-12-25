@@ -44,6 +44,12 @@ void main() {
     );
   }
 
+  final gridCovers = find.byWidgetPredicate(
+    (widget) =>
+        widget is AspectRatio &&
+        widget.aspectRatio == BookshelfGridTile.coverAspectRatio,
+  );
+
   testWidgets('without a record of the shelf the skeleton draws no books', (
     tester,
   ) async {
@@ -58,14 +64,9 @@ void main() {
     tester,
   ) async {
     await pump(tester, grid: true);
-    final covers = find.byWidgetPredicate(
-      (widget) =>
-          widget is AspectRatio &&
-          widget.aspectRatio == BookshelfGridTile.coverAspectRatio,
-    );
     // 360 寬的三欄網格，一個畫面至少三列。
-    expect(covers.evaluate().length, greaterThanOrEqualTo(9));
-    expect(covers.evaluate().length % 3, 0);
+    expect(gridCovers.evaluate().length, greaterThanOrEqualTo(9));
+    expect(gridCovers.evaluate().length % 3, 0);
     expect(tester.takeException(), isNull);
   });
 
@@ -95,11 +96,7 @@ void main() {
       final screen = tester.getSize(find.byType(BookshelfSkeleton));
       // 每一列封面的頂端：再多一列就會落在畫面外，才算鋪到畫面底。
       final covers = grid
-          ? find.byWidgetPredicate(
-              (widget) =>
-                  widget is AspectRatio &&
-                  widget.aspectRatio == BookshelfGridTile.coverAspectRatio,
-            )
+          ? gridCovers
           : find.byWidgetPredicate(
               (widget) =>
                   widget is SkeletonBox &&
@@ -117,13 +114,7 @@ void main() {
   testWidgets('skeleton draws as many books as the shelf had last time', (
     tester,
   ) async {
-    Iterable<Widget> covers() => tester.widgetList(
-      find.byWidgetPredicate(
-        (widget) =>
-            widget is AspectRatio &&
-            widget.aspectRatio == BookshelfGridTile.coverAspectRatio,
-      ),
-    );
+    Iterable<Widget> covers() => tester.widgetList(gridCovers);
     await pump(tester, grid: true, bookCount: 4);
     expect(covers().length, 4);
     await pump(tester, grid: false, bookCount: 2);

@@ -8,7 +8,6 @@ import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/sync/progress_sync.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
 import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
-import 'package:night_reader/features/reader/layout/reader_layout_spec.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/features/reader/session/reader_open_target.dart';
 import 'package:night_reader/features/reader/session/reader_operation_token.dart';
@@ -176,20 +175,7 @@ void main() {
         repository: repository,
         bookDao: bookDao,
       ),
-      initialLayoutSpec: ReaderLayoutSpec.fromViewport(
-        viewportSize: const Size(220, 180),
-        style: const ReaderLayoutStyle(
-          fontSize: 18,
-          lineHeight: 1.5,
-          letterSpacing: 0,
-          paragraphSpacing: 0.8,
-          paddingTop: 12,
-          paddingBottom: 12,
-          paddingLeft: 12,
-          paddingRight: 12,
-          textIndent: 2,
-        ),
-      ),
+      initialLayoutSpec: readerTestSpec(size: const Size(220, 180)),
       initialLocation: const ReaderLocation(chapterIndex: 1, charOffset: 10),
     );
     runtime.registerViewportRestore(Object(), (location) => restore(location));
@@ -351,13 +337,7 @@ void main() {
 
   test('closing the reader while waiting ends the wait at once', () async {
     sync.pullGate = Completer();
-    final progressSync = ReaderProgressSync(
-      book: book,
-      runtime: () => runtime,
-      onProgressSuggestion: (_, _) {},
-      bookDao: bookDao,
-      sync: sync,
-    )..start();
+    final progressSync = start();
 
     final opening = progressSync.openLocation(runtime);
     progressSync.dispose();
@@ -398,13 +378,7 @@ void main() {
 
   testWidgets('a saved move followed by 8 still seconds asks for the '
       'progress to go up', (tester) async {
-    final progressSync = ReaderProgressSync(
-      book: book,
-      runtime: () => runtime,
-      onProgressSuggestion: (_, _) {},
-      bookDao: bookDao,
-      sync: sync,
-    )..start();
+    final progressSync = start();
     progressSync.bookOpened();
     await tester.runAsync(runtime.openBook);
 
@@ -419,13 +393,7 @@ void main() {
 
   group('leaving the reader', () {
     test('closing it asks for the progress to go up first', () async {
-      final progressSync = ReaderProgressSync(
-        book: book,
-        runtime: () => runtime,
-        onProgressSuggestion: (_, _) {},
-        bookDao: bookDao,
-        sync: sync,
-      )..start();
+      final progressSync = start();
       progressSync.bookOpened();
       await runtime.openBook();
 
@@ -455,15 +423,8 @@ void main() {
     var commits = 0;
     final suggestions = <Future<void> Function()>[];
 
-    PulledProgress cloudAt(int chapter, int offset) => PulledProgress(
-      SyncedProgress(
-        chapterIndex: chapter,
-        charOffset: offset,
-        chapterTitle: '第 $chapter 章',
-        time: 1,
-      ),
-      (_) async => commits++,
-    );
+    PulledProgress cloudAt(int chapter, int offset) =>
+        pulledAt(chapter, offset, onCommit: () => commits++);
 
     /// 開書時雲端進度還沒抓到，等滿 [ReaderProgressSync.openGrace] 照這台
     /// 的位置開了。
@@ -700,15 +661,8 @@ void main() {
     final suggestions = <Future<void> Function()>[];
 
     /// 另一台讀到第 [chapter] 章第 [offset] 個字。
-    PulledProgress cloudAt(int chapter, int offset) => PulledProgress(
-      SyncedProgress(
-        chapterIndex: chapter,
-        charOffset: offset,
-        chapterTitle: '第 $chapter 章',
-        time: 1,
-      ),
-      (_) async => commits++,
-    );
+    PulledProgress cloudAt(int chapter, int offset) =>
+        pulledAt(chapter, offset, onCommit: () => commits++);
 
     /// App 退到背景再回到前景。
     Future<void> backToForeground() async {

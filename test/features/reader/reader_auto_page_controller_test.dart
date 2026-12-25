@@ -24,6 +24,15 @@ void main() {
   var elapsed = Duration.zero;
   var primed = false;
 
+  /// 幀來源改由測試推：[tick] 一次送一幀。
+  VoidCallback takeFrames(void Function(Duration elapsed) callback) {
+    onFrame = callback;
+    primed = false;
+    return () {
+      if (identical(onFrame, callback)) onFrame = null;
+    };
+  }
+
   setUp(() {
     final book = Book(
       bookUrl: 'http://auto-page.test',
@@ -78,13 +87,7 @@ void main() {
       runtime: runtime,
       viewportController: viewport,
       viewportExtent: () => 600,
-      frameSource: (callback) {
-        onFrame = callback;
-        primed = false;
-        return () {
-          if (identical(onFrame, callback)) onFrame = null;
-        };
-      },
+      frameSource: takeFrames,
     );
   });
 
@@ -138,13 +141,7 @@ void main() {
       runtime: runtime,
       viewportController: viewport,
       viewportExtent: () => 600,
-      frameSource: (callback) {
-        onFrame = callback;
-        primed = false;
-        return () {
-          if (identical(onFrame, callback)) onFrame = null;
-        };
-      },
+      frameSource: takeFrames,
     )..start();
     tick();
     closing.dispose();

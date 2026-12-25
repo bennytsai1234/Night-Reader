@@ -1,3 +1,4 @@
+import 'package:night_reader/core/sync/sync_base_storage.dart';
 import 'package:night_reader/core/sync/sync_kind.dart';
 import 'package:night_reader/core/sync/sync_records.dart';
 
@@ -76,4 +77,20 @@ class EmptySourceKind extends SyncKind {
   @override
   Future<Map<String, SyncRecord>> apply(Map<String, SyncRecord> remote) async =>
       {};
+}
+
+/// 上次同步的紀錄放在記憶體，不碰檔案。
+class MemorySyncBases extends SyncBaseStorage {
+  final Map<String, Map<String, Object?>> files = {};
+
+  @override
+  Future<Map<String, Object?>> readJson(String name) async =>
+      Map.of(files[name] ?? const {});
+
+  @override
+  Future<void> writeJson(String name, Map<String, Object?> json) async =>
+      files[name] = Map.of(json);
+
+  @override
+  Future<void> clear() async => files.clear();
 }

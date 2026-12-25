@@ -64,6 +64,19 @@ void main() {
           .widget<AppTransitionSwitch>(find.byType(AppTransitionSwitch))
           .outgoing !=
       null;
+
+  int selectedTab(WidgetTester tester) =>
+      tester.widget<FloatingTabBar>(find.byType(FloatingTabBar)).currentIndex;
+
+  Future<void> finishSwitch(WidgetTester tester) async {
+    var frames = 0;
+    while (switching(tester)) {
+      await tester.pump(const Duration(milliseconds: 16));
+      frames++;
+      expect(frames, lessThan(200));
+    }
+  }
+
   FloatingTabBarFade fade(WidgetTester tester) =>
       tester.widget<FloatingTabBarFade>(find.byType(FloatingTabBarFade));
 
@@ -284,8 +297,6 @@ void main() {
       expect(builds, before);
     });
 
-    int capsule(WidgetTester tester) =>
-        tester.widget<FloatingTabBar>(find.byType(FloatingTabBar)).currentIndex;
     AppTransitionSwitch transition(WidgetTester tester) =>
         tester.widget<AppTransitionSwitch>(find.byType(AppTransitionSwitch));
     double left(WidgetTester tester) =>
@@ -335,7 +346,7 @@ void main() {
       // 第一幀很重（拍快照、排新分頁）；第一次來到「三」時再停
       // [AppMotion.stillGap]，換頁前的畫面停在原處，膠囊不等、已經往「三」。
       await tester.pump();
-      expect(capsule(tester), 2);
+      expect(selectedTab(tester), 2);
       await tester.pump(AppMotion.stillGap - const Duration(milliseconds: 10));
       expect(left(tester), 0);
       // 新分頁原樣畫在舊頁快照底下：字先上過螢幕。
@@ -354,7 +365,7 @@ void main() {
       // 回到畫過的「一」：畫完第一幀就開始換，不再停。
       await tester.tap(find.text('一'));
       await tester.pump();
-      expect(capsule(tester), 0);
+      expect(selectedTab(tester), 0);
       await tester.pump(const Duration(milliseconds: 16));
       await tester.pump(const Duration(milliseconds: 16));
       expect(left(tester), greaterThan(0));
@@ -382,7 +393,7 @@ void main() {
       expect(transition(tester).trip, trip + 1);
       expect(transition(tester).held, isTrue);
       expect(left(tester), 0);
-      expect(capsule(tester), 1);
+      expect(selectedTab(tester), 1);
       // 第一次到「二」：和一般換頁一樣先停 [AppMotion.stillGap]。
       await tester.pump(AppMotion.stillGap - const Duration(milliseconds: 10));
       expect(left(tester), 0);
@@ -394,7 +405,7 @@ void main() {
       expect(transition(tester).trip, trip + 1);
       expect(switching(tester), isFalse);
       expect(find.text('乙0'), findsOneWidget);
-      expect(capsule(tester), 1);
+      expect(selectedTab(tester), 1);
     });
 
     testWidgets('taps while a switch still rests only change where it goes', (
@@ -413,7 +424,7 @@ void main() {
       await tester.tap(find.text('三'));
       await tester.pump();
       expect(left(tester), 0);
-      expect(capsule(tester), 2);
+      expect(selectedTab(tester), 2);
 
       await tester.pumpAndSettle();
       expect(switching(tester), isFalse);
@@ -454,7 +465,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('甲0'), findsOneWidget);
-      expect(capsule(tester), 0);
+      expect(selectedTab(tester), 0);
       expect(find.text('再按一次退出'), findsNothing);
     });
 
@@ -474,14 +485,14 @@ void main() {
       await tester.pump();
       await gesture.moveTo(middle);
       await tester.pump();
-      expect(capsule(tester), 1);
+      expect(selectedTab(tester), 1);
       expect(switching(tester), isTrue);
       for (var i = 0; i < 12; i++) {
         await tester.pump(const Duration(milliseconds: 16));
       }
       await gesture.moveTo(to);
       await tester.pump();
-      expect(capsule(tester), 2);
+      expect(selectedTab(tester), 2);
       await tester.pumpAndSettle();
       expect(find.text('丙0'), findsOneWidget);
 
@@ -489,7 +500,7 @@ void main() {
       await gesture.up();
       await tester.pumpAndSettle();
       expect(switching(tester), isFalse);
-      expect(capsule(tester), 2);
+      expect(selectedTab(tester), 2);
       expect(find.text('丙0'), findsOneWidget);
     });
 
@@ -545,7 +556,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(switching(tester), isFalse);
-      expect(capsule(tester), 0);
+      expect(selectedTab(tester), 0);
       expect(find.text('甲0'), findsOneWidget);
     });
 
@@ -560,15 +571,6 @@ void main() {
     });
 
     /// 一幀一幀播到換頁收掉快照的那一幀。
-    Future<void> finishSwitch(WidgetTester tester) async {
-      var frames = 0;
-      while (switching(tester)) {
-        await tester.pump(const Duration(milliseconds: 16));
-        frames++;
-        expect(frames, lessThan(200));
-      }
-    }
-
     testWidgets('a tab tapped right after a switch ends goes there', (
       tester,
     ) async {
@@ -583,7 +585,7 @@ void main() {
       expect(switching(tester), isTrue);
       await tester.pumpAndSettle();
       expect(find.text('甲0'), findsOneWidget);
-      expect(capsule(tester), 0);
+      expect(selectedTab(tester), 0);
     });
 
     testWidgets('the page takes touches right after a switch ends', (
@@ -639,9 +641,6 @@ void main() {
       'progress': progress,
       'swipeEdge': 0,
     };
-
-    int selectedTab(WidgetTester tester) =>
-        tester.widget<FloatingTabBar>(find.byType(FloatingTabBar)).currentIndex;
 
     Future<void> openThirdTab(WidgetTester tester) async {
       await tester.pumpWidget(threeTabs());
@@ -752,15 +751,6 @@ void main() {
     });
 
     /// 一幀一幀播到換頁收掉快照的那一幀。
-    Future<void> finishSwitch(WidgetTester tester) async {
-      var frames = 0;
-      while (switching(tester)) {
-        await tester.pump(const Duration(milliseconds: 16));
-        frames++;
-        expect(frames, lessThan(200));
-      }
-    }
-
     testWidgets('a tab tapped right after a committed gesture goes there', (
       tester,
     ) async {
@@ -933,8 +923,6 @@ void main() {
 
     AppTransitionSwitch transition(WidgetTester tester) =>
         tester.widget<AppTransitionSwitch>(find.byType(AppTransitionSwitch));
-    int capsule(WidgetTester tester) =>
-        tester.widget<FloatingTabBar>(find.byType(FloatingTabBar)).currentIndex;
     double left(WidgetTester tester) =>
         tester.getRect(find.byType(RawImage)).left;
     bool ticking(WidgetTester tester) => TickerMode.valuesOf(
@@ -967,7 +955,7 @@ void main() {
       expect(transition(tester).held, isTrue);
       expect(find.text('乙0'), findsOneWidget);
       expect(left(tester), 0);
-      expect(capsule(tester), 0);
+      expect(selectedTab(tester), 0);
 
       // 畫完這一幀就換回「一」，「二」留著、不在畫面上，動畫停著。
       await tester.pump();
@@ -975,7 +963,7 @@ void main() {
       expect(find.text('甲0'), findsOneWidget);
       expect(find.text('乙0'), findsNothing);
       expect(find.text('乙0', skipOffstage: false), findsOneWidget);
-      expect(capsule(tester), 0);
+      expect(selectedTab(tester), 0);
       expect(ticking(tester), isFalse);
       await tester.pumpAndSettle();
 
@@ -1012,7 +1000,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(switching(tester), isFalse);
-      expect(capsule(tester), 1);
+      expect(selectedTab(tester), 1);
     });
 
     testWidgets('a tap while it is being built switches from there', (
@@ -1024,12 +1012,12 @@ void main() {
       await tester.tap(find.text('三'));
       await tester.pump();
       expect(transition(tester).held, isTrue);
-      expect(capsule(tester), 2);
+      expect(selectedTab(tester), 2);
       expect(find.text('丙0'), findsOneWidget);
       await tester.pumpAndSettle();
       expect(switching(tester), isFalse);
       expect(find.text('丙0'), findsOneWidget);
-      expect(capsule(tester), 2);
+      expect(selectedTab(tester), 2);
 
       // 「二」那一幀還沒畫完就換走了，不算畫過：第一次切過去照樣先停。
       await tester.tap(find.text('二'));
@@ -1102,7 +1090,7 @@ void main() {
       await pumpToPrebuild(tester);
       await tester.pump();
       await tester.pumpAndSettle();
-      expect(capsule(tester), 2);
+      expect(selectedTab(tester), 2);
       expect(find.text('乙0', skipOffstage: false), findsOneWidget);
       expect(find.text('丙0'), findsNothing, reason: '「三」沒有被捲回頂端');
     });
@@ -1182,7 +1170,7 @@ void main() {
       expect(built('乙0'), isTrue, reason: '露出來就建，不等下一次輪到');
       expect(find.text('甲0'), findsOneWidget);
       expect(switching(tester), isFalse);
-      expect(capsule(tester), 0);
+      expect(selectedTab(tester), 0);
       expect(await pass(tester, const Duration(seconds: 1)), 0);
     });
 
@@ -1332,7 +1320,7 @@ void main() {
       await pass(tester, const Duration(milliseconds: 800));
       expect(built('乙0'), isTrue);
       expect(find.text('丙0'), findsOneWidget);
-      expect(capsule(tester), 2);
+      expect(selectedTab(tester), 2);
     });
 
     testWidgets('an animation that never ends on the shown tab does not hold '

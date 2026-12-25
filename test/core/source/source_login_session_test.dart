@@ -7,19 +7,7 @@ import 'package:night_reader/core/source/source_interaction.dart';
 import 'package:night_reader/core/source/source_login_session.dart';
 
 import '../../test_helper.dart';
-
-class _RecordingHandler implements SourceInteractionHandler {
-  final List<String> messages = [];
-
-  @override
-  Future<String?> browse(SourceBrowseRequest request) async => null;
-
-  @override
-  Future<String?> verificationCode(SourceCodeRequest request) async => null;
-
-  @override
-  void message(SourceMessage message) => messages.add(message.text);
-}
+import '../../support/recorded_source_messages.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -72,7 +60,7 @@ void main() {
     final source = sourceWith(
       '@js: function hello(name) { return "你好" + name; }',
     );
-    final handler = _RecordingHandler();
+    final handler = RecordedSourceMessages();
     SourceInteraction.handler = handler;
     addTearDown(() => SourceInteraction.handler = null);
     final session = await SourceLoginSession.open(source);

@@ -69,12 +69,24 @@ void main() {
     ]''',
   );
 
+  /// 網站的 Cookie 檔放在記憶體，測試結束時清掉這個站的。
+  Future<void> useCookieJar(WidgetTester tester) async {
+    await tester.runAsync(() => NetworkService().init(ephemeral: true));
+    addTearDown(
+      () => tester.runAsync(
+        () => NetworkService().cookieJar.delete(Uri.parse(url), true),
+      ),
+    );
+  }
+
   /// 從起始頁開登入，傳回 [openSourceLogin] 的結果（關掉、存好之後才有）。
   Future<Future<bool>> openLogin(
     WidgetTester tester, {
     BookSource? login,
     VoidCallback? onLoggedIn,
+    Finder? until,
   }) async {
+    final shown = until ?? find.text('帳號');
     late Future<bool> result;
     await tester.pumpWidget(
       MaterialApp(
@@ -97,7 +109,7 @@ void main() {
     );
     await tester.tap(find.text('開啟'));
     // 開頁前先讀已存的表單內容（資料庫）。
-    for (var i = 0; i < 20 && find.text('帳號').evaluate().isEmpty; i++) {
+    for (var i = 0; i < 20 && shown.evaluate().isEmpty; i++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 20)),
       );
@@ -282,15 +294,6 @@ void main() {
   });
 
   group('a cookie the website set in the cookie jar', () {
-    Future<void> useCookieJar(WidgetTester tester) async {
-      await tester.runAsync(() => NetworkService().init(ephemeral: true));
-      addTearDown(
-        () => tester.runAsync(
-          () => NetworkService().cookieJar.delete(Uri.parse(url), true),
-        ),
-      );
-    }
-
     // 網頁登入時網站的回應設了工作階段 Cookie（存在 Cookie 檔，不在表單、
     // 登入標頭與夜讀自己存的 Cookie 裡）：照樣算登入資料變了，讓呼叫端
     // 重抓。登入網頁在子路徑，回應沒寫 Path 的 Cookie 只屬於那一層。
@@ -314,34 +317,11 @@ void main() {
       await useCookieJar(tester);
       await tester.runAsync(() => dao.upsert(web));
 
-      late Future<bool> result;
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(AppStyle.paper, Brightness.light),
-          home: BackdropGroup(
-            child: Builder(
-              builder: (context) => Scaffold(
-                body: TextButton(
-                  onPressed: () => result = openSourceLogin(context, web),
-                  child: const Text('開啟'),
-                ),
-              ),
-            ),
-          ),
-        ),
+      final result = await openLogin(
+        tester,
+        login: web,
+        until: find.byType(SourceBrowserPage),
       );
-      await tester.tap(find.text('開啟'));
-      for (
-        var i = 0;
-        i < 20 && find.byType(SourceBrowserPage).evaluate().isEmpty;
-        i++
-      ) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 20)),
-        );
-        await tester.pump();
-      }
-      await tester.pumpAndSettle();
       expect(find.byType(SourceBrowserPage), findsOneWidget);
 
       await tester.runAsync(
@@ -494,22 +474,17 @@ void main() {
 
     testWidgets('刪除登入標頭照 Legado 連 Cookie 一起清，表單內容留著', (tester) async {
       setupTestDI();
+      await useCookieJar(tester);
       await tester.runAsync(() async {
         await dao.upsert(source);
         // 前面的測試留下的，先換成本次要看的。
         await source.putLoginInfo('{"帳號":"舊帳號"}');
         await source.putLoginHeader('{"Authorization":"Bearer keep"}');
         await CookieStore().setCookie(url, 'sid=clear');
-        await NetworkService().init(ephemeral: true);
         await NetworkService().cookieJar.saveFromResponse(Uri.parse(url), [
           io.Cookie('session', 'jar'),
         ]);
       });
-      addTearDown(
-        () => tester.runAsync(
-          () => NetworkService().cookieJar.delete(Uri.parse(url), true),
-        ),
-      );
       await openLogin(tester);
       await tester.ensureVisible(find.text('刪除登入標頭'));
       await tester.pumpAndSettle();

@@ -78,6 +78,32 @@ class _Downloads implements DownloadService {
 const origin = 'https://source.example';
 const bookUrl = 'https://source.example/book/1';
 
+/// [book] 的詳情，目錄是 [chapters]；載入完才回來。
+Future<BookDetailProvider> _openProvider(
+  AppDatabase db,
+  Book book,
+  List<BookChapter> chapters,
+  _Downloads downloads,
+) async {
+  final provider = BookDetailProvider(
+    AggregatedSearchBook(book: book, sources: []),
+    entrance: Future<void>.value(),
+    bookDao: db.bookDao,
+    chapterDao: db.chapterDao,
+    sourceDao: db.bookSourceDao,
+    chapterContentDao: db.readerChapterContentDao,
+    service: _Source(chapters),
+    downloadService: downloads,
+  );
+  addTearDown(provider.dispose);
+  final deadline = DateTime.now().add(const Duration(seconds: 2));
+  while (!provider.hasReadyWorld) {
+    if (DateTime.now().isAfter(deadline)) fail('詳情頁沒載入完');
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+  }
+  return provider;
+}
+
 void main() {
   late AppDatabase db;
 
@@ -99,49 +125,6 @@ void main() {
       ),
   ];
 
-  group('清除已下載的正文', () => clearContentTests(() => db));
-
-  // 只有有聲書手動下載（ADR 0055），文字書與漫畫在書架上整本自動下載。
-  test('downloading an audiobook off the shelf adds it to the shelf, so the '
-      'download is kept', () async {
-    final downloads = _Downloads();
-    final provider = BookDetailProvider(
-      AggregatedSearchBook(
-        book: Book(
-          bookUrl: bookUrl,
-          origin: origin,
-          originName: '書源',
-          name: '測試書',
-          author: '作者',
-          type: BookType.audio,
-        ),
-        sources: [],
-      ),
-      entrance: Future<void>.value(),
-      bookDao: db.bookDao,
-      chapterDao: db.chapterDao,
-      sourceDao: db.bookSourceDao,
-      chapterContentDao: db.readerChapterContentDao,
-      service: _Source(chapters),
-      downloadService: downloads,
-    );
-    addTearDown(provider.dispose);
-    final deadline = DateTime.now().add(const Duration(seconds: 2));
-    while (!provider.hasReadyWorld) {
-      if (DateTime.now().isAfter(deadline)) fail('詳情頁沒載入完');
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
-    expect(provider.isInBookshelf, isFalse);
-
-    final result = await provider.queueDownloadRange(0, 1);
-
-    expect(result.message, '已加入書架與背景下載佇列，共 2 集');
-    expect(downloads.queued, [bookUrl]);
-    expect(provider.isInBookshelf, isTrue);
-    expect((await db.bookDao.getByUrl(bookUrl))!.isInBookshelf, isTrue);
-    expect(await db.chapterDao.getByBook(bookUrl), hasLength(3));
-  });
-
   Future<BookDetailProvider> openDetail(
     _Downloads downloads, {
     int type = BookType.text,
@@ -157,24 +140,26 @@ void main() {
       isInBookshelf: inShelf,
     );
     if (inShelf) await db.bookDao.upsert(book);
-    final provider = BookDetailProvider(
-      AggregatedSearchBook(book: book, sources: []),
-      entrance: Future<void>.value(),
-      bookDao: db.bookDao,
-      chapterDao: db.chapterDao,
-      sourceDao: db.bookSourceDao,
-      chapterContentDao: db.readerChapterContentDao,
-      service: _Source(chapters),
-      downloadService: downloads,
-    );
-    addTearDown(provider.dispose);
-    final deadline = DateTime.now().add(const Duration(seconds: 2));
-    while (!provider.hasReadyWorld) {
-      if (DateTime.now().isAfter(deadline)) fail('詳情頁沒載入完');
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
-    return provider;
+    return _openProvider(db, book, chapters, downloads);
   }
+
+  group('清除已下載的正文', () => clearContentTests(() => db));
+
+  // 只有有聲書手動下載（ADR 0055），文字書與漫畫在書架上整本自動下載。
+  test('downloading an audiobook off the shelf adds it to the shelf, so the '
+      'download is kept', () async {
+    final downloads = _Downloads();
+    final provider = await openDetail(downloads, type: BookType.audio);
+    expect(provider.isInBookshelf, isFalse);
+
+    final result = await provider.queueDownloadRange(0, 1);
+
+    expect(result.message, '已加入書架與背景下載佇列，共 2 集');
+    expect(downloads.queued, [bookUrl]);
+    expect(provider.isInBookshelf, isTrue);
+    expect((await db.bookDao.getByUrl(bookUrl))!.isInBookshelf, isTrue);
+    expect(await db.chapterDao.getByBook(bookUrl), hasLength(3));
+  });
 
   // 下載時一起加入書架的書，和按「加入書架」一樣整本自動下載（ADR 0008）；
   // 排在使用者選的範圍之後，這個範圍先下載。
@@ -281,22 +266,7 @@ void clearContentTests(AppDatabase Function() database) {
     await image.create(recursive: true);
 
     final downloads = _Downloads();
-    final provider = BookDetailProvider(
-      AggregatedSearchBook(book: book, sources: []),
-      entrance: Future<void>.value(),
-      bookDao: db.bookDao,
-      chapterDao: db.chapterDao,
-      sourceDao: db.bookSourceDao,
-      chapterContentDao: db.readerChapterContentDao,
-      service: _Source([chapter]),
-      downloadService: downloads,
-    );
-    addTearDown(provider.dispose);
-    final deadline = DateTime.now().add(const Duration(seconds: 2));
-    while (!provider.hasReadyWorld) {
-      if (DateTime.now().isAfter(deadline)) fail('詳情頁沒載入完');
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    final provider = await _openProvider(db, book, [chapter], downloads);
 
     final result = await provider.clearStoredContent();
 
@@ -350,22 +320,11 @@ void clearContentTests(AppDatabase Function() database) {
         contentDao: db.readerChapterContentDao,
       ).saveRawContent(book: book, chapter: free, content: '正文');
 
-      final provider = BookDetailProvider(
-        AggregatedSearchBook(book: book, sources: []),
-        entrance: Future<void>.value(),
-        bookDao: db.bookDao,
-        chapterDao: db.chapterDao,
-        sourceDao: db.bookSourceDao,
-        chapterContentDao: db.readerChapterContentDao,
-        service: _Source([free, paid, uncached]),
-        downloadService: _Downloads(),
-      );
-      addTearDown(provider.dispose);
-      final deadline = DateTime.now().add(const Duration(seconds: 2));
-      while (!provider.hasReadyWorld) {
-        if (DateTime.now().isAfter(deadline)) fail('詳情頁沒載入完');
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
+      final provider = await _openProvider(db, book, [
+        free,
+        paid,
+        uncached,
+      ], _Downloads());
       await provider.refreshCacheStatus();
 
       expect(provider.cacheStatus.storedChapterCount, 1);

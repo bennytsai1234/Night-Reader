@@ -62,6 +62,18 @@ class _ProbeReadRecordDao extends ReadRecordDao {
   }
 }
 
+/// 《夜雨聽書》讀過 1234 秒。
+Future<void> recordReading(WidgetTester tester) => tester.runAsync(
+  () => GetIt.instance<ReadRecordDao>().upsert(
+    ReadRecord(
+      id: 1,
+      bookName: '夜雨聽書',
+      readTime: 1234,
+      lastRead: DateTime.now().millisecondsSinceEpoch,
+    ),
+  ),
+);
+
 void main() {
   late AppDatabase db;
   late _ProbeBookmarkDao dao;
@@ -250,16 +262,7 @@ void main() {
   });
 
   testWidgets('切回「統計」先畫上一次的統計，不閃載入圈', (tester) async {
-    await tester.runAsync(
-      () => GetIt.instance<ReadRecordDao>().upsert(
-        ReadRecord(
-          id: 1,
-          bookName: '夜雨聽書',
-          readTime: 1234,
-          lastRead: DateTime.now().millisecondsSinceEpoch,
-        ),
-      ),
-    );
+    await recordReading(tester);
     await pumpPage(tester, const [], tab: null);
     expect(find.text('夜雨聽書'), findsOneWidget);
 
@@ -342,16 +345,7 @@ void main() {
   });
 
   testWidgets('換頁動畫播完才開始讀；讀好照骨架換場換成統計', (tester) async {
-    await tester.runAsync(
-      () => readRecordDao.upsert(
-        ReadRecord(
-          id: 1,
-          bookName: '夜雨聽書',
-          readTime: 1234,
-          lastRead: DateTime.now().millisecondsSinceEpoch,
-        ),
-      ),
-    );
+    await recordReading(tester);
     await openBookmarks(tester);
     // 換頁動畫還在播：資料庫沒人讀，畫面是骨架。
     for (var i = 0; i < 4; i++) {
@@ -380,16 +374,7 @@ void main() {
   });
 
   testWidgets('統計讀不出來時顯示載入失敗與「重試」，重試後讀到', (tester) async {
-    await tester.runAsync(
-      () => readRecordDao.upsert(
-        ReadRecord(
-          id: 1,
-          bookName: '夜雨聽書',
-          readTime: 1234,
-          lastRead: DateTime.now().millisecondsSinceEpoch,
-        ),
-      ),
-    );
+    await recordReading(tester);
     readRecordDao.failure = StateError('壞了');
     await openBookmarks(tester);
     await untilShown(tester, find.text('閱讀統計載入失敗'));

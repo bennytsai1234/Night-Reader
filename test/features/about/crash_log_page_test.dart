@@ -14,6 +14,7 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 
 import '../../support/crash_logs.dart';
+import '../../support/clipboard.dart';
 
 /// 畫面上排過版的每一段字有幾個字。
 List<int> _laidOutTextLengths(WidgetTester tester) => [
@@ -166,22 +167,7 @@ void main() {
   testWidgets('copying a selection across pieces keeps their line breaks', (
     tester,
   ) async {
-    String? copied;
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      SystemChannels.platform,
-      (call) async {
-        if (call.method == 'Clipboard.setData') {
-          copied = (call.arguments as Map)['text'] as String;
-        }
-        return null;
-      },
-    );
-    addTearDown(
-      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        null,
-      ),
-    );
+    final clipboard = useClipboard(tester);
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(AppStyle.paper, Brightness.light),
@@ -204,7 +190,7 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.control);
     await tester.pump();
-    expect(copied, 'alpha\n\nbeta\ngamma');
+    expect(clipboard.text, 'alpha\n\nbeta\ngamma');
   });
 
   testWidgets('logs already in hand still wait for the page to finish '

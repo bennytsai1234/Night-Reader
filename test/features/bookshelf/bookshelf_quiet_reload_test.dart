@@ -16,6 +16,7 @@ import 'package:provider/provider.dart';
 
 import '../../support/app_harness.dart';
 import '../../support/haptics.dart';
+import '../../support/shelf_fakes.dart';
 
 void main() {
   testWidgets('reloading the shelf rebuilds only the cards whose book looks '
@@ -68,38 +69,8 @@ void main() {
     expect(rebuilt, ['山海經異聞錄'], reason: '只有那一張書卡重建');
     debugOnRebuildDirtyWidget = null;
 
-    await tester.pumpWidget(const SizedBox.shrink());
-    await settle(tester, const Duration(seconds: 3));
-    await tester.pump(const Duration(minutes: 1));
+    await closeBookshelf(tester);
   });
-
-  /// 開 App、等開 App 之後的背景工作跑完，回傳書架。
-  Future<BookshelfProvider> launch(
-    WidgetTester tester, {
-    Future<void> Function()? seed,
-    bool withContent = false,
-  }) async {
-    setUpPhone(tester);
-    await tester.runAsync(() async {
-      await setUpApp(prefs: const {'bookshelf_is_grid': true});
-      await seedLibrary(withContent: withContent);
-      await seed?.call();
-    });
-    await pumpApp(tester);
-    await settle(tester, const Duration(seconds: 3));
-    return tester.element(find.byType(BookshelfPage)).read<BookshelfProvider>();
-  }
-
-  Future<void> close(WidgetTester tester) async {
-    await tester.pumpWidget(const SizedBox.shrink());
-    await settle(tester, const Duration(seconds: 3));
-    await tester.pump(const Duration(minutes: 1));
-  }
-
-  Finder tileOf(String name) => find.ancestor(
-    of: find.text(name),
-    matching: find.byType(BookshelfGridTile),
-  );
 
   Future<Book> stored(String name) async =>
       (await getIt<BookDao>().getInBookshelf()).firstWhere(
@@ -109,7 +80,7 @@ void main() {
   testWidgets('the progress line follows a book the reader changed in place', (
     tester,
   ) async {
-    final provider = await launch(tester);
+    final provider = await launchBookshelf(tester);
     // 閱讀器直接改它拿到的那本書（就是書卡手上那個物件），再寫進資料庫。
     // 夜雨聽書本來就是最近讀的那本，讀到後面順序不變。
     final stale = await tester.runAsync(() => stored('夜雨聽書'));
@@ -124,7 +95,7 @@ void main() {
     await settle(tester, const Duration(milliseconds: 300));
     final line = tester.widget<FractionallySizedBox>(
       find.descendant(
-        of: tileOf('夜雨聽書'),
+        of: shelfTile('夜雨聽書'),
         matching: find.byType(FractionallySizedBox),
       ),
     );
@@ -133,12 +104,12 @@ void main() {
       closeTo(61 / book.totalChapterNum, 1e-9),
       reason: '進度線畫到第 61 章',
     );
-    await close(tester);
+    await closeBookshelf(tester);
   });
 
   testWidgets('tapping a card opens the book where it is now, even if only '
       'things the card does not show changed', (tester) async {
-    final provider = await launch(tester, withContent: true);
+    final provider = await launchBookshelf(tester, withContent: true);
     // 例如在書籍詳情裡讀了幾頁：閱讀位置變了，書卡上看得到的都沒變。
     await tester.runAsync(() async {
       final book = await stored('夜雨聽書');
@@ -147,20 +118,20 @@ void main() {
     });
     await settle(tester, const Duration(milliseconds: 300));
 
-    await tester.tap(tileOf('夜雨聽書'));
+    await tester.tap(shelfTile('夜雨聽書'));
     for (var i = 0; i < 30 && find.byType(ReaderPage).evaluate().isEmpty; i++) {
       await tester.pump(const Duration(milliseconds: 16));
     }
     final reader = tester.widget<ReaderPage>(find.byType(ReaderPage));
     expect(reader.book.charOffset, 120, reason: '從新的位置打開');
     await settle(tester, const Duration(seconds: 1));
-    await close(tester);
+    await closeBookshelf(tester);
   });
 
   testWidgets('the long-press menu shows and flips the book as it is now', (
     tester,
   ) async {
-    final provider = await launch(tester);
+    final provider = await launchBookshelf(tester);
     // 例如在書籍詳情關掉「自動檢查更新」。
     await tester.runAsync(() async {
       final book = await stored('星河彼岸');
@@ -169,18 +140,18 @@ void main() {
     });
     await settle(tester, const Duration(milliseconds: 300));
 
-    await tester.longPress(tileOf('星河彼岸'));
+    await tester.longPress(shelfTile('星河彼岸'));
     await settle(tester, const Duration(milliseconds: 600));
     await tester.tap(find.text('自動檢查更新').last);
     await settle(tester, const Duration(milliseconds: 600));
     final book = await tester.runAsync(() => stored('星河彼岸'));
     expect(book!.canUpdate, isTrue, reason: '關著的打開，不是把關著寫回去');
-    await close(tester);
+    await closeBookshelf(tester);
   });
 
   testWidgets('in custom order a long press that does not move opens the menu '
       'and one that is dragged moves the book instead', (tester) async {
-    final provider = await launch(tester);
+    final provider = await launchBookshelf(tester);
     provider.setGridView(false);
     await tester.runAsync(() => provider.setSortMode(BookshelfSortMode.custom));
     await settle(tester, const Duration(milliseconds: 600));
@@ -218,6 +189,6 @@ void main() {
       isNot(before),
       reason: '拖到下面，順序換了',
     );
-    await close(tester);
+    await closeBookshelf(tester);
   });
 }

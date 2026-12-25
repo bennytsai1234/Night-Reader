@@ -135,15 +135,18 @@ void _siteAnswered(int status, String body) {
   );
 }
 
-const _searchOnly = IsolateCheckConfig(
+/// 只校驗搜尋，每一段最多 [seconds] 秒。
+IsolateCheckConfig _searchWithin(int seconds) => IsolateCheckConfig(
   keyword: '我的',
-  timeoutSeconds: 5,
+  timeoutSeconds: seconds,
   checkSearch: true,
   checkDiscovery: false,
   checkInfo: true,
   checkCategory: true,
   checkContent: true,
 );
+
+final _searchOnly = _searchWithin(5);
 
 BookSource _source({String name = '測試書源', String? group}) => BookSource(
   bookSourceUrl: 'https://site.example',
@@ -156,11 +159,11 @@ Future<(SourceCheckIsolateResult, BookSource)> _check(
   _FakeBookSourceService service, {
   BookSource? source,
   bool networkUp = true,
-  IsolateCheckConfig config = _searchOnly,
+  IsolateCheckConfig? config,
 }) async {
   final result = await SourceChecker(
     source: source ?? _source(),
-    config: config,
+    config: config ?? _searchOnly,
     service: service,
     networkCheck: () async => networkUp,
   ).run();
@@ -271,15 +274,7 @@ void main() {
       ]) {
         final (result, checked) = await _check(
           _FakeBookSourceService(search: () async => fixed, nonsense: nonsense),
-          config: const IsolateCheckConfig(
-            keyword: '我的',
-            timeoutSeconds: 1,
-            checkSearch: true,
-            checkDiscovery: false,
-            checkInfo: true,
-            checkCategory: true,
-            checkContent: true,
-          ),
+          config: _searchWithin(1),
         );
 
         expect(result.isHealthy, isTrue, reason: result.message);
@@ -361,15 +356,7 @@ void main() {
     'a stage running past the time limit says the limit and the keyword',
     () async {
       // 2026-11-13 范例书屋：搜尋要 48 秒，AI 不知道校驗只等 20 秒。
-      const quick = IsolateCheckConfig(
-        keyword: '我的',
-        timeoutSeconds: 1,
-        checkSearch: true,
-        checkDiscovery: false,
-        checkInfo: true,
-        checkCategory: true,
-        checkContent: true,
-      );
+      final quick = _searchWithin(1);
       final (result, _) = await _check(
         _FakeBookSourceService(
           search: () => Completer<List<SearchBook>>().future,
@@ -388,15 +375,7 @@ void main() {
   test(
     'a rule program running past the stage is too long, not a timeout',
     () async {
-      const quick = IsolateCheckConfig(
-        keyword: '我的',
-        timeoutSeconds: 1,
-        checkSearch: true,
-        checkDiscovery: false,
-        checkInfo: true,
-        checkCategory: true,
-        checkContent: true,
-      );
+      final quick = _searchWithin(1);
       final (result, checked) = await _check(
         _FakeBookSourceService(
           search: () async {
@@ -424,15 +403,7 @@ void main() {
   // 校驗一段 20 秒：網站慢、規則之前的請求用掉大半，規則開始時只剩一點
   // 點就被時限打斷，是網站慢，不是書源程式跑不完。時間用假的時鐘推進。
   group('when the stage runs out because the site was slow', () {
-    const twenty = IsolateCheckConfig(
-      keyword: '我的',
-      timeoutSeconds: 20,
-      checkSearch: true,
-      checkDiscovery: false,
-      checkInfo: true,
-      checkCategory: true,
-      checkContent: true,
-    );
+    final twenty = _searchWithin(20);
     late DateTime now;
     setUp(() {
       now = DateTime(2026, 12, 2);

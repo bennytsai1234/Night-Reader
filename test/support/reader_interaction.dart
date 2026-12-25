@@ -147,6 +147,25 @@ const ReaderStylePreferences readerTestStyle = ReaderStylePreferences(
   textIndent: 2,
 );
 
+/// [readerTestStyle] 排在 [size] 這麼大的正文區；[fontSize] 換字級。
+ReaderLayoutSpec readerTestSpec({
+  Size size = readerTestSize,
+  double? fontSize,
+}) => ReaderLayoutSpec.fromViewport(
+  viewportSize: size,
+  style: ReaderLayoutStyle(
+    fontSize: fontSize ?? readerTestStyle.fontSize,
+    lineHeight: readerTestStyle.lineHeight,
+    letterSpacing: readerTestStyle.letterSpacing,
+    paragraphSpacing: readerTestStyle.paragraphSpacing,
+    paddingTop: readerTestStyle.paddingTop,
+    paddingBottom: readerTestStyle.paddingBottom,
+    paddingLeft: readerTestStyle.paddingLeft,
+    paddingRight: readerTestStyle.paddingRight,
+    textIndent: readerTestStyle.textIndent,
+  ),
+);
+
 BookChapter readerTestChapter(int index, {int paragraphs = 80}) => BookChapter(
   url: 'chapter_$index',
   title: '第 $index 章',
@@ -167,6 +186,7 @@ ReaderRuntime makeReaderRuntime({
   ),
   ReaderTestContentLoader? contentLoader,
   Set<int> locked = const <int>{},
+  Size size = readerTestSize,
 }) {
   final book = Book(
     bookUrl: 'http://interaction.test',
@@ -198,20 +218,7 @@ ReaderRuntime makeReaderRuntime({
       repository: repository,
       bookDao: bookDao,
     ),
-    initialLayoutSpec: ReaderLayoutSpec.fromViewport(
-      viewportSize: readerTestSize,
-      style: ReaderLayoutStyle(
-        fontSize: readerTestStyle.fontSize,
-        lineHeight: readerTestStyle.lineHeight,
-        letterSpacing: readerTestStyle.letterSpacing,
-        paragraphSpacing: readerTestStyle.paragraphSpacing,
-        paddingTop: readerTestStyle.paddingTop,
-        paddingBottom: readerTestStyle.paddingBottom,
-        paddingLeft: readerTestStyle.paddingLeft,
-        paddingRight: readerTestStyle.paddingRight,
-        textIndent: readerTestStyle.textIndent,
-      ),
-    ),
+    initialLayoutSpec: readerTestSpec(size: size),
     initialLocation: initialLocation,
   );
 }
@@ -228,6 +235,7 @@ final class ReaderInteractionHarness {
   Future<void> pumpReader(
     WidgetTester tester, {
     ReaderRuntime? customRuntime,
+    Size size = readerTestSize,
     bool waitForOpen = true,
     ReaderTtsHighlight? ttsHighlight,
     ReaderSkeletonPageStore? skeletonPages,
@@ -236,7 +244,7 @@ final class ReaderInteractionHarness {
     VoidCallback? onSelectionBlocked,
     ValueListenable<List<ReaderHighlightMark>>? highlights,
   }) async {
-    tester.view.physicalSize = readerTestSize * scale;
+    tester.view.physicalSize = size * scale;
     tester.view.devicePixelRatio = scale;
     addTearDown(tester.view.reset);
     final owned = runtime = customRuntime ?? makeReaderRuntime();

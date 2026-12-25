@@ -39,6 +39,16 @@ class _DeniedGateway implements AppPermissionGateway {
   }
 }
 
+/// 等存過的封面讀完，「正在載入封面…」消失。
+Future<void> coversLoaded(WidgetTester tester) async {
+  await tester.runAsync(() async {
+    while (find.text('正在載入封面…').evaluate().isNotEmpty) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      await tester.pump();
+    }
+  });
+}
+
 void main() {
   late AppDatabase db;
 
@@ -85,12 +95,7 @@ void main() {
     );
     await tester.tap(find.text('選封面'));
     await tester.pump();
-    await tester.runAsync(() async {
-      while (find.text('正在載入封面…').evaluate().isNotEmpty) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-        await tester.pump();
-      }
-    });
+    await coversLoaded(tester);
     await tester.pumpAndSettle();
     const url = 'https://cover.example/typing';
     await tester.enterText(find.byType(TextField), url);
@@ -127,12 +132,7 @@ void main() {
         ),
       ),
     );
-    await tester.runAsync(() async {
-      while (find.text('正在載入封面…').evaluate().isNotEmpty) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-        await tester.pump();
-      }
-    });
+    await coversLoaded(tester);
     await tester.tap(find.byTooltip('從相簿選取'));
     await tester.pumpAndSettle();
     expect(find.text('沒有相簿權限，不能選圖片'), findsOneWidget);
@@ -158,12 +158,7 @@ void main() {
     expect(find.text('恢復預設'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
 
-    await tester.runAsync(() async {
-      while (find.text('正在載入封面…').evaluate().isNotEmpty) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-        await tester.pump();
-      }
-    });
+    await coversLoaded(tester);
     await tester.pump();
 
     expect(find.text('封面站'), findsOneWidget);

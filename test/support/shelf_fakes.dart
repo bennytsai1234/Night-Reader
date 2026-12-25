@@ -8,7 +8,10 @@ import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/features/bookshelf/widgets/bookshelf_book_tiles.dart';
 import 'package:provider/provider.dart';
+
+import 'app_harness.dart';
 
 /// 書架上就是 [shelf] 這些書。
 class ShelfBookDao extends Fake implements BookDao {
@@ -44,3 +47,33 @@ void useDeviceTouchSlop(WidgetTester tester) {
   );
   addTearDown(tester.view.reset);
 }
+
+/// 開 App 進書架（網格），等開 App 之後的背景工作跑完。
+Future<BookshelfProvider> launchBookshelf(
+  WidgetTester tester, {
+  Future<void> Function()? seed,
+  bool withContent = false,
+}) async {
+  setUpPhone(tester);
+  await tester.runAsync(() async {
+    await setUpApp(prefs: const {'bookshelf_is_grid': true});
+    await seedLibrary(withContent: withContent);
+    await seed?.call();
+  });
+  await pumpApp(tester);
+  await settle(tester, const Duration(seconds: 3));
+  expect(find.byType(BookshelfGridTile), findsWidgets);
+  return tester.element(find.byType(BookshelfPage)).read<BookshelfProvider>();
+}
+
+Future<void> closeBookshelf(WidgetTester tester) async {
+  await tester.pumpWidget(const SizedBox.shrink());
+  await settle(tester, const Duration(seconds: 3));
+  await tester.pump(const Duration(minutes: 1));
+}
+
+/// 寫著 [name] 的書卡。
+Finder shelfTile(String name) => find.ancestor(
+  of: find.text(name),
+  matching: find.byType(BookshelfGridTile),
+);

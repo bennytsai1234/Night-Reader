@@ -969,6 +969,18 @@ void main() {
     });
   });
 
+  Future<void> putOnShelf(String url, String name, {ReadConfig? config}) =>
+      BookDao(db).upsert(
+        Book(
+          bookUrl: url,
+          origin: 'https://here.example',
+          name: name,
+          author: '作者',
+          isInBookshelf: true,
+          readConfig: config,
+        ),
+      );
+
   group('目錄反轉過的書', () {
     // 舊到新的目錄；兩個「番外」同名，只能靠序號分。
     const titles = ['第1章', '番外', '第3章', '番外', '第5章'];
@@ -987,16 +999,7 @@ void main() {
     }
 
     Future<void> shelveReversed(String bookUrl, String name) async {
-      await BookDao(db).upsert(
-        Book(
-          bookUrl: bookUrl,
-          origin: 'https://here.example',
-          name: name,
-          author: '作者',
-          isInBookshelf: true,
-          readConfig: ReadConfig(reverseToc: true),
-        ),
-      );
+      await putOnShelf(bookUrl, name, config: ReadConfig(reverseToc: true));
       await ChapterDao(db)
           .replaceByBook(bookUrl, tocOf(bookUrl, reversed: true));
     }
@@ -1127,15 +1130,7 @@ void main() {
 
   group('這台存著的目錄編號和備份那台不同', () {
     Future<void> shelve(String bookUrl, List<String> titles) async {
-      await BookDao(db).upsert(
-        Book(
-          bookUrl: bookUrl,
-          origin: 'https://here.example',
-          name: bookUrl,
-          author: '作者',
-          isInBookshelf: true,
-        ),
-      );
+      await putOnShelf(bookUrl, bookUrl);
       await ChapterDao(db).replaceByBook(bookUrl, [
         for (final (i, title) in titles.indexed)
           BookChapter(

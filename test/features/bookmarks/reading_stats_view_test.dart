@@ -80,12 +80,14 @@ void main() {
     },
   );
 
+  Future<void> readTenMinutes(WidgetTester tester, String bookName) =>
+      tester.runAsync(
+        () => ReadRecordDao(db)
+            .upsert(ReadRecord(bookName: bookName, readTime: 600, lastRead: 3)),
+      );
+
   testWidgets('開著的閱讀統計收到別台的時間後，不用重進就加上去', (tester) async {
-    await tester.runAsync(
-      () =>
-          ReadRecordDao(db)
-              .upsert(ReadRecord(bookName: '夜雨聽書', readTime: 600, lastRead: 3)),
-    );
+    await readTenMinutes(tester, '夜雨聽書');
     await pumpPage(tester);
     expect(find.text('10 分鐘'), findsWidgets);
 
@@ -125,11 +127,7 @@ void main() {
   });
 
   testWidgets('沒聽過有聲書時照舊一組', (tester) async {
-    await tester.runAsync(
-      () =>
-          ReadRecordDao(db)
-              .upsert(ReadRecord(bookName: '長夜將盡', readTime: 600, lastRead: 3)),
-    );
+    await readTenMinutes(tester, '長夜將盡');
     await pumpPage(tester);
 
     // 只有一組時不標「閱讀」「收聽」（卡片外不放小字，ADR 0076）。
@@ -139,11 +137,7 @@ void main() {
   });
 
   testWidgets('同步後重讀時不閃一格轉圈', (tester) async {
-    await tester.runAsync(
-      () =>
-          ReadRecordDao(db)
-              .upsert(ReadRecord(bookName: '夜雨聽書', readTime: 600, lastRead: 3)),
-    );
+    await readTenMinutes(tester, '夜雨聽書');
     await pumpPage(tester);
     await tester.runAsync(() => sync.apply({'phone-b': otherPhone(1200)}));
     // 照 settleIo 的步驟一格一格看，每一格都不該是轉圈。

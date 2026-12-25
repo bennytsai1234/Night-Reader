@@ -3,7 +3,6 @@ import 'dart:io' as io;
 
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/app_database.dart';
@@ -22,6 +21,7 @@ import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/opener.dart';
+import '../../support/clipboard.dart';
 
 void main() {
   late AppDatabase db;
@@ -440,22 +440,7 @@ void main() {
   });
 
   testWidgets('複製書源 copies the edited content as JSON', (tester) async {
-    String? copied;
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      SystemChannels.platform,
-      (call) async {
-        if (call.method == 'Clipboard.setData') {
-          copied = (call.arguments as Map)['text'] as String;
-        }
-        return null;
-      },
-    );
-    addTearDown(
-      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        null,
-      ),
-    );
+    final clipboard = useClipboard(tester);
     await tester.runAsync(() => dao.upsert(sampleSource()));
     final stored = await tester.runAsync(
       () => dao.getByUrl('https://a.example'),
@@ -464,28 +449,17 @@ void main() {
 
     await tester.enterText(field(0), '複製的名字');
     await choose(tester, '複製書源');
-    await waitFor(tester, () => copied != null);
+    await waitFor(tester, () => clipboard.text != null);
 
-    expect(jsonDecode(copied!), containsPair('bookSourceName', '複製的名字'));
+    expect(
+      jsonDecode(clipboard.text!),
+      containsPair('bookSourceName', '複製的名字'),
+    );
   });
 
   testWidgets('貼上書源 fills the form without saving', (tester) async {
     final pasted = sampleSource()..bookSourceName = '貼上的書源';
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      SystemChannels.platform,
-      (call) async {
-        if (call.method == 'Clipboard.getData') {
-          return {'text': jsonEncode(pasted.toJson())};
-        }
-        return null;
-      },
-    );
-    addTearDown(
-      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        null,
-      ),
-    );
+    useClipboard(tester).text = jsonEncode(pasted.toJson());
     await tester.runAsync(() => dao.upsert(sampleSource()));
     final stored = await tester.runAsync(
       () => dao.getByUrl('https://a.example'),

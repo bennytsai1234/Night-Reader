@@ -3,18 +3,12 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
-import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/chinese/chinese_utils.dart';
-import 'package:night_reader/core/database/app_database.dart';
-import 'package:night_reader/core/database/dao/book_source_dao.dart';
-import 'package:night_reader/core/database/dao/search_book_dao.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/network/network_service.dart';
 import 'package:night_reader/features/search/search_model.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/pending_searches.dart';
 
@@ -75,31 +69,12 @@ class _StopAfterFirst implements SearchModelCallback {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(ChineseUtils.initialize);
-  late PendingSearches writes;
-  late AppDatabase db;
-
+  final writes = searchesInMemory();
   setUp(() async {
-    writes = PendingSearches();
-    SharedPreferences.setMockInitialValues({});
-    final getIt = GetIt.instance;
-    await getIt.reset();
-    db = AppDatabase.forTesting(NativeDatabase.memory());
-    getIt
-      ..registerSingleton<BookSourceDao>(BookSourceDao(db))
-      ..registerSingleton<SearchBookDao>(SearchBookDao(db));
     await NetworkService().init(ephemeral: true);
     NetworkService().dio
       ..interceptors.clear()
       ..httpClientAdapter = _MemoryAdapter();
-  });
-
-  tearDown(() async {
-    try {
-      await writes.wait();
-    } finally {
-      await db.close();
-    }
-    await GetIt.instance.reset();
   });
 
   final sources = [

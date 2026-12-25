@@ -8,13 +8,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:night_reader/core/models/book/book.dart';
-import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
-import 'package:night_reader/features/reader/layout/reader_layout_spec.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
-import 'package:night_reader/features/reader/session/reader_progress_controller.dart';
-import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/text_view/pipeline/layout_pipeline.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 import 'package:night_reader/features/reader/text_view/text/chapter_text_window.dart';
@@ -37,13 +32,6 @@ String _chapterText(int index) => [
         '「你說呢？」他問。風從窗外吹進來，紙頁輕輕翻動。',
 ].join('\n');
 
-BookChapter _chapter(int index) => BookChapter(
-  url: 'chapter_$index',
-  title: '第 $index 章',
-  bookUrl: 'http://failed-jump.test',
-  index: index,
-);
-
 void main() {
   testWidgets('a failed jump settles without a reconcile storm', (
     tester,
@@ -51,53 +39,19 @@ void main() {
     tester.view.physicalSize = _viewport;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final book = Book(
-      bookUrl: 'http://failed-jump.test',
-      name: '量測',
-      author: '作者',
-      origin: 'local',
-      originName: '本地',
-    );
-    final bookDao = FakeReaderBookDao();
-    final repository = ReaderChapterRepository(
-      book: book,
-      initialChapters: List<BookChapter>.generate(_chapterCount, _chapter),
+    final runtime = makeReaderRuntime(
+      chapterCount: _chapterCount,
       contentLoader: (index, chapter) async {
         if (index == _missingChapter) {
           throw const ReaderContentUnavailableException('章節內容為空');
         }
         return _chapterText(index);
       },
-      bookDao: bookDao,
-      chapterDao: FakeReaderChapterDao(),
-      sourceDao: FakeReaderSourceDao(),
-    );
-    final runtime = ReaderRuntime(
-      book: book,
-      repository: repository,
-      progressController: ReaderProgressController(
-        book: book,
-        repository: repository,
-        bookDao: bookDao,
-      ),
-      initialLayoutSpec: ReaderLayoutSpec.fromViewport(
-        viewportSize: _viewport,
-        style: ReaderLayoutStyle(
-          fontSize: readerTestStyle.fontSize,
-          lineHeight: readerTestStyle.lineHeight,
-          letterSpacing: readerTestStyle.letterSpacing,
-          paragraphSpacing: readerTestStyle.paragraphSpacing,
-          paddingTop: readerTestStyle.paddingTop,
-          paddingBottom: readerTestStyle.paddingBottom,
-          paddingLeft: readerTestStyle.paddingLeft,
-          paddingRight: readerTestStyle.paddingRight,
-          textIndent: readerTestStyle.textIndent,
-        ),
-      ),
       initialLocation: const ReaderLocation(
         chapterIndex: _openChapter,
         charOffset: 0,
       ),
+      size: _viewport,
     );
     addTearDown(runtime.dispose);
     await tester.pumpWidget(

@@ -78,6 +78,12 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  /// 點最上層的 [label]。
+  Future<void> tap(WidgetTester tester, String label) async {
+    await tester.tap(find.text(label).last);
+    await tester.pumpAndSettle();
+  }
+
   /// 「整理」→「分組」。
   Future<void> openGroupsMenu(WidgetTester tester) async {
     await openArrange(tester);
@@ -715,26 +721,21 @@ void main() {
   testWidgets('書架單本與多選移出都先說明無法復原，取消保留書籍', (tester) async {
     await setUpShelf([book('甲'), book('乙')]);
     await pumpShelf(tester);
-    Future<void> tap(String label) async {
-      await tester.tap(find.text(label).last);
-      await tester.pumpAndSettle();
-    }
-
     await tester.longPress(find.text('甲').first);
     await tester.pumpAndSettle();
-    await tap('移出書架');
+    await tap(tester, '移出書架');
     expect(find.text('把《甲》移出書架？'), findsOneWidget);
     expect(find.text('無法復原'), findsOneWidget);
-    await tap('取消');
+    await tap(tester, '取消');
     await tester.longPress(find.text('甲').first);
     await tester.pumpAndSettle();
-    await tap('選取');
-    await tap('乙');
-    await tap('移出書架');
+    await tap(tester, '選取');
+    await tap(tester, '乙');
+    await tap(tester, '移出書架');
     expect(find.text('把 2 本書移出書架？'), findsOneWidget);
     expect(find.text('移出'), findsOneWidget);
     expect(find.text('無法復原'), findsOneWidget);
-    await tap('取消');
+    await tap(tester, '取消');
     expect(provider.books, hasLength(2));
     expect(find.text('已選 2 本'), findsOneWidget);
   });
@@ -745,21 +746,16 @@ void main() {
       book('乙'),
     ]);
     await pumpShelf(tester);
-    Future<void> tap(String label) async {
-      await tester.tap(find.text(label).last);
-      await tester.pumpAndSettle();
-    }
-
     await tester.longPress(find.text('甲').first);
     await tester.pumpAndSettle();
-    await tap('移出書架');
+    await tap(tester, '移出書架');
     expect(find.text('夜讀裡的這份原檔與封面一起刪除。'), findsOneWidget);
-    await tap('取消');
+    await tap(tester, '取消');
     await tester.longPress(find.text('甲').first);
     await tester.pumpAndSettle();
-    await tap('選取');
-    await tap('乙');
-    await tap('移出書架');
+    await tap(tester, '選取');
+    await tap(tester, '乙');
+    await tap(tester, '移出書架');
     expect(
       find.byWidgetPredicate(
         (w) =>
@@ -769,7 +765,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('無法復原'), findsOneWidget);
-    await tap('取消');
+    await tap(tester, '取消');
     expect(provider.books, hasLength(2));
   });
 
@@ -778,19 +774,14 @@ void main() {
     await pumpShelf(tester);
     await tester.longPress(find.text('甲').first);
     await tester.pumpAndSettle();
-    Future<void> tap(String label) async {
-      await tester.tap(find.text(label).last);
-      await tester.pumpAndSettle();
-    }
-
-    await tap('選取');
-    await tap('乙');
+    await tap(tester, '選取');
+    await tap(tester, '乙');
     await tester.runAsync(() async {
       await bookDao.deleteByUrl(book('甲').bookUrl);
       await provider.loadBooks();
     });
     await tester.pumpAndSettle();
-    await tap('移出書架');
+    await tap(tester, '移出書架');
     expect(find.text('把《乙》移出書架？'), findsOneWidget);
     await tester.tap(find.text('移出'));
     await tester.pump();

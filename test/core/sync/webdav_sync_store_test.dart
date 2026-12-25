@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/sync/sync_limits.dart';
 import 'package:night_reader/core/sync/sync_store.dart';
 import 'package:night_reader/core/sync/webdav_sync_store.dart';
 
@@ -177,11 +178,18 @@ class _StreamingServer implements HttpClientAdapter {
 void main() {
   late _FakeWebDav server;
 
-  WebDavSyncStore store({String password = 'pw'}) => WebDavSyncStore(
+  WebDavSyncStore store({
+    String password = 'pw',
+    HttpClientAdapter? on,
+    int? maxDataFileBytes,
+    Duration? transferIdle,
+  }) => WebDavSyncStore(
     url: 'https://dav.example.com/dav',
     user: 'me',
     password: password,
-    dio: Dio()..httpClientAdapter = server,
+    dio: Dio()..httpClientAdapter = on ?? server,
+    maxDataFileBytes: maxDataFileBytes ?? SyncLimits.maxDataFileBytes,
+    transferIdle: transferIdle ?? syncTransferIdle,
   );
 
   late Directory dir;
@@ -213,13 +221,7 @@ void main() {
   test(
     'a file over the data limit fails only this file, without reading it',
     () async {
-      final limited = WebDavSyncStore(
-        url: 'https://dav.example.com/dav',
-        user: 'me',
-        password: 'pw',
-        dio: Dio()..httpClientAdapter = server,
-        maxDataFileBytes: 16,
-      );
+      final limited = store(maxDataFileBytes: 16);
       await limited.write('big.json', 'x' * 17);
       await expectLater(
         limited.read('big.json'),
@@ -238,13 +240,7 @@ void main() {
   test(
     'a declared Content-Length over the limit stops before the body',
     () async {
-      final limited = WebDavSyncStore(
-        url: 'https://dav.example.com/dav',
-        user: 'me',
-        password: 'pw',
-        dio: Dio()..httpClientAdapter = server,
-        maxDataFileBytes: 16,
-      );
+      final limited = store(maxDataFileBytes: 16);
       await limited.write('early.json', 'x');
       server.declaredLengths['/dav/NightReader/early.json'] = 17;
 
@@ -261,13 +257,7 @@ void main() {
 
   test('取消 Content-Length 超限的下載', () async {
     final streamServer = _StreamingServer(declaredLength: 17);
-    final limited = WebDavSyncStore(
-      url: 'https://dav.example.com/dav',
-      user: 'me',
-      password: 'pw',
-      dio: Dio()..httpClientAdapter = streamServer,
-      maxDataFileBytes: 16,
-    );
+    final limited = store(on: streamServer, maxDataFileBytes: 16);
 
     await expectLater(
       limited.read('big.json'),
@@ -282,13 +272,7 @@ void main() {
     final streamServer = _StreamingServer(
       chunks: [Uint8List(10), Uint8List(10)],
     );
-    final limited = WebDavSyncStore(
-      url: 'https://dav.example.com/dav',
-      user: 'me',
-      password: 'pw',
-      dio: Dio()..httpClientAdapter = streamServer,
-      maxDataFileBytes: 16,
-    );
+    final limited = store(on: streamServer, maxDataFileBytes: 16);
 
     await expectLater(
       limited.read('big.json'),
@@ -333,12 +317,8 @@ void main() {
     );
     final target = '${dir.path}/got.epub';
     await expectLater(
-      WebDavSyncStore(
-        url: 'https://dav.example.com/dav',
-        user: 'me',
-        password: 'pw',
-        dio: Dio()..httpClientAdapter = streamServer,
-      ).download('book.epub', target, maxBytes: 16, tooLarge: '太大了'),
+      store(on: streamServer)
+          .download('book.epub', target, maxBytes: 16, tooLarge: '太大了'),
       throwsA(isA<SyncStoreException>()),
     );
     await Future<void>.delayed(Duration.zero);
@@ -352,19 +332,13 @@ void main() {
     final streamServer = _StreamingServer(chunks: [Uint8List(10)]);
     final target = '${dir.path}/got.epub';
     final cancel = Completer<void>();
-    final download =
-        WebDavSyncStore(
-          url: 'https://dav.example.com/dav',
-          user: 'me',
-          password: 'pw',
-          dio: Dio()..httpClientAdapter = streamServer,
-        ).download(
-          'book.epub',
-          target,
-          maxBytes: 1 << 20,
-          tooLarge: '太大了',
-          cancel: cancel.future,
-        );
+    final download = store(on: streamServer).download(
+      'book.epub',
+      target,
+      maxBytes: 1 << 20,
+      tooLarge: '太大了',
+      cancel: cancel.future,
+    );
     await Future<void>.delayed(const Duration(milliseconds: 20));
     cancel.complete();
 
@@ -376,17 +350,11 @@ void main() {
   test('cancelling an upload drops the connection', () async {
     final stalling = _StallingUpload();
     final cancel = Completer<void>();
-    final upload =
-        WebDavSyncStore(
-          url: 'https://dav.example.com/dav',
-          user: 'me',
-          password: 'pw',
-          dio: Dio()..httpClientAdapter = stalling,
-        ).upload(
-          'book.epub',
-          file('big.epub', Uint8List(1 << 20)),
-          cancel: cancel.future,
-        );
+    final upload = store(on: stalling).upload(
+      'book.epub',
+      file('big.epub', Uint8List(1 << 20)),
+      cancel: cancel.future,
+    );
     await stalling.started.future;
     cancel.complete();
 
@@ -415,11 +383,8 @@ void main() {
     final streamServer = _StreamingServer(chunks: [Uint8List(10)]);
     final stalledTarget = '${dir.path}/stalled.epub';
     await expectLater(
-      WebDavSyncStore(
-        url: 'https://dav.example.com/dav',
-        user: 'me',
-        password: 'pw',
-        dio: Dio()..httpClientAdapter = streamServer,
+      store(
+        on: streamServer,
         transferIdle: const Duration(milliseconds: 50),
       ).download(
         'book_x.epub',
