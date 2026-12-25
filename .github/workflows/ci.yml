@@ -65,14 +65,16 @@ jobs:
         run: git diff --exit-code
 
   test:
-    name: Test (${{ matrix.shard }}/8)
+    name: Test (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       # 一份失敗時其他份照樣跑完，一次看到所有失敗。
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        # 帳號同時最多 20 台，一次 CI 用 18 台：另一次同時跑時會等前一次放出來，算進
+        # 排隊仍比 8 份快。要增減份數只改這一行。
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     concurrency:
       group: ci-${{ github.workflow }}-${{ github.ref }}-${{ inputs.heavy && 'heavy-' || '' }}test-${{ matrix.shard }}
       cancel-in-progress: ${{ !inputs.ref }}
@@ -94,9 +96,10 @@ jobs:
         with:
           path: .dart_tool/hooks_runner/shared/sqlite3/build/download-*/libsqlite3.so
           key: sqlite3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pubspec.lock') }}
-      - name: Run tests (shard ${{ matrix.shard }} of 8)
+      - name: Run tests (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
         env:
           SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
           HEAVY_TESTS: ${{ inputs.heavy && '1' || '' }}
         # 照測試檔分：每台只編譯、載入自己那幾個檔。flutter test 內建的
         # --total-shards 是把每個檔裡的測試案例分給各台，每台仍要編譯全部的
@@ -104,6 +107,7 @@ jobs:
         # 拆散到不同台。測試用提交的 *.g.dart；過時與否由 codegen 那台檢查。
         # PR 只跑受改動影響的檔（tool/affected_tests.dart），挑不出來就全跑。
         # 推上 beta、手動執行與發版都跑全部，合併後仍有一次完整把關。
+        # 每份照提交的時間紀錄平均分（.github/scripts/test_shards.py），久的檔先跑。
         # 檔名全程以 NUL 分隔，含空白或中文的路徑也照原樣傳給 flutter test。
         run: |
           mapfile -d '' -t files < <(git ls-files -z -- 'test/*_test.dart' 'test/**/*_test.dart' | sort -zu)
@@ -118,20 +122,19 @@ jobs:
             echo "::error::No test files found."
             exit 1
           fi
-          shard=()
-          for i in "${!files[@]}"; do
-            if [ $(( i % 8 + 1 )) -eq "$SHARD" ]; then
-              shard+=("${files[$i]}")
-            fi
-          done
+          # 先寫成檔案：分組程式出錯時這一步要失敗，不能當成沒分到檔。
+          printf '%s\0' "${files[@]}" |
+            python3 .github/scripts/test_shards.py "$SHARD" "$SHARDS" > "$RUNNER_TEMP/shard"
+          mapfile -d '' -t shard < "$RUNNER_TEMP/shard"
           echo "${#shard[@]} of ${#files[@]} test files"
-          # 測試檔少於八個時這一份可能分不到；不帶檔名的 flutter test 會跑全套。
+          # 測試檔少於份數時這一份可能分不到；不帶檔名的 flutter test 會跑全套。
           if [ ${#shard[@]} -eq 0 ]; then
             exit 0
           fi
           flutter test --no-pub --reporter compact \
             --file-reporter "json:$RUNNER_TEMP/test-times.json" "${shard[@]}"
-      # 每個測試檔載入與執行各花多久，用來平均分組、找變慢的檔。
+      # 每個測試檔載入與執行各花多久，用來找變慢的檔。各份的時間又差很多時，下載這些
+      # 產物，用 test_shards.py --update 重寫時間紀錄。
       - uses: actions/upload-artifact@v7
         if: always()
         with:
