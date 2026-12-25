@@ -491,7 +491,6 @@ class _BookmarksPageState extends State<BookmarksPage> {
         children: [
           for (final group in _groups(_items, _bookmarkEntry))
             GroupedSection(
-              sliced: true,
               children: [
                 GroupedRow(
                   title: context.zh(
@@ -548,7 +547,6 @@ class _BookmarksPageState extends State<BookmarksPage> {
         children: [
           for (final group in _groups(_highlights, _highlightEntry))
             GroupedSection(
-              sliced: true,
               children: [
                 GroupedRow(
                   title: context.zh(

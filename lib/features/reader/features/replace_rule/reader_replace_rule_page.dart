@@ -59,11 +59,6 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
 
   bool get _editing => _editMode && _rules.isNotEmpty;
 
-  /// 分隔線從文字起點開始；多選時讓出前面的勾選圈。
-  double get _separatorIndent => _editing
-      ? AppGrouped.rowPadding + _RuleRow.checkSlotWidth
-      : AppGrouped.rowPadding;
-
   @override
   void initState() {
     super.initState();
@@ -511,7 +506,11 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
                 ids: [for (final rule in visible) rule.id],
                 holdToDrag: !_editing,
                 onReorder: _reorder,
-                look: DragReorderLook.slices(separatorIndent: _separatorIndent),
+                look: DragReorderLook.section(
+                  separatorIndent: _editing
+                      ? AppGrouped.rowPadding + _RuleRow.checkSlotWidth
+                      : AppGrouped.rowPadding,
+                ),
                 child: GroupedListView(
                   ready: !_loading,
                   loadingLabel: '正在載入替換規則',
@@ -525,8 +524,7 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
                   children: [
                     if (!_loading)
                       GroupedSection(
-                        sliced: true,
-                        separatorIndent: _separatorIndent,
+                        separatorIndent: DragReorderLook.sectionSeparator,
                         children: [
                           for (final rule in visible)
                             _buildRuleRow(context, rule),
