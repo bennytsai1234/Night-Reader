@@ -12,19 +12,6 @@ import 'package:night_reader/core/utils/encoder_utils.dart';
 class ExploreUrlParser {
   static const String _cacheName = 'explore';
 
-  /// 解析發現規則，不讀寫快取。
-  static List<ExploreKind> parse(String? exploreUrl, {BookSource? source}) {
-    if (exploreUrl == null || exploreUrl.isEmpty) return [];
-
-    try {
-      final resolved = _resolveSync(exploreUrl, source: source);
-      return _parseResolvedValue(resolved);
-    } catch (e) {
-      AppLog.e('ExploreUrl 解析失敗: $e', error: e);
-      return [ExploreKind(title: 'ERROR:${e.toString()}', url: e.toString())];
-    }
-  }
-
   /// 解析發現規則；JS 規則算出的分類存進快取，下次直接用（對標 Legado
   /// 的 exploreKinds 快取）。
   static Future<List<ExploreKind>> parseAsync(
@@ -191,23 +178,18 @@ class ExploreUrlParser {
   static List<ExploreKind> _parseStatic(String exploreUrl) {
     final kinds = <ExploreKind>[];
 
-    try {
-      final items = exploreUrl.split(RegExp(r'(&&|\n)+'));
-      for (final item in items) {
-        final trimmed = item.trim();
-        if (trimmed.isEmpty) continue;
+    final items = exploreUrl.split(RegExp(r'(&&|\n)+'));
+    for (final item in items) {
+      final trimmed = item.trim();
+      if (trimmed.isEmpty) continue;
 
-        final parts = trimmed.split('::');
-        kinds.add(
-          ExploreKind(
-            title: parts.first.trim(),
-            url: parts.length >= 2 ? parts.sublist(1).join('::').trim() : null,
-          ),
-        );
-      }
-    } catch (e) {
-      AppLog.e('ExploreUrl 解析失敗: $e', error: e);
-      kinds.add(ExploreKind(title: 'ERROR:${e.toString()}', url: e.toString()));
+      final parts = trimmed.split('::');
+      kinds.add(
+        ExploreKind(
+          title: parts.first.trim(),
+          url: parts.length >= 2 ? parts.sublist(1).join('::').trim() : null,
+        ),
+      );
     }
 
     return kinds;

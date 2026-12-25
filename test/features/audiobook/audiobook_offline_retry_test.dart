@@ -21,6 +21,7 @@ import 'package:night_reader/features/reader/screen/offline_retry.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/device_network.dart';
+import '../../support/real_work.dart';
 import 'audiobook_test_doubles.dart';
 
 const _origin = 'https://audio.test';
@@ -96,8 +97,10 @@ void main() {
 
   Future<void> settle(WidgetTester tester) async {
     for (var i = 0; i < 12; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 25)),
+      await waitForRealWork(
+        tester,
+        () => openedOrFailed(player),
+        limit: const Duration(milliseconds: 25),
       );
       await tester.pump(const Duration(milliseconds: 200));
     }

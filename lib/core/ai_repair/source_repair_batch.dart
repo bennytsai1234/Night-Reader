@@ -165,7 +165,7 @@ class SourceRepairBatch extends ChangeNotifier {
            tokensUsed ??
            done.values.fold(0, (sum, result) => sum + result.tokens),
        _now = now ?? DateTime.now,
-       _check = check ?? _defaultCheck,
+       _check = check ?? AiRepairDefaults.check,
        _save = save ?? _defaultSave,
        _markGone = markGone ?? _defaultMarkGone,
        _markUnfixable = markUnfixable ?? markAiUnfixable,
@@ -901,11 +901,6 @@ class SourceRepairBatch extends ChangeNotifier {
       _activeRecheckService = null;
     }
   }
-
-  static Future<SourceCheckIsolateResult?> _defaultCheck(
-    BookSource source,
-    CancelToken cancelToken,
-  ) => AiRepairDefaults.check(source, cancelToken);
 
   static Future<void> _defaultSave(BookSource repaired, BookSource original) =>
       saveRepairedSource(repaired, original, backups: AiRepairBackups.instance);

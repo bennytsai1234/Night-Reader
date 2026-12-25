@@ -70,7 +70,9 @@ void main() {
           '(function () { try { return String(cache.get(${_js(key)})); } '
           'catch (e) { return "unreachable"; } })()',
         ),
-        isNot(contains('victim')),
+        isNot(
+          anyOf(contains('victim'), contains('reader'), contains('secret')),
+        ),
         reason: key,
       );
     }

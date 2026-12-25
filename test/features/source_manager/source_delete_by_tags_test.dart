@@ -8,6 +8,8 @@ import 'package:night_reader/core/source_check/check_source_service.dart';
 import 'package:night_reader/features/source_manager/source_manager_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/source_manager_fixture.dart';
+
 void main() {
   late AppDatabase db;
   late BookSourceDao dao;
@@ -50,19 +52,10 @@ void main() {
     await GetIt.instance.reset();
   });
 
-  Future<SourceManagerProvider> loadedProvider() async {
-    final provider = SourceManagerProvider(entrance: Future<void>.value());
-    addTearDown(provider.dispose);
-    while (provider.isLoading || provider.totalSourceCount == 0) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
-    return provider;
-  }
-
   String label(SourceTag tag) => tag.kind?.sourceLabel ?? tag.group!;
 
   test('列出類別、校驗標記、分組三種標籤與各有幾個', () async {
-    final provider = await loadedProvider();
+    final provider = await loadedSourceManager();
     expect(
       {for (final t in provider.sourceTagCounts) label(t.tag): t.count},
       {'小說源': 2, '漫畫源': 1, '有聲源': 1, abnormalSourceGroupTag: 1, '常用': 2},
@@ -70,7 +63,7 @@ void main() {
   });
 
   test('刪掉帶任一個勾選標籤的書源，其他留下', () async {
-    final provider = await loadedProvider();
+    final provider = await loadedSourceManager();
     final tags = {
       (kind: BookSourceKind.audio, group: null),
       (kind: null, group: abnormalSourceGroupTag),
@@ -86,7 +79,7 @@ void main() {
   });
 
   test('確認期間同步新增和移出分組的書源都保留', () async {
-    final provider = await loadedProvider();
+    final provider = await loadedSourceManager();
     final preview = provider.previewTagDeletion({(kind: null, group: '常用')});
     expect(preview.urls, {'https://novel-broken.test', 'https://comic.test'});
     await dao.upsertAll([

@@ -192,3 +192,19 @@ final class _LenientReader {
     return num.tryParse(raw) ?? raw;
   }
 }
+
+/// 書源標頭 [header] 寫的 JSON 物件（寬鬆寫法也算）；空的、`@js:`／`<js>`
+/// 程式或讀不懂時是 null。
+Map<dynamic, dynamic>? decodeStaticHeader(String? header) {
+  final text = header?.trim() ?? '';
+  final lower = text.toLowerCase();
+  if (text.isEmpty || lower.startsWith('@js:') || lower.startsWith('<js>')) {
+    return null;
+  }
+  try {
+    final decoded = decodeLenientJson(text);
+    return decoded is Map ? decoded : null;
+  } on FormatException {
+    return null;
+  }
+}

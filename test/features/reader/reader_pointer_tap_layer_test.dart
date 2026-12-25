@@ -1,8 +1,8 @@
-import 'dart:ui' as ui;
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/reader/viewport/reader_pointer_tap_layer.dart';
+
+import '../../support/shelf_fakes.dart';
 
 /// 正文的點擊層和正文的捲動用同一個觸控門檻：拖動一旦讓正文捲動，放開就
 /// 不再算點擊（不翻頁、不開選單）。
@@ -12,12 +12,6 @@ void main() {
   setUp(() => taps = 0);
 
   // 手機上捲動用裝置的觸控門檻（Android 約 8）；測試環境預設是 Flutter 的 18。
-  void useDeviceTouchSlop(WidgetTester tester) {
-    tester.view.gestureSettings = ui.GestureSettings(
-      physicalTouchSlop: 8 * tester.view.devicePixelRatio,
-    );
-    addTearDown(tester.view.reset);
-  }
 
   late ScrollController scroll;
 

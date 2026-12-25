@@ -19,6 +19,7 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/book/book_kind_mark.dart';
+import 'package:night_reader/shared/widgets/fade_switch.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
@@ -493,7 +494,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
           stream: _hasSources,
           // 還不知道有沒有書源時兩種空頁都不畫，知道了才淡入對的那一種；
           // 之後匯入或刪光書源也是交叉淡換。
-          builder: (context, snapshot) => _FadeSwitch(
+          builder: (context, snapshot) => FadeSwitch(
             child: switch (snapshot.data) {
               null => const SizedBox.expand(key: ValueKey('unknown')),
               true => KeyedSubtree(
@@ -1063,25 +1064,6 @@ class _SourceRow extends StatelessWidget {
           ],
         ),
       ),
-    );
-  }
-}
-
-/// 空頁之間的交叉淡換（[AppMotion.fade]）；系統關閉動畫時直接換。
-class _FadeSwitch extends StatelessWidget {
-  const _FadeSwitch({required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedSwitcher(
-      duration: MediaQuery.disableAnimationsOf(context)
-          ? Duration.zero
-          : AppMotion.fade,
-      switchInCurve: AppMotion.fadeCurve,
-      switchOutCurve: AppMotion.fadeCurve,
-      child: child,
     );
   }
 }

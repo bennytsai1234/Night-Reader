@@ -19,20 +19,7 @@ import 'package:night_reader/core/storage/books_in_use.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 
-class _Paths extends PathProviderPlatform {
-  _Paths(this.root);
-
-  final String root;
-
-  @override
-  Future<String?> getApplicationDocumentsPath() async => p.join(root, 'docs');
-
-  @override
-  Future<String?> getApplicationSupportPath() async => p.join(root, 'support');
-
-  @override
-  Future<String?> getTemporaryPath() async => p.join(root, 'temp');
-}
+import '../../support/path_providers.dart';
 
 /// 書的資料夾刪不掉（檔案被占用、刪的途中又寫進新檔）。
 class _AssetsStuck implements BookCoverStorageService {
@@ -55,7 +42,7 @@ void main() {
   setUp(() async {
     await GetIt.instance.reset();
     root = await Directory.systemTemp.createTemp('book_storage_test');
-    PathProviderPlatform.instance = _Paths(root.path);
+    PathProviderPlatform.instance = RootPaths(root.path);
     db = AppDatabase.forTesting(NativeDatabase.memory());
     books = BookDao(db);
     chapters = ChapterDao(db);

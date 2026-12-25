@@ -96,11 +96,7 @@ mixin AssociationDialogHelper on AssociationBase {
   @override
   Future<void> addBookFromPaste(BuildContext context, String url) async {
     final link = url.trim();
-    final uri = Uri.tryParse(link);
-    if (uri == null ||
-        (uri.scheme.toLowerCase() != 'http' &&
-            uri.scheme.toLowerCase() != 'https') ||
-        uri.host.isEmpty) {
+    if (!isWebLink(link)) {
       _rejectAddBook(context, '書的網址格式不對');
       return;
     }
@@ -168,10 +164,7 @@ mixin AssociationDialogHelper on AssociationBase {
 
   @override
   Future<void> importUntypedLink(BuildContext context, String url) async {
-    final uri = Uri.tryParse(url.trim());
-    if (uri == null ||
-        (uri.scheme != 'http' && uri.scheme != 'https') ||
-        uri.host.isEmpty) {
+    if (!isWebLink(url.trim())) {
       final message = failureMessage('讀取匯入內容', FormatException('無效的匯入網址', url));
       if (!context.mounted) return;
       AppNotice.of(context).show(message);
@@ -327,7 +320,6 @@ mixin AssociationDialogHelper on AssociationBase {
     }
   }
 }
-// AI_PORT: GAP-INTENT-01 extracted from AssociationHandlerService
 
 /// 打開 [book] 的書籍詳情。
 Future<void> openBookDetailPage(BuildContext context, Book book) =>

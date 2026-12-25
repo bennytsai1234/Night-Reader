@@ -48,17 +48,8 @@ final RegExp _urlPattern = RegExp(
 /// 書源標頭 [header]（JSON 物件，寬鬆寫法也算）寫的代理；沒有、或標頭是
 /// `@js:`／`<js>` 程式時是 null。
 String? staticProxyOf(String? header) {
-  final text = header?.trim() ?? '';
-  if (text.isEmpty) return null;
-  final lower = text.toLowerCase();
-  if (lower.startsWith('@js:') || lower.startsWith('<js>')) return null;
-  final Object? decoded;
-  try {
-    decoded = decodeLenientJson(text);
-  } on FormatException {
-    return null;
-  }
-  if (decoded is! Map) return null;
+  final decoded = decodeStaticHeader(header);
+  if (decoded == null) return null;
   for (final MapEntry(:key, :value) in decoded.entries) {
     if ('$key' == 'proxy' && value != null && '$value'.isNotEmpty) {
       return '$value';
@@ -71,20 +62,12 @@ String? staticProxyOf(String? header) {
 /// 原本有的照原本的。標頭是 `@js:`／`<js>` 程式或讀不懂時照原樣（程式算出
 /// 的代理擋不到，ADR 0054）；代理沒變時照原字串，不重排。
 String? withOriginalProxy(String? header, String? original) {
-  final text = header?.trim() ?? '';
   final keep = staticProxyOf(original);
-  if (text.isEmpty) {
+  if (header == null || header.trim().isEmpty) {
     return keep == null ? header : jsonEncode({'proxy': keep});
   }
-  final lower = text.toLowerCase();
-  if (lower.startsWith('@js:') || lower.startsWith('<js>')) return header;
-  final Object? decoded;
-  try {
-    decoded = decodeLenientJson(text);
-  } on FormatException {
-    return header;
-  }
-  if (decoded is! Map) return header;
+  final decoded = decodeStaticHeader(header);
+  if (decoded == null) return header;
   final proxyKeys = [
     for (final key in decoded.keys)
       if ('$key' == 'proxy') key,

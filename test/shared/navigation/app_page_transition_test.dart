@@ -54,15 +54,28 @@ void main() {
         ),
       );
 
-  Future<void> push(WidgetTester tester) async {
+  void pushNewPage() => unawaited(
     Navigator.push(
       home,
       MaterialPageRoute<void>(
         builder: (_) => const Scaffold(body: Center(child: Text('新頁'))),
       ),
-    );
+    ),
+  );
+
+  Future<void> push(WidgetTester tester) async {
+    pushNewPage();
     await tester.pumpAndSettle();
   }
+
+  void pushThird(BuildContext page) => unawaited(
+    Navigator.push(
+      page,
+      MaterialPageRoute<void>(
+        builder: (_) => const Scaffold(body: Center(child: Text('第三頁'))),
+      ),
+    ),
+  );
 
   // 開 App 時 runApp 在第一幀之前就同步建好第一頁（第一次 attachRootWidget
   // 當場建），這時沒有幀的時間戳。pumpWidget 都在幀裡建，碰不到這個時刻：
@@ -109,14 +122,7 @@ void main() {
         binding.buildOwner!.buildScope(binding.rootElement!);
       }
 
-      unawaited(
-        Navigator.push(
-          home,
-          MaterialPageRoute<void>(
-            builder: (_) => const Scaffold(body: Center(child: Text('新頁'))),
-          ),
-        ),
-      );
+      pushNewPage();
       rebuildOutsideFrame();
       expect(tester.takeException(), isNull);
       await tester.pump();
@@ -136,14 +142,7 @@ void main() {
     addTearDown(tester.view.reset);
     final semantics = tester.ensureSemantics();
     await pumpApp(tester, AppPageTransition.slide);
-    unawaited(
-      Navigator.push(
-        home,
-        MaterialPageRoute<void>(
-          builder: (_) => const Scaffold(body: Center(child: Text('新頁'))),
-        ),
-      ),
-    );
+    pushNewPage();
     await tester.pump();
     await tester.pump();
     Rect globalSemanticsRect(Finder finder) {
@@ -231,6 +230,46 @@ void main() {
       [for (var i = 0; i < a.length; i++) (a[i] - b[i]).abs()]
           .fold(0.0, (sum, d) => sum + d);
 
+  /// 每 8ms 一格記下看得到的每一頁的樣子，再確認沒有哪一頁跳一下。
+  ({
+    void Function() record,
+    Future<void> Function(int count) pump,
+    void Function() expectNoJump,
+  })
+  watchPages(WidgetTester tester) {
+    final frames = <Map<String, List<double>>>[];
+    void record() => frames.add({
+      for (final text in ['主頁', '新頁', '第三頁'])
+        if (find.text(text).evaluate().isNotEmpty) text: poseOf(tester, text),
+    });
+    return (
+      record: record,
+      pump: (count) async {
+        for (var i = 0; i < count; i++) {
+          await tester.pump(const Duration(milliseconds: 8));
+          record();
+        }
+      },
+      expectNoJump: () {
+        // 每一頁相鄰兩格的差都在正常換頁一格走得到的範圍內：停著與被帶著
+        // 動的兩頁一格最多約 45，第三頁自己推入、返回時最多約 150（展開縮回
+        // 卡片的開頭）；改前新頁一跳 80–1500、第三頁放開時一跳約 470。
+        const limits = {'主頁': 60.0, '新頁': 60.0, '第三頁': 200.0};
+        for (var i = 1; i < frames.length; i++) {
+          for (final MapEntry(key: text, value: now) in frames[i].entries) {
+            final before = frames[i - 1][text];
+            if (before == null) continue;
+            expect(
+              distance(before, now),
+              lessThan(limits[text]!),
+              reason: '$text 第 $i 格',
+            );
+          }
+        }
+      },
+    );
+  }
+
   bool samePose(List<double> a, List<double> b) =>
       a.length == b.length &&
       [for (var i = 0; i < a.length; i++) (a[i] - b[i]).abs() < 0.5]
@@ -242,12 +281,7 @@ void main() {
     ) async {
       await pumpApp(tester, transition);
       await tester.tapAt(card.center);
-      Navigator.push(
-        home,
-        MaterialPageRoute<void>(
-          builder: (_) => const Scaffold(body: Center(child: Text('新頁'))),
-        ),
-      );
+      pushNewPage();
       await startTrip(tester);
       final total = transition.duration;
       await tester.pump(total * 0.3);
@@ -349,12 +383,7 @@ void main() {
         'without a jump', (tester) async {
       await pumpApp(tester, transition);
       await tester.tapAt(card.center);
-      Navigator.push(
-        home,
-        MaterialPageRoute<void>(
-          builder: (_) => const Scaffold(body: Center(child: Text('新頁'))),
-        ),
-      );
+      pushNewPage();
       await startTrip(tester);
       // 每 8ms 一格記下新頁的樣子；開到 40% 時返回。
       const frame = Duration(milliseconds: 8);
@@ -388,12 +417,7 @@ void main() {
 
   testWidgets('a slow first frame does not make the page jump', (tester) async {
     await pumpApp(tester, AppPageTransition.slide);
-    Navigator.push(
-      home,
-      MaterialPageRoute<void>(
-        builder: (_) => const Scaffold(body: Center(child: Text('新頁'))),
-      ),
-    );
+    pushNewPage();
     await tester.pump();
     // 第一幀很重（新頁第一次建立）：下一幀晚了 100ms 才到。
     await tester.pump(const Duration(milliseconds: 100));
@@ -426,12 +450,7 @@ void main() {
       tester,
     ) async {
       await pumpApp(tester, AppPageTransition.slide);
-      void open() => Navigator.push(
-        home,
-        MaterialPageRoute<void>(
-          builder: (_) => const Scaffold(body: Center(child: Text('新頁'))),
-        ),
-      );
+      void open() => pushNewPage();
       // 在一幀的動畫階段裡推入（例如等別的動畫播完才開頁），或在一幀畫完
       // 之後才推入。
       if (postFrame) {
@@ -472,12 +491,7 @@ void main() {
     tester,
   ) async {
     await pumpApp(tester, AppPageTransition.glide);
-    Navigator.push(
-      home,
-      MaterialPageRoute<void>(
-        builder: (_) => const Scaffold(body: Center(child: Text('新頁'))),
-      ),
-    );
+    pushNewPage();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 1));
     final route = ModalRoute.of(tester.element(find.text('新頁')))!;
@@ -488,12 +502,7 @@ void main() {
   testWidgets('expand grows out of the card that was pressed', (tester) async {
     await pumpApp(tester, AppPageTransition.expand);
     await tester.tapAt(card.center);
-    Navigator.push(
-      home,
-      MaterialPageRoute<void>(
-        builder: (_) => const Scaffold(body: Center(child: Text('新頁'))),
-      ),
-    );
+    pushNewPage();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 1));
 
@@ -545,12 +554,7 @@ void main() {
       ),
     );
     await tester.tapAt(const Offset(160, 300)); // 點在下半的書名。
-    Navigator.push(
-      home,
-      MaterialPageRoute<void>(
-        builder: (_) => const Scaffold(body: Center(child: Text('新頁'))),
-      ),
-    );
+    pushNewPage();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 1));
 
@@ -708,13 +712,6 @@ void main() {
       expect(find.text('新頁'), findsNothing);
     }
 
-    Future<void> pushThird(BuildContext page) => Navigator.push(
-      page,
-      MaterialPageRoute<void>(
-        builder: (_) => const Scaffold(body: Center(child: Text('第三頁'))),
-      ),
-    );
-
     for (final transition in AppPageTransition.values) {
       // 推入新頁時 Navigator 取消正在按的手指，拖曳跟著取消。
       testWidgets('${transition.name}: a page pushed mid-drag cancels the drag '
@@ -724,7 +721,7 @@ void main() {
         final page = tester.element(find.text('新頁'));
         final route = ModalRoute.of(page)!;
         final gesture = await holdDrag(tester);
-        unawaited(pushThird(page));
+        pushThird(page);
         await tester.pump();
         await gesture.up();
         await tester.pumpAndSettle();
@@ -751,7 +748,7 @@ void main() {
         if (!goesBack) await gesture.moveBy(const Offset(-150, 0));
         await gesture.up();
         await tester.pump(const Duration(milliseconds: 16));
-        unawaited(pushThird(page));
+        pushThird(page);
         await tester.pumpAndSettle();
         // 被蓋住時不返回。
         expect(find.text('新頁', skipOffstage: false), findsOneWidget);
@@ -769,50 +766,18 @@ void main() {
         await push(tester);
         final page = tester.element(find.text('新頁'));
         final gesture = await holdDrag(tester);
-        const frame = Duration(milliseconds: 8);
-        // 每一格記下看得到的每一頁的樣子。
-        final frames = <Map<String, List<double>>>[];
-        void record() => frames.add({
-          for (final text in ['主頁', '新頁', '第三頁'])
-            if (find.text(text).evaluate().isNotEmpty)
-              text: poseOf(tester, text),
-        });
-        Future<void> pumpFrames(int count) async {
-          for (var i = 0; i < count; i++) {
-            await tester.pump(frame);
-            record();
-          }
-        }
+        final pages = watchPages(tester);
 
-        Navigator.push(
-          page,
-          MaterialPageRoute<void>(
-            builder: (_) => const Scaffold(body: Center(child: Text('第三頁'))),
-          ),
-        );
-        await pumpFrames(6);
+        pushThird(page);
+        await pages.pump(6);
         // 第三頁還在推入時放開：被蓋住，停在半途。
         await gesture.up();
-        await pumpFrames(80);
+        await pages.pump(80);
         Navigator.pop(tester.element(find.text('第三頁')));
-        await pumpFrames(140);
+        await pages.pump(140);
         expect(tester.getCenter(find.text('新頁')), const Offset(400, 300));
 
-        // 每一頁相鄰兩格的差都在正常換頁一格走得到的範圍內：停著與被帶著
-        // 動的兩頁一格最多約 45，第三頁自己推入、返回時最多約 150（展開縮回
-        // 卡片的開頭）；改前新頁一跳 80–1500、第三頁放開時一跳約 470。
-        const limits = {'主頁': 60.0, '新頁': 60.0, '第三頁': 200.0};
-        for (var i = 1; i < frames.length; i++) {
-          for (final MapEntry(key: text, value: now) in frames[i].entries) {
-            final before = frames[i - 1][text];
-            if (before == null) continue;
-            expect(
-              distance(before, now),
-              lessThan(limits[text]!),
-              reason: '$text 第 $i 格',
-            );
-          }
-        }
+        pages.expectNoJump();
       });
     }
 
@@ -1129,12 +1094,7 @@ void main() {
         await send(tester, 'updateBackGestureProgress', event(100, 0.4));
         await tester.pump();
 
-        Navigator.push(
-          page,
-          MaterialPageRoute<void>(
-            builder: (_) => const Scaffold(body: Center(child: Text('第三頁'))),
-          ),
-        );
+        pushThird(page);
         await tester.pump();
         await send(tester, ending);
         await tester.pumpAndSettle();
@@ -1163,50 +1123,21 @@ void main() {
         await send(tester, 'updateBackGestureProgress', event(200, 0.3));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 40));
-        const frame = Duration(milliseconds: 8);
-        final frames = <Map<String, List<double>>>[];
-        void record() => frames.add({
-          for (final text in ['主頁', '新頁', '第三頁'])
-            if (find.text(text).evaluate().isNotEmpty)
-              text: poseOf(tester, text),
-        });
-        Future<void> pumpFrames(int count) async {
-          for (var i = 0; i < count; i++) {
-            await tester.pump(frame);
-            record();
-          }
-        }
+        final pages = watchPages(tester);
 
-        record();
+        pages.record();
         // 系統手勢途中推入第三頁（系統手勢不會被取消），推入途中才放開。
-        Navigator.push(
-          page,
-          MaterialPageRoute<void>(
-            builder: (_) => const Scaffold(body: Center(child: Text('第三頁'))),
-          ),
-        );
-        await pumpFrames(6);
+        pushThird(page);
+        await pages.pump(6);
         await send(tester, ending);
-        await pumpFrames(80);
+        await pages.pump(80);
         expect(Navigator.of(home).userGestureInProgress, isFalse);
         Navigator.pop(tester.element(find.text('第三頁')));
-        await pumpFrames(140);
+        await pages.pump(140);
         expect(tester.getCenter(find.text('新頁')), const Offset(400, 300));
         expect(Navigator.of(home).userGestureInProgress, isFalse);
 
-        // 同左緣那一項的門檻。
-        const limits = {'主頁': 60.0, '新頁': 60.0, '第三頁': 200.0};
-        for (var i = 1; i < frames.length; i++) {
-          for (final MapEntry(key: text, value: now) in frames[i].entries) {
-            final before = frames[i - 1][text];
-            if (before == null) continue;
-            expect(
-              distance(before, now),
-              lessThan(limits[text]!),
-              reason: '$text 第 $i 格',
-            );
-          }
-        }
+        pages.expectNoJump();
       });
     }
 

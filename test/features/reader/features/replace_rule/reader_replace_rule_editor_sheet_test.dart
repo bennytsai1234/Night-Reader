@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/replace_rule/widgets/replace_edit_form.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
@@ -12,6 +11,10 @@ import 'package:night_reader/features/reader/features/replace_rule/replace_rule_
 import 'package:night_reader/features/replace_rule/widgets/replace_edit_test_panel.dart';
 import 'package:night_reader/shared/localization/app_localizations.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_text.dart';
+
+import '../../../../support/opener.dart';
+import '../../../../support/screen.dart';
+import '../../../../support/clipboard.dart';
 
 /// 打開編輯畫面後等第一次試跑跑完（試跑在另一個 isolate，結果區在那之前是
 /// 呼吸中的骨架），再等畫面靜止。
@@ -33,24 +36,14 @@ void main() {
   setUp(ReplaceRuleDrafts.instance.clear);
 
   testWidgets('打開時試跑還沒跑完：結果區畫骨架、不寫「(無結果)」；跑完才換上結果', (tester) async {
-    tester.view.physicalSize = const Size(1080, 2400);
-    tester.view.devicePixelRatio = 3;
-    addTearDown(tester.view.reset);
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Builder(
-            builder: (context) => TextButton(
-              onPressed: () => ReaderReplaceRuleEditorSheet.show(
-                context,
-                rule: ReplaceRule(name: '去廣告', pattern: r'junk\d+'),
-                testSample: '甲junk123乙',
-                onSave: (_) async {},
-              ),
-              child: const Text('open'),
-            ),
-          ),
-        ),
+    useScreen(tester, const Size(1080, 2400), 3);
+    await pumpOpener(
+      tester,
+      (context) => ReaderReplaceRuleEditorSheet.show(
+        context,
+        rule: ReplaceRule(name: '去廣告', pattern: r'junk\d+'),
+        testSample: '甲junk123乙',
+        onSave: (_) async {},
       ),
     );
     await tester.tap(find.text('open'));
@@ -90,23 +83,7 @@ void main() {
     });
 
     testWidgets('試跑結果可以選取，長按有中文工具列、複製得到整段字', (tester) async {
-      String? copied;
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        (call) async {
-          if (call.method == 'Clipboard.setData') {
-            copied =
-                (call.arguments as Map<Object?, Object?>)['text'] as String?;
-          }
-          return null;
-        },
-      );
-      addTearDown(
-        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          SystemChannels.platform,
-          null,
-        ),
-      );
+      final clipboard = useClipboard(tester);
       final input = TextEditingController(text: '甲乙');
       addTearDown(input.dispose);
       await tester.pumpWidget(
@@ -128,39 +105,29 @@ void main() {
       expect(find.text('複製'), findsOneWidget, reason: '中文的系統選字工具列');
       await tester.tap(find.text('複製'));
       await tester.pump();
-      expect(copied, isNotNull);
-      expect(copied, isNotEmpty);
-      expect('甲乙丙丁', contains(copied!));
+      expect(clipboard.text, isNotNull);
+      expect(clipboard.text, isNotEmpty);
+      expect('甲乙丙丁', contains(clipboard.text!));
     });
   });
 
   testWidgets('a rule filled in from the selection opens as a new rule with '
       'the text and the paragraph to test on; saving keeps it plain text for '
       'every book', (tester) async {
-    tester.view.physicalSize = const Size(1080, 2400);
-    tester.view.devicePixelRatio = 3;
-    addTearDown(tester.view.reset);
+    useScreen(tester, const Size(1080, 2400), 3);
     ReplaceRule? saved;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Builder(
-            builder: (context) => TextButton(
-              onPressed: () => ReaderReplaceRuleEditorSheet.show(
-                context,
-                rule: ReplaceRule(
-                  name: '城門',
-                  group: '選字替換',
-                  pattern: '城門',
-                  isRegex: false,
-                ),
-                testSample: '天色漸暗，城門即將關閉。',
-                onSave: (rule) async => saved = rule,
-              ),
-              child: const Text('open'),
-            ),
-          ),
+    await pumpOpener(
+      tester,
+      (context) => ReaderReplaceRuleEditorSheet.show(
+        context,
+        rule: ReplaceRule(
+          name: '城門',
+          group: '選字替換',
+          pattern: '城門',
+          isRegex: false,
         ),
+        testSample: '天色漸暗，城門即將關閉。',
+        onSave: (rule) async => saved = rule,
       ),
     );
     await tester.tap(find.text('open'));
@@ -168,17 +135,11 @@ void main() {
 
     expect(find.text('新增規則'), findsOneWidget);
     expect(find.text('天色漸暗，城門即將關閉。'), findsOneWidget);
-    final replacement = find.byWidgetPredicate(
-      (widget) =>
-          widget is TextField &&
-          widget.controller?.text == '' &&
-          widget.enabled != false,
-    );
-    expect(replacement, findsWidgets);
 
     await tester.tap(find.text('儲存'));
     await tester.pumpAndSettle();
     expect(saved?.pattern, '城門');
+    expect(saved?.replacement, '', reason: '換成什麼留給使用者填');
     expect(saved?.group, '選字替換');
     expect(saved?.isRegex, isFalse);
     expect(saved?.scope ?? '', isEmpty, reason: '套用到所有書');
@@ -186,20 +147,12 @@ void main() {
 
   testWidgets('save stays grey without a name or a pattern; a pattern made '
       'only of full-width spaces is one', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Builder(
-            builder: (context) => TextButton(
-              onPressed: () => ReaderReplaceRuleEditorSheet.show(
-                context,
-                rule: ReplaceRule(name: '', pattern: '　　'),
-                onSave: (_) async {},
-              ),
-              child: const Text('open'),
-            ),
-          ),
-        ),
+    await pumpOpener(
+      tester,
+      (context) => ReaderReplaceRuleEditorSheet.show(
+        context,
+        rule: ReplaceRule(name: '', pattern: '　　'),
+        onSave: (_) async {},
       ),
     );
     await tester.tap(find.text('open'));
@@ -226,30 +179,20 @@ void main() {
   testWidgets('a rule that backtracks for a long time is stopped at its time '
       'limit without freezing the sheet, and the next edit replaces the '
       'result', (tester) async {
-    tester.view.physicalSize = const Size(1080, 2400);
-    tester.view.devicePixelRatio = 3;
-    addTearDown(tester.view.reset);
+    useScreen(tester, const Size(1080, 2400), 3);
     final sample = '${'a' * 30}!';
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Builder(
-            builder: (context) => TextButton(
-              onPressed: () => ReaderReplaceRuleEditorSheet.show(
-                context,
-                rule: ReplaceRule(
-                  name: '回溯',
-                  pattern: r'^(a+)+$',
-                  replacement: 'x',
-                  timeoutMillisecond: 200,
-                ),
-                testSample: sample,
-                onSave: (_) async {},
-              ),
-              child: const Text('open'),
-            ),
-          ),
+    await pumpOpener(
+      tester,
+      (context) => ReaderReplaceRuleEditorSheet.show(
+        context,
+        rule: ReplaceRule(
+          name: '回溯',
+          pattern: r'^(a+)+$',
+          replacement: 'x',
+          timeoutMillisecond: 200,
         ),
+        testSample: sample,
+        onSave: (_) async {},
       ),
     );
     await tester.tap(find.text('open'));
@@ -292,35 +235,22 @@ void main() {
   });
 
   testWidgets('按了儲存、還沒存好就關掉編輯畫面：存好之後呼叫的一方才收到結果', (tester) async {
-    tester.view.physicalSize = const Size(1080, 2400);
-    tester.view.devicePixelRatio = 3;
-    addTearDown(tester.view.reset);
+    useScreen(tester, const Size(1080, 2400), 3);
     final writing = Completer<void>();
     var saved = false;
     bool? savedWhenClosed;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Builder(
-            builder: (context) => TextButton(
-              onPressed: () async {
-                // 同閱讀器的「新增規則」：關掉之後看存了沒，存了才重載正文。
-                await ReaderReplaceRuleEditorSheet.show(
-                  context,
-                  rule: ReplaceRule(name: '城門', pattern: '城門', isRegex: false),
-                  onSave: (rule) async {
-                    await writing.future;
-                    saved = true;
-                  },
-                );
-                savedWhenClosed = saved;
-              },
-              child: const Text('open'),
-            ),
-          ),
-        ),
-      ),
-    );
+    await pumpOpener(tester, (context) async {
+      // 同閱讀器的「新增規則」：關掉之後看存了沒，存了才重載正文。
+      await ReaderReplaceRuleEditorSheet.show(
+        context,
+        rule: ReplaceRule(name: '城門', pattern: '城門', isRegex: false),
+        onSave: (rule) async {
+          await writing.future;
+          saved = true;
+        },
+      );
+      savedWhenClosed = saved;
+    });
     await tester.tap(find.text('open'));
     await settleWithFirstPreview(tester);
     await tester.tap(find.text('儲存'));
@@ -338,48 +268,22 @@ void main() {
   });
 
   group('複製、貼上一條規則', () {
-    late String? clipboard;
+    late TestClipboard clipboard;
 
     Future<void> openEditor(
       WidgetTester tester, {
       required ReplaceRule rule,
       required Future<void> Function(ReplaceRule rule) onSave,
+      String? copied,
     }) async {
-      tester.view.physicalSize = const Size(1080, 2400);
-      tester.view.devicePixelRatio = 3;
-      addTearDown(tester.view.reset);
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        (call) async {
-          switch (call.method) {
-            case 'Clipboard.setData':
-              clipboard = (call.arguments as Map)['text'] as String?;
-            case 'Clipboard.getData':
-              return clipboard == null ? null : {'text': clipboard};
-          }
-          return null;
-        },
-      );
-      addTearDown(
-        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          SystemChannels.platform,
-          null,
-        ),
-      );
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: Builder(
-              builder: (context) => TextButton(
-                onPressed: () => ReaderReplaceRuleEditorSheet.show(
-                  context,
-                  rule: rule,
-                  onSave: onSave,
-                ),
-                child: const Text('open'),
-              ),
-            ),
-          ),
+      useScreen(tester, const Size(1080, 2400), 3);
+      clipboard = useClipboard(tester)..text = copied;
+      await pumpOpener(
+        tester,
+        (context) => ReaderReplaceRuleEditorSheet.show(
+          context,
+          rule: rule,
+          onSave: onSave,
         ),
       );
       await tester.tap(find.text('open'));
@@ -397,7 +301,6 @@ void main() {
     }
 
     testWidgets('複製規則：畫面上的這條寫成 Legado 讀得懂的 JSON', (tester) async {
-      clipboard = null;
       await openEditor(
         tester,
         rule: ReplaceRule(
@@ -411,7 +314,7 @@ void main() {
       );
       await tapRow(tester, '複製規則');
 
-      final copied = jsonDecode(clipboard!) as Map<String, dynamic>;
+      final copied = jsonDecode(clipboard.text!) as Map<String, dynamic>;
       expect(copied['id'], 1700000000001);
       expect(copied['name'], '去廣告');
       expect(copied['pattern'], '廣告');
@@ -421,22 +324,22 @@ void main() {
     });
 
     testWidgets('貼上規則：欄位換成剪貼簿那一條，編號與順序留著這一條的', (tester) async {
-      clipboard = jsonEncode({
-        'id': 99,
-        'name': '貼來的',
-        'group': '淨化',
-        'pattern': r'\d+',
-        'replacement': '#',
-        'scopeTitle': 1,
-        'scopeContent': 0,
-        'isRegex': true,
-        'isEnabled': false,
-        'timeoutMillisecond': 1234,
-        'order': 50,
-      });
       ReplaceRule? saved;
       await openEditor(
         tester,
+        copied: jsonEncode({
+          'id': 99,
+          'name': '貼來的',
+          'group': '淨化',
+          'pattern': r'\d+',
+          'replacement': '#',
+          'scopeTitle': 1,
+          'scopeContent': 0,
+          'isRegex': true,
+          'isEnabled': false,
+          'timeoutMillisecond': 1234,
+          'order': 50,
+        }),
         rule: ReplaceRule(id: 7, name: '原本的', pattern: 'a', order: 3),
         onSave: (rule) async => saved = rule,
       );
@@ -457,10 +360,10 @@ void main() {
     });
 
     testWidgets('剪貼簿裡不是規則時提示，欄位不動', (tester) async {
-      clipboard = 'hello';
       ReplaceRule? saved;
       await openEditor(
         tester,
+        copied: 'hello',
         rule: ReplaceRule(id: 7, name: '原本的', pattern: 'a'),
         onSave: (rule) async => saved = rule,
       );
@@ -488,20 +391,12 @@ void main() {
       ReplaceRule? rule,
       Future<void> Function(ReplaceRule rule)? onSave,
     }) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: Builder(
-              builder: (context) => TextButton(
-                onPressed: () => ReaderReplaceRuleEditorSheet.show(
-                  context,
-                  rule: rule,
-                  onSave: onSave ?? (_) async {},
-                ),
-                child: const Text('open'),
-              ),
-            ),
-          ),
+      await pumpOpener(
+        tester,
+        (context) => ReaderReplaceRuleEditorSheet.show(
+          context,
+          rule: rule,
+          onSave: onSave ?? (_) async {},
         ),
       );
       await tester.tap(find.text('open'));
@@ -513,14 +408,8 @@ void main() {
         .controller!
         .text;
 
-    void bigScreen(WidgetTester tester) {
-      tester.view.physicalSize = const Size(1080, 2400);
-      tester.view.devicePixelRatio = 3;
-      addTearDown(tester.view.reset);
-    }
-
     testWidgets('新增規則寫到一半收起來，再開「新增規則」還在', (tester) async {
-      bigScreen(tester);
+      useScreen(tester, const Size(1080, 2400), 3);
       await open(tester);
       await tester.enterText(find.byType(TextField).at(0), '去廣告測試');
       await tester.enterText(find.byType(TextField).at(3), '本章完');
@@ -538,7 +427,7 @@ void main() {
     });
 
     testWidgets('返回與往下拉收起也留住', (tester) async {
-      bigScreen(tester);
+      useScreen(tester, const Size(1080, 2400), 3);
       await open(tester);
       await tester.enterText(find.byType(TextField).at(3), '本章完');
       await tester.pump();
@@ -560,7 +449,7 @@ void main() {
     });
 
     testWidgets('存好之後草稿清掉，下次開是空的', (tester) async {
-      bigScreen(tester);
+      useScreen(tester, const Size(1080, 2400), 3);
       ReplaceRule? saved;
       await open(tester, onSave: (rule) async => saved = rule);
       await tester.enterText(find.byType(TextField).at(0), '去廣告測試');
@@ -577,7 +466,7 @@ void main() {
     });
 
     testWidgets('改回原樣就不留；打開時的內容不同（選字替換）也不套草稿', (tester) async {
-      bigScreen(tester);
+      useScreen(tester, const Size(1080, 2400), 3);
       await open(tester);
       await tester.enterText(find.byType(TextField).at(3), '本章完');
       await tester.pump();
@@ -603,7 +492,7 @@ void main() {
     });
 
     testWidgets('修改既有規則的草稿各留各的', (tester) async {
-      bigScreen(tester);
+      useScreen(tester, const Size(1080, 2400), 3);
       final rule = ReplaceRule(id: 7, name: '甲', pattern: 'a');
       await open(tester, rule: rule);
       await tester.enterText(find.byType(TextField).at(0), '甲改');
@@ -631,23 +520,11 @@ void main() {
   });
 
   testWidgets('打著字（鍵盤開著）慢慢往下拉，看得到的部分過一半就收起', (tester) async {
-    tester.view.physicalSize = const Size(1080, 2400);
-    tester.view.devicePixelRatio = 3;
-    addTearDown(tester.view.reset);
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Builder(
-            builder: (context) => TextButton(
-              onPressed: () => ReaderReplaceRuleEditorSheet.show(
-                context,
-                onSave: (_) async {},
-              ),
-              child: const Text('open'),
-            ),
-          ),
-        ),
-      ),
+    useScreen(tester, const Size(1080, 2400), 3);
+    await pumpOpener(
+      tester,
+      (context) =>
+          ReaderReplaceRuleEditorSheet.show(context, onSave: (_) async {}),
     );
     await tester.tap(find.text('open'));
     await settleWithFirstPreview(tester);

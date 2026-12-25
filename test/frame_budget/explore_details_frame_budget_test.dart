@@ -32,6 +32,7 @@ import '../support/frame_budget.dart';
 import '../support/screenshot.dart';
 
 import '../support/picture_bytes.dart';
+import '../support/opener.dart';
 
 const _origin = 'https://s.example';
 
@@ -99,64 +100,51 @@ void main() {
       final offset = bookCount * round++;
       var answered = 0;
       var asked = 0;
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(AppStyle.paper, Brightness.light),
-          home: Builder(
-            builder: (context) => Scaffold(
-              body: Center(
-                child: TextButton(
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => ChangeNotifierProvider(
-                        create: (_) => ExploreShowProvider(
-                          sourceUrl: _origin,
-                          exploreUrl: '$_origin/category/1',
-                          exploreName: '玄幻',
-                          // 書單本來就晚 0.3 秒才到，進場不另外等。
-                          entrance: Future<void>.value(),
-                          bookshelfTracker: BookshelfStateTracker(
-                            bookDao: _FakeBookDao(),
-                          ),
-                          exploreLoader: (source, url, {page, cancelToken}) =>
-                              Future.delayed(
-                                const Duration(milliseconds: 300),
-                                () => page == 1
-                                    ? [
-                                        for (var i = 0; i < bookCount; i++)
-                                          listed(i),
-                                      ]
-                                    : <SearchBook>[],
-                              ),
-                          extrasLoader: (source, book, {cancelToken}) {
-                            final i = int.parse(book.bookUrl.split('/').last);
-                            asked++;
-                            if (!answers) {
-                              return Completer<ExploreBookExtras>().future;
-                            }
-                            return Future.delayed(
-                              Duration(milliseconds: 200 + (i % 4) * 150),
-                              () {
-                                answered++;
-                                return (
-                                  coverUrl: Uri.file(covers![offset + i].path)
-                                      .toString(),
-                                  wordCount: '${12 + i}.3萬字',
-                                );
-                              },
-                            );
-                          },
-                        ),
-                        child: const ExploreShowView(exploreName: '玄幻'),
-                      ),
-                    ),
-                  ),
-                  child: const Text('玄幻'),
+      await pumpOpener(
+        tester,
+        (context) => Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => ChangeNotifierProvider(
+              create: (_) => ExploreShowProvider(
+                sourceUrl: _origin,
+                exploreUrl: '$_origin/category/1',
+                exploreName: '玄幻',
+                // 書單本來就晚 0.3 秒才到，進場不另外等。
+                entrance: Future<void>.value(),
+                bookshelfTracker: BookshelfStateTracker(
+                  bookDao: _FakeBookDao(),
                 ),
+                exploreLoader: (source, url, {page, cancelToken}) =>
+                    Future.delayed(
+                      const Duration(milliseconds: 300),
+                      () => page == 1
+                          ? [for (var i = 0; i < bookCount; i++) listed(i)]
+                          : <SearchBook>[],
+                    ),
+                extrasLoader: (source, book, {cancelToken}) {
+                  final i = int.parse(book.bookUrl.split('/').last);
+                  asked++;
+                  if (!answers) {
+                    return Completer<ExploreBookExtras>().future;
+                  }
+                  return Future.delayed(
+                    Duration(milliseconds: 200 + (i % 4) * 150),
+                    () {
+                      answered++;
+                      return (
+                        coverUrl: Uri.file(covers![offset + i].path).toString(),
+                        wordCount: '${12 + i}.3萬字',
+                      );
+                    },
+                  );
+                },
               ),
+              child: const ExploreShowView(exploreName: '玄幻'),
             ),
           ),
         ),
+        label: '玄幻',
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
       );
       await tester.pump();
       await tester.tap(find.text('玄幻'));

@@ -26,15 +26,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/glass_motion.dart';
-
-class _FakeBookDao extends Fake implements BookDao {
-  _FakeBookDao(this.shelf);
-
-  final List<Book> shelf;
-
-  @override
-  Future<List<Book>> getInBookshelf() async => List.of(shelf);
-}
+import '../../support/shelf_fakes.dart';
 
 class _FakeBookSourceDao extends Fake implements BookSourceDao {
   final StreamController<bool> hasAny = StreamController<bool>.broadcast();
@@ -73,7 +65,7 @@ void main() {
   ]..forEach((book) => book.isInBookshelf = true);
 
   late BookshelfProvider provider;
-  late _FakeBookDao bookDao;
+  late ShelfBookDao bookDao;
   late _FakeBookSourceDao sourceDao;
 
   setUp(() async {
@@ -86,7 +78,7 @@ void main() {
       ..registerSingleton<SharedPreferences>(
         await SharedPreferences.getInstance(),
       )
-      ..registerSingleton<BookDao>(bookDao = _FakeBookDao(List.of(books)))
+      ..registerSingleton<BookDao>(bookDao = ShelfBookDao(List.of(books)))
       ..registerSingleton<BookSourceDao>(sourceDao = _FakeBookSourceDao())
       ..registerSingleton<ChapterDao>(_FakeChapterDao());
     provider = BookshelfProvider(

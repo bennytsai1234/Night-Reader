@@ -24,6 +24,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/app_harness.dart';
 import '../../support/haptics.dart';
+import '../../support/opener.dart';
 
 const _ad = '【閒話區】今天有雙倍積分，留言即可領取';
 const _bonus = '【閒話區·加更】留言滿 500 則，加更一章';
@@ -339,33 +340,26 @@ void main() {
           ReplaceRule(name: word, pattern: word, scope: request.scope),
       ];
       final saved = <ReplaceRule>[];
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: Builder(
-              builder: (context) => TextButton(
-                onPressed: () => AiReplaceRuleSheet.show(
-                  context,
-                  request: request,
-                  generate: (_, _) async => (
-                    suggestions: [
-                      for (final rule in rules)
-                        AiReplaceRuleSuggestion(
-                          rule: rule,
-                          changedCount: 1,
-                          before: _ad,
-                          after: rule.apply(_ad),
-                        ),
-                    ],
-                    failures: <String>[],
-                  ),
-                  onSave: (checked) async => saved.addAll(checked),
+      await pumpOpener(
+        tester,
+        (context) => AiReplaceRuleSheet.show(
+          context,
+          request: request,
+          generate: (_, _) async => (
+            suggestions: [
+              for (final rule in rules)
+                AiReplaceRuleSuggestion(
+                  rule: rule,
+                  changedCount: 1,
+                  before: _ad,
+                  after: rule.apply(_ad),
                 ),
-                child: const Text('開始'),
-              ),
-            ),
+            ],
+            failures: <String>[],
           ),
+          onSave: (checked) async => saved.addAll(checked),
         ),
+        label: '開始',
       );
       Future<void> tap(String label) async {
         await tester.tap(find.text(label));
@@ -442,37 +436,26 @@ void main() {
   testWidgets('多條勾選規則合起來會清空整章時不儲存', (tester) async {
     const text = '甲乙丙丁戊己庚辛';
     var saves = 0;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Builder(
-            builder: (context) => TextButton(
-              onPressed: () => AiReplaceRuleSheet.show(
-                context,
-                request: _requestFor(text),
-                generate: (_, _) async => (
-                  suggestions: [
-                    for (final part in ['甲乙', '丙丁', '戊己', '庚辛'])
-                      AiReplaceRuleSuggestion(
-                        rule: ReplaceRule(
-                          name: part,
-                          pattern: part,
-                          isRegex: false,
-                        ),
-                        changedCount: 1,
-                        before: text,
-                        after: text.replaceAll(part, ''),
-                      ),
-                  ],
-                  failures: <String>[],
-                ),
-                onSave: (_) async => saves++,
+    await pumpOpener(
+      tester,
+      (context) => AiReplaceRuleSheet.show(
+        context,
+        request: _requestFor(text),
+        generate: (_, _) async => (
+          suggestions: [
+            for (final part in ['甲乙', '丙丁', '戊己', '庚辛'])
+              AiReplaceRuleSuggestion(
+                rule: ReplaceRule(name: part, pattern: part, isRegex: false),
+                changedCount: 1,
+                before: text,
+                after: text.replaceAll(part, ''),
               ),
-              child: const Text('開始'),
-            ),
-          ),
+          ],
+          failures: <String>[],
         ),
+        onSave: (_) async => saves++,
       ),
+      label: '開始',
     );
     await tester.tap(find.text('開始'));
     await tester.pumpAndSettle();
@@ -487,17 +470,10 @@ void main() {
 
   testWidgets('沒有 AI 服務時帶到現有設定頁', (tester) async {
     SharedPreferences.setMockInitialValues({});
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Builder(
-            builder: (context) => TextButton(
-              onPressed: () => aiReplaceRuleService(context),
-              child: const Text('開始'),
-            ),
-          ),
-        ),
-      ),
+    await pumpOpener(
+      tester,
+      (context) => aiReplaceRuleService(context),
+      label: '開始',
     );
     await tester.tap(find.text('開始'));
     await tester.pumpAndSettle();
@@ -508,33 +484,26 @@ void main() {
   });
 
   testWidgets('掃描範圍與略過 JavaScript 的說明不關掉預勾', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Builder(
-            builder: (context) => TextButton(
-              onPressed: () => AiReplaceRuleSheet.show(
-                context,
-                request: _requestFor(_ad),
-                generate: (_, _) async => (
-                  suggestions: [
-                    AiReplaceRuleSuggestion(
-                      rule: ReplaceRule(name: '去廣告'),
-                      changedCount: 1,
-                      before: _ad,
-                      after: '',
-                      notes: const ['檢查了這一章前後的 1 章', '其他章未計入既有的 JavaScript 規則'],
-                    ),
-                  ],
-                  failures: <String>[],
-                ),
-                onSave: (_) async {},
-              ),
-              child: const Text('開始'),
+    await pumpOpener(
+      tester,
+      (context) => AiReplaceRuleSheet.show(
+        context,
+        request: _requestFor(_ad),
+        generate: (_, _) async => (
+          suggestions: [
+            AiReplaceRuleSuggestion(
+              rule: ReplaceRule(name: '去廣告'),
+              changedCount: 1,
+              before: _ad,
+              after: '',
+              notes: const ['檢查了這一章前後的 1 章', '其他章未計入既有的 JavaScript 規則'],
             ),
-          ),
+          ],
+          failures: <String>[],
         ),
+        onSave: (_) async {},
       ),
+      label: '開始',
     );
     await tester.tap(find.text('開始'));
     await tester.pumpAndSettle();
@@ -555,27 +524,20 @@ void main() {
     final started = Completer<CancelToken>();
     final beginReading = Completer<void>();
     var saves = 0;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Builder(
-            builder: (context) => TextButton(
-              onPressed: () => AiReplaceRuleSheet.show(
-                context,
-                request: _requestFor(_ad),
-                generate: (cancelToken, showLoadProgress) async {
-                  started.complete(cancelToken);
-                  await beginReading.future;
-                  showLoadProgress((checked: 120, available: 1203));
-                  throw await cancelToken.whenCancel;
-                },
-                onSave: (_) async => saves++,
-              ),
-              child: const Text('開始'),
-            ),
-          ),
-        ),
+    await pumpOpener(
+      tester,
+      (context) => AiReplaceRuleSheet.show(
+        context,
+        request: _requestFor(_ad),
+        generate: (cancelToken, showLoadProgress) async {
+          started.complete(cancelToken);
+          await beginReading.future;
+          showLoadProgress((checked: 120, available: 1203));
+          throw await cancelToken.whenCancel;
+        },
+        onSave: (_) async => saves++,
       ),
+      label: '開始',
     );
     await tester.tap(find.text('開始'));
     await tester.pumpAndSettle();

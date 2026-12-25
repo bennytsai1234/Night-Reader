@@ -47,9 +47,12 @@ class AiRepairBackups {
     return all.length != before;
   });
 
-  Future<Map<String, Map<String, dynamic>>> _load() async {
-    await _queue;
-    return _cache ??= await _read();
+  /// 讀檔和寫入排同一個隊：讀到一半時別人存進來的，不會被這次讀到的舊內容
+  /// 蓋掉。
+  Future<Map<String, Map<String, dynamic>>> _load() {
+    final next = _queue.then((_) async => _cache ??= await _read());
+    _queue = next;
+    return next;
   }
 
   /// [edit] 改 map，傳回有沒有改到內容（只看筆數會漏掉取代同一筆）；沒改到
@@ -60,15 +63,15 @@ class AiRepairBackups {
       final changed = edit(all);
       _cache = all;
       if (!changed) return;
-      final file = await _file();
+      final stored = await file();
       if (all.isEmpty) {
-        if (await file.exists()) await file.delete();
+        if (await stored.exists()) await stored.delete();
         return;
       }
       // 先寫到暫存檔再改名：寫到一半被收掉也留著上一份完整的。
-      final temp = File('${file.path}.tmp');
+      final temp = File('${stored.path}.tmp');
       await temp.writeAsString(jsonEncode(all), flush: true);
-      await temp.rename(file.path);
+      await temp.rename(stored.path);
     });
     _queue = next.catchError((Object error, StackTrace stack) {
       AppLog.e('寫 AI 修書源的改前版本失敗', error: error, stackTrace: stack);
@@ -78,9 +81,9 @@ class AiRepairBackups {
 
   Future<Map<String, Map<String, dynamic>>> _read() async {
     try {
-      final file = await _file();
-      if (!await file.exists()) return {};
-      final decoded = jsonDecode(await file.readAsString());
+      final stored = await file();
+      if (!await stored.exists()) return {};
+      final decoded = jsonDecode(await stored.readAsString());
       if (decoded is! Map<String, dynamic>) return {};
       return {
         for (final MapEntry(:key, :value) in decoded.entries)
@@ -91,6 +94,4 @@ class AiRepairBackups {
       return {};
     }
   }
-
-  Future<File> _file() => file();
 }

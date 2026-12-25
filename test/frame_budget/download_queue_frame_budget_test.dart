@@ -20,6 +20,7 @@ import '../support/app_harness.dart';
 import '../support/frame_budget.dart';
 import '../support/navigation_budget.dart';
 import '../support/screenshot.dart';
+import '../support/opener.dart';
 
 const _taskCount = 20;
 
@@ -62,28 +63,18 @@ void main() {
     service.update();
 
     for (final round in ['第一輪', '第二輪']) {
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(AppStyle.paper, Brightness.light),
-          home: Builder(
-            builder: (context) => Scaffold(
-              body: Center(
-                child: TextButton(
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) =>
-                          ChangeNotifierProvider<DownloadService>.value(
-                            value: service,
-                            child: const DownloadManagerPage(),
-                          ),
-                    ),
-                  ),
-                  child: const Text('打開下載佇列'),
-                ),
-              ),
+      await pumpOpener(
+        tester,
+        (context) => Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => ChangeNotifierProvider<DownloadService>.value(
+              value: service,
+              child: const DownloadManagerPage(),
             ),
           ),
         ),
+        label: '打開下載佇列',
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
       );
       await tester.pump();
       await measureNavigation(

@@ -146,10 +146,8 @@ extension QueryTTFLogic on QueryTTFBase {
       final glyph = GlyfLayout();
       glyph.numberOfContours = reader.readInt16();
       if (glyph.numberOfContours > maxpMaxContours) continue;
-      glyph.xMin = reader.readInt16();
-      glyph.yMin = reader.readInt16();
-      glyph.xMax = reader.readInt16();
-      glyph.yMax = reader.readInt16();
+      // xMin、yMin、xMax、yMax 用不到。
+      reader.readUInt8Array(8);
 
       if (glyph.numberOfContours == 0) continue;
 
@@ -159,9 +157,8 @@ extension QueryTTFLogic on QueryTTFBase {
           glyph.numberOfContours,
         );
         glyph.glyphSimple!.instructionLength = reader.readUInt16();
-        glyph.glyphSimple!.instructions = reader.readUInt8Array(
-          glyph.glyphSimple!.instructionLength,
-        );
+        // 字型的繪製指令用不到。
+        reader.readUInt8Array(glyph.glyphSimple!.instructionLength);
         final flagLength = glyph.glyphSimple!.endPtsOfContours.isEmpty
             ? 0
             : glyph.glyphSimple!.endPtsOfContours.last + 1;
@@ -267,7 +264,6 @@ extension QueryTTFLogic on QueryTTFBase {
     final glyph = glyfArray[glyfId];
     if (glyph == null) return null;
     if (glyph.numberOfContours >= 0) {
-      if (glyph.glyphSimple == null) return null;
       final coords = <String>[];
       for (var i = 0; i < glyph.glyphSimple!.xCoordinates.length; i++) {
         coords.add(
@@ -276,7 +272,6 @@ extension QueryTTFLogic on QueryTTFBase {
       }
       return coords.join('|');
     } else {
-      if (glyph.glyphComponent == null) return null;
       final comps = <String>[];
       for (var g in glyph.glyphComponent!) {
         comps.add(

@@ -43,17 +43,32 @@ const String jsoupConnectionJs = r'''
     }
     return Object.keys(map).map(function(k) { return [k, map[k]]; });
   }
-  /// Java 的 Map：JS 物件，多了 get、size、keySet 這類常用的方法。
+  /// Java 的 Map：JS 物件，多了 get、size、keySet 這類常用的方法。Cookie 或
+  /// 標頭剛好叫 size、get 這類名稱時，值另外放，方法照樣讀得到。
   function javaMap(pairs) {
-    var map = {};
-    pairs.forEach(function(p) { map[p[0]] = p[1]; });
-    function hide(name, fn) { Object.defineProperty(map, name, { value: fn, enumerable: false }); }
-    hide('get', function(k) { return Object.prototype.hasOwnProperty.call(map, k) ? map[k] : null; });
-    hide('containsKey', function(k) { return Object.prototype.hasOwnProperty.call(map, k); });
-    hide('size', function() { return Object.keys(map).length; });
-    hide('isEmpty', function() { return Object.keys(map).length === 0; });
-    hide('keySet', function() { return javaCollection(Object.keys(map)); });
-    hide('values', function() { return javaCollection(Object.keys(map).map(function(k) { return map[k]; })); });
+    var map = {}, methods = {}, shadowed = Object.create(null);
+    function keys() { return Object.keys(map).concat(Object.keys(shadowed)); }
+    function has(k) { return k in shadowed || Object.prototype.propertyIsEnumerable.call(map, k); }
+    function valueOf(k) { return k in shadowed ? shadowed[k] : map[k]; }
+    methods.get = function(k) { return has(k) ? valueOf(k) : null; };
+    methods.containsKey = has;
+    methods.size = function() { return keys().length; };
+    methods.isEmpty = function() { return keys().length === 0; };
+    methods.keySet = function() { return javaCollection(keys()); };
+    methods.values = function() { return javaCollection(keys().map(valueOf)); };
+    methods.entrySet = function() {
+      return javaCollection(keys().map(function(k) {
+        return { getKey: function() { return k; }, getValue: function() { return valueOf(k); },
+          toString: function() { return k + '=' + valueOf(k); } };
+      }));
+    };
+    Object.keys(methods).forEach(function(name) {
+      Object.defineProperty(map, name, { value: methods[name], enumerable: false });
+    });
+    pairs.forEach(function(p) {
+      if (Object.prototype.hasOwnProperty.call(methods, p[0])) shadowed[p[0]] = p[1];
+      else map[p[0]] = p[1];
+    });
     return map;
   }
   /// Java 的 Collection（Request.data()、Map 的 keySet()／values()、同名標頭的
@@ -107,7 +122,7 @@ const String jsoupConnectionJs = r'''
       return target;
     };
     target.multiHeaders = function() {
-      var map = {};
+      var map = Object.create(null);
       state.headers.forEach(function(h) { (map[h[0]] = map[h[0]] || []).push(h[1]); });
       return javaMap(Object.keys(map).map(function(k) { return [k, javaCollection(map[k])]; }));
     };
@@ -125,7 +140,7 @@ const String jsoupConnectionJs = r'''
     // headers()／cookies()：讀（Map）；Connection 的 headers(map)／cookies(map)：寫。
     target.headers = function(arg) {
       if (arguments.length === 0) {
-        var seen = {}, pairs = [];
+        var seen = Object.create(null), pairs = [];
         state.headers.forEach(function(h) {
           if (!seen[lower(h[0])]) { seen[lower(h[0])] = true; pairs.push(h); }
         });

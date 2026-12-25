@@ -21,13 +21,7 @@ import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/fake_ai.dart';
-
-const _service = (
-  baseUrl: 'https://ai.example/v1',
-  apiKey: 'k',
-  model: 'm',
-  effort: '',
-);
+import '../../support/opener.dart';
 
 SourceCheckIsolateResult _checked(BookSource source) {
   final healthy = source.ruleContent?.content == 'class.txt@text';
@@ -72,7 +66,7 @@ void main() {
         bookSourceName: '範例書閣',
         ruleContent: ContentRule(content: 'id.old@text'),
       ),
-      service: _service,
+      service: testAiService,
       check: (source, _) async => _checked(source),
       probe: (_, _, {start}) async => _probe,
       ask: (_, _) => reply.future,
@@ -134,7 +128,7 @@ void main() {
         bookSourceName: '範例書閣',
         ruleContent: ContentRule(content: 'id.old@text'),
       ),
-      service: _service,
+      service: testAiService,
       check: (source, _) async => _checked(source),
       probe: (_, _, {start}) async => _probe,
       ask: (_, _) => replies[asked++].future,
@@ -241,7 +235,7 @@ void main() {
     final session = AiRepairSession(
       source: aiCreateBlankSource(url)!,
       create: (url: url, sampleTitle: ''),
-      service: _service,
+      service: testAiService,
       siteCheck: (_, _) async => const SiteCheck(SiteVerdict.alive, '網站正常回應'),
       fetchPage: (_, _, _) async => (
         lines: const ['  ← $url 200：<form>'],
@@ -285,34 +279,29 @@ void main() {
       ruleContent: ContentRule(content: 'id.old@text'),
     );
     var finished = false;
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () async {
-              await openAiRepair(
-                context,
-                source,
-                settings: settings,
-                runs: RepairRuns(),
-                clipboardSession: (source) => AiRepairSession(
-                  source: source,
-                  service: null,
-                  check: (source, _) async => _checked(source),
-                  probe: (_, _, {start}) async => _probe,
-                  apply: (_, _) async {},
-                  secrets: (_) async => const {},
-                  copy: (_) async {},
-                  backups: AiRepairBackups(),
-                ),
-              );
-              finished = true;
-            },
-            child: const Text('AI 修復'),
+    await pumpOpener(
+      tester,
+      (context) async {
+        await openAiRepair(
+          context,
+          source,
+          settings: settings,
+          runs: RepairRuns(),
+          clipboardSession: (source) => AiRepairSession(
+            source: source,
+            service: null,
+            check: (source, _) async => _checked(source),
+            probe: (_, _, {start}) async => _probe,
+            apply: (_, _) async {},
+            secrets: (_) async => const {},
+            copy: (_) async {},
+            backups: AiRepairBackups(),
           ),
-        ),
-      ),
+        );
+        finished = true;
+      },
+      label: 'AI 修復',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
     );
     await tester.tap(find.text('AI 修復'));
     await tester.pumpAndSettle();

@@ -404,7 +404,6 @@ String _normalizePairedQuotes(String input) {
           quote: 0x22,
           openReplacement: '「',
           closeReplacement: '」',
-          skipAt: (runes, index) => false,
         ),
       )
       .join('\n');
@@ -448,7 +447,7 @@ String _convertAlternatingQuotesLine(
   required int quote,
   required String openReplacement,
   required String closeReplacement,
-  required bool Function(List<int> runes, int index) skipAt,
+  bool Function(List<int> runes, int index)? skipAt,
 }) {
   final runes = line.runes.toList(growable: false);
   if (!runes.any(_isCjkContextRune)) return line;
@@ -457,7 +456,7 @@ String _convertAlternatingQuotesLine(
   for (var index = 0; index < runes.length; index += 1) {
     if (runes[index] == quote &&
         !_isEscaped(runes, index) &&
-        !skipAt(runes, index)) {
+        !(skipAt?.call(runes, index) ?? false)) {
       positions.add(index);
     }
   }
@@ -516,7 +515,6 @@ bool _isQuoteClosingFollower(int rune) {
 /// 半形括號在 CJK 脈絡下成對轉全形：`()`→`（）`、`[]`→`【】`
 /// （`【】` 隨後由 [_mapCjkOnlyPunctuation] 統一轉 `「」`）。
 /// 同行成對＋逐對 CJK 脈絡判定；純西文（`f(x)`、`[1]`）不動。
-@visibleForTesting
 String normalizeBracketRunes(List<int> runes) {
   final cjkBefore = _cjkContextCounts(runes);
   final output = List<String>.generate(
@@ -699,14 +697,13 @@ class ReaderContentTransformer {
   static final RegExp _illustrationPlaceholder = RegExp(r'[-]');
   static final RegExp _leadingIllustrations = RegExp(r'^[\s-]*');
 
-  static RegExp _getOrCreateRegex(String pattern, {bool unicode = false}) {
-    final key = '$pattern|$unicode';
+  static RegExp _getOrCreateRegex(String pattern) {
     if (_regexCache.length > 500) {
       _regexCache.clear();
     }
     return _regexCache.putIfAbsent(
-      key,
-      () => RegExp(pattern, unicode: unicode),
+      pattern,
+      () => RegExp(pattern, unicode: true),
     );
   }
 
@@ -1069,14 +1066,16 @@ class ReaderContentTransformer {
     var content = rawContent.substring(leadingIllustrations.length);
 
     final nameRegex = RegExp.escape(bookName);
-    final titleRegex = RegExp.escape(chapterTitle)
-        .replaceAll(AppPattern.spaceRegex, r'\s*');
-    final duplicateTitlePattern = _getOrCreateRegex(
-      '^(\\s|\\p{P}|$nameRegex)*$titleRegex'
-      '$_duplicateTitleBoundary(\\s)*',
-      unicode: true,
-    );
-    final duplicateTitleMatch = duplicateTitlePattern.firstMatch(content);
+    Match? leadingTitle(String title) {
+      final titleRegex = RegExp.escape(title)
+          .replaceAll(AppPattern.spaceRegex, r'\s*');
+      return _getOrCreateRegex(
+        '^(\\s|\\p{P}|$nameRegex)*$titleRegex'
+        '$_duplicateTitleBoundary(\\s)*',
+      ).firstMatch(content);
+    }
+
+    final duplicateTitleMatch = leadingTitle(chapterTitle);
     if (duplicateTitleMatch != null) {
       content = content.substring(duplicateTitleMatch.end);
     } else if (useReplaceRules && titleRules.isNotEmpty) {
@@ -1091,15 +1090,7 @@ class ReaderContentTransformer {
         onRule: onRule,
       );
       if (displayTitle.trim().isNotEmpty && displayTitle != chapterTitle) {
-        final displayTitleRegex = RegExp.escape(displayTitle)
-            .replaceAll(AppPattern.spaceRegex, r'\s*');
-        final displayDuplicateTitlePattern = _getOrCreateRegex(
-          '^(\\s|\\p{P}|$nameRegex)*$displayTitleRegex'
-          '$_duplicateTitleBoundary(\\s)*',
-          unicode: true,
-        );
-        final displayDuplicateTitleMatch = displayDuplicateTitlePattern
-            .firstMatch(content);
+        final displayDuplicateTitleMatch = leadingTitle(displayTitle);
         if (displayDuplicateTitleMatch != null) {
           content = content.substring(displayDuplicateTitleMatch.end);
         }
@@ -1116,13 +1107,7 @@ class ReaderContentTransformer {
     );
 
     if (useReplaceRules) {
-      final buffer = StringBuffer();
-      final lines = content.split('\n');
-      for (var i = 0; i < lines.length; i++) {
-        if (i > 0) buffer.write('\n');
-        buffer.write(lines[i].trim());
-      }
-      content = buffer.toString();
+      content = content.split('\n').map((line) => line.trim()).join('\n');
       trace?.input = content;
       content = _applyEach(
         content,

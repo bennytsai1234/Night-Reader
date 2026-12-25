@@ -1,4 +1,5 @@
 import 'package:html/dom.dart';
+import 'package:night_reader/core/engine/parsers/elements_list.dart';
 import 'package:night_reader/core/engine/rule_analyzer.dart';
 
 import 'analyze_by_css_base.dart';
@@ -40,12 +41,12 @@ extension AnalyzeByCssCore on AnalyzeByCssBase {
             if (rl.isEmpty) continue;
             final es = <Element>[];
             for (final et in el) {
-              es.addAll(getElementsSingle(et, rl));
+              es.addAll(ElementsSingle().getElementsSingle(et, rl));
             }
             el = es;
           }
         } else {
-          el = getElementsSingle(element, ruleStr);
+          el = ElementsSingle().getElementsSingle(element, ruleStr);
         }
 
         elementsList.add(el);
@@ -53,22 +54,7 @@ extension AnalyzeByCssCore on AnalyzeByCssBase {
       }
     }
 
-    if (elementsList.isEmpty) return [];
-
-    final result = <Element>[];
-    if (ruleAnalyzes.elementsType == '%%') {
-      final firstListSize = elementsList[0].length;
-      for (var i = 0; i < firstListSize; i++) {
-        for (final es in elementsList) {
-          if (i < es.length) result.add(es[i]);
-        }
-      }
-    } else {
-      for (final es in elementsList) {
-        result.addAll(es);
-      }
-    }
-    return result;
+    return mergeRuleResults(elementsList, ruleAnalyzes.elementsType);
   }
 
   /// 獲取所有內容列表
@@ -77,7 +63,7 @@ extension AnalyzeByCssCore on AnalyzeByCssBase {
 
     final sourceRule = SourceRule(ruleStr);
     if (sourceRule.elementsRule.isEmpty) {
-      final data = getElementData(element);
+      final data = element.innerHtml;
       return data.isEmpty ? [] : [data];
     }
 
@@ -112,33 +98,17 @@ extension AnalyzeByCssCore on AnalyzeByCssBase {
       }
     }
 
-    if (results.isEmpty) return [];
-
-    final textS = <String>[];
-    if (ruleAnalyzes.elementsType == '%%') {
-      final firstListSize = results[0].length;
-      for (var i = 0; i < firstListSize; i++) {
-        for (final temp in results) {
-          if (i < temp.length) textS.add(temp[i]);
-        }
-      }
-    } else {
-      for (final temp in results) {
-        textS.addAll(temp);
-      }
-    }
-    return textS;
+    return mergeRuleResults(results, ruleAnalyzes.elementsType);
   }
 
   String? getString(String ruleStr) {
     if (ruleStr.isEmpty) return null;
     final list = getStringList(ruleStr);
     if (list.isEmpty) return null;
-    if (list.length == 1) return list.first;
     return list.join('\n');
   }
 
-  String getString0(String ruleStr, {bool isUrl = false}) {
+  String getString0(String ruleStr) {
     final list = getStringList(ruleStr);
     if (list.isEmpty) return '';
     return list.first;
@@ -156,7 +126,7 @@ extension AnalyzeByCssCore on AnalyzeByCssBase {
     for (var i = 0; i < last; i++) {
       final es = <Element>[];
       for (final elt in elements) {
-        es.addAll(getElementsSingle(elt, rules[i]));
+        es.addAll(ElementsSingle().getElementsSingle(elt, rules[i]));
       }
       elements = es;
     }

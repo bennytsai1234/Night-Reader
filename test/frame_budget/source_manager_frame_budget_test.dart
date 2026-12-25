@@ -19,6 +19,7 @@ import '../support/app_harness.dart';
 import '../support/navigation_budget.dart';
 import '../support/screenshot.dart';
 import '../support/source_manager_fixture.dart';
+import '../support/opener.dart';
 
 void main() {
   setUpAll(loadScreenshotFonts);
@@ -35,24 +36,13 @@ void main() {
     });
 
     for (final round in ['第一輪', '第二輪']) {
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(AppStyle.paper, Brightness.light),
-          home: Builder(
-            builder: (context) => Scaffold(
-              body: Center(
-                child: TextButton(
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const SourceManagerPage(),
-                    ),
-                  ),
-                  child: const Text('打開書源管理'),
-                ),
-              ),
-            ),
-          ),
+      await pumpOpener(
+        tester,
+        (context) => Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => const SourceManagerPage()),
         ),
+        label: '打開書源管理',
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
       );
       await tester.pump();
       await measureNavigation(
@@ -72,13 +62,11 @@ void main() {
       // 每一段都按畫面上的按鈕，跟讀者一樣：點下去那一下算進按鈕本身的處理，
       // 錄影也看得到按在哪裡。叫出選單（長按、「⋯」、子選單）不量，量的是
       // 點選單裡那一項。
-      Future<void> openMenus(Finder button, [String? submenu]) async {
+      Future<void> openMenus(Finder button, String submenu) async {
         await tester.tap(button);
         await rest(tester);
-        if (submenu != null) {
-          await tester.tap(find.text(submenu).last);
-          await rest(tester);
-        }
+        await tester.tap(find.text(submenu).last);
+        await rest(tester);
       }
 
       await tester.longPress(find.byType(SourceItemTile).first);

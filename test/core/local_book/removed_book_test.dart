@@ -14,7 +14,6 @@ import 'package:night_reader/core/engine/app_event_bus.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/core/models/book/book.dart';
-import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/core/storage/book_storage_service.dart';
@@ -23,37 +22,8 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 
 import '../../support/held_discard.dart';
-
-class _Paths extends PathProviderPlatform {
-  _Paths(this.root);
-
-  final String root;
-
-  @override
-  Future<String?> getApplicationDocumentsPath() async => p.join(root, 'docs');
-
-  @override
-  Future<String?> getApplicationSupportPath() async => p.join(root, 'support');
-
-  @override
-  Future<String?> getTemporaryPath() async => p.join(root, 'temp');
-}
-
-/// 第一次讀目錄時先做 [onRead]：搬書會在交易外讀目錄，正好是
-/// 「還在準備」的時候。
-class _ChaptersReadOnce extends ChapterDao {
-  _ChaptersReadOnce(super.db, this.onRead);
-
-  Future<void> Function()? onRead;
-
-  @override
-  Future<List<BookChapter>> getByBook(String bookUrl) async {
-    final hook = onRead;
-    onRead = null;
-    await hook?.call();
-    return super.getByBook(bookUrl);
-  }
-}
+import '../../support/chapters_read_once.dart';
+import '../../support/path_providers.dart';
 
 /// 照指紋找到書之後做 [onFound]。
 class _BooksFoundOnce extends BookDao {
@@ -117,7 +87,7 @@ void main() {
     books = db.bookDao;
     chapters = db.chapterDao;
     final previous = PathProviderPlatform.instance;
-    PathProviderPlatform.instance = _Paths(root.path);
+    PathProviderPlatform.instance = RootPaths(root.path);
     addTearDown(() async {
       LocalBookService.debugUpdateStep = null;
       await LocalBookService().closeOpenFile();
@@ -166,6 +136,11 @@ void main() {
     BookCoverStorageService.bookStorageKey(book),
   );
 
+  Future<List<String>> coversOf(Book book) async => [
+    for (final file in (await assetsOf(book)).listSync())
+      if (p.basename(file.path).startsWith('cover')) file.path,
+  ];
+
   Future<void> expectNothingLeft(Book book) async {
     expect(await books.getAll(), isEmpty, reason: '書不能回來');
     expect(await library(), isEmpty, reason: '新檔、舊檔與紀錄都不留');
@@ -173,13 +148,13 @@ void main() {
   }
 
   /// 還原另一台的備份：書指著這台寫不進去的位置，原檔不在這台。
-  Future<Book> lostBook({String name = '夜航'}) async {
+  Future<Book> lostBook() async {
     final book = (await add(await pick('夜航.txt', v1)))!;
     final blocked = File(p.join(root.path, 'blocked'));
     await blocked.writeAsString('不是資料夾');
-    final url = 'local://${p.join(blocked.path, '$name.txt')}';
+    final url = 'local://${p.join(blocked.path, '夜航.txt')}';
     final toc = await chapters.getByBook(book.bookUrl);
-    final lost = book.copyWith(bookUrl: url, name: name);
+    final lost = book.copyWith(bookUrl: url, name: '夜航');
     final from = await assetsOf(book);
     final to = await assetsOf(lost);
     await to.create(recursive: true);
@@ -387,7 +362,7 @@ void main() {
       await expectLater(
         add(
           await pick('夜航.txt', v1),
-          chapterDao: _ChaptersReadOnce(db, () => discard(lost.bookUrl)),
+          chapterDao: ChaptersReadOnce(db, () => discard(lost.bookUrl)),
         ),
         saysRemoved(),
       );
@@ -433,7 +408,7 @@ void main() {
 
       final moved = (await add(
         await pick('夜航.txt', v1),
-        chapterDao: _ChaptersReadOnce(db, () async {
+        chapterDao: ChaptersReadOnce(db, () async {
           await books.updateProgress(lost.bookUrl, 2, '第三章 燈塔', 3);
           await cover.writeAsBytes([1, 2, 3]);
           await books.writeFields(
@@ -470,8 +445,8 @@ void main() {
         BooksCompanion(customCoverLocalPath: Value(cover.path)),
       );
       // 第一次讀目錄是在找新位置，第二次才是準備好之後要寫入。
-      late final _ChaptersReadOnce reads;
-      reads = _ChaptersReadOnce(db, () async {
+      late final ChaptersReadOnce reads;
+      reads = ChaptersReadOnce(db, () async {
         reads.onRead = () async {
           await cover.create(recursive: true);
           await cover.writeAsBytes([1, 2, 3]);
@@ -494,8 +469,8 @@ void main() {
         lost,
         BooksCompanion(customCoverLocalPath: Value(cover.path)),
       );
-      late final _ChaptersReadOnce reads;
-      reads = _ChaptersReadOnce(db, () async {
+      late final ChaptersReadOnce reads;
+      reads = ChaptersReadOnce(db, () async {
         // 新位置同名的地方被資料夾佔住，封面複製不過去。
         await Directory(cover.path).create(recursive: true);
         reads.onRead = () async {
@@ -523,7 +498,7 @@ void main() {
 
       final kept = (await add(
         await pick('夜航.txt', v1),
-        chapterDao: _ChaptersReadOnce(db, () => discard(first.bookUrl)),
+        chapterDao: ChaptersReadOnce(db, () => discard(first.bookUrl)),
       ))!;
 
       final stored = (await books.getAll()).single;
@@ -672,10 +647,7 @@ void main() {
 
       await LocalBookService.recoverInterruptedUpdates(books);
 
-      final covers = [
-        for (final file in (await assetsOf(book)).listSync())
-          if (p.basename(file.path).startsWith('cover')) file.path,
-      ];
+      final covers = await coversOf(book);
       expect(await File(covers.single).readAsBytes(), [kept]);
       expect(
         (await books.getByUrl(book.bookUrl))!.coverLocalPath,
@@ -701,14 +673,7 @@ void main() {
       final cover = (await books.getByUrl(book.bookUrl))!.coverLocalPath;
       expect(cover, isNotNull, reason: '新檔的封面要記進書裡');
       expect(await File(cover!).readAsBytes(), after.$2);
-      expect(
-        [
-          for (final file in (await assetsOf(book)).listSync())
-            if (p.basename(file.path).startsWith('cover')) file.path,
-        ],
-        [cover],
-        reason: '舊封面不留',
-      );
+      expect(await coversOf(book), [cover], reason: '舊封面不留');
     });
   }
 
@@ -728,13 +693,7 @@ void main() {
 
     final cover = (await books.getByUrl(book.bookUrl))!.coverLocalPath!;
     expect(await File(cover).readAsBytes(), [9, 9]);
-    expect(
-      [
-        for (final file in (await assetsOf(book)).listSync())
-          if (p.basename(file.path).startsWith('cover')) file.path,
-      ],
-      [cover],
-    );
+    expect(await coversOf(book), [cover]);
   });
 
   test('EPUB 裡沒有文字、匯入失敗：不留下轉到一半的資料', () async {
@@ -848,7 +807,7 @@ void main() {
       book,
       'gbk',
       bookDao: books,
-      chapterDao: _ChaptersReadOnce(db, () => discard(book.bookUrl)),
+      chapterDao: ChaptersReadOnce(db, () => discard(book.bookUrl)),
     );
 
     expect(changed, isNull);

@@ -5,7 +5,6 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/storage/books_in_use.dart';
 import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
-import 'package:night_reader/features/reader/layout/reader_layout_spec.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/features/reader/session/reader_open_target.dart';
 import 'package:night_reader/features/reader/session/reader_progress_controller.dart';
@@ -13,6 +12,7 @@ import 'package:night_reader/features/reader/session/reader_progress_sync.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
 
 import '../../support/lost_local_book.dart';
+import '../../support/reader_interaction.dart';
 
 /// 閱讀器開著時本地書換到新檔案：之後讀的進度存到新位置，重開停在最後讀到
 /// 的地方；移出書架的書不會被存進度加回來。
@@ -238,20 +238,7 @@ void main() {
         book: reader.book,
         repository: reader.repository,
         progressController: reader.progress,
-        initialLayoutSpec: ReaderLayoutSpec.fromViewport(
-          viewportSize: const Size(220, 180),
-          style: const ReaderLayoutStyle(
-            fontSize: 18,
-            lineHeight: 1.5,
-            letterSpacing: 0,
-            paragraphSpacing: 0.8,
-            paddingTop: 12,
-            paddingBottom: 12,
-            paddingLeft: 12,
-            paddingRight: 12,
-            textIndent: 2,
-          ),
-        ),
+        initialLayoutSpec: readerTestSpec(size: const Size(220, 180)),
         initialLocation: at(chapter, offset),
       )..registerViewportRestore(Object(), (_) async => true);
       final progressSync = ReaderProgressSync(

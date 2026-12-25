@@ -74,14 +74,6 @@ class AppStoragePaths {
     );
   }
 
-  static Future<Directory> imageCacheDir({bool ensureExists = false}) async {
-    return _subdirectory(
-      await temporaryDir(),
-      'libCachedImageData',
-      ensureExists: ensureExists,
-    );
-  }
-
   static Future<Directory> bookAssetsDir({bool ensureExists = false}) async {
     return _subdirectory(
       await documentsDir(),

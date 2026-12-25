@@ -16,9 +16,29 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/search/search_keyword.dart';
+import 'package:night_reader/features/search/search_model.dart';
 import 'package:night_reader/features/search/models/search_scope.dart';
 import 'package:night_reader/features/search/search_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+/// 用 [loader] 搜的搜尋頁狀態，書源讀好才回來。
+Future<SearchProvider> openSearch(
+  SearchBookLoader loader, {
+  BookSourceKind? initialKind,
+}) async {
+  final provider = SearchProvider(
+    entrance: Future<void>.value(),
+    initialKind: initialKind,
+    searchLoader: loader,
+  );
+  // 等離開搜尋頁的清理寫完，才關資料庫。
+  addTearDown(() async {
+    provider.dispose();
+    await pumpEventQueue();
+  });
+  await provider.ready;
+  return provider;
+}
 
 void main() {
   late AppDatabase db;
@@ -281,18 +301,7 @@ void main() {
 
     Future<SearchProvider> provider({BookSourceKind? initialKind}) async {
       asked.clear();
-      final provider = SearchProvider(
-        entrance: Future<void>.value(),
-        initialKind: initialKind,
-        searchLoader: loader,
-      );
-      // 等離開搜尋頁的清理寫完，才關資料庫。
-      addTearDown(() async {
-        provider.dispose();
-        await pumpEventQueue();
-      });
-      await provider.ready;
-      return provider;
+      return openSearch(loader, initialKind: initialKind);
     }
 
     List<String> names(SearchProvider provider) =>
@@ -420,16 +429,7 @@ void main() {
         BookSource(bookSourceUrl: 'https://a.example', bookSourceName: '甲站'),
         BookSource(bookSourceUrl: 'https://b.example', bookSourceName: '乙站'),
       ]);
-      final provider = SearchProvider(
-        entrance: Future<void>.value(),
-        searchLoader: loader,
-      );
-      addTearDown(() async {
-        provider.dispose();
-        await pumpEventQueue();
-      });
-      await provider.ready;
-      return provider;
+      return openSearch(loader);
     }
 
     List<String> names(SearchProvider provider) =>

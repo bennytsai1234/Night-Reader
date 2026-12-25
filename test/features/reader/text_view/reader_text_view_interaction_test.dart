@@ -234,20 +234,7 @@ void main() {
       await pumpReader(tester, skeletonPages: store, progress: progress);
       await settleReveal(tester);
       final oldSpec = reader.runtime.state.layoutSpec;
-      final larger = ReaderLayoutSpec.fromViewport(
-        viewportSize: readerTestSize,
-        style: ReaderLayoutStyle(
-          fontSize: 26,
-          lineHeight: readerTestStyle.lineHeight,
-          letterSpacing: readerTestStyle.letterSpacing,
-          paragraphSpacing: readerTestStyle.paragraphSpacing,
-          paddingTop: readerTestStyle.paddingTop,
-          paddingBottom: readerTestStyle.paddingBottom,
-          paddingLeft: readerTestStyle.paddingLeft,
-          paddingRight: readerTestStyle.paddingRight,
-          textIndent: readerTestStyle.textIndent,
-        ),
-      );
+      final larger = readerTestSpec(fontSize: 26);
       unawaited(reader.runtime.applyPresentation(spec: larger));
       for (
         var frame = 0;
@@ -538,18 +525,42 @@ void main() {
     await settle(tester);
   });
 
+  LoadingVeilController? veilOf(WidgetTester tester) {
+    final veil = find.byType(LoadingVeil);
+    return veil.evaluate().isEmpty
+        ? null
+        : tester.widget<LoadingVeil>(veil).controller;
+  }
+
+  /// 一幀一幀推進，直到閱讀器正在做的事（跳章、重排）做完。
+  Future<void> finishOperation(WidgetTester tester) async {
+    for (
+      var frame = 0;
+      frame < 2000 && reader.runtime.stateMachine.currentOperation != null;
+      frame++
+    ) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+  }
+
+  /// 第 7 章的正文等 [target] 才到，其餘章節立刻到。
+  Future<void> pumpReaderWaitingForChapter7(
+    WidgetTester tester,
+    Completer<String?> target,
+  ) => pumpReader(
+    tester,
+    customRuntime: makeReaderRuntime(
+      chapterCount: 8,
+      contentLoader: (index, chapter) =>
+          index == 7 ? target.future : Future.value(chapter.content),
+    ),
+  );
+
   testWidgets('a jump covers the text with paper until its chapter arrives', (
     tester,
   ) async {
     final target = Completer<String?>();
-    await pumpReader(
-      tester,
-      customRuntime: makeReaderRuntime(
-        chapterCount: 8,
-        contentLoader: (index, chapter) =>
-            index == 7 ? target.future : Future.value(chapter.content),
-      ),
-    );
+    await pumpReaderWaitingForChapter7(tester, target);
     final position = scrollPosition(tester);
     final start = position.pixels;
 
@@ -566,13 +577,7 @@ void main() {
     expect(reader.runtime.stateMachine.currentOperation, isNotNull);
 
     target.complete(readerTestChapter(7).content);
-    for (
-      var frame = 0;
-      frame < 2000 && reader.runtime.stateMachine.currentOperation != null;
-      frame++
-    ) {
-      await tester.pump(const Duration(milliseconds: 16));
-    }
+    await finishOperation(tester);
     await jump;
     await settle(tester);
     await pumpReaderReveal(tester);
@@ -586,14 +591,7 @@ void main() {
     tester,
   ) async {
     final target = Completer<String?>();
-    await pumpReader(
-      tester,
-      customRuntime: makeReaderRuntime(
-        chapterCount: 8,
-        contentLoader: (index, chapter) =>
-            index == 7 ? target.future : Future.value(chapter.content),
-      ),
-    );
+    await pumpReaderWaitingForChapter7(tester, target);
     await pumpReaderReveal(tester);
     final position = scrollPosition(tester);
     await tester.drag(find.byType(CustomScrollView), const Offset(0, -200));
@@ -617,13 +615,6 @@ void main() {
   });
 
   group('the paper fades in over the old text before the relayout', () {
-    LoadingVeilController? veilOf(WidgetTester tester) {
-      final veil = find.byType(LoadingVeil);
-      return veil.evaluate().isEmpty
-          ? null
-          : tester.widget<LoadingVeil>(veil).controller;
-    }
-
     /// 一幀一幀推進，直到紙開始淡入；淡入途中每一幀舊正文都還在紙下，
     /// 紙蓋滿後才拿掉。回傳淡入了幾幀。
     Future<int> expectOldTextUntilCovered(WidgetTester tester) async {
@@ -661,13 +652,7 @@ void main() {
       final fading = await expectOldTextUntilCovered(tester);
       expect(fading, greaterThan(5), reason: '紙是淡入的，不是一幀蓋上');
 
-      for (
-        var frame = 0;
-        frame < 2000 && reader.runtime.stateMachine.currentOperation != null;
-        frame++
-      ) {
-        await tester.pump(const Duration(milliseconds: 16));
-      }
+      await finishOperation(tester);
       await jump;
       await settle(tester);
       expect(reader.runtime.state.visibleLocation.chapterIndex, 5);
@@ -679,32 +664,13 @@ void main() {
     ) async {
       await pumpReader(tester);
       await settle(tester);
-      final larger = ReaderLayoutSpec.fromViewport(
-        viewportSize: readerTestSize,
-        style: ReaderLayoutStyle(
-          fontSize: 26,
-          lineHeight: readerTestStyle.lineHeight,
-          letterSpacing: readerTestStyle.letterSpacing,
-          paragraphSpacing: readerTestStyle.paragraphSpacing,
-          paddingTop: readerTestStyle.paddingTop,
-          paddingBottom: readerTestStyle.paddingBottom,
-          paddingLeft: readerTestStyle.paddingLeft,
-          paddingRight: readerTestStyle.paddingRight,
-          textIndent: readerTestStyle.textIndent,
-        ),
-      );
+      final larger = readerTestSpec(fontSize: 26);
 
       final applied = reader.runtime.applyPresentation(spec: larger);
       final fading = await expectOldTextUntilCovered(tester);
       expect(fading, greaterThan(5), reason: '紙是淡入的，不是一幀蓋上');
 
-      for (
-        var frame = 0;
-        frame < 2000 && reader.runtime.stateMachine.currentOperation != null;
-        frame++
-      ) {
-        await tester.pump(const Duration(milliseconds: 16));
-      }
+      await finishOperation(tester);
       await applied;
       await settle(tester);
       expect(tester.takeException(), isNull);
@@ -846,19 +812,6 @@ void main() {
     });
   });
 
-  /// 第 7 章的正文等 [target] 才到，其餘章節立刻到。
-  Future<void> pumpReaderWaitingForChapter7(
-    WidgetTester tester,
-    Completer<String?> target,
-  ) => pumpReader(
-    tester,
-    customRuntime: makeReaderRuntime(
-      chapterCount: 8,
-      contentLoader: (index, chapter) =>
-          index == 7 ? target.future : Future.value(chapter.content),
-    ),
-  );
-
   /// 等跳章的紙蓋上（紙比 runtime 通知晚一幀）。
   Future<void> paperFalls(WidgetTester tester) async {
     await tester.pump();
@@ -868,42 +821,13 @@ void main() {
 
   /// 正文到了之後排版要等下一幀，邊推幀邊等跳章結束。
   Future<void> finishJump(WidgetTester tester, Future<void> jump) async {
-    for (
-      var frame = 0;
-      frame < 2000 && reader.runtime.stateMachine.currentOperation != null;
-      frame++
-    ) {
-      await tester.pump(const Duration(milliseconds: 16));
-    }
+    await finishOperation(tester);
     await jump;
     await settle(tester);
     await pumpReaderReveal(tester);
   }
 
   group('a paper whose owner gives up never leaves the reader blank', () {
-    ReaderLayoutSpec specWithFont(double fontSize) =>
-        ReaderLayoutSpec.fromViewport(
-          viewportSize: readerTestSize,
-          style: ReaderLayoutStyle(
-            fontSize: fontSize,
-            lineHeight: readerTestStyle.lineHeight,
-            letterSpacing: readerTestStyle.letterSpacing,
-            paragraphSpacing: readerTestStyle.paragraphSpacing,
-            paddingTop: readerTestStyle.paddingTop,
-            paddingBottom: readerTestStyle.paddingBottom,
-            paddingLeft: readerTestStyle.paddingLeft,
-            paddingRight: readerTestStyle.paddingRight,
-            textIndent: readerTestStyle.textIndent,
-          ),
-        );
-
-    LoadingVeilController? veilOf(WidgetTester tester) {
-      final veil = find.byType(LoadingVeil);
-      return veil.evaluate().isEmpty
-          ? null
-          : tester.widget<LoadingVeil>(veil).controller;
-    }
-
     /// 推進到沒有操作、紙掀完、正文在畫面上（最多 2000 幀）。
     Future<void> untilSettled(WidgetTester tester) async {
       for (
@@ -933,7 +857,9 @@ void main() {
       await pumpReaderWaitingForChapter7(tester, target);
       await settle(tester);
 
-      final applied = reader.runtime.applyPresentation(spec: specWithFont(26));
+      final applied = reader.runtime.applyPresentation(
+        spec: readerTestSpec(fontSize: 26),
+      );
       for (
         var frame = 0;
         frame < 200 && reader.runtime.state.layoutGeneration == 0;
@@ -966,7 +892,9 @@ void main() {
       await pumpReaderWaitingForChapter7(tester, target);
       await settle(tester);
 
-      final applied = reader.runtime.applyPresentation(spec: specWithFont(26));
+      final applied = reader.runtime.applyPresentation(
+        spec: readerTestSpec(fontSize: 26),
+      );
       for (
         var frame = 0;
         frame < 200 && reader.runtime.state.layoutGeneration == 0;
@@ -999,7 +927,9 @@ void main() {
       await pumpReader(tester);
       await settle(tester);
 
-      final first = reader.runtime.applyPresentation(spec: specWithFont(26));
+      final first = reader.runtime.applyPresentation(
+        spec: readerTestSpec(fontSize: 26),
+      );
       for (
         var frame = 0;
         frame < 200 && reader.runtime.state.layoutGeneration == 0;
@@ -1009,7 +939,9 @@ void main() {
       }
       await tester.pump(const Duration(milliseconds: 16));
       expect(veilOf(tester)!.isCovered, isFalse);
-      final second = reader.runtime.applyPresentation(spec: specWithFont(30));
+      final second = reader.runtime.applyPresentation(
+        spec: readerTestSpec(fontSize: 30),
+      );
       await untilSettled(tester);
       await first;
       await second;
@@ -1986,51 +1918,64 @@ void main() {
     }
   });
 
-  testWidgets('a selection drags into the next paragraphs and scrolls past '
-      'the bottom edge', (tester) async {
-    // 原生斷詞不在，長按只選一個字。
+  /// 朗讀高亮只拿來找第一段的字在畫面上的位置。
+  const firstWord = ReaderTtsHighlight(
+    chapterIndex: 0,
+    sentenceStart: 10,
+    sentenceEnd: 12,
+  );
+
+  /// 放開時事件的時間要過了長按門檻，才不會被當成點正文、收掉選取。
+  const held = Duration(milliseconds: 600);
+
+  /// 原生斷詞改由 [answer] 回答；回 null 時長按只選一個字。
+  void segmentWordsWith(
+    WidgetTester tester,
+    Future<List<int>?> Function(MethodCall call) answer,
+  ) {
     const segmenter = MethodChannel('com.inkpage.reader/word_segmenter');
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      segmenter,
-      (_) async => null,
-    );
-    addTearDown(
-      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        segmenter,
-        null,
-      ),
-    );
-    // 朗讀高亮只拿來找第一段字在畫面上的位置。
-    await pumpReader(
-      tester,
-      textSelectionEnabled: true,
-      ttsHighlight: const ReaderTtsHighlight(
-        chapterIndex: 0,
-        sentenceStart: 10,
-        sentenceEnd: 12,
-      ),
-    );
-    await settle(tester);
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(segmenter, answer);
+    addTearDown(() => messenger.setMockMethodCallHandler(segmenter, null));
+  }
+
+  /// 朗讀高亮的字的正中央。
+  Offset spokenWord(WidgetTester tester) {
     final word = tester
         .widget<TtsHighlightOverlay>(find.byType(TtsHighlightOverlay))
         .sentence
         .first;
-    final layer = tester.widget<ReaderTextSelectionLayer>(
-      find.byType(ReaderTextSelectionLayer),
-    );
-    final service = layer.selection;
-    final height = tester.getSize(find.byType(ReaderTextSelectionLayer)).height;
+    return Offset((word.left + word.right) / 2, (word.top + word.bottom) / 2);
+  }
 
-    // 放開時事件的時間要過了長按門檻，才不會被當成點正文、收掉選取。
-    const held = Duration(milliseconds: 600);
-    final press = await tester.startGesture(
-      Offset((word.left + word.right) / 2, (word.top + word.bottom) / 2),
-    );
+  ReaderTextSelectionLayer selectionLayer(WidgetTester tester) => tester
+      .widget<ReaderTextSelectionLayer>(find.byType(ReaderTextSelectionLayer));
+
+  /// 長按朗讀高亮的字再放開。
+  Future<void> longPressWord(WidgetTester tester) async {
+    final press = await tester.startGesture(spokenWord(tester));
     await tester.pump(held);
     await press.up(timeStamp: held);
     for (var i = 0; i < 5; i++) {
       await tester.pump(const Duration(milliseconds: 16));
     }
+  }
+
+  testWidgets('a selection drags into the next paragraphs and scrolls past '
+      'the bottom edge', (tester) async {
+    // 原生斷詞不在，長按只選一個字。
+    segmentWordsWith(tester, (_) async => null);
+    await pumpReader(
+      tester,
+      textSelectionEnabled: true,
+      ttsHighlight: firstWord,
+    );
+    await settle(tester);
+    final layer = selectionLayer(tester);
+    final service = layer.selection;
+    final height = tester.getSize(find.byType(ReaderTextSelectionLayer)).height;
+
+    await longPressWord(tester);
     final selected = service.selection;
     expect(selected, isNotNull);
     expect(selected!.text, isNot(contains('\n')));
@@ -2092,43 +2037,15 @@ void main() {
 
   testWidgets('the back command closes the submenu first and clears the '
       'selection on the next one', (tester) async {
-    const segmenter = MethodChannel('com.inkpage.reader/word_segmenter');
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      segmenter,
-      (_) async => null,
-    );
-    addTearDown(
-      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        segmenter,
-        null,
-      ),
-    );
+    segmentWordsWith(tester, (_) async => null);
     await pumpReader(
       tester,
       textSelectionEnabled: true,
-      ttsHighlight: const ReaderTtsHighlight(
-        chapterIndex: 0,
-        sentenceStart: 10,
-        sentenceEnd: 12,
-      ),
+      ttsHighlight: firstWord,
     );
     await settle(tester);
-    final word = tester
-        .widget<TtsHighlightOverlay>(find.byType(TtsHighlightOverlay))
-        .sentence
-        .first;
-    final layer = tester.widget<ReaderTextSelectionLayer>(
-      find.byType(ReaderTextSelectionLayer),
-    );
-    const held = Duration(milliseconds: 600);
-    final press = await tester.startGesture(
-      Offset((word.left + word.right) / 2, (word.top + word.bottom) / 2),
-    );
-    await tester.pump(held);
-    await press.up(timeStamp: held);
-    for (var i = 0; i < 5; i++) {
-      await tester.pump(const Duration(milliseconds: 16));
-    }
+    final layer = selectionLayer(tester);
+    await longPressWord(tester);
     await tester.tap(find.byIcon(Icons.more_vert));
     await tester.pumpAndSettle();
     expect(find.text('分享'), findsOneWidget);
@@ -2146,44 +2063,22 @@ void main() {
 
   testWidgets('long pressing selects one character right away and widens to '
       'the word when the segmenter answers', (tester) async {
-    const segmenter = MethodChannel('com.inkpage.reader/word_segmenter');
     final pending = Completer<List<int>?>();
     MethodCall? call;
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(segmenter, (
-      method,
-    ) {
+    segmentWordsWith(tester, (method) {
       call = method;
       return pending.future;
     });
-    addTearDown(
-      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        segmenter,
-        null,
-      ),
-    );
     await pumpReader(
       tester,
       textSelectionEnabled: true,
-      ttsHighlight: const ReaderTtsHighlight(
-        chapterIndex: 0,
-        sentenceStart: 10,
-        sentenceEnd: 12,
-      ),
+      ttsHighlight: firstWord,
     );
     await settle(tester);
-    final word = tester
-        .widget<TtsHighlightOverlay>(find.byType(TtsHighlightOverlay))
-        .sentence
-        .first;
-    final layer = tester.widget<ReaderTextSelectionLayer>(
-      find.byType(ReaderTextSelectionLayer),
-    );
+    final layer = selectionLayer(tester);
     final service = layer.selection;
 
-    const held = Duration(milliseconds: 600);
-    final press = await tester.startGesture(
-      Offset((word.left + word.right) / 2, (word.top + word.bottom) / 2),
-    );
+    final press = await tester.startGesture(spokenWord(tester));
     await tester.pump(held);
     final single = service.selection;
     expect(single, isNotNull, reason: '不必等斷詞回來就先反白');
@@ -2204,38 +2099,17 @@ void main() {
 
   testWidgets('a long press stays on the single character when the segmenter '
       'never answers', (tester) async {
-    const segmenter = MethodChannel('com.inkpage.reader/word_segmenter');
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      segmenter,
-      (_) => Completer<List<int>?>().future,
-    );
-    addTearDown(
-      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        segmenter,
-        null,
-      ),
-    );
+    segmentWordsWith(tester, (_) => Completer<List<int>?>().future);
     await pumpReader(
       tester,
       textSelectionEnabled: true,
-      ttsHighlight: const ReaderTtsHighlight(
-        chapterIndex: 0,
-        sentenceStart: 10,
-        sentenceEnd: 12,
-      ),
+      ttsHighlight: firstWord,
     );
     await settle(tester);
-    final word = tester
-        .widget<TtsHighlightOverlay>(find.byType(TtsHighlightOverlay))
-        .sentence
-        .first;
     final service = tester
         .widget<ReaderTextSelectionLayer>(find.byType(ReaderTextSelectionLayer))
         .selection;
-    const held = Duration(milliseconds: 600);
-    final press = await tester.startGesture(
-      Offset((word.left + word.right) / 2, (word.top + word.bottom) / 2),
-    );
+    final press = await tester.startGesture(spokenWord(tester));
     await tester.pump(held);
     final single = service.selection!;
     expect(single.text, hasLength(1));
@@ -2248,44 +2122,22 @@ void main() {
 
   testWidgets('dragging a handle before the segmenter answers keeps the '
       'dragged range', (tester) async {
-    const segmenter = MethodChannel('com.inkpage.reader/word_segmenter');
     final pending = Completer<List<int>?>();
     MethodCall? call;
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(segmenter, (
-      method,
-    ) {
+    segmentWordsWith(tester, (method) {
       call = method;
       return pending.future;
     });
-    addTearDown(
-      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        segmenter,
-        null,
-      ),
-    );
     await pumpReader(
       tester,
       textSelectionEnabled: true,
-      ttsHighlight: const ReaderTtsHighlight(
-        chapterIndex: 0,
-        sentenceStart: 10,
-        sentenceEnd: 12,
-      ),
+      ttsHighlight: firstWord,
     );
     await settle(tester);
-    final word = tester
-        .widget<TtsHighlightOverlay>(find.byType(TtsHighlightOverlay))
-        .sentence
-        .first;
-    final layer = tester.widget<ReaderTextSelectionLayer>(
-      find.byType(ReaderTextSelectionLayer),
-    );
+    final layer = selectionLayer(tester);
     final service = layer.selection;
     final height = tester.getSize(find.byType(ReaderTextSelectionLayer)).height;
-    const held = Duration(milliseconds: 600);
-    final press = await tester.startGesture(
-      Offset((word.left + word.right) / 2, (word.top + word.bottom) / 2),
-    );
+    final press = await tester.startGesture(spokenWord(tester));
     await tester.pump(held);
     final single = service.selection!.range;
     final end = layer.paintFor(service.selection!, height).endBox!;
@@ -2315,17 +2167,7 @@ void main() {
 
   testWidgets('dragging past the bottom edge stops scrolling at the end of '
       'the chapter when the next one is paid', (tester) async {
-    const segmenter = MethodChannel('com.inkpage.reader/word_segmenter');
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      segmenter,
-      (_) async => null,
-    );
-    addTearDown(
-      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        segmenter,
-        null,
-      ),
-    );
+    segmentWordsWith(tester, (_) async => null);
     // 一章 30 段，從倒數幾段開始讀；下一章是付費章節，選取到不了。朗讀
     // 高亮只拿來找那裡的字。
     const start = 800;
@@ -2354,23 +2196,9 @@ void main() {
       ),
     );
     await settle(tester);
-    final word = tester
-        .widget<TtsHighlightOverlay>(find.byType(TtsHighlightOverlay))
-        .sentence
-        .first;
-    final layer = tester.widget<ReaderTextSelectionLayer>(
-      find.byType(ReaderTextSelectionLayer),
-    );
+    final layer = selectionLayer(tester);
     final height = tester.getSize(find.byType(ReaderTextSelectionLayer)).height;
-    const held = Duration(milliseconds: 600);
-    final press = await tester.startGesture(
-      Offset((word.left + word.right) / 2, (word.top + word.bottom) / 2),
-    );
-    await tester.pump(held);
-    await press.up(timeStamp: held);
-    for (var i = 0; i < 5; i++) {
-      await tester.pump(const Duration(milliseconds: 16));
-    }
+    await longPressWord(tester);
     final selected = layer.selection.selection!;
     final end = layer.paintFor(selected, height).endBox!;
     final gesture = await tester.startGesture(
@@ -2408,17 +2236,7 @@ void main() {
 
   testWidgets('dragging past the bottom edge crosses into the next chapter '
       'and stops at its end', (tester) async {
-    const segmenter = MethodChannel('com.inkpage.reader/word_segmenter');
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      segmenter,
-      (_) async => null,
-    );
-    addTearDown(
-      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        segmenter,
-        null,
-      ),
-    );
+    segmentWordsWith(tester, (_) async => null);
     // 每章 12 段，從第 0 章後半開始讀；選取最多跨一個章界，到第 1 章尾停，
     // 不進第 2 章。
     const start = 310;
@@ -2442,23 +2260,9 @@ void main() {
       ),
     );
     await settle(tester);
-    final word = tester
-        .widget<TtsHighlightOverlay>(find.byType(TtsHighlightOverlay))
-        .sentence
-        .first;
-    final layer = tester.widget<ReaderTextSelectionLayer>(
-      find.byType(ReaderTextSelectionLayer),
-    );
+    final layer = selectionLayer(tester);
     final height = tester.getSize(find.byType(ReaderTextSelectionLayer)).height;
-    const held = Duration(milliseconds: 600);
-    final press = await tester.startGesture(
-      Offset((word.left + word.right) / 2, (word.top + word.bottom) / 2),
-    );
-    await tester.pump(held);
-    await press.up(timeStamp: held);
-    for (var i = 0; i < 5; i++) {
-      await tester.pump(const Duration(milliseconds: 16));
-    }
+    await longPressWord(tester);
     final selected = layer.selection.selection!;
     final end = layer.paintFor(selected, height).endBox!;
     final gesture = await tester.startGesture(
@@ -2514,48 +2318,20 @@ void main() {
   testWidgets('releasing a handle during a page turn lets the turn finish', (
     tester,
   ) async {
-    const segmenter = MethodChannel('com.inkpage.reader/word_segmenter');
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      segmenter,
-      (_) async => null,
-    );
-    addTearDown(
-      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        segmenter,
-        null,
-      ),
-    );
+    segmentWordsWith(tester, (_) async => null);
     await pumpReader(
       tester,
       textSelectionEnabled: true,
-      ttsHighlight: const ReaderTtsHighlight(
-        chapterIndex: 0,
-        sentenceStart: 10,
-        sentenceEnd: 12,
-      ),
+      ttsHighlight: firstWord,
     );
     await settle(tester);
     final position = scrollPosition(tester);
     final pageDistance = await plainPageDistance(tester);
     position.jumpTo(0);
     await settle(tester);
-    final word = tester
-        .widget<TtsHighlightOverlay>(find.byType(TtsHighlightOverlay))
-        .sentence
-        .first;
-    final layer = tester.widget<ReaderTextSelectionLayer>(
-      find.byType(ReaderTextSelectionLayer),
-    );
+    final layer = selectionLayer(tester);
     final height = tester.getSize(find.byType(ReaderTextSelectionLayer)).height;
-    const held = Duration(milliseconds: 600);
-    final press = await tester.startGesture(
-      Offset((word.left + word.right) / 2, (word.top + word.bottom) / 2),
-    );
-    await tester.pump(held);
-    await press.up(timeStamp: held);
-    for (var i = 0; i < 5; i++) {
-      await tester.pump(const Duration(milliseconds: 16));
-    }
+    await longPressWord(tester);
     final end = layer.paintFor(layer.selection.selection!, height).endBox!;
     final gesture = await tester.startGesture(
       Offset(end.right + 8, end.bottom + 12),

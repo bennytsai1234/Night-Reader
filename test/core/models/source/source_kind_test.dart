@@ -33,12 +33,12 @@ void main() {
     final unstable = _source()
       ..addHealthGroups(upstreamHealth(unstableSourceGroupTag));
     expect(unstable.runtimeHealth.label, unstableSourceGroupTag);
-    expect(unstable.isCleanupCandidate, isTrue);
-    expect(unstable.isQuarantined, isTrue);
+    expect(unstable.runtimeHealth.cleanupCandidate, isTrue);
+    expect(unstable.runtimeHealth.quarantined, isTrue);
     expect(unstable.isSearchEnabledByRuntime, isFalse);
     expect(unstable.isReadingEnabledByRuntime, isFalse);
     unstable.removeInvalidGroups();
-    expect(unstable.isCleanupCandidate, isFalse);
+    expect(unstable.runtimeHealth.cleanupCandidate, isFalse);
 
     // 沒通過校驗的都建議移除或交給 AI 修（ADR 0081）。
     for (final tag in [
@@ -49,14 +49,14 @@ void main() {
       final source = _source(url: 'https://$tag.test')
         ..addHealthGroups(upstreamHealth(tag));
       expect(source.runtimeHealth.label, tag);
-      expect(source.isCleanupCandidate, isTrue, reason: tag);
+      expect(source.runtimeHealth.cleanupCandidate, isTrue, reason: tag);
     }
 
     // 校驗跑到一半意外出錯，判不出是哪一種，也建議移除。
     final quarantined = _source(url: 'https://quarantine.test')
       ..addHealthGroups(upstreamHealth(quarantineSourceGroupTag));
     expect(quarantined.runtimeHealth.label, quarantineSourceGroupTag);
-    expect(quarantined.isCleanupCandidate, isTrue);
+    expect(quarantined.runtimeHealth.cleanupCandidate, isTrue);
 
     // 正文失效也帶「已隔離」，但照正文失效算：留著交 AI 修，不建議移除。
     final contentBroken = _source(url: 'https://content.test')
@@ -73,7 +73,7 @@ void main() {
       );
     expect(contentBroken.groupTags, contains(quarantineSourceGroupTag));
     expect(contentBroken.runtimeHealth.label, contentBrokenSourceGroupTag);
-    expect(contentBroken.isCleanupCandidate, isFalse);
+    expect(contentBroken.runtimeHealth.cleanupCandidate, isFalse);
   });
 
   test('the kind follows the source type only', () {
@@ -237,7 +237,10 @@ void main() {
       expect(source.isReadingEnabledByRuntime, isTrue);
       expect(source.canParticipateInDiscovery, isTrue);
     }
-    expect(_source(type: 2, url: 'https://2.test').isCleanupCandidate, isFalse);
-    expect(_source(type: 3).isCleanupCandidate, isTrue);
+    expect(
+      _source(type: 2, url: 'https://2.test').runtimeHealth.cleanupCandidate,
+      isFalse,
+    );
+    expect(_source(type: 3).runtimeHealth.cleanupCandidate, isTrue);
   });
 }

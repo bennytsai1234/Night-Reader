@@ -21,7 +21,7 @@ import 'skeleton_reveal.dart';
 /// 骨架只疊在內容上、不佔捲動範圍；內容還沒建完時補一段空白，捲動範圍至少
 /// 還是骨架的長度，全部建好後就是內容的。
 /// [builder] 只在載入完成後才呼叫；載入完成後再回到載入中時直接換回呼叫端
-/// 當時給的骨架（目前沒有這種用法）。
+/// 當時給的骨架。
 class SliverSkeletonSwitcher extends StatefulWidget {
   const SliverSkeletonSwitcher({
     super.key,
@@ -427,17 +427,7 @@ class _RenderSliverRevealLayer extends RenderProxySliver
   bool get revealSweep => _sweep;
 
   @override
-  void attach(PipelineOwner owner) {
-    super.attach(owner);
-    _presence.addListener(revealChanged);
-    syncRevealPartial();
-  }
-
-  @override
-  void detach() {
-    _presence.removeListener(revealChanged);
-    super.detach();
-  }
+  Animation<double> get revealPresence => _presence;
 
   @override
   bool get alwaysNeedsCompositing => child != null && revealPartial;

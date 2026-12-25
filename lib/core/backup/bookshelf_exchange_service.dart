@@ -271,17 +271,6 @@ class BookshelfExchangeService {
   static Future<BookshelfFile?> parse(String text) =>
       Isolate.run(() => BookshelfFile.parse(text));
 
-  /// 解析（[parse]）並匯入書架檔 [text]，見 [importFile]。
-  Future<BookshelfImportResult> importFromText(
-    String text, {
-    void Function(int done, int total)? onSearchProgress,
-    CancelToken? cancelToken,
-  }) async => importFile(
-    await parse(text),
-    onSearchProgress: onSearchProgress,
-    cancelToken: cancelToken,
-  );
-
   /// 匯入解析好的書架檔（格式見 [BookshelfExchangeService]）；不是書架檔
   /// （[file] 是 null）時什麼都不寫，結果的 [BookshelfImportResult.summary]
   /// 是 null。檔案裡的本地書、它們的目錄與正文略過。Legado 的書架要

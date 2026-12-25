@@ -6,6 +6,13 @@ import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 
+/// 改了書名、作者，或兩個都改。
+const _changes = [
+  (title: '書名', name: '新書名', author: '原作者'),
+  (title: '作者', name: '原書名', author: '新作者'),
+  (title: '書名與作者', name: '新書名', author: '新作者'),
+];
+
 void main() {
   late AppDatabase db;
 
@@ -54,11 +61,7 @@ void main() {
     ]);
   }
 
-  for (final change in [
-    (title: '書名', name: '新書名', author: '原作者'),
-    (title: '作者', name: '原書名', author: '新作者'),
-    (title: '書名與作者', name: '新書名', author: '新作者'),
-  ]) {
+  for (final change in _changes) {
     test('編輯${change.title}會一起搬書籤與標註，保留內容和錨點', () async {
       final before = book('https://example.com/book1');
       await db.bookDao.upsert(before);
@@ -136,11 +139,7 @@ void main() {
     );
   });
 
-  for (final change in [
-    (title: '書名', name: '新書名', author: '原作者'),
-    (title: '作者', name: '原書名', author: '新作者'),
-    (title: '書名與作者', name: '新書名', author: '新作者'),
-  ]) {
+  for (final change in _changes) {
     test('詳情抓到新${change.title}也一起搬書籤與標註', () async {
       final before = book('https://example.com/book1');
       await db.bookDao.upsert(before);

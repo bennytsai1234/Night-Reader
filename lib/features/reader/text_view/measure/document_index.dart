@@ -343,10 +343,6 @@ final class DocumentIndex {
   List<BlockKey> keysInRange(double top, double bottom) =>
       window(top, bottom).outside(null).toList(growable: false);
 
-  double chapterExtent(int chapterIndex) {
-    return chapterRange(chapterIndex)?.extent ?? 0.0;
-  }
-
   /// 章節在文檔座標的範圍。同章 key 在兩側各自連續，二分定位 O(log n)。
   ChapterOffsetRange? chapterRange(int chapterIndex) {
     double? top;

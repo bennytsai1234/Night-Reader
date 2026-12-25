@@ -29,22 +29,25 @@ class _TocProvider extends Fake implements BookDetailProvider {
 }
 
 void main() {
-  Future<Icon> sortIcon(WidgetTester tester, {required bool reversed}) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: CustomScrollView(
-            slivers: [
-              BookInfoTocBar(
-                provider: _TocProvider(isReversed: reversed),
-                onSearch: () {},
-                onLocateCurrent: () {},
-              ),
-            ],
+  Future<void> pumpBar(WidgetTester tester, {required bool reversed}) =>
+      tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CustomScrollView(
+              slivers: [
+                BookInfoTocBar(
+                  provider: _TocProvider(isReversed: reversed),
+                  onSearch: () {},
+                  onLocateCurrent: () {},
+                ),
+              ],
+            ),
           ),
         ),
-      ),
-    );
+      );
+
+  Future<Icon> sortIcon(WidgetTester tester, {required bool reversed}) async {
+    await pumpBar(tester, reversed: reversed);
     final tooltip = reversed ? '目前倒序' : '目前正序';
     return tester.widget<Icon>(
       find.descendant(of: find.byTooltip(tooltip), matching: find.byType(Icon)),
@@ -66,21 +69,7 @@ void main() {
   });
 
   testWidgets('目錄圓鈕維持 34，四邊可點到 44，相鄰兩顆各管到間距中線', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: CustomScrollView(
-            slivers: [
-              BookInfoTocBar(
-                provider: _TocProvider(isReversed: false),
-                onSearch: () {},
-                onLocateCurrent: () {},
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
+    await pumpBar(tester, reversed: false);
     final buttons = find.byType(GlassIconButton);
     expect(buttons, findsNWidgets(3));
     final rects = [for (var i = 0; i < 3; i++) tester.getRect(buttons.at(i))];

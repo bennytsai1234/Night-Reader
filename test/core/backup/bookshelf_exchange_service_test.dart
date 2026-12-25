@@ -20,8 +20,9 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/download/download_executor.dart';
 import 'package:night_reader/core/network/network_service.dart';
-import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
+
+import '../../support/temp_roots.dart';
 
 /// 照書名、作者搜得到的書：每個書源各自有哪幾本（書名、作者）。
 class _Library extends BookSourceService {
@@ -58,6 +59,20 @@ class _Library extends BookSourceService {
     CancelToken? cancelToken,
   }) async => book.copyWith(intro: '${source.bookSourceName}的簡介');
 }
+
+/// 夜讀匯出的書架檔，沒帶書源。
+String _shelfFile({
+  required List<Object?> books,
+  required List<Object?> chapters,
+  required List<Object?> contents,
+}) => jsonEncode({
+  'kind': 'night_reader.bookshelf',
+  'version': 1,
+  'books': books,
+  'chapters': chapters,
+  'chapterContents': contents,
+  'sources': [],
+});
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -126,10 +141,8 @@ void main() {
         updatedAt: 1,
       );
       // 另一台很久以前匯出的書架檔：讀到第 1 章、第 3 章是抓失敗的紀錄。
-      final file = jsonEncode({
-        'kind': 'night_reader.bookshelf',
-        'version': 1,
-        'books': [
+      final file = _shelfFile(
+        books: [
           Book(
             bookUrl: url,
             origin: origin,
@@ -139,10 +152,10 @@ void main() {
             durChapterTitle: '一',
           ).toJson(),
         ],
-        'chapters': [
+        chapters: [
           for (final c in toc(['序', '一', '二', '三'])) c.toJson(),
         ],
-        'chapterContents': [
+        contents: [
           ReaderChapterContentEntry(
             contentKey: key(3),
             origin: origin,
@@ -154,8 +167,7 @@ void main() {
             updatedAt: 2,
           ).toJson(),
         ],
-        'sources': [],
-      });
+      );
 
       final result = await BookshelfExchangeService().importFromText(file);
 
@@ -171,10 +183,8 @@ void main() {
 
   test('a new book from the file joins the shelf with its chapters and only '
       'its downloaded text', () async {
-    final file = jsonEncode({
-      'kind': 'night_reader.bookshelf',
-      'version': 1,
-      'books': [
+    final file = _shelfFile(
+      books: [
         Book(
           bookUrl: url,
           origin: origin,
@@ -182,10 +192,10 @@ void main() {
           chapterIndex: 1,
         ).toJson(),
       ],
-      'chapters': [
+      chapters: [
         for (final c in toc(['序', '一'])) c.toJson(),
       ],
-      'chapterContents': [
+      contents: [
         for (final (i, status) in [
           ReaderChapterContentStatus.ready,
           ReaderChapterContentStatus.failed,
@@ -201,8 +211,7 @@ void main() {
             updatedAt: 1,
           ).toJson(),
       ],
-      'sources': [],
-    });
+    );
 
     await BookshelfExchangeService().importFromText(file);
 
@@ -219,14 +228,11 @@ void main() {
     );
   });
 
-  String fileWith(Book book, List<String> titles) => jsonEncode({
-    'kind': 'night_reader.bookshelf',
-    'version': 1,
-    'books': [book.toJson()],
-    'chapters': [for (final c in toc(titles)) c.toJson()],
-    'chapterContents': [],
-    'sources': [],
-  });
+  String fileWith(Book book, List<String> titles) => _shelfFile(
+    books: [book.toJson()],
+    chapters: [for (final c in toc(titles)) c.toJson()],
+    contents: [],
+  );
 
   test('a book on this shelf without a TOC gets the file\'s', () async {
     await BookDao(db).upsert(
@@ -372,13 +378,7 @@ void main() {
   // 書架檔帶正文、不帶圖檔：有插圖的書要排插圖補抓，離線才看得到圖。
   test('text with illustrations from the file is marked for the shelf '
       'download to fetch its pictures', () async {
-    final root = await Directory.systemTemp.createTemp('shelf_file_images');
-    addTearDown(() => root.delete(recursive: true));
-    AppStoragePaths.useRoots((
-      documents: root.path,
-      support: root.path,
-      temporary: root.path,
-    ));
+    await useTempRoots();
     final book = Book(bookUrl: url, origin: origin, name: '有圖');
     ReaderChapterContentEntry entry(int i, String text) =>
         ReaderChapterContentEntry(
@@ -391,19 +391,16 @@ void main() {
           content: text,
           updatedAt: 1,
         );
-    final file = jsonEncode({
-      'kind': 'night_reader.bookshelf',
-      'version': 1,
-      'books': [book.toJson()],
-      'chapters': [
+    final file = _shelfFile(
+      books: [book.toJson()],
+      chapters: [
         for (final c in toc(['一', '二'])) c.toJson(),
       ],
-      'chapterContents': [
+      contents: [
         entry(0, '前文\n<img src="https://i.example/1.png">\n後文').toJson(),
         entry(1, '沒有圖').toJson(),
       ],
-      'sources': [],
-    });
+    );
 
     await BookshelfExchangeService().importFromText(file);
 
@@ -460,13 +457,7 @@ void main() {
         content: '序文',
         updatedAt: 1,
       );
-      final root = await Directory.systemTemp.createTemp('shelf_export');
-      addTearDown(() => root.delete(recursive: true));
-      AppStoragePaths.useRoots((
-        documents: root.path,
-        support: root.path,
-        temporary: root.path,
-      ));
+      await useTempRoots();
 
       final file = await BookshelfExchangeService().exportBookshelf();
       final exported = jsonDecode(await file.readAsString());
@@ -710,13 +701,7 @@ void main() {
           fileFingerprint: 'abc',
         ),
       );
-      final root = await Directory.systemTemp.createTemp('shelf_export');
-      addTearDown(() => root.delete(recursive: true));
-      AppStoragePaths.useRoots((
-        documents: root.path,
-        support: root.path,
-        temporary: root.path,
-      ));
+      await useTempRoots();
 
       final file = await BookshelfExchangeService().exportBookshelf();
       final text = await file.readAsString();
@@ -755,13 +740,7 @@ void main() {
           ),
         );
       }
-      final root = await Directory.systemTemp.createTemp('shelf_export');
-      addTearDown(() => root.delete(recursive: true));
-      AppStoragePaths.useRoots((
-        documents: root.path,
-        support: root.path,
-        temporary: root.path,
-      ));
+      await useTempRoots();
 
       final file = await BookshelfExchangeService().exportBookshelf();
       final rows = (jsonDecode(await file.readAsString()) as List)
@@ -981,4 +960,17 @@ void main() {
       );
     });
   });
+}
+
+extension on BookshelfExchangeService {
+  /// 解析並匯入書架檔 [text]。
+  Future<BookshelfImportResult> importFromText(
+    String text, {
+    void Function(int done, int total)? onSearchProgress,
+    CancelToken? cancelToken,
+  }) async => importFile(
+    await BookshelfExchangeService.parse(text),
+    onSearchProgress: onSearchProgress,
+    cancelToken: cancelToken,
+  );
 }

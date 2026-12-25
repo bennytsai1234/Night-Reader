@@ -75,11 +75,6 @@ class ReaderViewportBridge {
     return saved;
   }
 
-  Future<ReaderLocation?> saveProgressLocation(
-    ReaderLocation location, {
-    bool immediate = true,
-  }) => _saveProgressLocation(location, immediate: immediate);
-
   Future<ReaderLocation?> _saveProgressLocation(
     ReaderLocation location, {
     bool immediate = true,
@@ -88,20 +83,14 @@ class ReaderViewportBridge {
     final normalized = location.normalized(
       chapterCount: _runtime.repository.chapterCount,
     );
-    if (normalized == _runtime.state.committedLocation) {
-      // ReaderLocation equality intentionally describes viewport geometry,
-      // not the persisted content identity. The same chapter/offset can now
-      // point into a new displayText version, so an unchanged viewport must
-      // still pass through ProgressController: it enriches readerAnchorJson
-      // from the exact cached ReaderContent before writing.
-      if (immediate) {
-        await _runtime.progressController.saveImmediately(normalized);
-      } else {
-        _runtime.progressController.schedule(normalized);
-      }
-      return normalized;
+    if (normalized != _runtime.state.committedLocation) {
+      _runtime.commitProgressLocation(normalized);
     }
-    _runtime.commitProgressLocation(normalized);
+    // ReaderLocation equality intentionally describes viewport geometry,
+    // not the persisted content identity. The same chapter/offset can now
+    // point into a new displayText version, so an unchanged viewport must
+    // still pass through ProgressController: it enriches readerAnchorJson
+    // from the exact cached ReaderContent before writing.
     if (immediate) {
       await _runtime.progressController.saveImmediately(normalized);
     } else {
@@ -113,7 +102,7 @@ class ReaderViewportBridge {
   ReaderLocation? _normalizeCapturedLocation(ReaderLocation? location) {
     if (location == null) return null;
     final visualOffset = location.visualOffsetPx;
-    if (!visualOffset.isFinite || visualOffset.isNaN) return null;
+    if (!visualOffset.isFinite) return null;
     if (visualOffset < ReaderLocation.minVisualOffsetPx ||
         visualOffset > ReaderLocation.maxVisualOffsetPx) {
       return null;

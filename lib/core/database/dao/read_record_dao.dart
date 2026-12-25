@@ -50,18 +50,7 @@ class ReadRecordDao extends DatabaseAccessor<AppDatabase>
         startedAt,
         stoppedAt,
       ).entries) {
-        await into(readDays).insert(
-          ReadDaysCompanion.insert(
-            bookName: bookName,
-            day: day,
-            seconds: Value(seconds),
-          ),
-          onConflict: DoUpdate(
-            (old) => ReadDaysCompanion.custom(
-              seconds: old.seconds + Constant(seconds),
-            ),
-          ),
-        );
+        await _addToDay(bookName, day, seconds);
       }
     });
   }
@@ -176,22 +165,26 @@ class ReadRecordDao extends DatabaseAccessor<AppDatabase>
         readDays,
       )..where((t) => t.bookName.equals(from))).get();
       for (final day in oldDays) {
-        await into(readDays).insert(
-          ReadDaysCompanion.insert(
-            bookName: to,
-            day: day.day,
-            seconds: Value(day.seconds),
-          ),
-          onConflict: DoUpdate(
-            (current) => ReadDaysCompanion.custom(
-              seconds: current.seconds + Constant(day.seconds),
-            ),
-          ),
-        );
+        await _addToDay(to, day.day, day.seconds);
       }
       await (delete(readDays)..where((t) => t.bookName.equals(from))).go();
     });
   }
+
+  /// 這本書 [day] 那天的閱讀時間加上 [seconds]。
+  Future<void> _addToDay(String bookName, String day, int seconds) =>
+      into(readDays).insert(
+        ReadDaysCompanion.insert(
+          bookName: bookName,
+          day: day,
+          seconds: Value(seconds),
+        ),
+        onConflict: DoUpdate(
+          (old) => ReadDaysCompanion.custom(
+            seconds: old.seconds + Constant(seconds),
+          ),
+        ),
+      );
 
   Future<void> _addToTotal({
     required String bookName,

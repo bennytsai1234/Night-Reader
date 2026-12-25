@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/native.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/app_database.dart';
@@ -26,6 +25,7 @@ import 'package:path_provider_platform_interface/path_provider_platform_interfac
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../test_helper.dart';
+import '../../support/opener.dart';
 
 class _DirPathProvider extends PathProviderPlatform {
   _DirPathProvider(this.path);
@@ -37,6 +37,13 @@ class _DirPathProvider extends PathProviderPlatform {
 
   @override
   Future<String?> getApplicationSupportPath() async => p.join(path, 'support');
+}
+
+class _UnreadableShelf extends BookDao {
+  _UnreadableShelf(super.db);
+
+  @override
+  Future<List<Book>> getInBookshelf() async => throw StateError('讀不到書架');
 }
 
 void main() {
@@ -103,7 +110,7 @@ void main() {
     expect(shelf, hasLength(2));
   });
 
-  test('加入書架上已經有的檔：不算新加的，說是已在書架', () async {
+  test('加入書架上已經有的檔：不算新加的，列在已在書架', () async {
     final path = await pick('甲.txt', '第一章 開始\n內容');
     final other = await pick('丙.txt', '第一章 開始\n另一本');
     await provider.importLocalBookPaths([path]);
@@ -112,19 +119,28 @@ void main() {
     expect(again.added, 0);
     expect(again.existing, ['甲']);
     expect(again.failed, isEmpty);
-    expect(
-      localBookImportMessage(
-        added: again.added,
-        failed: again.failed,
-        existing: again.existing,
-      ),
-      '《甲》已在書架',
-    );
 
     final mixed = await provider.importLocalBookPaths([path, other]);
     expect(mixed.added, 1);
     expect(mixed.existing, ['甲']);
     expect(await bookDao.getInBookshelf(), hasLength(2));
+  });
+
+  test('書架讀不出來時說明失敗，不會一直停在載入中', () async {
+    GetIt.instance.unregister<BookDao>();
+    GetIt.instance.registerSingleton<BookDao>(_UnreadableShelf(db));
+    addTearDown(() {
+      GetIt.instance.unregister<BookDao>();
+      GetIt.instance.registerSingleton<BookDao>(bookDao);
+    });
+    final broken = BookshelfProvider();
+    addTearDown(broken.dispose);
+
+    await expectLater(
+      broken.importLocalBookPaths([await pick('甲.txt', '第一章 開始\n內容')]),
+      throwsStateError,
+    );
+    expect(broken.isLoading, isFalse);
   });
 
   test('多選匯入失敗的檔名後面帶原因', () async {
@@ -367,20 +383,15 @@ void main() {
 
   testWidgets('更新的提示框：按「更新」是更新，按「另加一本」或關掉是另加', (tester) async {
     final answers = <bool>[];
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () async => answers.add(
-              await askLocalBookUpdate(
-                context,
-                Book(bookUrl: 'local://連載.txt', name: '連載', author: '某人'),
-              ),
-            ),
-            child: const Text('匯入'),
-          ),
+    await pumpOpener(
+      tester,
+      (context) async => answers.add(
+        await askLocalBookUpdate(
+          context,
+          Book(bookUrl: 'local://連載.txt', name: '連載', author: '某人'),
         ),
       ),
+      label: '匯入',
     );
 
     for (final label in ['更新', '另加一本']) {

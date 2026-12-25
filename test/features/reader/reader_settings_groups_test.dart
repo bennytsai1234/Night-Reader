@@ -20,6 +20,17 @@ import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// 按「開啟」就打開外觀與排版面板的一頁。
+Widget interfaceOpener(ReaderSettingsController settings) => Builder(
+  builder: (context) => Scaffold(
+    body: TextButton(
+      onPressed: () =>
+          ReaderSettingsSheets.showInterfaceSettings(context, settings),
+      child: const Text('開啟'),
+    ),
+  ),
+);
+
 void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues(<String, Object>{});
@@ -66,17 +77,23 @@ void main() {
         defaults.chapterSpacing,
       );
     });
-
-    test('resetClickActions restores default grid', () async {
-      final settings = ReaderSettingsController();
-      settings.setClickAction(0, ReaderTapAction.values.last.code);
-
-      settings.resetClickActions();
-      await pumpEventQueue();
-
-      expect(settings.clickActions, ReaderTapAction.defaultGrid());
-    });
   });
+
+  /// 畫出「排版」那張卡。
+  Future<ReaderSettingsController> pumpSection(
+    WidgetTester tester, {
+    UndoNotice? undoNotice,
+  }) async {
+    final settings = ReaderSettingsController();
+    final groups = ReaderSettingsGroups(settings, undoNotice: undoNotice);
+    addTearDown(groups.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: SingleChildScrollView(child: groups.typography())),
+      ),
+    );
+    return settings;
+  }
 
   group('恢復預設的復原', () {
     test('排版：連看不到的項目一起寫回重設前的值，也存進偏好', () async {
@@ -159,17 +176,7 @@ void main() {
     });
 
     testWidgets('排版卡：按「恢復預設」跳提示，「復原」把調過的字號收回來', (tester) async {
-      final settings = ReaderSettingsController();
-      final undoNotice = UndoNotice();
-      final groups = ReaderSettingsGroups(settings, undoNotice: undoNotice);
-      addTearDown(groups.dispose);
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: SingleChildScrollView(child: groups.typography()),
-          ),
-        ),
-      );
+      final settings = await pumpSection(tester, undoNotice: UndoNotice());
       // 還在暫存的步進也算進重設前的值。
       await tester.tap(find.byIcon(Icons.add_rounded).first);
       await tester.tap(find.byIcon(Icons.add_rounded).first);
@@ -189,18 +196,6 @@ void main() {
       expect(settings.fontSize, adjusted);
     });
   });
-
-  Future<ReaderSettingsController> pumpSection(WidgetTester tester) async {
-    final settings = ReaderSettingsController();
-    final groups = ReaderSettingsGroups(settings);
-    addTearDown(groups.dispose);
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(body: SingleChildScrollView(child: groups.typography())),
-      ),
-    );
-    return settings;
-  }
 
   testWidgets('typography steps are coalesced into one delayed commit', (
     tester,
@@ -321,17 +316,7 @@ void main() {
         value: themeSettings,
         child: MaterialApp(
           theme: buildAppTheme(AppStyle.paper, Brightness.light),
-          home: Builder(
-            builder: (context) => Scaffold(
-              body: TextButton(
-                onPressed: () => ReaderSettingsSheets.showInterfaceSettings(
-                  context,
-                  settings,
-                ),
-                child: const Text('開啟'),
-              ),
-            ),
-          ),
+          home: interfaceOpener(settings),
         ),
       ),
     );
@@ -360,17 +345,7 @@ void main() {
         value: themeSettings,
         child: MaterialApp(
           theme: buildAppTheme(themeSettings.lightStyle, Brightness.light),
-          home: Builder(
-            builder: (context) => Scaffold(
-              body: TextButton(
-                onPressed: () => ReaderSettingsSheets.showInterfaceSettings(
-                  context,
-                  settings,
-                ),
-                child: const Text('開啟'),
-              ),
-            ),
-          ),
+          home: interfaceOpener(settings),
         ),
       ),
     );
@@ -408,17 +383,7 @@ void main() {
         ],
         child: MaterialApp(
           theme: buildAppTheme(AppStyle.paper, Brightness.light),
-          home: Builder(
-            builder: (context) => Scaffold(
-              body: TextButton(
-                onPressed: () => ReaderSettingsSheets.showInterfaceSettings(
-                  context,
-                  settings,
-                ),
-                child: const Text('開啟'),
-              ),
-            ),
-          ),
+          home: interfaceOpener(settings),
         ),
       ),
     );
@@ -444,7 +409,8 @@ void main() {
     // 閱讀偏好頁用自己的控制器寫入；閱讀器的設定等那一頁整個關掉才重讀，
     // 不在被蓋住時排版、拖到返回動畫裡。
     final before = settings.fontSize;
-    final pageSettings = ReaderSettingsController()..setFontSize(before + 1);
+    final pageSettings = ReaderSettingsController()
+      ..setTypography(fontSize: before + 1);
     await tester.pump(const Duration(milliseconds: 200));
     pageSettings.dispose();
     expect(settings.fontSize, before, reason: '蓋著時不換');

@@ -1,13 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:night_reader/features/reader/screen/sync_hint.dart';
 import 'package:night_reader/features/reader/features/menu/reader_failure_layer.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/features/comic_reader/comic_page_view.dart';
 import 'package:flutter/services.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
-import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/core/comic/comic_chapter_download.dart';
 import 'package:night_reader/core/comic/comic_chapter_numbers.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
@@ -131,7 +131,7 @@ enum _Paper {
 }
 
 class _ComicReaderPageState extends State<ComicReaderPage>
-    with TickerProviderStateMixin
+    with TickerProviderStateMixin, SyncHint<ComicReaderPage, ComicLocation>
     implements ReaderExitFlowDelegate {
   static const Duration _saveDelay = Duration(milliseconds: 400);
 
@@ -206,13 +206,6 @@ class _ComicReaderPageState extends State<ComicReaderPage>
   );
   ComicLocation? _location;
 
-  /// 問要不要跳到另一台進度時畫面停在的位置；一捲動、打開選單就收起提示。
-  ComicLocation? _syncHintAt;
-
-  NoticeHandle? _syncHintNotice;
-
-  static const String _syncHintFallback = '另一台讀到較新的地方';
-
   ComicLocation get _readingLocation {
     final model = _model;
     return _location ??
@@ -230,7 +223,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
     flush: _flush,
     titles: () => [for (final chapter in _chapters) chapter.title],
     ids: () => [for (final chapter in _chapters) chapter.url],
-    jumpTo: _jumpToSynced,
+    jumpTo: _jumpToLanding,
     onProgressSuggestion: _showSyncHint,
     resumes: widget.startChapter == null,
     busy: () => _autoScrolling.value,
@@ -259,7 +252,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
     }
     _strip.onAutoScrollStopped = () => _autoScrolling.value = false;
     _menu.controlsVisible.addListener(() {
-      if (_menu.controlsVisible.value) _dismissSyncHint();
+      if (_menu.controlsVisible.value) dismissSyncHint();
       final behind = _menuBehind;
       if (_menu.controlsVisible.value && behind != null) {
         _refreshProgress(behind.chapterIndex, behind.pageIndex);
@@ -285,7 +278,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
 
   @override
   void dispose() {
-    _syncHintNotice?.close();
+    dismissSyncHint();
     // 存好最後的位置再上傳（[ComicProgressSync.dispose] 會先 flush）。
     _sync.dispose();
     _inUse.release();
@@ -645,8 +638,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
     _menu.dismissControls();
   }
 
-  void _jumpTo(int chapterIndex, {int pageIndex = 0}) =>
-      unawaited(_jumpToLanding(chapterIndex, pageIndex));
+  void _jumpTo(int chapterIndex) => unawaited(_jumpToLanding(chapterIndex, 0));
 
   /// 紙蓋滿後跳到第 [chapterIndex] 話第 [pageIndex] 張，傳回錨點有沒有落在
   /// 那一話那一張；紙蓋著時又跳了別處、或那一話載不下來是 false。
@@ -679,10 +671,6 @@ class _ComicReaderPageState extends State<ComicReaderPage>
     unawaited(_jumpModel(_currentChapter.value, page));
   }
 
-  /// 跳到另一台的位置，傳回錨點有沒有落在那一話那一張。
-  Future<bool> _jumpToSynced(int chapterIndex, int pageIndex) =>
-      _jumpToLanding(chapterIndex, pageIndex);
-
   /// 上一話、下一話：跳過分卷標題與付費章節（[BookChapter.isSkippedWhenReading]）。
   /// 這一側沒有能讀的話時，還有付費章節就是都要付費（ADR 0057），不然就是
   /// 到頭了。
@@ -713,29 +701,16 @@ class _ComicReaderPageState extends State<ComicReaderPage>
   void _showSyncHint(Future<void> Function() jump, String? chapterTitle) {
     final at = _sync.current();
     if (!mounted || at == null) return;
-    final title = chapterTitle?.trim() ?? '';
-    _syncHintAt = at;
-    _syncHintNotice?.close();
-    _syncHintNotice = AppNotice.maybeOf(context)?.syncHint(
-      title.isEmpty ? _syncHintFallback : '另一台讀到：$title',
-      action: (label: context.ui('跳過去'), onPressed: () => unawaited(jump())),
-      resume: true,
-    );
-  }
-
-  void _dismissSyncHint() {
-    _syncHintAt = null;
-    _syncHintNotice?.close();
-    _syncHintNotice = null;
+    offerSyncJump(at, jump, chapterTitle);
   }
 
   void _dismissSyncHintIfMoved() {
-    final hintAt = _syncHintAt;
+    final hintAt = syncHintAt;
     final now = _sync.current();
     if (hintAt != null &&
         now != null &&
         !ComicProgressSync.sameSpot(now, hintAt)) {
-      _dismissSyncHint();
+      dismissSyncHint();
     }
   }
 
@@ -1373,7 +1348,6 @@ class _ComicReaderPageState extends State<ComicReaderPage>
                 // 本地漫畫同本地書寫「本地」（ADR 0059），不能點。
                 originName: _book.isLocal ? '本地' : _book.originName,
                 onOpenOrigin: _book.isLocal ? null : _openChapterWeb,
-                showReadTitleAddition: true,
                 onBack: () => unawaited(_exit()),
                 onMore: () => unawaited(_showMore()),
               ),

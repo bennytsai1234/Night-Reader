@@ -9,6 +9,8 @@ import 'package:night_reader/features/about/release_notes_page.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/opener.dart';
+
 class _FakeService extends AppUpdateService {
   _FakeService(this.results)
     : super(dio: Dio(), currentVersionLoader: () async => '0.3.3');
@@ -339,26 +341,17 @@ void main() {
         _page(_versions(87, 12), last: true),
       ]);
       // 不關動畫：換頁動畫要真的播，清單才走進場骨架那條路。
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Builder(
-            builder: (context) => Scaffold(
-              body: Center(
-                child: TextButton(
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => ReleaseNotesPage(
-                        service: service,
-                        preferences: UpdatePreferences(),
-                      ),
-                    ),
-                  ),
-                  child: const Text('開啟'),
-                ),
-              ),
+      await pumpOpener(
+        tester,
+        (context) => Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => ReleaseNotesPage(
+              service: service,
+              preferences: UpdatePreferences(),
             ),
           ),
         ),
+        label: '開啟',
       );
       // 底部的小轉圈一直轉，pumpAndSettle 等不完：一幀一幀推三秒（進場一段接
       // 一段、各等一幀，步子太大走不完）。

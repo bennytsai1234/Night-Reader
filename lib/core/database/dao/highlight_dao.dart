@@ -1,13 +1,11 @@
-import 'dart:math' as math;
-
 import 'package:drift/drift.dart';
 
-import '../../models/book/chapter_alignment.dart';
 import '../../models/book/book_chapter.dart';
 import '../../models/reading/highlight.dart';
 import '../tables/app_tables.dart';
 import '../app_database.dart';
 import 'bookmark_dao.dart';
+import 'saved_place.dart';
 
 part 'highlight_dao.g.dart';
 
@@ -46,24 +44,12 @@ class HighlightDao extends DatabaseAccessor<AppDatabase>
 
   /// 新增一個標註，傳回存進去的那筆（編號照 [BookmarkDao.newId] 配）。
   Future<Highlight> add(Highlight highlight) => transaction(() async {
-    final maxId = highlights.id.max();
-    final largest =
-        await (selectOnly(
-          highlights,
-        )..addColumns([maxId])).map((row) => row.read(maxId)).getSingle() ??
-        0;
     final saved = highlight.copyWith(
-      id: BookmarkDao.newId(
-        DateTime.now().millisecondsSinceEpoch,
-        largest,
-        _random,
-      ),
+      id: await BookmarkDao.nextId(db, highlights, highlights.id),
     );
     await into(highlights).insert(saved.toInsertable());
     return saved;
   });
-
-  static final math.Random _random = math.Random();
 
   Future<void> upsertAll(List<Highlight> items) => batch(
     (b) => b.insertAllOnConflictUpdate(
@@ -127,44 +113,29 @@ class HighlightDao extends DatabaseAccessor<AppDatabase>
                   t.bookName.equals(fromName) & t.bookAuthor.equals(fromAuthor),
             ))
             .get();
-    // 記下的序號換成舊書目錄（[fromReversed]）裡的序號：記下時的方向不同
-    // 就從另一頭數。
-    int oldTocIndex(int index, bool? counted) =>
-        counted != null &&
-            counted != fromReversed &&
-            index >= 0 &&
-            index < oldTotalCount
-        ? oldTotalCount - 1 - index
-        : index;
-    final moved = <Highlight>[];
-    for (final item in items) {
-      var next = item.copyWith(
-        bookName: toName,
-        bookAuthor: toAuthor,
-        tocReversed: item.tocReversed ?? fromReversed,
-      );
-      if (chapters.isNotEmpty) {
-        final index = alignChapterIndex(
-          oldIndex: oldTocIndex(item.chapterIndex, item.tocReversed),
-          oldTitle: item.chapterTitle,
-          oldTotalCount: oldTotalCount,
-          newChapters: chapters,
-        );
-        next = next.copyWith(
-          chapterIndex: index,
-          chapterTitle: chapters[index].title,
-          tocReversed: toReversed,
-        );
-      }
-      if (next.bookName == item.bookName &&
-          next.bookAuthor == item.bookAuthor &&
-          next.chapterIndex == item.chapterIndex &&
-          next.chapterTitle == item.chapterTitle &&
-          next.tocReversed == item.tocReversed) {
-        continue;
-      }
-      moved.add(next);
-    }
+    final moved = moveSavedPlaces(
+      items,
+      placeOf: (item) => (
+        bookName: item.bookName,
+        bookAuthor: item.bookAuthor,
+        chapterIndex: item.chapterIndex,
+        chapterTitle: item.chapterTitle,
+        tocReversed: item.tocReversed,
+      ),
+      withPlace: (item, place) => item.copyWith(
+        bookName: place.bookName,
+        bookAuthor: place.bookAuthor,
+        chapterIndex: place.chapterIndex,
+        chapterTitle: place.chapterTitle,
+        tocReversed: place.tocReversed,
+      ),
+      toName: toName,
+      toAuthor: toAuthor,
+      oldTotalCount: oldTotalCount,
+      fromReversed: fromReversed,
+      toReversed: toReversed,
+      chapters: chapters,
+    );
     if (moved.isNotEmpty) await upsertAll(moved);
   }
 }

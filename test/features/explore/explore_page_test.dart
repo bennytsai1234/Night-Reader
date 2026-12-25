@@ -80,6 +80,33 @@ class _SlowPrefs extends Fake implements SharedPreferences {
 }
 
 void main() {
+  /// 書源分類常見的字數與數量，一屏放得下。
+  const labels = [
+    '全 部',
+    '男点击',
+    '女点击',
+    '收藏榜',
+    '推荐榜',
+    '玄幻奇幻',
+    '武侠仙侠',
+    '都市生活',
+    '历史军事',
+    '网游竞技',
+    '科幻未来',
+    '恐怖悬疑',
+    '二次元',
+    '古代言情',
+    '现代言情',
+    '幻想奇缘',
+    '浪漫青春',
+    '网络情缘',
+    '科幻空间',
+    '鬼怪灵异',
+    'N次元',
+    '言情美女',
+    '其他类型',
+  ];
+
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     getIt.registerSingleton<SharedPreferences>(
@@ -605,31 +632,6 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    const labels = [
-      '全 部',
-      '男点击',
-      '女点击',
-      '收藏榜',
-      '推荐榜',
-      '玄幻奇幻',
-      '武侠仙侠',
-      '都市生活',
-      '历史军事',
-      '网游竞技',
-      '科幻未来',
-      '恐怖悬疑',
-      '二次元',
-      '古代言情',
-      '现代言情',
-      '幻想奇缘',
-      '浪漫青春',
-      '网络情缘',
-      '科幻空间',
-      '鬼怪灵异',
-      'N次元',
-      '言情美女',
-      '其他类型',
-    ];
     final provider = ExploreProvider(
       sourceDao: _FakeSourceDao([
         BookSource(
@@ -774,31 +776,6 @@ void main() {
   testWidgets('lazy category rows keep the measured Legado line breaks', (
     tester,
   ) async {
-    const labels = [
-      '全 部',
-      '男点击',
-      '女点击',
-      '收藏榜',
-      '推荐榜',
-      '玄幻奇幻',
-      '武侠仙侠',
-      '都市生活',
-      '历史军事',
-      '网游竞技',
-      '科幻未来',
-      '恐怖悬疑',
-      '二次元',
-      '古代言情',
-      '现代言情',
-      '幻想奇缘',
-      '浪漫青春',
-      '网络情缘',
-      '科幻空间',
-      '鬼怪灵异',
-      'N次元',
-      '言情美女',
-      '其他类型',
-    ];
     final kinds = [
       for (var index = 0; index < labels.length; index++)
         ExploreKind(title: labels[index], url: 'https://k$index.example'),

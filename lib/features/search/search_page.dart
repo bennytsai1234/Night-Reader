@@ -234,21 +234,15 @@ class _SearchViewState extends State<SearchView> {
       (cover: provider.coverOf(book), inShelf: provider.isInBookshelf(book)),
   ];
 
-  static bool _sameBooks(List<SearchBook> before, List<SearchBook> after) =>
-      listEquals(before, after);
-
-  static bool _sameRowMeta(List<_RowMeta> before, List<_RowMeta> after) =>
-      listEquals(before, after);
-
   /// 每次 provider 通知先比對畫面上真的會跟著變的東西；結果批次與列資料
   /// 先排隊、等 [_motion] 播完才換上，不讓新一批結果落在上一批的淡入裡。
   void _onProviderChanged() {
     final books = _provider.results;
-    final resultsChanged = !_sameBooks(books, _shownResults);
+    final resultsChanged = !listEquals(books, _shownResults);
     final metaChanged =
         !resultsChanged &&
         _shownResults.isNotEmpty &&
-        !_sameRowMeta(_rowMeta, _rowMetaOf(_provider, _shownResults));
+        !listEquals(_rowMeta, _rowMetaOf(_provider, _shownResults));
 
     if (!resultsChanged) {
       // 最新的結果就是畫面上的（例如篩選回原樣）：排隊中的批次已經過時。
@@ -586,6 +580,12 @@ class _SearchViewState extends State<SearchView> {
       );
     }
 
+    final searchAll = AppStateAction(
+      label: '切換至全部書源',
+      icon: Icons.public_rounded,
+      onPressed: () =>
+          provider.updateSearchScope(provider.searchScope..updateAll()),
+    );
     if (provider.lastSearchKey.isNotEmpty && provider.totalSources == 0) {
       final scoped = !provider.searchScope.isAll;
       // 照類別搜時（頁首有類別膠囊）寫出是哪一類的書源。
@@ -596,13 +596,7 @@ class _SearchViewState extends State<SearchView> {
         icon: Icons.source_outlined,
         title: scoped ? '目前範圍沒有可搜尋的$sources' : '尚未加入可搜尋的書源',
         actions: [
-          if (scoped)
-            AppStateAction(
-              label: '切換至全部書源',
-              icon: Icons.public_rounded,
-              onPressed: () =>
-                  provider.updateSearchScope(provider.searchScope..updateAll()),
-            ),
+          if (scoped) searchAll,
           AppStateAction(
             label: '管理書源',
             icon: Icons.source_outlined,
@@ -626,13 +620,7 @@ class _SearchViewState extends State<SearchView> {
             icon: Icons.tune_rounded,
             onPressed: provider.togglePrecisionSearch,
           ),
-        if (!provider.searchScope.isAll)
-          AppStateAction(
-            label: '切換至全部書源',
-            icon: Icons.public_rounded,
-            onPressed: () =>
-                provider.updateSearchScope(provider.searchScope..updateAll()),
-          ),
+        if (!provider.searchScope.isAll) searchAll,
       ];
       return AppStateView(
         icon: Icons.search_off,

@@ -142,19 +142,9 @@ final class ComicChapterContents {
       return Isolate.run(() => _inflateEntry(path, name, entry, _limits));
     }
     if (entry.compressedSize > _limits.maxEntryBytes) {
-      throw ArchiveLimitException(
-        '壓縮檔裡的「$name」解開後超過 '
-        '${archiveSizeLabel(_limits.maxEntryBytes)} 上限',
-      );
+      throw _tooLarge(name, _limits);
     }
-    final bytes = await _readRange(file, entry.offset, entry.compressedSize);
-    if (bytes != null && bytes.length > _limits.maxEntryBytes) {
-      throw ArchiveLimitException(
-        '壓縮檔裡的「$name」解開後超過 '
-        '${archiveSizeLabel(_limits.maxEntryBytes)} 上限',
-      );
-    }
-    return bytes;
+    return _readRange(file, entry.offset, entry.compressedSize);
   }
 
   static Future<Uint8List?> _readRange(
@@ -186,10 +176,7 @@ final class ComicChapterContents {
   ) {
     if (entry.compressedSize > limits.maxEntryBytes ||
         entry.size > limits.maxEntryBytes) {
-      throw ArchiveLimitException(
-        '壓縮檔裡的「$name」解開後超過 '
-        '${archiveSizeLabel(limits.maxEntryBytes)} 上限',
-      );
+      throw _tooLarge(name, limits);
     }
     final RandomAccessFile handle;
     try {
@@ -205,12 +192,6 @@ final class ComicChapterContents {
       handle.closeSync();
     }
     if (raw.length != entry.compressedSize) return null;
-    if (raw.length > limits.maxEntryBytes) {
-      throw ArchiveLimitException(
-        '壓縮檔裡的「$name」解開後超過 '
-        '${archiveSizeLabel(limits.maxEntryBytes)} 上限',
-      );
-    }
     final bytes = inflateBounded(raw, limit: limits, name: name);
     return bytes.length == entry.size ? bytes : null;
   }
@@ -297,7 +278,7 @@ abstract final class ComicChapterFiles {
     ArchiveLimit limits = ArchiveLimits.comic,
     ArchiveReadBudget? budget,
   }) => isArchive(path)
-      ? _archivePages(path, limits, budget)
+      ? _archiveIndex(path, limits, budget).$1
       : _directoryPages(path);
 
   static List<ComicPage> _directoryPages(String path) {
@@ -316,12 +297,6 @@ abstract final class ComicChapterFiles {
         _pageWithSize(name, ImageSize.ofFile(p.join(path, name))),
     ];
   }
-
-  static List<ComicPage> _archivePages(
-    String path,
-    ArchiveLimit limits,
-    ArchiveReadBudget? budget,
-  ) => _archiveIndex(path, limits, budget).$1;
 
   /// CBZ 依序的每一張圖，以及每張圖的資料在檔案裡的哪一段（讀不了那一段的
   /// 不列：加密的、不是「不壓縮」或 Deflate 的）。
@@ -510,13 +485,7 @@ abstract final class ComicChapterFiles {
   ];
 
   static bool _hasImageMagic(Uint8List b) {
-    bool starts(List<int> magic, [int at = 0]) {
-      if (b.length < at + magic.length) return false;
-      for (var i = 0; i < magic.length; i++) {
-        if (b[at + i] != magic[i]) return false;
-      }
-      return true;
-    }
+    bool starts(List<int> magic, [int at = 0]) => hasBytesAt(b, magic, at);
 
     return starts(const [0xFF, 0xD8, 0xFF]) || // JPEG
         starts(const [0x89, 0x50, 0x4E, 0x47]) || // PNG
@@ -597,3 +566,18 @@ abstract final class ComicChapterFiles {
     return x.compareTo(y);
   }
 }
+
+/// [bytes] 從第 [at] 個位元組起是不是 [magic]（認檔頭用）。
+bool hasBytesAt(Uint8List bytes, List<int> magic, int at) {
+  if (bytes.length < at + magic.length) return false;
+  for (var i = 0; i < magic.length; i++) {
+    if (bytes[at + i] != magic[i]) return false;
+  }
+  return true;
+}
+
+ArchiveLimitException _tooLarge(String name, ArchiveLimit limits) =>
+    ArchiveLimitException(
+      '壓縮檔裡的「$name」解開後超過 '
+      '${archiveSizeLabel(limits.maxEntryBytes)} 上限',
+    );

@@ -20,10 +20,6 @@ final class ReaderTtsHighlightFollower {
   ReaderTtsHighlight? _pendingHighlight;
   bool _following = false;
 
-  ReaderTtsHighlight? get lastFollowedHighlight => _lastFollowedHighlight;
-  ReaderTtsHighlight? get pendingHighlight => _pendingHighlight;
-  bool get isFollowing => _following;
-
   void update(ReaderTtsHighlight? highlight) {
     if (highlight == null || !highlight.isValid) {
       _currentHighlight = null;

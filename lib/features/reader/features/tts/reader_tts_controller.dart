@@ -32,11 +32,8 @@ const String noAudioFocusNotice = '通話中或其他聲音正在播放，朗讀
 const String noTtsEngineNotice = '沒有可用的朗讀引擎';
 
 abstract class ReaderTtsEngine extends ChangeNotifier {
-  bool get isPlaying;
   double get rate;
-  double get pitch;
   String? get language;
-  String get currentSpokenText;
 
   /// 每念完一段送出一次，帶著那一段的序號（[speak] 的 `speechId`）。
   Stream<int> get completions;
@@ -50,7 +47,6 @@ abstract class ReaderTtsEngine extends ChangeNotifier {
   Future<void> speak(String text, {required int speechId});
   Future<void> stop();
   Future<void> setRate(double value);
-  Future<void> setPitch(double value);
   Future<void> setLanguage(String value);
 }
 
@@ -63,19 +59,10 @@ class ReaderSystemTtsEngine extends ReaderTtsEngine {
   final TTSService _service;
 
   @override
-  bool get isPlaying => _service.isPlaying;
-
-  @override
   double get rate => _service.rate;
 
   @override
-  double get pitch => _service.pitch;
-
-  @override
   String? get language => _service.language;
-
-  @override
-  String get currentSpokenText => _service.currentSpokenText;
 
   @override
   Stream<int> get completions => _service.completions;
@@ -95,9 +82,6 @@ class ReaderSystemTtsEngine extends ReaderTtsEngine {
 
   @override
   Future<void> setRate(double value) => _service.setRate(value);
-
-  @override
-  Future<void> setPitch(double value) => _service.setPitch(value);
 
   @override
   Future<void> setLanguage(String value) => _service.setLanguage(value);
@@ -182,9 +166,6 @@ class ReaderTtsController extends ChangeNotifier
 
   @override
   double get rate => _tts.rate;
-
-  @override
-  double get pitch => _tts.pitch;
 
   String? get language => _tts.language;
 
@@ -470,15 +451,6 @@ class ReaderTtsController extends ChangeNotifier
     // 失敗時也要通知面板顯示還原後的值。
     try {
       await _tts.setRate(value);
-    } finally {
-      notifyListeners();
-    }
-  }
-
-  @override
-  Future<void> setPitch(double value) async {
-    try {
-      await _tts.setPitch(value);
     } finally {
       notifyListeners();
     }

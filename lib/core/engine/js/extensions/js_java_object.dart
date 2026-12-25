@@ -42,12 +42,11 @@ extension JsJavaObject on JsExtensionsBase {
           return this.length ? this[this.length - 1] : null;
         });
         hide('isEmpty', function() { return this.length === 0; });
-        hide('contains', function(value) {
-          for (var i = 0; i < this.length; i++) {
-            if (__lrJavaEquals(this[i], value)) return true;
-          }
-          return false;
-        });
+        hide('contains', function(value) { return __lrJavaIndexOf(this, value) >= 0; });
+        if (!jsArray) {
+          hide('indexOf', function(value) { return __lrJavaIndexOf(this, value); });
+          hide('lastIndexOf', function(value) { return __lrJavaLastIndexOf(this, value); });
+        }
         hide('toArray', function() { return this.slice(); });
         hide('iterator', function() { return __lrJavaIterator(this); });
         hide('subList', function(from, to) { return __lrSubList(this, from, to); });
@@ -64,6 +63,30 @@ extension JsJavaObject on JsExtensionsBase {
         if (aText || bText) return aText && bText && String(a) === String(b);
         if (typeof a === 'object' && typeof a.equals === 'function') return !!a.equals(b);
         return a === b;
+      }
+
+      /// Java 清單的 indexOf、lastIndexOf：照 equals 比，找不到是 -1。找文字
+      /// 先用原生的比，長清單才不會每一項都呼叫一次函式。
+      function __lrJavaIndexOf(list, value) {
+        if (value instanceof JavaString) value = String(value);
+        var end = list.length, at = -1;
+        if (typeof value === 'string') {
+          at = Array.prototype.indexOf.call(list, value);
+          if (at >= 0) end = at;
+          for (var i = 0; i < end; i++) {
+            var item = list[i];
+            if (typeof item === 'object' && item instanceof JavaString && String(item) === value) return i;
+          }
+          return at;
+        }
+        for (var j = 0; j < end; j++) if (__lrJavaEquals(list[j], value)) return j;
+        return -1;
+      }
+      function __lrJavaLastIndexOf(list, value) {
+        for (var i = list.length - 1; i >= 0; i--) {
+          if (__lrJavaEquals(list[i], value)) return i;
+        }
+        return -1;
       }
 
       /// List.subList：原清單 [from, to) 那一段，讀寫、清空都落在原清單上
@@ -227,6 +250,15 @@ extension JsJavaObject on JsExtensionsBase {
           }
           return normalized;
         }
+        function splitUrl(rawUrl) {
+          var match = String(rawUrl).match(/^(https?:\/\/[^\/]+)(\/[^?#]*)?(\?[^#]*)?/i);
+          if (!match) return null;
+          return {
+            origin: match[1],
+            path: match[2] || '/',
+            query: match[3] || ''
+          };
+        }
         function getHeader(name) {
           if (!res || !name) return '';
           var target = String(name).toLowerCase();
@@ -236,15 +268,6 @@ extension JsJavaObject on JsExtensionsBase {
               var redirectValue = String(lastRedirect);
               if (/^https?:\/\//i.test(redirectValue) && res.requestUrl) {
                 try {
-                  function splitUrl(rawUrl) {
-                    var match = String(rawUrl).match(/^(https?:\/\/[^\/]+)(\/[^?#]*)?(\?[^#]*)?/i);
-                    if (!match) return null;
-                    return {
-                      origin: match[1],
-                      path: match[2] || '/',
-                      query: match[3] || ''
-                    };
-                  }
                   var requestUrl = splitUrl(res.requestUrl);
                   var redirectUrl = splitUrl(redirectValue);
                   if (requestUrl && redirectUrl && requestUrl.origin === redirectUrl.origin) {
@@ -278,15 +301,6 @@ extension JsJavaObject on JsExtensionsBase {
           }
           if (target === 'location' && res.url && res.requestUrl && res.url !== res.requestUrl) {
             try {
-              function splitUrl(rawUrl) {
-                var match = String(rawUrl).match(/^(https?:\/\/[^\/]+)(\/[^?#]*)?(\?[^#]*)?/i);
-                if (!match) return null;
-                return {
-                  origin: match[1],
-                  path: match[2] || '/',
-                  query: match[3] || ''
-                };
-              }
               var requestUrl = splitUrl(res.requestUrl);
               var finalUrl = splitUrl(res.url);
               if (requestUrl && finalUrl && requestUrl.origin === finalUrl.origin) {
@@ -1217,22 +1231,13 @@ extension JsJavaObject on JsExtensionsBase {
         return this._value.replace(pattern, replacement);
       };
       JavaString.prototype.replaceAll = function(pattern, replacement) {
-        if (typeof globalThis.__lrJavaReplaceAll === 'function') {
-          return globalThis.__lrJavaReplaceAll(this._value, pattern, replacement);
-        }
-        return this._value.replace(pattern, replacement);
+        return globalThis.__lrJavaReplaceAll(this._value, pattern, replacement);
       };
       JavaString.prototype.replaceFirst = function(pattern, replacement) {
-        if (typeof globalThis.__lrJavaReplaceFirst === 'function') {
-          return globalThis.__lrJavaReplaceFirst(this._value, pattern, replacement);
-        }
-        return this._value.replace(pattern, replacement);
+        return globalThis.__lrJavaReplaceFirst(this._value, pattern, replacement);
       };
       JavaString.prototype.match = function(pattern) {
-        if (typeof globalThis.__lrJavaMatch === 'function') {
-          return globalThis.__lrJavaMatch(this._value, pattern);
-        }
-        return this._value.match(pattern);
+        return globalThis.__lrJavaMatch(this._value, pattern);
       };
       JavaString.prototype.contains = function(value) {
         return this._value.indexOf(value) !== -1;

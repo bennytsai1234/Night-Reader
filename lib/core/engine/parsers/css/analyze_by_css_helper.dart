@@ -4,22 +4,9 @@ import 'package:night_reader/core/engine/parsers/jsoup_base_uri.dart';
 import 'package:night_reader/core/engine/parsers/jsoup_text.dart';
 
 import 'analyze_by_css_base.dart';
-import 'analyze_by_css_support.dart';
 
 /// AnalyzeByCss 的私有輔助邏輯擴展
 extension AnalyzeByCssHelper on AnalyzeByCssBase {
-  List<Element> getElementsSingle(Element temp, String rule) {
-    final single = ElementsSingle();
-    return single.getElementsSingle(temp, rule);
-  }
-
-  String getElementData(Element element) {
-    if (element.localName == 'script' || element.localName == 'style') {
-      return element.innerHtml;
-    }
-    return element.innerHtml;
-  }
-
   List<String> getResultLast(List<Element> elements, String lastRule) {
     final textS = <String>[];
     String attrName = lastRule;
@@ -59,8 +46,9 @@ extension AnalyzeByCssHelper on AnalyzeByCssBase {
         final buffer = StringBuffer();
         for (final el in elements) {
           final clone = el.clone(true);
-          clone.querySelectorAll('script').forEach((node) => node.remove());
-          clone.querySelectorAll('style').forEach((node) => node.remove());
+          clone
+              .querySelectorAll('script, style')
+              .forEach((node) => node.remove());
           buffer.write(clone.outerHtml);
         }
         final html = buffer.toString();
@@ -110,15 +98,13 @@ extension AnalyzeByCssHelper on AnalyzeByCssBase {
     final nodeBaseUri = nodeBaseUriOf(el);
     if (nodeBaseUri.isNotEmpty) {
       final base = Uri.tryParse(nodeBaseUri);
-      if (base == null || !base.hasScheme) return null;
-      try {
-        return base.resolve(value).toString();
-      } on FormatException {
-        return null;
-      }
+      return base != null && base.hasScheme ? _resolve(base, value) : null;
     }
     final base = _documentBase(el);
-    if (base == null) return null;
+    return base == null ? null : _resolve(base, value);
+  }
+
+  static String? _resolve(Uri base, String value) {
     try {
       return base.resolve(value).toString();
     } on FormatException {

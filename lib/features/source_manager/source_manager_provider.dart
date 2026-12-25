@@ -116,11 +116,6 @@ class SourceImportService {
 
   NetworkService get _network => _networkService ??= getIt<NetworkService>();
 
-  /// 解析 JSON 字串為書源列表 (不匯入)
-  List<BookSource> parseSources(String jsonStr) {
-    return parseSourcesDetailed(jsonStr).allSources;
-  }
-
   /// 解析匯入的內容，同 Legado `ImportBookSourceViewModel.importSource`：
   /// 一個物件裡列著 `sourceUrls`（書源檔的網址）時逐一下載，每一份照書源
   /// 陣列解析後接起來。
@@ -163,23 +158,15 @@ class SourceImportService {
     return null;
   }
 
-  Future<ParsedSourceImportResult> _parseSourcesAsync(String jsonStr) async {
-    final payload = await compute(_parseSourcesPayloadForIsolate, jsonStr);
-    List<BookSource> decodeList(String key) {
-      final rawList = payload[key] ?? const <Map<String, dynamic>>[];
-      return rawList
-          .map((item) => BookSource.fromJson(Map<String, dynamic>.from(item)))
-          .toList(growable: false);
-    }
+  Future<ParsedSourceImportResult> _parseSourcesAsync(String jsonStr) async =>
+      _decodeParsed(await compute(_parseSourcesPayloadForIsolate, jsonStr));
 
-    return ParsedSourceImportResult(
-      importableSources: decodeList('importable'),
-      unsupportedSources: decodeList('unsupported'),
-    );
-  }
+  ParsedSourceImportResult parseSourcesDetailed(String jsonStr) =>
+      _decodeParsed(_parseSourcesPayloadForIsolate(jsonStr));
 
-  ParsedSourceImportResult parseSourcesDetailed(String jsonStr) {
-    final payload = _parseSourcesPayloadForIsolate(jsonStr);
+  static ParsedSourceImportResult _decodeParsed(
+    Map<String, List<Map<String, dynamic>>> payload,
+  ) {
     List<BookSource> decodeList(String key) {
       final rawList = payload[key] ?? const <Map<String, dynamic>>[];
       return rawList
@@ -240,7 +227,7 @@ class SourceImportService {
   Future<SourceImportCount> importSources(List<BookSource> sources) async {
     if (sources.isEmpty) return (imported: 0, merged: 0);
     final preparedSources = await _prepareImportSources(sources);
-    await _dao.insertOrUpdateAll(preparedSources);
+    await _dao.upsertAll(preparedSources);
     final merged = await mergeDuplicateSources();
     return (imported: preparedSources.length, merged: merged);
   }
@@ -330,19 +317,12 @@ class SourceImportService {
   String _importPayloadToText(dynamic data) {
     if (data == null) return '';
     if (data is String) {
-      return _stripBom(data);
-    }
-    if (data is Uint8List) {
-      return _stripBom(utf8.decode(data, allowMalformed: true));
+      return normalizeImportJson(data);
     }
     if (data is List<int>) {
-      return _stripBom(utf8.decode(data, allowMalformed: true));
+      return normalizeImportJson(utf8.decode(data, allowMalformed: true));
     }
     return jsonEncode(data);
-  }
-
-  String _stripBom(String value) {
-    return normalizeImportJson(value);
   }
 }
 
@@ -676,7 +656,6 @@ class SourceManagerProvider with ChangeNotifier {
   int get selectedSourceCount => _selectedUrls.length;
   bool isSourceSelected(String url) => _selectedUrls.contains(url);
   List<String> _allGroups = [];
-  List<String> get allGroups => List<String>.unmodifiable(_allGroups);
 
   /// 篩選「沒有異常」：校驗沒有標上「異常」的書源（含還沒校驗過的）。
   static const String noAbnormalFilter = '沒有異常';
@@ -1059,18 +1038,6 @@ class SourceManagerProvider with ChangeNotifier {
   /// 「按域名分組」的組：和重複書源同一個分法（[siteHost]，ADR 0062）。
   String getSourceHost(String url) => siteHost(url) ?? '其他';
 
-  bool shouldShowHostHeaderAt(int index) {
-    final visible = sources;
-    if (!groupByDomain || index < 0 || index >= visible.length) {
-      return false;
-    }
-    if (index == 0) {
-      return true;
-    }
-    return getSourceHost(visible[index - 1].bookSourceUrl) !=
-        getSourceHost(visible[index].bookSourceUrl);
-  }
-
   void toggleSelect(String url) {
     if (_selectedUrls.contains(url)) {
       _selectedUrls.remove(url);
@@ -1171,38 +1138,38 @@ class SourceManagerProvider with ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> toggleEnabled(dynamic source) async {
-    final String url = source.bookSourceUrl;
-    final index = _sources.indexWhere((s) => s.bookSourceUrl == url);
-    if (index < 0 || !_beginSourceMutation(url)) return;
-    final nextEnabled = !_sources[index].enabled;
-    try {
-      await _dao.updateEnabledByUrl(url, nextEnabled);
-      final currentIndex = _sources.indexWhere((s) => s.bookSourceUrl == url);
-      if (currentIndex >= 0) {
-        _sources[currentIndex].enabled = nextEnabled;
-        _refreshVisibleSources(
-          affectsVisibility: _enabledAffectsVisibleSources,
-        );
-      }
-    } finally {
-      _endSourceMutation(url);
-    }
-  }
+  Future<void> toggleEnabled(dynamic source) => _toggle(
+    source.bookSourceUrl,
+    read: (source) => source.enabled,
+    save: _dao.updateEnabledByUrl,
+    write: (source, value) => source.enabled = value,
+    affectsVisibility: () => _enabledAffectsVisibleSources,
+  );
 
-  Future<void> toggleEnabledExplore(dynamic source) async {
-    final String url = source.bookSourceUrl;
+  Future<void> toggleEnabledExplore(dynamic source) => _toggle(
+    source.bookSourceUrl,
+    read: (source) => source.enabledExplore,
+    save: _dao.updateEnabledExploreByUrl,
+    write: (source, value) => source.enabledExplore = value,
+    affectsVisibility: () => _enabledExploreAffectsVisibleSources,
+  );
+
+  Future<void> _toggle(
+    String url, {
+    required bool Function(BookSource source) read,
+    required Future<void> Function(String url, bool value) save,
+    required void Function(BookSource source, bool value) write,
+    required bool Function() affectsVisibility,
+  }) async {
     final index = _sources.indexWhere((s) => s.bookSourceUrl == url);
     if (index < 0 || !_beginSourceMutation(url)) return;
-    final nextEnabledExplore = !_sources[index].enabledExplore;
+    final next = !read(_sources[index]);
     try {
-      await _dao.updateEnabledExploreByUrl(url, nextEnabledExplore);
+      await save(url, next);
       final currentIndex = _sources.indexWhere((s) => s.bookSourceUrl == url);
       if (currentIndex >= 0) {
-        _sources[currentIndex].enabledExplore = nextEnabledExplore;
-        _refreshVisibleSources(
-          affectsVisibility: _enabledExploreAffectsVisibleSources,
-        );
+        write(_sources[currentIndex], next);
+        _refreshVisibleSources(affectsVisibility: affectsVisibility());
       }
     } finally {
       _endSourceMutation(url);
@@ -1233,37 +1200,32 @@ class SourceManagerProvider with ChangeNotifier {
     }
   }
 
-  Future<void> batchSetEnabled(bool enabled) async {
-    if (_selectedUrls.isEmpty || !_beginBatchOperation()) return;
-    final urls = _selectedUrls.toList(growable: false);
-    try {
-      await _dao.updateEnabledByUrls(urls, enabled);
-      final selected = urls.toSet();
-      for (final source in _sources) {
-        if (selected.contains(source.bookSourceUrl)) {
-          source.enabled = enabled;
-        }
-      }
-      _refreshVisibleSources(affectsVisibility: _enabledAffectsVisibleSources);
-    } finally {
-      _endBatchOperation();
-    }
-  }
+  Future<void> batchSetEnabled(bool enabled) => _batchSet(
+    save: (urls) => _dao.updateEnabledByUrls(urls, enabled),
+    write: (source) => source.enabled = enabled,
+    affectsVisibility: () => _enabledAffectsVisibleSources,
+  );
 
-  Future<void> batchSetEnabledExplore(bool enabled) async {
+  Future<void> batchSetEnabledExplore(bool enabled) => _batchSet(
+    save: (urls) => _dao.updateEnabledExploreByUrls(urls, enabled),
+    write: (source) => source.enabledExplore = enabled,
+    affectsVisibility: () => _enabledExploreAffectsVisibleSources,
+  );
+
+  Future<void> _batchSet({
+    required Future<void> Function(List<String> urls) save,
+    required void Function(BookSource source) write,
+    required bool Function() affectsVisibility,
+  }) async {
     if (_selectedUrls.isEmpty || !_beginBatchOperation()) return;
     final urls = _selectedUrls.toList(growable: false);
     try {
-      await _dao.updateEnabledExploreByUrls(urls, enabled);
+      await save(urls);
       final selected = urls.toSet();
       for (final source in _sources) {
-        if (selected.contains(source.bookSourceUrl)) {
-          source.enabledExplore = enabled;
-        }
+        if (selected.contains(source.bookSourceUrl)) write(source);
       }
-      _refreshVisibleSources(
-        affectsVisibility: _enabledExploreAffectsVisibleSources,
-      );
+      _refreshVisibleSources(affectsVisibility: affectsVisibility());
     } finally {
       _endBatchOperation();
     }
@@ -1289,27 +1251,11 @@ class SourceManagerProvider with ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> moveSelectedToTop() async {
-    final selectedUrls = Set<String>.from(_selectedUrls);
-    if (selectedUrls.isEmpty || !_beginBatchOperation()) return;
-    try {
-      final all = await _dao.getAll();
-      all.sort((a, b) => a.customOrder.compareTo(b.customOrder));
-      final selected = all
-          .where((s) => selectedUrls.contains(s.bookSourceUrl))
-          .toList();
-      final rest = all
-          .where((s) => !selectedUrls.contains(s.bookSourceUrl))
-          .toList();
-      final reordered = [...selected, ...rest];
-      await _dao.updateCustomOrder(reordered);
-      await loadSources();
-    } finally {
-      _endBatchOperation();
-    }
-  }
+  Future<void> moveSelectedToTop() => _moveSelected(toTop: true);
 
-  Future<void> moveSelectedToBottom() async {
+  Future<void> moveSelectedToBottom() => _moveSelected(toTop: false);
+
+  Future<void> _moveSelected({required bool toTop}) async {
     final selectedUrls = Set<String>.from(_selectedUrls);
     if (selectedUrls.isEmpty || !_beginBatchOperation()) return;
     try {
@@ -1321,7 +1267,7 @@ class SourceManagerProvider with ChangeNotifier {
       final rest = all
           .where((s) => !selectedUrls.contains(s.bookSourceUrl))
           .toList();
-      final reordered = [...rest, ...selected];
+      final reordered = toTop ? [...selected, ...rest] : [...rest, ...selected];
       await _dao.updateCustomOrder(reordered);
       await loadSources();
     } finally {
@@ -1402,9 +1348,7 @@ class SourceManagerProvider with ChangeNotifier {
       if (full != null) selectedFullSources.add(full);
     }
     final json = encodeBookSources(selectedFullSources);
-    // Android Binder IPC 上限約 1 MB；超過時改走檔案分享。
-    const clipboardSafeBytes = 512 * 1024;
-    if (_shouldShareExportPayload(json, limitBytes: clipboardSafeBytes)) {
+    if (_shouldShareExportPayload(json)) {
       final fileName = selectedFullSources.length == 1
           ? selectedFullSources.first.bookSourceName
           : 'export_${selectedFullSources.length}_sources';
@@ -1415,10 +1359,9 @@ class SourceManagerProvider with ChangeNotifier {
     return true; // true = 已複製至剪貼簿
   }
 
-  static bool _shouldShareExportPayload(
-    String value, {
-    int limitBytes = 512 * 1024,
-  }) => utf8.encode(value).length > limitBytes;
+  /// Android Binder IPC 上限約 1 MB；超過 512 KB 就改走檔案分享。
+  static bool _shouldShareExportPayload(String value) =>
+      utf8.encode(value).length > 512 * 1024;
 
   /// 拖動一個書源，把整份順序寫回去；讀回新的清單才完成。
   Future<void> reorderSource(ReorderMove move) async {
@@ -1644,22 +1587,6 @@ class SourceManagerProvider with ChangeNotifier {
       _endBatchOperation();
     }
   }
-
-  Future<void> deleteSourcesByUrls(Iterable<String> urls) async {
-    final normalized = urls.toSet().toList();
-    if (normalized.isEmpty || !_beginBatchOperation()) return;
-    try {
-      await _dao.deleteByUrls(normalized);
-      _selectedUrls.removeAll(normalized);
-      await loadSources();
-    } finally {
-      _endBatchOperation();
-    }
-  }
-
-  /// 解析 JSON 字串為書源列表 (不匯入)
-  List<BookSource> parseSources(String jsonStr) =>
-      _importService.parseSources(jsonStr);
 
   Future<ParsedSourceImportResult> parseSourcesDetailedAsync(String jsonStr) =>
       _importService.parseSourcesDetailedAsync(jsonStr);

@@ -99,7 +99,7 @@ void main() {
       bookSourceName: url,
       header: header,
     );
-    await getIt<BookSourceDao>().insertOrUpdateAll([source]);
+    await getIt<BookSourceDao>().upsertAll([source]);
     return source;
   }
 

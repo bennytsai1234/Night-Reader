@@ -12,13 +12,12 @@ import '../../support/app_harness.dart';
 import '../../support/navigation_budget.dart';
 
 void main() {
-  /// 做 [action]，先推一格讓按下的回饋畫完，再推 [frames] 格，數每一種元件
+  /// 做 [action]，先推一格讓按下的回饋畫完，再推兩格，數每一種元件
   /// 被重建幾次；按下那一刻自己的回彈不算（那不是整頁重建）。
   Future<Map<Type, int>> countRebuilds(
     WidgetTester tester,
-    Future<void> Function() action, {
-    int frames = 2,
-  }) async {
+    Future<void> Function() action,
+  ) async {
     final rebuilds = <Type, int>{};
     final previous = debugOnRebuildDirtyWidget;
     debugOnRebuildDirtyWidget = (element, builtOnce) {
@@ -32,7 +31,7 @@ void main() {
       // 這一格結束後，下一格才畫。
       await tester.pump(const Duration(milliseconds: 16));
       rebuilds.clear();
-      for (var frame = 0; frame < frames; frame++) {
+      for (var frame = 0; frame < 2; frame++) {
         await tester.pump(const Duration(milliseconds: 16));
       }
     } finally {

@@ -601,11 +601,6 @@ class AppDatabase extends _$AppDatabase {
     ON search_keywords (lastUseTime DESC)
     ''',
   ];
-
-  static Future<String> getDatabasePath() async {
-    final appSupportDir = await getApplicationSupportDirectory();
-    return p.join(appSupportDir.path, 'databases', 'night_reader.db');
-  }
 }
 
 /// 在背景的 drift isolate 執行查詢，並讓其他 isolate 能連上同一個

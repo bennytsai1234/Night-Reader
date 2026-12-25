@@ -2,11 +2,11 @@ import 'dart:math' as math;
 
 import 'package:drift/drift.dart';
 
-import '../../models/book/chapter_alignment.dart';
 import '../../models/reading/bookmark.dart';
 import '../../models/book/book_chapter.dart';
 import '../tables/app_tables.dart';
 import '../app_database.dart';
+import 'saved_place.dart';
 
 part 'bookmark_dao.g.dart';
 
@@ -37,14 +37,8 @@ class BookmarkDao extends DatabaseAccessor<AppDatabase>
   /// 新增一個書籤，傳回存進去的那筆。編號是建立時間的毫秒乘 1000 再加
   /// 隨機的三位數（[newId]）。
   Future<Bookmark> add(Bookmark bookmark) => transaction(() async {
-    final maxId = bookmarks.id.max();
-    final largest =
-        await (selectOnly(
-          bookmarks,
-        )..addColumns([maxId])).map((row) => row.read(maxId)).getSingle() ??
-        0;
     final saved = bookmark.copyWith(
-      id: newId(DateTime.now().millisecondsSinceEpoch, largest, _random),
+      id: await nextId(db, bookmarks, bookmarks.id),
     );
     await into(bookmarks).insert(saved.toInsertable());
     return saved;
@@ -60,6 +54,21 @@ class BookmarkDao extends DatabaseAccessor<AppDatabase>
   static int newId(int nowMillis, int largest, math.Random random) {
     final candidate = nowMillis * 1000 + random.nextInt(1000);
     return candidate > largest ? candidate : largest + 1 + random.nextInt(1000);
+  }
+
+  /// [table] 下一筆的編號（[newId]），接在最大的 [id] 後面配。
+  static Future<int> nextId(
+    AppDatabase db,
+    TableInfo<Table, Object?> table,
+    GeneratedColumn<int> id,
+  ) async {
+    final maxId = id.max();
+    final largest =
+        await (db.selectOnly(
+          table,
+        )..addColumns([maxId])).map((row) => row.read(maxId)).getSingle() ??
+        0;
+    return newId(DateTime.now().millisecondsSinceEpoch, largest, _random);
   }
 
   Future<void> upsertAll(List<Bookmark> items) => batch(
@@ -129,44 +138,29 @@ class BookmarkDao extends DatabaseAccessor<AppDatabase>
                   t.bookName.equals(fromName) & t.bookAuthor.equals(fromAuthor),
             ))
             .get();
-    // 記下的序號換成舊書目錄（[fromReversed]）裡的序號：記下時的方向不同
-    // 就從另一頭數。
-    int oldTocIndex(int index, bool? counted) =>
-        counted != null &&
-            counted != fromReversed &&
-            index >= 0 &&
-            index < oldTotalCount
-        ? oldTotalCount - 1 - index
-        : index;
-    final moved = <Bookmark>[];
-    for (final item in items) {
-      var next = item.copyWith(
-        bookName: toName,
-        bookAuthor: toAuthor,
-        tocReversed: item.tocReversed ?? fromReversed,
-      );
-      if (chapters.isNotEmpty) {
-        final index = alignChapterIndex(
-          oldIndex: oldTocIndex(item.chapterIndex, item.tocReversed),
-          oldTitle: item.chapterTitle,
-          oldTotalCount: oldTotalCount,
-          newChapters: chapters,
-        );
-        next = next.copyWith(
-          chapterIndex: index,
-          chapterTitle: chapters[index].title,
-          tocReversed: toReversed,
-        );
-      }
-      if (next.bookName == item.bookName &&
-          next.bookAuthor == item.bookAuthor &&
-          next.chapterIndex == item.chapterIndex &&
-          next.chapterTitle == item.chapterTitle &&
-          next.tocReversed == item.tocReversed) {
-        continue;
-      }
-      moved.add(next);
-    }
+    final moved = moveSavedPlaces(
+      items,
+      placeOf: (item) => (
+        bookName: item.bookName,
+        bookAuthor: item.bookAuthor,
+        chapterIndex: item.chapterIndex,
+        chapterTitle: item.chapterTitle,
+        tocReversed: item.tocReversed,
+      ),
+      withPlace: (item, place) => item.copyWith(
+        bookName: place.bookName,
+        bookAuthor: place.bookAuthor,
+        chapterIndex: place.chapterIndex,
+        chapterTitle: place.chapterTitle,
+        tocReversed: place.tocReversed,
+      ),
+      toName: toName,
+      toAuthor: toAuthor,
+      oldTotalCount: oldTotalCount,
+      fromReversed: fromReversed,
+      toReversed: toReversed,
+      chapters: chapters,
+    );
     if (moved.isNotEmpty) await upsertAll(moved);
   }
 }

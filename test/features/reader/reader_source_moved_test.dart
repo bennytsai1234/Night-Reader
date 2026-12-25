@@ -49,6 +49,16 @@ void main() {
       ),
   ];
 
+  ReaderChapterRepository openRepository() => ReaderChapterRepository(
+    book: book,
+    initialChapters: chapters,
+    bookDao: db.bookDao,
+    chapterDao: db.chapterDao,
+    sourceDao: db.bookSourceDao,
+    contentDao: db.readerChapterContentDao,
+    service: site,
+  );
+
   setUp(() async {
     db = AppDatabase.forTesting(NativeDatabase.memory());
     site = _Site();
@@ -65,15 +75,7 @@ void main() {
     );
     await db.bookDao.upsert(book);
     await db.chapterDao.insertChapters(chapters);
-    repository = ReaderChapterRepository(
-      book: book,
-      initialChapters: chapters,
-      bookDao: db.bookDao,
-      chapterDao: db.chapterDao,
-      sourceDao: db.bookSourceDao,
-      contentDao: db.readerChapterContentDao,
-      service: site,
-    );
+    repository = openRepository();
   });
 
   tearDown(() async {
@@ -122,15 +124,7 @@ void main() {
     await moveSource();
     // 快取的那份不算：關掉再開同一本（同一個 Book）。
     repository.dispose();
-    repository = ReaderChapterRepository(
-      book: book,
-      initialChapters: chapters,
-      bookDao: db.bookDao,
-      chapterDao: db.chapterDao,
-      sourceDao: db.bookSourceDao,
-      contentDao: db.readerChapterContentDao,
-      service: site,
-    );
+    repository = openRepository();
 
     await repository.loadContent(0);
 

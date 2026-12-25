@@ -256,6 +256,52 @@ class SourceRuntimeHealth {
   );
 }
 
+/// 哪一段失效、怎麼說明；發現那邊失效不影響搜尋與閱讀，其他的隔離。先列的先算。
+const _brokenParts = [
+  (
+    discoveryDetailBrokenSourceGroupTag,
+    SourceHealthCategory.discoveryDetailBroken,
+    '發現書籍詳情失效，不影響一般搜尋與閱讀',
+    quarantined: false,
+  ),
+  (
+    discoveryTocBrokenSourceGroupTag,
+    SourceHealthCategory.discoveryTocBroken,
+    '發現書籍目錄失效，不影響一般搜尋與閱讀',
+    quarantined: false,
+  ),
+  (
+    discoveryContentBrokenSourceGroupTag,
+    SourceHealthCategory.discoveryContentBroken,
+    '發現書籍正文失效，不影響一般搜尋與閱讀',
+    quarantined: false,
+  ),
+  (
+    discoveryBrokenSourceGroupTag,
+    SourceHealthCategory.discoveryBroken,
+    '發現已失效，不影響一般搜尋與閱讀',
+    quarantined: false,
+  ),
+  (
+    detailBrokenSourceGroupTag,
+    SourceHealthCategory.detailBroken,
+    '詳情頁失效，來源已隔離',
+    quarantined: true,
+  ),
+  (
+    tocBrokenSourceGroupTag,
+    SourceHealthCategory.tocBroken,
+    '目錄失效，來源已隔離',
+    quarantined: true,
+  ),
+  (
+    contentBrokenSourceGroupTag,
+    SourceHealthCategory.contentBroken,
+    '正文失效，來源已隔離',
+    quarantined: true,
+  ),
+];
+
 RegExp _anyMarker(List<String> markers) =>
     RegExp(markers.map(RegExp.escape).join('|'), caseSensitive: false);
 
@@ -653,87 +699,16 @@ extension BookSourceLogic on BookSourceBase {
       );
     }
 
-    if (tagged(discoveryDetailBrokenSourceGroupTag)) {
-      return const SourceRuntimeHealth(
-        category: SourceHealthCategory.discoveryDetailBroken,
-        label: discoveryDetailBrokenSourceGroupTag,
-        description: '發現書籍詳情失效，不影響一般搜尋與閱讀',
-        allowsSearch: true,
-        allowsReading: true,
+    for (final (tag, category, description, :quarantined) in _brokenParts) {
+      if (!tagged(tag)) continue;
+      return SourceRuntimeHealth(
+        category: category,
+        label: tag,
+        description: description,
+        allowsSearch: !quarantined,
+        allowsReading: !quarantined,
         cleanupCandidate: false,
-        quarantined: false,
-      );
-    }
-
-    if (tagged(discoveryTocBrokenSourceGroupTag)) {
-      return const SourceRuntimeHealth(
-        category: SourceHealthCategory.discoveryTocBroken,
-        label: discoveryTocBrokenSourceGroupTag,
-        description: '發現書籍目錄失效，不影響一般搜尋與閱讀',
-        allowsSearch: true,
-        allowsReading: true,
-        cleanupCandidate: false,
-        quarantined: false,
-      );
-    }
-
-    if (tagged(discoveryContentBrokenSourceGroupTag)) {
-      return const SourceRuntimeHealth(
-        category: SourceHealthCategory.discoveryContentBroken,
-        label: discoveryContentBrokenSourceGroupTag,
-        description: '發現書籍正文失效，不影響一般搜尋與閱讀',
-        allowsSearch: true,
-        allowsReading: true,
-        cleanupCandidate: false,
-        quarantined: false,
-      );
-    }
-
-    if (tagged(discoveryBrokenSourceGroupTag)) {
-      return const SourceRuntimeHealth(
-        category: SourceHealthCategory.discoveryBroken,
-        label: discoveryBrokenSourceGroupTag,
-        description: '發現已失效，不影響一般搜尋與閱讀',
-        allowsSearch: true,
-        allowsReading: true,
-        cleanupCandidate: false,
-        quarantined: false,
-      );
-    }
-
-    if (tagged(detailBrokenSourceGroupTag)) {
-      return const SourceRuntimeHealth(
-        category: SourceHealthCategory.detailBroken,
-        label: detailBrokenSourceGroupTag,
-        description: '詳情頁失效，來源已隔離',
-        allowsSearch: false,
-        allowsReading: false,
-        cleanupCandidate: false,
-        quarantined: true,
-      );
-    }
-
-    if (tagged(tocBrokenSourceGroupTag)) {
-      return const SourceRuntimeHealth(
-        category: SourceHealthCategory.tocBroken,
-        label: tocBrokenSourceGroupTag,
-        description: '目錄失效，來源已隔離',
-        allowsSearch: false,
-        allowsReading: false,
-        cleanupCandidate: false,
-        quarantined: true,
-      );
-    }
-
-    if (tagged(contentBrokenSourceGroupTag)) {
-      return const SourceRuntimeHealth(
-        category: SourceHealthCategory.contentBroken,
-        label: contentBrokenSourceGroupTag,
-        description: '正文失效，來源已隔離',
-        allowsSearch: false,
-        allowsReading: false,
-        cleanupCandidate: false,
-        quarantined: true,
+        quarantined: quarantined,
       );
     }
 
@@ -764,8 +739,4 @@ extension BookSourceLogic on BookSourceBase {
   /// 有沒有擋下。
   bool get isReadingEnabledByRuntime =>
       isOpenableSource && runtimeHealth.allowsReading;
-
-  bool get isCleanupCandidate => runtimeHealth.cleanupCandidate;
-
-  bool get isQuarantined => runtimeHealth.quarantined;
 }

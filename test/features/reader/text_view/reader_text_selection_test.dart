@@ -16,6 +16,8 @@ import 'package:night_reader/features/reader/text_view/overlay/selection_service
 import 'package:night_reader/features/reader/text_view/overlay/reader_text_selection_layer.dart';
 import 'package:night_reader/features/reader/text_view/text/word_segmenter.dart';
 
+import '../../../support/clipboard.dart';
+
 Future<void> _ignoreShare(String text) async {}
 
 /// 同一章的選取：章內範圍、那一章，與把一端拖到同一章的 [offset]。
@@ -73,6 +75,48 @@ ChapterBlocks _chapter() {
     displayText: display,
     contentHash: 'hash',
     blocks: blocks,
+  );
+}
+
+/// 標題加一段正文的一章。
+ChapterBlocks _oneParagraph(String title, String body) => ChapterBlocks(
+  chapterIndex: 0,
+  title: title,
+  displayText: '$title\n\n$body',
+  contentHash: 'hash',
+  blocks: [
+    _block(0, title, 0, paragraph: -1, isTitle: true),
+    _block(1, body, title.length + 2),
+  ],
+);
+
+/// [_chapter] 的兩段正文中間多一張插圖。
+ChapterBlocks _withPicture() {
+  final chapter = _chapter();
+  final second = chapter.displayText.indexOf('他快步');
+  return ChapterBlocks(
+    chapterIndex: 0,
+    title: chapter.title,
+    displayText: chapter.displayText,
+    contentHash: chapter.contentHash,
+    blocks: [
+      for (final block in chapter.blocks)
+        if (block.blockIndex < 3) block,
+      ChapterBlock(
+        key: const BlockKey(chapterIndex: 0, blockIndex: 3),
+        text: '',
+        charRange: ChapterTextRange(second, second),
+        sourceParagraphIndex: 1,
+        illustration: const ReaderIllustration(
+          offset: 0,
+          src: 'a.png',
+          path: 'a.png',
+          pixelWidth: 10,
+          pixelHeight: 10,
+        ),
+      ),
+      _block(4, '他快步走過長街。', second, paragraph: 1),
+    ],
   );
 }
 
@@ -287,16 +331,7 @@ void main() {
       const title = '章';
       const body = '甲😀乙';
       const display = '$title\n\n$body';
-      final chapter = ChapterBlocks(
-        chapterIndex: 0,
-        title: title,
-        displayText: display,
-        contentHash: 'emoji',
-        blocks: [
-          _block(0, title, 0, paragraph: -1, isTitle: true),
-          _block(1, body, title.length + 2),
-        ],
-      );
+      final chapter = _oneParagraph(title, body);
       final emoji = display.indexOf('😀');
       final base = ReaderTextSelection(
         blocks: chapter,
@@ -317,32 +352,7 @@ void main() {
         (paragraphIndex: 1, paragraph: '他快步走過長街。', start: 0, end: 8),
       ]);
 
-      final chapter = _chapter();
-      final second = chapter.displayText.indexOf('他快步');
-      final withPicture = ChapterBlocks(
-        chapterIndex: 0,
-        title: chapter.title,
-        displayText: chapter.displayText,
-        contentHash: chapter.contentHash,
-        blocks: [
-          for (final block in chapter.blocks)
-            if (block.blockIndex < 3) block,
-          ChapterBlock(
-            key: const BlockKey(chapterIndex: 0, blockIndex: 3),
-            text: '',
-            charRange: ChapterTextRange(second, second),
-            sourceParagraphIndex: 1,
-            illustration: const ReaderIllustration(
-              offset: 0,
-              src: 'a.png',
-              path: 'a.png',
-              pixelWidth: 10,
-              pixelHeight: 10,
-            ),
-          ),
-          _block(4, '他快步走過長街。', second, paragraph: 1),
-        ],
-      );
+      final withPicture = _withPicture();
       expect(select('城門', blocks: withPicture).crossesIllustration, isFalse);
       final across = select(
         '城門',
@@ -353,32 +363,7 @@ void main() {
     });
 
     test('跨過插圖時選到的字中間留一個換行，前後字不黏', () {
-      final chapter = _chapter();
-      final second = chapter.displayText.indexOf('他快步');
-      final withPicture = ChapterBlocks(
-        chapterIndex: 0,
-        title: chapter.title,
-        displayText: chapter.displayText,
-        contentHash: chapter.contentHash,
-        blocks: [
-          for (final block in chapter.blocks)
-            if (block.blockIndex < 3) block,
-          ChapterBlock(
-            key: const BlockKey(chapterIndex: 0, blockIndex: 3),
-            text: '',
-            charRange: ChapterTextRange(second, second),
-            sourceParagraphIndex: 1,
-            illustration: const ReaderIllustration(
-              offset: 0,
-              src: 'a.png',
-              path: 'a.png',
-              pixelWidth: 10,
-              pixelHeight: 10,
-            ),
-          ),
-          _block(4, '他快步走過長街。', second, paragraph: 1),
-        ],
-      );
+      final withPicture = _withPicture();
       final across = select(
         '城門',
         blocks: withPicture,
@@ -948,16 +933,7 @@ void main() {
       const body = '　　雨停了。 ';
       const display = '$title\n\n$body';
       final start = title.length + 2;
-      final chapter = ChapterBlocks(
-        chapterIndex: 0,
-        title: title,
-        displayText: display,
-        contentHash: 'h3',
-        blocks: [
-          _block(0, title, 0, paragraph: -1, isTitle: true),
-          _block(1, body, start),
-        ],
-      );
+      final chapter = _oneParagraph(title, body);
       final highlight = ReaderTextSelection(
         blocks: chapter,
         epoch: LayoutEpoch.initial,
@@ -979,17 +955,7 @@ void main() {
       const title = '第二章';
       const body = '雨停了。他快步走過長街，回到書鋪。燈還亮著。';
       const display = '$title\n\n$body';
-      final start = title.length + 2;
-      final chapter = ChapterBlocks(
-        chapterIndex: 0,
-        title: title,
-        displayText: display,
-        contentHash: 'h2',
-        blocks: [
-          _block(0, title, 0, paragraph: -1, isTitle: true),
-          _block(1, body, start),
-        ],
-      );
+      final chapter = _oneParagraph(title, body);
       ReaderTextSelection select(String from, String to) => ReaderTextSelection(
         blocks: chapter,
         epoch: LayoutEpoch.initial,
@@ -1011,17 +977,7 @@ void main() {
       const title = '第二章';
       const body = '雨停了。他快步走過長街，回到書鋪。燈還亮著。';
       const display = '$title\n\n$body';
-      final start = title.length + 2;
-      final chapter = ChapterBlocks(
-        chapterIndex: 0,
-        title: title,
-        displayText: display,
-        contentHash: 'h4',
-        blocks: [
-          _block(0, title, 0, paragraph: -1, isTitle: true),
-          _block(1, body, start),
-        ],
-      );
+      final chapter = _oneParagraph(title, body);
       final selection = ReaderTextSelection(
         blocks: chapter,
         epoch: LayoutEpoch.initial,
@@ -1033,7 +989,7 @@ void main() {
       final location = selection.asSpeechStart;
       expect(location.chapterIndex, 0);
       expect(location.charOffset, display.indexOf('他快步'));
-      expect(location.contentHash, 'h4');
+      expect(location.contentHash, chapter.contentHash);
     });
     testWidgets('跨章時「隱藏」「替換」「標註」「AI 找替換規則」灰掉，朗讀從開頭那一句', (tester) async {
       var calls = 0;
@@ -1448,26 +1404,11 @@ void main() {
     });
 
     testWidgets('複製時段落之間只換一行', (tester) async {
-      final copied = <Object?>[];
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        (call) async {
-          if (call.method == 'Clipboard.setData') copied.add(call.arguments);
-          return null;
-        },
-      );
-      addTearDown(
-        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          SystemChannels.platform,
-          null,
-        ),
-      );
+      final clipboard = useClipboard(tester);
       await pumpLayer(tester, to: '長街');
       await tester.tap(find.text('複製'));
       await tester.pump();
-      expect(copied, [
-        {'text': '城門即將關閉。\n他快步走過長街'},
-      ]);
+      expect(clipboard.copied, ['城門即將關閉。\n他快步走過長街']);
     });
 
     testWidgets('分享時段落之間只換一行', (tester) async {
@@ -1487,32 +1428,7 @@ void main() {
     });
 
     testWidgets('跨過插圖時「隱藏」「替換」灰掉，按了不收掉選取', (tester) async {
-      final chapter = _chapter();
-      final second = chapter.displayText.indexOf('他快步');
-      final withPicture = ChapterBlocks(
-        chapterIndex: 0,
-        title: chapter.title,
-        displayText: chapter.displayText,
-        contentHash: chapter.contentHash,
-        blocks: [
-          for (final block in chapter.blocks)
-            if (block.blockIndex < 3) block,
-          ChapterBlock(
-            key: const BlockKey(chapterIndex: 0, blockIndex: 3),
-            text: '',
-            charRange: ChapterTextRange(second, second),
-            sourceParagraphIndex: 1,
-            illustration: const ReaderIllustration(
-              offset: 0,
-              src: 'a.png',
-              path: 'a.png',
-              pixelWidth: 10,
-              pixelHeight: 10,
-            ),
-          ),
-          _block(4, '他快步走過長街。', second, paragraph: 1),
-        ],
-      );
+      final withPicture = _withPicture();
       var calls = 0;
       final service = await pumpLayer(
         tester,
@@ -1791,28 +1707,13 @@ void main() {
     });
 
     testWidgets('跨章複製時兩章之間一個換行', (tester) async {
-      final copied = <Object?>[];
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        (call) async {
-          if (call.method == 'Clipboard.setData') copied.add(call.arguments);
-          return null;
-        },
-      );
-      addTearDown(
-        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          SystemChannels.platform,
-          null,
-        ),
-      );
+      final clipboard = useClipboard(tester);
       final service = await pumpLayer(tester);
       service.select(_across(_chapter(), '長街', _nextChapter(), '入夜後，'));
       await tester.pump();
       await tester.tap(find.text('複製'));
       await tester.pump();
-      expect(copied, [
-        {'text': '長街。\n入夜後，'},
-      ]);
+      expect(clipboard.copied, ['長街。\n入夜後，']);
     });
   });
 }

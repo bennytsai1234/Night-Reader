@@ -498,8 +498,11 @@ void main() {
 
       await shelf.refreshBookshelf();
 
-      expect(shelf.updateBadgeOf('https://a.example/new')?.newChapterCount, 2);
-      expect(shelf.updateBadgeOf('https://a.example/broken'), isNull);
+      expect(
+        shelf.updateBadges.value['https://a.example/new']?.newChapterCount,
+        2,
+      );
+      expect(shelf.updateBadges.value['https://a.example/broken'], isNull);
     });
 
     test('pulling down during the launch check shows failures too', () async {
@@ -513,11 +516,14 @@ void main() {
       final pull = shelf.refreshBookshelf(userInitiated: true);
       await Future.wait([launch, pull]);
 
-      expect(shelf.updateBadgeOf('https://a.example/broken')?.failed, isTrue);
+      expect(
+        shelf.updateBadges.value['https://a.example/broken']?.failed,
+        isTrue,
+      );
 
       // 下一次自動檢查不再沿用這次的手動標記。
       await shelf.refreshBookshelf();
-      expect(shelf.updateBadgeOf('https://a.example/broken'), isNull);
+      expect(shelf.updateBadges.value['https://a.example/broken'], isNull);
     });
 
     test('a pull-down shows new chapters and failures, then clears after '
@@ -545,9 +551,15 @@ void main() {
 
       await shelf.refreshBookshelf(userInitiated: true);
 
-      expect(shelf.updateBadgeOf('https://a.example/new')?.newChapterCount, 3);
-      expect(shelf.updateBadgeOf('https://a.example/broken')?.failed, isTrue);
-      expect(shelf.updateBadgeOf('https://a.example/same'), isNull);
+      expect(
+        shelf.updateBadges.value['https://a.example/new']?.newChapterCount,
+        3,
+      );
+      expect(
+        shelf.updateBadges.value['https://a.example/broken']?.failed,
+        isTrue,
+      );
+      expect(shelf.updateBadges.value['https://a.example/same'], isNull);
       expect(timers.single.$1, const Duration(seconds: 5));
 
       // 角標消失只通知角標，不讓整個書架重建。
@@ -559,8 +571,8 @@ void main() {
 
       expect(badgesNotified, isTrue);
       expect(shelfNotified, isFalse);
-      expect(shelf.updateBadgeOf('https://a.example/new'), isNull);
-      expect(shelf.updateBadgeOf('https://a.example/broken'), isNull);
+      expect(shelf.updateBadges.value['https://a.example/new'], isNull);
+      expect(shelf.updateBadges.value['https://a.example/broken'], isNull);
     });
 
     test('a check with nothing to show starts no timer', () async {
@@ -574,7 +586,7 @@ void main() {
 
       await shelf.refreshBookshelf();
 
-      expect(shelf.updateBadgeOf('https://a.example/same'), isNull);
+      expect(shelf.updateBadges.value['https://a.example/same'], isNull);
       expect(timers, isEmpty);
     });
   });

@@ -220,9 +220,8 @@ Future<void> _waitFor(
   String what,
   bool Function() done, {
   int stable = 1,
-  Duration timeout = const Duration(seconds: 90),
 }) async {
-  final deadline = DateTime.now().add(timeout);
+  final deadline = DateTime.now().add(const Duration(seconds: 90));
   var streak = 0;
   while (DateTime.now().isBefore(deadline)) {
     await tester.pump(const Duration(milliseconds: 100));
@@ -230,7 +229,7 @@ Future<void> _waitFor(
     streak = done() ? streak + 1 : 0;
     if (streak >= stable) return;
   }
-  fail('等不到$what（${timeout.inSeconds} 秒）。畫面上的字：${_visibleTexts()}');
+  fail('等不到$what（90 秒）。畫面上的字：${_visibleTexts()}');
 }
 
 Future<void> _pumpFor(WidgetTester tester, Duration duration) async {

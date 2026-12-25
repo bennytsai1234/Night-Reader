@@ -5,7 +5,6 @@ import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 
 /// 移出會一併刪掉夜讀保存的內容。單本、書架多選與詳情用同一個確認框。
 Future<bool> confirmRemoveFromShelf(BuildContext context, List<Book> books) {
-  if (books.isEmpty) return Future.value(false);
   final local = books.where((book) => book.isLocal).length;
   return showAppConfirm(
     context: context,

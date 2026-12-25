@@ -151,10 +151,7 @@ mixin FileAssociationHandler on AssociationBase {
   /// 判斷，不是能匯入的內容就當成書名帶進搜尋。
   Future<void> _handleSharedText(BuildContext context, String text) async {
     final trimmed = text.trim();
-    final uri = Uri.tryParse(trimmed);
-    if (uri != null &&
-        (uri.scheme == 'http' || uri.scheme == 'https') &&
-        uri.host.isNotEmpty) {
+    if (isWebLink(trimmed)) {
       unawaited(importUntypedLink(context, trimmed));
     } else {
       await importSharedText(context, text);

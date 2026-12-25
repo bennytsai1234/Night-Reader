@@ -100,7 +100,7 @@ class BackupService {
       await _writeJson(
         backupFolder,
         'bookSource.json',
-        await getIt<BookSourceDao>().getAllFull(),
+        await getIt<BookSourceDao>().getAll(),
       );
       await _writeJson(
         backupFolder,

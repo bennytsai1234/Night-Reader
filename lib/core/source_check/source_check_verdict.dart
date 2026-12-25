@@ -356,25 +356,23 @@ CheckIssue issueFromException({
     );
   }
 
-  // 書源程式執行太久或用掉太多記憶體（[RuleJsResourceLimitException]）：
-  // 書源隔離，不換一本書再試。不標「校驗超時」：那是網站太慢，AI 修書源
-  // 看到它會先去查網站連不連得上。
-  if (_errorChain(error).whereType<RuleJsResourceLimitException>().firstOrNull
-      case final overLimit?) {
+  // 書源程式執行太久、用掉太多記憶體（[RuleJsResourceLimitException]），或
+  // 抓到的回應超過夜讀的大小上限（[ResourceLimitException]，#693）：不是網站
+  // 太慢或掛了，換一本書再試也一樣。書源隔離，不重試；不標「校驗超時」，
+  // AI 修書源看到它會先去查網站連不連得上。
+  final overLimit =
+      _errorChain(error)
+          .whereType<RuleJsResourceLimitException>()
+          .firstOrNull
+          ?.message ??
+      _errorChain(error)
+          .whereType<ResourceLimitException>()
+          .firstOrNull
+          ?.message;
+  if (overLimit != null) {
     return CheckIssue(
       stage: stage,
-      message: overLimit.message,
-      health: upstreamHealth(quarantineSourceGroupTag),
-    );
-  }
-
-  // 抓到的回應超過夜讀的大小上限（[ResourceLimitException]，#693）：不是
-  // 網站太慢或掛了，換一本書再試也一樣大。標成異常、隔離，不重試。
-  if (_errorChain(error).whereType<ResourceLimitException>().firstOrNull
-      case final overLimit?) {
-    return CheckIssue(
-      stage: stage,
-      message: overLimit.message,
+      message: overLimit,
       health: upstreamHealth(quarantineSourceGroupTag),
     );
   }

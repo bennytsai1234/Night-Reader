@@ -1,3 +1,4 @@
+import 'package:night_reader/core/engine/parsers/elements_list.dart';
 import 'package:html/dom.dart';
 import 'package:night_reader/core/models/json_read.dart';
 import 'package:night_reader/core/models/source/lenient_json.dart';
@@ -259,8 +260,6 @@ class SourceRule {
     return buffer.toString();
   }
 
-  int get paramSize => ruleParam.length;
-
   // 延遲載入解析器
   AnalyzeByXPath getAnalyzeByXPath(AnalyzeRuleBase analyzer, dynamic o) {
     if (o != analyzer.content) return AnalyzeByXPath(o);
@@ -323,7 +322,7 @@ String stringifyRuleResult(dynamic value) {
   if (value == null) {
     return '';
   }
-  final htmlLike = extractHtmlLikeRuleInput(value);
+  final htmlLike = htmlLikeContentOf(value);
   if (htmlLike != null) {
     return htmlLike;
   }
@@ -350,7 +349,7 @@ String stringifyRuleResult(dynamic value) {
 /// XPath 找到的節點（一個或一組）不是。
 bool isJsonContent(dynamic value) {
   if (value is Node || value is XPathNode) return false;
-  if (extractHtmlLikeRuleInput(value) != null) return false;
+  if (htmlLikeContentOf(value) != null) return false;
   if (value is Map) return true;
   if (value is List) return !value.any((e) => e is Node || e is XPathNode);
   if (value is String) {
@@ -359,26 +358,4 @@ bool isJsonContent(dynamic value) {
         (text.startsWith('[') && text.endsWith(']'));
   }
   return false;
-}
-
-String? extractHtmlLikeRuleInput(dynamic value) {
-  if (value is Map) {
-    for (final key in const <String>['__html', 'outerHtml', 'html']) {
-      final candidate = value[key];
-      if (candidate is String && candidate.trim().isNotEmpty) {
-        return candidate;
-      }
-    }
-  }
-  return null;
-}
-
-dynamic coerceNullInterimResult(dynamic result, SourceRule sourceRule) {
-  if (result != null) {
-    return result;
-  }
-  if (sourceRule.mode == Mode.js || sourceRule.isDynamic) {
-    return '';
-  }
-  return null;
 }

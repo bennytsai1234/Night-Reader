@@ -1,10 +1,7 @@
-import 'dart:io';
-
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
-import 'package:night_reader/core/chinese/chinese_utils.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/search_book_dao.dart';
@@ -17,6 +14,9 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/book/book_cover_widget.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../support/chinese_dictionary.dart';
+import '../../support/opener.dart';
 
 const _source = 'https://cover.example';
 
@@ -39,15 +39,20 @@ class _DeniedGateway implements AppPermissionGateway {
   }
 }
 
+/// 等存過的封面讀完，「正在載入封面…」消失。
+Future<void> coversLoaded(WidgetTester tester) async {
+  await tester.runAsync(() async {
+    while (find.text('正在載入封面…').evaluate().isNotEmpty) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      await tester.pump();
+    }
+  });
+}
+
 void main() {
   late AppDatabase db;
 
-  setUpAll(() {
-    ChineseUtils.initializeFromDictionaryData([
-      for (final path in ChineseUtils.dictionaryAssetPaths)
-        File(path).readAsStringSync(),
-    ]);
-  });
+  setUpAll(loadChineseDictionary);
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
@@ -78,32 +83,19 @@ void main() {
   });
 
   testWidgets('手動填封面網址後按關閉先問，取消保留網址，改回空白可直接離開', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: TextButton(
-              onPressed: () => AppBottomSheet.showCustom<void>(
-                context: context,
-                isScrollControlled: true,
-                builder: (_) =>
-                    const ChangeCoverSheet(bookName: '甲書', author: '乙作者'),
-              ),
-              child: const Text('選封面'),
-            ),
-          ),
-        ),
+    await pumpOpener(
+      tester,
+      (context) => AppBottomSheet.showCustom<void>(
+        context: context,
+        isScrollControlled: true,
+        builder: (_) => const ChangeCoverSheet(bookName: '甲書', author: '乙作者'),
       ),
+      label: '選封面',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
     );
     await tester.tap(find.text('選封面'));
     await tester.pump();
-    await tester.runAsync(() async {
-      while (find.text('正在載入封面…').evaluate().isNotEmpty) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-        await tester.pump();
-      }
-    });
+    await coversLoaded(tester);
     await tester.pumpAndSettle();
     const url = 'https://cover.example/typing';
     await tester.enterText(find.byType(TextField), url);
@@ -140,12 +132,7 @@ void main() {
         ),
       ),
     );
-    await tester.runAsync(() async {
-      while (find.text('正在載入封面…').evaluate().isNotEmpty) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-        await tester.pump();
-      }
-    });
+    await coversLoaded(tester);
     await tester.tap(find.byTooltip('從相簿選取'));
     await tester.pumpAndSettle();
     expect(find.text('沒有相簿權限，不能選圖片'), findsOneWidget);
@@ -171,12 +158,7 @@ void main() {
     expect(find.text('恢復預設'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
 
-    await tester.runAsync(() async {
-      while (find.text('正在載入封面…').evaluate().isNotEmpty) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-        await tester.pump();
-      }
-    });
+    await coversLoaded(tester);
     await tester.pump();
 
     expect(find.text('封面站'), findsOneWidget);

@@ -4,11 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/features/reader/features/settings/comic_paper_tint.dart';
 import 'package:night_reader/features/reader/features/settings/reader_settings_controller.dart';
+import 'package:night_reader/features/reader/features/settings/swatch_row_shape.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
-import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
 /// 漫畫偏好的「深色時的紙色」：一排色票，紙色上一個黑色的「漫」，就是漫畫
@@ -42,34 +42,11 @@ class ComicPaperTintRow extends StatelessWidget implements GroupedSkeletonItem {
     ];
     final content = columns.fold<double>(0, (sum, column) => sum + column);
     final gap = math.max(0.0, width - content) / (columns.length - 1);
-    final marks = <SkeletonShape>[];
-    var left = 0.0;
-    for (var i = 0; i < labels.length; i++) {
-      final column = columns[i];
-      marks.add(
-        SkeletonShape(
-          Rect.fromLTWH(
-            left + (column - _swatchSize) / 2,
-            0,
-            _swatchSize,
-            _swatchSize,
-          ),
-          radius: AppRadius.pillShape,
-        ),
-      );
-      marks.addAll(
-        labels[i].marksAt(
-          Offset(
-            left + (column - labels[i].width!) / 2,
-            _swatchSize + AppSpacing.xs,
-          ),
-        ),
-      );
-      left += column + gap;
-    }
-    return GroupedItemShape(
-      _swatchSize + AppSpacing.xs + labels.first.height,
-      marks: marks,
+    return swatchRowShape(
+      labels: labels,
+      columns: columns,
+      gap: gap,
+      swatchSize: _swatchSize,
     );
   }
 

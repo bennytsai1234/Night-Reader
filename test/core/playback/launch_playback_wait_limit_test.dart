@@ -8,16 +8,7 @@ import 'package:night_reader/core/playback/system_playback.dart';
 import 'package:night_reader/core/playback/tts_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// 開媒體工作階段時一直不回應的系統。
-class _SilentAudioPlatform extends AudioServicePlatform {
-  final _never = Completer<void>();
-
-  @override
-  void setHandlerCallbacks(AudioHandlerCallbacks callbacks) {}
-
-  @override
-  Future<void> configure(ConfigureRequest request) => _never.future;
-}
+import '../../support/playback_fakes.dart';
 
 /// 系統一直不回應媒體工作階段時：開 App 的底色最多等
 /// [SystemPlayback.launchWait]（ADR 0018），朗讀引擎照樣開。另一個檔案：
@@ -39,7 +30,7 @@ void main() {
       ttsCalls.add(call.method);
       return call.method == 'getLanguages' ? <String>['zh-TW'] : 1;
     });
-    AudioServicePlatform.instance = _SilentAudioPlatform();
+    AudioServicePlatform.instance = SilentAudioPlatform();
     final playback = SystemPlayback.instance;
     unawaited(TTSService().init());
 

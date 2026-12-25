@@ -135,15 +135,18 @@ void _siteAnswered(int status, String body) {
   );
 }
 
-const _searchOnly = IsolateCheckConfig(
+/// 只校驗搜尋，每一段最多 [seconds] 秒。
+IsolateCheckConfig _searchWithin(int seconds) => IsolateCheckConfig(
   keyword: '我的',
-  timeoutSeconds: 5,
+  timeoutSeconds: seconds,
   checkSearch: true,
   checkDiscovery: false,
   checkInfo: true,
   checkCategory: true,
   checkContent: true,
 );
+
+final _searchOnly = _searchWithin(5);
 
 BookSource _source({String name = '測試書源', String? group}) => BookSource(
   bookSourceUrl: 'https://site.example',
@@ -156,11 +159,11 @@ Future<(SourceCheckIsolateResult, BookSource)> _check(
   _FakeBookSourceService service, {
   BookSource? source,
   bool networkUp = true,
-  IsolateCheckConfig config = _searchOnly,
+  IsolateCheckConfig? config,
 }) async {
   final result = await SourceChecker(
     source: source ?? _source(),
-    config: config,
+    config: config ?? _searchOnly,
     service: service,
     networkCheck: () async => networkUp,
   ).run();
@@ -271,15 +274,7 @@ void main() {
       ]) {
         final (result, checked) = await _check(
           _FakeBookSourceService(search: () async => fixed, nonsense: nonsense),
-          config: const IsolateCheckConfig(
-            keyword: '我的',
-            timeoutSeconds: 1,
-            checkSearch: true,
-            checkDiscovery: false,
-            checkInfo: true,
-            checkCategory: true,
-            checkContent: true,
-          ),
+          config: _searchWithin(1),
         );
 
         expect(result.isHealthy, isTrue, reason: result.message);
@@ -307,7 +302,7 @@ void main() {
         ),
       );
 
-      expect(checked.isQuarantined, isTrue, reason: reason.message);
+      expect(checked.runtimeHealth.quarantined, isTrue, reason: reason.message);
       expect(checked.runtimeHealth.allowsReading, isFalse);
       expect(result.message, contains(reason.message));
     }
@@ -321,7 +316,7 @@ void main() {
     );
 
     expect(checked.groupTags, contains(quarantineSourceGroupTag));
-    expect(checked.isQuarantined, isTrue);
+    expect(checked.runtimeHealth.quarantined, isTrue);
     expect(checked.runtimeHealth.allowsReading, isFalse);
   });
 
@@ -352,7 +347,7 @@ void main() {
 
       expect(searches, 1, reason: '超過大小上限不重試');
       expect(checked.groupTags, contains(quarantineSourceGroupTag));
-      expect(checked.isQuarantined, isTrue);
+      expect(checked.runtimeHealth.quarantined, isTrue);
       expect(result.message, contains('超過夜讀的大小上限'));
     },
   );
@@ -361,15 +356,7 @@ void main() {
     'a stage running past the time limit says the limit and the keyword',
     () async {
       // 2026-11-13 范例书屋：搜尋要 48 秒，AI 不知道校驗只等 20 秒。
-      const quick = IsolateCheckConfig(
-        keyword: '我的',
-        timeoutSeconds: 1,
-        checkSearch: true,
-        checkDiscovery: false,
-        checkInfo: true,
-        checkCategory: true,
-        checkContent: true,
-      );
+      final quick = _searchWithin(1);
       final (result, _) = await _check(
         _FakeBookSourceService(
           search: () => Completer<List<SearchBook>>().future,
@@ -388,15 +375,7 @@ void main() {
   test(
     'a rule program running past the stage is too long, not a timeout',
     () async {
-      const quick = IsolateCheckConfig(
-        keyword: '我的',
-        timeoutSeconds: 1,
-        checkSearch: true,
-        checkDiscovery: false,
-        checkInfo: true,
-        checkCategory: true,
-        checkContent: true,
-      );
+      final quick = _searchWithin(1);
       final (result, checked) = await _check(
         _FakeBookSourceService(
           search: () async {
@@ -412,7 +391,7 @@ void main() {
         config: quick,
       );
 
-      expect(checked.isQuarantined, isTrue);
+      expect(checked.runtimeHealth.quarantined, isTrue);
       expect(result.message, contains('書源程式執行太久'));
       expect(result.message, isNot(contains('超時')));
     },
@@ -424,15 +403,7 @@ void main() {
   // 校驗一段 20 秒：網站慢、規則之前的請求用掉大半，規則開始時只剩一點
   // 點就被時限打斷，是網站慢，不是書源程式跑不完。時間用假的時鐘推進。
   group('when the stage runs out because the site was slow', () {
-    const twenty = IsolateCheckConfig(
-      keyword: '我的',
-      timeoutSeconds: 20,
-      checkSearch: true,
-      checkDiscovery: false,
-      checkInfo: true,
-      checkCategory: true,
-      checkContent: true,
-    );
+    final twenty = _searchWithin(20);
     late DateTime now;
     setUp(() {
       now = DateTime(2026, 12, 2);
@@ -517,8 +488,8 @@ void main() {
     // 校驗不跳畫面、不隔離，只標狀態；書源照樣參加搜尋、照樣能開書，閱讀時
     // 遇到再去網頁上驗證（ADR 0038）。
     expect(checked.groupTags, contains(verificationRequiredSourceGroupTag));
-    expect(checked.isQuarantined, isFalse);
-    expect(checked.isCleanupCandidate, isFalse);
+    expect(checked.runtimeHealth.quarantined, isFalse);
+    expect(checked.runtimeHealth.cleanupCandidate, isFalse);
     expect(checked.isSearchEnabledByRuntime, isTrue);
     expect(checked.isReadingEnabledByRuntime, isTrue);
   });
@@ -535,7 +506,7 @@ void main() {
       expect(checked.groupTags, contains(loginRequiredSourceGroupTag));
       // 要登入是書源的狀態，不是壞掉：照樣參加搜尋、照樣能開書，不列入清理
       // （ADR 0038）。
-      expect(checked.isCleanupCandidate, isFalse);
+      expect(checked.runtimeHealth.cleanupCandidate, isFalse);
       expect(checked.isSearchEnabledByRuntime, isTrue);
       expect(checked.isReadingEnabledByRuntime, isTrue);
     },
@@ -567,7 +538,7 @@ void main() {
     final (result, checked) = await _check(service);
 
     expect(checked.groupTags, contains(paidSourceGroupTag));
-    expect(checked.isCleanupCandidate, isTrue);
+    expect(checked.runtimeHealth.cleanupCandidate, isTrue);
     expect(checked.runtimeHealth.allowsSearch, isFalse);
     expect(checked.runtimeHealth.allowsReading, isFalse);
     expect(result.message, contains('目錄有付費章節: 第二章'));
@@ -638,7 +609,7 @@ void main() {
       );
 
       expect(checked.groupTags, contains(downloadOnlySourceGroupTag));
-      expect(checked.isCleanupCandidate, isTrue);
+      expect(checked.runtimeHealth.cleanupCandidate, isTrue);
     },
   );
 
@@ -649,7 +620,7 @@ void main() {
       final (result, checked) = await _check(service);
 
       expect(checked.groupTags, contains(contentBrokenSourceGroupTag));
-      expect(checked.isQuarantined, isTrue);
+      expect(checked.runtimeHealth.quarantined, isTrue);
       expect(result.message, contains('前 3 個候選章節'));
       expect(service.contentRequests, hasLength(3));
     },
@@ -866,7 +837,7 @@ void main() {
     );
 
     expect(checked.groupTags, contains(tocBrokenSourceGroupTag));
-    expect(checked.isQuarantined, isTrue);
+    expect(checked.runtimeHealth.quarantined, isTrue);
   });
 
   group('a domain that no longer resolves', () {
@@ -1127,7 +1098,7 @@ void main() {
       final (result, checked) = await _check(service);
 
       expect(result.isHealthy, isTrue);
-      expect(checked.isQuarantined, isFalse);
+      expect(checked.runtimeHealth.quarantined, isFalse);
       expect(service.tocRequests, ['第一本', '第二本']);
     });
 
@@ -1139,7 +1110,7 @@ void main() {
       final (_, checked) = await _check(service);
 
       expect(checked.groupTags, contains(tocBrokenSourceGroupTag));
-      expect(checked.isQuarantined, isTrue);
+      expect(checked.runtimeHealth.quarantined, isTrue);
       expect(service.tocRequests, ['第一本', '第二本']);
     });
 
@@ -1154,7 +1125,7 @@ void main() {
       );
       final (result, checked) = await _check(service);
 
-      expect(checked.isQuarantined, isTrue);
+      expect(checked.runtimeHealth.quarantined, isTrue);
       expect(result.message, contains('書源程式執行太久'));
       expect(service.tocRequests, ['第一本']);
     });
@@ -1243,7 +1214,7 @@ void main() {
     );
 
     expect(checked.groupTags, contains(nonNovelSourceGroupTag));
-    expect(checked.isCleanupCandidate, isTrue);
+    expect(checked.runtimeHealth.cleanupCandidate, isTrue);
   });
 
   group('the chapter content decides the kind', () {
@@ -1261,7 +1232,7 @@ void main() {
 
       expect(result.isHealthy, isTrue);
       expect(checked.sourceKind, BookSourceKind.comic);
-      expect(checked.isCleanupCandidate, isFalse);
+      expect(checked.runtimeHealth.cleanupCandidate, isFalse);
       expect(result.logs.join('\n'), contains('改寫書源類型'));
     });
 

@@ -33,14 +33,12 @@ class FlexChildStyle {
         dartKey: 'layoutFlexShrink',
         fallback: defaultStyle.layoutFlexShrink,
       ),
-      layoutAlignSelf:
-          _readString(
-            json,
-            legadoKey: 'layout_alignSelf',
-            dartKey: 'layoutAlignSelf',
-            fallback: defaultStyle.layoutAlignSelf,
-          ) ??
-          defaultStyle.layoutAlignSelf,
+      layoutAlignSelf: _readString(
+        json,
+        legadoKey: 'layout_alignSelf',
+        dartKey: 'layoutAlignSelf',
+        fallback: defaultStyle.layoutAlignSelf,
+      ),
       layoutFlexBasisPercent: _readDouble(
         json,
         legadoKey: 'layout_flexBasisPercent',
@@ -64,8 +62,6 @@ class FlexChildStyle {
     'layout_wrapBefore': layoutWrapBefore,
   };
 
-  bool get hasCustomValue => this != defaultStyle;
-
   static double _readDouble(
     Map<String, dynamic> json, {
     required String legadoKey,
@@ -84,7 +80,7 @@ class FlexChildStyle {
     return fallback;
   }
 
-  static String? _readString(
+  static String _readString(
     Map<String, dynamic> json, {
     required String legadoKey,
     required String dartKey,

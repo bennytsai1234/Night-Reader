@@ -43,10 +43,6 @@ void main() {
     bookSourceName: '上限',
   );
 
-  setUp(() {
-    RuleJsBudget.computeLimit = RuleJsBudget.defaultComputeLimit;
-    JsEngine.memoryLimit = JsEngine.defaultMemoryLimit;
-  });
   tearDown(() {
     RuleJsBudget.computeLimit = RuleJsBudget.defaultComputeLimit;
     JsEngine.memoryLimit = JsEngine.defaultMemoryLimit;

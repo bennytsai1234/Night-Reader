@@ -14,6 +14,8 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton_text.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 
+import '../../support/settle_io.dart';
+
 void main() {
   late AppDatabase db;
   late ReplaceRuleDao dao;
@@ -30,15 +32,6 @@ void main() {
     await GetIt.instance.reset();
   });
 
-  Future<void> settle(WidgetTester tester) async {
-    for (var i = 0; i < 5; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-    }
-  }
-
   testWidgets('開著的替換規則頁收到別台的規則後更新，不用重進', (tester) async {
     await tester.runAsync(
       () => dao.upsert(ReplaceRule(id: 1, name: '去廣告', pattern: 'ad')),
@@ -49,7 +42,7 @@ void main() {
         home: const ReaderReplaceRulePage(),
       ),
     );
-    await settle(tester);
+    await settleIo(tester);
     expect(find.text('去廣告'), findsOneWidget);
 
     final sync = ReplaceRuleSync(dao: dao);
@@ -61,7 +54,7 @@ void main() {
         '1': const SyncRecord(time: 0, data: {}, deleted: true),
       }),
     );
-    await settle(tester);
+    await settleIo(tester);
 
     expect(find.text('別台新增'), findsOneWidget);
     expect(find.text('去廣告'), findsNothing);
@@ -86,7 +79,7 @@ void main() {
       await dao.upsert(ReplaceRule(id: 4, name: '第四條', pattern: 'd', order: 3));
     });
     await openPage(tester);
-    await settle(tester);
+    await settleIo(tester);
 
     await tester.tap(find.byTooltip('新增規則'));
     await tester.pump();
@@ -111,7 +104,7 @@ void main() {
     await tester.enterText(fields.at(3), 'x');
     await tester.pump();
     await tester.tap(find.text('儲存'));
-    await settle(tester);
+    await settleIo(tester);
     await tester.pumpAndSettle();
 
     final rules = (await tester.runAsync(dao.getAll))!;
@@ -125,7 +118,7 @@ void main() {
     );
     await openPage(tester);
     expect(find.byType(CircularProgressIndicator), findsNothing);
-    await settle(tester);
+    await settleIo(tester);
     expect(find.text('去廣告'), findsOneWidget);
 
     await tester.tap(find.byType(GroupedSwitch).first);
@@ -137,7 +130,7 @@ void main() {
       expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(find.text('去廣告'), findsOneWidget);
     }
-    await settle(tester);
+    await settleIo(tester);
     final rules = (await tester.runAsync(dao.getAll))!;
     expect(rules.single.isEnabled, isFalse);
   });

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:night_reader/features/reader/screen/sync_hint.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
@@ -78,7 +79,7 @@ class ReaderPage extends StatefulWidget {
 }
 
 class _ReaderPageState extends State<ReaderPage>
-    with TickerProviderStateMixin
+    with TickerProviderStateMixin, SyncHint<ReaderPage, ReaderLocation>
     implements ReaderExitFlowDelegate {
   static const ReaderSessionFacade _sessionFacade = ReaderSessionFacade();
 
@@ -343,7 +344,7 @@ class _ReaderPageState extends State<ReaderPage>
 
   @override
   void dispose() {
-    _syncHintNotice?.close();
+    dismissSyncHint();
     _visibleNotice?.close();
     _remedy.dispose();
     _disposing = true;
@@ -370,44 +371,24 @@ class _ReaderPageState extends State<ReaderPage>
     super.dispose();
   }
 
-  /// 問要不要跳到另一台的進度時，畫面停在的位置；一翻頁、捲動就收起提示。
-  ReaderLocation? _syncHintAt;
-
-  NoticeHandle? _syncHintNotice;
-
-  static const String _syncHintFallback = '另一台讀到較新的地方';
-
   void _showSyncHint(Future<void> Function() jump, String? chapterTitle) {
     final runtime = _host.runtime;
     if (!mounted || runtime == null) return;
-    final title = chapterTitle?.trim() ?? '';
-    _syncHintAt = runtime.state.visibleLocation;
-    _syncHintNotice?.close();
-    _syncHintNotice = AppNotice.maybeOf(context)?.syncHint(
-      title.isEmpty ? _syncHintFallback : '另一台讀到：$title',
-      action: (label: context.ui('跳過去'), onPressed: () => unawaited(jump())),
-      resume: true,
-    );
-  }
-
-  void _dismissSyncHint() {
-    _syncHintAt = null;
-    _syncHintNotice?.close();
-    _syncHintNotice = null;
+    offerSyncJump(runtime.state.visibleLocation, jump, chapterTitle);
   }
 
   void _dismissSyncHintOnMenu() {
-    if (_syncHintAt != null && _host.menu.controlsVisible.value) {
-      _dismissSyncHint();
+    if (syncHintAt != null && _host.menu.controlsVisible.value) {
+      dismissSyncHint();
     }
   }
 
   /// 同一章裡捲動、翻頁不通知整頁，只發布頁尾的進度（[_progress]）；發布
   /// 之前正文已經把讀到的位置交給 runtime，這時比得出動了沒有。
   void _dismissSyncHintIfMoved() {
-    final hintAt = _syncHintAt;
+    final hintAt = syncHintAt;
     if (hintAt != null && _host.runtime?.state.visibleLocation != hintAt) {
-      _dismissSyncHint();
+      dismissSyncHint();
     }
   }
 
@@ -559,7 +540,7 @@ class _ReaderPageState extends State<ReaderPage>
         mediaPadding,
         viewportWidth: width,
         topInfoReservedExternally: true,
-        bottomInfoReservedExternally: settings.showReadTitleAddition,
+        bottomInfoReservedExternally: true,
       ),
       builder: (context, style, _) => _Select<_ContentSignals>(
         listenable: Listenable.merge([settings, _host.tts, _host.autoPage]),
@@ -586,16 +567,16 @@ class _ReaderPageState extends State<ReaderPage>
       listenable: runtime,
       onChapterTap: _jumpToChapterFromDrawer,
       bookmarks: _host.bookmarks.available ? _host.bookmarks : null,
-      bookmarkChapter: (bookmark) => ReaderBookmarks.chapterIndexIn(
-        bookmark,
+      bookmarkChapters: (bookmarks) => ReaderBookmarks.chapterIndexesIn(
+        bookmarks,
         chapters,
         reversed: widget.book.getReverseToc(),
       ),
       onBookmarkTap: _jumpToBookmarkFromDrawer,
       onBookmarkDelete: _deleteBookmark,
       highlights: _host.highlights.available ? _host.highlights : null,
-      highlightChapter: (highlight) => ReaderHighlights.chapterIndexIn(
-        highlight,
+      highlightChapters: (highlights) => ReaderHighlights.chapterIndexesIn(
+        highlights,
         chapters,
         reversed: widget.book.getReverseToc(),
       ),
@@ -629,7 +610,6 @@ class _ReaderPageState extends State<ReaderPage>
         textColor: palette.readerText,
         controlsVisible: menu.controlsVisible,
         menusReady: _menusReady,
-        showReadTitleAddition: settings.showReadTitleAddition,
         info: _info,
         originName: widget.book.originName,
         onOpenOrigin: widget.book.isLocal ? null : _openChapterWeb,

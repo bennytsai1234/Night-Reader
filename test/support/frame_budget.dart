@@ -152,72 +152,36 @@ class FrameCost {
 
   int get total => beforeFrame + frame + afterFrame + async;
 
-  FrameCost _withMoving(bool value, List<SyncIoCall> io) => FrameCost(
-    index: index,
-    beforeFrame: beforeFrame,
-    frame: frame,
-    afterFrame: afterFrame,
-    async: async,
-    top: top,
-    dirty: dirty,
-    note: note,
-    rebuilt: rebuilt,
-    painted: painted,
-    laidOut: laidOut,
-    syncIo: io,
-    moving: value,
-    scavenges: scavenges,
-    scavengeMicros: scavengeMicros,
-    oldCollections: oldCollections,
-    oldGcMicros: oldGcMicros,
-    cpu: cpu,
-  );
-
-  FrameCost _withCpu(List<String> lines) => FrameCost(
-    index: index,
-    beforeFrame: beforeFrame,
-    frame: frame,
-    afterFrame: afterFrame,
-    async: async,
-    top: top,
-    dirty: dirty,
-    note: note,
-    rebuilt: rebuilt,
-    painted: painted,
-    laidOut: laidOut,
-    syncIo: syncIo,
-    moving: moving,
-    scavenges: scavenges,
-    scavengeMicros: scavengeMicros,
-    oldCollections: oldCollections,
-    oldGcMicros: oldGcMicros,
-    cpu: lines,
-  );
-
-  FrameCost _withGc(Iterable<_GcPause> pauses) => FrameCost(
-    index: index,
-    beforeFrame: beforeFrame,
-    frame: frame,
-    afterFrame: afterFrame,
-    async: async,
-    top: top,
-    dirty: dirty,
-    note: note,
-    rebuilt: rebuilt,
-    painted: painted,
-    laidOut: laidOut,
-    syncIo: syncIo,
-    moving: moving,
-    scavenges: pauses.where((p) => p.young).length,
-    scavengeMicros: pauses
-        .where((p) => p.young)
-        .fold(0, (sum, p) => sum + p.micros),
-    oldCollections: pauses.where((p) => !p.young).length,
-    oldGcMicros: pauses
-        .where((p) => !p.young)
-        .fold(0, (sum, p) => sum + p.micros),
-    cpu: cpu,
-  );
+  FrameCost _copyWith({
+    bool? moving,
+    List<SyncIoCall>? syncIo,
+    List<String>? cpu,
+    Iterable<_GcPause>? pauses,
+  }) {
+    int micros(Iterable<_GcPause> of) => of.fold(0, (sum, p) => sum + p.micros);
+    final young = pauses?.where((p) => p.young);
+    final old = pauses?.where((p) => !p.young);
+    return FrameCost(
+      index: index,
+      beforeFrame: beforeFrame,
+      frame: frame,
+      afterFrame: afterFrame,
+      async: async,
+      top: top,
+      dirty: dirty,
+      note: note,
+      rebuilt: rebuilt,
+      painted: painted,
+      laidOut: laidOut,
+      syncIo: syncIo ?? this.syncIo,
+      moving: moving ?? this.moving,
+      scavenges: young?.length ?? scavenges,
+      scavengeMicros: young == null ? scavengeMicros : micros(young),
+      oldCollections: old?.length ?? oldCollections,
+      oldGcMicros: old == null ? oldGcMicros : micros(old),
+      cpu: cpu ?? this.cpu,
+    );
+  }
 }
 
 /// 工作量項目在摘要裡的名稱。
@@ -896,12 +860,13 @@ Future<List<FrameCost>> _recordFrames(
     ];
     costs = [
       for (final (i, cost) in costs.indexed)
-        cost._withMoving(
+        cost._copyWith(
           // 預留停頓裡被量成在變的幀不算；下一幀開始真的動時，這一幀照舊
           // 算（晚了，動畫起步會跳）。
-          (changed[i] && !still[i]) ||
+          moving:
+              (changed[i] && !still[i]) ||
               (i + 1 < changed.length && changed[i + 1] && !still[i + 1]),
-          io.where((call) => call.frame == i).toList(),
+          syncIo: io.where((call) => call.frame == i).toList(),
         ),
     ];
     if (gc != null) {
@@ -911,8 +876,8 @@ Future<List<FrameCost>> _recordFrames(
       final pauses = await tester.runAsync(timeline.stop) ?? const [];
       costs = [
         for (final (i, cost) in costs.indexed)
-          cost._withGc(
-            pauses.where(
+          cost._copyWith(
+            pauses: pauses.where(
               (p) => p.start >= windows[i].$1 && p.start < windows[i].$2,
             ),
           ),
@@ -927,7 +892,7 @@ Future<List<FrameCost>> _recordFrames(
         () => cpu.top([for (final i in over) windows[i]]),
       );
       for (final (k, i) in over.indexed) {
-        costs[i] = costs[i]._withCpu(lines?[k] ?? const []);
+        costs[i] = costs[i]._copyWith(cpu: lines?[k] ?? const []);
       }
     }
   } finally {

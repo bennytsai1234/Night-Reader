@@ -31,7 +31,6 @@ import 'package:night_reader/features/audiobook/audiobook_player.dart';
 import '../../support/sync_store_blobs.dart';
 import '../audiobook/audiobook_test_doubles.dart';
 
-import 'package:night_reader/core/sync/sync_base_storage.dart';
 import 'package:night_reader/core/sync/sync_kind.dart';
 import 'package:night_reader/core/sync/sync_records.dart';
 import 'package:night_reader/core/sync/sync_merge.dart';
@@ -92,9 +91,7 @@ class _Kind extends SyncKind {
       {};
 }
 
-class _MemoryBases extends SyncBaseStorage {
-  final Map<String, Map<String, Object?>> files = {};
-
+class _MemoryBases extends MemorySyncBases {
   /// 設了就讓下一次讀紀錄停在這裡（每一輪開始都讀，用來卡住日常的進度同步）。
   Completer<void>? gate;
 
@@ -107,15 +104,8 @@ class _MemoryBases extends SyncBaseStorage {
     gate = null;
     if (waiting != null) await waiting.future;
     if (failOwner && name == 'owner') throw StateError('讀不到紀錄');
-    return Map.of(files[name] ?? const {});
+    return super.readJson(name);
   }
-
-  @override
-  Future<void> writeJson(String name, Map<String, Object?> json) async =>
-      files[name] = Map.of(json);
-
-  @override
-  Future<void> clear() async => files.clear();
 }
 
 /// 系統選檔器：一律選 [path]；[gate] 沒放行前一直開著，[error] 是打不開。

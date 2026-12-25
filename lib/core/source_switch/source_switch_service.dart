@@ -12,6 +12,7 @@ import 'package:night_reader/core/engine/app_event_bus.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/chapter_alignment.dart';
+import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
 import 'package:night_reader/core/storage/book_toc_reverser.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
@@ -463,7 +464,7 @@ class SourceSwitchService {
             source,
             migratedBook,
             targetChapter,
-            nextChapterUrl: _nextReadableChapterUrl(chapters, targetIndex),
+            nextChapterUrl: nextReadableChapterUrl(chapters, targetIndex),
             cancelToken: cancelToken,
           );
     if (!chapterContentUsable(migratedBook.bookKind, validatedContent)) {
@@ -601,26 +602,21 @@ class SourceSwitchService {
         await chaptersDao.deleteByBook(migratedBook.bookUrl);
         await books.upsert(migratedBook);
         await chaptersDao.insertChapters(prepared.chapters);
-        await BookmarkDao(db).moveToSource(
-          fromName: oldBook.recordName,
-          fromAuthor: oldBook.author,
-          toName: migratedBook.recordName,
-          toAuthor: migratedBook.author,
-          oldTotalCount: oldBook.totalChapterNum,
-          fromReversed: oldBook.getReverseToc(),
-          toReversed: migratedBook.getReverseToc(),
-          chapters: prepared.chapters,
-        );
-        await HighlightDao(db).moveToSource(
-          fromName: oldBook.recordName,
-          fromAuthor: oldBook.author,
-          toName: migratedBook.recordName,
-          toAuthor: migratedBook.author,
-          oldTotalCount: oldBook.totalChapterNum,
-          fromReversed: oldBook.getReverseToc(),
-          toReversed: migratedBook.getReverseToc(),
-          chapters: prepared.chapters,
-        );
+        for (final moveToSource in [
+          BookmarkDao(db).moveToSource,
+          HighlightDao(db).moveToSource,
+        ]) {
+          await moveToSource(
+            fromName: oldBook.recordName,
+            fromAuthor: oldBook.author,
+            toName: migratedBook.recordName,
+            toAuthor: migratedBook.author,
+            oldTotalCount: oldBook.totalChapterNum,
+            fromReversed: oldBook.getReverseToc(),
+            toReversed: migratedBook.getReverseToc(),
+            chapters: prepared.chapters,
+          );
+        }
 
         final targetChapter = prepared.targetChapter;
         // 漫畫的章節存成 CBZ（ADR 0052），不進正文快取。
@@ -718,18 +714,5 @@ class SourceSwitchService {
       unawaited(keepDownloaded(migratedBook.bookUrl));
     }
     return true;
-  }
-
-  String? _nextReadableChapterUrl(
-    List<BookChapter> chapters,
-    int currentIndex,
-  ) {
-    for (var i = currentIndex + 1; i < chapters.length; i++) {
-      final chapter = chapters[i];
-      if (!chapter.isVolume && chapter.url.isNotEmpty) {
-        return chapter.url;
-      }
-    }
-    return null;
   }
 }

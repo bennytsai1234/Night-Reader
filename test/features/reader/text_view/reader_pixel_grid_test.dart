@@ -1,17 +1,11 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:night_reader/features/reader/layout/reader_layout_spec.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/features/reader/text_view/anchor/anchor_manager.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
 import 'package:night_reader/features/reader/text_view/overlay/reader_text_selection_layer.dart';
-import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
-import 'package:night_reader/features/reader/text_view/text/text_preprocessor.dart';
 import 'package:night_reader/features/reader/text_view/view/cached_block_widget.dart';
-import 'package:night_reader/features/reader/viewport/reader_viewport_controller.dart';
 
 import '../../../support/reader_interaction.dart';
 
@@ -55,59 +49,6 @@ Map<BlockKey, double> _screenTops() => {
           .localToGlobal(Offset.zero)
           .dy,
 };
-
-/// 測試書版面照 [size] 這麼大的正文區排。
-ReaderLayoutSpec _specFor(Size size) => ReaderLayoutSpec.fromViewport(
-  viewportSize: size,
-  style: ReaderLayoutStyle(
-    fontSize: readerTestStyle.fontSize,
-    lineHeight: readerTestStyle.lineHeight,
-    letterSpacing: readerTestStyle.letterSpacing,
-    paragraphSpacing: readerTestStyle.paragraphSpacing,
-    paddingTop: readerTestStyle.paddingTop,
-    paddingBottom: readerTestStyle.paddingBottom,
-    paddingLeft: readerTestStyle.paddingLeft,
-    paddingRight: readerTestStyle.paddingRight,
-    textIndent: readerTestStyle.textIndent,
-  ),
-);
-
-/// 在 [ratio] 倍、[size] 大的畫面開書，版面照這個大小排（同
-/// [ReaderInteractionHarness.pumpReader]，只是畫面不是預設大小）。
-Future<void> _openAt(
-  WidgetTester tester,
-  ReaderRuntime runtime, {
-  required double ratio,
-  required Size size,
-}) async {
-  tester.view.devicePixelRatio = ratio;
-  tester.view.physicalSize = size * ratio;
-  addTearDown(tester.view.reset);
-  addTearDown(() => disposeReaderRuntime(runtime));
-  await runtime.applyPresentation(spec: _specFor(size));
-  await tester.pumpWidget(
-    MaterialApp(
-      home: ReaderRuntimeOwner(
-        runtime: runtime,
-        child: ReaderTextView(
-          runtime: runtime,
-          backgroundColor: Colors.white,
-          textColor: Colors.black,
-          style: readerTestStyle,
-          viewportController: ReaderViewportController(),
-          enableDiskCache: false,
-          preprocessor: const TextPreprocessor(useIsolate: false),
-        ),
-      ),
-    ),
-  );
-  unawaited(runtime.openBook());
-  for (var frame = 0; frame < 2000 && !runtime.state.hasStableWorld; frame++) {
-    await tester.pump(const Duration(milliseconds: 16));
-  }
-  expect(runtime.state.hasStableWorld, isTrue);
-  await pumpReaderUntilRevealing(tester);
-}
 
 /// 每兩個段落的距離都是整數個實體像素：取整只看捲動位置，所有字行落在
 /// 同一組像素格上，不因文件從哪一段起算而換格。
@@ -281,7 +222,9 @@ void main() {
     tester.view.devicePixelRatio = ratio;
     tester.view.physicalSize = size * ratio;
     await tester.pump(_step);
-    final relayout = reader.runtime.applyPresentation(spec: _specFor(size));
+    final relayout = reader.runtime.applyPresentation(
+      spec: readerTestSpec(size: size),
+    );
     await reader.settle(tester);
     await relayout;
     await reader.settle(tester);
@@ -298,7 +241,9 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
     final reopened = _runtime(saved);
-    await _openAt(tester, reopened, ratio: ratio, size: size);
+    await reopened.applyPresentation(spec: readerTestSpec(size: size));
+    await ReaderInteractionHarness(scale: ratio)
+        .pumpReader(tester, customRuntime: reopened, size: size);
     await reader.settle(tester);
     expect(reopened.state.visibleLocation.chapterIndex, saved.chapterIndex);
     expect(reopened.state.visibleLocation.charOffset, saved.charOffset);

@@ -40,11 +40,11 @@ class ReaderChaptersDrawer extends StatefulWidget {
     required this.titleFor,
     required this.onChapterTap,
     this.bookmarks,
-    this.bookmarkChapter,
+    this.bookmarkChapters,
     this.onBookmarkTap,
     this.onBookmarkDelete,
     this.highlights,
-    this.highlightChapter,
+    this.highlightChapters,
     this.onHighlightTap,
     this.onHighlightDelete,
     this.onExport,
@@ -55,8 +55,8 @@ class ReaderChaptersDrawer extends StatefulWidget {
   /// 這本書的書籤；書籤與標註都沒給就只有目錄、沒有分段。
   final ValueListenable<List<Bookmark>>? bookmarks;
 
-  /// 書籤在這台目錄裡是第幾章（列上寫那一章的章名）。
-  final int Function(Bookmark bookmark)? bookmarkChapter;
+  /// 這些書籤在這台目錄裡各是第幾章，照給的順序（列上寫那一章的章名）。
+  final List<int> Function(List<Bookmark> bookmarks)? bookmarkChapters;
 
   /// 點了一個書籤。收起面板與跳過去都由呼叫端負責。
   final ValueChanged<Bookmark>? onBookmarkTap;
@@ -67,8 +67,8 @@ class ReaderChaptersDrawer extends StatefulWidget {
   /// 這本書的標註；沒給就沒有標註分頁。
   final ValueListenable<List<Highlight>>? highlights;
 
-  /// 標註在這台目錄裡是第幾章（列上寫那一章的章名）。
-  final int Function(Highlight highlight)? highlightChapter;
+  /// 這些標註在這台目錄裡各是第幾章，照給的順序（列上寫那一章的章名）。
+  final List<int> Function(List<Highlight> highlights)? highlightChapters;
 
   /// 點了一個標註。收起面板與跳過去都由呼叫端負責。
   final ValueChanged<Highlight>? onHighlightTap;
@@ -129,15 +129,13 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
   late List<int> _rows;
 
   /// 目錄搜尋（「搜尋目錄」，同書籍詳情）；空的是沒在搜。搜尋時只列章名
-  /// 對得到的（[tocTitleMatches]），不照卷收起。每次打開清掉。
+  /// 對得到的（[TocSearch]），不照卷收起。每次打開清掉。
   String _query = '';
+  final TocSearch _search = TocSearch();
 
   List<int> _rowsFor() => _query.isEmpty
       ? _volumes.rows(_collapsed)
-      : [
-          for (var i = 0; i < widget.chapters.length; i++)
-            if (tocTitleMatches(widget.chapters[i].title, _query)) i,
-        ];
+      : _search.matches(widget.chapters, _query);
 
   /// 換了搜尋字：照新的結果排列、捲回頂端；清掉搜尋時捲回目前這章。
   void _setQuery(String query) {
@@ -167,7 +165,11 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
   }
 
   void _handleShown() {
-    if (!mounted || !_isShown) return;
+    if (!mounted) return;
+    if (!_isShown) {
+      _search.clear();
+      return;
+    }
     setState(() => _resetPending = true);
   }
 
@@ -218,8 +220,9 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
   void didUpdateWidget(covariant ReaderChaptersDrawer oldWidget) {
     super.didUpdateWidget(oldWidget);
     // 執行階段每次給一份新的清單；分卷的位置沒變（例如只多了新章）就
-    // 沿用收起的卷，列照新的目錄重排。
-    if (!identical(oldWidget.chapters, widget.chapters)) {
+    // 沿用收起的卷，列照新的目錄重排。剛打開時接著就會整個重設，不必照上次
+    // 的搜尋再找一次。
+    if (!_resetPending && !identical(oldWidget.chapters, widget.chapters)) {
       final volumes = TocVolumes(widget.chapters);
       if (volumes.sameVolumes(_volumes)) {
         _volumes = volumes;
@@ -309,11 +312,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
     return Column(
       children: [
         Expanded(child: Center(child: tile)),
-        Container(
-          height: AppGlass.hairline,
-          margin: const EdgeInsets.only(left: AppGrouped.rowPadding),
-          color: AppChrome.of(context).separator,
-        ),
+        _separator(context),
       ],
     );
   }
@@ -406,14 +405,14 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
                   if (widget.bookmarks case final bookmarks?)
                     KeyedSubtree(
                       key: ValueKey(('bookmarks', _opening)),
-                      child: _buildBookmarkList(context, bookmarks),
+                      child: _buildBookmarkList(bookmarks),
                     )
                   else
                     const SizedBox.shrink(),
                   if (widget.highlights case final highlights?)
                     KeyedSubtree(
                       key: ValueKey(('highlights', _opening)),
-                      child: _buildHighlightList(context, highlights),
+                      child: _buildHighlightList(highlights),
                     )
                   else
                     const SizedBox.shrink(),
@@ -597,21 +596,41 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
     );
   }
 
+  /// 每個書籤配上在這台目錄裡是第幾章，照原本的順序。
+  List<_Placed<Bookmark>> _withBookmarkChapters(List<Bookmark> items) {
+    final chapters = widget.bookmarkChapters?.call(items);
+    return [
+      for (final (i, bookmark) in items.indexed)
+        (mark: bookmark, chapter: chapters?[i] ?? bookmark.chapterIndex),
+    ];
+  }
+
+  /// 同 [_withBookmarkChapters]，標註的。
+  List<_Placed<Highlight>> _withHighlightChapters(List<Highlight> items) {
+    final chapters = widget.highlightChapters?.call(items);
+    return [
+      for (final (i, highlight) in items.indexed)
+        (mark: highlight, chapter: chapters?[i] ?? highlight.chapterIndex),
+    ];
+  }
+
   /// 這本書的書籤與標註，章節序號已對到這台目錄。
   List<BookmarkHighlightExportItem> _exportItems() => [
-    for (final bookmark in widget.bookmarks?.value ?? const <Bookmark>[])
+    for (final (mark: bookmark, :chapter) in _withBookmarkChapters(
+      widget.bookmarks?.value ?? const [],
+    ))
       (
-        chapter:
-            widget.bookmarkChapter?.call(bookmark) ?? bookmark.chapterIndex,
+        chapter: chapter,
         charOffset: bookmark.charOffset,
         chapterTitle: bookmark.chapterTitle,
         text: bookmark.excerpt,
         note: '',
       ),
-    for (final highlight in widget.highlights?.value ?? const <Highlight>[])
+    for (final (mark: highlight, :chapter) in _withHighlightChapters(
+      widget.highlights?.value ?? const [],
+    ))
       (
-        chapter:
-            widget.highlightChapter?.call(highlight) ?? highlight.chapterIndex,
+        chapter: chapter,
         charOffset: highlight.charOffset,
         chapterTitle: highlight.chapterTitle,
         text: highlight.quote,
@@ -643,125 +662,88 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
     ),
   );
 
-  /// 書籤列：選到的字（最多兩行）、下面寫在哪一章；往左滑刪除。
-  Widget _buildBookmarkList(
-    BuildContext context,
-    ValueListenable<List<Bookmark>> bookmarks,
-  ) {
-    return ValueListenableBuilder(
-      valueListenable: bookmarks,
-      builder: (context, items, _) {
-        if (items.isEmpty) {
-          return const AppStateView(
-            icon: Icons.bookmark_border_rounded,
-            title: '沒有書籤',
-          );
-        }
-        // 照在這台目錄裡的章排（書籤可能來自另一個書源，記下的序號是那邊
-        // 的），同一章照第幾個字。
-        final rows =
-            [
-              for (final bookmark in items)
-                (
-                  bookmark: bookmark,
-                  chapter:
-                      widget.bookmarkChapter?.call(bookmark) ??
-                      bookmark.chapterIndex,
-                ),
-            ]..sort(
-              (a, b) => a.chapter != b.chapter
-                  ? a.chapter.compareTo(b.chapter)
-                  : a.bookmark.charOffset.compareTo(b.bookmark.charOffset),
-            );
-        return SwipeActionsGroup(
-          child: ListView.builder(
-            padding: EdgeInsets.only(
-              bottom: MediaQuery.paddingOf(context).bottom,
-            ),
-            itemCount: rows.length,
-            itemBuilder: (context, index) {
-              final (:bookmark, :chapter) = rows[index];
-              final excerpt = context.zh(
-                withSingleLineBreaks(bookmark.excerpt),
-              );
-              return SwipeActions(
-                key: ValueKey(bookmark.id),
-                enabled: widget.onBookmarkDelete != null,
-                trailing: [
-                  SwipeAction(
-                    label: '刪除',
-                    icon: Icons.delete_outline_rounded,
-                    color: AppTint.rust.color,
-                    destructive: true,
-                    onPressed: () => widget.onBookmarkDelete?.call(bookmark),
-                  ),
-                ],
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    GroupedRow(
-                      translateTitle: false,
-                      title: excerpt,
-                      maxTitleLines: 2,
-                      translateSubtitle: false,
-                      subtitle: widget.bookmarkChapter == null
-                          ? context.zh(bookmark.chapterTitle)
-                          : widget.titleFor(chapter),
-                      maxSubtitleLines: 1,
-                      showChevron: false,
-                      onTap: () => widget.onBookmarkTap?.call(bookmark),
-                    ),
-                    Container(
-                      height: AppGlass.hairline,
-                      margin: const EdgeInsets.only(
-                        left: AppGrouped.rowPadding,
-                      ),
-                      color: AppChrome.of(context).separator,
-                    ),
-                  ],
-                ),
-              );
-            },
-          ),
-        );
-      },
-    );
-  }
+  Widget _separator(BuildContext context) => Container(
+    height: AppGlass.hairline,
+    margin: const EdgeInsets.only(left: AppGrouped.rowPadding),
+    color: AppChrome.of(context).separator,
+  );
 
-  /// 照在這台目錄裡的章排（標註可能來自另一個書源），同一章照第幾個字。
-  List<({Highlight highlight, int chapter})> _highlightRows(
-    List<Highlight> items,
-  ) =>
-      [
-        for (final highlight in items)
-          (
-            highlight: highlight,
-            chapter:
-                widget.highlightChapter?.call(highlight) ??
-                highlight.chapterIndex,
-          ),
-      ]..sort(
-        (a, b) => a.chapter != b.chapter
-            ? a.chapter.compareTo(b.chapter)
-            : a.highlight.charOffset.compareTo(b.highlight.charOffset),
+  /// 書籤列：選到的字（最多兩行）、下面寫在哪一章。
+  Widget _buildBookmarkList(ValueListenable<List<Bookmark>> bookmarks) =>
+      _buildMarkList(
+        bookmarks,
+        empty: const AppStateView(
+          icon: Icons.bookmark_border_rounded,
+          title: '沒有書籤',
+        ),
+        placed: _withBookmarkChapters,
+        placeOf: (bookmark) => (id: bookmark.id, at: bookmark.charOffset),
+        onDelete: widget.onBookmarkDelete,
+        rowOf: (context, bookmark, chapter) => GroupedRow(
+          translateTitle: false,
+          title: context.zh(withSingleLineBreaks(bookmark.excerpt)),
+          maxTitleLines: 2,
+          translateSubtitle: false,
+          subtitle: widget.bookmarkChapters == null
+              ? context.zh(bookmark.chapterTitle)
+              : widget.titleFor(chapter),
+          maxSubtitleLines: 1,
+          showChevron: false,
+          onTap: () => widget.onBookmarkTap?.call(bookmark),
+        ),
       );
 
   /// 標註列：左邊一條標註的顏色，畫到的字（最多三行）、下面寫在哪一章與
-  /// 備忘；往左滑刪除。
-  Widget _buildHighlightList(
-    BuildContext context,
-    ValueListenable<List<Highlight>> highlights,
-  ) {
+  /// 備忘。
+  Widget _buildHighlightList(ValueListenable<List<Highlight>> highlights) =>
+      _buildMarkList(
+        highlights,
+        empty: const AppStateView(
+          icon: Icons.border_color_outlined,
+          title: '沒有標註',
+        ),
+        placed: _withHighlightChapters,
+        placeOf: (highlight) => (id: highlight.id, at: highlight.charOffset),
+        onDelete: widget.onHighlightDelete,
+        rowOf: (context, highlight, chapter) => GroupedRow(
+          leading: HighlightColorBar(color: highlight.color),
+          translateTitle: false,
+          title: context.zh(withSingleLineBreaks(highlight.quote)),
+          maxTitleLines: 3,
+          // 章名一行，有備忘時接在下面（最多兩行）。
+          translateSubtitle: false,
+          subtitle: [
+            widget.highlightChapters == null
+                ? context.zh(highlight.chapterTitle)
+                : widget.titleFor(chapter),
+            if (highlight.note.isNotEmpty) highlight.note,
+          ].join('\n'),
+          maxSubtitleLines: highlight.note.isEmpty ? 1 : 3,
+          showChevron: false,
+          onTap: () => widget.onHighlightTap?.call(highlight),
+        ),
+      );
+
+  /// 書籤或標註的清單，往左滑刪除。照在這台目錄裡的章排（可能來自另一個
+  /// 書源，記下的序號是那邊的），同一章照第幾個字。
+  Widget _buildMarkList<T>(
+    ValueListenable<List<T>> marks, {
+    required Widget empty,
+    required List<_Placed<T>> Function(List<T> items) placed,
+    required ({int id, int at}) Function(T mark) placeOf,
+    required void Function(T mark)? onDelete,
+    required Widget Function(BuildContext context, T mark, int chapter) rowOf,
+  }) {
     return ValueListenableBuilder(
-      valueListenable: highlights,
+      valueListenable: marks,
       builder: (context, items, _) {
-        if (items.isEmpty) {
-          return const AppStateView(
-            icon: Icons.border_color_outlined,
-            title: '沒有標註',
+        if (items.isEmpty) return empty;
+        final rows = placed(items)
+          ..sort(
+            (a, b) => a.chapter != b.chapter
+                ? a.chapter.compareTo(b.chapter)
+                : placeOf(a.mark).at.compareTo(placeOf(b.mark).at),
           );
-        }
-        final rows = _highlightRows(items);
         return SwipeActionsGroup(
           child: ListView.builder(
             padding: EdgeInsets.only(
@@ -769,46 +751,24 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
             ),
             itemCount: rows.length,
             itemBuilder: (context, index) {
-              final (:highlight, :chapter) = rows[index];
+              final (:mark, :chapter) = rows[index];
               return SwipeActions(
-                key: ValueKey(highlight.id),
-                enabled: widget.onHighlightDelete != null,
+                key: ValueKey(placeOf(mark).id),
+                enabled: onDelete != null,
                 trailing: [
                   SwipeAction(
                     label: '刪除',
                     icon: Icons.delete_outline_rounded,
                     color: AppTint.rust.color,
                     destructive: true,
-                    onPressed: () => widget.onHighlightDelete?.call(highlight),
+                    onPressed: () => onDelete?.call(mark),
                   ),
                 ],
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    GroupedRow(
-                      leading: HighlightColorBar(color: highlight.color),
-                      translateTitle: false,
-                      title: context.zh(withSingleLineBreaks(highlight.quote)),
-                      maxTitleLines: 3,
-                      // 章名一行，有備忘時接在下面（最多兩行）。
-                      translateSubtitle: false,
-                      subtitle: [
-                        widget.highlightChapter == null
-                            ? context.zh(highlight.chapterTitle)
-                            : widget.titleFor(chapter),
-                        if (highlight.note.isNotEmpty) highlight.note,
-                      ].join('\n'),
-                      maxSubtitleLines: highlight.note.isEmpty ? 1 : 3,
-                      showChevron: false,
-                      onTap: () => widget.onHighlightTap?.call(highlight),
-                    ),
-                    Container(
-                      height: AppGlass.hairline,
-                      margin: const EdgeInsets.only(
-                        left: AppGrouped.rowPadding,
-                      ),
-                      color: AppChrome.of(context).separator,
-                    ),
+                    rowOf(context, mark, chapter),
+                    _separator(context),
                   ],
                 ),
               );
@@ -859,3 +819,6 @@ enum _DrawerTab {
 
   final String label;
 }
+
+/// 一則書籤或標註，和它在這台目錄裡是第幾章。
+typedef _Placed<T> = ({T mark, int chapter});

@@ -56,7 +56,6 @@ class FakeWebsite implements HttpClientAdapter {
 
   String html;
   bool reachable;
-  int status = 200;
 
   /// 收到幾次請求。
   int requests = 0;
@@ -78,7 +77,7 @@ class FakeWebsite implements HttpClientAdapter {
     if (!reachable) throw unreachable(options);
     return ResponseBody.fromBytes(
       utf8.encode(html),
-      status,
+      200,
       headers: {
         Headers.contentTypeHeader: ['text/html; charset=utf-8'],
       },

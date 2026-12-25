@@ -7,7 +7,6 @@ class DirectoryEntry {
 
 class GlyfLayout {
   int numberOfContours = 0;
-  int xMin = 0, yMin = 0, xMax = 0, yMax = 0;
   GlyphTableBySimple? glyphSimple;
   List<GlyphTableComponent>? glyphComponent;
 }
@@ -15,7 +14,6 @@ class GlyfLayout {
 class GlyphTableBySimple {
   List<int> endPtsOfContours = [];
   int instructionLength = 0;
-  List<int> instructions = [];
   List<int> flags = [];
   List<int> xCoordinates = [];
   List<int> yCoordinates = [];

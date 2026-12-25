@@ -1,9 +1,9 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/constant/source_wait.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
@@ -14,10 +14,10 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
-import 'package:night_reader/core/chinese/chinese_utils.dart';
 import 'package:night_reader/features/book_detail/source/book_detail_change_source_provider.dart';
 
 import 'change_source_sites.dart';
+import '../../support/chinese_dictionary.dart';
 
 /// 繁體站與簡體站各只認得自己那種寫法，都只回這本書。
 class _SingleScriptSites extends BookSourceService with ChapterListSites {
@@ -152,12 +152,7 @@ void main() {
   late BookSourceDao sourceDao;
   late SearchBookDao searchBookDao;
 
-  setUpAll(() {
-    ChineseUtils.initializeFromDictionaryData([
-      for (final path in ChineseUtils.dictionaryAssetPaths)
-        File(path).readAsStringSync(),
-    ]);
-  });
+  setUpAll(loadChineseDictionary);
 
   setUp(() async {
     db = AppDatabase.forTesting(NativeDatabase.memory());
@@ -172,19 +167,33 @@ void main() {
 
   tearDown(() => db.close());
 
-  Future<BookDetailChangeSourceProvider> searchFor(
+  /// [book] 的換源面板；[cache] 是搜尋結果的存檔，[timeout] 是一個書源最多
+  /// 等多久。
+  BookDetailChangeSourceProvider changeSourceOf(
     Book book,
-    BookSourceService service,
-  ) async {
+    BookSourceService service, {
+    SearchBookDao? cache,
+    Duration? timeout,
+  }) {
     final provider = BookDetailChangeSourceProvider(
       book,
       service: service,
       sourceDao: sourceDao,
-      searchBookDao: searchBookDao,
+      searchBookDao: cache ?? searchBookDao,
       bookDao: BookDao(db),
+      sourceSearchTimeout:
+          timeout ?? const Duration(seconds: sourceWaitSeconds),
       autoStart: false,
     );
     addTearDown(provider.dispose);
+    return provider;
+  }
+
+  Future<BookDetailChangeSourceProvider> searchFor(
+    Book book,
+    BookSourceService service,
+  ) async {
+    final provider = changeSourceOf(book, service);
     await provider.startSearch();
     return provider;
   }
@@ -263,20 +272,16 @@ void main() {
   test(
     'a search that cannot read the cache stops searching and says why',
     () async {
-      final provider = BookDetailChangeSourceProvider(
+      final provider = changeSourceOf(
         Book(
           bookUrl: '$_twSite/book',
           origin: _twSite,
           name: '長歌',
           author: '青燈說書人',
         ),
-        service: _SingleScriptSites(),
-        sourceDao: sourceDao,
-        searchBookDao: _BrokenSearchBookDao(db),
-        bookDao: BookDao(db),
-        autoStart: false,
+        _SingleScriptSites(),
+        cache: _BrokenSearchBookDao(db),
       );
-      addTearDown(provider.dispose);
       // 面板右上角的「重新搜尋」。
       await provider.refreshSearch();
       expect(provider.isSearching, isFalse);
@@ -286,20 +291,15 @@ void main() {
 
   test('the panel counts sources the way the search page does', () async {
     final service = _GatedSites();
-    final provider = BookDetailChangeSourceProvider(
+    final provider = changeSourceOf(
       Book(
         bookUrl: 'https://mine.example/book',
         origin: 'https://mine.example',
         name: '長歌',
         author: '青燈說書人',
       ),
-      service: service,
-      sourceDao: sourceDao,
-      searchBookDao: searchBookDao,
-      bookDao: BookDao(db),
-      autoStart: false,
+      service,
     );
-    addTearDown(provider.dispose);
 
     Future<void> until(bool Function() condition) async {
       for (var i = 0; i < 200 && !condition(); i++) {
@@ -321,21 +321,16 @@ void main() {
   });
 
   test('one name timing out keeps what the other name found', () async {
-    final provider = BookDetailChangeSourceProvider(
+    final provider = changeSourceOf(
       Book(
         bookUrl: '$_twSite/book',
         origin: _twSite,
         name: '長歌',
         author: '青燈說書人',
       ),
-      service: _HangsOnTraditionalName(),
-      sourceDao: sourceDao,
-      searchBookDao: searchBookDao,
-      bookDao: BookDao(db),
-      sourceSearchTimeout: const Duration(milliseconds: 30),
-      autoStart: false,
+      _HangsOnTraditionalName(),
+      timeout: const Duration(milliseconds: 30),
     );
-    addTearDown(provider.dispose);
 
     await provider.startSearch();
 
@@ -376,20 +371,15 @@ void main() {
         originName: _cnSite,
       ),
     ]);
-    final provider = BookDetailChangeSourceProvider(
+    final provider = changeSourceOf(
       Book(
         bookUrl: '$_twSite/book',
         origin: _twSite,
         name: '長歌',
         author: '青燈說書人',
       ),
-      service: _SingleScriptSites(),
-      sourceDao: sourceDao,
-      searchBookDao: searchBookDao,
-      bookDao: BookDao(db),
-      autoStart: false,
+      _SingleScriptSites(),
     );
-    addTearDown(provider.dispose);
 
     final search = provider.startSearch();
     await pumpEventQueue();

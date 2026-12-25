@@ -198,11 +198,7 @@ abstract class BaseSource {
   }) async {
     final cache = CacheManager();
     final fromPrefix = _ruleVariablePrefix(from);
-    final nested = [
-      for (final other in otherKeys)
-        if (other != from && other.startsWith('${from}_'))
-          _ruleVariablePrefix(other),
-    ];
+    final nested = _nestedPrefixes(from, otherKeys);
     final moves = <(String, String)>[
       for (final keyOf in [_loginInfoKey, _variableKey, _loginHeaderKey])
         (keyOf(from), keyOf(to)),
@@ -234,6 +230,14 @@ abstract class BaseSource {
     }
   }
 
+  /// 其他書源的身分 [otherKeys] 裡，變數落在 [key] 同一個開頭底下的那些。
+  static List<String> _nestedPrefixes(String key, Iterable<String> otherKeys) =>
+      [
+        for (final other in otherKeys)
+          if (other != key && other.startsWith('${key}_'))
+            _ruleVariablePrefix(other),
+      ];
+
   /// 書源刪掉了：以它的身分（[key]）存的登入資訊、登入標頭、書源變數與
   /// 規則變數一起刪。網站的 Cookie 留著：同一個網站的其他書源可能也在用。
   /// [otherKeys] 是還在的書源，同 [moveCachedIdentity]，身分剛好以
@@ -244,11 +248,7 @@ abstract class BaseSource {
   }) async {
     final cache = CacheManager();
     final prefix = _ruleVariablePrefix(key);
-    final nested = [
-      for (final other in otherKeys)
-        if (other != key && other.startsWith('${key}_'))
-          _ruleVariablePrefix(other),
-    ];
+    final nested = _nestedPrefixes(key, otherKeys);
     for (final keyOf in [_loginInfoKey, _variableKey, _loginHeaderKey]) {
       await cache.delete(keyOf(key));
     }
@@ -319,12 +319,6 @@ abstract class BaseSource {
     await Future.wait([cookies, header]);
   }
 
-  /// 這個書源存過任何登入資料：表單內容、登入標頭或網站的 Cookie。
-  Future<bool> hasLoginData() async =>
-      (await getLoginInfo() ?? '').isNotEmpty ||
-      (await getLoginHeader() ?? '').isNotEmpty ||
-      (await CookieStore().getCookie(getKey())).isNotEmpty;
-
   /// 清掉夜讀自己存的網站 Cookie 與 Cookie 罐裡這個網域的 Cookie（網站寫
   /// 的）；表單內容與登入標頭不動。草稿裡不碰網站真的 Cookie：候選書源沒
   /// 採用時不能清掉讀者的登入狀態。
@@ -359,7 +353,7 @@ abstract class BaseSource {
     await removeLoginHeader();
   }
 
-  /// 登入標頭解成的標頭；沒有或格式不對時是空的。
+  /// 書源標頭或登入標頭的 JSON 解成的標頭；沒有或格式不對時是空的。
   static Map<String, String> decodeLoginHeader(String? raw) {
     if (raw == null || raw.isEmpty) return const {};
     try {
@@ -385,20 +379,8 @@ abstract class BaseSource {
   }
 
   Map<String, String> getHeaderMapSync({bool hasLoginHeader = true}) {
-    final headerMap = <String, String>{};
-    final rawHeader = header;
-    if (rawHeader != null && rawHeader.isNotEmpty) {
-      try {
-        final decoded = jsonDecode(rawHeader);
-        if (decoded is Map) {
-          decoded.forEach((key, value) {
-            headerMap[key.toString()] = value.toString();
-          });
-        }
-      } catch (_) {}
-    }
     // `proxy` 是代理設定（可能含帳號密碼），不是送給網站的標頭。
-    headerMap.remove('proxy');
+    final headerMap = {...decodeLoginHeader(header)}..remove('proxy');
 
     if (hasLoginHeader) {
       headerMap.addAll(

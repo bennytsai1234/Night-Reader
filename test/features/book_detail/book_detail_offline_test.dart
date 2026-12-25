@@ -12,6 +12,8 @@ import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/features/book_detail/book_detail_provider.dart';
 
+import '../../support/settle_io.dart';
+
 /// 網路差時書源一直不回：書架上、手機裡有目錄的書照存著的資料打開，不等
 /// 書源；其他書照舊向書源要。
 class _FakeSourceService extends BookSourceService {
@@ -98,15 +100,6 @@ void main() {
     return provider;
   }
 
-  /// 等到 [condition] 成立；兩秒還不成立就算失敗。
-  Future<void> until(bool Function() condition) async {
-    final deadline = DateTime.now().add(const Duration(seconds: 2));
-    while (!condition()) {
-      if (DateTime.now().isAfter(deadline)) fail('等不到預期的狀態');
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
-  }
-
   test(
     'a shelf book with a stored TOC opens without asking the source',
     () async {
@@ -116,7 +109,7 @@ void main() {
 
       // 從搜尋結果點進來：手上的書沒標在書架上，照資料庫裡的為準。
       final provider = open(bookOf(inShelf: false), service);
-      await until(() => provider.hasReadyWorld);
+      await waitUntil(() => provider.hasReadyWorld);
 
       expect(provider.isInBookshelf, isTrue);
       expect(provider.totalChapterCount, 3);
@@ -132,7 +125,7 @@ void main() {
       ..toc = chapters;
 
     final provider = open(bookOf(inShelf: true), service);
-    await until(() => provider.hasReadyWorld);
+    await waitUntil(() => provider.hasReadyWorld);
 
     expect(service.bookInfoCalls, 1);
     expect(service.chapterListCalls, 1);
@@ -148,7 +141,7 @@ void main() {
       final service = _FakeSourceService();
 
       final provider = open(bookOf(inShelf: false), service);
-      await until(() => service.bookInfoCalls == 1);
+      await waitUntil(() => service.bookInfoCalls == 1);
 
       expect(provider.isLoading, isTrue);
     },
@@ -164,8 +157,8 @@ void main() {
     addTearDown(sub.cancel);
 
     final provider = open(bookOf(inShelf: false), service);
-    await until(() => service.chapterListCalls == 1);
-    await until(() => covers.isNotEmpty);
+    await waitUntil(() => service.chapterListCalls == 1);
+    await waitUntil(() => covers.isNotEmpty);
 
     expect(covers.single.cover, 'https://source.example/cover.jpg');
     expect(provider.isLoading, isTrue);

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
@@ -11,9 +10,10 @@ import 'package:night_reader/core/database/dao/search_book_dao.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
-import 'package:night_reader/core/chinese/chinese_utils.dart';
 import 'package:night_reader/features/book_detail/change_cover_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../support/chinese_dictionary.dart';
 
 const _source = 'https://cover.example';
 const _disabled = 'https://disabled.example';
@@ -71,12 +71,7 @@ SearchBook _found(String name, String? author, String cover) => SearchBook(
 void main() {
   late AppDatabase db;
 
-  setUpAll(() {
-    ChineseUtils.initializeFromDictionaryData([
-      for (final path in ChineseUtils.dictionaryAssetPaths)
-        File(path).readAsStringSync(),
-    ]);
-  });
+  setUpAll(loadChineseDictionary);
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});

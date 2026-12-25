@@ -7,12 +7,6 @@ import 'chapter_alignment.dart';
 
 /// Book 業務邏輯擴展
 extension BookLogic on Book {
-  void setVariable(String key, String value) {
-    var map = variableMap;
-    map[key] = value;
-    variable = jsonEncode(map);
-  }
-
   /// 書籍遷移邏輯 (原 Android Book.migrateTo)
   Book migrateTo(Book newBook, List<BookChapter>? toc) {
     var alignedIndex = chapterIndex;

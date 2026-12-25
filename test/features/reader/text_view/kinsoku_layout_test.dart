@@ -1,12 +1,11 @@
-import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
 import 'package:night_reader/features/reader/text_view/layout/reader_paragraph_layout.dart';
 import 'package:night_reader/features/reader/text_view/layout/visual_line_layout_engine.dart';
-import 'package:night_reader/shared/theme/app_text_styles.dart';
+
+import '../../../support/text_layout.dart';
 
 /// 換行做避頭尾，被拉字的行把空隙攤進字距，每個字距最多 1/4 格（ADR 0026）。
 ///
@@ -14,14 +13,9 @@ import 'package:night_reader/shared/theme/app_text_styles.dart';
 /// 1000、英文字母 500、空格 250，字級 20，所以一格 20px。文字框寬 260 是
 /// 十三格，和閱讀器一樣再加 0.05 的 slack 防浮點誤差。被拉字的行每個字距
 /// 最多多 1/4 格（5px）。
-const double _cell = 20;
+const double cellSize = 20;
 const double _frame = 260;
 const double _width = _frame + 0.05;
-const _style = BlockTextStyle(
-  fontSize: _cell,
-  lineHeight: 1.5,
-  letterSpacing: 0,
-);
 const _engine = VisualLineLayoutEngine();
 const _layout = ReaderParagraphLayout();
 
@@ -29,18 +23,11 @@ VisualLineBlockPlan _plan(String text) => _engine.planBlock(
   text: text,
   start: 0,
   maxBlockChars: 10000,
-  textStyle: _style,
+  textStyle: cellStyle,
   contentWidth: _width,
-  cellWidth: _cell,
+  cellWidth: cellSize,
   indentChars: 0,
 );
-
-Matcher _spacers(List<LineSpacer> expected) =>
-    pairwiseCompare<LineSpacer, LineSpacer>(
-      expected,
-      (e, a) => e.offset == a.offset && (e.width - a.width).abs() < 0.001,
-      'spacers within 0.001px of',
-    );
 
 /// 依 [plan] 畫出 Paragraph，回傳來源位置 [offset] 那個字的框。
 ui.TextBox _box(String text, VisualLineBlockPlan plan, int offset) {
@@ -53,9 +40,9 @@ ui.TextBox _box(String text, VisualLineBlockPlan plan, int offset) {
   final paragraph = _layout.build(
     sourceText: text,
     textMap: map,
-    textStyle: _style,
+    textStyle: cellStyle,
     contentWidth: _width,
-    cellWidth: _cell,
+    cellWidth: cellSize,
     textColor: const ui.Color(0xFF000000),
   );
   expect(
@@ -70,23 +57,17 @@ ui.TextBox _box(String text, VisualLineBlockPlan plan, int offset) {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  setUpAll(() async {
-    final bytes = File('test/fixtures/fonts/mixed_width_test.ttf')
-        .readAsBytesSync();
-    final loader = FontLoader(AppTextStyles.punctuationFontFamily)
-      ..addFont(Future<ByteData>.value(ByteData.sublistView(bytes)));
-    await loader.load();
-  });
+  setUpAll(loadMixedWidthFont);
 
   test('收尾標點不放行首：前一個字陪它換行，空隙攤進字距', () {
     const text = '一二三四五六七八九十一二三。四';
     final plan = _plan(text);
     expect(plan.visualLineBreakOffsets, const [12]);
     // 前十二個字佔十二格，空出的一格平分給十一個字距。
-    const gap = _cell / 11;
+    const gap = cellSize / 11;
     expect(
       plan.spacers,
-      _spacers([for (var i = 1; i <= 11; i++) LineSpacer(i, gap)]),
+      spacersNear([for (var i = 1; i <= 11; i++) LineSpacer(i, gap)]),
     );
     expect(_box(text, plan, 11).right, closeTo(_frame, 0.01), reason: '右緣切齊');
     expect(_box(text, plan, 12).left, closeTo(0, 0.01));
@@ -106,7 +87,7 @@ void main() {
     // 十一個字、十個字距，空出的兩格每個字距攤 4px。
     expect(
       plan.spacers,
-      _spacers([for (var i = 1; i <= 10; i++) LineSpacer(i, 4)]),
+      spacersNear([for (var i = 1; i <= 10; i++) LineSpacer(i, 4)]),
     );
     expect(_box(text, plan, 10).right, closeTo(_frame, 0.01));
   });
@@ -142,7 +123,7 @@ void main() {
     expect(plan.visualLineBreakOffsets, const [12]);
     expect(
       plan.spacers.where((s) => s.offset < 12),
-      _spacers([for (var i = 1; i <= 10; i++) LineSpacer(i, 4)]),
+      spacersNear([for (var i = 1; i <= 10; i++) LineSpacer(i, 4)]),
     );
     expect(_box(text, plan, 10).right, closeTo(_frame, 0.01));
   });
@@ -154,7 +135,7 @@ void main() {
     expect(plan.visualLineBreakOffsets, const [12]);
     expect(
       plan.spacers,
-      _spacers([
+      spacersNear([
         for (var i = 1; i <= 8; i++) LineSpacer(i, 3),
         const LineSpacer(9, 8), // ab 左側補白 5 加上攤的 3
         const LineSpacer(11, 8), // ab 右側補白 5 加上攤的 3
@@ -173,9 +154,12 @@ void main() {
     expect(plan.visualLineBreakOffsets, const [8]);
     expect(
       plan.spacers.where((s) => s.offset < 8),
-      _spacers([for (var i = 1; i <= 7; i++) LineSpacer(i, _cell / 4)]),
+      spacersNear([for (var i = 1; i <= 7; i++) LineSpacer(i, cellSize / 4)]),
     );
-    expect(_box(text, plan, 7).right, closeTo(8 * _cell + 7 * _cell / 4, 0.01));
+    expect(
+      _box(text, plan, 7).right,
+      closeTo(8 * cellSize + 7 * cellSize / 4, 0.01),
+    );
     expect(_box(text, plan, 8).left, closeTo(0, 0.01));
   });
 

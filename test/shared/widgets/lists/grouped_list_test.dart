@@ -9,7 +9,23 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 
+import '../../../support/opener.dart';
+
 void main() {
+  /// 推入 [page]，停在進場的第一格。
+  Future<void> open(WidgetTester tester, {required Widget page}) async {
+    await pumpOpener(
+      tester,
+      (context) =>
+          Navigator.of(context)
+              .push(MaterialPageRoute<void>(builder: (_) => page)),
+      label: '開啟',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
+    );
+    await tester.tap(find.text('開啟'));
+    await tester.pump();
+  }
+
   setUpAll(
     () =>
         ChineseUtils.initializeFromDictionaryData(['', '', '', '書\t书\n籤\t签\n']),
@@ -83,27 +99,7 @@ void main() {
     });
 
     testWidgets('推入的頁面進場中只畫骨架、不建任何一列；進場播完才換成內容，之後骨架拿掉', (tester) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(AppStyle.paper, Brightness.light),
-          home: Builder(
-            builder: (context) => Scaffold(
-              body: Center(
-                child: TextButton(
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => Scaffold(body: list()),
-                    ),
-                  ),
-                  child: const Text('開啟'),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.tap(find.text('開啟'));
-      await tester.pump();
+      await open(tester, page: Scaffold(body: list()));
       final route = ModalRoute.of(
         tester.element(find.byType(GroupedListView, skipOffstage: false)),
       )!;
@@ -149,28 +145,6 @@ void main() {
         .textContaining('組第', skipOffstage: false, findRichText: true)
         .evaluate()
         .length;
-
-    Future<void> open(WidgetTester tester, {required Widget page}) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(AppStyle.paper, Brightness.light),
-          home: Builder(
-            builder: (context) => Scaffold(
-              body: Center(
-                child: TextButton(
-                  onPressed: () =>
-                      Navigator.of(context)
-                          .push(MaterialPageRoute<void>(builder: (_) => page)),
-                  child: const Text('開啟'),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.tap(find.text('開啟'));
-      await tester.pump();
-    }
 
     Widget page({List<Widget> extra = const []}) => Scaffold(
       body: GroupedListView(

@@ -1,22 +1,16 @@
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/source_switch/same_book.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
-import 'package:night_reader/core/chinese/chinese_utils.dart';
 import 'package:night_reader/features/search/search_model.dart';
+
+import '../../support/chinese_dictionary.dart';
 
 /// 繁簡通搜：輸入哪一種寫法都搜兩邊，兩邊回傳的同一本書併成一張。
 void main() {
-  setUpAll(() {
-    ChineseUtils.initializeFromDictionaryData([
-      for (final path in ChineseUtils.dictionaryAssetPaths)
-        File(path).readAsStringSync(),
-    ]);
-  });
+  setUpAll(loadChineseDictionary);
 
   SearchBook book(String origin, String name, String author) => SearchBook(
-    bookUrl: '$origin/book',
+    bookUrl: '$origin/$name',
     name: name,
     author: author,
     origin: origin,
@@ -31,7 +25,7 @@ void main() {
 
   test('the same book from a traditional and a simplified site is one card '
       'that matches the keyword exactly', () {
-    final cards = SearchModel.aggregateForTest(
+    final cards = SearchModel.cardsOf(
       [
         book('https://tw.example', '鬥數星盤', '林家三郎'),
         book('https://cn.example', '斗数星盘', '林家三郎'),

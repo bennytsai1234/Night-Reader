@@ -45,7 +45,6 @@ List<List<SourceLoginButtonSlot>> layoutSourceLoginButtons(
     if (line.isNotEmpty && (button.style.wrapBefore || need > width + 0.5)) {
       lines.add(line);
       line = [];
-      used = 0;
     }
     used = line.isEmpty ? basis : used + gap + basis;
     line.add((index, basis));

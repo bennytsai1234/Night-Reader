@@ -123,6 +123,10 @@ final class RepairAgent implements AgentTask<AiRepairCommand> {
   /// 目前的書源（[sourceForAi] 的格式）：試抓或交出過的那份。
   Map<String, dynamic> _current;
 
+  /// 現在的書源；改到不能用時是原本的。
+  BookSource get _currentSource =>
+      candidateOrNull(_original, _current, creating: _creating) ?? _original;
+
   /// 這一輪在修復頁上的那一列。
   AiRepairStep? _step;
 
@@ -364,9 +368,7 @@ final class RepairAgent implements AgentTask<AiRepairCommand> {
       case AiFetch(:final url):
         step.detail = '看網頁 $url…';
         _host.notify();
-        final base =
-            candidateOrNull(_original, _current, creating: _creating) ??
-            _original;
+        final base = _currentSource;
         final watch = Stopwatch()..start();
         final page = await _host.guard(
           (cancelToken) => _fetchPage(base, url, cancelToken),
@@ -419,9 +421,7 @@ final class RepairAgent implements AgentTask<AiRepairCommand> {
         }
         final BookSource source;
         if (change == null) {
-          source =
-              candidateOrNull(_original, _current, creating: _creating) ??
-              _original;
+          source = _currentSource;
         } else {
           final parsed = _candidateOf(change);
           if (parsed == null) {
@@ -441,9 +441,7 @@ final class RepairAgent implements AgentTask<AiRepairCommand> {
         _local(step, '解析頁 $page（$stage）', reply);
         return _answer(reply);
       case AiJs(:final code):
-        final source =
-            candidateOrNull(_original, _current, creating: _creating) ??
-            _original;
+        final source = _currentSource;
         final pages = {
           for (final match in RegExp(r'page\(\s*(\d+)\s*\)').allMatches(code))
             if (_pages[int.parse(match.group(1)!)] case final page?)

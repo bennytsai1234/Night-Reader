@@ -8,17 +8,14 @@ import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 Future<bool> launchExternalUrlWithFeedback(
   BuildContext context,
-  String url, {
-  Future<bool> Function(Uri uri)? launcher,
-}) async {
+  String url,
+) async {
   String errorMessage;
   try {
     final uri = Uri.parse(url);
     // 夜讀自己打開的瀏覽器，回來不算離開（ADR 0083）。
-    if (launcher == null) await AppLock.instance.markOwnExcursion();
-    final opened = launcher == null
-        ? await launchUrl(uri, mode: LaunchMode.externalApplication)
-        : await launcher(uri);
+    await AppLock.instance.markOwnExcursion();
+    final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
     if (opened) {
       return true;
     }
@@ -26,7 +23,7 @@ Future<bool> launchExternalUrlWithFeedback(
   } catch (error, stackTrace) {
     errorMessage = failureMessage('開啟連結', error, stackTrace);
   }
-  if (launcher == null) await AppLock.instance.clearOwnExcursion();
+  await AppLock.instance.clearOwnExcursion();
 
   if (!context.mounted) return false;
   final notices = AppNotice.of(context);

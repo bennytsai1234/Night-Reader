@@ -72,7 +72,7 @@ class SyncDocument {
     final records = <String, SyncRecord>{};
     for (final entry in (json['records'] as Map).entries) {
       final record = SyncRecord.fromJson(entry.value);
-      if (entry.key is String && record != null) {
+      if (record != null) {
         records[entry.key as String] = record;
       }
     }

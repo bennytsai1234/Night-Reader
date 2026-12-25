@@ -2,9 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:night_reader/core/database/dao/book_dao.dart';
-import 'package:night_reader/core/database/dao/book_source_dao.dart';
-import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
@@ -17,33 +14,7 @@ import 'package:night_reader/features/reader/session/reader_progress_controller.
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/viewport/reader_viewport_controller.dart';
 
-class _FakeBookDao extends Fake implements BookDao {
-  @override
-  Future<int?> updateProgress(
-    String bookUrl,
-    int chapterIndex,
-    String chapterTitle,
-    int pos, {
-    double visualOffsetPx = 0.0,
-    String? readerAnchorJson,
-  }) async => null;
-}
-
-class _FakeChapterDao extends Fake implements ChapterDao {
-  @override
-  Future<int?> indexOfUrl(String bookUrl, String url) async => null;
-
-  @override
-  Future<List<BookChapter>> getByBook(String bookUrl) async => const [];
-
-  @override
-  Future<T> transaction<T>(
-    Future<T> Function() action, {
-    bool requireNew = false,
-  }) => action();
-}
-
-class _FakeSourceDao extends Fake implements BookSourceDao {}
+import '../../support/reader_interaction.dart';
 
 void main() {
   late ReaderRuntime runtime;
@@ -53,6 +24,15 @@ void main() {
   var elapsed = Duration.zero;
   var primed = false;
 
+  /// 幀來源改由測試推：[tick] 一次送一幀。
+  VoidCallback takeFrames(void Function(Duration elapsed) callback) {
+    onFrame = callback;
+    primed = false;
+    return () {
+      if (identical(onFrame, callback)) onFrame = null;
+    };
+  }
+
   setUp(() {
     final book = Book(
       bookUrl: 'http://auto-page.test',
@@ -61,7 +41,7 @@ void main() {
       origin: 'local',
       originName: '本地',
     );
-    final bookDao = _FakeBookDao();
+    final bookDao = FakeReaderBookDao();
     final repository = ReaderChapterRepository(
       book: book,
       initialChapters: [
@@ -74,8 +54,8 @@ void main() {
         ),
       ],
       bookDao: bookDao,
-      chapterDao: _FakeChapterDao(),
-      sourceDao: _FakeSourceDao(),
+      chapterDao: FakeReaderChapterDao(),
+      sourceDao: FakeReaderSourceDao(),
     );
     runtime = ReaderRuntime(
       book: book,
@@ -107,13 +87,7 @@ void main() {
       runtime: runtime,
       viewportController: viewport,
       viewportExtent: () => 600,
-      frameSource: (callback) {
-        onFrame = callback;
-        primed = false;
-        return () {
-          if (identical(onFrame, callback)) onFrame = null;
-        };
-      },
+      frameSource: takeFrames,
     );
   });
 
@@ -167,13 +141,7 @@ void main() {
       runtime: runtime,
       viewportController: viewport,
       viewportExtent: () => 600,
-      frameSource: (callback) {
-        onFrame = callback;
-        primed = false;
-        return () {
-          if (identical(onFrame, callback)) onFrame = null;
-        };
-      },
+      frameSource: takeFrames,
     )..start();
     tick();
     closing.dispose();

@@ -22,7 +22,6 @@ class ReaderChapterContentStorage {
     required this.book,
     required this.contentStore,
     required this._materialize,
-    this._resetMaterializer,
   });
 
   factory ReaderChapterContentStorage.withMaterializer({
@@ -64,14 +63,12 @@ class ReaderChapterContentStorage {
             saveChapterMetadata: saveChapterMetadata,
             maxAttempts: maxAttempts,
           ),
-      resetMaterializer: pipeline.reset,
     );
   }
 
   final Book book;
   final ReaderChapterContentStore contentStore;
   final ChapterContentMaterializer _materialize;
-  final void Function()? _resetMaterializer;
 
   static final Map<String, Future<ChapterContentPreparationResult>> _inFlight =
       <String, Future<ChapterContentPreparationResult>>{};
@@ -98,27 +95,18 @@ class ReaderChapterContentStorage {
       saveChapterMetadata: saveChapterMetadata,
       maxAttempts: maxAttempts,
     );
-    final existing = _inFlight[key];
-    if (existing != null) return existing;
-
-    final request = _materializeAndRead(
-      chapterIndex: chapterIndex,
-      chapter: chapter,
-      sourceOverride: sourceOverride,
-      forceRefresh: forceRefresh,
-      saveChapterMetadata: saveChapterMetadata,
-      maxAttempts: maxAttempts,
+    return ReaderChapterContentStore.joinInFlight(
+      _inFlight,
+      key,
+      () => _materializeAndRead(
+        chapterIndex: chapterIndex,
+        chapter: chapter,
+        sourceOverride: sourceOverride,
+        forceRefresh: forceRefresh,
+        saveChapterMetadata: saveChapterMetadata,
+        maxAttempts: maxAttempts,
+      ),
     );
-    _inFlight[key] = request;
-    return request.whenComplete(() {
-      if (identical(_inFlight[key], request)) {
-        _inFlight.remove(key);
-      }
-    });
-  }
-
-  void reset() {
-    _resetMaterializer?.call();
   }
 
   Future<ChapterContentPreparationResult> _materializeAndRead({

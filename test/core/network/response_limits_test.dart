@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -69,12 +68,6 @@ void main() {
     server.listen((request) async {
       await handler(request);
     });
-  });
-
-  setUp(() {
-    handler = (request) async {
-      await _send(request.response, utf8.encode('ok'));
-    };
   });
 
   tearDownAll(() async {

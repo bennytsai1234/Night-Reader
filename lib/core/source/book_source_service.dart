@@ -23,7 +23,6 @@ import 'package:night_reader/core/engine/web_book/illustration_fetcher.dart';
 import 'package:night_reader/core/engine/web_book/web_book_service.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
-import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/engine/app_event_bus.dart';
@@ -396,10 +395,6 @@ class BookSourceService {
   /// 依 URL 取得書源
   Future<BookSource?> getSourceByUrl(String url) =>
       getIt<BookSourceDao>().getByUrl(url);
-
-  /// 取得書籍所有章節（用於不帶完整 provider 的頁面）
-  Future<List<BookChapter>> getBookChapters(String bookUrl) =>
-      getIt<ChapterDao>().getByBook(bookUrl);
 }
 
 /// 搜尋找到第一本就停，給 [BookSourceService.searchBooks] 的 `shouldBreak`。

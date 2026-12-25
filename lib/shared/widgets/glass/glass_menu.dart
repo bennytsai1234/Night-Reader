@@ -76,6 +76,23 @@ class GlassMenuDivider<T> extends GlassMenuEntry<T> {
   const GlassMenuDivider();
 }
 
+/// 清單第 [index] 項（共 [count] 項）的「上移」「下移」，值是 `up`、`down`；
+/// 已經在頭尾的那一個不能按。
+List<GlassMenuItem<String>> moveMenuItems(int index, int count) => [
+  GlassMenuItem(
+    value: 'up',
+    label: '上移',
+    icon: Icons.arrow_upward_rounded,
+    enabled: index > 0,
+  ),
+  GlassMenuItem(
+    value: 'down',
+    label: '下移',
+    icon: Icons.arrow_downward_rounded,
+    enabled: index < count - 1,
+  ),
+];
+
 /// 從 [anchor]（全域座標）旁邊彈出玻璃選單，取代 [PopupMenuButton]。
 Future<T?> showGlassMenu<T>({
   required BuildContext context,
@@ -294,12 +311,6 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
       );
       menuTop = previewRect.bottom + AppSpacing.md;
       menuBelow = true;
-      // 預覽很高（例如橫向）時下方放不下整個選單：選單高度只取剩下的空間、
-      // 改成可捲動，最後幾項才不會畫到螢幕外。至少留一列的高度。
-      menuMaxHeight = math.max(
-        screen.height - safe.bottom - edge - menuTop,
-        AppGlass.menuRowHeight,
-      );
     } else {
       final spaceBelow = screen.height - safe.bottom - edge - anchor.bottom;
       menuBelow =
@@ -315,21 +326,22 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
           screen.height - safe.bottom - edge - clampedMenuHeight,
         ),
       );
-      // 位置照估的高度算；實際的列可能比估的高（字放大後標籤換成兩行），
-      // 選單的上限要照放好的位置剩下的空間，放不下的捲動。
-      if (menuBelow) {
-        menuMaxHeight = math.max(
-          screen.height - safe.bottom - edge - menuTop,
-          AppGlass.menuRowHeight,
-        );
-      } else {
-        final bottom = menuTop + clampedMenuHeight;
-        menuBottom = screen.height - bottom;
-        menuMaxHeight = math.max(
-          bottom - safe.top - edge,
-          AppGlass.menuRowHeight,
-        );
-      }
+    }
+    // 位置照估的高度算；實際的列可能比估的高（字放大後標籤換成兩行），預覽
+    // 也可能很高（例如橫向）：選單的上限要照放好的位置剩下的空間，放不下的
+    // 捲動，最後幾項才不會畫到螢幕外。至少留一列的高度。
+    if (menuBelow) {
+      menuMaxHeight = math.max(
+        screen.height - safe.bottom - edge - menuTop,
+        AppGlass.menuRowHeight,
+      );
+    } else {
+      final bottom = menuTop + clampedMenuHeight;
+      menuBottom = screen.height - bottom;
+      menuMaxHeight = math.max(
+        bottom - safe.top - edge,
+        AppGlass.menuRowHeight,
+      );
     }
 
     final curved = CurvedAnimation(

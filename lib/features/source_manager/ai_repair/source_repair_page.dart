@@ -55,17 +55,7 @@ Future<void> openSourceRepair(
     return;
   }
   if (service == null) {
-    final go = await showAppConfirm(
-      context: context,
-      title: title,
-      message: '還沒設定 AI 服務。',
-      confirmLabel: '設定 AI 服務',
-    );
-    if (go) {
-      await navigator.push(
-        MaterialPageRoute<void>(builder: (_) => const AiRepairSettingsPage()),
-      );
-    }
+    await _askForService(context, title);
     return;
   }
   final run = BatchRepairRun(
@@ -155,17 +145,7 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
     final service = await AiRepairSettings().service();
     if (!mounted) return;
     if (service == null) {
-      final go = await showAppConfirm(
-        context: context,
-        title: _run.title,
-        message: '還沒設定 AI 服務。',
-        confirmLabel: '設定 AI 服務',
-      );
-      if (go && mounted) {
-        await Navigator.of(context).push(
-          MaterialPageRoute<void>(builder: (_) => const AiRepairSettingsPage()),
-        );
-      }
+      await _askForService(context, _run.title);
       return;
     }
     await _run.resume();
@@ -184,37 +164,7 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
         ),
       ];
     }
-    final ending = _run.phase == WorkPhase.ending;
-    final end = GroupedRow(
-      title: ending ? backgroundWorkEnding : '結束',
-      destructive: true,
-      showChevron: false,
-      // 「正在結束…」不能再按，和停用的動作同一種灰。
-      enabled: !ending,
-      onTap: ending ? null : () => unawaited(_run.end()),
-    );
-    if (_run.isPaused) {
-      return [
-        GroupedRow(
-          title: '繼續',
-          accent: true,
-          showChevron: false,
-          enabled: _run.canResume,
-          onTap: _run.canResume ? () => unawaited(_resume()) : null,
-        ),
-        end,
-      ];
-    }
-    final pausing = _run.phase == WorkPhase.pausing;
-    return [
-      GroupedRow(
-        title: pausing ? backgroundWorkPausing : '暫停',
-        showChevron: false,
-        enabled: !pausing && !ending,
-        onTap: pausing || ending ? null : _run.pauseNow,
-      ),
-      end,
-    ];
+    return repairRunControls(_run, onResume: _resume);
   }
 
   @override
@@ -658,6 +608,86 @@ GroupedSection? aiStepsHistory(
     ],
   );
 }
+
+/// 還沒設定 AI 服務：問要不要去設定。
+Future<void> _askForService(BuildContext context, String title) async {
+  final navigator = Navigator.of(context);
+  final go = await showAppConfirm(
+    context: context,
+    title: title,
+    message: '還沒設定 AI 服務。',
+    confirmLabel: '設定 AI 服務',
+  );
+  if (!go || !navigator.mounted) return;
+  await navigator.push(
+    MaterialPageRoute<void>(builder: (_) => const AiRepairSettingsPage()),
+  );
+}
+
+/// AI 修復與 AI 找書做到一半的最後一張卡片：做著時「暫停｜結束」，暫停中
+/// 「繼續｜結束」。
+List<Widget> repairRunControls(
+  RepairRun run, {
+  required Future<void> Function() onResume,
+}) {
+  final end = repairEndRow(run.phase, run.end);
+  if (run.isPaused) {
+    return [
+      GroupedRow(
+        title: '繼續',
+        accent: true,
+        showChevron: false,
+        enabled: run.canResume,
+        onTap: run.canResume ? () => unawaited(onResume()) : null,
+      ),
+      end,
+    ];
+  }
+  final pausing = run.phase == WorkPhase.pausing;
+  final busy = pausing || run.phase == WorkPhase.ending;
+  return [
+    GroupedRow(
+      title: pausing ? backgroundWorkPausing : '暫停',
+      showChevron: false,
+      enabled: !busy,
+      onTap: busy ? null : run.pauseNow,
+    ),
+    end,
+  ];
+}
+
+/// 「結束」；「正在結束…」不能再按，和停用的動作同一種灰。
+Widget repairEndRow(WorkPhase phase, FutureOr<void> Function() onEnd) {
+  final ending = phase == WorkPhase.ending;
+  return GroupedRow(
+    title: ending ? backgroundWorkEnding : '結束',
+    destructive: true,
+    showChevron: false,
+    enabled: !ending,
+    onTap: ending ? null : onEnd,
+  );
+}
+
+/// AI 修復與 AI 找書頁右上角的選單；還沒有紀錄（[hasLog]）時不能複製、分享。
+List<GlassMenuItem<String>> aiRunMenuItems({required bool hasLog}) => [
+  const GlassMenuItem(
+    value: 'settings',
+    icon: Icons.tune_rounded,
+    label: 'AI 服務設定',
+  ),
+  GlassMenuItem(
+    value: 'copy',
+    icon: Icons.copy_rounded,
+    label: '複製摘要',
+    enabled: hasLog,
+  ),
+  GlassMenuItem(
+    value: 'share',
+    icon: Icons.ios_share_rounded,
+    label: '分享完整紀錄',
+    enabled: hasLog,
+  ),
+];
 
 /// AI 修復與 AI 找書狀態卡片裡其他列（已暫停、用量、送到、經過）的列首
 /// 圖示，和步驟圖示同大小，用分組標題的灰。

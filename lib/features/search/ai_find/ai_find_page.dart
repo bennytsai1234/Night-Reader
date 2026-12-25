@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:night_reader/core/background_work/work_phase.dart';
 import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
@@ -25,7 +24,12 @@ import 'package:night_reader/features/search/widgets/search_result_item.dart';
 import 'package:night_reader/features/source_manager/ai_repair/ai_repair_settings_page.dart';
 import 'package:night_reader/features/source_manager/ai_repair/repair_runs.dart';
 import 'package:night_reader/features/source_manager/ai_repair/source_repair_page.dart'
-    show aiInfoIcon, aiRepairStepIcon, aiStepsHistory;
+    show
+        aiInfoIcon,
+        aiRepairStepIcon,
+        aiRunMenuItems,
+        aiStepsHistory,
+        repairRunControls;
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
@@ -410,25 +414,7 @@ class _AiFindPageState extends State<AiFindPage> {
         actions: [
           if (widget.record == null)
             GlassMenuButton<String>(
-              entriesBuilder: (_) => [
-                const GlassMenuItem(
-                  value: 'settings',
-                  icon: Icons.tune_rounded,
-                  label: 'AI 服務設定',
-                ),
-                GlassMenuItem(
-                  value: 'copy',
-                  icon: Icons.copy_rounded,
-                  label: '複製摘要',
-                  enabled: session != null,
-                ),
-                GlassMenuItem(
-                  value: 'share',
-                  icon: Icons.ios_share_rounded,
-                  label: '分享完整紀錄',
-                  enabled: session != null,
-                ),
-              ],
+              entriesBuilder: (_) => aiRunMenuItems(hasLog: session != null),
               onSelected: (value) {
                 switch (value) {
                   case 'settings':
@@ -596,41 +582,9 @@ class _AiFindPageState extends State<AiFindPage> {
         ],
       ),
       ?history,
-      GroupedSection(children: _controls(run)),
-    ];
-  }
-
-  List<Widget> _controls(AiFindRun run) {
-    final ending = run.phase == WorkPhase.ending;
-    final end = GroupedRow(
-      title: ending ? backgroundWorkEnding : '結束',
-      destructive: true,
-      showChevron: false,
-      // 「正在結束…」不能再按，和停用的動作同一種灰。
-      enabled: !ending,
-      onTap: ending ? null : () => unawaited(run.end()),
-    );
-    if (run.isPaused) {
-      return [
-        GroupedRow(
-          title: '繼續',
-          accent: true,
-          showChevron: false,
-          enabled: run.canResume,
-          onTap: run.canResume ? () => unawaited(_resume(run)) : null,
-        ),
-        end,
-      ];
-    }
-    final pausing = run.phase == WorkPhase.pausing;
-    return [
-      GroupedRow(
-        title: pausing ? backgroundWorkPausing : '暫停',
-        showChevron: false,
-        enabled: !pausing && !ending,
-        onTap: pausing || ending ? null : run.pauseNow,
+      GroupedSection(
+        children: repairRunControls(run, onResume: () => _resume(run)),
       ),
-      end,
     ];
   }
 

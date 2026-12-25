@@ -5,6 +5,17 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
+/// 寫著 [key] 的那一行字往下移了多少。
+double shift(WidgetTester tester, String key) {
+  final centered = tester.renderObject<RenderInkCentered>(
+    find.descendant(
+      of: find.byKey(ValueKey(key)),
+      matching: find.byType(InkCentered),
+    ),
+  );
+  return (centered.child!.parentData! as BoxParentData).offset.dy;
+}
+
 void main() {
   testWidgets('字墨中心對到行框中線，版面大小不變', (tester) async {
     const style = TextStyle(fontSize: 20, height: 1.4);
@@ -66,7 +77,17 @@ void main() {
         ),
       ),
     );
-    expect(tester.takeException(), isNull);
+    double inkLine(String text) {
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.descendant(of: find.text(text), matching: find.byType(RichText)),
+      );
+      final baseline = paragraph.computeDistanceToActualBaseline(
+        TextBaseline.alphabetic,
+      );
+      return paragraph.localToGlobal(Offset(0, baseline)).dy;
+    }
+
+    expect(inkLine('甲'), moreOrLessEquals(inkLine('乙')));
   });
 
   testWidgets('以表情符號開頭的字也照第一個完整的字置中字墨', (tester) async {
@@ -85,19 +106,9 @@ void main() {
       ),
     );
 
-    double shift(String key) {
-      final centered = tester.renderObject<RenderInkCentered>(
-        find.descendant(
-          of: find.byKey(ValueKey(key)),
-          matching: find.byType(InkCentered),
-        ),
-      );
-      return (centered.child!.parentData! as BoxParentData).offset.dy;
-    }
-
-    expect(shift('cjk'), isNot(0));
-    expect(shift('emoji'), moreOrLessEquals(shift('cjk')));
-    expect(shift('joined'), moreOrLessEquals(shift('cjk')));
+    expect(shift(tester, 'cjk'), isNot(0));
+    expect(shift(tester, 'emoji'), moreOrLessEquals(shift(tester, 'cjk')));
+    expect(shift(tester, 'joined'), moreOrLessEquals(shift(tester, 'cjk')));
   });
 
   testWidgets('朗讀用的替代文字不影響字墨置中', (tester) async {
@@ -124,18 +135,8 @@ void main() {
       ),
     );
 
-    double shift(String key) {
-      final centered = tester.renderObject<RenderInkCentered>(
-        find.descendant(
-          of: find.byKey(ValueKey(key)),
-          matching: find.byType(InkCentered),
-        ),
-      );
-      return (centered.child!.parentData! as BoxParentData).offset.dy;
-    }
-
-    expect(shift('cjk'), isNot(0));
-    expect(shift('shorter'), moreOrLessEquals(shift('cjk')));
-    expect(shift('empty'), moreOrLessEquals(shift('cjk')));
+    expect(shift(tester, 'cjk'), isNot(0));
+    expect(shift(tester, 'shorter'), moreOrLessEquals(shift(tester, 'cjk')));
+    expect(shift(tester, 'empty'), moreOrLessEquals(shift(tester, 'cjk')));
   });
 }

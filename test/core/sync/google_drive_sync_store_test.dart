@@ -61,7 +61,6 @@ class _FakeDrive implements HttpClientAdapter {
 
   /// 下載這個檔名的檔案時改成串流回傳（測超限取消）。
   String? streamingName;
-  int? streamingDeclaredLength;
   List<Uint8List> streamingChunks = const [];
   bool streamingCanceled = false;
 
@@ -173,14 +172,7 @@ class _FakeDrive implements HttpClientAdapter {
         for (final chunk in streamingChunks) {
           controller.add(chunk);
         }
-        return ResponseBody(
-          controller.stream,
-          200,
-          headers: {
-            if (streamingDeclaredLength case final length?)
-              Headers.contentLengthHeader: ['$length'],
-          },
-        );
+        return ResponseBody(controller.stream, 200);
       }
       final raw = blobs[uri.pathSegments.last];
       return ResponseBody.fromBytes(raw ?? utf8.encode(file.content), 200);

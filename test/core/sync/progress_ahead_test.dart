@@ -27,9 +27,8 @@ SyncRecord _remote(
   String title = '',
   String chapterId = '',
   bool? tocReversed = false,
-  int time = 200,
 }) => SyncRecord(
-  time: time,
+  time: 200,
   data: {
     'chapterIndex': chapterIndex,
     'charOffset': charOffset,

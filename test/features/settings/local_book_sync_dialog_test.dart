@@ -10,7 +10,6 @@ import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/sync/local_book_sync.dart';
-import 'package:night_reader/core/sync/sync_base_storage.dart';
 import 'package:night_reader/core/sync/sync_merge.dart';
 import 'package:night_reader/core/sync/sync_records.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
@@ -63,24 +62,15 @@ class _Store with SyncStoreBlobs implements SyncStore {
   }
 }
 
-class _MemoryBases extends SyncBaseStorage {
-  final Map<String, Map<String, Object?>> files = {};
-
+class _MemoryBases extends MemorySyncBases {
   /// 讀不到手機上的紀錄。
   Object? readError;
 
   @override
   Future<Map<String, Object?>> readJson(String name) async {
     if (readError case final error?) throw error;
-    return Map.of(files[name] ?? const {});
+    return super.readJson(name);
   }
-
-  @override
-  Future<void> writeJson(String name, Map<String, Object?> json) async =>
-      files[name] = Map.of(json);
-
-  @override
-  Future<void> clear() async => files.clear();
 }
 
 void main() {

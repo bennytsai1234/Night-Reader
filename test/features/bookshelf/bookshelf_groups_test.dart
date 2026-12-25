@@ -18,16 +18,14 @@ import 'package:night_reader/core/models/book/book_group.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
-import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
-import 'package:night_reader/shared/theme/custom_app_theme.dart';
-import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/drag_reorder.dart';
 import '../../support/haptics.dart';
 import '../../test_helper.dart';
 import '../../support/alert_action.dart';
+import '../../support/shelf_fakes.dart';
 
 /// 書架分組：自己建分組、把書分進去，書架照分組切換（同 Legado 的位元
 /// 分組，一本書可以同時在好幾組）。
@@ -72,21 +70,17 @@ void main() {
     await provider.loadBooks();
   }
 
-  Future<void> pumpShelf(WidgetTester tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: ChangeNotifierProvider<BookshelfProvider>.value(
-          value: provider,
-          child: const BookshelfPage(),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-  }
+  Future<void> pumpShelf(WidgetTester tester) =>
+      pumpBookshelf(tester, provider);
 
   Future<void> openArrange(WidgetTester tester) async {
     await tester.tap(find.byTooltip('整理書架'));
+    await tester.pumpAndSettle();
+  }
+
+  /// 點最上層的 [label]。
+  Future<void> tap(WidgetTester tester, String label) async {
+    await tester.tap(find.text(label).last);
     await tester.pumpAndSettle();
   }
 
@@ -133,9 +127,12 @@ void main() {
     expect(last.groupName, '第六十四組');
 
     await provider.setBookGroups({book('甲').bookUrl}, {last.groupId});
+    expect(
+      (await bookDao.getByUrl(book('甲').bookUrl))!.group,
+      BookGroup.idHighestBit,
+    );
     provider.setGroupFilter(last.groupId);
     expect(provider.shownBooks.map((b) => b.name), ['甲']);
-    expect(await bookDao.getInGroup(last.groupId), hasLength(1));
 
     await provider.deleteGroup(last);
     expect((await bookDao.getByUrl(book('甲').bookUrl))!.group, 0);
@@ -728,26 +725,21 @@ void main() {
   testWidgets('書架單本與多選移出都先說明無法復原，取消保留書籍', (tester) async {
     await setUpShelf([book('甲'), book('乙')]);
     await pumpShelf(tester);
-    Future<void> tap(String label) async {
-      await tester.tap(find.text(label).last);
-      await tester.pumpAndSettle();
-    }
-
     await tester.longPress(find.text('甲').first);
     await tester.pumpAndSettle();
-    await tap('移出書架');
+    await tap(tester, '移出書架');
     expect(find.text('把《甲》移出書架？'), findsOneWidget);
     expect(find.text('無法復原'), findsOneWidget);
-    await tap('取消');
+    await tap(tester, '取消');
     await tester.longPress(find.text('甲').first);
     await tester.pumpAndSettle();
-    await tap('選取');
-    await tap('乙');
-    await tap('移出書架');
+    await tap(tester, '選取');
+    await tap(tester, '乙');
+    await tap(tester, '移出書架');
     expect(find.text('把 2 本書移出書架？'), findsOneWidget);
     expect(find.text('移出'), findsOneWidget);
     expect(find.text('無法復原'), findsOneWidget);
-    await tap('取消');
+    await tap(tester, '取消');
     expect(provider.books, hasLength(2));
     expect(find.text('已選 2 本'), findsOneWidget);
   });
@@ -758,21 +750,16 @@ void main() {
       book('乙'),
     ]);
     await pumpShelf(tester);
-    Future<void> tap(String label) async {
-      await tester.tap(find.text(label).last);
-      await tester.pumpAndSettle();
-    }
-
     await tester.longPress(find.text('甲').first);
     await tester.pumpAndSettle();
-    await tap('移出書架');
+    await tap(tester, '移出書架');
     expect(find.text('夜讀裡的這份原檔與封面一起刪除。'), findsOneWidget);
-    await tap('取消');
+    await tap(tester, '取消');
     await tester.longPress(find.text('甲').first);
     await tester.pumpAndSettle();
-    await tap('選取');
-    await tap('乙');
-    await tap('移出書架');
+    await tap(tester, '選取');
+    await tap(tester, '乙');
+    await tap(tester, '移出書架');
     expect(
       find.byWidgetPredicate(
         (w) =>
@@ -782,7 +769,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('無法復原'), findsOneWidget);
-    await tap('取消');
+    await tap(tester, '取消');
     expect(provider.books, hasLength(2));
   });
 
@@ -791,19 +778,14 @@ void main() {
     await pumpShelf(tester);
     await tester.longPress(find.text('甲').first);
     await tester.pumpAndSettle();
-    Future<void> tap(String label) async {
-      await tester.tap(find.text(label).last);
-      await tester.pumpAndSettle();
-    }
-
-    await tap('選取');
-    await tap('乙');
+    await tap(tester, '選取');
+    await tap(tester, '乙');
     await tester.runAsync(() async {
       await bookDao.deleteByUrl(book('甲').bookUrl);
       await provider.loadBooks();
     });
     await tester.pumpAndSettle();
-    await tap('移出書架');
+    await tap(tester, '移出書架');
     expect(find.text('把《乙》移出書架？'), findsOneWidget);
     await tester.tap(find.text('移出'));
     await tester.pump();

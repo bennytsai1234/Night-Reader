@@ -174,6 +174,9 @@ void main() {
   setUp(() {
     logs = Directory.systemTemp.createTempSync('ai-find-page');
   });
+  AiRepairLog logOf(String description) =>
+      AiRepairLog.find(description: description, directory: () async => logs);
+
   tearDown(() async {
     logs.deleteSync(recursive: true);
   });
@@ -247,10 +250,7 @@ void main() {
                 library: _Library(),
                 ask: (_, _) async =>
                     _call('submit', {'books': <Object>[], 'summary': '沒有'}),
-                log: AiRepairLog.find(
-                  description: description,
-                  directory: () async => logs,
-                ),
+                log: logOf(description),
               ),
               save: (_) async {},
               progress: _MemoryFile(),
@@ -299,10 +299,7 @@ void main() {
                 library: _Library(),
                 ask: (_, _) async =>
                     _call('submit', {'books': <Object>[], 'summary': '沒有'}),
-                log: AiRepairLog.find(
-                  description: description,
-                  directory: () async => logs,
-                ),
+                log: logOf(description),
               );
               return AiFindRun(
                 session,
@@ -361,10 +358,7 @@ void main() {
                 library: _Library(),
                 ask: (_, _) async => replies.removeAt(0),
                 serviceLabel: 'ai.example · m',
-                log: AiRepairLog.find(
-                  description: description,
-                  directory: () async => logs,
-                ),
+                log: logOf(description),
               );
               return run = AiFindRun(
                 session,
@@ -434,10 +428,7 @@ void main() {
                 ask: (_, _) async => ++asked == 1
                     ? _call('search', {'keyword': '穿越'})
                     : hold.future,
-                log: AiRepairLog.find(
-                  description: description,
-                  directory: () async => logs,
-                ),
+                log: logOf(description),
               ),
               save: (_) async {},
               progress: _MemoryFile(),
@@ -532,10 +523,7 @@ void main() {
                   avoid: avoid,
                   library: _Library(),
                   ask: (_, _) async => replies.removeAt(0),
-                  log: AiRepairLog.find(
-                    description: description,
-                    directory: () async => logs,
-                  ),
+                  log: logOf(description),
                 ),
                 save: (_) async {},
                 progress: _MemoryFile(),
@@ -825,10 +813,7 @@ void main() {
                 ask: (_, token) async => ++asked == 1
                     ? _call('search', {'keyword': '穿越'})
                     : _untilCancelled(token),
-                log: AiRepairLog.find(
-                  description: description,
-                  directory: () async => logs,
-                ),
+                log: logOf(description),
               ),
               save: (record) async => saved.add(record),
               progress: file,

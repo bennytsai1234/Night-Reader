@@ -55,7 +55,7 @@ void main() {
       originName: origin,
       type: type,
     );
-    final cards = SearchModel.aggregateForTest(
+    final cards = SearchModel.cardsOf(
       [result('a', 0), result('b', 2), result('c', 0), result('d', 2)],
       '夜航',
       false,

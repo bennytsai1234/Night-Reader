@@ -297,7 +297,6 @@ class ReaderProgressSync {
   void _onHide() {
     _foreground = false;
     _pacer.stop();
-    if (_retired) return;
     _upload(_runtime());
   }
 
@@ -466,6 +465,6 @@ class ReaderProgressSync {
     // （退休了還沒接手）也要放，不然這本書一直算開著。
     _openHold?.release();
     _openHold = null;
-    if (!_retired) _upload(_runtime());
+    _upload(_runtime());
   }
 }

@@ -8,6 +8,8 @@ import 'package:night_reader/core/source_check/check_source_service.dart';
 import 'package:night_reader/features/source_manager/source_manager_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/source_manager_fixture.dart';
+
 void main() {
   late AppDatabase db;
   late BookSourceDao dao;
@@ -45,21 +47,12 @@ void main() {
     await GetIt.instance.reset();
   });
 
-  Future<SourceManagerProvider> loaded() async {
-    final provider = SourceManagerProvider(entrance: Future<void>.value());
-    addTearDown(provider.dispose);
-    while (provider.isLoading || provider.totalSourceCount == 0) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
-    return provider;
-  }
-
   List<String> shown(SourceManagerProvider p) => [
     for (final s in p.sources) s.bookSourceName,
   ];
 
   test('分組和固定篩選同名：選分組只列這一組，固定篩選照舊', () async {
-    final provider = await loaded();
+    final provider = await loadedSourceManager();
 
     provider.setFilterGroup(SourceManagerProvider.groupFilter('已停用'));
     expect(shown(provider), ['甲']);
@@ -75,7 +68,7 @@ void main() {
 
   test('未開啟發現頁時改名與刪除也會更新各類的分組位置', () async {
     final prefs = GetIt.instance<SharedPreferences>();
-    final provider = await loaded();
+    final provider = await loadedSourceManager();
     for (final kind in ['novel', 'comic', 'audio']) {
       await prefs.setString('explore_group_order_$kind', '["已停用","全部"]');
     }
@@ -90,7 +83,7 @@ void main() {
   });
 
   test('改名、刪掉篩著的分組時篩選跟著換', () async {
-    final provider = await loaded();
+    final provider = await loadedSourceManager();
     provider.setFilterGroup(SourceManagerProvider.groupFilter('已停用'));
     await provider.renameGroup('已停用', '收藏');
     expect(provider.filterGroup, SourceManagerProvider.groupFilter('收藏'));

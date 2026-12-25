@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:drift/native.dart';
 import 'package:get_it/get_it.dart';
+import 'package:night_reader/core/ai_repair/agent_loop.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/models/source/source_site.dart';
@@ -19,13 +20,6 @@ import 'package:night_reader/core/source_check/source_check_isolate.dart';
 import 'package:night_reader/core/ai_repair/source_probe.dart';
 
 import '../../support/fake_ai.dart';
-
-const _service = (
-  baseUrl: 'https://ai.example/v1',
-  apiKey: 'k',
-  model: 'm',
-  effort: '',
-);
 
 BookSource _source(String url, {String content = 'id.old@text'}) => BookSource(
   bookSourceUrl: url,
@@ -104,6 +98,20 @@ final _giveUp = jsonEncode({
   'reason': '網站關了',
 });
 
+AiRepairSession _session(
+  BookSource source,
+  AiRepairBackups backups,
+  AgentAsk ask,
+) => AiRepairSession(
+  source: source,
+  service: testAiService,
+  check: (source, _) async => _checked(source),
+  probe: (source, _, {start}) async => _probe(source),
+  ask: ask,
+  secrets: (_) async => const {},
+  backups: backups,
+);
+
 void main() {
   late List<BookSource> saved;
   late List<String> gone;
@@ -145,7 +153,7 @@ void main() {
   }) {
     return SourceRepairBatch(
       sources: sources,
-      service: _service,
+      service: testAiService,
       now: now,
       aiConcurrency: aiConcurrency,
       done: done,
@@ -179,7 +187,7 @@ void main() {
         var next = 0;
         return AiRepairSession(
           source: source,
-          service: _service,
+          service: testAiService,
           priorCheck: item.priorCheck,
           check: (s, _) async {
             if (identical(s, source)) checkedOriginals.add(s.bookSourceUrl);
@@ -481,7 +489,7 @@ void main() {
         _source('https://bad.example'),
         _source('https://gone.example'),
       ],
-      service: _service,
+      service: testAiService,
       recheck: (urls, _, _) async => [
         for (final url in urls) _entry(url, _broken),
       ],
@@ -492,15 +500,8 @@ void main() {
       save: (_, _) async {},
       markGone: (source, _) async => gone.add(source.bookSourceUrl),
       markUnfixable: (_, _) async {},
-      session: (source, _) => AiRepairSession(
-        source: source,
-        service: _service,
-        check: (s, _) async => _checked(s),
-        probe: (s, _, {start}) async => _probe(s),
-        ask: (_, _) async => fakeAiReply(_giveUp),
-        secrets: (_) async => const {},
-        backups: backups,
-      ),
+      session: (source, _) =>
+          _session(source, backups, (_, _) async => fakeAiReply(_giveUp)),
     );
 
     await b.start();
@@ -514,7 +515,7 @@ void main() {
     var asked = 0;
     final b = SourceRepairBatch(
       sources: [_source('https://old.example')],
-      service: _service,
+      service: testAiService,
       recheck: (urls, _, _) async => [
         for (final url in urls) _entry(url, _broken),
       ],
@@ -527,18 +528,10 @@ void main() {
       save: (_, _) async {},
       markGone: (_, _) async {},
       markUnfixable: (_, _) async {},
-      session: (source, _) => AiRepairSession(
-        source: source,
-        service: _service,
-        check: (s, _) async => _checked(s),
-        probe: (s, _, {start}) async => _probe(s),
-        ask: (_, _) async {
-          asked++;
-          return fakeAiReply(_giveUp);
-        },
-        secrets: (_) async => const {},
-        backups: backups,
-      ),
+      session: (source, _) => _session(source, backups, (_, _) async {
+        asked++;
+        return fakeAiReply(_giveUp);
+      }),
     );
 
     await b.start();
@@ -554,7 +547,7 @@ void main() {
     late void Function(int) onProgress;
     final b = SourceRepairBatch(
       sources: [source1, source2],
-      service: _service,
+      service: testAiService,
       recheck: (urls, progress, _) {
         expect(urls, [source1.bookSourceUrl, source2.bookSourceUrl]);
         onProgress = progress;
@@ -589,7 +582,7 @@ void main() {
     final gate = Completer<SiteCheck>();
     final b = SourceRepairBatch(
       sources: [source],
-      service: _service,
+      service: testAiService,
       recheck: (urls, progress, _) async {
         progress(urls.length);
         return [_entry(source.bookSourceUrl, _broken)];
@@ -614,7 +607,7 @@ void main() {
   test('failed recheck is shown and does not continue to the AI', () async {
     final b = SourceRepairBatch(
       sources: [_source('https://broken-check.example')],
-      service: _service,
+      service: testAiService,
       recheck: (_, _, _) async => throw StateError('校驗服務無法啟動'),
       checkSite: (_) async => fail('must not proceed after recheck failure'),
       markUnfixable: (_, _) async => fail('must not change sources'),
@@ -640,7 +633,7 @@ void main() {
   test('missing recheck results are not passed to AI', () async {
     final b = SourceRepairBatch(
       sources: [_source('https://missing.example')],
-      service: _service,
+      service: testAiService,
       recheck: (urls, progress, _) async {
         progress(urls.length);
         return [];
@@ -662,21 +655,17 @@ void main() {
         _source('https://unstable.example#a'),
         _source('https://unstable.example#b'),
       ],
-      service: _service,
+      service: testAiService,
       recheck: (urls, progress, _) async {
         progress(urls.length);
         return [for (final url in urls) _entry(url, _broken)];
       },
       checkSite: (_) async => const SiteCheck(SiteVerdict.alive, '網站正常'),
       markUnfixable: (source, _) async => unfixable.add(source.bookSourceUrl),
-      session: (source, item) => AiRepairSession(
-        source: source,
-        service: _service,
-        check: (source, _) async => _checked(source),
-        probe: (source, _, {start}) async => _probe(source),
-        ask: (_, _) async => throw StateError('AI 服務無法回應'),
-        secrets: (_) async => const {},
-        backups: backups,
+      session: (source, item) => _session(
+        source,
+        backups,
+        (_, _) async => throw StateError('AI 服務無法回應'),
       ),
     );
 
@@ -773,7 +762,7 @@ void main() {
           ),
       ];
       await dao.upsertAll(sources);
-      final b = SourceRepairBatch(sources: sources, service: _service);
+      final b = SourceRepairBatch(sources: sources, service: testAiService);
       for (final item in b.items) {
         item.outcome = unstable
             ? RepairOutcome.notFixed

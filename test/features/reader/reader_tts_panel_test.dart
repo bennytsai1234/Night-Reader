@@ -25,9 +25,6 @@ class _FakeTts extends ChangeNotifier implements ReaderTtsSheetController {
   double get rate => 1;
 
   @override
-  double get pitch => 1;
-
-  @override
   Future<void> toggle() async {}
 
   @override
@@ -35,9 +32,6 @@ class _FakeTts extends ChangeNotifier implements ReaderTtsSheetController {
 
   @override
   Future<void> setRate(double value) async {}
-
-  @override
-  Future<void> setPitch(double value) async {}
 
   @override
   void dispose() {

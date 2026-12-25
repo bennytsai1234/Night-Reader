@@ -628,7 +628,6 @@ class LocalBookSync {
     if (path == null || !await File(path).exists()) {
       throw const LocalBookSyncException('這台手機上的原檔不見了，重新匯入這本書再同步');
     }
-    await _ensureFits(File(path), task);
     final name = originalName(task.fingerprint, task.extension);
     if (task.extension == 'txt') {
       final packed = p.join(
@@ -801,7 +800,6 @@ class LocalBookSync {
       if (!await local.exists()) continue;
       size += await local.length();
       if (uploaded.contains(chapter.fingerprint)) continue;
-      await _ensureFits(local, task);
       // 先記下再傳：傳了、雲端紀錄卻沒寫成的話，還找得到這一話。
       await _noteUnrecorded(task, chapter.fingerprint);
       await _store.upload(

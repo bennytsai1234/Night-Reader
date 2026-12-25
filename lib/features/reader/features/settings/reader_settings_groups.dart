@@ -260,6 +260,17 @@ class ReaderSettingsGroups {
     );
   }
 
+  Widget _boolSwitchRow(
+    String title,
+    bool Function() select,
+    ValueChanged<bool> onChanged,
+  ) => _Watch<bool>(
+    listenable: settings,
+    select: select,
+    builder: (context, value) =>
+        GroupedSwitchRow(title: title, value: value, onChanged: onChanged),
+  );
+
   /// 一列兩個選項的分段：[off] 對應 false、[on] 對應 true。
   Widget _boolSegmentRow({
     required String label,
@@ -331,14 +342,10 @@ class ReaderSettingsGroups {
         margin: margin,
         children: [
           horizontal,
-          _Watch<bool>(
-            listenable: settings,
-            select: () => settings.justifyText,
-            builder: (context, justify) => GroupedSwitchRow(
-              title: '左右對齊',
-              value: justify,
-              onChanged: settings.setJustifyText,
-            ),
+          _boolSwitchRow(
+            '左右對齊',
+            () => settings.justifyText,
+            settings.setJustifyText,
           ),
           _paddingStepper(_PaddingField.top, '上邊距'),
           _paddingStepper(_PaddingField.bottom, '下邊距'),
@@ -384,26 +391,18 @@ class ReaderSettingsGroups {
       GroupedSection(
         margin: margin,
         children: [
-          _Watch<bool>(
-            listenable: settings,
-            select: () => settings.hideStatusBar,
-            builder: (context, hidden) => GroupedSwitchRow(
-              title: '隱藏系統狀態列',
-              value: hidden,
-              onChanged: settings.setHideStatusBar,
-            ),
+          _boolSwitchRow(
+            '隱藏系統狀態列',
+            () => settings.hideStatusBar,
+            settings.setHideStatusBar,
           ),
           // 只藏導覽列時，Android 碰一下畫面就把它叫回來；和狀態列一起藏才
           // 是滑動叫出、幾秒後自己收回的全螢幕。
           if (_shape.value.statusBarHidden)
-            _Watch<bool>(
-              listenable: settings,
-              select: () => settings.hideNavigationBar,
-              builder: (context, hidden) => GroupedSwitchRow(
-                title: '一起隱藏導覽列',
-                value: hidden,
-                onChanged: settings.setHideNavigationBar,
-              ),
+            _boolSwitchRow(
+              '一起隱藏導覽列',
+              () => settings.hideNavigationBar,
+              settings.setHideNavigationBar,
             ),
         ],
       ),
@@ -538,14 +537,10 @@ class ReaderSettingsGroups {
   GroupedSection screen({required bool maxDim}) => GroupedSection(
     margin: margin,
     children: [
-      _Watch<bool>(
-        listenable: settings,
-        select: () => settings.keepScreenOn,
-        builder: (context, on) => GroupedSwitchRow(
-          title: '螢幕常亮',
-          value: on,
-          onChanged: settings.setKeepScreenOn,
-        ),
+      _boolSwitchRow(
+        '螢幕常亮',
+        () => settings.keepScreenOn,
+        settings.setKeepScreenOn,
       ),
       _Watch<ReaderOrientation>(
         listenable: settings,
@@ -634,14 +629,10 @@ class ReaderSettingsGroups {
   GroupedSection illustrations() => GroupedSection(
     margin: margin,
     children: [
-      _Watch<bool>(
-        listenable: settings,
-        select: () => settings.showIllustrations,
-        builder: (context, on) => GroupedSwitchRow(
-          title: '顯示插圖',
-          value: on,
-          onChanged: settings.setShowIllustrations,
-        ),
+      _boolSwitchRow(
+        '顯示插圖',
+        () => settings.showIllustrations,
+        settings.setShowIllustrations,
       ),
     ],
   );
@@ -694,24 +685,16 @@ class ReaderSettingsGroups {
   GroupedSection volumeKey() => GroupedSection(
     margin: margin,
     children: [
-      _Watch<bool>(
-        listenable: settings,
-        select: () => settings.volumeKeyPage,
-        builder: (context, enabled) => GroupedSwitchRow(
-          title: '音量鍵翻頁',
-          value: enabled,
-          onChanged: settings.setVolumeKeyPage,
-        ),
+      _boolSwitchRow(
+        '音量鍵翻頁',
+        () => settings.volumeKeyPage,
+        settings.setVolumeKeyPage,
       ),
       if (_shape.value.volumeKey)
-        _Watch<bool>(
-          listenable: settings,
-          select: () => settings.volumeKeyReversed,
-          builder: (context, reversed) => GroupedSwitchRow(
-            title: '反向：音量上翻到下一頁',
-            value: reversed,
-            onChanged: settings.setVolumeKeyReversed,
-          ),
+        _boolSwitchRow(
+          '反向：音量上翻到下一頁',
+          () => settings.volumeKeyReversed,
+          settings.setVolumeKeyReversed,
         ),
     ],
   );
@@ -720,14 +703,10 @@ class ReaderSettingsGroups {
   GroupedSection tts() => GroupedSection(
     margin: margin,
     children: [
-      _Watch<bool>(
-        listenable: settings,
-        select: () => settings.ttsFollow,
-        builder: (context, follow) => GroupedSwitchRow(
-          title: '畫面跟著朗讀捲動',
-          value: follow,
-          onChanged: settings.setTtsFollow,
-        ),
+      _boolSwitchRow(
+        '畫面跟著朗讀捲動',
+        () => settings.ttsFollow,
+        settings.setTtsFollow,
       ),
     ],
   );
@@ -828,14 +807,6 @@ class _StagedEdits<F extends Enum> extends ChangeNotifier {
     _dirty.clear();
     _commit(values);
     notifyListeners();
-  }
-
-  /// 丟掉還沒提交的步進，顯示回到設定裡的值。
-  void discard() {
-    _timer?.cancel();
-    _timer = null;
-    _dirty.clear();
-    _sync();
   }
 
   void _sync() {

@@ -16,23 +16,11 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/alert_action.dart';
-
-/// 可以把讀清單卡住的 DAO，用來讓清單一直忙著。
-class _GatedSourceDao extends BookSourceDao {
-  _GatedSourceDao(super.db);
-
-  Completer<void>? gate;
-
-  @override
-  Future<List<BookSource>> getAllPart() async {
-    await gate?.future;
-    return super.getAllPart();
-  }
-}
+import '../../support/source_daos.dart';
 
 void main() {
   late AppDatabase db;
-  late _GatedSourceDao dao;
+  late GatedSourceDao dao;
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
@@ -41,7 +29,7 @@ void main() {
       await SharedPreferences.getInstance(),
     );
     db = AppDatabase.forTesting(NativeDatabase.memory());
-    dao = _GatedSourceDao(db);
+    dao = GatedSourceDao(db);
     GetIt.instance.registerSingleton<BookSourceDao>(dao);
     GetIt.instance.registerLazySingleton<CheckSourceService>(
       CheckSourceService.new,
@@ -62,6 +50,22 @@ void main() {
     }
   }
 
+  Future<SourceManagerProvider> openPage(WidgetTester tester) async {
+    final provider = SourceManagerProvider(entrance: Future<void>.value());
+    addTearDown(provider.dispose);
+    await tester.pumpWidget(
+      ChangeNotifierProvider<SourceManagerProvider>.value(
+        value: provider,
+        child: MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: const SourceGroupManagePage(),
+        ),
+      ),
+    );
+    await settle(tester);
+    return provider;
+  }
+
   testWidgets('a new group is created from the sources picked for it', (
     tester,
   ) async {
@@ -76,18 +80,7 @@ void main() {
         );
       }
     });
-    final provider = SourceManagerProvider(entrance: Future<void>.value());
-    addTearDown(provider.dispose);
-    await tester.pumpWidget(
-      ChangeNotifierProvider<SourceManagerProvider>.value(
-        value: provider,
-        child: MaterialApp(
-          theme: buildAppTheme(AppStyle.paper, Brightness.light),
-          home: const SourceGroupManagePage(),
-        ),
-      ),
-    );
-    await settle(tester);
+    final provider = await openPage(tester);
 
     await tester.tap(find.bySemanticsLabel('新增分組').first);
     await tester.pumpAndSettle();
@@ -109,7 +102,7 @@ void main() {
       () => dao.getByUrl('https://s1.example'),
     );
     expect(saved!.groupTags, {'🔥 精選'});
-    expect(provider.allGroups, ['🔥 精選']);
+    expect(provider.groups, ['🔥 精選']);
     expect(find.text('🔥 精選'), findsOneWidget);
   });
 
@@ -121,18 +114,7 @@ void main() {
         BookSource(bookSourceUrl: 'https://s0.example', bookSourceName: '書源0'),
       ),
     );
-    final provider = SourceManagerProvider(entrance: Future<void>.value());
-    addTearDown(provider.dispose);
-    await tester.pumpWidget(
-      ChangeNotifierProvider<SourceManagerProvider>.value(
-        value: provider,
-        child: MaterialApp(
-          theme: buildAppTheme(AppStyle.paper, Brightness.light),
-          home: const SourceGroupManagePage(),
-        ),
-      ),
-    );
-    await settle(tester);
+    final provider = await openPage(tester);
 
     await tester.tap(find.bySemanticsLabel('新增分組').first);
     await tester.pumpAndSettle();
@@ -151,7 +133,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('沒選書源，沒有建立「ZZ組」'), findsOneWidget);
-    expect(provider.allGroups, isEmpty);
+    expect(provider.groups, isEmpty);
   });
 
   testWidgets('刪除分組後提示已刪除；清單被別的工作占住沒刪成時不提示', (tester) async {
@@ -164,18 +146,7 @@ void main() {
         ),
       ),
     );
-    final provider = SourceManagerProvider(entrance: Future<void>.value());
-    addTearDown(provider.dispose);
-    await tester.pumpWidget(
-      ChangeNotifierProvider<SourceManagerProvider>.value(
-        value: provider,
-        child: MaterialApp(
-          theme: buildAppTheme(AppStyle.paper, Brightness.light),
-          home: const SourceGroupManagePage(),
-        ),
-      ),
-    );
-    await settle(tester);
+    final provider = await openPage(tester);
     Future<void> openConfirm() async {
       await tester.tap(find.text('精選'));
       await tester.pumpAndSettle();

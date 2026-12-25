@@ -28,6 +28,23 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/glass_motion.dart';
 
+/// 跑 [action] 期間每種元件重建了幾次。
+Future<Map<Type, int>> countRebuilds(Future<void> Function() action) async {
+  final rebuilds = <Type, int>{};
+  final previous = debugOnRebuildDirtyWidget;
+  debugOnRebuildDirtyWidget = (element, builtOnce) {
+    previous?.call(element, builtOnce);
+    final type = element.widget.runtimeType;
+    rebuilds[type] = (rebuilds[type] ?? 0) + 1;
+  };
+  try {
+    await action();
+  } finally {
+    debugOnRebuildDirtyWidget = previous;
+  }
+  return rebuilds;
+}
+
 void main() {
   late int showControls;
   late int dismissControls;
@@ -137,7 +154,6 @@ void main() {
           lifecycle: lifecycle ?? ValueNotifier(ReaderLifecycle.ready),
           failure: (_) => const ReaderUnavailableMessage(message: '取不到正文'),
           menusReady: menusReady,
-          showReadTitleAddition: true,
           info: info,
           originName: '本地',
           navigation: ReaderChapterNavigationState(
@@ -350,14 +366,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final rebuilds = <Type, int>{};
-    final previous = debugOnRebuildDirtyWidget;
-    debugOnRebuildDirtyWidget = (element, builtOnce) {
-      previous?.call(element, builtOnce);
-      final type = element.widget.runtimeType;
-      rebuilds[type] = (rebuilds[type] ?? 0) + 1;
-    };
-    try {
+    final rebuilds = await countRebuilds(() async {
       for (final shown in [true, false]) {
         controls.value = shown;
         await tester.pump();
@@ -365,9 +374,7 @@ void main() {
         expectNoGlassUnderFade(tester);
         await tester.pumpAndSettle();
       }
-    } finally {
-      debugOnRebuildDirtyWidget = previous;
-    }
+    });
 
     expect(rebuilds[GlassSlide] ?? 0, greaterThan(0), reason: '選單要真的滑動');
     for (final type in [
@@ -536,19 +543,10 @@ void main() {
     expect(find.text('第一章'), findsNWidgets(2));
     expect(button('上一章').onPressed, isNull);
 
-    final rebuilds = <Type, int>{};
-    final previous = debugOnRebuildDirtyWidget;
-    debugOnRebuildDirtyWidget = (element, builtOnce) {
-      previous?.call(element, builtOnce);
-      final type = element.widget.runtimeType;
-      rebuilds[type] = (rebuilds[type] ?? 0) + 1;
-    };
-    try {
+    final rebuilds = await countRebuilds(() async {
       chapter.value = 1;
       await tester.pump();
-    } finally {
-      debugOnRebuildDirtyWidget = previous;
-    }
+    });
 
     expect(find.text('第一章'), findsNothing);
     expect(find.text('第二章'), findsNWidgets(2));

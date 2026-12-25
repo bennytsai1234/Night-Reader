@@ -4,7 +4,6 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
-import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -17,6 +16,8 @@ import 'package:night_reader/features/reader/layout/reader_layout_spec.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/features/reader/session/reader_progress_controller.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
+
+import '../../support/source_daos.dart';
 
 const _mainText = '主書源這一章的正文，後半是防盜的亂碼，讀者看不下去。';
 const _borrowedText = '借來的這一章正文，從頭到尾完整，字數夠長，讀得到。';
@@ -36,15 +37,6 @@ class _Site extends BookSourceService {
     int? pageConcurrency,
     CancelToken? cancelToken,
   }) async => bodies[chapter.url] ?? '';
-}
-
-class _SourceDao extends Fake implements BookSourceDao {
-  _SourceDao(this.source);
-
-  final BookSource source;
-
-  @override
-  Future<BookSource?> getByUrl(String url) async => source;
 }
 
 void main() {
@@ -116,7 +108,7 @@ void main() {
       initialChapters: chapters,
       bookDao: bookDao,
       chapterDao: chapterDao,
-      sourceDao: _SourceDao(mainSource),
+      sourceDao: SingleSourceDao(mainSource),
       contentDao: contentDao,
       service: _Site(mainBodies),
     );

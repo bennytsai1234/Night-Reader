@@ -26,13 +26,11 @@ import 'package:night_reader/features/reader/features/tts/reader_tts_phase.dart'
 abstract class ReaderTtsSheetController extends Listenable {
   ReaderTtsPhase get phase;
   double get rate;
-  double get pitch;
   SleepTimer get sleepTimer;
 
   Future<void> toggle();
   Future<void> stop();
   Future<void> setRate(double value);
-  Future<void> setPitch(double value);
 }
 
 /// 閱讀器內的朗讀面板內容；由 ReaderMenuSheet 以選單配色開啟。

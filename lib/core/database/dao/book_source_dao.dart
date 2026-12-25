@@ -23,14 +23,8 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
 
   Future<List<BookSource>> getAll() => select(bookSources).get();
 
-  Stream<List<BookSource>> watchAll() => select(bookSources).watch();
-
   Future<List<BookSource>> getAllPart() {
     return _partQuery().map(_readPartSource).get();
-  }
-
-  Stream<List<BookSource>> watchAllPart() {
-    return _partQuery().map(_readPartSource).watch();
   }
 
   Future<List<BookSource>> getDiscoveryPart() {
@@ -250,11 +244,6 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
     await (delete(bookSources)..where((t) => t.bookSourceUrl.isIn(urls))).go();
   }
 
-  Future<List<BookSource>> getAllFull() => getAll();
-
-  Future<void> insertOrUpdateAll(List<BookSource> sources) =>
-      upsertAll(sources);
-
   Future<void> updateCustomOrderByUrl(String url, int customOrder) {
     return (update(bookSources)..where((t) => t.bookSourceUrl.equals(url)))
         .write(BookSourcesCompanion(customOrder: Value(customOrder)));
@@ -460,19 +449,13 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
   }
 
   Future<void> removeGroupLabel(String name) async {
-    final all = await getAll();
-    for (final s in all) {
+    final changes = <(String, String?)>[];
+    for (final s in await getAll()) {
       final groups = splitSourceGroups(s.bookSourceGroup);
       if (!groups.remove(name)) continue;
-      final updated = groups.join(',');
-      await (update(
-        bookSources,
-      )..where((t) => t.bookSourceUrl.equals(s.bookSourceUrl))).write(
-        BookSourcesCompanion(
-          bookSourceGroup: Value(updated.isEmpty ? null : updated),
-        ),
-      );
+      changes.add((s.bookSourceUrl, groups.isEmpty ? null : groups.join(',')));
     }
+    await _writeGroupChanges(changes);
   }
 
   Future<void> adjustSortNumbers() async {

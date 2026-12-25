@@ -7,6 +7,7 @@ import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/context_ext.dart';
+import 'package:night_reader/shared/widgets/glass/bar_text_button.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 
@@ -89,7 +90,8 @@ class SelectActionBar extends StatelessWidget {
           height: height,
           child: Row(
             children: [
-              _BarTextButton(
+              BarTextButton(
+                hugLabel: true,
                 label: hasSelection ? '反選' : '全選',
                 color: scheme.onSurface,
                 onTap: allCount > 0 && !isBusy
@@ -115,7 +117,8 @@ class SelectActionBar extends StatelessWidget {
                   ),
                 ),
               ),
-              _BarTextButton(
+              BarTextButton(
+                hugLabel: true,
                 label: '刪除',
                 color: context.danger,
                 onTap: actionsEnabled ? onDelete : null,
@@ -276,44 +279,5 @@ class SelectActionBar extends StatelessWidget {
       case 'clear_check_marks':
         onClearCheckMarks();
     }
-  }
-}
-
-class _BarTextButton extends StatelessWidget {
-  const _BarTextButton({
-    required this.label,
-    required this.color,
-    required this.onTap,
-  });
-
-  final String label;
-  final Color color;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final enabled = onTap != null;
-    return Semantics(
-      button: true,
-      enabled: enabled,
-      child: PressScale(
-        onTap: onTap,
-        child: SizedBox(
-          height: AppGlass.buttonSize,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-            child: Center(
-              widthFactor: 1,
-              child: UiText(
-                label,
-                style: AppTextStyles.uiMd.copyWith(
-                  color: context.actionColor(color, enabled: enabled),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
   }
 }

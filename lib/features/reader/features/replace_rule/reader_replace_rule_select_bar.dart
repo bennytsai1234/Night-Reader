@@ -1,10 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/context_ext.dart';
+import 'package:night_reader/shared/widgets/glass/bar_text_button.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
 /// 替換規則多選時底部的玻璃工具列：啟用、停用、匯出、刪除四個動作；
 /// 「匯出」在同一處開出匯出選中、分享選中（同書源管理的「匯出與分享」）。
@@ -38,14 +37,14 @@ class ReaderReplaceRuleSelectBar extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: _BarTextButton(
+            child: BarTextButton(
               label: '啟用',
               color: scheme.onSurface,
               onTap: actionsEnabled ? onEnable : null,
             ),
           ),
           Expanded(
-            child: _BarTextButton(
+            child: BarTextButton(
               label: '停用',
               color: scheme.onSurface,
               onTap: actionsEnabled ? onDisable : null,
@@ -53,7 +52,7 @@ class ReaderReplaceRuleSelectBar extends StatelessWidget {
           ),
           Expanded(
             child: Builder(
-              builder: (buttonContext) => _BarTextButton(
+              builder: (buttonContext) => BarTextButton(
                 label: '匯出',
                 color: scheme.onSurface,
                 onTap: actionsEnabled ? () => _pickExport(buttonContext) : null,
@@ -61,7 +60,7 @@ class ReaderReplaceRuleSelectBar extends StatelessWidget {
             ),
           ),
           Expanded(
-            child: _BarTextButton(
+            child: BarTextButton(
               label: '刪除',
               color: context.danger,
               onTap: actionsEnabled ? onDelete : null,
@@ -95,40 +94,5 @@ class ReaderReplaceRuleSelectBar extends StatelessWidget {
       case 'share':
         onShare();
     }
-  }
-}
-
-class _BarTextButton extends StatelessWidget {
-  const _BarTextButton({
-    required this.label,
-    required this.color,
-    required this.onTap,
-  });
-
-  final String label;
-  final Color color;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final enabled = onTap != null;
-    return Semantics(
-      button: true,
-      enabled: enabled,
-      child: PressScale(
-        onTap: onTap,
-        child: SizedBox(
-          height: AppGlass.buttonSize,
-          child: Center(
-            child: UiText(
-              label,
-              style: AppTextStyles.uiMd.copyWith(
-                color: context.actionColor(color, enabled: enabled),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
   }
 }

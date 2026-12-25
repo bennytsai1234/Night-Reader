@@ -14,15 +14,6 @@ class ResourceService {
 
   final Map<String, Uint8List> _memoryCache = {};
 
-  Future<void> persistMemoryResource(String key, Uint8List data) async {
-    _memoryCache[key] = data;
-    final file = await _resourceFile(key);
-    if (!file.parent.existsSync()) {
-      file.parent.createSync(recursive: true);
-    }
-    await file.writeAsBytes(data, flush: true);
-  }
-
   Future<Uint8List?> getMemoryResource(String key) async {
     final cached = _memoryCache[key];
     if (cached != null && cached.isNotEmpty) {

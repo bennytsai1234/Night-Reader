@@ -18,12 +18,8 @@ enum AiFindOutcome {
   /// 沒找完：輪數用完、卡住、失控，或服務出了錯。
   unfinished;
 
-  static AiFindOutcome parse(Object? name) {
-    for (final value in values) {
-      if (value.name == name) return value;
-    }
-    return unfinished;
-  }
+  static AiFindOutcome parse(Object? name) =>
+      values.asNameMap()[name] ?? unfinished;
 }
 
 /// 一次 AI 找書留下的報告（ADR 0060）：搜尋頁「過去的找書」的一列，點了

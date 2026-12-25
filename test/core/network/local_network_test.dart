@@ -229,9 +229,9 @@ void main() {
       expect(paths, isEmpty);
     });
 
-    test('is stopped at a redirect to the home network', () async {
-      // site.test 是外面的網站（這裡接到本機的測試網站），轉址到家裡的
-      // 那一跳照樣檢查。
+    /// site.test 是外面的網站（這裡接到本機的測試網站），轉址到家裡的那一跳
+    /// 照樣檢查。
+    Dio outsideSite() {
       final dio = Dio()
         ..httpClientAdapter = IOHttpClientAdapter(
           createHttpClient: () => sourceHttpClient()
@@ -241,6 +241,11 @@ void main() {
                 : guardedConnection(uri, proxyHost, proxyPort),
         );
       addTearDown(dio.close);
+      return dio;
+    }
+
+    test('is stopped at a redirect to the home network', () async {
+      final dio = outsideSite();
       for (final (path, host) in [
         ('/to-loopback', '127.0.0.1'),
         ('/to-home', 'home.test'),
@@ -270,18 +275,7 @@ void main() {
     test(
       'pinned public-only also stops a redirect when the source is at home',
       () async {
-        final dio = Dio()
-          ..httpClientAdapter = IOHttpClientAdapter(
-            createHttpClient: () => sourceHttpClient()
-              ..connectionFactory = (uri, proxyHost, proxyPort) =>
-                  uri.host == 'site.test'
-                  ? Socket.startConnect(
-                      InternetAddress.loopbackIPv4,
-                      server.port,
-                    )
-                  : guardedConnection(uri, proxyHost, proxyPort),
-          );
-        addTearDown(dio.close);
+        final dio = outsideSite();
         await SourceNetPolicy.run(SourceNetPolicy.publicOnlyPinned, () async {
           expect(
             SourceNetPolicy.forSourceUrl('http://192.168.1.20'),

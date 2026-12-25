@@ -23,10 +23,8 @@ abstract final class RuleFinalReturn {
       end--;
     }
     // 若尾端是 `;`，一併 trim（避免 `return <expr>;;` 但也防止空統計）
-    var trailingSemi = false;
     if (end > stmtStart && code.codeUnitAt(end - 1) == _semi) {
       end--;
-      trailingSemi = true;
       while (end > stmtStart && _isWhitespace(code.codeUnitAt(end - 1))) {
         end--;
       }
@@ -38,7 +36,6 @@ abstract final class RuleFinalReturn {
     while (tailStart < end && _isWhitespace(code.codeUnitAt(tailStart))) {
       tailStart++;
     }
-    if (tailStart == end) return code;
 
     final tail = code.substring(tailStart, end);
     final transformedTail = _injectReturnIntoStatement(tail);
@@ -46,9 +43,6 @@ abstract final class RuleFinalReturn {
 
     final head = code.substring(0, tailStart);
     final rest = code.substring(end);
-    if (transformedTail == tail && !trailingSemi) {
-      return '$head$transformedTail$rest';
-    }
     return '$head$transformedTail$rest';
   }
 
@@ -328,25 +322,9 @@ abstract final class RuleFinalReturn {
     var i = start;
     while (i < source.length) {
       final c = source.codeUnitAt(i);
-      if (c == _slash && i + 1 < source.length) {
-        final next = source.codeUnitAt(i + 1);
-        if (next == _slash) {
-          final end = source.indexOf('\n', i);
-          i = end == -1 ? source.length : end;
-          continue;
-        }
-        if (next == _star) {
-          final end = source.indexOf('*/', i + 2);
-          i = end == -1 ? source.length : end + 2;
-          continue;
-        }
-        if (_isRegexLiteralStart(source, i)) {
-          i = _skipRegexLiteral(source, i);
-          continue;
-        }
-      }
-      if (c == _dquote || c == _squote || c == _backtick) {
-        i = _skipString(source, i, c);
+      final next = _skipNonCode(source, i);
+      if (next != i) {
+        i = next;
         continue;
       }
       if (c == _lparen) {
@@ -496,25 +474,9 @@ abstract final class RuleFinalReturn {
     var i = start;
     while (i < source.length) {
       final c = source.codeUnitAt(i);
-      if (c == _slash && i + 1 < source.length) {
-        final next = source.codeUnitAt(i + 1);
-        if (next == _slash) {
-          final end = source.indexOf('\n', i);
-          i = end == -1 ? source.length : end;
-          continue;
-        }
-        if (next == _star) {
-          final end = source.indexOf('*/', i + 2);
-          i = end == -1 ? source.length : end + 2;
-          continue;
-        }
-        if (_isRegexLiteralStart(source, i)) {
-          i = _skipRegexLiteral(source, i);
-          continue;
-        }
-      }
-      if (c == _dquote || c == _squote || c == _backtick) {
-        i = _skipString(source, i, c);
+      final next = _skipNonCode(source, i);
+      if (next != i) {
+        i = next;
         continue;
       }
       if (c == open) {
@@ -526,6 +488,27 @@ abstract final class RuleFinalReturn {
       i++;
     }
     return -1;
+  }
+
+  /// [i] 是註解、正則或字串的開頭時傳回它後面的位置，否則傳回 [i]。
+  static int _skipNonCode(String source, int i) {
+    final c = source.codeUnitAt(i);
+    if (c == _slash && i + 1 < source.length) {
+      final next = source.codeUnitAt(i + 1);
+      if (next == _slash) {
+        final end = source.indexOf('\n', i);
+        return end == -1 ? source.length : end;
+      }
+      if (next == _star) {
+        final end = source.indexOf('*/', i + 2);
+        return end == -1 ? source.length : end + 2;
+      }
+      if (_isRegexLiteralStart(source, i)) return _skipRegexLiteral(source, i);
+    }
+    if (c == _dquote || c == _squote || c == _backtick) {
+      return _skipString(source, i, c);
+    }
+    return i;
   }
 
   static int _skipWhitespaceIndex(String source, int start) {

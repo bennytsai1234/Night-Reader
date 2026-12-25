@@ -420,18 +420,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
       context: context,
       anchor: anchor,
       entries: [
-        GlassMenuItem(
-          value: 'up',
-          label: '上移',
-          icon: Icons.arrow_upward_rounded,
-          enabled: index > 0,
-        ),
-        GlassMenuItem(
-          value: 'down',
-          label: '下移',
-          icon: Icons.arrow_downward_rounded,
-          enabled: index < taskCount - 1,
-        ),
+        ...moveMenuItems(index, taskCount),
         GlassMenuItem(
           value: 'details',
           label: '查看失敗原因',

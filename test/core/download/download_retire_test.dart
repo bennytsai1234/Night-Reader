@@ -30,6 +30,7 @@ import 'package:night_reader/core/network/network_service.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/settle_io.dart';
 import '../../test_helper.dart';
 
 /// 每次抓正文都抓到空的（不是網路斷線那種會在請求層重試的），讓流程進到
@@ -50,6 +51,14 @@ class _EmptyContentService extends BookSourceService {
     return '';
   }
 }
+
+/// [book] 的書源。正文規則空白時不抓網頁（同 Legado），要有規則才會發出請求。
+BookSource _sourceOf(Book book, {String content = 'tag.body@text'}) =>
+    BookSource.fromJson({
+      'bookSourceName': '書源',
+      'bookSourceUrl': book.origin,
+      'ruleContent': {'content': content},
+    });
 
 Future<(bool?, bool?)> _workerWrites(
   SendPort port,
@@ -109,14 +118,6 @@ void main() {
     await GetIt.instance.reset();
   });
 
-  Future<void> until(bool Function() condition, String what) async {
-    final deadline = DateTime.now().add(const Duration(seconds: 5));
-    while (!condition()) {
-      if (DateTime.now().isAfter(deadline)) fail('等不到$what');
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
-  }
-
   /// 開始下載 [book] 的 [chapters]，等 [held] 那些請求都送到伺服器卡住後
   /// 移出書架，回傳移出花的時間。
   Future<Duration> retireWhileStalled({
@@ -139,7 +140,7 @@ void main() {
     addTearDown(() => service.isDownloading = false);
 
     final run = service.processTask(task);
-    await until(() => held.every(arrived.contains), '卡住的請求');
+    await waitUntil(() => held.every(arrived.contains), '卡住的請求');
 
     final stopwatch = Stopwatch()..start();
     await service.retireBook(book.bookUrl);
@@ -192,12 +193,7 @@ void main() {
 
     final elapsed = await retireWhileStalled(
       book: book,
-      source: BookSource.fromJson({
-        'bookSourceName': '慢',
-        'bookSourceUrl': book.origin,
-        // 正文規則空白時不抓網頁（同 Legado），要有規則才會發出請求。
-        'ruleContent': {'content': 'tag.body@text'},
-      }),
+      source: _sourceOf(book),
       chapters: [
         for (var i = 0; i < 3; i++)
           BookChapter(
@@ -235,11 +231,7 @@ void main() {
       // 外層頁面立刻回來，規則 JS 再用 java.ajax 抓真正的正文，卡住。
       final elapsed = await retireWhileStalled(
         book: book,
-        source: BookSource.fromJson({
-          'bookSourceName': '規則 JS',
-          'bookSourceUrl': book.origin,
-          'ruleContent': {'content': "@js:java.ajax('$base/ajax/js')"},
-        }),
+        source: _sourceOf(book, content: "@js:java.ajax('$base/ajax/js')"),
         chapters: [
           BookChapter(
             url: '$base/outer/js',
@@ -266,14 +258,7 @@ void main() {
         name: '改網址時還在下載的書',
         isInBookshelf: true,
       );
-      await getIt<BookSourceDao>().upsert(
-        BookSource.fromJson({
-          'bookSourceName': '改',
-          'bookSourceUrl': book.origin,
-          // 正文規則空白時不抓網頁（同 Legado），要有規則才會發出請求。
-          'ruleContent': {'content': 'tag.body@text'},
-        }),
-      );
+      await getIt<BookSourceDao>().upsert(_sourceOf(book));
       await getIt<BookDao>().upsert(book);
       await getIt<ChapterDao>().insertChapters([
         BookChapter(
@@ -297,7 +282,7 @@ void main() {
       });
 
       final run = service.processTask(task);
-      await until(() => arrived.contains('/stall/hold'), '卡住的請求');
+      await waitUntil(() => arrived.contains('/stall/hold'), '卡住的請求');
       final release = await service.holdBooks([book.bookUrl]);
       await run;
 
@@ -356,11 +341,7 @@ void main() {
         ),
       ];
       await getIt<BookSourceDao>().upsert(
-        BookSource.fromJson({
-          'bookSourceName': name,
-          'bookSourceUrl': book.origin,
-          'ruleContent': {'content': 'tag.p@text'},
-        }),
+        _sourceOf(book, content: 'tag.p@text'),
       );
       await getIt<BookDao>().upsert(book);
       await getIt<ChapterDao>().insertChapters(chapters);
@@ -372,7 +353,7 @@ void main() {
       return (book, chapters);
     }
 
-    Future<void> downloaded(Book book) => until(
+    Future<void> downloaded(Book book) => waitUntil(
       () => DownloadService().tasks.any(
         (t) => t.bookUrl == book.bookUrl && t.isCompleted,
       ),
@@ -440,7 +421,7 @@ void main() {
       );
       service.tasks.add(task);
       unawaited(service.startDownloads());
-      await until(() => arrived.contains('/stall/range'), '卡住的請求');
+      await waitUntil(() => arrived.contains('/stall/range'), '卡住的請求');
       expect(
         await service.addDownloadTask(book, [third], from: third, to: third),
         DownloadRequestOutcome.afterCurrentRun,
@@ -463,7 +444,7 @@ void main() {
       );
       lease.rolledBack();
 
-      await until(() => arrived.contains('/outer/range-3'), '另一段範圍');
+      await waitUntil(() => arrived.contains('/outer/range-3'), '另一段範圍');
     });
 
     test('停著的書不佔同時下載的名額', () async {
@@ -580,14 +561,7 @@ void main() {
           bookUrl: book.bookUrl,
         ),
     ];
-    await getIt<BookSourceDao>().upsert(
-      BookSource.fromJson({
-        'bookSourceName': '暫停',
-        'bookSourceUrl': book.origin,
-        // 正文規則空白時不抓網頁（同 Legado），要有規則才會發出請求。
-        'ruleContent': {'content': 'tag.body@text'},
-      }),
-    );
+    await getIt<BookSourceDao>().upsert(_sourceOf(book));
     await getIt<BookDao>().upsert(book);
     await getIt<ChapterDao>().insertChapters(chapters);
     final service = DownloadService();
@@ -608,7 +582,7 @@ void main() {
     });
 
     final run = service.processTask(task);
-    await until(() => service.pauseCompleter != null, '停在暫停前');
+    await waitUntil(() => service.pauseCompleter != null, '停在暫停前');
     service.removeTask(book.bookUrl);
 
     await run.timeout(
@@ -690,14 +664,7 @@ void main() {
               bookUrl: book.bookUrl,
             ),
         ];
-        await getIt<BookSourceDao>().upsert(
-          BookSource.fromJson({
-            'bookSourceName': '還原',
-            'bookSourceUrl': book.origin,
-            // 正文規則空白時不抓網頁（同 Legado），要有規則才會發出請求。
-            'ruleContent': {'content': 'tag.body@text'},
-          }),
-        );
+        await getIt<BookSourceDao>().upsert(_sourceOf(book));
         await getIt<BookDao>().upsert(book);
         await getIt<ChapterDao>().insertChapters(chapters);
         final service = DownloadService();
@@ -716,7 +683,7 @@ void main() {
           service.tasks.removeWhere((t) => t.bookUrl == book.bookUrl);
         });
         final run = service.processTask(running);
-        await until(() => arrived.contains('/stall/$id/0'), '卡住的請求');
+        await waitUntil(() => arrived.contains('/stall/$id/0'), '卡住的請求');
 
         final archive = Archive();
         void add(String name, Object json) {
@@ -806,7 +773,7 @@ void main() {
       maxAttempts: 3,
       cancelToken: cancelToken,
     );
-    await until(() => contentService.calls == 1, '第一次抓正文');
+    await waitUntil(() => contentService.calls == 1, '第一次抓正文');
     cancelToken.cancel();
 
     await expectLater(

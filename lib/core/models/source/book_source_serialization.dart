@@ -4,14 +4,8 @@ import 'book_source.dart';
 
 class BookSourceSerialization {
   /// 將規則對象轉換為 JSON 字符串
-  static String? ruleToString(dynamic rule) {
-    if (rule == null) return null;
-    try {
-      return jsonEncode(rule.toJson());
-    } catch (_) {
-      return null;
-    }
-  }
+  static String? ruleToString(dynamic rule) =>
+      rule == null ? null : jsonEncode(rule.toJson());
 
   /// 將規則解析為 Map (支援 String 格式與 Map 格式)
   static Map<String, dynamic> parseRule(dynamic rule) {

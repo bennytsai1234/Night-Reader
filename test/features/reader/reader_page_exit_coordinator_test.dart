@@ -9,6 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/features/reader/use_cases/coordinators/reader_page_exit_coordinator.dart';
 
+import '../../support/opener.dart';
+
 class _Delegate implements ReaderExitFlowDelegate {
   _Delegate({this.prompt = true, this.failPersist = false});
 
@@ -46,21 +48,14 @@ void main() {
   /// 一顆「返回」：按了走閱讀器的離開流程，同一個 coordinator 跨幾次按。
   Future<void> pumpBackButton(WidgetTester tester, _Delegate delegate) {
     final coordinator = ReaderPageExitCoordinator();
-    return tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Builder(
-            builder: (context) => TextButton(
-              onPressed: () => coordinator.handleExitIntent(
-                context: context,
-                provider: delegate,
-                popNavigator: () => delegate.calls.add('pop'),
-              ),
-              child: const Text('返回'),
-            ),
-          ),
-        ),
+    return pumpOpener(
+      tester,
+      (context) => coordinator.handleExitIntent(
+        context: context,
+        provider: delegate,
+        popNavigator: () => delegate.calls.add('pop'),
       ),
+      label: '返回',
     );
   }
 
@@ -175,21 +170,7 @@ void main() {
   testWidgets('存進度失敗也照樣離開，不卡在閱讀器', (tester) async {
     for (final prompt in [false, true]) {
       final delegate = _Delegate(prompt: prompt, failPersist: true);
-      final coordinator = ReaderPageExitCoordinator();
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Builder(
-            builder: (context) => TextButton(
-              onPressed: () => coordinator.handleExitIntent(
-                context: context,
-                provider: delegate,
-                popNavigator: () => delegate.calls.add('pop'),
-              ),
-              child: const Text('返回'),
-            ),
-          ),
-        ),
-      );
+      await pumpBackButton(tester, delegate);
       await tester.tap(find.text('返回'));
       await tester.pumpAndSettle();
       if (prompt) {

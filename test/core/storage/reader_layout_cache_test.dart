@@ -6,18 +6,7 @@ import 'package:night_reader/features/reader/text_view/core/text_view_types.dart
 import 'package:night_reader/features/reader/text_view/measure/chapter_plan_disk_cache.dart';
 import 'package:night_reader/features/reader/text_view/measure/metrics_disk_cache.dart';
 
-StyleFingerprint _style(double fontSize) => StyleFingerprint(
-  contentWidth: 288,
-  fontSize: fontSize,
-  lineHeight: 1.5,
-  letterSpacing: 0,
-  paragraphSpacing: 1,
-  textIndent: 2,
-  bold: false,
-  textScaleFactor: 1,
-  fontFamilySignature: 'system',
-  platformFontSignature: 'test',
-);
+import '../../support/text_layout.dart';
 
 final _text = ChapterText(
   id: 0,
@@ -96,23 +85,23 @@ void main() {
       ).read(bookUrl: bookUrl, fingerprint: style)).isNotEmpty;
 
   test('deleting a book removes its layout caches only', () async {
-    await writeBoth('book://a', _style(18), '1.0.0+1');
-    await writeBoth('book://b', _style(18), '1.0.0+1');
+    await writeBoth('book://a', styleOfSize(18), '1.0.0+1');
+    await writeBoth('book://b', styleOfSize(18), '1.0.0+1');
 
     await ReaderLayoutCache.deleteBook('book://a', base: base);
 
-    expect(await hasMetrics('book://a', _style(18)), isFalse);
-    expect(await hasPlan('book://a', _style(18), '1.0.0+1'), isFalse);
-    expect(await hasMetrics('book://b', _style(18)), isTrue);
-    expect(await hasPlan('book://b', _style(18), '1.0.0+1'), isTrue);
+    expect(await hasMetrics('book://a', styleOfSize(18)), isFalse);
+    expect(await hasPlan('book://a', styleOfSize(18), '1.0.0+1'), isFalse);
+    expect(await hasMetrics('book://b', styleOfSize(18)), isTrue);
+    expect(await hasPlan('book://b', styleOfSize(18), '1.0.0+1'), isTrue);
   });
 
   test(
     'the startup sweep keeps only known books and the current build',
     () async {
-      await writeBoth('book://kept', _style(18), '1.0.0+1');
-      await writeBoth('book://gone', _style(18), '1.0.0+1');
-      await writeBoth('book://kept', _style(18), '1.0.0+2');
+      await writeBoth('book://kept', styleOfSize(18), '1.0.0+1');
+      await writeBoth('book://gone', styleOfSize(18), '1.0.0+1');
+      await writeBoth('book://kept', styleOfSize(18), '1.0.0+2');
 
       await ReaderLayoutCache.retainOnly(
         bookUrls: const ['book://kept'],
@@ -120,25 +109,25 @@ void main() {
         base: base,
       );
 
-      expect(await hasMetrics('book://kept', _style(18)), isTrue);
-      expect(await hasPlan('book://kept', _style(18), '1.0.0+2'), isTrue);
-      expect(await hasPlan('book://kept', _style(18), '1.0.0+1'), isFalse);
-      expect(await hasMetrics('book://gone', _style(18)), isFalse);
+      expect(await hasMetrics('book://kept', styleOfSize(18)), isTrue);
+      expect(await hasPlan('book://kept', styleOfSize(18), '1.0.0+2'), isTrue);
+      expect(await hasPlan('book://kept', styleOfSize(18), '1.0.0+1'), isFalse);
+      expect(await hasMetrics('book://gone', styleOfSize(18)), isFalse);
     },
   );
 
   test('each book keeps the two most recently written styles', () async {
     for (final size in [16.0, 18.0, 20.0]) {
-      await writeBoth('book://a', _style(size), '1.0.0+1');
+      await writeBoth('book://a', styleOfSize(size), '1.0.0+1');
       // 檔案系統的修改時間解析度有限，隔開才分得出先後。
       await Future<void>.delayed(const Duration(milliseconds: 20));
     }
 
-    expect(await hasMetrics('book://a', _style(16)), isFalse);
-    expect(await hasPlan('book://a', _style(16), '1.0.0+1'), isFalse);
+    expect(await hasMetrics('book://a', styleOfSize(16)), isFalse);
+    expect(await hasPlan('book://a', styleOfSize(16), '1.0.0+1'), isFalse);
     for (final size in [18.0, 20.0]) {
-      expect(await hasMetrics('book://a', _style(size)), isTrue);
-      expect(await hasPlan('book://a', _style(size), '1.0.0+1'), isTrue);
+      expect(await hasMetrics('book://a', styleOfSize(size)), isTrue);
+      expect(await hasPlan('book://a', styleOfSize(size), '1.0.0+1'), isTrue);
     }
   });
 }

@@ -114,7 +114,6 @@ class _DiskCache implements BaseCacheManager {
 /// 照書源的封面抓：書源有標頭時照標頭抓，其他的照一般圖片抓（[CoverFetcher]）。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setupTestDI();
   final skip = quickJsUnavailableReason();
 
   const originA = 'https://a.example';

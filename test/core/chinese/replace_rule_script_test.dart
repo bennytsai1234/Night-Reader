@@ -1,21 +1,15 @@
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
-import 'package:night_reader/core/chinese/chinese_utils.dart';
 import 'package:night_reader/core/chinese/replace_rule_script.dart';
 import 'package:night_reader/core/engine/reader/chinese_text_converter.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
+
+import '../../support/chinese_dictionary.dart';
 
 const int _s2t = 1;
 const int _t2s = 2;
 
 void main() {
-  setUpAll(() {
-    ChineseUtils.initializeFromDictionaryData([
-      for (final path in ChineseUtils.dictionaryAssetPaths)
-        File(path).readAsStringSync(),
-    ]);
-  });
+  setUpAll(loadChineseDictionary);
 
   /// 正文照顯示的寫法轉過，再依序套這條規則的每種寫法（同閱讀器）。
   String shown(String raw, ReplaceRule rule, int convertType) => rule

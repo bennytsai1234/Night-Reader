@@ -976,19 +976,5 @@ final class _SelectionPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_SelectionPainter oldDelegate) =>
-      oldDelegate.color != color || !_sameBoxes(oldDelegate.boxes, boxes);
-
-  static bool _sameBoxes(List<LineBox> a, List<LineBox> b) {
-    if (identical(a, b)) return true;
-    if (a.length != b.length) return false;
-    for (var i = 0; i < a.length; i += 1) {
-      if (a[i].left != b[i].left ||
-          a[i].top != b[i].top ||
-          a[i].right != b[i].right ||
-          a[i].bottom != b[i].bottom) {
-        return false;
-      }
-    }
-    return true;
-  }
+      oldDelegate.color != color || !sameLineBoxes(oldDelegate.boxes, boxes);
 }

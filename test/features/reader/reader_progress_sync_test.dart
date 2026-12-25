@@ -3,14 +3,11 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
-import 'package:night_reader/core/database/dao/book_source_dao.dart';
-import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/sync/progress_sync.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
 import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
-import 'package:night_reader/features/reader/layout/reader_layout_spec.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/features/reader/session/reader_open_target.dart';
 import 'package:night_reader/features/reader/session/reader_operation_token.dart';
@@ -18,6 +15,8 @@ import 'package:night_reader/features/reader/session/reader_progress_controller.
 import 'package:night_reader/features/reader/session/reader_progress_sync.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/session/reader_state.dart';
+
+import '../../support/reader_interaction.dart';
 
 class _BookDao extends Fake implements BookDao {
   Book? stored;
@@ -59,22 +58,6 @@ class _BookDao extends Fake implements BookDao {
     return syncedTime;
   }
 }
-
-class _ChapterDao extends Fake implements ChapterDao {
-  @override
-  Future<int?> indexOfUrl(String bookUrl, String url) async => null;
-
-  @override
-  Future<List<BookChapter>> getByBook(String bookUrl) async => const [];
-
-  @override
-  Future<T> transaction<T>(
-    Future<T> Function() action, {
-    bool requireNew = false,
-  }) => action();
-}
-
-class _SourceDao extends Fake implements BookSourceDao {}
 
 class _Sync extends Fake implements SyncService {
   final List<String> opened = [];
@@ -181,8 +164,8 @@ void main() {
         return chapter.content;
       },
       bookDao: bookDao,
-      chapterDao: _ChapterDao(),
-      sourceDao: _SourceDao(),
+      chapterDao: FakeReaderChapterDao(),
+      sourceDao: FakeReaderSourceDao(),
     );
     runtime = ReaderRuntime(
       book: book,
@@ -192,20 +175,7 @@ void main() {
         repository: repository,
         bookDao: bookDao,
       ),
-      initialLayoutSpec: ReaderLayoutSpec.fromViewport(
-        viewportSize: const Size(220, 180),
-        style: const ReaderLayoutStyle(
-          fontSize: 18,
-          lineHeight: 1.5,
-          letterSpacing: 0,
-          paragraphSpacing: 0.8,
-          paddingTop: 12,
-          paddingBottom: 12,
-          paddingLeft: 12,
-          paddingRight: 12,
-          textIndent: 2,
-        ),
-      ),
+      initialLayoutSpec: readerTestSpec(size: const Size(220, 180)),
       initialLocation: const ReaderLocation(chapterIndex: 1, charOffset: 10),
     );
     runtime.registerViewportRestore(Object(), (location) => restore(location));
@@ -367,13 +337,7 @@ void main() {
 
   test('closing the reader while waiting ends the wait at once', () async {
     sync.pullGate = Completer();
-    final progressSync = ReaderProgressSync(
-      book: book,
-      runtime: () => runtime,
-      onProgressSuggestion: (_, _) {},
-      bookDao: bookDao,
-      sync: sync,
-    )..start();
+    final progressSync = start();
 
     final opening = progressSync.openLocation(runtime);
     progressSync.dispose();
@@ -414,13 +378,7 @@ void main() {
 
   testWidgets('a saved move followed by 8 still seconds asks for the '
       'progress to go up', (tester) async {
-    final progressSync = ReaderProgressSync(
-      book: book,
-      runtime: () => runtime,
-      onProgressSuggestion: (_, _) {},
-      bookDao: bookDao,
-      sync: sync,
-    )..start();
+    final progressSync = start();
     progressSync.bookOpened();
     await tester.runAsync(runtime.openBook);
 
@@ -435,13 +393,7 @@ void main() {
 
   group('leaving the reader', () {
     test('closing it asks for the progress to go up first', () async {
-      final progressSync = ReaderProgressSync(
-        book: book,
-        runtime: () => runtime,
-        onProgressSuggestion: (_, _) {},
-        bookDao: bookDao,
-        sync: sync,
-      )..start();
+      final progressSync = start();
       progressSync.bookOpened();
       await runtime.openBook();
 
@@ -471,15 +423,8 @@ void main() {
     var commits = 0;
     final suggestions = <Future<void> Function()>[];
 
-    PulledProgress cloudAt(int chapter, int offset) => PulledProgress(
-      SyncedProgress(
-        chapterIndex: chapter,
-        charOffset: offset,
-        chapterTitle: '第 $chapter 章',
-        time: 1,
-      ),
-      (_) async => commits++,
-    );
+    PulledProgress cloudAt(int chapter, int offset) =>
+        pulledAt(chapter, offset, onCommit: () => commits++);
 
     /// 開書時雲端進度還沒抓到，等滿 [ReaderProgressSync.openGrace] 照這台
     /// 的位置開了。
@@ -516,7 +461,7 @@ void main() {
       expect(runtime.state.visibleLocation.chapterIndex, 3);
       expect(runtime.state.visibleLocation.charOffset, 40);
       expect(commits, 1);
-      expect(bookDao.synced, [1], reason: '時間記成不比雲端那一筆早');
+      expect(bookDao.synced, [7], reason: '時間記成不比雲端那一筆早');
     });
 
     test('the pull finished before the book was positioned: opens there '
@@ -542,7 +487,7 @@ void main() {
       expect(runtime.state.visibleLocation.charOffset, 40);
       expect(suggestions, isEmpty);
       expect(commits, 1);
-      expect(bookDao.synced, [1]);
+      expect(bookDao.synced, [7]);
     });
 
     /// 開書等不及、正在排第一頁（紙還蓋著）時，[restore] 擋在這裡。
@@ -580,7 +525,7 @@ void main() {
       expect(runtime.state.visibleLocation.charOffset, 40);
       expect(suggestions, isEmpty, reason: '正文還沒出現，直接開在那裡');
       expect(commits, 1);
-      expect(bookDao.synced, [1], reason: '時間記成不比雲端那一筆早');
+      expect(bookDao.synced, [7], reason: '時間記成不比雲端那一筆早');
     });
 
     test('a chapter picked while the text was loading stays where the '
@@ -716,15 +661,8 @@ void main() {
     final suggestions = <Future<void> Function()>[];
 
     /// 另一台讀到第 [chapter] 章第 [offset] 個字。
-    PulledProgress cloudAt(int chapter, int offset) => PulledProgress(
-      SyncedProgress(
-        chapterIndex: chapter,
-        charOffset: offset,
-        chapterTitle: '第 $chapter 章',
-        time: 1,
-      ),
-      (_) async => commits++,
-    );
+    PulledProgress cloudAt(int chapter, int offset) =>
+        pulledAt(chapter, offset, onCommit: () => commits++);
 
     /// App 退到背景再回到前景。
     Future<void> backToForeground() async {
@@ -768,7 +706,7 @@ void main() {
 
       expect(runtime.state.visibleLocation.charOffset, 400);
       expect(commits, 1);
-      expect(bookDao.synced, [1]);
+      expect(bookDao.synced, [7]);
       expect(followed.map((at) => at.charOffset), [
         400,
       ], reason: '正在朗讀的話要從新位置接著念');

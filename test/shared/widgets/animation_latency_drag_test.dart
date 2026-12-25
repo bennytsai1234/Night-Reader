@@ -14,7 +14,6 @@ import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
 import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
 import 'package:night_reader/features/reader/layout/reader_layout_spec.dart';
-import 'package:night_reader/features/reader/layout/reader_style_preferences.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/features/reader/session/reader_progress_controller.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
@@ -29,6 +28,9 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/animation_latency.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../support/reader_interaction.dart';
+import '../../support/shelf_fakes.dart';
 
 /// 手指拖著畫面走（拖著捲清單、拖著閱讀器正文、返回手勢拖動）時，動畫中不回收
 /// 記憶體的開關也要開著：這時沒有動畫在播，畫面是手指一格一格推著走的。
@@ -107,15 +109,6 @@ Future<void> _dragAndRelease(
 
 // ───────────────────────── 清單頁（書架列表） ─────────────────────────
 
-class _FakeBookDao extends Fake implements BookDao {
-  _FakeBookDao(this.shelf);
-
-  final List<Book> shelf;
-
-  @override
-  Future<List<Book>> getInBookshelf() async => List.of(shelf);
-}
-
 class _FakeBookSourceDao extends Fake implements BookSourceDao {
   final StreamController<bool> hasAny = StreamController<bool>.broadcast();
 
@@ -142,7 +135,7 @@ void _bookshelfTests() {
       ..registerSingleton<SharedPreferences>(
         await SharedPreferences.getInstance(),
       )
-      ..registerSingleton<BookDao>(_FakeBookDao(shelf))
+      ..registerSingleton<BookDao>(ShelfBookDao(shelf))
       ..registerSingleton<BookSourceDao>(_FakeBookSourceDao())
       ..registerSingleton<ChapterDao>(_FakeChapterDao());
     provider = BookshelfProvider(
@@ -188,46 +181,6 @@ void _bookshelfTests() {
 
 const Size _viewport = Size(400, 600);
 
-const ReaderStylePreferences _style = ReaderStylePreferences(
-  fontSize: 18,
-  lineHeight: 1.5,
-  letterSpacing: 0,
-  paragraphSpacing: 0.8,
-  paddingTop: 12,
-  paddingBottom: 12,
-  paddingLeft: 12,
-  paddingRight: 12,
-  textIndent: 2,
-);
-
-class _FakeReaderBookDao extends Fake implements BookDao {
-  @override
-  Future<int?> updateProgress(
-    String bookUrl,
-    int chapterIndex,
-    String chapterTitle,
-    int pos, {
-    double visualOffsetPx = 0.0,
-    String? readerAnchorJson,
-  }) async => null;
-}
-
-class _FakeReaderChapterDao extends Fake implements ChapterDao {
-  @override
-  Future<int?> indexOfUrl(String bookUrl, String url) async => null;
-
-  @override
-  Future<List<BookChapter>> getByBook(String bookUrl) async => const [];
-
-  @override
-  Future<T> transaction<T>(
-    Future<T> Function() action, {
-    bool requireNew = false,
-  }) => action();
-}
-
-class _FakeSourceDao extends Fake implements BookSourceDao {}
-
 /// 跟閱讀頁一樣由畫面擁有 runtime：樹拆掉時釋放。
 class _RuntimeOwner extends StatefulWidget {
   const _RuntimeOwner({required this.runtime, required this.child});
@@ -258,7 +211,7 @@ ReaderRuntime _makeRuntime() {
     origin: 'local',
     originName: '本地',
   );
-  final bookDao = _FakeReaderBookDao();
+  final bookDao = FakeReaderBookDao();
   final repository = ReaderChapterRepository(
     book: book,
     initialChapters: [
@@ -276,8 +229,8 @@ ReaderRuntime _makeRuntime() {
     ],
     contentLoader: (_, chapter) => Future<String?>.value(chapter.content),
     bookDao: bookDao,
-    chapterDao: _FakeReaderChapterDao(),
-    sourceDao: _FakeSourceDao(),
+    chapterDao: FakeReaderChapterDao(),
+    sourceDao: FakeReaderSourceDao(),
   );
   return ReaderRuntime(
     book: book,
@@ -290,15 +243,15 @@ ReaderRuntime _makeRuntime() {
     initialLayoutSpec: ReaderLayoutSpec.fromViewport(
       viewportSize: _viewport,
       style: ReaderLayoutStyle(
-        fontSize: _style.fontSize,
-        lineHeight: _style.lineHeight,
-        letterSpacing: _style.letterSpacing,
-        paragraphSpacing: _style.paragraphSpacing,
-        paddingTop: _style.paddingTop,
-        paddingBottom: _style.paddingBottom,
-        paddingLeft: _style.paddingLeft,
-        paddingRight: _style.paddingRight,
-        textIndent: _style.textIndent,
+        fontSize: readerTestStyle.fontSize,
+        lineHeight: readerTestStyle.lineHeight,
+        letterSpacing: readerTestStyle.letterSpacing,
+        paragraphSpacing: readerTestStyle.paragraphSpacing,
+        paddingTop: readerTestStyle.paddingTop,
+        paddingBottom: readerTestStyle.paddingBottom,
+        paddingLeft: readerTestStyle.paddingLeft,
+        paddingRight: readerTestStyle.paddingRight,
+        textIndent: readerTestStyle.textIndent,
       ),
     ),
     initialLocation: const ReaderLocation(chapterIndex: 0, charOffset: 0),
@@ -323,7 +276,7 @@ void _readerTests() {
               runtime: runtime,
               backgroundColor: Colors.white,
               textColor: Colors.black,
-              style: _style,
+              style: readerTestStyle,
               viewportController: ReaderViewportController(),
               enableDiskCache: false,
               preprocessor: const TextPreprocessor(useIsolate: false),

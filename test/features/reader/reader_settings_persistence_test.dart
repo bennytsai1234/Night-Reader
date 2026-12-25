@@ -214,12 +214,12 @@ void main() {
       final failures = <String>[];
       settings.saveFailures.listen(failures.add);
 
-      settings.setFontSize(24);
+      settings.setTypography(fontSize: 24);
       await pumpEventQueue();
       expect(settings.fontSize, 24);
 
       repository.failWrites = true;
-      settings.setFontSize(30);
+      settings.setTypography(fontSize: 30);
       expect(settings.fontSize, 30);
       await pumpEventQueue();
 

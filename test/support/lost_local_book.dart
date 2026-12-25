@@ -14,20 +14,7 @@ import 'package:night_reader/core/storage/book_storage_service.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 
-class _Paths extends PathProviderPlatform {
-  _Paths(this.root);
-
-  final String root;
-
-  @override
-  Future<String?> getApplicationDocumentsPath() async => p.join(root, 'docs');
-
-  @override
-  Future<String?> getApplicationSupportPath() async => p.join(root, 'support');
-
-  @override
-  Future<String?> getTemporaryPath() async => p.join(root, 'temp');
-}
+import 'path_providers.dart';
 
 /// 寫目錄時丟錯：換檔的交易最後才寫目錄，整筆退回。
 class _ChaptersFailing extends ChapterDao {
@@ -58,7 +45,7 @@ class LostLocalBook {
     final root = await Directory.systemTemp.createTemp('nr_lost_book');
     final db = AppDatabase.forTesting(NativeDatabase.memory());
     final previous = PathProviderPlatform.instance;
-    PathProviderPlatform.instance = _Paths(root.path);
+    PathProviderPlatform.instance = RootPaths(root.path);
     GetIt.instance.registerSingleton<AppDatabase>(db);
     addTearDown(() async {
       await LocalBookService().closeOpenFile();

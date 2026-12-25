@@ -407,21 +407,19 @@ void main() {
 
   // 解析結果截字前先遮秘密（#529 第 47 條）。
   test('parse hides a secret before cutting the content it shows', () async {
-    const left = 'LEFTq7Wk';
-    const right = 'RIGHTz3Pm';
     final result = await parseRepairPage(
       source(),
       stage: 'content',
-      body: '<div id="content">${'字' * 296}$left$right${'字' * 100}</div>',
+      body: '<div id="content">${'字' * 296}$_left$_right${'字' * 100}</div>',
       url: '$site/1.html',
       timeout: const Duration(seconds: 30),
       database: Future.value(databaseIsolate),
-      secrets: const {'$left$right'},
+      secrets: const {'$_left$_right'},
     );
 
     expect(result, startsWith('解析成正文頁'));
-    expect(result, isNot(contains(left.substring(0, 4))));
-    expect(result, isNot(contains(right)));
+    expect(result, isNot(contains(_left.substring(0, 4))));
+    expect(result, isNot(contains(_right)));
   });
 
   // 確認圖片能不能下載時，回給 AI 的只有格式與大小（2026-11-25 清單第 3 項）：

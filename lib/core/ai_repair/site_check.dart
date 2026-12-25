@@ -66,20 +66,6 @@ class SitePage {
   final String? finalUrl;
   final String body;
   final String? error;
-
-  Map<String, Object?> toMap() => {
-    'status': status,
-    'finalUrl': finalUrl,
-    'body': body,
-    'error': error,
-  };
-
-  factory SitePage.fromMap(Map<Object?, Object?> map) => SitePage(
-    status: map['status'] as int?,
-    finalUrl: map['finalUrl'] as String?,
-    body: map['body'] as String? ?? '',
-    error: map['error'] as String?,
-  );
 }
 
 /// 照網站的首頁 [home] 與一個不存在的網址 [missing] 的回應判斷網站的狀況。

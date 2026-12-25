@@ -5,7 +5,6 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
-import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -13,6 +12,8 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
+
+import '../../../support/source_daos.dart';
 
 /// 網站先回擋爬蟲頁，之後恢復正常，或整個連不上。
 class _Site extends BookSourceService {
@@ -45,15 +46,6 @@ class _Site extends BookSourceService {
   }
 }
 
-class _SourceDao extends Fake implements BookSourceDao {
-  _SourceDao(this.source);
-
-  final BookSource source;
-
-  @override
-  Future<BookSource?> getByUrl(String url) async => source;
-}
-
 void main() {
   late AppDatabase db;
   late _Site site;
@@ -83,7 +75,7 @@ void main() {
       initialChapters: [chapter],
       bookDao: BookDao(db),
       chapterDao: chapterDao,
-      sourceDao: _SourceDao(source),
+      sourceDao: SingleSourceDao(source),
       contentDao: ReaderChapterContentDao(db),
       service: site,
     );

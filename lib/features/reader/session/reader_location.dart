@@ -33,7 +33,7 @@ class ReaderLocation {
       contentHash != null && contentHash!.isNotEmpty && contentLength != null;
 
   static double normalizeVisualOffsetPx(double value) {
-    if (!value.isFinite || value.isNaN) return 0.0;
+    if (!value.isFinite) return 0.0;
     return value.clamp(minVisualOffsetPx, maxVisualOffsetPx).toDouble();
   }
 
@@ -111,13 +111,13 @@ class ReaderLocation {
     int contextRadius = 48,
   }) {
     final clampedOffset = charOffset.clamp(0, displayText.length).toInt();
-    final safeOffset = _safeBoundaryAtOrBefore(displayText, clampedOffset);
+    final safeOffset = safeBoundaryAtOrBefore(displayText, clampedOffset);
     final radius = math.max(0, contextRadius);
     final beforeStart = _safeBoundaryAtOrAfter(
       displayText,
       math.max(0, safeOffset - radius),
     );
-    final afterEnd = _safeBoundaryAtOrBefore(
+    final afterEnd = safeBoundaryAtOrBefore(
       displayText,
       math.min(displayText.length, safeOffset + radius),
     );
@@ -130,7 +130,8 @@ class ReaderLocation {
     );
   }
 
-  static int _safeBoundaryAtOrBefore(String text, int offset) {
+  /// [offset] 落在一個字的兩個編碼單位中間時退到那個字的前面。
+  static int safeBoundaryAtOrBefore(String text, int offset) {
     final safe = offset.clamp(0, text.length).toInt();
     if (safe <= 0 || safe >= text.length) return safe;
     final previous = text.codeUnitAt(safe - 1);

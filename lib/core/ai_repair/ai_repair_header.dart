@@ -9,17 +9,9 @@ const String aiRepairHeaderHidden = hiddenSecret;
 /// [header] 給 AI 看的樣子：一般標頭照原樣，其他鍵的值換成 [hiddenSecret]。
 /// `@js:`／`<js>` 的動態標頭與讀不懂的整段換成 [hiddenSecret]。
 String aiRepairHeaderView(String header) {
-  final text = header.trim();
-  if (text.isEmpty) return header;
-  final lower = text.toLowerCase();
-  if (lower.startsWith('@js:') || lower.startsWith('<js>')) return hiddenSecret;
-  final Object? decoded;
-  try {
-    decoded = decodeLenientJson(text);
-  } on FormatException {
-    return hiddenSecret;
-  }
-  if (decoded is! Map) return hiddenSecret;
+  if (header.trim().isEmpty) return header;
+  final decoded = decodeStaticHeader(header);
+  if (decoded == null) return hiddenSecret;
   return jsonEncode({
     for (final MapEntry(:key, :value) in decoded.entries)
       '$key': isPlainHeader('$key') ? '$value' : hiddenSecret,
@@ -71,17 +63,8 @@ String _restoreHeaderValues(String header, String originalHeader) {
 
 /// [header] 解成鍵與值；動態標頭或讀不懂時是空的。
 Map<String, String> _headerValues(String header) {
-  final text = header.trim();
-  if (text.isEmpty) return const {};
-  final lower = text.toLowerCase();
-  if (lower.startsWith('@js:') || lower.startsWith('<js>')) return const {};
-  final Object? decoded;
-  try {
-    decoded = decodeLenientJson(text);
-  } on FormatException {
-    return const {};
-  }
-  if (decoded is! Map) return const {};
+  final decoded = decodeStaticHeader(header);
+  if (decoded == null) return const {};
   return {
     for (final MapEntry(:key, :value) in decoded.entries)
       '$key': value == null ? '' : '$value',

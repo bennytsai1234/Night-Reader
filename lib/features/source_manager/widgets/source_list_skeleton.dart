@@ -285,7 +285,6 @@ GroupedItemShape _sourceRowShape(
   final tags = source.tags;
   var tagX = left;
   var tagY = y;
-  var rows = 0;
   for (final tag in tags) {
     final tagSize = pill(tag, labelStyle, textWidth, AppSpacing.xs * 2);
     if (tagX > left && tagX + tagSize.$1 > left + textWidth) {
@@ -294,9 +293,8 @@ GroupedItemShape _sourceRowShape(
     }
     placeholder(tagX, tagY, tagSize.$1, tagSize.$2);
     tagX += tagSize.$1 + AppSpacing.xs;
-    rows = rows == 0 ? 1 : rows;
   }
-  if (rows > 0) y = tagY + labelHeight;
+  if (tags.isNotEmpty) y = tagY + labelHeight;
 
   final error = progress == null ? source.error : null;
   if (progress != null) {

@@ -17,12 +17,6 @@ class ReplaceRuleDao extends DatabaseAccessor<AppDatabase>
     )..orderBy([(t) => OrderingTerm(expression: t.order)])).get();
   }
 
-  Stream<List<ReplaceRule>> watchAll() {
-    return (select(
-      replaceRules,
-    )..orderBy([(t) => OrderingTerm(expression: t.order)])).watch();
-  }
-
   /// 替換規則表有任何寫入（新增、修改、停用、刪除、同步、還原）就通知一次。
   Stream<void> watchChanges() => attachedDatabase
       .tableUpdates(TableUpdateQuery.onTable(replaceRules))
@@ -158,10 +152,7 @@ class ReplaceRuleDao extends DatabaseAccessor<AppDatabase>
   }
 
   /// 刪一條規則；被同步換過編號的照新編號刪（[_current]）。
-  Future<void> deleteById(int id) => transaction(() async {
-    final current = await _current(id);
-    await (delete(replaceRules)..where((t) => t.id.equals(current))).go();
-  });
+  Future<void> deleteById(int id) => deleteManyByIds([id]);
 
   /// 多選一起刪除；被同步換過編號的照新編號（[_current]）。
   Future<void> deleteManyByIds(Iterable<int> ids) => transaction(() async {
@@ -169,13 +160,6 @@ class ReplaceRuleDao extends DatabaseAccessor<AppDatabase>
     if (current.isEmpty) return;
     await (delete(replaceRules)..where((t) => t.id.isIn(current))).go();
   });
-
-  Future<List<ReplaceRule>> getEnabled() {
-    return (select(replaceRules)
-          ..where((t) => t.isEnabled.equals(true))
-          ..orderBy([(t) => OrderingTerm(expression: t.order)]))
-        .get();
-  }
 
   Future<List<ReplaceRule>> getEnabledForBook(String name, String origin) {
     return _getEnabledScoped(
@@ -196,12 +180,8 @@ class ReplaceRuleDao extends DatabaseAccessor<AppDatabase>
     );
   }
 
-  Future<void> updateEnabled(int id, bool enabled) => transaction(() async {
-    final current = await _current(id);
-    await (update(replaceRules)..where((t) => t.id.equals(current))).write(
-      ReplaceRulesCompanion(isEnabled: Value(enabled)),
-    );
-  });
+  Future<void> updateEnabled(int id, bool enabled) =>
+      updateEnabledByIds([id], enabled);
 
   /// 多選一起啟用或停用；被同步換過編號的照新編號（[_current]）。
   Future<void> updateEnabledByIds(Iterable<int> ids, bool enabled) =>

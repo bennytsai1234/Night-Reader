@@ -98,11 +98,6 @@ class SearchSuggestion {
   final bool fromBookshelf;
 }
 
-/// 進度的訂閱與結果清單分開，書源每次送出或回來不必重建搜尋結果。
-class _ProgressUpdates extends ChangeNotifier {
-  void publish() => notifyListeners();
-}
-
 /// SearchProvider - 搜尋頁面狀態管理
 /// (對標 Legado SearchViewModel.kt)
 ///
@@ -172,7 +167,7 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
   /// 通知（與搜尋結果的合併間隔相同）；結果等其他變動照常立刻通知。
   static const Duration _progressNotifyDelay = Duration(milliseconds: 100);
   Timer? _progressNotify;
-  final _progressUpdates = _ProgressUpdates();
+  final _progressUpdates = SearchProgressUpdates();
 
   /// 只讀進度、等待書源與失敗數的小區塊訂閱這個訊號。
   Listenable get progressUpdates => _progressUpdates;

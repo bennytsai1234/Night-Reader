@@ -11,6 +11,8 @@ import 'package:night_reader/features/source_manager/widgets/import_preview_shee
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 
+import '../../support/opener.dart';
+
 /// 不開 isolate 解析：元件測試的假時鐘等不到它。
 class _SyncParse extends SourceImportService {
   _SyncParse(BookSourceDao dao) : super(dao: dao);
@@ -60,27 +62,20 @@ void main() {
 
   Future<void> openPreview(WidgetTester tester, List<BookSource> file) async {
     final json = jsonEncode([for (final s in file) s.toJson()]);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: Scaffold(
-          body: Builder(
-            builder: (context) => TextButton(
-              onPressed: () => importSourcesWithPreview(
-                context,
-                json,
-                service: _SyncParse(dao),
-                importer: (sources) async {
-                  imports.add([for (final s in sources) s.bookSourceUrl]);
-                  await dao.insertOrUpdateAll(sources);
-                  return (imported: sources.length, merged: 0);
-                },
-              ),
-              child: const Text('開'),
-            ),
-          ),
-        ),
+    await pumpOpener(
+      tester,
+      (context) => importSourcesWithPreview(
+        context,
+        json,
+        service: _SyncParse(dao),
+        importer: (sources) async {
+          imports.add([for (final s in sources) s.bookSourceUrl]);
+          await dao.upsertAll(sources);
+          return (imported: sources.length, merged: 0);
+        },
       ),
+      label: '開',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
     );
     await tester.tap(find.text('開'));
     await settle(tester);

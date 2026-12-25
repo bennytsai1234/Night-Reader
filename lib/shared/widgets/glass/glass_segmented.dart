@@ -61,16 +61,12 @@ class GlassSegmented<T> extends StatefulWidget implements GroupedSkeletonItem {
     final trackWidth = expand
         ? width
         : segments.length *
-                  segments.indexed
-                      .map(
-                        (entry) => _SegmentLabel.widthOf(
-                          context,
-                          entry.$2,
-                          emphasized: entry.$2.value == selected,
-                          dense: dense,
-                        ),
-                      )
-                      .reduce(math.max) +
+                  _widestSegment(
+                    context,
+                    segments,
+                    (index) => segments[index].value == selected,
+                    dense: dense,
+                  ) +
               _kThumbInset * 2;
     final trackHeight = trackHeightOf(context);
     return GroupedItemShape(
@@ -285,16 +281,12 @@ class _GlassSegmentedState<T> extends State<GlassSegmented<T>>
     if (!widget.expand) {
       // 非撐滿模式的段寬照文字原寬計算，避免 IntrinsicWidth 向
       // DragOverflowText 的 LayoutBuilder 要求無法提供的 intrinsic 尺寸。
-      final widest = widget.segments.indexed
-          .map(
-            (entry) => _SegmentLabel.widthOf(
-              context,
-              entry.$2,
-              emphasized: entry.$1 == emphasized,
-              dense: widget.dense,
-            ),
-          )
-          .fold<double>(0, math.max);
+      final widest = _widestSegment(
+        context,
+        widget.segments,
+        (index) => index == emphasized,
+        dense: widget.dense,
+      );
       final naturalWidth = widest * widget.segments.length;
       final content = row;
       row = LayoutBuilder(
@@ -352,6 +344,23 @@ class _GlassSegmentedState<T> extends State<GlassSegmented<T>>
     );
   }
 }
+
+/// 最寬的那個標籤的寬度（含左右留白），[emphasized] 是第幾段要用粗體。
+double _widestSegment<T>(
+  BuildContext context,
+  List<GlassSegment<T>> segments,
+  bool Function(int index) emphasized, {
+  required bool dense,
+}) => segments.indexed
+    .map(
+      (entry) => _SegmentLabel.widthOf(
+        context,
+        entry.$2,
+        emphasized: emphasized(entry.$1),
+        dense: dense,
+      ),
+    )
+    .reduce(math.max);
 
 class _SegmentLabel extends StatelessWidget {
   const _SegmentLabel({

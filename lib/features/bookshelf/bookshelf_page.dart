@@ -396,16 +396,7 @@ class _BookshelfPageState extends State<BookshelfPage>
                     switchInCurve: AppMotion.menuCurve,
                     switchOutCurve: AppMotion.exitCurve,
                     // 跟分頁列一樣從畫面外滑上來，不淡（ADR 0022）。
-                    transitionBuilder: (child, animation) => AnimatedBuilder(
-                      animation: animation,
-                      child: child,
-                      builder: (context, child) => GlassSlide(
-                        shown: animation.value,
-                        edge: AxisDirection.down,
-                        gap: slot.bottom,
-                        child: child!,
-                      ),
-                    ),
+                    transitionBuilder: GlassSlide.fromBottom(slot.bottom),
                     child: _isMultiSelect
                         ? _buildEditToolbar(provider)
                         : const SizedBox.shrink(),
@@ -961,6 +952,36 @@ class _BookshelfPageState extends State<BookshelfPage>
     );
   }
 
+  /// 匯入時的進度框：點外面、按返回都關不掉。
+  static (ValueNotifier<({String label, double? value})>, AppAlertHandle<void>)
+  _showImportProgress(
+    BuildContext context, {
+    required String title,
+    required String label,
+  }) {
+    final progress = ValueNotifier<({String label, double? value})>((
+      label: label,
+      value: null,
+    ));
+    final dialog = showClosableAppAlert<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context, _) => PopScope(
+        canPop: false,
+        child: AppAlert<void>(
+          title: title,
+          content: ValueListenableBuilder(
+            valueListenable: progress,
+            builder: (context, value, _) =>
+                SyncProgressView(value: value.value, label: value.label),
+          ),
+          actions: const [],
+        ),
+      ),
+    );
+    return (progress, dialog);
+  }
+
   Future<void> _importLocalBooks(
     BuildContext context,
     BookshelfProvider provider,
@@ -973,25 +994,10 @@ class _BookshelfPageState extends State<BookshelfPage>
       notices.show(localBookImportMessage(added: 0, failed: rejected));
       return;
     }
-    final progress = ValueNotifier<({String label, double? value})>((
+    final (progress, dialog) = _showImportProgress(
+      context,
+      title: '加入本地書',
       label: '正在匯入…',
-      value: null,
-    ));
-    final dialog = showClosableAppAlert<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (context, _) => PopScope(
-        canPop: false,
-        child: AppAlert<void>(
-          title: '加入本地書',
-          content: ValueListenableBuilder(
-            valueListenable: progress,
-            builder: (context, value, _) =>
-                SyncProgressView(value: value.value, label: value.label),
-          ),
-          actions: const [],
-        ),
-      ),
     );
     String message = '匯入失敗';
     try {
@@ -1614,25 +1620,10 @@ class _BookshelfPageState extends State<BookshelfPage>
       '${DateTime.now().millisecondsSinceEpoch}',
     );
     if (!mounted) return;
-    final progress = ValueNotifier<({String label, double? value})>((
+    final (progress, dialog) = _showImportProgress(
+      context,
+      title: '加入本地漫畫',
       label: '選好資料夾後開始複製…',
-      value: null,
-    ));
-    final dialog = showClosableAppAlert<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (context, _) => PopScope(
-        canPop: false,
-        child: AppAlert<void>(
-          title: '加入本地漫畫',
-          content: ValueListenableBuilder(
-            valueListenable: progress,
-            builder: (context, value, _) =>
-                SyncProgressView(value: value.value, label: value.label),
-          ),
-          actions: const [],
-        ),
-      ),
     );
     String message;
     try {

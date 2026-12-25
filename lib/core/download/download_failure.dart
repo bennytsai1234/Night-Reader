@@ -67,7 +67,6 @@ final class DownloadFailure implements Exception {
       HumanVerificationRequiredException() => humanCheck,
       SiteBlockedException() => siteBlocked,
       ChallengeNotPassedException() => challengeFailed,
-      ConcurrentException() => rateLimited,
       // 回應或下載檔超過夜讀的大小上限（#693）：只有這一章失敗。
       ResourceLimitException(:final message) => DownloadFailure(
         '內容太大',
@@ -83,7 +82,6 @@ final class DownloadFailure implements Exception {
       TocEmptyException() ||
       ParsingException() ||
       RuleJsException() ||
-      RegexTimeoutException() ||
       JsoupException() ||
       SourceException() ||
       // 網站回的資料不是書源說的那樣（例如漫畫正文裡沒有圖、圖片網址回網頁）。

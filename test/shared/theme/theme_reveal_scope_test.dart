@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/theme_reveal_scope.dart';
 
+import '../../support/opener.dart';
+
 void main() {
   /// 和 App 一樣把 [ThemeRevealScope] 掛在 MaterialApp.builder；按鈕切換深淺。
   Widget app({required ThemeMode mode, required VoidCallback onToggle}) {
@@ -182,16 +184,11 @@ void main() {
 
   testWidgets('不在 ThemeRevealScope 之下時直接執行變更', (tester) async {
     var changed = false;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () =>
-                ThemeRevealScope.of(context).run(change: () => changed = true),
-            child: const Text('切換'),
-          ),
-        ),
-      ),
+    await pumpOpener(
+      tester,
+      (context) =>
+          ThemeRevealScope.of(context).run(change: () => changed = true),
+      label: '切換',
     );
 
     await tester.tap(find.text('切換'));

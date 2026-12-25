@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/app_database.dart';
@@ -18,6 +17,9 @@ import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import '../../../../support/drag_reorder.dart';
 import '../../../../support/haptics.dart';
 import '../../../../support/tap_reach.dart';
+import '../../../../support/settle_io.dart';
+import '../../../../support/clipboard.dart';
+import '../../../../support/screen.dart';
 
 void main() {
   late AppDatabase db;
@@ -35,19 +37,8 @@ void main() {
     await GetIt.instance.reset();
   });
 
-  Future<void> settle(WidgetTester tester) async {
-    for (var i = 0; i < 5; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-    }
-  }
-
   Future<void> openPage(WidgetTester tester) async {
-    tester.view.physicalSize = const Size(1080, 2400);
-    tester.view.devicePixelRatio = 3;
-    addTearDown(tester.view.reset);
+    useScreen(tester, const Size(1080, 2400), 3);
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(AppStyle.paper, Brightness.light),
@@ -76,18 +67,18 @@ void main() {
   testWidgets('長按選單可以把一條規則置頂或置底', (tester) async {
     await addRules(tester);
     await openPage(tester);
-    await settle(tester);
+    await settleIo(tester);
 
     await tester.longPress(find.text('去空白'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('置頂'));
-    await settle(tester);
+    await settleIo(tester);
     expect(await namesInOrder(tester), ['去空白', '去廣告', '修標點']);
 
     await tester.longPress(find.text('去廣告'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('置底'));
-    await settle(tester);
+    await settleIo(tester);
     expect(await namesInOrder(tester), ['去空白', '修標點', '去廣告']);
   });
 
@@ -98,14 +89,14 @@ void main() {
     testWidgets('拖到後面、拖到前面，寫回整份順序', (tester) async {
       await addRules(tester);
       await openPage(tester);
-      await settle(tester);
+      await settleIo(tester);
       await dragToReorder(
         tester,
         rowOf(tester, '去廣告'),
         rowOf(tester, '去空白') + const Offset(0, 8),
       );
       await tester.pump(AppMotion.spring);
-      await settle(tester);
+      await settleIo(tester);
       expect(await namesInOrder(tester), ['修標點', '去空白', '去廣告']);
       await dragToReorder(
         tester,
@@ -113,7 +104,7 @@ void main() {
         rowOf(tester, '修標點') - const Offset(0, 8),
       );
       await tester.pump(AppMotion.spring);
-      await settle(tester);
+      await settleIo(tester);
       expect(await namesInOrder(tester), ['去空白', '修標點', '去廣告']);
       expect(rowOf(tester, '去空白').dy, lessThan(rowOf(tester, '修標點').dy));
       final rules = (await tester.runAsync(dao.getAll))!;
@@ -127,7 +118,7 @@ void main() {
             dao.upsert(ReplaceRule(id: 4, name: '去換行', pattern: 'n', order: 3)),
       );
       await openPage(tester);
-      await settle(tester);
+      await settleIo(tester);
       await tester.enterText(find.byType(TextField), '去');
       await tester.pumpAndSettle();
       expect(find.text('修標點'), findsNothing);
@@ -136,14 +127,14 @@ void main() {
         rowOf(tester, '去換行'),
         rowOf(tester, '去空白') - const Offset(0, 8),
       );
-      await settle(tester);
+      await settleIo(tester);
       expect(await namesInOrder(tester), ['去廣告', '修標點', '去換行', '去空白']);
     });
 
     testWidgets('沒移動就放開，開和書源一樣的浮起預覽選單', (tester) async {
       await addRules(tester);
       await openPage(tester);
-      await settle(tester);
+      await settleIo(tester);
       final gesture = await pickUp(tester, rowOf(tester, '修標點'));
       expect(find.text('置頂'), findsNothing, reason: '還按著');
       await gesture.up();
@@ -156,7 +147,7 @@ void main() {
       final semantics = tester.ensureSemantics();
       await addRules(tester);
       await openPage(tester);
-      await settle(tester);
+      await settleIo(tester);
       await tester.longPress(find.text('修標點'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('選取'));
@@ -166,11 +157,11 @@ void main() {
         rowOf(tester, '去廣告'),
         rowOf(tester, '去空白') + const Offset(0, 8),
       );
-      await settle(tester);
+      await settleIo(tester);
       expect(await namesInOrder(tester), ['去廣告', '修標點', '去空白']);
 
       moveDownBySemantics(tester, find.text('去廣告'));
-      await settle(tester);
+      await settleIo(tester);
       expect(await namesInOrder(tester), ['修標點', '去廣告', '去空白']);
       semantics.dispose();
     });
@@ -178,7 +169,7 @@ void main() {
     testWidgets('左滑刪除照舊', (tester) async {
       await addRules(tester);
       await openPage(tester);
-      await settle(tester);
+      await settleIo(tester);
       final before = rowOf(tester, '修標點');
       await tester.drag(find.text('修標點'), const Offset(-120, 0));
       await tester.pumpAndSettle();
@@ -193,7 +184,7 @@ void main() {
         ]),
       );
       await openPage(tester);
-      await settle(tester);
+      await settleIo(tester);
       final from = rowOf(tester, '規則0');
       final gesture = await pickUp(tester, from);
       await moveFinger(tester, gesture, from, const Offset(180, 780));
@@ -202,7 +193,7 @@ void main() {
       }
       await gesture.up();
       await tester.pump(AppMotion.spring);
-      await settle(tester);
+      await settleIo(tester);
       expect((await namesInOrder(tester)).indexOf('規則0'), greaterThan(12));
     });
   });
@@ -210,7 +201,7 @@ void main() {
   testWidgets('規則列尾的開關左右都多 2 點得到（列尾外面那 2 也算），補到 44 寬', (tester) async {
     await addRules(tester);
     await openPage(tester);
-    await settle(tester);
+    await settleIo(tester);
     final target = find.byType(GroupedSwitch).first;
     final rect = tester.getRect(target);
     expect(rect.size, const Size(40, 24));
@@ -223,7 +214,7 @@ void main() {
   testWidgets('收起規則編輯面板後保留篩選，搜尋框不會再叫出鍵盤', (tester) async {
     await addRules(tester);
     await openPage(tester);
-    await settle(tester);
+    await settleIo(tester);
     await tester.enterText(find.byType(TextField), '廣告');
     await tester.pumpAndSettle();
     tester.testTextInput.hide();
@@ -234,7 +225,7 @@ void main() {
     expect(find.text('編輯規則'), findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    await settle(tester);
+    await settleIo(tester);
     expect(find.text('編輯規則'), findsNothing);
     expect(find.text('廣告'), findsOneWidget);
     expect(find.text('修標點'), findsNothing);
@@ -255,26 +246,26 @@ void main() {
       );
     });
     await openPage(tester);
-    await settle(tester);
+    await settleIo(tester);
 
     await tester.enterText(find.byType(TextField), '廣告');
-    await settle(tester);
+    await settleIo(tester);
     expect(find.text('去廣告'), findsOneWidget);
     expect(find.text('修標點'), findsNothing);
     expect(find.text('去空白'), findsNothing);
 
     await tester.enterText(find.byType(TextField), '修復');
-    await settle(tester);
+    await settleIo(tester);
     expect(find.text('去廣告'), findsNothing);
     expect(find.text('修標點'), findsOneWidget);
     expect(find.text('去空白'), findsNothing);
 
     await tester.enterText(find.byType(TextField), '沒有這條');
-    await settle(tester);
+    await settleIo(tester);
     expect(find.text('找不到符合條件的規則'), findsOneWidget);
 
     await tester.tap(find.text('清除搜尋'));
-    await settle(tester);
+    await settleIo(tester);
     expect(find.text('去廣告'), findsOneWidget);
     expect(find.text('修標點'), findsOneWidget);
     expect(find.text('去空白'), findsOneWidget);
@@ -283,7 +274,7 @@ void main() {
   testWidgets('多選工具列從畫面外滑進，離開時滑出去', (tester) async {
     await addRules(tester);
     await openPage(tester);
-    await settle(tester);
+    await settleIo(tester);
     expect(find.byType(ReaderReplaceRuleSelectBar), findsNothing);
 
     await tester.longPress(find.text('去廣告'));
@@ -325,7 +316,7 @@ void main() {
   testWidgets('多選後一起停用選中的規則', (tester) async {
     await addRules(tester);
     await openPage(tester);
-    await settle(tester);
+    await settleIo(tester);
 
     await tester.longPress(find.text('去廣告'));
     await tester.pumpAndSettle();
@@ -335,13 +326,13 @@ void main() {
     expect(find.text('已選 1 項'), findsOneWidget);
 
     await tester.tap(find.text('去空白'));
-    await settle(tester);
+    await settleIo(tester);
     expect(find.text('已選 2 項'), findsOneWidget);
     expect(vibrations, List.filled(2, 'HapticFeedbackType.selectionClick'));
     expect(find.text('編輯規則'), findsNothing);
 
     await tester.tap(find.text('停用'));
-    await settle(tester);
+    await settleIo(tester);
 
     final rules = (await tester.runAsync(dao.getAll))!;
     expect(
@@ -358,7 +349,7 @@ void main() {
   testWidgets('刪除一條規則後提示已刪除', (tester) async {
     await addRules(tester);
     await openPage(tester);
-    await settle(tester);
+    await settleIo(tester);
 
     await tester.longPress(find.text('修標點'));
     await tester.pumpAndSettle();
@@ -366,7 +357,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('刪除').last);
     await tester.pumpAndSettle();
-    await settle(tester);
+    await settleIo(tester);
 
     expect(await namesInOrder(tester), ['去廣告', '去空白']);
     expect(find.text('已刪除規則'), findsOneWidget);
@@ -375,14 +366,14 @@ void main() {
   testWidgets('多選後一起刪除選中的規則，先確認', (tester) async {
     await addRules(tester);
     await openPage(tester);
-    await settle(tester);
+    await settleIo(tester);
 
     await tester.longPress(find.text('修標點'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('選取'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('去廣告'));
-    await settle(tester);
+    await settleIo(tester);
 
     await tester.tap(find.text('刪除'));
     await tester.pumpAndSettle();
@@ -401,40 +392,25 @@ void main() {
     expect(find.text('替換規則'), findsOneWidget);
   });
   testWidgets('多選後匯出選中的規則：照套用順序複製成 Legado 讀得懂的 JSON', (tester) async {
-    String? copied;
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      SystemChannels.platform,
-      (call) async {
-        if (call.method == 'Clipboard.setData') {
-          copied = (call.arguments as Map)['text'] as String?;
-        }
-        return null;
-      },
-    );
-    addTearDown(
-      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        null,
-      ),
-    );
+    final clipboard = useClipboard(tester);
     await addRules(tester);
     await openPage(tester);
-    await settle(tester);
+    await settleIo(tester);
 
     await tester.longPress(find.text('去空白'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('選取'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('去廣告'));
-    await settle(tester);
+    await settleIo(tester);
 
     await tester.tap(find.text('匯出'));
     await tester.pumpAndSettle();
     expect(find.text('分享選中'), findsOneWidget);
     await tester.tap(find.text('匯出選中'));
-    await settle(tester);
+    await settleIo(tester);
 
-    final exported = jsonDecode(copied!) as List<dynamic>;
+    final exported = jsonDecode(clipboard.text!) as List<dynamic>;
     expect(
       [for (final rule in exported) (rule as Map)['name']],
       ['去廣告', '去空白'],

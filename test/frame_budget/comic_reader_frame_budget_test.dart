@@ -23,6 +23,7 @@ import '../support/frame_drag.dart';
 import '../support/navigation_budget.dart';
 import '../support/reader_menu.dart';
 import '../support/screenshot.dart';
+import '../support/opener.dart';
 
 const _chapterCount = 6;
 
@@ -65,28 +66,19 @@ void main() {
       width: 720,
       height: 1100,
     );
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.dark),
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: Center(
-              child: TextButton(
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => ComicReaderPage(
-                      book: _book,
-                      initialChapters: _chapters,
-                      pageSource: source,
-                    ),
-                  ),
-                ),
-                child: const Text('打開漫畫'),
-              ),
-            ),
+    await pumpOpener(
+      tester,
+      (context) => Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => ComicReaderPage(
+            book: _book,
+            initialChapters: _chapters,
+            pageSource: source,
           ),
         ),
       ),
+      label: '打開漫畫',
+      theme: buildAppTheme(AppStyle.paper, Brightness.dark),
     );
     await tester.pump();
 

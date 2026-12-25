@@ -19,6 +19,8 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:provider/provider.dart';
 
+import '../../support/screen.dart';
+
 const _origin = 'https://s.example';
 
 class _FakeSourceDao extends Fake implements BookSourceDao {
@@ -52,11 +54,15 @@ void main() {
   final calls = <String, Completer<ExploreBookExtras>>{};
   setUp(calls.clear);
 
-  Future<void> pumpList(WidgetTester tester) async {
-    tester.view.physicalSize = const Size(1080, 2340);
-    tester.view.devicePixelRatio = 3;
-    addTearDown(tester.view.reset);
-    await tester.pumpWidget(
+  /// 打開「玄幻」這個分類：每一頁的書由 [books] 給，補抓的字數與封面沒另外
+  /// 給時由 [calls] 放行。
+  Future<void> pumpCategory(
+    WidgetTester tester,
+    ExploreBookLoader books, {
+    ExploreExtrasLoader? extras,
+  }) {
+    useScreen(tester, const Size(1080, 2340), 3);
+    return tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(AppStyle.paper, Brightness.light),
         home: ChangeNotifierProvider(
@@ -66,46 +72,38 @@ void main() {
             exploreName: '玄幻',
             entrance: Future<void>.value(),
             bookshelfTracker: BookshelfStateTracker(bookDao: _FakeBookDao()),
-            exploreLoader: (source, url, {page, cancelToken}) async =>
-                page == 1 ? [for (var i = 0; i < 30; i++) listed(i)] : [],
-            extrasLoader: (source, book, {cancelToken}) =>
-                (calls[book.bookUrl] = Completer()).future,
+            exploreLoader: books,
+            extrasLoader:
+                extras ??
+                (source, book, {cancelToken}) =>
+                    (calls[book.bookUrl] = Completer()).future,
           ),
           child: const ExploreShowView(exploreName: '玄幻'),
         ),
       ),
+    );
+  }
+
+  Future<void> pumpList(WidgetTester tester) async {
+    await pumpCategory(
+      tester,
+      (source, url, {page, cancelToken}) async =>
+          page == 1 ? [for (var i = 0; i < 30; i++) listed(i)] : [],
     );
     await tester.pumpAndSettle();
   }
 
   /// 書單要等 [gate] 才回來；回來 [count] 本。
   Future<Completer<void>> pumpGated(WidgetTester tester, int count) async {
-    tester.view.physicalSize = const Size(1080, 2340);
-    tester.view.devicePixelRatio = 3;
-    addTearDown(tester.view.reset);
     final gate = Completer<void>();
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: ChangeNotifierProvider(
-          create: (_) => ExploreShowProvider(
-            sourceUrl: _origin,
-            exploreUrl: '$_origin/category/1',
-            exploreName: '玄幻',
-            entrance: Future<void>.value(),
-            bookshelfTracker: BookshelfStateTracker(bookDao: _FakeBookDao()),
-            exploreLoader: (source, url, {page, cancelToken}) async {
-              await gate.future;
-              return page == 1
-                  ? [for (var i = 0; i < count; i++) listed(i)]
-                  : [];
-            },
-            extrasLoader: (source, book, {cancelToken}) async =>
-                (coverUrl: '', wordCount: ''),
-          ),
-          child: const ExploreShowView(exploreName: '玄幻'),
-        ),
-      ),
+    await pumpCategory(
+      tester,
+      (source, url, {page, cancelToken}) async {
+        await gate.future;
+        return page == 1 ? [for (var i = 0; i < count; i++) listed(i)] : [];
+      },
+      extras: (source, book, {cancelToken}) async =>
+          (coverUrl: '', wordCount: ''),
     );
     for (var i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 16));
@@ -196,6 +194,7 @@ void main() {
     await tester.pump();
     calls['$_origin/book/0']!.complete((coverUrl: '', wordCount: ''));
     await tester.pumpAndSettle();
+    expect(calls.length, greaterThan(ExploreBookDetails.maxConcurrent));
     for (final url in calls.keys.skip(ExploreBookDetails.maxConcurrent)) {
       final i = int.parse(url.split('/').last);
       expect(
@@ -223,28 +222,11 @@ void main() {
     tester,
   ) async {
     final secondPage = Completer<List<SearchBook>>();
-    tester.view.physicalSize = const Size(1080, 2340);
-    tester.view.devicePixelRatio = 3;
-    addTearDown(tester.view.reset);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: ChangeNotifierProvider(
-          create: (_) => ExploreShowProvider(
-            sourceUrl: _origin,
-            exploreUrl: '$_origin/category/1',
-            exploreName: '玄幻',
-            entrance: Future<void>.value(),
-            bookshelfTracker: BookshelfStateTracker(bookDao: _FakeBookDao()),
-            exploreLoader: (source, url, {page, cancelToken}) async => page == 1
-                ? [for (var i = 0; i < 30; i++) listed(i)]
-                : secondPage.future,
-            extrasLoader: (source, book, {cancelToken}) =>
-                (calls[book.bookUrl] = Completer()).future,
-          ),
-          child: const ExploreShowView(exploreName: '玄幻'),
-        ),
-      ),
+    await pumpCategory(
+      tester,
+      (source, url, {page, cancelToken}) async => page == 1
+          ? [for (var i = 0; i < 30; i++) listed(i)]
+          : secondPage.future,
     );
     await tester.pumpAndSettle();
     final position = tester

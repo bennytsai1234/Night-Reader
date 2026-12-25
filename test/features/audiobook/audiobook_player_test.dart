@@ -401,89 +401,19 @@ void main() {
     return other;
   }
 
-  test('列表循環時目錄還在抓，不算有下一集，按下一集也不出錯', () async {
-    while (player.mode != AudiobookPlayMode.listLoop) {
-      player.cycleMode();
-    }
-    final other = await bookWithoutChapters();
-    source.chapterList = Completer();
-    final opening = player.open(other);
-    await pumpEventQueue();
-    expect(player.chapters, isEmpty);
-
-    expect(player.hasNext, isFalse);
-    await player.next();
-
-    source.chapterList!.complete([
-      for (var i = 0; i <= 6; i++)
-        BookChapter(
-          url: 'https://audio.test/b2/ep$i',
-          title: '第 $i 集',
-          bookUrl: other.bookUrl,
-          index: i,
-        ),
-    ]);
-    await opening;
-    expect(player.chapterIndex, 5);
-  });
-
-  test('抓不到目錄之後按播放、回到前景，都不出錯', () async {
-    // 先播過一本：播放引擎已經在了，播放鍵才會走到重載這一集。
-    await player.open(book);
-    final other = await bookWithoutChapters();
-    source.chapterList = Completer()..complete(null);
-    await player.open(other);
-    expect(player.error, isNotNull);
-    expect(player.chapters, isEmpty);
-
-    await player.play();
-
-    // 另一台聽到較新的地方：沒有目錄跳不過去，不記成同步過。
-    sync.pulled = PulledProgress(
-      SyncedProgress(
-        chapterIndex: 3,
-        charOffset: 1000,
-        chapterTitle: '第 3 集',
-        time: 1,
+  /// [other] 的目錄：第 0 到 6 集。
+  List<BookChapter> sevenEpisodes(Book other) => [
+    for (var i = 0; i <= 6; i++)
+      BookChapter(
+        url: 'https://audio.test/b2/ep$i',
+        title: '第 $i 集',
+        bookUrl: other.bookUrl,
+        index: i,
       ),
-      (_) async => sync.commits++,
-    );
-    final binding = TestWidgetsFlutterBinding.instance;
-    binding
-      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
-      ..handleAppLifecycleStateChanged(AppLifecycleState.hidden)
-      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
-      ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    await pumpEventQueue();
-    expect(sync.commits, 0);
-  });
+  ];
 
-  test('打不開時按播放鍵或收聽圓鈕就是重試', () async {
-    // 第一次開書就打不開：播放引擎還沒建起來。
-    final other = await bookWithoutChapters();
-    source.chapterList = Completer()..complete(null);
-    await player.open(other);
-    expect(player.phase, AudiobookPhase.openFailed);
-
-    source.chapterList = Completer()
-      ..complete([
-        for (var i = 0; i <= 6; i++)
-          BookChapter(
-            url: 'https://audio.test/b2/ep$i',
-            title: '第 $i 集',
-            bookUrl: other.bookUrl,
-            index: i,
-          ),
-      ]);
-    await player.toggle();
-    await pumpEventQueue();
-
-    expect(player.chapters, hasLength(7));
-    expect(engine.opened.last.$1.toString(), 'https://audio.test/b2/ep5.mp3');
-    expect(player.playing, isTrue);
-  });
-
-  test('開別本還在關掉上一本時按停止：停止算數，不再開', () async {
+  /// 書架上的另一本，目錄已經抓好。
+  Future<Book> bookWithOneChapter() async {
     final other = Book(
       bookUrl: 'https://audio.test/book/9',
       origin: book.origin,
@@ -502,6 +432,97 @@ void main() {
         index: 0,
       ),
     ]);
+    return other;
+  }
+
+  /// App 退到背景再回到前景。
+  Future<void> backToForeground() async {
+    TestWidgetsFlutterBinding.instance
+      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+      ..handleAppLifecycleStateChanged(AppLifecycleState.hidden)
+      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+      ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  }
+
+  PulledProgress cloudAt(int chapter, int ms, {int time = 1}) => PulledProgress(
+    SyncedProgress(
+      chapterIndex: chapter,
+      charOffset: ms,
+      chapterTitle: '第 $chapter 集',
+      time: time,
+    ),
+    (_) async => sync.commits++,
+  );
+
+  AudiobookPlayer gatedPicker(_GatedBookDao gated) {
+    final picker = AudiobookPlayer(
+      engine: () => engine,
+      bookDao: gated,
+      chapterDao: ChapterDao(db),
+      sourceDao: BookSourceDao(db),
+      sourceService: source,
+      sync: sync,
+      playback: playback,
+      random: Random(1),
+    );
+    addTearDown(picker.dispose);
+    return picker;
+  }
+
+  test('列表循環時目錄還在抓，不算有下一集，按下一集也不出錯', () async {
+    while (player.mode != AudiobookPlayMode.listLoop) {
+      player.cycleMode();
+    }
+    final other = await bookWithoutChapters();
+    source.chapterList = Completer();
+    final opening = player.open(other);
+    await pumpEventQueue();
+    expect(player.chapters, isEmpty);
+
+    expect(player.hasNext, isFalse);
+    await player.next();
+
+    source.chapterList!.complete(sevenEpisodes(other));
+    await opening;
+    expect(player.chapterIndex, 5);
+  });
+
+  test('抓不到目錄之後按播放、回到前景，都不出錯', () async {
+    // 先播過一本：播放引擎已經在了，播放鍵才會走到重載這一集。
+    await player.open(book);
+    final other = await bookWithoutChapters();
+    source.chapterList = Completer()..complete(null);
+    await player.open(other);
+    expect(player.error, isNotNull);
+    expect(player.chapters, isEmpty);
+
+    await player.play();
+
+    // 另一台聽到較新的地方：沒有目錄跳不過去，不記成同步過。
+    sync.pulled = cloudAt(3, 1000);
+    await backToForeground();
+    await pumpEventQueue();
+    expect(sync.commits, 0);
+  });
+
+  test('打不開時按播放鍵或收聽圓鈕就是重試', () async {
+    // 第一次開書就打不開：播放引擎還沒建起來。
+    final other = await bookWithoutChapters();
+    source.chapterList = Completer()..complete(null);
+    await player.open(other);
+    expect(player.phase, AudiobookPhase.openFailed);
+
+    source.chapterList = Completer()..complete(sevenEpisodes(other));
+    await player.toggle();
+    await pumpEventQueue();
+
+    expect(player.chapters, hasLength(7));
+    expect(engine.opened.last.$1.toString(), 'https://audio.test/b2/ep5.mp3');
+    expect(player.playing, isTrue);
+  });
+
+  test('開別本還在關掉上一本時按停止：停止算數，不再開', () async {
+    final other = await bookWithOneChapter();
     await player.open(book);
     // 開別本先關掉上一本，卡在停聲時按了停止。
     final stopGate = engine.stopGate = Completer<void>();
@@ -527,24 +548,7 @@ void main() {
     ('按了下一集', () => player.next()),
   ]) {
     test('開別本還在關掉上一本時$name：開的那本照樣開', () async {
-      final other = Book(
-        bookUrl: 'https://audio.test/book/9',
-        origin: book.origin,
-        name: '別本',
-        author: '沈墨',
-        type: SourceType.audio,
-        chapterIndex: 0,
-        durChapterTitle: '第 1 集',
-      );
-      await bookDao.upsert(other);
-      await ChapterDao(db).insertChapters([
-        BookChapter(
-          url: 'https://audio.test/other/ep1',
-          title: '第 1 集',
-          bookUrl: other.bookUrl,
-          index: 0,
-        ),
-      ]);
+      final other = await bookWithOneChapter();
       await player.open(book);
       final stopGate = engine.stopGate = Completer<void>();
       final opening = player.open(other);
@@ -1139,15 +1143,7 @@ void main() {
     await pumpEventQueue();
     await player.play();
     expect(engine.playing, isFalse);
-    source.chapterList!.complete([
-      for (var i = 0; i <= 6; i++)
-        BookChapter(
-          url: 'https://audio.test/b2/ep$i',
-          title: '第 $i 集',
-          bookUrl: other.bookUrl,
-          index: i,
-        ),
-    ]);
+    source.chapterList!.complete(sevenEpisodes(other));
     await opening;
     expect(engine.opened.last.$1.toString(), 'https://audio.test/b2/ep5.mp3');
     expect(engine.playing, isTrue);
@@ -1158,17 +1154,7 @@ void main() {
   for (final firstDone in [true, false]) {
     test('暫停中在目錄連選兩集、${firstDone ? '先選的' : '後選的'}先存好：播的是後選的那一集', () async {
       final gated = _GatedBookDao(db);
-      final picker = AudiobookPlayer(
-        engine: () => engine,
-        bookDao: gated,
-        chapterDao: ChapterDao(db),
-        sourceDao: BookSourceDao(db),
-        sourceService: source,
-        sync: sync,
-        playback: playback,
-        random: Random(1),
-      );
-      addTearDown(picker.dispose);
+      final picker = gatedPicker(gated);
       await picker.open(book, chapterIndex: 1);
       await picker.pause();
       final first = Completer<void>();
@@ -1188,21 +1174,6 @@ void main() {
       expect(picker.chapterIndex, 3);
       expect(engine.opened.last.$1.toString(), 'https://audio.test/ep3.mp3');
     });
-  }
-
-  AudiobookPlayer gatedPicker(_GatedBookDao gated) {
-    final picker = AudiobookPlayer(
-      engine: () => engine,
-      bookDao: gated,
-      chapterDao: ChapterDao(db),
-      sourceDao: BookSourceDao(db),
-      sourceService: source,
-      sync: sync,
-      playback: playback,
-      random: Random(1),
-    );
-    addTearDown(picker.dispose);
-    return picker;
   }
 
   test('選集等存進度的途中上一集播完：不自動接下一集，載入選的那一集', () async {
@@ -1229,26 +1200,13 @@ void main() {
     final picker = gatedPicker(gated);
     await picker.open(book, chapterIndex: 1);
     await picker.pause();
-    sync.pulled = PulledProgress(
-      SyncedProgress(
-        chapterIndex: 3,
-        charOffset: 1000,
-        chapterTitle: '第 3 集',
-        time: 1,
-      ),
-      (_) async => sync.commits++,
-    );
+    sync.pulled = cloudAt(3, 1000);
     final saving = Completer<void>();
     gated.gates.add(saving);
 
     final pick = picker.playChapter(2);
     await pumpEventQueue();
-    final binding = TestWidgetsFlutterBinding.instance;
-    binding
-      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
-      ..handleAppLifecycleStateChanged(AppLifecycleState.hidden)
-      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
-      ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await backToForeground();
     await pumpEventQueue();
     saving.complete();
     await pick;
@@ -1286,25 +1244,12 @@ void main() {
     final picker = gatedPicker(gated);
     await picker.open(book, chapterIndex: 1);
     await picker.pause();
-    sync.pulled = PulledProgress(
-      SyncedProgress(
-        chapterIndex: 3,
-        charOffset: 1000,
-        chapterTitle: '第 3 集',
-        time: 1,
-      ),
-      (_) async => sync.commits++,
-    );
+    sync.pulled = cloudAt(3, 1000);
     source.gate = Completer<void>();
     final saving = Completer<void>();
     gated.gates.add(saving);
 
-    final binding = TestWidgetsFlutterBinding.instance;
-    binding
-      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
-      ..handleAppLifecycleStateChanged(AppLifecycleState.hidden)
-      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
-      ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await backToForeground();
     await pumpEventQueue();
     final pick = picker.playChapter(1);
     await pumpEventQueue();
@@ -1369,16 +1314,7 @@ void main() {
     await player.open(book, chapterIndex: 1);
     await pumpEventQueue();
     final other = await bookWithoutChapters();
-    source.chapterList = Completer()
-      ..complete([
-        for (var i = 0; i <= 6; i++)
-          BookChapter(
-            url: 'https://audio.test/b2/ep$i',
-            title: '第 $i 集',
-            bookUrl: other.bookUrl,
-            index: i,
-          ),
-      ]);
+    source.chapterList = Completer()..complete(sevenEpisodes(other));
     engine.pauseGate = Completer<void>();
     final switching = player.next();
     await pumpEventQueue();
@@ -1399,15 +1335,7 @@ void main() {
     final opening = player.open(other);
     await pumpEventQueue();
     await player.pause();
-    source.chapterList!.complete([
-      for (var i = 0; i <= 6; i++)
-        BookChapter(
-          url: 'https://audio.test/b2/ep$i',
-          title: '第 $i 集',
-          bookUrl: other.bookUrl,
-          index: i,
-        ),
-    ]);
+    source.chapterList!.complete(sevenEpisodes(other));
     await opening;
 
     expect(player.phase, AudiobookPhase.paused);
@@ -1433,22 +1361,9 @@ void main() {
     final suggestions = <AudiobookProgressSuggestion>[];
     final subscription = player.progressSuggestions.listen(suggestions.add);
     addTearDown(subscription.cancel);
-    sync.pulled = PulledProgress(
-      SyncedProgress(
-        chapterIndex: 1,
-        charOffset: 1000,
-        chapterTitle: '第 1 集',
-        time: 1,
-      ),
-      (_) async => sync.commits++,
-    );
+    sync.pulled = cloudAt(1, 1000);
     source.gate = Completer<void>();
-    final binding = TestWidgetsFlutterBinding.instance;
-    binding
-      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
-      ..handleAppLifecycleStateChanged(AppLifecycleState.hidden)
-      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
-      ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await backToForeground();
     await pumpEventQueue();
     expect(player.phase, AudiobookPhase.paused);
     expect(suggestions, hasLength(1));
@@ -2162,15 +2077,7 @@ void main() {
     await pumpEventQueue();
     expect(player.loading, isTrue);
     expect(player.playing, isFalse);
-    source.chapterList!.complete([
-      for (var i = 0; i <= 6; i++)
-        BookChapter(
-          url: 'https://audio.test/b2/ep$i',
-          title: '第 $i 集',
-          bookUrl: other.bookUrl,
-          index: i,
-        ),
-    ]);
+    source.chapterList!.complete(sevenEpisodes(other));
     await opening;
     await pumpEventQueue();
     expect(player.loading, isFalse);
@@ -2253,21 +2160,8 @@ void main() {
     final suggestions = <AudiobookProgressSuggestion>[];
     final subscription = player.progressSuggestions.listen(suggestions.add);
     addTearDown(subscription.cancel);
-    sync.pulled = PulledProgress(
-      SyncedProgress(
-        chapterIndex: 3,
-        charOffset: 1000,
-        chapterTitle: '第 3 集',
-        time: 1,
-      ),
-      (_) async => sync.commits++,
-    );
-    final binding = TestWidgetsFlutterBinding.instance;
-    binding
-      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
-      ..handleAppLifecycleStateChanged(AppLifecycleState.hidden)
-      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
-      ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    sync.pulled = cloudAt(3, 1000);
+    await backToForeground();
     await pumpEventQueue();
 
     expect(suggestions, hasLength(1));
@@ -2287,25 +2181,6 @@ void main() {
     expect(engine.playing, isFalse);
     expect(sync.commits, 1);
   });
-
-  /// App 退到背景再回到前景。
-  Future<void> backToForeground() async {
-    TestWidgetsFlutterBinding.instance
-      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
-      ..handleAppLifecycleStateChanged(AppLifecycleState.hidden)
-      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
-      ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-  }
-
-  PulledProgress cloudAt(int chapter, int ms, {int time = 1}) => PulledProgress(
-    SyncedProgress(
-      chapterIndex: chapter,
-      charOffset: ms,
-      chapterTitle: '第 $chapter 集',
-      time: time,
-    ),
-    (_) async => sync.commits++,
-  );
 
   test('回到前景時暫停中：另一台在同一集只差 3 秒，問了按了才跳到那一毫秒', () async {
     await player.open(book);
@@ -2534,11 +2409,7 @@ void main() {
     await player.pause();
     sync.pulled = cloudAt(3, 1000);
     final opening = engine.nextOpen;
-    TestWidgetsFlutterBinding.instance
-      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
-      ..handleAppLifecycleStateChanged(AppLifecycleState.hidden)
-      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
-      ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await backToForeground();
     await opening.timeout(const Duration(seconds: 5));
     await pumpEventQueue();
 
@@ -2609,22 +2480,9 @@ void main() {
     expect(player.phase, AudiobookPhase.failed);
 
     sync
-      ..pulled = PulledProgress(
-        SyncedProgress(
-          chapterIndex: 3,
-          charOffset: 1000,
-          chapterTitle: '第 3 集',
-          time: 1,
-        ),
-        (_) async => sync.commits++,
-      )
+      ..pulled = cloudAt(3, 1000)
       ..pullGate = Completer<void>();
-    final binding = TestWidgetsFlutterBinding.instance;
-    binding
-      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
-      ..handleAppLifecycleStateChanged(AppLifecycleState.hidden)
-      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
-      ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await backToForeground();
     await pumpEventQueue();
 
     // 重載要等書源給網址；這段時間另一台的進度回來了。
@@ -2646,22 +2504,9 @@ void main() {
     await player.open(book);
     await player.pause();
     sync
-      ..pulled = PulledProgress(
-        SyncedProgress(
-          chapterIndex: 3,
-          charOffset: 1000,
-          chapterTitle: '第 3 集',
-          time: 1,
-        ),
-        (_) async => sync.commits++,
-      )
+      ..pulled = cloudAt(3, 1000)
       ..pullGate = Completer<void>();
-    final binding = TestWidgetsFlutterBinding.instance;
-    binding
-      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
-      ..handleAppLifecycleStateChanged(AppLifecycleState.hidden)
-      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
-      ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await backToForeground();
     await pumpEventQueue();
 
     playback.startGate = Completer<void>();
@@ -2681,10 +2526,26 @@ void main() {
   test('系統一直不建好播放工作階段：等一下就照樣出聲', () async {
     playback.startGate = Completer<void>();
 
-    unawaited(player.open(book, chapterIndex: 2));
-    await Future<void>.delayed(
-      SystemPlayback.launchWait + const Duration(milliseconds: 500),
+    // 收下最多等多久的那個計時器，由測試讓它到期，不真的等。
+    void Function()? expire;
+    runZoned(
+      () => unawaited(player.open(book, chapterIndex: 2)),
+      zoneSpecification: ZoneSpecification(
+        createTimer: (self, parent, zone, duration, callback) {
+          if (duration != SystemPlayback.launchWait) {
+            return parent.createTimer(zone, duration, callback);
+          }
+          expire = callback;
+          return parent.createTimer(zone, duration, () {});
+        },
+      ),
     );
+    for (var i = 0; i < 100 && expire == null; i++) {
+      await pumpEventQueue();
+    }
+    expect(expire, isNotNull);
+    expect(engine.playing, isFalse, reason: '還在等系統');
+    expire!();
     await pumpEventQueue();
 
     expect(engine.playing, isTrue);
@@ -3411,15 +3272,7 @@ void main() {
       stopGate.complete();
       await stopped;
       await pumpEventQueue();
-      source.chapterList!.complete([
-        for (var i = 0; i <= 6; i++)
-          BookChapter(
-            url: 'https://audio.test/b2/ep$i',
-            title: '第 $i 集',
-            bookUrl: other.bookUrl,
-            index: i,
-          ),
-      ]);
+      source.chapterList!.complete(sevenEpisodes(other));
       await opening;
 
       expect(player.book?.bookUrl, other.bookUrl);
@@ -3432,15 +3285,7 @@ void main() {
       final opening = player.open(other, play: false);
       await pumpEventQueue();
       await player.open(other, chapterIndex: 2);
-      source.chapterList!.complete([
-        for (var i = 0; i <= 6; i++)
-          BookChapter(
-            url: 'https://audio.test/b2/ep$i',
-            title: '第 $i 集',
-            bookUrl: other.bookUrl,
-            index: i,
-          ),
-      ]);
+      source.chapterList!.complete(sevenEpisodes(other));
       await opening;
 
       expect(
@@ -3455,16 +3300,7 @@ void main() {
       source.chapterList = Completer()..complete(null);
       await player.open(other, chapterIndex: 2);
       expect(player.phase, AudiobookPhase.openFailed);
-      source.chapterList = Completer()
-        ..complete([
-          for (var i = 0; i <= 6; i++)
-            BookChapter(
-              url: 'https://audio.test/b2/ep$i',
-              title: '第 $i 集',
-              bookUrl: other.bookUrl,
-              index: i,
-            ),
-        ]);
+      source.chapterList = Completer()..complete(sevenEpisodes(other));
       await player.play();
 
       expect(

@@ -5,8 +5,9 @@ import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/source_check/check_source_service.dart';
-import 'package:night_reader/features/source_manager/source_manager_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../support/source_manager_fixture.dart';
 
 void main() {
   late AppDatabase db;
@@ -35,17 +36,8 @@ void main() {
     await GetIt.instance.reset();
   });
 
-  Future<SourceManagerProvider> loadedProvider() async {
-    final provider = SourceManagerProvider(entrance: Future<void>.value());
-    addTearDown(provider.dispose);
-    while (provider.isLoading || provider.totalSourceCount == 0) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
-    return provider;
-  }
-
   test('沒有校驗過時「沒有異常」不能選', () async {
-    final provider = await loadedProvider();
+    final provider = await loadedSourceManager();
     expect(provider.anySourceChecked, isFalse);
   });
 
@@ -57,7 +49,7 @@ void main() {
         bookSourceGroup: '常用,AI 修不好',
       ),
     );
-    final provider = await loadedProvider();
+    final provider = await loadedSourceManager();
     expect(provider.userGroups, ['常用']);
     expect(provider.checkResultTags, ['AI 修不好']);
     expect(provider.anySourceChecked, isFalse);
@@ -71,7 +63,7 @@ void main() {
         lastCheckTime: 1,
       ),
     );
-    final provider = await loadedProvider();
+    final provider = await loadedSourceManager();
     expect(provider.checkResultTags, isEmpty);
     expect(provider.anySourceChecked, isTrue);
   });

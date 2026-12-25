@@ -22,7 +22,6 @@ class SearchField extends StatelessWidget {
     this.onChanged,
     this.onSubmitted,
     this.focusNode,
-    this.autofocus = false,
     this.textInputAction = TextInputAction.search,
     this.glass = false,
     this.enabled = true,
@@ -65,7 +64,6 @@ class SearchField extends StatelessWidget {
   final ValueChanged<String>? onChanged;
   final ValueChanged<String>? onSubmitted;
   final FocusNode? focusNode;
-  final bool autofocus;
   final TextInputAction textInputAction;
 
   /// 以玻璃膠囊取代填色底。
@@ -95,7 +93,6 @@ class SearchField extends StatelessWidget {
               controller: controller,
               focusNode: focusNode,
               enabled: enabled,
-              autofocus: autofocus,
               onTapOutside: (_) =>
                   FocusManager.instance.primaryFocus?.unfocus(),
               textInputAction: textInputAction,

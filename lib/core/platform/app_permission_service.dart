@@ -120,12 +120,12 @@ class AppPermissionService {
   /// 通知權限：朗讀的播放控制與背景工作的進度（ADR 0058）都要；第一次用到時才問。
   Future<bool> requestNotification() async {
     if (!_isAndroid() && !_isIOS()) return true;
-    return _requestIfNeeded(AppPermissionTarget.notification);
+    return request(AppPermissionTarget.notification);
   }
 
   Future<bool> requestPhotoLibraryIfNeeded() async {
     if (!_isIOS()) return true;
-    return _requestIfNeeded(AppPermissionTarget.photos);
+    return request(AppPermissionTarget.photos);
   }
 
   /// 系統設定是夜讀自己打開的，回來不算離開（ADR 0083）；Android 的
@@ -245,7 +245,9 @@ class AppPermissionService {
     );
   }
 
-  Future<bool> _requestIfNeeded(AppPermissionTarget target) async {
+  /// 依目前狀態要求一次權限；已永久拒絕時系統不會再跳對話框，改由
+  /// [openSystemSettings] 處理。
+  Future<bool> request(AppPermissionTarget target) async {
     final current = await _gateway.status(target);
     if (_isUsable(current)) return true;
     final requested = await _gateway.request(target);
@@ -257,10 +259,6 @@ class AppPermissionService {
         status == AppPermissionState.limited ||
         status == AppPermissionState.provisional;
   }
-
-  /// 依目前狀態要求一次權限；已永久拒絕時系統不會再跳對話框，改由
-  /// [openSystemSettings] 處理。
-  Future<bool> request(AppPermissionTarget target) => _requestIfNeeded(target);
 
   AppPermissionAction? _actionFor(AppPermissionState status) {
     if (_isUsable(status)) return null;

@@ -15,6 +15,10 @@ bool isTitleOnlyVolume(BookChapter chapter) =>
 bool chapterHasContent(BookChapter chapter) =>
     !chapter.isVolume && chapter.url.isNotEmpty;
 
+/// [index] 之後第一個有正文的章節的網址；後面都沒有時是 null。
+String? nextReadableChapterUrl(List<BookChapter> chapters, int index) =>
+    chapters.skip(index + 1).where(chapterHasContent).firstOrNull?.url;
+
 /// 要下載的章節：有正文，而且不是付費還沒買的（網站只會回付費提示）。
 bool chapterIsDownloadable(BookChapter chapter) =>
     chapterHasContent(chapter) && !chapter.isLocked;
@@ -40,31 +44,11 @@ class ReaderChapterContentStore {
   final ReaderChapterContentDao contentDao;
   final DateTime Function() _now;
 
-  Future<String?> getRawContent({
-    required Book book,
-    required BookChapter chapter,
-  }) async {
-    final entry = await getContentEntry(book: book, chapter: chapter);
-    final storedContent = entry?.content;
-    return storedContent == null || storedContent.isEmpty
-        ? null
-        : storedContent;
-  }
-
   Future<ReaderChapterContentEntry?> getContentEntry({
     required Book book,
     required BookChapter chapter,
   }) {
     return contentDao.getEntry(
-      contentKey: contentKeyFor(book: book, chapter: chapter),
-    );
-  }
-
-  Future<bool> hasReadyContent({
-    required Book book,
-    required BookChapter chapter,
-  }) {
-    return contentDao.hasReadyContent(
       contentKey: contentKeyFor(book: book, chapter: chapter),
     );
   }
@@ -177,6 +161,20 @@ class ReaderChapterContentStore {
     bookUrl: book.bookUrl,
     chapterUrl: chapter.url,
   );
+
+  /// [key] 那一章已經在抓時等同一份，沒有才用 [start] 抓；抓完就從
+  /// [inFlight] 拿掉。
+  static Future<T> joinInFlight<T>(
+    Map<String, Future<T>> inFlight,
+    String key,
+    Future<T> Function() start,
+  ) {
+    if (inFlight[key] case final existing?) return existing;
+    final request = inFlight[key] = start();
+    return request.whenComplete(() {
+      if (identical(inFlight[key], request)) inFlight.remove(key);
+    });
+  }
 
   static String inFlightKeyFor({
     required Book book,

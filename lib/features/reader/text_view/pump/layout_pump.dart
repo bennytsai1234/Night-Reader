@@ -344,7 +344,7 @@ final class LayoutPump {
 
   void _layoutTask(LayoutTask task) {
     final started = _frameWork.lap();
-    final paragraph = _buildParagraph(task);
+    final paragraph = _buildParagraphFor(task);
     final groupBlocks = task.groupBlocks;
     if (task.readerOwnedLinePlan) {
       if (groupBlocks.length != 1) {
@@ -520,10 +520,6 @@ final class LayoutPump {
         }
       }
     }
-  }
-
-  ui.Paragraph _buildParagraph(LayoutTask task) {
-    return _buildParagraphFor(task);
   }
 
   double _visibleParagraphBottom(LayoutTask task, ui.Paragraph paragraph) {

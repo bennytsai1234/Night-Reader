@@ -33,6 +33,7 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/heavy.dart';
+import '../../support/real_work.dart';
 import 'audiobook_test_doubles.dart';
 
 const _sourceUrl = 'https://audio.test';
@@ -73,6 +74,11 @@ class _World {
     random: Random(1),
   );
 
+  Future<void> seed(Book book, {String? loginUrl}) async {
+    await addSource(loginUrl: loginUrl);
+    await addBook(book);
+  }
+
   Future<void> addSource({String? loginUrl}) => sources.upsert(
     BookSource(
       bookSourceUrl: _sourceUrl,
@@ -106,6 +112,7 @@ void main() {
     Book book, {
     AppStyle style = AppStyle.paper,
     Brightness brightness = Brightness.light,
+    bool play = true,
   }) async {
     tester.view
       ..physicalSize = const Size(1179, 2556)
@@ -114,15 +121,17 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(style, brightness),
-        home: AudiobookPage(book: book, player: world.player),
+        home: AudiobookPage(book: book, player: world.player, play: play),
       ),
     );
   }
 
   /// 讓播放器讀完資料庫，再把骨架換場播完。
   Future<void> settle(WidgetTester tester) async {
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 300)),
+    await waitForRealWork(
+      tester,
+      () => openedOrFailed(world.player),
+      limit: const Duration(milliseconds: 300),
     );
     for (var i = 0; i < 20; i++) {
       await tester.pump(const Duration(milliseconds: 50));
@@ -140,10 +149,7 @@ void main() {
   ) async {
     final book = _book();
     world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
-    await tester.runAsync(() async {
-      await world.addSource();
-      await world.addBook(book);
-    });
+    await tester.runAsync(() => world.seed(book));
 
     await open(tester, book);
     expect(find.byType(SkeletonSwitcher), findsOneWidget);
@@ -171,10 +177,7 @@ void main() {
       support: root.path,
       temporary: root.path,
     ));
-    await tester.runAsync(() async {
-      await world.addSource();
-      await world.addBook(book);
-    });
+    await tester.runAsync(() => world.seed(book));
     await open(tester, book);
     await settle(tester);
     expect(find.byIcon(Icons.download_done_rounded), findsNothing);
@@ -244,10 +247,7 @@ void main() {
           '(${style.name}, ${brightness.name})', (tester) async {
         final book = _book();
         world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
-        await tester.runAsync(() async {
-          await world.addSource();
-          await world.addBook(book);
-        });
+        await tester.runAsync(() => world.seed(book));
         await open(tester, book, style: style, brightness: brightness);
         await settle(tester);
 
@@ -280,10 +280,7 @@ void main() {
   testWidgets('opening scrolls to the episode being played', (tester) async {
     final book = _book(chapterIndex: 30);
     world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
-    await tester.runAsync(() async {
-      await world.addSource();
-      await world.addBook(book);
-    });
+    await tester.runAsync(() => world.seed(book));
 
     await open(tester, book);
     await settle(tester);
@@ -303,10 +300,7 @@ void main() {
     ) async {
       final book = _book();
       world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
-      await tester.runAsync(() async {
-        await world.addSource();
-        await world.addBook(book);
-      });
+      await tester.runAsync(() => world.seed(book));
       await open(tester, book);
       await settle(tester);
 
@@ -367,10 +361,7 @@ void main() {
       'the finger and seeks where it is let go', (tester) async {
     final book = _book();
     world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
-    await tester.runAsync(() async {
-      await world.addSource();
-      await world.addBook(book);
-    });
+    await tester.runAsync(() => world.seed(book));
     await open(tester, book);
     await settle(tester);
     expect(world.player.playing, isTrue);
@@ -430,10 +421,7 @@ void main() {
     });
     final book = _book().copyWith(name: 'Night Over Rivers');
     world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
-    await tester.runAsync(() async {
-      await world.addSource();
-      await world.addBook(book);
-    });
+    await tester.runAsync(() => world.seed(book));
     tester.view
       ..physicalSize = const Size(1179, 2556)
       ..devicePixelRatio = 3;
@@ -484,13 +472,25 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('從桌面捷徑進來打不開，按重試開好後停著等讀者按播放', (tester) async {
+    final book = _book();
+    world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
+    await tester.runAsync(() => world.addBook(book));
+
+    await open(tester, book, play: false);
+    await settle(tester);
+    await tester.runAsync(world.addSource);
+    await tester.tap(find.text('重試'));
+    await settle(tester);
+
+    expect(world.player.phase, AudiobookPhase.paused);
+    await close(tester);
+  });
+
   testWidgets('an episode that fails to play shows the reason', (tester) async {
     final book = _book();
     world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
-    await tester.runAsync(() async {
-      await world.addSource();
-      await world.addBook(book);
-    });
+    await tester.runAsync(() => world.seed(book));
 
     await open(tester, book);
     await settle(tester);
@@ -511,10 +511,7 @@ void main() {
   ) async {
     final book = _book();
     world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
-    await tester.runAsync(() async {
-      await world.addSource();
-      await world.addBook(book);
-    });
+    await tester.runAsync(() => world.seed(book));
 
     // 雲端進度晚到：開書先照這台的位置播，正文（集數清單）已經在畫面上。
     final gate = Completer<void>();
@@ -561,10 +558,9 @@ void main() {
       'same failure is announced once', (tester) async {
     final book = _book();
     world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
-    await tester.runAsync(() async {
-      await world.addSource(loginUrl: '$_sourceUrl/login');
-      await world.addBook(book);
-    });
+    await tester.runAsync(
+      () => world.seed(book, loginUrl: '$_sourceUrl/login'),
+    );
 
     await open(tester, book);
     await settle(tester);

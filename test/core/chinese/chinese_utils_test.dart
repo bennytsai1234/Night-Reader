@@ -1,15 +1,10 @@
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/chinese/chinese_utils.dart';
 
+import '../../support/chinese_dictionary.dart';
+
 void main() {
-  setUpAll(() {
-    ChineseUtils.initializeFromDictionaryData([
-      for (final path in ChineseUtils.dictionaryAssetPaths)
-        File(path).readAsStringSync(),
-    ]);
-  });
+  setUpAll(loadChineseDictionary);
 
   test('字典收的少見漢字（一個字佔兩個 UTF-16 單位）照字典轉', () {
     expect(ChineseUtils.s2t('𠮶'), '嗰');

@@ -62,20 +62,48 @@ const _entries = <String, String>{
 </navMap></ncx>''',
 };
 
-void main() {
-  /// 一段一段推進（每段讓出真實時間給檔案與背景 isolate），直到 [done] 成立。
-  Future<void> settleUntil(WidgetTester tester, bool Function() done) async {
-    for (var i = 0; i < 200 && !done(); i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump(const Duration(milliseconds: 50));
-    }
-    expect(done(), isTrue);
+/// 一段一段推進（每段讓出真實時間給檔案與背景 isolate），直到 [done] 成立。
+Future<void> settleUntil(WidgetTester tester, bool Function() done) async {
+  for (var i = 0; i < 200 && !done(); i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 20)),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
   }
+  expect(done(), isTrue);
+}
 
-  bool showing(Finder finder) => finder.evaluate().isNotEmpty;
+bool showing(Finder finder) => finder.evaluate().isNotEmpty;
 
+/// 打開 [book] 的詳情頁，從選單按「匯出全書」；系統的分享一律當成用不了。
+Future<void> exportFromDetail(WidgetTester tester, Book book) async {
+  const share = MethodChannel('dev.fluttercommunity.plus/share');
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMethodCallHandler(
+        share,
+        (_) async => 'dev.fluttercommunity.plus/share/unavailable',
+      );
+  addTearDown(
+    () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(share, null),
+  );
+  await pumpApp(tester);
+  tester
+      .state<NavigatorState>(find.byType(Navigator).first)
+      .push(
+        MaterialPageRoute<void>(builder: (_) => BookDetailPage(book: book)),
+      );
+  await settleUntil(tester, () => showing(find.text('已在書架')));
+  await settle(tester);
+
+  await tester.tap(
+    find.byWidgetPredicate((widget) => widget is GlassMenuButton),
+  );
+  await settle(tester, const Duration(milliseconds: 600));
+  await tester.tap(find.text('匯出全書'));
+}
+
+void main() {
   test('匯出完的提示：缺章寫缺幾章，一章都沒有不說建立了', () {
     BookExportResult result(int exported, int missing) =>
         BookExportResult(exportedChapters: exported, missingChapters: missing);
@@ -137,30 +165,7 @@ void main() {
       await getIt<BookDao>().upsert(book);
       await getIt<ChapterDao>().insertChapters(old);
     });
-    const share = MethodChannel('dev.fluttercommunity.plus/share');
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(
-          share,
-          (_) async => 'dev.fluttercommunity.plus/share/unavailable',
-        );
-    addTearDown(
-      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(share, null),
-    );
-    await pumpApp(tester);
-    tester
-        .state<NavigatorState>(find.byType(Navigator).first)
-        .push(
-          MaterialPageRoute<void>(builder: (_) => BookDetailPage(book: book)),
-        );
-    await settleUntil(tester, () => showing(find.text('已在書架')));
-    await settle(tester);
-
-    await tester.tap(
-      find.byWidgetPredicate((widget) => widget is GlassMenuButton),
-    );
-    await settle(tester, const Duration(milliseconds: 600));
-    await tester.tap(find.text('匯出全書'));
+    await exportFromDetail(tester, book);
     await settleUntil(tester, () => showing(find.text('已建立匯出檔案')));
     await settle(tester, const Duration(milliseconds: 500));
 
@@ -230,30 +235,7 @@ void main() {
         updatedAt: 1,
       );
     });
-    const share = MethodChannel('dev.fluttercommunity.plus/share');
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(
-          share,
-          (_) async => 'dev.fluttercommunity.plus/share/unavailable',
-        );
-    addTearDown(
-      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(share, null),
-    );
-    await pumpApp(tester);
-    tester
-        .state<NavigatorState>(find.byType(Navigator).first)
-        .push(
-          MaterialPageRoute<void>(builder: (_) => BookDetailPage(book: book)),
-        );
-    await settleUntil(tester, () => showing(find.text('已在書架')));
-    await settle(tester);
-
-    await tester.tap(
-      find.byWidgetPredicate((widget) => widget is GlassMenuButton),
-    );
-    await settle(tester, const Duration(milliseconds: 600));
-    await tester.tap(find.text('匯出全書'));
+    await exportFromDetail(tester, book);
     await settleUntil(tester, () => showing(find.text('匯出可能不完整')));
     // 說明照子句換行（ClauseText），比對前拿掉換行。
     expect(
