@@ -28,7 +28,20 @@ class GroupedSection extends StatelessWidget {
     this.separatorIndent,
     this.margin,
     this.topGap = AppGrouped.sectionGap,
-  });
+    this.sliced = false,
+  }) : assert(!sliced || margin == null, '逐列建的組，左右外距固定是 AppGrouped.margin');
+
+  static const _defaultMargin = EdgeInsets.symmetric(
+    horizontal: AppGrouped.margin,
+  );
+
+  /// 段落標題在卡片左右外距之內的留白。
+  static const _headerInset = EdgeInsets.fromLTRB(
+    AppGrouped.rowPadding,
+    0,
+    AppGrouped.rowPadding,
+    AppGrouped.sectionGap,
+  );
 
   /// 說明文件的段落標題（只在隱私說明、權限這類點進去讀的文件頁用）。
   final String? header;
@@ -42,6 +55,12 @@ class GroupedSection extends StatelessWidget {
 
   /// 組上方間距；清單第一組可傳較小值。
   final double topGap;
+
+  /// 上百列也可能有的組：[GroupedListView] 把每一列攤成清單的一項
+  /// （[slices]），只建畫面附近的列，樣子和整組一張卡片一樣。一個頁面固定
+  /// 用一種，不看列數切換：換一種整組要重建，捲動位置與滑開的列都會丟。
+  /// 能拖的列要配 `DragReorderLook.slices`，而且這一組就是全部能拖的列。
+  final bool sliced;
 
   /// 分隔線的左縮排：沒有覆寫時，有任一列帶列首圖示就從文字起點開始。
   double get _indent =>
@@ -58,6 +77,7 @@ class GroupedSection extends StatelessWidget {
     separatorIndent: _indent,
     margin: margin,
     topGap: topGap,
+    sliced: sliced,
     children: children,
   );
 
@@ -69,8 +89,51 @@ class GroupedSection extends StatelessWidget {
     separatorIndent: separatorIndent,
     margin: margin,
     topGap: gap,
+    sliced: sliced,
     children: children,
   );
+
+  /// 攤開成清單的項目：上方間距與段落標題一項（都沒有就不佔一項），接著一列
+  /// 一項的 [GroupedSliceItem]。每一項的 key 帶著組的 key，同一份清單裡幾組
+  /// 的列不會撞在一起；組沒有 key 時，列的 key 要在整份清單裡唯一。
+  ({Widget? lead, List<Widget> rows}) slices() {
+    final indent = _indent;
+    Key? keyOf(Object? part) =>
+        part == null ? null : ValueKey<(Key?, Object)>((key, part));
+    final header = this.header;
+    return (
+      lead: topGap == 0 && header == null
+          ? null
+          : Padding(
+              key: key == null ? null : keyOf('lead'),
+              padding: EdgeInsets.only(top: topGap),
+              child: header == null
+                  ? null
+                  : Padding(
+                      padding: _defaultMargin.add(_headerInset),
+                      child: GroupedSectionHeader(header),
+                    ),
+            ),
+      rows: [
+        for (final (index, child) in children.indexed)
+          KeyedSubtree(
+            key: keyOf(child.key),
+            child: _wrapRow(
+              child,
+              (row) => GroupedSliceItem(
+                index: index,
+                count: children.length,
+                separatorIndent: indent,
+                child: row,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  static Widget _wrapRow(Widget row, Widget Function(Widget row) wrap) =>
+      row is GroupedRowHost ? (row as GroupedRowHost).wrapRow(wrap) : wrap(row);
 
   @override
   Widget build(BuildContext context) {
@@ -81,8 +144,7 @@ class GroupedSection extends StatelessWidget {
       if (i > 0) rows.add(InsetSeparator(indent: indent));
       rows.add(children[i]);
     }
-    final effectiveMargin =
-        margin ?? const EdgeInsets.symmetric(horizontal: AppGrouped.margin);
+    final effectiveMargin = margin ?? _defaultMargin;
 
     return Padding(
       padding: EdgeInsets.only(top: topGap),
@@ -94,14 +156,7 @@ class GroupedSection extends StatelessWidget {
           // 下面同一段。
           if (header case final header?)
             Padding(
-              padding: effectiveMargin.add(
-                const EdgeInsets.fromLTRB(
-                  AppGrouped.rowPadding,
-                  0,
-                  AppGrouped.rowPadding,
-                  AppGrouped.sectionGap,
-                ),
-              ),
+              padding: effectiveMargin.add(_headerInset),
               child: GroupedSectionHeader(header),
             ),
           Padding(
@@ -137,12 +192,14 @@ class GroupedSliceItem extends StatelessWidget {
     required this.index,
     required this.count,
     required this.child,
+    this.separatorIndent = AppGrouped.rowPadding,
     this.separated = true,
   });
 
   final int index;
   final int count;
   final Widget child;
+  final double separatorIndent;
   final bool separated;
 
   @override
@@ -150,29 +207,79 @@ class GroupedSliceItem extends StatelessWidget {
     final chrome = AppChrome.of(context);
     final first = index == 0;
     final last = index == count - 1;
-    const corner = Radius.circular(AppGrouped.radius);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: AppGrouped.margin),
       child: ClipRRect(
-        borderRadius: BorderRadius.vertical(
-          top: first ? corner : Radius.zero,
-          bottom: last ? corner : Radius.zero,
-        ),
-        child: Material(
-          color: chrome.groupedSurface,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (!first && separated)
-                const InsetSeparator(indent: AppGrouped.rowPadding),
-              child,
-            ],
+        clipper: _SliceClip(first: first, last: last),
+        child: CustomPaint(
+          painter: _SliceSurface(
+            color: chrome.groupedSurface,
+            bleed: last ? 0 : _sliceBleed,
+          ),
+          child: Material(
+            type: MaterialType.transparency,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (!first && separated)
+                  InsetSeparator(indent: separatorIndent),
+                child,
+              ],
+            ),
           ),
         ),
       ),
     );
   }
+}
+
+/// 一段的底色多往下畫的高度，由下一段蓋住：列常停在半個像素上，兩段各自
+/// 收在邊上的話，接縫會透出頁面底色，變成一條淡淡的線。
+const double _sliceBleed = 1;
+
+/// 頭、尾裁圓角；和別段相接的那一邊往外放，不裁到接縫。
+class _SliceClip extends CustomClipper<RRect> {
+  const _SliceClip({required this.first, required this.last});
+
+  final bool first;
+  final bool last;
+
+  @override
+  RRect getClip(Size size) {
+    const corner = Radius.circular(AppGrouped.radius);
+    return RRect.fromLTRBAndCorners(
+      0,
+      first ? 0 : -_sliceBleed,
+      size.width,
+      size.height + (last ? 0 : _sliceBleed),
+      topLeft: first ? corner : Radius.zero,
+      topRight: first ? corner : Radius.zero,
+      bottomLeft: last ? corner : Radius.zero,
+      bottomRight: last ? corner : Radius.zero,
+    );
+  }
+
+  @override
+  bool shouldReclip(_SliceClip oldClipper) =>
+      oldClipper.first != first || oldClipper.last != last;
+}
+
+class _SliceSurface extends CustomPainter {
+  const _SliceSurface({required this.color, required this.bleed});
+
+  final Color color;
+  final double bleed;
+
+  @override
+  void paint(Canvas canvas, Size size) => canvas.drawRect(
+    Rect.fromLTRB(0, 0, size.width, size.height + bleed),
+    Paint()..color = color,
+  );
+
+  @override
+  bool shouldRepaint(_SliceSurface oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.bleed != bleed;
 }
 
 /// 從 [indent] 起畫的髮絲分隔線；分組卡片與平鋪清單（搜尋結果、發現書籍）
@@ -199,6 +306,13 @@ class InsetSeparator extends StatelessWidget {
 abstract interface class GroupedRowLike {
   /// 是否帶列首圖示。
   bool get hasLeading;
+}
+
+/// 一定要在最外層的列外框（能拖的列）：攤成一列一項時（[GroupedSection.sliced]）
+/// 卡片的那一段包在它裡面，拿起、讓位時整段卡片跟著列走。
+abstract interface class GroupedRowHost {
+  /// 同一個外框，裡面的列換成 [wrap] 包過的。
+  Widget wrapRow(Widget Function(Widget row) wrap);
 }
 
 /// 穿過常見外框（滑動動作、key、單子元件）找出列本身，判斷是否帶列首圖示。

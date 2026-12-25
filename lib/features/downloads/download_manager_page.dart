@@ -196,12 +196,15 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
               child: DragReorder(
                 ids: [for (final task in tasks) task.bookUrl],
                 onReorder: (move) => _reorder(service, move),
-                look: const DragReorderLook.section(),
+                look: const DragReorderLook.slices(
+                  separatorIndent: AppGrouped.rowPadding,
+                ),
                 child: GroupedListView(
                   children: [
                     _buildQueueSummary(),
                     GroupedSection(
-                      separatorIndent: DragReorderLook.sectionSeparator,
+                      sliced: true,
+                      separatorIndent: AppGrouped.rowPadding,
                       children: [
                         for (var index = 0; index < tasks.length; index++)
                           _buildTaskTile(

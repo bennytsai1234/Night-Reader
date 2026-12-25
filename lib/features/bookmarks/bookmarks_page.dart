@@ -556,6 +556,7 @@ class _BookmarksPageState extends State<BookmarksPage> {
         children: [
           for (final group in _groups(items, entryOf))
             GroupedSection(
+              sliced: true,
               children: [
                 GroupedRow(
                   title: context.zh(

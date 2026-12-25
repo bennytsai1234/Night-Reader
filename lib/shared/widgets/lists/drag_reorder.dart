@@ -76,6 +76,7 @@ class DragReorderLook {
     this.radius = AppGrouped.cardRadius,
   }) : _separatorIndent = null,
        _slices = false,
+       _sliceIndent = null,
        _roundTop = false,
        _roundBottom = false;
 
@@ -86,17 +87,21 @@ class DragReorderLook {
     : inset = EdgeInsets.zero,
       radius = AppGrouped.cardRadius,
       _slices = false,
+      _sliceIndent = null,
       _roundTop = false,
       _roundBottom = false;
 
   /// 一列一列各自畫出卡片一段的清單（[GroupedSliceItem]、書源列、併成一面
   /// 的書架）：讓位後排到頭尾的列在這裡補上圓角。能拖的列不是卡片的頭或尾
-  /// 時（上面還有固定的列），[roundTop]、[roundBottom] 給 false。
+  /// 時（上面還有固定的列），[roundTop]、[roundBottom] 給 false。第一列沒有
+  /// 自己的分隔線，讓位到後面時從 [separatorIndent] 起替它補一條；不給就不補。
   const DragReorderLook.slices({
     this.inset = const EdgeInsets.symmetric(horizontal: AppGrouped.margin),
     this._roundTop = true,
     this._roundBottom = true,
-  }) : radius = AppGrouped.cardRadius,
+    double? separatorIndent,
+  }) : _sliceIndent = separatorIndent,
+       radius = AppGrouped.cardRadius,
        _separatorIndent = null,
        _slices = true;
 
@@ -107,6 +112,9 @@ class DragReorderLook {
   final EdgeInsets inset;
   final BorderRadius radius;
   final double? _separatorIndent;
+
+  /// 第一列讓位到後面時補的分隔線縮排。
+  final double? _sliceIndent;
   final bool _slices;
   final bool _roundTop;
   final bool _roundBottom;
@@ -123,6 +131,7 @@ class DragReorderLook {
       other.radius == radius &&
       other._separatorIndent == _separatorIndent &&
       other._slices == _slices &&
+      other._sliceIndent == _sliceIndent &&
       other._roundTop == _roundTop &&
       other._roundBottom == _roundBottom;
 
@@ -132,6 +141,7 @@ class DragReorderLook {
     radius,
     _separatorIndent,
     _slices,
+    _sliceIndent,
     _roundTop,
     _roundBottom,
   );
@@ -198,7 +208,7 @@ class DragReorder extends StatefulWidget {
 ///
 /// 長按由拖曳接走，裡面的元件自己的 `onLongPress` 只剩讀屏用得到。
 class DragReorderItem extends StatelessWidget
-    implements GroupedSkeletonItem, GroupedRowLike {
+    implements GroupedSkeletonItem, GroupedRowLike, GroupedRowHost {
   const DragReorderItem({
     super.key,
     required this.id,
@@ -220,6 +230,18 @@ class DragReorderItem extends StatelessWidget
 
   @override
   bool get hasLeading => groupedRowHasLeading(child);
+
+  @override
+  Widget wrapRow(Widget Function(Widget row) wrap) => DragReorderItem(
+    key: key,
+    id: id,
+    onHold: onHold,
+    lifted: switch (lifted) {
+      final lifted? => wrap(lifted),
+      null => null,
+    },
+    child: wrap(child),
+  );
 
   @override
   GroupedItemShape skeletonShape(
@@ -1345,6 +1367,20 @@ class _RenderItem extends RenderProxyBox {
       context.canvas.drawRRect(
         rounded(rect).shift(at),
         Paint()..color = chrome.groupedSurface,
+      );
+    }
+    if ((index == 0 && slot != 0, look._sliceIndent) case (
+      true,
+      final indent?,
+    )) {
+      context.canvas.drawRect(
+        Rect.fromLTRB(
+          rect.left + indent,
+          -AppGlass.hairline,
+          rect.right,
+          0,
+        ).shift(at),
+        Paint()..color = chrome.separator,
       );
     }
     if ((top && !wasTop) || (bottom && !wasBottom)) {
