@@ -153,8 +153,41 @@ SkeletonLayout contentLayoutOf(WidgetTester tester, Finder content) {
               .evaluate()
               .take(1))
         tester.getRect(find.byWidget(clip.widget)),
+    ..._slicedCards(tester, content),
   ];
   return SkeletonLayout(marks: marks, cards: cards);
+}
+
+/// 一列一項的組（[GroupedSection.sliced]）沒有整張卡片的元件：從第一段到
+/// 最後一段接成一張，中間要一段接一段、一樣寬，斷開或錯開就是兩張。捲在畫面
+/// 外沒建的段不算，那張卡片只到建出來的最後一段。
+List<Rect> _slicedCards(WidgetTester tester, Finder content) {
+  final cards = <Rect>[];
+  var open = false;
+  for (final element
+      in find
+          .descendant(of: content, matching: find.byType(GroupedSliceItem))
+          .evaluate()) {
+    final slice = element.widget as GroupedSliceItem;
+    final clip = find
+        .descendant(
+          of: find.byElementPredicate((e) => identical(e, element)),
+          matching: find.byType(ClipRRect),
+        )
+        .first;
+    final rect = tester.getRect(clip);
+    if (open &&
+        slice.index > 0 &&
+        (rect.top - cards.last.bottom).abs() < 0.01 &&
+        rect.left == cards.last.left &&
+        rect.right == cards.last.right) {
+      cards.add(cards.removeLast().expandToInclude(rect));
+    } else {
+      cards.add(rect);
+    }
+    open = slice.index < slice.count - 1;
+  }
+  return cards;
 }
 
 /// 拖動文字的段落以完整寬度排版，但螢幕只能看到視窗裡的一部分。
