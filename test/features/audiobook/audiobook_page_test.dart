@@ -111,6 +111,7 @@ void main() {
     Book book, {
     AppStyle style = AppStyle.paper,
     Brightness brightness = Brightness.light,
+    bool play = true,
   }) async {
     tester.view
       ..physicalSize = const Size(1179, 2556)
@@ -119,7 +120,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(style, brightness),
-        home: AudiobookPage(book: book, player: world.player),
+        home: AudiobookPage(book: book, player: world.player, play: play),
       ),
     );
   }
@@ -465,6 +466,21 @@ void main() {
 
     expect(find.text('有聲書打不開'), findsNothing);
     expect(find.text('第 1 集'), findsWidgets);
+    await close(tester);
+  });
+
+  testWidgets('從桌面捷徑進來打不開，按重試開好後停著等讀者按播放', (tester) async {
+    final book = _book();
+    world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
+    await tester.runAsync(() => world.addBook(book));
+
+    await open(tester, book, play: false);
+    await settle(tester);
+    await tester.runAsync(world.addSource);
+    await tester.tap(find.text('重試'));
+    await settle(tester);
+
+    expect(world.player.phase, AudiobookPhase.paused);
     await close(tester);
   });
 

@@ -47,9 +47,12 @@ class AiRepairBackups {
     return all.length != before;
   });
 
-  Future<Map<String, Map<String, dynamic>>> _load() async {
-    await _queue;
-    return _cache ??= await _read();
+  /// 讀檔和寫入排同一個隊：讀到一半時別人存進來的，不會被這次讀到的舊內容
+  /// 蓋掉。
+  Future<Map<String, Map<String, dynamic>>> _load() {
+    final next = _queue.then((_) async => _cache ??= await _read());
+    _queue = next;
+    return next;
   }
 
   /// [edit] 改 map，傳回有沒有改到內容（只看筆數會漏掉取代同一筆）；沒改到

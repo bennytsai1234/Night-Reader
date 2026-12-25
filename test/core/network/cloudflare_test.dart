@@ -206,6 +206,31 @@ void main() {
     expect(solver.calls, 1);
   });
 
+  // 准與不准連區域網路的書源各開各的瀏覽器：一邊通不過、或通過了網站仍不
+  // 接受，不能讓另一邊十分鐘內連試都不試。
+  test('一種權限的書源通不過，不影響同網站另一種權限的書源', () async {
+    final site = Uri.parse('https://site.example/book');
+    solver.outcome = ClearanceOutcome.failed;
+    await CloudflareClearance.clear(site);
+    await CloudflareClearance.clear(site);
+    expect(solver.calls, 1, reason: '同一種權限十分鐘內不再試');
+
+    solver.outcome = ClearanceOutcome.passed;
+    final other = await CloudflareClearance.clear(
+      site,
+      policy: SourceNetPolicy.anyNetwork,
+    );
+    expect(other.outcome, ClearanceOutcome.passed);
+
+    await CloudflareClearance.markRejected(site, SourceNetPolicy.anyNetwork);
+    final rejected = await CloudflareClearance.clear(
+      site,
+      policy: SourceNetPolicy.anyNetwork,
+    );
+    expect(rejected.outcome, ClearanceOutcome.failed);
+    expect(solver.calls, 2);
+  });
+
   test('blocked networks are reported without opening a browser', () async {
     for (final path in ['/blocked', '/firewall']) {
       try {

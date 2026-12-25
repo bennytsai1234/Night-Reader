@@ -39,7 +39,9 @@ const server = spawn(python, ['-I', '-m', 'http.server', String(httpPort), '--bi
 // Chrome 自己挑偵錯連接埠，寫在這次新開的設定資料夾的 DevToolsActivePort，只連這一個。
 const profile = mkdtempSync(join(tmpdir(), 'nr-shoot-'));
 const chrome = spawn(chromePath, ['--remote-debugging-port=0', `--user-data-dir=${profile}`, '--headless=new', '--hide-scrollbars', '--no-first-run', 'about:blank'], { stdio: 'ignore' });
-const stop = (message) => { chrome.kill(); server.kill(); console.error(message); process.exit(1); };
+// 不管正常拍完、拍到一半出錯還是下面主動停下，離開時都收掉這兩個程序。
+process.on('exit', () => { chrome.kill(); server.kill(); });
+const stop = (message) => { console.error(message); process.exit(1); };
 
 async function serverReady() {
   for (let i = 0; i < 60; i++) {
@@ -69,6 +71,7 @@ async function connect() {
 await serverReady();
 
 const ws = new WebSocket(await connect());
+ws.onclose = () => stop('chrome 斷線了');
 await new Promise((r) => (ws.onopen = r));
 let id = 0;
 const pending = new Map();
@@ -110,5 +113,4 @@ for (const sz of sizesArg.split(',')) {
   console.log('完成', sz, list.length, '張');
 }
 console.log(errors.length ? `主控台錯誤：\n${errors.join('\n')}` : '主控台沒有錯誤');
-ws.close(); chrome.kill(); server.kill();
 process.exit(0);

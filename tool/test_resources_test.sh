@@ -104,6 +104,135 @@ grep -q '驗證錯誤輸出' "$work/b.log"
 grep -q 'test/b' "$work/b/started"
 echo 'ok   跨工作區並行，同工作區排隊不計時，取消後接手，錯誤輸出與結束碼保留'
 
+# 外部套件的編譯快取：各工作區共用一份，不含工作區內的套件，編不成照樣測試。
+export XDG_CACHE_HOME="$work/cache"
+shared=$XDG_CACHE_HOME/night-reader-test
+mkdir -p "$work/bin/cache"
+touch "$work/bin/cache/flutter_tools.stamp"
+mv "$work/bin/flutter" "$work/flutter"
+cat > "$work/bin/flutter" <<'EOF'
+#!/usr/bin/env bash
+set -eu
+echo "$*" >> started
+if [[ $* == *seed_test.dart ]]; then
+  cp "${*: -1}" seed.dart
+  if [[ -e seed-fails ]]; then exit 1; fi
+  if [[ -e seed-hangs ]]; then exec sleep 30; fi
+  mkdir -p build/test_cache/build
+  echo external > build/test_cache/build/key.dill
+fi
+EOF
+chmod +x "$work/bin/flutter"
+seed_project() {
+  mkdir -p "$work/$1"/{tool,lib,test,.dart_tool}
+  cp tool/{flutter_test,test_resources}.sh "$work/$1/tool/"
+  echo "name: app" > "$work/$1/pubspec.yaml"
+  echo "$2" > "$work/$1/pubspec.lock"
+  cat > "$work/$1/.dart_tool/package_config.json" <<'EOF'
+{"packages": [
+  {
+    "name": "app",
+    "rootUri": "../"
+  },
+  {
+    "name": "patched",
+    "rootUri": "../third_party/patched"
+  },
+  {
+    "name": "wrapper",
+    "rootUri": "file:///cache/wrapper"
+  },
+  {
+    "name": "outside",
+    "rootUri": "file:///cache/outside"
+  }
+]}
+EOF
+  cat > "$work/$1/.dart_tool/package_graph.json" <<'EOF'
+{"packages": [
+    {
+      "name": "app",
+      "dependencies": [
+        "wrapper",
+        "outside"
+      ],
+      "devDependencies": []
+    },
+    {
+      "name": "wrapper",
+      "dependencies": [
+        "patched"
+      ]
+    },
+    {
+      "name": "patched",
+      "dependencies": []
+    },
+    {
+      "name": "outside",
+      "dependencies": []
+    }
+]}
+EOF
+  printf "import 'package:%s';\n" app/a.dart patched/a.dart wrapper/a.dart outside/a.dart > "$work/$1/lib/a.dart"
+  git -C "$work/$1" init -q
+  git -C "$work/$1" add lib pubspec.yaml
+}
+seed_run() { (cd "$work/$1" && bash tool/flutter_test.sh test/result) >"$work/seed.log" 2>&1; }
+seeds() { find "$shared" -name '*.dill' 2>/dev/null | wc -l; }
+nr_available_mib_real=$(awk '/^MemAvailable:/ {print int($2 / 1024)}' /proc/meminfo)
+if (( nr_available_mib_real < 8192 )); then
+  echo '略過 編譯快取：可用記憶體不到 8 GiB，工具本身也不會編'
+else
+  for copy in first second untracked changed failed hung; do seed_project $copy one; done
+  git -C "$work/untracked" rm -rq --cached .
+  seed_run untracked
+  if grep -q seed_test "$work/untracked/started" || [[ $(seeds) != 0 ]]; then exit 1; fi
+  echo 'ok   沒有 Git 紀錄的執行副本不編共用快取，不留下空的給別人用'
+
+  seed_run first
+  [[ $(grep -c seed_test "$work/first/started") == 1 && $(seeds) == 1 ]]
+  grep -q 'package:outside/a.dart' "$work/first/seed.dart"
+  if grep -qE 'package:(app|patched|wrapper)/' "$work/first/seed.dart"; then exit 1; fi
+  seed_run second
+  if grep -q seed_test "$work/second/started"; then exit 1; fi
+  grep -qx external "$work/second/build/test_cache/build/key.dill"
+  echo own > "$work/second/build/test_cache/build/key.dill"
+  seed_run second
+  grep -qx own "$work/second/build/test_cache/build/key.dill"
+  seed_run untracked
+  grep -qx external "$work/untracked/build/test_cache/build/key.dill"
+  echo 'ok   新工作區沿用共用的編譯快取，不含工作區內的套件，已有的不覆蓋'
+
+  echo two > "$work/changed/pubspec.lock"
+  seed_run changed
+  [[ $(seeds) == 2 ]]
+  echo three > "$work/failed/pubspec.lock"
+  touch "$work/failed/seed-fails"
+  seed_run failed
+  seed_run failed
+  [[ $(grep -c seed_test "$work/failed/started") == 1 && $(grep -c test/result "$work/failed/started") == 2 ]]
+  [[ $(seeds) == 2 ]]
+  echo 'ok   套件換版另外編，編不成只試一次並照樣測試'
+
+  echo four > "$work/hung/pubspec.lock"
+  touch "$work/hung/seed-hangs"
+  (cd "$work/hung" && exec bash tool/flutter_test.sh test/result) >/dev/null 2>&1 &
+  hung=$!
+  wait_for seed_test "$work/hung/started"
+  kill -TERM "$hung"
+  status=0
+  wait "$hung" || status=$?
+  [[ $status == 143 ]]
+  if grep -q test/result "$work/hung/started"; then exit 1; fi
+  flock -w 1 "$work/hung/.dart_tool/flutter-test.lock" true
+  flock -w 1 "$shared/lock" true
+  [[ $(seeds) == 2 ]]
+  echo 'ok   編譯快取時取消，會停掉編譯並讓出工作區'
+fi
+mv "$work/flutter" "$work/bin/flutter"
+rm "$work/bin/cache/flutter_tools.stamp"
+
 # 只干預測試輸出，不影響估算記憶體。過濾完以前不能交出成功結果。
 NR_AWK=$(command -v awk)
 export NR_AWK

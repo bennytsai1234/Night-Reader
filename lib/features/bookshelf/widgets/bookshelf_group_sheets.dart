@@ -321,6 +321,7 @@ class _BookGroupsSheetState extends State<_BookGroupsSheet> {
         if (mounted) AppNotice.of(context).show('分組已達上限');
         return;
       }
+      if (!mounted) return;
       setState(() => _selected.add(group.groupId));
     } catch (error) {
       if (mounted) _showFailure(context, '建立分組', error);
