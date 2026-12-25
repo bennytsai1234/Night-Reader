@@ -14,11 +14,6 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
     with _$ReaderChapterContentDaoMixin {
   ReaderChapterContentDao(super.db);
 
-  /// 這一列有正文（不是 NULL、不是空字串）。`content != ''` 要把整章正文從
-  /// 檔案讀出來才能比，`octet_length` 只看資料列的標頭；開 App 時書架上每本
-  /// 書的每一章都會判斷一次。
-  static const String _hasContent = 'octet_length(content) > 0';
-
   static String contentKey({
     required String origin,
     required String bookUrl,
@@ -104,7 +99,8 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
           FROM reader_chapter_contents
           WHERE contentKey = ?
             AND status = ?
-            AND $_hasContent
+            AND content IS NOT NULL
+            AND content != ''
           LIMIT 1
           ''',
       variables: [
@@ -129,7 +125,8 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
           WHERE origin = ?
             AND bookUrl = ?
             AND status = ?
-            AND $_hasContent
+            AND content IS NOT NULL
+            AND content != ''
           ''',
       variables: [
         Variable.withString(origin),
