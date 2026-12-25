@@ -158,7 +158,6 @@ void main() {
     Map<String, SourceRuntimeHealth> broken = const {},
     bool clipboard = false,
     List<String>? copied,
-    Set<String> secretValues = const {},
     Future<Set<String>> Function(BookSource source)? secrets,
     Set<String> timesOut = const {},
     int checkTimeouts = 0,
@@ -223,7 +222,7 @@ void main() {
         return fakeAiReply(replies[next++]);
       },
       apply: (source, _) async => applied.add(source),
-      secrets: secrets ?? (_) async => secretValues,
+      secrets: secrets ?? (_) async => const {},
       copy: (text) async => copied?.add(text),
       backups: backups,
     );

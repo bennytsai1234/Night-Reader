@@ -174,7 +174,7 @@ void main() {
   });
 
   group('捲動', () {
-    test('程式捲到某處 260ms easeOutCubic', () {
+    test('程式捲到某處 400ms easeOutCubic', () {
       expect(AppMotion.scroll, ms(400));
       expect(AppMotion.scrollCurve, precise(Curves.easeOutCubic));
     });

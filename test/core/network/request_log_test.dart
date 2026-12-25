@@ -65,6 +65,7 @@ void main() {
           recordResponse(_response('https://site.example/all', 200, data));
         }
       });
+      expect(log.lines, hasLength(3));
       expect(log.lines, everyElement(contains('，沒有內容')));
     });
 

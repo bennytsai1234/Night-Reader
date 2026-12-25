@@ -168,17 +168,11 @@ void main() {
 
     expect(find.text('新增規則'), findsOneWidget);
     expect(find.text('天色漸暗，城門即將關閉。'), findsOneWidget);
-    final replacement = find.byWidgetPredicate(
-      (widget) =>
-          widget is TextField &&
-          widget.controller?.text == '' &&
-          widget.enabled != false,
-    );
-    expect(replacement, findsWidgets);
 
     await tester.tap(find.text('儲存'));
     await tester.pumpAndSettle();
     expect(saved?.pattern, '城門');
+    expect(saved?.replacement, '', reason: '換成什麼留給使用者填');
     expect(saved?.group, '選字替換');
     expect(saved?.isRegex, isFalse);
     expect(saved?.scope ?? '', isEmpty, reason: '套用到所有書');

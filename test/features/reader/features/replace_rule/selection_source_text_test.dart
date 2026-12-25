@@ -60,12 +60,11 @@ void main() {
     ).paragraphs;
   }
 
-  /// 選第 [paragraph] 段裡的 [text]（段內第 [occurrence] 個），隱藏後重排。
+  /// 選第 [paragraph] 段裡的 [text]，隱藏後重排。
   Future<List<String>> hide(
     String raw, {
     required int paragraph,
     required String text,
-    int occurrence = 0,
     String title = '第一章',
     List<ReplaceRule> rules = const <ReplaceRule>[],
     int convert = 0,
@@ -77,10 +76,7 @@ void main() {
       convert: convert,
     );
     final line = before[paragraph];
-    var start = -1;
-    for (var i = 0; i <= occurrence; i += 1) {
-      start = line.indexOf(text, start + 1);
-    }
+    final start = line.indexOf(text);
     expect(start, isNonNegative, reason: '第 $paragraph 段沒有「$text」');
     final sources = await ReaderContentTransformer.ruleStageParagraphs(
       book: book,

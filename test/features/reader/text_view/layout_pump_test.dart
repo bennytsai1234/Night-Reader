@@ -1079,13 +1079,6 @@ void main() {
           final metrics = result.store.get(result.namespace, group[i].key)!;
           totalHeight += metrics.height;
           totalLineCount += metrics.lineCount;
-          if (i < group.length - 1) {
-            // 效能切點之間恆為 0 間距——不是語意段落邊界。
-            expect(
-              result.store.get(result.namespace, group[i + 1].key) != null,
-              isTrue,
-            );
-          }
         }
         expect(
           totalHeight,

@@ -66,7 +66,17 @@ void main() {
         ),
       ),
     );
-    expect(tester.takeException(), isNull);
+    double inkLine(String text) {
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.descendant(of: find.text(text), matching: find.byType(RichText)),
+      );
+      final baseline = paragraph.computeDistanceToActualBaseline(
+        TextBaseline.alphabetic,
+      );
+      return paragraph.localToGlobal(Offset(0, baseline)).dy;
+    }
+
+    expect(inkLine('甲'), moreOrLessEquals(inkLine('乙')));
   });
 
   testWidgets('以表情符號開頭的字也照第一個完整的字置中字墨', (tester) async {

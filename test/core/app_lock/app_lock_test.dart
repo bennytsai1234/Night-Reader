@@ -488,6 +488,7 @@ void main() {
     platform.reason = 'own';
     await leave(tester);
     expect(phase(), AppLockPhase.open, reason: 'no lock screen flashes back');
+    expect(platform.locked, isFalse, reason: 'the window drops its cover too');
   });
 
   testWidgets('a failed capability check keeps the lock', (tester) async {
