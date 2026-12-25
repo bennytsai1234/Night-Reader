@@ -461,7 +461,7 @@ void main() {
       expect(runtime.state.visibleLocation.chapterIndex, 3);
       expect(runtime.state.visibleLocation.charOffset, 40);
       expect(commits, 1);
-      expect(bookDao.synced, [1], reason: '時間記成不比雲端那一筆早');
+      expect(bookDao.synced, [7], reason: '時間記成不比雲端那一筆早');
     });
 
     test('the pull finished before the book was positioned: opens there '
@@ -487,7 +487,7 @@ void main() {
       expect(runtime.state.visibleLocation.charOffset, 40);
       expect(suggestions, isEmpty);
       expect(commits, 1);
-      expect(bookDao.synced, [1]);
+      expect(bookDao.synced, [7]);
     });
 
     /// 開書等不及、正在排第一頁（紙還蓋著）時，[restore] 擋在這裡。
@@ -525,7 +525,7 @@ void main() {
       expect(runtime.state.visibleLocation.charOffset, 40);
       expect(suggestions, isEmpty, reason: '正文還沒出現，直接開在那裡');
       expect(commits, 1);
-      expect(bookDao.synced, [1], reason: '時間記成不比雲端那一筆早');
+      expect(bookDao.synced, [7], reason: '時間記成不比雲端那一筆早');
     });
 
     test('a chapter picked while the text was loading stays where the '
@@ -706,7 +706,7 @@ void main() {
 
       expect(runtime.state.visibleLocation.charOffset, 400);
       expect(commits, 1);
-      expect(bookDao.synced, [1]);
+      expect(bookDao.synced, [7]);
       expect(followed.map((at) => at.charOffset), [
         400,
       ], reason: '正在朗讀的話要從新位置接著念');

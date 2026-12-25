@@ -989,7 +989,7 @@ void main() {
       final location = selection.asSpeechStart;
       expect(location.chapterIndex, 0);
       expect(location.charOffset, display.indexOf('他快步'));
-      expect(location.contentHash, 'h4');
+      expect(location.contentHash, chapter.contentHash);
     });
     testWidgets('跨章時「隱藏」「替換」「標註」「AI 找替換規則」灰掉，朗讀從開頭那一句', (tester) async {
       var calls = 0;

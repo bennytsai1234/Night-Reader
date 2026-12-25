@@ -72,7 +72,7 @@ void main() {
       {'帳號': 'reader'},
     );
 
-    expect(handler.messages, ['你好reader']);
+    expect(handler.messages.single.text, '你好reader');
     expect(await source.getLoginHeader(), '{"name":"reader"}');
     await expectLater(
       session.pressButton('throw "壞了"', const {}),
