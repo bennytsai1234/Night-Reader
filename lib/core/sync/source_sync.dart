@@ -143,10 +143,7 @@ class SourceSync extends SyncKind {
       final others = <String>[];
       for (final url in movedFrom) {
         if (url == previous) continue;
-        if (before.containsKey(url) ||
-            (await _bookDao.bookUrlsFromOrigin(url)).isNotEmpty) {
-          others.add(url);
-        }
+        if (await _knows(url, before)) others.add(url);
       }
       if (others.isNotEmpty) merges[key] = others;
       // 這次寫進去的樣子，不重讀：寫完才又被編輯的，下次同步比得出來。
@@ -170,16 +167,18 @@ class SourceSync extends SyncKind {
     return applied;
   }
 
-  /// 書源以前的網址裡，這台還記著的那個（有那個書源，或有書記著它）。
+  /// 這台還記著 [url]：有那個書源，或有書記著它。
+  Future<bool> _knows(String url, Map<String, BookSource> sources) async =>
+      sources.containsKey(url) ||
+      (await _bookDao.bookUrlsFromOrigin(url)).isNotEmpty;
+
+  /// 書源以前的網址裡，這台還記著的那個。
   Future<String?> _previousUrl(
     List<String> movedFrom,
     Map<String, BookSource> sources,
   ) async {
     for (final url in movedFrom.reversed) {
-      if (sources.containsKey(url) ||
-          (await _bookDao.bookUrlsFromOrigin(url)).isNotEmpty) {
-        return url;
-      }
+      if (await _knows(url, sources)) return url;
     }
     return null;
   }

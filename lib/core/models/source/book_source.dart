@@ -107,37 +107,20 @@ class BookSource extends BookSourceBase {
       weight: readJsonInt(json['weight'], fallback: 0),
       exploreUrl: readJsonString(json['exploreUrl']),
       exploreScreen: readJsonString(json['exploreScreen']),
-      ruleExplore: json['ruleExplore'] != null
-          ? ExploreRule.fromJson(
-              BookSourceSerialization.parseRule(json['ruleExplore']),
-            )
-          : null,
+      ruleExplore: _readRule(json['ruleExplore'], ExploreRule.fromJson),
       searchUrl: readJsonString(json['searchUrl']),
-      ruleSearch: json['ruleSearch'] != null
-          ? SearchRule.fromJson(
-              BookSourceSerialization.parseRule(json['ruleSearch']),
-            )
-          : null,
-      ruleBookInfo: json['ruleBookInfo'] != null
-          ? BookInfoRule.fromJson(
-              BookSourceSerialization.parseRule(json['ruleBookInfo']),
-            )
-          : null,
-      ruleToc: json['ruleToc'] != null
-          ? TocRule.fromJson(BookSourceSerialization.parseRule(json['ruleToc']))
-          : null,
-      ruleContent: json['ruleContent'] != null
-          ? ContentRule.fromJson(
-              BookSourceSerialization.parseRule(json['ruleContent']),
-            )
-          : null,
-      ruleReview: json['ruleReview'] != null
-          ? ReviewRule.fromJson(
-              BookSourceSerialization.parseRule(json['ruleReview']),
-            )
-          : null,
+      ruleSearch: _readRule(json['ruleSearch'], SearchRule.fromJson),
+      ruleBookInfo: _readRule(json['ruleBookInfo'], BookInfoRule.fromJson),
+      ruleToc: _readRule(json['ruleToc'], TocRule.fromJson),
+      ruleContent: _readRule(json['ruleContent'], ContentRule.fromJson),
+      ruleReview: _readRule(json['ruleReview'], ReviewRule.fromJson),
     );
   }
+
+  static T? _readRule<T>(
+    dynamic rule,
+    T Function(Map<String, dynamic> json) fromJson,
+  ) => rule == null ? null : fromJson(BookSourceSerialization.parseRule(rule));
 
   Map<String, dynamic> toJson() => BookSourceSerialization.sourceToJson(this);
 

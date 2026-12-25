@@ -320,13 +320,7 @@ abstract final class ComicChapterDownload {
 
   /// 照檔頭認副檔名；認不出來當 JPEG。
   static String extensionOf(Uint8List b) {
-    bool starts(List<int> magic, [int at = 0]) {
-      if (b.length < at + magic.length) return false;
-      for (var i = 0; i < magic.length; i++) {
-        if (b[at + i] != magic[i]) return false;
-      }
-      return true;
-    }
+    bool starts(List<int> magic, [int at = 0]) => hasBytesAt(b, magic, at);
 
     if (starts(const [0x89, 0x50, 0x4E, 0x47])) return '.png';
     if (starts(const [0x47, 0x49, 0x46])) return '.gif';

@@ -40,19 +40,21 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
     final query = select(readerChapterContents)
       ..where((t) => t.contentKey.equals(contentKey));
     final row = await query.getSingleOrNull();
-    if (row == null) return null;
-    return ReaderChapterContentEntry(
-      contentKey: row.contentKey,
-      origin: row.origin,
-      bookUrl: row.bookUrl,
-      chapterUrl: row.chapterUrl,
-      chapterIndex: row.chapterIndex,
-      status: ReaderChapterContentStatus.fromCode(row.status),
-      content: row.content,
-      failureMessage: row.failureMessage,
-      updatedAt: row.updatedAt,
-    );
+    return row == null ? null : _entryOf(row);
   }
+
+  static ReaderChapterContentEntry _entryOf(ReaderChapterContent row) =>
+      ReaderChapterContentEntry(
+        contentKey: row.contentKey,
+        origin: row.origin,
+        bookUrl: row.bookUrl,
+        chapterUrl: row.chapterUrl,
+        chapterIndex: row.chapterIndex,
+        status: ReaderChapterContentStatus.fromCode(row.status),
+        content: row.content,
+        failureMessage: row.failureMessage,
+        updatedAt: row.updatedAt,
+      );
 
   Future<List<ReaderChapterContentEntry>> getEntriesByBookUrls(
     Iterable<String> bookUrls,
@@ -62,21 +64,7 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
     final rows = await (select(
       readerChapterContents,
     )..where((t) => t.bookUrl.isIn(urls))).get();
-    return rows
-        .map(
-          (row) => ReaderChapterContentEntry(
-            contentKey: row.contentKey,
-            origin: row.origin,
-            bookUrl: row.bookUrl,
-            chapterUrl: row.chapterUrl,
-            chapterIndex: row.chapterIndex,
-            status: ReaderChapterContentStatus.fromCode(row.status),
-            content: row.content,
-            failureMessage: row.failureMessage,
-            updatedAt: row.updatedAt,
-          ),
-        )
-        .toList();
+    return rows.map(_entryOf).toList();
   }
 
   Future<void> upsertEntry(ReaderChapterContentEntry entry) {

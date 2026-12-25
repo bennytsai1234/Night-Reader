@@ -152,10 +152,7 @@ class ReplaceRuleDao extends DatabaseAccessor<AppDatabase>
   }
 
   /// 刪一條規則；被同步換過編號的照新編號刪（[_current]）。
-  Future<void> deleteById(int id) => transaction(() async {
-    final current = await _current(id);
-    await (delete(replaceRules)..where((t) => t.id.equals(current))).go();
-  });
+  Future<void> deleteById(int id) => deleteManyByIds([id]);
 
   /// 多選一起刪除；被同步換過編號的照新編號（[_current]）。
   Future<void> deleteManyByIds(Iterable<int> ids) => transaction(() async {
@@ -183,12 +180,8 @@ class ReplaceRuleDao extends DatabaseAccessor<AppDatabase>
     );
   }
 
-  Future<void> updateEnabled(int id, bool enabled) => transaction(() async {
-    final current = await _current(id);
-    await (update(replaceRules)..where((t) => t.id.equals(current))).write(
-      ReplaceRulesCompanion(isEnabled: Value(enabled)),
-    );
-  });
+  Future<void> updateEnabled(int id, bool enabled) =>
+      updateEnabledByIds([id], enabled);
 
   /// 多選一起啟用或停用；被同步換過編號的照新編號（[_current]）。
   Future<void> updateEnabledByIds(Iterable<int> ids, bool enabled) =>

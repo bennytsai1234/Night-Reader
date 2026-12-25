@@ -10,6 +10,7 @@ import 'app_cache.dart';
 import 'app_storage_paths.dart';
 import 'books_in_use.dart';
 import 'storage_metrics.dart';
+import 'temp_files.dart';
 
 /// 一次清除快取預計會清掉多少、包含哪些類別。
 class CacheUsage {
@@ -48,19 +49,6 @@ const String exploreCacheName = 'explore';
 const List<String> layoutCacheDirectoryNames = [
   'hybrid_metrics',
   'hybrid_plans',
-];
-
-/// 一次性的暫存資料夾，和 `TempFiles` 同一份清單；這裡不等滿一天。
-const List<String> temporaryDirectoryNames = [
-  'file_picker',
-  'share_plus',
-  'exports',
-  'legado_backup_zip',
-  'repair-export',
-  'comic_import',
-  'comic_sync',
-  'source_files/ArchiveTemp',
-  AppStoragePaths.sourceFileDraftsDirName,
 ];
 
 /// 暫存檔剛寫過的先留著：匯出、分享、匯入與同步會先把檔寫進暫存再接著用，
@@ -151,7 +139,7 @@ class CacheCleaner {
     final support = await _supportDir();
     final running = _hasRunningTransfer();
     final temporaryPaths = [
-      for (final name in temporaryDirectoryNames)
+      for (final name in TempFiles.directories)
         if (!running || !_busyTemporaryDirectoryNames.contains(name))
           p.joinAll([temp.path, ...name.split('/')]),
     ];

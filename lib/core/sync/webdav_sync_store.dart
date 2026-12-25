@@ -7,6 +7,7 @@ import 'package:dio/dio.dart';
 
 import 'sync_limits.dart';
 import 'sync_store.dart';
+import 'sync_http.dart';
 
 /// 放在 WebDAV（堅果雲、Nextcloud、NAS）的同步空間，同 Legado：使用者填網址、
 /// 帳號、密碼，同步檔放在那個網址底下的 [folder] 資料夾。
@@ -66,14 +67,15 @@ class WebDavSyncStore implements SyncStore {
   Future<SyncFile?> read(String name) async {
     final response = await _sendStream(_fileUrl(name), 'GET');
     if (response.statusCode == 404) {
-      _cancel(response, SyncTransferStop.skipped);
+      stopTransfer(response, SyncTransferStop.skipped);
       return null;
     }
     _ensureOkStream(response);
-    final bytes = await _readLimited(
+    final bytes = await readLimited(
       response,
       maxDataFileBytes,
       SyncLimits.dataFileTooLargeMessage,
+      failure: _failure,
     );
     return SyncFile(
       utf8.decode(bytes, allowMalformed: true),
@@ -140,16 +142,16 @@ class WebDavSyncStore implements SyncStore {
       cancel: cancel,
     );
     if (response.statusCode == 404) {
-      _cancel(response, SyncTransferStop.skipped);
+      stopTransfer(response, SyncTransferStop.skipped);
       return false;
     }
     _ensureOkStream(response);
     Never fail() {
-      _cancel(response, SyncTransferStop.tooLarge);
+      stopTransfer(response, SyncTransferStop.tooLarge);
       throw SyncStoreException.file(tooLarge);
     }
 
-    if (_declaredLength(response) > maxBytes) fail();
+    if (declaredLength(response) > maxBytes) fail();
     try {
       await saveSyncDownload(
         (response.data?.stream ?? const Stream<Uint8List>.empty()).timeout(
@@ -160,7 +162,7 @@ class WebDavSyncStore implements SyncStore {
         tooLarge: fail,
       );
     } on TimeoutException {
-      _cancel(response, SyncTransferStop.idle);
+      stopTransfer(response, SyncTransferStop.idle);
       throw const SyncStoreException('連線逾時，稍後再試');
     } on DioException catch (error) {
       throw _failure(error);
@@ -207,57 +209,12 @@ class WebDavSyncStore implements SyncStore {
     _ensureOk(response);
   }
 
-  /// 讀一份同步資料檔的串流：先看 Content-Length，沒有或還不夠時邊收邊
-  /// 計數，超過 [limit] 就停止下載。超限丟 [SyncStoreException.file]，只算
-  /// 這一份失敗。
-  static Future<Uint8List> _readLimited(
-    Response<ResponseBody> response,
-    int limit,
-    String tooLarge,
-  ) async {
-    if (_declaredLength(response) > limit) {
-      _cancel(response, SyncTransferStop.tooLarge);
-      throw SyncStoreException.file(tooLarge);
-    }
-    final builder = BytesBuilder(copy: false);
-    var received = 0;
-    try {
-      await for (final chunk
-          in response.data?.stream ?? const Stream<Uint8List>.empty()) {
-        received += chunk.length;
-        if (received > limit) {
-          _cancel(response, SyncTransferStop.tooLarge);
-          throw SyncStoreException.file(tooLarge);
-        }
-        builder.add(chunk);
-      }
-    } on DioException catch (error) {
-      throw _failure(error);
-    }
-    return builder.takeBytes();
-  }
-
-  static int _declaredLength(Response<ResponseBody> response) =>
-      int.tryParse(response.headers.value(Headers.contentLengthHeader) ?? '') ??
-      -1;
-
-  /// 停止還在收的這一份；超限或確定不讀（404、錯誤狀態）時呼叫。
-  static void _cancel(Response<ResponseBody> response, SyncTransferStop why) =>
-      response.requestOptions.cancelToken?.cancel(why);
-
   /// 串流回應不是成功狀態時先取消，不讓回應內容繼續收。
   static void _ensureOkStream(Response<ResponseBody> response) {
     final status = response.statusCode ?? 0;
     if (status >= 200 && status < 300) return;
-    _cancel(response, SyncTransferStop.skipped);
+    stopTransfer(response, SyncTransferStop.skipped);
     _ensureOk(response);
-  }
-
-  /// 這一份請求自己的斷線開關：[cancel] 完成（使用者按了取消）時斷線。
-  static CancelToken _tokenFor(Future<void>? cancel) {
-    final token = CancelToken();
-    cancel?.then((_) => token.cancel(SyncTransferStop.cancelled));
-    return token;
   }
 
   /// 傳原檔（[transfer]）時一本可能幾百 MB：送出不限整段時間，改由
@@ -289,7 +246,7 @@ class WebDavSyncStore implements SyncStore {
     try {
       return await _dio.request<ResponseBody>(
         url,
-        cancelToken: _tokenFor(cancel),
+        cancelToken: transferToken(cancel),
         options: _options(
           method,
           {'Authorization': _auth, ...headers},
@@ -311,7 +268,7 @@ class WebDavSyncStore implements SyncStore {
     bool transfer = false,
     Future<void>? cancel,
   }) async {
-    final token = _tokenFor(cancel);
+    final token = transferToken(cancel);
     final upload = data is SyncUploadFile
         ? data.open(() => token.cancel(SyncTransferStop.idle))
         : null;

@@ -12,12 +12,8 @@ enum HighlightColor {
 
   final String label;
 
-  static HighlightColor parse(Object? name) {
-    for (final value in values) {
-      if (value.name == name) return value;
-    }
-    return amber;
-  }
+  static HighlightColor parse(Object? name) =>
+      values.asNameMap()[name] ?? amber;
 }
 
 /// 標註畫在字上的樣子：鋪底色或畫底線。
@@ -29,12 +25,7 @@ enum HighlightStyle {
 
   final String label;
 
-  static HighlightStyle parse(Object? name) {
-    for (final value in values) {
-      if (value.name == name) return value;
-    }
-    return fill;
-  }
+  static HighlightStyle parse(Object? name) => values.asNameMap()[name] ?? fill;
 }
 
 /// 標註：正文裡畫上底色或底線的一段字，可以附一段自己的話（[note]），之後

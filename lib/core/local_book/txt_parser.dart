@@ -656,14 +656,9 @@ class TxtParser {
     for (var i = from; i < bound; i += 1) {
       if (text.codeUnitAt(i) == 0x0A) return i + 1 >= limit ? limit : i + 1;
     }
-    final previous = text.codeUnitAt(from - 1);
-    final next = text.codeUnitAt(from);
-    final splitsSurrogatePair =
-        previous >= 0xD800 &&
-        previous <= 0xDBFF &&
-        next >= 0xDC00 &&
-        next <= 0xDFFF;
-    return splitsSurrogatePair ? from + 1 : from;
+    return _splitsCharacter(text.codeUnitAt(from - 1), text.codeUnitAt(from))
+        ? from + 1
+        : from;
   }
 }
 
@@ -1151,13 +1146,15 @@ class _Cutter {
 
   /// 往後都沒有換行：切在 [from]，只避開把一個字（代理對）切成兩半。
   static int _splitPoint(_ChapterSplitter text, int from) {
-    final previous = text.codeUnitAt(from - 1);
-    final next = text.codeUnitAt(from);
-    final splitsSurrogatePair =
-        previous >= 0xD800 &&
-        previous <= 0xDBFF &&
-        next >= 0xDC00 &&
-        next <= 0xDFFF;
-    return splitsSurrogatePair ? from + 1 : from;
+    return _splitsCharacter(text.codeUnitAt(from - 1), text.codeUnitAt(from))
+        ? from + 1
+        : from;
   }
 }
+
+/// 在 [previous] 與 [next] 兩個碼元之間切開，會不會把一個字切成兩半。
+bool _splitsCharacter(int previous, int next) =>
+    previous >= 0xD800 &&
+    previous <= 0xDBFF &&
+    next >= 0xDC00 &&
+    next <= 0xDFFF;

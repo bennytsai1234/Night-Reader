@@ -29,18 +29,25 @@ class BookmarkSync extends SyncKind {
   @override
   SyncFingerprint get fingerprint => _fingerprintOf;
 
-  static String _fingerprintOf(SyncRecord record) {
-    if (record.deleted) return record.fingerprint;
-    final data = record.data;
+  /// 書籤或標註記著的位置裡，算進內容的部分。
+  static Map<String, Object?> placeOf(Map<String, Object?> data) {
     final title = data['chapterTitle'];
     final hasTitle = title is String && title.trim().isNotEmpty;
-    return SyncRecord.fingerprintOf({
+    return {
       'bookName': data['bookName'],
       'bookAuthor': data['bookAuthor'],
       if (hasTitle) 'chapterTitle': title.trim(),
       if (!hasTitle) 'chapterIndex': data['chapterIndex'],
       'tocReversed': ?data['tocReversed'],
       'charOffset': data['charOffset'],
+    };
+  }
+
+  static String _fingerprintOf(SyncRecord record) {
+    if (record.deleted) return record.fingerprint;
+    final data = record.data;
+    return SyncRecord.fingerprintOf({
+      ...placeOf(data),
       'excerpt': data['excerpt'],
     });
   }

@@ -9,6 +9,7 @@ import 'package:dio/dio.dart';
 import 'google_drive_auth.dart';
 import 'sync_limits.dart';
 import 'sync_store.dart';
+import 'sync_http.dart';
 
 /// 放在使用者 Google 雲端硬碟的同步空間：App 專屬的隱藏資料夾
 /// （`appDataFolder`），使用者在雲端硬碟裡看不到，也只有夜讀讀得到
@@ -129,16 +130,17 @@ class GoogleDriveSyncStore implements SyncStore {
       query: {'alt': 'media'},
     );
     if (response.statusCode == 404) {
-      _cancel(response, SyncTransferStop.skipped);
+      stopTransfer(response, SyncTransferStop.skipped);
       return null;
     }
     await _ensureOkStream(response);
     return SyncFile(
       utf8.decode(
-        await _readLimited(
+        await readLimited(
           response,
           maxDataFileBytes,
           SyncLimits.dataFileTooLargeMessage,
+          failure: _failure,
         ),
         allowMalformed: true,
       ),
@@ -222,16 +224,16 @@ class GoogleDriveSyncStore implements SyncStore {
       cancel: cancel,
     );
     if (response.statusCode == 404) {
-      _cancel(response, SyncTransferStop.skipped);
+      stopTransfer(response, SyncTransferStop.skipped);
       return false;
     }
     await _ensureOkStream(response);
     Never fail() {
-      _cancel(response, SyncTransferStop.tooLarge);
+      stopTransfer(response, SyncTransferStop.tooLarge);
       throw SyncStoreException.file(tooLarge);
     }
 
-    if (_declaredLength(response) > maxBytes) fail();
+    if (declaredLength(response) > maxBytes) fail();
     try {
       await saveSyncDownload(
         (response.data?.stream ?? const Stream<Uint8List>.empty()).timeout(
@@ -242,7 +244,7 @@ class GoogleDriveSyncStore implements SyncStore {
         tooLarge: fail,
       );
     } on TimeoutException {
-      _cancel(response, SyncTransferStop.idle);
+      stopTransfer(response, SyncTransferStop.idle);
       throw const SyncStoreException('連線逾時，稍後再試');
     } on DioException catch (error) {
       throw _failure(error);
@@ -306,51 +308,6 @@ class GoogleDriveSyncStore implements SyncStore {
       if (response.statusCode != 404) _ensureOk(response);
     }
     throw const SyncStoreException.file('Google 雲端硬碟裡的同名檔刪不完，稍後再試');
-  }
-
-  /// 讀一份同步資料檔的串流：先看 Content-Length，沒有或還不夠時邊收邊
-  /// 計數，超過 [limit] 就停止下載。超限丟 [SyncStoreException.file]，只算
-  /// 這一份失敗。
-  static Future<Uint8List> _readLimited(
-    Response<ResponseBody> response,
-    int limit,
-    String tooLarge,
-  ) async {
-    if (_declaredLength(response) > limit) {
-      _cancel(response, SyncTransferStop.tooLarge);
-      throw SyncStoreException.file(tooLarge);
-    }
-    final builder = BytesBuilder(copy: false);
-    var received = 0;
-    try {
-      await for (final chunk
-          in response.data?.stream ?? const Stream<Uint8List>.empty()) {
-        received += chunk.length;
-        if (received > limit) {
-          _cancel(response, SyncTransferStop.tooLarge);
-          throw SyncStoreException.file(tooLarge);
-        }
-        builder.add(chunk);
-      }
-    } on DioException catch (error) {
-      throw _failure(error);
-    }
-    return builder.takeBytes();
-  }
-
-  static int _declaredLength(Response<ResponseBody> response) =>
-      int.tryParse(response.headers.value(Headers.contentLengthHeader) ?? '') ??
-      -1;
-
-  /// 停止還在收的這一份；超限或確定不讀（404、錯誤狀態）時呼叫。
-  static void _cancel(Response<ResponseBody> response, SyncTransferStop why) =>
-      response.requestOptions.cancelToken?.cancel(why);
-
-  /// 這一份請求自己的斷線開關：[cancel] 完成（使用者按了取消）時斷線。
-  static CancelToken _tokenFor(Future<void>? cancel) {
-    final token = CancelToken();
-    cancel?.then((_) => token.cancel(SyncTransferStop.cancelled));
-    return token;
   }
 
   /// 傳原檔（[transfer]）時一本可能幾百 MB：送出不限整段時間，改由
@@ -436,7 +393,7 @@ class GoogleDriveSyncStore implements SyncStore {
       try {
         return await _dio.request<ResponseBody>(
           url,
-          cancelToken: _tokenFor(cancel),
+          cancelToken: transferToken(cancel),
           queryParameters: query,
           options: _options(
             method,
@@ -454,7 +411,7 @@ class GoogleDriveSyncStore implements SyncStore {
     Future<Response<ResponseBody>> attempt() async {
       var response = await request();
       if (response.statusCode == 401) {
-        _cancel(response, SyncTransferStop.skipped);
+        stopTransfer(response, SyncTransferStop.skipped);
         await _forget(response);
         response = await request();
       }
@@ -462,12 +419,12 @@ class GoogleDriveSyncStore implements SyncStore {
       if (method == 'GET' && status == 403) {
         // 串流的 403 必須讀取原因才能分辨限流與權限不足。
         final body = await _peek(response);
-        _cancel(response, SyncTransferStop.skipped);
+        stopTransfer(response, SyncTransferStop.skipped);
         if (_rateLimited(body)) throw _DriveTransientFailure(status, body);
         _ensureOkStatus(status, body);
       }
       if (method == 'GET' && (status == 429 || status >= 500)) {
-        _cancel(response, SyncTransferStop.skipped);
+        stopTransfer(response, SyncTransferStop.skipped);
         throw _DriveTransientFailure(status);
       }
       return response;
@@ -489,7 +446,7 @@ class GoogleDriveSyncStore implements SyncStore {
   }) async {
     Future<Response<Uint8List>> request() async {
       final token = await _auth.token(_account);
-      final cancelToken = _tokenFor(cancel);
+      final cancelToken = transferToken(cancel);
       final upload = data is SyncUploadFile
           ? data.open(() => cancelToken.cancel(SyncTransferStop.idle))
           : null;
@@ -548,7 +505,7 @@ class GoogleDriveSyncStore implements SyncStore {
     if (status >= 200 && status < 300) return;
     Uint8List? data;
     if (status == 403) data = await _peek(response);
-    _cancel(response, SyncTransferStop.skipped);
+    stopTransfer(response, SyncTransferStop.skipped);
     _ensureOkStatus(status, data);
   }
 

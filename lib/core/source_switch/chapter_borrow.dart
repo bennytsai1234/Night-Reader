@@ -50,7 +50,9 @@ Future<String> borrowChapter({
     source,
     lenderBook,
     lenderChapter,
-    nextChapterUrl: _stopAt(lenderChapters, lenderIndex),
+    nextChapterUrl:
+        nextReadableChapterUrl(lenderChapters, lenderIndex) ??
+        lenderChapters.first.url,
     cancelToken: cancelToken,
   );
   if (!chapterContentUsable(BookSourceKind.novel, content)) {
@@ -152,11 +154,4 @@ Future<void> _removeNewIllustrations({
   } catch (error) {
     AppLog.w('借源沒寫進正文，這次抓的插圖沒清掉 ${book.bookUrl}: $error');
   }
-}
-
-String _stopAt(List<BookChapter> chapters, int index) {
-  for (var i = index + 1; i < chapters.length; i++) {
-    if (chapterHasContent(chapters[i])) return chapters[i].url;
-  }
-  return chapters.first.url;
 }

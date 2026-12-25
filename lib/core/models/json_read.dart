@@ -50,3 +50,7 @@ String? readJsonString(dynamic value) {
     return value.toString();
   }
 }
+
+/// 只有空白的當成沒填。
+String? filledOrNull(String? value) =>
+    (value ?? '').trim().isEmpty ? null : value;
