@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/book/book.dart';
-import 'package:night_reader/core/models/book/chapter_alignment.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/features/reader/features/bookmark/reader_bookmarks.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
@@ -579,8 +578,6 @@ class _ReaderPageState extends State<ReaderPage>
       ),
     );
 
-    // 面板的書籤與標註共用這份目錄的章名索引；目錄換了整頁重建，跟著換。
-    late final toc = ChapterMatcher(chapters);
     final chapterPanel = ReaderChaptersDrawer(
       shown: _chapterPanel.shown,
       chapters: chapters,
@@ -589,17 +586,17 @@ class _ReaderPageState extends State<ReaderPage>
       listenable: runtime,
       onChapterTap: _jumpToChapterFromDrawer,
       bookmarks: _host.bookmarks.available ? _host.bookmarks : null,
-      bookmarkChapter: (bookmark) => ReaderBookmarks.chapterIndexWith(
-        bookmark,
-        toc,
+      bookmarkChapters: (bookmarks) => ReaderBookmarks.chapterIndexesIn(
+        bookmarks,
+        chapters,
         reversed: widget.book.getReverseToc(),
       ),
       onBookmarkTap: _jumpToBookmarkFromDrawer,
       onBookmarkDelete: _deleteBookmark,
       highlights: _host.highlights.available ? _host.highlights : null,
-      highlightChapter: (highlight) => ReaderHighlights.chapterIndexWith(
-        highlight,
-        toc,
+      highlightChapters: (highlights) => ReaderHighlights.chapterIndexesIn(
+        highlights,
+        chapters,
         reversed: widget.book.getReverseToc(),
       ),
       onHighlightTap: _jumpToHighlightFromDrawer,

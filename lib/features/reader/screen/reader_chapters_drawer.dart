@@ -40,11 +40,11 @@ class ReaderChaptersDrawer extends StatefulWidget {
     required this.titleFor,
     required this.onChapterTap,
     this.bookmarks,
-    this.bookmarkChapter,
+    this.bookmarkChapters,
     this.onBookmarkTap,
     this.onBookmarkDelete,
     this.highlights,
-    this.highlightChapter,
+    this.highlightChapters,
     this.onHighlightTap,
     this.onHighlightDelete,
     this.onExport,
@@ -55,8 +55,8 @@ class ReaderChaptersDrawer extends StatefulWidget {
   /// 這本書的書籤；書籤與標註都沒給就只有目錄、沒有分段。
   final ValueListenable<List<Bookmark>>? bookmarks;
 
-  /// 書籤在這台目錄裡是第幾章（列上寫那一章的章名）。
-  final int Function(Bookmark bookmark)? bookmarkChapter;
+  /// 這些書籤在這台目錄裡各是第幾章，照給的順序（列上寫那一章的章名）。
+  final List<int> Function(List<Bookmark> bookmarks)? bookmarkChapters;
 
   /// 點了一個書籤。收起面板與跳過去都由呼叫端負責。
   final ValueChanged<Bookmark>? onBookmarkTap;
@@ -67,8 +67,8 @@ class ReaderChaptersDrawer extends StatefulWidget {
   /// 這本書的標註；沒給就沒有標註分頁。
   final ValueListenable<List<Highlight>>? highlights;
 
-  /// 標註在這台目錄裡是第幾章（列上寫那一章的章名）。
-  final int Function(Highlight highlight)? highlightChapter;
+  /// 這些標註在這台目錄裡各是第幾章，照給的順序（列上寫那一章的章名）。
+  final List<int> Function(List<Highlight> highlights)? highlightChapters;
 
   /// 點了一個標註。收起面板與跳過去都由呼叫端負責。
   final ValueChanged<Highlight>? onHighlightTap;
@@ -597,21 +597,45 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
     );
   }
 
+  /// 每個書籤配上在這台目錄裡是第幾章，照原本的順序。
+  List<({Bookmark bookmark, int chapter})> _withBookmarkChapters(
+    List<Bookmark> items,
+  ) {
+    final chapters = widget.bookmarkChapters?.call(items);
+    return [
+      for (final (i, bookmark) in items.indexed)
+        (bookmark: bookmark, chapter: chapters?[i] ?? bookmark.chapterIndex),
+    ];
+  }
+
+  /// 同 [_withBookmarkChapters]，標註的。
+  List<({Highlight highlight, int chapter})> _withHighlightChapters(
+    List<Highlight> items,
+  ) {
+    final chapters = widget.highlightChapters?.call(items);
+    return [
+      for (final (i, highlight) in items.indexed)
+        (highlight: highlight, chapter: chapters?[i] ?? highlight.chapterIndex),
+    ];
+  }
+
   /// 這本書的書籤與標註，章節序號已對到這台目錄。
   List<BookmarkHighlightExportItem> _exportItems() => [
-    for (final bookmark in widget.bookmarks?.value ?? const <Bookmark>[])
+    for (final (:bookmark, :chapter) in _withBookmarkChapters(
+      widget.bookmarks?.value ?? const [],
+    ))
       (
-        chapter:
-            widget.bookmarkChapter?.call(bookmark) ?? bookmark.chapterIndex,
+        chapter: chapter,
         charOffset: bookmark.charOffset,
         chapterTitle: bookmark.chapterTitle,
         text: bookmark.excerpt,
         note: '',
       ),
-    for (final highlight in widget.highlights?.value ?? const <Highlight>[])
+    for (final (:highlight, :chapter) in _withHighlightChapters(
+      widget.highlights?.value ?? const [],
+    ))
       (
-        chapter:
-            widget.highlightChapter?.call(highlight) ?? highlight.chapterIndex,
+        chapter: chapter,
         charOffset: highlight.charOffset,
         chapterTitle: highlight.chapterTitle,
         text: highlight.quote,
@@ -659,20 +683,12 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
         }
         // 照在這台目錄裡的章排（書籤可能來自另一個書源，記下的序號是那邊
         // 的），同一章照第幾個字。
-        final rows =
-            [
-              for (final bookmark in items)
-                (
-                  bookmark: bookmark,
-                  chapter:
-                      widget.bookmarkChapter?.call(bookmark) ??
-                      bookmark.chapterIndex,
-                ),
-            ]..sort(
-              (a, b) => a.chapter != b.chapter
-                  ? a.chapter.compareTo(b.chapter)
-                  : a.bookmark.charOffset.compareTo(b.bookmark.charOffset),
-            );
+        final rows = _withBookmarkChapters(items)
+          ..sort(
+            (a, b) => a.chapter != b.chapter
+                ? a.chapter.compareTo(b.chapter)
+                : a.bookmark.charOffset.compareTo(b.bookmark.charOffset),
+          );
         return SwipeActionsGroup(
           child: ListView.builder(
             padding: EdgeInsets.only(
@@ -704,7 +720,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
                       title: excerpt,
                       maxTitleLines: 2,
                       translateSubtitle: false,
-                      subtitle: widget.bookmarkChapter == null
+                      subtitle: widget.bookmarkChapters == null
                           ? context.zh(bookmark.chapterTitle)
                           : widget.titleFor(chapter),
                       maxSubtitleLines: 1,
@@ -731,20 +747,12 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
   /// 照在這台目錄裡的章排（標註可能來自另一個書源），同一章照第幾個字。
   List<({Highlight highlight, int chapter})> _highlightRows(
     List<Highlight> items,
-  ) =>
-      [
-        for (final highlight in items)
-          (
-            highlight: highlight,
-            chapter:
-                widget.highlightChapter?.call(highlight) ??
-                highlight.chapterIndex,
-          ),
-      ]..sort(
-        (a, b) => a.chapter != b.chapter
-            ? a.chapter.compareTo(b.chapter)
-            : a.highlight.charOffset.compareTo(b.highlight.charOffset),
-      );
+  ) => _withHighlightChapters(items)
+    ..sort(
+      (a, b) => a.chapter != b.chapter
+          ? a.chapter.compareTo(b.chapter)
+          : a.highlight.charOffset.compareTo(b.highlight.charOffset),
+    );
 
   /// 標註列：左邊一條標註的顏色，畫到的字（最多三行）、下面寫在哪一章與
   /// 備忘；往左滑刪除。
@@ -793,7 +801,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
                       // 章名一行，有備忘時接在下面（最多兩行）。
                       translateSubtitle: false,
                       subtitle: [
-                        widget.highlightChapter == null
+                        widget.highlightChapters == null
                             ? context.zh(highlight.chapterTitle)
                             : widget.titleFor(chapter),
                         if (highlight.note.isNotEmpty) highlight.note,

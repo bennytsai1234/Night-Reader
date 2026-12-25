@@ -89,7 +89,9 @@ void main() {
             titleFor: (index) => chapters[index].title,
             onChapterTap: (_) {},
             bookmarks: bookmarks,
-            bookmarkChapter: (bookmark) => bookmark.chapterIndex,
+            bookmarkChapters: (items) => [
+              for (final item in items) item.chapterIndex,
+            ],
             onBookmarkTap: (bookmark) => tapped = bookmark,
             onBookmarkDelete: (bookmark) => deleted = bookmark,
           ),
@@ -162,7 +164,9 @@ void main() {
             onChapterTap: (_) {},
             bookmarks: ValueNotifier(const []),
             highlights: highlights,
-            highlightChapter: (highlight) => highlight.chapterIndex,
+            highlightChapters: (items) => [
+              for (final item in items) item.chapterIndex,
+            ],
             onHighlightTap: (highlight) => tapped = highlight,
             onHighlightDelete: (highlight) => deleted = highlight,
             onExport: (items) => exported = items,
@@ -222,9 +226,13 @@ void main() {
             titleFor: (index) => chapters[index].title,
             onChapterTap: (_) {},
             bookmarks: bookmarks,
-            bookmarkChapter: (bookmark) => bookmark.chapterIndex,
+            bookmarkChapters: (items) => [
+              for (final item in items) item.chapterIndex,
+            ],
             highlights: ValueNotifier(const []),
-            highlightChapter: (highlight) => highlight.chapterIndex,
+            highlightChapters: (items) => [
+              for (final item in items) item.chapterIndex,
+            ],
             onExport: (items) => exported = items,
           ),
         ),
@@ -536,7 +544,9 @@ void main() {
             titleFor: (index) => chapters[index].title,
             onChapterTap: (_) {},
             bookmarks: ValueNotifier<List<Bookmark>>([]),
-            bookmarkChapter: (bookmark) => bookmark.chapterIndex,
+            bookmarkChapters: (items) => [
+              for (final item in items) item.chapterIndex,
+            ],
             highlights: ValueNotifier<List<Highlight>>([
               Highlight(
                 id: 1,
@@ -546,7 +556,9 @@ void main() {
                 quote: '畫的字',
               ),
             ]),
-            highlightChapter: (highlight) => highlight.chapterIndex,
+            highlightChapters: (items) => [
+              for (final item in items) item.chapterIndex,
+            ],
             onExport: (_) {},
           ),
         ),

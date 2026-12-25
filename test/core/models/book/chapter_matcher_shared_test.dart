@@ -30,7 +30,7 @@ class _CountedChapter extends BookChapter {
 }
 
 void main() {
-  test('共用一份索引找很多章，和每次重建索引找到的逐筆相同；字典載入後也不沿用舊的', () {
+  test('共用一份索引找很多章，和每次重建索引找到的逐筆相同（繁簡字典載入前後都是）', () {
     void compare() {
       const names = ['風雲', '风云', '番外', '正文', '上', '下'];
       String title(Random random, int index) {
@@ -98,20 +98,10 @@ void main() {
       }
     }
 
-    // 沒有章號、離得又遠，只能靠繁簡轉換認出來。
-    final toc = [
-      for (var i = 0; i < 40; i++) BookChapter(url: '/c/$i', title: '序$i'),
-      BookChapter(url: '/c/40', title: '风云'),
-    ];
-    final kept = ChapterMatcher(toc);
-    ({int index, bool matched}) find() =>
-        kept.align(oldIndex: 0, oldTitle: '風雲', oldTotalCount: 0);
-
     expect(ChineseUtils.isInitialized, isFalse);
     compare();
-    expect(find(), (index: 0, matched: false));
     ChineseUtils.initializeFromDictionaryData(['', '', '', '風\t风\n雲\t云']);
-    expect(find(), (index: 40, matched: true));
+    expect(ChineseUtils.t2s('風雲'), '风云');
     compare();
   });
 
@@ -188,6 +178,40 @@ void main() {
         40,
       );
       expect(_CountedChapter.reads, size);
+    });
+
+    test('目錄面板的清單；抓正文時書源規則改了章名，下一次列就照新的', () {
+      expect(
+        ReaderBookmarks.chapterIndexesIn(
+          bookmarks(40),
+          chapters,
+          reversed: false,
+        ),
+        List.generate(40, (i) => i),
+      );
+      expect(_CountedChapter.reads, size);
+      _CountedChapter.reads = 0;
+      expect(
+        ReaderHighlights.chapterIndexesIn(
+          highlights(40),
+          chapters,
+          reversed: false,
+        ),
+        List.generate(40, (i) => i),
+      );
+      expect(_CountedChapter.reads, size);
+
+      final toc = [
+        for (final title in ['甲', '乙', '丙']) BookChapter(title: title),
+      ];
+      List<int> find() => ReaderBookmarks.chapterIndexesIn(
+        [Bookmark(id: 1, bookName: '書', chapterTitle: '丁')],
+        toc,
+        reversed: false,
+      );
+      expect(find(), [0]);
+      toc[2].title = '丁';
+      expect(find(), [2]);
     });
 
     test('換源搬書籤與標註', () async {
