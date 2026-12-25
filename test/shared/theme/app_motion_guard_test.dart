@@ -126,9 +126,11 @@ const _exceptionConstants = <String, String>{
 
 /// 動畫參數名：`duration`、`curve`，和所有以 `Duration`、`Curve` 結尾的名字
 /// （`reverseDuration`、`switchInCurve`、`transitionDuration`、`pageTurnDuration`、
-/// `sizeCurve`、`firstCurve` 這類，含 `Duration get transitionDuration =>`）。
+/// `sizeCurve`、`firstCurve` 這類，含 `Duration get transitionDuration =>` 與
+/// 參數的預設值 `this.duration = const Duration(…)`）。
 final _parameterName = RegExp(
-  r'(?<![\w.])(duration|curve|\w+Duration|\w+Curve)\s*(?::|=>)',
+  r'(?<![\w.])(?:this\.|super\.)?(duration|curve|\w+Duration|\w+Curve)\s*'
+  r'(?::|=>|=(?=\s*const\b))',
 );
 
 /// 名字帶 `Duration` 但不是動畫的：網路與檢查的逾時。

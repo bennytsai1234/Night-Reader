@@ -110,7 +110,7 @@ void main() {
     expect(shelf, hasLength(2));
   });
 
-  test('加入書架上已經有的檔：不算新加的，算在已在書架那邊', () async {
+  test('加入書架上已經有的檔：不算新加的，列在已在書架', () async {
     final path = await pick('甲.txt', '第一章 開始\n內容');
     final other = await pick('丙.txt', '第一章 開始\n另一本');
     await provider.importLocalBookPaths([path]);

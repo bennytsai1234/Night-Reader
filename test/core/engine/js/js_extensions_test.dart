@@ -19,31 +19,17 @@ void main() {
   final quickJsSkip = quickJsUnavailableReason();
 
   group('JsExtensions bridge completeness', () {
-    JavascriptRuntime? runtime;
-    Object? runtimeError;
+    late JavascriptRuntime runtime;
 
     setUp(() {
-      runtimeError = null;
-      try {
-        runtime = getJavascriptRuntime();
-      } catch (error) {
-        runtime = null;
-        runtimeError = error;
-      }
-    });
-
-    tearDown(() {
-      runtime?.dispose();
+      runtime = getJavascriptRuntime();
+      addTearDown(runtime.dispose);
     });
 
     test('legacy crypto helpers and javax.crypto.Cipher match Legado', () {
-      if (runtime == null) {
-        expect(runtimeError, isNotNull);
-        return;
-      }
-      JsExtensions(runtime!).inject();
+      JsExtensions(runtime).inject();
       String eval(String code) {
-        final result = runtime!.evaluate(code);
+        final result = runtime.evaluate(code);
         expect(result.isError, isFalse, reason: result.stringResult);
         return result.stringResult;
       }
@@ -247,16 +233,12 @@ void main() {
 
     // Legado 的 queryTTF 收網址、Base64，也收 ByteArray（先抓成位元組再交給它）。
     test('java.queryTTF reads a font given as bytes like Legado', () {
-      if (runtime == null) {
-        expect(runtimeError, isNotNull);
-        return;
-      }
-      JsExtensions(runtime!).inject();
+      JsExtensions(runtime).inject();
       final font = base64Encode(
         File('test/fixtures/fonts/mixed_width_test.ttf').readAsBytesSync(),
       );
 
-      final result = runtime!.evaluate('''
+      final result = runtime.evaluate('''
         var b64 = "$font";
         [java.queryTTF(b64) != null,
           java.queryTTF(java.base64DecodeToByteArray(b64)) != null,
@@ -270,11 +252,7 @@ void main() {
 
     // Legado：dateFormat = FastDateFormat("yyyy/MM/dd HH:mm")，手機當地時間。
     test('java.timeFormat writes yyyy/MM/dd HH:mm like Legado', () {
-      if (runtime == null) {
-        expect(runtimeError, isNotNull);
-        return;
-      }
-      JsExtensions(runtime!).inject();
+      JsExtensions(runtime).inject();
       const millis = 1764000000000;
       final local = DateTime.fromMillisecondsSinceEpoch(millis);
       String two(int n) => n.toString().padLeft(2, '0');
@@ -283,29 +261,25 @@ void main() {
           '${two(local.hour)}:${two(local.minute)}';
 
       expect(
-        runtime!.evaluate('java.timeFormat($millis)').stringResult,
+        runtime.evaluate('java.timeFormat($millis)').stringResult,
         expected,
       );
       expect(
-        runtime!.evaluate('java.timeFormat("$millis")').stringResult,
+        runtime.evaluate('java.timeFormat("$millis")').stringResult,
         expected,
       );
     });
 
     // Legado 的 getZipByteArrayContent(url, path)：不是網址時當十六進位的內容。
     test('java.getZipByteArrayContent reads hex zip content like Legado', () {
-      if (runtime == null) {
-        expect(runtimeError, isNotNull);
-        return;
-      }
-      JsExtensions(runtime!).inject();
+      JsExtensions(runtime).inject();
       final zip = ZipEncoder().encode(
         Archive()..addFile(ArchiveFile.string('a.txt', '夜讀')),
       );
       final hex = [for (final b in zip) b.toRadixString(16).padLeft(2, '0')]
           .join();
 
-      final result = runtime!.evaluate('''
+      final result = runtime.evaluate('''
         java.bytesToStr(java.getZipByteArrayContent("$hex", "a.txt"), "UTF-8")
       ''');
 
@@ -314,14 +288,10 @@ void main() {
     });
 
     test('java.log returns the original value like Legado', () {
-      if (runtime == null) {
-        expect(runtimeError, isNotNull);
-        return;
-      }
-      final ext = JsExtensions(runtime!);
+      final ext = JsExtensions(runtime);
       ext.inject();
 
-      final result = runtime!.evaluate(r'''
+      final result = runtime.evaluate(r'''
         var logged = java.log("bridge-value");
         logged;
       ''');
@@ -330,14 +300,10 @@ void main() {
     });
 
     test('string match with string regex patterns behaves like legacy sources expect', () {
-      if (runtime == null) {
-        expect(runtimeError, isNotNull);
-        return;
-      }
-      final ext = JsExtensions(runtime!);
+      final ext = JsExtensions(runtime);
       ext.inject();
 
-      final result = runtime!.evaluate(r'''
+      final result = runtime.evaluate(r'''
         var input = 'd918eac({"id":"164"})';
         var matched = input.match('918eac\\((.*)\\)');
         matched ? matched[1] : '';
@@ -347,40 +313,25 @@ void main() {
     });
 
     test('cookie.set and cookie.remove shorthands are there besides the Legado names', () {
-      if (runtime == null) {
-        expect(runtimeError, isNotNull);
-        return;
-      }
-      JsExtensions(runtime!).inject();
+      JsExtensions(runtime).inject();
 
-      expect(runtime!.evaluate('typeof cookie.set').stringResult, 'function');
-      expect(
-        runtime!.evaluate('typeof cookie.remove').stringResult,
-        'function',
-      );
+      expect(runtime.evaluate('typeof cookie.set').stringResult, 'function');
+      expect(runtime.evaluate('typeof cookie.remove').stringResult, 'function');
     });
 
     // 主 isolate 不能停住：要等網路的呼叫直接失敗，不會卡住（ADR 0034）。
     test('waiting calls fail at once outside a source isolate', () {
-      if (runtime == null) {
-        expect(runtimeError, isNotNull);
-        return;
-      }
-      JsExtensions(runtime!).inject();
+      JsExtensions(runtime).inject();
 
-      final result = runtime!.evaluate('java.ajax("http://127.0.0.1:9/never")');
+      final result = runtime.evaluate('java.ajax("http://127.0.0.1:9/never")');
 
       expect(result.isError, isTrue);
       expect(result.stringResult, contains('只能在書源 isolate'));
     });
 
     test('interactive JS calls are refused outside the login page', () {
-      if (runtime == null) {
-        expect(runtimeError, isNotNull);
-        return;
-      }
       JsExtensions(
-        runtime!,
+        runtime,
         source: BookSource(
           bookSourceUrl: 'https://example.com',
           bookSourceName: 'Example',
@@ -396,13 +347,13 @@ void main() {
         ),
         ('java.getVerificationCode("https://example.com/code.png")', '需要輸入驗證碼'),
       ]) {
-        final result = runtime!.evaluate(call);
+        final result = runtime.evaluate(call);
         expect(result.isError, isTrue, reason: call);
         expect(result.stringResult, contains(message), reason: call);
       }
       // 不等結果的開網頁不開、也不讓書源程式失敗。
       expect(
-        runtime!
+        runtime
             .evaluate('java.startBrowser("https://example.com", "x"); "ok"')
             .stringResult,
         'ok',
@@ -410,18 +361,14 @@ void main() {
     });
 
     test('toasts reach the login page only from its own actions', () async {
-      if (runtime == null) {
-        expect(runtimeError, isNotNull);
-        return;
-      }
-      JsExtensions(runtime!).inject();
+      JsExtensions(runtime).inject();
       final handler = RecordedSourceMessages();
       SourceInteraction.handler = handler;
       addTearDown(() => SourceInteraction.handler = null);
 
-      runtime!.evaluate('java.toast("背景的訊息")');
+      runtime.evaluate('java.toast("背景的訊息")');
       await SourceInteraction.runInteractive(() async {
-        runtime!.evaluate('java.toast("已登入"); java.longToast("token 說明")');
+        runtime.evaluate('java.toast("已登入"); java.longToast("token 說明")');
       });
 
       expect(handler.messages.map((m) => (m.text, m.long)), [
@@ -431,15 +378,11 @@ void main() {
     });
 
     test('登入標頭與夜讀存的 Cookie 刪除後一起清掉，表單內容留著', () async {
-      if (runtime == null) {
-        expect(runtimeError, isNotNull);
-        return;
-      }
       final source = BookSource(
         bookSourceUrl: 'https://login-header.example.com',
         bookSourceName: 'Example',
       );
-      JsExtensions(runtime!, source: source).inject();
+      JsExtensions(runtime, source: source).inject();
       addTearDown(source.clearLoginData);
 
       await NetworkService().init(ephemeral: true);
@@ -455,7 +398,7 @@ void main() {
       );
       await CookieStore().setCookie(source.bookSourceUrl, 'sid=js');
       await source.putLoginInfo('{"帳號":"留著"}');
-      final result = runtime!.evaluate(
+      final result = runtime.evaluate(
         'source.putLoginHeader(JSON.stringify({token: "abc"}));'
         'source.getLoginHeaderMap().token',
       );
@@ -464,7 +407,7 @@ void main() {
       await JsExtensions.settleWrites();
       expect(await source.getLoginHeader(), '{"token":"abc"}');
 
-      runtime!.evaluate(
+      runtime.evaluate(
         'source.removeLoginHeader(); '
         'cookie.setCookie("${source.bookSourceUrl}", "sid=new")',
       );
@@ -482,14 +425,10 @@ void main() {
     });
 
     test('Jsoup shim supports importClass and select text helpers', () {
-      if (runtime == null) {
-        expect(runtimeError, isNotNull);
-        return;
-      }
-      final ext = JsExtensions(runtime!);
+      final ext = JsExtensions(runtime);
       ext.inject();
 
-      final result = runtime!.evaluate(r'''
+      final result = runtime.evaluate(r'''
         importClass(org.jsoup.Jsoup);
         var doc = Jsoup.parse('<div class="introduce">简介</div><div class="text-row">标签1</div><div class="text-row">标签2</div>');
         doc.select('.introduce').text() + '|' + doc.select('.text-row:eq(1)').text() + '|' + doc.select('.text-row:eq(0)').size();
@@ -501,14 +440,10 @@ void main() {
     });
 
     test('Jsoup shim supports select().first().attr()', () {
-      if (runtime == null) {
-        expect(runtimeError, isNotNull);
-        return;
-      }
-      final ext = JsExtensions(runtime!);
+      final ext = JsExtensions(runtime);
       ext.inject();
 
-      final result = runtime!.evaluate(r'''
+      final result = runtime.evaluate(r'''
         importClass(org.jsoup.Jsoup);
         var doc = Jsoup.parse('<div><a href="/chapter/1">第一章</a><a href="/chapter/2">第二章</a></div>');
         doc.select('a').first().attr('href');
@@ -518,14 +453,10 @@ void main() {
     });
 
     test('Jsoup selection shim supports nested select()', () {
-      if (runtime == null) {
-        expect(runtimeError, isNotNull);
-        return;
-      }
-      final ext = JsExtensions(runtime!);
+      final ext = JsExtensions(runtime);
       ext.inject();
 
-      final result = runtime!.evaluate(r'''
+      final result = runtime.evaluate(r'''
         importClass(org.jsoup.Jsoup);
         var form = Jsoup.parse('<div><form action="/search"><input name="_token" value="abc"></form></div>').select('form');
         form.select('[name=_token]').attr('value');
@@ -535,17 +466,13 @@ void main() {
     });
 
     test('java HMacHex and desEncodeToBase64String are exposed', () {
-      if (runtime == null) {
-        expect(runtimeError, isNotNull);
-        return;
-      }
-      final ext = JsExtensions(runtime!);
+      final ext = JsExtensions(runtime);
       ext.inject();
 
-      final hmac = runtime!.evaluate(r'''
+      final hmac = runtime.evaluate(r'''
         java.HMacHex("hello", "HmacMD5", "key").toString();
       ''');
-      final des = runtime!.evaluate(r'''
+      final des = runtime.evaluate(r'''
         java.desEncodeToBase64String(
           "hello",
           "12345678",
@@ -559,14 +486,10 @@ void main() {
     });
 
     test('java encodeURI uses component-style escaping', () {
-      if (runtime == null) {
-        expect(runtimeError, isNotNull);
-        return;
-      }
-      final ext = JsExtensions(runtime!);
+      final ext = JsExtensions(runtime);
       ext.inject();
 
-      final result = runtime!.evaluate(r'''
+      final result = runtime.evaluate(r'''
         java.encodeURI("a+b/c?d=e&f=中");
       ''');
 
@@ -574,14 +497,10 @@ void main() {
     });
 
     test('java.randomUUID returns a uuid-like token', () {
-      if (runtime == null) {
-        expect(runtimeError, isNotNull);
-        return;
-      }
-      final ext = JsExtensions(runtime!);
+      final ext = JsExtensions(runtime);
       ext.inject();
 
-      final result = runtime!.evaluate(r'''
+      final result = runtime.evaluate(r'''
         java.randomUUID().toString();
       ''');
 
@@ -594,14 +513,10 @@ void main() {
     });
 
     test('Jsoup shim supports selectFirst().attributes()', () {
-      if (runtime == null) {
-        expect(runtimeError, isNotNull);
-        return;
-      }
-      final ext = JsExtensions(runtime!);
+      final ext = JsExtensions(runtime);
       ext.inject();
 
-      final result = runtime!.evaluate(r'''
+      final result = runtime.evaluate(r'''
         importClass(org.jsoup.Jsoup);
         var doc = Jsoup.parse('<li data-order="7"><a href="/chapter/1" data-real="第一章">第一章</a></li>');
         var attrs = Array.from(doc.selectFirst('a').attributes());
@@ -613,14 +528,10 @@ void main() {
     });
 
     test('Jsoup shim exposes selection.size() and eachText()', () {
-      if (runtime == null) {
-        expect(runtimeError, isNotNull);
-        return;
-      }
-      final ext = JsExtensions(runtime!);
+      final ext = JsExtensions(runtime);
       ext.inject();
 
-      final result = runtime!.evaluate(r'''
+      final result = runtime.evaluate(r'''
         importClass(org.jsoup.Jsoup);
         var doc = Jsoup.parse('<div><h1>标题</h1><strong>作者</strong><strong>分类</strong></div>');
         var texts = doc.select('h1,strong').eachText();
@@ -631,14 +542,10 @@ void main() {
     });
 
     test('Jsoup shim supports data() and remove() mutations', () {
-      if (runtime == null) {
-        expect(runtimeError, isNotNull);
-        return;
-      }
-      final ext = JsExtensions(runtime!);
+      final ext = JsExtensions(runtime);
       ext.inject();
 
-      final result = runtime!.evaluate(r'''
+      final result = runtime.evaluate(r'''
         importClass(org.jsoup.Jsoup);
         var doc = Jsoup.parse('<style>.hide:nth-last-child(2){display:none}</style><div class="hide">X</div><div class="show">Y</div>');
         var selector = String(doc.select("style").first().data()).replace(/{display:none}/g, ",").slice(0, -1);
@@ -653,14 +560,10 @@ void main() {
     test(
       'Jsoup shim normalizes regex selectors used by detail cleanup rules',
       () {
-        if (runtime == null) {
-          expect(runtimeError, isNotNull);
-          return;
-        }
-        final ext = JsExtensions(runtime!);
+        final ext = JsExtensions(runtime);
         ext.inject();
 
-        final result = runtime!.evaluate(r'''
+        final result = runtime.evaluate(r'''
         importClass(org.jsoup.Jsoup);
         var doc = Jsoup.parse('<html><head><meta property="keep" content="1"><script>bad()</script></head><body><footer>F</footer><div class="footbar">X</div><a href="/cat"><span>分类</span></a><input value="1"><article>正文</article></body></html>');
         doc.select('script,noscript,style,head>:not(meta,title),footer,[class~=^foot],[id~=^foot],a:has(>:last-child:matchesOwn(^分类$)),[value]').remove();
@@ -678,14 +581,10 @@ void main() {
     );
 
     test('Jsoup shim preserves middle nodes for nth-child removals', () {
-      if (runtime == null) {
-        expect(runtimeError, isNotNull);
-        return;
-      }
-      final ext = JsExtensions(runtime!);
+      final ext = JsExtensions(runtime);
       ext.inject();
 
-      final result = runtime!.evaluate(r'''
+      final result = runtime.evaluate(r'''
         importClass(org.jsoup.Jsoup);
         var doc = Jsoup.parse('<style>.list>li:nth-child(1){display:none}.list>li:nth-last-child(1){display:none}</style><ul class="list"><li>A</li><li>B</li><li>C</li></ul>');
         var selector = String(doc.select("style").first().data()).replace(/{display:none}/g, ",").slice(0, -1);
@@ -699,15 +598,11 @@ void main() {
     });
 
     test('JavaImporter shim supports Base64 and GZIP decode loops', () {
-      if (runtime == null) {
-        expect(runtimeError, isNotNull);
-        return;
-      }
-      final ext = JsExtensions(runtime!);
+      final ext = JsExtensions(runtime);
       ext.inject();
       final payload = base64Encode(gzip.encode(utf8.encode('解压成功')));
 
-      final result = runtime!.evaluate('''
+      final result = runtime.evaluate('''
         var payload = "$payload";
         var javaImport = new JavaImporter();
         javaImport.importPackage(
@@ -742,15 +637,11 @@ void main() {
     test(
       'java.gzipToString accepts byte arrays from base64DecodeToByteArray',
       () {
-        if (runtime == null) {
-          expect(runtimeError, isNotNull);
-          return;
-        }
-        final ext = JsExtensions(runtime!);
+        final ext = JsExtensions(runtime);
         ext.inject();
         final payload = base64Encode(gzip.encode(utf8.encode('解压成功')));
 
-        final result = runtime!.evaluate('''
+        final result = runtime.evaluate('''
         var payload = "$payload";
         java.gzipToString(java.base64DecodeToByteArray(payload), "UTF-8");
       ''');
@@ -760,14 +651,10 @@ void main() {
     );
 
     test('java.base64Encode supports byte arrays', () {
-      if (runtime == null) {
-        expect(runtimeError, isNotNull);
-        return;
-      }
-      final ext = JsExtensions(runtime!);
+      final ext = JsExtensions(runtime);
       ext.inject();
 
-      final result = runtime!.evaluate(r'''
+      final result = runtime.evaluate(r'''
         var javaImport = new JavaImporter();
         javaImport.importPackage(Packages.java.lang);
         with(javaImport) {
@@ -779,14 +666,10 @@ void main() {
     });
 
     test('String.replaceAll follows Legado Java regex semantics', () {
-      if (runtime == null) {
-        expect(runtimeError, isNotNull);
-        return;
-      }
-      final ext = JsExtensions(runtime!);
+      final ext = JsExtensions(runtime);
       ext.inject();
 
-      final result = runtime!.evaluate(r'''
+      final result = runtime.evaluate(r'''
         var javaImport = new JavaImporter();
         javaImport.importPackage(Packages.java.lang);
         with(javaImport) {
@@ -799,14 +682,10 @@ void main() {
     });
 
     test('global unpack helper decodes packed source tokens', () {
-      if (runtime == null) {
-        expect(runtimeError, isNotNull);
-        return;
-      }
-      final ext = JsExtensions(runtime!);
+      final ext = JsExtensions(runtime);
       ext.inject();
 
-      final result = runtime!.evaluate(r'''
+      final result = runtime.evaluate(r'''
         unpack('0("1 2");', 3, 3, ['alert', 'hello', 'world']);
       ''');
 
@@ -814,14 +693,10 @@ void main() {
     });
 
     test('JavaImporter shim supports javax crypto, Arrays.copyOfRange, and digestHex', () {
-      if (runtime == null) {
-        expect(runtimeError, isNotNull);
-        return;
-      }
-      final ext = JsExtensions(runtime!);
+      final ext = JsExtensions(runtime);
       ext.inject();
 
-      final result = runtime!.evaluate(r'''
+      final result = runtime.evaluate(r'''
         var javaImport = new JavaImporter();
         javaImport.importPackage(
           Packages.java.lang,
@@ -854,14 +729,10 @@ void main() {
     test(
       'Cipher.doFinal decrypts large byte arrays without corrupting payloads',
       () {
-        if (runtime == null) {
-          expect(runtimeError, isNotNull);
-          return;
-        }
-        final ext = JsExtensions(runtime!);
+        final ext = JsExtensions(runtime);
         ext.inject();
 
-        final result = runtime!.evaluate(r'''
+        final result = runtime.evaluate(r'''
         var javaImport = new JavaImporter();
         javaImport.importPackage(
           Packages.java.lang,
@@ -902,14 +773,10 @@ void main() {
     );
 
     test('Cipher.doFinal matches createSymmetricCrypto for signed byte key material', () {
-      if (runtime == null) {
-        expect(runtimeError, isNotNull);
-        return;
-      }
-      final ext = JsExtensions(runtime!);
+      final ext = JsExtensions(runtime);
       ext.inject();
 
-      final result = runtime!.evaluate(r'''
+      final result = runtime.evaluate(r'''
         function intToByte(i) {
           var b = i & 0xFF;
           if (b >= 128) {
@@ -957,13 +824,9 @@ void main() {
     });
 
     test('java.toNumChapter 同 Legado：只換第一個「第…章」中間那段', () {
-      if (runtime == null) {
-        expect(runtimeError, isNotNull);
-        return;
-      }
-      JsExtensions(runtime!).inject();
+      JsExtensions(runtime).inject();
       String numbered(String title) =>
-          runtime!.evaluate('java.toNumChapter("$title")').stringResult;
+          runtime.evaluate('java.toNumChapter("$title")').stringResult;
 
       expect(numbered('第两百章'), '第200章');
       expect(numbered('第兩百章'), '第200章');
@@ -981,13 +844,9 @@ void main() {
     });
 
     test('java.ajax results support chained Java-style replaceAll rules', () {
-      if (runtime == null) {
-        expect(runtimeError, isNotNull);
-        return;
-      }
-      final ext = JsExtensions(runtime!);
+      final ext = JsExtensions(runtime);
       ext.inject();
-      runtime!.evaluate(
+      runtime.evaluate(
         'java.ajax = function() { '
         '  return \'<style>gone</style><p>正文</p>\'; '
         '}; '
@@ -995,7 +854,7 @@ void main() {
         'var result = \'<script>var url="_getcontent.php?id=61918&v=test-token"</script>\';',
       );
 
-      final evalResult = runtime!.evaluate(r'''
+      final evalResult = runtime.evaluate(r'''
 java.ajax(baseUrl.replace('read-', '_getcontent.php?id=').replace('.html','&v=' + result.match(/&v=(.*?)"/)[1])).replaceAll('<style.*style>','').replaceAll('<([^<]*?)class(.*?)</(.*?)>','')
 ''');
       expect(evalResult.isError, isFalse, reason: evalResult.stringResult);
@@ -1003,13 +862,9 @@ java.ajax(baseUrl.replace('read-', '_getcontent.php?id=').replace('.html','&v=' 
     });
 
     test('java.connect wraps responses with raw request url parity', () {
-      if (runtime == null) {
-        expect(runtimeError, isNotNull);
-        return;
-      }
-      final ext = JsExtensions(runtime!);
+      final ext = JsExtensions(runtime);
       ext.inject();
-      runtime!.evaluate(r'''
+      runtime.evaluate(r'''
         __lrWait = function(channel, payload) {
           if (channel !== 'connect') {
             throw new Error('unexpected channel: ' + channel);
@@ -1026,7 +881,7 @@ java.ajax(baseUrl.replace('read-', '_getcontent.php?id=').replace('.html','&v=' 
         };
       ''');
 
-      final evalResult = runtime!.evaluate(r'''
+      final evalResult = runtime.evaluate(r'''
         var res = java.connect("http://m.shuge-demo.test");
         [
           res.raw().request().url(),
@@ -1046,13 +901,9 @@ java.ajax(baseUrl.replace('read-', '_getcontent.php?id=').replace('.html','&v=' 
     });
 
     test('java.connect normalizes bare-origin raw request urls with slash', () {
-      if (runtime == null) {
-        expect(runtimeError, isNotNull);
-        return;
-      }
-      final ext = JsExtensions(runtime!);
+      final ext = JsExtensions(runtime);
       ext.inject();
-      runtime!.evaluate(r'''
+      runtime.evaluate(r'''
         __lrWait = function(channel, payload) {
           if (channel !== 'connect') {
             throw new Error('unexpected channel: ' + channel);
@@ -1069,7 +920,7 @@ java.ajax(baseUrl.replace('read-', '_getcontent.php?id=').replace('.html','&v=' 
         };
       ''');
 
-      final evalResult = runtime!.evaluate(r'''
+      final evalResult = runtime.evaluate(r'''
         java.connect("http://m.shuge-demo.test").raw().request().url() + "modules/article/waps.php"
       ''');
       expect(evalResult.isError, isFalse, reason: evalResult.stringResult);

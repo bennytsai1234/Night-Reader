@@ -127,6 +127,10 @@ void main() {
     expect(last.groupName, '第六十四組');
 
     await provider.setBookGroups({book('甲').bookUrl}, {last.groupId});
+    expect(
+      (await bookDao.getByUrl(book('甲').bookUrl))!.group,
+      BookGroup.idHighestBit,
+    );
     provider.setGroupFilter(last.groupId);
     expect(provider.shownBooks.map((b) => b.name), ['甲']);
 

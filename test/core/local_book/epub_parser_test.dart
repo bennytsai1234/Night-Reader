@@ -1076,7 +1076,11 @@ void main() {
       };
       await expectLater(
         add('新版', '<p><img src="../Images/a.png"/></p>'),
-        throwsA(anything),
+        throwsA(
+          closed
+              ? isA<LocalBookUpdateInterrupted>()
+              : isA<FileSystemException>(),
+        ),
       );
       LocalBookService.debugUpdateStep = null;
       await LocalBookService.recoverInterruptedUpdates(db.bookDao);
