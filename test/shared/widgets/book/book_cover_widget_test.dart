@@ -20,6 +20,8 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
 
+import '../../../support/real_work.dart';
+
 /// 1×1 的 PNG。
 final _png = Uint8List.fromList([
   0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, //
@@ -61,8 +63,10 @@ void main() {
   /// 讓檔案讀取與解碼在真實事件迴圈上跑完，再畫出來。
   Future<void> settleIo(WidgetTester tester) async {
     for (var i = 0; i < 20; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      await waitForRealWork(
+        tester,
+        noPendingImages,
+        limit: const Duration(milliseconds: 20),
       );
       await tester.pump();
     }

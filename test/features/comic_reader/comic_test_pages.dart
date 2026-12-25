@@ -2,8 +2,21 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/comic/comic_chapter_files.dart';
 import 'package:night_reader/features/comic_reader/comic_page_source.dart';
+import 'package:night_reader/features/comic_reader/comic_page_view.dart';
+
+/// 畫面建好的每一張圖都讀完了（解碼好或載不到）。圖被擋著時不成立，等的人照
+/// 自己的上限走。
+bool comicImagesSettled() => _pageViews.evaluate().every((element) {
+  final view = element.widget as ComicPageView;
+  return view.images.isSettled(view.imageKey);
+});
+
+bool comicPagesBuilt() => _pageViews.evaluate().isNotEmpty;
+
+final _pageViews = find.byType(ComicPageView, skipOffstage: false);
 
 /// 一張 [width]×[height] 的 PNG：上下兩半兩種顏色，看得出圖的上下緣。
 Uint8List stripedPng(int width, int height, int top, int bottom) {

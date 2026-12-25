@@ -23,6 +23,7 @@ import 'package:night_reader/features/reader/screen/offline_retry.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/device_network.dart';
+import '../../support/real_work.dart';
 import 'comic_test_pages.dart';
 
 /// 沒有網路時，還沒下載的都連不上。
@@ -113,8 +114,11 @@ void main() {
 
   Future<void> settle(WidgetTester tester, [int rounds = 12]) async {
     for (var i = 0; i < rounds; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 15)),
+      await waitForRealWork(
+        tester,
+        // 沒有圖時等的是連書源與資料庫，看不出做完了沒，照上限等。
+        () => comicPagesBuilt() && comicImagesSettled(),
+        limit: const Duration(milliseconds: 15),
       );
       await tester.pump(const Duration(milliseconds: 300));
     }

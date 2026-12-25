@@ -14,6 +14,8 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton_text.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 
+import '../../support/real_work.dart';
+
 void main() {
   late AppDatabase db;
   late ReplaceRuleDao dao;
@@ -32,9 +34,7 @@ void main() {
 
   Future<void> settle(WidgetTester tester) async {
     for (var i = 0; i < 5; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
+      await turnEventLoop(tester);
       await tester.pump();
     }
   }

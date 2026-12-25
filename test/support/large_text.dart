@@ -23,6 +23,7 @@ import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'app_harness.dart';
 import 'heavy.dart';
 import 'layout_dump.dart';
+import 'real_work.dart';
 import 'screenshot.dart';
 
 /// 開出要看的畫面；開始時在書架，結束後 [checkLargeText] 收掉推上去的頁面。
@@ -338,8 +339,10 @@ void pushRoute(WidgetTester tester, Route<void> route) => unawaited(
 /// 等畫面開好：讓背景工作（資料庫、讀檔、解碼）跑完，骨架換成內容。
 Future<void> settleScreen(WidgetTester tester) async {
   for (var i = 0; i < 8; i++) {
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    await waitForRealWork(
+      tester,
+      () => noPendingImages() && find.byType(Skeleton).evaluate().isEmpty,
+      limit: const Duration(milliseconds: 10),
     );
     await settle(tester, const Duration(milliseconds: 200));
   }

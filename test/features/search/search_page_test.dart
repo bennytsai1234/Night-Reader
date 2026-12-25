@@ -32,6 +32,7 @@ import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/real_work.dart';
 import '../../support/tap_reach.dart';
 
 /// 焦點測試只走畫面的送出回呼，不啟動書源與搜尋紀錄的非同步工作。
@@ -733,9 +734,7 @@ void main() {
     pages.clear();
     await tester.fling(find.byType(ListView), const Offset(0, -20000), 8000);
     for (var i = 0; i < 60; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
+      await turnEventLoop(tester);
       await tester.pump(const Duration(milliseconds: 16));
     }
     await tester.pumpAndSettle();
@@ -744,9 +743,7 @@ void main() {
     // 再拖一次才接著搜下一頁。
     await tester.drag(find.byType(ListView), const Offset(0, -200));
     for (var i = 0; i < 20; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
+      await turnEventLoop(tester);
       await tester.pump(const Duration(milliseconds: 16));
     }
     await tester.pumpAndSettle();
