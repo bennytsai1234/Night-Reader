@@ -16,6 +16,7 @@ import 'package:logger/logger.dart';
 
 import 'core/constant/prefer_key.dart';
 import 'core/fonts/app_font.dart';
+import 'core/input/native_touch.dart';
 import 'core/fonts/font_library.dart';
 import 'core/chinese/chinese_display.dart';
 import 'core/chinese/ui_language.dart';
@@ -124,8 +125,12 @@ void main() {
 }
 
 Future<void> _startApp() async {
-  WidgetsFlutterBinding.ensureInitialized();
-  GestureBinding.instance.resamplingEnabled = true;
+  if (defaultTargetPlatform == TargetPlatform.android) {
+    NightReaderBinding.ensureInitialized();
+  } else {
+    WidgetsFlutterBinding.ensureInitialized();
+    GestureBinding.instance.resamplingEnabled = true;
+  }
   AppLog.i('WidgetsFlutterBinding Initialized');
   // 啟動失敗後的重試會再跑一次 _startApp；授權只註冊一次，授權頁才不會重複。
   if (!_punctLicenseRegistered) {
