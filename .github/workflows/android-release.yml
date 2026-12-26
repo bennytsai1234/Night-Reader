@@ -532,6 +532,9 @@ jobs:
         run: flutter pub get
 
       - name: Check time limits and recovery with JavaScriptCore
+        # 在這個測試程序使用直譯模式，避免把 Mac 的即時編譯行為當成手機條件。
+        env:
+          JSC_useJIT: "false"
         run: |
           set -euo pipefail
           probe=test/core/engine/host_rule_timeout_test.dart
