@@ -11,7 +11,14 @@ final class _Binding extends AutomatedTestWidgetsFlutterBinding
   Duration slept = Duration.zero;
 
   @override
-  int get touchClockLag => slept.inMicroseconds;
+  int touchTime(int start) {
+    final now = clock.now().microsecondsSinceEpoch;
+    return appleTouchTime(
+      start,
+      awake: now,
+      sinceBoot: now + slept.inMicroseconds,
+    );
+  }
 
   @override
   void handleBeginFrame(Duration? rawTimeStamp) {
@@ -116,6 +123,21 @@ void main() {
     test('觸控和畫面的時鐘對不起來時，直接用最新的位置', () {
       final track = _track()..add(_at(5000, 9));
       expect(_y(track.sample(16000)), 9);
+    });
+  });
+
+  group('iPhone 的一格開始時刻換成觸控的時鐘', () {
+    test('扣掉手機睡眠的時間', () {
+      expect(appleTouchTime(9000500, awake: 1000, sinceBoot: 9001000), 500);
+    });
+
+    test('螢幕實際只有 60 Hz、回報 120 Hz 時，不超過現在', () {
+      // 這一格從 1000000 開始，16.7 毫秒後顯示，剛開始畫 0.3 毫秒。
+      const start = 1000000 + 16667 - 8333;
+      expect(
+        appleTouchTime(start, awake: 1000300, sinceBoot: 1000300),
+        1000300,
+      );
     });
   });
 
