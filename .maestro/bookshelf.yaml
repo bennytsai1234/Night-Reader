@@ -1,9 +1,0 @@
-appId: com.inkpage.reader
----
-# 不清資料：tool/android_smoke.sh 可能先裝了上一版、開過一次，這裡接著走更新後的樣子。
-- launchApp
-# 模擬器在轉譯 ARM，又可能剛升級資料庫，給長一點。
-- extendedWaitUntil:
-    visible: "加入本地書籍"
-    timeout: 90000
-- assertNotVisible: "這部分無法顯示"

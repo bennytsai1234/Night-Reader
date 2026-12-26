@@ -44,7 +44,7 @@
 
 夜讀使用 Flutter 和 Dart，套件名稱為 `com.inkpage.reader`，提供 Android arm64-v8a APK 與未簽章的 iOS IPA。
 
-**環境**：Flutter 3.47.2（stable，Dart 3.13）、JDK 17；Android 要有 Android SDK，`android/local.properties` 的 `sdk.dir` 與 `flutter.sdk` 由 Flutter 自動產生。Flutter 版本以 [CI 設定](.github/workflows/ci.yml)為準。
+**環境**：Flutter 3.47.2（stable，Dart 3.13）。Android 建置使用 JDK 17，跨版本測試需要 JDK 21。先安裝 Android SDK 並設定 `ANDROID_HOME`，`android/local.properties` 的 `sdk.dir` 與 `flutter.sdk` 由 Flutter 自動產生。Flutter 版本以 [CI 設定](.github/workflows/ci.yml)為準。
 
 **第一次設定與執行**
 
@@ -52,13 +52,23 @@
 git clone https://github.com/bennytsai1234/Night-Reader.git
 cd Night-Reader
 git config core.hooksPath .githooks   # commit 前檢查格式、push 前跑 flutter analyze、簽出後補 sqlite3.dll
-flutter pub get
-flutter run                            # 接上手機或模擬器；開發版套件名 com.inkpage.reader.debug，和正式版並存
+bash tool/test-local.sh --prepare    # 第一次取得套件和 Android 測試函式庫，並跑一遍驗收
 ```
 
 `lib/**/*.g.dart`（Drift 產生的程式）已進版控，不手改；改了資料表或 DAO 用 `dart run build_runner build` 重新產生，CI 會檢查產生的結果和提交一致。
 
-**測試與檢查**：`tool/flutter_test.sh <測試檔或資料夾>` 只跑受影響的測試；`flutter analyze` 與 `dart format` 要乾淨。CI 在 PR 上跑受影響的測試、推上 `beta` 時跑全部，僅改 Markdown 或 `docs/` 時略過；發正式版前跑完整範圍，加上大量隨機操作與模擬器升級檢查。
+**在電腦上驗收**
+
+```sh
+bash tool/test-local.sh                      # 相依套件已備妥時離線執行
+bash tool/flutter_test.sh test/features/home # 只跑指定範圍
+HEAVY_TESTS=1 bash tool/test-local.sh        # 加入長時間操作，失敗時用 HEAVY_SEED 重播
+python3 -B tool/check_apk.py --apk 新版.apk --previous 前版.apk
+```
+
+- 本機驗收會讀寫暫存書庫，從空書架改偏好、匯入 TXT、翻到第二章，經過舊資料結構升級與重開，再檢查進度、正文與錯誤紀錄。原生視窗另在 Android API 24、32、33、37 的函式庫上驗證。另有規則逾時與續跑檢查，Linux 使用 QuickJS，macOS 使用 JavaScriptCore。
+- 安裝檔檢查可單獨執行，也可把相同參數交給 `tool/test-local.sh`。指定前版時，會核對兩份 APK 的簽署者與版本順序。只接受相同的一組簽署者，同版本號可以覆蓋。這些檢查不會安裝 App，無法判斷特定系統的安裝提示、原生啟動或螢幕實際顯示時間。
+- `flutter analyze` 與 `dart format` 要乾淨。CI 在 PR 上跑受影響的測試、推上 `beta` 時跑全部，僅改 Markdown 或 `docs/` 時略過。發正式版前跑完整範圍，並另核對上個正式版的更新條件。
 
 **本機建 APK（只做驗證，不是發布）**：`flutter build apk --release --split-per-abi --target-platform android-arm64`。沒有簽章金鑰時，release 會退回用 debug 金鑰簽，不能當正式版發。
 

@@ -12,7 +12,7 @@ import 'dart:convert';
 import 'dart:io';
 
 /// 測試不會用到的檔。有測試寫到它的路徑時仍算受影響。
-final _unrelated = RegExp(r'\.md$|^docs/|^website/|^\.maestro/|^LICENSE$');
+final _unrelated = RegExp(r'\.md$|^docs/|^website/|^LICENSE$');
 
 final _directive = RegExp(
   r'''^\s*(?:import|export|part)\s+(?!of\b)([^;]+);''',

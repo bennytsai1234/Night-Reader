@@ -38,6 +38,19 @@ android {
     compileSdk = 37
     ndkVersion = "28.2.13676358"
 
+    testOptions {
+        unitTests.all {
+            // Robolectric needs JDK 21 file descriptors for Android 16 and later.
+            it.jvmArgs("--add-exports=java.base/jdk.internal.access=ALL-UNNAMED")
+            it.javaLauncher.set(javaToolchains.launcherFor {
+                languageVersion.set(JavaLanguageVersion.of(21))
+            })
+            providers.gradleProperty("localAndroidSdks").orNull?.let { directory ->
+                it.systemProperty("robolectric.dependency.dir", directory)
+            }
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -104,6 +117,9 @@ flutter {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.17")
+
     // 安裝後讓系統照 src/main/baseline-prof.txt 預先編譯開 App 與觸控的程式；
     // 不經 Google Play 安裝（直接裝 APK）時由它寫入。
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
