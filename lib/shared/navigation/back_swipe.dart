@@ -69,7 +69,7 @@ class _ReleaseCurve extends Curve {
 /// 直接套用的話頁面停幾格、跳一下，看起來像掉到 60 或 30 幀。[progress] 照
 /// Flutter 觸控重新取樣（[GestureBinding.resamplingEnabled]）的做法：取
 /// [_delay] 之前那一刻，在前後兩筆進度之間內插。呼叫端拖曳中每一格讀一次。
-/// App 自己的左緣拖曳走觸控事件，已經經過同樣的取樣。
+/// App 自己的左緣拖曳走觸控事件，每一格已經有位置。
 class PredictiveBackTracker {
   /// 與 Flutter 觸控重新取樣的預設延遲相同（`GestureBinding.samplingOffset`）。
   static const Duration _delay = Duration(milliseconds: 38);
