@@ -68,7 +68,7 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton_text.dart';
 import 'reader_menu.dart';
 import 'screenshot.dart';
 
-import '../../integration_test/reader_ready.dart' show visibleReaderBlocks;
+import 'reader_ready.dart' show visibleReaderBlocks;
 import 'picture_bytes.dart';
 
 const kBookUrl = 'https://www.example.com/book/1024/';
@@ -111,6 +111,12 @@ late AppDatabase _db;
 /// 每個測試都警告同一個資料庫類別開了好幾次，記憶體裡的資料庫也一直留著。
 AppDatabase? _openDb;
 
+/// 關檔失敗時不能接著測升級，否則資料可能還在前一次連線裡。
+Future<void> closeAppDatabase() async {
+  await _openDb?.close().timeout(const Duration(seconds: 10));
+  _openDb = null;
+}
+
 /// 這個測試的資料庫開在另一個 isolate（[setUpApp] 的 `databaseInIsolate`）。
 var _databaseInIsolate = false;
 
@@ -125,7 +131,10 @@ var _databaseInIsolate = false;
 Future<void> setUpApp({
   Map<String, Object> prefs = const {},
   bool databaseInIsolate = false,
+  // 需要關檔、升級、重開的旅程才注入磁碟上的資料庫。
+  NativeDatabase Function()? openDatabase,
 }) async {
+  assert(openDatabase == null || !databaseInIsolate);
   await getIt.reset();
   // 整個程式共用、存著 future 的東西，上一個測試留下的會在上一個測試的
   // zone 裡通知等的人，那個假時鐘已經沒人推動，這個測試開書就一直等不到
@@ -147,7 +156,7 @@ Future<void> setUpApp({
           await (await DriftIsolate.spawn(NativeDatabase.memory))
               .connect(singleClientMode: true),
         )
-      : AppDatabase.forTesting(NativeDatabase.memory());
+      : AppDatabase.forTesting(openDatabase?.call() ?? NativeDatabase.memory());
   getIt
     ..registerSingleton<Logger>(Logger(level: Level.off))
     ..registerSingleton<AppDatabase>(_db)

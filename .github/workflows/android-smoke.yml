@@ -1,28 +1,30 @@
 name: Android Smoke
 
-# 基本功能檢查：在 GitHub 的全新 Android 模擬器上，用 Maestro 照讀者的操作走一遍正式建置
-# 的 APK（.maestro/smoke.yaml、tool/android_smoke.sh）。全新的模擬器沒有讀者的資料，正式
-# 建置直接裝。發版流程（android-release.yml）建好 APK 後呼叫；手動執行時檢查最新已發布的
-# 那一版。
+# 安裝檔只在主機上驗簽、核對更新條件與內容。閱讀操作和資料升級由同一提交
+# 的 Flutter 測試把關，原生視窗行為則交給各版 Android 的測試函式庫。
 on:
   workflow_call:
     inputs:
+      release-ref:
+        description: 要驗證的原始碼
+        type: string
+        required: true
       previous-tag:
         description: 建置前已發布的版本
         type: string
         required: true
       apk-artifact:
-        description: 要檢查的 APK 所在的 artifact；先裝選定的前版進入書架，再蓋上這份
+        description: 待核對的 APK 所在的 artifact
         type: string
         required: true
       heavy:
-        description: 發正式版前的重型檢查：從上一個正式版帶著書架升級、隨機亂點
+        description: 另外核對上個正式版的更新條件
         type: boolean
         default: false
   workflow_dispatch:
     inputs:
       heavy:
-        description: 跑重型檢查，從上一個正式版升到最新已發布的那一版
+        description: 另核對上個正式版，並在目前原始碼上重播長時間操作
         type: boolean
         default: false
 
@@ -31,15 +33,16 @@ permissions:
 
 jobs:
   smoke:
-    name: Android emulator smoke test
+    name: APK and Android host tests
     runs-on: ubuntu-latest
-    # 平常 3～4 分鐘；模擬器卡住時別擋住後面排隊的發版。
     timeout-minutes: 30
 
     steps:
-      - name: Checkout
+      - name: Checkout host checks from the workflow revision
         uses: actions/checkout@v6
         with:
+          # 只有補發舊標籤才需要取得另一個提交的原生程式。
+          fetch-depth: ${{ inputs.release-ref && inputs.release-ref != github.sha && '0' || '1' }}
           persist-credentials: false
 
       - name: Download the APK to check
@@ -100,46 +103,59 @@ jobs:
         uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
 
-      - name: Install Maestro
+      - name: Verify signed APKs without installing them
         env:
-          MAESTRO_VERSION: "2.13.0"
+          HEAVY: ${{ inputs.heavy }}
         run: |
-          curl -fsSL "https://get.maestro.mobile.dev" | bash
-          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+          set -euo pipefail
+          args=(--apk "$RUNNER_TEMP/app.apk")
+          if [[ -n "$PREVIOUS_APK" ]]; then args+=(--previous "$PREVIOUS_APK"); fi
+          if [[ "$HEAVY" == true ]]; then args+=(--previous "$RUNNER_TEMP/stable.apk"); fi
+          python3 -B tool/test_check_apk.py
+          python3 -B tool/check_apk.py "${args[@]}"
 
-      - name: Enable KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-
-      # x86_64 的 Android 14 映像會轉譯 ARM，夜讀只有 arm64-v8a 的 APK 也裝得上、跑得動。
-      - name: Run on the emulator
-        uses: ReactiveCircus/android-emulator-runner@c9c93e6ba9c4194322e114c40970d5983d9a07cc # v2.38.0
-        env:
-          # 剛開好的模擬器上，Maestro 放到模擬器裡的元件常來不及啟動。
-          MAESTRO_DRIVER_STARTUP_TIMEOUT: "180000"
-          MAESTRO_CLI_NO_ANALYTICS: "1"
+      - name: Set up Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
-          api-level: 34
-          target: google_apis
-          arch: x86_64
-          disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          # 每一行各自執行，前一行失敗就停。重型最後跑：它以亂點收尾，畫面停在哪裡不一定。
-          script: |
-            bash tool/android_smoke.sh "$RUNNER_TEMP/app.apk" "$RUNNER_TEMP/smoke" "$PREVIOUS_APK"
-            if [ "${{ inputs.heavy }}" = true ]; then adb uninstall com.inkpage.reader && bash tool/android_heavy.sh "$RUNNER_TEMP/app.apk" "$RUNNER_TEMP/smoke" "$RUNNER_TEMP/stable.apk"; fi
+          flutter-version: "3.47.2"
+          channel: stable
+          cache: true
 
-      - name: Upload screenshots and logs
-        if: always()
+      - run: flutter pub get --enforce-lockfile
+      - name: Check Android API boundaries
+        working-directory: android
+        env:
+          RELEASE_REF: ${{ inputs.release-ref }}
+        run: |
+          set -euo pipefail
+          source_file=app/src/main/kotlin/com/inkpage/reader/WindowColors.kt
+          test -s app/src/test/java/com/inkpage/reader/WindowColorsTest.java
+          if [[ -n "$RELEASE_REF" && "$RELEASE_REF" != "$GITHUB_SHA" ]]; then
+            # 這個工作只做主機測試，不會打包。保留驗收工具，換入標籤裡受測的視窗程式。
+            git rev-parse --verify "$RELEASE_REF^{commit}" >/dev/null
+            if ! git cat-file -e "$RELEASE_REF:android/$source_file"; then
+              echo "::notice::補發版本尚無這套視窗配色，僅核對了 APK，未測配色。"
+              exit 0
+            fi
+            git show "$RELEASE_REF:android/$source_file" > "$source_file"
+            echo "測試補發版本的視窗配色 $RELEASE_REF"
+          fi
+          ./gradlew --max-workers=2 :app:testDebugUnitTest
+
+      # 發版時 verify 已跑同一份，手動單跑這個流程才需要在這裡重播。
+      - name: Replay reading and database upgrade
+        if: inputs.apk-artifact == ''
+        env:
+          HEAVY_TESTS: ${{ inputs.heavy && '1' || '' }}
+        run: flutter test --no-pub test/features/home/reader_journey_*_test.dart test/core/database/*_migration_test.dart
+
+      - name: Save test results on failure
+        if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: android-smoke
-          path: |
-            ${{ runner.temp }}/smoke/
-            ~/.maestro/tests/
+          path: build/app/test-results/testDebugUnitTest/
           if-no-files-found: ignore
           retention-days: 7

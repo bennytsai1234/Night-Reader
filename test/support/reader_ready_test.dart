@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/reader/text_view/overlay/reader_unavailable_message.dart';
 
-import '../../integration_test/reader_ready.dart';
+import 'reader_ready.dart';
 import 'reader_interaction.dart';
 
 void main() {

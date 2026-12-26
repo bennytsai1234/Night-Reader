@@ -256,3 +256,7 @@ jobs:
           fi
       - run: flutter analyze --no-pub
       - run: bash tool/pre_commit_test.sh
+      # 發版時由 android-smoke 用流程同版的工具檢查，待補發的舊提交可能還沒有這支。
+      - name: Check APK preflight rules
+        if: ${{ !inputs.ref }}
+        run: python3 -B tool/test_check_apk.py

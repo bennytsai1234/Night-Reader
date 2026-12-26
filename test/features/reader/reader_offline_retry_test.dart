@@ -9,7 +9,7 @@ import 'package:night_reader/features/reader/screen/offline_retry.dart';
 import 'package:night_reader/features/reader/screen/reader_page.dart';
 import 'package:night_reader/features/reader/text_view/overlay/reader_unavailable_message.dart';
 
-import '../../../integration_test/reader_ready.dart' show visibleReaderBlocks;
+import '../../support/reader_ready.dart' show visibleReaderBlocks;
 import '../../support/app_harness.dart';
 import '../../support/device_network.dart';
 import '../../support/navigation_budget.dart';
