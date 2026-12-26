@@ -7,10 +7,16 @@ final class _Binding extends AutomatedTestWidgetsFlutterBinding
     with NativeTouchBinding {
   int frames = 0;
 
+  /// 畫面的時鐘比觸控的快多少（iPhone 睡眠過後）。
+  Duration slept = Duration.zero;
+
+  @override
+  int get touchClockLag => slept.inMicroseconds;
+
   @override
   void handleBeginFrame(Duration? rawTimeStamp) {
     frames++;
-    super.handleBeginFrame(rawTimeStamp);
+    super.handleBeginFrame(rawTimeStamp == null ? null : rawTimeStamp + slept);
   }
 }
 
@@ -164,6 +170,27 @@ void main() {
       binding.handlePointerEvent(finger.cancel(timeStamp: now()));
       await tester.pumpAndSettle();
     });
+
+    testWidgets('手機睡眠過後，畫面與觸控的時鐘差很多也一樣跟手', (tester) async {
+      Future<List<double>> run(Duration slept) async {
+        binding.slept = slept;
+        addTearDown(() => binding.slept = Duration.zero);
+        await open(tester);
+        final path = <double>[];
+        // 快慢不一，往前推和照座標取的結果才分得出來。
+        for (var i = 0; i < 40; i++) {
+          await drag(tester, 1, i % 5 + 2);
+          path.add(controller.offset);
+        }
+        binding.handlePointerEvent(finger.cancel(timeStamp: now()));
+        await tester.pumpAndSettle();
+        await tester.pumpWidget(const SizedBox());
+        return path;
+      }
+
+      final awake = await run(Duration.zero);
+      expect(await run(const Duration(hours: 9)), awake);
+    }, variant: TargetPlatformVariant.mobile());
 
     testWidgets('停住再放開，不會自己滑出去', (tester) async {
       await open(tester);

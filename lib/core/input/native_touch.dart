@@ -1,3 +1,5 @@
+import 'dart:ffi';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
@@ -11,9 +13,14 @@ import 'package:flutter/widgets.dart';
 /// 還沒收到之後的座標時才往前推一小段。這裡收到的是系統一有就送來的觸控，
 /// 在畫這一格之前才取，不必等下一格。
 ///
-/// 按下與放開照送達的時間立刻處理，只有移動會等到下一格。
+/// 按下與放開照送達的時間立刻處理，只有移動會等到下一格。Android 與 iOS 共用。
 mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
   final Map<int, TouchTrack> _tracks = <int, TouchTrack>{};
+  int _clockLag = 0;
+
+  /// 觸控的時鐘比畫面的慢多少微秒。每次按下讀一次。
+  @protected
+  int get touchClockLag => 0;
 
   @override
   void handlePointerEvent(PointerEvent event) {
@@ -23,6 +30,7 @@ mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
     }
     switch (event) {
       case PointerDownEvent():
+        _clockLag = touchClockLag;
         _tracks[event.pointer] = TouchTrack(event);
       case PointerMoveEvent():
         final track = _tracks[event.pointer];
@@ -50,7 +58,9 @@ mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
       // 引擎給的是這一格預計顯示的時刻，比開始畫的時刻晚一個週期。
       final rate = platformDispatcher.implicitView?.display.refreshRate ?? 0;
       final start =
-          rawTimeStamp.inMicroseconds - 1000000 ~/ (rate > 0 ? rate : 60);
+          rawTimeStamp.inMicroseconds -
+          1000000 ~/ (rate > 0 ? rate : 60) -
+          _clockLag;
       var waiting = false;
       for (final track in _tracks.values.toList(growable: false)) {
         final event = track.sample(start);
@@ -185,4 +195,23 @@ final class NightReaderBinding extends WidgetsFlutterBinding
 
   /// 啟動失敗後重試會再呼叫，只建立一次。
   static void ensureInitialized() => _instance ??= NightReaderBinding();
+
+  @override
+  int get touchClockLag => Platform.isIOS ? appleSleepTime() : 0;
 }
+
+/// Apple 裝置開機後睡眠了多少微秒。
+///
+/// iOS 引擎的畫面時間算進睡眠（`mach_continuous_time`），`UITouch.timestamp`
+/// 不算；不扣掉的話，手機睡過之後每一筆觸控看起來都晚到很久。
+int appleSleepTime() {
+  // <time.h> 的 CLOCK_MONOTONIC_RAW 與 CLOCK_UPTIME_RAW，只差在算不算睡眠。
+  final awake = _appleClock(8);
+  return math.max(0, _appleClock(4) - awake) ~/ 1000;
+}
+
+final int Function(int) _appleClock = DynamicLibrary.process()
+    .lookupFunction<Uint64 Function(Uint32), int Function(int)>(
+      'clock_gettime_nsec_np',
+      isLeaf: true,
+    );

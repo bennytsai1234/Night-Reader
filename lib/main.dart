@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:night_reader/core/app_lock/app_lock.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/shared/widgets/app_lock_scope.dart';
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
@@ -125,12 +124,7 @@ void main() {
 }
 
 Future<void> _startApp() async {
-  if (defaultTargetPlatform == TargetPlatform.android) {
-    NightReaderBinding.ensureInitialized();
-  } else {
-    WidgetsFlutterBinding.ensureInitialized();
-    GestureBinding.instance.resamplingEnabled = true;
-  }
+  NightReaderBinding.ensureInitialized();
   AppLog.i('WidgetsFlutterBinding Initialized');
   // 啟動失敗後的重試會再跑一次 _startApp；授權只註冊一次，授權頁才不會重複。
   if (!_punctLicenseRegistered) {
