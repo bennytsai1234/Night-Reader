@@ -219,6 +219,32 @@ void main() {
       await tester.pumpAndSettle();
     });
 
+    testWidgets('手指微微晃動，在長按門檻前放開，不算長按', (tester) async {
+      var taps = 0, holds = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => taps++,
+            onLongPress: () => holds++,
+          ),
+        ),
+      );
+      const at = Offset(200, 300);
+      final finger = TestPointer(tester.nextPointer);
+      binding
+        ..handlePointerEvent(finger.addPointer(location: at))
+        ..handlePointerEvent(finger.down(at, timeStamp: now()));
+      await tester.pump(kLongPressTimeout - const Duration(milliseconds: 4));
+      binding
+        ..handlePointerEvent(
+          finger.move(at + const Offset(0, 2), timeStamp: now()),
+        )
+        ..handlePointerEvent(finger.up(timeStamp: now()));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect((taps, holds), (1, 0));
+    });
+
     testWidgets('放手還沒走完就再按下，接得住', (tester) async {
       await open(tester);
       await drag(tester, 30, 20);

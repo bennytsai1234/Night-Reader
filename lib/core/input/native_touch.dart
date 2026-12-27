@@ -13,7 +13,8 @@ import 'package:flutter/widgets.dart';
 /// 都晚一大段。這裡收到的是系統一有就送來的觸控，在畫這一格之前才取。
 ///
 /// 按下照送達的時間立刻處理。放開時手指走過的路還沒畫完，就接著一格一格
-/// 走完再放開，不一次補上。Android 與 iOS 共用。
+/// 走完再放開，不一次補上。還不算拖動的輕點與長按沒有路要走，放開不等。
+/// Android 與 iOS 共用。
 mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
   final Map<int, TouchTrack> _tracks = <int, TouchTrack>{};
 
@@ -46,7 +47,7 @@ mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
         return;
       case PointerUpEvent() || PointerCancelEvent() when track != null:
         track.rest.add(event);
-        if (framesEnabled && track.hasLater) {
+        if (framesEnabled && track.hasLater && track.reach > _slop) {
           scheduleFrame();
         } else {
           _end(track);
@@ -59,6 +60,13 @@ mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
         }
     }
     super.handlePointerEvent(event);
+  }
+
+  /// 手指離開按下的地方多遠才算拖動。
+  double get _slop {
+    final view = platformDispatcher.implicitView;
+    if (view == null) return kTouchSlop;
+    return DeviceGestureSettings.fromView(view).touchSlop ?? kTouchSlop;
   }
 
   /// 走到最後的位置，送出放開與之後的事件。
@@ -98,6 +106,7 @@ mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
 final class TouchTrack {
   TouchTrack(PointerDownEvent down)
     : pointer = down.pointer,
+      _start = down.position,
       _path = [(_time(down), down.position)],
       _sentAt = _time(down),
       _sent = down.position;
@@ -109,6 +118,10 @@ final class TouchTrack {
   static const int _clockLimit = 100000;
 
   final int pointer;
+  final Offset _start;
+
+  /// 手指離開按下的地方最遠多少。
+  double reach = 0;
 
   /// 放開與之後的事件，走完才送。
   final List<PointerEvent> rest = [];
@@ -134,6 +147,7 @@ final class TouchTrack {
       _path.add((time, event.position));
     }
     _latest = event;
+    reach = math.max(reach, (event.position - _start).distance);
   }
 
   /// 在 [frame] 開始畫的這一格該送出的移動。沒有新的觸控時不送。
