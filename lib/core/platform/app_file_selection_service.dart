@@ -23,6 +23,10 @@ class AppFileSelectionService {
     allowedExtensions: ['txt', 'epub', 'cbz', 'zip'],
   );
 
+  static const _font = _FileSelectionSpec(
+    allowedExtensions: ['ttf', 'otf', 'ttc', 'otc'],
+  );
+
   static const _bookshelfImport = _FileSelectionSpec(
     allowedExtensions: ['json'],
   );
@@ -59,6 +63,14 @@ class AppFileSelectionService {
     return (paths: paths, rejected: rejected);
   }
 
+  // 有些選檔器不認得 OTC，限定檔案類型會連點都不能點。
+  // 選完檢查副檔名，匯入時再檢查字型內容。
+  Future<String?> pickFontPath() => _pickPath(
+    _font,
+    filterInPicker: false,
+    unsupported: '請選 TTF、OTF、TTC 或 OTC 字型檔',
+  );
+
   Future<String?> pickBookshelfImportPath() => _pickPath(_bookshelfImport);
 
   Future<String?> pickBackupArchivePath() => _pickPath(_backupArchive);
@@ -67,16 +79,25 @@ class AppFileSelectionService {
 
   /// 一次選一個檔的匯入。選到的檔還是要照副檔名再驗一次：系統選檔器的
   /// 篩選不是界線。
-  Future<String?> _pickPath(_FileSelectionSpec spec) async {
+  Future<String?> _pickPath(
+    _FileSelectionSpec spec, {
+    bool filterInPicker = true,
+    String? unsupported,
+  }) async {
     final picker = _picker ?? _pickFiles;
     final result = await picker(
-      type: FileType.custom,
-      allowedExtensions: List.unmodifiable(spec.allowedExtensions),
+      type: filterInPicker ? FileType.custom : FileType.any,
+      allowedExtensions: filterInPicker
+          ? List.unmodifiable(spec.allowedExtensions)
+          : const [],
       allowMultiple: false,
     );
     if (result == null || result.files.isEmpty) return null;
     final path = result.files.first.path;
-    if (path == null || path.isEmpty || !_allowed(spec, path)) return null;
+    if (path == null || path.isEmpty || !_allowed(spec, path)) {
+      if (unsupported != null) throw FormatException(unsupported);
+      return null;
+    }
     return path;
   }
 

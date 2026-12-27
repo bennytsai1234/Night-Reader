@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:night_reader/core/app_lock/app_lock.dart';
+import 'package:night_reader/core/fonts/font_library.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/glass/tab_bar_look.dart';
 import 'package:flutter/rendering.dart';
@@ -311,6 +312,7 @@ class _MainPageState extends State<MainPage>
     // 回到前景抓別台的改動；退到背景把這台的改動（例如剛改的設定）送上去。
     if (!_launchWorkStarted) return;
     if (state == AppLifecycleState.resumed) {
+      unawaited(FontLibrary.instance.refreshPhoneFont());
       SyncService.instance.syncAfterResume();
     } else if (state == AppLifecycleState.paused) {
       SyncService.instance.syncBeforeBackground();

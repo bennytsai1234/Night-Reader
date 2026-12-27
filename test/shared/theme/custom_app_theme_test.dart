@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
@@ -70,7 +71,7 @@ void main() {
       }
     }
 
-    expectFonts(build(), 'Roboto');
+    expectFonts(build(), 'sans-serif');
     expectFonts(
       buildAppTheme(AppStyle.paper, Brightness.light, fontFamily: 'TestKai'),
       'TestKai',
@@ -85,5 +86,27 @@ void main() {
     expect(a, b);
     expect(a.hashCode, b.hashCode);
     expect(a, isNot(const AppPageTransitionsBuilder(AppPageTransition.zoom)));
+  });
+
+  test('iPhone 用平台原有字族，匯入後深淺兩色的介面都沿用臺灣標點', () {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final platform = Typography.material2021(platform: TargetPlatform.iOS);
+    for (final brightness in Brightness.values) {
+      final system = build(brightness: brightness).textTheme.bodyMedium!;
+      expect(system.fontFamilyFallback, [
+        platform.black.bodyMedium!.fontFamily,
+      ]);
+      final custom = buildAppTheme(
+        AppStyle.plain,
+        brightness,
+        fontFamily: 'TestImported',
+      );
+      expect(
+        custom.textTheme.bodyMedium!.fontFamily,
+        AppTextStyles.punctuationFontFamily,
+      );
+      expect(custom.textTheme.bodyMedium!.fontFamilyFallback, ['TestImported']);
+    }
   });
 }

@@ -80,12 +80,12 @@ class ReaderSettingsController extends ChangeNotifier {
 
   FontLibrary get _fonts => FontLibrary.instance;
 
-  /// 字型下載好、註冊了：正文照新的字族重排。
+  /// 手機、App 或個別選擇的字型有變時，讓正文用新的字族重排。
   void _onFontsChanged() {
     if (!_disposed) notifyListeners();
   }
 
-  /// 正文目前用的字族；選的字型還不能用時是 null（系統字型）。
+  /// 正文目前用的字族。選的字型還不能用時，先跟隨手機。
   String? get readerFontFamily => _fonts.familyOf(readerFont);
 
   static const double minAutoPageSpeed = ReaderPrefsRepository.minAutoPageSpeed;
@@ -175,6 +175,7 @@ class ReaderSettingsController extends ChangeNotifier {
         _contentSettingsGeneration += 1;
       }
       _initFromCache(snapshot);
+      unawaited(_fonts.ensure(readerFont));
       ChineseDisplay.mode.value = chineseConvert;
     } catch (error, stackTrace) {
       // 讀不到就沿用目前的值。

@@ -470,8 +470,8 @@ abstract final class ReaderSettings {
   /// 正文、標題與頁首頁尾的字型（ADR 0045）。
   static final readerFont = _text<AppFont>(
     PreferKey.readerFont,
-    () => AppFont.system,
-    parse: AppFont.fromStorage,
+    () => AppFont.followApp,
+    parse: AppFont.forReader,
     encode: (value) => value.id,
   );
 

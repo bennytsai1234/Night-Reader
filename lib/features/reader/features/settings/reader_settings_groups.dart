@@ -222,6 +222,7 @@ class ReaderSettingsGroups {
             select: () => settings.readerFont,
             builder: (context, font) => AppFontPickerRow(
               title: '字型',
+              forReader: true,
               value: font,
               onChanged: settings.setReaderFont,
             ),

@@ -359,7 +359,7 @@ void main() {
     final settings = ReaderSettingsController();
     var notified = 0;
     settings.addListener(() => notified++);
-    expect(settings.readerFont, AppFont.system);
+    expect(settings.readerFont, AppFont.followApp);
     expect(settings.readerFontFamily, isNull);
 
     settings.setReaderFont(AppFont.wenkaiTc);
@@ -384,7 +384,7 @@ void main() {
 
     settings.resetTypography();
     await pumpEventQueue();
-    expect(settings.readerFont, AppFont.system);
+    expect(settings.readerFont, AppFont.followApp);
     expect(settings.readerFontFamily, isNull);
     expect(settings.isTypographyChoicesDefault, isTrue);
     settings.dispose();

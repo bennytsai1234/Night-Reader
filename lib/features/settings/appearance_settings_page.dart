@@ -185,7 +185,8 @@ class AppearanceSettingsPage extends StatelessWidget {
                 ),
               ),
               AppFontPickerRow(
-                title: '介面字型',
+                title: 'App 字型',
+                inUse: themeSettings.fontInUse,
                 value: themeSettings.uiFont,
                 onChanged: themeSettings.setUiFont,
               ),

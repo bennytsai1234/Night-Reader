@@ -1,11 +1,11 @@
 /// 正文與 App 介面可選的字型（ADR 0045）。
 ///
-/// [system] 是手機自己的字型（原本的樣子）；其他的選了才下載，檔案固定在
-/// 某一版，下載後照 [AppFontFile.sha256] 核對，對不上就不用。只下載標準粗細，
-/// 要粗的地方由排版引擎合成。
-enum AppFont {
-  system('system', '系統字型', null),
-  notoSerifTc(
+/// 正文可跟隨 App，也能另選。下載的字型固定版本，匯入的用內容識別，
+/// 偏好設定與同步不記檔名、手機路徑或字型檔本身。
+final class AppFont {
+  static const followApp = AppFont._('app', '跟隨 App', null);
+  static const system = AppFont._('system', '跟隨手機', null);
+  static const notoSerifTc = AppFont._(
     'notoSerifTc',
     '思源宋體',
     AppFontFile(
@@ -20,8 +20,8 @@ enum AppFont {
       sha256:
           '63515eb0622d589a2f4062e8757c598b3da3bffd053f69abd181c210158ef10c',
     ),
-  ),
-  wenkaiTc(
+  );
+  static const wenkaiTc = AppFont._(
     'wenkaiTc',
     '霞鶩文楷',
     AppFontFile(
@@ -36,16 +36,37 @@ enum AppFont {
     ),
   );
 
-  const AppFont(this.id, this.label, this.file);
+  static const values = [system, notoSerifTc, wenkaiTc];
+
+  const AppFont._(this.id, this.label, this.file);
+
+  AppFont.imported(String digest) : this._('local-$digest', '匯入的字型', null);
+
+  bool get isImported => id.startsWith('local-');
+
+  @override
+  bool operator ==(Object other) => other is AppFont && id == other.id;
+
+  @override
+  int get hashCode => id.hashCode;
 
   /// 存進偏好設定的值，不得更改。
   final String id;
   final String label;
 
-  /// 要下載的檔案；[system] 是 null。
+  /// 只有 App 提供下載的字型有這份資料。
   final AppFontFile? file;
 
+  /// 尚未單獨選過正文時跟隨 App。原本明選的「系統字型」仍跟隨手機。
+  static AppFont forReader(String? id) =>
+      id == null || id == followApp.id ? followApp : fromStorage(id);
+
+  static final _localId = RegExp(r'^local-[a-f0-9]{64}$');
+
   static AppFont fromStorage(String? id) {
+    if (id != null && _localId.hasMatch(id)) {
+      return AppFont._(id, '匯入的字型', null);
+    }
     for (final font in values) {
       if (font.id == id) return font;
     }

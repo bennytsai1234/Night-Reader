@@ -72,7 +72,7 @@ void main() {
       'appearance_language': look(['介面語言']),
       'appearance_transition': look(['換頁動畫']),
       'appearance_tab_bar': look(['分頁列']),
-      'appearance_font': look(['介面字型']),
+      'appearance_font': look(['App 字型']),
       'tts': voice(),
       'tts_engine': voice(['語音引擎']),
       'backup': page(() => const BackupSyncPage()),

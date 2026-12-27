@@ -171,7 +171,13 @@ TextTheme _uiFonts(String? uiFont) {
       .black;
   TextStyle font(TextStyle? style) => TextStyle(
     fontFamily: AppTextStyles.punctuationFontFamily,
-    fontFamilyFallback: [?(uiFont ?? style?.fontFamily)],
+    // Android 的介面和正文用同一個平台預設字族，避免指定固定的西文字型。
+    fontFamilyFallback: [
+      ?(uiFont ??
+          (defaultTargetPlatform == TargetPlatform.android
+              ? 'sans-serif'
+              : style?.fontFamily)),
+    ],
   );
   return TextTheme(
     displayLarge: font(platform.displayLarge),
