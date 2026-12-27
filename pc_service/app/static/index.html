@@ -109,9 +109,16 @@
         <div class="page-head">
           <div>
             <h2>重复管理</h2>
-            <p class="muted">按 SHA-256 精确文件、规范化文本指纹、规范化书名与作者识别重复。不会删除任何源文件，可手动指定保留版本。</p>
+            <p class="muted">按 SHA-256 精确文件、规范化文本指纹、规范化书名与作者识别重复。自动清理会按内容完整度、格式（EPUB > TXT）、质量、元数据完整度与大小确定性选出最佳副本，保留一本并删除其余副本与孤立文件；歧义组在配置 AI 后用紧凑元数据辅助选择。</p>
           </div>
           <button id="btn-reload-dup" class="btn">刷新</button>
+        </div>
+        <div class="card">
+          <div class="form-actions">
+            <button id="btn-dedupe-dryrun" class="btn">预览清理（Dry-run）</button>
+            <button id="btn-dedupe-run" class="btn primary">自动清理重复</button>
+          </div>
+          <div id="dedupe-status" class="muted small"></div>
         </div>
         <div id="duplicates-container"></div>
       </section>
@@ -139,6 +146,8 @@
         <div class="card scan-options">
           <label class="check-row"><input id="scan-delete-originals" type="checkbox"> 入库并校验后删除源文件</label>
           <span class="small muted">仅在书库提交且校验通过后删除扫描文件夹内的原文件；失败、跳过或压缩包内有失败成员时保留。默认关闭。</span>
+          <label class="check-row"><input id="scan-auto-dedupe" type="checkbox"> 扫描后自动清理重复（保留最佳副本并删除其余副本）</label>
+          <span class="small muted">扫描整理完成后自动运行去重清理并回收孤立 blob；默认关闭。</span>
         </div>
         <div class="card add-folder-card">
           <input id="folder-path-input" type="text" placeholder="例如 D:\Books 或 C:\Users\你\Documents\小说">
@@ -155,13 +164,13 @@
         <div class="page-head">
           <div>
             <h2>设置</h2>
-            <p class="muted">AI 辅助分类默认关闭。启用后只发送书名、作者、简介与元数据，绝不发送全文；未配置服务时不启用。</p>
+            <p class="muted">AI 辅助默认关闭。启用后只发送书名、作者、简介片段与元数据（分类或重复歧义裁决），绝不发送全文；未配置服务时不启用，重复清理退回确定性评分。</p>
           </div>
         </div>
         <div class="settings-grid">
           <div class="card settings-card">
-            <h3>AI 分类（可选）</h3>
-            <label class="check-row"><input type="checkbox" id="ai-enabled"> 启用 AI 分类</label>
+            <h3>AI 辅助（可选）</h3>
+            <label class="check-row"><input type="checkbox" id="ai-enabled"> 启用 AI 分类与重复歧义裁决</label>
             <label>API Base URL<input id="ai-base-url" type="text" placeholder="https://api.example.com/v1"></label>
             <label>模型<input id="ai-model" type="text" placeholder="例如 deepseek-chat"></label>
             <label>API Key<input id="ai-api-key" type="password" placeholder="留空表示保持现有密钥不变"></label>
@@ -185,6 +194,7 @@
           </div>
           <div class="card settings-card">
             <h3>局域网传书与防火墙</h3>
+            <div id="lan-status" class="muted small">正在检查监听地址…</div>
             <p>服务默认监听 <code>0.0.0.0</code>（覆盖局域网与本机），端口默认 <code>8765</code>。二维码与深链使用本机局域网 IP；可在启动时用 <code>--public-base-url</code> 覆盖。</p>
             <p>首次启动 Windows 会弹出防火墙提示，请允许 <strong>专用网络</strong> 入站；若没有弹窗，请以管理员身份在 PowerShell 执行：</p>
             <pre class="code-block">New-NetFirewallRule -DisplayName "Night Reader PC Service" -Direction Inbound -Protocol TCP -LocalPort 8765 -Profile Private -Action Allow</pre>

@@ -15,7 +15,8 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
-from .config import DIRECT_UPLOAD_FORMATS, Settings
+from .auto_dedupe import DedupeAlreadyRunning, DedupeManager, dedupe_status
+from .config import DIRECT_UPLOAD_FORMATS, Settings, network_diagnostics
 from .converter import ConversionError, convert_book_to_epub
 from .db import Database, row_to_dict, utcnow_iso
 from .dedupe import normalize_author, normalize_title, recompute_duplicates
@@ -181,12 +182,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     db = Database(settings.db_path)
     db.init()
     manager = ScanManager(db, settings, taxonomy)
+    auto_dedupe_manager = DedupeManager(db, settings)
 
     app = FastAPI(title="夜读 · PC 本地书库服务", version=__version__)
     app.state.settings = settings
     app.state.db = db
     app.state.taxonomy = taxonomy
     app.state.scan_manager = manager
+    app.state.auto_dedupe_manager = auto_dedupe_manager
 
     if STATIC_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -196,7 +199,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # ------------------------------------------------------------------
     @app.get("/api/health")
     def health() -> dict:
-        return {"status": "ok", "service": "night-reader-pc-library", "version": __version__}
+        payload = {
+            "status": "ok",
+            "service": "night-reader-pc-library",
+            "version": __version__,
+        }
+        payload.update(network_diagnostics(settings))
+        return payload
 
     @app.get("/", response_class=HTMLResponse)
     def index() -> Response:
@@ -379,6 +388,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def get_scan_settings() -> dict:
         return {
             "delete_originals": bool(settings.delete_originals),
+            "auto_dedupe": bool(settings.auto_dedupe),
             "workers": int(settings.scan_workers),
             "zstd_level": int(settings.zstd_level),
         }
@@ -389,6 +399,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return _err("invalid_payload", "请求内容必须是对象", 422)
         if "delete_originals" in payload:
             settings.delete_originals = bool(payload["delete_originals"])
+        if "auto_dedupe" in payload:
+            settings.auto_dedupe = bool(payload["auto_dedupe"])
         if "workers" in payload:
             try:
                 settings.scan_workers = max(1, min(32, int(payload["workers"])))
@@ -687,6 +699,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             summary = recompute_duplicates(conn)
             conn.commit()
         return summary
+
+    @app.get("/api/duplicates/auto")
+    def get_auto_dedupe_status() -> dict:
+        return dedupe_status(db, auto_dedupe_manager)
+
+    @app.post("/api/duplicates/auto")
+    def run_auto_dedupe_endpoint(
+        payload: dict | None = Body(default=None), sync: bool = False
+    ) -> Response:
+        payload = payload or {}
+        if not isinstance(payload, dict):
+            return _err("invalid_payload", "请求内容必须是对象", 422)
+        if manager.is_running():
+            return _err("scan_running", "扫描进行中，请稍后再清理重复", 409)
+        dry_run = bool(payload.get("dry_run", False))
+        vacuum = bool(payload.get("vacuum", False))
+        run_sync = bool(sync or payload.get("sync", False))
+        try:
+            result = auto_dedupe_manager.start(
+                dry_run=dry_run, vacuum=vacuum, sync=run_sync
+            )
+        except DedupeAlreadyRunning:
+            return _err("dedupe_running", "自动去重正在进行中", 409)
+        return JSONResponse(result, status_code=200 if run_sync else 202)
 
     @app.get("/api/stats")
     def stats() -> dict:

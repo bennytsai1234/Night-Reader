@@ -89,11 +89,17 @@ function bindEvents() {
   if (scanFolderPage) scanFolderPage.addEventListener("click", () => startScan());
   const deleteOriginals = $("#scan-delete-originals");
   if (deleteOriginals) deleteOriginals.addEventListener("change", saveScanSettings);
+  const autoDedupe = $("#scan-auto-dedupe");
+  if (autoDedupe) autoDedupe.addEventListener("change", saveScanSettings);
 
   const reloadScans = $("#btn-reload-scans");
   if (reloadScans) reloadScans.addEventListener("click", loadScans);
   const reloadDup = $("#btn-reload-dup");
   if (reloadDup) reloadDup.addEventListener("click", loadDuplicates);
+  const dedupeDryBtn = $("#btn-dedupe-dryrun");
+  if (dedupeDryBtn) dedupeDryBtn.addEventListener("click", () => startAutoDedupe(true));
+  const dedupeRunBtn = $("#btn-dedupe-run");
+  if (dedupeRunBtn) dedupeRunBtn.addEventListener("click", () => startAutoDedupe(false));
   const saveAi = $("#btn-save-ai");
   if (saveAi) saveAi.addEventListener("click", saveAiSettings);
   const compactBtn = $("#btn-compact");

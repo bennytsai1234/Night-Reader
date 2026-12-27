@@ -6,12 +6,18 @@ from pathlib import Path
 
 import uvicorn
 
-from app.config import Settings, detect_lan_ip
+from app.config import Settings, network_diagnostics
 from app.db import Database, utcnow_iso
 from app.main import create_app
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if hasattr(stream, "reconfigure"):
+                stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     parser = argparse.ArgumentParser(description="夜读 PC 本地书库服务")
     parser.add_argument("--host", default=None, help="监听地址，默认 0.0.0.0（局域网 + 本机）")
     parser.add_argument("--port", type=int, default=None, help="监听端口，默认 8765")
@@ -49,17 +55,19 @@ def main(argv: list[str] | None = None) -> int:
                 )
 
     app = create_app(settings)
-    lan = detect_lan_ip()
+    network = network_diagnostics(settings)
     print("", flush=True)
     print("夜读 · PC 本地书库服务", flush=True)
+    print(f"监听地址:   {network['listen_host']}:{network['listen_port']}", flush=True)
     print(f"本机访问:   http://127.0.0.1:{settings.port}", flush=True)
-    print(f"局域网访问: http://{lan}:{settings.port}", flush=True)
+    print(f"局域网访问: {network['lan_url']}", flush=True)
+    print(f"二维码域名: {network['public_base_url']}", flush=True)
     print(f"数据目录:   {settings.data_dir}", flush=True)
     print(f"书库容器:   {settings.db_path}", flush=True)
-    print(
-        "手机访问需要 Windows 防火墙允许 Python 在「专用网络」的入站连接（首次启动通常会弹窗）。",
-        flush=True,
-    )
+    if network["warning"]:
+        print(f"警告: {network['warning']}", file=sys.stderr, flush=True)
+    print(network["firewall"]["hint"], flush=True)
+    print(f"如需手动放行: {network['firewall']['powershell']}", flush=True)
     uvicorn.run(app, host=settings.host, port=settings.port, log_level=args.log_level)
     return 0
 

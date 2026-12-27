@@ -316,12 +316,39 @@ async function loadScanSettings() {
   state.scanSettings = s;
   const cb = $("#scan-delete-originals");
   if (cb) cb.checked = !!s.delete_originals;
+  const autoDedupe = $("#scan-auto-dedupe");
+  if (autoDedupe) autoDedupe.checked = !!s.auto_dedupe;
 }
 async function saveScanSettings() {
   const cb = $("#scan-delete-originals");
-  if (!cb) return;
-  const res = await api("/api/settings/scan", { method: "PUT", body: { delete_originals: cb.checked } });
-  if (!res.ok) { toast(res.error || "保存设置失败", "error"); cb.checked = !cb.checked; return; }
+  const autoDedupe = $("#scan-auto-dedupe");
+  if (!cb && !autoDedupe) return;
+  const payload = {
+    delete_originals: cb ? cb.checked : !!(state.scanSettings && state.scanSettings.delete_originals),
+    auto_dedupe: autoDedupe ? autoDedupe.checked : !!(state.scanSettings && state.scanSettings.auto_dedupe),
+  };
+  const res = await api("/api/settings/scan", { method: "PUT", body: payload });
+  if (!res.ok) {
+    toast(res.error || "保存设置失败", "error");
+    if (cb) cb.checked = !cb.checked;
+    if (autoDedupe) autoDedupe.checked = !autoDedupe.checked;
+    return;
+  }
   state.scanSettings = res.data;
-  toast(cb.checked ? "已开启：入库校验后删除源文件" : "已关闭：保留源文件", "success");
+  toast("扫描设置已保存", "success");
+}
+
+/* ---------- Network diagnostics ---------- */
+async function loadNetworkStatus() {
+  const el = $("#lan-status");
+  if (!el) return;
+  const res = await api("/api/health");
+  if (!res.ok) { el.textContent = "无法读取服务监听状态。"; return; }
+  const h = res.data;
+  const warning = h.warning ? `<div class="warning-text">${esc(h.warning)}</div>` : "";
+  const fw = h.firewall || {};
+  el.innerHTML = `当前监听：<code>${esc(h.listen_host)}:${esc(h.listen_port)}</code> · ` +
+    `局域网地址：<code>${esc(h.lan_url || "")}</code> · 二维码地址：<code>${esc(h.public_base_url || "")}</code>` +
+    warning +
+    `<div>${esc(fw.hint || "若手机无法打开扫码页面，请检查防火墙 TCP 端口入站设置。")}</div>`;
 }

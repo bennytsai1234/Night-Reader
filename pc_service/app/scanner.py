@@ -262,6 +262,29 @@ class Scanner:
         report["categories_filled"] = int(enrich_stats.get("categories_filled") or 0)
         report["enrich"] = enrich_stats
 
+        if self.settings.auto_dedupe:
+            self._emit({"phase": "deduplicating", "processed": 0, "total": 0, "current": "自动清理重复…"})
+
+            def auto_dedupe_progress(update: dict) -> None:
+                self._emit(
+                    {
+                        "phase": "deduplicating",
+                        "processed": int(update.get("processed") or 0),
+                        "total": int(update.get("total") or 0),
+                        "current": "自动清理重复",
+                    }
+                )
+
+            try:
+                from .auto_dedupe import run_auto_dedupe
+
+                report["auto_dedupe"] = run_auto_dedupe(
+                    self.db, self.settings, dry_run=False, progress_cb=auto_dedupe_progress
+                )
+            except Exception as exc:
+                logger.exception("auto dedupe failed")
+                report["auto_dedupe_error"] = str(exc)
+
         self._emit({"phase": "deduplicating", "processed": total, "total": total, "current": ""})
         with self.db.connect() as conn:
             dup_summary = recompute_duplicates(conn)
