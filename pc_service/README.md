@@ -35,7 +35,7 @@ python -m venv .venv
 .\start.ps1 --port 8765 --data-dir D:\NightReaderData --folder D:\Books --folder E:\Novels
 ```
 
-- `--host`：默认 `0.0.0.0`，只允许本机时用 `127.0.0.1`（此时手机无法连接）。
+- `--host`：默认 `0.0.0.0`，只允许本机时用 `127.0.0.1`（此时手机无法连接；启动日志与 `/api/health` 会明确警告「手机扫码无法访问」）。
 - `--port`：默认 `8765`。
 - `--data-dir`：服务数据目录，默认 `pc_service/.data`（放 `library.nrlib` 与可选的 `config.json`、`snapshots/`）。
 - `--library`：直接指定 `.nrlib` 书库容器路径（例如移动硬盘上的 `E:\NightReader\library.nrlib`）；默认 `<data-dir>/library.nrlib`。
@@ -100,13 +100,20 @@ New-NetFirewallRule -DisplayName "NightReader PC Library 8765" -Direction Inboun
 
 ## 去重规则
 
-扫描完成后对全库重新计算重复组（不删除任何记录与源文件）：
+扫描完成后对全库重新计算重复组：
 
 1. `sha256`：文件字节完全一致；
 2. `text_fingerprint`：规范化文本指纹一致（同书不同格式，例如 TXT 与 EPUB）；
-3. `title_author`：规范化书名 + 作者一致（书名去空白/标点/大小写后至少 2 个字符；作者缺失时只在双方都缺失时匹配）。
+3. `title_author`：规范化书名 + 作者一致（书名去空白/标点/大小写后至少 2 个字符；作者会去掉「作者：」前缀与「著/编/译」后缀，缺失或 Unknown 的作者仅在双方都缺失时匹配；若同一书名只有一个已知作者，缺失作者副本会归入该组）。
 
 EPUB 文本指纹会跳过导航/目录页；不同版本的前置页或插图说明仍可能让指纹不同，此时可由书名/作者规则或手动「设为保留版本」处理。
+
+### 自动去重清理
+
+- Web UI「重复管理」可先「预览清理（Dry-run）」或直接「自动清理重复」；也可用 `POST /api/duplicates/auto`（JSON：`{"dry_run": false, "vacuum": false, "sync": false}`，后台异步，`sync=true` 同步返回报告），状态与最近报告在 `GET /api/duplicates/auto`。扫描设置 `scan.auto_dedupe`（默认关闭，环境变量 `PC_SERVICE_AUTO_DEDUPE`）可在扫描后自动执行。
+- 每组按确定性评分选出最佳副本：内容完整度（字数/章节数/最新章节）、质量（文本编码、是否空文本/乱码/广告等质量标记）、元数据完整度（封面、分类、简介、作者、状态、字数）、格式优先级（有效 EPUB > TXT > CBZ > 其他可转换格式）、完整性与文件大小；同分保留较新记录，手动「设为保留版本」会锁定不被替换。
+- 配置 OpenAI 兼容 AI 后，仅在确定性评分接近的歧义组调用 AI 裁决（只发送候选 id、书名、作者、格式、大小、字数、章节数、最新章节、简介片段与质量标记，绝不发送全文/正文/路径）；响应必须是严格 JSON `{"chosen_id": <候选 id>}` 且属于该组，结果缓存于 `dedupe_ai_cache`。未配置 AI 时报告 `AI未配置` 并只用确定性评分；请求失败或返回非法结果也回退确定性评分。
+- 清理前确认保留副本与内容 blob 已提交；每批事务内删除其余书籍记录与关联传输 token，最后回收孤立 blob（可加 `vacuum=true` 压缩容器）。同一组永远至少保留一本；缺失 blob 的组整体跳过，不删除任何副本。操作记录到 `dedupe_runs` 并可重复执行（幂等）。
 
 重复组内自动选出「保留版本」（`is_primary=1`），其余记录保留并标记 `duplicate_of` 与 `dup_reasons`（`sha256`、`text_fingerprint`、`title_author`）。最佳格式优先级：`EPUB > TXT > CBZ > AZW3 > MOBI > FB2 > DOCX > PDF > 其他`，同格式再比较封面/简介/作者/字数/文件大小。Web UI「重复管理」可按组查看并手动「设为保留版本」（`primary_locked`，重扫后保持）。
 
@@ -136,7 +143,7 @@ EPUB 文本指纹会跳过导航/目录页；不同版本的前置页或插图�
 - 扫描时仅在规则结果为「未分类」时调用 AI；扫描结束后 `POST /api/library/enrich`（`use_ai=true`）可对仍为回退分类的书批量补充分类；规则命中不请求。
 - 无论 AI 是否配置，每本书最终都有分类：先结合目录名/文件名括号标签做规则匹配，仍未命中时归入 `其他`（不会保留「未分类」）。
 - **不发送全文、正文、文件路径或封面**；只发送书名、作者、简介（默认开启，最多 1500 字符）和元数据（主题、标签、系列、出版社、语言、文件名标签、状态）。`send_intro=false` 可不发简介；`send_metadata=false` 不发元数据。
-- 未配置（缺 base_url/api_key/model）、请求失败、返回非法分类时静默回退规则结果，不中断扫描。
+- 重复清理的 AI 歧义裁决同样只发送紧凑元数据（简介片段最多 300 字符），不发送全文或路径；`GET /api/health` 会返回监听地址、局域网 URL、回环地址警告与防火墙 TCP 端口提示。
 
 ## 存储容器与极致压缩
 

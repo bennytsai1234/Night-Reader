@@ -85,6 +85,13 @@ def test_real_server_startup_smoke(tmp_path: Path):
     base = f"http://127.0.0.1:{port}"
     try:
         _wait_health(base, proc)
+        status, _, body = _request(base + "/api/health")
+        assert status == 200
+        health = json.loads(body)
+        assert health["listen_host"] == "127.0.0.1"
+        assert health["loopback_only"] is True
+        assert "手机扫码无法访问" in health["warning"]
+        assert health["firewall"]["port"] == port
 
         status, headers, body = _request(base + "/")
         assert status == 200
@@ -130,7 +137,10 @@ def test_real_server_startup_smoke(tmp_path: Path):
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait(timeout=5)
+        stderr_text = ""
         if proc.stdout:
             proc.stdout.close()
         if proc.stderr:
+            stderr_text = proc.stderr.read()
             proc.stderr.close()
+        assert "手机扫码无法访问" in stderr_text

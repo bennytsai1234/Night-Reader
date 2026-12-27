@@ -155,7 +155,7 @@ def get_blob_bytes(conn: sqlite3.Connection, digest: str) -> bytes:
     return decompress_blob(row["codec"], row["data"])
 
 
-def gc_orphan_blobs(conn: sqlite3.Connection) -> int:
+def gc_orphan_blobs_detailed(conn: sqlite3.Connection) -> dict:
     # Read only hashes (covering primary-key index) instead of scanning the
     # multi-gigabyte blob data pages for a correlated NOT EXISTS subquery.
     referenced: set[str] = set()
@@ -165,15 +165,28 @@ def gc_orphan_blobs(conn: sqlite3.Connection) -> int:
         for value in row:
             if value:
                 referenced.add(str(value))
-    orphans = [str(row[0]) for row in conn.execute("SELECT hash FROM blobs") if str(row[0]) not in referenced]
+    orphans: list[tuple[str, int, int]] = []
+    for row in conn.execute("SELECT hash, raw_size, stored_size FROM blobs"):
+        digest = str(row[0])
+        if digest not in referenced:
+            orphans.append((digest, int(row[1] or 0), int(row[2] or 0)))
     deleted = 0
     for start in range(0, len(orphans), 500):
         chunk = orphans[start:start + 500]
+        hashes = [item[0] for item in chunk]
         cur = conn.execute(
-            "DELETE FROM blobs WHERE hash IN (%s)" % ",".join("?" for _ in chunk), chunk
+            "DELETE FROM blobs WHERE hash IN (%s)" % ",".join("?" for _ in hashes), hashes
         )
         deleted += cur.rowcount if cur.rowcount is not None else 0
-    return deleted
+    return {
+        "deleted": deleted,
+        "stored_bytes": sum(item[2] for item in orphans),
+        "raw_bytes": sum(item[1] for item in orphans),
+    }
+
+
+def gc_orphan_blobs(conn: sqlite3.Connection) -> int:
+    return int(gc_orphan_blobs_detailed(conn)["deleted"])
 
 
 def iter_blob_range(db_path: Path | str, digest: str, start: int = 0, length: int | None = None):

@@ -315,7 +315,7 @@ function renderDuplicates() {
     box.innerHTML = `<div class="empty-state"><h3>没有发现重复书籍</h3><p>扫描后会自动按 SHA-256、规范化文本指纹、书名与作者检测重复关系。</p></div>`;
     return;
   }
-  const summaryText = `共 ${groups.length} 组重复，涉及 ${groups.reduce((n, g) => n + g.members.length, 0)} 本书。保留最佳格式（EPUB > TXT > CBZ > 其他），不删除任何源文件。`;
+  const summaryText = `共 ${groups.length} 组重复，涉及 ${groups.reduce((n, g) => n + g.members.length, 0)} 本书。自动清理会保留每组最佳副本并删除其余副本；手动「设为保留版本」会锁定该副本。`;
   box.innerHTML = `<p class="muted" style="margin-bottom:12px">${esc(summaryText)}</p>` + groups.map((group) => `
     <div class="card dup-group">
       <div class="dup-group-head">
@@ -343,4 +343,65 @@ function renderDuplicates() {
     await Promise.all([loadStats(), loadBooks()]);
   }));
   $$("[data-dup-open]", box).forEach((btn) => btn.addEventListener("click", () => openBookDetail(Number(btn.dataset.dupOpen))));
+}
+
+function renderDedupeStatus(data) {
+  const el = $("#dedupe-status");
+  if (!el) return;
+  if (!data || data.status === "idle") {
+    el.textContent = "尚未运行自动清理。可先用 Dry-run 预览，再执行清理。";
+    return;
+  }
+  if (data.status === "running") {
+    el.innerHTML = `自动清理进行中：${esc(data.phase || "准备中")} ${Number(data.processed || 0)}/${Number(data.total || 0)}`;
+    return;
+  }
+  if (data.status !== "completed") {
+    el.innerHTML = `<span class="warning-text">自动清理失败：${esc(data.error || "未知错误")}</span>`;
+    return;
+  }
+  const r = data.report || data;
+  const mode = r.dry_run ? "预览（未删除）" : "已清理";
+  const deleted = r.dry_run ? (r.planned_deleted_books || 0) : (r.deleted_books || 0);
+  const saved = r.dry_run ? (r.estimated_saved_bytes || 0) : (r.saved_bytes || 0);
+  el.innerHTML = `${esc(mode)}完成 · 重复组 ${Number(r.groups_total || 0)} · 保留 ${Number(r.kept_books || r.groups_processed || 0)} 本 · ` +
+    `删除 ${Number(deleted)} 本 · 跳过 ${Number(r.groups_skipped || 0)} 组 · ` +
+    `回收空间 ${esc(fmtSize(saved))}（${esc(fmtSize(r.deleted_file_bytes || 0))} 逻辑体积） · ` +
+    `AI：${esc(r.ai_status || "")} · 耗时 ${Number(r.duration_seconds || 0).toFixed(1)}s`;
+}
+
+async function loadDedupeStatus() {
+  const res = await api("/api/duplicates/auto");
+  if (!res.ok) return;
+  renderDedupeStatus(res.data);
+}
+async function startAutoDedupe(dryRun) {
+  if (!dryRun) {
+    const ok = window.confirm("确认自动清理重复？每组保留评分最高的一本，删除其余副本与孤立 blob；本次操作不可撤销，请确认已有备份。");
+    if (!ok) return;
+  }
+  const dryBtn = $("#btn-dedupe-dryrun");
+  const runBtn = $("#btn-dedupe-run");
+  if (dryBtn) dryBtn.disabled = true;
+  if (runBtn) runBtn.disabled = true;
+  const res = await api("/api/duplicates/auto", { method: "POST", body: { dry_run: !!dryRun } });
+  if (dryBtn) dryBtn.disabled = false;
+  if (runBtn) runBtn.disabled = false;
+  if (!res.ok) { toast(res.error, "error"); return; }
+  toast(dryRun ? "已开始预览清理" : "已开始自动清理", "success");
+  renderDedupeStatus(res.data);
+  pollDedupeStatus();
+}
+async function pollDedupeStatus() {
+  clearTimeout(state.dedupePollTimer);
+  const res = await api("/api/duplicates/auto");
+  if (!res.ok) return;
+  renderDedupeStatus(res.data);
+  if (res.data.status === "running") {
+    state.dedupePollTimer = setTimeout(pollDedupeStatus, 1500);
+    return;
+  }
+  if (res.data.status === "completed") {
+    await Promise.all([loadDuplicates(), loadStats(), loadBooks()]);
+  }
 }

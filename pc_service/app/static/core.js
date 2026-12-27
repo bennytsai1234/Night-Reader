@@ -6,6 +6,7 @@ const DUP_REASON_LABELS = {
   sha256: "文件完全相同",
   text_fingerprint: "规范化文本相同",
   title_author: "书名与作者相同",
+  title_author_missing: "书名相同（作者缺失）",
 };
 const SKIP_REASON_LABELS = {
   password_protected: "密码保护，已跳过",
@@ -36,6 +37,7 @@ const state = {
   scans: [],
   currentScan: null,
   pollTimer: null,
+  dedupePollTimer: null,
   duplicates: [],
   aiSettings: null,
   scanStarting: false,
@@ -129,10 +131,10 @@ function switchView(view) {
   $$(".nav-btn").forEach((btn) => btn.classList.toggle("active", btn.dataset.view === view));
   $$(".view").forEach((sec) => sec.classList.toggle("active", sec.id === `view-${view}`));
   if (view === "library") { loadBooks(); }
-  if (view === "duplicates") loadDuplicates();
+  if (view === "duplicates") { loadDuplicates(); loadDedupeStatus(); }
   if (view === "scans") { loadScans(); pollScan(); }
   if (view === "folders") loadFolders();
-  if (view === "settings") { loadAiSettings(); loadLibraryInfo(); }
+  if (view === "settings") { loadAiSettings(); loadLibraryInfo(); loadNetworkStatus(); }
 }
 
 /* ---------- Stats & folders ---------- */
