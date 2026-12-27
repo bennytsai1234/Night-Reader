@@ -71,6 +71,8 @@ class PreferKey {
   static const String nextKeys = 'nextKeyCodes';
   static const String enableReview = 'enableReview';
   static const String bookshelfSort = 'bookshelfSort';
+  static const String shelfCategoryFilter = 'bookshelf_category_filter';
+  static const String shelfTagFilter = 'bookshelf_tag_filter';
 
   static const String bookExportFileName = 'bookExportFileName';
   static const String bookImportFileName = 'bookImportFileName';

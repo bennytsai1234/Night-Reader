@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:night_reader/core/engine/app_event_bus.dart';
+import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/database/dao/book_classification_dao.dart';
+import 'package:night_reader/core/network/network_availability.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
@@ -158,7 +160,7 @@ class BookshelfProvider extends BookshelfProviderBase
   bool _backfillCompleted = false;
 
   static const String _metadataBackfillKey = 'shelf.metadataBackfillVersion';
-  static const int _metadataBackfillVersion = 2;
+  static const int _metadataBackfillVersion = 3;
 
   /// 分類表/分類讀取不阻塞首屏；讀完有變再通知畫面，然後才啟動背景補全。
   Future<void> _afterShelfLoad({required bool notify}) async {
@@ -202,6 +204,12 @@ class BookshelfProvider extends BookshelfProviderBase
         snapshot,
         limit: snapshot.length,
         ignoreRecentCache: needsBackfill,
+        networkAllowed: () async {
+          if (!(prefs?.getBool(PreferKey.loadCoverOnlyWifi) ?? false)) {
+            return true;
+          }
+          return NetworkAvailability.isUnmetered();
+        },
         onProgress: (done, total) {
           if (!isDisposed) {
             metadataProgress.value = (done: done, total: total);

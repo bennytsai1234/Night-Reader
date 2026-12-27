@@ -37,6 +37,9 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
             savedSort < BookshelfSortMode.values.length
         ? BookshelfSortMode.values[savedSort]
         : BookshelfProviderBase.defaultSortMode;
+    categoryFilterId = prefs.getString(PreferKey.shelfCategoryFilter);
+    tagFilterId = prefs.getString(PreferKey.shelfTagFilter);
+    if (categoryFilterId != null && tagFilterId != null) tagFilterId = null;
     _readShelfSkeleton(prefs.getString(_skeletonKey));
   }
 
@@ -220,6 +223,7 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
     if (categoryFilterId == next) return;
     categoryFilterId = next;
     if (next != null) tagFilterId = null;
+    _saveClassificationFilterPrefs();
     notifyListeners();
   }
 
@@ -230,6 +234,7 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
     if (tagFilterId == next) return;
     tagFilterId = next;
     if (next != null) categoryFilterId = null;
+    _saveClassificationFilterPrefs();
     notifyListeners();
   }
 
@@ -237,7 +242,24 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
     if (categoryFilterId == null && tagFilterId == null) return;
     categoryFilterId = null;
     tagFilterId = null;
+    _saveClassificationFilterPrefs();
     notifyListeners();
+  }
+
+  void _saveClassificationFilterPrefs() {
+    final prefs = getIt<SharedPreferences>();
+    final categoryId = categoryFilterId;
+    final tag = tagFilterId;
+    if (categoryId == null) {
+      unawaited(prefs.remove(PreferKey.shelfCategoryFilter));
+    } else {
+      unawaited(prefs.setString(PreferKey.shelfCategoryFilter, categoryId));
+    }
+    if (tag == null) {
+      unawaited(prefs.remove(PreferKey.shelfTagFilter));
+    } else {
+      unawaited(prefs.setString(PreferKey.shelfTagFilter, tag));
+    }
   }
 
   /// 重讀分類表與每本書的分類；有變動時回到 true（呼叫端據此通知畫面）。
@@ -249,12 +271,17 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
         !_sameClassifications(classifications, nextClassifications);
     taxonomy = nextTaxonomy;
     classifications = nextClassifications;
+    final hadCategory = categoryFilterId;
+    final hadTag = tagFilterId;
     if (categoryFilterId != null &&
         taxonomy.categoryById(categoryFilterId) == null) {
       categoryFilterId = null;
     }
     if (tagFilterId != null && taxonomy.tagById(tagFilterId) == null) {
       tagFilterId = null;
+    }
+    if (categoryFilterId != hadCategory || tagFilterId != hadTag) {
+      _saveClassificationFilterPrefs();
     }
     if (changed) classificationRevision++;
     return changed;
@@ -421,6 +448,57 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
     if (!ok) return false;
     await loadBooks();
     return true;
+  }
+
+  /// 多選批次改分類與／或狀態：兩者都是使用者手動設定，寫入時鎖定，
+  /// 之後背景補全、PC 上傳與 AI 不覆蓋；改分類時保留原本的標籤。
+  /// 一次查詢更新狀態、一次批次寫入分類，不逐本重讀書架。
+  Future<int> batchEditShelfMetadata(
+    Iterable<String> urls, {
+    ShelfStatus? status,
+    bool updateCategory = false,
+    String? categoryId,
+  }) async {
+    final urlSet = urls.toSet();
+    final selected = [
+      for (final book in books)
+        if (urlSet.contains(book.bookUrl)) book,
+    ];
+    if (selected.isEmpty) return 0;
+    var updated = 0;
+    if (status != null) {
+      final updatedUrls = await metadataService.setShelfStatusForBooks(
+        selected,
+        status,
+      );
+      if (updatedUrls.isNotEmpty) {
+        for (var i = 0; i < books.length; i++) {
+          final book = books[i];
+          if (!updatedUrls.contains(book.bookUrl)) continue;
+          books[i] = book.copyWith(
+            shelfStatus: status.wireValue,
+            shelfStatusLocked: true,
+          );
+        }
+        updated = updatedUrls.length;
+      }
+    }
+    if (updateCategory) {
+      final saved = await metadataService.setCategoryForBooks(
+        selected,
+        categoryId,
+      );
+      if (saved.isNotEmpty) {
+        classifications = {...classifications, ...saved};
+        classificationRevision++;
+        if (saved.length > updated) updated = saved.length;
+      }
+    }
+    if (updated > 0) {
+      publishBooks();
+      notifyListeners();
+    }
+    return updated;
   }
 
   Future<void> setSortMode(BookshelfSortMode value) async {

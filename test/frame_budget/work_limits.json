@@ -20,6 +20,11 @@
     "第二輪 點「定位目前閱讀章節」": {"rebuilt": 1432, "painted": 697, "laidOut": 1284},
     "第二輪 目錄內甩動": {"rebuilt": 46, "painted": 198, "laidOut": 59}
   },
+  "bookshelf large shelf": {
+    "大書架 多選：全選": {"rebuilt": 12, "painted": 642, "laidOut": 39},
+    "大書架 批次面板：開啟": {"rebuilt": 24, "painted": 228, "laidOut": 13},
+    "大書架 批次：儲存": {"rebuilt": 1078, "painted": 947, "laidOut": 497}
+  },
   "bookshelf multi-select all": {
     "第一輪 多選：全選": {"rebuilt": 12, "painted": 535, "laidOut": 39},
     "第一輪 多選：全不選": {"rebuilt": 12, "painted": 530, "laidOut": 39},

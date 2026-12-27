@@ -43,6 +43,8 @@ class SettingsSync extends SyncKind {
     'bookshelf_unified_covers',
     PreferKey.shelfMergedList,
     PreferKey.bookshelfSort,
+    PreferKey.shelfCategoryFilter,
+    PreferKey.shelfTagFilter,
     'precision_search',
     'search_blocked_words',
     PreferKey.autoRefresh,

@@ -7,11 +7,13 @@ import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_group_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
+import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_classification.dart';
 import 'package:night_reader/core/models/book/book_group.dart';
 import 'package:night_reader/core/taxonomy/book_metadata_service.dart';
 import 'package:night_reader/core/taxonomy/book_taxonomy.dart';
+import 'package:night_reader/core/sync/settings_sync.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -186,4 +188,74 @@ void main() {
       expect(provider.shownBooks.map((b) => b.name), ['都市乙', '未分類丙']);
     },
   );
+
+  test(
+    'category and tag filters persist across restarts and reset to all',
+    () async {
+      final prefs = GetIt.instance<SharedPreferences>();
+      expect(SettingsSync.keys, contains(PreferKey.shelfCategoryFilter));
+      expect(SettingsSync.keys, contains(PreferKey.shelfTagFilter));
+
+      provider.setCategoryFilter('xuanhuan');
+      await Future<void>.delayed(Duration.zero);
+      expect(prefs.getString(PreferKey.shelfCategoryFilter), '玄幻');
+      expect(provider.shownBooks.map((b) => b.name), ['玄幻甲']);
+
+      BookshelfProvider restart() => BookshelfProvider(
+        keepBookDownloaded: (url, {hasNewChapters = false}) async {},
+        metadataService: BookMetadataService(
+          classificationDao: classificationDao,
+          bookDao: bookDao,
+          taxonomyLoader: () async => _taxonomy(),
+        ),
+      );
+
+      provider.dispose();
+      provider = restart();
+      await provider.loadBooks();
+      await provider.metadataReady;
+      expect(provider.activeCategoryFilter, '玄幻');
+      expect(provider.shownBooks.map((b) => b.name), ['玄幻甲']);
+
+      provider.setTagFilter('神医');
+      await Future<void>.delayed(Duration.zero);
+      expect(prefs.getString(PreferKey.shelfTagFilter), '神医');
+      expect(prefs.getString(PreferKey.shelfCategoryFilter), isNull);
+
+      provider.dispose();
+      provider = restart();
+      await provider.loadBooks();
+      await provider.metadataReady;
+      expect(provider.activeCategoryFilter, isNull);
+      expect(provider.activeTagFilter, '神医');
+      expect(provider.shownBooks.map((b) => b.name), ['都市乙']);
+
+      provider.clearClassificationFilters();
+      await Future<void>.delayed(Duration.zero);
+      expect(prefs.getString(PreferKey.shelfTagFilter), isNull);
+      expect(provider.shownBooks, hasLength(3));
+    },
+  );
+
+  test('stale persisted category is cleared after taxonomy load', () async {
+    final prefs = GetIt.instance<SharedPreferences>();
+    provider.setCategoryFilter('xuanhuan');
+    await Future<void>.delayed(Duration.zero);
+    await prefs.setString(PreferKey.shelfCategoryFilter, '已不存在的分類');
+
+    provider.dispose();
+    provider = BookshelfProvider(
+      keepBookDownloaded: (url, {hasNewChapters = false}) async {},
+      metadataService: BookMetadataService(
+        classificationDao: classificationDao,
+        bookDao: bookDao,
+        taxonomyLoader: () async => _taxonomy(),
+      ),
+    );
+    await provider.loadBooks();
+    await provider.metadataReady;
+    expect(provider.activeCategoryFilter, isNull);
+    expect(prefs.getString(PreferKey.shelfCategoryFilter), isNull);
+    expect(provider.shownBooks, hasLength(3));
+  });
 }

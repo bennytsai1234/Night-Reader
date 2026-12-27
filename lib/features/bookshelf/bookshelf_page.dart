@@ -29,6 +29,7 @@ import 'package:night_reader/features/bookshelf/local_book_update_prompt.dart';
 import 'package:night_reader/core/taxonomy/book_status_inference.dart';
 import 'package:night_reader/features/bookshelf/shelf_audit_sheet.dart';
 import 'package:night_reader/features/bookshelf/widgets/shelf_status_sheet.dart';
+import 'package:night_reader/features/bookshelf/widgets/shelf_batch_metadata_sheet.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_book_tiles.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_group_sheets.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_category_sheet.dart';
@@ -298,6 +299,21 @@ class _BookshelfPageState extends State<BookshelfPage>
     ];
     if (books.isEmpty) return;
     await _openBookGroups(provider, books, addOnly: true);
+  }
+
+  Future<void> _batchEditMetadata(BookshelfProvider provider) async {
+    final books = [
+      for (final book in provider.books)
+        if (_selectedUrls.contains(book.bookUrl)) book,
+    ];
+    if (books.isEmpty) return;
+    final updated = await showShelfBatchMetadataSheet(context, provider, books);
+    if (!mounted || updated == null) return;
+    if (_isMultiSelect) _exitEditMode();
+    if (updated <= 0) return;
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(SnackBar(content: UiText('已更新 $updated 本')));
   }
 
   @override
@@ -928,6 +944,11 @@ class _BookshelfPageState extends State<BookshelfPage>
               onPressed: enabled
                   ? () => _openSelectedBookGroups(provider)
                   : null,
+            ),
+            BookshelfToolbarAction(
+              label: '分類與狀態',
+              icon: Icons.category_outlined,
+              onPressed: enabled ? () => _batchEditMetadata(provider) : null,
             ),
             BookshelfToolbarAction(
               label: '刪除',

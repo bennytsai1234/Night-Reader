@@ -591,6 +591,37 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
     );
   }
 
+  /// 自動補全寫狀態時用：只在使用者尚未鎖定時寫入，避免慢半拍的自動結果蓋掉剛鎖定的值。
+  Future<bool> updateShelfStatusIfUnlocked(
+    String bookUrl,
+    String shelfStatus,
+  ) async {
+    final count =
+        await (update(books)..where(
+              (t) =>
+                  t.bookUrl.equals(bookUrl) & t.shelfStatusLocked.equals(false),
+            ))
+            .write(BooksCompanion(shelfStatus: Value(shelfStatus)));
+    return count > 0;
+  }
+
+  /// 批次寫入連載狀態：一本書一條 UPDATE 會拖慢大書架，這裡一次更新所有選取的書。
+  Future<Set<String>> setShelfStatusForBooks(
+    Iterable<String> bookUrls, {
+    required String shelfStatus,
+    bool shelfStatusLocked = true,
+  }) async {
+    final urls = bookUrls.toSet();
+    if (urls.isEmpty) return const {};
+    await (update(books)..where((t) => t.bookUrl.isIn(urls))).write(
+      BooksCompanion(
+        shelfStatus: Value(shelfStatus),
+        shelfStatusLocked: Value(shelfStatusLocked),
+      ),
+    );
+    return urls;
+  }
+
   Future<void> updateCanUpdate(String bookUrl, bool canUpdate) {
     return (update(books)..where((t) => t.bookUrl.equals(bookUrl))).write(
       BooksCompanion(canUpdate: Value(canUpdate)),

@@ -310,6 +310,71 @@ class BookMetadataService {
     }
   }
 
+  /// 批次設定連載狀態並鎖定，一次更新全部選取的書。
+  Future<Set<String>> setShelfStatusForBooks(
+    Iterable<Book> books,
+    ShelfStatus status, {
+    bool locked = true,
+  }) async {
+    final urls = {for (final book in books) book.bookUrl};
+    if (urls.isEmpty) return <String>{};
+    final dao = _bookDao;
+    if (dao == null) return <String>{};
+    try {
+      return await dao.setShelfStatusForBooks(
+        urls,
+        shelfStatus: status.wireValue,
+        shelfStatusLocked: locked,
+      );
+    } catch (error) {
+      AppLog.w('批次設定連載狀態失敗：$error');
+      return <String>{};
+    }
+  }
+
+  /// 批次設定分類並鎖定；既有的標籤保留，不覆蓋成空清單。
+  Future<Map<String, BookClassification>> setCategoryForBooks(
+    Iterable<Book> books,
+    String? categoryId,
+  ) async {
+    final unique = <String, Book>{for (final book in books) book.bookKey: book};
+    if (unique.isEmpty) return const {};
+    final dao = _classificationDao;
+    if (dao == null) return const {};
+    try {
+      final taxonomy = await this.taxonomy();
+      final trimmed = categoryId?.trim();
+      final normalized = trimmed == null || trimmed.isEmpty
+          ? null
+          : (taxonomy.categoryById(trimmed)?.path ?? trimmed);
+      final existing = {
+        for (final item in await dao.getAll()) item.bookKey: item,
+      };
+      final now = _clock().millisecondsSinceEpoch;
+      final saved = <String, BookClassification>{};
+      final writes = <BookClassification>[];
+      for (final book in unique.values) {
+        final current = existing[book.bookKey];
+        final classification = BookClassification(
+          bookKey: book.bookKey,
+          categoryId: normalized,
+          tags: List.unmodifiable(current?.tags ?? const []),
+          source: ClassificationSource.user,
+          locked: true,
+          taxonomyVersion: taxonomy.version,
+          updatedAt: now,
+        );
+        writes.add(classification);
+        saved[book.bookKey] = classification;
+      }
+      await dao.upsertAll(writes);
+      return saved;
+    } catch (error) {
+      AppLog.w('批次設定分類失敗：$error');
+      return const {};
+    }
+  }
+
   /// 背景補全書架：補封面、連載狀態、字數與簡介、分類；限量、限並行，
   /// 每本有逾時與重試，並用 `metadataEnrichedAt` 做冷卻快取。
   Future<EnrichmentResult> enrichShelfBooks(
@@ -319,6 +384,7 @@ class BookMetadataService {
     Duration fetchTimeout = defaultFetchTimeout,
     bool allowAi = true,
     bool ignoreRecentCache = false,
+    Future<bool> Function()? networkAllowed,
     EnrichmentProgress? onProgress,
   }) async {
     if (books.isEmpty || limit <= 0) {
@@ -332,6 +398,14 @@ class BookMetadataService {
         aiStatusesInferred: 0,
         attempted: 0,
       );
+    }
+    var allowNetwork = true;
+    if (networkAllowed != null) {
+      try {
+        allowNetwork = await networkAllowed();
+      } catch (_) {
+        allowNetwork = true;
+      }
     }
     final taxonomy = await this.taxonomy();
     final dao = _classificationDao;
@@ -372,9 +446,7 @@ class BookMetadataService {
       final needsStatusPersist =
           !book.shelfStatusLocked &&
           storedUnknown &&
-          (book.isLocal
-              ? statusNow != ShelfStatus.unknown
-              : sourceStatusNow != ShelfStatus.unknown);
+          statusNow != ShelfStatus.unknown;
       final recent = _isRecent(book, now, ignoreRecentCache);
       final needsLocalWork =
           book.isLocal &&
@@ -384,8 +456,10 @@ class BookMetadataService {
       final hasLocal = await _hasUsableLocalCover(book);
       final coverNeeded = !book.isLocal && !hasCustom && !hasLocal;
       final hasCoverUrl = (book.coverUrl ?? '').trim().isNotEmpty;
-      final needsCoverDownload = coverNeeded && hasCoverUrl;
+      final needsCoverDownload =
+          allowNetwork && !recent && coverNeeded && hasCoverUrl;
       final needsNetworkDetail =
+          allowNetwork &&
           !book.isLocal &&
           !recent &&
           ((book.effectiveWordCount ?? 0) <= 0 ||
@@ -426,6 +500,7 @@ class BookMetadataService {
             existing: existing[book.bookKey],
             fetchTimeout: fetchTimeout,
             ignoreRecentCache: ignoreRecentCache,
+            allowNetwork: allowNetwork,
             onMetadataChanged: () => changed = true,
             onFetched: () => fetched++,
             onCoverFetched: () => covers++,
@@ -453,7 +528,7 @@ class BookMetadataService {
 
     var aiClassified = 0;
     var aiStatuses = 0;
-    if (allowAi) {
+    if (allowAi && allowNetwork) {
       try {
         final aiResult = await _classifyWithAi(
           books: [for (final book in books) updatedBooks[book.bookUrl] ?? book],
@@ -533,6 +608,7 @@ class BookMetadataService {
     required BookClassification? existing,
     required Duration fetchTimeout,
     required bool ignoreRecentCache,
+    required bool allowNetwork,
     required void Function() onMetadataChanged,
     required void Function() onFetched,
     required void Function() onCoverFetched,
@@ -591,6 +667,7 @@ class BookMetadataService {
           !current.shelfStatusLocked &&
           ShelfStatus.parse(current.shelfStatus) == ShelfStatus.unknown;
       final needsDetail =
+          allowNetwork &&
           !recentlyAttempted &&
           source != null &&
           source.enabled &&
@@ -713,7 +790,8 @@ class BookMetadataService {
         }
       }
 
-      if (!recentlyAttempted &&
+      if (allowNetwork &&
+          !recentlyAttempted &&
           !detailFailed &&
           source != null &&
           source.enabled &&
@@ -759,7 +837,9 @@ class BookMetadataService {
       }
 
       final coverUrlNow = (current.coverUrl ?? '').trim();
-      if (coverUrlNow.isNotEmpty &&
+      if (allowNetwork &&
+          !recentlyAttempted &&
+          coverUrlNow.isNotEmpty &&
           !await _hasCustomCover(current) &&
           !await _hasUsableLocalCover(current)) {
         try {
@@ -816,24 +896,17 @@ class BookMetadataService {
         tags: finalClassification?.tags ?? const [],
         taxonomy: taxonomy,
       );
-      final fromSourceFields = BookStatusInference.infer(
-        current,
-        tags: finalClassification?.tags ?? const [],
-        taxonomy: taxonomy,
-        includeBlurb: false,
-      );
-      final canPersistFromBlurb =
-          current.isLocal ||
-          (source == null) ||
-          !source.enabled ||
-          detailFailed;
-      if (inferred != ShelfStatus.unknown &&
-          (fromSourceFields != ShelfStatus.unknown || canPersistFromBlurb)) {
+      if (inferred != ShelfStatus.unknown) {
         try {
-          await dao?.updateShelfMetadata(
-            current.bookUrl,
-            shelfStatus: inferred.wireValue,
-          );
+          if (dao != null &&
+              !await dao.updateShelfStatusIfUnlocked(
+                current.bookUrl,
+                inferred.wireValue,
+              )) {
+            current = current.copyWith(shelfStatusLocked: true);
+            updatedBooks[current.bookUrl] = current;
+            return changed;
+          }
           current = current.copyWith(shelfStatus: inferred.wireValue);
           updatedBooks[current.bookUrl] = current;
           onStatusInferred();
@@ -971,10 +1044,13 @@ class BookMetadataService {
       final book = byKey[entry.bookKey];
       if (book == null || book.shelfStatusLocked) continue;
       try {
-        await dao?.updateShelfMetadata(
-          book.bookUrl,
-          shelfStatus: entry.status.wireValue,
-        );
+        if (dao != null &&
+            !await dao.updateShelfStatusIfUnlocked(
+              book.bookUrl,
+              entry.status.wireValue,
+            )) {
+          continue;
+        }
         try {
           await prefs?.setString(cacheKey(book), payloadHash(book));
         } catch (_) {}

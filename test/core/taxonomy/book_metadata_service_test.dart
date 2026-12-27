@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -5,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
+import 'package:night_reader/core/constant/book_type.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_classification_dao.dart';
@@ -601,6 +603,241 @@ void main() {
       expect(result.aiStatusesInferred, 1);
       final row = await bookDao.getByUrl(book.bookUrl);
       expect(row!.shelfStatusValue, ShelfStatus.ongoing);
+    },
+  );
+
+  test(
+    'batch category keeps existing tags and locks against automatic writes',
+    () async {
+      final first = _book('https://a.example/batch-1', kind: '都市');
+      final second = _book('https://a.example/batch-2');
+      await bookDao.upsertAll([first, second]);
+      await service.saveUserClassification(
+        first,
+        categoryId: '都市',
+        tags: const ['系统'],
+      );
+
+      final saved = await service.setCategoryForBooks([
+        first,
+        second,
+      ], '玄幻/东方玄幻');
+      expect(saved, hasLength(2));
+      expect(saved[first.bookKey]!.categoryId, '玄幻/东方玄幻');
+      expect(saved[first.bookKey]!.tags, ['系统']);
+      expect(saved[first.bookKey]!.source, ClassificationSource.user);
+      expect(saved[first.bookKey]!.locked, isTrue);
+      expect(saved[second.bookKey]!.categoryId, '玄幻/东方玄幻');
+      expect(saved[second.bookKey]!.tags, isEmpty);
+
+      final after = await service.classifyAndSave(
+        second.copyWith(kind: '都市'),
+        force: true,
+      );
+      expect(after!.categoryId, '玄幻/东方玄幻');
+      expect(after.source, ClassificationSource.user);
+
+      final cleared = await service.setCategoryForBooks([first], null);
+      expect(cleared[first.bookKey]!.categoryId, isNull);
+      expect(cleared[first.bookKey]!.tags, ['系统']);
+      expect(cleared[first.bookKey]!.locked, isTrue);
+    },
+  );
+
+  test('batch status uses one write and locks selected books only', () async {
+    final books = [
+      for (var i = 0; i < 60; i++) _book('https://a.example/status-$i'),
+    ];
+    final untouched = _book('https://a.example/untouched');
+    await bookDao.upsertAll([...books, untouched]);
+
+    final updated = await service.setShelfStatusForBooks(
+      books,
+      ShelfStatus.completed,
+    );
+    expect(updated, hasLength(60));
+    final row = await bookDao.getByUrl('https://a.example/status-30');
+    expect(row!.shelfStatusValue, ShelfStatus.completed);
+    expect(row.shelfStatusLocked, isTrue);
+    final other = await bookDao.getByUrl(untouched.bookUrl);
+    expect(other!.shelfStatusValue, ShelfStatus.unknown);
+    expect(other.shelfStatusLocked, isFalse);
+
+    // Automatic enrichment must not overwrite a locked batch status.
+    final enrich = await service.enrichShelfBooks([row], allowAi: false);
+    expect(enrich.changed, isFalse);
+    expect(
+      (await bookDao.getByUrl(row.bookUrl))!.shelfStatusValue,
+      ShelfStatus.completed,
+    );
+  });
+
+  test('background enrichment skips network when wifi-only disallows it '
+      'but still infers local status', () async {
+    await BookSourceDao(db).upsert(
+      BookSource(
+        bookSourceUrl: 'https://src.example',
+        bookSourceName: '测试源',
+        enabled: true,
+      ),
+    );
+    final remote = _book('https://a.example/no-network');
+    final local = _book(
+      'local:///books/finished.txt',
+      local: true,
+      name: '大結局',
+    );
+    await bookDao.upsertAll([remote, local]);
+    final fakeSource = _FakeSourceService(
+      (source, input) async => input.copyWith(intro: '简介', kind: '玄幻'),
+    );
+    final gated = BookMetadataService(
+      classificationDao: classificationDao,
+      bookDao: bookDao,
+      sourceDao: BookSourceDao(db),
+      sourceService: fakeSource,
+      taxonomyLoader: () async => taxonomy,
+      clock: () => DateTime.fromMillisecondsSinceEpoch(1000000),
+    );
+    final result = await gated.enrichShelfBooks(
+      [remote, local],
+      allowAi: false,
+      networkAllowed: () async => false,
+    );
+    expect(fakeSource.calls, 0);
+    expect(result.metadataFetched, 0);
+    final remoteRow = await bookDao.getByUrl(remote.bookUrl);
+    expect(remoteRow!.metadataEnrichedAt, isNull);
+    expect(remoteRow.intro, isNull);
+    final localRow = await bookDao.getByUrl(local.bookUrl);
+    expect(localRow!.shelfStatusValue, ShelfStatus.completed);
+    expect(localRow.shelfStatusLocked, isFalse);
+  });
+
+  test(
+    'healthy source still falls back to title keywords for status',
+    () async {
+      await BookSourceDao(db).upsert(
+        BookSource(
+          bookSourceUrl: 'https://src.example',
+          bookSourceName: '测试源',
+          enabled: true,
+        ),
+      );
+      final book = _book('https://a.example/blurb-status', name: '江湖大結局');
+      await bookDao.upsert(book);
+      final fakeSource = _FakeSourceService(
+        (source, input) async => input.copyWith(intro: '一个故事', kind: '武侠'),
+      );
+      final rich = BookMetadataService(
+        classificationDao: classificationDao,
+        bookDao: bookDao,
+        sourceDao: BookSourceDao(db),
+        sourceService: fakeSource,
+        taxonomyLoader: () async => taxonomy,
+        clock: () => DateTime.fromMillisecondsSinceEpoch(1000000),
+      );
+      final result = await rich.enrichShelfBooks([book], allowAi: false);
+      expect(fakeSource.calls, 1);
+      expect(result.statusesInferred, 1);
+      final row = await bookDao.getByUrl(book.bookUrl);
+      expect(row!.shelfStatusValue, ShelfStatus.completed);
+    },
+  );
+
+  test(
+    'stale automatic status does not overwrite a user lock set mid-flight',
+    () async {
+      await BookSourceDao(db).upsert(
+        BookSource(
+          bookSourceUrl: 'https://src.example',
+          bookSourceName: '测试源',
+          enabled: true,
+        ),
+      );
+      final book = _book('https://a.example/race');
+      await bookDao.upsert(book);
+      final started = Completer<void>();
+      final release = Completer<void>();
+      final fakeSource = _FakeSourceService((source, input) async {
+        started.complete();
+        await release.future;
+        return input.copyWith(kind: '連載中');
+      });
+      final rich = BookMetadataService(
+        classificationDao: classificationDao,
+        bookDao: bookDao,
+        sourceDao: BookSourceDao(db),
+        sourceService: fakeSource,
+        taxonomyLoader: () async => taxonomy,
+        clock: () => DateTime.fromMillisecondsSinceEpoch(1000000),
+      );
+      final enrichment = rich.enrichShelfBooks([book], allowAi: false);
+      await started.future;
+      expect(await rich.setShelfStatus(book, ShelfStatus.hiatus), isTrue);
+      release.complete();
+      await enrichment;
+      final row = await bookDao.getByUrl(book.bookUrl);
+      expect(row!.shelfStatusValue, ShelfStatus.hiatus);
+      expect(row.shelfStatusLocked, isTrue);
+    },
+  );
+
+  test('local book computes missing word count and status from file', () async {
+    final dir = await Directory.systemTemp.createTemp('night-reader-local-');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = File('${dir.path}/大結局.txt');
+    await file.writeAsString(
+      '第一章 開始\n${'這是一段測試內容。' * 200}\n第二章 結束\n${'更多內容。' * 200}\n',
+    );
+    final local = Book(
+      bookUrl: 'local://${file.path}',
+      origin: BookType.localOrigin,
+      originName: '大結局.txt',
+      name: '大結局',
+      type: BookType.local | BookType.text,
+      isInBookshelf: true,
+    );
+    await bookDao.upsert(local);
+    final result = await service.enrichShelfBooks(
+      [local],
+      allowAi: false,
+      networkAllowed: () async => false,
+    );
+    expect(result.statusesInferred, 1);
+    final row = await bookDao.getByUrl(local.bookUrl);
+    expect(row!.wordCountInt, greaterThan(0));
+    expect(row.wordCount, isNotNull);
+    expect(row.shelfStatusValue, ShelfStatus.completed);
+    expect(row.shelfStatusLocked, isFalse);
+  });
+
+  test(
+    'recent enriched book without local cover does not retry cover download',
+    () async {
+      final book = _book('https://a.example/cover-cache')
+          .copyWith(coverUrl: 'https://img.example/cover.jpg');
+      await bookDao.upsert(book);
+      final cached = BookMetadataService(
+        classificationDao: classificationDao,
+        bookDao: bookDao,
+        sourceDao: BookSourceDao(db),
+        taxonomyLoader: () async => BookTaxonomy.fromJson({
+          'version': 1,
+          'categories': const [],
+          'tags': const [],
+        }),
+        clock: () => DateTime.fromMillisecondsSinceEpoch(1000000),
+      );
+      final row = (await bookDao.getByUrl(book.bookUrl))!
+          .copyWith(metadataEnrichedAt: 1000000);
+      await bookDao.updateShelfMetadata(
+        book.bookUrl,
+        metadataEnrichedAt: 1000000,
+      );
+      final result = await cached.enrichShelfBooks([row], allowAi: false);
+      expect(result.attempted, 0);
+      expect(result.coversFetched, 0);
     },
   );
 }
