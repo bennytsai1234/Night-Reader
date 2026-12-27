@@ -36,6 +36,62 @@ class RecommendationDao extends DatabaseAccessor<AppDatabase>
     return [for (final row in rows) _statusOf(row)];
   }
 
+  /// 原樣寫入一筆閱讀狀態（同步套用、備份還原用，不改 [updatedAt]）。
+  Future<void> applyStatus(ReadingStatusRecord record) async {
+    if (record.recordName.isEmpty) return;
+    await into(readingStatuses).insertOnConflictUpdate(
+      ReadingStatusesCompanion.insert(
+        recordName: record.recordName,
+        bookUrl: Value(record.bookUrl),
+        status: Value(record.status),
+        updatedAt: record.updatedAt,
+        lastChapterPromptedAt: Value(record.lastChapterPromptedAt),
+      ),
+    );
+  }
+
+  Future<void> removeStatus(String recordName) {
+    return (delete(
+      readingStatuses,
+    )..where((t) => t.recordName.equals(recordName))).go();
+  }
+
+  /// 備份還原時合併閱讀狀態：狀態欄位看 [updatedAt] 新的贏，
+  /// 「最後一章問過」只會往前，不蓋掉本機較新的編輯。
+  Future<ReadingStatusRecord?> mergeStatusRecord(
+    ReadingStatusRecord incoming,
+  ) async {
+    if (incoming.recordName.isEmpty) return null;
+    final existing = await getStatus(incoming.recordName);
+    if (existing == null) {
+      await applyStatus(incoming);
+      return incoming;
+    }
+    final incomingNewer = incoming.updatedAt > existing.updatedAt;
+    final promptedA = existing.lastChapterPromptedAt;
+    final promptedB = incoming.lastChapterPromptedAt;
+    final prompted = promptedA == null
+        ? promptedB
+        : promptedB == null
+        ? promptedA
+        : (promptedA >= promptedB ? promptedA : promptedB);
+    final merged = ReadingStatusRecord(
+      recordName: incoming.recordName,
+      bookUrl: incomingNewer
+          ? (incoming.bookUrl ?? existing.bookUrl)
+          : (existing.bookUrl ?? incoming.bookUrl),
+      status: incomingNewer
+          ? (incoming.status ?? existing.status)
+          : existing.status,
+      updatedAt: incoming.updatedAt > existing.updatedAt
+          ? incoming.updatedAt
+          : existing.updatedAt,
+      lastChapterPromptedAt: prompted,
+    );
+    await applyStatus(merged);
+    return merged;
+  }
+
   Future<void> setStatus({
     required String recordName,
     String? bookUrl,
@@ -108,6 +164,71 @@ class RecommendationDao extends DatabaseAccessor<AppDatabase>
     return [for (final row in rows) _feedbackOf(row)];
   }
 
+  Future<RecommendationFeedbackRecord?> getFeedback(
+    String recordName,
+    RecommendationFeedbackAction action,
+  ) async {
+    final row =
+        await (select(recommendationFeedback)..where(
+              (t) =>
+                  t.recordName.equals(recordName) &
+                  t.action.equalsValue(action),
+            ))
+            .getSingleOrNull();
+    return row == null ? null : _feedbackOf(row);
+  }
+
+  /// 原樣寫入一筆推薦回饋（同步套用、備份還原用，不改 [createdAt]）。
+  Future<void> applyFeedback(RecommendationFeedbackRecord record) async {
+    if (record.recordName.isEmpty) return;
+    await into(recommendationFeedback).insertOnConflictUpdate(
+      RecommendationFeedbackCompanion.insert(
+        recordName: record.recordName,
+        bookUrl: Value(record.bookUrl),
+        bookName: record.bookName,
+        author: Value(record.author),
+        kind: Value(record.kind),
+        action: record.action,
+        createdAt: record.createdAt,
+      ),
+    );
+  }
+
+  /// 備份還原時合併回饋：同一則看 [createdAt] 新的贏；喜歡與不感興趣
+  /// 互斥，較舊的一邊不覆蓋本機較新的另一邊。
+  Future<void> mergeFeedbackRecord(
+    RecommendationFeedbackRecord incoming,
+  ) async {
+    if (incoming.recordName.isEmpty) return;
+    final existingSame = await getFeedback(
+      incoming.recordName,
+      incoming.action,
+    );
+    if (existingSame != null && existingSame.createdAt >= incoming.createdAt) {
+      return;
+    }
+    final opposite = _oppositeFeedback(incoming.action);
+    if (opposite != null) {
+      final existingOpposite = await getFeedback(incoming.recordName, opposite);
+      if (existingOpposite != null &&
+          existingOpposite.createdAt >= incoming.createdAt) {
+        return;
+      }
+      await removeFeedback(incoming.recordName, opposite);
+    }
+    await applyFeedback(incoming);
+  }
+
+  static RecommendationFeedbackAction? _oppositeFeedback(
+    RecommendationFeedbackAction action,
+  ) => switch (action) {
+    RecommendationFeedbackAction.like =>
+      RecommendationFeedbackAction.notInterested,
+    RecommendationFeedbackAction.notInterested =>
+      RecommendationFeedbackAction.like,
+    RecommendationFeedbackAction.addedToShelf => null,
+  };
+
   Future<void> setFeedback({
     required String recordName,
     String? bookUrl,
@@ -119,13 +240,7 @@ class RecommendationDao extends DatabaseAccessor<AppDatabase>
   }) async {
     final time = (now ?? DateTime.now()).millisecondsSinceEpoch;
     await transaction(() async {
-      final opposite = switch (action) {
-        RecommendationFeedbackAction.like =>
-          RecommendationFeedbackAction.notInterested,
-        RecommendationFeedbackAction.notInterested =>
-          RecommendationFeedbackAction.like,
-        RecommendationFeedbackAction.addedToShelf => null,
-      };
+      final opposite = _oppositeFeedback(action);
       if (opposite != null) {
         await (delete(recommendationFeedback)..where(
               (t) =>

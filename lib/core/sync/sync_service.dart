@@ -21,6 +21,8 @@ import 'local_book_sync.dart';
 import 'login_data_sync.dart';
 import 'progress_sync.dart';
 import 'read_stats_sync.dart';
+import 'reading_status_sync.dart';
+import 'recommendation_feedback_sync.dart';
 import 'replace_rule_sync.dart';
 import 'settings_sync.dart';
 import 'shelf_group_sync.dart';
@@ -369,6 +371,8 @@ class SyncService {
     BookmarkSync(),
     HighlightSync(),
     AiFindSync(),
+    ReadingStatusSync(),
+    RecommendationFeedbackSync(),
     ReadStatsSync(settings: service._settings, bases: service._bases),
     SettingsSync(),
     ...LoginDataSync.kinds(),

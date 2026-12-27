@@ -28,6 +28,8 @@ import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/backup/backup_format.dart';
 import 'package:night_reader/core/backup/login_data_backup.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
+import 'package:night_reader/core/database/dao/recommendation_dao.dart';
+import 'package:night_reader/core/recommendation/recommendation_settings.dart';
 import 'package:night_reader/core/sync/read_stats_sync.dart';
 import 'package:night_reader/core/sync/sync_settings.dart';
 
@@ -48,7 +50,15 @@ class BackupService {
     PreferKey.orphanedBooksSwitched,
     PreferKey.appCoverOnLeave,
     PreferKey.appLockMode,
+    // AI 重排要各台重新按「同意並開啟」。
+    RecommendationSettings.aiRerankEnabledKey,
+    RecommendationSettings.aiRerankConsentKey,
   };
+
+  RecommendationDao get _recommendationDao =>
+      getIt.isRegistered<RecommendationDao>()
+      ? getIt<RecommendationDao>()
+      : RecommendationDao(getIt<AppDatabase>());
 
   static final BackupService _instance = BackupService._internal();
   factory BackupService() => _instance;
@@ -173,6 +183,17 @@ class BackupService {
         backupFolder,
         'readDay.json',
         await getIt<ReadRecordDao>().getAllDays(),
+      );
+      // 閱讀狀態與推薦回饋跟著書走；推薦快取與偏好結果可在本機重算，不進備份。
+      await _writeJson(
+        backupFolder,
+        'readingStatus.json',
+        await _recommendationDao.getAllStatuses(),
+      );
+      await _writeJson(
+        backupFolder,
+        'recommendationFeedback.json',
+        await _recommendationDao.getAllFeedback(),
       );
 
       // 登入資料（ADR 0039）

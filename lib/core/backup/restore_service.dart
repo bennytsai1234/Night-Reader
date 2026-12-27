@@ -23,6 +23,8 @@ import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
 import 'package:night_reader/core/database/dao/book_group_dao.dart';
 import 'package:night_reader/core/database/dao/book_classification_dao.dart';
 import 'package:night_reader/core/database/dao/read_record_dao.dart';
+import 'package:night_reader/core/database/dao/recommendation_dao.dart';
+import 'package:night_reader/core/models/recommendation/recommendation_models.dart';
 import 'package:night_reader/core/constant/book_type.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/json_read.dart';
@@ -100,6 +102,10 @@ class RestoreService {
   RestoreService._internal();
 
   final BookDao _bookDao = getIt<BookDao>();
+  RecommendationDao get _recommendationDao =>
+      getIt.isRegistered<RecommendationDao>()
+      ? getIt<RecommendationDao>()
+      : RecommendationDao(getIt<AppDatabase>());
   final BookSourceDao _sourceDao = getIt<BookSourceDao>();
   final ReplaceRuleDao _ruleDao = getIt<ReplaceRuleDao>();
   final BookGroupDao _groupDao = getIt<BookGroupDao>();
@@ -464,6 +470,9 @@ class RestoreService {
     'readerChapterContents.json',
     'chapterQuality.json',
     'bookClassification.json',
+    'readingStatus.json',
+    'readingStatuses.json',
+    'recommendationFeedback.json',
   };
 
   /// 設定：備份那台偏好設定裡的每一項（[BackupService.deviceOnlyKeys] 以外），
@@ -912,6 +921,23 @@ class RestoreService {
           case 'aiFind.json':
             final find = AiFindRecord.fromJson(item);
             if (find.id.isNotEmpty) await _aiFindDao.upsert(find);
+            break;
+          case 'readingStatus.json':
+          case 'readingStatuses.json':
+            final status = ReadingStatusRecord.fromJson(
+              Map<String, dynamic>.from(item as Map),
+            );
+            if (status.recordName.isNotEmpty) {
+              await _recommendationDao.mergeStatusRecord(status);
+            }
+            break;
+          case 'recommendationFeedback.json':
+            final feedback = RecommendationFeedbackRecord.fromJson(
+              Map<String, dynamic>.from(item as Map),
+            );
+            if (feedback.recordName.isNotEmpty) {
+              await _recommendationDao.mergeFeedbackRecord(feedback);
+            }
             break;
           case 'downloadTask.json':
           case 'downloadTasks.json':

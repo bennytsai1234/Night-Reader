@@ -36,6 +36,9 @@ import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/database/dao/content_quality_dao.dart';
 import 'package:night_reader/core/content_quality/content_quality.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
+import 'package:night_reader/core/database/dao/recommendation_dao.dart';
+import 'package:night_reader/core/models/recommendation/reading_status.dart';
+import 'package:night_reader/core/models/recommendation/recommendation_models.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
 import 'package:night_reader/core/storage/bounded_zip_archive.dart';
 import 'package:night_reader/core/download/download_service.dart';
@@ -1660,5 +1663,135 @@ void main() {
     await restoring;
     expect(service.isTaskRetiring(bookUrl), isFalse);
     expect(await BookSourceDao(db).getByUrl('https://gone.example'), isNull);
+  });
+
+  test('還原閱讀狀態與推薦回饋：較新的本機編輯不被舊備份蓋掉', () async {
+    final dao = RecommendationDao(db);
+    await dao.applyStatus(
+      const ReadingStatusRecord(
+        recordName: '舊書',
+        status: BookReadingStatus.finished,
+        updatedAt: 500,
+      ),
+    );
+    await dao.applyFeedback(
+      const RecommendationFeedbackRecord(
+        recordName: '舊書',
+        bookName: '舊書',
+        action: RecommendationFeedbackAction.notInterested,
+        createdAt: 400,
+      ),
+    );
+    final zip = await writeZip('recommendation.zip', {
+      'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
+      'readingStatus.json': jsonEncode([
+        {'recordName': '舊書', 'status': 'dropped', 'updatedAt': 300},
+        {
+          'recordName': '舊書',
+          'status': 'finished',
+          'updatedAt': 500,
+          'lastChapterPromptedAt': 700,
+        },
+        {
+          'recordName': '新書',
+          'bookUrl': 'https://new.example/1',
+          'status': 'reading',
+          'updatedAt': 600,
+        },
+      ]),
+      'recommendationFeedback.json': jsonEncode([
+        {
+          'recordName': '舊書',
+          'bookName': '舊書',
+          'action': 'like',
+          'createdAt': 300,
+        },
+        {
+          'recordName': '新書',
+          'bookName': '新書',
+          'action': 'like',
+          'createdAt': 600,
+        },
+      ]),
+    });
+
+    final result = await RestoreService().restoreFromZip(zip);
+    expect(result.failedFiles, isEmpty);
+
+    final oldStatus = await dao.getStatus('舊書');
+    expect(oldStatus?.status, BookReadingStatus.finished);
+    expect(oldStatus?.updatedAt, 500);
+    expect(oldStatus?.lastChapterPromptedAt, 700);
+    final newStatus = await dao.getStatus('新書');
+    expect(newStatus?.status, BookReadingStatus.reading);
+    expect(newStatus?.updatedAt, 600);
+
+    expect(
+      await dao.getFeedback('舊書', RecommendationFeedbackAction.like),
+      isNull,
+      reason: '備份的 like 比本機 notInterested 舊',
+    );
+    expect(
+      (await dao.getFeedback(
+        '舊書',
+        RecommendationFeedbackAction.notInterested,
+      ))?.createdAt,
+      400,
+    );
+    expect(
+      (await dao.getFeedback(
+        '新書',
+        RecommendationFeedbackAction.like,
+      ))?.createdAt,
+      600,
+    );
+  });
+
+  test('舊備份沒有閱讀狀態與推薦回饋檔：照樣還原，本機紀錄不動', () async {
+    final dao = RecommendationDao(db);
+    await dao.applyStatus(
+      const ReadingStatusRecord(
+        recordName: '本機書',
+        status: BookReadingStatus.reading,
+        updatedAt: 100,
+      ),
+    );
+    final zip = await writeZip('legacy.zip', {
+      'manifest.json': jsonEncode({'schemaVersion': 26}),
+      'bookSource.json': jsonEncode([
+        {'bookSourceUrl': 'https://legacy.example', 'bookSourceName': '舊'},
+      ]),
+    });
+
+    final result = await RestoreService().restoreFromZip(zip);
+
+    expect(result.failedFiles, isEmpty);
+    expect(
+      await BookSourceDao(db).getByUrl('https://legacy.example'),
+      isNotNull,
+    );
+    expect((await dao.getStatus('本機書'))?.status, BookReadingStatus.reading);
+  });
+
+  test('manifest 的 schemaVersion 比這台新時拒絕還原', () async {
+    final dao = RecommendationDao(db);
+    await dao.applyStatus(
+      const ReadingStatusRecord(
+        recordName: '保留',
+        status: BookReadingStatus.finished,
+        updatedAt: 100,
+      ),
+    );
+    final zip = await writeZip('future.zip', {
+      'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion + 1}),
+      'readingStatus.json': jsonEncode([
+        {'recordName': '保留', 'status': 'dropped', 'updatedAt': 999},
+      ]),
+    });
+
+    final result = await RestoreService().restoreFromZip(zip);
+
+    expect(result.invalidArchive, isTrue);
+    expect((await dao.getStatus('保留'))?.updatedAt, 100);
   });
 }

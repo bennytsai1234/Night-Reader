@@ -3,6 +3,7 @@ import 'package:night_reader/core/ai_find/ai_find_avoid.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/recommendation/recommendation_settings.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -100,6 +101,9 @@ class SettingsSync extends SyncKind {
     AiFindAvoid.key,
     // AI 修書源的服務與金鑰：同書源的登入資料，另一台同步完就能用（ADR 0054）
     ...AiRepairSettings.syncedKeys,
+    // 推薦的冷啟動題材／作者偏好；AI 重排的同意與開關留在各台，不同步。
+    RecommendationSettings.bootstrapCategoriesKey,
+    RecommendationSettings.bootstrapAuthorsKey,
   };
 
   @override
