@@ -97,7 +97,9 @@ class ThemeSettingsProvider extends ChangeNotifier {
     pageTransition = AppPageTransition.fromStorage(
       _prefs.getString(PreferKey.pageTransition),
     );
-    uiFont = AppFont.fromStorage(_prefs.getString(PreferKey.uiFont));
+    FontLibrary.instance.setAppFont(
+      AppFont.fromStorage(_prefs.getString(PreferKey.uiFont)),
+    );
     // 另一台選了這台還沒下載的字型：在背景下載，好了再換上。
     unawaited(FontLibrary.instance.ensure(uiFont));
   }
@@ -159,10 +161,14 @@ class ThemeSettingsProvider extends ChangeNotifier {
   /// 主頁分頁列與搜尋鈕的樣子；開 App 時在第一幀前讀（[TabBarLook.restore]）。
   TabBarLook get tabBarLook => TabBarLook.current.value;
 
-  /// App 介面的字型（ADR 0045）；閱讀正文另外選。
-  late AppFont uiFont;
+  /// App 的字型（ADR 0045）；閱讀正文可另外選。
+  AppFont get uiFont => FontLibrary.instance.appFont;
 
-  /// 介面目前用的字族；選的字型還不能用時是 null（系統字型）。
+  /// 移除字型前核對這台手機的兩個選擇，不用打開閱讀器。
+  bool fontInUse(AppFont font) =>
+      uiFont == font || _prefs.getString(PreferKey.readerFont) == font.id;
+
+  /// 介面目前用的字族。null 交給平台排字。
   String? get uiFontFamily => FontLibrary.instance.familyOf(uiFont);
 
   AppStyle styleFor(Brightness brightness) =>
@@ -242,10 +248,10 @@ class ThemeSettingsProvider extends ChangeNotifier {
   /// 選了還沒下載的字型就開始下載，好了才換上（[FontLibrary.changes]）。
   void setUiFont(AppFont value) {
     if (uiFont == value) return;
-    uiFont = value;
     _prefs.setString(PreferKey.uiFont, value.id);
+    _shownUiFontFamily = FontLibrary.instance.familyOf(value);
+    FontLibrary.instance.setAppFont(value);
     unawaited(FontLibrary.instance.ensure(value));
-    _shownUiFontFamily = uiFontFamily;
     notifyListeners();
   }
 

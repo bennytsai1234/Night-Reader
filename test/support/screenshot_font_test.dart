@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/fonts/font_data.dart';
 
 import 'screenshot.dart';
 
@@ -123,15 +124,15 @@ void main() {
       b.add([0, 0, offset >> 8, offset & 0xFF]);
     }
     final font = b.toBytes();
-    useCollectionFace(font, 2);
+    FontData.selectFace(font, 2);
     final data = ByteData.sublistView(font);
     expect(
       [for (var i = 0; i < 3; i++) data.getUint32(12 + 4 * i)],
       [300, 200, 100],
     );
-    expect(() => useCollectionFace(font, 3), throwsRangeError);
+    expect(() => FontData.selectFace(font, 3), throwsRangeError);
     expect(
-      () => useCollectionFace(Uint8List.fromList([0, 1, 0, 0]), 0),
+      () => FontData.selectFace(Uint8List.fromList([0, 1, 0, 0]), 0),
       throwsArgumentError,
     );
   });

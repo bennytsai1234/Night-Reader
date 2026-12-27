@@ -26,6 +26,10 @@ class PrivacyNoticePage extends StatelessWidget {
             body: '書架、書源、章節、正文快取（含正文裡的插圖）、下載的漫畫圖與有聲書音訊、閱讀進度（有聲書是聽到哪一集第幾秒）、書籤、標註、閱讀設定、替換規則、書架分組（名稱、順序與書的分組歸屬）與 TTS 設定會保存在本機資料庫或本機偏好設定中。',
           ),
           _NoticeSection(
+            title: '字型',
+            body: '跟隨手機時，夜讀只在本機讀取系統提供的字型。匯入字型檔時，夜讀會在這台裝置保存一份副本。夜讀的備份與同步只記錄選了哪套字型的識別碼，不包含字型檔、檔名或路徑。',
+          ),
+          _NoticeSection(
             title: 'Cookie 與 WebView',
             body: '需要登入或驗證的書源可能會保存 Cookie。WebView 書源可能會產生 Cookie、localStorage 與網頁快取，可在「關於夜讀」的「清除網頁資料」清除。',
           ),
@@ -129,7 +133,7 @@ class _PermissionsPageState extends State<PermissionsPage>
             ..._noticeSections(context, const [
               _NoticeSection(
                 title: '檔案',
-                body: '匯入本地書、匯入/匯出書源、建立備份與從備份檔還原會透過系統檔案選擇器或分享面板讀取、建立檔案。App 只處理使用者選取或分享的檔案，不要求 Android 所有檔案存取權。',
+                body: '匯入字型檔、匯入本地書、匯入/匯出書源、建立備份與從備份檔還原會透過系統檔案選擇器或分享面板讀取、建立檔案。App 只處理使用者選取或分享的檔案，不要求 Android 所有檔案存取權。',
               ),
               _NoticeSection(
                 title: '網路',

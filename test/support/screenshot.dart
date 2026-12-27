@@ -22,6 +22,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/fonts/font_data.dart';
 import 'package:night_reader/features/reader/layout/reader_typography.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
@@ -106,7 +107,7 @@ Future<void> loadScreenshotFonts({
   );
   final existing = cjk.paths.where((path) => File(path).existsSync()).toList();
   void useTwFace(Uint8List font) {
-    if (cjk.twFace case final face?) useCollectionFace(font, face);
+    if (cjk.twFace case final face?) FontData.selectFace(font, face);
   }
 
   await load('Roboto', existing, transform: useTwFace);
@@ -139,19 +140,6 @@ Future<void> loadScreenshotFonts({
       ),
     ]);
   }
-}
-
-/// 讓字型集合（`.ttc`）的第 [index] 套排到第一個，`FontLoader` 就載入
-/// 這一套。只改傳進來的這份記憶體，不動檔案。
-void useCollectionFace(Uint8List font, int index) {
-  final data = ByteData.sublistView(font);
-  if (String.fromCharCodes(font.sublist(0, 4)) != 'ttcf') {
-    throw ArgumentError('不是字型集合');
-  }
-  RangeError.checkValidIndex(index, null, 'index', data.getUint32(8));
-  final first = data.getUint32(12);
-  data.setUint32(12, data.getUint32(12 + 4 * index));
-  data.setUint32(12 + 4 * index, first);
 }
 
 /// 讓字型（`.ttf`／`.otf`，或 `.ttc` 裡的每一套）的 `fwid` 不改英數字：

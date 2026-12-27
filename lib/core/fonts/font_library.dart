@@ -11,6 +11,8 @@ import 'package:path/path.dart' as p;
 import '../diagnostics/app_log_service.dart';
 import '../storage/app_storage_paths.dart';
 import 'app_font.dart';
+import 'imported_fonts.dart';
+import 'phone_font.dart';
 
 /// 一套字型目前的狀態。
 sealed class FontStatus {
@@ -49,9 +51,11 @@ class FontLibrary {
     this._dio,
     Future<Directory> Function()? directoryLoader,
     Future<void> Function(String family, Uint8List bytes)? register,
+    ReadPhoneFont? readPhoneFont,
     @visibleForTesting AppFontFile? Function(AppFont font)? fileOf,
   }) : _directoryLoader = directoryLoader ?? _defaultDirectory,
        _register = register ?? _registerFont,
+       _phone = PhoneFont(register ?? _registerFont, read: readPhoneFont),
        _fileOf = fileOf ?? ((font) => font.file);
 
   /// App 共用的那一份。
@@ -66,35 +70,108 @@ class FontLibrary {
   final Map<AppFont, Future<bool>> _pending = {};
   final ValueNotifier<int> _changes = ValueNotifier(0);
 
-  /// 有字型變成可用時通知。
+  final PhoneFont _phone;
+  Future<void>? _refreshing;
+  bool _refreshAgain = false;
+
+  /// 連續回到前景時仍以最後一次讀到的手機字型為準。
+  Future<void> refreshPhoneFont() {
+    _refreshAgain = true;
+    return _refreshing ??= _refresh();
+  }
+
+  Future<void> _refresh() async {
+    try {
+      while (_refreshAgain) {
+        _refreshAgain = false;
+        final before = _phone.family;
+        await _phone.refresh();
+        if (before != _phone.family) _changes.value++;
+      }
+    } finally {
+      _refreshing = null;
+    }
+  }
+
+  late final _imported = ImportedFonts(_directoryLoader, _register);
+
+  List<AppFont> get imported => _imported.fonts;
+  String nameOf(AppFont font) => _imported.nameOf(font);
+
+  Future<AppFont?> importFont(String path, {ChooseFontFace? chooseFace}) async {
+    final font = await _imported.add(path, chooseFace);
+    if (font != null) _ready(font);
+    return font;
+  }
+
+  Future<void> removeImported(AppFont font) async {
+    await _imported.remove(font);
+    _notifier(font).value = const FontMissing();
+    _changes.value++;
+  }
+
+  void _ready(AppFont font) {
+    if (_notifier(font).value is FontReady) return;
+    _notifier(font).value = const FontReady();
+    _changes.value++;
+  }
+
+  AppFont _appFont = AppFont.system;
+  AppFont get appFont => _appFont;
+
+  /// 跟著 App 的正文即使已經打開，也要在切換到已載入的字型時重排。
+  void setAppFont(AppFont value) {
+    if (_appFont == value) return;
+    _appFont = value;
+    _changes.value++;
+  }
+
+  AppFont _resolve(AppFont font) => font == AppFont.followApp ? _appFont : font;
+
+  /// 字型可用或 App 的選擇改變時通知。
   Listenable get changes => _changes;
 
-  ValueListenable<FontStatus> status(AppFont font) => _notifier(font);
+  ValueListenable<FontStatus> status(AppFont font) => _notifier(_resolve(font));
 
   ValueNotifier<FontStatus> _notifier(AppFont font) => _status.putIfAbsent(
     font,
     () => ValueNotifier(
-      _fileOf(font) == null ? const FontReady() : const FontMissing(),
+      !font.isImported && _fileOf(font) == null
+          ? const FontReady()
+          : const FontMissing(),
     ),
   );
 
-  /// [font] 已經註冊、可以用時的字族名稱；系統字型或還不能用時是 null。
-  String? familyOf(AppFont font) {
-    final file = _fileOf(font);
-    if (file == null) return null;
-    return _notifier(font).value is FontReady ? file.family : null;
+  /// 選的字型還不能用時，退回手機字型。null 交給平台排字。
+  String? familyOf(AppFont selection) {
+    final font = _resolve(selection);
+    if (_notifier(font).value is! FontReady) return _phone.family;
+    return font.isImported
+        ? ImportedFonts.familyOf(font)
+        : _fileOf(font)?.family ?? _phone.family;
   }
 
   /// 開 App 時呼叫：選了的字型已經下載過就載入（等它好，第一幀就是這套
   /// 字）；還沒下載的在背景下載，好了再換上。
   Future<void> start(Iterable<AppFont> selected) async {
+    final phone = refreshPhoneFont();
     await _deleteLeftoverParts();
+    try {
+      await _imported.open();
+    } catch (error, stack) {
+      // 清單暫時讀不到時，已選的手機或下載字型仍可正常使用。
+      AppLog.e('讀取匯入字型清單失敗', error: error, stackTrace: stack);
+    }
     final wanted = {
-      for (final font in selected)
-        if (_fileOf(font) != null) font,
+      for (final font in selected.map(_resolve))
+        if (font.isImported || _fileOf(font) != null) font,
     };
-    final loads = <Future<void>>[];
+    final loads = <Future<void>>[phone];
     for (final font in wanted) {
+      if (font.isImported) {
+        loads.add(ensure(font).then((_) {}));
+        continue;
+      }
       final file = await _fileFor(font);
       if (await _isComplete(file, _fileOf(font)!)) {
         loads.add(ensure(font).then((_) {}));
@@ -107,14 +184,20 @@ class FontLibrary {
 
   /// 讓 [font] 可以用：沒下載就下載、核對，再註冊。回傳是否可以用。同一套
   /// 同時被要求時共用同一次下載。
-  Future<bool> ensure(AppFont font) {
+  Future<bool> ensure(AppFont selection) {
+    final font = _resolve(selection);
     final spec = _fileOf(font);
-    if (spec == null) return Future.value(true);
+    if (!font.isImported && spec == null) return Future.value(true);
     if (_notifier(font).value is FontReady) return Future.value(true);
     return _pending.putIfAbsent(font, () async {
       try {
+        if (font.isImported) {
+          await _imported.load(font);
+          _ready(font);
+          return true;
+        }
         final file = await _fileFor(font);
-        if (!await _isComplete(file, spec)) await _download(font, spec, file);
+        if (!await _isComplete(file, spec!)) await _download(font, spec, file);
         try {
           await _register(spec.family, await file.readAsBytes());
         } catch (_) {
@@ -123,8 +206,7 @@ class FontLibrary {
           if (await file.exists()) await file.delete();
           rethrow;
         }
-        _notifier(font).value = const FontReady();
-        _changes.value++;
+        _ready(font);
         return true;
       } catch (error, stack) {
         AppLog.e(

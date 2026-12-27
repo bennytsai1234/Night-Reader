@@ -799,6 +799,7 @@ class AppSheetAction<T> {
   const AppSheetAction({
     required this.label,
     required this.value,
+    this.translateLabel = true,
     this.icon,
     this.subtitle,
     this.destructive = false,
@@ -808,6 +809,7 @@ class AppSheetAction<T> {
 
   final String label;
   final T value;
+  final bool translateLabel;
   final IconData? icon;
   final String? subtitle;
   final bool destructive;
@@ -933,6 +935,7 @@ class _AppActionSheet<T> extends StatelessWidget {
                         ),
                       GroupedRow(
                         title: actions[i].label,
+                        translateTitle: actions[i].translateLabel,
                         subtitle: actions[i].subtitle,
                         destructive: actions[i].destructive,
                         enabled: actions[i].enabled,

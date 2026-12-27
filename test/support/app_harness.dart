@@ -283,7 +283,10 @@ void _startChineseDisplay(SharedPreferences prefs) {
 }
 
 /// 書源、書架與一本有內容的書。
-Future<void> seedLibrary({bool withContent = true}) async {
+Future<void> seedLibrary({
+  bool withContent = true,
+  String Function(int) content = chapterText,
+}) async {
   await getIt<BookSourceDao>().upsertAll([
     BookSource(bookSourceUrl: kOrigin, bookSourceName: '範例書閣'),
     BookSource(
@@ -353,7 +356,7 @@ Future<void> seedLibrary({bool withContent = true}) async {
     await store.saveRawContent(
       book: books.first,
       chapter: chapter,
-      content: chapterText(chapter.index),
+      content: content(chapter.index),
       saveChapterMetadata: false,
     );
   }
