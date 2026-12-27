@@ -39,6 +39,7 @@ import 'widgets/search_app_bar.dart';
 import 'package:night_reader/core/ai_extract/title_extractor.dart';
 import 'package:night_reader/core/ai_extract/image_find_batch_search.dart';
 import 'package:night_reader/core/ai_extract/found_book.dart';
+import 'package:night_reader/core/content_quality/book_add_service.dart';
 import 'package:night_reader/core/ai_extract/auto_match.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
@@ -510,7 +511,10 @@ class _SearchViewState extends State<SearchView> {
             },
             onAdd: (book) async {
               final prepared = prepareFoundBook(book);
-              await writeFoundBookToShelf(getIt<BookDao>(), prepared);
+              final outcome = await BookAddService().addBook(prepared);
+              if (!outcome.ok) {
+                throw BookAddRejectedException(outcome.result.displayReason);
+              }
               AppEventBus().fire(AppEventBus.upBookshelf);
             },
           ),

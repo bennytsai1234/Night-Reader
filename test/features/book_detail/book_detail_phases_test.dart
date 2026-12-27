@@ -68,6 +68,19 @@ class _Source extends BookSourceService {
       _Toc.needsLogin => throw LoginCheckException('目錄需要登入後閱讀'),
     };
   }
+
+  @override
+  Future<String> getContent(
+    BookSource source,
+    Book book,
+    BookChapter chapter, {
+    String? nextChapterUrl,
+    int? pageConcurrency,
+    CancelToken? cancelToken,
+  }) async {
+    return '這是一段可以正常閱讀的測試正文內容，長度足夠通過第一章的正文檢查，'
+        '主角今天出發去冒險，遇見許多有趣的事情，故事就這樣開始了。';
+  }
 }
 
 /// 檢查更新：照書架的檢查把目錄寫進資料庫；[gate] 給了就等它才回。

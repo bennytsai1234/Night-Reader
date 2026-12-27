@@ -21,6 +21,7 @@ import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/network_service.dart';
 import 'package:night_reader/core/network/response_limits.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
+import 'package:night_reader/core/content_quality/book_title_validator.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/core/storage/book_cover_storage_service.dart';
@@ -452,9 +453,18 @@ class BookshelfExchangeService {
         '${book.name}\u0000${book.author}',
     };
     final todo = <({String name, String author})>[];
+    const titleValidator = BookTitleValidator();
     for (final entry in entries) {
-      if (shelf.add('${entry.name}\u0000${entry.author}')) {
-        todo.add(entry);
+      final validation = titleValidator.validate(entry.name);
+      if (!validation.isValid) {
+        notFound.add('${entry.name}（書名無效：${validation.reason}）');
+        continue;
+      }
+      final repaired = validation.repaired.isEmpty
+          ? entry.name
+          : validation.repaired;
+      if (shelf.add('$repaired\u0000${entry.author}')) {
+        todo.add((name: repaired, author: entry.author));
       } else {
         alreadyOnShelf += 1;
       }
@@ -476,7 +486,14 @@ class BookshelfExchangeService {
       if (book == null) {
         notFound.add(entry.name);
       } else {
+        final detailValidation = titleValidator.validate(book.name);
+        if (!detailValidation.isValid) {
+          notFound.add('${entry.name}（書名無效：${detailValidation.reason}）');
+          onProgress?.call(i + 1, todo.length);
+          continue;
+        }
         final joined = book.copyWith(
+          name: detailValidation.repaired,
           isInBookshelf: true,
           syncTime: DateTime.now().millisecondsSinceEpoch,
         );

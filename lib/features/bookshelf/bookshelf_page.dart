@@ -26,6 +26,7 @@ import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
 import 'package:night_reader/features/bookshelf/provider/bookshelf_provider_base.dart';
 import 'package:night_reader/features/association/association_handler_service.dart';
 import 'package:night_reader/features/bookshelf/local_book_update_prompt.dart';
+import 'package:night_reader/features/bookshelf/shelf_audit_sheet.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_book_tiles.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_group_sheets.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_category_sheet.dart';
@@ -99,6 +100,7 @@ enum _ShelfMenuAction {
   sortFilter,
   groups,
   categories,
+  shelfAudit,
   select,
   export,
   search,
@@ -456,6 +458,10 @@ class _BookshelfPageState extends State<BookshelfPage>
               context,
               provider,
             ),
+            _ShelfMenuAction.shelfAudit => showShelfAuditSheet(
+              context,
+              provider,
+            ),
             _ => _onShelfMenuSelected(provider, value),
           },
         ),
@@ -517,6 +523,12 @@ class _BookshelfPageState extends State<BookshelfPage>
         icon: Icons.account_tree_outlined,
       ),
       const GlassMenuDivider(),
+      GlassMenuItem(
+        value: _ShelfMenuAction.shelfAudit,
+        label: '書架檢查',
+        icon: Icons.health_and_safety_outlined,
+        enabled: provider.books.isNotEmpty,
+      ),
       GlassMenuItem(
         value: _ShelfMenuAction.select,
         label: '選取',
@@ -662,6 +674,7 @@ class _BookshelfPageState extends State<BookshelfPage>
       case _ShelfMenuAction.sortFilter:
       case _ShelfMenuAction.groups:
       case _ShelfMenuAction.categories:
+      case _ShelfMenuAction.shelfAudit:
         break;
       case _ShelfMenuAction.select:
         _enterEditMode();

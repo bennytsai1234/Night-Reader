@@ -10,6 +10,7 @@ import 'package:night_reader/core/ai_extract/image_input.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
+import 'package:night_reader/core/content_quality/book_add_service.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 
 /// 以圖／文字搜書頁（ADR 0095、ADR 0099）：貼文字或選圖 → 抽出書名 → 確認 →
@@ -398,7 +399,9 @@ class _ImageFindPageState extends State<ImageFindPage> {
       AppLog.w('ImageFindPage: 手動加入 $title 失敗：$error');
       setState(() {
         _adding.remove(key);
-        _addErrors[key] = '加入失敗，請重試';
+        _addErrors[key] = error is BookAddRejectedException
+            ? error.message
+            : '加入失敗，請重試';
       });
     }
   }

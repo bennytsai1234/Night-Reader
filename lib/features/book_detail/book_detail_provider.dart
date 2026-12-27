@@ -35,6 +35,8 @@ import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
 import 'package:night_reader/core/source_switch/source_switch_service.dart';
 import 'package:night_reader/core/engine/app_event_bus.dart';
 import 'package:night_reader/core/content_quality/chapter_integrity_service.dart';
+import 'package:night_reader/core/content_quality/book_preflight_service.dart';
+import 'package:night_reader/core/content_quality/book_title_validator.dart';
 import 'package:night_reader/core/di/injection.dart';
 
 class StorageDownloadQueueResult {
@@ -102,17 +104,28 @@ class BookDetailOperationResult {
   const BookDetailOperationResult({
     required this.success,
     required this.message,
+    this.needsConfirmation = false,
   });
 
   final bool success;
   final String message;
 
+  /// 加入前檢查失敗時，讓畫面可以再問一次是否仍要加入（手動略過）。
+  final bool needsConfirmation;
+
   factory BookDetailOperationResult.success(String message) {
     return BookDetailOperationResult(success: true, message: message);
   }
 
-  factory BookDetailOperationResult.failure(String message) {
-    return BookDetailOperationResult(success: false, message: message);
+  factory BookDetailOperationResult.failure(
+    String message, {
+    bool needsConfirmation = false,
+  }) {
+    return BookDetailOperationResult(
+      success: false,
+      message: message,
+      needsConfirmation: needsConfirmation,
+    );
   }
 }
 
@@ -193,6 +206,7 @@ class BookDetailProvider extends ChangeNotifier {
   final BookSourceService _service;
   final BookCoverStorageService _coverStorage;
   late final SourceSwitchService _sourceSwitchService;
+  late final BookPreflightService _preflight;
   late final BookStorageService _bookStorageService;
   late final BookUpdateService _updates;
   DownloadService? _downloadService;
@@ -336,6 +350,7 @@ class BookDetailProvider extends ChangeNotifier {
     ReaderChapterContentDao? chapterContentDao,
     BookSourceService? service,
     SourceSwitchService? sourceSwitchService,
+    BookPreflightService? preflightService,
     BookCoverStorageService? coverStorage,
     this._downloadService,
     BookStorageService? bookStorageService,
@@ -372,6 +387,13 @@ class BookDetailProvider extends ChangeNotifier {
           operationQuiescer: (oldBook) =>
               _resolvedDownloadService.quiesceForSourceSwitch(oldBook),
           assetRetirer: _coverStorage.handoffSourceSwitchAssets,
+        );
+    _preflight =
+        preflightService ??
+        BookPreflightService(
+          service: _service,
+          sourceByUrl: _sourceDao.getByUrl,
+          enabledSources: _sourceDao.getEnabled,
         );
     _updates =
         updates ??
@@ -975,13 +997,19 @@ class BookDetailProvider extends ChangeNotifier {
 
   /// 加入或移出書架進行中（加入時可能要先抓目錄、移出時要刪正文與封面）時
   /// 不接受反向操作，兩者才不會交錯寫入。
-  Future<BookDetailOperationResult> setInBookshelf(bool value) => _runOnce(
+  Future<BookDetailOperationResult> setInBookshelf(
+    bool value, {
+    bool force = false,
+  }) => _runOnce(
     BookDetailAction.updateBookshelf,
     BookDetailOperationResult.failure('正在更新書架，請稍候'),
-    () => _setInBookshelf(value),
+    () => _setInBookshelf(value, force: force),
   );
 
-  Future<BookDetailOperationResult> _setInBookshelf(bool value) async {
+  Future<BookDetailOperationResult> _setInBookshelf(
+    bool value, {
+    bool force = false,
+  }) async {
     if (isInBookshelf == value) {
       return BookDetailOperationResult.success(value ? '已在書架中' : '已移出書架');
     }
@@ -991,10 +1019,71 @@ class BookDetailProvider extends ChangeNotifier {
     notifyListeners();
 
     if (value) {
-      if (_book.syncTime == 0) {
-        _book.syncTime = DateTime.now().millisecondsSinceEpoch;
-      }
       try {
+        if (!force) {
+          final cachedChapters = _allChapters.isNotEmpty
+              ? _allChapters
+              : await _chapterDao.getByBook(_book.bookUrl);
+          final preflight = await _preflight.prepare(
+            _book,
+            currentSource: _currentSource,
+            allowDetailFailure: cachedChapters.isNotEmpty,
+            cachedChapters: cachedChapters,
+          );
+          if (!preflight.ok) {
+            _book.isInBookshelf = previous;
+            notifyListeners();
+            return BookDetailOperationResult.failure(
+              preflight.displayReason,
+              needsConfirmation: true,
+            );
+          }
+          if (preflight.changedSource && preflight.candidate != null) {
+            final switched = await _changeSource(
+              preflight.candidate!,
+              SourceToc(preflight.book, preflight.chapters),
+            );
+            if (!switched.success) {
+              _book.isInBookshelf = previous;
+              notifyListeners();
+              return BookDetailOperationResult.failure(
+                switched.message,
+                needsConfirmation: true,
+              );
+            }
+          } else {
+            final before =
+                await _bookDao.getByUrl(_book.bookUrl) ?? _book.copyWith();
+            _currentSource = preflight.source ?? _currentSource;
+            _book = preflight.book;
+            _book.isInBookshelf = true;
+            if (_allChapters.isEmpty && cachedChapters.isNotEmpty) {
+              _allChapters = cachedChapters;
+              _applyFilter();
+            } else if (_allChapters.isEmpty && preflight.chapters.isNotEmpty) {
+              _allChapters = preflight.chapters;
+              _applyFilter();
+            }
+            await _bookDao.saveFetchedInfo(_book, before: before);
+            if (cachedChapters.isEmpty && preflight.chapters.isNotEmpty) {
+              final stored = await _chapterDao.getByBook(_book.bookUrl);
+              if (stored.isEmpty) {
+                await _chapterDao.replaceByBook(_book.bookUrl, _allChapters);
+              }
+            }
+          }
+        } else {
+          final validation = const BookTitleValidator().validate(_book.name);
+          if (validation.repaired.isNotEmpty) {
+            _book.name = validation.repaired;
+          }
+          if (_allChapters.isEmpty) {
+            await _loadChapters();
+          }
+        }
+        if (_book.syncTime == 0) {
+          _book.syncTime = DateTime.now().millisecondsSinceEpoch;
+        }
         if (_allChapters.isEmpty) {
           await _loadChapters();
         }

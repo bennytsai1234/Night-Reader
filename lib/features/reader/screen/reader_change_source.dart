@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/core/engine/app_event_bus.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
+import 'package:night_reader/core/content_quality/book_preflight_service.dart';
 import 'package:night_reader/core/source_switch/source_switch_service.dart';
 import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/core/download/download_service.dart';
@@ -45,6 +46,39 @@ final class ReaderChangeSource {
     );
     if (!_mounted() || prepared == null) return;
     _pushReplacementForPreparedSwitch(prepared);
+  }
+
+  bool _autoFallbackTried = false;
+
+  /// 正文讀不到且判斷是書源／內容問題時，自動找健康替代書源換過去，保留
+  /// 目前章節與位置；只嘗試一次，失敗就交還使用者手動處理。
+  Future<bool> autoFallback() async {
+    if (_book.isLocal || _autoFallbackTried) return false;
+    _autoFallbackTried = true;
+    final preflight = BookPreflightService(
+      service: _host.dependencies.service,
+      sourceByUrl: _host.dependencies.sourceDao.getByUrl,
+      enabledSources: _host.dependencies.sourceDao.getEnabled,
+    );
+    final PreflightResult result;
+    try {
+      result = await preflight.findAlternative(_book);
+    } catch (_) {
+      return false;
+    }
+    if (!result.ok || result.candidate == null) return false;
+    if (!_mounted()) return false;
+    try {
+      final prepared = await _switchTo(
+        result.candidate!,
+        SourceToc(result.book, result.chapters),
+      );
+      if (!_mounted()) return false;
+      _pushReplacementForPreparedSwitch(prepared);
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<PreparedSourceSwitch> _switchTo(

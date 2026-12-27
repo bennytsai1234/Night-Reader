@@ -1025,8 +1025,23 @@ class _BookDetailPageState extends State<BookDetailPage>
       return;
     }
 
-    final result = await provider.setInBookshelf(true);
+    var result = await provider.setInBookshelf(true);
     if (!context.mounted) return;
+    if (!result.success && result.needsConfirmation) {
+      final override = await showAppConfirm(
+        context: context,
+        title: '仍要加入《${provider.book.name}》？',
+        message: '${result.message}\n加入後這本書可能無法閱讀，可稍後在書架檢查裡修復或換源。',
+        confirmLabel: '仍要加入',
+        destructive: true,
+      );
+      if (!override || !context.mounted) {
+        messenger.showSnackBar(SnackBar(content: UiText(result.message)));
+        return;
+      }
+      result = await provider.setInBookshelf(true, force: true);
+      if (!context.mounted) return;
+    }
     messenger.showSnackBar(SnackBar(content: UiText(result.message)));
   }
 

@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 
+import 'package:night_reader/core/content_quality/reader_error_diagnoser.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -2497,6 +2498,9 @@ class _ReaderTextViewState extends State<ReaderTextView>
   Widget _buildLoading(ReaderState state) {
     final unavailable = state.lifecycle == ReaderLifecycle.unavailable;
     final message = unavailable ? _friendlyErrorMessage : '正在準備閱讀內容';
+    final diagnosis = unavailable
+        ? const ReaderErrorDiagnoser().diagnose(state.unavailableMessage)
+        : null;
     return ColoredBox(
       color: widget.backgroundColor,
       child: _whileControls(
@@ -2512,6 +2516,9 @@ class _ReaderTextViewState extends State<ReaderTextView>
               ? ReaderUnavailableMessage(
                   message: message,
                   textColor: widget.textColor,
+                  detail: diagnosis == null
+                      ? null
+                      : '${diagnosis.reason}。${diagnosis.suggestion}',
                 )
               // 載入中不放轉圈與文字：紙上照一頁真正的每一行畫骨架（見
               // [LoadingVeilController] 與 ADR 0016）。

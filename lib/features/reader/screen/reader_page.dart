@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/services.dart';
+import 'package:night_reader/core/content_quality/reader_error_diagnoser.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/features/content_quality/chapter_repair_sheet.dart';
 import 'package:night_reader/features/reader/screen/reader_quality_banner.dart';
@@ -489,7 +490,29 @@ class _ReaderPageState extends State<ReaderPage>
     final next = _infoSnapshot();
     if (next != _info.value) _info.value = next;
     final lifecycle = _host.runtime?.state.lifecycle;
-    if (lifecycle != _lifecycle.value) _lifecycle.value = lifecycle;
+    final previous = _lifecycle.value;
+    if (lifecycle != previous) _lifecycle.value = lifecycle;
+    if (lifecycle == ReaderLifecycle.unavailable &&
+        previous != ReaderLifecycle.unavailable) {
+      unawaited(_maybeAutoFallback());
+    }
+  }
+
+  bool _autoFallbackPending = false;
+
+  Future<void> _maybeAutoFallback() async {
+    final runtime = _host.runtime;
+    if (runtime == null || widget.book.isLocal || _autoFallbackPending) return;
+    final diagnosis = const ReaderErrorDiagnoser().diagnose(
+      runtime.state.unavailableMessage,
+    );
+    if (!diagnosis.autoFallbackEligible) return;
+    _autoFallbackPending = true;
+    try {
+      await _changeSource.autoFallback();
+    } finally {
+      _autoFallbackPending = false;
+    }
   }
 
   void _syncMenuStatus() {
