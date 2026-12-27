@@ -77,6 +77,10 @@ function scanReportHtml(report, status, error) {
     ["压缩包已解压", (report.archives || []).filter((a) => a.status === "extracted").length],
     ["重复组", report.duplicate_groups],
     ["重复涉及书籍", report.duplicate_books],
+    ["删除源文件", report.deleted_files != null ? report.deleted_files + " 个" : "0 个"],
+    ["释放空间", report.deleted_bytes != null ? fmtStorageBytes(report.deleted_bytes) : "—"],
+    ["新增封面", report.covers_generated != null ? report.covers_generated : 0],
+    ["补齐分类", report.categories_filled != null ? report.categories_filled : 0],
     ["耗时", report.duration_seconds != null ? Number(report.duration_seconds).toFixed(2) + " 秒" : "—"],
   ];
   const skipped = report.skipped || [];
@@ -103,7 +107,7 @@ function renderScans() {
       <summary>
         <div>
           <strong>#${s.scan_id}</strong>
-          <span class="scan-status ${esc(s.status)}">${esc({ running: "进行中", completed: "已完成", failed: "失败" }[s.status] || s.status)}</span>
+          <span class="scan-status ${esc(s.status)}">${esc({ running: "进行中", completed: "已完成", failed: "失败", interrupted: "已中断" }[s.status] || s.status)}</span>
           <span class="small muted">${esc(fmtDate(s.started_at))} 开始${s.finished_at ? " · " + esc(fmtDate(s.finished_at)) + " 结束" : ""}</span>
         </div>
         <span class="small muted">${s.report && s.report.files_scanned != null ? esc(s.report.files_scanned) + " 个候选文件" : ""}</span>
@@ -111,41 +115,74 @@ function renderScans() {
       <div class="scan-card-body">${scanReportHtml(s.report, s.status, s.error)}</div>
     </details>`).join("");
 }
+const SCAN_PHASE_LABELS = {
+  preparing: "准备候选文件",
+  scanning: "扫描中",
+  enriching: "整理封面与分类",
+  deduplicating: "去重整理",
+  done: "完成",
+};
+function scanProgressHtml(scan, compact = false) {
+  const total = scan.total || scan.progress?.total || 0;
+  const processed = scan.processed != null ? scan.processed : (scan.progress?.processed || 0);
+  const pct = scan.percent != null ? scan.percent : (total > 0 ? Math.min(100, Math.round((processed / total) * 100)) : 0);
+  const current = scan.current || scan.progress?.current || "";
+  const phase = SCAN_PHASE_LABELS[scan.phase] || scan.phase || "";
+  const parts = [];
+  if (total) parts.push(`${processed} / ${total}`);
+  if (scan.speed) parts.push(`${Number(scan.speed).toFixed(1)} 文件/秒`);
+  if (scan.eta_seconds != null) parts.push(`剩余约 ${Math.max(0, Math.round(scan.eta_seconds))} 秒`);
+  if (scan.enrich_total) parts.push(`封面/分类 ${scan.enrich_processed || 0}/${scan.enrich_total}`);
+  const detail = parts.join(" · ");
+  return `<div class="progress-head"><strong>${esc(phase || "正在扫描…")}</strong><span>${esc(phase)} ${esc(detail)}</span></div><div class="progress-bar"><i style="width:${Math.min(100, Math.max(0, pct))}%"></i></div><div class="small muted ellipsis">${esc(current)}</div>`;
+}
 function renderCurrentScan(scan) {
+  const running = !!(scan && scan.status === "running");
   const currentBox = $("#scan-current");
   if (currentBox) {
     if (!scan || scan.status === "idle") {
       currentBox.innerHTML = "";
-    } else if (scan.status === "running") {
-      const total = scan.total || scan.progress?.total || 0;
-      const processed = scan.processed != null ? scan.processed : (scan.progress?.processed || 0);
-      const pct = total > 0 ? Math.min(100, Math.round((processed / total) * 100)) : 0;
-      const current = scan.current || scan.progress?.current || "";
-      currentBox.innerHTML = `<div class="card live-scan"><strong>正在扫描书库…</strong><span class="small muted">${esc(scan.phase || "")} ${total ? processed + " / " + total : ""}</span><div class="progress-bar"><i style="width:${pct}%"></i></div><div class="small muted ellipsis">${esc(current)}</div></div>`;
+    } else if (running) {
+      currentBox.innerHTML = `<div class="card live-scan">${scanProgressHtml(scan)}</div>`;
     } else if (scan.status === "completed") {
       currentBox.innerHTML = `<div class="card live-scan"><strong>最近一次扫描已完成</strong><span class="small muted">#${esc(scan.scan_id)}</span>${scanReportHtml(scan.report, scan.status, scan.error)}</div>`;
     } else if (scan.status === "failed") {
       currentBox.innerHTML = `<div class="card live-scan"><strong>扫描失败</strong>${scanReportHtml(null, scan.status, scan.error)}</div>`;
+    } else if (scan.status === "interrupted") {
+      currentBox.innerHTML = `<div class="card live-scan"><strong>上次扫描已中断</strong><span class="small muted">#${esc(scan.scan_id)}</span>${scanReportHtml(scan.report, scan.status, scan.error)}</div>`;
     }
   }
   const prog = $("#scan-progress");
   if (prog) {
-    if (scan && scan.status === "running") {
-      const total = scan.total || scan.progress?.total || 0;
-      const processed = scan.processed != null ? scan.processed : (scan.progress?.processed || 0);
-      const pct = total > 0 ? Math.min(100, Math.round((processed / total) * 100)) : 0;
+    if (running) {
       prog.classList.remove("hidden");
-      prog.innerHTML = `<div class="progress-head"><strong>正在扫描…</strong><span>${total ? processed + " / " + total : "准备中"}</span></div><div class="progress-bar"><i style="width:${pct}%"></i></div><div class="small muted ellipsis">${esc(scan.current || scan.progress?.current || "")}</div>`;
+      prog.innerHTML = scanProgressHtml(scan, true);
     } else {
       prog.classList.add("hidden");
       prog.innerHTML = "";
     }
   }
+  const globalProg = $("#global-scan-progress");
+  if (globalProg) {
+    if (running) {
+      globalProg.classList.remove("hidden");
+      globalProg.innerHTML = scanProgressHtml(scan, true);
+    } else {
+      globalProg.classList.add("hidden");
+      globalProg.innerHTML = "";
+    }
+  }
   const btn = $("#btn-scan");
   if (btn) {
-    btn.disabled = !!(scan && scan.status === "running");
-    btn.textContent = scan && scan.status === "running" ? "扫描中…" : "扫描书库";
+    btn.disabled = running;
+    btn.textContent = running ? "扫描中…" : "扫描书库";
   }
+  const folderBtn = $("#btn-scan-folder-page");
+  if (folderBtn) {
+    folderBtn.disabled = running;
+    folderBtn.textContent = running ? "扫描中…" : "扫描全部文件夹";
+  }
+  $$("[data-scan-folder]").forEach((b) => { b.disabled = running; });
 }
 async function startScan(folderIds = null) {
   if (state.currentScan && state.currentScan.status === "running") { toast("已有扫描正在进行", "error"); return; }
@@ -268,4 +305,23 @@ async function snapshotLibrary() {
   if (!res.ok) { toast(res.error, "error"); return; }
   toast(`快照已导出：${res.data.path}（${fmtStorageBytes(res.data.size || 0)}）`, "success");
   await loadLibraryInfo();
+}
+
+
+/* ---------- Scan settings ---------- */
+async function loadScanSettings() {
+  const res = await api("/api/settings/scan");
+  if (!res.ok) return;
+  const s = res.data;
+  state.scanSettings = s;
+  const cb = $("#scan-delete-originals");
+  if (cb) cb.checked = !!s.delete_originals;
+}
+async function saveScanSettings() {
+  const cb = $("#scan-delete-originals");
+  if (!cb) return;
+  const res = await api("/api/settings/scan", { method: "PUT", body: { delete_originals: cb.checked } });
+  if (!res.ok) { toast(res.error || "保存设置失败", "error"); cb.checked = !cb.checked; return; }
+  state.scanSettings = res.data;
+  toast(cb.checked ? "已开启：入库校验后删除源文件" : "已关闭：保留源文件", "success");
 }

@@ -65,5 +65,5 @@ def test_ai_disabled_by_default_if_not_configured(app_client: TestClient, settin
     assert app_client.post("/api/folders", json={"path": str(root)}).status_code == 201
     assert app_client.post("/api/scan?sync=true").status_code == 200
     book = app_client.get("/api/books").json()["items"][0]
-    assert book["category"] == "未分类"
-    assert book["category_source"] == "default"
+    assert book["category"] != "未分类"
+    assert book["category_source"] in ("fallback", "rules")

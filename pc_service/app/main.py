@@ -163,7 +163,10 @@ def _scan_payload(row: dict, current: dict | None = None) -> dict:
         "report": report,
     }
     if current and current.get("scan_id") == row["id"]:
-        for key in ("phase", "processed", "total", "current"):
+        for key in (
+            "phase", "processed", "total", "current", "percent", "speed", "eta_seconds",
+            "elapsed_seconds", "enrich_processed", "enrich_total",
+        ):
             if key in current:
                 payload[key] = current[key]
         if current.get("status"):
@@ -358,6 +361,46 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "SELECT * FROM scans ORDER BY id DESC LIMIT ?", (limit,)
             ).fetchall()
         return {"items": [_scan_payload(row_to_dict(r), manager.current()) for r in rows]}
+
+    @app.post("/api/library/enrich")
+    def enrich_library_endpoint(payload: dict | None = Body(default=None)) -> Response:
+        payload = payload or {}
+        if manager.is_running():
+            return _err("scan_running", "扫描进行中，请稍后再整理", 409)
+        from .enrich import enrich_library
+
+        stats = enrich_library(
+            db, taxonomy, settings,
+            use_ai=bool(payload.get("use_ai")) if isinstance(payload, dict) else False,
+        )
+        return JSONResponse(stats)
+
+    @app.get("/api/settings/scan")
+    def get_scan_settings() -> dict:
+        return {
+            "delete_originals": bool(settings.delete_originals),
+            "workers": int(settings.scan_workers),
+            "zstd_level": int(settings.zstd_level),
+        }
+
+    @app.put("/api/settings/scan")
+    def put_scan_settings(payload: dict = Body(...)) -> Response:
+        if not isinstance(payload, dict):
+            return _err("invalid_payload", "请求内容必须是对象", 422)
+        if "delete_originals" in payload:
+            settings.delete_originals = bool(payload["delete_originals"])
+        if "workers" in payload:
+            try:
+                settings.scan_workers = max(1, min(32, int(payload["workers"])))
+            except (TypeError, ValueError):
+                return _err("invalid_workers", "workers 必须是整数", 422)
+        if "zstd_level" in payload:
+            try:
+                settings.zstd_level = max(1, min(22, int(payload["zstd_level"])))
+            except (TypeError, ValueError):
+                return _err("invalid_zstd_level", "zstd_level 必须是整数", 422)
+        settings.save_scan_config()
+        return JSONResponse(get_scan_settings())
 
     @app.get("/api/scans/{scan_id}")
     def get_scan(scan_id: int) -> Response:

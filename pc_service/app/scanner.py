@@ -29,6 +29,7 @@ from .config import (
     find_calibre_convert,
 )
 from .db import Database, row_to_dict, utcnow_iso
+from .enrich import enrich_library
 from .dedupe import (
     normalize_author,
     normalize_title,
@@ -126,12 +127,15 @@ class Scanner:
         self.ai_transport = ai_transport
         settings.ensure_dirs()
         self._data_dir = settings.data_dir.resolve()
+        self._scan_roots: list[Path] = []
+        self._run_started: float | None = None
 
     # ------------------------------------------------------------------
     # Scan orchestration
     # ------------------------------------------------------------------
     def run(self, scan_id: int, folder_ids: list[int] | None = None) -> dict:
         started = time.time()
+        self._run_started = started
         report: dict = {
             "scan_id": scan_id,
             "started_at": utcnow_iso(),
@@ -150,12 +154,19 @@ class Scanner:
             "books_removed": 0,
             "archive_cache_hits": 0,
             "ai_used": 0,
+            "deleted_files": 0,
+            "deleted_bytes": 0,
+            "delete_errors": [],
+            "delete_originals": bool(self.settings.delete_originals),
+            "covers_generated": 0,
+            "categories_filled": 0,
         }
         with self.db.connect() as conn:
             folders = [row_to_dict(r) for r in conn.execute("SELECT * FROM folders ORDER BY id")]
         if folder_ids:
             wanted = set(int(x) for x in folder_ids)
             folders = [f for f in folders if int(f["id"]) in wanted]
+        self._scan_roots = [Path(f["path"]).resolve() for f in folders]
 
         candidates: list[tuple[Path, str, int]] = []
         self._emit({"phase": "preparing", "processed": 0, "total": 0, "current": ""})
@@ -168,23 +179,34 @@ class Scanner:
             self._collect_candidates(root, folder, candidates)
         report["files_scanned"] = len(candidates)
         total = len(candidates)
+        book_candidates = [c for c in candidates if c[1] == "book"]
+        archive_candidates = [c for c in candidates if c[1] == "archive"]
+        processed = 0
         self._emit({"phase": "scanning", "processed": 0, "total": total, "current": ""})
 
-        for index, (path, kind, folder_id) in enumerate(candidates, start=1):
-            self._emit(
-                {
-                    "phase": "scanning",
-                    "processed": index - 1,
-                    "total": total,
-                    "current": str(path),
-                }
-            )
-            try:
-                from . import ingest
+        def on_book_processed(path_str: str) -> None:
+            nonlocal processed
+            processed += 1
+            self._emit({"phase": "scanning", "processed": processed, "total": total, "current": path_str})
 
-                if kind == "archive":
-                    ingest.process_archive(self, path, folder_id, report)
-                else:
+        use_parallel = (
+            len(book_candidates) >= 4
+            and int(self.settings.scan_workers or 1) > 1
+            and not self.settings.ai_configured()
+            and self.ai_transport is None
+        )
+        if use_parallel:
+            from .parallel_scan import scan_books_parallel
+
+            scan_books_parallel(self, book_candidates, report, on_processed=on_book_processed)
+        else:
+            from . import ingest
+
+            for path, _kind, folder_id in book_candidates:
+                self._emit(
+                    {"phase": "scanning", "processed": processed, "total": total, "current": str(path)}
+                )
+                try:
                     ingest.import_book(
                         self,
                         path,
@@ -195,17 +217,50 @@ class Scanner:
                         report=report,
                         file_key=str(path.resolve()),
                     )
-            except Exception as exc:  # keep scanning on per-file failures
+                except Exception as exc:  # keep scanning on per-file failures
+                    logger.exception("scan failed for %s", path)
+                    report["errors"].append({"path": str(path), "error": str(exc)})
+                on_book_processed(str(path))
+
+        for path, _kind, folder_id in archive_candidates:
+            self._emit(
+                {"phase": "scanning", "processed": processed, "total": total, "current": str(path)}
+            )
+            try:
+                from . import ingest
+
+                ingest.process_archive(self, path, folder_id, report)
+            except Exception as exc:
                 logger.exception("scan failed for %s", path)
                 report["errors"].append({"path": str(path), "error": str(exc)})
+            on_book_processed(str(path))
+
+        self._emit(
+            {"phase": "enriching", "processed": total, "total": total, "current": "整理封面与分类…"}
+        )
+
+        def enrich_progress(update: dict) -> None:
             self._emit(
                 {
-                    "phase": "scanning",
-                    "processed": index,
+                    "phase": "enriching",
+                    "processed": total,
                     "total": total,
-                    "current": str(path),
+                    "current": f"整理封面与分类 {update.get('processed', 0)}/{update.get('total', 0)}",
+                    "enrich_processed": update.get("processed", 0),
+                    "enrich_total": update.get("total", 0),
                 }
             )
+
+        try:
+            enrich_stats = enrich_library(
+                self.db, self.taxonomy, self.settings, progress_cb=enrich_progress
+            )
+        except Exception:
+            logger.exception("enrichment failed")
+            enrich_stats = {}
+        report["covers_generated"] = int(enrich_stats.get("covers_generated") or 0)
+        report["categories_filled"] = int(enrich_stats.get("categories_filled") or 0)
+        report["enrich"] = enrich_stats
 
         self._emit({"phase": "deduplicating", "processed": total, "total": total, "current": ""})
         with self.db.connect() as conn:
@@ -236,6 +291,7 @@ class Scanner:
         }
         try:
             import shutil as _shutil
+
             _shutil.rmtree(self.settings.tmp_dir / "scan", ignore_errors=True)
             self.settings.tmp_dir.rmdir()
         except OSError:
@@ -249,11 +305,25 @@ class Scanner:
         return report
 
     def _emit(self, update: dict) -> None:
-        if self.progress_cb:
-            try:
-                self.progress_cb(update)
-            except Exception:
-                logger.debug("progress callback failed", exc_info=True)
+        if not self.progress_cb:
+            return
+        payload = dict(update)
+        try:
+            processed = payload.get("processed")
+            total = payload.get("total")
+            if isinstance(processed, (int, float)) and isinstance(total, (int, float)):
+                payload["percent"] = round(processed * 100.0 / total, 1) if total else 0.0
+                if self._run_started is not None:
+                    elapsed = max(time.time() - self._run_started, 0.001)
+                    payload["elapsed_seconds"] = round(elapsed, 1)
+                    if processed > 0:
+                        speed = processed / elapsed
+                        payload["speed"] = round(speed, 2)
+                        payload["eta_seconds"] = round(max(total - processed, 0) / speed, 1)
+            self.progress_cb(payload)
+        except Exception:
+            logger.debug("progress callback failed", exc_info=True)
+
 
     def _collect_candidates(self, root: Path, folder: dict, out: list[tuple[Path, str, int]]) -> None:
         for dirpath, dirnames, filenames in os.walk(root, followlinks=False):

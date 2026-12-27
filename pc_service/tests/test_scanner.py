@@ -461,5 +461,5 @@ def test_ai_disabled_default_never_calls(tmp_path: Path):
     assert report["books_added"] == 1
     with db.connect() as conn:
         book = dict(conn.execute("SELECT * FROM books").fetchone())
-    assert book["category"] == "未分类"
-    assert book["category_source"] == "default"
+    assert book["category"] != "未分类"
+    assert book["category_source"] in ("fallback", "rules")

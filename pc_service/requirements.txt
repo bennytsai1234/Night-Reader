@@ -5,4 +5,5 @@ qrcode[pil]>=7.4,<9.0
 Pillow>=10.0,<14.0
 rarfile>=4.1,<5.0
 py7zr>=0.22,<2.0
+backports.zstd>=1.0,<2.0
 charset-normalizer>=3.3,<4.0

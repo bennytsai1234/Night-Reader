@@ -108,6 +108,8 @@ CREATE TABLE IF NOT EXISTS archive_cache (
     entries_json TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_blobs_stats ON blobs(codec, raw_size, stored_size);
 """
 
 
@@ -126,6 +128,12 @@ class Database:
             columns = {row[1] for row in conn.execute("PRAGMA table_info(books)")}
             if "cover_hash" not in columns:
                 conn.execute("ALTER TABLE books ADD COLUMN cover_hash TEXT")
+            conn.execute(
+                "UPDATE scans SET status='interrupted', finished_at=?, "
+                "error=COALESCE(error, '服务重启，上次扫描已中断') WHERE status='running'",
+                (utcnow_iso(),),
+            )
+            conn.commit()
             conn.execute("PRAGMA user_version = 2")
 
     @contextmanager
