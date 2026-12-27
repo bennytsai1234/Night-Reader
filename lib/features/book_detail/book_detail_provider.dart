@@ -175,7 +175,12 @@ enum BookDetailWorldState { initializing, ready, unavailable }
 
 /// 檢查更新、換源、加入或移出書架：三件可以同時進行，各自進行中再按一次
 /// 只回「正在…」，不重複開始（[BookDetailProvider.isRunning]）。
-enum BookDetailAction { checkUpdate, changeSource, updateBookshelf }
+enum BookDetailAction {
+  checkUpdate,
+  changeSource,
+  updateBookshelf,
+  refreshCover,
+}
 
 /// 這一輪向書源抓書籍資訊與目錄的結果；書源問題那一列照它寫，書源本身
 /// 不能讀時改寫書源的健康狀態（[BookDetailProvider.sourceIssueMessage]）。
@@ -1319,6 +1324,34 @@ class BookDetailProvider extends ChangeNotifier {
       );
     }
     return BookDetailOperationResult.success('已清除，書架會自動重新下載');
+  }
+
+  /// 手動從書源重新取得封面：抓詳情頁／meta 的封面網址，照書源標頭下載並存到本地。
+  Future<BookDetailOperationResult> refreshCover() => _runOnce(
+    BookDetailAction.refreshCover,
+    const BookDetailOperationResult(success: false, message: '正在刷新封面'),
+    _refreshCover,
+  );
+
+  Future<BookDetailOperationResult> _refreshCover() async {
+    try {
+      final result = await _metadataService.refreshCover(_book);
+      if (result.coverUrl != null) _book.coverUrl = result.coverUrl;
+      if (result.coverLocalPath != null) {
+        _book.coverLocalPath = result.coverLocalPath;
+      }
+      if (result.success) {
+        _announceCover();
+        AppEventBus().fire(AppEventBus.upBookshelf);
+        notifyListeners();
+        return BookDetailOperationResult.success(result.message);
+      }
+      if (result.coverUrl != null) notifyListeners();
+      return BookDetailOperationResult.failure(result.message);
+    } catch (error) {
+      AppLog.e('刷新封面失敗：$error', error: error);
+      return BookDetailOperationResult.failure('刷新封面失敗：$error');
+    }
   }
 
   Future<void> refreshCacheStatus() => _refreshCacheStatus();

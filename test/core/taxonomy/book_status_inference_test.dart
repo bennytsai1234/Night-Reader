@@ -9,14 +9,19 @@ Book _book({
   String? kind,
   String? customTag,
   String? shelfStatus,
+  String? name,
+  String? intro,
+  String? variable,
   bool locked = false,
 }) => Book(
   bookUrl: 'https://status.test/1',
   origin: 'https://status.test',
-  name: '書名',
+  name: name ?? '書名',
+  intro: intro,
   latestChapterTitle: latestChapterTitle,
   kind: kind,
   customTag: customTag,
+  variable: variable,
   shelfStatus: shelfStatus,
   shelfStatusLocked: locked,
 );
@@ -68,12 +73,51 @@ void main() {
     );
   });
 
-  test('latest chapter result wins over stale kind', () {
+  test('source detail fields win over last chapter title keywords', () {
     expect(
       BookStatusInference.statusOf(
         _book(latestChapterTitle: '第200章 大结局', kind: '玄幻,连载中'),
       ),
+      ShelfStatus.ongoing,
+    );
+  });
+
+  test('source variable status is a detail field', () {
+    expect(
+      BookStatusInference.statusOf(
+        _book(latestChapterTitle: '第200章 未完本', variable: '{"status":"已完结"}'),
+      ),
       ShelfStatus.completed,
+    );
+    expect(
+      BookStatusInference.statusOf(
+        _book(latestChapterTitle: '第200章 大结局', variable: '{"連載狀態":"連載中"}'),
+      ),
+      ShelfStatus.ongoing,
+    );
+  });
+
+  test('name and intro are the last status fallback', () {
+    expect(
+      BookStatusInference.statusOf(_book(name: '都市神醫（連載中）')),
+      ShelfStatus.ongoing,
+    );
+    expect(
+      BookStatusInference.statusOf(_book(intro: '本書已完結，番外連載中。')),
+      ShelfStatus.completed,
+    );
+    expect(
+      BookStatusInference.statusOf(_book(name: '完結之後', intro: '一個關於完結之後的故事')),
+      ShelfStatus.unknown,
+    );
+  });
+
+  test('source detail fields beat name and intro keywords', () {
+    expect(
+      BookStatusInference.statusOf(
+        _book(name: '大結局', intro: '已完結', kind: '都市,連載中'),
+      ),
+      ShelfStatus.ongoing,
     );
   });
 

@@ -10,11 +10,22 @@ import 'package:night_reader/core/storage/source_cover_loader.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:path/path.dart' as p;
 
+typedef CoverByteFetcher = Future<Uint8List?> Function(
+  String url,
+  String? origin, {
+  Book? book,
+});
+
 class BookCoverStorageService {
   static final BookCoverStorageService _instance =
       BookCoverStorageService._internal();
   factory BookCoverStorageService() => _instance;
-  BookCoverStorageService._internal();
+  BookCoverStorageService._internal() : fetcher = null;
+
+  /// 測試用：換掉網路封面抓取（[SourceCoverLoader.load]）。
+  BookCoverStorageService.forTesting({this.fetcher});
+
+  final CoverByteFetcher? fetcher;
 
   /// 從別處收進來的書（還原備份、匯入書架檔）：封面的本機檔是存的那台
   /// 手機的，這台沒有時拿掉，顯示改回封面網址。同一台手機還原時檔案還在，
@@ -268,7 +279,8 @@ class BookCoverStorageService {
     if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
       // 照這本書的書源抓（標頭、Cookie、封面解密），和畫面上的封面同一份
       // 快取。
-      return SourceCoverLoader.load(source, book.origin, book: book);
+      final fetcher = this.fetcher ?? SourceCoverLoader.load;
+      return fetcher(source, book.origin, book: book);
     }
     final file = File(source);
     if (await file.exists()) {

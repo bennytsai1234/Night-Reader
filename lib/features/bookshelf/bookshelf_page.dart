@@ -26,7 +26,9 @@ import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
 import 'package:night_reader/features/bookshelf/provider/bookshelf_provider_base.dart';
 import 'package:night_reader/features/association/association_handler_service.dart';
 import 'package:night_reader/features/bookshelf/local_book_update_prompt.dart';
+import 'package:night_reader/core/taxonomy/book_status_inference.dart';
 import 'package:night_reader/features/bookshelf/shelf_audit_sheet.dart';
+import 'package:night_reader/features/bookshelf/widgets/shelf_status_sheet.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_book_tiles.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_group_sheets.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_category_sheet.dart';
@@ -125,6 +127,7 @@ enum _GroupMenuAction { manage }
 enum _BookMenuAction {
   detail,
   readingStatus,
+  shelfStatus,
   select,
   addToGroup,
   checkUpdate,
@@ -1443,6 +1446,11 @@ class _BookshelfPageState extends State<BookshelfPage>
           icon: Icons.checklist_rounded,
         ),
         const GlassMenuItem(
+          value: _BookMenuAction.shelfStatus,
+          label: '連載狀態',
+          icon: Icons.auto_stories_outlined,
+        ),
+        const GlassMenuItem(
           value: _BookMenuAction.select,
           label: '選取',
           icon: Icons.check_circle_outline,
@@ -1492,6 +1500,26 @@ class _BookshelfPageState extends State<BookshelfPage>
           ScaffoldMessenger.of(context)
             ..hideCurrentSnackBar()
             ..showSnackBar(SnackBar(content: UiText('已標記為 ${picked.label}')));
+        }
+      case _BookMenuAction.shelfStatus:
+        final picked = await showShelfStatusPicker(
+          context,
+          initial: BookStatusInference.statusOf(
+            book,
+            tags: provider.classificationOf(book)?.tags ?? const [],
+            taxonomy: provider.taxonomy,
+          ),
+        );
+        if (picked != null && mounted) {
+          final saved = await provider.setShelfStatus(book, picked);
+          if (!mounted) return;
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(
+              SnackBar(
+                content: UiText(saved ? '已設定為 ${picked.label}' : '設定狀態失敗'),
+              ),
+            );
         }
       case _BookMenuAction.select:
         _enterEditMode(book);

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
@@ -10,25 +11,50 @@ import '../database/dao/book_dao.dart';
 import '../database/dao/book_source_dao.dart';
 import '../di/injection.dart';
 import '../diagnostics/app_log_service.dart';
+import '../engine/web_book/cover_meta_fallback.dart';
 import '../local_book/local_book_service.dart';
 import '../local_book/txt_parser.dart';
 import '../models/book/book.dart';
 import '../models/book/book_classification.dart';
+import '../models/source/book_source.dart';
 import '../source/book_source_service.dart';
+import '../storage/book_cover_storage_service.dart';
 import '../utils/string_utils.dart';
 import '../utils/word_count.dart';
 import 'ai_book_classification.dart';
+import 'ai_book_status_inference.dart';
 import 'book_classification_settings.dart';
 import 'book_classifier.dart';
+import 'book_status_inference.dart';
 import 'book_taxonomy.dart';
 
 /// 背景補全的結果：有寫回任何欄位或分類就回 true，呼叫端據此重讀書架。
 typedef EnrichmentResult = ({
   bool changed,
   int metadataFetched,
+  int coversFetched,
+  int statusesInferred,
   int classified,
   int aiClassified,
+  int aiStatusesInferred,
+  int attempted,
 });
+
+typedef EnrichmentProgress = void Function(int done, int total);
+
+class CoverRefreshResult {
+  const CoverRefreshResult({
+    required this.success,
+    required this.message,
+    this.coverUrl,
+    this.coverLocalPath,
+  });
+
+  final bool success;
+  final String message;
+  final String? coverUrl;
+  final String? coverLocalPath;
+}
 
 /// 本地/書源書的書架元資料補全、規則分類、AI 分類與手動覆寫。
 ///
@@ -43,14 +69,22 @@ class BookMetadataService {
     BookSourceService? sourceService,
     Future<BookTaxonomy> Function()? taxonomyLoader,
     this.aiClassifier,
+    DefaultAiBookStatusInferencer? aiStatusInferencer,
+    BookCoverStorageService? coverStorage,
     BookClassificationSettings? settings,
     DateTime Function()? clock,
+    this.retryAttempts = 3,
+    this.retryDelay = const Duration(milliseconds: 150),
+    this.tocTimeout = const Duration(seconds: 12),
   }) : _classificationDaoOverride = classificationDao,
        _bookDaoOverride = bookDao,
        _sourceDaoOverride = sourceDao,
        _sourceService = sourceService ?? BookSourceService(),
        _taxonomyLoader = taxonomyLoader ?? BookTaxonomy.load,
        _settings = settings ?? BookClassificationSettings(),
+       _coverStorage = coverStorage ?? BookCoverStorageService(),
+       _aiStatusInferencer =
+           aiStatusInferencer ?? DefaultAiBookStatusInferencer(),
        _clock = clock ?? DateTime.now;
 
   final BookClassificationDao? _classificationDaoOverride;
@@ -59,8 +93,13 @@ class BookMetadataService {
   final BookSourceService _sourceService;
   final Future<BookTaxonomy> Function() _taxonomyLoader;
   final DefaultAiBookClassifier? aiClassifier;
+  final DefaultAiBookStatusInferencer _aiStatusInferencer;
+  final BookCoverStorageService _coverStorage;
   final BookClassificationSettings _settings;
   final DateTime Function() _clock;
+  final int retryAttempts;
+  final Duration retryDelay;
+  final Duration tocTimeout;
 
   /// 背景補全的冷卻時間：同一本書七天內不重複打書源。
   static const Duration metadataTtl = Duration(days: 7);
@@ -271,31 +310,30 @@ class BookMetadataService {
     }
   }
 
-  /// 背景補全書架：只挑缺少元資料/分類或分類表版本過舊的書，限量、限並行。
+  /// 背景補全書架：補封面、連載狀態、字數與簡介、分類；限量、限並行，
+  /// 每本有逾時與重試，並用 `metadataEnrichedAt` 做冷卻快取。
   Future<EnrichmentResult> enrichShelfBooks(
     List<Book> books, {
     int limit = defaultEnrichLimit,
     int concurrency = defaultConcurrency,
     Duration fetchTimeout = defaultFetchTimeout,
     bool allowAi = true,
+    bool ignoreRecentCache = false,
+    EnrichmentProgress? onProgress,
   }) async {
     if (books.isEmpty || limit <= 0) {
       return (
         changed: false,
         metadataFetched: 0,
+        coversFetched: 0,
+        statusesInferred: 0,
         classified: 0,
         aiClassified: 0,
+        aiStatusesInferred: 0,
+        attempted: 0,
       );
     }
     final taxonomy = await this.taxonomy();
-    if (taxonomy.categories.isEmpty) {
-      return (
-        changed: false,
-        metadataFetched: 0,
-        classified: 0,
-        aiClassified: 0,
-      );
-    }
     final dao = _classificationDao;
     Map<String, BookClassification> existing = const {};
     if (dao != null) {
@@ -306,30 +344,60 @@ class BookMetadataService {
       }
     }
     final now = _clock().millisecondsSinceEpoch;
-    final ttlMs = metadataTtl.inMilliseconds;
     final queue = <Book>[];
     for (final book in books) {
       final classification = existing[book.bookKey];
       final needsClassification =
-          classification == null ||
-          classification.taxonomyVersion != taxonomy.version ||
-          (classification.source == ClassificationSource.rule &&
-              taxonomy.version != classification.taxonomyVersion);
-      final needsWordCount = (book.effectiveWordCount ?? 0) <= 0;
-      final needsIntro =
-          (book.intro ?? '').trim().isEmpty &&
-          (book.customIntro ?? '').trim().isEmpty;
-      final needsNetwork =
-          !book.isLocal &&
-          (needsWordCount || needsIntro) &&
-          (book.metadataEnrichedAt == null ||
-              now - book.metadataEnrichedAt! > ttlMs);
-      final needsLocalMetadata =
+          taxonomy.categories.isNotEmpty &&
+          !(classification?.locked ?? false) &&
+          (classification == null ||
+              classification.taxonomyVersion != taxonomy.version);
+      final statusNow = BookStatusInference.statusOf(
+        book,
+        tags: classification?.tags ?? const [],
+        taxonomy: taxonomy,
+      );
+      final sourceStatusNow = BookStatusInference.infer(
+        book,
+        tags: classification?.tags ?? const [],
+        taxonomy: taxonomy,
+        includeBlurb: false,
+      );
+      final storedUnknown =
+          ShelfStatus.parse(book.shelfStatus) == ShelfStatus.unknown;
+      final needsStatus =
+          !book.shelfStatusLocked &&
+          storedUnknown &&
+          sourceStatusNow == ShelfStatus.unknown;
+      final needsStatusPersist =
+          !book.shelfStatusLocked &&
+          storedUnknown &&
+          (book.isLocal
+              ? statusNow != ShelfStatus.unknown
+              : sourceStatusNow != ShelfStatus.unknown);
+      final recent = _isRecent(book, now, ignoreRecentCache);
+      final needsLocalWork =
           book.isLocal &&
-          needsWordCount &&
-          (book.metadataEnrichedAt == null ||
-              now - book.metadataEnrichedAt! > ttlMs);
-      if (!needsClassification && !needsNetwork && !needsLocalMetadata) {
+          !recent &&
+          ((book.effectiveWordCount ?? 0) <= 0 || needsStatus);
+      final hasCustom = await _hasCustomCover(book);
+      final hasLocal = await _hasUsableLocalCover(book);
+      final coverNeeded = !book.isLocal && !hasCustom && !hasLocal;
+      final hasCoverUrl = (book.coverUrl ?? '').trim().isNotEmpty;
+      final needsCoverDownload = coverNeeded && hasCoverUrl;
+      final needsNetworkDetail =
+          !book.isLocal &&
+          !recent &&
+          ((book.effectiveWordCount ?? 0) <= 0 ||
+              ((book.intro ?? '').trim().isEmpty &&
+                  (book.customIntro ?? '').trim().isEmpty) ||
+              needsStatus ||
+              (coverNeeded && !hasCoverUrl));
+      if (!needsClassification &&
+          !needsLocalWork &&
+          !needsStatusPersist &&
+          !needsCoverDownload &&
+          !needsNetworkDetail) {
         continue;
       }
       queue.add(book);
@@ -338,9 +406,13 @@ class BookMetadataService {
 
     var changed = false;
     var fetched = 0;
+    var covers = 0;
+    var statuses = 0;
     var classified = 0;
+    var attempted = 0;
     final updatedBooks = <String, Book>{};
     var cursor = 0;
+    var done = 0;
 
     Future<void> work() async {
       while (true) {
@@ -353,25 +425,34 @@ class BookMetadataService {
             taxonomy: taxonomy,
             existing: existing[book.bookKey],
             fetchTimeout: fetchTimeout,
+            ignoreRecentCache: ignoreRecentCache,
             onMetadataChanged: () => changed = true,
             onFetched: () => fetched++,
+            onCoverFetched: () => covers++,
+            onStatusInferred: () => statuses++,
             onClassified: () => classified++,
             updatedBooks: updatedBooks,
           );
           if (result) changed = true;
         } catch (error) {
           AppLog.w('背景補全《${book.name}》失敗：$error');
+        } finally {
+          attempted++;
+          done++;
+          onProgress?.call(done, queue.length);
         }
       }
     }
 
     if (queue.isNotEmpty) {
+      onProgress?.call(0, queue.length);
       await Future.wait([
         for (var i = 0; i < concurrency.clamp(1, queue.length); i++) work(),
       ]);
     }
 
     var aiClassified = 0;
+    var aiStatuses = 0;
     if (allowAi) {
       try {
         final aiResult = await _classifyWithAi(
@@ -384,14 +465,66 @@ class BookMetadataService {
       } catch (error) {
         AppLog.w('AI 分類失敗：$error');
       }
+      try {
+        aiStatuses = await _inferStatusesWithAi(
+          books: [for (final book in books) updatedBooks[book.bookUrl] ?? book],
+          taxonomy: taxonomy,
+          existing: existing,
+        );
+        if (aiStatuses > 0) changed = true;
+      } catch (error) {
+        AppLog.w('AI 狀態推斷失敗：$error');
+      }
     }
 
     return (
       changed: changed,
       metadataFetched: fetched,
+      coversFetched: covers,
+      statusesInferred: statuses,
       classified: classified,
       aiClassified: aiClassified,
+      aiStatusesInferred: aiStatuses,
+      attempted: attempted,
     );
+  }
+
+  bool _isRecent(Book book, int now, bool ignoreRecentCache) =>
+      !ignoreRecentCache &&
+      book.metadataEnrichedAt != null &&
+      now - book.metadataEnrichedAt! <= metadataTtl.inMilliseconds;
+
+  Future<bool> _hasCustomCover(Book book) async {
+    if ((book.customCoverUrl ?? '').trim().isNotEmpty) return true;
+    final path = (book.customCoverLocalPath ?? '').trim();
+    return path.isNotEmpty && await File(path).exists();
+  }
+
+  Future<bool> _hasUsableLocalCover(Book book) async {
+    for (final raw in [book.customCoverLocalPath, book.coverLocalPath]) {
+      final path = raw?.trim() ?? '';
+      if (path.isNotEmpty && await File(path).exists()) return true;
+    }
+    return false;
+  }
+
+  Future<T> _withRetry<T>(String label, Future<T> Function() action) async {
+    Object? lastError;
+    StackTrace? lastStack;
+    final attempts = retryAttempts < 1 ? 1 : retryAttempts;
+    for (var attempt = 1; attempt <= attempts; attempt++) {
+      try {
+        return await action();
+      } catch (error, stack) {
+        lastError = error;
+        lastStack = stack;
+        if (attempt >= attempts) break;
+        final delay = retryDelay * (1 << (attempt - 1));
+        AppLog.w('$label 第 $attempt 次失敗，${delay.inMilliseconds}ms 後重試：$error');
+        if (delay > Duration.zero) await Future<void>.delayed(delay);
+      }
+    }
+    Error.throwWithStackTrace(lastError!, lastStack!);
   }
 
   Future<bool> _enrichOne(
@@ -399,146 +532,465 @@ class BookMetadataService {
     required BookTaxonomy taxonomy,
     required BookClassification? existing,
     required Duration fetchTimeout,
+    required bool ignoreRecentCache,
     required void Function() onMetadataChanged,
     required void Function() onFetched,
+    required void Function() onCoverFetched,
+    required void Function() onStatusInferred,
     required void Function() onClassified,
     required Map<String, Book> updatedBooks,
   }) async {
     var changed = false;
     var current = book;
-    final now = _clock().millisecondsSinceEpoch;
-    final recentlyAttempted =
-        book.metadataEnrichedAt != null &&
-        now - book.metadataEnrichedAt! <= metadataTtl.inMilliseconds;
+    BookSource? source;
+    var detailFailed = false;
+    final dao = _bookDao;
+    final nowMs = _clock().millisecondsSinceEpoch;
+    final recentlyAttempted = _isRecent(book, nowMs, ignoreRecentCache);
 
     if (book.isLocal) {
-      final needsCount =
-          (current.effectiveWordCount ?? 0) <= 0 && !recentlyAttempted;
-      if (needsCount) {
-        final counted = await _countLocalWords(current);
-        if (counted != null && counted > 0) {
-          final dao = _bookDao;
-          if (dao != null) {
-            await dao.updateShelfMetadata(
+      if (!recentlyAttempted) {
+        if ((current.effectiveWordCount ?? 0) <= 0) {
+          final counted = await _countLocalWords(current);
+          if (counted != null && counted > 0) {
+            await dao?.updateShelfMetadata(
               current.bookUrl,
               wordCountInt: counted,
               wordCount: WordCount.format(counted),
-              metadataEnrichedAt: now,
             );
             current = current.copyWith(
               wordCountInt: counted,
-              metadataEnrichedAt: now,
+              wordCount: WordCount.format(counted),
             );
-            updatedBooks[current.bookUrl] = current;
             onMetadataChanged();
             changed = true;
           }
-        } else {
-          final dao = _bookDao;
-          if (dao != null) {
-            await dao.updateShelfMetadata(
-              current.bookUrl,
-              metadataEnrichedAt: now,
-            );
-            current = current.copyWith(metadataEnrichedAt: now);
-            updatedBooks[current.bookUrl] = current;
-          }
         }
+        final enrichedAt = _clock().millisecondsSinceEpoch;
+        await dao?.updateShelfMetadata(
+          current.bookUrl,
+          metadataEnrichedAt: enrichedAt,
+        );
+        current = current.copyWith(metadataEnrichedAt: enrichedAt);
+        updatedBooks[current.bookUrl] = current;
       }
     } else {
-      final needsNetwork =
-          !recentlyAttempted &&
-          ((current.effectiveWordCount ?? 0) <= 0 ||
-              (current.intro ?? '').trim().isEmpty &&
-                  (current.customIntro ?? '').trim().isEmpty);
       final sourceDao = _sourceDao;
-      final source = needsNetwork && sourceDao != null
-          ? await sourceDao.getByUrl(book.origin)
-          : null;
-      if (source != null && source.enabled) {
-        final beforeIntro = (book.intro ?? '').trim();
-        final beforeWordCount = book.effectiveWordCount ?? 0;
+      if (sourceDao != null) {
         try {
-          final fetchedBook = await _sourceService
-              .getBookInfo(source, book.copyWith())
-              .timeout(fetchTimeout);
+          source = await sourceDao.getByUrl(book.origin);
+        } catch (error) {
+          AppLog.w('讀取《${book.name}》書源失敗：$error');
+        }
+      }
+      final hasCustom = await _hasCustomCover(current);
+      final hasLocalCover = await _hasUsableLocalCover(current);
+      final coverMissing = !hasCustom && !hasLocalCover;
+      final coverUrlBefore = (current.coverUrl ?? '').trim();
+      final needsStatus =
+          !current.shelfStatusLocked &&
+          ShelfStatus.parse(current.shelfStatus) == ShelfStatus.unknown;
+      final needsDetail =
+          !recentlyAttempted &&
+          source != null &&
+          source.enabled &&
+          ((current.effectiveWordCount ?? 0) <= 0 ||
+              ((current.intro ?? '').trim().isEmpty &&
+                  (current.customIntro ?? '').trim().isEmpty) ||
+              needsStatus ||
+              (coverMissing && coverUrlBefore.isEmpty));
+      if (needsDetail) {
+        try {
+          final fetchedBook = await _withRetry(
+            '讀取書源詳情《${book.name}》',
+            () => _sourceService
+                .getBookInfo(source!, current.copyWith())
+                .timeout(fetchTimeout),
+          );
+          onFetched();
+          var fetchedCover = (fetchedBook.coverUrl ?? '').trim();
+          if (fetchedCover.isEmpty) {
+            fetchedCover =
+                extractCoverUrlFromHtml(fetchedBook.infoHtml, book.bookUrl) ??
+                '';
+          }
+          final fetchedIntro = (fetchedBook.intro ?? '').trim();
+          final newIntro =
+              (current.intro ?? '').trim().isEmpty &&
+                  (current.customIntro ?? '').trim().isEmpty &&
+                  fetchedIntro.isNotEmpty
+              ? fetchedBook.intro
+              : null;
+          final newKind =
+              (current.kind ?? '').trim().isEmpty &&
+                  (fetchedBook.kind ?? '').trim().isNotEmpty
+              ? fetchedBook.kind
+              : null;
+          final beforeWordCount = current.effectiveWordCount ?? 0;
           final fetchedWordCount = StringUtils.wordCountValue(
             fetchedBook.wordCount,
             fetchedBook.kind,
           );
-          final intro =
-              beforeIntro.isEmpty && (fetchedBook.intro ?? '').trim().isNotEmpty
-              ? fetchedBook.intro
-              : null;
-          final kind =
-              (book.kind ?? '').trim().isEmpty &&
-                  (fetchedBook.kind ?? '').trim().isNotEmpty
-              ? fetchedBook.kind
-              : null;
           final wordCountInt =
               beforeWordCount <= 0 && (fetchedWordCount ?? 0) > 0
               ? fetchedWordCount
               : null;
-          final dao = _bookDao;
-          if (dao != null) {
-            await dao.updateShelfMetadata(
+          final wordCountText = wordCountInt == null
+              ? null
+              : (fetchedBook.wordCount ?? WordCount.format(wordCountInt));
+          final fetchedLatest = (fetchedBook.latestChapterTitle ?? '').trim();
+          final newLatest =
+              fetchedLatest.isNotEmpty &&
+                  fetchedLatest != (current.latestChapterTitle ?? '').trim() &&
+                  ((current.latestChapterTitle ?? '').trim().isEmpty ||
+                      needsStatus)
+              ? fetchedBook.latestChapterTitle
+              : null;
+          final newCoverUrl =
+              fetchedCover.isNotEmpty &&
+                  fetchedCover != (current.coverUrl ?? '').trim() &&
+                  (coverUrlBefore.isEmpty || coverMissing)
+              ? fetchedCover
+              : null;
+          final fetchedVariable = fetchedBook.variable;
+          final newVariable =
+              (fetchedVariable ?? '').trim().isNotEmpty &&
+                  fetchedVariable != current.variable
+              ? fetchedVariable
+              : null;
+          final newTocUrl =
+              current.tocUrl.trim().isEmpty &&
+                  fetchedBook.tocUrl.trim().isNotEmpty
+              ? fetchedBook.tocUrl
+              : null;
+          final enrichedAt = _clock().millisecondsSinceEpoch;
+          await dao?.updateShelfMetadata(
+            book.bookUrl,
+            intro: newIntro,
+            kind: newKind,
+            wordCountInt: wordCountInt,
+            wordCount: wordCountText,
+            coverUrl: newCoverUrl,
+            latestChapterTitle: newLatest,
+            variable: newVariable,
+            tocUrl: newTocUrl,
+            metadataEnrichedAt: enrichedAt,
+          );
+          current = current.copyWith(
+            intro: newIntro,
+            kind: newKind,
+            wordCountInt: wordCountInt,
+            wordCount: wordCountText,
+            coverUrl: newCoverUrl,
+            latestChapterTitle: newLatest,
+            variable: newVariable,
+            tocUrl: newTocUrl,
+            metadataEnrichedAt: enrichedAt,
+          );
+          updatedBooks[current.bookUrl] = current;
+          if (newIntro != null ||
+              newKind != null ||
+              wordCountInt != null ||
+              newLatest != null ||
+              newCoverUrl != null ||
+              newVariable != null ||
+              newTocUrl != null) {
+            onMetadataChanged();
+            changed = true;
+          }
+        } catch (error) {
+          detailFailed = true;
+          AppLog.w('補全《${book.name}》書源元資料失敗：$error');
+          final failedAt = _clock().millisecondsSinceEpoch;
+          try {
+            await dao?.updateShelfMetadata(
               book.bookUrl,
-              intro: intro,
-              kind: kind,
-              wordCountInt: wordCountInt,
-              wordCount: wordCountInt == null
-                  ? null
-                  : (fetchedBook.wordCount ?? WordCount.format(wordCountInt)),
-              metadataEnrichedAt: _clock().millisecondsSinceEpoch,
+              metadataEnrichedAt: failedAt,
             );
-            if (intro != null || kind != null || wordCountInt != null) {
+          } catch (_) {}
+          current = current.copyWith(metadataEnrichedAt: failedAt);
+          updatedBooks[current.bookUrl] = current;
+        }
+      }
+
+      if (!recentlyAttempted &&
+          !detailFailed &&
+          source != null &&
+          source.enabled &&
+          !current.shelfStatusLocked &&
+          ShelfStatus.parse(current.shelfStatus) == ShelfStatus.unknown &&
+          current.tocUrl.trim().isNotEmpty) {
+        try {
+          final chapters = await _withRetry(
+            '讀取書源目錄《${book.name}》',
+            () => _sourceService
+                .getChapterList(source!, current.copyWith())
+                .timeout(tocTimeout),
+          );
+          if (chapters.isNotEmpty) {
+            var last = chapters.last;
+            for (final chapter in chapters.reversed) {
+              if (!chapter.isVolume) {
+                last = chapter;
+                break;
+              }
+            }
+            final title = last.title.trim();
+            if (title.isNotEmpty &&
+                title != (current.latestChapterTitle ?? '').trim()) {
+              final enrichedAt = _clock().millisecondsSinceEpoch;
+              await dao?.updateShelfMetadata(
+                book.bookUrl,
+                latestChapterTitle: title,
+                metadataEnrichedAt: enrichedAt,
+              );
               current = current.copyWith(
-                intro: intro,
-                kind: kind,
-                wordCountInt: wordCountInt,
-                wordCount: wordCountInt == null
-                    ? null
-                    : (fetchedBook.wordCount ?? WordCount.format(wordCountInt)),
-                metadataEnrichedAt: _clock().millisecondsSinceEpoch,
+                latestChapterTitle: title,
+                metadataEnrichedAt: enrichedAt,
               );
               updatedBooks[current.bookUrl] = current;
               onMetadataChanged();
-              onFetched();
               changed = true;
             }
           }
         } catch (error) {
-          AppLog.w('補全《${book.name}》書源元資料失敗：$error');
-          final dao = _bookDao;
-          if (dao != null) {
-            try {
-              await dao.updateShelfMetadata(
-                book.bookUrl,
-                metadataEnrichedAt: _clock().millisecondsSinceEpoch,
-              );
-            } catch (_) {}
-          }
+          AppLog.w('補全《${book.name}》目錄失敗：$error');
+        }
+      }
+
+      final coverUrlNow = (current.coverUrl ?? '').trim();
+      if (coverUrlNow.isNotEmpty &&
+          !await _hasCustomCover(current) &&
+          !await _hasUsableLocalCover(current)) {
+        try {
+          final temp = current.copyWith();
+          await _withRetry('下載封面《${current.name}》', () async {
+            temp.coverLocalPath = null;
+            await _coverStorage
+                .ensureBookCoverStored(temp)
+                .timeout(fetchTimeout);
+            if ((temp.coverLocalPath ?? '').trim().isEmpty) {
+              throw StateError('封面沒有存到本地檔案');
+            }
+          });
+          current = current.copyWith(coverLocalPath: temp.coverLocalPath);
+          // 舊的自訂封面檔不見了才走到這裡；清掉壞路徑，別蓋住新存好的封面。
+          current.customCoverLocalPath = null;
+          await dao?.saveStoredCover(current);
+          onCoverFetched();
+          onMetadataChanged();
+          changed = true;
+          updatedBooks[current.bookUrl] = current;
+        } catch (error) {
+          AppLog.w('封面補全失敗《${current.name}》：$error');
         }
       }
     }
 
-    // 規則/元資料分類：用補全後的書與現有欄位；分類表版本或資料不足時重算。
-    final currentExisting = await getClassification(current);
-    final needsClassification =
-        currentExisting == null ||
-        currentExisting.taxonomyVersion != taxonomy.version;
-    if (needsClassification && !(currentExisting?.locked ?? false)) {
-      final before = currentExisting;
-      final saved = await classifyAndSave(
+    var finalClassification = existing;
+    if (taxonomy.categories.isNotEmpty) {
+      final currentExisting = await getClassification(current);
+      final needsClassification =
+          currentExisting == null ||
+          currentExisting.taxonomyVersion != taxonomy.version;
+      if (needsClassification && !(currentExisting?.locked ?? false)) {
+        final before = currentExisting;
+        final saved = await classifyAndSave(
+          current,
+          fileName: current.isLocal ? _localFileName(current) : null,
+        );
+        finalClassification = saved ?? currentExisting;
+        if (saved != null && _classificationChanged(before, saved)) {
+          onClassified();
+          changed = true;
+        }
+      } else {
+        finalClassification = currentExisting ?? existing;
+      }
+    }
+
+    if (!current.shelfStatusLocked &&
+        ShelfStatus.parse(current.shelfStatus) == ShelfStatus.unknown) {
+      final inferred = BookStatusInference.infer(
         current,
-        fileName: current.isLocal ? _localFileName(current) : null,
+        tags: finalClassification?.tags ?? const [],
+        taxonomy: taxonomy,
       );
-      if (saved != null && _classificationChanged(before, saved)) {
-        onClassified();
-        changed = true;
+      final fromSourceFields = BookStatusInference.infer(
+        current,
+        tags: finalClassification?.tags ?? const [],
+        taxonomy: taxonomy,
+        includeBlurb: false,
+      );
+      final canPersistFromBlurb =
+          current.isLocal ||
+          (source == null) ||
+          !source.enabled ||
+          detailFailed;
+      if (inferred != ShelfStatus.unknown &&
+          (fromSourceFields != ShelfStatus.unknown || canPersistFromBlurb)) {
+        try {
+          await dao?.updateShelfMetadata(
+            current.bookUrl,
+            shelfStatus: inferred.wireValue,
+          );
+          current = current.copyWith(shelfStatus: inferred.wireValue);
+          updatedBooks[current.bookUrl] = current;
+          onStatusInferred();
+          onMetadataChanged();
+          changed = true;
+        } catch (error) {
+          AppLog.w('儲存《${current.name}》連載狀態失敗：$error');
+        }
       }
     }
     return changed;
+  }
+
+  /// 手動從書源重新取得封面並存到本地；失敗回原因，不動自訂封面設定。
+  Future<CoverRefreshResult> refreshCover(Book book) async {
+    if (book.isLocal) {
+      return const CoverRefreshResult(success: false, message: '本地書沒有書源封面');
+    }
+    final sourceDao = _sourceDao;
+    if (sourceDao == null) {
+      return const CoverRefreshResult(success: false, message: '找不到書源設定');
+    }
+    BookSource? source;
+    try {
+      source = await sourceDao.getByUrl(book.origin);
+    } catch (error) {
+      AppLog.w('讀取書源失敗：$error');
+    }
+    if (source == null) {
+      return const CoverRefreshResult(success: false, message: '找不到這本書的書源');
+    }
+    if (!source.enabled) {
+      return const CoverRefreshResult(success: false, message: '書源已停用');
+    }
+    Book fetched;
+    try {
+      fetched = await _withRetry(
+        '刷新封面《${book.name}》',
+        () => _sourceService
+            .getBookInfo(source!, book.copyWith())
+            .timeout(defaultFetchTimeout),
+      );
+    } catch (error) {
+      AppLog.w('刷新封面《${book.name}》讀取書源失敗：$error');
+      return CoverRefreshResult(success: false, message: '讀取書源封面失敗：$error');
+    }
+    var coverUrl = (fetched.coverUrl ?? '').trim();
+    if (coverUrl.isEmpty) {
+      coverUrl = extractCoverUrlFromHtml(fetched.infoHtml, book.bookUrl) ?? '';
+    }
+    if (coverUrl.isEmpty) {
+      return const CoverRefreshResult(success: false, message: '書源沒有提供封面');
+    }
+    try {
+      await _bookDao?.updateShelfMetadata(book.bookUrl, coverUrl: coverUrl);
+    } catch (error) {
+      AppLog.w('儲存封面網址失敗：$error');
+    }
+    final next = book.copyWith(coverUrl: coverUrl);
+    try {
+      await _withRetry('下載封面《${book.name}》', () async {
+        next.coverLocalPath = null;
+        await _coverStorage
+            .ensureBookCoverStored(next)
+            .timeout(defaultFetchTimeout);
+        if ((next.coverLocalPath ?? '').trim().isEmpty) {
+          throw StateError('封面沒有存到本地檔案');
+        }
+      });
+    } catch (error) {
+      AppLog.w('刷新封面《${book.name}》下載失敗：$error');
+      return CoverRefreshResult(
+        success: false,
+        message: '封面網址已更新，但下載失敗：$error',
+        coverUrl: coverUrl,
+      );
+    }
+    try {
+      await _bookDao?.saveStoredCover(next);
+    } catch (error) {
+      AppLog.w('儲存封面檔失敗：$error');
+    }
+    return CoverRefreshResult(
+      success: true,
+      message: '封面已更新',
+      coverUrl: coverUrl,
+      coverLocalPath: next.coverLocalPath,
+    );
+  }
+
+  Future<int> _inferStatusesWithAi({
+    required List<Book> books,
+    required BookTaxonomy taxonomy,
+    required Map<String, BookClassification> existing,
+  }) async {
+    if (books.isEmpty || !await _aiStatusInferencer.enabled) return 0;
+    SharedPreferences? prefs;
+    try {
+      prefs = await SharedPreferences.getInstance();
+    } catch (_) {
+      prefs = null;
+    }
+    String payloadHash(Book book) => jsonEncode([
+      book.name,
+      book.author,
+      book.kind ?? '',
+      book.latestChapterTitle ?? '',
+    ]);
+    String cacheKey(Book book) => 'shelf.aiStatus.${book.bookKey}';
+    final candidates = <Book>[];
+    for (final book in books) {
+      if (book.shelfStatusLocked) continue;
+      if (ShelfStatus.parse(book.shelfStatus) != ShelfStatus.unknown) continue;
+      final inferred = BookStatusInference.statusOf(
+        book,
+        tags: existing[book.bookKey]?.tags ?? const [],
+        taxonomy: taxonomy,
+      );
+      if (inferred != ShelfStatus.unknown) continue;
+      try {
+        if (prefs?.getString(cacheKey(book)) == payloadHash(book)) continue;
+      } catch (_) {}
+      candidates.add(book);
+      if (candidates.length >= AiBookClassificationPrompt.maxBooks) break;
+    }
+    if (candidates.isEmpty) return 0;
+    final entries = await _aiStatusInferencer.infer(books: candidates);
+    if (entries.isEmpty) return 0;
+    final byKey = <String, Book>{
+      for (final book in candidates) book.bookKey: book,
+    };
+    var count = 0;
+    final dao = _bookDao;
+    for (final entry in entries) {
+      final book = byKey[entry.bookKey];
+      if (book == null || book.shelfStatusLocked) continue;
+      try {
+        await dao?.updateShelfMetadata(
+          book.bookUrl,
+          shelfStatus: entry.status.wireValue,
+        );
+        try {
+          await prefs?.setString(cacheKey(book), payloadHash(book));
+        } catch (_) {}
+        count++;
+      } catch (error) {
+        AppLog.w('儲存《${book.name}》AI 狀態失敗：$error');
+      }
+    }
+    if (count > 0) {
+      for (final book in candidates) {
+        try {
+          await prefs?.setString(cacheKey(book), payloadHash(book));
+        } catch (_) {}
+      }
+    }
+    return count;
   }
 
   Future<int> _classifyWithAi({

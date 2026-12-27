@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/book/book_classification.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_book_tiles.dart';
@@ -207,6 +208,23 @@ void main() {
     await tester.longPress(find.text('夜雨聽書').last);
     await settle(tester, const Duration(milliseconds: 600));
     expect(find.text('書籍詳情'), findsOneWidget, reason: '長按打開選單，不是拖曳');
+    await close(tester);
+  });
+  testWidgets('the long-press menu edits and locks shelf status manually', (
+    tester,
+  ) async {
+    await launch(tester);
+    await tester.longPress(tileOf('星河彼岸'));
+    await settle(tester, const Duration(milliseconds: 600));
+    await tester.tap(find.text('連載狀態').last);
+    await settle(tester, const Duration(milliseconds: 300));
+    await tester.tap(find.text('已完結').last);
+    await settle(tester, const Duration(milliseconds: 100));
+    await tester.tap(find.text('儲存').last);
+    await settle(tester, const Duration(milliseconds: 600));
+    final book = await tester.runAsync(() => stored('星河彼岸'));
+    expect(book!.shelfStatusValue, ShelfStatus.completed);
+    expect(book.shelfStatusLocked, isTrue);
     await close(tester);
   });
 }

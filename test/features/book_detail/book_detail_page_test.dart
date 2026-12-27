@@ -524,4 +524,14 @@ void main() {
     expect(find.text('自訂標籤'), findsNothing);
     expect(find.text('分類'), findsOneWidget);
   });
+
+  testWidgets('選單提供手動刷新封面的動作', (tester) async {
+    await pumpDetail(tester, bookWith());
+    bookDao.gate.complete();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.more_horiz_rounded));
+    await tester.pumpAndSettle();
+    expect(find.text('刷新封面'), findsOneWidget);
+  });
 }

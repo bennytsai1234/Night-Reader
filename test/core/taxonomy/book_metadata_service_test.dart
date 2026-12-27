@@ -1,3 +1,6 @@
+import 'dart:io';
+import 'dart:typed_data';
+
 import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,10 +11,13 @@ import 'package:night_reader/core/database/dao/book_classification_dao.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/book/book_classification.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
+import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/core/taxonomy/ai_book_classification.dart';
+import 'package:night_reader/core/taxonomy/ai_book_status_inference.dart';
 import 'package:night_reader/core/taxonomy/book_metadata_service.dart';
 import 'package:night_reader/core/taxonomy/book_taxonomy.dart';
 
@@ -349,13 +355,264 @@ void main() {
       expect(stored.taxonomyVersion, 1);
     },
   );
+
+  test(
+    'enrichment fetches cover, saves it with retry/backoff and infers status',
+    () async {
+      await BookSourceDao(db).upsert(
+        BookSource(
+          bookSourceUrl: 'https://src.example',
+          bookSourceName: '测试源',
+          enabled: true,
+        ),
+      );
+      final book = _book('https://a.example/cover');
+      await bookDao.upsert(book);
+      var sourceCalls = 0;
+      final fakeSource = _FakeSourceService((source, input) async {
+        sourceCalls++;
+        return Book(
+          bookUrl: input.bookUrl,
+          origin: input.origin,
+          name: input.name,
+          intro: '一个东方玄幻故事',
+          kind: '玄幻,东方玄幻,连载中',
+          wordCount: '1.2万字',
+          latestChapterTitle: '第200章 大结局',
+          coverUrl: 'https://cdn.example/cover.jpg',
+        );
+      });
+      var coverCalls = 0;
+      final fetched = <String>[];
+      final coverStorage = BookCoverStorageService.forTesting(
+        fetcher: (url, origin, {book}) async {
+          coverCalls++;
+          fetched.add(url);
+          if (coverCalls < 3) throw StateError('temporary');
+          return Uint8List.fromList([1, 2, 3]);
+        },
+      );
+      final rich = BookMetadataService(
+        classificationDao: classificationDao,
+        bookDao: bookDao,
+        sourceDao: BookSourceDao(db),
+        sourceService: fakeSource,
+        coverStorage: coverStorage,
+        taxonomyLoader: () async => taxonomy,
+        clock: () => DateTime.fromMillisecondsSinceEpoch(1000000),
+        retryAttempts: 3,
+        retryDelay: const Duration(milliseconds: 1),
+      );
+      final result = await rich.enrichShelfBooks([book], allowAi: false);
+      expect(sourceCalls, 1);
+      expect(coverCalls, 3);
+      expect(fetched, everyElement('https://cdn.example/cover.jpg'));
+      expect(result.metadataFetched, 1);
+      expect(result.coversFetched, 1);
+      expect(result.statusesInferred, 1);
+      expect(result.changed, isTrue);
+
+      final row = await bookDao.getByUrl(book.bookUrl);
+      expect(row!.coverUrl, 'https://cdn.example/cover.jpg');
+      expect(row.coverLocalPath, isNotNull);
+      expect(await File(row.coverLocalPath!).readAsBytes(), [1, 2, 3]);
+      // Source detail kind says ongoing and beats the chapter-title keyword.
+      expect(row.shelfStatusValue, ShelfStatus.ongoing);
+      expect(row.intro, '一个东方玄幻故事');
+      expect(row.wordCountInt, 12000);
+      expect(row.latestChapterTitle, '第200章 大结局');
+    },
+  );
+
+  test('cover falls back to detail HTML meta tag', () async {
+    await BookSourceDao(db).upsert(
+      BookSource(
+        bookSourceUrl: 'https://src.example',
+        bookSourceName: '测试源',
+        enabled: true,
+      ),
+    );
+    final book = _book('https://a.example/meta');
+    await bookDao.upsert(book);
+    final fakeSource = _FakeSourceService(
+      (source, input) async =>
+          Book(bookUrl: input.bookUrl, origin: input.origin, name: input.name)
+            ..infoHtml =
+                '<html><head><meta property="og:image" '
+                'content="/images/book.jpg?x=1&amp;y=2"></head></html>',
+    );
+    final fetched = <String>[];
+    final rich = BookMetadataService(
+      classificationDao: classificationDao,
+      bookDao: bookDao,
+      sourceDao: BookSourceDao(db),
+      sourceService: fakeSource,
+      coverStorage: BookCoverStorageService.forTesting(
+        fetcher: (url, origin, {book}) async {
+          fetched.add(url);
+          return Uint8List.fromList([4, 5]);
+        },
+      ),
+      taxonomyLoader: () async => taxonomy,
+      clock: () => DateTime.fromMillisecondsSinceEpoch(1000000),
+      retryDelay: Duration.zero,
+    );
+    final result = await rich.enrichShelfBooks([book], allowAi: false);
+    expect(result.coversFetched, 1);
+    expect(fetched.single, 'https://a.example/images/book.jpg?x=1&y=2');
+    final row = await bookDao.getByUrl(book.bookUrl);
+    expect(row!.coverUrl, 'https://a.example/images/book.jpg?x=1&y=2');
+    expect(row.coverLocalPath, isNotNull);
+  });
+
+  test(
+    'detail fetch retries and TOC last chapter title resolves status',
+    () async {
+      await BookSourceDao(db).upsert(
+        BookSource(
+          bookSourceUrl: 'https://src.example',
+          bookSourceName: '测试源',
+          enabled: true,
+        ),
+      );
+      final book = _book('https://a.example/toc');
+      await bookDao.upsert(book);
+      var detailCalls = 0;
+      var tocCalls = 0;
+      final fakeSource = _FakeSourceService(
+        (source, input) async {
+          detailCalls++;
+          if (detailCalls == 1) throw StateError('temporary');
+          return Book(
+            bookUrl: input.bookUrl,
+            origin: input.origin,
+            name: input.name,
+            kind: '玄幻',
+            tocUrl: 'https://a.example/toc',
+            intro: '简介',
+            wordCount: '5000字',
+          );
+        },
+        tocHandler: (source, input) async {
+          tocCalls++;
+          return [
+            BookChapter(url: 'u1', title: '第1章 开始'),
+            BookChapter(url: 'u2', title: '第99章 大结局'),
+          ];
+        },
+      );
+      final service = BookMetadataService(
+        classificationDao: classificationDao,
+        bookDao: bookDao,
+        sourceDao: BookSourceDao(db),
+        sourceService: fakeSource,
+        taxonomyLoader: () async => taxonomy,
+        clock: () => DateTime.fromMillisecondsSinceEpoch(1000000),
+        retryAttempts: 3,
+        retryDelay: Duration.zero,
+      );
+      final result = await service.enrichShelfBooks(
+        [book],
+        allowAi: false,
+        onProgress: (_, _) {},
+      );
+      expect(detailCalls, 2);
+      expect(tocCalls, 1);
+      expect(result.metadataFetched, 1);
+      expect(result.statusesInferred, 1);
+      final row = await bookDao.getByUrl(book.bookUrl);
+      expect(row!.latestChapterTitle, '第99章 大结局');
+      expect(row.shelfStatusValue, ShelfStatus.completed);
+    },
+  );
+
+  test('backfill ignores recent cache once and reports progress', () async {
+    await BookSourceDao(db).upsert(
+      BookSource(
+        bookSourceUrl: 'https://src.example',
+        bookSourceName: '测试源',
+        enabled: true,
+      ),
+    );
+    final book = _book('https://a.example/backfill')
+        .copyWith(metadataEnrichedAt: 1000000);
+    await bookDao.upsert(book);
+    final fakeSource = _FakeSourceService(
+      (source, input) async => input.copyWith(
+        intro: '补全简介',
+        kind: '都市,完結',
+        coverUrl: 'https://cdn.example/backfill.jpg',
+      ),
+    );
+    final service = BookMetadataService(
+      classificationDao: classificationDao,
+      bookDao: bookDao,
+      sourceDao: BookSourceDao(db),
+      sourceService: fakeSource,
+      coverStorage: BookCoverStorageService.forTesting(
+        fetcher: (url, origin, {book}) async => Uint8List.fromList([7]),
+      ),
+      taxonomyLoader: () async => taxonomy,
+      clock: () => DateTime.fromMillisecondsSinceEpoch(1000000),
+      retryDelay: Duration.zero,
+    );
+    final skipped = await service.enrichShelfBooks([book], allowAi: false);
+    expect(skipped.metadataFetched, 0);
+    expect(fakeSource.calls, 0);
+
+    final progress = <(int, int)>[];
+    final backfilled = await service.enrichShelfBooks(
+      [book],
+      allowAi: false,
+      ignoreRecentCache: true,
+      onProgress: (done, total) => progress.add((done, total)),
+    );
+    expect(fakeSource.calls, 1);
+    expect(backfilled.changed, isTrue);
+    expect(progress.first, (0, 1));
+    expect(progress.last, (1, 1));
+    final row = await bookDao.getByUrl(book.bookUrl);
+    expect(row!.shelfStatusValue, ShelfStatus.completed);
+    expect(row.coverLocalPath, isNotNull);
+  });
+
+  test(
+    'AI status inference is optional and validates before writing',
+    () async {
+      final book = _book('https://a.example/ai-status');
+      await bookDao.upsert(book);
+      final ai = DefaultAiBookStatusInferencer(
+        settings: _FakeAiSettings(),
+        enabledCheck: () async => true,
+        clientFactory: (service) => _FakeAiClient(
+          service,
+          '[{"bookKey":"https://a.example/ai-status","status":"ongoing"}]',
+        ),
+        timeout: const Duration(seconds: 1),
+      );
+      final aiService = BookMetadataService(
+        classificationDao: classificationDao,
+        bookDao: bookDao,
+        taxonomyLoader: () async => taxonomy,
+        aiStatusInferencer: ai,
+        clock: () => DateTime.fromMillisecondsSinceEpoch(3000000),
+      );
+      final result = await aiService.enrichShelfBooks([book]);
+      expect(result.aiStatusesInferred, 1);
+      final row = await bookDao.getByUrl(book.bookUrl);
+      expect(row!.shelfStatusValue, ShelfStatus.ongoing);
+    },
+  );
 }
 
 class _FakeSourceService extends BookSourceService {
-  _FakeSourceService(this.handler);
+  _FakeSourceService(this.handler, {this.tocHandler});
 
   final Future<Book> Function(BookSource source, Book book) handler;
+  final Future<List<BookChapter>> Function(BookSource source, Book book)?
+  tocHandler;
   int calls = 0;
+  int tocCalls = 0;
 
   @override
   Future<Book> getBookInfo(
@@ -365,6 +622,19 @@ class _FakeSourceService extends BookSourceService {
   }) {
     calls++;
     return handler(source, book);
+  }
+
+  @override
+  Future<List<BookChapter>> getChapterList(
+    BookSource source,
+    Book book, {
+    int? chapterLimit,
+    int? pageConcurrency,
+    CancelToken? cancelToken,
+    bool requireComplete = false,
+  }) {
+    tocCalls++;
+    return tocHandler?.call(source, book) ?? Future.value(const []);
   }
 }
 

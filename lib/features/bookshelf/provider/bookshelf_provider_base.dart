@@ -139,6 +139,10 @@ abstract class BookshelfProviderBase extends ChangeNotifier {
   /// 分類/元資料補全服務；測試可注入替身。
   final BookMetadataService metadataService;
 
+  /// 背景補全目前進度（done/total）；沒有在跑時是 null。
+  final ValueNotifier<({int done, int total})?> metadataProgress =
+      ValueNotifier(null);
+
   /// 沒存過（或同步改回預設）時的樣子。
   static const bool defaultGridView = false;
   static const bool defaultShowLastUpdate = false;
@@ -180,6 +184,7 @@ abstract class BookshelfProviderBase extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    metadataProgress.dispose();
     _cardBooks.clear();
     super.dispose();
   }

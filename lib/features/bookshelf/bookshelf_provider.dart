@@ -7,6 +7,7 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/storage/book_storage_service.dart';
 import 'package:night_reader/core/sync/settings_sync.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:night_reader/shared/shelf_look.dart';
 
 import 'provider/bookshelf_provider_base.dart';
@@ -153,6 +154,11 @@ class BookshelfProvider extends BookshelfProviderBase
 
   Future<void>? _metadataTask;
   bool _enriching = false;
+  bool _enrichmentPending = false;
+  bool _backfillCompleted = false;
+
+  static const String _metadataBackfillKey = 'shelf.metadataBackfillVersion';
+  static const int _metadataBackfillVersion = 2;
 
   /// 分類表/分類讀取不阻塞首屏；讀完有變再通知畫面，然後才啟動背景補全。
   Future<void> _afterShelfLoad({required bool notify}) async {
@@ -171,21 +177,55 @@ class BookshelfProvider extends BookshelfProviderBase
   Future<void> get metadataReady => _metadataTask ?? Future<void>.value();
 
   void _scheduleBackgroundEnrichment() {
-    if (_enriching || isDisposed || books.isEmpty) return;
+    if (isDisposed || books.isEmpty) return;
+    if (_enriching) {
+      _enrichmentPending = true;
+      return;
+    }
     _enriching = true;
     final snapshot = List<Book>.of(books);
     unawaited(_runBackgroundEnrichment(snapshot));
   }
 
   Future<void> _runBackgroundEnrichment(List<Book> snapshot) async {
+    SharedPreferences? prefs;
     try {
-      final result = await metadataService.enrichShelfBooks(snapshot);
+      prefs = await SharedPreferences.getInstance();
+    } catch (_) {
+      prefs = null;
+    }
+    final needsBackfill =
+        !_backfillCompleted &&
+        (prefs?.getInt(_metadataBackfillKey) ?? 0) < _metadataBackfillVersion;
+    try {
+      final result = await metadataService.enrichShelfBooks(
+        snapshot,
+        limit: snapshot.length,
+        ignoreRecentCache: needsBackfill,
+        onProgress: (done, total) {
+          if (!isDisposed) {
+            metadataProgress.value = (done: done, total: total);
+          }
+        },
+      );
+      if (needsBackfill) {
+        _backfillCompleted = true;
+        try {
+          await prefs?.setInt(_metadataBackfillKey, _metadataBackfillVersion);
+        } catch (_) {}
+      }
+      if (!isDisposed) metadataProgress.value = null;
       if (!result.changed || isDisposed) return;
       await loadBooks();
     } catch (error) {
+      if (!isDisposed) metadataProgress.value = null;
       AppLog.w('背景補全書架元資料失敗：$error');
     } finally {
       _enriching = false;
+      if (_enrichmentPending && !isDisposed) {
+        _enrichmentPending = false;
+        _scheduleBackgroundEnrichment();
+      }
     }
   }
 

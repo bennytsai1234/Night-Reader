@@ -415,6 +415,14 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
     notifyListeners();
   }
 
+  /// 手動設定連載狀態並鎖定，之後自動補全與 AI 不再覆蓋。
+  Future<bool> setShelfStatus(Book book, ShelfStatus status) async {
+    final ok = await metadataService.setShelfStatus(book, status);
+    if (!ok) return false;
+    await loadBooks();
+    return true;
+  }
+
   Future<void> setSortMode(BookshelfSortMode value) async {
     if (sortMode == value) return;
     sortMode = value;

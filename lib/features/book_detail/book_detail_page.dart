@@ -95,6 +95,7 @@ enum _MenuAction {
   autoUpdate,
   download,
   changeCover,
+  refreshCover,
   export,
   edit,
   shelfMetadata,
@@ -112,6 +113,7 @@ typedef _NavHeaderShape = ({
   bool canUpdate,
   BookSourceKind kind,
   bool checkingUpdate,
+  bool refreshingCover,
 });
 
 /// 大頁首（書名、作者、封面、動作按鈕）看的書。
@@ -830,6 +832,7 @@ class _BookDetailPageState extends State<BookDetailPage>
           canUpdate: provider.book.canUpdate,
           kind: provider.book.bookKind,
           checkingUpdate: provider.isRunning(BookDetailAction.checkUpdate),
+          refreshingCover: provider.isRunning(BookDetailAction.refreshCover),
         ),
         builder: (context, shape, _) => _buildNavHeader(context, shape),
       ),
@@ -890,6 +893,12 @@ class _BookDetailPageState extends State<BookDetailPage>
                 value: _MenuAction.changeCover,
                 label: '換封面',
                 icon: Icons.image_outlined,
+              ),
+              GlassMenuItem(
+                value: _MenuAction.refreshCover,
+                label: shape.refreshingCover ? '正在刷新封面…' : '刷新封面',
+                icon: Icons.refresh_rounded,
+                enabled: !shape.local && !shape.refreshingCover,
               ),
               // 漫畫是圖、有聲書是音訊，沒有文字可以匯出（ADR 0055、0052）。
               GlassMenuItem(
@@ -973,6 +982,31 @@ class _BookDetailPageState extends State<BookDetailPage>
         await showBookShelfMetadataSheet(context, provider);
       case _MenuAction.changeCover:
         _showChangeCoverSheet(context, provider);
+      case _MenuAction.refreshCover:
+        final messenger = ScaffoldMessenger.of(context);
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  SizedBox(width: 10),
+                  UiText('正在刷新封面…'),
+                ],
+              ),
+            ),
+          );
+        final result = await provider.refreshCover();
+        if (!context.mounted) return;
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: UiText(result.message)));
       case _MenuAction.clearContent:
         await _handleClearContent(context, provider);
     }
@@ -1575,6 +1609,7 @@ class _BookDetailPageState extends State<BookDetailPage>
   /// 原因用提示框說，捲到哪裡都看得到。
   void _showEditBookInfoDialog(BuildContext context, BookDetailProvider p) {
     var saving = false;
+    var refreshingCover = false;
     AppBottomSheet.showCustom<void>(
       context: context,
       isScrollControlled: true,
@@ -1655,6 +1690,27 @@ class _BookDetailPageState extends State<BookDetailPage>
                       margin: EdgeInsets.zero,
                       children: [
                         field('封面', c),
+                        GroupedRow(
+                          title: refreshingCover ? '正在刷新封面…' : '從書源刷新封面',
+                          showChevron: !refreshingCover,
+                          onTap: saving || refreshingCover
+                              ? null
+                              : () async {
+                                  setSheetState(() => refreshingCover = true);
+                                  final result = await p.refreshCover();
+                                  if (!ctx.mounted) return;
+                                  setSheetState(() => refreshingCover = false);
+                                  if (result.success) {
+                                    final cover = p.book.coverUrl ?? '';
+                                    if (cover.isNotEmpty) c.text = cover;
+                                  }
+                                  ScaffoldMessenger.of(ctx)
+                                    ..hideCurrentSnackBar()
+                                    ..showSnackBar(
+                                      SnackBar(content: UiText(result.message)),
+                                    );
+                                },
+                        ),
                         field('來源名稱', sourceName),
                         field('目錄 URL', toc),
                       ],

@@ -336,7 +336,7 @@ void main() {
     expect(find.text('連載'), findsOneWidget);
     await tester.tap(find.text('連載'));
     await tester.pumpAndSettle();
-    expect(find.text('連載中'), findsOneWidget);
+    expect(find.text('連載中'), findsWidgets);
     expect(find.text('完結'), findsNothing);
   });
 

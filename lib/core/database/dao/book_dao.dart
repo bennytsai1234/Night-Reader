@@ -552,6 +552,11 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
     bool? shelfStatusLocked,
     String? intro,
     String? kind,
+    String? coverUrl,
+    String? coverLocalPath,
+    String? latestChapterTitle,
+    String? variable,
+    String? tocUrl,
     int? metadataEnrichedAt,
   }) {
     return (update(books)..where((t) => t.bookUrl.equals(bookUrl))).write(
@@ -570,6 +575,15 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
             : Value(shelfStatusLocked),
         intro: intro == null ? const Value.absent() : Value(intro),
         kind: kind == null ? const Value.absent() : Value(kind),
+        coverUrl: coverUrl == null ? const Value.absent() : Value(coverUrl),
+        coverLocalPath: coverLocalPath == null
+            ? const Value.absent()
+            : Value(coverLocalPath),
+        latestChapterTitle: latestChapterTitle == null
+            ? const Value.absent()
+            : Value(latestChapterTitle),
+        variable: variable == null ? const Value.absent() : Value(variable),
+        tocUrl: tocUrl == null ? const Value.absent() : Value(tocUrl),
         metadataEnrichedAt: metadataEnrichedAt == null
             ? const Value.absent()
             : Value(metadataEnrichedAt),
