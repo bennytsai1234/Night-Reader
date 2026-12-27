@@ -16,6 +16,31 @@ class ReadingStatusRecord {
   final BookReadingStatus? status;
   final int updatedAt;
   final int? lastChapterPromptedAt;
+
+  Map<String, dynamic> toJson() => {
+    'recordName': recordName,
+    if (bookUrl != null) 'bookUrl': bookUrl,
+    'status': status?.name,
+    'updatedAt': updatedAt,
+    if (lastChapterPromptedAt != null)
+      'lastChapterPromptedAt': lastChapterPromptedAt,
+  };
+
+  factory ReadingStatusRecord.fromJson(Map<String, dynamic> json) {
+    final rawStatus = json['status'];
+    final prompted = json['lastChapterPromptedAt'];
+    return ReadingStatusRecord(
+      recordName: json['recordName']?.toString() ?? '',
+      bookUrl: json['bookUrl']?.toString(),
+      status: rawStatus is String
+          ? BookReadingStatus.values
+                .where((value) => value.name == rawStatus)
+                .firstOrNull
+          : null,
+      updatedAt: _intOf(json['updatedAt']),
+      lastChapterPromptedAt: prompted == null ? null : _intOf(prompted),
+    );
+  }
 }
 
 /// 推薦回饋列。
@@ -37,7 +62,47 @@ class RecommendationFeedbackRecord {
   final String? kind;
   final RecommendationFeedbackAction action;
   final int createdAt;
+
+  Map<String, dynamic> toJson() => {
+    'recordName': recordName,
+    if (bookUrl != null) 'bookUrl': bookUrl,
+    'bookName': bookName,
+    if (author != null) 'author': author,
+    if (kind != null) 'kind': kind,
+    'action': action.name,
+    'createdAt': createdAt,
+  };
+
+  factory RecommendationFeedbackRecord.fromJson(Map<String, dynamic> json) {
+    final rawAction = json['action'];
+    final action = rawAction is String
+        ? RecommendationFeedbackAction.values
+              .where((value) => value.name == rawAction)
+              .firstOrNull
+        : null;
+    if (action == null) {
+      throw FormatException(
+        'Unknown recommendation feedback action: $rawAction',
+      );
+    }
+    return RecommendationFeedbackRecord(
+      recordName: json['recordName']?.toString() ?? '',
+      bookUrl: json['bookUrl']?.toString(),
+      bookName: json['bookName']?.toString() ?? '',
+      author: json['author']?.toString(),
+      kind: json['kind']?.toString(),
+      action: action,
+      createdAt: _intOf(json['createdAt']),
+    );
+  }
 }
+
+int _intOf(Object? value) => switch (value) {
+  int value => value,
+  num value => value.toInt(),
+  String value => int.tryParse(value.trim()) ?? 0,
+  _ => 0,
+};
 
 /// 推薦卡的一筆書源。
 class RecommendationOrigin {

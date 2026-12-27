@@ -24,6 +24,10 @@ import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/database/dao/content_quality_dao.dart';
 import 'package:night_reader/core/content_quality/content_quality.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
+import 'package:night_reader/core/database/dao/recommendation_dao.dart';
+import 'package:night_reader/core/models/recommendation/reading_status.dart';
+import 'package:night_reader/core/models/recommendation/recommendation_models.dart';
+import 'package:night_reader/core/recommendation/recommendation_settings.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_group.dart';
 import 'package:night_reader/core/models/book/book_classification.dart';
@@ -504,5 +508,82 @@ void main() {
     expect(restored[8]!.syncId, 'group-8');
     expect(restored[16]!.syncId, 'group-16');
     expect(restored[BookGroup.idLocal]!.syncId, isNull);
+  });
+
+  test('閱讀狀態與推薦回饋進備份，還原回來；AI 重排同意不進備份', () async {
+    final dao = RecommendationDao(db);
+    await dao.applyStatus(
+      const ReadingStatusRecord(
+        recordName: '書A',
+        bookUrl: 'https://a.example/1',
+        status: BookReadingStatus.finished,
+        updatedAt: 500,
+        lastChapterPromptedAt: 450,
+      ),
+    );
+    await dao.applyFeedback(
+      const RecommendationFeedbackRecord(
+        recordName: '書A',
+        bookUrl: 'https://a.example/1',
+        bookName: '書A',
+        author: '作者',
+        kind: '玄幻',
+        action: RecommendationFeedbackAction.like,
+        createdAt: 600,
+      ),
+    );
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(RecommendationSettings.aiRerankEnabledKey, true);
+    await prefs.setBool(RecommendationSettings.aiRerankConsentKey, true);
+    addTearDown(() async {
+      await prefs.remove(RecommendationSettings.aiRerankEnabledKey);
+      await prefs.remove(RecommendationSettings.aiRerankConsentKey);
+    });
+
+    final zip = await BackupService().createBackupZip();
+    final archive = ZipDecoder().decodeBytes(await zip!.readAsBytes());
+    Object? entry(String name) {
+      final file = archive.findFile(name);
+      return file == null
+          ? null
+          : jsonDecode(utf8.decode(file.content as List<int>));
+    }
+
+    expect(entry('readingStatus.json'), [
+      {
+        'recordName': '書A',
+        'bookUrl': 'https://a.example/1',
+        'status': 'finished',
+        'updatedAt': 500,
+        'lastChapterPromptedAt': 450,
+      },
+    ]);
+    expect((entry('recommendationFeedback.json') as List).single, {
+      'recordName': '書A',
+      'bookUrl': 'https://a.example/1',
+      'bookName': '書A',
+      'author': '作者',
+      'kind': '玄幻',
+      'action': 'like',
+      'createdAt': 600,
+    });
+    final config = entry('config.json') as Map<String, dynamic>;
+    expect(config, isNot(contains(RecommendationSettings.aiRerankEnabledKey)));
+    expect(config, isNot(contains(RecommendationSettings.aiRerankConsentKey)));
+
+    await dao.removeStatus('書A');
+    await dao.removeFeedback('書A', RecommendationFeedbackAction.like);
+    final result = await RestoreService().restoreFromZip(zip);
+    expect(result.failedFiles, isEmpty);
+    final status = await dao.getStatus('書A');
+    expect(status?.status, BookReadingStatus.finished);
+    expect(status?.updatedAt, 500);
+    expect(status?.lastChapterPromptedAt, 450);
+    final feedback = await dao.getFeedback(
+      '書A',
+      RecommendationFeedbackAction.like,
+    );
+    expect(feedback?.createdAt, 600);
+    expect(feedback?.bookName, '書A');
   });
 }
