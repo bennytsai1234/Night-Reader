@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/features/receive_transfer/receive_transfer_flow.dart';
 
 import '../import_content.dart';
 import 'association_base.dart';
@@ -27,6 +28,12 @@ mixin UriAssociationHandler on AssociationBase {
     // （Android 的檔案開啟由分享套件那條處理，不在這裡重複匯入）。
     if (Platform.isIOS && scheme == 'file') {
       unawaited(handleOpenedFile(context, uri.toFilePath()));
+      return;
+    }
+    if (scheme == 'nightreader') {
+      if (uri.host.toLowerCase() == 'receive') {
+        unawaited(handleReceiveTransferUri(context, uri));
+      }
       return;
     }
     if (scheme != 'legado' && scheme != 'yuedu') return;

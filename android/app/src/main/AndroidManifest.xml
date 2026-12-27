@@ -70,6 +70,13 @@
                 <data android:scheme="legado"/>
                 <data android:scheme="yuedu"/>
             </intent-filter>
+            <!-- PC 本地書庫「發送到手機」的深鏈（AssociationHandlerService / app_links）。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="nightreader" android:host="receive"/>
+            </intent-filter>
             <!-- 從其他 App 分享書源 JSON 或書籍檔（receive_sharing_intent）。 -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND"/>

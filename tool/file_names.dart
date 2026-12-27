@@ -52,6 +52,7 @@ const _reviewed = {
   'lib/core/taxonomy/book_classifier.dart':
       '主角是 classifyBookByRules 規則分類函式（ClassificationResult 是它的結果）',
   'lib/core/local_book/local_book_formats.dart': '主角是認本地書格式的函式',
+  'lib/core/transfer/receive_transfer_protocol.dart': '深鏈協議常數、錯誤種類與解析、檔名清洗函式',
   'lib/core/models/recommendation/reading_status.dart': '閱讀狀態與推薦回饋、推薦來源的一組小型別',
   'lib/core/models/recommendation/recommendation_models.dart':
       '推薦狀態、回饋、快取與推薦項目的資料型別',

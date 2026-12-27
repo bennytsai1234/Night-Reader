@@ -78,6 +78,23 @@ void main() {
       isTrue,
       reason: '系統選字選單',
     );
+    expect(
+      main
+          .findElements('intent-filter')
+          .where(
+            (filter) => filter
+                .findElements('action')
+                .any((a) => _attr(a, 'name') == 'android.intent.action.VIEW'),
+          )
+          .expand((filter) => filter.findElements('data'))
+          .any(
+            (data) =>
+                _attr(data, 'scheme') == 'nightreader' &&
+                _attr(data, 'host') == 'receive',
+          ),
+      isTrue,
+      reason: 'PC 書庫傳書深鏈 nightreader://receive',
+    );
     final filters = main.findElements('intent-filter').toList();
     expect(
       filters

@@ -94,6 +94,55 @@ mixin BookshelfImportMixin on BookshelfProviderBase {
     return book != null;
   }
 
+  /// 接收 PC 傳來的單一檔案：先用 PC 給的書名／作者匯入，之後由呼叫端補上
+  /// 其他書架資料。同名不同內容時問 [askUpdate]。
+  Future<Book?> importReceivedLocalBook(
+    String path, {
+    String? name,
+    String? author,
+    AskLocalBookUpdate? askUpdate,
+  }) async {
+    final trimmedName = name?.trim();
+    final trimmedAuthor = author?.trim();
+    isLoading = true;
+    notifyListeners();
+    try {
+      if (ComicChapterFiles.isArchive(path)) {
+        var book = await LocalComicService(
+          bookDao: bookDao,
+          chapterDao: chapterDao,
+        ).importPath(path);
+        if (book != null &&
+            ((trimmedName?.isNotEmpty ?? false) ||
+                (trimmedAuthor?.isNotEmpty ?? false))) {
+          await bookDao.renameBook(
+            book.bookUrl,
+            name: trimmedName?.isNotEmpty == true ? trimmedName! : book.name,
+            author: trimmedAuthor?.isNotEmpty == true
+                ? trimmedAuthor!
+                : book.author,
+          );
+          book = await bookDao.getByUrl(book.bookUrl) ?? book;
+        }
+        return book;
+      }
+      return await LocalBookService().addToShelf(
+        path,
+        bookDao: bookDao,
+        chapterDao: chapterDao,
+        contentDao: getIt.isRegistered<ReaderChapterContentDao>()
+            ? getIt<ReaderChapterContentDao>()
+            : null,
+        name: trimmedName,
+        author: trimmedAuthor,
+        askUpdate: askUpdate,
+      );
+    } finally {
+      isLoading = false;
+      notifyListeners();
+    }
+  }
+
   /// 匯入本地漫畫（作品資料夾或單一個 CBZ／ZIP），傳回書架上的那本；裡面
   /// 沒有漫畫時傳回 null。[onProgress] 每整理好一話呼叫一次。
   Future<Book?> importLocalComic(
