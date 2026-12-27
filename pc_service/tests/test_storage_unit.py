@@ -31,7 +31,7 @@ def test_compression_policy_and_dedup(tmp_path: Path):
     assert codec == "store" and payload == small  # avoid growth on tiny text
     big = ("中文长文本测试，用于验证高压缩率。" * 2000).encode("utf-8")
     codec, payload = compress_blob(big, "txt")
-    assert codec == "xz" and len(payload) < len(big)
+    assert codec == "zstd" and len(payload) < len(big)
     codec2, payload2 = compress_blob(b"PK\x03\x04" + b"x" * 1000, "epub")
     assert codec2 == "store" and payload2 == b"PK\x03\x04" + b"x" * 1000  # already-compressed zip stored raw
 

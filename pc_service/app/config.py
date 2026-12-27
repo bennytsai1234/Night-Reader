@@ -57,6 +57,9 @@ class Settings:
     max_extract_files: int = DEFAULT_MAX_EXTRACT_FILES
     max_archive_entries: int = DEFAULT_MAX_ARCHIVE_ENTRIES
     calibre_convert: str | None = None
+    delete_originals: bool = False
+    scan_workers: int = field(default_factory=lambda: max(1, min(8, os.cpu_count() or 1)))
+    zstd_level: int = 4
     ai_enabled: bool = False
     ai_base_url: str = ""
     ai_api_key: str = ""
@@ -98,6 +101,9 @@ class Settings:
             max_extract_files=_env_int("PC_SERVICE_MAX_EXTRACT_FILES", DEFAULT_MAX_EXTRACT_FILES),
             max_archive_entries=_env_int("PC_SERVICE_MAX_ARCHIVE_ENTRIES", DEFAULT_MAX_ARCHIVE_ENTRIES),
             calibre_convert=os.environ.get("CALIBRE_EBOOK_CONVERT", "").strip() or None,
+            delete_originals=_env_bool("PC_SERVICE_DELETE_ORIGINALS", False),
+            scan_workers=max(1, min(32, _env_int("PC_SERVICE_SCAN_WORKERS", max(1, min(8, os.cpu_count() or 1))))),
+            zstd_level=max(1, min(22, _env_int("PC_SERVICE_ZSTD_LEVEL", 4))),
             ai_enabled=_env_bool("PC_SERVICE_AI_ENABLED", False),
             ai_base_url=os.environ.get("PC_SERVICE_AI_BASE_URL", "").strip(),
             ai_api_key=os.environ.get("PC_SERVICE_AI_API_KEY", "").strip(),
@@ -120,6 +126,20 @@ class Settings:
         except (OSError, json.JSONDecodeError):
             return
         ai = data.get("ai")
+        scan = data.get("scan")
+        if isinstance(scan, dict):
+            if os.environ.get("PC_SERVICE_DELETE_ORIGINALS") is None and "delete_originals" in scan:
+                self.delete_originals = bool(scan.get("delete_originals"))
+            if os.environ.get("PC_SERVICE_SCAN_WORKERS") is None and "workers" in scan:
+                try:
+                    self.scan_workers = max(1, min(32, int(scan.get("workers"))))
+                except (TypeError, ValueError):
+                    pass
+            if os.environ.get("PC_SERVICE_ZSTD_LEVEL") is None and "zstd_level" in scan:
+                try:
+                    self.zstd_level = max(1, min(22, int(scan.get("zstd_level"))))
+                except (TypeError, ValueError):
+                    pass
         if isinstance(ai, dict):
             # Env variables win when explicitly provided; file config fills the rest.
             env_enabled = os.environ.get("PC_SERVICE_AI_ENABLED")
@@ -152,6 +172,23 @@ class Settings:
             "send_intro": self.ai_send_intro,
             "send_metadata": self.ai_send_metadata,
         }
+        tmp = self.config_file.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(existing, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(self.config_file)
+
+    def save_scan_config(self) -> None:
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        existing: dict = {}
+        if self.config_file.exists():
+            try:
+                existing = json.loads(self.config_file.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                existing = {}
+        scan = existing.get("scan") if isinstance(existing.get("scan"), dict) else {}
+        scan["delete_originals"] = bool(self.delete_originals)
+        scan["workers"] = int(self.scan_workers)
+        scan["zstd_level"] = int(self.zstd_level)
+        existing["scan"] = scan
         tmp = self.config_file.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(existing, ensure_ascii=False, indent=2), encoding="utf-8")
         tmp.replace(self.config_file)

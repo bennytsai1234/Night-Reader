@@ -127,13 +127,18 @@ class Taxonomy:
         intro: str = "",
         subjects: list[str] | None = None,
         filename_tags: list[str] | None = None,
+        path_hints: list[str] | None = None,
     ) -> Classification:
         subjects = subjects or []
         filename_tags = filename_tags or []
+        path_hints = path_hints or []
         title_norm = self._norm(title)
         intro_norm = self._norm(intro)
         subject_norms = [self._norm(s) for s in subjects if s]
         fname_norms = [self._norm(s) for s in filename_tags if s]
+        hint_norms = [self._norm(s) for s in path_hints if s]
+        if hint_norms:
+            fname_norms = fname_norms + hint_norms
         scores: dict[str, int] = {}
         order: dict[str, int] = {}
         matched_rules: list[tuple[dict, int]] = []
@@ -228,6 +233,16 @@ class Taxonomy:
 
     def detect_book_status(self, hints: list[str]) -> str:
         return detect_status(hints, self.status_keywords)
+
+    def fallback_category(self) -> str:
+        """Last-resort valid category so every book has a classification."""
+        if "其他" in self.valid_paths:
+            return "其他"
+        for node in self.nodes:
+            if node.path.startswith("其他/") and not node.children:
+                return node.path
+        leaves = [node.path for node in self.nodes if not node.children]
+        return leaves[0] if leaves else (self.valid_paths[0] if self.valid_paths else UNCLASSIFIED)
 
     def validate(self) -> list[str]:
         problems: list[str] = []

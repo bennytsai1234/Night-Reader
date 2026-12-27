@@ -40,6 +40,7 @@
           <button id="btn-scan" class="btn primary">扫描书库</button>
         </div>
       </header>
+      <div id="global-scan-progress" class="global-scan-progress hidden"></div>
 
       <section id="view-library" class="view active">
         <div class="library-layout">
@@ -135,6 +136,10 @@
           </div>
           <button id="btn-scan-folder-page" class="btn primary">扫描全部文件夹</button>
         </div>
+        <div class="card scan-options">
+          <label class="check-row"><input id="scan-delete-originals" type="checkbox"> 入库并校验后删除源文件</label>
+          <span class="small muted">仅在书库提交且校验通过后删除扫描文件夹内的原文件；失败、跳过或压缩包内有失败成员时保留。默认关闭。</span>
+        </div>
         <div class="card add-folder-card">
           <input id="folder-path-input" type="text" placeholder="例如 D:\Books 或 C:\Users\你\Documents\小说">
           <button id="btn-add-folder" class="btn primary">添加文件夹</button>
@@ -176,7 +181,7 @@
               <button id="btn-compact" class="btn">合并压缩（VACUUM）</button>
               <button id="btn-snapshot" class="btn">导出快照</button>
             </div>
-            <p class="muted small">所有书籍内容、封面和转换结果都按内容寻址存在单个 <code>.nrlib</code> 容器里（文本用 xz 高压缩，EPUB/ZIP/CBZ/PDF 等已压缩格式直接存储；无 WAL 残留）。拷贝这一个文件到新电脑或移动硬盘，用 <code>--library</code> 指向它即可直接打开；也可用 <code>manage.py import</code> 导入。</p>
+            <p class="muted small">所有书籍内容、封面和转换结果都按内容寻址存在单个 <code>.nrlib</code> 容器里（文本用 zstd 高压缩（旧版 xz 仍可读取），EPUB/ZIP/CBZ/PDF 等已压缩格式直接存储；无 WAL 残留）。拷贝这一个文件到新电脑或移动硬盘，用 <code>--library</code> 指向它即可直接打开；也可用 <code>manage.py import</code> 导入。</p>
           </div>
           <div class="card settings-card">
             <h3>局域网传书与防火墙</h3>

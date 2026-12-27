@@ -9,9 +9,12 @@ from pathlib import Path, PurePosixPath
 
 from .archives import archive_kind, extract_archive, is_zip_comic
 from .config import DIRECT_UPLOAD_FORMATS, find_calibre_convert
+from .covers import generate_cover
 from .db import row_to_dict, utcnow_iso
 from .dedupe import normalize_author, normalize_title
 from .metadata import BookMeta, extract_metadata, parse_filename, sha256_file, sniff_image_ext
+from .originals import delete_original, record_deletion, verify_book_committed
+from .prepare import path_hints
 from .scanner import (
     BOOK_FORMAT_BY_EXT,
     CACHE_VERSION,
@@ -56,6 +59,22 @@ def refresh_upload_state(
     if find_calibre_convert(scanner.settings):
         return "convertible", "可用 Calibre 转换为 EPUB 后上传", None, None
     return "needs_conversion", "需转换/不可上传：未找到 Calibre ebook-convert", None, None
+
+
+def _delete_direct_original(
+    scanner,
+    conn: sqlite3.Connection,
+    path: Path,
+    file_key: str,
+    digest: str,
+    size: int,
+    report: dict,
+) -> None:
+    if not verify_book_committed(conn, file_key, digest):
+        return
+    roots = list(getattr(scanner, "_scan_roots", []) or [])
+    ok, error = delete_original(path, roots, scanner.settings.data_dir)
+    record_deletion(report, path=path, size=size, ok=ok, error=error)
 
 
 def import_book(
@@ -110,6 +129,11 @@ def import_book(
             )
             conn.commit()
             report["books_unchanged"] += 1
+            if scanner.settings.delete_originals and direct:
+                _delete_direct_original(
+                    scanner, conn, path, actual_file_path,
+                    str(existing.get("sha256") or ""), stat.st_size, report,
+                )
             return "unchanged"
 
         blob = store_file(conn, path, fmt)
@@ -136,6 +160,10 @@ def import_book(
             )
             conn.commit()
             report["books_unchanged"] += 1
+            if scanner.settings.delete_originals and direct:
+                _delete_direct_original(
+                    scanner, conn, path, actual_file_path, digest, int(blob["raw_size"]), report,
+                )
             return "unchanged"
 
         try:
@@ -174,7 +202,8 @@ def import_book(
         subjects = list(meta.metadata.get("subjects") or [])
         filename_tags = list(meta.metadata.get("filename_tags") or [])
         classification = taxonomy.classify(
-            meta.title, meta.author, meta.intro, subjects=subjects, filename_tags=filename_tags
+            meta.title, meta.author, meta.intro, subjects=subjects,
+            filename_tags=filename_tags, path_hints=path_hints(actual_file_path),
         )
         category = classification.category
         category_source = classification.category_source
@@ -216,6 +245,10 @@ def import_book(
                     status_source = "ai"
                 report["ai_used"] = int(report.get("ai_used") or 0) + 1
 
+        if category == UNCLASSIFIED and category_source == "default":
+            category = taxonomy.fallback_category()
+            category_source = "fallback"
+
         if category_locked and existing:
             category = existing["category"]
             category_source = existing.get("category_source") or "manual"
@@ -229,7 +262,10 @@ def import_book(
         upload_state, upload_note, conv_sha, conv_size = refresh_upload_state(
             scanner, conn, fmt, existing, allow_previous_conversion=same_content
         )
-        cover_hash, cover_mime = store_cover_blob(conn, meta.cover)
+        cover_data = meta.cover
+        if not cover_data:
+            cover_data = generate_cover(meta.title or path.stem, meta.author, category, seed=actual_file_path)
+        cover_hash, cover_mime = store_cover_blob(conn, cover_data)
         metadata_json = json.dumps(meta.metadata, ensure_ascii=False, default=str)
         norm_title = normalize_title(meta.title)
         norm_author = normalize_author(meta.author)
@@ -275,6 +311,10 @@ def import_book(
             outcome = "added"
             report["books_added"] += 1
         conn.commit()
+        if scanner.settings.delete_originals and direct:
+            _delete_direct_original(
+                scanner, conn, path, actual_file_path, digest, int(blob["raw_size"]), report,
+            )
         return outcome
 
 
@@ -346,6 +386,32 @@ def _save_archive_cache(
     )
 
 
+def _delete_archive_original(
+    scanner,
+    conn: sqlite3.Connection,
+    archive_path: Path,
+    entries: list[dict],
+    report: dict,
+    *,
+    all_ok: bool,
+) -> None:
+    if not scanner.settings.delete_originals or not all_ok or not entries:
+        return
+    for entry in entries:
+        row = conn.execute(
+            "SELECT sha256 FROM books WHERE file_path=?", (entry["file_key"],)
+        ).fetchone()
+        if row is None or not row["sha256"] or not blob_exists(conn, row["sha256"]):
+            return
+    try:
+        size = archive_path.stat().st_size
+    except OSError:
+        size = 0
+    roots = list(getattr(scanner, "_scan_roots", []) or [])
+    ok, error = delete_original(archive_path, roots, scanner.settings.data_dir)
+    record_deletion(report, path=archive_path, size=size, ok=ok, error=error)
+
+
 def process_archive(scanner, archive_path: Path, folder_id: int | None, report: dict) -> None:
     archive_path = Path(archive_path).resolve()
     archive_key = str(archive_path)
@@ -361,6 +427,10 @@ def process_archive(scanner, archive_path: Path, folder_id: int | None, report: 
                     (folder_id, entry["file_key"]),
                 )
             conn.commit()
+            if scanner.settings.delete_originals:
+                _delete_archive_original(
+                    scanner, conn, archive_path, cached["entries"], report, all_ok=True
+                )
     if cached is not None:
         part = cached["report"]
         report["archives"].extend(part.get("archives", []))
@@ -402,10 +472,12 @@ def process_archive(scanner, archive_path: Path, folder_id: int | None, report: 
         if not ctx.top_ok:
             return
         entries: list[dict] = []
+        all_ok = not ctx.skipped
         for entry in ctx.entries:
             rel = PurePosixPath(entry["rel"])
             book_path = temp_root.joinpath(*rel.parts)
             if not book_path.is_file():
+                all_ok = False
                 report["skipped"].append(
                     {"path": archive_key, "member": entry["rel"], "reason": "extracted_file_missing"}
                 )
@@ -432,7 +504,10 @@ def process_archive(scanner, archive_path: Path, folder_id: int | None, report: 
                             "format": entry.get("format"),
                         }
                     )
+                else:
+                    all_ok = False
             except Exception as exc:
+                all_ok = False
                 logger.exception("import failed for extracted book %s", book_path)
                 report["errors"].append({"path": str(book_path), "error": str(exc)})
         keep = {e["file_key"] for e in entries}
@@ -446,6 +521,10 @@ def process_archive(scanner, archive_path: Path, folder_id: int | None, report: 
             report["books_removed"] += len(stale)
             _save_archive_cache(conn, archive_key, sha, cache_key, ctx, entries)
             conn.commit()
+            _delete_archive_original(
+                scanner, conn, archive_path, entries, report,
+                all_ok=all_ok and len(entries) == len(ctx.entries),
+            )
     finally:
         shutil.rmtree(temp_root, ignore_errors=True)
         try:

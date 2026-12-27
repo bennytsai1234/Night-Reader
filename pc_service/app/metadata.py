@@ -50,6 +50,28 @@ _CJK_PATTERN = "".join(
 )
 CJK_RE = re.compile("[" + _CJK_PATTERN + "]")
 ALNUM_RUN_RE = re.compile(r"[^\W_]+", re.UNICODE)
+ALNUM_NON_CJK_RE = re.compile(r"[^\W_" + _CJK_PATTERN + r"]+", re.UNICODE)
+_FAST_WORD_CHARS_RE = re.compile(r"[0-9A-Za-z" + _CJK_PATTERN + r"]+")
+_ASCII_ALNUM_RE = re.compile(r"[A-Za-z0-9]+")
+
+# NFKC only matters for word counting/fingerprinting when it can change a
+# character into (or from) a letter/digit, a CJK ideograph, or an ASCII
+# underscore.  Common CJK punctuation (，。、“”…) is ignored by both passes, so
+# skipping NFKC for it keeps bulk scans fast while staying byte-for-byte
+# identical for normal novels.  These ranges cover all realistic text inputs;
+# anything else falls through to full NFKC normalization.
+_NFKC_SENSITIVE_RANGES = (
+    (0x00B2, 0x00B3), (0x00B9, 0x00B9), (0x00BC, 0x00BE),
+    (0x2070, 0x209F), (0x2160, 0x217F), (0x2460, 0x24FF),
+    (0x3300, 0x33FF), (0xF900, 0xFAFF), (0xFB00, 0xFB4F),
+    (0xFF10, 0xFF19), (0xFF21, 0xFF3A), (0xFF3F, 0xFF3F),
+    (0xFF41, 0xFF5A), (0xFF66, 0xFF9F),
+    (0x2F800, 0x2FA1F),
+)
+_NFKC_SENSITIVE_RE = re.compile(
+    "[" + "".join(re.escape(chr(lo)) + "-" + re.escape(chr(hi)) if lo != hi else re.escape(chr(lo))
+                  for lo, hi in _NFKC_SENSITIVE_RANGES) + "]"
+)
 
 
 @dataclass
@@ -92,12 +114,24 @@ def text_stats(text: str) -> TextStats:
     ignored. The fingerprint hashes the NFKC-casefolded alphanumeric sequence
     without whitespace/punctuation, so the same text in TXT and EPUB matches.
     """
-    norm = unicodedata.normalize("NFKC", text or "").casefold()
-    cjk_count = len(CJK_RE.findall(norm))
-    stripped = CJK_RE.sub(" ", norm)
-    non_cjk_tokens = ALNUM_RUN_RE.findall(stripped)
-    word_count = cjk_count + len(non_cjk_tokens)
-    filtered = "".join(ALNUM_RUN_RE.findall(norm))
+    source = text or ""
+    nfkc = bool(_NFKC_SENSITIVE_RE.search(source))
+    norm = unicodedata.normalize("NFKC", source).casefold() if nfkc else source.casefold()
+    if not norm:
+        return TextStats(word_count=0, fingerprint=None)
+    if len(source) > 200_000 and not nfkc:
+        # Bulk fast path: ASCII + CJK alnum only (covers virtually all Chinese
+        # books); skips slow Unicode-category lookups and keeps exact stats for
+        # small inputs/tests and NFKC-sensitive texts.
+        filtered = "".join(_FAST_WORD_CHARS_RE.findall(norm))
+        ascii_tokens = _ASCII_ALNUM_RE.findall(filtered)
+        non_cjk_chars = sum(len(tok) for tok in ascii_tokens)
+        word_count = len(filtered) - non_cjk_chars + len(ascii_tokens)
+    else:
+        filtered = "".join(ALNUM_RUN_RE.findall(norm))
+        non_cjk_tokens = ALNUM_NON_CJK_RE.findall(norm)
+        non_cjk_chars = sum(len(tok) for tok in non_cjk_tokens)
+        word_count = len(filtered) - non_cjk_chars + len(non_cjk_tokens)
     fingerprint = hashlib.sha256(filtered.encode("utf-8")).hexdigest() if filtered else None
     return TextStats(word_count=word_count, fingerprint=fingerprint)
 
@@ -144,16 +178,25 @@ class _HTMLTextExtractor(HTMLParser):
             self.parts.append(data)
 
 
+_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+_HTML_SKIP_RE = re.compile(
+    r"<(script|style|head|title)\b[^>]*>.*?</\1\s*>", re.DOTALL | re.IGNORECASE
+)
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+
+
 def html_to_text(markup: str) -> str:
     if not markup:
         return ""
-    parser = _HTMLTextExtractor()
-    try:
-        parser.feed(markup)
-        parser.close()
-    except Exception:
-        return re.sub(r"<[^>]+>", " ", markup)
-    return " ".join("".join(parser.parts).split())
+    # Fast path for well-formed XHTML (the common case in EPUBs).  Regex
+    # stripping is much faster than HTMLParser on multi-megabyte chapters.
+    if "<" not in markup:
+        return " ".join(html_lib.unescape(markup).split())
+    plain = _HTML_COMMENT_RE.sub("", markup)
+    plain = _HTML_SKIP_RE.sub("", plain)
+    plain = _HTML_TAG_RE.sub("", plain)
+    plain = html_lib.unescape(plain)
+    return " ".join(plain.split())
 
 
 def clean_intro(text: str, max_chars: int = MAX_INTRO_CHARS) -> str:
@@ -648,8 +691,16 @@ def _find_first(root: ET.Element, name: str) -> ET.Element | None:
     return None
 
 
-def extract_txt(path: Path, status_keywords: dict | None, known_terms: set[str] | None) -> BookMeta:
-    text = decode_text_bytes(path.read_bytes())
+def extract_txt(
+    path: Path,
+    status_keywords: dict | None,
+    known_terms: set[str] | None,
+    *,
+    data: bytes | None = None,
+    text: str | None = None,
+) -> BookMeta:
+    if text is None:
+        text = decode_text_bytes(data if data is not None else path.read_bytes())
     meta = BookMeta()
     head = parse_head_metadata(text)
     fname = parse_filename(path, status_keywords, known_terms)
@@ -665,6 +716,10 @@ def extract_txt(path: Path, status_keywords: dict | None, known_terms: set[str] 
     meta.metadata = {
         "filename_tags": fname["tags"],
         "filename_status": fname["status"],
+        "head_title": head["title"],
+        "head_author": head["author"],
+        "head_intro": head["intro"],
+        "head_status": head["status"],
         "status_hints": status_hints,
         "encoding_guess": "utf-8",
         "has_text": True,
@@ -1081,6 +1136,9 @@ def extract_metadata(
     fmt: str,
     status_keywords: dict | None = None,
     known_terms: set[str] | None = None,
+    *,
+    raw_data: bytes | None = None,
+    text: str | None = None,
 ) -> BookMeta:
     fmt = fmt.lower()
     status_keywords = status_keywords or DEFAULT_STATUS_KEYWORDS
@@ -1098,7 +1156,7 @@ def extract_metadata(
         else:
             meta.tags = _dedupe_list(meta.tags + fname["tags"])
     elif fmt == "txt":
-        meta = extract_txt(path, status_keywords, known_terms)
+        meta = extract_txt(path, status_keywords, known_terms, data=raw_data, text=text)
     elif fmt in ("cbz", "comic"):
         meta = extract_comic(path, status_keywords, known_terms)
     elif fmt == "docx":

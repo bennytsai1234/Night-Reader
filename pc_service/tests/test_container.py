@@ -63,23 +63,23 @@ def test_single_file_compression_dedup_cover_and_portability(tmp_path: Path):
     storage = report["storage"]
     assert storage["raw_bytes"] > storage["stored_bytes"]
     assert storage["savings_percent"] > 0
-    assert storage["blob_count"] == 5  # 2 deduped txt + epub + cbz + archive txt
+    assert storage["blob_count"] == 8  # 2 deduped txt + epub + cbz + archive txt + 3 generated covers
     info = client.get("/api/library/info").json()
     assert info["single_file"] is True
     assert info["journal_mode"] == "delete"
     assert info["container_format"] == "nrlib-sqlite-v1"
     codecs = {c["codec"]: c for c in info["codecs"]}
-    assert codecs["xz"]["count"] == 2
-    assert codecs["store"]["count"] >= 3
+    assert codecs["zstd"]["count"] == 2
+    assert codecs["store"]["count"] >= 5
 
     conn = sqlite3.connect(settings.db_path)
     conn.row_factory = sqlite3.Row
     books = {r["title"]: dict(r) for r in conn.execute("SELECT * FROM books")}
     blobs = {r["hash"]: dict(r) for r in conn.execute("SELECT * FROM blobs")}
-    # Same content stored once (content-addressed) and compressed as xz for text.
+    # Same content stored once (content-addressed) and compressed as zstd for text.
     assert books["长夜行"]["sha256"] == books["长夜行副本"]["sha256"]
     txt_blob = blobs[books["长夜行"]["sha256"]]
-    assert txt_blob["codec"] == "xz"
+    assert txt_blob["codec"] == "zstd"
     assert txt_blob["stored_size"] < txt_blob["raw_size"] / 5
     assert blobs[books["星海"]["sha256"]]["codec"] == "store"
     assert blobs[books["星海"]["sha256"]]["stored_size"] == blobs[books["星海"]["sha256"]]["raw_size"]

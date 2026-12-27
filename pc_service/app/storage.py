@@ -5,13 +5,15 @@ from __future__ import annotations
 The whole library lives in one SQLite database file (default
 ``<data-dir>/library.nrlib``).  Book contents, covers and converted EPUBs are
 stored as content-addressed blobs keyed by SHA-256 inside the ``blobs`` table.
-Text-like formats are compressed with xz; already-compressed containers
+Text-like formats are compressed with zstd (legacy xz blobs are still readable); already-compressed containers
 (EPUB/ZIP/CBZ/PDF/DOCX/MOBI images) are stored as-is to avoid wasted CPU and
 double compression.
 """
 
 import hashlib
+import io
 import lzma
+import os
 import shutil
 import sqlite3
 import tempfile
@@ -19,19 +21,43 @@ from pathlib import Path
 
 from .db import utcnow_iso
 
+try:  # bundled with py7zr; a backport of Python 3.14's compression.zstd
+    from backports import zstd as _zstd
+except Exception:  # pragma: no cover - fall back to xz when unavailable
+    _zstd = None
+
 TEXT_CODEC_FORMATS = {"txt", "fb2"}
 XZ_PRESET = 9 | lzma.PRESET_EXTREME
 STREAM_CHUNK = 64 * 1024
 
 
+def _env_zstd_level() -> int:
+    raw = os.environ.get("PC_SERVICE_ZSTD_LEVEL", "").strip()
+    try:
+        level = int(raw) if raw else 6
+    except ValueError:
+        level = 6
+    return max(1, min(int(level), 22))
+
+
+ZSTD_LEVEL = _env_zstd_level()
+
+
 def choose_codec(fmt: str) -> str:
-    return "xz" if str(fmt or "").lower() in TEXT_CODEC_FORMATS else "store"
+    if str(fmt or "").lower() not in TEXT_CODEC_FORMATS:
+        return "store"
+    return "zstd" if _zstd is not None else "xz"
 
 
-def compress_blob(data: bytes, fmt: str) -> tuple[str, bytes]:
+def compress_blob(data: bytes, fmt: str, *, zstd_level: int | None = None) -> tuple[str, bytes]:
     desired = choose_codec(fmt)
     if desired == "store":
         return "store", data
+    if desired == "zstd":
+        compressed = _zstd.compress(data, int(zstd_level if zstd_level is not None else ZSTD_LEVEL))
+        if len(compressed) >= len(data):
+            return "store", data
+        return "zstd", compressed
     compressed = lzma.compress(data, format=lzma.FORMAT_XZ, preset=XZ_PRESET)
     if len(compressed) >= len(data):
         return "store", data
@@ -43,7 +69,35 @@ def decompress_blob(codec: str, data: bytes) -> bytes:
         return bytes(data)
     if codec == "xz":
         return lzma.decompress(bytes(data), format=lzma.FORMAT_XZ)
+    if codec == "zstd":
+        if _zstd is None:
+            raise ValueError("zstd codec unavailable")
+        return _zstd.decompress(bytes(data))
     raise ValueError(f"unsupported blob codec: {codec}")
+
+
+def put_blob_payload(
+    conn: sqlite3.Connection,
+    digest: str,
+    codec: str,
+    raw_size: int,
+    payload: bytes | memoryview,
+) -> dict:
+    """Insert a pre-compressed blob (used by the parallel scanner)."""
+    existing = conn.execute(
+        "SELECT hash, codec, raw_size, stored_size FROM blobs WHERE hash=?", (digest,)
+    ).fetchone()
+    if existing is not None:
+        return _blob_row(existing)
+    conn.execute(
+        """INSERT OR IGNORE INTO blobs (hash, codec, raw_size, stored_size, data, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        (digest, codec, int(raw_size), len(payload), sqlite3.Binary(payload), utcnow_iso()),
+    )
+    row = conn.execute(
+        "SELECT hash, codec, raw_size, stored_size FROM blobs WHERE hash=?", (digest,)
+    ).fetchone()
+    return _blob_row(row)
 
 
 def _blob_row(row) -> dict:
@@ -102,15 +156,24 @@ def get_blob_bytes(conn: sqlite3.Connection, digest: str) -> bytes:
 
 
 def gc_orphan_blobs(conn: sqlite3.Connection) -> int:
-    cur = conn.execute(
-        """DELETE FROM blobs WHERE NOT EXISTS (
-               SELECT 1 FROM books b
-               WHERE b.sha256 = blobs.hash
-                  OR b.converted_sha256 = blobs.hash
-                  OR b.cover_hash = blobs.hash
-           )"""
-    )
-    return cur.rowcount if cur.rowcount is not None else 0
+    # Read only hashes (covering primary-key index) instead of scanning the
+    # multi-gigabyte blob data pages for a correlated NOT EXISTS subquery.
+    referenced: set[str] = set()
+    for row in conn.execute(
+        "SELECT sha256, converted_sha256, cover_hash FROM books"
+    ):
+        for value in row:
+            if value:
+                referenced.add(str(value))
+    orphans = [str(row[0]) for row in conn.execute("SELECT hash FROM blobs") if str(row[0]) not in referenced]
+    deleted = 0
+    for start in range(0, len(orphans), 500):
+        chunk = orphans[start:start + 500]
+        cur = conn.execute(
+            "DELETE FROM blobs WHERE hash IN (%s)" % ",".join("?" for _ in chunk), chunk
+        )
+        deleted += cur.rowcount if cur.rowcount is not None else 0
+    return deleted
 
 
 def iter_blob_range(db_path: Path | str, digest: str, start: int = 0, length: int | None = None):
@@ -139,6 +202,31 @@ def iter_blob_range(db_path: Path | str, digest: str, start: int = 0, length: in
                         break
                     remaining -= len(chunk)
                     yield chunk
+                return
+            if codec == "zstd":
+                if _zstd is None:
+                    raise ValueError("zstd codec unavailable")
+                blob.seek(0)
+                compressed = blob.read(int(_stored_size) + 16)
+                reader = _zstd.ZstdFile(io.BytesIO(compressed), "rb")
+                try:
+                    skip = start
+                    remaining = end - start
+                    while skip > 0:
+                        chunk = reader.read(min(STREAM_CHUNK, skip))
+                        if not chunk:
+                            break
+                        skip -= len(chunk)
+                    while remaining > 0:
+                        chunk = reader.read(min(STREAM_CHUNK, remaining))
+                        if not chunk:
+                            break
+                        remaining -= len(chunk)
+                        yield chunk
+                    if remaining > 0:
+                        raise IOError("blob decompressed size mismatch")
+                finally:
+                    reader.close()
                 return
             if codec != "xz":
                 raise ValueError(f"unsupported blob codec: {codec}")

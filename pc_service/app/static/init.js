@@ -87,6 +87,8 @@ function bindEvents() {
   if (folderInput) folderInput.addEventListener("keydown", (ev) => { if (ev.key === "Enter") addFolder(); });
   const scanFolderPage = $("#btn-scan-folder-page");
   if (scanFolderPage) scanFolderPage.addEventListener("click", () => startScan());
+  const deleteOriginals = $("#scan-delete-originals");
+  if (deleteOriginals) deleteOriginals.addEventListener("change", saveScanSettings);
 
   const reloadScans = $("#btn-reload-scans");
   if (reloadScans) reloadScans.addEventListener("click", loadScans);
@@ -102,7 +104,7 @@ function bindEvents() {
 
 async function init() {
   bindEvents();
-  await Promise.all([loadTaxonomy(), loadFolders(), loadStats()]);
+  await Promise.all([loadTaxonomy(), loadFolders(), loadStats(), loadScanSettings()]);
   renderCategoryTree();
   renderTagFilter();
   renderFilterFormats();
