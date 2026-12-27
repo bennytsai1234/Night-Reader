@@ -46,7 +46,7 @@ class BookCoverStorageService {
       source: source,
       prefix: 'cover',
     );
-    if (path != null && path.isNotEmpty) {
+    if (path != null && path.isNotEmpty && book.coverUrl?.trim() == source) {
       book.coverLocalPath = path;
     }
   }
@@ -82,7 +82,10 @@ class BookCoverStorageService {
       source: source,
       prefix: 'custom-cover',
     );
-    if (path != null && path.isNotEmpty) {
+    // 下載期間讀者可能已在同一本書上換了封面或恢復預設。
+    if (path != null &&
+        path.isNotEmpty &&
+        book.customCoverUrl?.trim() == source) {
       book.customCoverLocalPath = path;
     }
   }
