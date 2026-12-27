@@ -42,70 +42,35 @@ void main() {
   final binding = _Binding();
 
   group('一格開始時手指的位置', () {
-    test('後面還有座標時，取開始畫之前 5 毫秒', () {
+    test('取開始畫之前 12 毫秒，在前後兩筆之間', () {
       final track = _track()
         ..add(_at(8, 8))
         ..add(_at(16, 16));
-      final event = track.sample(17000)!;
+      final event = track.sample(24000)!;
       expect(event.position.dy, closeTo(12, 1e-9));
       expect(event.timeStamp, const Duration(milliseconds: 12));
       expect(event.delta.dy, closeTo(12, 1e-9));
       expect(track.hasLater, isTrue);
     });
 
-    test('還沒收到後面的座標時，最多往前推半個間隔，不超過 8 毫秒', () {
-      final near = _track()
-        ..add(_at(8, 8))
-        ..add(_at(16, 16));
-      expect(_y(near.sample(40000)), closeTo(20, 1e-9));
-      final far = _track()
-        ..add(_at(1, 1))
-        ..add(_at(20, 20));
-      expect(_y(far.sample(60000)), closeTo(28, 1e-9));
-    });
-
-    test('兩筆隔太近或太久時不往前推', () {
-      final near = _track()
-        ..add(_at(15, 15))
-        ..add(_at(16, 16));
-      expect(_y(near.sample(40000)), 16);
-      final far = _track()..add(_at(30, 30));
-      expect(_y(far.sample(60000)), 30);
-    });
-
-    test('沒有新的觸控就不再往前推', () {
+    test('走到最新的座標為止，不往前猜', () {
       final track = _track()
         ..add(_at(8, 8))
         ..add(_at(16, 16));
-      expect(track.sample(30000), isNotNull);
+      expect(_y(track.sample(40000)), 16);
       expect(track.hasLater, isFalse);
-      expect(track.sample(38000), isNull);
-      expect(track.finish()?.delta ?? Offset.zero, Offset.zero);
-    });
-
-    test('往前推之後手指停住，不倒退', () {
-      final track = _track()
-        ..add(_at(8, 8))
-        ..add(_at(16, 16));
-      final shown = _y(track.sample(30000));
-      track
-        ..add(_at(24, 16))
-        ..add(_at(32, 16));
-      expect(track.hasLater, isFalse);
-      expect(_y(track.sample(33000)) ?? shown, shown);
-      expect(_y(track.sample(41000)) ?? shown, shown);
-      expect(_y(track.finish()) ?? shown, shown);
-    });
-
-    test('往前推之後手指往回，跟著回來', () {
-      final track = _track()
-        ..add(_at(8, 8))
-        ..add(_at(16, 16));
-      track.sample(30000);
+      expect(track.sample(48000), isNull);
       track
         ..add(_at(24, 8))
         ..add(_at(32, 0));
-      expect(_y(track.sample(37000)), 0);
+      expect(_y(track.sample(40000)), 4);
+      expect(_y(track.sample(48000)), 0);
+    });
+
+    test('按下的同一毫秒就移動，也走得到', () {
+      final track = _track()..add(_at(0, 3));
+      expect(_y(track.sample(20000)), 3);
+      expect(track.hasLater, isFalse);
     });
 
     test('放開前走到最後的位置，每段位移加起來等於手指走的距離', () {
@@ -181,14 +146,14 @@ void main() {
       }
     }
 
-    testWidgets('拖動時落後手指不到一格', (tester) async {
+    testWidgets('等速拖動時，和手指走一樣遠', (tester) async {
       await open(tester);
       await drag(tester, 30, 4);
       final start = controller.offset, from = y;
       await drag(tester, 30, 4);
       expect(controller.offset - start, closeTo(from - y, .5));
       // 開始拖動前的一小段用來分辨點按，不算落後。
-      expect(controller.offset - 2000, greaterThan(300 - y - kTouchSlop - 8));
+      expect(controller.offset - 2000, greaterThan(300 - y - kTouchSlop - 12));
       binding.handlePointerEvent(finger.cancel(timeStamp: now()));
       await tester.pumpAndSettle();
     });
@@ -199,7 +164,7 @@ void main() {
         addTearDown(() => binding.slept = Duration.zero);
         await open(tester);
         final path = <double>[];
-        // 快慢不一，往前推和照座標取的結果才分得出來。
+        // 快慢不一，取到不同時刻的結果才分得出來。
         for (var i = 0; i < 40; i++) {
           await drag(tester, 1, i % 5 + 2);
           path.add(controller.offset);
@@ -234,6 +199,69 @@ void main() {
       binding.handlePointerEvent(finger.up(timeStamp: now()));
       await tester.pumpAndSettle();
       expect(controller.offset, greaterThan(left + 50));
+    });
+
+    testWidgets('快速拖動時放手，不會跳一大步', (tester) async {
+      await open(tester);
+      await drag(tester, 30, 20);
+      final steps = <double>[];
+      var last = controller.offset;
+      binding
+        ..handlePointerEvent(finger.up(timeStamp: now()))
+        ..handlePointerEvent(finger.removePointer(timeStamp: now()));
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(_frame);
+        steps.add(controller.offset - last);
+        last = controller.offset;
+      }
+      expect(steps.every((step) => step >= 0 && step < 21), isTrue);
+      expect(steps.last, greaterThan(15));
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('手指微微晃動，在長按門檻前放開，不算長按', (tester) async {
+      var taps = 0, holds = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => taps++,
+            onLongPress: () => holds++,
+          ),
+        ),
+      );
+      const at = Offset(200, 300);
+      final finger = TestPointer(tester.nextPointer);
+      binding
+        ..handlePointerEvent(finger.addPointer(location: at))
+        ..handlePointerEvent(finger.down(at, timeStamp: now()));
+      await tester.pump(kLongPressTimeout - const Duration(milliseconds: 4));
+      binding
+        ..handlePointerEvent(
+          finger.move(at + const Offset(0, 2), timeStamp: now()),
+        )
+        ..handlePointerEvent(finger.up(timeStamp: now()));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect((taps, holds), (1, 0));
+    });
+
+    testWidgets('放手還沒走完就再按下，接得住', (tester) async {
+      await open(tester);
+      await drag(tester, 30, 20);
+      final again = TestPointer(tester.nextPointer);
+      binding
+        ..handlePointerEvent(finger.up(timeStamp: now()))
+        ..handlePointerEvent(finger.removePointer(timeStamp: now()))
+        ..handlePointerEvent(again.addPointer(location: const Offset(200, 300)))
+        ..handlePointerEvent(
+          again.down(const Offset(200, 300), timeStamp: now()),
+        );
+      await tester.pump(_frame);
+      final held = controller.offset;
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.offset, held);
+      binding.handlePointerEvent(again.up(timeStamp: now()));
+      await tester.pumpAndSettle();
     });
 
     testWidgets('手指按著不動時不要求畫面', (tester) async {

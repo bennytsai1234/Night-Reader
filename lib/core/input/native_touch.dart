@@ -6,14 +6,15 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
-/// 每一格開始時，照 Android 原生捲動的規則決定手指現在在哪裡。
+/// 每一格開始時，決定手指現在在哪裡：取開始畫之前 12 毫秒的位置。
 ///
-/// Flutter 內建的重採樣固定往回取 38 毫秒，是照 60 Hz 算的，起步、反向與
-/// 停下都晚一大段。原生（frameworks/native 的 `Resampler.cpp`）只往回取 5 毫秒，
-/// 還沒收到之後的座標時才往前推一小段。這裡收到的是系統一有就送來的觸控，
-/// 在畫這一格之前才取，不必等下一格。
+/// 鬆緊由使用者依手感選定。只在收到的座標之間取，不往前猜，文字只走手指
+/// 真的到過的地方。Flutter 內建的重採樣固定往回取 38 毫秒，起步、反向與停下
+/// 都晚一大段。這裡收到的是系統一有就送來的觸控，在畫這一格之前才取。
 ///
-/// 按下與放開照送達的時間立刻處理，只有移動會等到下一格。Android 與 iOS 共用。
+/// 按下照送達的時間立刻處理。放開時手指走過的路還沒畫完，就接著一格一格
+/// 走完再放開，不一次補上。還不算拖動的輕點與長按沒有路要走，放開不等。
+/// Android 與 iOS 共用。
 mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
   final Map<int, TouchTrack> _tracks = <int, TouchTrack>{};
 
@@ -27,12 +28,15 @@ mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
       super.handlePointerEvent(event);
       return;
     }
+    final track = _tracks[event.pointer];
     switch (event) {
       case PointerDownEvent():
+        // 上一次放開還沒走完就又按下，先收完，順序才對。
+        for (final track in _tracks.values.toList(growable: false)) {
+          if (track.ended) _end(track);
+        }
         _tracks[event.pointer] = TouchTrack(event);
-      case PointerMoveEvent():
-        final track = _tracks[event.pointer];
-        if (track == null) break;
+      case PointerMoveEvent() when track != null:
         track.add(event);
         if (framesEnabled && track.hasLater) {
           scheduleFrame();
@@ -41,13 +45,35 @@ mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
           super.handlePointerEvent(move);
         }
         return;
-      case PointerUpEvent() || PointerCancelEvent():
-        final rest = _tracks.remove(event.pointer)?.finish();
-        if (rest != null) super.handlePointerEvent(rest);
+      case PointerUpEvent() || PointerCancelEvent() when track != null:
+        track.rest.add(event);
+        if (framesEnabled && track.hasLater && track.reach > _slop) {
+          scheduleFrame();
+        } else {
+          _end(track);
+        }
+        return;
       default:
-        break;
+        if (track != null && track.ended) {
+          track.rest.add(event);
+          return;
+        }
     }
     super.handlePointerEvent(event);
+  }
+
+  /// 手指離開按下的地方多遠才算拖動。
+  double get _slop {
+    final view = platformDispatcher.implicitView;
+    if (view == null) return kTouchSlop;
+    return DeviceGestureSettings.fromView(view).touchSlop ?? kTouchSlop;
+  }
+
+  /// 走到最後的位置，送出放開與之後的事件。
+  void _end(TouchTrack track) {
+    _tracks.remove(track.pointer);
+    if (track.finish() case final move?) super.handlePointerEvent(move);
+    track.rest.forEach(super.handlePointerEvent);
   }
 
   @override
@@ -62,7 +88,11 @@ mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
       for (final track in _tracks.values.toList(growable: false)) {
         final event = track.sample(start);
         if (event != null) super.handlePointerEvent(event);
-        waiting |= track.hasLater;
+        if (track.hasLater) {
+          waiting = true;
+        } else if (track.ended) {
+          _end(track);
+        }
       }
       if (waiting) {
         addPostFrameCallback((_) => scheduleFrame());
@@ -72,37 +102,41 @@ mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
   }
 }
 
-/// 一根按著的手指。時間單位是微秒。
+/// 一根手指。時間單位是微秒。
 final class TouchTrack {
   TouchTrack(PointerDownEvent down)
-    : _path = [(_time(down), down.position)],
+    : pointer = down.pointer,
+      _start = down.position,
+      _path = [(_time(down), down.position)],
       _sentAt = _time(down),
       _sent = down.position;
 
-  /// 以下四個數字與 Android 相同。
-  static const int _latency = 5000;
-  static const int _minGap = 2000;
-  static const int _maxGap = 20000;
-  static const int _maxPrediction = 8000;
+  /// 畫面落後手指多久。
+  static const int _latency = 12000;
 
   /// 觸控比畫面新這麼多，就是兩邊的時鐘對不起來，直接用最新的位置。
   static const int _clockLimit = 100000;
+
+  final int pointer;
+  final Offset _start;
+
+  /// 手指離開按下的地方最遠多少。
+  double reach = 0;
+
+  /// 放開與之後的事件，走完才送。
+  final List<PointerEvent> rest = [];
 
   final List<(int, Offset)> _path;
   PointerMoveEvent? _latest;
   int _sentAt;
   Offset _sent;
 
-  /// 從哪一筆往前推過。同一筆只推一次，手指停住後不再要求移動。
-  int? _guessedFrom;
-
-  /// 目前顯示的位置是從這一筆往前推的，不是手指真的到過的位置。
-  Offset? _guessedAt;
-
   static int _time(PointerEvent event) => event.timeStamp.inMicroseconds;
 
+  bool get ended => rest.isNotEmpty;
+
   /// 還沒走到最新的位置，下一格要接著走。
-  bool get hasLater => _path.last.$2 != (_guessedAt ?? _sent);
+  bool get hasLater => _path.last.$2 != _sent;
 
   void add(PointerMoveEvent event) {
     final time = _time(event);
@@ -113,74 +147,40 @@ final class TouchTrack {
       _path.add((time, event.position));
     }
     _latest = event;
+    reach = math.max(reach, (event.position - _start).distance);
   }
 
   /// 在 [frame] 開始畫的這一格該送出的移動。沒有新的觸控時不送。
   PointerMoveEvent? sample(int frame) {
-    if (_latest == null) return null;
-    final newest = _path.last.$1;
-    if (newest - frame > _clockLimit) return finish();
     final want = frame - _latency;
-    if (want < newest) {
-      final next = _path.indexWhere((p) => p.$1 > want);
-      if (next == 0) return null;
-      final (from, a) = _path[next - 1];
-      final (to, b) = _path[next];
-      if (next > 1) _path.removeRange(0, next - 1);
-      // 兩筆太近時時間不夠準，原生也只用前一筆。
-      if (to - from < _minGap) return _move(from, a);
-      if (a == b && a == _guessedAt) return _stay(want);
-      return _move(want, Offset.lerp(a, b, (want - from) / (to - from))!);
-    }
-    if (_guessedFrom == newest) return null;
-    final last = _path.last.$2;
-    if (_path.length < 2) return _move(newest, last);
-    final (before, previous) = _path[_path.length - 2];
-    final gap = newest - before;
-    _path.removeRange(0, _path.length - 2);
-    if (last == previous && last == _guessedAt) return _stay(newest);
-    if (gap < _minGap || gap > _maxGap) return _move(newest, last);
-    _guessedFrom = newest;
-    final int time = math.min(
-      want,
-      newest + math.min(gap ~/ 2, _maxPrediction),
-    );
-    final guess = _move(
-      time,
-      last + (last - previous) * ((time - newest) / gap),
-    );
-    if (guess != null) _guessedAt = last;
-    return guess;
+    final newest = _path.last.$1;
+    if (want >= newest || newest - frame > _clockLimit) return finish();
+    final next = _path.indexWhere((p) => p.$1 > want);
+    if (next == 0) return null;
+    _path.removeRange(0, next - 1);
+    final (from, a) = _path[0];
+    final (to, b) = _path[1];
+    return _move(want, Offset.lerp(a, b, (want - from) / (to - from))!);
   }
 
-  /// 往前推之後手指就停住：停在顯示的位置，不為了一點點推過頭再退回來。
-  PointerMoveEvent? _stay(int time) {
-    final guessedAt = _guessedAt;
-    final event = _move(time, _sent);
-    _guessedAt = guessedAt;
-    return event;
-  }
-
-  /// 剩下的照實際的位置走完，不推算。
-  ///
-  /// 停住的手指只差推過頭的那一點時不送：放開前多一筆移動，會被當成甩動。
+  /// 直接走到最後的位置。
   PointerMoveEvent? finish() {
-    if (_latest == null) return null;
+    _path.removeRange(0, _path.length - 1);
     final (time, position) = _path.last;
-    if (_path.length > 2) _path.removeRange(0, _path.length - 2);
-    return position == _guessedAt ? _stay(time) : _move(time, position);
+    return _move(time, position);
   }
 
   PointerMoveEvent? _move(int time, Offset position) {
-    if (time <= _sentAt) return null;
-    final event = _latest!.copyWith(
+    final latest = _latest;
+    if (latest == null || time < _sentAt) return null;
+    if (time == _sentAt && position == _sent) return null;
+    final event = latest.copyWith(
       timeStamp: Duration(microseconds: time),
       position: position,
       delta: position - _sent,
     );
     _sentAt = time;
     _sent = position;
-    _guessedAt = null;
     return event;
   }
 }
