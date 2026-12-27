@@ -232,6 +232,7 @@ nightreader://receive?url=<encoded http://<PC>:<port>/api/transfer/<token>>&name
 - 所有值均以 UTF-8 百分号编码（空格编码为 `%20`，不用 `+`）。
 - `url` 是单次下载 API 的完整地址；`name` 是书名（不是文件名；下载文件名见 `Content-Disposition`）；`size` 与 `sha256` 对应实际提供下载的文件（若经 Calibre 转换，则为转换后的 EPUB）；`tags` 为英文逗号连接；`status` 取值 `unknown` / `serializing` / `completed`。
 - App 收到深链后：解析参数 → `GET url`（流式下载，校验 `size`/`sha256`）→ 导入本地书库并写入元数据。二维码只编码传输页地址，App 扫码后打开页面再点深链按钮，或由 App 直接解析页面中的深链。
+- Android 17（API 37）以上首次接收时，App 会请求「附近设备」（区域网络）权限；拒绝或取消后需在系统设置中为夜读打开该权限再重新发送。区域网络以外的地址与 loopback 不请求权限。
 
 ### 接口细节
 

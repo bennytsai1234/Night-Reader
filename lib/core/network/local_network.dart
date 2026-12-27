@@ -311,6 +311,39 @@ bool isLocalNetworkSourceUrl(String sourceUrl) {
   return _localSuffixes.any(host.endsWith);
 }
 
+/// [uri] 指到手機自己的 loopback：`localhost`、`127.0.0.0/8`、`::1`，以及
+/// 系統接受的各種 IPv4 寫法。Android 17 起的區域網路權限只管連到其他裝置，
+/// loopback 不問。
+bool isLoopbackUri(Uri uri) {
+  var host = uri.host.toLowerCase();
+  if (host.endsWith('.')) host = host.substring(0, host.length - 1);
+  if (host.isEmpty) return false;
+  if (host == 'localhost' || host.endsWith('.localhost')) return true;
+  final address = _parseIpLiteral(host);
+  return address != null && _isLoopbackAddress(address);
+}
+
+bool _isLoopbackAddress(InternetAddress address) {
+  final raw = address.rawAddress;
+  if (address.type == InternetAddressType.IPv4) {
+    return raw.isNotEmpty && raw[0] == 127;
+  }
+  if (address.type != InternetAddressType.IPv6 || raw.length != 16) {
+    return false;
+  }
+  bool zeros(int from, int to) {
+    for (var i = from; i < to; i++) {
+      if (raw[i] != 0) return false;
+    }
+    return true;
+  }
+
+  if (zeros(0, 15) && raw[15] == 1) return true;
+  final mapped =
+      (raw[10] == 0xff && raw[11] == 0xff) || (raw[10] == 0 && raw[11] == 0);
+  return zeros(0, 10) && mapped && raw[12] == 127;
+}
+
 /// [host] 的 IP 字面值；不是 IP 字面值時 null。
 ///
 /// 作業系統與瀏覽器的解析器接受比點分十進位更多的 IPv4 寫法：1 到 4 段、

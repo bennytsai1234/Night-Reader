@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/transfer/local_network_permission.dart';
 import 'package:night_reader/core/transfer/receive_transfer_downloader.dart';
 import 'package:night_reader/core/transfer/receive_transfer_protocol.dart';
 import 'package:night_reader/features/receive_transfer/receive_transfer_flow.dart';
@@ -94,6 +95,25 @@ Book _book() => Book(
   type: 0,
   isInBookshelf: true,
 );
+
+class _FakeLocalNetworkPlatform implements LocalNetworkPermissionPlatform {
+  _FakeLocalNetworkPlatform({
+    required this.currentStatus,
+    required this.requestResult,
+  });
+
+  final LocalNetworkPermissionStatus currentStatus;
+  final LocalNetworkPermissionStatus requestResult;
+
+  @override
+  Future<int?> androidSdkInt() async => 37;
+
+  @override
+  Future<LocalNetworkPermissionStatus> request() async => requestResult;
+
+  @override
+  Future<LocalNetworkPermissionStatus> status() async => currentStatus;
+}
 
 Widget _app({required void Function(BuildContext) capture}) {
   return MaterialApp(
@@ -285,5 +305,101 @@ void main() {
 
     expect(imported, isFalse);
     expect(find.text('接收失敗'), findsNothing);
+  });
+
+  testWidgets('Android 17 區域網路權限被拒絕時提示並不下載', (tester) async {
+    var downloads = 0;
+    BuildContext? hostContext;
+    late Future<void> flow;
+    await tester.pumpWidget(_app(capture: (context) => hostContext = context));
+    flow = handleReceiveTransferUri(
+      hostContext!,
+      _link(),
+      downloader: _FakeDownloader((request, onProgress, cancelToken) {
+        downloads++;
+        return _fileDownload(request, onProgress, cancelToken);
+      }),
+      localNetworkPermission: LocalNetworkPermissionGate(
+        platform: _FakeLocalNetworkPlatform(
+          currentStatus: LocalNetworkPermissionStatus.denied,
+          requestResult: LocalNetworkPermissionStatus.denied,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('接收'));
+    await tester.pumpAndSettle();
+
+    expect(downloads, 0);
+    expect(find.text('無法接收書籍'), findsOneWidget);
+    expect(find.textContaining('附近裝置'), findsOneWidget);
+    expect(find.textContaining('系統設定'), findsOneWidget);
+
+    await tester.tap(find.text('確定'));
+    await tester.pumpAndSettle();
+    await flow;
+  });
+
+  testWidgets('Android 17 區域網路權限被取消時提示並不下載', (tester) async {
+    var downloads = 0;
+    BuildContext? hostContext;
+    late Future<void> flow;
+    await tester.pumpWidget(_app(capture: (context) => hostContext = context));
+    flow = handleReceiveTransferUri(
+      hostContext!,
+      _link(),
+      downloader: _FakeDownloader((request, onProgress, cancelToken) {
+        downloads++;
+        return _fileDownload(request, onProgress, cancelToken);
+      }),
+      localNetworkPermission: LocalNetworkPermissionGate(
+        platform: _FakeLocalNetworkPlatform(
+          currentStatus: LocalNetworkPermissionStatus.denied,
+          requestResult: LocalNetworkPermissionStatus.cancelled,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('接收'));
+    await tester.pumpAndSettle();
+
+    expect(downloads, 0);
+    expect(find.textContaining('附近裝置'), findsOneWidget);
+
+    await tester.tap(find.text('確定'));
+    await tester.pumpAndSettle();
+    await flow;
+  });
+
+  testWidgets('Android 17 區域網路權限已允許時照常下載', (tester) async {
+    var downloads = 0;
+    BuildContext? hostContext;
+    late Future<void> flow;
+    await tester.pumpWidget(_app(capture: (context) => hostContext = context));
+    flow = handleReceiveTransferUri(
+      hostContext!,
+      _link(),
+      downloader: _FakeDownloader((request, onProgress, cancelToken) {
+        downloads++;
+        return _fileDownload(request, onProgress, cancelToken);
+      }),
+      importReceivedBook: (context, path, request) async => _book(),
+      applyMetadata: (book, request) async {},
+      refreshBookshelf: (context) async {},
+      localNetworkPermission: LocalNetworkPermissionGate(
+        platform: _FakeLocalNetworkPlatform(
+          currentStatus: LocalNetworkPermissionStatus.granted,
+          requestResult: LocalNetworkPermissionStatus.granted,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('接收'));
+    await tester.pump();
+    await tester.pumpAndSettle();
+    await flow;
+
+    expect(downloads, 1);
+    expect(find.text('已加入書架：《夜讀測試》'), findsOneWidget);
   });
 }

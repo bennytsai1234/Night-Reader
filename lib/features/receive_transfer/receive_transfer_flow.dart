@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/transfer/local_network_permission.dart';
 import 'package:night_reader/core/transfer/receive_transfer_downloader.dart';
 import 'package:night_reader/core/transfer/receive_transfer_metadata.dart';
 import 'package:night_reader/core/transfer/receive_transfer_protocol.dart';
@@ -33,6 +34,7 @@ Future<void> handleReceiveTransferUri(
   Future<void> Function(Book book, ReceiveTransferRequest request)?
   applyMetadata,
   Future<void> Function(BuildContext context)? refreshBookshelf,
+  LocalNetworkPermissionGate? localNetworkPermission,
 }) async {
   final ReceiveTransferRequest request;
   try {
@@ -46,6 +48,21 @@ Future<void> handleReceiveTransferUri(
   if (!context.mounted) return;
   final confirmed = await showReceiveTransferConfirmSheet(context, request);
   if (confirmed != true || !context.mounted) return;
+
+  final permission =
+      await (localNetworkPermission ?? LocalNetworkPermissionGate())
+          .ensureGranted(request.downloadUrl);
+  if (!context.mounted) return;
+  if (permission != LocalNetworkPermissionStatus.granted) {
+    await _showReceiveError(
+      context,
+      const ReceiveTransferException(
+        ReceiveTransferErrorKind.localNetworkPermission,
+      ),
+      title: '無法接收書籍',
+    );
+    return;
+  }
 
   final downloaderInstance = downloader ?? ReceiveTransferDownloader();
   ReceiveTransferDownload? downloaded;
