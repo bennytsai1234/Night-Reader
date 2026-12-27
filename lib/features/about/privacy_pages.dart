@@ -30,7 +30,7 @@ class PrivacyNoticePage extends StatelessWidget {
           ),
           _NoticeSection(
             title: '網路請求',
-            body: '搜尋、詳情、目錄、正文與正文裡的插圖、漫畫的圖、有聲書的音訊（播放與下載）、封面與書源驗證會向使用者配置的書源或網址發出請求，請求可能包含 User-Agent、Headers 與 Cookie。選了思源宋體或霞鶩文楷當字型時，會從 GitHub 下載一次字型檔，請求不帶任何個人資料。',
+            body: '搜尋、詳情、目錄、正文與正文裡的插圖、漫畫的圖、有聲書的音訊（播放與下載）、封面與書源驗證會向使用者配置的書源或網址發出請求，請求可能包含 User-Agent、Headers 與 Cookie。選了思源宋體或霞鶩文楷當字型時，會從 GitHub 下載一次字型檔，請求不帶任何個人資料。接收 PC 本地書庫傳書時會連到同一個 WiFi 的電腦；Android 17 起第一次接收會要求「附近裝置」區域網路權限，只用來做這次傳書。',
           ),
           _NoticeSection(
             title: 'AI 修書源',

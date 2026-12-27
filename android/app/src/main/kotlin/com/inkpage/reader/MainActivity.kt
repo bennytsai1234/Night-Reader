@@ -54,6 +54,10 @@ class MainActivity : AudioServiceFragmentActivity() {
     private var pendingBackupSave: PendingBackupSave? = null
     private val requestBackupStorage = 31801
 
+    // 接收 PC 傳書：Android 17（API 37）起連區域網路要 ACCESS_LOCAL_NETWORK。
+    private var pendingLocalNetworkResult: MethodChannel.Result? = null
+    private val requestLocalNetwork = 31802
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // 系統選字選單（PROCESS_TEXT）交給夜讀：先換成一次文字分享，分享套件
         // 才收得到；帶上夜讀自己的類型，Dart 端一定帶進搜尋，不當成匯入。
@@ -278,6 +282,32 @@ class MainActivity : AudioServiceFragmentActivity() {
                 )
             }
         }
+        MethodChannel(messenger, "night_reader/local_network").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "sdkInt" -> result.success(Build.VERSION.SDK_INT)
+                "status" -> result.success(localNetworkPermissionStatus())
+                "request" -> {
+                    if (Build.VERSION.SDK_INT < 37 || localNetworkPermissionGranted()) {
+                        result.success("granted")
+                        return@setMethodCallHandler
+                    }
+                    if (pendingLocalNetworkResult != null) {
+                        result.error(
+                            "busy",
+                            "local network permission request already in progress",
+                            null,
+                        )
+                        return@setMethodCallHandler
+                    }
+                    pendingLocalNetworkResult = result
+                    requestPermissions(
+                        arrayOf(Manifest.permission.ACCESS_LOCAL_NETWORK),
+                        requestLocalNetwork,
+                    )
+                }
+                else -> result.notImplemented()
+            }
+        }
         MethodChannel(messenger, "night_reader/launch_screen").setMethodCallHandler { call, result ->
             if (call.method != "setTheme") {
                 result.notImplemented()
@@ -370,6 +400,16 @@ class MainActivity : AudioServiceFragmentActivity() {
         }
     }
 
+    // Android 17（API 37）以前沒有 ACCESS_LOCAL_NETWORK，舊系統一律當已允許。
+    private fun localNetworkPermissionGranted(): Boolean =
+        checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) ==
+            PackageManager.PERMISSION_GRANTED
+
+    private fun localNetworkPermissionStatus(): String {
+        if (Build.VERSION.SDK_INT < 37) return "granted"
+        return if (localNetworkPermissionGranted()) "granted" else "denied"
+    }
+
     // 下次冷啟動時系統啟動畫面用哪個底色；系統會記住，Android 13 起才有。
     // light 是淺色風格，dark 是深色底（black 或深色風格）；mode 是 App 的
     // 深淺設定：light／dark 固定，其他跟隨系統。
@@ -401,6 +441,18 @@ class MainActivity : AudioServiceFragmentActivity() {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == requestLocalNetwork) {
+            val pending = pendingLocalNetworkResult ?: return
+            pendingLocalNetworkResult = null
+            val status = when {
+                grantResults.isNotEmpty() &&
+                    grantResults[0] == PackageManager.PERMISSION_GRANTED -> "granted"
+                grantResults.isEmpty() -> "cancelled"
+                else -> "denied"
+            }
+            pending.success(status)
+            return
+        }
         if (requestCode != requestBackupStorage) return
         val pending = pendingBackupSave ?: return
         pendingBackupSave = null

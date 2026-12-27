@@ -14,6 +14,7 @@ final RegExp _sha256Pattern = RegExp(r'^[0-9a-f]{64}$');
 enum ReceiveTransferErrorKind {
   invalidLink,
   nonLocalNetwork,
+  localNetworkPermission,
   unsupportedFormat,
   tooLarge,
   sizeMismatch,
@@ -301,6 +302,8 @@ String receiveTransferErrorMessage(
 ) => switch (error.kind) {
   ReceiveTransferErrorKind.invalidLink => '這個傳書連結不完整或格式不正確。',
   ReceiveTransferErrorKind.nonLocalNetwork => '只接受同一個 WiFi 區域網路內的傳書連結。',
+  ReceiveTransferErrorKind.localNetworkPermission =>
+    '需要「附近裝置」權限才能連到同一 WiFi 的電腦。請到系統設定開啟夜讀的「附近裝置」權限後再接收。',
   ReceiveTransferErrorKind.unsupportedFormat => '這個檔案格式不支援，只接受 EPUB、TXT 或 CBZ。',
   ReceiveTransferErrorKind.tooLarge => '檔案超過 2 GB 上限，無法接收。',
   ReceiveTransferErrorKind.sizeMismatch => '下載的檔案大小與連結標示不符，已清除暫存檔；請在電腦上重新產生連結。',
