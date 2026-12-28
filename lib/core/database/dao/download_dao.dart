@@ -37,6 +37,19 @@ class DownloadDao extends DatabaseAccessor<AppDatabase>
   Future<void> deleteByUrl(String bookUrl) =>
       (delete(downloadTasks)..where((t) => t.bookUrl.equals(bookUrl))).go();
 
+  /// 只回傳這次真的刪掉的完成紀錄。同一本已排下一段時不會一起刪掉。
+  Future<Set<String>> deleteCompleted(Iterable<String> bookUrls) async {
+    final deleted =
+        await (delete(downloadTasks)..where(
+              (t) =>
+                  t.bookUrl.isIn(bookUrls) &
+                  t.status.equals(DownloadTask.statusCompleted) &
+                  t.errorCount.equals(0),
+            ))
+            .goAndReturn();
+    return {for (final task in deleted) task.bookUrl};
+  }
+
   /// 只寫有給的欄位。給 [failureOf] 時也寫回它當下的失敗類型、訊息與章節
   /// （記錄失敗或清掉失敗之後）。
   Future<void> updateProgress(

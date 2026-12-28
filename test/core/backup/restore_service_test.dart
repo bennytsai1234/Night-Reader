@@ -93,6 +93,7 @@ Map<String, Object> _downloaded(
 };
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   final afterSourceInsert = _AfterSourceInsert();
   late AppDatabase db;
   late Directory tempDir;

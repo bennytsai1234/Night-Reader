@@ -69,6 +69,7 @@ Future<void> _addSource(String origin) =>
     );
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late AppDatabase db;
   late Directory root;
 
@@ -175,7 +176,7 @@ void main() {
       ..add(stored[fresh.bookUrl]!);
 
     for (final task in [stored[fresh.bookUrl]!, legacy]) {
-      service.retryTask(task.bookUrl);
+      await service.retryTask(task.bookUrl);
       final now = service.tasks.firstWhere((t) => t.bookUrl == task.bookUrl);
       expect(now.status, DownloadTask.statusFailed, reason: task.bookName);
     }
@@ -195,40 +196,43 @@ void main() {
     addTearDown(() => service.tasks.remove(task));
 
     // 那一輪還在跑；歸零計數會讓失敗的章節最後被標成完成。
-    service.retryTask(task.bookUrl);
+    await service.retryTask(task.bookUrl);
 
     expect(task.status, DownloadTask.statusDownloading);
     expect(task.successCount, 4);
     expect(task.errorCount, 1);
   });
 
-  test('a paused task whose run is still finishing cannot be retried yet', () {
-    final service = DownloadService();
-    final task = DownloadTask(
-      bookUrl: 'https://paused-midrun.example',
-      bookName: '書',
-      status: DownloadTask.statusPaused,
-      totalCount: 10,
-      successCount: 4,
-      errorCount: 1,
-    );
-    service.tasks.add(task);
-    // 按了暫停，那一輪還有章節在收尾（還在進行中的任務裡）。
-    service.activeTaskUrls.add(task.bookUrl);
-    addTearDown(() {
-      service.tasks.remove(task);
+  test(
+    'a paused task whose run is still finishing cannot be retried yet',
+    () async {
+      final service = DownloadService();
+      final task = DownloadTask(
+        bookUrl: 'https://paused-midrun.example',
+        bookName: '書',
+        status: DownloadTask.statusPaused,
+        totalCount: 10,
+        successCount: 4,
+        errorCount: 1,
+      );
+      service.tasks.add(task);
+      // 按了暫停，那一輪還有章節在收尾（還在進行中的任務裡）。
+      service.activeTaskUrls.add(task.bookUrl);
+      addTearDown(() {
+        service.tasks.remove(task);
+        service.activeTaskUrls.remove(task.bookUrl);
+      });
+
+      expect(service.canRetry(task), isFalse);
+      await service.retryTask(task.bookUrl);
+      expect(task.status, DownloadTask.statusPaused);
+      expect(task.errorCount, 1);
+
+      // 那一輪停住之後就能重試。
       service.activeTaskUrls.remove(task.bookUrl);
-    });
-
-    expect(service.canRetry(task), isFalse);
-    service.retryTask(task.bookUrl);
-    expect(task.status, DownloadTask.statusPaused);
-    expect(task.errorCount, 1);
-
-    // 那一輪停住之後就能重試。
-    service.activeTaskUrls.remove(task.bookUrl);
-    expect(service.canRetry(task), isTrue);
-  });
+      expect(service.canRetry(task), isTrue);
+    },
+  );
 
   // 書源改網址時先停下這些書的下載（holdBooks），改完放行。
   group('holding books while their source changes URL', () {
@@ -258,7 +262,7 @@ void main() {
       );
 
       final release = await service.holdBooks([task.bookUrl]);
-      service.pauseTask(task.bookUrl);
+      await service.pauseTask(task.bookUrl);
       release();
 
       expect(task.status, DownloadTask.statusPaused);
@@ -727,7 +731,7 @@ void main() {
         hasNewChapters: true,
       );
       await sources.began.future;
-      final removal = service.removeTask(book.bookUrl)!;
+      final removal = (await service.removeTask(book.bookUrl))!;
       sources.finish.complete();
       await pending;
 
@@ -932,7 +936,7 @@ void main() {
     });
 
     test('放回原本的位置，進度與失敗原因照刪掉前', () async {
-      final removal = service.removeTask('https://undo.example/丙')!;
+      final removal = (await service.removeTask('https://undo.example/丙'))!;
       expect(service.tasks.map((t) => t.bookName), ['甲', '乙']);
 
       await service.restoreTask(removal);
@@ -966,7 +970,7 @@ void main() {
         bookName: '丙',
         totalCount: 10,
       );
-      final removal = service.removeTask(url)!;
+      final removal = (await service.removeTask(url))!;
 
       expect(await adding, isFalse);
       expect(service.tasks.map((t) => t.bookName), ['甲', '乙']);
@@ -1013,9 +1017,9 @@ void main() {
     });
 
     test('刪掉時正在下載的，放回來排隊重抓；暫停的照舊暫停', () async {
-      final downloading = service.removeTask('https://undo.example/乙')!;
-      final paused = service.removeTask('https://undo.example/甲')!;
-      // 刪掉時任務物件被標成暫停，復原不能拿那個狀態。
+      final downloading = (await service.removeTask('https://undo.example/乙'))!;
+      final paused = (await service.removeTask('https://undo.example/甲'))!;
+      // 復原按刪掉前的狀態決定是否重新排隊。
       await service.restoreTask(paused);
       await service.restoreTask(downloading);
 
@@ -1026,7 +1030,7 @@ void main() {
     });
 
     test('同一本書已經重新排進佇列時不重複放回', () async {
-      final removal = service.removeTask('https://undo.example/乙')!;
+      final removal = (await service.removeTask('https://undo.example/乙'))!;
       service.tasks.add(task('乙', DownloadTask.statusWaiting));
 
       await service.restoreTask(removal);
@@ -1038,8 +1042,8 @@ void main() {
       );
     });
 
-    test('佇列裡沒有的任務刪不出紀錄', () {
-      expect(service.removeTask('https://undo.example/沒有'), isNull);
+    test('佇列裡沒有的任務刪不出紀錄', () async {
+      expect(await service.removeTask('https://undo.example/沒有'), isNull);
     });
   });
 
@@ -1131,6 +1135,40 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 20));
       }
     }
+
+    test('剛要求加入就刪除，較早的要求不會把任務排回來', () async {
+      final adding = request(2, 3);
+      await service.removeTask(bookUrl);
+      expect(await adding, DownloadRequestOutcome.dropped);
+      expect(service.tasks, isEmpty);
+      expect(await db.downloadDao.getAll(), isEmpty);
+    });
+
+    test('刪除還沒寫完時上一輪才結束，接著選的範圍不會讓整筆任務又出現', () async {
+      await request(2, 3);
+      await request(6, 8);
+      final first = only()..status = DownloadTask.statusCompleted;
+      await db.downloadDao.upsert(first);
+      final deleting = service.removeTask(bookUrl);
+      service.onTaskFinished(first);
+      await deleting;
+      await pumpEventQueue();
+      await service.waitForTaskIdle(bookUrl);
+      expect(service.tasks, isEmpty);
+      expect(await db.downloadDao.getAll(), isEmpty);
+    });
+
+    test('這輪已完成還有下一段，清除完成紀錄不會把選取一起移掉', () async {
+      await request(2, 3);
+      await request(6, 8);
+      final first = only()..status = DownloadTask.statusCompleted;
+      await db.downloadDao.upsert(first);
+      expect(await service.clearCompleted(), 0);
+      expect(only(), same(first));
+      await finishRound();
+      expect(only().startChapterUrl, '$bookUrl/6');
+      expect(only().endChapterUrl, '$bookUrl/8');
+    });
 
     test('同一個範圍重複要求只記一次，下載完不再排第二次', () async {
       await request(2, 3);
@@ -1224,7 +1262,7 @@ void main() {
       service.activeTaskUrls.add(bookUrl);
       expect(await request(6, 8), DownloadRequestOutcome.afterCurrentRun);
 
-      service.removeTask(bookUrl);
+      await service.removeTask(bookUrl);
       service.activeTaskUrls.remove(bookUrl);
       service.onTaskFinished(running);
       await Future<void>.delayed(const Duration(milliseconds: 100));

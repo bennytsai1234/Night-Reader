@@ -42,14 +42,11 @@ abstract class DownloadBase extends ChangeNotifier {
 
   bool isDownloading = false;
   bool isPaused = false;
-  Completer<void>? pauseCompleter;
   bool isScheduling = false;
   final Set<String> activeTaskUrls = <String>{};
   final Map<String, int> _holds = {};
   final Map<String, int> _taskActivityCounts = <String, int>{};
   final Map<String, Completer<void>> _taskIdleSignals =
-      <String, Completer<void>>{};
-  final Map<String, Completer<void>> _retirementSignals =
       <String, Completer<void>>{};
 
   /// 每本書正在跑的那一輪下載的取消訊號：退役時取消，已經送出的請求與
@@ -74,25 +71,16 @@ abstract class DownloadBase extends ChangeNotifier {
 
   bool isTaskRetiring(String bookUrl) => _holds.containsKey(bookUrl);
 
-  Future<void> retirementSignal(String bookUrl) =>
-      _retirementSignals.putIfAbsent(bookUrl, () => Completer<void>()).future;
-
   void markTaskRetiring(String bookUrl) {
     _holds.update(bookUrl, (count) => count + 1, ifAbsent: () => 1);
-    final signal = _retirementSignals.putIfAbsent(
-      bookUrl,
-      () => Completer<void>(),
-    );
-    if (!signal.isCompleted) {
-      signal.complete();
-    }
-    _runCancelTokens[bookUrl]?.cancel('這本書的下載已停止');
+    cancelRun(bookUrl, reason: '這本書的下載已停止');
   }
 
-  /// 讀者從佇列刪掉了這本書的任務：停下正在跑的那一輪，不再抓、也不再寫
-  /// 進度。
-  void cancelRun(String bookUrl) =>
-      _runCancelTokens[bookUrl]?.cancel('這本書的下載已從佇列刪除');
+  /// 停下正在跑的那一輪，不再抓、也不再寫進度。先發生的取消決定收尾方式。
+  void cancelRun(String bookUrl, {Object reason = '這本書的下載已從佇列刪除'}) {
+    final token = _runCancelTokens[bookUrl];
+    if (token != null && !token.isCancelled) token.cancel(reason);
+  }
 
   /// 開始一輪下載，拿到這一輪的取消訊號；跑完交給 [endRun]。
   CancelToken beginRun(String bookUrl) =>
@@ -111,7 +99,6 @@ abstract class DownloadBase extends ChangeNotifier {
       return;
     }
     _holds.remove(bookUrl);
-    _retirementSignals.remove(bookUrl);
   }
 
   void beginTaskActivity(String bookUrl) {
@@ -145,5 +132,5 @@ abstract class DownloadBase extends ChangeNotifier {
   Future<void> processTask(DownloadTask task);
 
   /// 一個任務跑完（完成、失敗或中途停下）後呼叫。
-  void onTaskFinished(DownloadTask task) {}
+  void onTaskFinished(DownloadTask task);
 }

@@ -337,10 +337,10 @@ Future<void> _storm(
     case 1:
       log.add('暫停再繼續');
       jobs.add(() async {
-        downloads.pauseTask(current(url));
+        final pausing = downloads.pauseTask(current(url));
         await shuffle.pause();
         await shuffle.pause();
-        downloads.resumeTask(current(url));
+        await Future.wait([pausing, downloads.resumeTask(current(url))]);
       });
   }
   final delays = [for (final _ in jobs) random.nextInt(60)];

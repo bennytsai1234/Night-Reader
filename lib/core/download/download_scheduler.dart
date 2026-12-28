@@ -1,10 +1,9 @@
 import 'dart:async';
 
-import 'package:dio/dio.dart';
-
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/network/device_network.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'download_base.dart';
@@ -27,34 +26,56 @@ mixin DownloadScheduler on DownloadBase {
   void noteRemoval(String bookUrl) =>
       _removals[bookUrl] = removalsOf(bookUrl) + 1;
 
-  /// 暫停全部時等到繼續；這本書退役或這一輪被停下（[cancelToken]，例如
-  /// 讀者從佇列刪掉它）時不再等，回傳 false。
-  Future<bool> waitUntilTaskRunnable(
-    String bookUrl, {
-    required CancelToken cancelToken,
-  }) async {
-    final retireSignal = retirementSignal(bookUrl);
-    if (isTaskRetiring(bookUrl) || cancelToken.isCancelled) return false;
+  /// 同一本書的操作依按下順序寫回。換源、還原與移出也等這些寫入結束，
+  /// 但上一個操作失敗不會讓後面的操作一起失敗。
+  final Map<String, Completer<void>> _changes = {};
 
-    if (isPaused) {
-      pauseCompleter ??= Completer<void>();
-      await Future.any<void>(<Future<void>>[
-        pauseCompleter!.future,
-        retireSignal,
-        cancelToken.whenCancel,
-      ]);
+  Future<T> changeTask<T>(String bookUrl, Future<T> Function() change) async {
+    final previous = _changes[bookUrl];
+    final done = Completer<void>();
+    _changes[bookUrl] = done;
+    beginTaskActivity(bookUrl);
+    try {
+      if (previous != null) await previous.future;
+      return await change();
+    } finally {
+      if (_changes[bookUrl] == done) _changes.remove(bookUrl);
+      _stopWatchingIfIdle();
+      completeTaskActivity(bookUrl);
+      done.complete();
     }
-    return !isTaskRetiring(bookUrl) && !cancelToken.isCancelled;
   }
 
+  /// 暫停全部、斷線或換源中止的一輪，保留原本的範圍等下一輪再比對。
+  Future<void> requeueStoppedRun(DownloadTask task) async {
+    task.status = DownloadTask.statusWaiting;
+    try {
+      await downloadDao.updateProgress(task.bookUrl, status: task.status);
+    } catch (error) {
+      // 磁碟上仍是下載中，重開時也會恢復成排隊。
+      AppLog.w('下載停下時無法記下排隊狀態: $error');
+    }
+  }
+
+  /// 這一輪剛下載完，另一段還在排的任務，不能當成完成紀錄清掉。
+  bool canClearCompleted(DownloadTask task) =>
+      task.isCompleted &&
+      !task.hasFailures &&
+      !activeTaskUrls.contains(task.bookUrl) &&
+      !_addingTaskUrls.contains(task.bookUrl) &&
+      !_changes.containsKey(task.bookUrl) &&
+      !isTaskRetiring(task.bookUrl) &&
+      _requestsAfterRun[task] == null;
+
   /// 暫停全部／繼續全部；記在偏好設定，重開 App 照樣停著（[restorePausedAll]）。
-  void togglePause() {
-    _setPausedAll(!isPaused);
+  Future<void> togglePause() {
+    isPaused = !isPaused;
+    _wakeScheduler();
     update();
-    unawaited(_savePausedAll(isPaused));
     // 暫停中排程不開新任務、沒有在跑的就收掉（[startDownloads]），繼續時
     // 叫它起來。
-    if (!isPaused && tasks.any((t) => t.isWaiting)) unawaited(startDownloads());
+    if (!isPaused) unawaited(startDownloads());
+    return savePausedAll();
   }
 
   /// 開 App 讀回上次的「暫停全部」，在任務開跑之前呼叫。
@@ -62,29 +83,29 @@ mixin DownloadScheduler on DownloadBase {
     try {
       final prefs = await SharedPreferences.getInstance();
       if (prefs.getBool(PreferKey.downloadsPausedAll) ?? false) {
-        _setPausedAll(true);
+        isPaused = true;
       }
     } catch (error) {
       AppLog.w('讀不到「暫停全部」的紀錄，照常下載: $error');
     }
   }
 
-  void _setPausedAll(bool paused) {
-    isPaused = paused;
-    if (!paused) {
-      pauseCompleter?.complete();
-      pauseCompleter = null;
-    } else {
-      pauseCompleter ??= Completer<void>();
-    }
-  }
+  Completer<void>? _savingPause;
 
-  Future<void> _savePausedAll(bool paused) async {
+  /// 快速切換時照順序存，失敗不會放行下載。重試只補存當下的設定。
+  Future<void> savePausedAll() async {
+    final paused = isPaused;
+    final previous = _savingPause;
+    final done = _savingPause = Completer<void>();
     try {
+      if (previous != null) await previous.future;
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(PreferKey.downloadsPausedAll, paused);
-    } catch (error) {
-      AppLog.w('「暫停全部」沒有記下來，重開 App 會照常下載: $error');
+      if (!await prefs.setBool(PreferKey.downloadsPausedAll, paused)) {
+        throw StateError('重開後可能回到原設定');
+      }
+    } finally {
+      if (_savingPause == done) _savingPause = null;
+      done.complete();
     }
   }
 
@@ -118,18 +139,32 @@ mixin DownloadScheduler on DownloadBase {
 
   @override
   void onTaskFinished(DownloadTask task) {
-    super.onTaskFinished(task);
+    if (isPaused || _waitingForNetwork || !tasks.any((t) => t.isWaiting)) {
+      _wakeScheduler();
+    }
+    // 暫停、斷線或換源時等這輪真的結束再排。刪除還在寫入的，等結果
+    // 確定後再看原任務還在不在，以免追加的範圍或書架補下載把它排回來。
+    if (!(task.isCompleted || task.isFailed) || isTaskRetiring(task.bookUrl)) {
+      return;
+    }
+    final change = _changes[task.bookUrl];
+    if (change != null) {
+      unawaited(change.future.then((_) => onTaskFinished(task)));
+      return;
+    }
+    if (tasks.contains(task)) queueAfterRun(task);
+  }
+
+  /// 原任務確定跑完且還在清單裡，接著排讀者選的範圍和書架補下載。
+  void queueAfterRun(DownloadTask task) {
     final requests = _requestsAfterRun[task];
     if (requests == null) return;
-    // 讀者按了暫停的：照讀者的意思停著，等繼續後這輪真的結束再排。換源、移出
-    // 停下的也一樣：沒換成時同一筆任務會重新開一輪。
-    if (task.isPaused || isTaskRetiring(task.bookUrl)) return;
     _requestsAfterRun[task] = null;
-    // 這輪結束前讀者從佇列刪掉、移出書架或換源的，不再排回去。
-    if (!tasks.contains(task)) return;
+    final removals = removalsOf(task.bookUrl);
     unawaited(() async {
       try {
         for (final request in requests) {
+          if (removalsOf(task.bookUrl) != removals) break;
           await _admitDownloadTask(
             bookUrl: task.bookUrl,
             bookName: request.bookName,
@@ -188,6 +223,12 @@ mixin DownloadScheduler on DownloadBase {
     const dropped = DownloadRequestOutcome.dropped;
     final userRequested = intent == _DownloadTaskAdmissionIntent.userRequested;
     if (isTaskRetiring(bookUrl)) return dropped;
+    while (_changes.containsKey(bookUrl)) {
+      await _changes[bookUrl]!.future;
+      if (isTaskRetiring(bookUrl) || removalsOf(bookUrl) != removals) {
+        return dropped;
+      }
+    }
     // 讀者剛從佇列刪掉這本、那一輪還在收尾：等它收完再排，這次要求才不會
     // 被當成「已經在下載」丟掉。
     if (activeTaskUrls.contains(bookUrl) &&
@@ -279,40 +320,102 @@ mixin DownloadScheduler on DownloadBase {
     }
   }
 
-  Future<void> startDownloads() async {
-    if (isScheduling || isDownloading) {
+  final _network = DeviceNetwork.instance;
+  bool _watching = false;
+  bool _waitingForNetwork = false;
+  Timer? _reconnect;
+  Completer<void>? _nextCheck;
+
+  void _wakeScheduler() {
+    _nextCheck?.complete();
+    _nextCheck = null;
+  }
+
+  // 手機確定斷線才停下這一輪，取消在途請求與還沒開始的重試。
+  // 連穩一秒後只叫醒排程，不把已失敗或手動暫停的任務排回去（ADR 0008）。
+  void _networkChanged() {
+    _reconnect?.cancel();
+    _reconnect = null;
+    if (_network.state == DeviceNetworkState.offline) {
+      _waitingForNetwork = true;
+      for (final url in activeTaskUrls) {
+        cancelRun(url, reason: DeviceNetworkState.offline);
+      }
+      _wakeScheduler();
+    } else if (_waitingForNetwork &&
+        _network.state == DeviceNetworkState.online) {
+      _reconnect = Timer(const Duration(seconds: 1), () {
+        _reconnect = null;
+        _waitingForNetwork = false;
+        _wakeScheduler();
+        if (!isScheduling) unawaited(startDownloads());
+      });
+    }
+  }
+
+  void _stopWatchingIfIdle() {
+    if (!_watching || isScheduling) return;
+    // 暫停的寫入可能失敗。等結果確定後再決定是否還要等網路回來。
+    if (!isPaused &&
+        _waitingForNetwork &&
+        (_changes.isNotEmpty || tasks.any((t) => t.isWaiting))) {
       return;
     }
+    _network.removeListener(_networkChanged);
+    _watching = false;
+    _waitingForNetwork = false;
+    _reconnect?.cancel();
+    _reconnect = null;
+  }
+
+  @override
+  void update() {
+    _stopWatchingIfIdle();
+    super.update();
+  }
+
+  Future<void> startDownloads() async {
+    if (isScheduling || isDownloading || isPaused || _waitingForNetwork) return;
+    if (!tasks.any((t) => t.isWaiting)) return;
     isScheduling = true;
+    isDownloading = true;
     try {
-      isDownloading = true;
-      update();
-      while (tasks.any((t) => t.isWaiting || t.isDownloading)) {
-        // 只算真的在跑的：換源、移出停下的還是「下載中」，不佔名額；從佇列
-        // 刪掉、還在收尾的不在清單上，照樣佔著。
-        final active = activeTaskUrls.length;
-        // 暫停全部時不開新任務：還沒開跑的任務連目錄都不抓（開跑後抓目錄
-        // 在 [processTask] 裡、逐章才看暫停）；跑著的會停在下一章之前。
-        if (isPaused) {
-          if (active == 0) break;
-        } else if (active < maxConcurrent) {
-          final nextTask = tasks.cast<DownloadTask?>().firstWhere((t) {
-            if (t == null || !t.isWaiting) return false;
-            return !activeTaskUrls.contains(t.bookUrl) &&
-                !isTaskRetiring(t.bookUrl);
-          }, orElse: () => null);
-          if (nextTask != null) {
-            unawaited(processTask(nextTask));
-          } else if (active == 0) {
-            break;
-          }
-        }
-        await Future.delayed(const Duration(seconds: 1));
+      if (!_watching) {
+        _watching = true;
+        _network.addListener(_networkChanged);
+        _networkChanged();
       }
-      isDownloading = false;
       update();
+      while (true) {
+        // 換源停下的任務不佔名額，刪掉還在收尾的仍然佔著。
+        if (!isPaused &&
+            !_waitingForNetwork &&
+            activeTaskUrls.length < maxConcurrent) {
+          final next = tasks
+              .where(
+                (task) =>
+                    task.isWaiting &&
+                    !activeTaskUrls.contains(task.bookUrl) &&
+                    !_changes.containsKey(task.bookUrl) &&
+                    !isTaskRetiring(task.bookUrl),
+              )
+              .firstOrNull;
+          if (next != null) unawaited(processTask(next));
+        }
+        if (activeTaskUrls.isEmpty) break;
+
+        // 照舊每秒至多開一本。暫停或斷線就只等收尾或繼續的通知，不輪詢。
+        final check = _nextCheck = Completer<void>();
+        final tick = isPaused || _waitingForNetwork
+            ? null
+            : Timer(const Duration(seconds: 1), _wakeScheduler);
+        await check.future;
+        tick?.cancel();
+      }
     } finally {
+      isDownloading = false;
       isScheduling = false;
+      update();
     }
   }
 }
