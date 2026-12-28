@@ -14,8 +14,8 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
 import 'paint_samples.dart';
 
 void main() {
-  testWidgets('超出右緣的形狀裁在骨架的邊上，沒超出的不多裁一層', (tester) async {
-    Future<void> pump(double right) => tester.pumpWidget(
+  testWidgets('給了範圍的形狀只畫在範圍裡，沒給的不多裁一層', (tester) async {
+    Future<void> pump(Rect? clip) => tester.pumpWidget(
       MaterialApp(
         home: Align(
           alignment: Alignment.topLeft,
@@ -24,21 +24,24 @@ void main() {
             child: SkeletonShapes(
               height: 20,
               shapes: (size) => [
-                SkeletonShape(Rect.fromLTRB(right - 40, 0, right, 20)),
+                SkeletonShape(
+                  const Rect.fromLTRB(60, 0, 100, 20),
+                  clip: clip,
+                ).shift(const Offset(-10, 0)),
               ],
             ),
           ),
         ),
       ),
     );
-    await pump(120);
+    await pump(const Rect.fromLTRB(0, 0, 80, 20));
     expect(
       find.byType(SkeletonShapes),
       paints
-        ..clipRect(rect: const Rect.fromLTRB(0, 0, 100, 20))
+        ..clipRect(rect: const Rect.fromLTRB(-10, 0, 70, 20))
         ..rrect(),
     );
-    await pump(100);
+    await pump(null);
     expect(find.byType(SkeletonShapes), isNot(paints..clipRect()));
   });
 
