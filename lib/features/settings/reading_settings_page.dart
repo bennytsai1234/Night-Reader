@@ -71,7 +71,7 @@ class _ReadingSettingsPageState extends State<ReadingSettingsPage> {
             _groups.autoPage(),
             _groups.chineseConvert(),
             _groups.illustrations(),
-            _replaceRuleDefault(),
+            _bookDefaults(),
             _groups.clickActions(),
             if (ReaderDeviceChannel.supportsVolumeKeys) _groups.volumeKey(),
             _groups.tts(),
@@ -84,10 +84,19 @@ class _ReadingSettingsPageState extends State<ReadingSettingsPage> {
     );
   }
 
-  /// 新書預設套不套替換規則（R14）：每本書的「本書套用替換規則」沒動過時
-  /// 照這一列，設定跟著多台手機同步。
-  Widget _replaceRuleDefault() => GroupedSection(
+  /// 全部書共用、跟著多台手機同步的偏好。
+  Widget _bookDefaults() => GroupedSection(
     children: [
+      Selector<SettingsProvider, bool>(
+        selector: (_, settings) => settings.hideUnreadChapterTitles,
+        builder: (context, value, _) => GroupedSwitchRow(
+          title: '隱藏未讀章名',
+          value: value,
+          onChanged: context
+              .read<SettingsProvider>()
+              .setHideUnreadChapterTitles,
+        ),
+      ),
       Selector<SettingsProvider, bool>(
         selector: (_, settings) => settings.replaceEnableDefault,
         builder: (context, value, _) => GroupedSwitchRow(

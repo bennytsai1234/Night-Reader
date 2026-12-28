@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+import 'package:night_reader/features/settings/settings_provider.dart';
+import 'package:night_reader/shared/widgets/book/chapter_scrollbar.dart';
 import 'package:night_reader/core/backup/bookmark_highlight_export.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
@@ -27,6 +30,14 @@ Animation<double> tabIndicator(WidgetTester tester) {
               .painter
           as dynamic;
   return painter.position as Animation<double>;
+}
+
+class _TocSettings extends ChangeNotifier implements SettingsProvider {
+  @override
+  bool hideUnreadChapterTitles = true;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 void main() {
@@ -453,6 +464,42 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    testWidgets('卷軸和搜尋只用可見章名，遮住的章號可跳章並跟著進度揭開', (tester) async {
+      final current = ValueNotifier(5);
+      final tapped = <int>[];
+      await tester.pumpWidget(
+        ChangeNotifierProvider<SettingsProvider>(
+          create: (_) => _TocSettings(),
+          child: MaterialApp(
+            home: Scaffold(
+              body: ReaderChaptersDrawer(
+                chapters: chapters,
+                currentChapter: current,
+                titleFor: (index) => chapters[index].title,
+                onChapterTap: tapped.add,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('第6章 雨落'), findsOneWidget);
+      expect(find.text('第8章 風起'), findsNothing);
+      expect(find.text('第 8 章'), findsOneWidget);
+      final bar = tester.widget<ChapterScrollbar>(
+        find.byType(ChapterScrollbar),
+      );
+      expect(bar.labelFor(7), '第 8 章');
+      await search(tester, '風起');
+      expect(find.text('找不到相符章節'), findsOneWidget);
+      current.value = 7;
+      await tester.pumpAndSettle();
+      expect(find.text('第8章 風起'), findsOneWidget);
+      expect(find.text('第32章 風起'), findsNothing);
+      await search(tester, '第 32 章');
+      await tester.tap(find.text('第 32 章'));
+      expect(tapped, [31]);
+    });
     testWidgets('只列章名對得到的章，寫找到幾章；點了照樣跳過去', (tester) async {
       final drawer = await pump(tester);
       expect(find.text('共 40 章'), findsOneWidget);

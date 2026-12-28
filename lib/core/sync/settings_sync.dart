@@ -47,6 +47,7 @@ class SettingsSync extends SyncKind {
     'search_blocked_words',
     PreferKey.autoRefresh,
     PreferKey.replaceEnableDefault,
+    PreferKey.hideUnreadChapterTitles,
     // 閱讀偏好與排版
     PreferKey.readerFontSize,
     PreferKey.readerTitleFontSize,

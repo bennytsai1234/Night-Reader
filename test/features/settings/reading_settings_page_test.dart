@@ -225,6 +225,39 @@ void main() {
     );
   });
 
+  testWidgets('未讀章名預設顯示，改為隱藏後保存並跟著閱讀偏好同步', (tester) async {
+    final prefs = GetIt.instance<SharedPreferences>();
+    await pumpHost(tester);
+    await tester.tap(find.text('開啟'));
+    await tester.pumpAndSettle();
+    final title = find.text('隱藏未讀章名');
+    await tester.scrollUntilVisible(
+      title,
+      300,
+      scrollable: find
+          .descendant(
+            of: find.byType(GroupedListView),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    bool hidden() => tester
+        .widget<GroupedSwitchRow>(
+          find.widgetWithText(GroupedSwitchRow, '隱藏未讀章名'),
+        )
+        .value;
+    expect(hidden(), isFalse);
+    await tester.tap(title);
+    await tester.pumpAndSettle();
+    expect(hidden(), isTrue);
+    expect(prefs.getBool(PreferKey.hideUnreadChapterTitles), isTrue);
+    expect(SettingsSync.keys, contains(PreferKey.hideUnreadChapterTitles));
+    await tester.tap(title);
+    await tester.pumpAndSettle();
+    expect(hidden(), isFalse);
+    expect(prefs.getBool(PreferKey.hideUnreadChapterTitles), isFalse);
+  });
+
   testWidgets('新書預設套用替換規則跟著開關，設定照舊同步', (tester) async {
     final prefs = GetIt.instance<SharedPreferences>();
     await pumpHost(tester);
