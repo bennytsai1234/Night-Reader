@@ -558,6 +558,7 @@ class SearchModel {
     for (final book in newBooks) {
       if (!_judged.add((book.origin, BookListEntry.identity(book)))) continue;
       // 同源去重：沿用既有 bookUrl / 同名同作者判定，群組內同源只算一個 origin。
+      choices.remember(book, query: _query);
       if (choices.hides(book, query: _query)) {
         _hidden.add(book);
       } else if (_rawIndex.add(book)) {

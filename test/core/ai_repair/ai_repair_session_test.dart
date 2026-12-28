@@ -228,6 +228,19 @@ void main() {
     );
   }
 
+  test('助手交接時，這次的描述和原本的校驗結果都會帶入修復', () async {
+    final task = session(
+      [_source('https://site.example')],
+      replies: [
+        jsonEncode({'action': 'give_up', 'why': 'site_broken', 'reason': '測試'}),
+      ],
+    );
+    task.job.request = '請特別檢查下一頁';
+    await task.start();
+    expect(asked.first.last.content, contains('請特別檢查下一頁'));
+    expect(asked.first.last.content, contains('site.example'));
+  });
+
   test('the same request answering now and then is said so after the '
       'result', () async {
     // 2026-11-14 白河小说：同一個搜尋一下 200、一下 502，AI 每次成功就接著

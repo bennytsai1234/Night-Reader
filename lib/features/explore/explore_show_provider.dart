@@ -53,6 +53,7 @@ class ExploreShowProvider extends ChangeNotifier {
 
   void _append(Iterable<SearchBook> books) {
     for (final book in books) {
+      _choices.remember(book);
       (_choices.hides(book) ? _hidden : _books).add(book);
     }
   }

@@ -20,6 +20,7 @@ class BookOpenRoute extends MaterialPageRoute<void> {
   BookOpenRoute({
     required this.book,
     this.openTarget,
+    ReaderStartAction? readerAction,
     this.initialChapters = const <BookChapter>[],
     this.playAudio = true,
   }) : super(
@@ -47,6 +48,7 @@ class BookOpenRoute extends MaterialPageRoute<void> {
                child: ReaderPage(
                  book: book,
                  openTarget: openTarget,
+                 startAction: readerAction,
                  initialChapters: initialChapters,
                ),
              ),

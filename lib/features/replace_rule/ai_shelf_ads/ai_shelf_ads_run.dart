@@ -22,6 +22,9 @@ import 'app_ai_shelf_ads_library.dart';
 
 const String aiShelfAdsTitle = 'AI 找廣告';
 
+/// 有一次還沒處理完，帶來的新描述沒有用上。頁面的提示和對話助手說同一句。
+const String aiShelfAdsKept = '已開啟上一次的找廣告，未送出新要求';
+
 /// 正在跑、暫停中，或候選還沒處理完的那一次找廣告；一次一件由背景工作的
 /// 位置管（ADR 0058）。
 final RepairRuns aiShelfAdsRuns = RepairRuns();
@@ -52,7 +55,7 @@ Future<void> openAiShelfAds({
       !current.isDone &&
       description.trim().isNotEmpty &&
       description.trim() != current.session.description) {
-    AppNotice.of(host.context).show('已開啟上一次的找廣告，未送出新要求');
+    AppNotice.of(host.context).show(aiShelfAdsKept);
   }
   await host.push(
     current != null && !current.isDone

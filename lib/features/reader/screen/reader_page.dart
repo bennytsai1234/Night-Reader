@@ -71,11 +71,13 @@ class ReaderPage extends StatefulWidget {
     super.key,
     required this.book,
     this.openTarget,
+    this.startAction,
     this.initialChapters = const <BookChapter>[],
   });
 
   final Book book;
   final ReaderOpenTarget? openTarget;
+  final ReaderStartAction? startAction;
   final List<BookChapter> initialChapters;
 
   @override
@@ -368,6 +370,19 @@ class _ReaderPageState extends State<ReaderPage>
       _awaitingMenus = false;
       _menusReady.value = true;
       _renamedBook.start(ReaderReadTimeScope.maybeOf(context));
+      // 用 pageRouteOf 不用 ModalRoute.of：後者會讓整頁跟著面板開關重建。
+      if (widget.startAction != null &&
+          _info.value.state == ReaderInfoState.ready &&
+          (pageRouteOf(context)?.isCurrent ?? false)) {
+        switch (widget.startAction) {
+          case ReaderStartAction.bookmark:
+            unawaited(_coordinator.addBookmarkAtTop());
+          case ReaderStartAction.advanced:
+            unawaited(_menuPages.showAdvanced());
+          case null:
+            break;
+        }
+      }
     }
   }
 

@@ -152,6 +152,18 @@ class ThemeSettingsProvider extends ChangeNotifier {
   late bool eveningText;
   int? manualTextNight;
 
+  /// 復原手動選色或「整晚慢慢變」時，一起還原當晚是否暫停。
+  void restoreManualTextNight(int? value) {
+    if (manualTextNight == value) return;
+    manualTextNight = value;
+    if (value == null) {
+      _prefs.remove(PreferKey.manualTextNight);
+    } else {
+      _prefs.setInt(PreferKey.manualTextNight, value);
+    }
+    notifyListeners();
+  }
+
   /// 主動重新打開時，當晚就接回自動換色。
   void setEveningText(bool value) {
     if (eveningText == value) return;
@@ -225,7 +237,7 @@ class ThemeSettingsProvider extends ChangeNotifier {
   /// 選過一次就和介面風格分開，之後換介面風格不再帶著正文換。
   void setTextStyle(
     Brightness brightness,
-    ReaderTextStyle value, {
+    ReaderTextStyle? value, {
     DateTime? now,
   }) {
     final dark = brightness == Brightness.dark;
@@ -247,10 +259,12 @@ class ThemeSettingsProvider extends ChangeNotifier {
     } else {
       lightTextStyle = value;
     }
-    _prefs.setString(
-      dark ? PreferKey.darkTextStyle : PreferKey.lightTextStyle,
-      value.name,
-    );
+    final key = dark ? PreferKey.darkTextStyle : PreferKey.lightTextStyle;
+    if (value == null) {
+      _prefs.remove(key);
+    } else {
+      _prefs.setString(key, value.name);
+    }
     notifyListeners();
   }
 

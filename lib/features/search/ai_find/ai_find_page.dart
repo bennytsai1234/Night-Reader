@@ -49,6 +49,23 @@ import 'ai_find_avoid_page.dart';
 import 'ai_find_run.dart';
 import 'app_ai_find_library.dart';
 
+/// 找書與對話助手共用的多行要求欄。
+GroupedSection aiRequestField(
+  TextEditingController controller, {
+  required String hint,
+  int minLines = 4,
+}) => GroupedSection(
+  children: [
+    GroupedTextFieldRow(
+      controller: controller,
+      hintText: hint,
+      keyboardType: TextInputType.multiline,
+      minLines: minLines,
+      maxLines: 8,
+    ),
+  ],
+);
+
 /// 上次選的深度：只存這台手機、不同步（ADR 0060）。
 const String aiFindDepthKey = 'ai_find.depth';
 
@@ -63,14 +80,21 @@ const String aiFindDescriptionKey = 'ai_find.description';
 /// 不然推開始前的頁面。[scope] 是搜尋頁
 /// 現在的範圍（ADR 0060：照搜尋頁的範圍膠囊）：從「在此書源中搜尋」進來的
 /// 只有那一個書源，不存進設定。
-Future<void> openAiFind(BuildContext context, {SearchScope? scope}) async {
+Future<void> openAiFind(
+  BuildContext context, {
+  SearchScope? scope,
+  String? initialDescription,
+}) async {
   final navigator = Navigator.of(context);
   if (aiFindRuns.current case final AiFindRun current when !current.isDone) {
     await navigator.push(current.pageRoute());
     return;
   }
   await navigator.push(
-    MaterialPageRoute<void>(builder: (_) => AiFindPage(scope: scope)),
+    MaterialPageRoute<void>(
+      builder: (_) =>
+          AiFindPage(scope: scope, initialDescription: initialDescription),
+    ),
   );
 }
 
@@ -96,9 +120,13 @@ class AiFindPage extends StatefulWidget {
     SharedPreferences? prefs,
     this.startRun,
     this.scope,
+    this.initialDescription,
     this.bookPage = _bookDetail,
   }) : settings = settings ?? AiRepairSettings(prefs),
        _prefs = prefs;
+
+  /// 對話助手交來的這一次要求，獨立於讀者還沒送出的找書草稿。
+  final String? initialDescription;
 
   /// 點推薦的一本推哪一頁：書籍詳情（照找到它的書源）。結果頁留在底下，
   /// 返回就回到結果、再點下一本。測試換成假的詳情頁。
@@ -179,7 +207,10 @@ class _AiFindPageState extends State<AiFindPage> {
     if (!mounted) return;
     // 讀的時候使用者已經打了字就留著他打的。
     if (_description.text.isEmpty) {
-      _description.text = prefs.getString(aiFindDescriptionKey) ?? '';
+      _description.text =
+          widget.initialDescription ??
+          prefs.getString(aiFindDescriptionKey) ??
+          '';
     }
     _draftLoaded = true;
     setState(() {
@@ -200,7 +231,7 @@ class _AiFindPageState extends State<AiFindPage> {
 
   /// 描述打一個字存一次：退出再進來還在；清空就是沒有。
   void _saveDescription() {
-    if (!_draftLoaded) return;
+    if (!_draftLoaded || widget.initialDescription != null) return;
     final text = _description.text;
     unawaited(() async {
       final prefs = await _prefs();
@@ -294,7 +325,10 @@ class _AiFindPageState extends State<AiFindPage> {
       }
       // 描述交給這一次了，下次進來從空白開始。
       _draftLoaded = false;
-      await prefs.remove(aiFindDescriptionKey);
+      if (widget.initialDescription == null) {
+        await prefs.remove(aiFindDescriptionKey);
+      }
+      if (!mounted) return;
       setState(() => _run = run);
       _attach(run);
     } finally {
@@ -515,17 +549,7 @@ class _AiFindPageState extends State<AiFindPage> {
   };
 
   List<Widget> _draft(BuildContext context) => [
-    GroupedSection(
-      children: [
-        GroupedTextFieldRow(
-          controller: _description,
-          hintText: '想看什麼樣的書',
-          keyboardType: TextInputType.multiline,
-          minLines: 4,
-          maxLines: 8,
-        ),
-      ],
-    ),
+    aiRequestField(_description, hint: '想看什麼樣的書'),
     GroupedSection(
       children: [
         GroupedContent(

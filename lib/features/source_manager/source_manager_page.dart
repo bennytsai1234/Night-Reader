@@ -508,11 +508,15 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
             ),
             actionName: abnormalRepairTitle,
           ),
-          onAiRepairSettings: () => nav.push(
-            MaterialPageRoute<void>(
-              builder: (_) => const AiRepairSettingsPage(),
-            ),
-          ),
+          onAiRepairSettings: () async {
+            await nav.push(
+              MaterialPageRoute<void>(
+                builder: (_) => const AiRepairSettingsPage(),
+              ),
+            );
+            // 在對話助手裡可能開關過書源。
+            if (mounted) await provider.loadSources(showLoading: false);
+          },
           onDeleteByTags: () =>
               SourceManagerDialogs.confirmDeleteByTags(context, provider),
           importEnabled: !_isImporting,
