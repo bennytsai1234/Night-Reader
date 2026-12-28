@@ -47,7 +47,7 @@ void main() {
     expect(sent.items[3], contains('最多 10 個相似片段'));
     expect(sent.items[4], contains('最多 3 個可能誤刪的片段'));
     final hidden = aiSentSections.singleWhere(
-      (section) => section.heading == '找替換規則時不送',
+      (section) => section.heading == '找替換規則與找廣告時不送',
     );
     expect(hidden.items.join(), contains('Cookie 的值'));
     expect(hidden.items.join(), contains('本地檔案路徑'));

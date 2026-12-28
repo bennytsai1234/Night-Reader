@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -19,6 +20,7 @@ import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/layout/readable_width.dart';
 import 'package:night_reader/features/reader/features/replace_rule/reader_replace_rule_editor_sheet.dart';
 import 'package:night_reader/features/reader/features/replace_rule/reader_replace_rule_select_bar.dart';
+import 'package:night_reader/features/replace_rule/ai_shelf_ads/ai_shelf_ads_run.dart';
 import 'package:night_reader/features/replace_rule/replace_rule_exchange.dart';
 import 'package:night_reader/shared/share_json_file.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
@@ -74,6 +76,7 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
   @override
   void dispose() {
     ReplaceRuleSync.applied.removeListener(_rulesSynced);
+    unawaited(_adsChanges?.cancel());
     _searchController.dispose();
     super.dispose();
   }
@@ -89,6 +92,15 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
     _syncReloadPending = false;
     if (!mounted) return;
     await _refreshRules();
+  }
+
+  StreamSubscription<void>? _adsChanges;
+
+  /// 開啟「AI 找廣告」。它在別的頁面存規則，提示上的「復原」又可能在回來之後
+  /// 才按，所以從這時起跟著規則表重讀，做法同同步（[_rulesSynced]）。
+  void _findAds() {
+    _adsChanges ??= _replaceDao.watchChanges().listen((_) => _rulesSynced());
+    unawaited(openAiShelfAds(navigator: Navigator.of(context)));
   }
 
   /// 改了規則（新增、編輯、刪除、切換啟用、置頂置底、多選、同步）之後
@@ -434,6 +446,11 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
       morph: true,
       title: '替換規則',
       actions: [
+        GlassIconButton(
+          onPressed: _findAds,
+          icon: Icons.auto_awesome_outlined,
+          tooltip: aiShelfAdsTitle,
+        ),
         GlassIconButton(
           onPressed: _loading || _loadError != null
               ? null

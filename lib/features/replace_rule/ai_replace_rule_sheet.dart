@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/core/ai_replace_rule/ai_replace_rule_book.dart';
@@ -13,17 +12,12 @@ import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/features/source_manager/ai_repair/ai_repair_settings_page.dart';
-import 'package:night_reader/shared/theme/app_chrome.dart';
-import 'package:night_reader/shared/theme/app_haptics.dart';
-import 'package:night_reader/shared/theme/app_text_styles.dart';
-import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
-import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
+import 'ai_replace_rule_suggestion_view.dart';
 import 'replace_rule_preview.dart';
 
 Future<AiService?> aiReplaceRuleService(BuildContext context) async {
@@ -104,15 +98,6 @@ class AiReplaceRuleSheet extends StatefulWidget {
   State<AiReplaceRuleSheet> createState() => _AiReplaceRuleSheetState();
 }
 
-enum _RuleScope {
-  source('同一書源'),
-  book('同名書'),
-  all('所有書');
-
-  const _RuleScope(this.label);
-  final String label;
-}
-
 class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
   AiReplaceRuleResult? _result;
   AiReplaceRuleLoadProgress? _loadProgress;
@@ -121,9 +106,10 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
   bool _saving = false;
   final _checked = <int>{};
   final _initialChecked = <int>{};
-  late _RuleScope _scope = _initialScope;
-  _RuleScope get _initialScope =>
-      widget.request.isLocal ? _RuleScope.book : _RuleScope.source;
+  late AiReplaceRuleScope _scope = _initialScope;
+  AiReplaceRuleScope get _initialScope => widget.request.isLocal
+      ? AiReplaceRuleScope.book
+      : AiReplaceRuleScope.source;
   final _savePreview = ReplaceRulePreview();
   AiReplaceRuleSuggestion? _preview;
   static final _han = RegExp(r'\p{Script=Han}', unicode: true);
@@ -171,21 +157,11 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
   }
 
   Future<void> _selectScope() async {
-    final picked = await showAppActionSheet<_RuleScope>(
-      context: context,
-      title: '套用範圍',
-      actions: [
-        for (final scope in _RuleScope.values)
-          if (scope != _RuleScope.source || !widget.request.isLocal)
-            AppSheetAction(
-              label: scope.label,
-              value: scope,
-              selected: _scope == scope,
-              enabled:
-                  scope != _RuleScope.book ||
-                  widget.request.bookName.trim().isNotEmpty,
-            ),
-      ],
+    final picked = await pickAiReplaceRuleScope(
+      context,
+      selected: _scope,
+      hasSource: !widget.request.isLocal,
+      hasBook: widget.request.bookName.trim().isNotEmpty,
     );
     if (mounted && picked != null) setState(() => _scope = picked);
   }
@@ -199,9 +175,9 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
     });
     try {
       final scope = switch (_scope) {
-        _RuleScope.source => widget.request.scope,
-        _RuleScope.book => widget.request.bookName,
-        _RuleScope.all => null,
+        AiReplaceRuleScope.source => widget.request.scope,
+        AiReplaceRuleScope.book => widget.request.bookName,
+        AiReplaceRuleScope.all => null,
       };
       final rules = [
         for (var i = 0; i < result.suggestions.length; i++)
@@ -252,7 +228,10 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
         onPopInvokedWithResult: (didPop, _) {
           if (!didPop) back();
         },
-        child: _DeletionPreview(suggestion: suggestion, onBack: back),
+        child: AiReplaceRuleSuggestionView(
+          suggestion: suggestion,
+          onBack: back,
+        ),
       );
     }
     final result = _result;
@@ -289,7 +268,7 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
                     error ??
                     switch (_loadProgress) {
                       final progress? =>
-                        '正在讀已下載的章節 ${_number(progress.checked)}／${_number(progress.available)}',
+                        '正在讀已下載的章節 ${formatReplaceRuleCount(progress.checked)}／${formatReplaceRuleCount(progress.available)}',
                       null => '正在分析替換規則…',
                     },
                 showChevron: false,
@@ -311,23 +290,32 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
                 GroupedRow(
                   title: '套用範圍',
                   value: switch (_scope) {
-                    _RuleScope.source =>
+                    AiReplaceRuleScope.source =>
                       widget.request.sourceName.isEmpty
                           ? context.ui('目前書源')
                           : '${context.ui('書源')}「${widget.request.sourceName}」',
-                    _RuleScope.book =>
+                    AiReplaceRuleScope.book =>
                       '${context.ui('同名書')}「${widget.request.bookName}」',
-                    _RuleScope.all => context.ui('所有書'),
+                    AiReplaceRuleScope.all => context.ui('所有書'),
                   },
                   translateValue: false,
-                  subtitle: _scope == _RuleScope.all ? '只在這本書試套' : null,
+                  subtitle: _scope == AiReplaceRuleScope.all ? '只在這本書試套' : null,
                   maxTitleLines: 1,
                   maxSubtitleLines: 1,
                   onTap: _selectScope,
                   enabled: !_saving,
                 ),
               for (final (i, suggestion) in result.suggestions.indexed)
-                _suggestionRow(context, i, suggestion),
+                aiReplaceRuleSuggestionRow(
+                  context,
+                  suggestion,
+                  checked: _checked.contains(i),
+                  enabled: !_saving,
+                  onOpen: () => setState(() => _preview = suggestion),
+                  onChecked: (checked) => setState(
+                    () => checked ? _checked.add(i) : _checked.remove(i),
+                  ),
+                ),
               for (final failure in result.failures)
                 GroupedRow(title: failure, showChevron: false),
               if (_saveError case final message?)
@@ -335,218 +323,6 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
             ],
           ),
       ],
-    );
-  }
-
-  Widget _suggestionRow(
-    BuildContext context,
-    int index,
-    AiReplaceRuleSuggestion suggestion,
-  ) {
-    return GroupedRow(
-      title: suggestion.rule.name,
-      translateTitle: false,
-      maxTitleLines: 1,
-      subtitle: _summary(suggestion),
-      maxSubtitleLines: 1,
-      showChevron: true,
-      onTap: _saving ? null : () => setState(() => _preview = suggestion),
-      trailing: Semantics(
-        label: '${context.ui('選取規則')}「${suggestion.rule.name}」',
-        child: Checkbox(
-          value: _checked.contains(index),
-          onChanged: _saving || !suggestion.canSave
-              ? null
-              : (checked) {
-                  AppHaptics.select();
-                  setState(() {
-                    if (checked == true) {
-                      _checked.add(index);
-                    } else {
-                      _checked.remove(index);
-                    }
-                  });
-                },
-        ),
-      ),
-    );
-  }
-
-  String _summary(AiReplaceRuleSuggestion suggestion) {
-    if (!suggestion.canSave) return '無法儲存';
-    if (suggestion.bookReview?.possibleProse.isNotEmpty ?? false) {
-      return AiReplaceRuleBookReview.proseWarning;
-    }
-    if (suggestion.warning case final warning?) {
-      return warning.split('\n').first.split('，').first;
-    }
-    return _impact(suggestion);
-  }
-}
-
-String _number(int value) => NumberFormat.decimalPattern().format(value);
-
-String _impact(AiReplaceRuleSuggestion suggestion) {
-  final book = suggestion.bookReview;
-  final changes = book?.changedCount ?? suggestion.changedCount;
-  final affected = book?.changedChapters ?? (changes > 0 ? 1 : 0);
-  return '${_number(affected)} 章 · ${_number(changes)} 處';
-}
-
-class _DeletionPreview extends StatefulWidget {
-  const _DeletionPreview({required this.suggestion, required this.onBack});
-
-  final AiReplaceRuleSuggestion suggestion;
-  final VoidCallback onBack;
-
-  @override
-  State<_DeletionPreview> createState() => _DeletionPreviewState();
-}
-
-class _DeletionPreviewState extends State<_DeletionPreview> {
-  int _index = 0;
-
-  // 試套已依次數、首次章序排好。另附的疑似正文只補清單外的樣本。
-  late final _book = widget.suggestion.bookReview;
-  late final _samples = <AiReplaceRuleRemovedText>{
-    ...?_book?.removedText,
-    ...?_book?.possibleProse,
-  }.toList();
-
-  @override
-  Widget build(BuildContext context) {
-    final suggestion = widget.suggestion;
-    final book = _book;
-    final remaining = (book?.distinctCount ?? 0) - _samples.length;
-    // 疑似正文標在對應的那一筆，避免把其他樣本也標成誤刪。
-    final warnings = suggestion.warning
-        ?.split('\n')
-        .where((message) => message != AiReplaceRuleBookReview.proseWarning);
-    return AppBottomSheet(
-      title: suggestion.rule.name,
-      translateTitle: false,
-      leading: GlassTextButton(label: '返回', onPressed: widget.onBack),
-      children: [
-        GroupedSection(
-          margin: EdgeInsets.zero,
-          children: [
-            GroupedRow(
-              title: '已試套 ${_number(book?.checked ?? 1)} 章',
-              value: '影響 ${_impact(suggestion)}',
-              maxTitleLines: 1,
-              showChevron: false,
-            ),
-            if (warnings != null && warnings.isNotEmpty)
-              GroupedRow(
-                title: warnings.join('\n'),
-                destructive: true,
-                showChevron: false,
-              ),
-            if (_samples.isEmpty)
-              // 跨章試套沒有樣本時，仍有本章驗證留下的選段。
-              _excerpt(suggestion.before, suggestion.beforeRemoved)
-            else ...[
-              _sampleHeader(_samples[_index]),
-              _sampleText(_samples[_index]),
-            ],
-            if (remaining > 0)
-              GroupedRow(
-                title: '另有 ${_number(remaining)} 種',
-                showChevron: false,
-              ),
-            for (final note in suggestion.notes)
-              GroupedRow(title: note, showChevron: false),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _sampleHeader(AiReplaceRuleRemovedText item) {
-    final chapter = '第 ${_number(item.firstChapter)} 章';
-    final label = item.count > 1
-        ? '首見$chapter · ${_number(item.count)} 次'
-        : chapter;
-    final suspect = _book!.possibleProse.contains(item);
-    final color = AppChrome.of(context).sectionText;
-    final style = AppTextStyles.bodySm.copyWith(color: color);
-    Widget arrow(int step) {
-      final next = _index + step;
-      return PressScaleButton(
-        builder: (_, states) => IconButton(
-          statesController: states,
-          style: PressScaleButton.style,
-          tooltip: context.ui(step < 0 ? '上一筆' : '下一筆'),
-          icon: Icon(
-            step < 0 ? Icons.chevron_left_rounded : Icons.chevron_right_rounded,
-          ),
-          onPressed: next < 0 || next >= _samples.length
-              ? null
-              : () => setState(() => _index = next),
-        ),
-      );
-    }
-
-    return GroupedContent(
-      padding: const EdgeInsets.only(
-        left: AppGrouped.rowPadding,
-        right: AppSpacing.xs,
-      ),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: AppGrouped.rowMinHeight),
-        child: Row(
-          children: [
-            Expanded(
-              child: DragOverflowText(
-                child: UiText(
-                  suspect ? '可能是正文 · $label' : label,
-                  maxLines: 1,
-                  style: suspect
-                      ? style.copyWith(
-                          color: Theme.of(context).colorScheme.error,
-                        )
-                      : style,
-                ),
-              ),
-            ),
-            if (_samples.length > 1) ...[
-              arrow(-1),
-              UiText('${_index + 1} / ${_samples.length}', style: style),
-              arrow(1),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _sampleText(AiReplaceRuleRemovedText item) => _excerpt(
-    item.before + item.text + item.after,
-    [(start: item.before.length, end: item.before.length + item.text.length)],
-  );
-
-  Widget _excerpt(String text, List<ReplaceRuleSelection> removed) {
-    final style = TextStyle(
-      color: Theme.of(context).colorScheme.primary,
-      decoration: TextDecoration.lineThrough,
-      decorationThickness: 1.35,
-    );
-    final spans = <TextSpan>[];
-    var offset = 0;
-    for (final (:start, :end) in removed) {
-      if (offset < start) {
-        spans.add(TextSpan(text: text.substring(offset, start)));
-      }
-      spans.add(TextSpan(text: text.substring(start, end), style: style));
-      offset = end;
-    }
-    if (offset < text.length) spans.add(TextSpan(text: text.substring(offset)));
-    return GroupedContent(
-      child: UiText.rich(
-        TextSpan(children: spans),
-        translate: false,
-        style: AppTextStyles.bodyBase,
-      ),
     );
   }
 }
