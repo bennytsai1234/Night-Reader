@@ -8,6 +8,7 @@ import 'package:night_reader/features/reader/book_map/book_map_ink.dart';
 import 'package:night_reader/features/reader/book_map/book_map_layout.dart';
 import 'package:night_reader/features/reader/book_map/book_map_outline.dart';
 import 'package:night_reader/features/reader/book_map/book_map_trace.dart';
+import 'package:night_reader/shared/theme/app_text_styles.dart';
 
 /// 地圖上的一個地方：第幾章、章內比例。
 typedef BookMapSpot = ({int chapter, double fraction});
@@ -23,11 +24,13 @@ final class BookMapScene {
     required this.outlines,
     required this._trace,
     required this._titleOf,
+    required this._missingLabel,
     required this._textDirection,
-    required this._look,
+    required this._textScaler,
     required this._ink,
     required this._inset,
     required this._lineExtent,
+    required this._topReserved,
   });
 
   /// 再多章，每一幀也只畫這麼多塊。
@@ -45,18 +48,22 @@ final class BookMapScene {
   /// 一次最多寫幾個章名。
   static const int _maxTitles = 12;
 
-  /// 章名最寬多少，超過就截斷。
+  /// 章名最寬多少，超過就截斷；系統字級放大時跟著變寬。
   static const double _titleWidth = 132;
+  static const double _homeWidth = 220;
 
   /// 做一份形狀最多算幾章。
   static const int _chaptersPerSlice = 40;
 
   final BookMapLayout layout;
   final BookMapOutlines outlines;
-  final BookMapTrace _trace;
+  BookMapTrace _trace;
   final String Function(int chapter) _titleOf;
+
+  /// 接在章名後面：這一章還沒下載。
+  final String _missingLabel;
   final TextDirection _textDirection;
-  final BookMapLook _look;
+  final TextScaler _textScaler;
   final double _lineExtent;
 
   /// 正文左右邊距：章的底色只塗到字寬。
@@ -94,12 +101,22 @@ final class BookMapScene {
   set ink(BookMapInk value) {
     if (value == _ink) return;
     _ink = value;
+    _redraw();
+    _clearLabels();
+  }
+
+  /// 讀過的紀錄讀出來了，或按了重刷。
+  set trace(BookMapTrace value) {
+    _trace = value;
+    _redraw();
+  }
+
+  void _redraw() {
     _restartTiles();
     for (final vertices in _lines.values) {
       vertices.dispose();
     }
     _lines.clear();
-    _clearLabels();
   }
 
   void _restartTiles() {
@@ -316,18 +333,21 @@ final class BookMapScene {
   }
 
   double _titleOpacity(BookMapCamera camera) =>
-      ((layout.rectOf(0).width * camera.zoom - _titleWidth - 16) / 40).clamp(
-        0.0,
-        1.0,
-      );
+      ((layout.rectOf(0).width * camera.zoom -
+                  _textScaler.scale(_titleWidth) -
+                  16) /
+              40)
+          .clamp(0.0, 1.0);
 
   String _titleKey(int chapter) => 'title $chapter ${_isStored(chapter)}';
 
   TextPainter _titleLabel(int chapter) => _label(
-    _isStored(chapter) ? _titleOf(chapter) : '${_titleOf(chapter)}　未下載',
+    _isStored(chapter)
+        ? _titleOf(chapter)
+        : '${_titleOf(chapter)}　$_missingLabel',
     key: _titleKey(chapter),
     color: _ink.label,
-    maxWidth: _titleWidth,
+    maxWidth: _textScaler.scale(_titleWidth),
   );
 
   void _paintTitles(
@@ -366,139 +386,111 @@ final class BookMapScene {
     String text, {
     required String key,
     required Color color,
-    double maxWidth = double.infinity,
+    required double maxWidth,
   }) => _labels.putIfAbsent(
     key,
     () => TextPainter(
       text: TextSpan(
         text: text,
-        style: TextStyle(
+        style: AppTextStyles.bodySm.copyWith(
           color: color,
-          fontSize: 13,
-          height: 1.3,
           fontWeight: FontWeight.w600,
         ),
       ),
       textDirection: _textDirection,
+      textScaler: _textScaler,
       maxLines: 1,
       ellipsis: '…',
     )..layout(maxWidth: maxWidth),
   );
 
-  /// 現在的位置，與跳走前原本在讀的地方（[home]，沒跳走時是 null）。
+  /// 現在的位置，與跳走前原本在讀的地方（[home]，沒跳走時是 null）；
+  /// [homeLabel] 寫在它旁邊。
   void paintPlaces(
     Canvas canvas,
     Size screen,
     BookMapCamera camera, {
     required BookMapSpot here,
     required BookMapSpot? home,
+    required String homeLabel,
     required double opacity,
   }) {
     if (opacity <= 0) return;
     Color fade(Color color) => color.withValues(alpha: color.a * opacity);
-    Offset at(BookMapSpot spot) =>
-        camera.toScreen(layout.pointOf(spot.chapter, spot.fraction), screen);
-    final now = at(here);
-    final stroke = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2
-      ..color = fade(_ink.label);
-    final halo = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 5
-      ..color = fade(_ink.paper);
-    canvas
-      ..drawCircle(now, 7, halo)
-      ..drawCircle(now, 7, stroke);
-    if (home == null) return;
-    final spot = at(home);
-    final solid = Paint()..color = fade(_ink.home);
-    switch (_look) {
-      case BookMapLook.scroll:
-        canvas
-          ..drawCircle(
-            spot,
-            14,
-            Paint()..color = fade(_ink.home.withValues(alpha: .28)),
-          )
-          ..drawCircle(spot, 8, Paint()..color = fade(_ink.paper))
-          ..drawCircle(spot, 6, solid);
-      case BookMapLook.tiles:
-        final rect = layout.rectOf(home.chapter);
-        final cell = Rect.fromCenter(
-          center: camera.toScreen(rect.center, screen),
-          width: math.max(16, rect.width * camera.zoom + 6),
-          height: math.max(22, rect.height * camera.zoom + 6),
-        );
-        canvas
-          ..drawRect(
-            cell,
-            Paint()
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = 6
-              ..color = fade(_ink.paper),
-          )
-          ..drawRect(
-            cell,
-            Paint()
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = 3
-              ..color = fade(_ink.home),
-          );
-      case BookMapLook.volumes:
-        final line = Paint()
-          ..strokeWidth = 2
-          ..color = fade(_ink.home);
-        final flag = _flagRect(spot, screen, _homeLabel(home.chapter));
-        canvas.drawLine(
-          spot,
-          Offset(spot.dx, flag.top < spot.dy ? flag.bottom : flag.top),
-          line,
-        );
-        canvas
-          ..drawCircle(spot, 5, Paint()..color = fade(_ink.paper))
-          ..drawCircle(spot, 3.5, solid);
-    }
-    final text = _homeLabel(home.chapter);
-    final flag = _flagRect(spot, screen, text);
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(flag, const Radius.circular(14)),
-      solid,
+    final now = camera.toScreen(
+      layout.pointOf(here.chapter, here.fraction),
+      screen,
     );
+    Paint stroke(Color color, double width) => Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = width
+      ..color = fade(color);
+    canvas
+      ..drawCircle(now, 7, stroke(_ink.paper, 5))
+      ..drawCircle(now, 7, stroke(_ink.label, 2));
+    if (home == null) return;
+    final cell = _homeCell(camera, screen, home);
+    final text = _homeText(homeLabel);
+    final flag = _flagRect(cell, screen, text);
+    canvas
+      ..drawRect(cell, stroke(_ink.paper, 6))
+      ..drawRect(cell, stroke(_ink.home, 3))
+      ..drawRRect(
+        RRect.fromRectAndRadius(flag, Radius.circular(flag.height / 2)),
+        Paint()..color = fade(_ink.home),
+      );
     if (opacity > .5) {
-      text.paint(canvas, flag.topLeft + const Offset(12, 5.5));
+      text.paint(canvas, flag.topLeft + const Offset(12, 5));
     }
   }
 
-  TextPainter _homeLabel(int chapter) =>
-      _label('原本在第 ${chapter + 1} 章', key: 'home $chapter', color: _ink.onHome);
+  TextPainter _homeText(String text) => _label(
+    text,
+    key: 'home $text',
+    color: _ink.onHome,
+    maxWidth: _textScaler.scale(_homeWidth),
+  );
 
-  static Rect _flagRect(Offset spot, Size screen, TextPainter text) {
-    final width = text.width + 24;
-    const height = 28.0;
-    final left = (spot.dx - width / 2)
+  /// 原處那一章的外框；縮得很小時留一個看得到的大小。
+  Rect _homeCell(BookMapCamera camera, Size screen, BookMapSpot home) {
+    final rect = layout.rectOf(home.chapter);
+    return Rect.fromCenter(
+      center: camera.toScreen(rect.center, screen),
+      width: math.max(16, rect.width * camera.zoom + 6),
+      height: math.max(22, rect.height * camera.zoom + 6),
+    );
+  }
+
+  /// 原處的字放在外框上面，太靠上緣時放下面；左右不出畫面。
+  Rect _flagRect(Rect cell, Size screen, TextPainter text) {
+    final width = math.min(text.width + 24, screen.width - 24);
+    final height = text.height + 10;
+    final left = (cell.center.dx - width / 2)
         .clamp(12.0, math.max(12.0, screen.width - width - 12))
         .toDouble();
-    final top = spot.dy < 120 ? spot.dy + 26 : spot.dy - 26 - height;
+    final top = cell.top - height - 6 < _topReserved
+        ? cell.bottom + 6
+        : cell.top - height - 6;
     return Rect.fromLTWH(left, top, width, height);
   }
 
-  /// 點在原處的標示或它的字上。
+  /// 上緣留給按鈕的高度，原處的字不放進去。
+  final double _topReserved;
+
+  /// 點在原處的外框或它的字上。
   bool hitsHome(
     Offset point,
     Size screen,
     BookMapCamera camera,
     BookMapSpot home,
+    String homeLabel,
   ) {
-    final spot = camera.toScreen(
-      layout.pointOf(home.chapter, home.fraction),
-      screen,
-    );
-    return (point - spot).distance < 24 ||
+    final cell = _homeCell(camera, screen, home);
+    return cell.inflate(8).contains(point) ||
         _flagRect(
-          spot,
+          cell,
           screen,
-          _homeLabel(home.chapter),
+          _homeText(homeLabel),
         ).inflate(8).contains(point);
   }
 

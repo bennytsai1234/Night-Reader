@@ -2,55 +2,78 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui';
 
-/// 地圖的三種候選。差在每章怎麼排、看過聽過的顏色，與原處怎麼標。
-enum BookMapLook {
-  /// 長卷：各章由上往下接著排成一欄一欄，和正文往下讀的方向一樣。
-  scroll,
-
-  /// 格子：一章一格，由左往右、由上往下。
-  tiles,
-
-  /// 一卷一排：每章是一根直條、底部對齊，高低就是長短，每一卷另起一排。
-  volumes,
-}
-
-/// 每一章在地圖上的位置。地圖的單位和正文的邏輯像素一樣，所以放大到 1 倍
-/// 時一章正好是正文的寬；全書排成和畫面差不多的比例。
-///
-/// 章照「道」分組：長卷的一道是一欄，另外兩種的一道是一排。找畫面上有哪些
-/// 章只看碰得到的道，不必整本走一遍。
+/// 每一章在地圖上的位置：一章一格，由左往右、由上往下，上緣對齊，高低就是
+/// 長短。地圖的單位和正文的邏輯像素一樣，所以放大到 1 倍時一章正好是正文的
+/// 寬；全書排成和畫面差不多的比例。
 final class BookMapLayout {
-  BookMapLayout._(this._rects, this._lanes, this.size);
+  BookMapLayout._(
+    this._rects,
+    this._columns,
+    this._pitch,
+    this._row,
+    this.size,
+  );
 
-  /// [heights] 是各章照正文大小排出來大約多高。[breaks] 是每一卷的第一章
-  /// （只有 [BookMapLook.volumes] 用）。
+  /// 格子之間空多少，照章寬的比例。
+  static const double _gutter = .34;
+
+  /// [heights] 是各章照正文大小排出來大約多高。
   factory BookMapLayout.arrange({
-    required BookMapLook look,
     required List<double> heights,
     required double chapterWidth,
     required Size area,
-    List<int> breaks = const [],
-  }) => switch (look) {
-    BookMapLook.scroll => _columns(heights, chapterWidth, area),
-    BookMapLook.tiles => _rows(
-      heights,
-      chapterWidth,
-      area,
-      gutter: .34,
-      bottomAligned: false,
-    ),
-    BookMapLook.volumes => _rows(
-      heights,
-      chapterWidth,
-      area,
-      gutter: .3,
-      bottomAligned: true,
-      breaks: breaks,
-    ),
-  };
+  }) {
+    final count = heights.length;
+    // 少數特別長的章不撐高每一排：照九成的章放得下的高度，超過的縮進格子。
+    final sorted = Float64List.fromList(heights)..sort();
+    final cell = math.max(
+      sorted[((count - 1) * .9).floor()],
+      chapterWidth * .5,
+    );
+    var pitch = chapterWidth * (1 + _gutter);
+    final row = cell + chapterWidth * _gutter;
+    Size sizeOf(int columns) => Size(
+      (math.min(columns, count) - 1) * pitch + chapterWidth,
+      (count / columns).ceil() * row - chapterWidth * _gutter,
+    );
+    double zoomOf(Size size) =>
+        math.min(area.width / size.width, area.height / size.height);
+
+    final guess = math.sqrt(count * row * area.width / (area.height * pitch));
+    var columns = 1;
+    var best = 0.0;
+    for (
+      var c = math.max(1, (guess * .5).floor());
+      c <= math.max(1, (guess * 2.5).ceil());
+      c++
+    ) {
+      final zoom = zoomOf(sizeOf(c));
+      if (zoom > best) {
+        best = zoom;
+        columns = c;
+      }
+    }
+    // 排數湊不到剛好時多出來的寬，分給章與章之間，不全堆在書的兩側。
+    pitch = math.min(
+      chapterWidth * 2.6,
+      pitch * math.max(1, area.width / best / sizeOf(columns).width),
+    );
+    final rects = Float64List(count * 4);
+    for (var i = 0; i < count; i++) {
+      final left = i % columns * pitch;
+      final top = i ~/ columns * row;
+      rects[i * 4] = left;
+      rects[i * 4 + 1] = top;
+      rects[i * 4 + 2] = left + chapterWidth;
+      rects[i * 4 + 3] = top + math.min(heights[i], cell);
+    }
+    return BookMapLayout._(rects, columns, pitch, row, sizeOf(columns));
+  }
 
   final Float64List _rects;
-  final List<_Lane> _lanes;
+  final int _columns;
+  final double _pitch;
+  final double _row;
 
   /// 整本書佔的範圍，從 (0, 0) 起。
   final Size size;
@@ -69,51 +92,23 @@ final class BookMapLayout {
 
   /// 碰得到 [view] 的章；超過 [limit] 章就傳回 null（太遠了，逐章看沒有意義）。
   List<int>? chaptersIn(Rect view, {required int limit}) {
+    final width = _rects[2] - _rects[0];
+    final firstColumn = math.max(0, ((view.left - width) / _pitch).ceil());
+    final lastColumn = math.min(_columns - 1, (view.right / _pitch).floor());
+    final firstRow = math.max(0, (view.top / _row).floor());
+    final lastRow = (view.bottom / _row).floor();
     final found = <int>[];
-    for (var l = _firstLane(view); l < _lanes.length; l++) {
-      final lane = _lanes[l];
-      if (lane.vertical
-          ? lane.bounds.left > view.right
-          : lane.bounds.top > view.bottom) {
-        break;
-      }
-      final from = lane.vertical ? view.top : view.left;
-      final to = lane.vertical ? view.bottom : view.right;
-      var low = lane.first;
-      var high = lane.last + 1;
-      while (low < high) {
-        final middle = (low + high) >> 1;
-        final rect = rectOf(middle);
-        if ((lane.vertical ? rect.bottom : rect.right) < from) {
-          low = middle + 1;
-        } else {
-          high = middle;
-        }
-      }
-      for (var i = low; i <= lane.last; i++) {
-        final rect = rectOf(i);
-        if ((lane.vertical ? rect.top : rect.left) > to) break;
+    for (var row = firstRow; row <= lastRow; row++) {
+      if (row * _columns >= length) break;
+      for (var column = firstColumn; column <= lastColumn; column++) {
+        final chapter = row * _columns + column;
+        if (chapter >= length) break;
+        if (_rects[chapter * 4 + 3] < view.top) continue;
         if (found.length == limit) return null;
-        found.add(i);
+        found.add(chapter);
       }
     }
     return found;
-  }
-
-  int _firstLane(Rect view) {
-    var low = 0;
-    var high = _lanes.length;
-    while (low < high) {
-      final middle = (low + high) >> 1;
-      final lane = _lanes[middle];
-      final end = lane.vertical ? lane.bounds.right : lane.bounds.bottom;
-      if (end < (lane.vertical ? view.left : view.top)) {
-        low = middle + 1;
-      } else {
-        high = middle;
-      }
-    }
-    return low;
   }
 
   /// 離 [point] 最近的一章，與點在那一章的什麼地方（0 到 1）。
@@ -138,192 +133,14 @@ final class BookMapLayout {
       }
     }
     final rect = rectOf(best);
-    final fraction = rect.height <= 0
-        ? 0.0
-        : ((point.dy - rect.top) / rect.height).clamp(0.0, 1.0).toDouble();
-    return (chapter: best, fraction: fraction);
+    return (
+      chapter: best,
+      fraction: ((point.dy - rect.top) / rect.height).clamp(0.0, 1.0),
+    );
   }
 
   Offset pointOf(int chapter, double fraction) {
     final rect = rectOf(chapter);
     return Offset(rect.center.dx, rect.top + rect.height * fraction);
   }
-
-  static BookMapLayout _columns(List<double> heights, double width, Size area) {
-    final pitch = width * 1.16;
-    final longest = heights.fold<double>(1, math.max);
-    var total = 0.0;
-    for (final height in heights) {
-      total += height;
-    }
-    // 章與章之間在整本攤開時要剩大約一個像素，看得出一章一章。
-    final columnsGuess = math.max(
-      1.0,
-      math.sqrt(total * area.width / (area.height * pitch)),
-    );
-    final gap = math.max(width * .06, columnsGuess * pitch / area.width);
-    total += gap * heights.length;
-    var columns = math.max(
-      1,
-      math.sqrt(total * area.width / (area.height * pitch)).round(),
-    );
-    final rects = Float64List(heights.length * 4);
-    while (true) {
-      final target = math.max(longest, total / columns);
-      final lanes = <_Lane>[];
-      var x = 0.0;
-      var y = 0.0;
-      var first = 0;
-      var bottom = 0.0;
-      void close(int last) {
-        lanes.add(_Lane(first, last, Rect.fromLTRB(x, 0, x + width, y - gap)));
-        bottom = math.max(bottom, y - gap);
-      }
-
-      for (var i = 0; i < heights.length; i++) {
-        if (y > 0 && y + heights[i] / 2 > target) {
-          close(i - 1);
-          first = i;
-          x += pitch;
-          y = 0;
-        }
-        _put(rects, i, x, y, width, heights[i]);
-        y += heights[i] + gap;
-      }
-      close(heights.length - 1);
-      final size = Size(x + width, bottom);
-      // 章長差很多時會多排出幾欄，比畫面寬：減一欄再排。
-      if (columns > 1 && size.width / size.height > area.aspectRatio * 1.12) {
-        columns--;
-        continue;
-      }
-      return BookMapLayout._(rects, lanes, size);
-    }
-  }
-
-  static BookMapLayout _rows(
-    List<double> heights,
-    double width,
-    Size area, {
-    required double gutter,
-    required bool bottomAligned,
-    List<int> breaks = const [],
-  }) {
-    var pitch = width * (1 + gutter);
-    // 少數特別長的章不撐高每一排：照九成的章放得下的高度，超過的縮進格子。
-    final sorted = List<double>.of(heights)..sort();
-    final tall = sorted[((sorted.length - 1) * .9).floor()];
-    final cell = math.max(tall, width * .5);
-    final rowHeight = cell + width * gutter;
-    final groups = <(int, int)>[];
-    final starts = {0, ...breaks}.toList()..sort();
-    for (var g = 0; g < starts.length; g++) {
-      final end = g + 1 < starts.length ? starts[g + 1] : heights.length;
-      if (end > starts[g]) groups.add((starts[g], end));
-    }
-    var groupGap = rowHeight * .5;
-    ({double width, double height, double zoom}) fit(int columns) {
-      var rows = 0;
-      for (final (from, to) in groups) {
-        rows += ((to - from) / columns).ceil();
-      }
-      final w = (math.min(columns, heights.length) - 1) * pitch + width;
-      final h =
-          rows * rowHeight + (groups.length - 1) * groupGap - width * gutter;
-      return (
-        width: w,
-        height: h,
-        zoom: math.min(area.width / w, area.height / h),
-      );
-    }
-
-    final guess = math.sqrt(
-      heights.length * rowHeight * area.width / (area.height * pitch),
-    );
-    var columns = 1;
-    var best = 0.0;
-    for (
-      var c = math.max(1, (guess * .5).floor());
-      c <= math.max(1, (guess * 2.5).ceil());
-      c++
-    ) {
-      final zoom = fit(c).zoom;
-      if (zoom > best) {
-        best = zoom;
-        columns = c;
-      }
-    }
-    // 每一卷要另起一排，排數湊不到剛好：多出來的寬分給章與章之間，多出來的
-    // 高分給卷與卷之間，不全堆在書的兩側。
-    final loose = fit(columns);
-    pitch = math.min(
-      width * 2.6,
-      pitch * math.max(1, area.width / loose.zoom / loose.width),
-    );
-    if (groups.length > 1) {
-      final spare = area.height / loose.zoom - loose.height;
-      groupGap = math.min(
-        rowHeight * 3,
-        groupGap + spare / (groups.length - 1),
-      );
-    }
-    final rects = Float64List(heights.length * 4);
-    final lanes = <_Lane>[];
-    var y = 0.0;
-    for (final (g, (from, to)) in groups.indexed) {
-      if (g > 0) y += groupGap;
-      for (var first = from; first < to; first += columns) {
-        final last = math.min(to, first + columns) - 1;
-        for (var i = first; i <= last; i++) {
-          final height = math.min(heights[i], cell);
-          _put(
-            rects,
-            i,
-            (i - first) * pitch,
-            bottomAligned ? y + cell - height : y,
-            width,
-            height,
-          );
-        }
-        lanes.add(
-          _Lane.row(
-            first,
-            last,
-            Rect.fromLTRB(0, y, (last - first) * pitch + width, y + cell),
-          ),
-        );
-        y += rowHeight;
-      }
-    }
-    final fitted = fit(columns);
-    return BookMapLayout._(rects, lanes, Size(fitted.width, fitted.height));
-  }
-
-  static void _put(
-    Float64List rects,
-    int chapter,
-    double left,
-    double top,
-    double width,
-    double height,
-  ) {
-    final i = chapter * 4;
-    rects[i] = left;
-    rects[i + 1] = top;
-    rects[i + 2] = left + width;
-    rects[i + 3] = top + height;
-  }
-}
-
-/// 一欄或一排，裝著連續的 [first] 到 [last] 章。
-final class _Lane {
-  const _Lane(this.first, this.last, this.bounds) : vertical = true;
-  const _Lane.row(this.first, this.last, this.bounds) : vertical = false;
-
-  final int first;
-  final int last;
-  final Rect bounds;
-
-  /// 章沿著直的方向排。
-  final bool vertical;
 }

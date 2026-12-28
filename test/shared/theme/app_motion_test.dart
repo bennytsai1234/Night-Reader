@@ -122,6 +122,12 @@ void main() {
       expect(AppMotion.themeRevealCurve, precise(Curves.easeInOutCubic));
       expect(AppMotion.themeReveal, greaterThan(AppMotion.spring));
     });
+
+    test('讀過的地圖縮放 520ms easeInOutCubic，比墨水暈開長', () {
+      expect(AppMotion.bookMapFlight, ms(520));
+      expect(AppMotion.bookMapFlightCurve, precise(Curves.easeInOutCubic));
+      expect(AppMotion.bookMapFlight, greaterThan(AppMotion.themeReveal));
+    });
   });
 
   group('面板', () {

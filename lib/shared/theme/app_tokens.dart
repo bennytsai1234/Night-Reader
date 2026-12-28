@@ -382,6 +382,11 @@ class AppMotion {
   static const Duration themeReveal = Duration(milliseconds: 450);
   static const Curve themeRevealCurve = AppCurves.easeInOutCubic;
 
+  /// 讀過的地圖從正文縮到整本書、從整本書落到一處：倍率差幾十倍，每一步
+  /// 縮放同樣多，比 [themeReveal] 再長一點才看得出落在哪裡。
+  static const Duration bookMapFlight = Duration(milliseconds: 520);
+  static const Curve bookMapFlightCurve = AppCurves.easeInOutCubic;
+
   // ─── 面板 ───────────────────────────────────────────────────────────
 
   /// 選單、面板、小元件滑入或放大。

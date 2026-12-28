@@ -119,6 +119,7 @@ class _ReaderPageState extends State<ReaderPage>
     coordinator: _coordinator,
     remedy: _remedy,
     changeSource: _changeSource,
+    openBookMap: _bookMap.show,
     showNotice: _showNotice,
     retire: () {
       _host.retire();

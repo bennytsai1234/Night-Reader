@@ -46,6 +46,7 @@ final class ReaderMenuPages {
     required this._coordinator,
     required this._remedy,
     required this._changeSource,
+    required this._openBookMap,
     required this._showNotice,
     required this._retire,
     required this._resume,
@@ -60,6 +61,9 @@ final class ReaderMenuPages {
   final ReaderPageCoordinator _coordinator;
   final ReaderSourceRemedy _remedy;
   final ReaderChangeSource _changeSource;
+
+  /// 打開讀過的地圖；正文還沒排好、開不了時傳回 false。
+  final bool Function() _openBookMap;
   final void Function(String message) _showNotice;
 
   /// 換目錄（改編碼）前讓舊閱讀器停止寫進度與正文，失敗時恢復。
@@ -95,6 +99,11 @@ final class ReaderMenuPages {
           icon: Icons.bookmark_add_outlined,
           value: _ReaderMoreAction.bookmark,
           enabled: _host.bookmarks.available,
+        ),
+        const AppSheetAction(
+          label: '讀過的地圖',
+          icon: Icons.grid_view_rounded,
+          value: _ReaderMoreAction.bookMap,
         ),
         AppSheetAction(
           label: '換源',
@@ -158,6 +167,13 @@ final class ReaderMenuPages {
       case _ReaderMoreAction.bookmark:
         _host.menu.dismissControls();
         await _coordinator.addBookmarkAtTop();
+      case _ReaderMoreAction.bookMap:
+        final ticket = _departMenu();
+        final gone = await ticket.menusGone;
+        if (!_mounted()) return;
+        if (!gone || !ticket.canDepart || !_openBookMap()) {
+          _host.releaseAutoPage();
+        }
       case _ReaderMoreAction.changeSource:
         _host.menu.dismissControls();
         await _changeSource.show();
@@ -605,6 +621,7 @@ Future<({int index, List<BookChapter>? latest})?> resolveDetailChapter({
 
 enum _ReaderMoreAction {
   bookmark,
+  bookMap,
   changeSource,
   borrowChapter,
   refetchChapter,

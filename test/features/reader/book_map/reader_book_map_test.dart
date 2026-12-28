@@ -3,6 +3,7 @@ import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart'
 import 'package:night_reader/features/reader/screen/reader_page.dart';
 import 'package:night_reader/features/reader/text_view/overlay/reader_text_selection_layer.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/widgets/glass/glass.dart';
 
 import '../../../support/app_harness.dart';
 import '../../../support/navigation_budget.dart' show tearDownApp;
@@ -38,7 +39,7 @@ void main() {
     expect(bookMap, findsOneWidget);
     final home = await findPainted(
       tester,
-      StylePalette.of(tester.element(find.byType(ReaderPage))).primary,
+      StylePalette.of(tester.element(find.byType(ReaderPage))).highlight,
     );
     expect(home, isNotNull, reason: '跳走後要標出原本在讀的地方');
     await tester.tapAt(home!);
@@ -147,4 +148,51 @@ void main() {
     await settle(tester, const Duration(milliseconds: 900));
     await tearDownApp(tester);
   });
+
+  testWidgets('選單的「讀過的地圖」不用捏合也打得開，返回鈕收起', (tester) async {
+    await openMapBook(tester);
+    final start = _reading(tester);
+    await _openFromMenu(tester);
+    expect(bookMap, findsOneWidget);
+    await tester.tap(find.byTooltip('返回').hitTestable());
+    await settle(tester, const Duration(milliseconds: 900));
+    expect(bookMap, findsNothing);
+    expect(find.byType(ReaderPage), findsOneWidget);
+    expect(_reading(tester), start);
+    await tearDownApp(tester);
+  });
+
+  testWidgets('重刷先問過，確定後看過的併進以前看過，沒有這一遍的就不能再按', (tester) async {
+    await openMapBook(tester);
+    await settle(tester, const Duration(seconds: 4));
+    final read = (await traceRows(tester)).single;
+    expect(read.seen.isEmpty, isFalse);
+
+    await _openFromMenu(tester);
+    final button = find.widgetWithText(GlassTextButton, '重刷');
+    await tester.tap(button);
+    await settle(tester, const Duration(milliseconds: 600));
+    await tester.tap(find.text('取消'));
+    await settle(tester, const Duration(milliseconds: 600));
+    expect((await traceRows(tester)).single.seen, read.seen);
+
+    await tester.tap(button);
+    await settle(tester, const Duration(milliseconds: 600));
+    await tester.tap(find.text('重刷').last);
+    await settle(tester, const Duration(milliseconds: 600));
+    final again = (await traceRows(tester)).single;
+    expect(again.seen.isEmpty, isTrue);
+    expect(again.before, read.seen);
+    expect(bookMap, findsOneWidget);
+    expect(tester.widget<GlassTextButton>(button).onPressed, isNull);
+    await tearDownApp(tester);
+  });
+}
+
+Future<void> _openFromMenu(WidgetTester tester) async {
+  await showReaderMenu(tester);
+  await tester.tap(find.byTooltip('更多').last);
+  await settle(tester, const Duration(milliseconds: 600));
+  await tester.tap(find.text('讀過的地圖'));
+  await settle(tester, const Duration(milliseconds: 1600));
 }

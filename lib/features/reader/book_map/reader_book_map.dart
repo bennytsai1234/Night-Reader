@@ -8,7 +8,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
-import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/book/book_extensions.dart';
 import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
@@ -19,6 +20,9 @@ import 'package:night_reader/features/reader/book_map/book_map_outline.dart';
 import 'package:night_reader/features/reader/book_map/book_map_pinch.dart';
 import 'package:night_reader/features/reader/book_map/book_map_scene.dart';
 import 'package:night_reader/features/reader/book_map/book_map_trace.dart';
+import 'package:night_reader/features/reader/features/menu/reader_menu_entrance.dart';
+import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
+import 'package:night_reader/features/reader/features/menu/reader_top_menu.dart';
 import 'package:night_reader/features/reader/screen/reader_controller_host.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
@@ -27,9 +31,11 @@ import 'package:night_reader/features/reader/text_view/core/text_view_types.dart
 import 'package:night_reader/features/reader/text_view/pump/budget_governor.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
+import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
 
-/// 閱讀頁用來知道地圖開著沒有、按返回時收起它。
+/// 閱讀頁用來打開地圖、知道它開著沒有、按返回時收起它。
 class ReaderBookMapController {
   _ReaderBookMapState? _state;
   final ValueNotifier<bool> _open = ValueNotifier(false);
@@ -37,19 +43,22 @@ class ReaderBookMapController {
   /// 地圖蓋著正文，從開始捏合到完全收起。
   ValueListenable<bool> get open => _open;
 
+  /// 不用捏合打開：從目前這一頁縮到整本書。正文還沒排好時傳回 false。
+  bool show() => _state?._show() ?? false;
+
   /// 收起地圖、回到原本的正文；本來就沒開時傳回 false。
   bool close() => _state?._handleBack() ?? false;
 
   void dispose() => _open.dispose();
 }
 
-/// 讀過的地圖（效能原型）：在 [child]（整個閱讀頁）上雙指捏合，正文連續縮小
+/// 讀過的地圖（ADR 0105）：在 [child]（整個閱讀頁）上雙指捏合，正文連續縮小
 /// 成整本書；再放大或點一下就跳到那裡。
 ///
-/// 沒捏合時只多一個不搶手勢的辨識器與一層圖層，開書時不讀也不算任何東西。
-/// 第一次捏合才排整本書的位置：各章長度用開書時就讀好的比例，看過與聽過的
-/// 地方目前是產生的假紀錄。縮放途中只換鏡頭，附近的段落輪廓在每一幀剩下的
-/// 時間裡補；選定落點才走一般的跳章，把正文排出來。
+/// 沒打開時只多一個不搶手勢的辨識器與一層圖層。打開時才排整本書的位置：
+/// 各章長度用開書時就讀好的比例，看過與聽過的地方由 [ReadTrace] 給。縮放
+/// 途中只換鏡頭，附近的段落輪廓在每一幀剩下的時間裡補；選定落點才走一般的
+/// 跳章，把正文排出來。
 class ReaderBookMap extends StatefulWidget {
   const ReaderBookMap({
     super.key,
@@ -59,10 +68,6 @@ class ReaderBookMap extends StatefulWidget {
     required this.showNotice,
     required this.child,
   });
-
-  /// 原型選候選與重刷狀態用的偏好設定，正式功能不會有。
-  static const String lookPreference = 'prototype_book_map_look';
-  static const String rereadPreference = 'prototype_book_map_reread';
 
   final ReaderBookMapController controller;
   final ReaderControllerHost host;
@@ -88,9 +93,6 @@ class _ReaderBookMapState extends State<ReaderBookMap>
   /// 放大到這麼近放手，就落在那裡。
   static const double _landingZoom = .3;
 
-  static const Duration _flight = Duration(milliseconds: 520);
-  static const Duration _uncover = Duration(milliseconds: 180);
-
   final GlobalKey _pageKey = GlobalKey(debugLabel: 'book-map-page');
   final BudgetGovernor _governor = BudgetGovernor();
   final _Repaint _repaint = _Repaint();
@@ -99,16 +101,21 @@ class _ReaderBookMapState extends State<ReaderBookMap>
     ..addListener(_onFlyingTick);
   late final AnimationController _cover = AnimationController(
     vsync: this,
-    duration: _uncover,
+    duration: AppMotion.fade,
     value: 1,
   );
 
+  /// 整本停住了，上緣的按鈕滑進來。
+  final ValueNotifier<bool> _buttonsShown = ValueNotifier(false);
+
   BookMapScene? _scene;
-  BookMapTrace? _trace;
 
   /// 縮小前那一頁的樣子，放在它在地圖上的位置；離得遠時就放掉。
   ui.Image? _page;
   bool _pageRequested = false;
+
+  /// 那一頁拍好、地圖蓋上去之後做的事。
+  VoidCallback? _onCovered;
 
   Size _screen = Size.zero;
   late BookMapCamera _pagePose;
@@ -118,8 +125,8 @@ class _ReaderBookMapState extends State<ReaderBookMap>
   /// 目前的正文在地圖上的位置。
   BookMapSpot _here = (chapter: 0, fraction: 0);
 
-  /// 第一次跳走之前在讀的地方；沒跳走時是 null。只留在這次開書。
-  ({BookMapSpot spot, ReaderLocation location})? _home;
+  /// 跳走之前在讀的地方；沒跳走時是 null。
+  ({BookMapSpot spot, ReaderLocation location, String label})? _home;
 
   /// 畫面上看得到地圖了（第一幀要先留住那一頁的樣子）。
   bool _visible = false;
@@ -143,6 +150,7 @@ class _ReaderBookMapState extends State<ReaderBookMap>
   void initState() {
     super.initState();
     widget.controller._state = this;
+    widget.host.readTrace.addListener(_onTraceChanged);
   }
 
   @override
@@ -154,18 +162,24 @@ class _ReaderBookMapState extends State<ReaderBookMap>
       }
       widget.controller._state = this;
     }
+    if (oldWidget.host != widget.host) {
+      oldWidget.host.readTrace.removeListener(_onTraceChanged);
+      widget.host.readTrace.addListener(_onTraceChanged);
+    }
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _pageOnTop = ModalRoute.isCurrentOf(context) ?? true;
+    _syncCovered();
     final screen = MediaQuery.sizeOf(context);
     if (_scene case final scene?) {
       if (screen != _screen) {
         // 轉了方向：正文會重排，地圖的位置也全變了。
         _dismiss();
       } else {
-        scene.ink = BookMapInk.of(StylePalette.of(context), _look);
+        scene.ink = BookMapInk.of(StylePalette.of(context));
         _releasePage();
         _wantNearby();
       }
@@ -173,8 +187,26 @@ class _ReaderBookMapState extends State<ReaderBookMap>
     _screen = screen;
   }
 
+  /// 閱讀頁上面沒有別頁、面板或提示框。
+  bool _pageOnTop = true;
+
+  /// 正文被地圖或別頁蓋著時，不算在看。
+  void _syncCovered() =>
+      widget.host.traceRecorder.covered = !_pageOnTop || _scene != null;
+
+  void _onTraceChanged() {
+    final scene = _scene;
+    if (scene == null) return;
+    scene.trace = BookMapTrace(widget.host.readTrace.of);
+    _repaint.now();
+    _prepareSoon();
+    // 「重刷」能不能按跟著變。
+    if (_visible) setState(() {});
+  }
+
   @override
   void dispose() {
+    widget.host.readTrace.removeListener(_onTraceChanged);
     if (widget.controller._state == this) widget.controller._state = null;
     if (_scene case final scene?) {
       WidgetsBinding.instance.removeTimingsCallback(
@@ -185,19 +217,10 @@ class _ReaderBookMapState extends State<ReaderBookMap>
     _page?.dispose();
     _flying.dispose();
     _cover.dispose();
+    _buttonsShown.dispose();
     _repaint.dispose();
     super.dispose();
   }
-
-  SharedPreferences? get _preferences => getIt.isRegistered<SharedPreferences>()
-      ? getIt<SharedPreferences>()
-      : null;
-
-  BookMapLook get _look =>
-      BookMapLook.values.asNameMap()[_preferences?.getString(
-        ReaderBookMap.lookPreference,
-      )] ??
-      BookMapLook.scroll;
 
   // -- 打開 --
 
@@ -213,9 +236,21 @@ class _ReaderBookMapState extends State<ReaderBookMap>
         widget.canOpen();
   }
 
+  bool _show() {
+    if (!_canStart()) return false;
+    _open(_runtime!);
+    _onCovered = () => _flyTo(_wholeBook, onArrive: _settle);
+    return true;
+  }
+
   void _handlePinchStart(Offset focal) {
     final runtime = _runtime;
     if (runtime == null || _scene != null) return;
+    _open(runtime);
+    _pinching = true;
+  }
+
+  void _open(ReaderRuntime runtime) {
     // 第一指可能已經在捲正文：停在這裡，剩下的移動不再捲。
     if (_scrolling case final position?) position.jumpTo(position.pixels);
     widget.host.viewportController.dismissSelection?.call();
@@ -223,8 +258,9 @@ class _ReaderBookMapState extends State<ReaderBookMap>
     final location =
         runtime.captureVisibleLocation() ?? runtime.state.visibleLocation;
     _build(runtime, location);
-    _pinching = true;
     _landing = false;
+    _syncCovered();
+    unawaited(widget.host.readTrace.load());
     widget.controller._open.value = true;
     WidgetsBinding.instance.addTimingsCallback(_governor.recordFrameTimings);
     _capturePage();
@@ -244,9 +280,11 @@ class _ReaderBookMapState extends State<ReaderBookMap>
     if (progress < _openThreshold) {
       _returnToPage();
     } else {
-      _flyTo(_wholeBook);
+      _flyTo(_wholeBook, onArrive: _settle);
     }
   }
+
+  void _settle() => _buttonsShown.value = true;
 
   void _build(ReaderRuntime runtime, ReaderLocation location) {
     final spec = runtime.state.layoutSpec;
@@ -274,37 +312,35 @@ class _ReaderBookMapState extends State<ReaderBookMap>
       if (near == chapter) currentHeight = outline.height;
     }
 
-    final padding = MediaQuery.paddingOf(context);
+    // 上緣讓給返回與重刷。
+    final top = ReaderTopMenu.defaultTopInset(context) + AppGlass.buttonSize;
     final area = Rect.fromLTRB(
       20,
-      padding.top + 24,
+      top + AppSpacing.lg,
       _screen.width - 20,
-      _screen.height - padding.bottom - 40,
+      _screen.height - MediaQuery.paddingOf(context).bottom - 40,
     );
     final layout = BookMapLayout.arrange(
-      look: _look,
       heights: _heights(runtime, chapter, currentHeight, metrics.lineExtent),
       chapterWidth: _screen.width,
       area: area.size,
-      breaks: _volumeStarts(runtime),
     );
-    final ink = BookMapInk.of(StylePalette.of(context), _look);
+    final ink = BookMapInk.of(StylePalette.of(context));
     final scene = _scene = BookMapScene(
       layout: layout,
       outlines: outlines,
-      look: _look,
       ink: ink,
-      trace: _trace ??= BookMapTrace.sample(
-        chapterCount: count,
-        now: chapter + _shareOf(runtime, location),
-        reread: _preferences?.getBool(ReaderBookMap.rereadPreference) ?? false,
-      ),
+      trace: BookMapTrace(widget.host.readTrace.of),
       titleOf: (index) => ChineseDisplay.convert(runtime.titleFor(index)),
+      missingLabel: context.ui('未下載'),
       textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      topReserved: top + AppSpacing.sm,
       inset: spec.textPaddingLeft,
       lineExtent: metrics.lineExtent,
     );
     _here = (chapter: chapter, fraction: _shareOf(runtime, location));
+    _home = _findHome(runtime);
     final zoom = math.min(
       .5,
       math.min(
@@ -347,17 +383,18 @@ class _ReaderBookMapState extends State<ReaderBookMap>
     ];
   }
 
-  /// 每一卷的第一章；沒有分卷的書每一百章一段。分得太細時不分。
-  List<int> _volumeStarts(ReaderRuntime runtime) {
-    final chapters = runtime.chapters;
-    final volumes = [
-      for (final (i, chapter) in chapters.indexed)
-        if (chapter.isVolume) i,
-    ];
-    if (volumes.length > 1 && volumes.length <= 40) return volumes;
-    if (chapters.length <= 150) return const [];
-    final step = math.max(100, (chapters.length / 1200).ceil() * 100);
-    return [for (var i = step; i < chapters.length; i += step) i];
+  ({BookMapSpot spot, ReaderLocation location, String label})? _findHome(
+    ReaderRuntime runtime,
+  ) {
+    final location = widget.host.returnPlace.location;
+    if (location == null) return null;
+    final chapter = location.chapterIndex;
+    final title = ChineseDisplay.convert(runtime.titleFor(chapter));
+    return (
+      spot: (chapter: chapter, fraction: _shareOf(runtime, location)),
+      location: location,
+      label: '${context.ui('原本在讀：')}$title',
+    );
   }
 
   /// [location] 在那一章的什麼地方（0 到 1）。
@@ -442,6 +479,9 @@ class _ReaderBookMapState extends State<ReaderBookMap>
         } else {
           setState(() => _visible = true);
         }
+        final covered = _onCovered;
+        _onCovered = null;
+        covered?.call();
       })
       ..ensureVisualUpdate();
   }
@@ -477,7 +517,7 @@ class _ReaderBookMapState extends State<ReaderBookMap>
     _onArrive = onArrive;
     _flying.duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
-        : _flight;
+        : AppMotion.bookMapFlight;
     unawaited(_flying.forward(from: 0));
   }
 
@@ -489,7 +529,7 @@ class _ReaderBookMapState extends State<ReaderBookMap>
       BookMapCamera.lerp(
         from,
         to,
-        AppCurves.easeInOutCubic.transform(_flying.value),
+        AppMotion.bookMapFlightCurve.transform(_flying.value),
       ),
     );
     if (!_flying.isCompleted) return;
@@ -576,8 +616,8 @@ class _ReaderBookMapState extends State<ReaderBookMap>
     if (scene == null || _landing || _pinching) return;
     final point = details.localPosition;
     if (_home case final home?
-        when scene.hitsHome(point, _screen, _camera, home.spot)) {
-      _land(home.spot, home: home.location);
+        when scene.hitsHome(point, _screen, _camera, home.spot, home.label)) {
+      _goHome();
       return;
     }
     final here = _camera.toScreen(
@@ -589,6 +629,12 @@ class _ReaderBookMapState extends State<ReaderBookMap>
       return;
     }
     _land(scene.layout.nearest(_camera.toWorld(point, _screen)));
+  }
+
+  void _goHome() {
+    if (_home case final home? when !_landing) {
+      _land(home.spot, home: home.location);
+    }
   }
 
   /// 落在 [spot]：鏡頭飛過去的同時蓋上閱讀器自己的紙，到了才開始載入與
@@ -617,18 +663,21 @@ class _ReaderBookMapState extends State<ReaderBookMap>
       return;
     }
     _landing = true;
-    final from =
-        runtime.captureVisibleLocation() ?? runtime.state.visibleLocation;
-    final leaving = _here;
+    _buttonsShown.value = false;
+    final host = widget.host;
     final arrived = Completer<void>();
+    Future<bool> jump() => runtime.jumpToLocation(
+      home ?? _locationOf(runtime, scene, spot),
+      settled: arrived.future,
+    );
     unawaited(() async {
-      final landed = await runtime.jumpToLocation(
-        home ?? _locationOf(runtime, scene, spot),
-        settled: arrived.future,
-      );
+      // 回原處不是跳走，不把這裡記成新的原處。
+      final landed = await (home != null
+          ? jump()
+          : host.traceRecorder.leaving(jump));
       if (!mounted || !landed) return;
-      _home = home != null ? null : _home ?? (spot: leaving, location: from);
-      await widget.host.tts?.followManualJump();
+      if (home != null) host.returnPlace.clear();
+      await host.tts?.followManualJump();
     }());
     _flyTo(
       _poseOf(spot),
@@ -678,6 +727,7 @@ class _ReaderBookMapState extends State<ReaderBookMap>
   /// 沒有要跳：回到縮小前的那一頁，最後一格和正文一模一樣才拿掉地圖。
   void _returnToPage() {
     _landing = true;
+    _buttonsShown.value = false;
     if (_page == null) _capturePage();
     _flyTo(_pagePose, onArrive: _dismiss);
   }
@@ -701,6 +751,8 @@ class _ReaderBookMapState extends State<ReaderBookMap>
     _pinching = false;
     _landing = false;
     _gesture = null;
+    _onCovered = null;
+    _buttonsShown.value = false;
     _releasePage();
     scene.dispose();
     widget.host.releaseAutoPage();
@@ -710,6 +762,7 @@ class _ReaderBookMapState extends State<ReaderBookMap>
       setState(() => _visible = false);
       _cover.value = 1;
       widget.controller._open.value = false;
+      _syncCovered();
     }
 
     if (SchedulerBinding.instance.schedulerPhase ==
@@ -717,6 +770,23 @@ class _ReaderBookMapState extends State<ReaderBookMap>
       SchedulerBinding.instance.addPostFrameCallback((_) => finish());
     } else {
       finish();
+    }
+  }
+
+  Future<void> _startOver() async {
+    final notices = widget.showNotice;
+    final confirmed = await showAppConfirm(
+      context: context,
+      title: '重刷這本書？',
+      confirmLabel: '重刷',
+      irreversible: true,
+    );
+    if (!confirmed || !mounted) return;
+    try {
+      await widget.host.readTrace.startOver();
+    } catch (error, stackTrace) {
+      AppLog.e('重刷失敗', error: error, stackTrace: stackTrace);
+      if (mounted) notices(failureMessage('重刷', error));
     }
   }
 
@@ -780,6 +850,7 @@ class _ReaderBookMapState extends State<ReaderBookMap>
               } else if (notification is ScrollEndNotification) {
                 _scrolling = null;
               }
+              widget.host.traceRecorder.moved();
               return false;
             },
             child: RepaintBoundary(key: _pageKey, child: widget.child),
@@ -789,26 +860,67 @@ class _ReaderBookMapState extends State<ReaderBookMap>
           BlockSemantics(
             child: Semantics(
               label: context.ui('讀過的地圖'),
-              child: FadeTransition(
-                opacity: _cover,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onScaleStart: _handleScaleStart,
-                  onScaleUpdate: _handleScaleUpdate,
-                  onScaleEnd: _handleScaleEnd,
-                  onTapUp: _handleTapUp,
-                  child: RepaintBoundary(
-                    child: CustomPaint(
-                      painter: _BookMapPainter(this, _repaint),
-                      isComplex: true,
-                      willChange: true,
+              container: true,
+              customSemanticsActions: {
+                if (_home != null)
+                  CustomSemanticsAction(label: context.ui('回到原處')): _goHome,
+              },
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  FadeTransition(
+                    opacity: _cover,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onScaleStart: _handleScaleStart,
+                      onScaleUpdate: _handleScaleUpdate,
+                      onScaleEnd: _handleScaleEnd,
+                      onTapUp: _handleTapUp,
+                      excludeFromSemantics: true,
+                      child: RepaintBoundary(
+                        child: CustomPaint(
+                          painter: _BookMapPainter(this, _repaint),
+                          isComplex: true,
+                          willChange: true,
+                        ),
+                      ),
                     ),
                   ),
-                ),
+                  Align(alignment: Alignment.topCenter, child: _buttons()),
+                ],
               ),
             ),
           ),
       ],
+    );
+  }
+
+  Widget _buttons() {
+    final trace = widget.host.readTrace;
+    return ReaderMenuEntrance(
+      visible: _buttonsShown,
+      edge: AxisDirection.up,
+      child: DerivedTheme(
+        derive: ReaderMenuStyle.menuThemeOf,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            AppGrouped.margin,
+            ReaderTopMenu.defaultTopInset(context),
+            AppGrouped.margin,
+            0,
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              ReaderBackButton(onPressed: _handleBack),
+              GlassTextButton(
+                label: '重刷',
+                onPressed: trace.hasSeen ? () => unawaited(_startOver()) : null,
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -837,6 +949,7 @@ class _ReaderBookMapState extends State<ReaderBookMap>
       _camera,
       here: _here,
       home: _home?.spot,
+      homeLabel: _home?.label ?? '',
       opacity: ((.45 - _camera.zoom) / .2).clamp(0.0, 1.0),
     );
   }
