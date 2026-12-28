@@ -6,7 +6,7 @@ import 'package:night_reader/features/source_login/remedy_or_retry.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/services.dart';
-import 'package:night_reader/core/engine/app_event_bus.dart';
+import 'package:night_reader/core/utils/app_event_bus.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/core/download/download_service.dart';

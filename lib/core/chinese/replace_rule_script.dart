@@ -1,5 +1,5 @@
-import 'package:night_reader/core/engine/parsers/java_regexp.dart';
-import 'package:night_reader/core/engine/reader/chinese_text_converter.dart';
+import 'package:night_reader/core/utils/java_regexp.dart';
+import 'package:night_reader/core/chinese/chinese_text_converter.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
 
 /// 替換規則兩種寫法都比（ADR 0084）：正文先做繁簡轉換再套規則（同

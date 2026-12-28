@@ -20,7 +20,7 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/download_task.dart';
 import 'package:night_reader/core/network/device_network.dart';
-import 'package:night_reader/core/engine/app_event_bus.dart';
+import 'package:night_reader/core/utils/app_event_bus.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/storage/book_chapter_files.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';

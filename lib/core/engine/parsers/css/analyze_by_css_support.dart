@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:night_reader/core/engine/parsers/java_regexp.dart';
+import 'package:night_reader/core/utils/java_regexp.dart';
 import 'package:night_reader/core/engine/parsers/jsoup_text.dart';
 import 'package:html/dom.dart';
 

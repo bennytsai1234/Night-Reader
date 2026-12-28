@@ -2,7 +2,7 @@
 // 書架順序（預設封面的天空顏色）也記在這裡。
 import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
-import 'package:night_reader/core/engine/app_event_bus.dart';
+import 'package:night_reader/core/utils/app_event_bus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 abstract final class ShelfLook {

@@ -4,7 +4,7 @@ import '../book/book.dart';
 
 import 'package:night_reader/core/models/source/rule_data_interface.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
-import 'package:night_reader/core/engine/book/book_help.dart';
+import 'package:night_reader/core/models/book/book_help.dart';
 import 'package:night_reader/core/utils/string_utils.dart';
 
 import '../json_read.dart';

@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:night_reader/core/engine/parsers/java_regexp.dart';
+import 'package:night_reader/core/utils/java_regexp.dart';
 
 /// 期待值都在 Java 21 的 `Pattern` 上對照過。
 void main() {

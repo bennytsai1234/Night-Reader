@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart'
     show ValueListenable, visibleForTesting;
 import 'package:flutter/widgets.dart';
 
-import 'package:night_reader/core/engine/reader/chinese_text_converter.dart';
+import 'package:night_reader/core/chinese/chinese_text_converter.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/features/reader/chapter/reader_content.dart';
 import 'package:night_reader/features/reader/features/tts/reader_tts_highlight.dart';

@@ -1,4 +1,4 @@
-import 'java_regexp.dart';
+import '../../utils/java_regexp.dart';
 
 /// AnalyzeByRegex - 正則表達式解析器
 /// (原 Android model/analyzeRule/AnalyzeByRegex.kt)

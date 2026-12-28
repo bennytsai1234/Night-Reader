@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
-import 'package:night_reader/core/engine/app_event_bus.dart';
+import 'package:night_reader/core/utils/app_event_bus.dart';
 import 'package:night_reader/core/models/book/book.dart';
 
 /// 正開著的書：書籍詳情與閱讀器開著時各登記一筆，關掉時放掉。清掉書架以外

@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:night_reader/core/engine/parsers/java_regexp.dart';
+import 'package:night_reader/core/utils/java_regexp.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
 
 /// 試套失敗的中文說明，以及只交回 AI 的解析器細節。
