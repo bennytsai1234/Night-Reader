@@ -16,6 +16,7 @@ import 'package:night_reader/features/settings/settings_provider.dart';
 import 'package:night_reader/features/settings/theme_settings_provider.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -335,6 +336,89 @@ void main() {
       reason: '色票只換正文，選單與 App 的介面風格不動',
     );
     expect(themeSettings.darkTextStyle, isNull, reason: '淺色時點色票不動深色的正文');
+  });
+
+  testWidgets('夜間正文配色只在深色的色票裡：各種寬度都捲得到、看得出後面還有，點了只換深色的正文', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final themeSettings = ThemeSettingsProvider();
+    final settings = ReaderSettingsController();
+    addTearDown(settings.dispose);
+
+    Future<void> open(Brightness brightness, double width) async {
+      tester.view.physicalSize = Size(width, 1000);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        ChangeNotifierProvider.value(
+          value: themeSettings,
+          child: MaterialApp(
+            theme: buildAppTheme(AppStyle.plain, brightness),
+            home: interfaceOpener(settings),
+          ),
+        ),
+      );
+      await tester.tap(find.text('開啟'));
+      await tester.pumpAndSettle();
+    }
+
+    await open(Brightness.light, 390);
+    expect(find.text(AppStyle.values.last.label), findsOneWidget);
+    for (final night in NightTextStyle.values) {
+      expect(find.text(night.label), findsNothing);
+    }
+
+    // 淺色的六格照舊排：很窄時隔 6 左右捲動，看得到的格數不變少。
+    for (final width in [280.0, 320.0]) {
+      await open(Brightness.light, width);
+      final lefts = [
+        for (final style in AppStyle.values.take(3))
+          tester.getRect(find.text(style.label)).center.dx,
+      ];
+      expect(lefts[1] - lefts[0], closeTo(58, 0.5), reason: '$width 寬');
+      expect(lefts[2] - lefts[1], closeTo(58, 0.5), reason: '$width 寬');
+    }
+
+    for (final width in [320.0, 360.0, 375.0, 390.0, 393.0, 412.0, 430.0]) {
+      await open(Brightness.dark, width);
+      final swatches = [
+        for (final style in ReaderTextStyle.choicesFor(Brightness.dark))
+          tester.getRect(
+            find
+                .ancestor(
+                  of: find.text(style.label),
+                  matching: find.byType(PressScale),
+                )
+                .first,
+          ),
+      ];
+      // 面板左右各內縮 16。
+      final edge = width - 16;
+      expect(
+        swatches.any((s) => s.left < edge - 16 && s.right > edge + 5),
+        isTrue,
+        reason: '$width 寬時右緣要切在一格中間：$swatches',
+      );
+      expect(tester.takeException(), isNull);
+    }
+
+    for (final night in NightTextStyle.values) {
+      await tester.ensureVisible(find.text(night.label));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(night.label));
+      await tester.pumpAndSettle();
+      expect(themeSettings.darkTextStyle, night);
+    }
+    expect(themeSettings.lightTextStyle, isNull);
+    expect(themeSettings.darkStyle, ThemeSettingsProvider.defaultDarkStyle);
+
+    await open(Brightness.dark, 800);
+    final first = tester.getRect(find.text(AppStyle.values.first.label));
+    final last = tester.getRect(find.text(NightTextStyle.values.last.label));
+    expect(
+      800 - last.center.dx,
+      closeTo(first.center.dx, 0.5),
+      reason: '寬度夠時平均分散到兩邊',
+    );
   });
 
   testWidgets('點正跟著介面風格的那個色票，也記下正文，之後換介面風格正文不跟著換', (tester) async {

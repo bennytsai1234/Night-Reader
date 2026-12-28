@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
+import 'package:night_reader/shared/theme/app_style.dart';
 
 import 'mark_shape.dart';
 
@@ -29,7 +30,7 @@ typedef HighlightPaint = ({
   HighlightStyle style,
 });
 
-/// 標註的顏色。淺色、深色紙上都用同一組，底色以不透明度疊在字上。
+/// 標註的顏色。淺色、深色紙上都用同一組，底色墊在字下。
 extension HighlightColorValue on HighlightColor {
   Color get value => switch (this) {
     HighlightColor.amber => const Color(0xFFFFC857),
@@ -53,7 +54,10 @@ final class HighlightMarksOverlay extends StatelessWidget {
     return IgnorePointer(
       child: RepaintBoundary(
         child: CustomPaint(
-          painter: HighlightMarksPainter(items: items),
+          painter: HighlightMarksPainter(
+            items: items,
+            palette: StylePalette.of(context),
+          ),
           size: Size.infinite,
         ),
       ),
@@ -62,11 +66,14 @@ final class HighlightMarksOverlay extends StatelessWidget {
 }
 
 final class HighlightMarksPainter extends CustomPainter {
-  const HighlightMarksPainter({required this.items});
+  const HighlightMarksPainter({required this.items, required this.palette});
 
   final List<HighlightPaint> items;
 
-  /// 底色的不透明度：比朗讀高亮的預設深一些，捲過去也一眼看得到。
+  /// 底色照正文的配色調淡（[StylePalette.highlightFill]）。
+  final StylePalette palette;
+
+  /// 標註底色的深淺，夜間配色會再依正文對比調淡。
   static const double fillAlpha = 0.32;
   static const double underlineAlpha = 0.9;
   static const double underlineWidth = 2;
@@ -77,7 +84,7 @@ final class HighlightMarksPainter extends CustomPainter {
       switch (style) {
         case HighlightStyle.fill:
           final paint = Paint()
-            ..color = color.value.withValues(alpha: fillAlpha);
+            ..color = palette.highlightFill(color.value, fillAlpha);
           canvas.drawPath(MarkShape.pathOf(rows), paint);
         case HighlightStyle.underline:
           final paint = Paint()
@@ -105,6 +112,7 @@ final class HighlightMarksPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(HighlightMarksPainter old) {
+    if (old.palette != palette) return true;
     if (old.items.length != items.length) return true;
     for (var i = 0; i < items.length; i++) {
       final a = old.items[i];

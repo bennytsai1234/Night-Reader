@@ -69,8 +69,7 @@ class GroupedItemShape {
 
   /// 每個形狀平移 [offset] 後的位置。
   List<SkeletonShape> marksAt(Offset offset) => [
-    for (final mark in marks)
-      SkeletonShape(mark.rect.shift(offset), radius: mark.radius),
+    for (final mark in marks) mark.shift(offset),
   ];
 
   /// 放在 [width] 寬、置中排的 [Column] 裡：照自己的寬度擺在中間。

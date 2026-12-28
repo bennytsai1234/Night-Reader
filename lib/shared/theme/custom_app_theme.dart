@@ -13,7 +13,7 @@ import 'app_tokens.dart';
 ThemeData buildAppTheme(
   AppStyle style,
   Brightness brightness, {
-  AppStyle? textStyle,
+  ReaderTextStyle? textStyle,
   AppContrast contrast = AppContrast.standard,
   GlassStrength glassStrength = GlassStrength.unspecified,
   AppAccent accent = AppAccent.theme,
