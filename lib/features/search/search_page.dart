@@ -18,6 +18,7 @@ import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/context_ext.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
@@ -152,6 +153,7 @@ class _SearchViewState extends State<SearchView> {
   /// （ADR 0037 策略三）；搜尋頁自己訂閱 provider，不讓每一次發布都重建整頁。
   List<SearchBook> _shownResults = const [];
   bool _expandedHidden = false;
+  final _hideUndo = UndoNotice();
 
   /// 最近一次套用的每一列資料，用來判斷 provider 的通知有沒有畫面上要
   /// 跟著變的封面或書架狀態。
@@ -1151,6 +1153,29 @@ class _SearchViewState extends State<SearchView> {
     );
   }
 
+  void _showBookMenu(SearchBook book, Rect rect) {
+    unawaited(
+      showHideBookMenu(
+        context,
+        sourceRect: rect,
+        book: _provider.originalOf(book),
+        undo: _hideUndo,
+        preview: SearchResultItem(
+          result: _aggregated(book),
+          coverUrl: _provider.coverOf(book),
+          isInBookshelf: _provider.isInBookshelf(book),
+        ),
+      ),
+    );
+  }
+
+  AggregatedSearchBook _aggregated(SearchBook book) => AggregatedSearchBook(
+    book: book,
+    sources: book.sourceLabels.isNotEmpty
+        ? book.sourceLabels
+        : [book.originName ?? '未知來源'],
+  );
+
   Widget _buildResults(SearchProvider p) {
     final results = _shownResults;
     final hidden = HiddenBookRows(
@@ -1255,16 +1280,10 @@ class _SearchViewState extends State<SearchView> {
                   moves: _moves,
                   motion: _motion,
                   child: SearchResultItem(
-                    result: AggregatedSearchBook(
-                      book: book,
-                      sources: book.sourceLabels.isNotEmpty
-                          ? book.sourceLabels
-                          : [book.originName ?? '未知來源'],
-                    ),
+                    result: _aggregated(book),
                     coverUrl: p.coverOf(book),
                     onOpen: () => p.rememberOpenedCard(book),
-                    onLongPress: (anchor) =>
-                        showHideBookMenu(anchor, p.originalOf(book)),
+                    onLongPress: (rect) => _showBookMenu(book, rect),
                     isInBookshelf: p.isInBookshelf(book),
                   ),
                 ),

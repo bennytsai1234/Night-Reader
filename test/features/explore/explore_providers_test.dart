@@ -12,6 +12,7 @@ import 'package:night_reader/core/models/source/explore_kind.dart';
 import 'package:night_reader/features/explore/explore_provider.dart';
 import 'package:night_reader/features/explore/explore_group_order.dart';
 import 'package:night_reader/features/explore/explore_show_provider.dart';
+import 'package:night_reader/core/engine/web_book/book_list_entry.dart';
 import 'package:night_reader/features/search/hidden_books.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -342,12 +343,15 @@ void main() {
   });
 
   test('整頁藏起來仍可翻頁，重複頁會停，放回保留原本順序', () async {
-    SearchBook book(int i) => SearchBook(
-      origin: 'https://s.example',
-      bookUrl: 'https://offer.test/$i',
-      name: '夜$i',
+    SearchBook book(int i) => BookListEntry.restored(
+      SearchBook(
+        origin: 'https://s.example',
+        bookUrl: 'https://offer.test/$i',
+        name: '夜$i',
+      ),
+      site: BookSite.outside,
     );
-    await HiddenBooks.current.setHidden(book(1), true);
+    await HiddenBooks.current.hide(book(1));
     final provider = ExploreShowProvider(
       sourceUrl: 'https://s.example',
       exploreUrl: '/list',
@@ -370,8 +374,8 @@ void main() {
     expect(provider.hidden, hasLength(2));
     await provider.loadMore();
     expect(provider.hasMore, isFalse);
-    await HiddenBooks.current.setHidden(provider.hidden.last, false);
-    await HiddenBooks.current.setHidden(provider.hidden.first, false);
+    await HiddenBooks.current.restore(provider.hidden.last);
+    await HiddenBooks.current.restore(provider.hidden.first);
     expect(provider.books.map((b) => b.name), ['夜1', '夜2']);
     await provider.refresh();
     expect(provider.books.single.name, '夜1');

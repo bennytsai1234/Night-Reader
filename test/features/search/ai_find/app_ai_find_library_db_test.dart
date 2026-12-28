@@ -154,7 +154,8 @@ void main() {
       kind: BookSourceKind.novel,
     );
     for (final hide in [true, false]) {
-      await HiddenBooks.current.setHidden(books.first, hide);
+      final choices = HiddenBooks.current;
+      await (hide ? choices.hide : choices.restore)(books.first);
       final search = await library.search(
         '夜',
         BookSourceKind.novel,

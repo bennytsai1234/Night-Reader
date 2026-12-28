@@ -162,6 +162,7 @@ Iterable<List<int>> _encode(List<Map<String, Object>> rows) sync* {
         if (book is BookListEntry) {
           if (book.suspicious) data['suspicious'] = true;
           if (book.missingLink) data['missingLink'] = true;
+          if (book.site != BookSite.unclear) data['site'] = book.site.name;
         }
         bytes.add(encoder.convert(data));
         if (bytes.length >= _bufferSize) yield bytes.takeBytes();
@@ -247,6 +248,7 @@ RestoredSearch? _readResults(String path) {
         book,
         missingLink: value['missingLink'] == true,
         suspicious: value['suspicious'] == true,
+        site: BookSite.values.asNameMap()[value['site']] ?? BookSite.unclear,
       );
     }
     return value;

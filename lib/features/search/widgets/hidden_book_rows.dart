@@ -3,6 +3,7 @@ import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
+import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/book/toc_volume_row.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
@@ -12,10 +13,25 @@ import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
 import '../hidden_books.dart';
 
-Future<void> showHideBookMenu(BuildContext context, SearchBook book) async {
-  final hide = await showGlassMenu<bool>(
+/// 長按書卡：書卡浮起預覽，旁邊是「隱藏」。[context] 是頁面的，不是書卡的：
+/// 選單開著時結果還在進來，書卡可能已經捲出畫面。
+Future<void> showHideBookMenu(
+  BuildContext context, {
+  required Rect sourceRect,
+  required SearchBook book,
+  required Widget preview,
+  required UndoNotice undo,
+}) async {
+  final hide = await showContextPreviewMenu<bool>(
     context: context,
-    anchor: globalRectOf(context),
+    sourceRect: sourceRect,
+    // 底色在預覽裡取，選單開著時系統切換深淺也跟著換。
+    preview: Builder(
+      builder: (context) => Material(
+        color: AppChrome.of(context).groupedBackground,
+        child: preview,
+      ),
+    ),
     entries: const [
       GlassMenuItem(
         value: true,
@@ -24,12 +40,30 @@ Future<void> showHideBookMenu(BuildContext context, SearchBook book) async {
       ),
     ],
   );
-  if (hide == true && context.mounted) await _save(context, book, true);
+  if (hide != true) return;
+  // 結果多時重新合卡要好幾幀，等選單收完再做，不卡在收起的動畫裡。
+  await Future<void>.delayed(AppMotion.viewSwitchWait);
+  final takeBack = await HiddenBooks.current.hide(book);
+  if (!context.mounted) return;
+  final notices = AppNotice.of(context);
+  if (takeBack == null) {
+    notices.show(_notSaved);
+    return;
+  }
+  undo.show(
+    context,
+    message: (_) => '已隱藏',
+    undo: () async {
+      if (!await takeBack()) notices.show(_notSaved);
+    },
+  );
 }
 
-Future<void> _save(BuildContext context, SearchBook book, bool hide) async {
-  if (!await HiddenBooks.current.setHidden(book, hide) && context.mounted) {
-    AppNotice.of(context).show('書單設定未儲存');
+const _notSaved = '書單設定未儲存';
+
+Future<void> _restore(BuildContext context, SearchBook book) async {
+  if (!await HiddenBooks.current.restore(book) && context.mounted) {
+    AppNotice.of(context).show(_notSaved);
   }
 }
 
@@ -72,7 +106,7 @@ class HiddenBookRows {
                     fontWeight: FontWeight.w600,
                   ),
                 ),
-                onTap: () => _save(context, book, false),
+                onTap: () => _restore(context, book),
               ),
       ),
     );

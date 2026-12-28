@@ -53,7 +53,9 @@ class HiddenBooks extends ChangeNotifier {
     if (_choices.isNotEmpty) {
       final keys = BookListEntry.keysOf(book);
       if (_choices.contains(keys.show)) return false;
-      if (_choices.contains(keys.hide)) return true;
+      if (_choices.contains(keys.hide) || _choices.contains(keys.site)) {
+        return true;
+      }
     }
     return book is BookListEntry &&
         book.suspicious &&
@@ -61,47 +63,70 @@ class HiddenBooks extends ChangeNotifier {
             normalizeSearchText(book.name) != normalizeSearchText(query));
   }
 
-  /// 放回只放這一筆，同站其餘廣告仍然藏著。依點按順序寫，寫失敗時
-  /// 不換掉畫面上的書，讓讀者可以再按一次。
-  Future<bool> setHidden(SearchBook book, bool hide) => _writes.synchronized(
-    () async {
-      final prefs = _prefs;
-      if (prefs == null) return false;
-      final next = {..._choices};
-      final keys = BookListEntry.keysOf(book);
-      if (hide) {
-        next.remove(keys.show);
-        next.add(keys.hide);
-      } else {
-        if (!keys.bySite) next.remove(keys.hide);
-        next.add(keys.show);
-      }
-      if (setEquals(next, _choices)) return true;
-      const key = PreferKey.hiddenBooks;
-      final values = next.toList();
-      final previous = prefs.get(key);
-      try {
-        if (await prefs.setStringList(key, values)) {
-          _reload();
-          return true;
-        }
-      } catch (_) {
-        // 和回傳 false 一樣，還原偏好快取。
-      }
-      // 偏好先改記憶體再寫磁碟。失敗時不讓沒存成的紀錄進入下次同步，
-      // 這段時間其他地方套用了新值就不動。
-      if (prefs.get(key) case final List saved when listEquals(saved, values)) {
+  /// 藏起這一筆；同頁看得出它連到外站時，同書源連到那個網站的一起藏。
+  /// 存好了回傳收回這一次的動作（連一起藏的都放出來），沒存成是 null。
+  Future<Future<bool> Function()?> hide(SearchBook book) async {
+    final keys = BookListEntry.keysOf(book);
+    final whole =
+        book is BookListEntry &&
+        book.site == BookSite.outside &&
+        keys.site.isNotEmpty;
+    final added = whole ? keys.site : keys.hide;
+    late bool hadAdded;
+    late bool hadShow;
+    final saved = await _change((choices) {
+      hadAdded = !choices.add(added);
+      hadShow = choices.remove(keys.show);
+    });
+    if (!saved) return null;
+    return () => _change((choices) {
+      if (!hadAdded) choices.remove(added);
+      if (hadShow) choices.add(keys.show);
+    });
+  }
+
+  /// 放回只放這一筆，同站其餘廣告仍然藏著。
+  Future<bool> restore(SearchBook book) => _change((choices) {
+    final keys = BookListEntry.keysOf(book);
+    choices.remove(keys.hide);
+    choices.add(keys.show);
+  });
+
+  /// 依點按順序寫，寫失敗時不換掉畫面上的書，讓讀者可以再按一次。
+  Future<bool> _change(void Function(Set<String> choices) apply) =>
+      _writes.synchronized(() async {
+        final prefs = _prefs;
+        if (prefs == null) return false;
+        // 還原備份、同步會直接寫偏好；先讀最新的，才不會用舊的一份蓋掉。
+        _reload();
+        final next = {..._choices};
+        apply(next);
+        if (setEquals(next, _choices)) return true;
+        const key = PreferKey.hiddenBooks;
+        final values = next.toList();
+        final previous = prefs.get(key);
         try {
-          if (previous is List<String>) {
-            await prefs.setStringList(key, previous);
-          } else {
-            await prefs.remove(key);
+          if (await prefs.setStringList(key, values)) {
+            _reload();
+            return true;
           }
         } catch (_) {
-          return false;
+          // 和回傳 false 一樣，還原偏好快取。
         }
-      }
-      return false;
-    },
-  );
+        // 偏好先改記憶體再寫磁碟。失敗時不讓沒存成的紀錄進入下次同步，
+        // 這段時間其他地方套用了新值就不動。
+        if (prefs.get(key) case final List saved
+            when listEquals(saved, values)) {
+          try {
+            if (previous is List<String>) {
+              await prefs.setStringList(key, previous);
+            } else {
+              await prefs.remove(key);
+            }
+          } catch (_) {
+            return false;
+          }
+        }
+        return false;
+      });
 }

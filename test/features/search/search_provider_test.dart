@@ -19,6 +19,7 @@ import 'package:night_reader/core/models/search/search_keyword.dart';
 import 'package:night_reader/features/search/search_model.dart';
 import 'package:night_reader/features/search/models/search_scope.dart';
 import 'package:night_reader/features/search/search_provider.dart';
+import 'package:night_reader/core/engine/web_book/book_list_entry.dart';
 import 'package:night_reader/features/search/hidden_books.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -397,19 +398,22 @@ void main() {
     final search = await openSearch(
       (source, key, {page = 1, cancelToken}) async => [
         if (page <= 2)
-          SearchBook(
-            origin: source.bookSourceUrl,
-            originName: source.bookSourceName,
-            bookUrl: 'https://offer.test/$page',
-            name: '夜$page',
-            author: '遠山',
+          BookListEntry.restored(
+            SearchBook(
+              origin: source.bookSourceUrl,
+              originName: source.bookSourceName,
+              bookUrl: 'https://offer.test/$page',
+              name: '夜$page',
+              author: '遠山',
+            ),
+            site: BookSite.outside,
           ),
       ],
     );
     await search.search('夜');
     expect(search.results.single.origins, hasLength(2));
     final original = search.originalOf(search.results.single);
-    await HiddenBooks.current.setHidden(original, true);
+    await HiddenBooks.current.hide(original);
     expect(search.hidden.single.origin, original.origin);
     expect(search.results.single.origins, hasLength(1));
     expect(search.results.single.origin, isNot(original.origin));
@@ -423,7 +427,7 @@ void main() {
     search.setAuthorFilter('別人');
     expect(search.hidden, isEmpty);
     search.clearResultFilters();
-    await HiddenBooks.current.setHidden(original, false);
+    await HiddenBooks.current.restore(original);
     expect(search.results.first.origins, hasLength(2));
     expect(search.hidden.single.name, '夜2');
     await search.loadMorePages();

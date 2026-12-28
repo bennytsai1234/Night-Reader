@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/ai_find_dao.dart';
+import 'package:night_reader/core/engine/web_book/book_list_entry.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/search_book_dao.dart';
@@ -29,7 +30,9 @@ import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:provider/provider.dart';
+import 'package:night_reader/shared/widgets/book/toc_volume_row.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/tap_reach.dart';
@@ -325,11 +328,14 @@ void main() {
       entrance: Future<void>.value(),
       searchLoader: (source, key, {page = 1, cancelToken}) async => [
         for (final name in ['夜風', '夜色'])
-          SearchBook(
-            origin: source.bookSourceUrl,
-            bookUrl: 'https://offer.test/$name',
-            name: name,
-            author: '小山',
+          BookListEntry.restored(
+            SearchBook(
+              origin: source.bookSourceUrl,
+              bookUrl: 'https://offer.test/$name',
+              name: name,
+              author: '小山',
+            ),
+            site: BookSite.outside,
           ),
       ],
     );
@@ -356,17 +362,33 @@ void main() {
     expect(provider.results, hasLength(2));
     await tester.longPress(find.text('夜風'));
     await tester.pumpAndSettle();
+    // 選單開著時結果還在進來，那張卡不在畫面上了，按下去照樣藏。
+    provider.setAuthorFilter('別人');
+    await tester.pump();
+    expect(find.byType(SearchResultItem), findsOneWidget, reason: '只剩預覽');
+    await tester.tap(find.text('隱藏'));
+    await tester.pumpAndSettle();
+    provider.clearResultFilters();
+    await tester.pumpAndSettle();
+    expect(provider.results, isEmpty);
+    await tester.tap(find.text('復原'));
+    await tester.pumpAndSettle();
+    expect(provider.results, hasLength(2), reason: '一起藏的一起回來');
+    await tester.longPress(find.text('夜風'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('隱藏'));
     await tester.pumpAndSettle();
     expect(find.byType(SearchResultItem), findsNothing);
     expect(find.text('2 筆'), findsOneWidget);
-    await tester.tap(find.text('已隱藏'));
+    await tester.tap(find.byType(TocVolumeRow));
     await tester.pumpAndSettle();
     expect(find.text('放回'), findsNWidgets(2));
     await tester.tap(find.text('放回').first);
     await tester.pumpAndSettle();
     expect(find.byType(SearchResultItem), findsOneWidget);
     expect(find.text('1 筆'), findsOneWidget);
+    // 點別處收起的「復原」還會留一段時間等著合併。
+    await tester.pump(AppNotice.duration);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.runAsync(() => pumpEventQueue());
   });

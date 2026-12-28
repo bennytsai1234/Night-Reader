@@ -16,6 +16,9 @@ import 'package:night_reader/features/explore/explore_show_provider.dart';
 import 'package:night_reader/features/explore/widgets/explore_book_item.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/book/toc_volume_row.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
+import 'package:night_reader/shared/widgets/skeleton/cover_reveal.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:provider/provider.dart';
 import 'package:night_reader/features/search/hidden_books.dart';
@@ -138,13 +141,42 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(ExploreBookItem), findsNothing);
     expect(find.text('這個分類目前沒有內容'), findsNothing);
-    await tester.tap(find.text('已隱藏'));
+    await tester.tap(find.byType(TocVolumeRow));
     await tester.pumpAndSettle();
     await tester.tap(find.text('放回'));
     await tester.pumpAndSettle();
     await tester.pump();
     expect(find.byType(ExploreBookItem), findsOneWidget);
-    expect(find.text('已隱藏'), findsNothing);
+    expect(find.byType(TocVolumeRow), findsNothing);
+    // 點別處收起的「復原」還會留一段時間等著合併。
+    await tester.pump(AppNotice.duration);
+  });
+
+  testWidgets('重新整理回來同一本書時沿用原本那一列，封面不重新淡入', (tester) async {
+    await pumpCategory(
+      tester,
+      (source, url, {page, cancelToken}) async =>
+          page == 1 ? [for (var i = 0; i < 30; i++) listed(i)] : [],
+      extras: (source, book, {cancelToken}) async =>
+          (coverUrl: '', wordCount: ''),
+    );
+    await tester.pumpAndSettle();
+    State row() => tester.state(
+      find.ancestor(
+        of: find.text('書0'),
+        matching: find.byType(CoverRevealSlot),
+      ),
+    );
+    final before = row();
+    unawaited(
+      tester
+          .element(find.byType(ExploreBookItem).first)
+          .read<ExploreShowProvider>()
+          .refresh(),
+    );
+    await tester.pumpAndSettle();
+    await tester.pump();
+    expect(row(), same(before));
   });
 
   /// 畫面上骨架的每一塊（方塊與照字畫的條）。

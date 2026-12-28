@@ -156,10 +156,9 @@ class BookListParser {
           searchBook.bookUrl = bookUrl;
           // 清單抓到的書網址就是這一頁時，這一頁也是它的詳情頁（同 Legado
           // BookList.kt:134）：留給打開書時解析，不再連網。
-          if (bookUrl == baseUrl) {
-            searchBook.infoHtml = body;
-            searchBook.missingLink = true;
-          }
+          if (bookUrl == baseUrl) searchBook.infoHtml = body;
+          // `href="#"` 補成的網址也還是這一頁。
+          searchBook.missingLink = bookUrl == baseUrl || bookUrl == '$baseUrl#';
 
           // 去重：同一個 (name, author, bookUrl) 只保留首次出現
           final dedupKey = (name, searchBook.author ?? '', bookUrl);
@@ -174,7 +173,7 @@ class BookListParser {
         }
       }
 
-      BookListEntry.classify(source, books);
+      BookListEntry.classify(source, baseUrl, books);
       return List<SearchBook>.of(isReverse ? books.reversed : books);
     } finally {
       rule.dispose();

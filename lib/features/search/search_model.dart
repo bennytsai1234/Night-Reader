@@ -217,8 +217,12 @@ class SearchModel {
   final _ResultGroups _groups = _ResultGroups();
   final _SameSourceIndex _rawIndex = _SameSourceIndex();
   final SearchBookLoader _searchSource;
-  final _hidden = <(String, String), SearchBook>{};
-  List<SearchBook> get hidden => List.unmodifiable(_hidden.values);
+
+  /// 判斷過的書（書源與 [BookListEntry.identity]）。同一筆在下一頁或另一種
+  /// 寫法的搜尋裡同頁的書不同，判斷可能相反，照第一次的，不會又列又藏。
+  final _judged = <(String, String)>{};
+  final _hidden = <SearchBook>[];
+  List<SearchBook> get hidden => List.unmodifiable(_hidden);
   String _query = '';
 
   /// 重新套用讀者的選擇時從逐源的書開始。先拿掉被藏的來源再合卡，
@@ -231,6 +235,7 @@ class SearchModel {
     _query = key;
     _groups.clear();
     _rawIndex.clear();
+    _judged.clear();
     _hidden.clear();
     _appendRawBooks(raw);
     return _searchBooks = _rebuild(key, precision);
@@ -551,9 +556,10 @@ class SearchModel {
   void _appendRawBooks(Iterable<SearchBook> newBooks) {
     final choices = HiddenBooks.current;
     for (final book in newBooks) {
+      if (!_judged.add((book.origin, BookListEntry.identity(book)))) continue;
       // 同源去重：沿用既有 bookUrl / 同名同作者判定，群組內同源只算一個 origin。
       if (choices.hides(book, query: _query)) {
-        _hidden[(book.origin, BookListEntry.identity(book))] = book;
+        _hidden.add(book);
       } else if (_rawIndex.add(book)) {
         _groups.add(book);
       }

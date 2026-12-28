@@ -25,9 +25,13 @@ Future<List<SearchBook>> _parse(
   bool aggregate = false,
   bool search = true,
   int normal = 2,
+  String site = '',
+  String author = '星星',
+  String origin = _origin,
+  String page = _origin,
 }) => BookListParser.parse(
   source: BookSource(
-    bookSourceUrl: _origin,
+    bookSourceUrl: origin,
     bookSourceName: '書屋',
     bookSourceType: kind,
     jsLib: aggregate ? 'function setKind() { book.type = 64; }' : null,
@@ -39,16 +43,17 @@ Future<List<SearchBook>> _parse(
     ),
   ),
   body: [
-    for (var i = 0; i < normal; i++)
-      '<div class="item"><a href="/$i">夜色$i</a><span>星星</span></div>',
+    for (var i = 0; i < normal; i++) _row('夜色$i', '$site/$i', author),
     extra,
   ].join(),
-  baseUrl: '$_origin/list?q=abc',
+  baseUrl: '$page/list?q=abc',
   isSearch: search,
 );
 
 String _row(String name, String url, [String author = '']) =>
     '<div class="item"><a href="$url">$name</a><span>$author</span></div>';
+
+class _Quiet extends Fake implements SearchModelCallback {}
 
 class _FailedWrite extends Fake implements SharedPreferences {
   Object? stored;
@@ -125,7 +130,7 @@ void main() {
       );
       final choices = HiddenBooks.current;
       expect(books.where(choices.hides), hasLength(2));
-      await choices.setHidden(books.last, false);
+      await choices.restore(books.last);
       expect(books.where(choices.hides).single.name, '夜風$kind');
       expect(SearchModel.cardsOf(books, '夜', false), hasLength(4));
     }
@@ -146,9 +151,9 @@ void main() {
       author: first.author,
     );
     await Future.wait([
-      choices.setHidden(first, true),
-      choices.setHidden(first, true),
-      choices.setHidden(books.first, true),
+      choices.hide(first),
+      choices.hide(first),
+      choices.hide(books.first),
     ]);
     expect(choices.hides(alternate), isFalse);
     expect(choices.hides(books[1]), isFalse);
@@ -161,7 +166,7 @@ void main() {
       ).singleWhere((b) => b.name == first.name).origins,
       {alternate.origin},
     );
-    await choices.setHidden(second, false);
+    await choices.restore(second);
     final prefs = getIt<SharedPreferences>();
     final stored = prefs.getStringList(PreferKey.hiddenBooks)!;
     expect(stored.join(), isNot(contains('offer.test')));
@@ -173,7 +178,7 @@ void main() {
     final sync = SettingsSync(prefs: prefs);
     final records = await sync.local();
     expect(records, contains(PreferKey.hiddenBooks));
-    await choices.setHidden(first, false);
+    await choices.restore(first);
     expect(choices.hides(first), isFalse);
     await sync.apply(records);
     expect(choices.hides(first), isTrue);
@@ -184,7 +189,7 @@ void main() {
     final choices = HiddenBooks(prefs);
     addTearDown(choices.dispose);
     final book = (await _parse('')).first;
-    expect(await choices.setHidden(book, true), isFalse);
+    expect(await choices.hide(book), isNull);
     expect(choices.hides(book), isFalse);
     expect(prefs.stored, isNull);
   });
@@ -214,8 +219,146 @@ void main() {
     final restored = (await SearchResultsFile.read(file))!;
     final raw = restored.searched[_origin]!;
     expect(SearchModel.cardsOf(raw, restored.key, true), isEmpty);
-    await HiddenBooks.current.setHidden(raw.single, false);
+    await HiddenBooks.current.restore(raw.single);
     expect(SearchModel.cardsOf(books, restored.key, true).single.name, '夜風');
     expect(SearchModel.cardsOf(raw, restored.key, true).single.name, '夜風');
+  });
+
+  group('正常的書不自動藏', () {
+    final outside = _row('夜風', 'https://partner.test/1');
+    for (final (why, books) in [
+      ('整個書源都沒有作者欄', () => _parse(outside, normal: 4, author: '')),
+      (
+        '連到同網站的子網域',
+        () => _parse(
+          _row('夜風', 'https://m.books.test/1'),
+          normal: 4,
+          site: 'https://www.books.test',
+        ),
+      ),
+      (
+        '同頁多半連到外面，它在書源自己的網站',
+        () => _parse(_row('夜風', '/1'), normal: 3, site: 'https://offer.test'),
+      ),
+      ('只有兩筆', () => _parse(outside, normal: 1)),
+    ]) {
+      test(why, () async {
+        expect((await books()).where(HiddenBooks.current.hides), isEmpty);
+      });
+    }
+  });
+
+  test('連結是 # 的、混合網站裡沒有連結的，照樣看得出是假書', () async {
+    for (final books in [
+      await _parse(_row('夜風', '#'), normal: 3),
+      await _parse(
+        _row('夜甲', 'https://a.test/1', '山') +
+            _row('夜乙', 'https://b.test/1', '山') +
+            _row('夜風', ''),
+        normal: 1,
+      ),
+    ]) {
+      expect(books.where(HiddenBooks.current.hides).single.name, '夜風');
+    }
+  });
+
+  test('整個書源沒有作者欄時，廣告字樣仍然算數', () async {
+    for (final name in ['APP下載', '下载客户端', '掃碼領取', '免费观看']) {
+      final books = await _parse(
+        _row(name, 'https://offer.test/1'),
+        normal: 3,
+        author: '',
+      );
+      expect(books.where(HiddenBooks.current.hides).single.name, name);
+    }
+  });
+
+  test('換過網域的書源、聚合源與只搜到一本時，手動只藏這一本', () async {
+    for (final books in [
+      await _parse('', normal: 3, origin: 'https://old.test'),
+      await _parse(
+        '',
+        normal: 3,
+        origin: 'https://old.test',
+        page: 'https://old.test',
+        site: 'https://new.test',
+      ),
+      await _parse('', normal: 3, site: 'https://one.test', aggregate: true),
+      await _parse('', normal: 2, site: 'https://two.test'),
+    ]) {
+      await HiddenBooks.current.hide(books.first);
+      expect(books.where(HiddenBooks.current.hides), [books.first]);
+    }
+  });
+
+  test('藏過的外站，之後只搜到它一本也藏；收回時連一起藏的都回來', () async {
+    final offer = _row('夜甲', 'https://offer.test/1', '雲');
+    final books = await _parse(
+      offer + _row('夜乙', 'https://m.offer.test/2', '風'),
+      normal: 3,
+    );
+    final alone = (await _parse(offer, normal: 0)).single;
+    final choices = HiddenBooks.current;
+    await choices.restore(books.last);
+    final takeBack = (await choices.hide(books.last))!;
+    expect(books.where(choices.hides), books.skip(3));
+    expect(choices.hides(alone), isTrue);
+    expect(await takeBack(), isTrue);
+    expect(books.where(choices.hides), isEmpty);
+    expect(choices.hides(alone), isFalse);
+  });
+
+  test('下一頁對同一筆的判斷不同時照第一頁的，不會又列又藏', () async {
+    final offer = _row('夜風', 'https://offer.test/1');
+    final first = await _parse(offer);
+    final next = await _parse(offer, normal: 0);
+    final model = SearchModel(callback: _Quiet());
+    model.regroup([...first, ...next], '夜', false);
+    expect(model.hidden.single.name, '夜風');
+    expect(model.searchBooksForTest, hasLength(2));
+    model.regroup([...next, ...first], '夜', false);
+    expect(model.hidden, isEmpty);
+    expect(model.searchBooksForTest, hasLength(3));
+  });
+
+  test('還原備份直接寫了偏好，接著再藏一本不會把它蓋掉', () async {
+    final books = await _parse('', normal: 3);
+    final choices = HiddenBooks.current;
+    await choices.hide(books.first);
+    final prefs = getIt<SharedPreferences>();
+    await prefs.setStringList(PreferKey.hiddenBooks, ['hide:restored']);
+    await choices.hide(books.last);
+    final saved = prefs.getStringList(PreferKey.hiddenBooks);
+    expect(saved, hasLength(2));
+    expect(saved, contains('hide:restored'));
+  });
+
+  test('背景搜尋存回來的外站書，手動藏仍是整個網站', () async {
+    final books = await _parse(
+      _row('夜甲', 'https://offer.test/1', '雲') +
+          _row('夜乙', 'https://offer.test/2', '風'),
+      normal: 3,
+    );
+    final dir = Directory.systemTemp.createTempSync('hidden-books-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/search');
+    final run = SearchRun.restored(
+      readingFetches: ReadingFetches(),
+      key: '夜',
+      conditions: (
+        kind: BookSourceKind.novel,
+        byKind: true,
+        scope: '',
+        precision: false,
+      ),
+      sourceUrls: [_origin],
+      searched: {_origin: books},
+      failed: {},
+    );
+    addTearDown(run.dispose);
+    await SearchResultsFile(() async => file).save(run);
+    final raw = (await SearchResultsFile.read(file))!.searched[_origin]!;
+    await HiddenBooks.current.hide(raw.last);
+    expect(raw.where(HiddenBooks.current.hides), raw.skip(3));
   });
 }
