@@ -11,7 +11,6 @@ import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/exception/user_error.dart';
-import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/features/downloads/download_manager_page.dart';
 import 'package:night_reader/features/replace_rule/ai_replace_rule_suggestion_view.dart';
 import 'package:night_reader/features/source_manager/ai_repair/ai_repair_settings_page.dart';
@@ -29,6 +28,7 @@ import 'package:share_plus/share_plus.dart';
 
 import 'ai_shelf_ads_books_page.dart';
 import 'ai_shelf_ads_run.dart';
+import 'ai_shelf_ads_save.dart';
 import 'app_ai_shelf_ads_library.dart';
 
 /// 開始時建立那一次；測試換掉它，不連真的 AI 服務。
@@ -280,25 +280,6 @@ class _AiShelfAdsPageState extends State<AiShelfAdsPage> {
   static bool _hasOnlineBook(AiShelfAdsSession session) => session.candidates
       .any((item) => item.books.any((at) => !session.books[at].isLocal));
 
-  /// 這條規則存進去的範圍，用 Legado 的寫法：改到的書源網址（本地書用書名）
-  /// 或書名，用分號隔開；所有書是空的。
-  static String? _scopeOf(
-    AiShelfAdsSession session,
-    AiReplaceRuleScope scope,
-    AiShelfAdsCandidate item,
-  ) => switch (scope) {
-    AiReplaceRuleScope.all => null,
-    AiReplaceRuleScope.book => {
-      for (final at in item.books) session.books[at].name,
-    }.join(';'),
-    AiReplaceRuleScope.source => {
-      for (final at in item.books)
-        session.books[at].isLocal
-            ? session.books[at].name
-            : session.books[at].origin,
-    }.join(';'),
-  };
-
   Future<void> _pickScope(AiShelfAdsSession session) async {
     final picked = await pickAiReplaceRuleScope(
       context,
@@ -311,49 +292,44 @@ class _AiShelfAdsPageState extends State<AiShelfAdsPage> {
 
   Future<void> _save(AiShelfAdsRun run) async {
     final session = run.session;
-    if (_saving || _checked.isEmpty) return;
+    if (_saving || _checked.isEmpty || !run.hasPendingResult) return;
     final picked = [
       for (final (i, item) in session.candidates.indexed)
-        if (_checked.contains(i)) item,
+        if (_checked.contains(i) && item.suggestion.canSave) item,
     ];
+    final scope = _scope;
+    final notices = AppNotice.of(context);
     setState(() => _saving = true);
     try {
-      final problem = await session.checkTogether(picked);
-      if (!mounted) return;
+      final dao = getIt<ReplaceRuleDao>();
+      final (:problem, :ids) = await AiShelfAdsSave(dao)
+          .save(session, picked, scope);
       if (problem != null) {
-        _say(problem);
+        notices.show(problem);
         return;
       }
-      final rules = aiShelfAdsRules(
-        picked,
-        scopeOf: (item) => _scopeOf(session, _scope, item),
-      );
-      final dao = getIt<ReplaceRuleDao>();
-      final ids = await _append(dao, rules);
       run.settle();
-      if (!mounted) return;
-      final notices = AppNotice.of(context);
-      notices.show(
-        '已新增 ${ids.length} 條替換規則',
-        action: (
-          label: '復原',
-          onPressed: () => unawaited(_undo(dao, ids, notices)),
-        ),
-      );
-      if (ModalRoute.of(context)?.isCurrent == true) Navigator.pop(context);
+      // 寫入中返回，仍在上一頁給這批新增的復原入口。
+      if (ids.isEmpty) {
+        notices.show('勾選的規則已存在');
+      } else {
+        notices.show(
+          '已新增 ${ids.length} 條替換規則',
+          action: (
+            label: '復原',
+            onPressed: () => unawaited(_undo(dao, ids, notices)),
+          ),
+        );
+      }
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        Navigator.pop(context);
+      }
     } catch (error, stack) {
-      if (mounted) _say(failureMessage('儲存規則', error, stack));
+      notices.show(failureMessage('儲存規則', error, stack));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
   }
-
-  static Future<List<int>> _append(
-    ReplaceRuleDao dao,
-    List<ReplaceRule> rules,
-  ) => dao.transaction(
-    () async => [for (final rule in rules) await dao.append(rule)],
-  );
 
   static Future<void> _undo(
     ReplaceRuleDao dao,

@@ -41,6 +41,7 @@ class AiReplaceRuleBookReview {
     required this.notes,
     required this.possibleProse,
     this.changedNumbers = const [],
+    this.unsafeChange,
   });
 
   final int available;
@@ -56,6 +57,7 @@ class AiReplaceRuleBookReview {
 
   /// 改到的是哪幾章（[AiReplaceRuleChapter.number]）。
   final List<int> changedNumbers;
+  final String? unsafeChange;
 }
 
 const _maxExamples = 10;
@@ -350,6 +352,7 @@ typedef _ChapterReview = ({
   int length,
   List<_Removed> values,
   String? warning,
+  String? unsafeChange,
   String? feedback,
 });
 typedef _ReviewInput = (List<ReplaceRule>, String, Set<String>);
@@ -365,6 +368,7 @@ Future<AiReplaceRuleBookReview> _reviewBook(
   String label(int number) => labels[number] ?? '第 $number 章';
   final available = chapters.length;
   final unique = <String, _FirstRemoval>{};
+  String? unsafeChange;
   String? trialWarning;
   String? trialFeedback;
   // 選段已用閱讀器的同一份正文試套，本章一定算進結果。
@@ -390,6 +394,7 @@ Future<AiReplaceRuleBookReview> _reviewBook(
     length: current.length,
     values: const [],
     warning: null,
+    unsafeChange: null,
     feedback: null,
   ));
   final finished = await worker.run(
@@ -403,6 +408,9 @@ Future<AiReplaceRuleBookReview> _reviewBook(
         trialWarning = '${label(part.number)}：$warning';
         trialFeedback = part.feedback;
         return;
+      }
+      if (part.unsafeChange case final reason?) {
+        unsafeChange ??= '${label(part.number)}$reason';
       }
       if (part.number != currentNumber) {
         checked++;
@@ -491,6 +499,7 @@ Future<AiReplaceRuleBookReview> _reviewBook(
   return AiReplaceRuleBookReview(
     available: available,
     checked: checked,
+    unsafeChange: unsafeChange,
     changedChapters: changed.length,
     changedNumbers: changed.toList()..sort(),
     changedCount: changedCount,
@@ -515,11 +524,15 @@ void _reviewChapters(
     final values = <String, _Removed>{};
     final body = chapter.text;
     try {
+      var removedVisible = 0;
+      String? unsafe;
       final stats = visitAiReplaceRuleEdits(body, variants, (edit) {
         if (edit.end <= edit.start) return;
-        final text = withoutAiReplaceRuleIllustrations(
-          body.substring(edit.start, edit.end),
-        ).trim();
+        final original = body.substring(edit.start, edit.end);
+        final plain = withoutAiReplaceRuleIllustrations(original);
+        if (plain != original) unsafe = '會改到插圖';
+        removedVisible += aiReplaceRuleVisibleLength(plain);
+        final text = plain.trim();
         if (text.isEmpty) return;
         final existing = values[text];
         // 字面和繁簡變體分兩輪找，位置未必遞增。
@@ -557,6 +570,11 @@ void _reviewChapters(
         length: withoutAiReplaceRuleIllustrations(body).runes.length,
         values: values.values.toList(),
         warning: null,
+        unsafeChange:
+            removedVisible > 0 &&
+                removedVisible >= aiReplaceRuleVisibleLength(body)
+            ? '會清空整章'
+            : unsafe,
         feedback: null,
       );
       reply.send(('part', result));
@@ -568,6 +586,7 @@ void _reviewChapters(
         length: 0,
         values: [],
         warning: error.message,
+        unsafeChange: null,
         feedback: error is AiReplaceRuleTrialException ? error.feedback : null,
       );
       reply.send(('part', result));

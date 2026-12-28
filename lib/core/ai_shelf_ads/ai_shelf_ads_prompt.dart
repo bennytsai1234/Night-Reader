@@ -95,24 +95,31 @@ List<T> _spread<T>(List<T> items, int count) => items.length <= count
           items[(items.length * i / (count + 1)).floor()],
       ];
 
+String _limit(String text, int length) => text.length <= length
+    ? text
+    : text.substring(0, validTextBoundary(text, length, moveForward: false));
+
 /// 一章送出的片段：太長時取章首、中間與章尾，廣告多半在這三處。
-String _excerpt(String text, Set<String> secrets) {
-  String slice(int from, int to) => withoutAiReplaceRuleIllustrations(
+String _excerpt(String raw, Set<String> secrets) {
+  final text = withoutAiReplaceRuleIllustrations(raw);
+  String slice(int from, int to) => _limit(
     aiRepairSlice(
       text,
       validTextBoundary(text, from, moveForward: true),
       validTextBoundary(text, to, moveForward: false),
       secrets,
     ).text,
+    to - from,
   );
   if (text.length <= _sentChapterLength) return slice(0, text.length);
-  const part = _sentChapterLength ~/ 3;
+  const separator = '\n…\n';
+  final part = (_sentChapterLength - 2 * separator.length) ~/ 3;
   final middle = (text.length - part) ~/ 2;
   return [
     slice(0, part),
     slice(middle, middle + part),
     slice(text.length - part, text.length),
-  ].join('\n…\n');
+  ].join(separator);
 }
 
 /// 同一本書裡至少兩章一字不差的行：網站插的廣告多半這樣，也補上片段沒送到
@@ -139,7 +146,13 @@ List<({String text, int chapters})> _repeatedLines(
     ..sort((a, b) => b.value.compareTo(a.value));
   return [
     for (final entry in repeated.take(_maxRepeatedLines))
-      (text: redactAiRepairSecrets(entry.key, secrets), chapters: entry.value),
+      (
+        text: _limit(
+          redactAiRepairSecrets(entry.key, secrets),
+          _maxRepeatedLength,
+        ),
+        chapters: entry.value,
+      ),
   ];
 }
 

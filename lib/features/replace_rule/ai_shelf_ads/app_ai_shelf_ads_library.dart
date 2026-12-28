@@ -1,6 +1,10 @@
 import 'dart:math' as math;
 
 import 'package:dio/dio.dart';
+import 'package:drift/drift.dart' show Variable;
+import 'package:night_reader/core/database/tables/app_tables.dart'
+    show ReadConfigConverter;
+import 'package:night_reader/core/models/book/reader_chapter_content.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_secrets.dart';
 import 'package:night_reader/core/ai_shelf_ads/ai_shelf_ads_library.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
@@ -57,43 +61,96 @@ class AppAiShelfAdsLibrary implements AiShelfAdsLibrary {
   final Duration timeLimit;
   final int textLimit;
 
-  /// 書架上有已存正文的小說，最近讀過的在前。
+  // 與 chapterIsDownloadable 一致。兩個查詢都用同一份條件，避免每本
+  // 各取一份完整目錄及所有正文網址。真正讀正文前再核對一次。
+  static const _stored = '''
+    FROM reader_chapter_contents AS r
+    JOIN chapters AS c ON c.bookUrl = r.bookUrl AND c.url = r.chapterUrl
+    WHERE r.status = ? AND r.content IS NOT NULL AND r.content != ''
+      AND c.url != '' AND NOT c.isVolume AND (NOT c.isVip OR c.isPay)
+  ''';
+
+  /// 書架上有已存正文的小說，最近讀過的在前。不搬簡介、封面和書源變數。
   Future<AiShelfAdsShelf> shelf() async {
-    final novels = [
-      for (final book in await _books.getInBookshelf())
-        if (book.bookKind == BookSourceKind.novel) book,
-    ];
-    if (novels.isEmpty) {
-      return (books: const <Book>[], empty: AiShelfAdsEmpty.noNovel);
+    final rows = await _books
+        .customSelect(
+          '''
+      SELECT b.bookUrl, b.origin, b.originName, b.name, b.type, b.readConfig,
+        EXISTS(SELECT 1 $_stored
+          AND r.bookUrl = b.bookUrl AND r.origin = coalesce(b.origin, '')) AS stored
+      FROM books AS b WHERE b.isInBookshelf
+      ORDER BY b.durChapterTime DESC
+    ''',
+          variables: [Variable.withInt(ReaderChapterContentStatus.ready.code)],
+        )
+        .get();
+    var empty = AiShelfAdsEmpty.noNovel;
+    final books = <Book>[];
+    for (final row in rows) {
+      final type = row.read<int>('type');
+      if (BookSourceKind.ofBookType(type) != BookSourceKind.novel) continue;
+      if (empty == AiShelfAdsEmpty.noNovel) empty = AiShelfAdsEmpty.rulesOff;
+      final book = Book(
+        bookUrl: row.read<String>('bookUrl'),
+        origin: row.readNullable<String>('origin') ?? '',
+        originName: row.readNullable<String>('originName') ?? '',
+        name: row.read<String>('name'),
+        type: type,
+        isInBookshelf: true,
+        readConfig: const ReadConfigConverter().fromSql(
+          row.readNullable<String>('readConfig'),
+        ),
+      );
+      if (!book.getUseReplaceRule()) continue;
+      empty = AiShelfAdsEmpty.noContent;
+      if (row.read<int>('stored') == 1) books.add(book);
     }
-    final usable = [
-      for (final book in novels)
-        if (book.getUseReplaceRule()) book,
-    ];
-    if (usable.isEmpty) {
-      return (books: const <Book>[], empty: AiShelfAdsEmpty.rulesOff);
-    }
-    final books = [
-      for (final book in usable)
-        if ((await _storedUrls(book)).isNotEmpty) book,
-    ];
-    return (
-      books: books,
-      empty: books.isEmpty ? AiShelfAdsEmpty.noContent : null,
-    );
+    return (books: books, empty: books.isEmpty ? empty : null);
   }
 
-  Future<Set<String>> _storedUrls(Book book) => _contents.getStoredChapterUrls(
-    origin: book.origin,
-    bookUrl: book.bookUrl,
-  );
+  /// 等距取樣放在資料庫，只傳回入選的章節。
+  Future<List<({String url, int index, String title})>> _sample(
+    Book book,
+  ) async {
+    const last = aiShelfAdsChaptersPerBook - 1;
+    final rows = await _chapters
+        .customSelect(
+          '''
+      WITH available AS (
+        SELECT c.url, c."index", c.title,
+          row_number() OVER (ORDER BY c."index", c.url) - 1 AS pos,
+          count(*) OVER () - 1 AS last
+        $_stored AND r.origin = ? AND r.bookUrl = ?
+      )
+      SELECT url, "index", title FROM available
+      WHERE last <= $last OR pos IN (${[for (var i = 0; i <= last; i++) '$i * last / $last'].join(',')})
+      ORDER BY pos
+    ''',
+          variables: [
+            Variable.withInt(ReaderChapterContentStatus.ready.code),
+            Variable.withString(book.origin),
+            Variable.withString(book.bookUrl),
+          ],
+        )
+        .get();
+    return [
+      for (final row in rows)
+        (
+          url: row.read<String>('url'),
+          index: row.read<int>('index'),
+          title: row.read<String>('title'),
+        ),
+    ];
+  }
 
   @override
   Future<List<AiShelfAdsBook>> pick(
     List<String> bookUrls,
     CancelToken cancelToken,
   ) async {
+    _check(cancelToken);
     final shelf = (await this.shelf()).books;
+    _check(cancelToken);
     final wanted = bookUrls.toSet();
     final picked = <AiShelfAdsBook>[];
     for (final book in _acrossSources([
@@ -102,14 +159,8 @@ class AppAiShelfAdsLibrary implements AiShelfAdsLibrary {
     ])) {
       _check(cancelToken);
       if (picked.length >= aiShelfAdsMaxBooks) break;
-      final stored = await _storedUrls(book);
-      final chapters = [
-        for (final (index, chapter) in (await _chapters.getByBook(
-          book.bookUrl,
-        )).indexed)
-          if (chapterIsDownloadable(chapter) && stored.contains(chapter.url))
-            (url: chapter.url, index: index, title: chapter.title),
-      ];
+      final chapters = await _sample(book);
+      _check(cancelToken);
       if (chapters.isEmpty) continue;
       final source = book.isLocal ? null : await _sources.getByUrl(book.origin);
       picked.add(
@@ -121,7 +172,7 @@ class AppAiShelfAdsLibrary implements AiShelfAdsLibrary {
               ? '本地書'
               : source?.bookSourceName ?? book.originName,
           isLocal: book.isLocal,
-          chapters: _evenly(chapters, aiShelfAdsChaptersPerBook),
+          chapters: chapters,
         ),
       );
     }
@@ -142,13 +193,6 @@ class AppAiShelfAdsLibrary implements AiShelfAdsLibrary {
     }
   }
 
-  static List<T> _evenly<T>(List<T> items, int count) => items.length <= count
-      ? items
-      : [
-          for (var i = 0; i < count; i++)
-            items[i * (items.length - 1) ~/ (count - 1)],
-        ];
-
   @override
   Future<AiShelfAdsSample> read(
     List<AiShelfAdsBook> books,
@@ -167,9 +211,16 @@ class AppAiShelfAdsLibrary implements AiShelfAdsLibrary {
     // 編號照挑好的順序，讀不到的也佔一號：接著做時同一章還是同一號。
     var number = 0;
     for (final (at, picked) in books.indexed) {
+      _check(cancelToken);
+      if (clock.elapsed > timeLimit || length >= textLimit) break;
       final book = await _books.getByUrl(picked.bookUrl);
       _check(cancelToken);
-      if (book == null) {
+      if (book == null ||
+          !book.isInBookshelf ||
+          book.bookKind != BookSourceKind.novel ||
+          book.origin != picked.origin ||
+          book.name != picked.name ||
+          !book.getUseReplaceRule()) {
         number += picked.chapters.length;
         continue;
       }
@@ -187,19 +238,18 @@ class AppAiShelfAdsLibrary implements AiShelfAdsLibrary {
       for (final item in picked.chapters) {
         number++;
         onProgress?.call(number, total);
-        if (clock.elapsed > timeLimit) continue;
+        _check(cancelToken);
+        if (clock.elapsed > timeLimit || length >= textLimit) break;
         final chapter = await _chapters.getByUrl(book.bookUrl, item.url);
-        if (chapter == null) continue;
-        final entry = await _contents.getEntry(
-          contentKey: ReaderChapterContentStore.contentKeyFor(
-            book: book,
-            chapter: chapter,
-          ),
+        if (chapter == null || !chapterIsDownloadable(chapter)) continue;
+        final remaining = textLimit - length;
+        // 未分章的本地書可能是一整本。多取一字辨認超長章，不截一半試套。
+        final raw = await _contents.contentPrefix(
+          ReaderChapterContentStore.contentKeyFor(book: book, chapter: chapter),
+          remaining + 1,
         );
         _check(cancelToken);
-        final raw = entry?.content;
-        if (entry == null || !entry.isReady || raw == null) continue;
-        if (!entry.hasDisplayContent || length + raw.length > textLimit) {
+        if (raw == null || raw.length > remaining || raw.trim().isEmpty) {
           continue;
         }
         final stage = await ReaderContentTransformer.ruleStageParagraphs(
@@ -215,7 +265,9 @@ class AppAiShelfAdsLibrary implements AiShelfAdsLibrary {
           ],
         );
         _check(cancelToken);
-        if (stage.text.trim().isEmpty) continue;
+        if (stage.text.length > remaining || stage.text.trim().isEmpty) {
+          continue;
+        }
         length += stage.text.length;
         chapters.add((
           number: number,

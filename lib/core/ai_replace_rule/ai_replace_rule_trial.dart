@@ -104,6 +104,7 @@ class AiReplaceRuleTrial {
     this.secrets = const {},
     this.skippedJsRules = false,
     this.limited = false,
+    this.aiSelected = false,
     this.timeLimit = const Duration(seconds: 10),
   });
 
@@ -118,6 +119,9 @@ class AiReplaceRuleTrial {
 
   /// 其他章只讀了一部分。
   final bool limited;
+
+  /// 例子由 AI 挑選，讀者沒有親自指認這段是廣告。
+  final bool aiSelected;
   final Duration timeLimit;
 
   /// 試套 [rule]：[selection] 是它在 [chapter]（第 [number] 章）裡要刪的那一處。
@@ -187,14 +191,24 @@ class AiReplaceRuleTrial {
             current: (
               count: changes.count,
               removed: changes.removed,
-              length: withoutAiReplaceRuleIllustrations(chapter).runes.length,
+              length: changes.chapterLength,
             ),
             timeLimit: timeLimit,
           );
     final needsAnchor =
         !empty && changes.removesWholeLine && !hasAiReplaceRuleLineAnchor(rule);
     const anchorWarning = '整行刪除需加上固定字樣';
+    final unsafe = !aiSelected || bookReview == null
+        ? null
+        : bookReview.unsafeChange ??
+              (bookReview.checked < bookReview.available ? '有章節未完成試套' : null);
+    final possibleProse =
+        aiSelected &&
+        !empty &&
+        _mayRemoveProse(rule, chapter.substring(start, end));
     final warnings = [
+      ?unsafe,
+      if (possibleProse) AiReplaceRuleBookReview.proseWarning,
       if (empty) '會清空本章',
       if (needsAnchor) anchorWarning,
       ...?bookReview?.warnings,
@@ -210,8 +224,8 @@ class AiReplaceRuleTrial {
               outcome.text,
               aiReplaceRuleExcerpt(outcome.text, changes.selectionStartAfter),
             ).text,
-      canSave: !empty,
-      warning: warnings.isEmpty ? null : warnings.join('\n'),
+      canSave: !empty && unsafe == null,
+      warning: warnings.isEmpty ? null : warnings.toSet().join('\n'),
       notes: [
         ...?bookReview?.notes,
         if (limited) '檢查了這一章前後的 ${(bookReview?.checked ?? 1) - 1} 章',
@@ -221,9 +235,35 @@ class AiReplaceRuleTrial {
       bookReview: bookReview,
       repairFeedback: [
         if (needsAnchor) anchorWarning,
+        if (possibleProse) AiReplaceRuleBookReview.proseWarning,
         ...?bookReview?.feedback,
       ],
     );
+  }
+
+  // AI 自選的例子可能剛好只在廣告出現。把缺少固定字樣、也能比到一般
+  // 對話或跨段的規則交回收窄，避免抽查時沒遇到就直接勾起來。
+  static bool _mayRemoveProse(ReplaceRule rule, String example) {
+    if (!hasAiReplaceRuleLineAnchor(rule) ||
+        example.runes.length < 3 ||
+        RegExp(r'作者(?:[的有][話话]|[說说])|[「」『』“”]').hasMatch(example) ||
+        RegExp(
+          r'^(?:https?://|www\.)',
+          caseSensitive: false,
+        ).hasMatch(example)) {
+      return true;
+    }
+    if (!rule.isRegex) return false;
+    final pattern = rule.pattern;
+    // 例子剛好在行尾時，不能據此認定後面永遠沒有正文。
+    if (!RegExp(r'^(?:\(\?[a-zA-Z-]+\))?\^').hasMatch(pattern) &&
+        RegExp(r'(?:\.|\[\^|\\[sS]).*?[+*{]').hasMatch(pattern)) {
+      return true;
+    }
+    return RegExp(r'\(\?[a-zA-Z]*s|\[\\[sSdDwW]\\[sSdDwW]\]|\[\^\]')
+            .hasMatch(pattern) ||
+        RegExp(r'\([^()]*[+*][^()]*\)[+*{]').hasMatch(pattern) ||
+        pattern.replaceAll(r'\|', '').replaceAll(r'|$', '').contains('|');
   }
 
   void _checkCancelled() {

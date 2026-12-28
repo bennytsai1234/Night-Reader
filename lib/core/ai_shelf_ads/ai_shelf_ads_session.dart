@@ -44,16 +44,9 @@ enum AiShelfAdsOutcome {
 
 /// 一條候選規則：試套的結果，加上抽查時改到哪幾本。
 final class AiShelfAdsCandidate {
-  const AiShelfAdsCandidate({
-    required this.suggestion,
-    required this.chapter,
-    required this.books,
-  });
+  const AiShelfAdsCandidate({required this.suggestion, required this.books});
 
   final AiReplaceRuleSuggestion suggestion;
-
-  /// 抄來那一處所在的整章，存之前一起試套用。
-  final String chapter;
 
   /// 改到的書（[AiShelfAdsSession.books] 的第幾本）。
   final List<int> books;
@@ -63,7 +56,7 @@ final class AiShelfAdsCandidate {
 /// 規則的同一套試套與防誤刪核對，有問題請 AI 收窄一次。結果只是候選，勾選與
 /// 儲存在頁面上。
 ///
-/// 每一輪問 AI 之前與交出之後各存一次進度（[onCheckpoint]）；接著做時重讀同樣
+/// 每一輪問 AI 之前、收到清單和試套完畢時保存進度（[onCheckpoint]）；接著做時重讀同樣
 /// 的章節，已經交出的只重新試套、不再問 AI。
 class AiShelfAdsSession extends ChangeNotifier {
   AiShelfAdsSession({
@@ -129,6 +122,10 @@ class AiShelfAdsSession extends ChangeNotifier {
       final Map<String, Object?> loop => AgentCheckpoint.fromJson(loop),
       _ => null,
     };
+    if (json['pending'] case final Map<String, Object?> pending) {
+      final reply = agentMessageFromJson(pending);
+      session._pending = same ? reply : reply.withoutServiceData;
+    }
     session
       ..tokens = read<int>('tokens')
       .._interrupted = json['interrupted'] == true
@@ -141,11 +138,15 @@ class AiShelfAdsSession extends ChangeNotifier {
         final int type => type,
         _ => null,
       }
+      .._previous = switch (json['previous']) {
+        final List<Object?> rules => rules,
+        _ => null,
+      }
       .._submitted = switch (json['submitted']) {
         final List<Object?> rules => rules,
         _ => null,
       }
-      .._serviceChanged = !same && loop != null
+      .._serviceChanged = !same && json['submitted'] == null
       .._resume = same ? loop : loop?.withoutServiceData();
     session._syncStages();
     return session;
@@ -196,12 +197,16 @@ class AiShelfAdsSession extends ChangeNotifier {
   void Function(String progress)? onCheckpoint;
 
   AgentCheckpoint? _resume;
+  // 試套中的回覆與上一輪已試套的清單。重開時前者就地重播、後者在
+  // 服務無法完成收窄時仍可預覽。都不保存試套用的整章。
+  AiMessage? _pending;
+  List<Object?>? _previous;
   List<Object?>? _submitted;
   int? _chineseConvertType;
   bool _narrowed = false;
   String? _lastSaved;
 
-  /// 接著做時，先前的對話會送到換過的服務：要先讓讀者確認。
+  /// 接著做時，要求或先前的對話會送到換過的服務：要先讓讀者確認。
   bool get serviceChanged => _serviceChanged;
   bool _serviceChanged = false;
 
@@ -282,6 +287,9 @@ class AiShelfAdsSession extends ChangeNotifier {
         _finish();
         return;
       }
+      if (_previous case final rules?) {
+        await _judge(rules, job, sample);
+      }
       await _askAi(sample, job);
     } catch (error, stack) {
       if (_cancelToken.isCancelled) {
@@ -348,10 +356,26 @@ class AiShelfAdsSession extends ChangeNotifier {
     return job;
   }
 
+  Future<AiReply> _askOrReplay(
+    List<AiMessage> messages,
+    CancelToken token,
+  ) async {
+    final reply = _pending;
+    if (reply == null) return _ask(messages, token);
+    _pending = null;
+    // 用量在收到回覆時就算過了。
+    return AiReply(
+      content: reply.content,
+      toolCalls: reply.toolCalls,
+      reasoning: reply.reasoning,
+      reasoningDetails: reply.reasoningDetails,
+      responseItems: reply.responseItems,
+    );
+  }
+
   Future<void> _askAi(AiShelfAdsSample sample, AiReplaceRuleBookJob job) async {
     _step(asking, AiRepairStepState.running);
     final resume = _resume;
-    _resume = null;
     final secrets = _secrets;
     final wish = description;
     final habit = preference;
@@ -368,7 +392,7 @@ class AiShelfAdsSession extends ChangeNotifier {
     resume?.messages.setRange(0, opening.length, opening);
     final end = await runAgent(
       _AdsAgent(this, opening, job, sample),
-      ask: _ask,
+      ask: _askOrReplay,
       cancelToken: _cancelToken,
       resume: resume,
     );
@@ -413,6 +437,7 @@ class AiShelfAdsSession extends ChangeNotifier {
       chineseConvertType: sample.chineseConvertType,
       secrets: _secrets,
       skippedJsRules: sample.skippedJsRules,
+      aiSelected: true,
       timeLimit: trialTimeLimit,
     );
     final bookOf = {
@@ -427,7 +452,10 @@ class AiShelfAdsSession extends ChangeNotifier {
       try {
         final rule = readAiReplaceRule(data, scope: null);
         if (!seen.add((rule.pattern, rule.replacement, rule.isRegex))) continue;
-        final (:chapter, :selection) = _locate(data, sample);
+        final (:chapter, :selection) = await Isolate.run(
+          () => _locate(data, sample),
+        );
+        _checkCancelled();
         final suggestion = await trial.run(
           rule,
           chapter: chapter.text,
@@ -438,7 +466,6 @@ class AiShelfAdsSession extends ChangeNotifier {
         found.add(
           AiShelfAdsCandidate(
             suggestion: suggestion,
-            chapter: chapter.text,
             books: {
               for (final number
                   in suggestion.bookReview?.changedNumbers ?? [chapter.number])
@@ -469,7 +496,7 @@ class AiShelfAdsSession extends ChangeNotifier {
   }
 
   /// AI 抄來的那一處在哪一章：先找它說的那本，再找其他本。
-  ({AiShelfAdsChapter chapter, ReplaceRuleSelection selection}) _locate(
+  static ({AiShelfAdsChapter chapter, ReplaceRuleSelection selection}) _locate(
     Object? data,
     AiShelfAdsSample sample,
   ) {
@@ -499,13 +526,23 @@ class AiShelfAdsSession extends ChangeNotifier {
   }
 
   /// 勾選的幾條一起套用會不會把哪一章清空；沒問題是 null。
-  Future<String?> checkTogether(List<AiShelfAdsCandidate> picked) async {
+  Future<String?> checkTogether(
+    List<AiShelfAdsCandidate> picked, {
+    String? Function(AiShelfAdsCandidate)? scopeOf,
+  }) async {
     if (picked.length < 2) return null;
-    final rules = [for (final item in picked) item.suggestion.rule];
-    for (final chapter in {for (final item in picked) item.chapter}) {
+    final rules = aiShelfAdsRules(picked, scopeOf: scopeOf ?? (_) => null);
+    for (final chapter in _sample!.chapters) {
+      final book = books[chapter.book];
+      final applicable = [
+        for (final rule in rules)
+          if (rule.matchesScope(bookName: book.name, bookOrigin: book.origin))
+            rule,
+      ];
+      if (applicable.length < 2) continue;
       final result = await _preview.run(
-        rules,
-        chapter,
+        applicable,
+        chapter.text,
         chineseConvertType: _chineseConvertType ?? 0,
       );
       final message = switch (result) {
@@ -600,7 +637,7 @@ class AiShelfAdsSession extends ChangeNotifier {
     asking.state = AiRepairStepState.done;
   }
 
-  void _save(AgentCheckpoint? loop) {
+  void _save(AgentCheckpoint? loop, {AiMessage? received}) {
     final save = onCheckpoint;
     if (save == null) return;
     final progress = jsonEncode({
@@ -615,6 +652,9 @@ class AiShelfAdsSession extends ChangeNotifier {
       'narrowed': _narrowed,
       'books': [for (final book in _books) book.toJson()],
       'chineseConvertType': ?_chineseConvertType,
+      if ((received ?? _pending) case final reply?)
+        'pending': agentMessageToJson(reply),
+      'previous': ?_previous,
       'submitted': ?_submitted,
       'loop': ?loop?.toJson(),
     });
@@ -656,7 +696,13 @@ final class _AdsAgent extends AgentTask<List<Object?>> {
   void restart(int attempt, String why) => _logged = 0;
 
   @override
-  void checkpoint(AgentCheckpoint state) => s._save(state);
+  void checkpoint(AgentCheckpoint state) {
+    s._resume = state;
+    s._save(state);
+  }
+
+  @override
+  int get maxToolCallsPerReply => 1;
 
   @override
   void roundStarted(int attempt, int round, List<AiMessage> messages) {
@@ -682,6 +728,9 @@ final class _AdsAgent extends AgentTask<List<Object?>> {
     if (reply == null) {
       s.log.full(record.error ?? '沒有回覆');
     } else {
+      if (reply.toolCalls.isNotEmpty) {
+        s._save(s._resume, received: AiMessage.reply(reply));
+      }
       if (reply.reasoning.isNotEmpty) s.log.thinking(reply.reasoning);
       if (reply.content.trim().isNotEmpty) s.log.reply(reply.content);
       for (final call in reply.toolCalls) {
@@ -720,11 +769,13 @@ final class _AdsAgent extends AgentTask<List<Object?>> {
     final problems = await s._judge(rules, _job, _sample);
     // 只請 AI 收窄一次；還有問題的留在清單，附警告、預設不勾（同 ADR 0091）。
     if (problems.isNotEmpty && !s._narrowed) {
+      s._previous = rules;
       s._narrowed = true;
       return AgentRejected(aiShelfAdsFeedback(problems));
     }
     // 交出了：App 這時被收掉，接著做只要重新試套。
     s
+      .._previous = null
       .._submitted = rules
       .._save(null);
     return const AgentAccepted();

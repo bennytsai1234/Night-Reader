@@ -177,4 +177,30 @@ void main() {
       throwsA(isA<DioException>()),
     );
   });
+  test('接續時檢查書仍在書架、規則還開著、章節沒有鎖住', () async {
+    await addBook('甲');
+    await addBook('乙');
+    await addBook('丙');
+    final books = await pick();
+    await addBook('甲', onShelf: false);
+    await addBook('乙', useRules: false);
+    await addBook('丙', locked: const {0, 1, 2});
+    expect(
+      (await AppAiShelfAdsLibrary().read(books, CancelToken())).chapters,
+      isEmpty,
+    );
+    expect((await AppAiShelfAdsLibrary().shelf()).books, isEmpty);
+  });
+  test('既有替換規則放大正文也不能超出總字量', () async {
+    await addBook('甲');
+    await getIt<ReplaceRuleDao>().upsert(
+      ReplaceRule(name: '展開', pattern: '正文', replacement: '文' * 50),
+    );
+    expect(
+      (await AppAiShelfAdsLibrary(
+        textLimit: 10,
+      ).read(await pick(), CancelToken())).chapters,
+      isEmpty,
+    );
+  });
 }

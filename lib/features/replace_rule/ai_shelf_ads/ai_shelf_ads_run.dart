@@ -15,6 +15,8 @@ import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/features/source_manager/ai_repair/repair_runs.dart';
 import 'package:night_reader/shared/navigation/root_navigator.dart';
 
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
+
 import 'ai_shelf_ads_page.dart';
 import 'app_ai_shelf_ads_library.dart';
 
@@ -46,6 +48,12 @@ Future<void> openAiShelfAds({
   final host = navigator ?? rootNavigatorKey.currentState;
   if (host == null || !host.mounted) return;
   final current = aiShelfAdsRuns.current;
+  if (current is AiShelfAdsRun &&
+      !current.isDone &&
+      description.trim().isNotEmpty &&
+      description.trim() != current.session.description) {
+    AppNotice.of(host.context).show('已開啟上一次的找廣告，未送出新要求');
+  }
   await host.push(
     current != null && !current.isDone
         ? current.pageRoute()

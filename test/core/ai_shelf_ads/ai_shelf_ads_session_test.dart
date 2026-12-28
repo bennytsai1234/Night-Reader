@@ -397,4 +397,187 @@ void main() {
     });
     expect(() => restore(old, ask), throwsFormatException);
   });
+  test('範例章還有正文，另一本會整章消失也不能勾選', () async {
+    final session = sessionOf(
+      (_, _) async => adsReply([adsNoticeRule]),
+      library: FakeShelfAdsLibrary(
+        texts: [...sampleAdsTexts.take(2), adsNotice],
+      ),
+    );
+    await session.start();
+    expect(session.candidates.single.suggestion.canSave, isFalse);
+  });
+
+  test('合起來清空非範例章也不讓存', () async {
+    final session = sessionOf(
+      (_, _) async => adsReply([adsNoticeRule, adsPromoRule]),
+      library: FakeShelfAdsLibrary(
+        texts: [
+          sampleAdsTexts.first,
+          '$adsNotice\n$adsPromo',
+          ...sampleAdsTexts.skip(2),
+        ],
+      ),
+    );
+    await session.start();
+    expect(session.candidates, hasLength(2));
+    expect(await session.checkTogether(session.candidates), '勾選的規則一起套用會清空一章');
+  });
+
+  test('AI 自選的短字、對話網址、作者的話、跨段與巢狀量詞不直接勾選', () async {
+    const line = '他說：「明天去 https://a.test/ 看看。」';
+    const note = '作者的話：謝謝大家支持！';
+    final session = sessionOf(
+      (_, _) async => adsReply([
+        adsRule('短字', '明天', example: '明天', isRegex: false),
+        adsRule('網址', r'https?://\S+/', example: 'https://a.test/'),
+        adsRule('作者', r'(?m)^作者的話.*(?:\n|$)', example: note),
+        adsRule('跨段', r'(?s)【閒話區】.*?領取\n'),
+        adsRule('回溯', r'(?m)^【閒話區】(.+)+領取\n'),
+      ]),
+      library: FakeShelfAdsLibrary(
+        texts: ['$line\n$note\n$adsNotice\n$adsProse\n$adsProse\n$adsProse'],
+      ),
+    );
+    await session.start();
+    expect(
+      session.candidates
+          .where((c) => c.suggestion.isClean)
+          .map((c) => c.suggestion.rule.name),
+      isEmpty,
+    );
+  });
+
+  test('已收到清單、試套時暫停，重開只重新試套不再問', () async {
+    String? saved;
+    final session = sessionOf((_, _) async => adsReply([adsNoticeRule]))
+      ..onCheckpoint = (text) => saved = text;
+    session.addListener(() {
+      if (session.trying.detail != null) session.pause();
+    });
+    await session.start();
+    expect(session.phase, WorkPhase.paused);
+    var asked = 0;
+    final next = restore(saved!, (_, _) async {
+      asked++;
+      return adsReply([]);
+    });
+    await next.start();
+    expect(asked, 0);
+    expect(next.candidates.single.suggestion.rule.name, '移除閒話區');
+  });
+
+  test('等收窄時中斷，繼續後服務一直回空，仍能看原先已試套的候選', () async {
+    String? saved;
+    var round = 0;
+    final session = sessionOf(
+      (_, _) async => round++ == 0
+          ? adsReply([adsNoticeRule, adsWideRule])
+          : throw const AiServiceException('額度用完', retryable: false),
+    )..onCheckpoint = (text) => saved = text;
+    await session.start();
+    expect(session.isPaused, isTrue);
+    final next = restore(saved!, (_, _) async => AiReply(content: ''));
+    await next.start();
+    expect(next.candidates, hasLength(2));
+    expect(next.failure, isNotNull);
+  });
+
+  test('片段夾著插圖的秘密不外流，重複行及片段遮蔽後仍有上限', () {
+    const secret = 'abcdefg';
+    final text = 'abc\uE000defg\n${'k9' * 40}\n${'k9' * 820}';
+    final sample = AiShelfAdsSample(
+      books: [sampleAdsBooks.first],
+      chapters: [
+        for (var i = 0; i < 2; i++)
+          (number: i + 1, book: 0, index: i, title: '', text: text),
+      ],
+    );
+    final json = aiShelfAdsMessages(
+      sample: sample,
+      description: '',
+      preference: '',
+      secrets: {secret, 'k9'},
+    )[1].content;
+    expect(json, isNot(contains(secret)));
+    final book = ((jsonDecode(json) as Map)['抽查的書'] as List).first as Map;
+    expect(
+      ((book['章節片段'] as List).first as Map)['文字'] as String,
+      hasLength(lessThanOrEqualTo(1800)),
+    );
+    for (final item in (book['好幾章都有的行'] as List).cast<Map>()) {
+      expect(item['文字'] as String, hasLength(lessThanOrEqualTo(80)));
+    }
+  });
+  test('只有抽查的例子恰巧位在行尾，不讓吃到行尾的規則直接勾選', () async {
+    final session = sessionOf(
+      (_, _) async => adsReply([adsRule('尾巴', r'免費閱讀.*', example: '免費閱讀')]),
+      library: FakeShelfAdsLibrary(texts: ['$adsProse免費閱讀']),
+    );
+    await session.start();
+    expect(session.candidates.single.suggestion.isClean, isFalse);
+  });
+  test('讀章中暫停，改用別的服務繼續前也要確認', () async {
+    String? saved;
+    late AiShelfAdsSession session;
+    session = sessionOf(
+      (_, _) async => adsReply([]),
+      service: (
+        baseUrl: 'https://one.test',
+        apiKey: 'key',
+        model: 'm',
+        effort: '',
+      ),
+    )..onCheckpoint = (text) => saved = text;
+    session.addListener(() {
+      if (session.reading.detail != null) session.pause();
+    });
+    await session.start();
+    expect(session.isPaused, isTrue);
+    final next = restore(
+      saved!,
+      (_, _) async => adsReply([]),
+      service: (
+        baseUrl: 'https://two.test',
+        apiKey: 'key',
+        model: 'm',
+        effort: '',
+      ),
+    );
+    expect(next.serviceChanged, isTrue);
+  });
+
+  test('另一章的廣告行有插圖，會毀損插圖的規則不能存', () async {
+    final session = sessionOf(
+      (_, _) async => adsReply([adsNoticeRule]),
+      library: FakeShelfAdsLibrary(
+        texts: [sampleAdsTexts.first, '$adsNotice\uE000\n$adsProse'],
+      ),
+    );
+    await session.start();
+    expect(session.candidates.single.suggestion.canSave, isFalse);
+  });
+  test('排除換行的字元集合也可能把另一段對話的後半段整個刪掉', () async {
+    final session = sessionOf(
+      (_, _) async => adsReply([adsRule('行尾', r'免費閱讀[^\n]*', example: '免費閱讀')]),
+      library: FakeShelfAdsLibrary(texts: ['$adsProse免費閱讀']),
+    );
+    await session.start();
+    expect(session.candidates.single.suggestion.isClean, isFalse);
+  });
+
+  test('只在其他章碰上回溯時，超時會攔住並可接著試下一條', () async {
+    final session = sessionOf(
+      (_, _) async => adsReply([
+        adsRule('回溯', r'(?m)^(?:【閒話區】.*|(a+)+b)(?:\n|$)'),
+        adsNoticeRule,
+      ]),
+      library: FakeShelfAdsLibrary(
+        texts: [sampleAdsTexts.first, '${'a' * 100}!\n$adsProse'],
+      ),
+    );
+    await session.start();
+    expect(session.candidates.first.suggestion.canSave, isFalse);
+    expect(session.candidates.last.suggestion.isClean, isTrue);
+  });
 }

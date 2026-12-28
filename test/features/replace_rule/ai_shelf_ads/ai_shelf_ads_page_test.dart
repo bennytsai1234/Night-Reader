@@ -9,9 +9,11 @@ import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_log.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/core/ai_repair/ai_task_preference.dart';
+import 'package:night_reader/core/ai_shelf_ads/ai_shelf_ads_library.dart';
 import 'package:night_reader/core/ai_shelf_ads/ai_shelf_ads_prompt.dart';
 import 'package:night_reader/core/ai_shelf_ads/ai_shelf_ads_session.dart';
 import 'package:night_reader/core/background_work/background_work.dart';
+import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -20,6 +22,7 @@ import 'package:night_reader/features/downloads/download_manager_page.dart';
 import 'package:night_reader/features/replace_rule/ai_replace_rule_suggestion_view.dart';
 import 'package:night_reader/features/replace_rule/ai_shelf_ads/ai_shelf_ads_page.dart';
 import 'package:night_reader/features/replace_rule/ai_shelf_ads/ai_shelf_ads_run.dart';
+import 'package:night_reader/features/replace_rule/ai_shelf_ads/ai_shelf_ads_save.dart';
 import 'package:night_reader/features/replace_rule/ai_shelf_ads/app_ai_shelf_ads_library.dart';
 import 'package:night_reader/features/source_manager/ai_repair/ai_repair_settings_page.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
@@ -305,6 +308,12 @@ void main() {
           rule.scope?.isEmpty ?? true ? null : rule.scope,
       ], scopes);
       if (label != '所有書') {
+        // 各範圍從同樣的空清單開始，本地書在前兩次都是同一個範圍。
+        await tester.runAsync(
+          () => getIt<ReplaceRuleDao>().deleteManyByIds(
+            saved.map((rule) => rule.id),
+          ),
+        );
         await tester.tap(find.text('開'));
         await settle(tester, () => shown('開始找'));
       }
@@ -441,6 +450,40 @@ void main() {
     await leave(tester);
   });
 
+  testWidgets('沒有畫面 context 也能帶描述打開；手上有沒處理完的就回到那一次', (tester) async {
+    await show(tester, () => const SizedBox(), open: false);
+    final host = tester.state<NavigatorState>(find.byType(Navigator).first);
+    unawaited(openAiShelfAds(description: '去掉網址', navigator: host));
+    await settle(tester, () => shown(aiShelfAdsTitle));
+    expect(
+      tester.widget<AiShelfAdsPage>(find.byType(AiShelfAdsPage)).description,
+      '去掉網址',
+    );
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    run = starter((_, _) async => adsReply([adsNoticeRule]))(
+      description: '去掉閒話區',
+      bookUrls: const [],
+      preference: '',
+      service: (
+        baseUrl: 'https://ai.example/v1',
+        apiKey: 'k',
+        model: 'm',
+        effort: '',
+      ),
+    );
+    expect(aiShelfAdsRuns.adopt(run), isTrue);
+    run.start();
+    await settle(tester, () => run.isFinished);
+    unawaited(openAiShelfAds(description: '別的描述', navigator: host));
+    await settle(tester, () => shown('移除閒話區'));
+    expect(find.text('去掉閒話區'), findsOneWidget);
+    expect(find.text('別的描述'), findsNothing);
+    expect(find.text('已開啟上一次的找廣告，未送出新要求'), findsOneWidget);
+    await leave(tester);
+  });
+
   testWidgets('沒設定 AI 服務時引導去設定，不開始', (tester) async {
     final started = <Object?>[];
     await show(
@@ -506,5 +549,147 @@ void main() {
     await settle(tester, () => shown('開始找'));
     expect(aiShelfAdsRuns.canStartNew, isTrue);
     await leave(tester);
+  });
+  testWidgets('跳過已存在的同範圍規則，復原只拿掉這次新增的', (tester) async {
+    await show(
+      tester,
+      () => pageOf(
+        starter((_, _) async => adsReply([adsNoticeRule, adsPromoRule])),
+      ),
+      seed: () async => getIt<ReplaceRuleDao>().upsert(
+        ReplaceRule(
+          name: '舊規則',
+          pattern: adsNoticeRule['pattern']! as String,
+          scope: 'https://a.test',
+        ),
+      ),
+    );
+    await tester.tap(find.text('開始找'));
+    await settle(tester, () => shown('儲存 2 條'));
+    await tester.tap(find.text('儲存 2 條'));
+    await settle(tester, () => shown('復原'));
+    expect((await rules(tester)).map((rule) => rule.name), ['舊規則', '移除網址']);
+    await tester.tap(find.text('復原'));
+    await settle(tester, () => shown('已復原'));
+    expect((await rules(tester)).single.name, '舊規則');
+    await leave(tester);
+  });
+
+  testWidgets('書名的一部分也是另一本書名時，不誤套，能改選書源', (tester) async {
+    await show(
+      tester,
+      () => pageOf(starter((_, _) async => adsReply([adsNoticeRule]))),
+      seed: () async => getIt<BookDao>().upsertAll([
+        Book(
+          bookUrl: 'https://b.test/1',
+          origin: 'https://b.test',
+          name: '書鋪',
+          isInBookshelf: true,
+        ),
+      ]),
+    );
+    await tester.tap(find.text('開始找'));
+    await settle(tester, () => shown('套用範圍'));
+    await tester.tap(find.text('套用範圍'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('同名書'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('儲存 1 條'));
+    await settle(tester, () => !shown('儲存中…'));
+    expect(await rules(tester), isEmpty);
+    expect(find.textContaining('同名書會套到其他書'), findsOneWidget);
+    await tester.tap(find.text('套用範圍'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('同一書源'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('儲存 1 條'));
+    await settle(tester, () => shown('復原'));
+    expect((await rules(tester)).single.scope, 'https://a.test');
+    await leave(tester);
+  });
+
+  testWidgets('按下儲存就返回，交易完成仍可復原', (tester) async {
+    await show(
+      tester,
+      () => pageOf(starter((_, _) async => adsReply([adsNoticeRule]))),
+    );
+    await tester.tap(find.text('開始找'));
+    await settle(tester, () => shown('儲存 1 條'));
+    final hold = Completer<void>();
+    final dao = getIt<ReplaceRuleDao>();
+    final busy = dao.transaction(() => hold.future);
+    await tester.tap(find.text('儲存 1 條'));
+    await tester.pump();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    hold.complete();
+    await busy;
+    await settle(tester, () => shown('開'));
+    expect((await rules(tester)), hasLength(1));
+    expect(find.text('復原'), findsOneWidget);
+    await leave(tester);
+  });
+  testWidgets('第二條寫入失敗，第一條也不會留下，清單還在', (tester) async {
+    await show(
+      tester,
+      () => pageOf(
+        starter((_, _) async => adsReply([adsNoticeRule, adsPromoRule])),
+      ),
+      seed: () async => getIt<ReplaceRuleDao>().customStatement(
+        "CREATE TRIGGER fail_second BEFORE INSERT ON replace_rules WHEN NEW.name = '移除網址' BEGIN SELECT RAISE(ABORT, 'failed'); END",
+      ),
+    );
+    await tester.tap(find.text('開始找'));
+    await settle(tester, () => shown('儲存 2 條'));
+    await tester.tap(find.text('儲存 2 條'));
+    await tester.pump();
+    await settle(tester, () => shown('儲存 2 條'));
+    expect(await rules(tester), isEmpty);
+    expect(run.hasPendingResult, isTrue);
+    await leave(tester);
+  });
+  test('名稱含分號、書源網址有相同開頭、空白名稱不會擴大成其他書', () async {
+    await setUpApp();
+    await getIt<BookDao>().upsertAll([
+      Book(
+        bookUrl: 'https://a.test/1',
+        origin: 'https://a.test',
+        name: '山中',
+        isInBookshelf: true,
+      ),
+    ]);
+    final dao = getIt<ReplaceRuleDao>();
+    final save = AiShelfAdsSave(dao);
+    for (final (name, scope) in [
+      ('山中;書鋪', AiReplaceRuleScope.book),
+      ('另一部', AiReplaceRuleScope.source),
+      (' ', AiReplaceRuleScope.book),
+    ]) {
+      final session = AiShelfAdsSession(
+        description: '',
+        ask: (_, _) async => adsReply([adsNoticeRule]),
+        log: newLog(),
+        library: FakeShelfAdsLibrary(
+          books: [
+            AiShelfAdsBook(
+              bookUrl: 'https://a.test/list/2',
+              origin: 'https://a.test/list',
+              name: name,
+              sourceName: '甲',
+              isLocal: false,
+              chapters: sampleAdsBooks.first.chapters,
+            ),
+          ],
+        ),
+      );
+      await session.start();
+      expect(session.candidates.single.suggestion.isClean, isTrue);
+      final result = await save.save(session, session.candidates, scope);
+      expect(result.problem, contains(scope.label));
+      expect(result.ids, isEmpty);
+      expect(await dao.getAll(), isEmpty);
+      session.dispose();
+      await session.log.file();
+    }
   });
 }
