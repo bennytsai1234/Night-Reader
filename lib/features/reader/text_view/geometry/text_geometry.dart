@@ -6,6 +6,8 @@ import 'package:flutter/painting.dart';
 
 import 'package:night_reader/features/reader/layout/reader_layout_spec.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
+import 'package:night_reader/features/reader/viewport/reader_viewport_controller.dart'
+    show ReaderVisibleText;
 
 import '../core/text_view_types.dart';
 import '../measure/document_index.dart';
@@ -418,6 +420,110 @@ final class TextGeometry {
           contentHash: blocks.contentHash,
           displayText: blocks.displayText,
         );
+  }
+
+  /// 文件座標 [top]～[bottom] 之間整行看得到的字，一章一段、由前到後。上下
+  /// 邊切到的那一行、插圖與還沒排好的段落不算。
+  List<ReaderVisibleText> textWithin(double top, double bottom) {
+    final found = <ReaderVisibleText>[];
+    for (final key in _documentIndex.keysInRange(top, bottom)) {
+      final blocks = _blocksOf(key.chapterIndex);
+      final blockTop = _documentIndex.topOf(key);
+      final height = _documentIndex.extentOf(key);
+      if (blocks == null ||
+          blockTop == null ||
+          height == null ||
+          key.blockIndex >= blocks.blocks.length) {
+        continue;
+      }
+      final block = blocks.blocks[key.blockIndex];
+      if (block.isIllustration) continue;
+      final start = blockTop >= top
+          ? block.charRange.start
+          : _firstWholeLine(blocks, block, top - blockTop);
+      final end = blockTop + height <= bottom
+          ? block.charRange.end
+          : _firstCutLine(blocks, block, bottom - blockTop);
+      if (start == null || end == null || end <= start) continue;
+      final last = found.lastOrNull;
+      if (last != null && last.chapterIndex == key.chapterIndex) {
+        found.last = (
+          chapterIndex: last.chapterIndex,
+          contentHash: last.contentHash,
+          start: math.min(last.start, start),
+          end: math.max(last.end, end),
+        );
+      } else {
+        found.add((
+          chapterIndex: key.chapterIndex,
+          contentHash: blocks.contentHash,
+          start: start,
+          end: end,
+        ));
+      }
+    }
+    return found;
+  }
+
+  /// 行高含行距，邊緣切到不到這個比例時字還是完整的。
+  static const double _lineSlack = .2;
+
+  /// [block] 裡上緣在 [y]（這一塊的座標）以下的第一行，從第幾個字開始。
+  int? _firstWholeLine(ChapterBlocks blocks, ChapterBlock block, double y) {
+    final line = _lineOf(block, y);
+    if (line == null) return null;
+    final slack = (line.bottom - line.top) * _lineSlack;
+    return _lineStart(
+      blocks,
+      block,
+      line.top >= y - slack ? line.top : line.bottom,
+    );
+  }
+
+  /// [block] 裡下緣超過 [y]（這一塊的座標）的第一行，從第幾個字開始：之前
+  /// 的字都整行看得到。
+  int? _firstCutLine(ChapterBlocks blocks, ChapterBlock block, double y) {
+    final line = _lineOf(block, y);
+    if (line == null) return null;
+    final slack = (line.bottom - line.top) * _lineSlack;
+    return _lineStart(
+      blocks,
+      block,
+      line.bottom <= y + slack ? line.bottom : line.top,
+    );
+  }
+
+  /// [block] 在 [y] 這個高度的那一行，都是這一塊的座標。
+  ({double top, double bottom})? _lineOf(ChapterBlock block, double y) {
+    final entry = _paragraphCache.acquireEntry(block.key, _epoch);
+    if (entry == null) return null;
+    final line = _lineAt(entry.paragraph, y + entry.localTop);
+    if (line == null) return null;
+    return (
+      top: line.top - entry.localTop,
+      bottom: line.bottom - entry.localTop,
+    );
+  }
+
+  /// [block] 裡從 [y] 開始的那一行，行首是章內第幾個字；已經過了這一塊的
+  /// 最後一行時是這一塊的結尾。
+  int? _lineStart(ChapterBlocks blocks, ChapterBlock block, double y) {
+    final entry = _paragraphCache.acquireEntry(block.key, _epoch);
+    if (entry == null) return null;
+    final height = _documentIndex.extentOf(block.key) ?? 0;
+    if (y >= height - 1) return block.charRange.end;
+    final group = blocks.groupContaining(block.key);
+    final textMap = ParagraphTextMap.forBlocks(
+      group,
+      indentLength: indentCharsFor(group.first, _layoutSpec()),
+    );
+    final position = entry.paragraph.getPositionForOffset(
+      Offset(0, y + entry.localTop + 0.1),
+    );
+    return (group.first.charRange.start +
+            textMap.sourceOffsetForParagraphOffset(position.offset))
+        .clamp(block.charRange.start, block.charRange.end)
+        .toInt();
   }
 
   /// 長按點到的字：只接受真的落在字形上的點，縮排、段距、行尾空白與

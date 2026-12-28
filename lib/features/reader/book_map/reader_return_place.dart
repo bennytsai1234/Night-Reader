@@ -1,0 +1,106 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:night_reader/core/database/dao/chapter_trace_dao.dart';
+import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/book/book_chapter.dart';
+import 'package:night_reader/core/models/reading/return_place.dart';
+import 'package:night_reader/features/reader/features/bookmark/reader_bookmarks.dart'
+    show locationFromAnchor;
+import 'package:night_reader/features/reader/session/reader_location.dart';
+
+/// 原處：讀者跳走之前在讀的地方，地圖上點它就回去（ADR 0105）。
+///
+/// 只有讀者自己的跳轉才算，朗讀跟著走、同步進度與跳過付費章都不經過這裡。
+/// 連續跳時留著第一個；在新位置讀滿 [settledAfter] 後，下一次跳轉才換成新的。
+class ReaderReturnPlace {
+  ReaderReturnPlace({
+    required this._book,
+    required this._dao,
+    required this._chapterAt,
+    required this._find,
+  });
+
+  static const Duration settledAfter = Duration(minutes: 2);
+
+  final Book _book;
+  final ChapterTraceDao? _dao;
+  final BookChapter? Function(int index) _chapterAt;
+  final int? Function({required String url, required String title}) _find;
+
+  ReturnPlace? _place;
+  Duration _readSinceJump = Duration.zero;
+
+  /// 這次開書已經跳過或清掉：晚讀出來的舊紀錄不蓋掉它。
+  bool _touched = false;
+
+  /// 讀出上次留下的。
+  Future<void> load() async {
+    try {
+      final place = await _dao?.returnPlaceOf(_book.recordName, _book.author);
+      if (!_touched) _place = place;
+    } catch (error, stackTrace) {
+      AppLog.e('讀取原處失敗', error: error, stackTrace: stackTrace);
+    }
+  }
+
+  /// 原處在現在的目錄裡的位置；沒有跳走，或那一章已經對不上時是 null。
+  ReaderLocation? get location {
+    final place = _place;
+    if (place == null) return null;
+    final chapter = _find(url: place.chapterUrl, title: place.chapterTitle);
+    if (chapter == null) return null;
+    return locationFromAnchor(
+      place.anchor,
+      chapterIndex: chapter,
+      charOffset: place.charOffset,
+    );
+  }
+
+  /// 讀者從 [from] 跳到別處，而且跳成了。
+  void left(ReaderLocation from) {
+    final keep = _place != null && _readSinceJump < settledAfter;
+    _readSinceJump = Duration.zero;
+    if (keep) return;
+    final chapter = _chapterAt(from.chapterIndex);
+    if (chapter == null) return;
+    final place = ReturnPlace(
+      bookName: _book.recordName,
+      bookAuthor: _book.author,
+      chapterUrl: chapter.url,
+      chapterTitle: chapter.title,
+      chapterIndex: from.chapterIndex,
+      charOffset: from.charOffset,
+      anchor: jsonEncode(from.toJson()),
+    );
+    _change(place, (dao) => dao.setReturnPlace(place));
+  }
+
+  /// 在目前這裡又自己讀了 [time]。
+  void readFor(Duration time) => _readSinceJump += time;
+
+  /// 回到原處了。
+  void clear() {
+    if (_place == null) return;
+    _change(
+      null,
+      (dao) => dao.clearReturnPlace(_book.recordName, _book.author),
+    );
+  }
+
+  void _change(
+    ReturnPlace? place,
+    Future<void> Function(ChapterTraceDao) save,
+  ) {
+    _touched = true;
+    _place = place;
+    final dao = _dao;
+    if (dao == null) return;
+    unawaited(
+      save(dao).catchError((Object error, StackTrace stackTrace) {
+        AppLog.e('記下原處失敗', error: error, stackTrace: stackTrace);
+      }),
+    );
+  }
+}

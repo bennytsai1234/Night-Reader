@@ -1,0 +1,268 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/widgets.dart';
+import 'package:night_reader/features/reader/book_map/read_trace.dart';
+import 'package:night_reader/features/reader/book_map/reader_return_place.dart';
+import 'package:night_reader/features/reader/features/tts/reader_tts_segmenter.dart';
+import 'package:night_reader/features/reader/session/reader_location.dart';
+import 'package:night_reader/features/reader/session/reader_runtime.dart';
+import 'package:night_reader/features/reader/viewport/reader_viewport_controller.dart';
+
+typedef _Sample = ({Duration at, List<ReaderVisibleText> text});
+
+/// 看著閱讀畫面，把真的停留過的段落記進 [ReadTrace]（ADR 0105）。
+///
+/// 畫面動過或露出來時才開始計時，每 [_interval] 看一次畫面上有哪些字；連續
+/// [dwell] 都在畫面上的才算看過，所以快速甩過與預先排好的都不算。都記好、
+/// 畫面也沒再動就停下。選單、目錄、地圖或別頁蓋著，朗讀中，或 App 不在前景
+/// 時不看。寫資料庫等畫面停住一陣子才做。
+class ReadTraceRecorder {
+  ReadTraceRecorder({
+    required this._trace,
+    required this._returnPlace,
+    required this._viewport,
+    required this._runtime,
+    required this._isBlocked,
+  }) {
+    _lifecycle = AppLifecycleListener(onHide: _hide, onShow: _show);
+  }
+
+  static const Duration dwell = Duration(milliseconds: 800);
+  static const Duration _interval = Duration(milliseconds: 200);
+  static const Duration _saveAfter = Duration(seconds: 2);
+
+  final ReadTrace _trace;
+  final ReaderReturnPlace _returnPlace;
+  final ReaderViewportController _viewport;
+  final ReaderRuntime? Function() _runtime;
+
+  /// 正文被選單、目錄蓋著，或正在朗讀。
+  final bool Function() _isBlocked;
+  late final AppLifecycleListener _lifecycle;
+
+  Timer? _ticking;
+  Timer? _saving;
+
+  /// 開始看之後過了多久，照計時走了幾次算。
+  Duration _elapsed = Duration.zero;
+  final List<_Sample> _samples = [];
+
+  bool _covered = false;
+  bool _hidden = false;
+  bool _disposed = false;
+
+  /// 讀者自己在讀的時間，記給 [ReaderReturnPlace]。
+  final Stopwatch _reading = Stopwatch();
+
+  /// 別頁、面板或地圖蓋著整個閱讀頁。
+  set covered(bool value) {
+    if (_covered == value) return;
+    _covered = value;
+    wake();
+  }
+
+  /// 正文捲動了。
+  void moved() {
+    // 捲動途中不寫檔：等著要寫的重新等。
+    if (_saving case final saving?) {
+      saving.cancel();
+      _saving = null;
+      _saveSoon();
+    }
+    wake();
+  }
+
+  bool get _blocked => _covered || _hidden || _isBlocked();
+
+  /// 畫面可能不一樣了：捲動、換章、重排、蓋上或露出來。
+  void wake() {
+    if (_disposed) return;
+    if (_blocked) {
+      _rest();
+      _countReading(false);
+      return;
+    }
+    _countReading(true);
+    if (_ticking != null) return;
+    _saving?.cancel();
+    _saving = null;
+    _samples.clear();
+    _elapsed = Duration.zero;
+    _waited = 0;
+    // 可能正在建畫面：這一刻的事做完再看。
+    scheduleMicrotask(() {
+      if (_ticking != null && _samples.isEmpty) _look();
+    });
+    _ticking = Timer.periodic(_interval, (_) {
+      _elapsed += _interval;
+      _look();
+    });
+  }
+
+  void _look() {
+    final runtime = _runtime();
+    if (_blocked) return wake();
+    if (runtime == null ||
+        !runtime.state.hasStableWorld ||
+        runtime.pendingLocation != null) {
+      _samples.clear();
+      return _waitForText();
+    }
+    final text = _viewport.visibleText?.call() ?? const [];
+    if (text.isEmpty) {
+      _samples.clear();
+      return _waitForText();
+    }
+    _waited = 0;
+    _samples.add((at: _elapsed, text: text));
+    while (_samples.length > 1 && _samples[1].at <= _elapsed - dwell) {
+      _samples.removeAt(0);
+    }
+    if (_samples.first.at > _elapsed - dwell) return;
+    var stayed = _samples.first.text;
+    for (final sample in _samples.skip(1)) {
+      stayed = _common(stayed, sample.text);
+    }
+    for (final part in stayed) {
+      final content = runtime.repository.cachedContent(part.chapterIndex);
+      if (content == null || content.contentHash != part.contentHash) continue;
+      if (!_trace.isSeen(content, part.start, part.end)) {
+        _trace.mark(content, part.start, part.end);
+      }
+      _noticeReturn(part);
+    }
+    final still = _samples.every((sample) => _same(sample.text, text));
+    if (still) _rest();
+  }
+
+  /// 正文還沒排好或紙還蓋著：再等一下，太久（取不到正文）就停，畫面變了
+  /// 會再叫一次。
+  void _waitForText() {
+    if (_interval * ++_waited >= _patience) _rest();
+  }
+
+  static const Duration _patience = Duration(seconds: 10);
+  int _waited = 0;
+
+  /// 原處在畫面上停留過，就是回去了。
+  void _noticeReturn(ReaderVisibleText part) {
+    final place = _returnPlace.location;
+    if (place != null &&
+        place.chapterIndex == part.chapterIndex &&
+        place.charOffset >= part.start &&
+        place.charOffset < part.end) {
+      _returnPlace.clear();
+    }
+  }
+
+  /// 朗讀念完一句。
+  void heard(ReaderTtsSegment sentence) {
+    final content = _runtime()?.repository.cachedContent(sentence.chapterIndex);
+    if (content == null || _disposed) return;
+    _trace.mark(
+      content,
+      sentence.startCharOffset,
+      sentence.endCharOffset,
+      heard: true,
+    );
+    _saveSoon();
+  }
+
+  /// 不再看畫面，過一會兒把記下的寫進去。
+  void _rest() {
+    if (_ticking == null) return;
+    _ticking?.cancel();
+    _ticking = null;
+    _samples.clear();
+    _saveSoon();
+  }
+
+  void _saveSoon() {
+    if (_ticking != null) return;
+    _saving ??= Timer(_saveAfter, () {
+      _saving = null;
+      unawaited(_trace.flush());
+    });
+  }
+
+  void _countReading(bool reading) {
+    if (reading) {
+      _reading.start();
+    } else {
+      _reading.stop();
+      _countRead();
+    }
+  }
+
+  void _countRead() {
+    _returnPlace.readFor(_reading.elapsed);
+    _reading.reset();
+  }
+
+  /// 正在讀的地方，含前後原文；還沒排好正文時是 null。
+  ReaderLocation? whereReading() {
+    final runtime = _runtime();
+    if (runtime == null || !runtime.state.hasStableWorld) return null;
+    return runtime.captureVisibleLocation() ?? runtime.state.visibleLocation;
+  }
+
+  /// 讀者從 [jump] 跳到別處；跳成才記下離開的地方。
+  Future<bool> leaving(
+    Future<bool> Function() jump, {
+    ReaderLocation? from,
+  }) async {
+    final here = from ?? whereReading();
+    final landed = await jump();
+    if (landed && !_disposed && here != null) {
+      _countRead();
+      _returnPlace.left(here);
+      // 只跳一小段、離開的地方還看得到時，停留一下就會清掉。
+      wake();
+    }
+    return landed;
+  }
+
+  void _hide() {
+    _hidden = true;
+    wake();
+    unawaited(_trace.flush());
+  }
+
+  void _show() {
+    _hidden = false;
+    wake();
+  }
+
+  static List<ReaderVisibleText> _common(
+    List<ReaderVisibleText> a,
+    List<ReaderVisibleText> b,
+  ) => [
+    for (final x in a)
+      for (final y in b)
+        if (x.chapterIndex == y.chapterIndex &&
+            x.contentHash == y.contentHash &&
+            math.max(x.start, y.start) < math.min(x.end, y.end))
+          (
+            chapterIndex: x.chapterIndex,
+            contentHash: x.contentHash,
+            start: math.max(x.start, y.start),
+            end: math.min(x.end, y.end),
+          ),
+  ];
+
+  static bool _same(List<ReaderVisibleText> a, List<ReaderVisibleText> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  void dispose() {
+    _disposed = true;
+    _ticking?.cancel();
+    _saving?.cancel();
+    _lifecycle.dispose();
+  }
+}

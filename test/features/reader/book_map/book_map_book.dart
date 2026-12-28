@@ -7,10 +7,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
+import 'package:night_reader/core/database/dao/chapter_trace_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
+import 'package:night_reader/core/models/reading/chapter_trace.dart';
+import 'package:night_reader/core/models/reading/return_place.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
 
@@ -84,6 +87,19 @@ Future<void> openMapBook(
   });
   await pumpApp(tester);
   await openReader(tester, mapBookName);
+}
+
+/// 資料庫裡這本書看過、聽過的地方。
+Future<List<ChapterTrace>> traceRows(WidgetTester tester) async => (await tester
+    .runAsync(() => getIt<ChapterTraceDao>().getByBook(mapBookName, '佚名')))!;
+
+/// 資料庫裡這本書的原處。
+Future<ReturnPlace?> returnPlace(WidgetTester tester) async {
+  ReturnPlace? place;
+  await tester.runAsync(() async {
+    place = await getIt<ChapterTraceDao>().returnPlaceOf(mapBookName, '佚名');
+  });
+  return place;
 }
 
 Finder get bookMap => find.bySemanticsLabel('讀過的地圖');

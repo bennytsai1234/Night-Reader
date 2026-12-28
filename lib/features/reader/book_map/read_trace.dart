@@ -1,0 +1,288 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:night_reader/core/chinese/chinese_display.dart';
+import 'package:night_reader/core/database/dao/chapter_trace_dao.dart';
+import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/book/book_chapter.dart';
+import 'package:night_reader/core/models/book/toc_finder.dart';
+import 'package:night_reader/core/models/reading/chapter_trace.dart';
+import 'package:night_reader/core/models/reading/text_fingerprint.dart';
+import 'package:night_reader/core/models/reading/text_ranges.dart';
+import 'package:night_reader/features/reader/chapter/reader_content.dart';
+
+typedef _RowKey = (String url, String textId);
+
+/// 開著的這本書看過、聽過哪些地方（ADR 0105）。
+///
+/// 記的時候只改記憶體，[flush] 才寫資料庫，由 `ReadTraceRecorder` 挑畫面停住
+/// 的時候叫。同一章的正文和上次不同（換源、改替換規則、切換繁簡）時，先把舊
+/// 紀錄照每一段的字對過來；對不上的留在舊的那筆，不點亮也不刪。
+class ReadTrace extends ChangeNotifier {
+  ReadTrace({
+    required this._book,
+    required this._dao,
+    required this._chapters,
+    required this._chaptersRevision,
+    @visibleForTesting DateTime Function()? now,
+  }) : _now = now ?? DateTime.now;
+
+  final Book _book;
+  final ChapterTraceDao? _dao;
+  final List<BookChapter> Function() _chapters;
+
+  /// 目錄換過幾次；只有換過才重新對章。
+  final int Function() _chaptersRevision;
+  final DateTime Function() _now;
+
+  final Map<_RowKey, ChapterTrace> _rows = {};
+  final Set<_RowKey> _changed = {};
+  final Map<_RowKey, ChapterTrace> _gone = {};
+
+  /// 這次開書對過正文的章：正文的身分與它的紀錄。
+  final Map<int, ({String contentHash, _RowKey row})> _matched = {};
+
+  /// 還在對正文時記下的，對好再補上。
+  final Map<String, List<({int start, int end, bool heard})>> _waiting = {};
+
+  TocFinder? _toc;
+  int? _tocRevision;
+  Map<int, _RowKey> _current = const {};
+
+  Future<void>? _loading;
+  Future<void> _writing = Future.value();
+  bool _loaded = false;
+  bool _disposed = false;
+
+  bool get available => _dao != null;
+
+  /// 讀出這本書以前的紀錄；只讀一次。
+  Future<void> load() => _loading ??= _load();
+
+  Future<void> _load() async {
+    final dao = _dao;
+    if (dao == null) return;
+    try {
+      // 段落的指紋先折成簡體：字典還沒載好時算的，下次開書就對不上。
+      await ChineseDisplay.loaded;
+      for (final row in await dao.getByBook(_book.recordName, _book.author)) {
+        _rows[(row.chapterUrl, row.textId)] = row;
+      }
+    } catch (error, stackTrace) {
+      // 沒讀到就不記：照空的寫回去會蓋掉以前的。
+      AppLog.e('讀取看過的地方失敗', error: error, stackTrace: stackTrace);
+      return;
+    }
+    if (_disposed) return;
+    _loaded = true;
+    _toc = null;
+    notifyListeners();
+  }
+
+  /// 第 [chapter] 章現在的紀錄；沒讀過、或對不上現在的正文時是 null。
+  ChapterTrace? of(int chapter) {
+    _resolve();
+    return _rows[_current[chapter]];
+  }
+
+  /// 這一遍看過任何地方。
+  bool get hasSeen => _rows.values.any((row) => row.seen.isNotEmpty);
+
+  /// 書源給的 [url]、[title] 這一章在現在的目錄裡是第幾章。
+  int? find({required String url, required String title}) {
+    _resolve();
+    return _toc!.find(url: url, title: title);
+  }
+
+  /// 每一章現在該看哪一筆：最後讀到的那份正文。目錄換過才重算。
+  void _resolve() {
+    final revision = _chaptersRevision();
+    if (_toc != null && _tocRevision == revision) return;
+    if (_tocRevision != revision) _matched.clear();
+    _tocRevision = revision;
+    final toc = _toc = TocFinder(_chapters(), byPosition: _book.isLocal);
+    final current = <int, _RowKey>{};
+    for (final MapEntry(:key, value: row) in _rows.entries) {
+      final chapter = toc.find(url: row.chapterUrl, title: row.chapterTitle);
+      if (chapter == null) continue;
+      final other = _rows[current[chapter]];
+      if (other == null || other.updatedAt <= row.updatedAt) {
+        current[chapter] = key;
+      }
+    }
+    _current = current;
+  }
+
+  /// [content] 的第 [start]～[end] 個字看過了（[heard] 時是朗讀念過）。
+  void mark(ReaderContent content, int start, int end, {bool heard = false}) {
+    if (!available || _disposed || end <= start) return;
+    _resolve();
+    final matched = _matched[content.chapterIndex];
+    if (matched?.contentHash == content.contentHash) {
+      _add(matched!.row, start, end, heard: heard);
+      return;
+    }
+    final waiting = _waiting[content.contentHash];
+    if (waiting != null) {
+      waiting.add((start: start, end: end, heard: heard));
+      return;
+    }
+    _waiting[content.contentHash] = [(start: start, end: end, heard: heard)];
+    unawaited(_match(content));
+  }
+
+  /// [content] 的 [start]～[end] 這一遍已經看過。
+  bool isSeen(ReaderContent content, int start, int end) {
+    final matched = _matched[content.chapterIndex];
+    return matched?.contentHash == content.contentHash &&
+        (_rows[matched!.row]?.seen.covers(start, end) ?? false);
+  }
+
+  void _add(_RowKey key, int start, int end, {required bool heard}) {
+    final row = _rows[key];
+    if (row == null) return;
+    final range = TextRanges([(start, end)]);
+    final seen = heard ? row.seen : row.seen.union(range);
+    final next = row.copyWith(
+      seen: seen,
+      heard: (heard ? row.heard.union(range) : row.heard).minus(seen),
+      updatedAt: _now().millisecondsSinceEpoch,
+    );
+    if (next.seen == row.seen && next.heard == row.heard) return;
+    _rows[key] = next;
+    _changed.add(key);
+  }
+
+  /// 把這一章以前的紀錄接到現在的正文 [content]，再補上等著的。
+  Future<void> _match(ReaderContent content) async {
+    try {
+      await load();
+      if (!_loaded || _disposed) return;
+      _resolve();
+      final index = content.chapterIndex;
+      final toc = _toc!;
+      final chapter = toc.chapters.elementAtOrNull(index);
+      if (chapter == null || content.displayText.isEmpty) return;
+      final text = TextFingerprint.of(content.displayText);
+      final key = (chapter.url, text.id);
+      final earlier = [
+        for (final MapEntry(key: other, value: row) in _rows.entries)
+          if (other != key &&
+              toc.find(url: row.chapterUrl, title: row.chapterTitle) == index)
+            (other, row),
+      ];
+      final carried = <(_RowKey, ChapterTrace, bool)>[];
+      for (final (other, row) in earlier) {
+        final from = TextFingerprint.decode(await _dao!.paragraphsOf(row));
+        final seen = from.carry(row.seen, text);
+        final heard = from.carry(row.heard, text);
+        final before = from.carry(row.before, text);
+        carried.add((
+          other,
+          row.copyWith(
+            seen: seen.ranges,
+            heard: heard.ranges,
+            before: before.ranges,
+          ),
+          seen.complete && heard.complete && before.complete,
+        ));
+      }
+      // 讀指紋的期間目錄可能換了，或按了重刷。
+      if (_disposed || !identical(_toc, toc)) return;
+      final existing = _rows[key];
+      var seen = existing?.seen ?? TextRanges.empty;
+      var heard = existing?.heard ?? TextRanges.empty;
+      var before = existing?.before ?? TextRanges.empty;
+      for (final (_, row, _) in carried) {
+        seen = seen.union(row.seen);
+        heard = heard.union(row.heard);
+        before = before.union(row.before);
+      }
+      _rows[key] = ChapterTrace(
+        bookName: _book.recordName,
+        bookAuthor: _book.author,
+        chapterUrl: chapter.url,
+        textId: text.id,
+        chapterTitle: chapter.title,
+        chapterIndex: index,
+        textLength: content.displayText.length,
+        seen: seen,
+        heard: heard.minus(seen),
+        before: before,
+        paragraphs: text.encode(),
+        updatedAt: _now().millisecondsSinceEpoch,
+      );
+      // 有舊紀錄時就算一段都沒接到也要寫：下次打開地圖才知道舊的那筆已經
+      // 不是現在的正文。
+      if (carried.isNotEmpty) _changed.add(key);
+      for (final (other, _, complete) in carried) {
+        if (!complete) continue;
+        _changed.remove(other);
+        if (_rows.remove(other) case final row?) _gone[other] = row;
+      }
+      _gone.remove(key);
+      _current[index] = key;
+      _matched[index] = (contentHash: content.contentHash, row: key);
+      for (final part in _waiting[content.contentHash] ?? const []) {
+        _add(key, part.start, part.end, heard: part.heard);
+      }
+      notifyListeners();
+    } catch (error, stackTrace) {
+      AppLog.e('對照看過的地方失敗', error: error, stackTrace: stackTrace);
+    } finally {
+      _waiting.remove(content.contentHash);
+    }
+  }
+
+  /// 把記下的寫進資料庫。寫不成的留著，下一次再寫。
+  Future<void> flush() => _writing = _writing.then((_) => _flush());
+
+  Future<void> _flush() async {
+    final dao = _dao;
+    if (dao == null || _changed.isEmpty && _gone.isEmpty) return;
+    // 書名、作者可能剛被改過，寫在現在的身分底下。
+    ChapterTrace own(ChapterTrace row) =>
+        row.copyWith(bookName: _book.recordName, bookAuthor: _book.author);
+    final changed = {
+      for (final key in _changed)
+        if (_rows[key] case final row?) key: own(row),
+    };
+    final gone = Map.of(_gone);
+    _changed.clear();
+    _gone.clear();
+    try {
+      await dao.save(changed.values, gone: gone.values.map(own));
+    } catch (error, stackTrace) {
+      _changed.addAll(changed.keys);
+      for (final MapEntry(:key, :value) in gone.entries) {
+        if (!_rows.containsKey(key)) _gone[key] = value;
+      }
+      AppLog.e('寫入看過的地方失敗', error: error, stackTrace: stackTrace);
+    }
+  }
+
+  /// 重刷：這一遍看過的併進「以前看過」，從頭開始亮。寫不進去時丟出錯誤，
+  /// 畫面照舊。
+  Future<void> startOver() async {
+    final dao = _dao;
+    if (dao == null) return;
+    await load();
+    await flush();
+    final written = _writing.then(
+      (_) => dao.startOver(_book.recordName, _book.author),
+    );
+    _writing = written.catchError((_) {});
+    await written;
+    if (_disposed) return;
+    _rows.updateAll((_, row) => row.startOver());
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    unawaited(flush());
+    super.dispose();
+  }
+}

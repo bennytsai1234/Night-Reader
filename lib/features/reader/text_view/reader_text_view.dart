@@ -1395,10 +1395,17 @@ class _ReaderTextViewState extends State<ReaderTextView>
     widget.viewportController
       ?..dismissSelection = _dismissSelection
       ..isTextCovered = _isTextCovered
+      ..visibleText = _visibleText
       ..prepareForExit = _prepareForExit;
   }
 
   bool _isTextCovered() => _veilHoldsText;
+
+  List<ReaderVisibleText> _visibleText() {
+    final offset = _effectiveScrollOffset();
+    if (offset == null || !_textLaidOut || _veilHoldsText) return const [];
+    return _pipeline.geometry.textWithin(offset, offset + _viewportSize.height);
+  }
 
   /// 返回鍵：選字選單的「⋮」開著時先收回子選單，再按一次才清掉選取。
   bool _dismissSelection() {
@@ -1419,6 +1426,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
     if (controller.isTextCovered == _isTextCovered) {
       controller.isTextCovered = null;
     }
+    if (controller.visibleText == _visibleText) controller.visibleText = null;
     if (controller.prepareForExit == _prepareForExit) {
       controller.prepareForExit = null;
     }

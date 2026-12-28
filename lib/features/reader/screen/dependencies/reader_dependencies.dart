@@ -3,6 +3,7 @@ import 'package:night_reader/core/storage/books_in_use.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
+import 'package:night_reader/core/database/dao/chapter_trace_dao.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
@@ -26,6 +27,7 @@ class ReaderDependencies {
     ReplaceRuleDao? replaceDao,
     BookmarkDao? bookmarkDao,
     HighlightDao? highlightDao,
+    ChapterTraceDao? chapterTraceDao,
     BookSourceService? service,
     int Function()? currentChineseConvert,
     bool Function()? currentShowIllustrations,
@@ -50,6 +52,11 @@ class ReaderDependencies {
        highlightDao =
            highlightDao ??
            (getIt.isRegistered<HighlightDao>() ? getIt<HighlightDao>() : null),
+       chapterTraceDao =
+           chapterTraceDao ??
+           (getIt.isRegistered<ChapterTraceDao>()
+               ? getIt<ChapterTraceDao>()
+               : null),
        service = service ?? BookSourceService(),
        currentChineseConvert = currentChineseConvert ?? (() => 0),
        currentShowIllustrations = currentShowIllustrations ?? (() => false),
@@ -68,6 +75,9 @@ class ReaderDependencies {
   final ReplaceRuleDao? replaceDao;
   final BookmarkDao? bookmarkDao;
   final HighlightDao? highlightDao;
+
+  /// 讀過的地圖的紀錄；沒有時照樣看得到地圖，只是都不亮。
+  final ChapterTraceDao? chapterTraceDao;
   final BookSourceService service;
   final int Function() currentChineseConvert;
   final bool Function() currentShowIllustrations;

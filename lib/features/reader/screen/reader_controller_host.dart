@@ -7,6 +7,9 @@ import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/storage/book_storage_service.dart';
 import 'package:night_reader/core/storage/books_in_use.dart';
+import 'package:night_reader/features/reader/book_map/read_trace.dart';
+import 'package:night_reader/features/reader/book_map/read_trace_recorder.dart';
+import 'package:night_reader/features/reader/book_map/reader_return_place.dart';
 import 'package:night_reader/features/reader/screen/dependencies/reader_dependencies.dart';
 import 'package:night_reader/features/reader/screen/latest_only_scheduler.dart';
 import 'package:night_reader/features/reader/features/auto_page/reader_auto_page_controller.dart';
@@ -43,7 +46,7 @@ class ReaderControllerHost {
   }) {
     settings.addListener(_onSettingsChanged);
     menu.controlsVisible.addListener(_onMenuChanged);
-    _chapterPanelShown?.addListener(_syncAutoPagePause);
+    _chapterPanelShown?.addListener(_onChapterPanelShown);
     dependencies = ReaderDependencies(
       book: book,
       initialChapters: initialChapters,
@@ -60,6 +63,30 @@ class ReaderControllerHost {
       dao: dependencies.highlightDao,
       chapters: () => runtime?.chapters ?? initialChapters,
     );
+    readTrace = ReadTrace(
+      book: book,
+      dao: dependencies.chapterTraceDao,
+      chapters: () => runtime?.chapters ?? initialChapters,
+      chaptersRevision: () => runtime?.chapterRevision ?? -1,
+    );
+    returnPlace = ReaderReturnPlace(
+      book: book,
+      dao: dependencies.chapterTraceDao,
+      chapterAt: (index) => runtime?.chapterAt(index),
+      find: readTrace.find,
+    );
+    traceRecorder = ReadTraceRecorder(
+      trace: readTrace,
+      returnPlace: returnPlace,
+      viewport: viewportController,
+      runtime: () => runtime,
+      isBlocked: () =>
+          _retired ||
+          menu.controlsVisible.value ||
+          (_chapterPanelShown?.value ?? false) ||
+          (tts?.isPlaying ?? false),
+    );
+    unawaited(_noteOpenedElsewhere());
     bookStorageService = BookStorageService(
       bookDao: dependencies.bookDao,
       chapterDao: dependencies.chapterDao,
@@ -106,6 +133,11 @@ class ReaderControllerHost {
 
   /// 這本書的標註（正文上的底色與底線、目錄的標註分頁）。
   late final ReaderHighlights highlights;
+
+  /// 這本書看過、聽過哪些地方，與跳走之前在讀的地方（ADR 0105）。
+  late final ReadTrace readTrace;
+  late final ReaderReturnPlace returnPlace;
+  late final ReadTraceRecorder traceRecorder;
 
   /// 上次算書籤記號與標註落在哪一章時的目錄（章數、頭尾章節網址）；目錄
   /// 讀出來或換過才重算。
@@ -159,7 +191,28 @@ class ReaderControllerHost {
         highlights.refreshMarks();
       }
     }
+    traceRecorder.wake();
     _onChanged();
+  }
+
+  /// 讀出原處。從書籍詳情點章節或從書籤開書時，開之前讀到的地方也是原處。
+  Future<void> _noteOpenedElsewhere() async {
+    final target = openTarget;
+    final saved = ReaderOpenTarget.resume(book).location;
+    await opened;
+    await returnPlace.load();
+    final now = runtime?.state;
+    if (_retired ||
+        target == null ||
+        target.intent == ReaderOpenIntent.resume ||
+        saved.chapterIndex == 0 && saved.charOffset == 0 ||
+        now == null ||
+        !now.hasStableWorld) {
+      return;
+    }
+    returnPlace.left(saved);
+    // 還在那裡附近的話，停留一下就會清掉。
+    traceRecorder.wake();
   }
 
   /// 從選單推一整頁的期間（選單開始滑出起，到選單再打開為止）自動捲動
@@ -187,11 +240,17 @@ class ReaderControllerHost {
         (_chapterPanelShown?.value ?? false),
   );
 
+  void _onChapterPanelShown() {
+    _syncAutoPagePause();
+    traceRecorder.wake();
+  }
+
   /// 選單開關只改自動捲動的暫停，不通知閱讀頁：選單、收起手勢與正文的
   /// 點擊層各自聽 [ReaderMenuController.controlsVisible]。
   void _onMenuChanged() {
     if (menu.controlsVisible.value) _awayOverMenu = false;
     _syncAutoPagePause();
+    traceRecorder.wake();
   }
 
   /// 朗讀跟隨與自動捲動都會移動正文，同一時間只留一個：朗讀一開始播放
@@ -201,6 +260,7 @@ class ReaderControllerHost {
     final playing = tts?.isPlaying ?? false;
     if (playing && !_ttsWasPlaying) autoPage?.stop();
     _ttsWasPlaying = playing;
+    traceRecorder.wake();
     _onChanged();
   }
 
@@ -246,6 +306,7 @@ class ReaderControllerHost {
     final nextTts = ReaderTtsController(
       runtime: nextRuntime,
       followsReading: () => settings.ttsFollow,
+      onSentenceFinished: traceRecorder.heard,
     )..addListener(_onTtsChanged);
     final nextAutoPage = ReaderAutoPageController(
       runtime: nextRuntime,
@@ -467,7 +528,9 @@ class ReaderControllerHost {
   /// 寫回。呼叫前先 [flushProgress] 存好最後一次。
   void retire() {
     if (_retired) return;
+    unawaited(readTrace.flush());
     _retired = true;
+    traceRecorder.wake();
     runtime?.retire();
   }
 
@@ -475,6 +538,7 @@ class ReaderControllerHost {
   void resume() {
     if (!_retired) return;
     _retired = false;
+    traceRecorder.wake();
     runtime?.resume();
   }
 
@@ -522,9 +586,11 @@ class ReaderControllerHost {
 
   void dispose() {
     _lifecycleListener.dispose();
+    traceRecorder.dispose();
+    readTrace.dispose();
     settings.removeListener(_onSettingsChanged);
     menu.controlsVisible.removeListener(_onMenuChanged);
-    _chapterPanelShown?.removeListener(_syncAutoPagePause);
+    _chapterPanelShown?.removeListener(_onChapterPanelShown);
     autoPage?.removeListener(_onControllerChanged);
     tts?.removeListener(_onTtsChanged);
     runtime?.removeListener(_onControllerChanged);

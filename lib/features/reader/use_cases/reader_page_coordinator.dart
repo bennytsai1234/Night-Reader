@@ -22,6 +22,7 @@ import 'package:night_reader/features/reader/features/replace_rule/selection_sou
 import 'package:night_reader/features/reader/text_view/overlay/selection_service.dart';
 import 'package:night_reader/features/reader/chapter/reader_content.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
+import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/use_cases/coordinators/reader_chapter_navigation_resolver.dart';
 import 'package:night_reader/features/reader/screen/reader_controller_host.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_sheet.dart';
@@ -77,6 +78,9 @@ class ReaderPageCoordinator {
   /// 拖動條跨檔位的預覽跳轉防抖：快速滑過多個檔位時只跳最後停留者。
   static const Duration _scrubPreviewDebounce = Duration(milliseconds: 180);
   Timer? _scrubPreviewTimer;
+
+  /// 這次拖動進度條之前在讀的地方。
+  ReaderLocation? _scrubFrom;
 
   late final ReaderTtsHighlightFollower _ttsFollower;
 
@@ -147,17 +151,41 @@ class ReaderPageCoordinator {
       );
       return;
     }
-    await jumpToChapter(target);
+    await jumpToChapter(
+      target,
+      readingOn: delta > 0 && _atChapterEnd(runtime, current),
+    );
   }
 
-  /// [settled] 見 [ReaderRuntime.jumpToChapter]。
-  Future<void> jumpToChapter(int index, {Future<void>? settled}) async {
+  /// 第 [chapter] 章的結尾已經在畫面上：按下一章是接著讀，不是跳走。
+  bool _atChapterEnd(ReaderRuntime runtime, int chapter) {
+    final length = runtime.repository
+        .cachedContent(chapter)
+        ?.displayText
+        .length;
+    final visible = _host.viewportController.visibleText?.call() ?? const [];
+    return length != null &&
+        visible.any(
+          (part) =>
+              part.chapterIndex > chapter ||
+              part.chapterIndex == chapter && part.end >= length,
+        );
+  }
+
+  /// [settled] 見 [ReaderRuntime.jumpToChapter]。跳成了就記下離開的地方，
+  /// 地圖上回得去；[readingOn] 是接著往下讀，不記。
+  Future<void> jumpToChapter(
+    int index, {
+    Future<void>? settled,
+    bool readingOn = false,
+  }) async {
     final runtime = _host.runtime;
     if (runtime == null) return;
     final safeIndex = index
         .clamp(0, (runtime.chapterCount - 1).clamp(0, 1 << 20))
         .toInt();
-    await runtime.jumpToChapter(safeIndex, settled: settled);
+    Future<bool> jump() => runtime.jumpToChapter(safeIndex, settled: settled);
+    await (readingOn ? jump() : _host.traceRecorder.leaving(jump));
     if (runtime.state.visibleLocation.chapterIndex == safeIndex) {
       await _host.tts?.followManualJump();
     }
@@ -166,6 +194,8 @@ class ReaderPageCoordinator {
   /// 拖動中跨檔位的即時預覽：防抖後跳到該位置，但不寫進度——
   /// 進度只在放開（[commitChapterPercent]）時落盤。
   void previewChapterPercent(double percent) {
+    // 預覽會先把畫面帶走，離開的地方要在第一次預覽前記。
+    _scrubFrom ??= _host.traceRecorder.whereReading();
     _scrubPreviewTimer?.cancel();
     _scrubPreviewTimer = Timer(_scrubPreviewDebounce, () {
       unawaited(jumpToCurrentChapterPercent(percent, immediateSave: false));
@@ -176,7 +206,12 @@ class ReaderPageCoordinator {
   Future<void> commitChapterPercent(double percent) async {
     _scrubPreviewTimer?.cancel();
     _scrubPreviewTimer = null;
-    await jumpToCurrentChapterPercent(percent);
+    final from = _scrubFrom;
+    _scrubFrom = null;
+    await _host.traceRecorder.leaving(
+      () => jumpToCurrentChapterPercent(percent),
+      from: from,
+    );
     await _host.tts?.followManualJump();
   }
 
@@ -185,18 +220,18 @@ class ReaderPageCoordinator {
   /// 百分比以 displayText 字元比例換算 charOffset（與排版像素進度略有
   /// 出入，但單調且誤差可忽略）；percent 0 對齊章首（charOffset 0 +
   /// anchor offset 的 top-aligned 慣例）。
-  Future<void> jumpToCurrentChapterPercent(
+  Future<bool> jumpToCurrentChapterPercent(
     double percent, {
     bool immediateSave = true,
   }) async {
     final runtime = _host.runtime;
-    if (runtime == null || runtime.chapterCount <= 0) return;
+    if (runtime == null || runtime.chapterCount <= 0) return false;
     final chapterIndex = runtime.state.visibleLocation.chapterIndex
         .clamp(0, runtime.chapterCount - 1)
         .toInt();
     final ratio = (percent / 100).clamp(0.0, 1.0).toDouble();
     if (ratio <= 0) {
-      await runtime.jumpToLocation(
+      return runtime.jumpToLocation(
         ReaderLocation(
           chapterIndex: chapterIndex,
           charOffset: 0,
@@ -204,12 +239,11 @@ class ReaderPageCoordinator {
         ),
         immediateSave: immediateSave,
       );
-      return;
     }
     final content = await runtime.loadContentAt(chapterIndex);
     final length = content.displayText.length;
     final charOffset = (length * ratio).round().clamp(0, length).toInt();
-    await runtime.jumpToLocation(
+    return runtime.jumpToLocation(
       ReaderLocation(chapterIndex: chapterIndex, charOffset: charOffset),
       immediateSave: immediateSave,
     );
@@ -698,7 +732,9 @@ class ReaderPageCoordinator {
     final location = target.copyWith(
       visualOffsetPx: runtime.state.layoutSpec.anchorOffsetInViewport,
     );
-    await runtime.jumpToLocation(location, settled: settled);
+    await _host.traceRecorder.leaving(
+      () => runtime.jumpToLocation(location, settled: settled),
+    );
     if (runtime.state.visibleLocation.chapterIndex == location.chapterIndex) {
       await _host.tts?.followManualJump();
     }
