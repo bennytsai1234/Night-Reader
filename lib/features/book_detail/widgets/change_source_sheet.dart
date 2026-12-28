@@ -46,8 +46,8 @@ typedef OnSelectSource = Future<ChangeSourceOutcome> Function(
   SourceToc? toc,
 );
 
-/// 換到 [selected]：準備好、寫進資料庫，回傳換好的結果。網站搜不到、抓不到
-/// 時丟 [isSourceSwitchUnavailable] 認得的錯，面板寫出原因、留著讓人選別的。
+/// 換到 [selected]：準備好、寫進資料庫，回傳換好的結果。網站無法讀取
+/// 或本機儲存失敗時，面板顯示原因，保留清單供讀者重試。
 typedef SwitchToSource = Future<PreparedSourceSwitch> Function(
   SearchBook selected,
   SourceToc? toc,
@@ -189,7 +189,10 @@ class ChangeSourceSheet extends StatelessWidget {
               if (!isSourceSwitchUnavailable(error)) {
                 Error.throwWithStackTrace(error, stackTrace);
               }
-              return (success: false, message: failureMessage('換源', error));
+              return (
+                success: false,
+                message: failureMessage('換源', error, stackTrace),
+              );
             },
           );
         },
@@ -534,7 +537,10 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
       }
       if (mounted) {
         setState(
-          () => _notice = (message: failureMessage('借源', error), action: null),
+          () => _notice = (
+            message: failureMessage('借源', error, stackTrace),
+            action: null,
+          ),
         );
       }
     } finally {
@@ -694,7 +700,7 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
       if (!isSourceSwitchUnavailable(error)) {
         Error.throwWithStackTrace(error, stackTrace);
       }
-      final message = failureMessage('借源', error);
+      final message = failureMessage('借源', error, stackTrace);
       setState(
         () => _notice = (
           message: message,
