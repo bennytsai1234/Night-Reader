@@ -14,6 +14,7 @@ import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/core/sync/read_stats_sync.dart';
 import 'package:night_reader/features/book_detail/book_detail_page.dart';
+import 'package:night_reader/features/bookmarks/reading_history.dart';
 import 'package:night_reader/features/search/search_page.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
@@ -38,12 +39,13 @@ class ReadingStatsView extends StatefulWidget {
   State<ReadingStatsView> createState() => _ReadingStatsViewState();
 }
 
-typedef _Stats = ({List<_BookTime> records, int today, int week});
+typedef _Stats = ({ReadingHistory history, int today, int week});
 typedef _Version = ({int local, int synced, DateTime day});
 
 /// [ReadingStatsView] 最近一次讀統計的結果，由放它的頁面留著。
 class ReadingStatsMemory {
   _Stats? _stats;
+  final _expanded = <String>{};
   Object? _error;
   StreamSubscription<void>? _changes;
   int _local = 0;
@@ -80,6 +82,13 @@ class ReadingStatsMemory {
       final result = await _loadStats(now);
       // 快速切回或同步可能已經啟動更新的讀取，舊回覆不能覆蓋新資料。
       if (_pending?.version != version) return;
+      final history = result.history;
+      _expanded.removeWhere((period) => !history.earlier.containsKey(period));
+      if ((_stats?.history.isEmpty ?? true) &&
+          history.recent.isEmpty &&
+          history.earlier.isNotEmpty) {
+        _expanded.add(history.earlier.keys.first);
+      }
       _stats = result;
       _loaded = version;
       _error = null;
@@ -99,7 +108,7 @@ class ReadingStatsMemory {
     final records = await dao.getAllShow();
     final recent = await dao.recentTotals(now);
     final others = await _othersStats();
-    final books = <String, _BookTime>{
+    final books = <String, BookTime>{
       for (final record in records)
         record.bookName: (
           bookName: record.bookName,
@@ -119,8 +128,7 @@ class ReadingStatsMemory {
     }
     final (:today, :weekStart) = ReadRecordDao.recentDays(now);
     return (
-      records: books.values.toList()
-        ..sort((a, b) => b.lastRead.compareTo(a.lastRead)),
+      history: ReadingHistory(books.values, now: now),
       today: recent.today + others.secondsBetween(today, today),
       week: recent.week + others.secondsBetween(weekStart, today),
     );
@@ -138,9 +146,6 @@ class ReadingStatsMemory {
     }
   }
 }
-
-/// 一本書在所有手機上加起來讀了多久。
-typedef _BookTime = ({String bookName, int readTime, int lastRead});
 
 class _ReadingStatsViewState extends State<ReadingStatsView> {
   /// 這一段是在換頁進場中掛上的：還沒讀好時先畫骨架，讀好照骨架換場換上
@@ -283,8 +288,8 @@ class _ReadingStatsViewState extends State<ReadingStatsView> {
         children: [],
       );
     }
-    final records = stats.records;
-    if (records.isEmpty) {
+    final history = stats.history;
+    if (history.isEmpty) {
       return GroupedListView(
         empty: _state(
           context,
@@ -294,18 +299,6 @@ class _ReadingStatsViewState extends State<ReadingStatsView> {
       );
     }
 
-    final total = records.fold<int>(0, (sum, r) => sum + r.readTime);
-    bool isListened(_BookTime record) =>
-        BookSourceKind.splitRecordName(record.bookName).kind ==
-        BookSourceKind.audio;
-    final read = [
-      for (final record in records)
-        if (!isListened(record)) record,
-    ];
-    final listened = [
-      for (final record in records)
-        if (isListened(record)) record,
-    ];
     return GroupedListView(
       children: [
         GroupedSection(
@@ -314,47 +307,75 @@ class _ReadingStatsViewState extends State<ReadingStatsView> {
               child: _StatTiles([
                 _StatTile(label: '今天', seconds: stats.today),
                 _StatTile(label: '本週', seconds: stats.week),
-                _StatTile(label: '總計', seconds: total),
+                _StatTile(label: '總計', seconds: history.total),
               ]),
             ),
           ],
         ),
-        // 收聽時間算進上面的合計，書分「閱讀」「收聽」兩組（使用者
-        // 2026-11-09 在候選圖上選，ADR 0055）；沒聽過有聲書時照舊一組。
-        if (listened.isEmpty)
-          GroupedSection(
-            sliced: true,
-            children: [for (final record in read) _row(context, record)],
-          )
-        else ...[
-          if (read.isNotEmpty)
-            GroupedSection(
-              sliced: true,
-              children: [
-                const GroupedRow(title: '閱讀', heading: true),
-                for (final record in read) _row(context, record),
-              ],
-            ),
+        if (history.recent.isNotEmpty)
           GroupedSection(
             sliced: true,
             children: [
-              const GroupedRow(title: '收聽', heading: true),
-              for (final record in listened) _row(context, record),
+              if (history.earlier.isNotEmpty)
+                const GroupedRow(title: '最近在讀', heading: true),
+              for (final entry in history.recent)
+                _row(entry.book, subtitle: entry.label),
             ],
           ),
-        ],
+        if (history.earlier.isNotEmpty)
+          GroupedSection(
+            sliced: true,
+            children: [
+              for (final group in history.earlier.entries) ...[
+                _period(context, group.key, group.value.length),
+                if (widget.memory._expanded.contains(group.key))
+                  for (final book in group.value)
+                    Padding(
+                      padding: const EdgeInsetsDirectional.only(
+                        start: AppSpacing.lg,
+                      ),
+                      child: _row(book),
+                    ),
+              ],
+            ],
+          ),
       ],
     );
   }
 
-  /// 一本書一列：顯示時做繁簡轉換，和書架一致；找書仍用原文。同名的
-  /// 漫畫、有聲書書名後面帶記號（ADR 0053）。
-  Widget _row(BuildContext context, _BookTime record) => GroupedRow(
-    translateTitle: false,
-    title: context.zh(BookSourceKind.splitRecordName(record.bookName).name),
-    titleMark: _kindMark(record.bookName),
-    value: _formatDuration(record.readTime),
-    onTap: () => _openBook(record.bookName),
+  Widget _period(BuildContext context, String label, int count) {
+    final expanded = widget.memory._expanded;
+    final open = expanded.contains(label);
+    return Semantics(
+      expanded: open,
+      child: GroupedRow(
+        title: label,
+        value: '$count 本',
+        trailing: Icon(
+          open
+              ? Icons.keyboard_arrow_up_rounded
+              : Icons.keyboard_arrow_down_rounded,
+          size: 22,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
+        onTap: () => setState(() {
+          if (!expanded.remove(label)) expanded.add(label);
+        }),
+      ),
+    );
+  }
+
+  /// 只有畫面附近的書才轉換書名與時長。點開時仍用帶類別的原名。
+  Widget _row(BookTime book, {String? subtitle}) => Builder(
+    key: ValueKey(book.bookName),
+    builder: (context) => GroupedRow(
+      translateTitle: false,
+      title: context.zh(BookSourceKind.splitRecordName(book.bookName).name),
+      titleMark: _kindMark(book.bookName),
+      subtitle: subtitle,
+      value: _formatDuration(book.readTime),
+      onTap: () => _openBook(book.bookName),
+    ),
   );
 
   static String _formatDuration(int totalSeconds) {

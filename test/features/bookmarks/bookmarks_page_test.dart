@@ -413,6 +413,37 @@ void main() {
     await closePage(tester);
   });
 
+  testWidgets('舊紀錄的收展留到離開整頁，切去書籤再回來仍展開', (tester) async {
+    await recordReading(tester);
+    final now = DateTime.now();
+    await tester.runAsync(
+      () => readRecordDao.upsert(
+        ReadRecord(
+          id: 2,
+          bookName: '島上來信',
+          readTime: 900,
+          lastRead: DateTime(
+            now.year,
+            now.month,
+            now.day - 8,
+          ).millisecondsSinceEpoch,
+        ),
+      ),
+    );
+    await pumpPage(tester, const [], tab: null);
+    expect(find.text('島上來信'), findsNothing);
+    for (final label in ['1 週前', '書籤', '統計']) {
+      await tester.tap(find.text(label));
+      await settle(tester);
+    }
+    expect(find.text('島上來信'), findsOneWidget);
+    await closePage(tester);
+    await pumpPage(tester, const [], tab: null);
+    expect(find.text('島上來信'), findsNothing);
+    expect(find.text('1 週前'), findsOneWidget);
+    await closePage(tester);
+  });
+
   testWidgets('點下去下一幀頁面就推上來，先畫骨架，不轉圈', (tester) async {
     await openBookmarks(tester);
     await tester.pump();

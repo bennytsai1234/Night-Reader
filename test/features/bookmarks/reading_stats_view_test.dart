@@ -109,33 +109,91 @@ void main() {
     expect(find.text('山海經'), findsOneWidget);
   });
 
-  testWidgets('聽過有聲書時，書分成閱讀與收聽兩組，合計含收聽（ADR 0055）', (tester) async {
+  testWidgets('同名的書依最後使用時間排序，有聲書仍有獨立時長和耳機記號', (tester) async {
     final dao = ReadRecordDao(db);
+    final now = DateTime.now().millisecondsSinceEpoch;
     await tester.runAsync(() async {
       await dao.upsert(
-        ReadRecord(bookName: '長夜將盡', readTime: 600, lastRead: 3),
+        ReadRecord(bookName: '長夜將盡', readTime: 600, lastRead: now - 1000),
       );
       await dao.upsert(
-        ReadRecord(bookName: 'audio:長夜將盡', readTime: 1200, lastRead: 4),
+        ReadRecord(bookName: 'audio:長夜將盡', readTime: 1200, lastRead: now),
       );
     });
     await pumpPage(tester);
 
-    expect(find.text('閱讀'), findsOneWidget);
-    expect(find.text('收聽'), findsOneWidget);
+    expect(find.text('長夜將盡'), findsNWidgets(2));
+    expect(find.byIcon(Icons.headphones_outlined), findsOneWidget);
+    expect(find.text('最近在讀'), findsNothing);
+    expect(
+      tester.getTopLeft(find.text('20 分鐘')).dy,
+      lessThan(tester.getTopLeft(find.text('10 分鐘')).dy),
+    );
     expect(find.text('累積閱讀時間'), findsNothing);
     // 總計 30 分鐘：讀 10 加聽 20。
     expect(find.text('30 分鐘', findRichText: true), findsOneWidget);
   });
 
-  testWidgets('沒聽過有聲書時照舊一組', (tester) async {
+  testWidgets('只有舊紀錄時自動展開第一組，也能手動收合', (tester) async {
     await readTenMinutes(tester, '長夜將盡');
     await pumpPage(tester);
 
-    // 只有一組時不標「閱讀」「收聽」（卡片外不放小字，ADR 0076）。
     expect(find.text('長夜將盡'), findsOneWidget);
-    expect(find.text('閱讀'), findsNothing);
-    expect(find.text('收聽'), findsNothing);
+    final year = DateTime.fromMillisecondsSinceEpoch(3).year;
+    await tester.tap(find.text('$year 年'));
+    await tester.pumpAndSettle();
+    expect(find.text('長夜將盡'), findsNothing);
+    expect(find.text('1 本'), findsOneWidget);
+  });
+
+  testWidgets('別台重讀會把同一本移回最近，總計與已展開群組都保留', (tester) async {
+    final now = DateTime.now();
+    final dao = ReadRecordDao(db);
+    await tester.runAsync(() async {
+      for (final (name, days) in [('今日書', 0), ('舊書', 8), ('舊書二', 9)]) {
+        await dao.upsert(
+          ReadRecord(
+            bookName: name,
+            readTime: 600,
+            lastRead: DateTime(
+              now.year,
+              now.month,
+              now.day - days,
+            ).millisecondsSinceEpoch,
+          ),
+        );
+      }
+    });
+    await pumpPage(tester);
+    expect(find.text('最近在讀'), findsOneWidget);
+    expect(find.text('舊書'), findsNothing);
+    expect(find.text('2 本'), findsOneWidget);
+    await tester.tap(find.text('1 週前'));
+    await tester.pumpAndSettle();
+    expect(find.text('舊書'), findsOneWidget);
+    await tester.runAsync(
+      () => sync.apply({
+        'phone-b': SyncRecord(
+          time: 1,
+          data: {
+            'books': {
+              '舊書': {'t': 1200, 'l': now.millisecondsSinceEpoch},
+            },
+            'days': <String, int>{},
+          },
+        ),
+      }),
+    );
+    await settleIo(tester);
+    expect(find.text('舊書'), findsOneWidget);
+    expect(find.text('30 分鐘'), findsOneWidget);
+    expect(find.text('50 分鐘', findRichText: true), findsOneWidget);
+    expect(find.text('1 本'), findsOneWidget);
+    expect(find.text('舊書二'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('舊書')).dy,
+      lessThan(tester.getTopLeft(find.text('1 週前')).dy),
+    );
   });
 
   testWidgets('同步後重讀時不閃一格轉圈', (tester) async {
