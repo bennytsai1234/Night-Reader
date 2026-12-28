@@ -97,20 +97,30 @@ class _ReaderInterfaceSheetState extends State<_ReaderInterfaceSheet> {
 
 /// 正文風格選擇：改的是目前深淺的正文（紙與字），選單與 App 照「外觀與
 /// 主題」的介面風格不動，另一個深淺的正文也不動。色票顯示各風格在目前深淺
-/// 下的正文紙張與文字（含純黑）：紙色上一個正文字色的大「夜」。
+/// 下的正文紙張與文字（含純黑）：紙色上一個正文字色的大「夜」。深色多了
+/// 「燭光」「深夜」（[NightTextStyle]）。
 class _ReaderStyleSelector extends StatelessWidget
     implements GroupedSkeletonItem {
   const _ReaderStyleSelector();
 
   static const double _swatchSize = 52;
 
-  @override
-  GroupedItemShape skeletonShape(
-    BuildContext context, {
-    required double width,
-  }) {
+  /// 這一排在 [width] 裡的排法，元件與骨架共用。
+  ///
+  /// 每一格和 Row 裡的 Column 一樣寬：色票與名稱取較寬的（字級放大時名稱比
+  /// 色票寬），色票與名稱在格裡置中。放得下時格與格之間平分剩下的寬度，
+  /// 至少隔 sm；放不下時左右捲動。
+  static ({
+    List<GroupedItemShape> labels,
+    List<double> columns,
+    double gap,
+    bool scrolls,
+  })
+  _layoutOf(BuildContext context, double width) {
     final labels = [
-      for (final style in AppStyle.values)
+      for (final style in ReaderTextStyle.choicesFor(
+        StylePalette.of(context).brightness,
+      ))
         GroupedItemShape.text(
           context,
           style.label,
@@ -118,18 +128,38 @@ class _ReaderStyleSelector extends StatelessWidget
           width: double.infinity,
         ),
     ];
-    // 每一格和 Row 裡的 Column 一樣寬：色票與名稱取較寬的（字級放大時
-    // 「牛皮紙」比色票寬），色票與名稱在格裡置中；格與格之間照
-    // spaceBetween 平分剩下的寬度，至少隔 sm。
     final columns = [
       for (final label in labels) math.max(_swatchSize, label.width!),
     ];
     final content = columns.fold<double>(0, (sum, column) => sum + column);
-    final rowWidth = math.max(
-      width,
-      content + (columns.length - 1) * AppSpacing.sm,
+    final gaps = columns.length - 1;
+    final scrolls = content + gaps * AppSpacing.sm > width;
+    return (
+      labels: labels,
+      columns: columns,
+      gap: scrolls
+          ? _scrollingGap(width, columns.reduce(math.max))
+          : (width - content) / gaps,
+      scrolls: scrolls,
     );
-    final gap = (rowWidth - content) / (columns.length - 1);
+  }
+
+  /// 放不下時的間隔：平常是 sm；右緣剛好切在兩格之間、只露一點點或只切掉
+  /// 一點點時看不出後面還有，拉開到露出半格。[column] 是一格的寬。
+  static double _scrollingGap(double width, double column) {
+    const gap = AppSpacing.sm;
+    final shown = width % (column + gap);
+    if (shown >= column / 4 && shown <= column - gap) return gap;
+    final whole = (width - column / 2) ~/ (column + gap);
+    return whole == 0 ? gap : (width - column / 2) / whole - column;
+  }
+
+  @override
+  GroupedItemShape skeletonShape(
+    BuildContext context, {
+    required double width,
+  }) {
+    final (:labels, :columns, :gap, scrolls: _) = _layoutOf(context, width);
     return swatchRowShape(
       labels: labels,
       columns: columns,
@@ -145,49 +175,54 @@ class _ReaderStyleSelector extends StatelessWidget
     final scheme = Theme.of(context).colorScheme;
     // 寬度夠時色票平均分散；窄視窗（分割畫面等）放不下時改為左右捲動。
     return LayoutBuilder(
-      builder: (context, constraints) => SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minWidth: constraints.maxWidth),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            spacing: AppSpacing.sm,
-            children: [
-              for (final style in AppStyle.values)
-                _swatch(
-                  context,
-                  style,
-                  style.paletteFor(
-                    brightness,
-                    AppAccent.theme,
-                    pureBlack: themeSettings.pureBlack,
+      builder: (context, constraints) {
+        final layout = _layoutOf(context, constraints.maxWidth);
+        return SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minWidth: constraints.maxWidth),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              spacing: layout.scrolls ? layout.gap : AppSpacing.sm,
+              children: [
+                for (final style in ReaderTextStyle.choicesFor(brightness))
+                  _swatch(
+                    context,
+                    style,
+                    style.paletteFor(
+                      brightness,
+                      AppAccent.theme,
+                      pureBlack: themeSettings.pureBlack,
+                    ),
+                    selected: style == themeSettings.textStyleFor(brightness),
+                    scheme: scheme,
+                    // 和外觀設定頁一樣，新配色從點擊處像墨水一樣暈開。
+                    onTap: () {
+                      final current =
+                          style == themeSettings.textStyleFor(brightness);
+                      // 點的是跟著介面風格、正在顯示的那一個：配色不變，但記下
+                      // 這次選擇，之後換介面風格時正文留在這裡。
+                      if (current) {
+                        themeSettings.setTextStyle(brightness, style);
+                      }
+                      ThemeRevealScope.of(context).run(
+                        current: current,
+                        change: () =>
+                            themeSettings.setTextStyle(brightness, style),
+                      );
+                    },
                   ),
-                  selected: style == themeSettings.textStyleFor(brightness),
-                  scheme: scheme,
-                  // 和外觀設定頁一樣，新配色從點擊處像墨水一樣暈開。
-                  onTap: () {
-                    final current =
-                        style == themeSettings.textStyleFor(brightness);
-                    // 點的是跟著介面風格、正在顯示的那一個：配色不變，但記下
-                    // 這次選擇，之後換介面風格時正文留在這裡。
-                    if (current) themeSettings.setTextStyle(brightness, style);
-                    ThemeRevealScope.of(context).run(
-                      current: current,
-                      change: () =>
-                          themeSettings.setTextStyle(brightness, style),
-                    );
-                  },
-                ),
-            ],
+              ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
   Widget _swatch(
     BuildContext context,
-    AppStyle style,
+    ReaderTextStyle style,
     StylePalette palette, {
     required bool selected,
     required ColorScheme scheme,

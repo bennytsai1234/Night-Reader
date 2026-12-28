@@ -11,13 +11,76 @@ const _amber = Color(0xFFFFC857);
 const _citron = Color(0xFFE8C547);
 const _apricot = Color(0xFFF5A742);
 
+/// 夜間正文配色用的高亮：字比六種風格暗，螢光筆色疊上去會比字還亮。
+const _copper = Color(0xFFA87434);
+
 const _black = Color(0xFF000000);
+
+/// 正文風格：閱讀紙、正文字、頁首頁尾與高亮的配色從哪裡來。六種外觀風格
+/// （[AppStyle]）淺色、深色都能選，深色另有 [NightTextStyle]。
+abstract interface class ReaderTextStyle implements Enum {
+  String get label;
+
+  /// 這個深淺的配色；只有正文的欄位會用到（[StylePalette.withText]）。
+  StylePalette paletteFor(
+    Brightness brightness,
+    AppAccent accent, {
+    bool pureBlack = false,
+  });
+
+  /// 這個深淺選得到的正文風格，照色票的順序。
+  static List<ReaderTextStyle> choicesFor(Brightness brightness) => [
+    ...AppStyle.values,
+    if (brightness == Brightness.dark) ...NightTextStyle.values,
+  ];
+
+  /// 讀回保存的名稱；沒存過、認不得（例如較新的版本才有的）或這個深淺
+  /// 選不到的是 null，跟介面風格。
+  static ReaderTextStyle? fromStorage(String? value, Brightness brightness) =>
+      choicesFor(brightness).where((style) => style.name == value).firstOrNull;
+}
+
+/// 只給深色正文選的配色：純黑紙配暖黃字，字比六種風格暗。沒有自己的介面
+/// 配色，不在介面風格裡；紙本來就是純黑，不受「深色用純黑」影響。
+enum NightTextStyle implements ReaderTextStyle {
+  candle('燭光', text: Color(0xFFC2A671), info: Color(0xFF8F7A52)),
+  midnight('深夜', text: Color(0xFF96794A), info: Color(0xFF8C7145));
+
+  const NightTextStyle(this.label, {required this.text, required this.info});
+
+  @override
+  final String label;
+
+  /// 正文字色。
+  final Color text;
+
+  /// 頁首頁尾資訊的字色，比正文暗、對紙至少 4.5:1。
+  final Color info;
+
+  @override
+  StylePalette paletteFor(
+    Brightness brightness,
+    AppAccent accent, {
+    bool pureBlack = false,
+  }) {
+    assert(brightness == Brightness.dark, '夜間正文配色只有深色');
+    return AppStyle.plain
+        .paletteFor(Brightness.dark, accent, pureBlack: pureBlack)
+        .copyWith(
+          readerBackground: _black,
+          readerText: text,
+          readerInfo: info,
+          highlight: _copper,
+        );
+  }
+}
 
 /// 外觀風格：一套 App 介面、閱讀選單與閱讀正文的配色，各有淺色與深色。
 /// 使用者替淺色、深色各選一個介面風格（App 與閱讀選單），正文（紙與字）
-/// 可以另選一個，沒選時跟介面風格（[StylePalette.withText]）；再選強調色
-/// （[AppAccent]）與深色要不要純黑，不個別調色。
-enum AppStyle {
+/// 可以另選一個（[ReaderTextStyle]），沒選時跟介面風格
+/// （[StylePalette.withText]）；再選強調色（[AppAccent]）與深色要不要純黑，
+/// 不個別調色。
+enum AppStyle implements ReaderTextStyle {
   plain(
     '素色',
     light: StylePalette(
@@ -251,6 +314,7 @@ enum AppStyle {
 
   const AppStyle(this.label, {required this.light, required this.dark});
 
+  @override
   final String label;
   final StylePalette light;
   final StylePalette dark;
@@ -260,6 +324,7 @@ enum AppStyle {
 
   /// 實際套用的配色：主色換成強調色在這個深淺的顏色（[AppAccent.theme]
   /// 照風格），深色且 [pureBlack] 時底色換成純黑（[StylePalette.toPureBlack]）。
+  @override
   StylePalette paletteFor(
     Brightness brightness,
     AppAccent accent, {
@@ -346,7 +411,7 @@ typedef NoticeTones = ({Color page, Color paper, Color menu});
 ///
 /// 以 [ThemeExtension] 掛在 App 主題上：閱讀器與選單一律經 [StylePalette.of]
 /// 取色，和 App 介面同一個深淺；正文的欄位（紙、字、頁首頁尾、高亮）可以
-/// 來自另一個風格（[withText]）。
+/// 來自另一個正文風格（[withText]）。
 @immutable
 class StylePalette extends ThemeExtension<StylePalette> {
   const StylePalette({
