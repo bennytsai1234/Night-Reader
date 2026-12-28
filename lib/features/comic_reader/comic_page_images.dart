@@ -5,8 +5,12 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/comic/comic_chapter_files.dart';
 import 'package:night_reader/core/network/offline_failures.dart';
+import 'package:night_reader/shared/widgets/reader_image_decoder.dart';
+import 'package:pool/pool.dart';
 
 import 'comic_page_source.dart';
+
+typedef _DecodedPage = ({ui.Image image, double ratio});
 
 /// 一張圖照某個寬度解碼的身分。
 @immutable
@@ -73,6 +77,9 @@ class ComicPageImages {
   final Map<ComicImageKey, ui.Image> _ready = {};
   final Map<ComicImageKey, Object> _failed = {};
   final Set<ComicImageKey> _running = {};
+
+  /// 只有需要大幅縮小的原圖才輪流展開，避免幾張中間圖同時佔滿記憶體。
+  late final _largeImages = Pool(1);
 
   /// 不在畫面上時載不到的：不記成失敗、也不再排進預載，免得一再打書源；
   /// 捲進畫面時（[demand]、[want]）再試一次。
@@ -203,31 +210,34 @@ class ComicPageImages {
       _window.contains(key) || _listeners.containsKey(key);
 
   Future<void> _load(ComicImageKey key) async {
-    ui.Image? image;
+    _DecodedPage? decoded;
     Object? failure;
     try {
-      image = await _decode(key);
+      decoded = await _decode(key);
     } catch (error) {
       failure = error;
     }
     _running.remove(key);
-    if (_disposed) {
-      image?.dispose();
+    if (_disposed || !_needed(key)) {
+      decoded?.image.dispose();
+      _pump();
       return;
     }
-    if (image != null) {
+    if (decoded != null) {
+      final image = decoded.image;
       offline?.cleared(key);
-      if (_needed(key)) {
-        _ready[key] = image;
-        _heldBytes += _bytesOf(image);
-        if (_heldBytes > _peakBytes) _peakBytes = _heldBytes;
-        if (image.width > 0) onSize?.call(key, image.height / image.width);
-      } else {
-        image.dispose();
-      }
+      _ready[key] = image;
+      _heldBytes += _bytesOf(image);
+      if (_heldBytes > _peakBytes) _peakBytes = _heldBytes;
+      onSize?.call(key, decoded.ratio);
+    } else if (failure == null) {
+      // 等圖時移出範圍，略過解碼。這時已經又捲回來，就重新排入。
+      want(key);
+      _pump();
+      return;
     } else if (_visible.contains(key) && _listeners.containsKey(key)) {
       // 在畫面上、有人在畫：讀者看得到，記成失敗，給「重試」。
-      _failed[key] = failure!;
+      _failed[key] = failure;
       offline?.failed(key, network: isNetworkFailure(failure));
     } else {
       // 畫面外（含已經建好元件、還沒捲到的）：當作預載失敗，捲到時再試。
@@ -238,25 +248,30 @@ class ComicPageImages {
     _pump();
   }
 
-  Future<ui.Image> _decode(ComicImageKey key) async {
+  Future<_DecodedPage?> _decode(ComicImageKey key) async {
     final bytes = await source.bytesOf(
       key.chapterIndex,
       key.page,
       refresh: _refresh.remove(key),
     );
-    // 緩衝交給 instantiateImageCodecWithSize 之後由它釋放。
-    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
-    final codec = await ui.instantiateImageCodecWithSize(
-      buffer,
-      getTargetSize: (width, height) => width > key.width
-          ? ui.TargetImageSize(width: key.width)
-          : const ui.TargetImageSize(),
+    if (_disposed || !_needed(key)) return null;
+    final decoder = await ReaderImageDecoder.open(
+      await ui.ImmutableBuffer.fromUint8List(bytes),
+      maxWidth: key.width,
     );
     try {
-      // 只取第一格：漫畫的 GIF 幾乎都是靜態圖。
-      return (await codec.getNextFrame()).image;
+      Future<_DecodedPage?> firstFrame() async {
+        if (_disposed || !_needed(key)) return null;
+        // 只取第一格：漫畫的 GIF 幾乎都是靜態圖。
+        final frame = await decoder.codec.getNextFrame();
+        return (image: frame.image, ratio: decoder.aspectRatio);
+      }
+
+      return decoder.large
+          ? await _largeImages.withResource(firstFrame)
+          : await firstFrame();
     } finally {
-      codec.dispose();
+      decoder.codec.dispose();
     }
   }
 

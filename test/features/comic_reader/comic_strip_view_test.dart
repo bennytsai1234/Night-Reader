@@ -424,6 +424,33 @@ void main() {
     expect(harness.last.fraction, closeTo(0.5, 0.001));
   });
 
+  testWidgets('長條圖先縮小再畫，接回進度、轉螢幕都照原圖比例', (tester) async {
+    const width = 73;
+    const height = 9301;
+    final harness = _Harness(
+      FakeComicSource(
+        pagesPerChapter: 1,
+        width: width,
+        height: height,
+        knownSizes: false,
+      ),
+      chapters: 1,
+    );
+    await harness.pump(tester, initialFraction: 0.5);
+    for (final screen in [_screen, const Size(800, 400)]) {
+      tester.view.physicalSize = screen;
+      await _settle(tester);
+      final picture = tester.widget<RawImage>(find.byType(RawImage));
+      expect(picture.image!.height, lessThanOrEqualTo(8192));
+      expect(picture.height, closeTo(screen.width * height / width, 0.5));
+      expect(
+        _scrollPixels(tester),
+        closeTo(screen.width * height / width / 2, 0.5),
+      );
+      expect(harness.last.fraction, closeTo(0.5, 0.001));
+    }
+  });
+
   testWidgets('轉螢幕、改視窗寬度：圖照新寬度變高，畫面頂端仍是同一張的同一成', (tester) async {
     final harness = _Harness(
       FakeComicSource(pagesPerChapter: 20, width: 60, height: 60),
