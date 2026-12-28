@@ -30,6 +30,69 @@ Animation<double> tabIndicator(WidgetTester tester) {
 }
 
 void main() {
+  testWidgets('切分頁不重算書籤和標註所在章節，資料變更仍會更新', (tester) async {
+    final chapters = [
+      for (var i = 0; i < 200; i++) BookChapter(url: '/c/$i', title: '第$i章'),
+    ];
+    final current = ValueNotifier(0);
+    final marks = ValueNotifier([
+      Bookmark(id: 1, bookName: '雨城', chapterIndex: 1, excerpt: '第一個記號'),
+    ]);
+    final notes = ValueNotifier([
+      Highlight(id: 2, bookName: '雨城', chapterIndex: 2, quote: '第一個標註'),
+    ]);
+    addTearDown(current.dispose);
+    addTearDown(marks.dispose);
+    addTearDown(notes.dispose);
+    var markCalls = 0;
+    var noteCalls = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ReaderChaptersDrawer(
+            chapters: chapters,
+            currentChapter: current,
+            titleFor: (index) => chapters[index].title,
+            onChapterTap: (_) {},
+            bookmarks: marks,
+            highlights: notes,
+            bookmarkChapters: (items) {
+              markCalls++;
+              return [for (final item in items) item.chapterIndex];
+            },
+            highlightChapters: (items) {
+              noteCalls++;
+              return [for (final item in items) item.chapterIndex];
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.drag(find.text('第2章'), const Offset(0, -320));
+    await tester.pumpAndSettle();
+    final first = find.byType(Scrollable).first;
+    final offset = tester.state<ScrollableState>(first).position.pixels;
+    expect(offset, greaterThan(0));
+    final before = (markCalls, noteCalls);
+    for (final tab in ['書籤', '標註', '目錄']) {
+      await tester.tap(find.text(tab));
+      await tester.pumpAndSettle();
+    }
+    expect((markCalls, noteCalls), before);
+    expect(tester.state<ScrollableState>(first).position.pixels, offset);
+    marks.value = [
+      Bookmark(id: 3, bookName: '雨城', chapterIndex: 3, excerpt: '新的記號'),
+    ];
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('書籤'));
+    await tester.pumpAndSettle();
+    expect(find.text('新的記號'), findsOneWidget);
+    expect(find.text('第3章'), findsOneWidget);
+    expect(markCalls, before.$1 + 1);
+    expect(noteCalls, before.$2);
+  });
+
   testWidgets('paid chapters not bought yet show a lock, except the current '
       'one, which keeps its check mark', (tester) async {
     final chapters = [

@@ -8,6 +8,7 @@ import 'package:night_reader/features/reader/features/menu/reader_top_menu.dart'
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 import 'package:night_reader/features/reader/screen/reader_page.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
+import 'package:night_reader/shared/widgets/screen_dim.dart';
 
 import '../../support/app_harness.dart';
 import '../../support/glass_motion.dart';
@@ -207,7 +208,7 @@ void main() {
     await tearDownApp(tester);
   });
 
-  testWidgets('亮度條拖進加暗段時疊上黑層，正文不重掛', (tester) async {
+  testWidgets('亮度條拖進加暗段時整個 App 蓋上一層黑，正文不重掛', (tester) async {
     setUpPhone(tester);
     await tester.runAsync(() async {
       await setUpApp();
@@ -218,6 +219,17 @@ void main() {
     await rest(tester);
     await tester.tapAt(const Offset(196, 420));
     await rest(tester);
+
+    // 黑色畫在 Navigator 外面，面板、選單與提示都在它底下。
+    final dim = find.ancestor(
+      of: find.byType(Navigator).first,
+      matching: find.byType(ScreenDim),
+    );
+    expect(dim, findsOneWidget);
+    final dimLayer = find
+        .descendant(of: dim, matching: find.byType(CustomPaint))
+        .last;
+    expect(dimLayer, paintsNothing);
 
     final rect = tester.getRect(find.byType(ReaderBrightnessBar));
     final text = tester.state(find.byType(ReaderTextView));
@@ -232,20 +244,17 @@ void main() {
     }
     await gesture.up();
     await tester.pump();
-    expect(
-      tester
-          .widgetList<ColoredBox>(find.byType(ColoredBox))
-          .where(
-            (box) => box.color.a > 0 && box.color.toARGB32() & 0xFFFFFF == 0,
-          ),
-      isNotEmpty,
-      reason: '拉到加暗段疊上一層黑',
-    );
+    expect(dimLayer, paints..rect(), reason: '拉到加暗段疊上一層黑');
     expect(
       identical(tester.state(find.byType(ReaderTextView)), text),
       isTrue,
       reason: '跨過加暗段那條線時正文不重掛',
     );
+
+    await tester.tap(find.text('排版'));
+    await rest(tester);
+    expect(find.text('更多排版設定'), findsOneWidget);
+    expect(dimLayer, paints..rect(), reason: '打開面板時黑色還在');
     await tearDownApp(tester);
   });
 }

@@ -96,7 +96,7 @@ private enum UserAgentReader {
       .setStreamHandler(BatteryStreamHandler())
     // reader_device 只實作螢幕常亮。挖孔高度不實作：iOS 隱藏狀態列時安全區域不變，
     // Flutter 的上緣內距已經是穩定值。視窗亮度不實作：iOS 只能改整台裝置的亮度，
-    // 離開 App 也不會恢復，閱讀器因此在 iOS 不顯示亮度條。
+    // 離開 App 也不會恢復，閱讀器因此在 iOS 只疊黑變暗。
     FlutterMethodChannel(name: "night_reader/reader_device", binaryMessenger: messenger)
       .setMethodCallHandler { call, result in
         guard call.method == "setKeepScreenOn" else {
