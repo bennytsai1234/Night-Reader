@@ -145,6 +145,9 @@ class _HeldRows extends Fake implements Selectable<QueryRow> {
 
 class _TocSettings extends ChangeNotifier implements SettingsProvider {
   @override
+  List<String> get mineWords => const [];
+
+  @override
   bool hideUnreadChapterTitles = true;
 
   @override

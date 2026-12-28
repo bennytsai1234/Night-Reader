@@ -55,43 +55,81 @@ void main() {
     addTearDown(db.close);
   }
 
-  test('upgrading adds the two tables and keeps the books', () async {
-    final dir = await Directory.systemTemp.createTemp('nr-trace');
-    addTearDown(() => dir.delete(recursive: true));
-    final file = File('${dir.path}/app.db');
-    final current = AppDatabase.forTesting(NativeDatabase(file));
-    await current.bookDao.upsert(
-      Book(
-        bookUrl: 'https://a.test/b',
-        name: '夜航',
-        chapterIndex: 40,
-        isInBookshelf: true,
-      ),
-    );
-    await current.close();
+  // 26 之前的一路升上來會先經過 27（開頭指紋，ADR 0103）；27 的那張表已經
+  // 在了，不能再建也不能清掉。
+  for (final version in [23, 26, 27]) {
+    test('upgrading from schema $version adds the two tables and keeps '
+        'the books', () async {
+      final dir = await Directory.systemTemp.createTemp('nr-trace');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/app.db');
+      final current = AppDatabase.forTesting(NativeDatabase(file));
+      await current.bookDao.upsert(
+        Book(
+          bookUrl: 'https://a.test/b',
+          name: '夜航',
+          chapterIndex: 40,
+          isInBookshelf: true,
+        ),
+      );
+      await current.readBookPrintDao.acknowledge('夜航', '某人');
+      await current.close();
 
-    db = AppDatabase.forTesting(
-      NativeDatabase(
-        file,
-        setup: (raw) => raw
-          ..execute('DROP TABLE chapter_traces')
-          ..execute('DROP TABLE return_places')
-          ..execute('PRAGMA user_version = 26'),
-      ),
-    );
-    addTearDown(db.close);
+      db = AppDatabase.forTesting(
+        NativeDatabase(
+          file,
+          setup: (raw) {
+            raw
+              ..execute('DROP TABLE chapter_traces')
+              ..execute('DROP TABLE return_places');
+            if (version < 27) raw.execute('DROP TABLE read_book_prints');
+            raw.execute('PRAGMA user_version = $version');
+          },
+        ),
+      );
+      addTearDown(db.close);
 
-    expect((await db.bookDao.getByUrl('https://a.test/b'))!.chapterIndex, 40);
-    expect(
-      await db.chapterTraceDao.getAll(),
-      isEmpty,
-      reason: '讀到一半的舊書不從進度反推看過哪些',
+      expect((await db.bookDao.getByUrl('https://a.test/b'))!.chapterIndex, 40);
+      expect(
+        await db.chapterTraceDao.getAll(),
+        isEmpty,
+        reason: '讀到一半的舊書不從進度反推看過哪些',
+      );
+      await db.chapterTraceDao.save([
+        trace(seen: [(0, 10)]),
+      ]);
+      await db.chapterTraceDao.setReturnPlace(place('夜航', '某人'));
+      expect((await db.chapterTraceDao.getAll()).single.seen.list, [(0, 10)]);
+      expect(
+        await db.readBookPrintDao.getAll(),
+        hasLength(version < 27 ? 0 : 1),
+      );
+    });
+  }
+
+  test('clearing the reading records clears the marks and the place', () async {
+    open();
+    await db.chapterTraceDao.save([
+      trace(seen: [(0, 10)]),
+    ]);
+    await db.chapterTraceDao.setReturnPlace(place('夜航', '某人'));
+    await db.readRecordDao.clearAll();
+    expect(await db.chapterTraceDao.getAll(), isEmpty);
+    expect(await db.chapterTraceDao.returnPlaceOf('夜航', '某人'), isNull);
+  });
+
+  test('a rename synced from another device takes the marks along', () async {
+    open();
+    await db.bookDao.upsert(
+      Book(bookUrl: 'https://a.test/b', name: '夜航', author: '某人'),
     );
     await db.chapterTraceDao.save([
       trace(seen: [(0, 10)]),
     ]);
     await db.chapterTraceDao.setReturnPlace(place('夜航', '某人'));
-    expect((await db.chapterTraceDao.getAll()).single.seen.list, [(0, 10)]);
+    await db.bookDao.renameBook('https://a.test/b', name: '新名', author: '某人');
+    expect((await db.chapterTraceDao.getAll()).single.bookName, '新名');
+    expect((await db.chapterTraceDao.returnPlaceOf('新名', '某人')), isNotNull);
   });
 
   test('a book reads back its own marks, without the fingerprints', () async {

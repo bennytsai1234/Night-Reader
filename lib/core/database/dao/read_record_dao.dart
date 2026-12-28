@@ -241,10 +241,13 @@ class ReadRecordDao extends DatabaseAccessor<AppDatabase>
     );
   }
 
-  Future<void> clearAll() async {
+  Future<void> clearAll() => transaction(() async {
     await delete(readRecords).go();
     await delete(readDays).go();
-  }
+    await delete(attachedDatabase.readBookPrints).go();
+    await delete(attachedDatabase.chapterTraces).go();
+    await delete(attachedDatabase.returnPlaces).go();
+  });
 
   Future<List<ReadRecord>> getAllShow() {
     return (select(readRecords)..orderBy([

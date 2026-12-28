@@ -8711,6 +8711,283 @@ extension AiFindRecordToInsertable on AiFindRecord {
   }
 }
 
+class $ReadBookPrintsTable extends ReadBookPrints
+    with TableInfo<$ReadBookPrintsTable, ReadBookPrint> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ReadBookPrintsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _bookNameMeta = const VerificationMeta(
+    'bookName',
+  );
+  @override
+  late final GeneratedColumn<String> bookName = GeneratedColumn<String>(
+    'bookName',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _bookAuthorMeta = const VerificationMeta(
+    'bookAuthor',
+  );
+  @override
+  late final GeneratedColumn<String> bookAuthor = GeneratedColumn<String>(
+    'bookAuthor',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _printMeta = const VerificationMeta('print');
+  @override
+  late final GeneratedColumn<Uint8List> print = GeneratedColumn<Uint8List>(
+    'print',
+    aliasedName,
+    false,
+    type: DriftSqlType.blob,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _readAtMeta = const VerificationMeta('readAt');
+  @override
+  late final GeneratedColumn<int> readAt = GeneratedColumn<int>(
+    'readAt',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _acknowledgedMeta = const VerificationMeta(
+    'acknowledged',
+  );
+  @override
+  late final GeneratedColumn<bool> acknowledged = GeneratedColumn<bool>(
+    'acknowledged',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("acknowledged" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    bookName,
+    bookAuthor,
+    print,
+    readAt,
+    acknowledged,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'read_book_prints';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ReadBookPrint> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('bookName')) {
+      context.handle(
+        _bookNameMeta,
+        bookName.isAcceptableOrUnknown(data['bookName']!, _bookNameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_bookNameMeta);
+    }
+    if (data.containsKey('bookAuthor')) {
+      context.handle(
+        _bookAuthorMeta,
+        bookAuthor.isAcceptableOrUnknown(data['bookAuthor']!, _bookAuthorMeta),
+      );
+    }
+    if (data.containsKey('print')) {
+      context.handle(
+        _printMeta,
+        print.isAcceptableOrUnknown(data['print']!, _printMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_printMeta);
+    }
+    if (data.containsKey('readAt')) {
+      context.handle(
+        _readAtMeta,
+        readAt.isAcceptableOrUnknown(data['readAt']!, _readAtMeta),
+      );
+    }
+    if (data.containsKey('acknowledged')) {
+      context.handle(
+        _acknowledgedMeta,
+        acknowledged.isAcceptableOrUnknown(
+          data['acknowledged']!,
+          _acknowledgedMeta,
+        ),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {bookName, bookAuthor};
+  @override
+  ReadBookPrint map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ReadBookPrint(
+      bookName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}bookName'],
+      )!,
+      bookAuthor: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}bookAuthor'],
+      )!,
+      print: attachedDatabase.typeMapping.read(
+        DriftSqlType.blob,
+        data['${effectivePrefix}print'],
+      )!,
+      readAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}readAt'],
+      )!,
+      acknowledged: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}acknowledged'],
+      )!,
+    );
+  }
+
+  @override
+  $ReadBookPrintsTable createAlias(String alias) {
+    return $ReadBookPrintsTable(attachedDatabase, alias);
+  }
+}
+
+class ReadBookPrintsCompanion extends UpdateCompanion<ReadBookPrint> {
+  final Value<String> bookName;
+  final Value<String> bookAuthor;
+  final Value<Uint8List> print;
+  final Value<int> readAt;
+  final Value<bool> acknowledged;
+  final Value<int> rowid;
+  const ReadBookPrintsCompanion({
+    this.bookName = const Value.absent(),
+    this.bookAuthor = const Value.absent(),
+    this.print = const Value.absent(),
+    this.readAt = const Value.absent(),
+    this.acknowledged = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ReadBookPrintsCompanion.insert({
+    required String bookName,
+    this.bookAuthor = const Value.absent(),
+    required Uint8List print,
+    this.readAt = const Value.absent(),
+    this.acknowledged = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : bookName = Value(bookName),
+       print = Value(print);
+  static Insertable<ReadBookPrint> custom({
+    Expression<String>? bookName,
+    Expression<String>? bookAuthor,
+    Expression<Uint8List>? print,
+    Expression<int>? readAt,
+    Expression<bool>? acknowledged,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (bookName != null) 'bookName': bookName,
+      if (bookAuthor != null) 'bookAuthor': bookAuthor,
+      if (print != null) 'print': print,
+      if (readAt != null) 'readAt': readAt,
+      if (acknowledged != null) 'acknowledged': acknowledged,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ReadBookPrintsCompanion copyWith({
+    Value<String>? bookName,
+    Value<String>? bookAuthor,
+    Value<Uint8List>? print,
+    Value<int>? readAt,
+    Value<bool>? acknowledged,
+    Value<int>? rowid,
+  }) {
+    return ReadBookPrintsCompanion(
+      bookName: bookName ?? this.bookName,
+      bookAuthor: bookAuthor ?? this.bookAuthor,
+      print: print ?? this.print,
+      readAt: readAt ?? this.readAt,
+      acknowledged: acknowledged ?? this.acknowledged,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (bookName.present) {
+      map['bookName'] = Variable<String>(bookName.value);
+    }
+    if (bookAuthor.present) {
+      map['bookAuthor'] = Variable<String>(bookAuthor.value);
+    }
+    if (print.present) {
+      map['print'] = Variable<Uint8List>(print.value);
+    }
+    if (readAt.present) {
+      map['readAt'] = Variable<int>(readAt.value);
+    }
+    if (acknowledged.present) {
+      map['acknowledged'] = Variable<bool>(acknowledged.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ReadBookPrintsCompanion(')
+          ..write('bookName: $bookName, ')
+          ..write('bookAuthor: $bookAuthor, ')
+          ..write('print: $print, ')
+          ..write('readAt: $readAt, ')
+          ..write('acknowledged: $acknowledged, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class _$ReadBookPrintInsertable implements Insertable<ReadBookPrint> {
+  ReadBookPrint _object;
+  _$ReadBookPrintInsertable(this._object);
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    return ReadBookPrintsCompanion(
+      bookName: Value(_object.bookName),
+      bookAuthor: Value(_object.bookAuthor),
+      print: Value(_object.print),
+      readAt: Value(_object.readAt),
+      acknowledged: Value(_object.acknowledged),
+    ).toColumns(false);
+  }
+}
+
+extension ReadBookPrintToInsertable on ReadBookPrint {
+  _$ReadBookPrintInsertable toInsertable() {
+    return _$ReadBookPrintInsertable(this);
+  }
+}
+
 class $ChapterTracesTable extends ChapterTraces
     with TableInfo<$ChapterTracesTable, ChapterTrace> {
   @override
@@ -9633,6 +9910,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $BookmarksTable bookmarks = $BookmarksTable(this);
   late final $HighlightsTable highlights = $HighlightsTable(this);
   late final $AiFindRecordsTable aiFindRecords = $AiFindRecordsTable(this);
+  late final $ReadBookPrintsTable readBookPrints = $ReadBookPrintsTable(this);
   late final $ChapterTracesTable chapterTraces = $ChapterTracesTable(this);
   late final $ReturnPlacesTable returnPlaces = $ReturnPlacesTable(this);
   late final BookDao bookDao = BookDao(this as AppDatabase);
@@ -9658,6 +9936,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final BookmarkDao bookmarkDao = BookmarkDao(this as AppDatabase);
   late final HighlightDao highlightDao = HighlightDao(this as AppDatabase);
   late final AiFindDao aiFindDao = AiFindDao(this as AppDatabase);
+  late final ReadBookPrintDao readBookPrintDao = ReadBookPrintDao(
+    this as AppDatabase,
+  );
   late final ChapterTraceDao chapterTraceDao = ChapterTraceDao(
     this as AppDatabase,
   );
@@ -9683,6 +9964,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     bookmarks,
     highlights,
     aiFindRecords,
+    readBookPrints,
     chapterTraces,
     returnPlaces,
   ];
@@ -15441,6 +15723,221 @@ typedef $$AiFindRecordsTableProcessedTableManager =
       AiFindRecord,
       PrefetchHooks Function()
     >;
+typedef $$ReadBookPrintsTableCreateCompanionBuilder =
+    ReadBookPrintsCompanion Function({
+      required String bookName,
+      Value<String> bookAuthor,
+      required Uint8List print,
+      Value<int> readAt,
+      Value<bool> acknowledged,
+      Value<int> rowid,
+    });
+typedef $$ReadBookPrintsTableUpdateCompanionBuilder =
+    ReadBookPrintsCompanion Function({
+      Value<String> bookName,
+      Value<String> bookAuthor,
+      Value<Uint8List> print,
+      Value<int> readAt,
+      Value<bool> acknowledged,
+      Value<int> rowid,
+    });
+
+class $$ReadBookPrintsTableFilterComposer
+    extends Composer<_$AppDatabase, $ReadBookPrintsTable> {
+  $$ReadBookPrintsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get bookName => $composableBuilder(
+    column: $table.bookName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get bookAuthor => $composableBuilder(
+    column: $table.bookAuthor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<Uint8List> get print => $composableBuilder(
+    column: $table.print,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get readAt => $composableBuilder(
+    column: $table.readAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get acknowledged => $composableBuilder(
+    column: $table.acknowledged,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ReadBookPrintsTableOrderingComposer
+    extends Composer<_$AppDatabase, $ReadBookPrintsTable> {
+  $$ReadBookPrintsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get bookName => $composableBuilder(
+    column: $table.bookName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get bookAuthor => $composableBuilder(
+    column: $table.bookAuthor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<Uint8List> get print => $composableBuilder(
+    column: $table.print,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get readAt => $composableBuilder(
+    column: $table.readAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get acknowledged => $composableBuilder(
+    column: $table.acknowledged,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ReadBookPrintsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $ReadBookPrintsTable> {
+  $$ReadBookPrintsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get bookName =>
+      $composableBuilder(column: $table.bookName, builder: (column) => column);
+
+  GeneratedColumn<String> get bookAuthor => $composableBuilder(
+    column: $table.bookAuthor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<Uint8List> get print =>
+      $composableBuilder(column: $table.print, builder: (column) => column);
+
+  GeneratedColumn<int> get readAt =>
+      $composableBuilder(column: $table.readAt, builder: (column) => column);
+
+  GeneratedColumn<bool> get acknowledged => $composableBuilder(
+    column: $table.acknowledged,
+    builder: (column) => column,
+  );
+}
+
+class $$ReadBookPrintsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $ReadBookPrintsTable,
+          ReadBookPrint,
+          $$ReadBookPrintsTableFilterComposer,
+          $$ReadBookPrintsTableOrderingComposer,
+          $$ReadBookPrintsTableAnnotationComposer,
+          $$ReadBookPrintsTableCreateCompanionBuilder,
+          $$ReadBookPrintsTableUpdateCompanionBuilder,
+          (
+            ReadBookPrint,
+            BaseReferences<_$AppDatabase, $ReadBookPrintsTable, ReadBookPrint>,
+          ),
+          ReadBookPrint,
+          PrefetchHooks Function()
+        > {
+  $$ReadBookPrintsTableTableManager(
+    _$AppDatabase db,
+    $ReadBookPrintsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ReadBookPrintsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ReadBookPrintsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$ReadBookPrintsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> bookName = const Value.absent(),
+                Value<String> bookAuthor = const Value.absent(),
+                Value<Uint8List> print = const Value.absent(),
+                Value<int> readAt = const Value.absent(),
+                Value<bool> acknowledged = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ReadBookPrintsCompanion(
+                bookName: bookName,
+                bookAuthor: bookAuthor,
+                print: print,
+                readAt: readAt,
+                acknowledged: acknowledged,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String bookName,
+                Value<String> bookAuthor = const Value.absent(),
+                required Uint8List print,
+                Value<int> readAt = const Value.absent(),
+                Value<bool> acknowledged = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ReadBookPrintsCompanion.insert(
+                bookName: bookName,
+                bookAuthor: bookAuthor,
+                print: print,
+                readAt: readAt,
+                acknowledged: acknowledged,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$ReadBookPrintsTable, ReadBookPrint>(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $ReadBookPrintsTable,
+                    ReadBookPrint
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ReadBookPrintsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $ReadBookPrintsTable,
+      ReadBookPrint,
+      $$ReadBookPrintsTableFilterComposer,
+      $$ReadBookPrintsTableOrderingComposer,
+      $$ReadBookPrintsTableAnnotationComposer,
+      $$ReadBookPrintsTableCreateCompanionBuilder,
+      $$ReadBookPrintsTableUpdateCompanionBuilder,
+      (
+        ReadBookPrint,
+        BaseReferences<_$AppDatabase, $ReadBookPrintsTable, ReadBookPrint>,
+      ),
+      ReadBookPrint,
+      PrefetchHooks Function()
+    >;
 typedef $$ChapterTracesTableCreateCompanionBuilder =
     ChapterTracesCompanion Function({
       required String bookName,
@@ -16108,6 +16605,8 @@ class $AppDatabaseManager {
       $$HighlightsTableTableManager(_db, _db.highlights);
   $$AiFindRecordsTableTableManager get aiFindRecords =>
       $$AiFindRecordsTableTableManager(_db, _db.aiFindRecords);
+  $$ReadBookPrintsTableTableManager get readBookPrints =>
+      $$ReadBookPrintsTableTableManager(_db, _db.readBookPrints);
   $$ChapterTracesTableTableManager get chapterTraces =>
       $$ChapterTracesTableTableManager(_db, _db.chapterTraces);
   $$ReturnPlacesTableTableManager get returnPlaces =>

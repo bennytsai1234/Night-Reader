@@ -24,6 +24,7 @@ import '../models/reading/highlight.dart';
 import '../models/reading/return_place.dart';
 import '../models/reading/text_ranges.dart';
 import '../models/cookie.dart';
+import '../models/reading/read_book_print.dart';
 import '../models/reading/read_record.dart';
 import '../models/cache.dart';
 import '../models/search/search_book.dart';
@@ -40,6 +41,7 @@ import 'dao/highlight_dao.dart';
 import 'dao/replace_rule_dao.dart';
 import 'dao/search_history_dao.dart';
 import 'dao/cookie_dao.dart';
+import 'dao/read_book_print_dao.dart';
 import 'dao/read_record_dao.dart';
 import 'dao/cache_dao.dart';
 import 'dao/search_book_dao.dart';
@@ -68,6 +70,7 @@ part 'app_database.g.dart';
     Bookmarks,
     Highlights,
     AiFindRecords,
+    ReadBookPrints,
     ChapterTraces,
     ReturnPlaces,
   ],
@@ -88,6 +91,7 @@ part 'app_database.g.dart';
     BookmarkDao,
     HighlightDao,
     AiFindDao,
+    ReadBookPrintDao,
     ChapterTraceDao,
   ],
 )
@@ -299,6 +303,11 @@ class AppDatabase extends _$AppDatabase {
       }
       if (from < 26) {
         await _createBookMaintenance();
+      }
+      if (from < 27) {
+        // 讀過的小說的開頭指紋（ADR 0103）。書架上讀過的由背景補算
+        // （`recordShelfOpenings`）。
+        await m.createTable(readBookPrints);
       }
       if (from < 28) {
         // 看過、聽過的地方與跳走前的位置（ADR 0105）。以前沒有記，從現在

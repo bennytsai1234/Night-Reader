@@ -19,6 +19,9 @@ class ReaderReadTimeScope extends StatefulWidget {
   final Book book;
   final Widget child;
 
+  static ReaderReadTimeController? maybeOf(BuildContext context) =>
+      context.findAncestorStateOfType<_ReaderReadTimeScopeState>()?._controller;
+
   @override
   State<ReaderReadTimeScope> createState() => _ReaderReadTimeScopeState();
 }

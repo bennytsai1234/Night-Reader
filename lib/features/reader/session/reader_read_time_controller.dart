@@ -1,7 +1,8 @@
+import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/database/dao/read_record_dao.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 
-class ReaderReadTimeController {
+class ReaderReadTimeController extends ChangeNotifier {
   ReaderReadTimeController({
     required this.bookName,
     required this.readRecordDao,
@@ -18,9 +19,16 @@ class ReaderReadTimeController {
   Future<void> _writeTail = Future<void>.value();
   bool _closed = false;
 
+  /// 尚未寫入閱讀統計的這一段。離開前景、鎖定或被別頁蓋住時沒有在讀。
+  Duration? get currentPeriod {
+    final started = _startedAt;
+    return started == null ? null : _now().difference(started);
+  }
+
   void start() {
     if (_closed || _startedAt != null) return;
     _startedAt = _now();
+    notifyListeners();
   }
 
   Future<void> stop() async {
@@ -29,6 +37,7 @@ class ReaderReadTimeController {
     if (startedAt == null) return;
 
     _startedAt = null;
+    notifyListeners();
     final stoppedAt = _now();
     if (stoppedAt.difference(startedAt).inSeconds <= 0) return;
 
@@ -45,6 +54,7 @@ class ReaderReadTimeController {
     await stop();
     _closed = true;
     await _writeTail;
+    dispose();
   }
 
   Future<void> _persist(DateTime startedAt, DateTime stoppedAt) async {

@@ -15,6 +15,9 @@ import 'package:flutter/foundation.dart';
 import 'package:logger/logger.dart';
 
 import 'core/constant/prefer_key.dart';
+import 'core/backup/backup_service.dart';
+import 'core/download/download_service.dart';
+import 'core/sync/sync_service.dart';
 import 'core/app_update/app_update_installer.dart';
 import 'core/fonts/app_font.dart';
 import 'core/input/native_touch.dart';
@@ -53,6 +56,7 @@ import 'core/diagnostics/app_log_service.dart';
 import 'core/source_switch/auto_source_switch.dart';
 import 'core/background_work/background_work.dart';
 import 'core/platform/continue_shortcut.dart';
+import 'core/read_books/read_book_recognizer.dart';
 import 'core/storage/book_storage_service.dart';
 import 'core/diagnostics/crash_handler.dart';
 import 'core/startup/startup_retry_gate.dart';
@@ -338,7 +342,11 @@ void _runPostLaunchTasks() {
       ),
     );
   }
-  unawaited(_pruneStoredBooks());
+  unawaited(
+    _pruneStoredBooks().then(
+      (_) => recordShelfOpeningsQuietly(_canRecordOpening),
+    ),
+  );
   unawaited(PunctuationInk.onLaunchSettled());
   // 進搜尋頁的第一幀就畫得出過去的找書與搜尋紀錄。
   unawaited(SearchProvider.prefetchHistory());
@@ -354,6 +362,22 @@ void _runPostLaunchTasks() {
       AutoSourceSwitch.instance.onLaunchSettled,
     ),
   );
+}
+
+/// 補記排在讀者的傳輸工作後面。退到背景就停，下次啟動略過已記好的。
+Future<bool> _canRecordOpening() async {
+  while (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+    final downloads = DownloadService();
+    if (!BackupService().isWriting &&
+        !SyncService.instance.status.value.running &&
+        !downloads.isDownloading &&
+        !downloads.isScheduling &&
+        downloads.activeTaskUrls.isEmpty) {
+      return true;
+    }
+    await Future<void>.delayed(const Duration(seconds: 1));
+  }
+  return false;
 }
 
 /// 用上次存下的手機瀏覽器標識，之後讀到新的就存起來（[WebViewUserAgent]）。

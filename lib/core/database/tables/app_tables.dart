@@ -14,6 +14,7 @@ import '../../models/replace_rule.dart';
 import '../../models/source/book_source.dart';
 import '../../models/book/book_group.dart';
 import '../../models/cookie.dart';
+import '../../models/reading/read_book_print.dart';
 import '../../models/reading/read_record.dart';
 import '../../models/cache.dart';
 import '../../models/search/search_book.dart';
@@ -549,6 +550,22 @@ class ReadDays extends Table {
 
   @override
   Set<Column> get primaryKey => {bookName, day};
+}
+
+// ───────────── ReadBookPrints ─────────────
+/// 讀過的小說的開頭指紋（[ReadBookPrint]，ADR 0103）。
+@UseRowClass(ReadBookPrint, generateInsertable: true)
+class ReadBookPrints extends Table {
+  TextColumn get bookName => text().named('bookName')();
+  TextColumn get bookAuthor =>
+      text().named('bookAuthor').withDefault(const Constant(''))();
+  BlobColumn get print => blob()();
+  IntColumn get readAt =>
+      integer().named('readAt').withDefault(const Constant(0))();
+  BoolColumn get acknowledged => boolean().withDefault(const Constant(false))();
+
+  @override
+  Set<Column> get primaryKey => {bookName, bookAuthor};
 }
 
 // ───────────── Cache ─────────────

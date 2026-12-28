@@ -26,6 +26,7 @@ import 'package:night_reader/features/reader/features/menu/reader_menu_style.dar
 import 'package:night_reader/features/reader/features/menu/reader_top_menu.dart';
 import 'package:night_reader/features/reader/screen/reader_controller_host.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
+import 'package:night_reader/features/reader/session/reader_read_time_scope.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart'
     show PumpState;
@@ -180,8 +181,7 @@ class _ReaderBookMapState extends State<ReaderBookMap>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _pageOnTop = ModalRoute.isCurrentOf(context) ?? true;
-    _syncCovered();
+    widget.host.traceRecorder.readTime = ReaderReadTimeScope.maybeOf(context);
     final screen = MediaQuery.sizeOf(context);
     if (_scene case final scene?) {
       if (screen != _screen) {
@@ -196,12 +196,8 @@ class _ReaderBookMapState extends State<ReaderBookMap>
     _screen = screen;
   }
 
-  /// 閱讀頁上面沒有別頁、面板或提示框。
-  bool _pageOnTop = true;
-
-  /// 正文被地圖或別頁蓋著時，不算在看。
-  void _syncCovered() =>
-      widget.host.traceRecorder.covered = !_pageOnTop || _scene != null;
+  /// 正文被地圖蓋著時，不算在看。
+  void _syncCovered() => widget.host.traceRecorder.covered = _scene != null;
 
   void _onTraceChanged() {
     final scene = _scene;

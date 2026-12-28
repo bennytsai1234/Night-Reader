@@ -6,6 +6,7 @@ import 'package:night_reader/features/reader/book_map/read_trace.dart';
 import 'package:night_reader/features/reader/book_map/reader_return_place.dart';
 import 'package:night_reader/features/reader/features/tts/reader_tts_segmenter.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
+import 'package:night_reader/features/reader/session/reader_read_time_controller.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/viewport/reader_viewport_controller.dart';
 
@@ -15,8 +16,8 @@ typedef _Sample = ({Duration at, List<ReaderVisibleText> text});
 ///
 /// 畫面動過或露出來時才開始計時，每 [_interval] 看一次畫面上有哪些字；連續
 /// [dwell] 都在畫面上的才算看過，所以快速甩過與預先排好的都不算。都記好、
-/// 畫面也沒再動就停下。選單、目錄、地圖或別頁蓋著，朗讀中，或 App 不在前景
-/// 時不看。寫資料庫等畫面停住一陣子才做。
+/// 畫面也沒再動就停下。選單、目錄或地圖蓋著、朗讀中，或閱讀時間沒有在計
+/// （[readTime]）時不看。寫資料庫等畫面停住一陣子才做。
 class ReadTraceRecorder {
   ReadTraceRecorder({
     required this._trace,
@@ -25,7 +26,8 @@ class ReadTraceRecorder {
     required this._runtime,
     required this._isBlocked,
   }) {
-    _lifecycle = AppLifecycleListener(onHide: _hide, onShow: _show);
+    // 退到背景後可能不會再回來：手上的先寫進去。
+    _lifecycle = AppLifecycleListener(onHide: () => unawaited(_trace.flush()));
   }
 
   static const Duration dwell = Duration(milliseconds: 800);
@@ -49,13 +51,26 @@ class ReadTraceRecorder {
   final List<_Sample> _samples = [];
 
   bool _covered = false;
-  bool _hidden = false;
   bool _disposed = false;
 
   /// 讀者自己在讀的時間，記給 [ReaderReturnPlace]。
   final Stopwatch _reading = Stopwatch();
 
-  /// 別頁、面板或地圖蓋著整個閱讀頁。
+  /// 閱讀時間的計時。離開前景、鎖定或被別頁蓋住時它停著，這裡也不算在看。
+  ReaderReadTimeController? _readTime;
+  set readTime(ReaderReadTimeController? value) {
+    if (identical(_readTime, value)) return;
+    _readTime?.removeListener(wake);
+    _readTime = value?..addListener(wake);
+    wake();
+  }
+
+  bool get _away => switch (_readTime) {
+    final time? => time.currentPeriod == null,
+    null => false,
+  };
+
+  /// 地圖蓋著正文。
   set covered(bool value) {
     if (_covered == value) return;
     _covered = value;
@@ -73,7 +88,7 @@ class ReadTraceRecorder {
     wake();
   }
 
-  bool get _blocked => _covered || _hidden || _isBlocked();
+  bool get _blocked => _covered || _away || _isBlocked();
 
   /// 畫面可能不一樣了：捲動、換章、重排、蓋上或露出來。
   void wake() {
@@ -223,17 +238,6 @@ class ReadTraceRecorder {
     return landed;
   }
 
-  void _hide() {
-    _hidden = true;
-    wake();
-    unawaited(_trace.flush());
-  }
-
-  void _show() {
-    _hidden = false;
-    wake();
-  }
-
   static List<ReaderVisibleText> _common(
     List<ReaderVisibleText> a,
     List<ReaderVisibleText> b,
@@ -260,6 +264,7 @@ class ReadTraceRecorder {
   }
 
   void dispose() {
+    _readTime?.removeListener(wake);
     _countReading(false);
     _disposed = true;
     _ticking?.cancel();

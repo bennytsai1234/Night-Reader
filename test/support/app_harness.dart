@@ -24,6 +24,7 @@ import 'package:night_reader/core/database/dao/cache_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/cookie_dao.dart';
 import 'package:night_reader/core/database/dao/download_dao.dart';
+import 'package:night_reader/core/database/dao/read_book_print_dao.dart';
 import 'package:night_reader/core/database/dao/read_record_dao.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_trace_dao.dart';
@@ -177,6 +178,7 @@ Future<void> setUpApp({
     ..registerLazySingleton<SearchHistoryDao>(() => SearchHistoryDao(_db))
     ..registerLazySingleton<SearchKeywordDao>(() => SearchKeywordDao(_db))
     ..registerLazySingleton<AiFindDao>(() => AiFindDao(_db))
+    ..registerLazySingleton<ReadBookPrintDao>(() => ReadBookPrintDao(_db))
     ..registerLazySingleton<ReaderChapterContentDao>(
       () => ReaderChapterContentDao(_db),
     )

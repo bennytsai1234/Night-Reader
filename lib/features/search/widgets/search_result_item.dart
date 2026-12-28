@@ -8,6 +8,7 @@ import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/widgets/book/book_cover_widget.dart';
+import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/book/book_kind_mark.dart';
 
 import '../../book_detail/book_detail_page.dart';
@@ -27,11 +28,15 @@ class SearchResultItem extends StatefulWidget {
   /// 進書籍詳情之前呼叫（見 `SearchProvider.rememberOpenedCard`）。
   final VoidCallback? onOpen;
 
+  /// 長按時給這一列在畫面上的範圍，選單從那裡打開。
+  final ValueChanged<Rect>? onLongPress;
+
   const SearchResultItem({
     super.key,
     required this.result,
     this.coverUrl,
     this.onOpen,
+    this.onLongPress,
     this.isInBookshelf = false,
   });
 
@@ -101,6 +106,7 @@ class _SearchResultItemState extends State<SearchResultItem> {
   late final Widget _view = TransitionSource(
     child: InkWell(
       onTap: _open,
+      onLongPress: () => widget.onLongPress?.call(globalRectOf(context)),
       child: ValueListenableBuilder<_ResultContent>(
         valueListenable: _content,
         builder: _buildContent,

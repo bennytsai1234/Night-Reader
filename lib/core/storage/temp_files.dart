@@ -53,6 +53,7 @@ class TempFiles {
   /// - `source_file_drafts`：AI 試跑書源時規則寫的檔案
   ///   （[AppStoragePaths.sourceFileDraftsDirName]），試跑做到一半 App 被
   ///   關掉時留下的。
+  /// - `mine_words`：掃雷結果的指紋，開詳情時重算（ADR 0104）。
   static const List<String> directories = [
     'file_picker',
     'share_plus',
@@ -65,6 +66,7 @@ class TempFiles {
     retiredAssets,
     'source_files/ArchiveTemp',
     AppStoragePaths.sourceFileDraftsDirName,
+    'mine_words',
   ];
 
   /// 啟動補掃也收掉本地書同步中斷留下的 TXT、EPUB 暫存。

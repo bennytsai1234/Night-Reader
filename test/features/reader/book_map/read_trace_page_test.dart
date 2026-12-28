@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../../support/app_harness.dart';
@@ -42,6 +43,26 @@ void main() {
     expect(after.keys, [12, 13]);
     expect(after[12], first[12]);
     expect(after[13]!.single.$1, greaterThan(100));
+    await tearDownApp(tester);
+  });
+
+  testWidgets('App 不在前景時不算，回來停在那裡才算', (tester) async {
+    await openMapBook(tester);
+    await settle(tester, const Duration(seconds: 4));
+    final before = await seen(tester);
+    final position = readerTextPosition(tester);
+    addTearDown(
+      () => tester.binding.handleAppLifecycleStateChanged(
+        AppLifecycleState.resumed,
+      ),
+    );
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    position.jumpTo(position.pixels + position.viewportDimension);
+    await settle(tester, const Duration(seconds: 5));
+    expect(await seen(tester), before);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await settle(tester, const Duration(seconds: 4));
+    expect(await seen(tester), isNot(before));
     await tearDownApp(tester);
   });
 

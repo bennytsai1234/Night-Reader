@@ -414,8 +414,7 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
   }
 
   /// 書名（記錄用）或作者換了時，書籤、標註與讀過的地方改掛到新身分；沒換
-  /// 就不動。
-  /// 要在寫書的同一個交易裡呼叫。
+  /// 就不動。要在寫書的同一個交易裡呼叫。
   Future<void> _moveMarks(Book previous, Book next) async {
     if (previous.recordName == next.recordName &&
         previous.author == next.author) {
@@ -433,11 +432,24 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
       toName: next.recordName,
       toAuthor: next.author,
     );
+    await _moveReading(previous, next.name, next.author);
+  }
+
+  /// 開頭指紋（ADR 0103）與讀過的地方（ADR 0105）跟著 [book] 換到新的書名
+  /// 與作者：不會提醒讀者看過自己，地圖也接得上。只有小說有。
+  Future<void> _moveReading(Book book, String name, String author) async {
+    if (book.bookKind != BookSourceKind.novel) return;
+    await appDatabase.readBookPrintDao.renameBook(
+      fromName: book.name,
+      fromAuthor: book.author,
+      toName: name,
+      toAuthor: author,
+    );
     await appDatabase.chapterTraceDao.renameBook(
-      fromName: previous.recordName,
-      fromAuthor: previous.author,
-      toName: next.recordName,
-      toAuthor: next.author,
+      fromName: book.name,
+      fromAuthor: book.author,
+      toName: name,
+      toAuthor: author,
     );
   }
 
@@ -647,21 +659,25 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
   }
 
   /// 只改書名、作者與類別（另一台改了名或換了類別，同步照著改，ADR 0039、
-  /// 0053）：書的網址、目錄、正文、閱讀進度都不動。
+  /// 0053）：書的網址、目錄、正文、閱讀進度都不動。指紋與讀過的地方不同步，在
+  /// 這裡一起改。
   Future<void> renameBook(
     String bookUrl, {
     required String name,
     required String author,
     int? type,
-  }) {
-    return (update(books)..where((t) => t.bookUrl.equals(bookUrl))).write(
+  }) => transaction(() async {
+    final previous = await getByUrl(bookUrl);
+    if (previous == null) return;
+    await (update(books)..where((t) => t.bookUrl.equals(bookUrl))).write(
       BooksCompanion(
         name: Value(name),
         author: Value(author),
         type: type == null ? const Value.absent() : Value(type),
       ),
     );
-  }
+    await _moveReading(previous, name, author);
+  });
 
   /// 書源的類型改了（校驗、手動、同步或重新匯入），目前用它的書跟著換類別
   /// （ADR 0053）。只改類別不同的；閱讀進度、書籤與閱讀統計留在原本那一類。
