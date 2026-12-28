@@ -24,6 +24,7 @@ import 'package:night_reader/features/reader/session/reader_progress_controller.
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/viewport/reader_viewport_controller.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/app_scroll_behavior.dart';
 
 /// 這項測試改用固定的排版成本，每個字算 [microsPerChar] 微秒：一幀排多少
 /// 不隨電腦忙閒改變。
@@ -257,6 +258,7 @@ final class ReaderInteractionHarness {
     onTap = null;
     await tester.pumpWidget(
       MaterialApp(
+        scrollBehavior: const AppScrollBehavior(),
         home: ReaderRuntimeOwner(
           runtime: runtime,
           child: ReaderTextView(
