@@ -52,6 +52,7 @@ import 'core/diagnostics/app_log_service.dart';
 import 'core/source_switch/auto_source_switch.dart';
 import 'core/background_work/background_work.dart';
 import 'core/platform/continue_shortcut.dart';
+import 'core/read_books/read_book_recognizer.dart';
 import 'core/storage/book_storage_service.dart';
 import 'core/diagnostics/crash_handler.dart';
 import 'core/startup/startup_retry_gate.dart';
@@ -337,6 +338,7 @@ void _runPostLaunchTasks() {
     );
   }
   unawaited(_pruneStoredBooks());
+  unawaited(recordShelfOpeningsQuietly());
   unawaited(PunctuationInk.onLaunchSettled());
   // 進搜尋頁的第一幀就畫得出過去的找書與搜尋紀錄。
   unawaited(SearchProvider.prefetchHistory());

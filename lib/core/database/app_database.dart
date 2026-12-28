@@ -21,6 +21,7 @@ import '../models/book/book_group.dart';
 import '../models/reading/bookmark.dart';
 import '../models/reading/highlight.dart';
 import '../models/cookie.dart';
+import '../models/reading/read_book_print.dart';
 import '../models/reading/read_record.dart';
 import '../models/cache.dart';
 import '../models/search/search_book.dart';
@@ -36,6 +37,7 @@ import 'dao/highlight_dao.dart';
 import 'dao/replace_rule_dao.dart';
 import 'dao/search_history_dao.dart';
 import 'dao/cookie_dao.dart';
+import 'dao/read_book_print_dao.dart';
 import 'dao/read_record_dao.dart';
 import 'dao/cache_dao.dart';
 import 'dao/search_book_dao.dart';
@@ -64,6 +66,7 @@ part 'app_database.g.dart';
     Bookmarks,
     Highlights,
     AiFindRecords,
+    ReadBookPrints,
   ],
   daos: [
     BookDao,
@@ -82,6 +85,7 @@ part 'app_database.g.dart';
     BookmarkDao,
     HighlightDao,
     AiFindDao,
+    ReadBookPrintDao,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -119,7 +123,7 @@ class AppDatabase extends _$AppDatabase {
   static final Completer<String?> _sharedFile = Completer<String?>();
 
   @override
-  int get schemaVersion => 26;
+  int get schemaVersion => 27;
 
   // 只屬於這台裝置，和書一起在交易中記下，不能跟著備份去別台手機刪檔。
   Future<void> _createBookMaintenance() async {
@@ -292,6 +296,11 @@ class AppDatabase extends _$AppDatabase {
       }
       if (from < 26) {
         await _createBookMaintenance();
+      }
+      if (from < 27) {
+        // 讀過的小說的開頭指紋（ADR 0103）。書架上讀過的由背景補算
+        // （`recordShelfOpenings`）。
+        await m.createTable(readBookPrints);
       }
     },
     beforeOpen: (_) async {

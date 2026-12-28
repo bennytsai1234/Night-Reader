@@ -20,6 +20,7 @@ import '../database/dao/book_group_dao.dart';
 import '../database/dao/cache_dao.dart';
 import '../database/dao/cookie_dao.dart';
 import '../database/dao/download_dao.dart';
+import '../database/dao/read_book_print_dao.dart';
 import '../database/dao/read_record_dao.dart';
 import '../database/dao/replace_rule_dao.dart';
 import '../database/dao/search_book_dao.dart';
@@ -111,6 +112,9 @@ void registerDatabase(AppDatabase database) {
   );
   getIt.registerLazySingleton<ReadRecordDao>(
     () => ReadRecordDao(getIt<AppDatabase>()),
+  );
+  getIt.registerLazySingleton<ReadBookPrintDao>(
+    () => ReadBookPrintDao(getIt<AppDatabase>()),
   );
   getIt.registerLazySingleton<ReplaceRuleDao>(
     () => ReplaceRuleDao(getIt<AppDatabase>()),

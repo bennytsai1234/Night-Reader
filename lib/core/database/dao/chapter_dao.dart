@@ -24,6 +24,17 @@ class ChapterDao extends DatabaseAccessor<AppDatabase> with _$ChapterDaoMixin {
     return all;
   }
 
+  /// 開頭 [count] 章，照序號排。
+  Future<List<BookChapter>> getFirst(String bookUrl, int count) =>
+      (select(chapters)
+            ..where((t) => t.bookUrl.equals(bookUrl))
+            ..orderBy([
+              (t) => OrderingTerm(expression: t.index),
+              (t) => OrderingTerm(expression: t.url),
+            ])
+            ..limit(count))
+          .get();
+
   /// 分享書架時每批直接寫入，避免把全書目錄同時放進記憶體。
   Future<void> readBatches(
     String bookUrl,

@@ -26,6 +26,7 @@ import 'package:night_reader/features/reader/screen/reader_chapter_info.dart';
 import 'package:night_reader/features/reader/screen/reader_change_source.dart';
 import 'package:night_reader/features/reader/screen/reader_borrow_chapter.dart';
 import 'package:night_reader/features/reader/screen/reader_menu_pages.dart';
+import 'package:night_reader/features/reader/screen/reader_renamed_book.dart';
 import 'package:night_reader/features/reader/screen/reader_source_remedy.dart';
 import 'package:night_reader/features/reader/use_cases/reader_page_coordinator.dart';
 import 'package:night_reader/features/reader/use_cases/coordinators/reader_page_exit_coordinator.dart';
@@ -152,6 +153,16 @@ class _ReaderPageState extends State<ReaderPage>
     chineseConvert: () => _host.settings.chineseConvert,
   );
   late final ReaderProgressSync _progressSync;
+
+  /// 以前用別的書名看過時提醒（[ReaderRenamedBook]）。
+  late final ReaderRenamedBook _renamedBook = ReaderRenamedBook(
+    book: widget.book,
+    runtime: () => _host.runtime,
+    onFound: (readAs, acknowledge) => _showNotice(
+      '看過《$readAs》，是同一本',
+      action: (label: '知道了', onPressed: acknowledge),
+    ),
+  );
 
   final ValueNotifier<ProgressSnapshot?> _progress =
       ValueNotifier<ProgressSnapshot?>(null);
@@ -334,6 +345,7 @@ class _ReaderPageState extends State<ReaderPage>
     } else {
       _awaitingMenus = false;
       _menusReady.value = true;
+      _renamedBook.start();
     }
   }
 
@@ -344,6 +356,7 @@ class _ReaderPageState extends State<ReaderPage>
   void dispose() {
     dismissSyncHint();
     _visibleNotice?.close();
+    _renamedBook.dispose();
     _remedy.dispose();
     _disposing = true;
     _drawerOpen.dispose();
@@ -397,6 +410,7 @@ class _ReaderPageState extends State<ReaderPage>
       ..drainNotice()
       ..syncUnavailable();
     _coordinator.maybeFollowTtsHighlight();
+    _renamedBook.chapterMayHaveChanged();
     _syncPageStructure();
     _syncMenuStatus();
     _syncMenuInset();

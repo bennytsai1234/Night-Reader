@@ -38,6 +38,8 @@ const _reviewed = {
       '主角是把舊目錄的一章對到新目錄的函式（ChapterMatcher 是它的做法）',
   'lib/core/models/source/book_source_rules.dart': '書源搜尋、詳情、目錄、正文各段規則',
   'lib/core/network/redirects.dart': '回應的轉址換算（Response 的 extension）',
+  'lib/core/read_books/read_book_recognizer.dart':
+      '主角是比對看過的書、記下指紋的函式，和它們收送的兩個小型別',
   'lib/core/source/source_progress.dart': '主角是交回書源工作進度的函式',
   'lib/core/storage/import_text_file.dart':
       '主角是讀匯入文字檔、先看大小的函式（ImportFileTooLargeException 是它的錯誤）',

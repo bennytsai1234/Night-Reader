@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:drift/native.dart';
@@ -9,6 +10,7 @@ import 'package:intl/intl.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/ai_find_dao.dart';
+import 'package:night_reader/core/database/dao/read_book_print_dao.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_group_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
@@ -32,6 +34,7 @@ import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/core/storage/bounded_zip_archive.dart';
 import 'package:night_reader/core/sync/sync_settings.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
+import 'package:night_reader/core/models/reading/read_book_print.dart';
 import 'package:night_reader/core/models/reading/read_record.dart';
 import 'package:night_reader/core/network/network_service.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -77,6 +80,7 @@ void main() {
       ..registerSingleton<BookmarkDao>(BookmarkDao(db))
       ..registerSingleton<HighlightDao>(HighlightDao(db))
       ..registerSingleton<AiFindDao>(AiFindDao(db))
+      ..registerSingleton<ReadBookPrintDao>(ReadBookPrintDao(db))
       ..registerSingleton<ReaderChapterContentDao>(ReaderChapterContentDao(db))
       ..registerSingleton<CacheDao>(CacheDao(db))
       ..registerSingleton<CookieDao>(CookieDao(db));
@@ -486,5 +490,36 @@ void main() {
     expect(restored[8]!.syncId, 'group-8');
     expect(restored[16]!.syncId, 'group-16');
     expect(restored[BookGroup.idLocal]!.syncId, isNull);
+  });
+
+  test('讀過的書的指紋跟著備份走，還原時和這台的合成一筆', () async {
+    final dao = db.readBookPrintDao;
+    ReadBookPrint entry(String name, int bytes, int readAt) => ReadBookPrint(
+      bookName: name,
+      bookAuthor: '佚名',
+      print: Uint8List.fromList(List.filled(bytes, 7)),
+      readAt: readAt,
+    );
+    await dao.merge(entry('備份裡的', 8, 100));
+    await dao.merge(entry('兩台都有', 8, 100));
+    final (:zip, entry: _) = await _backUp();
+
+    await db.customStatement('DELETE FROM read_book_prints');
+    await dao.merge(entry('兩台都有', 12, 300));
+    await dao.acknowledge('兩台都有', '佚名');
+    await dao.merge(entry('只在這台', 8, 200));
+    final result = await RestoreService().restoreFromZip(zip);
+    expect(result.failedFiles, isEmpty);
+
+    final restored = {
+      for (final entry in await dao.getAll()) entry.bookName: entry,
+    };
+    expect(restored.keys, {'備份裡的', '兩台都有', '只在這台'});
+    expect(restored['備份裡的']!.print, List.filled(8, 7));
+    expect(restored['備份裡的']!.readAt, 100);
+    final merged = restored['兩台都有']!;
+    expect(merged.print, hasLength(12));
+    expect(merged.readAt, 100);
+    expect(merged.acknowledged, isTrue);
   });
 }

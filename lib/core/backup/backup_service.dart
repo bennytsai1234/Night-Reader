@@ -16,6 +16,7 @@ import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/database/dao/book_group_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
+import 'package:night_reader/core/database/dao/read_book_print_dao.dart';
 import 'package:night_reader/core/database/dao/read_record_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
@@ -127,6 +128,11 @@ class BackupService {
         backupFolder,
         'aiFind.json',
         await getIt<AiFindDao>().getAll(),
+      );
+      await _writeJson(
+        backupFolder,
+        'readBookPrint.json',
+        await getIt<ReadBookPrintDao>().getAll(),
       );
       await _writeJson(
         backupFolder,
