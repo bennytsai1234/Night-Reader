@@ -359,6 +359,35 @@ void main() {
       expect(rowOf(tester, '書源0').dy, lessThan(rowOf(tester, '書源1').dy));
     });
 
+    testWidgets('長清單拖到下緣會自動捲動，放下後留在新的位置', (tester) async {
+      await pumpPage(tester, sources: 100);
+      await tester.pumpAndSettle();
+      final list = find
+          .ancestor(
+            of: find.text('書源0'),
+            matching: find.byType(CustomScrollView),
+          )
+          .first;
+      final scroll = Scrollable.of(
+        tester.element(find.byType(SourceItemTile).first),
+      ).position;
+      final bounds = tester.getRect(list);
+      final gesture = await pickUp(tester, rowOf(tester, '書源0'));
+      await gesture.moveTo(bounds.bottomCenter - const Offset(0, 12));
+      for (var i = 0; i < 120; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(scroll.pixels, greaterThan(scroll.viewportDimension));
+      expect(find.byType(SourceItemTile).evaluate().length, lessThan(40));
+      await gesture.moveTo(bounds.center);
+      await tester.pump(const Duration(milliseconds: 100));
+      final at = scroll.pixels;
+      await gesture.up();
+      final names = await saved(tester);
+      expect(names.indexOf('書源0'), greaterThan(3));
+      expect(scroll.pixels, closeTo(at, 1));
+    });
+
     testWidgets('沒移動就放開，開長按選單', (tester) async {
       await pumpPage(tester);
       final gesture = await pickUp(tester, rowOf(tester, '書源1'));
