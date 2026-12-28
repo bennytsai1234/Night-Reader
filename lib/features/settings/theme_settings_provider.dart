@@ -202,7 +202,7 @@ class ThemeSettingsProvider extends ChangeNotifier {
   }
 
   /// 選過一次就和介面風格分開，之後換介面風格不再帶著正文換。
-  void setTextStyle(Brightness brightness, ReaderTextStyle value) {
+  void setTextStyle(Brightness brightness, ReaderTextStyle? value) {
     final dark = brightness == Brightness.dark;
     if ((dark ? darkTextStyle : lightTextStyle) == value) return;
     if (dark) {
@@ -210,10 +210,12 @@ class ThemeSettingsProvider extends ChangeNotifier {
     } else {
       lightTextStyle = value;
     }
-    _prefs.setString(
-      dark ? PreferKey.darkTextStyle : PreferKey.lightTextStyle,
-      value.name,
-    );
+    final key = dark ? PreferKey.darkTextStyle : PreferKey.lightTextStyle;
+    if (value == null) {
+      _prefs.remove(key);
+    } else {
+      _prefs.setString(key, value.name);
+    }
     notifyListeners();
   }
 
