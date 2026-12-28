@@ -906,6 +906,45 @@ void main() {
       expect(prefs.getStringList(PreferKey.readerMineWords), ['城門']);
     });
 
+    testWidgets('小螢幕加最大字級，「加入雷點」與後面的項目都捲得到、按得到', (tester) async {
+      mockApps(tester, const {'a': '翻譯'});
+      setView(tester, const Size(320, 480));
+      tester.platformDispatcher.textScaleFactorTestValue = 3;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      getIt.registerSingleton<SharedPreferences>(prefs);
+      addTearDown(getIt.reset);
+      final settings = SettingsProvider();
+      addTearDown(settings.dispose);
+      await pumpSelected(
+        tester,
+        settings: settings,
+        onHide: (_) {},
+        onReplace: (_) {},
+        onBookmark: (_) {},
+        onReadAloud: (_) {},
+        onHighlight: (_) {},
+        onAiReplace: (_) {},
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      for (final label in ['翻譯', '加入雷點']) {
+        await tester.ensureVisible(find.text(label));
+        await tester.pumpAndSettle();
+        final rect = tester.getRect(find.text(label));
+        expect(rect.left, greaterThanOrEqualTo(0), reason: label);
+        expect(rect.right, lessThanOrEqualTo(320), reason: label);
+        expect(rect.top, greaterThanOrEqualTo(0), reason: label);
+        expect(rect.bottom, lessThanOrEqualTo(480), reason: label);
+      }
+      await tester.tap(find.text('加入雷點'));
+      await tester.pump();
+      expect(prefs.getStringList(PreferKey.readerMineWords), ['城門']);
+    });
+
     testWidgets('沒有文字處理 App 時，「⋮」裡有朗讀、標註與分享', (tester) async {
       await pumpSelected(tester, onHighlight: (_) {}, onReadAloud: (_) {});
       await tester.pump();

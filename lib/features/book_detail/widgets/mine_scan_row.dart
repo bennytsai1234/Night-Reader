@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/mine_words/mine_scan.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
@@ -23,6 +24,14 @@ class MineScanRow extends StatefulWidget {
   final Book book;
   final List<String> words;
 
+  /// 掃描中的那一列，骨架也照它留位置。
+  static GroupedRow scanning({VoidCallback? onCancel}) => GroupedRow(
+    title: '正在掃雷',
+    value: '取消',
+    showChevron: false,
+    onTap: onCancel,
+  );
+
   @override
   State<MineScanRow> createState() => _MineScanRowState();
 }
@@ -32,6 +41,7 @@ class _MineScanRowState extends State<MineScanRow> {
   StreamSubscription<void>? _changes;
   Timer? _refresh;
   MineResult? _result;
+  MineSeen _seen = const {};
   bool _failed = false;
   bool _cancelled = false;
   bool _dirty = false;
@@ -55,14 +65,17 @@ class _MineScanRowState extends State<MineScanRow> {
     if (_scan != null || !_visible || _cancelled) return;
     _dirty = false;
     _failed = false;
-    final scan = MineScan(getIt<AppDatabase>());
+    final scan = MineScan(getIt<AppDatabase>(), seen: _seen);
     _scan = scan;
     _changes ??= scan.changes.listen((_) => _scheduleRefresh());
     try {
       final result = await scan.run(widget.book, widget.words);
       if (_scan != scan) return;
+      _seen = scan.seen;
       setState(() => _result = result);
-    } catch (_) {
+    } catch (error, stackTrace) {
+      // 只記錯誤的種類：訊息可能帶著正文。
+      AppLog.e('掃雷失敗：${error.runtimeType}', stackTrace: stackTrace);
       if (_scan == scan) setState(() => _failed = true);
     } finally {
       if (_scan == scan) {
@@ -72,15 +85,13 @@ class _MineScanRowState extends State<MineScanRow> {
     }
   }
 
-  // 整本下載時會連續寫入，集中在一輪掃完且寫入停下後才重讀。
+  // 整本下載時會連續寫入：一秒內的併成一次，只補讀換過的章，掃好直接換上
+  // 新的結果。不等寫入停下，舊的才不會一直留到下載完。
   void _scheduleRefresh() {
     _dirty = true;
-    if (_scan != null) return;
-    _refresh?.cancel();
+    if (_scan != null || (_refresh?.isActive ?? false)) return;
     _refresh = Timer(const Duration(seconds: 1), () {
-      if (!mounted || !_visible || _cancelled) return;
-      setState(() => _result = null);
-      unawaited(_start());
+      if (mounted) unawaited(_start());
     });
   }
 
@@ -90,6 +101,8 @@ class _MineScanRowState extends State<MineScanRow> {
     _changes = null;
     _scan?.cancel();
     _scan = null;
+    // 離開這一頁的期間可能換過正文，回來時從頭核對。
+    _seen = const {};
   }
 
   @override
@@ -116,11 +129,8 @@ class _MineScanRowState extends State<MineScanRow> {
       );
     }
     if (result == null) {
-      return GroupedRow(
-        title: '正在掃雷',
-        value: '取消',
-        showChevron: false,
-        onTap: () => setState(() {
+      return MineScanRow.scanning(
+        onCancel: () => setState(() {
           _cancelled = true;
           _stop();
         }),

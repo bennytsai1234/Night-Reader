@@ -12,6 +12,7 @@ import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/local_book/local_book_formats.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
@@ -23,12 +24,20 @@ import 'mine_words.dart';
 /// 章號照當前目錄，分卷不算一章。只把顯示需要的數字交回畫面。
 typedef MineResult = ({int scanned, int total, String chapters});
 
+/// 讀過的章（鍵是章節網址）：讀的是哪一份（本地書是原檔裡的起點，存著的正文
+/// 是 null，[size] 是位元組數）、有沒有命中；沒有字可比對的 [hit] 是 null。
+typedef MineSeen = Map<String, ({int? start, int size, bool? hit})>;
+
 /// 一次掃雷。整本目錄、分批取正文、讀本地書、轉字與快取都在同一個背景
 /// isolate；主 isolate 只提供平台路徑、字典原文及取消訊號。
 class MineScan {
-  MineScan(this.db);
+  MineScan(this.db, {this.seen = const {}});
 
   final AppDatabase db;
+
+  /// 上一輪讀過的章，掃完換成這一輪的。帶著它再掃只讀新增、換過的章，下載中
+  /// 不必每次重讀整本；空的就照正文逐章核對。
+  MineSeen seen;
   bool _cancelled = false;
   SendPort? _stop;
 
@@ -63,21 +72,25 @@ class MineScan {
         db,
         snapshot,
         words,
+        seen,
         roots,
         dictionaries,
         control.sendPort,
       );
-      return _cancelled ? null : result;
+      if (_cancelled || result == null) return null;
+      seen = result.seen;
+      return result.result;
     } finally {
       control.close();
       _stop = null;
     }
   }
 
-  static Future<MineResult?> _run(
+  static Future<({MineResult result, MineSeen seen})?> _run(
     AppDatabase db,
     Book book,
     List<String> words,
+    MineSeen seen,
     StorageRoots roots,
     List<String> dictionaries,
     SendPort control,
@@ -89,8 +102,13 @@ class MineScan {
       control.send(stop.sendPort);
       try {
         AppStoragePaths.useRoots(roots);
-        ChineseUtils.initializeFromDictionaryData(dictionaries);
-        return await worker.scan(words, roots.temporary);
+        // 沒有要讀的章就用不到，不先解析字典。
+        Set<String> terms() {
+          ChineseUtils.initializeFromDictionaryData(dictionaries);
+          return words.map((w) => MineWords.normalize(w.trim())).toSet();
+        }
+
+        return await worker.scan(terms, seen, roots.temporary);
       } finally {
         stop.close();
       }
@@ -112,62 +130,100 @@ class _Worker {
     return File(await LocalBookService.epubTextPath(book)).exists();
   }
 
-  Future<MineResult?> scan(List<String> words, String temporary) async {
-    final terms = words
-        .map((w) => MineWords.normalize(w.trim()))
-        .where((w) => w.isNotEmpty)
-        .toSet();
-    if (terms.isEmpty || cancelled) return null;
+  Future<({MineResult result, MineSeen seen})?> scan(
+    Set<String> Function() readTerms,
+    MineSeen previous,
+    String temporary,
+  ) async {
+    if (cancelled) return null;
     final toc = await db.chapterDao.getByBook(book.bookUrl);
     final chapters = toc.where((c) => !c.isVolume).toList();
-    final numbers = {
-      for (final (i, c) in chapters.indexed)
-        if (chapterIsDownloadable(c)) c.url: i + 1,
-    };
-    final results = <int, bool>{};
-    final cache = _Cache(temporary, book, terms);
-    void check(int number, String raw) {
-      final body = IllustrationMarkers.strip(raw).trim();
-      if (body.isEmpty) return;
-      results[number] = cache.match(body, terms);
+    final contents = db.readerChapterContentDao;
+    // 只讀現有的正文。下載失敗的錯誤文字、其他書源及目錄已移除的章均不算。
+    final stored = await contents.getStoredContentBytes(
+      origin: book.origin,
+      bookUrl: book.bookUrl,
+    );
+    final localText = book.isLocal && await _hasLocalText();
+    // 每一章現在讀得到的是哪一份：存著的正文優先，本地書沒存的照原檔的範圍。
+    final pending = <String, (BookChapter, {int? start, int size})>{};
+    final seen = <String, ({int? start, int size, bool? hit})>{};
+    for (final chapter in chapters.where(chapterIsDownloadable)) {
+      final (int? start, int size) = switch ((
+        stored[chapter.url],
+        chapter.start,
+        chapter.end,
+      )) {
+        (final size?, _, _) => (null, size),
+        (_, final start?, final end?) when localText => (start, end - start),
+        _ => (null, -1),
+      };
+      if (size < 0) continue;
+      final old = previous[chapter.url];
+      if (old != null && old.start == start && old.size == size) {
+        seen[chapter.url] = old;
+      } else {
+        pending[chapter.url] = (chapter, start: start, size: size);
+      }
     }
 
-    // 只讀現有的正文。下載失敗的錯誤文字、其他書源及目錄已移除的章均不算。
-    await for (final batch in db.readerChapterContentDao.readyBatches({
-      book.bookUrl: book.origin,
-    }, batchBytes: 1024 * 1024)) {
-      for (final (i, entry) in batch.indexed) {
-        if (i % 16 == 0) await Future<void>.delayed(Duration.zero);
+    late final terms = readTerms();
+    late final cache = _Cache(temporary, book, terms);
+    void check(String url, String raw) {
+      final (_, :start, :size) = pending[url]!;
+      final body = IllustrationMarkers.strip(raw).trim();
+      seen[url] = (
+        start: start,
+        size: size,
+        hit: body.isEmpty ? null : cache.match(body, terms),
+      );
+    }
+
+    if (previous.isEmpty) {
+      await for (final batch in contents.readyBatches({
+        book.bookUrl: book.origin,
+      }, batchBytes: 1024 * 1024)) {
+        for (final (i, entry) in batch.indexed) {
+          if (i % 16 == 0) await Future<void>.delayed(Duration.zero);
+          if (cancelled) return null;
+          if (pending.containsKey(entry.chapterUrl)) {
+            check(entry.chapterUrl, entry.content ?? '');
+          }
+        }
+      }
+    } else {
+      for (final (chapter, :start, size: _) in pending.values) {
         if (cancelled) return null;
-        final number = numbers[entry.chapterUrl];
-        if (number != null && entry.hasDisplayContent) {
-          check(number, entry.content!);
+        if (start != null) continue;
+        final entry = await contents.getEntry(
+          contentKey: ReaderChapterContentStore.contentKeyFor(
+            book: book,
+            chapter: chapter,
+          ),
+        );
+        if (entry != null && entry.isReady) {
+          check(chapter.url, entry.content ?? '');
         }
       }
     }
     // TXT、EPUB 匯入時只存每章的起訖位置，沒開過的章也可直接從原檔讀。
-    if (book.isLocal &&
-        results.length < numbers.length &&
-        await _hasLocalText()) {
-      for (final (i, chapter) in chapters.indexed) {
-        if (cancelled) return null;
-        if (results.containsKey(i + 1) || !chapterIsDownloadable(chapter)) {
-          continue;
-        }
-        try {
-          check(i + 1, await LocalBookService().getContent(book, chapter));
-        } on LocalBookContentException {
-          // 匯入的檔案可能已經不在，保留其他確實讀到的章。
-        } on FileSystemException {
-          // 讀取途中檔案移走。
-        }
+    for (final (chapter, :start, size: _) in pending.values) {
+      if (cancelled) return null;
+      if (start == null) continue;
+      try {
+        check(chapter.url, await LocalBookService().getContent(book, chapter));
+      } on LocalBookContentException {
+        // 匯入的檔案可能已經不在，保留其他確實讀到的章。
+      } on FileSystemException {
+        // 讀取途中檔案移走。
       }
     }
     if (cancelled) return null;
-    cache.save();
+    // 補讀的只記在這一頁，下次開詳情核對整本時再寫。
+    if (previous.isEmpty && seen.isNotEmpty) cache.save();
     final hits = [
-      for (final (i, _) in chapters.indexed)
-        if (results[i + 1] == true) i + 1,
+      for (final (i, chapter) in chapters.indexed)
+        if (seen[chapter.url]?.hit ?? false) i + 1,
     ];
     final ranges = <String>[];
     for (var i = 0; i < hits.length; i++) {
@@ -178,9 +234,12 @@ class _Worker {
       ranges.add(first == hits[i] ? '$first' : '$first–${hits[i]}');
     }
     return (
-      scanned: results.length,
-      total: chapters.length,
-      chapters: ranges.join('、'),
+      result: (
+        scanned: seen.values.where((c) => c.hit != null).length,
+        total: chapters.length,
+        chapters: ranges.join('、'),
+      ),
+      seen: seen,
     );
   }
 }

@@ -130,6 +130,63 @@ void main() {
     });
   }
 
+  test('接著上一輪只補讀換過的章，刪掉、改順序、新增與改範圍都照現在的', () async {
+    final toc = List.generate(3, (i) => chapter(i));
+    await db.chapterDao.insertChapters(toc);
+    await save(book, toc[0], '失憶');
+    var seen = const <String, ({int? start, int size, bool? hit})>{};
+    Future<MineResult?> next() async {
+      final scan = MineScan(db, seen: seen);
+      final result = await scan.run(book, ['失憶']);
+      seen = scan.seen;
+      return result;
+    }
+
+    expect(await next(), (scanned: 1, total: 3, chapters: '1'));
+    // 沒換過的不重讀：同一輪記著的結果照用。
+    seen = {'/0': (start: null, size: seen['/0']!.size, hit: false)};
+    expect(await next(), (scanned: 1, total: 3, chapters: ''));
+    await save(book, toc[0], '他失憶了');
+    await save(book, toc[2], '也失憶');
+    expect(await next(), (scanned: 2, total: 3, chapters: '1、3'));
+    await db.chapterDao.replaceByBook(book.bookUrl, [
+      for (final (i, c) in toc.reversed.indexed) c.copyWith(index: i),
+    ]);
+    await save(book, toc[1], '<img src="a">');
+    expect(await next(), (scanned: 2, total: 3, chapters: '1、3'));
+    await db.readerChapterContentDao.moveChapters(
+      origin: book.origin,
+      bookUrl: book.bookUrl,
+      moved: {'/0': (url: '/new', index: 2)},
+    );
+    await db.chapterDao.replaceByBook(book.bookUrl, [
+      toc[2].copyWith(index: 0),
+      toc[0].copyWith(index: 1, url: '/new'),
+    ]);
+    expect(await next(), (scanned: 2, total: 2, chapters: '1–2'));
+    await store.deleteStoredContentForBook(book: book);
+    expect(await next(), (scanned: 0, total: 2, chapters: ''));
+  });
+
+  test('本地書重新分章後，接著掃也照新的範圍讀', () async {
+    final dir = await AppStoragePaths.localBooksDir(ensureExists: true);
+    final file = File('${dir.path}/split.txt');
+    await file.writeAsString('失憶尋人');
+    final local = Book(bookUrl: 'local://${file.path}', charset: 'utf-8');
+    BookChapter part(int start, int end) => BookChapter(
+      bookUrl: local.bookUrl,
+      url: 'chapter',
+      start: start,
+      end: end,
+    );
+    await db.chapterDao.insertChapters([part(0, 6)]);
+    final first = MineScan(db);
+    expect((await first.run(local, ['失憶']))!.chapters, '1');
+    await db.chapterDao.insertChapters([part(6, 12)]);
+    final second = MineScan(db, seen: first.seen);
+    expect((await second.run(local, ['失憶']))!.chapters, isEmpty);
+  });
+
   test('沒有雷點、漫畫、有聲書不掃描，取消不回傳結果', () async {
     expect(await MineScan(db).run(book, []), isNull);
     for (final kind in [BookSourceKind.comic, BookSourceKind.audio]) {

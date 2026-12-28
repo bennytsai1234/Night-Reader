@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/config/app_config.dart';
 import 'package:night_reader/core/mine_words/mine_words.dart';
@@ -22,7 +23,7 @@ class SettingsProvider extends ChangeNotifier {
   Locale? locale;
   late bool autoRefresh;
   late bool replaceEnableDefault;
-  late List<String> mineWords;
+  List<String> mineWords = const [];
 
   bool hasMineWord(String word, {String? except}) {
     final normalized = MineWords.normalize(word.trim());
@@ -75,15 +76,16 @@ class SettingsProvider extends ChangeNotifier {
   void _load() {
     final prefs = getIt<SharedPreferences>();
     final words = prefs.get(PreferKey.readerMineWords);
-    mineWords = words is List
-        ? List.unmodifiable(
-            words
-                .whereType<String>()
-                .map((w) => w.trim())
-                .where((w) => w.isNotEmpty)
-                .toSet(),
-          )
-        : const [];
+    final read = words is List
+        ? words
+              .whereType<String>()
+              .map((w) => w.trim())
+              .where((w) => w.isNotEmpty)
+              .toSet()
+              .toList(growable: false)
+        : const <String>[];
+    // 每次同步都會重讀設定；內容沒變就沿用同一份，書籍詳情不重掃。
+    if (!listEquals(read, mineWords)) mineWords = List.unmodifiable(read);
     themeMode = parseThemeMode(prefs.get(PreferKey.themeMode));
     locale = _parseLocale(prefs.getString(PreferKey.language) ?? 'system');
     autoRefresh = prefs.getBool(PreferKey.autoRefresh) ?? true;
