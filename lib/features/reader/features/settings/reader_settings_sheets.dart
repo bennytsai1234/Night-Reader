@@ -60,11 +60,23 @@ class _ReaderInterfaceSheetState extends State<_ReaderInterfaceSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = context.watch<ThemeSettingsProvider>();
     return ReaderSheetScaffold(
       title: '外觀與排版',
       maxHeightFactor: 0.6,
       children: [
         const _ReaderStyleSelector(),
+        if (StylePalette.of(context).brightness == Brightness.dark)
+          GroupedSection(
+            margin: EdgeInsets.zero,
+            children: [
+              GroupedSwitchRow(
+                title: '整晚慢慢變',
+                value: theme.eveningText,
+                onChanged: theme.setEveningText,
+              ),
+            ],
+          ),
         // 面板只放邊讀邊會調的幾項；其他排版、版面、頁首頁尾在閱讀偏好頁。
         _groups.typography(compact: true),
         ..._groups.pageLayout(compact: true),

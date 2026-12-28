@@ -30,6 +30,7 @@ class SettingsSync extends SyncKind {
     PreferKey.darkStyle,
     PreferKey.lightTextStyle,
     PreferKey.darkTextStyle,
+    PreferKey.eveningText,
     PreferKey.pureBlack,
     PreferKey.layerContrast,
     PreferKey.appAccent,

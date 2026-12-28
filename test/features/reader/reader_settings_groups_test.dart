@@ -362,6 +362,7 @@ void main() {
     }
 
     await open(Brightness.light, 390);
+    expect(find.text('整晚慢慢變'), findsNothing);
     expect(find.text(AppStyle.values.last.label), findsOneWidget);
     for (final night in NightTextStyle.values) {
       expect(find.text(night.label), findsNothing);
@@ -410,6 +411,16 @@ void main() {
     }
     expect(themeSettings.lightTextStyle, isNull);
     expect(themeSettings.darkStyle, ThemeSettingsProvider.defaultDarkStyle);
+
+    final toggle = find.text('整晚慢慢變');
+    expect(themeSettings.eveningText, isFalse);
+    for (final enabled in [true, false, true]) {
+      await tester.tap(toggle);
+      await tester.pump();
+      expect(themeSettings.eveningText, enabled);
+    }
+    expect(themeSettings.darkTextStyle, NightTextStyle.midnight);
+    await tester.pumpAndSettle();
 
     await open(Brightness.dark, 800);
     final first = tester.getRect(find.text(AppStyle.values.first.label));
