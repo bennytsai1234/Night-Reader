@@ -31,6 +31,7 @@ import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
 import 'package:night_reader/features/reader/features/settings/reader_prefs_repository.dart';
 import 'package:night_reader/features/settings/settings_provider.dart';
 import 'package:night_reader/features/settings/theme_settings_provider.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
@@ -257,6 +258,39 @@ void main() {
       expect(prefs.get(AiRepairSettings.serviceKey), isNull);
     }
   });
+
+  for (final pending in [false, true]) {
+    test('重開頁面清除後，上一頁的${pending ? "請求" : "復原"}不會把舊對話寫回來', () async {
+      final opened = await AssistantHistory.open();
+      await opened.clear();
+      session = AssistantSession(opened, actions);
+      final ai = _Service(
+        pending
+            ? []
+            : [
+                call('setting', {'name': '正文字號', 'value': '21'}),
+              ],
+      );
+      final sent = send('把字改成 21', ai);
+      await ai.started.future;
+      if (!pending) await sent;
+      final reopened = await AssistantHistory.open();
+      await reopened.load();
+      expect(reopened.turns, hasLength(1));
+      await reopened.clear();
+      if (pending) {
+        session.cancel();
+        await sent;
+      } else {
+        await (await sent).undo!();
+        expect(ReaderSettings.fontSize.read(prefs), 18);
+      }
+      final dir = await getApplicationSupportDirectory();
+      final fresh = AssistantHistory(File('${dir.path}/assistant.json'));
+      await fresh.load();
+      expect(fresh.turns, isEmpty);
+    });
+  }
 
   test('停止傳到連線，連按不會開兩條請求', () async {
     final ai = _Service([]);

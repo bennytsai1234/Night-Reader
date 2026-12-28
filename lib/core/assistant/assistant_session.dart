@@ -77,7 +77,7 @@ final class AssistantSession {
         }
       }
       final previous = history.messages;
-      await history.begin(request, stamp);
+      final turn = await history.begin(request, stamp);
       started = true;
       changed?.call();
       Future<AssistantResult> perform() async {
@@ -126,7 +126,7 @@ final class AssistantSession {
       } catch (_) {
         result = const AssistantResult.stopped('操作中斷，請先核對目前狀態');
       }
-      return await history.finish(result);
+      return await history.finish(turn, result);
     } catch (_) {
       return const AssistantResult.stopped('對話儲存失敗，請先核對目前狀態');
     } finally {
