@@ -90,7 +90,12 @@ class AiRepairSettingsPage extends StatefulWidget {
     this.settings,
     this.listModels,
     this.onCopyToAi,
+    this.showAssistant = true,
   });
+
+  /// 從對話助手或開著的閱讀器進來時不再列「對話助手」：前者已經在底下，
+  /// 後者正在讀的這本不會跟著助手改的設定重排。
+  final bool showAssistant;
 
   final AiRepairSettings? settings;
 
@@ -474,7 +479,9 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
           ),
           GroupedSection(
             children: [
-              if (_url.text.trim().isNotEmpty && _model.isNotEmpty)
+              if (widget.showAssistant &&
+                  _url.text.trim().isNotEmpty &&
+                  _model.isNotEmpty)
                 GroupedRow(title: '對話助手', onTap: _openAssistant),
               GroupedHelpRow(title: '會送出什麼', sections: aiSentSections),
             ],

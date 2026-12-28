@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -26,16 +27,20 @@ import 'package:shared_preferences/shared_preferences.dart';
 class PageService extends Fake implements AiChatClient {
   String tool = 'setting';
   Map<String, String> args = {'name': '正文字號', 'value': '20'};
+  String? error;
   @override
   Future<AiReply> complete(
     List<AiMessage> messages, {
     List<AiTool> tools = const [],
     CancelToken? cancelToken,
     AiCallLimits? limits,
-  }) async => AiReply(
-    content: '',
-    toolCalls: [AiToolCall(id: '1', name: tool, arguments: jsonEncode(args))],
-  );
+  }) async {
+    if (error case final message?) throw AiServiceException(message);
+    return AiReply(
+      content: '',
+      toolCalls: [AiToolCall(id: '1', name: tool, arguments: jsonEncode(args))],
+    );
+  }
 }
 
 Future<void> waitForChat(WidgetTester tester, bool Function() ready) async {
@@ -55,6 +60,7 @@ Future<AssistantSession> openChat(
   ThemeData theme,
   PageService client, {
   double scale = 1,
+  List<AssistantAction> extra = const [],
 }) async {
   final dir = Directory.systemTemp.createTempSync('assistant-page-');
   addTearDown(() => dir.deleteSync(recursive: true));
@@ -83,6 +89,7 @@ Future<AssistantSession> openChat(
         ),
       ]),
       ...assistantHandoffs({AssistantTask.find, AssistantTask.create}),
+      ...extra,
     ],
   );
   await tester.pumpWidget(
@@ -185,6 +192,7 @@ void main() {
     final session = await openChat(tester, theme, client, scale: 2);
     await submit(tester, session, '找書');
     expect(find.byType(AiFindPage), findsOneWidget);
+    expect(session.history.turns.last.answer, contains('才會開始'));
     expect(find.text('想讀海邊的故事'), findsOneWidget);
     await tester.enterText(find.byType(EditableText), '換一個條件');
     await tester.binding.handlePopRoute();
@@ -206,6 +214,131 @@ void main() {
     expect(find.text('https://demo.test'), findsOneWidget);
     expect(find.text('用這本書當樣本'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('服務出錯時原文還在輸入框，可以直接再送', (tester) async {
+    final service = PageService()..error = '請求太頻繁或額度用完';
+    final session = await openChat(tester, theme, service);
+    await submit(tester, session, '把正文字號改成 20');
+    expect(find.text('請求太頻繁或額度用完'), findsOneWidget);
+    expect(
+      tester.widget<EditableText>(find.byType(EditableText)).controller.text,
+      '把正文字號改成 20',
+    );
+    service.error = null;
+    await tester.tap(find.text('送出'));
+    await waitForChat(
+      tester,
+      () => !session.busy && session.history.turns.length == 2,
+    );
+    expect(find.text('正文字號：18 → 20'), findsOneWidget);
+    expect(
+      tester.widget<EditableText>(find.byType(EditableText)).controller.text,
+      isEmpty,
+    );
+  });
+
+  testWidgets('上千本的確認框先看得到本數、影響和無法復原', (tester) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var removed = 0;
+    final service = PageService()
+      ..tool = 'remove'
+      ..args = {};
+    final session = await openChat(
+      tester,
+      theme,
+      service,
+      scale: 1.3,
+      extra: [
+        AssistantAction(
+          'remove',
+          '移出書架',
+          const {},
+          (_) => AssistantPlan(
+            () async {
+              removed++;
+              return const AssistantResult('已移出');
+            },
+            impact: AssistantImpact(
+              action: '移出書架',
+              message: '1200 本書\n會刪除下載。',
+              irreversible: true,
+              items: [for (var i = 0; i < 1200; i++) '《第 $i 部》小禾（小說）'],
+            ),
+          ),
+        ),
+      ],
+    );
+    await tester.enterText(find.byType(EditableText), '清空書架');
+    await tester.pump();
+    await tester.tap(find.text('送出'));
+    await waitForChat(tester, () => find.text('取消').evaluate().isNotEmpty);
+    final screen = Offset.zero & const Size(320, 640);
+    for (final text in ['1200 本書', '無法復原']) {
+      final box = tester.getRect(find.textContaining(text).first);
+      expect(screen.contains(box.topLeft), isTrue, reason: '$text $box');
+      expect(screen.contains(box.bottomRight), isTrue, reason: '$text $box');
+    }
+    expect(find.text('移出書架').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await waitForChat(tester, () => !session.busy);
+    expect(removed, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('離開後重開，還在做的顯示處理中，做完才換成結果', (tester) async {
+    final gate = Completer<void>();
+    final service = PageService()
+      ..tool = 'slow'
+      ..args = {};
+    final session = await openChat(
+      tester,
+      theme,
+      service,
+      extra: [
+        AssistantAction(
+          'slow',
+          '慢慢做',
+          const {},
+          (_) => AssistantPlan(() async {
+            await gate.future;
+            return const AssistantResult('做完了');
+          }),
+        ),
+      ],
+    );
+    await tester.enterText(find.byType(EditableText), '慢慢做');
+    await tester.pump();
+    await tester.tap(find.text('送出'));
+    var turns = 0;
+    final elapsed = Stopwatch()..start();
+    while (!(session.busy && !session.canCancel && turns > 0) &&
+        elapsed.elapsed < const Duration(seconds: 10)) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+      await tester.pump();
+      turns = session.history.turns.length;
+    }
+    final settings = AiRepairSettings(await SharedPreferences.getInstance());
+    await tester.pumpWidget(
+      MaterialApp(
+        key: UniqueKey(),
+        theme: theme,
+        home: AssistantPage(
+          settings: settings,
+          client: service,
+          session: AssistantSession(session.history, const []),
+        ),
+      ),
+    );
+    await waitForChat(tester, () => find.text('慢慢做').evaluate().isNotEmpty);
+    expect(find.text('處理中…'), findsOneWidget);
+    expect(find.textContaining('中斷'), findsNothing);
+    gate.complete();
+    await waitForChat(tester, () => find.text('做完了').evaluate().isNotEmpty);
   });
 
   testWidgets('助手不接手會取代暫停中修復的建立書源要求', (tester) async {

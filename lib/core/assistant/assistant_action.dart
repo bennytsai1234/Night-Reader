@@ -9,7 +9,21 @@ typedef AssistantUndo = Future<void> Function();
 typedef AssistantConfirm = Future<bool> Function(AssistantImpact impact);
 
 /// 確認的文字與對象都由本機查出，不採用模型自述的影響範圍。
-typedef AssistantImpact = ({String action, String message, bool irreversible});
+final class AssistantImpact {
+  const AssistantImpact({
+    required this.action,
+    required this.message,
+    this.irreversible = false,
+    this.items = const [],
+  });
+  final String action;
+  final String message;
+  final bool irreversible;
+
+  /// 逐項的對象，排在說明和「無法復原」下面。整個書架上千本時，影響也不會
+  /// 被書名擠到畫面外。
+  final List<String> items;
+}
 
 enum AssistantTask {
   find('找書'),
@@ -38,8 +52,8 @@ final class AssistantResult {
     this.readerAction,
     this.handoff,
     this.receipt = '已處理',
-  });
-  const AssistantResult.stopped(this.message)
+  }) : retry = false;
+  const AssistantResult.stopped(this.message, {this.retry = false})
     : undo = null,
       book = null,
       readerAction = null,
@@ -52,12 +66,18 @@ final class AssistantResult {
   final Book? book;
   final ReaderStartAction? readerAction;
   final AssistantHandoff? handoff;
+
+  /// 讀者自己停下、服務或模型出錯：要求沒有處理到，原文還給輸入框。
+  final bool retry;
 }
 
 /// 只有完成驗收的單一交件能執行，重送或一輪交出多次不會重複寫入。
 final class AssistantPlan {
-  AssistantPlan(this.apply, {this.impact, this.cancelRead});
+  AssistantPlan(this.apply, {this.impact, this.cancelRead, this.stop});
   final void Function()? cancelRead;
+
+  /// 逐本處理的批次：做到一半按停止，做完手上這本就停，做過的照樣算數。
+  final void Function()? stop;
   AssistantPlan.answer(AssistantResult result) : this(() async => result);
 
   final AssistantImpact? impact;
@@ -133,7 +153,11 @@ List<AssistantAction> assistantHandoffs(Set<AssistantTask> available) => [
       },
       (args) => AssistantPlan.answer(
         AssistantResult(
-          '已交給 AI ${task.label}',
+          switch (task) {
+            AssistantTask.find => '已填入「AI 找書」，按「開始找書」才會開始',
+            AssistantTask.create => '已填入「AI 建立書源」，按「開始建立」才會開始',
+            _ => '已交給 AI ${task.label}',
+          },
           receipt: '已交接${task.label}',
           handoff: (
             task: task,

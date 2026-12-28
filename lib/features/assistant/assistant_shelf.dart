@@ -186,7 +186,7 @@ final class AssistantShelf {
         await shelf.deleteGroup(group);
         return AssistantResult('已刪除分組「${group.name}」');
       }),
-      impact: (
+      impact: AssistantImpact(
         action: '刪除分組',
         message: '「${group.name}」的 ${selection.books.length} 本書會留在書架。',
         irreversible: true,
@@ -220,10 +220,9 @@ final class AssistantShelf {
           }),
         );
       }),
-      impact: (
+      impact: AssistantImpact(
         action: '重新命名',
         message: '分組「$old」有 $count 本書，會改名為「$name」。',
-        irreversible: false,
       ),
     );
   }
@@ -283,7 +282,7 @@ final class AssistantShelf {
       _Operation.download,
       _Operation.clear,
     ].contains(op);
-    final books = selection.books.where((b) => !online || !b.isLocal).toList();
+    var books = selection.books.where((b) => !online || !b.isLocal).toList();
     if (books.isEmpty) {
       return _stop(selection.books.isEmpty ? '書架上找不到符合的書' : '本地書不需要下載或檢查更新');
     }
@@ -291,18 +290,26 @@ final class AssistantShelf {
     final target = args['target'];
     final group = target == null ? null : await _group(target);
     if (op == _Operation.ungroup && group == null) return _stop('找不到這個分組');
+    if (group != null) {
+      // 確認時只列真的會變的書。
+      final joining = op == _Operation.add;
+      books = [
+        for (final b in books)
+          if (b.hasGroup(group.id) != joining) b,
+      ];
+      if (books.isEmpty) return _stop('分組沒有變動');
+    }
     final destructive = [_Operation.clear, _Operation.remove].contains(op);
     final mustAsk =
         destructive ||
         op == _Operation.ungroup ||
-        (op != _Operation.open && (books.length > 1 || args['all'] != null));
+        (op != _Operation.open &&
+            (selection.books.length > 1 || args['all'] != null));
     final action = op.label;
-    final names = books
-        .map(
-          (b) =>
-              '《${b.name}》${b.author}（${_kinds.keys.firstWhere((k) => _kinds[k] == b.bookKind, orElse: () => '其他')}）',
-        )
-        .join('\n');
+    final names = [
+      for (final b in books)
+        '《${b.name}》${b.author}（${_kinds.keys.firstWhere((k) => _kinds[k] == b.bookKind, orElse: () => '其他')}）',
+    ];
     final consequence = switch (op) {
       _Operation.remove => '會刪除封面、下載與夜讀內的本地書副本，保留匯入原檔。未同步的進度可能遺失。',
       _Operation.clear => '刪除已下載的內容。書架會再下載小說和漫畫，音訊需手動下載。',
@@ -313,6 +320,10 @@ final class AssistantShelf {
       _ => '',
     };
     final urls = books.map((b) => b.bookUrl).toSet();
+    // 上千本逐一連網要很久，做到一半可以停。
+    var stopped = false;
+    String done(String action, int count) =>
+        '$action $count／${books.length} 本${stopped ? '，已停止' : ''}';
     return AssistantPlan(
       () async {
         if (!await _same(selection, args)) {
@@ -337,15 +348,19 @@ final class AssistantShelf {
             await shelf.deleteBooks(urls);
             return AssistantResult('已從書架移出 ${books.length} 本書');
           case _Operation.update:
-            final result = await shelf.batchCheckUpdate(urls);
-            final done = result.results
+            final result = await shelf.batchCheckUpdate(
+              urls,
+              ending: () => stopped,
+            );
+            final checked = result.results
                 .where((r) => !r.failed && !r.skipped)
                 .length;
-            return AssistantResult('檢查更新完成 $done／${books.length} 本');
+            return AssistantResult(done('檢查更新完成', checked));
           case _Operation.download:
           case _Operation.clear:
             var completed = 0;
             for (final book in books) {
+              if (stopped) break;
               try {
                 if (!selection.revisions.contains(
                   await _dao.revisionOf(book.bookUrl),
@@ -363,20 +378,21 @@ final class AssistantShelf {
               }
             }
             return AssistantResult(
-              '${op == _Operation.clear ? '已清除下載' : '已排入下載'} $completed／${books.length} 本',
+              done(op == _Operation.clear ? '已清除下載' : '已排入下載', completed),
             );
         }
       },
+      stop: online ? () => stopped = true : null,
       impact: !mustAsk
           ? null
-          : (
+          : AssistantImpact(
               action: action,
               message: [
                 '${books.length} 本書',
                 if (consequence.isNotEmpty) consequence,
-                names,
               ].join('\n'),
               irreversible: destructive,
+              items: names,
             ),
     );
   }

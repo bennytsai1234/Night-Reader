@@ -69,7 +69,8 @@ class _AssistantPageState extends State<AssistantPage>
       _session = widget.session;
       final history = _session?.history ?? await AssistantHistory.open();
       if (_session == null) await history.load();
-      _history = history;
+      if (!mounted) return;
+      _history = history..addListener(_redraw);
     } catch (_) {
       _failed = true;
     }
@@ -80,14 +81,15 @@ class _AssistantPageState extends State<AssistantPage>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
-      _session?.cancel();
+      _session?.leave();
     }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _session?.cancel();
+    _history?.removeListener(_redraw);
+    _session?.leave();
     _input.dispose();
     super.dispose();
   }
@@ -96,12 +98,20 @@ class _AssistantPageState extends State<AssistantPage>
     if (mounted) setState(() {});
   }
 
+  void _stop() {
+    _session?.cancel();
+    _redraw();
+  }
+
   Future<bool> _confirm(AssistantImpact impact) async {
     if (!mounted || ModalRoute.of(context)?.isCurrent != true) return false;
     return showAppConfirm(
       context: context,
       title: '${impact.action}？',
       message: impact.message,
+      content: impact.items.isEmpty
+          ? null
+          : UiText(impact.items.join('\n'), translate: false),
       confirmLabel: impact.action,
       irreversible: impact.irreversible,
     );
@@ -110,7 +120,10 @@ class _AssistantPageState extends State<AssistantPage>
   Future<void> _settings() async {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => AiRepairSettingsPage(settings: widget.settings),
+        builder: (_) => AiRepairSettingsPage(
+          settings: widget.settings,
+          showAssistant: false,
+        ),
       ),
     );
     _service = await widget.settings.service();
@@ -121,14 +134,17 @@ class _AssistantPageState extends State<AssistantPage>
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      if (!await _confirm((
-        action: '清除對話',
-        message: '已完成的操作不會復原。',
-        irreversible: true,
-      ))) {
+      if (!await _confirm(
+        const AssistantImpact(
+          action: '清除對話',
+          message: '已完成的操作不會復原。',
+          irreversible: true,
+        ),
+      )) {
         return;
       }
-      final history = _history ??= await AssistantHistory.open();
+      final history = _history ??= (await AssistantHistory.open())
+        ..addListener(_redraw);
       await history.clear();
       _failed = false;
     } catch (_) {
@@ -188,6 +204,7 @@ class _AssistantPageState extends State<AssistantPage>
         AppNotice.of(context).show(result.message);
         return;
       }
+      if (result.retry && _input.text.isEmpty) _input.text = text;
       if (result.undo case final undo?) {
         _undo.show(
           context,
@@ -251,11 +268,12 @@ class _AssistantPageState extends State<AssistantPage>
         if (repairBusy()) {
           return busy;
         }
-        if (!await _confirm((
-          action: '開始修復',
-          message: '書源「${job.source}」\n${job.description}\n校驗通過會套用修改。',
-          irreversible: false,
-        ))) {
+        if (!await _confirm(
+          AssistantImpact(
+            action: '開始修復',
+            message: '書源「${job.source}」\n${job.description}\n校驗通過會套用修改。',
+          ),
+        )) {
           return '已取消';
         }
         final source = await dao.getByUrl(matches.single.bookSourceUrl);
@@ -318,7 +336,7 @@ class _AssistantPageState extends State<AssistantPage>
                     showChevron: false,
                     destructive: true,
                     enabled: _session!.canCancel,
-                    onTap: _session!.canCancel ? _session!.cancel : null,
+                    onTap: _session!.canCancel ? _stop : null,
                   )
                 else
                   GroupedRow(
@@ -331,7 +349,7 @@ class _AssistantPageState extends State<AssistantPage>
               ],
             ),
           ],
-          for (final turn in turns.reversed)
+          for (final (i, turn) in turns.indexed.toList().reversed)
             GroupedSection(
               children: [
                 GroupedContent(
@@ -345,7 +363,7 @@ class _AssistantPageState extends State<AssistantPage>
                 ),
                 GroupedContent(
                   child: UiText(
-                    pending && turn == turns.last ? '處理中…' : turn.answer,
+                    _history!.isRunning(i) ? '處理中…' : turn.answer,
                     style: AppTextStyles.bodyBase,
                   ),
                 ),

@@ -72,10 +72,9 @@ AssistantPlan _taskPreference(
     },
     impact: before.isEmpty
         ? null
-        : (
+        : AssistantImpact(
             action: next.isEmpty ? '清空' : '覆寫',
             message: '${task.title}${next.isEmpty ? '' : '\n$next'}',
-            irreversible: false,
           ),
   );
 }
@@ -122,10 +121,9 @@ AssistantPlan _mine(SettingsProvider app, AssistantArgs args) {
     },
     impact: original == null
         ? null
-        : (
+        : AssistantImpact(
             action: action,
             message: '雷點「$original」${next.isEmpty ? '' : ' → 「$next」'}',
-            irreversible: false,
           ),
   );
 }
@@ -169,10 +167,9 @@ AssistantPlan _card(AssistantArgs args) {
       );
     },
     impact: hide && card.wholeSite
-        ? (
+        ? AssistantImpact(
             action: '隱藏',
             message: '《${card.title}》和同一書源裡連到同一外站的書卡都會隱藏。',
-            irreversible: false,
           )
         : null,
   );

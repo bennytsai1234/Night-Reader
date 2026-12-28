@@ -24,12 +24,22 @@ final class AssistantSession {
   CancelToken? _active;
   bool _applying = false;
   bool get busy => _active != null;
-  bool get canCancel => busy && !_applying;
+  void Function()? _stop;
+  bool get canCancel => busy && (!_applying || _stop != null);
   static final _privateField = RegExp(
     r'(密碼|密码|金鑰|密钥|同步帳號|同步账号|登入資料|登录资料|api[_ -]?key|password|token)\s*[:：=是]\s*\S+',
     caseSensitive: false,
   );
+
+  /// 讀者按停止。批次做到一半時停在手上這本。
   void cancel() {
+    _stop?.call();
+    _stop = null;
+    leave();
+  }
+
+  /// 離開頁面。還沒開始的不做，已經確認而且開始的照常做完。
+  void leave() {
     if (!_applying) _active?.cancel();
   }
 
@@ -67,11 +77,12 @@ final class AssistantSession {
     try {
       if (history.turns.isNotEmpty && stamp != history.serviceStamp) {
         final host = Uri.tryParse(service.baseUrl)?.host ?? '';
-        if (!await confirm((
-              action: '繼續對話',
-              message: '會把先前的要求和處理結果送到 $host · ${service.model}。',
-              irreversible: false,
-            )) ||
+        if (!await confirm(
+              AssistantImpact(
+                action: '繼續對話',
+                message: '會把先前的要求和處理結果送到 $host · ${service.model}。',
+              ),
+            ) ||
             token.isCancelled) {
           return const AssistantResult.stopped('已取消');
         }
@@ -90,11 +101,14 @@ final class AssistantSession {
           cancelToken: token,
         );
         final plan = task.selected;
-        if (token.isCancelled) return const AssistantResult.stopped('已停止');
+        const stopped = AssistantResult.stopped('已停止', retry: true);
+        if (token.isCancelled) return stopped;
         if (end.kind != AgentEndKind.completed || plan == null) {
           return AssistantResult.stopped(
-            task.problem ??
-                (end.serviceInterrupted ? '連不上 AI 服務，請檢查服務設定' : '沒有確認要做的操作'),
+            end.serviceInterrupted
+                ? end.reason
+                : task.problem ?? '模型沒有選出操作，請換個說法或更換模型',
+            retry: true,
           );
         }
         if (plan.impact case final impact?) {
@@ -102,15 +116,16 @@ final class AssistantSession {
             return const AssistantResult.stopped('已取消');
           }
         }
-        if (token.isCancelled) return const AssistantResult.stopped('已停止');
+        if (token.isCancelled) return stopped;
         if (plan.cancelRead case final cancel?) {
           unawaited(token.whenCancel.then((_) => cancel()));
         } else {
           _applying = true;
+          _stop = plan.stop;
         }
         changed?.call();
         final result = await plan.apply();
-        if (token.isCancelled) return const AssistantResult.stopped('已停止');
+        if (token.isCancelled) return stopped;
         if (result.handoff case final job? when handoff != null) {
           final error = await handoff(job);
           if (error != null) return AssistantResult.stopped(error);
@@ -132,6 +147,7 @@ final class AssistantSession {
     } finally {
       _active = null;
       _applying = false;
+      _stop = null;
       if (started) changed?.call();
     }
   }
@@ -178,9 +194,15 @@ final class _Request extends AgentTask<_Command> {
     if (args == null) {
       return AgentBadCommand(decoded.fact, malformed: decoded.malformed);
     }
+    final action = actions[call.name]!;
+    final AssistantArgs validated;
     try {
-      final action = actions[call.name]!;
-      final validated = action.validate(args);
+      validated = action.validate(args);
+    } on FormatException catch (e) {
+      // 少了哪個欄位是給模型改的，讀者看不懂。
+      return AgentBadCommand(e.message);
+    }
+    try {
       if (validated.values.any(
         (text) =>
             aiPreferenceText(text) != text ||

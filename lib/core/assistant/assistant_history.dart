@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:synchronized/synchronized.dart';
@@ -11,8 +13,12 @@ import 'assistant_action.dart';
 typedef AssistantTurn = ({String request, String answer, String receipt});
 
 /// 檔案只在本機，不進偏好、同步與夜讀備份。重開後保留對話，不重播寫入。
-final class AssistantHistory {
+final class AssistantHistory extends ChangeNotifier {
   AssistantHistory(this._file);
+
+  /// 前文只用來理解「再大一點」這類指代，不必每次重送整段對話。
+  static const sentTurns = 20;
+
   final File _file;
   // 復原提示和下一輪會同時在場，避免兩次存檔或清除交錯。
   final _writes = Lock();
@@ -25,6 +31,10 @@ final class AssistantHistory {
   final turns = <AssistantTurn>[];
   String? serviceStamp;
 
+  // 離開頁面後仍在寫入的要求。重開的頁面照樣顯示處理中，不誤說已經中斷。
+  final _running = <int>{};
+  bool isRunning(int index) => _running.contains(index);
+
   static Future<AssistantHistory> open() async {
     final dir = await getApplicationSupportDirectory();
     final file = File('${dir.path}/assistant.json');
@@ -36,7 +46,7 @@ final class AssistantHistory {
   }
 
   List<AiMessage> get messages => [
-    for (final turn in turns) ...[
+    for (final turn in turns.skip(max(0, turns.length - sentTurns))) ...[
       AiMessage.user(turn.request),
       AiMessage.assistant(turn.receipt),
     ],
@@ -84,6 +94,7 @@ final class AssistantHistory {
         serviceStamp = stamp;
         turns.add((request: request, answer: '上次操作中斷，請核對結果', receipt: '操作中斷'));
         await _save();
+        _running.add(turns.length - 1);
         return (generation: _generation, index: turns.length - 1);
       });
 
@@ -93,12 +104,14 @@ final class AssistantHistory {
   ) => _writes.synchronized(() async {
     final (:generation, :index) = turn;
     if (generation != _generation) return result;
+    _running.remove(index);
     final request = turns[index].request;
     turns[index] = (
       request: request,
       answer: result.message,
       receipt: result.receipt,
     );
+    notifyListeners();
     await _save();
     final undo = result.undo;
     if (undo == null) return result;
@@ -114,6 +127,7 @@ final class AssistantHistory {
             answer: '${result.message}（已復原）',
             receipt: '已復原',
           );
+          notifyListeners();
           await _save();
         });
       },
@@ -144,7 +158,9 @@ final class AssistantHistory {
     }
     _generation++;
     _loaded = true;
+    _running.clear();
     turns.clear();
     serviceStamp = null;
+    notifyListeners();
   });
 }

@@ -45,16 +45,31 @@ List<AssistantPreference<Object?>> assistantPreferences(
     ReaderSetting<T> setting,
     String label,
     PreferenceValues<T> values,
-  ) => AssistantPreference(setting.key, label, () => setting.read(prefs), (
-    value,
-  ) async {
-    repository.migrate(prefs);
-    await repository.save(setting, value);
-    if (setting == ReaderSettings.chineseConvert) {
-      ChineseDisplay.mode.value = ReaderSettings.chineseConvert.read(prefs);
+  ) {
+    Future<void> write(T value) async {
+      repository.migrate(prefs);
+      await repository.save(setting, value);
+      if (setting == ReaderSettings.chineseConvert) {
+        ChineseDisplay.mode.value = ReaderSettings.chineseConvert.read(prefs);
+      }
     }
-  }, values);
 
+    return AssistantPreference(
+      setting.key,
+      label,
+      () => setting.read(prefs),
+      write,
+      values,
+      // 沒選過的標題字號跟著正文變。復原成同一個數字會讓它從此不再跟。
+      captureUndo: setting != ReaderSettings.titleFontSize
+          ? null
+          : (before) => prefs.containsKey(setting.key)
+                ? () => write(before)
+                : () => prefs.remove(setting.key),
+    );
+  }
+
+  final level = numberRange(0.0, 1.0, 0.01);
   final padding = numberRange(
     ReaderPrefsRepository.minPagePadding,
     ReaderPrefsRepository.maxPagePadding,
@@ -160,7 +175,24 @@ List<AssistantPreference<Object?>> assistantPreferences(
       '最暗程度',
       numberRange(ReaderBrightness.minMaxDim, ReaderBrightness.maxMaxDim, 0.05),
     ),
-    reader(ReaderSettings.brightness, '手動亮度', numberRange(0.0, 1.0, 0.01)),
+    // 和亮度條一樣，調了就改用手動亮度。跟隨系統時只存數字，畫面不會變。
+    AssistantPreference<({double level, bool auto})>(
+      ReaderSettings.brightness.key,
+      '手動亮度',
+      () => (
+        level: ReaderSettings.brightness.read(prefs),
+        auto: ReaderSettings.brightnessAuto.read(prefs),
+      ),
+      (value) async {
+        await repository.save(ReaderSettings.brightness, value.level);
+        await repository.save(ReaderSettings.brightnessAuto, value.auto);
+      },
+      PreferenceValues(
+        level.description,
+        (text) => (level: level.parse(text), auto: false),
+        (value) => value.auto ? '跟隨系統' : level.show(value.level),
+      ),
+    ),
     reader(
       ReaderSettings.chineseConvert,
       '繁簡轉換',

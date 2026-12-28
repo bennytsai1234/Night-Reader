@@ -48,6 +48,7 @@ import '../../test_helper.dart';
 
 class _Downloads extends Fake implements DownloadService {
   final queued = <String>[];
+  void Function()? onQueue;
   @override
   Future<DownloadRequestOutcome> addDownloadTask(
     Book book,
@@ -56,6 +57,7 @@ class _Downloads extends Fake implements DownloadService {
     BookChapter? to,
   }) async {
     queued.add(book.name);
+    onQueue?.call();
     return DownloadRequestOutcome.queued;
   }
 }
@@ -101,6 +103,29 @@ class _Service extends Fake implements AiChatClient {
       toolCalls: [steps.length == 1 ? steps.single : steps.removeAt(0)],
     );
   }
+}
+
+class _BrokenService extends _Service {
+  _BrokenService() : super([]);
+  @override
+  Future<AiReply> complete(
+    List<AiMessage> messages, {
+    List<AiTool> tools = const [],
+    CancelToken? cancelToken,
+    AiCallLimits? limits,
+  }) async => throw const AiServiceException('額度用完');
+}
+
+/// 不支援工具的模型只會用文字回。
+class _ChattyService extends _Service {
+  _ChattyService() : super([]);
+  @override
+  Future<AiReply> complete(
+    List<AiMessage> messages, {
+    List<AiTool> tools = const [],
+    CancelToken? cancelToken,
+    AiCallLimits? limits,
+  }) async => const AiReply(content: '已經幫你調大了');
 }
 
 void main() {
@@ -229,6 +254,69 @@ void main() {
       hasLength(preferences.length),
     );
     expect(keys, isNot(contains(AiRepairSettings.serviceKey)));
+  });
+
+  test('寫進偏好的每個鍵都有登記、寫明不開放，或列在這裡說明不是偏好', () {
+    const state = {
+      'recordLog': '日誌',
+      'default_data_version': '內建資料版本',
+      'crash_process_exits_seen_at': '崩潰紀錄',
+      'update.remind_later_at': '更新提醒的時間',
+      'sync.space': '同步帳號',
+      'sync.google.account': '同步帳號',
+      'sync.restored_stats': '同步狀態',
+      'explore_filter_bar': '進場骨架',
+      'reader_skeleton_pages': '進場骨架',
+      'sync.webdav.url': '同步帳號',
+      'sync.webdav.user': '同步帳號',
+      'sync.webdav.password': '同步帳號',
+      'sync.device_id': '同步狀態',
+      'sync.last_success_at': '同步狀態',
+      'sync.last_success_space': '同步狀態',
+      'sync.source_moves': '同步狀態',
+      'bookshelf_skeleton': '進場骨架',
+      'skeleton_punctuation_ink': '進場骨架',
+      'source_manager_last_count': '進場骨架',
+      'source_manager_last_rows': '進場骨架',
+      'search_source_kinds': '進場骨架',
+      'search_scope': '搜尋頁當下的範圍',
+      'explore_source_kind': '發現頁當下的類別',
+    };
+    final files = [
+      for (final f in Directory('lib').listSync(recursive: true))
+        if (f is File && f.path.endsWith('.dart')) f.readAsStringSync(),
+    ];
+    final declared = RegExp(r"const (?:String )?(\w+)\s*=\s*'([^']+)'");
+    final everywhere = <String, Set<String>>{};
+    for (final source in files) {
+      for (final m in declared.allMatches(source)) {
+        (everywhere[m[1]!] ??= {}).add(m[2]!);
+      }
+    }
+    final written = <String>{};
+    final write = RegExp(
+      r"\.set(?:Bool|Int|Double|String|StringList)\(\s*(?:'([^'$]+)'|(?:\w+\.)?(\w+))\s*,",
+    );
+    for (final source in files) {
+      final local = {for (final m in declared.allMatches(source)) m[1]!: m[2]!};
+      for (final m in write.allMatches(source)) {
+        if (m[1] case final key?) {
+          written.add(key);
+        } else if (local[m[2]] case final key?) {
+          written.add(key);
+        } else if (!{'key', '_key', 'name'}.contains(m[2])) {
+          written.addAll(everywhere[m[2]] ?? const {});
+        }
+      }
+    }
+    final known = {
+      ...preferences.map((p) => p.key),
+      ...actions.map((a) => a.preferenceKey).whereType<String>(),
+      ...assistantUnavailablePreferences.keys,
+    };
+    expect(written, contains('update.beta_channel'));
+    expect(written.difference({...known, ...state.keys}), isEmpty);
+    expect(state.keys.toSet().intersection(known), isEmpty);
   });
 
   test('深色正文選燭光後復原，會跟回介面風格', () async {
@@ -567,8 +655,8 @@ void main() {
         return true;
       },
     );
-    expect(shown?.message, contains('海岸'));
-    expect(shown?.message, contains('雲岸'));
+    expect(shown?.items.join(), contains('海岸'));
+    expect(shown?.items.join(), contains('雲岸'));
     expect(result.message, contains('2 本書'));
     final group = (await shelf.readGroups()).firstWhere((g) => g.name == '待讀');
     expect(
@@ -718,6 +806,219 @@ void main() {
     expect(await rules.getAll(), isEmpty);
     await deleted.undo!();
     expect((await rules.getAll()).single.isEnabled, isTrue);
+  });
+
+  test('每項偏好改一次再復原，存檔和改之前完全一樣', () async {
+    Map<String, Object?> saved() => {
+      for (final key in prefs.getKeys()) key: prefs.get(key),
+    };
+    // 標題間距第一次改排版時會從舊值換算存下，先存好才能逐鍵比對。
+    const ReaderPrefsRepository().migrate(prefs);
+    for (final p in preferences) {
+      final before = saved();
+      final shown = p.values.show(await p.read());
+      final limits = RegExp(r'^([\d.]+)～([\d.]+)，間隔([\d.]+)$')
+          .firstMatch(p.values.description);
+      final candidates = limits == null
+          ? p.values.description.split('／')
+          : [limits[1]!, limits[2]!];
+      for (final value in candidates.where((v) => v != shown).take(3)) {
+        final plan = await p.prepare(value);
+        final result = await plan.apply();
+        expect(result.undo, isNotNull, reason: '${p.label} $value');
+        await pumpEventQueue();
+        expect(p.values.show(await p.read()), value, reason: p.label);
+        await result.undo!();
+        await pumpEventQueue();
+        expect(p.values.show(await p.read()), shown, reason: p.label);
+      }
+      final after = saved();
+      // 沒存過的和存著預設值一樣，只有會跟著別項變的不能留下。
+      for (final key in {...before.keys, ...after.keys}) {
+        if (!before.containsKey(key) && key != PreferKey.readerTitleFontSize) {
+          continue;
+        }
+        expect(after[key], before[key], reason: '${p.label}：$key');
+      }
+    }
+  });
+
+  test('跟隨系統時調手動亮度會真的改用，復原後再跟隨系統', () async {
+    expect(ReaderSettings.brightnessAuto.read(prefs), isTrue);
+    final result = await send(
+      '亮度調到三成',
+      _Service([
+        call('setting', {'name': '手動亮度', 'value': '0.3'}),
+      ]),
+    );
+    expect(ReaderSettings.brightness.read(prefs), 0.3);
+    expect(ReaderSettings.brightnessAuto.read(prefs), isFalse);
+    await result.undo!();
+    expect(ReaderSettings.brightnessAuto.read(prefs), isTrue);
+    expect(ReaderSettings.brightness.read(prefs), isNot(0.3));
+    final same = await send(
+      '用手動亮度',
+      _Service([
+        call('setting', {'name': '手動亮度', 'value': '0.6'}),
+      ]),
+    );
+    expect(same.receipt, isNot('未執行'));
+    expect(ReaderSettings.brightnessAuto.read(prefs), isFalse);
+  });
+
+  test('替換規則指定的書照書架比對，不存在就不建立', () async {
+    await seed([book('海邊的燈塔')]);
+    AiToolCall add(String scope) => call('add_rule', {
+      'name': '燈',
+      'scope': scope,
+      'pattern': '甲',
+      'replacement': '乙',
+    });
+    final missing = await send(
+      '換字',
+      _Service([add('沒有這本書')]),
+      confirm: (_) async => true,
+    );
+    expect(missing.receipt, '未執行');
+    expect(await rules.getAll(), isEmpty);
+    await send('換字', _Service([add('海邊 的燈塔')]), confirm: (_) async => true);
+    expect((await rules.getAll()).single.scope, '海邊的燈塔');
+  });
+
+  test('移出分組只列真的在分組裡的書', () async {
+    final a = book('雲岸', type: 2);
+    final b = book('海岸', type: 2);
+    await seed([a, b]);
+    final group = await shelf.createGroup('週末');
+    await shelf.addBooksToGroups([a.bookUrl], {group!.id});
+    AssistantImpact? shown;
+    await send(
+      '漫畫移出週末',
+      _Service([
+        call('shelf_ungroup', {'kind': '漫畫', 'target': '週末'}),
+      ]),
+      confirm: (impact) async {
+        shown = impact;
+        return false;
+      },
+    );
+    expect(shown?.message, contains('1 本書'));
+    expect(shown?.items.single, contains('雲岸'));
+  });
+
+  test('長對話只帶最近幾次', () async {
+    final step = call('setting', {'name': '正文字號'});
+    for (var i = 0; i < 30; i++) {
+      session.history.turns.add((
+        request: '第 $i 次',
+        answer: '好',
+        receipt: '已處理',
+      ));
+    }
+    session.history.serviceStamp = null;
+    final ai = _Service([step]);
+    await send('現在幾號字', ai, confirm: (_) async => true);
+    final sent = ai.prompts.single.map((m) => m.content).toList();
+    expect(sent, contains('第 29 次'));
+    expect(sent, isNot(contains('第 0 次')));
+    expect(ai.prompts.single.length, lessThan(45));
+    expect(session.history.turns, hasLength(31));
+  });
+
+  test('服務回錯時說出原因，模型不會用工具時請讀者換模型', () async {
+    final failed = await send('字大一點', _BrokenService());
+    expect(failed.message, contains('額度用完'));
+    final chatty = await send('字大一點', _ChattyService());
+    expect(chatty.message, contains('模型'));
+    expect(chatty.receipt, '未執行');
+    final confused = await send('字大一點', _Service([call('setting', {})]));
+    expect(confused.message, isNot(contains('name')));
+  });
+
+  test('逐本下載做到一半可以停，做過的照樣算數', () async {
+    final books = [for (var i = 0; i < 5; i++) book('第$i岸')];
+    await seed(books);
+    await getIt<BookSourceDao>().upsert(
+      BookSource(bookSourceName: '雲朵', bookSourceUrl: books.first.origin),
+    );
+    for (final b in books) {
+      await shelf.chapterDao.insertChapters([
+        BookChapter(bookUrl: b.bookUrl, url: '${b.bookUrl}/1', title: '一'),
+      ]);
+    }
+    downloads.onQueue = () {
+      expect(session.canCancel, isTrue);
+      session.cancel();
+      expect(session.canCancel, isFalse);
+    };
+    final result = await send(
+      '全部下載',
+      _Service([
+        call('shelf_download', {'all': '全部'}),
+      ]),
+      confirm: (_) async => true,
+    );
+    expect(downloads.queued, hasLength(1));
+    expect(result.message, '已排入下載 1／5 本，已停止');
+    expect(session.busy, isFalse);
+  });
+
+  test('開關一個書源可復原，自己又改過就不蓋掉，同名不猜', () async {
+    final sources = getIt<BookSourceDao>();
+    Future<void> add(String name, String url) => sources.upsert(
+      BookSource(bookSourceName: name, bookSourceUrl: url, enabled: true),
+    );
+    await add('雲朵', 'https://cloud.test');
+    session = AssistantSession(session.history, [
+      assistantSourceSwitch(sources),
+    ]);
+    Future<bool> enabled() async =>
+        (await sources.getByUrl('https://cloud.test'))!.enabled;
+    Future<AssistantResult> stop() => send(
+      '停用雲朵',
+      _Service([
+        call('source', {'name': '雲朵', 'action': '停用'}),
+      ]),
+    );
+    final first = await stop();
+    expect(await enabled(), isFalse);
+    await first.undo!();
+    expect(await enabled(), isTrue);
+    final second = await stop();
+    await sources.updateEnabledByUrl('https://cloud.test', true);
+    await expectLater(second.undo!(), throwsStateError);
+    expect(await enabled(), isTrue);
+    await add('雲朵', 'https://other.test');
+    expect((await stop()).message, contains('同名'));
+    expect(await enabled(), isTrue);
+  });
+
+  test('只回話不能說已經做好，提到先前做過的可以', () async {
+    getIt.registerSingleton(rules);
+    final reply = assistantCatalog(
+      app: app,
+      theme: theme,
+      shelf: shelf,
+      handoffs: const {},
+    ).singleWhere((a) => a.name == 'reply');
+    session = AssistantSession(session.history, [reply]);
+    final claimed = await send(
+      '字大一點',
+      _Service([
+        call('reply', {'message': '好的，已經幫你把字級調大了。'}),
+      ]),
+    );
+    expect(claimed.receipt, '未執行');
+    expect(claimed.message, isNot(contains('調大了')));
+    for (final text in ['剛才已把正文字號改成 20。', '要改成多大？可以說 14 到 40。']) {
+      final said = await send(
+        '問一下',
+        _Service([
+          call('reply', {'message': text}),
+        ]),
+      );
+      expect(said.message, text);
+    }
   });
 
   for (final task in AssistantTask.values) {
