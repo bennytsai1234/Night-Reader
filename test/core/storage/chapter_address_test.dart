@@ -1,6 +1,9 @@
 import 'dart:io';
 
+import 'package:archive/archive.dart';
 import 'package:drift/native.dart';
+import 'package:night_reader/core/comic/comic_chapter_download.dart';
+import 'package:night_reader/core/comic/comic_chapter_files.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:night_reader/core/database/app_database.dart';
@@ -14,6 +17,8 @@ import 'package:night_reader/core/storage/book_storage_service.dart';
 import 'package:night_reader/core/storage/book_toc_replacer.dart';
 import 'package:night_reader/core/storage/books_in_use.dart';
 import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
+
+import '../../features/comic_reader/comic_test_pages.dart' show stripedPng;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -148,6 +153,79 @@ void main() {
       expect(await textOf(c), '內容${c.index}');
     }
     expect(await textOf(chapters(1).first), isNull);
+  });
+
+  for (final damage in ['後半缺頁', '後半壞圖', '重新壓縮']) {
+    test('改址後第一張能開但$damage，讀者仍能取得完整兩頁', () async {
+      book.type = 2;
+      await db.bookDao.upsert(book);
+      final old = await replace(chapters(0));
+      final pages = [stripedPng(10, 10, 100, 200), stripedPng(10, 12, 20, 40)];
+      List<int> pack({required bool newer}) {
+        final zip = Archive();
+        for (final (index, bytes) in pages.indexed) {
+          if (newer && damage == '後半缺頁' && index == 1) break;
+          final image = newer && damage == '後半壞圖' && index == 1
+              ? [1, 2, 3]
+              : bytes;
+          final entry = ArchiveFile.bytes('$index.png', image);
+          if (newer) entry.compression = CompressionType.none;
+          zip.add(entry);
+        }
+        return ZipEncoder().encode(zip);
+      }
+
+      final original = await BookChapterFiles.save(
+        book,
+        old.first,
+        '.cbz',
+        (f) => f.writeAsBytes(pack(newer: false)),
+      );
+      final next = await replace(chapters(1));
+      final target = await BookChapterFiles.save(
+        book,
+        next.first,
+        '.cbz',
+        (f) => f.writeAsBytes(pack(newer: true)),
+      );
+      await BookStorageService().discardUnshelvedBooks();
+      final chosen = damage == '重新壓縮' ? target : original;
+      expect(await original.exists(), damage != '重新壓縮');
+      expect(
+        (await BookChapterFiles.fileFor(book, next.first))?.path,
+        chosen.path,
+      );
+      final readable = await ComicChapterDownload.cbzFor(book, next.first);
+      expect(readable?.path, chosen.path);
+      final chapter = await ComicChapterFiles.open(readable!.path);
+      expect(chapter.pages.length, 2);
+      expect(await chapter.read('1.png'), pages.last);
+    });
+  }
+
+  test('改址後新音訊只剩檔頭，不能取代完整離線檔', () async {
+    book.type = 1;
+    await db.bookDao.upsert(book);
+    final old = await replace(chapters(0));
+    final original = await BookChapterFiles.save(
+      book,
+      old.first,
+      '.mp3',
+      (f) => f.writeAsString('ID3${"a" * 4096}'),
+    );
+    final next = await replace(chapters(1));
+    await BookChapterFiles.save(
+      book,
+      next.first,
+      '.mp3',
+      (f) => f.writeAsString('ID3${"a" * 13}'),
+    );
+    await BookStorageService().discardUnshelvedBooks();
+    expect(await original.exists(), isTrue);
+    expect(
+      (await BookChapterFiles.fileFor(book, next.first))?.path,
+      original.path,
+    );
   });
 
   test('新的漫畫檔受損時仍保留原檔，兩份相同才整理', () async {

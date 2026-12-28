@@ -52,14 +52,17 @@ abstract final class ComicChapterDownload {
         cbzExtension,
       ),
     );
-    if (await file.exists()) return file;
-    if (!getIt.isRegistered<BookDao>() || book.isLocal) return null;
+    File? result = await file.exists() ? file : null;
+    if (!getIt.isRegistered<BookDao>() || book.isLocal) return result;
     final moved = ChapterFileMoves(getIt<BookDao>().appDatabase);
     for (final name in await moved.previousNames(book, chapter.url)) {
       final prior = File(p.join(file.parent.path, '$name$cbzExtension'));
-      if (await prior.exists()) return prior;
+      if (await FileSystemEntity.type(prior.path, followLinks: false) ==
+          FileSystemEntityType.file) {
+        result = await moved.preferred(prior, result);
+      }
     }
-    return null;
+    return result;
   }
 
   /// 正文裡依序的圖片網址：`<img src>`，以及整行只有一個網址的行（有些

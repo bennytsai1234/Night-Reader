@@ -91,7 +91,7 @@ class ChapterFileMoves {
       final from = BookChapterFiles.baseNameForUrl(move.key);
       final to = BookChapterFiles.baseNameForUrl(move.value);
       final old = files.remove(from);
-      if (old != null) files.putIfAbsent(to, () => old);
+      if (old != null) files[to] = await preferred(old, files[to]);
     }
   }
 
@@ -135,8 +135,11 @@ class ChapterFileMoves {
       final old = files[from];
       final target = files[to];
       try {
+        final oldStamp = await old?.stat();
         final stamp = await target?.stat();
-        if (old != null && target != null && !await _verified(old, target)) {
+        if (old != null &&
+            target != null &&
+            !(await _compare(old, target)).duplicate) {
           continue;
         }
         final completed = await db.transaction(() async {
@@ -171,11 +174,11 @@ class ChapterFileMoves {
               return false;
             }
             final dest = p.join(dir.path, '$to${p.extension(old.path)}');
+            if (oldStamp == null || !await _unchanged(old, oldStamp)) {
+              return false;
+            }
             if (target != null && stamp != null) {
-              final now = await target.stat();
-              if (now.type != FileSystemEntityType.file ||
-                  now.size != stamp.size ||
-                  now.modified != stamp.modified) {
+              if (!await _unchanged(target, stamp)) {
                 return false;
               }
               await old.delete();
@@ -199,39 +202,53 @@ class ChapterFileMoves {
     }
   }
 
-  /// 完整檔名是下載成功後才改的。新檔若受損，只在兩份內容確實一樣時
-  /// 去掉重複的那一份。大檔逐段核對，不整份讀入。
-  Future<bool> _verified(File old, File target) async {
-    final size = await target.length();
-    if (size == 0) return false;
-    if (p.extension(target.path) == '.cbz') {
-      try {
-        final contents = await ComicChapterFiles.open(target.path);
-        if (contents.pages.isNotEmpty) {
-          final page = await contents.read(contents.pages.first.name);
-          if (page != null && page.isNotEmpty) return true;
-        }
-      } on FileSystemException {
-        rethrow;
-      } catch (_) {
-        // 壞掉的壓縮檔不能取代原本可用的檔案。
+  Future<bool> _unchanged(File file, FileStat stamp) async {
+    final now = await file.stat();
+    return now.type == FileSystemEntityType.file &&
+        now.size == stamp.size &&
+        now.modified == stamp.modified &&
+        now.changed == stamp.changed &&
+        !await FileSystemEntity.isLink(file.path);
+  }
+
+  /// 開漫畫與列整本已下載的章節使用同一份判斷，待整理時也能讀舊檔。
+  Future<File> preferred(File old, File? target) async {
+    if (target == null) return old;
+    try {
+      // 音訊只在背景整理時核對整個檔。按下播放時不先把兩集讀一遍。
+      if (p.extension(target.path) != '.cbz') {
+        return await old.length() > await target.length() ? old : target;
       }
-    } else if (size >= 16) {
-      final head = await target
-          .openRead(0, 16)
-          .fold<List<int>>([], (bytes, part) => bytes..addAll(part));
-      final signature = String.fromCharCodes(head);
-      if (signature.startsWith('ID3') ||
-          signature.startsWith('OggS') ||
-          signature.startsWith('fLaC') ||
-          signature.startsWith('RIFF') ||
-          signature.startsWith('ftyp', 4) ||
-          head.first == 0xff && head[1] & 0xe0 == 0xe0) {
-        return true;
-      }
+      return (await _compare(old, target)).readable;
+    } on FileSystemException {
+      return await old.exists() ? old : target;
     }
-    if (size != await old.length()) return false;
-    return await sha256.bind(old.openRead()).single ==
-        await sha256.bind(target.openRead()).single;
+  }
+
+  /// 新檔只有檔頭或只有第一張可讀，不能據此刪掉舊檔。整份相同才能去重，
+  /// 漫畫重新壓縮時則逐頁核對原來每張圖都還在。內容不同時保留兩份。
+  Future<({File readable, bool duplicate})> _compare(
+    File old,
+    File target,
+  ) async {
+    final size = await target.length();
+    final previousSize = await old.length();
+    if (size == previousSize &&
+        size != 0 &&
+        await sha256.bind(old.openRead()).single ==
+            await sha256.bind(target.openRead()).single) {
+      return (readable: target, duplicate: true);
+    }
+    if (p.extension(target.path) != '.cbz') {
+      return (readable: previousSize > size ? old : target, duplicate: false);
+    }
+    final current = await ComicChapterFiles.verifiedPages(target.path);
+    if (current == null) return (readable: old, duplicate: false);
+    final previous = await ComicChapterFiles.verifiedPages(old.path);
+    if (previous == null) return (readable: target, duplicate: false);
+    final complete =
+        current.length >= previous.length &&
+        previous.indexed.every((item) => current[item.$1] == item.$2);
+    return (readable: complete ? target : old, duplicate: complete);
   }
 }

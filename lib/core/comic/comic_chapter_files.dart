@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart' show ZipDirectory, ZipFileHeader;
+import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
 
@@ -398,17 +399,44 @@ abstract final class ComicChapterFiles {
 
   /// CBZ 依序的每一張圖，以及每張圖的資料在檔案裡的哪一段（讀不了那一段的
   /// 不列：加密的、不是「不壓縮」或 Deflate 的）。
+  static List<BoundedZipEntry> _images(BoundedZipArchive archive) =>
+      <BoundedZipEntry>[
+        for (final file in archive.files)
+          if (!_isHidden(file.name) &&
+              _isImageFile(file.name, () => _archiveHeadOf(file)))
+            file,
+      ]..sort((a, b) => compareNatural(a.name, b.name));
+
+  /// 改址時若新舊兩份同時存在，逐頁核對解開的長度、CRC 和實際圖檔。
+  /// 只回傳依閱讀順序排好的摘要，不把整本漫畫載進來，也不信任頁數標註。
+  static Future<List<Digest>?> verifiedPages(String path) => Isolate.run(() {
+    try {
+      return _withArchive<List<Digest>?>(path, ArchiveLimits.comic, null, (
+        archive,
+      ) {
+        final images = _images(archive);
+        final seen = <String>{};
+        final pages = <Digest>[];
+        for (final image in images) {
+          if (!seen.add(image.name)) return null;
+          final bytes = image.read(verify: true);
+          if (_sizeOfBytes(bytes) == null) return null;
+          pages.add(sha256.convert(bytes));
+        }
+        return pages.isEmpty ? null : pages;
+      });
+    } catch (_) {
+      // 解不開、讀不全或格式不明，不能把這份當成舊檔的替代品。
+      return null;
+    }
+  });
+
   static (List<ComicPage>, Map<String, ComicArchiveEntry>) _archiveIndex(
     String path,
     ArchiveLimit limits, [
     ArchiveReadBudget? budget,
   ]) => _withArchive(path, limits, budget, (archive) {
-    final images = <BoundedZipEntry>[
-      for (final file in archive.files)
-        if (!_isHidden(file.name) &&
-            _isImageFile(file.name, () => _archiveHeadOf(file)))
-          file,
-    ]..sort((a, b) => compareNatural(a.name, b.name));
+    final images = _images(archive);
     final recorded = _recordedSizes(archive, images.length);
     final pages = [
       for (var i = 0; i < images.length; i++)
