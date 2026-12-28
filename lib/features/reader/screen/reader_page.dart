@@ -17,6 +17,7 @@ import 'package:night_reader/core/storage/books_in_use.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/features/about/external_url_launcher.dart';
 import 'package:night_reader/features/settings/appearance_settings_page.dart';
+import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/navigation/status_bar.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/features/reader/text_view/core/progress_snapshot.dart';
@@ -364,8 +365,10 @@ class _ReaderPageState extends State<ReaderPage>
       _awaitingMenus = false;
       _menusReady.value = true;
       _renamedBook.start(ReaderReadTimeScope.maybeOf(context));
-      if (_info.value.state == ReaderInfoState.ready &&
-          ModalRoute.of(context)?.isCurrent == true) {
+      // 用 pageRouteOf 不用 ModalRoute.of：後者會讓整頁跟著面板開關重建。
+      if (widget.startAction != null &&
+          _info.value.state == ReaderInfoState.ready &&
+          (pageRouteOf(context)?.isCurrent ?? false)) {
         switch (widget.startAction) {
           case ReaderStartAction.bookmark:
             unawaited(_coordinator.addBookmarkAtTop());

@@ -19,6 +19,7 @@ import 'package:night_reader/features/source_manager/ai_repair/ai_create_source_
 import 'package:night_reader/features/source_manager/ai_repair/ai_repair_page.dart';
 import 'package:night_reader/features/source_manager/ai_repair/ai_repair_settings_page.dart';
 import 'package:night_reader/features/source_manager/ai_repair/repair_runs.dart';
+import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/navigation/book_open_route.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
@@ -105,7 +106,7 @@ class _AssistantPageState extends State<AssistantPage>
   }
 
   Future<bool> _confirm(AssistantImpact impact) async {
-    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return false;
+    if (!mounted || pageRouteOf(context)?.isCurrent != true) return false;
     return showAppConfirm(
       context: context,
       title: '${impact.action}？',
@@ -161,7 +162,7 @@ class _AssistantPageState extends State<AssistantPage>
     setState(() => _busy = true);
     try {
       final service = await widget.settings.service();
-      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      if (!mounted || pageRouteOf(context)?.isCurrent != true) return;
       _service = service;
       if (service == null) {
         await _settings();
@@ -234,7 +235,7 @@ class _AssistantPageState extends State<AssistantPage>
     // 原頁允許以新修復取代暫停中的修復。助手沒有取得結束舊工作的同意。
     bool repairBusy() =>
         RepairRuns.instance.current?.isDone == false || !backgroundWorkIdle();
-    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return '已取消';
+    if (!mounted || pageRouteOf(context)?.isCurrent != true) return '已取消';
     switch (job.task) {
       case AssistantTask.find:
         if (aiFindRuns.current?.isDone == false) return busy;
@@ -283,7 +284,7 @@ class _AssistantPageState extends State<AssistantPage>
         // 重開 App 可能還沒讀到暫停中的那次。先讓原任務恢復，才知道帶入
         // 描述或回到原工作。開啟本身不會替讀者按「開始找」。
         await restorePausedAiShelfAds();
-        if (!mounted || ModalRoute.of(context)?.isCurrent != true) return '已取消';
+        if (!mounted || pageRouteOf(context)?.isCurrent != true) return '已取消';
         final resume = aiShelfAdsRuns.current?.isDone == false;
         unawaited(
           openAiShelfAds(

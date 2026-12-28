@@ -192,7 +192,7 @@ final class ReaderMenuPages {
         if (!_mounted()) return;
         if (restored != null) {
           await TransitionSettled.uncovered(_context());
-          if (!_mounted() || ModalRoute.of(_context())?.isCurrent != true) {
+          if (!_mounted() || pageRouteOf(_context())?.isCurrent != true) {
             return;
           }
           _retire();

@@ -17,6 +17,7 @@ import 'package:night_reader/features/source_manager/ai_repair/ai_repair_setting
 import 'package:night_reader/features/source_manager/ai_repair/repair_runs.dart';
 import 'package:night_reader/features/source_manager/ai_repair/source_repair_page.dart'
     show aiInfoIcon, aiRepairStepIcon, aiRunMenuItems, repairRunControls;
+import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
@@ -134,7 +135,7 @@ class _AiShelfAdsPageState extends State<AiShelfAdsPage> {
       ..addListener(_redraw);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _run != run) return;
-      final route = ModalRoute.of(context);
+      final route = pageRouteOf(context);
       run.route = route;
       final animation = route?.animation;
       if (animation == null || animation.isCompleted) {
@@ -324,7 +325,7 @@ class _AiShelfAdsPageState extends State<AiShelfAdsPage> {
           ),
         );
       }
-      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+      if (mounted && pageRouteOf(context)?.isCurrent == true) {
         Navigator.pop(context);
       }
     } catch (error, stack) {
