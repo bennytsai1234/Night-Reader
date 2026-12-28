@@ -219,13 +219,16 @@ class _AssistantPageState extends State<AssistantPage>
   /// 決定如何執行，對話助手不自行啟動背景工作。
   Future<String?> _handoff(AssistantHandoff job) async {
     const busy = '已有工作，請先回到原任務';
+    // 原頁允許以新修復取代暫停中的修復。助手沒有取得結束舊工作的同意。
+    bool repairBusy() =>
+        RepairRuns.instance.current?.isDone == false || !backgroundWorkIdle();
     if (!mounted || ModalRoute.of(context)?.isCurrent != true) return '已取消';
     switch (job.task) {
       case AssistantTask.find:
         if (aiFindRuns.current?.isDone == false) return busy;
         unawaited(openAiFind(context, initialDescription: job.description));
       case AssistantTask.create:
-        if (!RepairRuns.instance.canStartNew || !backgroundWorkIdle()) {
+        if (repairBusy()) {
           return busy;
         }
         final url = aiCreateUrl(job.url!);
@@ -245,7 +248,7 @@ class _AssistantPageState extends State<AssistantPage>
         );
         if (matches.isEmpty) return '找不到這個書源';
         if (matches.length > 1) return '有同名的書源，請在書源管理選取';
-        if (!RepairRuns.instance.canStartNew || !backgroundWorkIdle()) {
+        if (repairBusy()) {
           return busy;
         }
         if (!await _confirm((
@@ -259,7 +262,7 @@ class _AssistantPageState extends State<AssistantPage>
         if (!mounted || source == null || source.bookSourceName != job.source) {
           return '書源已變動，沒有修復';
         }
-        if (!RepairRuns.instance.canStartNew || !backgroundWorkIdle()) {
+        if (repairBusy()) {
           return busy;
         }
         unawaited(openAiRepair(context, source, description: job.description));

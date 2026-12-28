@@ -6,6 +6,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
+import 'package:night_reader/core/ai_repair/ai_repair_session.dart';
+import 'package:night_reader/core/background_work/paused_work_file.dart';
+import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/features/source_manager/ai_repair/repair_runs.dart';
 import 'package:night_reader/core/assistant/assistant_action.dart';
 import 'package:night_reader/core/assistant/assistant_history.dart';
 import 'package:night_reader/core/assistant/assistant_preference.dart';
@@ -202,5 +206,28 @@ void main() {
     expect(find.text('https://demo.test'), findsOneWidget);
     expect(find.text('用這本書當樣本'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('助手不接手會取代暫停中修復的建立書源要求', (tester) async {
+    final service = PageService()
+      ..tool = 'handoff_create'
+      ..args = {'description': '建立書源', 'url': 'https://new.test'};
+    final session = await openChat(tester, theme, service);
+    final paused = SingleRepairRun.paused(
+      AiRepairSession(
+        source: BookSource(
+          bookSourceUrl: 'https://paused.test',
+          bookSourceName: '暫停書閣',
+        ),
+        service: null,
+      ),
+      file: PausedWorkFile('assistant_test_paused'),
+    );
+    expect(RepairRuns.instance.adopt(paused), isTrue);
+    addTearDown(paused.end);
+    await submit(tester, session, '建立書源');
+    expect(session.history.turns.last.answer, '已有工作，請先回到原任務');
+    expect(RepairRuns.instance.current, same(paused));
+    expect(find.byType(AiCreateSourcePage), findsNothing);
   });
 }
