@@ -13,6 +13,7 @@ import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/storage/book_storage_service.dart';
+import 'package:night_reader/core/storage/temp_files.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/core/comic/local_comic_service.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
@@ -288,7 +289,7 @@ class LocalBookSync {
   Future<LocalBookSyncPlan> plan() async {
     // 更新原檔換到一半被關掉的書先收好，原檔才不會被當成不見了。
     await LocalBookService.recoverOnce(_bookDao);
-    await _cleanStaleTemp();
+    await TempFiles.withLocalBookSync(_cleanStaleTemp);
     await fillLocalBookFingerprints(_bookDao, run: _run);
     var local = await _shelf();
     final file = await _store.read(fileName);
@@ -398,6 +399,14 @@ class LocalBookSync {
   /// 整個同步空間用不了（連不上、授權失效）時剩下的不再試，其他失敗記下
   /// 原因、接著做下一本。
   Future<LocalBookSyncResult> run(
+    LocalBookSyncPlan plan, {
+    void Function(LocalBookSyncProgress progress)? onProgress,
+    bool Function()? cancelled,
+  }) => TempFiles.withLocalBookSync(
+    () => _runPlan(plan, onProgress: onProgress, cancelled: cancelled),
+  );
+
+  Future<LocalBookSyncResult> _runPlan(
     LocalBookSyncPlan plan, {
     void Function(LocalBookSyncProgress progress)? onProgress,
     bool Function()? cancelled,
@@ -578,13 +587,13 @@ class LocalBookSync {
     throw LocalBookSyncException(SyncLimits.uploadTooLargeMessage(limit));
   }
 
-  static const String _tempFolder = 'local_book_sync';
-  static const String _comicTempFolder = 'comic_sync';
-
   /// 同步本地書放暫存檔的資料夾（TXT 上傳前壓縮好的檔、下載還沒加進書架的檔）。
   static Future<Directory> _tempDir() async {
     final dir = Directory(
-      p.join((await AppStoragePaths.temporaryDir()).path, _tempFolder),
+      p.join(
+        (await AppStoragePaths.temporaryDir()).path,
+        TempFiles.localBookSync,
+      ),
     );
     await dir.create(recursive: true);
     return dir;
@@ -593,8 +602,14 @@ class LocalBookSync {
   /// 清掉上次同步做到一半被關掉（App 被殺、裝置重開）留下的暫存檔。
   static Future<void> _cleanStaleTemp() async {
     final temp = await AppStoragePaths.temporaryDir();
-    for (final folder in const [_tempFolder, _comicTempFolder]) {
+    if (await FileSystemEntity.isLink(temp.path)) {
+      throw const FileSystemException('暫存資料夾不能使用捷徑');
+    }
+    for (final folder in const [TempFiles.localBookSync, TempFiles.comicSync]) {
       final dir = Directory(p.join(temp.path, folder));
+      if (await FileSystemEntity.isLink(dir.path)) {
+        throw const FileSystemException('同步資料夾不能使用捷徑');
+      }
       try {
         if (await dir.exists()) await dir.delete(recursive: true);
       } on FileSystemException catch (error) {
@@ -605,8 +620,11 @@ class LocalBookSync {
     // 資料夾裡的是匯入中的一話。
     final library = await AppStoragePaths.localBooksDir();
     try {
-      if (!await library.exists()) return;
-      await for (final entity in library.list()) {
+      if (await FileSystemEntity.isLink(library.path) ||
+          !await library.exists()) {
+        return;
+      }
+      await for (final entity in library.list(followLinks: false)) {
         final path = entity.path;
         if (entity is File &&
             (path.endsWith('.txt.part') || path.endsWith('.epub.part'))) {
@@ -882,7 +900,7 @@ class LocalBookSync {
     }
     final temp = await AppStoragePaths.temporaryDir();
     final staging = Directory(
-      p.join(temp.path, _comicTempFolder, task.fingerprint),
+      p.join(temp.path, TempFiles.comicSync, task.fingerprint),
     );
     if (await staging.exists()) await staging.delete(recursive: true);
     await staging.create(recursive: true);

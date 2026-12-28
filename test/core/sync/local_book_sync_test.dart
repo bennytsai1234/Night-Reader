@@ -12,6 +12,7 @@ import 'package:night_reader/core/local_book/txt_parser.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/storage/book_storage_service.dart';
+import 'package:night_reader/core/storage/temp_files.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/core/comic/local_comic_service.dart';
@@ -516,6 +517,27 @@ void main() {
   });
 
   group('two phones', () {
+    test('上傳中的暫存即使已過期，啟動補掃也要留到同步用完', () async {
+      await a.import('同步中.txt', _novel);
+      var checked = false;
+      store.beforeTransfer = (name, cancel) async {
+        final temp = Directory(p.join(a.root.path, 'temp'));
+        final pending = Directory(p.join(temp.path, 'local_book_sync'))
+            .listSync()
+            .single;
+        await TempFiles.sweep(
+          root: temp,
+          now: DateTime.now().add(const Duration(days: 2)),
+        );
+        expect(pending.existsSync(), isTrue);
+        checked = true;
+      };
+      final result = await a.syncLocalBooks();
+      expect(result.failures, isEmpty);
+      expect(checked, isTrue);
+      expect(store.blobs, hasLength(1));
+    });
+
     test('加入一本讓清單超限時不傳原檔、不改上次紀錄，下一次還能同步', () async {
       await a.import('測試卷一.txt', _novel);
       expect((await a.syncLocalBooks()).failures, isEmpty);

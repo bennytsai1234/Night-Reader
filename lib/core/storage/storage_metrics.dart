@@ -6,7 +6,8 @@ class StorageMetrics {
   static Future<int> directorySize(Directory dir) async {
     var totalSize = 0;
     try {
-      if (await dir.exists()) {
+      if (await FileSystemEntity.type(dir.path, followLinks: false) ==
+          FileSystemEntityType.directory) {
         await for (final entity in dir.list(
           recursive: true,
           followLinks: false,

@@ -14,6 +14,7 @@ import 'package:flutter/foundation.dart';
 import 'package:logger/logger.dart';
 
 import 'core/constant/prefer_key.dart';
+import 'core/app_update/app_update_installer.dart';
 import 'core/fonts/app_font.dart';
 import 'core/input/native_touch.dart';
 import 'core/fonts/font_library.dart';
@@ -326,6 +327,14 @@ void _runPostLaunchTasks() {
       (Object e) => AppLog.w('Cleanup stale temp files failed: $e'),
     ),
   );
+  // 已安裝的更新檔不必等下一次連線或手動檢查才回收。
+  if (Platform.isAndroid) {
+    unawaited(
+      AppUpdateInstaller().clearDownloads().catchError(
+        (Object e) => AppLog.w('清理舊更新檔失敗：$e'),
+      ),
+    );
+  }
   unawaited(_pruneStoredBooks());
   unawaited(PunctuationInk.onLaunchSettled());
   // 進搜尋頁的第一幀就畫得出過去的找書與搜尋紀錄。
