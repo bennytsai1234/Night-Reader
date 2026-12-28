@@ -599,22 +599,53 @@ class LocalBookService {
     );
   }
 
-  /// 刪掉 App 本地書資料夾裡的原檔 [path]，還有書指著它就留著；不在這個
-  /// 資料夾裡的（很舊的版本直接指著選檔器給的檔）不動。本地漫畫的原檔是一個
-  /// 資料夾（一話一個 CBZ，ADR 0052），整個刪掉。
-  static Future<void> deleteUnusedOriginal(String path, BookDao bookDao) async {
+  /// 只認本機書庫直接收下的檔案或漫畫資料夾。避免舊備份裡的路徑經過
+  /// 捷徑、上層目錄或書庫根目錄本身而刪到使用者的檔案。
+  static Future<String?> originalStamp(String path) async {
+    final root = (await AppStoragePaths.localBooksDir()).path;
+    if (p.dirname(path) != root ||
+        p.normalize(path) != path ||
+        await FileSystemEntity.type(root, followLinks: false) !=
+            FileSystemEntityType.directory) {
+      return null;
+    }
+    final type = await FileSystemEntity.type(path, followLinks: false);
+    if (type != FileSystemEntityType.directory &&
+        type != FileSystemEntityType.file) {
+      return null;
+    }
+    final stat = await FileStat.stat(path);
+    if (stat.type != type) return null;
+    final changed = type == FileSystemEntityType.file
+        ? stat.changed.microsecondsSinceEpoch
+        : 0;
+    return '$type:${stat.size}:${stat.modified.microsecondsSinceEpoch}:$changed';
+  }
+
+  /// 刪除本機副本。舊版書可能共用路徑，還有書指著它就留著。補刪時必須
+  /// 仍是移出時的檔案，刪不掉時由待刪清單下次再處理。
+  static Future<void> deleteUnusedOriginal(
+    String path,
+    BookDao bookDao, {
+    String? expectedStamp,
+  }) async {
     try {
-      final dir = await AppStoragePaths.localBooksDir();
-      if (!p.isWithin(dir.path, path)) return;
-      // 還原的舊資料可能有兩本書指著同一個檔。
       for (final other in await bookDao.getAll()) {
-        if (other.isLocal && p.equals(filePathOf(other), path)) return;
+        if (!other.isLocal) continue;
+        final file = filePathOf(other);
+        if (p.equals(file, path) || p.isWithin(path, file)) return;
       }
-      final file = File(path);
-      if (await file.exists()) await file.delete();
-      final folder = Directory(path);
-      if (await folder.exists()) await folder.delete(recursive: true);
+      final stamp = await originalStamp(path);
+      if (stamp == null || expectedStamp != null && stamp != expectedStamp) {
+        return;
+      }
+      if (await File(path).exists()) {
+        await File(path).delete();
+      } else if (await Directory(path).exists()) {
+        await Directory(path).delete(recursive: true);
+      }
     } on FileSystemException catch (error) {
+      if (expectedStamp != null) rethrow;
       AppLog.e('刪除本地書原檔失敗', error: error);
     }
   }

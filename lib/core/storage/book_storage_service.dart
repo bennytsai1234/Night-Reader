@@ -1,11 +1,8 @@
-import 'dart:io';
-
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/download_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
-import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/download_task.dart';
@@ -13,7 +10,7 @@ import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/core/storage/books_in_use.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
-import 'package:night_reader/core/storage/reader_layout_cache.dart';
+import 'package:night_reader/core/storage/pending_book_removals.dart';
 
 class BookStorageService {
   BookStorageService({
@@ -44,6 +41,7 @@ class BookStorageService {
   final DownloadDao? _downloadDao;
   final DownloadService? _downloadService;
   final BookCoverStorageService _coverStorage;
+  late final _removals = PendingBookRemovals(_bookDao, _coverStorage);
 
   /// 使用者確認移出書架的那本書。確認框開著、或等下載停下的這段時間書可能
   /// 換了網址（本地書換到新檔案、換源），[currentUrl] 是它現在的網址，照它
@@ -87,7 +85,7 @@ class BookStorageService {
     final revision = await _bookDao.revisionOf(url);
     // 下載收尾可能還要寫資料庫，先在交易外等。等到刪書提交才放行新任務。
     final lease = await _downloadService?.quiesceForSourceSwitch(book);
-    var found = false;
+    int? removal;
     try {
       final removed = await _bookDao.writeIfCurrent(revision, () async {
         final stored = await _bookDao.getByUrl(url);
@@ -97,7 +95,7 @@ class BookStorageService {
                 (keepIf?.call(stored) ?? false))) {
           return false;
         }
-        found = stored != null;
+        if (stored != null) removal = await _removals.record(stored);
         if (lease != null) {
           await lease.retireInTransaction(_bookDao.appDatabase);
         } else {
@@ -117,10 +115,9 @@ class BookStorageService {
       lease?.rolledBack();
       rethrow;
     }
-    // 書早就不在了、別的匯入正要放進同一個位置：那裡的檔案是它的。
-    if (!found && LocalBookService.isPlaceClaimed(book)) return false;
-    await _discardFiles(book);
-    return found;
+    if (removal == null) return false;
+    await _removals.finish(removal!);
+    return true;
   }
 
   /// 書架以外的書只在打開它的詳情或閱讀器時暫存，離開時就刪；沒刪到的
@@ -138,6 +135,7 @@ class BookStorageService {
       }
       await _retireDownload(task.bookUrl);
     }
+    await _removals.retry();
     void Function()? done;
     try {
       await _discardUnshelved((books) {
@@ -158,15 +156,17 @@ class BookStorageService {
           if (!book.isInBookshelf && !inUse.contains(book.bookUrl)) book,
       ];
       onChosen(books);
+      final removals = <int>[];
       for (final book in books) {
+        removals.add(await _removals.record(book));
         await _bookDao.deleteByUrl(book.bookUrl);
       }
       await _contentDao?.deleteNotOnShelf(except: inUse);
       await _chapterDao.deleteNotOnShelf(except: inUse);
-      return books;
+      return removals;
     });
-    for (final book in discarded) {
-      await _discardFiles(book);
+    for (final id in discarded) {
+      await _removals.finish(id);
     }
   }
 
@@ -176,26 +176,6 @@ class BookStorageService {
       await _downloadService.retireBook(bookUrl);
     } else {
       await _downloadDao?.deleteByUrl(bookUrl);
-    }
-  }
-
-  /// 書已經從資料庫刪掉，檔案刪不動（正被占用、刪的途中又寫進新檔）只記
-  /// 日誌：不能說成沒移出，也不擋接下來要刪的檔案與別本書。
-  Future<void> _discardFiles(Book book) async {
-    for (final step in [
-      () => _coverStorage.deleteBookAssets(book),
-      () => ReaderLayoutCache.deleteBook(book.bookUrl),
-      if (book.isLocal)
-        () => LocalBookService.deleteUnusedOriginal(
-          LocalBookService.filePathOf(book),
-          _bookDao,
-        ),
-    ]) {
-      try {
-        await step();
-      } on FileSystemException catch (error, stackTrace) {
-        AppLog.e('移出書架後刪檔失敗', error: error, stackTrace: stackTrace);
-      }
     }
   }
 }

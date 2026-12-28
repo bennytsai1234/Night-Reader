@@ -119,12 +119,22 @@ class AppDatabase extends _$AppDatabase {
   static final Completer<String?> _sharedFile = Completer<String?>();
 
   @override
-  int get schemaVersion => 24;
+  int get schemaVersion => 25;
+
+  // 只屬於這台裝置，和書一起在交易中記下，不能跟著備份去別台手機刪檔。
+  Future<void> _createRemovalQueue() => customStatement('''
+    CREATE TABLE IF NOT EXISTS pending_book_removals (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      url TEXT NOT NULL, origin TEXT NOT NULL, original_stamp TEXT,
+      UNIQUE (url, origin)
+    )
+  ''');
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (m) async {
       await m.createAll();
+      await _createRemovalQueue();
       await _createPerformanceIndexes();
     },
     onUpgrade: (m, from, to) async {
@@ -262,6 +272,9 @@ class AppDatabase extends _$AppDatabase {
         // 建的分組各發一個，Legado 的固定分組不發。
         await _addColumnIfMissing(m, bookGroups, bookGroups.syncId);
         await _fillBookGroupSyncIds();
+      }
+      if (from < 25) {
+        await _createRemovalQueue();
       }
     },
     beforeOpen: (_) async {
