@@ -119,7 +119,7 @@ class AppDatabase extends _$AppDatabase {
   static final Completer<String?> _sharedFile = Completer<String?>();
 
   @override
-  int get schemaVersion => 25;
+  int get schemaVersion => 26;
 
   // 只屬於這台裝置，和書一起在交易中記下，不能跟著備份去別台手機刪檔。
   Future<void> _createBookMaintenance() async {
@@ -290,7 +290,7 @@ class AppDatabase extends _$AppDatabase {
         await _addColumnIfMissing(m, bookGroups, bookGroups.syncId);
         await _fillBookGroupSyncIds();
       }
-      if (from < 25) {
+      if (from < 26) {
         await _createBookMaintenance();
       }
     },
