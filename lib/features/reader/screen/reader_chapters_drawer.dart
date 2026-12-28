@@ -109,7 +109,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
   int _lastScrolledChapterIndex = -1;
 
   /// 正在看哪個分頁；每次打開都從目錄開始。
-  _DrawerTab _tab = _DrawerTab.chapters;
+  final _tab = ValueNotifier(_DrawerTab.chapters);
 
   /// 剛打開、下一次建畫面時重設（[ReaderChaptersDrawer.shown]）。等到建
   /// 畫面時才做，用的是打開那一刻換上的最新目錄。
@@ -176,7 +176,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
   /// 剛打開：回到從目錄分頁開始的樣子，捲到目前這章。
   void _resetForOpening() {
     _resetPending = false;
-    _tab = _DrawerTab.chapters;
+    _tab.value = _DrawerTab.chapters;
     _opening++;
     _query = '';
     _resetVolumes();
@@ -253,6 +253,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
     widget.listenable?.removeListener(_handleChanged);
     widget.currentChapter.removeListener(_handleCurrentChapterChanged);
     widget.shown?.removeListener(_handleShown);
+    _tab.dispose();
     _scrollController.dispose();
     super.dispose();
   }
@@ -369,6 +370,25 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
     final theme = ReaderMenuStyle.of(context).toSheetTheme(Theme.of(context));
     // 此處的 context 仍在 App 主題下，衍生色直接取選單主題上的擴充。
     final chrome = theme.extension<AppChrome>()!;
+    // 切換只更新頁首與顯示的分頁。三份清單留在原位，資料、目錄或搜尋
+    // 條件改變時才重排，不在每次點分頁時重算書籤和標註所在的章節。
+    final pages = <Widget>[
+      _buildChapterList(context),
+      if (widget.bookmarks case final bookmarks?)
+        KeyedSubtree(
+          key: ValueKey(('bookmarks', _opening)),
+          child: _buildBookmarkList(bookmarks),
+        )
+      else
+        const SizedBox.shrink(),
+      if (widget.highlights case final highlights?)
+        KeyedSubtree(
+          key: ValueKey(('highlights', _opening)),
+          child: _buildHighlightList(highlights),
+        )
+      else
+        const SizedBox.shrink(),
+    ];
     return DerivedTheme(
       derive: ReaderMenuStyle.menuThemeOf,
       child: Drawer(
@@ -379,47 +399,34 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
             right: Radius.circular(AppRadius.xl),
           ),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SafeArea(
-              bottom: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppGrouped.margin,
-                  AppSpacing.lg,
-                  AppGrouped.margin,
-                  AppSpacing.md,
+        child: ValueListenableBuilder(
+          valueListenable: _tab,
+          builder: (context, tab, _) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SafeArea(
+                bottom: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppGrouped.margin,
+                    AppSpacing.lg,
+                    AppGrouped.margin,
+                    AppSpacing.md,
+                  ),
+                  child: _buildTabs(theme),
                 ),
-                child: _buildTabs(theme),
               ),
-            ),
-            Container(height: AppGlass.hairline, color: chrome.separator),
-            Expanded(
-              // 每個分頁都留著：切回目錄時捲動位置不變。
-              child: IndexedStack(
-                index: _tabs.indexOf(_tab),
-                sizing: StackFit.expand,
-                children: [
-                  _buildChapterList(context),
-                  if (widget.bookmarks case final bookmarks?)
-                    KeyedSubtree(
-                      key: ValueKey(('bookmarks', _opening)),
-                      child: _buildBookmarkList(bookmarks),
-                    )
-                  else
-                    const SizedBox.shrink(),
-                  if (widget.highlights case final highlights?)
-                    KeyedSubtree(
-                      key: ValueKey(('highlights', _opening)),
-                      child: _buildHighlightList(highlights),
-                    )
-                  else
-                    const SizedBox.shrink(),
-                ],
+              Container(height: AppGlass.hairline, color: chrome.separator),
+              Expanded(
+                // 每個分頁都留著：切回目錄時捲動位置不變。
+                child: IndexedStack(
+                  index: _tabs.indexOf(tab),
+                  sizing: StackFit.expand,
+                  children: pages,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -459,7 +466,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
               ),
               child: Align(
                 alignment: Alignment.centerRight,
-                child: switch (_tab) {
+                child: switch (_tab.value) {
                   _DrawerTab.chapters => _buildChapterActions(theme),
                   _DrawerTab.bookmarks => _buildMarksActions<Bookmark>(
                     theme,
@@ -488,9 +495,9 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
       for (final tab in _tabs)
         GlassSegment(tab, tab.label, enabled: _tabEnabled(tab)),
     ],
-    selected: _tab,
+    selected: _tab.value,
     onChanged: (tab) {
-      setState(() => _tab = tab);
+      _tab.value = tab;
       if (tab == _DrawerTab.chapters) _scheduleScrollToCurrentChapter();
     },
   );

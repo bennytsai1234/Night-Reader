@@ -38,7 +38,6 @@ import 'package:night_reader/features/book_detail/book_detail_page.dart';
 import 'package:night_reader/features/book_detail/widgets/change_source_sheet.dart';
 import 'package:night_reader/features/reader/features/brightness/reader_brightness.dart';
 import 'package:night_reader/features/reader/features/brightness/reader_brightness_bar.dart';
-import 'package:night_reader/features/reader/features/brightness/reader_dim_overlay.dart';
 import 'package:night_reader/features/reader/features/menu/reader_bottom_menu.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_controller.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_departure.dart';
@@ -1169,9 +1168,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
       listenable: _settings,
       child: page,
       builder: (context, page) {
-        final customBrightness =
-            !_settings.brightnessAuto &&
-            ReaderDeviceChannel.supportsWindowBrightness;
+        final customBrightness = !_settings.brightnessAuto;
         return StatusBarHidden(
           hidden: _settings.hideStatusBar,
           hideNavigationBar: _settings.hideNavigationBar,
@@ -1192,6 +1189,12 @@ class _ComicReaderPageState extends State<ComicReaderPage>
               backlight: customBrightness
                   ? ReaderBrightness.backlightFor(_settings.brightness)
                   : null,
+              dim: customBrightness
+                  ? ReaderBrightness.dimFor(
+                      _settings.brightness,
+                      maxDim: _settings.maxDim,
+                    )
+                  : 0,
               orientation: _settings.orientation,
               // 音量鍵翻頁同文字閱讀器（閱讀偏好的同一個開關）：選單、目錄
               // 開著，或漫畫還沒開好時照常調音量。
@@ -1208,15 +1211,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
                 onKey: (volumeDown) => _strip.scrollByScreen(
                   forward: volumeDown != _settings.volumeKeyReversed,
                 ),
-                child: ReaderDimOverlay(
-                  dim: customBrightness
-                      ? ReaderBrightness.dimFor(
-                          _settings.brightness,
-                          maxDim: _settings.maxDim,
-                        )
-                      : 0,
-                  child: page!,
-                ),
+                child: page!,
               ),
             ),
           ),
@@ -1380,19 +1375,17 @@ class _ComicReaderPageState extends State<ComicReaderPage>
                 onPreferences: _openPreferences,
                 onHidden: _departure.menusHidden,
               ),
-              brightness: ReaderDeviceChannel.supportsWindowBrightness
-                  ? ListenableBuilder(
-                      listenable: _settings,
-                      builder: (context, _) => ReaderBrightnessBar(
-                        auto: _settings.brightnessAuto,
-                        level: _settings.brightness,
-                        onAutoChanged: _settings.setBrightnessAuto,
-                        onChanged: (level) =>
-                            _settings.setBrightness(level, persist: false),
-                        onChangeEnd: _settings.setBrightness,
-                      ),
-                    )
-                  : null,
+              brightness: ListenableBuilder(
+                listenable: _settings,
+                builder: (context, _) => ReaderBrightnessBar(
+                  auto: _settings.brightnessAuto,
+                  level: _settings.brightness,
+                  onAutoChanged: _settings.setBrightnessAuto,
+                  onChanged: (level) =>
+                      _settings.setBrightness(level, persist: false),
+                  onChangeEnd: _settings.setBrightness,
+                ),
+              ),
             ),
           ),
         ],

@@ -15,6 +15,7 @@ import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/database/dao/read_record_dao.dart';
 import 'package:night_reader/core/database/dao/search_book_dao.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
+import 'package:night_reader/core/models/reading/read_record.dart';
 import 'package:night_reader/core/models/download_task.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/core/chinese/chinese_utils.dart';
@@ -30,6 +31,7 @@ import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/features/replace_rule/widgets/replace_edit_test_panel.dart';
 import 'package:night_reader/shared/widgets/book/toc_volume_row.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/app_harness.dart';
 
@@ -90,8 +92,12 @@ void main() {
 
     setUp(() async {
       await GetIt.instance.reset();
+      SharedPreferences.setMockInitialValues({});
       db = AppDatabase.forTesting(NativeDatabase.memory());
       GetIt.instance
+        ..registerSingleton<SharedPreferences>(
+          await SharedPreferences.getInstance(),
+        )
         ..registerSingleton<BookmarkDao>(BookmarkDao(db))
         ..registerSingleton<HighlightDao>(HighlightDao(db))
         ..registerSingleton<ReadRecordDao>(ReadRecordDao(db))
@@ -116,17 +122,45 @@ void main() {
           charOffset: 0,
           excerpt: stored,
         );
-        await tester.runAsync(
-          () => GetIt.instance<BookmarkDao>().upsertAll([bookmark]),
-        );
+        await tester.runAsync(() async {
+          await GetIt.instance<BookmarkDao>().upsertAll([bookmark]);
+          final now = DateTime.now();
+          final dao = GetIt.instance<ReadRecordDao>();
+          await dao.upsert(
+            ReadRecord(
+              bookName: bookmark.bookName,
+              readTime: 60,
+              lastRead: now.millisecondsSinceEpoch,
+            ),
+          );
+          await dao.upsert(
+            ReadRecord(
+              bookName: mode == 0 ? '舊書' : '旧书',
+              readTime: 90,
+              lastRead: DateTime(
+                now.year,
+                now.month,
+                now.day - 8,
+              ).millisecondsSinceEpoch,
+            ),
+          );
+        });
         await tester.pumpWidget(simplifiedApp(const BookmarksPage()));
-        for (var i = 0; i < 10; i++) {
+        // 資料真的從資料庫讀，電腦忙時要等久一點。
+        final ready = find.text('最近在读');
+        for (var i = 0; i < 400 && ready.evaluate().isEmpty; i++) {
           await tester.runAsync(
             () => Future<void>.delayed(const Duration(milliseconds: 5)),
           );
           await tester.pump(const Duration(milliseconds: 50));
         }
-        // 打開時在「統計」，點到「书签」看書籤。
+        expect(find.text('最近在读'), findsOneWidget);
+        expect(find.text('夜雨聽書'), findsOneWidget);
+        expect(find.text('舊書'), findsNothing);
+        await tester.tap(find.text('1 周前'));
+        await tester.pumpAndSettle();
+        expect(find.text('舊書'), findsOneWidget);
+        // 介面是簡體，切到「书签」後的書名和摘錄仍照閱讀偏好。
         await tester.tap(find.text('书签'));
         for (var i = 0; i < 10; i++) {
           await tester.runAsync(

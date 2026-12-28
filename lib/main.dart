@@ -67,6 +67,7 @@ import 'shared/navigation/root_navigator.dart';
 
 import 'package:night_reader/shared/shelf_look.dart';
 import 'package:night_reader/shared/widgets/glass/tab_bar_look.dart';
+import 'package:night_reader/shared/widgets/screen_dim.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 
 Future<bool> runBackgroundTask<T>({
@@ -483,19 +484,21 @@ class NightReaderApp extends StatelessWidget {
             themeAnimationStyle: AnimationStyle.noAnimation,
             locale: locale,
             // 玻璃元件以 BackdropFilter.grouped 共用這裡的背景取樣。
-            builder: (context, child) => TabletTextScale(
-              child: TransitionOriginRecorder(
-                child: StatusBarStableInset(
-                  child: BackdropGroup(
-                    child: UiLanguageScope(
-                      locale: locale,
-                      // 切色時暫存的舊畫面也要留在鎖頁下方。
-                      child: AppLockScope(
-                        child: ThemeRevealScope(
-                          child: ChineseDisplayScope(
-                            child: AppLocalizationsScope(
-                              child: HiddenWebViews(
-                                child: child ?? const SizedBox.shrink(),
+            builder: (context, child) => ScreenDim(
+              child: TabletTextScale(
+                child: TransitionOriginRecorder(
+                  child: StatusBarStableInset(
+                    child: BackdropGroup(
+                      child: UiLanguageScope(
+                        locale: locale,
+                        // 切色時暫存的舊畫面也要留在鎖頁下方。
+                        child: AppLockScope(
+                          child: ThemeRevealScope(
+                            child: ChineseDisplayScope(
+                              child: AppLocalizationsScope(
+                                child: HiddenWebViews(
+                                  child: child ?? const SizedBox.shrink(),
+                                ),
                               ),
                             ),
                           ),

@@ -148,15 +148,17 @@ const ReaderStylePreferences readerTestStyle = ReaderStylePreferences(
   textIndent: 2,
 );
 
-/// [readerTestStyle] 排在 [size] 這麼大的正文區；[fontSize] 換字級。
+/// [readerTestStyle] 排在 [size] 這麼大的正文區；[fontSize] 換字級、[lineHeight]
+/// 換行高。
 ReaderLayoutSpec readerTestSpec({
   Size size = readerTestSize,
   double? fontSize,
+  double? lineHeight,
 }) => ReaderLayoutSpec.fromViewport(
   viewportSize: size,
   style: ReaderLayoutStyle(
     fontSize: fontSize ?? readerTestStyle.fontSize,
-    lineHeight: readerTestStyle.lineHeight,
+    lineHeight: lineHeight ?? readerTestStyle.lineHeight,
     letterSpacing: readerTestStyle.letterSpacing,
     paragraphSpacing: readerTestStyle.paragraphSpacing,
     paddingTop: readerTestStyle.paddingTop,
@@ -188,6 +190,7 @@ ReaderRuntime makeReaderRuntime({
   ReaderTestContentLoader? contentLoader,
   Set<int> locked = const <int>{},
   Size size = readerTestSize,
+  double? lineHeight,
 }) {
   final book = Book(
     bookUrl: 'http://interaction.test',
@@ -219,7 +222,7 @@ ReaderRuntime makeReaderRuntime({
       repository: repository,
       bookDao: bookDao,
     ),
-    initialLayoutSpec: readerTestSpec(size: size),
+    initialLayoutSpec: readerTestSpec(size: size, lineHeight: lineHeight),
     initialLocation: initialLocation,
   );
 }
