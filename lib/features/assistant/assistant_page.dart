@@ -10,6 +10,7 @@ import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
 import 'package:night_reader/features/reader/session/reader_open_target.dart';
+import 'package:night_reader/features/replace_rule/ai_shelf_ads/ai_shelf_ads_run.dart';
 import 'package:night_reader/features/search/ai_find/ai_find_page.dart';
 import 'package:night_reader/features/search/ai_find/ai_find_run.dart';
 import 'package:night_reader/features/settings/settings_provider.dart';
@@ -173,11 +174,7 @@ class _AssistantPageState extends State<AssistantPage>
           app: context.read<SettingsProvider>(),
           theme: context.read<ThemeSettingsProvider>(),
           shelf: shelf!,
-          handoffs: const {
-            AssistantTask.find,
-            AssistantTask.repair,
-            AssistantTask.create,
-          },
+          handoffs: AssistantTask.values.toSet(),
         ),
       );
       final count = session.history.turns.length;
@@ -283,7 +280,18 @@ class _AssistantPageState extends State<AssistantPage>
         }
         unawaited(openAiRepair(context, source, description: job.description));
       case AssistantTask.removeAds:
-        return '沒有可用的去廣告任務';
+        // 重開 App 可能還沒讀到暫停中的那次。先讓原任務恢復，才知道帶入
+        // 描述或回到原工作。開啟本身不會替讀者按「開始找」。
+        await restorePausedAiShelfAds();
+        if (!mounted || ModalRoute.of(context)?.isCurrent != true) return '已取消';
+        final resume = aiShelfAdsRuns.current?.isDone == false;
+        unawaited(
+          openAiShelfAds(
+            description: job.description,
+            navigator: Navigator.of(context),
+          ),
+        );
+        if (resume) return aiShelfAdsKept;
     }
     return null;
   }

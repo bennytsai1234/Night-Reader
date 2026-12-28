@@ -156,7 +156,8 @@ List<AssistantAction> assistantHandoffs(Set<AssistantTask> available) => [
           switch (task) {
             AssistantTask.find => '已填入「AI 找書」，按「開始找書」才會開始',
             AssistantTask.create => '已填入「AI 建立書源」，按「開始建立」才會開始',
-            _ => '已交給 AI ${task.label}',
+            AssistantTask.removeAds => '已填入「AI 找廣告」，按「開始找」才會開始',
+            AssistantTask.repair => '已交給 AI ${task.label}',
           },
           receipt: '已交接${task.label}',
           handoff: (

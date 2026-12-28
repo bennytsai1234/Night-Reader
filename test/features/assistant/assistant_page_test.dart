@@ -8,6 +8,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_session.dart';
+import 'package:night_reader/core/ai_shelf_ads/ai_shelf_ads_session.dart';
+import 'package:night_reader/features/replace_rule/ai_shelf_ads/ai_shelf_ads_page.dart';
+import 'package:night_reader/features/replace_rule/ai_shelf_ads/ai_shelf_ads_run.dart';
+
+import '../../support/ai_shelf_ads_fakes.dart';
+import '../../support/app_harness.dart';
+import '../../support/navigation_budget.dart';
+
 import 'package:night_reader/core/background_work/paused_work_file.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/features/source_manager/ai_repair/repair_runs.dart';
@@ -88,7 +96,7 @@ Future<AssistantSession> openChat(
           numberRange(14.0, 40.0, 0.5),
         ),
       ]),
-      ...assistantHandoffs({AssistantTask.find, AssistantTask.create}),
+      ...assistantHandoffs(AssistantTask.values.toSet()),
       ...extra,
     ],
   );
@@ -141,6 +149,23 @@ void main() {
       model: 'demo',
       effort: '',
     ));
+    await tester.pumpWidget(
+      MaterialApp(
+        key: UniqueKey(),
+        theme: theme,
+        home: AiRepairSettingsPage(settings: settings),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(
+      MaterialApp(
+        key: UniqueKey(),
+        theme: theme,
+        home: AiRepairSettingsPage(settings: settings, showAssistant: false),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('對話助手'), findsNothing);
     await tester.pumpWidget(
       MaterialApp(
         key: UniqueKey(),
@@ -347,6 +372,52 @@ void main() {
     gate.complete();
     await waitForChat(tester, () => find.text('做完了').evaluate().isNotEmpty);
   });
+
+  for (final existing in [false, true]) {
+    testWidgets('去廣告交接，${existing ? "回到上次工作並告知沒有帶入描述" : "只填好新描述，不代按開始"}', (
+      tester,
+    ) async {
+      await tester.runAsync(() async {
+        await setUpApp();
+        await seedLibrary();
+      });
+      const description = '找出整個書架裡重複的宣傳文字';
+      final client = PageService()
+        ..tool = 'handoff_removeAds'
+        ..args = {'description': description};
+      final session = await openChat(tester, theme, client);
+      if (existing) {
+        final paused = AiShelfAdsRun.paused(
+          AiShelfAdsSession(
+            description: '上次的要求',
+            library: FakeShelfAdsLibrary(),
+            ask: (_, _) => throw StateError('不可啟動 AI'),
+          ),
+          progress: '{}',
+          file: MemoryPausedFile(),
+        );
+        expect(aiShelfAdsRuns.adopt(paused), isTrue);
+        addTearDown(paused.end);
+      }
+      await submit(tester, session, description);
+      await waitForChat(
+        tester,
+        () => find.byType(AiShelfAdsPage).evaluate().isNotEmpty,
+      );
+      if (existing) {
+        expect(session.history.turns.last.answer, aiShelfAdsKept);
+        // 找廣告頁自己的提示是同一句，不說成已經填好。
+        expect(find.text(aiShelfAdsKept), findsOneWidget);
+        expect(find.text('上次的要求'), findsOneWidget);
+        expect(aiShelfAdsRuns.current?.isPaused, isTrue);
+      } else {
+        expect(session.history.turns.last.answer, contains('才會開始'));
+        expect(find.text(description), findsOneWidget);
+        expect(aiShelfAdsRuns.current, isNull);
+      }
+      await tearDownApp(tester);
+    });
+  }
 
   testWidgets('助手不接手會取代暫停中修復的建立書源要求', (tester) async {
     final service = PageService()

@@ -224,7 +224,10 @@ class _AiShelfAdsPageState extends State<AiShelfAdsPage> {
 
   Future<void> _openSettings() async {
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const AiRepairSettingsPage()),
+      MaterialPageRoute<void>(
+        // 這一頁可能從閱讀器或對話助手打開。
+        builder: (_) => const AiRepairSettingsPage(showAssistant: false),
+      ),
     );
     final service = await _settings.service();
     if (mounted) setState(() => _service = service);
