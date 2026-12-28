@@ -44,7 +44,7 @@ abstract interface class ReaderTextStyle implements Enum {
 /// 配色，不在介面風格裡；紙本來就是純黑，不受「深色用純黑」影響。
 enum NightTextStyle implements ReaderTextStyle {
   candle('燭光', text: Color(0xFFC2A671), info: Color(0xFF8F7A52)),
-  midnight('深夜', text: Color(0xFF96794A), info: Color(0xFF8C7145));
+  midnight('深夜', text: Color(0xFFB0925A), info: Color(0xFF8C7145));
 
   const NightTextStyle(this.label, {required this.text, required this.info});
 

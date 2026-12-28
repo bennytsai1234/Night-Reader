@@ -580,6 +580,11 @@ void main() {
               expect(palette.readerBackground, black, reason: reason);
               expect(palette.readerText, night.text, reason: reason);
               expect(
+                AppLayers.contrastRatio(palette.readerText, black),
+                greaterThanOrEqualTo(7),
+                reason: reason,
+              );
+              expect(
                 AppLayers.contrastRatio(palette.readerInfo, black),
                 greaterThanOrEqualTo(4.5),
                 reason: reason,

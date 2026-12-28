@@ -1,9 +1,12 @@
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/widgets.dart';
 
 import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
+
+import 'mark_shape.dart';
 
 /// 正文裡一個標註：[location] 是開頭（章節序號已經對到這台的目錄，章內
 /// 第幾個字還要照那一章目前的正文解析），往後畫 [length] 個字，段落分隔
@@ -18,14 +21,16 @@ typedef ReaderHighlightMark = ({
   HighlightStyle style,
 });
 
-/// 一個標註在 viewport 上的字形範圍，每條視覺行一個框。
+/// 一個標註在 viewport 上要畫的東西：[boxes] 每條視覺行一個框，底線照它畫；
+/// [rows] 是底色的每一列（[MarkShape]）。
 typedef HighlightPaint = ({
   List<LineBox> boxes,
+  List<Rect> rows,
   HighlightColor color,
   HighlightStyle style,
 });
 
-/// 標註的顏色。淺色、深色紙上都用同一組，底色以不透明度疊在字上。
+/// 標註的顏色。淺色、深色紙上都用同一組，底色墊在字下。
 extension HighlightColorValue on HighlightColor {
   Color get value => switch (this) {
     HighlightColor.amber => const Color(0xFFFFC857),
@@ -36,8 +41,8 @@ extension HighlightColorValue on HighlightColor {
   };
 }
 
-/// 正文上的標註：底色貼著字形鋪（同朗讀高亮，左右貼著頭尾字、上下以
-/// 行格為界），底線畫在每一行字的下緣。不擋字、不接點擊；點已畫的標註由
+/// 正文上的標註：底色墊在字的下面、連成一塊（同朗讀高亮，四邊離字多遠見
+/// `MarkEdges`），底線畫在每一行字的下緣。不擋字、不接點擊；點已畫的標註由
 /// 閱讀畫面照點到的字判斷。
 final class HighlightMarksOverlay extends StatelessWidget {
   const HighlightMarksOverlay({super.key, required this.items});
@@ -68,29 +73,19 @@ final class HighlightMarksPainter extends CustomPainter {
   /// 底色照正文的配色調淡（[StylePalette.highlightFill]）。
   final StylePalette palette;
 
-  /// 底色的不透明度：比朗讀高亮的預設深一些，捲過去也一眼看得到。
+  /// 標註底色的深淺，夜間配色會再依正文對比調淡。
   static const double fillAlpha = 0.32;
   static const double underlineAlpha = 0.9;
   static const double underlineWidth = 2;
-  static const Radius _radius = Radius.circular(4);
-
-  /// 底色略為外擴，包住字形而不是切齊字緣（同朗讀高亮）。
-  static Rect fillRectOf(LineBox box) =>
-      Rect.fromLTRB(box.left - 2, box.top, box.right + 2, box.bottom);
 
   @override
   void paint(Canvas canvas, Size size) {
-    for (final (:boxes, :color, :style) in items) {
+    for (final (:boxes, :rows, :color, :style) in items) {
       switch (style) {
         case HighlightStyle.fill:
           final paint = Paint()
             ..color = palette.highlightFill(color.value, fillAlpha);
-          for (final box in boxes) {
-            canvas.drawRRect(
-              RRect.fromRectAndRadius(fillRectOf(box), _radius),
-              paint,
-            );
-          }
+          canvas.drawPath(MarkShape.pathOf(rows), paint);
         case HighlightStyle.underline:
           final paint = Paint()
             ..color = color.value.withValues(alpha: underlineAlpha);
@@ -124,6 +119,7 @@ final class HighlightMarksPainter extends CustomPainter {
       final b = items[i];
       if (a.color != b.color || a.style != b.style) return true;
       if (!sameLineBoxes(a.boxes, b.boxes)) return true;
+      if (!listEquals(a.rows, b.rows)) return true;
     }
     return false;
   }

@@ -214,6 +214,10 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
     if (widget.selection.selection == null) _resetDrag(settle: false);
   }
 
+  /// 選取或捲動位置變了。
+  Listenable get _moves =>
+      Listenable.merge(<Listenable>[widget.selection, widget.repaint]);
+
   @override
   Widget build(BuildContext context) {
     return Stack(
@@ -221,15 +225,25 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
       // 正文會畫出這一區，由閱讀頁框架裁切（見 ReaderTextView）。
       clipBehavior: Clip.none,
       children: <Widget>[
+        // 反白墊在字的下面，字保持原色；把手與工具列在字的上面。
+        Positioned.fill(
+          child: IgnorePointer(
+            child: CustomPaint(
+              painter: _SelectionPainter(
+                boxesOf: () => _lastPaint?.boxes ?? const <LineBox>[],
+                color: StylePalette.of(context)
+                    .highlightFill(widget.highlightColor, _selectionAlpha),
+                repaint: _moves,
+              ),
+            ),
+          ),
+        ),
         widget.child,
         LayoutBuilder(
           builder: (context, constraints) {
             _viewportHeight = constraints.maxHeight;
             return ListenableBuilder(
-              listenable: Listenable.merge(<Listenable>[
-                widget.selection,
-                widget.repaint,
-              ]),
+              listenable: _moves,
               builder: (context, _) => _buildSelection(context),
             );
           },
@@ -240,7 +254,10 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
 
   Widget _buildSelection(BuildContext context) {
     final selection = widget.selection.selection;
-    if (selection == null) return const SizedBox.shrink();
+    if (selection == null) {
+      _lastPaint = null;
+      return const SizedBox.shrink();
+    }
     final paint = _lastPaint = widget.paintFor(selection, _viewportHeight);
     if (paint.boxes.isEmpty && _draggedHandle == null) {
       return const SizedBox.shrink();
@@ -255,15 +272,6 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
     return Stack(
       fit: StackFit.expand,
       children: <Widget>[
-        IgnorePointer(
-          child: CustomPaint(
-            painter: _SelectionPainter(
-              boxes: paint.boxes,
-              color: StylePalette.of(context)
-                  .highlightFill(widget.highlightColor, _selectionAlpha),
-            ),
-          ),
-        ),
         for (final (edge, box) in [
           (SelectionEdge.start, startBox),
           (SelectionEdge.end, endBox),
@@ -958,9 +966,14 @@ class _SelectionToolbarWithMoreState extends State<_SelectionToolbarWithMore> {
 }
 
 final class _SelectionPainter extends CustomPainter {
-  const _SelectionPainter({required this.boxes, required this.color});
+  const _SelectionPainter({
+    required this.boxesOf,
+    required this.color,
+    required super.repaint,
+  });
 
-  final List<LineBox> boxes;
+  /// 這一幀的行框：建置時算好，畫的時候才取。
+  final List<LineBox> Function() boxesOf;
   final Color color;
 
   @override
@@ -968,7 +981,7 @@ final class _SelectionPainter extends CustomPainter {
     // 跨出正文可視區的行框不畫進上下邊距與頁尾；把手另外畫，不受影響。
     canvas.clipRect(Offset.zero & size);
     final paint = Paint()..color = color;
-    for (final box in boxes) {
+    for (final box in boxesOf()) {
       canvas.drawRect(
         Rect.fromLTRB(box.left, box.top, box.right, box.bottom),
         paint,
@@ -977,6 +990,5 @@ final class _SelectionPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_SelectionPainter oldDelegate) =>
-      oldDelegate.color != color || !sameLineBoxes(oldDelegate.boxes, boxes);
+  bool shouldRepaint(_SelectionPainter oldDelegate) => true;
 }

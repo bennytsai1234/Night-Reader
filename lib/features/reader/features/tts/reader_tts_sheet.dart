@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/features/reader/features/tts/tts_settings_notice.dart';
@@ -9,6 +10,9 @@ import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/playback/tts_service.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_sheet.dart';
 import 'package:night_reader/features/reader/features/settings/reader_highlight_style.dart';
+import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
+import 'package:night_reader/features/reader/text_view/overlay/mark_shape.dart';
+import 'package:night_reader/features/reader/text_view/overlay/mark_edges.dart';
 import 'package:night_reader/features/reader/features/settings/reader_settings_controller.dart';
 import 'package:night_reader/core/playback/sleep_timer.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
@@ -298,15 +302,9 @@ class _HighlightPreview extends StatelessWidget {
   static const textStyle = TextStyle(fontSize: 17, height: 1.6);
   static const padding = EdgeInsets.all(AppSpacing.lg);
 
-  /// 範例文字，中間那一句套 [highlight]；骨架照同一段排。
-  static TextSpan span(TextStyle style, {TextStyle? highlight}) => TextSpan(
-    style: style,
-    children: [
-      const TextSpan(text: before),
-      TextSpan(text: sentence, style: highlight),
-      const TextSpan(text: after),
-    ],
-  );
+  /// 範例文字；骨架照同一段排。
+  static TextSpan span(TextStyle style) =>
+      TextSpan(style: style, text: '$before$sentence$after');
 
   @override
   Widget build(BuildContext context) {
@@ -318,19 +316,150 @@ class _HighlightPreview extends StatelessWidget {
         color: palette.readerBackground,
         borderRadius: AppRadius.cardMd,
       ),
-      child: UiText.rich(
-        span(
-          textStyle.copyWith(color: palette.readerText),
-          highlight: TextStyle(
-            background: Paint()
-              ..color = palette.highlightFill(
-                settings.highlightColor.resolve(palette),
-                strength,
-              ),
-          ),
+      child: _SentenceBehind(
+        start: before.length,
+        end: before.length + sentence.length,
+        color: palette.highlightFill(
+          settings.highlightColor.resolve(palette),
+          strength,
         ),
+        child: UiText.rich(span(textStyle.copyWith(color: palette.readerText))),
       ),
     );
+  }
+}
+
+/// 在 [child] 那段字的 [start, end) 底下鋪高亮，和正文同一種畫法
+/// （[MarkShape]），調的深淺就是正文上看到的。
+class _SentenceBehind extends SingleChildRenderObjectWidget {
+  const _SentenceBehind({
+    required this.start,
+    required this.end,
+    required this.color,
+    required Widget super.child,
+  });
+
+  final int start;
+  final int end;
+  final Color color;
+
+  @override
+  _RenderSentenceBehind createRenderObject(BuildContext context) =>
+      _RenderSentenceBehind(start, end, color);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderSentenceBehind renderObject,
+  ) => renderObject.update(start, end, color);
+}
+
+class _RenderSentenceBehind extends RenderProxyBox {
+  _RenderSentenceBehind(this._start, this._end, this._color);
+
+  int _start;
+  int _end;
+  Color _color;
+
+  void update(int start, int end, Color color) {
+    if (start == _start && end == _end && color == _color) return;
+    _start = start;
+    _end = end;
+    _color = color;
+    markNeedsPaint();
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final paragraph = _paragraphIn(this);
+    final baseline = child?.getDistanceToBaseline(TextBaseline.alphabetic);
+    if (paragraph != null && baseline != null) {
+      final origin = MatrixUtils.transformPoint(
+        paragraph.getTransformTo(this),
+        Offset.zero,
+      );
+      final lines = _linesOf(paragraph, baseline - origin.dy);
+      context.canvas.drawPath(
+        MarkShape.pathOf(MarkShape.rowsOf(lines)).shift(offset + origin),
+        Paint()..color = _color,
+      );
+    }
+    super.paint(context, offset);
+  }
+
+  /// 那一句每一行底色的框（[paragraph] 座標）；[baseline] 是第一行的基線。
+  List<LineBox> _linesOf(RenderParagraph paragraph, double baseline) {
+    final text = paragraph.text.toPlainText();
+    const style = _HighlightPreview.textStyle;
+    final em = paragraph.textScaler.scale(style.fontSize!);
+    final lineHeight = em * style.height!;
+    Iterable<TextBox> boxesOf(int start, int end) =>
+        paragraph.getBoxesForSelection(
+          TextSelection(baseOffset: start, extentOffset: end),
+        );
+    // 標點和漢字是不同的字型，同一行的框高低差一點，用行高分行。
+    final firstTop = boxesOf(0, 1).firstOrNull?.top ?? 0;
+    int lineOf(TextBox box) => ((box.top - firstTop) / lineHeight).round();
+    int? lineAt(int offset) => offset < 0 || offset >= text.length
+        ? null
+        : switch (boxesOf(offset, offset + 1).firstOrNull) {
+            final box? => lineOf(box),
+            null => null,
+          };
+
+    final spans = <int, ({double left, double right})>{};
+    for (final box in boxesOf(_start, _end)) {
+      spans.update(
+        lineOf(box),
+        (span) => (
+          left: math.min(span.left, box.left),
+          right: math.max(span.right, box.right),
+        ),
+        ifAbsent: () => (left: box.left, right: box.right),
+      );
+    }
+    if (spans.isEmpty) return const [];
+    final first = spans.keys.reduce(math.min);
+    final last = spans.keys.reduce(math.max);
+    return [
+      for (final MapEntry(key: line, value: span) in spans.entries)
+        () {
+          final (:top, :bottom) = MarkEdges.around(
+            baseline: baseline + line * lineHeight,
+            em: em,
+            lineHeight: lineHeight,
+          );
+          final before = line == first
+              ? MarkEdges.before(
+                  text,
+                  _start,
+                  em: em,
+                  atLineStart: lineAt(_start - 1) != line,
+                )
+              : MarkEdges.pad;
+          final after = line == last
+              ? MarkEdges.after(
+                  text,
+                  _end,
+                  em: em,
+                  atLineEnd: lineAt(_end) != line,
+                )
+              : MarkEdges.pad;
+          return LineBox(
+            left: span.left - before,
+            top: top,
+            right: span.right + after,
+            bottom: bottom,
+          );
+        }(),
+    ];
+  }
+
+  static RenderParagraph? _paragraphIn(RenderObject node) {
+    if (node is RenderParagraph) return node;
+    RenderParagraph? found;
+    node.visitChildren((child) => found ??= _paragraphIn(child));
+    return found;
   }
 }
 
