@@ -14,6 +14,10 @@ class PreferKey {
   static const String lightTextStyle = 'reader_text_style_light';
   static const String darkTextStyle = 'reader_text_style_dark';
 
+  /// 整晚慢慢變。手動選色的那一晚只在本機判斷，不跟著開關同步。
+  static const String eveningText = 'reader_evening_text';
+  static const String manualTextNight = 'reader_manual_text_night';
+
   /// 淺深共用一個風格時存的鍵；讀到就搬到 [lightStyle]、[darkStyle] 後刪掉。
   static const String sharedStyle = 'app_style';
 

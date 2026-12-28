@@ -2,8 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui show TextDirection;
 
-import 'package:flutter/foundation.dart'
-    show ValueListenable, visibleForTesting;
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/features/reader/session/reader_state.dart';
@@ -1428,15 +1427,6 @@ class _ReaderClock extends StatefulWidget {
 
   @override
   State<_ReaderClock> createState() => _ReaderClockState();
-}
-
-/// 從 [now] 到下一個整分還有多久，照實際經過的時間算：夏令時間結束那天
-/// 當地時間撥回一小時，照當地的年月日時「分鐘加一」算會變成一小時後。時區
-/// 與 UTC 的差都是整分，UTC 的整分就是當地的整分。
-@visibleForTesting
-Duration untilNextClockMinute(DateTime now) {
-  const minute = Duration.microsecondsPerMinute;
-  return Duration(microseconds: minute - now.microsecondsSinceEpoch % minute);
 }
 
 class _ReaderClockState extends State<_ReaderClock>

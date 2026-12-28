@@ -45,6 +45,8 @@ import 'package:night_reader/features/reader/layout/reader_style_preferences.dar
 import 'package:night_reader/features/reader/screen/reader_page_shell.dart';
 import 'package:night_reader/features/reader/screen/reader_window_settings.dart';
 import 'package:night_reader/features/settings/settings_provider.dart';
+import 'package:night_reader/features/settings/theme_settings_provider.dart';
+import 'package:night_reader/features/reader/text_view/reader_text_colors.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
@@ -764,55 +766,65 @@ class _ReaderPageState extends State<ReaderPage>
         _host.syncRuntimeConfiguration(runtime, size, style);
 
         final palette = StylePalette.of(context);
+        final theme = context.watch<ThemeSettingsProvider?>();
         return Stack(
           fit: StackFit.expand,
           // 正文會畫出這一區，由閱讀頁框架裁切（見 ReaderTextView）。
           clipBehavior: Clip.none,
           children: [
-            ReaderTextView(
-              skeletonBreath: _skeletonBreath,
-              runtime: runtime,
-              backgroundColor: palette.readerBackground,
-              textColor: palette.readerText,
-              style: style,
-              viewportController: _host.viewportController,
-              ttsHighlight: signals.ttsHighlight,
-              controlsVisible: _host.menu.controlsVisible,
-              textSelectionEnabled: !signals.autoPaging && !signals.ttsPlaying,
-              onSelectionBlocked: () => _showNotice(
-                (_host.tts?.isPlaying ?? false) ? '朗讀中不能選字' : '自動翻頁中不能選字',
+            ReaderTextColors(
+              palette: palette,
+              enabled: theme?.eveningText ?? false,
+              manualNight: theme?.manualTextNight,
+              playing: signals.ttsPlaying,
+              sentence: signals.ttsHighlight,
+              builder: (color) => ReaderTextView(
+                skeletonBreath: _skeletonBreath,
+                runtime: runtime,
+                backgroundColor: palette.readerBackground,
+                textColor: color,
+                style: style,
+                viewportController: _host.viewportController,
+                ttsHighlight: signals.ttsHighlight,
+                controlsVisible: _host.menu.controlsVisible,
+                textSelectionEnabled:
+                    !signals.autoPaging && !signals.ttsPlaying,
+                onSelectionBlocked: () => _showNotice(
+                  (_host.tts?.isPlaying ?? false) ? '朗讀中不能選字' : '自動翻頁中不能選字',
+                ),
+                onHideText: (selection) =>
+                    unawaited(_coordinator.hideText(selection)),
+                onReplaceText: (selection) =>
+                    unawaited(_coordinator.replaceText(context, selection)),
+                onAiReplaceText: (selection) => unawaited(
+                  _coordinator.findReplaceRules(context, selection),
+                ),
+                onBookmarkText: _host.bookmarks.available
+                    ? (selection) =>
+                          unawaited(_coordinator.addBookmark(selection))
+                    : null,
+                marks: _host.bookmarks.marks,
+                onHighlightText: _host.highlights.available
+                    ? (selection) =>
+                          unawaited(_coordinator.addHighlight(selection))
+                    : null,
+                onReadAloudText: _host.tts == null
+                    ? null
+                    : (location) =>
+                          unawaited(_host.tts!.startFromSelection(location)),
+                highlights: _host.highlights.marks,
+                onHighlightTap: _host.highlights.available
+                    ? (id) => unawaited(_showHighlight(id))
+                    : null,
+                highlightColor: signals.highlightColor,
+                highlightStrength: signals.highlightStrength,
+                onContentTapUp: _handleContentTap,
+                progressListenable: _progress,
+                bookUrl: widget.book.bookUrl,
+                skeletonPages: _host.dependencies.skeletonPages,
+                pageTurnOverlap: signals.pageTurnOverlap,
+                pageTurnDuration: signals.pageTurnDuration,
               ),
-              onHideText: (selection) =>
-                  unawaited(_coordinator.hideText(selection)),
-              onReplaceText: (selection) =>
-                  unawaited(_coordinator.replaceText(context, selection)),
-              onAiReplaceText: (selection) =>
-                  unawaited(_coordinator.findReplaceRules(context, selection)),
-              onBookmarkText: _host.bookmarks.available
-                  ? (selection) =>
-                        unawaited(_coordinator.addBookmark(selection))
-                  : null,
-              marks: _host.bookmarks.marks,
-              onHighlightText: _host.highlights.available
-                  ? (selection) =>
-                        unawaited(_coordinator.addHighlight(selection))
-                  : null,
-              onReadAloudText: _host.tts == null
-                  ? null
-                  : (location) =>
-                        unawaited(_host.tts!.startFromSelection(location)),
-              highlights: _host.highlights.marks,
-              onHighlightTap: _host.highlights.available
-                  ? (id) => unawaited(_showHighlight(id))
-                  : null,
-              highlightColor: signals.highlightColor,
-              highlightStrength: signals.highlightStrength,
-              onContentTapUp: _handleContentTap,
-              progressListenable: _progress,
-              bookUrl: widget.book.bookUrl,
-              skeletonPages: _host.dependencies.skeletonPages,
-              pageTurnOverlap: signals.pageTurnOverlap,
-              pageTurnDuration: signals.pageTurnDuration,
             ),
           ],
         );
