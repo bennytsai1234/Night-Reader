@@ -128,6 +128,40 @@ void main() {
     }
   });
 
+  testWidgets('動畫到一半跳到別處，從當下的樣子淡出，不先跳回整句', (tester) async {
+    await show(tester, sentence(0));
+    await show(tester, sentence(1));
+    await tester.pump(AppMotion.sentenceFlow * 0.5);
+    final flowing = row(tester);
+    expect(flowing.width, greaterThan(settled(0).width * 1.3));
+
+    await show(tester, sentence(5));
+    expect(overlays(tester).first.rows.single, flowing);
+    expect(overlays(tester).first.color, color);
+    expect(overlays(tester).last.color.a, 0);
+
+    // 淡到一半又跳走、再念到下一句：深淺都接著走。
+    for (final next in [sentence(9), sentence(10), null]) {
+      await tester.pump(AppMotion.fade ~/ 2);
+      final before = [
+        for (final shape in overlays(tester))
+          (shape.rows.single, shape.color.a),
+      ];
+      await show(tester, next);
+      final after = [
+        for (final shape in overlays(tester))
+          (shape.rows.single, shape.color.a),
+      ];
+      for (final (index, (rect, alpha)) in before.indexed) {
+        expect(after[index].$1.left, closeTo(rect.left, 0.01));
+        expect(after[index].$1.right, closeTo(rect.right, 0.01));
+        expect(after[index].$2, closeTo(alpha, 0.001));
+      }
+    }
+    await tester.pumpAndSettle();
+    expect(overlays(tester), isEmpty);
+  });
+
   testWidgets('開始朗讀淡入、結束淡出，淡完不留東西', (tester) async {
     await show(tester, null);
     expect(overlays(tester), isEmpty);

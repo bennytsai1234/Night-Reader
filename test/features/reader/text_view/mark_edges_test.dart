@@ -44,6 +44,14 @@ void main() {
     // 隔壁是空格。
     expect(after('night. For', 6), pad);
     expect(before('night. For', 7), pad);
+    // 正文字型畫的全形括號也收在筆畫旁：行尾、後面接著字都一樣。
+    for (final close in '）》〉】］｝〕〗'.split('')) {
+      expect(after('第一章$close', 4), closeTo(pad - em / 2, 0.001));
+      expect(after('第一章$close他', 4), closeTo(pad - em / 2, 0.001));
+    }
+    for (final open in '（《〈【［｛〔〖'.split('')) {
+      expect(before('在$open第一章', 1), closeTo(pad - em / 2, 0.001));
+    }
     // 句號收在字墨外 [pad]，不留整個字格。
     final gap = kPunctuationGaps['。'.codeUnitAt(0)]!.right * em;
     expect(after('雨停。他', 3), closeTo(pad - gap, 0.001));

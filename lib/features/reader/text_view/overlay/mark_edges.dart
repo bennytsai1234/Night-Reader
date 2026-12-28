@@ -69,8 +69,21 @@ abstract final class MarkEdges {
 
   static ({double left, double right}) _gapsAt(String text, int offset) =>
       offset < 0 || offset >= text.length
-      ? (left: 0, right: 0)
-      : kPunctuationGaps[text.codeUnitAt(offset)] ?? (left: 0, right: 0);
+      ? _noGap
+      : kPunctuationGaps[text.codeUnitAt(offset)] ??
+            (_openBrackets.contains(text[offset])
+                ? (left: _bracketGap, right: 0)
+                : _closeBrackets.contains(text[offset])
+                ? (left: 0, right: _bracketGap)
+                : _noGap);
+
+  static const ({double left, double right}) _noGap = (left: 0, right: 0);
+
+  /// 內建標點字型沒有的全形括號由正文字型畫，字墨都靠裡側、外側空出約半格；
+  /// 各家字型 0.38 到 0.73 不等，取半格再加 [pad] 都不會切到筆畫。
+  static const double _bracketGap = 0.5;
+  static const String _openBrackets = '（《〈【［｛〔〖';
+  static const String _closeBrackets = '）》〉】］｝〕〗';
 }
 
 /// 內建標點字型（`NightReaderPunct`）的字佔滿一格、字墨只佔中間或一角：左右

@@ -13,8 +13,8 @@ import 'tts_highlight_overlay.dart';
 ///
 /// 念到相鄰的下一句（或跳上一句）時，底色順著文字流過去：前緣先走到新句的
 /// 結尾，後緣跟著離開舊句。不相鄰的（跳到別處、換章、開始與結束朗讀）舊的
-/// 淡出、新的淡入。流到一半又換句就從當下的位置接著走。系統關閉動畫時直接
-/// 換。
+/// 淡出、新的淡入。動畫到一半又換句，從當下的位置與深淺接著走。系統關閉動畫
+/// 時直接換。
 final class TtsHighlightLayer extends StatefulWidget {
   const TtsHighlightLayer({
     super.key,
@@ -43,6 +43,15 @@ final class TtsHighlightLayer extends StatefulWidget {
 /// 底色蓋住的一段：[MarkShape.between] 的單位。
 typedef _Span = ({double tail, double head});
 
+/// 一塊底色：[span] 蓋住 [path] 的哪一段、[opacity] 多深；[target] 是 [path]
+/// 裡代表它的那一句。
+typedef _Shape = ({
+  List<ReaderTtsHighlight> path,
+  _Span span,
+  int target,
+  double opacity,
+});
+
 class _TtsHighlightLayerState extends State<TtsHighlightLayer>
     with SingleTickerProviderStateMixin {
   /// 換句的動畫；停著時在 1。
@@ -56,9 +65,11 @@ class _TtsHighlightLayerState extends State<TtsHighlightLayer>
   _Span _from = _whole;
   _Span _to = _whole;
 
-  /// 正在淡出的那一句；null 時這次換句是用流的。
-  bool _fades = false;
-  ReaderTtsHighlight? _leaving;
+  /// 這次換句 [_path] 從多深開始；淡入從 0，接著流的從當下的深淺。
+  double _appearFrom = 1;
+
+  /// 正在淡出的底色：換句那一刻畫面上的樣子。
+  List<_Shape> _leaving = const [];
 
   static const _Span _whole = (tail: 0, head: 1);
 
@@ -80,14 +91,20 @@ class _TtsHighlightLayerState extends State<TtsHighlightLayer>
       _settle();
       return;
     }
-    if (previous == null || next == null || !_flowTo(next)) {
+    final shapes = _shapes;
+    final opacity = _opacity;
+    final flows = next != null && _flowTo(next);
+    if (flows) {
+      shapes.removeLast();
+      _appearFrom = opacity;
+    } else {
       _path = [?next];
       _from = _to = _whole;
-      _fades = true;
-      _leaving = previous;
+      _appearFrom = 0;
     }
+    _leaving = shapes;
     _change
-      ..duration = _fades ? AppMotion.fade : AppMotion.sentenceFlow
+      ..duration = flows ? AppMotion.sentenceFlow : AppMotion.fade
       ..forward(from: 0);
   }
 
@@ -127,8 +144,6 @@ class _TtsHighlightLayerState extends State<TtsHighlightLayer>
     _from = (tail: span.tail - passed, head: span.head - passed);
     target -= passed;
     _to = (tail: target.toDouble(), head: target + 1.0);
-    _fades = false;
-    _leaving = null;
     return true;
   }
 
@@ -143,7 +158,6 @@ class _TtsHighlightLayerState extends State<TtsHighlightLayer>
   static const int _maxGap = 8;
 
   _Span get _span {
-    if (_fades) return _to;
     final lead = AppMotion.sentenceFlowLead.transform(_change.value);
     final trail = AppMotion.sentenceFlowTrail.transform(_change.value);
     final forward = _to.head >= _from.head;
@@ -153,6 +167,23 @@ class _TtsHighlightLayerState extends State<TtsHighlightLayer>
     );
   }
 
+  /// 這一刻畫面上的每一塊；正在念的在最後。
+  List<_Shape> get _shapes => [
+    for (final gone in _leaving)
+      (
+        path: gone.path,
+        span: gone.span,
+        target: gone.target,
+        opacity: gone.opacity * (1 - _progress),
+      ),
+    if (_path.isNotEmpty)
+      (path: _path, span: _span, target: _to.tail.toInt(), opacity: _opacity),
+  ];
+
+  double get _progress => AppMotion.fadeCurve.transform(_change.value);
+
+  double get _opacity => lerpDouble(_appearFrom, 1, _progress)!;
+
   void _onStatus(AnimationStatus status) {
     if (status.isCompleted) setState(_settle);
   }
@@ -160,39 +191,30 @@ class _TtsHighlightLayerState extends State<TtsHighlightLayer>
   void _settle() {
     _path = [?_validOf(widget)];
     _from = _to = _whole;
-    _fades = false;
-    _leaving = null;
+    _appearFrom = 1;
+    _leaving = const [];
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_path.isEmpty && _leaving == null) return const SizedBox.shrink();
+    if (_path.isEmpty && _leaving.isEmpty) return const SizedBox.shrink();
     return ListenableBuilder(
       listenable: Listenable.merge([widget.scroll, _change]),
       builder: (context, _) {
-        final shown = AppMotion.fadeCurve.transform(_change.value);
-        final leaving = _leaving;
-        final lines = widget.linesOf([?leaving, ..._path]);
-        final path = leaving == null ? lines : lines.sublist(1);
-        final span = _span;
+        final shapes = _shapes;
+        final lines = widget.linesOf([
+          for (final shape in shapes) ...shape.path,
+        ]);
+        var start = 0;
         return Stack(
           fit: StackFit.expand,
           children: [
-            if (leaving != null)
-              TtsHighlightOverlay(
-                sentence: lines.first,
-                rows: MarkShape.rowsOf(lines.first),
-                color: _faded(1 - shown),
-              ),
-            if (path.isNotEmpty)
-              TtsHighlightOverlay(
-                sentence: path[_to.tail.toInt()],
-                rows: MarkShape.between(
-                  [for (final sentence in path) MarkShape.rowsOf(sentence)],
-                  tail: span.tail,
-                  head: span.head,
-                ),
-                color: _faded(_fades ? shown : 1),
+            for (final (:path, :span, :target, :opacity) in shapes)
+              _overlay(
+                lines.sublist(start, start += path.length),
+                span,
+                target,
+                opacity,
               ),
           ],
         );
@@ -200,6 +222,18 @@ class _TtsHighlightLayerState extends State<TtsHighlightLayer>
     );
   }
 
-  Color _faded(double opacity) =>
-      widget.color.withValues(alpha: widget.color.a * opacity);
+  Widget _overlay(
+    List<List<LineBox>> sentences,
+    _Span span,
+    int target,
+    double opacity,
+  ) => TtsHighlightOverlay(
+    sentence: sentences[target],
+    rows: MarkShape.between(
+      [for (final sentence in sentences) MarkShape.rowsOf(sentence)],
+      tail: span.tail,
+      head: span.head,
+    ),
+    color: widget.color.withValues(alpha: widget.color.a * opacity),
+  );
 }
