@@ -16,16 +16,24 @@ final class ReaderImageDecoder {
 
   // 每像素以 4 位元組估算，一張 32 MiB，條漫同時預載三張約 96 MiB。
   // 長邊另外限 8192 像素，極細長的圖只看面積仍可能超出貼圖尺寸。
-  static const _maxPixels = 8 * 1024 * 1024;
+  static const _maxComicPixels = 8 * 1024 * 1024;
   static const _maxSide = 8192;
 
   // 有些格式需要先展開原圖才能縮放，單張中間圖以 128 MiB 估算。
   static const _maxSourcePixels = 32 * 1024 * 1024;
 
+  /// 條漫在讀取前用頁面清單預估，解碼時再看實際尺寸。
+  static bool largeForComic(int? width, int? height) =>
+      (width ?? 0) > _maxSide ||
+      (height ?? 0) > _maxSide ||
+      (width ?? 0) * (height ?? 0) > _maxComicPixels;
+
   /// [buffer] 交給解碼器收走，呼叫端用完 [codec] 後釋放。
+  /// 條漫按 [comicWidth] 和預載上限縮圖；全螢幕一次只看一張，安全範圍內
+  /// 保留靜圖的原始細節，雙指放大時仍看得到。
   static Future<ReaderImageDecoder> open(
     ui.ImmutableBuffer buffer, {
-    int? maxWidth,
+    int? comicWidth,
     ImageDecoderCallback decode = ui.instantiateImageCodecWithSize,
     ui.TargetImageSizeCallback? getTargetSize,
   }) async {
@@ -40,16 +48,16 @@ final class ReaderImageDecoder {
         }
         width = w;
         height = h;
-        large = w > _maxSide || h > _maxSide || w * h > _maxPixels;
+        large = largeForComic(w, h);
         final requested = getTargetSize?.call(w, h);
         final boundWidth = math.min(
-          maxWidth ?? _maxSide,
+          comicWidth ?? _maxSide,
           math.min(_maxSide, requested?.width ?? w),
         );
         final boundHeight = math.min(_maxSide, requested?.height ?? h);
         var scale = math.min(1.0, math.min(boundWidth / w, boundHeight / h));
-        if (w * h > _maxPixels) {
-          scale = math.min(scale, math.sqrt(_maxPixels / (w * h)));
+        if (comicWidth != null && w * h > _maxComicPixels) {
+          scale = math.min(scale, math.sqrt(_maxComicPixels / (w * h)));
         }
         if (scale == 1) return const ui.TargetImageSize();
         return ui.TargetImageSize(

@@ -14,7 +14,12 @@ import '../utils/illustration_markers.dart';
 
 /// 一章漫畫裡的一張圖。
 class ComicPage {
-  const ComicPage({required this.name, this.width, this.height});
+  const ComicPage({
+    required this.name,
+    this.width,
+    this.height,
+    this.readBytes,
+  });
 
   /// 在這一章裡的名稱：圖片資料夾裡的檔名，或 CBZ 裡的路徑；讀圖用它。
   final String name;
@@ -22,6 +27,14 @@ class ComicPage {
   /// 圖的寬高（像素）；讀不出來時是 null，閱讀器先畫固定比例的骨架。
   final int? width;
   final int? height;
+
+  /// 讀取時原檔與解壓資料估計會佔的位元組，還沒下載時未知。
+  /// 只用來排讀圖的先後，不影響頁面身分、排版或原本的檔案上限檢查。
+  final int? readBytes;
+
+  /// 比一張條漫解碼圖（約 32 MiB）還大的原檔，留到輪到它時才整張讀。
+  static bool largeRead(int? bytes) =>
+      bytes != null && bytes > 32 * 1024 * 1024;
 
   /// 高除以寬；不知道寬高時是 null。
   double? get aspectRatio =>
@@ -61,6 +74,10 @@ final class ComicArchiveEntry {
 
   /// Deflate 壓縮的要先解開；否則是原樣存著（夜讀打包的 CBZ 都是）。
   final bool deflated;
+
+  /// 解壓縮時會同時留著壓縮資料和解開的圖。原樣存著時只讀一份。
+  int get readBytes =>
+      deflated ? compressedSize + size : math.max(compressedSize, size);
 }
 
 /// 檔案的大小與修改時間：開章後檔案換了（重抓這一話、下載完重新打包），
@@ -385,14 +402,23 @@ abstract final class ComicChapterFiles {
     return sizes;
   }
 
-  // ImageSize.ofFile 找不到寬高時會讀完整個檔。散圖只量檔頭，
-  // 量不到的和未記尺寸的頁一樣，由閱讀器解碼時補上。
+  static const _imageHeaderBytes = 64 * 1024;
+
+  /// 只根據檔頭預估尺寸，避免在讀圖的執行緒掃過整份損壞的 JPEG。
+  static ({int width, int height})? imageHeaderSize(Uint8List bytes) =>
+      ImageSize.ofBytes(
+        bytes.length <= _imageHeaderBytes
+            ? bytes
+            : Uint8List.sublistView(bytes, 0, _imageHeaderBytes),
+      );
+
   static List<ComicPage> _directoryPages(String path, Map<String, int> sizes) {
     final names = sizes.keys.toList()..sort(compareNatural);
     return names.map((name) {
       final file = File(p.join(path, name));
-      final head = _headOf(file, bytes: math.min(sizes[name]!, 64 * 1024));
-      return _pageWithSize(name, _sizeOfBytes(head));
+      final bytes = sizes[name]!;
+      final head = _headOf(file, bytes: math.min(bytes, _imageHeaderBytes));
+      return _pageWithSize(name, _sizeOfBytes(head), bytes);
     }).toList();
   }
 
@@ -403,24 +429,34 @@ abstract final class ComicChapterFiles {
     ArchiveLimit limits, [
     ArchiveReadBudget? budget,
   ]) => _withArchive(path, limits, budget, (archive) {
-    final images = <BoundedZipEntry>[
-      for (final file in archive.files)
-        if (!_isHidden(file.name) &&
-            _isImageFile(file.name, () => _archiveHeadOf(file)))
-          file,
-    ]..sort((a, b) => compareNatural(a.name, b.name));
-    final recorded = _recordedSizes(archive, images.length);
-    final pages = [
-      for (var i = 0; i < images.length; i++)
-        _pageWithSize(
-          images[i].name,
-          recorded?[i] ?? _measureAndFree(images[i]),
-        ),
-    ];
-    return (
-      pages,
-      _entriesOf(path, archive.directory, {for (final f in images) f.name}),
+    final files = archive.files.where(
+      (file) => !_isHidden(file.name) && _imageCandidate(file.name),
     );
+    final entries = _entriesOf(path, archive.directory, {
+      for (final file in files) file.name,
+    });
+    Uint8List? header(BoundedZipEntry file) =>
+        _archiveHeadOf(path, file, entries[file.name]);
+
+    final images = <BoundedZipEntry>[];
+    for (final file in files) {
+      final name = file.name;
+      if (p.extension(name).isNotEmpty || _isImageHeader(header(file))) {
+        images.add(file);
+      } else {
+        entries.remove(name);
+      }
+    }
+    images.sort((a, b) => compareNatural(a.name, b.name));
+    final recorded = _recordedSizes(archive, images.length);
+    final pages = <ComicPage>[];
+    for (final (i, file) in images.indexed) {
+      final bytes = entries[file.name]?.readBytes ?? file.declaredSize;
+      // 沒記尺寸的大圖只讀檔頭，量不到的等輪到它時再補上比例。
+      final size = recorded?[i] ?? _sizeOfBytes(header(file));
+      pages.add(_pageWithSize(file.name, size, bytes));
+    }
+    return (pages, entries);
   });
 
   /// [names] 每一張的資料在 [path] 裡的位置。同名的用第一個；
@@ -472,10 +508,6 @@ abstract final class ComicChapterFiles {
     }
     return entries;
   }
-
-  /// 沒記寬高的那張讀出來量，量完就放掉。
-  static ({int width, int height})? _measureAndFree(BoundedZipEntry file) =>
-      _sizeOfBytes(file.read());
 
   static Uint8List? _readArchivePage(
     String path,
@@ -546,7 +578,13 @@ abstract final class ComicChapterFiles {
   static ComicPage _pageWithSize(
     String name,
     ({int width, int height})? size,
-  ) => ComicPage(name: name, width: size?.width, height: size?.height);
+    int readBytes,
+  ) => ComicPage(
+    name: name,
+    width: size?.width,
+    height: size?.height,
+    readBytes: readBytes,
+  );
 
   static ({int width, int height})? _sizeOfBytes(Uint8List? bytes) =>
       bytes == null ? null : ImageSize.ofBytes(bytes);
@@ -558,17 +596,24 @@ abstract final class ComicChapterFiles {
 
   /// 手機上的檔 [path] 是不是一張圖：照副檔名，沒有副檔名時看檔頭（同
   /// 列圖時的認法，匯入本地漫畫找章節用）。
-  static bool isImagePath(String path) =>
-      _isImageFile(p.basename(path), () => _headOf(File(path)));
+  static bool isImagePath(String path) {
+    final name = p.basename(path);
+    return _imageCandidate(name) &&
+        (p.extension(name).isNotEmpty || _isImageHeader(_headOf(File(path))));
+  }
 
-  static bool _isImageFile(String name, Uint8List? Function() head) {
+  static bool _imageCandidate(String name) {
     if (p.basename(name).startsWith('.')) return false;
     final extension = p.extension(name).toLowerCase();
-    if (imageExtensions.contains(extension)) return true;
-    if (extension.isNotEmpty) return false;
-    final bytes = head();
-    return bytes != null &&
-        (_hasImageMagic(bytes) || ImageSize.ofBytes(bytes) != null);
+    return extension.isEmpty || imageExtensions.contains(extension);
+  }
+
+  static bool _isImageHeader(Uint8List? bytes) {
+    if (bytes == null) return false;
+    final head = bytes.length <= _sniffBytes
+        ? bytes
+        : Uint8List.sublistView(bytes, 0, _sniffBytes);
+    return _hasImageMagic(head) || ImageSize.ofBytes(head) != null;
   }
 
   /// 檔頭是常見圖檔格式的記號（同 Mihon 的 `ImageUtil.findImageType`）：JPEG
@@ -601,10 +646,15 @@ abstract final class ComicChapterFiles {
 
   static const int _sniffBytes = 64;
 
-  static Uint8List? _headOf(File file, {int bytes = _sniffBytes}) {
+  static Uint8List? _headOf(
+    File file, {
+    int bytes = _sniffBytes,
+    int offset = 0,
+  }) {
     RandomAccessFile? handle;
     try {
       handle = file.openSync();
+      if (offset != 0) handle.setPositionSync(offset);
       return handle.readSync(bytes);
     } on FileSystemException {
       return null;
@@ -613,11 +663,26 @@ abstract final class ComicChapterFiles {
     }
   }
 
-  static Uint8List? _archiveHeadOf(BoundedZipEntry file) {
-    final bytes = file.read();
-    return bytes.length <= _sniffBytes
-        ? bytes
-        : Uint8List.sublistView(bytes, 0, _sniffBytes);
+  /// 大圖只取已經定位的 ZIP 項目開頭，Deflate 只要第一段輸出。其他壓縮
+  /// 方式照原本的有界解壓讀取；實際讀圖也照舊檢查整張的大小。
+  static Uint8List? _archiveHeadOf(
+    String path,
+    BoundedZipEntry file,
+    ComicArchiveEntry? entry,
+  ) {
+    if (entry == null || !ComicPage.largeRead(entry.readBytes)) {
+      return file.read();
+    }
+    final head = _headOf(
+      File(path),
+      offset: entry.offset,
+      bytes: math.min(entry.compressedSize, _imageHeaderBytes),
+    );
+    if (head == null || !entry.deflated) return head;
+    final decoder = RawZLibFilter.inflateFilter(raw: true)
+      ..process(head, 0, head.length);
+    final chunk = decoder.processed();
+    return chunk == null ? null : Uint8List.fromList(chunk);
   }
 
   /// 不分大小寫的自然排序：數字照數值比（`2` 在 `10` 前面），其他照字元比

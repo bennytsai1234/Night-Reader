@@ -2,14 +2,18 @@
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/reader_image_decoder.dart';
 import 'package:night_reader/shared/widgets/zoomable_image_viewer.dart';
 
 import '../../features/comic_reader/comic_test_pages.dart';
 import '../../support/opener.dart';
+import '../../support/picture_bytes.dart';
 import '../../support/real_work.dart';
 
 final _pixel = MemoryImage(
@@ -33,6 +37,26 @@ Future<void> open(WidgetTester tester, {bool showBackButton = false}) async {
 }
 
 void main() {
+  test('收到零或負的原圖尺寸，在要求解碼前就擋下', () async {
+    for (final (width, height) in [(0, 1), (1, 0), (-1, 1), (1, -1)]) {
+      final buffer = await ui.ImmutableBuffer.fromUint8List(_pixel.bytes);
+      await expectLater(
+        ReaderImageDecoder.open(
+          buffer,
+          decode: (data, {getTargetSize}) async {
+            try {
+              getTargetSize!(width, height);
+              fail('不應解碼 $width × $height');
+            } finally {
+              data.dispose();
+            }
+          },
+        ),
+        throwsA(isA<ResourceLimitException>()),
+      );
+    }
+  });
+
   testWidgets('全螢幕遇到極寬圖片先縮小，普通圖片仍可用原畫質縮放', (tester) async {
     Future<RawImage> show(int width, int height) async {
       await tester.pumpWidget(
@@ -75,7 +99,22 @@ void main() {
     expect(viewer.panEnabled, isTrue);
   });
 
-  testWidgets('圖檔很小但總像素很大時先等比縮圖，不更動原檔', (tester) async {
+  testWidgets('全螢幕的 6000 × 4000 靜圖保留原圖細節', (tester) async {
+    final data = await tester.runAsync(() => solidPng(6000, 4000));
+    await tester.pumpWidget(
+      MaterialApp(home: ZoomableImageViewer(image: MemoryImage(data!))),
+    );
+    await waitForRealWork(
+      tester,
+      noPendingImages,
+      limit: const Duration(seconds: 3),
+    );
+    await tester.pump();
+    final image = tester.widget<RawImage>(find.byType(RawImage)).image!;
+    expect((image.width, image.height), (6000, 4000));
+  });
+
+  testWidgets('全螢幕的單格 GIF 保留原圖細節，不更動原檔', (tester) async {
     final dir = Directory.systemTemp.createTempSync('viewer-');
     addTearDown(() => dir.deleteSync(recursive: true));
     final data = tinyGif(4096, 2304);
@@ -90,13 +129,17 @@ void main() {
     );
     await tester.pump();
     final image = tester.widget<RawImage>(find.byType(RawImage)).image!;
-    expect(image.width * image.height, lessThanOrEqualTo(8 * 1024 * 1024));
+    expect((image.width, image.height), (4096, 2304));
     expect(image.width / image.height, closeTo(16 / 9, 0.001));
     expect(file.readAsBytesSync(), data);
   });
 
   testWidgets('無法安全縮小的圖會提示原因，關閉後還能開下一張', (tester) async {
-    for (final data in [tinyGif(6000, 6000), tinyGif(16, 8193, frames: 2)]) {
+    for (final data in [
+      tinyGif(6000, 6000),
+      tinyGif(16, 8193, frames: 2),
+      tinyGif(6000, 4000, frames: 2),
+    ]) {
       await pumpOpener(
         tester,
         (context) =>
