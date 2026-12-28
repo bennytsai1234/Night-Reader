@@ -44,6 +44,7 @@ typedef _Version = ({int local, int synced, DateTime day});
 
 /// [ReadingStatsView] 最近一次讀統計的結果，由放它的頁面留著。
 class ReadingStatsMemory {
+  final visible = ValueNotifier(true);
   _Stats? _stats;
   final _expanded = <String>{};
   Object? _error;
@@ -61,6 +62,7 @@ class ReadingStatsMemory {
   bool get _current => _error == null && _loaded == _version(DateTime.now());
 
   void dispose() {
+    visible.dispose();
     unawaited(_changes?.cancel());
     _pending = null;
   }
@@ -148,17 +150,24 @@ class ReadingStatsMemory {
 }
 
 class _ReadingStatsViewState extends State<ReadingStatsView> {
-  /// 這一段是在換頁進場中掛上的：還沒讀好時先畫骨架，讀好照骨架換場換上
-  /// （[GroupedListView.ready]）。切過來才掛上的沒有進場骨架可以接，讀好前
-  /// 什麼都不畫。
+  /// 換頁進場還沒讀好時先畫骨架，讀好照骨架換場換上。
   bool _entering = false;
 
   bool _started = false;
+  bool _entered = false;
 
   @override
   void initState() {
     super.initState();
+    widget.memory.visible.addListener(_refreshVisible);
     ReadStatsSync.applied.addListener(_othersSynced);
+  }
+
+  void _refreshVisible() {
+    final memory = widget.memory;
+    if (_entered && memory.visible.value && !memory._current) {
+      unawaited(_reload());
+    }
   }
 
   @override
@@ -170,21 +179,19 @@ class _ReadingStatsViewState extends State<ReadingStatsView> {
     _entering =
         route != null &&
         (route.offstage || !(route.animation?.isCompleted ?? true));
-    final memory = widget.memory;
-    if (memory._stats == null && memory._error == null) {
-      // 第一次讀：換頁動畫播完才開始（ADR 0018）。
-      unawaited(
-        TransitionSettled.entered(context).then((_) {
-          if (mounted) return _reload();
-        }),
-      );
-    } else if (!memory._current) {
-      unawaited(_reload());
-    }
+    // 第一次讀：換頁動畫播完才開始（ADR 0018）。
+    unawaited(
+      TransitionSettled.entered(context).then((_) {
+        if (!mounted) return;
+        _entered = true;
+        _refreshVisible();
+      }),
+    );
   }
 
   @override
   void dispose() {
+    widget.memory.visible.removeListener(_refreshVisible);
     ReadStatsSync.applied.removeListener(_othersSynced);
     super.dispose();
   }
@@ -203,11 +210,11 @@ class _ReadingStatsViewState extends State<ReadingStatsView> {
   /// 同步收到別台的統計：安靜地重讀。被別的頁面蓋著時等露出來才讀，不疊在
   /// 換頁動畫上（ADR 0018）。
   Future<void> _othersSynced() async {
-    if (_syncReloadPending) return;
+    if (_syncReloadPending || !_entered || !widget.memory.visible.value) return;
     _syncReloadPending = true;
     await TransitionSettled.uncovered(context);
     _syncReloadPending = false;
-    if (!mounted) return;
+    if (!mounted || !widget.memory.visible.value) return;
     await _reload(keepLast: true);
   }
 

@@ -353,6 +353,8 @@ void main() {
         ),
       ),
     );
+    await settle(tester);
+    expect(readRecordDao.reads, initial);
     await tester.tap(find.text('統計'));
     await untilShown(tester, find.text('街口微雨'));
     expect(readRecordDao.reads, initial + 1);
@@ -410,6 +412,72 @@ void main() {
           .first,
     );
     expect(find.text('測試書199'), findsOneWidget);
+    await closePage(tester);
+  });
+
+  testWidgets('展開舊紀錄捲到底後往返三個分頁，各自停在原本的位置', (tester) async {
+    await recordReading(tester);
+    final now = DateTime.now();
+    final old = DateTime(now.year, now.month, now.day - 8, 12);
+    await tester.runAsync(
+      () => db.transaction(() async {
+        for (var i = 0; i < 80; i++) {
+          await readRecordDao.upsert(
+            ReadRecord(
+              id: i + 2,
+              bookName: '舊書$i',
+              readTime: 60,
+              lastRead: old.millisecondsSinceEpoch - i,
+            ),
+          );
+        }
+        await dao.upsertAll([
+          for (var i = 0; i < 80; i++)
+            mark(i + 1, '書名', chapter: i, excerpt: '書籤摘錄$i'),
+        ]);
+        await highlightDao.upsertAll([highlight(1, '書名', quote: '一段標註')]);
+      }),
+    );
+    await openBookmarks(tester);
+    await untilShown(tester, find.text('1 週前'));
+    expect(find.text('舊書0', skipOffstage: false), findsNothing);
+    expect(find.text('書籤摘錄0', skipOffstage: false), findsNothing);
+    await tester.tap(find.text('1 週前'));
+    await settle(tester);
+    expect(find.text('舊書0'), findsOneWidget);
+    expect(find.text('舊書79', skipOffstage: false), findsNothing);
+    Future<double> last(String title) async {
+      final row = find.text(title);
+      await tester.scrollUntilVisible(
+        row,
+        500,
+        scrollable: find
+            .descendant(
+              of: find.byType(GroupedListView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await settle(tester);
+      return tester.getCenter(row).dy;
+    }
+
+    Future<void> select(String label) async {
+      await tester.tap(find.text(label));
+      await settle(tester);
+    }
+
+    final bookY = await last('舊書79');
+    await select('書籤');
+    final markY = await last('書籤摘錄79');
+    await select('標註');
+    expect(find.text('一段標註'), findsOneWidget);
+    await select('統計');
+    expect(find.text('舊書79'), findsOneWidget);
+    expect(tester.getCenter(find.text('舊書79')).dy, bookY);
+    await select('書籤');
+    expect(find.text('書籤摘錄79'), findsOneWidget);
+    expect(tester.getCenter(find.text('書籤摘錄79')).dy, markY);
     await closePage(tester);
   });
 
