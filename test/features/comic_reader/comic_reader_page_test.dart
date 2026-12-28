@@ -31,6 +31,7 @@ import 'package:night_reader/features/reader/features/settings/comic_paper_tint.
 import 'package:night_reader/features/reader/text_view/overlay/loading_veil.dart';
 import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/screen_dim.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -109,6 +110,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: ThemeData(brightness: brightness),
+        builder: (context, child) => ScreenDim(child: child!),
         home: ComicReaderPage(
           book: (initial ?? book).copyWith(),
           initialChapters: toc ?? chapters,
@@ -679,16 +681,13 @@ void main() {
     final rect = tester.getRect(find.byType(ReaderBrightnessBar));
     expect(rect.left, lessThan(40), reason: '亮度條在左側');
 
-    Iterable<ColoredBox> dimLayers() => tester
-        .widgetList<ColoredBox>(find.byType(ColoredBox))
-        .where(
-          (box) =>
-              box.color.a > 0 &&
-              box.color.r == 0 &&
-              box.color.g == 0 &&
-              box.color.b == 0,
-        );
-    expect(dimLayers(), isEmpty);
+    final dimLayer = find
+        .descendant(
+          of: find.byType(ScreenDim),
+          matching: find.byType(CustomPaint),
+        )
+        .last;
+    expect(dimLayer, paintsNothing);
 
     final strip = tester.state(find.byType(ComicStripView));
     final rebuilds = <Type, int>{};
@@ -710,7 +709,7 @@ void main() {
         );
         await tester.pump(const Duration(milliseconds: 16));
       }
-      expect(dimLayers(), isNotEmpty, reason: '拉到加暗段疊上一層黑');
+      expect(dimLayer, paints..rect(), reason: '拉到加暗段疊上一層黑');
       for (final type in [
         ComicStripView,
         ReaderTopMenu,
@@ -728,7 +727,7 @@ void main() {
       isTrue,
       reason: '疊上黑層時條漫不重掛',
     );
-    expect(dimLayers(), isNotEmpty);
+    expect(dimLayer, paints..rect());
     expect(
       getIt<SharedPreferences>().getBool(PreferKey.readerBrightnessAuto),
       isFalse,

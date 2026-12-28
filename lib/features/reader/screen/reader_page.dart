@@ -32,7 +32,6 @@ import 'package:night_reader/features/reader/use_cases/coordinators/reader_page_
 import 'package:night_reader/features/reader/session/reader_session_facade.dart';
 import 'package:night_reader/features/reader/features/brightness/reader_brightness.dart';
 import 'package:night_reader/features/reader/features/brightness/reader_brightness_bar.dart';
-import 'package:night_reader/features/reader/features/brightness/reader_dim_overlay.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_sheet.dart';
 import 'package:night_reader/features/reader/features/menu/reader_bottom_menu.dart';
 import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
@@ -683,24 +682,8 @@ class _ReaderPageState extends State<ReaderPage>
       ),
     );
 
+    // 頁首頁尾的骨架和正文的紙同一口呼吸。
     tree = SharedSkeletonBreathScope(breath: _skeletonBreath, child: tree);
-    tree = _Select<double>(
-      listenable: settings,
-      select: () =>
-          ReaderDeviceChannel.supportsWindowBrightness &&
-              !settings.brightnessAuto
-          ? ReaderBrightness.dimFor(
-              settings.brightness,
-              maxDim: settings.maxDim,
-            )
-          : 0,
-      builder: (context, dim, child) => ReaderDimOverlay(
-        dim: dim,
-        // 頁首頁尾的骨架和正文的紙同一口呼吸。
-        child: child!,
-      ),
-      child: tree,
-    );
     tree = _Select<_VolumeKeyState>(
       listenable: Listenable.merge([settings, _menuStatus]),
       select: () => (
@@ -726,11 +709,20 @@ class _ReaderPageState extends State<ReaderPage>
                 !settings.brightnessAuto
             ? ReaderBrightness.backlightFor(settings.brightness)
             : null,
+        dim:
+            ReaderDeviceChannel.supportsWindowBrightness &&
+                !settings.brightnessAuto
+            ? ReaderBrightness.dimFor(
+                settings.brightness,
+                maxDim: settings.maxDim,
+              )
+            : 0,
         orientation: settings.orientation,
       ),
       builder: (context, state, child) => ReaderWindowSettings(
         keepScreenOn: state.keepScreenOn,
         backlight: state.backlight,
+        dim: state.dim,
         orientation: state.orientation,
         child: child!,
       ),
@@ -1191,6 +1183,7 @@ typedef _VolumeKeyState = ({bool enabled, bool reversed});
 typedef _WindowSettingsState = ({
   bool keepScreenOn,
   double? backlight,
+  double dim,
   ReaderOrientation orientation,
 });
 
