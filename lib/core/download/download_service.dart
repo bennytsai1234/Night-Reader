@@ -184,11 +184,23 @@ class DownloadService extends DownloadBase
     update();
   }
 
+  /// 上次標成完成、還來不及排下一段就被關掉，或還原的備份停在這一步。
+  /// 暫停的任務原樣保留，等讀者按繼續。
+  Future<DownloadTask> _resumeSelection(DownloadTask task) async {
+    if (task.pendingRanges.isEmpty || !(task.isCompleted || task.isFailed)) {
+      return task;
+    }
+    return downloadDao.advance(task);
+  }
+
   /// 從資料庫恢復任務：上次關 App 時還在下載的改回排隊，先不開跑
   /// （[resumeRestoredDownloads]）。
   Future<void> _loadTasks() async {
     await restorePausedAll();
-    final storedTasks = await downloadDao.getAll();
+    final storedTasks = [
+      for (final task in await downloadDao.getAll())
+        await _resumeSelection(task),
+    ];
     for (final task in storedTasks.where((task) => task.isDownloading)) {
       task.status = DownloadTask.statusWaiting;
       await downloadDao.updateProgress(
@@ -223,8 +235,14 @@ class DownloadService extends DownloadBase
         clearTaskRetiring(bookUrl);
       }
       for (final task in tasks) {
-        if (!held.contains(task.bookUrl) || !task.isDownloading) continue;
-        unawaited(requeueStoppedRun(task));
+        if (!held.contains(task.bookUrl) || isTaskRetiring(task.bookUrl)) {
+          continue;
+        }
+        if (task.isDownloading) {
+          unawaited(requeueStoppedRun(task));
+        } else if (task.pendingRanges.isNotEmpty) {
+          onTaskFinished(task);
+        }
       }
       update();
       if (tasks.any((t) => t.isWaiting) && !isDownloading) {
@@ -374,7 +392,11 @@ class DownloadService extends DownloadBase
       if (isTaskRetiring(bookUrl) || tasks.any((t) => t.bookUrl == bookUrl)) {
         return false;
       }
-      final task = DownloadTask.fromJson(removal.task.toJson());
+      var task = DownloadTask.fromJson(removal.task.toJson());
+      if ((task.isCompleted || task.isFailed) &&
+          task.pendingRanges.isNotEmpty) {
+        task = task.nextRange();
+      }
       if (task.isDownloading) task.status = DownloadTask.statusWaiting;
       await rememberKind(bookUrl);
       final order = [for (final t in tasks) t.bookUrl];
@@ -483,7 +505,6 @@ class DownloadService extends DownloadBase
 
   @override
   void queueAfterRun(DownloadTask task) {
-    super.queueAfterRun(task);
     final hasNewChapters = _keepAfterRun[task];
     _keepAfterRun[task] = null;
     if (hasNewChapters == null) return;
@@ -530,7 +551,8 @@ class DownloadService extends DownloadBase
       try {
         final stored = {
           for (final task in await downloadDao.getAll())
-            if (held.contains(task.bookUrl)) task.bookUrl: task,
+            if (held.contains(task.bookUrl))
+              task.bookUrl: await _resumeSelection(task),
         };
         for (final bookUrl in held) {
           final index = tasks.indexWhere((t) => t.bookUrl == bookUrl);

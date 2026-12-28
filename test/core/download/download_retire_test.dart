@@ -448,6 +448,7 @@ void main() {
         endChapterUrl: second.url,
         totalCount: 1,
       );
+      await db.downloadDao.upsert(task);
       service.tasks.add(task);
       unawaited(service.startDownloads());
       await waitUntil(() => arrived.contains('/stall/range'), '卡住的請求');

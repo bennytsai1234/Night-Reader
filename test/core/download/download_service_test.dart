@@ -1136,6 +1136,101 @@ void main() {
       }
     }
 
+    test('已暫停再選另一段，原本的範圍和暫停不會被取代', () async {
+      await request(1, 2);
+      await service.pauseTask(bookUrl);
+      expect(await request(7, 8), DownloadRequestOutcome.afterCurrentRun);
+      for (final task in [only(), (await db.downloadDao.getAll()).single]) {
+        expect(task.isPaused, isTrue);
+        expect(task.startChapterUrl, '$bookUrl/1');
+        expect(task.pendingRanges.single.fromUrl, '$bookUrl/7');
+      }
+    });
+
+    test('追加時無法儲存，畫面與重開後都只保留確實排好的範圍', () async {
+      await request(1, 2);
+      await db.customStatement('PRAGMA query_only = ON');
+      try {
+        await expectLater(request(7, 8), throwsA(anything));
+        expect(only().pendingRanges, isEmpty);
+        expect((await db.downloadDao.getAll()).single.pendingRanges, isEmpty);
+      } finally {
+        await db.customStatement('PRAGMA query_only = OFF');
+      }
+      expect(await request(7, 8), DownloadRequestOutcome.afterCurrentRun);
+      expect(
+        (await db.downloadDao.getAll()).single.pendingRanges,
+        hasLength(1),
+      );
+    });
+
+    test('換源時上一段剛好完成，放行就能接續下一段', () async {
+      await request(1, 2);
+      await request(7, 8);
+      final release = await service.holdBooks([bookUrl]);
+      final finished = only()..status = DownloadTask.statusCompleted;
+      await db.downloadDao.updateProgress(bookUrl, status: finished.status);
+      service.onTaskFinished(finished);
+      release();
+      for (var i = 0; i < 50 && !only().isWaiting; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(only().startChapterUrl, '$bookUrl/7');
+      expect(only().pendingRanges, isEmpty);
+    });
+
+    test('前段完成時寫不進去，仍可重試，原本的選取沒有被消耗', () async {
+      await request(1, 2);
+      await request(7, 8);
+      final done = only()..status = DownloadTask.statusCompleted;
+      await db.downloadDao.updateProgress(bookUrl, status: done.status);
+      await db.customStatement('PRAGMA query_only = ON');
+      try {
+        service.onTaskFinished(done);
+        for (var i = 0; i < 50 && !only().isFailed; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(service.canRetry(only()), isTrue);
+        expect(
+          (await db.downloadDao.getAll()).single.pendingRanges.single.fromUrl,
+          '$bookUrl/7',
+        );
+      } finally {
+        await db.customStatement('PRAGMA query_only = OFF');
+      }
+      await service.retryTask(bookUrl);
+      await finishRound();
+      expect(only().startChapterUrl, '$bookUrl/7');
+    });
+
+    test('追加的範圍存好才回報，暫停、移除與復原都保留順序和間隔', () async {
+      await request(1, 2);
+      await request(6, 7);
+      await request(6, 7);
+      await request(9, 9);
+      await service.pauseTask(bookUrl);
+      final saved = (await db.downloadDao.getAll()).single;
+      expect(saved.isPaused, isTrue);
+      expect((saved.toJson()['pendingRanges'] as List?)?.length, 2);
+      final removal = await service.removeTask(bookUrl);
+      expect(await db.downloadDao.getAll(), isEmpty);
+      await service.restoreTask(removal!);
+      expect(only().isPaused, isTrue);
+      await service.resumeTask(bookUrl);
+      await finishRound();
+      expect(only().startChapterUrl, '$bookUrl/6');
+      expect(only().endChapterUrl, '$bookUrl/7');
+      expect(
+        ((await db.downloadDao.getAll()).single.toJson()['pendingRanges']
+                as List?)
+            ?.length,
+        1,
+      );
+      await finishRound();
+      expect(only().startChapterUrl, '$bookUrl/9');
+      expect(only().endChapterUrl, '$bookUrl/9');
+    });
+
     test('剛要求加入就刪除，較早的要求不會把任務排回來', () async {
       final adding = request(2, 3);
       await service.removeTask(bookUrl);
@@ -1208,6 +1303,7 @@ void main() {
         totalCount: 2,
         status: DownloadTask.statusDownloading,
       );
+      await db.downloadDao.upsert(running);
       service.tasks.add(running);
       service.activeTaskUrls.add(bookUrl);
       expect(await request(6, 8), DownloadRequestOutcome.afterCurrentRun);
@@ -1258,6 +1354,7 @@ void main() {
         totalCount: 10,
         status: DownloadTask.statusDownloading,
       );
+      await db.downloadDao.upsert(running);
       service.tasks.add(running);
       service.activeTaskUrls.add(bookUrl);
       expect(await request(6, 8), DownloadRequestOutcome.afterCurrentRun);

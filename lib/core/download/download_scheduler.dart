@@ -65,7 +65,7 @@ mixin DownloadScheduler on DownloadBase {
       !_addingTaskUrls.contains(task.bookUrl) &&
       !_changes.containsKey(task.bookUrl) &&
       !isTaskRetiring(task.bookUrl) &&
-      _requestsAfterRun[task] == null;
+      task.pendingRanges.isEmpty;
 
   /// 暫停全部／繼續全部；記在偏好設定，重開 App 照樣停著（[restorePausedAll]）。
   Future<void> togglePause() {
@@ -131,12 +131,6 @@ mixin DownloadScheduler on DownloadBase {
     );
   }
 
-  /// 這本書已經有排隊中或在跑的任務（或按了暫停、那一輪還在收尾）時使用者
-  /// 要下載的範圍：那一輪要下載的章節開跑時就定了，等它結束再排（同書架自動
-  /// 下載的 `_keepAfterRun`，ADR 0008）。
-  /// 要求跟著這一筆任務。暫停後繼續仍是同一筆，刪掉重加則是新的。
-  final _requestsAfterRun = Expando<List<_DownloadRequest>>();
-
   @override
   void onTaskFinished(DownloadTask task) {
     if (isPaused || _waitingForNetwork || !tasks.any((t) => t.isWaiting)) {
@@ -152,33 +146,55 @@ mixin DownloadScheduler on DownloadBase {
       unawaited(change.future.then((_) => onTaskFinished(task)));
       return;
     }
-    if (tasks.contains(task)) queueAfterRun(task);
+    if (!tasks.contains(task)) return;
+    if (task.pendingRanges.isEmpty) {
+      queueAfterRun(task);
+    } else {
+      unawaited(_advance(task));
+    }
   }
 
-  /// 原任務確定跑完且還在清單裡，接著排讀者選的範圍和書架補下載。
-  void queueAfterRun(DownloadTask task) {
-    final requests = _requestsAfterRun[task];
-    if (requests == null) return;
-    _requestsAfterRun[task] = null;
-    final removals = removalsOf(task.bookUrl);
-    unawaited(() async {
-      try {
-        for (final request in requests) {
-          if (removalsOf(task.bookUrl) != removals) break;
-          await _admitDownloadTask(
-            bookUrl: task.bookUrl,
-            bookName: request.bookName,
-            totalCount: request.totalCount,
-            fromUrl: request.fromUrl,
-            toUrl: request.toUrl,
-            intent: _DownloadTaskAdmissionIntent.userRequested,
-          );
+  /// 一次只交接到下一段。刪除、暫停與追加也經過 [changeTask]，不會
+  /// 在交接寫到一半時換成另一筆。資料庫裡永遠有交接前或交接後的完整清單。
+  Future<void> _advance(DownloadTask previous) async {
+    final url = previous.bookUrl;
+    final removals = removalsOf(url);
+    try {
+      final changed = await changeTask(url, () async {
+        if (removalsOf(url) != removals ||
+            isTaskRetiring(url) ||
+            !tasks.contains(previous) ||
+            !(previous.isCompleted || previous.isFailed) ||
+            previous.pendingRanges.isEmpty) {
+          return false;
         }
-      } catch (error) {
-        AppLog.e('這輪下載結束後排使用者選的範圍失敗: $error');
+        final next = await downloadDao.advance(previous);
+        final index = tasks.indexOf(previous);
+        if (index < 0) return false;
+        next.sortOrder = previous.sortOrder;
+        tasks[index] = next;
+        update();
+        return true;
+      });
+      if (changed && removalsOf(url) == removals) {
+        queueAfterRun(previous);
+        unawaited(startDownloads());
       }
-    }());
+    } catch (error, stack) {
+      AppLog.e('接續下載範圍失敗', error: error, stackTrace: stack);
+      if (tasks.contains(previous)) {
+        previous.status = DownloadTask.statusFailed;
+        previous.setFailure(
+          reason: '無法接續',
+          message: '下一段下載範圍未能排入。請確認手機可用空間後重試。',
+        );
+        update();
+      }
+    }
   }
+
+  /// 讀者選的範圍已經排好，再看書架有沒有要補下載的章節。
+  void queueAfterRun(DownloadTask task) {}
 
   /// 書架自動下載（ADR 0008）加入的整本任務：不會把使用者暫停的任務排
   /// 回去；失敗的任務要不要再試由呼叫端依重試規則決定。[totalCount] 是目前
@@ -239,32 +255,41 @@ mixin DownloadScheduler on DownloadBase {
     if (!_addingTaskUrls.add(bookUrl)) return dropped;
     beginTaskActivity(bookUrl);
     try {
-      DownloadRequestOutcome remember(DownloadTask owner) {
-        final request = (
-          bookName: bookName,
-          totalCount: totalCount,
-          fromUrl: fromUrl,
-          toUrl: toUrl,
-        );
-        // 起訖一樣的已經記著：再排一次也是同樣的章節，只記一次。
-        final requests = _requestsAfterRun[owner] ??= [];
-        if (!requests.any(
-          (kept) => kept.fromUrl == fromUrl && kept.toUrl == toUrl,
-        )) {
-          requests.add(request);
-        }
-        return DownloadRequestOutcome.afterCurrentRun;
-      }
+      Future<DownloadRequestOutcome> remember(DownloadTask owner) => changeTask(
+        bookUrl,
+        () async {
+          if (!tasks.contains(owner) ||
+              removalsOf(bookUrl) != removals ||
+              isTaskRetiring(bookUrl)) {
+            return dropped;
+          }
+          final request = (
+            totalCount: totalCount,
+            fromUrl: fromUrl,
+            toUrl: toUrl,
+          );
+          if (!(owner.startChapterUrl == fromUrl &&
+                  owner.endChapterUrl == toUrl) &&
+              !owner.pendingRanges.any(
+                (kept) => kept.fromUrl == fromUrl && kept.toUrl == toUrl,
+              )) {
+            if (!await downloadDao.appendRange(owner, request)) return dropped;
+            owner.pendingRanges.add(request);
+          }
+          return DownloadRequestOutcome.afterCurrentRun;
+        },
+      );
 
       var existingIndex = tasks.indexWhere((t) => t.bookUrl == bookUrl);
       if (existingIndex != -1) {
         final existing = tasks[existingIndex];
         if (existing.isWaiting ||
             existing.isDownloading ||
+            existing.isPaused ||
+            existing.pendingRanges.isNotEmpty ||
             activeTaskUrls.contains(bookUrl)) {
-          return userRequested ? remember(existing) : dropped;
+          return userRequested ? await remember(existing) : dropped;
         }
-        if (!userRequested && existing.isPaused) return dropped;
       }
 
       // 重新加入的任務保留原本的位置；新任務排在佇列最後。
@@ -434,11 +459,3 @@ enum DownloadRequestOutcome {
   /// 沒排：這本書正在移出書架或換源，或同一本書的另一個要求正在排。
   dropped,
 }
-
-/// 等這輪結束再排的使用者要求（[DownloadScheduler.addDownloadTask]）。
-typedef _DownloadRequest = ({
-  String bookName,
-  int totalCount,
-  String? fromUrl,
-  String? toUrl,
-});

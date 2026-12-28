@@ -138,6 +138,13 @@ class AppDatabase extends _$AppDatabase {
         PRIMARY KEY(origin, book_url, old_url)
       ) WITHOUT ROWID
     ''');
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS download_ranges (
+        book_url TEXT NOT NULL, position INTEGER NOT NULL,
+        start_url TEXT, end_url TEXT, total INTEGER NOT NULL,
+        PRIMARY KEY(book_url, position)
+      ) WITHOUT ROWID
+    ''');
   }
 
   @override

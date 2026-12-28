@@ -1,3 +1,7 @@
+/// 同一本書在這一輪之後才下載的選取。每一段獨立保留，不把中間沒選的
+/// 音訊或章節補進來。
+typedef DownloadRange = ({String? fromUrl, String? toUrl, int totalCount});
+
 /// DownloadTask - 下載任務模型
 /// 用於持久化儲存下載隊列，確保 App 重啟後能恢復
 class DownloadTask {
@@ -15,6 +19,7 @@ class DownloadTask {
   /// 兩端都是 null。開始下載時才對照當下的目錄換算成章節。
   final String? startChapterUrl;
   final String? endChapterUrl;
+  final List<DownloadRange> pendingRanges;
   int currentChapterIndex;
   int status; // 0: 等待中, 1: 下載中, 2: 已暫停, 3: 已完成, 4: 失敗
   int totalCount;
@@ -43,7 +48,46 @@ class DownloadTask {
     this.lastErrorReason,
     this.lastErrorMessage,
     this.lastErrorChapterIndex,
-  });
+    Iterable<DownloadRange> pendingRanges = const [],
+  }) : pendingRanges = pendingRanges.toList();
+
+  /// 交接到下一段，保留這本書在佇列的位置。要等交接存好才能換掉原任務。
+  DownloadTask nextRange() {
+    final next = pendingRanges.first;
+    return DownloadTask(
+      bookUrl: bookUrl,
+      bookName: bookName,
+      sortOrder: sortOrder,
+      startChapterUrl: next.fromUrl,
+      endChapterUrl: next.toUrl,
+      totalCount: next.totalCount,
+      lastUpdateTime: DateTime.now().millisecondsSinceEpoch,
+      pendingRanges: pendingRanges.skip(1),
+    );
+  }
+
+  static Iterable<DownloadRange> _ranges(Object? value) sync* {
+    if (value == null) return;
+    final seen = <(String?, String?)>{};
+    for (final item in value as List) {
+      // 缺欄或格式不明不能解讀成「下載整本」。
+      if (item is! Map ||
+          !item.containsKey('startChapterUrl') ||
+          !item.containsKey('endChapterUrl') ||
+          item['totalCount'] is! int) {
+        throw const FormatException('下載範圍不完整');
+      }
+      final from = item['startChapterUrl'] as String?;
+      final to = item['endChapterUrl'] as String?;
+      final count = item['totalCount'] as int;
+      if (count < 0 || from == '' || to == '') {
+        throw const FormatException('下載範圍錯誤');
+      }
+      if (seen.add((from, to))) {
+        yield (fromUrl: from, toUrl: to, totalCount: count);
+      }
+    }
+  }
 
   bool get isWaiting => status == statusWaiting;
   bool get isDownloading => status == statusDownloading;
@@ -88,6 +132,7 @@ class DownloadTask {
     return DownloadTask(
       bookUrl: json['bookUrl'],
       bookName: json['bookName'],
+      pendingRanges: _ranges(json['pendingRanges']),
       // 舊版備份只有序號範圍，沒有網址：還原成整本。
       startChapterUrl: json['startChapterUrl'],
       endChapterUrl: json['endChapterUrl'],
@@ -108,6 +153,15 @@ class DownloadTask {
     return {
       'bookUrl': bookUrl,
       'bookName': bookName,
+      if (pendingRanges.isNotEmpty)
+        'pendingRanges': [
+          for (final range in pendingRanges)
+            {
+              'startChapterUrl': range.fromUrl,
+              'endChapterUrl': range.toUrl,
+              'totalCount': range.totalCount,
+            },
+        ],
       'startChapterUrl': startChapterUrl,
       'endChapterUrl': endChapterUrl,
       'currentChapterIndex': currentChapterIndex,
