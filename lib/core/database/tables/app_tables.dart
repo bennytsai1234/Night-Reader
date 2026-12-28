@@ -510,6 +510,8 @@ class ReturnPlaces extends Table {
   IntColumn get charOffset =>
       integer().named('charOffset').withDefault(const Constant(0))();
   TextColumn get anchor => text().nullable()();
+  IntColumn get readMillis =>
+      integer().named('readMillis').withDefault(const Constant(0))();
 
   @override
   Set<Column> get primaryKey => {bookName, bookAuthor};

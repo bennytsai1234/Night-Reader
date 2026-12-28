@@ -190,6 +190,18 @@ void main() {
       expect(place.location?.chapterIndex, 4);
     });
 
+    test('在新的地方讀了多久，關掉重開接著算', () async {
+      final place = open()..left(at(1));
+      place.readFor(const Duration(seconds: 90));
+      await pumpEventQueue();
+      final reopened = open();
+      await reopened.load();
+      reopened
+        ..readFor(const Duration(seconds: 30))
+        ..left(at(3));
+      expect(reopened.location?.chapterIndex, 3);
+    });
+
     test('關掉重開還在，回去之後清掉；那一章不見了就不標', () async {
       open().left(at(3));
       await pumpEventQueue();

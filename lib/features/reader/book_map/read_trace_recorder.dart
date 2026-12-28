@@ -260,6 +260,7 @@ class ReadTraceRecorder {
   }
 
   void dispose() {
+    _countReading(false);
     _disposed = true;
     _ticking?.cancel();
     _saving?.cancel();

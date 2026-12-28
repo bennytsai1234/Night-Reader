@@ -30,7 +30,6 @@ class ReaderReturnPlace {
   final int? Function({required String url, required String title}) _find;
 
   ReturnPlace? _place;
-  Duration _readSinceJump = Duration.zero;
 
   /// 這次開書已經跳過或清掉：晚讀出來的舊紀錄不蓋掉它。
   bool _touched = false;
@@ -60,25 +59,46 @@ class ReaderReturnPlace {
 
   /// 讀者從 [from] 跳到別處，而且跳成了。
   void left(ReaderLocation from) {
-    final keep = _place != null && _readSinceJump < settledAfter;
-    _readSinceJump = Duration.zero;
-    if (keep) return;
+    final last = _place;
+    if (last != null && last.readMillis < settledAfter.inMilliseconds) {
+      // 連續跳：留著第一個，在新的地方重新計。
+      if (last.readMillis > 0) _put(last.copyWith(readMillis: 0));
+      return;
+    }
     final chapter = _chapterAt(from.chapterIndex);
     if (chapter == null) return;
-    final place = ReturnPlace(
-      bookName: _book.recordName,
-      bookAuthor: _book.author,
-      chapterUrl: chapter.url,
-      chapterTitle: chapter.title,
-      chapterIndex: from.chapterIndex,
-      charOffset: from.charOffset,
-      anchor: jsonEncode(from.toJson()),
+    _put(
+      ReturnPlace(
+        bookName: _book.recordName,
+        bookAuthor: _book.author,
+        chapterUrl: chapter.url,
+        chapterTitle: chapter.title,
+        chapterIndex: from.chapterIndex,
+        charOffset: from.charOffset,
+        anchor: jsonEncode(from.toJson()),
+      ),
     );
-    _change(place, (dao) => dao.setReturnPlace(place));
   }
 
-  /// 在目前這裡又自己讀了 [time]。
-  void readFor(Duration time) => _readSinceJump += time;
+  /// 在目前這裡又自己讀了 [time]。隔天重開也接著算；滿了就不必再記。
+  void readFor(Duration time) {
+    final place = _place;
+    if (place == null ||
+        time == Duration.zero ||
+        place.readMillis >= settledAfter.inMilliseconds) {
+      return;
+    }
+    _put(place.copyWith(readMillis: place.readMillis + time.inMilliseconds));
+  }
+
+  /// 書名、作者可能剛被改過，寫在現在的身分底下。
+  void _put(ReturnPlace place) {
+    final own = place.copyWith(
+      bookName: _book.recordName,
+      bookAuthor: _book.author,
+    );
+    _change(own, (dao) => dao.setReturnPlace(own));
+  }
 
   /// 回到原處了。
   void clear() {

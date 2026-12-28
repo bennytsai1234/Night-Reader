@@ -9313,6 +9313,18 @@ class $ReturnPlacesTable extends ReturnPlaces
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _readMillisMeta = const VerificationMeta(
+    'readMillis',
+  );
+  @override
+  late final GeneratedColumn<int> readMillis = GeneratedColumn<int>(
+    'readMillis',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     bookName,
@@ -9322,6 +9334,7 @@ class $ReturnPlacesTable extends ReturnPlaces
     chapterIndex,
     charOffset,
     anchor,
+    readMillis,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -9387,6 +9400,12 @@ class $ReturnPlacesTable extends ReturnPlaces
         anchor.isAcceptableOrUnknown(data['anchor']!, _anchorMeta),
       );
     }
+    if (data.containsKey('readMillis')) {
+      context.handle(
+        _readMillisMeta,
+        readMillis.isAcceptableOrUnknown(data['readMillis']!, _readMillisMeta),
+      );
+    }
     return context;
   }
 
@@ -9424,6 +9443,10 @@ class $ReturnPlacesTable extends ReturnPlaces
         DriftSqlType.string,
         data['${effectivePrefix}anchor'],
       ),
+      readMillis: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}readMillis'],
+      )!,
     );
   }
 
@@ -9441,6 +9464,7 @@ class ReturnPlacesCompanion extends UpdateCompanion<ReturnPlace> {
   final Value<int> chapterIndex;
   final Value<int> charOffset;
   final Value<String?> anchor;
+  final Value<int> readMillis;
   final Value<int> rowid;
   const ReturnPlacesCompanion({
     this.bookName = const Value.absent(),
@@ -9450,6 +9474,7 @@ class ReturnPlacesCompanion extends UpdateCompanion<ReturnPlace> {
     this.chapterIndex = const Value.absent(),
     this.charOffset = const Value.absent(),
     this.anchor = const Value.absent(),
+    this.readMillis = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   ReturnPlacesCompanion.insert({
@@ -9460,6 +9485,7 @@ class ReturnPlacesCompanion extends UpdateCompanion<ReturnPlace> {
     this.chapterIndex = const Value.absent(),
     this.charOffset = const Value.absent(),
     this.anchor = const Value.absent(),
+    this.readMillis = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : bookName = Value(bookName),
        chapterUrl = Value(chapterUrl);
@@ -9471,6 +9497,7 @@ class ReturnPlacesCompanion extends UpdateCompanion<ReturnPlace> {
     Expression<int>? chapterIndex,
     Expression<int>? charOffset,
     Expression<String>? anchor,
+    Expression<int>? readMillis,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -9481,6 +9508,7 @@ class ReturnPlacesCompanion extends UpdateCompanion<ReturnPlace> {
       if (chapterIndex != null) 'chapterIndex': chapterIndex,
       if (charOffset != null) 'charOffset': charOffset,
       if (anchor != null) 'anchor': anchor,
+      if (readMillis != null) 'readMillis': readMillis,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -9493,6 +9521,7 @@ class ReturnPlacesCompanion extends UpdateCompanion<ReturnPlace> {
     Value<int>? chapterIndex,
     Value<int>? charOffset,
     Value<String?>? anchor,
+    Value<int>? readMillis,
     Value<int>? rowid,
   }) {
     return ReturnPlacesCompanion(
@@ -9503,6 +9532,7 @@ class ReturnPlacesCompanion extends UpdateCompanion<ReturnPlace> {
       chapterIndex: chapterIndex ?? this.chapterIndex,
       charOffset: charOffset ?? this.charOffset,
       anchor: anchor ?? this.anchor,
+      readMillis: readMillis ?? this.readMillis,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -9531,6 +9561,9 @@ class ReturnPlacesCompanion extends UpdateCompanion<ReturnPlace> {
     if (anchor.present) {
       map['anchor'] = Variable<String>(anchor.value);
     }
+    if (readMillis.present) {
+      map['readMillis'] = Variable<int>(readMillis.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -9547,6 +9580,7 @@ class ReturnPlacesCompanion extends UpdateCompanion<ReturnPlace> {
           ..write('chapterIndex: $chapterIndex, ')
           ..write('charOffset: $charOffset, ')
           ..write('anchor: $anchor, ')
+          ..write('readMillis: $readMillis, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -9566,6 +9600,7 @@ class _$ReturnPlaceInsertable implements Insertable<ReturnPlace> {
       chapterIndex: Value(_object.chapterIndex),
       charOffset: Value(_object.charOffset),
       anchor: Value(_object.anchor),
+      readMillis: Value(_object.readMillis),
     ).toColumns(false);
   }
 }
@@ -15766,6 +15801,7 @@ typedef $$ReturnPlacesTableCreateCompanionBuilder =
       Value<int> chapterIndex,
       Value<int> charOffset,
       Value<String?> anchor,
+      Value<int> readMillis,
       Value<int> rowid,
     });
 typedef $$ReturnPlacesTableUpdateCompanionBuilder =
@@ -15777,6 +15813,7 @@ typedef $$ReturnPlacesTableUpdateCompanionBuilder =
       Value<int> chapterIndex,
       Value<int> charOffset,
       Value<String?> anchor,
+      Value<int> readMillis,
       Value<int> rowid,
     });
 
@@ -15821,6 +15858,11 @@ class $$ReturnPlacesTableFilterComposer
 
   ColumnFilters<String> get anchor => $composableBuilder(
     column: $table.anchor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get readMillis => $composableBuilder(
+    column: $table.readMillis,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -15868,6 +15910,11 @@ class $$ReturnPlacesTableOrderingComposer
     column: $table.anchor,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<int> get readMillis => $composableBuilder(
+    column: $table.readMillis,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$ReturnPlacesTableAnnotationComposer
@@ -15909,6 +15956,11 @@ class $$ReturnPlacesTableAnnotationComposer
 
   GeneratedColumn<String> get anchor =>
       $composableBuilder(column: $table.anchor, builder: (column) => column);
+
+  GeneratedColumn<int> get readMillis => $composableBuilder(
+    column: $table.readMillis,
+    builder: (column) => column,
+  );
 }
 
 class $$ReturnPlacesTableTableManager
@@ -15949,6 +16001,7 @@ class $$ReturnPlacesTableTableManager
                 Value<int> chapterIndex = const Value.absent(),
                 Value<int> charOffset = const Value.absent(),
                 Value<String?> anchor = const Value.absent(),
+                Value<int> readMillis = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ReturnPlacesCompanion(
                 bookName: bookName,
@@ -15958,6 +16011,7 @@ class $$ReturnPlacesTableTableManager
                 chapterIndex: chapterIndex,
                 charOffset: charOffset,
                 anchor: anchor,
+                readMillis: readMillis,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -15969,6 +16023,7 @@ class $$ReturnPlacesTableTableManager
                 Value<int> chapterIndex = const Value.absent(),
                 Value<int> charOffset = const Value.absent(),
                 Value<String?> anchor = const Value.absent(),
+                Value<int> readMillis = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ReturnPlacesCompanion.insert(
                 bookName: bookName,
@@ -15978,6 +16033,7 @@ class $$ReturnPlacesTableTableManager
                 chapterIndex: chapterIndex,
                 charOffset: charOffset,
                 anchor: anchor,
+                readMillis: readMillis,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

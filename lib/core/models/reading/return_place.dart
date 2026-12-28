@@ -9,6 +9,7 @@ class ReturnPlace {
     required this.chapterIndex,
     required this.charOffset,
     this.anchor,
+    this.readMillis = 0,
   });
 
   final String bookName;
@@ -24,4 +25,22 @@ class ReturnPlace {
 
   /// 那個字的 `ReaderLocation` JSON，同書籤。
   final String? anchor;
+
+  /// 最近一次跳走之後，讀者在新的地方自己讀了多久。
+  final int readMillis;
+
+  ReturnPlace copyWith({
+    String? bookName,
+    String? bookAuthor,
+    int? readMillis,
+  }) => ReturnPlace(
+    bookName: bookName ?? this.bookName,
+    bookAuthor: bookAuthor ?? this.bookAuthor,
+    chapterUrl: chapterUrl,
+    chapterTitle: chapterTitle,
+    chapterIndex: chapterIndex,
+    charOffset: charOffset,
+    anchor: anchor,
+    readMillis: readMillis ?? this.readMillis,
+  );
 }

@@ -115,15 +115,7 @@ class ChapterTraceDao extends DatabaseAccessor<AppDatabase>
       await clearReturnPlace(fromName, fromAuthor);
       if (await returnPlaceOf(toName, toAuthor) != null) return;
       await setReturnPlace(
-        ReturnPlace(
-          bookName: toName,
-          bookAuthor: toAuthor,
-          chapterUrl: place.chapterUrl,
-          chapterTitle: place.chapterTitle,
-          chapterIndex: place.chapterIndex,
-          charOffset: place.charOffset,
-          anchor: place.anchor,
-        ),
+        place.copyWith(bookName: toName, bookAuthor: toAuthor),
       );
     });
   }
