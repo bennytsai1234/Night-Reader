@@ -1077,6 +1077,7 @@ class _ComicStripViewState extends State<ComicStripView>
           width: _width,
           height: _extentOf(item),
           borderRadius: BorderRadius.zero,
+          color: Skeleton.readerColorOf(context),
         );
     }
   }
