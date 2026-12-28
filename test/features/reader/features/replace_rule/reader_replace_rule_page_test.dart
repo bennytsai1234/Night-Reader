@@ -2,17 +2,25 @@ import 'dart:convert';
 
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/app_database.dart';
+import 'package:night_reader/core/database/dao/book_dao.dart';
+import 'package:night_reader/core/database/dao/book_source_dao.dart';
+import 'package:night_reader/core/database/dao/chapter_dao.dart';
+import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/features/reader/features/replace_rule/reader_replace_rule_page.dart';
 import 'package:night_reader/features/reader/features/replace_rule/reader_replace_rule_select_bar.dart';
+import 'package:night_reader/features/replace_rule/ai_shelf_ads/ai_shelf_ads_page.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../support/drag_reorder.dart';
 import '../../../../support/haptics.dart';
@@ -37,8 +45,11 @@ void main() {
     await GetIt.instance.reset();
   });
 
-  Future<void> openPage(WidgetTester tester) async {
-    useScreen(tester, const Size(1080, 2400), 3);
+  Future<void> openPage(
+    WidgetTester tester, {
+    Size screen = const Size(1080, 2400),
+  }) async {
+    useScreen(tester, screen, 3);
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(AppStyle.paper, Brightness.light),
@@ -80,6 +91,86 @@ void main() {
     await tester.tap(find.text('置底'));
     await settleIo(tester);
     expect(await namesInOrder(tester), ['去空白', '修標點', '去廣告']);
+  });
+
+  group('頁首的「AI 找廣告」', () {
+    testWidgets('有長按提示與無障礙名稱，打開開始頁；別頁存進來、復原的規則清單跟著換', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final semantics = tester.ensureSemantics();
+      await addRules(tester);
+      await tester.runAsync(() async {
+        GetIt.instance
+          ..registerSingleton<BookDao>(BookDao(db))
+          ..registerSingleton<ChapterDao>(ChapterDao(db))
+          ..registerSingleton<ReaderChapterContentDao>(
+            ReaderChapterContentDao(db),
+          )
+          ..registerSingleton<BookSourceDao>(BookSourceDao(db));
+      });
+      await openPage(tester);
+      await settleIo(tester);
+      final button = find.byTooltip('AI 找廣告');
+      expect(button, findsOneWidget);
+      expect(find.bySemanticsLabel('AI 找廣告'), findsOneWidget);
+      expect(
+        tester.getCenter(button).dx,
+        lessThan(tester.getCenter(find.byIcon(Icons.add_rounded)).dx),
+      );
+      await tester.tap(button);
+      for (var i = 0; i < 10; i++) {
+        await settleIo(tester);
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.byType(AiShelfAdsPage), findsOneWidget);
+      expect(find.text('書架還沒有小說'), findsOneWidget);
+
+      final added = (await tester.runAsync(
+        () => dao.append(ReplaceRule(name: '去閒話區', pattern: '閒話')),
+      ))!;
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await settleIo(tester);
+      expect(find.text('去閒話區'), findsOneWidget);
+      await tester.runAsync(() => dao.deleteManyByIds([added]));
+      await settleIo(tester);
+      expect(find.text('去閒話區'), findsNothing);
+      expect(find.text('去廣告'), findsOneWidget);
+      semantics.dispose();
+    });
+
+    testWidgets('320 寬、最大字級時標題照樣完整', (tester) async {
+      await addRules(tester);
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await openPage(tester, screen: const Size(960, 2400));
+      await settleIo(tester);
+      final title = find.descendant(
+        of: find.byType(GlassNavHeader),
+        matching: find.text('替換規則'),
+      );
+      expect(title, findsWidgets);
+      for (final element in title.evaluate()) {
+        final text = element.renderObject! as RenderBox;
+        final paragraph = find
+            .descendant(
+              of: find.byElementPredicate((e) => e == element),
+              matching: find.byType(RichText),
+              matchRoot: true,
+            )
+            .evaluate()
+            .map((e) => e.renderObject)
+            .whereType<RenderParagraph>()
+            .first;
+        expect(paragraph.didExceedMaxLines, isFalse);
+        final rect = text.localToGlobal(Offset.zero) & text.size;
+        for (final action in ['AI 找廣告', '新增規則']) {
+          final button = tester.getRect(find.byTooltip(action));
+          expect(rect.overlaps(button), isFalse, reason: action);
+          expect(button.right, lessThanOrEqualTo(320));
+        }
+      }
+      expect(tester.takeException(), isNull);
+    });
   });
 
   group('長按直接拖著排', () {

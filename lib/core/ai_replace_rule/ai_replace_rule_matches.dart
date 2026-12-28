@@ -14,6 +14,7 @@ typedef ReplaceRuleSelection = ({int start, int end});
 
 typedef AiReplaceRuleChanges = ({
   int count,
+  int chapterLength,
   int removed,
   bool touchesSelection,
   bool touchesIllustration,
@@ -28,7 +29,9 @@ typedef AiReplaceRuleChanges = ({
 });
 
 final _illustrationMarker = RegExp(r'[\uE000-\uF8FF]');
-final _visibleCharacter = RegExp(r'[^\s\u200B-\u200D\u2060\uFEFF]');
+const _invisible = r'\s\u200B-\u200D\u2060\uFEFF\uE000-\uF8FF';
+final _visibleCharacter = RegExp('[^$_invisible]');
+final _invisibleCharacters = RegExp('[$_invisible]+');
 
 final _lineBreak = RegExp(r'\r\n|[\r\n\u0085\u2028\u2029]');
 final _lineBreakChar = RegExp(r'[\r\n\u0085\u2028\u2029]');
@@ -142,7 +145,11 @@ String withoutAiReplaceRuleIllustrations(String text) =>
     text.replaceAll(_illustrationMarker, '');
 
 bool aiReplaceRuleChapterIsEmpty(String text) =>
-    !_visibleCharacter.hasMatch(withoutAiReplaceRuleIllustrations(text));
+    !_visibleCharacter.hasMatch(text);
+
+/// 可見文字的長度供跨章試套累計，與清空本章的判斷一致。
+int aiReplaceRuleVisibleLength(String text) =>
+    text.replaceAll(_invisibleCharacters, '').length;
 
 /// 在試跑 isolate 裡計數。照試跑一樣先比字面、再比轉過繁簡的寫法；同一處
 /// 重疊時字面優先。把一樣的前後綴留在原位，只有中間變動的字算改到。
@@ -200,6 +207,7 @@ AiReplaceRuleChanges measureAiReplaceRuleChanges(
   }
   return (
     count: measured.count,
+    chapterLength: withoutAiReplaceRuleIllustrations(text).runes.length,
     removed: measured.removed,
     touchesSelection:
         focus.start < focus.end &&
