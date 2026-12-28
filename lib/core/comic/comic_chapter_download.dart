@@ -17,6 +17,7 @@ import '../models/book/book.dart';
 import '../models/source/book_source.dart';
 import '../models/book/book_chapter.dart';
 import '../storage/book_chapter_files.dart';
+import '../storage/chapter_file_moves.dart';
 import '../utils/illustration_markers.dart';
 import 'comic_chapter_files.dart';
 
@@ -51,7 +52,14 @@ abstract final class ComicChapterDownload {
         cbzExtension,
       ),
     );
-    return await file.exists() ? file : null;
+    if (await file.exists()) return file;
+    if (!getIt.isRegistered<BookDao>() || book.isLocal) return null;
+    final moved = ChapterFileMoves(getIt<BookDao>().appDatabase);
+    for (final name in await moved.previousNames(book, chapter.url)) {
+      final prior = File(p.join(file.parent.path, '$name$cbzExtension'));
+      if (await prior.exists()) return prior;
+    }
+    return null;
   }
 
   /// 正文裡依序的圖片網址：`<img src>`，以及整行只有一個網址的行（有些

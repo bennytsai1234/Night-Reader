@@ -326,11 +326,54 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
     );
   }
 
+  /// 一對一確認改址的章，和目錄在同一筆交易改鍵。新網址若已有完整正文
+  /// 就沿用；空白或下載失敗不能蓋過舊網址的離線內容。不把大段正文讀回來。
+  Future<void> moveChapters({
+    required String origin,
+    required String bookUrl,
+    required Map<String, ({String url, int index})> moved,
+  }) async {
+    if (moved.isEmpty) return;
+    String key(String url) =>
+        contentKey(origin: origin, bookUrl: bookUrl, chapterUrl: url);
+    final ready = ReaderChapterContentStatus.ready.code;
+    await batch((b) {
+      for (final move in moved.entries) {
+        final old = key(move.key);
+        final next = key(move.value.url);
+        b.customStatement(
+          '''
+          DELETE FROM reader_chapter_contents WHERE contentKey = ?
+          AND EXISTS (SELECT 1 FROM reader_chapter_contents
+            WHERE contentKey = ? AND status = ?
+            AND length(trim(content, ?)) > 0)
+        ''',
+          [old, next, ready, _trimmedByDart],
+        );
+        b.customStatement(
+          '''
+          UPDATE OR REPLACE reader_chapter_contents
+          SET contentKey = ?, chapterUrl = ?, chapterIndex = ?
+          WHERE contentKey = ? AND status = ? AND length(trim(content, ?)) > 0
+        ''',
+          [next, move.value.url, move.value.index, old, ready, _trimmedByDart],
+        );
+      }
+    });
+    notifyUpdates({
+      TableUpdate.onTable(readerChapterContents, kind: UpdateKind.update),
+    });
+  }
+
   /// 書源換了網址（[from] → [to]）：已存的正文改記新網址，鍵（[contentKey]
   /// 含書源網址）跟著重算，已下載的章節照樣讀得到。新鍵已經有一筆時以搬過去
   /// 的這筆為準；例外是搬過去的是抓取失敗的紀錄、新鍵那筆是已存好的正文
   /// （不是失敗紀錄）：好的正文留著，搬過去的失敗紀錄丟掉。
   Future<void> moveOrigin(String from, String to) async {
+    await customStatement(
+      'UPDATE OR REPLACE chapter_file_moves SET origin = ? WHERE origin = ?',
+      [to, from],
+    );
     final rows =
         await (selectOnly(readerChapterContents)
               ..addColumns([

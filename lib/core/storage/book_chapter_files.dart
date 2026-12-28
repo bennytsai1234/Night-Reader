@@ -4,6 +4,9 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import '../database/app_database.dart';
+import '../di/injection.dart';
+import 'chapter_file_moves.dart';
 import '../models/book/book.dart';
 import '../models/book/book_chapter.dart';
 import 'app_storage_paths.dart';
@@ -38,8 +41,10 @@ abstract final class BookChapterFiles {
 
   /// [chapter] 的檔名（不含副檔名）：章節網址的雜湊。目錄中間插入章節時
   /// 序號會變，網址不會。
-  static String baseNameFor(BookChapter chapter) =>
-      sha1.convert(utf8.encode(chapter.url)).toString();
+  static String baseNameFor(BookChapter chapter) => baseNameForUrl(chapter.url);
+
+  static String baseNameForUrl(String url) =>
+      sha1.convert(utf8.encode(url)).toString();
 
   /// [chapter] 存成 [extension]（例如 `.mp3`、`.cbz`）時的路徑。
   static String pathFor(String dir, BookChapter chapter, String extension) =>
@@ -48,6 +53,17 @@ abstract final class BookChapterFiles {
   /// 已下載好的章節：檔名（[baseNameFor]）對到檔案。讀一次資料夾，給整份
   /// 目錄標「已下載」用。
   static Future<Map<String, File>> downloaded(Book book) async {
+    final files = await filesOnDisk(book);
+    if (files.isNotEmpty &&
+        !book.isLocal &&
+        getIt.isRegistered<AppDatabase>()) {
+      await ChapterFileMoves(getIt<AppDatabase>()).resolve(book, files);
+    }
+    return files;
+  }
+
+  /// 整理檔名時要看磁碟上的實際位置，包含還沒搬的那份。
+  static Future<Map<String, File>> filesOnDisk(Book book) async {
     final dir = Directory(await dirFor(book));
     final files = <String, File>{};
     if (!await dir.exists()) return files;

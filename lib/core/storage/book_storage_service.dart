@@ -14,6 +14,7 @@ import 'package:night_reader/core/storage/pending_book_removals.dart';
 
 import '../models/source/book_source.dart';
 import 'book_asset_cleanup.dart';
+import 'chapter_file_moves.dart';
 import 'book_chapter_files.dart';
 import 'book_illustration_storage.dart';
 import 'reader_layout_cache.dart';
@@ -204,6 +205,7 @@ class BookStorageService {
     } finally {
       done?.call();
     }
+    await ChapterFileMoves(_bookDao.appDatabase).sweep();
     await BookAssetCleanup(_bookDao).sweep();
   }
 

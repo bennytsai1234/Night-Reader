@@ -11,6 +11,7 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/storage/book_toc_replacer.dart';
+import 'package:night_reader/core/storage/chapter_file_moves.dart';
 import 'package:night_reader/core/storage/book_toc_reverser.dart';
 import 'package:night_reader/core/storage/moved_chapters.dart';
 
@@ -88,6 +89,15 @@ class BookUpdateService {
       final (:newCount, :moved) = refreshed;
       // 換了網址的章：開著的閱讀器存進度照它找到同一章。
       MovedChapters.record(book.bookUrl, moved);
+      if (moved.isNotEmpty &&
+          (book.bookKind == BookSourceKind.comic ||
+              book.bookKind == BookSourceKind.audio)) {
+        try {
+          await ChapterFileMoves(_bookDao.appDatabase).finish(book);
+        } catch (error, stack) {
+          AppLog.e('目錄已更新，章節檔名下次接續', error: error, stackTrace: stack);
+        }
+      }
       // 目錄寫好了：新章節（或之前沒排到的章節）接著下載。不在書架上的書
       // 由下載服務略過。
       try {

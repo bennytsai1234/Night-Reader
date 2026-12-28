@@ -122,19 +122,29 @@ class AppDatabase extends _$AppDatabase {
   int get schemaVersion => 25;
 
   // 只屬於這台裝置，和書一起在交易中記下，不能跟著備份去別台手機刪檔。
-  Future<void> _createRemovalQueue() => customStatement('''
+  Future<void> _createBookMaintenance() async {
+    await customStatement('''
     CREATE TABLE IF NOT EXISTS pending_book_removals (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       url TEXT NOT NULL, origin TEXT NOT NULL, original_stamp TEXT,
       UNIQUE (url, origin)
     )
-  ''');
+    ''');
+    // 書架更新和目錄一起寫入對照，檔名在交易提交後才換，當掉也能接續。
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS chapter_file_moves (
+        origin TEXT NOT NULL, book_url TEXT NOT NULL,
+        old_url TEXT NOT NULL, new_url TEXT NOT NULL,
+        PRIMARY KEY(origin, book_url, old_url)
+      ) WITHOUT ROWID
+    ''');
+  }
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (m) async {
       await m.createAll();
-      await _createRemovalQueue();
+      await _createBookMaintenance();
       await _createPerformanceIndexes();
     },
     onUpgrade: (m, from, to) async {
@@ -274,7 +284,7 @@ class AppDatabase extends _$AppDatabase {
         await _fillBookGroupSyncIds();
       }
       if (from < 25) {
-        await _createRemovalQueue();
+        await _createBookMaintenance();
       }
     },
     beforeOpen: (_) async {
