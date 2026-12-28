@@ -55,6 +55,20 @@ class _GatedKeywordDao extends SearchKeywordDao {
   }
 }
 
+class _GatedSourceDao extends BookSourceDao {
+  _GatedSourceDao(super.db);
+
+  final reading = Completer<void>();
+  final gate = Completer<void>();
+
+  @override
+  Future<List<BookSource>> getEnabled() async {
+    if (!reading.isCompleted) reading.complete();
+    await gate.future;
+    return super.getEnabled();
+  }
+}
+
 /// 向書源搜尋的那一步：每個書源送出時記下，等測試決定回什麼；取消時照
 /// Dio 丟出取消。
 class _Loader {
@@ -420,6 +434,163 @@ void main() {
     await provider.resumeBackground();
     await until(() => loader.sent.length == 3);
     expect(loader.sent, ['甲', '乙', '丙']);
+  });
+
+  test('pausing before source selection survives two restarts', () async {
+    final background = searches();
+    final loader = _Loader();
+    final provider = await page(background, loader);
+    unawaited(provider.search('night'));
+    provider.moveToBackground();
+    provider.pauseBackground();
+    await until(() => background.current!.isPaused);
+    provider.dispose();
+    expect(loader.sent, isEmpty);
+
+    final restarted = searches(loader);
+    await restarted.restore();
+    expect(restarted.current?.isPaused, isTrue);
+    final again = await page(restarted, loader, resume: true);
+    expect(again.lastSearchKey, 'night');
+    expect(loader.sent, isEmpty);
+    await again.resumeBackground();
+    await until(() => loader.sent.length == 3);
+    loader.answer('甲');
+    await until(() => again.completedSources == 1);
+    again.pauseBackground();
+    await until(() => restarted.current!.isPaused);
+    again.dispose();
+
+    final last = searches();
+    await last.restore();
+    final reopened = await page(last, _Loader(), resume: true);
+    addTearDown(reopened.dispose);
+    expect(reopened.totalSources, 3);
+    expect(reopened.completedSources, 1);
+    expect(names(reopened), ['甲書']);
+  });
+
+  for (final denyFirst in [true, false]) {
+    test('resuming after a rejected ${denyFirst ? 'header' : 'result'} '
+        'saves the entire search again', () async {
+      var reject = denyFirst;
+      var denied = false;
+      final background = BackgroundSearches(
+        work: work,
+        directory: () async {
+          if (reject) {
+            denied = true;
+            throw const FileSystemException('寫入被拒');
+          }
+          return dir;
+        },
+        readingFetches: ReadingFetches(),
+      );
+      final loader = _Loader();
+      final provider = await page(background, loader);
+      unawaited(provider.search('night'));
+      await until(() => loader.sent.length == 3);
+      provider.moveToBackground();
+      if (!reject) {
+        await until(() => dir.listSync().whereType<File>().isNotEmpty);
+        await settle();
+        reject = true;
+      }
+      loader
+        ..answer('甲')
+        ..fail('乙');
+      await until(() => provider.completedSources == 2 && denied);
+      provider.pauseBackground();
+      await until(() => background.current!.isPaused);
+      expect(denied, isTrue);
+      expect(work.isBusy, isFalse);
+      expect(names(provider), ['甲書']);
+      if (!denyFirst) {
+        // 只寫成第一行：後續的失敗不能破壞最後一次能接回的進度。
+        final previous = searches();
+        await previous.restore();
+        expect(previous.current?.isPaused, isTrue);
+        expect(previous.current?.search.completed, 0);
+      }
+
+      reject = false;
+      await provider.resumeBackground();
+      await until(() => loader.sent.length == 4);
+      expect(loader.sent, ['甲', '乙', '丙', '丙']);
+      provider.dispose();
+      loader.answer('丙', empty: true);
+      await until(() => background.current!.isFinished);
+
+      final restarted = searches();
+      await restarted.restore();
+      expect(restarted.current?.isFinished, isTrue);
+      final reopened = await page(restarted, _Loader(), resume: true);
+      addTearDown(reopened.dispose);
+      expect(names(reopened), ['甲書']);
+      expect(reopened.completedSources, 3);
+      expect(reopened.sourceFailures.single.source.bookSourceName, '乙');
+    });
+  }
+
+  test('abandoning blocks a late write while another page still shows '
+      'the results', () async {
+    final hold = Completer<Directory>();
+    final background = BackgroundSearches(
+      work: work,
+      directory: () => hold.future,
+      readingFetches: ReadingFetches(),
+    );
+    final loader = _Loader();
+    final first = await page(background, loader);
+    unawaited(first.search('night'));
+    await until(() => loader.sent.length == 3);
+    loader.answer('甲');
+    await until(() => first.completedSources == 1);
+    first.moveToBackground();
+    final second = await page(background, _Loader(), resume: true);
+    addTearDown(second.dispose);
+    final run = background.current!;
+    unawaited(second.search('other'));
+    hold.complete(dir);
+    await until(() => run.isFinished);
+    expect(run.isFinished, isTrue);
+    expect(names(first), ['甲書']);
+    expect(dir.listSync(), isEmpty);
+    first.dispose();
+    await until(() => background.current == null);
+    expect(background.current, isNull);
+    expect(dir.listSync(), isEmpty);
+  });
+
+  test('leaving for a new search while resuming cannot revive the previous '
+      'search when the enabled sources arrive', () async {
+    final background = searches();
+    final loader = _Loader();
+    final provider = await page(background, loader);
+    addTearDown(provider.dispose);
+    unawaited(provider.search('night'));
+    await until(() => loader.sent.length == 3);
+    provider.moveToBackground();
+    provider.pauseBackground();
+    final run = background.current!;
+    await until(() => run.isPaused);
+
+    final sources = _GatedSourceDao(db);
+    GetIt.instance
+      ..unregister<BookSourceDao>()
+      ..registerSingleton<BookSourceDao>(sources);
+    final resuming = provider.resumeBackground();
+    await sources.reading.future;
+    unawaited(provider.search('other'));
+    await until(() => dir.listSync().isEmpty);
+    expect(dir.listSync(), isEmpty);
+    sources.gate.complete();
+    await resuming;
+    await until(() => background.current == null && loader.sent.length == 6);
+    expect(background.current, isNull);
+    expect(provider.lastSearchKey, 'other');
+    expect(loader.sent, hasLength(6));
+    expect(dir.listSync(), isEmpty);
   });
 
   test('ending while it is still pausing ends it', () async {
@@ -988,4 +1159,181 @@ void main() {
     addTearDown(last.dispose);
     expect(names(last), unorderedEquals(['甲書', '乙書', '丙書']));
   });
+
+  test('a damaged new file falls back to the last readable search without '
+      'removing unrelated files', () async {
+    final older = File('${dir.path}/100.jsonl');
+    final damaged = File('${dir.path}/200.jsonl');
+    final interrupted = File('${dir.path}/100.jsonl.tmp');
+    final unrelated = File('${dir.path}/other.jsonl');
+    const header =
+        '{"version":1,"key":"night","kind":"novel","byKind":true,'
+        '"scope":"","precision":false,"sources":["a","b","c"]}\n';
+    older.writeAsStringSync(
+      '$header{"url":"a","name":"甲","failure":"未完成"}\n'
+      '{"url":"a","books":[{"name":"甲書","origin":"a","bookUrl":"a/1"}]}\n'
+      '{"url":"b","books":[]}\n'
+      '{"url":"b","name":"乙","failure":"無法讀取"}\n'
+      '{"end":true}\n',
+    );
+    damaged.writeAsStringSync('{"version":1,"key":"oth');
+    interrupted.writeAsStringSync('$header{"url":"c","books":[');
+    unrelated.writeAsStringSync('{"unrelated":true}\n');
+
+    final restarted = searches();
+    await restarted.restore();
+    expect(restarted.current?.isFinished, isTrue);
+    final reopened = await page(restarted, _Loader(), resume: true);
+    expect(names(reopened), ['甲書']);
+    expect(reopened.completedSources, 2);
+    expect(reopened.sourceFailures.single.message, '無法讀取');
+    expect(older.existsSync(), isTrue);
+    expect(damaged.existsSync(), isFalse);
+    expect(interrupted.existsSync(), isFalse);
+    expect(unrelated.readAsStringSync(), '{"unrelated":true}\n');
+    reopened.dispose();
+    await until(() => !older.existsSync());
+    expect(older.existsSync(), isFalse);
+    expect(unrelated.existsSync(), isTrue);
+  });
+
+  for (final closed in [false, true]) {
+    test('a late startup restore respects the newer search '
+        '(seen and closed: $closed)', () async {
+      final old = File('${dir.path}/100.jsonl');
+      old.writeAsStringSync(
+        '{"version":1,"key":"previous","kind":"novel","byKind":true,'
+        '"scope":"","precision":false,"sources":["a"]}\n',
+      );
+      final gate = Completer<Directory>();
+      var starting = true;
+      final background = BackgroundSearches(
+        work: work,
+        directory: () async {
+          if (!starting) return dir;
+          starting = false;
+          return gate.future;
+        },
+        readingFetches: ReadingFetches(),
+      );
+      final restoring = background.restore();
+      final loader = _Loader();
+      final provider = await page(background, loader);
+      unawaited(provider.search('night'));
+      await until(() => loader.sent.length == 3);
+      provider.moveToBackground();
+      loader
+        ..answer('甲')
+        ..answer('乙')
+        ..answer('丙');
+      await until(() => background.current!.isFinished);
+      expect(names(provider), hasLength(3));
+      if (closed) {
+        provider.dispose();
+        await until(
+          () => background.current == null && dir.listSync().length == 1,
+        );
+      }
+      gate.complete(dir);
+      await restoring;
+      expect(old.existsSync(), isFalse);
+      if (closed) {
+        expect(background.current, isNull);
+        expect(dir.listSync(), isEmpty);
+      } else {
+        expect(background.current?.search.key, 'night');
+        final restarted = searches();
+        await restarted.restore();
+        expect(restarted.current?.search.key, 'night');
+        expect(restarted.current?.search.completed, 3);
+        provider.dispose();
+      }
+    });
+  }
+
+  test('a failed last write can be retried after closing and reopening '
+      'the page without repeating the search', () async {
+    var reject = false;
+    final background = BackgroundSearches(
+      work: work,
+      directory: () async {
+        if (reject) throw const FileSystemException('寫入被拒');
+        return dir;
+      },
+      readingFetches: ReadingFetches(),
+    );
+    final loader = _Loader();
+    final provider = await page(background, loader);
+    unawaited(provider.search('night'));
+    await until(() => loader.sent.length == 3);
+    loader.answer('甲');
+    await until(() => provider.completedSources == 1);
+    provider.moveToBackground();
+    provider.pauseBackground();
+    final run = background.current!;
+    await until(() => run.isPaused);
+    expect(provider.backgroundSaveFailed, isFalse);
+    provider.dispose();
+
+    reject = true;
+    await run.end();
+    expect(run.isFinished, isTrue);
+    final again = await page(background, loader, resume: true);
+    expect(again.backgroundSaveFailed, isTrue);
+    expect(names(again), ['甲書']);
+    reject = false;
+    await again.retryBackgroundSave();
+    expect(again.backgroundSaveFailed, isFalse);
+    expect(loader.sent, hasLength(3));
+    final restarted = searches();
+    await restarted.restore();
+    expect(restarted.current?.isFinished, isTrue);
+    expect(restarted.current?.search.searched.values.single.single.name, '甲書');
+    again.dispose();
+  });
+
+  test(
+    'closing a seen search during a retry cannot put it back on disk',
+    () async {
+      final gate = Completer<void>();
+      var retrying = false;
+      var reject = true;
+      final background = BackgroundSearches(
+        work: work,
+        directory: () async {
+          if (reject) throw const FileSystemException('寫入被拒');
+          retrying = true;
+          await gate.future;
+          return dir;
+        },
+        readingFetches: ReadingFetches(),
+      );
+      final loader = _Loader();
+      final provider = await page(background, loader);
+      unawaited(provider.search('night'));
+      await until(() => loader.sent.length == 3);
+      provider.moveToBackground();
+      final run = background.current!;
+      loader
+        ..answer('甲')
+        ..answer('乙')
+        ..answer('丙');
+      await until(() => run.isFinished);
+      expect(provider.backgroundSaveFailed, isTrue);
+      reject = false;
+      final retry = provider.retryBackgroundSave();
+      await until(() => retrying);
+      expect(retrying, isTrue);
+      provider.dispose();
+      await until(() => run.isDisposed);
+      expect(run.isDisposed, isTrue);
+      gate.complete();
+      await retry;
+      await settle();
+      expect(dir.listSync(), isEmpty);
+      final restarted = searches();
+      await restarted.restore();
+      expect(restarted.current, isNull);
+    },
+  );
 }

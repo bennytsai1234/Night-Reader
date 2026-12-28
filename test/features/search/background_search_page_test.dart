@@ -160,14 +160,19 @@ void main() {
   group('while a background search settles', () {
     late Completer<void> hold;
     late bool holding;
+    late bool rejectWrite;
     late Map<String, Completer<List<SearchBook>>> pending;
     late SearchProvider provider;
 
     /// 搜尋頁搜「night」（只有一種寫法，每個書源送一次）、放到背景；結果檔的寫入在 [holding] 時卡住，按了暫停
     /// 或結束之後停在還沒停好的那一刻。
-    Future<void> openInBackground(WidgetTester tester) async {
+    Future<void> openInBackground(
+      WidgetTester tester, {
+      bool denyWrite = false,
+    }) async {
       hold = Completer<void>();
       holding = false;
+      rejectWrite = denyWrite;
       pending = {};
       await tester.runAsync(
         () => GetIt.instance<BookSourceDao>().upsertAll([
@@ -193,6 +198,7 @@ void main() {
         work: BackgroundWork(),
         directory: () async {
           if (holding) await hold.future;
+          if (rejectWrite) throw const FileSystemException('寫入被拒');
           return dir;
         },
       );
@@ -281,6 +287,52 @@ void main() {
       expect(find.byType(PlainTextAction), findsNothing);
       expect(find.text('結束'), findsOneWidget);
       await release(tester, find.text('已暫停 1/2'));
+    });
+
+    testWidgets('storage failure is visible while running and paused, and '
+        'retry saves the results without searching again', (tester) async {
+      await openInBackground(tester, denyWrite: true);
+      await answerFirst(tester);
+      expect(find.text('搜尋進度未儲存'), findsOneWidget);
+      await tester.tap(find.text('暫停'));
+      await release(tester, find.text('已暫停 1/2'));
+      expect(find.text('搜尋進度未儲存'), findsOneWidget);
+      expect(action(tester, '繼續').onPressed, isNotNull);
+      expect(dir.listSync(), isEmpty);
+
+      rejectWrite = false;
+      holding = true;
+      hold = Completer<void>();
+      await tester.tap(find.text('重試儲存'));
+      await tester.pump();
+      expect(action(tester, '重試儲存').onPressed, isNull);
+      hold.complete();
+      for (var i = 0; i < 200 && find.text('重試儲存').evaluate().isNotEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(find.text('搜尋進度未儲存'), findsNothing);
+      expect(find.text('重試儲存'), findsNothing);
+      expect(find.text('已暫停 1/2'), findsOneWidget);
+      expect(pending.keys, ['乙']);
+      final restarted = BackgroundSearches(
+        work: BackgroundWork(),
+        directory: () async => dir,
+      );
+      await tester.runAsync(restarted.restore);
+      expect(restarted.current?.isPaused, isTrue);
+      expect(
+        restarted.current?.search.searched.values.single.single.name,
+        '甲書',
+      );
+
+      rejectWrite = true;
+      await tester.tap(find.text('結束'));
+      await release(tester, find.text('排序：相關度'));
+      expect(find.text('搜尋結果未儲存'), findsOneWidget);
+      expect(action(tester, '重試儲存').onPressed, isNotNull);
     });
 
     testWidgets('ending a paused search', (tester) async {
