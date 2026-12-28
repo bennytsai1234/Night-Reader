@@ -101,11 +101,15 @@ void main() {
     );
     timer.start();
     now = now.add(const Duration(seconds: 10));
+    expect(timer.currentPeriod, const Duration(seconds: 10));
     await timer.stop(); // 進書籍詳情
+    now = now.add(const Duration(minutes: 3));
+    expect(timer.currentPeriod, isNull);
     currentName = '新書名';
     await dao.renameBook(from: '舊書名', to: '新書名');
     timer.start(); // 回到閱讀器
     now = now.add(const Duration(seconds: 20));
+    expect(timer.currentPeriod, const Duration(seconds: 20));
     await timer.stop();
 
     final records = await dao.getAll();

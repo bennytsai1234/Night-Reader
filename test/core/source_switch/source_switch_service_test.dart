@@ -796,6 +796,29 @@ void main() {
       await db.close();
     });
 
+    test('換源後作者寫法不同，知道了也跟著搬，舊身分不殘留', () async {
+      final old = _currentBook();
+      await db.bookDao.upsert(old);
+      await db.readBookPrintDao.acknowledge(old.name, old.author);
+      final candidate = _candidate('new-origin')..author = '作者 著';
+      final service = SourceSwitchService(
+        service: _FakeBookSourceService(
+          chapters: _chapters(candidate.bookUrl, 100),
+        ),
+        sourceDao: db.bookSourceDao,
+      );
+      final prepared = await service.prepareSwitch(old, candidate);
+      await service.commitSwitch(
+        old,
+        prepared,
+        bookDao: db.bookDao,
+        chapterDao: db.chapterDao,
+      );
+      final moved = (await db.readBookPrintDao.getAll()).single;
+      expect(moved.bookAuthor, candidate.author);
+      expect(moved.acknowledged, isTrue);
+    });
+
     test('換源準備好後移出又加回同網址的書，不能套用舊換源', () async {
       final old = _currentBook();
       await db.bookDao.upsert(old);
