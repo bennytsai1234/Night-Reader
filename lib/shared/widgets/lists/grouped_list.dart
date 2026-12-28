@@ -15,6 +15,7 @@ import '../glass/glass.dart';
 import '../skeleton/cover_reveal.dart';
 import '../skeleton/grouped_list_skeleton.dart';
 import '../skeleton/skeleton.dart';
+import 'drag_reorder.dart';
 import 'grouped_section.dart';
 
 export 'grouped_help_row.dart';
@@ -111,19 +112,38 @@ class GroupedListView extends StatelessWidget {
               ? empty!
               : RepaintBoundary(
                   child: _PrebuildCacheExtent(
-                    builder: (context, cacheExtent) => ListView(
-                      controller: controller,
-                      physics: physics,
-                      padding: padding,
-                      scrollCacheExtent: cacheExtent,
-                      children: items,
-                    ),
+                    builder: (context, cacheExtent) {
+                      final list = DragReorder.hasSlices(context)
+                          ? _DragListView.new
+                          : ListView.new;
+                      return list(
+                        controller: controller,
+                        physics: physics,
+                        padding: padding,
+                        scrollCacheExtent: cacheExtent,
+                        children: items,
+                      );
+                    },
                   ),
                 ),
         ),
       ),
     );
   }
+}
+
+class _DragListView extends ListView {
+  _DragListView({
+    super.controller,
+    super.physics,
+    super.padding,
+    super.scrollCacheExtent,
+    required super.children,
+  });
+
+  @override
+  Widget buildChildLayout(BuildContext context) =>
+      DragReorderSliverList(delegate: childrenDelegate);
 }
 
 /// 頁面與面板共用的進場：先骨架、進場播完才在骨架底下逐列建立，再一次

@@ -188,6 +188,15 @@ class DragReorder extends StatefulWidget {
   final DragReorderLook look;
   final Widget child;
 
+  static bool hasSlices(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<_DragScope>()
+          ?.area
+          .widget
+          .look
+          ._slices ??
+      false;
+
   /// 給清單 `findChildIndexCallback` 用：項目以 `ValueKey(id)` 當 key 時，換
   /// 順序只搬動建好的元件、不重建。
   static int? Function(Key key) indexFinder(
@@ -201,6 +210,61 @@ class DragReorder extends StatefulWidget {
 
   @override
   State<DragReorder> createState() => _DragReorderState();
+}
+
+/// 逐列建立的直向清單。讓位只動繪製位置，所以拖動時把已排好的緩衝列也畫出來，
+/// 交給視窗裁切。否則原本在視窗外、讓位後進入畫面的列會被提前略過。
+class DragReorderSliverList extends SliverList {
+  const DragReorderSliverList({super.key, required super.delegate});
+
+  DragReorderSliverList.builder({
+    super.key,
+    required super.itemBuilder,
+    required super.itemCount,
+    super.findChildIndexCallback,
+  }) : super.builder();
+
+  @override
+  RenderSliverList createRenderObject(BuildContext context) =>
+      _RenderDragList(childManager: context as SliverMultiBoxAdaptorElement)
+        ..paintBuffer = _ItemBox._areaOf(context)._paintBuffer;
+
+  @override
+  void updateRenderObject(BuildContext context, RenderSliverList renderObject) {
+    (renderObject as _RenderDragList).paintBuffer = _ItemBox._areaOf(context)
+        ._paintBuffer;
+  }
+}
+
+class _RenderDragList extends RenderSliverList {
+  _RenderDragList({required super.childManager});
+
+  ValueListenable<bool>? _paintBuffer;
+  set paintBuffer(ValueListenable<bool> value) {
+    if (identical(value, _paintBuffer)) return;
+    _paintBuffer?.removeListener(markNeedsPaint);
+    _paintBuffer = value..addListener(markNeedsPaint);
+    markNeedsPaint();
+  }
+
+  @override
+  void dispose() {
+    _paintBuffer?.removeListener(markNeedsPaint);
+    super.dispose();
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (!_paintBuffer!.value ||
+        constraints.axisDirection != AxisDirection.down ||
+        constraints.growthDirection != GrowthDirection.forward) {
+      super.paint(context, offset);
+      return;
+    }
+    for (var row = firstChild; row != null; row = childAfter(row)) {
+      context.paintChild(row, offset + Offset(0, childMainAxisPosition(row)));
+    }
+  }
 }
 
 /// [DragReorder] 裡的一項。[id] 不在 [DragReorder.ids] 裡的是固定列（例如
@@ -354,6 +418,7 @@ class _Lifted {
 class _DragReorderState extends State<DragReorder>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   final OverlayPortalController _portal = OverlayPortalController();
+  final _paintBuffer = ValueNotifier(false);
   final _Repaint _proxyChanged = _Repaint();
   final Set<_RenderItem> _items = {};
   final Map<Object, _Slide> _slides = {};
@@ -451,6 +516,7 @@ class _DragReorderState extends State<DragReorder>
       recognizer.dispose();
     }
     _ticker.dispose();
+    _paintBuffer.dispose();
     _proxyChanged.dispose();
     super.dispose();
   }
@@ -644,6 +710,7 @@ class _DragReorderState extends State<DragReorder>
   }
 
   void _repaintItems() {
+    _paintBuffer.value = _active;
     for (final item in _items) {
       item.markNeedsPaint();
     }
@@ -882,6 +949,7 @@ class _DragReorderState extends State<DragReorder>
     final settling =
         lifted != null &&
         (lifted.drop != null || _now - lifted.begin < AppMotion.menu);
+    _paintBuffer.value = _active;
     if (_slides.isEmpty && !settling) _ticker.stop();
   }
 
