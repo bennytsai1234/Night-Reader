@@ -109,9 +109,7 @@ class _AssistantPageState extends State<AssistantPage>
       context: context,
       title: '${impact.action}？',
       message: impact.message,
-      content: impact.items.isEmpty
-          ? null
-          : UiText(impact.items.join('\n'), translate: false),
+      content: impact.items.isEmpty ? null : _ImpactItems(impact.items),
       confirmLabel: impact.action,
       irreversible: impact.irreversible,
     );
@@ -373,4 +371,26 @@ class _AssistantPageState extends State<AssistantPage>
       ),
     );
   }
+}
+
+/// 確認框裡逐項的對象。字級放大時確認框整框一起捲，上千本不能把按鈕擠到
+/// 最底下，所以清單自己捲，只排看得到的幾本。
+class _ImpactItems extends StatelessWidget {
+  const _ImpactItems(this.items);
+  final List<String> items;
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: BoxConstraints(
+      maxHeight: MediaQuery.sizeOf(context).height * 0.3,
+    ),
+    child: Scrollbar(
+      child: ListView.builder(
+        shrinkWrap: true,
+        padding: EdgeInsets.zero,
+        itemCount: items.length,
+        itemBuilder: (_, i) => UiText(items[i], translate: false),
+      ),
+    ),
+  );
 }

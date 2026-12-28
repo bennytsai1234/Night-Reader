@@ -238,55 +238,62 @@ void main() {
     );
   });
 
-  testWidgets('上千本的確認框先看得到本數、影響和無法復原', (tester) async {
-    tester.view.physicalSize = const Size(320, 640);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    var removed = 0;
-    final service = PageService()
-      ..tool = 'remove'
-      ..args = {};
-    final session = await openChat(
-      tester,
-      theme,
-      service,
-      scale: 1.3,
-      extra: [
-        AssistantAction(
-          'remove',
-          '移出書架',
-          const {},
-          (_) => AssistantPlan(
-            () async {
-              removed++;
-              return const AssistantResult('已移出');
-            },
-            impact: AssistantImpact(
-              action: '移出書架',
-              message: '1200 本書\n會刪除下載。',
-              irreversible: true,
-              items: [for (var i = 0; i < 1200; i++) '《第 $i 部》小禾（小說）'],
+  for (final scale in [1.3, 2.0]) {
+    testWidgets('上千本的確認框先看得到本數、影響和無法復原，字級 $scale 按得到取消', (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      var removed = 0;
+      final service = PageService()
+        ..tool = 'remove'
+        ..args = {};
+      final session = await openChat(
+        tester,
+        theme,
+        service,
+        scale: scale,
+        extra: [
+          AssistantAction(
+            'remove',
+            '移出書架',
+            const {},
+            (_) => AssistantPlan(
+              () async {
+                removed++;
+                return const AssistantResult('已移出');
+              },
+              impact: AssistantImpact(
+                action: '移出書架',
+                message: '1200 本書\n會刪除下載。',
+                irreversible: true,
+                items: [for (var i = 0; i < 1200; i++) '《第 $i 部》小禾（小說）'],
+              ),
             ),
           ),
-        ),
-      ],
-    );
-    await tester.enterText(find.byType(EditableText), '清空書架');
-    await tester.pump();
-    await tester.tap(find.text('送出'));
-    await waitForChat(tester, () => find.text('取消').evaluate().isNotEmpty);
-    final screen = Offset.zero & const Size(320, 640);
-    for (final text in ['1200 本書', '無法復原']) {
-      final box = tester.getRect(find.textContaining(text).first);
-      expect(screen.contains(box.topLeft), isTrue, reason: '$text $box');
-      expect(screen.contains(box.bottomRight), isTrue, reason: '$text $box');
-    }
-    expect(find.text('移出書架').hitTestable(), findsOneWidget);
-    await tester.tap(find.text('取消'));
-    await waitForChat(tester, () => !session.busy);
-    expect(removed, 0);
-    expect(tester.takeException(), isNull);
-  });
+        ],
+      );
+      await tester.enterText(find.byType(EditableText), '清空書架');
+      await tester.pump();
+      await tester.ensureVisible(find.text('送出'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('送出'));
+      await waitForChat(tester, () => find.text('取消').evaluate().isNotEmpty);
+      final screen = Offset.zero & const Size(320, 640);
+      for (final text in ['1200 本書', '無法復原']) {
+        final box = tester.getRect(find.textContaining(text).first);
+        expect(screen.contains(box.topLeft), isTrue, reason: '$text $box');
+        expect(screen.contains(box.bottomRight), isTrue, reason: '$text $box');
+      }
+      // 按鈕上下排時整框一起捲，捲一兩下就要到。
+      await tester.drag(find.textContaining('1200 本書'), const Offset(0, -500));
+      await tester.pumpAndSettle();
+      expect(find.text('移出書架').hitTestable(), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await waitForChat(tester, () => !session.busy);
+      expect(removed, 0);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('離開後重開，還在做的顯示處理中，做完才換成結果', (tester) async {
     final gate = Completer<void>();
