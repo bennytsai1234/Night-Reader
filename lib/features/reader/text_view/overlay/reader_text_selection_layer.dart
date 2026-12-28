@@ -19,6 +19,7 @@ import 'package:night_reader/features/about/external_url_launcher.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
 import 'package:night_reader/features/reader/text_view/overlay/selection_service.dart';
+import 'package:night_reader/features/reader/text_view/reader_text_colors.dart';
 import 'package:share_plus/share_plus.dart';
 
 /// 選字「分享」：把選到的字交給手機的分享面板。
@@ -232,7 +233,8 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
             child: CustomPaint(
               painter: _SelectionPainter(
                 boxesOf: () => _lastPaint?.boxes ?? const <LineBox>[],
-                color: widget.highlightColor.withValues(alpha: _selectionAlpha),
+                color: ReaderTextColors.of(context)
+                    .highlightFill(widget.highlightColor, _selectionAlpha),
                 repaint: _moves,
               ),
             ),

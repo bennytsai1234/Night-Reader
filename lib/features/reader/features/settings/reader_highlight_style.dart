@@ -33,7 +33,7 @@ enum ReaderHighlightColor {
 /// 朗讀高亮的深淺（鋪底色的不透明度）。
 abstract final class ReaderHighlightStrength {
   static const double min = 0.06;
-  static const double max = 0.6;
+  static const double max = StylePalette.maxHighlightStrength;
   static const double defaultValue = 0.5;
 
   static double normalize(double? value) {

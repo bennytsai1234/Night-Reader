@@ -31,10 +31,14 @@ void main() {
     final reader = find.byType(ReaderPage);
     for (final round in ['第一輪', '第二輪']) {
       await showReaderMenu(tester);
+      await tester.tap(find.text('進階'));
+      await rest(tester);
+      await tester.ensureVisible(find.text('閱讀偏好'));
+      await rest(tester);
       await measureNavigation(
         tester,
         '$round 閱讀器「進階」→閱讀偏好',
-        action: () => tester.tap(find.text('進階')),
+        action: () => tester.tap(find.text('閱讀偏好')),
         page: page,
       );
       await rest(tester);

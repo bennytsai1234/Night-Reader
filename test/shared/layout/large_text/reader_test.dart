@@ -122,10 +122,10 @@ void main() {
         'reader_tts_custom': _menu(['朗讀', '自訂']),
         'reader_layout': _menu(['排版']),
         'reader_advanced': _menu(['進階']),
-        'reader_info_item': _menu(['進階', '頁首右側']),
-        'reader_more': _menu(['更多']),
-        'reader_change_source': _menu(['更多', '換源']),
-        'reader_borrow': _menu(['更多', '單章借源']),
+        'reader_preferences': _menu(['進階', '閱讀偏好']),
+        'reader_info_item': _menu(['進階', '閱讀偏好', '頁首右側']),
+        'reader_change_source': _menu(['進階', '換源']),
+        'reader_borrow': _menu(['進階', '單章借源']),
         'reader_rules': _menu(['替換規則']),
         'reader_selection': (tester) async {
           await openReader(tester);

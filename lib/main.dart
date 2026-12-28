@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:night_reader/core/app_lock/app_lock.dart';
+import 'package:night_reader/shared/widgets/app_scroll_behavior.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/shared/widgets/app_lock_scope.dart';
 import 'package:flutter/material.dart';
@@ -266,6 +267,7 @@ class _StartupFailureApp extends StatelessWidget {
     return MaterialApp(
       title: kAppDisplayName,
       debugShowCheckedModeBanner: false,
+      scrollBehavior: const AppScrollBehavior(),
       // 系統元件的字換成中文，但不宣告中文語系：`Localizations.localeOf`
       // 維持 en_US，介面漢字才不會跟著換字形（見 AppMaterialLocalizations）。
       localizationsDelegates: const [
@@ -448,6 +450,7 @@ class NightReaderApp extends StatelessWidget {
               openBookRoutes,
             ],
             debugShowCheckedModeBanner: false,
+            scrollBehavior: const AppScrollBehavior(),
             // 系統元件的字換成中文，語系照舊（見 AppMaterialLocalizations）。
             localizationsDelegates: const [
               AppMaterialLocalizations.delegate,

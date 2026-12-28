@@ -512,6 +512,11 @@ class ReaderSettingsGroups {
           ),
         ),
       ),
+      _boolSwitchRow(
+        '翻頁時淡化重複行',
+        () => settings.fadeRepeatedLines,
+        settings.setFadeRepeatedLines,
+      ),
       _Watch<ReaderPageTurnSpeed>(
         listenable: settings,
         select: () => settings.pageTurnSpeed,

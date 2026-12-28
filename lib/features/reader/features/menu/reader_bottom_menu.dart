@@ -68,7 +68,7 @@ class ReaderBottomMenu extends StatelessWidget {
     required this.onTimedTts,
     required this.onStopTts,
     required this.onInterface,
-    required this.onSettings,
+    required this.onAdvanced,
     required this.onAutoPage,
     required this.onToggleDayNight,
     required this.onReplaceRule,
@@ -109,7 +109,7 @@ class ReaderBottomMenu extends StatelessWidget {
   /// 暫停或繼續（和朗讀面板的播放列同一個切換）。
   final VoidCallback onTimedTts;
   final VoidCallback onInterface;
-  final VoidCallback onSettings;
+  final VoidCallback onAdvanced;
   final VoidCallback onAutoPage;
   final VoidCallback onToggleDayNight;
   final VoidCallback onReplaceRule;
@@ -436,7 +436,7 @@ class ReaderBottomMenu extends StatelessWidget {
         ),
         _menuIcon(Icons.record_voice_over_outlined, '朗讀', onTts, menuStyle),
         _menuIcon(Icons.format_paint_outlined, '排版', onInterface, menuStyle),
-        _menuIcon(Icons.tune_rounded, '進階', onSettings, menuStyle),
+        _menuIcon(Icons.tune_rounded, '進階', onAdvanced, menuStyle),
       ],
     );
   }

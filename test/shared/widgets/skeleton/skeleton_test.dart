@@ -14,6 +14,37 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
 import 'paint_samples.dart';
 
 void main() {
+  testWidgets('給了範圍的形狀只畫在範圍裡，沒給的不多裁一層', (tester) async {
+    Future<void> pump(Rect? clip) => tester.pumpWidget(
+      MaterialApp(
+        home: Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: 100,
+            child: SkeletonShapes(
+              height: 20,
+              shapes: (size) => [
+                SkeletonShape(
+                  const Rect.fromLTRB(60, 0, 100, 20),
+                  clip: clip,
+                ).shift(const Offset(-10, 0)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await pump(const Rect.fromLTRB(0, 0, 80, 20));
+    expect(
+      find.byType(SkeletonShapes),
+      paints
+        ..clipRect(rect: const Rect.fromLTRB(-10, 0, 70, 20))
+        ..rrect(),
+    );
+    await pump(null);
+    expect(find.byType(SkeletonShapes), isNot(paints..clipRect()));
+  });
+
   testWidgets(
     'skeletons sharing a breath wait at the deepest, take it up at its phase, '
     'settle and stop with it',

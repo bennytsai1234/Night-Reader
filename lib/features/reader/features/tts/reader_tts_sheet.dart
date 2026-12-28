@@ -319,9 +319,10 @@ class _HighlightPreview extends StatelessWidget {
       child: _SentenceBehind(
         start: before.length,
         end: before.length + sentence.length,
-        color: settings.highlightColor
-            .resolve(palette)
-            .withValues(alpha: strength),
+        color: palette.highlightFill(
+          settings.highlightColor.resolve(palette),
+          strength,
+        ),
         child: UiText.rich(span(textStyle.copyWith(color: palette.readerText))),
       ),
     );

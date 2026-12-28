@@ -8,6 +8,7 @@ import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/core/mine_words/mine_scan.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
+import 'package:night_reader/core/models/book/toc_volumes.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
@@ -71,6 +72,16 @@ void main() {
       total: 5,
       chapters: '2',
     ));
+  });
+
+  test('章號和隱藏未讀章名時目錄寫的同一章，分卷不算', () async {
+    final toc = List.generate(6, (i) => chapter(i));
+    toc[0].isVolume = true;
+    toc[3].isVolume = true;
+    await db.chapterDao.insertChapters(toc);
+    await save(book, toc[4], '失憶');
+    final number = (await MineScan(db).run(book, ['失憶']))!.chapters;
+    expect(TocVolumes(toc).hiddenTitle(4, -1), '第 $number 章');
   });
 
   test('重新排序、同時同長度重抓、換源與失效的暫存，都照實際正文重算', () async {

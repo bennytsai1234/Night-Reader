@@ -35,8 +35,11 @@ void main() {
     await rest(tester);
     await controls();
     expect(find.byTooltip('結束自動翻頁'), findsOneWidget);
-    await tester.tap(find.byTooltip('更多'));
+    await tester.tap(find.text('進階'));
     await rest(tester);
+    expect(find.text('書籤'), findsNothing);
+    expect(find.text('閱讀偏好'), findsOneWidget);
+    expect(find.text('換源'), findsOneWidget);
     final db = GetIt.instance<AppDatabase>();
     await tester.runAsync(() => db.customStatement('PRAGMA query_only = ON'));
     try {

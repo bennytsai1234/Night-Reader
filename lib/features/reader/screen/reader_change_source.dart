@@ -14,7 +14,7 @@ import 'package:night_reader/features/reader/session/reader_open_target.dart';
 import 'package:night_reader/shared/navigation/book_open_route.dart';
 
 /// 閱讀器的換源：打開換源清單，選了一個就存好進度、準備與套用換源，再用換
-/// 好的書換掉整個閱讀頁。「更多」選單與開書失敗的按鈕列都開它。
+/// 好的書換掉整個閱讀頁。「進階」選單與開書失敗的按鈕列都開它。
 final class ReaderChangeSource {
   ReaderChangeSource({
     required this._context,

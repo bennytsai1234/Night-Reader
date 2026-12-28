@@ -30,6 +30,7 @@ class SettingsSync extends SyncKind {
     PreferKey.darkStyle,
     PreferKey.lightTextStyle,
     PreferKey.darkTextStyle,
+    PreferKey.eveningText,
     PreferKey.pureBlack,
     PreferKey.layerContrast,
     PreferKey.appAccent,
@@ -47,6 +48,7 @@ class SettingsSync extends SyncKind {
     'search_blocked_words',
     PreferKey.autoRefresh,
     PreferKey.replaceEnableDefault,
+    PreferKey.hideUnreadChapterTitles,
     // 閱讀偏好與排版
     PreferKey.readerFontSize,
     PreferKey.readerTitleFontSize,
@@ -81,6 +83,7 @@ class SettingsSync extends SyncKind {
     PreferKey.readerVolumeKeyPage,
     PreferKey.readerVolumeKeyReversed,
     PreferKey.readerPageTurnOverlap,
+    PreferKey.readerFadeRepeatedLines,
     PreferKey.readerPageTurnSpeed,
     PreferKey.readerAutoPageSpeed,
     PreferKey.readerKeepScreenOn,

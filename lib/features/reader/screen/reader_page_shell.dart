@@ -2,8 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui show TextDirection;
 
-import 'package:flutter/foundation.dart'
-    show ValueListenable, visibleForTesting;
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/features/reader/session/reader_state.dart';
@@ -243,13 +242,13 @@ class ReaderPageShell extends StatelessWidget {
     required this.failure,
     required this.onExitIntent,
     required this.onSystemBack,
-    required this.onMore,
+    required this.onAddBookmark,
     required this.onOpenDrawer,
     required this.onTts,
     required this.onTimedTts,
     required this.onStopTts,
     required this.onInterface,
-    required this.onSettings,
+    required this.onAdvanced,
     required this.onAutoPage,
     required this.onToggleDayNight,
     required this.onReplaceRule,
@@ -343,14 +342,14 @@ class ReaderPageShell extends StatelessWidget {
 
   /// 系統返回且目錄沒開著時呼叫：由頁面決定先收起什麼。
   final VoidCallback onSystemBack;
-  final VoidCallback onMore;
+  final VoidCallback? onAddBookmark;
   final VoidCallback onOpenDrawer;
 
   final VoidCallback onTts;
   final VoidCallback onTimedTts;
   final VoidCallback onStopTts;
   final VoidCallback onInterface;
-  final VoidCallback onSettings;
+  final VoidCallback onAdvanced;
   final VoidCallback onAutoPage;
   final VoidCallback onToggleDayNight;
   final VoidCallback onReplaceRule;
@@ -619,7 +618,9 @@ class ReaderPageShell extends StatelessWidget {
             originName: originName,
             onOpenOrigin: onOpenOrigin,
             onBack: onExitIntent,
-            onMore: onMore,
+            actionIcon: Icons.bookmark_add_outlined,
+            actionLabel: '加入書籤',
+            onAction: onAddBookmark,
           ),
           bottom: ValueListenableBuilder<ReaderMenuStatus>(
             valueListenable: menuStatus,
@@ -634,7 +635,7 @@ class ReaderPageShell extends StatelessWidget {
               onTts: onTts,
               onTimedTts: onTimedTts,
               onInterface: onInterface,
-              onSettings: onSettings,
+              onAdvanced: onAdvanced,
               onAutoPage: onAutoPage,
               onToggleDayNight: onToggleDayNight,
               onReplaceRule: onReplaceRule,
@@ -1428,15 +1429,6 @@ class _ReaderClock extends StatefulWidget {
 
   @override
   State<_ReaderClock> createState() => _ReaderClockState();
-}
-
-/// 從 [now] 到下一個整分還有多久，照實際經過的時間算：夏令時間結束那天
-/// 當地時間撥回一小時，照當地的年月日時「分鐘加一」算會變成一小時後。時區
-/// 與 UTC 的差都是整分，UTC 的整分就是當地的整分。
-@visibleForTesting
-Duration untilNextClockMinute(DateTime now) {
-  const minute = Duration.microsecondsPerMinute;
-  return Duration(microseconds: minute - now.microsecondsSinceEpoch % minute);
 }
 
 class _ReaderClockState extends State<_ReaderClock>
