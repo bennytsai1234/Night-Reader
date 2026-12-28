@@ -1442,14 +1442,20 @@ Duration untilNextClockMinute(DateTime now) {
 class _ReaderClockState extends State<_ReaderClock>
     with WidgetsBindingObserver {
   Timer? _timer;
-  late DateTime _now;
+  late DateTime _now = DateTime.now();
+  bool _onstage = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _now = DateTime.now();
-    _scheduleTick();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _onstage = TickerMode.valuesOf(context).enabled;
+    _syncClock();
   }
 
   @override
@@ -1462,8 +1468,10 @@ class _ReaderClockState extends State<_ReaderClock>
   /// 離開 App 去改手機的 12／24 小時制，回來就照新的寫。
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      setState(() => _now = DateTime.now());
+    if (state == AppLifecycleState.resumed && _onstage) {
+      setState(_syncClock);
+    } else {
+      _timer?.cancel();
     }
   }
 
@@ -1472,11 +1480,15 @@ class _ReaderClockState extends State<_ReaderClock>
   bool get _phone24Hour =>
       View.maybeOf(context)?.platformDispatcher.alwaysUse24HourFormat ?? true;
 
-  void _scheduleTick() {
-    _timer = Timer(untilNextClockMinute(DateTime.now()), () {
-      if (!mounted) return;
-      setState(() => _now = DateTime.now());
-      _scheduleTick();
+  void _syncClock() {
+    _timer?.cancel();
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (!_onstage || (state != null && state != AppLifecycleState.resumed)) {
+      return;
+    }
+    _now = DateTime.now();
+    _timer = Timer(untilNextClockMinute(_now), () {
+      if (mounted) setState(_syncClock);
     });
   }
 

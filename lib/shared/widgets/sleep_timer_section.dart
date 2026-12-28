@@ -13,9 +13,8 @@ import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart'
 import 'package:night_reader/shared/widgets/lists/number_stepper_row.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
-/// 定時關閉的選項與倒數，朗讀面板與有聲書播放器共用。倒數不靠定時器逐秒
-/// 通知，這裡自己每秒重讀剩餘時間，只重建這一小塊。
-class SleepTimerSection extends StatefulWidget implements GroupedSkeletonItem {
+/// 定時關閉的選項與倒數，朗讀面板與有聲書播放器共用。逐秒只更新剩餘時間。
+class SleepTimerSection extends StatelessWidget implements GroupedSkeletonItem {
   const SleepTimerSection({super.key, required this.timer});
 
   final SleepTimer timer;
@@ -76,29 +75,8 @@ class SleepTimerSection extends StatefulWidget implements GroupedSkeletonItem {
   }
 
   @override
-  State<SleepTimerSection> createState() => _SleepTimerSectionState();
-}
-
-class _SleepTimerSectionState extends State<SleepTimerSection> {
-  late final Timer _ticker;
-
-  @override
-  void initState() {
-    super.initState();
-    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (widget.timer.remaining != null) setState(() {});
-    });
-  }
-
-  @override
-  void dispose() {
-    _ticker.cancel();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.timer,
+    listenable: timer,
     builder: (context, _) => HitSlop(
       inflate: const EdgeInsets.only(top: 4),
       child: Column(
@@ -107,10 +85,10 @@ class _SleepTimerSectionState extends State<SleepTimerSection> {
           GlassSegmented<SleepTimerOption>(
             dense: true,
             segments: SleepTimerSection._presets,
-            selected: widget.timer.option,
-            onChanged: (option) => unawaited(widget.timer.choose(option)),
+            selected: timer.option,
+            onChanged: (option) => unawaited(timer.choose(option)),
           ),
-          LayoutBuilder(builder: (_, box) => widget._minutes(box.maxWidth)),
+          LayoutBuilder(builder: (_, box) => _minutes(box.maxWidth)),
         ],
       ),
     ),
@@ -134,8 +112,7 @@ class _CustomTimerLabel extends StatelessWidget implements GroupedSkeletonItem {
 
   static const _style = AppTextStyles.labelSm;
 
-  String? get _status {
-    final remaining = timer.remaining;
+  String? _status(Duration? remaining) {
     if (remaining == null) return null;
     final seconds = (remaining.inMilliseconds + 999) ~/ 1000;
     final mm = (seconds ~/ 60).toString().padLeft(2, '0');
@@ -151,7 +128,7 @@ class _CustomTimerLabel extends StatelessWidget implements GroupedSkeletonItem {
     final w = math.min(optionWidth, width);
     final track = GlassSegmented.trackHeightOf(context);
     final rowHeight = _heightOf(context);
-    final status = _status;
+    final status = _status(timer.remaining);
     final text = status == null || width <= w
         ? null
         : GroupedItemShape.text(
@@ -198,29 +175,39 @@ class _CustomTimerLabel extends StatelessWidget implements GroupedSkeletonItem {
               ),
             ),
           ),
-          if (_status case final status?)
+          if (timer.remaining != null)
             Expanded(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: UiText(
-                  status,
-                  semanticsLabel: '$status 後暫停',
-                  style: _style.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
+              child: _Countdown(
+                timer: timer,
+                unit: const Duration(seconds: 1),
+                builder: _countdown,
               ),
             ),
         ],
       ),
     ),
   );
+
+  Widget _countdown(BuildContext context, Duration? remaining) {
+    final status = _status(remaining);
+    if (status == null) return const SizedBox.shrink();
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: UiText(
+        status,
+        semanticsLabel: '$status 後暫停',
+        style: _style.copyWith(
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
+      ),
+    );
+  }
 }
 
 /// 定時鍵（閱讀選單的定時朗讀、有聲書播放器的定時）：倒數中以 [accent] 顯示
 /// 剩餘分鐘（無條件進位），沒有在倒數時是計時器圖示。倒數不逐秒通知，這裡
 /// 只在顯示的分鐘數要變的那一刻重建。
-class SleepTimerButton extends StatefulWidget {
+class SleepTimerButton extends StatelessWidget {
   const SleepTimerButton({
     super.key,
     required this.timer,
@@ -249,74 +236,23 @@ class SleepTimerButton extends StatefulWidget {
   final String? longPressLabel;
 
   @override
-  State<SleepTimerButton> createState() => _SleepTimerButtonState();
-}
+  Widget build(BuildContext context) => _Countdown(
+    timer: timer,
+    unit: const Duration(minutes: 1),
+    builder: _button,
+  );
 
-class _SleepTimerButtonState extends State<SleepTimerButton> {
-  Timer? _tick;
-
-  @override
-  void initState() {
-    super.initState();
-    widget.timer.addListener(_refresh);
-    _scheduleTick();
-  }
-
-  @override
-  void didUpdateWidget(SleepTimerButton oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.timer == widget.timer) return;
-    oldWidget.timer.removeListener(_refresh);
-    widget.timer.addListener(_refresh);
-    _scheduleTick();
-  }
-
-  @override
-  void dispose() {
-    widget.timer.removeListener(_refresh);
-    _tick?.cancel();
-    super.dispose();
-  }
-
-  void _refresh() {
-    if (!mounted) return;
-    setState(() {});
-    _scheduleTick();
-  }
-
-  /// 排到剩餘時間跨過下一個整分鐘的那一刻。
-  void _scheduleTick() {
-    _tick?.cancel();
-    _tick = null;
-    final remaining = widget.timer.remaining;
-    if (remaining == null || remaining == Duration.zero) return;
-    final intoMinute =
-        remaining.inMicroseconds % Duration.microsecondsPerMinute;
-    _tick = Timer(
-      Duration(
-        microseconds: intoMinute == 0
-            ? Duration.microsecondsPerMinute
-            : intoMinute,
-      ),
-      _refresh,
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final remaining = widget.timer.remaining;
+  Widget _button(BuildContext context, Duration? remaining) {
     final label = remaining != null ? '${_ceilMinutes(remaining)}分' : null;
     return GlassIconButton(
       icon: Icons.timer_outlined,
       label: label,
-      tooltip: widget.tooltip,
-      tint: label != null
-          ? Color.alphaBlend(widget.accentMuted, widget.tint)
-          : widget.tint,
-      color: label != null ? widget.accent : widget.color,
-      onPressed: widget.onPressed,
-      onLongPress: widget.onLongPress,
-      longPressLabel: widget.longPressLabel,
+      tooltip: tooltip,
+      tint: label != null ? Color.alphaBlend(accentMuted, tint) : tint,
+      color: label != null ? accent : color,
+      onPressed: onPressed,
+      onLongPress: onLongPress,
+      longPressLabel: longPressLabel,
     );
   }
 
@@ -326,4 +262,91 @@ class _SleepTimerButtonState extends State<SleepTimerButton> {
         Duration.microsecondsPerMinute;
     return minutes < 1 ? 1 : minutes;
   }
+}
+
+/// 面板顯示秒、按鈕顯示分。只在看得到而且數字會變時排下一次更新；
+/// 隱藏只停顯示，播放的定時仍由 [SleepTimer] 負責。
+class _Countdown extends StatefulWidget {
+  const _Countdown({
+    required this.timer,
+    required this.unit,
+    required this.builder,
+  });
+
+  final SleepTimer timer;
+  final Duration unit;
+  final Widget Function(BuildContext, Duration?) builder;
+
+  @override
+  State<_Countdown> createState() => _CountdownState();
+}
+
+class _CountdownState extends State<_Countdown> with WidgetsBindingObserver {
+  Timer? _tick;
+  bool _onstage = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    widget.timer.addListener(_refresh);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _onstage = TickerMode.valuesOf(context).enabled;
+    _scheduleTick();
+  }
+
+  @override
+  void didUpdateWidget(_Countdown oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.timer != widget.timer) {
+      oldWidget.timer.removeListener(_refresh);
+      widget.timer.addListener(_refresh);
+      _scheduleTick();
+    } else if (oldWidget.unit != widget.unit) {
+      _scheduleTick();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) => _refresh();
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    widget.timer.removeListener(_refresh);
+    _tick?.cancel();
+    super.dispose();
+  }
+
+  bool get _visible {
+    final state = WidgetsBinding.instance.lifecycleState;
+    return _onstage && (state == null || state == AppLifecycleState.resumed);
+  }
+
+  void _refresh() {
+    if (!mounted) return;
+    if (_visible) setState(() {});
+    _scheduleTick();
+  }
+
+  void _scheduleTick() {
+    _tick?.cancel();
+    _tick = null;
+    if (!_visible || !widget.timer.isCountingDown) return;
+    final remaining = widget.timer.remaining;
+    if (remaining == null || remaining == Duration.zero) return;
+    final unit = widget.unit.inMicroseconds;
+    final fraction = remaining.inMicroseconds % unit;
+    final micros = fraction == 0 ? unit : fraction;
+    // Timer 只精準到毫秒，向上取整才不會在數字還沒跳之前一直排零毫秒。
+    _tick = Timer(Duration(milliseconds: (micros + 999) ~/ 1000), _refresh);
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      widget.builder(context, widget.timer.remaining);
 }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -473,6 +475,55 @@ void main() {
           .widget<Text>(find.textContaining(RegExp(r'^\d{1,2}:\d\d$')))
           .data!;
       expect(matches(shown, 'h:mm'), isTrue, reason: shown);
+    });
+
+    testWidgets('時鐘被整頁蓋住或離開 App 時不排更新，回來只排一次', (tester) async {
+      final timers = <Timer>[];
+      final active = timers.where((timer) => timer.isActive);
+      await runZoned(
+        () async {
+          await shownTime(
+            tester,
+            format: ReaderClockFormat.phone,
+            phone24Hour: true,
+          );
+          expect(active, hasLength(1));
+          final navigator = tester.state<NavigatorState>(
+            find.byType(Navigator),
+          );
+          unawaited(
+            navigator.push<void>(
+              MaterialPageRoute(builder: (_) => const Scaffold()),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(active, isEmpty, reason: '閱讀頁已被蓋住');
+          navigator.pop();
+          await tester.pumpAndSettle();
+          expect(active, hasLength(1));
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.inactive,
+          );
+          expect(active, isEmpty, reason: 'App 已離開前景');
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
+          await tester.pump();
+          expect(active, hasLength(1));
+          await tester.pumpWidget(const SizedBox.shrink());
+          expect(active, isEmpty);
+        },
+        zoneSpecification: ZoneSpecification(
+          createTimer: (self, parent, zone, duration, callback) {
+            final timer = parent.createTimer(zone, duration, callback);
+            if (duration > Duration.zero &&
+                duration <= const Duration(minutes: 1)) {
+              timers.add(timer);
+            }
+            return timer;
+          },
+        ),
+      );
     });
   });
 

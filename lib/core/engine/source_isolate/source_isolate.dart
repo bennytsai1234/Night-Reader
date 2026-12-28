@@ -285,11 +285,7 @@ final class SourceWorker {
     this._replies,
     this._interrupt,
     this._watch,
-  ) {
-    if (_watch != null) {
-      _watchdog = Timer.periodic(watchdogInterval, (_) => _checkWatch());
-    }
-  }
+  );
 
   final Isolate _isolate;
   final IsolateChannel _channel;
@@ -596,6 +592,10 @@ final class SourceWorker {
       throw _TaskNotSendable(e);
     }
     _running[id] = (token: cancelToken, progress: _bound(onProgress));
+    // 同一條上可以有多件工作，直到最後一件真的交回結果才停下檢查。
+    if (_watch != null && !_killed) {
+      _watchdog ??= Timer.periodic(watchdogInterval, (_) => _checkWatch());
+    }
     final cancellation = cancelToken == null
         ? null
         : _listenForCancel(id, cancelToken);
@@ -608,6 +608,10 @@ final class SourceWorker {
       rethrow;
     } finally {
       _running.remove(id);
+      if (_running.isEmpty) {
+        _watchdog?.cancel();
+        _watchdog = null;
+      }
       unawaited(cancellation?.cancel());
     }
   }

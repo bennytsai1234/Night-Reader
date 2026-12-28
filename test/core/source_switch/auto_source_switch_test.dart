@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/source_switch/source_switch_operation_lease.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
@@ -18,6 +19,17 @@ import 'package:night_reader/core/source_switch/source_switch_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/background_jobs.dart';
+
+class _Platform implements BackgroundWorkPlatform {
+  @override
+  void Function(String)? onAction;
+
+  @override
+  Future<bool> show(BackgroundWorkStatus status) async => true;
+
+  @override
+  Future<void> hide() async {}
+}
 
 /// 每個書源的網站：搜得到《夜雨》，目錄是第 1 到 10 章。[searches] 記下
 /// 搜了哪些書源；[gate] 給了就等它完成才回搜尋結果（模擬搜很久）。
@@ -113,10 +125,11 @@ Book _book(String origin, {String name = '夜雨', bool shelf = true}) => Book(
 );
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
 
   late AppDatabase db;
   late _Sites sites;
+  late _Platform platform;
   late BackgroundWork work;
   late Set<String> inUse;
   late StreamController<String> released;
@@ -127,7 +140,8 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     db = AppDatabase.forTesting(NativeDatabase.memory());
     sites = _Sites();
-    work = BackgroundWork(platform: null);
+    platform = _Platform();
+    work = BackgroundWork(platform: platform);
     inUse = {};
     released = StreamController<String>.broadcast();
     downloads = [];
@@ -152,6 +166,7 @@ void main() {
 
   tearDown(() async {
     await auto.dispose();
+    work.dispose();
     await released.close();
     await db.close();
   });
@@ -360,6 +375,97 @@ void main() {
       expect((await shelf()).single.origin, 'new');
     },
   );
+
+  for (final handover in [false, true]) {
+    test('系統在${handover ? '交接時' : '排隊時'}停止，換源不搜尋也不改書架', () async {
+      final first = IdleBackgroundJob();
+      work.begin(first, const BackgroundWorkStatus(title: '校驗書源', text: ''));
+      await shelve(_book('missing'));
+      await launched();
+      expect(work.current, same(first));
+      if (handover) work.end(first);
+      platform.onAction!('terminate');
+      if (!handover) work.end(first);
+      await settled();
+      expect(sites.searches, isEmpty);
+      expect(downloads, isEmpty);
+      expect((await shelf()).single.origin, 'missing');
+    });
+  }
+
+  test('找書途中停止又回前景，不接舊要求，新刪的書源仍可換', () async {
+    await shelve(_book('missing'));
+    final prefs = await SharedPreferences.getInstance();
+    final loading = auto.onLaunchSettled(prefs);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    platform.onAction!('terminate');
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await loading;
+    await settled();
+    expect(sites.searches, isEmpty);
+
+    await shelve(_book('old', name: '新加入的書'));
+    await db.bookSourceDao.deleteByUrl('old');
+    await settled();
+    expect(sites.searches, ['new']);
+    expect(
+      (await shelf()).map((book) => book.origin),
+      unorderedEquals(['missing', 'new']),
+    );
+  });
+
+  test('系統停止也會撤回等讀者關書的換源', () async {
+    final book = _book('missing');
+    inUse = {book.bookUrl};
+    await shelve(book);
+    await launched();
+    await settled();
+    final first = IdleBackgroundJob();
+    work.begin(first, const BackgroundWorkStatus(title: '校驗書源', text: ''));
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    platform.onAction!('terminate');
+    work.end(first);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    inUse = {};
+    released.add(book.bookUrl);
+    await settled();
+    expect(sites.searches, isEmpty);
+    expect((await shelf()).single.origin, 'missing');
+  });
+
+  test('舊的搜尋還沒退完就回前景，這時新刪的書源仍會換', () async {
+    await shelve(_book('missing'));
+    await shelve(_book('old', name: '新要求'));
+    final gate = sites.gate = Completer<void>();
+    await launched();
+    await pumpEventQueue();
+    expect(sites.searches, isNotEmpty);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    platform.onAction!('terminate');
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await db.bookSourceDao.deleteByUrl('old');
+    await pumpEventQueue();
+    gate.complete();
+    await settled();
+    expect(
+      (await shelf()).map((book) => book.origin),
+      unorderedEquals(['missing', 'new']),
+    );
+    expect(downloads, hasLength(1));
+  });
+
+  test('等下載收尾時系統停止，還沒換的書留在原處', () async {
+    final lease = waitWith((_) async => platform.onAction!('terminate'));
+    await launched();
+    await shelve(_book('old'));
+    await db.bookSourceDao.deleteByUrl('old');
+    await settled();
+    expect(lease.didRollBack, isTrue);
+    expect(lease.didCommit, isFalse);
+    expect((await shelf()).single.origin, 'old');
+    expect(sites.searches, ['new']);
+    expect(downloads, isEmpty);
+  });
 
   test('ending it drops the books not reached yet; they are not searched '
       'again', () async {

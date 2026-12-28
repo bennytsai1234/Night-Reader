@@ -84,21 +84,31 @@ class AutoSourceSwitch implements BackgroundJob {
 
   bool _running = false;
   CancelToken? _cancel;
+  // 停下時還在讀書架的那一批，即使回到前景才讀完也不要再排進來。
+  int _generation = 0;
 
   /// 開 App 時呼叫：開始接收刪書源的通知（同步在進場前就可能刪）。
   void listen() {
-    _deletions ??= AppEventBus()
+    if (_deletions != null) return;
+    _work.addListener(_onWorkChanged);
+    _deletions = AppEventBus()
         .onName(AppEventBus.sourcesDeleted)
         .listen((event) => unawaited(_onDeleted(event.data as List<String>)));
-    _releases ??= _releasedBooks.listen(_onReleased);
+    _releases = _releasedBooks.listen(_onReleased);
   }
 
   /// 不再接收刪書源與關書的通知（測試用完換一個新的）。
   Future<void> dispose() async {
+    _work.removeListener(_onWorkChanged);
     await _deletions?.cancel();
     await _releases?.cancel();
     _deletions = null;
     _releases = null;
+  }
+
+  // 正在跑的那件會收到 pauseFromSystem；還沒佔位置、在等關書的也要一起停。
+  void _onWorkChanged() {
+    if (_work.terminated && !identical(_work.current, this)) endFromSystem();
   }
 
   /// 進場播完時呼叫：開始換記下的書；這一版之前就沒有書源的書架網路書，
@@ -106,6 +116,8 @@ class AutoSourceSwitch implements BackgroundJob {
   /// 中途被收掉也算找過）。
   Future<void> onLaunchSettled(SharedPreferences prefs) async {
     _settled = true;
+    if (_work.terminated) return;
+    final generation = _generation;
     try {
       if (!(prefs.getBool(PreferKey.orphanedBooksSwitched) ?? false)) {
         await prefs.setBool(PreferKey.orphanedBooksSwitched, true);
@@ -113,7 +125,9 @@ class AutoSourceSwitch implements BackgroundJob {
           for (final source in await _sources.getAllPart())
             source.bookSourceUrl,
         };
-        _add(await _shelfWebBooks((origin) => !known.contains(origin)));
+        final books = await _shelfWebBooks((origin) => !known.contains(origin));
+        if (generation != _generation) return;
+        _add(books);
       }
     } catch (error, stack) {
       AppLog.e('AutoSourceSwitch: 找沒有書源的書失敗', error: error, stackTrace: stack);
@@ -122,9 +136,13 @@ class AutoSourceSwitch implements BackgroundJob {
   }
 
   Future<void> _onDeleted(List<String> urls) async {
+    if (_work.terminated) return;
+    final generation = _generation;
     try {
       final deleted = urls.toSet();
-      _add(await _shelfWebBooks(deleted.contains));
+      final books = await _shelfWebBooks(deleted.contains);
+      if (generation != _generation) return;
+      _add(books);
     } catch (error, stack) {
       AppLog.e('AutoSourceSwitch: 找要換源的書失敗', error: error, stackTrace: stack);
     }
@@ -151,7 +169,7 @@ class AutoSourceSwitch implements BackgroundJob {
   }
 
   void _kick() {
-    if (!_settled || _running || _pending.isEmpty) return;
+    if (!_settled || _running || _pending.isEmpty || _work.terminated) return;
     _running = true;
     unawaited(_run());
   }
@@ -159,7 +177,7 @@ class AutoSourceSwitch implements BackgroundJob {
   Future<void> _run() async {
     final cancel = _cancel = CancelToken();
     try {
-      await _work.beginAfterCurrent(this, _status(null));
+      if (!await _work.beginAfterCurrent(this, _status(null))) return;
       while (_pending.isNotEmpty && !cancel.isCancelled) {
         final revision = _pending.removeAt(0);
         try {
@@ -174,13 +192,13 @@ class AutoSourceSwitch implements BackgroundJob {
         _done++;
       }
     } finally {
-      // 按了結束：還沒輪到的也算找過，不接著做（ADR 0069）。
-      _pending.clear();
+      // 停下時已清掉舊的；等舊工作收尾時回到前景，新刪除的另起一輪。
       _done = 0;
-      _total = 0;
+      _total = _pending.length;
       _cancel = null;
       _running = false;
       _work.end(this);
+      _kick();
     }
   }
 
@@ -195,13 +213,14 @@ class AutoSourceSwitch implements BackgroundJob {
     // 搜書源要一兩分鐘，這段時間進度可能被同步改了：讀到的那一章變了就照
     // 改過的再找一次。
     for (var attempt = 0; attempt < 2; attempt++) {
+      if (cancel.isCancelled) return;
       if (_booksInUse().contains(bookUrl)) {
         _heldBack[bookUrl] = revision;
         return;
       }
       _work.update(this, _status(book));
       final chapterTitle = await _readingTitle(book);
-      if (chapterTitle == null) return;
+      if (chapterTitle == null || cancel.isCancelled) return;
       final prepared = await _switch.prepareAutomaticSwitch(
         book,
         chapterTitle: chapterTitle,
@@ -209,7 +228,7 @@ class AutoSourceSwitch implements BackgroundJob {
       );
       if (prepared == null || cancel.isCancelled) return;
       final latest = await _stillOrphaned(bookUrl);
-      if (latest == null) return;
+      if (latest == null || cancel.isCancelled) return;
       if (_booksInUse().contains(bookUrl)) {
         _heldBack[bookUrl] = revision;
         return;
@@ -235,13 +254,16 @@ class AutoSourceSwitch implements BackgroundJob {
       }
       // 換之前要等舊書源的下載收尾，可能等很久：等完照書現在的樣子再對一次
       // （讀者可能打開過、讀了幾頁）；現在開著就不換，等書關掉再來。
+      if (cancel.isCancelled) return;
       final switched = await _switch.commitSwitch(
         latest,
         rebased,
         bookDao: _books,
         refresh: () async {
           if (await _books.revisionOf(bookUrl) != revision) return null;
-          if (_booksInUse().contains(bookUrl)) return null;
+          if (cancel.isCancelled || _booksInUse().contains(bookUrl)) {
+            return null;
+          }
           final current = await _stillOrphaned(bookUrl);
           if (current == null || current.origin != latest.origin) return null;
           final again = _switch.rebase(
@@ -249,12 +271,17 @@ class AutoSourceSwitch implements BackgroundJob {
             current,
             targetChapterTitle: await _readingTitle(current),
           );
-          if (again == null || _booksInUse().contains(bookUrl)) return null;
+          if (again == null ||
+              cancel.isCancelled ||
+              _booksInUse().contains(bookUrl)) {
+            return null;
+          }
           return (book: current, prepared: again);
         },
       );
       if (!switched) {
         if (await _books.revisionOf(bookUrl) != revision) return;
+        if (cancel.isCancelled) return;
         if (_booksInUse().contains(bookUrl)) {
           _heldBack[bookUrl] = revision;
           return;
@@ -301,8 +328,10 @@ class AutoSourceSwitch implements BackgroundJob {
 
   @override
   void endFromSystem() {
+    _generation++;
     _pending.clear();
     _heldBack.clear();
+    _total = 0;
     _cancel?.cancel();
     if (_running) {
       _work.update(
