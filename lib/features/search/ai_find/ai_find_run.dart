@@ -137,14 +137,13 @@ class AiFindRun extends RepairRun {
   @override
   Future<WorkPhase> run() async {
     await _session.start();
+    if (_session.isPaused) await _file.flush();
+    // 等存檔寫完時按了結束的，照結束收尾。
     if (_session.isPaused) {
       // 暫停好了：頁面顯示的換成存檔的樣子，和 App 重開後看到的一樣（做到
       // 一半的那一輪不留）。
       final progress = _progress;
-      if (progress != null) {
-        await _file.flush();
-        _replace(_display(progress, _session.log));
-      }
+      if (progress != null) _replace(_display(progress, _session.log));
       return WorkPhase.paused;
     }
     await _finishWith(_session.record);

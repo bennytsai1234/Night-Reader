@@ -431,7 +431,7 @@ class _AiFindPageState extends State<AiFindPage> {
     final text = await showAppPrompt(
       context: context,
       title: '找書偏好',
-      hintText: '例如：喜歡群像、節奏明快。留空可清除',
+      hintText: '例如：喜歡群像、節奏明快',
       initialText: _preference,
       maxLines: 4,
       allowEmpty: true,
@@ -754,7 +754,6 @@ class _AiFindPageState extends State<AiFindPage> {
             if (_run case final run? when run.session.canFollowUp)
               GroupedRow(
                 title: '補充條件',
-                subtitle: '沿用這次對話接著找',
                 enabled: run.isFinished && !_starting && backgroundWorkIdle(),
                 onTap: () => unawaited(_followUp(run)),
               ),

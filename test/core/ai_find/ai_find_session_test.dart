@@ -253,6 +253,7 @@ void main() {
     AiFindDepth depth = AiFindDepth.normal,
     int count = aiFindDefaultCount,
     List<String> avoid = const [],
+    AgentAsk? ask,
   }) {
     final find = AiFindSession(
       description: '爽文、穿越，想要更刺激的',
@@ -260,7 +261,7 @@ void main() {
       count: count,
       avoid: avoid,
       library: library,
-      ask: ai.call,
+      ask: ask ?? ai.call,
       log: AiRepairLog.find(description: '爽文、穿越', directory: () async => logs),
     );
     sessions.add(find);
@@ -1603,6 +1604,31 @@ void main() {
         expect(next.stats!.cached, 60);
       });
     }
+
+    test('卡住而中斷後繼續：卡住的次數重新數，再卡一次不會又停下', () async {
+      final saved = <String>[];
+      Future<AiReply> stalled(List<AiMessage> _, CancelToken _) async =>
+          throw const AiStalled('沒有回應');
+      final find = session(library(), _Ai([]), ask: stalled)
+        ..onCheckpoint = saved.add;
+      await find.start();
+      expect(find.interrupted, isTrue);
+      var asked = 0;
+      final next = AiFindSession.restore(
+        saved.last,
+        library: library(),
+        ask: (_, _) async => ++asked == 1
+            ? throw const AiStalled('沒有回應')
+            : _calls([
+                ('submit', {'books': [], 'summary': '沒有合適的'}),
+              ]),
+        log: find.log,
+      )..onCheckpoint = saved.add;
+      sessions.add(next);
+      await next.start();
+      expect(next.isPaused, isFalse);
+      expect(next.outcome, AiFindOutcome.found);
+    });
 
     test('補充條件保留完整前綴、成功交件、未執行回執和書號，另算用量且不改原報告', () async {
       final submit = script().last;

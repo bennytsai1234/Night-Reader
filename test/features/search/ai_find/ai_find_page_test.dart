@@ -126,8 +126,11 @@ class _MemoryFile extends PausedWorkFile {
     if (!closed) text = encode();
   }
 
+  /// 給了時寫完要等它（手機存檔慢）。
+  Completer<void>? writing;
+
   @override
-  Future<void> flush() async {}
+  Future<void> flush() async => writing?.future;
 
   @override
   Future<void> close() async {
@@ -1031,6 +1034,46 @@ void main() {
     var written = false;
     unawaited(run.session.log.file().then((_) => written = true));
     await settle(tester, () => written);
+  });
+
+  test('暫停的存檔還在寫時按結束：照結束收尾，不會變回已暫停', () async {
+    final file = _MemoryFile()..writing = Completer<void>();
+    final saved = <AiFindRecord>[];
+    var asked = 0;
+    final run = AiFindRun(
+      AiFindSession(
+        description: '穿越',
+        depth: AiFindDepth.quick,
+        library: _Library(),
+        ask: (_, token) async => ++asked == 1
+            ? _call('search', {'keyword': '穿越'})
+            : _untilCancelled(token),
+        log: logOf('穿越'),
+      ),
+      save: (record) async => saved.add(record),
+      progress: file,
+      work: BackgroundWork(platform: null),
+    )..start();
+    Future<void> until(bool Function() done) async {
+      for (var i = 0; i < 400 && !done(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(done(), isTrue);
+    }
+
+    await until(() => asked == 2);
+    run.pauseNow();
+    await until(() => run.session.isPaused);
+    await run.end();
+    file.writing!.complete();
+    await until(() => !run.isRunning);
+    expect(run.isFinished, isTrue);
+    expect(saved.single.outcome, AiFindOutcome.stopped);
+    expect(file.closed, isTrue);
+    await run.session.log.file();
+    run
+      ..disposeWork()
+      ..dispose();
   });
 
   group('a find left paused when the app was closed', () {
