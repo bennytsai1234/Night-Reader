@@ -12,7 +12,7 @@ import 'package:night_reader/features/reader/features/menu/reader_menu_sheet.dar
 import 'package:night_reader/features/reader/features/settings/reader_highlight_style.dart';
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
 import 'package:night_reader/features/reader/text_view/overlay/mark_shape.dart';
-import 'package:night_reader/features/reader/text_view/overlay/punctuation_gaps.dart';
+import 'package:night_reader/features/reader/text_view/overlay/mark_edges.dart';
 import 'package:night_reader/features/reader/features/settings/reader_settings_controller.dart';
 import 'package:night_reader/core/playback/sleep_timer.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
@@ -370,60 +370,88 @@ class _RenderSentenceBehind extends RenderProxyBox {
 
   @override
   void paint(PaintingContext context, Offset offset) {
-    if (_paragraphIn(this) case final paragraph?) {
-      final lines = _linesOf(paragraph);
-      final toThis = paragraph.getTransformTo(this);
-      final path = MarkShape.pathOf(MarkShape.rowsOf(lines));
+    final paragraph = _paragraphIn(this);
+    final baseline = child?.getDistanceToBaseline(TextBaseline.alphabetic);
+    if (paragraph != null && baseline != null) {
+      final origin = MatrixUtils.transformPoint(
+        paragraph.getTransformTo(this),
+        Offset.zero,
+      );
+      final lines = _linesOf(paragraph, baseline - origin.dy);
       context.canvas.drawPath(
-        path.transform(toThis.storage).shift(offset),
+        MarkShape.pathOf(MarkShape.rowsOf(lines)).shift(offset + origin),
         Paint()..color = _color,
       );
     }
     super.paint(context, offset);
   }
 
-  List<LineBox> _linesOf(RenderParagraph paragraph) {
-    final lines = <LineBox>[];
-    final boxes = paragraph.getBoxesForSelection(
-      TextSelection(baseOffset: _start, extentOffset: _end),
-    );
-    for (final box in boxes) {
-      // 標點和漢字是不同的字型，同一行分成好幾個高度不同的框。
-      final last = lines.isEmpty ? null : lines.last;
-      if (last != null && box.left >= last.right - 0.5) {
-        lines.last = LineBox(
-          left: last.left,
-          top: math.min(last.top, box.top),
-          right: box.right,
-          bottom: math.max(last.bottom, box.bottom),
-        );
-      } else {
-        lines.add(
-          LineBox(
-            left: box.left,
-            top: box.top,
-            right: box.right,
-            bottom: box.bottom,
-          ),
-        );
-      }
-    }
-    // 句尾的標點照字墨收，同正文。
+  /// 那一句每一行底色的框（[paragraph] 座標）；[baseline] 是第一行的基線。
+  List<LineBox> _linesOf(RenderParagraph paragraph, double baseline) {
     final text = paragraph.text.toPlainText();
-    final gap = kPunctuationGaps[text.codeUnitAt(_end - 1)]?.right ?? 0;
-    if (lines.isNotEmpty && gap > 0) {
-      final last = lines.last;
-      final em = paragraph.textScaler.scale(
-        paragraph.text.style?.fontSize ?? _HighlightPreview.textStyle.fontSize!,
-      );
-      lines.last = LineBox(
-        left: last.left,
-        top: last.top,
-        right: math.max(last.left, last.right - gap * em),
-        bottom: last.bottom,
+    const style = _HighlightPreview.textStyle;
+    final em = paragraph.textScaler.scale(style.fontSize!);
+    final lineHeight = em * style.height!;
+    Iterable<TextBox> boxesOf(int start, int end) =>
+        paragraph.getBoxesForSelection(
+          TextSelection(baseOffset: start, extentOffset: end),
+        );
+    // 標點和漢字是不同的字型，同一行的框高低差一點，用行高分行。
+    final firstTop = boxesOf(0, 1).firstOrNull?.top ?? 0;
+    int lineOf(TextBox box) => ((box.top - firstTop) / lineHeight).round();
+    int? lineAt(int offset) => offset < 0 || offset >= text.length
+        ? null
+        : switch (boxesOf(offset, offset + 1).firstOrNull) {
+            final box? => lineOf(box),
+            null => null,
+          };
+
+    final spans = <int, ({double left, double right})>{};
+    for (final box in boxesOf(_start, _end)) {
+      spans.update(
+        lineOf(box),
+        (span) => (
+          left: math.min(span.left, box.left),
+          right: math.max(span.right, box.right),
+        ),
+        ifAbsent: () => (left: box.left, right: box.right),
       );
     }
-    return lines;
+    if (spans.isEmpty) return const [];
+    final first = spans.keys.reduce(math.min);
+    final last = spans.keys.reduce(math.max);
+    return [
+      for (final MapEntry(key: line, value: span) in spans.entries)
+        () {
+          final (:top, :bottom) = MarkEdges.around(
+            baseline: baseline + line * lineHeight,
+            em: em,
+            lineHeight: lineHeight,
+          );
+          final before = line == first
+              ? MarkEdges.before(
+                  text,
+                  _start,
+                  em: em,
+                  atLineStart: lineAt(_start - 1) != line,
+                )
+              : MarkEdges.pad;
+          final after = line == last
+              ? MarkEdges.after(
+                  text,
+                  _end,
+                  em: em,
+                  atLineEnd: lineAt(_end) != line,
+                )
+              : MarkEdges.pad;
+          return LineBox(
+            left: span.left - before,
+            top: top,
+            right: span.right + after,
+            bottom: bottom,
+          );
+        }(),
+    ];
   }
 
   static RenderParagraph? _paragraphIn(RenderObject node) {

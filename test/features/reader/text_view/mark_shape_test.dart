@@ -17,8 +17,6 @@ LineBox line(double left, double right, int row, {double pitch = 22}) =>
 int blocksIn(Path path) => path.computeMetrics().length;
 
 void main() {
-  const pad = MarkShape.pad;
-
   test('相連的行圍成一塊，沒有接縫', () {
     final rows = MarkShape.rowsOf([
       line(200, 372, 0),
@@ -60,7 +58,7 @@ void main() {
       line(12, 352, 1),
       line(12, 372, 2),
     ]);
-    expect({for (final row in rows) row.right}, {372 + pad});
+    expect({for (final row in rows) row.right}, {372.0});
   });
 
   test('換句：起點是舊句、終點是新句，途中兩句連著、每一步都不跳', () {

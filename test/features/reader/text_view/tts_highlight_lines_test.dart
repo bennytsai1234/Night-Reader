@@ -7,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/reader/features/tts/reader_tts_highlight.dart';
 import 'package:night_reader/features/reader/features/tts/reader_tts_segmenter.dart';
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
-import 'package:night_reader/features/reader/text_view/overlay/punctuation_gaps.dart';
+import 'package:night_reader/features/reader/text_view/overlay/mark_edges.dart';
 import 'package:night_reader/features/reader/text_view/overlay/tts_highlight_layer.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 
@@ -97,25 +97,23 @@ void main() {
     }
   });
 
-  testWidgets('各種標點結尾都照字墨收，不留字格裡的空白', (tester) async {
-    const endings = ['。', '！', '？', '。」', '！』', '……」。'];
-    final found = await linesOf(tester, [
-      for (final ending in endings) '，，，$ending',
-    ]);
-    for (final ending in endings) {
-      final sentence = found.firstWhere((s) => s.text == '，，，$ending');
-      final mark = ending.codeUnitAt(ending.length - 1);
-      final line = sentence.lines.last;
-      // 開頭是逗號，也照字墨收。
+  for (final ending in ['。', '！', '？', '。」', '！』', '……」。']) {
+    testWidgets('$ending 結尾照字墨收，不留字格裡的空白', (tester) async {
+      // 只有一段一行，字格不會被對齊拉開。
+      final sentence = (await linesOf(tester, [
+        '，，，$ending',
+      ])).firstWhere((s) => s.text == '，，，$ending');
+      final line = sentence.lines.single;
+      // 開頭是逗號，也照字墨收；兩邊外面都沒有字，離字墨 [MarkEdges.pad]。
       final cells = sentence.text.length * 18.0;
       final gaps =
-          (kPunctuationGaps[mark]!.right + kPunctuationGaps[0xFF0C]!.left) * 18;
-      expect(sentence.lines, hasLength(1), reason: ending);
+          (kPunctuationGaps[ending.codeUnitAt(ending.length - 1)]!.right +
+              kPunctuationGaps[0xFF0C]!.left) *
+          18;
       expect(
         line.right - line.left,
-        closeTo(cells - gaps, 0.5),
-        reason: ending,
+        closeTo(cells - gaps + 2 * MarkEdges.pad, 0.5),
       );
-    }
-  });
+    });
+  }
 }

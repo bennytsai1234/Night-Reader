@@ -6,19 +6,18 @@ import 'package:night_reader/features/reader/text_view/core/text_view_types.dart
 /// 朗讀高亮與標註底色的形狀：同一句（同一個標註）的每一行連成一整塊，外框
 /// 與轉折處都是圓角。整塊畫成一條路徑，行與行交界的半透明色不會疊深。
 abstract final class MarkShape {
-  /// 左右比字寬出多少，讓底色包住字而不是切齊字緣。
-  static const double pad = 4;
   static const double _radius = 7;
 
   /// 上下兩行的左緣（或右緣）只差這麼多時對齊到外側：更小的缺口放不下兩個
   /// 圓角，看起來像沒對齊。
   static const double _snap = _radius * 2;
 
-  /// 行框併成要畫的每一列：左右外擴，相連的行差一點點的邊對齊。
+  /// 每一行底色的框（`TextGeometry` 的 `fill`）變成要畫的列：相連的行差一點點
+  /// 的邊對齊。
   static List<Rect> rowsOf(Iterable<LineBox> lines) {
     final rows = [
       for (final line in lines)
-        Rect.fromLTRB(line.left - pad, line.top, line.right + pad, line.bottom),
+        Rect.fromLTRB(line.left, line.top, line.right, line.bottom),
     ];
     // 對齊一條邊可能讓它和再下一行又只差一點點，做到不再變動；邊只往外
     // 移到另一行的邊，一定會停。

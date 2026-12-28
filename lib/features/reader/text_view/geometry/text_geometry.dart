@@ -9,7 +9,7 @@ import 'package:night_reader/features/reader/session/reader_location.dart';
 
 import '../core/text_view_types.dart';
 import '../measure/document_index.dart';
-import '../overlay/punctuation_gaps.dart';
+import '../overlay/mark_edges.dart';
 import '../overlay/selection_service.dart';
 import '../paragraph/paragraph_cache.dart';
 
@@ -22,7 +22,7 @@ int indentCharsFor(ChapterBlock block, ReaderLayoutSpec spec) {
 typedef _LineBoxMemo = ({
   ChapterBlocks blocks,
   ChapterTextRange range,
-  bool snug,
+  bool fill,
   int revision,
   List<LineBox> boxes,
 });
@@ -116,13 +116,14 @@ final class TextGeometry {
       lineBoxesChecked(chapterIndex, start, end).boxes;
 
   /// 同 [lineBoxes]，另外回傳範圍內的 block 是不是都排好了（沒排好的那幾
-  /// 塊沒有框）；要把結果記下來的呼叫端只在排齊時記。[snug] 時頭尾是標點的
-  /// 照字墨收（[kPunctuationGaps]），不留字格裡的空白。
+  /// 塊沒有框）；要把結果記下來的呼叫端只在排齊時記。[fill] 時回傳
+  /// 底色的框：上下以字墨為中心，左右往有空白的地方外擴、不碰到隔壁的字
+  /// （[MarkEdges]）。
   ({List<LineBox> boxes, bool complete}) lineBoxesChecked(
     int chapterIndex,
     int start,
     int end, {
-    bool snug = false,
+    bool fill = false,
   }) {
     final blocks = _blocksOf(chapterIndex);
     if (blocks == null) return (boxes: const <LineBox>[], complete: false);
@@ -132,7 +133,7 @@ final class TextGeometry {
     if (memo != null &&
         identical(memo.blocks, blocks) &&
         memo.range == range &&
-        memo.snug == snug &&
+        memo.fill == fill &&
         memo.revision == _documentIndex.revisionNumber) {
       return (boxes: memo.boxes, complete: true);
     }
@@ -155,7 +156,7 @@ final class TextGeometry {
       final block = blockList[index];
       if (block.charRange.start >= range.end) break;
       if (!block.charRange.intersects(range)) continue;
-      if (!_addBlockBoxes(result, blocks, block, range, snug: snug)) {
+      if (!_addBlockBoxes(result, blocks, block, range, fill: fill)) {
         complete = false;
       }
     }
@@ -163,7 +164,7 @@ final class TextGeometry {
         ? (
             blocks: blocks,
             range: range,
-            snug: snug,
+            fill: fill,
             revision: _documentIndex.revisionNumber,
             boxes: result,
           )
@@ -174,14 +175,14 @@ final class TextGeometry {
   /// [start, end) 落在文件座標 [top, bottom) 之間的字形範圍，每條視覺行
   /// 一個框，只含這段高度裡的行；不記結果。選取跨好幾屏時只畫看得到的
   /// 那一段：畫面外的段落排版可能已經丟掉，照 [lineBoxes] 算出的頭尾不一
-  /// 定是真的頭尾。[snug] 同 [lineBoxesChecked]。
+  /// 定是真的頭尾。[fill] 同 [lineBoxesChecked]。
   List<LineBox> lineBoxesWithin(
     int chapterIndex,
     int start,
     int end, {
     required double top,
     required double bottom,
-    bool snug = false,
+    bool fill = false,
   }) {
     final blocks = _blocksOf(chapterIndex);
     final range = ChapterTextRange(math.max(0, start), math.max(0, end));
@@ -194,7 +195,7 @@ final class TextGeometry {
       }
       final block = blocks.blocks[key.blockIndex];
       if (!block.charRange.intersects(range)) continue;
-      _addBlockBoxes(result, blocks, block, range, snug: snug);
+      _addBlockBoxes(result, blocks, block, range, fill: fill);
     }
     result.removeWhere((box) => box.bottom <= top || box.top >= bottom);
     return result;
@@ -207,28 +208,21 @@ final class TextGeometry {
     ChapterBlocks blocks,
     ChapterBlock block,
     ChapterTextRange range, {
-    required bool snug,
+    required bool fill,
   }) {
     final top = _documentIndex.topOf(block.key);
     final boxes = top == null
         ? null
-        : _blockLocalBoxesForRange(blocks, block, range);
+        : _blockLocalBoxesForRange(blocks, block, range, fill: fill);
     if (top == null || boxes == null) return false;
     final paintLeft = _layoutSpec().textPaddingLeft;
-    final gaps = snug
-        ? _punctuationGapsAt(blocks, block, range)
-        : (left: 0.0, right: 0.0);
-    for (final (index, box) in boxes.indexed) {
-      var left = paintLeft + box.left;
-      var right = paintLeft + box.right;
-      if (index == 0) left = math.min(right, left + gaps.left);
-      if (index == boxes.length - 1) right = math.max(left, right - gaps.right);
+    for (final box in boxes) {
       addLine(
         result,
         LineBox(
-          left: left,
+          left: paintLeft + box.left,
           top: top + box.top,
-          right: right,
+          right: paintLeft + box.right,
           bottom: top + box.bottom,
         ),
       );
@@ -276,32 +270,6 @@ final class TextGeometry {
     }
   }
 
-  /// [range] 的頭、尾落在 [block] 裡而且是標點時，那一個字字格裡空出的寬。
-  ({double left, double right}) _punctuationGapsAt(
-    ChapterBlocks blocks,
-    ChapterBlock block,
-    ChapterTextRange range,
-  ) {
-    final style = _layoutSpec().style;
-    final em = block.isTitle ? style.titleFontSize : style.fontSize;
-    final text = blocks.displayText;
-    double gapAt(
-      int offset,
-      double Function(({double left, double right}) gaps) side,
-    ) {
-      if (!block.charRange.containsOffset(offset) || offset >= text.length) {
-        return 0;
-      }
-      final gaps = kPunctuationGaps[text.codeUnitAt(offset)];
-      return gaps == null ? 0 : side(gaps) * em;
-    }
-
-    return (
-      left: gapAt(range.start, (gaps) => gaps.left),
-      right: gapAt(range.end - 1, (gaps) => gaps.right),
-    );
-  }
-
   /// [start, end) 在正文上佔的上下範圍；左右不用，固定為 0。範圍內的
   /// block 都還沒進文件索引時回傳 null。
   Rect? rangeRect(ChapterBlocks blocks, int start, int end) {
@@ -317,7 +285,7 @@ final class TextGeometry {
       if (blockTop == null) continue;
       double localTop = 0;
       double localBottom = _documentIndex.extentOf(block.key) ?? 0;
-      final boxes = _blockLocalBoxesForRange(blocks, block, range);
+      final boxes = _blockLocalBoxesForRange(blocks, block, range, fill: false);
       if (boxes != null && boxes.isNotEmpty) {
         localTop = boxes.first.top;
         localBottom = boxes
@@ -583,8 +551,9 @@ final class TextGeometry {
   List<ui.TextBox>? _blockLocalBoxesForRange(
     ChapterBlocks blocks,
     ChapterBlock block,
-    ChapterTextRange range,
-  ) {
+    ChapterTextRange range, {
+    required bool fill,
+  }) {
     final entry = _paragraphCache.acquireEntry(block.key, _epoch);
     if (entry == null) return null;
     final group = blocks.groupContaining(block.key);
@@ -603,10 +572,10 @@ final class TextGeometry {
           sourceStart - groupStart,
           sourceEnd - groupStart,
         );
-    final boxes = boxesPerLine(
-      entry.paragraph,
-      entry.paragraph.getBoxesForRange(local.start, local.end),
-    );
+    final glyphBoxes = entry.paragraph.getBoxesForRange(local.start, local.end);
+    final boxes = fill
+        ? _fillBoxes(entry.paragraph, glyphBoxes, blocks, block, range)
+        : boxesPerLine(entry.paragraph, glyphBoxes);
     if (boxes.isEmpty) return boxes;
     return <ui.TextBox>[
       for (final box in boxes)
@@ -619,6 +588,62 @@ final class TextGeometry {
         ),
     ];
   }
+
+  /// [range] 落在 [block] 裡的那幾行底色的框（Paragraph 座標）。字格的上下留白
+  /// 不對稱，照字格鋪字會偏上，所以上下以字墨為中心。
+  List<ui.TextBox> _fillBoxes(
+    ui.Paragraph paragraph,
+    List<ui.TextBox> glyphBoxes,
+    ChapterBlocks blocks,
+    ChapterBlock block,
+    ChapterTextRange range,
+  ) {
+    final style = _layoutSpec().style;
+    final em = block.isTitle ? style.titleFontSize : style.fontSize;
+    final text = blocks.displayText;
+    final lines = _glyphLines(paragraph, glyphBoxes);
+    final result = <ui.TextBox>[];
+    for (final (index, (:number, :box)) in lines.indexed) {
+      final line = paragraph.getLineMetricsAt(number);
+      if (line == null) {
+        result.add(box);
+        continue;
+      }
+      // 行首、行尾外面沒有字。block 切在行中的那一側緊接著下一塊，不外擴。
+      final opensLeft = box.left <= line.left + _lineEdgeEpsilon;
+      final opensRight = box.right >= line.left + line.width - _lineEdgeEpsilon;
+      final starts = index == 0 && range.start >= block.charRange.start;
+      final ends =
+          index == lines.length - 1 && range.end <= block.charRange.end;
+      final left = starts
+          ? MarkEdges.before(text, range.start, em: em, atLineStart: opensLeft)
+          : opensLeft
+          ? MarkEdges.pad
+          : 0.0;
+      final right = ends
+          ? MarkEdges.after(text, range.end, em: em, atLineEnd: opensRight)
+          : opensRight
+          ? MarkEdges.pad
+          : 0.0;
+      final (:top, :bottom) = MarkEdges.around(
+        baseline: line.baseline,
+        em: em,
+        lineHeight: line.height,
+      );
+      result.add(
+        ui.TextBox.fromLTRBD(
+          box.left - left,
+          top,
+          math.max(box.left - left, box.right + right),
+          bottom,
+          box.direction,
+        ),
+      );
+    }
+    return result;
+  }
+
+  static const double _lineEdgeEpsilon = 0.5;
 
   /// [point] 在 [hit] 所屬 group Paragraph 上的位置；同時回傳 Paragraph
   /// 內座標與 offset 換算表。
@@ -664,7 +689,38 @@ final class TextGeometry {
     ui.Paragraph paragraph,
     List<ui.TextBox> boxes,
   ) {
-    if (boxes.isEmpty) return boxes;
+    final result = <ui.TextBox>[];
+    for (final (:number, :box) in _glyphLines(paragraph, boxes)) {
+      final line = paragraph.getLineMetricsAt(number);
+      if (line == null) {
+        result.add(box);
+        continue;
+      }
+      final slotTop = line.baseline - line.ascent;
+      var slotBottom = slotTop + line.height;
+      final next = paragraph.getLineMetricsAt(number + 1);
+      if (next != null) {
+        slotBottom = math.min(slotBottom, next.baseline - next.ascent);
+      }
+      result.add(
+        ui.TextBox.fromLTRBD(
+          box.left,
+          math.max(box.top, slotTop),
+          box.right,
+          math.min(box.bottom, slotBottom),
+          box.direction,
+        ),
+      );
+    }
+    return result;
+  }
+
+  /// 每條視覺行的字框併成一個，還沒夾進行格；對齊補白不算（見
+  /// [boxesPerLine]）。
+  static List<({int number, ui.TextBox box})> _glyphLines(
+    ui.Paragraph paragraph,
+    List<ui.TextBox> boxes,
+  ) {
     final lines = <int, ui.TextBox>{};
     for (final box in boxes) {
       if (box.bottom - box.top < _spacerHeightEpsilon) continue;
@@ -686,30 +742,10 @@ final class TextGeometry {
               box.direction,
             );
     }
-    final result = <ui.TextBox>[];
-    for (final MapEntry(key: lineNumber, value: box) in lines.entries) {
-      final line = paragraph.getLineMetricsAt(lineNumber);
-      if (line == null) {
-        result.add(box);
-        continue;
-      }
-      final slotTop = line.baseline - line.ascent;
-      var slotBottom = slotTop + line.height;
-      final next = paragraph.getLineMetricsAt(lineNumber + 1);
-      if (next != null) {
-        slotBottom = math.min(slotBottom, next.baseline - next.ascent);
-      }
-      result.add(
-        ui.TextBox.fromLTRBD(
-          box.left,
-          math.max(box.top, slotTop),
-          box.right,
-          math.min(box.bottom, slotBottom),
-          box.direction,
-        ),
-      );
-    }
-    return result;
+    return [
+      for (final MapEntry(key: number, value: box) in lines.entries)
+        (number: number, box: box),
+    ];
   }
 
   static ({double top, double bottom})? _lineAt(

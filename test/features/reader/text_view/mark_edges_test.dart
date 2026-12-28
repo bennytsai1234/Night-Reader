@@ -1,13 +1,54 @@
-// 標點字墨的留白表要和內建的標點字型一致：重新產生字型後要一起更新。
+// 底色離字多遠；標點字墨的留白表要和內建的標點字型一致，重新產生字型後要一起
+// 更新。
 
 import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:night_reader/features/reader/text_view/overlay/punctuation_gaps.dart';
+import 'package:night_reader/features/reader/text_view/overlay/mark_edges.dart';
 
 void main() {
+  const em = 20.0;
+  const pad = MarkEdges.pad;
+
+  test('上下以字墨為中心，行高小時不超過一行', () {
+    const baseline = 30.0;
+    for (final (lineHeight, height) in [(20.0, 20.0), (40.0, 26.0)]) {
+      final (:top, :bottom) = MarkEdges.around(
+        baseline: baseline,
+        em: em,
+        lineHeight: lineHeight,
+      );
+      expect((top + bottom) / 2, closeTo(baseline - 0.38 * em, 0.001));
+      expect(bottom - top, closeTo(height, 0.001));
+    }
+  });
+
+  test('隔壁緊接著字時停在字格的交界，不蓋到隔壁的字', () {
+    double before(String text, int start) =>
+        MarkEdges.before(text, start, em: em, atLineStart: false);
+    double after(String text, int end) =>
+        MarkEdges.after(text, end, em: em, atLineEnd: false);
+
+    expect(before('陳年的墨香', 2), 0);
+    expect(after('陳年的墨香', 4), 0);
+    expect(after('墨香——', 2), lessThan(pad));
+    // 外面沒有字：段首、段尾、換行、行首、行尾。
+    expect(before('墨香', 0), pad);
+    expect(after('墨香', 2), pad);
+    expect(before('墨\n香', 2), pad);
+    expect(after('墨\n香', 1), pad);
+    expect(MarkEdges.before('陳年的墨香', 2, em: em, atLineStart: true), pad);
+    expect(MarkEdges.after('陳年的墨香', 4, em: em, atLineEnd: true), pad);
+    // 隔壁是空格。
+    expect(after('night. For', 6), pad);
+    expect(before('night. For', 7), pad);
+    // 句號收在字墨外 [pad]，不留整個字格。
+    final gap = kPunctuationGaps['。'.codeUnitAt(0)]!.right * em;
+    expect(after('雨停。他', 3), closeTo(pad - gap, 0.001));
+  });
+
   testWidgets('留白和字型畫出來的字墨一致，不切到字', (tester) async {
     const size = 100;
     for (final weight in ['Regular', 'Bold']) {

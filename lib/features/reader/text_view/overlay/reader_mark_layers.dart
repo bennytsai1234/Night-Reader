@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/widgets.dart';
 
 import 'package:night_reader/core/engine/reader/chinese_text_converter.dart';
+import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/features/reader/chapter/reader_content.dart';
 import 'package:night_reader/features/reader/features/tts/reader_tts_highlight.dart';
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
@@ -122,6 +123,7 @@ final class ReaderMarkGeometry {
       if (cached == null ||
           !identical(cached.mark.location, mark.location) ||
           cached.mark.length != mark.length ||
+          cached.mark.style != mark.style ||
           !identical(cached.blocks, blocks) ||
           cached.revision != revision) {
         final range = highlightRangeIn(mark, blocks);
@@ -131,7 +133,7 @@ final class ReaderMarkGeometry {
                 mark.location.chapterIndex,
                 range.start,
                 range.end,
-                snug: true,
+                fill: mark.style == HighlightStyle.fill,
               );
         // 那一段還沒排好：這次不畫、不記，排好後文件索引換版再算。
         if (world != null && world.boxes.isEmpty) continue;
@@ -165,7 +167,7 @@ final class ReaderMarkGeometry {
               cached.range.end,
               top: scroll - margin,
               bottom: bottom + margin,
-              snug: true,
+              fill: mark.style == HighlightStyle.fill,
             );
       final rows = complete
           ? cached.rows.where(
@@ -246,7 +248,7 @@ final class ReaderMarkGeometry {
       sentence.chapterIndex,
       sentence.sentenceStart,
       sentence.sentenceEnd,
-      snug: true,
+      fill: true,
     );
     if (world.complete) {
       _sentenceBoxes[sentence] = (

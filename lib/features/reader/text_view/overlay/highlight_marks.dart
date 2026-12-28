@@ -20,8 +20,8 @@ typedef ReaderHighlightMark = ({
   HighlightStyle style,
 });
 
-/// 一個標註在 viewport 上要畫的東西：[boxes] 是字形範圍，每條視覺行一個框，
-/// 底線照它畫；[rows] 是底色的每一列（[MarkShape]）。
+/// 一個標註在 viewport 上要畫的東西：[boxes] 每條視覺行一個框，底線照它畫；
+/// [rows] 是底色的每一列（[MarkShape]）。
 typedef HighlightPaint = ({
   List<LineBox> boxes,
   List<Rect> rows,
@@ -40,8 +40,8 @@ extension HighlightColorValue on HighlightColor {
   };
 }
 
-/// 正文上的標註：底色墊在字的下面、連成一塊（同朗讀高亮，左右貼著頭尾字、
-/// 上下以行格為界），底線畫在每一行字的下緣。不擋字、不接點擊；點已畫的標註由
+/// 正文上的標註：底色墊在字的下面、連成一塊（同朗讀高亮，四邊離字多遠見
+/// `MarkEdges`），底線畫在每一行字的下緣。不擋字、不接點擊；點已畫的標註由
 /// 閱讀畫面照點到的字判斷。
 final class HighlightMarksOverlay extends StatelessWidget {
   const HighlightMarksOverlay({super.key, required this.items});
