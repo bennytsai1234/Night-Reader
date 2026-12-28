@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_secrets.dart';
+import 'package:night_reader/core/ai_repair/ai_task_preference.dart';
 import 'package:night_reader/core/ai_replace_rule/ai_replace_rule_generator.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/features/replace_rule/ai_replace_rule_sheet.dart';
@@ -393,6 +394,7 @@ class ReaderPageCoordinator {
               : await aiRepairSecretsOf(bookSource),
           currentChapter: current.number,
           skippedJsRules: localRules.length != source.enabledRules.length,
+          preference: await AiTaskPreference.replaceRule.load(),
           loadChapters: contentDao == null
               ? null
               : (job) async {

@@ -7,6 +7,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:intl/intl.dart';
+import 'package:night_reader/core/ai_repair/ai_task_preference.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/ai_find_dao.dart';
@@ -201,6 +202,9 @@ void main() {
     await prefs.setString('sync.webdav.user', 'me');
     await prefs.setString('sync.webdav.password', 'secret');
     await prefs.setString('sync.google.account', 'me@example.com');
+    for (final task in AiTaskPreference.values) {
+      await task.write(prefs, task.title);
+    }
 
     final zip = await BackupService().createBackupZip();
 
@@ -239,6 +243,9 @@ void main() {
     );
     final config = jsonDecode(entry('config.json')) as Map<String, dynamic>;
     expect(config['reader.fontSize'], 20);
+    for (final task in AiTaskPreference.values) {
+      expect(config[task.key], task.title);
+    }
     // 沒有值是「跟隨手機」，要明寫出來，還原到固定了的手機才會改回來。
     expect(config, containsPair(PreferKey.readerUse24HourClock, null));
     expect(config.keys, isNot(contains(PreferKey.appLockMode)));

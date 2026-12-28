@@ -14,7 +14,7 @@ void main() {
     WidgetTester tester,
     String saved, {
     Future<List<String>> Function(AiService service)? listModels,
-    VoidCallback? onCopyToAi,
+    ValueChanged<String>? onCopyToAi,
   }) async {
     SharedPreferences.setMockInitialValues({
       if (saved.isNotEmpty) AiRepairSettings.serviceKey: saved,
@@ -43,9 +43,9 @@ void main() {
     final sent = aiSentSections.singleWhere(
       (section) => section.heading == '按「AI 找替換規則」時送出',
     );
-    expect(sent.items, hasLength(4));
-    expect(sent.items[2], contains('最多 10 個相似片段'));
-    expect(sent.items[3], contains('最多 3 個可能誤刪的片段'));
+    expect(sent.items, hasLength(5));
+    expect(sent.items[3], contains('最多 10 個相似片段'));
+    expect(sent.items[4], contains('最多 3 個可能誤刪的片段'));
     final hidden = aiSentSections.singleWhere(
       (section) => section.heading == '找替換規則時不送',
     );
@@ -59,7 +59,7 @@ void main() {
     expect(find.text('改用複製給 AI'), findsNothing);
 
     var copied = 0;
-    await open(tester, '', onCopyToAi: () => copied++);
+    await open(tester, '', onCopyToAi: (_) => copied++);
     await tester.scrollUntilVisible(
       find.text('改用複製給 AI'),
       200,
