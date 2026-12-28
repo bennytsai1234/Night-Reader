@@ -30,10 +30,11 @@ import 'package:night_reader/core/chinese/ui_language.dart';
 /// 閱讀紀錄頁的「統計」（`BookmarksPage`）：頂端今天、本週、總計三格，下面
 /// 各書讀了多久，含有聲書的收聽時間。
 class ReadingStatsView extends StatefulWidget {
-  const ReadingStatsView({super.key, this.visible});
+  const ReadingStatsView({super.key, this.visible, this.now = DateTime.now});
 
   /// 留在別的分頁時只記下資料有變。切回來先畫上一次的，資料或日期變了才重讀。
   final ValueListenable<bool>? visible;
+  final DateTime Function() now;
 
   @override
   State<ReadingStatsView> createState() => _ReadingStatsViewState();
@@ -61,7 +62,7 @@ class _StatsMemory {
     day: DateUtils.dateOnly(now),
   );
 
-  bool get _current => _error == null && _loaded == _version(DateTime.now());
+  bool current(DateTime now) => _error == null && _loaded == _version(now);
 
   void dispose() {
     unawaited(_changes?.cancel());
@@ -70,8 +71,7 @@ class _StatsMemory {
 
   /// 讀一次統計記下來；讀不到時記下錯誤，畫面顯示載入失敗。[keepLast] 時
   /// 已經有統計就留著上一次的，只記日誌（同步後的重讀）。
-  Future<void> load({bool keepLast = false}) {
-    final now = DateTime.now();
+  Future<void> load(DateTime now, {bool keepLast = false}) {
     final version = _version(now);
     final pending = _pending;
     if (pending != null && pending.version == version) return pending.done;
@@ -153,9 +153,12 @@ class _StatsMemory {
   }
 }
 
-class _ReadingStatsViewState extends State<ReadingStatsView> {
+class _ReadingStatsViewState extends State<ReadingStatsView>
+    with WidgetsBindingObserver {
   late final _memory = _StatsMemory(_dataChanged);
-  bool get _visible => widget.visible?.value ?? true;
+  Timer? _midnight;
+  bool _foreground = true;
+  bool get _visible => _foreground && (widget.visible?.value ?? true);
 
   /// 換頁進場還沒讀好時先畫骨架，讀好照骨架換場換上。
   bool _entering = false;
@@ -166,6 +169,7 @@ class _ReadingStatsViewState extends State<ReadingStatsView> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     widget.visible?.addListener(_refreshVisible);
     ReadStatsSync.applied.addListener(_dataChanged);
   }
@@ -179,10 +183,21 @@ class _ReadingStatsViewState extends State<ReadingStatsView> {
     _refreshVisible();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _refreshVisible();
+  }
+
+  /// 只在統計顯示時等下一個當地午夜，夏令時間換日時一天不一定是 24 小時。
+  /// 背景計時可能暫停，回到前景時也核對日期。
   void _refreshVisible() {
-    if (_entered && _visible && !_memory._current) {
-      unawaited(_reload());
-    }
+    _midnight?.cancel();
+    if (!_entered || !_visible) return;
+    final now = widget.now();
+    final next = DateTime(now.year, now.month, now.day + 1);
+    _midnight = Timer(next.difference(now), _refreshVisible);
+    if (!_memory.current(now)) unawaited(_dataChanged());
   }
 
   @override
@@ -206,6 +221,8 @@ class _ReadingStatsViewState extends State<ReadingStatsView> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _midnight?.cancel();
     widget.visible?.removeListener(_refreshVisible);
     ReadStatsSync.applied.removeListener(_dataChanged);
     _memory.dispose();
@@ -214,7 +231,7 @@ class _ReadingStatsViewState extends State<ReadingStatsView> {
 
   /// 重讀統計，讀完才換上（不閃載入圈）。
   Future<void> _reload({bool keepLast = false}) async {
-    await _memory.load(keepLast: keepLast);
+    await _memory.load(widget.now(), keepLast: keepLast);
     if (mounted) setState(() => _retrying = false);
   }
 
@@ -223,14 +240,14 @@ class _ReadingStatsViewState extends State<ReadingStatsView> {
 
   bool _waitingForReturn = false;
 
-  /// 這台讀了書或同步收到別台的統計。閱讀中可能連續寫入，等閱讀紀錄
-  /// 重新露出來才讀一次，不疊在換頁動畫上（ADR 0018）。
+  /// 資料或日期變動時，等閱讀紀錄重新露出來才讀一次。閱讀中可能連續
+  /// 寫入，也不疊在換頁動畫上（ADR 0018）。
   Future<void> _dataChanged() async {
     if (_waitingForReturn || !_entered || !_visible) return;
     _waitingForReturn = true;
     await TransitionSettled.uncovered(context);
     _waitingForReturn = false;
-    if (!mounted || !_visible || _memory._current) return;
+    if (!mounted || !_visible || _memory.current(widget.now())) return;
     await _reload(keepLast: true);
   }
 

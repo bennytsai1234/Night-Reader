@@ -60,11 +60,14 @@ void main() {
     appDir.deleteSync(recursive: true);
   });
 
-  Future<void> pumpPage(WidgetTester tester) async {
+  Future<void> pumpPage(
+    WidgetTester tester, {
+    DateTime Function() now = DateTime.now,
+  }) async {
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: const Scaffold(body: ReadingStatsView()),
+        home: Scaffold(body: ReadingStatsView(now: now)),
       ),
     );
     await settleIo(tester);
@@ -85,6 +88,54 @@ void main() {
         () => ReadRecordDao(db)
             .upsert(ReadRecord(bookName: bookName, readTime: 600, lastRead: 3)),
       );
+
+  for (final background in [false, true]) {
+    testWidgets('統計${background ? "隔日回到前景" : "留在前景跨日"}時，更新今天、本週與最近七天', (
+      tester,
+    ) async {
+      // 週日晚上。當天和週一各有一筆，週一那本明天要收到「1 週前」。
+      var now = DateTime(2026, 12, 27, 23, 59, 58);
+      await tester.runAsync(() async {
+        final dao = ReadRecordDao(db);
+        await dao.recordReadActivity(
+          bookName: '週一的書',
+          startedAt: DateTime(2026, 12, 21, 12),
+          stoppedAt: DateTime(2026, 12, 21, 12, 5),
+        );
+        await dao.recordReadActivity(
+          bookName: '週日的書',
+          startedAt: DateTime(2026, 12, 27, 12),
+          stoppedAt: DateTime(2026, 12, 27, 12, 10),
+        );
+      });
+      await pumpPage(tester, now: () => now);
+      expect(find.text('週一的書'), findsOneWidget);
+      expect(find.text('15 分鐘', findRichText: true), findsNWidgets(2));
+      expect(find.text('10 分鐘', findRichText: true), findsNWidgets(2));
+      if (background) {
+        tester.binding
+          ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+          ..handleAppLifecycleStateChanged(AppLifecycleState.hidden)
+          ..handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        now = DateTime(2026, 12, 28, 9);
+        // 不推進測試時鐘，模擬背景期間計時器完全沒有執行。
+        tester.binding
+          ..handleAppLifecycleStateChanged(AppLifecycleState.hidden)
+          ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+          ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      } else {
+        now = DateTime(2026, 12, 28);
+        await tester.pump(const Duration(seconds: 2));
+      }
+      await settleIo(tester);
+      expect(find.text('0 分鐘', findRichText: true), findsNWidgets(2));
+      expect(find.text('15 分鐘', findRichText: true), findsOneWidget);
+      expect(find.text('昨天'), findsOneWidget);
+      expect(find.text('1 週前'), findsOneWidget);
+      expect(find.text('週一的書'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 
   testWidgets('開著的閱讀統計收到別台的時間後，不用重進就加上去', (tester) async {
     await readTenMinutes(tester, '夜雨聽書');
