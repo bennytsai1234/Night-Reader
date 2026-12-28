@@ -5,6 +5,7 @@ import 'package:night_reader/core/sync/sync_records.dart';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:night_reader/core/sync/sync_limits.dart';
 import 'package:night_reader/core/sync/sync_store.dart';
 
 /// 測試用假同步空間的二進位檔（同步本地書的原檔），記在記憶體裡。假空間
@@ -12,6 +13,7 @@ import 'package:night_reader/core/sync/sync_store.dart';
 /// `delete`。讀寫檔案用同步的 API：widget 測試的假時鐘裡，非同步的檔案讀寫
 /// 要多推好幾輪才跑得完。
 mixin SyncStoreBlobs {
+  int maxDataFileBytes = SyncLimits.maxDataFileBytes;
   final Map<String, Uint8List> blobs = {};
 
   /// 檔名 → 讀寫這個檔時丟的錯（模擬某個檔傳不了、整個空間連不上）。

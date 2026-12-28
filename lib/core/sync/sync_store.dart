@@ -15,6 +15,9 @@ class SyncFile {
 /// 同步空間：放同步資料的地方（Google 雲端硬碟或 WebDAV，ADR 0039）。只負責
 /// 讀寫檔案，怎麼合併和放在哪裡無關。
 abstract interface class SyncStore {
+  /// 同一個空間的讀、寫都用這個上限。傳原檔前也先確認下一份清單放得下。
+  int get maxDataFileBytes;
+
   /// 試連一次，連得上、帳號密碼對、資料夾建得起來才正常結束。
   Future<void> check();
 

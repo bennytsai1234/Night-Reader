@@ -34,6 +34,7 @@ class WebDavSyncStore implements SyncStore {
   static const String folder = 'NightReader/';
 
   /// 一種同步資料檔讀進記憶體的上限；測試換成小數字。
+  @override
   final int maxDataFileBytes;
 
   /// 傳原檔時兩段內容之間多久沒有動靜就算逾時；測試換成短的。
@@ -98,9 +99,11 @@ class WebDavSyncStore implements SyncStore {
     String? ifVersion,
     bool ifAbsent = false,
   }) async {
+    SyncLimits.checkDataFile(content, maxDataFileBytes);
+    final bytes = utf8.encode(content);
     final response = await _put(
       name,
-      utf8.encode(content),
+      bytes,
       headers: {
         Headers.contentTypeHeader: 'application/json; charset=utf-8',
         'If-Match': ?ifVersion,

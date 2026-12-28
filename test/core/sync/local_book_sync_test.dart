@@ -516,6 +516,31 @@ void main() {
   });
 
   group('two phones', () {
+    test('加入一本讓清單超限時不傳原檔、不改上次紀錄，下一次還能同步', () async {
+      await a.import('測試卷一.txt', _novel);
+      expect((await a.syncLocalBooks()).failures, isEmpty);
+      final before = store.files[LocalBookSync.fileName]!;
+      final oldFiles = store.blobs.keys.toList();
+      final added = await a.import('測試卷二.txt', '第一章 起頭\n換了一本書。\n');
+      store.maxDataFileBytes = before.$1.length + 60;
+      final result = await a.syncLocalBooks();
+      expect(result.failures.single.reason, contains('太大'));
+      expect(store.files[LocalBookSync.fileName], before);
+      expect(store.blobs.keys, oldFiles);
+      expect(
+        await a.bases.read(LocalBookSync.kind),
+        isNot(contains(added.fileFingerprint)),
+      );
+      final retry = await a.localBooks().plan();
+      expect(
+        retry.of(LocalBookAction.upload).single.fingerprint,
+        added.fileFingerprint,
+      );
+      store.maxDataFileBytes = 4096;
+      expect((await a.localBooks().run(retry)).failures, isEmpty);
+      expect(store.blobs, hasLength(2));
+    });
+
     test('a book uploaded on one phone joins the other shelf with its '
         'progress; the file goes up once, compressed', () async {
       final mine = await a.import('夜航.txt', _novel);

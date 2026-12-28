@@ -46,6 +46,7 @@ class GoogleDriveSyncStore implements SyncStore {
   final String _account;
 
   /// 一種同步資料檔讀進記憶體的上限；測試換成小數字。
+  @override
   final int maxDataFileBytes;
 
   /// 傳原檔時兩段內容之間多久沒有動靜就算逾時；測試換成短的。
@@ -158,6 +159,7 @@ class GoogleDriveSyncStore implements SyncStore {
     String? ifVersion,
     bool ifAbsent = false,
   }) async {
+    SyncLimits.checkDataFile(content, maxDataFileBytes);
     final current = await _find(name);
     if (ifAbsent && current != null) throw const SyncConflict();
     if (ifVersion != null && current?.version != ifVersion) {
