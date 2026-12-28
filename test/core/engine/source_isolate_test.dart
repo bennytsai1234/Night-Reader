@@ -2368,16 +2368,12 @@ void main() {
       () async {
         final interval = SourceWorker.watchdogInterval;
         SourceWorker.watchdogInterval = const Duration(milliseconds: 1);
-        final SourceWorker worker;
-        try {
-          worker = await SourceWorker.spawn(
-            debugName: 'BriefRules',
-            withDictionaries: false,
-            database: Future.value(databaseIsolate),
-          );
-        } finally {
-          SourceWorker.watchdogInterval = interval;
-        }
+        addTearDown(() => SourceWorker.watchdogInterval = interval);
+        final worker = await SourceWorker.spawn(
+          debugName: 'BriefRules',
+          withDictionaries: false,
+          database: Future.value(databaseIsolate),
+        );
         addTearDown(() => worker.kill(StateError('測試結束')));
 
         expect(await worker.run(_briefRules()), isTrue);

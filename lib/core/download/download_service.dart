@@ -10,6 +10,7 @@ import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/engine/source_isolate/source_isolate.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/core/models/download_task.dart';
@@ -126,12 +127,41 @@ class DownloadService extends DownloadBase
   static final DownloadService _instance = DownloadService._internal();
   factory DownloadService() => _instance;
 
-  late final Future<void> _initialization;
+  // 同時來的操作共用同一次載入。成功後不重讀，失敗則讓下一次操作重試。
+  Future<void>? _loading;
+
+  Future<void> get _initialization => _loading ??= _loadTasks().catchError((
+    Object error,
+    StackTrace stackTrace,
+  ) {
+    _loading = null;
+    AppLog.e('讀取下載佇列失敗', error: error, stackTrace: stackTrace);
+    Error.throwWithStackTrace(error, stackTrace);
+  });
 
   double get progress => totalProgress;
 
   DownloadService._internal() {
-    _initialization = _loadTasks();
+    // 建立服務時先讀，這時還沒有人等待結果。
+    _initialization.ignore();
+  }
+
+  @override
+  Future<DownloadRequestOutcome> addDownloadTask(
+    Book book,
+    List<BookChapter> chapters, {
+    BookChapter? from,
+    BookChapter? to,
+  }) async {
+    if (chapters.isEmpty || isTaskRetiring(book.bookUrl)) {
+      return DownloadRequestOutcome.dropped;
+    }
+    final removals = removalsOf(book.bookUrl);
+    await _initialization;
+    if (removalsOf(book.bookUrl) != removals) {
+      return DownloadRequestOutcome.dropped;
+    }
+    return super.addDownloadTask(book, chapters, from: from, to: to);
   }
 
   /// 換源與移出書架前停下這本書的下載（[holdBooks]）；沒換成、沒移出就放行
@@ -154,11 +184,23 @@ class DownloadService extends DownloadBase
     update();
   }
 
+  /// 上次標成完成、還來不及排下一段就被關掉，或還原的備份停在這一步。
+  /// 暫停的任務原樣保留，等讀者按繼續。
+  Future<DownloadTask> _resumeSelection(DownloadTask task) async {
+    if (!task.canAdvance) {
+      return task;
+    }
+    return downloadDao.advance(task);
+  }
+
   /// 從資料庫恢復任務：上次關 App 時還在下載的改回排隊，先不開跑
   /// （[resumeRestoredDownloads]）。
   Future<void> _loadTasks() async {
     await restorePausedAll();
-    final storedTasks = await downloadDao.getAll();
+    final storedTasks = [
+      for (final task in await downloadDao.getAll())
+        await _resumeSelection(task),
+    ];
     for (final task in storedTasks.where((task) => task.isDownloading)) {
       task.status = DownloadTask.statusWaiting;
       await downloadDao.updateProgress(
@@ -193,14 +235,14 @@ class DownloadService extends DownloadBase
         clearTaskRetiring(bookUrl);
       }
       for (final task in tasks) {
-        if (!held.contains(task.bookUrl) || !task.isDownloading) continue;
-        task.status = DownloadTask.statusWaiting;
-        unawaited(
-          downloadDao.updateProgress(
-            task.bookUrl,
-            status: DownloadTask.statusWaiting,
-          ),
-        );
+        if (!held.contains(task.bookUrl) || isTaskRetiring(task.bookUrl)) {
+          continue;
+        }
+        if (task.isDownloading) {
+          unawaited(requeueStoppedRun(task));
+        } else if (task.pendingRanges.isNotEmpty) {
+          onTaskFinished(task);
+        }
       }
       update();
       if (tasks.any((t) => t.isWaiting) && !isDownloading) {
@@ -212,40 +254,39 @@ class DownloadService extends DownloadBase
   /// 接著下載上次沒下載完的書。服務在開 App 建書架時就建立，建立時就開跑
   /// 的話，抓目錄、收正文、寫入與每秒一次的排程都落在開 App 的進場動畫裡；
   /// 改由主頁面等進場播完才呼叫（ADR 0018）。
-  Future<void> resumeRestoredDownloads() async {
-    await _initialization;
-    if (tasks.any((t) => t.isWaiting) && !isDownloading) {
-      unawaited(startDownloads());
-    }
+  Future<void> resumeRestoredDownloads() {
+    // 主頁面不等待這個結果。失敗已記在載入處，主動等待的呼叫端仍能得知失敗。
+    final ready = _initialization;
+    ready.then((_) => unawaited(startDownloads())).ignore();
+    return ready;
   }
 
-  void pauseTask(String bookUrl) {
-    final task = tasks.cast<DownloadTask?>().firstWhere(
-      (t) => t?.bookUrl == bookUrl,
-      orElse: () => null,
-    );
-    if (task != null) {
-      task.status = DownloadTask.statusPaused;
-      downloadDao.updateProgress(bookUrl, status: DownloadTask.statusPaused);
-      update();
-    }
-  }
-
-  void resumeTask(String bookUrl) {
-    final task = tasks.cast<DownloadTask?>().firstWhere(
-      (t) => t?.bookUrl == bookUrl,
-      orElse: () => null,
-    );
-    if (task == null) return;
-
-    // 只恢復這一本；「暫停全部」仍生效時它排隊等待，要等恢復全部才會開始。
-    task.status = DownloadTask.statusWaiting;
-    downloadDao.updateProgress(bookUrl, status: DownloadTask.statusWaiting);
+  Future<void> pauseTask(String bookUrl) => changeTask(bookUrl, () async {
+    final task = tasks.where((t) => t.bookUrl == bookUrl).firstOrNull;
+    if (task == null || !task.isWaiting && !task.isDownloading) return;
+    // 先擋下下一章，寫不進去時還原可操作的狀態，讓讀者能再按一次。
+    final previous = task.status;
+    task.status = DownloadTask.statusPaused;
     update();
-    if (!isDownloading) {
-      startDownloads();
+    try {
+      await downloadDao.updateProgress(
+        bookUrl,
+        status: DownloadTask.statusPaused,
+      );
+    } catch (_) {
+      if (tasks.contains(task) && task.isPaused) {
+        task.status =
+            previous == DownloadTask.statusDownloading &&
+                !activeTaskUrls.contains(bookUrl)
+            ? DownloadTask.statusWaiting
+            : previous;
+        update();
+      }
+      rethrow;
     }
-  }
+  });
+
+  Future<void> resumeTask(String bookUrl) => _queueAgain(bookUrl, retry: false);
 
   /// [task] 現在可以重試：停在失敗，而且上一輪已經停住。下載中、排隊中，或
   /// 按了暫停但那一輪還有章節在收尾時不行：歸零計數後，舊一輪的結果會寫回
@@ -253,57 +294,89 @@ class DownloadService extends DownloadBase
   bool canRetry(DownloadTask task) =>
       task.endedWithFailures && !activeTaskUrls.contains(task.bookUrl);
 
-  void retryTask(String bookUrl) {
-    final task = tasks.cast<DownloadTask?>().firstWhere(
-      (t) => t?.bookUrl == bookUrl,
-      orElse: () => null,
-    );
-    if (task == null ||
-        !canRetry(task) ||
-        DownloadFailure.isBookRemoved(task.lastErrorReason)) {
-      return;
-    }
+  Future<void> retryTask(String bookUrl) => _queueAgain(bookUrl, retry: true);
 
-    task
-      ..status = DownloadTask.statusWaiting
-      ..currentChapterIndex = 0
-      ..successCount = 0
-      ..errorCount = 0
-      ..clearFailure();
-    downloadDao.updateProgress(
-      bookUrl,
-      status: DownloadTask.statusWaiting,
-      currentChapterIndex: 0,
-      successCount: 0,
-      errorCount: 0,
-      failureOf: task,
-    );
-    update();
-    if (!isDownloading) {
-      startDownloads();
-    }
+  Future<void> _queueAgain(String bookUrl, {required bool retry}) async {
+    final queued = await changeTask(bookUrl, () async {
+      final task = tasks.where((t) => t.bookUrl == bookUrl).firstOrNull;
+      if (task == null) return false;
+      if (retry) {
+        if (!canRetry(task) ||
+            DownloadFailure.isBookRemoved(task.lastErrorReason)) {
+          return false;
+        }
+        // 先存再改畫面，失敗時原有進度、失敗原因與重試鈕都還在。
+        await downloadDao.updateProgress(
+          bookUrl,
+          status: DownloadTask.statusWaiting,
+          currentChapterIndex: 0,
+          successCount: 0,
+          errorCount: 0,
+          failureOf: DownloadTask(bookUrl: bookUrl, bookName: task.bookName),
+        );
+        task
+          ..currentChapterIndex = 0
+          ..successCount = 0
+          ..errorCount = 0
+          ..clearFailure();
+      } else {
+        if (!task.isPaused) return false;
+        await downloadDao.updateProgress(
+          bookUrl,
+          status: DownloadTask.statusWaiting,
+        );
+      }
+      task.status = DownloadTask.statusWaiting;
+      update();
+      return true;
+    });
+    if (queued) unawaited(startDownloads());
   }
 
-  /// 從佇列刪掉 [bookUrl] 的任務；傳回刪掉前的樣子，交給 [restoreTask] 就能
-  /// 放回原本的位置（「復原」用）。佇列裡沒有這個任務時傳回 null。
-  DownloadTaskRemoval? removeTask(String bookUrl) {
-    final index = tasks.indexWhere((t) => t.bookUrl == bookUrl);
-    final removal = index < 0
-        ? null
-        : DownloadTaskRemoval._(
-            DownloadTask.fromJson(tasks[index].toJson()),
-            index,
-          );
-    for (final task in tasks.where((t) => t.bookUrl == bookUrl)) {
-      task.status = DownloadTask.statusPaused;
-    }
-    tasks.removeWhere((t) => t.bookUrl == bookUrl);
+  /// 從佇列刪掉 [bookUrl] 的任務；寫入成功才把原本的樣子與位置交給「復原」。
+  Future<DownloadTaskRemoval?> removeTask(String bookUrl) {
     noteRemoval(bookUrl);
     _keepAfterHold.remove(bookUrl);
     cancelRun(bookUrl);
-    downloadDao.deleteByUrl(bookUrl);
-    update();
-    return removal;
+    return changeTask(bookUrl, () async {
+      final index = tasks.indexWhere((t) => t.bookUrl == bookUrl);
+      final task = index == -1 ? null : tasks[index];
+      final removal = task == null
+          ? null
+          : DownloadTaskRemoval._(DownloadTask.fromJson(task.toJson()), index);
+      try {
+        await downloadDao.deleteByUrl(bookUrl);
+      } catch (_) {
+        // 停下的那一輪不會再跑。保留原來的範圍，讓讀者重試刪除。
+        if (task != null && tasks.contains(task) && task.isDownloading) {
+          task.status = DownloadTask.statusWaiting;
+          update();
+        }
+        rethrow;
+      }
+      if (task == null || !tasks.remove(task)) return null;
+      update();
+      return removal;
+    });
+  }
+
+  /// 只清掉按下時已完成、寫入時也仍然完成的紀錄。重排的新任務不碰。
+  Future<int> clearCompleted() async {
+    final completed = {
+      for (final task in tasks.where(canClearCompleted)) task.bookUrl: task,
+    };
+    if (completed.isEmpty) return 0;
+    final removed = await downloadDao.deleteCompleted(completed.keys);
+    if (removed.isNotEmpty) {
+      tasks.removeWhere(
+        (task) =>
+            removed.contains(task.bookUrl) &&
+            completed[task.bookUrl] == task &&
+            task.isCompleted,
+      );
+      update();
+    }
+    return removed.length;
   }
 
   /// 「復原」刪掉的任務：放回原本的位置，進度、失敗原因與下載範圍照刪掉前
@@ -315,20 +388,30 @@ class DownloadService extends DownloadBase
     final bookUrl = removal.task.bookUrl;
     if (isTaskRetiring(bookUrl)) return;
     await waitForTaskIdle(bookUrl);
-    if (isTaskRetiring(bookUrl) || tasks.any((t) => t.bookUrl == bookUrl)) {
-      return;
-    }
-    final task = DownloadTask.fromJson(removal.task.toJson());
-    if (task.isDownloading) task.status = DownloadTask.statusWaiting;
-    tasks.insert(math.min(removal.index, tasks.length), task);
-    for (var i = 0; i < tasks.length; i++) {
-      tasks[i].sortOrder = i;
-    }
-    await downloadDao.upsert(task);
-    await downloadDao.saveOrder([for (final t in tasks) t.bookUrl]);
-    await rememberKind(bookUrl);
-    update();
-    if (task.isWaiting && !isDownloading) unawaited(startDownloads());
+    final restored = await changeTask(bookUrl, () async {
+      if (isTaskRetiring(bookUrl) || tasks.any((t) => t.bookUrl == bookUrl)) {
+        return false;
+      }
+      var task = DownloadTask.fromJson(removal.task.toJson());
+      if (task.canAdvance) {
+        task = task.nextRange();
+      }
+      if (task.isDownloading) task.status = DownloadTask.statusWaiting;
+      await rememberKind(bookUrl);
+      final order = [for (final t in tasks) t.bookUrl];
+      order.insert(math.min(removal.index, order.length), bookUrl);
+      await downloadDao.transaction(() async {
+        await downloadDao.upsert(task);
+        await downloadDao.saveOrder(order);
+      });
+      tasks.insert(math.min(removal.index, tasks.length), task);
+      for (var i = 0; i < tasks.length; i++) {
+        tasks[i].sortOrder = i;
+      }
+      update();
+      return task.isWaiting;
+    });
+    if (restored) unawaited(startDownloads());
   }
 
   /// 跑完後要再補一次的書：排進來時這本書的任務正在跑，這一輪要下載的
@@ -393,6 +476,12 @@ class DownloadService extends DownloadBase
       );
       switch (decision) {
         case ShelfDownloadDecision.queue:
+          // 書架允許重試時先接回失敗的那段，不能把後面選好的範圍整筆換掉。
+          if (task != null && task.pendingRanges.isNotEmpty && canRetry(task)) {
+            _keepAfterRun[task] = false;
+            await retryTask(bookUrl);
+            return;
+          }
           final queued = await queueShelfDownload(
             bookName: need.bookName,
             totalCount: need.totalCount,
@@ -420,19 +509,14 @@ class DownloadService extends DownloadBase
   }
 
   @override
-  void onTaskFinished(DownloadTask task) {
-    // 這輪在跑時使用者要的範圍（[DownloadScheduler.addDownloadTask]）。
-    super.onTaskFinished(task);
+  void queueAfterRun(DownloadTask task) {
     final hasNewChapters = _keepAfterRun[task];
     _keepAfterRun[task] = null;
     if (hasNewChapters == null) return;
-    // 完成了就補這輪之後的新章節；失敗了照重試規則，期間抓到新章節就馬上
-    // 再試。被暫停或中途停下的不接著排。
-    if (tasks.contains(task) && (task.isCompleted || task.isFailed)) {
-      unawaited(
-        keepShelfBookDownloaded(task.bookUrl, hasNewChapters: hasNewChapters),
-      );
-    }
+    // 完成了就補這輪之後的新章節；失敗了照重試規則，期間抓到新章節就馬上再試。
+    unawaited(
+      keepShelfBookDownloaded(task.bookUrl, hasNewChapters: hasNewChapters),
+    );
   }
 
   Future<void> retireBook(String bookUrl) async {
@@ -472,7 +556,8 @@ class DownloadService extends DownloadBase
       try {
         final stored = {
           for (final task in await downloadDao.getAll())
-            if (held.contains(task.bookUrl)) task.bookUrl: task,
+            if (held.contains(task.bookUrl))
+              task.bookUrl: await _resumeSelection(task),
         };
         for (final bookUrl in held) {
           final index = tasks.indexWhere((t) => t.bookUrl == bookUrl);

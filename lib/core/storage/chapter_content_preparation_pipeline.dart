@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
+import 'package:night_reader/core/engine/web_book/web_book_pages.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
@@ -212,7 +213,13 @@ class ChapterContentPreparationPipeline {
       );
       // 規則 JS 可能把取消接住、當成抓不到：取消了就什麼都不寫。
       if (cancelToken?.cancelError case final cancelled?) throw cancelled;
-      if (result.isReady || attempt == attempts - 1) {
+      final cause = result.failureCause;
+      // 找不到書源、沒有本地內容，或重新抓取不能解決的錯誤，照最後一次失敗收尾。
+      if (result.isReady ||
+          attempt == attempts - 1 ||
+          cause == null ||
+          cause is LocalBookContentException ||
+          !WebBookPages.canRetry(cause)) {
         await _storeResult(
           chapter: chapter,
           result: result,
@@ -323,7 +330,7 @@ class ChapterContentPreparationPipeline {
       if (error.type == DioExceptionType.cancel) rethrow;
       return ChapterContentPreparationResult.failed(
         _networkFailureMessage(error),
-        cause: error,
+        cause: responseLimitOf(error) ?? error,
       );
     } on FileSystemException catch (error) {
       return ChapterContentPreparationResult.failed(
@@ -342,9 +349,11 @@ class ChapterContentPreparationPipeline {
         cause: error,
       );
     } on AppException catch (error) {
+      // 書源規則可能把網路超限包成解析失敗，下載仍要看得到原來的原因。
+      final cause = responseLimitOf(error) ?? error;
       return ChapterContentPreparationResult.failed(
-        '加載章節失敗: ${error.message}',
-        cause: error,
+        '加載章節失敗: ${cause.message}',
+        cause: cause,
       );
     } on TimeoutException catch (error) {
       // 規則等網站等過時限（RuleJsStageTimeoutException）：網站太慢，和

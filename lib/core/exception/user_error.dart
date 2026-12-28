@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart' show DriftWrappedException;
 import 'package:drift/native.dart' show SqliteException;
+import 'package:drift/isolate.dart' show DriftRemoteException;
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
@@ -15,6 +16,14 @@ String failureMessage(String action, Object error, [StackTrace? stackTrace]) {
   AppLog.e('$action失敗: $error', error: error, stackTrace: stackTrace);
   return '$action失敗：${userErrorReason(error)}';
 }
+
+/// 進度、換源和下載共用。書庫在背景執行時，寫入失敗會由
+/// [DriftRemoteException] 帶回；直接讀寫本機書庫則收到原本的錯。
+bool isStorageFailure(Object error) =>
+    error is FileSystemException ||
+    error is SqliteException ||
+    error is DriftWrappedException ||
+    error is DriftRemoteException;
 
 /// 給使用者看的一句錯誤原因。
 ///
@@ -31,7 +40,7 @@ String userErrorReason(Object error) {
     TimeoutException() => '連線逾時',
     FormatException() => '資料格式不對',
     FileSystemException() => '讀寫檔案失敗',
-    SqliteException() || DriftWrappedException() => '資料庫存取失敗',
+    _ when isStorageFailure(error) => '資料庫存取失敗',
     PlatformException() => '系統功能呼叫失敗',
     _ => _chineseMessage(error) ?? '發生未預期的錯誤',
   };

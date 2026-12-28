@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/features/reader/screen/sync_hint.dart';
 import 'package:night_reader/features/reader/features/menu/reader_failure_layer.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
@@ -580,6 +581,18 @@ class _ComicReaderPageState extends State<ComicReaderPage>
     }
   }
 
+  /// 換掉目前顯示的目錄或章節前先存位置。寫入失敗不重建畫面，
+  /// 仍可按返回，交由離開流程決定是否保留書籍和再次儲存進度。
+  Future<bool> _saveBeforeChange() async {
+    try {
+      await _flush();
+      return mounted;
+    } catch (error, stack) {
+      _showNotice(failureMessage('儲存閱讀進度', error, stack));
+      return false;
+    }
+  }
+
   Future<void> _flush() => _progressWrites.flush();
 
   /// 目錄裡的章名（存進度、換源、算缺幾話用）。
@@ -918,21 +931,19 @@ class _ComicReaderPageState extends State<ComicReaderPage>
       setState(() {});
       return;
     }
-    await _flush();
-    if (!mounted) return;
+    if (!await _saveBeforeChange()) return;
     unawaited(_replaceContent(() => _reloadChapters(_chapters)));
   }
 
   /// 刪掉這一話下載好的與抓到一半的圖，照書源重抓。
   Future<void> _refetchChapter() async {
+    if (!await _saveBeforeChange()) return;
     final index = _currentChapter.value;
     final chapter = _chapters[index];
     final cbz = await ComicChapterDownload.cbzFor(_book, chapter);
     if (cbz != null) await cbz.delete();
     final partial = await ComicChapterDownload.partialDirFor(_book, chapter);
     if (await partial.exists()) await partial.delete(recursive: true);
-    if (!mounted) return;
-    await _flush();
     if (!mounted || _model == null) return;
     await _replaceContent(_restartChapter);
   }
@@ -979,7 +990,10 @@ class _ComicReaderPageState extends State<ComicReaderPage>
 
   Future<void> _showBookDetail() async {
     final ticket = _departure.depart();
-    await _flush();
+    if (!await _saveBeforeChange()) {
+      if (mounted) _restoreMenu(ticket);
+      return;
+    }
     if (!mounted) return;
     final pushed = await ticket.push(
       context,
@@ -1002,10 +1016,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
             latest.indexed.any(
               (entry) => entry.$2.url != _chapters[entry.$1].url,
             ));
-    if (changed) {
-      await _flush();
-      if (!mounted) return;
-    }
+    if (changed && !await _saveBeforeChange()) return;
     final chapters = changed ? latest : _chapters;
     final index = targetUrl == null
         ? -1

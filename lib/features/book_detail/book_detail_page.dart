@@ -847,9 +847,11 @@ class _BookDetailPageState extends State<BookDetailPage>
               ),
               GlassMenuItem(
                 value: _MenuAction.clearContent,
-                label: shape.kind == BookSourceKind.audio
-                    ? '清除已下載的音訊'
-                    : '清除已下載的正文',
+                label: switch (shape.kind) {
+                  BookSourceKind.audio => '清除已下載的音訊',
+                  BookSourceKind.comic => '清除已下載的漫畫',
+                  _ => '清除已下載的正文',
+                },
                 icon: Icons.delete_sweep_outlined,
                 destructive: true,
                 enabled: onlineShelfBook && !shape.clearingContent,
@@ -947,6 +949,21 @@ class _BookDetailPageState extends State<BookDetailPage>
     AppNotice.of(context).show(result.message);
   }
 
+  Future<BookDetailCacheStatus?> _readCacheStatus(
+    BuildContext context,
+    BookDetailProvider provider,
+  ) async {
+    try {
+      await provider.refreshCacheStatus();
+      return provider.cacheStatus;
+    } catch (error, stack) {
+      if (context.mounted) {
+        AppNotice.of(context).show(failureMessage('查詢下載內容', error, stack));
+      }
+      return null;
+    }
+  }
+
   Future<void> _handleExport(
     BuildContext context,
     BookDetailProvider provider,
@@ -955,9 +972,8 @@ class _BookDetailPageState extends State<BookDetailPage>
       AppNotice.of(context).show('沒有可匯出的章節');
       return;
     }
-    await provider.refreshCacheStatus();
-    if (!context.mounted) return;
-    final status = provider.cacheStatus;
+    final status = await _readCacheStatus(context, provider);
+    if (!context.mounted || status == null) return;
     // 缺正文時先問，答應了才補抓；不缺的不找書源，書源刪了也照樣匯出。
     // 付費還沒買的匯出跳過，總數與缺的都不算它們。
     final missing = status.exportMissingCount;
@@ -1073,24 +1089,44 @@ class _BookDetailPageState extends State<BookDetailPage>
     BookDetailProvider provider,
   ) async {
     final notices = AppNotice.of(context);
-    await provider.refreshCacheStatus();
-    if (!context.mounted) return;
-    final status = provider.cacheStatus;
+    final status = await _readCacheStatus(context, provider);
+    if (!context.mounted || status == null) return;
     // 有聲書的音訊由使用者自己下載，清掉不會自動抓回來（ADR 0055）。
-    final audio = provider.book.bookKind == BookSourceKind.audio;
+    final kind = provider.book.bookKind;
+    final audio = kind == BookSourceKind.audio;
+    final comic = kind == BookSourceKind.comic;
     if (!status.hasContentCache) {
-      notices.show(audio ? '這本書還沒有下載的音訊' : '這本書還沒有下載的正文');
+      notices.show(switch (kind) {
+        BookSourceKind.audio => '這本書還沒有下載的音訊',
+        BookSourceKind.comic => '這本書還沒有下載的漫畫',
+        _ => '這本書還沒有下載的正文',
+      });
       return;
     }
+    final count = status.completeCount;
+    final title = switch (kind) {
+      _ when status.onlyPartial => '清除尚未完成的下載檔？',
+      _ when count == 0 => '清除這本書的離線檔案？',
+      BookSourceKind.audio => '清除下載的 $count 集音訊？',
+      BookSourceKind.comic => '清除下載的 $count 話漫畫？',
+      _ => '清除下載的 $count 章正文？',
+    };
     final size = formatMegabytes(status.contentBytes);
+    final parts = status.partialBytes;
+    final usage = switch (parts) {
+      0 when status.onlyPartial => '目前只有未完成的空檔案。',
+      null when !audio && !comic => '共 $size，包含插圖。',
+      null => '共 $size。',
+      _ when status.onlyPartial => '共 $size。',
+      0 => '共 $size，另有未完成的空檔案。',
+      _ => '共 $size，含未完成檔案 ${formatMegabytes(parts)}。',
+    };
     final confirmed = await showAppConfirm(
       context: context,
-      title: audio
-          ? '清除下載的 ${status.storedChapterCount} 集音訊？'
-          : '清除下載的 ${status.storedChapterCount} 章正文？',
+      title: title,
       message: audio
-          ? '共 $size，之後線上聽，要離線聽得再下載；收聽進度留著。'
-          : '共 $size，連同插圖；書架會自動重新下載，閱讀進度、書籤與標註留著。',
+          ? '$usage一併取消排隊和下載中的集數。保留收聽進度，離線收聽需重新下載。'
+          : '$usage保留閱讀進度、書籤與標註。書架會自動重新下載，可能使用行動網路。',
       confirmLabel: '清除',
     );
     if (!confirmed || !context.mounted) return;

@@ -5,6 +5,7 @@ import 'dart:isolate';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart';
+import 'package:night_reader/core/comic/local_comic_library.dart';
 import 'package:night_reader/core/constant/book_type.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
@@ -599,22 +600,101 @@ class LocalBookService {
     );
   }
 
-  /// 刪掉 App 本地書資料夾裡的原檔 [path]，還有書指著它就留著；不在這個
-  /// 資料夾裡的（很舊的版本直接指著選檔器給的檔）不動。本地漫畫的原檔是一個
-  /// 資料夾（一話一個 CBZ，ADR 0052），整個刪掉。
-  static Future<void> deleteUnusedOriginal(String path, BookDao bookDao) async {
-    try {
-      final dir = await AppStoragePaths.localBooksDir();
-      if (!p.isWithin(dir.path, path)) return;
-      // 還原的舊資料可能有兩本書指著同一個檔。
-      for (final other in await bookDao.getAll()) {
-        if (other.isLocal && p.equals(filePathOf(other), path)) return;
+  /// 路徑只能是本機書庫的直接子項，不經過捷徑。資料夾只認本機漫畫
+  /// 匯入時產生的章節檔，檔名以外的資料沒有刪除依據。
+  static Future<FileSystemEntityType?> _originalType(String path) async {
+    final root = (await AppStoragePaths.localBooksDir()).path;
+    if (p.dirname(path) != root ||
+        p.normalize(path) != path ||
+        await FileSystemEntity.type(root, followLinks: false) !=
+            FileSystemEntityType.directory) {
+      return null;
+    }
+    return FileSystemEntity.type(path, followLinks: false);
+  }
+
+  static Future<String?> _fileStamp(String path) async {
+    if (await FileSystemEntity.type(path, followLinks: false) !=
+        FileSystemEntityType.file) {
+      return null;
+    }
+    final stat = await FileStat.stat(path);
+    if (stat.type != FileSystemEntityType.file) return null;
+    return '${stat.type}:${stat.size}:${stat.modified.microsecondsSinceEpoch}:${stat.changed.microsecondsSinceEpoch}';
+  }
+
+  static bool _comicFile(String name) {
+    final path = name.endsWith('.part') ? p.withoutExtension(name) : name;
+    return p.extension(path) == LocalComicLibrary.chapterExtension &&
+        isLocalBookFingerprint(p.basenameWithoutExtension(path));
+  }
+
+  /// 只看資料夾本身察覺不到同名檔案被原地改寫。逐話記下檔案狀態，
+  /// 不必再讀一次所有圖片。舊清單如果沒有逐話紀錄就保留原檔。
+  static Future<String?> originalStamp(String path) async {
+    final type = await _originalType(path);
+    if (type == FileSystemEntityType.file) return _fileStamp(path);
+    if (type != FileSystemEntityType.directory) return null;
+    final files = <String, String>{};
+    await for (final entry in Directory(path).list(followLinks: false)) {
+      final name = p.basename(entry.path);
+      if (entry is! File || !_comicFile(name)) continue;
+      final stamp = await _fileStamp(entry.path);
+      if (stamp != null) files[name] = stamp;
+    }
+    return jsonEncode(files);
+  }
+
+  static Future<void> _deleteComicFiles(String path, String stamp) async {
+    if (!stamp.startsWith('{')) return;
+    final files = jsonDecode(stamp) as Map<String, dynamic>;
+    final dir = Directory(path);
+    FileSystemException? failed;
+    // 依現在看到的一層檔案比對，不使用待刪清單裡的名字組合路徑。
+    await for (final entry in dir.list(followLinks: false)) {
+      if (entry is! File) continue;
+      final name = p.basename(entry.path);
+      final expected = files[name];
+      if (expected is! String || !_comicFile(name)) continue;
+      try {
+        if (await _fileStamp(entry.path) == expected) {
+          await File(entry.path).delete();
+        }
+      } on FileSystemException catch (error) {
+        failed ??= error;
       }
-      final file = File(path);
-      if (await file.exists()) await file.delete();
-      final folder = Directory(path);
-      if (await folder.exists()) await folder.delete(recursive: true);
+    }
+    if (failed != null) throw failed;
+    // 新增或改過的內容一律留下。最後一刻才出現的檔案也不能被遞迴刪除。
+    if (await dir.list(followLinks: false).isEmpty) await dir.delete();
+  }
+
+  /// 舊版書可能共用路徑，還有書指著它就留著。補刪時必須仍是移出時的
+  /// 檔案，刪不掉時由待刪清單下次再處理。
+  static Future<void> deleteUnusedOriginal(
+    String path,
+    BookDao bookDao, {
+    String? expectedStamp,
+  }) async {
+    try {
+      for (final other in await bookDao.getAll()) {
+        if (!other.isLocal) continue;
+        final file = filePathOf(other);
+        if (p.equals(file, path) || p.isWithin(path, file)) return;
+      }
+      final type = await _originalType(path);
+      if (type == FileSystemEntityType.file) {
+        final stamp = await _fileStamp(path);
+        if (stamp != null &&
+            (expectedStamp == null || stamp == expectedStamp)) {
+          await File(path).delete();
+        }
+      } else if (type == FileSystemEntityType.directory) {
+        final stamp = expectedStamp ?? await originalStamp(path);
+        if (stamp != null) await _deleteComicFiles(path, stamp);
+      }
     } on FileSystemException catch (error) {
+      if (expectedStamp != null) rethrow;
       AppLog.e('刪除本地書原檔失敗', error: error);
     }
   }
@@ -1192,6 +1272,9 @@ class LocalBookService {
 
   /// 正在匯入的書選定的位置，與是哪幾條匯入佔的（本地書與漫畫各自排隊）。
   static final _claimed = <String, Set<Object>>{};
+
+  /// 選定新檔案到匯入結束前，附件可能尚未登記在書架。
+  static bool get placingBooks => _claimed.isNotEmpty || _discarding.isNotEmpty;
 
   static String _placeKey(String path) => p.canonicalize(path);
 

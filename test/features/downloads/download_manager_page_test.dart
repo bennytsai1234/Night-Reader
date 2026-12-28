@@ -1,5 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/constant/prefer_key.dart';
+import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/download_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/download/download_failure.dart';
@@ -12,11 +16,23 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
 import '../../support/app_harness.dart';
 import '../../support/drag_reorder.dart';
 import '../../support/screenshot.dart';
 import '../../support/download_manager.dart';
+import '../../support/settle_io.dart';
+
+class _PauseSettings extends InMemorySharedPreferencesStore {
+  _PauseSettings() : super.empty();
+
+  bool writable = false;
+
+  @override
+  Future<bool> setValue(String valueType, String key, Object value) async =>
+      writable && await super.setValue(valueType, key, value);
+}
 
 /// 下載服務是單例，整個檔只載入一次（第二次不會再通知載入完成）。
 DownloadService? _service;
@@ -197,7 +213,7 @@ void main() {
     });
   });
 
-  testWidgets('清除已完成後說清掉幾本', (tester) async {
+  testWidgets('清除已完成只移除完成紀錄，說明下載內容保留', (tester) async {
     setUpScreenshot(tester);
     final service = await loadService(tester);
     for (var i = 1; i <= 3; i++) {
@@ -214,15 +230,163 @@ void main() {
       );
     }
     addTearDown(service.tasks.clear);
+    await tester.runAsync(() async {
+      for (final task in service.tasks) {
+        await getIt<DownloadDao>().upsert(task);
+      }
+    });
     service.update();
     await pumpDownloadManager(tester, service);
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('更多'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('清除已完成'));
+    await settleIo(tester);
     await tester.pumpAndSettle();
     expect([for (final task in service.tasks) task.bookName], ['任務3']);
-    expect(find.text('已清除 2 本'), findsOneWidget);
+    expect(find.text('已清除 2 筆完成紀錄，下載內容保留'), findsOneWidget);
+  });
+
+  testWidgets('暫停全部沒記下來仍立即停住，重試只補存設定', (tester) async {
+    setUpScreenshot(tester);
+    final service = await loadService(tester);
+    final original = SharedPreferencesStorePlatform.instance;
+    final settings = _PauseSettings();
+    SharedPreferencesStorePlatform.instance = settings;
+    service.tasks.add(
+      DownloadTask(bookUrl: 'https://books.example/pause', bookName: '測試書'),
+    );
+    addTearDown(() async {
+      SharedPreferencesStorePlatform.instance = original;
+      service.tasks.clear();
+      if (service.isPaused) await service.togglePause();
+    });
+    await pumpDownloadManager(tester, service);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('更多'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('暫停全部'));
+    await settleIo(tester);
+    await tester.pumpAndSettle();
+    expect(service.isPaused, isTrue);
+    expect(find.textContaining('儲存暫停設定失敗'), findsOneWidget);
+    settings.writable = true;
+    await tester.tap(find.text('重試'));
+    await settleIo(tester);
+    await tester.pumpAndSettle();
+    expect(service.isPaused, isTrue);
+    expect(
+      (await settings.getAll())['flutter.${PreferKey.downloadsPausedAll}'],
+      isTrue,
+    );
+  });
+
+  for (final action in ['暫停', '刪除任務', '清除已完成']) {
+    testWidgets('$action寫入失敗不報成功，原任務留在畫面，能再試一次', (tester) async {
+      setUpScreenshot(tester);
+      final service = await loadService(tester);
+      service.isDownloading = true;
+      final db = getIt<AppDatabase>();
+      final task = DownloadTask(
+        bookUrl: 'https://books.example/write',
+        bookName: '測試書',
+        totalCount: 10,
+        successCount: action == '清除已完成' ? 10 : 2,
+        status: action == '清除已完成'
+            ? DownloadTask.statusCompleted
+            : DownloadTask.statusWaiting,
+      );
+      service.tasks.add(task);
+      addTearDown(() async {
+        service.tasks.clear();
+        service.isDownloading = false;
+        await db.customStatement('PRAGMA query_only = OFF');
+        await db.downloadDao.deleteByUrl(task.bookUrl);
+      });
+      await tester.runAsync(() async {
+        await db.downloadDao.upsert(task);
+        await db.customStatement('PRAGMA query_only = ON');
+      });
+      await pumpDownloadManager(tester, service);
+      await tester.pumpAndSettle();
+      if (action == '暫停') {
+        await tester.tap(find.byTooltip('暫停'));
+      } else {
+        await tester.tap(
+          action == '清除已完成' ? find.byTooltip('更多') : find.text('測試書'),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(action));
+      }
+      await settleIo(tester);
+      await tester.pumpAndSettle();
+      expect(find.text('測試書'), findsOneWidget);
+      expect(find.textContaining('失敗：資料庫存取失敗'), findsOneWidget);
+      expect(find.text('復原'), findsNothing);
+      expect(find.textContaining('已清除'), findsNothing);
+      await tester.runAsync(
+        () => db.customStatement('PRAGMA query_only = OFF'),
+      );
+      await tester.tap(find.text('重試'));
+      await settleIo(tester);
+      await tester.pumpAndSettle();
+      final rows = (await tester.runAsync(db.downloadDao.getAll))!
+          .where((t) => t.bookUrl == task.bookUrl);
+      if (action == '暫停') {
+        expect(rows.single.isPaused, isTrue);
+        expect(find.byTooltip('繼續'), findsOneWidget);
+      } else {
+        expect(rows, isEmpty);
+        expect(find.text('沒有背景下載任務'), findsOneWidget);
+        expect(
+          find.text(action == '刪除任務' ? '復原' : '已清除 1 筆完成紀錄，下載內容保留'),
+          findsOneWidget,
+        );
+      }
+    });
+  }
+
+  testWidgets('離開清單後暫停才回報失敗，保留任務且不在已關閉的頁面顯示提示', (tester) async {
+    setUpScreenshot(tester);
+    final service = await loadService(tester);
+    final db = getIt<AppDatabase>();
+    final task = DownloadTask(
+      bookUrl: 'https://books.example/late',
+      bookName: '測試書',
+    );
+    late Completer<void> release;
+    late Future<void> transaction;
+    service.isDownloading = true;
+    service.tasks.add(task);
+    addTearDown(() async {
+      if (!release.isCompleted) release.complete();
+      service.isDownloading = false;
+      service.tasks.clear();
+      await db.customStatement('PRAGMA query_only = OFF');
+      await db.downloadDao.deleteByUrl(task.bookUrl);
+    });
+    await tester.runAsync(() async {
+      await db.downloadDao.upsert(task);
+      final locked = Completer<void>();
+      release = Completer<void>();
+      transaction = db.transaction(() async {
+        // 測試庫以 BEGIN IMMEDIATE 取得寫入權，開始交易後才切成唯讀。
+        await db.customStatement('PRAGMA query_only = ON');
+        locked.complete();
+        await release.future;
+      });
+      await Future.any([locked.future, transaction]);
+    });
+    await pumpDownloadManager(tester, service);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('暫停'));
+    expect(task.isPaused, isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+    release.complete();
+    await tester.runAsync(() => transaction);
+    await settleIo(tester);
+    expect(tester.takeException(), isNull);
+    expect(task.isWaiting, isTrue);
   });
 
   testWidgets('進度與短原因同列，批次重試略過已移除的書，刪除任務可復原', (tester) async {

@@ -14,6 +14,7 @@ import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/core/comic/local_comic_service.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/core/storage/book_storage_service.dart';
+import 'package:night_reader/core/storage/bounded_zip_archive.dart';
 import 'package:path/path.dart' as p;
 
 import '../../features/comic_reader/comic_test_pages.dart';
@@ -113,6 +114,75 @@ void main() {
       LocalComicLibrary.fingerprintOf(p.join(picked.path, '第2話.cbz')),
       isNot(folder),
     );
+  });
+
+  test('散圖跨過讀取區塊，章指紋和 CBZ 一致，打包後原圖不變', () async {
+    final data = [
+      ...stripedPng(8, 8, 1, 1),
+      for (var i = 0; i < 150000; i++) (i * 31 + i ~/ 8) & 255,
+    ];
+    final original = File(p.join(picked.path, '1.png'))..writeAsBytesSync(data);
+    final zip = File(p.join(root.path, '第1話.cbz'))
+      ..writeAsBytesSync(
+        ZipEncoder().encode(
+          Archive()..add(
+            ArchiveFile.bytes('1.png', data)
+              ..compression = CompressionType.none,
+          ),
+        ),
+      );
+    final fingerprint = LocalComicLibrary.fingerprintOf(zip.path);
+    final dest = p.join(root.path, 'library');
+    final source = LocalComicLibrary.discover(picked.path).single;
+    final stored = LocalComicLibrary.store(source, dest)!;
+    expect(stored.fingerprint, fingerprint);
+    final saved = await ComicChapterFiles.open(p.join(dest, stored.fileName));
+    expect(await saved.read('1.png'), data);
+    expect(original.readAsBytesSync(), data);
+  });
+
+  test('散圖辨識先檢查一話的大小，打包連章節資訊也算，失敗不留半檔', () {
+    imageFolder('第3話', [5, 7]);
+    final source = LocalComicLibrary.discover(picked.path).single;
+    final dir = Directory(source.path);
+    final originals = {
+      for (final file in dir.listSync().whereType<File>())
+        file: file.readAsBytesSync(),
+    };
+    final size = originals.values.fold(0, (sum, bytes) => sum + bytes.length);
+    final dest = Directory(p.join(root.path, 'library'))..createSync();
+    final refused = throwsA(
+      isA<ArchiveLimitException>().having(
+        (e) => e.message,
+        'message',
+        contains('第3話'),
+      ),
+    );
+    expect(
+      () => LocalComicLibrary.fingerprintOf(
+        source.path,
+        limits: ArchiveLimit(maxTotalBytes: size - 1, maxEntryBytes: 1024),
+      ),
+      refused,
+    );
+    for (final limits in [
+      const ArchiveLimit(
+        maxTotalBytes: 1024,
+        maxEntryBytes: 1024,
+        maxEntries: 2,
+      ),
+      // 單張與產生的章節資訊都合格，加在一起才超過。
+      ArchiveLimit(maxTotalBytes: size + 150, maxEntryBytes: 1024),
+    ]) {
+      expect(
+        () => LocalComicLibrary.store(source, dest.path, limits: limits),
+        refused,
+      );
+      expect(dest.listSync(), isEmpty);
+      for (final entry in originals.entries) {
+        expect(entry.key.readAsBytesSync(), entry.value);
+      }
+    }
   });
 
   group('LocalComicService', () {

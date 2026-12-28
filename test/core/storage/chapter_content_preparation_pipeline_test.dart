@@ -11,12 +11,15 @@ import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/engine/js/rule_js_budget.dart';
+import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/engine/web_book/illustration_fetcher.dart';
+import 'package:night_reader/core/network/cloudflare.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
+import 'package:night_reader/core/source/source_interaction.dart';
 import 'package:night_reader/core/storage/chapter_content_preparation_pipeline.dart';
 import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
 
@@ -171,6 +174,135 @@ void main() {
   });
 
   tearDown(() => db.close());
+
+  group('整章重試', () {
+    final chapter = BookChapter(
+      bookUrl: book.bookUrl,
+      url: '${book.origin}/chapter',
+      title: '第一章',
+    );
+    late int requests;
+
+    setUp(() async {
+      requests = 0;
+      await ChapterDao(db).insertChapters([chapter]);
+    });
+
+    Future<ChapterContentPreparationResult> prepare(
+      FutureOr<String> Function() reply, {
+      CancelToken? cancelToken,
+    }) =>
+        ChapterContentPreparationPipeline(
+          book: book,
+          contentStore: store,
+          sourceDao: BookSourceDao(db),
+          getSource: () => source,
+          service: _RepliesWith(() {
+            requests++;
+            return reply();
+          }),
+          retryDelay: (_) => Duration.zero,
+        ).prepare(
+          chapterIndex: 0,
+          chapter: chapter,
+          maxAttempts: 3,
+          cancelToken: cancelToken,
+        );
+
+    DioException response(int status) {
+      final options = RequestOptions(path: chapter.url);
+      return DioException.badResponse(
+        statusCode: status,
+        requestOptions: options,
+        response: Response(requestOptions: options, statusCode: status),
+      );
+    }
+
+    final tooLarge = ResourceLimitException('這一章超過大小上限');
+    for (final (name, error) in [
+      ('單頁超限', tooLarge),
+      (
+        '規則包住的超限',
+        ParsingException(
+          '規則失敗',
+          originalError: DioException(
+            requestOptions: RequestOptions(),
+            error: tooLarge,
+          ),
+        ),
+      ),
+      ('書源程式超限', RuleJsResourceLimitException(RuleJsLimit.memory)),
+      ('章節上鎖', LockedChapterException()),
+      ('需要登入', LoginCheckException('正文需要登入後閱讀')),
+      ('需要驗證', SourceVerificationException(null)),
+      (
+        '網站要求真人驗證',
+        DioException(
+          requestOptions: RequestOptions(),
+          error: HumanVerificationRequiredException(),
+        ),
+      ),
+      ('章節已移除', response(HttpStatus.gone)),
+    ]) {
+      test('$name只記一次失敗，不重抓', () async {
+        final result = await prepare(() => throw error);
+        expect(result.isFailed, isTrue);
+        expect(requests, 1);
+        final entry = await store.getContentEntry(book: book, chapter: chapter);
+        expect(entry?.isFailed, isTrue);
+        if (error == tooLarge || error is ParsingException) {
+          expect(result.failureCause, same(tooLarge));
+          expect(result.failureMessage, contains(tooLarge.message));
+        }
+      });
+    }
+
+    test('逾時和網站臨時出錯仍可接著重試，存入最後的完整正文', () async {
+      final result = await prepare(
+        () => switch (requests) {
+          1 => throw TimeoutException('暫時沒回應'),
+          2 => throw response(HttpStatus.serviceUnavailable),
+          _ => '完整正文',
+        },
+      );
+      expect(requests, 3);
+      expect(result.content, '完整正文');
+      final entry = await store.getContentEntry(book: book, chapter: chapter);
+      expect(entry?.content, '完整正文');
+    });
+
+    test('網站暫時拒絕或限流，沒有明確要求驗證時仍可重試', () async {
+      final result = await prepare(
+        () => switch (requests) {
+          1 => throw response(HttpStatus.forbidden),
+          2 => throw response(HttpStatus.tooManyRequests),
+          _ => '完整正文',
+        },
+      );
+      expect(requests, 3);
+      expect(result.content, '完整正文');
+    });
+
+    test('取消和超限同時到達不留失敗紀錄，重新打開照常抓取', () async {
+      final token = CancelToken();
+      await expectLater(
+        prepare(() {
+          token.cancel();
+          throw tooLarge;
+        }, cancelToken: token),
+        throwsA(
+          isA<DioException>().having(
+            (e) => e.type,
+            '取消',
+            DioExceptionType.cancel,
+          ),
+        ),
+      );
+      expect(await store.getContentEntry(book: book, chapter: chapter), isNull);
+      expect((await prepare(() => '正文')).content, '正文');
+      expect(requests, 2);
+    });
+  });
 
   /// 真的書源服務：付費章節在送進書源 isolate 前就擋下（ADR 0057）。
   ChapterContentPreparationPipeline realService() =>

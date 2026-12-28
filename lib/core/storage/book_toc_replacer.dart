@@ -4,6 +4,10 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/book/chapter_alignment.dart';
 
+import '../models/source/book_source.dart';
+import 'book_chapter_files.dart';
+import 'chapter_file_moves.dart';
+
 /// 用書源最新的目錄換掉一本書已存的目錄（檢查更新用）。
 class BookTocReplacer {
   BookTocReplacer({required this.chapterDao, this.contentDao});
@@ -32,16 +36,55 @@ class BookTocReplacer {
     final oldToc = await chapterDao.getByBook(book.bookUrl);
     // 只有書源拿掉了章節，才要知道哪些已下載；一般檢查更新不必查。
     final fetchedUrls = {for (final chapter in fetched) chapter.url};
-    final storedUrls = oldToc.every((c) => fetchedUrls.contains(c.url))
-        ? const <String>{}
-        : await contentDao?.getStoredChapterUrls(
-                origin: book.origin,
-                bookUrl: book.bookUrl,
-              ) ??
-              const <String>{};
+    final changed = oldToc.any((c) => !fetchedUrls.contains(c.url));
+    final media =
+        book.bookKind == BookSourceKind.audio ||
+        book.bookKind == BookSourceKind.comic;
+    final storedUrls = <String>{};
+    final onDisk = <String>{};
+    if (changed) {
+      storedUrls.addAll(
+        await contentDao?.getStoredChapterUrls(
+              origin: book.origin,
+              bookUrl: book.bookUrl,
+            ) ??
+            const <String>{},
+      );
+      if (media) {
+        final files = await BookChapterFiles.filesOnDisk(book);
+        onDisk.addAll(files.keys);
+        await ChapterFileMoves(chapterDao.attachedDatabase)
+            .resolve(book, files);
+        for (final chapter in oldToc) {
+          if (files.containsKey(BookChapterFiles.baseNameFor(chapter))) {
+            storedUrls.add(chapter.url);
+          }
+        }
+      }
+    }
+    // 比閱讀進度更保守：搬離線內容需位置與完整章名都相同、兩邊各只有
+    // 一章，且新目錄沒有縮短。判斷不了就保留舊下載與目錄入口。
+    late final oldNames = _uniqueTitles(oldToc);
+    late final newNames = _uniqueTitles(fetched);
+    bool canMove(int before, int after) {
+      final old = oldToc[before];
+      if (!storedUrls.contains(old.url)) return true;
+      final next = fetched[after];
+      final name = chapterTitleKey(old.title);
+      return before == after &&
+          fetched.length >= oldToc.length &&
+          !old.isSkippedWhenReading &&
+          !next.isSkippedWhenReading &&
+          name.isNotEmpty &&
+          name == chapterTitleKey(next.title) &&
+          oldNames.contains(name) &&
+          newNames.contains(name);
+    }
+
     final (:chapters, :moved) = mergeFetchedToc(
       oldToc: oldToc,
       fetched: fetched,
+      canMove: canMove,
       keep: (chapter) =>
           book.durChapterTime > 0 && chapter.index == book.chapterIndex ||
           storedUrls.contains(chapter.url),
@@ -49,6 +92,35 @@ class BookTocReplacer {
     for (var i = 0; i < chapters.length; i++) {
       chapters[i].index = i;
       chapters[i].bookUrl = book.bookUrl;
+    }
+    if (changed || media && chapters.length != oldToc.length) {
+      final destinations = {for (final c in chapters) c.url: c.index};
+      final retained = {
+        for (final entry in moved.entries)
+          if (storedUrls.contains(entry.key)) entry.key: entry.value,
+      };
+      if (media) {
+        await ChapterFileMoves(chapterDao.attachedDatabase).record(
+          book,
+          {
+            for (final entry in retained.entries)
+              if (onDisk.contains(BookChapterFiles.baseNameForUrl(entry.key)))
+                entry.key: entry.value,
+          },
+          destinations.keys.toSet(),
+          redirects: retained,
+        );
+      }
+      if (retained.isNotEmpty) {
+        await contentDao?.moveChapters(
+          origin: book.origin,
+          bookUrl: book.bookUrl,
+          moved: {
+            for (final entry in retained.entries)
+              entry.key: (url: entry.value, index: destinations[entry.value]!),
+          },
+        );
+      }
     }
     final progressMoved = book.realignProgress(
       chapters,
@@ -62,6 +134,16 @@ class BookTocReplacer {
     }
     return (chapters: chapters, progressMoved: progressMoved, moved: moved);
   }
+}
+
+Set<String> _uniqueTitles(List<BookChapter> chapters) {
+  final unique = <String>{};
+  final repeated = <String>{};
+  for (final c in chapters) {
+    final name = chapterTitleKey(c.title);
+    if (!unique.add(name)) repeated.add(name);
+  }
+  return unique..removeAll(repeated);
 }
 
 /// [chapters] 寫進資料庫後會和 [stored] 一模一樣。比對的欄位與章節表寫入的
@@ -110,6 +192,7 @@ bool _sameAsStored(List<BookChapter> stored, List<BookChapter> chapters) {
   required List<BookChapter> oldToc,
   required List<BookChapter> fetched,
   required bool Function(BookChapter chapter) keep,
+  bool Function(int before, int after)? canMove,
 }) {
   final fetchedUrls = {for (final chapter in fetched) chapter.url};
   // 只有真的遇到書源拿掉的章節才準備比章名：一般檢查更新沒有章節被拿掉，
@@ -134,7 +217,7 @@ bool _sameAsStored(List<BookChapter> stored, List<BookChapter> chapters) {
       oldTotalCount: oldToc.length,
       approximate: false,
     );
-    if (same != null) {
+    if (same != null && (canMove?.call(position, same) ?? true)) {
       moved[chapter.url] = fetched[same].url;
       // 換了網址的那一章還在（在新網址），後面的保留章接在它後面。
       lastKeptUrl = fetched[same].url;

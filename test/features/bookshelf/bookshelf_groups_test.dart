@@ -753,7 +753,9 @@ void main() {
     await tester.longPress(find.text('甲').first);
     await tester.pumpAndSettle();
     await tap(tester, '移出書架');
-    expect(find.text('夜讀裡的這份原檔與封面一起刪除。'), findsOneWidget);
+    expect(find.textContaining('夜讀內的本地書副本'), findsOneWidget);
+    expect(find.textContaining('匯入時選的原檔會保留'), findsOneWidget);
+    expect(find.textContaining('未同步的進度可能遺失'), findsOneWidget);
     await tap(tester, '取消');
     await tester.longPress(find.text('甲').first);
     await tester.pumpAndSettle();
@@ -764,11 +766,35 @@ void main() {
       find.byWidgetPredicate(
         (w) =>
             w is Text &&
-            w.data?.replaceAll('\n', '') == '下載的正文、封面與本地書在夜讀裡的原檔一起刪除。',
+            w.data?.replaceAll('\n', '').contains('正文與插圖、夜讀內的本地書副本和封面') == true,
       ),
       findsOneWidget,
     );
     expect(find.text('無法復原'), findsOneWidget);
+    await tap(tester, '取消');
+    expect(provider.books, hasLength(2));
+  });
+
+  testWidgets('移出會刪手動下載的音訊與漫畫，取消後兩本都留下', (tester) async {
+    await setUpShelf([
+      book('甲', type: BookType.audio),
+      book('乙', type: BookType.image),
+    ]);
+    await pumpShelf(tester);
+    await tester.longPress(find.text('甲').first);
+    await tester.pumpAndSettle();
+    await tap(tester, '移出書架');
+    expect(find.textContaining('下載的音訊'), findsOneWidget);
+    expect(find.textContaining('正文'), findsNothing);
+    expect(find.textContaining('未同步的進度可能遺失'), findsOneWidget);
+    await tap(tester, '取消');
+    await tester.longPress(find.text('甲').first);
+    await tester.pumpAndSettle();
+    await tap(tester, '選取');
+    await tap(tester, '乙');
+    await tap(tester, '移出書架');
+    expect(find.textContaining('漫畫圖片'), findsOneWidget);
+    expect(find.textContaining('音訊'), findsOneWidget);
     await tap(tester, '取消');
     expect(provider.books, hasLength(2));
   });

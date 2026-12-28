@@ -315,14 +315,26 @@ final class ReaderMenuPages {
     if (_mounted()) _showNotice(enabled ? '已打開重新分段' : '已關閉重新分段');
   }
 
+  /// 改目錄或重載前若寫不進去，保留手上的位置和原來的目錄。null 是
+  /// 寫入失敗，還沒開好書、沒有位置可以記則照原本的流程。
+  Future<({int? chapter})?> _saveBeforeChange() async {
+    try {
+      final saved = await _host.flushProgress();
+      return (chapter: saved?.chapterIndex);
+    } catch (error, stack) {
+      final message = failureMessage('儲存閱讀進度', error, stack);
+      if (_mounted()) _showNotice(message);
+      return null;
+    }
+  }
+
   /// 「更多」的「反轉目錄」：這本書存著的目錄整個翻過來、之後抓的也照翻
   /// （[BookTocReverser]，同 Legado 的「反轉目錄」）。進度、書籤、標註跟著
   /// 同一章；照翻過來的目錄重開閱讀器，停在同一個位置（同「設定編碼」）。
   Future<void> _toggleReverseToc() async {
     final reversed = !_host.book.getReverseToc();
     // 先寫回畫面這一刻的進度，翻過來才對得到同一個位置。
-    await _host.flushProgress();
-    if (!_mounted()) return;
+    if (await _saveBeforeChange() == null || !_mounted()) return;
     // 翻目錄前讓舊閱讀器停止寫進度與正文；它關掉時不會拿舊目錄的序號把
     // 進度寫回去。
     _retire();
@@ -380,8 +392,7 @@ final class ReaderMenuPages {
     );
     if (!_mounted() || picked == null) return;
     // 先寫回畫面這一刻的進度，換編碼後才對得到同一個位置。
-    await _host.flushProgress();
-    if (!_mounted()) return;
+    if (await _saveBeforeChange() == null || !_mounted()) return;
     // 換目錄前讓舊閱讀器停止寫進度與正文；換好之後它被新的閱讀器取代，
     // 關掉時也不會拿舊目錄把進度寫回去。
     _retire();
@@ -495,11 +506,14 @@ final class ReaderMenuPages {
   /// 按閱讀鈕直接回來。
   Future<void> showBookDetail() async {
     final departure = _departMenu();
-    final flushed = await _host.flushProgress();
+    final flushed = await _saveBeforeChange();
     if (!_mounted()) return;
+    if (flushed == null) {
+      restoreMenuWhenUncovered();
+      return;
+    }
     final chapterDao = _host.dependencies.chapterDao;
-    final index =
-        flushed?.chapterIndex ?? _info.currentChapterIndex(_host.runtime);
+    final index = flushed.chapter ?? _info.currentChapterIndex(_host.runtime);
     final storedIndex = await MovedChapters.indexOf(
       chapterDao,
       _book.bookUrl,
@@ -530,7 +544,7 @@ final class ReaderMenuPages {
       url: targetUrl,
       readerChapters: _host.runtime?.chapters ?? _initialChapters,
       loadLatest: () async {
-        await _host.flushProgress();
+        if (await _saveBeforeChange() == null) return const <BookChapter>[];
         return chapterDao.getByBook(_book.bookUrl);
       },
     );

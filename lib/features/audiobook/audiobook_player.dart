@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/widgets.dart';
 import 'package:night_reader/core/background_work/reading_fetches.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
@@ -15,6 +16,7 @@ import 'package:night_reader/core/engine/app_event_bus.dart';
 import 'package:night_reader/core/engine/web_book/audio_url_resolver.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/core/network/cancellation.dart';
 import 'package:night_reader/core/network/offline_failures.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
@@ -128,12 +130,23 @@ class AudiobookProgressSuggestion {
 enum _Saved {
   saved,
 
-  /// 開書中、還沒有開好的一集或寫入出錯：這次不存。
+  /// 開書中、還沒有開好的一集或尚未收聽：這次不存。
   skipped,
+
+  /// 有位置要存，但本機寫入失敗。
+  failed,
 
   /// 手上的書被換掉了（[BookInUse.isCurrent]）：存不進去，要照資料庫重開。
   replaced,
 }
+
+/// 這一集正在查的網址，或先替下一集查的那一次（含已完成的結果）。
+typedef _AudioLookup = ({
+  int index,
+  CancelToken token,
+  bool prefetched,
+  Future<AudioRequest?> result,
+});
 
 /// 有聲書的播放（ADR 0055）。整個 App 一個，離開播放器畫面照樣在播；
 /// 播放器畫面、離開播放器時的圓鈕、通知與鎖定畫面都看它。
@@ -362,8 +375,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   AudioRequest? _request;
   bool _keepAwake = false;
 
-  /// 預先解析好的下一集音訊請求。
-  ({int index, AudioRequest request})? _prefetched;
+  _AudioLookup? _lookup;
 
   /// 播放器頁一打開就先抓的這本書雲端進度；開書時直接等這一個。播放器
   /// 整個 App 共用：沒被這次開書用掉（換頁動畫中就返回、開書失敗）的，
@@ -423,6 +435,17 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   /// 不影響階段的提示（例如通話中按播放沒出聲）；播放器頁與收聽圓鈕跳一則
   /// 提示。
   Stream<String> get notices => _notices.stream;
+
+  // 持續播放會定期儲存。一次寫入故障只提示一次，恢復後才重新計算。
+  bool _progressWriteFailed = false;
+  bool _writeNoticePending = false;
+  bool _hidden = false;
+  void _reportWriteFailure() {
+    if (_notices.isClosed || _hidden || !_writeNoticePending) return;
+    _writeNoticePending = false;
+    _notices.add('收聽進度沒有存好，下次可能從先前的位置開始。');
+  }
+
   final StreamController<String> _notices =
       StreamController<String>.broadcast();
 
@@ -513,7 +536,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
         ..customCoverLocalPath = stored.customCoverLocalPath;
     }
     if (source != null) _source = source;
-    _prefetched = null;
+    _cancelLookup();
     notifyListeners();
     // 開書、載入這一集時不交：載好時才交（[_load]）。
     if (_phase != AudiobookPhase.opening && _phase != AudiobookPhase.loading) {
@@ -650,6 +673,8 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     if (closed != _closed) return;
     final generation = ++_generation;
     _book = book;
+    _progressWriteFailed = false;
+    _writeNoticePending = false;
     _inUse = BooksInUse.hold(book.bookUrl);
     _chapters = const [];
     _index = book.chapterIndex;
@@ -739,6 +764,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   Future<void> _switchTo(int index) async {
     if (_closing) return;
     final generation = ++_generation;
+    _cancelLookup(unless: index);
     _switchingTo = index;
     _wantPlay = true;
     final inUse = _inUse;
@@ -864,6 +890,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     // 書與目錄已經不是按下去時的那一份。
     // 要不要出聲先記下：等的時候按了暫停，照後按的。
     if (play != null) _wantPlay = play;
+    _cancelLookup(unless: index);
     final entry = _generation;
     final previous = _engine;
     if (previous != null && previous.playing) await previous.pause();
@@ -887,22 +914,26 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     final engine = _ensureEngine();
     try {
       // 下載好的集放本機檔（ADR 0055），不再問書源。
-      final local = await _downloadedFile(book, chapter);
+      final files = await _downloadedFiles(book);
       if (stale()) return false;
-      // 聽的時候抓這一集：背景搜尋先讓（ADR 0070）。
-      Future<AudioRequest> resolve() => ReadingFetches.instance.track(
-        () => _sourceService.getAudioRequest(source, book, chapter),
-      );
-      final prefetched = _prefetched;
-      final early =
-          local == null && prefetched != null && prefetched.index == index
-          ? prefetched.request
-          : null;
-      final request = local != null
-          ? AudioRequest(url: local.uri.toString(), headers: const {})
-          : early ?? await resolve();
-      if (stale()) return false;
-      _prefetched = null;
+      final local = files[BookChapterFiles.baseNameFor(chapter)];
+      // 下一集已經有檔就不用再掃一遍整本書的資料夾。
+      final next = _nextPlayable(index);
+      final nextDownloaded =
+          next != null &&
+          files.containsKey(BookChapterFiles.baseNameFor(_chapters[next]));
+      // 預取到一半才下載好也以本機為準。
+      if (local != null) _cancelLookup();
+      final resolved = local == null
+          ? await _resolveAudio(index, generation)
+          : (
+              request: AudioRequest(
+                url: local.uri.toString(),
+                headers: const {},
+              ),
+              prefetched: false,
+            );
+      if (stale() || resolved == null) return false;
       if (_wantPlay) _rewindAfterBreak();
       Future<void> openWith(AudioRequest request) {
         _request = request;
@@ -915,15 +946,15 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
       }
 
       try {
-        await openWith(request);
+        await openWith(resolved.request);
       } catch (_) {
         // 預先解析的網址放到輪到它時可能過期了：重新向書源要一次，再開不了
         // 才算播不出來。
         if (stale()) return false;
-        if (early == null) rethrow;
-        final fresh = await resolve();
-        if (stale()) return false;
-        await openWith(fresh);
+        if (!resolved.prefetched) rethrow;
+        final fresh = await _resolveAudio(index, generation);
+        if (stale() || fresh == null) return false;
+        await openWith(fresh.request);
       }
       if (stale()) return false;
       await engine.setSpeed(_speed);
@@ -931,10 +962,13 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
       _duration = engine.duration;
       _moveTo(engine.playing ? AudiobookPhase.playing : AudiobookPhase.paused);
       if (_wantPlay) await _startPlaying(engine);
+      if (stale()) return false;
       notifyListeners();
       _publish();
       unawaited(_saveProgress());
-      unawaited(_prefetch(generation));
+      if (next != null && !nextDownloaded) {
+        unawaited(_prefetch(generation, next));
+      }
       return !stale();
     } catch (error, stackTrace) {
       if (stale()) return false;
@@ -947,34 +981,91 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     }
   }
 
-  static Future<File?> _downloadedFile(Book book, BookChapter chapter) async {
+  static Future<Map<String, File>> _downloadedFiles(Book book) async {
     try {
-      return await BookChapterFiles.fileFor(book, chapter);
+      return await BookChapterFiles.downloaded(book);
     } catch (error) {
       // 讀不到資料夾就照網路播。
       AppLog.e('讀已下載的音訊失敗', error: error);
-      return null;
+      return const {};
     }
   }
 
-  /// 先解析下一集的音訊網址，換集時不用再等書源。
-  Future<void> _prefetch(int generation) async {
+  /// 選到同一集就留著共用，換書、換書源或停止則立刻取消。
+  void _cancelLookup({int? unless}) {
+    final lookup = _lookup;
+    if (lookup == null || lookup.index == unless) return;
+    _lookup = null;
+    lookup.token.cancel();
+  }
+
+  _AudioLookup _startLookup(int index, {required bool prefetched}) {
+    final token = CancelToken();
+    final book = _book!;
+    final source = _source!;
+    final chapter = _chapters[index];
+    Future<AudioRequest?> resolve() async {
+      try {
+        // 取消時書源收到訊號，背景搜尋也不用等舊查詢回來（ADR 0070）。
+        return await ReadingFetches.instance.track(
+          () => untilCancelled(
+            _sourceService.getAudioRequest(
+              source,
+              book,
+              chapter,
+              cancelToken: token,
+            ),
+            token,
+          ),
+        );
+      } catch (error) {
+        if (token.isCancelled) return null;
+        if (!prefetched) rethrow;
+        AppLog.d('預先解析下一集失敗：$error');
+        return null;
+      }
+    }
+
+    return _lookup = (
+      index: index,
+      token: token,
+      prefetched: prefetched,
+      result: resolve(),
+    );
+  }
+
+  /// 預取失敗或載入途中換了書源，才用當下的書源重新查。換集或停止後，
+  /// 舊的等待者不能清掉新集或另一次選到同一集還在等的查詢。
+  Future<({AudioRequest request, bool prefetched})?> _resolveAudio(
+    int index,
+    int generation,
+  ) async {
+    while (generation == _generation) {
+      final lookup = _lookup ?? _startLookup(index, prefetched: false);
+      try {
+        final request = await lookup.result;
+        if (request != null && !lookup.token.isCancelled) {
+          return (request: request, prefetched: lookup.prefetched);
+        }
+      } finally {
+        if (generation == _generation &&
+            identical(_lookup?.token, lookup.token)) {
+          _lookup = null;
+        }
+      }
+    }
+    return null;
+  }
+
+  /// 開本集時可能剛好下載完下一集，問書源前再確認一次。讀檔和查網址都不擋本集開完。
+  Future<void> _prefetch(int generation, int next) async {
     final book = _book;
     final source = _source;
-    final next = _nextPlayable(_index);
-    if (book == null || source == null || next == null) return;
-    try {
-      final request = await ReadingFetches.instance.track(
-        () => _sourceService.getAudioRequest(source, book, _chapters[next]),
-      );
-      // 抓的期間換了書源（[reloadBookOrigin]）就不算。
-      if (generation == _generation && identical(source, _source)) {
-        _prefetched = (index: next, request: request);
-      }
-    } catch (error) {
-      // 輪到那一集時再抓一次，失敗才給使用者看。
-      AppLog.d('預先解析下一集失敗：$error');
-    }
+    if (generation != _generation || book == null || source == null) return;
+    final name = BookChapterFiles.baseNameFor(_chapters[next]);
+    if ((await _downloadedFiles(book)).containsKey(name)) return;
+    if (generation != _generation || !identical(source, _source)) return;
+    _startLookup(next, prefetched: true);
   }
 
   AudioEngine _ensureEngine() {
@@ -1220,6 +1311,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   Future<void> _close({bool keepTimer = false}) async {
     if (_book == null) return;
     _generation++;
+    _cancelLookup();
     _closed++;
     final closing = _closingUse = _inUse;
     // 關的途中又關一次（停止後開別本）、後面那次先關好開了書：手上已經是後開
@@ -1241,7 +1333,6 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     _inUse = null;
     _source = null;
     _chapters = const [];
-    _prefetched = null;
     _request = null;
     _wantPlay = false;
     _untouched = false;
@@ -1459,18 +1550,22 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
 
   // --- 進度與同步 ---
 
-  /// 現在聽到哪寫進書與資料庫（換源前用：照它對到新書源的同一集）。
-  Future<void> saveProgress() => _saveProgress();
+  /// 換源前先存位置，寫不進去時保留原來的書。尚未開始收聽或開書失敗
+  /// 沒有位置要存，仍可透過換源打開。
+  Future<bool> saveProgress() async {
+    final saved = await _saveProgress();
+    return saved == _Saved.saved || saved == _Saved.skipped;
+  }
 
-  /// 存好這一集聽到哪；傳回有沒有存成。手上的書被換掉了（還原備份、在書籍
-  /// 詳情換源、移出書架又加回）存不進去，照資料庫重開（[_followReplacement]）。
-  Future<bool> _saveProgress() async {
+  /// 手上的書被換掉了（還原備份、在書籍詳情換源、移出書架又加回）
+  /// 存不進去，照資料庫重開（[_followReplacement]）。
+  Future<_Saved> _saveProgress() async {
     final inUse = _inUse;
     final saved = await _store();
     if (saved == _Saved.replaced && inUse != null) {
       unawaited(_followReplacement(inUse));
     }
-    return saved == _Saved.saved;
+    return saved;
   }
 
   /// 存好這一集聽到哪。
@@ -1480,6 +1575,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     final indexAtSave = _index;
     final chapter = this.chapter;
     if (book == null || chapter == null) return _Saved.skipped;
+    final inUse = _inUse;
     final at = _progress;
     final heardAt = _heardAt;
     final ms = at.inMilliseconds;
@@ -1500,7 +1596,6 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
       // （`ReaderProgressController`）與漫畫閱讀器。
       final chapters = _chapterStore;
       int? moved;
-      final inUse = _inUse;
       final saved = await chapters.transaction(() async {
         if (await inUse?.isCurrent(_books) == false) return false;
         // 手上的書照舊記播放器目錄的序號：換源照這份目錄估位置。
@@ -1525,10 +1620,19 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
       });
       if (!saved) return _Saved.replaced;
       if (moved case final time?) book.progressTime = time;
+      if (identical(_inUse, inUse)) {
+        _progressWriteFailed = false;
+        _writeNoticePending = false;
+      }
       return _Saved.saved;
     } catch (error, stackTrace) {
       AppLog.e('存收聽進度失敗', error: error, stackTrace: stackTrace);
-      return _Saved.skipped;
+      if (identical(_inUse, inUse) && !_progressWriteFailed) {
+        _progressWriteFailed = true;
+        _writeNoticePending = true;
+        _reportWriteFailure();
+      }
+      return _Saved.failed;
     }
   }
 
@@ -1541,11 +1645,16 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   void _ensureLifecycle() {
     _lifecycle ??= AppLifecycleListener(
       onHide: () {
+        _hidden = true;
         // 停止之後沒有要送的，退到背景由主畫面照常同步。
         if (_book == null) return;
         unawaited(_saveProgress().whenComplete(_sync.requestSyncProgressFirst));
       },
-      onShow: () => unawaited(_catchUpAfterResume()),
+      onShow: () {
+        _hidden = false;
+        _reportWriteFailure();
+        unawaited(_catchUpAfterResume());
+      },
     );
   }
 
@@ -1685,7 +1794,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
         _index != index) {
       return;
     }
-    if (!await _saveProgress()) return;
+    if (await _saveProgress() != _Saved.saved) return;
     // 存進度的途中又按了什麼：這次接的進度沒留住，同樣不記。
     if (_commands != since || _switchingTo != null || !isCurrent(book)) return;
     try {
@@ -1807,6 +1916,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   @override
   void dispose() {
     _generation++;
+    _cancelLookup();
     _speedSerial++;
     SettingsSync.applied.removeListener(_loadSpeed);
     unawaited(_moves.cancel());

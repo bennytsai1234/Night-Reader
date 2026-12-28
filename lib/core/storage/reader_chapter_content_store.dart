@@ -144,6 +144,12 @@ class ReaderChapterContentStore {
         return false;
       }
       final current = await chapterDao.getByUrl(chapter.bookUrl, chapter.url);
+      // 查詢進行中已換成另一份目錄：不把舊網址的章節存回去。試讀剛開始
+      // 還沒有任何目錄時仍可先存正文。
+      if (current == null &&
+          await chapterDao.getChapter(book.bookUrl, 0) != null) {
+        return false;
+      }
       if ((current ?? chapter).isLocked) return false;
       return save();
     });

@@ -343,13 +343,13 @@ class ReleaseVersion implements Comparable<ReleaseVersion> {
   static ReleaseVersion? tryParse(String value) {
     final match = _pattern.firstMatch(value.trim());
     if (match == null) return null;
-    final beta = match.group(4);
-    return ReleaseVersion(
-      int.parse(match.group(1)!),
-      int.parse(match.group(2)!),
-      int.parse(match.group(3)!),
-      beta: beta == null ? null : int.parse(beta),
-    );
+    final major = int.tryParse(match.group(1)!);
+    final minor = int.tryParse(match.group(2)!);
+    final patch = int.tryParse(match.group(3)!);
+    if (major == null || minor == null || patch == null) return null;
+    final beta = int.tryParse(match.group(4) ?? '');
+    if (match.group(4) != null && beta == null) return null;
+    return ReleaseVersion(major, minor, patch, beta: beta);
   }
 
   @override

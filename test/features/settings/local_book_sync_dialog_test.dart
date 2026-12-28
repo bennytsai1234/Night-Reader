@@ -257,12 +257,18 @@ void main() {
   });
 }
 
-/// 比對中的進度條一直在跑，等不到畫面靜止：讓檔案讀寫跑完，再推過對話框的
-/// 進出場動畫。
+/// 比對與開始同步前都要檢查暫存檔。進度條一直在跑，等到檔案讀寫
+/// 結束、畫面離開比對或準備狀態，再推過對話框的進出場動畫。
 Future<void> settle(WidgetTester tester) async {
   await tester.pump();
   final comparing = find.text('比對中…', skipOffstage: false);
-  for (var i = 0; i < 40 && comparing.evaluate().isNotEmpty; i++) {
+  final preparing = find.text('準備中…', skipOffstage: false);
+  for (
+    var i = 0;
+    i < 40 &&
+        (comparing.evaluate().isNotEmpty || preparing.evaluate().isNotEmpty);
+    i++
+  ) {
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 5)),
     );

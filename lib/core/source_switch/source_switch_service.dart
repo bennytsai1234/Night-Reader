@@ -10,6 +10,7 @@ import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/engine/app_event_bus.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/chapter_alignment.dart';
 import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
@@ -27,7 +28,12 @@ import '../source/chapter_content_kind.dart';
 import 'same_book.dart';
 import 'source_switch_operation_lease.dart';
 
-bool isSourceSwitchUnavailable(Object error) {
+/// 手動換源與借源遇到本機讀寫失敗，也要留在面板說明原因。自動換源
+/// 仍只把網站失敗當成可略過的候選，本機儲存錯誤要另外記錄。
+bool isSourceSwitchUnavailable(Object error) =>
+    isStorageFailure(error) || _sourceUnavailable(error);
+
+bool _sourceUnavailable(Object error) {
   if (error is DioException) return error.type != DioExceptionType.cancel;
   return error is AppException || error is TimeoutException;
 }
@@ -288,8 +294,7 @@ class SourceSwitchService {
     StackTrace stack,
     CancelToken? cancelToken,
   ) {
-    if (isSourceSwitchUnavailable(error) ||
-        (cancelToken?.isCancelled ?? false)) {
+    if (_sourceUnavailable(error) || (cancelToken?.isCancelled ?? false)) {
       return;
     }
     AppLog.e('自動換源：書源 $origin 出錯，跳過', error: error, stackTrace: stack);

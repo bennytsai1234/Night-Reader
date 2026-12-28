@@ -222,7 +222,8 @@ void main() {
     'a file over the data limit fails only this file, without reading it',
     () async {
       final limited = store(maxDataFileBytes: 16);
-      await limited.write('big.json', 'x' * 17);
+      // 用原本的額度準備另一台早已寫入、超過本機額度的資料。
+      await store().write('big.json', 'x' * 17);
       await expectLater(
         limited.read('big.json'),
         throwsA(
@@ -234,6 +235,18 @@ void main() {
 
       await limited.write('ok.json', 'x' * 16);
       expect((await limited.read('ok.json'))!.content, 'x' * 16);
+      await limited.write('ok.json', '𠀀' * 4);
+      expect((await limited.read('ok.json'))!.content, '𠀀' * 4);
+      // 6 個中文字是 18 個位元組。不得蓋掉原來還讀得回的資料。
+      await expectLater(
+        limited.write('ok.json', '夜' * 6),
+        throwsA(
+          isA<SyncStoreException>()
+              .having((e) => e.wholeSpace, 'wholeSpace', isFalse)
+              .having((e) => e.message, 'message', contains('太大')),
+        ),
+      );
+      expect((await limited.read('ok.json'))!.content, '𠀀' * 4);
     },
   );
 

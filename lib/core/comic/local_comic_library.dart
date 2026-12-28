@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:archive/archive_io.dart';
@@ -76,33 +77,72 @@ abstract final class LocalComicLibrary {
 
   /// 一話的章指紋（SHA-256，十六進位）：依序每張圖的內容，不看檔名與
   /// 容器。同一話不管是 CBZ 還是圖片資料夾、哪台手機匯入，算出來都一樣。
-  static String fingerprintOf(String chapterPath) {
-    final budget = ArchiveReadBudget(ArchiveLimits.comic);
-    final pages = ComicChapterFiles.listPagesSync(chapterPath, budget: budget);
+  static String fingerprintOf(
+    String chapterPath, {
+    ArchiveLimit limits = ArchiveLimits.comic,
+  }) => _inspect(chapterPath, limits).fingerprint;
+
+  static ({List<ComicPage> pages, String fingerprint}) _inspect(
+    String path,
+    ArchiveLimit limits,
+  ) {
+    final archive = ComicChapterFiles.isArchive(path);
+    final budget = ArchiveReadBudget(limits);
+    final pages = ComicChapterFiles.listPagesSync(
+      path,
+      limits: limits,
+      budget: archive ? budget : null,
+    );
     final sink = _DigestSink();
     final hasher = sha256.startChunkedConversion(sink);
+    void addLength(int size) =>
+        hasher.add((ByteData(8)..setUint64(0, size)).buffer.asUint8List());
+
     for (final page in pages) {
-      final bytes = ComicChapterFiles.readPageSync(
-        chapterPath,
-        page.name,
-        budget: budget,
-      );
-      if (bytes == null) continue;
-      final length = ByteData(8)..setUint64(0, bytes.length);
-      hasher
-        ..add(length.buffer.asUint8List())
-        ..add(bytes);
+      if (archive) {
+        final bytes = ComicChapterFiles.readPageSync(
+          path,
+          page.name,
+          limits: limits,
+          budget: budget,
+        );
+        if (bytes == null) continue;
+        addLength(bytes.length);
+        hasher.add(bytes);
+      } else {
+        // 和 CBZ 一樣先放八個位元組的長度，再逐段送入同一份章指紋。
+        ComicChapterFiles.readImageFileSync(path, page.name, limits, budget, (
+          file,
+          length,
+        ) {
+          addLength(length);
+          var remaining = length;
+          while (remaining > 0) {
+            final chunk = file.readSync(math.min(remaining, 64 * 1024));
+            if (chunk.isEmpty) throw FileSystemException('圖片不完整', page.name);
+            hasher.add(chunk);
+            remaining -= chunk.length;
+          }
+        });
+      }
     }
     hasher.close();
-    return sink.value.toString();
+    return (pages: pages, fingerprint: sink.value.toString());
   }
 
   /// 把 [source] 存成 [bookDir] 裡的 `<章指紋>.cbz`，傳回存好的那一話；
   /// 沒有圖的傳回 null。同一話已經存過就不再存。
-  static LocalComicChapter? store(LocalComicSource source, String bookDir) {
-    if (ComicChapterFiles.listPagesSync(source.path).isEmpty) return null;
-    final print = fingerprintOf(source.path);
-    final chapter = LocalComicChapter(fingerprint: print, title: source.title);
+  static LocalComicChapter? store(
+    LocalComicSource source,
+    String bookDir, {
+    ArchiveLimit limits = ArchiveLimits.comic,
+  }) {
+    final (:pages, :fingerprint) = _inspect(source.path, limits);
+    if (pages.isEmpty) return null;
+    final chapter = LocalComicChapter(
+      fingerprint: fingerprint,
+      title: source.title,
+    );
     final target = File(p.join(bookDir, chapter.fileName));
     if (target.existsSync()) return chapter;
     Directory(bookDir).createSync(recursive: true);
@@ -110,7 +150,12 @@ abstract final class LocalComicLibrary {
     if (FileSystemEntity.isFileSync(source.path)) {
       File(source.path).copySync(partial.path);
     } else {
-      _pack(source.path, partial.path, source.title);
+      try {
+        _pack(source, pages, partial, limits);
+      } catch (_) {
+        if (partial.existsSync()) partial.deleteSync();
+        rethrow;
+      }
     }
     partial.renameSync(target.path);
     return chapter;
@@ -118,13 +163,45 @@ abstract final class LocalComicLibrary {
 
   /// 圖片資料夾打包成不壓縮的 CBZ（圖本來就壓縮過），寬高記進 ComicInfo：
   /// 開這一話時不用把每張圖讀出來量。
-  static void _pack(String dir, String zipPath, String title) {
-    final pages = ComicChapterFiles.listPagesSync(dir);
-    final encoder = ZipFileEncoder()..create(zipPath);
+  static void _pack(
+    LocalComicSource source,
+    List<ComicPage> pages,
+    File partial,
+    ArchiveLimit limits,
+  ) {
+    final info = ArchiveFile.string(
+      ComicChapterFiles.comicInfoName,
+      ComicChapterDownload.comicInfoXml(source.title, [
+        for (final page in pages)
+          if (page.width case final width?)
+            if (page.height case final height?)
+              (width: width, height: height)
+            else
+              null
+          else
+            null,
+      ]),
+    );
+    // 成品還有一個 ComicInfo.xml。用打包時的檔案長度重算，不沿用列圖時的大小。
+    final budget = ArchiveReadBudget(limits);
+    ComicChapterFiles.checkFolderEntry(
+      source.path,
+      info.name,
+      info.size,
+      budget,
+      count: pages.length + 1,
+    );
+    final encoder = ZipFileEncoder()..create(partial.path);
     try {
       for (final page in pages) {
-        final input = InputFileStream(p.join(dir, page.name));
+        final input = InputFileStream(p.join(source.path, page.name));
         try {
+          ComicChapterFiles.checkFolderEntry(
+            source.path,
+            page.name,
+            input.length,
+            budget,
+          );
           encoder.addArchiveFile(
             ArchiveFile.stream(page.name, input)
               ..compression = CompressionType.none,
@@ -133,21 +210,7 @@ abstract final class LocalComicLibrary {
           input.closeSync();
         }
       }
-      encoder.addArchiveFile(
-        ArchiveFile.string(
-          ComicChapterFiles.comicInfoName,
-          ComicChapterDownload.comicInfoXml(title, [
-            for (final page in pages)
-              if (page.width case final width?)
-                if (page.height case final height?)
-                  (width: width, height: height)
-                else
-                  null
-              else
-                null,
-          ]),
-        ),
-      );
+      encoder.addArchiveFile(info);
     } finally {
       encoder.closeSync();
     }

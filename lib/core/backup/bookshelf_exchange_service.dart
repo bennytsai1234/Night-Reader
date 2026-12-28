@@ -2,15 +2,19 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:night_reader/core/backup/book_import.dart';
+import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/download_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
@@ -23,6 +27,7 @@ import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/core/storage/book_cover_storage_service.dart';
+import 'package:night_reader/core/storage/import_text_file.dart';
 import 'package:pool/pool.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -167,49 +172,100 @@ class BookshelfExchangeService {
   Future<File> exportBookshelf({
     List<Book>? books,
     String fileName = 'bookshelf-export.night_reader.json',
+    int maxBytes = maxImportTextFileBytes,
   }) async {
-    final shelfBooks = books ?? await _bookDao.getInBookshelf();
-    final contentDao = _contentDao;
-    final payload = <Map<String, dynamic>>[];
-    final exportedSources = <String>{};
-    for (final book in shelfBooks) {
-      if (book.isLocal) {
-        // 同 Legado：本地書只有書名、作者與顯示的簡介，原檔在這台。
-        final intro = book.getDisplayIntro();
-        payload.add({
-          'name': book.name,
-          'author': book.author,
-          'intro': ?intro,
-        });
-        continue;
-      }
-      final source = book.origin.isNotEmpty && exportedSources.add(book.origin)
-          ? await _sourceDao.getByUrl(book.origin)
-          : null;
-      payload.add({
-        // Legado 照 name、author 找書；書名與作者是書的欄位，一定是字串。
-        ..._pick(book.toJson(), _sharedBookFields),
-        'customCoverUrl': _sharedCoverUrl(book.customCoverUrl),
-        'chapters': [
-          for (final chapter in await _chapterDao.getByBook(book.bookUrl))
-            _pick(chapter.toJson(), _sharedChapterFields),
-        ],
-        // 只帶存好的正文、而且是這本書現在用的書源的（同備份）。
-        'chapterContents': [
-          if (contentDao != null)
-            for (final entry in await contentDao.getEntriesByBookUrls([
-              book.bookUrl,
-            ]))
-              if (entry.isReady && entry.origin == book.origin) entry.toJson(),
-        ],
-        'source': ?source?.toJson(),
-      });
-    }
-
     final file = await AppStoragePaths.shareExportFile(fileName);
-    await _writeJson(file.path, payload);
-    return file;
+    final staging = await file.parent.createTemp('shelf-');
+    final writing = File('${staging.path}/books.json');
+    try {
+      await _writeExport(
+        _bookDao.attachedDatabase,
+        books,
+        _contentDao != null,
+        writing.path,
+        maxBytes.clamp(0, maxImportTextFileBytes),
+      );
+      return await writing.rename(file.path);
+    } finally {
+      try {
+        await staging.delete(recursive: true);
+      } on FileSystemException catch (error) {
+        // 暫存清理會接手，不能蓋掉匯出成敗。
+        AppLog.w('書架分享暫存刪不掉：$error');
+      }
+    }
   }
+
+  // 只把清單和路徑交給背景工作，透過同一個書庫逐批取資料。
+  static Future<void> _writeExport(
+    AppDatabase db,
+    List<Book>? books,
+    bool withContents,
+    String path,
+    int maxBytes,
+  ) => db.computeWithDatabase(
+    connect: AppDatabase.connected,
+    computation: (database) async {
+      final file = File(path).openSync(mode: FileMode.write);
+      try {
+        final output = _ShelfOutput(file, maxBytes);
+        final shelf = books ?? await database.bookDao.getInBookshelf();
+        final exportedSources = <String>{};
+        output.write('[');
+        for (final (i, book) in shelf.indexed) {
+          if (i != 0) output.write(',');
+          if (book.isLocal) {
+            // 本地書只分享書名、作者和顯示的簡介，原檔在這台。
+            output.json({
+              'name': book.name,
+              'author': book.author,
+              'intro': ?book.getDisplayIntro(),
+            });
+            continue;
+          }
+          final source =
+              book.origin.isNotEmpty && exportedSources.add(book.origin)
+              ? await database.bookSourceDao.getByUrl(book.origin)
+              : null;
+          output.startBook({
+            ..._pick(book.toJson(), _sharedBookFields),
+            'customCoverUrl': _sharedCoverUrl(book.customCoverUrl),
+            'source': ?source?.toJson(),
+          });
+          output.write(',"chapters":[');
+          var first = true;
+          await database.chapterDao.readBatches(book.bookUrl, (chapters) {
+            for (final chapter in chapters) {
+              if (!first) output.write(',');
+              output.json(_pick(chapter.toJson(), _sharedChapterFields));
+              first = false;
+            }
+          });
+          output.write('],"chapterContents":[');
+          if (withContents) {
+            first = true;
+            await for (final rows
+                in database.readerChapterContentDao.readyBatches(
+                  {book.bookUrl: book.origin},
+                  batchBytes: 1024 * 1024,
+                  checkEntrySize: output.check,
+                )) {
+              for (final row in rows) {
+                if (!first) output.write(',');
+                output.json(row.toJson());
+                first = false;
+              }
+            }
+          }
+          output.write(']}');
+        }
+        output.write(']');
+        output.flush();
+      } finally {
+        file.closeSync();
+      }
+    },
+  );
 
   static Map<String, dynamic> _pick(
     Map<String, dynamic> json,
@@ -222,15 +278,6 @@ class BookshelfExchangeService {
       url == null || url.startsWith('file://') || url.startsWith('/')
       ? null
       : url;
-
-  /// 在背景 isolate 編碼、寫檔（只帶路徑與內容過去，不帶這個物件的 DAO）。
-  static Future<void> _writeJson(
-    String path,
-    List<Map<String, dynamic>> payload,
-  ) => Isolate.run(
-    () => File(path)
-        .writeAsStringSync(const JsonEncoder.withIndent('  ').convert(payload)),
-  );
 
   Future<void> shareBookshelf({List<Book>? books, String? fileName}) async {
     final file = await exportBookshelf(
@@ -675,4 +722,55 @@ class BookshelfFile {
 
   static bool _looksLikeSource(Map<String, dynamic> json) =>
       json.containsKey('bookSourceUrl') && json.containsKey('bookSourceName');
+}
+
+/// 逐筆編成 UTF-8，連引號、分隔符和跳脫後的長度都算進匯入上限。
+/// 單章特別長時也分段接收，不先建一份可能遠超過限制的字串。
+final class _ShelfOutput implements Sink<List<int>> {
+  _ShelfOutput(this._file, this._remaining);
+
+  final RandomAccessFile _file;
+  final _buffer = BytesBuilder(copy: false);
+  final _encoder = JsonUtf8Encoder(null, null, 4096);
+  int _remaining;
+
+  void check(int bytes) {
+    if (bytes > _remaining) {
+      throw ResourceLimitException(
+        '書架檔超過 ${maxImportTextFileBytes ~/ (1024 * 1024)} MiB，其他裝置無法匯入。',
+      );
+    }
+  }
+
+  void startBook(Map<String, dynamic> fields) {
+    var first = true;
+    for (final entry in fields.entries) {
+      write(first ? '{' : ',');
+      json(entry.key);
+      write(':');
+      json(entry.value);
+      first = false;
+    }
+  }
+
+  void write(String separator) => add(utf8.encode(separator));
+
+  void json(Object? value) => _encoder.startChunkedConversion(this)
+    ..add(value)
+    ..close();
+
+  @override
+  void add(List<int> chunk) {
+    check(chunk.length);
+    _remaining -= chunk.length;
+    _buffer.add(chunk);
+    if (_buffer.length >= 64 * 1024) flush();
+  }
+
+  void flush() {
+    if (_buffer.isNotEmpty) _file.writeFromSync(_buffer.takeBytes());
+  }
+
+  @override
+  void close() {} // 每筆 JSON 結束都會呼叫，整個書架寫完才關檔。
 }

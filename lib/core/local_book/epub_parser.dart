@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
 
 import 'package:night_reader/core/exception/app_exception.dart';
+import 'package:night_reader/core/local_book/epub_chapter_writer.dart';
 import 'package:night_reader/core/local_book/local_book_formats.dart';
 import 'package:night_reader/core/local_book/txt_parser.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
@@ -125,89 +126,23 @@ T _withArchive<T>(
 EpubBookInfo _convert(_Archive archive, String textPath) {
   final package = _Package.read(archive);
   final text = _EpubText(archive, package);
-  final chapters = <LocalChapterRange>[];
+  final List<LocalChapterRange> chapters;
   final temp = File(
     '$textPath.${DateTime.now().microsecondsSinceEpoch}.'
     '${identityHashCode(text)}.tmp',
   );
   temp.parent.createSync(recursive: true);
-  final output = temp.openSync(mode: FileMode.write);
-  var offset = 0;
-  void writeChapter(String title, String content, {required bool isVolume}) {
-    final bytes = utf8.encode(content);
-    output
-      ..writeFromSync(bytes)
-      ..writeByteSync(0x0A);
-    chapters.add((
-      title: title,
-      start: offset,
-      end: offset + bytes.length,
-      isVolume: isVolume,
-    ));
-    offset += bytes.length + 1;
-  }
-
-  // 只有插圖的章（彩頁、插圖頁）不列，圖併到下一章開頭（ADR 0050）。
-  var pendingImages = '';
   try {
-    for (final range in _chapterRanges(package, text)) {
-      var content = text.range(range);
-      text.forgetBefore(range.endSpine);
-      final words = _withoutImages(content).trim();
-      if (words.isEmpty) {
-        if (content.isNotEmpty) {
-          pendingImages = pendingImages.isEmpty
-              ? content
-              : '$pendingImages\n$content';
-        }
-        // 只有卷名的分卷照樣是目錄裡的一列，正文只有卷名；圖留給下一章。
-        if (range.isVolume) {
-          writeChapter(range.title, range.title, isVolume: true);
-        }
-        continue;
+    final writer = EpubChapterWriter(temp);
+    try {
+      for (final range in _chapterRanges(package)) {
+        final title = text.readRange(range, writer.add);
+        writer.finishRange(title, isVolume: range.isVolume);
       }
-      if (pendingImages.isNotEmpty) {
-        content = '$pendingImages\n$content';
-        pendingImages = '';
-      }
-      if (words.length <= TxtParser.maxChapterChars) {
-        writeChapter(range.title, content, isVolume: range.isVolume);
-        continue;
-      }
-      for (final (i, span) in _splitKeepingImages(
-        content,
-        range.title,
-      ).indexed) {
-        writeChapter(
-          span.title,
-          content.substring(span.start, span.end),
-          isVolume: range.isVolume && i == 0,
-        );
-      }
+      chapters = writer.finishBook();
+    } finally {
+      writer.close();
     }
-    if (chapters.isEmpty) throw EpubFormatException('EPUB 裡沒有文字');
-    // 書最後面的插圖頁併到最後一章結尾。上一章後面已經寫了換行，這裡只接
-    // 圖的內容，章節範圍含那個換行（和留著整本再寫時的位置一樣）。
-    if (pendingImages.isNotEmpty) {
-      final pending = utf8.encode(pendingImages);
-      final last = chapters.removeLast();
-      final start = offset;
-      output
-        ..writeFromSync(pending)
-        ..writeByteSync(0x0A);
-      chapters.add((
-        title: last.title,
-        start: last.start,
-        end: start + pending.length,
-        isVolume: last.isVolume,
-      ));
-      offset = start + pending.length + 1;
-    }
-  } finally {
-    output.closeSync();
-  }
-
-  try {
     _extractImages(archive, text.images, textPath);
     temp.renameSync(textPath);
   } catch (_) {
@@ -236,10 +171,6 @@ EpubBookInfo _convert(_Archive archive, String textPath) {
   );
 }
 
-final _imageMarkerPattern = RegExp(r'<img src="[^"]*">');
-
-String _withoutImages(String text) => text.replaceAll(_imageMarkerPattern, '');
-
 /// 正文用到的插圖抽到這本書的插圖資料夾（[BookIllustrationStorage]，
 /// 和轉好的文字檔在同一個書本資料夾）；已經有的不再寫。
 void _extractImages(_Archive archive, Set<String> images, String textPath) {
@@ -261,7 +192,8 @@ void _extractImages(_Archive archive, Set<String> images, String textPath) {
 /// [endFragment] 之前（null 是讀完整個檔案）。
 class _Range {
   const _Range({
-    required this.title,
+    this.title,
+    this.isPreface = false,
     required this.startSpine,
     required this.endSpine,
     this.startFragment,
@@ -269,7 +201,9 @@ class _Range {
     this.isVolume = false,
   });
 
-  final String title;
+  /// 沒有目錄或在第一條目錄之前時，邊讀正文邊找第一個標題。
+  final String? title;
+  final bool isPreface;
   final bool isVolume;
   final int startSpine;
   final String? startFragment;
@@ -279,81 +213,40 @@ class _Range {
 
 /// 照書內目錄切章；目錄第一個條目之前的檔案（版權頁、序）併成一章。
 /// 沒有能用的目錄時一個檔案一章。
-List<_Range> _chapterRanges(_Package package, _EpubText text) {
-  final starts = <_TocStart>[];
+Iterable<_Range> _chapterRanges(_Package package) sync* {
+  _TocEntry? previous;
+  var start = 0;
   for (final entry in package.toc) {
     final spine = package.spineIndexOf(entry.path);
-    if (spine == null) continue;
     // 往回指的條目（附錄指回正文）會讓前後章重疊，不列。
-    if (starts.isNotEmpty && spine < starts.last.spine) continue;
-    starts.add(_TocStart(entry.title, spine, entry.fragment, entry.isVolume));
+    if (spine == null || spine < start) continue;
+    if (previous != null || spine > 0 || entry.fragment != null) {
+      yield _Range(
+        title: previous?.title,
+        isPreface: previous == null,
+        isVolume: previous?.isVolume ?? false,
+        startSpine: start,
+        startFragment: previous?.fragment,
+        endSpine: entry.fragment == null ? spine - 1 : spine,
+        endFragment: entry.fragment,
+      );
+    }
+    previous = entry;
+    start = spine;
   }
-
-  if (starts.isEmpty) {
-    return [
-      for (var i = 0; i < package.spine.length; i++)
-        _Range(
-          title: text.documentTitle(i) ?? '第 ${i + 1} 章',
-          startSpine: i,
-          endSpine: i,
-        ),
-    ];
-  }
-
-  final first = starts.first;
-  if (first.spine > 0 || first.fragment != null) {
-    final frontEnd = first.fragment == null ? first.spine - 1 : first.spine;
-    final title = [for (var i = 0; i <= frontEnd; i++) i]
-        .map(text.documentTitle)
-        .nonNulls
-        .firstOrNull;
-    starts.insert(
-      0,
-      _TocStart(
-        title == null || title == package.title ? '前言' : title,
-        0,
-        null,
-      ),
+  if (previous == null) {
+    for (var i = 0; i < package.spine.length; i++) {
+      yield _Range(startSpine: i, endSpine: i);
+    }
+  } else {
+    yield _Range(
+      title: previous.title,
+      isVolume: previous.isVolume,
+      startSpine: start,
+      startFragment: previous.fragment,
+      endSpine: package.spine.length - 1,
     );
   }
-
-  final last = package.spine.length - 1;
-  return [
-    for (var i = 0; i < starts.length; i++)
-      if (i + 1 < starts.length)
-        _Range(
-          title: starts[i].title,
-          startSpine: starts[i].spine,
-          startFragment: starts[i].fragment,
-          endSpine: starts[i + 1].fragment == null
-              ? starts[i + 1].spine - 1
-              : starts[i + 1].spine,
-          endFragment: starts[i + 1].fragment,
-          isVolume: starts[i].isVolume,
-        )
-      else
-        _Range(
-          title: starts[i].title,
-          startSpine: starts[i].spine,
-          startFragment: starts[i].fragment,
-          endSpine: last,
-          isVolume: starts[i].isVolume,
-        ),
-  ];
-}
-
-class _TocStart {
-  const _TocStart(
-    this.title,
-    this.spine,
-    this.fragment, [
-    this.isVolume = false,
-  ]);
-
-  final String title;
-  final int spine;
-  final String? fragment;
-  final bool isVolume;
 }
 
 class _TocEntry {
@@ -641,7 +534,7 @@ class _EpubText {
 
   final _Archive _archive;
   final _Package _package;
-  final Map<int, dom.Document?> _documents = {};
+  ({int spine, dom.Document document})? _shared;
 
   /// 正文用到的插圖（EPUB 裡的路徑），轉完抽出來（[_extractImages]）。
   final Set<String> images = {};
@@ -713,36 +606,37 @@ class _EpubText {
     'video',
   };
 
-  String range(_Range range) {
-    final buffer = StringBuffer();
+  String readRange(_Range range, void Function(String) add) {
+    var title = range.title;
     // 結束在開始之前是空範圍（卷名和第一章指向同一個檔案），不讀。
     final last = math.min(range.endSpine, _package.spine.length - 1);
     for (var spine = range.startSpine; spine <= last; spine++) {
-      final body = _document(spine)?.body;
+      final document = _document(spine);
+      if (document == null) continue;
+      title ??= _documentTitle(document);
+      final body = document.body;
       if (body == null) continue;
       final startId = spine == range.startSpine ? range.startFragment : null;
       final stopId = spine == range.endSpine ? range.endFragment : null;
+      if (stopId != null) _shared = (spine: spine, document: document);
       // 錨點在檔案裡找不到時當作沒有錨點：從頭讀、讀到尾。
       _TextWalker(
-        buffer,
-        startId: startId != null && _hasId(body, startId) ? startId : null,
-        stopId: stopId != null && _hasId(body, stopId) ? stopId : null,
-        imageMarker: (href) => _imageMarker(spine, href),
-      ).walk(body);
-      buffer.write('\n');
+          add,
+          startId: startId != null && _hasId(body, startId) ? startId : null,
+          stopId: stopId != null && _hasId(body, stopId) ? stopId : null,
+          imageMarker: (href) => _imageMarker(spine, href),
+        )
+        ..walk(body)
+        ..endBlock();
     }
-    return buffer
-        .toString()
-        .split('\n')
-        .map((line) => line.trim())
-        .where((line) => line.isNotEmpty)
-        .join('\n');
+    if (range.isPreface && (title == null || title == _package.title)) {
+      return '前言';
+    }
+    return title ?? '第 ${range.startSpine + 1} 章';
   }
 
-  /// 第 [spine] 個檔案的第一個標題或 `<title>`，給沒有目錄條目的章節當章名。
-  String? documentTitle(int spine) {
-    final document = _document(spine);
-    if (document == null) return null;
+  /// 檔案的第一個標題或 `<title>`，給沒有目錄條目的章節當章名。
+  String? _documentTitle(dom.Document document) {
     for (final selector in const ['h1', 'h2', 'h3', 'title']) {
       final element = document.querySelector(selector);
       final title = element == null ? '' : _collapse(element.text);
@@ -751,28 +645,26 @@ class _EpubText {
     return null;
   }
 
-  /// 切章時只往後走，前面的檔案不會再用到。
-  void forgetBefore(int spine) {
-    _documents.removeWhere((index, _) => index < spine);
-  }
-
+  /// 目錄只往後走；只有錨點切在同一檔時才會再用到它。
   dom.Document? _document(int spine) {
-    return _documents.putIfAbsent(spine, () {
-      final data = _archive.bytes(_package.spine[spine]);
-      return data == null ? null : _parseHtml(data);
-    });
+    final shared = _shared;
+    _shared = null;
+    if (shared != null && shared.spine == spine) return shared.document;
+    final data = _archive.bytes(_package.spine[spine]);
+    return data == null ? null : _parseHtml(data);
   }
 }
 
 class _TextWalker {
   _TextWalker(
-    this._buffer, {
+    this._add, {
     required this.startId,
     required this.stopId,
     required this.imageMarker,
   }) : _started = startId == null;
 
-  final StringBuffer _buffer;
+  final void Function(String) _add;
+  final _buffer = StringBuffer();
   final String? startId;
   final String? stopId;
 
@@ -781,6 +673,22 @@ class _TextWalker {
   bool _started;
   bool _stopped = false;
   int _preDepth = 0;
+
+  /// 一段一行，略過空行。`pre` 裡原有的換行也保留。
+  void endBlock() {
+    if (_buffer.isEmpty) return;
+    final text = _buffer.toString();
+    _buffer.clear();
+    // 一起交出同一段裡的換行，避免切開路徑含換行的插圖標記。
+    final content = text.contains('\n')
+        ? text
+              .split('\n')
+              .map((line) => line.trim())
+              .where((line) => line.isNotEmpty)
+              .join('\n')
+        : text.trim();
+    if (content.isNotEmpty) _add(content);
+  }
 
   void walk(dom.Node node) {
     if (_stopped) return;
@@ -821,13 +729,17 @@ class _TextWalker {
             .where((e) => '${e.key}' == 'xlink:href' || '${e.key}' == 'href')
             .firstOrNull
             ?.value;
-        if (href != null) _buffer.write('\n${imageMarker(href)}\n');
+        if (href != null) {
+          endBlock();
+          _buffer.write(imageMarker(href));
+          endBlock();
+        }
       }
       return;
     }
     if (_EpubText._skippedTags.contains(tag)) return;
     final block = _EpubText._blockTags.contains(tag);
-    if (block && _started) _buffer.write('\n');
+    if (block && _started) endBlock();
     if (tag == 'pre') _preDepth++;
     for (final child in node.nodes) {
       walk(child);
@@ -835,7 +747,7 @@ class _TextWalker {
     if (tag == 'pre') _preDepth--;
     if (!_started) return;
     if (block) {
-      _buffer.write('\n');
+      endBlock();
     } else if (tag == 'td' || tag == 'th') {
       _buffer.write(' ');
     }
@@ -950,37 +862,3 @@ const _voidTags = {
   'track',
   'wbr',
 };
-
-/// 太長的一章照拿掉插圖標記後的字切（[TxtParser.splitEpubChapter]），再把切點對回
-/// [content]：標記不算字、不會被切開，切點和沒有插圖時一樣，舊的閱讀進度
-/// 與書籤不錯位。切點前的圖歸前一塊，第一個字之前的圖歸第一塊。
-List<({String title, int start, int end})> _splitKeepingImages(
-  String content,
-  String title,
-) {
-  final plain = StringBuffer();
-  // 拿掉標記後第 i 個字在 [content] 裡的位置；最後一個是 content 的結尾。
-  final offsets = <int>[];
-  var cursor = 0;
-  void keep(int end) {
-    for (var i = cursor; i < end; i += 1) {
-      offsets.add(i);
-    }
-    plain.write(content.substring(cursor, end));
-  }
-
-  for (final match in _imageMarkerPattern.allMatches(content)) {
-    keep(match.start);
-    cursor = match.end;
-  }
-  keep(content.length);
-  offsets.add(content.length);
-  return [
-    for (final span in TxtParser.splitEpubChapter(plain.toString(), title))
-      (
-        title: span.title,
-        start: span.start == 0 ? 0 : offsets[span.start],
-        end: offsets[span.end],
-      ),
-  ];
-}

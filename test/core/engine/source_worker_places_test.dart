@@ -93,6 +93,50 @@ void main() {
     await GetIt.instance.reset();
   });
 
+  test('常駐書源工作閒置就停止檢查，同一條上還有工作就繼續守著', () async {
+    final timers = <Timer>[];
+    final active = timers.where((timer) => timer.isActive);
+    await runZoned(
+      () async {
+        SourceIsolate.enabled = true;
+        addTearDown(() async {
+          await SourceIsolate.stop();
+          SourceIsolate.enabled = false;
+        });
+        SourceIsolate.start(database: Future.value(databaseIsolate));
+        for (var i = 0; i < SourceIsolate.workerCount; i++) {
+          expect(await SourceIsolate.run(_done), 1);
+        }
+        // 直接查是否仍排著下一次檢查，不用真的等五秒。
+        expect(active, isEmpty);
+
+        final cancel = CancelToken();
+        final held = SourceIsolate.run(
+          _untilStopped,
+          affinity: '同一條',
+          cancelToken: cancel,
+        );
+        await expectLater(
+          SourceIsolate.run(_failed, affinity: '同一條'),
+          throwsStateError,
+        );
+        expect(active, hasLength(1));
+        cancel.cancel();
+        expect(await held, '已停止');
+        expect(active, isEmpty);
+        expect(await SourceIsolate.run(_done, affinity: '同一條'), 1);
+        expect(active, isEmpty);
+      },
+      zoneSpecification: ZoneSpecification(
+        createPeriodicTimer: (self, parent, zone, duration, callback) {
+          final timer = parent.createPeriodicTimer(zone, duration, callback);
+          if (duration == SourceWorker.watchdogInterval) timers.add(timer);
+          return timer;
+        },
+      ),
+    );
+  });
+
   group('temporary workers that have not exited yet', () {
     late int cap;
     late Duration grace;

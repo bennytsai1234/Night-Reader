@@ -2,12 +2,11 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
-import 'package:drift/drift.dart' show DriftWrappedException;
-import 'package:drift/native.dart' show SqliteException;
 import 'package:night_reader/core/download/audio_chapter_download.dart';
 import 'package:night_reader/core/engine/js/jsoup/jsoup_bridge.dart';
 import 'package:night_reader/core/engine/source_isolate/isolate_channel.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/network/cloudflare.dart';
 import 'package:night_reader/core/source/source_interaction.dart';
 
@@ -88,9 +87,7 @@ final class DownloadFailure implements Exception {
       FormatException() => sourceBroken(part),
       AudioDownloadRefused(:final message) => DownloadFailure('不能下載', message),
       FileSystemException(:final osError) when _noSpace(osError) => noSpace,
-      FileSystemException() ||
-      SqliteException() ||
-      DriftWrappedException() => saveFailed,
+      _ when isStorageFailure(error) => saveFailed,
       // 錯誤從別的 isolate 只帶回文字：先看是不是上面那幾種說法。
       IsolateTaskError(:final message) => _fromText(message, part),
       _ => appError,

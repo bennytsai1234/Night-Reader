@@ -1,5 +1,6 @@
 // 手機沒有網路時開書：說明原因，連上後替讀者重試正在看的這一章一次。
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
@@ -34,7 +35,9 @@ void main() {
       reachable: reachable,
     );
     await tester.runAsync(() async {
-      await setUpApp();
+      // 書架下載在離線時也會等連線，和閱讀器共用同一個系統通知。
+      // 暫停背景下載才能單獨驗證閱讀器離開時已取消登記。
+      await setUpApp(prefs: {PreferKey.downloadsPausedAll: true});
       await seedLibrary(withContent: withContent);
       if (!withToc) {
         final books = await getIt<BookDao>().getInBookshelf();
@@ -123,15 +126,17 @@ void main() {
 
   testWidgets('連上時已經離開閱讀器：不重試', (tester) async {
     await openBook(tester);
+    expect(phone.calls, ['watch']);
     await tester.tap(find.byTooltip('返回').hitTestable());
     await rest(tester);
     expect(find.byType(ReaderPage), findsNothing);
+    expect(phone.calls, ['watch', 'unwatch'], reason: '離開後不再聽網路');
     final requests = site.requests;
     await phone.change(true);
     await rest(tester);
     await rest(tester);
     expect(site.requests, requests);
-    expect(phone.calls.last, 'unwatch', reason: '離開後不再聽網路');
+    expect(phone.calls, ['watch', 'unwatch'], reason: '連上後也不重新登記');
     await tearDownApp(tester);
   });
 

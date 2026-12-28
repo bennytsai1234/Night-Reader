@@ -8,6 +8,7 @@ import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:provider/provider.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:night_reader/core/platform/app_permission_service.dart';
+import 'package:night_reader/core/storage/book_asset_cleanup.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -100,7 +101,9 @@ class _ChangeCoverSheetState extends State<_ChangeCoverSheetBody> {
       }
       final image = await _picker.pickImage(source: ImageSource.gallery);
       if (image == null || !mounted) return;
-      await applyCoverFromSheet(context, 'file://${image.path}');
+      final detail = context.read<BookDetailProvider>();
+      await applyCoverFromSheet(context, Uri.file(image.path).toString());
+      await BookAssetCleanup.releasePickerCopy(image.path, detail.book);
     } catch (e) {
       if (mounted) {
         AppNotice.of(context).show(failureMessage('選取圖片', e));

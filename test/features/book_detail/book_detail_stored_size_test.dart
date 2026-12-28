@@ -149,7 +149,7 @@ void main() {
         await BookChapterFiles.save(
           book,
           chapters[9],
-          '.cbz',
+          type == BookType.audio ? '.mp3' : '.cbz',
           (partial) => partial.writeAsBytes(List.filled(11, 1)),
         );
       }
@@ -184,6 +184,7 @@ void main() {
       if (hasFiles) bytes += await BookChapterFiles.sizeOf(book);
       // 第 1、4、5、6、12 章；卷名與舊目錄的只算大小。
       expect(status.storedChapterCount, hasFiles ? 6 : 5);
+      expect(status.completeCount, hasFiles ? 1 : 5);
       expect(status.contentBytes, bytes);
       // 卷名與付費還沒買的不匯出。
       expect(status.exportableChapterCount, 10);

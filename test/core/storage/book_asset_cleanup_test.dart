@@ -1,0 +1,181 @@
+import 'dart:io';
+
+import 'package:drift/native.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/database/app_database.dart';
+import 'package:night_reader/core/local_book/local_book_service.dart';
+import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/storage/app_storage_paths.dart';
+import 'package:night_reader/core/storage/book_asset_cleanup.dart';
+import 'package:night_reader/core/storage/book_cover_storage_service.dart';
+import 'package:night_reader/core/storage/books_in_use.dart';
+import 'package:path/path.dart' as p;
+
+void main() {
+  late Directory root;
+  late AppDatabase db;
+  late BookAssetCleanup cleanup;
+
+  setUp(() async {
+    db = AppDatabase.forTesting(NativeDatabase.memory());
+    root = await Directory.systemTemp.createTemp('book_assets');
+    AppStoragePaths.useRoots((
+      documents: p.join(root.path, 'docs'),
+      support: p.join(root.path, 'support'),
+      temporary: p.join(root.path, 'cache'),
+    ));
+    cleanup = BookAssetCleanup(db.bookDao);
+  });
+  tearDown(() async {
+    await db.close();
+    await root.delete(recursive: true);
+  });
+
+  Future<File> asset(Book book, String path) async {
+    final dir = await AppStoragePaths.bookAssetDir(
+      BookCoverStorageService.bookStorageKey(book),
+    );
+    final file = File(p.join(dir.path, path));
+    await file.create(recursive: true);
+    return file.writeAsString('保留的內容');
+  }
+
+  test('只回收無主的受管舊資料夾，更新或引用中的附件及不明檔案留著', () async {
+    final gone = await asset(Book(bookUrl: 'gone'), 'chapters/${'1' * 40}.mp3');
+    final book = Book(bookUrl: 'active', isInBookshelf: true);
+    final owned = await asset(book, 'chapters/${'2' * 40}.mp3');
+    final linked = await asset(
+      Book(bookUrl: 'old'),
+      'custom-cover-${'c' * 40}.png',
+    );
+    final unused = await asset(book, 'custom-cover-${'d' * 40}.jpg');
+    final unknown = await asset(Book(bookUrl: 'unknown'), 'notes.txt');
+    final defaultCover = await asset(book, 'cover-${'e' * 40}.jpg');
+    book.customCoverLocalPath = linked.path;
+    await db.bookDao.upsert(book);
+    final later = DateTime.now().add(const Duration(days: 2));
+    await cleanup.sweep();
+    expect(await gone.exists(), isTrue);
+    final holder = BooksInUse.hold('open');
+    try {
+      await cleanup.sweep(now: later);
+      expect(await gone.exists(), isTrue);
+    } finally {
+      holder.release();
+    }
+    final owner = Object();
+    await LocalBookService.claimPlace(p.join(root.path, 'joining'), owner);
+    try {
+      await cleanup.sweep(now: later);
+      expect(await gone.exists(), isTrue);
+    } finally {
+      LocalBookService.releasePlaces(owner);
+    }
+    await cleanup.sweep(now: later);
+    await cleanup.sweep(now: later);
+    expect(await gone.exists(), isFalse);
+    expect(await unused.exists(), isFalse);
+    for (final file in [owned, linked, unknown, defaultCover]) {
+      expect(await file.readAsString(), '保留的內容');
+    }
+  });
+
+  test('舊書附件裡有捷徑時不跟到外面，也不動這份資料夾', () async {
+    final book = Book(bookUrl: 'old');
+    final file = await asset(book, 'chapters/${'1' * 40}.cbz');
+    final outside = await File(p.join(root.path, 'picture'))
+        .writeAsString('相片');
+    await Link(p.join(file.parent.path, 'link')).create(outside.path);
+    await cleanup.sweep(now: DateTime.now().add(const Duration(days: 2)));
+    expect(await outside.readAsString(), '相片');
+    expect(await file.exists(), isTrue);
+  }, skip: Platform.isWindows);
+
+  test('只回收選圖回傳的暫存，保留相簿原圖、同目錄其他檔和沒有存成功的選圖', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final cache = await AppStoragePaths.temporaryDir();
+    final album = await Directory(p.join(root.path, 'album')).create();
+    final saved = await asset(
+      Book(bookUrl: 'book'),
+      'custom-cover-${'5' * 40}.jpg',
+    );
+    final picker = await Directory(
+      p.join(cache.path, 'fe31c277-7fc2-4e7b-9797-4b4ddc44aa0d'),
+    ).create(recursive: true);
+    final picked = await File(p.join(picker.path, 'photo.png'))
+        .writeAsString('暫存');
+    final other = await File(p.join(picker.path, 'other.jpg'))
+        .writeAsString('保留');
+    final original = await File(p.join(album.path, 'photo.png'))
+        .writeAsString('原圖');
+    final book = Book(bookUrl: 'book', customCoverUrl: picked.uri.toString());
+    await BookAssetCleanup.releasePickerCopy(picked.path, book);
+    expect(await picked.exists(), isTrue);
+    book.customCoverLocalPath = saved.path;
+    await BookAssetCleanup.releasePickerCopy(picked.path, book);
+    expect(await picked.exists(), isFalse);
+    expect(await other.exists(), isTrue);
+    book.customCoverUrl = original.uri.toString();
+    await BookAssetCleanup.releasePickerCopy(original.path, book);
+    expect(await original.readAsString(), '原圖');
+    expect(await saved.exists(), isTrue);
+  });
+
+  test('iPhone 選圖只刪這次回傳的專用暫存，其他檔案留著', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final saved = await asset(
+      Book(bookUrl: 'book'),
+      'custom-cover-${'7' * 40}.jpg',
+    );
+    final book = Book(bookUrl: 'book', customCoverLocalPath: saved.path);
+    for (final name in [
+      'image_picker_${p.basename(root.path)}.jpg',
+      '${p.basename(root.path)}.jpg',
+    ]) {
+      final temp = File(p.join(Directory.systemTemp.path, name));
+      await temp.create(exclusive: true);
+      addTearDown(() async {
+        if (await temp.exists()) await temp.delete();
+      });
+      book.customCoverUrl = temp.uri.toString();
+      await BookAssetCleanup.releasePickerCopy(temp.path, book);
+      expect(await temp.exists(), !name.startsWith('image_picker_'));
+    }
+  });
+  test('轉換電子書被關掉，只清過期中間檔，已轉好的正文、索引和更新紀錄保留', () async {
+    final book = Book(bookUrl: 'epub', origin: 'local', isInBookshelf: true);
+    await db.bookDao.upsert(book);
+    final files = [
+      for (final name in [
+        'epub-text.txt.1000.23.tmp',
+        'epub-text.txt.1000.23.tmp.prefix.tmp',
+        'epub-text.txt.1000.23.tmp.blank.tmp',
+        '.update/epub-chapters.json.1001.3.tmp',
+      ])
+        await asset(book, name),
+    ];
+    final keep = [
+      for (final name in [
+        'epub-text.txt',
+        'epub-chapters.json',
+        'note.tmp',
+        '.update/epub-text.txt',
+      ])
+        await asset(book, name),
+    ];
+    await cleanup.sweep();
+    for (final file in files) {
+      expect(await file.exists(), isTrue);
+    }
+    await cleanup.sweep(now: DateTime.now().add(const Duration(days: 2)));
+    for (final file in files) {
+      expect(await file.exists(), isFalse);
+    }
+    for (final file in keep) {
+      expect(await file.exists(), isTrue);
+    }
+  });
+}

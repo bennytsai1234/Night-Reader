@@ -67,6 +67,77 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
     return rows.map(_entryOf).toList();
   }
 
+  /// 備份與分享只讀書架上同一書源的離線正文。先讀長度再分批取文，不把整個
+  /// 書架的正文一起搬出資料庫。用鍵往後翻，不受中途移出其他書影響。
+  Stream<List<ReaderChapterContentEntry>> readyBatches(
+    Map<String, String> shelfOrigins, {
+    required int batchBytes,
+    void Function(int bytes)? checkEntrySize,
+  }) async* {
+    if (shelfOrigins.isEmpty) return;
+    // 書架分享按書輸出，直接用這本書的索引，避免每本都重掃整個書架。
+    final book = shelfOrigins.length == 1 ? shelfOrigins.entries.single : null;
+    String? after;
+    while (true) {
+      final sizes = await customSelect(
+        '''
+        SELECT contentKey, bookUrl, origin, octet_length(content) AS bytes
+        FROM reader_chapter_contents
+        WHERE status = ? ${book == null ? '' : 'AND bookUrl = ? AND origin = ?'}
+          ${after == null ? '' : 'AND contentKey > ?'}
+        ORDER BY contentKey LIMIT 256
+        ''',
+        variables: [
+          Variable.withInt(ReaderChapterContentStatus.ready.code),
+          if (book != null) ...[
+            Variable.withString(book.key),
+            Variable.withString(book.value),
+          ],
+          if (after != null) Variable.withString(after),
+        ],
+        readsFrom: {readerChapterContents},
+      ).get();
+      if (sizes.isEmpty) return;
+      after = sizes.last.read<String>('contentKey');
+      final keys = <String>[];
+      var bytes = 0;
+      for (final row in sizes) {
+        if (shelfOrigins[row.read<String>('bookUrl')] !=
+            row.read<String>('origin')) {
+          continue;
+        }
+        final size = row.readNullable<int>('bytes') ?? 0;
+        if (keys.isNotEmpty && bytes + size > batchBytes) {
+          yield await _readyEntries(keys, shelfOrigins);
+          keys.clear();
+          bytes = 0;
+        }
+        checkEntrySize?.call(size);
+        keys.add(row.read<String>('contentKey'));
+        bytes += size;
+      }
+      if (keys.isNotEmpty) yield await _readyEntries(keys, shelfOrigins);
+      if (sizes.length < 256) return;
+    }
+  }
+
+  Future<List<ReaderChapterContentEntry>> _readyEntries(
+    List<String> keys,
+    Map<String, String> shelfOrigins,
+  ) async {
+    final rows =
+        await (select(readerChapterContents)..where(
+              (t) =>
+                  t.contentKey.isIn(keys) &
+                  t.status.equals(ReaderChapterContentStatus.ready.code),
+            ))
+            .get();
+    return [
+      for (final row in rows)
+        if (shelfOrigins[row.bookUrl] == row.origin) _entryOf(row),
+    ];
+  }
+
   Future<void> upsertEntry(ReaderChapterContentEntry entry) {
     return saveContent(
       contentKey: entry.contentKey,
@@ -264,11 +335,54 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
     );
   }
 
+  /// 一對一確認改址的章，和目錄在同一筆交易改鍵。新網址若已有完整正文
+  /// 就沿用；空白或下載失敗不能蓋過舊網址的離線內容。不把大段正文讀回來。
+  Future<void> moveChapters({
+    required String origin,
+    required String bookUrl,
+    required Map<String, ({String url, int index})> moved,
+  }) async {
+    if (moved.isEmpty) return;
+    String key(String url) =>
+        contentKey(origin: origin, bookUrl: bookUrl, chapterUrl: url);
+    final ready = ReaderChapterContentStatus.ready.code;
+    await batch((b) {
+      for (final move in moved.entries) {
+        final old = key(move.key);
+        final next = key(move.value.url);
+        b.customStatement(
+          '''
+          DELETE FROM reader_chapter_contents WHERE contentKey = ?
+          AND EXISTS (SELECT 1 FROM reader_chapter_contents
+            WHERE contentKey = ? AND status = ?
+            AND length(trim(content, ?)) > 0)
+        ''',
+          [old, next, ready, _trimmedByDart],
+        );
+        b.customStatement(
+          '''
+          UPDATE OR REPLACE reader_chapter_contents
+          SET contentKey = ?, chapterUrl = ?, chapterIndex = ?
+          WHERE contentKey = ? AND status = ? AND length(trim(content, ?)) > 0
+        ''',
+          [next, move.value.url, move.value.index, old, ready, _trimmedByDart],
+        );
+      }
+    });
+    notifyUpdates({
+      TableUpdate.onTable(readerChapterContents, kind: UpdateKind.update),
+    });
+  }
+
   /// 書源換了網址（[from] → [to]）：已存的正文改記新網址，鍵（[contentKey]
   /// 含書源網址）跟著重算，已下載的章節照樣讀得到。新鍵已經有一筆時以搬過去
   /// 的這筆為準；例外是搬過去的是抓取失敗的紀錄、新鍵那筆是已存好的正文
   /// （不是失敗紀錄）：好的正文留著，搬過去的失敗紀錄丟掉。
   Future<void> moveOrigin(String from, String to) async {
+    await customStatement(
+      'UPDATE OR REPLACE chapter_file_moves SET origin = ? WHERE origin = ?',
+      [to, from],
+    );
     final rows =
         await (selectOnly(readerChapterContents)
               ..addColumns([

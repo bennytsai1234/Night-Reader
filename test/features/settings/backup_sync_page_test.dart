@@ -296,9 +296,18 @@ void main() {
         'replaceRules.json': '[{',
       });
 
-      await restore(tester, path, '匯入replaceRules.json失敗：部分資料已還原，重新啟動 App 後生效');
+      await restore(tester, path, '匯入替換規則失敗：其餘重啟後生效');
 
       expect(player.checked.isCompleted, isTrue);
+    });
+
+    testWidgets('正文讀不出來時用讀者看得懂的名稱提示', (tester) async {
+      final path = zip('broken-text.zip', {
+        'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
+        'bookSources.json': '[]',
+        'readerChapterContents.json': '[{',
+      });
+      await restore(tester, path, '匯入離線正文失敗：其餘重啟後生效');
     });
 
     testWidgets('還原途中出錯：照樣叫播放器檢查', (tester) async {

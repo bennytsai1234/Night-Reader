@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:drift/drift.dart' show TableInfo, TableUpdateQuery;
 import 'package:flutter/foundation.dart';
@@ -924,10 +923,8 @@ class SyncService {
       if (plan.upload case final upload?) {
         // 兩台各自沒超限、合併後卻超過：不能把別台讀不回來的檔寫上去，
         // 也不動上次同步的基準，讓這一類照失敗處理。
-        if (_exceedsSyncFileLimit(upload, _maxDataFileBytes)) {
-          throw SyncStoreException.file(
-            SyncLimits.mergedTooLargeMessage(_maxDataFileBytes),
-          );
+        if (_maxDataFileBytes < store.maxDataFileBytes) {
+          SyncLimits.checkDataFile(upload, _maxDataFileBytes);
         }
         try {
           // 試到最後一次仍被別台搶先，就不再比版本直接寫：寧可蓋掉別台
@@ -983,14 +980,6 @@ class SyncService {
 
   static String? _printOf(SyncFingerprint fingerprint, SyncRecord? record) =>
       record == null ? null : fingerprint(record);
-
-  /// 合併後的同步檔會不會超過上限。UTF-8 的位元組數不會比 UTF-16 code unit
-  /// 少，先用字串長度擋掉明顯太大的，再編碼算準確的；正常大小的檔只多一次
-  /// 編碼。
-  static bool _exceedsSyncFileLimit(String content, int limit) {
-    if (content.length > limit) return true;
-    return utf8.encode(content).length > limit;
-  }
 
   /// 閱讀器開書、App 回到前景時抓這本書的雲端進度（整次同步不改開著的
   /// 書）：比這台的新才傳回，否則 null。連不上、沒設定同步空間也是 null，

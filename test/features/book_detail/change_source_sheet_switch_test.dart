@@ -1,8 +1,13 @@
 import 'dart:async';
+import 'dart:io';
+
+import 'package:drift/isolate.dart';
+import 'package:drift/native.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
+import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/search_book_dao.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
@@ -178,6 +183,56 @@ void main() {
     expect(outcome.success, isFalse);
     expect(find.byType(ChangeSourceSheet), findsOneWidget);
 
+    await dismiss(tester);
+    expect(await shown, isNull);
+  });
+
+  testWidgets('換源前寫進度失敗時原書不動，面板說明原因，空間恢復後可以重試', (tester) async {
+    var allowWrite = false;
+    final shown = await open(tester, (_, _) async {
+      if (!allowWrite) {
+        throw const FileSystemException('No space left on device');
+      }
+      return prepared;
+    });
+    final outcome = await select(tester);
+    expect(outcome.success, isFalse);
+    expect(outcome.message, '換源失敗：讀寫檔案失敗');
+    expect(find.byType(ChangeSourceSheet), findsOneWidget);
+    allowWrite = true;
+    expect((await select(tester)).success, isTrue);
+    await dismiss(tester);
+    expect(await shown, same(prepared));
+  });
+
+  testWidgets('實際書庫拒絕寫入時留在換源清單，不把這次當成已換好', (tester) async {
+    final error = await tester.runAsync(() async {
+      final isolate = await DriftIsolate.spawn(NativeDatabase.memory);
+      final db = AppDatabase.connected(await isolate.connect());
+      try {
+        await db.customStatement('PRAGMA query_only = ON');
+        await db.bookDao.upsert(book);
+      } catch (error) {
+        return error;
+      } finally {
+        await db.close();
+        await isolate.shutdownAll();
+      }
+      fail('唯讀書庫不應能寫入');
+    });
+    expect(error, isNotNull);
+    final shown = await open(tester, (_, _) async => throw error!);
+    final outcome = await select(tester);
+    expect(outcome.success, isFalse);
+    expect(outcome.message, '換源失敗：資料庫存取失敗');
+    await dismiss(tester);
+    expect(await shown, isNull);
+  });
+
+  testWidgets('其他程式錯誤仍往外報，沒有被當成換源失敗', (tester) async {
+    final bug = StateError('wrong state');
+    final shown = await open(tester, (_, _) async => throw bug);
+    await expectLater(select(tester), throwsA(same(bug)));
     await dismiss(tester);
     expect(await shown, isNull);
   });

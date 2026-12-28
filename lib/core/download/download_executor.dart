@@ -19,6 +19,7 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/download_task.dart';
+import 'package:night_reader/core/network/device_network.dart';
 import 'package:night_reader/core/engine/app_event_bus.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/storage/book_chapter_files.dart';
@@ -173,9 +174,11 @@ Future<DownloadPlan> _planDownload(
     if (source == null) throw DownloadFailure.sourceBroken(DownloadPart.toc);
     final revision = await getIt<BookDao>().revisionOf(task.bookUrl);
     try {
+      // 補進去的目錄下次會直接沿用，缺了任何一頁都等重試再存。
       chapters = await BookSourceService().getChapterList(
         source,
         book,
+        requireComplete: true,
         cancelToken: cancelToken,
       );
     } on DioException catch (error) {
@@ -404,7 +407,7 @@ Future<Set<String>> downloadedComicChapterUrls(
 mixin DownloadExecutor on DownloadBase, DownloadScheduler {
   @override
   Future<void> processTask(DownloadTask task) async {
-    if (isTaskRetiring(task.bookUrl)) return;
+    if (isPaused || isTaskRetiring(task.bookUrl)) return;
     beginTaskActivity(task.bookUrl);
     final cancelToken = beginRun(task.bookUrl);
     activeTaskUrls.add(task.bookUrl);
@@ -426,6 +429,11 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
         failureOf: task,
       );
       update();
+      if (cancelToken.cancelError case final cancelled?) throw cancelled;
+      if (isPaused || !task.isDownloading) {
+        stoppedEarly = true;
+        return;
+      }
       final plan = await planDownloadInSourceIsolate(
         task,
         cancelToken: cancelToken,
@@ -456,6 +464,7 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
       }
       var poolCount = 0;
       var consecutiveFailures = 0;
+      Object? progressError;
       // 有一章結束時叫醒等名額或等收尾的地方。
       Completer<void>? chapterEnded;
       void endChapter() {
@@ -470,7 +479,7 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
         // 連續好幾章都失敗多半是書源壞了：整個任務先記為失敗，不把剩下的
         // 章節一章章打完（書架自動下載何時再試見 ADR 0008）。
         if (consecutiveFailures >= _maxConsecutiveFailures) break;
-        if (!await _mayContinue(task, cancelToken)) {
+        if (!_mayContinue(task, cancelToken)) {
           stoppedEarly = true;
           break;
         }
@@ -479,11 +488,12 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
           await Future.any<Object?>([nextChapterEnd(), cancelToken.whenCancel]);
         }
         // 等名額期間可能被暫停或退役，開抓前再看一次。
-        if (!await _mayContinue(task, cancelToken)) {
+        if (!_mayContinue(task, cancelToken)) {
           stoppedEarly = true;
           break;
         }
 
+        if (progressError != null) break;
         poolCount++;
         unawaited(() async {
           // 每章不論怎麼結束都只放掉一次名額：名額提早歸零的話，退役會在
@@ -524,15 +534,18 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
             }
             task.currentChapterIndex = chapter.index;
             task.lastUpdateTime = DateTime.now().millisecondsSinceEpoch;
-            unawaited(
-              downloadDao.updateProgress(
+            try {
+              await downloadDao.updateProgress(
                 task.bookUrl,
                 currentChapterIndex: chapter.index,
                 successCount: task.successCount,
                 errorCount: task.errorCount,
                 failureOf: result.success ? null : task,
-              ),
-            );
+              );
+            } catch (error) {
+              // 先等在途章節收尾，再交給整輪的失敗處理。
+              progressError ??= error;
+            }
             update();
           } finally {
             endChapter();
@@ -546,9 +559,8 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
 
       // 被停下的一輪（最後一批章節已送出、迴圈照常走完時也一樣）不結算：
       // 狀態留給停下它的那一方（退役刪掉任務、書源改網址放行後排回去）。
-      if (!stoppedEarly &&
-          !cancelToken.isCancelled &&
-          task.status != DownloadTask.statusPaused) {
+      if (!stoppedEarly && !cancelToken.isCancelled && task.isDownloading) {
+        if (progressError case final error?) throw error;
         task.status = task.errorCount > 0
             ? DownloadTask.statusFailed
             : DownloadTask.statusCompleted;
@@ -566,7 +578,7 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
         );
       }
       if (!cancelToken.isCancelled &&
-          task.status != DownloadTask.statusPaused) {
+          (task.isDownloading || task.isCompleted || task.isFailed)) {
         // 規劃時（找書、找書源、抓目錄）的失敗在書源 isolate 已經判斷好。
         final failure = DownloadFailure.of(e, part: DownloadPart.toc);
         task.setFailure(
@@ -587,6 +599,16 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
         }
       }
     } finally {
+      // 暫停全部或斷網時保留這一輪的範圍。繼續時重新比對已存的章節，
+      // 不佔著名額等。若這時已刪除、手動暫停或換源，就交給那個操作收尾。
+      final disconnected =
+          cancelToken.cancelError?.error == DeviceNetworkState.offline;
+      if ((disconnected || stoppedEarly && !cancelToken.isCancelled) &&
+          task.isDownloading &&
+          !isTaskRetiring(task.bookUrl) &&
+          tasks.contains(task)) {
+        await requeueStoppedRun(task);
+      }
       // 已經開抓的章節在開始時就拿到了書與章節，放掉不影響它們跑完。
       if (run != null) {
         unawaited(
@@ -600,9 +622,9 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
       activeTaskUrls.remove(task.bookUrl);
       endRun(task.bookUrl, cancelToken);
       completeTaskActivity(task.bookUrl);
+      update();
+      onTaskFinished(task);
     }
-    update();
-    onTaskFinished(task);
   }
 
   static const int _maxRetries = 3;
@@ -611,14 +633,10 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
   /// 10 章是連續兩輪全部失敗（每章已各自重試 [_maxRetries] 次）。
   static const int _maxConsecutiveFailures = 10;
 
-  /// 整個下載沒停、這本沒暫停也沒退役、這一輪沒被停下；全域暫停時等到
-  /// 繼續。
-  Future<bool> _mayContinue(DownloadTask task, CancelToken cancelToken) async {
-    if (!isDownloading ||
-        task.status == DownloadTask.statusPaused ||
-        isTaskRetiring(task.bookUrl)) {
-      return false;
-    }
-    return waitUntilTaskRunnable(task.bookUrl, cancelToken: cancelToken);
-  }
+  bool _mayContinue(DownloadTask task, CancelToken cancelToken) =>
+      isDownloading &&
+      !isPaused &&
+      task.isDownloading &&
+      !isTaskRetiring(task.bookUrl) &&
+      !cancelToken.isCancelled;
 }

@@ -7,6 +7,7 @@ import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/services.dart';
 import 'package:night_reader/core/engine/app_event_bus.dart';
+import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/source_switch/source_switch_service.dart';
@@ -449,7 +450,9 @@ class _AudiobookPageState extends State<AudiobookPage> {
       context: context,
       book: book,
       switchTo: (candidate, toc) async {
-        await _player.saveProgress();
+        if (_player.isCurrent(book) && !await _player.saveProgress()) {
+          throw SourceException('收聽進度沒有存好，請再試一次');
+        }
         final prepared = await service.prepareSwitch(
           book,
           candidate,

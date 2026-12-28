@@ -93,6 +93,7 @@ Map<String, Object> _downloaded(
 };
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   final afterSourceInsert = _AfterSourceInsert();
   late AppDatabase db;
   late Directory tempDir;
@@ -167,6 +168,138 @@ void main() {
       't',
     );
     expect(await CacheDao(db).get('v_my-nas_token'), isNull);
+  });
+
+  test('舊版正文清單超過單檔上限，逐章讀取並保留字串裡的分隔符號', () async {
+    const origin = 'https://old-text.example';
+    const url = '$origin/b';
+    final dao = db.readerChapterContentDao;
+    await db.bookDao.upsert(
+      Book(bookUrl: url, origin: origin, name: '長書', isInBookshelf: true),
+    );
+    addTearDown(() async {
+      await db.bookDao.deleteByUrl(url);
+      await dao.deleteByBook(origin, url);
+    });
+    final line = '「}, { \\"],\\n」\n' * 18;
+    final rows = [
+      for (var i = 0; i < 200; i++)
+        {
+          ..._downloaded(origin, '$i$line', chapterUrl: 'c$i'),
+          'other': [
+            1,
+            {'a': 'b'},
+          ],
+        },
+    ];
+    final zip = await writeZip('large-old.zip', {
+      'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
+      'readerChapterContent.json': jsonEncode(rows),
+    });
+    final result = await RestoreService().restoreFromZip(
+      zip,
+      limits: const ArchiveLimit(maxTotalBytes: 1 << 20, maxEntryBytes: 1250),
+    );
+    expect(result.invalidArchive, isFalse);
+    expect(result.failedFiles, isEmpty);
+    expect(
+      await dao.getStoredChapterUrls(origin: origin, bookUrl: url),
+      hasLength(rows.length),
+    );
+    for (final i in [0, 98, 199]) {
+      expect(
+        await dao.getContent(contentKey: rows[i]['contentKey'] as String),
+        '$i$line',
+      );
+    }
+  });
+
+  test('小份舊版正文仍可讀成清單，但校驗碼不符，保留本機正文', () async {
+    const origin = 'https://legacy.example';
+    const url = '$origin/b';
+    final dao = db.readerChapterContentDao;
+    await db.bookDao.upsert(
+      Book(bookUrl: url, origin: origin, name: '測試書', isInBookshelf: true),
+    );
+    addTearDown(() async {
+      await db.bookDao.deleteByUrl(url);
+      await dao.deleteByBook(origin, url);
+    });
+    final key = ReaderChapterContentDao.contentKey(
+      origin: origin,
+      bookUrl: url,
+      chapterUrl: 'c1',
+    );
+    await dao.saveContent(
+      contentKey: key,
+      origin: origin,
+      bookUrl: url,
+      chapterUrl: 'c1',
+      chapterIndex: 0,
+      content: '本機內容',
+      updatedAt: 1,
+    );
+    for (final name in [
+      'readerChapterContent.json',
+      'readerChapterContents.json',
+    ]) {
+      final zip = await writeZip('legacy-text.zip', {
+        'manifest.json': jsonEncode({'schemaVersion': 24}),
+        name: jsonEncode([_downloaded(origin, '已受損的正文')]),
+        'bookSources.json': jsonEncode([
+          {'bookSourceUrl': origin, 'bookSourceName': '測試'},
+        ]),
+      }, patch: (data) => patchZipEntry(data, name, corruptCrc: true));
+      final result = await RestoreService().restoreFromZip(zip);
+      expect(await dao.getContent(contentKey: key), '本機內容');
+      expect(result.failedFiles, [name]);
+      expect(await BookSourceDao(db).getByUrl(origin), isNotNull);
+    }
+  });
+
+  test('分段正文缺一段、內容受損或章數不符，保留整組舊正文，其他類別照常還原', () async {
+    const origin = 'https://parts.example';
+    const url = '$origin/b';
+    final dao = db.readerChapterContentDao;
+    await db.bookDao.upsert(
+      Book(bookUrl: url, origin: origin, name: '測試書', isInBookshelf: true),
+    );
+    addTearDown(() async {
+      await db.bookDao.deleteByUrl(url);
+      await dao.deleteByBook(origin, url);
+    });
+    final key = ReaderChapterContentDao.contentKey(
+      origin: origin,
+      bookUrl: url,
+      chapterUrl: 'c1',
+    );
+    await dao.saveContent(
+      contentKey: key,
+      origin: origin,
+      bookUrl: url,
+      chapterUrl: 'c1',
+      chapterIndex: 0,
+      content: '本機內容',
+      updatedAt: 1,
+    );
+    for (final last in [null, '[{', '[]', '[42]']) {
+      final zip = await writeZip('partial-text.zip', {
+        'manifest.json': jsonEncode({
+          'schemaVersion': db.schemaVersion,
+          'offlineChapters': [1, 1],
+        }),
+        'readerChapterContent.json': jsonEncode([_downloaded(origin, '新的一章')]),
+        'chapters/1/readerChapterContent.json': ?last,
+        'bookSources.json': jsonEncode([
+          {'bookSourceUrl': origin, 'bookSourceName': '測試'},
+        ]),
+      });
+      final result = await RestoreService().restoreFromZip(zip);
+      expect(result.invalidArchive, isFalse);
+      expect(result.failedFiles, ['readerChapterContent.json']);
+      expect(await dao.getContent(contentKey: key), '本機內容');
+      expect(await BookSourceDao(db).getByUrl(origin), isNotNull);
+    }
   });
 
   test('one broken file is reported while the rest is restored', () async {

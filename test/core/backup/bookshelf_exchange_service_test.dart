@@ -11,6 +11,7 @@ import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
+import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
@@ -423,6 +424,87 @@ void main() {
     expect(await chaptersWithUntriedIllustrations(book), isEmpty);
     expect(await BookIllustrationStorage.isUnfetched(book), isFalse);
     expect(await BookIllustrationStorage.isFromSource(book), isTrue);
+  });
+
+  test('書架匯出算進中文和跳脫字元，超出一個位元組保留舊檔且不留半成品', () async {
+    await useTempRoots();
+    final book = Book(
+      bookUrl: url,
+      origin: origin,
+      name: '日記 "一"',
+      isInBookshelf: true,
+    );
+    await BookDao(db).upsert(book);
+    await ChapterDao(db).insertChapters(toc(['序']));
+    await ReaderChapterContentDao(db).saveContent(
+      contentKey: key(0),
+      origin: origin,
+      bookUrl: url,
+      chapterUrl: '$url/0',
+      chapterIndex: 0,
+      content: '起點\n「內容」\\\u0000🌏' * 5000,
+      updatedAt: 1,
+    );
+    final service = BookshelfExchangeService();
+    final file = await service.exportBookshelf();
+    final bytes = await file.readAsBytes();
+    expect(bytes.length, greaterThan(utf8.decode(bytes).length));
+    final exact = await service.exportBookshelf(maxBytes: bytes.length);
+    expect(await exact.readAsBytes(), bytes);
+
+    final previous = await service.exportBookshelf(books: const []);
+    expect(jsonDecode(await previous.readAsString()), isEmpty);
+    final before = await previous.readAsBytes();
+    for (final limit in [bytes.length - 1, bytes.length ~/ 2, 64]) {
+      await expectLater(
+        service.exportBookshelf(maxBytes: limit),
+        throwsA(isA<ResourceLimitException>()),
+      );
+      expect(await previous.readAsBytes(), before);
+      expect(await previous.parent.list().map((e) => e.path).toList(), [
+        previous.path,
+      ]);
+    }
+  });
+
+  test('跨多批的目錄和正文都能讀回，只帶本書同來源的已下載正文', () async {
+    await useTempRoots();
+    const count = 513;
+    final chapters = toc([for (var i = 0; i < count; i++) '第$i 章']);
+    await BookDao(db).upsert(
+      Book(bookUrl: url, origin: origin, name: '甲', isInBookshelf: true),
+    );
+    await ChapterDao(db).insertChapters(chapters);
+    final contents = ReaderChapterContentDao(db);
+    await db.transaction(() async {
+      for (var i = 0; i < count + 3; i++) {
+        await contents.saveContent(
+          contentKey: key(i),
+          origin: i == count ? '$origin/別的來源' : origin,
+          bookUrl: i == count + 1 ? '$url/別本書' : url,
+          chapterUrl: '$url/$i',
+          chapterIndex: i,
+          status: i == count + 2
+              ? ReaderChapterContentStatus.failed
+              : ReaderChapterContentStatus.ready,
+          content: '第$i 段 ' * 500,
+          updatedAt: i + 1,
+        );
+      }
+    });
+    final file = await BookshelfExchangeService().exportBookshelf();
+    final saved = (await BookshelfExchangeService.parse(
+      await file.readAsString(),
+    ))!;
+    expect(saved.chapters.map((c) => c.title), chapters.map((c) => c.title));
+    expect(saved.contents, hasLength(count));
+    expect(
+      saved.contents.map((e) => e.contentKey),
+      unorderedEquals(List.generate(count, key)),
+    );
+    for (final entry in saved.contents) {
+      expect(entry.content, '第${entry.chapterIndex} 段 ' * 500);
+    }
   });
 
   group('和 Legado 互通（K11）', () {

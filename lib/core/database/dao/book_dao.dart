@@ -449,6 +449,9 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
 
   Future<void> deleteByUrl(String url) => transaction(() async {
     await invalidateWrites(url);
+    await customStatement('DELETE FROM chapter_file_moves WHERE book_url = ?', [
+      url,
+    ]);
     await (delete(books)..where((t) => t.bookUrl.equals(url))).go();
   });
 

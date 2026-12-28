@@ -119,12 +119,39 @@ class AppDatabase extends _$AppDatabase {
   static final Completer<String?> _sharedFile = Completer<String?>();
 
   @override
-  int get schemaVersion => 24;
+  int get schemaVersion => 26;
+
+  // 只屬於這台裝置，和書一起在交易中記下，不能跟著備份去別台手機刪檔。
+  Future<void> _createBookMaintenance() async {
+    await customStatement('''
+    CREATE TABLE IF NOT EXISTS pending_book_removals (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      url TEXT NOT NULL, origin TEXT NOT NULL, original_stamp TEXT,
+      UNIQUE (url, origin)
+    )
+    ''');
+    // 書架更新和目錄一起寫入對照，檔名在交易提交後才換，當掉也能接續。
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS chapter_file_moves (
+        origin TEXT NOT NULL, book_url TEXT NOT NULL,
+        old_url TEXT NOT NULL, new_url TEXT NOT NULL,
+        PRIMARY KEY(origin, book_url, old_url)
+      ) WITHOUT ROWID
+    ''');
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS download_ranges (
+        book_url TEXT NOT NULL, position INTEGER NOT NULL,
+        start_url TEXT, end_url TEXT, total INTEGER NOT NULL,
+        PRIMARY KEY(book_url, position)
+      ) WITHOUT ROWID
+    ''');
+  }
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (m) async {
       await m.createAll();
+      await _createBookMaintenance();
       await _createPerformanceIndexes();
     },
     onUpgrade: (m, from, to) async {
@@ -262,6 +289,9 @@ class AppDatabase extends _$AppDatabase {
         // 建的分組各發一個，Legado 的固定分組不發。
         await _addColumnIfMissing(m, bookGroups, bookGroups.syncId);
         await _fillBookGroupSyncIds();
+      }
+      if (from < 26) {
+        await _createBookMaintenance();
       }
     },
     beforeOpen: (_) async {

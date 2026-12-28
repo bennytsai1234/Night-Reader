@@ -18,7 +18,7 @@ import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
 /// 讀不到 App 裡的 `local://`、`memory://`；網路封面也要先下載，載不到或
 /// 不是圖時系統只會留白。這裡一律換成解得開的圖檔：網路封面用和書架同一個
 /// 磁碟快取，沒有封面、載不到或解不開時畫預設封面（夜空，[DefaultBookCover]；有聲書畫它的變體）。
-/// 檔案放在系統的暫存資料夾，空間不夠時由系統清掉。
+/// 自己產生的圖檔放在系統的暫存資料夾，第一次交出封面後整理過期的舊圖。
 class NowPlayingArtwork {
   NowPlayingArtwork({
     Future<Directory> Function()? directory,
@@ -43,6 +43,17 @@ class NowPlayingArtwork {
   /// 書名記；連預設封面都寫不出來時不記，下次再試。
   final Map<String, Future<Uri?>> _resolving = {};
   final Map<String, Uri> _resolved = {};
+
+  // 同一般圖片快取，30 天沒用才收，一次最多清 100 張。
+  static const _maxAge = Duration(days: 30);
+  static const _batchSize = 100;
+  // 最早的夜空圖只有書名雜湊，之後加了類別，第二版起才有版本號。
+  static final _generated = RegExp(
+    r'^(?:memory_[0-9a-f]{16}|night_sky_'
+    r'(?:(?:v[2-5]_)?(?:novel|audio|comic|unsupported)_)?[0-9a-f]{16}\.png)$',
+  );
+  bool _sweepStarted = false;
+  Future<void>? _deleting;
 
   /// 這次開 App 載不到或不是圖的封面，不每次換章都重抓。有書源網址的網路
   /// 封面分書源記；書源沒封面時常共用同一張預設圖的網址，一般圖片只記網址；
@@ -127,13 +138,60 @@ class NowPlayingArtwork {
     if (done != null) return Future<Uri?>.value(done);
     return _resolving.putIfAbsent(key, () async {
       try {
+        // 正好在刪一張舊圖時，等它刪完再找檔案，不用等整輪整理。
+        if (_deleting case final deleting?) await deleting;
         final uri = await work();
         if (uri != null) _resolved[key] = uri;
         return uri;
       } finally {
         unawaited(_resolving.remove(key));
+        if (!_sweepStarted && _resolving.isEmpty && _resolved.isNotEmpty) {
+          _sweepStarted = true;
+          unawaited(_sweepExpired());
+        }
       }
     });
+  }
+
+  /// 只看播放圖資料夾直屬的自產檔，不跟著連結找本機封面或書本附件。
+  /// 這次開 App 交過的圖系統可能還在讀，正在找圖時也先留著。
+  Future<void> _sweepExpired() async {
+    try {
+      final dir = await _directory();
+      final type = await FileSystemEntity.type(dir.path, followLinks: false);
+      if (type != FileSystemEntityType.directory) return;
+      final cutoff = DateTime.now().subtract(_maxAge);
+      var count = 0;
+      await for (final file in dir.list(followLinks: false)) {
+        if (file is! File || !_generated.hasMatch(p.basename(file.path))) {
+          continue;
+        }
+        try {
+          if (!(await file.lastModified()).isBefore(cutoff)) continue;
+          if (_resolving.isNotEmpty || _resolved.containsValue(file.uri)) {
+            continue;
+          }
+          _deleting = _delete(file);
+          await _deleting;
+          _deleting = null;
+          if (++count == _batchSize) break;
+        } on FileSystemException {
+          // 系統可能已經回收了這張圖，繼續看下一張。
+        }
+      }
+    } on PathNotFoundException {
+      // 暫存資料夾已經被系統收掉了。
+    } catch (error) {
+      AppLog.d('整理系統播放封面失敗：$error');
+    }
+  }
+
+  static Future<void> _delete(File file) async {
+    try {
+      await file.delete();
+    } on FileSystemException {
+      // 一張刪不掉不影響下一張，也不擋正在等的封面。
+    }
   }
 
   /// [source] 換成解得開的圖檔；載不到或不是圖時記進 [_unavailable]，是 null。
@@ -196,7 +254,18 @@ class NowPlayingArtwork {
         'night_sky_v5_${kind.name}_${_hash(bookName)}.png',
       ),
     );
-    if (await file.exists() && await file.length() > 0) return file;
+    if (await file.exists() && await file.length() > 0) {
+      // 這次開 App 第一次沿用舊圖才更新時間，同一本書換章不再動檔案。
+      try {
+        if (!await FileSystemEntity.isLink(file.parent.path) &&
+            !await FileSystemEntity.isLink(file.path)) {
+          await file.setLastModified(DateTime.now());
+        }
+      } on FileSystemException {
+        // 記不了使用時間不影響交給通知顯示。
+      }
+      return file;
+    }
     final png = await DefaultBookCover.renderPng(
       bookName,
       width: defaultCoverWidth,

@@ -47,6 +47,55 @@ void main() {
     expect(Directory(p.join(root.path, 'exports')).existsSync(), isTrue);
   });
 
+  test('啟動補清中斷的本地書同步，未滿一天的暫存與原檔照留', () async {
+    final packed = file('local_book_sync/upload_old.txt.gz', age: old);
+    final partial = file('local_book_sync/download_old.epub.part', age: old);
+    final recent = file('local_book_sync/download_new.txt', age: fresh);
+    final original = file('InkpageBooks/book.txt', age: old);
+
+    await TempFiles.sweep(root: root, now: now);
+
+    expect(packed.existsSync(), isFalse);
+    expect(partial.existsSync(), isFalse);
+    expect(recent.existsSync(), isTrue);
+    expect(original.existsSync(), isTrue);
+  });
+
+  test('同步進行時只掃其他暫存，失敗收尾後下一次才清同步檔', () async {
+    final packed = file('local_book_sync/upload_old.txt.gz', age: old);
+    final comic = file('comic_sync/download.cbz.part', age: old);
+    final other = file('exports/old.zip', age: old);
+
+    await expectLater(
+      TempFiles.withLocalBookSync(() async {
+        await TempFiles.sweep(root: root, now: now);
+        expect(packed.existsSync(), isTrue);
+        expect(comic.existsSync(), isTrue);
+        expect(other.existsSync(), isFalse);
+        throw const FileSystemException('中斷');
+      }),
+      throwsA(isA<FileSystemException>()),
+    );
+
+    await TempFiles.sweep(root: root, now: now);
+    expect(packed.existsSync(), isFalse);
+    expect(comic.existsSync(), isFalse);
+  });
+
+  test('啟動補清不沿著暫存目錄與上一層的捷徑刪檔', () async {
+    final outside = file('other/ArchiveTemp/outside', age: old);
+    final target = p.join(root.path, 'other');
+    Link(p.join(root.path, 'source_files')).createSync(target);
+    Link(p.join(root.path, 'exports')).createSync(target);
+    final oldFile = file('comic_import/old.cbz', age: old);
+    Link(p.join(root.path, 'comic_import', 'link')).createSync(outside.path);
+
+    await TempFiles.sweep(root: root, now: now.add(old));
+
+    expect(oldFile.existsSync(), isFalse);
+    expect(outside.readAsStringSync(), 'x');
+  }, skip: Platform.isWindows);
+
   test('子資料夾整個看最新的修改時間：裡面還有新檔就留著，都舊了才刪', () async {
     final keep = folder('comic_sync/fingerprint');
     file('comic_sync/fingerprint/old.cbz', age: old);

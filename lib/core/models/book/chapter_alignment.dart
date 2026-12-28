@@ -121,7 +121,7 @@ class ChapterMatcher {
   late final Set<int> _candidateSet = _candidates.toSet();
   late final Map<String, List<int>> _byTitle = _group(_titleAt);
   late final Map<String, List<int>> _byKey = _group(
-    (i) => _titleKey(_titleAt(i)),
+    (i) => chapterTitleKey(_titleAt(i)),
   );
   late final Map<String, List<int>> _byFullKey = _group(
     (i) => _fullChapterKey(_titleAt(i)),
@@ -196,7 +196,7 @@ class ChapterMatcher {
     if (oldTitle != null && oldTitle.isNotEmpty) {
       final exact = nearest(_byTitle[oldTitle]);
       if (exact != null) return exact;
-      final converted = nearest(_byKey[_titleKey(oldTitle)]);
+      final converted = nearest(_byKey[chapterTitleKey(oldTitle)]);
       if (converted != null) return converted;
     }
 
@@ -249,9 +249,10 @@ class ChapterMatcher {
 }
 
 /// 兩個章名算不算同一章：繁簡不同（繁體站換簡體站）、空白不同也算。
-bool sameChapterTitle(String a, String b) => _titleKey(a) == _titleKey(b);
+bool sameChapterTitle(String a, String b) =>
+    chapterTitleKey(a) == chapterTitleKey(b);
 
-String _titleKey(String title) =>
+String chapterTitleKey(String title) =>
     ChineseUtils.t2s(title.replaceAll(_whitespace, ''));
 
 final RegExp _whitespace = RegExp(r'\s+');

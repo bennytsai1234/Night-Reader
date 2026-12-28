@@ -208,7 +208,10 @@ class BookCoverStorageService {
   Future<void> deleteBookAssets(Book book) async {
     retireAssets(book);
     final dir = await AppStoragePaths.bookAssetDir(bookStorageKey(book));
-    if (await dir.exists()) {
+    if (await FileSystemEntity.type(dir.parent.path, followLinks: false) ==
+            FileSystemEntityType.directory &&
+        await FileSystemEntity.type(dir.path, followLinks: false) ==
+            FileSystemEntityType.directory) {
       await dir.delete(recursive: true);
     }
     book.coverLocalPath = null;

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/background_work/background_work.dart';
 
@@ -23,12 +24,18 @@ class _FakePlatform implements BackgroundWorkPlatform {
 }
 
 class _Job implements BackgroundJob {
+  _Job({this.onPause});
+
+  final VoidCallback? onPause;
   int pauses = 0;
   int stops = 0;
   int opens = 0;
 
   @override
-  void pauseFromSystem() => pauses++;
+  void pauseFromSystem() {
+    pauses++;
+    onPause?.call();
+  }
 
   @override
   void endFromSystem() => stops++;
@@ -48,17 +55,20 @@ const _switching = BackgroundWorkStatus(title: '自動換源', text: '正在找�
 Future<void> _flush() => Future<void>.delayed(Duration.zero);
 
 void main() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
   late _FakePlatform platform;
   late BackgroundWork work;
   late int permissionAsks;
 
   setUp(() {
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     platform = _FakePlatform();
     permissionAsks = 0;
     work = BackgroundWork(
       platform: platform,
       requestPermission: () async => permissionAsks++,
     );
+    addTearDown(work.dispose);
   });
 
   test('one job at a time: a second one is refused until the first ends', () {
@@ -252,6 +262,138 @@ void main() {
     await _flush();
     expect(work.isBusy, isFalse);
     expect(platform.calls.last, 'hide');
+  });
+
+  test('滑掉或時限到先撤回換源，當件立即停好也不會交接', () async {
+    late final _Job first;
+    first = _Job(onPause: () => work.end(first));
+    final queued = _Job();
+    work.begin(first, _start);
+    await _flush();
+    final waiting = work.beginAfterCurrent(queued, _switching);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    platform.handler!('terminate');
+    await _flush();
+
+    expect(work.isBusy, isFalse);
+    expect(first.pauses, 1);
+    await expectLater(waiting, completion(isFalse));
+    expect(platform.calls, ['show 校驗書源｜第 0／4 個｜0', 'hide']);
+    await expectLater(
+      work.beginAfterCurrent(queued, _switching),
+      completion(isFalse),
+    );
+    expect(work.reserve(_Job()), isFalse);
+    expect(work.begin(_Job(), _start), isFalse);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await _flush();
+    expect(work.isBusy, isFalse, reason: '被撤回的工作不自行重開');
+    await expectLater(
+      work.beginAfterCurrent(queued, _switching),
+      completion(isTrue),
+    );
+    await _flush();
+    expect(work.current, same(queued));
+    expect(platform.calls.last, 'show 自動換源｜正在找替代的書源｜null');
+    work.end(queued);
+  });
+
+  test('全域停止後排進來的換源也停下，回前景只接新的，不重送舊進度', () async {
+    final first = _Job();
+    work.begin(first, _start);
+    await _flush();
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    platform.handler!('terminate');
+    platform.handler!('terminate');
+    expect(first.pauses, 1);
+    await expectLater(
+      work.beginAfterCurrent(_Job(), _switching),
+      completion(isFalse),
+    );
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    work.update(
+      first,
+      const BackgroundWorkStatus.settling('校驗書源', pausing: true),
+    );
+    final next = _Job();
+    final waiting = work.beginAfterCurrent(next, _switching);
+    expect(work.current, same(first));
+    work.end(first);
+    await expectLater(waiting, completion(isTrue));
+    await _flush();
+    expect(platform.calls, [
+      'show 校驗書源｜第 0／4 個｜0',
+      'hide',
+      'show 自動換源｜正在找替代的書源｜null',
+    ]);
+    work.end(next);
+  });
+
+  test('只退到背景或按通知的暫停、結束，換源仍可接手', () async {
+    for (final action in [null, 'pause', 'end']) {
+      final first = _Job();
+      final queued = _Job();
+      work.begin(first, _start);
+      await _flush();
+      final waiting = work.beginAfterCurrent(queued, _switching);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      if (action != null) platform.handler!(action);
+      expect(first.pauses, action == 'pause' ? 1 : 0);
+      expect(first.stops, action == 'end' ? 1 : 0);
+      work.end(first);
+      await waiting;
+      await _flush();
+      expect(work.current, same(queued));
+      expect(queued.pauses, 0);
+      expect(platform.calls.last, 'show 自動換源｜正在找替代的書源｜null');
+      work.end(queued);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    }
+  });
+
+  test('排隊剛交接就被系統停止，不再發換源通知', () async {
+    final first = _Job();
+    final queued = _Job();
+    work.begin(first, _start);
+    await _flush();
+    final waiting = work.beginAfterCurrent(queued, _switching);
+    work.end(first);
+    platform.handler!('terminate');
+    await waiting;
+    work.end(queued);
+    await _flush();
+    expect(queued.pauses, 1);
+    expect(platform.calls, ['show 校驗書源｜第 0／4 個｜0', 'hide']);
+  });
+
+  test('停止與重開交錯，同一個換源工作只重新申請一次', () async {
+    final job = _Job();
+    final first = work.beginAfterCurrent(job, _switching);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    platform.handler!('terminate');
+    work.end(job);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final next = work.beginAfterCurrent(job, _switching);
+    await Future.wait([first, next]);
+    await _flush();
+    expect(platform.calls, ['hide', 'show 自動換源｜正在找替代的書源｜null']);
+    work.end(job);
+  });
+
+  test('系統停止遇到剛佔住的位置，不送舊按鈕、不留住排隊工作', () async {
+    final reserved = _Job();
+    work.reserve(reserved);
+    final waiting = work.beginAfterCurrent(_Job(), _switching);
+    platform.handler!('terminate');
+    expect(await waiting, isFalse);
+    expect(reserved.pauses, 0);
+    expect(work.isBusy, isFalse);
+    expect(work.begin(reserved, _start), isFalse);
+    expect(permissionAsks, 0);
   });
 
   test('a job pressed while its page is still sliding in holds the slot '

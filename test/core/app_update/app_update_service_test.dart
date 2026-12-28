@@ -86,6 +86,11 @@ void main() {
       expect(ReleaseVersion.tryParse('0.3'), isNull);
       expect(ReleaseVersion.tryParse('0.3.4-rc.1'), isNull);
       expect(ReleaseVersion.tryParse('0.3.4+180'), isNull);
+      expect(
+        ReleaseVersion.tryParse('0.4.1-beta.99999999999999999999'),
+        isNull,
+      );
+      expect(ReleaseVersion.tryParse('99999999999999999999.4.1'), isNull);
     });
   });
 

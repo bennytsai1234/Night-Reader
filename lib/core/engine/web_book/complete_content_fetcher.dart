@@ -8,7 +8,7 @@ import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/engine/analyze_url.dart';
 import 'package:night_reader/core/engine/web_book/content_parser.dart';
 import 'package:night_reader/core/engine/web_book/login_wall.dart';
-import 'package:night_reader/core/exception/app_exception.dart';
+import 'package:night_reader/core/engine/web_book/web_book_pages.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
@@ -20,13 +20,6 @@ import 'package:night_reader/core/source/source_interaction.dart';
 /// 任一頁失敗即讓整章失敗，避免把半章寫入快取。
 final class CompleteContentFetcher {
   CompleteContentFetcher._();
-
-  /// 照 Legado：下一頁網址出現過、或就是下一章（[_storedNextChapterUrl]）
-  /// 就停。Legado 沒有頁數上限；夜讀的書架自動下載沒人看著，規則一直給新
-  /// 網址時會抓不完，留一個正常章節碰不到的上限（2026-11-13 一個書源一章
-  /// 110 到 121 頁，ADR 0072）。
-  static const int _maxPages = 1000;
-  static const int _defaultPageConcurrency = 4;
 
   static Future<String> fetch(
     BookSource source,
@@ -45,58 +38,59 @@ final class CompleteContentFetcher {
     final stopAt = (nextChapterUrl == null || nextChapterUrl.isEmpty)
         ? await _storedNextChapterUrl(book, chapter)
         : nextChapterUrl;
-    final contentParts = <String>[];
-    final queuedUrls = <String>{chapter.url};
+    final budget = WebBookPages(
+      '正文',
+      pageConcurrency: pageConcurrency,
+      cancelToken: cancelToken,
+    )..reserve(chapter.url);
+    final contentSize = budget.textBudget();
+    final contentParts = StringBuffer();
     final pendingUrls = ListQueue<String>()..add(chapter.url);
-    final concurrency = math.max(1, pageConcurrency ?? _defaultPageConcurrency);
     String? firstRedirectUrl;
     String? title;
-    var fetchedPages = 0;
 
     while (pendingUrls.isNotEmpty) {
-      final remainingPages = _maxPages - fetchedPages;
-      if (remainingPages <= 0) {
-        throw SourceException(
-          '正文分頁超過 $_maxPages 頁，拒絕保存可能不完整的章節',
-          sourceUrl: pendingUrls.first,
-        );
-      }
-
-      final batchSize = math.min(
-        math.min(concurrency, pendingUrls.length),
-        remainingPages,
-      );
+      budget.checkCancelled();
+      final batchSize = math.min(budget.concurrency, pendingUrls.length);
       final batchUrls = <String>[
         for (var i = 0; i < batchSize; i++) pendingUrls.removeFirst(),
       ];
-      final pages = await Future.wait(
-        batchUrls.map(
-          (url) => _fetchPage(
+      final pages = await budget.waitForBatch(
+        batchUrls.map((url) async {
+          final page = await _fetchPage(
             source,
             book,
             chapter,
             url,
+            budget: budget,
             nextChapterUrl: stopAt,
-            cancelToken: cancelToken,
-          ),
-        ),
+          );
+          // 規則展開的文字可能比網頁大。每頁完成就計量，不等整批到齊才擋。
+          if (page.content.isNotEmpty) {
+            if (contentSize.received > 0) contentSize.charge(1); // 頁與頁之間的換行
+            contentSize.chargeText(page.content);
+          }
+          return page;
+        }),
       );
 
-      fetchedPages += pages.length;
       for (final page in pages) {
-        if (page.content.isNotEmpty) contentParts.add(page.content);
+        if (page.content.isNotEmpty) {
+          if (contentParts.isNotEmpty) contentParts.writeln();
+          contentParts.write(page.content);
+        }
         // 同 Legado `BookContent`：第一頁轉址後的網址也算抓過，後面的頁連回
         // 它時不再抓一次（不然正文整段重複）。
-        if (firstRedirectUrl == null) queuedUrls.add(page.baseUrl);
+        if (firstRedirectUrl == null) budget.redirectedTo(page.baseUrl);
         firstRedirectUrl ??= page.baseUrl;
         title ??= page.title;
         for (final nextUrl in page.nextUrls) {
-          if (queuedUrls.add(nextUrl)) pendingUrls.add(nextUrl);
+          if (budget.reserve(nextUrl)) pendingUrls.add(nextUrl);
         }
       }
     }
 
-    final joined = contentParts.join('\n');
+    final joined = contentParts.toString();
     final content = await ContentParser.finalizeContent(
       source: source,
       book: book,
@@ -107,6 +101,8 @@ final class CompleteContentFetcher {
       baseUrl: chapter.url,
       redirectUrl: firstRedirectUrl,
     );
+    budget.checkCancelled();
+    if (!identical(content, joined)) budget.textBudget().chargeText(content);
     LoginWall.checkContent(null, content);
     // 正文規則從第一頁取到的章名（Legado `BookContent`）：整章抓完、沒被
     // 登入牆擋住才換，失敗時目錄不存進登入提示這類字。呼叫端照規則改過的
@@ -145,19 +141,19 @@ final class CompleteContentFetcher {
     Book book,
     BookChapter chapter,
     String url, {
+    required WebBookPages budget,
     String? nextChapterUrl,
-    CancelToken? cancelToken,
   }) => SourceInteraction.watchVerification(
     () => _fetchPageContent(
       source,
       book,
       chapter,
       url,
+      budget: budget,
       nextChapterUrl: nextChapterUrl,
-      cancelToken: cancelToken,
     ),
     gotNothing: (page) => page.content.trim().isEmpty,
-    cancelToken: cancelToken,
+    cancelToken: budget.cancelToken,
   );
 
   static Future<_FetchedContentPage> _fetchPageContent(
@@ -165,8 +161,8 @@ final class CompleteContentFetcher {
     Book book,
     BookChapter chapter,
     String url, {
+    required WebBookPages budget,
     String? nextChapterUrl,
-    CancelToken? cancelToken,
   }) async {
     // 同 Legado `WebBook.getContentAwait`：章節網址那一頁照正文規則的
     // `webJs`、`sourceRegex` 抓（網址開了 webView 才用得到），請求帶著這一章
@@ -180,6 +176,7 @@ final class CompleteContentFetcher {
         url == book.bookUrl &&
         storedPage != null &&
         storedPage.isNotEmpty) {
+      budget.responses.chargeText(storedPage);
       final result = await ContentParser.parse(
         source: source,
         book: book,
@@ -206,11 +203,13 @@ final class CompleteContentFetcher {
       chapter: firstPage ? chapter : null,
     );
     var response = await analyzeUrl.getStrResponse(
-      cancelToken: cancelToken,
+      cancelToken: budget.cancelToken,
+      budget: budget.responses,
       jsStr: firstPage ? contentRule?.webJs : null,
       sourceRegex: firstPage ? contentRule?.sourceRegex : null,
     );
     response = runLoginCheckJs(analyzeUrl, response);
+    budget.includePage(response);
 
     final result = await ContentParser.parse(
       source: source,

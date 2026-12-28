@@ -167,6 +167,9 @@ class FakeAudioEngine implements AudioEngine {
 class FakeAudioSourceService extends BookSourceService {
   final List<String> resolved = [];
 
+  /// 即使收到取消也等 [gate] 放行，模擬取消後才回來的書源結果。
+  final List<CancelToken?> audioTokens = [];
+
   /// 每次解析音訊網址用的書源網址。
   final List<String> resolvedWith = [];
 
@@ -203,6 +206,7 @@ class FakeAudioSourceService extends BookSourceService {
   }) async {
     resolved.add(chapter.url);
     resolvedWith.add(source.bookSourceUrl);
+    audioTokens.add(cancelToken);
     await gate?.future;
     if (failing.contains(chapter.url)) throw StateError('抓不到這一集');
     return AudioRequest(

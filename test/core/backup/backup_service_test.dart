@@ -29,6 +29,7 @@ import 'package:night_reader/core/models/download_task.dart';
 import 'package:night_reader/core/backup/backup_service.dart';
 import 'package:night_reader/core/backup/restore_service.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
+import 'package:night_reader/core/storage/bounded_zip_archive.dart';
 import 'package:night_reader/core/sync/sync_settings.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/core/models/reading/read_record.dart';
@@ -85,6 +86,82 @@ void main() {
   tearDownAll(() async {
     await db.close();
     await GetIt.instance.reset();
+  });
+
+  test('大量可高度壓縮的離線正文分批備份，每章都讀得回來', () async {
+    const url = 'https://backup.example/long';
+    const origin = 'https://backup.example';
+    final dao = db.readerChapterContentDao;
+    addTearDown(() async {
+      await dao.deleteByBook(origin, url);
+      await db.bookDao.deleteByUrl(url);
+    });
+    await db.bookDao.upsert(
+      Book(bookUrl: url, origin: origin, name: '長書', isInBookshelf: true),
+    );
+    const chapters = 80;
+    final text = '文' * 24000;
+    for (var i = 0; i < chapters; i++) {
+      await dao.saveContent(
+        contentKey: ReaderChapterContentDao.contentKey(
+          origin: origin,
+          bookUrl: url,
+          chapterUrl: '$url/$i',
+        ),
+        origin: origin,
+        bookUrl: url,
+        chapterUrl: '$url/$i',
+        chapterIndex: i,
+        content: '$i$text',
+        updatedAt: i + 1,
+      );
+    }
+    final zip = (await BackupService().createBackupZip())!;
+    await dao.deleteByBook(origin, url);
+    await db.bookDao.deleteByUrl(url);
+    final result = await RestoreService().restoreFromZip(zip);
+    expect(result.invalidArchive, isFalse);
+    expect(result.failedFiles, isEmpty);
+    final stored = await dao.getStoredChapterUrls(origin: origin, bookUrl: url);
+    expect(stored, hasLength(chapters));
+    final entries = ZipDecoder().decodeBytes(await zip.readAsBytes());
+    final parts = entries.files.where(
+      (file) => p.basename(file.name) == 'readerChapterContent.json',
+    );
+    expect(parts.length, greaterThan(1));
+    for (final i in [0, chapters - 1]) {
+      expect(
+        await dao.getContent(
+          contentKey: ReaderChapterContentDao.contentKey(
+            origin: origin,
+            bookUrl: url,
+            chapterUrl: '$url/$i',
+          ),
+        ),
+        '$i$text',
+      );
+    }
+  });
+
+  test('備份總量或其中一項放不下，不替換上一份能還原的備份', () async {
+    final zip = (await BackupService().createBackupZip())!;
+    final previous = await zip.readAsBytes();
+    for (final limit in const [
+      ArchiveLimit(maxTotalBytes: 1 << 20, maxEntryBytes: 32),
+      ArchiveLimit(maxTotalBytes: 96, maxEntryBytes: 1 << 20),
+      ArchiveLimit(
+        maxTotalBytes: 1 << 20,
+        maxEntryBytes: 1 << 20,
+        maxEntries: 2,
+      ),
+    ]) {
+      await expectLater(
+        BackupService().createBackupZip(limits: limit),
+        throwsA(isA<ArchiveLimitException>()),
+      );
+      expect(await zip.readAsBytes(), previous);
+      expect(File('${zip.path}.tmp').existsSync(), isFalse);
+    }
   });
 
   test('the backup zip is complete once createBackupZip returns', () async {

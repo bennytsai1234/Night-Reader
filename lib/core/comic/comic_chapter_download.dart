@@ -8,6 +8,8 @@ import 'package:dio/dio.dart';
 import 'package:path/path.dart' as p;
 
 import '../constant/app_pattern.dart';
+import '../database/dao/book_dao.dart';
+import '../di/injection.dart';
 import '../engine/analyze_url.dart';
 import '../engine/web_book/complete_content_fetcher.dart';
 import '../engine/web_book/illustration_fetcher.dart';
@@ -15,6 +17,7 @@ import '../models/book/book.dart';
 import '../models/source/book_source.dart';
 import '../models/book/book_chapter.dart';
 import '../storage/book_chapter_files.dart';
+import '../storage/chapter_file_moves.dart';
 import '../utils/illustration_markers.dart';
 import 'comic_chapter_files.dart';
 
@@ -49,7 +52,17 @@ abstract final class ComicChapterDownload {
         cbzExtension,
       ),
     );
-    return await file.exists() ? file : null;
+    File? result = await file.exists() ? file : null;
+    if (!getIt.isRegistered<BookDao>() || book.isLocal) return result;
+    final moved = ChapterFileMoves(getIt<BookDao>().appDatabase);
+    for (final name in await moved.previousNames(book, chapter.url)) {
+      final prior = File(p.join(file.parent.path, '$name$cbzExtension'));
+      if (await FileSystemEntity.type(prior.path, followLinks: false) ==
+          FileSystemEntityType.file) {
+        result = await moved.preferred(prior, result);
+      }
+    }
+    return result;
   }
 
   /// 正文裡依序的圖片網址：`<img src>`，以及整行只有一個網址的行（有些
@@ -90,12 +103,13 @@ abstract final class ComicChapterDownload {
   }
 
   /// 這一話依序的圖片網址：暫存資料夾記著就用，否則照書源抓正文；
-  /// [remember] 時記進暫存資料夾（書架上的書），閱讀與下載都用同一份。
+  /// 閱讀與下載共用這份清單。閱讀時由 [opened] 確認還是原來的書。
   static Future<List<String>> pageUrls(
     BookSource source,
     Book book,
     BookChapter chapter, {
-    bool remember = true,
+    BookRevision? opened,
+    bool downloading = false,
     CancelToken? cancelToken,
   }) async {
     final dir = await partialDirFor(book, chapter);
@@ -118,9 +132,14 @@ abstract final class ComicChapterDownload {
     );
     final urls = imageUrlsOf(content);
     if (urls.isEmpty) throw const FormatException('這一話的正文裡沒有圖');
-    if (remember) {
-      await dir.create(recursive: true);
-      await list.writeAsString(jsonEncode(urls));
+    if (downloading || opened != null) {
+      await _writePartial(
+        book,
+        chapter,
+        list,
+        utf8.encode(jsonEncode(urls)),
+        opened,
+      );
     }
     return urls;
   }
@@ -145,7 +164,7 @@ abstract final class ComicChapterDownload {
     return bytes;
   }
 
-  /// 第 [index] 張：暫存資料夾有就讀，否則照書源抓；[keep] 時抓到的存進
+  /// 第 [index] 張：暫存資料夾有就讀，否則照書源抓；[opened] 仍在時存進
   /// 暫存資料夾（書架上的書，下載不用再抓一次）。
   static Future<Uint8List> pageBytes(
     BookSource source,
@@ -153,7 +172,7 @@ abstract final class ComicChapterDownload {
     BookChapter chapter,
     int index,
     String url, {
-    bool keep = true,
+    BookRevision? opened,
     CancelToken? cancelToken,
   }) async {
     final dir = await partialDirFor(book, chapter);
@@ -172,7 +191,15 @@ abstract final class ComicChapterDownload {
       }
     }
     final bytes = await fetchImage(source, book, url, cancelToken: cancelToken);
-    if (keep) await _savePage(dir, index, bytes);
+    if (opened != null) {
+      await _writePartial(
+        book,
+        chapter,
+        _imageFile(dir, index, bytes),
+        bytes,
+        opened,
+      );
+    }
     return bytes;
   }
 
@@ -199,6 +226,7 @@ abstract final class ComicChapterDownload {
       source,
       book,
       chapter,
+      downloading: true,
       cancelToken: cancelToken,
     );
     final dir = await partialDirFor(book, chapter);
@@ -210,7 +238,13 @@ abstract final class ComicChapterDownload {
         urls[i],
         cancelToken: cancelToken,
       );
-      await _savePage(dir, i, bytes);
+      await _writePartial(
+        book,
+        chapter,
+        _imageFile(dir, i, bytes),
+        bytes,
+        null,
+      );
     }
     final cbz = await pack(book, chapter, dir, urls.length);
     await dir.delete(recursive: true);
@@ -288,24 +322,57 @@ abstract final class ComicChapterDownload {
       .replaceAll('>', '&gt;')
       .replaceAll('"', '&quot;');
 
-  static Future<void> _savePage(
-    Directory dir,
-    int index,
-    Uint8List bytes,
+  static File _imageFile(Directory dir, int index, Uint8List bytes) =>
+      File(p.join(dir.path, pageFileName(index, extensionOf(bytes))));
+
+  /// 閱讀中的請求可能等到移出、換源、同址重加之後才回來。只在短交易裡
+  /// 建資料夾、公布完整檔案，網路和大圖寫入不佔住資料庫。下載任務則由
+  /// 下載服務在清除前等它收尾。
+  static Future<void> _writePartial(
+    Book book,
+    BookChapter chapter,
+    File target,
+    List<int> bytes,
+    BookRevision? opened,
   ) async {
-    await dir.create(recursive: true);
-    final target = File(
-      p.join(dir.path, pageFileName(index, extensionOf(bytes))),
-    );
-    // 閱讀器與下載可能同時存同一張：各寫各的暫存檔，誰先寫好誰算。
+    Future<bool> ifCurrent(Future<void> Function() action) async {
+      if (opened == null) {
+        await action();
+        return true;
+      }
+      final books = getIt<BookDao>();
+      return await books.writeIfCurrent(opened, () async {
+            final stored = await books.getByUrl(opened.url);
+            if (stored == null ||
+                !stored.isInBookshelf ||
+                stored.origin != book.origin) {
+              return false;
+            }
+            final storedChapter = await books.appDatabase.chapterDao.getByUrl(
+              opened.url,
+              chapter.url,
+            );
+            if (storedChapter == null ||
+                storedChapter.isLocked ||
+                await cbzFor(book, chapter) != null) {
+              return false;
+            }
+            await action();
+            return true;
+          }) ??
+          false;
+    }
+
+    if (!await ifCurrent(() => target.parent.create(recursive: true))) return;
     final temp = File(
       '${target.path}.${_nextTempId()}${BookChapterFiles.partialSuffix}',
     );
     try {
       await temp.writeAsBytes(bytes, flush: true);
-      await temp.rename(target.path);
+      await ifCurrent(() => temp.rename(target.path));
     } on FileSystemException {
-      if (!await target.exists()) rethrow;
+      // 書移出或已經打包好時，暫存資料夾可能已被另一端刪掉。
+      if (!await target.exists() && await ifCurrent(() async {})) rethrow;
     } finally {
       if (await temp.exists()) await temp.delete();
     }

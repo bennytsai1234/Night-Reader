@@ -1,5 +1,8 @@
 import 'dart:async';
 
+import 'package:path/path.dart' as p;
+import 'package:night_reader/core/download/audio_chapter_download.dart';
+
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/sync/read_stats_sync.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
@@ -19,12 +22,12 @@ import 'package:night_reader/core/models/book/toc_search.dart';
 import 'package:night_reader/core/models/book/toc_volumes.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/storage/book_cover_storage_service.dart';
+import 'package:night_reader/core/storage/book_asset_cleanup.dart';
 import 'package:night_reader/core/storage/book_chapter_files.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
 import 'package:night_reader/core/storage/book_storage_service.dart';
 import 'package:night_reader/core/storage/books_in_use.dart';
 import 'package:night_reader/core/download/book_update_service.dart';
-import 'package:night_reader/core/storage/reader_layout_cache.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
 import 'package:night_reader/core/source_switch/source_switch_service.dart';
@@ -155,11 +158,18 @@ class BookDetailCacheStatus {
   const BookDetailCacheStatus({
     required this.storedChapterCount,
     required this.contentBytes,
+    this.partialBytes,
+    this.mediaChapterCount,
     this.exportableChapterCount = 0,
     this.exportMissingCount = 0,
   });
 
   final int storedChapterCount;
+
+  /// 漫畫與音訊只算實際存成媒體的話／集。舊版留的正文影響容量和
+  /// 匯出統計，但不等於已經下載了可以看的圖片或收聽的音訊。
+  final int? mediaChapterCount;
+  int get completeCount => mediaChapterCount ?? storedChapterCount;
 
   /// 匯出寫得進檔案的章：付費還沒買的不算（匯出跳過它們）。
   final int exportableChapterCount;
@@ -167,10 +177,16 @@ class BookDetailCacheStatus {
   /// [exportableChapterCount] 裡還沒下載、要補抓的章。
   final int exportMissingCount;
 
-  /// 已下載的正文加上網路書的插圖，共多少位元組。
+  /// 清除時會移除的正文、插圖、漫畫與音訊，包含未完成的部分。
   final int contentBytes;
 
-  bool get hasContentCache => storedChapterCount > 0 || contentBytes > 0;
+  /// null 是沒有未完成檔案，0 是未完成的空檔案。
+  final int? partialBytes;
+
+  bool get hasContentCache =>
+      storedChapterCount > 0 || contentBytes > 0 || partialBytes != null;
+
+  bool get onlyPartial => completeCount == 0 && partialBytes == contentBytes;
 
   static const empty = BookDetailCacheStatus(
     storedChapterCount: 0,
@@ -814,50 +830,69 @@ class BookDetailProvider extends ChangeNotifier {
     bool fromFirstResolved = false,
     bool toLastResolved = false,
   }) async {
-    final blockedReason = await _prepareStorageDownloadQueue();
-    if (blockedReason != null) {
-      return StorageDownloadQueueResult.blocked(blockedReason);
-    }
+    var joined = false;
+    try {
+      final blockedReason = await _prepareStorageDownloadQueue();
+      if (blockedReason != null) {
+        return StorageDownloadQueueResult.blocked(blockedReason);
+      }
 
-    final chapters = resolveChapters();
-    if (chapters.isEmpty) {
-      return StorageDownloadQueueResult.blocked(emptyMessage);
-    }
+      final chapters = resolveChapters();
+      if (chapters.isEmpty) {
+        return StorageDownloadQueueResult.blocked(emptyMessage);
+      }
 
-    final joinsShelf = !_book.isInBookshelf;
-    if (joinsShelf) await _joinShelfForDownload();
-    final outcome = await _resolvedDownloadService.addDownloadTask(
-      _book,
-      fromFirstResolved || toLastResolved ? chapters : _allChapters,
-      from: fromFirstResolved ? chapters.first : null,
-      to: toLastResolved ? chapters.last : null,
-    );
-    // 加入書架的書整本下載（ADR 0008，有聲書不在此列，ADR 0055）：排在
-    // 使用者選的範圍之後，這個範圍先下載，整本等它這輪結束再補。
-    if (joinsShelf) {
-      unawaited(
-        _resolvedDownloadService.keepShelfBookDownloaded(_book.bookUrl),
+      final joinsShelf = !_book.isInBookshelf;
+      if (joinsShelf) {
+        await _joinShelfForDownload();
+        joined = true;
+      }
+      final outcome = await _resolvedDownloadService.addDownloadTask(
+        _book,
+        fromFirstResolved || toLastResolved ? chapters : _allChapters,
+        from: fromFirstResolved ? chapters.first : null,
+        to: toLastResolved ? chapters.last : null,
       );
-    }
-    if (outcome == DownloadRequestOutcome.dropped) {
-      return StorageDownloadQueueResult.blocked(
-        joinsShelf ? '已加入書架，但沒有排進下載，稍後再試一次' : '沒有排進下載，稍後再試一次',
-      );
-    }
-    final unit = _book.bookKind == BookSourceKind.audio ? '集' : '章';
-    if (outcome == DownloadRequestOutcome.afterCurrentRun) {
-      return StorageDownloadQueueResult.afterCurrentRun(
+      // 加入書架的書整本下載（ADR 0008，有聲書不在此列，ADR 0055）：排在
+      // 使用者選的範圍之後，這個範圍先下載，整本等它這輪結束再補。
+      if (joinsShelf) {
+        unawaited(
+          _resolvedDownloadService.keepShelfBookDownloaded(_book.bookUrl),
+        );
+      }
+      if (outcome == DownloadRequestOutcome.dropped) {
+        return StorageDownloadQueueResult.blocked(
+          joinsShelf ? '已加入書架，但沒有排進下載，稍後再試一次' : '沒有排進下載，稍後再試一次',
+        );
+      }
+      final unit = _book.bookKind == BookSourceKind.audio ? '集' : '章';
+      if (outcome == DownloadRequestOutcome.afterRetry ||
+          outcome == DownloadRequestOutcome.afterResume) {
+        final retry = outcome == DownloadRequestOutcome.afterRetry;
+        return StorageDownloadQueueResult._(
+          queuedChapterCount: chapters.length,
+          message: retry ? '已保留選取，請到背景下載佇列重試失敗的部分' : '已保留選取，請到背景下載佇列繼續下載',
+        );
+      }
+      if (outcome == DownloadRequestOutcome.afterCurrentRun) {
+        return StorageDownloadQueueResult.afterCurrentRun(
+          chapters.length,
+          joinedShelf: joinsShelf,
+          unit: unit,
+        );
+      }
+      // 排進佇列：這些章節都在佇列裡了。
+      return StorageDownloadQueueResult.queued(
         chapters.length,
         joinedShelf: joinsShelf,
         unit: unit,
       );
+    } catch (error, stack) {
+      final message = failureMessage('加入下載佇列', error, stack);
+      return StorageDownloadQueueResult.blocked(
+        joined ? '已加入書架，$message' : message,
+      );
     }
-    // 排進佇列：這些章節都在佇列裡了。
-    return StorageDownloadQueueResult.queued(
-      chapters.length,
-      joinedShelf: joinsShelf,
-      unit: unit,
-    );
   }
 
   Future<String?> _prepareStorageDownloadQueue() async {
@@ -895,9 +930,14 @@ class BookDetailProvider extends ChangeNotifier {
   /// 加入後照書架自動下載補齊整本（ADR 0008），由呼叫端在排好使用者選的
   /// 範圍之後觸發（[_queueStorageDownload]）。
   Future<void> _joinShelfForDownload() async {
-    _book.isInBookshelf = true;
-    _book.fillChapterTitle(_allChapters);
-    await _bookDao.saveJoinedShelf(_book);
+    final current = _book;
+    final joined = current.copyWith(isInBookshelf: true)
+      ..fillChapterTitle(_allChapters);
+    await _bookDao.saveJoinedShelf(joined);
+    current
+      ..isInBookshelf = true
+      ..syncTime = joined.syncTime
+      ..durChapterTitle = joined.durChapterTitle;
     AppEventBus().fire(AppEventBus.upBookshelf);
     notifyListeners();
   }
@@ -1219,6 +1259,7 @@ class BookDetailProvider extends ChangeNotifier {
       next.tocUrl = tocUrl.trim();
     }
     // 改過的封面記在 customCoverUrl：顯示時優先、書源更新不會蓋掉。
+    final previousCover = _book.copyWith();
     final editedCover = coverUrl.trim();
     final currentCover = _book.customCoverUrl ?? _book.coverUrl ?? '';
     if (editedCover != currentCover) {
@@ -1265,7 +1306,16 @@ class BookDetailProvider extends ChangeNotifier {
           AppLog.e('改書名時搬閱讀統計失敗: $error', error: error);
         }
       }
-      unawaited(_storeDisplayCover());
+      if (editedCover != currentCover && editedCover.isEmpty) {
+        await BookAssetCleanup(_bookDao).replacedCover(previousCover, next);
+      }
+      unawaited(
+        _storeDisplayCover(
+          replaced: editedCover != currentCover && editedCover.isNotEmpty
+              ? previousCover
+              : null,
+        ),
+      );
       AppEventBus().fire(AppEventBus.upBookshelf);
       notifyListeners();
       return BookDetailOperationResult.success('書籍資訊已儲存');
@@ -1305,6 +1355,7 @@ class BookDetailProvider extends ChangeNotifier {
   int _coverEdit = 0;
 
   Future<BookDetailOperationResult> updateCover(String url) async {
+    final previous = _book.copyWith();
     final edit = ++_coverEdit;
     late Book next;
     try {
@@ -1335,6 +1386,7 @@ class BookDetailProvider extends ChangeNotifier {
         ..customCoverUrl = next.customCoverUrl
         ..customCoverLocalPath = next.customCoverLocalPath
         ..coverLocalPath = next.coverLocalPath;
+      await BookAssetCleanup(_bookDao).replacedCover(previous, next);
       AppEventBus().fire(AppEventBus.upBookshelf);
       notifyListeners();
       return BookDetailOperationResult.success('封面已更新');
@@ -1352,7 +1404,7 @@ class BookDetailProvider extends ChangeNotifier {
 
   Future<BookDetailOperationResult> _clearContentAndRefresh() async {
     try {
-      await _clearStoredContent();
+      await _bookStorageService.clearDownloads(_book.copyWith());
     } catch (e) {
       return BookDetailOperationResult.failure(failureMessage('清除', e));
     }
@@ -1470,26 +1522,12 @@ class BookDetailProvider extends ChangeNotifier {
     final files = await BookChapterFiles.downloaded(_book);
     return {
       for (final chapter in _allChapters)
-        if (files.containsKey(BookChapterFiles.baseNameFor(chapter)))
-          chapter.url,
+        if (files[BookChapterFiles.baseNameFor(chapter)] case final file?)
+          if (AudioChapterDownload.extensions.contains(
+            p.extension(file.path).toLowerCase(),
+          ))
+            chapter.url,
     };
-  }
-
-  Future<void> _clearStoredContent() async {
-    // 漫畫下載的圖（CBZ 與下載到一半的）一起刪；書架自動下載會再抓。
-    // 有聲書下載的音訊也是章節檔，一起刪。
-    if (_isComic || _isAudio) await BookChapterFiles.deleteFor(_book);
-    // 排版快取由正文算出，正文清掉就一起清。
-    await ReaderLayoutCache.deleteBook(_book.bookUrl);
-    // 網路書的插圖跟著正文抓，正文清掉就一起清；本地 EPUB 的插圖是轉檔時
-    // 抽出來的，不是快取。
-    if (!_book.isLocal) await BookIllustrationStorage.deleteFor(_book);
-    final chapterContentDao = _chapterContentDao;
-    if (chapterContentDao == null) return;
-    await ReaderChapterContentStore(
-      chapterDao: _chapterDao,
-      contentDao: chapterContentDao,
-    ).deleteStoredContentForBook(book: _book);
   }
 
   Future<void> _refreshCacheStatus({bool notify = true}) async {
@@ -1509,7 +1547,7 @@ class BookDetailProvider extends ChangeNotifier {
       return _refreshCacheStatus(notify: notify);
     }
     // 只算目前目錄裡的章節（依網址）；舊目錄留下的正文不算進進度。
-    final storedUrls = {
+    final storedUrls = <String>{
       for (final chapter in _allChapters)
         if (chapterHasContent(chapter) && bytesByUrl.containsKey(chapter.url))
           chapter.url,
@@ -1519,19 +1557,25 @@ class BookDetailProvider extends ChangeNotifier {
     if (!_book.isLocal) {
       contentBytes += await BookIllustrationStorage.sizeOf(_book);
     }
-    if (_isComic) {
-      storedUrls.addAll(await downloadedComicChapterUrls(_book, _allChapters));
-      contentBytes += await BookChapterFiles.sizeOf(_book);
-    }
-    if (_isAudio) {
-      storedUrls.addAll(await _downloadedAudioUrls());
-      contentBytes += await BookChapterFiles.sizeOf(_book);
+    int? partialBytes;
+    int? mediaChapterCount;
+    if (_isComic || _isAudio) {
+      final media = _isComic
+          ? await downloadedComicChapterUrls(_book, _allChapters)
+          : await _downloadedAudioUrls();
+      mediaChapterCount = media.length;
+      storedUrls.addAll(media);
+      final usage = await BookChapterFiles.usageOf(_book);
+      contentBytes += usage.bytes;
+      partialBytes = usage.partialBytes;
     }
     // 算的途中換了源：算的是舊的那本，換源自己會再算一次。
     if (epoch != _bookEpoch) return;
     _cacheStatus = BookDetailCacheStatus(
       storedChapterCount: storedUrls.length,
       contentBytes: contentBytes,
+      partialBytes: partialBytes,
+      mediaChapterCount: mediaChapterCount,
       exportableChapterCount: _allChapters.where(chapterIsDownloadable).length,
       exportMissingCount: chaptersMissingContent(
         _allChapters,
@@ -1541,16 +1585,19 @@ class BookDetailProvider extends ChangeNotifier {
     if (notify) notifyListeners();
   }
 
-  Future<void> _storeDisplayCover() async {
+  Future<void> _storeDisplayCover({Book? replaced}) async {
     try {
       final book = _book;
       await _coverStorage.ensureDisplayCoverStored(book);
       // 下載的途中本地書換到新檔案：封面存進了舊的資料夾，照新位置再存一次。
       if (book.isLocal && _book.bookUrl != book.bookUrl) {
-        return await _storeDisplayCover();
+        return await _storeDisplayCover(replaced: replaced);
       }
       // 封面下載完才寫：只補封面檔的位置，這段期間換了封面或移出書架就不寫。
       await _bookDao.saveStoredCover(_book);
+      if (replaced != null) {
+        await BookAssetCleanup(_bookDao).replacedCover(replaced, _book);
+      }
       _announceCover();
       if (hasReadyWorld) notifyListeners();
     } catch (error) {

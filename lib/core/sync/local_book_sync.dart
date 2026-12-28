@@ -13,6 +13,7 @@ import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/storage/book_storage_service.dart';
+import 'package:night_reader/core/storage/temp_files.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/core/comic/local_comic_service.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
@@ -288,7 +289,7 @@ class LocalBookSync {
   Future<LocalBookSyncPlan> plan() async {
     // 更新原檔換到一半被關掉的書先收好，原檔才不會被當成不見了。
     await LocalBookService.recoverOnce(_bookDao);
-    await _cleanStaleTemp();
+    await TempFiles.withLocalBookSync(_cleanStaleTemp);
     await fillLocalBookFingerprints(_bookDao, run: _run);
     var local = await _shelf();
     final file = await _store.read(fileName);
@@ -401,6 +402,14 @@ class LocalBookSync {
     LocalBookSyncPlan plan, {
     void Function(LocalBookSyncProgress progress)? onProgress,
     bool Function()? cancelled,
+  }) => TempFiles.withLocalBookSync(
+    () => _runPlan(plan, onProgress: onProgress, cancelled: cancelled),
+  );
+
+  Future<LocalBookSyncResult> _runPlan(
+    LocalBookSyncPlan plan, {
+    void Function(LocalBookSyncProgress progress)? onProgress,
+    bool Function()? cancelled,
   }) async {
     await _cleanStaleTemp();
     final base = await _bases.read(kind);
@@ -444,23 +453,22 @@ class LocalBookSync {
               // 先確認原檔沒有超過上限，再記上次同步的基準：記了基準才失敗的
               // 話，之後這台移出書架，會被當成雲端有沒傳完的檔而寫刪除紀錄。
               await _ensureUploadFits(task);
-              if (!progressSent) {
-                progressSent = true;
-                await _syncProgress?.call();
-              }
-              // 原檔傳上去、小紀錄還沒寫成時先記著：這台之後移出書架的話，
-              // 下次按的時候照它刪掉雲端沒人記著的原檔。已經同步過的（本地
-              // 漫畫補了幾話）留著上次的時間：傳不上去時雲端紀錄沒變，移出
-              // 書架後才認得出是這台移出的，不會當成雲端有新的而下載回來。
-              base.putIfAbsent(
-                task.fingerprint,
-                () => _entry(0, task.extension),
-              );
-              await _bases.write(kind, base);
-              base[task.fingerprint] = _entry(
-                await _upload(task, stop.future),
-                task.extension,
-              );
+              final recordedAt = await _upload(task, stop.future, () async {
+                if (!progressSent) {
+                  progressSent = true;
+                  await _syncProgress?.call();
+                }
+                // 原檔傳上去、小紀錄還沒寫成時先記著：這台之後移出書架的話，
+                // 下次按的時候照它刪掉雲端沒人記著的原檔。已經同步過的（本地
+                // 漫畫補了幾話）留著上次的時間：傳不上去時雲端紀錄沒變，移出
+                // 書架後才認得出是這台移出的，不會當成雲端有新的而下載回來。
+                base.putIfAbsent(
+                  task.fingerprint,
+                  () => _entry(0, task.extension),
+                );
+                await _bases.write(kind, base);
+              });
+              base[task.fingerprint] = _entry(recordedAt, task.extension);
               uploaded.add(task.fingerprint);
             case LocalBookAction.download:
               await _download(task, stop.future);
@@ -579,13 +587,13 @@ class LocalBookSync {
     throw LocalBookSyncException(SyncLimits.uploadTooLargeMessage(limit));
   }
 
-  static const String _tempFolder = 'local_book_sync';
-  static const String _comicTempFolder = 'comic_sync';
-
   /// 同步本地書放暫存檔的資料夾（TXT 上傳前壓縮好的檔、下載還沒加進書架的檔）。
   static Future<Directory> _tempDir() async {
     final dir = Directory(
-      p.join((await AppStoragePaths.temporaryDir()).path, _tempFolder),
+      p.join(
+        (await AppStoragePaths.temporaryDir()).path,
+        TempFiles.localBookSync,
+      ),
     );
     await dir.create(recursive: true);
     return dir;
@@ -594,8 +602,14 @@ class LocalBookSync {
   /// 清掉上次同步做到一半被關掉（App 被殺、裝置重開）留下的暫存檔。
   static Future<void> _cleanStaleTemp() async {
     final temp = await AppStoragePaths.temporaryDir();
-    for (final folder in const [_tempFolder, _comicTempFolder]) {
+    if (await FileSystemEntity.isLink(temp.path)) {
+      throw const FileSystemException('暫存資料夾不能使用捷徑');
+    }
+    for (final folder in const [TempFiles.localBookSync, TempFiles.comicSync]) {
       final dir = Directory(p.join(temp.path, folder));
+      if (await FileSystemEntity.isLink(dir.path)) {
+        throw const FileSystemException('同步資料夾不能使用捷徑');
+      }
       try {
         if (await dir.exists()) await dir.delete(recursive: true);
       } on FileSystemException catch (error) {
@@ -606,8 +620,11 @@ class LocalBookSync {
     // 資料夾裡的是匯入中的一話。
     final library = await AppStoragePaths.localBooksDir();
     try {
-      if (!await library.exists()) return;
-      await for (final entity in library.list()) {
+      if (await FileSystemEntity.isLink(library.path) ||
+          !await library.exists()) {
+        return;
+      }
+      await for (final entity in library.list(followLinks: false)) {
         final path = entity.path;
         if (entity is File &&
             (path.endsWith('.txt.part') || path.endsWith('.epub.part'))) {
@@ -622,26 +639,17 @@ class LocalBookSync {
   /// 上傳原檔與小紀錄，傳回小紀錄的時間。TXT 先在背景 isolate 壓縮成暫存
   /// 檔再傳，傳完（或失敗、取消）就刪；EPUB 直接傳原檔。都邊讀邊傳，不整個
   /// 讀進記憶體。
-  Future<int> _upload(LocalBookTask task, Future<void> stop) async {
-    if (task.extension == comicExtension) return _uploadComic(task, stop);
+  Future<int> _upload(
+    LocalBookTask task,
+    Future<void> stop,
+    Future<void> Function() begin,
+  ) async {
+    if (task.extension == comicExtension) {
+      return _uploadComic(task, stop, begin);
+    }
     final path = task.path;
     if (path == null || !await File(path).exists()) {
       throw const LocalBookSyncException('這台手機上的原檔不見了，重新匯入這本書再同步');
-    }
-    final name = originalName(task.fingerprint, task.extension);
-    if (task.extension == 'txt') {
-      final packed = p.join(
-        (await _tempDir()).path,
-        'upload_${task.fingerprint}.txt.gz',
-      );
-      try {
-        await _gzipOn(_run, path, packed);
-        await _store.upload(name, packed, cancel: stop);
-      } finally {
-        await _deleteQuietly(packed);
-      }
-    } else {
-      await _store.upload(name, path, cancel: stop);
     }
     final time = _clock().millisecondsSinceEpoch;
     await _putRecord(
@@ -656,6 +664,24 @@ class LocalBookSync {
           'charset': ?task.charset,
         },
       ),
+      beforeWrite: () async {
+        await begin();
+        final name = originalName(task.fingerprint, task.extension);
+        if (task.extension == 'txt') {
+          final packed = p.join(
+            (await _tempDir()).path,
+            'upload_${task.fingerprint}.txt.gz',
+          );
+          try {
+            await _gzipOn(_run, path, packed);
+            await _store.upload(name, packed, cancel: stop);
+          } finally {
+            await _deleteQuietly(packed);
+          }
+        } else {
+          await _store.upload(name, path, cancel: stop);
+        }
+      },
     );
     return time;
   }
@@ -741,26 +767,30 @@ class LocalBookSync {
   /// 先刪原檔再把小紀錄記成刪除：小紀錄寫不進去時下次按會再刪一次（原檔
   /// 已經沒了也正常），不會留下沒人指著的原檔。
   Future<void> _deleteRemote(LocalBookTask task) async {
-    if (task.extension == comicExtension) {
-      // 另一筆還記著的話不刪：同一本換過鍵時，舊鍵那筆的每一話新鍵也有。
-      final file = await _store.read(fileName);
-      final records = decodeLocalBookRecords(file?.content);
-      _logDropped(records.dropped);
-      final kept = <String>{
-        for (final MapEntry(key: key, value: record) in records.records.entries)
-          if (key != task.fingerprint && !record.deleted)
-            for (final chapter in comicChaptersOf(record.data))
-              chapter.fingerprint,
-      };
-      for (final chapter in task.chapters) {
-        if (!isLocalBookFingerprint(chapter.fingerprint)) continue;
-        if (kept.contains(chapter.fingerprint)) continue;
-        await _store.delete(comicChapterName(chapter.fingerprint));
+    Future<void> deleteOriginals() async {
+      if (task.extension == comicExtension) {
+        // 另一筆還記著的話不刪：同一本換過鍵時，舊鍵那筆的每一話新鍵也有。
+        final file = await _store.read(fileName);
+        final records = decodeLocalBookRecords(file?.content);
+        _logDropped(records.dropped);
+        final kept = <String>{
+          for (final MapEntry(key: key, value: record)
+              in records.records.entries)
+            if (key != task.fingerprint && !record.deleted)
+              for (final chapter in comicChaptersOf(record.data))
+                chapter.fingerprint,
+        };
+        for (final chapter in task.chapters) {
+          if (!isLocalBookFingerprint(chapter.fingerprint)) continue;
+          if (kept.contains(chapter.fingerprint)) continue;
+          await _store.delete(comicChapterName(chapter.fingerprint));
+        }
+      } else {
+        await _store.delete(originalName(task.fingerprint, task.extension));
       }
-      if (task.unrecordedOnly) return;
-    } else {
-      await _store.delete(originalName(task.fingerprint, task.extension));
     }
+
+    if (task.unrecordedOnly) return deleteOriginals();
     await _putRecord(
       task.fingerprint,
       SyncRecord(
@@ -768,11 +798,16 @@ class LocalBookSync {
         data: const {},
         deleted: true,
       ),
+      beforeWrite: deleteOriginals,
     );
   }
 
   /// 本地漫畫：雲端還沒有的話一話一話傳上去，紀錄記成兩邊所有的話。
-  Future<int> _uploadComic(LocalBookTask task, Future<void> stop) async {
+  Future<int> _uploadComic(
+    LocalBookTask task,
+    Future<void> stop,
+    Future<void> Function() begin,
+  ) async {
     final path = task.path;
     if (path == null || !await Directory(path).exists()) {
       throw const LocalBookSyncException('這台手機上的漫畫不見了，重新匯入再同步');
@@ -789,6 +824,7 @@ class LocalBookSync {
         ? const <ComicSyncChapter>[]
         : comicChaptersOf(remote.data);
     final uploaded = {for (final chapter in known) chapter.fingerprint};
+    final toUpload = <String, File>{};
     var size = 0;
     for (final chapter in chapters) {
       final chapterPath = LocalComicService.chapterPathIn(
@@ -799,15 +835,9 @@ class LocalBookSync {
       final local = File(chapterPath);
       if (!await local.exists()) continue;
       size += await local.length();
-      if (uploaded.contains(chapter.fingerprint)) continue;
-      // 先記下再傳：傳了、雲端紀錄卻沒寫成的話，還找得到這一話。
-      await _noteUnrecorded(task, chapter.fingerprint);
-      await _store.upload(
-        comicChapterName(chapter.fingerprint),
-        local.path,
-        cancel: stop,
-      );
-      uploaded.add(chapter.fingerprint);
+      if (!uploaded.contains(chapter.fingerprint)) {
+        toUpload[chapter.fingerprint] = local;
+      }
     }
     final mine = {for (final chapter in chapters) chapter.fingerprint};
     final all = [
@@ -830,6 +860,20 @@ class LocalBookSync {
           ],
         },
       ),
+      initialFile: file,
+      beforeWrite: () async {
+        await begin();
+        for (final MapEntry(key: fingerprint, value: local)
+            in toUpload.entries) {
+          // 先記下再傳：傳了、雲端紀錄卻沒寫成的話，還找得到這一話。
+          await _noteUnrecorded(task, fingerprint);
+          await _store.upload(
+            comicChapterName(fingerprint),
+            local.path,
+            cancel: stop,
+          );
+        }
+      },
     );
     await _clearUnrecorded(
       task.fingerprint,
@@ -856,7 +900,7 @@ class LocalBookSync {
     }
     final temp = await AppStoragePaths.temporaryDir();
     final staging = Directory(
-      p.join(temp.path, _comicTempFolder, task.fingerprint),
+      p.join(temp.path, TempFiles.comicSync, task.fingerprint),
     );
     if (await staging.exists()) await staging.delete(recursive: true);
     await staging.create(recursive: true);
@@ -911,15 +955,29 @@ class LocalBookSync {
   /// 改雲端小紀錄裡的一筆：讀、改、寫回；被別台搶先就重讀再改。一直被搶先
   /// 就算這本失敗、下次再做，不比版本直接寫：那會蓋掉別台剛寫的刪除紀錄，
   /// 而刪除的那台已經不再有那本書，補不回來。
-  Future<void> _putRecord(String fingerprint, SyncRecord record) async {
+  Future<void> _putRecord(
+    String fingerprint,
+    SyncRecord record, {
+    required Future<void> Function() beforeWrite,
+    SyncFile? initialFile,
+  }) async {
+    // 先確認合併後的清單能讀回，才傳原檔、記下基準或刪檔。遇到版本衝突
+    // 只重算清單，不重做原檔操作。沒有版本的空間，傳完再取一次最新清單。
+    var file = initialFile ?? await _store.read(fileName);
+    Future<String> merged() => _putRecordOn(
+      _run,
+      file?.content,
+      fingerprint,
+      record,
+      _store.maxDataFileBytes,
+    );
+    var content = await merged();
+    await beforeWrite();
     for (var attempt = 1; attempt <= _maxAttempts; attempt++) {
-      final file = await _store.read(fileName);
-      final content = await _putRecordOn(
-        _run,
-        file?.content,
-        fingerprint,
-        record,
-      );
+      if (attempt > 1 || (file != null && file.version == null)) {
+        file = await _store.read(fileName);
+        content = await merged();
+      }
       try {
         await _store.write(
           fileName,
@@ -1300,12 +1358,15 @@ Future<String> _putRecordOn(
   String? content,
   String fingerprint,
   SyncRecord record,
-) => run(
-  () => SyncDocument({
+  int limit,
+) => run(() {
+  final merged = SyncDocument({
     if (content != null) ...SyncDocument.decode(content).records,
     fingerprint: record,
-  }).encode(),
-);
+  }).encode();
+  SyncLimits.checkDataFile(merged, limit);
+  return merged;
+});
 
 /// 把原檔壓縮成要上傳的暫存檔。
 Future<void> _gzipOn(LocalBookWorkRunner run, String path, String target) =>

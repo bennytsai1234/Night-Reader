@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get_it/get_it.dart';
+import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/features/reader/features/brightness/reader_brightness_bar.dart';
 import 'package:night_reader/features/reader/features/menu/reader_bottom_menu.dart';
 import 'package:night_reader/features/reader/features/menu/reader_top_menu.dart';
@@ -12,6 +14,55 @@ import '../../support/glass_motion.dart';
 import '../../support/navigation_budget.dart';
 
 void main() {
+  testWidgets('看詳情前進度寫不進去，選單回來後收起就接著自動翻頁', (tester) async {
+    setUpPhone(tester);
+    await tester.runAsync(() async {
+      await setUpApp();
+      await seedLibrary();
+    });
+    await pumpApp(tester);
+    await openReader(tester);
+    await rest(tester);
+    const centre = Offset(196, 420);
+    Future<void> controls() async {
+      await tester.tapAt(centre);
+      await rest(tester);
+    }
+
+    await controls();
+    await tester.tap(find.byTooltip('開始自動翻頁'));
+    await rest(tester);
+    await controls();
+    expect(find.byTooltip('結束自動翻頁'), findsOneWidget);
+    await tester.tap(find.byTooltip('更多'));
+    await rest(tester);
+    final db = GetIt.instance<AppDatabase>();
+    await tester.runAsync(() => db.customStatement('PRAGMA query_only = ON'));
+    try {
+      await tester.tap(find.text('書籍詳情'));
+      await rest(tester);
+      expect(find.textContaining('儲存閱讀進度失敗'), findsOneWidget);
+      expect(find.byTooltip('結束自動翻頁'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    } finally {
+      await tester.runAsync(
+        () => db.customStatement('PRAGMA query_only = OFF'),
+      );
+    }
+    final runtime = tester
+        .widget<ReaderTextView>(find.byType(ReaderTextView))
+        .runtime;
+    final before = runtime.viewportBridge.captureVisibleLocation();
+    await controls();
+    for (var i = 0; i < 70; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(runtime.viewportBridge.captureVisibleLocation(), isNot(before));
+    await controls();
+    await tester.tap(find.byTooltip('結束自動翻頁'));
+    await tearDownApp(tester);
+  });
+
   testWidgets('拖動章內進度只更新拖動條與提示，玻璃選單和正文不重建', (tester) async {
     setUpPhone(tester);
     await tester.runAsync(() async {

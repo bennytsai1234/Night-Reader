@@ -55,12 +55,6 @@ const List<String> layoutCacheDirectoryNames = [
 /// 這段時間內動過的項目可能還在用。
 const Duration recentTemporaryGrace = Duration(minutes: 10);
 
-/// 背景工作與下載正在用的暫存（書源試跑、解壓）：那時不清。
-const Set<String> _busyTemporaryDirectoryNames = {
-  'source_files/ArchiveTemp',
-  AppStoragePaths.sourceFileDraftsDirName,
-};
-
 /// 清掉可以重新產生、不影響閱讀資料的暫存與快取。
 ///
 /// 只碰下面這幾類，其他東西（書架、進度、已下載的內容、本地書原檔、書源、
@@ -89,104 +83,102 @@ class CacheCleaner {
 
   /// 現在清得掉的內容；正在使用的類別不算。
   Future<CacheUsage> measure() async {
-    final targets = await _targets();
+    final temp = await _temporaryDir();
     var bytes = 0;
-    final categories = <String>[];
-    for (final target in targets) {
-      if (target.skipReason != null) continue;
-      final size = await _sizeOf(target.paths);
-      if (size <= 0) continue;
+    final categories = <String>{};
+    for (final target in _targets(temp, await _supportDir())) {
+      if (await target.skip()) continue;
+      final size = await StorageMetrics.directorySize(target.dir);
+      if (size <= 0 || target.inUse()) continue;
       bytes += size;
       categories.add(target.label);
     }
-    return CacheUsage(bytes: bytes, categories: categories);
+    final files = await _temporaryFiles(temp, remove: false);
+    if (files.bytes > 0) {
+      bytes += files.bytes;
+      categories.add('暫存檔');
+    }
+    return CacheUsage(bytes: bytes, categories: categories.toList());
   }
 
   /// 清掉可以清的；正在使用的類別留著。
   Future<CacheClearResult> clear() async {
-    final targets = await _targets();
+    final temp = await _temporaryDir();
     var freed = 0;
-    final failures = <String>[];
+    final failures = <String>{};
     Object? firstError;
-    for (final target in targets) {
-      if (target.skipReason != null) continue;
-      final before = await _sizeOf(target.paths);
+    void failed(String label, Object error, StackTrace stackTrace) {
+      AppLog.e('清除快取失敗（$label）', error: error, stackTrace: stackTrace);
+      failures.add(label);
+      firstError ??= error;
+    }
+
+    for (final target in _targets(temp, await _supportDir())) {
+      if (await target.skip()) continue;
+      final before = await StorageMetrics.directorySize(target.dir);
       try {
+        if (await FileSystemEntity.isLink(target.dir.path) || target.inUse()) {
+          continue;
+        }
         await target.clear();
       } catch (error, stackTrace) {
-        AppLog.e(
-          '清除快取失敗（${target.label}）',
-          error: error,
-          stackTrace: stackTrace,
-        );
-        failures.add(target.label);
-        firstError ??= error;
-        continue;
+        failed(target.label, error, stackTrace);
       }
-      final after = await _sizeOf(target.paths);
+      final after = await StorageMetrics.directorySize(target.dir);
       if (before > after) freed += before - after;
     }
+    final files = await _temporaryFiles(temp, remove: true);
+    if (files.failure case (final error, final stackTrace)) {
+      failed('暫存檔', error, stackTrace);
+    }
     return CacheClearResult(
-      freedBytes: freed,
-      failures: failures,
+      freedBytes: freed + files.bytes,
+      failures: failures.toList(),
       firstError: firstError,
     );
   }
 
-  /// 現在可以清的項目；正在使用的給 [skipReason]。
-  Future<List<_CacheTarget>> _targets() async {
-    final temp = await _temporaryDir();
-    final support = await _supportDir();
-    final running = _hasRunningTransfer();
-    final temporaryPaths = [
-      for (final name in TempFiles.directories)
-        if (!running || !_busyTemporaryDirectoryNames.contains(name))
-          p.joinAll([temp.path, ...name.split('/')]),
-    ];
-    return [
-      _CacheTarget(
-        label: '封面與圖片快取',
-        paths: [p.join(temp.path, coverCacheDirectoryName)],
-        clear: () => _clearImages(temp),
-      ),
-      _CacheTarget(
-        label: '發現頁快取',
-        paths: [p.join(temp.path, exploreCacheName)],
-        skipReason: running ? '有背景工作在跑' : null,
-        clear: () async {
-          final cache = await AppCache.get(cacheName: exploreCacheName);
+  Future<TempFileScan> _temporaryFiles(
+    Directory root, {
+    required bool remove,
+  }) => TempFiles.scanCache(
+    root: root,
+    cutoff: _now().subtract(recentTemporaryGrace),
+    remove: remove,
+    hasRunningTransfer: _hasRunningTransfer,
+  );
+
+  List<_CacheTarget> _targets(Directory temp, Directory support) => [
+    _CacheTarget(
+      label: '封面與圖片快取',
+      dir: Directory(p.join(temp.path, coverCacheDirectoryName)),
+      clearCache: (dir) async {
+        await _clearCoverCache();
+        // 管理員清掉登記的檔案後，沒登記的殘檔一起收掉。
+        await _clearDirectory(dir);
+      },
+    ),
+    _CacheTarget(
+      label: '發現頁快取',
+      dir: Directory(p.join(temp.path, exploreCacheName)),
+      inUse: _hasRunningTransfer,
+      clearCache: (dir) async {
+        final cache = await AppCache.get(cacheName: exploreCacheName);
+        if (_hasRunningTransfer()) return;
+        if (p.equals(cache.cacheDir.path, dir.path)) {
           await cache.clear();
-        },
-      ),
+        } else {
+          await _clearDirectory(dir, inUse: _hasRunningTransfer);
+        }
+      },
+    ),
+    for (final name in layoutCacheDirectoryNames)
       _CacheTarget(
         label: '閱讀排版快取',
-        paths: [
-          for (final name in layoutCacheDirectoryNames)
-            p.join(support.path, name),
-        ],
-        // 有書開著時閱讀器可能正在寫這兩份快取，留著下一次再清。
-        skipReason: _hasOpenBook() ? '有書開著' : null,
+        dir: Directory(p.join(support.path, name)),
+        inUse: _hasOpenBook,
       ),
-      _CacheTarget(
-        label: '暫存檔',
-        paths: temporaryPaths,
-        clear: () async {
-          final keepAfter = _now().subtract(recentTemporaryGrace);
-          for (final path in temporaryPaths) {
-            await _clearDirectory(Directory(path), keepAfter: keepAfter);
-          }
-        },
-      ),
-    ];
-  }
-
-  Future<void> _clearImages(Directory temp) async {
-    await _clearCoverCache();
-    // 快取管理員只刪它記得的檔案；資料夾裡沒登記的殘檔一起收掉。
-    await _clearDirectory(
-      Directory(p.join(temp.path, coverCacheDirectoryName)),
-    );
-  }
+  ];
 
   static Future<void> _emptyCoverCache() =>
       CachedNetworkImageProvider.defaultCacheManager.emptyCache();
@@ -198,66 +190,50 @@ class CacheCleaner {
         downloads.isScheduling ||
         downloads.activeTaskUrls.isNotEmpty;
   }
-
-  Future<int> _sizeOf(List<String> paths) async {
-    var total = 0;
-    for (final path in paths) {
-      total += await StorageMetrics.directorySize(Directory(path));
-    }
-    return total;
-  }
 }
 
 class _CacheTarget {
   _CacheTarget({
     required this.label,
-    required this.paths,
-    this.skipReason,
-    Future<void> Function()? clear,
-  }) : clear =
-           clear ??
-           (() async {
-             for (final path in paths) {
-               await _clearDirectory(Directory(path));
-             }
-           });
+    required this.dir,
+    this.inUse = _never,
+    this.clearCache,
+  });
 
   final String label;
-  final List<String> paths;
+  final Directory dir;
+  final bool Function() inUse;
+  final Future<void> Function(Directory)? clearCache;
 
-  /// 現在不清的原因；不是 null 時這次跳過。
-  final String? skipReason;
+  static bool _never() => false;
 
-  final Future<void> Function() clear;
+  Future<bool> skip() async =>
+      inUse() || await FileSystemEntity.isLink(dir.parent.path);
+
+  Future<void> clear() =>
+      clearCache?.call(dir) ?? _clearDirectory(dir, inUse: inUse);
 }
 
-/// 刪掉 [dir] 裡的項目，資料夾本身留著：各功能需要時照原本的建立流程重建。
-///
-/// 給了 [keepAfter] 時，這個時間之後還動過的項目留著。一項刪不掉不影響其他
-/// 項目，全部試過後丟出第一個錯誤，讓呼叫端回報這一類沒清乾淨。
-Future<void> _clearDirectory(Directory dir, {DateTime? keepAfter}) async {
-  if (!await dir.exists()) return;
-  Object? firstError;
-  StackTrace? firstStack;
+/// 每個項目刪除前重看一次，避免量完大小之後才開書或開始下載。
+Future<void> _clearDirectory(Directory dir, {bool Function()? inUse}) async {
+  if (await FileSystemEntity.type(dir.path, followLinks: false) !=
+      FileSystemEntityType.directory) {
+    return;
+  }
+  (FileSystemException, StackTrace)? failure;
   await for (final child in dir.list(followLinks: false)) {
+    if (inUse?.call() ?? false) break;
+    if (child is Link) continue;
     try {
-      if (keepAfter != null && await _touchedAfter(child, keepAfter)) continue;
-      await child.delete(recursive: true);
+      await child.delete(recursive: child is Directory);
+    } on PathNotFoundException {
+      // 其他工作已經移除了。
     } on FileSystemException catch (error, stackTrace) {
       AppLog.e('清除快取時刪不掉 ${child.path}', error: error, stackTrace: stackTrace);
-      firstError ??= error;
-      firstStack ??= stackTrace;
+      failure ??= (error, stackTrace);
     }
   }
-  if (firstError != null) Error.throwWithStackTrace(firstError, firstStack!);
-}
-
-/// [entity]（資料夾時連同裡面的檔）在 [time] 之後有沒有動過。
-Future<bool> _touchedAfter(FileSystemEntity entity, DateTime time) async {
-  if ((await entity.stat()).modified.isAfter(time)) return true;
-  if (entity is! Directory) return false;
-  await for (final child in entity.list(recursive: true, followLinks: false)) {
-    if ((await child.stat()).modified.isAfter(time)) return true;
+  if (failure case (final error, final stackTrace)) {
+    Error.throwWithStackTrace(error, stackTrace);
   }
-  return false;
 }

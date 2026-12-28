@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart'
     show
         BZip2Decoder,
+        getCrc32,
         InputFileStream,
         InputStream,
         OutputMemoryStream,
@@ -343,26 +344,25 @@ final class BoundedZipArchive {
     }
   }
 
+  // 同一份目錄不會再變。逐一讀取多個章節或圖片時只加總一次。
+  late final int _declaredBytes = _declared.fold<int>(
+    0,
+    (sum, entry) => sum + entry.declaredSize,
+  );
+
   /// 只看宣告的總量，不管單一項目（備份要讓單檔超過只失敗那一個）。
   void checkDeclaredTotal() {
-    var total = 0;
-    for (final entry in _declared) {
-      total += entry.declaredSize;
-      if (total > limits.maxTotalBytes) {
-        throw ArchiveLimitException(
-          '壓縮檔解開後超過 ${archiveSizeLabel(limits.maxTotalBytes)} 上限',
-        );
-      }
+    if (_declaredBytes > limits.maxTotalBytes) {
+      throw ArchiveLimitException(
+        '壓縮檔解開後超過 ${archiveSizeLabel(limits.maxTotalBytes)} 上限',
+      );
     }
   }
 
   /// 照目錄記的大小看暴增比例；表頭謊報小的時候擋不到，實際解開時
   /// [read] 仍會擋單一項目與總量。
   void checkExpansion() {
-    var total = 0;
-    for (final entry in _declared) {
-      total += entry.declaredSize;
-    }
+    final total = _declaredBytes;
     final allowed = _archiveLength * limits.maxExpansionRatio;
     if (total > allowed) {
       final ratio = _archiveLength <= 0 ? total : total / _archiveLength;
@@ -460,8 +460,67 @@ final class BoundedZipEntry {
   /// 目錄裡記的解開後大小（可能是假的）。
   int get declaredSize => _header.uncompressedSize;
 
+  /// 只給已查過單項上限的漫畫，或逐筆查上限的舊版正文備份使用。
+  /// 先保留整包額度，實際輸出超過宣告時立刻中止；
+  /// 全部讀完並核對長度與 CRC 後，呼叫端才能採用任何一筆。
+  Stream<Uint8List> verifiedChunks() async* {
+    final file = _header.file;
+    if (file == null ||
+        _header.generalPurposeBitFlag & 1 != 0 ||
+        !const {0, 8}.contains(_header.compressionMethod)) {
+      throw FormatException('無法分段讀取 ZIP 項目', name);
+    }
+    _archive.checkDeclaredTotal();
+    _archive.checkExpansion();
+    _archive._budget.count(
+      (_archive._path, _header.localHeaderOffset),
+      name,
+      declaredSize,
+    );
+
+    Stream<List<int>> raw() async* {
+      final input = file.getStream(decompress: false)..setPosition(0);
+      var read = 0;
+      while (!input.isEOS) {
+        final part = input.readBytes(64 * 1024).toUint8List();
+        read += part.length;
+        if (part.isEmpty || read > _header.compressedSize) {
+          throw FormatException('ZIP 項目資料長度不符', name);
+        }
+        yield part;
+      }
+      if (read != _header.compressedSize) {
+        throw FormatException('ZIP 項目資料不完整', name);
+      }
+    }
+
+    final stream = _header.compressionMethod == 0
+        ? raw()
+        : ZLibCodec(raw: true).decoder.bind(raw());
+    var length = 0;
+    var crc = 0;
+    await for (final part in stream) {
+      length += part.length;
+      if (length > declaredSize) {
+        throw FormatException('ZIP 項目超過宣告大小', name);
+      }
+      crc = getCrc32(part, crc);
+      yield part is Uint8List ? part : Uint8List.fromList(part);
+    }
+    if (length != declaredSize || crc != _header.crc32) {
+      throw FormatException('ZIP 項目內容與目錄不符', name);
+    }
+  }
+
   /// 解開這一個；上限見 [BoundedZipArchive.read]。
-  Uint8List read() => _archive._read(this);
+  Uint8List read({bool verify = false}) {
+    final bytes = _archive._read(this);
+    if (verify &&
+        (bytes.length != declaredSize || getCrc32(bytes) != _header.crc32)) {
+      throw FormatException('ZIP 項目內容與目錄不符', name);
+    }
+    return bytes;
+  }
 }
 
 /// bzip2 解碼器的輸出：邊寫邊數，超過上限就丟 [ArchiveLimitException]。

@@ -5,8 +5,12 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/comic/comic_chapter_files.dart';
 import 'package:night_reader/core/network/offline_failures.dart';
+import 'package:night_reader/shared/widgets/reader_image_decoder.dart';
+import 'package:pool/pool.dart';
 
 import 'comic_page_source.dart';
+
+typedef _DecodedPage = ({ui.Image image, double ratio});
 
 /// 一張圖照某個寬度解碼的身分。
 @immutable
@@ -64,7 +68,7 @@ class ComicPageImages {
   /// 同 `ComicStripModel.offline`；只記讀者看得到的失敗（[error]）。
   final OfflineFailures? offline;
 
-  /// 同時讀圖、解碼幾張。在畫面上的（[isVisible]）不受這個限制、馬上開始：
+  /// 同時讀圖、解碼幾張。畫面上的一般圖（[isVisible]）不受這個限制、馬上開始：
   /// 快速甩過之後，佔著位置的常是已經用不到的圖，眼前那張不排在它們後面。
   /// 畫面外已經建好、要畫的只排到最前面，照樣受限：甩動時一次建好一整個
   /// 螢幕，全部馬上開始會讓解碼擠在一起。
@@ -73,6 +77,9 @@ class ComicPageImages {
   final Map<ComicImageKey, ui.Image> _ready = {};
   final Map<ComicImageKey, Object> _failed = {};
   final Set<ComicImageKey> _running = {};
+
+  /// 大圖從讀取到釋放解碼器只做一張。清單沒記尺寸或記錯時也共用這個位置。
+  late final _largeImages = Pool(1);
 
   /// 不在畫面上時載不到的：不記成失敗、也不再排進預載，免得一再打書源；
   /// 捲進畫面時（[demand]、[want]）再試一次。
@@ -134,12 +141,8 @@ class ComicPageImages {
     }
     if (_running.contains(key)) return;
     _queue.remove(key);
-    if (_visible.contains(key)) {
-      _start(key);
-    } else {
-      _queue.addFirst(key);
-      _pump();
-    }
+    _queue.addFirst(key);
+    _pump();
   }
 
   /// 載不到的 [key] 再試一次（「重試」、登入回來）。
@@ -182,52 +185,68 @@ class ComicPageImages {
       }
       _queue.add(key);
     }
-    for (final key in _visible) {
-      if (_queue.remove(key)) _start(key);
-    }
     _pump();
   }
 
-  void _pump() {
-    while (!_disposed && _running.length < concurrency && _queue.isNotEmpty) {
-      _start(_queue.removeFirst());
-    }
-  }
+  static bool _large(ComicImageKey key) =>
+      ComicPage.largeRead(key.page.readBytes) ||
+      ReaderImageDecoder.largeForComic(key.page.width, key.page.height);
 
-  void _start(ComicImageKey key) {
-    _running.add(key);
-    unawaited(_load(key));
+  void _pump() {
+    if (_disposed || _queue.isEmpty) return;
+    var largeBusy = _running.any(_large);
+    bool canStart(ComicImageKey key) => !largeBusy || !_large(key);
+    void start(ComicImageKey key) {
+      if (_large(key)) largeBusy = true;
+      _running.add(key);
+      unawaited(_load(key));
+    }
+
+    // 畫面上的圖優先，可以超過預載張數，但大圖仍一次一張。
+    for (final key in _visible) {
+      if (canStart(key) && _queue.remove(key)) start(key);
+    }
+    // 待讀的大圖留在原佇列，不佔一般圖的位置。移出範圍時由 demand 移掉。
+    while (_running.length < concurrency && _queue.isNotEmpty) {
+      final next = _queue.where(canStart).firstOrNull;
+      if (next == null) return;
+      _queue.remove(next);
+      start(next);
+    }
   }
 
   bool _needed(ComicImageKey key) =>
       _window.contains(key) || _listeners.containsKey(key);
 
   Future<void> _load(ComicImageKey key) async {
-    ui.Image? image;
+    _DecodedPage? decoded;
     Object? failure;
     try {
-      image = await _decode(key);
+      decoded = await _decode(key);
     } catch (error) {
       failure = error;
     }
     _running.remove(key);
-    if (_disposed) {
-      image?.dispose();
+    if (_disposed || !_needed(key)) {
+      decoded?.image.dispose();
+      _pump();
       return;
     }
-    if (image != null) {
+    if (decoded != null) {
+      final image = decoded.image;
       offline?.cleared(key);
-      if (_needed(key)) {
-        _ready[key] = image;
-        _heldBytes += _bytesOf(image);
-        if (_heldBytes > _peakBytes) _peakBytes = _heldBytes;
-        if (image.width > 0) onSize?.call(key, image.height / image.width);
-      } else {
-        image.dispose();
-      }
+      _ready[key] = image;
+      _heldBytes += _bytesOf(image);
+      if (_heldBytes > _peakBytes) _peakBytes = _heldBytes;
+      onSize?.call(key, decoded.ratio);
+    } else if (failure == null) {
+      // 等圖時移出範圍，略過解碼。這時已經又捲回來，就重新排入。
+      want(key);
+      _pump();
+      return;
     } else if (_visible.contains(key) && _listeners.containsKey(key)) {
       // 在畫面上、有人在畫：讀者看得到，記成失敗，給「重試」。
-      _failed[key] = failure!;
+      _failed[key] = failure;
       offline?.failed(key, network: isNetworkFailure(failure));
     } else {
       // 畫面外（含已經建好元件、還沒捲到的）：當作預載失敗，捲到時再試。
@@ -238,25 +257,45 @@ class ComicPageImages {
     _pump();
   }
 
-  Future<ui.Image> _decode(ComicImageKey key) async {
-    final bytes = await source.bytesOf(
-      key.chapterIndex,
-      key.page,
-      refresh: _refresh.remove(key),
-    );
-    // 緩衝交給 instantiateImageCodecWithSize 之後由它釋放。
-    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
-    final codec = await ui.instantiateImageCodecWithSize(
-      buffer,
-      getTargetSize: (width, height) => width > key.width
-          ? ui.TargetImageSize(width: key.width)
-          : const ui.TargetImageSize(),
-    );
+  Future<_DecodedPage?> _decode(ComicImageKey key) async {
+    PoolResource? slot;
     try {
-      // 只取第一格：漫畫的 GIF 幾乎都是靜態圖。
-      return (await codec.getNextFrame()).image;
+      if (_large(key)) {
+        slot = await _largeImages.request();
+        if (_disposed || !_needed(key)) return null;
+      }
+      final bytes = await source.bytesOf(
+        key.chapterIndex,
+        key.page,
+        refresh: _refresh.remove(key),
+      );
+      if (_disposed || !_needed(key)) return null;
+      // 書源未提供尺寸、清單記錯或圖換過：再看實際檔頭，先排隊才複製
+      // 原檔給引擎。檔頭量不到的格式也一次只交一張。
+      if (slot == null) {
+        final size = ComicChapterFiles.imageHeaderSize(bytes);
+        if (ComicPage.largeRead(bytes.length) ||
+            size == null ||
+            ReaderImageDecoder.largeForComic(size.width, size.height)) {
+          slot = await _largeImages.request();
+          if (_disposed || !_needed(key)) return null;
+        }
+      }
+      final decoder = await ReaderImageDecoder.open(
+        await ui.ImmutableBuffer.fromUint8List(bytes),
+        comicWidth: key.width,
+      );
+      try {
+        if (slot == null && decoder.large) slot = await _largeImages.request();
+        if (_disposed || !_needed(key)) return null;
+        // 只取第一格：漫畫的 GIF 幾乎都是靜態圖。
+        final frame = await decoder.codec.getNextFrame();
+        return (image: frame.image, ratio: decoder.aspectRatio);
+      } finally {
+        decoder.codec.dispose();
+      }
     } finally {
-      codec.dispose();
+      slot?.release();
     }
   }
 

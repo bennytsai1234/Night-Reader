@@ -12,6 +12,7 @@ import 'package:night_reader/core/local_book/txt_parser.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/storage/book_storage_service.dart';
+import 'package:night_reader/core/storage/temp_files.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/core/comic/local_comic_service.dart';
@@ -516,6 +517,52 @@ void main() {
   });
 
   group('two phones', () {
+    test('上傳中的暫存即使已過期，啟動補掃也要留到同步用完', () async {
+      await a.import('同步中.txt', _novel);
+      var checked = false;
+      store.beforeTransfer = (name, cancel) async {
+        final temp = Directory(p.join(a.root.path, 'temp'));
+        final pending = Directory(p.join(temp.path, 'local_book_sync'))
+            .listSync()
+            .single;
+        await TempFiles.sweep(
+          root: temp,
+          now: DateTime.now().add(const Duration(days: 2)),
+        );
+        expect(pending.existsSync(), isTrue);
+        checked = true;
+      };
+      final result = await a.syncLocalBooks();
+      expect(result.failures, isEmpty);
+      expect(checked, isTrue);
+      expect(store.blobs, hasLength(1));
+    });
+
+    test('加入一本讓清單超限時不傳原檔、不改上次紀錄，下一次還能同步', () async {
+      await a.import('測試卷一.txt', _novel);
+      expect((await a.syncLocalBooks()).failures, isEmpty);
+      final before = store.files[LocalBookSync.fileName]!;
+      final oldFiles = store.blobs.keys.toList();
+      final added = await a.import('測試卷二.txt', '第一章 起頭\n換了一本書。\n');
+      store.maxDataFileBytes = before.$1.length + 60;
+      final result = await a.syncLocalBooks();
+      expect(result.failures.single.reason, contains('太大'));
+      expect(store.files[LocalBookSync.fileName], before);
+      expect(store.blobs.keys, oldFiles);
+      expect(
+        await a.bases.read(LocalBookSync.kind),
+        isNot(contains(added.fileFingerprint)),
+      );
+      final retry = await a.localBooks().plan();
+      expect(
+        retry.of(LocalBookAction.upload).single.fingerprint,
+        added.fileFingerprint,
+      );
+      store.maxDataFileBytes = 4096;
+      expect((await a.localBooks().run(retry)).failures, isEmpty);
+      expect(store.blobs, hasLength(2));
+    });
+
     test('a book uploaded on one phone joins the other shelf with its '
         'progress; the file goes up once, compressed', () async {
       final mine = await a.import('夜航.txt', _novel);
