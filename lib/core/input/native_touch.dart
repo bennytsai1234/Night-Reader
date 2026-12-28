@@ -9,7 +9,8 @@ import 'package:flutter/widgets.dart';
 /// 每一格開始時，決定手指現在在哪裡：取開始畫之前 12 毫秒的位置。
 ///
 /// 鬆緊由使用者依手感選定。只在收到的座標之間取，不往前猜，文字只走手指
-/// 真的到過的地方。Flutter 內建的重採樣固定往回取 38 毫秒，起步、反向與停下
+/// 真的到過的地方。每次參考最近三筆觸控，手指的微抖與觸控時間的誤差不會
+/// 直接變成文字的抖動。Flutter 內建的重採樣固定往回取 38 毫秒，起步、反向與停下
 /// 都晚一大段。這裡收到的是系統一有就送來的觸控，在畫這一格之前才取。
 ///
 /// 按下照送達的時間立刻處理。放開時手指走過的路還沒畫完，就接著一格一格
@@ -170,6 +171,7 @@ final class TouchTrack {
     : pointer = down.pointer,
       _start = down.position,
       _path = [(_time(down), down.position)],
+      _recent = [(_time(down), down.position)],
       _movedAt = _time(down),
       _sentAt = _time(down),
       _sent = down.position;
@@ -183,6 +185,10 @@ final class TouchTrack {
   /// 手指停著這麼久才放開，就是先停下來了。
   static const int _stillLimit = 20000;
 
+  /// 三筆算出的位置和前後兩筆之間差這麼多（邏輯像素），是手指在變速或轉向，
+  /// 不是抖動。
+  static const double _shakeLimit = .5;
+
   final int pointer;
   final Offset _start;
 
@@ -193,6 +199,9 @@ final class TouchTrack {
   final List<PointerEvent> rest = [];
 
   final List<(int, Offset)> _path;
+
+  /// 最近五筆觸控，已經走過的也留著。
+  final List<(int, Offset)> _recent;
   PointerMoveEvent? _latest;
 
   /// 最後一次真的換位置的時刻。停著時系統仍可能重複送同一個位置。
@@ -216,6 +225,12 @@ final class TouchTrack {
     } else {
       _path.add((time, event.position));
     }
+    if (time <= _recent.last.$1) {
+      _recent.last = _path.last;
+    } else {
+      _recent.add(_path.last);
+      if (_recent.length > 5) _recent.removeAt(0);
+    }
     _latest = event;
     reach = math.max(reach, (event.position - _start).distance);
   }
@@ -230,7 +245,39 @@ final class TouchTrack {
     _path.removeRange(0, next - 1);
     final (from, a) = _path[0];
     final (to, b) = _path[1];
-    return _move(want, Offset.lerp(a, b, (want - from) / (to - from))!);
+    final between = Offset.lerp(a, b, (want - from) / (to - from))!;
+    return _move(want, _steady(want, between, a, b));
+  }
+
+  /// 最近三筆連成的直線在 [want] 的位置，留在前後兩筆 [a]、[b] 之間。
+  /// 三筆不夠用時照兩筆之間的 [between]。
+  Offset _steady(int want, Offset between, Offset a, Offset b) {
+    final last = _recent.length - 1;
+    // 觸控每秒 240 次時隔一筆取，三筆涵蓋的時間才夠長。
+    final step = last >= 4 && _recent[last].$1 - _recent[last - 2].$1 < 12000
+        ? 2
+        : 1;
+    if (last < 2 * step) return between;
+    final (t0, p0) = _recent[last - 2 * step];
+    final (t1, p1) = _recent[last - step];
+    final (t2, p2) = _recent[last];
+    if (t0 >= want || t2 - t0 > 23000 || t1 - t0 < 2000 || t2 - t1 < 2000) {
+      return between;
+    }
+    final middle = (t0 + t1 + t2) / 3;
+    final (d0, d1, d2) = (t0 - middle, t1 - middle, t2 - middle);
+    final fit =
+        (p0 + p1 + p2) / 3 +
+        (p0 * d0 + p1 * d1 + p2 * d2) *
+            ((want - middle) / (d0 * d0 + d1 * d1 + d2 * d2));
+    double axis(double fit, double between, double a, double b) =>
+        (fit - between).abs() > _shakeLimit
+        ? between
+        : fit.clamp(math.min(a, b), math.max(a, b));
+    return Offset(
+      axis(fit.dx, between.dx, a.dx, b.dx),
+      axis(fit.dy, between.dy, a.dy, b.dy),
+    );
   }
 
   /// 手指最後一次移動，到在 [frame] 開始畫的這一格該畫的時刻，過了多久。

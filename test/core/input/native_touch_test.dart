@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -65,6 +67,55 @@ void main() {
         ..add(_at(32, 0));
       expect(_y(track.sample(40000)), 4);
       expect(_y(track.sample(48000)), 0);
+    });
+
+    /// 每秒拖 [speed]，手指每筆最多晃 [shake]，每格走的距離平均偏離多少。
+    double unevenness(double speed, {double shake = 0}) {
+      final random = math.Random(3);
+      final track = _track();
+      double at(int us) => us * speed * 1e-6;
+      var next = 1, last = 0.0, sum = 0.0, count = 0;
+      for (var frame = 100000; frame < 3000000; frame += 8258) {
+        // 每秒 120 筆，晚 3 毫秒送到，時間只記到整毫秒。
+        while (next * 8333 + 3000 <= frame) {
+          final us = next++ * 8333;
+          final off = (random.nextDouble() * 2 - 1) * shake;
+          track.add(_at(us ~/ 1000, at(us) + off));
+        }
+        final y = track.sample(frame)?.position.dy ?? last;
+        if (frame > 100000) {
+          sum += math.pow(y - last - at(8258), 2);
+          count++;
+        }
+        last = y;
+      }
+      return math.sqrt(sum / count);
+    }
+
+    test('等速拖動時，觸控時間只記到整毫秒也走得均勻', () {
+      // 只看前後兩筆是 0.156。
+      expect(unevenness(480), lessThan(.135));
+    });
+
+    test('手指微微晃動，不會直接變成文字的抖動', () {
+      // 只看前後兩筆是 0.111。
+      expect(unevenness(0, shake: .2), lessThan(.1));
+    });
+
+    test('手指微微退回時，只在前後兩筆之間', () {
+      final track = _track()
+        ..add(_at(8, 1))
+        ..add(_at(16, 2))
+        ..add(_at(24, 1.8));
+      expect(_y(track.sample(29000)), inInclusiveRange(1.8, 2));
+    });
+
+    test('突然轉向時，照前後兩筆走', () {
+      final track = _track()
+        ..add(_at(8, 20))
+        ..add(_at(16, 40))
+        ..add(_at(24, 20));
+      expect(_y(track.sample(32000)), closeTo(30, 1e-9));
     });
 
     test('按下的同一毫秒就移動，也走得到', () {
