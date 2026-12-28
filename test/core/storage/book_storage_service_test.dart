@@ -48,6 +48,25 @@ class _BusyFile extends Fake implements File {
       throw const FileSystemException('File busy');
 }
 
+class _BusyDirectory extends Fake implements Directory {
+  _BusyDirectory(this.dir);
+  final Directory dir;
+  @override
+  String get path => dir.path;
+  @override
+  Future<bool> exists() => dir.exists();
+  @override
+  Future<FileStat> stat() => dir.stat();
+  @override
+  Stream<FileSystemEntity> list({
+    bool recursive = false,
+    bool followLinks = true,
+  }) => dir.list(recursive: recursive, followLinks: followLinks);
+  @override
+  Future<FileSystemEntity> delete({bool recursive = false}) async =>
+      throw const FileSystemException('Directory busy');
+}
+
 void main() {
   late AppDatabase db;
   late Directory root;
@@ -242,6 +261,78 @@ void main() {
       await service().discardUnshelvedBooks();
       expect(await copy.readAsString(), '新檔');
     });
+
+    for (final changed in [true, false]) {
+      test(
+        changed ? '移出漫畫後原地改寫一話，重開時只補刪沒有變動的話' : '移出漫畫遇到檔案被占用，重開能逐一補刪並移除空資料夾',
+        () async {
+          final folder = await Directory(p.join(copy.parent.path, '漫畫'))
+              .create();
+          final first = await File(p.join(folder.path, '${'1' * 64}.cbz'))
+              .writeAsString('舊內容');
+          final second = await File(p.join(folder.path, '${'2' * 64}.cbz'))
+              .writeAsString('第二話');
+          final comic = book.copyWith(
+            bookUrl: 'local://${folder.path}',
+            type: BookType.image,
+          );
+          await books.upsert(comic);
+          final files = IOOverrides.current ?? _FileSystem();
+          await IOOverrides.runZoned(
+            () => service().removeFromShelf(() => comic.bookUrl),
+            createDirectory: (path) => path == folder.path
+                ? _BusyDirectory(folder)
+                : files.createDirectory(path),
+            createFile: (path) => path == first.path
+                ? _BusyFile(first)
+                : path == second.path
+                ? _BusyFile(second)
+                : files.createFile(path),
+          );
+          expect(await books.getByUrl(comic.bookUrl), isNull);
+          expect(await first.exists(), isTrue);
+          expect(await second.exists(), isTrue);
+          if (changed) {
+            final rootTime = await folder.stat();
+            await first.writeAsString('新內容');
+            await first.setLastModified(
+              rootTime.modified.add(const Duration(seconds: 10)),
+            );
+            expect((await folder.stat()).modified, rootTime.modified);
+          }
+          await reopen();
+          await service().discardUnshelvedBooks();
+          expect(await second.exists(), isFalse);
+          expect(await folder.exists(), changed);
+          if (changed) expect(await first.readAsString(), '新內容');
+          expect(
+            await db.customSelect('SELECT * FROM pending_book_removals').get(),
+            isEmpty,
+          );
+        },
+      );
+    }
+
+    test('移出本機漫畫不沿捷徑，也不會刪掉未經匯入的檔案', () async {
+      final dir = await Directory(p.join(copy.parent.path, '漫畫')).create();
+      final foreign = await File(p.join(dir.path, '讀者備註.txt'))
+          .writeAsString('要保留');
+      final link = await Link(p.join(dir.path, '${'a' * 64}.cbz'))
+          .create(copy.path);
+      final chapter = await File(p.join(dir.path, '${'b' * 64}.cbz'))
+          .writeAsString('一話');
+      final comic = book.copyWith(
+        bookUrl: 'local://${dir.path}',
+        type: BookType.image,
+      );
+      await books.upsert(comic);
+      await service().removeFromShelf(() => comic.bookUrl);
+      await service().discardUnshelvedBooks();
+      expect(await foreign.readAsString(), '要保留');
+      expect(await link.exists(), isTrue);
+      expect(await copy.exists(), isTrue);
+      expect(await chapter.exists(), isFalse);
+    }, skip: Platform.isWindows);
 
     test('重試時正在匯入同檔，並重新加入書架，保留附件和副本', () async {
       await removeWhileBusy();

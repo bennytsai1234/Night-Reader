@@ -5,6 +5,7 @@ import 'dart:isolate';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart';
+import 'package:night_reader/core/comic/local_comic_library.dart';
 import 'package:night_reader/core/constant/book_type.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
@@ -599,9 +600,9 @@ class LocalBookService {
     );
   }
 
-  /// 只認本機書庫直接收下的檔案或漫畫資料夾。避免舊備份裡的路徑經過
-  /// 捷徑、上層目錄或書庫根目錄本身而刪到使用者的檔案。
-  static Future<String?> originalStamp(String path) async {
+  /// 路徑只能是本機書庫的直接子項，不經過捷徑。資料夾只認本機漫畫
+  /// 匯入時產生的章節檔，檔名以外的資料沒有刪除依據。
+  static Future<FileSystemEntityType?> _originalType(String path) async {
     final root = (await AppStoragePaths.localBooksDir()).path;
     if (p.dirname(path) != root ||
         p.normalize(path) != path ||
@@ -609,21 +610,67 @@ class LocalBookService {
             FileSystemEntityType.directory) {
       return null;
     }
-    final type = await FileSystemEntity.type(path, followLinks: false);
-    if (type != FileSystemEntityType.directory &&
-        type != FileSystemEntityType.file) {
+    return FileSystemEntity.type(path, followLinks: false);
+  }
+
+  static Future<String?> _fileStamp(String path) async {
+    if (await FileSystemEntity.type(path, followLinks: false) !=
+        FileSystemEntityType.file) {
       return null;
     }
     final stat = await FileStat.stat(path);
-    if (stat.type != type) return null;
-    final changed = type == FileSystemEntityType.file
-        ? stat.changed.microsecondsSinceEpoch
-        : 0;
-    return '$type:${stat.size}:${stat.modified.microsecondsSinceEpoch}:$changed';
+    if (stat.type != FileSystemEntityType.file) return null;
+    return '${stat.type}:${stat.size}:${stat.modified.microsecondsSinceEpoch}:${stat.changed.microsecondsSinceEpoch}';
   }
 
-  /// 刪除本機副本。舊版書可能共用路徑，還有書指著它就留著。補刪時必須
-  /// 仍是移出時的檔案，刪不掉時由待刪清單下次再處理。
+  static bool _comicFile(String name) {
+    final path = name.endsWith('.part') ? p.withoutExtension(name) : name;
+    return p.extension(path) == LocalComicLibrary.chapterExtension &&
+        isLocalBookFingerprint(p.basenameWithoutExtension(path));
+  }
+
+  /// 只看資料夾本身察覺不到同名檔案被原地改寫。逐話記下檔案狀態，
+  /// 不必再讀一次所有圖片。舊清單如果沒有逐話紀錄就保留原檔。
+  static Future<String?> originalStamp(String path) async {
+    final type = await _originalType(path);
+    if (type == FileSystemEntityType.file) return _fileStamp(path);
+    if (type != FileSystemEntityType.directory) return null;
+    final files = <String, String>{};
+    await for (final entry in Directory(path).list(followLinks: false)) {
+      final name = p.basename(entry.path);
+      if (entry is! File || !_comicFile(name)) continue;
+      final stamp = await _fileStamp(entry.path);
+      if (stamp != null) files[name] = stamp;
+    }
+    return jsonEncode(files);
+  }
+
+  static Future<void> _deleteComicFiles(String path, String stamp) async {
+    if (!stamp.startsWith('{')) return;
+    final files = jsonDecode(stamp) as Map<String, dynamic>;
+    final dir = Directory(path);
+    FileSystemException? failed;
+    // 依現在看到的一層檔案比對，不使用待刪清單裡的名字組合路徑。
+    await for (final entry in dir.list(followLinks: false)) {
+      if (entry is! File) continue;
+      final name = p.basename(entry.path);
+      final expected = files[name];
+      if (expected is! String || !_comicFile(name)) continue;
+      try {
+        if (await _fileStamp(entry.path) == expected) {
+          await File(entry.path).delete();
+        }
+      } on FileSystemException catch (error) {
+        failed ??= error;
+      }
+    }
+    if (failed != null) throw failed;
+    // 新增或改過的內容一律留下。最後一刻才出現的檔案也不能被遞迴刪除。
+    if (await dir.list(followLinks: false).isEmpty) await dir.delete();
+  }
+
+  /// 舊版書可能共用路徑，還有書指著它就留著。補刪時必須仍是移出時的
+  /// 檔案，刪不掉時由待刪清單下次再處理。
   static Future<void> deleteUnusedOriginal(
     String path,
     BookDao bookDao, {
@@ -635,14 +682,16 @@ class LocalBookService {
         final file = filePathOf(other);
         if (p.equals(file, path) || p.isWithin(path, file)) return;
       }
-      final stamp = await originalStamp(path);
-      if (stamp == null || expectedStamp != null && stamp != expectedStamp) {
-        return;
-      }
-      if (await File(path).exists()) {
-        await File(path).delete();
-      } else if (await Directory(path).exists()) {
-        await Directory(path).delete(recursive: true);
+      final type = await _originalType(path);
+      if (type == FileSystemEntityType.file) {
+        final stamp = await _fileStamp(path);
+        if (stamp != null &&
+            (expectedStamp == null || stamp == expectedStamp)) {
+          await File(path).delete();
+        }
+      } else if (type == FileSystemEntityType.directory) {
+        final stamp = expectedStamp ?? await originalStamp(path);
+        if (stamp != null) await _deleteComicFiles(path, stamp);
       }
     } on FileSystemException catch (error) {
       if (expectedStamp != null) rethrow;
