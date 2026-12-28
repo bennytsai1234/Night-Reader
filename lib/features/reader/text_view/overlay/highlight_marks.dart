@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
+import 'package:night_reader/shared/theme/app_style.dart';
 
 /// 正文裡一個標註：[location] 是開頭（章節序號已經對到這台的目錄，章內
 /// 第幾個字還要照那一章目前的正文解析），往後畫 [length] 個字，段落分隔
@@ -48,7 +49,10 @@ final class HighlightMarksOverlay extends StatelessWidget {
     return IgnorePointer(
       child: RepaintBoundary(
         child: CustomPaint(
-          painter: HighlightMarksPainter(items: items),
+          painter: HighlightMarksPainter(
+            items: items,
+            palette: StylePalette.of(context),
+          ),
           size: Size.infinite,
         ),
       ),
@@ -57,9 +61,12 @@ final class HighlightMarksOverlay extends StatelessWidget {
 }
 
 final class HighlightMarksPainter extends CustomPainter {
-  const HighlightMarksPainter({required this.items});
+  const HighlightMarksPainter({required this.items, required this.palette});
 
   final List<HighlightPaint> items;
+
+  /// 底色照正文的配色調淡（[StylePalette.highlightFill]）。
+  final StylePalette palette;
 
   /// 底色的不透明度：比朗讀高亮的預設深一些，捲過去也一眼看得到。
   static const double fillAlpha = 0.32;
@@ -77,7 +84,7 @@ final class HighlightMarksPainter extends CustomPainter {
       switch (style) {
         case HighlightStyle.fill:
           final paint = Paint()
-            ..color = color.value.withValues(alpha: fillAlpha);
+            ..color = palette.highlightFill(color.value, fillAlpha);
           for (final box in boxes) {
             canvas.drawRRect(
               RRect.fromRectAndRadius(fillRectOf(box), _radius),
@@ -110,6 +117,7 @@ final class HighlightMarksPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(HighlightMarksPainter old) {
+    if (old.palette != palette) return true;
     if (old.items.length != items.length) return true;
     for (var i = 0; i < items.length; i++) {
       final a = old.items[i];

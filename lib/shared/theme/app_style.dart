@@ -71,6 +71,7 @@ enum NightTextStyle implements ReaderTextStyle {
           readerText: text,
           readerInfo: info,
           highlight: _copper,
+          highlightContrast: () => 4,
         );
   }
 }
@@ -429,6 +430,7 @@ class StylePalette extends ThemeExtension<StylePalette> {
     required this.readerText,
     required this.readerInfo,
     required this.highlight,
+    this.highlightContrast,
     this.contrast = 1,
     this.selectedPill,
     this.progressTrack,
@@ -477,6 +479,10 @@ class StylePalette extends ThemeExtension<StylePalette> {
   /// 朗讀高亮與選字反白選「跟隨主題」時的顏色（實際以設定的深淺疊上）。
   final Color highlight;
 
+  /// 高亮調到最深時，正文字對高亮底色至少要有的對比；null 不限。字比較暗的
+  /// 配色（[NightTextStyle]）才給，見 [highlightFill]。
+  final double? highlightContrast;
+
   /// 分頁列與分段控制的選中膠囊；null 時分頁列照主色疊在卡片上、分段控制
   /// 用卡片色（淺色）。
   final Color? selectedPill;
@@ -508,6 +514,28 @@ class StylePalette extends ThemeExtension<StylePalette> {
           AppLayers.contrastRatio(AppPalette.ink700, primary)
       ? AppPalette.paper50
       : AppPalette.ink700;
+
+  /// 正文上鋪的底色（朗讀高亮、選字、標註）：[color] 以 [strength] 的不透明度
+  /// 疊在紙上。有 [highlightContrast] 時整段深淺等比調淡，最深
+  /// （[maxHighlightStrength]）剛好留住那個對比，拉桿每一段都還有差別。
+  Color highlightFill(Color color, double strength) {
+    final target = highlightContrast;
+    if (target == null) return color.withValues(alpha: strength);
+    double contrastAt(double alpha) => AppLayers.contrastRatio(
+      readerText,
+      Color.alphaBlend(color.withValues(alpha: alpha), readerBackground),
+    );
+    var lo = 0.0, hi = maxHighlightStrength;
+    if (contrastAt(hi) >= target) return color.withValues(alpha: strength);
+    for (var i = 0; i < 12; i++) {
+      final mid = (lo + hi) / 2;
+      contrastAt(mid) >= target ? lo = mid : hi = mid;
+    }
+    return color.withValues(alpha: strength * lo / maxHighlightStrength);
+  }
+
+  /// 高亮深淺能調到的最深。
+  static const double maxHighlightStrength = 0.6;
 
   /// 「深色用純黑」：App 頁面與閱讀紙換成純黑，卡片、玻璃列、分隔線與閱讀
   /// 選單照 [AppLayers] 從純黑往各自的字色重算，字色與主色不變，所以每個
@@ -565,6 +593,8 @@ class StylePalette extends ThemeExtension<StylePalette> {
       readerText: text.readerText,
       readerInfo: text.readerInfo,
       highlight: text.highlight,
+      // null 也要照正文的，不能留著這一組的。
+      highlightContrast: () => text.highlightContrast,
       readerMenu: paper == readerBackground || fixedMenu != null
           ? readerMenu
           : AppLayers.withLightness(
@@ -666,6 +696,7 @@ class StylePalette extends ThemeExtension<StylePalette> {
     Color? readerText,
     Color? readerInfo,
     Color? highlight,
+    ValueGetter<double?>? highlightContrast,
     double? contrast,
     Color? selectedPill,
     Color? progressTrack,
@@ -688,6 +719,9 @@ class StylePalette extends ThemeExtension<StylePalette> {
       readerText: readerText ?? this.readerText,
       readerInfo: readerInfo ?? this.readerInfo,
       highlight: highlight ?? this.highlight,
+      highlightContrast: highlightContrast == null
+          ? this.highlightContrast
+          : highlightContrast(),
       contrast: contrast ?? this.contrast,
       selectedPill: selectedPill ?? this.selectedPill,
       progressTrack: progressTrack ?? this.progressTrack,
@@ -716,6 +750,7 @@ class StylePalette extends ThemeExtension<StylePalette> {
       other.readerText == readerText &&
       other.readerInfo == readerInfo &&
       other.highlight == highlight &&
+      other.highlightContrast == highlightContrast &&
       other.contrast == contrast &&
       other.selectedPill == selectedPill &&
       other.progressTrack == progressTrack &&
@@ -738,7 +773,7 @@ class StylePalette extends ThemeExtension<StylePalette> {
     readerMenu,
     readerText,
     readerInfo,
-    highlight,
+    Object.hash(highlight, highlightContrast),
     contrast,
     selectedPill,
     progressTrack,

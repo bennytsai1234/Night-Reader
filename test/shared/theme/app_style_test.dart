@@ -3,6 +3,9 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
+import 'package:night_reader/core/models/reading/highlight.dart';
+import 'package:night_reader/features/reader/features/settings/reader_highlight_style.dart';
+import 'package:night_reader/features/reader/text_view/overlay/highlight_marks.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/sync/settings_sync.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
@@ -600,6 +603,79 @@ void main() {
                 reason: '$reason：選單和其他純黑紙上的一樣',
               );
             }
+          }
+        }
+      }
+    });
+  });
+
+  group('正文底色的深淺', () {
+    test('六種風格照設定的深淺原樣疊，不調淡', () {
+      for (final style in AppStyle.values) {
+        for (final brightness in Brightness.values) {
+          final palette = style.paletteFor(brightness, AppAccent.theme);
+          for (final color in ReaderHighlightColor.values) {
+            expect(
+              palette.highlightFill(color.resolve(palette), 0.5),
+              color.resolve(palette).withValues(alpha: 0.5),
+              reason: '${style.label} ${color.label}',
+            );
+          }
+        }
+      }
+    });
+
+    test('夜間正文配色：每一色調到最深字都讀得清楚，拉桿每一段都有差，念到標註的句子也不糊掉', () {
+      for (final night in NightTextStyle.values) {
+        final palette = AppStyle.kraft
+            .paletteFor(Brightness.dark, AppAccent.theme, pureBlack: true)
+            .withText(night.paletteFor(Brightness.dark, AppAccent.theme));
+        final paper = palette.readerBackground;
+        double contrastOn(Color ground) =>
+            AppLayers.contrastRatio(palette.readerText, ground);
+        for (final color in ReaderHighlightColor.values) {
+          final reason = '${night.label}・${color.label}';
+          Color fill(double strength) =>
+              palette.highlightFill(color.resolve(palette), strength);
+          expect(
+            contrastOn(
+              Color.alphaBlend(fill(ReaderHighlightStrength.max), paper),
+            ),
+            greaterThanOrEqualTo(3.98),
+            reason: reason,
+          );
+          var last = 0.0;
+          for (final strength in [0.06, 0.2, 0.35, 0.5, 0.6]) {
+            expect(fill(strength).a, greaterThan(last), reason: reason);
+            last = fill(strength).a;
+          }
+          final reading = Color.alphaBlend(
+            fill(ReaderHighlightStrength.defaultValue),
+            paper,
+          );
+          expect(
+            AppLayers.lightness(reading),
+            greaterThan(8),
+            reason: '$reason：調淡後仍看得出念到哪一句',
+          );
+          for (final mark in HighlightColor.values) {
+            final marked = Color.alphaBlend(
+              palette.highlightFill(
+                mark.value,
+                HighlightMarksPainter.fillAlpha,
+              ),
+              paper,
+            );
+            expect(
+              contrastOn(
+                Color.alphaBlend(
+                  fill(ReaderHighlightStrength.defaultValue),
+                  marked,
+                ),
+              ),
+              greaterThanOrEqualTo(3),
+              reason: '$reason 疊在 ${mark.name} 標註上',
+            );
           }
         }
       }

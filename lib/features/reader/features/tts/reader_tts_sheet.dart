@@ -323,9 +323,10 @@ class _HighlightPreview extends StatelessWidget {
           textStyle.copyWith(color: palette.readerText),
           highlight: TextStyle(
             background: Paint()
-              ..color = settings.highlightColor
-                  .resolve(palette)
-                  .withValues(alpha: strength),
+              ..color = palette.highlightFill(
+                settings.highlightColor.resolve(palette),
+                strength,
+              ),
           ),
         ),
       ),
