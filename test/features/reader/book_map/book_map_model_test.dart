@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -78,9 +79,9 @@ void main() {
   for (final count in [1, 2, 37, 800, 3200]) {
     test('$count 章不重疊、塞得進畫面，範圍查詢與逐章比對相同', () {
       final random = math.Random(count);
-      final heights = [
+      final heights = Float64List.fromList([
         for (var i = 0; i < count; i++) 200 + random.nextDouble() * 5000,
-      ];
+      ]);
       final layout = BookMapLayout.arrange(
         heights: heights,
         chapterWidth: 393,
@@ -169,6 +170,17 @@ void main() {
     while (outlines.prepare() != null) {}
     expect(outlines[0], isNotNull);
     expect(outlines[1], isNull);
+
+    // 鏡頭動起來：讀到一半的讀完，後面的等停住才開始。
+    reads.clear();
+    outlines
+      ..want([5, 6, 7, 8, 9])
+      ..hold();
+    await pumpEventQueue();
+    expect(reads.length, lessThan(5));
+    outlines.want([5, 6, 7, 8, 9]);
+    await pumpEventQueue();
+    expect(reads, [5, 6, 7, 8, 9]);
 
     for (var start = 10; start < 200; start += 10) {
       outlines.want([for (var i = 0; i < 10; i++) start + i]);

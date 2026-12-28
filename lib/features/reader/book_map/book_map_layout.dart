@@ -17,17 +17,21 @@ final class BookMapLayout {
   /// 格子之間空多少，照章寬的比例。
   static const double _gutter = .34;
 
+  static const int _sampled = 400;
+
   /// [heights] 是各章照正文大小排出來大約多高。
   factory BookMapLayout.arrange({
-    required List<double> heights,
+    required Float64List heights,
     required double chapterWidth,
     required Size area,
   }) {
     final count = heights.length;
     // 少數特別長的章不撐高每一排：照九成的章放得下的高度，超過的縮進格子。
-    final sorted = Float64List.fromList(heights)..sort();
+    // 幾千章只抽幾百章來看就夠準。
+    final step = (count / _sampled).ceil();
+    final sorted = [for (var i = 0; i < count; i += step) heights[i]]..sort();
     final cell = math.max(
-      sorted[((count - 1) * .9).floor()],
+      sorted[((sorted.length - 1) * .9).floor()],
       chapterWidth * .5,
     );
     var pitch = chapterWidth * (1 + _gutter);
@@ -62,10 +66,11 @@ final class BookMapLayout {
     for (var i = 0; i < count; i++) {
       final left = i % columns * pitch;
       final top = i ~/ columns * row;
+      final height = heights[i];
       rects[i * 4] = left;
       rects[i * 4 + 1] = top;
       rects[i * 4 + 2] = left + chapterWidth;
-      rects[i * 4 + 3] = top + math.min(heights[i], cell);
+      rects[i * 4 + 3] = top + (height < cell ? height : cell);
     }
     return BookMapLayout._(rects, columns, pitch, row, sizeOf(columns));
   }

@@ -101,6 +101,7 @@ final class BookMapOutlines {
   /// 讀過、手機裡沒有正文的章，不再讀。
   final Set<int> _missing = {};
   List<int> _wanted = const [];
+  bool _held = false;
   bool _disposed = false;
 
   BookMapOutline? operator [](int chapter) => _ready[chapter];
@@ -117,12 +118,16 @@ final class BookMapOutlines {
   /// 現在想看 [chapters]，照順序是由近到遠；還沒讀的開始讀。
   void want(List<int> chapters) {
     _wanted = chapters;
+    _held = false;
     _readMore();
   }
 
+  /// 鏡頭在動：不再開始讀，等下一次 [want]。
+  void hold() => _held = true;
+
   void _readMore() {
     for (final chapter in _wanted) {
-      if (_disposed || _reading.length >= _concurrent) return;
+      if (_disposed || _held || _reading.length >= _concurrent) return;
       if (_ready.containsKey(chapter) ||
           _arrived.containsKey(chapter) ||
           _missing.contains(chapter) ||

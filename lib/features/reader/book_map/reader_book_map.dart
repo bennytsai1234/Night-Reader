@@ -96,9 +96,13 @@ class _ReaderBookMapState extends State<ReaderBookMap>
   /// 放大到這麼近放手，就落在那裡。
   static const double _landingZoom = .3;
 
+  /// 鏡頭這麼久沒動算停住，開始讀附近的正文。
+  static const Duration _stillAfter = Duration(milliseconds: 100);
+
   final GlobalKey _pageKey = GlobalKey(debugLabel: 'book-map-page');
   final BudgetGovernor _governor = BudgetGovernor();
   final _Repaint _repaint = _Repaint();
+  Timer? _still;
 
   late final AnimationController _flying = AnimationController(vsync: this)
     ..addListener(_onFlyingTick);
@@ -130,6 +134,8 @@ class _ReaderBookMapState extends State<ReaderBookMap>
 
   /// 跳走之前在讀的地方；沒跳走時是 null。
   ({BookMapSpot spot, ReaderLocation location, String label})? _home;
+
+  bool _buttonsBuilt = false;
 
   /// 畫面上看得到地圖了（第一幀要先留住那一頁的樣子）。
   bool _visible = false;
@@ -217,6 +223,7 @@ class _ReaderBookMapState extends State<ReaderBookMap>
       );
       scene.dispose();
     }
+    _still?.cancel();
     _page?.dispose();
     _flying.dispose();
     _cover.dispose();
@@ -287,7 +294,17 @@ class _ReaderBookMapState extends State<ReaderBookMap>
     }
   }
 
-  void _settle() => _buttonsShown.value = true;
+  /// 整本停住了才建按鈕，不和縮放擠在同一幀；建好的下一幀再滑進來。
+  void _settle() {
+    if (_buttonsBuilt) {
+      _buttonsShown.value = true;
+      return;
+    }
+    setState(() => _buttonsBuilt = true);
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _scene != null && !_landing) _buttonsShown.value = true;
+    });
+  }
 
   void _build(ReaderRuntime runtime, ReaderLocation location) {
     final spec = runtime.state.layoutSpec;
@@ -374,7 +391,7 @@ class _ReaderBookMapState extends State<ReaderBookMap>
 
   /// 各章照正文大小大約多高：目前這一章照它的字數，其他章照開書時讀好的
   /// 比例推。
-  List<double> _heights(
+  Float64List _heights(
     ReaderRuntime runtime,
     int chapter,
     double? currentHeight,
@@ -388,13 +405,13 @@ class _ReaderBookMapState extends State<ReaderBookMap>
     final perBook = currentHeight != null && share > average * .02
         ? currentHeight / share
         : lineExtent * 90 / average;
-    return [
-      for (var i = 0; i < count; i++)
-        math.max(
-          lineExtent * 4,
-          (known ? shares.shareOf(i) : average) * perBook,
-        ),
-    ];
+    final least = lineExtent * 4;
+    final heights = Float64List(count);
+    for (var i = 0; i < count; i++) {
+      final height = (known ? shares.shareOf(i) : average) * perBook;
+      heights[i] = height < least ? least : height;
+    }
+    return heights;
   }
 
   ({BookMapSpot spot, ReaderLocation location, String label})? _findHome(
@@ -491,7 +508,13 @@ class _ReaderBookMapState extends State<ReaderBookMap>
         if (_visible) {
           _repaint.now();
         } else {
+          // 蓋上來的那一幀要建地圖這一層，形狀從下一幀開始補。
+          _preparing = true;
           setState(() => _visible = true);
+          SchedulerBinding.instance.addPostFrameCallback((_) {
+            _preparing = false;
+            _prepareSoon();
+          });
         }
         final covered = _onCovered;
         _onCovered = null;
@@ -513,7 +536,12 @@ class _ReaderBookMapState extends State<ReaderBookMap>
     _camera = camera;
     if (camera.zoom < .3 && _page != null) _releasePage();
     _repaint.now();
-    _wantNearby();
+    // 縮放途中不讀正文，鏡頭停一下才補附近的輪廓；章名已經在記憶體裡。
+    scene.outlines.hold();
+    scene.wantTitles(camera, _screen);
+    _prepareSoon();
+    _still?.cancel();
+    _still = Timer(_stillAfter, _wantNearby);
   }
 
   /// 看得到的章要補的輪廓與章名，在接下來幾幀剩下的時間裡做。
@@ -766,6 +794,7 @@ class _ReaderBookMapState extends State<ReaderBookMap>
     _landing = false;
     _gesture = null;
     _onCovered = null;
+    _still?.cancel();
     _buttonsShown.value = false;
     _releasePage();
     scene.dispose();
@@ -773,7 +802,10 @@ class _ReaderBookMapState extends State<ReaderBookMap>
     // 可能正在建畫面（轉方向）：拿掉地圖與通知都等這一幀結束。
     void finish() {
       if (!mounted) return;
-      setState(() => _visible = false);
+      setState(() {
+        _visible = false;
+        _buttonsBuilt = false;
+      });
       _cover.value = 1;
       widget.controller._open.value = false;
       _syncCovered();
@@ -900,7 +932,8 @@ class _ReaderBookMapState extends State<ReaderBookMap>
                       ),
                     ),
                   ),
-                  Align(alignment: Alignment.topCenter, child: _buttons()),
+                  if (_buttonsBuilt)
+                    Align(alignment: Alignment.topCenter, child: _buttons()),
                 ],
               ),
             ),
