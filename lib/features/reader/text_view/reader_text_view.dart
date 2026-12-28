@@ -1695,7 +1695,6 @@ class _ReaderTextViewState extends State<ReaderTextView>
           fit: StackFit.expand,
           clipBehavior: Clip.none,
           children: <Widget>[
-            visualContent,
             Positioned.fill(
               child: ReaderMarkLayers(
                 geometry: _marks,
@@ -1708,6 +1707,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
                 ttsHighlight: widget.ttsHighlight,
               ),
             ),
+            visualContent,
             // 按下時就擋住整次拖動，掀完後不接續舊手勢。外層仍可接收輕點。
             if (_veil.isVisible || _paper.restoring)
               Positioned.fill(

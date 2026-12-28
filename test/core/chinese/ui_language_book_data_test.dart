@@ -146,7 +146,9 @@ void main() {
           );
         });
         await tester.pumpWidget(simplifiedApp(const BookmarksPage()));
-        for (var i = 0; i < 10; i++) {
+        // 資料真的從資料庫讀，電腦忙時要等久一點。
+        final ready = find.text('最近在读');
+        for (var i = 0; i < 400 && ready.evaluate().isEmpty; i++) {
           await tester.runAsync(
             () => Future<void>.delayed(const Duration(milliseconds: 5)),
           );
