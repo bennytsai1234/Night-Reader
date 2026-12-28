@@ -121,7 +121,7 @@ void main() {
     OpenScreen service([List<String> then = const []]) => page(
       () => AiRepairSettingsPage(
         listModels: (_) async => ['large-model-2026-preview', 'small-model'],
-        onCopyToAi: () {},
+        onCopyToAi: (_) {},
       ),
       then: then,
     );
@@ -130,6 +130,9 @@ void main() {
       tester,
       seed: () => getIt<BookSourceDao>().upsertAll([_source]),
       prefs: {
+        'ai_repair.preference': '少用程式，規則盡量精簡。' * 100,
+        'ai_create.preference': '盡量使用手機版網頁。\n優先搜尋繁體字。',
+        'ai_replace_rule.preference': '保留作者的話',
         AiRepairSettings.serviceKey:
             '{"baseUrl":"https://api.ai.example/v1","apiKey":"k",'
             '"model":"large-model-2026-preview"}',

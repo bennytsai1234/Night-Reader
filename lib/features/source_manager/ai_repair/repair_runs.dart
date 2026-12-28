@@ -8,6 +8,7 @@ import 'package:night_reader/core/ai_repair/ai_create_prompt.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_session.dart';
 import 'package:night_reader/core/ai_repair/source_repair_batch.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
+import 'package:night_reader/core/ai_repair/ai_task_preference.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
@@ -499,6 +500,7 @@ class BatchRepairRun extends RepairRun {
       sources: sources,
       service: service,
       aiConcurrency: concurrency,
+      preference: await AiTaskPreference.repair.load(),
       done: progress.done,
       reused: progress.reused,
       tokensUsed: progress.tokensUsed,
@@ -710,7 +712,11 @@ class SingleRepairRun extends RepairRun {
     if (service == null) return null;
     final source = await getIt<BookSourceDao>().getByUrl(url);
     if (source == null) return null;
-    return AiRepairSession(source: source, service: service);
+    return AiRepairSession(
+      source: source,
+      service: service,
+      preference: await AiTaskPreference.repair.load(),
+    );
   }
 
   static Future<AiRepairSession?> _reopenCreateWithService(
@@ -719,7 +725,12 @@ class SingleRepairRun extends RepairRun {
     final service = await AiRepairSettings().service();
     final blank = aiCreateBlankSource(request.url);
     if (service == null || blank == null) return null;
-    return AiRepairSession(source: blank, service: service, create: request);
+    return AiRepairSession(
+      source: blank,
+      service: service,
+      create: request,
+      preference: await AiTaskPreference.create.load(),
+    );
   }
 
   @override

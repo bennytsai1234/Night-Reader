@@ -11,6 +11,7 @@ import 'package:night_reader/core/ai_repair/ai_repair_log.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_secrets.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_step.dart';
+import 'package:night_reader/core/ai_repair/ai_task_preference.dart';
 import 'package:night_reader/core/models/search/ai_find_record.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
@@ -45,7 +46,7 @@ class AiFindSession extends ChangeNotifier {
     AgentAsk? ask,
     AiService? service,
     String? conversationId,
-    this.preference = '',
+    String preference = '',
     this.count = aiFindDefaultCount,
     this.avoid = const [],
     this.serviceLabel = '',
@@ -54,6 +55,7 @@ class AiFindSession extends ChangeNotifier {
     String? id,
     DateTime? startedAt,
   }) : assert(ask != null || service != null),
+       preference = maskPreferenceKey(preference, service?.apiKey),
        log = log ?? AiRepairLog.find(description: description),
        id = id ?? const Uuid().v4(),
        conversationId = conversationId ?? const Uuid().v4(),

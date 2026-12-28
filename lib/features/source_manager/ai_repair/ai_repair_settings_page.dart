@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/core/ai_repair/ai_connection_check.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
+import 'package:night_reader/core/ai_repair/ai_task_preference.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
@@ -11,6 +12,9 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'ai_task_preference_row.dart';
 
 /// 「會送出什麼」面板：與 `PRIVACY.md`、App 的「隱私說明」同一件事
 /// （ADR 0054、0060、0082、0091），依 AI 功能說明。
@@ -19,6 +23,7 @@ const List<HelpSection> aiSentSections = [
     heading: '按「AI 修復」或「修復異常書源」時送出',
     items: [
       '書源的 JSON（不含校驗加的標記）',
+      '你寫的修書源偏好',
       '一次書源校驗的結果',
       '試抓的除錯紀錄與抓到了哪些網頁（網址與大小）',
       'AI 要求再試抓、看網頁、讀一段、找字、試解析或跑程式時，那一次的結果',
@@ -32,7 +37,7 @@ const List<HelpSection> aiSentSections = [
   (
     heading: '按「從網站建立（AI）」再按「開始建立」時送出',
     items: [
-      '你貼的網址、填的樣本書名與那一頁的內容',
+      '你貼的網址、填的樣本書名、建立書源偏好與那一頁的內容',
       'AI 要求看網頁、讀一段、找字、試解析、試抓或跑程式時，那一次的結果',
       'Cookie 的值不送（只列名稱）',
     ],
@@ -54,6 +59,7 @@ const List<HelpSection> aiSentSections = [
     heading: '按「AI 找替換規則」時送出',
     items: [
       '書名與書源名稱（本地書填「本地書」）',
+      '你寫的找替換規則偏好',
       '選到的文字（最多 6,000 字）與前後各最多 3,000 字',
       '這本書已存其他章的檢查章數、相似處數，以及最多 10 個相似片段（各最多 200 字，附章節序號）',
       '請 AI 修正時，每條規則最多 3 個可能誤刪的片段（各最多 200 字，附章節序號與試套警告）',
@@ -81,7 +87,7 @@ class AiRepairSettingsPage extends StatefulWidget {
 
   /// 從還沒設定服務的「AI 修復」進來時給：最下面多一列「改用複製給 AI」，
   /// 點了不設定服務、改用剪貼簿修同一個書源。
-  final VoidCallback? onCopyToAi;
+  final ValueChanged<String>? onCopyToAi;
 
   /// 向服務要模型清單；沒給時用 [AiChatClient.listModels]（測試換掉它）。
   final Future<List<String>> Function(AiService service)? listModels;
@@ -113,6 +119,8 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
 
   int _concurrency = aiDefaultConcurrency;
 
+  SharedPreferences? _prefs;
+
   AiService get _service => (
     baseUrl: _url.text.trim(),
     apiKey: _key.text.trim(),
@@ -135,6 +143,7 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
       _findModel = await _settings.findModel();
       _effort = saved.effort;
       _concurrency = await _settings.concurrency();
+      _prefs = await SharedPreferences.getInstance();
     } catch (error, stack) {
       AppLog.e('讀 AI 服務設定失敗', error: error, stackTrace: stack);
     } finally {
@@ -428,6 +437,13 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
               ),
             ],
           ),
+          // 找書與建立書源的偏好在各自的開始頁；這兩件一按就開始，沒有那一頁。
+          GroupedSection(
+            children: [
+              AiTaskPreferenceRow(AiTaskPreference.repair, prefs: _prefs),
+              AiTaskPreferenceRow(AiTaskPreference.replaceRule, prefs: _prefs),
+            ],
+          ),
           GroupedSection(
             children: [
               GroupedHelpRow(title: '會送出什麼', sections: aiSentSections),
@@ -451,7 +467,15 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
                   title: '改用複製給 AI',
                   accent: true,
                   showChevron: false,
-                  onTap: copyToAi,
+                  onTap: switch (_prefs) {
+                    final prefs? => () => copyToAi(
+                      maskPreferenceKey(
+                        AiTaskPreference.repair.read(prefs),
+                        _service.apiKey,
+                      ),
+                    ),
+                    null => null,
+                  },
                 ),
               ],
             ),

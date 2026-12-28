@@ -17,6 +17,7 @@ import 'package:night_reader/core/ai_find/ai_find_session.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_log.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
+import 'package:night_reader/core/ai_repair/ai_task_preference.dart';
 import 'package:night_reader/core/models/search/ai_find_record.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
@@ -218,7 +219,7 @@ void main() {
     await tester.enterText(find.byType(TextField).last, '  偏好已完結  ');
     await tester.tap(find.text('確定'));
     await tester.pumpAndSettle();
-    expect(settings.getString(aiFindPreferenceKey), '偏好已完結');
+    expect(settings.getString(AiTaskPreference.find.key), '偏好已完結');
     await tester.pumpWidget(const SizedBox.shrink());
     await show(tester, AiFindPage(prefs: settings));
     expect(find.text('偏好已完結'), findsOneWidget);
@@ -229,13 +230,13 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('確定'));
     await tester.pumpAndSettle();
-    expect(settings.getString(aiFindPreferenceKey), isNull);
+    expect(settings.getString(AiTaskPreference.find.key), isNull);
     expect(find.text('偏好已完結'), findsNothing);
   });
 
   testWidgets('服務中斷繼續，交件後可補條件；換服務取消不送，確認才接著找，原報告保留', (tester) async {
     final settings = await prefs();
-    await settings.setString(aiFindPreferenceKey, '需要已完結');
+    await settings.setString(AiTaskPreference.find.key, '需要已完結');
     final saved = <AiFindRecord>[];
     final file = _MemoryFile();
     final work = BackgroundWork(platform: _Platform());

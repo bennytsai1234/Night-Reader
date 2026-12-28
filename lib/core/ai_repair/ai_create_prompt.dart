@@ -6,6 +6,7 @@ import 'package:night_reader/core/models/source/source_site.dart';
 
 import 'ai_chat_client.dart';
 import 'ai_repair_prompt.dart';
+import 'ai_task_preference.dart';
 import 'source_probe.dart';
 
 /// 建立書源要的：使用者貼的網址，與選填的樣本書名。
@@ -83,6 +84,7 @@ List<AiMessage> aiCreateOpening({
   required String siteCheck,
   required SourceProbeReport page,
   String mixedAnswers = '',
+  String preference = '',
 }) => [
   const AiMessage.system(aiCreateSystemPrompt),
   AiMessage.user(
@@ -92,6 +94,7 @@ List<AiMessage> aiCreateOpening({
     '# 樣本書名\n'
     '${request.sampleTitle.trim().isEmpty ? '沒給：從網站挑一本站上確實有的書' : request.sampleTitle.trim()}\n\n'
     '# 網站檢查\n$siteCheck\n\n'
-    '${aiRepairFetchReply(request.url, page.requests)}$mixedAnswers',
+    '${aiRepairFetchReply(request.url, page.requests)}$mixedAnswers'
+    '${aiPreferenceSection(preference, over: '上面的規則')}',
   ),
 ];
