@@ -5,13 +5,16 @@ import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
-import '../storage/app_storage_paths.dart';
+import '../diagnostics/app_log_service.dart';
 import '../network/network_service.dart';
+import '../storage/app_storage_paths.dart';
+import '../storage/temp_files.dart';
 import 'app_update_service.dart';
+import 'app_version.dart';
 
 /// 下載新版 APK 並交給系統安裝程式。
 ///
-/// APK 放在快取的 `updates/`，只留目前要裝的那一版。先寫到 `.part`，
+/// APK 放在快取的 `updates/`，裝好後才清掉。先寫到 `.part`，
 /// 大小與 Release 標示的相符才改成正式檔名，所以正式檔存在就代表下載完整，
 /// 同一版再按更新時直接沿用。
 ///
@@ -41,7 +44,7 @@ class AppUpdateInstaller {
   /// 在同一段同步程式碼裡呼叫 [hold]，免得被清理刪掉。
   ///
   /// 同一版已在下載時（例如啟動時的背景下載）直接接上那一份，不會重下；
-  /// 別版還在下載時先停掉它，等它收尾後再刪掉它留下的檔案。
+  /// 別版還在下載時先停掉它，等它收尾後再開始下載。
   /// [onProgress] 的 `total` 在伺服器沒給長度時是 -1。[cancelToken] 取消時丟出
   /// `DioException`（`CancelToken.isCancel` 為 true）；等這份下載的人都取消了，
   /// 下載本身才會停。被別版取代的下載也以同樣的取消例外結束。
@@ -52,6 +55,9 @@ class AppUpdateInstaller {
   }) async {
     final dir = await _directoryLoader();
     final apk = File(p.join(dir.path, _fileName(info.tagName)));
+    await _rejectLink(dir.parent.path);
+    await _rejectLink(dir.path);
+    await _rejectLink(apk.path);
     if (await apk.exists()) return apk;
 
     final previous = _inFlight[apk.path];
@@ -88,10 +94,10 @@ class AppUpdateInstaller {
     File apk,
     _SharedDownload shared,
   ) async {
-    // 換版或上次沒下完：沒人在用的舊版 APK 與殘留的 .part 都不再需要。
     await _deleteUnused(dir);
     await dir.create(recursive: true);
     final partial = File('${apk.path}$_partSuffix');
+    await _rejectLink(partial.path);
     await _dio.download(
       info.downloadUrl,
       partial.path,
@@ -108,8 +114,14 @@ class AppUpdateInstaller {
   }
 
   /// 開啟系統安裝程式。安裝成功後系統會結束並替換目前的 App。
-  Future<void> install(File apk) {
-    return _channel.invokeMethod<void>('installApk', {'path': apk.path});
+  Future<void> install(File apk) async {
+    // 系統還沒接手前即使更新視窗已經關了，也不能把檔案清掉。
+    hold(apk);
+    try {
+      await _channel.invokeMethod<void>('installApk', {'path': apk.path});
+    } finally {
+      release(apk);
+    }
   }
 
   /// 目前的網路是否不計流量（例如 Wi-Fi）。沒有網路、或系統認定計流量時回 false；
@@ -119,8 +131,7 @@ class AppUpdateInstaller {
     return metered == false;
   }
 
-  /// 刪除不再需要的 APK：已是最新版時清掉裝完留下的安裝檔。
-  /// 正在下載的與 [hold] 住的檔案留著。
+  /// 啟動或檢查更新後都可以清理。只看這台已安裝的版本，不必連線或開啟自動檢查。
   Future<void> clearDownloads() async =>
       _deleteUnused(await _directoryLoader());
 
@@ -140,33 +151,64 @@ class AppUpdateInstaller {
     }
   }
 
-  /// 刪掉 [dir] 裡不屬於進行中下載、也沒被 [hold] 的檔案。
+  static Future<void> _rejectLink(String path) async {
+    if (await FileSystemEntity.isLink(path)) {
+      throw FileSystemException('更新檔案不能使用捷徑', path);
+    }
+  }
+
+  /// 只收已安裝或更早的版本，未完成的下載則要超過一天。
+  /// 換更新頻道或檢查不到新版，都不能用來判定等待安裝的 APK 已經裝好。
   static Future<void> _deleteUnused(Directory dir) async {
-    if (!await dir.exists()) return;
-    await for (final entity in dir.list()) {
-      // 每個檔案刪之前才判斷，列目錄期間開始的下載或剛被持有的檔案也會留下。
-      final name = p.basename(entity.path);
-      final apkName = name.endsWith(_partSuffix)
-          ? name.substring(0, name.length - _partSuffix.length)
-          : name;
-      final inUse = [
-        ..._inFlight.keys,
-        ..._held.keys,
-      ].any((path) => p.basename(path) == apkName);
-      if (inUse) continue;
+    if (await FileSystemEntity.isLink(dir.parent.path) ||
+        await FileSystemEntity.type(dir.path, followLinks: false) !=
+            FileSystemEntityType.directory) {
+      return;
+    }
+    final installed = ReleaseVersion.tryParse(
+      (await AppVersion.current()).versionName,
+    );
+    final cutoff = DateTime.now().subtract(TempFiles.maxAge);
+    await for (final entity in dir.list(followLinks: false)) {
+      if (entity is! File) continue;
+      final partial = entity.path.endsWith(_partSuffix);
+      final apkPath = partial
+          ? entity.path.substring(0, entity.path.length - _partSuffix.length)
+          : entity.path;
+      final name = p.basename(apkPath);
+      if (!name.startsWith(_prefix) || !name.endsWith(_apkSuffix)) continue;
+      final tag = name.substring(
+        _prefix.length,
+        name.length - _apkSuffix.length,
+      );
+      final version = ReleaseVersion.tryParse(tag);
+      if (version == null || _fileName(tag) != name) continue;
       try {
-        await entity.delete(recursive: true);
+        if (partial) {
+          if (!(await entity.lastModified()).isBefore(cutoff)) continue;
+        } else if (installed == null || version.compareTo(installed) > 0) {
+          continue;
+        }
+        // 刪之前才檢查，連列目錄期間剛開始的下載或安裝也能保護。
+        if (_inFlight.containsKey(apkPath) || _held.containsKey(apkPath)) {
+          continue;
+        }
+        await entity.delete();
       } on PathNotFoundException {
         // 另一次清理或被取消的下載已經刪掉了。
+      } on FileSystemException catch (error, stackTrace) {
+        AppLog.e('清理更新檔失敗', error: error, stackTrace: stackTrace);
       }
     }
   }
 
+  static const _prefix = 'night-reader-';
+  static const _apkSuffix = '.apk';
   static const _partSuffix = '.part';
 
   static String _fileName(String tagName) {
     final safeTag = tagName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
-    return 'night-reader-$safeTag.apk';
+    return '$_prefix$safeTag$_apkSuffix';
   }
 }
 

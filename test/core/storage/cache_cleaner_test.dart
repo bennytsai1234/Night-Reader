@@ -11,6 +11,8 @@ import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/storage/app_cache.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/core/storage/cache_cleaner.dart';
+import 'package:night_reader/core/storage/storage_metrics.dart';
+import 'package:night_reader/core/storage/temp_files.dart';
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
 import 'package:night_reader/features/reader/text_view/measure/chapter_plan_disk_cache.dart';
 import 'package:night_reader/features/reader/text_view/measure/metrics_disk_cache.dart';
@@ -294,11 +296,155 @@ void main() {
     addTearDown(() => clock = later);
     clock = DateTime.now;
 
-    await cleaner().clear();
+    final usage = await cleaner().measure();
+    expect(usage.bytes, old.lengthSync());
+    expect(usage.categories, ['暫存檔']);
+    final result = await cleaner().clear();
 
+    expect(result.freedBytes, usage.bytes);
     expect(export.existsSync(), isTrue);
     expect(old.existsSync(), isFalse);
   });
+
+  test('只有分享中的新檔時不列可清容量，過了十分鐘才列入', () async {
+    final shared = writeCache('temp/share_plus/book.txt');
+    final later = clock;
+    addTearDown(() => clock = later);
+    final created = shared.lastModifiedSync();
+    clock = () => created.add(const Duration(minutes: 9));
+
+    final usage = await cleaner().measure();
+    expect(usage.bytes, 0);
+    expect(usage.categories, isEmpty);
+    expect((await cleaner().clear()).freedBytes, 0);
+    expect(shared.existsSync(), isTrue);
+
+    clock = () => created.add(const Duration(minutes: 11));
+    final bytes = shared.lengthSync();
+    expect((await cleaner().measure()).bytes, bytes);
+    expect((await cleaner().clear()).freedBytes, bytes);
+    expect(shared.existsSync(), isFalse);
+  });
+
+  test('舊資料夾內有新檔就整項排除，確認前又寫過的檔案也留著', () async {
+    final old = writeCache('temp/file_picker/old/data');
+    final sibling = writeCache('temp/file_picker/batch/old');
+    final fresh = writeCache('temp/file_picker/batch/nested/new')
+      ..setLastModifiedSync(clock());
+    final changed = writeCache('temp/exports/changed.zip');
+    final bytes = old.lengthSync();
+
+    final usage = await cleaner().measure();
+    expect(usage.bytes, bytes + changed.lengthSync());
+    changed.setLastModifiedSync(clock());
+    final result = await cleaner().clear();
+    expect(result.freedBytes, bytes);
+    expect(old.existsSync(), isFalse);
+    for (final file in [sibling, fresh, changed]) {
+      expect(file.existsSync(), isTrue, reason: file.path);
+    }
+  });
+
+  test('清到一半開始下載或開書，還沒清的類別要重新判斷', () async {
+    final files = [
+      writeCache('temp/explore/kinds'),
+      writeCache('support/hybrid_metrics/book/style.bin'),
+      writeCache('temp/source_file_drafts/draft/1'),
+      writeCache('temp/source_files/ArchiveTemp/page'),
+    ];
+    writeCache('temp/libCachedImageData/cover.jpg');
+    final cache = CacheCleaner(
+      clearCoverCache: () async {
+        runningTransfer = true;
+        openBook = true;
+      },
+      hasOpenBook: () => openBook,
+      hasRunningTransfer: () => runningTransfer,
+      now: clock,
+    );
+    await cache.clear();
+    for (final file in files) {
+      expect(file.existsSync(), isTrue, reason: file.path);
+    }
+    expect((await cache.measure()).bytes, 0);
+  });
+
+  test('指定的暫存路徑或上層是捷徑時不計入，也不沿著它清除', () async {
+    final outside = writeCache('docs/ArchiveTemp/outside');
+    for (final path in [
+      'temp/exports',
+      'temp/source_files',
+      'temp/libCachedImageData',
+      'support/hybrid_metrics',
+    ]) {
+      Link(p.join(root.path, path)).createSync(p.join(root.path, 'docs'));
+    }
+    final inside = writeCache('temp/file_picker/old.txt');
+    Link(p.join(temp.path, 'file_picker', 'link')).createSync(outside.path);
+    final bytes = inside.lengthSync();
+    expect((await cleaner().measure()).bytes, bytes);
+    expect((await cleaner().clear()).freedBytes, bytes);
+    expect(coverCacheCleared, 0);
+    expect(inside.existsSync(), isFalse);
+    expect(outside.readAsStringSync(), 'cache');
+  }, skip: Platform.isWindows);
+
+  test('清完重新量大小時，快取目錄已換成捷徑也不算外部的檔案', () async {
+    final old = writeCache('temp/libCachedImageData/old');
+    final bytes = old.lengthSync();
+    final outside = writeCache('docs/new', content: 'outside');
+    final cache = CacheCleaner(
+      clearCoverCache: () async {
+        await old.parent.delete(recursive: true);
+        await Link(old.parent.path).create(outside.parent.path);
+      },
+      hasOpenBook: () => false,
+      hasRunningTransfer: () => false,
+    );
+    final result = await cache.clear();
+    expect(result.freedBytes, bytes);
+    expect(await StorageMetrics.directorySize(old.parent), 0);
+    expect(outside.readAsStringSync(), 'outside');
+  }, skip: Platform.isWindows);
+
+  test('暫存根目錄被換成捷徑時，手動與啟動清理都不往下走', () async {
+    final outside = writeCache('docs/exports/old');
+    final image = writeCache('docs/libCachedImageData/old');
+    await temp.delete();
+    await Link(temp.path).create(p.join(root.path, 'docs'));
+
+    expect((await cleaner().measure()).bytes, 0);
+    expect((await cleaner().clear()).freedBytes, 0);
+    await TempFiles.sweep(
+      root: temp,
+      now: clock().add(const Duration(days: 1)),
+    );
+    expect(coverCacheCleared, 0);
+    expect(outside.existsSync(), isTrue);
+    expect(image.existsSync(), isTrue);
+  }, skip: Platform.isWindows);
+
+  test('一處暫存刪不掉仍清其他目錄，回報失敗與真正釋出的大小', () async {
+    final stuck = writeCache('temp/file_picker/picked.txt');
+    final other = writeCache('temp/exports/old.zip', content: 'old');
+    final bytes = other.lengthSync();
+    Future<void> mode(String value) async {
+      final result = await Process.run('chmod', [value, stuck.parent.path]);
+      expect(result.exitCode, 0);
+    }
+
+    await mode('500');
+    try {
+      final result = await cleaner().clear();
+      expect(result.failures, ['暫存檔']);
+      expect(result.firstError, isA<FileSystemException>());
+      expect(result.freedBytes, bytes);
+      expect(stuck.existsSync(), isTrue);
+      expect(other.existsSync(), isFalse);
+    } finally {
+      await mode('700');
+    }
+  }, skip: Platform.isWindows);
 
   test('背景工作或下載在跑時留著發現頁快取與書源試跑的暫存', () async {
     runningTransfer = true;
@@ -309,6 +455,7 @@ void main() {
 
     final usage = await cleaner().measure();
     expect(usage.categories, isNot(contains('發現頁快取')));
+    expect(usage.bytes, export.lengthSync());
 
     await cleaner().clear();
 
@@ -316,5 +463,18 @@ void main() {
     expect(draft.existsSync(), isTrue);
     expect(unzipped.existsSync(), isTrue);
     expect(export.existsSync(), isFalse);
+  });
+
+  test('同步還在用的漫畫哪怕已經過了十分鐘也不計入與清除', () async {
+    final comic = writeCache('temp/comic_sync/book/00000.cbz.part');
+    await TempFiles.withLocalBookSync(() async {
+      expect((await cleaner().measure()).bytes, 0);
+      expect((await cleaner().clear()).freedBytes, 0);
+      expect(comic.existsSync(), isTrue);
+    });
+
+    final bytes = comic.lengthSync();
+    expect((await cleaner().measure()).bytes, bytes);
+    expect((await cleaner().clear()).freedBytes, bytes);
   });
 }
