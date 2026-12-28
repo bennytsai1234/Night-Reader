@@ -153,8 +153,8 @@ String _summary(AiReplaceRuleSuggestion suggestion, int? books) {
 }
 
 /// 一條規則會刪掉的字，一次看一筆。
-class AiReplaceRuleDeletionPreview extends StatefulWidget {
-  const AiReplaceRuleDeletionPreview({
+class AiReplaceRuleSuggestionView extends StatefulWidget {
+  const AiReplaceRuleSuggestionView({
     super.key,
     required this.suggestion,
     required this.onBack,
@@ -168,12 +168,12 @@ class AiReplaceRuleDeletionPreview extends StatefulWidget {
   final String Function(int number)? chapterLabel;
 
   @override
-  State<AiReplaceRuleDeletionPreview> createState() =>
-      _AiReplaceRuleDeletionPreviewState();
+  State<AiReplaceRuleSuggestionView> createState() =>
+      _AiReplaceRuleSuggestionViewState();
 }
 
-class _AiReplaceRuleDeletionPreviewState
-    extends State<AiReplaceRuleDeletionPreview> {
+class _AiReplaceRuleSuggestionViewState
+    extends State<AiReplaceRuleSuggestionView> {
   int _index = 0;
 
   // 試套已依次數、首次章序排好。另附的疑似正文只補清單外的樣本。

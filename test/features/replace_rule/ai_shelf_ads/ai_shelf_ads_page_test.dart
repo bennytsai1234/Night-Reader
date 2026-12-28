@@ -237,7 +237,7 @@ void main() {
 
     await tester.tap(find.text('移除閒話區'));
     await tester.pumpAndSettle();
-    expect(find.byType(AiReplaceRuleDeletionPreview), findsOneWidget);
+    expect(find.byType(AiReplaceRuleSuggestionView), findsOneWidget);
     expect(find.text('已試套 4 章'), findsOneWidget);
     expect(find.textContaining('《夜雨聽書》第 1 章'), findsOneWidget);
     expect(find.textContaining(adsNotice, findRichText: true), findsOneWidget);

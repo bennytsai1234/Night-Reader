@@ -226,7 +226,7 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
         onPopInvokedWithResult: (didPop, _) {
           if (!didPop) back();
         },
-        child: AiReplaceRuleDeletionPreview(
+        child: AiReplaceRuleSuggestionView(
           suggestion: suggestion,
           onBack: back,
         ),

@@ -394,7 +394,7 @@ class _AiShelfAdsPageState extends State<AiShelfAdsPage> {
         AppBottomSheet.showCustom<void>(
           context: context,
           isScrollControlled: true,
-          builder: (context) => AiReplaceRuleDeletionPreview(
+          builder: (context) => AiReplaceRuleSuggestionView(
             suggestion: item.suggestion,
             onBack: () => Navigator.pop(context),
             chapterLabel: session.sample?.labelOf,
