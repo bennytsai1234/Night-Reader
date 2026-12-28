@@ -4,11 +4,13 @@ import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/search_book_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/engine/web_book/book_list_entry.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/background_work/reading_fetches.dart';
 
+import 'hidden_books.dart';
 import 'models/search_scope.dart';
 import 'search_model.dart';
 
@@ -145,6 +147,7 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
     conditions = other.conditions;
     scopeAsked = other.scopeAsked;
     results = other.results;
+    hidden = other.hidden;
     failures.addAll(other.failures);
     _searched.addAll(other._searched);
     _failedNotes.addAll(other._failedNotes);
@@ -154,11 +157,31 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
     searchedSourceCount = other.searchedSourceCount;
   }
 
-  SearchModel _newModel() => SearchModel(callback: this, loader: _loader)
-    ..onSourcesChosen = _rememberSources
-    ..onScopeNarrowed = _narrowScope
-    ..onSourceSearched = _recordSearched
-    ..onSourcePage = _recordPage;
+  final _choices = HiddenBooks.current;
+  SearchModel _newModel() {
+    _choices.addListener(_visibilityChanged);
+    return SearchModel(callback: this, loader: _loader)
+      ..onSourcesChosen = _rememberSources
+      ..onScopeNarrowed = _narrowScope
+      ..onSourceSearched = _recordSearched
+      ..onSourcePage = _recordPage;
+  }
+
+  Iterable<SearchBook> get _raw => _searched.values.expand((books) => books);
+  List<SearchBook> hidden = const [];
+
+  void _visibilityChanged() {
+    if (_disposed || isRestoring || _searched.isEmpty) return;
+    onSearchSuccess(_model.regroup(_raw, key, conditions!.precision));
+  }
+
+  /// 合併卡可能補上別的作者或遺失沒有連結的記號，長按時取回代表書。
+  SearchBook originalOf(SearchBook card) {
+    for (final book in _searched[card.origin] ?? const <SearchBook>[]) {
+      if (book.bookUrl == card.bookUrl && book.name == card.name) return book;
+    }
+    return card;
+  }
 
   final SearchBookLoader? _loader;
   final ReadingFetches _readingFetches;
@@ -258,6 +281,7 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
     this.conditions = conditions;
     scopeAsked = null;
     results = const [];
+    hidden = const [];
     failures.clear();
     _searched.clear();
     _failedNotes.clear();
@@ -353,7 +377,7 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
     if (_disposed || ticket != _ticket || isSearching || sources.isEmpty) {
       return;
     }
-    final existing = List<SearchBook>.from(results);
+    final existing = _raw.toList();
     failures.clear();
     _failuresBefore = const [];
     _doneBefore = 0;
@@ -390,7 +414,7 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
         sources: sources,
         precisionSearch: conditions!.precision,
         // 同接著搜暫停的：帶各書源的原始書，不帶合併卡。
-        initialResults: [for (final books in _searched.values) ...books],
+        initialResults: _raw.toList(),
         pages: pages,
       ),
     );
@@ -403,7 +427,7 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
     final seen = _seenBySource.putIfAbsent(url, () => {});
     var foundNew = false;
     for (final book in books) {
-      if (seen.add(_pageIdentity(book))) foundNew = true;
+      if (seen.add(BookListEntry.identity(book))) foundNew = true;
     }
     if (_phase == _Phase.loadingMore) {
       _pages[url] = (_pages[url] ?? 1) + 1;
@@ -415,11 +439,6 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
     } else {
       _withMore.remove(url);
     }
-  }
-
-  static String _pageIdentity(SearchBook book) {
-    final url = book.bookUrl.trim();
-    return url.isNotEmpty ? url : '${book.name}\u0000${book.author}';
   }
 
   /// 接著搜暫停的搜尋：只搜 [remaining]，前面搜完的結果帶著、進度接著數。
@@ -442,7 +461,7 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
         key: key,
         sources: remaining,
         precisionSearch: conditions!.precision,
-        initialResults: [for (final books in _searched.values) ...books],
+        initialResults: _raw.toList(),
       ),
     );
   }
@@ -452,8 +471,9 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
   Future<void> mergeRestored() async {
     if (_phase != _Phase.restored) return;
     _phase = _Phase.idle;
-    final raw = [for (final books in _searched.values) ...books];
-    results = SearchModel.cardsOf(raw, key, conditions!.precision);
+    final raw = _raw.toList();
+    results = _model.regroup(raw, key, conditions!.precision);
+    hidden = _model.hidden;
     final dao = getIt<BookSourceDao>();
     for (final MapEntry(key: url, value: note) in _failedNotes.entries) {
       // 書源之後被刪掉的照樣列出原因，只是不能重試。
@@ -471,7 +491,9 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
     notifyListeners();
     if (raw.isNotEmpty) {
       try {
-        await getIt<SearchBookDao>().insertList(raw);
+        await getIt<SearchBookDao>().insertList(
+          raw.where((book) => !_choices.hides(book, query: key)).toList(),
+        );
       } catch (error) {
         AppLog.w('SearchRun: 讀回的結果沒放回搜尋快取：$error');
       }
@@ -544,11 +566,11 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
     final url = source.bookSourceUrl;
     if (_phase == _Phase.loadingMore) {
       final kept = _searched[url] ?? const <SearchBook>[];
-      final known = {for (final book in kept) _pageIdentity(book)};
+      final known = {for (final book in kept) BookListEntry.identity(book)};
       _searched[url] = [
         ...kept,
         for (final book in books)
-          if (known.add(_pageIdentity(book))) book,
+          if (known.add(BookListEntry.identity(book))) book,
       ];
     } else {
       _searched[url] = books;
@@ -578,6 +600,7 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
   @override
   void onSearchSuccess(List<SearchBook> searchBooks) {
     results = searchBooks;
+    hidden = _model.hidden;
     notifyListeners();
   }
 
@@ -628,6 +651,7 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
   @override
   void dispose() {
     _disposed = true;
+    _choices.removeListener(_visibilityChanged);
     _model.dispose();
     _endAttempt();
     _progress.dispose();

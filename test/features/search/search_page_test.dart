@@ -313,6 +313,64 @@ void main() {
     expect(find.text('夜雨'), findsOneWidget);
   });
 
+  testWidgets('書卡長按可以取消、隱藏並從清單底下放回', (tester) async {
+    final source = BookSource(
+      bookSourceUrl: 'https://books.test',
+      bookSourceName: '書屋',
+    );
+    await tester.runAsync(
+      () => GetIt.instance<BookSourceDao>().upsertAll([source]),
+    );
+    final provider = SearchProvider(
+      entrance: Future<void>.value(),
+      searchLoader: (source, key, {page = 1, cancelToken}) async => [
+        for (final name in ['夜風', '夜色'])
+          SearchBook(
+            origin: source.bookSourceUrl,
+            bookUrl: 'https://offer.test/$name',
+            name: name,
+            author: '小山',
+          ),
+      ],
+    );
+    await tester.runAsync(() async {
+      await provider.ready;
+      await provider.search('夜');
+    });
+    await tester.pumpWidget(
+      ChangeNotifierProvider(
+        create: (_) => provider,
+        child: MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.dark),
+          home: const SearchView(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.longPress(find.text('夜風'));
+    await tester.pumpAndSettle();
+    expect(find.text('隱藏'), findsOneWidget);
+    await tester.tapAt(const Offset(2, 2));
+    await tester.pumpAndSettle();
+    expect(find.text('隱藏'), findsNothing);
+    expect(provider.results, hasLength(2));
+    await tester.longPress(find.text('夜風'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('隱藏'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SearchResultItem), findsNothing);
+    expect(find.text('2 筆'), findsOneWidget);
+    await tester.tap(find.text('已隱藏'));
+    await tester.pumpAndSettle();
+    expect(find.text('放回'), findsNWidgets(2));
+    await tester.tap(find.text('放回').first);
+    await tester.pumpAndSettle();
+    expect(find.byType(SearchResultItem), findsOneWidget);
+    expect(find.text('1 筆'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.runAsync(() => pumpEventQueue());
+  });
+
   testWidgets('streamed results fade in once; reordering does not replay it', (
     tester,
   ) async {

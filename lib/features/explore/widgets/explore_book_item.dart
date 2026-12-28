@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:night_reader/features/search/widgets/hidden_book_rows.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/features/explore/explore_book_details.dart';
@@ -65,6 +66,7 @@ class ExploreBookItem extends StatelessWidget {
     return TransitionSource(
       child: InkWell(
         onTap: () => _navigateToDetail(context),
+        onLongPress: () => showHideBookMenu(context, book),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(
             AppGrouped.margin,

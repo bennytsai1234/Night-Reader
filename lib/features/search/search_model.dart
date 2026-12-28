@@ -11,11 +11,13 @@ import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/search_book_dao.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/engine/web_book/book_list_entry.dart';
 import 'package:night_reader/core/chinese/chinese_utils.dart';
 import 'package:night_reader/core/source_switch/same_book.dart';
 import 'package:pool/pool.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'hidden_books.dart';
 import 'models/search_scope.dart';
 
 import 'package:night_reader/core/constant/source_wait.dart';
@@ -80,7 +82,9 @@ class _SameSourceIndex {
 
   /// 不是重複時記下並回傳 true。
   bool add(SearchBook book) {
-    final url = _normalizeBookUrl(book.bookUrl);
+    final url = BookListEntry.missing(book)
+        ? ''
+        : _normalizeBookUrl(book.bookUrl);
     final name =
         '${book.origin}\u0000${normalizeSearchText(book.name)}'
         '\u0000${normalizeSearchText(book.author)}';
@@ -213,6 +217,25 @@ class SearchModel {
   final _ResultGroups _groups = _ResultGroups();
   final _SameSourceIndex _rawIndex = _SameSourceIndex();
   final SearchBookLoader _searchSource;
+  final _hidden = <(String, String), SearchBook>{};
+  List<SearchBook> get hidden => List.unmodifiable(_hidden.values);
+  String _query = '';
+
+  /// 重新套用讀者的選擇時從逐源的書開始。先拿掉被藏的來源再合卡，
+  /// 才不會把別的書源提供的同名書、封面與章節一起拿掉。
+  List<SearchBook> regroup(
+    Iterable<SearchBook> raw,
+    String key,
+    bool precision,
+  ) {
+    _query = key;
+    _groups.clear();
+    _rawIndex.clear();
+    _hidden.clear();
+    _appendRawBooks(raw);
+    return _searchBooks = _rebuild(key, precision);
+  }
+
   List<SearchBook> _searchBooks = [];
   CancelToken? _cancelToken;
 
@@ -320,13 +343,7 @@ class SearchModel {
     final cancelToken = CancelToken();
     _cancelToken = cancelToken;
     clearNormalizedSearchText();
-    _groups.clear();
-    _rawIndex.clear();
-    for (final book in _expandInitialResults(initialResults)) {
-      _rawIndex.add(book);
-      _groups.add(book);
-    }
-    _searchBooks = _rebuild(key, precisionSearch);
+    regroup(_expandInitialResults(initialResults), key, precisionSearch);
     _failedCount = 0;
     _completedCount = 0;
     _waitingSources.clear();
@@ -445,7 +462,13 @@ class SearchModel {
 
       if (filteredBooks.isNotEmpty && persist) {
         // 持久化到搜尋快取
-        await getIt<SearchBookDao>().insertList(filteredBooks);
+        final choices = HiddenBooks.current;
+        final visible = filteredBooks
+            .where((b) => !choices.hides(b, query: key))
+            .toList();
+        if (visible.isNotEmpty) {
+          await getIt<SearchBookDao>().insertList(visible);
+        }
         if (stale()) return;
       }
       onSourceSearched?.call(source, filteredBooks);
@@ -520,14 +543,20 @@ class SearchModel {
     String searchKey,
     bool precision,
   ) {
+    _query = searchKey;
     _appendRawBooks(newBooks);
     _searchBooks = _rebuild(searchKey, precision);
   }
 
-  void _appendRawBooks(List<SearchBook> newBooks) {
+  void _appendRawBooks(Iterable<SearchBook> newBooks) {
+    final choices = HiddenBooks.current;
     for (final book in newBooks) {
       // 同源去重：沿用既有 bookUrl / 同名同作者判定，群組內同源只算一個 origin。
-      if (_rawIndex.add(book)) _groups.add(book);
+      if (choices.hides(book, query: _query)) {
+        _hidden[(book.origin, BookListEntry.identity(book))] = book;
+      } else if (_rawIndex.add(book)) {
+        _groups.add(book);
+      }
     }
   }
 
@@ -698,9 +727,8 @@ class SearchModel {
     String searchKey,
     bool precision,
   ) {
-    final model = SearchModel(callback: const _SilentCallback())
-      .._appendRawBooks(rawBooks);
-    return model._rebuild(searchKey, precision);
+    return SearchModel(callback: const _SilentCallback())
+        .regroup(rawBooks, searchKey, precision);
   }
 }
 

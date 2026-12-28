@@ -26,12 +26,14 @@ class SearchResultItem extends StatefulWidget {
 
   /// 進書籍詳情之前呼叫（見 `SearchProvider.rememberOpenedCard`）。
   final VoidCallback? onOpen;
+  final ValueChanged<BuildContext>? onLongPress;
 
   const SearchResultItem({
     super.key,
     required this.result,
     this.coverUrl,
     this.onOpen,
+    this.onLongPress,
     this.isInBookshelf = false,
   });
 
@@ -101,6 +103,7 @@ class _SearchResultItemState extends State<SearchResultItem> {
   late final Widget _view = TransitionSource(
     child: InkWell(
       onTap: _open,
+      onLongPress: () => widget.onLongPress?.call(context),
       child: ValueListenableBuilder<_ResultContent>(
         valueListenable: _content,
         builder: _buildContent,

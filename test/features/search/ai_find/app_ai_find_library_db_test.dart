@@ -13,12 +13,14 @@ import 'package:night_reader/core/database/dao/read_record_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/core/models/source/explore_kind.dart';
 import 'package:night_reader/core/models/reading/read_record.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/network/network_service.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/features/search/ai_find/app_ai_find_library.dart';
 import 'package:night_reader/features/search/models/search_scope.dart';
+import 'package:night_reader/features/search/hidden_books.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../support/pending_searches.dart';
@@ -55,6 +57,26 @@ class _Sites extends BookSourceService {
       originName: source.bookSourceUrl,
     ),
   ];
+}
+
+class _Category extends BookSourceService {
+  _Category(this.books);
+  final List<SearchBook> books;
+
+  @override
+  Future<List<ExploreKind>> exploreKinds(
+    String? exploreUrl, {
+    BookSource? source,
+    CancelToken? cancelToken,
+  }) async => [const ExploreKind(title: '精選', url: '/list')];
+
+  @override
+  Future<List<SearchBook>> exploreBooks(
+    BookSource source,
+    String url, {
+    int? page,
+    CancelToken? cancelToken,
+  }) async => books;
 }
 
 class _PausedWrites extends BookSourceDao {
@@ -111,6 +133,39 @@ void main() {
     originName: origin,
     intro: intro,
   );
+
+  test('AI 找書搜尋與發現遵守讀者的隱藏和放回', () async {
+    final source = await addSource('https://books.test');
+    final books = [
+      found(source.bookSourceUrl, '夜風'),
+      found(source.bookSourceUrl, '夜色'),
+    ];
+    final searches = PendingSearches();
+    addTearDown(searches.wait);
+    final library = AppAiFindLibrary(
+      onSearchSettled: searches.track,
+      scope: SearchScope(),
+      service: _Category(books),
+      searchLoader: (source, key, {cancelToken, page = 1}) async => books,
+    );
+    final category = (
+      url: source.bookSourceUrl,
+      name: '書屋',
+      kind: BookSourceKind.novel,
+    );
+    for (final hide in [true, false]) {
+      await HiddenBooks.current.setHidden(books.first, hide);
+      final search = await library.search(
+        '夜',
+        BookSourceKind.novel,
+        CancelToken(),
+      );
+      final explore = await library.exploreBooks(category, 0, 1, CancelToken());
+      final expected = [if (!hide) '夜風', '夜色'];
+      expect(search.books.map((b) => b.name), unorderedEquals(expected));
+      expect(explore.map((b) => b.name), expected);
+    }
+  });
 
   test('secrets of every source in the search results are collected before '
       'the results go to the AI', () async {

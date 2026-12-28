@@ -18,6 +18,8 @@ import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:provider/provider.dart';
+import 'package:night_reader/features/search/hidden_books.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/screen.dart';
 
@@ -110,6 +112,40 @@ void main() {
     }
     return gate;
   }
+
+  testWidgets('大字級下整頁只剩隱藏列，展開和放回仍能操作', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    if (getIt.isRegistered<HiddenBooks>()) {
+      await getIt.unregister<HiddenBooks>();
+    }
+    getIt.registerSingleton<SharedPreferences>(
+      await SharedPreferences.getInstance(),
+    );
+    addTearDown(() async {
+      await getIt.unregister<HiddenBooks>();
+      await getIt.unregister<SharedPreferences>();
+    });
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await pumpCategory(
+      tester,
+      (source, url, {page, cancelToken}) async => [listed(2)],
+    );
+    await tester.pumpAndSettle();
+    await tester.longPress(find.text('書2'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('隱藏'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ExploreBookItem), findsNothing);
+    expect(find.text('這個分類目前沒有內容'), findsNothing);
+    await tester.tap(find.text('已隱藏'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('放回'));
+    await tester.pumpAndSettle();
+    await tester.pump();
+    expect(find.byType(ExploreBookItem), findsOneWidget);
+    expect(find.text('已隱藏'), findsNothing);
+  });
 
   /// 畫面上骨架的每一塊（方塊與照字畫的條）。
   int skeletonMarks(WidgetTester tester) =>

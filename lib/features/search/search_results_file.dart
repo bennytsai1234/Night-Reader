@@ -5,6 +5,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/engine/web_book/book_list_entry.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 
@@ -157,7 +158,12 @@ Iterable<List<int>> _encode(List<Map<String, Object>> rows) sync* {
       bytes.add(utf8.encode('{"url":${jsonEncode(url)},"books":['));
       for (final (index, book) in books.indexed) {
         if (index > 0) bytes.addByte(0x2c); // ,
-        bytes.add(encoder.convert(book));
+        final data = book.toJson();
+        if (book is BookListEntry) {
+          if (book.suspicious) data['suspicious'] = true;
+          if (book.missingLink) data['missingLink'] = true;
+        }
+        bytes.add(encoder.convert(data));
         if (bytes.length >= _bufferSize) yield bytes.takeBytes();
       }
       bytes.add(const [0x5d, 0x7d]); // ]}
@@ -236,7 +242,12 @@ RestoredSearch? _readResults(String path) {
 
   final decoder = JsonDecoder((key, value) {
     if (key is int && value is Map<String, dynamic>) {
-      return SearchBook.fromJson(value);
+      final book = SearchBook.fromJson(value);
+      return BookListEntry.restored(
+        book,
+        missingLink: value['missingLink'] == true,
+        suspicious: value['suspicious'] == true,
+      );
     }
     return value;
   });
