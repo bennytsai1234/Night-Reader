@@ -5,10 +5,12 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/scheduler.dart';
+import 'package:night_reader/core/input/native_touch.dart';
 import 'package:night_reader/features/reader/features/auto_page/reader_auto_page_controller.dart';
 import 'package:night_reader/features/reader/screen/offline_retry.dart';
 import 'package:night_reader/features/source_login/source_failure_remedy.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/app_scroll_behavior.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
 import 'comic_chapter_transition.dart';
@@ -744,6 +746,9 @@ class _ComicStripViewState extends State<ComicStripView>
     final drag = _drag;
     _drag = null;
     if (drag != null) {
+      // 清單自己不收拖動，由這裡告訴放開的是它。
+      TouchRelease.current?.scrollable =
+          _scroll.position.context.storageContext;
       final vy = velocity.dy / _scale;
       drag.end(
         DragEndDetails(
@@ -1103,7 +1108,7 @@ class _ComicStripViewState extends State<ComicStripView>
 
 /// 條漫的捲動物理：清單本身不收拖動（手勢由 [ComicStripView] 處理後交給
 /// 捲動位置的 `drag`），放開後照 Android 的慣性滑與邊界。
-class _ComicScrollPhysics extends ClampingScrollPhysics {
+class _ComicScrollPhysics extends ClampingScrollPhysics with ReleaseFling {
   const _ComicScrollPhysics({super.parent});
 
   @override

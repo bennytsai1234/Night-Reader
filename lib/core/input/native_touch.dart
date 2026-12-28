@@ -18,6 +18,11 @@ import 'package:flutter/widgets.dart';
 mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
   final Map<int, TouchTrack> _tracks = <int, TouchTrack>{};
 
+  /// 上一格的時刻。剛開始畫、或從背景回來的第一格沒有。
+  Duration? _lastFrame;
+
+  TouchRelease? _release;
+
   /// 把一格開始畫的時刻換成觸控用的時鐘，單位是微秒。
   @protected
   int touchTime(int start) => start;
@@ -69,11 +74,30 @@ mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
     return DeviceGestureSettings.fromView(view).touchSlop ?? kTouchSlop;
   }
 
-  /// 走到最後的位置，送出放開與之後的事件。
-  void _end(TouchTrack track) {
+  /// 走到最後的位置，送出放開與之後的事件。[lead] 見 [TouchRelease.takeLead]。
+  void _end(TouchTrack track, {Duration lead = Duration.zero}) {
     _tracks.remove(track.pointer);
     if (track.finish() case final move?) super.handlePointerEvent(move);
-    track.rest.forEach(super.handlePointerEvent);
+    for (final event in track.rest) {
+      if (event is! PointerUpEvent) {
+        super.handlePointerEvent(event);
+        continue;
+      }
+      // 處理放開的途中可能又送出別根手指的放開，做完還原成外面那一次。
+      final outer = _release;
+      _release = TouchRelease._(event.pointer, lead);
+      try {
+        super.handlePointerEvent(event);
+      } finally {
+        _release = outer;
+      }
+    }
+  }
+
+  @override
+  void handleAppLifecycleStateChanged(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) _lastFrame = null;
+    super.handleAppLifecycleStateChanged(state);
   }
 
   @override
@@ -91,14 +115,47 @@ mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
         if (track.hasLater) {
           waiting = true;
         } else if (track.ended) {
-          _end(track);
+          _end(track, lead: _leadOf(track, start, rawTimeStamp));
         }
       }
       if (waiting) {
         addPostFrameCallback((_) => scheduleFrame());
       }
     }
+    if (rawTimeStamp != null) _lastFrame = rawTimeStamp;
     super.handleBeginFrame(rawTimeStamp);
+  }
+
+  /// 不超過這一格與上一格的間隔，時鐘對不起來時也不會跳一大步。
+  Duration _leadOf(TouchTrack track, int start, Duration frame) {
+    final last = _lastFrame;
+    if (last == null || frame <= last) return Duration.zero;
+    final lead = Duration(microseconds: track.sinceMove(start));
+    return lead < frame - last ? lead : frame - last;
+  }
+}
+
+/// 正在處理的一次放開。只在把放開交給 App 的那段期間有，處理完就沒有了。
+final class TouchRelease {
+  TouchRelease._(this.pointer, this._lead);
+
+  static TouchRelease? get current {
+    final binding = GestureBinding.instance;
+    return binding is NativeTouchBinding ? binding._release : null;
+  }
+
+  final int pointer;
+  Duration _lead;
+
+  /// 接手這根手指的清單。同一次放開可能讓別的清單也動起來，只補這一個。
+  BuildContext? scrollable;
+
+  /// 手指最後一次移動到這一格過了多久。只給 [scrollable]，而且只給一次。
+  Duration takeLead(BuildContext context) {
+    if (context != scrollable) return Duration.zero;
+    final lead = _lead;
+    _lead = Duration.zero;
+    return lead;
   }
 }
 
@@ -108,6 +165,7 @@ final class TouchTrack {
     : pointer = down.pointer,
       _start = down.position,
       _path = [(_time(down), down.position)],
+      _movedAt = _time(down),
       _sentAt = _time(down),
       _sent = down.position;
 
@@ -116,6 +174,9 @@ final class TouchTrack {
 
   /// 觸控比畫面新這麼多，就是兩邊的時鐘對不起來，直接用最新的位置。
   static const int _clockLimit = 100000;
+
+  /// 手指停著這麼久才放開，就是先停下來了。
+  static const int _stillLimit = 20000;
 
   final int pointer;
   final Offset _start;
@@ -128,6 +189,9 @@ final class TouchTrack {
 
   final List<(int, Offset)> _path;
   PointerMoveEvent? _latest;
+
+  /// 最後一次真的換位置的時刻。停著時系統仍可能重複送同一個位置。
+  int _movedAt;
   int _sentAt;
   Offset _sent;
 
@@ -140,6 +204,7 @@ final class TouchTrack {
 
   void add(PointerMoveEvent event) {
     final time = _time(event);
+    if (event.position != _path.last.$2) _movedAt = time;
     if (time <= _path.last.$1) {
       // 系統只給整毫秒，同一毫秒的兩筆留後面那筆。
       _path.last = (_path.last.$1, event.position);
@@ -161,6 +226,13 @@ final class TouchTrack {
     final (from, a) = _path[0];
     final (to, b) = _path[1];
     return _move(want, Offset.lerp(a, b, (want - from) / (to - from))!);
+  }
+
+  /// 手指最後一次移動，到在 [frame] 開始畫的這一格該畫的時刻，過了多久。
+  /// 停住才放開的不算。
+  int sinceMove(int frame) {
+    if (_time(rest.first) - _movedAt >= _stillLimit) return 0;
+    return math.max(0, frame - _latency - _path.last.$1);
   }
 
   /// 直接走到最後的位置。

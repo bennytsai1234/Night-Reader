@@ -1,0 +1,101 @@
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:night_reader/core/input/native_touch.dart';
+
+/// 全 App 的捲動方式：照平台預設，放手那一格接著滑，不先停一格。
+///
+/// 自己指定 `physics` 的清單蓋過這裡給的那一份，改用 [ReleaseFlingPhysics]
+/// 包起來，或混入 [ReleaseFling]。
+class AppScrollBehavior extends MaterialScrollBehavior {
+  const AppScrollBehavior();
+
+  @override
+  ScrollPhysics getScrollPhysics(BuildContext context) =>
+      ReleaseFlingPhysics(parent: super.getScrollPhysics(context));
+
+  @override
+  GestureVelocityTrackerBuilder velocityTrackerBuilder(BuildContext context) {
+    final build = super.velocityTrackerBuilder(context);
+    return (event) => _ReleaseVelocityTracker(event, build(event), context);
+  }
+}
+
+/// 照原本的方式估計速度；手指離開時記下是哪一個清單接手。
+class _ReleaseVelocityTracker extends VelocityTracker {
+  _ReleaseVelocityTracker(PointerEvent event, this._tracker, this._scrollable)
+    : _pointer = event.pointer,
+      super.withKind(event.kind);
+
+  final int _pointer;
+  final VelocityTracker _tracker;
+  final BuildContext _scrollable;
+
+  @override
+  void addPosition(Duration time, Offset position) =>
+      _tracker.addPosition(time, position);
+
+  @override
+  VelocityEstimate? getVelocityEstimate() {
+    final release = TouchRelease.current;
+    if (release != null && release.pointer == _pointer) {
+      release.scrollable = _scrollable;
+    }
+    return _tracker.getVelocityEstimate();
+  }
+}
+
+/// 放手後的慣性從手指最後移動的那一刻算起。
+///
+/// 慣性在畫這一格的當下才開始，時間從零起算：這一格只剩手指最後的一小截，
+/// 看起來像停了一下。把已經過去的時間補回去，速度、距離與終點都不變。
+mixin ReleaseFling on ScrollPhysics {
+  @override
+  Simulation? createBallisticSimulation(
+    ScrollMetrics position,
+    double velocity,
+  ) {
+    final simulation = super.createBallisticSimulation(position, velocity);
+    if (velocity == 0 || position is! ScrollPosition) return simulation;
+    // 翻頁的吸附有自己的節奏，只補慣性。
+    if (simulation is! ClampingScrollSimulation &&
+        simulation is! BouncingScrollSimulation) {
+      return simulation;
+    }
+    final lead =
+        TouchRelease.current?.takeLead(position.context.storageContext) ??
+        Duration.zero;
+    if (lead == Duration.zero) return simulation;
+    return _StartedSimulation(
+      simulation!,
+      lead.inMicroseconds / Duration.microsecondsPerSecond / timeDilation,
+    );
+  }
+}
+
+/// 把 [ReleaseFling] 套在另一份物理外面。
+class ReleaseFlingPhysics extends ScrollPhysics with ReleaseFling {
+  const ReleaseFlingPhysics({super.parent});
+
+  @override
+  ReleaseFlingPhysics applyTo(ScrollPhysics? ancestor) =>
+      ReleaseFlingPhysics(parent: buildParent(ancestor));
+}
+
+/// 已經走了 [_lead] 秒的 [_simulation]。
+class _StartedSimulation extends Simulation {
+  _StartedSimulation(this._simulation, this._lead)
+    : super(tolerance: _simulation.tolerance);
+
+  final Simulation _simulation;
+  final double _lead;
+
+  @override
+  double x(double time) => _simulation.x(time + _lead);
+
+  @override
+  double dx(double time) => _simulation.dx(time + _lead);
+
+  @override
+  bool isDone(double time) => _simulation.isDone(time + _lead);
+}
