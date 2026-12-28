@@ -9,6 +9,7 @@ import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/book/book_cover_widget.dart';
+import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 
 import '../../book_detail/book_detail_page.dart';
 
@@ -33,12 +34,16 @@ class ExploreBookItem extends StatelessWidget {
   /// 從書籍詳情補到的封面與字數（見 [ExploreBookDetails]）。
   final ValueListenable<ExploreBookExtras?>? extras;
 
+  /// 長按時給這一列在畫面上的範圍，選單從那裡打開。
+  final ValueChanged<Rect>? onLongPress;
+
   const ExploreBookItem({
     super.key,
     required this.book,
     this.isInBookshelf = false,
     this.sourceName,
     this.extras,
+    this.onLongPress,
   });
 
   static const double coverWidth = 52;
@@ -65,6 +70,7 @@ class ExploreBookItem extends StatelessWidget {
     return TransitionSource(
       child: InkWell(
         onTap: () => _navigateToDetail(context),
+        onLongPress: () => onLongPress?.call(globalRectOf(context)),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(
             AppGrouped.margin,

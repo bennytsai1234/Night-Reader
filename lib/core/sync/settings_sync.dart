@@ -46,6 +46,7 @@ class SettingsSync extends SyncKind {
     PreferKey.bookshelfSort,
     'precision_search',
     'search_blocked_words',
+    PreferKey.hiddenBooks,
     PreferKey.autoRefresh,
     PreferKey.replaceEnableDefault,
     PreferKey.hideUnreadChapterTitles,
