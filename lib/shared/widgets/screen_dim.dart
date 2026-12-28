@@ -24,17 +24,15 @@ class ScreenDim extends StatefulWidget {
 
 class ScreenDimState extends State<ScreenDim>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _dim = AnimationController(
-    vsync: this,
-    duration: AppMotion.fade,
-  );
+  late final AnimationController _dim = AnimationController(vsync: this);
 
   /// 黑色的不透明度（0–1）立刻換成 [dim]：跟著手指拖亮度條時用。
   void jumpTo(double dim) => _dim.value = dim;
 
   /// 淡到 [dim]：閱讀器露出、離開或被整頁蓋住時用。
-  void fadeTo(double dim) =>
-      unawaited(_dim.animateTo(dim, curve: AppMotion.fadeCurve));
+  void fadeTo(double dim) => unawaited(
+    _dim.animateTo(dim, duration: AppMotion.fade, curve: AppMotion.fadeCurve),
+  );
 
   @override
   void dispose() {
