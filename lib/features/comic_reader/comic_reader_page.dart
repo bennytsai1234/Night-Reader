@@ -1168,9 +1168,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
       listenable: _settings,
       child: page,
       builder: (context, page) {
-        final customBrightness =
-            !_settings.brightnessAuto &&
-            ReaderDeviceChannel.supportsWindowBrightness;
+        final customBrightness = !_settings.brightnessAuto;
         return StatusBarHidden(
           hidden: _settings.hideStatusBar,
           hideNavigationBar: _settings.hideNavigationBar,
@@ -1377,19 +1375,17 @@ class _ComicReaderPageState extends State<ComicReaderPage>
                 onPreferences: _openPreferences,
                 onHidden: _departure.menusHidden,
               ),
-              brightness: ReaderDeviceChannel.supportsWindowBrightness
-                  ? ListenableBuilder(
-                      listenable: _settings,
-                      builder: (context, _) => ReaderBrightnessBar(
-                        auto: _settings.brightnessAuto,
-                        level: _settings.brightness,
-                        onAutoChanged: _settings.setBrightnessAuto,
-                        onChanged: (level) =>
-                            _settings.setBrightness(level, persist: false),
-                        onChangeEnd: _settings.setBrightness,
-                      ),
-                    )
-                  : null,
+              brightness: ListenableBuilder(
+                listenable: _settings,
+                builder: (context, _) => ReaderBrightnessBar(
+                  auto: _settings.brightnessAuto,
+                  level: _settings.brightness,
+                  onAutoChanged: _settings.setBrightnessAuto,
+                  onChanged: (level) =>
+                      _settings.setBrightness(level, persist: false),
+                  onChangeEnd: _settings.setBrightness,
+                ),
+              ),
             ),
           ),
         ],

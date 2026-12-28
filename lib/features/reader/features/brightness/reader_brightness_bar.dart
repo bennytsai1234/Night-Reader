@@ -8,7 +8,8 @@ import 'package:night_reader/core/chinese/ui_language.dart';
 
 /// 閱讀選單左側的亮度條：上方一顆「自動」鈕，下方一條直立膠囊，亮度從下
 /// 往上填滿。膠囊中的細線以下是加暗段（[ReaderBrightness.dimZone]），
-/// 填色換成主色。跟隨系統時膠囊變淡，一拖就改成自己的亮度。牛皮、紙墨淺色
+/// 填色換成主色；iOS 整條都是加暗段，不畫細線。跟隨系統時膠囊變淡，
+/// 一拖就改成自己的亮度。牛皮、紙墨淺色
 /// （[StylePalette.brightnessColors]）反過來：到的那段淺、沒到的那段深
 /// （牛皮和選單同色），加暗段用選單的深色填，不用主色，跟隨系統時也不變淡；
 /// 自動鈕固定用到的那段的顏色。
@@ -192,18 +193,21 @@ class _BrightnessPillState extends State<_BrightnessPill> {
                       color: fillColor.withValues(alpha: fillOpacity),
                     ),
                   ),
-                  Positioned(
-                    left: AppSpacing.md,
-                    right: AppSpacing.md,
-                    bottom: _height * ReaderBrightness.dimZone - 1,
-                    height: 2,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: menuStyle.mutedForeground.withValues(alpha: 0.6),
-                        borderRadius: AppRadius.pillShape,
+                  if (ReaderBrightness.dimZone < 1)
+                    Positioned(
+                      left: AppSpacing.md,
+                      right: AppSpacing.md,
+                      bottom: _height * ReaderBrightness.dimZone - 1,
+                      height: 2,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: menuStyle.mutedForeground.withValues(
+                            alpha: 0.6,
+                          ),
+                          borderRadius: AppRadius.pillShape,
+                        ),
                       ),
                     ),
-                  ),
                   Positioned(
                     left: 0,
                     right: 0,

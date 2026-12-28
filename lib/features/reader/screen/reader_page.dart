@@ -42,7 +42,6 @@ import 'package:night_reader/features/reader/features/settings/reader_settings_c
 import 'package:night_reader/features/reader/features/settings/reader_orientation.dart';
 import 'package:night_reader/features/reader/features/settings/reader_info_item.dart';
 import 'package:night_reader/features/reader/layout/reader_style_preferences.dart';
-import 'package:night_reader/features/reader/screen/reader_device_channel.dart';
 import 'package:night_reader/features/reader/screen/reader_page_shell.dart';
 import 'package:night_reader/features/reader/screen/reader_window_settings.dart';
 import 'package:night_reader/features/settings/settings_provider.dart';
@@ -670,9 +669,7 @@ class _ReaderPageState extends State<ReaderPage>
           final drag = menu.onScrubEnd(percent);
           unawaited(_commitScrub(percent, drag));
         },
-        brightnessControl: ReaderDeviceChannel.supportsWindowBrightness
-            ? _ReaderBrightnessBar(settings: settings)
-            : null,
+        brightnessControl: _ReaderBrightnessBar(settings: settings),
         onMenuHidden: _menuPages.menusHidden,
         onChapterPanelChanged: (open) {
           _drawerOpen.value = open;
@@ -704,19 +701,15 @@ class _ReaderPageState extends State<ReaderPage>
       listenable: settings,
       select: () => (
         keepScreenOn: settings.keepScreenOn,
-        backlight:
-            ReaderDeviceChannel.supportsWindowBrightness &&
-                !settings.brightnessAuto
-            ? ReaderBrightness.backlightFor(settings.brightness)
-            : null,
-        dim:
-            ReaderDeviceChannel.supportsWindowBrightness &&
-                !settings.brightnessAuto
-            ? ReaderBrightness.dimFor(
+        backlight: settings.brightnessAuto
+            ? null
+            : ReaderBrightness.backlightFor(settings.brightness),
+        dim: settings.brightnessAuto
+            ? 0
+            : ReaderBrightness.dimFor(
                 settings.brightness,
                 maxDim: settings.maxDim,
-              )
-            : 0,
+              ),
         orientation: settings.orientation,
       ),
       builder: (context, state, child) => ReaderWindowSettings(

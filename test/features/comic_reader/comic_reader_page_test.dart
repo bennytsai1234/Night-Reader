@@ -734,6 +734,28 @@ void main() {
     );
   });
 
+  testWidgets('iPhone 也有亮度條：往下拖疊黑，跟隨系統時不疊', (tester) async {
+    await open(tester);
+    await tester.tapAt(const Offset(200, 400));
+    await settle(tester);
+    final dimLayer = find
+        .descendant(
+          of: find.byType(ScreenDim),
+          matching: find.byType(CustomPaint),
+        )
+        .last;
+    expect(dimLayer, paintsNothing);
+
+    final rect = tester.getRect(find.byType(ReaderBrightnessBar));
+    await tester.tapAt(Offset(rect.center.dx, rect.center.dy));
+    await settle(tester);
+    expect(dimLayer, paints..rect());
+
+    await tester.tap(find.byTooltip('亮度跟隨系統'));
+    await settle(tester);
+    expect(dimLayer, paintsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
   testWidgets('打開漫畫偏好時上下選單與亮度條收起，關掉後回到選單打開的樣子', (tester) async {
     await open(tester);
     await tester.tapAt(const Offset(200, 400));
