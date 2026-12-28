@@ -7,6 +7,7 @@ import 'package:night_reader/core/network/device_network.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'download_base.dart';
+import 'download_failure.dart';
 
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
@@ -147,10 +148,10 @@ mixin DownloadScheduler on DownloadBase {
       return;
     }
     if (!tasks.contains(task)) return;
-    if (task.pendingRanges.isEmpty) {
-      queueAfterRun(task);
-    } else {
+    if (task.canAdvance) {
       unawaited(_advance(task));
+    } else {
+      queueAfterRun(task);
     }
   }
 
@@ -164,8 +165,7 @@ mixin DownloadScheduler on DownloadBase {
         if (removalsOf(url) != removals ||
             isTaskRetiring(url) ||
             !tasks.contains(previous) ||
-            !(previous.isCompleted || previous.isFailed) ||
-            previous.pendingRanges.isEmpty) {
+            !previous.canAdvance) {
           return false;
         }
         final next = await downloadDao.advance(previous);
@@ -276,6 +276,8 @@ mixin DownloadScheduler on DownloadBase {
             if (!await downloadDao.appendRange(owner, request)) return dropped;
             owner.pendingRanges.add(request);
           }
+          if (owner.isPaused) return DownloadRequestOutcome.afterResume;
+          if (owner.endedWithFailures) return DownloadRequestOutcome.afterRetry;
           return DownloadRequestOutcome.afterCurrentRun;
         },
       );
@@ -286,6 +288,9 @@ mixin DownloadScheduler on DownloadBase {
         if (existing.isWaiting ||
             existing.isDownloading ||
             existing.isPaused ||
+            (userRequested &&
+                existing.endedWithFailures &&
+                !DownloadFailure.isBookRemoved(existing.lastErrorReason)) ||
             existing.pendingRanges.isNotEmpty ||
             activeTaskUrls.contains(bookUrl)) {
           return userRequested ? await remember(existing) : dropped;
@@ -449,12 +454,16 @@ enum _DownloadTaskAdmissionIntent { userRequested, shelfAuto }
 
 /// 使用者要下載的範圍怎麼處理了（[DownloadScheduler.addDownloadTask]）。
 enum DownloadRequestOutcome {
-  /// 排進佇列：新的任務，或取代這本書已經停下（完成、失敗、暫停）的任務。
+  /// 新任務，或取代已完成的任務。
   queued,
 
   /// 這本書已經有排隊中或在跑的任務（或按了暫停、那一輪還在收尾）：那一輪
   /// 結束後再排。
   afterCurrentRun,
+
+  /// 選取已保存，保留讀者的暫停或前段失敗。等讀者繼續或重試。
+  afterResume,
+  afterRetry,
 
   /// 沒排：這本書正在移出書架或換源，或同一本書的另一個要求正在排。
   dropped,

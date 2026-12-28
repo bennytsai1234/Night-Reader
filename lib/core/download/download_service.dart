@@ -187,7 +187,7 @@ class DownloadService extends DownloadBase
   /// 上次標成完成、還來不及排下一段就被關掉，或還原的備份停在這一步。
   /// 暫停的任務原樣保留，等讀者按繼續。
   Future<DownloadTask> _resumeSelection(DownloadTask task) async {
-    if (task.pendingRanges.isEmpty || !(task.isCompleted || task.isFailed)) {
+    if (!task.canAdvance) {
       return task;
     }
     return downloadDao.advance(task);
@@ -393,8 +393,7 @@ class DownloadService extends DownloadBase
         return false;
       }
       var task = DownloadTask.fromJson(removal.task.toJson());
-      if ((task.isCompleted || task.isFailed) &&
-          task.pendingRanges.isNotEmpty) {
+      if (task.canAdvance) {
         task = task.nextRange();
       }
       if (task.isDownloading) task.status = DownloadTask.statusWaiting;
@@ -477,6 +476,12 @@ class DownloadService extends DownloadBase
       );
       switch (decision) {
         case ShelfDownloadDecision.queue:
+          // 書架允許重試時先接回失敗的那段，不能把後面選好的範圍整筆換掉。
+          if (task != null && task.pendingRanges.isNotEmpty && canRetry(task)) {
+            _keepAfterRun[task] = false;
+            await retryTask(bookUrl);
+            return;
+          }
           final queued = await queueShelfDownload(
             bookName: need.bookName,
             totalCount: need.totalCount,

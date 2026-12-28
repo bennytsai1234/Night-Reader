@@ -252,6 +252,24 @@ void main() {
     expect(result.message, '這輪下載完再下載這 2 集');
   });
 
+  for (final (state, action) in [
+    (DownloadRequestOutcome.afterResume, '繼續下載'),
+    (DownloadRequestOutcome.afterRetry, '重試失敗的部分'),
+  ]) {
+    test('分開選取需要手動$action時，提示前往背景下載佇列', () async {
+      final downloads = _Downloads()..outcome = state;
+      final provider = await openDetail(
+        downloads,
+        type: BookType.audio,
+        inShelf: true,
+      );
+      final result = await provider.queueDownloadRange(1, 2);
+      expect(result.queuedChapterCount, 2);
+      expect(result.message, contains('背景下載佇列'));
+      expect(result.message, contains(action));
+    });
+  }
+
   test('下載時連加入書架都寫不進去，仍可再試，不顯示已加入', () async {
     final downloads = _Downloads();
     final provider = await openDetail(downloads, type: BookType.audio);

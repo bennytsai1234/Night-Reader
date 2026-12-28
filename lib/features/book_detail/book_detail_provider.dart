@@ -866,6 +866,14 @@ class BookDetailProvider extends ChangeNotifier {
         );
       }
       final unit = _book.bookKind == BookSourceKind.audio ? '集' : '章';
+      if (outcome == DownloadRequestOutcome.afterRetry ||
+          outcome == DownloadRequestOutcome.afterResume) {
+        final retry = outcome == DownloadRequestOutcome.afterRetry;
+        return StorageDownloadQueueResult._(
+          queuedChapterCount: chapters.length,
+          message: retry ? '已保留選取，請到背景下載佇列重試失敗的部分' : '已保留選取，請到背景下載佇列繼續下載',
+        );
+      }
       if (outcome == DownloadRequestOutcome.afterCurrentRun) {
         return StorageDownloadQueueResult.afterCurrentRun(
           chapters.length,

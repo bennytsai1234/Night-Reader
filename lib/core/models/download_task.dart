@@ -96,6 +96,11 @@ class DownloadTask {
   bool get isFailed => status == statusFailed;
   bool get hasFailures => errorCount > 0 || isFailed;
 
+  /// 失敗時仍要保留這段的起訖與原因，供讀者重試。重開、還原和復原
+  /// 刪除都和原地交接用同一個條件。
+  bool get canAdvance =>
+      isCompleted && !hasFailures && pendingRanges.isNotEmpty;
+
   /// 停在失敗：失敗了，或停下時有章節失敗（下載中、排隊中的不算）。能不能
   /// 重試還要看那一輪停住了沒（`DownloadService.canRetry`）。
   bool get endedWithFailures =>

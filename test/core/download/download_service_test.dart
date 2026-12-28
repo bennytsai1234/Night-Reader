@@ -1139,7 +1139,7 @@ void main() {
     test('已暫停再選另一段，原本的範圍和暫停不會被取代', () async {
       await request(1, 2);
       await service.pauseTask(bookUrl);
-      expect(await request(7, 8), DownloadRequestOutcome.afterCurrentRun);
+      expect(await request(7, 8), DownloadRequestOutcome.afterResume);
       for (final task in [only(), (await db.downloadDao.getAll()).single]) {
         expect(task.isPaused, isTrue);
         expect(task.startChapterUrl, '$bookUrl/1');
@@ -1175,6 +1175,48 @@ void main() {
       for (var i = 0; i < 50 && !only().isWaiting; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 10));
       }
+      expect(only().startChapterUrl, '$bookUrl/7');
+      expect(only().pendingRanges, isEmpty);
+    });
+
+    test('失敗之後再選其他集數，先保留失敗的範圍和新選取', () async {
+      await request(1, 2);
+      final failed = only()..status = DownloadTask.statusFailed;
+      await db.downloadDao.upsert(failed);
+      expect(await request(7, 8), DownloadRequestOutcome.afterRetry);
+      expect(only().isFailed, isTrue);
+      expect(only().startChapterUrl, '$bookUrl/1');
+      expect(only().pendingRanges.single.fromUrl, '$bookUrl/7');
+      await service.retryTask(bookUrl);
+      await finishRound();
+      expect(only().startChapterUrl, '$bookUrl/7');
+    });
+
+    test('前段有失敗不跳過，刪除復原後仍可重試，成功才接續後段', () async {
+      await request(1, 2);
+      await request(7, 8);
+      final failed = only()
+        ..status = DownloadTask.statusFailed
+        ..errorCount = 1
+        ..setFailure(reason: '中斷', message: '第 2 集未完成', chapterIndex: 1);
+      await db.downloadDao.upsert(failed);
+      service.onTaskFinished(failed);
+      await service.waitForTaskIdle(bookUrl);
+      expect(service.canRetry(only()), isTrue);
+      expect(only().startChapterUrl, '$bookUrl/1');
+      expect(only().pendingRanges.single.fromUrl, '$bookUrl/7');
+      final removed = await service.removeTask(bookUrl);
+      await service.restoreTask(removed!);
+      for (final task in [only(), (await db.downloadDao.getAll()).single]) {
+        expect(task.isFailed, isTrue);
+        expect(task.lastErrorReason, '中斷');
+        expect(task.errorCount, 1);
+        expect(task.startChapterUrl, '$bookUrl/1');
+        expect(task.pendingRanges.single.fromUrl, '$bookUrl/7');
+      }
+      await service.retryTask(bookUrl);
+      expect(only().startChapterUrl, '$bookUrl/1');
+      await finishRound();
       expect(only().startChapterUrl, '$bookUrl/7');
       expect(only().pendingRanges, isEmpty);
     });

@@ -99,6 +99,20 @@ void main() {
         expect(task.pendingRanges, later.skip(1));
       }
     }
+    final failed = finished()
+      ..status = DownloadTask.statusFailed
+      ..setFailure(reason: '離線', message: '網路中斷')
+      ..errorCount = 1;
+    await db.downloadDao.upsert(failed);
+    final interrupted = (await BackupService().createBackupZip())!;
+    addTearDown(() async {
+      if (await interrupted.exists()) await interrupted.delete();
+    });
+    await service.removeTask(url);
+    final restored = await RestoreService().restoreFromZip(interrupted);
+    expect(restored.failedFiles, isEmpty);
+    expect(service.tasks.single.toJson(), failed.toJson());
+    expect((await db.downloadDao.getAll()).single.toJson(), failed.toJson());
     await service.removeTask(url);
     final leftovers = await db
         .customSelect('SELECT * FROM download_ranges')
