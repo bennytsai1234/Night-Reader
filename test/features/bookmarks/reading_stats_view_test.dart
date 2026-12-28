@@ -61,12 +61,10 @@ void main() {
   });
 
   Future<void> pumpPage(WidgetTester tester) async {
-    final memory = ReadingStatsMemory();
-    addTearDown(memory.dispose);
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: Scaffold(body: ReadingStatsView(memory: memory)),
+        home: const Scaffold(body: ReadingStatsView()),
       ),
     );
     await settleIo(tester);

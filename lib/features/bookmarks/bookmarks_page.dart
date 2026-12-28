@@ -166,13 +166,13 @@ class _BookmarksPageState extends State<BookmarksPage> {
   StreamSubscription<_Marks>? _subscription;
   final _tab = ValueNotifier(_Tab.stats);
   final _visited = {_Tab.stats};
-  final _stats = ReadingStatsMemory();
-  late final _statsPage = ReadingStatsView(memory: _stats);
+  final _statsVisible = ValueNotifier(true);
+  late final _statsPage = ReadingStatsView(visible: _statsVisible);
 
   void _select(_Tab tab) {
     _visited.add(tab);
     _tab.value = tab;
-    _stats.visible.value = tab == _Tab.stats;
+    _statsVisible.value = tab == _Tab.stats;
   }
 
   /// 進場動畫播完時完成；書籤、標註與目錄等它才讀（ADR 0018）。
@@ -221,7 +221,7 @@ class _BookmarksPageState extends State<BookmarksPage> {
   @override
   void dispose() {
     _tab.dispose();
-    _stats.dispose();
+    _statsVisible.dispose();
     unawaited(_subscription?.cancel());
     super.dispose();
   }

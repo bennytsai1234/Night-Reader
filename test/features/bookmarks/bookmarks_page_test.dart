@@ -378,6 +378,39 @@ void main() {
     await closePage(tester);
   });
 
+  testWidgets('從統計開書後返回，顯示剛讀過的書，蓋著統計時不用反覆讀', (tester) async {
+    await recordReading(tester);
+    await pumpPage(tester, const [], tab: null);
+    final initial = readRecordDao.reads;
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    final route = MaterialPageRoute<void>(
+      builder: (_) => const Scaffold(body: Text('閱讀中')),
+    );
+    final popped = navigator.push(route);
+    await settle(tester);
+    for (final seconds in [120, 300]) {
+      await tester.runAsync(
+        () => readRecordDao.upsert(
+          ReadRecord(
+            id: 2,
+            bookName: '街口微雨',
+            readTime: seconds,
+            lastRead: DateTime.now().millisecondsSinceEpoch,
+          ),
+        ),
+      );
+      await settle(tester);
+      expect(readRecordDao.reads, initial);
+    }
+    navigator.pop();
+    await settle(tester);
+    await popped;
+    expect(find.text('街口微雨'), findsOneWidget);
+    expect(find.text('5 分鐘'), findsOneWidget);
+    expect(readRecordDao.reads, initial + 1);
+    await closePage(tester);
+  });
+
   testWidgets('切回統計只建立畫面附近的列，仍能捲到最後一本', (tester) async {
     final now = DateTime.now().millisecondsSinceEpoch;
     await tester.runAsync(

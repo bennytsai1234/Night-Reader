@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:night_reader/core/exception/user_error.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
@@ -29,11 +30,10 @@ import 'package:night_reader/core/chinese/ui_language.dart';
 /// 閱讀紀錄頁的「統計」（`BookmarksPage`）：頂端今天、本週、總計三格，下面
 /// 各書讀了多久，含有聲書的收聽時間。
 class ReadingStatsView extends StatefulWidget {
-  const ReadingStatsView({super.key, required this.memory});
+  const ReadingStatsView({super.key, this.visible});
 
-  /// 最近一次讀好的統計，由放它的頁面留著。第一次顯示時換頁動畫播完才讀，
-  /// 讀好照骨架換場換上（ADR 0018）。切回來先畫上一次的，資料或日期變了才重讀。
-  final ReadingStatsMemory memory;
+  /// 留在別的分頁時只記下資料有變。切回來先畫上一次的，資料或日期變了才重讀。
+  final ValueListenable<bool>? visible;
 
   @override
   State<ReadingStatsView> createState() => _ReadingStatsViewState();
@@ -42,9 +42,11 @@ class ReadingStatsView extends StatefulWidget {
 typedef _Stats = ({ReadingHistory history, int today, int week});
 typedef _Version = ({int local, int synced, DateTime day});
 
-/// [ReadingStatsView] 最近一次讀統計的結果，由放它的頁面留著。
-class ReadingStatsMemory {
-  final visible = ValueNotifier(true);
+/// 最後讀好的統計和正在讀的版本，離開閱讀紀錄時一起釋放。
+class _StatsMemory {
+  _StatsMemory(this._changed);
+
+  final VoidCallback _changed;
   _Stats? _stats;
   final _expanded = <String>{};
   Object? _error;
@@ -62,7 +64,6 @@ class ReadingStatsMemory {
   bool get _current => _error == null && _loaded == _version(DateTime.now());
 
   void dispose() {
-    visible.dispose();
     unawaited(_changes?.cancel());
     _pending = null;
   }
@@ -106,7 +107,10 @@ class ReadingStatsMemory {
   /// 這台的加上同步來的別台的（ADR 0039）。
   Future<_Stats> _loadStats(DateTime now) async {
     final dao = getIt<ReadRecordDao>();
-    _changes ??= dao.watchChanges().listen((_) => _local++);
+    _changes ??= dao.watchChanges().listen((_) {
+      _local++;
+      _changed();
+    });
     final records = await dao.getAllShow();
     final recent = await dao.recentTotals(now);
     final others = await _othersStats();
@@ -150,6 +154,9 @@ class ReadingStatsMemory {
 }
 
 class _ReadingStatsViewState extends State<ReadingStatsView> {
+  late final _memory = _StatsMemory(_dataChanged);
+  bool get _visible => widget.visible?.value ?? true;
+
   /// 換頁進場還沒讀好時先畫骨架，讀好照骨架換場換上。
   bool _entering = false;
 
@@ -159,13 +166,21 @@ class _ReadingStatsViewState extends State<ReadingStatsView> {
   @override
   void initState() {
     super.initState();
-    widget.memory.visible.addListener(_refreshVisible);
-    ReadStatsSync.applied.addListener(_othersSynced);
+    widget.visible?.addListener(_refreshVisible);
+    ReadStatsSync.applied.addListener(_dataChanged);
+  }
+
+  @override
+  void didUpdateWidget(ReadingStatsView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.visible == oldWidget.visible) return;
+    oldWidget.visible?.removeListener(_refreshVisible);
+    widget.visible?.addListener(_refreshVisible);
+    _refreshVisible();
   }
 
   void _refreshVisible() {
-    final memory = widget.memory;
-    if (_entered && memory.visible.value && !memory._current) {
+    if (_entered && _visible && !_memory._current) {
       unawaited(_reload());
     }
   }
@@ -191,30 +206,31 @@ class _ReadingStatsViewState extends State<ReadingStatsView> {
 
   @override
   void dispose() {
-    widget.memory.visible.removeListener(_refreshVisible);
-    ReadStatsSync.applied.removeListener(_othersSynced);
+    widget.visible?.removeListener(_refreshVisible);
+    ReadStatsSync.applied.removeListener(_dataChanged);
+    _memory.dispose();
     super.dispose();
   }
 
   /// 重讀統計，讀完才換上（不閃載入圈）。
   Future<void> _reload({bool keepLast = false}) async {
-    await widget.memory.load(keepLast: keepLast);
+    await _memory.load(keepLast: keepLast);
     if (mounted) setState(() => _retrying = false);
   }
 
   /// 載入失敗後按了「重試」、還在讀：錯誤畫面留著，按鈕寫「重新載入中…」。
   bool _retrying = false;
 
-  bool _syncReloadPending = false;
+  bool _waitingForReturn = false;
 
-  /// 同步收到別台的統計：安靜地重讀。被別的頁面蓋著時等露出來才讀，不疊在
-  /// 換頁動畫上（ADR 0018）。
-  Future<void> _othersSynced() async {
-    if (_syncReloadPending || !_entered || !widget.memory.visible.value) return;
-    _syncReloadPending = true;
+  /// 這台讀了書或同步收到別台的統計。閱讀中可能連續寫入，等閱讀紀錄
+  /// 重新露出來才讀一次，不疊在換頁動畫上（ADR 0018）。
+  Future<void> _dataChanged() async {
+    if (_waitingForReturn || !_entered || !_visible) return;
+    _waitingForReturn = true;
     await TransitionSettled.uncovered(context);
-    _syncReloadPending = false;
-    if (!mounted || !widget.memory.visible.value) return;
+    _waitingForReturn = false;
+    if (!mounted || !_visible || _memory._current) return;
     await _reload(keepLast: true);
   }
 
@@ -259,7 +275,7 @@ class _ReadingStatsViewState extends State<ReadingStatsView> {
 
   @override
   Widget build(BuildContext context) {
-    final error = widget.memory._error;
+    final error = _memory._error;
     if (error != null) {
       return _state(
         context,
@@ -286,7 +302,7 @@ class _ReadingStatsViewState extends State<ReadingStatsView> {
 
     // 還沒讀好：不知道有沒有紀錄、有幾本，留白；進場中掛上的和讀好的是
     // 同一個清單，讀好了直接換場換上。
-    final stats = widget.memory._stats;
+    final stats = _memory._stats;
     if (stats == null) {
       if (!_entering) return const SizedBox.shrink();
       return const GroupedListView(
@@ -335,7 +351,7 @@ class _ReadingStatsViewState extends State<ReadingStatsView> {
             children: [
               for (final group in history.earlier.entries) ...[
                 _period(context, group.key, group.value.length),
-                if (widget.memory._expanded.contains(group.key))
+                if (_memory._expanded.contains(group.key))
                   for (final book in group.value)
                     Padding(
                       padding: const EdgeInsetsDirectional.only(
@@ -351,7 +367,7 @@ class _ReadingStatsViewState extends State<ReadingStatsView> {
   }
 
   Widget _period(BuildContext context, String label, int count) {
-    final expanded = widget.memory._expanded;
+    final expanded = _memory._expanded;
     final open = expanded.contains(label);
     return Semantics(
       expanded: open,
