@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/playback/sleep_timer.dart';
@@ -114,7 +115,7 @@ class _CustomTimerLabel extends StatelessWidget implements GroupedSkeletonItem {
 
   String? _status(Duration? remaining) {
     if (remaining == null) return null;
-    final seconds = (remaining.inMilliseconds + 999) ~/ 1000;
+    final seconds = _unitsLeft(remaining, const Duration(seconds: 1));
     final mm = (seconds ~/ 60).toString().padLeft(2, '0');
     final ss = (seconds % 60).toString().padLeft(2, '0');
     return '$mm:$ss';
@@ -257,12 +258,13 @@ class SleepTimerButton extends StatelessWidget {
   }
 
   static int _ceilMinutes(Duration remaining) {
-    final minutes =
-        (remaining.inMicroseconds + Duration.microsecondsPerMinute - 1) ~/
-        Duration.microsecondsPerMinute;
+    final minutes = _unitsLeft(remaining, const Duration(minutes: 1));
     return minutes < 1 ? 1 : minutes;
   }
 }
+
+int _unitsLeft(Duration remaining, Duration unit) =>
+    (remaining.inMicroseconds + unit.inMicroseconds - 1) ~/ unit.inMicroseconds;
 
 /// 面板顯示秒、按鈕顯示分。只在看得到而且數字會變時排下一次更新；
 /// 隱藏只停顯示，播放的定時仍由 [SleepTimer] 負責。
@@ -283,20 +285,35 @@ class _Countdown extends StatefulWidget {
 
 class _CountdownState extends State<_Countdown> with WidgetsBindingObserver {
   Timer? _tick;
-  bool _onstage = false;
+  ValueListenable<TickerModeData>? _mode;
+  int? _shown;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     widget.timer.addListener(_refresh);
+    _bindVisibility();
+  }
+
+  // 選單滑入滑出只改排程，數字沒有變就不重建按鈕。
+  void _bindVisibility() {
+    _mode = TickerMode.getValuesNotifier(context)..addListener(_refresh);
+    _scheduleTick();
   }
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _onstage = TickerMode.valuesOf(context).enabled;
-    _scheduleTick();
+  void activate() {
+    super.activate();
+    _bindVisibility();
+  }
+
+  @override
+  void deactivate() {
+    _mode?.removeListener(_refresh);
+    _mode = null;
+    _tick?.cancel();
+    super.deactivate();
   }
 
   @override
@@ -324,12 +341,16 @@ class _CountdownState extends State<_Countdown> with WidgetsBindingObserver {
 
   bool get _visible {
     final state = WidgetsBinding.instance.lifecycleState;
-    return _onstage && (state == null || state == AppLifecycleState.resumed);
+    return (_mode?.value.enabled ?? false) &&
+        (state == null || state == AppLifecycleState.resumed);
   }
+
+  int? _units(Duration? remaining) =>
+      remaining == null ? null : _unitsLeft(remaining, widget.unit);
 
   void _refresh() {
     if (!mounted) return;
-    if (_visible) setState(() {});
+    if (_visible && _units(widget.timer.remaining) != _shown) setState(() {});
     _scheduleTick();
   }
 
@@ -347,6 +368,9 @@ class _CountdownState extends State<_Countdown> with WidgetsBindingObserver {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      widget.builder(context, widget.timer.remaining);
+  Widget build(BuildContext context) {
+    final remaining = widget.timer.remaining;
+    _shown = _units(remaining);
+    return widget.builder(context, remaining);
+  }
 }
