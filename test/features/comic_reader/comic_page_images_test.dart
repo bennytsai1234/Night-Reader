@@ -50,7 +50,8 @@ class _GatedSource implements ComicPageSource {
   String? webUrlOf(int chapterIndex, ComicPage page) => null;
 }
 
-ComicImageKey _key(String name) => ComicImageKey(0, ComicPage(name: name), 20);
+ComicImageKey _key(String name) =>
+    ComicImageKey(0, ComicPage(name: name, width: 20, height: 40), 20);
 
 ComicImageKey _large(String name) =>
     ComicImageKey(0, ComicPage(name: name, width: 6000, height: 4000), 6000);
@@ -66,6 +67,42 @@ Future<void> _settle(WidgetTester tester) => tester.runAsync(() async {
 });
 
 void main() {
+  testWidgets('初次讀線上漫畫只知道網址，取圖前就排隊，已知的小圖仍可先讀', (tester) async {
+    final source = _GatedSource();
+    final images = ComicPageImages(source: source);
+    addTearDown(images.dispose);
+    final unknown = [
+      for (final url in ['a', 'b', 'c', 'd'])
+        ComicImageKey(0, ComicPage(name: url), 1080),
+    ];
+    final small = _key('small');
+    images.demand([...unknown, small], visibleCount: 4);
+    await tester.pump();
+    expect(source.requested, unorderedEquals(['a', 'small']));
+
+    // 等上一張取完、解碼才送出下一張。捲走的 b 不再抓。
+    images.demand([...unknown.skip(2), small], visibleCount: 2);
+    source.release('a');
+    source.release('small');
+    await tester.pump();
+    expect(source.requested.last, 'c');
+    expect(source.requested, hasLength(3));
+    source.release('c');
+    await waitForRealWork(
+      tester,
+      () => images.isSettled(unknown[2]) && source.requested.length == 4,
+      limit: const Duration(seconds: 2),
+    );
+    expect(source.requested.last, 'd');
+    source.release('d');
+    await waitForRealWork(
+      tester,
+      () => images.isSettled(unknown.last) && images.isSettled(small),
+      limit: const Duration(seconds: 2),
+    );
+    expect(images.heldBytes, 3 * 20 * 40 * 4);
+  });
+
   testWidgets('三張高解析度圖同時進場，上一張解碼完才開始讀下一張原檔', (tester) async {
     final source = _GatedSource();
     final images = ComicPageImages(source: source);
@@ -307,7 +344,7 @@ void main() {
       onSettled: settled.add,
     );
     final old = _key('old');
-    const current = ComicImageKey(0, ComicPage(name: 'current'), 11);
+    final current = ComicImageKey(0, _key('current').page, 11);
     final lateKey = _key('late');
     images.demand([old], visibleCount: 1);
     images.demand([current, lateKey], visibleCount: 1);

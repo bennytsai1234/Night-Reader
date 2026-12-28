@@ -23,10 +23,16 @@ final class ReaderImageDecoder {
   static const _maxSourcePixels = 32 * 1024 * 1024;
 
   /// 條漫在讀取前用頁面清單預估，解碼時再看實際尺寸。
+  /// 第一次取線上圖片通常只有網址，未知尺寸也先逐張讀，避免多張原檔
+  /// 都下載到記憶體後才開始排隊。
   static bool largeForComic(int? width, int? height) =>
-      (width ?? 0) > _maxSide ||
-      (height ?? 0) > _maxSide ||
-      (width ?? 0) * (height ?? 0) > _maxComicPixels;
+      width == null ||
+      height == null ||
+      width <= 0 ||
+      height <= 0 ||
+      width > _maxSide ||
+      height > _maxSide ||
+      width * height > _maxComicPixels;
 
   /// [buffer] 交給解碼器收走，呼叫端用完 [codec] 後釋放。
   /// 條漫按 [comicWidth] 和預載上限縮圖；全螢幕一次只看一張，安全範圍內
