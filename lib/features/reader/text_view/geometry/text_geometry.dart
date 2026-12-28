@@ -611,7 +611,10 @@ final class TextGeometry {
       }
       // 行首、行尾外面沒有字。block 切在行中的那一側緊接著下一塊，不外擴。
       final opensLeft = box.left <= line.left + _lineEdgeEpsilon;
-      final opensRight = box.right >= line.left + line.width - _lineEdgeEpsilon;
+      final lineRight = line.left + line.width;
+      final opensRight = box.right >= lineRight - _lineEdgeEpsilon;
+      // 英文在空格換行時，字框含行尾看不見的空格，行寬不含。
+      final inkRight = math.min(box.right, lineRight);
       final starts = index == 0 && range.start >= block.charRange.start;
       final ends =
           index == lines.length - 1 && range.end <= block.charRange.end;
@@ -634,7 +637,7 @@ final class TextGeometry {
         ui.TextBox.fromLTRBD(
           box.left - left,
           top,
-          math.max(box.left - left, box.right + right),
+          math.max(box.left - left, inkRight + right),
           bottom,
           box.direction,
         ),

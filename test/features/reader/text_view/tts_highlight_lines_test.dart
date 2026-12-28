@@ -97,6 +97,22 @@ void main() {
     }
   });
 
+  testWidgets('英文在空格換行時，不把行尾看不見的空格算進去', (tester) async {
+    final found = await linesOf(tester, ['${'ab cde ' * 40}end.']);
+    final right =
+        tester.getRect(find.byType(TtsHighlightLayer)).width -
+        readerTestStyle.paddingRight;
+    final lines = found.expand((s) => s.lines).toList();
+    expect(lines.length, greaterThan(3));
+    for (final (index, line) in lines.indexed) {
+      expect(
+        line.right,
+        lessThanOrEqualTo(right + MarkEdges.pad + 0.5),
+        reason: '第 $index 行',
+      );
+    }
+  });
+
   for (final ending in ['。', '！', '？', '。」', '！』', '……」。']) {
     testWidgets('$ending 結尾照字墨收，不留字格裡的空白', (tester) async {
       // 只有一段一行，字格不會被對齊拉開。
