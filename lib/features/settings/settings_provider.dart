@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/config/app_config.dart';
+import 'package:night_reader/core/mine_words/mine_words.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/sync/settings_sync.dart';
@@ -21,10 +22,68 @@ class SettingsProvider extends ChangeNotifier {
   Locale? locale;
   late bool autoRefresh;
   late bool replaceEnableDefault;
+  late List<String> mineWords;
+
+  bool hasMineWord(String word, {String? except}) {
+    final normalized = MineWords.normalize(word.trim());
+    return mineWords.any(
+      (w) => w != except && MineWords.normalize(w) == normalized,
+    );
+  }
+
+  /// 選字與閱讀偏好共用。照原字找要改的項目，避免同步後誤改別項。
+  Future<bool> changeMineWord(
+    String word, {
+    String? original,
+    int? position,
+  }) async {
+    final value = word.trim();
+    if (value == original ||
+        (value.isNotEmpty && hasMineWord(value, except: original))) {
+      return false;
+    }
+    final updated = [...mineWords];
+    final index = original == null
+        ? (position ?? updated.length).clamp(0, updated.length)
+        : updated.indexOf(original);
+    if (index < 0) return false;
+    if (original != null) updated.removeAt(index);
+    if (value.isNotEmpty) updated.insert(index, value);
+    final previous = mineWords;
+    mineWords = List.unmodifiable(updated);
+    final saved = mineWords;
+    notifyListeners();
+    try {
+      // 清空也存空清單，還原備份時才能清掉另一台的舊詞。
+      if (!await getIt<SharedPreferences>().setStringList(
+        PreferKey.readerMineWords,
+        updated,
+      )) {
+        throw StateError('雷點清單儲存失敗');
+      }
+      return true;
+    } catch (_) {
+      if (identical(mineWords, saved)) {
+        mineWords = previous;
+        notifyListeners();
+      }
+      rethrow;
+    }
+  }
 
   // 第一幀前同步讀完。還原與多台同步後也從同一份偏好重讀。
   void _load() {
     final prefs = getIt<SharedPreferences>();
+    final words = prefs.get(PreferKey.readerMineWords);
+    mineWords = words is List
+        ? List.unmodifiable(
+            words
+                .whereType<String>()
+                .map((w) => w.trim())
+                .where((w) => w.isNotEmpty)
+                .toSet(),
+          )
+        : const [];
     themeMode = parseThemeMode(prefs.get(PreferKey.themeMode));
     locale = _parseLocale(prefs.getString(PreferKey.language) ?? 'system');
     autoRefresh = prefs.getBool(PreferKey.autoRefresh) ?? true;

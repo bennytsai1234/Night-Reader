@@ -17,6 +17,7 @@ import 'package:super_sliver_list/super_sliver_list.dart' as super_list;
 import 'package:night_reader/shared/widgets/book/source_cover_image.dart';
 import 'package:night_reader/features/book_detail/book_detail_provider.dart';
 import 'package:night_reader/features/book_detail/change_cover_sheet.dart';
+import 'package:night_reader/features/settings/settings_provider.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
@@ -58,6 +59,7 @@ import 'widgets/book_info_intro.dart';
 import 'widgets/book_info_toc_bar.dart';
 import 'widgets/book_read_capsule.dart';
 import 'widgets/book_toc_chapter_row.dart';
+import 'widgets/mine_scan_row.dart';
 import 'widgets/change_source_sheet.dart';
 import 'widgets/page_color_cover.dart';
 
@@ -137,6 +139,8 @@ typedef _DetailHeaderShape = ({
 
 /// 頁首以下的資訊分組（來源、分類、字數、最新章節與書源狀態）看的資料。
 typedef _BookInfoShape = ({
+  (String, String, BookSourceKind, String?, String?) identity,
+  List<String> words,
   String originName,
   bool local,
   String? kind,
@@ -576,8 +580,18 @@ class _BookDetailPageState extends State<BookDetailPage>
   }
 
   Widget _buildDetailsSliver(BuildContext context) {
-    return Selector<BookDetailProvider, _BookInfoShape>(
-      selector: (_, provider) => (
+    return Selector2<BookDetailProvider, SettingsProvider?, _BookInfoShape>(
+      selector: (_, provider, settings) => (
+        identity: (
+          provider.book.bookUrl,
+          provider.book.origin,
+          provider.book.bookKind,
+          provider.book.fileFingerprint,
+          provider.book.charset,
+        ),
+        words: provider.book.bookKind == BookSourceKind.novel
+            ? settings?.mineWords ?? const []
+            : const [],
         originName: provider.book.originName,
         local: provider.book.isLocal,
         kind: provider.book.kind,
@@ -595,6 +609,9 @@ class _BookDetailPageState extends State<BookDetailPage>
             child: BookInfoDetails(
               book: provider.book,
               statusChip: SourceStatusChip.of(provider),
+              mineScan: shape.words.isEmpty
+                  ? null
+                  : MineScanRow(book: provider.book, words: shape.words),
               onShowSourceOptions: () => _showSourceOptions(
                 context,
                 context.read<BookDetailProvider>().book,

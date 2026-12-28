@@ -76,6 +76,7 @@ class SettingsSync extends SyncKind {
     PreferKey.readerProgressFractionDigits,
     PreferKey.readerChineseConvert,
     PreferKey.readerShowIllustrations,
+    PreferKey.readerMineWords,
     PreferKey.readerClickActions,
     PreferKey.readerVolumeKeyPage,
     PreferKey.readerVolumeKeyReversed,

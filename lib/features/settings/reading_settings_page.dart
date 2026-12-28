@@ -9,6 +9,7 @@ import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:provider/provider.dart';
 
+import 'mine_words_page.dart';
 import 'settings_provider.dart';
 
 /// 閱讀偏好：完整的排版、版面、頁首頁尾、翻頁、自動翻頁、繁簡、點擊區域、
@@ -72,6 +73,18 @@ class _ReadingSettingsPageState extends State<ReadingSettingsPage> {
             _groups.chineseConvert(),
             _groups.illustrations(),
             _replaceRuleDefault(),
+            GroupedSection(
+              children: [
+                GroupedRow(
+                  title: '雷點清單',
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const MineWordsPage(),
+                    ),
+                  ),
+                ),
+              ],
+            ),
             _groups.clickActions(),
             if (ReaderDeviceChannel.supportsVolumeKeys) _groups.volumeKey(),
             _groups.tts(),

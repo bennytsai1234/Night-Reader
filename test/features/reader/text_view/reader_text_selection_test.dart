@@ -1,6 +1,12 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:night_reader/core/constant/prefer_key.dart';
+import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/features/settings/settings_provider.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -543,6 +549,7 @@ void main() {
   group('選字選單', () {
     Future<SelectionService> pumpSelected(
       WidgetTester tester, {
+      SettingsProvider? settings,
       ReaderTextSelection? selected,
       ValueChanged<ReaderTextSelection>? onAiReplace,
       ValueChanged<ReaderTextSelection>? onHide,
@@ -567,6 +574,9 @@ void main() {
       addTearDown(service.dispose);
       await tester.pumpWidget(
         MaterialApp(
+          builder: (_, child) => settings == null
+              ? child!
+              : ChangeNotifierProvider.value(value: settings, child: child),
           home: ReaderTextSelectionLayer(
             selection: service,
             repaint: service,
@@ -878,6 +888,22 @@ void main() {
         _chapter().displayText.indexOf('城門'),
       );
       expect(highlight.location.anchorAfter, startsWith('城門即將關閉'));
+    });
+
+    testWidgets('選字可把原字加入雷點清單，並收起選取', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      getIt.registerSingleton<SharedPreferences>(prefs);
+      addTearDown(getIt.reset);
+      final settings = SettingsProvider();
+      addTearDown(settings.dispose);
+      final service = await pumpSelected(tester, settings: settings);
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('加入雷點'));
+      await tester.pump();
+      expect(service.active, isFalse);
+      expect(prefs.getStringList(PreferKey.readerMineWords), ['城門']);
     });
 
     testWidgets('沒有文字處理 App 時，「⋮」裡有朗讀、標註與分享', (tester) async {
