@@ -32,7 +32,6 @@ import 'package:night_reader/features/reader/use_cases/coordinators/reader_page_
 import 'package:night_reader/features/reader/session/reader_session_facade.dart';
 import 'package:night_reader/features/reader/features/brightness/reader_brightness.dart';
 import 'package:night_reader/features/reader/features/brightness/reader_brightness_bar.dart';
-import 'package:night_reader/features/reader/features/brightness/reader_dim_overlay.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_sheet.dart';
 import 'package:night_reader/features/reader/features/menu/reader_bottom_menu.dart';
 import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
@@ -43,7 +42,6 @@ import 'package:night_reader/features/reader/features/settings/reader_settings_c
 import 'package:night_reader/features/reader/features/settings/reader_orientation.dart';
 import 'package:night_reader/features/reader/features/settings/reader_info_item.dart';
 import 'package:night_reader/features/reader/layout/reader_style_preferences.dart';
-import 'package:night_reader/features/reader/screen/reader_device_channel.dart';
 import 'package:night_reader/features/reader/screen/reader_page_shell.dart';
 import 'package:night_reader/features/reader/screen/reader_window_settings.dart';
 import 'package:night_reader/features/settings/settings_provider.dart';
@@ -548,6 +546,7 @@ class _ReaderPageState extends State<ReaderPage>
           highlightColor: settings.highlightColor.resolve(palette),
           highlightStrength: settings.highlightStrength,
           pageTurnOverlap: settings.pageTurnOverlap,
+          fadeRepeatedLines: settings.fadeRepeatedLines,
           pageTurnDuration: settings.pageTurnSpeed.duration,
           contentSettingsGeneration: settings.contentSettingsGeneration,
           ttsPlaying: _host.tts?.isPlaying ?? false,
@@ -671,9 +670,7 @@ class _ReaderPageState extends State<ReaderPage>
           final drag = menu.onScrubEnd(percent);
           unawaited(_commitScrub(percent, drag));
         },
-        brightnessControl: ReaderDeviceChannel.supportsWindowBrightness
-            ? _ReaderBrightnessBar(settings: settings)
-            : null,
+        brightnessControl: _ReaderBrightnessBar(settings: settings),
         onMenuHidden: _menuPages.menusHidden,
         onChapterPanelChanged: (open) {
           _drawerOpen.value = open;
@@ -683,24 +680,8 @@ class _ReaderPageState extends State<ReaderPage>
       ),
     );
 
+    // 頁首頁尾的骨架和正文的紙同一口呼吸。
     tree = SharedSkeletonBreathScope(breath: _skeletonBreath, child: tree);
-    tree = _Select<double>(
-      listenable: settings,
-      select: () =>
-          ReaderDeviceChannel.supportsWindowBrightness &&
-              !settings.brightnessAuto
-          ? ReaderBrightness.dimFor(
-              settings.brightness,
-              maxDim: settings.maxDim,
-            )
-          : 0,
-      builder: (context, dim, child) => ReaderDimOverlay(
-        dim: dim,
-        // 頁首頁尾的骨架和正文的紙同一口呼吸。
-        child: child!,
-      ),
-      child: tree,
-    );
     tree = _Select<_VolumeKeyState>(
       listenable: Listenable.merge([settings, _menuStatus]),
       select: () => (
@@ -721,16 +702,21 @@ class _ReaderPageState extends State<ReaderPage>
       listenable: settings,
       select: () => (
         keepScreenOn: settings.keepScreenOn,
-        backlight:
-            ReaderDeviceChannel.supportsWindowBrightness &&
-                !settings.brightnessAuto
-            ? ReaderBrightness.backlightFor(settings.brightness)
-            : null,
+        backlight: settings.brightnessAuto
+            ? null
+            : ReaderBrightness.backlightFor(settings.brightness),
+        dim: settings.brightnessAuto
+            ? 0
+            : ReaderBrightness.dimFor(
+                settings.brightness,
+                maxDim: settings.maxDim,
+              ),
         orientation: settings.orientation,
       ),
       builder: (context, state, child) => ReaderWindowSettings(
         keepScreenOn: state.keepScreenOn,
         backlight: state.backlight,
+        dim: state.dim,
         orientation: state.orientation,
         child: child!,
       ),
@@ -827,6 +813,10 @@ class _ReaderPageState extends State<ReaderPage>
               bookUrl: widget.book.bookUrl,
               skeletonPages: _host.dependencies.skeletonPages,
               pageTurnOverlap: signals.pageTurnOverlap,
+              fadeRepeatedLines:
+                  signals.fadeRepeatedLines &&
+                  !signals.autoPaging &&
+                  !signals.ttsPlaying,
               pageTurnDuration: signals.pageTurnDuration,
             ),
           ],
@@ -1177,6 +1167,7 @@ typedef _ContentSignals = ({
   Color highlightColor,
   double highlightStrength,
   int pageTurnOverlap,
+  bool fadeRepeatedLines,
   Duration pageTurnDuration,
   int contentSettingsGeneration,
   bool ttsPlaying,
@@ -1191,6 +1182,7 @@ typedef _VolumeKeyState = ({bool enabled, bool reversed});
 typedef _WindowSettingsState = ({
   bool keepScreenOn,
   double? backlight,
+  double dim,
   ReaderOrientation orientation,
 });
 

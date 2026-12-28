@@ -125,8 +125,10 @@ class ReadStatsSync extends SyncKind {
         others[key] = record.data;
       }
     }
-    await _bases.writeJson(othersFile, others);
-    if (jsonEncode(others) != before) ReadStatsSync.applied.value++;
+    if (jsonEncode(others) != before) {
+      await _bases.writeJson(othersFile, others);
+      ReadStatsSync.applied.value++;
+    }
     return remote;
   }
 

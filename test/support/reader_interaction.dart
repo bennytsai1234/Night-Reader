@@ -24,6 +24,7 @@ import 'package:night_reader/features/reader/session/reader_progress_controller.
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/viewport/reader_viewport_controller.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/app_scroll_behavior.dart';
 
 /// 這項測試改用固定的排版成本，每個字算 [microsPerChar] 微秒：一幀排多少
 /// 不隨電腦忙閒改變。
@@ -147,15 +148,17 @@ const ReaderStylePreferences readerTestStyle = ReaderStylePreferences(
   textIndent: 2,
 );
 
-/// [readerTestStyle] 排在 [size] 這麼大的正文區；[fontSize] 換字級。
+/// [readerTestStyle] 排在 [size] 這麼大的正文區；[fontSize] 換字級、[lineHeight]
+/// 換行高。
 ReaderLayoutSpec readerTestSpec({
   Size size = readerTestSize,
   double? fontSize,
+  double? lineHeight,
 }) => ReaderLayoutSpec.fromViewport(
   viewportSize: size,
   style: ReaderLayoutStyle(
     fontSize: fontSize ?? readerTestStyle.fontSize,
-    lineHeight: readerTestStyle.lineHeight,
+    lineHeight: lineHeight ?? readerTestStyle.lineHeight,
     letterSpacing: readerTestStyle.letterSpacing,
     paragraphSpacing: readerTestStyle.paragraphSpacing,
     paddingTop: readerTestStyle.paddingTop,
@@ -187,6 +190,7 @@ ReaderRuntime makeReaderRuntime({
   ReaderTestContentLoader? contentLoader,
   Set<int> locked = const <int>{},
   Size size = readerTestSize,
+  double? lineHeight,
 }) {
   final book = Book(
     bookUrl: 'http://interaction.test',
@@ -218,7 +222,7 @@ ReaderRuntime makeReaderRuntime({
       repository: repository,
       bookDao: bookDao,
     ),
-    initialLayoutSpec: readerTestSpec(size: size),
+    initialLayoutSpec: readerTestSpec(size: size, lineHeight: lineHeight),
     initialLocation: initialLocation,
   );
 }
@@ -237,6 +241,8 @@ final class ReaderInteractionHarness {
     ReaderRuntime? customRuntime,
     Size size = readerTestSize,
     bool waitForOpen = true,
+    int pageTurnOverlap = 1,
+    bool fadeRepeatedLines = false,
     ReaderTtsHighlight? ttsHighlight,
     ReaderSkeletonPageStore? skeletonPages,
     ValueNotifier<ProgressSnapshot?>? progress,
@@ -254,6 +260,7 @@ final class ReaderInteractionHarness {
     onTap = null;
     await tester.pumpWidget(
       MaterialApp(
+        scrollBehavior: const AppScrollBehavior(),
         home: ReaderRuntimeOwner(
           runtime: runtime,
           child: ReaderTextView(
@@ -262,6 +269,8 @@ final class ReaderInteractionHarness {
             textColor: dark ? Colors.white : Colors.black,
             style: readerTestStyle,
             viewportController: viewport,
+            pageTurnOverlap: pageTurnOverlap,
+            fadeRepeatedLines: fadeRepeatedLines,
             ttsHighlight: ttsHighlight,
             textSelectionEnabled: textSelectionEnabled,
             onSelectionBlocked: onSelectionBlocked,

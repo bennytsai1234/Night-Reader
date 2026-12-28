@@ -25,7 +25,7 @@ class ReaderMenuLayout extends StatelessWidget {
   final Widget top;
   final Widget bottom;
 
-  /// 亮度條；null 時不畫（手機不能調閱讀器亮度）。
+  /// 亮度條；null 時不畫。
   final Widget? brightness;
 
   /// 亮度條離畫面左邊多遠。

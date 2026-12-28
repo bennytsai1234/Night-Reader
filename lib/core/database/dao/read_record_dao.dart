@@ -13,6 +13,11 @@ class ReadRecordDao extends DatabaseAccessor<AppDatabase>
 
   Future<List<ReadRecord>> getAll() => select(readRecords).get();
 
+  /// 只通知統計有變，留在別的分頁時不用把整份紀錄讀回來。
+  Stream<void> watchChanges() => attachedDatabase
+      .tableUpdates(TableUpdateQuery.onAllTables([readRecords, readDays]))
+      .map((_) {});
+
   Future<void> upsert(ReadRecord record) {
     return into(readRecords).insertOnConflictUpdate(
       ReadRecordsCompanion(

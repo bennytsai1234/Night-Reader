@@ -5,16 +5,19 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/widgets.dart';
 
 import 'package:night_reader/core/engine/reader/chinese_text_converter.dart';
+import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/features/reader/chapter/reader_content.dart';
 import 'package:night_reader/features/reader/features/tts/reader_tts_highlight.dart';
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
 import 'package:night_reader/features/reader/text_view/measure/document_index.dart';
 import 'package:night_reader/features/reader/text_view/pipeline/layout_pipeline.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
+import 'package:night_reader/shared/theme/app_style.dart';
 
 import 'bookmark_marks.dart';
 import 'highlight_marks.dart';
-import 'tts_highlight_overlay.dart';
+import 'mark_shape.dart';
+import 'tts_highlight_layer.dart';
 
 /// 書籤記號、標註與朗讀高亮在 viewport 上的行框。
 ///
@@ -49,10 +52,17 @@ final class ReaderMarkGeometry {
       int revision,
       ChapterTextRange range,
       List<LineBox> boxes,
+      List<Rect> rows,
       bool complete,
     })
   >
   _highlightBoxes = {};
+
+  final Map<
+    ReaderTtsHighlight,
+    ({ChapterBlocks blocks, int revision, List<LineBox> boxes})
+  >
+  _sentenceBoxes = {};
 
   /// 書籤那一行在 viewport 上的行框；那一章還沒排好的不畫。
   List<LineBox> bookmarkLines(List<ReaderMark> marks) {
@@ -114,6 +124,7 @@ final class ReaderMarkGeometry {
       if (cached == null ||
           !identical(cached.mark.location, mark.location) ||
           cached.mark.length != mark.length ||
+          cached.mark.style != mark.style ||
           !identical(cached.blocks, blocks) ||
           cached.revision != revision) {
         final range = highlightRangeIn(mark, blocks);
@@ -123,6 +134,7 @@ final class ReaderMarkGeometry {
                 mark.location.chapterIndex,
                 range.start,
                 range.end,
+                fill: mark.style == HighlightStyle.fill,
               );
         // 那一段還沒排好：這次不畫、不記，排好後文件索引換版再算。
         if (world != null && world.boxes.isEmpty) continue;
@@ -133,6 +145,7 @@ final class ReaderMarkGeometry {
           revision: revision,
           range: range ?? const ChapterTextRange(0, 0),
           boxes: world?.boxes ?? const <LineBox>[],
+          rows: MarkShape.rowsOf(world?.boxes ?? const <LineBox>[]),
           complete: world?.complete ?? true,
         );
         _highlightBoxes[mark.id] = cached;
@@ -142,17 +155,33 @@ final class ReaderMarkGeometry {
       // 缺了那幾段；每幀只算畫面上看得到的那一段，捲回來的段落照樣畫到。
       // 排齊的照記下的框，只畫畫面上的那幾行。
       final bottom = scroll + _viewportHeight();
-      final boxes = cached.complete
+      //
+      // 底色連成一塊，邊和圓角照上下行決定，所以多取畫面外的幾行，捲到上下
+      // 緣時形狀不變。
+      final margin = _viewportHeight() / 4;
+      final complete = cached.complete;
+      final boxes = complete
           ? cached.boxes.where((box) => box.bottom > scroll && box.top < bottom)
           : pipeline.geometry.lineBoxesWithin(
               mark.location.chapterIndex,
               cached.range.start,
               cached.range.end,
-              top: scroll,
-              bottom: bottom,
+              top: scroll - margin,
+              bottom: bottom + margin,
+              fill: mark.style == HighlightStyle.fill,
             );
+      final rows = complete
+          ? cached.rows.where(
+              (row) =>
+                  row.bottom > scroll - margin && row.top < bottom + margin,
+            )
+          : MarkShape.rowsOf(boxes);
       paints.add((
-        boxes: [for (final box in boxes) _scrolled(box, scroll)],
+        boxes: [
+          for (final box in boxes)
+            if (box.bottom > scroll && box.top < bottom) _scrolled(box, scroll),
+        ],
+        rows: [for (final row in rows) row.translate(0, -scroll)],
         color: mark.color,
         style: mark.style,
       ));
@@ -184,19 +213,52 @@ final class ReaderMarkGeometry {
     return found;
   }
 
-  /// [start, end) 在 viewport 上的字形範圍，每條視覺行一個框（見
-  /// [TextGeometry.lineBoxes]）；每幀只扣掉捲動位置。
-  List<LineBox> lineBoxes(int chapterIndex, int start, int end) {
+  /// 朗讀的每一句在 viewport 上的行框，照 [sentences] 的順序；還沒排好的是
+  /// 空的。換句途中舊句、新句每幀都要，各自記著，只扣掉捲動位置。
+  List<List<LineBox>> sentenceLines(List<ReaderTtsHighlight> sentences) {
     final scroll = _scrollOffset();
-    if (scroll == null) return const <LineBox>[];
-    return <LineBox>[
-      for (final box in _pipeline().geometry.lineBoxes(
-        chapterIndex,
-        start,
-        end,
-      ))
-        _scrolled(box, scroll),
+    final pipeline = _pipeline();
+    final revision = _documentIndex.revisionNumber;
+    _sentenceBoxes.removeWhere((sentence, _) => !sentences.contains(sentence));
+    return [
+      for (final sentence in sentences)
+        if (scroll == null)
+          const <LineBox>[]
+        else
+          [
+            for (final box in _sentenceLines(sentence, pipeline, revision))
+              _scrolled(box, scroll),
+          ],
     ];
+  }
+
+  List<LineBox> _sentenceLines(
+    ReaderTtsHighlight sentence,
+    LayoutPipeline pipeline,
+    int revision,
+  ) {
+    final blocks = pipeline.blocksOf(sentence.chapterIndex);
+    if (blocks == null) return const <LineBox>[];
+    final cached = _sentenceBoxes[sentence];
+    if (cached != null &&
+        identical(cached.blocks, blocks) &&
+        cached.revision == revision) {
+      return cached.boxes;
+    }
+    final world = pipeline.geometry.lineBoxesChecked(
+      sentence.chapterIndex,
+      sentence.sentenceStart,
+      sentence.sentenceEnd,
+      fill: true,
+    );
+    if (world.complete) {
+      _sentenceBoxes[sentence] = (
+        blocks: blocks,
+        revision: revision,
+        boxes: world.boxes,
+      );
+    }
+    return world.boxes;
   }
 
   /// 標註在那一章正文裡的範圍：開頭照錨點找回（正文變了照前後原文），往
@@ -297,7 +359,8 @@ final class ReaderMarkGeometry {
   );
 }
 
-/// 疊在正文上、跟著捲動的三層：標註、書籤記號、朗讀高亮（由下而上）。
+/// 墊在正文下、跟著捲動的三層：標註、書籤記號、朗讀高亮（由下而上）。底色
+/// 畫在字的下面，字保持原色。
 /// 每一層只在有東西要畫時才跟著捲動每一幀重建。
 final class ReaderMarkLayers extends StatelessWidget {
   const ReaderMarkLayers({
@@ -329,7 +392,6 @@ final class ReaderMarkLayers extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tts = ttsHighlight;
     return Stack(
       fit: StackFit.expand,
       clipBehavior: Clip.none,
@@ -373,24 +435,19 @@ final class ReaderMarkLayers extends StatelessWidget {
                     ),
             ),
           ),
-        if (tts != null && tts.isValid)
-          Positioned.fill(
-            // 朗讀高亮只畫在正文可視區內，捲到邊緣的句子不會在邊距與頁尾區
-            // 留下沒有字的色帶。
-            child: ClipRect(
-              child: ListenableBuilder(
-                listenable: scroll,
-                builder: (context, _) => TtsHighlightOverlay(
-                  sentence: geometry.lineBoxes(
-                    tts.chapterIndex,
-                    tts.sentenceStart,
-                    tts.sentenceEnd,
-                  ),
-                  color: highlightColor.withValues(alpha: highlightStrength),
-                ),
-              ),
+        Positioned.fill(
+          // 朗讀高亮只畫在正文可視區內，捲到邊緣的句子不會在邊距與頁尾區
+          // 留下沒有字的色帶。
+          child: ClipRect(
+            child: TtsHighlightLayer(
+              highlight: ttsHighlight,
+              linesOf: geometry.sentenceLines,
+              scroll: scroll,
+              color: StylePalette.of(context)
+                  .highlightFill(highlightColor, highlightStrength),
             ),
           ),
+        ),
       ],
     );
   }

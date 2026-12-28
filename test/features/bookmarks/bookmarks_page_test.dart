@@ -20,6 +20,7 @@ import 'package:night_reader/features/bookmarks/bookmarks_page.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
 import '../../support/opener.dart';
@@ -329,6 +330,220 @@ void main() {
       }
     }
   }
+
+  testWidgets('來回切換不重讀沒變的統計，停在別頁時有新紀錄仍會更新', (tester) async {
+    await recordReading(tester);
+    await pumpPage(tester, const [], tab: null);
+    final initial = readRecordDao.reads;
+    expect(initial, greaterThan(0));
+    for (final label in ['書籤', '統計', '標註', '統計']) {
+      await tester.tap(find.text(label));
+      await settle(tester);
+    }
+    expect(readRecordDao.reads, initial);
+    await tester.tap(find.text('書籤'));
+    await settle(tester);
+    await tester.runAsync(
+      () => readRecordDao.upsert(
+        ReadRecord(
+          id: 2,
+          bookName: '街口微雨',
+          readTime: 300,
+          lastRead: DateTime.now().millisecondsSinceEpoch,
+        ),
+      ),
+    );
+    await settle(tester);
+    expect(readRecordDao.reads, initial);
+    await tester.tap(find.text('統計'));
+    await untilShown(tester, find.text('街口微雨'));
+    expect(readRecordDao.reads, initial + 1);
+    await tester.tap(find.text('書籤'));
+    await settle(tester);
+    await tester.runAsync(
+      () => db
+          .into(db.readDays)
+          .insert(
+            ReadDay(
+              bookName: '街口微雨',
+              day: ReadRecordDao.dayKey(DateTime.now()),
+              seconds: 180,
+            ),
+          ),
+    );
+    await tester.tap(find.text('統計'));
+    await settle(tester);
+    expect(readRecordDao.reads, initial + 2);
+    expect(find.text('3 分鐘', findRichText: true), findsNWidgets(2));
+    await closePage(tester);
+  });
+
+  testWidgets('從統計開書後返回，顯示剛讀過的書，蓋著統計時不用反覆讀', (tester) async {
+    await recordReading(tester);
+    await pumpPage(tester, const [], tab: null);
+    final initial = readRecordDao.reads;
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    final route = MaterialPageRoute<void>(
+      builder: (_) => const Scaffold(body: Text('閱讀中')),
+    );
+    final popped = navigator.push(route);
+    await settle(tester);
+    for (final seconds in [120, 300]) {
+      await tester.runAsync(
+        () => readRecordDao.upsert(
+          ReadRecord(
+            id: 2,
+            bookName: '街口微雨',
+            readTime: seconds,
+            lastRead: DateTime.now().millisecondsSinceEpoch,
+          ),
+        ),
+      );
+      await settle(tester);
+      expect(readRecordDao.reads, initial);
+    }
+    navigator.pop();
+    await settle(tester);
+    await popped;
+    expect(find.text('街口微雨'), findsOneWidget);
+    expect(find.text('5 分鐘'), findsOneWidget);
+    expect(readRecordDao.reads, initial + 1);
+    await closePage(tester);
+  });
+
+  testWidgets('切回統計只建立畫面附近的列，仍能捲到最後一本', (tester) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await tester.runAsync(
+      () => db.transaction(() async {
+        for (var i = 0; i < 200; i++) {
+          await readRecordDao.upsert(
+            ReadRecord(
+              id: i + 1,
+              bookName: '測試書$i',
+              readTime: 60,
+              lastRead: now - i,
+            ),
+          );
+        }
+      }),
+    );
+    await pumpPage(tester, const []);
+    await tester.tap(find.text('統計'));
+    await tester.pump();
+    expect(find.text('測試書0'), findsOneWidget);
+    expect(find.text('測試書199', skipOffstage: false), findsNothing);
+    await settle(tester);
+    expect(find.text('測試書199', skipOffstage: false), findsNothing);
+    await tester.scrollUntilVisible(
+      find.text('測試書199'),
+      600,
+      scrollable: find
+          .descendant(
+            of: find.byType(GroupedListView),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    expect(find.text('測試書199'), findsOneWidget);
+    await closePage(tester);
+  });
+
+  testWidgets('展開舊紀錄捲到底後往返三個分頁，各自停在原本的位置', (tester) async {
+    await recordReading(tester);
+    final now = DateTime.now();
+    final old = DateTime(now.year, now.month, now.day - 8, 12);
+    await tester.runAsync(
+      () => db.transaction(() async {
+        for (var i = 0; i < 80; i++) {
+          await readRecordDao.upsert(
+            ReadRecord(
+              id: i + 2,
+              bookName: '舊書$i',
+              readTime: 60,
+              lastRead: old.millisecondsSinceEpoch - i,
+            ),
+          );
+        }
+        await dao.upsertAll([
+          for (var i = 0; i < 80; i++)
+            mark(i + 1, '書名', chapter: i, excerpt: '書籤摘錄$i'),
+        ]);
+        await highlightDao.upsertAll([highlight(1, '書名', quote: '一段標註')]);
+      }),
+    );
+    await openBookmarks(tester);
+    await untilShown(tester, find.text('1 週前'));
+    expect(find.text('舊書0', skipOffstage: false), findsNothing);
+    expect(find.text('書籤摘錄0', skipOffstage: false), findsNothing);
+    await tester.tap(find.text('1 週前'));
+    await settle(tester);
+    expect(find.text('舊書0'), findsOneWidget);
+    expect(find.text('舊書79', skipOffstage: false), findsNothing);
+    Future<double> last(String title) async {
+      final row = find.text(title);
+      await tester.scrollUntilVisible(
+        row,
+        500,
+        scrollable: find
+            .descendant(
+              of: find.byType(GroupedListView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await settle(tester);
+      return tester.getCenter(row).dy;
+    }
+
+    Future<void> select(String label) async {
+      await tester.tap(find.text(label));
+      await settle(tester);
+    }
+
+    final bookY = await last('舊書79');
+    await select('書籤');
+    final markY = await last('書籤摘錄79');
+    await select('標註');
+    expect(find.text('一段標註'), findsOneWidget);
+    await select('統計');
+    expect(find.text('舊書79'), findsOneWidget);
+    expect(tester.getCenter(find.text('舊書79')).dy, bookY);
+    await select('書籤');
+    expect(find.text('書籤摘錄79'), findsOneWidget);
+    expect(tester.getCenter(find.text('書籤摘錄79')).dy, markY);
+    await closePage(tester);
+  });
+
+  testWidgets('舊紀錄的收展留到離開整頁，切去書籤再回來仍展開', (tester) async {
+    await recordReading(tester);
+    final now = DateTime.now();
+    await tester.runAsync(
+      () => readRecordDao.upsert(
+        ReadRecord(
+          id: 2,
+          bookName: '島上來信',
+          readTime: 900,
+          lastRead: DateTime(
+            now.year,
+            now.month,
+            now.day - 8,
+          ).millisecondsSinceEpoch,
+        ),
+      ),
+    );
+    await pumpPage(tester, const [], tab: null);
+    expect(find.text('島上來信'), findsNothing);
+    for (final label in ['1 週前', '書籤', '統計']) {
+      await tester.tap(find.text(label));
+      await settle(tester);
+    }
+    expect(find.text('島上來信'), findsOneWidget);
+    await closePage(tester);
+    await pumpPage(tester, const [], tab: null);
+    expect(find.text('島上來信'), findsNothing);
+    expect(find.text('1 週前'), findsOneWidget);
+    await closePage(tester);
+  });
 
   testWidgets('點下去下一幀頁面就推上來，先畫骨架，不轉圈', (tester) async {
     await openBookmarks(tester);

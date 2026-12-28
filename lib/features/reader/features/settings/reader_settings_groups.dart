@@ -512,6 +512,11 @@ class ReaderSettingsGroups {
           ),
         ),
       ),
+      _boolSwitchRow(
+        '翻頁時淡化重複行',
+        () => settings.fadeRepeatedLines,
+        settings.setFadeRepeatedLines,
+      ),
       _Watch<ReaderPageTurnSpeed>(
         listenable: settings,
         select: () => settings.pageTurnSpeed,
@@ -533,9 +538,8 @@ class ReaderSettingsGroups {
 
   // ---------- 螢幕 ----------
 
-  /// 螢幕常亮、螢幕方向與最暗程度。[maxDim] 為 false 時不放最暗程度
-  /// （平台不能調閱讀器自己的亮度，亮度條不出現，也就沒有加暗段）。
-  GroupedSection screen({required bool maxDim}) => GroupedSection(
+  /// 螢幕常亮、螢幕方向與最暗程度。
+  GroupedSection screen() => GroupedSection(
     margin: margin,
     children: [
       _boolSwitchRow(
@@ -559,23 +563,22 @@ class ReaderSettingsGroups {
           ),
         ),
       ),
-      if (maxDim)
-        _StepperRow(
-          _Watch<double>(
-            listenable: settings,
-            select: () => settings.maxDim,
-            builder: (context, dim) => NumberStepperRow(
-              label: '最暗程度',
-              value: dim,
-              min: ReaderBrightness.minMaxDim,
-              max: ReaderBrightness.maxMaxDim,
-              step: 0.05,
-              displayScale: 100,
-              unit: '%',
-              onChanged: settings.setMaxDim,
-            ),
+      _StepperRow(
+        _Watch<double>(
+          listenable: settings,
+          select: () => settings.maxDim,
+          builder: (context, dim) => NumberStepperRow(
+            label: '最暗程度',
+            value: dim,
+            min: ReaderBrightness.minMaxDim,
+            max: ReaderBrightness.maxMaxDim,
+            step: 0.05,
+            displayScale: 100,
+            unit: '%',
+            onChanged: settings.setMaxDim,
           ),
         ),
+      ),
     ],
   );
 

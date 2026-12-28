@@ -171,6 +171,8 @@ class PreferKey {
   /// 翻頁時上一屏留在畫面上的行數。
   static const String readerPageTurnOverlap = 'reader_page_turn_overlap';
 
+  static const String readerFadeRepeatedLines = 'reader_fade_repeated_lines';
+
   /// 翻頁捲動的快慢（`ReaderPageTurnSpeed.name`）。
   static const String readerPageTurnSpeed = 'reader_page_turn_speed';
   static const String readerUse24HourClock = 'reader_use_24_hour_clock';

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:night_reader/core/exception/user_error.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
@@ -14,6 +15,7 @@ import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/core/sync/read_stats_sync.dart';
 import 'package:night_reader/features/book_detail/book_detail_page.dart';
+import 'package:night_reader/features/bookmarks/reading_history.dart';
 import 'package:night_reader/features/search/search_page.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
@@ -28,44 +30,91 @@ import 'package:night_reader/core/chinese/ui_language.dart';
 /// 閱讀紀錄頁的「統計」（`BookmarksPage`）：頂端今天、本週、總計三格，下面
 /// 各書讀了多久，含有聲書的收聽時間。
 class ReadingStatsView extends StatefulWidget {
-  const ReadingStatsView({super.key, required this.memory});
+  const ReadingStatsView({super.key, this.visible, this.now = DateTime.now});
 
-  /// 最近一次讀好的統計，由放它的頁面留著。第一次顯示時換頁動畫播完才讀，
-  /// 讀好照骨架換場換上（ADR 0018）；之後切回來先畫上一次的，同時安靜地
-  /// 重讀一次，讀完才換上。
-  final ReadingStatsMemory memory;
+  /// 留在別的分頁時只記下資料有變。切回來先畫上一次的，資料或日期變了才重讀。
+  final ValueListenable<bool>? visible;
+  final DateTime Function() now;
 
   @override
   State<ReadingStatsView> createState() => _ReadingStatsViewState();
 }
 
-typedef _Stats = ({List<_BookTime> records, int today, int week});
+typedef _Stats = ({ReadingHistory history, int today, int week});
+typedef _Version = ({int local, int synced, DateTime day});
 
-/// [ReadingStatsView] 最近一次讀統計的結果，由放它的頁面留著。
-class ReadingStatsMemory {
+/// 最後讀好的統計和正在讀的版本，離開閱讀紀錄時一起釋放。
+class _StatsMemory {
+  _StatsMemory(this._changed);
+
+  final VoidCallback _changed;
   _Stats? _stats;
+  final _expanded = <String>{};
   Object? _error;
+  StreamSubscription<void>? _changes;
+  int _local = 0;
+  _Version? _loaded;
+  ({_Version version, Future<void> done})? _pending;
+
+  _Version _version(DateTime now) => (
+    local: _local,
+    synced: ReadStatsSync.applied.value,
+    day: DateUtils.dateOnly(now),
+  );
+
+  bool current(DateTime now) => _error == null && _loaded == _version(now);
+
+  void dispose() {
+    unawaited(_changes?.cancel());
+    _pending = null;
+  }
 
   /// 讀一次統計記下來；讀不到時記下錯誤，畫面顯示載入失敗。[keepLast] 時
   /// 已經有統計就留著上一次的，只記日誌（同步後的重讀）。
-  Future<void> load({bool keepLast = false}) async {
+  Future<void> load(DateTime now, {bool keepLast = false}) {
+    final version = _version(now);
+    final pending = _pending;
+    if (pending != null && pending.version == version) return pending.done;
+    final done = _read(now, version, keepLast);
+    _pending = (version: version, done: done);
+    return done;
+  }
+
+  Future<void> _read(DateTime now, _Version version, bool keepLast) async {
     try {
-      _stats = await _loadStats();
+      final result = await _loadStats(now);
+      // 快速切回或同步可能已經啟動更新的讀取，舊回覆不能覆蓋新資料。
+      if (_pending?.version != version) return;
+      final history = result.history;
+      _expanded.removeWhere((period) => !history.earlier.containsKey(period));
+      if ((_stats?.history.isEmpty ?? true) &&
+          history.recent.isEmpty &&
+          history.earlier.isNotEmpty) {
+        _expanded.add(history.earlier.keys.first);
+      }
+      _stats = result;
+      _loaded = version;
       _error = null;
     } catch (error, stackTrace) {
+      if (_pending?.version != version) return;
       AppLog.e('讀取閱讀統計失敗', error: error, stackTrace: stackTrace);
       if (!keepLast || _stats == null) _error = error;
+    } finally {
+      if (_pending?.version == version) _pending = null;
     }
   }
 
   /// 這台的加上同步來的別台的（ADR 0039）。
-  static Future<_Stats> _loadStats() async {
+  Future<_Stats> _loadStats(DateTime now) async {
     final dao = getIt<ReadRecordDao>();
-    final now = DateTime.now();
+    _changes ??= dao.watchChanges().listen((_) {
+      _local++;
+      _changed();
+    });
     final records = await dao.getAllShow();
     final recent = await dao.recentTotals(now);
     final others = await _othersStats();
-    final books = <String, _BookTime>{
+    final books = <String, BookTime>{
       for (final record in records)
         record.bookName: (
           bookName: record.bookName,
@@ -85,39 +134,70 @@ class ReadingStatsMemory {
     }
     final (:today, :weekStart) = ReadRecordDao.recentDays(now);
     return (
-      records: books.values.toList()
-        ..sort((a, b) => b.lastRead.compareTo(a.lastRead)),
+      history: ReadingHistory(books.values, now: now),
       today: recent.today + others.secondsBetween(today, today),
       week: recent.week + others.secondsBetween(weekStart, today),
     );
   }
 
   /// 別台的統計讀不出來（檔壞了）就只顯示這台的。
-  static Future<OtherDevicesStats> _othersStats() async {
+  Future<OtherDevicesStats> _othersStats() async {
     try {
       return await ReadStatsSync.others();
     } catch (error, stackTrace) {
+      // 這次只能顯示本機資料，下次切回來仍要重試。
+      _local++;
       AppLog.e('讀別台的閱讀統計失敗', error: error, stackTrace: stackTrace);
       return OtherDevicesStats.empty;
     }
   }
 }
 
-/// 一本書在所有手機上加起來讀了多久。
-typedef _BookTime = ({String bookName, int readTime, int lastRead});
+class _ReadingStatsViewState extends State<ReadingStatsView>
+    with WidgetsBindingObserver {
+  late final _memory = _StatsMemory(_dataChanged);
+  Timer? _midnight;
+  bool _foreground = true;
+  bool get _visible => _foreground && (widget.visible?.value ?? true);
 
-class _ReadingStatsViewState extends State<ReadingStatsView> {
-  /// 這一段是在換頁進場中掛上的：還沒讀好時先畫骨架，讀好照骨架換場換上
-  /// （[GroupedListView.ready]）。切過來才掛上的沒有進場骨架可以接，讀好前
-  /// 什麼都不畫。
+  /// 換頁進場還沒讀好時先畫骨架，讀好照骨架換場換上。
   bool _entering = false;
 
   bool _started = false;
+  bool _entered = false;
 
   @override
   void initState() {
     super.initState();
-    ReadStatsSync.applied.addListener(_othersSynced);
+    WidgetsBinding.instance.addObserver(this);
+    widget.visible?.addListener(_refreshVisible);
+    ReadStatsSync.applied.addListener(_dataChanged);
+  }
+
+  @override
+  void didUpdateWidget(ReadingStatsView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.visible == oldWidget.visible) return;
+    oldWidget.visible?.removeListener(_refreshVisible);
+    widget.visible?.addListener(_refreshVisible);
+    _refreshVisible();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _refreshVisible();
+  }
+
+  /// 只在統計顯示時等下一個當地午夜，夏令時間換日時一天不一定是 24 小時。
+  /// 背景計時可能暫停，回到前景時也核對日期。
+  void _refreshVisible() {
+    _midnight?.cancel();
+    if (!_entered || !_visible) return;
+    final now = widget.now();
+    final next = DateTime(now.year, now.month, now.day + 1);
+    _midnight = Timer(next.difference(now), _refreshVisible);
+    if (!_memory.current(now)) unawaited(_dataChanged());
   }
 
   @override
@@ -129,45 +209,45 @@ class _ReadingStatsViewState extends State<ReadingStatsView> {
     _entering =
         route != null &&
         (route.offstage || !(route.animation?.isCompleted ?? true));
-    final memory = widget.memory;
-    if (memory._stats == null && memory._error == null) {
-      // 第一次讀：換頁動畫播完才開始（ADR 0018）。
-      unawaited(
-        TransitionSettled.entered(context).then((_) {
-          if (mounted) return _reload();
-        }),
-      );
-    } else {
-      // 切回這一段：先畫上一次的，重讀，讀完才換上。
-      unawaited(_reload());
-    }
+    // 第一次讀：換頁動畫播完才開始（ADR 0018）。
+    unawaited(
+      TransitionSettled.entered(context).then((_) {
+        if (!mounted) return;
+        _entered = true;
+        _refreshVisible();
+      }),
+    );
   }
 
   @override
   void dispose() {
-    ReadStatsSync.applied.removeListener(_othersSynced);
+    WidgetsBinding.instance.removeObserver(this);
+    _midnight?.cancel();
+    widget.visible?.removeListener(_refreshVisible);
+    ReadStatsSync.applied.removeListener(_dataChanged);
+    _memory.dispose();
     super.dispose();
   }
 
   /// 重讀統計，讀完才換上（不閃載入圈）。
   Future<void> _reload({bool keepLast = false}) async {
-    await widget.memory.load(keepLast: keepLast);
+    await _memory.load(widget.now(), keepLast: keepLast);
     if (mounted) setState(() => _retrying = false);
   }
 
   /// 載入失敗後按了「重試」、還在讀：錯誤畫面留著，按鈕寫「重新載入中…」。
   bool _retrying = false;
 
-  bool _syncReloadPending = false;
+  bool _waitingForReturn = false;
 
-  /// 同步收到別台的統計：安靜地重讀。被別的頁面蓋著時等露出來才讀，不疊在
-  /// 換頁動畫上（ADR 0018）。
-  Future<void> _othersSynced() async {
-    if (_syncReloadPending) return;
-    _syncReloadPending = true;
+  /// 資料或日期變動時，等閱讀紀錄重新露出來才讀一次。閱讀中可能連續
+  /// 寫入，也不疊在換頁動畫上（ADR 0018）。
+  Future<void> _dataChanged() async {
+    if (_waitingForReturn || !_entered || !_visible) return;
+    _waitingForReturn = true;
     await TransitionSettled.uncovered(context);
-    _syncReloadPending = false;
-    if (!mounted) return;
+    _waitingForReturn = false;
+    if (!mounted || !_visible || _memory.current(widget.now())) return;
     await _reload(keepLast: true);
   }
 
@@ -212,7 +292,7 @@ class _ReadingStatsViewState extends State<ReadingStatsView> {
 
   @override
   Widget build(BuildContext context) {
-    final error = widget.memory._error;
+    final error = _memory._error;
     if (error != null) {
       return _state(
         context,
@@ -239,7 +319,7 @@ class _ReadingStatsViewState extends State<ReadingStatsView> {
 
     // 還沒讀好：不知道有沒有紀錄、有幾本，留白；進場中掛上的和讀好的是
     // 同一個清單，讀好了直接換場換上。
-    final stats = widget.memory._stats;
+    final stats = _memory._stats;
     if (stats == null) {
       if (!_entering) return const SizedBox.shrink();
       return const GroupedListView(
@@ -248,8 +328,8 @@ class _ReadingStatsViewState extends State<ReadingStatsView> {
         children: [],
       );
     }
-    final records = stats.records;
-    if (records.isEmpty) {
+    final history = stats.history;
+    if (history.isEmpty) {
       return GroupedListView(
         empty: _state(
           context,
@@ -259,18 +339,6 @@ class _ReadingStatsViewState extends State<ReadingStatsView> {
       );
     }
 
-    final total = records.fold<int>(0, (sum, r) => sum + r.readTime);
-    bool isListened(_BookTime record) =>
-        BookSourceKind.splitRecordName(record.bookName).kind ==
-        BookSourceKind.audio;
-    final read = [
-      for (final record in records)
-        if (!isListened(record)) record,
-    ];
-    final listened = [
-      for (final record in records)
-        if (isListened(record)) record,
-    ];
     return GroupedListView(
       children: [
         GroupedSection(
@@ -279,44 +347,75 @@ class _ReadingStatsViewState extends State<ReadingStatsView> {
               child: _StatTiles([
                 _StatTile(label: '今天', seconds: stats.today),
                 _StatTile(label: '本週', seconds: stats.week),
-                _StatTile(label: '總計', seconds: total),
+                _StatTile(label: '總計', seconds: history.total),
               ]),
             ),
           ],
         ),
-        // 收聽時間算進上面的合計，書分「閱讀」「收聽」兩組（使用者
-        // 2026-11-09 在候選圖上選，ADR 0055）；沒聽過有聲書時照舊一組。
-        if (listened.isEmpty)
+        if (history.recent.isNotEmpty)
           GroupedSection(
-            children: [for (final record in read) _row(context, record)],
-          )
-        else ...[
-          if (read.isNotEmpty)
-            GroupedSection(
-              children: [
-                const GroupedRow(title: '閱讀', heading: true),
-                for (final record in read) _row(context, record),
-              ],
-            ),
-          GroupedSection(
+            sliced: true,
             children: [
-              const GroupedRow(title: '收聽', heading: true),
-              for (final record in listened) _row(context, record),
+              if (history.earlier.isNotEmpty)
+                const GroupedRow(title: '最近在讀', heading: true),
+              for (final entry in history.recent)
+                _row(entry.book, subtitle: entry.label),
             ],
           ),
-        ],
+        if (history.earlier.isNotEmpty)
+          GroupedSection(
+            sliced: true,
+            children: [
+              for (final group in history.earlier.entries) ...[
+                _period(context, group.key, group.value.length),
+                if (_memory._expanded.contains(group.key))
+                  for (final book in group.value)
+                    Padding(
+                      padding: const EdgeInsetsDirectional.only(
+                        start: AppSpacing.lg,
+                      ),
+                      child: _row(book),
+                    ),
+              ],
+            ],
+          ),
       ],
     );
   }
 
-  /// 一本書一列：顯示時做繁簡轉換，和書架一致；找書仍用原文。同名的
-  /// 漫畫、有聲書書名後面帶記號（ADR 0053）。
-  Widget _row(BuildContext context, _BookTime record) => GroupedRow(
-    translateTitle: false,
-    title: context.zh(BookSourceKind.splitRecordName(record.bookName).name),
-    titleMark: _kindMark(record.bookName),
-    value: _formatDuration(record.readTime),
-    onTap: () => _openBook(record.bookName),
+  Widget _period(BuildContext context, String label, int count) {
+    final expanded = _memory._expanded;
+    final open = expanded.contains(label);
+    return Semantics(
+      expanded: open,
+      child: GroupedRow(
+        title: label,
+        value: '$count 本',
+        trailing: Icon(
+          open
+              ? Icons.keyboard_arrow_up_rounded
+              : Icons.keyboard_arrow_down_rounded,
+          size: 22,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
+        onTap: () => setState(() {
+          if (!expanded.remove(label)) expanded.add(label);
+        }),
+      ),
+    );
+  }
+
+  /// 只有畫面附近的書才轉換書名與時長。點開時仍用帶類別的原名。
+  Widget _row(BookTime book, {String? subtitle}) => Builder(
+    key: ValueKey(book.bookName),
+    builder: (context) => GroupedRow(
+      translateTitle: false,
+      title: context.zh(BookSourceKind.splitRecordName(book.bookName).name),
+      titleMark: _kindMark(book.bookName),
+      subtitle: subtitle,
+      value: _formatDuration(book.readTime),
+      onTap: () => _openBook(book.bookName),
+    ),
   );
 
   static String _formatDuration(int totalSeconds) {

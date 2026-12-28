@@ -28,11 +28,22 @@ class _OwnPathProvider extends PathProviderPlatform {
   Future<String?> getApplicationSupportPath() async => path;
 }
 
+class _StatsStorage extends SyncBaseStorage {
+  int writes = 0;
+
+  @override
+  Future<void> writeJson(String name, Map<String, Object?> json) async {
+    await super.writeJson(name, json);
+    writes++;
+  }
+}
+
 void main() {
   late AppDatabase db;
   late Directory appDir;
   late PathProviderPlatform previous;
   late ReadStatsSync sync;
+  late _StatsStorage storage;
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
@@ -45,9 +56,10 @@ void main() {
     appDir = Directory.systemTemp.createTempSync('nr-stats-page-');
     previous = PathProviderPlatform.instance;
     PathProviderPlatform.instance = _OwnPathProvider(appDir.path);
+    storage = _StatsStorage();
     sync = ReadStatsSync(
       settings: SyncSettings(prefs),
-      bases: SyncBaseStorage(),
+      bases: storage,
       dao: dao,
       prefs: prefs,
     );
@@ -60,11 +72,14 @@ void main() {
     appDir.deleteSync(recursive: true);
   });
 
-  Future<void> pumpPage(WidgetTester tester) async {
+  Future<void> pumpPage(
+    WidgetTester tester, {
+    DateTime Function() now = DateTime.now,
+  }) async {
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: Scaffold(body: ReadingStatsView(memory: ReadingStatsMemory())),
+        home: Scaffold(body: ReadingStatsView(now: now)),
       ),
     );
     await settleIo(tester);
@@ -85,6 +100,54 @@ void main() {
         () => ReadRecordDao(db)
             .upsert(ReadRecord(bookName: bookName, readTime: 600, lastRead: 3)),
       );
+
+  for (final background in [false, true]) {
+    testWidgets('統計${background ? "隔日回到前景" : "留在前景跨日"}時，更新今天、本週與最近七天', (
+      tester,
+    ) async {
+      // 週日晚上。當天和週一各有一筆，週一那本明天要收到「1 週前」。
+      var now = DateTime(2026, 12, 27, 23, 59, 58);
+      await tester.runAsync(() async {
+        final dao = ReadRecordDao(db);
+        await dao.recordReadActivity(
+          bookName: '週一的書',
+          startedAt: DateTime(2026, 12, 21, 12),
+          stoppedAt: DateTime(2026, 12, 21, 12, 5),
+        );
+        await dao.recordReadActivity(
+          bookName: '週日的書',
+          startedAt: DateTime(2026, 12, 27, 12),
+          stoppedAt: DateTime(2026, 12, 27, 12, 10),
+        );
+      });
+      await pumpPage(tester, now: () => now);
+      expect(find.text('週一的書'), findsOneWidget);
+      expect(find.text('15 分鐘', findRichText: true), findsNWidgets(2));
+      expect(find.text('10 分鐘', findRichText: true), findsNWidgets(2));
+      if (background) {
+        tester.binding
+          ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+          ..handleAppLifecycleStateChanged(AppLifecycleState.hidden)
+          ..handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        now = DateTime(2026, 12, 28, 9);
+        // 不推進測試時鐘，模擬背景期間計時器完全沒有執行。
+        tester.binding
+          ..handleAppLifecycleStateChanged(AppLifecycleState.hidden)
+          ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+          ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      } else {
+        now = DateTime(2026, 12, 28);
+        await tester.pump(const Duration(seconds: 2));
+      }
+      await settleIo(tester);
+      expect(find.text('0 分鐘', findRichText: true), findsNWidgets(2));
+      expect(find.text('15 分鐘', findRichText: true), findsOneWidget);
+      expect(find.text('昨天'), findsOneWidget);
+      expect(find.text('1 週前'), findsOneWidget);
+      expect(find.text('週一的書'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 
   testWidgets('開著的閱讀統計收到別台的時間後，不用重進就加上去', (tester) async {
     await readTenMinutes(tester, '夜雨聽書');
@@ -107,33 +170,91 @@ void main() {
     expect(find.text('山海經'), findsOneWidget);
   });
 
-  testWidgets('聽過有聲書時，書分成閱讀與收聽兩組，合計含收聽（ADR 0055）', (tester) async {
+  testWidgets('同名的書依最後使用時間排序，有聲書仍有獨立時長和耳機記號', (tester) async {
     final dao = ReadRecordDao(db);
+    final now = DateTime.now().millisecondsSinceEpoch;
     await tester.runAsync(() async {
       await dao.upsert(
-        ReadRecord(bookName: '長夜將盡', readTime: 600, lastRead: 3),
+        ReadRecord(bookName: '長夜將盡', readTime: 600, lastRead: now - 1000),
       );
       await dao.upsert(
-        ReadRecord(bookName: 'audio:長夜將盡', readTime: 1200, lastRead: 4),
+        ReadRecord(bookName: 'audio:長夜將盡', readTime: 1200, lastRead: now),
       );
     });
     await pumpPage(tester);
 
-    expect(find.text('閱讀'), findsOneWidget);
-    expect(find.text('收聽'), findsOneWidget);
+    expect(find.text('長夜將盡'), findsNWidgets(2));
+    expect(find.byIcon(Icons.headphones_outlined), findsOneWidget);
+    expect(find.text('最近在讀'), findsNothing);
+    expect(
+      tester.getTopLeft(find.text('20 分鐘')).dy,
+      lessThan(tester.getTopLeft(find.text('10 分鐘')).dy),
+    );
     expect(find.text('累積閱讀時間'), findsNothing);
     // 總計 30 分鐘：讀 10 加聽 20。
     expect(find.text('30 分鐘', findRichText: true), findsOneWidget);
   });
 
-  testWidgets('沒聽過有聲書時照舊一組', (tester) async {
+  testWidgets('只有舊紀錄時自動展開第一組，也能手動收合', (tester) async {
     await readTenMinutes(tester, '長夜將盡');
     await pumpPage(tester);
 
-    // 只有一組時不標「閱讀」「收聽」（卡片外不放小字，ADR 0076）。
     expect(find.text('長夜將盡'), findsOneWidget);
-    expect(find.text('閱讀'), findsNothing);
-    expect(find.text('收聽'), findsNothing);
+    final year = DateTime.fromMillisecondsSinceEpoch(3).year;
+    await tester.tap(find.text('$year 年'));
+    await tester.pumpAndSettle();
+    expect(find.text('長夜將盡'), findsNothing);
+    expect(find.text('1 本'), findsOneWidget);
+  });
+
+  testWidgets('別台重讀會把同一本移回最近，總計與已展開群組都保留', (tester) async {
+    final now = DateTime.now();
+    final dao = ReadRecordDao(db);
+    await tester.runAsync(() async {
+      for (final (name, days) in [('今日書', 0), ('舊書', 8), ('舊書二', 9)]) {
+        await dao.upsert(
+          ReadRecord(
+            bookName: name,
+            readTime: 600,
+            lastRead: DateTime(
+              now.year,
+              now.month,
+              now.day - days,
+            ).millisecondsSinceEpoch,
+          ),
+        );
+      }
+    });
+    await pumpPage(tester);
+    expect(find.text('最近在讀'), findsOneWidget);
+    expect(find.text('舊書'), findsNothing);
+    expect(find.text('2 本'), findsOneWidget);
+    await tester.tap(find.text('1 週前'));
+    await tester.pumpAndSettle();
+    expect(find.text('舊書'), findsOneWidget);
+    await tester.runAsync(
+      () => sync.apply({
+        'phone-b': SyncRecord(
+          time: 1,
+          data: {
+            'books': {
+              '舊書': {'t': 1200, 'l': now.millisecondsSinceEpoch},
+            },
+            'days': <String, int>{},
+          },
+        ),
+      }),
+    );
+    await settleIo(tester);
+    expect(find.text('舊書'), findsOneWidget);
+    expect(find.text('30 分鐘'), findsOneWidget);
+    expect(find.text('50 分鐘', findRichText: true), findsOneWidget);
+    expect(find.text('1 本'), findsOneWidget);
+    expect(find.text('舊書二'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('舊書')).dy,
+      lessThan(tester.getTopLeft(find.text('1 週前')).dy),
+    );
   });
 
   testWidgets('同步後重讀時不閃一格轉圈', (tester) async {
@@ -151,13 +272,39 @@ void main() {
     expect(find.text('30 分鐘'), findsWidgets);
   });
 
-  testWidgets('內容沒變就不通知', (tester) async {
+  testWidgets('收到相同時長不重寫也不通知，有變更才寫入並通知畫面', (tester) async {
+    final writesAtNotice = <int>[];
+    void notified() => writesAtNotice.add(storage.writes);
+    ReadStatsSync.applied.addListener(notified);
+    addTearDown(() => ReadStatsSync.applied.removeListener(notified));
     await tester.runAsync(() => sync.apply({'phone-b': otherPhone(60)}));
     final applied = ReadStatsSync.applied.value;
+    expect(storage.writes, 1);
 
-    await tester.runAsync(() => sync.apply({'phone-b': otherPhone(60)}));
-
+    final repeated = await tester.runAsync(
+      () => sync.apply({'phone-b': otherPhone(60)}),
+    );
+    expect(repeated!.keys, ['phone-b']);
     expect(ReadStatsSync.applied.value, applied);
+    expect(storage.writes, 1);
+
+    await tester.runAsync(() => sync.apply({'phone-b': otherPhone(90)}));
+    expect(storage.writes, 2);
+    expect(ReadStatsSync.applied.value, applied + 1);
+    final stats = await tester.runAsync(
+      () => ReadStatsSync.others(bases: storage),
+    );
+    expect(stats!.books['夜雨聽書']!.readTime, 90);
+
+    const removed = {'phone-b': SyncRecord(time: 2, data: {}, deleted: true)};
+    await tester.runAsync(() => sync.apply(removed));
+    await tester.runAsync(() => sync.apply(removed));
+    expect(storage.writes, 3);
+    expect(writesAtNotice, [1, 2, 3]);
+    final empty = await tester.runAsync(
+      () => ReadStatsSync.others(bases: storage),
+    );
+    expect(empty!.books, isEmpty);
   });
 
   testWidgets('頁面關掉後收到同步不出錯', (tester) async {

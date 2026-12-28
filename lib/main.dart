@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:night_reader/core/app_lock/app_lock.dart';
+import 'package:night_reader/shared/widgets/app_scroll_behavior.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/shared/widgets/app_lock_scope.dart';
 import 'package:flutter/material.dart';
@@ -66,6 +67,7 @@ import 'shared/navigation/root_navigator.dart';
 
 import 'package:night_reader/shared/shelf_look.dart';
 import 'package:night_reader/shared/widgets/glass/tab_bar_look.dart';
+import 'package:night_reader/shared/widgets/screen_dim.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 
 Future<bool> runBackgroundTask<T>({
@@ -265,6 +267,7 @@ class _StartupFailureApp extends StatelessWidget {
     return MaterialApp(
       title: kAppDisplayName,
       debugShowCheckedModeBanner: false,
+      scrollBehavior: const AppScrollBehavior(),
       // 系統元件的字換成中文，但不宣告中文語系：`Localizations.localeOf`
       // 維持 en_US，介面漢字才不會跟著換字形（見 AppMaterialLocalizations）。
       localizationsDelegates: const [
@@ -447,6 +450,7 @@ class NightReaderApp extends StatelessWidget {
               openBookRoutes,
             ],
             debugShowCheckedModeBanner: false,
+            scrollBehavior: const AppScrollBehavior(),
             // 系統元件的字換成中文，語系照舊（見 AppMaterialLocalizations）。
             localizationsDelegates: const [
               AppMaterialLocalizations.delegate,
@@ -480,19 +484,21 @@ class NightReaderApp extends StatelessWidget {
             themeAnimationStyle: AnimationStyle.noAnimation,
             locale: locale,
             // 玻璃元件以 BackdropFilter.grouped 共用這裡的背景取樣。
-            builder: (context, child) => TabletTextScale(
-              child: TransitionOriginRecorder(
-                child: StatusBarStableInset(
-                  child: BackdropGroup(
-                    child: UiLanguageScope(
-                      locale: locale,
-                      // 切色時暫存的舊畫面也要留在鎖頁下方。
-                      child: AppLockScope(
-                        child: ThemeRevealScope(
-                          child: ChineseDisplayScope(
-                            child: AppLocalizationsScope(
-                              child: HiddenWebViews(
-                                child: child ?? const SizedBox.shrink(),
+            builder: (context, child) => ScreenDim(
+              child: TabletTextScale(
+                child: TransitionOriginRecorder(
+                  child: StatusBarStableInset(
+                    child: BackdropGroup(
+                      child: UiLanguageScope(
+                        locale: locale,
+                        // 切色時暫存的舊畫面也要留在鎖頁下方。
+                        child: AppLockScope(
+                          child: ThemeRevealScope(
+                            child: ChineseDisplayScope(
+                              child: AppLocalizationsScope(
+                                child: HiddenWebViews(
+                                  child: child ?? const SizedBox.shrink(),
+                                ),
                               ),
                             ),
                           ),

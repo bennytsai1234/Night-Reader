@@ -258,11 +258,26 @@ RRect _scaleX(RRect shape, double scale, double shift) {
 /// 給了就是不呼吸的實色（例如卡片底）。
 @immutable
 class SkeletonShape {
-  const SkeletonShape(this.rect, {this.radius = AppRadius.cardXs, this.fill});
+  const SkeletonShape(
+    this.rect, {
+    this.radius = AppRadius.cardXs,
+    this.fill,
+    this.clip,
+  });
 
   final Rect rect;
   final BorderRadius radius;
   final Color? fill;
+
+  /// 只畫在這個範圍裡（左右捲動的一排切在邊上的那一格）；沒有就整個畫。
+  final Rect? clip;
+
+  SkeletonShape shift(Offset offset) => SkeletonShape(
+    rect.shift(offset),
+    radius: radius,
+    fill: fill,
+    clip: clip?.shift(offset),
+  );
 }
 
 /// 一次畫好一整塊骨架（一組設定卡片：卡片底、組標題條、每列的文字條與
@@ -355,6 +370,12 @@ class _RenderSkeletonShapes extends _RenderSkeletonBox {
         );
         continue;
       }
+      final clip = shape.clip;
+      if (clip != null) {
+        canvas
+          ..save()
+          ..clipRect(clip.shift(offset));
+      }
       _drawBreathing(
         canvas,
         _paint,
@@ -367,6 +388,7 @@ class _RenderSkeletonShapes extends _RenderSkeletonBox {
         viewWidth: _viewWidth,
         toScreen: toScreen,
       );
+      if (clip != null) canvas.restore();
     }
   }
 }

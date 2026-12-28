@@ -8,6 +8,8 @@ import 'package:night_reader/features/comic_reader/comic_chapter_transition.dart
 import 'package:night_reader/features/comic_reader/comic_strip_model.dart';
 import 'package:night_reader/features/comic_reader/comic_strip_view.dart';
 import 'package:night_reader/features/source_login/source_failure_remedy.dart';
+import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
 import '../../support/real_work.dart';
@@ -38,12 +40,14 @@ class _Harness {
     ValueChanged<String>? webUrlOpener,
     double initialFraction = 0,
     bool started = false,
+    ThemeData? theme,
   }) async {
     tester.view.physicalSize = _screen;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MaterialApp(
+        theme: theme,
         home: Scaffold(
           body: ComicStripView(
             model: model,
@@ -191,6 +195,43 @@ void main() {
 
     expect(stopped, isTrue);
     expect(_scrollPixels(tester), before);
+  });
+
+  testWidgets('目錄或圖還沒到時，佔位方塊照正文配色，不照介面風格', (tester) async {
+    final source = FakeComicSource(pagesPerChapter: 1)
+      ..chapterGates[0] = Completer<void>()
+      ..pageGates[(0, 0)] = Completer<void>();
+    final harness = _Harness(source);
+    final theme = buildAppTheme(
+      AppStyle.plain,
+      Brightness.dark,
+      textStyle: NightTextStyle.candle,
+    );
+    await harness.pump(tester, theme: theme);
+
+    final expected = Skeleton.tint(
+      NightTextStyle.candle.text,
+      dark: true,
+      strength: const SkeletonLook().strength,
+    );
+    Set<Key?> expectReaderInk() {
+      final boxes = tester.widgetList<SkeletonBox>(find.byType(SkeletonBox));
+      expect(boxes, isNotEmpty);
+      for (final box in boxes) {
+        expect(box.color, expected);
+      }
+      return {for (final box in boxes) box.key};
+    }
+
+    // 這一話的目錄還沒到，再來是目錄到了、圖還沒到。
+    final chapter = expectReaderInk();
+    source.chapterGates[0]!.complete();
+    await _settle(tester);
+    expect(expectReaderInk(), isNot(chapter), reason: '換成圖的那一塊');
+
+    source.pageGates[(0, 0)]!.complete();
+    await _settle(tester);
+    expect(find.byType(SkeletonBox), findsNothing);
   });
 
   testWidgets('開在錨點那一張，往下捲接上下一話，換章分隔寫兩話章名', (tester) async {
