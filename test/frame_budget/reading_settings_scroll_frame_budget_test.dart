@@ -238,7 +238,8 @@ void main() {
         );
       }
       await rest(tester);
+      // 下一輪要從書架開始，卸下這一輪仍停在「我的」的畫面。
+      await tearDownApp(tester);
     }
-    await tearDownApp(tester);
   });
 }
