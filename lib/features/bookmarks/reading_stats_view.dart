@@ -31,8 +31,7 @@ class ReadingStatsView extends StatefulWidget {
   const ReadingStatsView({super.key, required this.memory});
 
   /// 最近一次讀好的統計，由放它的頁面留著。第一次顯示時換頁動畫播完才讀，
-  /// 讀好照骨架換場換上（ADR 0018）；之後切回來先畫上一次的，同時安靜地
-  /// 重讀一次，讀完才換上。
+  /// 讀好照骨架換場換上（ADR 0018）。切回來先畫上一次的，資料或日期變了才重讀。
   final ReadingStatsMemory memory;
 
   @override
@@ -40,28 +39,63 @@ class ReadingStatsView extends StatefulWidget {
 }
 
 typedef _Stats = ({List<_BookTime> records, int today, int week});
+typedef _Version = ({int local, int synced, DateTime day});
 
 /// [ReadingStatsView] 最近一次讀統計的結果，由放它的頁面留著。
 class ReadingStatsMemory {
   _Stats? _stats;
   Object? _error;
+  StreamSubscription<void>? _changes;
+  int _local = 0;
+  _Version? _loaded;
+  ({_Version version, Future<void> done})? _pending;
+
+  _Version _version(DateTime now) => (
+    local: _local,
+    synced: ReadStatsSync.applied.value,
+    day: DateUtils.dateOnly(now),
+  );
+
+  bool get _current => _error == null && _loaded == _version(DateTime.now());
+
+  void dispose() {
+    unawaited(_changes?.cancel());
+    _pending = null;
+  }
 
   /// 讀一次統計記下來；讀不到時記下錯誤，畫面顯示載入失敗。[keepLast] 時
   /// 已經有統計就留著上一次的，只記日誌（同步後的重讀）。
-  Future<void> load({bool keepLast = false}) async {
+  Future<void> load({bool keepLast = false}) {
+    final now = DateTime.now();
+    final version = _version(now);
+    final pending = _pending;
+    if (pending != null && pending.version == version) return pending.done;
+    final done = _read(now, version, keepLast);
+    _pending = (version: version, done: done);
+    return done;
+  }
+
+  Future<void> _read(DateTime now, _Version version, bool keepLast) async {
     try {
-      _stats = await _loadStats();
+      final result = await _loadStats(now);
+      // 快速切回或同步可能已經啟動更新的讀取，舊回覆不能覆蓋新資料。
+      if (_pending?.version != version) return;
+      _stats = result;
+      _loaded = version;
       _error = null;
     } catch (error, stackTrace) {
+      if (_pending?.version != version) return;
       AppLog.e('讀取閱讀統計失敗', error: error, stackTrace: stackTrace);
       if (!keepLast || _stats == null) _error = error;
+    } finally {
+      if (_pending?.version == version) _pending = null;
     }
   }
 
   /// 這台的加上同步來的別台的（ADR 0039）。
-  static Future<_Stats> _loadStats() async {
+  Future<_Stats> _loadStats(DateTime now) async {
     final dao = getIt<ReadRecordDao>();
-    final now = DateTime.now();
+    _changes ??= dao.watchChanges().listen((_) => _local++);
     final records = await dao.getAllShow();
     final recent = await dao.recentTotals(now);
     final others = await _othersStats();
@@ -93,10 +127,12 @@ class ReadingStatsMemory {
   }
 
   /// 別台的統計讀不出來（檔壞了）就只顯示這台的。
-  static Future<OtherDevicesStats> _othersStats() async {
+  Future<OtherDevicesStats> _othersStats() async {
     try {
       return await ReadStatsSync.others();
     } catch (error, stackTrace) {
+      // 這次只能顯示本機資料，下次切回來仍要重試。
+      _local++;
       AppLog.e('讀別台的閱讀統計失敗', error: error, stackTrace: stackTrace);
       return OtherDevicesStats.empty;
     }
@@ -137,8 +173,7 @@ class _ReadingStatsViewState extends State<ReadingStatsView> {
           if (mounted) return _reload();
         }),
       );
-    } else {
-      // 切回這一段：先畫上一次的，重讀，讀完才換上。
+    } else if (!memory._current) {
       unawaited(_reload());
     }
   }
@@ -288,17 +323,20 @@ class _ReadingStatsViewState extends State<ReadingStatsView> {
         // 2026-11-09 在候選圖上選，ADR 0055）；沒聽過有聲書時照舊一組。
         if (listened.isEmpty)
           GroupedSection(
+            sliced: true,
             children: [for (final record in read) _row(context, record)],
           )
         else ...[
           if (read.isNotEmpty)
             GroupedSection(
+              sliced: true,
               children: [
                 const GroupedRow(title: '閱讀', heading: true),
                 for (final record in read) _row(context, record),
               ],
             ),
           GroupedSection(
+            sliced: true,
             children: [
               const GroupedRow(title: '收聽', heading: true),
               for (final record in listened) _row(context, record),

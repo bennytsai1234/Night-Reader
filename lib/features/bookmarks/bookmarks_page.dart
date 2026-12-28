@@ -212,6 +212,7 @@ class _BookmarksPageState extends State<BookmarksPage> {
 
   @override
   void dispose() {
+    _stats.dispose();
     unawaited(_subscription?.cancel());
     super.dispose();
   }
