@@ -1,0 +1,319 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:dio/dio.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
+import 'package:night_reader/core/ai_repair/ai_repair_log.dart';
+import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
+import 'package:night_reader/core/ai_shelf_ads/ai_shelf_ads_library.dart';
+import 'package:night_reader/core/ai_shelf_ads/ai_shelf_ads_prompt.dart';
+import 'package:night_reader/core/ai_shelf_ads/ai_shelf_ads_session.dart';
+import 'package:night_reader/core/background_work/work_phase.dart';
+
+import '../../support/ai_shelf_ads_fakes.dart';
+
+void main() {
+  late Directory logs;
+  final sessions = <AiShelfAdsSession>[];
+
+  setUp(() => logs = Directory.systemTemp.createTempSync('ai-shelf-ads'));
+  tearDown(() async {
+    for (final session in sessions) {
+      session.dispose();
+      await session.log.file();
+    }
+    sessions.clear();
+    logs.deleteSync(recursive: true);
+  });
+
+  AiRepairLog newLog() =>
+      AiRepairLog.shelfAds(description: '測試', directory: () async => logs);
+
+  AiShelfAdsSession sessionOf(
+    Future<AiReply> Function(List<AiMessage> messages, CancelToken token) ask, {
+    AiShelfAdsLibrary? library,
+    String description = '去掉閒話區',
+    String preference = '',
+    AiService? service,
+  }) {
+    final session = AiShelfAdsSession(
+      description: description,
+      preference: preference,
+      library: library ?? FakeShelfAdsLibrary(),
+      ask: ask,
+      service: service,
+      log: newLog(),
+    );
+    sessions.add(session);
+    return session;
+  }
+
+  AiShelfAdsSession restore(
+    String progress,
+    Future<AiReply> Function(List<AiMessage> messages, CancelToken token) ask, {
+    AiShelfAdsLibrary? library,
+    AiService? service,
+  }) {
+    final session = AiShelfAdsSession.restore(
+      progress,
+      library: library ?? FakeShelfAdsLibrary(),
+      ask: ask,
+      service: service,
+      log: newLog(),
+    );
+    sessions.add(session);
+    return session;
+  }
+
+  test('抽樣、找候選並在每一本試套，分清楚各條改到哪幾本', () async {
+    final sent = <List<AiMessage>>[];
+    final session = sessionOf((messages, _) async {
+      sent.add([...messages]);
+      return adsReply([adsNoticeRule, adsPromoRule]);
+    }, preference: '別刪作者的話');
+    await session.start();
+
+    expect(session.outcome, AiShelfAdsOutcome.found);
+    expect(session.failures, isEmpty);
+    expect(
+      [for (final item in session.candidates) item.books],
+      [
+        [0, 1],
+        [2],
+      ],
+    );
+    final review = session.candidates.first.suggestion.bookReview!;
+    expect(review.checked, 4);
+    expect(review.changedNumbers, [1, 2, 3]);
+    expect(session.candidates.every((c) => c.suggestion.isClean), isTrue);
+    expect(session.sample!.labelOf(2), '《夜雨聽書》第 8 章');
+    expect(session.reading.detail, '3 本書，共 4 章');
+    expect(session.tokens, 1200);
+    final opening = sent.single[1].content;
+    expect(opening, contains('去掉閒話區'));
+    expect(opening, contains('別刪作者的話'));
+    expect(opening, isNot(contains('a.test')));
+
+    // 套用範圍由讀者選，AI 給不了。
+    final rules = aiShelfAdsRules(
+      session.candidates,
+      scopeOf: (item) => session.books[item.books.first].name,
+    );
+    expect(rules.map((rule) => rule.scope), ['夜雨聽書', '舊書稿']);
+    expect(session.candidates.first.suggestion.rule.scope, isNull);
+  });
+
+  test('每本只送一部分章節片段，登入資料與插圖記號不送，附上好幾章都有的行', () {
+    final long = '$adsNotice\n${'書' * 3000}密碼一二三四五${'頁' * 3000}\n尾聲';
+    final sample = AiShelfAdsSample(
+      books: [sampleAdsBooks.first],
+      secrets: const {'密碼一二三四五'},
+      chapters: [
+        for (var i = 0; i < 10; i++)
+          (
+            number: i + 1,
+            book: 0,
+            index: i,
+            title: '第 ${i + 1} 章',
+            text: i == 3 ? long : '$adsNotice\n獨有的第 $i 段\n密碼一二三四五',
+          ),
+      ],
+    );
+    final messages = aiShelfAdsMessages(
+      sample: sample,
+      description: '',
+      preference: '',
+      secrets: sample.secrets,
+    );
+    final data = jsonDecode(messages[1].content) as Map<String, dynamic>;
+    expect(data['讀者的要求'], aiShelfAdsDefaultDescription);
+    final book = (data['抽查的書'] as List).single as Map;
+    final excerpts = [
+      for (final item in book['章節片段'] as List) (item as Map)['文字'] as String,
+    ];
+    expect(excerpts, hasLength(2));
+    expect(excerpts.first.length, lessThan(1850));
+    expect(excerpts.first, contains('\n…\n'));
+    final repeated = (book['好幾章都有的行'] as List).cast<Map>();
+    expect(repeated.first, {'文字': adsNotice, '在幾章出現': 10});
+    expect(messages[1].content, isNot(contains('密碼一二三四五')));
+  });
+
+  test('可能誤刪正文時請 AI 收窄一次；仍有問題的留在清單，不先勾', () async {
+    final sent = <List<AiMessage>>[];
+    final session = sessionOf((messages, _) async {
+      sent.add([...messages]);
+      return adsReply([adsWideRule]);
+    });
+    await session.start();
+    expect(sent, hasLength(2));
+    expect(sent.last.last.content, contains('請依試套結果修正'));
+    expect(session.outcome, AiShelfAdsOutcome.found);
+    final suggestion = session.candidates.single.suggestion;
+    expect(suggestion.isClean, isFalse);
+    expect(suggestion.canSave, isTrue);
+    expect(suggestion.bookReview!.possibleProse, isNotEmpty);
+
+    var round = 0;
+    final fixed = sessionOf(
+      (_, _) async => adsReply([round++ == 0 ? adsWideRule : adsNoticeRule]),
+    );
+    await fixed.start();
+    expect(fixed.candidates.single.suggestion.isClean, isTrue);
+  });
+
+  test('清空整章的不能存；抄錯原文、改到插圖或不是規則的說明原因', () async {
+    final session = sessionOf(
+      (_, _) async => adsReply([
+        adsWipeRule,
+        adsRule('抄錯', '不在書裡', example: '書裡沒有這句'),
+        {'name': '缺欄位'},
+        adsRule('程式', '【閒話區】', replacement: '@js:1'),
+        adsNoticeRule,
+        adsNoticeRule,
+      ]),
+    );
+    await session.start();
+    expect(
+      [for (final item in session.candidates) item.suggestion.rule.name],
+      ['清空本章', '移除閒話區'],
+    );
+    expect(session.candidates.first.suggestion.canSave, isFalse);
+    expect(session.failures, hasLength(3));
+    expect(session.failures.first, contains('example'));
+  });
+
+  test('分開都安全、合起來會清空一章的不讓存', () async {
+    const text = '$adsNotice\n$adsPromo\n短句。';
+    final session = sessionOf(
+      (_, _) async => adsReply([
+        adsNoticeRule,
+        {...adsPromoRule, 'book': 1},
+        adsRule('移除短句', r'(?m)^短句。(?:\r?\n|$)', example: '短句。'),
+      ]),
+      library: FakeShelfAdsLibrary(
+        books: [sampleAdsBooks[1]],
+        texts: const [text],
+      ),
+    );
+    await session.start();
+    expect(session.candidates, hasLength(3));
+    expect(
+      await session.checkTogether(session.candidates.take(2).toList()),
+      isNull,
+    );
+    expect(await session.checkTogether(session.candidates), '勾選的規則一起套用會清空一章');
+  });
+
+  test('AI 交空清單是沒有找到；沒有正文可讀時不問 AI', () async {
+    final nothing = sessionOf((_, _) async => adsReply([]));
+    await nothing.start();
+    expect(nothing.outcome, AiShelfAdsOutcome.nothing);
+
+    var asked = false;
+    final empty = sessionOf((_, _) async {
+      asked = true;
+      return adsReply([]);
+    }, library: FakeShelfAdsLibrary(texts: const []));
+    await empty.start();
+    expect(asked, isFalse);
+    expect(empty.outcome, AiShelfAdsOutcome.unfinished);
+    expect(empty.failure, '抽查的書沒有已下載的正文');
+  });
+
+  test('暫停後從同一本、同樣的對話接著做；結束的不留結果', () async {
+    late AiShelfAdsSession session;
+    String? saved;
+    final first = <List<AiMessage>>[];
+    session = sessionOf((messages, token) {
+      first.add([...messages]);
+      Future<void>.microtask(session.pause);
+      return adsUntilCancelled(token);
+    })..onCheckpoint = (text) => saved = text;
+    await session.start();
+    expect(session.phase, WorkPhase.paused);
+    expect(session.outcome, isNull);
+
+    final library = FakeShelfAdsLibrary();
+    final second = <List<AiMessage>>[];
+    final next = restore(saved!, (messages, _) async {
+      second.add([...messages]);
+      return adsReply([adsNoticeRule]);
+    }, library: library);
+    expect(next.description, '去掉閒話區');
+    await next.start();
+    expect(library.picks, isEmpty);
+    expect(library.reads, [0]);
+    expect(second.first[1].content, first.first[1].content);
+    expect(next.candidates, hasLength(1));
+
+    late AiShelfAdsSession ended;
+    ended = sessionOf((_, token) {
+      Future<void>.microtask(ended.stop);
+      return adsUntilCancelled(token);
+    });
+    await ended.start();
+    expect(ended.outcome, AiShelfAdsOutcome.stopped);
+    expect(ended.candidates, isEmpty);
+  });
+
+  test('服務中斷停成暫停，接著做還能再問；交出後只重新試套，不再問 AI', () async {
+    String? saved;
+    final session = sessionOf(
+      (_, _) async => throw const AiServiceException('暫時連不上', retryable: true),
+    )..onCheckpoint = (text) => saved = text;
+    await session.start();
+    expect(session.phase, WorkPhase.paused);
+
+    final next = restore(saved!, (_, _) async => adsReply([adsNoticeRule]))
+      ..onCheckpoint = (text) => saved = text;
+    expect(next.interrupted, isTrue);
+    await next.start();
+    expect(next.outcome, AiShelfAdsOutcome.found);
+
+    final reopened = restore(saved!, (_, _) => fail('已經交出的不再問 AI'));
+    await reopened.start();
+    expect(reopened.outcome, AiShelfAdsOutcome.found);
+    expect(reopened.candidates.single.books, [0, 1]);
+    expect(reopened.tokens, next.tokens);
+  });
+
+  test('換過 AI 服務要讓讀者知道；存檔不放金鑰與服務網址，格式不對不接', () async {
+    const service = (
+      baseUrl: 'https://ai.example/v1',
+      apiKey: 'top-secret-key',
+      model: 'm',
+      effort: '',
+    );
+    String? saved;
+    final session = sessionOf(
+      (_, _) async => throw const AiServiceException('暫時連不上', retryable: true),
+      service: service,
+    )..onCheckpoint = (text) => saved = text;
+    await session.start();
+    expect(saved, isNot(contains('top-secret-key')));
+    expect(saved, isNot(contains('ai.example')));
+
+    Future<AiReply> ask(List<AiMessage> _, CancelToken _) async => adsReply([]);
+    expect(restore(saved!, ask, service: service).serviceChanged, isFalse);
+    expect(
+      restore(
+        saved!,
+        ask,
+        service: (
+          baseUrl: 'https://other.example/v1',
+          apiKey: 'k',
+          model: 'm',
+          effort: '',
+        ),
+      ).serviceChanged,
+      isTrue,
+    );
+    final old = jsonEncode({
+      ...jsonDecode(saved!) as Map<String, dynamic>,
+      'version': 0,
+    });
+    expect(() => restore(old, ask), throwsFormatException);
+  });
+}

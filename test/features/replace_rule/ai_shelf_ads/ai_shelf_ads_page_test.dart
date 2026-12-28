@@ -1,0 +1,486 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
+import 'package:night_reader/core/ai_repair/ai_repair_log.dart';
+import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
+import 'package:night_reader/core/ai_repair/ai_task_preference.dart';
+import 'package:night_reader/core/ai_shelf_ads/ai_shelf_ads_prompt.dart';
+import 'package:night_reader/core/ai_shelf_ads/ai_shelf_ads_session.dart';
+import 'package:night_reader/core/background_work/background_work.dart';
+import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
+import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/replace_rule.dart';
+import 'package:night_reader/features/downloads/download_manager_page.dart';
+import 'package:night_reader/features/replace_rule/ai_replace_rule_suggestion_view.dart';
+import 'package:night_reader/features/replace_rule/ai_shelf_ads/ai_shelf_ads_page.dart';
+import 'package:night_reader/features/replace_rule/ai_shelf_ads/ai_shelf_ads_run.dart';
+import 'package:night_reader/features/replace_rule/ai_shelf_ads/app_ai_shelf_ads_library.dart';
+import 'package:night_reader/features/source_manager/ai_repair/ai_repair_settings_page.dart';
+import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+
+import '../../../support/ai_shelf_ads_fakes.dart';
+import '../../../support/app_harness.dart' hide settle;
+import '../../../support/screen.dart';
+
+const _service = '{"baseUrl":"https://ai.example/v1","apiKey":"k","model":"m"}';
+
+typedef _Ask = Future<AiReply> Function(List<AiMessage>, CancelToken);
+
+void main() {
+  late Directory logs;
+  late BackgroundWork work;
+  late MemoryPausedFile file;
+  late AiShelfAdsRun run;
+  final opened = <AiRepairLog>[];
+
+  setUp(() {
+    logs = Directory.systemTemp.createTempSync('ai-shelf-ads-page');
+    work = BackgroundWork(platform: QuietWorkPlatform());
+    file = MemoryPausedFile();
+  });
+  tearDown(() => logs.deleteSync(recursive: true));
+
+  AiRepairLog newLog() {
+    final log = AiRepairLog.shelfAds(
+      description: '測試',
+      directory: () async => logs,
+    );
+    opened.add(log);
+    return log;
+  }
+
+  /// 輪流給真的時間（資料庫、isolate、寫紀錄）與假的時間（動畫、計時器）。
+  Future<void> settle(WidgetTester tester, bool Function() done) async {
+    final real = Stopwatch()..start();
+    for (
+      var i = 0;
+      !done() && real.elapsed < const Duration(seconds: 15);
+      i++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+      await tester.pump(
+        i < 200 ? const Duration(milliseconds: 50) : Duration.zero,
+      );
+    }
+    expect(done(), isTrue);
+    for (var i = 0; i < 10; i++) {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump(const Duration(milliseconds: 60));
+    }
+  }
+
+  bool shown(String text) => find.text(text).evaluate().isNotEmpty;
+
+  Future<List<ReplaceRule>> rules(WidgetTester tester) async =>
+      (await tester.runAsync(getIt<ReplaceRuleDao>().getAll))!;
+
+  AiShelfAdsStart starter(_Ask ask, {_Ask? again, List<Object?>? started}) =>
+      ({
+        required description,
+        required bookUrls,
+        required preference,
+        required service,
+      }) {
+        started?.add((description, bookUrls, preference));
+        return run = AiShelfAdsRun(
+          AiShelfAdsSession(
+            description: description,
+            bookUrls: bookUrls,
+            preference: preference,
+            library: FakeShelfAdsLibrary(),
+            ask: ask,
+            serviceLabel: 'ai.example · m',
+            log: newLog(),
+          ),
+          progress: file,
+          work: work,
+          reopen: (progress, log) async => AiShelfAdsSession.restore(
+            progress,
+            library: FakeShelfAdsLibrary(),
+            ask: again ?? ask,
+            log: log,
+          ),
+        );
+      };
+
+  final books = [
+    for (var i = 0; i < 14; i++)
+      Book(
+        bookUrl: 'https://a.test/$i',
+        origin: 'https://a.test',
+        originName: '甲站',
+        name: '書 $i',
+      ),
+  ];
+
+  /// 首頁上按「開」推入 [page]，和從替換規則頁進來一樣有上一頁。
+  Future<void> show(
+    WidgetTester tester,
+    Widget Function() page, {
+    Map<String, Object> prefs = const {AiRepairSettings.serviceKey: _service},
+  }) async {
+    useScreen(tester, const Size(1080, 2400), 3);
+    await tester.runAsync(() => setUpApp(prefs: prefs));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () =>
+                  Navigator.of(context)
+                      .push(MaterialPageRoute<void>(builder: (_) => page())),
+              child: const Text('開'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('開'));
+    await settle(tester, () => shown(aiShelfAdsTitle));
+  }
+
+  AiShelfAdsPage pageOf(
+    AiShelfAdsStart start, {
+    AiShelfAdsShelf? shelf,
+    String description = '',
+  }) => AiShelfAdsPage(
+    description: description,
+    startRun: start,
+    loadShelf: () async => shelf ?? (books: books, empty: null),
+  );
+
+  /// 收掉頁面與這一次，等紀錄寫完，不留到下一個測試。
+  Future<void> leave(WidgetTester tester) async {
+    await tester.pumpWidget(const SizedBox.shrink());
+    if (aiShelfAdsRuns.current case final AiShelfAdsRun left) {
+      if (left.isPaused) await tester.runAsync(left.endPaused);
+      left.settle();
+    }
+    await tester.pump(const Duration(minutes: 1));
+    var written = false;
+    unawaited(
+      Future.wait([for (final log in opened) log.file()])
+          .then((_) => written = true),
+    );
+    await settle(tester, () => written);
+    opened.clear();
+  }
+
+  testWidgets('帶入描述、按開始、看會刪掉的字、勾選、儲存、復原', (tester) async {
+    final started = <Object?>[];
+    final asked = <int>[];
+    await show(
+      tester,
+      () => pageOf(
+        starter((messages, _) async {
+          asked.add(messages.length);
+          return adsReply([adsNoticeRule, adsPromoRule, adsWideRule]);
+        }, started: started),
+        description: '去掉閒話區',
+      ),
+      prefs: {
+        AiRepairSettings.serviceKey: _service,
+        AiTaskPreference.replaceRule.key: '保留作者的話',
+      },
+    );
+    // 帶進來的描述只是先填好，讀者按了才開始送。
+    expect(find.text('去掉閒話區'), findsOneWidget);
+    expect(find.text('ai.example · m'), findsOneWidget);
+    expect(started, isEmpty);
+    await tester.tap(find.text('開始找'));
+    await tester.tap(find.text('開始找'), warnIfMissed: false);
+    await settle(tester, () => shown('套用範圍'));
+    expect(started, hasLength(1));
+    final (description, bookUrls, preference) =
+        started.single! as (String, List<String>, String);
+    expect(description, '去掉閒話區');
+    expect(bookUrls, isEmpty);
+    expect(preference, '保留作者的話');
+    expect(asked, hasLength(2));
+
+    // 可能誤刪的不先勾；做完也不會自己存。
+    final boxes = tester.widgetList<Checkbox>(find.byType(Checkbox));
+    expect(boxes.map((box) => box.value), [true, true, false]);
+    expect(find.text('2 本 · 3 章 · 3 處'), findsOneWidget);
+    expect(find.text('可能誤刪正文'), findsOneWidget);
+    expect(await rules(tester), isEmpty);
+
+    await tester.tap(find.text('移除閒話區'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AiReplaceRuleDeletionPreview), findsOneWidget);
+    expect(find.text('已試套 4 章'), findsOneWidget);
+    expect(find.textContaining('《夜雨聽書》第 1 章'), findsOneWidget);
+    expect(find.textContaining(adsNotice, findRichText: true), findsOneWidget);
+    await tester.tap(find.text('返回'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(Checkbox).at(1));
+    await tester.pump();
+    await tester.tap(find.text('儲存 1 條'));
+    await settle(tester, () => shown('已新增 1 條替換規則'));
+    expect(find.byType(AiShelfAdsPage), findsNothing);
+    final saved = (await rules(tester)).single;
+    expect(saved.name, '移除閒話區');
+    expect(saved.scope, 'https://a.test');
+    expect(aiShelfAdsRuns.current?.isDone ?? true, isTrue);
+    expect(file.closed, isTrue);
+
+    await tester.tap(find.text('復原'));
+    await settle(tester, () => shown('已復原'));
+    expect(await rules(tester), isEmpty);
+    await leave(tester);
+  });
+
+  testWidgets('抽查哪些書和套用範圍分開：範圍三種各自存成書源、書名、不限', (tester) async {
+    final started = <Object?>[];
+    await show(
+      tester,
+      () => pageOf(
+        starter(
+          (_, _) async => adsReply([adsNoticeRule, adsPromoRule]),
+          started: started,
+        ),
+      ),
+    );
+    await tester.tap(find.text('抽查的書'));
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 13; i++) {
+      final row = find.text('書 $i');
+      await tester.ensureVisible(row);
+      await tester.pumpAndSettle();
+      await tester.tap(row);
+      await tester.pump();
+    }
+    expect(find.text('自己選 · 12／12'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('12 本'), findsOneWidget);
+
+    Future<void> save(String label, List<String?> scopes) async {
+      await tester.tap(find.text('開始找'));
+      await settle(tester, () => shown('套用範圍'));
+      if (!shown(label)) {
+        await tester.tap(find.text('套用範圍'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+      }
+      expect(find.text(label), findsOneWidget);
+      if (label == '所有書') expect(find.text('只在抽查的書試套'), findsOneWidget);
+      final before = (await rules(tester)).length;
+      await tester.tap(find.text('儲存 2 條'));
+      await settle(tester, () => !shown('套用範圍'));
+      final saved = (await rules(tester)).skip(before);
+      expect([
+        for (final rule in saved)
+          rule.scope?.isEmpty ?? true ? null : rule.scope,
+      ], scopes);
+      if (label != '所有書') {
+        await tester.tap(find.text('開'));
+        await settle(tester, () => shown('開始找'));
+      }
+    }
+
+    await save('同一書源', ['https://a.test', '舊書稿']);
+    expect((started.single! as (String, List<String>, String)).$2, [
+      for (var i = 0; i < 12; i++) 'https://a.test/$i',
+    ]);
+    await save('同名書', ['夜雨聽書;山中書鋪', '舊書稿']);
+    await save('所有書', [null, null]);
+    await leave(tester);
+  });
+
+  testWidgets('離開再進來還是同一份結果；重新找要先放棄，描述留著', (tester) async {
+    await show(
+      tester,
+      () =>
+          aiShelfAdsRuns.current?.page() ??
+          pageOf(
+            starter((_, _) async => adsReply([adsNoticeRule])),
+            description: '去掉閒話區',
+          ),
+    );
+    await tester.tap(find.text('開始找'));
+    await settle(tester, () => shown('套用範圍'));
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(file.text, isNotNull);
+    await tester.tap(find.text('開'));
+    await settle(tester, () => shown('移除閒話區'));
+    expect(find.text('儲存 1 條'), findsOneWidget);
+
+    await tester.tap(find.text('重新找'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(find.text('移除閒話區'), findsOneWidget);
+    await tester.tap(find.text('重新找'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('放棄'));
+    await settle(tester, () => shown('開始找'));
+    expect(find.text('去掉閒話區'), findsOneWidget);
+    expect(file.closed, isTrue);
+    expect(await rules(tester), isEmpty);
+    await leave(tester);
+  });
+
+  testWidgets('等 AI 時暫停，讓出位置；繼續後做完；結束時不留規則', (tester) async {
+    var answer = false;
+    await show(
+      tester,
+      () => pageOf(
+        starter(
+          (_, token) => adsUntilCancelled(token),
+          again: (_, token) async => answer
+              ? adsReply([adsNoticeRule])
+              : await adsUntilCancelled(token),
+        ),
+      ),
+    );
+    await tester.tap(find.text('開始找'));
+    await settle(tester, () => shown('看 3 本書的片段'));
+    expect(work.isBusy, isTrue);
+    expect(run.runningStatus.title, aiShelfAdsTitle);
+    expect(find.text(aiShelfAdsDefaultDescription), findsOneWidget);
+    await tester.tap(find.text('暫停'));
+    await settle(tester, () => run.canResume);
+    expect(find.text('已暫停'), findsOneWidget);
+    expect(work.isBusy, isFalse);
+    answer = true;
+    await tester.tap(find.text('繼續'));
+    await settle(tester, () => shown('套用範圍'));
+    expect(find.text('移除閒話區'), findsOneWidget);
+
+    await tester.tap(find.text('重新找'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('放棄'));
+    await settle(tester, () => shown('開始找'));
+    file = MemoryPausedFile();
+    await tester.tap(find.text('開始找'));
+    await settle(tester, () => shown('看 3 本書的片段'));
+    await tester.tap(find.text('結束'));
+    await settle(tester, () => shown('已結束'));
+    expect(find.byType(Checkbox), findsNothing);
+    expect(await rules(tester), isEmpty);
+    expect(file.closed, isTrue);
+    await leave(tester);
+  });
+
+  testWidgets('App 重開後讀回暫停的那一次；讀不懂的存檔丟掉', (tester) async {
+    String? saved;
+    final session = AiShelfAdsSession(
+      description: '去掉閒話區',
+      library: FakeShelfAdsLibrary(),
+      ask: (_, _) async =>
+          throw const AiServiceException('暫時連不上', retryable: true),
+      log: newLog(),
+    )..onCheckpoint = (text) => saved = text;
+    await show(tester, () => aiShelfAdsRuns.current!.page());
+    unawaited(session.start());
+    await settle(tester, () => session.isPaused);
+
+    final broken = MemoryPausedFile('{"version":0}');
+    await tester.runAsync(() => restorePausedAiShelfAds(file: broken));
+    expect(aiShelfAdsRuns.current, isNull);
+    expect(broken.closed, isTrue);
+
+    file = MemoryPausedFile(saved);
+    await tester.runAsync(
+      () => restorePausedAiShelfAds(
+        file: file,
+        work: work,
+        reopen: (progress, _) async => AiShelfAdsSession.restore(
+          progress,
+          library: FakeShelfAdsLibrary(),
+          ask: (_, _) async => adsReply([adsNoticeRule]),
+          log: newLog(),
+        ),
+      ),
+    );
+    await tester.tap(find.text('開'));
+    await settle(tester, () => shown('已暫停'));
+    expect(find.text('去掉閒話區'), findsOneWidget);
+    expect(find.text('AI 服務中斷，請稍後繼續或檢查服務設定'), findsOneWidget);
+    await tester.tap(find.text('繼續'));
+    await settle(tester, () => shown('套用範圍'));
+    expect(find.text('移除閒話區'), findsOneWidget);
+    session.dispose();
+    await leave(tester);
+  });
+
+  testWidgets('沒設定 AI 服務時引導去設定，不開始', (tester) async {
+    final started = <Object?>[];
+    await show(
+      tester,
+      () => pageOf(starter((_, _) async => adsReply([]), started: started)),
+      prefs: const {},
+    );
+    await tester.tap(find.text('開始找'));
+    await tester.pumpAndSettle();
+    expect(find.text('還沒設定 AI 服務。'), findsOneWidget);
+    await tester.tap(find.text('設定 AI 服務'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AiRepairSettingsPage), findsOneWidget);
+    expect(started, isEmpty);
+    await leave(tester);
+  });
+
+  for (final (empty, title, action) in [
+    (AiShelfAdsEmpty.noNovel, '書架還沒有小說', '回到書架'),
+    (AiShelfAdsEmpty.rulesOff, '書架上的小說都關了替換規則', '回到書架'),
+    (AiShelfAdsEmpty.noContent, '還沒有已下載的章節', '背景下載佇列'),
+  ]) {
+    testWidgets('$title：給「$action」', (tester) async {
+      await show(
+        tester,
+        () => pageOf(
+          starter((_, _) async => adsReply([])),
+          shelf: (books: const [], empty: empty),
+        ),
+      );
+      expect(find.text(title), findsOneWidget);
+      expect(find.text('開始找'), findsNothing);
+      await tester.tap(find.text(action));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      if (empty == AiShelfAdsEmpty.noContent) {
+        expect(find.byType(DownloadManagerPage), findsOneWidget);
+      } else {
+        expect(find.byType(AiShelfAdsPage), findsNothing);
+      }
+      await leave(tester);
+    });
+  }
+
+  testWidgets('讀不到書架可以重試；AI 沒找到時說沒有找到', (tester) async {
+    var fail = true;
+    await show(
+      tester,
+      () => AiShelfAdsPage(
+        startRun: starter((_, _) async => adsReply([])),
+        loadShelf: () async =>
+            fail ? throw StateError('讀不到') : (books: books, empty: null),
+      ),
+    );
+    expect(find.text('書架載入失敗'), findsOneWidget);
+    fail = false;
+    await tester.tap(find.text('重試'));
+    await settle(tester, () => shown('開始找'));
+    await tester.tap(find.text('開始找'));
+    await settle(tester, () => shown('沒有找到'));
+    expect(find.byType(GroupedRow), findsWidgets);
+    expect(find.text('重新找'), findsOneWidget);
+    expect(aiShelfAdsRuns.canStartNew, isTrue);
+    await leave(tester);
+  });
+}

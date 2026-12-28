@@ -40,6 +40,7 @@ class AiReplaceRuleBookReview {
     required this.warnings,
     required this.notes,
     required this.possibleProse,
+    this.changedNumbers = const [],
   });
 
   final int available;
@@ -52,6 +53,9 @@ class AiReplaceRuleBookReview {
   final List<String> warnings;
   final List<String> notes;
   final List<AiReplaceRuleRemovedText> possibleProse;
+
+  /// 改到的是哪幾章（[AiReplaceRuleChapter.number]）。
+  final List<int> changedNumbers;
 }
 
 const _maxExamples = 10;
@@ -130,32 +134,35 @@ bool hasAiReplaceRuleLineAnchor(ReplaceRule rule) {
 }
 
 /// 選段作業只把每章正文送進常駐的 isolate 一次。主 isolate 留本章與摘要。
+/// 章節來自好幾本書時，[open] 的 `labels` 給每一章的叫法；沒給時是「第 N 章」。
 class AiReplaceRuleBookJob {
-  AiReplaceRuleBookJob._(this._commands, this._cancelToken) {
+  AiReplaceRuleBookJob._(this._commands, this._current, this._cancelToken) {
     unawaited(_cancelToken.whenCancel.then((_) => close()));
   }
 
   final SendPort _commands;
+  final int _current;
   final CancelToken _cancelToken;
   final _closed = Completer<void>();
   int chapterCount = 1;
 
   static Future<AiReplaceRuleBookJob> open(
     AiReplaceRuleChapter current,
-    CancelToken cancelToken,
-  ) async {
+    CancelToken cancelToken, {
+    Map<int, String> labels = const {},
+  }) async {
     final ready = ReceivePort();
     try {
       await Isolate.spawn(
         _bookMain,
-        (ready.sendPort, current),
+        (ready.sendPort, current, labels),
         onError: ready.sendPort,
         onExit: ready.sendPort,
         debugName: 'ai-replace-rule-book',
       );
       final commands = await ready.first;
       if (commands is! SendPort) throw StateError('已下載章節分析無法啟動');
-      final job = AiReplaceRuleBookJob._(commands, cancelToken);
+      final job = AiReplaceRuleBookJob._(commands, current.number, cancelToken);
       if (cancelToken.cancelError case final error?) {
         job.close();
         throw error;
@@ -177,17 +184,21 @@ class AiReplaceRuleBookJob {
     Set<String> secrets,
   ) => _ask((selection, secrets));
 
+  /// 對每一章試套 [rule]。[number] 是 [current] 那份結果的那一章，沒給時是
+  /// [open] 的那一章。
   Future<AiReplaceRuleBookReview> review({
     required ReplaceRule rule,
     required int chineseConvertType,
     required String selection,
     required Set<String> secrets,
+    int? number,
     required AiReplaceRuleCurrentTrial current,
     required Duration timeLimit,
   }) => _ask((
     rule.matchVariants([chineseConvertType]),
     selection,
     secrets,
+    number ?? _current,
     current,
     timeLimit,
   ));
@@ -224,12 +235,13 @@ typedef _TrialRequest = (
   List<ReplaceRule>,
   String,
   Set<String>,
+  int,
   AiReplaceRuleCurrentTrial,
   Duration,
 );
 
-void _bookMain((SendPort, AiReplaceRuleChapter) input) {
-  final (ready, current) = input;
+void _bookMain((SendPort, AiReplaceRuleChapter, Map<int, String>) input) {
+  final (ready, current, labels) = input;
   final chapters = [current];
   final commands = ReceivePort();
   _BookTrialWorker? worker;
@@ -252,9 +264,7 @@ void _bookMain((SendPort, AiReplaceRuleChapter) input) {
           if (worker == null || worker!.closed) {
             worker = _BookTrialWorker(chapters);
           }
-          reply.send(
-            await _reviewBook(chapters, current.number, worker!, request),
-          );
+          reply.send(await _reviewBook(chapters, labels, worker!, request));
         } catch (_) {
           reply.send(null);
         }
@@ -346,18 +356,20 @@ typedef _ReviewInput = (List<ReplaceRule>, String, Set<String>);
 
 Future<AiReplaceRuleBookReview> _reviewBook(
   List<AiReplaceRuleChapter> chapters,
-  int currentNumber,
+  Map<int, String> labels,
   _BookTrialWorker worker,
   _TrialRequest request,
 ) async {
-  final (variants, selection, secrets, current, timeLimit) = request;
+  final (variants, selection, secrets, currentNumber, current, timeLimit) =
+      request;
+  String label(int number) => labels[number] ?? '第 $number 章';
   final available = chapters.length;
   final unique = <String, _FirstRemoval>{};
   String? trialWarning;
   String? trialFeedback;
   // 選段已用閱讀器的同一份正文試套，本章一定算進結果。
   var checked = 1;
-  var changedChapters = current.count > 0 ? 1 : 0;
+  final changed = <int>{if (current.count > 0) currentNumber};
   var changedCount = current.count;
   var highLossCount = 0;
   _ChapterReview? worstLoss;
@@ -388,14 +400,14 @@ Future<AiReplaceRuleBookReview> _reviewBook(
     ),
     onPart: (part) {
       if (part.warning case final warning?) {
-        trialWarning = warning;
+        trialWarning = '${label(part.number)}：$warning';
         trialFeedback = part.feedback;
         return;
       }
       if (part.number != currentNumber) {
         checked++;
         changedCount += part.count;
-        if (part.count > 0) changedChapters++;
+        if (part.count > 0) changed.add(part.number);
         countLoss(part);
       }
       for (final value in part.values) {
@@ -434,13 +446,11 @@ Future<AiReplaceRuleBookReview> _reviewBook(
   final notes = <String>[];
   if (worstLoss case final worst?) {
     final percent = (worst.removed * 1000 / worst.length).ceil() / 10;
-    final label = percent == percent.toInt()
-        ? '${percent.toInt()}'
-        : '$percent';
+    final loss = percent == percent.toInt() ? '${percent.toInt()}' : '$percent';
     final more = highLossCount > 1 ? '，另有 ${highLossCount - 1} 章超過 30%' : '';
     final warning = available == 1
         ? '會刪除本章超過 30% 的文字'
-        : '在第 ${worst.number} 章會刪掉 $label%$more';
+        : '在${label(worst.number)}會刪掉 $loss%$more';
     warnings.add(warning);
     feedback.add(warning);
   }
@@ -448,7 +458,7 @@ Future<AiReplaceRuleBookReview> _reviewBook(
     warnings.add(AiReplaceRuleBookReview.proseWarning);
     final examples = possibleProse
         .take(_maxSuspectExamples)
-        .map((row) => '第 ${row.firstChapter} 章「${row.first.sample}」')
+        .map((row) => '${label(row.firstChapter)}「${row.first.sample}」')
         .join('、');
     feedback.add('這幾處看起來是正文，請收窄：$examples');
   }
@@ -481,7 +491,8 @@ Future<AiReplaceRuleBookReview> _reviewBook(
   return AiReplaceRuleBookReview(
     available: available,
     checked: checked,
-    changedChapters: changedChapters,
+    changedChapters: changed.length,
+    changedNumbers: changed.toList()..sort(),
     changedCount: changedCount,
     removedText: ranked.take(_maxRemovedText).map(preview).toList(),
     distinctCount: ranked.length,
@@ -556,7 +567,7 @@ void _reviewChapters(
         removed: 0,
         length: 0,
         values: [],
-        warning: '第 ${chapter.number} 章：${error.message}',
+        warning: error.message,
         feedback: error is AiReplaceRuleTrialException ? error.feedback : null,
       );
       reply.send(('part', result));
