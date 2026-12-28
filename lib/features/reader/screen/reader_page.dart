@@ -45,6 +45,8 @@ import 'package:night_reader/features/reader/layout/reader_style_preferences.dar
 import 'package:night_reader/features/reader/screen/reader_page_shell.dart';
 import 'package:night_reader/features/reader/screen/reader_window_settings.dart';
 import 'package:night_reader/features/settings/settings_provider.dart';
+import 'package:night_reader/features/settings/theme_settings_provider.dart';
+import 'package:night_reader/features/reader/text_view/reader_text_colors.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
@@ -770,7 +772,8 @@ class _ReaderPageState extends State<ReaderPage>
         _host.syncRuntimeConfiguration(runtime, size, style);
 
         final palette = StylePalette.of(context);
-        return Stack(
+        final theme = context.watch<ThemeSettingsProvider?>();
+        Widget content(Color color) => Stack(
           fit: StackFit.expand,
           // 正文會畫出這一區，由閱讀頁框架裁切（見 ReaderTextView）。
           clipBehavior: Clip.none,
@@ -779,7 +782,7 @@ class _ReaderPageState extends State<ReaderPage>
               skeletonBreath: _skeletonBreath,
               runtime: runtime,
               backgroundColor: palette.readerBackground,
-              textColor: palette.readerText,
+              textColor: color,
               style: style,
               viewportController: _host.viewportController,
               ttsHighlight: signals.ttsHighlight,
@@ -825,6 +828,15 @@ class _ReaderPageState extends State<ReaderPage>
               pageTurnDuration: signals.pageTurnDuration,
             ),
           ],
+        );
+
+        return ReaderTextColors(
+          palette: palette,
+          enabled: theme?.eveningText ?? false,
+          manualNight: theme?.manualTextNight,
+          playing: signals.ttsPlaying,
+          sentence: signals.ttsHighlight,
+          builder: content,
         );
       },
     );

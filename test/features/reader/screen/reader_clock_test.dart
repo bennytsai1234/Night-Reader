@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:night_reader/features/reader/screen/reader_page_shell.dart';
+import 'package:night_reader/features/reader/features/settings/reader_clock_format.dart';
 
 void main() {
   test('頁首頁尾的時間照實際經過的時間排到下一個整分', () {

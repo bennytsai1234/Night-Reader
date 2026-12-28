@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
+import 'package:night_reader/features/reader/features/settings/evening_text.dart';
 import 'package:night_reader/features/reader/features/settings/reader_highlight_style.dart';
 import 'package:night_reader/features/reader/text_view/overlay/highlight_marks.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
@@ -805,6 +806,41 @@ void main() {
       expect(provider.darkTextStyle, isNull);
       await SettingsSync(prefs: prefs).apply(other);
       expect(provider.darkTextStyle, NightTextStyle.candle);
+    });
+
+    test('整晚慢慢變預設關閉，手動重選同色當晚優先，換書跨年仍保留，只有開關和原風格跟著同步', () async {
+      final prefs = await register({PreferKey.darkTextStyle: 'kraft'});
+      final theme = ThemeSettingsProvider();
+      addTearDown(theme.dispose);
+      expect(theme.eveningText, isFalse);
+      theme.setEveningText(true);
+      final now = DateTime.utc(2026, 12, 31, 23, 58);
+      theme.setTextStyle(Brightness.light, AppStyle.plain, now: now);
+      expect(theme.manualTextNight, isNull);
+      theme.setTextStyle(Brightness.dark, AppStyle.kraft, now: now);
+      final reopened = ThemeSettingsProvider();
+      addTearDown(reopened.dispose);
+      expect(reopened.eveningText, isTrue);
+      final palette = reopened.paletteFor(Brightness.dark);
+      expect(palette.readerText, AppStyle.kraft.dark.readerText);
+      Color? at(DateTime time) => EveningText.colorAt(
+        time,
+        palette,
+        manualNight: reopened.manualTextNight,
+      );
+      expect(at(now), isNull);
+      expect(at(DateTime.utc(2027, 1, 1, 1, 30)), isNull);
+      expect(at(DateTime.utc(2027, 1, 1, 20)), AppStyle.kraft.dark.readerText);
+      final sync = SettingsSync(prefs: prefs);
+      final saved = await sync.local();
+      expect(saved[PreferKey.eveningText]!.data['v'], isTrue);
+      expect(saved[PreferKey.darkTextStyle]!.data['v'], 'kraft');
+      expect(saved.containsKey(PreferKey.manualTextNight), isFalse);
+      reopened.setEveningText(false);
+      expect(reopened.manualTextNight, isNull);
+      await sync.apply(saved);
+      expect(reopened.eveningText, isTrue);
+      expect(at(now), isNotNull);
     });
 
     test('正文風格與對比跟著設定同步', () {

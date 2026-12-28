@@ -14,6 +14,10 @@ class PreferKey {
   static const String lightTextStyle = 'reader_text_style_light';
   static const String darkTextStyle = 'reader_text_style_dark';
 
+  /// 整晚慢慢變。手動選色的那一晚只在本機判斷，不跟著開關同步。
+  static const String eveningText = 'reader_evening_text';
+  static const String manualTextNight = 'reader_manual_text_night';
+
   /// 淺深共用一個風格時存的鍵；讀到就搬到 [lightStyle]、[darkStyle] 後刪掉。
   static const String sharedStyle = 'app_style';
 
@@ -52,6 +56,8 @@ class PreferKey {
   /// 上次讀到的手機內建瀏覽器標識（`WebViewUserAgent`）：開 App 時先用它，
   /// 不必為了讀標識載入瀏覽器元件。
   static const String webViewUserAgent = 'webViewUserAgent';
+
+  static const String hiddenBooks = 'hidden_books';
 
   /// 一次搜尋同時送幾個書源（[SearchModel.threadCount]），沒有設定頁。
   static const String threadCount = 'thread_count';
@@ -108,6 +114,8 @@ class PreferKey {
 
   /// 「顯示插圖」（ADR 0050），預設關。
   static const String readerShowIllustrations = 'reader_show_illustrations';
+
+  static const String readerMineWords = 'reader_mine_words';
 
   /// 舊版語速（flutter_tts 刻度，0.5 = 正常）；僅作遷移來源。
   static const String readerTtsRate = 'reader_tts_rate';
