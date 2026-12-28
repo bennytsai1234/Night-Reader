@@ -114,10 +114,9 @@ final class ComicChapterContents {
     this.path,
     this.pages,
     this._limits, {
-    ({_FileStamp stamp, Map<String, ComicArchiveEntry> entries})? archive,
-    Map<String, int>? folderSizes,
-  }) : _archive = archive,
-       _folderSizes = folderSizes;
+    this._archive,
+    this._folderSizes,
+  });
 
   /// 這一章的資料夾或 CBZ。
   final String path;
