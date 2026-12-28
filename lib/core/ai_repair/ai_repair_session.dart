@@ -25,6 +25,7 @@ import 'ai_repair_prompt.dart';
 import 'ai_repair_secrets.dart';
 import 'ai_repair_settings.dart';
 import 'ai_repair_step.dart';
+import 'ai_task_preference.dart';
 import 'repair_pages.dart';
 import 'repair_agent.dart';
 import 'repair_rule_tools.dart';
@@ -167,12 +168,13 @@ class AiRepairSession extends ChangeNotifier {
     Future<Set<String>> Function(BookSource source)? secrets,
     this.recheckDelay = const Duration(seconds: 30),
     this._priorCheck,
-    this.preference = '',
+    String preference = '',
     void Function(AiUsage usage)? onUsage,
     Future<Directory> Function()? logDirectory,
     AiCreateRequest? create,
     AiSiteChecker? siteCheck,
-  }) : job = AiRepairJob(source, create: create),
+  }) : preference = maskPreferenceKey(preference, service?.apiKey),
+       job = AiRepairJob(source, create: create),
        log = AiRepairLog(
          sourceName: source.bookSourceName,
          sourceUrl: source.bookSourceUrl,

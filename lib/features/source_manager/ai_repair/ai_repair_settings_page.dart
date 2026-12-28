@@ -87,7 +87,7 @@ class AiRepairSettingsPage extends StatefulWidget {
 
   /// 從還沒設定服務的「AI 修復」進來時給：最下面多一列「改用複製給 AI」，
   /// 點了不設定服務、改用剪貼簿修同一個書源。
-  final VoidCallback? onCopyToAi;
+  final ValueChanged<String>? onCopyToAi;
 
   /// 向服務要模型清單；沒給時用 [AiChatClient.listModels]（測試換掉它）。
   final Future<List<String>> Function(AiService service)? listModels;
@@ -467,7 +467,15 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
                   title: '改用複製給 AI',
                   accent: true,
                   showChevron: false,
-                  onTap: copyToAi,
+                  onTap: switch (_prefs) {
+                    final prefs? => () => copyToAi(
+                      maskPreferenceKey(
+                        AiTaskPreference.repair.read(prefs),
+                        _service.apiKey,
+                      ),
+                    ),
+                    null => null,
+                  },
                 ),
               ],
             ),

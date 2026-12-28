@@ -85,6 +85,44 @@ void main() {
     ..disposeWork()
     ..dispose();
 
+  testWidgets('改用複製給 AI 時用剛在設定頁改好的偏好，遮住尚未設完的服務金鑰', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      AiTaskPreference.repair.key: '改前',
+      AiRepairSettings.serviceKey: '{"apiKey":"test-secret-key"}',
+    });
+    await pumpOpener(
+      tester,
+      (context) => openAiRepair(context, _source, runs: RepairRuns()),
+      label: '修復',
+      theme: theme,
+    );
+    await tester.tap(find.text('修復'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('設定 AI 服務'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('修書源偏好'),
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await edit(tester, '修書源偏好', '新偏好 test-secret-key');
+    await tester.scrollUntilVisible(
+      find.text('改用複製給 AI'),
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('改用複製給 AI'));
+    // 轉場結束前就拆掉修復頁，不啟動校驗或試抓。
+    await tester.pump();
+    final page = tester.widget<AiRepairPage>(
+      find.byType(AiRepairPage, skipOffstage: false),
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(page.session.preference, contains('新偏好'));
+    expect(page.session.preference, isNot(contains('test-secret-key')));
+  });
+
   testWidgets('單一與整批的 AI 修復開始時帶著存好的修書源偏好', (tester) async {
     final saved = await settings(withPreferences: true);
     for (final batch in [false, true]) {
