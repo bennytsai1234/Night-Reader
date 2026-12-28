@@ -742,13 +742,16 @@ class _ComicStripViewState extends State<ComicStripView>
   }
 
   void _onScaleEnd(ScaleEndDetails details) {
-    final velocity = details.velocity.pixelsPerSecond;
+    // 觸控被系統收走時停在原地，不當成甩出去。
+    final release = TouchRelease.current;
+    final velocity = release?.canceled ?? false
+        ? Offset.zero
+        : details.velocity.pixelsPerSecond;
     final drag = _drag;
     _drag = null;
     if (drag != null) {
       // 清單自己不收拖動，由這裡告訴放開的是它。
-      TouchRelease.current?.scrollable =
-          _scroll.position.context.storageContext;
+      release?.scrollable = _scroll.position.context.storageContext;
       final vy = velocity.dy / _scale;
       drag.end(
         DragEndDetails(

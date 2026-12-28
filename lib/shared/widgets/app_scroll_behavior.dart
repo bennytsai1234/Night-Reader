@@ -3,7 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:night_reader/core/input/native_touch.dart';
 
-/// 全 App 的捲動方式：照平台預設，放手那一格接著滑，不先停一格。
+/// 全 App 的捲動方式：照平台預設，放手那一格接著滑，不先停一格；觸控被系統
+/// 收走時停在原地，不當成甩出去。
 ///
 /// 自己指定 `physics` 的清單蓋過這裡給的那一份，改用 [ReleaseFlingPhysics]
 /// 包起來，或混入 [ReleaseFling]。
@@ -21,7 +22,7 @@ class AppScrollBehavior extends MaterialScrollBehavior {
   }
 }
 
-/// 照原本的方式估計速度；手指離開時記下是哪一個清單接手。
+/// 照原本的方式估計速度；手指離開時記下是哪一個清單接手，被取消的沒有速度。
 class _ReleaseVelocityTracker extends VelocityTracker {
   _ReleaseVelocityTracker(PointerEvent event, this._tracker, this._scrollable)
     : _pointer = event.pointer,
@@ -40,6 +41,7 @@ class _ReleaseVelocityTracker extends VelocityTracker {
     final release = TouchRelease.current;
     if (release != null && release.pointer == _pointer) {
       release.scrollable = _scrollable;
+      if (release.canceled) return null;
     }
     return _tracker.getVelocityEstimate();
   }

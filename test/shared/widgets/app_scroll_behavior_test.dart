@@ -30,7 +30,7 @@ const _touch = 8333;
 ///
 /// 觸控在螢幕的一格裡從哪個時刻開始，每次拖動都不一樣：[phase] 是把一格分成
 /// 八份的第幾份。[still] 是停住多久才離開（微秒），[repeat] 是停住時系統照樣
-/// 重複送同一個位置。
+/// 重複送同一個位置。[release] 代替放開。
 Future<List<double>> _drag(
   WidgetTester tester,
   double Function() offset, {
@@ -40,7 +40,9 @@ Future<List<double>> _drag(
   Offset step = const Offset(0, -8),
   Offset from = const Offset(200, 500),
   int moves = 30,
+  bool cancel = false,
   VoidCallback? beforeRelease,
+  void Function(int pointer)? release,
 }) async {
   final binding = tester.binding;
   final finger = TestPointer(tester.nextPointer);
@@ -68,9 +70,12 @@ Future<List<double>> _drag(
     });
   }
   at(moves * _touch + still, (t) {
+    if (release != null) return release(finger.pointer);
     beforeRelease?.call();
     binding
-      ..handlePointerEvent(finger.up(timeStamp: t))
+      ..handlePointerEvent(
+        cancel ? finger.cancel(timeStamp: t) : finger.up(timeStamp: t),
+      )
       ..handlePointerEvent(finger.removePointer(timeStamp: t));
   });
   final path = <double>[];
@@ -126,6 +131,68 @@ void main() {
     return controller;
   }
 
+  Future<ScrollPosition> openComic(WidgetTester tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    tester.view.display.refreshRate = 120;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.view.display.reset);
+    final model = ComicStripModel(
+      source: FakeComicSource(),
+      chapterCount: 5,
+      chapterIndex: 1,
+      pageIndex: 0,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        scrollBehavior: const AppScrollBehavior(),
+        home: ComicStripView(
+          key: ObjectKey(model),
+          model: model,
+          controller: ComicStripController(),
+          foreground: Colors.black,
+          accent: Colors.orange,
+          onLocation: (_) {},
+          onTap: (_) {},
+          titleOf: (i) => '$i',
+          gapBetween: (a, b) => 0,
+        ),
+      ),
+    );
+    model.start();
+    for (var i = 0; i < 4; i++) {
+      await waitForRealWork(
+        tester,
+        comicImagesSettled,
+        limit: const Duration(milliseconds: 30),
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+    return tester.state<ScrollableState>(find.byType(Scrollable)).position;
+  }
+
+  Future<PageController> openPages(
+    WidgetTester tester, {
+    ScrollBehavior behavior = const AppScrollBehavior(),
+  }) async {
+    tester.view.display.refreshRate = 120;
+    addTearDown(tester.view.display.reset);
+    final controller = PageController(initialPage: 2);
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        scrollBehavior: behavior,
+        home: PageView.builder(
+          key: UniqueKey(),
+          controller: controller,
+          itemCount: 9,
+          itemBuilder: (_, i) => Text('$i'),
+        ),
+      ),
+    );
+    return controller;
+  }
+
   Future<List<double>> fling(
     WidgetTester tester, {
     ScrollBehavior behavior = const AppScrollBehavior(),
@@ -171,49 +238,75 @@ void main() {
     }
 
     testWidgets('條漫', (tester) async {
-      tester.view.physicalSize = const Size(400, 800);
-      tester.view.devicePixelRatio = 1;
-      tester.view.display.refreshRate = 120;
-      addTearDown(tester.view.reset);
-      addTearDown(tester.view.display.reset);
       for (var phase = 0; phase < 8; phase++) {
-        final model = ComicStripModel(
-          source: FakeComicSource(),
-          chapterCount: 5,
-          chapterIndex: 1,
-          pageIndex: 0,
-        );
-        await tester.pumpWidget(
-          MaterialApp(
-            scrollBehavior: const AppScrollBehavior(),
-            home: ComicStripView(
-              key: ObjectKey(model),
-              model: model,
-              controller: ComicStripController(),
-              foreground: Colors.black,
-              accent: Colors.orange,
-              onLocation: (_) {},
-              onTap: (_) {},
-              titleOf: (i) => '$i',
-              gapBetween: (a, b) => 0,
-            ),
-          ),
-        );
-        model.start();
-        for (var i = 0; i < 4; i++) {
-          await waitForRealWork(
-            tester,
-            comicImagesSettled,
-            limit: const Duration(milliseconds: 30),
-          );
-          await tester.pump(const Duration(milliseconds: 300));
-        }
-        final position = tester
-            .state<ScrollableState>(find.byType(Scrollable))
-            .position;
+        final position = await openComic(tester);
         final path = await _drag(tester, () => position.pixels, phase: phase);
         expect(_shortest(path), greaterThan(.8), reason: '相位 $phase');
       }
+    });
+  });
+
+  group('觸控被系統收走，停在原地', () {
+    /// 手指走過的路走完之後，又多捲了多少。
+    double beyond(List<double> path) => path.last - path[32];
+
+    for (final (name, physics) in [
+      ('一般清單', null),
+      ('閱讀器', const ReaderScrollPhysics()),
+      ('會回彈的清單', const ReleaseFlingPhysics(parent: BouncingScrollPhysics())),
+    ]) {
+      testWidgets(name, (tester) async {
+        final list = await open(tester, physics: physics);
+        final path = await _drag(tester, () => list.offset, cancel: true);
+        expect(path[32], greaterThan(2100));
+        expect(beyond(path), 0);
+      }, variant: TargetPlatformVariant.mobile());
+    }
+
+    testWidgets('條漫', (tester) async {
+      final position = await openComic(tester);
+      final path = await _drag(tester, () => position.pixels, cancel: true);
+      expect(beyond(path), 0);
+    });
+
+    testWidgets('App 自己取消的也一樣', (tester) async {
+      final list = await open(tester);
+      final path = await _drag(
+        tester,
+        () => list.offset,
+        release: tester.binding.cancelPointer,
+      );
+      expect(beyond(path), 0);
+    });
+
+    testWidgets('左右換頁還沒過半，回到原本那一頁', (tester) async {
+      final controller = await openPages(tester);
+      final start = controller.offset;
+      await _drag(
+        tester,
+        () => controller.offset,
+        from: const Offset(500, 300),
+        step: const Offset(-8, 0),
+        cancel: true,
+      );
+      expect(controller.offset, start);
+    });
+
+    testWidgets('拉過頭的照樣彈回來', (tester) async {
+      final list = await open(
+        tester,
+        physics: const ReleaseFlingPhysics(parent: BouncingScrollPhysics()),
+      );
+      list.jumpTo(0);
+      final path = await _drag(
+        tester,
+        () => list.offset,
+        step: const Offset(0, 8),
+        from: const Offset(200, 100),
+        cancel: true,
+      );
+      expect(path[31], lessThan(-20));
+      expect(path.last, 0);
     });
   });
 
@@ -297,22 +390,8 @@ void main() {
   });
 
   testWidgets('左右換頁的吸附不變', (tester) async {
-    tester.view.display.refreshRate = 120;
-    addTearDown(tester.view.display.reset);
     Future<List<double>> run(ScrollBehavior behavior) async {
-      final controller = PageController(initialPage: 2);
-      addTearDown(controller.dispose);
-      await tester.pumpWidget(
-        MaterialApp(
-          scrollBehavior: behavior,
-          home: PageView.builder(
-            key: UniqueKey(),
-            controller: controller,
-            itemCount: 9,
-            itemBuilder: (_, i) => Text('$i'),
-          ),
-        ),
-      );
+      final controller = await openPages(tester, behavior: behavior);
       return _drag(
         tester,
         () => controller.offset,

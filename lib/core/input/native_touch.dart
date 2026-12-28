@@ -79,13 +79,15 @@ mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
     _tracks.remove(track.pointer);
     if (track.finish() case final move?) super.handlePointerEvent(move);
     for (final event in track.rest) {
-      if (event is! PointerUpEvent) {
+      if (event is! PointerUpEvent && event is! PointerCancelEvent) {
         super.handlePointerEvent(event);
         continue;
       }
-      // 處理放開的途中可能又送出別根手指的放開，做完還原成外面那一次。
+      // 處理的途中可能又送出別根手指的放開，做完還原成外面那一次。
       final outer = _release;
-      _release = TouchRelease._(event.pointer, lead);
+      _release = event is PointerCancelEvent
+          ? TouchRelease._(event.pointer, Duration.zero, canceled: true)
+          : TouchRelease._(event.pointer, lead);
       try {
         super.handlePointerEvent(event);
       } finally {
@@ -135,9 +137,9 @@ mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
   }
 }
 
-/// 正在處理的一次放開。只在把放開交給 App 的那段期間有，處理完就沒有了。
+/// 正在處理的一次放開或取消。只在交給 App 的那段期間有，處理完就沒有了。
 final class TouchRelease {
-  TouchRelease._(this.pointer, this._lead);
+  TouchRelease._(this.pointer, this._lead, {this.canceled = false});
 
   static TouchRelease? get current {
     final binding = GestureBinding.instance;
@@ -145,6 +147,9 @@ final class TouchRelease {
   }
 
   final int pointer;
+
+  /// 系統收走了這次觸控，例如拉下通知列、返回手勢接手。不是讀者甩出去的。
+  final bool canceled;
   Duration _lead;
 
   /// 接手這根手指的清單。同一次放開可能讓別的清單也動起來，只補這一個。
