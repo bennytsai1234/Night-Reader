@@ -24,7 +24,6 @@ import 'package:night_reader/core/storage/book_illustration_storage.dart';
 import 'package:night_reader/core/storage/book_storage_service.dart';
 import 'package:night_reader/core/storage/books_in_use.dart';
 import 'package:night_reader/core/download/book_update_service.dart';
-import 'package:night_reader/core/storage/reader_layout_cache.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
 import 'package:night_reader/core/source_switch/source_switch_service.dart';
@@ -1352,7 +1351,7 @@ class BookDetailProvider extends ChangeNotifier {
 
   Future<BookDetailOperationResult> _clearContentAndRefresh() async {
     try {
-      await _clearStoredContent();
+      await _bookStorageService.clearDownloads(_book.copyWith());
     } catch (e) {
       return BookDetailOperationResult.failure(failureMessage('清除', e));
     }
@@ -1473,23 +1472,6 @@ class BookDetailProvider extends ChangeNotifier {
         if (files.containsKey(BookChapterFiles.baseNameFor(chapter)))
           chapter.url,
     };
-  }
-
-  Future<void> _clearStoredContent() async {
-    // 漫畫下載的圖（CBZ 與下載到一半的）一起刪；書架自動下載會再抓。
-    // 有聲書下載的音訊也是章節檔，一起刪。
-    if (_isComic || _isAudio) await BookChapterFiles.deleteFor(_book);
-    // 排版快取由正文算出，正文清掉就一起清。
-    await ReaderLayoutCache.deleteBook(_book.bookUrl);
-    // 網路書的插圖跟著正文抓，正文清掉就一起清；本地 EPUB 的插圖是轉檔時
-    // 抽出來的，不是快取。
-    if (!_book.isLocal) await BookIllustrationStorage.deleteFor(_book);
-    final chapterContentDao = _chapterContentDao;
-    if (chapterContentDao == null) return;
-    await ReaderChapterContentStore(
-      chapterDao: _chapterDao,
-      contentDao: chapterContentDao,
-    ).deleteStoredContentForBook(book: _book);
   }
 
   Future<void> _refreshCacheStatus({bool notify = true}) async {

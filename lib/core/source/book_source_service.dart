@@ -159,13 +159,18 @@ class BookSourceService {
     BookChapter chapter, {
     bool remember = true,
     CancelToken? cancelToken,
-  }) => _runOnSource(
-    _comicPageUrlsTask(source, book, chapter, remember),
-    source: source,
-    book: book,
-    chapter: chapter,
-    cancelToken: cancelToken,
-  );
+  }) async {
+    final opened = remember && getIt.isRegistered<BookDao>()
+        ? await getIt<BookDao>().revisionOf(book.bookUrl)
+        : null;
+    return _runOnSource(
+      _comicPageUrlsTask(source, book, chapter, opened),
+      source: source,
+      book: book,
+      chapter: chapter,
+      cancelToken: cancelToken,
+    );
+  }
 
   /// 漫畫一話的第 [index] 張（[ComicChapterDownload.pageBytes]）：已經抓到
   /// 的直接讀，否則照書源抓；[keep] 時存進暫存資料夾。
@@ -177,13 +182,18 @@ class BookSourceService {
     String url, {
     bool keep = true,
     CancelToken? cancelToken,
-  }) => _runOnSource(
-    _comicPageTask(source, book, chapter, index, url, keep),
-    source: source,
-    book: book,
-    chapter: chapter,
-    cancelToken: cancelToken,
-  );
+  }) async {
+    final opened = keep && getIt.isRegistered<BookDao>()
+        ? await getIt<BookDao>().revisionOf(book.bookUrl)
+        : null;
+    return _runOnSource(
+      _comicPageTask(source, book, chapter, index, url, opened),
+      source: source,
+      book: book,
+      chapter: chapter,
+      cancelToken: cancelToken,
+    );
+  }
 
   /// 有聲書一集的音訊請求（ADR 0055）：跑正文規則拿到音訊網址，組成播放器
   /// 要抓的網址與標頭。
@@ -492,13 +502,13 @@ _Work<List<String>> _comicPageUrlsTask(
   BookSource source,
   Book book,
   BookChapter chapter,
-  bool remember,
+  BookRevision? opened,
 ) =>
     (cancelToken) => ComicChapterDownload.pageUrls(
       source,
       book,
       chapter,
-      remember: remember,
+      opened: opened,
       cancelToken: cancelToken,
     );
 
@@ -508,7 +518,7 @@ _Work<Uint8List> _comicPageTask(
   BookChapter chapter,
   int index,
   String url,
-  bool keep,
+  BookRevision? opened,
 ) =>
     (cancelToken) => ComicChapterDownload.pageBytes(
       source,
@@ -516,7 +526,7 @@ _Work<Uint8List> _comicPageTask(
       chapter,
       index,
       url,
-      keep: keep,
+      opened: opened,
       cancelToken: cancelToken,
     );
 

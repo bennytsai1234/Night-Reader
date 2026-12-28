@@ -42,6 +42,13 @@ class _Source extends BookSourceService {
 /// 只記下排了哪本書的下載；使用者要的範圍照 [outcome] 回答。
 class _Downloads implements DownloadService {
   final List<String> queued = [];
+  final held = <String>{};
+
+  @override
+  Future<void Function()> holdBooks(Iterable<String> bookUrls) async {
+    held.addAll(bookUrls);
+    return () => held.removeAll(bookUrls);
+  }
 
   final List<String> kept = [];
 

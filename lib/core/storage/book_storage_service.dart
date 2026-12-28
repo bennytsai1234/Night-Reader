@@ -12,6 +12,11 @@ import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/core/storage/pending_book_removals.dart';
 
+import '../models/source/book_source.dart';
+import 'book_chapter_files.dart';
+import 'book_illustration_storage.dart';
+import 'reader_layout_cache.dart';
+
 class BookStorageService {
   BookStorageService({
     BookDao? bookDao,
@@ -42,6 +47,60 @@ class BookStorageService {
   final DownloadService? _downloadService;
   final BookCoverStorageService _coverStorage;
   late final _removals = PendingBookRemovals(_bookDao, _coverStorage);
+
+  /// 清除下載要等這本書已送出的工作停下。書架會補抓文字與漫畫，保留原有
+  /// 暫停狀態；有聲書只接手動選取，連同還沒開始的選取一起撤掉。
+  Future<void> clearDownloads(Book book) async {
+    if (book.isLocal) return;
+    final url = book.bookUrl;
+    final audio = book.bookKind == BookSourceKind.audio;
+    final revision = await _bookDao.revisionOf(url);
+    final lease = audio
+        ? await _downloadService?.quiesceForSourceSwitch(book)
+        : null;
+    final release = !audio ? await _downloadService?.holdBooks([url]) : null;
+    var retired = false;
+    try {
+      if (await _bookDao.revisionOf(url) != revision) {
+        throw BookNotRemovedException();
+      }
+      final current = await _bookDao.getByUrl(url);
+      if (current == null && book.isInBookshelf ||
+          current != null && current.origin != book.origin) {
+        throw BookNotRemovedException();
+      }
+      if (audio && (lease != null || _downloadDao != null)) {
+        final ok = await _bookDao.writeIfCurrent(revision, () async {
+          if (lease != null) {
+            await lease.retireInTransaction(_bookDao.appDatabase);
+          } else {
+            await _downloadDao!.deleteByUrl(url);
+          }
+          return true;
+        });
+        if (ok != true) throw BookNotRemovedException();
+        retired = true;
+      }
+      if (audio || book.bookKind == BookSourceKind.comic) {
+        await BookChapterFiles.deleteFor(book);
+      }
+      await ReaderLayoutCache.deleteBook(url);
+      await BookIllustrationStorage.deleteFor(book);
+      if (_contentDao != null) {
+        await _bookDao.writeIfCurrent(
+          revision,
+          () => _contentDao.deleteByBook(book.origin, url),
+        );
+      }
+    } finally {
+      if (retired) {
+        lease?.committed();
+      } else {
+        lease?.rolledBack();
+      }
+      release?.call();
+    }
+  }
 
   /// 使用者確認移出書架的那本書。確認框開著、或等下載停下的這段時間書可能
   /// 換了網址（本地書換到新檔案、換源），[currentUrl] 是它現在的網址，照它
