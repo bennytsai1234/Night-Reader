@@ -1,11 +1,15 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
+import 'package:night_reader/core/ai_repair/ai_repair_log.dart';
 import 'package:night_reader/core/ai_shelf_ads/ai_shelf_ads_library.dart';
 import 'package:night_reader/core/ai_shelf_ads/ai_shelf_ads_prompt.dart';
+import 'package:night_reader/core/ai_shelf_ads/ai_shelf_ads_session.dart';
 import 'package:night_reader/core/background_work/background_work.dart';
 import 'package:night_reader/core/background_work/paused_work_file.dart';
+import 'package:night_reader/features/replace_rule/ai_shelf_ads/ai_shelf_ads_run.dart';
 
 const adsNotice = '【閒話區】今天有雙倍積分，留言即可領取';
 const adsMoreNotice = '【閒話區】留言滿五百則，明天多放一章';
@@ -184,6 +188,30 @@ class MemoryPausedFile extends PausedWorkFile {
     closed = true;
     text = null;
   }
+}
+
+/// 已經做完（或停在等 AI）的一次找廣告，給量版面與截圖用。
+Future<AiShelfAdsRun> startAdsRun(
+  Future<AiReply> Function(List<AiMessage> messages, CancelToken token) ask, {
+  required Directory logs,
+  FakeShelfAdsLibrary? library,
+  bool Function(AiShelfAdsRun run)? until,
+}) async {
+  final run = AiShelfAdsRun(
+    AiShelfAdsSession(
+      description: '',
+      library: library ?? FakeShelfAdsLibrary(),
+      ask: ask,
+      serviceLabel: 'ai.example · m',
+      log: AiRepairLog.shelfAds(description: '測試', directory: () async => logs),
+    ),
+    progress: MemoryPausedFile(),
+    work: BackgroundWork(platform: QuietWorkPlatform()),
+  )..start();
+  while (!(until?.call(run) ?? run.isFinished)) {
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+  }
+  return run;
 }
 
 /// 不跳通知的背景工作。

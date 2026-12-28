@@ -12,6 +12,8 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
+import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
+import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
@@ -76,19 +78,65 @@ Widget aiReplaceRuleSuggestionRow(
   maxSubtitleLines: 1,
   showChevron: true,
   onTap: enabled ? onOpen : null,
-  trailing: Semantics(
-    label: '${context.ui('選取規則')}「${suggestion.rule.name}」',
-    child: Checkbox(
-      value: checked,
-      onChanged: !enabled || !suggestion.canSave
-          ? null
-          : (value) {
-              AppHaptics.select();
-              onChecked(value ?? false);
-            },
-    ),
+  trailing: _RuleCheck(
+    name: suggestion.rule.name,
+    checked: checked,
+    onChecked: enabled && suggestion.canSave ? onChecked : null,
   ),
 );
+
+/// 候選規則右邊的勾選格；帶著結果進頁面時先畫骨架（ADR 0029）。
+class _RuleCheck extends StatelessWidget implements GroupedSkeletonItem {
+  const _RuleCheck({
+    required this.name,
+    required this.checked,
+    required this.onChecked,
+  });
+
+  final String name;
+  final bool checked;
+  final ValueChanged<bool>? onChecked;
+
+  @override
+  GroupedItemShape skeletonShape(
+    BuildContext context, {
+    required double width,
+  }) => GroupedItemShape(
+    kMinInteractiveDimension,
+    width: kMinInteractiveDimension,
+    marks: [
+      SkeletonShape(
+        Rect.fromCenter(
+          center: const Offset(
+            kMinInteractiveDimension / 2,
+            kMinInteractiveDimension / 2,
+          ),
+          width: Checkbox.width,
+          height: Checkbox.width,
+        ),
+        radius: BorderRadius.circular(2),
+      ),
+    ],
+  );
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: '${context.ui('選取規則')}「$name」',
+    child: SizedBox.square(
+      dimension: kMinInteractiveDimension,
+      child: Checkbox(
+        value: checked,
+        onChanged: switch (onChecked) {
+          null => null,
+          final onChecked => (value) {
+            AppHaptics.select();
+            onChecked(value ?? false);
+          },
+        },
+      ),
+    ),
+  );
+}
 
 String _summary(AiReplaceRuleSuggestion suggestion, int? books) {
   if (!suggestion.canSave) return '無法儲存';

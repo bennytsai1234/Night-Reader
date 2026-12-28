@@ -24,7 +24,6 @@ import 'package:night_reader/features/replace_rule/ai_shelf_ads/app_ai_shelf_ads
 import 'package:night_reader/features/source_manager/ai_repair/ai_repair_settings_page.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
-import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 
 import 'package:provider/provider.dart';
 
@@ -47,6 +46,13 @@ void main() {
     logs = Directory.systemTemp.createTempSync('ai-shelf-ads-page');
     work = BackgroundWork(platform: QuietWorkPlatform());
     file = MemoryPausedFile();
+    opened.clear();
+    // 上一個測試失敗時沒收掉的那一次，不帶到這一個。
+    if (aiShelfAdsRuns.current case final AiShelfAdsRun left) {
+      left
+        ..stop()
+        ..settle();
+    }
   });
   tearDown(() => logs.deleteSync(recursive: true));
 
@@ -132,9 +138,14 @@ void main() {
     Widget Function() page, {
     Map<String, Object> prefs = const {AiRepairSettings.serviceKey: _service},
     bool open = true,
+    Future<void> Function()? seed,
+    Size screen = const Size(1080, 2400),
   }) async {
-    useScreen(tester, const Size(1080, 2400), 3);
-    await tester.runAsync(() => setUpApp(prefs: prefs));
+    useScreen(tester, screen, 3);
+    await tester.runAsync(() async {
+      await setUpApp(prefs: prefs);
+      await seed?.call();
+    });
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(AppStyle.paper, Brightness.light),
@@ -260,13 +271,12 @@ void main() {
           started: started,
         ),
       ),
+      screen: const Size(1080, 6000),
     );
     await tester.tap(find.text('抽查的書'));
     await tester.pumpAndSettle();
     for (var i = 0; i < 13; i++) {
       final row = find.text('書 $i');
-      await tester.ensureVisible(row);
-      await tester.pumpAndSettle();
       await tester.tap(row);
       await tester.pump();
     }
@@ -318,6 +328,8 @@ void main() {
             starter((_, _) async => adsReply([adsNoticeRule])),
             description: '去掉閒話區',
           ),
+      // 再進來的那一頁讀真的書架。
+      seed: seedLibrary,
     );
     await tester.tap(find.text('開始找'));
     await settle(tester, () => shown('套用範圍'));
@@ -489,8 +501,9 @@ void main() {
     await settle(tester, () => shown('開始找'));
     await tester.tap(find.text('開始找'));
     await settle(tester, () => shown('沒有找到'));
-    expect(find.byType(GroupedRow), findsWidgets);
-    expect(find.text('重新找'), findsOneWidget);
+    // 沒有規則可放棄，直接回到開始頁，也能馬上再找。
+    await tester.tap(find.text('重新找'));
+    await settle(tester, () => shown('開始找'));
     expect(aiShelfAdsRuns.canStartNew, isTrue);
     await leave(tester);
   });
