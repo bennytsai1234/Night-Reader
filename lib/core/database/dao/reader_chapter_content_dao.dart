@@ -67,24 +67,32 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
     return rows.map(_entryOf).toList();
   }
 
-  /// 備份只讀書架上同一書源的離線正文。先讀長度再分批取文，不把整個
+  /// 備份與分享只讀書架上同一書源的離線正文。先讀長度再分批取文，不把整個
   /// 書架的正文一起搬出資料庫。用鍵往後翻，不受中途移出其他書影響。
   Stream<List<ReaderChapterContentEntry>> readyBatches(
     Map<String, String> shelfOrigins, {
     required int batchBytes,
+    void Function(int bytes)? checkEntrySize,
   }) async* {
     if (shelfOrigins.isEmpty) return;
+    // 書架分享按書輸出，直接用這本書的索引，避免每本都重掃整個書架。
+    final book = shelfOrigins.length == 1 ? shelfOrigins.entries.single : null;
     String? after;
     while (true) {
       final sizes = await customSelect(
         '''
         SELECT contentKey, bookUrl, origin, octet_length(content) AS bytes
         FROM reader_chapter_contents
-        WHERE status = ? ${after == null ? '' : 'AND contentKey > ?'}
+        WHERE status = ? ${book == null ? '' : 'AND bookUrl = ? AND origin = ?'}
+          ${after == null ? '' : 'AND contentKey > ?'}
         ORDER BY contentKey LIMIT 256
         ''',
         variables: [
           Variable.withInt(ReaderChapterContentStatus.ready.code),
+          if (book != null) ...[
+            Variable.withString(book.key),
+            Variable.withString(book.value),
+          ],
           if (after != null) Variable.withString(after),
         ],
         readsFrom: {readerChapterContents},
@@ -104,6 +112,7 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
           keys.clear();
           bytes = 0;
         }
+        checkEntrySize?.call(size);
         keys.add(row.read<String>('contentKey'));
         bytes += size;
       }

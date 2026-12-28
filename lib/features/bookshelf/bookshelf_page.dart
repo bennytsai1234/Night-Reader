@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:night_reader/core/background_work/background_work.dart';
 
+import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/shared/shelf_look.dart';
 import 'package:night_reader/core/storage/import_text_file.dart';
@@ -207,6 +208,7 @@ class _BookshelfPageState extends State<BookshelfPage>
 
   /// 這次檢查更新按了「結束」，等正在查的那本查完。
   bool _endingCheck = false;
+  bool _exportingShelf = false;
 
   /// 拖動而改成自訂排序之前的排序方式；null 是沒有拖動過，或之後又換過。
   /// 清單照它當作沒換排序（[_shownSort]）：書已經放在定位，不整頁交叉淡
@@ -1089,13 +1091,25 @@ class _BookshelfPageState extends State<BookshelfPage>
     BuildContext context,
     BookshelfProvider provider,
   ) async {
+    if (_exportingShelf) return;
+    _exportingShelf = true;
     try {
       await BookshelfExchangeService().shareBookshelf(books: provider.books);
       if (!context.mounted) return;
       AppNotice.of(context).show('已匯出書架');
+    } on ResourceLimitException catch (error) {
+      if (!context.mounted) return;
+      await showAppAlert<void>(
+        context: context,
+        title: '無法匯出書架',
+        message: '${error.message}\n換機請用「備份與同步」。備份含登入資料，請勿分享給他人。',
+        actions: const [AppAlertAction(label: '關閉', value: null)],
+      );
     } catch (e) {
       if (!context.mounted) return;
       AppNotice.of(context).show(failureMessage('匯出', e));
+    } finally {
+      _exportingShelf = false;
     }
   }
 

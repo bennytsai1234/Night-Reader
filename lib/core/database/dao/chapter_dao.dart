@@ -18,24 +18,31 @@ class ChapterDao extends DatabaseAccessor<AppDatabase> with _$ChapterDaoMixin {
 
   /// 整本目錄，照序號排。分批讀，包在同一個交易裡，讀到的是同一個時間點
   /// 的目錄。
-  Future<List<BookChapter>> getByBook(String bookUrl) {
-    return transaction(() async {
-      final all = <BookChapter>[];
-      while (true) {
-        final batch =
-            await (select(chapters)
-                  ..where((t) => t.bookUrl.equals(bookUrl))
-                  ..orderBy([
-                    (t) => OrderingTerm(expression: t.index),
-                    (t) => OrderingTerm(expression: t.url),
-                  ])
-                  ..limit(_readBatch, offset: all.length))
-                .get();
-        all.addAll(batch);
-        if (batch.length < _readBatch) return all;
-      }
-    });
+  Future<List<BookChapter>> getByBook(String bookUrl) async {
+    final all = <BookChapter>[];
+    await readBatches(bookUrl, all.addAll);
+    return all;
   }
+
+  /// 分享書架時每批直接寫入，避免把全書目錄同時放進記憶體。
+  Future<void> readBatches(
+    String bookUrl,
+    void Function(List<BookChapter>) consume,
+  ) => transaction(() async {
+    for (var start = 0; ; start += _readBatch) {
+      final batch =
+          await (select(chapters)
+                ..where((t) => t.bookUrl.equals(bookUrl))
+                ..orderBy([
+                  (t) => OrderingTerm(expression: t.index),
+                  (t) => OrderingTerm(expression: t.url),
+                ])
+                ..limit(_readBatch, offset: start))
+              .get();
+      if (batch.isNotEmpty) consume(batch);
+      if (batch.length < _readBatch) return;
+    }
+  });
 
   /// 背景更新目錄時按章節檔名沿用已存的字數。一次查出需要的欄位，
   /// 讓書源處理資料期間，閱讀器仍可寫入進度。
