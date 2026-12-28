@@ -165,6 +165,7 @@ class _ReaderStyleSelector extends StatelessWidget
       columns: columns,
       gap: gap,
       swatchSize: _swatchSize,
+      viewport: width,
     );
   }
 
