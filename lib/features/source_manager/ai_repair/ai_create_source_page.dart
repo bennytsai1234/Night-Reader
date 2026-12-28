@@ -25,6 +25,9 @@ import 'repair_runs.dart';
 Future<void> openAiCreateSource(
   BuildContext context, {
   RepairRuns? runs,
+  String? url,
+  String? sample,
+  String? description,
 }) async {
   final repairs = runs ?? RepairRuns.instance;
   final navigator = Navigator.of(context);
@@ -35,7 +38,14 @@ Future<void> openAiCreateSource(
   }
   if (!canAiCreateSource()) return;
   await navigator.push(
-    MaterialPageRoute<void>(builder: (_) => AiCreateSourcePage(runs: runs)),
+    MaterialPageRoute<void>(
+      builder: (_) => AiCreateSourcePage(
+        runs: runs,
+        url: url,
+        sample: sample,
+        description: description,
+      ),
+    ),
   );
 }
 
@@ -60,7 +70,19 @@ String? aiCreateUrl(String text) {
 /// AI 建立書源的輸入頁：網址與選填
 /// 的樣本書名，按「開始建立」換成建立的頁面（[AiRepairPage]）。
 class AiCreateSourcePage extends StatefulWidget {
-  const AiCreateSourcePage({super.key, this.settings, this.runs, this.sources});
+  const AiCreateSourcePage({
+    super.key,
+    this.settings,
+    this.runs,
+    this.sources,
+    this.url,
+    this.sample,
+    this.description,
+  });
+
+  final String? url;
+  final String? sample;
+  final String? description;
 
   final AiRepairSettings? settings;
   final RepairRuns? runs;
@@ -84,6 +106,8 @@ class _AiCreateSourcePageState extends State<AiCreateSourcePage> {
   @override
   void initState() {
     super.initState();
+    _url.text = widget.url ?? '';
+    _title.text = widget.sample ?? '';
     _url.addListener(_redraw);
     _title.addListener(_redraw);
     BackgroundWork.instance.addListener(_redraw);
@@ -154,6 +178,7 @@ class _AiCreateSourcePageState extends State<AiCreateSourcePage> {
         service: service,
         create: (url: url, sampleTitle: _title.text.trim()),
       );
+      session.job.request = widget.description;
       final run = SingleRepairRun(session);
       if (!_runs.adopt(run)) {
         run
@@ -214,6 +239,13 @@ class _AiCreateSourcePageState extends State<AiCreateSourcePage> {
         children: [
           GroupedSection(
             children: [
+              if (widget.description case final description?)
+                GroupedRow(
+                  title: description,
+                  translateTitle: false,
+                  showChevron: false,
+                  maxTitleLines: 5,
+                ),
               GroupedTextFieldRow(
                 controller: _url,
                 hintText: '網站網址',

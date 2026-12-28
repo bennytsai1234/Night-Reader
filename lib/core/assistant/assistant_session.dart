@@ -7,6 +7,7 @@ import 'package:night_reader/core/ai_repair/agent_loop.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/core/network/secret_text.dart';
+import 'package:night_reader/core/diagnostics/crash_trail.dart';
 
 import 'assistant_action.dart';
 import 'assistant_history.dart';
@@ -22,6 +23,11 @@ final class AssistantSession {
   CancelToken? _active;
   bool _applying = false;
   bool get busy => _active != null;
+  bool get canCancel => busy && !_applying;
+  static final _privateField = RegExp(
+    r'(密碼|密码|金鑰|密钥|同步帳號|同步账号|登入資料|登录资料|api[_ -]?key|password|token)\s*[:：=是]\s*\S+',
+    caseSensitive: false,
+  );
   void cancel() {
     if (!_applying) _active?.cancel();
   }
@@ -31,10 +37,14 @@ final class AssistantSession {
     required AiService service,
     required AssistantConfirm confirm,
     AiChatClient? client,
+    Future<String?> Function(AssistantHandoff task)? handoff,
     void Function()? changed,
   }) async {
     if (busy || text.trim().isEmpty) {
       return const AssistantResult.stopped('沒有送出');
+    }
+    if (_privateField.hasMatch(text) || CrashTrail.redact(text) != text) {
+      return const AssistantResult.stopped('請移除帳密或登入資料再送出');
     }
     final token = _active = CancelToken();
     final stamp = sha256
@@ -91,7 +101,13 @@ final class AssistantSession {
         }
         if (token.isCancelled) return const AssistantResult.stopped('已停止');
         _applying = true;
-        return await plan.apply();
+        changed?.call();
+        final result = await plan.apply();
+        if (result.handoff case final job? when handoff != null) {
+          final error = await handoff(job);
+          if (error != null) return AssistantResult.stopped(error);
+        }
+        return result;
       }
 
       AssistantResult result;

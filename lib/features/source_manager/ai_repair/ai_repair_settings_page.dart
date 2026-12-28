@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:night_reader/features/assistant/assistant_page.dart';
 import 'package:night_reader/core/ai_repair/ai_connection_check.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
@@ -15,6 +16,14 @@ import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 /// 「會送出什麼」面板：與 `PRIVACY.md`、App 的「隱私說明」同一件事
 /// （ADR 0054、0060、0082、0091），依 AI 功能說明。
 const List<HelpSection> aiSentSections = [
+  (
+    heading: '在「對話助手」按「送出」時送出',
+    items: [
+      '這次與先前的要求、處理結果摘要，以及查詢的設定值',
+      '書架上的書名、作者和正文不會自動送出。請勿在要求裡填入帳密。',
+      '交給其他 AI 任務時，會帶入這次的描述，按各任務的範圍送出。',
+    ],
+  ),
   (
     heading: '按「AI 修復」或「修復異常書源」時送出',
     items: [
@@ -157,6 +166,25 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
 
   void _say(String message) {
     AppNotice.of(context).show(message);
+  }
+
+  bool _openingAssistant = false;
+
+  Future<void> _openAssistant() async {
+    if (_openingAssistant) return;
+    _openingAssistant = true;
+    FocusScope.of(context).unfocus();
+    try {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => AssistantPage(settings: _settings),
+        ),
+      );
+      final concurrency = await _settings.concurrency();
+      if (mounted) setState(() => _concurrency = concurrency);
+    } finally {
+      _openingAssistant = false;
+    }
   }
 
   /// 思考程度：低的回得快、可能比較常走錯方向；服務預設不送這個參數。
@@ -430,6 +458,8 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
           ),
           GroupedSection(
             children: [
+              if (_url.text.trim().isNotEmpty && _model.isNotEmpty)
+                GroupedRow(title: '對話助手', onTap: _openAssistant),
               GroupedHelpRow(title: '會送出什麼', sections: aiSentSections),
             ],
           ),

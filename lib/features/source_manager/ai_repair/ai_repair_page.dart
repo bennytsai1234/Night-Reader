@@ -34,6 +34,7 @@ import 'package:night_reader/core/chinese/ui_language.dart';
 Future<void> openAiRepair(
   BuildContext context,
   BookSource source, {
+  String? description,
   AiRepairSettings? settings,
   RepairRuns? runs,
   AiRepairSession Function(BookSource source)? clipboardSession,
@@ -87,6 +88,7 @@ Future<void> openAiRepair(
     return;
   }
   final session = AiRepairSession(source: source, service: service);
+  session.job.request = description;
   final run = SingleRepairRun(session);
   if (!repairs.adopt(run)) {
     run.disposeWork();

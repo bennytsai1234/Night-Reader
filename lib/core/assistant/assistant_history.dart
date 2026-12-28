@@ -4,6 +4,7 @@ import 'dart:isolate';
 
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:synchronized/synchronized.dart';
 
 import 'assistant_action.dart';
 
@@ -13,6 +14,9 @@ typedef AssistantTurn = ({String request, String answer, String receipt});
 final class AssistantHistory {
   AssistantHistory(this._file);
   final File _file;
+  // 復原提示和下一輪會同時在場，避免兩次存檔或清除交錯。
+  final _writes = Lock();
+  int _generation = 0;
   final turns = <AssistantTurn>[];
   String? serviceStamp;
 
@@ -74,6 +78,7 @@ final class AssistantHistory {
       receipt: result.receipt,
     );
     await _save();
+    final generation = _generation;
     final undo = result.undo;
     if (undo == null) return result;
     return AssistantResult(
@@ -81,7 +86,7 @@ final class AssistantHistory {
       receipt: result.receipt,
       undo: () async {
         await undo();
-        if (turns.length <= index || turns[index].request != request) return;
+        if (generation != _generation || turns.length <= index) return;
         turns[index] = (
           request: request,
           answer: '${result.message}（已復原）',
@@ -92,24 +97,30 @@ final class AssistantHistory {
     );
   }
 
-  Future<void> _save() async {
-    final data = {
-      'stamp': serviceStamp,
-      'turns': [
-        for (final t in turns) [t.request, t.answer, t.receipt],
-      ],
-    };
-    final text = await Isolate.run(() => jsonEncode(data));
+  // 只把文字交給背景處理。排隊中的寫入會持有尚未完成的工作，不能一起傳。
+  static Future<String> _encode(String? stamp, List<AssistantTurn> entries) =>
+      Isolate.run(
+        () => jsonEncode({
+          'stamp': stamp,
+          'turns': [
+            for (final t in entries) [t.request, t.answer, t.receipt],
+          ],
+        }),
+      );
+
+  Future<void> _save() => _writes.synchronized(() async {
+    final text = await _encode(serviceStamp, turns);
     final tmp = File('${_file.path}.tmp');
     await tmp.writeAsString(text, flush: true);
     await tmp.rename(_file.path);
-  }
+  });
 
-  Future<void> clear() async {
+  Future<void> clear() => _writes.synchronized(() async {
     for (final file in [_file, File('${_file.path}.tmp')]) {
       if (await file.exists()) await file.delete();
     }
+    _generation++;
     turns.clear();
     serviceStamp = null;
-  }
+  });
 }

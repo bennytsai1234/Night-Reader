@@ -1,0 +1,206 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
+import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
+import 'package:night_reader/core/assistant/assistant_action.dart';
+import 'package:night_reader/core/assistant/assistant_history.dart';
+import 'package:night_reader/core/assistant/assistant_preference.dart';
+import 'package:night_reader/core/assistant/assistant_session.dart';
+import 'package:night_reader/features/assistant/assistant_page.dart';
+import 'package:night_reader/features/reader/features/settings/reader_prefs_repository.dart';
+import 'package:night_reader/features/search/ai_find/ai_find_page.dart';
+import 'package:night_reader/features/source_manager/ai_repair/ai_create_source_page.dart';
+import 'package:night_reader/features/source_manager/ai_repair/ai_repair_settings_page.dart';
+import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class PageService extends Fake implements AiChatClient {
+  String tool = 'setting';
+  Map<String, String> args = {'name': '正文字號', 'value': '20'};
+  @override
+  Future<AiReply> complete(
+    List<AiMessage> messages, {
+    List<AiTool> tools = const [],
+    CancelToken? cancelToken,
+    AiCallLimits? limits,
+  }) async => AiReply(
+    content: '',
+    toolCalls: [AiToolCall(id: '1', name: tool, arguments: jsonEncode(args))],
+  );
+}
+
+Future<void> waitForChat(WidgetTester tester, bool Function() ready) async {
+  final elapsed = Stopwatch()..start();
+  while (!ready() && elapsed.elapsed < const Duration(seconds: 10)) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 5)),
+    );
+    await tester.pump(const Duration(milliseconds: 10));
+  }
+  expect(ready(), isTrue);
+  await tester.pumpAndSettle();
+}
+
+Future<AssistantSession> openChat(
+  WidgetTester tester,
+  ThemeData theme,
+  PageService client, {
+  double scale = 1,
+}) async {
+  final dir = Directory.systemTemp.createTempSync('assistant-page-');
+  addTearDown(() => dir.deleteSync(recursive: true));
+  SharedPreferences.setMockInitialValues({
+    ReaderSettings.fontSize.key: 18.0,
+    aiFindDescriptionKey: '原本的草稿',
+  });
+  final prefs = await SharedPreferences.getInstance();
+  final settings = AiRepairSettings(prefs);
+  await settings.save((
+    baseUrl: 'https://ai.example.com',
+    apiKey: '',
+    model: 'reader',
+    effort: '',
+  ));
+  final session = AssistantSession(
+    AssistantHistory(File('${dir.path}/assistant.json')),
+    [
+      ...preferenceActions([
+        AssistantPreference<double>(
+          ReaderSettings.fontSize.key,
+          '正文字號',
+          () => ReaderSettings.fontSize.read(prefs),
+          (v) => const ReaderPrefsRepository().save(ReaderSettings.fontSize, v),
+          numberRange(14.0, 40.0, 0.5),
+        ),
+      ]),
+      ...assistantHandoffs({AssistantTask.find, AssistantTask.create}),
+    ],
+  );
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: theme,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(scale)),
+        child: child!,
+      ),
+      home: AssistantPage(settings: settings, client: client, session: session),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return session;
+}
+
+Future<void> submit(
+  WidgetTester tester,
+  AssistantSession session,
+  String text,
+) async {
+  final index = session.history.turns.length;
+  await tester.enterText(find.byType(EditableText), text);
+  await tester.pump();
+  await tester.tap(find.text('送出'));
+  await waitForChat(
+    tester,
+    () => !session.busy && session.history.turns.length > index,
+  );
+}
+
+void main() {
+  final theme = buildAppTheme(AppStyle.kraft, Brightness.light);
+  testWidgets('服務頁填妥服務才顯示對話入口，沒有設定可從對話回服務頁', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final settings = AiRepairSettings(await SharedPreferences.getInstance());
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: theme,
+        home: AiRepairSettingsPage(settings: settings),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('對話助手'), findsNothing);
+    await settings.save((
+      baseUrl: 'https://ai.test',
+      apiKey: '',
+      model: 'demo',
+      effort: '',
+    ));
+    await tester.pumpWidget(
+      MaterialApp(
+        key: UniqueKey(),
+        theme: theme,
+        home: AiRepairSettingsPage(settings: settings),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('對話助手'));
+    await waitForChat(tester, () => find.text('送出').evaluate().isNotEmpty);
+    expect(find.byType(AssistantPage), findsOneWidget);
+    await settings.save((baseUrl: '', apiKey: '', model: '', effort: ''));
+    await tester.enterText(find.byType(EditableText).last, '開書');
+    await tester.pump();
+    await tester.tap(find.text('送出'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AiRepairSettingsPage), findsOneWidget);
+  });
+
+  testWidgets('送出後可以按提示復原，清除對話需確認', (tester) async {
+    final session = await openChat(tester, theme, PageService());
+    await submit(tester, session, '把正文字號改成 20');
+    expect(find.text('正文字號：18 → 20'), findsOneWidget);
+    await tester.tap(find.text('復原'));
+    await waitForChat(
+      tester,
+      () => find.textContaining('已復原').evaluate().isNotEmpty,
+    );
+    await tester.tap(find.byTooltip('清除對話'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('無法復原'), findsWidgets);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(session.history.turns, isNotEmpty);
+    await tester.tap(find.byTooltip('清除對話'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('清除對話').last);
+    await waitForChat(tester, () => session.history.turns.isEmpty);
+    expect(find.textContaining('已復原'), findsNothing);
+  });
+
+  testWidgets('窄螢幕大字級，交給找書時保留另一份草稿，建立書源會帶入網址和樣本', (tester) async {
+    tester.view.physicalSize = const Size(375, 812);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final client = PageService()
+      ..tool = 'handoff_find'
+      ..args = {'description': '想讀海邊的故事'};
+    final session = await openChat(tester, theme, client, scale: 2);
+    await submit(tester, session, '找書');
+    expect(find.byType(AiFindPage), findsOneWidget);
+    expect(find.text('想讀海邊的故事'), findsOneWidget);
+    await tester.enterText(find.byType(EditableText), '換一個條件');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(
+      (await SharedPreferences.getInstance()).getString(aiFindDescriptionKey),
+      '原本的草稿',
+    );
+    client
+      ..tool = 'handoff_create'
+      ..args = {
+        'description': '用這本書當樣本',
+        'url': 'https://demo.test',
+        'sample': '海風',
+      };
+    await submit(tester, session, '建立書源');
+    expect(find.byType(AiCreateSourcePage), findsOneWidget);
+    expect(find.text('海風'), findsOneWidget);
+    expect(find.text('https://demo.test'), findsOneWidget);
+    expect(find.text('用這本書當樣本'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}

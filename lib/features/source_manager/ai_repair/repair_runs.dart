@@ -743,6 +743,7 @@ class SingleRepairRun extends RepairRun {
     _file.save(
       jsonEncode({
         'version': _repairProgressVersion,
+        'request': ?_session.job.request,
         if (create == null) ...{
           'kind': 'single',
           'url': sourceUrl,
@@ -790,6 +791,7 @@ class SingleRepairRun extends RepairRun {
     _next = create == null
         ? await _reopen(sourceUrl)
         : await _reopenCreate(create);
+    _next?.job.request = _session.job.request;
     return _next != null;
   }
 
@@ -920,6 +922,9 @@ Future<void> restorePausedRepair({
           work: work,
         );
       }
+    }
+    if (run is SingleRepairRun && json is Map && json['request'] is String) {
+      run.session.job.request = json['request'] as String;
     }
   } on FormatException catch (error) {
     AppLog.w('restorePausedRepair: 讀不出來：$error');

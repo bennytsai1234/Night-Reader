@@ -46,6 +46,9 @@ class AiRepairJob {
 
   /// 從空白建立書源時使用者貼的網址與樣本書名；修書源是 null。
   final AiCreateRequest? create;
+
+  /// 讀者透過對話助手交來的單次要求，不改日後的偏好。
+  String? request;
   final List<AiRepairStep> steps = [];
   AiRepairOutcome? outcome;
 

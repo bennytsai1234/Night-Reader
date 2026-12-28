@@ -250,6 +250,20 @@ void main() {
     expect(session.busy, isFalse);
   });
 
+  test('輸入含登入標頭、網址帳密或金鑰欄位時不存檔也不連線', () async {
+    final ai = _Service([]);
+    for (final text in [
+      'Cookie: abc',
+      'https://name:abc@demo.test',
+      '金鑰：abc',
+      'password=xyz',
+    ]) {
+      expect((await send(text, ai)).message, contains('移除帳密'));
+    }
+    expect(ai.prompts, isEmpty);
+    expect(await file.exists(), isFalse);
+  });
+
   test('換服務需同意，拒絕後不傳舊對話，金鑰不出現在對話與存檔', () async {
     final ai = _Service([
       call('setting', {'name': '正文字號'}),

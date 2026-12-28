@@ -169,6 +169,16 @@ final class RepairAgent implements AgentTask<AiRepairCommand> {
 
   @override
   List<AiMessage> opening() {
+    final messages = _opening();
+    final request = _job.request;
+    if (request == null || request.isEmpty) return messages;
+    return [
+      ...messages.take(messages.length - 1),
+      AiMessage.user('${messages.last.content}\n\n# 讀者這次的要求\n$request'),
+    ];
+  }
+
+  List<AiMessage> _opening() {
     final mixed = _openingMixed ??= _answers.record(
       '$_checkResult\n${_firstProbe.requests.join('\n')}',
     );

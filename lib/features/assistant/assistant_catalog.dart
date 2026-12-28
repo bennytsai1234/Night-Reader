@@ -24,9 +24,14 @@ List<AssistantAction> assistantCatalog({
   ...AssistantShelf(shelf).actions,
   ...assistantRules(getIt<ReplaceRuleDao>()),
   ...assistantHandoffs(handoffs),
-  AssistantAction('reply', '回答問題或請讀者補充，沒有執行操作', {
-    'message': '繁體中文簡短回覆',
-  }, (args) => AssistantPlan.answer(AssistantResult.stopped(args['message']!))),
+  AssistantAction(
+    'reply',
+    '回答問題或請讀者補充，沒有執行操作',
+    {'message': '繁體中文簡短回覆'},
+    (args) => AssistantPlan.answer(
+      AssistantResult(args['message']!, receipt: args['message']!),
+    ),
+  ),
 ];
 
 List<AssistantAction> assistantRules(ReplaceRuleDao dao) {
