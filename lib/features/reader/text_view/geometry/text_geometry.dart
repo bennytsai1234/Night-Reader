@@ -9,6 +9,7 @@ import 'package:night_reader/features/reader/session/reader_location.dart';
 
 import '../core/text_view_types.dart';
 import '../measure/document_index.dart';
+import '../overlay/punctuation_gaps.dart';
 import '../overlay/selection_service.dart';
 import '../paragraph/paragraph_cache.dart';
 
@@ -21,6 +22,7 @@ int indentCharsFor(ChapterBlock block, ReaderLayoutSpec spec) {
 typedef _LineBoxMemo = ({
   ChapterBlocks blocks,
   ChapterTextRange range,
+  bool snug,
   int revision,
   List<LineBox> boxes,
 });
@@ -114,12 +116,14 @@ final class TextGeometry {
       lineBoxesChecked(chapterIndex, start, end).boxes;
 
   /// 同 [lineBoxes]，另外回傳範圍內的 block 是不是都排好了（沒排好的那幾
-  /// 塊沒有框）；要把結果記下來的呼叫端只在排齊時記。
+  /// 塊沒有框）；要把結果記下來的呼叫端只在排齊時記。[snug] 時頭尾是標點的
+  /// 照字墨收（[kPunctuationGaps]），不留字格裡的空白。
   ({List<LineBox> boxes, bool complete}) lineBoxesChecked(
     int chapterIndex,
     int start,
-    int end,
-  ) {
+    int end, {
+    bool snug = false,
+  }) {
     final blocks = _blocksOf(chapterIndex);
     if (blocks == null) return (boxes: const <LineBox>[], complete: false);
     final range = ChapterTextRange(math.max(0, start), math.max(0, end));
@@ -128,6 +132,7 @@ final class TextGeometry {
     if (memo != null &&
         identical(memo.blocks, blocks) &&
         memo.range == range &&
+        memo.snug == snug &&
         memo.revision == _documentIndex.revisionNumber) {
       return (boxes: memo.boxes, complete: true);
     }
@@ -150,12 +155,15 @@ final class TextGeometry {
       final block = blockList[index];
       if (block.charRange.start >= range.end) break;
       if (!block.charRange.intersects(range)) continue;
-      if (!_addBlockBoxes(result, blocks, block, range)) complete = false;
+      if (!_addBlockBoxes(result, blocks, block, range, snug: snug)) {
+        complete = false;
+      }
     }
     _lineBoxMemo = complete
         ? (
             blocks: blocks,
             range: range,
+            snug: snug,
             revision: _documentIndex.revisionNumber,
             boxes: result,
           )
@@ -166,13 +174,14 @@ final class TextGeometry {
   /// [start, end) 落在文件座標 [top, bottom) 之間的字形範圍，每條視覺行
   /// 一個框，只含這段高度裡的行；不記結果。選取跨好幾屏時只畫看得到的
   /// 那一段：畫面外的段落排版可能已經丟掉，照 [lineBoxes] 算出的頭尾不一
-  /// 定是真的頭尾。
+  /// 定是真的頭尾。[snug] 同 [lineBoxesChecked]。
   List<LineBox> lineBoxesWithin(
     int chapterIndex,
     int start,
     int end, {
     required double top,
     required double bottom,
+    bool snug = false,
   }) {
     final blocks = _blocksOf(chapterIndex);
     final range = ChapterTextRange(math.max(0, start), math.max(0, end));
@@ -185,7 +194,7 @@ final class TextGeometry {
       }
       final block = blocks.blocks[key.blockIndex];
       if (!block.charRange.intersects(range)) continue;
-      _addBlockBoxes(result, blocks, block, range);
+      _addBlockBoxes(result, blocks, block, range, snug: snug);
     }
     result.removeWhere((box) => box.bottom <= top || box.top >= bottom);
     return result;
@@ -197,21 +206,29 @@ final class TextGeometry {
     List<LineBox> result,
     ChapterBlocks blocks,
     ChapterBlock block,
-    ChapterTextRange range,
-  ) {
+    ChapterTextRange range, {
+    required bool snug,
+  }) {
     final top = _documentIndex.topOf(block.key);
     final boxes = top == null
         ? null
         : _blockLocalBoxesForRange(blocks, block, range);
     if (top == null || boxes == null) return false;
     final paintLeft = _layoutSpec().textPaddingLeft;
-    for (final box in boxes) {
+    final gaps = snug
+        ? _punctuationGapsAt(blocks, block, range)
+        : (left: 0.0, right: 0.0);
+    for (final (index, box) in boxes.indexed) {
+      var left = paintLeft + box.left;
+      var right = paintLeft + box.right;
+      if (index == 0) left = math.min(right, left + gaps.left);
+      if (index == boxes.length - 1) right = math.max(left, right - gaps.right);
       addLine(
         result,
         LineBox(
-          left: paintLeft + box.left,
+          left: left,
           top: top + box.top,
-          right: paintLeft + box.right,
+          right: right,
           bottom: top + box.bottom,
         ),
       );
@@ -257,6 +274,32 @@ final class TextGeometry {
         ),
       );
     }
+  }
+
+  /// [range] 的頭、尾落在 [block] 裡而且是標點時，那一個字字格裡空出的寬。
+  ({double left, double right}) _punctuationGapsAt(
+    ChapterBlocks blocks,
+    ChapterBlock block,
+    ChapterTextRange range,
+  ) {
+    final style = _layoutSpec().style;
+    final em = block.isTitle ? style.titleFontSize : style.fontSize;
+    final text = blocks.displayText;
+    double gapAt(
+      int offset,
+      double Function(({double left, double right}) gaps) side,
+    ) {
+      if (!block.charRange.containsOffset(offset) || offset >= text.length) {
+        return 0;
+      }
+      final gaps = kPunctuationGaps[text.codeUnitAt(offset)];
+      return gaps == null ? 0 : side(gaps) * em;
+    }
+
+    return (
+      left: gapAt(range.start, (gaps) => gaps.left),
+      right: gapAt(range.end - 1, (gaps) => gaps.right),
+    );
   }
 
   /// [start, end) 在正文上佔的上下範圍；左右不用，固定為 0。範圍內的

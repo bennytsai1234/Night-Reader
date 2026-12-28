@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/features/reader/features/tts/tts_settings_notice.dart';
@@ -9,6 +10,9 @@ import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/playback/tts_service.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_sheet.dart';
 import 'package:night_reader/features/reader/features/settings/reader_highlight_style.dart';
+import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
+import 'package:night_reader/features/reader/text_view/overlay/mark_shape.dart';
+import 'package:night_reader/features/reader/text_view/overlay/punctuation_gaps.dart';
 import 'package:night_reader/features/reader/features/settings/reader_settings_controller.dart';
 import 'package:night_reader/core/playback/sleep_timer.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
@@ -298,15 +302,9 @@ class _HighlightPreview extends StatelessWidget {
   static const textStyle = TextStyle(fontSize: 17, height: 1.6);
   static const padding = EdgeInsets.all(AppSpacing.lg);
 
-  /// 範例文字，中間那一句套 [highlight]；骨架照同一段排。
-  static TextSpan span(TextStyle style, {TextStyle? highlight}) => TextSpan(
-    style: style,
-    children: [
-      const TextSpan(text: before),
-      TextSpan(text: sentence, style: highlight),
-      const TextSpan(text: after),
-    ],
-  );
+  /// 範例文字；骨架照同一段排。
+  static TextSpan span(TextStyle style) =>
+      TextSpan(style: style, text: '$before$sentence$after');
 
   @override
   Widget build(BuildContext context) {
@@ -318,18 +316,121 @@ class _HighlightPreview extends StatelessWidget {
         color: palette.readerBackground,
         borderRadius: AppRadius.cardMd,
       ),
-      child: UiText.rich(
-        span(
-          textStyle.copyWith(color: palette.readerText),
-          highlight: TextStyle(
-            background: Paint()
-              ..color = settings.highlightColor
-                  .resolve(palette)
-                  .withValues(alpha: strength),
-          ),
-        ),
+      child: _SentenceBehind(
+        start: before.length,
+        end: before.length + sentence.length,
+        color: settings.highlightColor
+            .resolve(palette)
+            .withValues(alpha: strength),
+        child: UiText.rich(span(textStyle.copyWith(color: palette.readerText))),
       ),
     );
+  }
+}
+
+/// 在 [child] 那段字的 [start, end) 底下鋪高亮，和正文同一種畫法
+/// （[MarkShape]），調的深淺就是正文上看到的。
+class _SentenceBehind extends SingleChildRenderObjectWidget {
+  const _SentenceBehind({
+    required this.start,
+    required this.end,
+    required this.color,
+    required Widget super.child,
+  });
+
+  final int start;
+  final int end;
+  final Color color;
+
+  @override
+  _RenderSentenceBehind createRenderObject(BuildContext context) =>
+      _RenderSentenceBehind(start, end, color);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderSentenceBehind renderObject,
+  ) => renderObject.update(start, end, color);
+}
+
+class _RenderSentenceBehind extends RenderProxyBox {
+  _RenderSentenceBehind(this._start, this._end, this._color);
+
+  int _start;
+  int _end;
+  Color _color;
+
+  void update(int start, int end, Color color) {
+    if (start == _start && end == _end && color == _color) return;
+    _start = start;
+    _end = end;
+    _color = color;
+    markNeedsPaint();
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (_paragraphIn(this) case final paragraph?) {
+      final lines = _linesOf(paragraph);
+      final toThis = paragraph.getTransformTo(this);
+      final path = MarkShape.pathOf(MarkShape.rowsOf(lines));
+      context.canvas.drawPath(
+        path.transform(toThis.storage).shift(offset),
+        Paint()..color = _color,
+      );
+    }
+    super.paint(context, offset);
+  }
+
+  List<LineBox> _linesOf(RenderParagraph paragraph) {
+    final lines = <LineBox>[];
+    final boxes = paragraph.getBoxesForSelection(
+      TextSelection(baseOffset: _start, extentOffset: _end),
+    );
+    for (final box in boxes) {
+      // 標點和漢字是不同的字型，同一行分成好幾個高度不同的框。
+      final last = lines.isEmpty ? null : lines.last;
+      if (last != null && box.left >= last.right - 0.5) {
+        lines.last = LineBox(
+          left: last.left,
+          top: math.min(last.top, box.top),
+          right: box.right,
+          bottom: math.max(last.bottom, box.bottom),
+        );
+      } else {
+        lines.add(
+          LineBox(
+            left: box.left,
+            top: box.top,
+            right: box.right,
+            bottom: box.bottom,
+          ),
+        );
+      }
+    }
+    // 句尾的標點照字墨收，同正文。
+    final text = paragraph.text.toPlainText();
+    final gap = kPunctuationGaps[text.codeUnitAt(_end - 1)]?.right ?? 0;
+    if (lines.isNotEmpty && gap > 0) {
+      final last = lines.last;
+      final em = paragraph.textScaler.scale(
+        paragraph.text.style?.fontSize ?? _HighlightPreview.textStyle.fontSize!,
+      );
+      lines.last = LineBox(
+        left: last.left,
+        top: last.top,
+        right: math.max(last.left, last.right - gap * em),
+        bottom: last.bottom,
+      );
+    }
+    return lines;
+  }
+
+  static RenderParagraph? _paragraphIn(RenderObject node) {
+    if (node is RenderParagraph) return node;
+    RenderParagraph? found;
+    node.visitChildren((child) => found ??= _paragraphIn(child));
+    return found;
   }
 }
 
