@@ -31,8 +31,9 @@ abstract final class ChapterBackup {
       await for (final rows in dao.readyBatches(
         shelfOrigins,
         batchBytes: min(partBytes, limits.maxEntryBytes),
+        checkEntrySize: (bytes) => _checkChapter(bytes, limits.maxEntryBytes),
       )) {
-        final parts = await _encodeBatch(rows);
+        final parts = await _encodeBatch(rows, limits.maxEntryBytes);
         for (final chapter in parts) {
           yield chapter;
         }
@@ -44,7 +45,20 @@ abstract final class ChapterBackup {
 
   static Future<List<List<int>>> _encodeBatch(
     List<ReaderChapterContentEntry> rows,
-  ) => Isolate.run(() => _encoded(rows));
+    int limit,
+  ) => Isolate.run(() {
+    final encoder = JsonUtf8Encoder(null, null, 4096);
+    return [
+      for (final row in rows)
+        _ChapterBytes(limit).encode(encoder, row.toJson()),
+    ];
+  });
+
+  static void _checkChapter(int bytes, int limit) {
+    if (bytes + 2 > limit) {
+      throw const ArchiveLimitException('有一章離線正文太大，無法備份');
+    }
+  }
 
   static Future<List<int>> _writeRows(
     Directory folder,
@@ -57,41 +71,51 @@ abstract final class ChapterBackup {
     var count = 0;
     var written = 0;
 
-    Future<void> finishPart() async {
+    Future<void> finishPart({List<int>? longChapter}) async {
       buffer.addByte(0x5d); // ]
-      written += buffer.length;
+      written += buffer.length + (longChapter?.length ?? 0);
       if (written > limits.maxTotalBytes ||
           counts.length >= limits.maxEntries) {
         throw const ArchiveLimitException('離線正文太多，無法放入同一份備份');
       }
       final file = File(p.join(folder.path, partName(counts.length)));
       await file.parent.create(recursive: true);
-      await file.writeAsBytes(buffer.takeBytes());
-      counts.add(count);
+      if (longChapter == null) {
+        await file.writeAsBytes(buffer.takeBytes());
+        counts.add(count);
+      } else {
+        // 單章已經大過一批，直接寫在括號中間，避免再複製一整章。
+        final output = await file.open(mode: FileMode.write);
+        try {
+          await output.writeByte(0x5b);
+          await output.writeFrom(longChapter);
+          await output.writeByte(0x5d);
+        } finally {
+          await output.close();
+        }
+        counts.add(1);
+      }
       buffer = BytesBuilder(copy: false)..addByte(0x5b);
       count = 0;
     }
 
     await for (final chapter in chapters) {
       // 加上逗號及結尾。特別長的單章獨立放，仍受還原的單項上限保護。
-      if (chapter.length + 2 > limits.maxEntryBytes) {
-        throw const ArchiveLimitException('有一章離線正文太大，無法備份');
-      }
+      _checkChapter(chapter.length, limits.maxEntryBytes);
       if (count >= 2048 ||
           (count != 0 && buffer.length + chapter.length + 2 > target)) {
         await finishPart();
+      }
+      if (chapter.length + 2 > target) {
+        await finishPart(longChapter: chapter);
+        continue;
       }
       if (count > 0) buffer.addByte(0x2c); // ,
       buffer.add(chapter);
       count++;
     }
-    await finishPart();
+    if (count > 0 || counts.isEmpty) await finishPart();
     return counts;
-  }
-
-  static List<List<int>> _encoded(List<ReaderChapterContentEntry> rows) {
-    final encoder = JsonUtf8Encoder();
-    return [for (final row in rows) encoder.convert(row.toJson())];
   }
 
   /// 舊版的單一大清單先在背景切開。只複製原始資料，不用備份帶來的路徑。
@@ -189,4 +213,42 @@ abstract final class ChapterBackup {
     }
     return decoded;
   }
+}
+
+/// 跳脫字元可能讓單章放大數倍。普通章節一次編完，超過一批時只數剩餘
+/// 位元組，確定放得下才照實際長度配置一次，避免在拒絕前就耗盡記憶體。
+final class _ChapterBytes implements Sink<List<int>> {
+  _ChapterBytes(this.limit);
+  final int limit;
+  final _short = BytesBuilder(copy: false);
+  int _length = 0;
+  Uint8List? _output;
+
+  Uint8List encode(JsonUtf8Encoder encoder, Map<String, dynamic> row) {
+    void write() => encoder.startChunkedConversion(this)
+      ..add(row)
+      ..close();
+    write();
+    if (_length <= ChapterBackup.partBytes) return _short.takeBytes();
+    _short.clear();
+    final result = _output = Uint8List(_length);
+    _length = 0;
+    write();
+    return result;
+  }
+
+  @override
+  void add(List<int> chunk) {
+    final end = _length + chunk.length;
+    ChapterBackup._checkChapter(end, limit);
+    if (_output case final bytes?) {
+      bytes.setRange(_length, end, chunk);
+    } else if (end <= ChapterBackup.partBytes) {
+      _short.add(chunk);
+    }
+    _length = end;
+  }
+
+  @override
+  void close() {}
 }
