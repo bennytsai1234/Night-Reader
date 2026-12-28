@@ -188,7 +188,7 @@ final class ReaderSourceRemedy {
     },
   );
 
-  /// 「更多」的「單章借源」：借目前這一章，借好照目前的位置重排。
+  /// 「進階」的「單章借源」：借目前這一章，借好照目前的位置重排。
   Future<void> borrowCurrentChapter() async {
     final runtime = _host.runtime;
     if (runtime == null || !runtime.state.hasStableWorld) return;

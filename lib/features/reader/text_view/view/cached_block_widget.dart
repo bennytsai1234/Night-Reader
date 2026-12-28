@@ -1,3 +1,5 @@
+import 'dart:ui' show ClipOp;
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter/rendering.dart' show PipelineOwner;
 
@@ -5,6 +7,8 @@ import 'package:night_reader/features/reader/text_view/core/text_view_types.dart
 import 'package:night_reader/features/reader/text_view/illustration/illustration_images.dart';
 import 'package:night_reader/features/reader/text_view/measure/measurement_store.dart';
 import 'package:night_reader/features/reader/text_view/paragraph/paragraph_cache.dart';
+
+import 'repeated_line_fade.dart';
 
 final class CachedBlockWidget extends LeafRenderObjectWidget {
   const CachedBlockWidget({
@@ -14,6 +18,7 @@ final class CachedBlockWidget extends LeafRenderObjectWidget {
     required this.namespace,
     required this.measurementStore,
     required this.paragraphCache,
+    this.lineFade,
     this.textColor = const Color(0xFF000000),
   });
 
@@ -27,6 +32,7 @@ final class CachedBlockWidget extends LeafRenderObjectWidget {
   /// 以 colorFilter tint 舊 Paragraph，待 pump 以新色重建後收斂。
   /// 色不影響幾何——metrics 與 epoch 皆不失效。
   final Color textColor;
+  final RepeatedLineFade? lineFade;
 
   @override
   RenderCachedBlock createRenderObject(BuildContext context) {
@@ -36,6 +42,7 @@ final class CachedBlockWidget extends LeafRenderObjectWidget {
       namespace: namespace,
       measurementStore: measurementStore,
       paragraphCache: paragraphCache,
+      lineFade: lineFade,
       textColor: textColor,
     );
   }
@@ -51,6 +58,7 @@ final class CachedBlockWidget extends LeafRenderObjectWidget {
       ..namespace = namespace
       ..measurementStore = measurementStore
       ..paragraphCache = paragraphCache
+      ..lineFade = lineFade
       ..textColor = textColor;
   }
 }
@@ -63,6 +71,7 @@ final class RenderCachedBlock extends RenderBox {
     required this._measurementStore,
     required this._paragraphCache,
     required this._textColor,
+    this._lineFade,
   });
 
   BlockKey _blockKey;
@@ -71,6 +80,19 @@ final class RenderCachedBlock extends RenderBox {
   MeasurementStore _measurementStore;
   ParagraphCache _paragraphCache;
   Color _textColor;
+  RepeatedLineFade? _lineFade;
+
+  set lineFade(RepeatedLineFade? value) {
+    if (value == _lineFade) return;
+    if (attached) _lineFade?.removeListener(_fadeChanged);
+    _lineFade = value;
+    if (attached) _lineFade?.addListener(_fadeChanged);
+    markNeedsPaint();
+  }
+
+  void _fadeChanged() {
+    if (_lineFade?.bandOf(_blockKey) != null) markNeedsPaint();
+  }
 
   set blockKey(BlockKey value) {
     if (_blockKey == value) return;
@@ -150,11 +172,13 @@ final class RenderCachedBlock extends RenderBox {
   @override
   void attach(PipelineOwner owner) {
     super.attach(owner);
+    _lineFade?.addListener(_fadeChanged);
     _retainParagraph();
   }
 
   @override
   void detach() {
+    _lineFade?.removeListener(_fadeChanged);
     _releaseParagraph();
     super.detach();
   }
@@ -180,18 +204,33 @@ final class RenderCachedBlock extends RenderBox {
     final paragraphOffset = offset - Offset(0, entry.localTop);
     canvas.save();
     canvas.clipRect(offset & size);
-    if (entry.bakedColor == _textColor) {
+    final fade = _lineFade;
+    final band = fade != null && !fade.isCompleted
+        ? fade.bandOf(_blockKey)?.shift(offset)
+        : null;
+    final tint = entry.bakedColor != _textColor;
+    if (tint) {
+      canvas.saveLayer(
+        offset & size,
+        Paint()..colorFilter = ColorFilter.mode(_textColor, BlendMode.srcIn),
+      );
+    }
+    if (band != null) {
+      // 其他行仍直接畫。整段一起進透明圖層再合成，沒淡的行也會有取整色差。
+      canvas.save();
+      canvas.clipRect(band, clipOp: ClipOp.difference, doAntiAlias: false);
       canvas.drawParagraph(entry.paragraph, paragraphOffset);
       canvas.restore();
-      return;
+      canvas.clipRect(band, doAntiAlias: false);
+      canvas.saveLayer(
+        band,
+        Paint()
+          ..color = const Color(0xFF000000).withValues(alpha: fade!.opacity),
+      );
     }
-    // 只在換色過渡時暫時替舊段落套色。
-    canvas.saveLayer(
-      offset & size,
-      Paint()..colorFilter = ColorFilter.mode(_textColor, BlendMode.srcIn),
-    );
     canvas.drawParagraph(entry.paragraph, paragraphOffset);
-    canvas.restore();
+    if (band != null) canvas.restore();
+    if (tint) canvas.restore();
     canvas.restore();
   }
 

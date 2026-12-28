@@ -120,7 +120,7 @@ class TxtParser {
   ].map((rule) => RegExp(rule, multiLine: true)).toList(growable: false);
 
   /// 分章並傳回每章在檔案裡的位元組範圍。[charset] 給了就照它解碼（讀者在
-  /// 「更多」手動指定的編碼）；沒給時照 [EncodingDetect.getEncode] 偵測檔案
+  /// 「進階」手動指定的編碼）；沒給時照 [EncodingDetect.getEncode] 偵測檔案
   /// 開頭。第一個章名之前有字（「前言」）時，前 500 字是這本書的簡介（同
   /// Legado `TextFile`）。超過 [maxBytes] 的檔不讀，丟
   /// [ResourceLimitException]。

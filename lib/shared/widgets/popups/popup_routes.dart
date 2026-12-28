@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/app_scroll_behavior.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 /// 從外層主題算出一層自己的主題：底部面板墊高一階（[sheetThemeOf]）、
@@ -295,8 +296,8 @@ class _SheetDragRelayState extends State<_SheetDragRelay> {
   Widget build(BuildContext context) {
     final behavior = ScrollConfiguration.of(context).copyWith(
       overscroll: false,
-      physics: const ClampingScrollPhysics(
-        parent: RangeMaintainingScrollPhysics(),
+      physics: const ReleaseFlingPhysics(
+        parent: ClampingScrollPhysics(parent: RangeMaintainingScrollPhysics()),
       ),
     );
     final content = ScrollConfiguration(

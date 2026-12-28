@@ -59,6 +59,7 @@ class PreferKey {
   static const String threadCount = 'thread_count';
 
   static const String autoReadSpeed = 'autoReadSpeed';
+  static const String hideUnreadChapterTitles = 'hideUnreadChapterTitles';
   static const String replaceEnableDefault = 'replaceEnableDefault';
 
   /// 背景下載佇列按了「暫停全部」（bool）：重開 App 也照樣停著，按「繼續
@@ -171,6 +172,8 @@ class PreferKey {
 
   /// 翻頁時上一屏留在畫面上的行數。
   static const String readerPageTurnOverlap = 'reader_page_turn_overlap';
+
+  static const String readerFadeRepeatedLines = 'reader_fade_repeated_lines';
 
   /// 翻頁捲動的快慢（`ReaderPageTurnSpeed.name`）。
   static const String readerPageTurnSpeed = 'reader_page_turn_speed';

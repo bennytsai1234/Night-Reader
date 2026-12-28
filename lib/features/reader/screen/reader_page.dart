@@ -546,6 +546,7 @@ class _ReaderPageState extends State<ReaderPage>
           highlightColor: settings.highlightColor.resolve(palette),
           highlightStrength: settings.highlightStrength,
           pageTurnOverlap: settings.pageTurnOverlap,
+          fadeRepeatedLines: settings.fadeRepeatedLines,
           pageTurnDuration: settings.pageTurnSpeed.duration,
           contentSettingsGeneration: settings.contentSettingsGeneration,
           ttsPlaying: _host.tts?.isPlaying ?? false,
@@ -636,14 +637,19 @@ class _ReaderPageState extends State<ReaderPage>
         },
         onExitIntent: _handleExitIntent,
         onSystemBack: _handleSystemBack,
-        onMore: () => unawaited(_menuPages.showMore()),
+        onAddBookmark: _host.bookmarks.available
+            ? () {
+                menu.dismissControls();
+                unawaited(_coordinator.addBookmarkAtTop());
+              }
+            : null,
         onOpenDrawer: _openChapters,
         onTts: () => _menuPages.openPanel(_menuPages.showTts),
         onTimedTts: () => unawaited(_host.tts?.toggleTimed()),
         onInterface: () => _menuPages.openPanel(
           () => ReaderSettingsSheets.showInterfaceSettings(context, settings),
         ),
-        onSettings: () => unawaited(_menuPages.openReadingPreferences()),
+        onAdvanced: () => unawaited(_menuPages.showAdvanced()),
         onAutoPage: _coordinator.toggleAutoPage,
         onToggleDayNight: _toggleDayNight,
         onReplaceRule: () =>
@@ -812,6 +818,10 @@ class _ReaderPageState extends State<ReaderPage>
               bookUrl: widget.book.bookUrl,
               skeletonPages: _host.dependencies.skeletonPages,
               pageTurnOverlap: signals.pageTurnOverlap,
+              fadeRepeatedLines:
+                  signals.fadeRepeatedLines &&
+                  !signals.autoPaging &&
+                  !signals.ttsPlaying,
               pageTurnDuration: signals.pageTurnDuration,
             ),
           ],
@@ -1162,6 +1172,7 @@ typedef _ContentSignals = ({
   Color highlightColor,
   double highlightStrength,
   int pageTurnOverlap,
+  bool fadeRepeatedLines,
   Duration pageTurnDuration,
   int contentSettingsGeneration,
   bool ttsPlaying,

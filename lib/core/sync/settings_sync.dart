@@ -48,6 +48,7 @@ class SettingsSync extends SyncKind {
     PreferKey.hiddenBooks,
     PreferKey.autoRefresh,
     PreferKey.replaceEnableDefault,
+    PreferKey.hideUnreadChapterTitles,
     // 閱讀偏好與排版
     PreferKey.readerFontSize,
     PreferKey.readerTitleFontSize,
@@ -81,6 +82,7 @@ class SettingsSync extends SyncKind {
     PreferKey.readerVolumeKeyPage,
     PreferKey.readerVolumeKeyReversed,
     PreferKey.readerPageTurnOverlap,
+    PreferKey.readerFadeRepeatedLines,
     PreferKey.readerPageTurnSpeed,
     PreferKey.readerAutoPageSpeed,
     PreferKey.readerKeepScreenOn,

@@ -100,12 +100,12 @@ AiChatClient _client(
   String effort = '',
   String baseUrl = 'https://ai.example/v1/',
   String model = 'm',
-}) => AiChatClient((
-  baseUrl: baseUrl,
-  apiKey: apiKey,
-  model: model,
-  effort: effort,
-), dio: Dio()..httpClientAdapter = adapter);
+  String? conversationId,
+}) => AiChatClient(
+  (baseUrl: baseUrl, apiKey: apiKey, model: model, effort: effort),
+  dio: Dio()..httpClientAdapter = adapter,
+  conversationId: conversationId,
+);
 
 void main() {
   test('the endpoint is the base URL plus chat/completions, once', () {
@@ -288,6 +288,56 @@ void main() {
     await _client(service, apiKey: '').complete([const AiMessage.user('hi')]);
 
     expect(service.request!.headers.containsKey('Authorization'), isFalse);
+  });
+
+  test('找書接續時只有支援的端點收到同一個匿名標籤，其他相容服務維持原格式', () async {
+    const tag = '9c05df48-b11f-437c-8854-683adff1f913';
+    for (final base in [
+      'https://opencode.ai/inference/go/openai/v1',
+      'https://openrouter.ai/api/v1',
+      'https://api.openai.com/v1',
+      'https://ai.example/v1',
+    ]) {
+      final service = _Service(
+        200,
+        base.contains('api.openai.com')
+            ? {
+                'output': [
+                  {
+                    'type': 'message',
+                    'role': 'assistant',
+                    'content': [
+                      {'type': 'output_text', 'text': '好'},
+                    ],
+                  },
+                ],
+              }
+            : _okChat('好'),
+      );
+      for (final condition in ['第一次', '接著問']) {
+        await _client(
+          service,
+          baseUrl: base,
+          apiKey: '',
+          conversationId: tag,
+        ).complete([AiMessage.user(condition)]);
+        final request = service.request!;
+        final data = request.data as Map;
+        expect(
+          request.headers['x-opencode-session'],
+          base.contains('opencode.ai') ? 'ses_$tag' : null,
+        );
+        expect(data['session_id'], base.contains('openrouter.ai') ? tag : null);
+        expect(
+          data['prompt_cache_key'],
+          base.contains('api.openai.com') ? tag : null,
+        );
+        if (base.contains('ai.example')) {
+          expect(jsonEncode(data), isNot(contains(tag)));
+          expect(request.headers.toString(), isNot(contains(tag)));
+        }
+      }
+    }
   });
 
   test('OpenCode requests reuse a session within one conversation', () async {

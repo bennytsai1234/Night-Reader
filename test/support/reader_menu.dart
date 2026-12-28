@@ -37,11 +37,8 @@ Future<void> waitForReaderMenu(
   throw StateError('閱讀選單在 100 格內未能${shown ? '展開' : '收起'}');
 }
 
-/// 按閱讀選單的「更多」。
-Future<void> openReaderMore(WidgetTester tester) async {
-  final more = find.byTooltip('更多');
-  await tester.tap(
-    more.evaluate().isNotEmpty ? more.last : find.bySemanticsLabel('更多').last,
-  );
+/// 按閱讀選單的「進階」。
+Future<void> openReaderAdvanced(WidgetTester tester) async {
+  await tester.tap(find.text('進階').last);
   await settle(tester, const Duration(milliseconds: 600));
 }

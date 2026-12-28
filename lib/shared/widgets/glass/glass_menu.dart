@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/app_scroll_behavior.dart';
 import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
@@ -363,7 +364,7 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
           child: ListView(
             padding: EdgeInsets.zero,
             shrinkWrap: true,
-            physics: const ClampingScrollPhysics(),
+            physics: const ReleaseFlingPhysics(parent: ClampingScrollPhysics()),
             children: _buildEntries(context, chrome),
           ),
         ),
