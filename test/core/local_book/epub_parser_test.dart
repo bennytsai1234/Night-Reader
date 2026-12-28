@@ -14,7 +14,9 @@ import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
+import 'package:night_reader/core/local_book/epub_chapter_writer.dart';
 import 'package:night_reader/core/local_book/epub_parser.dart';
+import 'package:night_reader/core/local_book/txt_parser.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
@@ -754,6 +756,321 @@ void main() {
 
     expect(info.chapters.map((c) => c.title), ['序章', '第 2 章']);
     expect(texts, ['序章\n甲', '乙']);
+  });
+
+  test('多檔 EPUB 沒有可用目錄時逐檔取標題，略過空檔也照原本的檔案編號', () async {
+    final docs = {
+      for (var i = 0; i < 100; i++)
+        '$i.xhtml': _xhtml(switch (i % 4) {
+          0 => '<h3>標題 $i</h3><p>內容 $i</p>',
+          1 => '<p>內容 $i</p>',
+          2 => '<p> </p>',
+          _ => '<p>內文 $i</p>',
+        }, title: i % 4 == 3 ? '' : '檔名 $i'),
+    };
+    final path = await write(
+      'many.epub',
+      _simple(docs, [('不存在', 'missing.xhtml')]),
+    );
+    final (info, texts) = await convert(path);
+    expect(info.chapters.map((chapter) => chapter.title), [
+      for (var i = 0; i < 100; i += 4) ...[
+        '標題 $i',
+        '檔名 ${i + 1}',
+        '第 ${i + 4} 章',
+      ],
+    ]);
+    expect(texts, [
+      for (var i = 0; i < 100; i += 4) ...[
+        '標題 $i\n內容 $i',
+        '內容 ${i + 1}',
+        '內文 ${i + 3}',
+      ],
+    ]);
+  });
+
+  test('多檔 EPUB 還沒讀到章末就陸續寫出完整段落，長卷只有第一段是分卷', () {
+    final temp = File(p.join(dir.path, 'partial.txt'));
+    final writer = EpubChapterWriter(temp);
+    addTearDown(writer.close);
+    final line = '字' * 999;
+    final partBytes = utf8.encode('$line\n' * 30).length + 1;
+    for (var i = 1; i <= 120; i++) {
+      writer.add(line);
+      // 整條目錄到最後才知道章名，達到門檻時先寫可確定的部分。
+      if (i == 60) expect(temp.lengthSync(), partBytes);
+      if (i == 120) expect(temp.lengthSync(), partBytes * 3);
+    }
+    writer.finishRange('卷首', isVolume: true);
+    final chapters = writer.finishBook();
+    expect(chapters.map((c) => c.title), [
+      '卷首 (1)',
+      '卷首 (2)',
+      '卷首 (3)',
+      '卷首 (4)',
+    ]);
+    expect(chapters.map((c) => c.isVolume), [true, false, false, false]);
+    expect(chapters.last.end + 1, temp.lengthSync());
+  });
+
+  test('多檔 EPUB 前言的標題很晚才出現，跨檔長章與原來的切點和位元組範圍一致', () async {
+    final lines = [
+      for (var i = 0; i < 220; i++)
+        switch (i) {
+          71 => '第一回 起程 (1)',
+          188 => '第二章 轉折',
+          192 => '第三章 結尾',
+          _ => '${'甲' * 991}😀段落$i',
+        },
+    ];
+    final docs = {
+      for (final (i, line) in lines.indexed)
+        '$i.xhtml': _xhtml('<p>$line</p>', title: i == 160 ? '卷首' : ''),
+      'end.xhtml': _xhtml('<p>最後一行</p><h1 id="end">尾聲</h1><p>完</p>'),
+    };
+    final path = await write(
+      'preface.epub',
+      _simple(docs, [('後記', 'end.xhtml#end')]),
+    );
+    final (info, texts) = await convert(path);
+
+    final plain = [...lines, '最後一行'].join('\n');
+    final spans = TxtParser.splitEpubChapter(plain, '卷首');
+    final expected = [
+      for (final span in spans) plain.substring(span.start, span.end),
+      '尾聲\n完',
+    ];
+    expect(texts, expected);
+    expect(info.chapters.map((c) => c.title), [
+      ...spans.map((s) => s.title),
+      '後記',
+    ]);
+    var offset = 0;
+    for (final (i, chapter) in info.chapters.indexed) {
+      expect(chapter.start, offset);
+      offset += utf8.encode(expected[i]).length;
+      expect(chapter.end, offset);
+      offset++;
+    }
+    final textPath = p.join(dir.path, 'out', 'text.txt');
+    expect(EpubParser.readChapters(textPath), info.chapters);
+    expect(await File(textPath).readAsString(), '${expected.join('\n')}\n');
+  });
+
+  test('多檔 EPUB 同一條目錄跨過插圖、表情與章名時，切點前的圖仍歸前一段', () async {
+    const tag = '<img src="art.png"/>';
+    const marker = '<img src="OEBPS/art.png">';
+    final lead = '甲' * 29998;
+    final body = '乙' * 29998;
+    final path = await write(
+      'images.epub',
+      _simple(
+        {
+          'color.xhtml': _xhtml(tag),
+          'first.xhtml': _xhtml('<p>$lead😀$tag丙</p>'),
+          'body.xhtml': _xhtml('<p>$body</p>'),
+          'blank.xhtml': _xhtml('<p> </p>'),
+          'picture.xhtml': _xhtml(tag),
+          'heading.xhtml': _xhtml('<p>第$tag一回 章名</p>'),
+          'text.xhtml': _xhtml('<p>正文</p>'),
+          'last.xhtml': _xhtml(tag),
+        },
+        [('彩頁', 'color.xhtml'), ('合訂', 'first.xhtml'), ('附圖', 'last.xhtml')],
+      )..['OEBPS/art.png'] = _png,
+    );
+    final (info, texts) = await convert(path);
+    expect(info.chapters.map((c) => c.title), [
+      '合訂 (1)',
+      '合訂 (2)',
+      '合訂 (3)',
+      '第一回 章名',
+    ]);
+    expect(texts, [
+      '$marker\n$lead😀$marker',
+      '丙\n$body',
+      '\n$marker',
+      '\n第$marker一回 章名\n正文\n$marker',
+    ]);
+  });
+
+  test('多檔 EPUB 去圖和頭尾空白後剛好五萬字，保持原章與圖頁', () async {
+    const tag = '<img src="art.png"/>';
+    const marker = '<img src="OEBPS/art.png">';
+    final a = '甲' * 24999;
+    final b = '乙' * 25000;
+    final path = await write(
+      'exact.epub',
+      _simple(
+        {
+          'color.xhtml': _xhtml(tag),
+          'a.xhtml': _xhtml('<p>$tag</p><p>$a</p>'),
+          'b.xhtml': _xhtml('<p>$b</p><p>$tag</p>'),
+        },
+        [('彩頁', 'color.xhtml'), ('合訂', 'a.xhtml')],
+      )..['OEBPS/art.png'] = _png,
+    );
+    final (info, texts) = await convert(path);
+    expect(info.chapters.single.title, '合訂');
+    expect(texts.single, '$marker\n$marker\n$a\n$b\n$marker');
+  });
+
+  test('多檔 EPUB 長章認章名時略過圖檔路徑裡的換行，保留規則不認的空白', () async {
+    final text = 'a' * 25000;
+    final path = await write(
+      'breaks.epub',
+      _simple(
+        {
+          'a.xhtml': _xhtml('<p>$text</p><p><img src="a.png"/>\u0085第一章</p>'),
+          'b.xhtml': _xhtml('<p><img src="b%0Ac.png"/>第二章</p>'),
+          'c.xhtml': _xhtml(
+            '<p><img src="d%E2%80%A8e.png"/>第三章</p><p>$text</p>',
+          ),
+        },
+        [('合訂', 'a.xhtml')],
+      )..addAll({
+        'OEBPS/a.png': _png,
+        'OEBPS/b\nc.png': _png,
+        'OEBPS/d\u2028e.png': _png,
+      }),
+    );
+    final (info, texts) = await convert(path);
+    expect(info.chapters.map((c) => c.title), ['合訂', '第二章', '第三章']);
+    expect(texts, [
+      '$text\n<img src="OEBPS/a.png">\u0085第一章\n<img src="OEBPS/b\nc.png">',
+      '第二章\n<img src="OEBPS/d\u2028e.png">',
+      '第三章\n$text',
+    ]);
+  });
+
+  test('多檔 EPUB 大量圖頁在短章前、長章中與書末都保持原順序', () async {
+    final image = '${'a' * 120}.png';
+    final page = _xhtml('<p>${'<img src="$image"/>' * 24}</p>');
+    final line = '<img src="OEBPS/$image">' * 24;
+    final pictures = List.filled(40, line).join('\n');
+    final text = '字' * 29999;
+    final path = await write(
+      'many-images.epub',
+      _simple(
+        {
+          for (var i = 0; i < 40; i++) 'color$i.xhtml': page,
+          'a.xhtml': _xhtml('<p>開頭</p>'),
+          'b.xhtml': _xhtml('<p>$text</p><p>$text</p>'),
+          for (var i = 0; i < 40; i++) 'mid$i.xhtml': page,
+          'c.xhtml': _xhtml('<p>第二回</p><p>末段</p>'),
+          for (var i = 0; i < 40; i++) 'end$i.xhtml': page,
+        },
+        [
+          ('插圖', 'color0.xhtml'),
+          ('短章', 'a.xhtml'),
+          ('長章', 'b.xhtml'),
+          ('尾圖', 'end0.xhtml'),
+        ],
+      )..['OEBPS/$image'] = _png,
+    );
+    final (info, texts) = await convert(path);
+    expect(info.chapters.map((c) => c.title), [
+      '短章',
+      '長章 (1)',
+      '長章 (2)',
+      '第二回',
+    ]);
+    expect(texts, [
+      '$pictures\n開頭',
+      '$text\n',
+      '$text\n$line',
+      '${pictures.substring(line.length)}\n第二回\n末段\n$pictures',
+    ]);
+    expect(
+      Directory(p.join(dir.path, 'out'))
+          .listSync()
+          .where((f) => f.path.endsWith('.tmp')),
+      isEmpty,
+    );
+  });
+
+  test('多檔 EPUB 轉到最後一個檔才超限，保留舊文字與索引並清掉這次的暫存', () async {
+    final good = await write('good.epub', _noToc());
+    final (old, _) = await convert(good);
+    final out = Directory(p.join(dir.path, 'out'));
+    final file = File(p.join(out.path, 'text.txt'));
+    final before = await file.readAsBytes();
+    final bad = await write(
+      'partial.epub',
+      _simple(
+        {
+          for (var i = 0; i < 8; i++)
+            '$i.xhtml': _xhtml('<p>${'a' * 9000}</p>'),
+          'end.xhtml': _xhtml('<p>${'b' * 20000}</p>'),
+        },
+        [('合訂', '0.xhtml')],
+      ),
+      patch: (bytes) =>
+          patchZipEntry(bytes, 'OEBPS/end.xhtml', uncompressedSize: 10),
+    );
+    await expectLater(
+      EpubParser.convert(
+        bad,
+        file.path,
+        limits: const ArchiveLimit(
+          maxEntryBytes: 12000,
+          maxTotalBytes: 1 << 20,
+        ),
+      ),
+      throwsA(
+        isA<EpubFormatException>().having(
+          (e) => e.message,
+          'message',
+          contains('end.xhtml'),
+        ),
+      ),
+    );
+    expect(await file.readAsBytes(), before);
+    expect(EpubParser.readChapters(file.path), old.chapters);
+    expect(out.listSync().where((f) => f.path.endsWith('.tmp')), isEmpty);
+  });
+
+  test('多檔 EPUB 兩次轉換交錯，一次在圖頁後失敗不會動到另一次的成品', () async {
+    final image = '${'a' * 120}.png';
+    final page = _xhtml('<p>${'<img src="$image"/>' * 24}</p>');
+    final docs = {for (var i = 0; i < 40; i++) '$i.xhtml': page};
+    final bad = await write(
+      'bad.epub',
+      _simple({...docs, 'end.xhtml': _xhtml('<p>${'x' * 20000}</p>')}, [])
+        ..['OEBPS/$image'] = _png,
+      patch: (bytes) =>
+          patchZipEntry(bytes, 'OEBPS/end.xhtml', uncompressedSize: 10),
+    );
+    final good = await write(
+      'valid.epub',
+      _simple({...docs, 'end.xhtml': _xhtml('<p>完成</p>')}, [])
+        ..['OEBPS/$image'] = _png,
+    );
+    final out = Directory(p.join(dir.path, 'out'));
+    final file = File(p.join(out.path, 'text.txt'));
+    final failure = expectLater(
+      EpubParser.convert(
+        bad,
+        file.path,
+        limits: const ArchiveLimit(
+          maxEntryBytes: 12000,
+          maxTotalBytes: 1 << 20,
+        ),
+      ),
+      throwsA(
+        isA<EpubFormatException>().having(
+          (e) => e.message,
+          'message',
+          contains('end.xhtml'),
+        ),
+      ),
+    );
+    final info = await EpubParser.convert(good, file.path);
+    await failure;
+    expect(info.chapters.single.title, '第 41 章');
+    expect(EpubParser.readChapters(file.path), info.chapters);
+    final line = '<img src="OEBPS/$image">' * 24;
+    expect(await file.readAsString(), '${'$line\n' * 40}完成\n');
+    expect(out.listSync().where((f) => f.path.endsWith('.tmp')), isEmpty);
   });
 
   test('目錄太粗、一章超過五萬字時照 TXT 的章名規則再切', () async {
