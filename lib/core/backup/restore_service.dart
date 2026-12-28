@@ -21,6 +21,7 @@ import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
 import 'package:night_reader/core/database/dao/book_group_dao.dart';
+import 'package:night_reader/core/database/dao/read_book_print_dao.dart';
 import 'package:night_reader/core/database/dao/read_record_dao.dart';
 import 'package:night_reader/core/constant/book_type.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -33,6 +34,7 @@ import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/core/models/book/book_group.dart';
 import 'package:uuid/uuid.dart';
 import 'package:night_reader/core/models/download_task.dart';
+import 'package:night_reader/core/models/reading/read_book_print.dart';
 import 'package:night_reader/core/models/reading/read_record.dart';
 import 'package:night_reader/core/models/book/reader_chapter_content.dart';
 import 'package:night_reader/core/database/app_database.dart';
@@ -401,6 +403,7 @@ class RestoreService {
     'bookmarks.json',
     'highlight.json',
     'aiFind.json',
+    'readBookPrint.json',
     'downloadTask.json',
     'downloadTasks.json',
     ...ChapterBackup.names,
@@ -770,6 +773,13 @@ class RestoreService {
           case 'aiFind.json':
             final find = AiFindRecord.fromJson(item);
             if (find.id.isNotEmpty) await _aiFindDao.upsert(find);
+            break;
+          case 'readBookPrint.json':
+            // 兩台各讀過的都留著，同一本合成一筆（ADR 0103）。
+            final print = ReadBookPrint.fromJson(item);
+            if (print.bookName.isNotEmpty) {
+              await getIt<ReadBookPrintDao>().merge(print);
+            }
             break;
           case 'downloadTask.json':
           case 'downloadTasks.json':

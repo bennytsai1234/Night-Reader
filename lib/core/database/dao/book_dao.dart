@@ -432,6 +432,19 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
       toName: next.recordName,
       toAuthor: next.author,
     );
+    await _movePrint(previous, next.name, next.author);
+  }
+
+  /// 開頭指紋跟著 [book] 換到新的書名與作者，之後不會提醒讀者看過自己
+  /// （ADR 0103）。只有小說有指紋。
+  Future<void> _movePrint(Book book, String name, String author) async {
+    if (book.bookKind != BookSourceKind.novel) return;
+    await appDatabase.readBookPrintDao.renameBook(
+      fromName: book.name,
+      fromAuthor: book.author,
+      toName: name,
+      toAuthor: author,
+    );
   }
 
   Future<void> upsertAll(List<Book> bookList) async {
@@ -640,21 +653,24 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
   }
 
   /// 只改書名、作者與類別（另一台改了名或換了類別，同步照著改，ADR 0039、
-  /// 0053）：書的網址、目錄、正文、閱讀進度都不動。
+  /// 0053）：書的網址、目錄、正文、閱讀進度都不動。指紋不同步，在這裡一起改。
   Future<void> renameBook(
     String bookUrl, {
     required String name,
     required String author,
     int? type,
-  }) {
-    return (update(books)..where((t) => t.bookUrl.equals(bookUrl))).write(
+  }) => transaction(() async {
+    final previous = await getByUrl(bookUrl);
+    if (previous == null) return;
+    await (update(books)..where((t) => t.bookUrl.equals(bookUrl))).write(
       BooksCompanion(
         name: Value(name),
         author: Value(author),
         type: type == null ? const Value.absent() : Value(type),
       ),
     );
-  }
+    await _movePrint(previous, name, author);
+  });
 
   /// 書源的類型改了（校驗、手動、同步或重新匯入），目前用它的書跟著換類別
   /// （ADR 0053）。只改類別不同的；閱讀進度、書籤與閱讀統計留在原本那一類。
