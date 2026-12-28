@@ -102,6 +102,19 @@ void main() {
       expect(unevenness(0, shake: .2), lessThan(.1));
     });
 
+    test('密集觸控中有一筆微抖，等速拖動仍照原本的時刻走，放手不丟最後一段', () {
+      final track = _track()
+        ..add(_at(4, 4))
+        ..add(_at(8, 8))
+        ..add(_at(12, 12.3))
+        ..add(_at(16, 16));
+      final move = track.sample(22000)!;
+      expect(move.timeStamp, const Duration(milliseconds: 10));
+      expect(move.position.dy, closeTo(10, 1e-9));
+      expect(move.delta.dy + track.finish()!.delta.dy, closeTo(16, 1e-9));
+      expect(track.hasLater, isFalse);
+    });
+
     test('手指微微退回時，只在前後兩筆之間', () {
       final track = _track()
         ..add(_at(8, 1))
