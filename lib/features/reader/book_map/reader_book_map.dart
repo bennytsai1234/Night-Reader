@@ -349,6 +349,8 @@ class _ReaderBookMapState extends State<ReaderBookMap>
       trace: BookMapTrace(widget.host.readTrace.of),
       titleOf: _titlesOf(runtime, chapter),
       missingLabel: context.ui('未下載'),
+      textStyle: Theme.of(context).textTheme.bodyMedium!
+          .merge(AppTextStyles.bodySm),
       textDirection: Directionality.of(context),
       textScaler: MediaQuery.textScalerOf(context),
       topReserved: top + AppSpacing.sm,
@@ -907,30 +909,34 @@ class _ReaderBookMapState extends State<ReaderBookMap>
                 if (_home != null)
                   CustomSemanticsAction(label: context.ui('回到原處')): _goHome,
               },
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  FadeTransition(
-                    opacity: _cover,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onScaleStart: _handleScaleStart,
-                      onScaleUpdate: _handleScaleUpdate,
-                      onScaleEnd: _handleScaleEnd,
-                      onTapUp: _handleTapUp,
-                      excludeFromSemantics: true,
-                      child: RepaintBoundary(
-                        child: CustomPaint(
-                          painter: _BookMapPainter(this, _repaint),
-                          isComplex: true,
-                          willChange: true,
+              // 地圖在閱讀頁的外層，要自己接上介面的文字樣式。
+              child: Material(
+                type: MaterialType.transparency,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    FadeTransition(
+                      opacity: _cover,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onScaleStart: _handleScaleStart,
+                        onScaleUpdate: _handleScaleUpdate,
+                        onScaleEnd: _handleScaleEnd,
+                        onTapUp: _handleTapUp,
+                        excludeFromSemantics: true,
+                        child: RepaintBoundary(
+                          child: CustomPaint(
+                            painter: _BookMapPainter(this, _repaint),
+                            isComplex: true,
+                            willChange: true,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  if (_buttonsBuilt)
-                    Align(alignment: Alignment.topCenter, child: _buttons()),
-                ],
+                    if (_buttonsBuilt)
+                      Align(alignment: Alignment.topCenter, child: _buttons()),
+                  ],
+                ),
               ),
             ),
           ),

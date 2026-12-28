@@ -155,6 +155,13 @@ void main() {
     final start = _reading(tester);
     await _openFromMenu(tester);
     expect(bookMap, findsOneWidget);
+    final label = tester
+        .widget<RichText>(
+          find.descendant(of: find.text('重刷'), matching: find.byType(RichText)),
+        )
+        .text
+        .style!;
+    expect(label.decoration, TextDecoration.none, reason: '文字照介面的樣式');
     await tester.tap(find.byTooltip('返回').hitTestable());
     await settle(tester, const Duration(milliseconds: 900));
     expect(bookMap, findsNothing);

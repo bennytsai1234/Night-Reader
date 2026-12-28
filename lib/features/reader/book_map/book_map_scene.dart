@@ -25,6 +25,7 @@ final class BookMapScene {
     required this._trace,
     required this._titleOf,
     required this._missingLabel,
+    required this._textStyle,
     required this._textDirection,
     required this._textScaler,
     required this._ink,
@@ -62,6 +63,7 @@ final class BookMapScene {
 
   /// 接在章名後面：這一章還沒下載。
   final String _missingLabel;
+  final TextStyle _textStyle;
   final TextDirection _textDirection;
   final TextScaler _textScaler;
   final double _lineExtent;
@@ -392,10 +394,7 @@ final class BookMapScene {
     () => TextPainter(
       text: TextSpan(
         text: text,
-        style: AppTextStyles.bodySm.copyWith(
-          color: color,
-          fontWeight: FontWeight.w600,
-        ),
+        style: _textStyle.copyWith(color: color, fontWeight: FontWeight.w600),
       ),
       textDirection: _textDirection,
       textScaler: _textScaler,
