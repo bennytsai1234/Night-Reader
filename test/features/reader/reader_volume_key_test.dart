@@ -37,6 +37,10 @@ void main() {
     await rest(tester);
     await tester.tap(find.text('進階'));
     await rest(tester);
+    await tester.ensureVisible(find.text('閱讀偏好'));
+    await rest(tester);
+    await tester.tap(find.text('閱讀偏好'));
+    await rest(tester);
     expect(find.byType(ReadingSettingsPage), findsOneWidget);
     // 閱讀偏好的換頁動畫與骨架換場播完才接受拖曳。
     await rest(tester);

@@ -637,14 +637,19 @@ class _ReaderPageState extends State<ReaderPage>
         },
         onExitIntent: _handleExitIntent,
         onSystemBack: _handleSystemBack,
-        onMore: () => unawaited(_menuPages.showMore()),
+        onAddBookmark: _host.bookmarks.available
+            ? () {
+                menu.dismissControls();
+                unawaited(_coordinator.addBookmarkAtTop());
+              }
+            : null,
         onOpenDrawer: _openChapters,
         onTts: () => _menuPages.openPanel(_menuPages.showTts),
         onTimedTts: () => unawaited(_host.tts?.toggleTimed()),
         onInterface: () => _menuPages.openPanel(
           () => ReaderSettingsSheets.showInterfaceSettings(context, settings),
         ),
-        onSettings: () => unawaited(_menuPages.openReadingPreferences()),
+        onAdvanced: () => unawaited(_menuPages.showAdvanced()),
         onAutoPage: _coordinator.toggleAutoPage,
         onToggleDayNight: _toggleDayNight,
         onReplaceRule: () =>

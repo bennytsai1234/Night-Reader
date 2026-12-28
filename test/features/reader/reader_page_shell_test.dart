@@ -183,13 +183,13 @@ void main() {
           dayNightTooltip: '切換深色模式',
           onExitIntent: () => exitIntents += 1,
           onSystemBack: () => systemBacks += 1,
-          onMore: noop,
+          onAddBookmark: noop,
           onOpenDrawer: noop,
           onTts: noop,
           onTimedTts: () => timedTtsTaps += 1,
           onStopTts: () => stopTtsCalls += 1,
           onInterface: noop,
-          onSettings: noop,
+          onAdvanced: noop,
           onAutoPage: noop,
           onToggleDayNight: noop,
           onReplaceRule: noop,
@@ -748,7 +748,11 @@ void main() {
         of: find.text('殼層測試書'),
         matching: find.byType(GlassSurface),
       );
-      for (final item in [find.byTooltip('返回'), title, find.byTooltip('更多')]) {
+      for (final item in [
+        find.byTooltip('返回'),
+        title,
+        find.byTooltip('加入書籤'),
+      ]) {
         final top = tester.getTopLeft(item).dy;
         expect((headerBottom - top) * ratio, closeTo(1, 0.001));
       }

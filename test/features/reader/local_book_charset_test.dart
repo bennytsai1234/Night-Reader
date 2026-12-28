@@ -75,7 +75,7 @@ void main() {
     }
   });
 
-  testWidgets('本地 TXT 的「更多」可以改編碼，選了重新讀這本書', (tester) async {
+  testWidgets('本地 TXT 的「進階」可以改編碼，選了重新讀這本書', (tester) async {
     setUpPhone(tester);
     await tester.runAsync(() async {
       await setUpApp();
@@ -86,7 +86,7 @@ void main() {
     await openReader(tester, _bookName);
     await showReaderMenu(tester);
 
-    await openReaderMore(tester);
+    await openReaderAdvanced(tester);
     expect(find.text('設定編碼'), findsOneWidget);
     await tester.tap(find.text('設定編碼'));
     await settle(tester, const Duration(milliseconds: 600));
@@ -162,7 +162,7 @@ void main() {
     await tearDownApp(tester);
   });
 
-  testWidgets('網路書的「更多」：設定編碼留在原位灰著，按了沒反應', (tester) async {
+  testWidgets('網路書的「進階」：設定編碼留在原位灰著，按了沒反應', (tester) async {
     setUpPhone(tester);
     await tester.runAsync(() async {
       await setUpApp();
@@ -172,7 +172,7 @@ void main() {
     await openReader(tester);
     await showReaderMenu(tester);
 
-    await openReaderMore(tester);
+    await openReaderAdvanced(tester);
     final row = find.text('設定編碼');
     await tester.scrollUntilVisible(
       row,
