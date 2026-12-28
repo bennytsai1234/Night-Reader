@@ -18,7 +18,7 @@ abstract final class EveningText {
     return day.year * 10000 + day.month * 100 + day.day;
   }
 
-  /// 20:00 素色、21:50 牛皮、23:40 燭光、01:30 深夜。每五分鐘一階，
+  /// 20:00 從讀者自己的字色出發（素色就是灰白），21:50 牛皮、23:40 燭光、01:30 深夜。每五分鐘一階，
   /// 先捨入到實際畫出的色值，相鄰兩階一樣就不用重做文字。
   static Color? colorAt(
     DateTime now,
@@ -33,10 +33,9 @@ abstract final class EveningText {
     }
     final minutes = (now.hour - _start) % 24 * 60 + now.minute;
     final step = minutes ~/ 5;
-    final plain = AppStyle.plain.dark.readerText;
     final kraft = AppStyle.kraft.dark.readerText;
     final candle = NightTextStyle.candle.text;
-    if (step < 22) return _mix(plain, kraft, step);
+    if (step < 22) return _mix(palette.readerText, kraft, step);
     if (step < 44) return _mix(kraft, candle, step - 22);
     return _mix(
       candle,

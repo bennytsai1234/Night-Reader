@@ -830,7 +830,7 @@ void main() {
       );
       expect(at(now), isNull);
       expect(at(DateTime.utc(2027, 1, 1, 1, 30)), isNull);
-      expect(at(DateTime.utc(2027, 1, 1, 20)), AppStyle.plain.dark.readerText);
+      expect(at(DateTime.utc(2027, 1, 1, 20)), AppStyle.kraft.dark.readerText);
       final sync = SettingsSync(prefs: prefs);
       final saved = await sync.local();
       expect(saved[PreferKey.eveningText]!.data['v'], isTrue);

@@ -39,7 +39,8 @@ void main() {
           AppAccent.theme,
           pureBlack: black,
         );
-        var last = dark.readerText;
+        // 第一階就是讀者自己的字色，八點那一刻不跳色。
+        var last = palette.readerText;
         for (var i = 0; i <= 330; i += 5) {
           final now = start.add(Duration(minutes: i));
           final color = EveningText.colorAt(now, palette)!;
