@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'package:night_reader/features/settings/settings_provider.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/core/backup/bookmark_highlight_export.dart';
 import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
@@ -133,9 +135,21 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
   String _query = '';
   final TocSearch _search = TocSearch();
 
+  bool _hideUnread = false;
+
+  String? _hiddenTitle(int position) =>
+      _volumes.hiddenTitle(position, _hideUnread ? _currentChapterIndex : null);
+
+  String _tocTitle(int position) =>
+      _hiddenTitle(position) ?? widget.titleFor(position);
+
   List<int> _rowsFor() => _query.isEmpty
       ? _volumes.rows(_collapsed)
-      : _search.matches(widget.chapters, _query);
+      : _search.matches(
+          widget.chapters,
+          _query,
+          hiddenTitle: _hideUnread ? _hiddenTitle : null,
+        );
 
   /// 換了搜尋字：照新的結果排列、捲回頂端；清掉搜尋時捲回目前這章。
   void _setQuery(String query) {
@@ -193,7 +207,9 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
   /// 目前這章所在的卷收著時展開，打勾的那章一定看得到。
   void _revealCurrentChapter() {
     final volume = _volumes.volumeAt(_currentChapterIndex);
-    if (_collapsed.remove(volume)) _rows = _rowsFor();
+    if (_collapsed.remove(volume) || (_hideUnread && _query.isNotEmpty)) {
+      _rows = _rowsFor();
+    }
   }
 
   void _toggleVolume(int volume) {
@@ -213,6 +229,12 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final hide =
+        context.watch<SettingsProvider?>()?.hideUnreadChapterTitles ?? false;
+    if (_hideUnread != hide) {
+      _hideUnread = hide;
+      if (_query.isNotEmpty) _rows = _rowsFor();
+    }
     _scheduleScrollToCurrentChapter();
   }
 
@@ -240,6 +262,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
     if (!identical(oldWidget.currentChapter, widget.currentChapter)) {
       oldWidget.currentChapter.removeListener(_handleCurrentChapterChanged);
       widget.currentChapter.addListener(_handleCurrentChapterChanged);
+      if (_hideUnread && _query.isNotEmpty) _rows = _rowsFor();
     }
     if (oldWidget.shown != widget.shown) {
       oldWidget.shown?.removeListener(_handleShown);
@@ -264,7 +287,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
   Widget _buildChapterTile(BuildContext context, int row) {
     final scheme = Theme.of(context).colorScheme;
     final index = _rows[row];
-    final chapterTitle = widget.titleFor(index);
+    final chapterTitle = _tocTitle(index);
     final Widget tile;
     if (widget.chapters[index].isVolume) {
       // 搜尋時不照卷收起（同書籍詳情）。
@@ -804,7 +827,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
       itemCount: _rows.length,
       position: _scrollPosition,
       onJumpTo: _jumpToChapterRow,
-      labelFor: (row) => widget.titleFor(_rows[row]),
+      labelFor: (row) => _tocTitle(_rows[row]),
       padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom),
       child: ListView.builder(
         controller: _scrollController,

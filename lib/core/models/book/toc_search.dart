@@ -26,7 +26,12 @@ class TocSearch {
   int _convertType = 0;
 
   /// [chapters] 裡章名對得到 [query] 的是第幾個；[query] 是空的就全部。
-  List<int> matches(List<BookChapter> chapters, String query) {
+  /// 有遮住的章名時只比對畫面上的章號，不讓搜尋洩露情節。
+  List<int> matches(
+    List<BookChapter> chapters,
+    String query, {
+    String? Function(int)? hiddenTitle,
+  }) {
     final wanted = query.toLowerCase();
     if (wanted.isEmpty) return List.generate(chapters.length, (i) => i);
     final convertType = ChineseDisplay.mode.value;
@@ -45,7 +50,7 @@ class TocSearch {
     for (var i = 0; i < chapters.length; i++) {
       // 抓正文時章名會就地改，目錄也常換成一份內容相同的新清單：逐章看章名
       // 本身有沒有變，不看清單是不是同一份。
-      final raw = chapters[i].title;
+      final raw = hiddenTitle?.call(i) ?? chapters[i].title;
       if (i == _titles.length) {
         _titles.add(_Title(raw));
       } else if (_titles[i].raw != raw) {

@@ -1355,7 +1355,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
                 originName: _book.isLocal ? '本地' : _book.originName,
                 onOpenOrigin: _book.isLocal ? null : _openChapterWeb,
                 onBack: () => unawaited(_exit()),
-                onMore: () => unawaited(_showMore()),
+                onAction: () => unawaited(_showMore()),
               ),
               bottom: ComicReaderBottomMenu(
                 controlsVisible: _menu.controlsVisible,
