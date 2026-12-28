@@ -9,7 +9,6 @@ import 'package:night_reader/features/reader/text_view/overlay/highlight_marks.d
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/sync/settings_sync.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
-import 'package:night_reader/features/reader/features/settings/reader_highlight_style.dart';
 import 'package:night_reader/features/settings/theme_settings_provider.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_layers.dart';
