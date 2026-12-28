@@ -8,6 +8,7 @@ import 'package:night_reader/features/reader/text_view/measure/measurement_store
 import 'package:night_reader/features/reader/text_view/paragraph/paragraph_cache.dart';
 
 import 'cached_block_widget.dart';
+import 'repeated_line_fade.dart';
 import 'block_sliver.dart';
 
 /// 原生捲動保留小數。只在繪製和命中測試時對齊最近的實體像素，
@@ -138,6 +139,7 @@ final class ReaderScrollView extends StatelessWidget {
     required this.paragraphCache,
     required this.epoch,
     this.controller,
+    this.lineFade,
     this.cacheExtent,
     this.horizontalPadding = EdgeInsets.zero,
     this.physics = const ReaderScrollPhysics(),
@@ -153,6 +155,7 @@ final class ReaderScrollView extends StatelessWidget {
   final ParagraphCache paragraphCache;
   final LayoutEpoch epoch;
   final ScrollController? controller;
+  final RepeatedLineFade? lineFade;
   final double? cacheExtent;
   final EdgeInsets horizontalPadding;
 
@@ -191,6 +194,7 @@ final class ReaderScrollView extends StatelessWidget {
       documentIndex: documentIndex,
       beforeCenter: beforeCenter,
       delegate: BlockSliverChildDelegate(
+        lineFade: lineFade,
         documentIndex: documentIndex,
         beforeCenter: beforeCenter,
         resetGeneration: documentIndex.resetGeneration,
@@ -235,6 +239,7 @@ final class ReaderScrollView extends StatelessWidget {
 /// 圖層、不重跑 paint），所以不再額外包 RepaintBoundary / AutomaticKeepAlive。
 final class BlockSliverChildDelegate extends SliverChildDelegate {
   const BlockSliverChildDelegate({
+    this.lineFade,
     required this.documentIndex,
     required this.beforeCenter,
     required this.resetGeneration,
@@ -249,6 +254,7 @@ final class BlockSliverChildDelegate extends SliverChildDelegate {
   final DocumentIndex documentIndex;
   final bool beforeCenter;
   final int resetGeneration;
+  final RepeatedLineFade? lineFade;
   final MeasurementNamespace namespace;
   final MeasurementStore measurementStore;
   final ParagraphCache paragraphCache;
@@ -266,6 +272,7 @@ final class BlockSliverChildDelegate extends SliverChildDelegate {
     return Padding(
       padding: horizontalPadding,
       child: CachedBlockWidget(
+        lineFade: lineFade,
         blockKey: key,
         epoch: epoch,
         namespace: namespace,
@@ -290,6 +297,7 @@ final class BlockSliverChildDelegate extends SliverChildDelegate {
         !identical(measurementStore, oldDelegate.measurementStore) ||
         !identical(paragraphCache, oldDelegate.paragraphCache) ||
         epoch != oldDelegate.epoch ||
+        lineFade != oldDelegate.lineFade ||
         textColor != oldDelegate.textColor ||
         horizontalPadding != oldDelegate.horizontalPadding;
   }

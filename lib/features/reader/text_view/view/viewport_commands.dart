@@ -119,6 +119,8 @@ final class ViewportCommands {
     required this._runtime,
     required this._isResident,
     required this._pageTurnOverlap,
+    required this._cancelLineFade,
+    required this._onPageOverlap,
     required this._pageTurnDuration,
     required this._captureOwner,
     required this._userScrolling,
@@ -142,6 +144,8 @@ final class ViewportCommands {
   /// 這一章的正文在記憶體裡。
   final bool Function(int chapterIndex) _isResident;
   final int Function() _pageTurnOverlap;
+  final bool Function() _cancelLineFade;
+  final void Function(double top, double bottom) _onPageOverlap;
   final Duration Function() _pageTurnDuration;
 
   /// 收到命令那一刻記下「這個命令還算數」的判斷：輪到時、跑的途中都照它
@@ -254,6 +258,7 @@ final class ViewportCommands {
   /// 翻頁後面已經有排隊的命令（例如反方向的一下）時也排隊，照點擊順序
   /// 執行。
   Future<bool> _movePage({required bool forward}) {
+    final single = !_cancelLineFade() && _commands.queued == 0;
     final turn = _pageTurn;
     if (turn != null &&
         turn.forward == forward &&
@@ -263,7 +268,8 @@ final class ViewportCommands {
       return turn.finished.future;
     }
     return _enqueueCommand(
-      (current) => _movePageNow(forward: forward, isCurrent: current),
+      (current) =>
+          _movePageNow(forward: forward, isCurrent: current, single: single),
     );
   }
 
@@ -404,6 +410,7 @@ final class ViewportCommands {
   }
 
   Future<bool> _movePageNow({
+    required bool single,
     required bool forward,
     required bool Function() isCurrent,
   }) async {
@@ -459,6 +466,16 @@ final class ViewportCommands {
       if (!controller.hasClients ||
           (position.pixels - turn.target).abs() >= minimumViewportMovement) {
         return turn.finish(false);
+      }
+      // 排隊、途中加翻與書首尾走不滿一屏，都不是單次完整翻頁。
+      if (single &&
+          _commands.queued == 1 &&
+          turn.requestedDistance == distance &&
+          (target - before).abs() >= distance - minimumViewportMovement) {
+        _onPageOverlap(
+          math.max(before, target),
+          math.min(before, target) + _viewportHeight(),
+        );
       }
       await _onSettled();
       if (!isCurrent() || !controller.hasClients) return turn.finish(false);

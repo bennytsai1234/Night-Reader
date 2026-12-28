@@ -80,6 +80,7 @@ class SettingsSync extends SyncKind {
     PreferKey.readerVolumeKeyPage,
     PreferKey.readerVolumeKeyReversed,
     PreferKey.readerPageTurnOverlap,
+    PreferKey.readerFadeRepeatedLines,
     PreferKey.readerPageTurnSpeed,
     PreferKey.readerAutoPageSpeed,
     PreferKey.readerKeepScreenOn,
