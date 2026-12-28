@@ -245,7 +245,7 @@ typedef AiCallLimits = ({
 /// 一般走 `chat/completions`；服務網址是 OpenAI 官方時走 `responses`、
 /// Anthropic 官方時走 Claude 的 `messages`（[wireOf]）。
 class AiChatClient {
-  AiChatClient(this.service, {Dio? dio})
+  AiChatClient(this.service, {Dio? dio, this._conversationId})
     : _dio =
           dio ??
           Dio(
@@ -258,8 +258,10 @@ class AiChatClient {
   final AiService service;
   final Dio _dio;
 
-  // 同一次 AI 修復共用，讓 OpenCode 將多輪對話路由到同一個 session。
-  final String _opencodeSession = 'ses_${const Uuid().v4()}';
+  // 沒有提供對話識別時維持原本的行為。只有支援的端點會收到標籤。
+  final String? _conversationId;
+  late final String _opencodeSession =
+      'ses_${_conversationId ?? const Uuid().v4()}';
 
   /// 這個服務網址用哪一種格式：OpenAI 官方走 `responses`；Anthropic 官方走
   /// Claude 原生的 `messages`（它的 OpenAI 相容層官方定位是測試用，不交回
@@ -560,6 +562,9 @@ class AiChatClient {
     );
     return {
       'model': service.model,
+      if (_conversationId != null &&
+          Uri.tryParse(service.baseUrl)?.host == 'openrouter.ai')
+        'session_id': _conversationId,
       'messages': [
         for (final message in messages)
           message.toJson(withReasoning: withReasoning),
@@ -581,6 +586,7 @@ class AiChatClient {
   ) => {
     'model': service.model,
     'input': responsesInput(messages),
+    'prompt_cache_key': ?_conversationId,
     if (tools.isNotEmpty)
       'tools': [
         for (final tool in tools)
