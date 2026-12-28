@@ -149,7 +149,7 @@ class _ReaderStyleSelector extends StatelessWidget
   static double _scrollingGap(double width, double column) {
     const gap = AppSpacing.sm;
     final shown = width % (column + gap);
-    if (shown >= column / 4 && shown <= column - gap) return gap;
+    if (shown >= column / 3 && shown <= column - gap) return gap;
     final whole = (width - column / 2) ~/ (column + gap);
     return whole == 0 ? gap : (width - column / 2) / whole - column;
   }

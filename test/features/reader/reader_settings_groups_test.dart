@@ -383,7 +383,7 @@ void main() {
       // 面板左右各內縮 16。
       final edge = width - 16;
       expect(
-        swatches.any((s) => s.left < edge - 10 && s.right > edge + 5),
+        swatches.any((s) => s.left < edge - 16 && s.right > edge + 5),
         isTrue,
         reason: '$width 寬時右緣要切在一格中間：$swatches',
       );
