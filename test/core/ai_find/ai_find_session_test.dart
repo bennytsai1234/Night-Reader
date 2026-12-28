@@ -1555,6 +1555,218 @@ void main() {
       },
     );
 
+    for (final retryable in [true, false]) {
+      test('服務中斷保留最後完整一輪、用量和對話標籤，繼續不重查（retryable=$retryable）', () async {
+        final saved = <String>[];
+        final seen = <String>[];
+        final find = AiFindSession(
+          description: '想看穿越',
+          preference: '喜歡群像',
+          depth: AiFindDepth.quick,
+          library: library(),
+          ask: (messages, _) async {
+            seen.add(sent(messages));
+            if (seen.length == 1) return script().first;
+            throw AiServiceException(
+              '出錯的原始內容',
+              retryable: retryable,
+              usage: (prompt: 70, cached: 60, completion: 2, reasoning: 1),
+            );
+          },
+          log: AiRepairLog.find(description: '穿越', directory: () async => logs),
+        )..onCheckpoint = saved.add;
+        sessions.add(find);
+        await find.start();
+        expect(find.isPaused, isTrue);
+        expect(find.record, isNull);
+        expect(saved.last, isNot(contains('出錯的原始內容')));
+        expect(seen.first, contains('喜歡群像'));
+        final ai = _Ai([script().last]);
+        final next = AiFindSession.restore(
+          saved.last,
+          library: library(),
+          ask: ai.call,
+          log: find.log,
+        );
+        sessions.add(next);
+        expect(next.interrupted, isTrue);
+        expect(next.conversationId, find.conversationId);
+        expect(next.id, find.id);
+        expect(next.rounds, hasLength(1));
+        expect(next.tokens, 1172);
+        await next.start();
+        expect(sent(ai.seen.single), seen.last);
+        expect(next.interrupted, isFalse);
+        expect(next.outcome, AiFindOutcome.found);
+        expect(next.picks.map((pick) => pick.book.name), ['獵影人', '斬獸']);
+        expect(next.tokens, 2272);
+        expect(next.stats!.cached, 60);
+      });
+    }
+
+    test('補充條件保留完整前綴、成功交件、未執行回執和書號，另算用量且不改原報告', () async {
+      final submit = script().last;
+      final last = AiReply(
+        content: '挑這兩本',
+        reasoning: '都讀過',
+        reasoningDetails: const [
+          {'type': 'reasoning.encrypted', 'data': 'opaque'},
+        ],
+        responseItems: const [
+          {'type': 'reasoning', 'encrypted_content': 'opaque'},
+        ],
+        toolCalls: [
+          AiToolCall(
+            id: 'accepted',
+            name: 'submit',
+            arguments: submit.toolCalls.single.arguments,
+            extra: const {'signed': 'original'},
+          ),
+          const AiToolCall(
+            id: 'skipped',
+            name: 'search',
+            arguments: '{"keyword":"不會執行"}',
+          ),
+        ],
+        usage: submit.usage,
+      );
+      final before = _Ai([...script().take(5), last]);
+      final find = session(library(), before, depth: AiFindDepth.deep);
+      await find.start();
+      expect(find.canFollowUp, isTrue);
+      final progress = find.followUpProgress('  只留第二本  ');
+      final after = _Ai([
+        _calls([
+          (
+            'submit',
+            {
+              'books': [
+                {'book': 'b2', 'reason': '依新條件'},
+              ],
+              'summary': '只留第二本',
+            },
+          ),
+        ]),
+      ]);
+      final next = AiFindSession.restore(
+        progress,
+        library: library(),
+        ask: after.call,
+        log: AiRepairLog.find(description: '補充', directory: () async => logs),
+      );
+      sessions.add(next);
+      expect(next.conversationId, find.conversationId);
+      expect(next.id, isNot(find.id));
+      expect(next.description, endsWith('補充：只留第二本'));
+      expect(next.tokens, 0);
+      await next.start();
+      final sentBefore = before.seen.last;
+      final sentAfter = after.seen.single;
+      expect(
+        sent(sentAfter.take(sentBefore.length).toList()),
+        sent(sentBefore),
+      );
+      final suffix = sentAfter.skip(sentBefore.length).toList();
+      expect(suffix.map((m) => m.role), ['assistant', 'tool', 'tool', 'user']);
+      expect(
+        agentMessageToJson(suffix.first),
+        agentMessageToJson(AiMessage.reply(last)),
+      );
+      expect(suffix[1].toolCallId, 'accepted');
+      expect(suffix[2].toolCallId, 'skipped');
+      expect(suffix[2].content, contains('未執行'));
+      expect(suffix.last.content, contains('只留第二本'));
+      expect(next.outcome, AiFindOutcome.found);
+      expect(next.record!.picks.single.book.name, '斬獸');
+      expect(next.record!.rounds, 1);
+      expect(next.tokens, 1100);
+      expect(find.record!.picks, hasLength(2));
+      expect(find.record!.description, isNot(contains('只留第二本')));
+      expect(jsonEncode(next.record!.toJson()), isNot(contains('opaque')));
+      expect(
+        jsonEncode(next.record!.toJson()),
+        isNot(contains(find.conversationId)),
+      );
+    });
+
+    test('新找書各有標籤，換路徑或模型清掉舊標籤與服務資料，舊存檔仍可讀', () async {
+      const service = (
+        baseUrl: 'https://ai.example/one/v1',
+        model: 'm',
+        effort: '',
+        apiKey: '',
+      );
+      final original = AiFindSession(
+        description: '想找書',
+        depth: AiFindDepth.quick,
+        library: library(),
+        service: service,
+        serviceLabel: 'ai.example · m',
+        ask: (_, _) async => AiReply(
+          content: '',
+          reasoning: '完成',
+          reasoningDetails: const [
+            {'data': 'opaque'},
+          ],
+          toolCalls: [
+            _calls([
+              ('submit', {'books': [], 'summary': '結束'}),
+            ]).toolCalls.single,
+          ],
+          usage: null,
+        ),
+        log: AiRepairLog.find(description: '原本', directory: () async => logs),
+      );
+      sessions.add(original);
+      await original.start();
+      final data = original.followUpProgress('再找');
+      expect(data, isNot(contains(service.baseUrl)));
+      expect(
+        session(library(), _Ai([])).conversationId,
+        isNot(original.conversationId),
+      );
+      for (final (url, model, changed) in [
+        ('https://ai.example/one/v1/', 'm', false),
+        ('https://ai.example/two/v1', 'm', true),
+        ('https://ai.example/one/v1', 'other', true),
+      ]) {
+        final ai = _Ai([]);
+        final next = AiFindSession.restore(
+          data,
+          library: library(),
+          service: (baseUrl: url, model: model, effort: '', apiKey: ''),
+          serviceLabel: 'ai.example · $model',
+          ask: ai.call,
+          log: AiRepairLog.find(description: '接續', directory: () async => logs),
+        );
+        sessions.add(next);
+        expect(next.serviceChanged, changed);
+        expect(next.conversationId == original.conversationId, !changed);
+        await next.start();
+        expect(
+          ai.seen.single
+              .firstWhere((m) => m.role == 'assistant')
+              .reasoningDetails
+              .isEmpty,
+          changed,
+        );
+      }
+      final old = jsonDecode(data) as Map<String, dynamic>
+        ..remove('conversationId')
+        ..remove('serviceStamp');
+      final resumed = AiFindSession.restore(
+        jsonEncode(old),
+        service: service,
+        library: library(),
+        ask: _Ai([]).call,
+        log: original.log,
+      );
+      expect(resumed.serviceChanged, isTrue);
+      expect(resumed.conversationId, isNotEmpty);
+      expect(resumed.description, contains('再找'));
+      resumed.dispose();
+    });
+
     test('resuming with another service or model drops what only the old '
         'service reads; the same service gets it back', () async {
       final first = _calls([

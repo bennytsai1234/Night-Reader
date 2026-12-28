@@ -452,10 +452,12 @@ List<AiMessage> aiFindOpening({
   required AiFindDepth depth,
   int count = aiFindDefaultCount,
   List<String> avoid = const [],
+  String preference = '',
 }) => [
   const AiMessage.system(aiFindSystemPrompt),
   AiMessage.user(
     '# 使用者的描述\n$description\n\n# 深度\n${depth.label}\n\n# 本數\n$count'
+    '${preference.isEmpty ? '' : '\n\n# 平常偏好（與這次要求衝突時，照這次要求）\n$preference'}'
     '${avoid.isEmpty ? '' : '\n\n# 不想看的\n${avoid.join('、')}'}',
   ),
 ];

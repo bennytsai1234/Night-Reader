@@ -432,7 +432,15 @@ enum AgentEndKind {
 
 /// 一件的結果與統計（修復紀錄的「統計」、評估表的一列）。
 final class AgentEnd {
-  AgentEnd(this.kind, this.reason, this.stats);
+  AgentEnd(
+    this.kind,
+    this.reason,
+    this.stats, {
+    this.serviceInterrupted = false,
+  });
+
+  /// 服務出錯而中斷，可以保留上一輪的進度。工具不收斂與使用者停止不算。
+  final bool serviceInterrupted;
 
   final AgentEndKind kind;
 
@@ -542,26 +550,40 @@ Future<AgentEnd> runAgent<C>(
   required CancelToken cancelToken,
   int attempts = AiAgentKnobs.attempts,
   AgentCheckpoint? resume,
+  void Function(List<AiMessage> messages)? onAccepted,
 }) async {
   final stats = AgentStats();
   if (resume != null) stats.restore(resume.stats);
-  AgentEnd end(AgentEndKind kind, String reason) =>
-      AgentEnd(kind, reason, stats);
 
   var from = resume;
   for (var attempt = from?.attempt ?? 1; ; attempt++) {
     stats.attempts = attempt;
-    final why = await _attempt(task, attempt, stats, ask, cancelToken, from);
+    final why = await _attempt(
+      task,
+      attempt,
+      stats,
+      ask,
+      cancelToken,
+      from,
+      onAccepted,
+    );
     from = null;
     switch (why) {
       case _Finished(:final kind, :final reason):
-        return end(kind, reason);
+        return AgentEnd(
+          kind,
+          reason,
+          stats,
+          serviceInterrupted: why.serviceInterrupted,
+        );
       case _Retry(:final reason):
         stats.restarts.add(reason);
         if (attempt >= attempts) {
-          return end(
+          return AgentEnd(
             AgentEndKind.unconfirmed,
             attempt == 1 ? '沒有結果：$reason' : '跑了 $attempt 次都沒有結果，最後一次：$reason',
+            stats,
+            serviceInterrupted: why.serviceInterrupted,
           );
         }
         task.restart(attempt + 1, reason);
@@ -570,18 +592,19 @@ Future<AgentEnd> runAgent<C>(
 }
 
 sealed class _AttemptEnd {
-  const _AttemptEnd();
+  const _AttemptEnd({this.serviceInterrupted = false});
+  final bool serviceInterrupted;
 }
 
 final class _Finished extends _AttemptEnd {
-  const _Finished(this.kind, this.reason);
+  const _Finished(this.kind, this.reason, {super.serviceInterrupted});
   final AgentEndKind kind;
   final String reason;
 }
 
 /// 這次沒跑完、整件重跑：卡住、失控、可重試的服務錯誤、未收斂。
 final class _Retry extends _AttemptEnd {
-  const _Retry(this.reason);
+  const _Retry(this.reason, {super.serviceInterrupted});
   final String reason;
 }
 
@@ -592,6 +615,7 @@ Future<_AttemptEnd> _attempt<C>(
   AgentAsk ask,
   CancelToken cancelToken,
   AgentCheckpoint? resume,
+  void Function(List<AiMessage> messages)? onAccepted,
 ) async {
   final messages = resume != null
       ? [...resume.messages]
@@ -678,7 +702,10 @@ Future<_AttemptEnd> _attempt<C>(
       if (cancelToken.isCancelled) return cancelled;
       stats.stalls++;
       if (++stalls >= AiAgentKnobs.stallLimit) {
-        return _Retry('連續卡住 $stalls 次：${error.message}');
+        return _Retry(
+          '連續卡住 $stalls 次：${error.message}',
+          serviceInterrupted: true,
+        );
       }
       continue;
     } on AiRunaway catch (error) {
@@ -695,14 +722,20 @@ Future<_AttemptEnd> _attempt<C>(
     } on AiServiceException catch (error) {
       record(failure: error);
       if (cancelToken.isCancelled) return cancelled;
-      if (error.retryable) return _Retry(error.message);
-      return _Finished(AgentEndKind.failed, error.message);
+      if (error.retryable) {
+        return _Retry(error.message, serviceInterrupted: true);
+      }
+      return _Finished(
+        AgentEndKind.failed,
+        error.message,
+        serviceInterrupted: true,
+      );
     } on DioException catch (error) {
       record(error: '$error');
       if (cancelToken.isCancelled || CancelToken.isCancel(error)) {
         return cancelled;
       }
-      return _Retry('連不上 AI 服務：${error.message}');
+      return _Retry('連不上 AI 服務：${error.message}', serviceInterrupted: true);
     }
     record(reply: reply);
     stalls = 0;
@@ -800,6 +833,16 @@ Future<_AttemptEnd> _attempt<C>(
             if (cancelToken.isCancelled) return cancelled;
             switch (result) {
               case AgentAccepted(:final reason):
+                // 交件後不會再問。要讓讀者接著問時，仍要補齊這則回覆裡每個
+                // 呼叫的回執，不能把交件後未執行的呼叫當作已經做過。
+                if (onAccepted != null) {
+                  onAccepted([
+                    ...messages,
+                    AiMessage.tool(call.id, reason),
+                    for (final skipped in reply.toolCalls.skip(i + 1))
+                      AiMessage.tool(skipped.id, '已交件，未執行'),
+                  ]);
+                }
                 return _Finished(AgentEndKind.completed, reason);
               case AgentStopped(:final kind, :final reason):
                 return _Finished(kind, reason);

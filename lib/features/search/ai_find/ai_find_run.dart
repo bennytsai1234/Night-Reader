@@ -80,7 +80,7 @@ class AiFindRun extends RepairRun {
 
   /// 存成「過去的找書」；沒給時存進資料庫（測試換掉它）。
   final Future<void> Function(AiFindRecord record) _save;
-  final PausedWorkFile _file;
+  PausedWorkFile _file;
   final AiFindReopen _reopen;
 
   /// 最後存的那一輪開頭（[AiFindSession.restore] 讀的那份）。
@@ -98,7 +98,7 @@ class AiFindRun extends RepairRun {
     return AiFindSession.restore(
       progress,
       library: AppAiFindLibrary(scope: SearchScope(_scopeOf(progress))),
-      ask: AiFindSession.askService(service),
+      service: service,
       serviceLabel: aiFindServiceLabel(service),
       log: log,
     );
@@ -141,7 +141,10 @@ class AiFindRun extends RepairRun {
       // 暫停好了：頁面顯示的換成存檔的樣子，和 App 重開後看到的一樣（做到
       // 一半的那一輪不留）。
       final progress = _progress;
-      if (progress != null) _replace(_display(progress, _session.log));
+      if (progress != null) {
+        await _file.flush();
+        _replace(_display(progress, _session.log));
+      }
       return WorkPhase.paused;
     }
     await _finishWith(_session.record);
@@ -151,6 +154,7 @@ class AiFindRun extends RepairRun {
   /// 結束了：先讓存檔失效（按了結束的不會再活回來），再存成過去的找書。
   Future<void> _finishWith(AiFindRecord? record) async {
     await _file.close();
+    _progress = null;
     if (record == null) return;
     try {
       await _save(record);
@@ -176,13 +180,68 @@ class AiFindRun extends RepairRun {
     await _finishWith(_session.record);
   }
 
+  Future<bool> Function(String label)? _confirmChange;
+
+  @override
+  Future<void> resume({
+    Future<bool> Function(String label)? confirmChange,
+  }) async {
+    if (!canResume) return;
+    _confirmChange = confirmChange;
+    try {
+      await super.resume();
+    } finally {
+      _confirmChange = null;
+    }
+  }
+
+  // 檢查的是即將使用的服務。換了端點或模型，以及舊檔無從核對端點時，
+  // 要讓讀者知道舊對話也會一起送出，未確認就保留原狀。
+  Future<AiFindSession?> _open(
+    String progress,
+    AiRepairLog? log,
+    Future<bool> Function(String label)? confirmChange,
+  ) async {
+    final next = await _reopen(progress, log);
+    if (next != null &&
+        next.serviceChanged &&
+        (confirmChange == null || !await confirmChange(next.serviceLabel))) {
+      next.dispose();
+      return null;
+    }
+    return next;
+  }
+
+  Future<bool> followUp(
+    String text, {
+    Future<bool> Function(String label)? confirmChange,
+  }) async {
+    final before = _session;
+    if (!isFinished || !before.canFollowUp || text.trim().isEmpty) return false;
+    final next = await _open(
+      before.followUpProgress(text),
+      null,
+      confirmChange,
+    );
+    if (next == null) return false;
+    if (!identical(before, _session) ||
+        !startFollowUp(() {
+          _file = _file.fresh();
+          _replace(next);
+        })) {
+      next.dispose();
+      return false;
+    }
+    return true;
+  }
+
   @override
   Future<bool> prepareResume() async {
     final progress = _progress ?? await _file.read();
     if (progress == null) return false;
     final AiFindSession? next;
     try {
-      next = await _reopen(progress, _session.log);
+      next = await _open(progress, _session.log, _confirmChange);
     } on FormatException catch (error) {
       AppLog.w('AiFindRun: 接不下去：$error');
       return false;
