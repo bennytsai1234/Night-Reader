@@ -118,7 +118,7 @@ abstract final class ChapterBackup {
     }
 
     const invalid = FormatException('離線正文清單格式有誤');
-    await for (final chunk in entry.verifiedRecordStream()) {
+    await for (final chunk in entry.verifiedChunks()) {
       var start = 0;
       for (var i = 0; i < chunk.length; i++) {
         final byte = chunk[i];

@@ -344,26 +344,25 @@ final class BoundedZipArchive {
     }
   }
 
+  // 同一份目錄不會再變。逐一讀取多個章節或圖片時只加總一次。
+  late final int _declaredBytes = _declared.fold<int>(
+    0,
+    (sum, entry) => sum + entry.declaredSize,
+  );
+
   /// 只看宣告的總量，不管單一項目（備份要讓單檔超過只失敗那一個）。
   void checkDeclaredTotal() {
-    var total = 0;
-    for (final entry in _declared) {
-      total += entry.declaredSize;
-      if (total > limits.maxTotalBytes) {
-        throw ArchiveLimitException(
-          '壓縮檔解開後超過 ${archiveSizeLabel(limits.maxTotalBytes)} 上限',
-        );
-      }
+    if (_declaredBytes > limits.maxTotalBytes) {
+      throw ArchiveLimitException(
+        '壓縮檔解開後超過 ${archiveSizeLabel(limits.maxTotalBytes)} 上限',
+      );
     }
   }
 
   /// 照目錄記的大小看暴增比例；表頭謊報小的時候擋不到，實際解開時
   /// [read] 仍會擋單一項目與總量。
   void checkExpansion() {
-    var total = 0;
-    for (final entry in _declared) {
-      total += entry.declaredSize;
-    }
+    final total = _declaredBytes;
     final allowed = _archiveLength * limits.maxExpansionRatio;
     if (total > allowed) {
       final ratio = _archiveLength <= 0 ? total : total / _archiveLength;
@@ -461,10 +460,10 @@ final class BoundedZipEntry {
   /// 目錄裡記的解開後大小（可能是假的）。
   int get declaredSize => _header.uncompressedSize;
 
-  /// 舊備份曾把整個書架的正文放在一個項目。只給能逐筆切開、每筆另查
-  /// 單項上限的讀取端用。先保留整包額度，實際輸出超過宣告時立刻中止；
+  /// 只給已查過單項上限的漫畫，或逐筆查上限的舊版正文備份使用。
+  /// 先保留整包額度，實際輸出超過宣告時立刻中止；
   /// 全部讀完並核對長度與 CRC 後，呼叫端才能採用任何一筆。
-  Stream<Uint8List> verifiedRecordStream() async* {
+  Stream<Uint8List> verifiedChunks() async* {
     final file = _header.file;
     if (file == null ||
         _header.generalPurposeBitFlag & 1 != 0 ||
