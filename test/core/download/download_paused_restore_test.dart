@@ -53,7 +53,7 @@ void main() {
     expect(service.tasks.single.status, DownloadTask.statusWaiting);
     expect(service.isDownloading, isFalse);
 
-    service.togglePause();
+    await service.togglePause();
     expect(service.isPaused, isFalse);
     for (var i = 0; i < 50 && service.tasks.single.isWaiting; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 100));

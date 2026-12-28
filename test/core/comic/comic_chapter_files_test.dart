@@ -7,6 +7,7 @@ import 'package:night_reader/core/comic/comic_chapter_files.dart';
 import 'package:night_reader/core/storage/bounded_zip_archive.dart';
 import 'package:path/path.dart' as p;
 
+import '../../features/comic_reader/comic_test_pages.dart';
 import '../../support/archive_fixtures.dart';
 
 /// 只有 PNG 檔頭（簽章加 IHDR）的圖，讀得出寬高就夠了。
@@ -81,6 +82,123 @@ void main() {
     expect(pages.first.aspectRatio, 0.75);
     expect(await chapter.read('10.png'), png(800, 1200));
     expect(await chapter.read('gone.png'), isNull);
+  });
+
+  test('同一張超限圖片從資料夾和 CBZ 讀取都會擋下', () {
+    final image = stripedPng(8, 8, 1, 1);
+    const limits = ArchiveLimit(maxTotalBytes: 1024, maxEntryBytes: 16);
+    final dir = Directory(p.join(temp.path, '第1話'))..createSync();
+    File(p.join(dir.path, '1.png')).writeAsBytesSync(image);
+    final cbz = writeCbz({'1.png': image});
+
+    for (final path in [cbz, dir.path]) {
+      expect(
+        () => ComicChapterFiles.readPageSync(path, '1.png', limits: limits),
+        throwsA(
+          isA<ArchiveLimitException>().having(
+            (error) => error.message,
+            'message',
+            allOf(contains('1.png'), contains('16'), contains('上限')),
+          ),
+        ),
+        reason: path,
+      );
+    }
+  });
+
+  test('資料夾列圖和開話都先檢查單張、合計與張數，剛好到上限可讀', () async {
+    final dir = Directory(p.join(temp.path, '第2話'))..createSync();
+    final image = png(10, 20);
+    File(p.join(dir.path, '1.png')).writeAsBytesSync(image);
+    File(p.join(dir.path, '2')).writeAsBytesSync(image);
+    File(p.join(dir.path, '.3.png')).writeAsBytesSync(image);
+    File(p.join(dir.path, '4.txt')).writeAsBytesSync(image);
+
+    for (final limits in const [
+      ArchiveLimit(maxTotalBytes: 66, maxEntryBytes: 32),
+      ArchiveLimit(maxTotalBytes: 65, maxEntryBytes: 33),
+      ArchiveLimit(maxTotalBytes: 66, maxEntryBytes: 33, maxEntries: 1),
+    ]) {
+      final refused = throwsA(
+        isA<ArchiveLimitException>().having(
+          (e) => e.message,
+          'message',
+          allOf(contains('第2話'), contains('上限')),
+        ),
+      );
+      expect(
+        () => ComicChapterFiles.listPagesSync(dir.path, limits: limits),
+        refused,
+      );
+      await expectLater(
+        ComicChapterFiles.open(dir.path, limits: limits),
+        refused,
+      );
+    }
+    const exact = ArchiveLimit(
+      maxTotalBytes: 66,
+      maxEntryBytes: 33,
+      maxEntries: 2,
+    );
+    final chapter = await ComicChapterFiles.open(dir.path, limits: exact);
+    expect(chapter.pages.map((p) => p.name), ['1.png', '2']);
+    expect(await chapter.read('2'), image);
+  });
+
+  test('資料夾開話後換成超限圖片，只擋那張，換回來可以再讀', () async {
+    const limits = ArchiveLimit(maxTotalBytes: 1024, maxEntryBytes: 33);
+    final original = png(10, 20);
+    final file = File(p.join(temp.path, '1.png'))..writeAsBytesSync(original);
+    File(p.join(temp.path, '2.png')).writeAsBytesSync(original);
+    final chapter = await ComicChapterFiles.open(temp.path, limits: limits);
+    file.writeAsBytesSync([...original, 0]);
+    await expectLater(
+      chapter.read('1.png'),
+      throwsA(isA<ArchiveLimitException>()),
+    );
+    expect(await chapter.read('2.png'), original);
+    file.writeAsBytesSync(original);
+    expect(await chapter.read('1.png'), original);
+  });
+
+  test('開話後一張變大、單張還合格但整話已超限，不把它讀進來', () async {
+    const limits = ArchiveLimit(maxTotalBytes: 67, maxEntryBytes: 40);
+    final data = png(10, 20);
+    final first = File(p.join(temp.path, '1.png'))..writeAsBytesSync(data);
+    final second = File(p.join(temp.path, '2.png'))..writeAsBytesSync(data);
+    final chapter = await ComicChapterFiles.open(temp.path, limits: limits);
+    first.writeAsBytesSync([...data, 1]);
+    expect(await chapter.read('1.png'), [...data, 1]);
+    second.writeAsBytesSync([...data, 2]);
+    await expectLater(
+      chapter.read('2.png'),
+      throwsA(isA<ArchiveLimitException>()),
+    );
+    first.writeAsBytesSync(data);
+    expect(await chapter.read('1.png'), data);
+    expect(await chapter.read('2.png'), [...data, 2]);
+  });
+
+  test('資料夾分張讀取共用一話的總量，重讀同一張不重複計算', () {
+    const limits = ArchiveLimit(maxTotalBytes: 65, maxEntryBytes: 33);
+    final budget = ArchiveReadBudget(limits);
+    final data = png(10, 20);
+    for (final name in ['1.png', '2.png']) {
+      File(p.join(temp.path, name)).writeAsBytesSync(data);
+    }
+    Uint8List? read(String name) => ComicChapterFiles.readPageSync(
+      temp.path,
+      name,
+      limits: limits,
+      budget: budget,
+    );
+
+    expect(read('1.png'), data);
+    expect(read('1.png'), data);
+    expect(budget.bytes, data.length);
+    expect(() => read('2.png'), throwsA(isA<ArchiveLimitException>()));
+    expect(budget.bytes, data.length);
+    expect(read('gone.png'), isNull);
   });
 
   test('CBZ：資料夾裡的圖一起排，跳過隱藏檔與非圖片，讀檔頭的寬高', () async {

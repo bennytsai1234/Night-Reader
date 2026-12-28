@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart' show ZipDirectory, ZipFileHeader;
@@ -109,7 +110,13 @@ final class _FileStamp {
 /// 檔案的大小或修改時間和打開時不同、或這張沒記到位置（加密、其他壓縮
 /// 方式）時，照整個 ZIP 解析讀。
 final class ComicChapterContents {
-  ComicChapterContents._(this.path, this.pages, this._archive, this._limits);
+  ComicChapterContents._(
+    this.path,
+    this.pages,
+    this._limits, {
+    this._archive,
+    this._folderSizes,
+  });
 
   /// 這一章的資料夾或 CBZ。
   final String path;
@@ -120,15 +127,28 @@ final class ComicChapterContents {
   /// CBZ 打開時的檔案狀態與每張圖的位置；資料夾是 null。
   final ({_FileStamp stamp, Map<String, ComicArchiveEntry> entries})? _archive;
 
-  /// 這一話解壓縮的上限（#693）。
+  /// 開話時已核對過的散圖長度，檔案換過時才需要重新核對整話。
+  final Map<String, int>? _folderSizes;
+
+  /// 這一話的讀取上限（#693）。
   final ArchiveLimit _limits;
 
   /// 讀出 [name] 這張圖；章節或這張圖不見了時是 null。
   Future<Uint8List?> read(String name) async {
     final archive = _archive;
-    if (!ComicChapterFiles.isArchive(path)) {
+    if (_folderSizes case final sizes?) {
+      final path = this.path;
       final file = File(p.join(path, name));
-      return await file.exists() ? file.readAsBytes() : null;
+      final stamp = await _FileStamp.ofAsync(file);
+      if (stamp == null) return null;
+      if (stamp.length != sizes[name]) {
+        final limits = _limits;
+        return Isolate.run(
+          () => ComicChapterFiles.readPageSync(path, name, limits: limits),
+        );
+      }
+      // 只讀核對過的長度，讀到一半變大也不會多讀。
+      return _readRange(file, 0, stamp.length);
     }
     final entry = archive?.entries[name];
     final file = File(path);
@@ -233,7 +253,7 @@ abstract final class ComicChapterFiles {
   /// 之後讀圖（[ComicChapterContents.read]）直接讀那一段。CBZ 有
   /// [comicInfoName] 記著每張的寬高時直接用，否則讀每張圖的檔頭。資料夾或
   /// 檔案不存在時丟出 [FileSystemException]，ZIP 壞掉時丟出
-  /// [FormatException]，解開後超過 [limits] 丟出
+  /// [FormatException]，散圖或解開後的項目超過 [limits] 丟出
   /// [ArchiveLimitException]；不是 ZIP 的檔讀不到任何圖，回傳沒有圖的一章。
   static Future<ComicChapterContents> open(
     String path, {
@@ -242,15 +262,21 @@ abstract final class ComicChapterFiles {
 
   static ComicChapterContents _openSync(String path, ArchiveLimit limits) {
     if (!isArchive(path)) {
-      return ComicChapterContents._(path, _directoryPages(path), null, limits);
+      final sizes = _directorySizes(path, limits);
+      return ComicChapterContents._(
+        path,
+        _directoryPages(path, sizes),
+        limits,
+        folderSizes: sizes,
+      );
     }
     final stamp = _FileStamp.of(File(path));
     final (pages, entries) = _archiveIndex(path, limits);
     return ComicChapterContents._(
       path,
       pages,
-      stamp == null ? null : (stamp: stamp, entries: entries),
       limits,
+      archive: stamp == null ? null : (stamp: stamp, entries: entries),
     );
   }
 
@@ -267,8 +293,13 @@ abstract final class ComicChapterFiles {
     if (isArchive(path)) {
       return _readArchivePage(path, name, limits: limits, budget: budget);
     }
-    final file = File(p.join(path, name));
-    return file.existsSync() ? file.readAsBytesSync() : null;
+    return readImageFileSync<Uint8List?>(path, name, limits, budget, (
+      handle,
+      length,
+    ) {
+      final bytes = handle.readSync(length);
+      return bytes.length == length ? bytes : null;
+    });
   }
 
   /// 這一章依序的每一張圖與寬高，給已經在背景 isolate 裡的呼叫端（規則同
@@ -279,23 +310,90 @@ abstract final class ComicChapterFiles {
     ArchiveReadBudget? budget,
   }) => isArchive(path)
       ? _archiveIndex(path, limits, budget).$1
-      : _directoryPages(path);
+      : _directoryPages(path, _directorySizes(path, limits, budget));
 
-  static List<ComicPage> _directoryPages(String path) {
+  /// 資料夾的圖和打包時附上的章節資訊，都得符合成品 CBZ 的上限。
+  static void checkFolderEntry(
+    String path,
+    String name,
+    int length,
+    ArchiveReadBudget budget, {
+    int count = 1,
+  }) {
+    final limits = budget.limit;
+    final chapter = p.basename(path);
+    if (count > limits.maxEntries) {
+      throw ArchiveLimitException('「$chapter」超過 ${limits.maxEntries} 個項目上限');
+    }
+    if (length > limits.maxEntryBytes) {
+      throw ArchiveLimitException(
+        '$chapter／$name 上限 ${archiveSizeLabel(limits.maxEntryBytes)}',
+      );
+    }
+    try {
+      budget.count((path, name), name, length);
+    } on ArchiveLimitException {
+      throw ArchiveLimitException(
+        '「$chapter」合計超過 ${archiveSizeLabel(limits.maxTotalBytes)} 上限',
+      );
+    }
+  }
+
+  /// 從同一個開啟的檔案檢查大小再讀；算章指紋時可以逐段讀。
+  static T? readImageFileSync<T>(
+    String path,
+    String name,
+    ArchiveLimit limits,
+    ArchiveReadBudget? budget,
+    T Function(RandomAccessFile handle, int length) read,
+  ) {
+    final file = File(p.join(path, name));
+    if (!file.existsSync()) return null;
+    final handle = file.openSync();
+    try {
+      final length = handle.lengthSync();
+      if (budget == null) {
+        // 單獨讀一張或開話後換過圖，和 CBZ 一樣先核對這一話的現有檔案。
+        if (_directorySizes(path, limits)[name] != length) return null;
+      } else {
+        checkFolderEntry(path, name, length, budget);
+      }
+      return read(handle, length);
+    } finally {
+      handle.closeSync();
+    }
+  }
+
+  static Map<String, int> _directorySizes(
+    String path,
+    ArchiveLimit limits, [
+    ArchiveReadBudget? budget,
+  ]) {
     final dir = Directory(path);
     if (!dir.existsSync()) {
       throw FileSystemException('章節資料夾不存在', path);
     }
-    final files = <String>[
-      for (final entity in dir.listSync(followLinks: false))
-        if (entity is File &&
-            _isImageFile(p.basename(entity.path), () => _headOf(entity)))
-          p.basename(entity.path),
-    ]..sort(compareNatural);
-    return [
-      for (final name in files)
-        _pageWithSize(name, ImageSize.ofFile(p.join(path, name))),
-    ];
+    final sizes = <String, int>{};
+    final total = budget ?? ArchiveReadBudget(limits);
+    for (final entity in dir.listSync(followLinks: false)) {
+      if (entity is! File || !isImagePath(entity.path)) continue;
+      final name = p.basename(entity.path);
+      final length = entity.lengthSync();
+      checkFolderEntry(path, name, length, total, count: sizes.length + 1);
+      sizes[name] = length;
+    }
+    return sizes;
+  }
+
+  // ImageSize.ofFile 找不到寬高時會讀完整個檔。散圖只量檔頭，
+  // 量不到的和未記尺寸的頁一樣，由閱讀器解碼時補上。
+  static List<ComicPage> _directoryPages(String path, Map<String, int> sizes) {
+    final names = sizes.keys.toList()..sort(compareNatural);
+    return names.map((name) {
+      final file = File(p.join(path, name));
+      final head = _headOf(file, bytes: math.min(sizes[name]!, 64 * 1024));
+      return _pageWithSize(name, _sizeOfBytes(head));
+    }).toList();
   }
 
   /// CBZ 依序的每一張圖，以及每張圖的資料在檔案裡的哪一段（讀不了那一段的
@@ -503,11 +601,11 @@ abstract final class ComicChapterFiles {
 
   static const int _sniffBytes = 64;
 
-  static Uint8List? _headOf(File file) {
+  static Uint8List? _headOf(File file, {int bytes = _sniffBytes}) {
     RandomAccessFile? handle;
     try {
       handle = file.openSync();
-      return handle.readSync(_sniffBytes);
+      return handle.readSync(bytes);
     } on FileSystemException {
       return null;
     } finally {

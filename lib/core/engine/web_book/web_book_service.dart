@@ -1,6 +1,6 @@
 import 'dart:async';
-import 'dart:collection';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:dio/dio.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
@@ -18,8 +18,10 @@ import 'package:night_reader/core/engine/web_book/book_list_parser.dart';
 import 'package:night_reader/core/engine/web_book/book_info_parser.dart';
 import 'package:night_reader/core/engine/web_book/chapter_list_parser.dart';
 import 'package:night_reader/core/engine/web_book/login_wall.dart';
+import 'package:night_reader/core/engine/web_book/web_book_pages.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/models/source/rule_data.dart';
+import 'package:night_reader/core/network/response_limits.dart';
 import 'package:night_reader/core/network/str_response.dart';
 import 'package:night_reader/core/utils/network_utils.dart';
 
@@ -31,8 +33,10 @@ import 'package:night_reader/core/utils/network_utils.dart';
 class WebBook {
   WebBook._();
 
-  /// 多頁並發抓取的預設執行緒數 (對標 Android AppConfig.threadCount)
-  static const int _pageConcurrency = 4;
+  // 3000 章的合成目錄（#717）留十倍以上，照其他會展開很多項目的檔案
+  // （ADR 0094）取五萬項。規則一直給新網址，卻連續多頁都是舊章，也要停。
+  static const int _maxTocEntries = 50000;
+  static const int _maxRepeatedPages = 10;
 
   /// 搜尋書籍 (對標 searchBookAwait)
   static Future<List<SearchBook>> searchBookAwait(
@@ -164,7 +168,11 @@ class WebBook {
     CancelToken? cancelToken,
     bool requireComplete = false,
   }) async {
-    final effectivePageConcurrency = pageConcurrency ?? _pageConcurrency;
+    final budget = WebBookPages(
+      '目錄',
+      pageConcurrency: pageConcurrency,
+      cancelToken: cancelToken,
+    );
     final rule = AnalyzeRule(source: source, ruleData: book);
     try {
       // 預整理 JS 呼叫了 java.refreshTocUrl()：重讀書籍詳情，目錄從新的
@@ -184,157 +192,136 @@ class WebBook {
           ..tocHtml = refreshed.tocHtml;
       }
 
-      final allChapters = <BookChapter>[];
-      // 首頁可以只是索引。後續頁若只剩導覽連結，無法確認舊章節已移除。
-      void appendPage(StrResponse response, List<BookChapter> chapters) {
-        if (requireComplete && chapters.isEmpty) {
+      final chapters = <String, BookChapter>{};
+      final size = budget.textBudget();
+      var entries = 0;
+      var isReverse = false;
+      bool needMore() => chapterLimit == null || entries < chapterLimit;
+
+      // 校驗只抽前幾章的 chapterLimit 可以提早成功。安全上限則必須整份失敗，
+      // 包括後來會去重的項目，不能等單頁的所有章節都展開才檢查。
+      void countChapter(BookChapter chapter) {
+        if (++entries > _maxTocEntries) {
+          throw ResourceLimitException('目錄超過 $_maxTocEntries 個項目，已停止載入');
+        }
+        _chargeChapter(size, chapter);
+      }
+
+      Future<List<String>> appendPage(
+        String url,
+        StrResponse response, {
+        bool first = false,
+        bool readNextUrls = true,
+      }) async {
+        budget.checkCancelled();
+        budget.includePage(response);
+        budget.redirectedTo(response.url);
+        final result = await ChapterListParser.parse(
+          source: source,
+          book: book,
+          body: response.body,
+          baseUrl: url,
+          redirectUrl: response.url,
+          maxChapters: chapterLimit == null ? null : chapterLimit - entries,
+          onChapter: countChapter,
+          readNextUrls: readNextUrls,
+        );
+        if (first) {
+          // 首頁可以只有分頁索引。
+          LoginWall.checkToc(
+            response,
+            empty: result.chapters.isEmpty && result.nextUrls.isEmpty,
+          );
+          isReverse = result.isReverse;
+        } else if (requireComplete && result.chapters.isEmpty) {
           LoginWall.checkToc(response, empty: true);
           throw TocEmptyException('目錄分頁沒有章節');
         }
-        allChapters.addAll(chapters);
+
+        for (final chapter in result.chapters) {
+          // 同 Legado 先依書源方向反轉再按網址去重。正序要保留最後一筆
+          // 及其位置，倒序保留第一筆。同名不同網址的章節都留下來。
+          if (!isReverse) chapters.remove(chapter.url);
+          chapters.putIfAbsent(chapter.url, () => chapter);
+        }
+        return result.nextUrls;
       }
 
-      final visitedUrls = <String>{};
-      var isReverse = false;
-      // tocUrl 為空時以 bookUrl 作為備用 (對標 Android 邏輯)
-      final initialUrl = book.tocUrl.isNotEmpty ? book.tocUrl : book.bookUrl;
-
-      // 1. 抓取首頁目錄
-      visitedUrls.add(initialUrl);
-      final firstRes = await _loadInitialTocResponse(
-        source: source,
-        book: book,
-        initialUrl: initialUrl,
-        cancelToken: cancelToken,
-      );
-
-      final firstResult = await ChapterListParser.parse(
-        source: source,
-        book: book,
-        body: firstRes.body,
-        baseUrl: initialUrl,
-        redirectUrl: firstRes.url,
-        maxChapters: chapterLimit,
-      );
-      LoginWall.checkToc(
-        firstRes,
-        empty: firstResult.chapters.isEmpty && firstResult.nextUrls.isEmpty,
-      );
-      isReverse = firstResult.isReverse;
-      allChapters.addAll(firstResult.chapters);
-
-      if (chapterLimit == null || allChapters.length < chapterLimit) {
-        if (firstResult.nextUrls.length > 1) {
-          // 多 nextUrl → 並發抓取剩餘頁 (對標 Android mapAsync)
-          final pending = firstResult.nextUrls
-              .where((u) => visitedUrls.add(u))
-              .toList();
-          final responses = await _fetchParallel(
-            pending,
-            source,
-            book,
-            allowPartial: !requireComplete,
-            concurrency: effectivePageConcurrency,
+      Future<StrResponse> fetch(String url, {bool first = false}) =>
+          _loadTocResponse(
+            source: source,
+            book: book,
+            url: url,
+            first: first,
+            budget: budget.responses,
             cancelToken: cancelToken,
           );
-          for (var i = 0; i < responses.length; i++) {
-            if (chapterLimit != null && allChapters.length >= chapterLimit) {
-              break;
-            }
-            final res = responses[i];
-            if (res == null) continue;
-            final pageResult = await ChapterListParser.parse(
-              source: source,
-              book: book,
-              body: res.body,
-              baseUrl: pending[i],
-              redirectUrl: res.url,
-              maxChapters: chapterLimit == null
-                  ? null
-                  : chapterLimit - allChapters.length,
-            );
-            appendPage(res, pageResult.chapters);
-            // 並發模式下忽略二級 nextUrls (對標 Android getNextPageUrl=false)
-          }
-        } else {
-          // 單 nextUrl → daisy chain 循序抓取，同 Legado 不限頁數：抓到沒有
-          // 下一頁、或下一頁抓過了為止。
-          String? currentUrl = firstResult.nextUrls.isNotEmpty
-              ? firstResult.nextUrls.first
-              : null;
-          while (currentUrl != null) {
-            if (chapterLimit != null && allChapters.length >= chapterLimit) {
-              break;
-            }
-            if (!visitedUrls.add(currentUrl)) break;
 
-            final analyzeUrl = AnalyzeUrl(
-              currentUrl,
-              source: source,
-              ruleData: book,
-            );
-            var res = await analyzeUrl.getStrResponse(cancelToken: cancelToken);
-            res = runLoginCheckJs(analyzeUrl, res);
-            _checkRedirect(source, res);
+      final initialUrl = book.tocUrl.isNotEmpty ? book.tocUrl : book.bookUrl;
+      budget.reserve(initialUrl);
+      final nextUrls = await appendPage(
+        initialUrl,
+        await fetch(initialUrl, first: true),
+        first: true,
+      );
 
-            final result = await ChapterListParser.parse(
-              source: source,
-              book: book,
-              body: res.body,
-              baseUrl: currentUrl,
-              redirectUrl: res.url,
-              maxChapters: chapterLimit == null
-                  ? null
-                  : (chapterLimit - allChapters.length),
+      if (nextUrls.length > 1 && needMore()) {
+        // 首頁已列出所有分頁。一次只收一批，照原順序解析完才抓下一批，
+        // 不替所有網址同時建立工作，也不把所有網頁保留到最後。
+        final urls = nextUrls.where(budget.reserve).toList();
+        for (
+          var start = 0;
+          start < urls.length && needMore();
+          start += budget.concurrency
+        ) {
+          budget.checkCancelled();
+          final end = math.min(start + budget.concurrency, urls.length);
+          final responses = await budget.waitForBatch([
+            for (var i = start; i < end; i++)
+              _parallelTocPage(urls[i], fetch, allowPartial: !requireComplete),
+          ]);
+          for (final (offset, response) in responses.indexed) {
+            if (!needMore()) break;
+            if (response == null) continue;
+            await appendPage(
+              urls[start + offset],
+              response,
+              readNextUrls: false,
             );
-            appendPage(res, result.chapters);
-            currentUrl = result.nextUrls.isNotEmpty
-                ? result.nextUrls.first
-                : null;
           }
+        }
+      } else {
+        var url = nextUrls.firstOrNull;
+        var repeated = 0;
+        while (url != null && needMore() && budget.reserve(url)) {
+          budget.checkCancelled();
+          if (repeated >= _maxRepeatedPages) {
+            throw ResourceLimitException(
+              '目錄連續 $_maxRepeatedPages 頁沒有新章節，已停止載入',
+            );
+          }
+          final before = chapters.length;
+          url = (await appendPage(url, await fetch(url))).firstOrNull;
+          repeated = chapters.length == before ? repeated + 1 : 0;
         }
       }
 
-      // isReverse == false → Android 會將整列表 reverse (預設來源為逆序)
-      // isReverse == true  → 來源已是順序，保持不變
-      if (!isReverse && allChapters.length > 1) {
-        final reversed = allChapters.reversed.toList();
-        allChapters
-          ..clear()
-          ..addAll(reversed);
-      }
-
-      // 依 url 去重並保持順序 (對標 Android LinkedHashSet(chapterList))
-      final seen = <String>{};
-      final deduped = <BookChapter>[];
-      for (final c in allChapters) {
-        if (seen.add(c.url)) deduped.add(c);
-      }
-
-      // A title is a label, not content identity. Different URLs remain
-      // distinct until the source provides evidence that they are duplicates;
-      // guessing from adjacent names can irreversibly delete real chapters.
-
-      // legado 會在書源規則歸一後，再依 book.reverseToc 決定最終顯示順序。
-      // 預設 reverseToc=false，因此會再 reverse 一次，讓大多數來源維持正序。
+      budget.checkCancelled();
       final reverseToc = book.readConfig?.reverseToc ?? false;
-      if (!reverseToc && deduped.length > 1) {
-        final finalOrder = deduped.reversed.toList();
-        deduped
-          ..clear()
-          ..addAll(finalOrder);
-      }
-
-      // 重新編號所有章節
+      final ordered = chapters.values.toList();
+      final deduped = isReverse != reverseToc
+          ? ordered.reversed.toList()
+          : ordered;
       for (var i = 0; i < deduped.length; i++) {
-        deduped[i] = deduped[i].copyWith(index: i);
+        deduped[i].index = i;
       }
 
-      _formatTitles(source, book, deduped);
+      _formatTitles(source, book, deduped, budget);
 
       // 從既有的 DB 資料回填 wordCount (對標 Android BookChapterList.getWordCount)
       await _fillWordCount(deduped, book);
 
+      budget.checkCancelled();
       return deduped;
     } finally {
       rule.dispose();
@@ -352,9 +339,11 @@ class WebBook {
     BookSource source,
     Book book,
     List<BookChapter> chapters,
+    WebBookPages budget,
   ) {
     final formatJs = source.ruleToc?.formatJs;
     if (formatJs == null || formatJs.trim().isEmpty) return;
+    final formatted = budget.textBudget();
     final code = jsonEncode(LegacyJsSyntax.normalize(formatJs));
     final rule = AnalyzeRule(source: source, ruleData: book);
     try {
@@ -378,6 +367,7 @@ class WebBook {
             chapters[i] = chapter.copyWith(title: title);
           }
         } on AppException catch (error, stackTrace) {
+          if (WebBookPages.isOverLimit(error)) rethrow;
           AppLog.e(
             '目錄 formatJs 規則失敗，保留原標題',
             error: error,
@@ -390,6 +380,8 @@ class WebBook {
             stackTrace: stackTrace,
           );
         }
+        // 改名規則可能把很短的章名展開成長文，超限不當成一般的改名失敗。
+        _chargeChapter(formatted, chapters[i]);
       }
     } finally {
       rule.dispose();
@@ -403,88 +395,73 @@ class WebBook {
     }
   }
 
-  /// 以有上限的並發抓取多個 URL 並依輸入順序回傳 StrResponse
-  /// (對標 Android flow.mapAsync(threadCount))
-  static Future<List<StrResponse?>> _fetchParallel(
-    List<String> urls,
-    BookSource source,
-    Book book, {
+  /// 閱讀時允許略過暫時連不上的分頁。超限和取消一律往外傳，
+  /// 不能把截斷的目錄當成成功。
+  static Future<StrResponse?> _parallelTocPage(
+    String url,
+    Future<StrResponse> Function(String) fetch, {
     required bool allowPartial,
-    int concurrency = _pageConcurrency,
-    CancelToken? cancelToken,
   }) async {
-    if (urls.isEmpty) return const [];
-    final sem = _Semaphore(concurrency);
-    final futures = urls.map((url) async {
-      await sem.acquire();
-      try {
-        final analyzeUrl = AnalyzeUrl(url, source: source, ruleData: book);
-        var res = await analyzeUrl.getStrResponse(cancelToken: cancelToken);
-        res = runLoginCheckJs(analyzeUrl, res);
-        _checkRedirect(source, res);
-        return res;
-      } on DioException catch (error, stackTrace) {
-        if (CancelToken.isCancel(error)) rethrow;
-        AppLog.e(
-          'WebBook: 並發網路抓取失敗 $url',
-          error: error,
-          stackTrace: stackTrace,
-        );
-        if (!allowPartial) rethrow;
-        return null;
-      } on AppException catch (error, stackTrace) {
-        AppLog.e(
-          'WebBook: 並發書源資料取得失敗 $url',
-          error: error,
-          stackTrace: stackTrace,
-        );
-        if (!allowPartial) rethrow;
-        return null;
-      } on TimeoutException catch (error, stackTrace) {
-        AppLog.e(
-          'WebBook: 並發書源資料取得逾時 $url',
-          error: error,
-          stackTrace: stackTrace,
-        );
-        if (!allowPartial) rethrow;
-        return null;
-      } finally {
-        sem.release();
+    try {
+      return await fetch(url);
+    } on Exception catch (error, stackTrace) {
+      final canSkip = switch (error) {
+        DioException() => !CancelToken.isCancel(error),
+        AppException() || TimeoutException() => true,
+        _ => false,
+      };
+      if (!allowPartial || !canSkip || WebBookPages.isOverLimit(error)) {
+        rethrow;
       }
-    }).toList();
-    return Future.wait(futures);
+      AppLog.e('WebBook: 並發目錄抓取失敗 $url', error: error, stackTrace: stackTrace);
+      return null;
+    }
   }
 
-  static Future<StrResponse> _loadInitialTocResponse({
+  static Future<StrResponse> _loadTocResponse({
     required BookSource source,
     required Book book,
-    required String initialUrl,
+    required String url,
+    required bool first,
+    required ResponseBudget budget,
     CancelToken? cancelToken,
   }) async {
-    final cachedBody = (book.tocHtml != null && book.tocHtml!.isNotEmpty)
-        ? book.tocHtml
-        : (initialUrl == book.bookUrl &&
-              book.infoHtml != null &&
-              book.infoHtml!.isNotEmpty)
-        ? book.infoHtml
-        : null;
-    if (cachedBody != null && cachedBody.isNotEmpty) {
-      return StrResponse(
-        url: initialUrl,
-        body: cachedBody,
-        headers: const <String, List<String>>{},
-        raw: Response(
-          requestOptions: StrResponse.requestFor(initialUrl),
-          data: cachedBody,
-        ),
-      );
+    if (first) {
+      final cachedBody = (book.tocHtml != null && book.tocHtml!.isNotEmpty)
+          ? book.tocHtml
+          : url == book.bookUrl
+          ? book.infoHtml
+          : null;
+      if (cachedBody != null && cachedBody.isNotEmpty) {
+        return StrResponse(
+          url: url,
+          body: cachedBody,
+          headers: const <String, List<String>>{},
+          raw: Response(
+            requestOptions: StrResponse.requestFor(url),
+            data: cachedBody,
+          ),
+        );
+      }
     }
-
-    final analyzeUrl = AnalyzeUrl(initialUrl, source: source, ruleData: book);
-    var res = await analyzeUrl.getStrResponse(cancelToken: cancelToken);
+    final analyzeUrl = AnalyzeUrl(url, source: source, ruleData: book);
+    var res = await analyzeUrl.getStrResponse(
+      cancelToken: cancelToken,
+      budget: budget,
+    );
     res = runLoginCheckJs(analyzeUrl, res);
     _checkRedirect(source, res);
     return res;
+  }
+
+  // 書籍與目錄頁網址在同一頁共用，分頁網址由 WebBookPages 計量。
+  static void _chargeChapter(ResponseBudget size, BookChapter chapter) {
+    size.chargeText(chapter.title);
+    size.chargeText(chapter.url);
+    if (chapter.tag case final tag?) size.chargeText(tag);
+    if (chapter.variable case final variable?) size.chargeText(variable);
+    if (chapter.resourceUrl case final resource?) size.chargeText(resource);
+    if (chapter.content case final content?) size.chargeText(content);
   }
 
   /// 以檔名為鍵，從 DAO 讀回既有章節的 wordCount
@@ -502,32 +479,6 @@ class WebBook {
       }
     } catch (e) {
       AppLog.e('WebBook: 回填 wordCount 失敗: $e');
-    }
-  }
-}
-
-/// 簡易信號量 (Semaphore) — 用於限制並發上限
-class _Semaphore {
-  _Semaphore(this._max);
-  final int _max;
-  int _current = 0;
-  final Queue<Completer<void>> _waiters = Queue();
-
-  Future<void> acquire() {
-    if (_current < _max) {
-      _current++;
-      return Future.value();
-    }
-    final completer = Completer<void>();
-    _waiters.add(completer);
-    return completer.future;
-  }
-
-  void release() {
-    if (_waiters.isNotEmpty) {
-      _waiters.removeFirst().complete();
-    } else if (_current > 0) {
-      _current--;
     }
   }
 }

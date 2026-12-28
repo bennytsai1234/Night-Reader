@@ -9,9 +9,11 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:provider/provider.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/models/book/book_extensions.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/core/download/download_failure.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/models/download_task.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
@@ -98,7 +100,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
         paused: service.isPaused,
         hasActive: service.hasActiveTasks,
         hasRetryable: service.tasks.any(service.canRetryInQueue),
-        hasCompleted: service.tasks.any((task) => task.isCompleted),
+        hasCompleted: service.tasks.any(service.canClearCompleted),
       ),
       // 任務會原地更新進度，清單只看身分與順序；進度由對應的列訂閱。
       shouldRebuild: (before, after) =>
@@ -161,24 +163,16 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
               switch (action) {
                 case _QueueAction.pauseAll:
                   if (!service.isPaused && service.hasActiveTasks) {
-                    service.togglePause();
+                    _togglePause(service);
                   }
                 case _QueueAction.resumeAll:
-                  if (service.isPaused) service.togglePause();
+                  if (service.isPaused) _togglePause(service);
                 case _QueueAction.retryFailed:
                   for (final task in current.where(service.canRetryInQueue)) {
-                    service.retryTask(task.bookUrl);
+                    _changeTask(service, task, '重試下載', service.retryTask);
                   }
                 case _QueueAction.clearCompleted:
-                  final completed = [
-                    for (final task in current)
-                      if (task.isCompleted) task,
-                  ];
-                  if (completed.isEmpty) return;
-                  for (final task in completed) {
-                    service.removeTask(task.bookUrl);
-                  }
-                  AppNotice.of(context).show('已清除 ${completed.length} 本');
+                  _clearCompleted(service);
               }
             },
           ),
@@ -356,13 +350,13 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
         icon: Icons.delete_outline_rounded,
         tooltip: '刪除任務',
         destructive: true,
-        onPressed: () => _removeTask(context, service, task),
+        onPressed: () => _removeTask(service, task),
       );
     } else if (action == _FailureAction.retry) {
       control = _TaskControlButton(
         icon: Icons.refresh_rounded,
         tooltip: '重試',
-        onPressed: () => service.retryTask(task.bookUrl),
+        onPressed: () => _changeTask(service, task, '重試下載', service.retryTask),
       );
     } else {
       control = _TaskControlButton(
@@ -371,8 +365,8 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
         onPressed: globallyPaused || task.isCompleted
             ? null
             : () => task.isPaused
-                  ? service.resumeTask(task.bookUrl)
-                  : service.pauseTask(task.bookUrl),
+                  ? _changeTask(service, task, '繼續下載', service.resumeTask)
+                  : _changeTask(service, task, '暫停下載', service.pauseTask),
       );
     }
 
@@ -384,7 +378,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
           icon: Icons.delete_outline_rounded,
           color: AppTint.rust.color,
           destructive: true,
-          onPressed: () => _removeTask(context, service, task),
+          onPressed: () => _removeTask(service, task),
         ),
       ],
       child: _TaskRow(
@@ -458,40 +452,100 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
         _showFailureDetails(context, task);
         break;
       case 'delete':
-        _removeTask(context, service, task);
+        _removeTask(service, task);
         break;
     }
   }
 
-  /// 刪除任務，提示可「復原」（放回原本的位置）。書架上的書（本地書、有聲書
-  /// 除外）沒下載完的章，下次開 App 書架自動下載會再排回來（ADR 0008），
-  /// 不想下載要按暫停，所以刪的時候說一聲留下什麼。
-  Future<void> _removeTask(
-    BuildContext context,
+  Future<void> _save(
+    String action,
+    Future<void> Function() save, {
+    Future<void> Function()? retry,
+  }) async {
+    try {
+      await save();
+    } catch (error, stack) {
+      final message = failureMessage(action, error, stack);
+      if (!mounted) return;
+      AppNotice.of(context).show(
+        message,
+        action: (
+          label: '重試',
+          onPressed: () {
+            if (mounted) unawaited(_save(action, retry ?? save));
+          },
+        ),
+      );
+    }
+  }
+
+  void _togglePause(DownloadService service) {
+    unawaited(
+      _save('儲存暫停設定', service.togglePause, retry: service.savePausedAll),
+    );
+  }
+
+  void _changeTask(
     DownloadService service,
     DownloadTask task,
-  ) async {
-    final removal = service.removeTask(task.bookUrl);
-    final shelfNote = !task.isCompleted && await _requeuedOnLaunch(task);
-    if (removal == null || !mounted) return;
-    _undoNotice.show(
-      this.context,
-      message: (count) => count > 1
-          ? '已刪除 $count 個任務'
-          : shelfNote
-          ? '已刪除，重開會再下載，可改暫停'
-          : '已刪除任務',
-      undo: () => service.restoreTask(removal),
+    String action,
+    Future<void> Function(String) change,
+  ) {
+    unawaited(
+      _save(action, () async {
+        if (service.tasks.contains(task)) await change(task.bookUrl);
+      }),
+    );
+  }
+
+  void _clearCompleted(DownloadService service) {
+    unawaited(
+      _save('清除完成紀錄', () async {
+        final count = await service.clearCompleted();
+        if (count > 0 && mounted) {
+          AppNotice.of(context).show('已清除 $count 筆完成紀錄，下載內容保留');
+        }
+      }),
+    );
+  }
+
+  /// 刪除任務，提示可「復原」（放回原本的位置）。書架上的書沒下載完的章，
+  /// 下次開 App 書架自動下載會再排回來（ADR 0008）。
+  void _removeTask(DownloadService service, DownloadTask task) {
+    unawaited(
+      _save('刪除任務', () async {
+        // 上次寫入失敗後，讀者可能已換源或重新排了另一段。
+        if (!service.tasks.contains(task)) return;
+        final removal = await service.removeTask(task.bookUrl);
+        if (removal == null || !mounted) return;
+        final shelfNote = !task.isCompleted && await _requeuedOnLaunch(task);
+        if (!mounted) return;
+        _undoNotice.show(
+          context,
+          message: (count) => count > 1
+              ? '已刪除 $count 個任務'
+              : shelfNote
+              ? '已刪除，重開會再下載，可改暫停'
+              : '已刪除任務',
+          undo: () => _save('復原下載任務', () => service.restoreTask(removal)),
+        );
+      }),
     );
   }
 
   /// 這個沒下載完的任務刪掉後，下次開 App 會不會被書架自動下載排回來。
   Future<bool> _requeuedOnLaunch(DownloadTask task) async {
-    final book = await getIt<BookDao>().getByUrl(task.bookUrl);
-    return book != null &&
-        book.isInBookshelf &&
-        !book.isLocal &&
-        book.bookKind != BookSourceKind.audio;
+    try {
+      final book = await getIt<BookDao>().getByUrl(task.bookUrl);
+      return book != null &&
+          book.isInBookshelf &&
+          !book.isLocal &&
+          book.bookKind != BookSourceKind.audio;
+    } catch (error) {
+      // 刪除已經存好。查不到書架時仍要能復原。
+      AppLog.w('刪除下載任務後讀不到書架: $error');
+      return false;
+    }
   }
 
   /// 只寫一句原因：失敗的章與章數不列。沒記到完整原因的舊任務退回短原因。

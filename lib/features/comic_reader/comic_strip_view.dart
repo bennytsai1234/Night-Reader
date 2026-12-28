@@ -440,7 +440,8 @@ class _ComicStripViewState extends State<ComicStripView>
     _pendingFraction = null;
     // 圖的高度還是骨架的比例時，圖到了再照新高度接回同一成（[_resize]）。
     _restoring = (item: first, fraction: fraction);
-    _scroll.jumpTo(fraction * (_afterTops[1] - _afterTops[0]));
+    final target = fraction * (_afterTops[1] - _afterTops[0]);
+    _scroll.jumpTo(_scroll.comicPosition.clampOffset(target));
   }
 
   /// 開書接回的那一張與那一成：那張的高度在讀者動手之前變了，照新高度接回
@@ -591,11 +592,14 @@ class _ComicStripViewState extends State<ComicStripView>
     final position = _scroll.comicPosition;
     final pixels = position.pixels;
     double? correction;
-    // 還停在接回的地方才算（自動捲動不經過手指，捲走了就照一般的補法）。
+    // 書末的骨架可能太短，當時只能捲到底。照那時能到的位置判斷讀者有沒有
+    // 捲走，圖到了仍用原本的成數；自動捲動捲走了就照一般的補法。
     if (_restoring case (item: final restored, :final fraction)
         when restored == item &&
             g >= 0 &&
-            (pixels - (_topOf(g) + fraction * before)).abs() < 0.5) {
+            (pixels - position.clampOffset(_topOf(g) + fraction * before))
+                    .abs() <
+                0.5) {
       setState(() {});
       position.shiftBy(_topOf(g) + fraction * after - pixels);
       return;
@@ -629,10 +633,7 @@ class _ComicStripViewState extends State<ComicStripView>
     if (!_scroll.hasClients) return;
     final position = _scroll.comicPosition;
     position.stopBallistic();
-    final target = position.pixels.clamp(
-      position.minScrollExtent,
-      position.maxScrollExtent,
-    );
+    final target = position.clampOffset(position.pixels);
     if ((target - position.pixels).abs() > 0.5) position.jumpTo(target);
   }
 
@@ -846,10 +847,10 @@ class _ComicStripViewState extends State<ComicStripView>
     // 音量鍵不經過按下，自動捲動要在這裡停，不然它會蓋掉這一捲。
     _stopAutoScroll();
     final distance = _screen.height * 0.75 / _scale;
-    final position = _scroll.position;
-    final target = (position.pixels + (forward ? distance : -distance))
-        .clamp(position.minScrollExtent, position.maxScrollExtent)
-        .toDouble();
+    final position = _scroll.comicPosition;
+    final target = position.clampOffset(
+      position.pixels + (forward ? distance : -distance),
+    );
     unawaited(
       position.animateTo(
         target,
@@ -1140,6 +1141,9 @@ class _ComicScrollPosition extends ScrollPositionWithSingleContext {
     super.oldPosition,
     super.debugLabel,
   });
+
+  double clampOffset(double target) =>
+      target.clamp(minScrollExtent, maxScrollExtent).toDouble();
 
   /// 上面的內容高度變了 [delta]：捲動位置跟著補，畫面上看到的不動。拖動
   /// 中直接改位置、拖動接著算；慣性滑動中從補過的位置照原本的速度接著滑。

@@ -4,9 +4,11 @@ import 'dart:typed_data';
 import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/comic/comic_chapter_files.dart';
+import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/features/comic_reader/comic_page_images.dart';
 import 'package:night_reader/features/comic_reader/comic_page_source.dart';
 
+import '../../support/real_work.dart';
 import 'comic_test_pages.dart';
 
 /// 每張圖都要等測試放行（[release]）才回，記著要了哪幾張、照什麼順序。
@@ -31,12 +33,12 @@ class _GatedSource implements ComicPageSource {
     return (_pending[page.name] = Completer<Uint8List>()).future;
   }
 
-  void release(String name) {
+  void release(String name, {Uint8List? image}) {
     final completer = _pending.remove(name)!;
     if (failing.contains(name)) {
       completer.completeError(StateError('抓不到 $name'));
     } else {
-      completer.complete(_png);
+      completer.complete(image ?? _png);
     }
   }
 
@@ -57,6 +59,107 @@ Future<void> _settle(WidgetTester tester) => tester.runAsync(() async {
 });
 
 void main() {
+  testWidgets('長條圖不論預載或已在畫面上都先縮小，回報原圖比例', (tester) async {
+    const width = 17;
+    const height = 32769;
+    final source = FakeComicSource(
+      width: width,
+      height: height,
+      pagesPerChapter: 2,
+      knownSizes: false,
+    );
+    final keys = [
+      for (final page in await source.pagesOf(0)) ComicImageKey(0, page, 1080),
+    ];
+    final ratios = <ComicImageKey, double>{};
+    final images = ComicPageImages(
+      source: source,
+      onSize: (key, ratio) => ratios[key] = ratio,
+    );
+    addTearDown(images.dispose);
+    images.demand(keys, visibleCount: 1);
+    await waitForRealWork(
+      tester,
+      () => keys.every(images.isSettled),
+      limit: const Duration(seconds: 2),
+    );
+    for (final key in keys) {
+      final image = images.image(key)!;
+      addTearDown(image.dispose);
+      expect(image.height, lessThanOrEqualTo(8192));
+      expect(image.width, inInclusiveRange(1, width));
+      expect(ratios[key], height / width);
+    }
+    images.demand(const []);
+    expect(images.heldBytes, 0);
+  });
+
+  testWidgets('圖檔的像素超過上限時不信清單裡的小尺寸，預載失敗到畫面上才提示，能重試', (tester) async {
+    final source = _GatedSource();
+    const key = ComicImageKey(
+      0,
+      ComicPage(name: 'large', width: 5, height: 7),
+      1080,
+    );
+    final images = ComicPageImages(source: source);
+    addTearDown(images.dispose);
+    images.addListener(key, () {});
+    Future<void> finish(Uint8List data) async {
+      source.release('large', image: data);
+      await waitForRealWork(
+        tester,
+        () => images.isSettled(key),
+        limit: const Duration(seconds: 2),
+      );
+      expect(images.isSettled(key), isTrue);
+    }
+
+    images.demand([key]);
+    await finish(tinyGif(6000, 6000));
+    expect(images.error(key), isNull);
+    expect(images.heldBytes, 0);
+    images.demand([key], visibleCount: 1);
+    await finish(tinyGif(6000, 6000));
+    expect(images.error(key), isA<ResourceLimitException>());
+    expect(images.heldBytes, 0);
+    images.retry(key);
+    await finish(stripedPng(20, 40, 0, 1));
+    expect(images.error(key), isNull);
+    expect(images.heldBytes, 20 * 40 * 4);
+  });
+
+  testWidgets('轉螢幕後只留新寬度的比例，關閉後晚到的圖不再通知', (tester) async {
+    final source = _GatedSource();
+    final sizes = <double>[];
+    final settled = <ComicImageKey>[];
+    final images = ComicPageImages(
+      source: source,
+      onSize: (_, ratio) => sizes.add(ratio),
+      onSettled: settled.add,
+    );
+    final old = _key('old');
+    const current = ComicImageKey(0, ComicPage(name: 'current'), 11);
+    final lateKey = _key('late');
+    images.demand([old], visibleCount: 1);
+    images.demand([current, lateKey], visibleCount: 1);
+    source.release('old');
+    source.release('current');
+    await waitForRealWork(
+      tester,
+      () => images.isSettled(current),
+      limit: const Duration(seconds: 2),
+    );
+    expect(sizes, [2.0]);
+    expect(images.heldBytes, 11 * 22 * 4);
+    expect(images.image(old), isNull);
+    final before = List.of(settled);
+    images.dispose();
+    source.release('late');
+    await _settle(tester);
+    expect(images.heldBytes, 0);
+    expect(settled, before);
+  });
+
   testWidgets('照範圍的順序讀，同時最多幾張；範圍外的放掉', (tester) async {
     final source = _GatedSource();
     final sizes = <ComicImageKey>[];

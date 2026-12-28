@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -8,7 +10,119 @@ import 'package:night_reader/shared/widgets/sleep_timer_section.dart';
 
 import '../../support/tap_reach.dart';
 
+/// 只觀察畫面排的秒、分鐘更新；播放本身的 15 分鐘定時照跑。
+Future<void> _watchDisplayTimers(Future<void> Function(Iterable<Timer>) run) {
+  final timers = <Timer>[];
+  Timer record(Duration duration, Timer timer) {
+    if (duration > Duration.zero && duration <= const Duration(minutes: 1)) {
+      timers.add(timer);
+    }
+    return timer;
+  }
+
+  return runZoned(
+    () => run(timers.where((timer) => timer.isActive)),
+    zoneSpecification: ZoneSpecification(
+      createTimer: (self, parent, zone, duration, callback) =>
+          record(duration, parent.createTimer(zone, duration, callback)),
+      createPeriodicTimer: (self, parent, zone, duration, callback) => record(
+        duration,
+        parent.createPeriodicTimer(zone, duration, callback),
+      ),
+    ),
+  );
+}
+
+Widget _displays(SleepTimer timer, {bool visible = true}) => MaterialApp(
+  home: Scaffold(
+    body: TickerMode(
+      enabled: visible,
+      child: Column(
+        children: [
+          SleepTimerSection(timer: timer),
+          SleepTimerButton(
+            timer: timer,
+            tooltip: '定時',
+            tint: Colors.white,
+            color: Colors.black,
+            accent: Colors.blue,
+            accentMuted: Colors.blueGrey,
+            onPressed: () {},
+          ),
+        ],
+      ),
+    ),
+  ),
+);
+
 void main() {
+  testWidgets('沒開始、關閉或暫停倒數時，面板和按鈕都不排更新', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final timer = SleepTimer(onExpired: () {}, now: tester.binding.clock.now);
+    addTearDown(timer.dispose);
+    await _watchDisplayTimers((active) async {
+      await tester.pumpWidget(_displays(timer));
+      expect(active, isEmpty);
+      await timer.choose(SleepTimerOption.minutes15);
+      await tester.pump();
+      expect(active, isEmpty);
+      timer.sync(active: true, running: true);
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.text('14:58'), findsOneWidget);
+      expect(active, hasLength(2));
+      timer.sync(active: true, running: false);
+      await tester.pump(const Duration(minutes: 2));
+      expect(active, isEmpty);
+      expect(find.text('14:58'), findsOneWidget);
+      timer.sync(active: true, running: true);
+      await tester.pump(const Duration(seconds: 58));
+      expect(find.text('14:00'), findsOneWidget);
+      expect(find.text('14分'), findsOneWidget);
+      await timer.choose(SleepTimerOption.off);
+      await tester.pump();
+      expect(active, isEmpty);
+      expect(find.text('14分'), findsNothing);
+    });
+  });
+
+  testWidgets('遮住或回背景時只停顯示，露出來補時間，背景照樣到期', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    var expired = 0;
+    final timer = SleepTimer(
+      onExpired: () => expired++,
+      now: tester.binding.clock.now,
+    );
+    addTearDown(timer.dispose);
+    await timer.choose(SleepTimerOption.minutes15);
+    timer.sync(active: true, running: true);
+    await _watchDisplayTimers((active) async {
+      await tester.pumpWidget(_displays(timer));
+      expect(active, hasLength(2));
+      await tester.pumpWidget(_displays(timer, visible: false));
+      expect(active, isEmpty);
+      await tester.pump(const Duration(seconds: 65));
+      await tester.pumpWidget(_displays(timer));
+      expect(find.text('13:55'), findsOneWidget);
+      expect(find.text('14分'), findsOneWidget);
+      expect(active, hasLength(2));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      expect(active, isEmpty);
+      await tester.pump(const Duration(seconds: 70));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(find.text('12:45'), findsOneWidget);
+      expect(find.text('13分'), findsOneWidget);
+      expect(active, hasLength(2));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump(const Duration(minutes: 12, seconds: 45));
+      expect(expired, 1);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(find.text('13分'), findsNothing);
+      expect(active, isEmpty);
+    });
+  });
+
   testWidgets('the timer options reach 44 tall around their 36 tall track', (
     tester,
   ) async {

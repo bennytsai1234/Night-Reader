@@ -42,7 +42,7 @@ abstract final class ResponseLimits {
   @visibleForTesting
   static int maxFileBytes = defaultMaxFileBytes;
 
-  /// `java.ajaxAll` 一次抓的回應加起來。
+  /// `java.ajaxAll` 一批回應、一份目錄或一章正文的所有分頁合計。
   @visibleForTesting
   static int maxBatchBytes = defaultMaxBatchBytes;
 
@@ -97,7 +97,7 @@ final class ResponseLimit {
   final String message;
 }
 
-/// 同一次 `java.ajaxAll` 的所有回應共用一份總量（[ResponseLimits.maxBatchBytes]）：
+/// 同一批請求的所有回應共用一份總量（[ResponseLimits.maxBatchBytes]）：
 /// 每個回應邊收邊記在這裡，任一個讓總量超過就整批失敗。
 ///
 /// 在建立 `java.ajaxAll` 這件工作的地方（書源 isolate）建立，經請求選項的
@@ -110,6 +110,13 @@ final class ResponseBudget {
       message = ResponseLimits.batchTooLargeMessage(
         maxBytes ?? ResponseLimits.maxBatchBytes,
       );
+
+  /// 同一份目錄、同一章正文合計，沿用整批回應的 32 MiB 上限。
+  ResponseBudget.pages(String section)
+    : maxBytes = ResponseLimits.maxBatchBytes,
+      message =
+          '$section的內容合計超過夜讀的大小上限'
+          '（${ResponseLimits.sizeLabel(ResponseLimits.maxBatchBytes)}），沒有載入';
 
   static const String extraKey = 'sourceResponseBudget';
 
@@ -128,6 +135,21 @@ final class ResponseBudget {
     if (_received > maxBytes) {
       throw ResourceLimitException(message);
     }
+  }
+
+  /// 已有的頁面和規則產生的文字沒有回應串流。照 UTF-8 的位元組數計，
+  /// 不為了檢查大小再把整段文字編成另一份。
+  void chargeText(String text) {
+    var bytes = 0;
+    for (final rune in text.runes) {
+      bytes += switch (rune) {
+        <= 0x7f => 1,
+        <= 0x7ff => 2,
+        <= 0xffff => 3,
+        _ => 4,
+      };
+    }
+    charge(bytes);
   }
 }
 
@@ -316,15 +338,18 @@ final class LimitedHttpClient extends http.BaseClient {
 
 /// 錯誤鏈裡的網路大小上限（[DioException] 會把串流的錯誤包在 `error`，
 /// 解析錯誤再包一層）：是的話傳回它，不是是 null。
-ResourceLimitException? responseLimitOf(Object? error) {
+ResourceLimitException? responseLimitOf(Object? error) =>
+    responseErrorChain(error).whereType<ResourceLimitException>().firstOrNull;
+
+/// 解析與網路錯誤包住的原始原因。只看錯誤型別，避免把規則引用的字誤當成錯誤。
+Iterable<Object> responseErrorChain(Object? error) sync* {
   Object? current = error;
   for (var depth = 0; depth < 6 && current != null; depth++) {
-    if (current is ResourceLimitException) return current;
+    yield current;
     current = switch (current) {
       DioException(:final error) => error,
       ParsingException(:final originalError) => originalError,
       _ => null,
     };
   }
-  return null;
 }

@@ -1,7 +1,12 @@
-import 'package:flutter/material.dart';
-import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'dart:async';
 
-/// 全螢幕看大圖（正文插圖 ADR 0050、書籍詳情的封面）：黑底、照原圖畫，
+import 'package:flutter/material.dart';
+import 'package:night_reader/core/exception/app_exception.dart';
+import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/reader_image_decoder.dart';
+import 'package:night_reader/shared/widgets/text/ui_text.dart';
+
+/// 全螢幕看大圖（正文插圖 ADR 0050、書籍詳情的封面）：黑底、一般圖片照原圖畫，
 /// 可以雙指縮放；沒有放大時點一下、往下拖超過一段距離或按返回就關掉，
 /// 拖的途中圖跟著手指、底色跟著變淡。
 ///
@@ -93,11 +98,19 @@ class _ZoomableImageViewerState extends State<ZoomableImageViewer> {
             onInteractionEnd: _onInteractionEnd,
             child: SizedBox.expand(
               child: Image(
-                image: widget.image,
+                image: _ViewerImage(widget.image),
                 fit: BoxFit.contain,
                 filterQuality: FilterQuality.medium,
                 errorBuilder: (context, error, stackTrace) =>
-                    const SizedBox.shrink(),
+                    error is ResourceLimitException
+                    ? Center(
+                        child: UiText(
+                          error.message,
+                          style: const TextStyle(color: Colors.white),
+                          textAlign: TextAlign.center,
+                        ),
+                      )
+                    : const SizedBox.shrink(),
               ),
             ),
           ),
@@ -105,4 +118,43 @@ class _ZoomableImageViewerState extends State<ZoomableImageViewer> {
       ),
     );
   }
+}
+
+/// 保留檔案與網路封面各自的載入方式。快取鍵與原圖分開，縮圖不會蓋到原圖。
+typedef _ViewerKey = ({Object fullScreenImage});
+
+class _ViewerImage extends ImageProvider<_ViewerKey> {
+  const _ViewerImage(this.source);
+  final ImageProvider source;
+
+  @override
+  Future<_ViewerKey> obtainKey(ImageConfiguration configuration) =>
+      source.obtainKey(configuration).then((key) => (fullScreenImage: key));
+
+  @override
+  ImageStreamCompleter loadImage(_ViewerKey key, ImageDecoderCallback decode) {
+    final stream = source.loadImage(key.fullScreenImage, (
+      buffer, {
+      getTargetSize,
+    }) async {
+      final decoder = await ReaderImageDecoder.open(
+        buffer,
+        decode: decode,
+        getTargetSize: getTargetSize,
+      );
+      return decoder.codec;
+    });
+    // 與 ResizeImage 一樣，失敗時清除包裝後的鍵，下次打開可以重新載入。
+    stream.addEphemeralErrorListener((_, _) {
+      scheduleMicrotask(() => PaintingBinding.instance.imageCache.evict(key));
+    });
+    return stream;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is _ViewerImage && source == other.source;
+
+  @override
+  int get hashCode => source.hashCode;
 }

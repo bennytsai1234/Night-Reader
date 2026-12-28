@@ -24,6 +24,8 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/download_task.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
+import 'package:night_reader/core/storage/app_cache.dart';
+import 'package:night_reader/core/storage/cache_cleaner.dart';
 import 'package:night_reader/core/storage/chapter_content_preparation_pipeline.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/network/network_service.dart';
@@ -89,6 +91,8 @@ void main() {
   late HttpServer server;
   late String base;
   final arrived = <String>[];
+  final pausedChapters = Completer<void>();
+  var cutLastPage = true;
 
   setUpAll(() async {
     await GetIt.instance.reset();
@@ -96,13 +100,38 @@ void main() {
     db = AppDatabase.connected(await databaseIsolate.connect());
     registerDatabase(db);
     await NetworkService().init(ephemeral: true);
-    // `/outer/` 立刻回一頁；其他請求收下就不回（連線與接收逾時各 15 秒、
-    // 共試 3 次）。
+    // `/outer/` 立刻回一頁，`/pause/` 由測試放行，`/toc/` 模擬缺頁。
+    // 其他請求收下就不回（連線與接收逾時各 15 秒、共試 3 次）。
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     base = 'http://${server.address.address}:${server.port}';
     server.listen((request) async {
       arrived.add(request.uri.path);
-      if (!request.uri.path.startsWith('/outer/')) return;
+      if (request.uri.path.startsWith('/toc/')) {
+        final page = request.uri.pathSegments.last;
+        if (page == '3' && cutLastPage) {
+          final socket = await request.response.detachSocket(
+            writeHeaders: false,
+          );
+          socket.destroy();
+          return;
+        }
+        request.response.headers.contentType = ContentType.html;
+        request.response.write(
+          '<div class="list"><a href="/outer/toc/$page">第 $page 章</a></div>',
+        );
+        if (page == '1') {
+          request.response.write(
+            '<div class="next"><a href="/toc/2">二</a><a href="/toc/3">三</a></div>',
+          );
+        }
+        await request.response.close();
+        return;
+      }
+      if (request.uri.path.startsWith('/pause/')) {
+        await pausedChapters.future;
+      } else if (!request.uri.path.startsWith('/outer/')) {
+        return;
+      }
       request.response.headers.contentType = ContentType.html;
       request.response.write('<p>外層頁面</p>');
       await request.response.close();
@@ -315,7 +344,7 @@ void main() {
     );
 
     final lease = await service.quiesceForSourceSwitch(book);
-    service.removeTask(book.bookUrl);
+    await service.removeTask(book.bookUrl);
     lease.rolledBack();
 
     expect(service.tasks.where((t) => t.bookUrl == book.bookUrl), isEmpty);
@@ -376,7 +405,7 @@ void main() {
       final service = DownloadService();
       final lease = await service.quiesceForSourceSwitch(book);
       await service.keepShelfBookDownloaded(book.bookUrl);
-      service.removeTask(book.bookUrl);
+      await service.removeTask(book.bookUrl);
 
       lease.rolledBack();
       await Future<void>.delayed(const Duration(milliseconds: 100));
@@ -388,7 +417,7 @@ void main() {
       final service = DownloadService();
       final lease = await service.quiesceForSourceSwitch(book);
       final keeping = service.keepShelfBookDownloaded(book.bookUrl);
-      service.removeTask(book.bookUrl);
+      await service.removeTask(book.bookUrl);
       await keeping;
 
       lease.rolledBack();
@@ -536,14 +565,149 @@ void main() {
       );
       service.tasks.add(task);
       final lease = await service.quiesceForSourceSwitch(book);
-      service.pauseTask(book.bookUrl);
+      await service.pauseTask(book.bookUrl);
       lease.rolledBack();
       expect(task.isPaused, isTrue);
     });
   });
 
-  // 暫停全部時正在跑的那一輪停在下一章之前等「繼續全部」；讀者這時從佇列
-  // 刪掉它，那一輪要跟著結束，同一本書才加得回佇列。
+  test('第一次下載的目錄有一頁斷線，整份不寫入，重試成功才下載正文', () async {
+    SharedPreferences.setMockInitialValues({});
+    final service = DownloadService();
+    await service.resumeRestoredDownloads();
+    await waitUntil(() => !service.isScheduling);
+    final book = Book(
+      bookUrl: '$base/book/toc',
+      tocUrl: '$base/toc/1',
+      origin: '$base/source/toc',
+      name: '三頁目錄',
+      isInBookshelf: true,
+    );
+    await db.bookDao.upsert(book);
+    await db.bookSourceDao.upsert(
+      BookSource.fromJson({
+        'bookSourceName': '測試書源',
+        'bookSourceUrl': book.origin,
+        'ruleToc': {
+          'chapterList': 'class.list@a',
+          'chapterName': 'a@text',
+          'chapterUrl': 'a@href',
+          'nextTocUrl': 'class.next@a@href',
+        },
+        'ruleContent': {'content': 'tag.p@text'},
+      }),
+    );
+    final task = DownloadTask(bookUrl: book.bookUrl, bookName: book.name);
+    await db.downloadDao.upsert(task);
+    service.tasks.add(task);
+    addTearDown(() => service.removeTask(book.bookUrl));
+
+    await service.startDownloads();
+    expect(arrived, containsAll(['/toc/2', '/toc/3']));
+    expect(await db.chapterDao.getByBook(book.bookUrl), isEmpty);
+    expect(task.isFailed, isTrue);
+    expect(arrived.where((path) => path.startsWith('/outer/toc/')), isEmpty);
+
+    cutLastPage = false;
+    await service.retryTask(book.bookUrl);
+    await waitUntil(() => task.isCompleted && !service.isScheduling);
+    expect(await db.chapterDao.getByBook(book.bookUrl), hasLength(3));
+    expect(task.successCount, 3);
+  });
+
+  test('暫停全部等在途章節存好就能清快取，繼續不漏掉後加的範圍', () async {
+    SharedPreferences.setMockInitialValues({});
+    final service = DownloadService();
+    await service.resumeRestoredDownloads();
+    await waitUntil(() => !service.isScheduling);
+    final book = Book(
+      bookUrl: '$base/book/pause',
+      origin: '$base/source/pause',
+      name: '分段下載',
+      isInBookshelf: true,
+    );
+    final chapters = [
+      for (var i = 0; i < 10; i++)
+        BookChapter(
+          bookUrl: book.bookUrl,
+          url: '$base/pause/$i',
+          index: i,
+          title: '第 $i 章',
+        ),
+    ];
+    await db.bookDao.upsert(book);
+    await db.bookSourceDao.upsert(_sourceOf(book, content: 'tag.p@text'));
+    await db.chapterDao.insertChapters(chapters);
+    final task = DownloadTask(
+      bookUrl: book.bookUrl,
+      bookName: book.name,
+      endChapterUrl: chapters[7].url,
+      totalCount: 8,
+    );
+    await db.downloadDao.upsert(task);
+    service.tasks.add(task);
+    final cache = await AppCache.get(cacheName: exploreCacheName);
+    await cache.put('分類', 'a' * 65536);
+    final cleaner = CacheCleaner(
+      clearCoverCache: () async {},
+      hasOpenBook: () => false,
+    );
+    Iterable<String> requests() =>
+        arrived.where((path) => path.startsWith('/pause/'));
+    final run = service.startDownloads();
+    try {
+      await waitUntil(() => requests().length == 5, '五章都已送出');
+      expect(
+        await service.addDownloadTask(
+          book,
+          [chapters.last],
+          from: chapters.last,
+          to: chapters.last,
+        ),
+        DownloadRequestOutcome.afterCurrentRun,
+      );
+      await service.togglePause();
+      expect((await cleaner.measure()).categories, isNot(contains('發現頁快取')));
+      pausedChapters.complete();
+      await waitUntil(() => task.successCount == 5, '五章都已存好');
+      await run.timeout(const Duration(seconds: 3));
+      expect(service.activeTaskUrls, isEmpty);
+      expect(service.isScheduling, isFalse);
+      expect(service.isDownloading, isFalse);
+      expect(requests(), hasLength(5));
+      final stored = (await db.downloadDao.getAll()).singleWhere(
+        (t) => t.bookUrl == book.bookUrl,
+      );
+      expect(stored.isWaiting, isTrue);
+      expect(stored.successCount, 5);
+      expect(stored.endChapterUrl, chapters[7].url);
+      expect((await cleaner.clear()).freedBytes, greaterThanOrEqualTo(65536));
+      expect(await cache.getAsString('分類'), isNull);
+      await service.togglePause();
+      await waitUntil(
+        () => service.tasks.any(
+          (t) =>
+              t.bookUrl == book.bookUrl &&
+              t.startChapterUrl == chapters.last.url &&
+              t.isCompleted,
+        ),
+        '接著下載三章，再下載另外選的那一章',
+      );
+      expect(
+        requests(),
+        unorderedEquals([
+          for (final i in [0, 1, 2, 3, 4, 5, 6, 7, 9]) '/pause/$i',
+        ]),
+      );
+    } finally {
+      if (!pausedChapters.isCompleted) pausedChapters.complete();
+      await service.removeTask(book.bookUrl);
+      if (service.isPaused) await service.togglePause();
+      await waitUntil(() => !service.isScheduling);
+    }
+  });
+
+  // 全部暫停、已送出的請求還沒回來時，從佇列刪掉它，這一輪也要能收尾。
   test('removing a download parked by pause-all ends its run so the book can '
       'be queued again', () async {
     final book = Book(
@@ -572,18 +736,16 @@ void main() {
     );
     service.tasks.add(task);
     service.isDownloading = true;
-    service.isPaused = true;
-    addTearDown(() {
+    addTearDown(() async {
       service.isDownloading = false;
-      service.isPaused = false;
-      service.pauseCompleter?.complete();
-      service.pauseCompleter = null;
       service.tasks.removeWhere((t) => t.bookUrl == book.bookUrl);
+      if (service.isPaused) await service.togglePause();
     });
 
     final run = service.processTask(task);
-    await waitUntil(() => service.pauseCompleter != null, '停在暫停前');
-    service.removeTask(book.bookUrl);
+    await waitUntil(() => arrived.contains('/stall/paused/0'), '已經開始下載');
+    await service.togglePause();
+    await service.removeTask(book.bookUrl);
 
     await run.timeout(
       const Duration(seconds: 2),

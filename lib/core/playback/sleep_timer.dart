@@ -64,6 +64,9 @@ class SleepTimer extends ChangeNotifier {
   SleepTimerOption get option => _option;
   int get customMinutes => _customMinutes;
 
+  /// 暫停或緩衝時仍有剩餘時間，但不必逐秒更新顯示。
+  bool get isCountingDown => _runningSince != null;
+
   /// 目前選項的定時長度；關閉時為 null。
   Duration? get duration => switch (_option) {
     SleepTimerOption.off => null,

@@ -32,6 +32,7 @@ class ChapterListParser {
   /// [baseUrl] 是請求這一頁的網址，[redirectUrl] 是網站轉址後回應的網址
   /// （同 Legado）；沒給時是同一個。相對網址用 [redirectUrl] 補，章節沒有
   /// 網址時用 [baseUrl]。
+  /// [onChapter] 在每章加入前檢查整份目錄的額度，包含額外抽查的付費章。
   static Future<ChapterListResult> parse({
     required BookSource source,
     required Book book,
@@ -39,6 +40,8 @@ class ChapterListParser {
     required String baseUrl,
     String? redirectUrl,
     int? maxChapters,
+    void Function(BookChapter chapter)? onChapter,
+    bool readNextUrls = true,
   }) async {
     if (maxChapters != null && maxChapters <= 0) {
       return const ChapterListResult(chapters: []);
@@ -115,6 +118,7 @@ class ChapterListParser {
           chapter.isVip = _isTrue(_readString(itemRule, isVipRule));
           chapter.isPay = _isTrue(_readString(itemRule, isPayRule));
 
+          onChapter?.call(chapter);
           chapters.add(chapter);
           if (maxChapters != null && chapters.length >= maxChapters) {
             // 只要前幾章（書源校驗）時，這一頁後面的章若有付費的，接一章在
@@ -135,7 +139,10 @@ class ChapterListParser {
                 isVipRule: isVipRule,
                 isPayRule: isPayRule,
               );
-              if (locked != null) chapters.add(locked);
+              if (locked != null) {
+                onChapter?.call(locked);
+                chapters.add(locked);
+              }
             }
             return ChapterListResult(
               chapters: chapters,
@@ -149,7 +156,7 @@ class ChapterListParser {
       }
 
       final nextUrls = <String>[];
-      if (nextTocUrlRule.isNotEmpty) {
+      if (readNextUrls && nextTocUrlRule.isNotEmpty) {
         final list = rule.getStringList(nextTocUrlRule, isUrl: true);
         for (final u in list) {
           if (u.isNotEmpty && u != pageUrl) nextUrls.add(u);

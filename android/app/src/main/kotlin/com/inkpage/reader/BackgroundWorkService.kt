@@ -70,7 +70,7 @@ class BackgroundWorkService : Service() {
     }
 
     /**
-     * 從最近使用滑掉夜讀等於暫停（ADR 0058）：請 Dart 暫停，通知、喚醒鎖與服務
+     * 從最近使用滑掉夜讀（ADR 0058）：請 Dart 暫停當件並撤回排隊工作，通知、喚醒鎖與服務
      * 在這裡就收掉，不等 Dart 回 hide。放開播放服務後 audio_service 可能接著把
      * 引擎拆掉；工作每一步都存了進度，下次開 App 顯示已暫停。
      */
@@ -80,9 +80,9 @@ class BackgroundWorkService : Service() {
         super.onTaskRemoved(rootIntent)
     }
 
-    /** Android 15 起 dataSync 每天最多 6 小時，時間到了照暫停處理。 */
+    /** Android 15 起 dataSync 背景時限用完，排隊工作也不能接手。 */
     override fun onTimeout(startId: Int, fgsType: Int) {
-        BackgroundWork.requestPause()
+        BackgroundWork.terminate()
         finish()
     }
 
@@ -269,7 +269,7 @@ object BackgroundWork {
     var starting = false
 
     /**
-     * 滑掉夜讀暫停了這件工作，原生端已經收掉：Dart 停好之前晚到的 show
+     * 滑掉夜讀或系統時限到，原生端已經收掉：Dart 撤回工作之前晚到的 show
      * 不再把通知與服務叫回來，等 Dart 的 hide（或新的引擎重新 install）。
      */
     private var terminated = false
@@ -337,12 +337,12 @@ object BackgroundWork {
         channel?.invokeMethod("end", null)
     }
 
-    /** 滑掉夜讀：請 Dart 暫停，之後到 Dart 停好之前的 show 都不理。 */
+    /** 全部停下，和通知上只暫停當件的按鈕分開。 */
     fun terminate() {
         terminated = true
         content = null
         starting = false
-        requestPause()
+        channel?.invokeMethod("terminate", null)
     }
 
     fun requestOpen() {

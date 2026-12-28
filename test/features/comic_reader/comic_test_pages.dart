@@ -50,6 +50,24 @@ Uint8List stripedPng(int width, int height, int top, int bottom) {
   return out.takeBytes();
 }
 
+/// 每格只畫一個點的 GIF。把畫布設得很大，圖檔本身仍不到 100 位元組。
+Uint8List tinyGif(int width, int height, {int frames = 1}) {
+  final size = ByteData(4)
+    ..setUint16(0, width, Endian.little)
+    ..setUint16(2, height, Endian.little);
+  return Uint8List.fromList([
+    ...'GIF89a'.codeUnits,
+    ...size.buffer.asUint8List(),
+    0x80, 0, 0, 0, 0, 0, 255, 255, 255, // 黑白色盤。
+    for (var i = 0; i < frames; i++) ...[
+      0x21, 0xf9, 4, 0, 10, 0, 0, 0, // 一格 100 毫秒。
+      0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, // 左上角 1×1。
+      2, 2, 0x44, 1, 0,
+    ],
+    0x3b,
+  ]);
+}
+
 const _palette = [0xC0392B, 0x2980B9, 0x27AE60, 0x8E44AD, 0xD35400, 0x16A085];
 
 /// 假的漫畫來源：每話 [pagesPerChapter] 張，記著寬高（或不記，模擬還沒下載

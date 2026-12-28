@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart'
+    show AppLifecycleState, WidgetsBinding, WidgetsBindingObserver;
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/platform/app_permission_service.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
@@ -95,7 +97,8 @@ abstract interface class BackgroundWorkPlatform {
   /// 收掉通知、停掉前景服務。
   Future<void> hide();
 
-  /// 系統那邊按了暫停（`pause`）、結束（`end`）或點了通知（`open`）。
+  /// 通知上的暫停（`pause`）、結束（`end`）、開啟（`open`），或滑掉夜讀、
+  /// 系統時限到（`terminate`，連同排隊的工作一起停）。
   set onAction(void Function(String action)? handler);
 }
 
@@ -103,7 +106,7 @@ abstract interface class BackgroundWorkPlatform {
 /// 照跑，通知欄顯示進度，不跳出、不出聲（ADR 0058）。
 ///
 /// 工作本身照舊在主 isolate 跑；這裡只管位置與通知。
-class BackgroundWork extends ChangeNotifier {
+class BackgroundWork extends ChangeNotifier with WidgetsBindingObserver {
   BackgroundWork({BackgroundWorkPlatform? platform, this._requestPermission})
     : _platform = platform ?? _defaultPlatform() {
     _platform?.onAction = _handleAction;
@@ -127,6 +130,10 @@ class BackgroundWork extends ChangeNotifier {
 
   BackgroundJob? _job;
 
+  /// 滑掉夜讀或系統時限到後，直到回前景才接受新的工作。按 Home 不會進入這個狀態。
+  bool get terminated => _terminated;
+  bool _terminated = false;
+
   /// [_job] 只是佔著位置、還沒開始（[reserve]）：不送通知、通知上的按鈕不轉給
   /// 它，等它 [begin]。
   bool _reserved = false;
@@ -137,6 +144,7 @@ class BackgroundWork extends ChangeNotifier {
 
   /// 送給系統的順序：前一個送完才送下一個，收掉之後不會被晚到的更新叫回來。
   Future<void> _sending = Future<void>.value();
+  int _notification = 0;
 
   /// 系統拒絕或送不過去的錯誤：連續相同的只記一次。
   String? _lastError;
@@ -160,7 +168,7 @@ class BackgroundWork extends ChangeNotifier {
   /// 自動換源排在後面，但不送通知、不要權限，等 [begin] 才開始。已經有一件
   /// 佔著時傳回 false。佔了之後一定要 [begin] 或 [end]。
   bool reserve(BackgroundJob job) {
-    if (_job != null) return false;
+    if (_terminated || _job != null) return false;
     _job = job;
     _reserved = true;
     _shown = null;
@@ -172,42 +180,33 @@ class BackgroundWork extends ChangeNotifier {
   /// 傳回 false。要在 App 看得到時呼叫（使用者剛按下去、或推入動畫剛播完）：
   /// Android 不讓背景的 App 啟動前景服務。
   bool begin(BackgroundJob job, BackgroundWorkStatus status) {
+    if (_terminated) return false;
     if (_job != null && !identical(_job, job)) return false;
-    if (identical(_job, job) && !_reserved) return true;
+    if (identical(_job, job) && !_reserved) return _shown != null;
     _job = job;
     _reserved = false;
     _shown = status;
-    final request = _requestPermission;
-    _requestPermission = null;
-    _send(() async {
-      if (request != null) {
-        try {
-          await request();
-        } catch (error) {
-          _log('notification permission', error);
-        }
-      }
-      await _flush(job);
-    });
+    _show(job, askPermission: true);
     notifyListeners();
     return true;
   }
 
   /// 排在現在那一件後面的工作：只有自動換源排隊（ADR 0069 是 0058「不做
   /// 排隊」的例外）。
-  ({BackgroundJob job, BackgroundWorkStatus status, Completer<void> started})?
+  ({BackgroundJob job, BackgroundWorkStatus status, Completer<bool> started})?
   _queued;
 
-  /// 開始 [job]；有別件在跑時排在它後面，它結束時接著開始。傳回 [job] 開始
-  /// 的時候。不要通知權限：自動換源是靜默的，不在刪書源時跳出權限詢問。
+  /// 開始 [job]；有別件在跑時排在它後面，它結束時接著開始。輪到時傳回 true，
+  /// 系統已要求全部停下就傳回 false。自動換源是靜默的，不在刪書源時要通知權限。
   ///
   /// 接著開始時通知不收、直接換成 [job] 的樣子：前景服務一直開著，夜讀那時
   /// 不在前景也接得上（Android 不讓背景的 App 啟動前景服務）。
-  Future<void> beginAfterCurrent(
+  Future<bool> beginAfterCurrent(
     BackgroundJob job,
     BackgroundWorkStatus status,
   ) {
-    if (identical(_job, job)) return Future<void>.value();
+    if (_terminated) return Future.value(false);
+    if (identical(_job, job)) return Future.value(_shown != null);
     final queued = _queued;
     if (queued != null) {
       assert(identical(queued.job, job), 'only one job waits');
@@ -216,11 +215,11 @@ class BackgroundWork extends ChangeNotifier {
     if (_job == null) {
       _job = job;
       _shown = status;
-      _send(() => _flush(job));
+      _show(job);
       notifyListeners();
-      return Future<void>.value();
+      return Future.value(true);
     }
-    final started = Completer<void>();
+    final started = Completer<bool>();
     _queued = (job: job, status: status, started: started);
     return started.future;
   }
@@ -228,47 +227,66 @@ class BackgroundWork extends ChangeNotifier {
   /// [job] 做到哪裡了：內容和上一次一樣（同一個千分位）時不送；前一次還沒
   /// 送完時連續幾次變動只送最後一次。
   void update(BackgroundJob job, BackgroundWorkStatus status) {
-    if (!identical(_job, job) || _reserved || status == _shown) return;
+    if (!identical(_job, job) || _shown == null || status == _shown) return;
     _shown = status;
-    _send(() => _flush(job));
+    _show(job);
   }
 
   /// [job] 結束了（做完、停下、出錯，或佔著還沒開始就不做了）：收掉通知，
   /// 位置空出來；有排隊的（[beginAfterCurrent]）就換成它，通知不收。
   void end(BackgroundJob job) {
     if (!identical(_job, job)) return;
-    final reserved = _reserved;
     _reserved = false;
     final queued = _queued;
     if (queued != null) {
       _queued = null;
       _job = queued.job;
       _shown = queued.status;
-      _send(() => _flush(queued.job));
-      queued.started.complete();
+      _show(queued.job);
+      queued.started.complete(true);
       notifyListeners();
       return;
     }
     _job = null;
+    // 只佔著位置的沒送過通知，系統收掉的也不再收第二次。
+    if (_shown != null) _hide();
     _shown = null;
-    // 只佔著的那件沒送過通知，沒有要收的。
-    if (!reserved) {
-      _send(() async {
-        _sent = null;
-        await _platform!.hide();
-      });
-    }
     notifyListeners();
   }
 
-  /// 送出 [job] 現在的樣子；它已經結束、或和上次送的一樣就不送。
-  Future<void> _flush(BackgroundJob job) async {
-    final shown = _shown;
-    if (!identical(_job, job) || shown == null || shown == _sent) return;
-    final first = _sent == null;
-    _sent = shown;
-    final started = await _platform!.show(shown);
-    if (first && !started) _log('show', 'the system did not start the service');
+  void _hide() {
+    _notification++;
+    _send(() async {
+      _sent = null;
+      await _platform!.hide();
+    });
+  }
+
+  /// 自動換源每輪都是同一個物件。收掉後即使它馬上又開始，舊通知也不能
+  /// 趕在 hide 之前送出新一輪的進度。
+  void _show(BackgroundJob job, {bool askPermission = false}) {
+    final notification = _notification;
+    _send(() async {
+      if (notification != _notification) return;
+      final request = askPermission ? _requestPermission : null;
+      if (request != null) {
+        _requestPermission = null;
+        try {
+          await request();
+        } catch (error) {
+          _log('notification permission', error);
+        }
+        if (notification != _notification) return;
+      }
+      final shown = _shown;
+      if (!identical(_job, job) || shown == null || shown == _sent) return;
+      final first = _sent == null;
+      _sent = shown;
+      final started = await _platform!.show(shown);
+      if (first && !started) {
+        _log('show', 'the system did not start the service');
+      }
+    });
   }
 
   void _send(Future<void> Function() action) {
@@ -283,9 +301,13 @@ class BackgroundWork extends ChangeNotifier {
   }
 
   void _handleAction(String action) {
+    if (action == 'terminate') {
+      _terminate();
+      return;
+    }
     final job = _job;
-    // 只佔著的那件還沒有自己的通知：晚到的按鈕是上一件的。
-    if (job == null || _reserved) return;
+    // 還沒送或已經收掉通知，晚到的按鈕都不再轉交。
+    if (job == null || _shown == null) return;
     switch (action) {
       case 'pause':
         job.pauseFromSystem();
@@ -294,6 +316,41 @@ class BackgroundWork extends ChangeNotifier {
       case 'open':
         job.openFromNotification();
     }
+  }
+
+  void _terminate() {
+    if (_terminated) return;
+    _terminated = true;
+    WidgetsBinding.instance.addObserver(this);
+    // 先撤回排隊的工作，再請當件暫停；它可能當場呼叫 end 交出位置。
+    final queued = _queued;
+    _queued = null;
+    queued?.started.complete(false);
+    // 原生端已收掉服務。丟掉停好前晚到的更新，讓下一次能重新申請。
+    _shown = null;
+    _hide();
+    if (_reserved) {
+      _job = null;
+      _reserved = false;
+    } else {
+      _job?.pauseFromSystem();
+    }
+    notifyListeners();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    WidgetsBinding.instance.removeObserver(this);
+    _terminated = false;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    if (_terminated) WidgetsBinding.instance.removeObserver(this);
+    _platform?.onAction = null;
+    super.dispose();
   }
 
   void _log(String what, Object error) {
