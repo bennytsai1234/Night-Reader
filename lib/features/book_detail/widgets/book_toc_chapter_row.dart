@@ -25,7 +25,7 @@ Widget bookTocRow(
   final volumes = provider.tocVolumes;
   if (chapter.isVolume) {
     return TocVolumeRow(
-      title: context.zh(chapter.title),
+      title: context.zh(provider.tocTitleAt(row)),
       count: volumes.countOf(position),
       collapsed: provider.groupsVolumes
           ? provider.isVolumeCollapsed(position)
@@ -34,7 +34,7 @@ Widget bookTocRow(
     );
   }
   return BookTocChapterRow(
-    title: context.zh(chapter.title),
+    title: context.zh(provider.tocTitleAt(row)),
     indented: provider.groupsVolumes && volumes.volumeOf(position) >= 0,
     isCurrent: chapter.index == provider.book.chapterIndex,
     isLocked: chapter.isLocked,

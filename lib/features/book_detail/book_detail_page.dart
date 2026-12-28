@@ -13,6 +13,7 @@ import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/rendering.dart'
     show RenderAbstractViewport, RenderSliverMultiBoxAdaptor;
 import 'package:provider/provider.dart';
+import 'package:night_reader/features/settings/settings_provider.dart';
 import 'package:super_sliver_list/super_sliver_list.dart' as super_list;
 import 'package:night_reader/shared/widgets/book/source_cover_image.dart';
 import 'package:night_reader/features/book_detail/book_detail_provider.dart';
@@ -142,6 +143,7 @@ typedef _BookInfoShape = ({
   String? kind,
   String? wordCount,
   String? latestChapterTitle,
+  bool atLatestChapter,
   String statusLabel,
   String statusDescription,
   bool healthy,
@@ -230,12 +232,16 @@ class _BookDetailPageState extends State<BookDetailPage>
 
   @override
   Widget build(BuildContext context) {
-    return ChangeNotifierProvider(
+    return ChangeNotifierProxyProvider<SettingsProvider?, BookDetailProvider>(
       create: (_) => BookDetailProvider(
         widget.searchBook ??
             AggregatedSearchBook(book: widget.book!, sources: []),
         entrance: _entrance!,
       ),
+      update: (_, settings, provider) => provider!
+        ..setHideUnreadChapterTitles(
+          settings?.hideUnreadChapterTitles ?? false,
+        ),
       // 頁面本身不聽 Provider：資料變了只重建看得到它的那一塊（ADR 0037）。
       child: Scaffold(
         extendBodyBehindAppBar: true,
@@ -413,9 +419,8 @@ class _BookDetailPageState extends State<BookDetailPage>
           itemCount: chapterCount,
           position: () => _tocPosition(header),
           onJumpTo: (index) => _jumpToTocRow(header, index),
-          labelFor: (index) => context.zh(
-            context.read<BookDetailProvider>().filteredChapters[index].title,
-          ),
+          labelFor: (index) =>
+              context.zh(context.read<BookDetailProvider>().tocTitleAt(index)),
           padding: EdgeInsets.only(top: header, bottom: padding.bottom),
           // 目錄換了只換捲軸的資訊，清單本身沿用同一個元件。
           child: child!,
@@ -583,6 +588,7 @@ class _BookDetailPageState extends State<BookDetailPage>
         kind: provider.book.kind,
         wordCount: provider.book.wordCount,
         latestChapterTitle: provider.book.latestChapterTitle,
+        atLatestChapter: BookInfoDetails.atLatestChapter(provider.book),
         statusLabel: provider.sourceStatusLabel,
         statusDescription: provider.sourceStatusDescription,
         healthy: provider.sourceStatusIsHealthy,
@@ -1594,8 +1600,7 @@ class _BookDetailPageState extends State<BookDetailPage>
       );
 }
 
-/// 目錄的一列：只有「目前這章」的標記跟著閱讀進度換，整份目錄與其他列不
-/// 重建（ADR 0037）。
+/// 跟著進度只重建「目前這章」標記或遮名有變的列（ADR 0037）。
 class _BookTocRow extends StatelessWidget {
   const _BookTocRow({required this.row, this.onOpen});
 
@@ -1607,8 +1612,12 @@ class _BookTocRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final provider = context.read<BookDetailProvider>();
     final chapter = provider.filteredChapters[row];
-    return Selector<BookDetailProvider, bool>(
-      selector: (_, provider) => provider.book.chapterIndex == chapter.index,
+    final position = provider.displayPositionAt(row);
+    return Selector<BookDetailProvider, (bool, String?)>(
+      selector: (_, provider) => (
+        provider.book.chapterIndex == chapter.index,
+        provider.hiddenTocTitle(position),
+      ),
       builder: (context, _, _) =>
           bookTocRow(context, provider, row, onOpen: onOpen),
     );

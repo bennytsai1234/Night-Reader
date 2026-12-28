@@ -1,6 +1,9 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'package:night_reader/core/models/book/book_reading_state.dart';
+import 'package:night_reader/features/settings/settings_provider.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -69,6 +72,13 @@ class BookInfoDetails extends StatelessWidget implements GroupedSkeletonItem {
 
   static const String _originLabel = '來源';
 
+  // 已讀到最新章才揭開頁首的章名。不同章可能同名，章數已知時也要核對位置。
+  static bool atLatestChapter(Book book) =>
+      book.hasStartedReading &&
+      book.durChapterTitle == book.latestChapterTitle &&
+      (book.totalChapterNum == 0 ||
+          book.chapterIndex + 1 >= book.totalChapterNum);
+
   /// 來源那一列扣掉標題與狀態標籤後，書源名稱最寬多少：字放大時名稱收窄、
   /// 拖著看，標題不被擠成直的，狀態標籤也不超出卡片。
   double? _originMaxWidth(BuildContext context) {
@@ -108,7 +118,11 @@ class BookInfoDetails extends StatelessWidget implements GroupedSkeletonItem {
   Widget build(BuildContext context) {
     final kind = StringUtils.kindLabels(context.zh(book.kind ?? '')).join('、');
     final wordCount = StringUtils.displayWordCount(book.wordCount, book.kind);
-    final latest = context.zh(book.latestChapterTitle ?? '').trim();
+    final hide =
+        context.watch<SettingsProvider?>()?.hideUnreadChapterTitles ?? false;
+    final latest = hide && !atLatestChapter(book)
+        ? ''
+        : context.zh(book.latestChapterTitle ?? '').trim();
     return GroupedSection(
       children: [
         GroupedRow(

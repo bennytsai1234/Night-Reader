@@ -81,6 +81,41 @@ void main() {
     for (final chapter in provider.filteredChapters) chapter.title,
   ];
 
+  test('沒有進度連第一章都遮，讀過才逐章顯示，搜尋、倒序和收卷沿用原章號', () async {
+    final provider = await open();
+    final stored = (await db.bookDao.getByUrl(bookUrl))!;
+    await db.bookDao.upsert(
+      stored.copyWith(chapterIndex: 0, durChapterTime: 0),
+    );
+    await provider.reloadAfterReading();
+    expect(provider.tocTitleAt(1), '第1章');
+    provider.setHideUnreadChapterTitles(true);
+    expect(provider.tocTitleAt(0), '第 1 卷');
+    expect(provider.tocTitleAt(1), '第 1 章');
+    expect(provider.tocTitleAt(4), '第 3 章');
+    await db.bookDao.upsert(
+      stored.copyWith(chapterIndex: 2, durChapterTime: 1),
+    );
+    await provider.reloadAfterReading();
+    expect(provider.tocTitleAt(2), '第2章');
+    expect(provider.tocTitleAt(3), '第 2 卷');
+    provider.toggleVolume(0);
+    expect(provider.tocTitleAt(3), '第 4 章');
+    provider.toggleSort();
+    expect(provider.tocTitleAt(0), '第 4 章');
+    expect(provider.filteredChapters.first.title, '第4章');
+    provider.setSearchQuery('第4章');
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+    expect(provider.filteredChapters, isEmpty);
+    provider.setSearchQuery('第 4 章');
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+    expect(provider.filteredChapters.single.index, 5);
+    provider.setHideUnreadChapterTitles(false);
+    expect(provider.filteredChapters, isEmpty);
+    provider.clearTocSearch();
+    expect(provider.tocTitleAt(0), '第4章');
+  });
+
   test('volumes read before the current chapter open collapsed and can be '
       'expanded; locating the current chapter expands its volume', () async {
     final provider = await open();

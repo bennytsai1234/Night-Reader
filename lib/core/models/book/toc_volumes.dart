@@ -10,6 +10,7 @@ class TocVolumes {
     for (var i = 0; i < chapters.length; i++) {
       if (chapters[i].isVolume) {
         volume = i;
+        _volumeNumbers[i] = _counts.length + 1;
         _counts[i] = 0;
         _volumeOf.add(-1);
       } else {
@@ -23,7 +24,22 @@ class TocVolumes {
   final List<BookChapter> chapters;
   final List<int> _volumeOf = [];
   final Map<int, int> _counts = {};
+  final Map<int, int> _volumeNumbers = {};
   int _chapterCount = 0;
+
+  /// 未讀的卷、章各自編號。用完整目錄的位置，搜尋、倒序、收卷都不改號。
+  /// [readThrough] 為 null 表示不遮章名，-1 表示連第一章都沒讀。
+  String? hiddenTitle(int position, int? readThrough) {
+    if (readThrough == null ||
+        position <= readThrough ||
+        position >= chapters.length) {
+      return null;
+    }
+    final volume = _volumeNumbers[position];
+    if (volume != null) return '第 $volume 卷';
+    final before = _volumeNumbers[volumeOf(position)] ?? 0;
+    return '第 ${position + 1 - before} 章';
+  }
 
   bool get hasVolumes => _counts.isNotEmpty;
 
