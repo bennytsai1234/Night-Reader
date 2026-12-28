@@ -405,6 +405,25 @@ void main() {
     expect(harness.last.fraction, closeTo(0.5, 0.001));
   });
 
+  testWidgets('最後一張的骨架捲不到上次的位置，圖晚到仍接回同一成', (tester) async {
+    final source = FakeComicSource(
+      pagesPerChapter: 1,
+      height: 360,
+      knownSizes: false,
+    )..pageGates[(0, 0)] = Completer<void>();
+    final harness = _Harness(source, chapters: 1);
+    await harness.pump(tester, initialFraction: 0.5);
+    // 只有一張，骨架連同書末的留白也不足以讓畫面頂端停在骨架中間。
+    expect(
+      _scrollPixels(tester),
+      lessThan(_screen.width * ComicStripModel.defaultAspectRatio / 2),
+    );
+    source.pageGates[(0, 0)]!.complete();
+    await _settle(tester);
+    expect(_scrollPixels(tester), closeTo(1200, 0.5));
+    expect(harness.last.fraction, closeTo(0.5, 0.001));
+  });
+
   testWidgets('轉螢幕、改視窗寬度：圖照新寬度變高，畫面頂端仍是同一張的同一成', (tester) async {
     final harness = _Harness(
       FakeComicSource(pagesPerChapter: 20, width: 60, height: 60),
