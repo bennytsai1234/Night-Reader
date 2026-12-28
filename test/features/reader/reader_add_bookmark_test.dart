@@ -17,6 +17,10 @@ Future<void> addBookmark(WidgetTester tester) async {
   await showReaderMenu(tester);
   expect(find.byTooltip('更多'), findsNothing);
   await tester.tap(find.byTooltip('加入書籤').last);
+  await _untilSaved(tester);
+}
+
+Future<void> _untilSaved(WidgetTester tester) async {
   for (var i = 0; i < 20; i++) {
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 10)),
@@ -79,6 +83,28 @@ void main() {
     // 叫出選單那一下點在提示外面，「復原」已經收起，說已經有了的提示直接顯示。
     expect(find.text('復原'), findsNothing);
     expect(find.text('這一句已經有書籤'), findsOneWidget);
+    await tearDownApp(tester);
+  });
+
+  testWidgets('連按兩下「加入書籤」只留一個，提示可以復原', (tester) async {
+    setUpPhone(tester);
+    await tester.runAsync(() async {
+      await setUpApp();
+      await seedLibrary();
+    });
+    await pumpApp(tester);
+    await openReader(tester);
+    await showReaderMenu(tester);
+    final button = find.byTooltip('加入書籤').last;
+    // 兩下落在同一格：選單還沒來得及不接點擊。
+    await tester.tap(button);
+    await tester.tap(button);
+    await _untilSaved(tester);
+    expect(await tester.runAsync(getIt<BookmarkDao>().getAll), hasLength(1));
+    expect(find.text('已加入書籤'), findsOneWidget);
+    await tester.tap(find.text('復原'));
+    await _untilSaved(tester);
+    expect(await tester.runAsync(getIt<BookmarkDao>().getAll), isEmpty);
     await tearDownApp(tester);
   });
 }

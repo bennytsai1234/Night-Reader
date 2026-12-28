@@ -543,15 +543,21 @@ class ReaderPageCoordinator {
     );
   }
 
+  /// 書籤還在寫進資料庫：書籤清單要等寫完才有這一筆，連按兩下時第二下認
+  /// 不出那一句已經有了。
+  bool _savingBookmark = false;
+
   /// 選字選單的「書籤」：在選到的字那一句留一個書籤，提示可「復原」；那一句
   /// 已經有書籤就不再存，提示說已經有了。
   Future<void> addBookmark(SelectionBookmark selection) async {
+    if (_savingBookmark) return;
     final bookmarks = _host.bookmarks;
     if (bookmarks.existingAt(selection.location) != null) {
       _showNotice('這一句已經有書籤');
       return;
     }
     final Bookmark? saved;
+    _savingBookmark = true;
     try {
       saved = await bookmarks.add(
         location: selection.location,
@@ -561,6 +567,8 @@ class ReaderPageCoordinator {
     } catch (error, stackTrace) {
       _showNotice(failureMessage('加入書籤', error, stackTrace));
       return;
+    } finally {
+      _savingBookmark = false;
     }
     if (saved case final kept?) {
       _showUndo(

@@ -46,7 +46,7 @@ typedef SelectionHighlight = ({
 /// 在 [displayText] 的這一段正文（[paragraphStart]～[paragraphEnd]）裡，
 /// 從 [start] 所在那一句的句首留一個書籤；[end] 是選取結尾，選得比一句
 /// 長時清單帶到那裡。句子照朗讀的分句、在開頭所在的那一段裡切。選字選單
-/// 的「書籤」與「更多」的「書籤」共用這一套，章、章內位置、錨點與摘錄
+/// 的「書籤」與右上角的「加入書籤」共用這一套，章、章內位置、錨點與摘錄
 /// 都一樣。
 SelectionBookmark bookmarkInSentence({
   required String displayText,
