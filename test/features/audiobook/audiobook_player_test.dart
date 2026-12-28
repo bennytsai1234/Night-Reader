@@ -271,8 +271,8 @@ void main() {
     for (var i = 1; i <= 2; i++) {
       await db.customStatement('PRAGMA query_only = ON');
       try {
-        await player.saveProgress();
-        await player.saveProgress();
+        expect(await player.saveProgress(), isFalse, reason: '換源前不能當成已存好');
+        expect(await player.saveProgress(), isFalse);
         await pumpEventQueue();
         expect(notices, hasLength(i));
         expect(notices.last, contains('收聽進度沒有存好'));
@@ -280,8 +280,14 @@ void main() {
       } finally {
         await db.customStatement('PRAGMA query_only = OFF');
       }
-      await player.saveProgress();
+      expect(await player.saveProgress(), isTrue, reason: '恢復後可以再換源');
     }
+  });
+
+  test('開書還沒有能儲存的位置，不會擋住換源', () async {
+    expect(await player.saveProgress(), isTrue);
+    await player.open(book, play: false);
+    expect(await player.saveProgress(), isTrue);
   });
 
   test('退到背景時才發生的儲存失敗，回到前景才提示', () async {

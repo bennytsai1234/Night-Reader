@@ -130,8 +130,11 @@ class AudiobookProgressSuggestion {
 enum _Saved {
   saved,
 
-  /// 開書中、還沒有開好的一集或寫入出錯：這次不存。
+  /// 開書中、還沒有開好的一集或尚未收聽：這次不存。
   skipped,
+
+  /// 有位置要存，但本機寫入失敗。
+  failed,
 
   /// 手上的書被換掉了（[BookInUse.isCurrent]）：存不進去，要照資料庫重開。
   replaced,
@@ -1547,18 +1550,22 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
 
   // --- 進度與同步 ---
 
-  /// 現在聽到哪寫進書與資料庫（換源前用：照它對到新書源的同一集）。
-  Future<void> saveProgress() => _saveProgress();
+  /// 換源前先存位置，寫不進去時保留原來的書。尚未開始收聽或開書失敗
+  /// 沒有位置要存，仍可透過換源打開。
+  Future<bool> saveProgress() async {
+    final saved = await _saveProgress();
+    return saved == _Saved.saved || saved == _Saved.skipped;
+  }
 
-  /// 存好這一集聽到哪；傳回有沒有存成。手上的書被換掉了（還原備份、在書籍
-  /// 詳情換源、移出書架又加回）存不進去，照資料庫重開（[_followReplacement]）。
-  Future<bool> _saveProgress() async {
+  /// 手上的書被換掉了（還原備份、在書籍詳情換源、移出書架又加回）
+  /// 存不進去，照資料庫重開（[_followReplacement]）。
+  Future<_Saved> _saveProgress() async {
     final inUse = _inUse;
     final saved = await _store();
     if (saved == _Saved.replaced && inUse != null) {
       unawaited(_followReplacement(inUse));
     }
-    return saved == _Saved.saved;
+    return saved;
   }
 
   /// 存好這一集聽到哪。
@@ -1625,7 +1632,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
         _writeNoticePending = true;
         _reportWriteFailure();
       }
-      return _Saved.skipped;
+      return _Saved.failed;
     }
   }
 
@@ -1787,7 +1794,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
         _index != index) {
       return;
     }
-    if (!await _saveProgress()) return;
+    if (await _saveProgress() != _Saved.saved) return;
     // 存進度的途中又按了什麼：這次接的進度沒留住，同樣不記。
     if (_commands != since || _switchingTo != null || !isCurrent(book)) return;
     try {
