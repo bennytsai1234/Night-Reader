@@ -46,6 +46,19 @@ final class AiRepairLog {
     _title = '# AI 找書：$description';
   }
 
+  /// 一次全書架找廣告的紀錄（ADR 0107）：同 [AiRepairLog.find]，檔名接 `ads`。
+  AiRepairLog.shelfAds({
+    required String description,
+    String? fileName,
+    Future<Directory> Function()? directory,
+  }) : _directory = directory ?? _defaultDirectory,
+       _fileName =
+           fileName ??
+           '${DateFormat('yyyyMMdd-HHmmss-SSS').format(DateTime.now())}-'
+               'ads-${_opened++}.txt' {
+    _title = '# AI 找廣告：$description';
+  }
+
   /// 這次開 App 以來開了幾份：同一毫秒開的兩份（整批修復同時修好幾個）
   /// 檔名也不同。
   static int _opened = 0;
