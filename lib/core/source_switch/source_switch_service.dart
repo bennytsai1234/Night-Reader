@@ -622,6 +622,13 @@ class SourceSwitchService {
             chapters: prepared.chapters,
           );
         }
+        // 讀過的地方不必先對章：閱讀器打開新目錄時照章名與每一段的字去認。
+        await db.chapterTraceDao.renameBook(
+          fromName: oldBook.recordName,
+          fromAuthor: oldBook.author,
+          toName: migratedBook.recordName,
+          toAuthor: migratedBook.author,
+        );
 
         final targetChapter = prepared.targetChapter;
         // 漫畫的章節存成 CBZ（ADR 0052），不進正文快取。

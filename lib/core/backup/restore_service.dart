@@ -17,6 +17,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
 import 'package:night_reader/core/database/dao/ai_find_dao.dart';
+import 'package:night_reader/core/database/dao/chapter_trace_dao.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
@@ -27,6 +28,7 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/json_read.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/core/models/search/ai_find_record.dart';
+import 'package:night_reader/core/models/reading/chapter_trace.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
@@ -97,6 +99,7 @@ class RestoreService {
   final BookGroupDao _groupDao = getIt<BookGroupDao>();
   final BookmarkDao _bookmarkDao = getIt<BookmarkDao>();
   final HighlightDao _highlightDao = getIt<HighlightDao>();
+  final ChapterTraceDao _chapterTraceDao = getIt<ChapterTraceDao>();
   final AiFindDao _aiFindDao = getIt<AiFindDao>();
   final ReadRecordDao _readRecordDao = getIt<ReadRecordDao>();
   final ReaderChapterContentDao _chapterContentDao =
@@ -400,6 +403,7 @@ class RestoreService {
     'bookmark.json',
     'bookmarks.json',
     'highlight.json',
+    'chapterTrace.json',
     'aiFind.json',
     'downloadTask.json',
     'downloadTasks.json',
@@ -766,6 +770,10 @@ class RestoreService {
                 ),
               ]);
             }
+            break;
+          case 'chapterTrace.json':
+            final trace = ChapterTrace.fromJson(item);
+            if (trace != null) await _chapterTraceDao.mergeAll([trace]);
             break;
           case 'aiFind.json':
             final find = AiFindRecord.fromJson(item);

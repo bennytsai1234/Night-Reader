@@ -10,6 +10,7 @@ import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
+import 'package:night_reader/core/database/dao/chapter_trace_dao.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
@@ -67,6 +68,7 @@ void main() {
       ..registerSingleton<ChapterDao>(chapterDao)
       ..registerSingleton<BookmarkDao>(bookmarkDao)
       ..registerSingleton<HighlightDao>(HighlightDao(db))
+      ..registerSingleton<ChapterTraceDao>(ChapterTraceDao(db))
       ..registerSingleton<BookSourceDao>(BookSourceDao(db))
       ..registerSingleton<ReaderChapterContentDao>(ReaderChapterContentDao(db));
     dir = await Directory.systemTemp.createTemp('reader_txt_toc');

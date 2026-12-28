@@ -413,7 +413,8 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
     });
   }
 
-  /// 書名（記錄用）或作者換了時，書籤與標註改掛到新身分；沒換就不動。
+  /// 書名（記錄用）或作者換了時，書籤、標註與讀過的地方改掛到新身分；沒換
+  /// 就不動。
   /// 要在寫書的同一個交易裡呼叫。
   Future<void> _moveMarks(Book previous, Book next) async {
     if (previous.recordName == next.recordName &&
@@ -427,6 +428,12 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
       toAuthor: next.author,
     );
     await appDatabase.highlightDao.renameBook(
+      fromName: previous.recordName,
+      fromAuthor: previous.author,
+      toName: next.recordName,
+      toAuthor: next.author,
+    );
+    await appDatabase.chapterTraceDao.renameBook(
       fromName: previous.recordName,
       fromAuthor: previous.author,
       toName: next.recordName,

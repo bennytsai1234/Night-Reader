@@ -8711,6 +8711,871 @@ extension AiFindRecordToInsertable on AiFindRecord {
   }
 }
 
+class $ChapterTracesTable extends ChapterTraces
+    with TableInfo<$ChapterTracesTable, ChapterTrace> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ChapterTracesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _bookNameMeta = const VerificationMeta(
+    'bookName',
+  );
+  @override
+  late final GeneratedColumn<String> bookName = GeneratedColumn<String>(
+    'bookName',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _bookAuthorMeta = const VerificationMeta(
+    'bookAuthor',
+  );
+  @override
+  late final GeneratedColumn<String> bookAuthor = GeneratedColumn<String>(
+    'bookAuthor',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _chapterUrlMeta = const VerificationMeta(
+    'chapterUrl',
+  );
+  @override
+  late final GeneratedColumn<String> chapterUrl = GeneratedColumn<String>(
+    'chapterUrl',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _textIdMeta = const VerificationMeta('textId');
+  @override
+  late final GeneratedColumn<String> textId = GeneratedColumn<String>(
+    'textId',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _chapterTitleMeta = const VerificationMeta(
+    'chapterTitle',
+  );
+  @override
+  late final GeneratedColumn<String> chapterTitle = GeneratedColumn<String>(
+    'chapterTitle',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _chapterIndexMeta = const VerificationMeta(
+    'chapterIndex',
+  );
+  @override
+  late final GeneratedColumn<int> chapterIndex = GeneratedColumn<int>(
+    'chapterIndex',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _textLengthMeta = const VerificationMeta(
+    'textLength',
+  );
+  @override
+  late final GeneratedColumn<int> textLength = GeneratedColumn<int>(
+    'textLength',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<TextRanges, String> seen =
+      GeneratedColumn<String>(
+        'seen',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+        defaultValue: const Constant(''),
+      ).withConverter<TextRanges>($ChapterTracesTable.$converterseen);
+  @override
+  late final GeneratedColumnWithTypeConverter<TextRanges, String> heard =
+      GeneratedColumn<String>(
+        'heard',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+        defaultValue: const Constant(''),
+      ).withConverter<TextRanges>($ChapterTracesTable.$converterheard);
+  @override
+  late final GeneratedColumnWithTypeConverter<TextRanges, String> before =
+      GeneratedColumn<String>(
+        'before',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+        defaultValue: const Constant(''),
+      ).withConverter<TextRanges>($ChapterTracesTable.$converterbefore);
+  static const VerificationMeta _paragraphsMeta = const VerificationMeta(
+    'paragraphs',
+  );
+  @override
+  late final GeneratedColumn<String> paragraphs = GeneratedColumn<String>(
+    'paragraphs',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updatedAt',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    bookName,
+    bookAuthor,
+    chapterUrl,
+    textId,
+    chapterTitle,
+    chapterIndex,
+    textLength,
+    seen,
+    heard,
+    before,
+    paragraphs,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'chapter_traces';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ChapterTrace> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('bookName')) {
+      context.handle(
+        _bookNameMeta,
+        bookName.isAcceptableOrUnknown(data['bookName']!, _bookNameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_bookNameMeta);
+    }
+    if (data.containsKey('bookAuthor')) {
+      context.handle(
+        _bookAuthorMeta,
+        bookAuthor.isAcceptableOrUnknown(data['bookAuthor']!, _bookAuthorMeta),
+      );
+    }
+    if (data.containsKey('chapterUrl')) {
+      context.handle(
+        _chapterUrlMeta,
+        chapterUrl.isAcceptableOrUnknown(data['chapterUrl']!, _chapterUrlMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_chapterUrlMeta);
+    }
+    if (data.containsKey('textId')) {
+      context.handle(
+        _textIdMeta,
+        textId.isAcceptableOrUnknown(data['textId']!, _textIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_textIdMeta);
+    }
+    if (data.containsKey('chapterTitle')) {
+      context.handle(
+        _chapterTitleMeta,
+        chapterTitle.isAcceptableOrUnknown(
+          data['chapterTitle']!,
+          _chapterTitleMeta,
+        ),
+      );
+    }
+    if (data.containsKey('chapterIndex')) {
+      context.handle(
+        _chapterIndexMeta,
+        chapterIndex.isAcceptableOrUnknown(
+          data['chapterIndex']!,
+          _chapterIndexMeta,
+        ),
+      );
+    }
+    if (data.containsKey('textLength')) {
+      context.handle(
+        _textLengthMeta,
+        textLength.isAcceptableOrUnknown(data['textLength']!, _textLengthMeta),
+      );
+    }
+    if (data.containsKey('paragraphs')) {
+      context.handle(
+        _paragraphsMeta,
+        paragraphs.isAcceptableOrUnknown(data['paragraphs']!, _paragraphsMeta),
+      );
+    }
+    if (data.containsKey('updatedAt')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updatedAt']!, _updatedAtMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {
+    bookName,
+    bookAuthor,
+    chapterUrl,
+    textId,
+  };
+  @override
+  ChapterTrace map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ChapterTrace(
+      bookName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}bookName'],
+      )!,
+      bookAuthor: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}bookAuthor'],
+      )!,
+      chapterUrl: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}chapterUrl'],
+      )!,
+      textId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}textId'],
+      )!,
+      chapterTitle: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}chapterTitle'],
+      )!,
+      chapterIndex: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}chapterIndex'],
+      )!,
+      textLength: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}textLength'],
+      )!,
+      seen: $ChapterTracesTable.$converterseen.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}seen'],
+        )!,
+      ),
+      heard: $ChapterTracesTable.$converterheard.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}heard'],
+        )!,
+      ),
+      before: $ChapterTracesTable.$converterbefore.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}before'],
+        )!,
+      ),
+      paragraphs: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}paragraphs'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updatedAt'],
+      )!,
+    );
+  }
+
+  @override
+  $ChapterTracesTable createAlias(String alias) {
+    return $ChapterTracesTable(attachedDatabase, alias);
+  }
+
+  static TypeConverter<TextRanges, String> $converterseen =
+      const TextRangesConverter();
+  static TypeConverter<TextRanges, String> $converterheard =
+      const TextRangesConverter();
+  static TypeConverter<TextRanges, String> $converterbefore =
+      const TextRangesConverter();
+  @override
+  bool get withoutRowId => true;
+}
+
+class ChapterTracesCompanion extends UpdateCompanion<ChapterTrace> {
+  final Value<String> bookName;
+  final Value<String> bookAuthor;
+  final Value<String> chapterUrl;
+  final Value<String> textId;
+  final Value<String> chapterTitle;
+  final Value<int> chapterIndex;
+  final Value<int> textLength;
+  final Value<TextRanges> seen;
+  final Value<TextRanges> heard;
+  final Value<TextRanges> before;
+  final Value<String> paragraphs;
+  final Value<int> updatedAt;
+  const ChapterTracesCompanion({
+    this.bookName = const Value.absent(),
+    this.bookAuthor = const Value.absent(),
+    this.chapterUrl = const Value.absent(),
+    this.textId = const Value.absent(),
+    this.chapterTitle = const Value.absent(),
+    this.chapterIndex = const Value.absent(),
+    this.textLength = const Value.absent(),
+    this.seen = const Value.absent(),
+    this.heard = const Value.absent(),
+    this.before = const Value.absent(),
+    this.paragraphs = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+  });
+  ChapterTracesCompanion.insert({
+    required String bookName,
+    this.bookAuthor = const Value.absent(),
+    required String chapterUrl,
+    required String textId,
+    this.chapterTitle = const Value.absent(),
+    this.chapterIndex = const Value.absent(),
+    this.textLength = const Value.absent(),
+    this.seen = const Value.absent(),
+    this.heard = const Value.absent(),
+    this.before = const Value.absent(),
+    this.paragraphs = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+  }) : bookName = Value(bookName),
+       chapterUrl = Value(chapterUrl),
+       textId = Value(textId);
+  static Insertable<ChapterTrace> custom({
+    Expression<String>? bookName,
+    Expression<String>? bookAuthor,
+    Expression<String>? chapterUrl,
+    Expression<String>? textId,
+    Expression<String>? chapterTitle,
+    Expression<int>? chapterIndex,
+    Expression<int>? textLength,
+    Expression<String>? seen,
+    Expression<String>? heard,
+    Expression<String>? before,
+    Expression<String>? paragraphs,
+    Expression<int>? updatedAt,
+  }) {
+    return RawValuesInsertable({
+      if (bookName != null) 'bookName': bookName,
+      if (bookAuthor != null) 'bookAuthor': bookAuthor,
+      if (chapterUrl != null) 'chapterUrl': chapterUrl,
+      if (textId != null) 'textId': textId,
+      if (chapterTitle != null) 'chapterTitle': chapterTitle,
+      if (chapterIndex != null) 'chapterIndex': chapterIndex,
+      if (textLength != null) 'textLength': textLength,
+      if (seen != null) 'seen': seen,
+      if (heard != null) 'heard': heard,
+      if (before != null) 'before': before,
+      if (paragraphs != null) 'paragraphs': paragraphs,
+      if (updatedAt != null) 'updatedAt': updatedAt,
+    });
+  }
+
+  ChapterTracesCompanion copyWith({
+    Value<String>? bookName,
+    Value<String>? bookAuthor,
+    Value<String>? chapterUrl,
+    Value<String>? textId,
+    Value<String>? chapterTitle,
+    Value<int>? chapterIndex,
+    Value<int>? textLength,
+    Value<TextRanges>? seen,
+    Value<TextRanges>? heard,
+    Value<TextRanges>? before,
+    Value<String>? paragraphs,
+    Value<int>? updatedAt,
+  }) {
+    return ChapterTracesCompanion(
+      bookName: bookName ?? this.bookName,
+      bookAuthor: bookAuthor ?? this.bookAuthor,
+      chapterUrl: chapterUrl ?? this.chapterUrl,
+      textId: textId ?? this.textId,
+      chapterTitle: chapterTitle ?? this.chapterTitle,
+      chapterIndex: chapterIndex ?? this.chapterIndex,
+      textLength: textLength ?? this.textLength,
+      seen: seen ?? this.seen,
+      heard: heard ?? this.heard,
+      before: before ?? this.before,
+      paragraphs: paragraphs ?? this.paragraphs,
+      updatedAt: updatedAt ?? this.updatedAt,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (bookName.present) {
+      map['bookName'] = Variable<String>(bookName.value);
+    }
+    if (bookAuthor.present) {
+      map['bookAuthor'] = Variable<String>(bookAuthor.value);
+    }
+    if (chapterUrl.present) {
+      map['chapterUrl'] = Variable<String>(chapterUrl.value);
+    }
+    if (textId.present) {
+      map['textId'] = Variable<String>(textId.value);
+    }
+    if (chapterTitle.present) {
+      map['chapterTitle'] = Variable<String>(chapterTitle.value);
+    }
+    if (chapterIndex.present) {
+      map['chapterIndex'] = Variable<int>(chapterIndex.value);
+    }
+    if (textLength.present) {
+      map['textLength'] = Variable<int>(textLength.value);
+    }
+    if (seen.present) {
+      map['seen'] = Variable<String>(
+        $ChapterTracesTable.$converterseen.toSql(seen.value),
+      );
+    }
+    if (heard.present) {
+      map['heard'] = Variable<String>(
+        $ChapterTracesTable.$converterheard.toSql(heard.value),
+      );
+    }
+    if (before.present) {
+      map['before'] = Variable<String>(
+        $ChapterTracesTable.$converterbefore.toSql(before.value),
+      );
+    }
+    if (paragraphs.present) {
+      map['paragraphs'] = Variable<String>(paragraphs.value);
+    }
+    if (updatedAt.present) {
+      map['updatedAt'] = Variable<int>(updatedAt.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ChapterTracesCompanion(')
+          ..write('bookName: $bookName, ')
+          ..write('bookAuthor: $bookAuthor, ')
+          ..write('chapterUrl: $chapterUrl, ')
+          ..write('textId: $textId, ')
+          ..write('chapterTitle: $chapterTitle, ')
+          ..write('chapterIndex: $chapterIndex, ')
+          ..write('textLength: $textLength, ')
+          ..write('seen: $seen, ')
+          ..write('heard: $heard, ')
+          ..write('before: $before, ')
+          ..write('paragraphs: $paragraphs, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class _$ChapterTraceInsertable implements Insertable<ChapterTrace> {
+  ChapterTrace _object;
+  _$ChapterTraceInsertable(this._object);
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    return ChapterTracesCompanion(
+      bookName: Value(_object.bookName),
+      bookAuthor: Value(_object.bookAuthor),
+      chapterUrl: Value(_object.chapterUrl),
+      textId: Value(_object.textId),
+      chapterTitle: Value(_object.chapterTitle),
+      chapterIndex: Value(_object.chapterIndex),
+      textLength: Value(_object.textLength),
+      seen: Value(_object.seen),
+      heard: Value(_object.heard),
+      before: Value(_object.before),
+      paragraphs: Value(_object.paragraphs),
+      updatedAt: Value(_object.updatedAt),
+    ).toColumns(false);
+  }
+}
+
+extension ChapterTraceToInsertable on ChapterTrace {
+  _$ChapterTraceInsertable toInsertable() {
+    return _$ChapterTraceInsertable(this);
+  }
+}
+
+class $ReturnPlacesTable extends ReturnPlaces
+    with TableInfo<$ReturnPlacesTable, ReturnPlace> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ReturnPlacesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _bookNameMeta = const VerificationMeta(
+    'bookName',
+  );
+  @override
+  late final GeneratedColumn<String> bookName = GeneratedColumn<String>(
+    'bookName',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _bookAuthorMeta = const VerificationMeta(
+    'bookAuthor',
+  );
+  @override
+  late final GeneratedColumn<String> bookAuthor = GeneratedColumn<String>(
+    'bookAuthor',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _chapterUrlMeta = const VerificationMeta(
+    'chapterUrl',
+  );
+  @override
+  late final GeneratedColumn<String> chapterUrl = GeneratedColumn<String>(
+    'chapterUrl',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _chapterTitleMeta = const VerificationMeta(
+    'chapterTitle',
+  );
+  @override
+  late final GeneratedColumn<String> chapterTitle = GeneratedColumn<String>(
+    'chapterTitle',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _chapterIndexMeta = const VerificationMeta(
+    'chapterIndex',
+  );
+  @override
+  late final GeneratedColumn<int> chapterIndex = GeneratedColumn<int>(
+    'chapterIndex',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _charOffsetMeta = const VerificationMeta(
+    'charOffset',
+  );
+  @override
+  late final GeneratedColumn<int> charOffset = GeneratedColumn<int>(
+    'charOffset',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _anchorMeta = const VerificationMeta('anchor');
+  @override
+  late final GeneratedColumn<String> anchor = GeneratedColumn<String>(
+    'anchor',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    bookName,
+    bookAuthor,
+    chapterUrl,
+    chapterTitle,
+    chapterIndex,
+    charOffset,
+    anchor,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'return_places';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ReturnPlace> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('bookName')) {
+      context.handle(
+        _bookNameMeta,
+        bookName.isAcceptableOrUnknown(data['bookName']!, _bookNameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_bookNameMeta);
+    }
+    if (data.containsKey('bookAuthor')) {
+      context.handle(
+        _bookAuthorMeta,
+        bookAuthor.isAcceptableOrUnknown(data['bookAuthor']!, _bookAuthorMeta),
+      );
+    }
+    if (data.containsKey('chapterUrl')) {
+      context.handle(
+        _chapterUrlMeta,
+        chapterUrl.isAcceptableOrUnknown(data['chapterUrl']!, _chapterUrlMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_chapterUrlMeta);
+    }
+    if (data.containsKey('chapterTitle')) {
+      context.handle(
+        _chapterTitleMeta,
+        chapterTitle.isAcceptableOrUnknown(
+          data['chapterTitle']!,
+          _chapterTitleMeta,
+        ),
+      );
+    }
+    if (data.containsKey('chapterIndex')) {
+      context.handle(
+        _chapterIndexMeta,
+        chapterIndex.isAcceptableOrUnknown(
+          data['chapterIndex']!,
+          _chapterIndexMeta,
+        ),
+      );
+    }
+    if (data.containsKey('charOffset')) {
+      context.handle(
+        _charOffsetMeta,
+        charOffset.isAcceptableOrUnknown(data['charOffset']!, _charOffsetMeta),
+      );
+    }
+    if (data.containsKey('anchor')) {
+      context.handle(
+        _anchorMeta,
+        anchor.isAcceptableOrUnknown(data['anchor']!, _anchorMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {bookName, bookAuthor};
+  @override
+  ReturnPlace map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ReturnPlace(
+      bookName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}bookName'],
+      )!,
+      bookAuthor: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}bookAuthor'],
+      )!,
+      chapterUrl: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}chapterUrl'],
+      )!,
+      chapterTitle: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}chapterTitle'],
+      )!,
+      chapterIndex: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}chapterIndex'],
+      )!,
+      charOffset: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}charOffset'],
+      )!,
+      anchor: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}anchor'],
+      ),
+    );
+  }
+
+  @override
+  $ReturnPlacesTable createAlias(String alias) {
+    return $ReturnPlacesTable(attachedDatabase, alias);
+  }
+}
+
+class ReturnPlacesCompanion extends UpdateCompanion<ReturnPlace> {
+  final Value<String> bookName;
+  final Value<String> bookAuthor;
+  final Value<String> chapterUrl;
+  final Value<String> chapterTitle;
+  final Value<int> chapterIndex;
+  final Value<int> charOffset;
+  final Value<String?> anchor;
+  final Value<int> rowid;
+  const ReturnPlacesCompanion({
+    this.bookName = const Value.absent(),
+    this.bookAuthor = const Value.absent(),
+    this.chapterUrl = const Value.absent(),
+    this.chapterTitle = const Value.absent(),
+    this.chapterIndex = const Value.absent(),
+    this.charOffset = const Value.absent(),
+    this.anchor = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ReturnPlacesCompanion.insert({
+    required String bookName,
+    this.bookAuthor = const Value.absent(),
+    required String chapterUrl,
+    this.chapterTitle = const Value.absent(),
+    this.chapterIndex = const Value.absent(),
+    this.charOffset = const Value.absent(),
+    this.anchor = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : bookName = Value(bookName),
+       chapterUrl = Value(chapterUrl);
+  static Insertable<ReturnPlace> custom({
+    Expression<String>? bookName,
+    Expression<String>? bookAuthor,
+    Expression<String>? chapterUrl,
+    Expression<String>? chapterTitle,
+    Expression<int>? chapterIndex,
+    Expression<int>? charOffset,
+    Expression<String>? anchor,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (bookName != null) 'bookName': bookName,
+      if (bookAuthor != null) 'bookAuthor': bookAuthor,
+      if (chapterUrl != null) 'chapterUrl': chapterUrl,
+      if (chapterTitle != null) 'chapterTitle': chapterTitle,
+      if (chapterIndex != null) 'chapterIndex': chapterIndex,
+      if (charOffset != null) 'charOffset': charOffset,
+      if (anchor != null) 'anchor': anchor,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ReturnPlacesCompanion copyWith({
+    Value<String>? bookName,
+    Value<String>? bookAuthor,
+    Value<String>? chapterUrl,
+    Value<String>? chapterTitle,
+    Value<int>? chapterIndex,
+    Value<int>? charOffset,
+    Value<String?>? anchor,
+    Value<int>? rowid,
+  }) {
+    return ReturnPlacesCompanion(
+      bookName: bookName ?? this.bookName,
+      bookAuthor: bookAuthor ?? this.bookAuthor,
+      chapterUrl: chapterUrl ?? this.chapterUrl,
+      chapterTitle: chapterTitle ?? this.chapterTitle,
+      chapterIndex: chapterIndex ?? this.chapterIndex,
+      charOffset: charOffset ?? this.charOffset,
+      anchor: anchor ?? this.anchor,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (bookName.present) {
+      map['bookName'] = Variable<String>(bookName.value);
+    }
+    if (bookAuthor.present) {
+      map['bookAuthor'] = Variable<String>(bookAuthor.value);
+    }
+    if (chapterUrl.present) {
+      map['chapterUrl'] = Variable<String>(chapterUrl.value);
+    }
+    if (chapterTitle.present) {
+      map['chapterTitle'] = Variable<String>(chapterTitle.value);
+    }
+    if (chapterIndex.present) {
+      map['chapterIndex'] = Variable<int>(chapterIndex.value);
+    }
+    if (charOffset.present) {
+      map['charOffset'] = Variable<int>(charOffset.value);
+    }
+    if (anchor.present) {
+      map['anchor'] = Variable<String>(anchor.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ReturnPlacesCompanion(')
+          ..write('bookName: $bookName, ')
+          ..write('bookAuthor: $bookAuthor, ')
+          ..write('chapterUrl: $chapterUrl, ')
+          ..write('chapterTitle: $chapterTitle, ')
+          ..write('chapterIndex: $chapterIndex, ')
+          ..write('charOffset: $charOffset, ')
+          ..write('anchor: $anchor, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class _$ReturnPlaceInsertable implements Insertable<ReturnPlace> {
+  ReturnPlace _object;
+  _$ReturnPlaceInsertable(this._object);
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    return ReturnPlacesCompanion(
+      bookName: Value(_object.bookName),
+      bookAuthor: Value(_object.bookAuthor),
+      chapterUrl: Value(_object.chapterUrl),
+      chapterTitle: Value(_object.chapterTitle),
+      chapterIndex: Value(_object.chapterIndex),
+      charOffset: Value(_object.charOffset),
+      anchor: Value(_object.anchor),
+    ).toColumns(false);
+  }
+}
+
+extension ReturnPlaceToInsertable on ReturnPlace {
+  _$ReturnPlaceInsertable toInsertable() {
+    return _$ReturnPlaceInsertable(this);
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -8733,6 +9598,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $BookmarksTable bookmarks = $BookmarksTable(this);
   late final $HighlightsTable highlights = $HighlightsTable(this);
   late final $AiFindRecordsTable aiFindRecords = $AiFindRecordsTable(this);
+  late final $ChapterTracesTable chapterTraces = $ChapterTracesTable(this);
+  late final $ReturnPlacesTable returnPlaces = $ReturnPlacesTable(this);
   late final BookDao bookDao = BookDao(this as AppDatabase);
   late final ChapterDao chapterDao = ChapterDao(this as AppDatabase);
   late final BookSourceDao bookSourceDao = BookSourceDao(this as AppDatabase);
@@ -8756,6 +9623,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final BookmarkDao bookmarkDao = BookmarkDao(this as AppDatabase);
   late final HighlightDao highlightDao = HighlightDao(this as AppDatabase);
   late final AiFindDao aiFindDao = AiFindDao(this as AppDatabase);
+  late final ChapterTraceDao chapterTraceDao = ChapterTraceDao(
+    this as AppDatabase,
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -8778,6 +9648,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     bookmarks,
     highlights,
     aiFindRecords,
+    chapterTraces,
+    returnPlaces,
   ];
 }
 
@@ -14534,6 +15406,614 @@ typedef $$AiFindRecordsTableProcessedTableManager =
       AiFindRecord,
       PrefetchHooks Function()
     >;
+typedef $$ChapterTracesTableCreateCompanionBuilder =
+    ChapterTracesCompanion Function({
+      required String bookName,
+      Value<String> bookAuthor,
+      required String chapterUrl,
+      required String textId,
+      Value<String> chapterTitle,
+      Value<int> chapterIndex,
+      Value<int> textLength,
+      Value<TextRanges> seen,
+      Value<TextRanges> heard,
+      Value<TextRanges> before,
+      Value<String> paragraphs,
+      Value<int> updatedAt,
+    });
+typedef $$ChapterTracesTableUpdateCompanionBuilder =
+    ChapterTracesCompanion Function({
+      Value<String> bookName,
+      Value<String> bookAuthor,
+      Value<String> chapterUrl,
+      Value<String> textId,
+      Value<String> chapterTitle,
+      Value<int> chapterIndex,
+      Value<int> textLength,
+      Value<TextRanges> seen,
+      Value<TextRanges> heard,
+      Value<TextRanges> before,
+      Value<String> paragraphs,
+      Value<int> updatedAt,
+    });
+
+class $$ChapterTracesTableFilterComposer
+    extends Composer<_$AppDatabase, $ChapterTracesTable> {
+  $$ChapterTracesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get bookName => $composableBuilder(
+    column: $table.bookName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get bookAuthor => $composableBuilder(
+    column: $table.bookAuthor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get chapterUrl => $composableBuilder(
+    column: $table.chapterUrl,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get textId => $composableBuilder(
+    column: $table.textId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get chapterTitle => $composableBuilder(
+    column: $table.chapterTitle,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get chapterIndex => $composableBuilder(
+    column: $table.chapterIndex,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get textLength => $composableBuilder(
+    column: $table.textLength,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<TextRanges, TextRanges, String> get seen =>
+      $composableBuilder(
+        column: $table.seen,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnWithTypeConverterFilters<TextRanges, TextRanges, String> get heard =>
+      $composableBuilder(
+        column: $table.heard,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnWithTypeConverterFilters<TextRanges, TextRanges, String> get before =>
+      $composableBuilder(
+        column: $table.before,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnFilters<String> get paragraphs => $composableBuilder(
+    column: $table.paragraphs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ChapterTracesTableOrderingComposer
+    extends Composer<_$AppDatabase, $ChapterTracesTable> {
+  $$ChapterTracesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get bookName => $composableBuilder(
+    column: $table.bookName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get bookAuthor => $composableBuilder(
+    column: $table.bookAuthor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get chapterUrl => $composableBuilder(
+    column: $table.chapterUrl,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get textId => $composableBuilder(
+    column: $table.textId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get chapterTitle => $composableBuilder(
+    column: $table.chapterTitle,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get chapterIndex => $composableBuilder(
+    column: $table.chapterIndex,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get textLength => $composableBuilder(
+    column: $table.textLength,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get seen => $composableBuilder(
+    column: $table.seen,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get heard => $composableBuilder(
+    column: $table.heard,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get before => $composableBuilder(
+    column: $table.before,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get paragraphs => $composableBuilder(
+    column: $table.paragraphs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ChapterTracesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $ChapterTracesTable> {
+  $$ChapterTracesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get bookName =>
+      $composableBuilder(column: $table.bookName, builder: (column) => column);
+
+  GeneratedColumn<String> get bookAuthor => $composableBuilder(
+    column: $table.bookAuthor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get chapterUrl => $composableBuilder(
+    column: $table.chapterUrl,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get textId =>
+      $composableBuilder(column: $table.textId, builder: (column) => column);
+
+  GeneratedColumn<String> get chapterTitle => $composableBuilder(
+    column: $table.chapterTitle,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get chapterIndex => $composableBuilder(
+    column: $table.chapterIndex,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get textLength => $composableBuilder(
+    column: $table.textLength,
+    builder: (column) => column,
+  );
+
+  GeneratedColumnWithTypeConverter<TextRanges, String> get seen =>
+      $composableBuilder(column: $table.seen, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<TextRanges, String> get heard =>
+      $composableBuilder(column: $table.heard, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<TextRanges, String> get before =>
+      $composableBuilder(column: $table.before, builder: (column) => column);
+
+  GeneratedColumn<String> get paragraphs => $composableBuilder(
+    column: $table.paragraphs,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$ChapterTracesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $ChapterTracesTable,
+          ChapterTrace,
+          $$ChapterTracesTableFilterComposer,
+          $$ChapterTracesTableOrderingComposer,
+          $$ChapterTracesTableAnnotationComposer,
+          $$ChapterTracesTableCreateCompanionBuilder,
+          $$ChapterTracesTableUpdateCompanionBuilder,
+          (
+            ChapterTrace,
+            BaseReferences<_$AppDatabase, $ChapterTracesTable, ChapterTrace>,
+          ),
+          ChapterTrace,
+          PrefetchHooks Function()
+        > {
+  $$ChapterTracesTableTableManager(_$AppDatabase db, $ChapterTracesTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ChapterTracesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ChapterTracesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$ChapterTracesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> bookName = const Value.absent(),
+                Value<String> bookAuthor = const Value.absent(),
+                Value<String> chapterUrl = const Value.absent(),
+                Value<String> textId = const Value.absent(),
+                Value<String> chapterTitle = const Value.absent(),
+                Value<int> chapterIndex = const Value.absent(),
+                Value<int> textLength = const Value.absent(),
+                Value<TextRanges> seen = const Value.absent(),
+                Value<TextRanges> heard = const Value.absent(),
+                Value<TextRanges> before = const Value.absent(),
+                Value<String> paragraphs = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+              }) => ChapterTracesCompanion(
+                bookName: bookName,
+                bookAuthor: bookAuthor,
+                chapterUrl: chapterUrl,
+                textId: textId,
+                chapterTitle: chapterTitle,
+                chapterIndex: chapterIndex,
+                textLength: textLength,
+                seen: seen,
+                heard: heard,
+                before: before,
+                paragraphs: paragraphs,
+                updatedAt: updatedAt,
+              ),
+          createCompanionCallback:
+              ({
+                required String bookName,
+                Value<String> bookAuthor = const Value.absent(),
+                required String chapterUrl,
+                required String textId,
+                Value<String> chapterTitle = const Value.absent(),
+                Value<int> chapterIndex = const Value.absent(),
+                Value<int> textLength = const Value.absent(),
+                Value<TextRanges> seen = const Value.absent(),
+                Value<TextRanges> heard = const Value.absent(),
+                Value<TextRanges> before = const Value.absent(),
+                Value<String> paragraphs = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+              }) => ChapterTracesCompanion.insert(
+                bookName: bookName,
+                bookAuthor: bookAuthor,
+                chapterUrl: chapterUrl,
+                textId: textId,
+                chapterTitle: chapterTitle,
+                chapterIndex: chapterIndex,
+                textLength: textLength,
+                seen: seen,
+                heard: heard,
+                before: before,
+                paragraphs: paragraphs,
+                updatedAt: updatedAt,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$ChapterTracesTable, ChapterTrace>(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $ChapterTracesTable,
+                    ChapterTrace
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ChapterTracesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $ChapterTracesTable,
+      ChapterTrace,
+      $$ChapterTracesTableFilterComposer,
+      $$ChapterTracesTableOrderingComposer,
+      $$ChapterTracesTableAnnotationComposer,
+      $$ChapterTracesTableCreateCompanionBuilder,
+      $$ChapterTracesTableUpdateCompanionBuilder,
+      (
+        ChapterTrace,
+        BaseReferences<_$AppDatabase, $ChapterTracesTable, ChapterTrace>,
+      ),
+      ChapterTrace,
+      PrefetchHooks Function()
+    >;
+typedef $$ReturnPlacesTableCreateCompanionBuilder =
+    ReturnPlacesCompanion Function({
+      required String bookName,
+      Value<String> bookAuthor,
+      required String chapterUrl,
+      Value<String> chapterTitle,
+      Value<int> chapterIndex,
+      Value<int> charOffset,
+      Value<String?> anchor,
+      Value<int> rowid,
+    });
+typedef $$ReturnPlacesTableUpdateCompanionBuilder =
+    ReturnPlacesCompanion Function({
+      Value<String> bookName,
+      Value<String> bookAuthor,
+      Value<String> chapterUrl,
+      Value<String> chapterTitle,
+      Value<int> chapterIndex,
+      Value<int> charOffset,
+      Value<String?> anchor,
+      Value<int> rowid,
+    });
+
+class $$ReturnPlacesTableFilterComposer
+    extends Composer<_$AppDatabase, $ReturnPlacesTable> {
+  $$ReturnPlacesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get bookName => $composableBuilder(
+    column: $table.bookName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get bookAuthor => $composableBuilder(
+    column: $table.bookAuthor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get chapterUrl => $composableBuilder(
+    column: $table.chapterUrl,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get chapterTitle => $composableBuilder(
+    column: $table.chapterTitle,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get chapterIndex => $composableBuilder(
+    column: $table.chapterIndex,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get charOffset => $composableBuilder(
+    column: $table.charOffset,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get anchor => $composableBuilder(
+    column: $table.anchor,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ReturnPlacesTableOrderingComposer
+    extends Composer<_$AppDatabase, $ReturnPlacesTable> {
+  $$ReturnPlacesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get bookName => $composableBuilder(
+    column: $table.bookName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get bookAuthor => $composableBuilder(
+    column: $table.bookAuthor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get chapterUrl => $composableBuilder(
+    column: $table.chapterUrl,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get chapterTitle => $composableBuilder(
+    column: $table.chapterTitle,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get chapterIndex => $composableBuilder(
+    column: $table.chapterIndex,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get charOffset => $composableBuilder(
+    column: $table.charOffset,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get anchor => $composableBuilder(
+    column: $table.anchor,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ReturnPlacesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $ReturnPlacesTable> {
+  $$ReturnPlacesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get bookName =>
+      $composableBuilder(column: $table.bookName, builder: (column) => column);
+
+  GeneratedColumn<String> get bookAuthor => $composableBuilder(
+    column: $table.bookAuthor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get chapterUrl => $composableBuilder(
+    column: $table.chapterUrl,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get chapterTitle => $composableBuilder(
+    column: $table.chapterTitle,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get chapterIndex => $composableBuilder(
+    column: $table.chapterIndex,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get charOffset => $composableBuilder(
+    column: $table.charOffset,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get anchor =>
+      $composableBuilder(column: $table.anchor, builder: (column) => column);
+}
+
+class $$ReturnPlacesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $ReturnPlacesTable,
+          ReturnPlace,
+          $$ReturnPlacesTableFilterComposer,
+          $$ReturnPlacesTableOrderingComposer,
+          $$ReturnPlacesTableAnnotationComposer,
+          $$ReturnPlacesTableCreateCompanionBuilder,
+          $$ReturnPlacesTableUpdateCompanionBuilder,
+          (
+            ReturnPlace,
+            BaseReferences<_$AppDatabase, $ReturnPlacesTable, ReturnPlace>,
+          ),
+          ReturnPlace,
+          PrefetchHooks Function()
+        > {
+  $$ReturnPlacesTableTableManager(_$AppDatabase db, $ReturnPlacesTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ReturnPlacesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ReturnPlacesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$ReturnPlacesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> bookName = const Value.absent(),
+                Value<String> bookAuthor = const Value.absent(),
+                Value<String> chapterUrl = const Value.absent(),
+                Value<String> chapterTitle = const Value.absent(),
+                Value<int> chapterIndex = const Value.absent(),
+                Value<int> charOffset = const Value.absent(),
+                Value<String?> anchor = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ReturnPlacesCompanion(
+                bookName: bookName,
+                bookAuthor: bookAuthor,
+                chapterUrl: chapterUrl,
+                chapterTitle: chapterTitle,
+                chapterIndex: chapterIndex,
+                charOffset: charOffset,
+                anchor: anchor,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String bookName,
+                Value<String> bookAuthor = const Value.absent(),
+                required String chapterUrl,
+                Value<String> chapterTitle = const Value.absent(),
+                Value<int> chapterIndex = const Value.absent(),
+                Value<int> charOffset = const Value.absent(),
+                Value<String?> anchor = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ReturnPlacesCompanion.insert(
+                bookName: bookName,
+                bookAuthor: bookAuthor,
+                chapterUrl: chapterUrl,
+                chapterTitle: chapterTitle,
+                chapterIndex: chapterIndex,
+                charOffset: charOffset,
+                anchor: anchor,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$ReturnPlacesTable, ReturnPlace>(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $ReturnPlacesTable,
+                    ReturnPlace
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ReturnPlacesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $ReturnPlacesTable,
+      ReturnPlace,
+      $$ReturnPlacesTableFilterComposer,
+      $$ReturnPlacesTableOrderingComposer,
+      $$ReturnPlacesTableAnnotationComposer,
+      $$ReturnPlacesTableCreateCompanionBuilder,
+      $$ReturnPlacesTableUpdateCompanionBuilder,
+      (
+        ReturnPlace,
+        BaseReferences<_$AppDatabase, $ReturnPlacesTable, ReturnPlace>,
+      ),
+      ReturnPlace,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -14572,4 +16052,8 @@ class $AppDatabaseManager {
       $$HighlightsTableTableManager(_db, _db.highlights);
   $$AiFindRecordsTableTableManager get aiFindRecords =>
       $$AiFindRecordsTableTableManager(_db, _db.aiFindRecords);
+  $$ChapterTracesTableTableManager get chapterTraces =>
+      $$ChapterTracesTableTableManager(_db, _db.chapterTraces);
+  $$ReturnPlacesTableTableManager get returnPlaces =>
+      $$ReturnPlacesTableTableManager(_db, _db.returnPlaces);
 }

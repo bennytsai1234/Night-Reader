@@ -13,6 +13,7 @@ import '../database/app_database.dart';
 import '../database/dao/book_dao.dart';
 import '../database/dao/bookmark_dao.dart';
 import '../database/dao/ai_find_dao.dart';
+import '../database/dao/chapter_trace_dao.dart';
 import '../database/dao/highlight_dao.dart';
 import '../database/dao/book_source_dao.dart';
 import '../database/dao/chapter_dao.dart';
@@ -102,6 +103,9 @@ void registerDatabase(AppDatabase database) {
   );
   getIt.registerLazySingleton<HighlightDao>(
     () => HighlightDao(getIt<AppDatabase>()),
+  );
+  getIt.registerLazySingleton<ChapterTraceDao>(
+    () => ChapterTraceDao(getIt<AppDatabase>()),
   );
   getIt.registerLazySingleton<AiFindDao>(() => AiFindDao(getIt<AppDatabase>()));
   getIt.registerLazySingleton<CacheDao>(() => CacheDao(getIt<AppDatabase>()));
