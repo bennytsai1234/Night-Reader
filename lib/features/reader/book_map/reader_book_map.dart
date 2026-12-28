@@ -182,7 +182,7 @@ class _ReaderBookMapState extends State<ReaderBookMap>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    widget.host.traceRecorder.readTime = ReaderReadTimeScope.maybeOf(context);
+    widget.host.traceRecorder.watch(ReaderReadTimeScope.maybeOf(context));
     final screen = MediaQuery.sizeOf(context);
     if (_scene case final scene?) {
       if (screen != _screen) {

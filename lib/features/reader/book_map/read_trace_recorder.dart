@@ -17,7 +17,7 @@ typedef _Sample = ({Duration at, List<ReaderVisibleText> text});
 /// 畫面動過或露出來時才開始計時，每 [_interval] 看一次畫面上有哪些字；連續
 /// [dwell] 都在畫面上的才算看過，所以快速甩過與預先排好的都不算。都記好、
 /// 畫面也沒再動就停下。選單、目錄或地圖蓋著、朗讀中，或閱讀時間沒有在計
-/// （[readTime]）時不看。寫資料庫等畫面停住一陣子才做。
+/// （[watch]）時不看。寫資料庫等畫面停住一陣子才做。
 class ReadTraceRecorder {
   ReadTraceRecorder({
     required this._trace,
@@ -58,17 +58,23 @@ class ReadTraceRecorder {
 
   /// 閱讀時間的計時。離開前景、鎖定或被別頁蓋住時它停著，這裡也不算在看。
   ReaderReadTimeController? _readTime;
-  set readTime(ReaderReadTimeController? value) {
-    if (identical(_readTime, value)) return;
+  bool _onScreen = false;
+
+  /// 閱讀頁掛上畫面了，從這時起才看。
+  void watch(ReaderReadTimeController? readTime) {
+    if (_onScreen && identical(_readTime, readTime)) return;
+    _onScreen = true;
     _readTime?.removeListener(wake);
-    _readTime = value?..addListener(wake);
+    _readTime = readTime?..addListener(wake);
     wake();
   }
 
-  bool get _away => switch (_readTime) {
-    final time? => time.currentPeriod == null,
-    null => false,
-  };
+  bool get _away =>
+      !_onScreen ||
+      switch (_readTime) {
+        final time? => time.currentPeriod == null,
+        null => false,
+      };
 
   /// 地圖蓋著正文。
   set covered(bool value) {
