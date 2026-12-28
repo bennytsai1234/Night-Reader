@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-/// 測試用：改 ZIP 中央目錄裡某個檔案記的大小或把它標成 symlink。
+/// 測試用：改 ZIP 中央目錄裡某個檔案記的大小、校驗碼或把它標成 symlink。
 ///
 /// 真正的惡意壓縮檔會寫出表頭謊報、symlink 的項目；`archive` 套件打包不出
 /// 這兩種，先照正常方式打包再改中央目錄的欄位。
@@ -10,6 +10,7 @@ Uint8List patchZipEntry(
   String fileName, {
   int? uncompressedSize,
   bool symlink = false,
+  bool corruptCrc = false,
 }) {
   final data = Uint8List.fromList(bytes);
   final view = ByteData.sublistView(data);
@@ -17,6 +18,7 @@ Uint8List patchZipEntry(
   if (uncompressedSize != null) {
     view.setUint32(offset + 24, uncompressedSize, Endian.little);
   }
+  if (corruptCrc) data[offset + 16] ^= 1;
   if (symlink) {
     // version made by：高 byte 3 是 Unix；external attributes 的高 16 位
     // 是檔案類型，0xA000 是 symlink。

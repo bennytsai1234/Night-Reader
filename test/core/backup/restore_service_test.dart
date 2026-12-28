@@ -214,6 +214,49 @@ void main() {
     }
   });
 
+  test('小份舊版正文仍可讀成清單，但校驗碼不符，保留本機正文', () async {
+    const origin = 'https://legacy.example';
+    const url = '$origin/b';
+    final dao = db.readerChapterContentDao;
+    await db.bookDao.upsert(
+      Book(bookUrl: url, origin: origin, name: '測試書', isInBookshelf: true),
+    );
+    addTearDown(() async {
+      await db.bookDao.deleteByUrl(url);
+      await dao.deleteByBook(origin, url);
+    });
+    final key = ReaderChapterContentDao.contentKey(
+      origin: origin,
+      bookUrl: url,
+      chapterUrl: 'c1',
+    );
+    await dao.saveContent(
+      contentKey: key,
+      origin: origin,
+      bookUrl: url,
+      chapterUrl: 'c1',
+      chapterIndex: 0,
+      content: '本機內容',
+      updatedAt: 1,
+    );
+    for (final name in [
+      'readerChapterContent.json',
+      'readerChapterContents.json',
+    ]) {
+      final zip = await writeZip('legacy-text.zip', {
+        'manifest.json': jsonEncode({'schemaVersion': 24}),
+        name: jsonEncode([_downloaded(origin, '已受損的正文')]),
+        'bookSources.json': jsonEncode([
+          {'bookSourceUrl': origin, 'bookSourceName': '測試'},
+        ]),
+      }, patch: (data) => patchZipEntry(data, name, corruptCrc: true));
+      final result = await RestoreService().restoreFromZip(zip);
+      expect(await dao.getContent(contentKey: key), '本機內容');
+      expect(result.failedFiles, [name]);
+      expect(await BookSourceDao(db).getByUrl(origin), isNotNull);
+    }
+  });
+
   test('分段正文缺一段、內容受損或章數不符，保留整組舊正文，其他類別照常還原', () async {
     const origin = 'https://parts.example';
     const url = '$origin/b';

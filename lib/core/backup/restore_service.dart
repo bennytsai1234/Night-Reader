@@ -564,9 +564,12 @@ class RestoreService {
         if (entry == null) {
           throw FormatException('ZIP 裡沒有這個項目', file.entryName);
         }
-        decoded = jsonDecode(
-          utf8.decode(entry.read(verify: verify), allowMalformed: !verify),
+        // 舊版的小份正文也要核對完整性，避免損壞後仍是合法清單、覆蓋
+        // 手機上的正文。保留舊備份容許不完整 UTF-8 字元的讀法。
+        final bytes = entry.read(
+          verify: verify || ChapterBackup.names.contains(file.fileName),
         );
+        decoded = jsonDecode(utf8.decode(bytes, allowMalformed: !verify));
       } on FileSystemException {
         rethrow;
       } catch (e) {
