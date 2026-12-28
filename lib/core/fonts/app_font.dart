@@ -5,6 +5,21 @@
 final class AppFont {
   static const followApp = AppFont._('app', '跟隨 App', null);
   static const system = AppFont._('system', '跟隨手機', null);
+  static const notoSansTc = AppFont._(
+    'notoSansTc',
+    '思源黑體',
+    AppFontFile(
+      family: 'NightReaderNotoSansTC',
+      fileName: 'NotoSansCJKtc-Regular.otf',
+      // 與夜讀的臺灣標點同一版，手機更換字型後仍可選回繁中黑體。
+      url:
+          'https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/'
+          'Sans/OTF/TraditionalChinese/NotoSansCJKtc-Regular.otf',
+      bytes: 16435884,
+      sha256:
+          'dce08bd4fd91aa8aa76ed8fea4b694c2dfb8550f67871e326843212ddbeb88b4',
+    ),
+  );
   static const notoSerifTc = AppFont._(
     'notoSerifTc',
     '思源宋體',
@@ -36,7 +51,7 @@ final class AppFont {
     ),
   );
 
-  static const values = [system, notoSerifTc, wenkaiTc];
+  static const values = [system, notoSansTc, notoSerifTc, wenkaiTc];
 
   const AppFont._(this.id, this.label, this.file);
 
