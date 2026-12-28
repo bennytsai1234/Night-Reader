@@ -6,6 +6,7 @@ import 'package:night_reader/features/reader/text_view/core/text_view_types.dart
 import 'package:night_reader/features/reader/text_view/measure/document_index.dart';
 import 'package:night_reader/features/reader/text_view/measure/measurement_store.dart';
 import 'package:night_reader/features/reader/text_view/paragraph/paragraph_cache.dart';
+import 'package:night_reader/shared/widgets/app_scroll_behavior.dart';
 
 import 'cached_block_widget.dart';
 import 'repeated_line_fade.dart';
@@ -307,7 +308,8 @@ final class BlockSliverChildDelegate extends SliverChildDelegate {
 ///
 /// 不依排版進度縮放手指位移或改變慣性軌跡；正文來不及排時由排版排程
 /// 補上，而不是讓捲動變慢。
-final class ReaderScrollPhysics extends ClampingScrollPhysics {
+final class ReaderScrollPhysics extends ClampingScrollPhysics
+    with ReleaseFling {
   const ReaderScrollPhysics({super.parent});
   @override
   ReaderScrollPhysics applyTo(ScrollPhysics? ancestor) =>

@@ -167,6 +167,7 @@ class _ComicPageViewState extends State<ComicPageView> {
       width: size.width,
       height: size.height,
       borderRadius: BorderRadius.zero,
+      color: Skeleton.readerColorOf(context),
     );
     if (image == null) return skeleton;
     final picture = RawImage(

@@ -335,11 +335,23 @@ void main() {
     await open(tester, reader: false, rowCount: 40);
     expect(find.byType(StretchingOverscrollIndicator), findsNothing);
     expect(find.byType(GlowingOverscrollIndicator), findsNothing);
-    expect(
-      tester.state<ScrollableState>(contentScrollable).position.physics,
-      isA<ClampingScrollPhysics>(),
-    );
-  });
+    final position = tester.state<ScrollableState>(contentScrollable).position;
+    final end = position.maxScrollExtent;
+    expect(end, greaterThan(0));
+    // 在盡頭繼續往上拖，再用力甩一次。
+    position.jumpTo(end);
+    await tester.pump();
+    final gesture = await tester.startGesture(tester.getCenter(content));
+    await move(tester, gesture, -200);
+    expect(position.pixels, end);
+    await gesture.up();
+    await tester.pumpAndSettle();
+    await tester.fling(content, const Offset(0, -200), 3000);
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(position.pixels, end);
+    }
+  }, variant: TargetPlatformVariant.mobile());
 
   group('一般面板：鍵盤開著，面板墊高到鍵盤上面', () {
     /// 鍵盤的高度：面板墊高這麼多，墊高的那一截在鍵盤後面看不到。

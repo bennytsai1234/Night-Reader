@@ -88,8 +88,14 @@ class ThemeSettingsProvider extends ChangeNotifier {
     darkStyle = appearance.dark;
     pureBlack = appearance.pureBlack;
     contrast = appearance.contrast;
-    lightTextStyle = _textStyleFromStorage(PreferKey.lightTextStyle);
-    darkTextStyle = _textStyleFromStorage(PreferKey.darkTextStyle);
+    lightTextStyle = ReaderTextStyle.fromStorage(
+      _prefs.getString(PreferKey.lightTextStyle),
+      Brightness.light,
+    );
+    darkTextStyle = ReaderTextStyle.fromStorage(
+      _prefs.getString(PreferKey.darkTextStyle),
+      Brightness.dark,
+    );
     accent = AppAccent.fromStorage(_prefs.getString(PreferKey.appAccent));
     glassStrength = GlassStrength.fromStorage(
       _prefs.getString(PreferKey.glassStrength),
@@ -102,12 +108,6 @@ class ThemeSettingsProvider extends ChangeNotifier {
     );
     // 另一台選了這台還沒下載的字型：在背景下載，好了再換上。
     unawaited(FontLibrary.instance.ensure(uiFont));
-  }
-
-  /// 沒存過或認不得的名稱是 null（跟介面風格）。
-  AppStyle? _textStyleFromStorage(String key) {
-    final name = _prefs.getString(key);
-    return AppStyle.values.where((style) => style.name == name).firstOrNull;
   }
 
   /// 同步套用了另一台的設定。
@@ -138,10 +138,10 @@ class ThemeSettingsProvider extends ChangeNotifier {
   late AppStyle darkStyle;
 
   /// 淺色時正文（閱讀紙與字）另選的風格；null 跟 [lightStyle]。
-  AppStyle? lightTextStyle;
+  ReaderTextStyle? lightTextStyle;
 
-  /// 深色時正文另選的風格；null 跟 [darkStyle]。
-  AppStyle? darkTextStyle;
+  /// 深色時正文另選的風格，多了 [NightTextStyle]；null 跟 [darkStyle]。
+  ReaderTextStyle? darkTextStyle;
 
   /// 深色時頁面與閱讀紙一律純黑（[StylePalette.toPureBlack]）。
   late bool pureBlack;
@@ -175,7 +175,7 @@ class ThemeSettingsProvider extends ChangeNotifier {
       brightness == Brightness.dark ? darkStyle : lightStyle;
 
   /// 這個深淺的正文風格：另選過的，或跟介面風格。
-  AppStyle textStyleFor(Brightness brightness) =>
+  ReaderTextStyle textStyleFor(Brightness brightness) =>
       (brightness == Brightness.dark ? darkTextStyle : lightTextStyle) ??
       styleFor(brightness);
 
@@ -202,7 +202,7 @@ class ThemeSettingsProvider extends ChangeNotifier {
   }
 
   /// 選過一次就和介面風格分開，之後換介面風格不再帶著正文換。
-  void setTextStyle(Brightness brightness, AppStyle value) {
+  void setTextStyle(Brightness brightness, ReaderTextStyle value) {
     final dark = brightness == Brightness.dark;
     if ((dark ? darkTextStyle : lightTextStyle) == value) return;
     if (dark) {
