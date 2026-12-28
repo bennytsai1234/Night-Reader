@@ -18,6 +18,7 @@ import 'package:night_reader/features/reader/book_map/reader_book_map.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/features/about/external_url_launcher.dart';
 import 'package:night_reader/features/settings/appearance_settings_page.dart';
+import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/navigation/status_bar.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/features/reader/text_view/core/progress_snapshot.dart';
@@ -167,7 +168,7 @@ class _ReaderPageState extends State<ReaderPage>
     onFound: (readAs, acknowledge) {
       if (!mounted ||
           _disposing ||
-          ModalRoute.isCurrentOf(context) != true ||
+          pageRouteOf(context)?.isCurrent != true ||
           _info.value.state != ReaderInfoState.ready ||
           _host.menu.controlsVisible.value ||
           _drawerOpen.value ||

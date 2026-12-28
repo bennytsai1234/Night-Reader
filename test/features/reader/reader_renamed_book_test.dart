@@ -7,6 +7,7 @@ import 'package:night_reader/core/models/reading/read_record.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/reading/read_book_print.dart';
 import 'package:night_reader/core/read_books/opening_print.dart';
+import 'package:night_reader/features/reader/screen/reader_page.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 
 import '../../support/app_harness.dart';
@@ -132,8 +133,21 @@ void main() {
     await tester.binding.handlePopRoute();
     await settle(tester, const Duration(seconds: 3));
     expect(notice, findsOneWidget);
-    await openMap();
-    expect(notice, findsNothing);
+    // 提醒只需要當下判斷閱讀頁是否在最上層。之後從進階面板再開地圖，
+    // 面板蓋上或退下時不應連底下的閱讀頁都重建。
+    var rebuilds = 0;
+    final previous = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (element, builtOnce) {
+      previous?.call(element, builtOnce);
+      if (element.widget is ReaderPage) rebuilds++;
+    };
+    try {
+      await openMap();
+      expect(notice, findsNothing);
+      expect(rebuilds, 0);
+    } finally {
+      debugOnRebuildDirtyWidget = previous;
+    }
     await tearDownApp(tester);
   });
 
