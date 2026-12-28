@@ -1,0 +1,173 @@
+import 'dart:math' as math;
+
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/features/reader/book_map/book_map_camera.dart';
+import 'package:night_reader/features/reader/book_map/book_map_layout.dart';
+import 'package:night_reader/features/reader/book_map/book_map_outline.dart';
+import 'package:night_reader/features/reader/book_map/book_map_trace.dart';
+
+const _area = Size(353, 740);
+const BookMapMetrics _metrics = (
+  lineChars: 10,
+  lineExtent: 30,
+  paragraphGap: 15,
+  indent: 2,
+);
+
+void main() {
+  test('同一章裡看過、聽過、以前看過的範圍各自分段，相同的接成一段', () {
+    final trace = BookMapTrace(
+      seen: [(2, 3.25), (3.25, 3.5)],
+      heard: [(3.4, 5)],
+      before: [(4.5, 9)],
+    );
+    expect(trace.partsOf(0), [(from: 0.0, to: 1.0, marks: 0)]);
+    expect(trace.partsOf(2), [(from: 0.0, to: 1.0, marks: BookMapMark.seen)]);
+    final third = trace.partsOf(3);
+    expect(third.map((part) => part.marks), [
+      BookMapMark.seen,
+      BookMapMark.seen | BookMapMark.heard,
+      BookMapMark.heard,
+    ]);
+    expect(third[0].to, closeTo(.4, 1e-9));
+    expect(third[1].to, closeTo(.5, 1e-9));
+    expect(trace.partsOf(4).last.marks, BookMapMark.heard | BookMapMark.before);
+    expect(trace.partsOf(9), [(from: 0.0, to: 1.0, marks: 0)]);
+  });
+
+  test('鏡頭從正文走到整本書，兩端都看得到的點在畫面上走直線', () {
+    const screen = Size(400, 800);
+    const near = BookMapCamera(Offset(3000, 9000), 1);
+    const far = BookMapCamera(Offset(10000, 20000), .02);
+    final path = [
+      for (var i = 0; i <= 50; i++)
+        BookMapCamera.lerp(
+          near,
+          far,
+          i / 50,
+        ).toScreen(const Offset(3000, 9000), screen),
+    ];
+    final end = path.last;
+    for (final point in path) {
+      final along = end - path.first;
+      final off = point - path.first;
+      expect((along.dx * off.dy - along.dy * off.dx).abs(), lessThan(.01));
+      expect(off.distance, lessThanOrEqualTo(along.distance + .01));
+    }
+    final back = far.toWorld(far.toScreen(const Offset(5, 7), screen), screen);
+    expect((back - const Offset(5, 7)).distance, lessThan(1e-6));
+  });
+
+  for (final look in BookMapLook.values) {
+    for (final count in [1, 2, 37, 800, 3200]) {
+      test('${look.name}：$count 章不重疊、塞得進畫面，範圍查詢與逐章比對相同', () {
+        final random = math.Random(count);
+        final heights = [
+          for (var i = 0; i < count; i++) 200 + random.nextDouble() * 5000,
+        ];
+        final layout = BookMapLayout.arrange(
+          look: look,
+          heights: heights,
+          chapterWidth: 393,
+          area: _area,
+          breaks: [for (var i = 100; i < count; i += 100) i],
+        );
+        expect(layout.length, count);
+        final book = Offset.zero & layout.size;
+        for (var i = 0; i < count; i++) {
+          final rect = layout.rectOf(i);
+          expect(rect.width, moreOrLessEquals(393, epsilon: 1e-6));
+          expect(rect.left, greaterThanOrEqualTo(-1e-6));
+          expect(rect.top, greaterThanOrEqualTo(-1e-6));
+          expect(rect.right, lessThanOrEqualTo(book.right + 1e-6));
+          expect(rect.bottom, lessThanOrEqualTo(book.bottom + 1e-6));
+          if (i > 0) {
+            expect(rect.overlaps(layout.rectOf(i - 1)), isFalse);
+          }
+        }
+        if (count >= 800) {
+          final fill =
+              math.min(_area.width / book.width, _area.height / book.height) /
+              math.max(_area.width / book.width, _area.height / book.height);
+          expect(fill, greaterThan(.75), reason: '整本攤開時兩邊留白太多');
+        }
+        for (var round = 0; round < 40; round++) {
+          final view = Rect.fromCenter(
+            center: Offset(
+              random.nextDouble() * book.width,
+              random.nextDouble() * book.height,
+            ),
+            width: 400 + random.nextDouble() * 4000,
+            height: 800 + random.nextDouble() * 8000,
+          );
+          final expected = [
+            for (var i = 0; i < count; i++)
+              if (view.overlaps(layout.rectOf(i))) i,
+          ];
+          expect(layout.chaptersIn(view, limit: count), containsAll(expected));
+          if (expected.length > 1) {
+            expect(layout.chaptersIn(view, limit: expected.length - 1), isNull);
+          }
+        }
+        final spot = layout.nearest(layout.pointOf(count - 1, .3));
+        expect(spot.chapter, count - 1);
+        expect(spot.fraction, closeTo(.3, 1e-6));
+      });
+    }
+  }
+
+  test('段落輪廓照字數切行，縮排與最後一行的長短都留著', () {
+    final outline = BookMapOutline.fromParagraphs([
+      '一' * 18,
+      '',
+      '二' * 3,
+    ], _metrics);
+    expect(outline.lineCount, 3);
+    expect(outline.textLength, 21);
+    expect(outline.leftOf(0), closeTo(.2, 1e-6));
+    expect(outline.rightOf(0), 1);
+    expect(outline.leftOf(1), 0);
+    expect(outline.rightOf(1), 1);
+    expect(outline.rightOf(2), closeTo(.5, 1e-6));
+    expect(
+      (outline.topOf(2) - outline.topOf(1)) * outline.height,
+      closeTo(45, 1e-3),
+    );
+  });
+
+  test('輪廓由近到遠讀，沒有正文的不重讀，留著的章數有上限', () async {
+    final reads = <int>[];
+    var arrivals = 0;
+    final outlines = BookMapOutlines(
+      metrics: _metrics,
+      readStored: (chapter) async {
+        reads.add(chapter);
+        return chapter == 1 ? null : '第 $chapter 章\n一段字';
+      },
+      onTextArrived: () => arrivals++,
+    );
+    addTearDown(outlines.dispose);
+    outlines.want([0, 1, 2]);
+    await pumpEventQueue();
+    outlines.want([0, 1, 2]);
+    await pumpEventQueue();
+    expect(reads, [0, 1, 2]);
+    expect(arrivals, 2);
+    while (outlines.prepare() != null) {}
+    expect(outlines[0], isNotNull);
+    expect(outlines[1], isNull);
+
+    for (var start = 10; start < 200; start += 10) {
+      outlines.want([for (var i = 0; i < 10; i++) start + i]);
+      await pumpEventQueue();
+      while (outlines.prepare() != null) {}
+    }
+    final kept = [
+      for (var i = 0; i < 200; i++)
+        if (outlines[i] != null) i,
+    ];
+    expect(kept, hasLength(48));
+    expect(kept, containsAll([for (var i = 190; i < 200; i++) i]));
+  });
+}
