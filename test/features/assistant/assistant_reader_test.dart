@@ -38,8 +38,9 @@ void main() {
         if (find
             .text(action == ReaderStartAction.bookmark ? '已加入書籤' : '反轉目錄')
             .evaluate()
-            .isNotEmpty)
+            .isNotEmpty) {
           break;
+        }
       }
       if (action == ReaderStartAction.bookmark) {
         final bookmarks = (await tester.runAsync(getIt<BookmarkDao>().getAll))!;
