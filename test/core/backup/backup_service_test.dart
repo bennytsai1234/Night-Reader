@@ -522,4 +522,15 @@ void main() {
     expect(merged.readAt, 100);
     expect(merged.acknowledged, isTrue);
   });
+
+  test('備份裡損壞或超長的指紋不能蓋過本機正常紀錄', () async {
+    for (final length in [13, 2004]) {
+      final restored = ReadBookPrint.fromJson({
+        'bookName': '同一本',
+        'print': base64Encode(Uint8List(length)),
+      });
+      final local = ReadBookPrint(bookName: '同一本', print: Uint8List(12));
+      expect(local.mergedWith(restored).print, hasLength(12));
+    }
+  });
 }

@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/dao/read_book_print_dao.dart';
+import 'package:night_reader/core/database/dao/read_record_dao.dart';
+import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
+import 'package:night_reader/core/models/reading/read_record.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/reading/read_book_print.dart';
 import 'package:night_reader/core/read_books/opening_print.dart';
@@ -18,13 +21,17 @@ void main() {
 
   final notice = find.text('看過《雨夜舊書鋪》，是同一本');
 
-  Future<void> openBook(WidgetTester tester, {double textScale = 1}) async {
+  Future<void> openBook(
+    WidgetTester tester, {
+    double textScale = 1,
+    bool waitForContent = false,
+  }) async {
     setUpPhone(tester);
     tester.platformDispatcher.textScaleFactorTestValue = textScale;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await tester.runAsync(() async {
       await setUpApp();
-      await seedLibrary(content: novelText);
+      await seedLibrary(content: waitForContent ? (_) => '暫存的短文。' : novelText);
       await getIt<ReadBookPrintDao>().merge(
         ReadBookPrint(
           bookName: '雨夜舊書鋪',
@@ -74,6 +81,44 @@ void main() {
     await openReader(tester);
     await settle(tester, const Duration(seconds: 2));
     expect(notice, findsOneWidget);
+    await tearDownApp(tester);
+  });
+
+  testWidgets('下載好時選單已打開，先讓讀者操作，收起後再提醒', (tester) async {
+    await openBook(tester, waitForContent: true);
+    expect(notice, findsNothing);
+    await showReaderMenu(tester);
+    await tester.runAsync(() async {
+      final db = getIt<ReaderChapterContentDao>().attachedDatabase;
+      for (var i = 0; i < 5; i++) {
+        await db.customStatement(
+          'UPDATE reader_chapter_contents SET content = ? WHERE chapterIndex = ?',
+          [novelText(i), i],
+        );
+      }
+    });
+    await settle(tester, const Duration(seconds: 4));
+    expect(notice, findsNothing);
+    await tester.tapAt(tester.getCenter(find.byType(ReaderTextView)));
+    await settle(tester, const Duration(seconds: 2));
+    expect(notice, findsOneWidget);
+    await tearDownApp(tester);
+  });
+
+  testWidgets('閱讀時間累計滿一分鐘，停在同一章也記得這本書', (tester) async {
+    await openBook(tester);
+    final prints = getIt<ReadBookPrintDao>();
+    expect(await tester.runAsync(() => prints.get('夜雨聽書', '沈知秋')), isNull);
+    // 模擬剛回到前景，上一段閱讀的時間已寫入。
+    await tester.runAsync(
+      () => getIt<ReadRecordDao>().upsert(
+        ReadRecord(bookName: '夜雨聽書', readTime: 61),
+      ),
+    );
+    await tester.pump(const Duration(minutes: 1));
+    await settle(tester, const Duration(seconds: 1));
+    final own = await tester.runAsync(() => prints.get('夜雨聽書', '沈知秋'));
+    expect(own?.print, isNotEmpty);
     await tearDownApp(tester);
   });
 }

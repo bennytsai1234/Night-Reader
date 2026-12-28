@@ -1,6 +1,8 @@
 import 'package:drift/drift.dart';
 
+import '../../models/book/reader_chapter_content.dart';
 import '../../models/reading/read_book_print.dart';
+import '../../models/source/book_source.dart';
 import '../app_database.dart';
 import '../tables/app_tables.dart';
 
@@ -14,6 +16,41 @@ class ReadBookPrintDao extends DatabaseAccessor<AppDatabase>
   ReadBookPrintDao(super.db);
 
   Future<List<ReadBookPrint>> getAll() => select(readBookPrints).get();
+
+  /// 先在資料庫篩選，不為已記過、沒讀滿時間或沒有下載的書載入正文與指紋。
+  Future<List<String>> unrecordedOnShelf(Duration minimum) async {
+    final rows = await customSelect(
+      '''
+      SELECT b.bookUrl, b.type FROM books b
+      WHERE b.isInBookshelf = 1 AND b.durChapterTime > 0
+        AND NOT EXISTS (
+          SELECT 1 FROM read_book_prints p
+          WHERE p.bookName = b.name AND p.bookAuthor = coalesce(b.author, '')
+            AND length(p.print) > 0
+        )
+        AND EXISTS (
+          SELECT 1 FROM read_records r
+          WHERE r.bookName = b.name AND r.readTime >= ?
+        )
+        AND EXISTS (
+          SELECT 1 FROM reader_chapter_contents c
+          WHERE c.origin = coalesce(b.origin, '') AND c.bookUrl = b.bookUrl
+            AND c.status = ?
+        )
+      ORDER BY b.durChapterTime DESC
+      ''',
+      variables: [
+        Variable.withInt(minimum.inSeconds),
+        Variable.withInt(ReaderChapterContentStatus.ready.code),
+      ],
+    ).get();
+    return [
+      for (final row in rows)
+        if (BookSourceKind.ofBookType(row.read<int>('type')) ==
+            BookSourceKind.novel)
+          row.read<String>('bookUrl'),
+    ];
+  }
 
   Future<ReadBookPrint?> get(String bookName, String bookAuthor) =>
       (select(readBookPrints)..where(

@@ -1,3 +1,4 @@
+import 'package:night_reader/core/background_work/reading_fetches.dart';
 import 'package:night_reader/core/chinese/chinese_utils.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
@@ -22,6 +23,7 @@ typedef NovelOpening = ({
   String author,
   String origin,
   String bookUrl,
+  bool onShelf,
   List<String> chapterUrls,
 
   /// 讀過開頭第一章了（只有一章的書一律是）。
@@ -33,7 +35,13 @@ typedef NovelOpening = ({
 
 /// [readAs] 是當時的書名，沒用別的書名看過是 null。[compared] 是存著的正文
 /// 夠不夠比；[settled] 是指紋已經照完整的開頭記好，這次開書不必再看。
-typedef OpeningCheck = ({String? readAs, bool compared, bool settled});
+/// [recordAfter] 是還要讀多久才能留下指紋，換章前就讀滿時也要記。
+typedef OpeningCheck = ({
+  String? readAs,
+  bool compared,
+  bool settled,
+  Duration? recordAfter,
+});
 
 /// 指紋只看開頭這麼多章。
 const int _openingChapters = 20;
@@ -60,6 +68,7 @@ NovelOpening? novelOpeningOf(
     author: book.author,
     origin: book.origin,
     bookUrl: book.bookUrl,
+    onShelf: book.isInBookshelf,
     chapterUrls: [for (final chapter in opening) chapter.url],
     pastFirstChapter: opening.length == 1 || chapterIndex > opening.first.index,
     lastRead: lastRead,
@@ -67,45 +76,42 @@ NovelOpening? novelOpeningOf(
 }
 
 /// 開著的這本小說以前是不是用別的書名看過；讀過了就順便記下它的指紋。
-/// [session] 是這次開書到現在多久。讀正文、轉簡體與比對都在書源 isolate
+/// [session] 是尚未記入統計的這段閱讀時間。讀正文、轉簡體與比對都在書源 isolate
 /// （ADR 0018、0028），主 isolate 只收書名。
 Future<OpeningCheck> checkOpening(NovelOpening opening, Duration session) =>
     SourceIsolate.run((_) => _checkOpening(opening, session));
 
 /// 書架上讀過、還沒有指紋的小說補記（這一版以前讀的、還原或同步來的）。
 /// 一本一件工作，中間讓得出書源 isolate。
-Future<void> recordShelfOpenings() async {
+Future<void> recordShelfOpenings({Future<bool> Function()? canContinue}) async {
   for (final bookUrl in await _unrecordedOnShelf()) {
-    await _recordShelfOpening(bookUrl);
+    await ReadingFetches.instance.idle();
+    if (canContinue != null && !await canContinue()) return;
+    try {
+      await _recordShelfOpening(bookUrl);
+    } catch (error, stackTrace) {
+      AppLog.e('補記一本讀過的書失敗', error: error, stackTrace: stackTrace);
+    }
   }
 }
 
 // 以下三個送進書源 isolate 的閉包都在頂層函式裡建立，只捕捉字串與數字。
-Future<List<String>> _unrecordedOnShelf() => SourceIsolate.run((_) async {
-  final recorded = {
-    for (final entry in await getIt<ReadBookPrintDao>().getAll())
-      if (entry.print.isNotEmpty) (entry.bookName, entry.bookAuthor),
-  };
-  return [
-    for (final book in await getIt<BookDao>().getInBookshelf())
-      if (book.bookKind == BookSourceKind.novel &&
-          book.durChapterTime > 0 &&
-          !recorded.contains((book.name, book.author)))
-        book.bookUrl,
-  ];
-});
+Future<List<String>> _unrecordedOnShelf() => SourceIsolate.run(
+  (_) => getIt<ReadBookPrintDao>().unrecordedOnShelf(minReadTime),
+);
 
 Future<void> _recordShelfOpening(String bookUrl) =>
     SourceIsolate.run((_) async {
       final book = await getIt<BookDao>().getByUrl(bookUrl);
-      if (book == null) return;
+      if (book == null || !book.isInBookshelf) return;
       final opening = novelOpeningOf(
         book,
         await getIt<ChapterDao>().getFirst(bookUrl, _openingChapters * 2),
         chapterIndex: book.chapterIndex,
         lastRead: book.durChapterTime,
       );
-      if (opening != null) await _record(opening, Duration.zero);
+      if (opening == null || !opening.pastFirstChapter) return;
+      await _record(opening, Duration.zero);
     });
 
 Future<OpeningCheck> _checkOpening(
@@ -114,12 +120,17 @@ Future<OpeningCheck> _checkOpening(
 ) async {
   final recorded = await _record(opening, session);
   if (recorded == null) {
-    return (readAs: null, compared: false, settled: false);
+    return (readAs: null, compared: false, settled: false, recordAfter: null);
   }
-  final (:own, :print, :complete) = recorded;
+  final (:own, :print, :complete, :recordAfter) = recorded;
   final settled = complete && (own?.print.isNotEmpty ?? false);
   final compared = print.isComparable;
-  final notSeen = (readAs: null, compared: compared, settled: settled);
+  final notSeen = (
+    readAs: null,
+    compared: compared,
+    settled: settled,
+    recordAfter: recordAfter,
+  );
   if (!compared || (own?.acknowledged ?? false)) return notSeen;
   final title = _titleKey(opening.name);
   final readAt = own?.readAt ?? 0;
@@ -135,13 +146,26 @@ Future<OpeningCheck> _checkOpening(
     if (sameTitle) return notSeen;
     if (found == null || other.readAt > found.readAt) found = other;
   }
-  return (readAs: found?.bookName, compared: true, settled: settled);
+  if (found == null || !await _isCurrent(opening)) return notSeen;
+  return (
+    readAs: found.bookName,
+    compared: true,
+    settled: settled,
+    recordAfter: recordAfter,
+  );
 }
+
+typedef _RecordedOpening = ({
+  ReadBookPrint? own,
+  OpeningPrint print,
+  bool complete,
+  Duration? recordAfter,
+});
 
 /// 算 [opening] 的指紋，讀過了就存。傳回存著的那一筆（沒讀過多半是 null）、
 /// 拿來比的指紋，與開頭幾章是不是都看到了；繁簡字典沒載入時是 null，那時算
 /// 的指紋和別本對不上。
-Future<({ReadBookPrint? own, OpeningPrint print, bool complete})?> _record(
+Future<_RecordedOpening?> _record(
   NovelOpening opening,
   Duration session,
 ) async {
@@ -152,29 +176,55 @@ Future<({ReadBookPrint? own, OpeningPrint print, bool complete})?> _record(
   // 只看到一章時分不出是正文，還是網站每章都回的同一頁，等第二章。
   final enough = texts.length > 1 || opening.chapterUrls.length == 1;
   final fresh = OpeningPrint.of(enough ? texts : const []);
-  final stored = OpeningPrint.fromBytes(own?.print ?? fresh.toBytes());
-  // 清除下載之後正文沒了，照存著的比。
-  final print = fresh.length >= stored.length ? fresh : stored;
+  // 相同書名、作者都空白的兩本小說也可能是不同作品。只要有正文就照正文比，
+  // 不能因為舊紀錄較長而拿它代替眼前這本。多留的舊指紋由 merge 保護。
+  final print = texts.isEmpty && own != null
+      ? OpeningPrint.fromBytes(own.print)
+      : fresh;
   if (!print.isComparable ||
-      print.length == (own?.print.length ?? 0) ~/ 4 ||
-      !await _hasBeenRead(opening, session)) {
-    return (own: own, print: print, complete: complete);
+      print.length <= (own?.print.length ?? 0) ~/ 4 ||
+      !opening.pastFirstChapter) {
+    return (own: own, print: print, complete: complete, recordAfter: null);
   }
-  await prints.merge(
-    ReadBookPrint(
-      bookName: opening.name,
-      bookAuthor: opening.author,
-      print: print.toBytes(),
-      readAt: opening.lastRead > 0
-          ? opening.lastRead
-          : DateTime.now().millisecondsSinceEpoch,
-    ),
-  );
-  return (
-    own: await prints.get(opening.name, opening.author),
-    print: print,
-    complete: complete,
-  );
+  // 讀正文與比對期間，可能已改名、換源、清除閱讀紀錄。寫入前在同一筆
+  // 交易核對，避免舊工作寫回舊書名。
+  return prints.transaction(() async {
+    if (!await _isCurrent(opening)) return null;
+    final remaining = await _remainingReadTime(opening, session);
+    if (remaining > Duration.zero) {
+      return (
+        own: own,
+        print: print,
+        complete: complete,
+        recordAfter: remaining,
+      );
+    }
+    await prints.merge(
+      ReadBookPrint(
+        bookName: opening.name,
+        bookAuthor: opening.author,
+        print: print.toBytes(),
+        readAt: opening.lastRead > 0
+            ? opening.lastRead
+            : DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
+    return (
+      own: await prints.get(opening.name, opening.author),
+      print: print,
+      complete: complete,
+      recordAfter: null,
+    );
+  });
+}
+
+Future<bool> _isCurrent(NovelOpening opening) async {
+  final current = await getIt<BookDao>().getByUrl(opening.bookUrl);
+  if (current == null) return !opening.onShelf;
+  return current.name == opening.name &&
+      current.author == opening.author &&
+      current.origin == opening.origin &&
+      current.bookKind == BookSourceKind.novel;
 }
 
 /// 已經存在手機裡的開頭幾章正文；不為了指紋另外連網。
@@ -188,14 +238,15 @@ Future<({List<String> texts, bool complete})> _storedOpening(
   var complete = true;
   for (final url in opening.chapterUrls) {
     if (left <= 0) break;
-    final text = await contents.getContent(
-      contentKey: ReaderChapterContentDao.contentKey(
+    final text = await contents.contentPrefix(
+      ReaderChapterContentDao.contentKey(
         origin: opening.origin,
         bookUrl: opening.bookUrl,
         chapterUrl: url,
       ),
+      left,
     );
-    if (text == null) {
+    if (text == null || text.isEmpty) {
       complete = false;
       continue;
     }
@@ -205,12 +256,19 @@ Future<({List<String> texts, bool complete})> _storedOpening(
   return (texts: texts, complete: complete);
 }
 
-/// 讀完第一章、累計讀滿 [minReadTime] 才算讀過。
-Future<bool> _hasBeenRead(NovelOpening opening, Duration session) async {
-  if (!opening.pastFirstChapter) return false;
-  if (session >= minReadTime) return true;
+/// 前景累計讀滿 [minReadTime] 才算讀過。
+Future<Duration> _remainingReadTime(
+  NovelOpening opening,
+  Duration session,
+) async {
+  final left = minReadTime - session;
+  if (left <= Duration.zero) return Duration.zero;
   final record = await getIt<ReadRecordDao>().getByBookName(opening.name);
-  return session.inSeconds + (record?.readTime ?? 0) >= minReadTime.inSeconds;
+  if (record == null) return left;
+  // 統計只有書名，兩位作者的同名小說共用一筆。無法歸屬時只計這次實讀。
+  final books = await getIt<BookDao>().getByRecordName(opening.name);
+  if (books.any((book) => book.author != opening.author)) return left;
+  return left - Duration(seconds: record.readTime);
 }
 
 final RegExp _note = RegExp(r'[(\[【〔][^)\]】〕]*[)\]】〕]');
@@ -225,9 +283,11 @@ String _titleKey(String name) {
 }
 
 /// 開 App 之後補記書架上讀過的書；失敗不影響其他工作，下次開 App 再補。
-Future<void> recordShelfOpeningsQuietly() async {
+Future<void> recordShelfOpeningsQuietly(
+  Future<bool> Function() canContinue,
+) async {
   try {
-    await recordShelfOpenings();
+    await recordShelfOpenings(canContinue: canContinue);
   } catch (error, stackTrace) {
     AppLog.e('補記讀過的書失敗', error: error, stackTrace: stackTrace);
   }

@@ -66,6 +66,9 @@ class BackupService {
 
   final _writing = Lock();
 
+  /// 開機補記等備份寫完再讀下一本書。
+  bool get isWriting => _writing.locked;
+
   /// 每次共用同一個分享暫存位置，前一次讀回驗證完成才輪到下一次。
   Future<File?> createBackupZip({ArchiveLimit limits = ArchiveLimits.backup}) =>
       _writing.synchronized(() => _createBackupZip(limits));

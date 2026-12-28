@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import '../../read_books/opening_print.dart';
 import '../json_read.dart';
 
 /// 一本讀過的小說留下的開頭指紋（`OpeningPrint`，ADR 0103）：書移出書架後
@@ -64,9 +65,15 @@ class ReadBookPrint {
   );
 
   static Uint8List? _decode(String? text) {
-    if (text == null) return null;
+    if (text == null || text.length > (OpeningPrint.maxBytes + 2) ~/ 3 * 4) {
+      return null;
+    }
     try {
-      return base64Decode(text);
+      final bytes = base64Decode(text);
+      if (bytes.length > OpeningPrint.maxBytes || bytes.length % 4 != 0) {
+        return null;
+      }
+      return bytes;
     } on FormatException {
       return null;
     }

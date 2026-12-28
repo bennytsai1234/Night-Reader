@@ -101,4 +101,19 @@ void main() {
     expect(OpeningPrint.fromBytes(Uint8List(7)).isComparable, isFalse);
     expect(OpeningPrint.fromBytes(Uint8List(8000)).isComparable, isFalse);
   });
+
+  test('兩本書只共用整章長序或廣告，接下來各寫各的，不算同一本', () {
+    final notice = novelText(100, length: 3500);
+    final a = OpeningPrint.of([notice, novelText(101)]);
+    final b = OpeningPrint.of([notice, novelText(102)]);
+    expect(b.matches(OpeningPrint.fromBytes(a.toBytes())), isFalse);
+    expect(a.matches(b), isFalse);
+  });
+
+  test('極短章節拼起來仍要有足夠的重疊', () {
+    final pieces = resplit(original, 90).take(20).toList();
+    final print = OpeningPrint.of(pieces);
+    expect(print.matches(OpeningPrint.of(original)), isTrue);
+    expect(print.matches(OpeningPrint.of(book(2))), isFalse);
+  });
 }

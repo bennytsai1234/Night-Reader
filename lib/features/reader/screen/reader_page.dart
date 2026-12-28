@@ -54,6 +54,7 @@ import 'package:night_reader/shared/theme/theme_reveal_scope.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/features/reader/session/reader_open_target.dart';
 import 'package:night_reader/features/reader/session/reader_progress_sync.dart';
+import 'package:night_reader/features/reader/session/reader_read_time_scope.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/session/reader_state.dart';
 import 'package:provider/provider.dart';
@@ -158,10 +159,23 @@ class _ReaderPageState extends State<ReaderPage>
   late final ReaderRenamedBook _renamedBook = ReaderRenamedBook(
     book: widget.book,
     runtime: () => _host.runtime,
-    onFound: (readAs, acknowledge) => _showNotice(
-      '看過《$readAs》，是同一本',
-      action: (label: '知道了', onPressed: acknowledge),
-    ),
+    onFound: (readAs, acknowledge) {
+      if (!mounted ||
+          _disposing ||
+          ModalRoute.isCurrentOf(context) != true ||
+          _info.value.state != ReaderInfoState.ready ||
+          _host.menu.controlsVisible.value ||
+          _drawerOpen.value ||
+          syncHintAt != null ||
+          (_visibleNotice?.visible ?? false)) {
+        return false;
+      }
+      _showNotice(
+        '看過《$readAs》，是同一本',
+        action: (label: '知道了', onPressed: acknowledge),
+      );
+      return true;
+    },
   );
 
   final ValueNotifier<ProgressSnapshot?> _progress =
@@ -345,7 +359,7 @@ class _ReaderPageState extends State<ReaderPage>
     } else {
       _awaitingMenus = false;
       _menusReady.value = true;
-      _renamedBook.start();
+      _renamedBook.start(ReaderReadTimeScope.maybeOf(context));
     }
   }
 

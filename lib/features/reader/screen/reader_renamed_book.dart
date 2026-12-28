@@ -5,6 +5,7 @@ import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/read_books/read_book_recognizer.dart';
+import 'package:night_reader/features/reader/session/reader_read_time_controller.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
 
 /// 開著的小說以前用別的書名看過時提醒一次（ADR 0103）。正文出現、畫面停下
@@ -25,12 +26,13 @@ final class ReaderRenamedBook {
   final ReaderRuntime? Function() _runtime;
 
   /// 找到了：當時的書名，與按下「知道了」要做的事。
-  final void Function(String readAs, void Function() acknowledge) _onFound;
+  final bool Function(String readAs, void Function() acknowledge) _onFound;
 
   /// 開書前上次讀它的時刻；讀的途中 [_book] 的會跟著變。
   final int _lastRead;
 
-  final Stopwatch _session = Stopwatch();
+  ReaderReadTimeController? _reading;
+  Timer? _deferred;
   Timer? _retry;
   int _retried = 0;
   int? _checkedChapter;
@@ -40,15 +42,20 @@ final class ReaderRenamedBook {
   /// 不必再比：指紋記好了，或閱讀器關掉了。
   bool _done = false;
 
-  void start() {
-    if (_done || _session.isRunning) return;
-    _session.start();
-    unawaited(_check());
+  void start(ReaderReadTimeController? reading) {
+    if (_done || _reading != null || reading == null) return;
+    _reading = reading..addListener(_readingChanged);
+    _readingChanged();
+  }
+
+  void _readingChanged() {
+    _retry?.cancel();
+    if (!_done && _reading?.currentPeriod != null) unawaited(_check());
   }
 
   /// 閱讀器的狀態變了；換到別章才再比。
   void chapterMayHaveChanged() {
-    if (_done || _checking || !_session.isRunning) return;
+    if (_done || _checking || _reading == null) return;
     final chapter = _runtime()?.state.visibleLocation.chapterIndex;
     if (chapter == null || chapter == _checkedChapter) return;
     unawaited(_check());
@@ -56,7 +63,8 @@ final class ReaderRenamedBook {
 
   Future<void> _check() async {
     final runtime = _runtime();
-    if (_checking || runtime == null) return;
+    final period = _reading?.currentPeriod;
+    if (_done || _checking || runtime == null || period == null) return;
     _retry?.cancel();
     final chapter = runtime.state.visibleLocation.chapterIndex;
     _checkedChapter = chapter;
@@ -68,33 +76,45 @@ final class ReaderRenamedBook {
     );
     if (opening == null || !getIt.isRegistered<ReadBookPrintDao>()) return;
     _checking = true;
-    var waiting = false;
     try {
-      final (:readAs, :compared, :settled) = await checkOpening(
-        opening,
-        _session.elapsed,
-      );
-      if (_done) return;
-      _done = settled;
-      waiting = !compared;
-      if (readAs != null && !_reminded) {
+      final result = await checkOpening(opening, period);
+      if (_done || _reading?.currentPeriod == null) return;
+      _done = result.settled;
+      if (result.readAs case final title? when !_reminded) {
         _reminded = true;
-        _onFound(
-          readAs,
-          () => unawaited(_acknowledge(opening.name, opening.author)),
-        );
+        _offer(title, opening);
+      }
+      if (!_done) {
+        if (result.recordAfter case final delay?) {
+          _retry = Timer(delay, () => unawaited(_check()));
+        } else if (!result.compared && _retried < _retries) {
+          _retried++;
+          _retry = Timer(_retryDelay, () => unawaited(_check()));
+        }
       }
     } catch (error, stackTrace) {
       AppLog.e('比對看過的書失敗', error: error, stackTrace: stackTrace);
     } finally {
       _checking = false;
     }
-    if (_done) return;
-    if (waiting && _retried < _retries) {
-      _retried++;
-      _retry = Timer(_retryDelay, () => unawaited(_check()));
-    }
     chapterMayHaveChanged();
+  }
+
+  /// 選單、朗讀面板或其他提示先用完底部的位置。短暫讓開，等不到就下次開書再提。
+  void _offer(String title, NovelOpening opening, [int attempts = 0]) {
+    if (_reading == null) return;
+    final shown =
+        _reading!.currentPeriod != null &&
+        _onFound(
+          title,
+          () => unawaited(_acknowledge(opening.name, opening.author)),
+        );
+    if (!shown && attempts < 10) {
+      _deferred = Timer(
+        const Duration(seconds: 1),
+        () => _offer(title, opening, attempts + 1),
+      );
+    }
   }
 
   static Future<void> _acknowledge(String name, String author) async {
@@ -107,6 +127,9 @@ final class ReaderRenamedBook {
 
   void dispose() {
     _done = true;
+    _reading?.removeListener(_readingChanged);
+    _reading = null;
+    _deferred?.cancel();
     _retry?.cancel();
   }
 }

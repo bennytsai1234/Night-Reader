@@ -9,7 +9,10 @@ import 'package:night_reader/core/chinese/chinese_utils.dart';
 /// 三十二分之一。挑哪些只看那幾個字本身，不看在第幾章、前面多了幾段，所以
 /// 分章不同、夾了廣告、有錯字時，兩邊挑到的大多還是同一批。
 class OpeningPrint {
-  OpeningPrint._(this._hashes);
+  OpeningPrint._(this._hashes, [this._chapters = const {}]);
+
+  /// 這次比對才用，沒有寫入指紋。判斷重疊的字是否全在同一章。
+  final Map<int, int> _chapters;
 
   /// 由小到大、不重複。
   final Uint32List _hashes;
@@ -20,8 +23,9 @@ class OpeningPrint {
   /// 最多留幾個雜湊：一個 4 位元組，一本不超過 2 KB。
   static const int maxHashes = 500;
 
-  /// 兩份至少要有這麼多相同的雜湊，才算同一本：約一千個不重複的字，網站
-  /// 固定夾的公告、版權聲明到不了。
+  static const int maxBytes = maxHashes * 4;
+
+  /// 兩份至少要有這麼多相同的雜湊：約一千個不重複的字。
   static const int minShared = 32;
 
   /// 相同的雜湊至少要佔比較短的那一份的這個比例。
@@ -39,27 +43,35 @@ class OpeningPrint {
   /// 時每章都一樣的網頁）認不出是哪一本書，不算在內。
   factory OpeningPrint.of(Iterable<String> chapters) {
     var left = maxLength;
-    final once = <int>{};
+    var count = 0;
+    final once = <int, int>{};
     final repeated = <int>{};
-    for (final chapter in chapters) {
+    for (final (index, chapter) in chapters.indexed) {
       if (left <= 0) break;
+      count++;
       final text = _lettersOf(chapter, left);
       left -= text.length;
-      final own = _sampledHashes(text);
-      repeated.addAll(own.where(once.contains));
-      once.addAll(own);
+      for (final hash in _sampledHashes(text)) {
+        if (once.containsKey(hash)) repeated.add(hash);
+        once[hash] = index;
+      }
     }
     // 照完整的雜湊排，超過上限時兩本書留下的才是同一批。
-    final kept = once.difference(repeated).toList()..sort();
-    final hashes = {
-      for (final hash in kept.take(maxHashes)) hash & 0xFFFFFFFF,
-    }.toList()..sort();
-    return OpeningPrint._(Uint32List.fromList(hashes));
+    once.removeWhere((hash, _) => repeated.contains(hash));
+    final kept = once.keys.toList()..sort();
+    final locations = {
+      for (final hash in kept.take(maxHashes)) hash & 0xFFFFFFFF: once[hash]!,
+    };
+    final hashes = locations.keys.toList()..sort();
+    return OpeningPrint._(
+      Uint32List.fromList(hashes),
+      count > 1 ? locations : const {},
+    );
   }
 
   /// 資料庫與備份存的樣子；長度不對的當成空的。
   factory OpeningPrint.fromBytes(Uint8List bytes) {
-    if (bytes.length % 4 != 0 || bytes.length > maxHashes * 4) {
+    if (bytes.length % 4 != 0 || bytes.length > maxBytes) {
       return OpeningPrint._(Uint32List(0));
     }
     final data = ByteData.sublistView(bytes);
@@ -91,10 +103,21 @@ class OpeningPrint {
     return (shared: shared, overlap: shorter == 0 ? 0 : shared / shorter);
   }
 
-  /// 開頭是不是同一個故事。
+  /// 這次的開頭和存下來的 [other] 是不是同一個故事。
   bool matches(OpeningPrint other) {
     final (:shared, :overlap) = compare(other);
-    return shared >= minShared && overlap >= minOverlap;
+    if (shared < minShared || overlap < minOverlap) return false;
+    // 不同的書可能共用整章序言、版權頁或廣告。新抓到好幾章時，必須有
+    // 跨章的證據。沒分章的單檔、只有整份指紋的舊紀錄仍照整體重疊比。
+    if (_chapters.isEmpty) return true;
+    int? first;
+    for (final hash in other._hashes) {
+      final chapter = _chapters[hash];
+      if (chapter == null) continue;
+      first ??= chapter;
+      if (chapter != first) return true;
+    }
+    return false;
   }
 
   static final RegExp _tag = RegExp('<[^>]*>');

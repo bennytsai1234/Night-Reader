@@ -1,4 +1,5 @@
 import 'package:drift/native.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/read_record_dao.dart';
@@ -19,6 +20,8 @@ import '../../support/temp_roots.dart';
 /// 改了書名的書：讀過才留指紋、書刪掉後還在、書名不同才認、按過「知道了」
 /// 不再提（ADR 0103）。
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  SharedPreferences.setMockInitialValues({});
   late AppDatabase db;
 
   setUpAll(loadChineseDictionary);
@@ -41,8 +44,9 @@ void main() {
     int chapterIndex = 0,
     int lastRead = 0,
     int stored = 5,
+    String edition = '',
   }) async {
-    final url = 'https://$name.test/$author/';
+    final url = 'https://$name.test/$author/$edition';
     final book = Book(
       bookUrl: url,
       origin: 'https://$name.test',
@@ -200,5 +204,85 @@ void main() {
     // 再補一次不重複。
     await recordShelfOpenings();
     expect(await db.readBookPrintDao.getAll(), hasLength(1));
+  });
+
+  test('清除閱讀紀錄也清除指紋和已按過的提醒', () async {
+    await open(await addBook('讀過', story: 1), at: 2, minutes: 5);
+    await db.readBookPrintDao.acknowledge('剛打開', '');
+    await db.readRecordDao.clearAll();
+    expect(await db.readBookPrintDao.getAll(), isEmpty);
+  });
+
+  test('同名不同作者或沒寫作者，不能借另一本的閱讀時間留下指紋', () async {
+    await addBook('同名', story: 1, author: '甲', chapterIndex: 2, lastRead: 100);
+    await db.readRecordDao.upsert(ReadRecord(bookName: '同名', readTime: 180));
+    for (final author in ['乙', '']) {
+      final other = await addBook(
+        '同名',
+        story: 2,
+        author: author,
+        chapterIndex: 2,
+        lastRead: 200,
+      );
+      await open(other, at: 2);
+      await recordShelfOpenings();
+      expect(await db.readBookPrintDao.get('同名', author), isNull);
+      expect((await open(other, at: 2, minutes: 2)).readAs, isNull);
+      expect((await db.readBookPrintDao.get('同名', author))!.print, isNotEmpty);
+    }
+  });
+
+  test('同名、作者都空白，但新書正文不一樣，不能拿舊指紋冒充', () async {
+    await open(
+      await addBook('第一本', story: 1),
+      at: 2,
+      lastRead: 100,
+      minutes: 2,
+    );
+    final old = await addBook('無作者', story: 1, author: '');
+    await open(old, at: 2, lastRead: 200, minutes: 2);
+    final another = await addBook(
+      '無作者',
+      story: 2,
+      author: '',
+      stored: 2,
+      edition: '2/',
+    );
+    expect((await open(another)).readAs, isNull);
+  });
+
+  test('改名後才收到舊畫面的比對工作，不把紀錄搬回舊書名或提醒自己', () async {
+    final old = await addBook('舊書名', story: 1);
+    await open(old, at: 2, lastRead: 100, minutes: 3);
+    await db.bookDao.renameBook(old.$1.bookUrl, name: '新書名', author: '佚名');
+    expect((await open(old, at: 2, minutes: 3)).readAs, isNull);
+    expect((await db.readBookPrintDao.getAll()).single.bookName, '新書名');
+  });
+
+  test('兩筆改成同一書名時，保留先讀時間與按過知道了的紀錄', () async {
+    final first = await addBook('甲', story: 1);
+    final second = await addBook('乙', story: 1);
+    await open(first, at: 3, lastRead: 100, minutes: 5);
+    await open(second, at: 3, lastRead: 200, minutes: 5);
+    await db.readBookPrintDao.acknowledge('乙', '佚名');
+    await db.bookDao.renameBook(first.$1.bookUrl, name: '乙', author: '佚名');
+    final merged = (await db.readBookPrintDao.getAll()).single;
+    expect(merged.readAt, 100);
+    expect(merged.acknowledged, isTrue);
+    expect((await open(second)).readAs, isNull);
+  });
+
+  test('補記中斷再開，只處理尚未記下的書', () async {
+    for (final i in [1, 2]) {
+      await addBook('書$i', story: i, chapterIndex: 2, lastRead: i);
+      await db.readRecordDao.upsert(ReadRecord(bookName: '書$i', readTime: 120));
+    }
+    var count = 0;
+    await recordShelfOpenings(canContinue: () async => ++count == 1);
+    expect((await db.readBookPrintDao.getAll()).single.bookName, '書2');
+    count = 0;
+    await recordShelfOpenings(canContinue: () async => ++count == 1);
+    expect(count, 1);
+    expect(await db.readBookPrintDao.getAll(), hasLength(2));
   });
 }
