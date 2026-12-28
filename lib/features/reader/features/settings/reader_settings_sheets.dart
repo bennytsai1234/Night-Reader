@@ -117,10 +117,9 @@ class _ReaderStyleSelector extends StatelessWidget
     bool scrolls,
   })
   _layoutOf(BuildContext context, double width) {
+    final brightness = StylePalette.of(context).brightness;
     final labels = [
-      for (final style in ReaderTextStyle.choicesFor(
-        StylePalette.of(context).brightness,
-      ))
+      for (final style in ReaderTextStyle.choicesFor(brightness))
         GroupedItemShape.text(
           context,
           style.label,
@@ -137,14 +136,17 @@ class _ReaderStyleSelector extends StatelessWidget
     return (
       labels: labels,
       columns: columns,
-      gap: scrolls
+      gap: !scrolls
+          ? (width - content) / gaps
+          : brightness == Brightness.dark
           ? _scrollingGap(width, columns.reduce(math.max))
-          : (width - content) / gaps,
+          : AppSpacing.sm,
       scrolls: scrolls,
     );
   }
 
-  /// 放不下時的間隔：平常是 sm；右緣剛好切在兩格之間、只露一點點或只切掉
+  /// 深色放不下時的間隔（一般手機就放不下八格；淺色的六格只有很窄的視窗
+  /// 才放不下，照 sm 排，看得到的格數最多）：平常是 sm；右緣剛好切在兩格之間、只露一點點或只切掉
   /// 一點點時看不出後面還有，拉開到露出半格。[column] 是一格的寬。
   static double _scrollingGap(double width, double column) {
     const gap = AppSpacing.sm;
@@ -165,7 +167,6 @@ class _ReaderStyleSelector extends StatelessWidget
       columns: columns,
       gap: gap,
       swatchSize: _swatchSize,
-      viewport: width,
     );
   }
 

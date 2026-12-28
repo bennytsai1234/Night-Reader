@@ -14,6 +14,34 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
 import 'paint_samples.dart';
 
 void main() {
+  testWidgets('超出右緣的形狀裁在骨架的邊上，沒超出的不多裁一層', (tester) async {
+    Future<void> pump(double right) => tester.pumpWidget(
+      MaterialApp(
+        home: Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: 100,
+            child: SkeletonShapes(
+              height: 20,
+              shapes: (size) => [
+                SkeletonShape(Rect.fromLTRB(right - 40, 0, right, 20)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await pump(120);
+    expect(
+      find.byType(SkeletonShapes),
+      paints
+        ..clipRect(rect: const Rect.fromLTRB(0, 0, 100, 20))
+        ..rrect(),
+    );
+    await pump(100);
+    expect(find.byType(SkeletonShapes), isNot(paints..clipRect()));
+  });
+
   testWidgets(
     'skeletons sharing a breath wait at the deepest, take it up at its phase, '
     'settle and stop with it',

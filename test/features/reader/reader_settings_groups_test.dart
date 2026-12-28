@@ -367,6 +367,17 @@ void main() {
       expect(find.text(night.label), findsNothing);
     }
 
+    // 淺色的六格照舊排：很窄時隔 6 左右捲動，看得到的格數不變少。
+    for (final width in [280.0, 320.0]) {
+      await open(Brightness.light, width);
+      final lefts = [
+        for (final style in AppStyle.values.take(3))
+          tester.getRect(find.text(style.label)).center.dx,
+      ];
+      expect(lefts[1] - lefts[0], closeTo(58, 0.5), reason: '$width 寬');
+      expect(lefts[2] - lefts[1], closeTo(58, 0.5), reason: '$width 寬');
+    }
+
     for (final width in [320.0, 360.0, 375.0, 390.0, 393.0, 412.0, 430.0]) {
       await open(Brightness.dark, width);
       final swatches = [

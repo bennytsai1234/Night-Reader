@@ -343,7 +343,15 @@ class _RenderSkeletonShapes extends _RenderSkeletonBox {
     final toScreen = _phase?.gradient(_color, _breath, _viewWidth) == null
         ? null
         : _phase!.toScreen(this);
-    for (final shape in _shapes(size)) {
+    final shapes = _shapes(size);
+    // 會左右捲動的一排（色票）有切在右緣的形狀，裁在和實際內容一樣的邊上。
+    final overflows = shapes.any((shape) => shape.rect.right > size.width);
+    if (overflows) {
+      canvas
+        ..save()
+        ..clipRect(offset & size);
+    }
+    for (final shape in shapes) {
       final rrect = shape.radius.toRRect(shape.rect);
       final fill = shape.fill;
       if (fill != null) {
@@ -368,6 +376,7 @@ class _RenderSkeletonShapes extends _RenderSkeletonBox {
         toScreen: toScreen,
       );
     }
+    if (overflows) canvas.restore();
   }
 }
 
