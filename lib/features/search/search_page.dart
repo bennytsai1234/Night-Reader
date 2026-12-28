@@ -125,6 +125,8 @@ typedef _TopBarState = ({
 typedef _PanelState = ({
   SearchStage stage,
   bool unfinished,
+  bool saveFailed,
+  bool canRetrySave,
   int failedSources,
   int failures,
   bool hasUnfilteredResults,
@@ -219,6 +221,8 @@ class _SearchViewState extends State<SearchView> {
   static _PanelState _panelStateOf(SearchProvider provider) => (
     stage: provider.stage,
     unfinished: provider.isUnfinished,
+    saveFailed: provider.backgroundSaveFailed,
+    canRetrySave: provider.canRetryBackgroundSave,
     failedSources: provider.failedSources,
     failures: provider.sourceFailures.length,
     hasUnfilteredResults: provider.hasUnfilteredResults,
@@ -532,10 +536,27 @@ class _SearchViewState extends State<SearchView> {
   /// 清單頂端的狀態列；跟著結果或歷史一起捲動。
   List<Widget> _buildPanels(SearchProvider provider) {
     return [
+      if (provider.backgroundSaveFailed)
+        _buildFailurePanel(
+          context,
+          provider.stage.unfinished ? '搜尋進度未儲存' : '搜尋結果未儲存',
+          [
+            (
+              label: '重試儲存',
+              onPressed: provider.canRetryBackgroundSave
+                  ? provider.retryBackgroundSave
+                  : null,
+            ),
+          ],
+        ),
       if (provider.stage.unfinished || provider.hasUnfilteredResults)
         _buildStatusSlot(context, provider)
       else if (provider.failedSources > 0)
-        _buildFailedSourcesPanel(context, provider),
+        _buildFailurePanel(context, '${provider.failedSources} 個書源搜尋失敗', [
+          (label: '查看', onPressed: () => _showFailureSheet(context)),
+          if (provider.sourceFailures.isNotEmpty)
+            (label: '重試', onPressed: provider.retryFailedSources),
+        ]),
     ];
   }
 
@@ -640,15 +661,14 @@ class _SearchViewState extends State<SearchView> {
     );
   }
 
-  /// 沒有結果時清單頂端的失敗提示條：卡片底色與圓角，左邊危險色圖示、
+  /// 清單頂端的失敗提示條：卡片底色與圓角，左邊危險色圖示、
   /// 正文色的一行說明，右邊 15 號強調色的文字動作，兩顆之間一條 1 × 18 的
   /// 短豎線（同底部提示）。上下留白同進度那一格，從留白點到也算點在條上。
-  Widget _buildFailedSourcesPanel(BuildContext context, SearchProvider p) {
-    final actions = [
-      (label: '查看', onPressed: () => _showFailureSheet(context)),
-      if (p.sourceFailures.isNotEmpty)
-        (label: '重試', onPressed: p.retryFailedSources),
-    ];
+  Widget _buildFailurePanel(
+    BuildContext context,
+    String message,
+    List<({String label, VoidCallback? onPressed})> actions,
+  ) {
     final chrome = AppChrome.of(context);
     final separator = Color.alphaBlend(
       Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.32),
@@ -694,7 +714,7 @@ class _SearchViewState extends State<SearchView> {
                       // 只排一行；放不下時那一行可以拖。
                       child: DragOverflowText(
                         child: UiText(
-                          '${p.failedSources} 個書源搜尋失敗',
+                          message,
                           style: AppTextStyles.bodyBase,
                           maxLines: 1,
                         ),

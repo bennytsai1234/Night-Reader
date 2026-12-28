@@ -251,6 +251,12 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
   /// 暫停中的「繼續」能不能按：別的背景工作在跑、結果還沒放出來時灰掉。
   bool get canResumeBackground =>
       _attachment != _Attachment.holding && (_background?.canResume ?? false);
+
+  bool get backgroundSaveFailed => _background?.saveFailed ?? false;
+  bool get canRetryBackgroundSave => _background?.canRetrySave ?? false;
+
+  Future<void> retryBackgroundSave() async => _background?.retrySave();
+
   bool get precisionSearch => _precisionSearch;
 
   /// 頁首膠囊與結果照哪一類：畫面上這一次搜尋的（接回的、重試的也是），

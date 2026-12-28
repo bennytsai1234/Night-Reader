@@ -1,7 +1,5 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:flutter/widgets.dart';
 import 'package:night_reader/core/background_work/work_phase.dart';
@@ -17,6 +15,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'search_model.dart';
 import 'search_page.dart';
+import 'search_results_file.dart';
 import 'search_run.dart';
 
 /// 放到背景的搜尋放在哪：哪一件、背景工作的位置、結果檔的資料夾、閱讀時的
@@ -61,6 +60,9 @@ class BackgroundSearches {
   Future<void> get restored => _restored.future;
   final Completer<void> _restored = Completer<void>();
 
+  /// 啟動時還沒讀回就放了新的一件：即使新結果已看過、關掉，也不接回舊的。
+  String? _startedFile;
+
   /// 「放到背景」能不能按：沒有別的背景工作在跑、沒有一件做完還沒看過。
   bool get canMoveToBackground => runs.canStartNew && !work.isBusy;
 
@@ -68,11 +70,12 @@ class BackgroundSearches {
   /// 剛按下去）：Android 不讓背景的 App 開前景服務。
   BackgroundSearchRun? moveToBackground(SearchRun search) {
     if (!canMoveToBackground) return null;
-    final id = DateTime.now().microsecondsSinceEpoch;
+    final previous = current;
+    final name = '${DateTime.now().microsecondsSinceEpoch}.jsonl';
     final run = BackgroundSearchRun(
       search,
       file: SearchResultsFile(
-        () async => File('${(await _directory()).path}/$id.jsonl'),
+        () async => File('${(await _directory()).path}/$name'),
       ),
       work: work,
     );
@@ -80,49 +83,79 @@ class BackgroundSearches {
       run.dispose();
       return null;
     }
+    _startedFile = name;
+    // 另一頁也可能還在替暫停的那次重試儲存，換掉它就不再寫回。
+    if (previous != null && previous.isPaused) previous.abandon();
     return run;
   }
 
   /// 開 App 時讀回上次的那一件（被系統收掉、從最近使用滑掉都算暫停，做完
   /// 還沒看過的照舊留著）。結果檔在背景 isolate 讀與解析，壞掉的尾巴截掉；
   /// 合併成卡等搜尋頁打開、進場播完才做（ADR 0018）。最新的讀不出來時用
-  /// 前一份，用到的那份以外都刪掉。
+  /// 前一份。清掉已經被取代的搜尋與暫存檔，暫時無法開啟的保留。
   Future<void> restore() async {
     try {
       await _restore();
     } catch (error) {
-      AppLog.w('BackgroundSearches: 讀不回上次的搜尋：$error');
+      AppLog.w('BackgroundSearches: 讀不回上次的搜尋（${error.runtimeType}）');
     } finally {
       if (!_restored.isCompleted) _restored.complete();
     }
   }
 
   Future<void> _restore() async {
+    if (current != null) return;
     final dir = await _directory();
     if (!await dir.exists()) return;
-    final files = [
-      for (final entry in await dir.list().toList())
-        if (entry is File && entry.path.endsWith('.jsonl')) entry,
-    ]..sort((a, b) => b.path.compareTo(a.path));
-    _Restored? restored;
+    final files = <File>[];
+    final owned = RegExp(r'^\d+\.jsonl(?:\.tmp)?$');
+    await for (final entry in dir.list(followLinks: false)) {
+      if (entry is File && owned.hasMatch(entry.uri.pathSegments.last)) {
+        files.add(entry);
+      }
+    }
+    files.sort((a, b) => b.path.compareTo(a.path));
+    RestoredSearch? restored;
     File? kept;
+    final unreadable = <File>{};
     for (final file in files) {
+      if (_startedFile != null) break;
       if (runs.current != null) return;
-      final path = file.path;
-      restored = await Isolate.run(() => _readResults(path));
+      if (file.path.endsWith('.tmp')) continue;
+      try {
+        restored = await SearchResultsFile.read(file);
+      } on FileSystemException catch (error) {
+        // 暫時打不開不代表內容壞了，先用前一份，不把它當壞檔刪掉。
+        unreadable.add(file);
+        AppLog.w('BackgroundSearches: 開不了結果檔（${error.runtimeType}）');
+        continue;
+      }
       if (restored != null) {
         kept = file;
         break;
       }
     }
     for (final file in files) {
-      if (!identical(file, kept)) {
-        await file.delete().catchError((Object _) => file);
+      if (identical(file, kept) || unreadable.contains(file)) continue;
+      if (_startedFile case final active?) {
+        final name = file.uri.pathSegments.last;
+        if (name == active || name == '$active.tmp') continue;
+      } else if (current != null) {
+        return;
       }
+      await file.delete().catchError((Object _) => file);
     }
-    if (restored == null || kept == null || runs.current != null) return;
+    if (restored == null || kept == null) return;
     final read = restored;
     final file = kept;
+    // 清理其餘檔案時也可能開始了新搜尋。最後再決定這一份要接回或清掉。
+    if (_startedFile != null) {
+      if (file.uri.pathSegments.last != _startedFile) {
+        await file.delete().catchError((Object _) => file);
+      }
+      return;
+    }
+    if (current != null) return;
     final finished =
         read.ended ||
         (read.sourceUrls.isNotEmpty &&
@@ -141,7 +174,7 @@ class BackgroundSearches {
         searched: read.searched,
         failed: read.failed,
       ),
-      file: SearchResultsFile(() async => file),
+      file: SearchResultsFile(() async => file, failed: read.needsRepair),
       finished: finished,
       work: work,
     );
@@ -153,149 +186,11 @@ class BackgroundSearches {
   }
 }
 
-/// 結果檔的格式版本：改了存什麼就加一，舊版的讀不回來。
-const int _resultsVersion = 1;
-
-/// 一件放到背景的搜尋的結果檔：第一行是搜尋條件與這次要搜的書源，之後每搜完
-/// 一個書源附加一行（搜到的書或失敗原因，零本也記），結束時附加一行
-/// `{"end":true}`。每次只寫一個書源的那份，不重寫整份（ADR 0070）。
-///
-/// 寫入與刪除排成一列；刪了之後不再寫。寫到一半被收掉時，讀回時把壞掉的
-/// 尾巴截掉，接著寫的才不會黏在半行後面（[_readResults]）。
-class SearchResultsFile {
-  SearchResultsFile(this._file);
-
-  final Future<File> Function() _file;
-  Future<void> _queue = Future<void>.value();
-  bool _deleted = false;
-
-  /// 附加 [text]；[replace] 時整份換成它。傳回寫完的時候。
-  Future<void> write(String text, {bool replace = false}) {
-    if (_deleted) return _queue;
-    return _queue = _queue.then((_) async {
-      if (_deleted) return;
-      try {
-        final file = await _file();
-        await file.parent.create(recursive: true);
-        await file.writeAsString(
-          text,
-          mode: replace ? FileMode.write : FileMode.append,
-          flush: true,
-        );
-      } catch (error) {
-        AppLog.w('SearchResultsFile: 存不進去：$error');
-      }
-    });
-  }
-
-  /// 排著的都寫完時完成。
-  Future<void> flush() => _queue;
-
-  Future<void> delete() {
-    _deleted = true;
-    return _queue = _queue.then((_) async {
-      try {
-        final file = await _file();
-        if (await file.exists()) await file.delete();
-      } catch (error) {
-        AppLog.w('SearchResultsFile: 刪不掉：$error');
-      }
-    });
-  }
-}
-
-typedef _Restored = ({
-  String key,
-  SearchConditions conditions,
-  List<String> sourceUrls,
-  Map<String, List<SearchBook>> searched,
-  Map<String, SearchFailureNote> failed,
-  bool ended,
-});
-
-/// 讀結果檔（在背景 isolate 跑）：一行一行照位元組切開、各自解碼，讀到第一
-/// 行壞的（寫到一半被收掉，可能切在中文字中間）就停，檔案截到最後一行好的
-/// 結尾。版本不對、第一行讀不出來是 null。
-_Restored? _readResults(String path) {
-  final file = File(path);
-  final bytes = file.readAsBytesSync();
-  final lines = <Object?>[];
-  var start = 0;
-  var validEnd = 0;
-  for (var i = 0; i < bytes.length; i++) {
-    if (bytes[i] != 0x0A) continue;
-    try {
-      lines.add(jsonDecode(utf8.decode(bytes.sublist(start, i))));
-    } on FormatException {
-      break;
-    }
-    start = i + 1;
-    validEnd = start;
-  }
-  if (lines.isEmpty) return null;
-  final header = lines.first;
-  if (header case {
-    'version': _resultsVersion,
-    'key': final String key,
-    'kind': final String kind,
-    'byKind': final bool byKind,
-    'scope': final String scope,
-    'precision': final bool precision,
-    'sources': final List<Object?> sources,
-  }) {
-    if (validEnd < bytes.length) {
-      final raf = file.openSync(mode: FileMode.append);
-      try {
-        raf.truncateSync(validEnd);
-      } finally {
-        raf.closeSync();
-      }
-    }
-    final searched = <String, List<SearchBook>>{};
-    final failed = <String, SearchFailureNote>{};
-    var ended = false;
-    for (final json in lines.skip(1)) {
-      switch (json) {
-        case {'end': true}:
-          ended = true;
-        case {'url': final String url, 'books': final List<Object?> books}:
-          searched[url] = [
-            for (final book in books)
-              if (book is Map<String, dynamic>) SearchBook.fromJson(book),
-          ];
-          failed.remove(url);
-        case {
-          'url': final String url,
-          'name': final String name,
-          'failure': final String failure,
-        }:
-          failed[url] = (name: name, message: failure);
-          searched.remove(url);
-      }
-    }
-    return (
-      key: key,
-      conditions: (
-        kind: BookSourceKind.values.asNameMap()[kind] ?? BookSourceKind.novel,
-        byKind: byKind,
-        scope: scope,
-        precision: precision,
-      ),
-      sourceUrls: [for (final url in sources) '$url'],
-      searched: searched,
-      failed: failed,
-      ended: ended,
-    );
-  }
-  return null;
-}
-
 /// 一件放到背景的搜尋（ADR 0070，ADR 0058 的第五件背景工作）：搜尋頁關了照跑，
 /// 通知欄標題「搜尋書籍 · 關鍵字」、內文同搜尋頁的進度那一列。暫停是不再送
 /// 新的書源、正在搜的取消，按繼續只搜沒搜完的；結束是結果留著、不再續搜。
 class BackgroundSearchRun extends RepairRun implements SearchRecorder {
-  BackgroundSearchRun(this.search, {required this._file, super.work})
-    : _headerWritten = false {
+  BackgroundSearchRun(this.search, {required this._file, super.work}) {
     _adopt();
   }
 
@@ -305,16 +200,33 @@ class BackgroundSearchRun extends RepairRun implements SearchRecorder {
     required this._file,
     required super.finished,
     super.work,
-  }) : _headerWritten = true,
-       super(paused: !finished) {
+  }) : super(paused: !finished) {
     _adopt();
   }
 
   final SearchRun search;
   final SearchResultsFile _file;
 
-  /// 結果檔的第一行寫了（讀回的那件本來就有）。
-  bool _headerWritten;
+  /// 暫停後仍能在這次開啟中繼續；能否在重開後接回，要看結果檔是否存好。
+  bool get saveFailed => _file.failed && !_abandoned && !_disposed;
+  bool _retryingSave = false;
+  bool get canRetrySave =>
+      saveFailed &&
+      !_retryingSave &&
+      !isSettling &&
+      (!isRunning || (_searchPhase == WorkPhase.running && search.isSearching));
+
+  Future<void> retrySave() async {
+    if (!canRetrySave) return;
+    _retryingSave = true;
+    notifyListeners();
+    try {
+      await _file.save(search, ended: isFinished);
+    } finally {
+      _retryingSave = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
 
   /// 搜尋走到哪：做著、正在暫停、正在結束（結束蓋過暫停：正在暫停時按結束，
   /// 就是結束）。搜尋本身不知道暫停，由這裡記。
@@ -333,6 +245,7 @@ class BackgroundSearchRun extends RepairRun implements SearchRecorder {
   bool get isDisposed => _disposed;
 
   void _adopt() {
+    _file.onFailureChanged = notifyListeners;
     search
       ..background = true
       ..recorder = this
@@ -370,64 +283,32 @@ class BackgroundSearchRun extends RepairRun implements SearchRecorder {
     _searchPhase = WorkPhase.running;
     if (_resume case (:final remaining)) {
       _resume = null;
+      if (saveFailed && !_retryingSave) unawaited(_file.save(search));
       await search.continueWith(remaining);
     } else {
-      await _writeStart();
-      await (search.running ?? Future<void>.value());
+      // 還沒選好書源也要記條件：這時暫停，重開後能從選書源接著做。
+      unawaited(_file.save(search));
+      await search.running;
     }
+    await _file.flush();
     if (_searchPhase == WorkPhase.pausing) {
-      // 停好了才算暫停：每個搜完的書源都已經寫進結果檔。等的時候按了結束
-      // 就是結束（結束蓋過暫停）。
-      await _file.flush();
+      // 寫入曾失敗時再試一次。仍失敗就保留記憶體裡的結果，讓讀者重試儲存。
+      if (saveFailed) await _file.save(search);
       if (_searchPhase == WorkPhase.pausing) {
         search.markPaused();
         return WorkPhase.paused;
       }
     }
-    await _file.write('${jsonEncode({'end': true})}\n');
+    await _finishResults();
     return WorkPhase.finished;
   }
 
-  /// 放到背景的那一刻：條件、要搜的書源與已經搜完的書源一次寫下。書源還沒
-  /// 選好時等選好（[sourcesChosen]）。
-  Future<void> _writeStart() {
-    if (_headerWritten || search.sourceUrls.isEmpty) return Future.value();
-    _headerWritten = true;
-    final conditions = search.conditions!;
-    final text = StringBuffer()
-      ..writeln(
-        jsonEncode({
-          'version': _resultsVersion,
-          'key': search.key,
-          'kind': conditions.kind.name,
-          'byKind': conditions.byKind,
-          'scope': conditions.scope,
-          'precision': conditions.precision,
-          'sources': search.sourceUrls,
-        }),
-      );
-    for (final MapEntry(key: url, value: books) in search.searched.entries) {
-      text.writeln(_line(url, books, null));
-    }
-    for (final MapEntry(key: url, value: note) in search.failedNotes.entries) {
-      text.writeln(_line(url, null, note));
-    }
-    return _file.write(text.toString(), replace: true);
-  }
-
-  static String _line(
-    String url,
-    List<SearchBook>? books,
-    SearchFailureNote? failure,
-  ) => jsonEncode({
-    'url': url,
-    if (books != null) 'books': [for (final book in books) book.toJson()],
-    if (failure != null) ...{'name': failure.name, 'failure': failure.message},
-  });
+  Future<void> _finishResults() =>
+      saveFailed ? _file.save(search, ended: true) : _file.finish();
 
   @override
   void sourcesChosen() {
-    if (isRunning) unawaited(_writeStart());
+    if (isRunning) unawaited(_file.save(search));
   }
 
   @override
@@ -436,8 +317,7 @@ class BackgroundSearchRun extends RepairRun implements SearchRecorder {
     List<SearchBook>? books,
     SearchFailureNote? failure,
   ) {
-    if (!_headerWritten) return;
-    unawaited(_file.write('${_line(url, books, failure)}\n'));
+    unawaited(_file.append(url, books, failure));
   }
 
   @override
@@ -456,8 +336,26 @@ class BackgroundSearchRun extends RepairRun implements SearchRecorder {
     notifyListeners();
   }
 
+  /// 讀取可接著搜的書源時也能按結束。先收掉結果檔，但要等「繼續」回來、
+  /// 確認不用再送書源，才能放掉這件工作和它的監聽者。
+  Future<void>? _resuming;
+
   @override
-  Future<void> endPaused() => _file.write('${jsonEncode({'end': true})}\n');
+  Future<void> resume() async {
+    if (!canResume) return;
+    try {
+      _resuming = super.resume();
+      await _resuming;
+    } finally {
+      _resuming = null;
+    }
+  }
+
+  @override
+  Future<void> endPaused() async {
+    await _finishResults();
+    await _resuming;
+  }
 
   @override
   Future<bool> prepareResume() async {
@@ -487,6 +385,7 @@ class BackgroundSearchRun extends RepairRun implements SearchRecorder {
   void abandon() {
     if (_abandoned || _disposed) return;
     _abandoned = true;
+    unawaited(_file.delete());
     if (isFinished) {
       scheduleMicrotask(() {
         if (!_disposed) notifyListeners();
@@ -514,6 +413,7 @@ class BackgroundSearchRun extends RepairRun implements SearchRecorder {
   @override
   void dispose() {
     _disposed = true;
+    _file.onFailureChanged = null;
     super.dispose();
   }
 }
