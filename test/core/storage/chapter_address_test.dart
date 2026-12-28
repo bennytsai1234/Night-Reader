@@ -203,30 +203,46 @@ void main() {
     });
   }
 
-  test('改址後新音訊只剩檔頭，不能取代完整離線檔', () async {
-    book.type = 1;
-    await db.bookDao.upsert(book);
-    final old = await replace(chapters(0));
-    final original = await BookChapterFiles.save(
-      book,
-      old.first,
-      '.mp3',
-      (f) => f.writeAsString('ID3${"a" * 4096}'),
-    );
-    final next = await replace(chapters(1));
-    await BookChapterFiles.save(
-      book,
-      next.first,
-      '.mp3',
-      (f) => f.writeAsString('ID3${"a" * 13}'),
-    );
-    await BookStorageService().discardUnshelvedBooks();
-    expect(await original.exists(), isTrue);
-    expect(
-      (await BookChapterFiles.fileFor(book, next.first))?.path,
-      original.path,
-    );
-  });
+  for (final bytes in [13, 4096, 8192]) {
+    test('改址後新音訊有檔頭但內容不同（$bytes 位元組），沿用原檔', () async {
+      book.type = 1;
+      await db.bookDao.upsert(book);
+      final old = await replace(chapters(0));
+      final original = await BookChapterFiles.save(
+        book,
+        old.first,
+        '.mp3',
+        (f) => f.writeAsString('ID3${"a" * 4096}'),
+      );
+      final next = await replace(chapters(1));
+      await BookChapterFiles.save(
+        book,
+        next.first,
+        '.mp3',
+        (f) => f.writeAsString('ID3${"b" * bytes}'),
+      );
+      await BookStorageService().discardUnshelvedBooks();
+      expect(await original.exists(), isTrue);
+      expect(
+        (await BookChapterFiles.fileFor(book, next.first))?.path,
+        original.path,
+      );
+      final target = File(
+        BookChapterFiles.pathFor(
+          await BookChapterFiles.dirFor(book),
+          next.first,
+          '.mp3',
+        ),
+      );
+      await original.copy(target.path);
+      await BookStorageService().discardUnshelvedBooks();
+      expect(await original.exists(), isFalse);
+      expect(
+        (await BookChapterFiles.fileFor(book, next.first))?.path,
+        target.path,
+      );
+    });
+  }
 
   test('新的漫畫檔受損時仍保留原檔，兩份相同才整理', () async {
     book.type = 2;

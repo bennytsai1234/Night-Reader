@@ -215,9 +215,10 @@ class ChapterFileMoves {
   Future<File> preferred(File old, File? target) async {
     if (target == null) return old;
     try {
-      // 音訊只在背景整理時核對整個檔。按下播放時不先把兩集讀一遍。
+      // 檔案大小無法證明新音訊播得到最後。沿用原檔，等背景整理確認
+      // 兩份完全相同才換檔，按下播放時也不必先把兩集讀一遍。
       if (p.extension(target.path) != '.cbz') {
-        return await old.length() > await target.length() ? old : target;
+        return await old.length() == 0 ? target : old;
       }
       return (await _compare(old, target)).readable;
     } on FileSystemException {
@@ -240,7 +241,7 @@ class ChapterFileMoves {
       return (readable: target, duplicate: true);
     }
     if (p.extension(target.path) != '.cbz') {
-      return (readable: previousSize > size ? old : target, duplicate: false);
+      return (readable: previousSize == 0 ? target : old, duplicate: false);
     }
     final current = await ComicChapterFiles.verifiedPages(target.path);
     if (current == null) return (readable: old, duplicate: false);
