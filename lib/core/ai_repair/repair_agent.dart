@@ -11,6 +11,7 @@ import 'ai_repair_log.dart';
 import 'ai_repair_prompt.dart';
 import 'ai_repair_session.dart';
 import 'ai_repair_step.dart';
+import 'ai_task_preference.dart';
 import 'repair_pages.dart';
 import 'repair_verdict.dart';
 import 'request_answers.dart';
@@ -173,6 +174,18 @@ final class RepairAgent implements AgentTask<AiRepairCommand> {
 
   @override
   List<AiMessage> opening() {
+    final messages = _opening();
+    final request = aiPreferenceText(_job.request ?? '');
+    if (request.isEmpty) return messages;
+    return [
+      ...messages.take(messages.length - 1),
+      AiMessage.user(
+        '${messages.last.content}\n\n# 讀者這次的要求\n${jsonEncode(redact(request))}',
+      ),
+    ];
+  }
+
+  List<AiMessage> _opening() {
     final mixed = _openingMixed ??= _answers.record(
       '$_checkResult\n${_firstProbe.requests.join('\n')}',
     );

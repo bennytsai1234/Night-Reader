@@ -31,7 +31,9 @@ Future<AiService?> aiReplaceRuleService(BuildContext context) async {
   );
   if (goToSettings && context.mounted) {
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const AiRepairSettingsPage()),
+      MaterialPageRoute<void>(
+        builder: (_) => const AiRepairSettingsPage(showAssistant: false),
+      ),
     );
   }
   return null;
