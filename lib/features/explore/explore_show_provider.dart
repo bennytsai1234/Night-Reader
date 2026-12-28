@@ -5,7 +5,9 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/engine/web_book/book_list_entry.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/features/search/hidden_books.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
@@ -35,7 +37,27 @@ class ExploreShowProvider extends ChangeNotifier {
   CancelToken? _cancelToken;
 
   BookSource? _bookSource;
+  final _choices = HiddenBooks.current;
+  final _all = <SearchBook>[];
   List<SearchBook> _books = [];
+  List<SearchBook> _hidden = [];
+  List<SearchBook> get hidden => _hidden;
+  bool get hasEntries => _all.isNotEmpty;
+
+  void _visibilityChanged() {
+    _books = [];
+    _hidden = [];
+    _append(_all);
+    notifyListeners();
+  }
+
+  void _append(Iterable<SearchBook> books) {
+    for (final book in books) {
+      _choices.remember(book);
+      (_choices.hides(book) ? _hidden : _books).add(book);
+    }
+  }
+
   int _page = 1;
   bool _isLoading = true;
   bool _hasMore = true;
@@ -53,7 +75,7 @@ class ExploreShowProvider extends ChangeNotifier {
   bool get isLoading => _isLoading;
   bool get hasMore => _hasMore;
   String? get errorMessage => _errorMessage;
-  bool get isEmpty => _books.isEmpty && !_isLoading && _errorMessage == null;
+  bool get isEmpty => !hasEntries && !_isLoading && _errorMessage == null;
 
   ExploreShowProvider({
     required this.sourceUrl,
@@ -68,6 +90,7 @@ class ExploreShowProvider extends ChangeNotifier {
        details = ExploreBookDetails(loader: extrasLoader) {
     // 進場動畫播完才讀書源、向書源抓書單（ADR 0018）：原本一進頁就開始，
     // 書單在換頁途中到，建清單與骨架換場都疊在換頁上。這之前照常是骨架。
+    _choices.addListener(_visibilityChanged);
     unawaited(entrance.then((_) => _init()));
   }
 
@@ -125,13 +148,20 @@ class ExploreShowProvider extends ChangeNotifier {
 
       // 分類網址沒有分頁參數的書源每頁都回傳同一批書；去重後沒有新書就
       // 當作到底，不再無限追加同一頁。
-      if (_page == 1) _books = [];
-      final known = {for (final book in _books) book.bookUrl};
-      final fresh = results.where((book) => known.add(book.bookUrl)).toList();
+      if (_page == 1) {
+        _all.clear();
+        _books = [];
+        _hidden = [];
+      }
+      final known = _all.map(BookListEntry.identity).toSet();
+      final fresh = results
+          .where((book) => known.add(BookListEntry.identity(book)))
+          .toList();
       if (fresh.isEmpty) {
         _hasMore = false;
       } else {
-        _books.addAll(fresh);
+        _all.addAll(fresh);
+        _append(fresh);
         _page++;
       }
     } on DioException catch (error) {
@@ -182,6 +212,7 @@ class ExploreShowProvider extends ChangeNotifier {
     _requestSerial++;
     _cancelToken?.cancel('ExploreShowProvider disposed');
     _bookshelfTracker.dispose();
+    _choices.removeListener(_visibilityChanged);
     details.dispose();
     super.dispose();
   }

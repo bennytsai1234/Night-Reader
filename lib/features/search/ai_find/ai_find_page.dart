@@ -11,6 +11,7 @@ import 'package:night_reader/core/ai_find/ai_find_prompt.dart';
 import 'package:night_reader/core/ai_find/ai_find_session.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_step.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
+import 'package:night_reader/core/ai_repair/ai_task_preference.dart';
 import 'package:night_reader/core/models/search/ai_find_record.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/background_work/background_work.dart';
@@ -22,6 +23,7 @@ import 'package:night_reader/features/explore/widgets/explore_book_item.dart';
 import 'package:night_reader/features/search/models/search_scope.dart';
 import 'package:night_reader/features/search/widgets/search_result_item.dart';
 import 'package:night_reader/features/source_manager/ai_repair/ai_repair_settings_page.dart';
+import 'package:night_reader/features/source_manager/ai_repair/ai_task_preference_row.dart';
 import 'package:night_reader/features/source_manager/ai_repair/repair_runs.dart';
 import 'package:night_reader/features/source_manager/ai_repair/source_repair_page.dart'
     show
@@ -73,9 +75,6 @@ const String aiFindCountKey = 'ai_find.count';
 /// 還沒送出的描述：打一個字存一次，按「開始找書」送出才清掉；只存這台
 /// 手機、不同步。
 const String aiFindDescriptionKey = 'ai_find.description';
-
-/// 下次找書沿用，和深度、本數一樣跟著手動備份，不另外同步。
-const String aiFindPreferenceKey = 'ai_find.preference';
 
 /// 搜尋頁的 ✦：有一次找書在跑、暫停中，或做完還沒看過結果時推回那一頁；
 /// 不然推開始前的頁面。[scope] 是搜尋頁
@@ -170,7 +169,7 @@ class _AiFindPageState extends State<AiFindPage> {
   AiFindDepth _depth = AiFindDepth.normal;
   int _count = aiFindDefaultCount;
   List<String> _avoid = const [];
-  String _preference = '';
+  SharedPreferences? _loadedPrefs;
   AiService? _service;
   bool _starting = false;
 
@@ -221,7 +220,7 @@ class _AiFindPageState extends State<AiFindPage> {
         aiFindMaxCount,
       );
       _avoid = AiFindAvoid.read(prefs);
-      _preference = prefs.getString(aiFindPreferenceKey) ?? '';
+      _loadedPrefs = prefs;
       _service = service;
     });
   }
@@ -314,7 +313,7 @@ class _AiFindPageState extends State<AiFindPage> {
         depth: _depth,
         count: _count,
         avoid: AiFindAvoid.read(prefs),
-        preference: prefs.getString(aiFindPreferenceKey) ?? '',
+        preference: AiTaskPreference.find.read(prefs),
         service: service,
         scope: scope,
       );
@@ -461,25 +460,6 @@ class _AiFindPageState extends State<AiFindPage> {
     if (typed != null && mounted) setState(() => _count = int.parse(typed));
   }
 
-  Future<void> _editPreference() async {
-    final text = await showAppPrompt(
-      context: context,
-      title: '找書偏好',
-      hintText: '例如：喜歡群像、節奏明快',
-      initialText: _preference,
-      maxLines: 4,
-      allowEmpty: true,
-    );
-    if (text == null) return;
-    final prefs = await _prefs();
-    if (text.isEmpty) {
-      await prefs.remove(aiFindPreferenceKey);
-    } else {
-      await prefs.setString(aiFindPreferenceKey, text);
-    }
-    if (mounted) setState(() => _preference = text);
-  }
-
   /// 「不想看的」清單頁；回來時照改過的清單更新那一列。
   Future<void> _openAvoid() async {
     final prefs = await _prefs();
@@ -598,12 +578,7 @@ class _AiFindPageState extends State<AiFindPage> {
           value: '$_count 本',
           onTap: () => unawaited(_pickCount()),
         ),
-        GroupedRow(
-          title: '找書偏好',
-          value: _preference.isEmpty ? '未設定' : _preference,
-          translateValue: _preference.isEmpty,
-          onTap: () => unawaited(_editPreference()),
-        ),
+        AiTaskPreferenceRow(AiTaskPreference.find, prefs: _loadedPrefs),
         GroupedRow(
           title: '不想看的',
           value: aiFindAvoidSummary(_avoid),

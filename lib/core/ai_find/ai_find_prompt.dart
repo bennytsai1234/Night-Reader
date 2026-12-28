@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:night_reader/core/ai_repair/agent_loop.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
+import 'package:night_reader/core/ai_repair/ai_task_preference.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 
 /// AI 找書的深度（ADR 0060）：交出時每本書要做到哪裡才收。
@@ -457,7 +458,7 @@ List<AiMessage> aiFindOpening({
   const AiMessage.system(aiFindSystemPrompt),
   AiMessage.user(
     '# 使用者的描述\n$description\n\n# 深度\n${depth.label}\n\n# 本數\n$count'
-    '${preference.isEmpty ? '' : '\n\n# 平常偏好（與這次要求衝突時，照這次要求）\n$preference'}'
+    '${aiPreferenceSection(preference, over: '這次要求')}'
     '${avoid.isEmpty ? '' : '\n\n# 不想看的\n${avoid.join('、')}'}',
   ),
 ];

@@ -9,6 +9,7 @@ import 'package:night_reader/features/settings/settings_provider.dart';
 import 'package:night_reader/features/settings/theme_settings_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'assistant_lists.dart';
 import 'assistant_preferences.dart';
 import 'assistant_shelf.dart';
 
@@ -21,7 +22,8 @@ List<AssistantAction> assistantCatalog({
   ...preferenceActions(
     assistantPreferences(getIt<SharedPreferences>(), app, theme, shelf),
   ),
-  ...AssistantShelf(shelf).actions,
+  ...AssistantShelf(shelf, settings: app).actions,
+  ...assistantLists(getIt<SharedPreferences>(), app),
   ...assistantRules(getIt<ReplaceRuleDao>()),
   ...assistantHandoffs(handoffs),
   AssistantAction(

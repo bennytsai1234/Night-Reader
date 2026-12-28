@@ -4,7 +4,15 @@ import 'assistant_action.dart';
 
 /// 同一份選項供工具說明、查詢、驗值和復原，沒有任意讀寫偏好名稱的入口。
 final class AssistantPreference<T> {
-  AssistantPreference(this.key, this.label, this.read, this.write, this.values);
+  AssistantPreference(
+    this.key,
+    this.label,
+    this.read,
+    this.write,
+    this.values, {
+    this.captureUndo,
+  });
+  final AssistantUndo Function(T previous)? captureUndo;
   final String key;
   final String label;
   final FutureOr<T> Function() read;
@@ -28,6 +36,7 @@ final class AssistantPreference<T> {
       if (await read() != before) {
         return const AssistantResult.stopped('設定已變動，請重新指定');
       }
+      final undo = captureUndo?.call(before);
       await write(next);
       final message = '$label：$previous → ${values.show(next)}';
       return AssistantResult(
@@ -35,7 +44,11 @@ final class AssistantPreference<T> {
         receipt: message,
         undo: () async {
           if (await read() != next) throw StateError('設定已變動');
-          await write(before);
+          if (undo != null) {
+            await undo();
+          } else {
+            await write(before);
+          }
         },
       );
     });

@@ -9,6 +9,7 @@ import 'package:night_reader/core/source/chapter_content_kind.dart';
 import 'agent_loop.dart';
 import 'ai_chat_client.dart';
 import 'ai_repair_header.dart';
+import 'ai_task_preference.dart';
 import 'repair_pages.dart';
 import 'source_probe.dart';
 import 'trial_boundary.dart';
@@ -822,10 +823,12 @@ List<AiMessage> aiRepairOpening({
   required String checkResult,
   required SourceProbeReport probe,
   String mixedAnswers = '',
+  String preference = '',
 }) => [
   const AiMessage.system(aiRepairSystemPrompt),
   AiMessage.user(
-    '${_situation(source, checkResult, probe.indexText)}$mixedAnswers',
+    '${_situation(source, checkResult, probe.indexText)}$mixedAnswers'
+    '${aiPreferenceSection(preference, over: '上面的規則')}',
   ),
 ];
 
@@ -859,11 +862,13 @@ String aiRepairClipboardPrompt({
   required BookSource source,
   required String checkResult,
   required SourceProbeReport probe,
+  String preference = '',
 }) =>
     '幫我修好這個書源，並判斷它的類型。\n\n$_rules\n'
     '修好後只回完整的書源 JSON（一個物件），不用其他說明。\n\n'
     // 貼給網頁版 AI：沒有讀頁的工具，照舊附網頁開頭。
-    '${_situation(source, checkResult, probe.fullText)}';
+    '${_situation(source, checkResult, probe.fullText)}'
+    '${aiPreferenceSection(preference, over: '上面的規則')}';
 
 String _situation(BookSource source, String checkResult, String probe) =>
     '# 書源\n```json\n'

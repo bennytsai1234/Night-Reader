@@ -11,6 +11,7 @@ import 'ai_repair_log.dart';
 import 'ai_repair_prompt.dart';
 import 'ai_repair_session.dart';
 import 'ai_repair_step.dart';
+import 'ai_task_preference.dart';
 import 'repair_pages.dart';
 import 'repair_verdict.dart';
 import 'request_answers.dart';
@@ -96,6 +97,7 @@ final class RepairAgent implements AgentTask<AiRepairCommand> {
     required this._checkResult,
     required this._firstProbe,
     required this._openingProbe,
+    this._preference = '',
   }) : _current = sourceForAi(_job.original);
 
   final RepairAgentHost _host;
@@ -119,6 +121,9 @@ final class RepairAgent implements AgentTask<AiRepairCommand> {
   /// 給 AI 的那份。整件重跑時照 [_firstProbe] 重新標頁碼，開場一字不差。
   final SourceProbeReport _firstProbe;
   SourceProbeReport _openingProbe;
+
+  /// 讀者寫的平常偏好，開場時一起送。
+  final String _preference;
 
   /// 目前的書源（[sourceForAi] 的格式）：試抓或交出過的那份。
   Map<String, dynamic> _current;
@@ -170,11 +175,13 @@ final class RepairAgent implements AgentTask<AiRepairCommand> {
   @override
   List<AiMessage> opening() {
     final messages = _opening();
-    final request = _job.request;
-    if (request == null || request.isEmpty) return messages;
+    final request = aiPreferenceText(_job.request ?? '');
+    if (request.isEmpty) return messages;
     return [
       ...messages.take(messages.length - 1),
-      AiMessage.user('${messages.last.content}\n\n# 讀者這次的要求\n$request'),
+      AiMessage.user(
+        '${messages.last.content}\n\n# 讀者這次的要求\n${jsonEncode(redact(request))}',
+      ),
     ];
   }
 
@@ -189,6 +196,7 @@ final class RepairAgent implements AgentTask<AiRepairCommand> {
         siteCheck: _checkResult,
         page: _openingProbe,
         mixedAnswers: mixed,
+        preference: _preference,
       );
     }
     return aiRepairOpening(
@@ -196,6 +204,7 @@ final class RepairAgent implements AgentTask<AiRepairCommand> {
       checkResult: _checkResult,
       probe: _openingProbe,
       mixedAnswers: mixed,
+      preference: _preference,
     );
   }
 

@@ -13,6 +13,7 @@ import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
+import 'package:night_reader/features/search/hidden_books.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/source/explore_kind.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
@@ -424,12 +425,14 @@ class AppAiFindLibrary implements AiFindLibrary {
   ) => _describeFailure(cancelToken, () async {
     final kinds = await _exploreKinds(source, cancelToken);
     final full = await _source(source.url);
-    return _service.exploreBooks(
+    final books = await _service.exploreBooks(
       full,
       kinds[category].url!,
       page: page,
       cancelToken: cancelToken,
     );
+    final choices = HiddenBooks.current;
+    return books.where((book) => !choices.hides(book)).toList();
   });
 
   @override

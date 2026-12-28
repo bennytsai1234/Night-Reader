@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:night_reader/core/ai_repair/agent_loop.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
+import 'package:night_reader/core/ai_repair/ai_task_preference.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/core/network/secret_text.dart';
 import 'package:night_reader/core/diagnostics/crash_trail.dart';
@@ -43,7 +44,9 @@ final class AssistantSession {
     if (busy || text.trim().isEmpty) {
       return const AssistantResult.stopped('沒有送出');
     }
-    if (_privateField.hasMatch(text) || CrashTrail.redact(text) != text) {
+    if (_privateField.hasMatch(text) ||
+        aiPreferenceText(text) != text.trim() ||
+        CrashTrail.redact(text) != text) {
       return const AssistantResult.stopped('請移除帳密或登入資料再送出');
     }
     final token = _active = CancelToken();
@@ -59,7 +62,7 @@ final class AssistantSession {
         )
         .toString();
     final secrets = {if (service.apiKey.isNotEmpty) service.apiKey};
-    final request = hideSecrets(text.trim(), secrets);
+    final request = maskPreferenceKey(text.trim(), service.apiKey);
     var started = false;
     try {
       if (history.turns.isNotEmpty && stamp != history.serviceStamp) {
@@ -100,9 +103,14 @@ final class AssistantSession {
           }
         }
         if (token.isCancelled) return const AssistantResult.stopped('已停止');
-        _applying = true;
+        if (plan.cancelRead case final cancel?) {
+          unawaited(token.whenCancel.then((_) => cancel()));
+        } else {
+          _applying = true;
+        }
         changed?.call();
         final result = await plan.apply();
+        if (token.isCancelled) return const AssistantResult.stopped('已停止');
         if (result.handoff case final job? when handoff != null) {
           final error = await handoff(job);
           if (error != null) return AssistantResult.stopped(error);
@@ -172,9 +180,18 @@ final class _Request extends AgentTask<_Command> {
     }
     try {
       final action = actions[call.name]!;
+      final validated = action.validate(args);
+      if (validated.values.any(
+        (text) =>
+            aiPreferenceText(text) != text ||
+            redact(text) != text ||
+            CrashTrail.redact(text) != text,
+      )) {
+        throw const FormatException('請移除帳密或登入資料');
+      }
       return AgentCommand((
         action: action,
-        args: action.validate(args),
+        args: validated,
       ), '${call.name}${call.arguments}');
     } on FormatException catch (e) {
       problem = e.message;

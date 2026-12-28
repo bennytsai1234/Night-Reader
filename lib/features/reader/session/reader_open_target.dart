@@ -4,6 +4,9 @@ import 'package:night_reader/core/models/book/book.dart';
 
 import 'reader_location.dart';
 
+/// 開書完成後交由原閱讀器執行一次，不寫進進度。
+enum ReaderStartAction { bookmark, advanced }
+
 enum ReaderOpenIntent { resume, chapterStart }
 
 class ReaderOpenTarget {

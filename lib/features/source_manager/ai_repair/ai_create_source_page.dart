@@ -5,6 +5,7 @@ import 'package:night_reader/shared/widgets/popups/discard_changes_scope.dart';
 import 'package:night_reader/core/ai_repair/ai_create_prompt.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_session.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
+import 'package:night_reader/core/ai_repair/ai_task_preference.dart';
 import 'package:night_reader/core/background_work/background_work.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
@@ -15,9 +16,11 @@ import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'ai_repair_page.dart';
 import 'ai_repair_settings_page.dart';
+import 'ai_task_preference_row.dart';
 import 'repair_runs.dart';
 
 /// 書源管理「加入書源 → 從網站建立（AI）」：有一件正在建立、或建好還沒看過
@@ -98,6 +101,7 @@ class _AiCreateSourcePageState extends State<AiCreateSourcePage> {
   final TextEditingController _url = TextEditingController();
   final TextEditingController _title = TextEditingController();
   AiService? _service;
+  SharedPreferences? _prefs;
   bool _starting = false;
 
   AiRepairSettings get _settings => widget.settings ?? AiRepairSettings();
@@ -116,7 +120,12 @@ class _AiCreateSourcePageState extends State<AiCreateSourcePage> {
 
   Future<void> _loadService() async {
     final service = await _settings.service();
-    if (mounted) setState(() => _service = service);
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _service = service;
+      _prefs = prefs;
+    });
   }
 
   void _redraw() {
@@ -171,12 +180,15 @@ class _AiCreateSourcePageState extends State<AiCreateSourcePage> {
       }
       final blank = aiCreateBlankSource(url)!;
       if (!await _confirmSameSite(blank) || !mounted) return;
+      final preference = await AiTaskPreference.create.load();
+      if (!mounted) return;
       // 讀設定、問使用者的時候別的工作可能開始了。
       if (!_slotFree) return;
       final session = AiRepairSession(
         source: blank,
         service: service,
         create: (url: url, sampleTitle: _title.text.trim()),
+        preference: preference,
       );
       session.job.request = widget.description;
       final run = SingleRepairRun(session);
@@ -258,6 +270,11 @@ class _AiCreateSourcePageState extends State<AiCreateSourcePage> {
                 textInputAction: TextInputAction.done,
                 onSubmitted: (_) => unawaited(_start()),
               ),
+            ],
+          ),
+          GroupedSection(
+            children: [
+              AiTaskPreferenceRow(AiTaskPreference.create, prefs: _prefs),
             ],
           ),
           GroupedSection(

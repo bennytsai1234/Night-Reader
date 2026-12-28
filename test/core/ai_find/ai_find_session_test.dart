@@ -1556,6 +1556,44 @@ void main() {
       },
     );
 
+    test('找書偏好的金鑰與登入資料不進對話、接續存檔或完整紀錄', () async {
+      final ai = _Ai([script().first, script().last]);
+      final saved = <String>[];
+      final find = AiFindSession(
+        description: '想看穿越',
+        preference:
+            '喜歡群像 test-secret-key known-secret\nCookie: sid=private-cookie',
+        depth: AiFindDepth.quick,
+        library: library()..secrets.add('known-secret'),
+        service: (
+          baseUrl: 'https://ai.example',
+          model: 'm',
+          apiKey: 'test-secret-key',
+          effort: '',
+        ),
+        ask: ai.call,
+        log: AiRepairLog.find(description: '穿越', directory: () async => logs),
+      )..onCheckpoint = saved.add;
+      sessions.add(find);
+      await find.start();
+      final followUp = find.followUpProgress('只留第二本');
+      for (final text in [
+        ...ai.seen.map(sent),
+        ...saved,
+        followUp,
+        await (await find.log.file())!.readAsString(),
+      ]) {
+        expect(text, contains('喜歡群像'));
+        for (final secret in [
+          'test-secret-key',
+          'known-secret',
+          'private-cookie',
+        ]) {
+          expect(text.contains(secret), isFalse, reason: secret);
+        }
+      }
+    });
+
     for (final retryable in [true, false]) {
       test('服務中斷保留最後完整一輪、用量和對話標籤，繼續不重查（retryable=$retryable）', () async {
         final saved = <String>[];

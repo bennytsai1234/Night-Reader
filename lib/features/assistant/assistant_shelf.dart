@@ -1,5 +1,9 @@
 import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/assistant/assistant_action.dart';
+import 'package:night_reader/core/database/app_database.dart';
+import 'package:night_reader/core/mine_words/mine_scan.dart';
+import 'package:night_reader/features/reader/session/reader_open_target.dart';
+import 'package:night_reader/features/settings/settings_provider.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
@@ -34,7 +38,8 @@ typedef _Selection = ({List<Book> books, Set<BookRevision> revisions});
 
 /// 書架內容只在手機上比對，外來書名、作者、網址、正文不傳給模型。
 final class AssistantShelf {
-  AssistantShelf(this.shelf, {this._downloads, this._storage});
+  AssistantShelf(this.shelf, {this._downloads, this._storage, this.settings});
+  final SettingsProvider? settings;
 
   final BookshelfProvider shelf;
   final DownloadService? _downloads;
@@ -63,6 +68,23 @@ final class AssistantShelf {
         (args) => _prepare(op, args),
         optional: _filters.keys.toSet(),
       ),
+    for (final action in ReaderStartAction.values)
+      AssistantAction(
+        'reader_${action.name}',
+        action == ReaderStartAction.bookmark
+            ? '打開小說，在上次讀到的位置加入書籤'
+            : '打開小說的進階選單',
+        _novel,
+        (args) => _reader(args, action),
+        optional: const {'author'},
+      ),
+    AssistantAction(
+      'mine_scan',
+      '查看一本小說的掃雷結果，只在手機列出章號',
+      _novel,
+      (args) => _reader(args, null),
+      optional: const {'author'},
+    ),
     AssistantAction('create_group', '建立空分組', {'name': '分組全名'}, _createGroup),
     AssistantAction('delete_group', '刪除分組，保留書', {'name': '分組全名'}, _deleteGroup),
     AssistantAction('rename_group', '重新命名分組', {
@@ -70,6 +92,49 @@ final class AssistantShelf {
       'newName': '新名稱',
     }, _renameGroup),
   ];
+
+  static const _novel = {'title': '書架上一本小說的完整書名', 'author': '作者全名'};
+  Future<AssistantPlan> _reader(
+    AssistantArgs args,
+    ReaderStartAction? action,
+  ) async {
+    final query = {...args, 'kind': '小說'};
+    final selection = await _select(query);
+    if (selection.books.length != 1) return _stop('請指定書架上的一本小說');
+    final book = selection.books.single;
+    if (action != null) {
+      return AssistantPlan(() async {
+        if (!await _same(selection, query)) {
+          return const AssistantResult.stopped('書架已變動，沒有執行');
+        }
+        return AssistantResult(
+          '開啟《${book.name}》',
+          book: book,
+          readerAction: action,
+        );
+      });
+    }
+    final words = settings?.mineWords ?? const <String>[];
+    if (words.isEmpty) return _stop('雷點清單是空的');
+    final scan = MineScan(getIt<AppDatabase>());
+    return AssistantPlan(() async {
+      final result = await scan.run(book, words);
+      if (result == null ||
+          !listEquals(words, settings?.mineWords) ||
+          !await _same(selection, query)) {
+        return const AssistantResult.stopped('掃雷已中斷，請重新掃描');
+      }
+      if (result.scanned == 0) return const AssistantResult.stopped('尚無正文可掃描');
+      final found = result.chapters.isEmpty
+          ? '未發現雷點'
+          : '可能踩雷：第 ${result.chapters} 章';
+      return AssistantResult(
+        result.scanned == result.total
+            ? found
+            : '$found（已掃描 ${result.scanned} / ${result.total} 章）',
+      );
+    }, cancelRead: scan.cancel);
+  }
 
   static AssistantPlan _stop(String reason) =>
       AssistantPlan.answer(AssistantResult.stopped(reason));

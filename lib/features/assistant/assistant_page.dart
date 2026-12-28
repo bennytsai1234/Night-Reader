@@ -201,7 +201,11 @@ class _AssistantPageState extends State<AssistantPage>
       if (result.book case final book?) {
         shelf?.reloadWhenUncovered();
         await Navigator.of(context).push(
-          BookOpenRoute(book: book, openTarget: ReaderOpenTarget.resume(book)),
+          BookOpenRoute(
+            book: book,
+            openTarget: ReaderOpenTarget.resume(book),
+            readerAction: result.readerAction,
+          ),
         );
       }
     } finally {

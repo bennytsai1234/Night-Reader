@@ -1,11 +1,18 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show Brightness;
 
 import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
+import 'package:night_reader/core/ai_repair/ai_task_preference.dart';
+import 'package:night_reader/core/models/search/search_book.dart';
+import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
+import 'package:night_reader/features/assistant/assistant_lists.dart';
+import 'package:night_reader/features/search/hidden_books.dart';
+import 'package:night_reader/features/reader/session/reader_open_target.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/core/assistant/assistant_action.dart';
 import 'package:night_reader/core/assistant/assistant_history.dart';
@@ -101,6 +108,7 @@ void main() {
   late BookshelfProvider shelf;
   late SharedPreferences prefs;
   late ThemeSettingsProvider theme;
+  late SettingsProvider app;
   late AssistantSession session;
   late List<AssistantAction> actions;
   late File file;
@@ -117,6 +125,7 @@ void main() {
     db = AppDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     getIt
+      ..registerSingleton(db)
       ..registerSingleton(prefs)
       ..registerSingleton(BookDao(db))
       ..registerSingleton(ChapterDao(db))
@@ -128,7 +137,7 @@ void main() {
     addTearDown(shelf.dispose);
     await shelf.firstLoad;
     theme = ThemeSettingsProvider();
-    final app = SettingsProvider();
+    app = SettingsProvider();
     addTearDown(theme.dispose);
     addTearDown(app.dispose);
     preferences = assistantPreferences(prefs, app, theme, shelf);
@@ -137,7 +146,13 @@ void main() {
     rules = ReplaceRuleDao(db);
     actions = [
       ...preferenceActions(preferences),
-      ...AssistantShelf(shelf, downloads: downloads, storage: storage).actions,
+      ...AssistantShelf(
+        shelf,
+        downloads: downloads,
+        storage: storage,
+        settings: app,
+      ).actions,
+      ...assistantLists(prefs, app),
       ...assistantHandoffs(AssistantTask.values.toSet()),
       ...assistantRules(rules),
     ];
@@ -187,7 +202,10 @@ void main() {
   });
 
   test('每個閱讀、同步和共用偏好都有登記或明寫不開放理由', () {
-    final keys = preferences.map((p) => p.key).toSet();
+    final keys = {
+      ...preferences.map((p) => p.key),
+      ...actions.map((a) => a.preferenceKey).whereType<String>(),
+    };
     final source = File('lib/core/constant/prefer_key.dart').readAsStringSync();
     final all = {
       ...RegExp(r"static const String \w+\s*=\s*'([^']+)'")
@@ -195,6 +213,7 @@ void main() {
           .map((m) => m[1]!),
       ...ReaderSettings.all.map((p) => p.key),
       ...SettingsSync.keys,
+      ...AiTaskPreference.values.map((v) => v.key),
     };
     expect(
       all.difference({...keys, ...assistantUnavailablePreferences.keys}),
@@ -307,6 +326,194 @@ void main() {
     await shelf.bookDao.upsertAll(books);
     await shelf.loadBooks();
   }
+
+  test('復原整晚慢慢變連同原本手動選色的當晚一起恢復', () async {
+    theme.setEveningText(true);
+    theme.setTextStyle(
+      Brightness.dark,
+      NightTextStyle.candle,
+      now: DateTime(2026, 5, 10, 22),
+    );
+    final result = await send(
+      '關掉整晚慢慢變',
+      _Service([
+        call('setting', {'name': '整晚慢慢變', 'value': '關'}),
+      ]),
+    );
+    expect(theme.eveningText, isFalse);
+    expect(theme.manualTextNight, isNull);
+    await result.undo!();
+    expect(theme.eveningText, isTrue);
+    expect(prefs.getInt(PreferKey.manualTextNight), 20260510);
+  });
+
+  test('每項 AI 偏好獨立存，覆寫與清空須確認，復原不帶出原文', () async {
+    for (final task in AiTaskPreference.values) {
+      final name = 'preference_${task.name}';
+      await send(
+        '記下偏好',
+        _Service([
+          call(name, {'action': '設定', 'text': '偏好原文'}),
+        ]),
+      );
+      expect(task.read(prefs), '偏好原文');
+      final denied = await send(
+        '換偏好',
+        _Service([
+          call(name, {'action': '設定', 'text': '以手機版為主'}),
+        ]),
+        confirm: (_) async => false,
+      );
+      expect(denied.message, '已取消');
+      expect(task.read(prefs), '偏好原文');
+      final ai = _Service([
+        call(name, {'action': '清空'}),
+      ]);
+      final cleared = await send('清空偏好', ai, confirm: (_) async => true);
+      expect(task.read(prefs), isEmpty);
+      expect(
+        ai.prompts.single.map((m) => m.content).join(),
+        isNot(contains('偏好原文')),
+      );
+      await cleared.undo!();
+      expect(task.read(prefs), '偏好原文');
+    }
+    final blocked = await send(
+      '不要寫入憑證',
+      _Service([
+        call('preference_find', {
+          'action': '設定',
+          'text': 'Cookie: auth=something',
+        }),
+      ]),
+    );
+    expect(blocked.receipt, '未執行');
+    expect(AiTaskPreference.find.read(prefs), '偏好原文');
+  });
+
+  test('搜尋和發現的書卡只比對最近看過的書名，放回與隱藏都能復原', () async {
+    final hidden = HiddenBooks.current;
+    final card = SearchBook(
+      name: '雲裡',
+      origin: 'https://card.test',
+      bookUrl: 'https://card.test/3',
+      originName: '風',
+    );
+    final hide = call('book_card', {'action': '隱藏', 'title': card.name});
+    expect((await send('藏起來', _Service([hide]))).receipt, '未執行');
+    hidden.remember(card, query: card.name);
+    final first = await send('藏起來', _Service([hide]));
+    expect(hidden.hides(card), isTrue);
+    final restore = await send(
+      '放回',
+      _Service([
+        call('book_card', {'action': '放回', 'title': card.name}),
+      ]),
+    );
+    expect(hidden.hides(card), isFalse);
+    await restore.undo!();
+    expect(hidden.hides(card), isTrue);
+    await first.undo!();
+    expect(hidden.hides(card), isFalse);
+    hidden.remember(
+      SearchBook(
+        name: '雲裡',
+        origin: 'https://card.test',
+        bookUrl: 'https://card.test/4',
+      ),
+    );
+    expect((await send('藏起來', _Service([hide]))).message, contains('同名'));
+  });
+
+  test('新增與刪除雷點走原清單，刪除可拒絕並保留順序', () async {
+    final added = await send(
+      '加入雷點',
+      _Service([
+        call('mine_word', {'action': '新增', 'word': '天光'}),
+      ]),
+    );
+    expect(app.mineWords, ['天光']);
+    final del = call('mine_word', {'action': '刪除', 'word': '天光'});
+    await send('移除雷點', _Service([del]), confirm: (_) async => false);
+    expect(app.mineWords, ['天光']);
+    final removed = await send(
+      '移除雷點',
+      _Service([del]),
+      confirm: (_) async => true,
+    );
+    expect(app.mineWords, isEmpty);
+    await removed.undo!();
+    expect(app.mineWords, ['天光']);
+    await added.undo!();
+    expect(app.mineWords, isEmpty);
+  });
+
+  test('掃雷只在手機顯示章號，章名、命中詞與劇情不會進對話或送給 AI', () async {
+    final novel = book('霧裡');
+    await seed([novel]);
+    final chapter = BookChapter(
+      bookUrl: novel.bookUrl,
+      index: 0,
+      url: '/1',
+      title: '絕不可透露的標題',
+    );
+    await db.chapterDao.insertChapters([chapter]);
+    final store = ReaderChapterContentStore(
+      chapterDao: db.chapterDao,
+      contentDao: db.readerChapterContentDao,
+      now: () => DateTime(2026),
+    );
+    expect(
+      await store.saveRawContent(
+        book: novel,
+        chapter: chapter,
+        content: '松林裡出現了暗號與後續劇情',
+        replaceStored: true,
+        saveChapterMetadata: false,
+      ),
+      isTrue,
+    );
+    await app.changeMineWord('暗號');
+    final result = await send(
+      '掃雷',
+      _Service([
+        call('mine_scan', {'title': novel.name}),
+      ]),
+    );
+    expect(result.message, '可能踩雷：第 1 章');
+    final next = _Service([
+      call('setting', {'name': '行高'}),
+    ]);
+    await send('查行高', next);
+    final text = next.prompts.single.map((m) => m.content).join();
+    for (final term in ['暗號', '絕不可透露', '後續劇情', '第 1 章']) {
+      expect(text, isNot(contains(term)));
+    }
+  });
+
+  test('加書籤與進階都交回指定小說，漫畫和有聲書不套用', () async {
+    final novel = book('長日');
+    await seed([novel, book('雨聲', type: 1), book('海風', type: 2)]);
+    for (final action in ReaderStartAction.values) {
+      final result = await send(
+        '開啟閱讀器',
+        _Service([
+          call('reader_${action.name}', {'title': '長日'}),
+        ]),
+      );
+      expect(result.book?.bookUrl, novel.bookUrl);
+      expect(result.readerAction, action);
+      for (final title in ['雨聲', '海風']) {
+        final skipped = await send(
+          '開啟閱讀器',
+          _Service([
+            call('reader_${action.name}', {'title': title}),
+          ]),
+        );
+        expect(skipped.book, isNull);
+      }
+    }
+  });
 
   test('整個書架加入分組，先列影響，保留其他分組，復原只移出這次加入的書', () async {
     final a = book('雲岸');

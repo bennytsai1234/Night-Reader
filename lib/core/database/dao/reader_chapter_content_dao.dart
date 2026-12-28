@@ -34,6 +34,20 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
     return content == null || content.isEmpty ? null : content;
   }
 
+  /// 只取可讀正文的開頭，未分章的本地書不用把整本傳回來。
+  Future<String?> contentPrefix(String key, int limit) async {
+    final row = await customSelect(
+      'SELECT substr(content, 1, ?) AS content FROM reader_chapter_contents '
+      'WHERE contentKey = ? AND status = ?',
+      variables: [
+        Variable.withInt(limit),
+        Variable.withString(key),
+        Variable.withInt(ReaderChapterContentStatus.ready.code),
+      ],
+    ).getSingleOrNull();
+    return row?.readNullable<String>('content');
+  }
+
   Future<ReaderChapterContentEntry?> getEntry({
     required String contentKey,
   }) async {

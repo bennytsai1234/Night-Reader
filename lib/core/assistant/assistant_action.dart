@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/features/reader/session/reader_open_target.dart';
 
 typedef AssistantArgs = Map<String, String>;
 typedef AssistantUndo = Future<void> Function();
@@ -34,12 +35,14 @@ final class AssistantResult {
     this.message, {
     this.undo,
     this.book,
+    this.readerAction,
     this.handoff,
     this.receipt = '已處理',
   });
   const AssistantResult.stopped(this.message)
     : undo = null,
       book = null,
+      readerAction = null,
       handoff = null,
       receipt = '未執行';
 
@@ -47,12 +50,14 @@ final class AssistantResult {
   final String receipt;
   final AssistantUndo? undo;
   final Book? book;
+  final ReaderStartAction? readerAction;
   final AssistantHandoff? handoff;
 }
 
 /// 只有完成驗收的單一交件能執行，重送或一輪交出多次不會重複寫入。
 final class AssistantPlan {
-  AssistantPlan(this.apply, {this.impact});
+  AssistantPlan(this.apply, {this.impact, this.cancelRead});
+  final void Function()? cancelRead;
   AssistantPlan.answer(AssistantResult result) : this(() async => result);
 
   final AssistantImpact? impact;
@@ -67,6 +72,7 @@ final class AssistantAction {
     this.prepare, {
     this.optional = const {},
     this.inspect = false,
+    this.preferenceKey,
   });
 
   final String name;
@@ -76,6 +82,7 @@ final class AssistantAction {
   final FutureOr<AssistantPlan> Function(AssistantArgs args) prepare;
   // 唯一可在決定操作前讀取的是有限選項和數值，禁止傳回自由文字。
   final bool inspect;
+  final String? preferenceKey;
 
   AiTool get tool => (
     name: name,

@@ -25,6 +25,7 @@ import 'ai_repair_prompt.dart';
 import 'ai_repair_secrets.dart';
 import 'ai_repair_settings.dart';
 import 'ai_repair_step.dart';
+import 'ai_task_preference.dart';
 import 'repair_pages.dart';
 import 'repair_agent.dart';
 import 'repair_rule_tools.dart';
@@ -170,11 +171,13 @@ class AiRepairSession extends ChangeNotifier {
     Future<Set<String>> Function(BookSource source)? secrets,
     this.recheckDelay = const Duration(seconds: 30),
     this._priorCheck,
+    String preference = '',
     void Function(AiUsage usage)? onUsage,
     Future<Directory> Function()? logDirectory,
     AiCreateRequest? create,
     AiSiteChecker? siteCheck,
-  }) : job = AiRepairJob(source, create: create),
+  }) : preference = maskPreferenceKey(preference, service?.apiKey),
+       job = AiRepairJob(source, create: create),
        log = AiRepairLog(
          sourceName: source.bookSourceName,
          sourceUrl: source.bookSourceUrl,
@@ -214,6 +217,9 @@ class AiRepairSession extends ChangeNotifier {
   /// 整批修復剛做的校驗；null 時修復頁自己校驗原本的書源。開場用完就放掉
   /// （帶著整份診斷與書源 JSON）。
   AiRepairPriorCheck? _priorCheck;
+
+  /// 讀者替修書源（或建立書源）寫的平常偏好，沒寫是空字串。
+  final String preference;
 
   /// 使用者的 AI 服務；null 時用剪貼簿。
   final AiService? service;
@@ -567,6 +573,7 @@ class AiRepairSession extends ChangeNotifier {
           source: original,
           checkResult: job._checkResult!,
           probe: probe.withoutPages,
+          preference: preference,
         ),
       );
       log
@@ -653,6 +660,7 @@ class AiRepairSession extends ChangeNotifier {
       checkResult: job._checkResult!,
       firstProbe: job._firstProbe!,
       openingProbe: probe,
+      preference: preference,
     );
     log.full('（迴圈的設定：${AiAgentKnobs.summary}）');
     log.tools(

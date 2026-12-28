@@ -6,6 +6,7 @@ import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
+import 'package:night_reader/core/database/dao/read_book_print_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/engine/app_event_bus.dart';
@@ -620,6 +621,14 @@ class SourceSwitchService {
             fromReversed: oldBook.getReverseToc(),
             toReversed: migratedBook.getReverseToc(),
             chapters: prepared.chapters,
+          );
+        }
+        if (oldBook.bookKind == BookSourceKind.novel) {
+          await ReadBookPrintDao(db).renameBook(
+            fromName: oldBook.name,
+            fromAuthor: oldBook.author,
+            toName: migratedBook.name,
+            toAuthor: migratedBook.author,
           );
         }
 

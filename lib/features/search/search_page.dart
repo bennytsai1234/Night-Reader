@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:night_reader/features/search/widgets/hidden_book_rows.dart';
 import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/rendering.dart'
@@ -17,6 +18,7 @@ import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/context_ext.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
@@ -150,6 +152,8 @@ class _SearchViewState extends State<SearchView> {
   /// 畫面上的結果。新的一批先排隊，等畫面上的淡入與位移都播完才換上
   /// （ADR 0037 策略三）；搜尋頁自己訂閱 provider，不讓每一次發布都重建整頁。
   List<SearchBook> _shownResults = const [];
+  bool _expandedHidden = false;
+  final _hideUndo = UndoNotice();
 
   /// 最近一次套用的每一列資料，用來判斷 provider 的通知有沒有畫面上要
   /// 跟著變的封面或書架狀態。
@@ -242,6 +246,7 @@ class _SearchViewState extends State<SearchView> {
   /// 先排隊、等 [_motion] 播完才換上，不讓新一批結果落在上一批的淡入裡。
   void _onProviderChanged() {
     final books = _provider.results;
+    if (_provider.hidden.isEmpty) _expandedHidden = false;
     final resultsChanged = !listEquals(books, _shownResults);
     final metaChanged =
         !resultsChanged &&
@@ -453,7 +458,11 @@ class _SearchViewState extends State<SearchView> {
   @override
   Widget build(BuildContext context) {
     final provider = _provider;
-    final showResults = !(_shownResults.isEmpty && !provider.isUnfinished);
+    final hidden = context.select<SearchProvider, List<SearchBook>>(
+      (p) => p.hidden,
+    );
+    final showResults =
+        _shownResults.isNotEmpty || provider.isUnfinished || hidden.isNotEmpty;
     return Scaffold(
       extendBodyBehindAppBar: true,
       backgroundColor: AppChrome.of(context).groupedBackground,
@@ -1144,8 +1153,36 @@ class _SearchViewState extends State<SearchView> {
     );
   }
 
+  void _showBookMenu(SearchBook book, Rect rect) {
+    unawaited(
+      showHideBookMenu(
+        context,
+        sourceRect: rect,
+        book: _provider.originalOf(book),
+        undo: _hideUndo,
+        preview: SearchResultItem(
+          result: _aggregated(book),
+          coverUrl: _provider.coverOf(book),
+          isInBookshelf: _provider.isInBookshelf(book),
+        ),
+      ),
+    );
+  }
+
+  AggregatedSearchBook _aggregated(SearchBook book) => AggregatedSearchBook(
+    book: book,
+    sources: book.sourceLabels.isNotEmpty
+        ? book.sourceLabels
+        : [book.originName ?? '未知來源'],
+  );
+
   Widget _buildResults(SearchProvider p) {
     final results = _shownResults;
+    final hidden = HiddenBookRows(
+      p.hidden,
+      _expandedHidden,
+      () => setState(() => _expandedHidden = !_expandedHidden),
+    );
     // 面板自己訂閱狀態、馬上換（結束搜尋時工具列要立刻出現），不必等結果
     // 批次；清單本身只在結果換上時重建。
     final panels = <Widget>[
@@ -1173,10 +1210,19 @@ class _SearchViewState extends State<SearchView> {
           _loadMoreArmed = true;
         }
         // 捲到底接著搜下一頁（同 Legado `SearchActivity.scrollToBottom`）。
+        // 隱藏之後整頁不足一屏也能往上拖一次接著搜，不能因為沒有
+        // 可捲動的書卡就卡在第一頁。
+        final shortList = hidden.length > 0 && metrics.maxScrollExtent == 0;
+        final draggedUp = notification is OverscrollNotification
+            ? notification.overscroll > 0
+            : notification is ScrollUpdateNotification &&
+                  (notification.scrollDelta ?? 0) > 0;
         if (_loadMoreArmed &&
-            notification is ScrollUpdateNotification &&
+            (shortList
+                ? draggedUp
+                : notification is ScrollUpdateNotification &&
+                      metrics.maxScrollExtent > 0) &&
             metrics.extentAfter <= 0 &&
-            metrics.maxScrollExtent > 0 &&
             p.hasMorePages &&
             !p.isSearching) {
           _loadMoreArmed = false;
@@ -1185,6 +1231,9 @@ class _SearchViewState extends State<SearchView> {
         return false;
       },
       child: ListView.builder(
+        physics: hidden.length > 0
+            ? const AlwaysScrollableScrollPhysics()
+            : null,
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding:
             EdgeInsets.only(
@@ -1192,7 +1241,7 @@ class _SearchViewState extends State<SearchView> {
               bottom: padding.bottom + AppSpacing.xl,
             ) +
             ReadableWidth.insetOf(context),
-        itemCount: panels.length + results.length,
+        itemCount: panels.length + results.length + hidden.length,
         findChildIndexCallback: (key) {
           final index = key is ValueKey<String> ? indexByKey[key.value] : null;
           return index == null ? null : panels.length + index;
@@ -1200,6 +1249,9 @@ class _SearchViewState extends State<SearchView> {
         itemBuilder: (ctx, i) {
           if (i < panels.length) return panels[i];
           final index = i - panels.length;
+          if (index >= results.length) {
+            return hidden.build(ctx, index - results.length);
+          }
           final book = results[index];
           final key = _resultKey(book);
           // 相關度排序時，每換一段就在那一段第一本書上方標出段名；順序固定
@@ -1228,14 +1280,10 @@ class _SearchViewState extends State<SearchView> {
                   moves: _moves,
                   motion: _motion,
                   child: SearchResultItem(
-                    result: AggregatedSearchBook(
-                      book: book,
-                      sources: book.sourceLabels.isNotEmpty
-                          ? book.sourceLabels
-                          : [book.originName ?? '未知來源'],
-                    ),
+                    result: _aggregated(book),
                     coverUrl: p.coverOf(book),
                     onOpen: () => p.rememberOpenedCard(book),
+                    onLongPress: (rect) => _showBookMenu(book, rect),
                     isInBookshelf: p.isInBookshelf(book),
                   ),
                 ),

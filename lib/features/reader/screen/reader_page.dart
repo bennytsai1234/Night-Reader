@@ -26,6 +26,7 @@ import 'package:night_reader/features/reader/screen/reader_chapter_info.dart';
 import 'package:night_reader/features/reader/screen/reader_change_source.dart';
 import 'package:night_reader/features/reader/screen/reader_borrow_chapter.dart';
 import 'package:night_reader/features/reader/screen/reader_menu_pages.dart';
+import 'package:night_reader/features/reader/screen/reader_renamed_book.dart';
 import 'package:night_reader/features/reader/screen/reader_source_remedy.dart';
 import 'package:night_reader/features/reader/use_cases/reader_page_coordinator.dart';
 import 'package:night_reader/features/reader/use_cases/coordinators/reader_page_exit_coordinator.dart';
@@ -45,6 +46,8 @@ import 'package:night_reader/features/reader/layout/reader_style_preferences.dar
 import 'package:night_reader/features/reader/screen/reader_page_shell.dart';
 import 'package:night_reader/features/reader/screen/reader_window_settings.dart';
 import 'package:night_reader/features/settings/settings_provider.dart';
+import 'package:night_reader/features/settings/theme_settings_provider.dart';
+import 'package:night_reader/features/reader/text_view/reader_text_colors.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
@@ -53,6 +56,7 @@ import 'package:night_reader/shared/theme/theme_reveal_scope.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/features/reader/session/reader_open_target.dart';
 import 'package:night_reader/features/reader/session/reader_progress_sync.dart';
+import 'package:night_reader/features/reader/session/reader_read_time_scope.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/session/reader_state.dart';
 import 'package:provider/provider.dart';
@@ -65,11 +69,13 @@ class ReaderPage extends StatefulWidget {
     super.key,
     required this.book,
     this.openTarget,
+    this.startAction,
     this.initialChapters = const <BookChapter>[],
   });
 
   final Book book;
   final ReaderOpenTarget? openTarget;
+  final ReaderStartAction? startAction;
   final List<BookChapter> initialChapters;
 
   @override
@@ -152,6 +158,29 @@ class _ReaderPageState extends State<ReaderPage>
     chineseConvert: () => _host.settings.chineseConvert,
   );
   late final ReaderProgressSync _progressSync;
+
+  /// 以前用別的書名看過時提醒（[ReaderRenamedBook]）。
+  late final ReaderRenamedBook _renamedBook = ReaderRenamedBook(
+    book: widget.book,
+    runtime: () => _host.runtime,
+    onFound: (readAs, acknowledge) {
+      if (!mounted ||
+          _disposing ||
+          ModalRoute.isCurrentOf(context) != true ||
+          _info.value.state != ReaderInfoState.ready ||
+          _host.menu.controlsVisible.value ||
+          _drawerOpen.value ||
+          syncHintAt != null ||
+          (_visibleNotice?.visible ?? false)) {
+        return false;
+      }
+      _showNotice(
+        '看過《$readAs》，是同一本',
+        action: (label: '知道了', onPressed: acknowledge),
+      );
+      return true;
+    },
+  );
 
   final ValueNotifier<ProgressSnapshot?> _progress =
       ValueNotifier<ProgressSnapshot?>(null);
@@ -334,6 +363,18 @@ class _ReaderPageState extends State<ReaderPage>
     } else {
       _awaitingMenus = false;
       _menusReady.value = true;
+      _renamedBook.start(ReaderReadTimeScope.maybeOf(context));
+      if (_info.value.state == ReaderInfoState.ready &&
+          ModalRoute.of(context)?.isCurrent == true) {
+        switch (widget.startAction) {
+          case ReaderStartAction.bookmark:
+            unawaited(_coordinator.addBookmarkAtTop());
+          case ReaderStartAction.advanced:
+            unawaited(_menuPages.showAdvanced());
+          case null:
+            break;
+        }
+      }
     }
   }
 
@@ -344,6 +385,7 @@ class _ReaderPageState extends State<ReaderPage>
   void dispose() {
     dismissSyncHint();
     _visibleNotice?.close();
+    _renamedBook.dispose();
     _remedy.dispose();
     _disposing = true;
     _drawerOpen.dispose();
@@ -397,6 +439,7 @@ class _ReaderPageState extends State<ReaderPage>
       ..drainNotice()
       ..syncUnavailable();
     _coordinator.maybeFollowTtsHighlight();
+    _renamedBook.chapterMayHaveChanged();
     _syncPageStructure();
     _syncMenuStatus();
     _syncMenuInset();
@@ -770,7 +813,8 @@ class _ReaderPageState extends State<ReaderPage>
         _host.syncRuntimeConfiguration(runtime, size, style);
 
         final palette = StylePalette.of(context);
-        return Stack(
+        final theme = context.watch<ThemeSettingsProvider?>();
+        Widget content(Color color) => Stack(
           fit: StackFit.expand,
           // 正文會畫出這一區，由閱讀頁框架裁切（見 ReaderTextView）。
           clipBehavior: Clip.none,
@@ -779,7 +823,7 @@ class _ReaderPageState extends State<ReaderPage>
               skeletonBreath: _skeletonBreath,
               runtime: runtime,
               backgroundColor: palette.readerBackground,
-              textColor: palette.readerText,
+              textColor: color,
               style: style,
               viewportController: _host.viewportController,
               ttsHighlight: signals.ttsHighlight,
@@ -825,6 +869,15 @@ class _ReaderPageState extends State<ReaderPage>
               pageTurnDuration: signals.pageTurnDuration,
             ),
           ],
+        );
+
+        return ReaderTextColors(
+          palette: palette,
+          enabled: theme?.eveningText ?? false,
+          manualNight: theme?.manualTextNight,
+          playing: signals.ttsPlaying,
+          sentence: signals.ttsHighlight,
+          builder: content,
         );
       },
     );

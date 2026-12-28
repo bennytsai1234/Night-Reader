@@ -274,6 +274,20 @@ List<AssistantPreference<Object?>> assistantPreferences(
       (v) => theme.setStyle(Brightness.dark, v),
       styles,
     ),
+    AssistantPreference<bool>(
+      PreferKey.eveningText,
+      '整晚慢慢變',
+      () => theme.eveningText,
+      theme.setEveningText,
+      switchValues,
+      captureUndo: (before) {
+        final night = theme.manualTextNight;
+        return () async {
+          theme.setEveningText(before);
+          theme.restoreManualTextNight(night);
+        };
+      },
+    ),
     for (final b in Brightness.values)
       AssistantPreference<ReaderTextStyle?>(
         b == Brightness.dark
@@ -286,6 +300,15 @@ List<AssistantPreference<Object?>> assistantPreferences(
           '跟隨介面': null,
           for (final v in ReaderTextStyle.choicesFor(b)) v.label: v,
         }),
+        captureUndo: b != Brightness.dark
+            ? null
+            : (before) {
+                final night = theme.manualTextNight;
+                return () async {
+                  theme.setTextStyle(b, before);
+                  theme.restoreManualTextNight(night);
+                };
+              },
       ),
     AssistantPreference<AppFont>(
       PreferKey.uiFont,
@@ -490,7 +513,7 @@ const assistantUnavailablePreferences = {
   PreferKey.checkSourceContent: '書源校驗須在原頁設定',
   AiFindAvoid.key: '含自由輸入內容，留在找書頁管理',
   aiFindDescriptionKey: '尚未送出的草稿',
-  aiFindPreferenceKey: '含讀者自行輸入的偏好',
+  PreferKey.manualTextNight: '手動選色當晚的暫停記號，隨配色自動管理',
   'bookshelf_show_last_update': '舊版書架顯示',
   'precision_search': '搜尋頁的篩選',
   'search_blocked_words': '含讀者自行輸入的篩選詞',
