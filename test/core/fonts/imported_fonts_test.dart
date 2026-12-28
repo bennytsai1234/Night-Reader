@@ -67,6 +67,31 @@ void main() {
     expect(registered, hasLength(2));
   });
 
+  test('舊版匯入的思源黑體和新增的下載選項可區分，原選擇仍能離線使用', () async {
+    final selected = (await open().importFont(picked.path))!;
+    final folder = Directory('${dir.path}/imported');
+    final original = await folder.list().first;
+    final saved = await original.rename('${folder.path}/${selected.id}_思源黑體');
+
+    final reopened = open();
+    await reopened.start([selected]);
+    expect(reopened.nameOf(selected), '思源黑體 (2)');
+    expect(reopened.nameOf(AppFont.notoSansTc), '思源黑體');
+    expect(reopened.familyOf(selected), isNotNull);
+    expect(await saved.exists(), isTrue);
+
+    final other = File('assets/fonts/NightReaderPunct-Regular.ttf');
+    final otherFont = AppFont.imported((await FontData.read(other)).digest);
+    await other.copy('${folder.path}/${otherFont.id}_思源黑體 (2)');
+    final both = open();
+    await both.start([selected]);
+    expect(both.nameOf(otherFont), '思源黑體 (2)');
+    expect(both.nameOf(selected), '思源黑體 (3)');
+    await both.removeImported(selected);
+    expect(await saved.exists(), isFalse);
+    expect(both.imported, [otherFont]);
+  });
+
   test('壞檔不會套用或混進清單，已選字型不受影響', () async {
     final fonts = open();
     final good = (await fonts.importFont(picked.path))!;

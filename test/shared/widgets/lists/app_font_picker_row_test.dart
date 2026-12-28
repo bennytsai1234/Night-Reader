@@ -39,6 +39,34 @@ class _Picker extends FilePickerPlatform {
 }
 
 void main() {
+  testWidgets('App 和正文都能選思源黑體，下載前先顯示大小', (tester) async {
+    for (final forReader in [false, true]) {
+      final title = forReader ? '正文字型' : 'App 字型';
+      AppFont? selected;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(AppStyle.kraft, Brightness.light),
+          home: Scaffold(
+            body: AppFontPickerRow(
+              title: title,
+              value: forReader ? AppFont.followApp : AppFont.system,
+              forReader: forReader,
+              onChanged: (font) => selected = font,
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text(title));
+      await tester.pumpAndSettle();
+      expect(find.text('思源黑體'), findsOneWidget);
+      expect(find.text('選了會下載 16 MB'), findsOneWidget);
+      await tester.tap(find.text('思源黑體'));
+      await tester.pumpAndSettle();
+      expect(selected?.id, 'notoSansTc');
+      expect(AppFont.fromStorage('notoSansTc'), selected);
+    }
+  });
+
   testWidgets('App 與正文共用匯入清單，取消與失敗不改選擇，仍在使用的不能移除', (tester) async {
     final old = FontLibrary.instance;
     final previousPicker = FilePickerPlatform.instance;
