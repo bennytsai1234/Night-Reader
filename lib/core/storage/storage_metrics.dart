@@ -3,7 +3,10 @@ import 'dart:io';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 
 class StorageMetrics {
-  static Future<int> directorySize(Directory dir) async {
+  static Future<int> directorySize(
+    Directory dir, {
+    void Function(File file, int bytes)? onFile,
+  }) async {
     var totalSize = 0;
     try {
       if (await FileSystemEntity.type(dir.path, followLinks: false) ==
@@ -13,7 +16,9 @@ class StorageMetrics {
           followLinks: false,
         )) {
           if (entity is File) {
-            totalSize += await entity.length();
+            final bytes = await entity.length();
+            totalSize += bytes;
+            onFile?.call(entity, bytes);
           }
         }
       }

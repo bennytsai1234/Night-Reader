@@ -10,6 +10,7 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
+import 'package:night_reader/core/storage/book_chapter_files.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
@@ -56,6 +57,7 @@ class _Downloads implements DownloadService {
   final List<String> calls = [];
 
   DownloadRequestOutcome outcome = DownloadRequestOutcome.queued;
+  bool failWrite = false;
 
   @override
   Future<void> keepShelfBookDownloaded(
@@ -73,6 +75,7 @@ class _Downloads implements DownloadService {
     BookChapter? from,
     BookChapter? to,
   }) async {
+    if (failWrite) throw const FileSystemException('No space left on device');
     queued.add(book.bookUrl);
     calls.add('add');
     return outcome;
@@ -249,6 +252,36 @@ void main() {
     expect(result.message, '這輪下載完再下載這 2 集');
   });
 
+  test('下載時連加入書架都寫不進去，仍可再試，不顯示已加入', () async {
+    final downloads = _Downloads();
+    final provider = await openDetail(downloads, type: BookType.audio);
+    await db.customStatement('''
+      CREATE TRIGGER no_join BEFORE UPDATE OF isInBookshelf ON books
+      WHEN NEW.isInBookshelf = 1 BEGIN SELECT RAISE(ABORT, 'no space'); END
+    ''');
+    final result = await provider.queueDownloadRange(1, 2);
+    expect(result.queuedChapterCount, 0);
+    expect(result.message, isNot(contains('已加入書架')));
+    expect(provider.isInBookshelf, isFalse);
+    expect(downloads.queued, isEmpty);
+    await db.customStatement('DROP TRIGGER no_join');
+    expect((await provider.queueDownloadRange(1, 2)).queuedChapterCount, 2);
+    expect(provider.isInBookshelf, isTrue);
+  });
+
+  test('加入書架成功但儲存範圍失敗可重試，不會誤報已排入', () async {
+    final downloads = _Downloads()..failWrite = true;
+    final provider = await openDetail(downloads, type: BookType.audio);
+    final result = await provider.queueDownloadRange(1, 2);
+    expect(result.queuedChapterCount, 0);
+    expect(result.message, contains('已加入書架'));
+    expect(result.message, contains('下載'));
+    expect(provider.isInBookshelf, isTrue);
+    downloads.failWrite = false;
+    expect((await provider.queueDownloadRange(1, 2)).queuedChapterCount, 2);
+    expect(downloads.queued, hasLength(1));
+  });
+
   test('says nothing was queued when the request was dropped', () async {
     final downloads = _Downloads()..outcome = DownloadRequestOutcome.dropped;
     final provider = await openDetail(downloads, type: BookType.audio);
@@ -276,6 +309,62 @@ void clearContentTests(AppDatabase Function() database) {
   tearDown(() async {
     await root.delete(recursive: true);
   });
+
+  for (final (type, ext) in [
+    (BookType.audio, '.mp3'),
+    (BookType.image, '.cbz'),
+  ]) {
+    test('$ext 只有未完成檔案時可以清除，有完整章節時容量各自計算', () async {
+      final book = Book(
+        bookUrl: bookUrl,
+        origin: origin,
+        name: '下載進度',
+        isInBookshelf: true,
+        type: type,
+      );
+      final chapters = [
+        for (var i = 0; i < 2; i++)
+          BookChapter(
+            url: '$bookUrl/$i',
+            title: '第$i章',
+            bookUrl: bookUrl,
+            index: i,
+          ),
+      ];
+      await db.bookDao.upsert(book);
+      await db.chapterDao.insertChapters(chapters);
+      final dir = await BookChapterFiles.dirFor(book);
+      final path = BookChapterFiles.pathFor(
+        dir,
+        chapters.last,
+        ext == '.mp3' ? '.mp3.part' : '.part/0001.png',
+      );
+      final part = await File(path).create(recursive: true);
+      final provider = await _openProvider(db, book, chapters, _Downloads());
+      await provider.refreshCacheStatus();
+      expect(provider.cacheStatus.hasContentCache, isTrue);
+      expect(provider.cacheStatus.onlyPartial, isTrue);
+      expect(provider.cacheStatus.partialBytes, 0);
+      await part.writeAsBytes(List.filled(500, 42));
+      await provider.refreshCacheStatus();
+      expect(provider.cacheStatus.onlyPartial, isTrue);
+      expect(provider.cacheStatus.storedChapterCount, 0);
+      await BookChapterFiles.save(
+        book,
+        chapters.first,
+        ext,
+        (f) => f.writeAsBytes(List.filled(1800, 42)),
+      );
+      await provider.refreshCacheStatus();
+      expect(provider.cacheStatus.onlyPartial, isFalse);
+      expect(provider.cacheStatus.partialBytes, 500);
+      expect(provider.cacheStatus.storedChapterCount, 1);
+      expect(provider.cacheStatus.contentBytes, 2300);
+      await BookChapterFiles.deleteFor(book);
+      await provider.refreshCacheStatus();
+      expect(provider.cacheStatus.hasContentCache, isFalse);
+    });
+  }
 
   test('清除已下載的正文：正文與插圖都刪掉，書架自動下載重抓', () async {
     final book = Book(

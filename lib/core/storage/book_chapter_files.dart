@@ -108,6 +108,23 @@ abstract final class BookChapterFiles {
     if (await dir.exists()) await dir.delete(recursive: true);
   }
 
+  /// 音訊先寫成一個暫存檔，漫畫先存成一個暫存資料夾。只看章節目錄
+  /// 下第一層的名稱。未完成的檔案即使還是空的，也能讓讀者清除。
+  static Future<({int bytes, int? partialBytes})> usageOf(Book book) async {
+    final dir = Directory(await dirFor(book));
+    int? partialBytes;
+    final bytes = await StorageMetrics.directorySize(
+      dir,
+      onFile: (file, length) {
+        final name = p.split(p.relative(file.path, from: dir.path)).first;
+        if (name.endsWith(partialSuffix)) {
+          partialBytes = (partialBytes ?? 0) + length;
+        }
+      },
+    );
+    return (bytes: bytes, partialBytes: partialBytes);
+  }
+
   /// 這本書的章節檔共多少位元組（含沒寫完的）。
   static Future<int> sizeOf(Book book) async =>
       StorageMetrics.directorySize(Directory(await dirFor(book)));
