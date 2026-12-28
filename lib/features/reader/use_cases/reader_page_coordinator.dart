@@ -574,7 +574,7 @@ class ReaderPageCoordinator {
     }
   }
 
-  /// 閱讀選單「更多」的「書籤」：在畫面頂端那一句的開頭留一個書籤，和選字
+  /// 閱讀選單右上角的「加入書籤」：在畫面頂端那一句的開頭留一個書籤，和選字
   /// 選單的「書籤」存的是同一筆（章、章內位置、錨點與摘錄都照同一套算）。
   Future<void> addBookmarkAtTop() async {
     final runtime = _host.runtime;

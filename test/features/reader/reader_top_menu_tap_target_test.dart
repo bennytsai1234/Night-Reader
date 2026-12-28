@@ -31,7 +31,7 @@ void main() {
                 ),
                 originName: '示范猫小说 · API',
                 onBack: () {},
-                onMore: () {},
+                onAction: () {},
                 onOpenOrigin: () => opened++,
               ),
             ],

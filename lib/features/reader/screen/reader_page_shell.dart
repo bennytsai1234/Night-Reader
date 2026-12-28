@@ -243,13 +243,13 @@ class ReaderPageShell extends StatelessWidget {
     required this.failure,
     required this.onExitIntent,
     required this.onSystemBack,
-    required this.onMore,
+    required this.onAddBookmark,
     required this.onOpenDrawer,
     required this.onTts,
     required this.onTimedTts,
     required this.onStopTts,
     required this.onInterface,
-    required this.onSettings,
+    required this.onAdvanced,
     required this.onAutoPage,
     required this.onToggleDayNight,
     required this.onReplaceRule,
@@ -343,14 +343,14 @@ class ReaderPageShell extends StatelessWidget {
 
   /// 系統返回且目錄沒開著時呼叫：由頁面決定先收起什麼。
   final VoidCallback onSystemBack;
-  final VoidCallback onMore;
+  final VoidCallback? onAddBookmark;
   final VoidCallback onOpenDrawer;
 
   final VoidCallback onTts;
   final VoidCallback onTimedTts;
   final VoidCallback onStopTts;
   final VoidCallback onInterface;
-  final VoidCallback onSettings;
+  final VoidCallback onAdvanced;
   final VoidCallback onAutoPage;
   final VoidCallback onToggleDayNight;
   final VoidCallback onReplaceRule;
@@ -619,7 +619,9 @@ class ReaderPageShell extends StatelessWidget {
             originName: originName,
             onOpenOrigin: onOpenOrigin,
             onBack: onExitIntent,
-            onMore: onMore,
+            actionIcon: Icons.bookmark_add_outlined,
+            actionLabel: '加入書籤',
+            onAction: onAddBookmark,
           ),
           bottom: ValueListenableBuilder<ReaderMenuStatus>(
             valueListenable: menuStatus,
@@ -634,7 +636,7 @@ class ReaderPageShell extends StatelessWidget {
               onTts: onTts,
               onTimedTts: onTimedTts,
               onInterface: onInterface,
-              onSettings: onSettings,
+              onAdvanced: onAdvanced,
               onAutoPage: onAutoPage,
               onToggleDayNight: onToggleDayNight,
               onReplaceRule: onReplaceRule,

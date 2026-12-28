@@ -12,12 +12,11 @@ import 'package:night_reader/features/reader/text_view/text/text_preprocessor.da
 import '../../support/app_harness.dart';
 import '../../support/navigation_budget.dart';
 
-/// 從閱讀器選單的「更多」按「書籤」，等它存好。
+/// 按閱讀器右上角的「加入書籤」，等它存好。
 Future<void> addBookmark(WidgetTester tester) async {
   await showReaderMenu(tester);
-  await tester.tap(find.byTooltip('更多').last);
-  await settle(tester, const Duration(milliseconds: 600));
-  await tester.tap(find.text('書籤'));
+  expect(find.byTooltip('更多'), findsNothing);
+  await tester.tap(find.byTooltip('加入書籤').last);
   for (var i = 0; i < 20; i++) {
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 10)),
@@ -26,10 +25,10 @@ Future<void> addBookmark(WidgetTester tester) async {
   }
 }
 
-/// 閱讀器「更多」的「書籤」：在畫面頂端那一句的開頭留一個，和在那裡選字
+/// 閱讀器右上角的「加入書籤」：在畫面頂端那一句的開頭留一個，和在那裡選字
 /// 按「書籤」存的是同一筆（章、章內位置、錨點、摘錄都一樣）。
 void main() {
-  testWidgets('「更多 → 書籤」留在畫面頂端那一句的開頭，和選字加的一樣', (tester) async {
+  testWidgets('右上角一鍵加書籤留在畫面頂端那一句的開頭，和選字加的一樣', (tester) async {
     setUpPhone(tester);
     await tester.runAsync(() async {
       await setUpApp();
