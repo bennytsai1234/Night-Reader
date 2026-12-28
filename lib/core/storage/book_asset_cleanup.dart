@@ -1,0 +1,229 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
+
+import '../database/dao/book_dao.dart';
+import '../diagnostics/app_log_service.dart';
+import '../local_book/local_book_service.dart';
+import '../models/book/book.dart';
+import 'app_storage_paths.dart';
+import 'book_asset_references.dart';
+import 'book_chapter_files.dart';
+import 'book_cover_storage_service.dart';
+import 'book_illustration_storage.dart';
+import 'books_in_use.dart';
+import 'temp_files.dart';
+
+/// 移除舊版遺留的附件與書架上已經不用的自訂封面。沒辦法判明歸屬的檔案
+/// 留著，尤其不猜測本地書原檔屬於哪本書。
+class BookAssetCleanup {
+  BookAssetCleanup(this._books);
+
+  final BookDao _books;
+  static final _key = RegExp(r'^[a-f0-9]{40}$');
+  static final _cover = RegExp(
+    r'^(custom-)?cover-(embedded-)?[a-f0-9]{40}\.(png|jpe?g|gif|webp)$',
+  );
+
+  static bool _custom(String name) =>
+      name.startsWith('custom-cover-') && _cover.hasMatch(name);
+
+  /// 只接收相簿選圖器本次交回的那個路徑。Android 交回私有快取目錄下
+  /// 的獨立子目錄，iOS 交回系統暫存目錄下的單檔。絕不依副檔名掃整個相簿。
+  static Future<void> releasePickerCopy(String path, Book book) async {
+    final saved = book.customCoverLocalPath;
+    if (saved == null ||
+        !_custom(p.basename(saved)) ||
+        !_plainPath(path) ||
+        !{
+          Uri.file(path).toString(),
+          'file://$path',
+        }.contains(book.customCoverUrl)) {
+      return;
+    }
+    try {
+      final dir = await AppStoragePaths.bookAssetDir(
+        BookCoverStorageService.bookStorageKey(book),
+      );
+      if (p.dirname(saved) != dir.path ||
+          !await _managed(dir) ||
+          await FileSystemEntity.type(saved, followLinks: false) !=
+              FileSystemEntityType.file ||
+          await FileSystemEntity.type(path, followLinks: false) !=
+              FileSystemEntityType.file) {
+        return;
+      }
+      final file = File(path);
+      final folder = file.parent;
+      if (!await _directory(folder)) return;
+      switch (defaultTargetPlatform) {
+        case TargetPlatform.android:
+          final temp = await AppStoragePaths.temporaryDir();
+          if (!await _directory(temp) ||
+              !p.equals(folder.parent.path, temp.path) ||
+              !RegExp(
+                r'^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$',
+              ).hasMatch(p.basename(folder.path))) {
+            return;
+          }
+          await file.delete();
+          if (await folder.list(followLinks: false).isEmpty) {
+            await folder.delete();
+          }
+        case TargetPlatform.iOS:
+          if (!p.basename(path).startsWith('image_picker_') ||
+              !await FileSystemEntity.identical(
+                folder.path,
+                Directory.systemTemp.path,
+              )) {
+            return;
+          }
+          await file.delete();
+        default:
+          return;
+      }
+    } on FileSystemException catch (error, stack) {
+      AppLog.e('回收選圖暫存失敗', error: error, stackTrace: stack);
+    }
+  }
+
+  /// 封面修改寫進資料庫之後才呼叫。新圖還沒存好、相簿原圖、別本或分組
+  /// 共用的圖、搬家失敗仍在用的舊圖都保留。
+  Future<void> replacedCover(Book previous, Book current) async {
+    final path = previous.customCoverLocalPath;
+    if (path == null ||
+        path == current.customCoverLocalPath ||
+        !_custom(p.basename(path))) {
+      return;
+    }
+    try {
+      final next = current.customCoverLocalPath;
+      if ((current.customCoverUrl ?? '').isNotEmpty &&
+          (next == null || !await File(next).exists())) {
+        return;
+      }
+      final directory = await AppStoragePaths.bookAssetDir(
+        BookCoverStorageService.bookStorageKey(previous),
+      );
+      if (p.dirname(path) != directory.path ||
+          !_plainPath(path) ||
+          !await _managed(directory)) {
+        return;
+      }
+      await _books.transaction(() async {
+        final references = await BookAssetReferences.read(_books);
+        if (references.paths.contains(p.canonicalize(path))) return;
+        if (await FileSystemEntity.type(path, followLinks: false) ==
+            FileSystemEntityType.file) {
+          await File(path).delete();
+        }
+      });
+    } catch (error, stack) {
+      AppLog.e('回收換下的封面失敗', error: error, stackTrace: stack);
+    }
+  }
+
+  static bool _plainPath(String path) => p.normalize(path) == path;
+  static Future<bool> _directory(Directory dir) async =>
+      await FileSystemEntity.type(dir.path, followLinks: false) ==
+      FileSystemEntityType.directory;
+  static Future<bool> _managed(Directory dir) async =>
+      _key.hasMatch(p.basename(dir.path)) &&
+      await _directory(dir.parent) &&
+      await _directory(dir);
+
+  bool get _busy =>
+      BooksInUse.bookUrls.isNotEmpty || LocalBookService.placingBooks;
+
+  Future<void> sweep({DateTime? now}) async {
+    if (_busy) return;
+    final root = await AppStoragePaths.bookAssetsDir();
+    if (!await _directory(root)) return;
+    final cutoff = (now ?? DateTime.now()).subtract(TempFiles.maxAge);
+    final live = await BookAssetReferences.read(_books);
+    await for (final dir in root.list(followLinks: false)) {
+      if (_busy) return;
+      if (dir is! Directory || !_key.hasMatch(p.basename(dir.path))) continue;
+      try {
+        if (live.uses(dir)) {
+          await _oldCovers(dir, live, cutoff);
+        } else if (await _abandoned(dir, cutoff)) {
+          // 掃描期間可能正好把同一本加回來。重新查完再改名，整份刪除放在
+          // 交易之外，避免大量漫畫檔案擋住書架與進度寫入。
+          final trash = await _books.transaction(() async {
+            if ((await BookAssetReferences.read(_books)).uses(dir) ||
+                !await _managed(dir) ||
+                !(await dir.stat()).modified.isBefore(cutoff) ||
+                _busy) {
+              return null;
+            }
+            final base = Directory(
+              p.join(
+                (await AppStoragePaths.temporaryDir()).path,
+                TempFiles.retiredAssets,
+              ),
+            );
+            if (await FileSystemEntity.isLink(base.path)) return null;
+            await base.create(recursive: true);
+            final retired = await base.createTemp();
+            await dir.rename(p.join(retired.path, p.basename(dir.path)));
+            return retired;
+          });
+          await trash?.delete(recursive: true);
+        }
+      } on FileSystemException catch (error, stack) {
+        AppLog.e('回收過期書籍附件失敗', error: error, stackTrace: stack);
+      }
+    }
+  }
+
+  Future<void> _oldCovers(
+    Directory dir,
+    BookAssetReferences live,
+    DateTime cutoff,
+  ) async {
+    await for (final entry in dir.list(followLinks: false)) {
+      if (_busy) return;
+      if (entry is! File ||
+          !_custom(p.basename(entry.path)) ||
+          live.paths.contains(p.canonicalize(entry.path)) ||
+          !(await entry.stat()).modified.isBefore(cutoff)) {
+        continue;
+      }
+      await _books.transaction(() async {
+        if ((await BookAssetReferences.read(_books)).paths
+                .contains(p.canonicalize(entry.path)) ||
+            !await _managed(dir) ||
+            !(await entry.stat()).modified.isBefore(cutoff) ||
+            _busy) {
+          return;
+        }
+        await entry.delete();
+      });
+    }
+  }
+
+  /// 只有夜讀的封面、章節檔與插圖，整份至少一天沒有新寫入。更新本地書、
+  /// 搬家或其他版本留下的不明項目不動。
+  static Future<bool> _abandoned(Directory dir, DateTime cutoff) async {
+    if (!(await dir.stat()).modified.isBefore(cutoff)) return false;
+    await for (final entry in dir.list(followLinks: false, recursive: true)) {
+      if (entry is Link || !(await entry.stat()).modified.isBefore(cutoff)) {
+        return false;
+      }
+      final parts = p.split(p.relative(entry.path, from: dir.path));
+      if (parts.first == BookChapterFiles.folderName ||
+          parts.first == BookIllustrationStorage.folderName) {
+        if (parts.length == 1 && entry is! Directory) return false;
+        continue;
+      }
+      if (parts.length != 1 ||
+          entry is! File ||
+          !_cover.hasMatch(parts.first)) {
+        return false;
+      }
+    }
+    return true;
+  }
+}

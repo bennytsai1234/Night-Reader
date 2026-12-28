@@ -150,6 +150,44 @@ void main() {
     return _openProvider(db, book, chapters, downloads);
   }
 
+  test('換封面與恢復預設都只清掉已經沒有書在用的自訂副本', () async {
+    final provider = await openDetail(_Downloads(), inShelf: true);
+    final dir = await AppStoragePaths.temporaryDir();
+    final first = await File('${dir.path}/one.jpg').writeAsBytes([1]);
+    final second = await File('${dir.path}/two.png').writeAsBytes([2]);
+    final third = await File('${dir.path}/three.png').writeAsBytes([3]);
+    Future<File> pick(File source) async {
+      final result = await provider.updateCover(source.uri.toString());
+      expect(result.success, isTrue, reason: result.message);
+      return File((await db.bookDao.getByUrl(bookUrl))!.customCoverLocalPath!);
+    }
+
+    final shared = await pick(first);
+    await db.bookDao.upsert(
+      Book(
+        bookUrl: 'another',
+        coverLocalPath: shared.path,
+        isInBookshelf: true,
+      ),
+    );
+    final replaced = await pick(second);
+    final last = await pick(third);
+    expect(await shared.readAsBytes(), [1]);
+    expect(await replaced.exists(), isFalse);
+    expect(await last.readAsBytes(), [3]);
+    expect((await provider.updateCover('')).success, isTrue);
+    expect(await last.exists(), isFalse);
+    final edited = await pick(second);
+    expect(
+      (await provider.updateBookInfo('測試書', '作者', '', '')).success,
+      isTrue,
+    );
+    expect(await edited.exists(), isFalse);
+    expect(await first.readAsBytes(), [1]);
+    expect(await second.readAsBytes(), [2]);
+    expect(await third.readAsBytes(), [3]);
+  });
+
   group('清除已下載的正文', () => clearContentTests(() => db));
 
   // 只有有聲書手動下載（ADR 0055），文字書與漫畫在書架上整本自動下載。

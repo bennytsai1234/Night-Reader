@@ -1224,6 +1224,9 @@ class LocalBookService {
   /// 正在匯入的書選定的位置，與是哪幾條匯入佔的（本地書與漫畫各自排隊）。
   static final _claimed = <String, Set<Object>>{};
 
+  /// 選定新檔案到匯入結束前，附件可能尚未登記在書架。
+  static bool get placingBooks => _claimed.isNotEmpty || _discarding.isNotEmpty;
+
   static String _placeKey(String path) => p.canonicalize(path);
 
   /// 移出 [books] 時，從刪資料庫之前登記到檔案刪完，做完呼叫傳回的函式。書

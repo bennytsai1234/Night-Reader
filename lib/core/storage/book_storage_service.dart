@@ -13,6 +13,7 @@ import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/core/storage/pending_book_removals.dart';
 
 import '../models/source/book_source.dart';
+import 'book_asset_cleanup.dart';
 import 'book_chapter_files.dart';
 import 'book_illustration_storage.dart';
 import 'reader_layout_cache.dart';
@@ -203,6 +204,7 @@ class BookStorageService {
     } finally {
       done?.call();
     }
+    await BookAssetCleanup(_bookDao).sweep();
   }
 
   /// 決定好要刪哪些、還沒動資料庫時呼叫 [onChosen]。

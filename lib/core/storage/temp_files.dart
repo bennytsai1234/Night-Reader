@@ -25,6 +25,7 @@ class TempFiles {
   static const maxAge = Duration(hours: 24);
   static const localBookSync = 'local_book_sync';
   static const comicSync = 'comic_sync';
+  static const retiredAssets = 'retired_book_assets';
 
   /// 本地書同步獨立於一般下載；上傳、解壓或搬入書架時，即使檔案很舊也不能清。
   static final _syncFiles = Lock();
@@ -46,6 +47,7 @@ class TempFiles {
   /// - `repair-export`：AI 修復紀錄匯出的壓縮檔。
   /// - `comic_import`：匯入本地漫畫時先複製進來的原檔。
   /// - `local_book_sync`：本地書同步中的壓縮檔與尚未匯入的副本。
+  /// - `retired_book_assets`：已確認不再使用的附件，刪到一半時被關掉。
   /// - `comic_sync`：同步本地漫畫時下載下來、等著併進書裡的檔案。
   /// - `source_files/ArchiveTemp`：書源規則 `java.unzipFile` 解開的資料。
   /// - `source_file_drafts`：AI 試跑書源時規則寫的檔案
@@ -60,6 +62,7 @@ class TempFiles {
     'comic_import',
     localBookSync,
     comicSync,
+    retiredAssets,
     'source_files/ArchiveTemp',
     AppStoragePaths.sourceFileDraftsDirName,
   ];

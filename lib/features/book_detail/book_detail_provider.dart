@@ -19,6 +19,7 @@ import 'package:night_reader/core/models/book/toc_search.dart';
 import 'package:night_reader/core/models/book/toc_volumes.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/storage/book_cover_storage_service.dart';
+import 'package:night_reader/core/storage/book_asset_cleanup.dart';
 import 'package:night_reader/core/storage/book_chapter_files.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
 import 'package:night_reader/core/storage/book_storage_service.dart';
@@ -1218,6 +1219,7 @@ class BookDetailProvider extends ChangeNotifier {
       next.tocUrl = tocUrl.trim();
     }
     // 改過的封面記在 customCoverUrl：顯示時優先、書源更新不會蓋掉。
+    final previousCover = _book.copyWith();
     final editedCover = coverUrl.trim();
     final currentCover = _book.customCoverUrl ?? _book.coverUrl ?? '';
     if (editedCover != currentCover) {
@@ -1264,7 +1266,16 @@ class BookDetailProvider extends ChangeNotifier {
           AppLog.e('改書名時搬閱讀統計失敗: $error', error: error);
         }
       }
-      unawaited(_storeDisplayCover());
+      if (editedCover != currentCover && editedCover.isEmpty) {
+        await BookAssetCleanup(_bookDao).replacedCover(previousCover, next);
+      }
+      unawaited(
+        _storeDisplayCover(
+          replaced: editedCover != currentCover && editedCover.isNotEmpty
+              ? previousCover
+              : null,
+        ),
+      );
       AppEventBus().fire(AppEventBus.upBookshelf);
       notifyListeners();
       return BookDetailOperationResult.success('書籍資訊已儲存');
@@ -1304,6 +1315,7 @@ class BookDetailProvider extends ChangeNotifier {
   int _coverEdit = 0;
 
   Future<BookDetailOperationResult> updateCover(String url) async {
+    final previous = _book.copyWith();
     final edit = ++_coverEdit;
     late Book next;
     try {
@@ -1334,6 +1346,7 @@ class BookDetailProvider extends ChangeNotifier {
         ..customCoverUrl = next.customCoverUrl
         ..customCoverLocalPath = next.customCoverLocalPath
         ..coverLocalPath = next.coverLocalPath;
+      await BookAssetCleanup(_bookDao).replacedCover(previous, next);
       AppEventBus().fire(AppEventBus.upBookshelf);
       notifyListeners();
       return BookDetailOperationResult.success('封面已更新');
@@ -1523,16 +1536,19 @@ class BookDetailProvider extends ChangeNotifier {
     if (notify) notifyListeners();
   }
 
-  Future<void> _storeDisplayCover() async {
+  Future<void> _storeDisplayCover({Book? replaced}) async {
     try {
       final book = _book;
       await _coverStorage.ensureDisplayCoverStored(book);
       // 下載的途中本地書換到新檔案：封面存進了舊的資料夾，照新位置再存一次。
       if (book.isLocal && _book.bookUrl != book.bookUrl) {
-        return await _storeDisplayCover();
+        return await _storeDisplayCover(replaced: replaced);
       }
       // 封面下載完才寫：只補封面檔的位置，這段期間換了封面或移出書架就不寫。
       await _bookDao.saveStoredCover(_book);
+      if (replaced != null) {
+        await BookAssetCleanup(_bookDao).replacedCover(replaced, _book);
+      }
       _announceCover();
       if (hasReadyWorld) notifyListeners();
     } catch (error) {

@@ -47,6 +47,9 @@ class BookAssetReferences {
 
   void _add(String? value) {
     if (value == null || value.isEmpty) return;
+    if (value.startsWith('local://')) {
+      value = value.substring('local://'.length);
+    }
     if (value.startsWith('file:')) {
       try {
         value = Uri.parse(value).toFilePath();
