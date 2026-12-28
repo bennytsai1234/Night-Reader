@@ -237,7 +237,7 @@ final class TouchTrack {
   /// 停住才放開的不算。
   int sinceMove(int frame) {
     if (_time(rest.first) - _movedAt >= _stillLimit) return 0;
-    return math.max(0, frame - _latency - _path.last.$1);
+    return math.max(0, frame - _latency - _movedAt);
   }
 
   /// 直接走到最後的位置。

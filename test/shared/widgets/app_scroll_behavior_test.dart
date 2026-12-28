@@ -237,6 +237,23 @@ void main() {
       }, variant: TargetPlatformVariant.mobile());
     }
 
+    testWidgets('放開前系統又送了一次同樣的位置', (tester) async {
+      for (var phase = 0; phase < 8; phase++) {
+        final path = await fling(
+          tester,
+          phase: phase,
+          still: 9000,
+          repeat: true,
+        );
+        // 重複的位置讓滑行起步慢一點，但不能先短一格又變長。
+        for (var i = 20; i < 50; i++) {
+          final step = path[i] - path[i - 1];
+          final next = path[i + 1] - path[i];
+          expect(step, greaterThan(next * .98), reason: '相位 $phase，第 $i 格');
+        }
+      }
+    });
+
     testWidgets('條漫', (tester) async {
       for (var phase = 0; phase < 8; phase++) {
         final position = await openComic(tester);
