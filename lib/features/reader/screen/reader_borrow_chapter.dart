@@ -9,7 +9,7 @@ import 'package:night_reader/features/reader/screen/reader_controller_host.dart'
 
 /// 閱讀器的單章借源（ADR 0080）：打開借源面板，借好第幾章由呼叫端換上畫面
 /// （[show] 的 `apply`：目前這一章重排、開書失敗的重開、跳章取不到的跳過去），
-/// 換好了才提示借自哪個書源。「更多」選單、開書失敗的按鈕列與跳章取不到的
+/// 換好了才提示借自哪個書源。「進階」選單、開書失敗的按鈕列與跳章取不到的
 /// 提示都開它。
 final class ReaderBorrowChapter {
   ReaderBorrowChapter({

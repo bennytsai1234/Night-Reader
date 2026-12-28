@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 
+import '../../theme/app_style.dart';
 import '../../theme/app_tokens.dart';
 
 import 'launch_entrance.dart';
@@ -110,6 +111,16 @@ class Skeleton extends StatefulWidget {
     return tint(
       theme.colorScheme.onSurface,
       dark: theme.brightness == Brightness.dark,
+      strength: SkeletonLook.of(context).strength,
+    );
+  }
+
+  /// 閱讀紙上的佔位底色：照正文字色（正文可以另選風格），不照介面的。
+  static Color readerColorOf(BuildContext context) {
+    final palette = StylePalette.of(context);
+    return tint(
+      palette.readerText,
+      dark: palette.brightness == Brightness.dark,
       strength: SkeletonLook.of(context).strength,
     );
   }

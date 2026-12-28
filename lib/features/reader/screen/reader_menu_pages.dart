@@ -31,7 +31,7 @@ import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/core/storage/moved_chapters.dart';
 
-/// 從閱讀選單開出去的東西：「更多」選單、推一整頁設定、替換規則管理頁、
+/// 從閱讀選單開出去的東西：「進階」選單、推一整頁設定、替換規則管理頁、
 /// 書籍詳情，與從選單開的面板（排版、朗讀、替換規則）。推頁前等選單滑出
 /// 畫面、確認閱讀器仍在最上面；推上去的頁關掉後等返回動畫播完，才重讀設定、
 /// 把選單滑回來（ADR 0018）。
@@ -75,65 +75,54 @@ final class ReaderMenuPages {
     _host.menu,
   );
 
-  /// 「更多」正在查登入用的書源：第一次要讀資料庫，這段按鈕還點得到，連點
+  /// 「進階」正在查登入用的書源：第一次要讀資料庫，這段按鈕還點得到，連點
   /// 兩下會疊兩個選單。選單推上去之後點擊就落在選單上。
-  bool _lookingUpMore = false;
+  bool _lookingUpAdvanced = false;
 
-  Future<void> showMore() async {
-    if (_lookingUpMore) return;
+  Future<void> showAdvanced() async {
+    if (_lookingUpAdvanced) return;
     final isLocal = _book.isLocal;
-    _lookingUpMore = true;
+    _lookingUpAdvanced = true;
     final BookSource? loginSource;
     try {
       loginSource = await _remedy.loginSource();
     } finally {
-      _lookingUpMore = false;
+      _lookingUpAdvanced = false;
     }
     if (!_mounted()) return;
-    final action = await showAppActionSheet<_ReaderMoreAction>(
+    final action = await showAppActionSheet<_ReaderAdvancedAction>(
       context: _context(),
       // 本地書與沒有登入的書源用不到的項目灰著留在原位（ADR 0059）。
       actions: [
         AppSheetAction(
-          label: '書籤',
-          icon: Icons.bookmark_add_outlined,
-          value: _ReaderMoreAction.bookmark,
-          enabled: _host.bookmarks.available,
-        ),
-        const AppSheetAction(
-          label: '讀過的地圖',
-          icon: Icons.grid_view_rounded,
-          value: _ReaderMoreAction.bookMap,
-        ),
-        AppSheetAction(
           label: '換源',
           icon: Icons.swap_horiz_rounded,
-          value: _ReaderMoreAction.changeSource,
+          value: _ReaderAdvancedAction.changeSource,
           enabled: !isLocal,
         ),
         AppSheetAction(
           label: '單章借源',
           icon: Icons.content_paste_go_rounded,
-          value: _ReaderMoreAction.borrowChapter,
+          value: _ReaderAdvancedAction.borrowChapter,
           enabled: !isLocal,
         ),
         AppSheetAction(
           label: '重新取得本章',
           icon: Icons.refresh_rounded,
-          value: _ReaderMoreAction.refetchChapter,
+          value: _ReaderAdvancedAction.refetchChapter,
           enabled: !isLocal,
         ),
         AppSheetAction(
           label: '重新分段',
           icon: Icons.wrap_text_rounded,
-          value: _ReaderMoreAction.reSegment,
+          value: _ReaderAdvancedAction.reSegment,
           selected: _host.book.getReSegment(),
         ),
         // 本地書的目錄照檔案的順序，灰掉。
         AppSheetAction(
           label: '反轉目錄',
           icon: Icons.swap_vert_rounded,
-          value: _ReaderMoreAction.reverseToc,
+          value: _ReaderAdvancedAction.reverseToc,
           enabled: !isLocal,
           selected: _host.book.getReverseToc(),
         ),
@@ -141,64 +130,73 @@ final class ReaderMenuPages {
         AppSheetAction(
           label: '設定編碼',
           icon: Icons.text_fields_rounded,
-          value: _ReaderMoreAction.charset,
+          value: _ReaderAdvancedAction.charset,
           enabled: _isLocalTxt,
         ),
         AppSheetAction(
           label: '登入',
           icon: Icons.login_rounded,
-          value: _ReaderMoreAction.login,
+          value: _ReaderAdvancedAction.login,
           enabled: loginSource != null,
+        ),
+        const AppSheetAction(
+          label: '讀過的地圖',
+          icon: Icons.grid_view_rounded,
+          value: _ReaderAdvancedAction.bookMap,
         ),
         const AppSheetAction(
           label: '書籍詳情',
           icon: Icons.info_outline_rounded,
-          value: _ReaderMoreAction.bookDetail,
+          value: _ReaderAdvancedAction.bookDetail,
+        ),
+        const AppSheetAction(
+          label: '閱讀偏好',
+          icon: Icons.tune_rounded,
+          value: _ReaderAdvancedAction.readingPreferences,
         ),
         const AppSheetAction(
           label: '全域系統設定',
           icon: Icons.settings_suggest_rounded,
-          value: _ReaderMoreAction.globalSettings,
+          value: _ReaderAdvancedAction.globalSettings,
         ),
       ],
     );
     if (!_mounted() || action == null) return;
     switch (action) {
-      case _ReaderMoreAction.bookmark:
+      case _ReaderAdvancedAction.readingPreferences:
+        await openReadingPreferences();
+      case _ReaderAdvancedAction.changeSource:
         _host.menu.dismissControls();
-        await _coordinator.addBookmarkAtTop();
-      case _ReaderMoreAction.bookMap:
+        await _changeSource.show();
+      case _ReaderAdvancedAction.borrowChapter:
+        _host.menu.dismissControls();
+        await _remedy.borrowCurrentChapter();
+      case _ReaderAdvancedAction.refetchChapter:
+        _host.menu.dismissControls();
+        await _remedy.refetchCurrentChapter();
+      case _ReaderAdvancedAction.reSegment:
+        _host.menu.dismissControls();
+        await _toggleReSegment();
+      case _ReaderAdvancedAction.reverseToc:
+        _host.menu.dismissControls();
+        await _toggleReverseToc();
+      case _ReaderAdvancedAction.charset:
+        _host.menu.dismissControls();
+        await _changeCharset();
+      case _ReaderAdvancedAction.login:
+        if (loginSource != null) {
+          await _remedy.login(loginSource, ticket: _departMenu());
+        }
+      case _ReaderAdvancedAction.bookMap:
         final ticket = _departMenu();
         final gone = await ticket.menusGone;
         if (!_mounted()) return;
         if (!gone || !ticket.canDepart || !_openBookMap()) {
           _host.releaseAutoPage();
         }
-      case _ReaderMoreAction.changeSource:
-        _host.menu.dismissControls();
-        await _changeSource.show();
-      case _ReaderMoreAction.borrowChapter:
-        _host.menu.dismissControls();
-        await _remedy.borrowCurrentChapter();
-      case _ReaderMoreAction.refetchChapter:
-        _host.menu.dismissControls();
-        await _remedy.refetchCurrentChapter();
-      case _ReaderMoreAction.reSegment:
-        _host.menu.dismissControls();
-        await _toggleReSegment();
-      case _ReaderMoreAction.reverseToc:
-        _host.menu.dismissControls();
-        await _toggleReverseToc();
-      case _ReaderMoreAction.charset:
-        _host.menu.dismissControls();
-        await _changeCharset();
-      case _ReaderMoreAction.login:
-        if (loginSource != null) {
-          await _remedy.login(loginSource, ticket: _departMenu());
-        }
-      case _ReaderMoreAction.bookDetail:
+      case _ReaderAdvancedAction.bookDetail:
         await showBookDetail();
-      case _ReaderMoreAction.globalSettings:
+      case _ReaderAdvancedAction.globalSettings:
         final pushed = await _pushOverMenu(
           _departMenu(),
           MaterialPageRoute<void>(builder: (_) => const SettingsPage()),
@@ -229,7 +227,7 @@ final class ReaderMenuPages {
   bool get _isLocalTxt =>
       _book.isLocal && localBookExtensionFromPath(_book.bookUrl) == 'txt';
 
-  /// 下方選單的「進階」：自動翻頁、繁簡、點擊區域、音量鍵這些不常邊讀邊
+  /// 「進階」的「閱讀偏好」：自動翻頁、繁簡、點擊區域、音量鍵這些不常邊讀邊
   /// 調的設定只在「閱讀偏好」一個地方（ADR 0030），不另開一個內容相同的
   /// 面板。和全域系統設定一樣等返回動畫播完才重讀設定（ADR 0018）。
   Future<void> openReadingPreferences() =>
@@ -303,7 +301,7 @@ final class ReaderMenuPages {
     }
   }
 
-  /// 「更多」的「重新分段」：切換這本書的開關、存起來，照新的設定重載正文
+  /// 「進階」的「重新分段」：切換這本書的開關、存起來，照新的設定重載正文
   /// （ADR 0078）；替換規則面板的同一個開關看的也是這本書的設定。
   Future<void> _toggleReSegment() async {
     final book = _host.book;
@@ -344,7 +342,7 @@ final class ReaderMenuPages {
     }
   }
 
-  /// 「更多」的「反轉目錄」：這本書存著的目錄整個翻過來、之後抓的也照翻
+  /// 「進階」的「反轉目錄」：這本書存著的目錄整個翻過來、之後抓的也照翻
   /// （[BookTocReverser]，同 Legado 的「反轉目錄」）。進度、書籤、標註跟著
   /// 同一章；照翻過來的目錄重開閱讀器，停在同一個位置（同「設定編碼」）。
   Future<void> _toggleReverseToc() async {
@@ -391,7 +389,7 @@ final class ReaderMenuPages {
     ),
   );
 
-  /// 「更多」的「設定編碼」（L6，只有本地 TXT）：照選的編碼重新解碼、重新
+  /// 「進階」的「設定編碼」（L6，只有本地 TXT）：照選的編碼重新解碼、重新
   /// 分章，閱讀進度與書籤留在同一章，再用新的章節重開這本書。
   Future<void> _changeCharset() async {
     final picked = await showAppActionSheet<String>(
@@ -619,9 +617,7 @@ Future<({int index, List<BookChapter>? latest})?> resolveDetailChapter({
   return (index: latestIndex, latest: latest);
 }
 
-enum _ReaderMoreAction {
-  bookmark,
-  bookMap,
+enum _ReaderAdvancedAction {
   changeSource,
   borrowChapter,
   refetchChapter,
@@ -629,6 +625,8 @@ enum _ReaderMoreAction {
   reverseToc,
   charset,
   login,
+  bookMap,
   bookDetail,
+  readingPreferences,
   globalSettings,
 }

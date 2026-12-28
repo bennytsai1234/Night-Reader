@@ -46,6 +46,7 @@ import 'text/text_preprocessor.dart';
 import 'view/admission_controller.dart';
 import 'view/reader_scroll_controller.dart';
 import 'view/reader_scroll_view.dart';
+import 'view/repeated_line_fade.dart';
 import 'view/viewport_commands.dart';
 
 import 'package:night_reader/core/chinese/ui_language.dart';
@@ -81,6 +82,7 @@ class ReaderTextView extends StatefulWidget {
     this.enableDiskCache = true,
     this.paragraphCacheCapacity = ParagraphCache.defaultCapacity,
     this.pageTurnOverlap = 1,
+    this.fadeRepeatedLines = false,
     this.pageTurnDuration = AppMotion.readerPageTurnNormal,
     this.skeletonBreath,
   });
@@ -156,6 +158,7 @@ class ReaderTextView extends StatefulWidget {
 
   /// 翻頁時上一屏留在畫面上的行數，與捲過一屏要多久。
   final int pageTurnOverlap;
+  final bool fadeRepeatedLines;
   final Duration pageTurnDuration;
 
   @override
@@ -170,6 +173,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
     centerKey: const BlockKey(chapterIndex: 0, blockIndex: 0),
   );
   final BudgetGovernor _governor = BudgetGovernor();
+  late final _lineFade = RepeatedLineFade(vsync: this);
   final ReaderScrollPhysics _physics = const ReaderScrollPhysics();
   late ChapterTextWindow _chapterRepo;
   late final AdmissionController _admission;
@@ -349,7 +353,9 @@ class _ReaderTextViewState extends State<ReaderTextView>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _veil.reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    _veil.reduceMotion = reduceMotion;
+    if (reduceMotion) _lineFade.cancel();
     _veil.skeletonReveal = SkeletonReveal.of(context);
     _setPixelRatio(MediaQuery.devicePixelRatioOf(context));
   }
@@ -402,6 +408,9 @@ class _ReaderTextViewState extends State<ReaderTextView>
   @override
   void didUpdateWidget(covariant ReaderTextView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!widget.fadeRepeatedLines || widget.ttsHighlight != null) {
+      _lineFade.cancel();
+    }
     if (oldWidget.runtime != widget.runtime) {
       _unregisterRuntime(oldWidget.runtime);
       _chapterEventsSub?.cancel();
@@ -466,6 +475,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
     unawaited(_chapterRepo.dispose());
     _admission.dispose();
     _scrollController?.dispose();
+    _lineFade.dispose();
     _touch.dispose();
     _veil.dispose();
     super.dispose();
@@ -630,6 +640,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
   }
 
   void _invalidateMotion() {
+    _lineFade.cancel();
     _runtimeLocationRevision += 1;
     _viewportCommands.cancelPageWait();
   }
@@ -939,6 +950,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
       return false;
     }
     if (notification is ScrollUpdateNotification) {
+      _lineFade.cancel();
       // 拖動真的推動正文才算使用者接手捲動。正文上只有捲動手勢時，
       // 原生 Scrollable 連單純的點擊也會發出零位移的拖動開始。
       final byFinger = notification.dragDetails != null;
@@ -1376,6 +1388,15 @@ class _ReaderTextViewState extends State<ReaderTextView>
     runtime: () => widget.runtime,
     isResident: (chapter) => _chapterRepo.isResident(chapter),
     pageTurnOverlap: () => widget.pageTurnOverlap,
+    cancelLineFade: _lineFade.cancel,
+    onPageOverlap: (top, bottom) {
+      if (widget.fadeRepeatedLines &&
+          widget.pageTurnOverlap > 0 &&
+          widget.ttsHighlight == null &&
+          !MediaQuery.disableAnimationsOf(context)) {
+        _lineFade.show(_pipeline, _documentIndex, top, bottom);
+      }
+    },
     pageTurnDuration: () => widget.pageTurnDuration,
     captureOwner: _captureCommandOwner,
     userScrolling: () => _finger != _FingerScroll.none,
@@ -1683,6 +1704,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
         final visualContent = NotificationListener<ScrollNotification>(
           onNotification: _handleScrollNotification,
           child: ReaderScrollView(
+            lineFade: widget.fadeRepeatedLines ? _lineFade : null,
             centerKey: _centerKey,
             documentIndex: _documentIndex,
             namespace: _pipeline.namespace,

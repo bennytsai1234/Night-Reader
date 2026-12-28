@@ -46,6 +46,8 @@ import 'package:night_reader/features/reader/layout/reader_style_preferences.dar
 import 'package:night_reader/features/reader/screen/reader_page_shell.dart';
 import 'package:night_reader/features/reader/screen/reader_window_settings.dart';
 import 'package:night_reader/features/settings/settings_provider.dart';
+import 'package:night_reader/features/settings/theme_settings_provider.dart';
+import 'package:night_reader/features/reader/text_view/reader_text_colors.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
@@ -550,6 +552,7 @@ class _ReaderPageState extends State<ReaderPage>
           highlightColor: settings.highlightColor.resolve(palette),
           highlightStrength: settings.highlightStrength,
           pageTurnOverlap: settings.pageTurnOverlap,
+          fadeRepeatedLines: settings.fadeRepeatedLines,
           pageTurnDuration: settings.pageTurnSpeed.duration,
           contentSettingsGeneration: settings.contentSettingsGeneration,
           ttsPlaying: _host.tts?.isPlaying ?? false,
@@ -640,14 +643,19 @@ class _ReaderPageState extends State<ReaderPage>
         },
         onExitIntent: _handleExitIntent,
         onSystemBack: _handleSystemBack,
-        onMore: () => unawaited(_menuPages.showMore()),
+        onAddBookmark: _host.bookmarks.available
+            ? () {
+                menu.dismissControls();
+                unawaited(_coordinator.addBookmarkAtTop());
+              }
+            : null,
         onOpenDrawer: _openChapters,
         onTts: () => _menuPages.openPanel(_menuPages.showTts),
         onTimedTts: () => unawaited(_host.tts?.toggleTimed()),
         onInterface: () => _menuPages.openPanel(
           () => ReaderSettingsSheets.showInterfaceSettings(context, settings),
         ),
-        onSettings: () => unawaited(_menuPages.openReadingPreferences()),
+        onAdvanced: () => unawaited(_menuPages.showAdvanced()),
         onAutoPage: _coordinator.toggleAutoPage,
         onToggleDayNight: _toggleDayNight,
         onReplaceRule: () =>
@@ -775,7 +783,8 @@ class _ReaderPageState extends State<ReaderPage>
         _host.syncRuntimeConfiguration(runtime, size, style);
 
         final palette = StylePalette.of(context);
-        return Stack(
+        final theme = context.watch<ThemeSettingsProvider?>();
+        Widget content(Color color) => Stack(
           fit: StackFit.expand,
           // 正文會畫出這一區，由閱讀頁框架裁切（見 ReaderTextView）。
           clipBehavior: Clip.none,
@@ -784,7 +793,7 @@ class _ReaderPageState extends State<ReaderPage>
               skeletonBreath: _skeletonBreath,
               runtime: runtime,
               backgroundColor: palette.readerBackground,
-              textColor: palette.readerText,
+              textColor: color,
               style: style,
               viewportController: _host.viewportController,
               ttsHighlight: signals.ttsHighlight,
@@ -823,9 +832,22 @@ class _ReaderPageState extends State<ReaderPage>
               bookUrl: widget.book.bookUrl,
               skeletonPages: _host.dependencies.skeletonPages,
               pageTurnOverlap: signals.pageTurnOverlap,
+              fadeRepeatedLines:
+                  signals.fadeRepeatedLines &&
+                  !signals.autoPaging &&
+                  !signals.ttsPlaying,
               pageTurnDuration: signals.pageTurnDuration,
             ),
           ],
+        );
+
+        return ReaderTextColors(
+          palette: palette,
+          enabled: theme?.eveningText ?? false,
+          manualNight: theme?.manualTextNight,
+          playing: signals.ttsPlaying,
+          sentence: signals.ttsHighlight,
+          builder: content,
         );
       },
     );
@@ -1174,6 +1196,7 @@ typedef _ContentSignals = ({
   Color highlightColor,
   double highlightStrength,
   int pageTurnOverlap,
+  bool fadeRepeatedLines,
   Duration pageTurnDuration,
   int contentSettingsGeneration,
   bool ttsPlaying,

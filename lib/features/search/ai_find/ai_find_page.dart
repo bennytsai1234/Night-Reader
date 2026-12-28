@@ -57,6 +57,9 @@ const String aiFindCountKey = 'ai_find.count';
 /// 手機、不同步。
 const String aiFindDescriptionKey = 'ai_find.description';
 
+/// 下次找書沿用，和深度、本數一樣跟著手動備份，不另外同步。
+const String aiFindPreferenceKey = 'ai_find.preference';
+
 /// 搜尋頁的 ✦：有一次找書在跑、暫停中，或做完還沒看過結果時推回那一頁；
 /// 不然推開始前的頁面。[scope] 是搜尋頁
 /// 現在的範圍（ADR 0060：照搜尋頁的範圍膠囊）：從「在此書源中搜尋」進來的
@@ -123,6 +126,7 @@ class AiFindPage extends StatefulWidget {
     required AiFindDepth depth,
     required int count,
     required List<String> avoid,
+    required String preference,
     required AiService service,
     required SearchScope scope,
   })?
@@ -138,6 +142,7 @@ class _AiFindPageState extends State<AiFindPage> {
   AiFindDepth _depth = AiFindDepth.normal;
   int _count = aiFindDefaultCount;
   List<String> _avoid = const [];
+  String _preference = '';
   AiService? _service;
   bool _starting = false;
 
@@ -185,6 +190,7 @@ class _AiFindPageState extends State<AiFindPage> {
         aiFindMaxCount,
       );
       _avoid = AiFindAvoid.read(prefs);
+      _preference = prefs.getString(aiFindPreferenceKey) ?? '';
       _service = service;
     });
   }
@@ -277,6 +283,7 @@ class _AiFindPageState extends State<AiFindPage> {
         depth: _depth,
         count: _count,
         avoid: AiFindAvoid.read(prefs),
+        preference: prefs.getString(aiFindPreferenceKey) ?? '',
         service: service,
         scope: scope,
       );
@@ -324,7 +331,51 @@ class _AiFindPageState extends State<AiFindPage> {
       await _askForService();
       return;
     }
-    await run.resume();
+    await run.resume(confirmChange: _confirmServiceChange);
+  }
+
+  Future<bool> _confirmServiceChange(String label) async {
+    if (!mounted) return false;
+    return showAppConfirm(
+      context: context,
+      title: '確認接續的 AI 服務',
+      message: '目前的服務或模型有變，或無法核對先前的設定。繼續會把先前的對話、查過的書和讀過的片段送到 $label。',
+      confirmLabel: '繼續',
+    );
+  }
+
+  Future<void> _followUp(AiFindRun run) async {
+    if (_starting || !run.isFinished) return;
+    setState(() => _starting = true);
+    try {
+      final text = await showAppPrompt(
+        context: context,
+        title: '補充條件',
+        hintText: '例如：保留第二本，其他改找已完結的',
+        maxLines: 4,
+        submitLabel: '接著找',
+      );
+      if (!mounted || text == null || text.isEmpty) return;
+      final service = await widget.settings.findService();
+      if (!mounted) return;
+      if (service == null) {
+        await _askForService();
+        return;
+      }
+      final began = await run.followUp(
+        text,
+        confirmChange: _confirmServiceChange,
+      );
+      if (!mounted) return;
+      if (began) {
+        _historyOpen = false;
+        _passedOpen = false;
+      } else if (!backgroundWorkIdle()) {
+        _say('有其他工作進行中，請稍後再試');
+      }
+    } finally {
+      if (mounted) setState(() => _starting = false);
+    }
   }
 
   static AiFindRun _defaultRun({
@@ -332,6 +383,7 @@ class _AiFindPageState extends State<AiFindPage> {
     required AiFindDepth depth,
     required int count,
     required List<String> avoid,
+    required String preference,
     required AiService service,
     required SearchScope scope,
   }) => AiFindRun(
@@ -341,7 +393,8 @@ class _AiFindPageState extends State<AiFindPage> {
       count: count,
       avoid: avoid,
       library: AppAiFindLibrary(scope: scope),
-      ask: AiFindSession.askService(service),
+      preference: preference,
+      service: service,
       serviceLabel: aiFindServiceLabel(service),
       scope: scope.toString(),
     ),
@@ -372,6 +425,25 @@ class _AiFindPageState extends State<AiFindPage> {
       },
     );
     if (typed != null && mounted) setState(() => _count = int.parse(typed));
+  }
+
+  Future<void> _editPreference() async {
+    final text = await showAppPrompt(
+      context: context,
+      title: '找書偏好',
+      hintText: '例如：喜歡群像、節奏明快',
+      initialText: _preference,
+      maxLines: 4,
+      allowEmpty: true,
+    );
+    if (text == null) return;
+    final prefs = await _prefs();
+    if (text.isEmpty) {
+      await prefs.remove(aiFindPreferenceKey);
+    } else {
+      await prefs.setString(aiFindPreferenceKey, text);
+    }
+    if (mounted) setState(() => _preference = text);
   }
 
   /// 「不想看的」清單頁；回來時照改過的清單更新那一列。
@@ -503,6 +575,12 @@ class _AiFindPageState extends State<AiFindPage> {
           onTap: () => unawaited(_pickCount()),
         ),
         GroupedRow(
+          title: '找書偏好',
+          value: _preference.isEmpty ? '未設定' : _preference,
+          translateValue: _preference.isEmpty,
+          onTap: () => unawaited(_editPreference()),
+        ),
+        GroupedRow(
           title: '不想看的',
           value: aiFindAvoidSummary(_avoid),
           onTap: () => unawaited(_openAvoid()),
@@ -560,6 +638,8 @@ class _AiFindPageState extends State<AiFindPage> {
             GroupedRow(
               leading: aiInfoIcon(context, Icons.pause_circle_rounded),
               title: '已暫停',
+              subtitle: session.interrupted ? 'AI 服務中斷，請稍後繼續或檢查服務設定' : null,
+              maxSubtitleLines: 3,
               showChevron: false,
             )
           else
@@ -671,6 +751,12 @@ class _AiFindPageState extends State<AiFindPage> {
       if (finished)
         GroupedSection(
           children: [
+            if (_run case final run? when run.session.canFollowUp)
+              GroupedRow(
+                title: '補充條件',
+                enabled: run.isFinished && !_starting && backgroundWorkIdle(),
+                onTap: () => unawaited(_followUp(run)),
+              ),
             GroupedRow(
               title: '完成',
               accent: true,

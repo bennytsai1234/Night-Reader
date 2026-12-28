@@ -54,7 +54,9 @@ class ReaderTopMenu extends StatelessWidget {
     required this.navigation,
     required this.originName,
     required this.onBack,
-    required this.onMore,
+    required this.onAction,
+    this.actionIcon = Icons.more_horiz_rounded,
+    this.actionLabel = '更多',
     this.onOpenOrigin,
     this.horizontalInset = AppGrouped.margin,
     this.topInset,
@@ -74,7 +76,11 @@ class ReaderTopMenu extends StatelessWidget {
   final ReaderChapterNavigationState navigation;
   final String originName;
   final VoidCallback onBack;
-  final VoidCallback onMore;
+
+  /// 小說直接加書籤，漫畫保留「更多」。
+  final VoidCallback? onAction;
+  final IconData actionIcon;
+  final String actionLabel;
 
   /// 點書源膠囊：用瀏覽器開這一章的網頁；null（本地書）時膠囊不能點。
   final VoidCallback? onOpenOrigin;
@@ -151,11 +157,11 @@ class ReaderTopMenu extends StatelessWidget {
         ),
         const SizedBox(width: AppSpacing.sm),
         GlassIconButton(
-          icon: Icons.more_horiz_rounded,
-          tooltip: '更多',
+          icon: actionIcon,
+          tooltip: actionLabel,
           tint: tint,
           color: menuStyle.foreground,
-          onPressed: onMore,
+          onPressed: onAction,
         ),
       ],
     );

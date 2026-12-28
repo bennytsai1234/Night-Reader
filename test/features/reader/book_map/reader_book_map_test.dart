@@ -7,6 +7,7 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 
 import '../../../support/app_harness.dart';
 import '../../../support/navigation_budget.dart' show tearDownApp;
+import '../../../support/reader_menu.dart';
 import 'book_map_book.dart';
 
 (int, int) _reading(WidgetTester tester) {
@@ -191,8 +192,7 @@ void main() {
 
 Future<void> _openFromMenu(WidgetTester tester) async {
   await showReaderMenu(tester);
-  await tester.tap(find.byTooltip('更多').last);
-  await settle(tester, const Duration(milliseconds: 600));
+  await openReaderAdvanced(tester);
   await tester.tap(find.text('讀過的地圖'));
   await settle(tester, const Duration(milliseconds: 1600));
 }

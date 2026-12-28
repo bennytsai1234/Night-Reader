@@ -34,7 +34,8 @@ SkeletonLayout skeletonLayoutOf(WidgetTester tester, Finder skeleton) {
   return SkeletonLayout(
     marks: [
       for (final shape in shapes)
-        if (shape.fill == null) shape.rect.shift(origin),
+        if (shape.fill == null)
+          (shape.clip?.intersect(shape.rect) ?? shape.rect).shift(origin),
     ],
     cards: [
       for (final shape in shapes)
@@ -112,7 +113,9 @@ SkeletonLayout contentLayoutOf(WidgetTester tester, Finder content) {
             when decoration is BoxDecoration &&
                 (rect.width < width * 0.5 || rect.height <= _thinLine) &&
                 (decoration.color?.a ?? 0) > 0:
-          marks.add(rect);
+          // 左右捲動的一排切在邊上的那一格，只算看得到的部分。
+          final clipped = horizontallyClippedPaintRect(object, rect);
+          if (!clipped.isEmpty) marks.add(clipped);
           return;
         // 按鈕按下時的水波紋那一層看不到，不算。圖示按鈕的水波紋比按鈕的
         // 點擊範圍小一圈，所以看落不落在按鈕裡。

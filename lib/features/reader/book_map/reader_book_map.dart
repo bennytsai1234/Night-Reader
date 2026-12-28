@@ -12,6 +12,7 @@ import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/book/book_extensions.dart';
+import 'package:night_reader/core/models/book/toc_volumes.dart';
 import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
 import 'package:night_reader/features/reader/book_map/book_map_camera.dart';
 import 'package:night_reader/features/reader/book_map/book_map_ink.dart';
@@ -29,11 +30,13 @@ import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart'
     show PumpState;
 import 'package:night_reader/features/reader/text_view/pump/budget_governor.dart';
+import 'package:night_reader/features/settings/settings_provider.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
+import 'package:provider/provider.dart';
 
 /// 閱讀頁用來打開地圖、知道它開著沒有、按返回時收起它。
 class ReaderBookMapController {
@@ -331,7 +334,7 @@ class _ReaderBookMapState extends State<ReaderBookMap>
       outlines: outlines,
       ink: ink,
       trace: BookMapTrace(widget.host.readTrace.of),
-      titleOf: (index) => ChineseDisplay.convert(runtime.titleFor(index)),
+      titleOf: _titlesOf(runtime, chapter),
       missingLabel: context.ui('未下載'),
       textDirection: Directionality.of(context),
       textScaler: MediaQuery.textScalerOf(context),
@@ -356,6 +359,17 @@ class _ReaderBookMapState extends State<ReaderBookMap>
     _pagePose = _poseOf(_here);
     _camera = _pagePose;
     unawaited(_markStored(runtime, scene));
+  }
+
+  /// 每一章在地圖上寫什麼；「隱藏未讀章名」開著時，後面的章只寫章號，和目錄
+  /// 一樣。
+  String Function(int chapter) _titlesOf(ReaderRuntime runtime, int reading) {
+    final hide =
+        context.read<SettingsProvider?>()?.hideUnreadChapterTitles ?? false;
+    final volumes = hide ? TocVolumes(runtime.chapters) : null;
+    return (index) => ChineseDisplay.convert(
+      volumes?.hiddenTitle(index, reading) ?? runtime.titleFor(index),
+    );
   }
 
   /// 各章照正文大小大約多高：目前這一章照它的字數，其他章照開書時讀好的
