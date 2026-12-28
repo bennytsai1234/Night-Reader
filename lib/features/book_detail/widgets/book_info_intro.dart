@@ -61,12 +61,14 @@ class BookInfoDetails extends StatelessWidget implements GroupedSkeletonItem {
 
   /// 來源那一列右側的書源狀態（本地書沒有）。
   final Widget statusChip;
+  final Widget? mineScan;
   final VoidCallback? onShowSourceOptions;
 
   const BookInfoDetails({
     super.key,
     required this.book,
     required this.statusChip,
+    this.mineScan,
     this.onShowSourceOptions,
   });
 
@@ -139,6 +141,7 @@ class BookInfoDetails extends StatelessWidget implements GroupedSkeletonItem {
         if (wordCount.isNotEmpty) GroupedRow(title: '字數', value: wordCount),
         if (latest.isNotEmpty)
           GroupedRow(title: '最新章節', value: latest, translateValue: false),
+        ?mineScan,
       ],
     );
   }

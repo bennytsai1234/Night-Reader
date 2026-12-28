@@ -92,6 +92,24 @@ void main() {
     await GetIt.instance.reset();
   });
 
+  test('雷點清單隨設定備份與還原，清空後也能還原空清單', () async {
+    const key = PreferKey.readerMineWords;
+    final prefs = await SharedPreferences.getInstance();
+    addTearDown(() => prefs.remove(key));
+    for (final words in [
+      <String>['失憶', '背叛'],
+      <String>[],
+    ]) {
+      await prefs.setStringList(key, words);
+      final backup = await _backUp();
+      expect(backup.entry('config.json')[key], words);
+      await prefs.setStringList(key, ['舊詞']);
+      final result = await RestoreService().restoreFromZip(backup.zip);
+      expect(result.failedFiles, isEmpty);
+      expect(prefs.getStringList(key), words);
+    }
+  });
+
   test('大量可高度壓縮的離線正文分批備份，每章都讀得回來', () async {
     const url = 'https://backup.example/long';
     const origin = 'https://backup.example';

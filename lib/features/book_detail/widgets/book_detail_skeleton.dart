@@ -1,22 +1,26 @@
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/source/book_source_logic.dart';
+import 'package:night_reader/features/settings/settings_provider.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_text.dart';
+import 'package:provider/provider.dart';
 
 import 'book_info_intro.dart';
 import 'book_info_toc_bar.dart';
+import 'mine_scan_row.dart';
 
 /// 書籍詳情頁首以下的資訊分組、簡介與目錄標題的骨架。放在 [Skeleton] 底下
 /// 才會呼吸。
 ///
 /// 只畫書架上的書（[book]）上有依據的部分：分類、字數、最新章節照真正的文字
 /// 量（來源一列的書源名稱位置看書源狀態膠囊多寬，等資料，留白）；簡介有字才畫，沒有的話還不知道書源給不給，從那裡往下留白；
-/// 知道章數才畫目錄標題列。書源狀態的字與章名要等資料，留白。資料到了直接
-/// 照骨架換場換成內容，不先變形。
+/// 有雷點時小說多留掃雷那一列；知道章數才畫目錄標題列。書源狀態的字與章名
+/// 要等資料，留白。資料到了直接照骨架換場換成內容，不先變形。
 class BookDetailSkeleton extends StatelessWidget {
   const BookDetailSkeleton({super.key, required this.book});
 
@@ -32,6 +36,11 @@ class BookDetailSkeleton extends StatelessWidget {
   Widget build(BuildContext context) {
     final total = book.totalChapterNum;
     final intro = book.getShownIntro();
+    final hasMines =
+        book.bookKind == BookSourceKind.novel &&
+        context.select<SettingsProvider?, bool>(
+          (settings) => settings?.mineWords.isNotEmpty ?? false,
+        );
     return ExcludeSemantics(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -42,6 +51,7 @@ class BookDetailSkeleton extends StatelessWidget {
             BookInfoDetails(
               book: book.isLocal ? book : book.copyWith(originName: ''),
               statusChip: const SizedBox.shrink(),
+              mineScan: hasMines ? MineScanRow.scanning() : null,
             ),
           ),
           if (intro.isNotEmpty) ...[

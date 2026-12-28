@@ -226,6 +226,48 @@ void main() {
     );
   });
 
+  testWidgets('雷點清單從空白開始，能新增、修改、刪除、復原，全面同步保留原字', (tester) async {
+    await pumpHost(tester);
+    await tester.tap(find.text('開啟'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('雷點清單'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('雷點清單'));
+    await tester.pumpAndSettle();
+    final prefs = GetIt.instance<SharedPreferences>();
+    const key = PreferKey.readerMineWords;
+    expect(prefs.containsKey(key), isFalse);
+    Future<void> edit(String from, String word) async {
+      await tester.tap(find.text(from));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(EditableText), word);
+      await tester.pump();
+      await tester.tap(find.text('確定'));
+      await tester.pumpAndSettle();
+    }
+
+    await edit('新增', ' 失憶Ａ ');
+    expect(prefs.getStringList(key), ['失憶Ａ']);
+    await edit('失憶Ａ', '背叛');
+    final sync = SettingsSync(prefs: prefs);
+    final record = (await sync.local())[key]!;
+    expect(record.data['v'], ['背叛']);
+    await edit('背叛', '');
+    expect(prefs.getStringList(key), isEmpty);
+    await tester.tap(find.text('復原'));
+    await tester.pumpAndSettle();
+    expect(prefs.getStringList(key), ['背叛']);
+    await prefs.remove(key);
+    await sync.apply({key: record});
+    await tester.pumpAndSettle();
+    expect(prefs.getStringList(key), ['背叛']);
+    expect(find.text('背叛'), findsOneWidget);
+  });
+
   testWidgets('翻頁時淡化重複行預設關閉，開啟後重讀和同步都保留', (tester) async {
     await pumpHost(tester);
     await tester.tap(find.text('開啟'));
