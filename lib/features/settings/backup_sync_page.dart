@@ -23,6 +23,22 @@ import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/loading_spinner.dart';
 import 'package:share_plus/share_plus.dart';
 
+String _backupSection(String file) => switch (file) {
+  'bookshelf.json' || 'books.json' => '書架',
+  'bookSource.json' || 'bookSources.json' => '書源',
+  'replaceRule.json' || 'replaceRules.json' => '替換規則',
+  'bookGroup.json' || 'bookGroups.json' => '書架分組',
+  'bookmark.json' || 'bookmarks.json' => '書籤',
+  'highlight.json' => '標註',
+  'aiFind.json' => 'AI 找書紀錄',
+  'downloadTask.json' || 'downloadTasks.json' => '下載任務',
+  'readerChapterContent.json' || 'readerChapterContents.json' => '離線正文',
+  'readRecord.json' || 'readRecords.json' || 'readDay.json' => '閱讀統計',
+  'cache.json' || 'cookie.json' || 'cookieJar.json' => '登入資料',
+  'config.json' => '設定',
+  _ => '備份資料',
+};
+
 class BackupSyncPage extends StatefulWidget {
   const BackupSyncPage({super.key});
 
@@ -154,7 +170,14 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
                       '本地書的原檔按「同步本地書」才同步',
                     ],
                   ),
-                  (heading: '備份', items: ['備份檔含登入資料']),
+                  (
+                    heading: '備份',
+                    items: [
+                      '含書架、離線正文和登入資料，請妥善保管',
+                      '本地書原檔請另外保存或同步',
+                      '不含漫畫圖片、插圖、音訊和字型檔',
+                    ],
+                  ),
                 ],
               ),
             ],
@@ -167,6 +190,7 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
                   tint: AppTint.tea,
                 ),
                 title: '建立備份',
+                subtitle: '含登入資料，本地書原檔請另存',
                 enabled: !_isProcessing,
                 trailing: _running == _ArchiveAction.backup
                     ? const LoadingSpinner(size: 18, strokeWidth: 2)
@@ -243,7 +267,7 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
         await LaunchScreenThemeSync.prepareNextLaunch(navigator.context);
       }
       if (!mounted) return;
-      final failed = result.failedFiles.join('、');
+      final failed = result.failedFiles.map(_backupSection).toSet().join('、');
       final message = result.invalidArchive
           ? failureMessage('還原', '這不是可用的夜讀備份檔')
           : result.interrupted
@@ -253,7 +277,7 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
           : result.failedFiles.isEmpty
           ? '備份檔裡沒有可還原的資料'
           : result.restoredAny
-          ? failureMessage('匯入$failed', '部分資料已還原，重新啟動 App 後生效')
+          ? failureMessage('匯入$failed', '其餘重啟後生效')
           : failureMessage('還原', '$failed 無法匯入');
       AppNotice.of(context).show(message);
     } catch (e) {

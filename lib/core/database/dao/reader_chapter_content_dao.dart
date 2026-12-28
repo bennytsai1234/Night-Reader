@@ -67,6 +67,68 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
     return rows.map(_entryOf).toList();
   }
 
+  /// 備份只讀書架上同一書源的離線正文。先讀長度再分批取文，不把整個
+  /// 書架的正文一起搬出資料庫。用鍵往後翻，不受中途移出其他書影響。
+  Stream<List<ReaderChapterContentEntry>> readyBatches(
+    Map<String, String> shelfOrigins, {
+    required int batchBytes,
+  }) async* {
+    if (shelfOrigins.isEmpty) return;
+    String? after;
+    while (true) {
+      final sizes = await customSelect(
+        '''
+        SELECT contentKey, bookUrl, origin, octet_length(content) AS bytes
+        FROM reader_chapter_contents
+        WHERE status = ? ${after == null ? '' : 'AND contentKey > ?'}
+        ORDER BY contentKey LIMIT 256
+        ''',
+        variables: [
+          Variable.withInt(ReaderChapterContentStatus.ready.code),
+          if (after != null) Variable.withString(after),
+        ],
+        readsFrom: {readerChapterContents},
+      ).get();
+      if (sizes.isEmpty) return;
+      after = sizes.last.read<String>('contentKey');
+      final keys = <String>[];
+      var bytes = 0;
+      for (final row in sizes) {
+        if (shelfOrigins[row.read<String>('bookUrl')] !=
+            row.read<String>('origin')) {
+          continue;
+        }
+        final size = row.readNullable<int>('bytes') ?? 0;
+        if (keys.isNotEmpty && bytes + size > batchBytes) {
+          yield await _readyEntries(keys, shelfOrigins);
+          keys.clear();
+          bytes = 0;
+        }
+        keys.add(row.read<String>('contentKey'));
+        bytes += size;
+      }
+      if (keys.isNotEmpty) yield await _readyEntries(keys, shelfOrigins);
+      if (sizes.length < 256) return;
+    }
+  }
+
+  Future<List<ReaderChapterContentEntry>> _readyEntries(
+    List<String> keys,
+    Map<String, String> shelfOrigins,
+  ) async {
+    final rows =
+        await (select(readerChapterContents)..where(
+              (t) =>
+                  t.contentKey.isIn(keys) &
+                  t.status.equals(ReaderChapterContentStatus.ready.code),
+            ))
+            .get();
+    return [
+      for (final row in rows)
+        if (shelfOrigins[row.bookUrl] == row.origin) _entryOf(row),
+    ];
+  }
+
   Future<void> upsertEntry(ReaderChapterContentEntry entry) {
     return saveContent(
       contentKey: entry.contentKey,

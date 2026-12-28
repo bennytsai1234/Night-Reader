@@ -9,7 +9,9 @@ import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/core/storage/book_storage_service.dart';
 import 'package:night_reader/core/backup/book_import.dart';
 import 'package:night_reader/core/storage/bounded_zip_archive.dart';
+import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/core/backup/backup_service.dart';
+import 'package:night_reader/core/backup/chapter_backup.dart';
 import 'package:night_reader/core/backup/login_data_backup.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
@@ -43,7 +45,7 @@ import 'package:path/path.dart' as p;
 
 /// ZIP 裡的一個檔案：項目在壓縮檔裡的完整名字（可能在子資料夾裡）與只看
 /// 檔名的 [fileName]。
-typedef _BackupFile = ({String entryName, String fileName});
+typedef _BackupFile = ({String entryName, String fileName, int bytes});
 typedef _DecodedFile = ({String fileName, Object? decoded, Object? error});
 
 /// 第一階段讀到的東西：目錄、manifest，以及讀 manifest 用掉的位元組。
@@ -219,9 +221,19 @@ class RestoreService {
     final readStatsFiles = <_BackupFile>[];
     // 登入資料最後還原：認出書源變數要用這份備份裡的書源（ADR 0089），不受
     // ZIP 裡的檔案順序影響。
+    final chapterFiles = backup.files
+        .where((file) => ChapterBackup.names.contains(file.fileName))
+        .toList();
+    final grouped =
+        backup.manifest?.containsKey(ChapterBackup.manifestKey) == true ||
+        chapterFiles.any((file) => file.entryName.startsWith('chapters/'));
     final ordered = [
       for (final file in backup.files)
-        if (!LoginDataBackup.files.contains(file.fileName)) file,
+        if (!LoginDataBackup.files.contains(file.fileName) &&
+            !(grouped && ChapterBackup.names.contains(file.fileName)))
+          file,
+      // 清單宣告有正文但整組都不見，也要明確報告失敗。
+      if (grouped) (entryName: '', fileName: ChapterBackup.fileName, bytes: 0),
       for (final file in backup.files)
         if (LoginDataBackup.files.contains(file.fileName)) file,
     ];
@@ -240,6 +252,23 @@ class RestoreService {
       // 不還原設定時連讀都不讀，設定檔壞了也不算失敗。
       if (!restoreSettings && fileName == _settingsFile) continue;
       try {
+        if (grouped && fileName == ChapterBackup.fileName) {
+          await _restoreChapters(
+            reader.chapterParts(
+              backup.manifest?[ChapterBackup.manifestKey],
+              chapterFiles,
+            ),
+          );
+          restoredAny = true;
+          continue;
+        }
+        if (!fromLegado &&
+            ChapterBackup.names.contains(fileName) &&
+            reader.shouldSplit(file)) {
+          await _restoreChapters(reader.splitChapters(file));
+          restoredAny = true;
+          continue;
+        }
         final decodedFile = await reader.read(file);
         if (decodedFile.error != null) throw decodedFile.error!;
         final decoded = decodedFile.decoded;
@@ -247,7 +276,7 @@ class RestoreService {
           if (decoded is! List<dynamic>) throw FormatException(fileName);
           final restored = await LoginDataBackup.restore(fileName, decoded);
           restoredAny = restoredAny || restored;
-        } else if (decoded is List<dynamic>) {
+        } else if (decoded is List<dynamic> && _listFiles.contains(fileName)) {
           final restored = await _importListData(
             fileName,
             decoded,
@@ -261,6 +290,8 @@ class RestoreService {
             TabBarLook.migrateBackup(decoded),
           );
           restoredAny = restoredAny || restored;
+        } else {
+          throw FormatException(fileName);
         }
       } on FileSystemException catch (e) {
         // 備份檔在還原途中被移走：直接中止，不讓剩下的檔案各失敗一次。已經
@@ -323,6 +354,21 @@ class RestoreService {
     );
   }
 
+  /// 一批讀完才解下一批，整組在同一筆交易裡寫入。少一段或最後一章
+  /// 寫不進去時，這台原有的正文不會只被換掉一半。
+  Future<void> _restoreChapters(Stream<List<dynamic>> parts) async {
+    await getIt<AppDatabase>().transaction(() async {
+      await for (final rows in parts) {
+        await _importItems(
+          ChapterBackup.fileName,
+          rows,
+          fromLegado: false,
+          tocDirections: const {},
+        );
+      }
+    });
+  }
+
   /// Legado 備份 ZIP 裡的檔（`Backup.kt` 的 `backupFileNames`，夜讀讀得懂的
   /// 那幾個）。
   static const Set<String> _legadoFiles = {
@@ -357,8 +403,7 @@ class RestoreService {
     'aiFind.json',
     'downloadTask.json',
     'downloadTasks.json',
-    'readerChapterContent.json',
-    'readerChapterContents.json',
+    ...ChapterBackup.names,
   };
 
   /// 設定：備份那台偏好設定裡的每一項（[BackupService.deviceOnlyKeys] 以外），
@@ -465,7 +510,11 @@ class RestoreService {
           }
           continue;
         }
-        backupFiles.add((entryName: file.name, fileName: fileName));
+        backupFiles.add((
+          entryName: file.name,
+          fileName: fileName,
+          bytes: file.declaredSize,
+        ));
       }
       return (
         manifest: manifest,
@@ -488,6 +537,7 @@ class RestoreService {
     ArchiveLimit limits,
     int usedBytes,
     Set<Object> countedEntries,
+    bool verify,
   ) async {
     final budget = ArchiveReadBudget(
       limits,
@@ -514,7 +564,9 @@ class RestoreService {
         if (entry == null) {
           throw FormatException('ZIP 裡沒有這個項目', file.entryName);
         }
-        decoded = jsonDecode(utf8.decode(entry.read(), allowMalformed: true));
+        decoded = jsonDecode(
+          utf8.decode(entry.read(verify: verify), allowMalformed: !verify),
+        );
       } on FileSystemException {
         rethrow;
       } catch (e) {
@@ -825,7 +877,77 @@ final class _BackupReader {
   int _usedBytes;
   Set<Object> _countedEntries = const {};
 
-  Future<_DecodedFile> read(_BackupFile file) async {
+  Stream<List<dynamic>> chapterParts(
+    Object? counts,
+    List<_BackupFile> files,
+  ) async* {
+    final expected = ChapterBackup.parts(
+      counts,
+      files.map((file) => file.entryName),
+    );
+    for (final file in files) {
+      final decoded = await read(file, verify: true);
+      if (decoded.error case final error?) throw error;
+      yield ChapterBackup.checked(decoded.decoded, expected[file.entryName]!);
+    }
+  }
+
+  bool shouldSplit(_BackupFile file) =>
+      file.bytes > _limits.maxEntryBytes ||
+      file.bytes > ChapterBackup.partBytes;
+
+  /// 只在還原舊版的大份正文時需要這個暫存。解開、核對整份成功才逐批寫回。
+  Stream<List<dynamic>> splitChapters(_BackupFile file) async* {
+    final parent = await AppStoragePaths.backupTempDir(ensureExists: true);
+    final folder = await parent.createTemp('restore-');
+    try {
+      final path = _path;
+      final limits = _limits;
+      final budget = ArchiveReadBudget(
+        limits,
+        usedBytes: _usedBytes,
+        countedEntries: _countedEntries,
+      );
+      final result = await Isolate.run(() async {
+        final archive = BoundedZipArchive.open(
+          path,
+          limits: limits,
+          budget: budget,
+        );
+        try {
+          final entry = archive.entry(file.entryName);
+          if (entry == null || entry.declaredSize != file.bytes) {
+            throw const FormatException('備份已變更');
+          }
+          final counts = await ChapterBackup.split(entry, folder, limits);
+          return (
+            counts: counts,
+            bytes: budget.bytes,
+            entries: budget.countedEntries,
+          );
+        } finally {
+          archive.close();
+        }
+      });
+      _usedBytes = result.bytes;
+      _countedEntries = result.entries;
+      for (final (index, count) in result.counts.indexed) {
+        final part = File(p.join(folder.path, ChapterBackup.partName(index)));
+        final decoded = await Isolate.run(
+          () => jsonDecode(part.readAsStringSync()),
+        );
+        yield ChapterBackup.checked(decoded, count);
+      }
+    } finally {
+      try {
+        await folder.delete(recursive: true);
+      } on FileSystemException catch (error) {
+        AppLog.w('還原暫存清理失敗：$error');
+      }
+    }
+  }
+
+  Future<_DecodedFile> read(_BackupFile file, {bool verify = false}) async {
     // 只帶資料進 isolate：`this` 和 App 的服務都送不過去。
     final path = _path;
     final limits = _limits;
@@ -838,6 +960,7 @@ final class _BackupReader {
         limits,
         usedBytes,
         countedEntries,
+        verify,
       ),
     );
     _usedBytes = result.bytesRead;

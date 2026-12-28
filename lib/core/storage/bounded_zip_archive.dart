@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart'
     show
         BZip2Decoder,
+        getCrc32,
         InputFileStream,
         InputStream,
         OutputMemoryStream,
@@ -460,8 +461,67 @@ final class BoundedZipEntry {
   /// 目錄裡記的解開後大小（可能是假的）。
   int get declaredSize => _header.uncompressedSize;
 
+  /// 舊備份曾把整個書架的正文放在一個項目。只給能逐筆切開、每筆另查
+  /// 單項上限的讀取端用。先保留整包額度，實際輸出超過宣告時立刻中止；
+  /// 全部讀完並核對長度與 CRC 後，呼叫端才能採用任何一筆。
+  Stream<Uint8List> verifiedRecordStream() async* {
+    final file = _header.file;
+    if (file == null ||
+        _header.generalPurposeBitFlag & 1 != 0 ||
+        !const {0, 8}.contains(_header.compressionMethod)) {
+      throw FormatException('無法分段讀取 ZIP 項目', name);
+    }
+    _archive.checkDeclaredTotal();
+    _archive.checkExpansion();
+    _archive._budget.count(
+      (_archive._path, _header.localHeaderOffset),
+      name,
+      declaredSize,
+    );
+
+    Stream<List<int>> raw() async* {
+      final input = file.getStream(decompress: false)..setPosition(0);
+      var read = 0;
+      while (!input.isEOS) {
+        final part = input.readBytes(64 * 1024).toUint8List();
+        read += part.length;
+        if (part.isEmpty || read > _header.compressedSize) {
+          throw FormatException('ZIP 項目資料長度不符', name);
+        }
+        yield part;
+      }
+      if (read != _header.compressedSize) {
+        throw FormatException('ZIP 項目資料不完整', name);
+      }
+    }
+
+    final stream = _header.compressionMethod == 0
+        ? raw()
+        : ZLibCodec(raw: true).decoder.bind(raw());
+    var length = 0;
+    var crc = 0;
+    await for (final part in stream) {
+      length += part.length;
+      if (length > declaredSize) {
+        throw FormatException('ZIP 項目超過宣告大小', name);
+      }
+      crc = getCrc32(part, crc);
+      yield part is Uint8List ? part : Uint8List.fromList(part);
+    }
+    if (length != declaredSize || crc != _header.crc32) {
+      throw FormatException('ZIP 項目內容與目錄不符', name);
+    }
+  }
+
   /// 解開這一個；上限見 [BoundedZipArchive.read]。
-  Uint8List read() => _archive._read(this);
+  Uint8List read({bool verify = false}) {
+    final bytes = _archive._read(this);
+    if (verify &&
+        (bytes.length != declaredSize || getCrc32(bytes) != _header.crc32)) {
+      throw FormatException('ZIP 項目內容與目錄不符', name);
+    }
+    return bytes;
+  }
 }
 
 /// bzip2 解碼器的輸出：邊寫邊數，超過上限就丟 [ArchiveLimitException]。
