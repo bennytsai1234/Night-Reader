@@ -245,6 +245,8 @@ class ReadRecordDao extends DatabaseAccessor<AppDatabase>
     await delete(readRecords).go();
     await delete(readDays).go();
     await delete(attachedDatabase.readBookPrints).go();
+    await delete(attachedDatabase.chapterTraces).go();
+    await delete(attachedDatabase.returnPlaces).go();
   });
 
   Future<List<ReadRecord>> getAllShow() {

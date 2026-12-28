@@ -11,6 +11,7 @@ import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
+import 'package:night_reader/core/database/dao/chapter_trace_dao.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/database/dao/read_record_dao.dart';
 import 'package:night_reader/core/database/dao/search_book_dao.dart';
@@ -100,6 +101,7 @@ void main() {
         )
         ..registerSingleton<BookmarkDao>(BookmarkDao(db))
         ..registerSingleton<HighlightDao>(HighlightDao(db))
+        ..registerSingleton<ChapterTraceDao>(ChapterTraceDao(db))
         ..registerSingleton<ReadRecordDao>(ReadRecordDao(db))
         ..registerSingleton<BookDao>(BookDao(db))
         ..registerSingleton<ChapterDao>(ChapterDao(db));

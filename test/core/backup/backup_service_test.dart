@@ -21,6 +21,7 @@ import 'package:night_reader/core/database/dao/cookie_dao.dart';
 import 'package:night_reader/core/database/dao/download_dao.dart';
 import 'package:night_reader/core/database/dao/read_record_dao.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
+import 'package:night_reader/core/database/dao/chapter_trace_dao.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
@@ -80,6 +81,7 @@ void main() {
       ..registerSingleton<ReadRecordDao>(ReadRecordDao(db))
       ..registerSingleton<BookmarkDao>(BookmarkDao(db))
       ..registerSingleton<HighlightDao>(HighlightDao(db))
+      ..registerSingleton<ChapterTraceDao>(ChapterTraceDao(db))
       ..registerSingleton<AiFindDao>(AiFindDao(db))
       ..registerSingleton<ReadBookPrintDao>(ReadBookPrintDao(db))
       ..registerSingleton<ReaderChapterContentDao>(ReaderChapterContentDao(db))
@@ -227,6 +229,7 @@ void main() {
         'bookSource.json',
         'replaceRule.json',
         'bookGroup.json',
+        'chapterTrace.json',
         'downloadTask.json',
         'readerChapterContent.json',
         'readRecord.json',

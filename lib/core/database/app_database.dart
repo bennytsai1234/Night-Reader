@@ -19,7 +19,10 @@ import '../models/source/book_source.dart';
 import '../models/source/source_cache_keys.dart';
 import '../models/book/book_group.dart';
 import '../models/reading/bookmark.dart';
+import '../models/reading/chapter_trace.dart';
 import '../models/reading/highlight.dart';
+import '../models/reading/return_place.dart';
+import '../models/reading/text_ranges.dart';
 import '../models/cookie.dart';
 import '../models/reading/read_book_print.dart';
 import '../models/reading/read_record.dart';
@@ -30,6 +33,7 @@ import '../models/search/search_keyword.dart';
 import 'dao/ai_find_dao.dart';
 import 'dao/book_dao.dart';
 import 'dao/chapter_dao.dart';
+import 'dao/chapter_trace_dao.dart';
 import 'dao/book_source_dao.dart';
 import 'dao/book_group_dao.dart';
 import 'dao/bookmark_dao.dart';
@@ -67,6 +71,8 @@ part 'app_database.g.dart';
     Highlights,
     AiFindRecords,
     ReadBookPrints,
+    ChapterTraces,
+    ReturnPlaces,
   ],
   daos: [
     BookDao,
@@ -86,6 +92,7 @@ part 'app_database.g.dart';
     HighlightDao,
     AiFindDao,
     ReadBookPrintDao,
+    ChapterTraceDao,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -123,7 +130,7 @@ class AppDatabase extends _$AppDatabase {
   static final Completer<String?> _sharedFile = Completer<String?>();
 
   @override
-  int get schemaVersion => 27;
+  int get schemaVersion => 28;
 
   // 只屬於這台裝置，和書一起在交易中記下，不能跟著備份去別台手機刪檔。
   Future<void> _createBookMaintenance() async {
@@ -302,6 +309,12 @@ class AppDatabase extends _$AppDatabase {
         // （`recordShelfOpenings`）。
         await m.createTable(readBookPrints);
       }
+      if (from < 28) {
+        // 看過、聽過的地方與跳走前的位置（ADR 0105）。以前沒有記，從現在
+        // 開始累積；不從閱讀進度反推。
+        await m.createTable(chapterTraces);
+        await m.createTable(returnPlaces);
+      }
     },
     beforeOpen: (_) async {
       if (_separateConnection) return;
@@ -402,6 +415,37 @@ class AppDatabase extends _$AppDatabase {
         ]);
         changed++;
       }
+    }
+    return changed + await _cleanTraceAuthors();
+  }
+
+  /// 讀過的地方照書名加作者當鍵，不能只改欄位：乾淨的那個作者已經有紀錄時
+  /// 要合起來。升級到有這張表之前的版本時還沒有，不用清。
+  Future<int> _cleanTraceAuthors() async {
+    final hasTable = await customSelect(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' "
+      "AND name IN ('chapter_traces', 'return_places')",
+    ).get();
+    if (hasTable.length != 2) return 0;
+    final rows = await customSelect(
+      'SELECT bookName, bookAuthor FROM chapter_traces '
+      "WHERE bookAuthor LIKE '%作%者%' "
+      'UNION SELECT bookName, bookAuthor FROM return_places '
+      "WHERE bookAuthor LIKE '%作%者%'",
+    ).get();
+    var changed = 0;
+    for (final row in rows) {
+      final name = row.read<String>('bookName');
+      final author = row.read<String>('bookAuthor');
+      final clean = BookHelp.stripAuthorLabel(author);
+      if (clean == author) continue;
+      await chapterTraceDao.renameBook(
+        fromName: name,
+        fromAuthor: author,
+        toName: name,
+        toAuthor: clean,
+      );
+      changed++;
     }
     return changed;
   }

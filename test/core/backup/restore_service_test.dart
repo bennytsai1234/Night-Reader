@@ -32,8 +32,11 @@ import 'package:night_reader/core/models/source/source_cache_keys.dart';
 import 'package:night_reader/core/database/dao/download_dao.dart';
 import 'package:night_reader/core/database/dao/read_record_dao.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
+import 'package:night_reader/core/database/dao/chapter_trace_dao.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
+import 'package:night_reader/core/models/reading/chapter_trace.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
+import 'package:night_reader/core/models/reading/text_ranges.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
@@ -118,6 +121,7 @@ void main() {
       ..registerSingleton<ReadRecordDao>(ReadRecordDao(db))
       ..registerSingleton<BookmarkDao>(BookmarkDao(db))
       ..registerSingleton<HighlightDao>(HighlightDao(db))
+      ..registerSingleton<ChapterTraceDao>(ChapterTraceDao(db))
       ..registerSingleton<AiFindDao>(AiFindDao(db))
       ..registerSingleton<ReadBookPrintDao>(ReadBookPrintDao(db))
       ..registerSingleton<ReaderChapterContentDao>(ReaderChapterContentDao(db))
@@ -734,6 +738,34 @@ void main() {
         if (h.bookName == '舊書籤') h.id,
     ]);
   });
+
+  test(
+    'what has been read is restored on top of what this phone has',
+    () async {
+      final dao = ChapterTraceDao(db);
+      ChapterTrace trace(List<(int, int)> seen) => ChapterTrace(
+        bookName: '夜航',
+        bookAuthor: '某人',
+        chapterUrl: 'https://a.test/1',
+        textId: 't',
+        chapterTitle: '第一章',
+        chapterIndex: 0,
+        textLength: 100,
+        seen: TextRanges(seen),
+      );
+      await dao.save([
+        trace([(0, 10)]),
+      ]);
+      final zip = await writeZip('trace.zip', {
+        'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
+        'chapterTrace.json': jsonEncode([
+          trace([(50, 60)]).toJson(),
+        ]),
+      });
+      await RestoreService().restoreFromZip(zip);
+      expect((await dao.getAll()).single.seen.list, [(0, 10), (50, 60)]);
+    },
+  );
 
   test('highlights are restored with their color and style', () async {
     final zip = await writeZip('highlights.zip', {

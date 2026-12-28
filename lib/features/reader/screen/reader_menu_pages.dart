@@ -46,6 +46,7 @@ final class ReaderMenuPages {
     required this._coordinator,
     required this._remedy,
     required this._changeSource,
+    required this._openBookMap,
     required this._showNotice,
     required this._retire,
     required this._resume,
@@ -60,6 +61,9 @@ final class ReaderMenuPages {
   final ReaderPageCoordinator _coordinator;
   final ReaderSourceRemedy _remedy;
   final ReaderChangeSource _changeSource;
+
+  /// 打開讀過的地圖；正文還沒排好、開不了時傳回 false。
+  final bool Function() _openBookMap;
   final void Function(String message) _showNotice;
 
   /// 換目錄（改編碼）前讓舊閱讀器停止寫進度與正文，失敗時恢復。
@@ -136,6 +140,11 @@ final class ReaderMenuPages {
           enabled: loginSource != null,
         ),
         const AppSheetAction(
+          label: '讀過的地圖',
+          icon: Icons.grid_view_rounded,
+          value: _ReaderAdvancedAction.bookMap,
+        ),
+        const AppSheetAction(
           label: '書籍詳情',
           icon: Icons.info_outline_rounded,
           value: _ReaderAdvancedAction.bookDetail,
@@ -177,6 +186,13 @@ final class ReaderMenuPages {
       case _ReaderAdvancedAction.login:
         if (loginSource != null) {
           await _remedy.login(loginSource, ticket: _departMenu());
+        }
+      case _ReaderAdvancedAction.bookMap:
+        final ticket = _departMenu();
+        final gone = await ticket.menusGone;
+        if (!_mounted()) return;
+        if (!gone || !ticket.canDepart || !_openBookMap()) {
+          _host.releaseAutoPage();
         }
       case _ReaderAdvancedAction.bookDetail:
         await showBookDetail();
@@ -609,6 +625,7 @@ enum _ReaderAdvancedAction {
   reverseToc,
   charset,
   login,
+  bookMap,
   bookDetail,
   readingPreferences,
   globalSettings,

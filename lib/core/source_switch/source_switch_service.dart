@@ -630,6 +630,13 @@ class SourceSwitchService {
             toName: migratedBook.name,
             toAuthor: migratedBook.author,
           );
+          // 讀過的地方不必先對章：閱讀器打開新目錄時照章名與每一段的字去認。
+          await db.chapterTraceDao.renameBook(
+            fromName: oldBook.name,
+            fromAuthor: oldBook.author,
+            toName: migratedBook.name,
+            toAuthor: migratedBook.author,
+          );
         }
 
         final targetChapter = prepared.targetChapter;

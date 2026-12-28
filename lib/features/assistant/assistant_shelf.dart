@@ -73,7 +73,7 @@ final class AssistantShelf {
         'reader_${action.name}',
         action == ReaderStartAction.bookmark
             ? '打開小說，在上次讀到的位置加入書籤'
-            : '打開小說的進階選單',
+            : '打開小說的進階選單。重刷無法復原，請讀者自行進入「讀過的地圖」按「重刷」並確認，助手不能代按。',
         _novel,
         (args) => _reader(args, action),
         optional: const {'author'},

@@ -354,7 +354,9 @@ void main() {
     expect(runtime.pendingLocation, target);
     expect(runtime.state.hasStableWorld, isTrue);
     content.complete(chapters[3].content);
-    await Future.wait([jump, presentation]);
+    await presentation;
+    expect(await jump, isTrue, reason: '重排接手跳章後仍要回報成功及寫入進度');
+    expect(runtime.state.committedLocation, target);
 
     expect(runtime.state.lifecycle, ReaderLifecycle.ready);
     expect(runtime.state.visibleLocation, target);
@@ -1450,7 +1452,8 @@ void main() {
       targetContent.completeError(
         const ReaderContentUnavailableException('目標章節暫時無法取得'),
       );
-      await jump;
+      expect(await jump, isFalse);
+      expect(runtime.state.committedLocation.chapterIndex, 0);
       for (var frame = 0; frame < 4; frame++) {
         await tester.pump();
       }

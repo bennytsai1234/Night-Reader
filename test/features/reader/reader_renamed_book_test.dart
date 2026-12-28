@@ -7,12 +7,14 @@ import 'package:night_reader/core/models/reading/read_record.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/reading/read_book_print.dart';
 import 'package:night_reader/core/read_books/opening_print.dart';
+import 'package:night_reader/features/reader/screen/reader_page.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 
 import '../../support/app_harness.dart';
 import '../../support/chinese_dictionary.dart';
 import '../../support/navigation_budget.dart';
 import '../../support/novel_text.dart';
+import '../../support/reader_menu.dart';
 
 /// 打開以前用別的書名看過的小說：正文出來之後用底部提示寫出當時的書名，
 /// 按過「知道了」就不再提（ADR 0103）。
@@ -102,6 +104,50 @@ void main() {
     await tester.tapAt(tester.getCenter(find.byType(ReaderTextView)));
     await settle(tester, const Duration(seconds: 2));
     expect(notice, findsOneWidget);
+    await tearDownApp(tester);
+  });
+
+  testWidgets('讀過的地圖開著時不提，打開時收起提醒，收起地圖後再提', (tester) async {
+    await openBook(tester, waitForContent: true);
+    expect(notice, findsNothing);
+    Future<void> openMap() async {
+      await showReaderMenu(tester);
+      await openReaderAdvanced(tester);
+      await tester.tap(find.text('讀過的地圖'));
+      await settle(tester, const Duration(milliseconds: 1500));
+      expect(find.bySemanticsLabel('讀過的地圖'), findsOneWidget);
+    }
+
+    await openMap();
+    await tester.runAsync(() async {
+      final db = getIt<ReaderChapterContentDao>().attachedDatabase;
+      for (var i = 0; i < 5; i++) {
+        await db.customStatement(
+          'UPDATE reader_chapter_contents SET content = ? WHERE chapterIndex = ?',
+          [novelText(i), i],
+        );
+      }
+    });
+    await settle(tester, const Duration(seconds: 4));
+    expect(notice, findsNothing);
+    await tester.binding.handlePopRoute();
+    await settle(tester, const Duration(seconds: 3));
+    expect(notice, findsOneWidget);
+    // 提醒只需要當下判斷閱讀頁是否在最上層。之後從進階面板再開地圖，
+    // 面板蓋上或退下時不應連底下的閱讀頁都重建。
+    var rebuilds = 0;
+    final previous = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (element, builtOnce) {
+      previous?.call(element, builtOnce);
+      if (element.widget is ReaderPage) rebuilds++;
+    };
+    try {
+      await openMap();
+      expect(notice, findsNothing);
+      expect(rebuilds, 0);
+    } finally {
+      debugOnRebuildDirtyWidget = previous;
+    }
     await tearDownApp(tester);
   });
 

@@ -124,6 +124,7 @@ void main() {
         'reader_advanced': _menu(['進階']),
         'reader_preferences': _menu(['進階', '閱讀偏好']),
         'reader_info_item': _menu(['進階', '閱讀偏好', '頁首右側']),
+        'reader_book_map': _menu(['進階', '讀過的地圖']),
         'reader_change_source': _menu(['進階', '換源']),
         'reader_borrow': _menu(['進階', '單章借源']),
         'reader_rules': _menu(['替換規則']),

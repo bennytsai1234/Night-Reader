@@ -6,7 +6,10 @@ import '../../models/search/ai_find_record.dart';
 import '../../models/book/book.dart';
 import '../../models/reading/bookmark.dart';
 import '../../models/book/book_chapter.dart';
+import '../../models/reading/chapter_trace.dart';
 import '../../models/reading/highlight.dart';
+import '../../models/reading/return_place.dart';
+import '../../models/reading/text_ranges.dart';
 import '../../models/replace_rule.dart';
 import '../../models/source/book_source.dart';
 import '../../models/book/book_group.dart';
@@ -27,6 +30,15 @@ class EmptyStringConverter extends TypeConverter<String, String?> {
   String fromSql(String? fromDb) => fromDb ?? '';
   @override
   String? toSql(String value) => value.isEmpty ? null : value;
+}
+
+/// 正文裡的幾段字 ↔ [TextRanges.encode]
+class TextRangesConverter extends TypeConverter<TextRanges, String> {
+  const TextRangesConverter();
+  @override
+  TextRanges fromSql(String fromDb) => TextRanges.decode(fromDb);
+  @override
+  String toSql(TextRanges value) => value.encode();
 }
 
 /// ReadConfig? ↔ JSON String?
@@ -448,6 +460,62 @@ class Highlights extends Table {
 
   @override
   Set<Column> get primaryKey => {id};
+}
+
+// ───────────── ChapterTraces ─────────────
+/// 看過、聽過的地方（[ChapterTrace]，ADR 0105）。照書名加作者記，書移出
+/// 書架後留著。同一章的正文換過就多一筆。
+@UseRowClass(ChapterTrace, generateInsertable: true)
+class ChapterTraces extends Table {
+  TextColumn get bookName => text().named('bookName')();
+  TextColumn get bookAuthor =>
+      text().named('bookAuthor').withDefault(const Constant(''))();
+  TextColumn get chapterUrl => text().named('chapterUrl')();
+  TextColumn get textId => text().named('textId')();
+  TextColumn get chapterTitle =>
+      text().named('chapterTitle').withDefault(const Constant(''))();
+  IntColumn get chapterIndex =>
+      integer().named('chapterIndex').withDefault(const Constant(0))();
+  IntColumn get textLength =>
+      integer().named('textLength').withDefault(const Constant(0))();
+  TextColumn get seen =>
+      text().map(const TextRangesConverter()).withDefault(const Constant(''))();
+  TextColumn get heard =>
+      text().map(const TextRangesConverter()).withDefault(const Constant(''))();
+  TextColumn get before =>
+      text().map(const TextRangesConverter()).withDefault(const Constant(''))();
+  TextColumn get paragraphs => text().withDefault(const Constant(''))();
+  IntColumn get updatedAt =>
+      integer().named('updatedAt').withDefault(const Constant(0))();
+
+  @override
+  Set<Column> get primaryKey => {bookName, bookAuthor, chapterUrl, textId};
+
+  @override
+  bool get withoutRowId => true;
+}
+
+// ───────────── ReturnPlaces ─────────────
+/// 跳走之前在讀的地方（[ReturnPlace]，ADR 0105），一本書一筆。只屬於這台
+/// 手機，不進備份也不同步。
+@UseRowClass(ReturnPlace, generateInsertable: true)
+class ReturnPlaces extends Table {
+  TextColumn get bookName => text().named('bookName')();
+  TextColumn get bookAuthor =>
+      text().named('bookAuthor').withDefault(const Constant(''))();
+  TextColumn get chapterUrl => text().named('chapterUrl')();
+  TextColumn get chapterTitle =>
+      text().named('chapterTitle').withDefault(const Constant(''))();
+  IntColumn get chapterIndex =>
+      integer().named('chapterIndex').withDefault(const Constant(0))();
+  IntColumn get charOffset =>
+      integer().named('charOffset').withDefault(const Constant(0))();
+  TextColumn get anchor => text().nullable()();
+  IntColumn get readMillis =>
+      integer().named('readMillis').withDefault(const Constant(0))();
+
+  @override
+  Set<Column> get primaryKey => {bookName, bookAuthor};
 }
 
 // ───────────── Cookies ─────────────

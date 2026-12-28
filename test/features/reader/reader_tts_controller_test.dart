@@ -200,6 +200,8 @@ void main() {
   late _FakeBookDao bookDao;
   late _FakeTtsEngine engine;
   late ReaderTtsController tts;
+  late List<(int, int)> finished;
+  String? heardText;
   var now = DateTime(2026, 10, 15, 23);
 
   // audio_service 一個程序只能開一次工作階段：整個檔案共用一份真的系統播放
@@ -290,11 +292,17 @@ void main() {
     runtime.registerViewportRestore(Object(), (_) async => true);
     await runtime.openBook();
     engine = _FakeTtsEngine();
+    heardText = null;
+    finished = [];
     tts = ReaderTtsController(
       runtime: runtime,
       tts: engine,
       playback: playback,
       followsReading: () => follows,
+      onSentenceFinished: (content, sentence) {
+        heardText = content.displayText;
+        finished.add((sentence.startCharOffset, sentence.endCharOffset));
+      },
       now: () => now,
     );
   }
@@ -329,6 +337,32 @@ void main() {
     expect(engine.spoken, <String>['第一句。', '下一句。']);
     expect(tts.currentHighlight?.sentenceStart, text.indexOf('下一句'));
     expect(tts.currentHighlight?.sentenceEnd, text.length);
+  });
+
+  test('朗讀中關掉跟隨，捲遠了也記在原本念的那份正文', () async {
+    await open({for (var i = 0; i < 26; i++) i: '第$i句。'}, follows: false);
+    await tts.startFromVisibleLocation();
+    for (var i = 1; i < 26; i++) {
+      await runtime.loadContentAt(i);
+    }
+    expect(runtime.repository.cachedContent(0), isNull);
+    engine.complete();
+    await pumpEventQueue();
+    expect(heardText, '第0句。');
+  });
+
+  test('一句念完才回報，停在半句與停止後補報的都不算', () async {
+    await open({0: '第一句。\n\n下一句。\n\n第三句。'});
+    await tts.startFromVisibleLocation();
+    expect(finished, isEmpty);
+    engine.complete();
+    await pumpEventQueue();
+    expect(finished, [(0, 4)]);
+
+    await tts.stop();
+    engine.complete();
+    await pumpEventQueue();
+    expect(finished, [(0, 4)]);
   });
 
   test('句中刪節號用停頓取代，原文高亮範圍不變', () async {

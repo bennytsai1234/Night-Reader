@@ -613,6 +613,19 @@ void main() {
     }
   });
 
+  test('地圖沒有供助手代按的重刷操作，進階說明交給讀者確認', () {
+    final reader = actions.where((item) => item.name.startsWith('reader_'));
+    expect(
+      reader.map((item) => item.name),
+      unorderedEquals(['reader_bookmark', 'reader_advanced']),
+    );
+    final advanced = reader.singleWhere(
+      (item) => item.name == 'reader_advanced',
+    );
+    expect(advanced.description, contains('讀過的地圖'));
+    expect(advanced.description, contains('重刷無法復原'));
+  });
+
   test('加書籤與進階都交回指定小說，漫畫和有聲書不套用', () async {
     final novel = book('長日');
     await seed([novel, book('雨聲', type: 1), book('海風', type: 2)]);

@@ -14,6 +14,7 @@ import 'package:night_reader/features/reader/features/highlight/reader_highlight
 import 'package:night_reader/features/reader/features/highlight/reader_highlights.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/storage/books_in_use.dart';
+import 'package:night_reader/features/reader/book_map/reader_book_map.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/features/about/external_url_launcher.dart';
 import 'package:night_reader/features/settings/appearance_settings_page.dart';
@@ -92,6 +93,7 @@ class _ReaderPageState extends State<ReaderPage>
   final ReaderSidePanelController _chapterPanel = ReaderSidePanelController();
   final ReaderPageExitCoordinator _exitCoordinator =
       ReaderPageExitCoordinator();
+  final ReaderBookMapController _bookMap = ReaderBookMapController();
 
   late final ReaderControllerHost _host;
   late final ReaderPageCoordinator _coordinator;
@@ -124,6 +126,7 @@ class _ReaderPageState extends State<ReaderPage>
     coordinator: _coordinator,
     remedy: _remedy,
     changeSource: _changeSource,
+    openBookMap: _bookMap.show,
     showNotice: _showNotice,
     retire: () {
       _host.retire();
@@ -167,10 +170,11 @@ class _ReaderPageState extends State<ReaderPage>
     onFound: (readAs, acknowledge) {
       if (!mounted ||
           _disposing ||
-          ModalRoute.isCurrentOf(context) != true ||
+          pageRouteOf(context)?.isCurrent != true ||
           _info.value.state != ReaderInfoState.ready ||
           _host.menu.controlsVisible.value ||
           _drawerOpen.value ||
+          _bookMap.open.value ||
           syncHintAt != null ||
           (_visibleNotice?.visible ?? false)) {
         return false;
@@ -292,6 +296,7 @@ class _ReaderPageState extends State<ReaderPage>
     )..start();
     unawaited(_host.opened.then((_) => _progressSync.bookOpened()));
     _host.menu.controlsVisible.addListener(_dismissSyncHintOnMenu);
+    _bookMap.open.addListener(_onBookMapToggled);
     _progress.addListener(_dismissSyncHintIfMoved);
   }
 
@@ -409,6 +414,7 @@ class _ReaderPageState extends State<ReaderPage>
     _progressSync.dispose();
     _host.dispose();
     _chapterPanel.dispose();
+    _bookMap.dispose();
     _skeletonFadeIn.dispose();
     _inUse.release();
     super.dispose();
@@ -417,7 +423,32 @@ class _ReaderPageState extends State<ReaderPage>
   void _showSyncHint(Future<void> Function() jump, String? chapterTitle) {
     final runtime = _host.runtime;
     if (!mounted || runtime == null) return;
-    offerSyncJump(runtime.state.visibleLocation, jump, chapterTitle);
+    final at = runtime.state.visibleLocation;
+    void offer() => offerSyncJump(at, jump, chapterTitle);
+    if (_bookMap.open.value) {
+      _hintAfterMap = (at: at, offer: offer);
+    } else {
+      offer();
+    }
+  }
+
+  /// 地圖開著時收到的同步提示；收起地圖後還停在原本的位置才提。
+  ({ReaderLocation at, VoidCallback offer})? _hintAfterMap;
+
+  /// 底部的提示不蓋住地圖：打開時收起，開著時等它收起再提。
+  void _onBookMapToggled() {
+    if (_bookMap.open.value) {
+      dismissSyncHint();
+      _visibleNotice?.close();
+      return;
+    }
+    final hint = _hintAfterMap;
+    _hintAfterMap = null;
+    if (hint != null &&
+        mounted &&
+        _host.runtime?.state.visibleLocation == hint.at) {
+      hint.offer();
+    }
   }
 
   void _dismissSyncHintOnMenu() {
@@ -731,6 +762,13 @@ class _ReaderPageState extends State<ReaderPage>
       ),
     );
 
+    tree = ReaderBookMap(
+      controller: _bookMap,
+      host: _host,
+      canOpen: () => !_chapterPanel.isOnScreen,
+      showNotice: _showNotice,
+      child: tree,
+    );
     // 頁首頁尾的骨架和正文的紙同一口呼吸。
     tree = SharedSkeletonBreathScope(breath: _skeletonBreath, child: tree);
     tree = _Select<_VolumeKeyState>(
@@ -741,7 +779,7 @@ class _ReaderPageState extends State<ReaderPage>
       ),
       builder: (context, state, child) => ReaderVolumeKeys(
         enabled: state.enabled,
-        blockers: [menu.controlsVisible, _drawerOpen],
+        blockers: [menu.controlsVisible, _drawerOpen, _bookMap.open],
         onKey: (volumeDown) => unawaited(
           _coordinator.movePage(forward: volumeDown != state.reversed),
         ),
@@ -906,6 +944,7 @@ class _ReaderPageState extends State<ReaderPage>
   /// 系統返回先收掉正在操作的東西（目錄由頁面框架先處理），都沒有才
   /// 離開閱讀器。
   void _handleSystemBack() {
+    if (_bookMap.close()) return;
     if (_host.viewportController.dismissSelection?.call() ?? false) return;
     if (_host.menu.controlsVisible.value) {
       _host.menu.dismissControls();
