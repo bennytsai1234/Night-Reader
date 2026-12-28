@@ -52,9 +52,11 @@ final class WebBookPages {
     if (_seen.add(url)) _links.chargeText(url);
   }
 
-  /// 直接重用的詳情頁和瀏覽器傳回的文字沒有經過這次的網路串流。
+  /// 直接重用的詳情頁和瀏覽器傳回的文字，扣掉已經從網路串流計量的部分。
   void includePage(StrResponse page) {
-    if (page.raw.data is String) responses.chargeText(page.body);
+    if (page.raw.data is String) {
+      responses.chargeText(page.body, countedBytes: page.countedBytes);
+    }
   }
 
   /// 同一批可能有一頁先逾時，另一頁後來才超限。只留最先出錯的原因會讓

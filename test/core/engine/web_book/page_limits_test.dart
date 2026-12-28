@@ -8,7 +8,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/download/book_update_service.dart';
+import 'package:night_reader/core/engine/analyze_url.dart';
 import 'package:night_reader/core/engine/web_book/complete_content_fetcher.dart';
+import 'package:night_reader/core/engine/web_book/web_book_pages.dart';
+import 'package:night_reader/core/network/backstage_webview.dart';
 import 'package:night_reader/core/engine/web_book/web_book_service.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -105,6 +108,47 @@ void main() {
       '<div class="list"><a href="/c/$id">第$id章</a></div>${next(links)}';
 
   final overLimit = throwsA(isA<ResourceLimitException>());
+
+  group('先送出表單再交給網頁處理的同一份回應只計一次', () {
+    tearDown(() => BackstageWebView.delegate = null);
+    Future<void> include(
+      WebBookPages section,
+      String path, {
+      bool post = true,
+    }) async {
+      final request = AnalyzeUrl(
+        '$host$path,${jsonEncode({'webView': true, 'method': post ? 'POST' : 'GET', 'body': 'a=1'})}',
+        source: source(),
+      );
+      final response = await request.getStrResponse(budget: section.responses);
+      section.includePage(response);
+    }
+
+    for (final count in [1, 2]) {
+      test('共 $count 頁剛好用完額度', () async {
+        ResponseLimits.maxBatchBytes = 1024;
+        final section = WebBookPages('正文');
+        BackstageWebView.delegate = (request) async => {'body': request.html};
+        for (var i = 0; i < count; i++) {
+          pages['/$i'] = 'a' * (1024 ~/ count);
+          await include(section, '/$i');
+        }
+        expect(section.responses.received, 1024);
+      });
+    }
+    test('網頁處理後展開超過上限仍拒絕，直接載入的頁也計入', () async {
+      ResponseLimits.maxBatchBytes = 1024;
+      final section = WebBookPages('目錄');
+      BackstageWebView.delegate = (request) async => {
+        'body': request.html == null ? 'a' * 512 : '漢' * 171,
+      };
+      await include(section, '/site', post: false);
+      expect(section.responses.received, 512);
+      pages['/form'] = 'a' * 20;
+      await expectLater(include(section, '/form'), overLimit);
+      expect(section.responses.received, 1025);
+    });
+  });
 
   test('並行目錄只抓這次需要的頁，前幾章齊了就不再送下一批', () async {
     pages['/first'] = toc('1', ['/2', '/3', '/4']);

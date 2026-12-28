@@ -799,6 +799,7 @@ class AnalyzeUrl {
     ResponseBudget? budget,
   }) async {
     var pageUrl = requestUrl;
+    var countedBytes = 0;
     String? html;
     if (method == 'POST') {
       final response = await _send(
@@ -807,6 +808,7 @@ class AnalyzeUrl {
         budget: budget,
       );
       pageUrl = response.finalUri.toString();
+      if (budget != null) countedBytes = response.data?.length ?? 0;
       html = _decodeResponseBody(
         Uint8List.fromList(response.data ?? const []),
         response,
@@ -833,6 +835,7 @@ class AnalyzeUrl {
     return StrResponse(
       url: finalUrl,
       body: body,
+      countedBytes: countedBytes,
       headers: const {},
       raw: Response(
         requestOptions: StrResponse.requestFor(finalUrl),

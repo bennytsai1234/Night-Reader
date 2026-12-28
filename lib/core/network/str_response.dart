@@ -7,11 +7,15 @@ class StrResponse {
   final Map<String, List<String>> headers;
   final Response raw;
 
+  /// 把表單回應交給網頁處理前，已從這一頁的網路串流計量的位元組。
+  final int countedBytes;
+
   StrResponse({
     required this.url,
     required this.body,
     required this.headers,
     required this.raw,
+    this.countedBytes = 0,
   });
 
   /// 不是網站回的、夜讀自己組的回應用的請求（同 Legado

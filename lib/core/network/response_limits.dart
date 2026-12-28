@@ -139,7 +139,8 @@ final class ResponseBudget {
 
   /// 已有的頁面和規則產生的文字沒有回應串流。照 UTF-8 的位元組數計，
   /// 不為了檢查大小再把整段文字編成另一份。
-  void chargeText(String text) {
+  /// 網頁接手已經計量的回應，只補計展開後增加的部分。
+  void chargeText(String text, {int countedBytes = 0}) {
     var bytes = 0;
     for (final rune in text.runes) {
       bytes += switch (rune) {
@@ -149,7 +150,7 @@ final class ResponseBudget {
         _ => 4,
       };
     }
-    charge(bytes);
+    if (bytes > countedBytes) charge(bytes - countedBytes);
   }
 }
 
