@@ -164,8 +164,16 @@ class _BookmarksPageState extends State<BookmarksPage> {
   /// 載入失敗後按了「重試」、還在讀：錯誤畫面留著，按鈕寫「重新載入中…」。
   bool _retrying = false;
   StreamSubscription<_Marks>? _subscription;
-  _Tab _tab = _Tab.stats;
-  final _stats = ReadingStatsMemory();
+  final _tab = ValueNotifier(_Tab.stats);
+  final _visited = {_Tab.stats};
+  final _statsVisible = ValueNotifier(true);
+  late final _statsPage = ReadingStatsView(visible: _statsVisible);
+
+  void _select(_Tab tab) {
+    _visited.add(tab);
+    _tab.value = tab;
+    _statsVisible.value = tab == _Tab.stats;
+  }
 
   /// 進場動畫播完時完成；書籤、標註與目錄等它才讀（ADR 0018）。
   Future<void>? _entrance;
@@ -212,6 +220,8 @@ class _BookmarksPageState extends State<BookmarksPage> {
 
   @override
   void dispose() {
+    _tab.dispose();
+    _statsVisible.dispose();
     unawaited(_subscription?.cancel());
     super.dispose();
   }
@@ -416,6 +426,13 @@ class _BookmarksPageState extends State<BookmarksPage> {
 
   @override
   Widget build(BuildContext context) {
+    // 第一次點到才建清單。分頁切換沿用原本的子樹，保留各自的捲動位置，
+    // 資料通知進來時才重新分組、排序。統計另由自己的監看更新。
+    final pages = [
+      _statsPage,
+      Builder(builder: (context) => _whenRead(context, _buildBookmarks)),
+      Builder(builder: (context) => _whenRead(context, _buildHighlights)),
+    ];
     return Scaffold(
       extendBodyBehindAppBar: true,
       appBar: GlassNavHeader(
@@ -433,22 +450,33 @@ class _BookmarksPageState extends State<BookmarksPage> {
         bottomHeight: GlassSegmented.trackHeightOf(context),
         bottom: Padding(
           padding: const EdgeInsets.symmetric(horizontal: AppGrouped.margin),
-          child: GlassSegmented<_Tab>(
-            segments: const [
-              GlassSegment(_Tab.stats, '統計'),
-              GlassSegment(_Tab.bookmarks, '書籤'),
-              GlassSegment(_Tab.highlights, '標註'),
-            ],
-            selected: _tab,
-            onChanged: (tab) => setState(() => _tab = tab),
+          child: ValueListenableBuilder(
+            valueListenable: _tab,
+            builder: (context, tab, _) => GlassSegmented<_Tab>(
+              segments: const [
+                GlassSegment(_Tab.stats, '統計'),
+                GlassSegment(_Tab.bookmarks, '書籤'),
+                GlassSegment(_Tab.highlights, '標註'),
+              ],
+              selected: tab,
+              onChanged: _select,
+            ),
           ),
         ),
       ),
-      body: switch (_tab) {
-        _Tab.bookmarks => _whenRead(context, _buildBookmarks),
-        _Tab.highlights => _whenRead(context, _buildHighlights),
-        _Tab.stats => ReadingStatsView(memory: _stats),
-      },
+      body: ValueListenableBuilder(
+        valueListenable: _tab,
+        builder: (context, tab, _) => IndexedStack(
+          index: tab.index,
+          sizing: StackFit.expand,
+          children: [
+            for (final page in _Tab.values)
+              _visited.contains(page)
+                  ? pages[page.index]
+                  : const SizedBox.shrink(),
+          ],
+        ),
+      ),
     );
   }
 
