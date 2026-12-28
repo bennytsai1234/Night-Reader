@@ -317,6 +317,7 @@ class _AudiobookPageState extends State<AudiobookPage> {
         return ReaderWindowSettings(
           keepScreenOn: _player.keepAwake,
           backlight: null,
+          dim: 0,
           orientation: ReaderOrientation.system,
           child: Scaffold(
             extendBodyBehindAppBar: true,

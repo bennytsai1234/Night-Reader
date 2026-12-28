@@ -75,9 +75,7 @@ class _ReadingSettingsPageState extends State<ReadingSettingsPage> {
             _groups.clickActions(),
             if (ReaderDeviceChannel.supportsVolumeKeys) _groups.volumeKey(),
             _groups.tts(),
-            _groups.screen(
-              maxDim: ReaderDeviceChannel.supportsWindowBrightness,
-            ),
+            _groups.screen(),
           ],
         ),
       ),

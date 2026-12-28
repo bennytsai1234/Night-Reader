@@ -79,6 +79,25 @@ void main() {
     }
   });
 
+  testWidgets('iPhone 整條同一種顏色，拖到頂端不換色', (tester) async {
+    for (final style in [AppStyle.plain, AppStyle.kraft]) {
+      final fills = <Color>{};
+      for (final level in [0.1, 0.5, 1.0]) {
+        final (_, _, fill) = await pumpBar(
+          tester,
+          style,
+          Brightness.light,
+          level: level,
+        );
+        fills.add(fill);
+      }
+      expect(fills, hasLength(1), reason: style.name);
+      if (style == AppStyle.kraft) {
+        expect(fills.single, const Color(0xFFF9F4E6), reason: '到的那段淺');
+      }
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
   testWidgets('紙墨淺色：到的那段與自動鈕是選單色', (tester) async {
     final (button, track, fill) = await pumpBar(
       tester,
