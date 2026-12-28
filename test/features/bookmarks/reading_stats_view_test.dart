@@ -28,11 +28,22 @@ class _OwnPathProvider extends PathProviderPlatform {
   Future<String?> getApplicationSupportPath() async => path;
 }
 
+class _StatsStorage extends SyncBaseStorage {
+  int writes = 0;
+
+  @override
+  Future<void> writeJson(String name, Map<String, Object?> json) async {
+    await super.writeJson(name, json);
+    writes++;
+  }
+}
+
 void main() {
   late AppDatabase db;
   late Directory appDir;
   late PathProviderPlatform previous;
   late ReadStatsSync sync;
+  late _StatsStorage storage;
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
@@ -45,9 +56,10 @@ void main() {
     appDir = Directory.systemTemp.createTempSync('nr-stats-page-');
     previous = PathProviderPlatform.instance;
     PathProviderPlatform.instance = _OwnPathProvider(appDir.path);
+    storage = _StatsStorage();
     sync = ReadStatsSync(
       settings: SyncSettings(prefs),
-      bases: SyncBaseStorage(),
+      bases: storage,
       dao: dao,
       prefs: prefs,
     );
@@ -260,13 +272,39 @@ void main() {
     expect(find.text('30 分鐘'), findsWidgets);
   });
 
-  testWidgets('內容沒變就不通知', (tester) async {
+  testWidgets('收到相同時長不重寫也不通知，有變更才寫入並通知畫面', (tester) async {
+    final writesAtNotice = <int>[];
+    void notified() => writesAtNotice.add(storage.writes);
+    ReadStatsSync.applied.addListener(notified);
+    addTearDown(() => ReadStatsSync.applied.removeListener(notified));
     await tester.runAsync(() => sync.apply({'phone-b': otherPhone(60)}));
     final applied = ReadStatsSync.applied.value;
+    expect(storage.writes, 1);
 
-    await tester.runAsync(() => sync.apply({'phone-b': otherPhone(60)}));
-
+    final repeated = await tester.runAsync(
+      () => sync.apply({'phone-b': otherPhone(60)}),
+    );
+    expect(repeated!.keys, ['phone-b']);
     expect(ReadStatsSync.applied.value, applied);
+    expect(storage.writes, 1);
+
+    await tester.runAsync(() => sync.apply({'phone-b': otherPhone(90)}));
+    expect(storage.writes, 2);
+    expect(ReadStatsSync.applied.value, applied + 1);
+    final stats = await tester.runAsync(
+      () => ReadStatsSync.others(bases: storage),
+    );
+    expect(stats!.books['夜雨聽書']!.readTime, 90);
+
+    const removed = {'phone-b': SyncRecord(time: 2, data: {}, deleted: true)};
+    await tester.runAsync(() => sync.apply(removed));
+    await tester.runAsync(() => sync.apply(removed));
+    expect(storage.writes, 3);
+    expect(writesAtNotice, [1, 2, 3]);
+    final empty = await tester.runAsync(
+      () => ReadStatsSync.others(bases: storage),
+    );
+    expect(empty!.books, isEmpty);
   });
 
   testWidgets('頁面關掉後收到同步不出錯', (tester) async {
