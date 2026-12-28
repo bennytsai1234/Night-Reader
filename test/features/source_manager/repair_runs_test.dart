@@ -2,6 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:drift/native.dart';
+import 'package:get_it/get_it.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
+import 'package:night_reader/core/ai_repair/ai_task_preference.dart';
+import 'package:night_reader/core/database/app_database.dart';
+import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/ai_repair/ai_create_prompt.dart';
@@ -128,6 +135,70 @@ void main() {
     platform = _FakePlatform();
     work = BackgroundWork(platform: platform);
     runs = RepairRuns();
+  });
+
+  test('單一修復、整批修復和建立書源暫停後繼續，各自重讀最新偏好', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    await AiRepairSettings(prefs).save(testAiService);
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    final dao = BookSourceDao(db);
+    final di = GetIt.instance..pushNewScope();
+    addTearDown(() async {
+      await di.popScope();
+      await db.close();
+    });
+    di.registerSingleton<SharedPreferences>(prefs);
+    di.registerSingleton<BookSourceDao>(dao);
+    final source = _s('site');
+    await dao.upsertAll([source]);
+    final paused = <RepairRun>[
+      for (final create in [false, true])
+        SingleRepairRun.paused(
+          AiRepairSession(
+            source: source,
+            service: testAiService,
+            preference: '暫停前',
+            create: create
+                ? (url: source.bookSourceUrl, sampleTitle: '')
+                : null,
+          ),
+          file: _MemoryFile(),
+          work: work,
+        ),
+      BatchRepairRun.paused(
+        SourceRepairBatch(
+          sources: [source],
+          service: testAiService,
+          preference: '暫停前',
+        ),
+        title: '修復異常書源',
+        file: _MemoryFile(),
+        work: work,
+      ),
+    ];
+    await AiTaskPreference.repair.write(prefs, '繼續修');
+    await AiTaskPreference.create.write(prefs, '繼續建');
+    for (final run in paused) {
+      addTearDown(
+        () => run
+          ..disposeWork()
+          ..dispose(),
+      );
+      // 「繼續」讀回書源並換上新工作，到真正啟動網路前為止。
+      expect(await run.prepareResume(), isTrue);
+      run.commitResume();
+      if (run is SingleRepairRun) {
+        expect(run.session.preference, run.creating ? '繼續建' : '繼續修');
+      } else {
+        expect((run as BatchRepairRun).batch.preference, '繼續修');
+        expect(
+          run.batch.items.single.source.bookSourceUrl,
+          source.bookSourceUrl,
+        );
+      }
+    }
+    await _flush();
   });
 
   BatchRepairRun runOf(SourceRepairBatch batch) => BatchRepairRun(

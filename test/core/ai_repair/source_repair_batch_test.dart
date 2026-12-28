@@ -7,6 +7,7 @@ import 'package:night_reader/core/ai_repair/agent_loop.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/models/source/source_site.dart';
+import 'package:night_reader/core/network/network_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_apply.dart';
@@ -135,6 +136,43 @@ void main() {
     checkedOriginals = [];
     deleted = [];
     originals = [];
+  });
+
+  test('整批每個網站各有一件修復，都沿用開始時的偏好', () async {
+    SharedPreferences.setMockInitialValues({});
+    await NetworkService().init(ephemeral: true);
+    final b = SourceRepairBatch(
+      sources: [
+        _source('https://first.example'),
+        _source('https://first.example#2'),
+        _source('https://second.example'),
+      ],
+      service: testAiService,
+      preference: '規則盡量簡短',
+      aiConcurrency: 1,
+      recheck: (urls, _, _) async => [
+        for (final url in urls) _entry(url, _broken),
+      ],
+      checkSite: (_) async => const SiteCheck(SiteVerdict.alive, '網站正常回應'),
+    );
+    addTearDown(b.dispose);
+    // 保留正式的建工作流程。每站建立後立即結束，不啟動實際校驗和網路請求。
+    final started = <AiRepairSession>{};
+    b.addListener(() {
+      for (final item in b.items) {
+        final session = item.session;
+        if (session != null && started.add(session)) session.stop();
+      }
+    });
+    await b.start();
+    expect(
+      started.map((s) => Uri.parse(s.job.original.bookSourceUrl).host),
+      unorderedEquals(['first.example', 'second.example']),
+    );
+    for (final session in started) {
+      expect(session.preference, '規則盡量簡短');
+      await session.log.file();
+    }
   });
 
   SourceRepairBatch batch(

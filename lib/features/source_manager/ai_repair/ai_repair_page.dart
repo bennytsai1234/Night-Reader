@@ -51,7 +51,9 @@ Future<void> openAiRepair(
   // 工作結束但結果還沒看過時，不能從另一個入口蓋掉它。
   if (!repairs.canStartNew || !backgroundWorkIdle()) return;
   final service = await (settings ?? AiRepairSettings()).service();
-  final preference = await AiTaskPreference.repair.load();
+  final preference = service == null
+      ? ''
+      : await AiTaskPreference.repair.load();
   if (!context.mounted || !repairs.canStartNew || !backgroundWorkIdle()) {
     return;
   }
@@ -69,7 +71,7 @@ Future<void> openAiRepair(
     await navigator.push(
       MaterialPageRoute<void>(
         builder: (_) => AiRepairSettingsPage(
-          onCopyToAi: () {
+          onCopyToAi: (clipboardPreference) {
             // 換頁動畫中再點一次不另開一頁。
             if (clipboardRepair != null) return;
             // 剪貼簿要使用者來回貼，留在修復頁：返回等於結束。
@@ -79,7 +81,7 @@ Future<void> openAiRepair(
                   AiRepairSession(
                     source: source,
                     service: null,
-                    preference: preference,
+                    preference: clipboardPreference,
                   ),
             );
             clipboardRepair = navigator.pushReplacement<void, void>(

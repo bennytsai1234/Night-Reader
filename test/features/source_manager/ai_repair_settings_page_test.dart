@@ -14,7 +14,7 @@ void main() {
     WidgetTester tester,
     String saved, {
     Future<List<String>> Function(AiService service)? listModels,
-    VoidCallback? onCopyToAi,
+    ValueChanged<String>? onCopyToAi,
   }) async {
     SharedPreferences.setMockInitialValues({
       if (saved.isNotEmpty) AiRepairSettings.serviceKey: saved,
@@ -59,7 +59,7 @@ void main() {
     expect(find.text('改用複製給 AI'), findsNothing);
 
     var copied = 0;
-    await open(tester, '', onCopyToAi: () => copied++);
+    await open(tester, '', onCopyToAi: (_) => copied++);
     await tester.scrollUntilVisible(
       find.text('改用複製給 AI'),
       200,

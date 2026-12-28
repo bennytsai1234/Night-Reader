@@ -10,6 +10,8 @@ import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
+import 'package:night_reader/features/settings/settings_provider.dart';
+import 'package:provider/provider.dart';
 
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/models/reading/excerpt_text.dart';
@@ -17,7 +19,7 @@ import 'package:night_reader/features/about/external_url_launcher.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
 import 'package:night_reader/features/reader/text_view/overlay/selection_service.dart';
-import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/features/reader/text_view/reader_text_colors.dart';
 import 'package:share_plus/share_plus.dart';
 
 /// 選字「分享」：把選到的字交給手機的分享面板。
@@ -231,7 +233,7 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
             child: CustomPaint(
               painter: _SelectionPainter(
                 boxesOf: () => _lastPaint?.boxes ?? const <LineBox>[],
-                color: StylePalette.of(context)
+                color: ReaderTextColors.of(context)
                     .highlightFill(widget.highlightColor, _selectionAlpha),
                 repaint: _moves,
               ),
@@ -582,6 +584,7 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
     // 找替換規則」灰掉；跨章時規則與標註都只能記在一章裡，連「標註」也灰掉。
     final crossesChapter = selection.crossesChapter;
     final rulesAllowed = !selection.crossesIllustration && !crossesChapter;
+    final word = rulesAllowed ? selection.text.trim() : '';
     final items = <ContextMenuButtonItem>[
       ContextMenuButtonItem(
         label: '複製',
@@ -650,6 +653,16 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
                 }
               : null,
         ),
+      if (context.read<SettingsProvider?>() case final settings?)
+        ContextMenuButtonItem(
+          label: '加入雷點',
+          onPressed: word.isNotEmpty && !word.contains('\n')
+              ? () {
+                  widget.selection.clear();
+                  unawaited(_addMineWord(settings, word));
+                }
+              : null,
+        ),
       ContextMenuButtonItem(
         label: '分享',
         onPressed: () => unawaited(_share(selection)),
@@ -683,6 +696,26 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
         open: widget.selection.submenuOpen,
       ),
     );
+  }
+
+  Future<void> _addMineWord(SettingsProvider settings, String word) async {
+    try {
+      final added = await settings.changeMineWord(word);
+      if (!mounted) return;
+      if (!added) {
+        AppNotice.of(context).show('已在雷點清單中');
+        return;
+      }
+      UndoNotice().show(
+        context,
+        message: (_) => '已加入雷點',
+        undo: () async {
+          await settings.changeMineWord('', original: word);
+        },
+      );
+    } catch (_) {
+      if (mounted) AppNotice.of(context).show('雷點清單儲存失敗');
+    }
   }
 
   void _processTextAction(
@@ -737,7 +770,7 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
 }
 
 /// 有「⋮」的選單：列上固定只有 [items]，[moreItems]（「朗讀」「標註」
-/// 「分享」與系統能處理文字的 App）一律收在「⋮」裡，按下展開成直式選單、
+/// 「AI 找替換規則」「加入雷點」「分享」與系統能處理文字的 App）一律收在「⋮」裡，按下展開成直式選單、
 /// 左上（選單在字上方時是左下）的返回鍵收回。對方 App 的名稱由它自己決定，
 /// 會混進簡體字，所以不和自己的按鈕並排；「朗讀」「標註」「分享」不常用，
 /// 收起來讓列上放得下。

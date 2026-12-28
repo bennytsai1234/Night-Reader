@@ -10,9 +10,11 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/backup/backup_service.dart';
+import 'package:night_reader/core/ai_repair/ai_task_preference.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/ai_find_dao.dart';
+import 'package:night_reader/core/database/dao/read_book_print_dao.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_group_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
@@ -117,6 +119,7 @@ void main() {
       ..registerSingleton<BookmarkDao>(BookmarkDao(db))
       ..registerSingleton<HighlightDao>(HighlightDao(db))
       ..registerSingleton<AiFindDao>(AiFindDao(db))
+      ..registerSingleton<ReadBookPrintDao>(ReadBookPrintDao(db))
       ..registerSingleton<ReaderChapterContentDao>(ReaderChapterContentDao(db))
       ..registerSingleton<CacheDao>(CacheDao(db))
       ..registerSingleton<CookieDao>(CookieDao(db));
@@ -1406,6 +1409,8 @@ void main() {
       {
         'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
         'config.json': jsonEncode({
+          for (final task in AiTaskPreference.values)
+            task.key: '備份的${task.title}',
           PreferKey.readerFontSize: 30.0,
           PreferKey.themeMode: 'dark',
           'sync.webdav.url': 'https://other.example/dav',
@@ -1465,6 +1470,9 @@ void main() {
     /// 這台手機原本的設定：字級 18、深淺沒設過、自己的同步空間。
     Future<SharedPreferences> thisPhoneSettings() async {
       final prefs = await SharedPreferences.getInstance();
+      for (final task in AiTaskPreference.values) {
+        await task.write(prefs, '這台的${task.title}');
+      }
       await prefs.setDouble(PreferKey.readerFontSize, 18.0);
       await prefs.remove(PreferKey.themeMode);
       await prefs.setString('sync.webdav.url', 'https://mine.example/dav');
@@ -1511,6 +1519,9 @@ void main() {
       expect(prefs.getString(PreferKey.themeMode), 'dark');
       // 同步空間只屬於這台手機：舊備份帶著也不寫進來。
       expect(prefs.getString('sync.webdav.url'), 'https://mine.example/dav');
+      for (final task in AiTaskPreference.values) {
+        expect(await task.load(), '備份的${task.title}');
+      }
       await expectDataRestored('withset');
     });
 
@@ -1574,6 +1585,9 @@ void main() {
       expect(prefs.getDouble(PreferKey.readerFontSize), 18.0);
       expect(prefs.containsKey(PreferKey.themeMode), isFalse);
       expect(prefs.getString('sync.webdav.url'), 'https://mine.example/dav');
+      for (final task in AiTaskPreference.values) {
+        expect(await task.load(), '這台的${task.title}');
+      }
       await expectDataRestored('noset');
     });
 

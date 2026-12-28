@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
+import 'package:night_reader/features/reader/text_view/reader_text_colors.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 
 import 'mark_shape.dart';
@@ -56,7 +57,7 @@ final class HighlightMarksOverlay extends StatelessWidget {
         child: CustomPaint(
           painter: HighlightMarksPainter(
             items: items,
-            palette: StylePalette.of(context),
+            palette: ReaderTextColors.of(context),
           ),
           size: Size.infinite,
         ),

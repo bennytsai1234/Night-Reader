@@ -11,6 +11,7 @@ import 'package:night_reader/core/ai_repair/ai_repair_log.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_secrets.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_step.dart';
+import 'package:night_reader/core/ai_repair/ai_task_preference.dart';
 import 'package:night_reader/core/ai_replace_rule/ai_replace_rule_book.dart';
 import 'package:night_reader/core/ai_replace_rule/ai_replace_rule_matches.dart';
 import 'package:night_reader/core/ai_replace_rule/ai_replace_rule_trial.dart';
@@ -66,27 +67,31 @@ final class AiShelfAdsCandidate {
 /// 的章節，已經交出的只重新試套、不再問 AI。
 class AiShelfAdsSession extends ChangeNotifier {
   AiShelfAdsSession({
-    required this.description,
+    required String description,
     required this._library,
     this.bookUrls = const [],
-    this.preference = '',
+    String preference = '',
     AgentAsk? ask,
     AiService? service,
     this.serviceLabel = '',
     AiRepairLog? log,
     this.trialTimeLimit = const Duration(seconds: 10),
   }) : assert(ask != null || service != null),
-       log = log ?? AiRepairLog.shelfAds(description: description),
+       description = _own(description, service),
+       preference = _own(preference, service),
+       log =
+           log ?? AiRepairLog.shelfAds(description: _own(description, service)),
        _apiKey = service?.apiKey ?? '',
        _serviceStamp = service == null ? null : _stamp(service) {
     _ask = ask ?? _askService(service!);
   }
 
-  /// 讀回 [onCheckpoint] 存的進度，還沒開始；[start] 從那裡接著做。格式不對時
-  /// 丟 [FormatException]。
+  /// 讀回 [onCheckpoint] 存的進度，還沒開始；[start] 從那裡接著做，[preference]
+  /// 是現在設定的偏好。格式不對時丟 [FormatException]。
   factory AiShelfAdsSession.restore(
     String progress, {
     required AiShelfAdsLibrary library,
+    String preference = '',
     AgentAsk? ask,
     AiService? service,
     String? serviceLabel,
@@ -106,7 +111,7 @@ class AiShelfAdsSession extends ChangeNotifier {
     final session = AiShelfAdsSession(
       description: description,
       bookUrls: read<List<Object?>>('bookUrls').whereType<String>().toList(),
-      preference: read<String>('preference'),
+      preference: preference,
       library: library,
       ask: ask,
       service: service,
@@ -145,6 +150,10 @@ class AiShelfAdsSession extends ChangeNotifier {
     session._syncStages();
     return session;
   }
+
+  // 讀者可能把金鑰或登入資料一起貼進來：一開始就遮，存檔、紀錄與送出的都一樣。
+  static String _own(String text, AiService? service) =>
+      aiPreferenceText(maskPreferenceKey(text, service?.apiKey));
 
   // 只比對端點、模型與思考程度有沒有變；存檔不放服務網址或金鑰。
   static String _stamp(AiService service) => sha256
@@ -346,17 +355,17 @@ class AiShelfAdsSession extends ChangeNotifier {
     final secrets = _secrets;
     final wish = description;
     final habit = preference;
-    final opening = resume != null
-        ? const <AiMessage>[]
-        : await Isolate.run(
-            () => aiShelfAdsMessages(
-              sample: sample,
-              description: wish,
-              preference: habit,
-              secrets: secrets,
-            ),
-          );
+    final opening = await Isolate.run(
+      () => aiShelfAdsMessages(
+        sample: sample,
+        description: wish,
+        preference: habit,
+        secrets: secrets,
+      ),
+    );
     _checkCancelled();
+    // 接著做時偏好可能改了，開場換成照現在的；後面的對話照舊。
+    resume?.messages.setRange(0, opening.length, opening);
     final end = await runAgent(
       _AdsAgent(this, opening, job, sample),
       ask: _ask,
@@ -599,7 +608,6 @@ class AiShelfAdsSession extends ChangeNotifier {
       'prompt': aiShelfAdsPromptVersion,
       'description': description,
       'bookUrls': bookUrls,
-      'preference': preference,
       'serviceLabel': serviceLabel,
       'serviceStamp': ?_serviceStamp,
       'log': log.fileName,
@@ -713,7 +721,7 @@ final class _AdsAgent extends AgentTask<List<Object?>> {
     // 只請 AI 收窄一次；還有問題的留在清單，附警告、預設不勾（同 ADR 0091）。
     if (problems.isNotEmpty && !s._narrowed) {
       s._narrowed = true;
-      return AgentRejected('請依試套結果修正，重新交回完整規則清單。\n${problems.join('\n')}');
+      return AgentRejected(aiShelfAdsFeedback(problems));
     }
     // 交出了：App 這時被收掉，接著做只要重新試套。
     s

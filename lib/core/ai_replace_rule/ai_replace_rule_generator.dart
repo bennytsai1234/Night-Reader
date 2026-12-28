@@ -99,15 +99,17 @@ class AiReplaceRuleGenerator {
         limited: limited,
         timeLimit: bookTimeLimit,
       );
+      final input = _input(request, outboundSecrets, examples);
+      final preferenceText = aiPreferenceText(preference);
+      if (preferenceText.isNotEmpty) {
+        input['平常偏好（與前面的要求衝突時，照前面的要求）'] = redactAiRepairSecrets(
+          preferenceText,
+          outboundSecrets,
+        );
+      }
       final messages = [
         AiMessage.system(_prompt(scope)),
-        AiMessage.user(
-          jsonEncode(_input(request, outboundSecrets, examples)) +
-              aiPreferenceSection(
-                redactAiRepairSecrets(preference, outboundSecrets),
-                over: '前面的要求',
-              ),
-        ),
+        AiMessage.user(jsonEncode(input)),
       ];
 
       for (var attempt = 0; ; attempt++) {

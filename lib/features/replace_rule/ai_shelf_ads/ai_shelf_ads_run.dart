@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_log.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
+import 'package:night_reader/core/ai_repair/ai_task_preference.dart';
 import 'package:night_reader/core/ai_shelf_ads/ai_shelf_ads_library.dart';
 import 'package:night_reader/core/ai_shelf_ads/ai_shelf_ads_session.dart';
 import 'package:night_reader/core/background_work/background_work.dart';
@@ -98,6 +99,7 @@ class AiShelfAdsRun extends RepairRun {
     return AiShelfAdsSession.restore(
       progress,
       library: AppAiShelfAdsLibrary(),
+      preference: await AiTaskPreference.replaceRule.load(),
       service: service,
       serviceLabel: aiShelfAdsServiceLabel(service),
       log: log,

@@ -19,6 +19,8 @@ import 'package:night_reader/core/models/search/search_keyword.dart';
 import 'package:night_reader/features/search/search_model.dart';
 import 'package:night_reader/features/search/models/search_scope.dart';
 import 'package:night_reader/features/search/search_provider.dart';
+import 'package:night_reader/core/engine/web_book/book_list_entry.dart';
+import 'package:night_reader/features/search/hidden_books.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// 用 [loader] 搜的搜尋頁狀態，書源讀好才回來。
@@ -386,6 +388,50 @@ void main() {
         expect(next.kindCounts[BookSourceKind.comic], 1);
       },
     );
+  });
+
+  test('隱藏後翻頁、篩選與放回都保留同名書的另一來源', () async {
+    await GetIt.instance<BookSourceDao>().upsertAll([
+      BookSource(bookSourceUrl: 'https://a.test', bookSourceName: '甲站'),
+      BookSource(bookSourceUrl: 'https://b.test', bookSourceName: '乙站'),
+    ]);
+    final search = await openSearch(
+      (source, key, {page = 1, cancelToken}) async => [
+        if (page <= 2)
+          BookListEntry.restored(
+            SearchBook(
+              origin: source.bookSourceUrl,
+              originName: source.bookSourceName,
+              bookUrl: 'https://offer.test/$page',
+              name: '夜$page',
+              author: '遠山',
+            ),
+            site: BookSite.outside,
+          ),
+      ],
+    );
+    await search.search('夜');
+    expect(search.results.single.origins, hasLength(2));
+    final original = search.originalOf(search.results.single);
+    await HiddenBooks.current.hide(original);
+    expect(search.hidden.single.origin, original.origin);
+    expect(search.results.single.origins, hasLength(1));
+    expect(search.results.single.origin, isNot(original.origin));
+    await search.loadMorePages();
+    expect(search.results, hasLength(2));
+    expect(search.hidden, hasLength(2));
+    search.toggleSourceFilter(original.originName!);
+    expect(search.results, isEmpty);
+    expect(search.hidden, hasLength(2));
+    expect(search.availableSourceFilters, contains(original.originName));
+    search.setAuthorFilter('別人');
+    expect(search.hidden, isEmpty);
+    search.clearResultFilters();
+    await HiddenBooks.current.restore(original);
+    expect(search.results.first.origins, hasLength(2));
+    expect(search.hidden.single.name, '夜2');
+    await search.loadMorePages();
+    expect(search.hasMorePages, isFalse);
   });
 
   // 同 Legado `SearchModel`：結果捲到底時接著搜下一頁（`{{page}}` 加一），

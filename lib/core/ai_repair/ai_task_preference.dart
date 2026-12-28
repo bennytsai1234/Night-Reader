@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:night_reader/core/network/secret_text.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// 讀者替一種 AI 任務寫的平常偏好：寫一次，之後每次一起送給 AI；沒寫就不送。
@@ -26,7 +29,37 @@ enum AiTaskPreference {
       : prefs.setString(key, text.trim());
 }
 
-/// 接在開場最後的一段；[over] 是和偏好衝突時優先的那一邊。沒有偏好是空字串，
-/// 開場和沒有這個功能時一字不差。
-String aiPreferenceSection(String preference, {required String over}) =>
-    preference.isEmpty ? '' : '\n\n# 平常偏好（與$over衝突時，照$over）\n$preference';
+/// 貼上的網址或登入欄位可能來自還沒讀過的書源。只在偏好裡處理，
+/// 不改提示詞、工具格式和已儲存的文字。標頭可能含多筆 Cookie，遮到行尾。
+final _urlLogin = RegExp(r'(https?://)[^/\s@]+@', caseSensitive: false);
+final _credential = RegExp(
+  r'((?:\b(?:(?:set-)?cookie|(?:proxy-)?authorization|api[_-]?key|'
+  r'access[_-]?token|token|password|passwd|pwd|secret|session[_-]?id|'
+  r'sid|auth|ticket|signature|sign)\b|帳號|账号|密碼|密码|金鑰|密钥)'
+  r'''["']?[ \t]*[:：=][ \t]*)[^\r\n]+''',
+  caseSensitive: false,
+);
+
+String _maskFields(String text) => text
+    .replaceAllMapped(_urlLogin, (match) => '${match[1]}$hiddenSecret@')
+    .replaceAllMapped(_credential, (match) => '${match[1]}$hiddenSecret');
+
+/// 短金鑰也遮，只換偏好裡的值，不改提示詞和工具名稱。
+String maskPreferenceKey(String preference, String? apiKey) =>
+    apiKey == null || apiKey.isEmpty || preference.isEmpty
+    ? preference
+    : hideSecrets(_maskFields(preference), {apiKey});
+
+/// 要給 AI 的偏好。留空不加欄位，也不在開場留多餘的換行。
+String aiPreferenceText(String preference) => _maskFields(preference.trim());
+
+/// 偏好只佔一行，換行和引號照 JSON 跳脫，不能另開一段冒充書源、要求或工具回覆。
+String aiPreferenceSection(String preference, {required String over}) {
+  final text = aiPreferenceText(preference);
+  if (text.isEmpty) return '';
+  final encoded = jsonEncode(text)
+      .replaceAll('\u2028', r'\u2028')
+      .replaceAll('\u2029', r'\u2029');
+  return '\n\n# 平常偏好（與$over衝突時，照$over）\n'
+      '${encoded.substring(1, encoded.length - 1)}';
+}

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/app_providers.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_log.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
@@ -24,6 +25,8 @@ import 'package:night_reader/features/source_manager/ai_repair/ai_repair_setting
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+
+import 'package:provider/provider.dart';
 
 import '../../../support/ai_shelf_ads_fakes.dart';
 import '../../../support/app_harness.dart' hide settle;
@@ -72,7 +75,8 @@ void main() {
       );
     }
     expect(done(), isTrue);
-    for (var i = 0; i < 10; i++) {
+    // 推入動畫播完、骨架換成內容；進行中的圖示一直轉，不能等到停。
+    for (var i = 0; i < 20; i++) {
       await tester.runAsync(() => Future<void>.delayed(Duration.zero));
       await tester.pump(const Duration(milliseconds: 60));
     }
@@ -127,12 +131,16 @@ void main() {
     WidgetTester tester,
     Widget Function() page, {
     Map<String, Object> prefs = const {AiRepairSettings.serviceKey: _service},
+    bool open = true,
   }) async {
     useScreen(tester, const Size(1080, 2400), 3);
     await tester.runAsync(() => setUpApp(prefs: prefs));
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        // 下載佇列頁要的服務，和 App 一樣由外層給。
+        builder: (context, child) =>
+            MultiProvider(providers: AppProviders.providers, child: child),
         home: Scaffold(
           body: Builder(
             builder: (context) => TextButton(
@@ -145,6 +153,7 @@ void main() {
         ),
       ),
     );
+    if (!open) return;
     await tester.tap(find.text('開'));
     await settle(tester, () => shown(aiShelfAdsTitle));
   }
@@ -385,7 +394,8 @@ void main() {
           throw const AiServiceException('暫時連不上', retryable: true),
       log: newLog(),
     )..onCheckpoint = (text) => saved = text;
-    await show(tester, () => aiShelfAdsRuns.current!.page());
+    Widget page = const SizedBox();
+    await show(tester, () => page, open: false);
     unawaited(session.start());
     await settle(tester, () => session.isPaused);
 
@@ -407,6 +417,7 @@ void main() {
         ),
       ),
     );
+    page = aiShelfAdsRuns.current!.page();
     await tester.tap(find.text('開'));
     await settle(tester, () => shown('已暫停'));
     expect(find.text('去掉閒話區'), findsOneWidget);
