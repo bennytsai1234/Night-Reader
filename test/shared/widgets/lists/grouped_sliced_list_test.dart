@@ -482,6 +482,49 @@ void main() {
       expect(identical(tester.element(find.text('第 5 列')), kept), isTrue);
     });
 
+    testWidgets('拖著高列到畫面下緣，原本在畫面外的矮列也要畫進來', (tester) async {
+      setView(tester, 1);
+      final ids = List.generate(100, (i) => i);
+      await tester.pumpWidget(
+        _app(
+          DragReorder(
+            ids: ids,
+            look: const DragReorderLook.slices(),
+            onReorder: (_) {},
+            child: GroupedListView(
+              children: [
+                GroupedSection(
+                  sliced: true,
+                  children: [
+                    for (final id in ids)
+                      DragReorderItem(
+                        key: ValueKey(id),
+                        id: id,
+                        child: ColoredBox(
+                          color: const Color(0xFF008844),
+                          child: SizedBox(height: id == 0 ? 160 : 50),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final gesture = await tester.startGesture(const Offset(200, 10));
+      await tester.pump(kLongPressDelay);
+      await gesture.moveTo(const Offset(200, 650));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      // 原本在 710 到 760 的列讓位 160，現在應該在 550 到 600。
+      final pixels = await _pixels(tester);
+      expect(pixels.getUint32((575 * 400 + 200) * 4), 0x008844FF);
+      await gesture.cancel();
+      await tester.pumpAndSettle();
+    });
+
     testWidgets('拿起的列拖到畫面外很遠的地方放得下', (tester) async {
       setView(tester, 1);
       await tester.pumpWidget(

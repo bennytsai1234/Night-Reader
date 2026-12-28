@@ -405,6 +405,10 @@ abstract final class ReaderSettings {
     decode: (stored) =>
         ReaderPrefsRepository.normalizePageTurnOverlap(stored ?? 1),
   );
+  static final fadeRepeatedLines = _bool(
+    PreferKey.readerFadeRepeatedLines,
+    false,
+  );
   static final pageTurnSpeed = _text<ReaderPageTurnSpeed>(
     PreferKey.readerPageTurnSpeed,
     () => ReaderPageTurnSpeed.defaultSpeed,
@@ -510,6 +514,7 @@ abstract final class ReaderSettings {
     orientation,
     hideNavigationBar,
     pageTurnOverlap,
+    fadeRepeatedLines,
     pageTurnSpeed,
     clockFormat,
     progressFractionDigits,
@@ -581,6 +586,7 @@ class ReaderPrefsSnapshot {
   ReaderOrientation get orientation => valueOf(ReaderSettings.orientation);
   bool get hideNavigationBar => valueOf(ReaderSettings.hideNavigationBar);
   int get pageTurnOverlap => valueOf(ReaderSettings.pageTurnOverlap);
+  bool get fadeRepeatedLines => valueOf(ReaderSettings.fadeRepeatedLines);
   ReaderPageTurnSpeed get pageTurnSpeed =>
       valueOf(ReaderSettings.pageTurnSpeed);
   ReaderClockFormat get clockFormat => valueOf(ReaderSettings.clockFormat);

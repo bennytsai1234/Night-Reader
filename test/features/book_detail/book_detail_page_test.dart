@@ -6,6 +6,8 @@ import 'package:drift/drift.dart'
     show QueryRow, ResultSetImplementation, Selectable, Variable;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+import 'package:night_reader/features/settings/settings_provider.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
@@ -44,7 +46,7 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 class _FakeBookDao extends Fake implements BookDao {
   _FakeBookDao(this.book);
 
-  final Book book;
+  Book book;
   final Completer<void> gate = Completer<void>();
 
   @override
@@ -139,6 +141,14 @@ class _HeldRows extends Fake implements Selectable<QueryRow> {
 
   @override
   Future<QueryRow?> getSingleOrNull() => _fail();
+}
+
+class _TocSettings extends ChangeNotifier implements SettingsProvider {
+  @override
+  bool hideUnreadChapterTitles = true;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 void main() {
@@ -457,6 +467,41 @@ void main() {
       expect(await expectHeldSkeleton(tester), 0);
       expect(find.text('目錄（共 40 章）'), findsOneWidget);
     });
+  });
+
+  testWidgets('從最新章退回早一章再回到詳情，頁首和目錄都跟著進度遮住章名', (tester) async {
+    final book = bookWith()
+      ..totalChapterNum = 40
+      ..durChapterTime = 1
+      ..chapterIndex = 39
+      ..durChapterTitle = '第40章'
+      ..latestChapterTitle = '第40章';
+    await pumpDetail(
+      tester,
+      book,
+      home: ChangeNotifierProvider<SettingsProvider>(
+        create: (_) => _TocSettings(),
+        child: BookDetailPage(book: book),
+      ),
+    );
+    bookDao.gate.complete();
+    await tester.pumpAndSettle();
+    final detail = tester
+        .element(find.byType(BookReadCapsule))
+        .read<BookDetailProvider>();
+    expect(find.text('最新章節'), findsOneWidget);
+    expect(detail.tocTitleAt(39), '第40章');
+    bookDao.book = book.copyWith(chapterIndex: 38, durChapterTitle: '第39章');
+    await detail.reloadAfterReading();
+    await tester.pumpAndSettle();
+    expect(detail.tocTitleAt(39), '第 40 章');
+    expect(find.text('最新章節'), findsNothing);
+    expect(find.text('第40章'), findsNothing);
+    bookDao.book = book;
+    await detail.reloadAfterReading();
+    await tester.pumpAndSettle();
+    expect(find.text('最新章節'), findsOneWidget);
+    expect(detail.tocTitleAt(39), '第40章');
   });
 
   testWidgets('reading is a floating capsule the chapter list ends above', (

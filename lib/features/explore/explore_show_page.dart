@@ -1,4 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:night_reader/core/engine/web_book/book_list_entry.dart';
+import 'package:night_reader/features/search/widgets/hidden_book_rows.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:provider/provider.dart';
 import 'package:night_reader/shared/layout/readable_width.dart';
@@ -8,6 +12,7 @@ import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/skeleton/cover_reveal.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
@@ -81,6 +86,8 @@ class ExploreShowView extends StatefulWidget {
 class _ExploreShowViewState extends State<ExploreShowView> {
   /// 到底以後轉圈列收掉了，先留著同高的空白（見 [_buildLoaded]）。
   bool _loadMoreLeft = false;
+  bool _expandedHidden = false;
+  final _hideUndo = UndoNotice();
 
   @override
   Widget build(BuildContext context) {
@@ -114,7 +121,7 @@ class _ExploreShowViewState extends State<ExploreShowView> {
   /// 一次建出畫面上的九本，電腦上就要 45–65ms（ADR 0029）。
   Widget _buildBody(BuildContext context, ExploreShowProvider provider) {
     return SkeletonSwitcher(
-      loading: provider.isLoading && provider.books.isEmpty,
+      loading: provider.isLoading && !provider.hasEntries,
       waitForCovers: CoverWait.brief,
       // 書單直接畫在頁面底色上：換場只遮骨架一層（ADR 0029）。
       backdrop: Theme.of(context).scaffoldBackgroundColor,
@@ -132,7 +139,7 @@ class _ExploreShowViewState extends State<ExploreShowView> {
       child: child,
     );
 
-    if (provider.errorMessage != null && provider.books.isEmpty) {
+    if (provider.errorMessage != null && !provider.hasEntries) {
       return padState(
         AppStateView(
           icon: Icons.error_outline_rounded,
@@ -167,6 +174,13 @@ class _ExploreShowViewState extends State<ExploreShowView> {
     }
 
     final showLoadMore = provider.hasMore || !_loadMoreLeft;
+    if (provider.hidden.isEmpty) _expandedHidden = false;
+    final hidden = HiddenBookRows(
+      provider.hidden,
+      _expandedHidden,
+      () => setState(() => _expandedHidden = !_expandedHidden),
+    );
+    final visible = provider.books.length;
     return NotificationListener<ScrollNotification>(
       onNotification: (notification) {
         if (notification.depth != 0 ||
@@ -188,11 +202,16 @@ class _ExploreShowViewState extends State<ExploreShowView> {
         onRefresh: () => provider.refresh(),
         child: ListView.separated(
           padding: _listPadding(context),
-          itemCount: provider.books.length + (showLoadMore ? 1 : 0),
-          separatorBuilder: (_, _) =>
-              const InsetSeparator(indent: ExploreBookItem.textIndent),
+          itemCount: visible + hidden.length + (showLoadMore ? 1 : 0),
+          separatorBuilder: (_, index) =>
+              index >= visible - 1 && hidden.length > 0
+              ? const SizedBox.shrink()
+              : const InsetSeparator(indent: ExploreBookItem.textIndent),
           itemBuilder: (context, index) {
-            if (index == provider.books.length) {
+            if (index >= visible && index < visible + hidden.length) {
+              return hidden.build(context, index - visible);
+            }
+            if (index == visible + hidden.length) {
               // 到底了就只在原位留同高的空白，捲動範圍不變。
               if (!provider.hasMore) {
                 return const SizedBox(height: _loadMoreHeight);
@@ -207,7 +226,7 @@ class _ExploreShowViewState extends State<ExploreShowView> {
             }
             final book = provider.books[index];
             return CoverRevealSlot(
-              key: ValueKey(book.bookUrl),
+              key: ValueKey(BookListEntry.identity(book)),
               placeholderBuilder: (context) => SizedBox(
                 height: exploreBookRowHeight(
                   context,
@@ -216,6 +235,7 @@ class _ExploreShowViewState extends State<ExploreShowView> {
                 ),
               ),
               child: _ExploreBookRow(
+                hideUndo: _hideUndo,
                 book: book,
                 details: provider.details,
                 source: provider.source,
@@ -259,6 +279,7 @@ class _ExploreShowViewState extends State<ExploreShowView> {
 /// （[ExploreBookItem.extras]）。
 class _ExploreBookRow extends StatefulWidget {
   const _ExploreBookRow({
+    required this.hideUndo,
     required this.book,
     required this.details,
     required this.source,
@@ -266,6 +287,7 @@ class _ExploreBookRow extends StatefulWidget {
     required this.sourceName,
   });
 
+  final UndoNotice hideUndo;
   final SearchBook book;
   final ExploreBookDetails details;
   final BookSource? source;
@@ -348,12 +370,24 @@ class _ExploreBookRowState extends State<_ExploreBookRow> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    return ExploreBookItem(
+  Widget build(BuildContext context) => _item(onLongPress: _showMenu);
+
+  void _showMenu(Rect rect) => unawaited(
+    showHideBookMenu(
+      // 這一列可能在選單開著時捲走，用整頁的 context。
+      Scaffold.of(context).context,
+      sourceRect: rect,
       book: widget.book,
-      extras: widget.details.extrasOf(widget.book.bookUrl),
-      isInBookshelf: widget.isInBookshelf,
-      sourceName: widget.sourceName,
-    );
-  }
+      undo: widget.hideUndo,
+      preview: _item(),
+    ),
+  );
+
+  Widget _item({ValueChanged<Rect>? onLongPress}) => ExploreBookItem(
+    book: widget.book,
+    extras: widget.details.extrasOf(widget.book.bookUrl),
+    isInBookshelf: widget.isInBookshelf,
+    sourceName: widget.sourceName,
+    onLongPress: onLongPress,
+  );
 }

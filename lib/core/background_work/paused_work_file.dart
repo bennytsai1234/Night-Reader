@@ -17,6 +17,10 @@ class PausedWorkFile {
   PausedWorkFile(this.name, {Future<Directory> Function()? directory})
     : _directory = directory ?? _defaultDirectory;
 
+  /// 繼續同一段對話、另開一份報告時，舊檔已關閉。用相同位置開新工作，
+  /// 舊工作晚到的寫入仍然無效。
+  PausedWorkFile fresh() => PausedWorkFile(name, directory: _directory);
+
   /// 檔名（不含副檔名），一種工作一個：`ai_find`、`check_sources`…
   final String name;
   final Future<Directory> Function() _directory;

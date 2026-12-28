@@ -1541,7 +1541,7 @@ class LocalBookService {
     (path: file.path, charset: charset, maxBytes: TxtParser.maxFileBytes),
   );
 
-  /// 讀者在「更多」手動把這本 TXT 的編碼換成 [charset]：照新編碼重新解碼、
+  /// 讀者在「進階」手動把這本 TXT 的編碼換成 [charset]：照新編碼重新解碼、
   /// 重新分章，目錄整份換掉（[_replaceTxtChapters]）。閱讀進度、書籤與標註
   /// 照原本在檔案裡的位元組位置對到新的目錄與章內位置，留在同一章；正文
   /// 換了，錨點（閱讀位置綁定的舊原文）不再適用，一起清掉。

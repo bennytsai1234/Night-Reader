@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/app_scroll_behavior.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
 import '../../theme/app_chrome.dart';
@@ -140,7 +141,9 @@ class _GroupFilterBarState<T> extends State<GroupFilterBar<T>> {
               // 時再改成支援按索引定位的捲動方式。
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
-                physics: const BouncingScrollPhysics(),
+                physics: const ReleaseFlingPhysics(
+                  parent: BouncingScrollPhysics(),
+                ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [

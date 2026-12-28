@@ -14,7 +14,7 @@ import 'settings_provider.dart';
 /// 閱讀偏好：完整的排版、版面、頁首頁尾、翻頁、自動翻頁、繁簡、點擊區域、
 /// 音量鍵、朗讀與螢幕設定。和閱讀器內「外觀與排版」面板（精簡版）用同一組區塊與同一個
 /// controller 型別，兩處設定的讀寫路徑一致。從閱讀器「外觀與排版 → 更多排版
-/// 設定」或下方選單的「進階」進來時，閱讀器等這一頁關掉才重讀設定。
+/// 設定」或下方選單的「進階 → 閱讀偏好」進來時，閱讀器等這一頁關掉才重讀設定。
 class ReadingSettingsPage extends StatefulWidget {
   const ReadingSettingsPage({super.key});
 
@@ -71,7 +71,7 @@ class _ReadingSettingsPageState extends State<ReadingSettingsPage> {
             _groups.autoPage(),
             _groups.chineseConvert(),
             _groups.illustrations(),
-            _replaceRuleDefault(),
+            _bookDefaults(),
             _groups.clickActions(),
             if (ReaderDeviceChannel.supportsVolumeKeys) _groups.volumeKey(),
             _groups.tts(),
@@ -82,10 +82,19 @@ class _ReadingSettingsPageState extends State<ReadingSettingsPage> {
     );
   }
 
-  /// 新書預設套不套替換規則（R14）：每本書的「本書套用替換規則」沒動過時
-  /// 照這一列，設定跟著多台手機同步。
-  Widget _replaceRuleDefault() => GroupedSection(
+  /// 全部書共用、跟著多台手機同步的偏好。
+  Widget _bookDefaults() => GroupedSection(
     children: [
+      Selector<SettingsProvider, bool>(
+        selector: (_, settings) => settings.hideUnreadChapterTitles,
+        builder: (context, value, _) => GroupedSwitchRow(
+          title: '隱藏未讀章名',
+          value: value,
+          onChanged: context
+              .read<SettingsProvider>()
+              .setHideUnreadChapterTitles,
+        ),
+      ),
       Selector<SettingsProvider, bool>(
         selector: (_, settings) => settings.replaceEnableDefault,
         builder: (context, value, _) => GroupedSwitchRow(

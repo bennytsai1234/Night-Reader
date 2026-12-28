@@ -14,6 +14,10 @@ class PreferKey {
   static const String lightTextStyle = 'reader_text_style_light';
   static const String darkTextStyle = 'reader_text_style_dark';
 
+  /// 整晚慢慢變。手動選色的那一晚只在本機判斷，不跟著開關同步。
+  static const String eveningText = 'reader_evening_text';
+  static const String manualTextNight = 'reader_manual_text_night';
+
   /// 淺深共用一個風格時存的鍵；讀到就搬到 [lightStyle]、[darkStyle] 後刪掉。
   static const String sharedStyle = 'app_style';
 
@@ -53,10 +57,13 @@ class PreferKey {
   /// 不必為了讀標識載入瀏覽器元件。
   static const String webViewUserAgent = 'webViewUserAgent';
 
+  static const String hiddenBooks = 'hidden_books';
+
   /// 一次搜尋同時送幾個書源（[SearchModel.threadCount]），沒有設定頁。
   static const String threadCount = 'thread_count';
 
   static const String autoReadSpeed = 'autoReadSpeed';
+  static const String hideUnreadChapterTitles = 'hideUnreadChapterTitles';
   static const String replaceEnableDefault = 'replaceEnableDefault';
 
   /// 背景下載佇列按了「暫停全部」（bool）：重開 App 也照樣停著，按「繼續
@@ -169,6 +176,8 @@ class PreferKey {
 
   /// 翻頁時上一屏留在畫面上的行數。
   static const String readerPageTurnOverlap = 'reader_page_turn_overlap';
+
+  static const String readerFadeRepeatedLines = 'reader_fade_repeated_lines';
 
   /// 翻頁捲動的快慢（`ReaderPageTurnSpeed.name`）。
   static const String readerPageTurnSpeed = 'reader_page_turn_speed';

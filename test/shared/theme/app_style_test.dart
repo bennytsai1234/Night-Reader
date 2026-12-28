@@ -3,10 +3,13 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
+import 'package:night_reader/core/models/reading/highlight.dart';
+import 'package:night_reader/features/reader/features/settings/evening_text.dart';
+import 'package:night_reader/features/reader/features/settings/reader_highlight_style.dart';
+import 'package:night_reader/features/reader/text_view/overlay/highlight_marks.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/sync/settings_sync.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
-import 'package:night_reader/features/reader/features/settings/reader_highlight_style.dart';
 import 'package:night_reader/features/settings/theme_settings_provider.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_layers.dart';
@@ -538,6 +541,152 @@ void main() {
     expect(theme.scaffoldBackgroundColor, AppStyle.paper.light.background);
   });
 
+  group('夜間正文配色', () {
+    test('只多在深色的正文風格，淺色與介面風格維持六種', () {
+      expect(AppStyle.values, hasLength(6));
+      expect(ReaderTextStyle.choicesFor(Brightness.light), AppStyle.values);
+      expect(ReaderTextStyle.choicesFor(Brightness.dark), [
+        ...AppStyle.values,
+        ...NightTextStyle.values,
+      ]);
+      for (final style in NightTextStyle.values) {
+        expect(
+          AppStyle.values.map((s) => s.name),
+          isNot(contains(style.name)),
+          reason: '同一個鍵存兩種名稱，不能撞名',
+        );
+      }
+    });
+
+    test('純黑開或關都是純黑紙；頁首頁尾看得清楚、比正文暗；介面不動，選單照紙拉開', () {
+      double l(Color c) => AppLayers.lightness(c);
+      const black = Color(0xFF000000);
+      for (final night in NightTextStyle.values) {
+        for (final ui in AppStyle.values) {
+          for (final pureBlack in [true, false]) {
+            for (final contrast in AppContrast.values) {
+              ThemeData build(ReaderTextStyle? text) => buildAppTheme(
+                ui,
+                Brightness.dark,
+                textStyle: text,
+                pureBlack: pureBlack,
+                contrast: contrast,
+              );
+              final theme = build(night);
+              final palette = StylePalette.ofTheme(theme);
+              final base = StylePalette.ofTheme(build(null));
+              final reason =
+                  '${night.label}・介面${ui.label}・純黑 $pureBlack・'
+                  '${contrast.label}';
+              expect(palette.readerBackground, black, reason: reason);
+              expect(palette.readerText, night.text, reason: reason);
+              expect(
+                AppLayers.contrastRatio(palette.readerText, black),
+                greaterThanOrEqualTo(7),
+                reason: reason,
+              );
+              expect(
+                AppLayers.contrastRatio(palette.readerInfo, black),
+                greaterThanOrEqualTo(4.5),
+                reason: reason,
+              );
+              expect(
+                l(palette.readerInfo),
+                lessThan(l(palette.readerText)),
+                reason: reason,
+              );
+              expect(palette.background, base.background, reason: reason);
+              expect(palette.surface, base.surface, reason: reason);
+              expect(palette.bar, base.bar, reason: reason);
+              expect(palette.text, base.text, reason: reason);
+              expect(palette.textMuted, base.textMuted, reason: reason);
+              expect(palette.primary, base.primary, reason: reason);
+              expect(theme.colorScheme, build(null).colorScheme);
+              expect(
+                palette.readerMenu,
+                StylePalette.ofTheme(build(AppStyle.plain)).readerMenu,
+                reason: '$reason：選單和其他純黑紙上的一樣',
+              );
+            }
+          }
+        }
+      }
+    });
+  });
+
+  group('正文底色的深淺', () {
+    test('六種風格照設定的深淺原樣疊，不調淡', () {
+      for (final style in AppStyle.values) {
+        for (final brightness in Brightness.values) {
+          final palette = style.paletteFor(brightness, AppAccent.theme);
+          for (final color in ReaderHighlightColor.values) {
+            expect(
+              palette.highlightFill(color.resolve(palette), 0.5),
+              color.resolve(palette).withValues(alpha: 0.5),
+              reason: '${style.label} ${color.label}',
+            );
+          }
+        }
+      }
+    });
+
+    test('夜間正文配色：每一色調到最深字都讀得清楚，拉桿每一段都有差，念到標註的句子也不糊掉', () {
+      for (final night in NightTextStyle.values) {
+        final palette = AppStyle.kraft
+            .paletteFor(Brightness.dark, AppAccent.theme, pureBlack: true)
+            .withText(night.paletteFor(Brightness.dark, AppAccent.theme));
+        final paper = palette.readerBackground;
+        double contrastOn(Color ground) =>
+            AppLayers.contrastRatio(palette.readerText, ground);
+        for (final color in ReaderHighlightColor.values) {
+          final reason = '${night.label}・${color.label}';
+          Color fill(double strength) =>
+              palette.highlightFill(color.resolve(palette), strength);
+          expect(
+            contrastOn(
+              Color.alphaBlend(fill(ReaderHighlightStrength.max), paper),
+            ),
+            greaterThanOrEqualTo(3.98),
+            reason: reason,
+          );
+          var last = 0.0;
+          for (final strength in [0.06, 0.2, 0.35, 0.5, 0.6]) {
+            expect(fill(strength).a, greaterThan(last), reason: reason);
+            last = fill(strength).a;
+          }
+          final reading = Color.alphaBlend(
+            fill(ReaderHighlightStrength.defaultValue),
+            paper,
+          );
+          expect(
+            AppLayers.lightness(reading),
+            greaterThan(8),
+            reason: '$reason：調淡後仍看得出念到哪一句',
+          );
+          for (final mark in HighlightColor.values) {
+            final marked = Color.alphaBlend(
+              palette.highlightFill(
+                mark.value,
+                HighlightMarksPainter.fillAlpha,
+              ),
+              paper,
+            );
+            expect(
+              contrastOn(
+                Color.alphaBlend(
+                  fill(ReaderHighlightStrength.defaultValue),
+                  marked,
+                ),
+              ),
+              greaterThanOrEqualTo(3),
+              reason: '$reason 疊在 ${mark.name} 標註上',
+            );
+          }
+        }
+      }
+    });
+  });
+
   group('ThemeSettingsProvider', () {
     tearDown(() => GetIt.instance.reset());
 
@@ -604,6 +753,94 @@ void main() {
       final reopened = ThemeSettingsProvider();
       expect(reopened.lightTextStyle, AppStyle.plain);
       expect(reopened.darkTextStyle, isNull);
+    });
+
+    test('夜間正文配色只存深色那邊：重開還在，淺色的正文與介面風格不動', () async {
+      final prefs = await register(<String, Object>{});
+      final provider = ThemeSettingsProvider();
+      final light = provider.paletteFor(Brightness.light);
+      provider.setTextStyle(Brightness.dark, NightTextStyle.midnight);
+      expect(prefs.getString(PreferKey.darkTextStyle), 'midnight');
+      expect(provider.paletteFor(Brightness.light), light);
+      expect(provider.lightTextStyle, isNull);
+      expect(provider.darkStyle, AppStyle.plain);
+
+      final reopened = ThemeSettingsProvider();
+      expect(reopened.darkTextStyle, NightTextStyle.midnight);
+      expect(
+        reopened.paletteFor(Brightness.dark).readerText,
+        NightTextStyle.midnight.text,
+      );
+    });
+
+    test('這個深淺沒有的、認不得的正文風格跟介面風格，存著的名稱不動', () async {
+      final prefs = await register(<String, Object>{
+        PreferKey.lightTextStyle: 'candle',
+        PreferKey.darkTextStyle: 'aurora',
+      });
+      final provider = ThemeSettingsProvider();
+      for (final brightness in Brightness.values) {
+        expect(
+          provider.textStyleFor(brightness),
+          provider.styleFor(brightness),
+        );
+        provider.paletteFor(brightness);
+      }
+      // 別台較新的版本選的，這台原樣送回，不把那邊的選擇洗掉。
+      final records = await SettingsSync(prefs: prefs).local();
+      expect(records[PreferKey.lightTextStyle]!.data['v'], 'candle');
+      expect(records[PreferKey.darkTextStyle]!.data['v'], 'aurora');
+    });
+
+    test('另一台選的夜間正文配色同步過來，馬上換上', () async {
+      final other = await SettingsSync(
+        prefs: await register(<String, Object>{
+          PreferKey.darkTextStyle: 'candle',
+        }),
+      ).local();
+      await GetIt.instance.reset();
+
+      final prefs = await register(<String, Object>{});
+      final provider = ThemeSettingsProvider();
+      addTearDown(provider.dispose);
+      expect(provider.darkTextStyle, isNull);
+      await SettingsSync(prefs: prefs).apply(other);
+      expect(provider.darkTextStyle, NightTextStyle.candle);
+    });
+
+    test('整晚慢慢變預設關閉，手動重選同色當晚優先，換書跨年仍保留，只有開關和原風格跟著同步', () async {
+      final prefs = await register({PreferKey.darkTextStyle: 'kraft'});
+      final theme = ThemeSettingsProvider();
+      addTearDown(theme.dispose);
+      expect(theme.eveningText, isFalse);
+      theme.setEveningText(true);
+      final now = DateTime.utc(2026, 12, 31, 23, 58);
+      theme.setTextStyle(Brightness.light, AppStyle.plain, now: now);
+      expect(theme.manualTextNight, isNull);
+      theme.setTextStyle(Brightness.dark, AppStyle.kraft, now: now);
+      final reopened = ThemeSettingsProvider();
+      addTearDown(reopened.dispose);
+      expect(reopened.eveningText, isTrue);
+      final palette = reopened.paletteFor(Brightness.dark);
+      expect(palette.readerText, AppStyle.kraft.dark.readerText);
+      Color? at(DateTime time) => EveningText.colorAt(
+        time,
+        palette,
+        manualNight: reopened.manualTextNight,
+      );
+      expect(at(now), isNull);
+      expect(at(DateTime.utc(2027, 1, 1, 1, 30)), isNull);
+      expect(at(DateTime.utc(2027, 1, 1, 20)), AppStyle.kraft.dark.readerText);
+      final sync = SettingsSync(prefs: prefs);
+      final saved = await sync.local();
+      expect(saved[PreferKey.eveningText]!.data['v'], isTrue);
+      expect(saved[PreferKey.darkTextStyle]!.data['v'], 'kraft');
+      expect(saved.containsKey(PreferKey.manualTextNight), isFalse);
+      reopened.setEveningText(false);
+      expect(reopened.manualTextNight, isNull);
+      await sync.apply(saved);
+      expect(reopened.eveningText, isTrue);
+      expect(at(now), isNotNull);
     });
 
     test('正文風格與對比跟著設定同步', () {

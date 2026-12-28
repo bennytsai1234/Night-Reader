@@ -12,6 +12,7 @@ import 'package:night_reader/features/reader/text_view/core/text_view_types.dart
 import 'package:night_reader/features/reader/text_view/measure/document_index.dart';
 import 'package:night_reader/features/reader/text_view/pipeline/layout_pipeline.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
+import 'package:night_reader/features/reader/text_view/reader_text_colors.dart';
 
 import 'bookmark_marks.dart';
 import 'highlight_marks.dart';
@@ -442,7 +443,8 @@ final class ReaderMarkLayers extends StatelessWidget {
               highlight: ttsHighlight,
               linesOf: geometry.sentenceLines,
               scroll: scroll,
-              color: highlightColor.withValues(alpha: highlightStrength),
+              color: ReaderTextColors.of(context)
+                  .highlightFill(highlightColor, highlightStrength),
             ),
           ),
         ),

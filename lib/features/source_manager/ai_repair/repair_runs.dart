@@ -271,6 +271,18 @@ abstract class RepairRun extends ChangeNotifier implements BackgroundJob {
     _launch();
   }
 
+  /// 讀者仍在結果頁，想接著做另一輪。先佔位，這段期間已離開或有別件
+  /// 工作開始就保留原本的結果。下一輪完成前還沒有人看過新結果。
+  @protected
+  bool startFollowUp(void Function() adopt) {
+    if (!isFinished || _pages == 0 || !_reserve()) return false;
+    _seen = false;
+    adopt();
+    _launch();
+    notifyListeners();
+    return true;
+  }
+
   void _launch() {
     // 先換成做著：通知照做著的樣子送。
     final before = _stage;

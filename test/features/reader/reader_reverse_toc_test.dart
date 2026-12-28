@@ -13,7 +13,7 @@ import '../../support/app_harness.dart';
 import '../../support/navigation_budget.dart';
 import '../../support/reader_menu.dart';
 
-/// 「更多」裡那一列：能不能點、右側有沒有打勾。
+/// 「進階」裡那一列：能不能點、右側有沒有打勾。
 ({bool enabled, bool selected}) _row(WidgetTester tester, String label) {
   final row = find.widgetWithText(GroupedRow, label);
   return (
@@ -26,7 +26,7 @@ import '../../support/reader_menu.dart';
 }
 
 void main() {
-  testWidgets('「更多」的「反轉目錄」把這本書的目錄翻過來，照同一章重開', (tester) async {
+  testWidgets('「進階」的「反轉目錄」把這本書的目錄翻過來，照同一章重開', (tester) async {
     setUpPhone(tester);
     await tester.runAsync(() async {
       await setUpApp();
@@ -36,7 +36,7 @@ void main() {
     await openReader(tester);
     await showReaderMenu(tester);
 
-    await openReaderMore(tester);
+    await openReaderAdvanced(tester);
     expect(_row(tester, '反轉目錄').selected, isFalse);
     expect(_row(tester, '反轉目錄').enabled, isTrue);
     await tester.tap(find.text('反轉目錄'));
@@ -64,7 +64,7 @@ void main() {
     );
 
     await showReaderMenu(tester);
-    await openReaderMore(tester);
+    await openReaderAdvanced(tester);
     expect(_row(tester, '反轉目錄').selected, isTrue);
     await tearDownApp(tester);
   });
@@ -93,7 +93,7 @@ void main() {
       await openReader(tester, name);
       await showReaderMenu(tester);
 
-      await openReaderMore(tester);
+      await openReaderAdvanced(tester);
       expect(_row(tester, '反轉目錄').enabled, isFalse);
       await tearDownApp(tester);
     } finally {

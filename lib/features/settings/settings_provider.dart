@@ -7,7 +7,7 @@ import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/sync/settings_sync.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// 全 App 共用的深淺模式、介面語言、書架更新與新書替換規則。
+/// 全 App 共用的深淺模式、介面語言、書架更新、目錄與新書替換規則。
 class SettingsProvider extends ChangeNotifier {
   SettingsProvider() {
     _load();
@@ -21,6 +21,7 @@ class SettingsProvider extends ChangeNotifier {
   Locale? locale;
   late bool autoRefresh;
   late bool replaceEnableDefault;
+  late bool hideUnreadChapterTitles;
 
   // 第一幀前同步讀完。還原與多台同步後也從同一份偏好重讀。
   void _load() {
@@ -28,6 +29,8 @@ class SettingsProvider extends ChangeNotifier {
     themeMode = parseThemeMode(prefs.get(PreferKey.themeMode));
     locale = _parseLocale(prefs.getString(PreferKey.language) ?? 'system');
     autoRefresh = prefs.getBool(PreferKey.autoRefresh) ?? true;
+    hideUnreadChapterTitles =
+        prefs.getBool(PreferKey.hideUnreadChapterTitles) ?? false;
     replaceEnableDefault =
         prefs.getBool(PreferKey.replaceEnableDefault) ?? true;
     AppConfig.autoRefresh = autoRefresh;
@@ -71,6 +74,13 @@ class SettingsProvider extends ChangeNotifier {
     if (locale == next) return;
     locale = next;
     unawaited(_save(PreferKey.language, choice));
+    notifyListeners();
+  }
+
+  void setHideUnreadChapterTitles(bool value) {
+    if (value == hideUnreadChapterTitles) return;
+    hideUnreadChapterTitles = value;
+    unawaited(_save(PreferKey.hideUnreadChapterTitles, value));
     notifyListeners();
   }
 

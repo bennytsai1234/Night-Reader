@@ -827,7 +827,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
                       padding: EdgeInsets.only(
                         bottom: padding.bottom + AppGrouped.sectionGap,
                       ),
-                      sliver: SliverList.builder(
+                      sliver: DragReorderSliverList.builder(
                         itemCount: list.length,
                         findChildIndexCallback: DragReorder.indexFinder(ids),
                         itemBuilder: (ctx, i) => itemAt(i),

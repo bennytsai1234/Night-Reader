@@ -116,6 +116,9 @@ class _MemoryFile extends PausedWorkFile {
   bool get isClosed => closed;
 
   @override
+  PausedWorkFile fresh() => _MemoryFile();
+
+  @override
   Future<String?> read() async => text;
 
   @override
@@ -123,8 +126,11 @@ class _MemoryFile extends PausedWorkFile {
     if (!closed) text = encode();
   }
 
+  /// 給了時寫完要等它（手機存檔慢）。
+  Completer<void>? writing;
+
   @override
-  Future<void> flush() async {}
+  Future<void> flush() async => writing?.future;
 
   @override
   Future<void> close() async {
@@ -202,6 +208,159 @@ void main() {
 
   // ADR 0060：AI 找書照搜尋頁的範圍。從「在此書源中搜尋」進來時範圍只有
   // 那一個書源（不存進設定），不能改用存著的範圍。
+  testWidgets('找書偏好存下次、可以清空，不動這次的描述', (tester) async {
+    final settings = await prefs();
+    await show(tester, AiFindPage(prefs: settings));
+    await tester.enterText(find.byType(TextField), '推理小說');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('找書偏好'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, '  偏好已完結  ');
+    await tester.tap(find.text('確定'));
+    await tester.pumpAndSettle();
+    expect(settings.getString(aiFindPreferenceKey), '偏好已完結');
+    await tester.pumpWidget(const SizedBox.shrink());
+    await show(tester, AiFindPage(prefs: settings));
+    expect(find.text('偏好已完結'), findsOneWidget);
+    expect(find.text('推理小說'), findsOneWidget);
+    await tester.tap(find.text('找書偏好'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, '');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('確定'));
+    await tester.pumpAndSettle();
+    expect(settings.getString(aiFindPreferenceKey), isNull);
+    expect(find.text('偏好已完結'), findsNothing);
+  });
+
+  testWidgets('服務中斷繼續，交件後可補條件；換服務取消不送，確認才接著找，原報告保留', (tester) async {
+    final settings = await prefs();
+    await settings.setString(aiFindPreferenceKey, '需要已完結');
+    final saved = <AiFindRecord>[];
+    final file = _MemoryFile();
+    final work = BackgroundWork(platform: _Platform());
+    final logs = <AiRepairLog>[];
+    AiRepairLog newLog(String title) {
+      final log = logOf(title);
+      logs.add(log);
+      return log;
+    }
+
+    final sent = <List<AiMessage>>[];
+    late AiFindRun run;
+    var changed = false;
+    await show(
+      tester,
+      AiFindPage(
+        prefs: settings,
+        startRun:
+            ({
+              required description,
+              required depth,
+              required count,
+              required avoid,
+              required preference,
+              required service,
+              required scope,
+            }) {
+              expect(preference, '需要已完結');
+              return run = AiFindRun(
+                AiFindSession(
+                  description: description,
+                  depth: depth,
+                  preference: preference,
+                  serviceLabel: 'ai.example · m',
+                  library: _Library(),
+                  log: newLog(description),
+                  ask: (messages, _) async {
+                    sent.add([...messages]);
+                    if (sent.length == 1) {
+                      return _call('search', {'keyword': '穿越'});
+                    }
+                    throw const AiServiceException('服務暫時連不上', retryable: true);
+                  },
+                ),
+                save: (record) async => saved.add(record),
+                progress: file,
+                work: work,
+                reopen: (progress, log) async => AiFindSession.restore(
+                  progress,
+                  library: _Library(),
+                  log: log ?? newLog('補充'),
+                  serviceLabel: changed ? 'new.example · m' : 'ai.example · m',
+                  ask: (messages, _) async {
+                    sent.add([...messages]);
+                    return _call('submit', {
+                      'books': [],
+                      'summary': changed ? '再次找完' : '第一份推薦',
+                    });
+                  },
+                ),
+              );
+            },
+      ),
+    );
+    await tester.enterText(find.byType(TextField), '穿越');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('開始找書'));
+    await tester.pump();
+    await settle(tester, () => run.canResume);
+    await tester.pumpAndSettle();
+    expect(file.text, isNotNull);
+    expect(work.isBusy, isFalse);
+    expect(saved, isEmpty);
+    expect(find.text('已暫停'), findsOneWidget);
+    expect(find.textContaining('AI 服務中斷'), findsOneWidget);
+    expect(find.text('補充條件'), findsNothing);
+    final tag = run.session.conversationId;
+    await tester.tap(find.text('繼續'));
+    await settle(tester, () => run.isFinished);
+    await tester.pumpAndSettle();
+    expect(run.session.conversationId, tag);
+    expect(sent[2].last.content, sent[1].last.content);
+    expect(file.closed, isTrue);
+    expect(saved.single.description, '穿越');
+    expect(find.text('第一份推薦'), findsOneWidget);
+    changed = true;
+    Future<void> askAgain() async {
+      await tester.tap(find.text('補充條件'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, '找短篇');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('接著找'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('new.example'), findsOneWidget);
+    }
+
+    await askAgain();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(sent, hasLength(3));
+    expect(saved, hasLength(1));
+    expect(find.text('第一份推薦'), findsOneWidget);
+    await askAgain();
+    await tester.tap(find.text('繼續'));
+    await settle(tester, () => saved.length == 2 && run.isFinished);
+    await tester.pumpAndSettle();
+    expect(sent.last.last.content, contains('找短篇'));
+    expect(sent.last[1].content, contains('需要已完結'));
+    expect(run.session.conversationId, isNot(tag));
+    expect(saved.first.id, isNot(saved.last.id));
+    expect(saved.first.description, '穿越');
+    expect(saved.last.description, '穿越\n補充：找短篇');
+    expect(saved.last.rounds, 1);
+    expect(saved.first.rounds, 2);
+    expect(find.text('再次找完'), findsOneWidget);
+    expect(work.isBusy, isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+    var written = false;
+    unawaited(
+      Future.wait([for (final log in logs) log.file()])
+          .then((_) => written = true),
+    );
+    await settle(tester, () => written);
+  });
+
   testWidgets('寫了描述、選了深度就退出：回來還在，開始找書送出後才清掉', (tester) async {
     final settings = await prefs();
     await show(tester, AiFindPage(prefs: settings));
@@ -241,6 +400,7 @@ void main() {
               required depth,
               required count,
               required avoid,
+              required preference,
               required service,
               required scope,
             }) => AiFindRun(
@@ -289,6 +449,7 @@ void main() {
               required depth,
               required count,
               required avoid,
+              required preference,
               required service,
               required scope,
             }) {
@@ -337,6 +498,7 @@ void main() {
               required depth,
               required count,
               required avoid,
+              required preference,
               required service,
               required scope,
             }) {
@@ -418,6 +580,7 @@ void main() {
               required depth,
               required count,
               required avoid,
+              required preference,
               required service,
               required scope,
             }) => run = AiFindRun(
@@ -507,6 +670,7 @@ void main() {
               required depth,
               required count,
               required avoid,
+              required preference,
               required service,
               required scope,
             }) {
@@ -637,6 +801,7 @@ void main() {
               required depth,
               required count,
               required avoid,
+              required preference,
               required service,
               required scope,
             }) {
@@ -671,6 +836,7 @@ void main() {
     expect(find.text('深度：一般 · 21.3 萬 token'), findsOneWidget);
     expect(find.text('山野修行傳'), findsOneWidget);
     expect(find.text('完成'), findsNothing);
+    expect(find.text('補充條件'), findsNothing);
 
     await show(
       tester,
@@ -803,6 +969,7 @@ void main() {
               required depth,
               required count,
               required avoid,
+              required preference,
               required service,
               required scope,
             }) => run = AiFindRun(
@@ -867,6 +1034,46 @@ void main() {
     var written = false;
     unawaited(run.session.log.file().then((_) => written = true));
     await settle(tester, () => written);
+  });
+
+  test('暫停的存檔還在寫時按結束：照結束收尾，不會變回已暫停', () async {
+    final file = _MemoryFile()..writing = Completer<void>();
+    final saved = <AiFindRecord>[];
+    var asked = 0;
+    final run = AiFindRun(
+      AiFindSession(
+        description: '穿越',
+        depth: AiFindDepth.quick,
+        library: _Library(),
+        ask: (_, token) async => ++asked == 1
+            ? _call('search', {'keyword': '穿越'})
+            : _untilCancelled(token),
+        log: logOf('穿越'),
+      ),
+      save: (record) async => saved.add(record),
+      progress: file,
+      work: BackgroundWork(platform: null),
+    )..start();
+    Future<void> until(bool Function() done) async {
+      for (var i = 0; i < 400 && !done(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(done(), isTrue);
+    }
+
+    await until(() => asked == 2);
+    run.pauseNow();
+    await until(() => run.session.isPaused);
+    await run.end();
+    file.writing!.complete();
+    await until(() => !run.isRunning);
+    expect(run.isFinished, isTrue);
+    expect(saved.single.outcome, AiFindOutcome.stopped);
+    expect(file.closed, isTrue);
+    await run.session.log.file();
+    run
+      ..disposeWork()
+      ..dispose();
   });
 
   group('a find left paused when the app was closed', () {

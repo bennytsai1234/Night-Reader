@@ -6,6 +6,7 @@ import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/fonts/app_font.dart';
 import 'package:night_reader/core/fonts/font_library.dart';
 import 'package:night_reader/core/sync/settings_sync.dart';
+import 'package:night_reader/features/reader/features/settings/evening_text.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
@@ -88,8 +89,19 @@ class ThemeSettingsProvider extends ChangeNotifier {
     darkStyle = appearance.dark;
     pureBlack = appearance.pureBlack;
     contrast = appearance.contrast;
-    lightTextStyle = _textStyleFromStorage(PreferKey.lightTextStyle);
-    darkTextStyle = _textStyleFromStorage(PreferKey.darkTextStyle);
+    lightTextStyle = ReaderTextStyle.fromStorage(
+      _prefs.getString(PreferKey.lightTextStyle),
+      Brightness.light,
+    );
+    darkTextStyle = ReaderTextStyle.fromStorage(
+      _prefs.getString(PreferKey.darkTextStyle),
+      Brightness.dark,
+    );
+    eveningText = _prefs.get(PreferKey.eveningText) == true;
+    manualTextNight = switch (_prefs.get(PreferKey.manualTextNight)) {
+      final int night => night,
+      _ => null,
+    };
     accent = AppAccent.fromStorage(_prefs.getString(PreferKey.appAccent));
     glassStrength = GlassStrength.fromStorage(
       _prefs.getString(PreferKey.glassStrength),
@@ -102,12 +114,6 @@ class ThemeSettingsProvider extends ChangeNotifier {
     );
     // 另一台選了這台還沒下載的字型：在背景下載，好了再換上。
     unawaited(FontLibrary.instance.ensure(uiFont));
-  }
-
-  /// 沒存過或認不得的名稱是 null（跟介面風格）。
-  AppStyle? _textStyleFromStorage(String key) {
-    final name = _prefs.getString(key);
-    return AppStyle.values.where((style) => style.name == name).firstOrNull;
   }
 
   /// 同步套用了另一台的設定。
@@ -138,10 +144,25 @@ class ThemeSettingsProvider extends ChangeNotifier {
   late AppStyle darkStyle;
 
   /// 淺色時正文（閱讀紙與字）另選的風格；null 跟 [lightStyle]。
-  AppStyle? lightTextStyle;
+  ReaderTextStyle? lightTextStyle;
 
-  /// 深色時正文另選的風格；null 跟 [darkStyle]。
-  AppStyle? darkTextStyle;
+  /// 深色時正文另選的風格，多了 [NightTextStyle]；null 跟 [darkStyle]。
+  ReaderTextStyle? darkTextStyle;
+
+  late bool eveningText;
+  int? manualTextNight;
+
+  /// 主動重新打開時，當晚就接回自動換色。
+  void setEveningText(bool value) {
+    if (eveningText == value) return;
+    eveningText = value;
+    if (manualTextNight != null) {
+      manualTextNight = null;
+      _prefs.remove(PreferKey.manualTextNight);
+    }
+    _prefs.setBool(PreferKey.eveningText, value);
+    notifyListeners();
+  }
 
   /// 深色時頁面與閱讀紙一律純黑（[StylePalette.toPureBlack]）。
   late bool pureBlack;
@@ -175,7 +196,7 @@ class ThemeSettingsProvider extends ChangeNotifier {
       brightness == Brightness.dark ? darkStyle : lightStyle;
 
   /// 這個深淺的正文風格：另選過的，或跟介面風格。
-  AppStyle textStyleFor(Brightness brightness) =>
+  ReaderTextStyle textStyleFor(Brightness brightness) =>
       (brightness == Brightness.dark ? darkTextStyle : lightTextStyle) ??
       styleFor(brightness);
 
@@ -202,9 +223,25 @@ class ThemeSettingsProvider extends ChangeNotifier {
   }
 
   /// 選過一次就和介面風格分開，之後換介面風格不再帶著正文換。
-  void setTextStyle(Brightness brightness, AppStyle value) {
+  void setTextStyle(
+    Brightness brightness,
+    ReaderTextStyle value, {
+    DateTime? now,
+  }) {
     final dark = brightness == Brightness.dark;
-    if ((dark ? darkTextStyle : lightTextStyle) == value) return;
+    // 點已選的色票也算手動選色。跨午夜、換書或重開後仍以這次選擇為準。
+    final night = dark && eveningText
+        ? EveningText.nightOf(now ?? DateTime.now())
+        : null;
+    final pause = night != null && manualTextNight != night;
+    if (pause) {
+      manualTextNight = night;
+      _prefs.setInt(PreferKey.manualTextNight, night);
+    }
+    if ((dark ? darkTextStyle : lightTextStyle) == value) {
+      if (pause) notifyListeners();
+      return;
+    }
     if (dark) {
       darkTextStyle = value;
     } else {

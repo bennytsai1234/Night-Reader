@@ -35,7 +35,7 @@ void main() {
               onTimedTts: noop,
               onStopTts: noop,
               onInterface: noop,
-              onSettings: noop,
+              onAdvanced: noop,
               onAutoPage: noop,
               onToggleDayNight: noop,
               onReplaceRule: noop,

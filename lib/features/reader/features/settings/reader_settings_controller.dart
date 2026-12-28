@@ -136,6 +136,7 @@ class ReaderSettingsController extends ChangeNotifier {
   bool keepScreenOn = ReaderPrefsSnapshot.defaults().keepScreenOn;
   ReaderOrientation orientation = ReaderPrefsSnapshot.defaults().orientation;
   bool hideNavigationBar = ReaderPrefsSnapshot.defaults().hideNavigationBar;
+  bool fadeRepeatedLines = ReaderPrefsSnapshot.defaults().fadeRepeatedLines;
   int pageTurnOverlap = ReaderPrefsSnapshot.defaults().pageTurnOverlap;
   ReaderPageTurnSpeed pageTurnSpeed =
       ReaderPrefsSnapshot.defaults().pageTurnSpeed;
@@ -219,6 +220,7 @@ class ReaderSettingsController extends ChangeNotifier {
     orientation = snapshot.orientation;
     hideNavigationBar = snapshot.hideNavigationBar;
     pageTurnOverlap = snapshot.pageTurnOverlap;
+    fadeRepeatedLines = snapshot.fadeRepeatedLines;
     pageTurnSpeed = snapshot.pageTurnSpeed;
     clockFormat = snapshot.clockFormat;
     progressFractionDigits = snapshot.progressFractionDigits;
@@ -714,6 +716,13 @@ class ReaderSettingsController extends ChangeNotifier {
       put: (v) => pageTurnOverlap = v,
     );
   }
+
+  void setFadeRepeatedLines(bool value) => _set(
+    ReaderSettings.fadeRepeatedLines,
+    value,
+    current: fadeRepeatedLines,
+    put: (v) => fadeRepeatedLines = v,
+  );
 
   void setPageTurnSpeed(ReaderPageTurnSpeed value) => _set(
     ReaderSettings.pageTurnSpeed,

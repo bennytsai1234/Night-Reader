@@ -149,6 +149,13 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
   List<SearchBook> get results =>
       _resultsCache ??= _filteredResults(_orderedResults());
   List<SearchBook>? _resultsCache;
+  List<SearchBook>? _hiddenCache;
+  List<SearchBook> get hidden =>
+      _hiddenCache ??= _attachment == _Attachment.holding
+      ? const []
+      : _filteredResults(_run.hidden);
+
+  SearchBook originalOf(SearchBook card) => _run.originalOf(card);
 
   /// 使用者開始捲動後固定下來的結果順序（合併卡身分）。之後串流進來的書
   /// 接在尾端，已經出現的書不再換位置；新的一次搜尋或重選排序時解除。
@@ -159,6 +166,7 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
     _progressNotify?.cancel();
     _progressNotify = null;
     _resultsCache = null;
+    _hiddenCache = null;
     _progressUpdates.publish();
     super.notifyListeners();
   }
@@ -191,7 +199,9 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
 
   int get unfilteredResultCount => _shownResults.length;
   int get resultCount => results.length;
-  bool get hasUnfilteredResults => _shownResults.isNotEmpty;
+  bool get hasUnfilteredResults =>
+      _shownResults.isNotEmpty ||
+      (_attachment != _Attachment.holding && _run.hidden.isNotEmpty);
   bool get isSearching => _run.isSearching;
 
   /// 已經送出、還沒回來的書源名稱。
@@ -303,6 +313,11 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
     final labels = <String>{};
     for (final book in _shownResults) {
       labels.addAll(_sourceLabelsFor(book));
+    }
+    if (_attachment != _Attachment.holding) {
+      for (final book in _run.hidden) {
+        labels.addAll(_sourceLabelsFor(book));
+      }
     }
     return labels.toList()..sort();
   }
