@@ -546,6 +546,7 @@ class _ReaderPageState extends State<ReaderPage>
           highlightColor: settings.highlightColor.resolve(palette),
           highlightStrength: settings.highlightStrength,
           pageTurnOverlap: settings.pageTurnOverlap,
+          fadeRepeatedLines: settings.fadeRepeatedLines,
           pageTurnDuration: settings.pageTurnSpeed.duration,
           contentSettingsGeneration: settings.contentSettingsGeneration,
           ttsPlaying: _host.tts?.isPlaying ?? false,
@@ -812,6 +813,10 @@ class _ReaderPageState extends State<ReaderPage>
               bookUrl: widget.book.bookUrl,
               skeletonPages: _host.dependencies.skeletonPages,
               pageTurnOverlap: signals.pageTurnOverlap,
+              fadeRepeatedLines:
+                  signals.fadeRepeatedLines &&
+                  !signals.autoPaging &&
+                  !signals.ttsPlaying,
               pageTurnDuration: signals.pageTurnDuration,
             ),
           ],
@@ -1162,6 +1167,7 @@ typedef _ContentSignals = ({
   Color highlightColor,
   double highlightStrength,
   int pageTurnOverlap,
+  bool fadeRepeatedLines,
   Duration pageTurnDuration,
   int contentSettingsGeneration,
   bool ttsPlaying,
