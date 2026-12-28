@@ -88,6 +88,14 @@ void main() {
     );
   });
 
+  test('壞掉或缺少的指紋不能當作已經全部對上而刪掉原紀錄', () {
+    final text = TextFingerprint.of('這是正文');
+    expect(
+      TextFingerprint.decode('').carry(TextRanges([(0, 4)]), text).complete,
+      isFalse,
+    );
+  });
+
   test('a damaged fingerprint matches nothing', () {
     final text = TextFingerprint.of(chapter(['甲', '乙']));
     for (final broken in ['', '***', 'AAAA']) {

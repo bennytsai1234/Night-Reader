@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:night_reader/features/reader/layout/reader_layout_spec.dart';
 
@@ -24,7 +26,21 @@ class ReaderStateMachine {
   final ValueNotifier<int> _visibleChapterIndex;
   ValueListenable<int> get visibleChapterIndex => _visibleChapterIndex;
 
-  void dispose() => _visibleChapterIndex.dispose();
+  // 旋轉時重排接手同一個落點。要等最後負責定位的那次操作完成，
+  // 才知道能不能記進度與原處。另一個跳轉或取消則讓前一次失敗。
+  Completer<bool>? _jump;
+  Future<bool>? get jumpResult => _jump?.future;
+
+  void _finishJump(bool landed) {
+    _jump?.complete(landed);
+    _jump = null;
+  }
+
+  void dispose() {
+    _finishJump(false);
+    _visibleChapterIndex.dispose();
+  }
+
   int _nextOperationId = 0;
   ReaderOperationToken? _currentOperation;
   ReaderLayoutSpec? _stagedLayoutSpec;
@@ -175,6 +191,7 @@ class ReaderStateMachine {
     ReaderLocation? visibleLocation,
   }) {
     if (!isCurrent(token)) return false;
+    _finishJump(true);
     _currentOperation = null;
     _stagedLayoutSpec = null;
     state = state.copyWith(
@@ -187,6 +204,7 @@ class ReaderStateMachine {
 
   bool abandonOperation(ReaderOperationToken token) {
     if (!isCurrent(token)) return false;
+    _finishJump(false);
     _currentOperation = null;
     _stagedLayoutSpec = null;
     return true;
@@ -199,6 +217,7 @@ class ReaderStateMachine {
         'A stable Reader world cannot become unavailable from an operation failure.',
       );
     }
+    _finishJump(false);
     _currentOperation = null;
     _stagedLayoutSpec = null;
     state = state.copyWith(
@@ -241,6 +260,11 @@ class ReaderStateMachine {
       kind: kind,
       layoutGeneration: generation,
     );
+    if (kind != ReaderOperationKind.presentation ||
+        !identical(token.targetLocation, previous?.targetLocation)) {
+      _finishJump(false);
+    }
+    if (kind == ReaderOperationKind.jump) _jump = Completer<bool>();
     _currentOperation = token;
     _stagedLayoutSpec = stagedSpec;
     return token;

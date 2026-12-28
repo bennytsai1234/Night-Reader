@@ -107,6 +107,69 @@ void main() {
     });
   }
 
+  test('只建好一張表時中斷，寫入失敗也能重開原書庫，再次升級不會蓋掉資料', () async {
+    final dir = await Directory.systemTemp.createTemp('nr-map-retry');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = File('${dir.path}/app.db');
+    AppDatabase openFile({bool fail = false}) => AppDatabase.forTesting(
+      NativeDatabase(
+        file,
+        setup: (raw) {
+          raw.execute('PRAGMA journal_mode = WAL');
+          if (fail) raw.execute('PRAGMA query_only = ON');
+        },
+      ),
+    );
+    final first = openFile();
+    await first.bookDao.upsert(
+      Book(
+        bookUrl: 'https://a.test/b',
+        name: '夜航',
+        chapterIndex: 40,
+        isInBookshelf: true,
+      ),
+    );
+    await first.readBookPrintDao.acknowledge('夜航', '某人');
+    await first.customStatement('DROP TABLE return_places');
+    await first.customStatement('PRAGMA user_version = 27');
+    await first.close();
+    final blocked = openFile(fail: true);
+    await expectLater(
+      blocked.chapterTraceDao.getAll(),
+      throwsA(predicate((e) => e.toString().contains('readonly'))),
+    );
+    await blocked.close();
+    final retry = AppDatabase.forTesting(
+      NativeDatabase(
+        file,
+        setup: (raw) {
+          expect(raw.userVersion, 27);
+          expect(
+            raw.select('SELECT COUNT(*) FROM books').single.values.single,
+            1,
+          );
+          expect(raw.select('PRAGMA quick_check').single.values.single, 'ok');
+        },
+      ),
+    );
+    expect((await retry.bookDao.getInBookshelf()).single.chapterIndex, 40);
+    await retry.chapterTraceDao.save([
+      trace(seen: [(0, 10)]),
+    ]);
+    await retry.chapterTraceDao.setReturnPlace(place('夜航', '某人'));
+    await retry.customStatement('PRAGMA user_version = 27');
+    await retry.close();
+    final again = openFile();
+    addTearDown(again.close);
+    expect((await again.chapterTraceDao.getAll()).single.seen.list, [(0, 10)]);
+    expect(
+      (await again.chapterTraceDao.returnPlaceOf('夜航', '某人'))?.charOffset,
+      5,
+    );
+    expect(await again.readBookPrintDao.getAll(), hasLength(1));
+    expect((await again.bookDao.getInBookshelf()).single.chapterIndex, 40);
+  });
+
   test('clearing the reading records clears the marks and the place', () async {
     open();
     await db.chapterTraceDao.save([
@@ -231,6 +294,15 @@ void main() {
     final cleaned = (await db.chapterTraceDao.getAll()).single;
     expect(cleaned.bookAuthor, '某人');
     expect(cleaned.seen.list, [(0, 10), (20, 30)]);
+  });
+
+  test('還沒讀滿就跳走，只有原處也跟著作者名稱整理', () async {
+    open();
+    final dao = db.chapterTraceDao;
+    await dao.setReturnPlace(place('夜航', '作者：某人'));
+    await db.cleanBookAuthors();
+    expect((await dao.returnPlaceOf('夜航', '某人'))?.charOffset, 5);
+    expect(await dao.returnPlaceOf('夜航', '作者：某人'), isNull);
   });
 
   test('taking the book off the shelf keeps the marks', () async {

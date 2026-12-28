@@ -116,6 +116,7 @@ void main() {
     trace.mark(content(1, lines), 0, 1);
     await pumpEventQueue();
     expect(trace.of(1)!.seen.list, [(0, 28)]);
+    await trace.flush();
     trace.dispose();
   });
 
@@ -127,13 +128,59 @@ void main() {
 
     chapters = toc('b.test');
     revision++;
-    expect(trace.of(2)?.seen.list, [(0, 28)], reason: '章名只有一章，先照舊的亮');
+    expect(trace.of(2), isNull, reason: '換源後只有章名相同，還不能確認是同一段');
     trace.mark(content(2, ['夜里行船灯在桅上', '水声一阵又是一阵', '书页翻得很慢很慢']), 0, 1);
     await pumpEventQueue();
     await trace.flush();
     final row = (await dao.getByBook(book.recordName, book.author)).single;
     expect(row.chapterUrl, 'https://b.test/2');
     expect(row.seen.list, [(0, 28)]);
+    trace.dispose();
+  });
+
+  test('停住兩秒前改了正文，原本看過與聽過的段落仍接得回去', () async {
+    final trace = open();
+    final original = content(1, lines);
+    trace.mark(original, 0, 8);
+    trace.mark(original, 10, 18, heard: true);
+    await pumpEventQueue();
+    final edited = content(1, [lines[0], '整段換過了', lines[2]]);
+    trace.mark(
+      edited,
+      edited.displayText.length - 8,
+      edited.displayText.length,
+    );
+    await trace.flush();
+    await pumpEventQueue();
+    await trace.flush();
+    expect(trace.of(1)!.seen.covers(0, 8), isTrue);
+    expect(trace.of(1)!.heard.isEmpty, isTrue);
+    final rows = await dao.getAll();
+    expect(rows, hasLength(2));
+    expect(rows.any((r) => r.heard.covers(10, 18)), isTrue);
+    trace.dispose();
+  });
+
+  test('一滿停留時間就離開，還沒對完的段落也要存下來', () async {
+    final trace = open();
+    trace.mark(content(3, lines), 0, 8);
+    trace.dispose();
+    await pumpEventQueue();
+    await trace.flush();
+    final rows = await dao.getAll();
+    expect(rows.single.seen.list, [(0, 8)]);
+  });
+
+  test('還沒寫入就按重刷，等候對照的段落要算上一遍', () async {
+    final trace = open();
+    await trace.load();
+    trace.mark(content(1, lines), 0, 8);
+    trace.mark(content(1, [lines.first, '另一段話']), 10, 14);
+    await trace.startOver();
+    await pumpEventQueue();
+    await trace.flush();
+    expect(trace.hasSeen, isFalse);
+    expect(trace.of(1)!.before.covers(0, 8), isTrue);
     trace.dispose();
   });
 
@@ -150,6 +197,37 @@ void main() {
     expect(row.seen.list, [(0, 8)]);
     expect(row.before.list, [(0, 18)]);
     trace.dispose();
+  });
+
+  test('正文換過但新畫面還沒停滿，不能暫時把上一份的段落點亮', () async {
+    final trace = open();
+    trace.mark(content(1, lines), 0, 8);
+    await trace.flush();
+    final changed = content(1, ['換過的第一行文字', lines[1], lines[2]]);
+    expect(trace.of(1, content: changed), isNull);
+    trace.mark(changed, 10, 18);
+    expect(trace.of(1)?.seen.covers(0, 8) ?? false, isFalse);
+    await trace.flush();
+    expect(trace.of(1)!.seen.list, [(10, 18)]);
+    trace.dispose();
+  });
+
+  test('同章換回原文後，改寫時的紀錄不會蓋到原文', () async {
+    final trace = open();
+    final original = content(1, lines);
+    trace.mark(original, 0, 8);
+    await trace.flush();
+    final changed = content(1, ['換過的第一行文字', lines[1], lines[2]]);
+    trace.mark(changed, 10, 18);
+    await trace.flush();
+    expect(trace.of(1)!.seen.list, [(10, 18)]);
+    trace.mark(original, 10, 18);
+    await trace.flush();
+    trace.dispose();
+    final later = open();
+    await later.load();
+    expect(later.of(1)!.seen.list, [(0, 18)]);
+    later.dispose();
   });
 
   test('看書途中改了書名，之後記的寫在新書名底下', () async {

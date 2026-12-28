@@ -428,7 +428,7 @@ final class BookMapScene {
       ..drawCircle(now, 7, stroke(_ink.label, 2));
     if (home == null) return;
     final cell = _homeCell(camera, screen, home);
-    final text = _homeText(homeLabel);
+    final text = _homeText(homeLabel, screen);
     final flag = _flagRect(cell, screen, text);
     canvas
       ..drawRect(cell, stroke(_ink.paper, 6))
@@ -442,11 +442,11 @@ final class BookMapScene {
     }
   }
 
-  TextPainter _homeText(String text) => _label(
+  TextPainter _homeText(String text, Size screen) => _label(
     text,
     key: 'home $text',
     color: _ink.onHome,
-    maxWidth: _textScaler.scale(_homeWidth),
+    maxWidth: math.min(_textScaler.scale(_homeWidth), screen.width - 48),
   );
 
   /// 原處那一章的外框；縮得很小時留一個看得到的大小。
@@ -488,7 +488,7 @@ final class BookMapScene {
         _flagRect(
           cell,
           screen,
-          _homeText(homeLabel),
+          _homeText(homeLabel, screen),
         ).inflate(8).contains(point);
   }
 

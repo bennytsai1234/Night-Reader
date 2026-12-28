@@ -1,5 +1,10 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui' show PictureRecorder;
+
+import 'package:night_reader/features/reader/book_map/book_map_ink.dart';
+import 'package:night_reader/features/reader/book_map/book_map_scene.dart';
+import 'package:night_reader/shared/theme/app_style.dart';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -129,6 +134,41 @@ void main() {
       expect(spot.fraction, closeTo(.3, 1e-6));
     });
   }
+
+  test('只有章名或插圖的章節沒有文字線條，放大時也能畫完', () {
+    final outlines = BookMapOutlines(
+      metrics: _metrics,
+      readStored: (_) async => null,
+      onTextArrived: () {},
+    )..add(0, const []);
+    final layout = BookMapLayout.arrange(
+      heights: Float64List.fromList([200]),
+      chapterWidth: 350,
+      area: _area,
+    );
+    final scene = BookMapScene(
+      layout: layout,
+      outlines: outlines,
+      ink: BookMapInk.of(AppStyle.paper.light),
+      trace: BookMapTrace((_) => null),
+      titleOf: (_) => '卷一',
+      missingLabel: '未下載',
+      textStyle: const TextStyle(),
+      textDirection: TextDirection.ltr,
+      textScaler: TextScaler.noScaling,
+      topReserved: 50,
+      inset: 12,
+      lineExtent: 30,
+    );
+    addTearDown(scene.dispose);
+    final recorder = PictureRecorder();
+    scene.paint(
+      Canvas(recorder),
+      _area,
+      BookMapCamera(layout.size.center(Offset.zero), 1),
+    );
+    recorder.endRecording().dispose();
+  });
 
   test('段落輪廓照字數切行，縮排與最後一行的長短都留著', () {
     final outline = BookMapOutline.fromParagraphs([

@@ -69,6 +69,9 @@ final class TextFingerprint {
     if (ranges.isEmpty || id == target.id) {
       return (ranges: ranges, complete: true);
     }
+    if (_count == 0 || target._count == 0) {
+      return (ranges: TextRanges.empty, complete: false);
+    }
     final here = _byHash();
     final there = target._byHash();
     final targetStarts = target._starts();

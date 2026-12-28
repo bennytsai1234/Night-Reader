@@ -145,6 +145,7 @@ class _ReaderBookMapState extends State<ReaderBookMap>
 
   /// 已經選定落點，接下來的手勢不理。
   bool _landing = false;
+  Completer<void>? _arrival;
   BookMapCamera? _flightFrom;
   BookMapCamera? _flightTo;
   VoidCallback? _onArrive;
@@ -198,12 +199,22 @@ class _ReaderBookMapState extends State<ReaderBookMap>
   }
 
   /// 正文被地圖蓋著時，不算在看。
-  void _syncCovered() => widget.host.traceRecorder.covered = _scene != null;
+  void _syncCovered() {
+    widget.host.traceRecorder.covered = _scene != null;
+    ReaderReadTimeScope.coverWithMap(context, _scene != null);
+  }
+
+  BookMapTrace get _trace => BookMapTrace(
+    (index) => widget.host.readTrace.of(
+      index,
+      content: _runtime?.repository.cachedContent(index),
+    ),
+  );
 
   void _onTraceChanged() {
     final scene = _scene;
     if (scene == null) return;
-    scene.trace = BookMapTrace(widget.host.readTrace.of);
+    scene.trace = _trace;
     _repaint.now();
     _prepareSoon();
     // 「重刷」能不能按跟著變。
@@ -212,6 +223,7 @@ class _ReaderBookMapState extends State<ReaderBookMap>
 
   @override
   void dispose() {
+    _finishFlight();
     widget.host.readTrace.removeListener(_onTraceChanged);
     if (widget.controller._state == this) widget.controller._state = null;
     if (_scene case final scene?) {
@@ -343,12 +355,13 @@ class _ReaderBookMapState extends State<ReaderBookMap>
       area: area.size,
     );
     final ink = BookMapInk.of(StylePalette.of(context));
+    final titleOf = _titlesOf(runtime, chapter);
     final scene = _scene = BookMapScene(
       layout: layout,
       outlines: outlines,
       ink: ink,
-      trace: BookMapTrace(widget.host.readTrace.of),
-      titleOf: _titlesOf(runtime, chapter),
+      trace: _trace,
+      titleOf: titleOf,
       missingLabel: context.ui('未下載'),
       textStyle: Theme.of(context).textTheme.bodyMedium!
           .merge(AppTextStyles.bodySm),
@@ -359,7 +372,7 @@ class _ReaderBookMapState extends State<ReaderBookMap>
       lineExtent: metrics.lineExtent,
     );
     _here = (chapter: chapter, fraction: _shareOf(runtime, location));
-    _home = _findHome(runtime);
+    _home = _findHome(runtime, titleOf);
     final zoom = math.min(
       .5,
       math.min(
@@ -415,11 +428,12 @@ class _ReaderBookMapState extends State<ReaderBookMap>
 
   ({BookMapSpot spot, ReaderLocation location, String label})? _findHome(
     ReaderRuntime runtime,
+    String Function(int) titleOf,
   ) {
     final location = widget.host.returnPlace.location;
     if (location == null) return null;
     final chapter = location.chapterIndex;
-    final title = ChineseDisplay.convert(runtime.titleFor(chapter));
+    final title = titleOf(chapter);
     return (
       spot: (chapter: chapter, fraction: _shareOf(runtime, location)),
       location: location,
@@ -500,8 +514,13 @@ class _ReaderBookMapState extends State<ReaderBookMap>
         final page = _pageKey.currentContext?.findRenderObject();
         if (page is RenderRepaintBoundary) {
           _page?.dispose();
+          // 快照只在縮放時用。高解析度手機與平板也把這一張留在約 8 MiB 內。
+          final pixels = page.size.width * page.size.height;
           _page = page.toImageSync(
-            pixelRatio: MediaQuery.devicePixelRatioOf(context),
+            pixelRatio: math.min(
+              MediaQuery.devicePixelRatioOf(context),
+              math.sqrt(2 * 1024 * 1024 / pixels),
+            ),
           );
         }
         if (_visible) {
@@ -706,7 +725,7 @@ class _ReaderBookMapState extends State<ReaderBookMap>
     _landing = true;
     _buttonsShown.value = false;
     final host = widget.host;
-    final arrived = Completer<void>();
+    final arrived = _arrival = Completer<void>();
     Future<bool> jump() => runtime.jumpToLocation(
       home ?? _locationOf(runtime, scene, spot),
       settled: arrived.future,
@@ -723,7 +742,7 @@ class _ReaderBookMapState extends State<ReaderBookMap>
     _flyTo(
       _poseOf(spot),
       onArrive: () {
-        arrived.complete();
+        _finishFlight();
         unawaited(_uncoverReader());
       },
     );
@@ -783,10 +802,17 @@ class _ReaderBookMapState extends State<ReaderBookMap>
     return true;
   }
 
+  // 旋轉或離開會中止動畫，也要放行等待動畫的跳章，讓閱讀器決定有沒有跳成。
+  void _finishFlight() {
+    _arrival?.complete();
+    _arrival = null;
+  }
+
   void _dismiss() {
     final scene = _scene;
     if (scene == null) return;
     _stopFlight();
+    _finishFlight();
     WidgetsBinding.instance.removeTimingsCallback(_governor.recordFrameTimings);
     _scene = null;
     _pinching = false;
@@ -905,6 +931,7 @@ class _ReaderBookMapState extends State<ReaderBookMap>
           BlockSemantics(
             child: Semantics(
               label: context.ui('讀過的地圖'),
+              value: _home?.label,
               container: true,
               customSemanticsActions: {
                 if (_home != null)

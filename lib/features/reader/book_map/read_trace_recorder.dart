@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 import 'package:night_reader/features/reader/book_map/read_trace.dart';
 import 'package:night_reader/features/reader/book_map/reader_return_place.dart';
+import 'package:night_reader/features/reader/chapter/reader_content.dart';
 import 'package:night_reader/features/reader/features/tts/reader_tts_segmenter.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/features/reader/session/reader_read_time_controller.dart';
@@ -178,9 +179,8 @@ class ReadTraceRecorder {
   }
 
   /// 朗讀念完一句。
-  void heard(ReaderTtsSegment sentence) {
-    final content = _runtime()?.repository.cachedContent(sentence.chapterIndex);
-    if (content == null || _disposed) return;
+  void heard(ReaderContent content, ReaderTtsSegment sentence) {
+    if (_disposed) return;
     _trace.mark(
       content,
       sentence.startCharOffset,

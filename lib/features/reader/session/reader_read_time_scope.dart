@@ -22,6 +22,14 @@ class ReaderReadTimeScope extends StatefulWidget {
   static ReaderReadTimeController? maybeOf(BuildContext context) =>
       context.findAncestorStateOfType<_ReaderReadTimeScopeState>()?._controller;
 
+  /// 地圖和正文在同一個頁面，路由看不出正文已被蓋住。
+  static void coverWithMap(BuildContext context, bool covered) {
+    final scope = context.findAncestorStateOfType<_ReaderReadTimeScopeState>();
+    if (scope == null || scope._mapOpen == covered) return;
+    scope._mapOpen = covered;
+    scope._syncTimer();
+  }
+
   @override
   State<ReaderReadTimeScope> createState() => _ReaderReadTimeScopeState();
 }
@@ -31,6 +39,7 @@ class _ReaderReadTimeScopeState extends State<ReaderReadTimeScope>
   late final ReaderReadTimeController _controller;
   ModalRoute<void>? _observedRoute;
   bool _routeVisible = true;
+  bool _mapOpen = false;
   bool _appInForeground = true;
 
   @override
@@ -100,6 +109,7 @@ class _ReaderReadTimeScopeState extends State<ReaderReadTimeScope>
 
   void _syncTimer() {
     if (_appInForeground &&
+        !_mapOpen &&
         _routeVisible &&
         !AppLock.instance.lockState.value.covering) {
       _controller.start();

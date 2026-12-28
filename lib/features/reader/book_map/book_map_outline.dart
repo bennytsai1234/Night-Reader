@@ -111,7 +111,13 @@ final class BookMapOutlines {
   /// 已經在記憶體裡的正文，直接切成輪廓。
   BookMapOutline add(int chapter, Iterable<String> paragraphs) {
     final outline = BookMapOutline.fromParagraphs(paragraphs, _metrics);
-    _keep(chapter, outline);
+    if (outline.lineCount == 0) {
+      // 分卷、只有插圖的章節沒有文字線條，照章的底色畫。
+      _ready.remove(chapter);
+      _missing.add(chapter);
+    } else {
+      _keep(chapter, outline);
+    }
     return outline;
   }
 
@@ -161,8 +167,8 @@ final class BookMapOutlines {
     if (_arrived.isEmpty) return null;
     final chapter = _arrived.keys.first;
     final text = _arrived.remove(chapter)!;
-    add(chapter, text.split('\n').map((line) => line.trim()));
-    return chapter;
+    final outline = add(chapter, text.split('\n').map((line) => line.trim()));
+    return outline.lineCount == 0 ? null : chapter;
   }
 
   void _keep(int chapter, BookMapOutline outline) {

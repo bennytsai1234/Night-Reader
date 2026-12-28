@@ -791,31 +791,28 @@ class ReaderRuntime extends ChangeNotifier {
       prefetchChapter(location.chapterIndex);
     }
     if (!_openStarted) return _jumpWithOpen(location, immediateSave);
+    final result = stateMachine.jumpResult;
     try {
-      if (settled != null) {
-        await settled;
-        if (!isCurrentOperationToken(token)) return false;
+      if (settled != null) await settled;
+      if (isCurrentOperationToken(token)) {
+        await _positionViewport(location: location, token: token);
       }
-      final positioned = await _positionViewport(
-        location: location,
-        token: token,
-      );
-      AppLog.d(
-        'Reader jump operation id=${token.id} positioned=$positioned '
-        'current=${stateMachine.isCurrent(token)} lifecycle=${state.lifecycle.name} '
-        'visible=${state.visibleLocation.chapterIndex}',
-      );
-      if (!positioned) return false;
-      if (immediateSave) {
-        await viewportBridge.saveProgress(location: state.visibleLocation);
-      }
-      return true;
     } on ReaderContentUnavailableException catch (error) {
       await _finishContentUnavailable(token, error);
-      return false;
     } catch (error, stackTrace) {
       _rethrowOperationFailure(token, error, stackTrace);
     }
+    final positioned = await result ?? false;
+    AppLog.d(
+      'Reader jump operation id=${token.id} positioned=$positioned '
+      'current=${stateMachine.isCurrent(token)} lifecycle=${state.lifecycle.name} '
+      'visible=${state.visibleLocation.chapterIndex}',
+    );
+    if (!positioned || disposed) return false;
+    if (immediateSave) {
+      await viewportBridge.saveProgress(location: state.visibleLocation);
+    }
+    return true;
   }
 
   /// 開書前的跳章（[beginJumpOperation] 已記下目標）：不先排，等開書開在

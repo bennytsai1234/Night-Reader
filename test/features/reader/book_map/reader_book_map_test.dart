@@ -1,3 +1,7 @@
+import 'dart:ui' as ui;
+
+import 'package:night_reader/core/constant/prefer_key.dart';
+import 'package:night_reader/features/reader/session/reader_read_time_scope.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
@@ -47,6 +51,79 @@ void main() {
     await tester.tapAt(home!);
     await waitForText(tester);
     expect(_reading(tester), start);
+    await tearDownApp(tester);
+  });
+
+  testWidgets('地圖蓋住正文時閱讀時間暫停，收起後繼續', (tester) async {
+    await openMapBook(tester);
+    final reading = ReaderReadTimeScope.maybeOf(
+      tester.element(find.byType(ReaderPage)),
+    )!;
+    expect(reading.currentPeriod, isNotNull);
+    await pinch(tester);
+    await settle(tester);
+    expect(reading.currentPeriod, isNull);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(reading.currentPeriod, isNotNull);
+    await tearDownApp(tester);
+  });
+
+  testWidgets('跳章動畫途中旋轉，完成後進度與原處都對得上', (tester) async {
+    await openMapBook(tester);
+    final start = _reading(tester);
+    await pinch(tester);
+    await settle(tester);
+    await tester.tapAt(const Offset(330, 700));
+    await tester.pump(const Duration(milliseconds: 48));
+    final runtime = readerRuntimeOf(tester);
+    final target = runtime.pendingLocation!.chapterIndex;
+    final size = tester.view.physicalSize;
+    tester.view.physicalSize = Size(size.height, size.width);
+    await settle(tester, const Duration(seconds: 4));
+    expect(bookMap, findsNothing);
+    expect(runtime.pendingLocation, isNull);
+    expect(_reading(tester).$1, target);
+    expect((await returnPlace(tester))?.chapterIndex, start.$1);
+    expect(runtime.book.chapterIndex, target);
+    await tearDownApp(tester);
+  });
+
+  testWidgets('往回跳之後，原處也遵守隱藏未讀章名', (tester) async {
+    await openMapBook(
+      tester,
+      prefs: {PreferKey.hideUnreadChapterTitles: true},
+      title: (index) => index == 12 ? '未讀的祕密' : '第 ${index + 1} 章',
+    );
+    await pinch(tester);
+    await settle(tester);
+    await tester.tapAt(const Offset(38, 160));
+    await waitForText(tester);
+    expect(_reading(tester).$1, lessThan(12));
+    await pinch(tester);
+    await settle(tester);
+    final map = tester.widget<Semantics>(bookMap);
+    expect(map.properties.value, '原本在讀：第 13 章');
+    await tearDownApp(tester);
+  });
+
+  testWidgets('高解析度直向畫面縮小時，單張快照不會吃完地圖的記憶體額度', (tester) async {
+    await openMapBook(tester);
+    tester.view.devicePixelRatio = 4;
+    tester.view.physicalSize = const Size(1600, 3600);
+    await settle(tester);
+    final created = ui.Image.onCreate;
+    var bytes = 0;
+    ui.Image.onCreate = (image) {
+      final size = image.width * image.height * 4;
+      if (size > bytes) bytes = size;
+      created?.call(image);
+    };
+    addTearDown(() => ui.Image.onCreate = created);
+    await pinch(tester);
+    expect(bookMap, findsOneWidget);
+    expect(bytes, greaterThan(0));
+    expect(bytes, lessThanOrEqualTo(12 * 1024 * 1024));
     await tearDownApp(tester);
   });
 

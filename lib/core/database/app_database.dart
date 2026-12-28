@@ -424,11 +424,13 @@ class AppDatabase extends _$AppDatabase {
   Future<int> _cleanTraceAuthors() async {
     final hasTable = await customSelect(
       "SELECT 1 FROM sqlite_master WHERE type = 'table' "
-      "AND name = 'chapter_traces'",
+      "AND name IN ('chapter_traces', 'return_places')",
     ).get();
-    if (hasTable.isEmpty) return 0;
+    if (hasTable.length != 2) return 0;
     final rows = await customSelect(
-      'SELECT DISTINCT bookName, bookAuthor FROM chapter_traces '
+      'SELECT bookName, bookAuthor FROM chapter_traces '
+      "WHERE bookAuthor LIKE '%作%者%' "
+      'UNION SELECT bookName, bookAuthor FROM return_places '
       "WHERE bookAuthor LIKE '%作%者%'",
     ).get();
     var changed = 0;

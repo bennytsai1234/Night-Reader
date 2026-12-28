@@ -133,7 +133,8 @@ class ReaderTtsController extends ChangeNotifier
   final bool Function() _followsReading;
 
   /// 一句念完了（讀過的地圖記成聽過，ADR 0105）；念到一半停下不算。
-  final void Function(ReaderTtsSegment segment)? _onSentenceFinished;
+  final void Function(ReaderContent content, ReaderTtsSegment segment)?
+  _onSentenceFinished;
 
   /// 看不到畫面的這段期間最後記下的進度（念到的那一句）；回到畫面時清掉。
   ReaderLocation? _savedWhileUnseen;
@@ -289,7 +290,7 @@ class ReaderTtsController extends ChangeNotifier
             .toInt(),
       );
       if (segments.isNotEmpty) {
-        await _speak(_Speaking(segments, 0));
+        await _speak(_Speaking(content, segments, 0));
         return;
       }
       final next = _chapterAfter(location.chapterIndex, 1);
@@ -307,6 +308,7 @@ class ReaderTtsController extends ChangeNotifier
     // 這一句送去引擎的序號：念完的通知帶著它回來，只認現在這一句的。
     final speechId = ++_lastSpeechId;
     final current = _Speaking(
+      speaking.content,
       speaking.segments,
       speaking.index,
       speechId: speechId,
@@ -374,7 +376,7 @@ class ReaderTtsController extends ChangeNotifier
   void _handleSpeechCompleted(int speechId) {
     final state = _state;
     if (_disposed || state is! _Speaking || state.speechId != speechId) return;
-    _onSentenceFinished?.call(state.segment);
+    _onSentenceFinished?.call(state.content, state.segment);
     final next = state.next;
     if (next != null) {
       unawaited(_speak(next));
@@ -715,8 +717,10 @@ final class _Loading extends _TtsState {
 /// 念著 [segments] 的第 [index] 句（這一章從朗讀起點往後的句子）。
 /// [speechId] 是送去引擎的句子序號，念完的通知要對得上。
 final class _Speaking extends _TtsState {
-  _Speaking(this.segments, this.index, {this.speechId});
+  _Speaking(this.content, this.segments, this.index, {this.speechId});
 
+  // 畫面沒跟著朗讀時，捲遠了會換掉快取。念完要照當時那份正文記。
+  final ReaderContent content;
   final List<ReaderTtsSegment> segments;
   final int index;
   final int? speechId;
@@ -724,8 +728,9 @@ final class _Speaking extends _TtsState {
   ReaderTtsSegment get segment => segments[index];
 
   /// 同一章的下一句；這章念完了是 null。送去引擎時才有序號。
-  _Speaking? get next =>
-      index + 1 < segments.length ? _Speaking(segments, index + 1) : null;
+  _Speaking? get next => index + 1 < segments.length
+      ? _Speaking(content, segments, index + 1)
+      : null;
 }
 
 /// 停在 [resumeAt]，播放鍵從這裡接著念；[highlight] 是停的那句。

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 
 import '../../../core/engine/reader/chinese_text_converter.dart';
+import '../../../core/models/reading/text_fingerprint.dart';
 import '../../../core/utils/illustration_markers.dart';
 import '../session/reader_location.dart';
 import 'reader_illustration.dart';
@@ -26,6 +27,7 @@ class ReaderContent {
     required this.plainText,
     required this.displayText,
     required this.contentHash,
+    this.traceFingerprint,
     this.illustrations = const <ReaderIllustration>[],
   });
 
@@ -35,6 +37,9 @@ class ReaderContent {
   final String plainText;
   final String displayText;
   final String contentHash;
+
+  /// 和正文一起在內容轉換的背景工作算好，捲動和開地圖時不必再跑整章繁簡轉換。
+  final TextFingerprint? traceFingerprint;
 
   /// 要顯示的插圖，照位置排（ADR 0050）。圖不在 [displayText] 裡，關掉
   /// 「顯示插圖」時這裡是空的，字一模一樣。
@@ -136,6 +141,7 @@ class ReaderContent {
       paragraphs: List<String>.unmodifiable(paragraphs),
       plainText: plainText,
       displayText: displayText,
+      traceFingerprint: TextFingerprint.of(displayText),
       contentHash: sha1.convert(utf8.encode(hashMaterial)).toString(),
       illustrations: List<ReaderIllustration>.unmodifiable(illustrations),
     );
