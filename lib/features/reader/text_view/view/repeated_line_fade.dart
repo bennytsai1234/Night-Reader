@@ -8,7 +8,12 @@ import '../pipeline/layout_pipeline.dart';
 /// 翻完一屏才查兩屏交集內的行框。只記正文塊裡要淡的範圍，之後每幀只改字的透明度。
 final class RepeatedLineFade extends AnimationController {
   RepeatedLineFade({required super.vsync})
-    : super(value: 1, duration: AppMotion.fade);
+    : super(value: 1, duration: AppMotion.pressDown + AppMotion.fade);
+
+  /// 先暗下來那一段占整段的比例。
+  static final double _dimEnd =
+      AppMotion.pressDown.inMicroseconds /
+      (AppMotion.pressDown + AppMotion.fade).inMicroseconds;
 
   final _bands = <BlockKey, Rect>{};
 
@@ -56,5 +61,11 @@ final class RepeatedLineFade extends AnimationController {
     return true;
   }
 
-  double get opacity => 0.5 + 0.5 * AppMotion.fadeCurve.transform(value);
+  /// 從原色暗到一半再回來，兩頭都接著靜止的樣子，停下那一刻不跳色。
+  double get opacity {
+    final dimmed = value < _dimEnd
+        ? AppMotion.pressDownCurve.transform(value / _dimEnd)
+        : 1 - AppMotion.fadeCurve.transform((value - _dimEnd) / (1 - _dimEnd));
+    return 1 - 0.5 * dimmed;
+  }
 }

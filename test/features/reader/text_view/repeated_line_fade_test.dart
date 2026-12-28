@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -65,7 +66,7 @@ void main() {
       final images = [await _pixels(tester)];
       for (
         var elapsed = Duration.zero;
-        elapsed < AppMotion.fade;
+        elapsed < AppMotion.pressDown + AppMotion.fade;
         elapsed += frame
       ) {
         await tester.pump(frame);
@@ -99,7 +100,7 @@ void main() {
         }
       }
       expect(whole, isNotEmpty);
-      var previous = double.infinity;
+      final faded = <int>[];
       for (final (index, pixels) in images.indexed) {
         var difference = 0;
         for (var i = 0; i < pixels.length; i++) {
@@ -109,9 +110,18 @@ void main() {
           }
           difference += still[i] - pixels[i];
         }
-        if (index == 0) expect(difference, greaterThan(0));
-        expect(difference, lessThanOrEqualTo(previous));
-        previous = difference.toDouble();
+        faded.add(difference);
+      }
+      // 從原色暗下來再回去：停下那一格沒跳色，中途只有一個最暗的地方，
+      // 相鄰兩格的差距不超過最暗時的四分之一。
+      final darkest = faded.reduce(math.max);
+      final turning = faded.indexOf(darkest);
+      expect(faded.first, 0);
+      expect(darkest, greaterThan(0));
+      for (var i = 1; i < faded.length; i++) {
+        final step = faded[i] - faded[i - 1];
+        expect(i <= turning ? step : -step, greaterThanOrEqualTo(0));
+        expect(step.abs(), lessThanOrEqualTo(darkest / 4));
       }
     }
     expect(position.pixels, closeTo(start, 0.01));
@@ -127,6 +137,8 @@ void main() {
     final first = reader.viewport.moveToNextPage!();
     await land(tester);
     expect(await first, isTrue);
+    await tester.pump(frame);
+    await tester.pump(AppMotion.pressDown);
     final position = reader.scrollPosition(tester);
     final before = position.pixels;
     final moved = reader.viewport.continuousScrollBy!(12);
@@ -178,6 +190,9 @@ void main() {
       if (scenario == '書尾不足一屏') {
         expect(position.pixels - before, closeTo(100, 0.01));
       }
+      // 會淡的話，這時最暗。
+      await tester.pump(frame);
+      await tester.pump(AppMotion.pressDown);
       final landed = await _pixels(tester);
       await tester.pump(const Duration(seconds: 1));
       expect(listEquals(landed, await _pixels(tester)), isTrue);
