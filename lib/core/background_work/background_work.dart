@@ -8,7 +8,7 @@ import 'package:flutter/widgets.dart'
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/platform/app_permission_service.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
-import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/di/get_it.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 

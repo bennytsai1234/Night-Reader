@@ -12,7 +12,7 @@ import 'package:night_reader/core/database/dao/cache_dao.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 
-import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/di/get_it.dart';
 
 /// DefaultData - 預設資料初始化
 /// (原 Android help/DefaultData.kt)

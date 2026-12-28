@@ -4,7 +4,7 @@ import 'dart:math' show max;
 import 'package:drift/drift.dart';
 
 import '../../models/book/book.dart';
-import '../../models/source/book_source_logic.dart';
+import '../../models/source/book_source_kind.dart';
 import '../tables/app_tables.dart';
 import '../app_database.dart';
 

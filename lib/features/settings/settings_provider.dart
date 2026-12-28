@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/core/config/app_config.dart';
 import 'package:night_reader/core/mine_words/mine_words.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
-import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/di/get_it.dart';
 import 'package:night_reader/core/sync/settings_sync.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 

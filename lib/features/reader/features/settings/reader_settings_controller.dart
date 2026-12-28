@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/di/get_it.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/fonts/app_font.dart';
 import 'package:night_reader/core/fonts/font_library.dart';

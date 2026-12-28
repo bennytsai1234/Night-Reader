@@ -4,7 +4,7 @@ import 'package:path/path.dart' as p;
 
 import '../database/dao/book_dao.dart';
 import '../models/book/book.dart';
-import 'book_cover_storage_service.dart';
+import 'book_storage_key.dart';
 
 /// 書搬家或換源後，封面仍可能指到原本的資料夾。分組也能共用封面。
 class BookAssetReferences {
@@ -22,7 +22,7 @@ class BookAssetReferences {
     ''').get();
     for (final row in rows) {
       result.keys.add(
-        BookCoverStorageService.bookStorageKey(
+        bookStorageKey(
           Book(
             bookUrl: row.read<String>('bookUrl'),
             origin: row.read<String>('origin'),
