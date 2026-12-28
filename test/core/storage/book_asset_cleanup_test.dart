@@ -145,4 +145,37 @@ void main() {
       expect(await temp.exists(), !name.startsWith('image_picker_'));
     }
   });
+  test('轉換電子書被關掉，只清過期中間檔，已轉好的正文、索引和更新紀錄保留', () async {
+    final book = Book(bookUrl: 'epub', origin: 'local', isInBookshelf: true);
+    await db.bookDao.upsert(book);
+    final files = [
+      for (final name in [
+        'epub-text.txt.1000.23.tmp',
+        'epub-text.txt.1000.23.tmp.prefix.tmp',
+        'epub-text.txt.1000.23.tmp.blank.tmp',
+        '.update/epub-chapters.json.1001.3.tmp',
+      ])
+        await asset(book, name),
+    ];
+    final keep = [
+      for (final name in [
+        'epub-text.txt',
+        'epub-chapters.json',
+        'note.tmp',
+        '.update/epub-text.txt',
+      ])
+        await asset(book, name),
+    ];
+    await cleanup.sweep();
+    for (final file in files) {
+      expect(await file.exists(), isTrue);
+    }
+    await cleanup.sweep(now: DateTime.now().add(const Duration(days: 2)));
+    for (final file in files) {
+      expect(await file.exists(), isFalse);
+    }
+    for (final file in keep) {
+      expect(await file.exists(), isTrue);
+    }
+  });
 }

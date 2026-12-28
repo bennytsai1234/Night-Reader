@@ -26,6 +26,12 @@ class BookAssetCleanup {
     r'^(custom-)?cover-(embedded-)?[a-f0-9]{40}\.(png|jpe?g|gif|webp)$',
   );
 
+  // 轉檔與索引先寫在成品旁，直到整份完成才改名。關閉程序後這些唯一檔名
+  // 不會再次打開；不能把成品、換檔交易的原檔或其他 .tmp 一起清掉。
+  static final _conversion = RegExp(
+    r'^(?:epub-text\.txt|epub-chapters\.json)\.[0-9]+\.[0-9]+\.tmp(?:\.(?:prefix|blank)\.tmp)?$',
+  );
+
   static bool _custom(String name) =>
       name.startsWith('custom-cover-') && _cover.hasMatch(name);
 
@@ -146,6 +152,7 @@ class BookAssetCleanup {
       if (_busy) return;
       if (dir is! Directory || !_key.hasMatch(p.basename(dir.path))) continue;
       try {
+        await _discardInterruptedWrites(dir, cutoff);
         if (live.uses(dir)) {
           await _oldCovers(dir, live, cutoff);
         } else if (await _abandoned(dir, cutoff)) {
@@ -174,6 +181,21 @@ class BookAssetCleanup {
         }
       } on FileSystemException catch (error, stack) {
         AppLog.e('回收過期書籍附件失敗', error: error, stackTrace: stack);
+      }
+    }
+  }
+
+  Future<void> _discardInterruptedWrites(Directory dir, DateTime cutoff) async {
+    for (final folder in [dir, Directory(p.join(dir.path, '.update'))]) {
+      if (!await _directory(folder)) continue;
+      await for (final file in folder.list(followLinks: false)) {
+        if (_busy) return;
+        if (file is! File || !_conversion.hasMatch(p.basename(file.path))) {
+          continue;
+        }
+        if ((await file.stat()).modified.isBefore(cutoff) && !_busy) {
+          await file.delete();
+        }
       }
     }
   }
