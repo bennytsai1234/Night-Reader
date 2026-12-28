@@ -976,7 +976,6 @@ class BookDetailProvider extends ChangeNotifier {
     );
   }
 
-  /// 目錄的分卷；位置是在 [allChapters] 裡的第幾個。
   bool _hideUnread = false;
 
   void setHideUnreadChapterTitles(bool value) {
@@ -985,14 +984,18 @@ class BookDetailProvider extends ChangeNotifier {
     _applyFilter();
   }
 
+  /// 第 [position] 個（在 [allChapters] 裡）還沒讀到、要遮住時畫的章號；不遮
+  /// 是 null。
   String? hiddenTocTitle(int position) => _volumes.hiddenTitle(
     position,
     _hideUnread ? (_book.hasStartedReading ? _shownCurrent : -1) : null,
   );
 
+  /// 目錄第 [row] 列畫出來的章名。
   String tocTitleAt(int row) =>
       hiddenTocTitle(displayPositionAt(row)) ?? _displayChapters[row].title;
 
+  /// 目錄的分卷；位置是在 [allChapters] 裡的第幾個。
   TocVolumes get tocVolumes => _volumes;
   TocVolumes _volumes = TocVolumes(const []);
   Set<int> _collapsedVolumes = {};
