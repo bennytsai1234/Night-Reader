@@ -74,6 +74,16 @@ void main() {
     ));
   });
 
+  test('英文不分大小寫，全形也一樣', () async {
+    final toc = List.generate(3, (i) => chapter(i));
+    await db.chapterDao.insertChapters(toc);
+    await save(book, toc[0], '這段有 abc 情節');
+    await save(book, toc[1], '這段有 ＡＢＣ 情節');
+    await save(book, toc[2], '沒有');
+    expect((await MineScan(db).run(book, ['ABC']))!.chapters, '1–2');
+    expect((await MineScan(db).run(book, ['ａbc']))!.chapters, '1–2');
+  });
+
   test('章號和隱藏未讀章名時目錄寫的同一章，分卷不算', () async {
     final toc = List.generate(6, (i) => chapter(i));
     toc[0].isVolume = true;
