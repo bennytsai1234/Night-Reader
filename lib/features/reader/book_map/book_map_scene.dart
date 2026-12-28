@@ -8,7 +8,6 @@ import 'package:night_reader/features/reader/book_map/book_map_ink.dart';
 import 'package:night_reader/features/reader/book_map/book_map_layout.dart';
 import 'package:night_reader/features/reader/book_map/book_map_outline.dart';
 import 'package:night_reader/features/reader/book_map/book_map_trace.dart';
-import 'package:night_reader/shared/theme/app_text_styles.dart';
 
 /// 地圖上的一個地方：第幾章、章內比例。
 typedef BookMapSpot = ({int chapter, double fraction});
