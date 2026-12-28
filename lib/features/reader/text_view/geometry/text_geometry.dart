@@ -206,31 +206,57 @@ final class TextGeometry {
     if (top == null || boxes == null) return false;
     final paintLeft = _layoutSpec().textPaddingLeft;
     for (final box in boxes) {
-      final lineBox = LineBox(
-        left: paintLeft + box.left,
-        top: top + box.top,
-        right: paintLeft + box.right,
-        bottom: top + box.bottom,
+      addLine(
+        result,
+        LineBox(
+          left: paintLeft + box.left,
+          top: top + box.top,
+          right: paintLeft + box.right,
+          bottom: top + box.bottom,
+        ),
       );
-      // block 可以切在行中，同一條視覺行會由前後兩個 block 各給一段；
-      // 框已夾在各自的行格內、不同行不會重疊，所以垂直有交集就是同
-      // 一行；併成一個框，避免半透明色在接縫處疊深。
-      final previous = result.isEmpty ? null : result.last;
-      if (previous != null &&
-          math.min(previous.bottom, lineBox.bottom) -
-                  math.max(previous.top, lineBox.top) >
-              0.5) {
-        result[result.length - 1] = LineBox(
-          left: math.min(previous.left, lineBox.left),
-          top: math.min(previous.top, lineBox.top),
-          right: math.max(previous.right, lineBox.right),
-          bottom: math.max(previous.bottom, lineBox.bottom),
-        );
-      } else {
-        result.add(lineBox);
-      }
     }
     return true;
+  }
+
+  /// 把一塊的行框 [line] 接到 [lines] 後面。
+  ///
+  /// block 可以切在行中，同一條視覺行會由前後兩個 block 各給一段，併成一個
+  /// 框，避免半透明色在接縫處疊深。同一行的兩段幾乎等高同位；行高小時，下
+  /// 一塊第一行的字框會高出那一塊一點點，只碰到前一行的下緣，那是另一行，
+  /// 上緣讓到前一行的下緣。
+  @visibleForTesting
+  static void addLine(List<LineBox> lines, LineBox line) {
+    final previous = lines.isEmpty ? null : lines.last;
+    final overlap = previous == null
+        ? 0.0
+        : math.min(previous.bottom, line.bottom) -
+              math.max(previous.top, line.top);
+    if (previous == null || overlap <= 0) {
+      lines.add(line);
+      return;
+    }
+    final lower = math.min(
+      previous.bottom - previous.top,
+      line.bottom - line.top,
+    );
+    if (overlap > lower / 2) {
+      lines.last = LineBox(
+        left: math.min(previous.left, line.left),
+        top: math.min(previous.top, line.top),
+        right: math.max(previous.right, line.right),
+        bottom: math.max(previous.bottom, line.bottom),
+      );
+    } else {
+      lines.add(
+        LineBox(
+          left: line.left,
+          top: previous.bottom,
+          right: line.right,
+          bottom: line.bottom,
+        ),
+      );
+    }
   }
 
   /// [start, end) 在正文上佔的上下範圍；左右不用，固定為 0。範圍內的
