@@ -432,6 +432,17 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   /// 不影響階段的提示（例如通話中按播放沒出聲）；播放器頁與收聽圓鈕跳一則
   /// 提示。
   Stream<String> get notices => _notices.stream;
+
+  // 持續播放會定期儲存。一次寫入故障只提示一次，恢復後才重新計算。
+  bool _progressWriteFailed = false;
+  bool _writeNoticePending = false;
+  bool _hidden = false;
+  void _reportWriteFailure() {
+    if (_notices.isClosed || _hidden || !_writeNoticePending) return;
+    _writeNoticePending = false;
+    _notices.add('收聽進度沒有存好，下次可能從先前的位置開始。');
+  }
+
   final StreamController<String> _notices =
       StreamController<String>.broadcast();
 
@@ -659,6 +670,8 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     if (closed != _closed) return;
     final generation = ++_generation;
     _book = book;
+    _progressWriteFailed = false;
+    _writeNoticePending = false;
     _inUse = BooksInUse.hold(book.bookUrl);
     _chapters = const [];
     _index = book.chapterIndex;
@@ -1555,6 +1568,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     final indexAtSave = _index;
     final chapter = this.chapter;
     if (book == null || chapter == null) return _Saved.skipped;
+    final inUse = _inUse;
     final at = _progress;
     final heardAt = _heardAt;
     final ms = at.inMilliseconds;
@@ -1575,7 +1589,6 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
       // （`ReaderProgressController`）與漫畫閱讀器。
       final chapters = _chapterStore;
       int? moved;
-      final inUse = _inUse;
       final saved = await chapters.transaction(() async {
         if (await inUse?.isCurrent(_books) == false) return false;
         // 手上的書照舊記播放器目錄的序號：換源照這份目錄估位置。
@@ -1600,9 +1613,18 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
       });
       if (!saved) return _Saved.replaced;
       if (moved case final time?) book.progressTime = time;
+      if (identical(_inUse, inUse)) {
+        _progressWriteFailed = false;
+        _writeNoticePending = false;
+      }
       return _Saved.saved;
     } catch (error, stackTrace) {
       AppLog.e('存收聽進度失敗', error: error, stackTrace: stackTrace);
+      if (identical(_inUse, inUse) && !_progressWriteFailed) {
+        _progressWriteFailed = true;
+        _writeNoticePending = true;
+        _reportWriteFailure();
+      }
       return _Saved.skipped;
     }
   }
@@ -1616,11 +1638,16 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   void _ensureLifecycle() {
     _lifecycle ??= AppLifecycleListener(
       onHide: () {
+        _hidden = true;
         // 停止之後沒有要送的，退到背景由主畫面照常同步。
         if (_book == null) return;
         unawaited(_saveProgress().whenComplete(_sync.requestSyncProgressFirst));
       },
-      onShow: () => unawaited(_catchUpAfterResume()),
+      onShow: () {
+        _hidden = false;
+        _reportWriteFailure();
+        unawaited(_catchUpAfterResume());
+      },
     );
   }
 

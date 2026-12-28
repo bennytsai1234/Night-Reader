@@ -262,6 +262,52 @@ void main() {
     expect((await stored()).durChapterTime, greaterThan(0));
   });
 
+  test('收聽進度存不進去只提醒一次，成功後再失敗才重新提醒', () async {
+    final notices = <String>[];
+    final subscription = player.notices.listen(notices.add);
+    addTearDown(subscription.cancel);
+    await player.open(book);
+    await pumpEventQueue();
+    for (var i = 1; i <= 2; i++) {
+      await db.customStatement('PRAGMA query_only = ON');
+      try {
+        await player.saveProgress();
+        await player.saveProgress();
+        await pumpEventQueue();
+        expect(notices, hasLength(i));
+        expect(notices.last, contains('收聽進度沒有存好'));
+        expect(player.playing, isTrue);
+      } finally {
+        await db.customStatement('PRAGMA query_only = OFF');
+      }
+      await player.saveProgress();
+    }
+  });
+
+  test('退到背景時才發生的儲存失敗，回到前景才提示', () async {
+    final notices = <String>[];
+    final subscription = player.notices.listen(notices.add);
+    addTearDown(subscription.cancel);
+    await player.open(book);
+    await pumpEventQueue();
+    await db.customStatement('PRAGMA query_only = ON');
+    final binding = TestWidgetsFlutterBinding.instance;
+    try {
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      await player.saveProgress();
+      await pumpEventQueue();
+      expect(notices, isEmpty);
+    } finally {
+      await db.customStatement('PRAGMA query_only = OFF');
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    }
+    await pumpEventQueue();
+    expect(notices, hasLength(1));
+    expect(notices.single, contains('收聽進度沒有存好'));
+  });
+
   test('通話中按播放不出聲，留在暫停並說明；通話結束後再按就播', () async {
     final notices = <String>[];
     final subscription = player.notices.listen(notices.add);

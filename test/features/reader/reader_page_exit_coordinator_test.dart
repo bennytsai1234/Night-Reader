@@ -167,6 +167,44 @@ void main() {
     });
   });
 
+  for (final fail in [true, false]) {
+    testWidgets('在架的小說或漫畫存進度${fail ? "失敗才提醒，仍能回到書架" : "成功不提醒"}', (
+      tester,
+    ) async {
+      final delegate = _Delegate(prompt: false, failPersist: fail)
+        ..book.isInBookshelf = true;
+      final coordinator = ReaderPageExitCoordinator();
+      await pumpOpener(tester, (context) {
+        Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (page) => Scaffold(
+              body: TextButton(
+                onPressed: () => coordinator.handleExitIntent(
+                  context: page,
+                  provider: delegate,
+                  popNavigator: () => Navigator.of(page).pop(),
+                ),
+                child: const Text('離開閱讀器'),
+              ),
+            ),
+          ),
+        );
+      }, label: '書架');
+      await tester.tap(find.text('書架'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('離開閱讀器'));
+      await tester.pumpAndSettle();
+      expect(find.text('書架'), findsOneWidget);
+      expect(
+        find.textContaining('閱讀進度沒有存好'),
+        fail ? findsOneWidget : findsNothing,
+      );
+      expect(delegate.calls, ['persist']);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+    });
+  }
+
   testWidgets('存進度失敗也照樣離開，不卡在閱讀器', (tester) async {
     for (final prompt in [false, true]) {
       final delegate = _Delegate(prompt: prompt, failPersist: true);
@@ -179,6 +217,7 @@ void main() {
       }
       expect(tester.takeException(), isNull);
       expect(delegate.calls, ['persist', 'discard', 'pop']);
+      expect(find.textContaining('閱讀進度沒有存好'), findsNothing);
     }
   });
 }

@@ -66,10 +66,8 @@ class ReaderControllerHost {
       contentDao: dependencies.readerChapterContentDao,
     );
     _appliedContentSettingsGeneration = settings.contentSettingsGeneration;
-    // Reader session visibility belongs to the host, not the viewport.
-    // Leaving the visible app stops viewport motion and persists the latest
-    // captured location through the Runtime owner.
-    _lifecycleListener = AppLifecycleListener(onHide: _handleAppHidden);
+    // 退到背景時停下自動翻頁。ReaderProgressSync 會在同一次通知存好進度再同步。
+    _lifecycleListener = AppLifecycleListener(onHide: () => autoPage?.stop());
   }
 
   late final AppLifecycleListener _lifecycleListener;
@@ -207,15 +205,6 @@ class ReaderControllerHost {
   }
 
   void _onSettingsChanged() => _onChanged();
-
-  void _handleAppHidden() {
-    autoPage?.stop();
-    if (_retired) return;
-    final activeRuntime = runtime;
-    if (activeRuntime != null) {
-      unawaited(activeRuntime.flushProgress());
-    }
-  }
 
   ReaderRuntime ensureRuntime(Size size, ReaderStylePreferences style) {
     _lastViewportSize = size;

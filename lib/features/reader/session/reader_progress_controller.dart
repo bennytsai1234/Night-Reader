@@ -125,7 +125,12 @@ class ReaderProgressController {
     if (_disposed || _retired || last == null || _queue.hasPending) {
       return;
     }
-    unawaited(saveImmediately(last));
+    unawaited(
+      saveImmediately(last).catchError((Object error, StackTrace stack) {
+        // 寫入佇列已保留剛才的位置，離開時會再試。
+        AppLog.e('更新目錄後存進度失敗', error: error, stackTrace: stack);
+      }),
+    );
   }
 
   Future<void> _write(ReaderLocation location) async {
