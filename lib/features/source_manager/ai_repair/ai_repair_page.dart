@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_session.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_step.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
+import 'package:night_reader/core/ai_repair/ai_task_preference.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
@@ -50,6 +51,7 @@ Future<void> openAiRepair(
   // 工作結束但結果還沒看過時，不能從另一個入口蓋掉它。
   if (!repairs.canStartNew || !backgroundWorkIdle()) return;
   final service = await (settings ?? AiRepairSettings()).service();
+  final preference = await AiTaskPreference.repair.load();
   if (!context.mounted || !repairs.canStartNew || !backgroundWorkIdle()) {
     return;
   }
@@ -74,7 +76,11 @@ Future<void> openAiRepair(
             final page = AiRepairPage(
               session:
                   clipboardSession?.call(source) ??
-                  AiRepairSession(source: source, service: null),
+                  AiRepairSession(
+                    source: source,
+                    service: null,
+                    preference: preference,
+                  ),
             );
             clipboardRepair = navigator.pushReplacement<void, void>(
               MaterialPageRoute<void>(builder: (_) => page),
@@ -86,7 +92,11 @@ Future<void> openAiRepair(
     await clipboardRepair;
     return;
   }
-  final session = AiRepairSession(source: source, service: service);
+  final session = AiRepairSession(
+    source: source,
+    service: service,
+    preference: preference,
+  );
   final run = SingleRepairRun(session);
   if (!repairs.adopt(run)) {
     run.disposeWork();

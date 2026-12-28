@@ -138,6 +138,7 @@ class SourceRepairBatch extends ChangeNotifier {
     required List<BookSource> sources,
     required this.service,
     this.aiConcurrency = defaultAiConcurrency,
+    this.preference = '',
     this._recheck,
     this._checkSite,
     AiRepairChecker? check,
@@ -188,6 +189,9 @@ class SourceRepairBatch extends ChangeNotifier {
   static const Duration freshCheck = Duration(hours: 24);
 
   final AiService service;
+
+  /// 讀者寫的修書源偏好，每個交給 AI 的書源都帶著。
+  final String preference;
 
   final List<RepairItem> items;
   final BatchRecheck? _recheck;
@@ -919,6 +923,7 @@ class SourceRepairBatch extends ChangeNotifier {
       AiRepairSession(
         source: source,
         service: service,
+        preference: preference,
         priorCheck: item.priorCheck,
         onUsage: (usage) {
           final used = usage.prompt + usage.completion;

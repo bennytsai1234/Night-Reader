@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_secrets.dart';
+import 'package:night_reader/core/ai_repair/ai_task_preference.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/features/replace_rule/replace_rule_preview.dart';
 
@@ -77,6 +78,7 @@ class AiReplaceRuleGenerator {
     List<AiReplaceRuleChapter> chapters = const [],
     int currentChapter = 1,
     bool skippedJsRules = false,
+    String preference = '',
     Future<bool> Function(AiReplaceRuleBookJob)? loadChapters,
   }) async {
     final (:start, :end) = request.selection;
@@ -114,7 +116,13 @@ class AiReplaceRuleGenerator {
             );
       final messages = [
         AiMessage.system(_prompt(scope)),
-        AiMessage.user(jsonEncode(_input(request, outboundSecrets, examples))),
+        AiMessage.user(
+          jsonEncode(_input(request, outboundSecrets, examples)) +
+              aiPreferenceSection(
+                redactAiRepairSecrets(preference, outboundSecrets),
+                over: '前面的要求',
+              ),
+        ),
       ];
 
       for (var attempt = 0; ; attempt++) {

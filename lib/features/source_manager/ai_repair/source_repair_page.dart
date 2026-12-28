@@ -6,6 +6,7 @@ import 'package:night_reader/core/background_work/work_phase.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_session.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_step.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
+import 'package:night_reader/core/ai_repair/ai_task_preference.dart';
 import 'package:night_reader/core/ai_repair/repair_batch_export.dart';
 import 'package:night_reader/core/ai_repair/source_repair_batch.dart';
 import 'package:night_reader/core/exception/user_error.dart';
@@ -51,6 +52,7 @@ Future<void> openSourceRepair(
   final aiSettings = settings ?? AiRepairSettings();
   final service = await aiSettings.service();
   final concurrency = await aiSettings.concurrency();
+  final preference = await AiTaskPreference.repair.load();
   if (!context.mounted || !repairs.canStartNew || !backgroundWorkIdle()) {
     return;
   }
@@ -63,6 +65,7 @@ Future<void> openSourceRepair(
       sources: sources,
       service: service,
       aiConcurrency: concurrency,
+      preference: preference,
     ),
     title: title,
   );
