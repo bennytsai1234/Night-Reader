@@ -10,7 +10,7 @@ import '../models/book/reader_chapter_content.dart';
 import 'app_storage_paths.dart';
 import 'storage_metrics.dart';
 import '../utils/illustration_markers.dart';
-import 'book_cover_storage_service.dart';
+import 'book_storage_key.dart';
 
 /// 一本書的插圖放在這本書的資料夾裡（`book_assets/<書>/images/`，ADR 0050）：
 /// 網路書下載章節時抓進來，EPUB 轉文字時抽出來；移出書架時跟著整個書本
@@ -66,9 +66,7 @@ abstract final class BookIllustrationStorage {
       StorageMetrics.directorySize(Directory(await dirFor(book)));
 
   static Future<String> dirFor(Book book) async {
-    final dir = await AppStoragePaths.bookAssetDir(
-      BookCoverStorageService.bookStorageKey(book),
-    );
+    final dir = await AppStoragePaths.bookAssetDir(bookStorageKey(book));
     return p.join(dir.path, folderName);
   }
 

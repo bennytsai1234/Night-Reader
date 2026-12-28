@@ -1,6 +1,6 @@
 import 'package:flutter/widgets.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
-import 'package:night_reader/core/engine/reader/chinese_text_converter.dart';
+import 'package:night_reader/core/chinese/chinese_text_converter.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/chinese/chinese_utils.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';

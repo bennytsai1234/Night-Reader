@@ -8,7 +8,7 @@ import 'package:dio_cookie_manager/dio_cookie_manager.dart' as dio_cookie;
 import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/redirects.dart';
 
-import '../cookie_store.dart';
+import '../cookie_header.dart';
 
 final _setCookieReg = RegExp('(?<=)(,)(?=[^;]+?=)');
 
@@ -138,12 +138,12 @@ class LenientCookieManager extends Interceptor {
         SourceNetPolicy.of(options).sendsCredentialsTo(options.uri.toString())
         ? await cookieJar.loadForRequest(options.uri)
         : const <Cookie>[];
-    // 照 [CookieStore.cookieToMap] 切字串，空白、逗號、雙引號（`a={"k":1}`）
+    // 照 [parseCookieHeader] 切字串，空白、逗號、雙引號（`a={"k":1}`）
     // 照原樣，不經 dart:io Cookie 的字元檢查；沒有名字的不送。中文這種值
     // 留著，但 dart:io 的標頭送不出去，[getCookies] 會略過那一條。
     final given = {
       for (final header in _cookieHeaderValues(options.headers))
-        ...CookieStore().cookieToMap(header),
+        ...parseCookieHeader(header),
     }..remove('');
     final givenNames = given.keys.toSet();
     return getCookies([

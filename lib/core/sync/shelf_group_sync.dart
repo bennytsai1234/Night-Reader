@@ -1,7 +1,7 @@
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_group_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
-import 'package:night_reader/core/engine/app_event_bus.dart';
+import 'package:night_reader/core/utils/app_event_bus.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_group.dart';
 

@@ -1,7 +1,9 @@
-import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/di/get_it.dart';
 import 'package:night_reader/core/database/dao/cookie_dao.dart';
 import 'package:night_reader/core/models/cookie.dart';
 import 'package:night_reader/core/utils/network_utils.dart';
+
+import 'cookie_header.dart';
 
 /// CookieStore - Cookie 管理服務
 /// (原 Android help/http/CookieStore.kt)
@@ -110,21 +112,7 @@ class CookieStore {
     await _cookieDao?.clearAll();
   }
 
-  /// 「a=1; b=2」轉成 Map，同 Legado `CookieStore.cookieToMap`：沒有 `=`
-  /// 的項目與空值略過。
-  Map<String, String> cookieToMap(String cookie) {
-    final cookieMap = <String, String>{};
-    if (cookie.trim().isEmpty) return cookieMap;
-
-    for (final pair in cookie.split(';')) {
-      final eq = pair.indexOf('=');
-      if (eq < 0) continue;
-      final key = pair.substring(0, eq).trim();
-      final value = pair.substring(eq + 1).trim();
-      if (value.isNotEmpty) cookieMap[key] = value;
-    }
-    return cookieMap;
-  }
+  Map<String, String> cookieToMap(String cookie) => parseCookieHeader(cookie);
 
   /// 將 Map 轉換為 Cookie 字串
   String mapToCookie(Map<String, String> map) {

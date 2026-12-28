@@ -11,7 +11,7 @@ import '../models/book/book.dart';
 import '../models/book/book_chapter.dart';
 import 'app_storage_paths.dart';
 import 'storage_metrics.dart';
-import 'book_cover_storage_service.dart';
+import 'book_storage_key.dart';
 
 /// 檔案型章節：正文不是文字、不進 SQLite 的章節（有聲書的音訊，ADR 0055；
 /// 漫畫一章一個 CBZ，ADR 0052）存成這本書資料夾裡的檔案：
@@ -33,9 +33,7 @@ abstract final class BookChapterFiles {
 
   /// 這本書的章節檔資料夾（不保證存在）。
   static Future<String> dirFor(Book book) async {
-    final dir = await AppStoragePaths.bookAssetDir(
-      BookCoverStorageService.bookStorageKey(book),
-    );
+    final dir = await AppStoragePaths.bookAssetDir(bookStorageKey(book));
     return p.join(dir.path, folderName);
   }
 

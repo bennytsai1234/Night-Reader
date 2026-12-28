@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 
-import '../../../core/engine/reader/chinese_text_converter.dart';
+import '../../../core/chinese/chinese_text_converter.dart';
 import '../../../core/models/reading/text_fingerprint.dart';
 import '../../../core/utils/illustration_markers.dart';
 import '../session/reader_location.dart';

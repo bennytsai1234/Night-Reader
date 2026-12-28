@@ -1,6 +1,6 @@
 import 'package:night_reader/core/engine/parsers/elements_list.dart';
 
-import '../parsers/java_regexp.dart';
+import '../../utils/java_regexp.dart';
 import 'analyze_rule_base.dart';
 import 'analyze_rule_support.dart';
 

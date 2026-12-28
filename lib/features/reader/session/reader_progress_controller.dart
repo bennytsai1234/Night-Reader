@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:night_reader/core/database/dao/book_dao.dart';
-import 'package:night_reader/core/engine/app_event_bus.dart';
+import 'package:night_reader/core/utils/app_event_bus.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/models/book/book.dart';

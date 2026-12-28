@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:night_reader/core/database/dao/cache_dao.dart';
-import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/di/get_it.dart';
 import 'package:night_reader/core/models/cache.dart';
 import 'package:night_reader/core/utils/lru_map.dart';
 

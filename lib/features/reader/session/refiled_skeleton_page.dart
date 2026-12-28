@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/di/get_it.dart';
 import 'package:night_reader/features/reader/text_view/overlay/reader_skeleton_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 

@@ -2,8 +2,8 @@ import 'package:night_reader/core/config/app_config.dart';
 import 'package:night_reader/core/constant/book_type.dart';
 import 'package:night_reader/core/models/book/book_group.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
-import 'package:night_reader/core/models/source/book_source_logic.dart';
-import 'package:night_reader/core/engine/book/book_help.dart';
+import 'package:night_reader/core/models/source/book_source_kind.dart';
+import 'package:night_reader/core/models/book/book_help.dart';
 import 'package:night_reader/core/utils/html_formatter.dart';
 
 import 'book_base.dart';

@@ -1,6 +1,6 @@
 import 'package:drift/drift.dart';
 
-import '../../engine/app_event_bus.dart';
+import '../../utils/app_event_bus.dart';
 import '../../exception/app_exception.dart';
 import '../../models/source/base_source.dart';
 import '../../models/source/book_source.dart';

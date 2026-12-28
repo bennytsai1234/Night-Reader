@@ -1,4 +1,4 @@
-import '../engine/parsers/java_regexp.dart';
+import '../utils/java_regexp.dart';
 import 'json_read.dart';
 
 /// ReplaceRule - 替換淨化規則模型

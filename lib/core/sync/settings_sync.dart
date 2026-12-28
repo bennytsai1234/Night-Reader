@@ -2,7 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/ai_find/ai_find_avoid.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
-import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/di/get_it.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 

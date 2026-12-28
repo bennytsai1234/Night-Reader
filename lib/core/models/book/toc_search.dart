@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/core/chinese/chinese_utils.dart';
-import 'package:night_reader/core/engine/reader/chinese_text_converter.dart';
+import 'package:night_reader/core/chinese/chinese_text_converter.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 
 /// 目錄搜尋（書籍詳情與閱讀器的目錄各持有一份）：章名含搜尋字就算，不分

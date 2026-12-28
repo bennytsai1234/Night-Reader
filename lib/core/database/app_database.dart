@@ -9,7 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import 'tables/app_tables.dart';
-import '../engine/book/book_help.dart';
+import '../models/book/book_help.dart';
 // model imports required by app_database.g.dart (part shares this namespace)
 import '../models/search/ai_find_record.dart';
 import '../models/book/book.dart';

@@ -10,7 +10,7 @@ import '../models/book/book.dart';
 import 'app_storage_paths.dart';
 import 'book_asset_references.dart';
 import 'book_chapter_files.dart';
-import 'book_cover_storage_service.dart';
+import 'book_storage_key.dart';
 import 'book_illustration_storage.dart';
 import 'books_in_use.dart';
 import 'temp_files.dart';
@@ -49,9 +49,7 @@ class BookAssetCleanup {
       return;
     }
     try {
-      final dir = await AppStoragePaths.bookAssetDir(
-        BookCoverStorageService.bookStorageKey(book),
-      );
+      final dir = await AppStoragePaths.bookAssetDir(bookStorageKey(book));
       if (p.dirname(saved) != dir.path ||
           !await _managed(dir) ||
           await FileSystemEntity.type(saved, followLinks: false) !=
@@ -110,7 +108,7 @@ class BookAssetCleanup {
         return;
       }
       final directory = await AppStoragePaths.bookAssetDir(
-        BookCoverStorageService.bookStorageKey(previous),
+        bookStorageKey(previous),
       );
       if (p.dirname(path) != directory.path ||
           !_plainPath(path) ||

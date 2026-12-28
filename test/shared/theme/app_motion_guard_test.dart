@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../support/lib_files.dart';
+
 /// 守門：畫面程式不直接寫動畫的快慢與曲線。
 ///
 /// 動畫的時長、曲線與預留停頓都寫在 `AppMotion`（`lib/shared/theme/app_tokens.dart`），
@@ -24,7 +26,7 @@ void main() {
     final violations = <String>[];
     final hardCodedFiles = <String>{};
     final sources = {
-      for (final file in _dartFiles())
+      for (final file in libDartFiles())
         if (_libRelative(file) != 'shared/theme/app_tokens.dart')
           _libRelative(file): _blankComments(file.readAsStringSync()),
     };
@@ -79,7 +81,7 @@ void main() {
 
   test('動畫中不回收記憶體只經 AnimationLatency 的開關', () {
     final violations = [
-      for (final file in _dartFiles())
+      for (final file in libDartFiles())
         if (_libRelative(file) != 'shared/widgets/animation_latency.dart')
           for (final line in _directModeRequests(
             _blankComments(file.readAsStringSync()),
@@ -155,12 +157,6 @@ final _durationConstant = RegExp(
 final _curveToken = RegExp(
   r'\b(?:App)?Curves\.|\bEasing\.|\b(?:App)?(?:ThreePoint)?Cubic\(|\bInterval\(|\bElastic(?:In|Out|InOut)Curve\b',
 );
-
-Iterable<File> _dartFiles() =>
-    Directory('lib')
-        .listSync(recursive: true)
-        .whereType<File>()
-        .where((f) => f.path.endsWith('.dart') && !f.path.endsWith('.g.dart'));
 
 String _libRelative(File file) {
   final normalized = file.path.replaceAll('\\', '/');

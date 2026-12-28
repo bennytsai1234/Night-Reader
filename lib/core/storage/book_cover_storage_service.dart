@@ -10,6 +10,8 @@ import 'package:night_reader/core/storage/source_cover_loader.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:path/path.dart' as p;
 
+import 'book_storage_key.dart' as assets;
+
 class BookCoverStorageService {
   static final BookCoverStorageService _instance =
       BookCoverStorageService._internal();
@@ -218,10 +220,7 @@ class BookCoverStorageService {
     book.customCoverLocalPath = null;
   }
 
-  static String bookStorageKey(Book book) {
-    final material = '${book.origin}\n${book.bookUrl}';
-    return sha1.convert(utf8.encode(material)).toString();
-  }
+  static String bookStorageKey(Book book) => assets.bookStorageKey(book);
 
   Future<String?> _storeCoverSource({
     required Book book,
