@@ -287,6 +287,9 @@ void main() {
     );
     expect(prefs.getBool(PreferKey.replaceEnableDefault), isNull);
 
+    // 找到時可能還在畫面邊緣外的預備區。
+    await tester.ensureVisible(find.text('新書預設套用替換規則'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('新書預設套用替換規則'));
     await tester.pumpAndSettle();
 
