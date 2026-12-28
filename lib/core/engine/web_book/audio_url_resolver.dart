@@ -26,6 +26,7 @@ final class AudioUrlResolver {
     BookChapter chapter, {
     CancelToken? cancelToken,
   }) async {
+    if (cancelToken?.cancelError case final cancelled?) throw cancelled;
     // 正文規則空白時抓到的就是章節網址（[CompleteContentFetcher.fetch]）。
     final content = await CompleteContentFetcher.fetch(
       source,
@@ -33,6 +34,8 @@ final class AudioUrlResolver {
       chapter,
       cancelToken: cancelToken,
     );
+    // 直接回傳章節網址時沒有送出請求，取消後也不再查位址與組標頭。
+    if (cancelToken?.cancelError case final cancelled?) throw cancelled;
     final raw = firstUrl(content);
     if (raw.isEmpty) {
       throw SourceException('沒有取得音訊網址', sourceUrl: chapter.url);
@@ -44,6 +47,7 @@ final class AudioUrlResolver {
       ruleData: book,
       chapter: chapter,
     ).playbackRequest();
+    if (cancelToken?.cancelError case final cancelled?) throw cancelled;
     return AudioRequest(url: request.url, headers: request.headers);
   }
 
