@@ -44,13 +44,28 @@ class SleepTimerSection extends StatelessWidget implements GroupedSkeletonItem {
       if (option != SleepTimerOption.custom) GlassSegment(option, option.label),
   ];
 
+  /// 兩排之間；每排上下各補到 44 的點擊範圍不互相搶。
+  static const double _runGap = AppSpacing.sm;
+
+  /// 字放大到一排放不下時分成兩排，每一段一樣寬。
+  static List<List<GlassSegment<SleepTimerOption>>> _runs(
+    BuildContext context,
+    double width,
+  ) => GlassSegmented.fits(context, _presets, width: width, dense: true)
+      ? [_presets]
+      : [
+          _presets.sublist(0, _presets.length ~/ 2),
+          _presets.sublist(_presets.length ~/ 2),
+        ];
+
   void _useCustom() {
     if (timer.option != SleepTimerOption.custom) {
       unawaited(timer.choose(SleepTimerOption.custom));
     }
   }
 
-  NumberStepperRow _minutes(double width) => NumberStepperRow(
+  /// [columns] 是固定選項一排幾段：「自訂」和第一段一樣寬。
+  NumberStepperRow _minutes(double width, int columns) => NumberStepperRow(
     label: '分鐘',
     value: timer.customMinutes.toDouble(),
     min: SleepTimer.minCustomMinutes.toDouble(),
@@ -63,7 +78,7 @@ class SleepTimerSection extends StatelessWidget implements GroupedSkeletonItem {
       onTap: _useCustom,
       optionWidth: math.max(
         AppGlass.buttonSize,
-        GlassSegmented.singleTrackWidth(width, _presets.length),
+        GlassSegmented.singleTrackWidth(width, columns),
       ),
     ),
     onReselected: _useCustom,
@@ -80,15 +95,21 @@ class SleepTimerSection extends StatelessWidget implements GroupedSkeletonItem {
     required double width,
   }) {
     final track = GlassSegmented.trackHeightOf(context);
-    final minutes = _minutes(width).skeletonShape(context, width: width);
+    final runs = _runs(context, width);
+    final minutes = _minutes(
+      width,
+      runs.first.length,
+    ).skeletonShape(context, width: width);
+    final top = track * runs.length + _runGap * (runs.length - 1);
     return GroupedItemShape(
-      track + minutes.height,
+      top + minutes.height,
       marks: [
-        SkeletonShape(
-          Rect.fromLTWH(0, 0, width, track),
-          radius: AppRadius.pillShape,
-        ),
-        ...minutes.marksAt(Offset(0, track)),
+        for (var i = 0; i < runs.length; i++)
+          SkeletonShape(
+            Rect.fromLTWH(0, (track + _runGap) * i, width, track),
+            radius: AppRadius.pillShape,
+          ),
+        ...minutes.marksAt(Offset(0, top)),
       ],
     );
   }
@@ -98,17 +119,25 @@ class SleepTimerSection extends StatelessWidget implements GroupedSkeletonItem {
     listenable: timer,
     builder: (context, _) => HitSlop(
       inflate: const EdgeInsets.only(top: 4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          GlassSegmented<SleepTimerOption>(
-            dense: true,
-            segments: SleepTimerSection._presets,
-            selected: timer.option,
-            onChanged: (option) => unawaited(timer.choose(option)),
-          ),
-          LayoutBuilder(builder: (_, box) => _minutes(box.maxWidth)),
-        ],
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final runs = _runs(context, box.maxWidth);
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final (index, run) in runs.indexed) ...[
+                if (index > 0) const SizedBox(height: _runGap),
+                GlassSegmented<SleepTimerOption>(
+                  dense: true,
+                  segments: run,
+                  selected: timer.option,
+                  onChanged: (option) => unawaited(timer.choose(option)),
+                ),
+              ],
+              _minutes(box.maxWidth, runs.first.length),
+            ],
+          );
+        },
       ),
     ),
   );
