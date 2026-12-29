@@ -103,20 +103,28 @@ void main() {
     await waitUntil(() => task.successCount == quick, '快的都抓完');
   }
 
-  Future<(int, int, int)?> stored([AppDatabase? from]) async {
-    final row = (await (from ?? db).downloadDao.getAll())
+  Future<(int, int, int)?> stored() async {
+    final row = (await db.downloadDao.getAll())
         .where((row) => row.bookUrl == task.bookUrl)
         .firstOrNull;
     return row == null ? null : (row.status, row.successCount, row.totalCount);
   }
 
   /// App 這一刻被關掉，重開讀到的那一列。
-  Future<(int, int, int)?> afterRestart() async {
+  Future<(int, int, int, bool)> afterRestart() async {
     final file = File('${root.path}/${task.bookName}.db');
     await db.customStatement("VACUUM INTO '${file.path}'");
     final reopened = AppDatabase.forTesting(NativeDatabase(file));
     try {
-      return await stored(reopened);
+      final row = (await reopened.downloadDao.getAll()).singleWhere(
+        (row) => row.bookUrl == task.bookUrl,
+      );
+      return (
+        row.status,
+        row.successCount,
+        row.totalCount,
+        service.canRetry(row),
+      );
     } finally {
       await reopened.close();
     }
@@ -125,7 +133,7 @@ void main() {
   test('抓完一章就按暫停、馬上關掉，重開是 1／2；收尾的那章也存好', () async {
     await start('pause');
     await service.pauseTask(task.bookUrl);
-    expect(await afterRestart(), (DownloadTask.statusPaused, 1, 2));
+    expect(await afterRestart(), (DownloadTask.statusPaused, 1, 2, false));
     site.gate.complete();
     await run;
     expect(await stored(), (DownloadTask.statusPaused, 2, 2));
@@ -134,7 +142,7 @@ void main() {
   test('暫停全部、馬上關掉，重開也是 1／2', () async {
     await start('pause-all');
     await service.togglePause();
-    expect(await afterRestart(), (DownloadTask.statusDownloading, 1, 2));
+    expect(await afterRestart(), (DownloadTask.statusDownloading, 1, 2, false));
     site.gate.complete();
     await run;
     expect(task.successCount, 2);
@@ -159,7 +167,7 @@ void main() {
     await holding;
     await pausing;
     expect(service.activeTaskUrls, isNotEmpty, reason: '慢的那章還沒回來');
-    expect(await afterRestart(), (DownloadTask.statusDownloading, 1, 2));
+    expect(await afterRestart(), (DownloadTask.statusDownloading, 1, 2, false));
   });
 
   test('暫停全部：進度寫不進去時回報失敗、照樣停著，重試只補存', () async {
@@ -174,14 +182,16 @@ void main() {
     expect(prefs.getBool(PreferKey.downloadsPausedAll), isTrue);
     expect((await stored())!.$2, 0);
 
-    // 慢的那章這時回來，這一輪收尾也寫不進去；重試仍要補到最新的數字。
+    // 慢的那章這時回來，這一輪收尾也寫不進去；補存時連同失敗狀態一起寫回。
     site.gate.complete();
     await run;
     expect((await stored())!.$2, 0);
     await db.customStatement('DROP TRIGGER reject_pause');
     await service.savePausedAll();
     expect(service.isPaused, isTrue, reason: '重試不切換開關');
-    expect((await afterRestart())!.$2, 2);
+    expect(prefs.getBool(PreferKey.downloadsPausedAll), isTrue);
+    expect(service.canRetry(task), isTrue);
+    expect(await afterRestart(), (DownloadTask.statusFailed, 2, 2, true));
   });
 
   test('暫停全部沒存好、任務已刪掉重排，重試不寫到新任務', () async {

@@ -188,7 +188,8 @@ mixin DownloadScheduler on DownloadBase {
   Future<void> _saveStopped(DownloadTask task) =>
       changeTask(task.bookUrl, () async {
         if (tasks.contains(task) && !isTaskRetiring(task.bookUrl)) {
-          await saveProgress(task);
+          // 補存之前，最後一章可能已回來，收尾失敗的任務重開後仍要能重試。
+          await saveProgress(task, status: task.status);
         }
         _unsavedAtPause.remove(task);
       });
