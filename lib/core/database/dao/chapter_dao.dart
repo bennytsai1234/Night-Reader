@@ -11,6 +11,23 @@ part 'chapter_dao.g.dart';
 class ChapterDao extends DatabaseAccessor<AppDatabase> with _$ChapterDaoMixin {
   ChapterDao(super.db);
 
+  // 目錄與抓正文時補上的章名都可能原地改寫，單靠資料列編號看不出變動。
+  // 讓每本書的章序有自己的通知，跟著 Drift 的交易提交、回復及跨連線轉送。
+  // 這是通知用的名字，沒有實體資料表。
+  static const _titleChange = 'chapters:titles:';
+
+  void _notifyTitles(Iterable<String> urls) =>
+      notifyUpdates({for (final url in urls) TableUpdate('$_titleChange$url')});
+
+  /// 同一筆交易裡換過目錄或補正過章名的書。
+  static Iterable<String> changedTitleBooks(Set<TableUpdate> updates) sync* {
+    for (final update in updates) {
+      if (update.table.startsWith(_titleChange)) {
+        yield update.table.substring(_titleChange.length);
+      }
+    }
+  }
+
   /// [getByBook] 一批最多讀這麼多章。查詢在背景執行緒，但結果傳回主執行緒
   /// 轉成章節是一口氣做完：五千章在電腦上一次就佔住主執行緒 3–10ms，手機
   /// 上會掉好幾幀；兩百章一批在手機上約 1–2ms（ADR 0018）。
@@ -158,10 +175,12 @@ class ChapterDao extends DatabaseAccessor<AppDatabase> with _$ChapterDaoMixin {
     final context = GenerationContext.fromDb(this);
     final updates = [TableUpdate.onTable(chapters, kind: UpdateKind.insert)];
     await transaction(() async {
+      final urls = <String>{};
       for (var start = 0; start < snapshot.length; start += writeBatch) {
         final end = (start + writeBatch).clamp(0, snapshot.length);
         await batch((b) {
           for (var i = start; i < end; i++) {
+            urls.add(snapshot[i].bookUrl);
             final row = BookChapterToInsertable(snapshot[i])
                 .toInsertable()
                 .toColumns(false);
@@ -172,6 +191,7 @@ class ChapterDao extends DatabaseAccessor<AppDatabase> with _$ChapterDaoMixin {
           }
         });
       }
+      _notifyTitles(urls);
     });
   }
 
@@ -184,15 +204,15 @@ class ChapterDao extends DatabaseAccessor<AppDatabase> with _$ChapterDaoMixin {
     return transaction(() async {
       final current = await getByUrl(chapter.bookUrl, chapter.url);
       if (current == null) return;
-      await into(chapters).insertOnConflictUpdate(
-        BookChapterToInsertable(
-          chapter.copyWith(
-            index: current.index,
-            isVip: current.isVip,
-            isPay: current.isPay,
-          ),
-        ).toInsertable(),
+      final saved = chapter.copyWith(
+        index: current.index,
+        isVip: current.isVip,
+        isPay: current.isPay,
       );
+      await into(
+        chapters,
+      ).insertOnConflictUpdate(BookChapterToInsertable(saved).toInsertable());
+      if (saved.title != current.title) _notifyTitles([saved.bookUrl]);
     });
   }
 
@@ -285,8 +305,11 @@ class ChapterDao extends DatabaseAccessor<AppDatabase> with _$ChapterDaoMixin {
     });
   }
 
-  Future<void> deleteByBook(String bookUrl) {
-    return (delete(chapters)..where((t) => t.bookUrl.equals(bookUrl))).go();
+  Future<void> deleteByBook(String bookUrl) async {
+    final removed = await (delete(
+      chapters,
+    )..where((t) => t.bookUrl.equals(bookUrl))).go();
+    if (removed > 0) _notifyTitles([bookUrl]);
   }
 
   /// 刪掉不屬於書架上任何一本書的目錄；[except] 裡的書（正開著）不動。同正文

@@ -254,7 +254,7 @@ void main() {
     ReaderLocation at(int chapter) =>
         ReaderLocation(chapterIndex: chapter, charOffset: 7);
 
-    test('連續跳留第一個，在新的地方讀滿兩分鐘後下一次跳才換', () {
+    test('連續跳留第一個，在新的地方讀滿兩分鐘後下一次跳才換', () async {
       final place = open()..left(at(1));
       place.readFor(const Duration(seconds: 70));
       place.left(at(2));
@@ -266,23 +266,29 @@ void main() {
       expect(place.location?.chapterIndex, 1, reason: '沒跳之前不換');
       place.left(at(4));
       expect(place.location?.chapterIndex, 4);
+      await place.flush();
+      expect(
+        (await dao.returnPlaceOf(book.recordName, book.author))?.chapterIndex,
+        4,
+      );
     });
 
     test('在新的地方讀了多久，關掉重開接著算', () async {
       final place = open()..left(at(1));
       place.readFor(const Duration(seconds: 90));
-      await pumpEventQueue();
+      await place.flush();
       final reopened = open();
       await reopened.load();
       reopened
         ..readFor(const Duration(seconds: 30))
         ..left(at(3));
       expect(reopened.location?.chapterIndex, 3);
+      await reopened.flush();
     });
 
     test('關掉重開還在，回去之後清掉；那一章不見了就不標', () async {
-      open().left(at(3));
-      await pumpEventQueue();
+      final place = open()..left(at(3));
+      await place.flush();
       final reopened = open();
       await reopened.load();
       expect(reopened.location?.chapterIndex, 3);
@@ -291,7 +297,7 @@ void main() {
       chapters = toc('b.test');
       expect(reopened.location, isNull);
       reopened.clear();
-      await pumpEventQueue();
+      await reopened.flush();
       expect(await dao.returnPlaceOf(book.recordName, book.author), isNull);
     });
   });
