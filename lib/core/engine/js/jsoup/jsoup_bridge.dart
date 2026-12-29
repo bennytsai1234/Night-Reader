@@ -719,14 +719,7 @@ class JsoupBridge {
       case 'isBlock':
         return element != null && jsoupIsBlock(element.localName ?? '');
       case 'wholeOwnText':
-        final buffer = StringBuffer();
-        for (final child in node.nodes) {
-          if (child is dom.Text && !_isData(child)) buffer.write(child.data);
-          if (child is dom.Element && child.localName == 'br') {
-            buffer.write('\n');
-          }
-        }
-        return buffer.toString();
+        return jsoupWholeText(node, isData: _isData, ownOnly: true);
       // ── 文件 ──
       case 'createElement':
         final created = dom.Element.tag(arg(0));

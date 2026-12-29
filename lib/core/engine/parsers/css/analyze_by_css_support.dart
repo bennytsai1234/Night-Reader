@@ -36,6 +36,7 @@ bool elementMatchesSelectorCompat(
   Element? root,
 }) {
   final normalized = normalizeCssSelectorCompat(selector);
+  if (_hasUnknownPseudo(normalized)) return false;
   var top = element;
   while (root == null && top.parent != null) {
     top = top.parent!;
@@ -52,6 +53,7 @@ bool elementMatchesSelectorCompat(
 
 List<Element> _querySelectorAllCompat(Element root, String selector) {
   final normalizedSelector = normalizeCssSelectorCompat(selector);
+  if (_hasUnknownPseudo(normalizedSelector)) return [];
   if (_needsCompatSelector(normalizedSelector)) {
     return _querySelectorAllUnsupportedCompat(root, normalizedSelector);
   }
@@ -69,6 +71,7 @@ List<Element> _querySelectorAllCompat(Element root, String selector) {
 
 bool matchesSelectorWithinParentCompat(Element temp, String selector) {
   final trimmed = selector.trim();
+  if (_hasUnknownPseudo(trimmed)) return false;
   // 簡單選擇器直接比對元素本身。在父節點底下查出全部符合者再找自己，
   // 每次都要掃過所有兄弟節點；目錄頁的章節連結是同一層的上千個兄弟，
   // 逐章取值就成了平方級（3000 章 3 秒，直接比對 0.18 秒）。
@@ -120,8 +123,34 @@ List<Element> _querySelectorAllUnsupportedCompat(
   return ordered;
 }
 
+/// 這版 Jsoup 只接受能解析的條件。瀏覽器支援的 :link 等條件會另有
+/// 意義，不能交給它猜。逗號分組和 :not 裡有一處無效，整條都不取。
+bool _hasUnknownPseudo(String selector) {
+  if (!selector.contains(':')) return false;
+  for (final group in _splitSelectorList(selector)) {
+    for (final segment in _selectorSegmentsFor(group)) {
+      final parsed = _parsedCompoundSelectorFor(segment.compound);
+      final base = parsed.baseSelector;
+      final nesting = _SelectorNesting();
+      for (var i = 0; i < base.length; i++) {
+        if (nesting.takes(base, i) || !nesting.isTopLevel) continue;
+        if (base[i] == ':') return true;
+      }
+      if (parsed.hasSelectors.any(_hasUnknownPseudo) ||
+          parsed.notSelectors.any(_hasUnknownPseudo)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 bool _needsCompatSelector(String selector) {
   return selector.contains(':contains(') ||
+      selector.contains(':containsWholeText(') ||
+      selector.contains(':containsWholeOwnText(') ||
+      selector.contains(':matchesWholeText(') ||
+      selector.contains(':matchesWholeOwnText(') ||
       selector.contains(':containsOwn(') ||
       selector.contains(':containsData(') ||
       selector.contains(':matches(') ||
@@ -287,6 +316,14 @@ bool _matchesCompoundSelector(Element element, String compound) {
       return false;
     }
   }
+  if (parsed.wholeText.isNotEmpty &&
+      !parsed.wholeText.matches(jsoupWholeText(element))) {
+    return false;
+  }
+  if (parsed.wholeOwnText.isNotEmpty &&
+      !parsed.wholeOwnText.matches(jsoupWholeText(element, ownOnly: true))) {
+    return false;
+  }
   if (parsed.containsDataValues.isNotEmpty) {
     final data = _elementData(element).toLowerCase();
     if (!parsed.containsDataValues.every(
@@ -329,15 +366,15 @@ bool _matchesBaseSelector(Element element, String selector) {
   if (directMatch != null) {
     return directMatch;
   }
-  final parentNode = element.parentNode;
-  if (parentNode == null) {
-    return false;
-  }
+  // 已經在逐一比對候選。只用套件查剩下的條件，不能把同一條規則
+  // 再交回相容查詢，否則它會從父節點找到自己，一直繞回這裡。
   try {
-    return _querySelectorAllFromContainer(
-      parentNode,
-      trimmed,
-    ).contains(element);
+    final query = normalizeCssSelectorCompat(trimmed);
+    return switch (element.parentNode) {
+      Element parent => parent.querySelectorAll(query).contains(element),
+      Document parent => parent.querySelectorAll(query).contains(element),
+      _ => false,
+    };
   } catch (_) {
     return false;
   }
@@ -347,28 +384,23 @@ bool? _matchesSimpleBaseSelectorDirectly(Element element, String selector) {
   final extracted = _extractExactAttributeSelectors(selector);
   final normalizedSelector = extracted.baseSelector;
 
-  if (normalizedSelector.contains(' ') ||
-      normalizedSelector.contains('>') ||
-      normalizedSelector.contains('+') ||
-      normalizedSelector.contains('~') ||
-      normalizedSelector.contains(':')) {
-    return null;
-  }
-
-  if (_hasUnsupportedAttributeSyntax(normalizedSelector)) {
-    if (extracted.attributeSelectors.isEmpty) return null;
-    // 屬性相等先在這個元素上比完，剩下的條件另外比；整串交回去比會又
-    // 走到這裡，一直繞（`a[data-type=chapter][href]`）。
-    if (!_matchesExactAttributes(element, extracted.attributeSelectors)) {
-      return false;
-    }
-    return _matchesBaseSelector(element, normalizedSelector);
-  }
-
   final match = RegExp(r'^([a-zA-Z][\w-]*)?(#[\w-]+)?((?:\.[\w-]+)*)$')
       .firstMatch(normalizedSelector);
   if (match == null) {
-    return null;
+    if (extracted.attributeSelectors.isEmpty) return null;
+    // 只拆同一個元素的條件。屬性值裡的 https:、空格、加號或逗號
+    // 都是值的一部分，不能讓前面的等值條件退回區分大小寫的查詢。
+    final nesting = _SelectorNesting();
+    for (var i = 0; i < selector.length; i++) {
+      if (nesting.takes(selector, i) || !nesting.isTopLevel) continue;
+      if (':>+~,'.contains(selector[i]) || _isWhitespace(selector[i])) {
+        return null;
+      }
+    }
+    // 中文類別、*、[href] 等剩下的條件另外比，屬性相等仍照 Jsoup
+    // 忽略大小寫。只有確實拿掉了條件才繼續。
+    return _matchesExactAttributes(element, extracted.attributeSelectors) &&
+        _matchesBaseSelector(element, normalizedSelector);
   }
 
   final tag = match.group(1);
@@ -498,14 +530,27 @@ _ParsedCompoundSelector _parseCompoundSelector(String compound) {
   final containsValues = <String>[];
   final containsOwnValues = <String>[];
   final containsDataValues = <String>[];
+  final wholeText = <Pattern>[];
+  final wholeOwnText = <Pattern>[];
   final matchesPatterns = <RegExp>[];
   final matchesOwnPatterns = <RegExp>[];
   final hasSelectors = <String>[];
   final notSelectors = <String>[];
   final structuralPseudos = <_StructuralPseudo>[];
 
+  final nesting = _SelectorNesting();
   for (var i = 0; i < compound.length; i++) {
+    if (nesting.takes(compound, i) ||
+        !nesting.isTopLevel ||
+        compound[i] != ':') {
+      base.write(compound[i]);
+      continue;
+    }
     final pseudo =
+        _matchPseudo(compound, i, ':containsWholeText(') ??
+        _matchPseudo(compound, i, ':containsWholeOwnText(') ??
+        _matchPseudo(compound, i, ':matchesWholeText(') ??
+        _matchPseudo(compound, i, ':matchesWholeOwnText(') ??
         _matchPseudo(compound, i, ':containsOwn(') ??
         _matchPseudo(compound, i, ':containsData(') ??
         _matchPseudo(compound, i, ':contains(') ??
@@ -539,14 +584,28 @@ _ParsedCompoundSelector _parseCompoundSelector(String compound) {
       continue;
     }
 
-    if (pseudo.name == ':contains') {
-      final value = _normalizeContainsNeedle(pseudo.argument);
+    if (pseudo.name.contains('Whole')) {
+      // Jsoup 的 whole 系列保留大小寫、空白和換行；字面值才拿掉跳脫。
+      if (pseudo.argument.isEmpty) {
+        base.write(compound.substring(i, pseudo.endIndex + 1));
+      } else {
+        final target = pseudo.name.endsWith('OwnText')
+            ? wholeOwnText
+            : wholeText;
+        target.add(
+          pseudo.name.startsWith(':matches')
+              ? javaRegExp(pseudo.argument)
+              : _literalArgument(pseudo.argument),
+        );
+      }
+    } else if (pseudo.name == ':contains') {
+      final value = _literalArgument(_normalizeContainsNeedle(pseudo.argument));
       if (value.isNotEmpty) containsValues.add(value);
     } else if (pseudo.name == ':containsOwn') {
-      final value = _normalizeContainsNeedle(pseudo.argument);
+      final value = _literalArgument(_normalizeContainsNeedle(pseudo.argument));
       if (value.isNotEmpty) containsOwnValues.add(value);
     } else if (pseudo.name == ':containsData') {
-      final value = _normalizeContainsNeedle(pseudo.argument);
+      final value = _literalArgument(_normalizeContainsNeedle(pseudo.argument));
       if (value.isNotEmpty) containsDataValues.add(value);
     } else if (pseudo.name == ':matches') {
       matchesPatterns.add(
@@ -596,6 +655,8 @@ _ParsedCompoundSelector _parseCompoundSelector(String compound) {
     containsValues: containsValues,
     containsOwnValues: containsOwnValues,
     containsDataValues: containsDataValues,
+    wholeText: wholeText,
+    wholeOwnText: wholeOwnText,
     matchesPatterns: matchesPatterns,
     matchesOwnPatterns: matchesOwnPatterns,
     hasSelectors: hasSelectors,
@@ -622,26 +683,10 @@ _PseudoMatch? _matchPseudo(String input, int index, String prefix) {
 }
 
 int _findMatchingParen(String input, int openParenIndex) {
-  var depth = 1;
-  String? quote;
-  for (var i = openParenIndex + 1; i < input.length; i++) {
-    final char = input[i];
-    if (quote != null) {
-      if (char == quote && !_isEscaped(input, i)) {
-        quote = null;
-      }
-      continue;
-    }
-    if (char == '"' || char == "'") {
-      quote = char;
-      continue;
-    }
-    if (char == '(') {
-      depth++;
-    } else if (char == ')') {
-      depth--;
-      if (depth == 0) return i;
-    }
+  final nesting = _SelectorNesting();
+  for (var i = openParenIndex; i < input.length; i++) {
+    nesting.takes(input, i);
+    if (!nesting.inParens) return i;
   }
   return -1;
 }
@@ -675,14 +720,25 @@ class _SelectorNesting {
   int _parens = 0;
   int _brackets = 0;
   String? _quote;
+  bool _escaped = false;
 
-  bool get isTopLevel => _parens == 0 && _brackets == 0;
+  bool get inParens => _parens != 0;
+  bool get isTopLevel => !inParens && _brackets == 0;
 
   /// 第 [i] 個字是引號裡的字、引號或括號：記下來，這個字照原樣留著。
   bool takes(String input, int i) {
     final char = input[i];
+    // 跳脫的括號只代表文字。分組、分段及找條件結尾都照這個層級。
+    if (_escaped) {
+      _escaped = false;
+      return true;
+    }
+    if (char == r'\') {
+      _escaped = true;
+      return true;
+    }
     if (_quote != null) {
-      if (char == _quote && !_isEscaped(input, i)) _quote = null;
+      if (char == _quote) _quote = null;
       return true;
     }
     switch (char) {
@@ -712,13 +768,10 @@ String? _findNextNonWhitespace(String input, int start) {
 
 bool _isWhitespace(String char) => char.trim().isEmpty;
 
-bool _isEscaped(String input, int index) {
-  var backslashes = 0;
-  for (var i = index - 1; i >= 0 && input[i] == r'\'; i--) {
-    backslashes++;
-  }
-  return backslashes.isOdd;
-}
+String _literalArgument(String value) => value.replaceAllMapped(
+  RegExp(r'\\(.)', dotAll: true),
+  (match) => match[1]!,
+);
 
 /// Jsoup 的屬性值可以不加引號（`a[href^=/book/]`），CSS 不行：`=`、`^=`、
 /// `$=`、`*=`、`|=` 後面沒有引號的值補上引號。`~=` 在 Jsoup 是正規式，
@@ -765,30 +818,27 @@ _extractRegexAttributeSelectors(String selector) {
     attributeRegexes.add(_AttributeRegexSelector(name: name, pattern: pattern));
     return '';
   });
-  return (
-    baseSelector: normalized.replaceAll(RegExp(r'\s+'), ' ').trim(),
-    attributeRegexes: attributeRegexes,
-  );
+  return (baseSelector: normalized.trim(), attributeRegexes: attributeRegexes);
 }
 
 ({String baseSelector, List<_AttributeExactSelector> attributeSelectors})
 _extractExactAttributeSelectors(String selector) {
   final attributeSelectors = <_AttributeExactSelector>[];
-  final normalized = selector.replaceAllMapped(
-    RegExp(r'\[\s*([^\s~\^\$\*\|=\]]+)\s*=\s*([^\]]+)\]'),
-    (match) {
-      final name = match.group(1)!.trim().toLowerCase();
-      final rawValue = match.group(2)!.trim();
-      if (rawValue.isEmpty || _looksLikeRegexAttributeValue(rawValue)) {
-        return match.group(0)!;
-      }
-      final value = _unwrapCssAttributeValue(rawValue);
-      attributeSelectors.add(_AttributeExactSelector(name: name, value: value));
-      return '';
-    },
-  );
+  final normalized = _replaceAttributeBrackets(selector, (inner) {
+    final match = RegExp(r'^\s*([^\s~\^\$\*\|=\]]+)\s*=\s*([\s\S]+)$')
+        .firstMatch(inner);
+    if (match == null) return null;
+    final name = match.group(1)!.trim().toLowerCase();
+    final rawValue = match.group(2)!.trim();
+    if (rawValue.isEmpty || _looksLikeRegexAttributeValue(rawValue)) {
+      return null;
+    }
+    final value = _unwrapCssAttributeValue(rawValue);
+    attributeSelectors.add(_AttributeExactSelector(name: name, value: value));
+    return '';
+  });
   return (
-    baseSelector: normalized.replaceAll(RegExp(r'\s+'), ' ').trim(),
+    baseSelector: normalized.trim(),
     attributeSelectors: attributeSelectors,
   );
 }
@@ -799,6 +849,7 @@ String _replaceAttributeBrackets(
   String selector,
   String? Function(String inner) replace,
 ) {
+  if (!selector.contains('[')) return selector;
   final out = StringBuffer();
   var i = 0;
   while (i < selector.length) {
@@ -838,10 +889,6 @@ String _replaceAttributeBrackets(
     i = end + 1;
   }
   return out.toString();
-}
-
-bool _hasUnsupportedAttributeSyntax(String selector) {
-  return selector.contains('[') || selector.contains(']');
 }
 
 bool _looksLikeRegexAttributeValue(String value) {
@@ -901,12 +948,18 @@ class _SelectorSegment {
   const _SelectorSegment({required this.compound, required this.combinator});
 }
 
+extension on List<Pattern> {
+  bool matches(String text) => every((pattern) => text.contains(pattern));
+}
+
 class _ParsedCompoundSelector {
   final String baseSelector;
   final List<_AttributeRegexSelector> attributeRegexes;
   final List<String> containsValues;
   final List<String> containsOwnValues;
   final List<String> containsDataValues;
+  final List<Pattern> wholeText;
+  final List<Pattern> wholeOwnText;
   final List<RegExp> matchesPatterns;
   final List<RegExp> matchesOwnPatterns;
   final List<String> hasSelectors;
@@ -919,6 +972,8 @@ class _ParsedCompoundSelector {
     required this.containsValues,
     required this.containsOwnValues,
     required this.containsDataValues,
+    required this.wholeText,
+    required this.wholeOwnText,
     required this.matchesPatterns,
     required this.matchesOwnPatterns,
     required this.hasSelectors,
