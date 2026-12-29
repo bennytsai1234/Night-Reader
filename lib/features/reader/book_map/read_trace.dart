@@ -48,6 +48,14 @@ class ReadTrace extends ChangeNotifier {
 
   TocFinder? _toc;
   int? _tocRevision;
+
+  /// [_rowsToc] 這份目錄的每一章有哪幾筆紀錄。換過源的書要逐筆比章名，記著
+  /// 就不必每讀到新的一章都整本重比。
+  Map<int, Set<_RowKey>> _rowsAt = const {};
+  TocFinder? _rowsToc;
+
+  /// [_current] 要照現在的紀錄與目錄重排。
+  bool _unsorted = true;
   Map<int, _RowKey> _current = const {};
 
   Future<void>? _loading;
@@ -75,7 +83,7 @@ class ReadTrace extends ChangeNotifier {
       return;
     }
     _loaded = true;
-    _toc = null;
+    _rowsChanged();
     if (!_disposed) notifyListeners();
   }
 
@@ -99,26 +107,49 @@ class ReadTrace extends ChangeNotifier {
     return _toc!.find(url: url, title: title);
   }
 
+  /// 整批換了紀錄。目錄沒換就留著，第一次讀到紀錄時整本只比一次。
+  void _rowsChanged() {
+    _rowsToc = null;
+    _unsorted = true;
+  }
+
   /// 每一章現在該看哪一筆：最後讀到的那份正文。目錄換過才重算。
   void _resolve() {
     final revision = _chaptersRevision();
-    if (_toc != null && _tocRevision == revision) return;
-    if (_tocRevision != revision) _matched.clear();
-    _tocRevision = revision;
-    final toc = _toc = TocFinder(_chapters(), byPosition: _book.isLocal);
+    if (_toc == null || _tocRevision != revision) {
+      if (_tocRevision != revision) _matched.clear();
+      _tocRevision = revision;
+      _toc = TocFinder(_chapters(), byPosition: _book.isLocal);
+      _unsorted = true;
+    }
+    if (!_unsorted) return;
+    _unsorted = false;
+    final toc = _toc!;
     final current = <int, _RowKey>{};
-    for (final MapEntry(:key, value: row) in _rows.entries) {
-      final chapter = toc.find(url: row.chapterUrl, title: row.chapterTitle);
-      // 換源、重新分章後，章名只能找出候選。對過段落之前不亮。
-      if (chapter == null || toc.chapters[chapter].url != row.chapterUrl) {
-        continue;
-      }
-      final other = _rows[current[chapter]];
-      if (other == null || other.updatedAt <= row.updatedAt) {
-        current[chapter] = key;
+    for (final MapEntry(key: chapter, value: keys) in _rowsIn(toc).entries) {
+      for (final key in keys) {
+        final row = _rows[key]!;
+        // 換源、重新分章後，章名只能找出候選。對過段落之前不亮。
+        if (toc.chapters[chapter].url != row.chapterUrl) continue;
+        final other = _rows[current[chapter]];
+        if (other == null || other.updatedAt <= row.updatedAt) {
+          current[chapter] = key;
+        }
       }
     }
     _current = current;
+  }
+
+  /// [toc] 的每一章有哪幾筆紀錄。
+  Map<int, Set<_RowKey>> _rowsIn(TocFinder toc) {
+    if (identical(_rowsToc, toc)) return _rowsAt;
+    final rowsAt = <int, Set<_RowKey>>{};
+    for (final MapEntry(:key, value: row) in _rows.entries) {
+      final chapter = toc.find(url: row.chapterUrl, title: row.chapterTitle);
+      if (chapter != null) (rowsAt[chapter] ??= {}).add(key);
+    }
+    _rowsToc = toc;
+    return _rowsAt = rowsAt;
   }
 
   /// [content] 的第 [start]～[end] 個字看過了（[heard] 時是朗讀念過）。
@@ -177,10 +208,8 @@ class ReadTrace extends ChangeNotifier {
           content.traceFingerprint ?? TextFingerprint.of(content.displayText);
       final key = (chapter.url, text.id);
       final earlier = [
-        for (final MapEntry(key: other, value: row) in _rows.entries)
-          if (other != key &&
-              toc.find(url: row.chapterUrl, title: row.chapterTitle) == index)
-            (other, row),
+        for (final other in _rowsIn(toc)[index] ?? const <_RowKey>{})
+          if (other != key) (other, _rows[other]!),
       ];
       final carried = <(_RowKey, ChapterTrace, bool)>[];
       for (final (other, row) in earlier) {
@@ -240,6 +269,14 @@ class ReadTrace extends ChangeNotifier {
         if (_rows.remove(other) case final row?) _gone[other] = row;
       }
       _gone.remove(key);
+      if (identical(_rowsToc, toc)) {
+        _rowsAt[index]?.removeWhere((other) => !_rows.containsKey(other));
+        final at = toc.find(url: chapter.url, title: chapter.title);
+        if (at != null) (_rowsAt[at] ??= {}).add(key);
+      } else {
+        // 等候期間換過目錄，記著的是別份目錄的。
+        _rowsToc = null;
+      }
       // 等候期間目錄可能已換過。照看見時的章存，新的目錄重新對。
       if (!_disposed) {
         _resolve();
@@ -247,7 +284,7 @@ class ReadTrace extends ChangeNotifier {
           _current[index] = key;
           _matched[index] = (contentHash: content.contentHash, row: key);
         } else {
-          _toc = null;
+          _unsorted = true;
         }
       }
       for (final part in _waiting[content.contentHash] ?? const []) {
@@ -302,8 +339,7 @@ class ReadTrace extends ChangeNotifier {
       _book = to;
       // 新身分底下可能本來就有紀錄：用到時重讀。
       _rows.clear();
-      _current = const {};
-      _toc = null;
+      _rowsChanged();
       _loaded = false;
       _loading = null;
     });

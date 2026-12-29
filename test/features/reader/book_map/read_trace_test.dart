@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -7,6 +8,7 @@ import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/chapter_trace_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
+import 'package:night_reader/core/models/reading/chapter_trace.dart';
 import 'package:night_reader/features/reader/book_map/read_trace.dart';
 import 'package:night_reader/features/reader/book_map/reader_return_place.dart';
 import 'package:night_reader/features/reader/chapter/reader_content.dart';
@@ -241,6 +243,145 @@ void main() {
     trace.dispose();
   });
 
+  group('換過源的長篇', () {
+    test('直接開始讀，整本的舊紀錄只對照一次，之後各章不再對', () async {
+      const count = 3200;
+      chapters = [
+        for (var i = 0; i < count; i++)
+          BookChapter(url: 'https://b.test/$i', title: '甲$i', index: i),
+      ];
+      final counted = _CountedDao(db, count);
+      for (final opened in [false, true]) {
+        final trace = ReadTrace(
+          book: book,
+          dao: counted,
+          chapters: () => chapters,
+          chaptersRevision: () => revision,
+        );
+        _CountedTrace.reads = 0;
+        if (opened) {
+          // 先開過地圖。
+          await trace.load();
+          trace.of(0);
+          expect(_CountedTrace.reads, count);
+          _CountedTrace.reads = 0;
+        }
+        final reads = <int>[];
+        for (var chapter = 0; chapter < 3; chapter++) {
+          trace.mark(content(chapter, lines), 0, 6);
+          await trace.flush();
+          expect(trace.of(chapter)?.seen.list, [(0, 6)]);
+          reads.add(_CountedTrace.reads);
+          _CountedTrace.reads = 0;
+        }
+        expect(reads, [opened ? 0 : count, 0, 0]);
+        trace.dispose();
+        await trace.flush();
+      }
+    });
+
+    const other = ['山前看野花開滿路', '水聲一陣又是一陣', '書頁翻得很慢很慢'];
+    for (final swapped in [true, false]) {
+      test('對照舊段落的途中又換了目錄（${swapped ? '兩章對調' : '多一章'}），各章仍歸各章', () async {
+        List<BookChapter> toc(String host, List<int> order) => [
+          for (final (i, number) in order.indexed)
+            BookChapter(
+              url: 'https://$host/$number',
+              title: '第 $number 章',
+              index: i,
+            ),
+        ];
+        chapters = toc('a.test', [0, 1]);
+        final before = open()
+          ..mark(content(0, lines), 0, 6)
+          ..mark(content(1, other), 10, 16, heard: true);
+        before.dispose();
+        await before.flush();
+
+        final slow = _SlowDao(db);
+        chapters = toc('b.test', [0, 1]);
+        revision++;
+        final trace = ReadTrace(
+          book: book,
+          dao: slow,
+          chapters: () => List.of(chapters),
+          chaptersRevision: () => revision,
+          now: () => DateTime.fromMillisecondsSinceEpoch(++clock),
+        );
+        await trace.load();
+        expect(trace.of(0), isNull);
+        trace.mark(content(0, lines), 10, 16);
+        await slow.started.future;
+        chapters = swapped ? toc('c.test', [1, 0]) : toc('b.test', [0, 1, 2]);
+        revision++;
+        expect(trace.of(0), isNull);
+        final first = swapped ? 1 : 0;
+        final second = 1 - first;
+        trace.mark(content(second, other), 0, 6);
+        slow.release.complete();
+        await trace.flush();
+        trace.mark(content(first, lines), 20, 26);
+        await trace.flush();
+
+        expect(trace.of(first)?.seen.list, [(0, 6), (10, 16), (20, 26)]);
+        expect(trace.of(second)?.seen.list, [(0, 6)]);
+        expect(trace.of(second)?.heard.list, [(10, 16)]);
+        expect((await dao.getAll()).map((row) => row.chapterUrl).toSet(), {
+          chapters[first].url,
+          chapters[second].url,
+        });
+        trace.dispose();
+        await trace.flush();
+      });
+    }
+
+    test('同名的兩章不猜；還在對照就重刷並離開，看過的都算上一遍', () async {
+      List<BookChapter> toc(String host, List<String> titles) => [
+        for (final (i, title) in titles.indexed)
+          BookChapter(url: 'https://$host/$i', title: title, index: i),
+      ];
+      chapters = toc('a.test', ['甲', '番外']);
+      final before = open()
+        ..mark(content(0, lines), 0, 6)
+        ..mark(content(1, lines), 10, 16);
+      before.dispose();
+      await before.flush();
+
+      chapters = toc('b.test', ['甲', '番外', '番外']);
+      revision++;
+      final slow = _SlowDao(db);
+      final trace = ReadTrace(
+        book: book,
+        dao: slow,
+        chapters: () => chapters,
+        chaptersRevision: () => revision,
+      )..mark(content(0, lines), 10, 16);
+      await slow.started.future;
+      trace.mark(content(1, lines), 0, 6);
+      final over = trace.startOver();
+      trace.dispose();
+      slow.release.complete();
+      await over;
+      await trace.flush();
+
+      final again = open();
+      await again.load();
+      expect(again.of(0)?.before.list, [(0, 6), (10, 16)]);
+      expect(again.of(1)?.before.list, [(0, 6)]);
+      expect(again.of(2), isNull);
+      expect(
+        (await dao.getAll()).map((row) => row.chapterUrl),
+        unorderedEquals([
+          'https://b.test/0',
+          'https://b.test/1',
+          'https://a.test/1',
+        ]),
+      );
+      again.dispose();
+      await again.flush();
+    });
+  });
+
   group('原處', () {
     ReaderReturnPlace open() => ReaderReturnPlace(
       book: book,
@@ -295,4 +436,55 @@ void main() {
       expect(await dao.returnPlaceOf(book.recordName, book.author), isNull);
     });
   });
+}
+
+/// 數舊紀錄的章名被讀了幾次：整本對照一次，每一筆讀一次。
+class _CountedTrace extends ChapterTrace {
+  _CountedTrace(int index)
+    : super(
+        bookName: '夜航',
+        bookAuthor: '某人',
+        chapterUrl: 'https://a.test/$index',
+        textId: 'old',
+        chapterTitle: '甲$index',
+        chapterIndex: index,
+        textLength: 10,
+        paragraphs: 'QQ==',
+      );
+
+  static int reads = 0;
+
+  @override
+  String get chapterTitle {
+    reads++;
+    return super.chapterTitle;
+  }
+}
+
+class _CountedDao extends ChapterTraceDao {
+  _CountedDao(super.db, this.count);
+
+  final int count;
+
+  @override
+  Future<List<ChapterTrace>> getByBook(String name, String author) async => [
+    for (var i = 0; i < count; i++) _CountedTrace(i),
+  ];
+}
+
+/// 第一次讀舊段落時停住，等 [release]。
+class _SlowDao extends ChapterTraceDao {
+  _SlowDao(super.db);
+
+  final started = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  Future<String> paragraphsOf(ChapterTrace trace) async {
+    if (!started.isCompleted) {
+      started.complete();
+      await release.future;
+    }
+    return super.paragraphsOf(trace);
+  }
 }
