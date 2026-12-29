@@ -1,13 +1,11 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/features/explore/explore_provider.dart';
-import 'package:night_reader/shared/widgets/lists/hidden_first_frame.dart';
 import 'package:night_reader/features/search/widgets/close_sheet_then.dart';
 import 'package:night_reader/shared/widgets/lists/kept_rows.dart';
-import 'package:night_reader/shared/widgets/lists/later_row.dart';
+import 'package:night_reader/shared/widgets/lists/paced_rows.dart';
+import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/features/source_manager/widgets/source_group_dialogs.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -36,12 +34,8 @@ class _ExploreSourceGroupsSheet extends StatefulWidget {
       _ExploreSourceGroupsSheetState();
 }
 
-class _ExploreSourceGroupsSheetState extends State<_ExploreSourceGroupsSheet>
-    with HiddenFirstFrame {
+class _ExploreSourceGroupsSheetState extends State<_ExploreSourceGroupsSheet> {
   ExploreProvider get provider => widget.provider;
-
-  /// 滑入前看不到的那一格只建這麼多列（[HiddenFirstFrame]）。
-  static const int _hiddenFrameRows = 6;
 
   /// 選分組時面板邊收起邊換打勾的位置，底下的書源清單也在同一格換掉；內容
   /// 沒變的列不跟著重建。
@@ -75,20 +69,28 @@ class _ExploreSourceGroupsSheetState extends State<_ExploreSourceGroupsSheet>
             look: const DragReorderLook.slices(roundTop: false),
             onReorder: (move) =>
                 provider.reorderUserGroups(move.applyTo(userGroups, _groupId)),
-            child: ListView.builder(
-              shrinkWrap: true,
-              padding: const EdgeInsets.only(bottom: AppGrouped.sectionGap),
-              itemCount: firstFrameHidden
-                  ? math.min(itemCount, _hiddenFrameRows)
-                  : itemCount,
-              findChildIndexCallback: DragReorder.indexFinder(
-                groupIds,
-                leading: 1,
-              ),
-              itemBuilder: (_, index) => _buildItem(
-                index,
-                userGroups: userGroups,
-                validationGroups: validationGroups,
+            child: PacedRows(
+              unseen: AppBottomSheet.isOpening,
+              builder: (context, pace) => LayoutBuilder(
+                builder: (context, constraints) => ListView.builder(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.only(bottom: AppGrouped.sectionGap),
+                  itemCount: itemCount,
+                  findChildIndexCallback: DragReorder.indexFinder(
+                    groupIds,
+                    leading: 1,
+                  ),
+                  itemBuilder: (context, index) => _buildItem(
+                    index,
+                    userGroups: userGroups,
+                    validationGroups: validationGroups,
+                    paced: (row) => pace.row(
+                      context,
+                      row,
+                      constraints.maxWidth - AppGrouped.margin * 2,
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
@@ -102,6 +104,7 @@ class _ExploreSourceGroupsSheetState extends State<_ExploreSourceGroupsSheet>
     int index, {
     required List<String> userGroups,
     required List<String> validationGroups,
+    required Widget Function(Widget row) paced,
   }) {
     final primaryCount = userGroups.length + 1;
     final selectedGroup = provider.selectedGroup;
@@ -144,10 +147,8 @@ class _ExploreSourceGroupsSheetState extends State<_ExploreSourceGroupsSheet>
             index: index,
             count: primaryCount,
             // 外層要留著拖動排序認得的樣子，只把列的內容分幾格建。
-            child: LaterRow(
-              batch: openingRows,
-              height: AppGrouped.rowMinHeight,
-              child: _UserGroupRow(
+            child: paced(
+              _UserGroupRow(
                 group: group,
                 count: count,
                 selected: selected,
@@ -179,10 +180,8 @@ class _ExploreSourceGroupsSheetState extends State<_ExploreSourceGroupsSheet>
         key: key,
         index: validationIndex,
         count: validationGroups.length,
-        child: LaterRow(
-          batch: openingRows,
-          height: AppGrouped.rowMinHeight,
-          child: _ValidationGroupRow(
+        child: paced(
+          _ValidationGroupRow(
             group: group,
             count: count,
             selected: selected,
@@ -269,7 +268,8 @@ class _AllSourcesRow extends StatelessWidget implements GroupedRowLike {
   );
 }
 
-class _UserGroupRow extends StatelessWidget implements GroupedRowLike {
+class _UserGroupRow extends StatelessWidget
+    implements GroupedRowLike, PaceableRow {
   const _UserGroupRow({
     required this.group,
     required this.count,
@@ -290,34 +290,55 @@ class _UserGroupRow extends StatelessWidget implements GroupedRowLike {
   bool get hasLeading => false;
 
   @override
-  Widget build(BuildContext context) => GroupedRow(
+  GroupedItemShape skeletonShape(
+    BuildContext context, {
+    required double width,
+  }) =>
+      // 算高度只要右側多寬：打勾與拖動把手換成一樣寬的空位。
+      _row(
+        SizedBox(width: AppSpacing.sm + _iconSize + (selected ? _iconSize : 0)),
+      ).skeletonShape(context, width: width);
+
+  static const double _iconSize = 24;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = AppChrome.of(context).sectionText;
+    return _row(
+      Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (selected)
+            Icon(Icons.check_rounded, size: _iconSize, color: color),
+          DragReorderHandle(
+            enabled: canEdit,
+            child: Padding(
+              padding: const EdgeInsets.only(left: AppSpacing.sm),
+              child: Icon(
+                Icons.drag_handle_rounded,
+                size: _iconSize,
+                color: color,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  GroupedRow _row(Widget trailing) => GroupedRow(
     title: group,
     translateTitle: false,
     value: '$count',
-    trailing: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (selected)
-          Icon(Icons.check_rounded, color: AppChrome.of(context).sectionText),
-        DragReorderHandle(
-          enabled: canEdit,
-          child: Padding(
-            padding: const EdgeInsets.only(left: AppSpacing.sm),
-            child: Icon(
-              Icons.drag_handle_rounded,
-              color: AppChrome.of(context).sectionText,
-            ),
-          ),
-        ),
-      ],
-    ),
+    trailing: trailing,
     showChevron: false,
     onTap: onTap,
     onLongPress: canEdit ? onEdit : null,
   );
 }
 
-class _ValidationGroupRow extends StatelessWidget implements GroupedRowLike {
+class _ValidationGroupRow extends StatelessWidget
+    implements GroupedRowLike, PaceableRow {
   const _ValidationGroupRow({
     required this.group,
     required this.count,
@@ -334,7 +355,13 @@ class _ValidationGroupRow extends StatelessWidget implements GroupedRowLike {
   bool get hasLeading => false;
 
   @override
-  Widget build(BuildContext context) => GroupedRow(
+  GroupedItemShape skeletonShape(
+    BuildContext context, {
+    required double width,
+  }) => build(context).skeletonShape(context, width: width);
+
+  @override
+  GroupedRow build(BuildContext context) => GroupedRow(
     title: group,
     value: '$count',
     trailing: selected

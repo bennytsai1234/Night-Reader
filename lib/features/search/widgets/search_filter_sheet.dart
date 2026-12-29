@@ -8,9 +8,8 @@ import 'package:provider/provider.dart';
 
 import '../search_provider.dart';
 
-import 'package:night_reader/shared/widgets/lists/hidden_first_frame.dart';
 import 'package:night_reader/shared/widgets/lists/kept_rows.dart';
-import 'package:night_reader/shared/widgets/lists/later_row.dart';
+import 'package:night_reader/shared/widgets/lists/paced_rows.dart';
 
 /// 搜尋結果的篩選面板。
 void showSearchFilterSheet(BuildContext context) {
@@ -45,11 +44,7 @@ class _SearchFilterSheet extends StatefulWidget {
   State<_SearchFilterSheet> createState() => _SearchFilterSheetState();
 }
 
-class _SearchFilterSheetState extends State<_SearchFilterSheet>
-    with HiddenFirstFrame {
-  /// 滑入前看不到的那一格只建這麼多項（[HiddenFirstFrame]）。
-  static const int _hiddenFrameItems = 2;
-
+class _SearchFilterSheetState extends State<_SearchFilterSheet> {
   /// 改一個篩選時底下的結果也在同一格換掉；內容沒變的列不跟著重建。
   final KeptRows _rows = KeptRows();
 
@@ -65,26 +60,32 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet>
     title: '篩選搜尋結果',
     trailing: GlassTextButton(label: '清除', onPressed: _clear),
     // 面板在另一條路由上，拿不到頁面的 provider，自己聽它的通知。
-    scrollableContent: ListenableBuilder(
-      listenable: _provider,
-      builder: (context, _) => _buildList(),
+    scrollableContent: PacedRows(
+      unseen: AppBottomSheet.isOpening,
+      // 上面兩組輸入框一定先建，書源列少建一點。
+      first: 1,
+      builder: (context, pace) => LayoutBuilder(
+        builder: (context, constraints) => ListenableBuilder(
+          listenable: _provider,
+          builder: (context, _) => ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.only(bottom: AppGrouped.sectionGap),
+            children: _buildItems(
+              (row) => pace.row(
+                context,
+                row,
+                constraints.maxWidth - AppGrouped.margin * 2,
+              ),
+            ),
+          ),
+        ),
+      ),
     ),
     children: const [],
   );
 
-  /// 搜過的書源可能上百個，只建畫面附近的列。
-  Widget _buildList() {
-    final items = _buildItems();
-    return ListView(
-      shrinkWrap: true,
-      padding: const EdgeInsets.only(bottom: AppGrouped.sectionGap),
-      children: firstFrameHidden
-          ? items.take(_hiddenFrameItems).toList()
-          : items,
-    );
-  }
-
-  List<Widget> _buildItems() {
+  /// 搜過的書源可能上百個，一列一項，只建畫面附近的；[paced] 讓一列排隊建。
+  List<Widget> _buildItems(Widget Function(Widget row) paced) {
     final sources = _provider.availableSourceFilters;
     final checkedSources = _provider.sourceFilters;
     final onlyInBookshelf = _provider.onlyInBookshelf;
@@ -136,6 +137,7 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet>
         for (final (index, source) in sources.indexed)
           _sourceRow(
             source,
+            paced: paced,
             index: index,
             count: sources.length,
             checked: checkedSources.contains(source),
@@ -146,19 +148,18 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet>
 
   Widget _sourceRow(
     String source, {
+    required Widget Function(Widget row) paced,
     required int index,
     required int count,
     required bool checked,
   }) => _rows.of(
     source,
     (index, count, checked),
-    () => LaterRow(
-      batch: openingRows,
-      height: AppGrouped.controlRowHeight,
-      child: GroupedSliceItem(
-        index: index,
-        count: count,
-        child: GroupedCheckRow(
+    () => GroupedSliceItem(
+      index: index,
+      count: count,
+      child: paced(
+        GroupedCheckRow(
           translate: false,
           exclusive: false,
           title: source,

@@ -18,6 +18,7 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
+import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:provider/provider.dart';
@@ -699,6 +700,9 @@ void main() {
     await tester.tap(find.byTooltip('分組'));
     await tester.pump();
     final hidden = rows.evaluate().length;
+    // 還沒建的列先佔真正的高度：面板一開始就是最後的高度。
+    final sheet = find.byType(AppBottomSheet, skipOffstage: false);
+    final height = tester.getSize(sheet).height;
     expect(
       tester.getTopLeft(find.text('書源分組', skipOffstage: false)).dy,
       greaterThanOrEqualTo(600),
@@ -713,6 +717,7 @@ void main() {
     }
     expect(hidden, lessThan(shown));
     await tester.pumpAndSettle();
+    expect(tester.getSize(sheet).height, height);
     expect(rows.evaluate().length, shown);
   });
 

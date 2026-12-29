@@ -2,36 +2,26 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
 
-import 'later_row.dart';
-
-/// 剛打開的頁面、底部面板第一格還看不到：頁面在 offstage 給 Hero 量位置，
-/// 面板整個在畫面下緣之外。這一格只建一部分內容（[firstFrameHidden]），看得到
-/// 的下一格補齊；全部擠在第一格，點下去會慢一拍才動。
+/// 推入頁面的第一格還看不到：新頁在 offstage 給 Hero 量位置。這一格只建一部分
+/// 內容（[firstFrameHidden]），下一格新頁就露出來了，要一次補齊；全部擠在第一格，
+/// 點下去會慢一拍才動。
 ///
-/// 不是剛打開時掛上的（頁面已經在畫面上）一律當作看得到。
+/// 底部面板、藏著的分頁這種之後幾格也還看不到內容的，用 `PacedRows` 分幾格建。
+/// 不是剛推入時掛上的（頁面已經在畫面上）一律當作看得到。
 mixin HiddenFirstFrame<T extends StatefulWidget> on State<T> {
   bool? _hidden;
 
   /// 這一格讀者還看不到，內容可以先建一部分。
   bool get firstFrameHidden => _hidden!;
 
-  /// 看得到的第一格補齊剩下的列時分幾格建（[LaterRow]）：頁面、面板這時
-  /// 才滑進來一點點。
-  final RowBatch openingRows = RowBatch(first: 3, perFrame: 3);
-
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_hidden != null) return;
-    final sheet = context.findAncestorWidgetOfExactType<BottomSheet>();
-    _hidden = sheet == null
-        ? pageRouteOf(context)?.offstage ?? false
-        : sheet.animationController?.value == 0;
+    _hidden = pageRouteOf(context)?.offstage ?? false;
     if (!firstFrameHidden) return;
     SchedulerBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      openingRows.begin();
-      setState(() => _hidden = false);
+      if (mounted) setState(() => _hidden = false);
     });
   }
 }
