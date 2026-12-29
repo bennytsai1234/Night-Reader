@@ -357,14 +357,30 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
         return book;
       });
 
-  /// 書架的自訂排序：每本書（網址）寫上它的順序，只改這一欄。
+  /// 書架的自訂排序：每本書（網址）寫上它的順序，只改這一欄。先讀出現在的
+  /// 順序，只寫真的變了的那幾本，一批送出：把一本往前挪一格時不必把整個
+  /// 書架各改寫一次。
   Future<void> updateOrders(Map<String, int> orders) {
     return transaction(() async {
-      for (final MapEntry(key: bookUrl, value: order) in orders.entries) {
-        await (update(books)..where((t) => t.bookUrl.equals(bookUrl))).write(
-          BooksCompanion(order: Value(order)),
-        );
+      final query = selectOnly(books)..addColumns([books.bookUrl, books.order]);
+      final changed = <String, int>{};
+      for (final row in await query.get()) {
+        final url = row.read(books.bookUrl)!;
+        final order = orders[url];
+        if (order != null && order != row.read(books.order)) {
+          changed[url] = order;
+        }
       }
+      if (changed.isEmpty) return;
+      await batch((batch) {
+        for (final MapEntry(key: bookUrl, value: order) in changed.entries) {
+          batch.update(
+            books,
+            BooksCompanion(order: Value(order)),
+            where: (t) => t.bookUrl.equals(bookUrl),
+          );
+        }
+      });
     });
   }
 
