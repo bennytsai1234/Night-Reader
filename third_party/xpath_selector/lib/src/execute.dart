@@ -1,6 +1,5 @@
 import 'package:xpath_selector/src/utils/dom_selector.dart';
 import 'package:xpath_selector/src/selector.dart';
-import 'package:xpath_selector/src/utils/utils.dart';
 import 'model/base.dart';
 import 'expression.dart';
 
@@ -10,129 +9,66 @@ List<XPathNode<T>> execute<T>({
 }) {
   var tmp = <XPathNode<T>>[element];
 
+  // Night Reader patch: results are collected in insertion-ordered sets and
+  // filtered into new lists. Upstream searched the whole list before adding
+  // each node, which is quadratic on a contents page with thousands of links.
   for (final selector in selectorList) {
-    final rootMatch = <XPathNode<T>>[];
+    final matched = <XPathNode<T>>{};
     for (final element in tmp) {
-      final pathXPathNode = _matchSelectPath<T>(selector, element);
-      final selectorMatch = <XPathNode<T>>[];
-      for (final element in pathXPathNode) {
-        final axisXPathNode = _matchAxis<T>(selector, element);
-        final removeIndex = [];
-
-        // _matchSelector
-        for (var i = 0; i < axisXPathNode.length; i++) {
-          final element = axisXPathNode[i];
-          if (!_matchSelector(
-              selector: selector,
-              element: element,
-              position: i,
-              length: axisXPathNode.length)) {
-            removeIndex.add(i);
-          }
-        }
-        for (final index in removeIndex.reversed) {
-          axisXPathNode.removeAt(index);
-        }
-        removeIndex.clear();
-
-        // matchPredicates
+      for (final from in _matchSelectPath<T>(selector, element)) {
+        var nodes = [
+          for (final node in _matchAxis<T>(selector, from))
+            if (_matchSelector(selector: selector, element: node)) node,
+        ];
         for (final predicate in selector.axes.predicate) {
-          for (var i = 0; i < axisXPathNode.length; i++) {
-            final element = axisXPathNode[i];
-            if (!_matchPredicates(
-              selector: selector,
-              element: element,
-              position: i,
-              length: axisXPathNode.length,
-              predicate: predicate,
-            )) {
-              removeIndex.add(i);
-            }
-          }
-          for (final index in removeIndex.reversed) {
-            axisXPathNode.removeAt(index);
-          }
-          removeIndex.clear();
+          nodes = [
+            for (var i = 0; i < nodes.length; i++)
+              if (_matchPredicates(
+                element: nodes[i],
+                position: i,
+                length: nodes.length,
+                predicate: predicate,
+              ))
+                nodes[i],
+          ];
         }
-
-        selectorMatch.addAllIfNotExist(axisXPathNode);
+        matched.addAll(nodes);
       }
-      rootMatch.addAllIfNotExist(selectorMatch);
     }
-    tmp = rootMatch;
+    tmp = matched.toList();
   }
   return tmp;
 }
 
 /// Get element by path
-List<XPathNode<T>> _matchSelectPath<T>(Selector selector, XPathNode<T> node) {
-  final waitingSelect = <XPathNode<T>>[];
-  switch (selector.selectorType) {
-    case SelectorType.descendant:
-      waitingSelect.addAllIfNotExist(descentOrSelf<T>(node));
-      break;
-    case SelectorType.self:
-      waitingSelect.addIfNotExist(node);
-      break;
-  }
-  return waitingSelect;
-}
+List<XPathNode<T>> _matchSelectPath<T>(Selector selector, XPathNode<T> node) =>
+    switch (selector.selectorType) {
+      SelectorType.descendant => descentOrSelf<T>(node),
+      SelectorType.self => [node],
+    };
 
 /// Get element by Axis
-List<XPathNode<T>> _matchAxis<T>(Selector selector, XPathNode<T> node) {
-  final waitingSelect = <XPathNode<T>>[];
-  switch (selector.axes.axis) {
-    case AxesAxis.child:
-    case null:
-      waitingSelect.addAllIfNotExist(node.children);
-      break;
-    case AxesAxis.ancestor:
-      waitingSelect.addAllIfNotExist(ancestor(node));
-      break;
-    case AxesAxis.ancestorOrSelf:
-      waitingSelect.addAllIfNotExist(ancestorOrSelf(node));
-      break;
-    case AxesAxis.descendant:
-      waitingSelect.addAllIfNotExist(descendant(node));
-      break;
-    case AxesAxis.descendantOrSelf:
-      waitingSelect.addAllIfNotExist(descentOrSelf(node));
-      break;
-    case AxesAxis.following:
-      waitingSelect.addAllIfNotExist(following(top(node) ?? node, node));
-      break;
-    case AxesAxis.parent:
-      if (node.parent != null) waitingSelect.add(node.parent!);
-      break;
-    case AxesAxis.followingSibling:
-      waitingSelect.addAllIfNotExist(followingSibling(node));
-      break;
-    case AxesAxis.precedingSibling:
-      waitingSelect.addAllIfNotExist(precedingSibling(node));
-      break;
-    case AxesAxis.attribute:
-    case AxesAxis.self:
-      waitingSelect.addIfNotExist(node);
-      break;
-    case AxesAxis.preceding:
-      waitingSelect.addAllIfNotExist(preceding(node));
-      break;
-    case AxesAxis.followingSiblingOne:
-      waitingSelect.addAllIfNotExist(followingSiblingOne(node));
-      break;
-    case AxesAxis.precedingSiblingOne:
-      waitingSelect.addAllIfNotExist(precedingSiblingOne(node));
-      break;
-  }
-  return waitingSelect;
-}
+Iterable<XPathNode<T>> _matchAxis<T>(Selector selector, XPathNode<T> node) =>
+    switch (selector.axes.axis) {
+      AxesAxis.child || null => node.children,
+      AxesAxis.ancestor => ancestor(node),
+      AxesAxis.ancestorOrSelf => ancestorOrSelf(node),
+      AxesAxis.descendant => descendant(node),
+      AxesAxis.descendantOrSelf => descentOrSelf(node),
+      AxesAxis.following => following(top(node) ?? node, node),
+      AxesAxis.parent => [if (node.parent case final parent?) parent],
+      AxesAxis.followingSibling => followingSibling(node),
+      AxesAxis.precedingSibling => precedingSibling(node),
+      AxesAxis.attribute || AxesAxis.self => [node],
+      AxesAxis.preceding => preceding(node).toSet(),
+      AxesAxis.followingSiblingOne => followingSiblingOne(node),
+      AxesAxis.precedingSiblingOne => precedingSiblingOne(node),
+    };
 
 /// Is element match [Selector]'s [selector.axes.nodeTest] and [predicate]
 bool _matchSelector({
   required Selector selector,
   required XPathNode element,
-  required int position,
-  required int length,
 }) {
   if (selector.attr != null) return true;
   if (selector.axes.axis == AxesAxis.attribute) return true;
@@ -154,7 +90,6 @@ bool _matchSelector({
 /// the nodes being filtered, counted from the end when negative (`[-1]` is
 /// the last, JsoupXpath); anything else holds when it is true or not empty.
 bool _matchPredicates({
-  required Selector selector,
   required XPathNode element,
   required int position,
   required int length,

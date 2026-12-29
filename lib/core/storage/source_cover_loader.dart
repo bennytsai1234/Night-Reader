@@ -1,8 +1,11 @@
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
+import 'package:night_reader/core/exception/app_exception.dart';
+import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
@@ -57,23 +60,77 @@ abstract final class SourceCoverLoader {
   }) async => (await file(url, origin, book: book)).readAsBytes();
 
   /// 同 [load]，交回快取裡的檔案（系統播放資訊要檔案）。
-  static Future<File> file(String url, String? origin, {Book? book}) async {
-    final cache = CachedNetworkImageProvider.defaultCacheManager;
-    if (origin == null || origin.isEmpty) return cache.getSingleFile(url);
-    final source = await _sourceOf(origin);
+  static Future<File> file(String url, String? origin, {Book? book}) =>
+      SourceCoverRequest(url, origin, book: book).file;
+}
+
+/// 同一張圖要等哪份快取、實際讀哪個檔案，只判斷一次書源。
+final class SourceCoverRequest {
+  SourceCoverRequest(this.url, this.origin, {this.book});
+
+  final String url;
+  final String? origin;
+  final Book? book;
+  final _cache = CachedNetworkImageProvider.defaultCacheManager;
+  late final _source = _resolve();
+  late final _key = SourceCoverLoader.sourceKey(origin!, url);
+  late final _cached = _cache.getFileFromCache(_key);
+
+  /// null 代表用一般圖片快取。
+  Future<BookSource?> _resolve() async {
+    final from = origin;
+    if (from == null || from.isEmpty) return null;
+    final source = await SourceCoverLoader._sourceOf(from);
     // 一般圖片的連線連不到區域網路（ADR 0089）：區域網路書源的封面照書源抓。
     if (source == null ||
         (!CoverFetcher.needsSource(source, url) &&
             !SourceNetPolicy.forSourceUrl(source.bookSourceUrl)
                 .allowLocalNetwork)) {
-      return cache.getSingleFile(url);
+      return null;
     }
-    final key = sourceKey(origin, url);
-    final cached = await cache.getFileFromCache(key);
+    return source;
+  }
+
+  Future<bool> isOnDevice() async {
+    if (await _source != null) return await _cached != null;
+    // getSingleFile 遇到過期的一般檔會先上網重抓，換場不等它。
+    final cached = await _cache.getFileFromCache(url);
+    return cached != null && cached.validTill.isAfter(DateTime.now());
+  }
+
+  late final Future<File> file = _read();
+
+  Future<File> _read() async {
+    final source = await _source;
+    if (source == null) return _cache.getSingleFile(url);
+    final cached = await _cached;
     if (cached != null) return cached.file;
     final bytes = CoverFetcher.needsScript(source, url)
         ? await BookSourceService().fetchCover(source, url, book: book)
         : await CoverFetcher.fetch(source, book, url);
-    return cache.putFile(key, bytes, key: key);
+    // 網站也可能以成功狀態送回登入頁。只讀取圖片格式，不展開原圖或動圖。
+    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+    try {
+      (await ui.ImageDescriptor.encoded(buffer)).dispose();
+    } finally {
+      buffer.dispose();
+    }
+    return _cache.putFile(_key, bytes, key: _key);
+  }
+
+  /// 舊快取或只有圖片開頭的檔案要到解碼才知道已損壞。只移除該次讀取的
+  /// 那份，不能刪掉其他書源、剛補好的圖片，或只是超出顯示上限的原圖。
+  Future<void> discardBroken(Uint8List bytes, Object failure) async {
+    if (failure is ResourceLimitException) return;
+    try {
+      final key = await _source == null ? url : _key;
+      final current = await _cache.getFileFromCache(key);
+      if (current == null || current.file.path != (await file).path) return;
+      if (listEquals(await current.file.readAsBytes(), bytes)) {
+        await _cache.removeFile(key);
+      }
+    } catch (error) {
+      AppLog.w('無法清除損壞的封面快取（${error.runtimeType}）');
+    }
   }
 }

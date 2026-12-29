@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:night_reader/core/utils/app_event_bus.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/book/book_group.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/storage/book_storage_service.dart';
 import 'package:night_reader/core/sync/settings_sync.dart';
@@ -31,7 +32,7 @@ class BookshelfProvider extends BookshelfProviderBase
     firstLoad = loadBooks();
     _bookshelfSub = AppEventBus()
         .onName(AppEventBus.upBookshelf)
-        .listen((_) => _reloadSoon());
+        .listen((event) => _reloadSoon(event.data));
     _switchedSub = AppEventBus()
         .onName(AppEventBus.bookSwitched)
         .listen(_bookSwitched);
@@ -42,6 +43,7 @@ class BookshelfProvider extends BookshelfProviderBase
     if (event.data case final BookSwitchedEvent switched) {
       ShelfLook.bookSwitched(switched);
       final BookSwitchedEvent(fromBookUrl: from, toBookUrl: to) = switched;
+      expireUndoForSwitch(from);
       if (from == to) return;
       _movedTo
         ..remove(to)
@@ -62,13 +64,78 @@ class BookshelfProvider extends BookshelfProviderBase
     return current;
   }
 
-  void _reloadSoon() {
-    if (_covered) {
-      _reloadWhenUncovered = true;
+  /// 背景事件可能在等資料時才被別頁蓋住，交回結果、改讀整份前也要再看。
+  bool _deferBackground() {
+    if (!_covered) return false;
+    _reloadWhenUncovered = true;
+    return true;
+  }
+
+  void _reloadSoon([Object? changed]) {
+    if (_deferBackground()) return;
+    final request = _foreground;
+    if (request != null && request.ticket != _fullLoads) {
+      // 已有新讀取接手前景操作。其他下載合併到它交回後，避免接連的通知
+      // 一直讓檢查更新或排序等不到結果。
+      request.refreshAgain = true;
       return;
     }
-    unawaited(loadBooks());
+    if (changed is String && _loadsInFlight == 0 && loadErrorMessage == null) {
+      unawaited(_track(() => _reloadBook(changed)));
+    } else {
+      unawaited(_runLoad(notify: true, background: true));
+    }
   }
+
+  /// 單本、整份都只交回最新的結果。單本讀不到或可能移位才改讀整份。
+  Future<void> _reloadBook(String url) async {
+    final started = _fullLoads;
+    final revision = groupRevision;
+    Book? stored;
+    try {
+      stored = await bookDao.getByUrl(url);
+    } catch (error) {
+      if (started != _fullLoads) return;
+      AppLog.w('書架重讀一本書失敗，改成整份重讀: $error');
+    }
+    if (started != _fullLoads || _deferBackground()) return;
+    final at = books.indexWhere((book) => book.bookUrl == url);
+    if (revision != groupRevision ||
+        orderPending ||
+        at < 0 ||
+        at >= _positions.length ||
+        stored == null ||
+        !stored.isInBookshelf ||
+        _positions[at] != _positionOf(stored)) {
+      return _runLoad(notify: true, background: true);
+    }
+    _movedTo.remove(url);
+    books = List.of(books)..[at] = stored;
+    rememberShelf(books);
+    publishBooks();
+  }
+
+  /// 讀者可能直接改到書卡拿著的書，記下上次排好時的值。整讀從最近閱讀
+  /// 起排，同序號也受它影響，只有所有排序及篩選依據都沒變才能原位替換。
+  List<Record> _positions = const [];
+
+  Record _positionOf(Book book) => (
+    book.bookUrl,
+    book.origin,
+    book.shelfRevision,
+    book.bookKind,
+    book.group,
+    book.durChapterTime,
+    sortMode,
+    switch (sortMode) {
+      BookshelfSortMode.custom => book.order,
+      BookshelfSortMode.recentRead => null,
+      BookshelfSortMode.addedTime => _addedTimeOf(book),
+      BookshelfSortMode.updateTime => _updateTimeOf(book),
+      BookshelfSortMode.bookName => book.name,
+      BookshelfSortMode.author => (book.author, book.name),
+    },
+  );
 
   /// 同步套用了另一台的書架設定（網格或列表、排序、統一封面、列表併成一面）。
   void _settingsSynced() {
@@ -96,7 +163,7 @@ class BookshelfProvider extends BookshelfProviderBase
     _covered = covered;
     if (covered || !_reloadWhenUncovered) return;
     _reloadWhenUncovered = false;
-    unawaited(loadBooks());
+    _reloadSoon();
   }
 
   /// 接下來要蓋上書架的頁面會改到書（例如閱讀器改進度）：露出來時重讀一次，
@@ -104,6 +171,9 @@ class BookshelfProvider extends BookshelfProviderBase
   void reloadWhenUncovered() => _reloadWhenUncovered = true;
 
   int _loadsInFlight = 0;
+
+  /// 整份重讀開始過幾次。
+  int _fullLoads = 0;
   Completer<void>? _allLoaded;
 
   @override
@@ -117,10 +187,39 @@ class BookshelfProvider extends BookshelfProviderBase
   @override
   Future<void> loadBooksQuietly() => _runLoad(notify: false);
 
-  Future<void> _runLoad({required bool notify}) async {
+  /// 前景等的是最新的一份清單或錯誤，不等已被取代的查詢或後續下載。
+  /// 排序時連同通知的責任一起交給接手的讀取，仍由排序的一方一次通知。
+  _ShelfRequest? _foreground;
+
+  Future<void> _runLoad({required bool notify, bool background = false}) {
+    final ticket = ++_fullLoads;
+    if (!background) _foreground ??= _ShelfRequest(ticket);
+    final request = _foreground;
+    if (request == null) {
+      return _track(() => _load(ticket, notify: true, background: true));
+    }
+    if (!notify) request.quiet = true;
+    unawaited(
+      _track(() async {
+        try {
+          await _load(ticket, notify: !request.quiet, background: false);
+        } finally {
+          if (ticket == _fullLoads) {
+            _foreground = null;
+            request.ready.complete();
+            if (request.refreshAgain) _reloadSoon();
+          }
+        }
+      }),
+    );
+    return request.ready.future;
+  }
+
+  /// [load] 做完之前都算還在讀（[loaded]）。
+  Future<void> _track(Future<void> Function() load) async {
     _loadsInFlight++;
     try {
-      await _load(notify: notify);
+      await load();
     } finally {
       _loadsInFlight--;
       if (_loadsInFlight == 0) {
@@ -130,45 +229,76 @@ class BookshelfProvider extends BookshelfProviderBase
     }
   }
 
-  Future<void> _load({required bool notify}) async {
+  Future<void> _load(
+    int ticket, {
+    required bool notify,
+    required bool background,
+  }) async {
+    bool discard() {
+      if (ticket != _fullLoads) return true;
+      if (!background || !_deferBackground()) return false;
+      isLoading = false;
+      return true;
+    }
+
     // 書架上已經有書時，載入中不換回骨架，開始時通知只會讓整頁白白重建
-    // 一次（書架檢查、下載完成都會重讀）；空書架或上次失敗時才要畫骨架。
-    final showsLoading = books.isEmpty || loadErrorMessage != null;
+    // 一次。保留讀取失敗的狀態到成功交回，避免補讀先清掉前景操作的錯誤。
+    final hadError = loadErrorMessage != null;
+    final showsLoading = books.isEmpty;
     isLoading = true;
-    loadErrorMessage = null;
     if (notify && showsLoading) notifyListeners();
     // 讀回來的書和原本同樣幾本、同樣順序、同樣類別時，書架本身沒變：不通知整頁，
     // 只有畫面上看得到的內容變了的那幾張書卡各自更新（[bookListenable]，
     // ADR 0029）。書架檢查、下載完成都會重讀，多半只改了其中幾本。
     var listChanged = true;
     try {
+      // 書與分組一起交回。途中若有更新的一次重讀，連錯誤、骨架與通知都交給它。
+      List<Book> shelf;
+      List<BookGroup> nextGroups;
+      int revision;
+      do {
+        revision = groupRevision;
+        shelf = await bookDao.getInBookshelf();
+        if (discard()) return;
+        // 兩份都讀完前若有分組存好，一起補讀，保留同時改到的其他書。
+        nextGroups = groupDao == null
+            ? const <BookGroup>[]
+            : await readGroups();
+        if (discard()) return;
+      } while (revision != groupRevision);
       final previous = books;
       final previousGroups = groups;
-      books = await bookDao.getInBookshelf();
+      applyUnsavedOrder(shelf);
+      applyRequestedSort();
+      books = sortedBooks(shelf);
+      applyGroupOrder(nextGroups);
+      groups = nextGroups;
+      _positions = books.map(_positionOf).toList(growable: false);
       for (final book in books) {
         _movedTo.remove(book.bookUrl);
       }
-      applyUnsavedOrder(books);
-      books = sortedBooks(books);
-      groups = await readGroups();
       // 分組被另一台還原、或匯入 Legado 備份後不見了：篩選回到全部。
       if (groupFilterId != null &&
           !groups.any((group) => group.groupId == groupFilterId)) {
         groupFilterId = null;
       }
       rememberShelf(books);
+      loadErrorMessage = null;
+      final undoExpired = invalidateStaleUndo(books);
       listChanged =
+          undoExpired ||
+          hadError ||
           showsLoading ||
           !_sameOrder(previous, books) ||
           !BookshelfLogicMixin.sameGroups(previousGroups, groups);
     } catch (error, stackTrace) {
+      if (discard()) return;
       AppLog.e('載入書架失敗: $error', error: error, stackTrace: stackTrace);
       loadErrorMessage = '書架載入失敗，請重試';
-    } finally {
-      isLoading = false;
-      publishBooks();
-      if (notify && listChanged) notifyListeners();
     }
+    isLoading = false;
+    publishBooks();
+    if (notify && listChanged) notifyListeners();
   }
 
   /// 同樣幾本、同樣順序、每本還是同一類：類別決定篩選畫哪幾本與哪幾類能選
@@ -178,7 +308,11 @@ class BookshelfProvider extends BookshelfProviderBase
   static bool _sameOrder(List<Book> a, List<Book> b) {
     if (a.length != b.length) return false;
     for (var i = 0; i < a.length; i++) {
-      if (a[i].bookUrl != b[i].bookUrl) return false;
+      if (a[i].origin != b[i].origin ||
+          a[i].shelfRevision != b[i].shelfRevision ||
+          a[i].bookUrl != b[i].bookUrl) {
+        return false;
+      }
       if (a[i].bookKind != b[i].bookKind) return false;
       if (a[i].group != b[i].group) return false;
     }
@@ -186,8 +320,8 @@ class BookshelfProvider extends BookshelfProviderBase
   }
 
   @override
-  List<Book> sortedBooks(List<Book> shelf) {
-    int compare(Book a, Book b) => switch (sortMode) {
+  List<Book> sortedBooks(List<Book> shelf, {BookshelfSortMode? mode}) {
+    int compare(Book a, Book b) => switch (mode ?? sortMode) {
       BookshelfSortMode.custom => a.order.compareTo(b.order),
       BookshelfSortMode.recentRead => b.durChapterTime.compareTo(
         a.durChapterTime,
@@ -238,4 +372,13 @@ class BookshelfProvider extends BookshelfProviderBase
     SettingsSync.applied.removeListener(_settingsSynced);
     super.dispose();
   }
+}
+
+class _ShelfRequest {
+  _ShelfRequest(this.ticket);
+
+  final int ticket;
+  final ready = Completer<void>();
+  bool quiet = false;
+  bool refreshAgain = false;
 }

@@ -1,0 +1,9 @@
+name: fast_gbk
+description: a fast gbk codec, support GBK encoding and decoding with stream api.
+# 夜讀自行維護的版本，修補見 PATCHES.md。
+version: 1.0.0+nightreader.1
+homepage: https://github.com/lixiangthinker/fast_gbk
+publish_to: none
+
+environment:
+  sdk: '>=3.0.0 <4.0.0'

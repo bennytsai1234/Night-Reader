@@ -11,6 +11,7 @@ import 'package:night_reader/core/ai_find/ai_find_prompt.dart';
 import 'package:night_reader/core/ai_find/ai_find_session.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_step.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
+import 'package:night_reader/core/ai_repair/ai_service_wait.dart';
 import 'package:night_reader/core/ai_repair/ai_task_preference.dart';
 import 'package:night_reader/core/models/search/ai_find_record.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
@@ -131,7 +132,7 @@ class AiFindPage extends StatefulWidget {
   final Widget Function(AggregatedSearchBook book) bookPage;
 
   static Widget _bookDetail(AggregatedSearchBook book) =>
-      BookDetailPage(searchBook: book);
+      BookDetailPage(searchBook: book, cover: (book.book as SearchBook).cover);
 
   /// 在跑或跑完的那一次；開始前是 null。
   final AiFindRun? run;
@@ -661,7 +662,9 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
             GroupedRow(
               leading: aiInfoIcon(context, Icons.pause_circle_rounded),
               title: '已暫停',
-              subtitle: session.interrupted ? 'AI 服務中斷，請稍後繼續或檢查服務設定' : null,
+              subtitle: session.interrupted
+                  ? aiInterruptedText(session.retryAt)
+                  : null,
               maxSubtitleLines: 3,
               showChevron: false,
             )
@@ -896,8 +899,8 @@ class _AiFindPickRow extends StatelessWidget implements GroupedSkeletonItem {
             BookKindMark.onCover(
               book.bookKind,
               BookCoverWidget(
-                coverUrl: book.coverUrl,
-                origin: book.origin,
+                coverUrl: book.cover?.url,
+                origin: book.cover?.origin,
                 bookName: context.zh(book.name),
                 bookUrl: book.bookUrl,
                 kind: book.bookKind,

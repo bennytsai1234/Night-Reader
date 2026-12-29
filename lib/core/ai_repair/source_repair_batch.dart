@@ -18,6 +18,7 @@ import 'package:night_reader/core/source_check/source_check_isolate.dart';
 import 'package:night_reader/core/utils/public_suffix.dart';
 import 'package:uuid/uuid.dart';
 
+import 'agent_loop.dart';
 import 'ai_repair_backups.dart';
 import 'ai_repair_defaults.dart';
 import 'ai_repair_apply.dart';
@@ -234,6 +235,9 @@ class SourceRepairBatch extends ChangeNotifier {
   bool get isEditing => _editing;
 
   final CancelToken _cancelToken = CancelToken();
+
+  /// 同一批問的是同一個 AI 服務：它要求等時，每個書源都等。
+  final AiSendGate gate = AiSendGate();
   CheckSourceService? _activeRecheckService;
   Future<void>? _startTask;
   WorkPhase _phase = WorkPhase.ready;
@@ -346,6 +350,7 @@ class SourceRepairBatch extends ChangeNotifier {
         failedStage = stage;
       }
     } finally {
+      gate.close();
       for (final item in items) {
         item.priorCheck = null;
       }
@@ -589,6 +594,13 @@ class SourceRepairBatch extends ChangeNotifier {
     _enter(RepairStage.repairing, bySite.length);
     await _pool(bySite, aiConcurrency, (group) async {
       if (_halting) return;
+      void notTried(String why) {
+        for (final item in group) {
+          _finish(item, RepairOutcome.notTried, why);
+        }
+      }
+
+      if (gate.held case final why?) return notTried(why);
       final lead = group.first;
       final others = group.skip(1).toList();
       final session = _session(lead.source, lead);
@@ -609,6 +621,8 @@ class SourceRepairBatch extends ChangeNotifier {
         lead.source = fixed;
         _finish(lead, RepairOutcome.aiFixed, job.explanation ?? 'AI 修好了');
         await _share(lead, others, fixed);
+      } else if (!_halting && session.notAsked) {
+        notTried(job.explanation!);
       } else if (!_halting) {
         _finish(lead, RepairOutcome.notFixed, job.explanation ?? '沒修好');
         if (job.confirmedUnfixable) {
@@ -946,6 +960,7 @@ class SourceRepairBatch extends ChangeNotifier {
         service: service,
         preference: preference,
         priorCheck: item.priorCheck,
+        gate: gate,
         onUsage: (usage) {
           final used = usage.prompt + usage.completion;
           item.tokens += used;

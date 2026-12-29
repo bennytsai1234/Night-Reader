@@ -84,7 +84,8 @@ mixin BookshelfUpdateMixin on BookshelfProviderBase {
   /// 章節一律標，檢查失敗只在 [userInitiated]（手動下拉）時標。略過本地書與
   /// 使用者關掉「自動檢查更新」的書；已在檢查時沿用同一次，不重複發請求。
   ///
-  /// 有書要查卻一本都沒查成（例如沒網路）時回傳第一本的錯誤，其餘是 null。
+  /// 有書要查卻一本都沒查成（例如沒網路）時回傳第一本的錯誤。
+  /// 檢查後讀不回書架時回傳讀取錯誤，讓原本的角標照常逾時。其餘是 null。
   Future<Object?> refreshBookshelf({bool userInitiated = false}) {
     // 書架關掉之後才輪到的檢查（例如開 App 補完下載時）不開始：訊號已釋放。
     if (_closed) return Future.value();
@@ -131,7 +132,6 @@ mixin BookshelfUpdateMixin on BookshelfProviderBase {
     final failure = results.every((result) => result.failed)
         ? results.first.error
         : null;
-    _updateBadgeTimer?.cancel();
     final badges = {
       for (final result in results)
         if (result.hasUpdate || (result.failed && _userRefreshed))
@@ -140,6 +140,8 @@ mixin BookshelfUpdateMixin on BookshelfProviderBase {
     // 先讀回更新過的書再掛角標：書卡換上新的章節數與角標是同一次更新。
     await loadBooks();
     if (_closed) return failure;
+    if (loadErrorMessage != null) return failure ?? loadErrorMessage;
+    _updateBadgeTimer?.cancel();
     updateBadges.value = badges;
     if (badges.isEmpty) return failure;
     _updateBadgeTimer = startTimer(updateBadgeDuration, () {

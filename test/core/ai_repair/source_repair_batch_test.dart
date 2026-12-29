@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_apply.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_backups.dart';
+import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_session.dart';
 import 'package:night_reader/core/ai_repair/site_check.dart';
 import 'package:night_reader/core/ai_repair/source_repair_batch.dart';
@@ -713,6 +714,94 @@ void main() {
     expect(b.items.first.detail, contains('AI 服務無法回應'));
     expect(b.items.last.outcome, RepairOutcome.notTried);
     expect(b.items.last.detail, contains('同網站的 AI 修復中斷'));
+  });
+
+  test('服務要求等很久時，還沒問過 AI 的網站標成未嘗試，不再送出', () async {
+    var sent = 0;
+    late final SourceRepairBatch b;
+    b = SourceRepairBatch(
+      sources: [
+        _source('https://busy.example'),
+        _source('https://next.example#a'),
+        _source('https://next.example#b'),
+      ],
+      service: testAiService,
+      aiConcurrency: 1,
+      recheck: (urls, _, _) async => [
+        for (final url in urls) _entry(url, _broken),
+      ],
+      checkSite: (_) async => const SiteCheck(SiteVerdict.alive, '網站正常'),
+      markUnfixable: (source, _) async => unfixable.add(source.bookSourceUrl),
+      session: (source, item) => AiRepairSession(
+        source: source,
+        service: testAiService,
+        check: (source, _) async => _checked(source),
+        probe: (source, _, {start}) async => _probe(source),
+        ask: (_, _) async {
+          sent++;
+          throw const AiServiceException(
+            '忙',
+            retryable: true,
+            retryAfter: Duration(seconds: 61),
+          );
+        },
+        secrets: (_) async => const {},
+        backups: backups,
+        gate: b.gate,
+      ),
+    );
+    addTearDown(b.dispose);
+    await b.start();
+    expect(sent, 1);
+    expect(b.items.first.outcome, RepairOutcome.notFixed);
+    for (final item in b.items.skip(1)) {
+      expect(item.outcome, RepairOutcome.notTried);
+      expect(item.detail, contains('分鐘後再試'));
+      expect(item.session, isNull);
+    }
+    expect(unfixable, isEmpty);
+  });
+
+  test('同時開始的兩個網站，一個收到要等很久，另一個還沒問就停也算未嘗試', () async {
+    final told = Completer<void>();
+    late final SourceRepairBatch b;
+    var sent = 0;
+    b = SourceRepairBatch(
+      sources: [_source('https://a.example'), _source('https://b.example')],
+      service: testAiService,
+      aiConcurrency: 2,
+      recheck: (urls, _, _) async => [
+        for (final url in urls) _entry(url, _broken),
+      ],
+      checkSite: (_) async => const SiteCheck(SiteVerdict.alive, '網站正常'),
+      session: (source, item) => AiRepairSession(
+        source: source,
+        service: testAiService,
+        check: (source, _) async => _checked(source),
+        probe: (source, _, {start}) async {
+          if (source.bookSourceUrl.contains('b.example')) await told.future;
+          return _probe(source);
+        },
+        ask: (_, _) async {
+          sent++;
+          Timer.run(told.complete);
+          throw const AiServiceException(
+            '忙',
+            retryable: true,
+            retryAfter: Duration(seconds: 61),
+          );
+        },
+        secrets: (_) async => const {},
+        backups: backups,
+        gate: b.gate,
+      ),
+    );
+    addTearDown(b.dispose);
+    await b.start();
+    expect(sent, 1);
+    expect(b.items.first.outcome, RepairOutcome.notFixed);
+    expect(b.items.last.session, isNotNull);
+    expect(b.items.last.outcome, RepairOutcome.notTried);
   });
 
   test('a moved source has the old domain replaced inside its rules too', () {

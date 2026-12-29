@@ -4,7 +4,6 @@ import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/utils/app_event_bus.dart';
-import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 
 class BookshelfStateTracker {
@@ -32,11 +31,16 @@ class BookshelfStateTracker {
   Future<void> refresh({VoidCallback? onChanged}) async {
     if (_isDisposed) return;
     final generation = ++_refreshGeneration;
-    final books = await _bookDao.getInBookshelf();
+    final books = await _bookDao.getBookshelfKeys();
     if (_isDisposed || generation != _refreshGeneration) return;
     _bookshelfKeys
       ..clear()
-      ..addAll(books.expand(_bookshelfKeysForBook));
+      ..addAll([
+        for (final book in books)
+          if (makeBookshelfKey(bookUrl: book.bookUrl, origin: book.origin)
+              case final key when key.isNotEmpty)
+            key,
+      ]);
     _bookNames
       ..clear()
       ..addAll({for (final book in books) book.name});
@@ -69,16 +73,6 @@ class BookshelfStateTracker {
     _bookshelfSubscription = _eventBus
         .onName(AppEventBus.upBookshelf)
         .listen((_) => unawaited(refresh(onChanged: onChanged)));
-  }
-
-  Iterable<String> _bookshelfKeysForBook(Book book) sync* {
-    final normalizedKey = makeBookshelfKey(
-      bookUrl: book.bookUrl,
-      origin: book.origin,
-    );
-    if (normalizedKey.isNotEmpty) {
-      yield normalizedKey;
-    }
   }
 
   static String makeBookshelfKey({required String bookUrl, String? origin}) {

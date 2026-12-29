@@ -39,7 +39,16 @@ class AiFindPrivacy {
   /// 登入值，仍照原順序顯示書名和理由，不能拿改過的網址去開另一本。
   SearchBook _reportBook(SearchBook book) {
     final data = _card(book.toJson());
-    if (data != null) return SearchBook.fromJson(data);
+    if (data != null) {
+      // 補來的封面不在 toJson 裡，沒含登入值的照帶。
+      final copy = SearchBook.fromJson(data);
+      if (book.cover case final cover?
+          when text(cover.url) == cover.url &&
+              text(cover.origin) == cover.origin) {
+        copy.cover = cover;
+      }
+      return copy;
+    }
     String? masked(String? value) => value == null ? null : text(value);
     return SearchBook(
       bookUrl: '',
@@ -69,6 +78,11 @@ class AiFindPrivacy {
       return {
         ...item,
         'book': card,
+        // 封面另記在這一欄，含登入值就不存。
+        if (item['cover'] case [final String url, final String origin])
+          'cover': text(url) == url && text(origin) == origin
+              ? [url, origin]
+              : null,
         if (item['origins'] case final List<Object?> origins)
           'origins': [
             for (final entry in origins)

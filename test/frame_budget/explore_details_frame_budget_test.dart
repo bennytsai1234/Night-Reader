@@ -17,7 +17,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
-import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/storage/bookshelf_state_tracker.dart';
@@ -44,7 +43,8 @@ class _FakeSourceDao extends Fake implements BookSourceDao {
 
 class _FakeBookDao extends Fake implements BookDao {
   @override
-  Future<List<Book>> getInBookshelf() async => const [];
+  Future<List<({String bookUrl, String origin, String name})>>
+  getBookshelfKeys() async => const [];
 }
 
 /// 一張 156×210 的 PNG（封面在手機上的解碼尺寸）。

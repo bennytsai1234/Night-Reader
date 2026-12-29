@@ -1,6 +1,9 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/source_switch/same_book.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/engine/web_book/book_list_entry.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/search_book_dao.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
@@ -8,6 +11,8 @@ import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/chinese/chinese_utils.dart';
 import 'package:night_reader/features/search/search_model.dart';
+import 'package:night_reader/features/search/hidden_books.dart';
+import 'package:night_reader/features/search/search_run.dart';
 import 'package:pool/pool.dart';
 import 'package:night_reader/core/di/injection.dart';
 
@@ -21,6 +26,7 @@ class ChangeCoverProvider extends ChangeNotifier {
     // 還在排隊或進行中的書源搜尋看到輪次換了就不再寫入結果。
     _searchRound++;
     _isSearching = false;
+    _cancelToken?.cancel('換封面搜尋已取消');
     super.dispose();
   }
 
@@ -65,6 +71,9 @@ class ChangeCoverProvider extends ChangeNotifier {
   /// 都不算進這一輪。
   int _searchRound = 0;
 
+  /// 這一輪的請求；停下或關面板時一起取消。
+  CancelToken? _cancelToken;
+
   List<AggregatedSearchBook> get covers => _covers;
   bool get isInitialized => _isInitialized;
   bool get isSearching => _isSearching;
@@ -86,6 +95,7 @@ class ChangeCoverProvider extends ChangeNotifier {
 
   void stopSearch() {
     _searchRound++;
+    _cancelToken?.cancel('換封面搜尋已取消');
     _isSearching = false;
     notifyListeners();
   }
@@ -122,6 +132,7 @@ class ChangeCoverProvider extends ChangeNotifier {
   Future<void> search(String name, String author) async {
     if (_isSearching || _disposed) return;
     final round = ++_searchRound;
+    final cancelToken = _cancelToken = CancelToken();
     bool current() => round == _searchRound;
     _isInitialized = true;
     _isSearching = true;
@@ -157,7 +168,14 @@ class ChangeCoverProvider extends ChangeNotifier {
       for (final source in coverSources) {
         tasks.add(
           coverPool.withResource(
-            () => _searchSingleSource(source, name, names, author, round),
+            () => _searchSingleSource(
+              source,
+              name,
+              names,
+              author,
+              round,
+              cancelToken,
+            ),
           ),
         );
       }
@@ -204,15 +222,32 @@ class ChangeCoverProvider extends ChangeNotifier {
             normalizeSearchText(result.author).isNotEmpty,
       );
 
-  /// 把資料庫裡這本書的封面候選加進清單，回傳讀到幾個；面板已經關了時
-  /// 不加。
+  /// 把已經搜到的這本書的封面候選加進清單（資料庫的，加上搜尋頁手上還沒
+  /// 存進去的），照書源順序；回傳有幾個，面板已經關了時不加。
   Future<int> _addStoredCovers(Set<String> names, String author) async {
-    final stored = (await _searchBookDao.getEnabledWithCoverByNames(names))
-        .where((book) => _isCoverOf(book, names, author))
-        .toList();
+    final candidates = SearchRun.candidates(
+      names,
+      await _searchBookDao.getEnabledWithCoverByNames(names),
+    );
+    final stored = [
+      for (final book in [...candidates.current, ...candidates.saved])
+        if ((book.coverUrl ?? '').isNotEmpty && _isCoverOf(book, names, author))
+          book,
+    ];
+    if (candidates.current.isNotEmpty) {
+      final orders = {
+        for (final source in await _sourceDao.getEnabled())
+          source.bookSourceUrl: source.customOrder,
+      };
+      stored.removeWhere((book) => !orders.containsKey(book.origin));
+      mergeSort(
+        stored,
+        compare: (a, b) => orders[a.origin]!.compareTo(orders[b.origin]!),
+      );
+    }
     if (_disposed) return 0;
     for (final book in stored) {
-      if (!_covers.any((cover) => cover.book.coverUrl == book.coverUrl)) {
+      if (!_covers.any((cover) => cover.book.cover == book.cover)) {
         _covers.add(AggregatedSearchBook(book: book, sources: const ['本地記錄']));
       }
     }
@@ -225,31 +260,48 @@ class ChangeCoverProvider extends ChangeNotifier {
     Set<String> names,
     String author,
     int round,
+    CancelToken cancelToken,
   ) async {
     bool current() => round == _searchRound;
     if (!current()) return true;
     try {
-      final books = await _service.searchBooks(source, name);
+      final books = await _service.searchBooks(
+        source,
+        name,
+        cancelToken: cancelToken,
+      );
       if (!current()) return true;
 
-      final filtered = books.where((book) => _isCoverOf(book, names, author));
+      final filtered = books.where(
+        (book) =>
+            _isCoverOf(book, names, author) &&
+            !HiddenBooks.current.hides(book, query: name),
+      );
 
       for (final result in filtered) {
         if (!current()) break;
         if (result.coverUrl != null && result.coverUrl!.isNotEmpty) {
-          if (!_covers.any((cover) => cover.book.coverUrl == result.coverUrl)) {
+          if (!_covers.any((cover) => cover.book.cover == result.cover)) {
             final aggregated = AggregatedSearchBook(
               book: result,
               sources: [result.originName ?? '未知'],
             );
             _covers.add(aggregated);
-            await _searchBookDao.upsert(aggregated.book);
             notifyListeners();
+            // 書單網址可能同時指好幾本書，這次仍能選圖，不能存成單本。
+            if (BookListEntry.missing(result)) continue;
+            // 存不進快取（空間滿）不是書源的錯，找到的封面照樣能選。
+            try {
+              await _searchBookDao.upsert(result);
+            } catch (error) {
+              AppLog.w('找到的封面沒存進搜尋快取: ${loggableError(error)}');
+            }
           }
         }
       }
       return true;
     } catch (error) {
+      if (!current()) return true;
       AppLog.e('搜尋封面書源 ${source.bookSourceName} 失敗: $error', error: error);
       return false;
     } finally {

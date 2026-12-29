@@ -41,6 +41,8 @@ const _service = '{"baseUrl":"https://ai.example/v1","apiKey":"k","model":"m"}';
 typedef _Ask = Future<AiReply> Function(List<AiMessage>, CancelToken);
 
 void main() {
+  setUp(() => AiAgentKnobs.debugResendDelay = Duration.zero);
+  tearDown(() => AiAgentKnobs.debugResendDelay = null);
   late Directory logs;
   late BackgroundWork work;
   late MemoryPausedFile file;
@@ -559,6 +561,31 @@ void main() {
     await settle(tester, () => shown('套用範圍'));
     expect(find.text('移除閒話區'), findsOneWidget);
     session.dispose();
+    await leave(tester);
+  });
+
+  testWidgets('服務要求等很久：暫停的那一列寫出幾點可以再試，不顯示服務的原話', (tester) async {
+    await show(
+      tester,
+      () => pageOf(
+        starter(
+          (_, _) async => throw const AiServiceException(
+            '合成帳戶說明',
+            retryable: true,
+            retryAfter: Duration(hours: 1),
+          ),
+        ),
+        description: '去掉閒話區',
+      ),
+    );
+    await tester.tap(find.text('開始找'));
+    await settle(tester, () => shown('已暫停'));
+
+    expect(find.textContaining('後再試，到時再繼續，或先換別的服務'), findsOneWidget);
+    expect(find.textContaining('合成帳戶說明'), findsNothing);
+    expect(file.text, isNot(contains('合成帳戶說明')));
+    await tester.tap(find.text('結束'));
+    await settle(tester, () => shown('已結束'));
     await leave(tester);
   });
 
