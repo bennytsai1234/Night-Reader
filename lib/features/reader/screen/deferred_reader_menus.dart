@@ -48,7 +48,7 @@ class _DeferredReaderMenusState extends State<DeferredReaderMenus> {
     widget.ready.addListener(_onChanged);
     widget.controlsVisible.addListener(_onChanged);
     if (widget.ready.value) {
-      // 一開始就能建：三塊一起建。
+      // 一開始就能建：全部一起建。
       _built.value = ReaderMenuLayout.pieces;
       _visible.value = widget.controlsVisible.value;
     } else {

@@ -730,9 +730,10 @@ void main() {
     List<int> pieces() => [
       built(ReaderTopMenu),
       built(ReaderBottomMenu),
+      find.byTooltip('替換規則', skipOffstage: false).evaluate().length,
       find.byKey(bar, skipOffstage: false).evaluate().length,
     ];
-    expect(pieces(), [0, 0, 0]);
+    expect(pieces(), [0, 0, 0, 0]);
 
     final rebuilds = <Type, int>{};
     final previous = debugOnRebuildDirtyWidget;
@@ -744,11 +745,13 @@ void main() {
     ready.value = true;
     try {
       await tester.pump();
-      expect(pieces(), [1, 0, 0]);
+      expect(pieces(), [1, 0, 0, 0]);
       await tester.pump();
-      expect(pieces(), [1, 1, 0]);
+      expect(pieces(), [1, 1, 0, 0]);
       await tester.pump();
-      expect(pieces(), [1, 1, 1]);
+      expect(pieces(), [1, 1, 1, 0]);
+      await tester.pump();
+      expect(pieces(), [1, 1, 1, 1]);
       await tester.pump();
     } finally {
       debugOnRebuildDirtyWidget = previous;

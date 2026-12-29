@@ -22,8 +22,11 @@ class ReaderMenuLayout extends StatelessWidget {
     this.built,
   });
 
-  /// 上選單、下選單、亮度條共三塊（[built]）。
-  static const int pieces = 3;
+  /// 上選單、下選單、下選單上方那排圓鈕、亮度條共四塊（[built]）。
+  static const int pieces = 4;
+
+  /// 下選單上方那排圓鈕是第幾塊；由下選單自己包 [ReaderMenuPiece]。
+  static const int buttonsPiece = 3;
 
   final ValueListenable<bool> controlsVisible;
   final Widget top;
@@ -35,34 +38,28 @@ class ReaderMenuLayout extends StatelessWidget {
   /// 亮度條離畫面左邊多遠。
   final double brightnessSide;
 
-  /// 已經建到第幾塊（照 [top]、[bottom]、[brightness] 的順序），沒輪到的先
-  /// 不建；null 時三塊一起建。
+  /// 已經建到第幾塊（[ReaderMenuPiece]）；null 時一起建。
   final ValueListenable<int>? built;
-
-  /// 第 [index] 塊輪到了才建；別塊輪到時不重建它。
-  Widget _piece(int index, Widget child) {
-    final built = this.built;
-    if (built == null) return child;
-    return ValueListenableBuilder<int>(
-      valueListenable: built,
-      builder: (_, count, child) =>
-          count >= index ? child! : const SizedBox.shrink(),
-      child: child,
-    );
-  }
 
   @override
   Widget build(BuildContext context) => CustomMultiChildLayout(
     delegate: _MenuLayoutDelegate(brightnessSide: brightnessSide),
     children: [
-      LayoutId(id: _MenuSlot.top, child: _piece(1, top)),
-      LayoutId(id: _MenuSlot.bottom, child: _piece(2, bottom)),
+      LayoutId(
+        id: _MenuSlot.top,
+        child: ReaderMenuPiece(index: 1, built: built, child: top),
+      ),
+      LayoutId(
+        id: _MenuSlot.bottom,
+        child: ReaderMenuPiece(index: 2, built: built, child: bottom),
+      ),
       if (brightness case final control?)
         LayoutId(
           id: _MenuSlot.brightness,
-          child: _piece(
-            3,
-            ReaderMenuEntrance(
+          child: ReaderMenuPiece(
+            index: pieces,
+            built: built,
+            child: ReaderMenuEntrance(
               visible: controlsVisible,
               edge: AxisDirection.left,
               // 滑出畫面的距離照它離左邊多遠。
@@ -77,6 +74,33 @@ class ReaderMenuLayout extends StatelessWidget {
         ),
     ],
   );
+}
+
+/// 選單的第 [index] 塊：[built] 數到它才建 [child]，沒輪到的先不建；別塊
+/// 輪到時不重建它。[built] 為 null 時直接建。
+class ReaderMenuPiece extends StatelessWidget {
+  const ReaderMenuPiece({
+    super.key,
+    required this.index,
+    required this.built,
+    required this.child,
+  });
+
+  final int index;
+  final ValueListenable<int>? built;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final built = this.built;
+    if (built == null) return child;
+    return ValueListenableBuilder<int>(
+      valueListenable: built,
+      builder: (_, count, child) =>
+          count >= index ? child! : const SizedBox.shrink(),
+      child: child,
+    );
+  }
 }
 
 enum _MenuSlot { top, bottom, brightness }

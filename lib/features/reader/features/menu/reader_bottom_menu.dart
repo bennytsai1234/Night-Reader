@@ -11,6 +11,7 @@ import 'package:night_reader/shared/widgets/sleep_timer_section.dart';
 
 import 'reader_menu_entrance.dart';
 import 'reader_menu_controller.dart';
+import 'reader_menu_layout.dart';
 import 'reader_menu_style.dart';
 
 import 'package:night_reader/core/chinese/ui_language.dart';
@@ -85,7 +86,11 @@ class ReaderBottomMenu extends StatelessWidget {
     this.onAutoPageSettings,
     this.onReplaceRuleSettings,
     this.onDayNightSettings,
+    this.built,
   });
+
+  /// 選單建到第幾塊：上方那排圓鈕輪到了才建（[ReaderMenuLayout.buttonsPiece]）。
+  final ValueListenable<int>? built;
 
   /// 左右離畫面邊的距離；正文欄照每行字數收窄時對齊正文的左右邊。
   final double horizontalInset;
@@ -159,7 +164,11 @@ class ReaderBottomMenu extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              _buildFloatingButtons(context, menuStyle),
+              ReaderMenuPiece(
+                index: ReaderMenuLayout.buttonsPiece,
+                built: built,
+                child: _buildFloatingButtons(context, menuStyle),
+              ),
               const SizedBox(height: AppSpacing.md),
               GlassSurface(
                 borderRadius: AppRadius.cardXl,

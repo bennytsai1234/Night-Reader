@@ -631,6 +631,7 @@ class ReaderPageShell extends StatelessWidget {
           bottom: ValueListenableBuilder<ReaderMenuStatus>(
             valueListenable: menuStatus,
             builder: (context, status, _) => ReaderBottomMenu(
+              built: built,
               horizontalInset: inset,
               controlsVisible: controlsVisible,
               navigation: navigation,
