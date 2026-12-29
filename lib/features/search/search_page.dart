@@ -494,20 +494,23 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
                 top: padding.top - 2,
                 left: 0,
                 right: 0,
-                // 搜尋結束時停在最後的進度淡出，不在一幀內消失。
-                child: ListenableBuilder(
-                  listenable: provider.progressUpdates,
-                  builder: (context, _) => _FadeSwap(
-                    child: provider.stage.unfinished
-                        ? KeyedSubtree(
-                            key: const ValueKey('progress'),
-                            child: LinearProgressIndicator(
-                              value: provider.progress,
-                              minHeight: 2,
-                              backgroundColor: Colors.transparent,
-                            ),
-                          )
-                        : const SizedBox(width: double.infinity, height: 2),
+                // 搜尋結束時停在最後的進度淡出，不在一幀內消失。不接點擊：下面
+                // 那一列的動作往上補的點擊範圍經過這裡。
+                child: IgnorePointer(
+                  child: ListenableBuilder(
+                    listenable: provider.progressUpdates,
+                    builder: (context, _) => _FadeSwap(
+                      child: provider.stage.unfinished
+                          ? KeyedSubtree(
+                              key: const ValueKey('progress'),
+                              child: LinearProgressIndicator(
+                                value: provider.progress,
+                                minHeight: 2,
+                                backgroundColor: Colors.transparent,
+                              ),
+                            )
+                          : const SizedBox(width: double.infinity, height: 2),
+                    ),
                   ),
                 ),
               ),

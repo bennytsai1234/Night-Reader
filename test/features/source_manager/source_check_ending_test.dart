@@ -137,6 +137,9 @@ void main() {
     await settle(tester);
   }
 
+  // 第一個書源很快就輪到，字可能已經換成它的名稱。
+  final started = RegExp('準備校驗|正在校驗');
+
   testWidgets('開始校驗時狀態列從搜尋框下面拉開，清單一路讓開；停下後一直在', (tester) async {
     await pumpPage(tester);
     final bar = find.byType(SourceCheckStatusBar);
@@ -157,7 +160,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 16));
     await tester.pump(const Duration(milliseconds: 16));
     expect(bar, findsOneWidget);
-    expect(inBar(find.textContaining('準備校驗')), findsOneWidget);
+    expect(inBar(find.textContaining(started)), findsOneWidget);
     final top = tester.getTopLeft(bar).dy;
     var last = row();
     expect(last, greaterThanOrEqualTo(first));
@@ -199,7 +202,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 16));
     expect(bar, findsOneWidget);
-    expect(inBar(find.textContaining('準備校驗')), findsOneWidget);
+    expect(inBar(find.textContaining(started)), findsOneWidget);
     expect(inBar(find.text('還沒校驗過')), findsNothing);
     await settle(tester);
     expect(inBar(find.textContaining('正在校驗')), findsOneWidget);
