@@ -260,6 +260,39 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('書源在打開頁面之後才讀到或換了內容，「更多」照現在的書源開放登入', (tester) async {
+    final book = _book();
+    world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
+    await tester.runAsync(() => world.seed(book));
+    await open(tester, book);
+    await settle(tester);
+
+    Future<List<bool>> enabled() async {
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pumpAndSettle();
+      final states = [
+        for (final label in ['登入', '編輯書源'])
+          tester
+              .getSemantics(find.text(label))
+              .flagsCollection
+              .isEnabled
+              .toBoolOrNull()!,
+      ];
+      await tester.tapAt(const Offset(20, 400));
+      await tester.pumpAndSettle();
+      return states;
+    }
+
+    expect(await enabled(), [false, true]);
+    await tester.runAsync(() async {
+      await world.addSource(loginUrl: '$_sourceUrl/login');
+      await world.player.reloadBookOrigin();
+    });
+    await tester.pump();
+    expect(await enabled(), [true, true]);
+    await close(tester);
+  });
+
   testWidgets('打開時書資訊與骨架先建，底部控制列下一格才建', (tester) async {
     final book = _book();
     world = _World(AppDatabase.forTesting(NativeDatabase.memory()));

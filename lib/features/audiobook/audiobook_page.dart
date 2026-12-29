@@ -405,48 +405,51 @@ class _AudiobookPageState extends State<AudiobookPage> {
   }
 
   Widget _buildMoreButton(BuildContext context) {
-    final source = _player.source;
     return GlassMenuButton<_MoreAction>(
       onSelected: (action) => _onMore(context, action),
-      entriesBuilder: (_) => [
-        const GlassMenuItem(
-          value: _MoreAction.changeSource,
-          label: '換源',
-          icon: Icons.swap_horiz_rounded,
-        ),
-        // 書源沒有登入、或還沒載入時灰著（ADR 0059）。
-        GlassMenuItem(
-          value: _MoreAction.login,
-          label: '登入',
-          icon: Icons.login_rounded,
-          enabled: source != null && source.hasLogin,
-        ),
-        GlassMenuItem(
-          value: _MoreAction.keepAwake,
-          label: '保持喚醒',
-          icon: Icons.light_mode_outlined,
-          checked: _player.keepAwake,
-          toggle: true,
-        ),
-        GlassMenuItem(
-          value: _MoreAction.copyUrl,
-          label: '複製音訊網址',
-          icon: Icons.link_rounded,
-          enabled: _player.request != null,
-        ),
-        const GlassMenuDivider(),
-        GlassMenuItem(
-          value: _MoreAction.editSource,
-          label: '編輯書源',
-          icon: Icons.edit_outlined,
-          enabled: source != null,
-        ),
-        const GlassMenuItem(
-          value: _MoreAction.log,
-          label: '日誌',
-          icon: Icons.article_outlined,
-        ),
-      ],
+      // 按鈕只跟著書名重建：書源、狀態都在打開選單時才讀。
+      entriesBuilder: (_) {
+        final source = _player.source;
+        return [
+          const GlassMenuItem(
+            value: _MoreAction.changeSource,
+            label: '換源',
+            icon: Icons.swap_horiz_rounded,
+          ),
+          // 書源沒有登入、或還沒載入時灰著（ADR 0059）。
+          GlassMenuItem(
+            value: _MoreAction.login,
+            label: '登入',
+            icon: Icons.login_rounded,
+            enabled: source != null && source.hasLogin,
+          ),
+          GlassMenuItem(
+            value: _MoreAction.keepAwake,
+            label: '保持喚醒',
+            icon: Icons.light_mode_outlined,
+            checked: _player.keepAwake,
+            toggle: true,
+          ),
+          GlassMenuItem(
+            value: _MoreAction.copyUrl,
+            label: '複製音訊網址',
+            icon: Icons.link_rounded,
+            enabled: _player.request != null,
+          ),
+          const GlassMenuDivider(),
+          GlassMenuItem(
+            value: _MoreAction.editSource,
+            label: '編輯書源',
+            icon: Icons.edit_outlined,
+            enabled: source != null,
+          ),
+          const GlassMenuItem(
+            value: _MoreAction.log,
+            label: '日誌',
+            icon: Icons.article_outlined,
+          ),
+        ];
+      },
     );
   }
 
