@@ -134,7 +134,7 @@ bool _hasUnknownPseudo(String selector) {
       final nesting = _SelectorNesting();
       for (var i = 0; i < base.length; i++) {
         if (nesting.takes(base, i) || !nesting.isTopLevel) continue;
-        if (base[i] == ':' && !_isEscaped(base, i)) return true;
+        if (base[i] == ':') return true;
       }
       if (parsed.hasSelectors.any(_hasUnknownPseudo) ||
           parsed.notSelectors.any(_hasUnknownPseudo)) {
@@ -542,8 +542,7 @@ _ParsedCompoundSelector _parseCompoundSelector(String compound) {
   for (var i = 0; i < compound.length; i++) {
     if (nesting.takes(compound, i) ||
         !nesting.isTopLevel ||
-        compound[i] != ':' ||
-        _isEscaped(compound, i)) {
+        compound[i] != ':') {
       base.write(compound[i]);
       continue;
     }
@@ -596,20 +595,17 @@ _ParsedCompoundSelector _parseCompoundSelector(String compound) {
         target.add(
           pseudo.name.startsWith(':matches')
               ? javaRegExp(pseudo.argument)
-              : pseudo.argument.replaceAllMapped(
-                  RegExp(r'\\(.)', dotAll: true),
-                  (m) => m[1]!,
-                ),
+              : _literalArgument(pseudo.argument),
         );
       }
     } else if (pseudo.name == ':contains') {
-      final value = _normalizeContainsNeedle(pseudo.argument);
+      final value = _literalArgument(_normalizeContainsNeedle(pseudo.argument));
       if (value.isNotEmpty) containsValues.add(value);
     } else if (pseudo.name == ':containsOwn') {
-      final value = _normalizeContainsNeedle(pseudo.argument);
+      final value = _literalArgument(_normalizeContainsNeedle(pseudo.argument));
       if (value.isNotEmpty) containsOwnValues.add(value);
     } else if (pseudo.name == ':containsData') {
-      final value = _normalizeContainsNeedle(pseudo.argument);
+      final value = _literalArgument(_normalizeContainsNeedle(pseudo.argument));
       if (value.isNotEmpty) containsDataValues.add(value);
     } else if (pseudo.name == ':matches') {
       matchesPatterns.add(
@@ -687,27 +683,10 @@ _PseudoMatch? _matchPseudo(String input, int index, String prefix) {
 }
 
 int _findMatchingParen(String input, int openParenIndex) {
-  var depth = 1;
-  String? quote;
-  for (var i = openParenIndex + 1; i < input.length; i++) {
-    final char = input[i];
-    if (quote != null) {
-      if (char == quote && !_isEscaped(input, i)) {
-        quote = null;
-      }
-      continue;
-    }
-    if (_isEscaped(input, i)) continue;
-    if (char == '"' || char == "'") {
-      quote = char;
-      continue;
-    }
-    if (char == '(') {
-      depth++;
-    } else if (char == ')') {
-      depth--;
-      if (depth == 0) return i;
-    }
+  final nesting = _SelectorNesting();
+  for (var i = openParenIndex; i < input.length; i++) {
+    nesting.takes(input, i);
+    if (!nesting.inParens) return i;
   }
   return -1;
 }
@@ -741,14 +720,25 @@ class _SelectorNesting {
   int _parens = 0;
   int _brackets = 0;
   String? _quote;
+  bool _escaped = false;
 
-  bool get isTopLevel => _parens == 0 && _brackets == 0;
+  bool get inParens => _parens != 0;
+  bool get isTopLevel => !inParens && _brackets == 0;
 
   /// 第 [i] 個字是引號裡的字、引號或括號：記下來，這個字照原樣留著。
   bool takes(String input, int i) {
     final char = input[i];
+    // 跳脫的括號只代表文字。分組、分段及找條件結尾都照這個層級。
+    if (_escaped) {
+      _escaped = false;
+      return true;
+    }
+    if (char == r'\') {
+      _escaped = true;
+      return true;
+    }
     if (_quote != null) {
-      if (char == _quote && !_isEscaped(input, i)) _quote = null;
+      if (char == _quote) _quote = null;
       return true;
     }
     switch (char) {
@@ -778,13 +768,10 @@ String? _findNextNonWhitespace(String input, int start) {
 
 bool _isWhitespace(String char) => char.trim().isEmpty;
 
-bool _isEscaped(String input, int index) {
-  var backslashes = 0;
-  for (var i = index - 1; i >= 0 && input[i] == r'\'; i--) {
-    backslashes++;
-  }
-  return backslashes.isOdd;
-}
+String _literalArgument(String value) => value.replaceAllMapped(
+  RegExp(r'\\(.)', dotAll: true),
+  (match) => match[1]!,
+);
 
 /// Jsoup 的屬性值可以不加引號（`a[href^=/book/]`），CSS 不行：`=`、`^=`、
 /// `$=`、`*=`、`|=` 後面沒有引號的值補上引號。`~=` 在 Jsoup 是正規式，

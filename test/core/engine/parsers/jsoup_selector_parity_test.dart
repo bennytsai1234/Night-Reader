@@ -210,6 +210,34 @@ void main() {
     );
   });
 
+  test('章名裡的右括號不會提早結束條件，其他分組也照取', () async {
+    const main =
+        '<a target="_BLANK" href="/1">甲</a><a target="_blank" href="/2">乙</a>';
+    const appendix = '<a href="/3">3) 附錄</a>';
+    for (final filter in [
+      r'a:contains(3\) 附錄)',
+      r'a:containsWholeText(3\) 附錄)',
+      r'a:matchesWholeText(^\d+\)\s+)',
+    ]) {
+      for (final extra in [appendix, '']) {
+        expect(
+          await toc('<div>$main$extra</div>', {
+            'chapterList': '@css:a[target=_blank], $filter',
+            'chapterName': 'text',
+            'chapterUrl': 'href',
+          }),
+          [
+            '甲|https://site.test/1',
+            '乙|https://site.test/2',
+            if (extra.isNotEmpty) '3) 附錄|https://site.test/3',
+          ],
+          reason: filter,
+        );
+      }
+    }
+    expect(rule(three).getStringList('@css:a@text'), ['第一章', '第二章', '第三章']);
+  }, timeout: const Timeout(Duration(seconds: 5)));
+
   test('原文條件可用在排除與分組，大小寫、連續空格和換行都算', () async {
     const body =
         '<div>'
