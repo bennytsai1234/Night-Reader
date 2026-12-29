@@ -10,6 +10,7 @@ import 'package:drift/drift.dart'
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
+import 'package:night_reader/core/diagnostics/crash_trail.dart';
 import 'package:night_reader/core/backup/backup_service.dart';
 import 'package:night_reader/core/ai_repair/ai_task_preference.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
@@ -350,7 +351,7 @@ void main() {
       'bookSources.json': jsonEncode([
         {'bookSourceUrl': 'https://a.example', 'bookSourceName': '甲'},
       ]),
-      'replaceRules.json': '[{',
+      'replaceRules.json': '[{合成規則',
     });
 
     final result = await RestoreService().restoreFromZip(zip);
@@ -358,6 +359,10 @@ void main() {
     expect(result.invalidArchive, isFalse);
     expect(result.restoredAny, isTrue);
     expect(result.failedFiles, ['replaceRules.json']);
+    // 日誌只記哪個檔壞了，不帶出檔案內容。
+    final logged = CrashTrail.render();
+    expect(logged, contains('Restore failed for replaceRules.json'));
+    expect(logged, isNot(contains('合成規則')));
     expect(await BookSourceDao(db).getByUrl('https://a.example'), isNotNull);
   });
 

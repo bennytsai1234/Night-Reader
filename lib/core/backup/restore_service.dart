@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/shared/widgets/glass/tab_bar_look.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
@@ -135,10 +136,10 @@ class RestoreService {
       );
       return const RestoreResult.invalid();
     }
-    if (outline.manifestError != null) {
+    if (outline.manifestError case final error?) {
       AppLog.e(
         'Restore aborted: unreadable manifest',
-        error: outline.manifestError,
+        error: loggableError(error),
       );
     }
     // Legado 的備份沒有 manifest（`Backup.kt`），照裡面的檔名認。
@@ -327,12 +328,12 @@ class RestoreService {
         // 備份檔在還原途中被移走：直接中止，不讓剩下的檔案各失敗一次。已經
         // 還原的留著，下面的整理照做，再告訴讀者只還原了一部分。
         if (!restoredAny) rethrow;
-        AppLog.e('Restore interrupted at $fileName: $e', error: e);
+        AppLog.e('Restore interrupted at $fileName', error: loggableError(e));
         interrupted = true;
         break;
       } catch (e) {
         // 單一檔案失敗不中斷，其他檔案照樣還原，最後一起回報。
-        AppLog.e('Restore failed for $fileName: $e', error: e);
+        AppLog.e('Restore failed for $fileName', error: loggableError(e));
         failedFiles.add(fileName);
       }
     }
@@ -341,20 +342,29 @@ class RestoreService {
     try {
       await _sourceDao.followAllKinds();
     } catch (e) {
-      AppLog.e('Restore: books following source kinds failed: $e', error: e);
+      AppLog.e(
+        'Restore: books following source kinds failed',
+        error: loggableError(e),
+      );
     }
     // 舊備份的書、書籤與標註可能還帶著「作者：」這類字樣：照升級時的
     // 同一套拿掉，書名加作者才和這台、別台對得上。
     try {
       await getIt<AppDatabase>().cleanBookAuthors();
     } catch (e) {
-      AppLog.e('Restore: cleaning book authors failed: $e', error: e);
+      AppLog.e(
+        'Restore: cleaning book authors failed',
+        error: loggableError(e),
+      );
     }
     // 舊備份帶的正文與目錄可能屬於沒還原的書架以外的書，或早就刪掉的書。
     try {
       await BookStorageService().discardUnshelvedBooks();
     } catch (e) {
-      AppLog.e('Restore: discard unshelved books failed: $e', error: e);
+      AppLog.e(
+        'Restore: discard unshelved books failed',
+        error: loggableError(e),
+      );
     }
     if (readStatsFiles.isNotEmpty && !interrupted) {
       try {
@@ -370,10 +380,13 @@ class RestoreService {
             restoredAny;
       } on FileSystemException catch (e) {
         if (!restoredAny) rethrow;
-        AppLog.e('Restore interrupted at reading stats: $e', error: e);
+        AppLog.e(
+          'Restore interrupted at reading stats',
+          error: loggableError(e),
+        );
         interrupted = true;
       } catch (e) {
-        AppLog.e('Restore failed for reading stats: $e', error: e);
+        AppLog.e('Restore failed for reading stats', error: loggableError(e));
         failedFiles.addAll(readStatsFiles.map((file) => file.fileName));
       }
     }

@@ -125,6 +125,39 @@ void main() {
     expect(logs, contains('最近的動作與錯誤'));
   });
 
+  test(
+    'old crash logs are shown without the values they were stored with',
+    () async {
+      File('${directory.path}/crash-2026-01-01-00-00-00-0000000001000.log')
+          .writeAsStringSync('''
+Error: SqliteException(8): readonly
+  Causing statement: UPDATE "highlights" SET "note" = ?, parameters: 合成草稿
+第二行
+
+=== StackTrace ===
+#0 save (package:a.dart:1:2)
+
+=== 最近的動作與錯誤 ===
+--- 最近的錯誤 ---
+12:00:00 存不進去: Causing statement: UPDATE "bookmarks" SET "x" = ?, parameters: 合成摘錄 ← #0 b
+12:00:01 接著的錯誤
+''');
+
+      final logs = (await CrashHandler.readLogs()).join();
+      for (final secret in ['合成草稿', '第二行', '合成摘錄']) {
+        expect(logs, isNot(contains(secret)));
+      }
+      for (final kept in [
+        'UPDATE "highlights"',
+        '#0 save (package:a.dart:1:2)',
+        'UPDATE "bookmarks"',
+        '12:00:01 接著的錯誤',
+      ]) {
+        expect(logs, contains(kept));
+      }
+    },
+  );
+
   test('a newline right after the chunk limit stays with that chunk', () {
     final text = '${'a' * 10}\n${'b' * 3}';
     final chunks = CrashHandler.logChunks(text, maxChars: 10);
