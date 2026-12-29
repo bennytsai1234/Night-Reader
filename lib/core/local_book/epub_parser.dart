@@ -9,6 +9,7 @@ import 'package:html/parser.dart' as html_parser;
 import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
 
+import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/local_book/epub_chapter_writer.dart';
 import 'package:night_reader/core/local_book/local_book_formats.dart';
@@ -127,11 +128,7 @@ EpubBookInfo _convert(_Archive archive, String textPath) {
   final package = _Package.read(archive);
   final text = _EpubText(archive, package);
   final List<LocalChapterRange> chapters;
-  final temp = File(
-    '$textPath.${DateTime.now().microsecondsSinceEpoch}.'
-    '${identityHashCode(text)}.tmp',
-  );
-  temp.parent.createSync(recursive: true);
+  final temp = _createTemp(textPath);
   try {
     final writer = EpubChapterWriter(temp);
     try {
@@ -146,11 +143,7 @@ EpubBookInfo _convert(_Archive archive, String textPath) {
     _extractImages(archive, text.images, textPath);
     temp.renameSync(textPath);
   } catch (_) {
-    try {
-      if (temp.existsSync()) temp.deleteSync();
-    } on FileSystemException {
-      // 清除失敗不蓋掉原本的錯誤。
-    }
+    _discardTemp(temp);
     rethrow;
   }
   writeChapterRanges(
@@ -172,18 +165,71 @@ EpubBookInfo _convert(_Archive archive, String textPath) {
 }
 
 /// 正文用到的插圖抽到這本書的插圖資料夾（[BookIllustrationStorage]，
-/// 和轉好的文字檔在同一個書本資料夾）；已經有的不再寫。
+/// 和轉好的文字檔在同一個書本資料夾）。已經有的圖和書裡的一模一樣才沿用，
+/// 只寫到一半或壞掉的補成完整的。
 void _extractImages(_Archive archive, Set<String> images, String textPath) {
   if (images.isEmpty) return;
   final dir = Directory(
     p.join(p.dirname(textPath), BookIllustrationStorage.folderName),
   )..createSync(recursive: true);
   for (final path in images) {
-    final target = File(BookIllustrationStorage.pathFor(dir.path, path));
-    if (target.existsSync()) continue;
-    final data = archive.bytes(path);
+    final Uint8List? data;
+    try {
+      data = archive.verifiedBytes(path);
+    } on FormatException catch (error) {
+      // 書裡的這張圖自己就壞了：字照樣轉，原本有圖就留著。
+      AppLog.w('EPUB 插圖讀不出來，略過：$error');
+      continue;
+    }
     if (data == null || data.isEmpty) continue;
-    target.writeAsBytesSync(data, flush: true);
+    final target = File(BookIllustrationStorage.pathFor(dir.path, path));
+    if (!_sameContent(target, data)) _replaceFile(target, data, textPath);
+  }
+}
+
+bool _sameContent(File file, Uint8List data) {
+  if (!file.existsSync() || file.lengthSync() != data.length) return false;
+  final current = file.readAsBytesSync();
+  if (current.length != data.length) return false;
+  for (var i = 0; i < data.length; i++) {
+    if (current[i] != data[i]) return false;
+  }
+  return true;
+}
+
+/// [data] 先完整寫在文字檔旁邊再換上 [target]：寫到一半被關掉時原本的圖還在。
+/// 暫存檔和轉檔的其他中間檔同一種名字，留下的由 [BookAssetCleanup] 收走。
+void _replaceFile(File target, Uint8List data, String textPath) {
+  final temp = _createTemp(textPath);
+  try {
+    temp.writeAsBytesSync(data, flush: true);
+    if (temp.lengthSync() != data.length) {
+      throw FileSystemException('插圖沒有寫完整', temp.path);
+    }
+    temp.renameSync(target.path);
+  } catch (_) {
+    _discardTemp(temp);
+    rethrow;
+  }
+}
+
+/// [textPath] 旁邊一個還沒有人用的暫存檔：同時有好幾個工作在轉也各用各的。
+File _createTemp(String textPath) {
+  for (var stamp = DateTime.now().microsecondsSinceEpoch; ; stamp++) {
+    final temp = File('$textPath.$stamp.${identityHashCode(textPath)}.tmp');
+    try {
+      return temp..createSync(recursive: true, exclusive: true);
+    } on PathExistsException {
+      // 別的工作剛好用了這個名字，換下一個。
+    }
+  }
+}
+
+void _discardTemp(File temp) {
+  try {
+    if (temp.existsSync()) temp.deleteSync();
+  } on FileSystemException {
+    // 清除失敗不蓋掉原本的錯誤。
   }
 }
 
@@ -266,6 +312,11 @@ class _Archive {
   final BoundedZipArchive _archive;
 
   Uint8List? bytes(String path) => _archive.read(path);
+
+  /// 同 [bytes]，另外核對長度與檢查碼，和壓縮檔目錄記的不同時丟
+  /// [FormatException]。
+  Uint8List? verifiedBytes(String path) =>
+      _archive.entry(path)?.read(verify: true);
 
   bool contains(String path) => _archive.contains(path);
 
