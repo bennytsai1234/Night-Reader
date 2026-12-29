@@ -289,7 +289,6 @@ class AiFindSession extends ChangeNotifier {
         noCommand: 0,
         badCommand: 0,
         rejections: 0,
-        stalls: 0,
         calls: const {},
         lastResult: const {},
         stats: const {},
@@ -559,6 +558,20 @@ class AiFindSession extends ChangeNotifier {
     save(progress);
   }
 
+  /// 這一輪要補送，剛才那次的用量先存進這一輪開頭的那份：等的時候暫停或
+  /// 關掉夜讀也算得到。
+  void _spent(AgentStats stats) {
+    final saved = _lastSaved;
+    if (saved == null) return;
+    final progress = jsonDecode(saved) as Map<String, Object?>;
+    progress['tokens'] = tokens;
+    AgentCheckpoint.afterInterruption(
+      progress['loop']! as Map<String, Object?>,
+      stats,
+    );
+    onCheckpoint?.call(_lastSaved = jsonEncode(progress));
+  }
+
   void _end(AiFindOutcome value, String? reason) {
     outcome = value;
     failure = reason;
@@ -814,6 +827,19 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
       s.log.message(message.role, message.content);
     }
     _logged = messages.length;
+  }
+
+  @override
+  void resending(AgentRoundRecord record, Duration wait, AgentStats stats) {
+    if (record.usage case final usage?) {
+      s.tokens += usage.prompt + usage.completion;
+    }
+    s.log
+      ..both(agentRoundText(record))
+      ..both(agentResendText(wait))
+      ..full(record.error ?? '');
+    s._spent(stats);
+    s._notify();
   }
 
   @override

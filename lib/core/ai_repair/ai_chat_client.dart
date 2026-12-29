@@ -1,8 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HttpDate, HttpException;
 
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
 import 'package:uuid/uuid.dart';
 
 import '../network/secret_text.dart';
@@ -280,14 +281,33 @@ final class AiReply {
 }
 
 /// AI 服務回了錯，或回的東西讀不懂；[message] 給使用者看。[retryable] 是
-/// 一時的狀況（連線中斷、HTTP 408／429／5xx），整件重跑可能就好。[usage]
-/// 是出錯前服務回報的用量，沒回報過時是照字數的估計（[_StreamReader.estimate]）。
+/// 一時的狀況（連線中斷、HTTP 408／429／5xx，不含額度用完），再送一次可能
+/// 就好。[usage] 是出錯前服務回報的用量，沒回報過時是照字數的估計
+/// （[_StreamReader.estimate]），[estimated] 是 true。
 class AiServiceException implements Exception {
-  const AiServiceException(this.message, {this.retryable = false, this.usage});
+  const AiServiceException(
+    this.message, {
+    this.retryable = false,
+    this.usage,
+    this.estimated = true,
+    this.retryAfter,
+  });
 
   final String message;
   final bool retryable;
   final AiUsage? usage;
+  final bool estimated;
+
+  /// 服務說多久之後再送（`Retry-After`）；沒說是 null。
+  final Duration? retryAfter;
+
+  /// 同一段對話等多久再補送一次；null 是不補送。服務說的照它，要等太久的
+  /// 不自動等。
+  Duration? get resendWait {
+    if (!retryable) return null;
+    final wait = retryAfter ?? AiAgentKnobs.resendDelay;
+    return wait > AiAgentKnobs.resendWaitLimit ? null : wait;
+  }
 
   @override
   String toString() => message;
@@ -295,29 +315,44 @@ class AiServiceException implements Exception {
 
 /// AI 服務好好回了，但內容是空的：模型偶爾會這樣，再問一次通常就好。
 class AiEmptyReply extends AiServiceException {
-  const AiEmptyReply({super.usage}) : super('AI 服務回了空的內容');
+  const AiEmptyReply({super.usage}) : super('AI 服務回了空的內容', estimated: false);
 }
 
 /// 卡住：[AiCallLimits.stall] 沒有任何資料，或到了總時限還沒有任何輸出。
-/// 多半是服務端的事，同一段對話原封不動重送。
+/// 多半是服務端的事，同一段對話原封不動重送；已經等夠久了，馬上送。
 class AiStalled extends AiServiceException {
-  const AiStalled(super.message, {super.usage}) : super(retryable: true);
+  const AiStalled(super.message, {super.usage, super.estimated})
+    : super(retryable: true);
+
+  @override
+  Duration get resendWait => Duration.zero;
 }
 
 /// 失控：碰到單次輸出上限、超過總時限還在輸出，或連續好幾句都是前面出現
 /// 過的句子。出在對話本身，整件換新對話重跑。[tail] 是思考與回覆各自的最後
 /// 一段（[_StreamReader.tail]）。
 class AiRunaway extends AiServiceException {
-  const AiRunaway(super.message, {required this.tail, super.usage})
-    : super(retryable: true);
+  const AiRunaway(
+    super.message, {
+    required this.tail,
+    super.usage,
+    super.estimated,
+  }) : super(retryable: true);
 
   final String tail;
+
+  @override
+  Duration? get resendWait => null;
 }
 
 /// Claude 拒收對話裡的思考：思考的簽章認它前面的每一個字，前面改過
-/// （接著做時換了偏好、遮掉後來才認出的秘密）就對不上。
-class _ThinkingMismatch extends AiServiceException {
-  const _ThinkingMismatch(super.message);
+/// （接著做時換了偏好、遮掉後來才認出的秘密）就對不上。同一段對話馬上重送
+/// 時，[AiChatClient] 會請它丟掉對不上的思考。
+class AiThinkingMismatch extends AiServiceException {
+  const AiThinkingMismatch(super.message);
+
+  @override
+  Duration get resendWait => Duration.zero;
 }
 
 /// 送給服務的格式：OpenAI 相容的 `chat/completions`、OpenAI 官方的
@@ -470,32 +505,17 @@ class AiChatClient {
   /// `max_completion_tokens`，送錯會被拒）：輸出上限在這裡數收到的字。
   /// Claude 規定要送 `max_tokens`，只對它送（[anthropicMaxTokens]）。
   ///
-  /// Claude 說對話裡的思考對不上時，請它丟掉對不上的，重送一次；這段對話
-  /// 之後都這樣送（[AiMessage.dropsThinking]）。其他的錯不重送。
+  /// 這裡不重送：一時的錯由迴圈補送一次（[AiServiceException.resendWait]）。
+  /// Claude 說對話裡的思考對不上（[AiThinkingMismatch]）之後，補送的這次與
+  /// 這段對話之後都請它丟掉對不上的（[AiMessage.dropsThinking]）。
   Future<AiReply> complete(
     List<AiMessage> messages, {
     List<AiTool> tools = const [],
     CancelToken? cancelToken,
     AiCallLimits? limits,
   }) async {
-    Future<AiReply> send() => _send(messages, tools, cancelToken, limits);
     _dropsThinking =
         _dropsThinking || messages.any((message) => message.dropsThinking);
-    if (_dropsThinking) return send();
-    try {
-      return await send();
-    } on _ThinkingMismatch {
-      _dropsThinking = true;
-      return send();
-    }
-  }
-
-  Future<AiReply> _send(
-    List<AiMessage> messages,
-    List<AiTool> tools,
-    CancelToken? cancelToken,
-    AiCallLimits? limits,
-  ) async {
     final bounds = limits ?? AiAgentKnobs.call;
     final guard = CancelToken();
     unawaited(
@@ -536,6 +556,7 @@ class AiChatClient {
           AiStalled(
             'AI 服務 ${bounds.stall.inSeconds} 秒沒有送任何資料',
             usage: reader.estimate,
+            estimated: reader.estimated,
           ),
         );
       });
@@ -548,10 +569,12 @@ class AiChatClient {
                 'AI 回覆超過 ${bounds.total.inSeconds} 秒還在輸出',
                 tail: reader.tail,
                 usage: reader.estimate,
+                estimated: reader.estimated,
               )
             : AiStalled(
                 'AI 服務 ${bounds.total.inSeconds} 秒都沒有回覆',
                 usage: reader.estimate,
+                estimated: reader.estimated,
               ),
       );
     });
@@ -594,7 +617,7 @@ class AiChatClient {
           DioExceptionType.sendTimeout ||
           DioExceptionType.receiveTimeout => 'AI 服務太久沒回應',
           _ => '連不上 AI 服務（${uri.host}）',
-        }, retryable: true);
+        }, retryable: error.type != DioExceptionType.badCertificate);
       }
       final status = response.statusCode ?? 0;
       final body = response.data!;
@@ -625,36 +648,53 @@ class AiChatClient {
           'AI 服務的連線中斷了',
           retryable: true,
           usage: reader.estimate,
+          estimated: reader.estimated,
         );
       }
       if (stopped case final reason?) throw reason;
       if (status < 200 || status >= 300) {
         final data = _json(bytes);
-        final failure = _failure(status, data, service.apiKey);
+        var failure = _failure(status, data, service.apiKey);
         if (wire == AiWire.messages && status == 400) {
           // 官方說這個錯只能認這句話，其他的字會改。
           if (data case {'error': {'message': final String message}}
               when message.contains(
                 'The block is bound to a different conversation',
               )) {
-            throw _ThinkingMismatch(failure);
+            _dropsThinking = true;
+            throw AiThinkingMismatch(failure);
           }
+        }
+        final retryable =
+            status == 408 || status == 429 && !_spent(data) || status >= 500;
+        final retryAfter = retryable
+            ? _retryAfter(response.headers['retry-after']?.firstOrNull)
+            : null;
+        if (retryAfter != null && retryAfter > AiAgentKnobs.resendWaitLimit) {
+          failure =
+              '$failure（服務要求約 ${(retryAfter.inSeconds / 60).ceil()} 分鐘後再試）';
         }
         throw AiServiceException(
           failure,
-          retryable: status == 408 || status == 429 || status >= 500,
+          retryable: retryable,
+          retryAfter: retryAfter,
         );
       }
       if (!type.contains('event-stream')) reader.whole(_json(bytes));
       if (reader.error case final message?) {
         throw AiServiceException(
           'AI 服務出錯：${_withoutKey(message, service.apiKey)}',
-          retryable: true,
+          retryable: reader.transient,
           usage: reader.estimate,
+          estimated: reader.estimated,
         );
       }
       if (reader.declined case final message?) {
-        throw AiServiceException(message, usage: reader.estimate);
+        throw AiServiceException(
+          message,
+          usage: reader.estimate,
+          estimated: reader.estimated,
+        );
       }
       // 沒收到結束就斷的，工具呼叫與要送回的項目都可能不完整，同連線中斷
       // （程式審查）。
@@ -663,6 +703,7 @@ class AiChatClient {
           'AI 服務的連線中斷了',
           retryable: true,
           usage: reader.estimate,
+          estimated: reader.estimated,
         );
       }
       if (reader.runaway case final reason?) throw reason;
@@ -971,6 +1012,34 @@ class AiChatClient {
     );
   }
 
+  /// HTTP 429 是額度用完，不是太頻繁：等多久都一樣，不補送（OpenAI 的
+  /// `insufficient_quota`、Claude 的 `enforced_spend_limit_reached`）。
+  static bool _spent(Object? data) => switch (data) {
+    {'error': {'code': 'insufficient_quota'}} ||
+    {'error': {'type': 'insufficient_quota'}} ||
+    {
+      'error': {'details': {'error_code': 'enforced_spend_limit_reached'}},
+    } => true,
+    _ => false,
+  };
+
+  /// `Retry-After`：幾秒之後，或一個時刻（過了就是現在）。讀不懂當沒說。
+  static Duration? _retryAfter(String? header) {
+    final text = header?.trim() ?? '';
+    if (RegExp(r'^\d+$').hasMatch(text)) {
+      const most = 365 * 24 * 60 * 60;
+      return Duration(seconds: int.tryParse(text)?.clamp(0, most) ?? most);
+    }
+    try {
+      final left = HttpDate.parse(text).difference(DateTime.now());
+      return left.isNegative ? Duration.zero : left;
+    } on HttpException {
+      return null;
+    } on FormatException {
+      return null;
+    }
+  }
+
   /// 服務的錯誤訊息有時把收到的金鑰原樣回顯（「Incorrect API key provided:
   /// sk-…」）：錯誤離開這裡之前換掉，畫面、紀錄與結果都看不到。
   static String _withoutKey(String text, String key) =>
@@ -1035,13 +1104,23 @@ abstract final class AiAgentKnobs {
   /// 等一次跑得通再談。
   static const int attempts = 1;
 
+  /// 一輪問到一時的錯（卡住、斷線、太頻繁、服務忙）時補送一次，還是不行才
+  /// 停。服務沒說多久再送時等 [resendDelay]；說要等超過 [resendWaitLimit]
+  /// 的不自動等，交給使用者決定何時繼續。
+  static Duration get resendDelay => debugResendDelay ?? _resendDelay;
+  static const Duration _resendDelay = Duration(seconds: 3);
+  static const Duration resendWaitLimit = Duration(seconds: 60);
+
+  /// 測試不真的等。
+  @visibleForTesting
+  static Duration? debugResendDelay;
+
   /// 判未收斂的門檻（技能的預設）：連續幾輪沒有呼叫工具、連續幾次工具呼叫讀不懂、
-  /// 同樣的指令與參數第幾次、交出連續被退幾次、連續卡住幾次就整件重跑。
+  /// 同樣的指令與參數第幾次、交出連續被退幾次就整件重跑。
   static const int noCommandLimit = 3;
   static const int badCommandLimit = 3;
   static const int sameCallLimit = 4;
   static const int rejectionLimit = 5;
-  static const int stallLimit = 2;
 
   /// 寫進紀錄開頭的一行。
   static String get summary =>
@@ -1050,7 +1129,7 @@ abstract final class AiAgentKnobs {
       '每件最多 $maxRounds 輪、剩 $warnRoundsLeft 輪起提醒、含第一次跑 $attempts 次、'
       '未收斂：沒有呼叫工具連續 $noCommandLimit 輪、呼叫讀不懂連續 $badCommandLimit 次、'
       '同樣參數第 $sameCallLimit 次、交出連續被退 $rejectionLimit 次、'
-      '卡住連續 $stallLimit 次重跑、思考原樣放回對話';
+      '一時的錯每輪補送一次、思考原樣放回對話';
 }
 
 /// 接收中的一個工具呼叫：編號與名稱用換的（服務每段都重送時不會接成
@@ -1090,6 +1169,21 @@ final class _StreamReader implements Sink<String> {
   final Map<int, Map<String, Object?>> _items = {};
   AiUsage? usage;
   String? error;
+
+  /// 出錯時服務給的種類與代碼（[_failed]）。
+  final Set<String> _codes = {};
+
+  /// 這個錯是一時的，再送一次可能就好。服務什麼都沒標時也算；額度用完的
+  /// 不算，就算同時標了太頻繁。
+  bool get transient =>
+      !_quotaSpent && (_codes.isEmpty || _codes.any(_transientCodes.contains));
+  bool _quotaSpent = false;
+
+  static const Set<String> _transientCodes = {
+    'overloaded_error', 'api_error', 'timeout_error', 'rate_limit_error', //
+    'server_error', 'rate_limit_exceeded',
+    '408', '429', '500', '502', '503', '504', '529',
+  };
 
   /// Claude 拒絕回答（`stop_reason: refusal`）時給使用者看的話：不是一時的
   /// 狀況，重送一樣被拒。
@@ -1164,6 +1258,9 @@ final class _StreamReader implements Sink<String> {
     );
   }
 
+  /// [estimate] 是估的，不是服務回報的。
+  bool get estimated => usage == null;
+
   static const double _charsPerToken = 2.5;
 
   @override
@@ -1223,14 +1320,27 @@ final class _StreamReader implements Sink<String> {
     _chunk({...json, 'usage': null});
   }
 
+  /// 串流裡（或 HTTP 200 的整份回應裡）的錯：[failure] 是一句話，或帶著種類
+  /// 與代碼的物件。
+  void _failed(Object? failure) {
+    error = switch (failure) {
+      {'message': final String message} => message,
+      _ => '$failure',
+    };
+    if (failure is! Map) return;
+    _quotaSpent = AiChatClient._spent({'error': failure});
+    for (final key in const ['type', 'code']) {
+      final code = '${failure[key] ?? ''}';
+      // `responses` 的錯誤事件本身的 `type` 就叫 error，不是種類。
+      if (code.isNotEmpty && code != 'error') _codes.add(code);
+    }
+  }
+
   // ---- chat/completions ----
 
   void _chunk(Map<dynamic, dynamic> json) {
     if (json['error'] case final Object failure) {
-      error = switch (failure) {
-        {'message': final String message} => message,
-        _ => '$failure',
-      };
+      _failed(failure);
       return;
     }
     if (json['usage'] is Map) usage = AiChatClient.usageOf(json);
@@ -1259,7 +1369,12 @@ final class _StreamReader implements Sink<String> {
     final finish = choice['finish_reason'];
     if (finish != null) ended = true;
     if (finish == 'length') {
-      runaway ??= AiRunaway('AI 回覆碰到服務的單次輸出上限', tail: tail, usage: estimate);
+      runaway ??= AiRunaway(
+        'AI 回覆碰到服務的單次輸出上限',
+        tail: tail,
+        usage: estimate,
+        estimated: estimated,
+      );
     }
   }
 
@@ -1367,11 +1482,7 @@ final class _StreamReader implements Sink<String> {
           _completed(response, whole: false);
         }
       case 'error':
-        error = switch (json) {
-          {'message': final String message} => message,
-          {'error': {'message': final String message}} => message,
-          _ => '$json',
-        };
+        _failed(json['error'] ?? json);
     }
   }
 
@@ -1431,14 +1542,21 @@ final class _StreamReader implements Sink<String> {
         if (item is Map) _item(position, item, whole: whole);
       }
     }
-    if (response['error'] case {'message': final String message}) {
-      error = message;
+    if (response['error'] case final Map<dynamic, dynamic> failure
+        when failure['message'] is String) {
+      _failed(failure);
     }
     if (response['incomplete_details'] case {'reason': final reason}) {
       if (reason == 'max_output_tokens') {
-        runaway ??= AiRunaway('AI 回覆碰到服務的單次輸出上限', tail: tail, usage: estimate);
+        runaway ??= AiRunaway(
+          'AI 回覆碰到服務的單次輸出上限',
+          tail: tail,
+          usage: estimate,
+          estimated: estimated,
+        );
       } else {
         error ??= 'AI 回覆沒有完成（$reason）';
+        _codes.add('$reason');
       }
     }
   }
@@ -1491,10 +1609,7 @@ final class _StreamReader implements Sink<String> {
       case 'message_stop':
         ended = true;
       case 'error':
-        error = switch (json) {
-          {'error': {'message': final String message}} => message,
-          _ => '$json',
-        };
+        _failed(json['error'] ?? json);
     }
   }
 
@@ -1553,8 +1668,9 @@ final class _StreamReader implements Sink<String> {
 
   /// 整份 JSON 的 Claude 回應。
   void _claudeWhole(Map<dynamic, dynamic> json) {
-    if (json['error'] case {'message': final String message}) {
-      error = message;
+    if (json['error'] case final Map<dynamic, dynamic> failure
+        when failure['message'] is String) {
+      _failed(failure);
       return;
     }
     ended = true;
@@ -1580,7 +1696,12 @@ final class _StreamReader implements Sink<String> {
       case null || 'end_turn' || 'tool_use' || 'stop_sequence':
         break;
       case 'max_tokens':
-        runaway ??= AiRunaway('AI 回覆碰到服務的單次輸出上限', tail: tail, usage: estimate);
+        runaway ??= AiRunaway(
+          'AI 回覆碰到服務的單次輸出上限',
+          tail: tail,
+          usage: estimate,
+          estimated: estimated,
+        );
       case 'refusal':
         final category = switch (json['stop_details']) {
           {'category': final String category} => '（$category）',
@@ -1589,6 +1710,7 @@ final class _StreamReader implements Sink<String> {
         declined = 'Claude 拒絕回答這個請求$category';
       case final reason:
         error ??= 'AI 回覆沒有完成（$reason）';
+        _codes.add('$reason');
     }
   }
 
@@ -1601,6 +1723,7 @@ final class _StreamReader implements Sink<String> {
         'AI 回覆超過 ${limits.maxOutputChars} 字',
         tail: tail,
         usage: estimate,
+        estimated: estimated,
       );
     }
   }
@@ -1632,6 +1755,7 @@ final class _StreamReader implements Sink<String> {
         'AI 連續 ${limits.repeatedSentences} 句都是前面說過的',
         tail: tail,
         usage: estimate,
+        estimated: estimated,
       );
     }
   }

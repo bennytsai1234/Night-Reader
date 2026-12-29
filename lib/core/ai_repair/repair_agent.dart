@@ -257,6 +257,16 @@ final class RepairAgent implements AgentTask<AiRepairCommand> {
   }
 
   @override
+  void resending(AgentRoundRecord record, Duration wait, AgentStats stats) {
+    if (_host.stopped) return;
+    if (record.usage case final usage?) _onUsage?.call(usage);
+    _log
+      ..both(agentRoundText(record))
+      ..both(agentResendText(wait))
+      ..full(record.error ?? '');
+  }
+
+  @override
   void roundEnded(AgentRoundRecord record) {
     // 按了暫停或結束：做著的那一步已經標好（[AiRepairSession.stop]、[AiRepairSession.pause]）。
     if (_host.stopped) return;

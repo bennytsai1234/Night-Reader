@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HttpDate;
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -59,8 +60,9 @@ String _delta({String? content, String? reasoning, String? finish}) => _event({
 });
 
 class _Service implements HttpClientAdapter {
-  _Service(this.status, this.body);
+  _Service(this.status, this.body, {this.retryAfter});
 
+  final String? retryAfter;
   final int status;
   final Object body;
   RequestOptions? request;
@@ -76,6 +78,7 @@ class _Service implements HttpClientAdapter {
       jsonEncode(body),
       status,
       headers: {
+        'retry-after': [?retryAfter],
         Headers.contentTypeHeader: [Headers.jsonContentType],
       },
     );
@@ -621,6 +624,100 @@ void main() {
         final reply = await _client(_Stream(ended))
             .complete([const AiMessage.user('hi')], limits: limits);
         expect(reply.toolCalls.single.id, 'a');
+      }
+    });
+
+    /// 服務回 [status]、[error] 與 `Retry-After`（[after]）時丟出來的錯。
+    Future<AiServiceException> failure(
+      int status, {
+      Map<String, Object?> error = const {},
+      String? after,
+    }) async {
+      try {
+        await _client(
+          _Service(status, {
+            'error': {'message': 'x', ...error},
+          }, retryAfter: after),
+        ).complete([const AiMessage.user('hi')], limits: limits);
+      } on AiServiceException catch (error) {
+        return error;
+      }
+      fail('應該出錯');
+    }
+
+    test('額度用完的 429 不補送，太頻繁的才補送', () async {
+      for (final error in <Map<String, Object?>>[
+        {'code': 'insufficient_quota'},
+        {'type': 'insufficient_quota'},
+        {
+          'type': 'rate_limit_error',
+          'details': {'error_code': 'enforced_spend_limit_reached'},
+        },
+      ]) {
+        final spent = await failure(429, error: error, after: '5');
+        expect(spent.retryable, isFalse, reason: '$error');
+        expect(spent.resendWait, isNull);
+      }
+      final busy = await failure(429, error: {'type': 'rate_limit_error'});
+      expect(busy.resendWait, const Duration(seconds: 3));
+      expect((await failure(401, after: '5')).resendWait, isNull);
+      expect((await failure(400, after: '5')).resendWait, isNull);
+    });
+
+    test('等多久照服務說的；讀不懂當沒說，超過 60 秒不自動等，也說清楚', () async {
+      String at(Duration from) =>
+          HttpDate.format(DateTime.now().toUtc().add(from));
+      const fallback = Duration(seconds: 3);
+      for (final (after, wait) in [
+        ('0', Duration.zero),
+        ('8', const Duration(seconds: 8)),
+        (' 60 ', const Duration(seconds: 60)),
+        ('61', null),
+        ('999999999999999999999999', null),
+        ('-5', fallback),
+        ('1.5', fallback),
+        ('soon', fallback),
+        ('', fallback),
+        (at(const Duration(minutes: -5)), Duration.zero),
+        (at(const Duration(minutes: 5)), null),
+      ]) {
+        final error = await failure(503, after: after);
+        expect(error.resendWait, wait, reason: after);
+        expect(error.message.contains('分鐘後再試'), wait == null, reason: after);
+      }
+      final soon = await failure(429, after: at(const Duration(seconds: 30)));
+      expect(soon.resendWait!.inSeconds, inInclusiveRange(20, 30));
+      expect((await failure(503, after: '301')).message, contains('約 6 分鐘後'));
+    });
+
+    test('串流途中報錯，一時的才補送', () async {
+      for (final (Object error, retryable) in [
+        ({'message': 'x', 'code': 502}, true),
+        ({'message': 'x', 'code': 'server_error'}, true),
+        ({'message': 'x', 'type': 'rate_limit_error'}, true),
+        ({'message': 'x'}, true),
+        ('x', true),
+        ({'message': 'x', 'code': 'insufficient_quota'}, false),
+        ({'message': 'x', 'code': 429, 'type': 'insufficient_quota'}, false),
+        ({'message': 'x', 'code': 400}, false),
+        ({'message': 'x', 'type': 'invalid_request_error'}, false),
+      ]) {
+        await expectLater(
+          _client(
+            _Stream([
+              _delta(content: '一半'),
+              _event({'error': error}),
+            ]),
+          ).complete([const AiMessage.user('hi')], limits: limits),
+          throwsA(
+            isA<AiServiceException>().having(
+              (e) => e.resendWait != null,
+              '補送',
+              retryable,
+            ),
+          ),
+          reason: '$error',
+        );
       }
     });
 

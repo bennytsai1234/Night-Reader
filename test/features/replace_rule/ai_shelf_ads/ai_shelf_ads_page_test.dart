@@ -39,6 +39,8 @@ const _service = '{"baseUrl":"https://ai.example/v1","apiKey":"k","model":"m"}';
 typedef _Ask = Future<AiReply> Function(List<AiMessage>, CancelToken);
 
 void main() {
+  setUp(() => AiAgentKnobs.debugResendDelay = Duration.zero);
+  tearDown(() => AiAgentKnobs.debugResendDelay = null);
   late Directory logs;
   late BackgroundWork work;
   late MemoryPausedFile file;

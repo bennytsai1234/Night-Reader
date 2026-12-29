@@ -174,6 +174,7 @@ class AiRepairSession extends ChangeNotifier {
     this._priorCheck,
     String preference = '',
     void Function(AiUsage usage)? onUsage,
+    this._gate,
     Future<Directory> Function()? logDirectory,
     AiCreateRequest? create,
     AiSiteChecker? siteCheck,
@@ -211,6 +212,9 @@ class AiRepairSession extends ChangeNotifier {
   }
 
   void Function(AiUsage usage)? _onUsage;
+
+  /// 整批修復共用的送出時間；單獨修時是 null。
+  final AiSendGate? _gate;
 
   /// 試抓成功、校驗沒過時，隔多久再校驗一次。
   final Duration recheckDelay;
@@ -667,7 +671,12 @@ class AiRepairSession extends ChangeNotifier {
     log.tools(
       const JsonEncoder.withIndent('  ').convert(aiToolsJson(aiRepairTools)),
     );
-    final end = await runAgent(agent, ask: _ask!, cancelToken: _cancelToken);
+    final end = await runAgent(
+      agent,
+      ask: _ask!,
+      cancelToken: _cancelToken,
+      gate: _gate,
+    );
     _stats = end.stats;
     if (_halting || job.outcome != null) {
       _logStats(end);

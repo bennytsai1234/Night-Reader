@@ -18,6 +18,7 @@ import 'package:night_reader/core/source_check/source_check_isolate.dart';
 import 'package:night_reader/core/utils/public_suffix.dart';
 import 'package:uuid/uuid.dart';
 
+import 'agent_loop.dart';
 import 'ai_repair_backups.dart';
 import 'ai_repair_defaults.dart';
 import 'ai_repair_apply.dart';
@@ -233,6 +234,9 @@ class SourceRepairBatch extends ChangeNotifier {
   bool get isEditing => _editing;
 
   final CancelToken _cancelToken = CancelToken();
+
+  /// 同一批問的是同一個 AI 服務：它要求等時，每個書源都等。
+  final AiSendGate _gate = AiSendGate();
   CheckSourceService? _activeRecheckService;
   Future<void>? _startTask;
   WorkPhase _phase = WorkPhase.ready;
@@ -345,6 +349,7 @@ class SourceRepairBatch extends ChangeNotifier {
         failedStage = stage;
       }
     } finally {
+      _gate.close();
       for (final item in items) {
         item.priorCheck = null;
       }
@@ -925,6 +930,7 @@ class SourceRepairBatch extends ChangeNotifier {
         service: service,
         preference: preference,
         priorCheck: item.priorCheck,
+        gate: _gate,
         onUsage: (usage) {
           final used = usage.prompt + usage.completion;
           item.tokens += used;

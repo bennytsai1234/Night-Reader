@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -16,6 +17,8 @@ import '../../support/ai_shelf_ads_fakes.dart';
 import '../../support/fake_claude.dart';
 
 void main() {
+  setUp(() => AiAgentKnobs.debugResendDelay = Duration.zero);
+  tearDown(() => AiAgentKnobs.debugResendDelay = null);
   late Directory logs;
   final sessions = <AiShelfAdsSession>[];
 
@@ -293,6 +296,7 @@ void main() {
         'rules': [adsWideRule],
       }),
       claudeError(529, 'overloaded_error', 'busy'),
+      claudeError(529, 'overloaded_error', 'busy'),
     ]);
     AgentAsk ask() {
       final client = claude.client();
@@ -312,8 +316,8 @@ void main() {
     );
     final next = restore(saved!, ask(), preference: '改過的偏好');
     await next.start();
-    expect(claude.statuses, [200, 529, 400, 200]);
-    expect(claude.drops(3), isTrue);
+    expect(claude.statuses, [200, 529, 529, 400, 200]);
+    expect(claude.drops(4), isTrue);
     expect(next.candidates.single.suggestion.isClean, isTrue);
   });
 
@@ -392,6 +396,30 @@ void main() {
     await next.start();
     expect(asked, 2);
     expect(next.outcome, AiShelfAdsOutcome.found);
+  });
+
+  test('等著補送時暫停：馬上停下，剛才那次的用量已經存下', () async {
+    AiAgentKnobs.debugResendDelay = const Duration(minutes: 1);
+    String? saved;
+    var asked = 0;
+    late AiShelfAdsSession session;
+    session = sessionOf((_, _) async {
+      asked++;
+      // 失敗的這次處理完、開始等了才按。
+      Timer(const Duration(milliseconds: 20), session.pause);
+      throw const AiServiceException(
+        '忙',
+        retryable: true,
+        usage: (prompt: 70, cached: 60, completion: 2, reasoning: 0),
+      );
+    })..onCheckpoint = (text) => saved = text;
+    await session.start().timeout(const Duration(seconds: 20));
+    expect(session.phase, WorkPhase.paused);
+    expect(asked, 1);
+    final loop = (jsonDecode(saved!) as Map)['loop'] as Map;
+    expect((loop['stats'] as Map)['cached'], 60);
+    final next = restore(saved!, (_, _) async => adsReply([adsNoticeRule]));
+    expect(next.tokens, 72);
   });
 
   test('服務中斷停成暫停，接著做還能再問；交出後只重新試套，不再問 AI', () async {

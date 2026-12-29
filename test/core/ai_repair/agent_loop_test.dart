@@ -181,6 +181,8 @@ AgentAsk _ai(List<Object> script, {Object rest = 'tool:more'}) {
 void main() {
   late _Task task;
   setUp(() => task = _Task());
+  setUp(() => AiAgentKnobs.debugResendDelay = Duration.zero);
+  tearDown(() => AiAgentKnobs.debugResendDelay = null);
 
   // 重跑的機制照技能的預設 3 次測；目前設定是一次（AiAgentKnobs.attempts）。
   Future<AgentEnd> run(AgentAsk ask, {CancelToken? cancel}) => runAgent(
@@ -559,12 +561,12 @@ void main() {
     expect(once.reason, '沒有結果：用完 ${AiAgentKnobs.maxRounds} 輪還沒交出');
   });
 
-  test('a busy service is retried with a fresh conversation; a wrong key '
-      'ends the case at once', () async {
-    final busy = await run(
-      _ai([const AiServiceException('忙', retryable: true)], rest: 'submit:ok'),
-    );
+  test('a service still busy after one resend is retried with a fresh '
+      'conversation; a wrong key ends the case at once', () async {
+    const error = AiServiceException('忙', retryable: true);
+    final busy = await run(_ai([error, error], rest: 'submit:ok'));
     expect(busy.kind, AgentEndKind.completed);
+    expect(task.restarts, ['忙']);
 
     final key = await runAgent(
       _Task(),

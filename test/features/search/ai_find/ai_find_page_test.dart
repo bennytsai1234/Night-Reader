@@ -179,6 +179,8 @@ Future<void> settle(WidgetTester tester, bool Function() done) async {
 }
 
 void main() {
+  setUp(() => AiAgentKnobs.debugResendDelay = Duration.zero);
+  tearDown(() => AiAgentKnobs.debugResendDelay = null);
   late Directory logs;
 
   setUp(() {
@@ -321,7 +323,9 @@ void main() {
     await settle(tester, () => run.isFinished);
     await tester.pumpAndSettle();
     expect(run.session.conversationId, tag);
+    // 斷線時同一輪補送一次，按「繼續」又問一次，三次問的都一樣。
     expect(sent[2].last.content, sent[1].last.content);
+    expect(sent[3].last.content, sent[1].last.content);
     expect(file.closed, isTrue);
     expect(saved.single.description, '穿越');
     expect(find.text('第一份推薦'), findsOneWidget);
@@ -339,7 +343,7 @@ void main() {
     await askAgain();
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
-    expect(sent, hasLength(3));
+    expect(sent, hasLength(4));
     expect(saved, hasLength(1));
     expect(find.text('第一份推薦'), findsOneWidget);
     await askAgain();

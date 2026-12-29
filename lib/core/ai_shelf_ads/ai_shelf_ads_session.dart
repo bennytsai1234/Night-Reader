@@ -415,6 +415,8 @@ class AiShelfAdsSession extends ChangeNotifier {
       }
       onCheckpoint?.call(jsonEncode(progress));
       log.both('AI 服務中斷，已暫停：${end.reason}');
+      // 只顯示，不存：服務的原話可能含帳戶資訊。
+      asking.detail = end.reason.split('\n').first;
       _phase = WorkPhase.paused;
       _notify();
       return;
@@ -719,6 +721,20 @@ final class _AdsAgent extends AgentTask<List<Object?>> {
       s.log.message(message.role, message.content);
     }
     _logged = messages.length;
+  }
+
+  @override
+  void resending(AgentRoundRecord record, Duration wait, AgentStats stats) {
+    if (record.usage case final usage?) {
+      s.tokens += usage.prompt + usage.completion;
+    }
+    s.log
+      ..both(agentRoundText(record))
+      ..both(agentResendText(wait))
+      ..full(record.error ?? '');
+    // 等的時候暫停或關掉夜讀，剛才那次的用量也算得到。
+    s._save(s._resume?..spend(stats));
+    s._notify();
   }
 
   @override
