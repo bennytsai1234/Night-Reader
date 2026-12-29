@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,9 +15,12 @@ import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/database/dao/read_record_dao.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/core/models/reading/read_record.dart';
+import 'package:night_reader/core/storage/book_toc_reverser.dart';
 import 'package:night_reader/features/bookmarks/bookmarks_page.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
@@ -63,6 +68,19 @@ class _ProbeReadRecordDao extends ReadRecordDao {
   }
 }
 
+/// 記下讀過哪幾本書的章名。
+class _ProbeChapterDao extends ChapterDao {
+  _ProbeChapterDao(super.db);
+
+  final titleReads = <String>[];
+
+  @override
+  Future<List<String>> titlesByBook(String bookUrl) {
+    titleReads.add(bookUrl);
+    return super.titlesByBook(bookUrl);
+  }
+}
+
 /// 《夜雨聽書》讀過 1234 秒。
 Future<void> recordReading(WidgetTester tester) => tester.runAsync(
   () => GetIt.instance<ReadRecordDao>().upsert(
@@ -80,6 +98,7 @@ void main() {
   late _ProbeBookmarkDao dao;
   late HighlightDao highlightDao;
   late _ProbeReadRecordDao readRecordDao;
+  late _ProbeChapterDao chapterDao;
 
   setUp(() async {
     await GetIt.instance.reset();
@@ -95,7 +114,9 @@ void main() {
     readRecordDao = _ProbeReadRecordDao(db);
     GetIt.instance.registerSingleton<ReadRecordDao>(readRecordDao);
     GetIt.instance.registerSingleton<BookDao>(BookDao(db));
-    GetIt.instance.registerSingleton<ChapterDao>(ChapterDao(db));
+    GetIt.instance.registerSingleton<ChapterDao>(
+      chapterDao = _ProbeChapterDao(db),
+    );
   });
 
   tearDown(() async {
@@ -667,5 +688,176 @@ void main() {
     expect(find.text('匯出失敗：讀寫檔案失敗'), findsOneWidget);
     expect(logged, [startsWith('匯出失敗')]);
     await closePage(tester);
+  });
+
+  group('閱讀紀錄開著時換了目錄', () {
+    late Map<String, Book> books;
+
+    BookChapter chapter(String book, int index, int number) => BookChapter(
+      url: 'https://a.test/$book/$number',
+      bookUrl: 'https://a.test/$book',
+      title: '第$number章',
+      index: index,
+    );
+
+    /// 《夜航》《孤帆》《遠燈》各三章，第 1、3 章有書籤；《夜航》的第 1、3
+    /// 章另有標註。
+    Future<void> open(WidgetTester tester, {String tab = '書籤'}) async {
+      books = {};
+      await tester.runAsync(() async {
+        for (final name in ['夜航', '孤帆', '遠燈']) {
+          final book = books[name] = Book(
+            bookUrl: 'https://a.test/$name',
+            name: name,
+            author: '作者',
+            isInBookshelf: true,
+            totalChapterNum: 3,
+          );
+          await db.bookDao.upsert(book);
+          await db.chapterDao.insertChapters([
+            for (var i = 0; i < 3; i++) chapter(name, i, i + 1),
+          ]);
+        }
+      });
+      await pumpPage(
+        tester,
+        [
+          mark(5, '夜航', excerpt: '夜航首'),
+          mark(6, '夜航', chapter: 2, excerpt: '夜航末'),
+          mark(3, '孤帆', excerpt: '孤帆首'),
+          mark(4, '孤帆', chapter: 2, excerpt: '孤帆末'),
+          mark(1, '遠燈', excerpt: '遠燈首'),
+          mark(2, '遠燈', chapter: 2, excerpt: '遠燈末'),
+        ],
+        highlights: [
+          highlight(11, '夜航', quote: '夜航首句'),
+          highlight(12, '夜航', chapter: 2, quote: '夜航末句'),
+        ],
+        tab: tab,
+      );
+    }
+
+    /// 按匯出，讀寫出來的檔。
+    Future<String> exported(WidgetTester tester) async {
+      final temporary = await PathProviderPlatform.instance.getTemporaryPath();
+      await tester.tap(find.byTooltip('匯出書籤與標註'));
+      await settle(tester);
+      return File('$temporary/exports/夜讀書籤與標註.md').readAsStringSync();
+    }
+
+    bool inOrder(WidgetTester tester, String first, String second) =>
+        tester.getTopLeft(find.text(first)).dy <
+        tester.getTopLeft(find.text(second)).dy;
+
+    Future<void> reverse(WidgetTester tester, String name) => tester.runAsync(
+      () => BookTocReverser(
+        bookDao: db.bookDao,
+        chapterDao: db.chapterDao,
+        bookmarkDao: db.bookmarkDao,
+        highlightDao: db.highlightDao,
+      ).setReversed(books[name]!, true),
+    );
+
+    testWidgets('反轉目錄後，書籤與標註照新的章序排，別本書不重讀', (tester) async {
+      await open(tester);
+      expect(inOrder(tester, '夜航首', '夜航末'), isTrue);
+      chapterDao.titleReads.clear();
+      await reverse(tester, '夜航');
+      await settle(tester);
+      expect(inOrder(tester, '夜航末', '夜航首'), isTrue);
+      expect(inOrder(tester, '孤帆首', '孤帆末'), isTrue);
+      expect(
+        chapterDao.titleReads.toSet(),
+        isNot(contains(books['孤帆']!.bookUrl)),
+      );
+      await tester.tap(find.text('標註'));
+      await settle(tester);
+      expect(inOrder(tester, '夜航末句', '夜航首句'), isTrue);
+
+      // 再反轉另一本：上一本已經是新的，不再讀。
+      chapterDao.titleReads.clear();
+      await reverse(tester, '孤帆');
+      await settle(tester);
+      expect(chapterDao.titleReads, contains(books['孤帆']!.bookUrl));
+      expect(chapterDao.titleReads, isNot(contains(books['遠燈']!.bookUrl)));
+      await closePage(tester);
+    });
+
+    testWidgets('檢查更新把章節換了順序、章數沒變，也照新的排', (tester) async {
+      await open(tester);
+      for (final name in ['夜航', '遠燈']) {
+        await tester.runAsync(
+          () => db.chapterDao.replaceByBook(books[name]!.bookUrl, [
+            for (final (i, number) in [3, 2, 1].indexed)
+              chapter(name, i, number),
+          ]),
+        );
+        await settle(tester);
+        expect(inOrder(tester, '$name末', '$name首'), isTrue);
+      }
+      expect(inOrder(tester, '孤帆首', '孤帆末'), isTrue);
+      await closePage(tester);
+    });
+
+    testWidgets('原本沒有目錄的書，抓到目錄後照目錄排', (tester) async {
+      await open(tester);
+      final name = books['孤帆']!;
+      await tester.runAsync(() => db.chapterDao.deleteByBook(name.bookUrl));
+      await settle(tester);
+      expect(inOrder(tester, '孤帆首', '孤帆末'), isTrue);
+      await tester.runAsync(
+        () => db.chapterDao.insertChaptersIfNone(name.bookUrl, [
+          for (final (i, number) in [3, 2, 1].indexed) chapter('孤帆', i, number),
+        ]),
+      );
+      await settle(tester);
+      expect(inOrder(tester, '孤帆末', '孤帆首'), isTrue);
+      await closePage(tester);
+    });
+
+    testWidgets('讀書時一直寫進度，沒換目錄就不重讀章名', (tester) async {
+      await open(tester);
+      chapterDao.titleReads.clear();
+      for (var i = 0; i < 5; i++) {
+        await tester.runAsync(
+          () => db.bookDao.writeFields(
+            books['遠燈']!,
+            BooksCompanion(charOffset: Value(i)),
+          ),
+        );
+        await settle(tester);
+      }
+      expect(chapterDao.titleReads, isEmpty);
+      await closePage(tester);
+    });
+
+    testWidgets('閱讀頁蓋著時不讀，回來才照新的章序排', (tester) async {
+      await open(tester);
+      chapterDao.titleReads.clear();
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+      unawaited(
+        navigator.push(
+          MaterialPageRoute<void>(builder: (_) => const Text('閱讀頁')),
+        ),
+      );
+      await settle(tester);
+      await reverse(tester, '夜航');
+      await settle(tester);
+      expect(chapterDao.titleReads, isEmpty);
+      navigator.pop();
+      await settle(tester);
+      expect(inOrder(tester, '夜航末', '夜航首'), isTrue);
+      await closePage(tester);
+    });
+
+    testWidgets('在統計停著時反轉，匯出的檔照新的章序排', (tester) async {
+      await open(tester, tab: '統計');
+      await reverse(tester, '夜航');
+      await settle(tester);
+      final text = await exported(tester);
+      expect(text.indexOf('夜航末'), lessThan(text.indexOf('夜航首')));
+      expect(text.indexOf('孤帆首'), lessThan(text.indexOf('孤帆末')));
+      await closePage(tester);
+    });
   });
 }

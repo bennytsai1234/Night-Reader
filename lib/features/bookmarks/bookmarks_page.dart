@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
@@ -31,6 +30,7 @@ import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/swipe_actions.dart';
 
+import 'bookmarks_tocs.dart';
 import 'reading_stats_view.dart';
 
 import 'package:night_reader/core/models/reading/excerpt_text.dart';
@@ -48,81 +48,73 @@ import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 class BookmarksPage extends StatefulWidget {
   const BookmarksPage({super.key});
 
-  static String keyOf(String bookName, String bookAuthor) =>
-      '$bookName\t$bookAuthor';
-
   /// 推入這一頁；資料在頁面裡、換頁動畫播完才讀。
   static Future<void> open(BuildContext context) => Navigator.push(
     context,
     MaterialPageRoute<void>(builder: (_) => const BookmarksPage()),
   );
 
-  /// 兩份清單的第一次通知就是初始資料。後續只為新出現的書讀章名。
-  static Stream<_Marks> _watchMarks() {
-    final cache = <String, BookmarksToc>{};
-    return Stream<(List<Bookmark>, List<Highlight>)>.multi((out) {
-      List<Bookmark>? items;
-      List<Highlight>? highlights;
-      void emit() {
-        if (items != null && highlights != null) out.add((items!, highlights!));
-      }
+  /// 兩份清單的第一次通知就是初始資料。書或目錄改過時，等這一頁露出來
+  /// （[uncovered]）再對一次目錄：閱讀中一直在寫進度。
+  static Stream<_Marks> _watchMarks(
+    BookmarksTocs tocs, {
+    required Future<void> Function() uncovered,
+  }) =>
+      Stream<(List<Bookmark>, List<Highlight>)>.multi((out) {
+        List<Bookmark>? items;
+        List<Highlight>? highlights;
+        void emit() {
+          if (items == null || highlights == null) return;
+          out.add((items!, highlights!));
+        }
 
-      final marks = getIt<BookmarkDao>().watchAll();
-      final notes = getIt<HighlightDao>().watchAll();
-      final a = marks.listen((value) {
-        items = value;
-        emit();
-      }, onError: out.addError);
-      final b = notes.listen((value) {
-        highlights = value;
-        emit();
-      }, onError: out.addError);
-      out.onCancel = () => Future.wait([a.cancel(), b.cancel()]);
-    }).asyncMap((pair) async {
-      final (items, highlights) = pair;
-      final tocs = <String, BookmarksToc>{};
-      for (final (name, author) in {
-        for (final bookmark in items) (bookmark.bookName, bookmark.bookAuthor),
-        for (final highlight in highlights)
-          (highlight.bookName, highlight.bookAuthor),
-      }) {
-        final key = keyOf(name, author);
-        tocs[key] = cache[key] ?? await _readToc(name, author);
-      }
-      cache
-        ..clear()
-        ..addAll(tocs);
-      return (items: items, highlights: highlights, tocs: tocs);
-    });
-  }
+        // 上一次還在讀時又改了好幾次，讀完再對一次就好。
+        var waiting = false;
+        var again = false;
+        Future<void> tocsChanged() async {
+          if (waiting) return;
+          waiting = true;
+          await uncovered();
+          waiting = false;
+          tocs.recheck();
+          if (out.isPaused) {
+            again = true;
+          } else {
+            emit();
+          }
+        }
 
-  static Future<BookmarksToc> _readToc(String name, String author) async {
-    final book = await _findBook(name, author);
-    final titles = book == null
-        ? const <String>[]
-        : await getIt<ChapterDao>().titlesByBook(book.bookUrl);
-    return (
-      matcher: ChapterMatcher.fromTitles(titles),
-      reversed: book?.getReverseToc() ?? false,
-    );
-  }
-
-  /// 書籤與標註跟著書名加作者（ADR 0042）：手機上的這本書，書架上的優先，
-  /// 其次最近讀的那本（同閱讀統計）。[name] 是記錄裡的書名，帶類別前綴
-  /// （ADR 0053）。
-  static Future<Book?> _findBook(String name, String author) async {
-    Book? book;
-    for (final candidate in await getIt<BookDao>().getByRecordName(name)) {
-      if (candidate.author != author) continue;
-      if (book == null ||
-          (candidate.isInBookshelf && !book.isInBookshelf) ||
-          (candidate.isInBookshelf == book.isInBookshelf &&
-              candidate.durChapterTime > book.durChapterTime)) {
-        book = candidate;
-      }
-    }
-    return book;
-  }
+        out.onResume = () {
+          if (!again) return;
+          again = false;
+          emit();
+        };
+        final a = getIt<BookmarkDao>().watchAll().listen((value) {
+          items = value;
+          emit();
+        }, onError: out.addError);
+        final b = getIt<HighlightDao>().watchAll().listen((value) {
+          highlights = value;
+          emit();
+        }, onError: out.addError);
+        final c = tocs.changes.listen(
+          (_) => tocsChanged(),
+          onError: out.addError,
+        );
+        out.onCancel = () => Future.wait([a.cancel(), b.cancel(), c.cancel()]);
+      }).asyncMap((pair) async {
+        final (items, highlights) = pair;
+        return (
+          items: items,
+          highlights: highlights,
+          tocs: await tocs.read({
+            for (final bookmark in items)
+              (bookmark.bookName, bookmark.bookAuthor),
+            for (final highlight in highlights)
+              (highlight.bookName, highlight.bookAuthor),
+          }),
+        );
+      });
 
   @override
   State<BookmarksPage> createState() => _BookmarksPageState();
@@ -151,12 +143,10 @@ typedef _Entry = ({
   int charOffset,
 });
 
-/// 一本書在這台的目錄，與這本書反轉了沒（反轉目錄，ADR 0085）。
-typedef BookmarksToc = ({ChapterMatcher matcher, bool reversed});
-
 class _BookmarksPageState extends State<BookmarksPage> {
   List<Bookmark> _items = const [];
   List<Highlight> _highlights = const [];
+  late BookmarksTocs _tocReader;
   Map<String, BookmarksToc> _tocs = const {};
   _MarksPhase _marks = _MarksPhase.loading;
   Object? _marksError;
@@ -189,9 +179,22 @@ class _BookmarksPageState extends State<BookmarksPage> {
   Future<void> _loadMarks() async {
     await _entrance;
     if (!mounted) return;
-    _subscription = BookmarksPage._watchMarks().listen(
+    // 失敗後重試也從頭讀：沒在聽的時候目錄可能換過。
+    _tocReader = BookmarksTocs();
+    final marks = BookmarksPage._watchMarks(
+      _tocReader,
+      uncovered: () => TransitionSettled.uncovered(context),
+    );
+    _subscription = marks.listen(
       (marks) {
         if (!mounted) return;
+        // 書改過、但目錄沒換：不必重新分組排序。
+        if (_marks == _MarksPhase.loaded &&
+            identical(marks.items, _items) &&
+            identical(marks.highlights, _highlights) &&
+            identical(marks.tocs, _tocs)) {
+          return;
+        }
         setState(() {
           _items = marks.items;
           _highlights = marks.highlights;
@@ -253,7 +256,7 @@ class _BookmarksPageState extends State<BookmarksPage> {
     final books = <String, List<T>>{};
     for (final item in items) {
       final entry = entryOf(item);
-      (books[BookmarksPage.keyOf(entry.bookName, entry.bookAuthor)] ??= []).add(
+      (books[BookmarksTocs.keyOf(entry.bookName, entry.bookAuthor)] ??= []).add(
         item,
       );
     }
@@ -292,10 +295,7 @@ class _BookmarksPageState extends State<BookmarksPage> {
     _Entry entry,
     ReaderLocation Function(int chapterIndex) locationOf,
   ) async {
-    final book = await BookmarksPage._findBook(
-      entry.bookName,
-      entry.bookAuthor,
-    );
+    final book = await _tocReader.findBook(entry.bookName, entry.bookAuthor);
     if (book == null) {
       if (!mounted) return;
       await Navigator.push(
@@ -365,11 +365,11 @@ class _BookmarksPageState extends State<BookmarksPage> {
     final bookmarks = <String, List<Bookmark>>{};
     final highlights = <String, List<Highlight>>{};
     for (final bookmark in _items) {
-      final key = BookmarksPage.keyOf(bookmark.bookName, bookmark.bookAuthor);
+      final key = BookmarksTocs.keyOf(bookmark.bookName, bookmark.bookAuthor);
       (bookmarks[key] ??= []).add(bookmark);
     }
     for (final highlight in _highlights) {
-      final key = BookmarksPage.keyOf(highlight.bookName, highlight.bookAuthor);
+      final key = BookmarksTocs.keyOf(highlight.bookName, highlight.bookAuthor);
       (highlights[key] ??= []).add(highlight);
     }
     int latest(String key) {
