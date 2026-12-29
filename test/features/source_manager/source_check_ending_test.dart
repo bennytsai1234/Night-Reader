@@ -198,9 +198,14 @@ void main() {
       listen: false,
     )..selectAll();
     await tester.pump();
+    double header() => tester.getSize(find.byType(GlassNavHeader)).height;
+    final before = header();
     final pressed = provider.checkSelectedSources();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 16));
+    // 先拉開和搜尋框之間的空隙，接著列才露出來。
+    expect(header(), greaterThan(before));
+    await tester.pump(AppMotion.sheetIn ~/ 2);
     expect(bar, findsOneWidget);
     expect(inBar(find.textContaining(started)), findsOneWidget);
     expect(inBar(find.text('還沒校驗過')), findsNothing);
