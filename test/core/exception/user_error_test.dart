@@ -85,6 +85,45 @@ void main() {
     expect(loggableError(other), same(other));
   });
 
+  test('一般寫入錯誤不能靠代碼或書籍參數判成空間不足', () {
+    for (final code in [778, 1034, 1290, 1546, 4618, 4874]) {
+      final error = SqliteException(
+        extendedResultCode: code,
+        message: 'disk I/O error',
+        causingStatement: 'INSERT INTO books VALUES (?)',
+        parametersToStatement: ['書籍簡介裡寫著 database or disk is full、ENOSPC'],
+      );
+      // 書庫在背景時可能只傳回文字。撤回也出錯時，仍照原本的原因判斷。
+      for (final cause in [error, error.toString()]) {
+        final wrapped = CouldNotRollBackException(
+          cause,
+          StackTrace.empty,
+          SqliteException(
+            extendedResultCode: 13,
+            message: 'database or disk is full',
+          ),
+        );
+        for (final input in [cause, wrapped]) {
+          expect(isStorageFull(input), isFalse, reason: '$code');
+          expect(userErrorReason(input), '資料庫存取失敗');
+          expect(
+            loggableError(input),
+            'SqliteException($code): disk I/O error',
+          );
+        }
+      }
+    }
+  });
+
+  test('資料庫明確回報已滿，或寫入失敗另有空間不足的原因', () {
+    expect(isStorageFull('SqliteException(13): write failed'), isTrue);
+    for (final message in ['No space left on device', 'ENOSPC']) {
+      final error = SqliteException(extendedResultCode: 778, message: message);
+      expect(isStorageFull(error), isTrue);
+      expect(isStorageFull(error.toString()), isTrue);
+    }
+  });
+
   test('messages the app already writes in Chinese are kept', () {
     expect(userErrorReason(NetworkException('書源回應異常')), '書源回應異常');
     expect(userErrorReason(Exception('找不到可匯入的資料')), '找不到可匯入的資料');
