@@ -98,6 +98,11 @@ final class DocumentIndex {
   /// 到的是哪一版座標」。render 層仍只訂閱 [revision]，不依賴這個數值。
   int get revisionNumber => _revision.value;
 
+  /// 既有 block 的座標可能變了才往上加。兩側往外接新的一塊（[admit] 平常
+  /// 的情況）不動已放行的位置，也不換這個號。
+  int get placementRevision => _placementRevision;
+  int _placementRevision = 0;
+
   /// 結構性 reset 的世代。delegate 用它辨識同一 index 實例內的 key 替換。
   int get resetGeneration => _resetGeneration;
 
@@ -412,6 +417,7 @@ final class DocumentIndex {
   }
 
   void _rebuildAll() {
+    _placementRevision += 1;
     final before = <BlockKey>[];
     final after = <BlockKey>[];
     for (final key in _metrics.keys) {

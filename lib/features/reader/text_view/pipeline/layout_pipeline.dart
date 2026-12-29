@@ -44,8 +44,7 @@ enum MaterializationWait {
 /// 畫紙下的舊正文，等紙蓋滿才丟（ADR 0018）：樣式停在這一代最後的值，
 /// 不再開始排新的章節，進行中的章節作廢，不拿這一代的換行計畫配新一代的
 /// 正文。[dispose] 後進行中的工作都作廢，結果不會再寫進共用的量測、文件
-/// 索引與 admission。換行計畫與段落尺寸會讀寫 [diskCache]，丟掉時把這個
-/// 世代量到的尺寸存回去。
+/// 索引與 admission。換行計畫會讀寫 [diskCache]。
 final class LayoutPipeline {
   /// 測試用：這個程式累計的 [reconcile] 與 [_requestChapter] 次數。跳章失敗
   /// 後如果對同一個視窗反覆請求，這兩個數會和 block 數一起乘開。
@@ -134,7 +133,6 @@ final class LayoutPipeline {
   /// 還在解碼的插圖：解好、交給排版之後才拿掉（[waitForProgress] 要等它）。
   final Map<BlockKey, Future<void>> _illustrationsInFlight = {};
   final IllustrationImages _illustrationImages = IllustrationImages.instance;
-  final Set<({int chapter, String layoutIdentity})> _warmedChapters = {};
   bool _disposed = false;
 
   LayoutEpoch get epoch => _epoch;
@@ -206,7 +204,6 @@ final class LayoutPipeline {
         _layoutPlans[chapter] = ChapterLayoutPlan(stored);
         _blocks[chapter] = stored;
         _admission.registerChapter(stored);
-        unawaited(_warmDiskMetricsForChapter(stored));
         return stored;
       }
       final maxBlockChars = plan is ChapterLayoutStart
@@ -242,9 +239,6 @@ final class LayoutPipeline {
       _layoutPlans[chapter] = ChapterLayoutPlan(blocks);
       _blocks[chapter] = blocks;
       _admission.registerChapter(blocks);
-      // Disk reads may improve later reuse; neither first paint nor command
-      // completion waits for this optional cache.
-      unawaited(_warmDiskMetricsForChapter(blocks));
       unawaited(_diskCache?.writePlan(blocks, fingerprint));
       return blocks;
     }();
@@ -746,30 +740,10 @@ final class LayoutPipeline {
   void onScrollStateChanged(PumpState state) =>
       _pump.onScrollStateChanged(state);
 
-  /// 作廢這個世代：放掉段落與排版工作，把量到的段落尺寸存進磁碟快取。
+  /// 作廢這個世代：放掉段落與排版工作。
   void dispose() {
     if (_disposed) return;
     _disposed = true;
-    final diskCache = _diskCache;
-    if (diskCache != null) {
-      // 只有已排完、沒有插圖的章節能重用尺寸。
-      final identities = <int, String>{
-        for (final plan in _layoutPlans.values.whereType<ChapterLayoutPlan>())
-          if (!plan.hasIllustrations) plan.chapterIndex: plan.layoutIdentity,
-      };
-      final snapshot = <BlockKey, BlockMetrics>{
-        for (final entry in _measurementStore.snapshot(_namespace).entries)
-          if (identities.containsKey(entry.key.chapterIndex))
-            entry.key: entry.value,
-      };
-      unawaited(
-        diskCache.writeMetrics(
-          snapshot,
-          fingerprint: _namespace.fingerprint,
-          chapterLayoutIdentities: identities,
-        ),
-      );
-    }
     _releaseViewportLeases();
     _pumpEventsSub.cancel();
     _pump.dispose();
@@ -839,7 +813,6 @@ final class LayoutPipeline {
     _blocks.remove(chapter);
     _layoutPlans.remove(chapter);
     _blocksInFlight.remove(chapter);
-    _warmedChapters.removeWhere((entry) => entry.chapter == chapter);
     _pump.invalidateChapter(chapter);
     _measurementStore.invalidateChapter(chapter);
     _paragraphCache.invalidateChapter(chapter);
@@ -975,27 +948,6 @@ final class LayoutPipeline {
       spec.style,
       isTitle: block.isTitle,
       isChapterEnd: isChapterEnd,
-    );
-  }
-
-  Future<void> _warmDiskMetricsForChapter(ChapterBlocks blocks) async {
-    final diskCache = _diskCache;
-    if (diskCache == null) return;
-    final warmKey = (
-      chapter: blocks.chapterIndex,
-      layoutIdentity: blocks.layoutIdentity,
-    );
-    if (!_warmedChapters.add(warmKey)) return;
-    await diskCache.warmMetrics(
-      blocks,
-      namespace: _namespace,
-      put: (key, metrics) {
-        if (!_disposed &&
-            _warmedChapters.contains(warmKey) &&
-            _measurementStore.get(_namespace, key) == null) {
-          _measurementStore.put(_namespace, key, metrics);
-        }
-      },
     );
   }
 

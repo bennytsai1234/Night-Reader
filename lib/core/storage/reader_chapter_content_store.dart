@@ -63,7 +63,7 @@ class ReaderChapterContentStore {
     bool saveChapterMetadata = true,
     bool replaceStored = false,
   }) async {
-    if (content.isEmpty) return false;
+    if (content.trim().isEmpty) return false;
     return _unlessLocked(book, chapter, () async {
       final contentKey = contentKeyFor(book: book, chapter: chapter);
       final updatedAt = _now().millisecondsSinceEpoch;

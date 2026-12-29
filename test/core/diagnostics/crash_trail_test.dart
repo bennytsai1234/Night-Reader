@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:drift/native.dart' show SqliteException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/diagnostics/crash_trail.dart';
@@ -191,6 +192,29 @@ void main() {
     expect(text, contains('"User-Agent": "夜讀"'));
   });
 
+  test('what the reader wrote never lands in the log when a save fails', () {
+    final error = SqliteException(
+      extendedResultCode: 8,
+      message: 'attempt to write a readonly database',
+      causingStatement: 'UPDATE "highlights" SET "note" = ? WHERE "id" = ?',
+      parametersToStatement: ['合成草稿\n第二行, parameters: 又一段', 300],
+    );
+    AppLog.e(
+      '儲存標註失敗: $error',
+      error: error,
+      stackTrace: StackTrace.fromString('#0 save (package:a.dart:1:2)'),
+    );
+    AppLog.d('晚點再試: $error');
+
+    final text = CrashTrail.render();
+    expect(text, contains('儲存標註失敗: SqliteException(8)'));
+    expect(text, contains('UPDATE "highlights"'));
+    expect(text, contains('#0 save (package:a.dart:1:2)'));
+    expect(text, isNot(contains('合成草稿')));
+    expect(text, isNot(contains('第二行')));
+    expect(text, isNot(contains('又一段')));
+  });
+
   test('the next start reads back when the last session began, in '
       'milliseconds', () async {
     await CrashTrail.start(directory);
@@ -211,5 +235,64 @@ void main() {
         greaterThan(now - const Duration(hours: 1).inMilliseconds),
       ),
     );
+  });
+
+  group('多久存一次', () {
+    late File file;
+    late Stopwatch clock;
+
+    setUp(() async {
+      await CrashTrail.start(directory);
+      await CrashTrail.flushForTesting();
+      file = File('${directory.path}/${CrashTrail.fileName}');
+      clock = Stopwatch()..start();
+    });
+
+    Future<void> sleepUntil(int ms) =>
+        Future<void>.delayed(Duration(milliseconds: ms) - clock.elapsed);
+
+    /// [text] 在 [ms] 毫秒內存進檔案；那之前可以一直有新的日誌進來。
+    Future<void> expectSavedBy(int ms, String text) async {
+      while (!file.readAsStringSync().contains(text)) {
+        if (clock.elapsedMilliseconds > ms) fail('$ms 毫秒了，「$text」還沒存');
+        CrashTrail.log('後面的請求');
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+    }
+
+    test('只有一般日誌時五秒內存一次，中間不寫，後來的不會往後推', () async {
+      CrashTrail.log('第一個請求');
+      for (var ms = 200; ms <= 4600; ms += 200) {
+        await sleepUntil(ms);
+        CrashTrail.log('請求 $ms');
+        expect(file.readAsStringSync(), isNot(contains('請求')));
+      }
+      await expectSavedBy(5400, '第一個請求');
+    });
+
+    test('混進錯誤就照半秒的期限，從這一批的第一則算起', () async {
+      CrashTrail.log('剛送出請求');
+      await sleepUntil(300);
+      CrashTrail.error('書源沒有回應');
+      expect(file.readAsStringSync(), isNot(contains('書源沒有回應')));
+      await expectSavedBy(750, '書源沒有回應');
+    });
+
+    test('一般日誌已經等超過半秒，錯誤一來馬上存', () async {
+      CrashTrail.log('剛送出請求');
+      await sleepUntil(1000);
+      expect(file.readAsStringSync(), isNot(contains('剛送出請求')));
+      CrashTrail.error('書源沒有回應');
+      await expectSavedBy(1250, '書源沒有回應');
+      expect(file.readAsStringSync(), contains('剛送出請求'));
+    });
+
+    test('正在寫的時候來的動作，寫完馬上接著存', () async {
+      CrashTrail.action('進到背景');
+      CrashTrail.log('寫的時候的請求');
+      CrashTrail.action('回到前景');
+      await expectSavedBy(300, '回到前景');
+      expect(file.readAsStringSync(), contains('寫的時候的請求'));
+    });
   });
 }

@@ -196,7 +196,13 @@ class ChapterMatcher {
     if (oldTitle != null && oldTitle.isNotEmpty) {
       final exact = nearest(_byTitle[oldTitle]);
       if (exact != null) return exact;
-      final converted = nearest(_byKey[chapterTitleKey(oldTitle)]);
+      final key = chapterTitleKey(oldTitle);
+      // 估的位置上就是它，不會有更近的：不必為了找它轉換整份目錄的章名。
+      if (_candidateSet.contains(estimatedIndex) &&
+          chapterTitleKey(_titleAt(estimatedIndex)) == key) {
+        return estimatedIndex;
+      }
+      final converted = nearest(_byKey[key]);
       if (converted != null) return converted;
     }
 
