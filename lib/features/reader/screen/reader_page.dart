@@ -1040,13 +1040,12 @@ class _ReaderPageState extends State<ReaderPage>
   void didPop() => _canShareMarks = null;
 
   Future<void> _exportMarks(
-    List<BookmarkHighlightExportItem> items,
+    List<BookmarkHighlightExportItem> Function() items,
     List<BookChapter> chapters,
   ) async {
     if (!mounted ||
         _disposing ||
         !_drawerOpen.value ||
-        items.isEmpty ||
         _canShareMarks?.call() == true) {
       return;
     }
@@ -1055,11 +1054,14 @@ class _ReaderPageState extends State<ReaderPage>
     appRouteObserver.subscribe(this, route);
 
     final book = widget.book;
-    final snapshot = (
-      bookName: book.name,
-      bookAuthor: book.author,
-      items: List<BookmarkHighlightExportItem>.unmodifiable(items),
-    );
+    final name = book.name;
+    final author = book.author;
+    final bookmarks = _host.bookmarks;
+    final highlights = _host.highlights;
+    final bookmarkRevision = bookmarks.revision;
+    final highlightRevision = highlights.revision;
+    Future<void>? pending() =>
+        bookmarks.pendingUpdate() ?? highlights.pendingUpdate();
     final url = book.bookUrl;
     final reversed = book.getReverseToc();
     final revision = _host.runtime?.chapterRevision;
@@ -1069,8 +1071,10 @@ class _ReaderPageState extends State<ReaderPage>
       if (!identical(_canShareMarks, canShare) ||
           !route.isCurrent ||
           widget.book.bookUrl != url ||
-          widget.book.name != snapshot.bookName ||
-          widget.book.author != snapshot.bookAuthor ||
+          widget.book.name != name ||
+          widget.book.author != author ||
+          bookmarks.revision != bookmarkRevision ||
+          highlights.revision != highlightRevision ||
           widget.book.getReverseToc() != reversed ||
           _host.runtime?.chapterRevision != revision ||
           chapters.length != titles.length) {
@@ -1083,24 +1087,38 @@ class _ReaderPageState extends State<ReaderPage>
     }
 
     _canShareMarks = canShare;
-    final bookmarks = _host.bookmarks.value;
-    final highlights = _host.highlights.value;
-    final changes = Listenable.merge([_host.bookmarks, _host.highlights]);
-    void marksChanged() {
-      if (!identical(_canShareMarks, canShare)) return;
-      if (!_sameMarks(bookmarks, _host.bookmarks.value, (b) => b.toJson()) ||
-          !_sameMarks(highlights, _host.highlights.value, (h) => h.toJson())) {
-        _canShareMarks = null;
-      }
-    }
-
-    changes.addListener(marksChanged);
     try {
-      await shareBookmarksAndHighlights([snapshot], canShare: canShare);
+      while (canShare()) {
+        final waiting = pending();
+        if (waiting == null) break;
+        await waiting;
+      }
+      if (!canShare()) return;
+      final before = bookmarks.value;
+      final notes = highlights.value;
+      final snapshot = (bookName: name, bookAuthor: author, items: items());
+      final changes = Listenable.merge([bookmarks, highlights]);
+      void marksChanged() {
+        if (!identical(_canShareMarks, canShare)) return;
+        if (!_sameMarks(before, bookmarks.value, (b) => b.toJson()) ||
+            !_sameMarks(notes, highlights.value, (h) => h.toJson())) {
+          _canShareMarks = null;
+        }
+      }
+
+      changes.addListener(marksChanged);
+      try {
+        await shareBookmarksAndHighlights(
+          [snapshot],
+          canShare: canShare,
+          pendingUpdate: pending,
+        );
+      } finally {
+        changes.removeListener(marksChanged);
+      }
     } catch (error) {
       if (canShare()) _showNotice(failureMessage('匯出', error));
     } finally {
-      changes.removeListener(marksChanged);
       if (identical(_canShareMarks, canShare)) _canShareMarks = null;
     }
   }

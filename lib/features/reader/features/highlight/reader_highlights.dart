@@ -1,6 +1,6 @@
-import 'dart:async';
 import 'dart:convert';
 
+import 'package:drift/drift.dart' show TableUpdateQuery;
 import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -8,28 +8,32 @@ import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/book/chapter_alignment.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/features/reader/features/bookmark/reader_bookmarks.dart';
+import 'package:night_reader/features/reader/features/reader_marks.dart';
 import 'package:night_reader/features/reader/text_view/overlay/highlight_marks.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
 
 /// 閱讀器裡這本書的標註：照書名加作者讀出來，資料表一變就跟著更新，
 /// 正文上的底色、底線與目錄的標註分頁都看它（同 [ReaderBookmarks]）。
-class ReaderHighlights extends ValueNotifier<List<Highlight>> {
+class ReaderHighlights extends ReaderMarks<Highlight> {
   ReaderHighlights({
     required Book book,
     required HighlightDao? dao,
     required this._chapters,
   }) : _book = book,
-       _dao = dao,
-       super(const <Highlight>[]) {
-    _subscription = dao
-        ?.watchByBook(book.recordName, book.author)
-        .listen((items) => value = items);
+       _dao = dao {
+    if (dao != null) {
+      watch(
+        dao.attachedDatabase.tableUpdates(
+          TableUpdateQuery.onTable(dao.highlights),
+        ),
+        () => dao.watchByBook(book.recordName, book.author),
+      );
+    }
   }
 
   final Book _book;
   final HighlightDao? _dao;
   final List<BookChapter> Function() _chapters;
-  StreamSubscription<List<Highlight>>? _subscription;
 
   /// 正文上要畫的標註，章節序號已經對到這台的目錄。
   late final ValueNotifier<List<ReaderHighlightMark>> marks = ValueNotifier(
@@ -81,7 +85,7 @@ class ReaderHighlights extends ValueNotifier<List<Highlight>> {
     required ReaderLocation location,
     required String chapterTitle,
     required String quote,
-  }) async {
+  }) => edit(() async {
     final dao = _dao;
     if (dao == null || quote.isEmpty) return null;
     final latest = await dao.latest();
@@ -100,13 +104,14 @@ class ReaderHighlights extends ValueNotifier<List<Highlight>> {
         tocReversed: _book.getReverseToc(),
       ),
     );
-  }
+  });
 
   /// 換顏色或樣子、刪掉後復原：照原本的編號存回去。
-  Future<void> save(Highlight highlight) async => _dao?.upsertAll([highlight]);
+  Future<void> save(Highlight highlight) =>
+      edit(() async => _dao?.upsertAll([highlight]));
 
-  Future<void> remove(Highlight highlight) async =>
-      _dao?.deleteByIds([highlight.id]);
+  Future<void> remove(Highlight highlight) =>
+      edit(() async => _dao?.deleteByIds([highlight.id]));
 
   /// 標註在這台目錄（[chapters]）裡是第幾章（同書籤）。
   static int chapterIndexIn(
@@ -152,7 +157,6 @@ class ReaderHighlights extends ValueNotifier<List<Highlight>> {
 
   @override
   void dispose() {
-    unawaited(_subscription?.cancel());
     marks.dispose();
     super.dispose();
   }
