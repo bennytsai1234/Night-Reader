@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
@@ -26,6 +27,7 @@ import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/backup/export_book_service.dart';
 import 'package:night_reader/shared/layout/readable_width.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
+import 'package:night_reader/shared/widgets/lists/expandable_rows.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/features/source_manager/source_editor_page.dart';
 import 'package:night_reader/features/source_manager/source_debug_page.dart';
@@ -156,8 +158,11 @@ typedef _BookInfoShape = ({
 typedef _SkeletonShape = ({bool loading, Book? book});
 
 class _BookDetailPageState extends State<BookDetailPage>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   final ScrollController _scrollController = ScrollController();
+
+  /// 目錄分卷的展開與收起；哪些卷收著由 [BookDetailProvider] 記。
+  late final _volumeMotion = RowMotion<int>(vsync: this);
   final super_list.ListController _chapterListController =
       super_list.ListController();
   final GlobalKey _tocKey = GlobalKey();
@@ -217,6 +222,7 @@ class _BookDetailPageState extends State<BookDetailPage>
     _headerOpacity.dispose();
     _contentCovered.dispose();
     _locateCover.dispose();
+    _volumeMotion.dispose();
     _chapterListController.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -716,20 +722,78 @@ class _BookDetailPageState extends State<BookDetailPage>
             key: _tocListKey,
             listController: _chapterListController,
             delegate: SliverChildBuilderDelegate(
-              (ctx, i) => GroupedSliceItem(
-                index: i,
-                count: chapters.length,
-                child: _BookTocRow(
-                  row: i,
-                  onOpen: (chapter) => _openChapter(ctx, provider, chapter),
-                ),
-              ),
+              (ctx, i) => _tocSlice(ctx, provider, i),
               childCount: chapters.length,
             ),
           ),
         );
       },
     );
+  }
+
+  /// 目錄的第 [row] 列：正在展開或收起的卷，它的章照動畫露出一截。
+  Widget _tocSlice(BuildContext context, BookDetailProvider provider, int row) {
+    final count = provider.filteredChapters.length;
+    final position = provider.displayPositionAt(row);
+    final volume = provider.groupsVolumes
+        ? provider.tocVolumes.volumeOf(position)
+        : -1;
+    final head = provider.movingRowsOf(volume);
+    // 分卷自己：底下的章正在動、又是卡片最後一段時，圓角跟著下緣走。
+    final below = provider.movingRowsOf(position);
+    return _volumeMotion.reveal(
+      volume,
+      index: position - volume - 1,
+      head: head,
+      rounded: head != null && row + head >= count + position - volume - 1,
+      child: GroupedSliceItem(
+        index: row,
+        count: count,
+        tail: below != null && row + below == count - 1
+            ? _volumeMotion.tailOf(position)
+            : null,
+        child: _BookTocRow(
+          row: row,
+          volumeMotion: _volumeMotion,
+          onOpen: (chapter) => _openChapter(context, provider, chapter),
+          onToggleVolume: (title, position) =>
+              _toggleVolume(title, provider, position),
+        ),
+      ),
+    );
+  }
+
+  /// [title] 是分卷那一列。
+  void _toggleVolume(
+    BuildContext title,
+    BookDetailProvider provider,
+    int position,
+  ) {
+    final opening = provider.isVolumeCollapsed(position);
+    final chapters = provider.tocVolumes.countOf(position);
+    final head = math.min(chapters, RowMotion.headRows(context, title: title));
+    final moving = _volumeMotion.run(
+      context,
+      position,
+      opening: opening,
+      whole: () => head == chapters,
+      onDone: () {
+        if (!mounted || provider.movingRowsOf(position) == null) return;
+        final row = provider.filteredChapters.indexOf(
+          provider.allChapters[position],
+        );
+        if (!opening && row >= 0) {
+          RowMotion.forgetRows(
+            _chapterListController,
+            _scrollController,
+            first: row + 1,
+            count: head,
+          );
+        }
+        provider.finishVolume(position);
+      },
+    );
+    provider.toggleVolume(position, moving: moving ? head : null);
   }
 
   /// 點了目錄的一章：付費章節不開，只提示（ADR 0057）；從閱讀器開的詳情
@@ -1618,11 +1682,18 @@ class _BookDetailPageState extends State<BookDetailPage>
 
 /// 跟著進度只重建「目前這章」標記或遮名有變的列（ADR 0037）。
 class _BookTocRow extends StatelessWidget {
-  const _BookTocRow({required this.row, this.onOpen});
+  const _BookTocRow({
+    required this.row,
+    required this.volumeMotion,
+    required this.onOpen,
+    required this.onToggleVolume,
+  });
 
   /// 在 [BookDetailProvider.filteredChapters] 裡的第幾列。
   final int row;
-  final ValueChanged<BookChapter>? onOpen;
+  final RowMotion<int> volumeMotion;
+  final ValueChanged<BookChapter> onOpen;
+  final void Function(BuildContext title, int position) onToggleVolume;
 
   @override
   Widget build(BuildContext context) {
@@ -1634,8 +1705,14 @@ class _BookTocRow extends StatelessWidget {
         provider.book.chapterIndex == chapter.index,
         provider.hiddenTocTitle(position),
       ),
-      builder: (context, _, _) =>
-          bookTocRow(context, provider, row, onOpen: onOpen),
+      builder: (context, _, _) => bookTocRow(
+        context,
+        provider,
+        row,
+        onOpen: onOpen,
+        volumeMotion: volumeMotion,
+        onToggleVolume: onToggleVolume,
+      ),
     );
   }
 }

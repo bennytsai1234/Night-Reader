@@ -21,6 +21,7 @@ import 'package:night_reader/features/reader/features/menu/reader_tap_action.dar
 import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/widgets/book/chapter_scrollbar.dart';
+import 'package:super_sliver_list/super_sliver_list.dart';
 
 import '../support/app_harness.dart';
 import '../support/frame_drag.dart';
@@ -68,7 +69,7 @@ bool _menuHidden() => readerMenuAt(0);
 
 Finder get _drawerList => find.descendant(
   of: find.byType(ReaderChaptersDrawer),
-  matching: find.byType(ListView),
+  matching: find.byType(SuperListView),
 );
 
 /// 目錄完全滑到位（抽屜左緣貼齊畫面左緣）。
@@ -151,7 +152,7 @@ void main() {
       );
       await rest(tester);
 
-      final list = tester.widget<ListView>(_drawerList);
+      final list = tester.widget<SuperListView>(_drawerList);
       final listCentre = tester.getCenter(_drawerList);
       final fling = FrameDrag(
         tester,
@@ -194,7 +195,7 @@ void main() {
       await rest(tester);
 
       // 捲到跳過去的那一章，點它。
-      list.controller!.jumpTo((_jumpTarget - 4) * (list.itemExtent ?? 56.0));
+      list.controller!.jumpTo((_jumpTarget - 4) * 56.0);
       await settle(tester, const Duration(milliseconds: 300));
       final target = find.text('第$_jumpTarget章 書頁之間（$_jumpTarget）');
       expect(target, findsOneWidget, reason: '$round 目錄裡找不到目標章');

@@ -356,12 +356,12 @@ void main() {
     expect(find.byIcon(Icons.check_rounded), findsOneWidget);
 
     await tester.tap(find.text('第一卷 雨夜書鋪'));
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(find.text('第1章 開門'), findsOneWidget);
     expect(tapped, isEmpty, reason: '點分卷只收起或展開，不跳過去');
 
     await tester.tap(find.text('第二卷 夜讀'));
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(find.text('第3章 少年'), findsNothing);
 
     // 卷內的章往右縮一個字：比卷名的字往右。
@@ -399,14 +399,14 @@ void main() {
     await tester.pumpWidget(drawer());
 
     await tester.tap(find.text('第二卷'));
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(find.text('第2章'), findsNothing);
     current.value = 2;
     await tester.pump();
     expect(find.text('第2章'), findsOneWidget);
 
     await tester.tap(find.text('第一卷'));
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(find.text('第1章'), findsNothing);
     chapters = [...chapters, chapter('第3章')];
     await tester.pumpWidget(drawer());
