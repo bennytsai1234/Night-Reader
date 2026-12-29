@@ -35,6 +35,8 @@ class SwapSwitcher extends StatefulWidget {
     this.transition,
     this.alignment = Alignment.center,
     this.stretch = false,
+    this.resize = false,
+    this.decorative = false,
   });
 
   final Object? value;
@@ -50,6 +52,12 @@ class SwapSwitcher extends StatefulWidget {
 
   /// 外框只照現在這份的大小，退場的那份疊在同一塊、不撐開；寬度照外框。
   final bool stretch;
+
+  /// 高度跟著現在這份滑到位；沒給時一換就是新的高度。
+  final bool resize;
+
+  /// 只有外層接點擊、提供讀屏內容，這裡只換圖示或畫面。
+  final bool decorative;
 
   @override
   State<SwapSwitcher> createState() => _SwapSwitcherState();
@@ -67,7 +75,7 @@ class _SwapSwitcherState extends State<SwapSwitcher> {
   @override
   Widget build(BuildContext context) {
     final still = MediaQuery.disableAnimationsOf(context);
-    return AnimatedSwitcher(
+    final content = AnimatedSwitcher(
       duration: still ? Duration.zero : widget.duration,
       reverseDuration: still ? Duration.zero : widget.reverseDuration,
       switchInCurve: widget.inCurve,
@@ -79,27 +87,43 @@ class _SwapSwitcherState extends State<SwapSwitcher> {
       layoutBuilder: (current, previous) => Stack(
         alignment: widget.alignment,
         children: [
-          for (final gone in previous)
-            widget.stretch ? _layer(gone, gone: true) : gone,
-          if (current != null)
-            widget.stretch ? _layer(current, gone: false) : current,
+          for (final gone in previous) _layer(gone, gone: true),
+          if (current != null) _layer(current, gone: false),
         ],
       ),
       child: KeyedSubtree(key: ValueKey(_turn), child: widget.child),
     );
+    // 系統關閉動畫時不經過大小動畫：時長是 0 的大小動畫會在排版中又要求排版。
+    if (!widget.resize || still) return content;
+    return AnimatedSize(
+      duration: AppMotion.fade,
+      curve: AppMotion.menuCurve,
+      alignment: widget.alignment,
+      child: content,
+    );
   }
 
-  /// 現在這份與退場的那份包一樣的層：退場時原地沿用，不整份重建。
-  static Widget _layer(Widget child, {required bool gone}) => Positioned(
-    key: ValueKey(child.key),
-    left: gone ? 0 : null,
-    right: gone ? 0 : null,
-    top: gone ? 0 : null,
-    child: Align(
-      alignment: AlignmentDirectional.topStart,
-      widthFactor: gone ? null : 1,
-      heightFactor: 1,
-      child: child,
-    ),
-  );
+  /// 退場的那份原地沿用，只留畫面，不再接點擊或讓讀屏念出來。
+  Widget _layer(Widget child, {required bool gone}) {
+    final content = widget.decorative
+        ? child
+        : ExcludeSemantics(
+            key: child.key,
+            excluding: gone,
+            child: IgnorePointer(ignoring: gone, child: child),
+          );
+    if (!widget.stretch) return content;
+    return Positioned(
+      key: child.key,
+      left: gone ? 0 : null,
+      right: gone ? 0 : null,
+      top: gone ? 0 : null,
+      child: Align(
+        alignment: AlignmentDirectional.topStart,
+        widthFactor: gone ? null : 1,
+        heightFactor: 1,
+        child: content,
+      ),
+    );
+  }
 }

@@ -51,7 +51,16 @@ class AssistantPage extends StatefulWidget {
 
 class _AssistantPageState extends State<AssistantPage>
     with WidgetsBindingObserver {
+  final _conversation = AssistantConversationController();
   final _input = TextEditingController();
+  // 輸入框自己監聽文字和焦點，對話更新或送出鈕換狀態時沿用同一個框。
+  late final _field = GroupedTextFieldRow(
+    controller: _input,
+    hintText: '想做什麼',
+    keyboardType: TextInputType.multiline,
+    minLines: 1,
+    maxLines: 5,
+  );
   final _undo = UndoNotice();
   AssistantHistory? _history;
   AssistantSession? _session;
@@ -95,6 +104,7 @@ class _AssistantPageState extends State<AssistantPage>
     WidgetsBinding.instance.removeObserver(this);
     _history?.removeListener(_redraw);
     _session?.leave();
+    _conversation.dispose();
     _input.dispose();
     super.dispose();
   }
@@ -161,6 +171,7 @@ class _AssistantPageState extends State<AssistantPage>
   Future<void> _send() async {
     final text = _input.text.trim();
     if (_busy || text.isEmpty || _history == null) return;
+    _conversation.startSend();
     FocusScope.of(context).unfocus();
     setState(() => _busy = true);
     try {
@@ -182,6 +193,7 @@ class _AssistantPageState extends State<AssistantPage>
         ),
       );
       final count = session.history.turns.length;
+      var submitted = false;
       _sending = true;
       final result = await session.send(
         text,
@@ -191,9 +203,15 @@ class _AssistantPageState extends State<AssistantPage>
         handoff: _handoff,
         changed: () {
           if (!mounted) return;
-          if (session.history.turns.length > count &&
-              _input.text.trim() == text) {
-            _input.clear();
+          // 第一個通知在本次提問存好之後。開始執行和收到結果也會通知。
+          if (!submitted && session.history.turns.length > count) {
+            submitted = true;
+            if (_input.text.trim() == text) _input.clear();
+            if (pageRouteOf(context)?.isCurrent == true) {
+              _conversation.showLatest(
+                still: MediaQuery.disableAnimationsOf(context),
+              );
+            }
           }
           _redraw();
         },
@@ -307,19 +325,20 @@ class _AssistantPageState extends State<AssistantPage>
     final ready = _history != null;
     final canSend = !_busy && _input.text.trim().isNotEmpty;
     final pending = _session?.busy == true && _sending;
+    final header = GlassNavHeader(
+      title: '對話助手',
+      actions: [
+        GlassIconButton(
+          icon: Icons.delete_outline_rounded,
+          tooltip: '清除對話',
+          onPressed: _busy || (turns.isEmpty && !_failed) ? null : _clear,
+        ),
+      ],
+    );
     return Scaffold(
       extendBodyBehindAppBar: true,
       backgroundColor: AppChrome.of(context).groupedBackground,
-      appBar: GlassNavHeader(
-        title: '對話助手',
-        actions: [
-          GlassIconButton(
-            icon: Icons.delete_outline_rounded,
-            tooltip: '清除對話',
-            onPressed: _busy || (turns.isEmpty && !_failed) ? null : _clear,
-          ),
-        ],
-      ),
+      appBar: header,
       body: SwapSwitcher(
         value: (_failed, ready),
         child: _failed
@@ -330,6 +349,7 @@ class _AssistantPageState extends State<AssistantPage>
               )
             : ready
             ? AssistantConversation(
+                controller: _conversation,
                 turns: turns,
                 isRunning: _history!.isRunning,
               )
@@ -339,10 +359,13 @@ class _AssistantPageState extends State<AssistantPage>
           ? null
           : service == null && ready
           ? AssistantDock(
-              children: [GroupedRow(title: '設定 AI 服務', onTap: _settings)],
+              child: GroupedRow(title: '設定 AI 服務', onTap: _settings),
             )
           : AssistantComposer(
-              controller: _input,
+              headerHeight:
+                  MediaQuery.paddingOf(context).top +
+                  header.preferredSize.height,
+              field: _field,
               service: service == null ? null : aiFindServiceLabel(service),
               phase: !pending
                   ? ComposerPhase.idle
