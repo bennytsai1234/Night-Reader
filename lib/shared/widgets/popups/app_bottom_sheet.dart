@@ -9,6 +9,7 @@ import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/lists/paced_rows.dart';
 import 'package:night_reader/shared/widgets/popups/discard_changes_scope.dart';
 import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
@@ -112,12 +113,22 @@ class AppBottomSheet extends StatelessWidget {
                               background: chrome.groupedBackground,
                               children: children,
                             )
-                          : SingleChildScrollView(
-                              padding: _contentPadding,
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: GroupedListView.itemsOf(children),
+                          : PacedRows(
+                              unseen: isOpening,
+                              builder: (context, pace) => SingleChildScrollView(
+                                padding: _contentPadding,
+                                child: LayoutBuilder(
+                                  builder: (context, constraints) => Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: pace.items(
+                                      context,
+                                      GroupedListView.itemsOf(children),
+                                      constraints.maxWidth,
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
                     ),
@@ -128,6 +139,14 @@ class AppBottomSheet extends StatelessWidget {
       ),
     );
   }
+
+  /// 面板正要滑入的第一格：整個還在畫面下緣之外。
+  static bool isOpening(BuildContext context) =>
+      context
+          .findAncestorWidgetOfExactType<BottomSheet>()
+          ?.animationController
+          ?.value ==
+      0;
 
   /// 靜態便捷方法：顯示標準底欄
   static Future<T?> show<T>({
