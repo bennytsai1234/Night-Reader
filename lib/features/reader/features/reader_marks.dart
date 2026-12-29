@@ -13,6 +13,9 @@ abstract class ReaderMarks<T> extends ValueNotifier<List<T>> {
   Completer<void>? _writing;
   int _writes = 0;
   bool _checkAgain = false;
+  bool _readFailed = false;
+  bool get readFailed => _readFailed;
+  Future<void>? _retrying;
   int _updates = 0;
   Stream<List<T>> Function()? _load;
 
@@ -30,18 +33,24 @@ abstract class ReaderMarks<T> extends ValueNotifier<List<T>> {
       if (_reading != null) _checkAgain = true;
       _reading ??= Completer<void>();
     });
-    _items = load().listen(
-      _received,
-      onError: (Object _) {
-        _checkAgain = true;
-        _finishRead();
-      },
-    );
+    _items = load().listen(_received, onError: (Object _) => _failed());
+  }
+
+  void _failed() {
+    if (_load == null) return;
+    _checkAgain = true;
+    _finishRead();
+    if (_readFailed) return;
+    _readFailed = true;
+    notifyListeners();
   }
 
   void _received(List<T> items) {
+    final recovered = _readFailed && value == items;
+    _readFailed = false;
     value = items;
     _finishRead();
+    if (recovered) notifyListeners();
   }
 
   void _finishRead() {
@@ -68,16 +77,36 @@ abstract class ReaderMarks<T> extends ValueNotifier<List<T>> {
   Future<void>? pendingUpdate() {
     if (_writing != null) return _writing!.future;
     if (_reading != null) return _reading!.future;
-    if (!_checkAgain) return null;
+    if (_retrying != null) return _retrying;
+    if (!_checkAgain || _load == null) return null;
     return _retry();
   }
 
-  Future<void> _retry() async {
+  /// 分頁與匯出共用一次重試。畫面讀不到時保留重試按鈕；匯出仍要收到錯誤，
+  /// 不能拿上一次的資料繼續分享。
+  Future<void> retryRead() async {
+    if (!_readFailed || _load == null) return;
+    try {
+      await _retry();
+    } catch (_) {
+      // _reload 已經通知畫面。
+    }
+  }
+
+  Future<void> _retry() =>
+      _retrying ??= _reload().whenComplete(() => _retrying = null);
+
+  Future<void> _reload() async {
     final updates = _updates;
-    final items = await _load!().first;
-    if (_load == null || updates != _updates) return;
-    _checkAgain = false;
-    _received(items);
+    try {
+      final items = await _load!().first;
+      if (_load == null || updates != _updates) return;
+      _checkAgain = false;
+      _received(items);
+    } catch (_) {
+      if (updates == _updates) _failed();
+      rethrow;
+    }
   }
 
   @override

@@ -35,6 +35,29 @@ void main() {
     await results.close();
   });
 
+  test('原頁重試與匯出同時讀只查一次，確認空白才能顯示沒有資料', () async {
+    final results = StreamController<List<int>>(sync: true);
+    final retry = Completer<List<int>>();
+    var reads = 0;
+    final marks = _Marks(
+      const Stream.empty(),
+      () => ++reads == 1 ? results.stream : Stream.fromFuture(retry.future),
+    );
+    addTearDown(marks.dispose);
+    results.addError(StateError('讀不到'));
+    expect(marks.readFailed, isTrue);
+    final first = marks.retryRead();
+    final export = marks.pendingUpdate();
+    expect(export, isNotNull);
+    retry.complete([]);
+    await first;
+    await export;
+    expect(reads, 2);
+    expect(marks.value, isEmpty);
+    expect(marks.readFailed, isFalse);
+    await results.close();
+  });
+
   test('監看讀取錯誤不沿用舊資料，仍可重試', () async {
     final results = StreamController<List<int>>(sync: true);
     var reads = 0;
