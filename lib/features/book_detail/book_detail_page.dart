@@ -367,6 +367,8 @@ class _BookDetailPageState extends State<BookDetailPage>
         final padding = MediaQuery.paddingOf(context);
         return SliverToBoxAdapter(
           child: Stack(
+            // 預覽沒有動作列時，短書名與封面仍在內容欄中央。
+            fit: StackFit.passthrough,
             // 封面氛圍照整個畫面寬，伸出內容欄。
             clipBehavior: Clip.none,
             children: [
