@@ -12,6 +12,7 @@ import 'package:night_reader/core/network/network_service.dart';
 import 'package:night_reader/core/source_check/source_check_isolate.dart';
 import 'package:night_reader/core/source_check/source_checker.dart';
 
+import '../../features/comic_reader/comic_test_pages.dart';
 import '../../test_helper.dart';
 
 /// 搜尋、詳情、目錄照 [toc] 給；正文照讀書時的路（[BookSourceService.
@@ -88,7 +89,10 @@ void main() {
       final path = request.uri.path;
       final match = RegExp(r'^/([cfm])/(\d+)(_2)?\.html$').firstMatch(path);
       request.response.headers.contentType = ContentType.html;
-      if (path.startsWith('/r/')) {
+      if (path.startsWith('/img/')) {
+        request.response.headers.contentType = ContentType('image', 'png');
+        request.response.add(stripedPng(2, 2, 0, 0));
+      } else if (path.startsWith('/r/')) {
         request.response
           ..statusCode = HttpStatus.found
           ..headers.set(

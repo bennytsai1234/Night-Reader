@@ -152,8 +152,20 @@ Future<SourceCheckIsolateHandle> spawnSourceCheck(
     complete();
   }
 
-  void finish(SourceCheckIsolateResult? result) =>
+  void finish(SourceCheckIsolateResult result) =>
       end(() => completer.complete(result));
+
+  /// 還沒做完就不要了（逾時、停止校驗）：結果立刻交回，先叫 worker 斷開手上
+  /// 的請求再結束它。直接結束的話，連線要等系統回收才關，網站照樣一直送。
+  void abandon() {
+    if (completer.isCompleted) return;
+    timer?.cancel();
+    stop.cancel();
+    completer.complete(null);
+    final stopping = worker;
+    if (stopping == null) return;
+    Timer(_disconnectGrace, () => stopping.kill(StateError('書源校驗已結束')));
+  }
 
   void fail(Object error, StackTrace stack) =>
       end(() => completer.completeError(SourceCheckBroken(error), stack));
@@ -172,16 +184,17 @@ Future<SourceCheckIsolateHandle> spawnSourceCheck(
       worker!.kill(StateError('書源校驗已結束'));
       return;
     }
-    timer = Timer(timeout, () => finish(null));
+    timer = Timer(timeout, abandon);
     try {
       final map = await worker!.run(
         _checkTask(source.toJson(), config.toMap(), secrets),
+        cancelToken: stop,
       );
       finish(SourceCheckIsolateResult.fromMap(map));
     } on RuleJsResourceLimitException {
       // 書源的程式停不下來，worker 被換掉（[SourceWorker.run]）：是這個書源
       // 太久，和 [timeout] 到了一樣。
-      finish(null);
+      abandon();
     } catch (error, stack) {
       // 記成錯誤（App 日誌；App 沒有閃退，不寫崩潰日誌）；結束 worker 的那
       // 一次不算。
@@ -193,11 +206,12 @@ Future<SourceCheckIsolateHandle> spawnSourceCheck(
   }
 
   unawaited(run());
-  return SourceCheckIsolateHandle(
-    result: completer.future,
-    abort: () => finish(null),
-  );
+  return SourceCheckIsolateHandle(result: completer.future, abort: abandon);
 }
+
+/// 不要的校驗留多久給 worker 斷開請求；書源程式還在跑、收不到通知的，到了
+/// 就直接結束。
+const Duration _disconnectGrace = Duration(milliseconds: 200);
 
 Future<SourceWorker> _openWorker(CancelToken stop) => SourceWorker.spawn(
   debugName: 'SourceCheck',

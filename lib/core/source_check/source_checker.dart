@@ -1,13 +1,16 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
+import 'package:night_reader/core/comic/comic_chapter_download.dart';
 import 'package:night_reader/core/constant/source_type.dart';
 import 'package:night_reader/core/engine/explore_url_parser.dart';
 import 'package:night_reader/core/engine/js/rule_js_budget.dart';
+import 'package:night_reader/core/engine/source_isolate/source_isolate.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/network/error_text.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -74,10 +77,20 @@ class SourceChecker {
     required this._config,
     BookSourceService? service,
     Future<bool> Function()? networkCheck,
+    this._fetchImage = ComicChapterDownload.fetchImage,
     Set<String> secrets = const {},
   }) : _secrets = {...secrets},
        _service = service ?? BookSourceService(),
        _networkCheck = networkCheck ?? networkReachable;
+
+  /// 抓漫畫的一張圖，和漫畫閱讀器同一條路（[ComicChapterDownload.fetchImage]）。
+  final Future<Uint8List> Function(
+    BookSource source,
+    Book book,
+    String url, {
+    CancelToken? cancelToken,
+  })
+  _fetchImage;
 
   /// 網路本身通不通（[networkReachable]）。
   final Future<bool> Function() _networkCheck;
@@ -176,7 +189,7 @@ class SourceChecker {
   // ── Search ──────────────────────────────────────────────────────
 
   Future<void> _runSearchCheck(List<CheckIssue> issues) async {
-    final searchWord = _source.getCheckKeyword(_config.keyword);
+    var searchWord = _source.getCheckKeyword(_config.keyword);
     final searchUrl = _source.searchUrl?.trim() ?? '';
     if (searchUrl.isEmpty) {
       _recordIssue(
@@ -192,11 +205,15 @@ class SourceChecker {
 
     _log('  ◇ 測試搜尋: $searchWord');
     try {
-      final searchResults = await _fetch(
-        '搜尋「$searchWord」',
-        (_) => _service.searchBooks(_source, searchWord),
-        cameBackEmpty: (results) => results.isEmpty,
-      );
+      var searchResults = await _searchFor(searchWord);
+      if (searchResults.isEmpty) {
+        final requestStart = _stageRequestStart;
+        if (await _searchOwnBook(searchWord) case final found?) {
+          (:searchWord, :searchResults) = found;
+        } else {
+          _stageRequestStart = requestStart;
+        }
+      }
 
       if (searchResults.isEmpty) {
         _recordIssue(
@@ -244,6 +261,40 @@ class SourceChecker {
       await _checkSearchedBooks(searchResults, issues);
     } catch (e) {
       _recordFailure(issues, stage: 'search', error: e, mode: CheckMode.search);
+    }
+  }
+
+  Future<List<SearchBook>> _searchFor(String word) => _fetch(
+    '搜尋「$word」',
+    (_) => _service.searchBooks(_source, word),
+    cameBackEmpty: (results) => results.isEmpty,
+  );
+
+  /// 搜 [emptyWord] 沒有結果時，從書源自己的發現頁拿一本書，用書名再搜一次：
+  /// 校驗關鍵字在這個站上可能剛好沒有，不代表搜尋壞了。沒有發現頁、發現頁
+  /// 出錯或沒有書、再搜出錯或仍沒有是 null，照原本搜不到處理。
+  Future<({String searchWord, List<SearchBook> searchResults})?> _searchOwnBook(
+    String emptyWord,
+  ) async {
+    final exploreUrl = _source.exploreUrl?.trim() ?? '';
+    if (exploreUrl.isEmpty) return null;
+    _log('  ◇ 搜「$emptyWord」沒有結果，改搜發現頁上的書');
+    try {
+      final entry = await _discoveryEntry(exploreUrl);
+      if (entry == null) return null;
+      final title = (await _discoveredBooks(entry))
+          .map((book) => book.name.trim())
+          .where((name) => name.isNotEmpty && name != emptyWord)
+          .firstOrNull;
+      if (title == null) return null;
+      _log('  ◇ 測試搜尋: $title');
+      final results = await _searchFor(title);
+      return results.isEmpty
+          ? null
+          : (searchWord: title, searchResults: results);
+    } catch (e) {
+      _log('  ≡ 發現頁上的書也搜不到: ${compactCheckMessage(errorText(e))}');
+      return null;
     }
   }
 
@@ -334,21 +385,8 @@ class SourceChecker {
 
     _log('  ◇ 解析發現規則');
     try {
-      final kinds = await _fetch(
-        '發現',
-        (_) => ExploreUrlParser.parseAsync(exploreUrl, source: _source),
-      );
-
-      String? targetUrl;
-      for (final kind in kinds) {
-        final candidate = kind.url?.trim();
-        if (candidate == null || candidate.isEmpty) continue;
-        if (kind.title.startsWith('ERROR:')) continue;
-        targetUrl = candidate;
-        break;
-      }
-
-      if (targetUrl == null || targetUrl.isEmpty) {
+      final targetUrl = await _discoveryEntry(exploreUrl);
+      if (targetUrl == null) {
         _recordIssue(
           issues,
           const CheckIssue(
@@ -361,11 +399,7 @@ class SourceChecker {
       }
 
       _log('  ◇ 測試發現: $targetUrl');
-      final books = await _fetch(
-        '發現',
-        (_) => _service.exploreBooks(_source, targetUrl!),
-        cameBackEmpty: (books) => books.isEmpty,
-      );
+      final books = await _discoveredBooks(targetUrl);
 
       if (books.isEmpty) {
         _recordIssue(
@@ -398,6 +432,34 @@ class SourceChecker {
       );
     }
   }
+
+  /// 發現規則的第一個可用入口；沒有是 null。
+  Future<String?> _discoveryEntry(String exploreUrl) async {
+    final kinds = await _fetch(
+      '發現',
+      (_) => ExploreUrlParser.parseAsync(exploreUrl, source: _source),
+    );
+    for (final kind in kinds) {
+      final candidate = kind.url?.trim();
+      if (candidate == null || candidate.isEmpty) continue;
+      if (kind.title.startsWith('ERROR:')) continue;
+      return candidate;
+    }
+    return null;
+  }
+
+  /// 發現入口 [url] 的書。搜尋校驗已經抓到過（[_searchOwnBook]）就沿用，同一
+  /// 頁不抓兩次。
+  Future<List<SearchBook>> _discoveredBooks(String url) async {
+    if (_discovered.isNotEmpty) return _discovered;
+    return _discovered = await _fetch(
+      '發現',
+      (_) => _service.exploreBooks(_source, url),
+      cameBackEmpty: (books) => books.isEmpty,
+    );
+  }
+
+  List<SearchBook> _discovered = const [];
 
   // ── Book flow ────────────────────────────────────────────────────
 
@@ -560,6 +622,11 @@ class SourceChecker {
       issues: issues,
     );
     if (head == null) return;
+    if (_kindShownBy(head.content, book) == BookSourceKind.comic &&
+        !_isAggregate &&
+        !await _pictureOpens(book, head, mode: mode, issues: issues)) {
+      return;
+    }
     // 一章一章抓：同時抓時，往後試的那一章可能被別的抽樣佔走，共用的
     // 「這一段的請求從哪開始」也會讓診斷列出別章的請求（程式審查）。
     final taken = <String>{head.chapter.url};
@@ -578,7 +645,69 @@ class SourceChecker {
       if (sample == null) return;
       later.add(sample);
     }
-    _checkRepeatedText([head, ...later], mode: mode, issues: issues);
+    _checkRepeatedText(book, [head, ...later], mode: mode, issues: issues);
+  }
+
+  /// 漫畫正文抓到的只是網址，圖打不開照樣看不了（防盜連、解密程式壞了）：
+  /// 抓第 1 章的一張圖，和漫畫閱讀器同一條路（[_fetchImage]：標頭、Cookie、
+  /// 限流、`imageDecode`，確認真的是圖）。打不開時換同一章的另一張，兩張都
+  /// 不行才記下問題。抓到的圖不留。
+  Future<bool> _pictureOpens(
+    Book book,
+    ({BookChapter chapter, String content}) sample, {
+    required CheckMode mode,
+    required List<CheckIssue> issues,
+  }) async {
+    final requestStart = _requests.lines.length;
+    Object? failure;
+    final urls = comicImageUrls(sample.content).toSet().take(2).toList();
+    for (final url in urls) {
+      _log(
+        '  ◇ 測試${mode.label}圖片: ${compactChapterTitle(sample.chapter.title)}',
+      );
+      // 逾時就不等了，請求也跟著停，不在背後繼續收圖。
+      final stop = CancelToken();
+      unawaited(
+        currentSourceCancelToken?.whenCancel.then((_) => stop.cancel()),
+      );
+      try {
+        await _fetch<void>(
+          '${mode.label}圖片',
+          (_) => _fetchImage(_source, book, url, cancelToken: stop),
+          // 換一張就是再試一次，不每張各自重試。
+          retry: urls.length == 1,
+        );
+        return true;
+      } catch (e) {
+        // 「不是圖」的原文接著整個網址（可能是內嵌的圖），網址裡的字會被認成
+        // 網站擋下或逾時；是哪個網址看請求紀錄。
+        failure = e is FormatException ? ParsingException('網站回的不是圖') : e;
+        _log('  ≡ 圖片打不開: ${compactCheckMessage(errorText(failure))}');
+      } finally {
+        stop.cancel();
+      }
+    }
+    if (failure == null) return true;
+    _stageRequestStart = requestStart;
+    final issue = issueFromException(
+      stage: checkStage(mode, 'content'),
+      error: failure,
+      mode: mode,
+      networkDown: _networkDown == true,
+    );
+    _recordIssue(
+      issues,
+      CheckIssue(
+        stage: issue.stage,
+        message:
+            '${mode == CheckMode.search ? '' : '發現書籍'}'
+            '${compactChapterTitle(sample.chapter.title)}的圖片打不開：'
+            '${issue.message}',
+        health: issue.health,
+      ),
+      error: failure,
+    );
+    return false;
   }
 
   Future<({BookChapter chapter, String content})?> _probeHead(
@@ -747,13 +876,22 @@ class SourceChecker {
   /// 真正的章節兩章不會一半以上一樣，作者的話這類固定文字只佔一小段；只比
   /// 文字，圖與音訊網址不比。
   void _checkRepeatedText(
+    Book book,
     List<({BookChapter chapter, String content})> samples, {
     required CheckMode mode,
     required List<CheckIssue> issues,
   }) {
     for (var i = 0; i < samples.length; i++) {
       for (var j = i + 1; j < samples.length; j++) {
-        final shared = sharedSentences(samples[i].content, samples[j].content);
+        final comic = [samples[i], samples[j]].every(
+          (sample) =>
+              _kindShownBy(sample.content, book) == BookSourceKind.comic,
+        );
+        final shared = sharedSentences(
+          samples[i].content,
+          samples[j].content,
+          comic: comic,
+        );
         if (shared == null) continue;
         for (final sample in [samples[i], samples[j]]) {
           final text = flatText(hideCollectedSecrets(sample.content));
@@ -764,7 +902,7 @@ class SourceChecker {
         }
         _recordIssue(
           issues,
-          repeatedTextIssue(samples[i], samples[j], shared, mode),
+          repeatedTextIssue(samples[i], samples[j], shared, mode, comic: comic),
         );
         return;
       }
@@ -803,6 +941,10 @@ class SourceChecker {
   /// 失敗或結果是空的（[cameBackEmpty]），就隔一秒再試一次：網站偶爾回一次
   /// 空白不會讓書源被隔離。重試時 [fetch] 拿到 true，不沿用存著的頁面。
   ///
+  /// 一個請求自己逾時（連線、等回應各 15 秒）也重試：整段還沒到時限，只是
+  /// 那一次沒回。2026-12-29 整批校驗有 10 個書源只因一個請求沒回就標成逾時。
+  /// 重試的那次從頭算這一段的時限。[retry] 是 false 時只抓一次。
+  ///
   /// 整段超過設定的時間不重試（慢的網站再試多半一樣慢）；被網站擋下、要登入
   /// 或要驗證也不重試。網站好好回了內容、規則自己解析不出來，也不重試。
   /// 書源程式也不超過這一段的時間（[RuleJsBudget.limitStage]），碰到上限
@@ -815,6 +957,7 @@ class SourceChecker {
     Future<T> Function(bool retrying) fetch, {
     bool Function(T result)? cameBackEmpty,
     int? falteredSince,
+    bool retry = true,
   }) async {
     _stageRequestStart = _requests.lines.length;
     final transientBefore = falteredSince ?? _requests.transientResponses;
@@ -848,7 +991,9 @@ class SourceChecker {
       _log('  ↻ $label網站回了空白或錯誤，重試一次');
     } catch (e) {
       if (hostNotFound(e)) _networkDown ??= !await _networkCheck();
-      if (_neverRetried(e) || !(_looksTransient(e) || siteFaltered())) {
+      if (!retry ||
+          _neverRetried(e) ||
+          !(_looksTransient(e) || siteFaltered())) {
         rethrow;
       }
       _log('  ↻ $label暫時失敗，重試一次: ${compactCheckMessage(errorText(e))}');
@@ -918,10 +1063,17 @@ class SourceChecker {
     );
     if (requests.isNotEmpty) {
       buffer.writeln('這一段的請求與回應:');
-      requests.forEach(buffer.writeln);
+      requests.map(_withoutBinary).forEach(buffer.writeln);
     }
     return buffer.toString().trimRight();
   }
+
+  /// 加密的圖這類回應硬解成文字是亂碼：只留網址、狀態與大小。
+  static String _withoutBinary(String line) =>
+      _binary.hasMatch(line) ? line.replaceFirst(_afterSize, '，不是文字') : line;
+
+  static final RegExp _binary = RegExp(r'[\x00-\x08\x0E-\x1F\uFFFD]');
+  static final RegExp _afterSize = RegExp(r'(?<=位元組)：[\s\S]*$');
 
   void _log(String msg) => _logs.add(msg);
 
@@ -958,11 +1110,16 @@ Future<bool> networkReachable() async {
   return false;
 }
 
-/// 本身就是再試一次多半就好的網路錯誤：連線中途斷掉、網站一時忙碌（429、
-/// 5xx）。逾時、憑證錯誤、被網站擋下都不算。經過網路層送出的請求另外由
+/// 本身就是再試一次多半就好的網路錯誤：連線中途斷掉、一個請求逾時、網站
+/// 一時忙碌（429、5xx）。整段逾時、憑證錯誤、被網站擋下都不算。經過網路層送出的請求另外由
 /// [RequestLog.transientResponses] 認出（規則 JS 自己抓的 503 這類也算）。
 bool _looksTransient(Object error) => switch (error) {
-  DioException(type: DioExceptionType.connectionError) => true,
+  DioException(
+    type: DioExceptionType.connectionError ||
+        DioExceptionType.connectionTimeout ||
+        DioExceptionType.receiveTimeout,
+  ) =>
+    true,
   DioException(type: DioExceptionType.badResponse, :final response) =>
     response?.statusCode == 429 || (response?.statusCode ?? 0) >= 500,
   DioException(type: DioExceptionType.unknown, error: IOException()) => true,
