@@ -940,21 +940,21 @@ class _TaskControlButton extends StatelessWidget
   /// null 時灰掉、點了沒反應。
   final VoidCallback? onPressed;
 
-  static const double _circle = 34;
+  static const double _circle = 32;
 
-  /// 點擊範圍裡置中的圓鈕一塊。
+  /// 點擊範圍裡靠右的圓鈕一塊。
   @override
   GroupedItemShape skeletonShape(
     BuildContext context, {
     required double width,
   }) {
-    const inset = (AppGlass.buttonSize - _circle) / 2;
+    const inset = AppGlass.buttonSize - _circle;
     return GroupedItemShape(
       AppGlass.buttonSize,
       width: AppGlass.buttonSize,
       marks: [
         SkeletonShape(
-          const Rect.fromLTWH(inset, inset, _circle, _circle),
+          const Rect.fromLTWH(inset, inset / 2, _circle, _circle),
           radius: BorderRadius.circular(_circle / 2),
         ),
       ],
@@ -983,13 +983,14 @@ class _TaskControlButton extends StatelessWidget
         onTap: onPressed,
         child: PressScale(
           onTap: onPressed,
-          // 命中區放大到 44（設計系統的圓形按鈕尺寸），圓鈕維持 34 置中；
-          // 點偏一點不會打開整列的選單。
+          // 命中區放大到 44（設計系統的圓形按鈕尺寸），圓鈕 32 靠右貼著
+          // 列的內距；點偏一點不會打開整列的選單。
           child: DisabledDim(
             disabled: onPressed == null,
             child: SizedBox.square(
               dimension: AppGlass.buttonSize,
-              child: Center(
+              child: Align(
+                alignment: AlignmentDirectional.centerEnd,
                 child: Container(
                   width: _circle,
                   height: _circle,

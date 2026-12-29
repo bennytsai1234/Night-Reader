@@ -21,16 +21,17 @@ class SleepTimerSection extends StatelessWidget implements GroupedSkeletonItem {
 
   final SleepTimer timer;
 
-  /// 面板裡放定時的那張卡片。最後一列（自訂分鐘）的步進鈕四周自己留了點擊
-  /// 範圍，底下只補到看得到的鈕離卡片下緣和第一排離上緣一樣遠。
+  /// 面板裡放定時的那張卡片。最後一列的控件四周自己留了點擊範圍，底下只
+  /// 補到「自訂」離卡片下緣和第一排離上緣一樣遠。
   static GroupedSection card(SleepTimer timer) => GroupedSection(
     children: [
       GroupedContent(
-        padding: const EdgeInsets.fromLTRB(
+        padding: EdgeInsets.fromLTRB(
           AppGrouped.rowPadding,
           AppGrouped.rowPadding,
           AppGrouped.rowPadding,
-          AppGrouped.rowPadding - NumberStepperRow.controlInset,
+          AppGrouped.rowPadding -
+              NumberStepperRow.insetOf(GlassSegmented.trackHeight),
         ),
         child: SleepTimerSection(timer: timer),
       ),

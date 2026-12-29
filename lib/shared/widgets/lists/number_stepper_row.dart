@@ -9,6 +9,8 @@ import 'package:night_reader/shared/theme/app_haptics.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/context_ext.dart';
+import 'package:night_reader/shared/widgets/hit_slop.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_section.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
@@ -25,9 +27,15 @@ import 'package:night_reader/core/chinese/ui_language.dart';
 /// 所有輸出值都會對齊 `min + n * step` 的格點並限制在 `[min, max]` 內，
 /// 呼叫端不會收到拖動條那種任意小數。
 ///
-/// 本身不帶左右內距、高度約為分組清單單行列（44）；放進分組卡片時以
-/// `GroupedContent` 提供列內距。
-class NumberStepperRow extends StatefulWidget implements GroupedSkeletonItem {
+/// 本身不帶左右內距、高度是帶控制元件的列（48）；放進分組卡片時以
+/// `GroupedContent` 提供列內距。看得到的步進鈕與數值膠囊高 32，「＋」的右緣
+/// 就是這一列的右緣；點擊範圍上下左右都補到 44（左右超出的部分要卡片的內距
+/// 接得住）。
+///
+/// 數值膠囊的寬度照 [min]–[max] 裡最寬的字定，加減時不左右晃；一般字級下每
+/// 一列都是 64，幾列上下對齊。
+class NumberStepperRow extends StatefulWidget
+    implements GroupedControlRow, GroupedSkeletonItem {
   const NumberStepperRow({
     super.key,
     required this.label,
@@ -75,9 +83,10 @@ class NumberStepperRow extends StatefulWidget implements GroupedSkeletonItem {
   /// 數值剛好是整數時不寫小數（18、18.5），而不是固定 [fractionDigits] 位。
   final bool trimZeroFraction;
 
-  /// 看得到的鈕離這一列上下緣多遠（列的內距加上鈕四周的點擊範圍）。
-  static const double controlInset =
-      _kRowPadding + (_kStepperTapTarget - _kStepperControlHeight) / 2;
+  /// 這一列裡 [height] 高的控件離列的上下緣多遠（列的內距加上控件上下的
+  /// 點擊範圍）。
+  static double insetOf(double height) =>
+      _kRowPadding + (_kStepperTapTarget - height) / 2;
 
   /// 標題與數值的字樣；骨架照同一份量高度。
   static final TextStyle _labelStyle = AppTextStyles.bodyBase.copyWith(
@@ -92,20 +101,46 @@ class NumberStepperRow extends StatefulWidget implements GroupedSkeletonItem {
 
   String displayTextOf(double value) => withUnit(_format(value), unit);
 
-  // 有對齊需求的列保留最長數字的寬度，窄螢幕仍留兩個觸控寬給列首。
-  double? _alignedWidth(BuildContext context, double width) {
-    final sample = valueWidthSample;
-    if (sample == null) return null;
-    final ideal =
-        GroupedItemShape.textSize(
-          context,
-          sample,
-          style: _valueStyle,
-          maxWidth: double.infinity,
-        ).width.ceilToDouble() +
-        _kValuePadding * 2;
-    final available = width - 4 * _kStepperTapTarget - 2 * _kValueMargin;
-    return math.max(_kValueMinWidth, math.min(ideal, available));
+  /// 放得下 [text] 的膠囊寬。
+  double _capsuleWidthFor(BuildContext context, String text) =>
+      GroupedItemShape.textSize(
+        context,
+        text,
+        style: _valueStyle,
+        maxWidth: double.infinity,
+      ).width.ceilToDouble() +
+      _kValuePadding * 2;
+
+  /// 放在 [width] 寬裡的數值膠囊寬。有對齊需求的列（[valueWidthSample]）保留
+  /// 那段字的寬度，窄螢幕仍留兩個觸控寬給列首。其他列的基本寬 64 跟著系統
+  /// 字級放大，再照範圍兩端的字撐開，同一列加減時寬度不變；最寬到兩顆鈕之外
+  /// 還留兩個字給標題。兩種列放不下的字都縮小。
+  double _valueWidth(BuildContext context, double width) {
+    final available = math.max(
+      _kValueMinWidth,
+      width - 4 * _kStepperTapTarget - 2 * _kValueMargin,
+    );
+    if (valueWidthSample case final sample?) {
+      final ideal = _capsuleWidthFor(context, sample);
+      return math.max(_kValueMinWidth, math.min(ideal, available));
+    }
+    final fontSize = _valueStyle.fontSize!;
+    final scaled =
+        MediaQuery.textScalerOf(context).scale(fontSize) /
+        fontSize *
+        _kValueMinWidth;
+    var result = math.max(_kValueMinWidth, math.min(scaled, available));
+    // 兩端各退一步：小數只在非整數時寫出來的（18.5），最寬的字不在兩端。
+    for (final sample in [min, math.min(max, min + step), max - step, max]) {
+      result = math.max(
+        result,
+        _capsuleWidthFor(context, displayTextOf(snap(sample, min, max, step))),
+      );
+    }
+    final labelMin =
+        MediaQuery.textScalerOf(context).scale(_labelStyle.fontSize!) * 2;
+    final most = width - 2 * _kStepperTapTarget - labelMin;
+    return math.min(result, math.max(_kValueMinWidth, most));
   }
 
   String _format(double value) {
@@ -117,27 +152,32 @@ class NumberStepperRow extends StatefulWidget implements GroupedSkeletonItem {
   }
 
   /// 一列放在 [width] 寬裡的骨架：標題照可用寬度排，「－」、數值膠囊與
-  /// 「＋」和 build 裡一樣大；步進鈕的點擊範圍、數值鈕與標題取最高，再加
-  /// 上下內距，整列垂直置中。字大時標題會換行、數值鈕會變寬變高。
+  /// 「＋」和 build 裡一樣大，「＋」貼著右緣；標題、步進鈕的點擊範圍與數值
+  /// 膠囊取最高，再加上下內距，整列垂直置中。字大時標題會換行、膠囊會變寬
+  /// 變高。
   @override
   GroupedItemShape skeletonShape(
     BuildContext context, {
     required double width,
   }) {
-    final value = GroupedItemShape.text(
-      context,
-      displayText,
-      style: _valueStyle,
-      width: double.infinity,
-    );
-    final valueWidth =
-        _alignedWidth(context, width) ??
-        math.max(_kValueMinWidth, value.width! + _kValuePadding * 2);
-    final valueHeight = valueWidthSample == null
-        ? math.max(_kStepperControlHeight, value.height)
-        : _kStepperControlHeight;
+    final valueWidth = _valueWidth(context, width);
+    var valueHeight = _kStepperControlHeight;
+    if (valueWidthSample == null) {
+      final text = GroupedItemShape.textSize(
+        context,
+        displayText,
+        style: _valueStyle,
+        maxWidth: double.infinity,
+      );
+      // 放不下的字縮小，高度跟著縮。
+      final shrink = math.min(
+        1.0,
+        (valueWidth - _kValuePadding * 2) / text.width,
+      );
+      valueHeight = math.max(_kStepperControlHeight, text.height * shrink);
+    }
     final labelWidth =
-        width - _kStepperTapTarget * 2 - valueWidth - _kValueMargin * 2;
+        width - _kStepperControlHeight * 2 - valueWidth - _kValueMargin * 2;
     final label = switch (leading) {
       final widget? => GroupedItemShape.of(
         widget,
@@ -151,17 +191,22 @@ class NumberStepperRow extends StatefulWidget implements GroupedSkeletonItem {
         width: labelWidth,
       ),
     };
+    final labelBlock = leading == null
+        ? label.height + _kLabelPadding * 2
+        : label.height;
     final row = math.max(
       _kStepperTapTarget,
-      math.max(label.height, valueHeight),
+      math.max(labelBlock, valueHeight + _kRowPadding * 2),
     );
     final centre = _kRowPadding + row / 2;
-    final valueRight = width - _kStepperTapTarget - _kValueMargin;
+    final valueRight = width - _kStepperControlHeight - _kValueMargin;
     final valueLeft = valueRight - valueWidth;
-    SkeletonShape circle(double x) => SkeletonShape(
-      Rect.fromCircle(
-        center: Offset(x, centre),
-        radius: _kStepperControlHeight / 2,
+    SkeletonShape circle(double left) => SkeletonShape(
+      Rect.fromLTWH(
+        left,
+        centre - _kStepperControlHeight / 2,
+        _kStepperControlHeight,
+        _kStepperControlHeight,
       ),
       radius: BorderRadius.circular(_kStepperControlHeight / 2),
     );
@@ -169,7 +214,7 @@ class NumberStepperRow extends StatefulWidget implements GroupedSkeletonItem {
       row + _kRowPadding * 2,
       marks: [
         ...label.marksAt(Offset(0, centre - label.height / 2)),
-        circle(valueLeft - _kValueMargin - _kStepperTapTarget / 2),
+        circle(valueLeft - _kValueMargin - _kStepperControlHeight),
         SkeletonShape(
           Rect.fromLTRB(
             valueLeft,
@@ -179,7 +224,7 @@ class NumberStepperRow extends StatefulWidget implements GroupedSkeletonItem {
           ),
           radius: AppRadius.pillShape,
         ),
-        circle(width - _kStepperTapTarget / 2),
+        circle(width - _kStepperControlHeight),
       ],
     );
   }
@@ -322,15 +367,12 @@ class _NumberStepperRowState extends State<NumberStepperRow> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (widget.valueWidthSample == null) return _row(context, null);
-    return LayoutBuilder(
-      builder: (context, box) =>
-          _row(context, widget._alignedWidth(context, box.maxWidth)),
-    );
-  }
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) =>
+        _row(context, widget._valueWidth(context, box.maxWidth)),
+  );
 
-  Widget _row(BuildContext context, double? alignedWidth) {
+  Widget _row(BuildContext context, double valueWidth) {
     final colorScheme = Theme.of(context).colorScheme;
     final increased = _normalized(_value + widget.step);
     final decreased = _normalized(_value - widget.step);
@@ -352,17 +394,25 @@ class _NumberStepperRowState extends State<NumberStepperRow> {
               child:
                   widget.leading ??
                   ExcludeSemantics(
-                    child: UiText(
-                      widget.label,
-                      style: NumberStepperRow._labelStyle.copyWith(
-                        color: colorScheme.onSurface,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        vertical: _kLabelPadding,
+                      ),
+                      child: UiText(
+                        widget.label,
+                        style: NumberStepperRow._labelStyle.copyWith(
+                          color: colorScheme.onSurface,
+                        ),
                       ),
                     ),
                   ),
             ),
+            // 兩顆鈕的框貼著數值，圓各靠外側：和數值的間隔一樣，「＋」的
+            // 右緣停在列的右緣。
             _StepButton(
               icon: Icons.remove_rounded,
               tooltip: '減少${widget.label}',
+              alignment: AlignmentDirectional.centerStart,
               enabled: _canDecrease,
               onTap: () => _tapStep(-1),
               onLongPressStart: () => _startRepeat(-1),
@@ -372,12 +422,14 @@ class _NumberStepperRowState extends State<NumberStepperRow> {
               child: _ValueButton(
                 text: _displayText,
                 onTap: _editValue,
-                alignedWidth: alignedWidth,
+                width: valueWidth,
+                fixedHeight: widget.valueWidthSample != null,
               ),
             ),
             _StepButton(
               icon: Icons.add_rounded,
               tooltip: '增加${widget.label}',
+              alignment: AlignmentDirectional.centerEnd,
               enabled: _canIncrease,
               onTap: () => _tapStep(1),
               onLongPressStart: () => _startRepeat(1),
@@ -394,6 +446,7 @@ class _StepButton extends StatelessWidget {
   const _StepButton({
     required this.icon,
     required this.tooltip,
+    required this.alignment,
     required this.enabled,
     required this.onTap,
     required this.onLongPressStart,
@@ -402,6 +455,9 @@ class _StepButton extends StatelessWidget {
 
   final IconData icon;
   final String tooltip;
+
+  /// 淡墨圓在點擊框裡靠哪一側。
+  final AlignmentDirectional alignment;
   final bool enabled;
   final VoidCallback onTap;
   final VoidCallback onLongPressStart;
@@ -412,9 +468,10 @@ class _StepButton extends StatelessWidget {
     final onSurface = Theme.of(context).colorScheme.onSurface;
     // 原本是 IconButton：每顆各帶一套按鈕樣式解析、主題複本、狀態控制器與
     // 動畫控制器，一列三顆，閱讀偏好一進頁要建二十顆，是那一格最大的一塊。
-    // 畫面照 IconButton 的樣子畫：36 的淡墨圓、18 的圖示、按下疊前景色
-    // 10%、停用時圖示 38%，點擊範圍是外圍 48×48（Material 的最小點擊範圍）。
+    // 畫面照 IconButton 的樣子畫：32 的淡墨圓、18 的圖示、按下疊前景色
+    // 10%、停用時圖示 38%，點擊範圍 44×44。
     return GestureDetector(
+      behavior: HitTestBehavior.opaque,
       onLongPressStart: enabled ? (_) => onLongPressStart() : null,
       onLongPressEnd: enabled ? (_) => onLongPressEnd() : null,
       onLongPressCancel: enabled ? onLongPressEnd : null,
@@ -430,10 +487,14 @@ class _StepButton extends StatelessWidget {
           // 前景色，疊的順序不影響顏色。
           child: PressInk(
             onTap: enabled ? onTap : null,
-            customBorder: const _CenteredCircle(_kStepperControlHeight),
+            customBorder: _InsetCircle(
+              _kStepperControlHeight,
+              alignment.resolve(Directionality.of(context)),
+            ),
             // 和 IconButton.styleFrom 按下時一樣：前景色 10%。
             highlightColor: onSurface.withValues(alpha: 0.1),
-            child: Center(
+            child: Align(
+              alignment: alignment,
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   color: _controlFill(context),
@@ -456,19 +517,19 @@ class _StepButton extends StatelessWidget {
   }
 }
 
-/// 外框中央一個直徑 [diameter] 的圓：步進鈕的點擊範圍是 48×48，按下的
-/// 高亮只畫在中間 36 的圓上。
-class _CenteredCircle extends ShapeBorder {
-  const _CenteredCircle(this.diameter);
+/// 外框裡靠 [alignment] 一側、直徑 [diameter] 的圓：步進鈕的框比圓大，
+/// 按下的高亮只畫在圓上。
+class _InsetCircle extends ShapeBorder {
+  const _InsetCircle(this.diameter, this.alignment);
 
   final double diameter;
+  final Alignment alignment;
 
   @override
   EdgeInsetsGeometry get dimensions => EdgeInsets.zero;
 
   Path _circle(Rect rect) =>
-      Path()
-        ..addOval(Rect.fromCircle(center: rect.center, radius: diameter / 2));
+      Path()..addOval(alignment.inscribe(Size.square(diameter), rect));
 
   @override
   Path getInnerPath(Rect rect, {TextDirection? textDirection}) => _circle(rect);
@@ -480,22 +541,26 @@ class _CenteredCircle extends ShapeBorder {
   void paint(Canvas canvas, Rect rect, {TextDirection? textDirection}) {}
 
   @override
-  ShapeBorder scale(double t) => _CenteredCircle(diameter * t);
+  ShapeBorder scale(double t) => _InsetCircle(diameter * t, alignment);
 }
 
-/// 步進鈕與數值鈕的高度；加上列的上下內距約等於分組清單單行列高。
-const double _kStepperControlHeight = 36;
+/// 看得到的步進鈕與數值膠囊的高度，和面板頁首的圓鈕一樣大。
+const double _kStepperControlHeight = 32;
 
-/// 步進鈕的點擊範圍（Material 的最小點擊範圍 48×48），也是它佔的大小。
-const double _kStepperTapTarget = kMinInteractiveDimension;
+/// 步進鈕與數值膠囊的點擊範圍。
+const double _kStepperTapTarget = AppGlass.buttonSize;
 
-/// 列的上下內距。
-const double _kRowPadding = AppSpacing.xs;
+/// 列的上下內距：加上 44 高的點擊範圍是帶控制元件的列高 48。
+const double _kRowPadding =
+    (AppGrouped.controlRowHeight - _kStepperTapTarget) / 2;
 
-/// 數值鈕最窄的寬度、字左右的內距，以及和步進鈕的間距。
+/// 標題另外的上下留白：字放大、換行時不貼著分隔線。
+const double _kLabelPadding = AppSpacing.xs;
+
+/// 數值膠囊最窄的寬度、字左右的內距，以及和步進鈕圓的間距（圓以外的點擊框）。
 const double _kValueMinWidth = 64;
 const double _kValuePadding = AppSpacing.md;
-const double _kValueMargin = AppSpacing.sm;
+const double _kValueMargin = _kStepperTapTarget - _kStepperControlHeight;
 
 /// 步進控件的淡墨底：同時適用 App 分組卡片與閱讀器選單主題的面板。
 Color _controlFill(BuildContext context) =>
@@ -505,12 +570,16 @@ class _ValueButton extends StatelessWidget {
   const _ValueButton({
     required this.text,
     required this.onTap,
-    required this.alignedWidth,
+    required this.width,
+    required this.fixedHeight,
   });
 
   final String text;
   final VoidCallback onTap;
-  final double? alignedWidth;
+  final double width;
+
+  /// 有對齊需求的列固定高度；其他列的高跟著字級。
+  final bool fixedHeight;
 
   @override
   Widget build(BuildContext context) {
@@ -520,28 +589,36 @@ class _ValueButton extends StatelessWidget {
         color: Theme.of(context).colorScheme.onSurface,
       ),
     );
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: _kValueMargin),
-      child: Material(
-        color: _controlFill(context),
-        borderRadius: AppRadius.pillShape,
-        child: PressInk(
-          onTap: onTap,
-          borderRadius: AppRadius.pillShape,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              minWidth: alignedWidth ?? _kValueMinWidth,
-              maxWidth: alignedWidth ?? double.infinity,
-              minHeight: _kStepperControlHeight,
-              maxHeight: alignedWidth == null
-                  ? double.infinity
-                  : _kStepperControlHeight,
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: _kValuePadding),
-              child: alignedWidth == null
-                  ? Center(widthFactor: 1, child: label)
-                  : FittedBox(fit: BoxFit.scaleDown, child: label),
+    // 膠囊 32 高，上下的點擊範圍補到 44。
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: _kStepperTapTarget),
+      child: Center(
+        widthFactor: 1,
+        heightFactor: 1,
+        child: HitSlop.toMinSize(
+          const Size(0, _kStepperTapTarget),
+          child: Material(
+            color: _controlFill(context),
+            borderRadius: AppRadius.pillShape,
+            child: PressInk(
+              onTap: onTap,
+              borderRadius: AppRadius.pillShape,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  minWidth: width,
+                  maxWidth: width,
+                  minHeight: _kStepperControlHeight,
+                  maxHeight: fixedHeight
+                      ? _kStepperControlHeight
+                      : double.infinity,
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: _kValuePadding,
+                  ),
+                  child: FittedBox(fit: BoxFit.scaleDown, child: label),
+                ),
+              ),
             ),
           ),
         ),

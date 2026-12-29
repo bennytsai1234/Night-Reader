@@ -124,6 +124,10 @@ class AppGrouped {
   /// 單行列最小高度（iOS 觸控目標）。
   static const double rowMinHeight = 44.0;
 
+  /// 帶控制元件（步進、分段、開關、打勾）的列最小高度；同一張卡片裡有這種
+  /// 列時，整張卡的單行列都用它，列高不忽高忽低。
+  static const double controlRowHeight = 48.0;
+
   /// 帶副標的列最小高度。
   static const double rowTallMinHeight = 60.0;
 
@@ -209,7 +213,9 @@ class AppGlass {
   static const double menuWidth = 250.0;
   static const double menuRowHeight = 44.0;
   static const double menuShortcutHeight = 40.0;
-  static const double menuShortcutInset = 24.0;
+
+  /// 捷徑列文字的起點，和選單其他列的文字起點同一條線。
+  static const double menuShortcutInset = AppGrouped.rowPadding;
 }
 
 /// 動畫節奏表：全 App 的動畫時長、動畫曲線與預留停頓都在這裡，每一種動作
