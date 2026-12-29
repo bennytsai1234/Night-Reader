@@ -491,14 +491,8 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
                 alignment: Alignment.centerRight,
                 child: switch (_tab.value) {
                   _DrawerTab.chapters => _buildChapterActions(theme),
-                  _DrawerTab.bookmarks => _buildMarksActions<Bookmark>(
-                    theme,
-                    valueListenable: widget.bookmarks!,
-                  ),
-                  _DrawerTab.highlights => _buildMarksActions<Highlight>(
-                    theme,
-                    valueListenable: widget.highlights!,
-                  ),
+                  _DrawerTab.bookmarks ||
+                  _DrawerTab.highlights => _buildMarksActions(theme),
                 },
               ),
             ),
@@ -601,20 +595,18 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
 
   /// 書籤與標註頁右上：這頁有幾個，以及「匯出」（兩頁都匯出同一個檔）。
   /// 兩邊都沒有時不畫；另一頁有的話只畫「匯出」。
-  Widget _buildMarksActions<T>(
-    ThemeData theme, {
-    required ValueListenable<List<T>> valueListenable,
-  }) {
-    return ValueListenableBuilder<List<T>>(
-      valueListenable: valueListenable,
-      builder: (context, items, _) {
-        final hasAny =
-            items.isNotEmpty ||
-            (widget.bookmarks?.value.isNotEmpty ?? false) ||
-            (widget.highlights?.value.isNotEmpty ?? false);
-        if (!hasAny) return const SizedBox.shrink();
+  Widget _buildMarksActions(ThemeData theme) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([widget.bookmarks, widget.highlights]),
+      builder: (context, _) {
+        final bookmarks = widget.bookmarks?.value.length ?? 0;
+        final highlights = widget.highlights?.value.length ?? 0;
+        if (bookmarks == 0 && highlights == 0) return const SizedBox.shrink();
+        final count = _tab.value == _DrawerTab.bookmarks
+            ? bookmarks
+            : highlights;
         return _actions([
-          if (items.isNotEmpty) _countLabel(theme, '${items.length} 個'),
+          if (count > 0) _countLabel(theme, '$count 個'),
           if (widget.onExport case final onExport?)
             _iconAction(
               tooltip: context.ui('匯出'),
