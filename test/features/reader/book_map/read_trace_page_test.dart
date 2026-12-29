@@ -1,8 +1,18 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/database/dao/chapter_trace_dao.dart';
+import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/playback/audio_focus.dart';
+import 'package:night_reader/core/playback/tts_service.dart';
+import 'package:night_reader/features/reader/book_map/reader_book_map.dart';
+import 'package:night_reader/features/reader/features/tts/reader_tts_segmenter.dart';
 
 import '../../../support/app_harness.dart';
 import '../../../support/navigation_budget.dart' show tearDownApp;
+import '../../audiobook/audiobook_test_doubles.dart' show FakeAudioFocusSession;
 import 'book_map_book.dart';
 
 /// 真的閱讀頁上，什麼算看過、跳走時記不記原處（ADR 0105）。
@@ -87,6 +97,53 @@ void main() {
     await settle(tester, const Duration(seconds: 2));
     final home = await returnPlace(tester);
     expect(home, isNull, reason: '原本在讀的那一行又在畫面上');
+    await tearDownApp(tester);
+  });
+
+  testWidgets('螢幕關著聽書，按停止就馬上寫，不等半分鐘', (tester) async {
+    await openMapBook(tester);
+    await settle(tester, const Duration(seconds: 4));
+    final host = tester.widget<ReaderBookMap>(find.byType(ReaderBookMap)).host;
+    final content = host.runtime!.repository.cachedContent(12)!;
+    final sentence = const ReaderTtsSegmenter()
+        .segment(text: content.displayText, chapterIndex: 12, startOffset: 0)
+        .last;
+    Future<bool> written() async => (await traceRows(tester)).any(
+      (row) =>
+          row.heard.covers(sentence.startCharOffset, sentence.endCharOffset),
+    );
+    // 引擎收下這一句就一直念著。
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('flutter_tts'),
+      (call) async => switch (call.method) {
+        'getLanguages' => ['zh-TW'],
+        'getEngines' || 'getVoices' => <Object>[],
+        _ => 1,
+      },
+    );
+    TTSService().audioFocus = AudioFocus(platform: FakeAudioFocusSession());
+    unawaited(host.tts!.toggle());
+    await settle(tester, const Duration(milliseconds: 500));
+    expect(host.tts!.isPlaying, isTrue);
+    [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ].forEach(tester.binding.handleAppLifecycleStateChanged);
+    // 退到背景時手上的會先寫一次，等它寫完再念。
+    await settle(tester, const Duration(milliseconds: 500));
+    host.traceRecorder.heard(content, sentence);
+    await settle(tester, const Duration(seconds: 4));
+    expect(await written(), isFalse);
+    await host.tts!.stop();
+    await settle(tester, const Duration(milliseconds: 500));
+    expect(await written(), isTrue);
+    // 在背景不畫畫面，頁面拆不掉。
+    [
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ].forEach(tester.binding.handleAppLifecycleStateChanged);
     await tearDownApp(tester);
   });
 }
