@@ -27,7 +27,7 @@ class SearchResultItem extends StatefulWidget {
   final SearchCovers? covers;
 
   /// 進書籍詳情之前呼叫（見 `SearchProvider.rememberOpenedCard`）。
-  final VoidCallback? onOpen;
+  final ValueChanged<CoverRef?>? onOpen;
 
   /// 長按時給這一列在畫面上的範圍，選單從那裡打開。
   final ValueChanged<Rect>? onLongPress;
@@ -129,7 +129,7 @@ class _SearchResultItemState extends State<SearchResultItem> {
     // 內容子樹可以沿用，但點擊永遠帶本次更新後的代表書與完整書源清單。
     final result = widget.result;
     final cover = _cover;
-    widget.onOpen?.call();
+    widget.onOpen?.call(cover);
     Navigator.push(
       context,
       MaterialPageRoute(

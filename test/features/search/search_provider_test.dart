@@ -428,11 +428,13 @@ void main() {
       SearchBook opened,
       CoverRef cover, {
       bool reset = false,
+      SearchBook? searchCard,
     }) async {
       AppEventBus().fire(
         AppEventBus.bookCover,
         data: BookCoverEvent(
           bookUrl: opened.bookUrl,
+          searchCard: searchCard,
           origin: cover.origin,
           cover: cover.url,
           chosen: cover == chosen,
@@ -509,6 +511,28 @@ void main() {
       book('list', author: author, chapter: chapter),
       missingLink: true,
     );
+
+    test('同一書單兩本書各自點開，較早那本的詳情圖晚到仍只回原書', () async {
+      final first = row('甲', 9);
+      final second = row('乙', 2);
+      final provider = await searchPages([
+        [first, second],
+      ]);
+      final a = provider.results.singleWhere((book) => book.author == '甲');
+      final b = provider.results.singleWhere((book) => book.author == '乙');
+      provider.rememberOpenedCard(a);
+      provider.rememberOpenedCard(b);
+      // 只有書單網址時不能猜最後點開的那一本。
+      await report(a, detail);
+      expect(provider.covers.of(a), isNull);
+      expect(provider.covers.of(b), isNull);
+      await report(a, detail, searchCard: a);
+      expect(provider.covers.of(b), isNull);
+      expect(provider.covers.of(a), detail);
+      await report(b, chosen, searchCard: b);
+      expect(provider.covers.of(b), chosen);
+      expect(provider.covers.of(a), detail);
+    });
 
     test('同一書單裡的兩筆都缺連結，補作者後長按仍對應章節較新的原書', () async {
       final unknown = row('', 9);

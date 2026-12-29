@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:event_bus/event_bus.dart';
+import 'package:night_reader/core/models/search/search_book.dart';
 
 class AppEventBus {
   static final AppEventBus _instance = AppEventBus._internal();
@@ -51,6 +52,9 @@ class AppEvent {
 class BookCoverEvent {
   final String bookUrl;
 
+  /// 從搜尋開啟時的那張卡。同一書單的幾本書可能共用一個網址。
+  final SearchBook? searchCard;
+
   /// 空的是沒有封面。
   final String cover;
 
@@ -64,6 +68,7 @@ class BookCoverEvent {
   final bool changed;
 
   const BookCoverEvent({
+    this.searchCard,
     required this.bookUrl,
     required this.cover,
     required this.origin,

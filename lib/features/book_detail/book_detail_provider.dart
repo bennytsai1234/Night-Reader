@@ -412,6 +412,7 @@ class BookDetailProvider extends ChangeNotifier {
           coverStorage: _coverStorage,
         );
     final entry = searchBook.book;
+    _searchCard = entry is SearchBook ? entry : null;
     _book = entry is Book ? entry : _bookFromSearch(entry as SearchBook);
     if (entry is SearchBook &&
         cover != null &&
@@ -436,6 +437,7 @@ class BookDetailProvider extends ChangeNotifier {
   /// 沿用點進來時的封面。同一個書源的搜尋圖和詳情圖也可能不同。
   /// 已經在書架上、讀者自己選過封面的，照原本的畫。
   CoverRef? _searchCover;
+  late final SearchBook? _searchCard;
 
   /// 這頁畫的封面與給它的書源；null 是預設封面。
   CoverRef? get cover {
@@ -1802,12 +1804,19 @@ class BookDetailProvider extends ChangeNotifier {
   /// 回去時同一本書的卡片沿用。[changed] 是讀者剛換過封面：恢復預設後沒有
   /// 封面也要說。
   void _announceCover({bool changed = false}) {
+    final card = _searchCard;
+    // 從詳情頁換到別的書源後的封面不屬於當初那筆搜尋結果。
+    if (card != null &&
+        (card.origin != _book.origin || card.bookUrl != _book.bookUrl)) {
+      return;
+    }
     final own = _book.displayCover;
     final cover = _searchCover ?? (url: own.url ?? '', origin: own.origin);
     if (cover.url.isEmpty && !changed) return;
     AppEventBus().fire(
       AppEventBus.bookCover,
       data: BookCoverEvent(
+        searchCard: card,
         bookUrl: _book.bookUrl,
         cover: cover.url,
         origin: cover.origin,

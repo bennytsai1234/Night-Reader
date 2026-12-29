@@ -1279,7 +1279,7 @@ class _SearchViewState extends State<SearchView> {
                   child: SearchResultItem(
                     result: _aggregated(book),
                     covers: p.covers,
-                    onOpen: () => p.rememberOpenedCard(book),
+                    onOpen: (cover) => p.rememberOpenedCard(book, shown: cover),
                     onLongPress: (rect) => _showBookMenu(book, rect),
                     isInBookshelf: p.isInBookshelf(book),
                   ),

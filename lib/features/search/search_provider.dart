@@ -380,20 +380,31 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
 
   /// 回報時代表、作者都可能已換。記住點開的原始結果與帶進去的圖，
   /// 才不會把借來的搜尋圖當作這本書自己新找到的詳情圖。
-  final _openedCards =
-      <(String, String), ({SearchBook card, CoverRef? cover})>{};
+  final _openedCards = <SearchEntryId, ({SearchBook card, CoverRef? cover})>{};
 
   /// 搜尋頁點開一張卡、進書籍詳情之前呼叫。
-  void rememberOpenedCard(SearchBook book) {
-    _openedCards[(book.origin, book.bookUrl)] = (
+  void rememberOpenedCard(SearchBook book, {CoverRef? shown}) {
+    _openedCards[searchEntryId(originalOf(book))] = (
       card: book,
-      cover: covers.of(book),
+      cover: shown ?? covers.of(book),
     );
   }
 
   void _adoptDetailCover(BookCoverEvent event) {
-    final opened = _openedCards[(event.origin, event.bookUrl)];
-    if (opened == null) return;
+    // 書架等入口沒有搜尋卡，只有來源與網址能辨認唯一一本時才採用。
+    final card = event.searchCard;
+    final opened = card == null
+        ? _openedCards.values
+              .where(
+                (entry) =>
+                    entry.card.origin == event.origin &&
+                    entry.card.bookUrl == event.bookUrl,
+              )
+              .singleOrNull
+        : _openedCards[searchEntryId(originalOf(card))];
+    if (opened == null || (card != null && !identical(opened.card, card))) {
+      return;
+    }
     if (!event.chosen &&
         !event.changed &&
         opened.cover == (origin: event.origin, url: event.cover)) {

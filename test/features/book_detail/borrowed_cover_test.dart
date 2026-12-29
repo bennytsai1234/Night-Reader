@@ -138,12 +138,13 @@ void main() {
   ]);
 
   Future<BookDetailProvider> open({
+    SearchBook? openedCard,
     CoverRef? cover,
     BookCoverStorageService? storage,
   }) async {
     final provider = BookDetailProvider(
       AggregatedSearchBook(
-        book: card(own: cover?.origin == _a ? cover : null),
+        book: openedCard ?? card(own: cover?.origin == _a ? cover : null),
         sources: const [],
       ),
       entrance: Future<void>.value(),
@@ -265,7 +266,8 @@ void main() {
         .onName(AppEventBus.bookCover)
         .listen((event) => events.add(event.data as BookCoverEvent));
     addTearDown(sub.cancel);
-    final provider = await open(cover: _borrowed);
+    final openedCard = card();
+    final provider = await open(cover: _borrowed, openedCard: openedCard);
     final before = await storedFile();
 
     final result = await provider.updateCover(
@@ -280,6 +282,7 @@ void main() {
     expect(provider.cover?.url, 'local://$chosen');
     await pumpEventQueue();
     expect(events.last.chosen, isTrue);
+    expect(events.last.searchCard, same(openedCard));
     expect(events.last.cover, 'local://$chosen');
 
     // 重開不會把同一個檔再存一份。
