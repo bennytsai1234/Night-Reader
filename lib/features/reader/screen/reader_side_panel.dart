@@ -18,6 +18,17 @@ class ReaderSidePanelController {
   /// 變成 true 時重設成剛打開的樣子；收著時不理會目前章這類變化。
   ValueListenable<bool> get shown => _shown;
 
+  final ValueNotifier<bool> _settled = ValueNotifier(false);
+
+  /// 面板全開、停著：滑出的動畫播完為 true，一開始拖或收起就是 false。
+  ValueListenable<bool> get settled => _settled;
+
+  Future<void>? _preparing;
+
+  /// 面板的內容要分好幾格才建得好（`DrawerRowPace`）：這次打開等 [ready]
+  /// 才滑出來。手指從左緣拉出來時不等。
+  void waitFor(Future<void> ready) => _preparing = ready;
+
   /// 打開中：從要求打開到開始收起為止（同 Scaffold 抽屜的 isDrawerOpen）。
   bool get isOpen => _state?._phase.open ?? false;
 
@@ -29,7 +40,10 @@ class ReaderSidePanelController {
 
   void close() => _state?._requestClose();
 
-  void dispose() => _shown.dispose();
+  void dispose() {
+    _shown.dispose();
+    _settled.dispose();
+  }
 }
 
 /// 閱讀器左側的面板（目錄），蓋在 [child] 上：暗幕、拖曳、點旁邊收起與
@@ -167,6 +181,7 @@ class _ReaderSidePanelState extends State<ReaderSidePanel>
       if (!identical(_phase, next)) return false;
     }
     _shown.value = next.shown;
+    _syncSettled();
     if (next is _Hidden && before.opened) widget.onClosed?.call();
     return identical(_phase, next);
   }
@@ -184,19 +199,26 @@ class _ReaderSidePanelState extends State<ReaderSidePanel>
   }
 
   /// 把面板放上畫面（還在左邊外面）、換成最新的面板元件，等這一幀畫完才
-  /// 滑；那一幀很重時再停 [AppMotion.stillGap]（ADR 0037 策略一）。
+  /// 滑；內容要分好幾格建時等它建好（[ReaderSidePanelController.waitFor]）。
+  /// 第一幀很重時，離那一幀至少停 [AppMotion.stillGap]（ADR 0037 策略一）。
   void _prepareOpening() {
     final preparing = _Preparing();
     if (!_go(preparing)) return;
     final started = Stopwatch()..start();
     unawaited(
-      SchedulerBinding.instance.endOfFrame.then((_) {
+      SchedulerBinding.instance.endOfFrame.then((_) async {
+        final heavy = started.elapsed > _heavyFrame;
+        started.reset();
+        final content = widget.controller._preparing;
+        widget.controller._preparing = null;
+        if (content != null) await content;
         if (!mounted || _phase != preparing) return;
-        if (started.elapsed <= _heavyFrame) {
+        final gap = AppMotion.stillGap - started.elapsed;
+        if (!heavy || gap <= Duration.zero) {
           _slideOpen();
           return;
         }
-        preparing.hold = Timer(AppMotion.stillGap, () {
+        preparing.hold = Timer(gap, () {
           if (mounted && _phase == preparing) _slideOpen();
         });
       }),
@@ -235,8 +257,12 @@ class _ReaderSidePanelState extends State<ReaderSidePanel>
     if (_go(const _Open()) && !_position.isCompleted) _position.fling();
   }
 
+  void _syncSettled() => widget.controller._settled.value =
+      _phase is _Open && _position.isCompleted;
+
   /// 收到底：只在收起時算數，手指拉回左緣時還是拉著。
   void _onStatus(AnimationStatus status) {
+    _syncSettled();
     if (status.isDismissed && _phase is _Closing) _go(const _Hidden());
   }
 

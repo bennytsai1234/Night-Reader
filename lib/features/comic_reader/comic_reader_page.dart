@@ -1305,6 +1305,8 @@ class _ComicReaderPageState extends State<ComicReaderPage>
       },
       panel: ReaderChaptersDrawer(
         shown: _chapterPanel.shown,
+        settled: _chapterPanel.settled,
+        onPreparing: _chapterPanel.waitFor,
         chapters: _chapters,
         currentChapter: _currentChapter,
         titleFor: _shownTitleOf,

@@ -18,6 +18,8 @@ import 'package:night_reader/core/models/book/toc_volumes.dart';
 import 'package:night_reader/features/reader/text_view/overlay/highlight_marks.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
 import 'package:night_reader/features/reader/features/reader_marks.dart';
+import 'package:night_reader/features/reader/screen/drawer_row_pace.dart';
+import 'package:night_reader/shared/widgets/text/steady_text_style.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -55,6 +57,8 @@ class ReaderChaptersDrawer extends StatefulWidget {
     this.onHighlightDelete,
     this.onExport,
     this.shown,
+    this.settled,
+    this.onPreparing,
     this.listenable,
   });
 
@@ -99,6 +103,14 @@ class ReaderChaptersDrawer extends StatefulWidget {
   /// 收起哪些卷並捲到這章，書籤與標註頁回到頂端；收著時不理會換章。沒給時
   /// 當作一直在畫面上。
   final ValueListenable<bool>? shown;
+
+  /// 面板全開、停著（`ReaderSidePanelController.settled`）：看不到的列與
+  /// 書籤、標註清單這時才建。沒給時目錄建好就接著建。
+  final ValueListenable<bool>? settled;
+
+  /// 剛打開、開始分格建目錄的列（[DrawerRowPace]），看得到的都建好時完成；
+  /// 面板等它才滑出來。
+  final ValueChanged<Future<void>>? onPreparing;
   final Listenable? listenable;
 
   @override
@@ -123,6 +135,10 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
   /// 剛打開、下一次建畫面時重設（[ReaderChaptersDrawer.shown]）。等到建
   /// 畫面時才做，用的是打開那一刻換上的最新目錄。
   bool _resetPending = false;
+
+  /// 這次打開分格建列的進度；沒給 [ReaderChaptersDrawer.shown] 時為 null，
+  /// 每一列直接建。
+  DrawerRowPace? _pace;
 
   /// 每次打開加一：書籤與標註清單照它重建，捲動位置與滑開的列回到原樣。
   int _opening = 0;
@@ -188,15 +204,42 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
     widget.listenable?.addListener(_handleChanged);
     widget.currentChapter.addListener(_handleCurrentChapterChanged);
     widget.shown?.addListener(_handleShown);
+    widget.settled?.addListener(_handleSettled);
+    if (widget.shown?.value ?? false) _startPace();
   }
 
   void _handleShown() {
     if (!mounted) return;
     if (!_isShown) {
       _search.clear();
+      _handleSettled();
       return;
     }
     setState(() => _resetPending = true);
+  }
+
+  void _handleSettled() => _pace?.rest(widget.settled?.value ?? _isShown);
+
+  void _startPace() {
+    _pace?.dispose();
+    final pace = _pace = DrawerRowPace(
+      visibleRows: _visibleRows,
+      markLists: _tabs.length - 1,
+    );
+    widget.onPreparing?.call(pace.ready);
+    _handleSettled();
+  }
+
+  /// 目錄現在看得到的列；沒有清單（搜尋不到）時為 null。
+  ({int first, int last})? _visibleRows() {
+    if (!_scrollController.hasClients || _rows.isEmpty) return null;
+    final position = _scrollController.position;
+    if (!position.hasViewportDimension) return null;
+    return (
+      first: position.pixels ~/ _tileExtent,
+      last: ((position.pixels + position.viewportDimension) / _tileExtent)
+          .ceil(),
+    );
   }
 
   /// 剛打開：回到從目錄分頁開始的樣子，捲到目前這章。
@@ -208,6 +251,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
     _resetVolumes();
     _lastScrolledChapterIndex = -1;
     _scheduleScrollToCurrentChapter();
+    _startPace();
   }
 
   void _resetVolumes() {
@@ -334,6 +378,10 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
       oldWidget.shown?.removeListener(_handleShown);
       widget.shown?.addListener(_handleShown);
     }
+    if (oldWidget.settled != widget.settled) {
+      oldWidget.settled?.removeListener(_handleSettled);
+      widget.settled?.addListener(_handleSettled);
+    }
     _scheduleScrollToCurrentChapter();
   }
 
@@ -342,6 +390,8 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
     widget.listenable?.removeListener(_handleChanged);
     widget.currentChapter.removeListener(_handleCurrentChapterChanged);
     widget.shown?.removeListener(_handleShown);
+    widget.settled?.removeListener(_handleSettled);
+    _pace?.dispose();
     _tab.dispose();
     _volumeMotion.dispose();
     _listController.dispose();
@@ -483,14 +533,14 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
       if (widget.bookmarks case final bookmarks?)
         KeyedSubtree(
           key: ValueKey(('bookmarks', _opening)),
-          child: _buildBookmarkList(bookmarks),
+          child: _whenPaced(1, () => _buildBookmarkList(bookmarks)),
         )
       else
         const SizedBox.shrink(),
       if (widget.highlights case final highlights?)
         KeyedSubtree(
           key: ValueKey(('highlights', _opening)),
-          child: _buildHighlightList(highlights),
+          child: _whenPaced(2, () => _buildHighlightList(highlights)),
         )
       else
         const SizedBox.shrink(),
@@ -505,36 +555,71 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
             right: Radius.circular(AppRadius.xl),
           ),
         ),
-        child: ValueListenableBuilder(
-          valueListenable: _tab,
-          builder: (context, tab, _) => Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SafeArea(
-                bottom: false,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    AppGrouped.margin,
-                    AppSpacing.lg,
-                    AppGrouped.margin,
-                    AppSpacing.md,
+        child: SteadyTextStyle(
+          child: ValueListenableBuilder(
+            valueListenable: _tab,
+            builder: (context, tab, _) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SafeArea(
+                  bottom: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppGrouped.margin,
+                      AppSpacing.lg,
+                      AppGrouped.margin,
+                      AppSpacing.md,
+                    ),
+                    child: _buildTabs(theme),
                   ),
-                  child: _buildTabs(theme),
                 ),
-              ),
-              Container(height: AppGlass.hairline, color: chrome.separator),
-              Expanded(
-                // 每個分頁都留著：切回目錄時捲動位置不變。
-                child: IndexedStack(
-                  index: _tabs.indexOf(tab),
-                  sizing: StackFit.expand,
-                  children: pages,
-                ),
-              ),
-            ],
+                Container(height: AppGlass.hairline, color: chrome.separator),
+                Expanded(child: _buildPages(theme, tab, pages)),
+              ],
+            ),
           ),
         ),
       ),
+    );
+  }
+
+  /// 每個分頁都留著：切回目錄時捲動位置不變。書籤與標註分格建的時候墊在
+  /// 目錄底下跟著畫，字先畫過一次，切過去那一格不必整頁從頭畫。
+  Widget _buildPages(ThemeData theme, _DrawerTab tab, List<Widget> pages) =>
+      ValueListenableBuilder(
+        valueListenable: _pace?.warming ?? const AlwaysStoppedAnimation(false),
+        builder: (context, warming, _) {
+          final under = warming && tab == _DrawerTab.chapters;
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              for (final page in _tabs.reversed)
+                Offstage(
+                  key: ValueKey(page),
+                  offstage: page != tab && !under,
+                  child: ExcludeSemantics(
+                    excluding: page != tab,
+                    child: ColoredBox(
+                      color: under && page == _DrawerTab.chapters
+                          ? theme.colorScheme.surface
+                          : Colors.transparent,
+                      child: pages[page.index],
+                    ),
+                  ),
+                ),
+            ],
+          );
+        },
+      );
+
+  /// 第 [list] 份清單（書籤、標註），輪到它才掛上（[DrawerRowPace.marks]）。
+  Widget _whenPaced(int list, Widget Function() build) {
+    final pace = _pace;
+    if (pace == null) return build();
+    return ValueListenableBuilder(
+      valueListenable: pace.marks,
+      builder: (context, mounted, _) =>
+          mounted < list ? const SizedBox.shrink() : build(),
     );
   }
 
@@ -600,7 +685,10 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
       _tab.value = tab;
       if (tab == _DrawerTab.chapters) {
         _scheduleScrollToCurrentChapter();
-      } else if (!_visitedMarks.add(tab)) {
+        return;
+      }
+      _pace?.finish();
+      if (!_visitedMarks.add(tab)) {
         final marks = tab == _DrawerTab.bookmarks
             ? widget.bookmarks
             : widget.highlights;
@@ -846,62 +934,89 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
     required void Function(T mark)? onDelete,
     required Widget Function(BuildContext context, T mark, int chapter) rowOf,
   }) {
+    Widget? list;
     return ValueListenableBuilder(
       valueListenable: marks,
       builder: (context, items, _) {
-        if (marks is ReaderMarks<T> && marks.readFailed) {
-          return AppStateView(
-            icon: Icons.error_outline_rounded,
-            title: identical(marks, widget.bookmarks) ? '讀取書籤失敗' : '讀取標註失敗',
-            tone: AppStateTone.error,
-            actions: [
-              AppStateAction(
-                label: '重試',
-                icon: Icons.refresh_rounded,
-                onPressed: marks.retryRead,
-              ),
-            ],
-          );
-        }
-        if (items.isEmpty) return empty;
-        final rows = placed(items)
-          ..sort(
-            (a, b) => a.chapter != b.chapter
-                ? a.chapter.compareTo(b.chapter)
-                : placeOf(a.mark).at.compareTo(placeOf(b.mark).at),
-          );
-        return SwipeActionsGroup(
-          child: ListView.builder(
-            padding: EdgeInsets.only(
-              bottom: MediaQuery.paddingOf(context).bottom,
-            ),
-            itemCount: rows.length,
-            itemBuilder: (context, index) {
-              final (:mark, :chapter) = rows[index];
-              return SwipeActions(
-                key: ValueKey(placeOf(mark).id),
-                enabled: onDelete != null,
-                trailing: [
-                  SwipeAction(
-                    label: '刪除',
-                    icon: Icons.delete_outline_rounded,
-                    color: AppTint.rust.color,
-                    destructive: true,
-                    onPressed: () => onDelete?.call(mark),
-                  ),
-                ],
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    rowOf(context, mark, chapter),
-                    _separator(context),
-                  ],
-                ),
-              );
-            },
-          ),
+        // 面板收著時加了、刪了標註：看不到的清單不跟著重排，下次打開本來就
+        // 整份重建。
+        if (list case final list? when !_isShown) return list;
+        return list = _buildMarks(
+          items: items,
+          marks: marks,
+          empty: empty,
+          placed: placed,
+          placeOf: placeOf,
+          onDelete: onDelete,
+          rowOf: rowOf,
         );
       },
+    );
+  }
+
+  Widget _buildMarks<T>({
+    required List<T> items,
+    required ValueListenable<List<T>> marks,
+    required Widget empty,
+    required List<_Placed<T>> Function(List<T> items) placed,
+    required ({int id, int at}) Function(T mark) placeOf,
+    required void Function(T mark)? onDelete,
+    required Widget Function(BuildContext context, T mark, int chapter) rowOf,
+  }) {
+    if (marks is ReaderMarks<T> && marks.readFailed) {
+      return AppStateView(
+        icon: Icons.error_outline_rounded,
+        title: identical(marks, widget.bookmarks) ? '讀取書籤失敗' : '讀取標註失敗',
+        tone: AppStateTone.error,
+        actions: [
+          AppStateAction(
+            label: '重試',
+            icon: Icons.refresh_rounded,
+            onPressed: marks.retryRead,
+          ),
+        ],
+      );
+    }
+    if (items.isEmpty) return empty;
+    final rows = placed(items)
+      ..sort(
+        (a, b) => a.chapter != b.chapter
+            ? a.chapter.compareTo(b.chapter)
+            : placeOf(a.mark).at.compareTo(placeOf(b.mark).at),
+      );
+    return SwipeActionsGroup(
+      child: ListView.builder(
+        padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom),
+        itemCount: rows.length,
+        itemBuilder: (context, index) {
+          final (:mark, :chapter) = rows[index];
+          return PacedDrawerRow(
+            key: ValueKey(placeOf(mark).id),
+            pace: _pace,
+            list: identical(marks, widget.bookmarks) ? 1 : 2,
+            index: index,
+            // 還沒建的一列先佔滿一頁：清單掛上那一格只有頭兩列，前面的建好
+            // 縮回去，後面的才跟著掛上。
+            extent: MediaQuery.sizeOf(context).height,
+            builder: (context) => SwipeActions(
+              enabled: onDelete != null,
+              trailing: [
+                SwipeAction(
+                  label: '刪除',
+                  icon: Icons.delete_outline_rounded,
+                  color: AppTint.rust.color,
+                  destructive: true,
+                  onPressed: () => onDelete?.call(mark),
+                ),
+              ],
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [rowOf(context, mark, chapter), _separator(context)],
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -934,7 +1049,13 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
         extentEstimation: (_, _) => _tileExtent,
         padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom),
         itemCount: _rows.length,
-        itemBuilder: _buildChapterTile,
+        itemBuilder: (_, row) => PacedDrawerRow(
+          pace: _pace,
+          list: 0,
+          index: row,
+          extent: _tileExtent,
+          builder: (context) => _buildChapterTile(context, row),
+        ),
       ),
     );
   }
