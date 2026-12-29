@@ -64,8 +64,14 @@ class SleepTimerSection extends StatelessWidget implements GroupedSkeletonItem {
     }
   }
 
-  /// [columns] 是固定選項一排幾段：「自訂」和第一段一樣寬。
-  NumberStepperRow _minutes(double width, int columns) => NumberStepperRow(
+  /// [columns] 是固定選項一排幾段：「自訂」和第一段一樣寬。[countdown] 是
+  /// 倒數放不放在「自訂」右邊：選項分兩排時「自訂」跟著變寬，留給倒數的空間
+  /// 不夠，倒數改在最下面自己一行。
+  NumberStepperRow _minutes(
+    double width,
+    int columns, {
+    required bool countdown,
+  }) => NumberStepperRow(
     label: '分鐘',
     value: timer.customMinutes.toDouble(),
     min: SleepTimer.minCustomMinutes.toDouble(),
@@ -76,6 +82,7 @@ class SleepTimerSection extends StatelessWidget implements GroupedSkeletonItem {
     leading: _CustomTimerLabel(
       timer: timer,
       onTap: _useCustom,
+      countdown: countdown,
       optionWidth: math.max(
         AppGlass.buttonSize,
         GlassSegmented.singleTrackWidth(width, columns),
@@ -99,10 +106,21 @@ class SleepTimerSection extends StatelessWidget implements GroupedSkeletonItem {
     final minutes = _minutes(
       width,
       runs.first.length,
+      countdown: runs.length == 1,
     ).skeletonShape(context, width: width);
     final top = track * runs.length + _runGap * (runs.length - 1);
+    final status = runs.length == 1 ? null : _statusOf(timer.remaining);
+    final below = status == null
+        ? null
+        : GroupedItemShape.text(
+            context,
+            status,
+            style: _statusStyle,
+            width: width,
+            maxLines: 1,
+          );
     return GroupedItemShape(
-      top + minutes.height,
+      top + minutes.height + (below?.height ?? 0),
       marks: [
         for (var i = 0; i < runs.length; i++)
           SkeletonShape(
@@ -110,6 +128,10 @@ class SleepTimerSection extends StatelessWidget implements GroupedSkeletonItem {
             radius: AppRadius.pillShape,
           ),
         ...minutes.marksAt(Offset(0, top)),
+        if (below != null)
+          ...below.marksAt(
+            Offset((width - below.width!) / 2, top + minutes.height),
+          ),
       ],
     );
   }
@@ -134,7 +156,13 @@ class SleepTimerSection extends StatelessWidget implements GroupedSkeletonItem {
                   onChanged: (option) => unawaited(timer.choose(option)),
                 ),
               ],
-              _minutes(box.maxWidth, runs.first.length),
+              _minutes(
+                box.maxWidth,
+                runs.first.length,
+                countdown: runs.length == 1,
+              ),
+              if (runs.length > 1 && timer.remaining != null)
+                _CountdownText(timer: timer),
             ],
           );
         },
@@ -149,11 +177,15 @@ class _CustomTimerLabel extends StatelessWidget implements GroupedSkeletonItem {
     required this.timer,
     required this.onTap,
     required this.optionWidth,
+    required this.countdown,
   });
 
   final SleepTimer timer;
   final VoidCallback onTap;
   final double optionWidth;
+
+  /// 右邊放不放倒數。
+  final bool countdown;
 
   /// 「自訂」膠囊和同一列的步進鈕、數值膠囊一樣高；字放大到放不下時才跟著
   /// 長高（上下是軌道的內距）。
@@ -166,16 +198,6 @@ class _CustomTimerLabel extends StatelessWidget implements GroupedSkeletonItem {
   static double _heightOf(BuildContext context) =>
       math.max(AppGlass.buttonSize, GlassSegmented.trackHeightOf(context));
 
-  static const _style = AppTextStyles.labelSm;
-
-  String? _status(Duration? remaining) {
-    if (remaining == null) return null;
-    final seconds = _unitsLeft(remaining, const Duration(seconds: 1));
-    final mm = (seconds ~/ 60).toString().padLeft(2, '0');
-    final ss = (seconds % 60).toString().padLeft(2, '0');
-    return '$mm:$ss';
-  }
-
   @override
   GroupedItemShape skeletonShape(
     BuildContext context, {
@@ -184,13 +206,13 @@ class _CustomTimerLabel extends StatelessWidget implements GroupedSkeletonItem {
     final w = math.min(optionWidth, width);
     final track = _pillHeightOf(context);
     final rowHeight = _heightOf(context);
-    final status = _status(timer.remaining);
+    final status = countdown ? _statusOf(timer.remaining) : null;
     final text = status == null || width <= w
         ? null
         : GroupedItemShape.text(
             context,
             status,
-            style: _style,
+            style: _statusStyle,
             width: width - w,
             maxLines: 1,
           );
@@ -235,33 +257,49 @@ class _CustomTimerLabel extends StatelessWidget implements GroupedSkeletonItem {
               ),
             ),
           ),
-          if (timer.remaining != null)
-            Expanded(
-              child: _Countdown(
-                timer: timer,
-                unit: const Duration(seconds: 1),
-                builder: _countdown,
-              ),
-            ),
+          if (countdown && timer.remaining != null)
+            Expanded(child: _CountdownText(timer: timer)),
         ],
       ),
     ),
   );
+}
 
-  Widget _countdown(BuildContext context, Duration? remaining) {
-    final status = _status(remaining);
-    if (status == null) return const SizedBox.shrink();
-    return FittedBox(
-      fit: BoxFit.scaleDown,
-      child: UiText(
-        status,
-        semanticsLabel: '$status 後暫停',
-        style: _style.copyWith(
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
+const _statusStyle = AppTextStyles.labelSm;
+
+String? _statusOf(Duration? remaining) {
+  if (remaining == null) return null;
+  final seconds = _unitsLeft(remaining, const Duration(seconds: 1));
+  final mm = (seconds ~/ 60).toString().padLeft(2, '0');
+  final ss = (seconds % 60).toString().padLeft(2, '0');
+  return '$mm:$ss';
+}
+
+/// 倒數的分秒，置中，放不下時縮小。
+class _CountdownText extends StatelessWidget {
+  const _CountdownText({required this.timer});
+
+  final SleepTimer timer;
+
+  @override
+  Widget build(BuildContext context) => _Countdown(
+    timer: timer,
+    unit: const Duration(seconds: 1),
+    builder: (context, remaining) {
+      final status = _statusOf(remaining);
+      if (status == null) return const SizedBox.shrink();
+      return FittedBox(
+        fit: BoxFit.scaleDown,
+        child: UiText(
+          status,
+          semanticsLabel: '$status 後暫停',
+          style: _statusStyle.copyWith(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
         ),
-      ),
-    );
-  }
+      );
+    },
+  );
 }
 
 /// 定時鍵（閱讀選單的定時朗讀、有聲書播放器的定時）：倒數中以 [accent] 顯示

@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:night_reader/core/playback/sleep_timer.dart';
 import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/lists/number_stepper_row.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/sleep_timer_section.dart';
 
@@ -295,5 +296,58 @@ void main() {
         reason: '骨架，$reason',
       );
     }
+  });
+
+  testWidgets('字放大、選項分兩排時倒數自己一行，看得完整，骨架同高', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final timer = SleepTimer(onExpired: () {});
+    addTearDown(timer.dispose);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    timer.sync(active: true, running: true);
+    await timer.choose(SleepTimerOption.minutes15);
+    for (final (width, scale, below) in [
+      (326.0, 1.0, false),
+      (326.0, 2.0, true),
+      (296.0, 1.6, true),
+      (256.0, 2.0, true),
+    ]) {
+      final reason = '寬 $width、字級 $scale';
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      final section = SleepTimerSection(timer: timer);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: Center(
+                child: SizedBox(width: width, child: section),
+              ),
+            ),
+          ),
+        ),
+      );
+      final countdown = find.textContaining(RegExp(r'^1[45]:\d\d$'));
+      final shown = tester.getRect(countdown);
+      final minutes = tester.getRect(find.byType(NumberStepperRow));
+      expect(shown.top >= minutes.bottom, below, reason: reason);
+      if (below) {
+        final box = tester.renderObject<RenderBox>(countdown);
+        expect(shown.width, box.size.width, reason: '沒有縮小，$reason');
+      }
+      final shape = GroupedItemShape.of(
+        section,
+        context: tester.element(find.byType(SleepTimerSection)),
+        width: width,
+      );
+      expect(
+        shape.height,
+        moreOrLessEquals(
+          tester.getSize(find.byType(SleepTimerSection)).height,
+          epsilon: 0.5,
+        ),
+        reason: '骨架，$reason',
+      );
+    }
+    timer.sync(active: false, running: false);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 }
