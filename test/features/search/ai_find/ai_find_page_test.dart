@@ -293,7 +293,7 @@ void main() {
     await settle(tester, () => run.canResume);
     await tester.pumpAndSettle();
 
-    expect(find.textContaining('後再試，到時再按'), findsOneWidget);
+    expect(find.textContaining('後再試，到時再繼續，或先換別的服務'), findsOneWidget);
     expect(find.textContaining('合成帳戶說明'), findsNothing);
     expect(file.text, isNot(contains('合成帳戶說明')));
     expect(asked, 2, reason: '要等很久的不自動補送');

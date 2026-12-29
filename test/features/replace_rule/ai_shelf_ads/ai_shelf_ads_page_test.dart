@@ -469,7 +469,7 @@ void main() {
     await tester.tap(find.text('開始找'));
     await settle(tester, () => shown('已暫停'));
 
-    expect(find.textContaining('後再試，到時再按'), findsOneWidget);
+    expect(find.textContaining('後再試，到時再繼續，或先換別的服務'), findsOneWidget);
     expect(find.textContaining('合成帳戶說明'), findsNothing);
     expect(file.text, isNot(contains('合成帳戶說明')));
     await tester.tap(find.text('結束'));

@@ -25,5 +25,5 @@ String aiInterruptedText(DateTime? retryAt, {DateTime? now}) {
   final time = retryAt.add(const Duration(seconds: 59));
   final sameDay =
       DateFormat.yMd().format(time) == DateFormat.yMd().format(from);
-  return 'AI 服務要求 ${DateFormat(sameDay ? 'HH:mm' : 'M/d HH:mm').format(time)} 後再試，到時再按「繼續」';
+  return 'AI 服務要求 ${DateFormat(sameDay ? 'HH:mm' : 'M/d HH:mm').format(time)} 後再試，到時再繼續，或先換別的服務';
 }
