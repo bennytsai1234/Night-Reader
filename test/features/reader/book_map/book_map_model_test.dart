@@ -31,6 +31,7 @@ BookMapScene _sceneOf(
   BookMapLayout layout, {
   BookMapOutlines? outlines,
   TextScaler textScaler = TextScaler.noScaling,
+  ({double top, double bottom}) band = _band,
 }) => BookMapScene(
   layout: layout,
   outlines:
@@ -47,7 +48,7 @@ BookMapScene _sceneOf(
   textStyle: const TextStyle(fontSize: 13),
   textDirection: TextDirection.ltr,
   textScaler: textScaler,
-  labelBand: _band,
+  labelBand: band,
   fadesIn: false,
   inset: 12,
   lineExtent: 30,
@@ -299,7 +300,7 @@ void main() {
       expect(tag.overlaps(seen), isFalse, reason: '$round：蓋住原處');
       expect(tag.overlaps(current.outerRect), isFalse, reason: '$round：蓋住目前位置');
       expect(
-        scene.hitsHome(
+        scene.placeAt(
           tag.center,
           _area,
           camera,
@@ -307,7 +308,7 @@ void main() {
           home: home,
           homeLabel: label,
         ),
-        isTrue,
+        BookMapPlace.home,
       );
       expect(tag.left - 8, lessThanOrEqualTo(seen.left), reason: '$round');
       expect(tag.right, greaterThan(seen.left), reason: '$round');
@@ -360,7 +361,7 @@ void main() {
                   )
                   .first
               as RRect;
-      bool hits(Offset at) => scene.hitsHome(
+      BookMapPlace? hits(Offset at) => scene.placeAt(
         at,
         _area,
         camera,
@@ -368,9 +369,157 @@ void main() {
         home: home,
         homeLabel: label,
       );
-      expect(hits(ribbon.center), isTrue);
-      expect(hits(current.center), isFalse);
+      expect(hits(ribbon.center), BookMapPlace.home);
+      expect(hits(current.center), BookMapPlace.here);
     }
+  });
+
+  for (final (name, screen, area, height) in [
+    ('直放', const Size(393, 852), const Size(353, 692), 4500.0),
+    ('橫放', const Size(852, 393), const Size(812, 233), 1200.0),
+  ]) {
+    test('$name一路放大，標籤在章名出現前淡掉，點任何章名都不會回原處', () {
+      final band = (top: 88.0, bottom: screen.height - 36);
+      final layout = BookMapLayout.arrange(
+        heights: Float64List(200)..fillRange(0, 200, height),
+        chapterWidth: screen.width,
+        area: area,
+      );
+      final scene = _sceneOf(layout, band: band);
+      addTearDown(scene.dispose);
+      const home = (chapter: 80, fraction: .1);
+      const label = '原本在讀：第 81 章';
+      final ink = BookMapInk.of(AppStyle.paper.light);
+      const current = RRect.zero;
+      final faded = <double>[];
+      var titled = 0;
+      for (var zoom = .04; zoom < .4; zoom *= 1.01) {
+        // 原處那一章的上緣留在畫面中間，標籤與下一排都放得下。
+        final camera = BookMapCamera(
+          layout.rectOf(home.chapter).topCenter + Offset(0, 20 / zoom),
+          zoom,
+        );
+        scene.wantTitles(camera, screen);
+        while (scene.prepare()) {}
+        final map = TestRecordingCanvas();
+        scene.paint(map, screen, camera, titled: true);
+        final titles = [
+          for (final call in map.invocations)
+            if (call.invocation.memberName == #drawParagraph)
+              if (call.invocation.positionalArguments case [
+                final Paragraph text,
+                final Offset at,
+              ])
+                at & Size(text.longestLine, text.height),
+        ];
+        final marks = TestRecordingCanvas();
+        scene.paintPlaces(
+          marks,
+          screen,
+          camera,
+          current: current,
+          drawCurrent: false,
+          home: home,
+          homeLabel: label,
+          opacity: 1,
+        );
+        final tagged = marks.invocations.any(
+          (call) =>
+              call.invocation.memberName == #drawRRect &&
+              (call.invocation.positionalArguments[1] as Paint).color
+                      .toARGB32() ==
+                  ink.tag.toARGB32(),
+        );
+        for (final call in marks.invocations) {
+          if (call.invocation.memberName != #saveLayer) continue;
+          faded.add((call.invocation.positionalArguments[1] as Paint).color.a);
+        }
+        if (titles.isEmpty) {
+          expect(titled, 0, reason: '放大到 $zoom 時章名又不見了');
+          continue;
+        }
+        titled++;
+        expect(tagged, isFalse, reason: '放大到 $zoom 時標籤還在');
+        for (final title in titles) {
+          final center = title.center;
+          expect(
+            scene.placeAt(
+              center,
+              screen,
+              camera,
+              current: current,
+              home: home,
+              homeLabel: label,
+            ),
+            isNull,
+            reason: '放大到 $zoom 時點章名回到原處',
+          );
+          final spot = scene.spotAt(center, screen, camera);
+          expect(spot.fraction, 0);
+          expect(
+            camera.toScreen(layout.rectOf(spot.chapter).topLeft, screen).dy,
+            greaterThan(title.bottom),
+          );
+        }
+      }
+      expect(titled, greaterThan(20));
+      expect(faded.length, greaterThan(3), reason: '標籤慢慢淡掉，不是突然不見');
+      for (var i = 1; i < faded.length; i++) {
+        expect(faded[i], lessThanOrEqualTo(faded[i - 1] + 1e-6));
+      }
+    });
+  }
+
+  test('點在小框和書籤帶之間的空白，回到比較近的那一個', () {
+    final layout = BookMapLayout.arrange(
+      heights: Float64List(800)..fillRange(0, 800, 4500),
+      chapterWidth: 393,
+      area: _area,
+    );
+    final scene = _sceneOf(layout);
+    addTearDown(scene.dispose);
+    const home = (chapter: 300, fraction: .1);
+    final camera = BookMapCamera(layout.rectOf(home.chapter).center, .02);
+    final canvas = TestRecordingCanvas();
+    scene.paintPlaces(
+      canvas,
+      _area,
+      camera,
+      current: RRect.zero,
+      drawCurrent: false,
+      home: home,
+      homeLabel: '原本在讀：第 301 章',
+      opacity: 1,
+    );
+    final homeColor = BookMapInk.of(AppStyle.paper.light).home.toARGB32();
+    final band = canvas.invocations
+        .where((call) => call.invocation.memberName == #drawRRect)
+        .map((call) => call.invocation.positionalArguments)
+        .where((args) => (args[1] as Paint).color.toARGB32() == homeColor)
+        .map((args) => (args[0] as RRect).outerRect)
+        .single;
+    final current = RRect.fromRectAndRadius(
+      Rect.fromCenter(
+        center: band.center + const Offset(28, 0),
+        width: 13,
+        height: 20,
+      ),
+      const Radius.circular(4),
+    );
+    BookMapPlace? at(double dx) => scene.placeAt(
+      Offset(band.right + dx, band.center.dy),
+      _area,
+      camera,
+      current: current,
+      home: home,
+      homeLabel: '原本在讀：第 301 章',
+    );
+    final gap = current.left - band.right;
+    expect(at(gap * .3), BookMapPlace.home);
+    expect(at(gap * .7), BookMapPlace.here);
+    expect(at(gap + 6), BookMapPlace.here);
+    expect(at(gap + 13 + 10), BookMapPlace.here, reason: '小框旁邊也算點中');
+    expect(at(gap + 13 + 40), isNull);
   });
 
   test('短章已經捲出畫面，留在畫面裡的行間空白不畫標籤也不攔下點擊', () {
@@ -409,7 +558,7 @@ void main() {
       isEmpty,
     );
     expect(
-      scene.hitsHome(
+      scene.placeAt(
         const Offset(153, 110),
         _area,
         camera,
@@ -417,7 +566,7 @@ void main() {
         home: home,
         homeLabel: label,
       ),
-      isFalse,
+      isNull,
     );
   });
 

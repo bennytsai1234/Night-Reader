@@ -17,6 +17,8 @@ import 'package:night_reader/core/models/reading/return_place.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
 import 'package:night_reader/features/reader/book_map/book_map_camera.dart';
+import 'package:night_reader/features/reader/book_map/book_map_ink.dart';
+import 'package:night_reader/shared/theme/app_style.dart';
 
 import '../../../support/app_harness.dart';
 
@@ -130,6 +132,44 @@ BookMapCamera mapCamera(WidgetTester tester) {
       .positionalArguments;
   final [x as double, y as double] = args(#translate, 1);
   return BookMapCamera(Offset(-x, -y), args(#scale, 0).first! as double);
+}
+
+/// 地圖上畫出來的標示：目前位置的框、原處的書籤帶與標籤、各章的章名。
+typedef MapMarks = ({RRect? frame, Rect? ribbon, Rect? tag, List<Rect> titles});
+
+MapMarks mapMarks(WidgetTester tester) {
+  final ink = BookMapInk.of(StylePalette.of(tester.element(bookMap)));
+  RRect? frame;
+  Rect? ribbon;
+  Rect? tag;
+  final texts = <Rect>[];
+  for (final call in mapPainting(tester).invocations) {
+    switch (call.invocation.positionalArguments) {
+      case [final RRect shape, final Paint paint]
+          when call.invocation.memberName == #drawRRect:
+        // 框照大小畫得濃淡不同，只看是什麼色。
+        final color = paint.color.withValues(alpha: 1).toARGB32();
+        if (paint.style == PaintingStyle.stroke) {
+          if (color == ink.label.toARGB32()) frame = shape;
+        } else if (color == ink.home.toARGB32()) {
+          ribbon = shape.outerRect;
+        } else if (color == ink.tag.toARGB32()) {
+          tag = shape.outerRect;
+        }
+      case [final ui.Paragraph text, final Offset at]
+          when call.invocation.memberName == #drawParagraph:
+        texts.add(at & Size(text.longestLine, text.height));
+    }
+  }
+  return (
+    frame: frame,
+    ribbon: ribbon,
+    tag: tag,
+    titles: [
+      for (final text in texts)
+        if (!(tag?.contains(text.center) ?? false)) text,
+    ],
+  );
 }
 
 /// 兩指從相距 [from] 捏到相距 [to]，一幀走一步，放手。

@@ -25,6 +25,9 @@ class BookMapPinchRecognizer extends OneSequenceGestureRecognizer {
   /// 任一指離開；放手前兩指的距離每秒變幾倍（取自然對數）。
   void Function(double rate)? onEnd;
 
+  /// 接手之後觸控被系統收走，不是放手。
+  void Function()? onCancel;
+
   /// 放手前這麼久之內的移動才算數，停住再放手就是 0。
   static const Duration _memory = Duration(milliseconds: 50);
 
@@ -83,7 +86,7 @@ class BookMapPinchRecognizer extends OneSequenceGestureRecognizer {
         _startSpan = null;
         final rate = _rateAt(event.timeStamp);
         _recent.clear();
-        onEnd?.call(rate);
+        event is PointerUpEvent ? onEnd?.call(rate) : onCancel?.call();
       }
       _finished = true;
       resolvePointer(event.pointer, GestureDisposition.rejected);

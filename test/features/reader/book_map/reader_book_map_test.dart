@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
+import 'package:night_reader/features/reader/book_map/book_map_camera.dart';
 import 'package:night_reader/features/reader/features/menu/reader_tap_action.dart';
 import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
 import 'package:night_reader/features/reader/screen/reader_page.dart';
@@ -387,6 +388,328 @@ void main() {
     await tester.tapAt(const Offset(200, 500));
     await waitForText(tester);
     expect(bookMap, findsNothing);
+    await tearDownApp(tester);
+  });
+
+  testWidgets('點目前位置的小框只收起地圖，露在框外的書籤帶與標籤才回原處', (tester) async {
+    await openMapBook(tester, chapters: 800, at: 315);
+    final start = _reading(tester);
+    await pinch(tester);
+    await settle(tester);
+    // 放大到點得中同一章後面的段落，再跳過去。
+    final small = mapMarks(tester).frame!.center;
+    final whole = mapCamera(tester);
+    final screen = tester.getSize(bookMap);
+    await pinch(
+      tester,
+      from: 80,
+      to: 325,
+      center: small,
+      axis: const Offset(1, 0),
+    );
+    await settle(tester);
+    await tester.tapAt(
+      mapCamera(
+        tester,
+      ).toScreen(whole.toWorld(small, screen) + const Offset(0, 880), screen),
+    );
+    await waitForText(tester);
+    final jumped = _reading(tester);
+    expect(jumped.$1, start.$1);
+    expect(jumped.$2, greaterThan(start.$2));
+
+    // 整本縮得很小，書籤帶從小框底下穿過去；框裡每一處都是目前位置。
+    for (final share in const [
+      Offset(.5, .5),
+      Offset(.5, .1),
+      Offset(.1, .5),
+      Offset(.9, .5),
+      Offset(.5, .9),
+    ]) {
+      await pinch(tester);
+      await settle(tester);
+      final marks = mapMarks(tester);
+      final frame = marks.frame!.outerRect;
+      expect(marks.ribbon!.overlaps(frame), isTrue);
+      await tester.tapAt(
+        frame.topLeft + Offset(frame.width * share.dx, frame.height * share.dy),
+      );
+      await waitForText(tester);
+      expect(bookMap, findsNothing);
+      expect(_reading(tester), jumped, reason: '點框內 $share');
+      expect((await returnPlace(tester))?.charOffset, start.$2);
+    }
+
+    await pinch(tester);
+    await settle(tester);
+    final marks = mapMarks(tester);
+    final frame = marks.frame!.outerRect;
+    final ribbon = marks.ribbon!;
+    // 露在框外的那一截。
+    final free = ribbon.top < frame.top
+        ? (ribbon.top + frame.top) / 2
+        : (ribbon.bottom + frame.bottom) / 2;
+    await tester.tapAt(Offset(ribbon.center.dx, free));
+    await waitForText(tester);
+    expect(_reading(tester), start, reason: '點框外的書籤帶');
+    expect(await returnPlace(tester), isNull);
+    await tearDownApp(tester);
+  });
+
+  testWidgets('放大後點目前位置的框內任何一處都回原頁，不另外跳、不留原處', (tester) async {
+    await openMapBook(tester);
+    final start = _reading(tester);
+    for (final share in [.05, .5, .75, .95]) {
+      await pinch(tester);
+      await settle(tester);
+      await pinch(
+        tester,
+        from: 90,
+        to: 204,
+        center: mapMarks(tester).frame!.center,
+      );
+      await settle(tester);
+      final frame = mapMarks(tester).frame!.outerRect;
+      expect(frame.height, greaterThan(100));
+      await tester.tapAt(
+        Offset(frame.center.dx, frame.top + frame.height * share),
+      );
+      await waitForText(tester);
+      expect(bookMap, findsNothing);
+      expect(_reading(tester), start, reason: '點框內 $share 的高度');
+      expect(await returnPlace(tester), isNull);
+    }
+    await tearDownApp(tester);
+  });
+
+  testWidgets('橫放時章名一出現，原處的標籤就收掉；點下一排的章名到那一章', (tester) async {
+    await openMapBook(tester, chapters: 200, at: 80);
+    final size = tester.view.physicalSize;
+    tester.view.physicalSize = Size(size.height, size.width);
+    await settle(tester, const Duration(seconds: 2));
+    const center = Offset(426, 200);
+    const across = Offset(1, 0);
+    Future<void> open() async {
+      await pinch(tester, center: center, axis: across);
+      await settle(tester);
+    }
+
+    await open();
+    await tester.tapAt(const Offset(700, 330));
+    await waitForText(tester);
+    expect(_reading(tester).$1, greaterThan(100));
+
+    await open();
+    expect(mapMarks(tester).tag, isNotNull);
+    // 一點一點放大，每一步都停住來看。
+    var tagged = 0;
+    var titled = 0;
+    for (var i = 0; i < 24 && titled < 3; i++) {
+      await pinch(
+        tester,
+        from: 100,
+        to: 144,
+        steps: 22,
+        center: mapMarks(tester).ribbon!.center,
+        axis: across,
+      );
+      await settle(tester, const Duration(milliseconds: 1200));
+      final marks = mapMarks(tester);
+      if (marks.tag != null) tagged++;
+      if (marks.titles.isNotEmpty) titled++;
+      expect(marks.ribbon, isNotNull);
+      expect(
+        marks.tag == null || marks.titles.isEmpty,
+        isTrue,
+        reason: '標籤 ${marks.tag}，章名 ${marks.titles}',
+      );
+    }
+    expect(tagged, greaterThan(0));
+    expect(titled, 3);
+
+    final marks = mapMarks(tester);
+    final next = marks.titles.firstWhere(
+      (title) =>
+          title.top > marks.ribbon!.bottom - 4 &&
+          (title.left - marks.ribbon!.right).abs() < 12,
+    );
+    await tester.tapAt(next.centerLeft + const Offset(3, 0));
+    await waitForText(tester);
+    final (chapter, offset) = _reading(tester);
+    expect(chapter, greaterThan(80), reason: '不能回到原處那一章');
+    expect(chapter % 10, 0, reason: '正下方那一章');
+    expect(offset, 0, reason: '點章名就從那一章開頭讀');
+    await tearDownApp(tester);
+  });
+
+  for (final (name, order, jitter) in [
+    ('先鬆上指', [0, 1], false),
+    ('先鬆下指', [1, 0], false),
+    ('先鬆上指，下指離開前還動了一下', [0, 1], true),
+  ]) {
+    testWidgets('兩指原地張開後放手，對準的地方不漂移：$name', (tester) async {
+      await openMapBook(tester, chapters: 200, at: 80);
+      await pinch(tester);
+      await settle(tester);
+      final bounds = tester.getRect(bookMap);
+      final focus = bounds.center;
+      final fingers = [
+        await tester.startGesture(focus - const Offset(0, 50), pointer: 41),
+        await tester.startGesture(focus + const Offset(0, 50), pointer: 42),
+      ];
+      Duration at(int ms) => Duration(milliseconds: ms);
+      for (var i = 1; i <= 16; i++) {
+        final gap = Offset(0, 50.0 + i * 4);
+        await fingers[0].moveTo(focus - gap, timeStamp: at(i * 8));
+        await fingers[1].moveTo(focus + gap, timeStamp: at(i * 8));
+        await tester.pump(at(8));
+      }
+      final held = mapCamera(tester);
+      final spot = held.toWorld(focus, bounds.size);
+      await fingers[order.first].up(timeStamp: at(130));
+      if (jitter) {
+        for (var i = 1; i <= 4; i++) {
+          await fingers[order.last].moveBy(
+            const Offset(0, 6),
+            timeStamp: at(130 + i * 8),
+          );
+          await tester.pump(at(8));
+        }
+      }
+      await fingers[order.last].up(timeStamp: at(jitter ? 165 : 133));
+      await settle(tester, at(1200));
+      final after = mapCamera(tester);
+      expect(after.zoom, greaterThan(held.zoom * 1.05), reason: '放大的速度還要接著走一段');
+      expect((after.toScreen(spot, bounds.size) - focus).distance, lessThan(2));
+      await tearDownApp(tester);
+    });
+  }
+
+  testWidgets('兩指放大後留一指繼續拖，地圖跟著那一指走，放手照樣滑一段', (tester) async {
+    await openMapBook(tester, chapters: 200, at: 80);
+    await pinch(tester);
+    await settle(tester);
+    const focus = Offset(196, 420);
+    final a = await tester.startGesture(focus - const Offset(0, 50));
+    final b = await tester.startGesture(
+      focus + const Offset(0, 50),
+      pointer: 72,
+    );
+    Duration at(int ms) => Duration(milliseconds: ms);
+    for (var i = 1; i <= 16; i++) {
+      final gap = Offset(0, 50.0 + i * 4);
+      await a.moveTo(focus - gap, timeStamp: at(i * 8));
+      await b.moveTo(focus + gap, timeStamp: at(i * 8));
+      await tester.pump(at(8));
+    }
+    await a.up(timeStamp: at(130));
+    var clock = 130;
+    Future<void> drag(int frames) async {
+      for (var i = 0; i < frames; i++) {
+        await b.moveBy(const Offset(0, -10), timeStamp: at(clock += 8));
+        await tester.pump(at(8));
+      }
+    }
+
+    await drag(16);
+    final before = mapCamera(tester);
+    await drag(8);
+    final dragged = mapCamera(tester);
+    expect(dragged.zoom, before.zoom);
+    expect((dragged.center - before.center).dy * dragged.zoom, closeTo(80, 1));
+    await b.up(timeStamp: at(clock + 2));
+    await settle(tester, at(1200));
+    expect(
+      (mapCamera(tester).center - dragged.center).dy * dragged.zoom,
+      greaterThan(30),
+    );
+    await tearDownApp(tester);
+  });
+
+  testWidgets('觸控被系統收走時停在原地，不滑、不跳章', (tester) async {
+    await openMapBook(tester, chapters: 200, at: 80);
+    await pinch(tester);
+    await settle(tester);
+    await pinch(tester, from: 100, to: 250);
+    await settle(tester);
+    void expectSame(BookMapCamera held) {
+      expect(mapCamera(tester).center, held.center);
+      expect(mapCamera(tester).zoom, held.zoom);
+    }
+
+    final finger = await _drag(tester);
+    final held = mapCamera(tester);
+    await finger.cancel(timeStamp: const Duration(milliseconds: 100));
+    await settle(tester, const Duration(milliseconds: 1200));
+    expectSame(held);
+
+    // 兩指放大到放手就會落下的深度，被收走時也只是停住。
+    const focus = Offset(196, 420);
+    final a = await tester.startGesture(focus - const Offset(0, 50));
+    final b = await tester.startGesture(
+      focus + const Offset(0, 50),
+      pointer: 82,
+    );
+    for (var i = 1; i <= 16; i++) {
+      final gap = Offset(0, 50.0 + i * 10);
+      final stamp = Duration(milliseconds: i * 8);
+      await a.moveTo(focus - gap, timeStamp: stamp);
+      await b.moveTo(focus + gap, timeStamp: stamp);
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    final close = mapCamera(tester);
+    expect(close.zoom, greaterThan(.3));
+    await a.cancel(timeStamp: const Duration(milliseconds: 130));
+    await b.cancel(timeStamp: const Duration(milliseconds: 130));
+    await settle(tester, const Duration(milliseconds: 1200));
+    expect(bookMap, findsOneWidget);
+    expectSame(close);
+    // 停住之後照樣能返回。
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(bookMap, findsNothing);
+    await tearDownApp(tester);
+  });
+
+  testWidgets('從正文縮小到一半被系統收走：停在原地算打開，還沒過三成就回原頁', (tester) async {
+    await openMapBook(tester);
+    final start = _reading(tester);
+    Future<void> cancelledPinch(double to) async {
+      const center = Offset(196, 420);
+      final a = await tester.startGesture(
+        center - const Offset(0, 150),
+        pointer: 61,
+      );
+      final b = await tester.startGesture(
+        center + const Offset(0, 150),
+        pointer: 62,
+      );
+      for (var i = 1; i <= 16; i++) {
+        final half = Offset(0, 150 + (to / 2 - 150) * i / 16);
+        final stamp = Duration(milliseconds: i * 8);
+        await a.moveTo(center - half, timeStamp: stamp);
+        await b.moveTo(center + half, timeStamp: stamp);
+        await tester.pump(const Duration(milliseconds: 8));
+      }
+      await a.cancel(timeStamp: const Duration(milliseconds: 130));
+      await b.cancel(timeStamp: const Duration(milliseconds: 130));
+    }
+
+    await cancelledPinch(150);
+    final held = mapCamera(tester);
+    await settle(tester, const Duration(milliseconds: 1200));
+    expect(mapCamera(tester).zoom, held.zoom);
+    expect(mapCamera(tester).center, held.center);
+    expect(find.byTooltip('返回').hitTestable(), findsOneWidget);
+    await tester.tap(find.byTooltip('返回').hitTestable());
+    await settle(tester);
+    expect(bookMap, findsNothing);
+
+    await cancelledPinch(265);
+    expect(bookMap, findsOneWidget);
+    await settle(tester, const Duration(milliseconds: 1200));
+    expect(bookMap, findsNothing);
+    expect(_reading(tester), start);
     await tearDownApp(tester);
   });
 

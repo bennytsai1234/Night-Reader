@@ -14,8 +14,14 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 /// 地圖上的一個地方：第幾章、章內比例。
 typedef BookMapSpot = ({int chapter, double fraction});
 
+/// 地圖上標出來、點了會回去的兩個地方：目前位置與跳走前的原處。
+enum BookMapPlace { here, home }
+
 /// 書籤帶和那一章在螢幕上的位置。
 typedef _Ribbon = ({Rect band, Rect chapter});
+
+/// 一個章名寫在哪裡、看得多清楚。[shown] 是零或負的還沒出現，離出現還有多遠。
+typedef _Title = ({int chapter, TextPainter label, Offset at, double shown});
 
 /// 打開一次地圖要畫的東西。
 ///
@@ -232,7 +238,7 @@ final class BookMapScene {
   ui.Vertices _linesOf(int chapter, BookMapOutline outline) =>
       _lines.putIfAbsent(chapter, () {
         final rect = _inkRectOf(chapter);
-        final shapes = _Shapes(2);
+        final shapes = _Shapes(2)..reserve(outline.lineCount);
         final parts = _trace.partsOf(chapter);
         final thickness = outline.lineShare * rect.height * .38;
         void line(double left, double top, double right, Color color) =>
@@ -303,9 +309,7 @@ final class BookMapScene {
       _paintChapters(canvas, visible, camera.zoom);
     }
     canvas.restore();
-    if (visible != null && titled) {
-      _paintTitles(canvas, screen, camera, visible);
-    }
+    if (titled) _paintTitles(canvas, screen, camera);
     _appeared.removeWhere((chapter, _) => _presence(chapter) >= 1);
   }
 
@@ -343,7 +347,8 @@ final class BookMapScene {
     final outlined = <(int, double)>[];
     for (final chapter in visible) {
       if (close <= 0 || outlines[chapter] == null) {
-        _addBlock(blocks, chapter, radius);
+        // 剛離開正文時底色全淡掉了，看不見的不算。
+        if (bare > 0) _addBlock(blocks, chapter, radius);
         continue;
       }
       final presence = _presence(chapter);
@@ -376,26 +381,17 @@ final class BookMapScene {
 
   /// 鏡頭停在 [camera] 時要寫章名、還沒排好字的章，交給 [prepare]。
   void wantTitles(BookMapCamera camera, Size screen) {
-    if (_inkWidth * camera.zoom <= _leastTitled) {
-      _untitled = const [];
-      return;
-    }
-    final visible = layout.chaptersIn(
-      camera.viewOf(screen),
-      limit: _maxChapters,
-    );
     _untitled = [
-      if (visible != null)
-        for (final chapter in _titled(screen, camera, visible))
-          if (!_labels.containsKey(_titleKey(chapter))) chapter,
+      for (final chapter in _titled(screen, camera))
+        if (!_labels.containsKey(_titleKey(chapter))) chapter,
     ];
   }
 
   /// 章在畫面上夠寬時，上緣看得到的那幾章寫章名。
-  Iterable<int> _titled(Size screen, BookMapCamera camera, List<int> visible) {
-    if (_inkWidth * camera.zoom <= _leastTitled || visible.length > 60) {
-      return const [];
-    }
+  Iterable<int> _titled(Size screen, BookMapCamera camera) {
+    if (_inkWidth * camera.zoom <= _leastTitled - _titleFade) return const [];
+    final visible = layout.chaptersIn(camera.viewOf(screen), limit: 60);
+    if (visible == null) return const [];
     return visible
         .where((chapter) {
           final top = camera.toScreen(layout.rectOf(chapter).topLeft, screen);
@@ -407,14 +403,18 @@ final class BookMapScene {
   /// 章在畫面上不到這麼寬就不寫章名。
   static const double _leastTitled = 72;
 
+  /// 比剛好寫得下再寬這麼多，章名才完全浮現；原處的標籤在差這麼多時開始讓開。
+  static const double _titleFade = 24;
+
   /// 章名與底下那一章隔多遠。
   static const double _titleGap = 6;
 
-  /// 章名站在排與排之間的空白裡：這一章夠寬、空白也夠高才寫得下。
-  double _titleOpacity(double zoom, Size label) {
+  /// 章名站在排與排之間的空白裡：這一章夠寬、空白也夠高才寫得下。小於零是還
+  /// 差多少。
+  double _titleRoom(double zoom, Size label) {
     final width = _inkWidth * zoom - math.max(label.width, _leastTitled);
     final height = layout.rowGap * zoom - label.height - _titleGap;
-    return math.min(width / 24, height / 8).clamp(0.0, 1.0);
+    return math.min(width / _titleFade, height / 8);
   }
 
   String _titleKey(int chapter) => 'title $chapter ${_isStored(chapter)}';
@@ -428,18 +428,13 @@ final class BookMapScene {
     maxWidth: _inkWidth,
   );
 
-  void _paintTitles(
-    Canvas canvas,
-    Size screen,
-    BookMapCamera camera,
-    List<int> visible,
-  ) {
-    for (final chapter in _titled(screen, camera, visible)) {
+  /// 鏡頭停在 [camera] 時的章名，連同再近一點就會出現的。寫章名、收掉原處的
+  /// 標籤與判斷點在哪裡都看這一份。
+  Iterable<_Title> _titlesIn(Size screen, BookMapCamera camera) sync* {
+    for (final chapter in _titled(screen, camera)) {
       // 排字留給 [prepare]，這一幀還沒好的下一幀再寫。
       final label = _labels[_titleKey(chapter)];
       if (label == null || label.didExceedMaxLines) continue;
-      final shown = _titleOpacity(camera.zoom, label.size);
-      if (shown <= 0) continue;
       final at =
           camera.toScreen(_inkRectOf(chapter).topLeft, screen) -
           Offset(0, label.height + _titleGap);
@@ -449,6 +444,18 @@ final class BookMapScene {
           at.dy + label.height > _labelBand.bottom) {
         continue;
       }
+      yield (
+        chapter: chapter,
+        label: label,
+        at: at,
+        shown: math.min(_titleRoom(camera.zoom, label.size), 1),
+      );
+    }
+  }
+
+  void _paintTitles(Canvas canvas, Size screen, BookMapCamera camera) {
+    for (final (chapter: _, :label, :at, :shown) in _titlesIn(screen, camera)) {
+      if (shown <= 0) continue;
       label.paint(canvas, at);
       if (shown < 1) {
         // 蓋一層紙色再拿掉就是淡入，不必每一幀重排字或另開圖層。
@@ -695,8 +702,8 @@ final class BookMapScene {
   /// 原處的標籤放在哪裡、看得多清楚；不該出現時是 null。
   ///
   /// 原處多半是讀到的最前面，下面那一排還沒讀：標籤放下面，不蓋掉讀過的
-  /// 地方。下面放不下或會蓋到目前的位置時才放上面。近到寫得下章名、或那一章
-  /// 不在畫面裡時收掉，不會指著別的章。
+  /// 地方。下面放不下或會蓋到目前的位置時才放上面。那一章不在畫面裡時收掉，
+  /// 不會指著別的章；畫面上寫得出章名時也收掉，不蓋住底下那一排的章名。
   ({Rect rect, double shown})? _tagOf(
     String text,
     BookMapCamera camera,
@@ -714,8 +721,12 @@ final class BookMapScene {
     if (!place.chapter.overlaps(safe)) return null;
     final band = place.band;
     final inside = band.intersect(safe);
+    final titled = _titlesIn(
+      screen,
+      camera,
+    ).fold(-1.0, (most, title) => math.max(most, title.shown));
     final shown = math.min(
-      1 - _between(camera.zoom, .13, .17),
+      -titled,
       math.min(inside.width / band.width, inside.height / 14),
     );
     if (shown <= 0) return null;
@@ -740,23 +751,66 @@ final class BookMapScene {
     return null;
   }
 
-  /// 點在原處的書籤帶或它的標籤上。
-  bool hitsHome(
+  /// 小框與書籤帶縮得很小，點在旁邊多遠以內也算點中。
+  static const Size _leastTouch = Size(40, 40);
+
+  /// 點在目前位置的框 [current] 裡是 [BookMapPlace.here]；框外的書籤帶與標籤
+  /// 是 [BookMapPlace.home]。兩者都沒點中時看旁邊離哪個近，但章名照樣是那一章。
+  BookMapPlace? placeAt(
     Offset point,
     Size screen,
     BookMapCamera camera, {
     required RRect current,
-    required BookMapSpot home,
+    required BookMapSpot? home,
     required String homeLabel,
   }) {
-    final place = _ribbonOf(home.chapter, camera, screen);
-    if (place == null) return false;
-    final band = place.band;
-    final tag = _tagOf(homeLabel, camera, screen, current, place);
-    return (band.inflate(12).contains(point) &&
-            (band.contains(point) || !current.contains(point))) ||
-        (tag != null && tag.rect.inflate(8).contains(point));
+    if (current.contains(point)) return BookMapPlace.here;
+    final place = home == null ? null : _ribbonOf(home.chapter, camera, screen);
+    final tag = place == null
+        ? null
+        : _tagOf(homeLabel, camera, screen, current, place)?.rect;
+    final toHome = math.min(
+      place != null && place.band.inflate(12).contains(point)
+          ? _gapTo(place.band, point)
+          : double.infinity,
+      tag != null && tag.inflate(8).contains(point)
+          ? _gapTo(tag, point)
+          : double.infinity,
+    );
+    if (toHome == 0) return BookMapPlace.home;
+    if (_titleAt(point, screen, camera) != null) return null;
+    final frame = current.outerRect;
+    final near = Rect.fromCenter(
+      center: frame.center,
+      width: math.max(frame.width, _leastTouch.width),
+      height: math.max(frame.height, _leastTouch.height),
+    );
+    if (near.contains(point) && _gapTo(frame, point) <= toHome) {
+      return BookMapPlace.here;
+    }
+    return toHome.isFinite ? BookMapPlace.home : null;
   }
+
+  static double _gapTo(Rect rect, Offset point) => Offset(
+    math.max(0, math.max(rect.left - point.dx, point.dx - rect.right)),
+    math.max(0, math.max(rect.top - point.dy, point.dy - rect.bottom)),
+  ).distance;
+
+  int? _titleAt(Offset point, Size screen, BookMapCamera camera) {
+    for (final title in _titlesIn(screen, camera)) {
+      if (title.shown > 0 && (title.at & title.label.size).contains(point)) {
+        return title.chapter;
+      }
+    }
+    return null;
+  }
+
+  /// 點在 [point] 是哪一章的什麼地方；點章名是那一章的開頭。
+  BookMapSpot spotAt(Offset point, Size screen, BookMapCamera camera) =>
+      switch (_titleAt(point, screen, camera)) {
+        final chapter? => (chapter: chapter, fraction: 0),
+        null => layout.nearest(camera.toWorld(point, screen)),
+      };
 
   void _clearLabels() {
     for (final label in _labels.values) {
@@ -778,16 +832,28 @@ final class BookMapScene {
   }
 }
 
-/// 一批實色的長方形，一次交給繪圖端。
+/// 一批實色的圓角長條，一次交給繪圖端。打開地圖那一幀就要做幾百條，所以每個
+/// 角的切法先算好，頂點直接寫進陣列。
 final class _Shapes {
-  /// 圓角一角切 [_corner] 段。
-  _Shapes(this._corner);
+  /// 圓角一角切 [corner] 段。
+  _Shapes(int corner)
+    : _corner = [
+        for (var i = 0; i <= corner; i++)
+          (
+            drop: 1 - math.sin(math.pi / 2 * (corner - i) / corner),
+            inset: 1 - math.sin(math.pi / 2 * i / corner),
+          ),
+      ];
 
-  Float32List _positions = Float32List(12 * 16);
-  Int32List _colors = Int32List(6 * 16);
+  /// 圓角由尖端往直邊，每一點離頂端與側邊多遠，照半徑的比例。
+  final List<({double drop, double inset})> _corner;
+
+  Float32List _positions = Float32List(_pointsPerStrip * 2 * 16);
+  Int32List _colors = Int32List(_pointsPerStrip * 16);
+
+  /// 已經有幾截；一截是兩個三角形。
   int _count = 0;
-
-  final int _corner;
+  static const int _pointsPerStrip = 6;
 
   /// 圓角長條 [rect] 在 [top] 到 [bottom] 之間的那一截，左邊從 [from] 切起。
   void addBar(
@@ -800,111 +866,76 @@ final class _Shapes {
   }) {
     final low = top ?? rect.top;
     final high = bottom ?? rect.bottom;
-    final r = math.min(radius, math.min(rect.width, rect.height) / 2);
-    if (r <= 0) {
-      add(math.max(rect.left, from ?? rect.left), low, rect.right, high, color);
-      return;
-    }
+    final side = from ?? rect.left;
+    final r = math.max(
+      0.0,
+      math.min(radius, math.min(rect.width, rect.height) / 2),
+    );
+    final last = _strips;
+    reserve(1);
+    final positions = _positions;
+    final first = _count;
+    var p = first * _pointsPerStrip * 2;
     var y0 = rect.top;
     var in0 = r;
     // 上圓角、中段、下圓角，一截一截由上往下。
-    for (var i = 1; i <= _corner * 2 + 1; i++) {
-      final double y1;
-      final double in1;
-      if (i <= _corner) {
-        final angle = math.pi / 2 * i / _corner;
-        y1 = rect.top + r * (1 - math.cos(angle));
-        in1 = r * (1 - math.sin(angle));
-      } else {
-        final angle = math.pi / 2 * (i - _corner - 1) / _corner;
-        y1 = rect.bottom - r * (1 - math.sin(angle));
-        in1 = r * (1 - math.cos(angle));
-      }
-      final a = math.max(y0, low);
-      final b = math.min(y1, high);
+    for (var i = 1; i <= last; i++) {
+      final upper = i < _corner.length;
+      final at = _corner[upper ? i : last - i];
+      final y1 = upper ? rect.top + r * at.drop : rect.bottom - r * at.drop;
+      final in1 = r * at.inset;
+      final a = y0 > low ? y0 : low;
+      final b = y1 < high ? y1 : high;
       if (b > a) {
-        double inset(double y) =>
-            y1 == y0 ? in1 : in0 + (in1 - in0) * (y - y0) / (y1 - y0);
-        final left = from ?? rect.left;
-        final ia = inset(a);
-        final ib = inset(b);
-        _strip(
-          math.max(rect.left + ia, left),
-          rect.right - ia,
-          a,
-          math.max(rect.left + ib, left),
-          rect.right - ib,
-          b,
-          color,
-        );
+        final slope = (in1 - in0) / (y1 - y0);
+        final insetA = in0 + slope * (a - y0);
+        final insetB = in0 + slope * (b - y0);
+        final leftA = math.max(rect.left + insetA, side);
+        final leftB = math.max(rect.left + insetB, side);
+        final rightA = rect.right - insetA;
+        final rightB = rect.right - insetB;
+        positions[p] = leftA;
+        positions[p + 1] = a;
+        positions[p + 2] = rightA;
+        positions[p + 3] = a;
+        positions[p + 4] = rightB;
+        positions[p + 5] = b;
+        positions[p + 6] = leftA;
+        positions[p + 7] = a;
+        positions[p + 8] = rightB;
+        positions[p + 9] = b;
+        positions[p + 10] = leftB;
+        positions[p + 11] = b;
+        p += _pointsPerStrip * 2;
+        _count++;
       }
       y0 = y1;
       in0 = in1;
     }
+    _colors.fillRange(
+      first * _pointsPerStrip,
+      _count * _pointsPerStrip,
+      color.toARGB32(),
+    );
   }
 
-  void add(double left, double top, double right, double bottom, Color color) =>
-      _strip(left, right, top, left, right, bottom, color);
+  /// 一條最多切成幾截。
+  int get _strips => _corner.length * 2 - 1;
 
-  void _strip(
-    double topLeft,
-    double topRight,
-    double top,
-    double bottomLeft,
-    double bottomRight,
-    double bottom,
-    Color color,
-  ) => quad(
-    topLeft,
-    top,
-    topRight,
-    top,
-    bottomRight,
-    bottom,
-    bottomLeft,
-    bottom,
-    color,
-  );
-
-  /// 四邊形，四個角依序繞一圈。
-  void quad(
-    double ax,
-    double ay,
-    double bx,
-    double by,
-    double cx,
-    double cy,
-    double dx,
-    double dy,
-    Color color,
-  ) {
-    if (_count * 6 == _colors.length) {
-      _positions = Float32List(_positions.length * 2)..setAll(0, _positions);
-      _colors = Int32List(_colors.length * 2)..setAll(0, _colors);
-    }
-    final p = _count * 12;
-    _positions
-      ..[p] = ax
-      ..[p + 1] = ay
-      ..[p + 2] = bx
-      ..[p + 3] = by
-      ..[p + 4] = cx
-      ..[p + 5] = cy
-      ..[p + 6] = ax
-      ..[p + 7] = ay
-      ..[p + 8] = cx
-      ..[p + 9] = cy
-      ..[p + 10] = dx
-      ..[p + 11] = dy;
-    _colors.fillRange(_count * 6, _count * 6 + 6, color.toARGB32());
-    _count++;
+  /// 再放得下 [bars] 條；知道有很多條時先說，不必一次次放大重抄。
+  void reserve(int bars) {
+    final points = (_count + bars * _strips) * _pointsPerStrip;
+    if (points <= _colors.length) return;
+    final length = math.max(points, _colors.length * 2);
+    _positions = Float32List(length * 2)..setAll(0, _positions);
+    _colors = Int32List(length)..setAll(0, _colors);
   }
 
   ui.Vertices? build() => _count == 0
       ? null
       : ui.Vertices.raw(
           ui.VertexMode.triangles,
-          Float32List.sublistView(_positions, 0, _count * 12),
-          colors: Int32List.sublistView(_colors, 0, _count * 6),
+          Float32List.sublistView(_positions, 0, _count * _pointsPerStrip * 2),
+          colors: Int32List.sublistView(_colors, 0, _count * _pointsPerStrip),
         );
 }

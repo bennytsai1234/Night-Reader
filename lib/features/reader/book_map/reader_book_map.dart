@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
@@ -159,6 +160,17 @@ class _ReaderBookMapState extends State<ReaderBookMap>
   ({BookMapCamera camera, Offset world})? _gesture;
   Offset _lastFocal = Offset.zero;
   bool _zooming = false;
+
+  /// 兩指中心的移動：各指往反方向張開時，單一根手指的速度不是地圖的速度。
+  VelocityTracker _focalMotion = VelocityTracker.withKind(
+    PointerDeviceKind.touch,
+  );
+
+  /// 兩指裡先離開了一指，[_pinchedAt] 是兩指最後一次移動的時間。剩下那一指
+  /// 多半也正要離開，過了 [_leavingTime] 還在動才當成拖曳。
+  bool _oneLeft = false;
+  Duration? _pinchedAt;
+  static const Duration _leavingTime = Duration(milliseconds: 100);
 
   double _lastScale = 1;
 
@@ -332,6 +344,25 @@ class _ReaderBookMapState extends State<ReaderBookMap>
     } else {
       _flyTo(_wholeBook, rate: rate * _openingGain, onArrive: _settle);
     }
+  }
+
+  /// 捏到一半觸控被系統收走：停在這裡，不當成放手。
+  void _handlePinchCancel() {
+    if (!_pinching || _scene == null) return;
+    _pinching = false;
+    if (_progress < _openThreshold) {
+      _returnToPage();
+    } else {
+      _openHere();
+      // 鏡頭不動，只把縮得很小時用不到的那一頁放掉。
+      _move(_camera);
+    }
+  }
+
+  /// 還沒縮完就停在這裡，也算打開了：周圍的章亮完，按鈕照樣出來。
+  void _openHere() {
+    unawaited(_opened.forward(from: _progress));
+    _showButtons();
   }
 
   void _settle() {
@@ -597,7 +628,8 @@ class _ReaderBookMapState extends State<ReaderBookMap>
     _repaint.now();
     // 縮放途中不讀正文，鏡頭停一下才補附近的輪廓；章名已經在記憶體裡。
     scene.outlines.hold();
-    if (_opened.isCompleted) scene.wantTitles(camera, _screen);
+    // 從正文縮出去時先排整本停住後要寫的，標示淡入時就知道章名在不在。
+    scene.wantTitles(_opened.isCompleted ? camera : _wholeBook, _screen);
     _prepareSoon();
     _still?.cancel();
     _still = Timer(_stillAfter, _wantNearby);
@@ -699,31 +731,57 @@ class _ReaderBookMapState extends State<ReaderBookMap>
   }
 
   void _handlePointerDown(PointerDownEvent event) {
+    _oneLeft = false;
     _caught = _gliding;
     if (_gliding) _stopFlight();
   }
 
+  /// 觸控被系統收走（拉下通知列、返回手勢接手）：停在原地，不當成放手，不滑
+  /// 也不落下。這裡比手勢辨識器早收到。
+  void _handlePointerCancel(PointerCancelEvent event) {
+    _oneLeft = false;
+    _gesture = null;
+    if (_gliding) _stopFlight();
+  }
+
   void _handleScaleStart(ScaleStartDetails details) {
-    if (_landing || _pinching) return;
-    // 還沒縮完就被手指接走：停在這裡也算打開了，按鈕照樣出來。
+    if (_landing || _pinching || _isLeaving(details.sourceTimeStamp)) return;
+    _takeOver(details.localFocalPoint, details.pointerCount);
+  }
+
+  bool _isLeaving(Duration? now) {
+    final since = _pinchedAt;
+    return _oneLeft &&
+        now != null &&
+        since != null &&
+        now - since < _leavingTime;
+  }
+
+  /// [fingers] 指從這一刻起帶著地圖走。
+  void _takeOver(Offset focal, int fingers) {
+    // 還沒縮完就被手指接走：停在這裡也算打開了。
     final opening = _onArrive != null;
     _stopFlight();
-    if (opening) {
-      unawaited(_opened.forward(from: _progress));
-      _showButtons();
-    }
-    _zooming = details.pointerCount > 1;
+    if (opening) _openHere();
+    _oneLeft = false;
+    _zooming = fingers > 1;
+    _focalMotion = VelocityTracker.withKind(PointerDeviceKind.touch);
     _lastScale = 1;
-    _lastFocal = details.localFocalPoint;
-    _gesture = (
-      camera: _camera,
-      world: _camera.toWorld(details.localFocalPoint, _screen),
-    );
+    _lastFocal = focal;
+    _gesture = (camera: _camera, world: _camera.toWorld(focal, _screen));
   }
 
   void _handleScaleUpdate(ScaleUpdateDetails details) {
+    final now = details.sourceTimeStamp;
+    if (_oneLeft && !_landing && !_isLeaving(now)) {
+      _takeOver(details.localFocalPoint, details.pointerCount);
+    }
     final gesture = _gesture;
     if (gesture == null) return;
+    if (_zooming && now != null) {
+      _pinchedAt = now;
+      _focalMotion.addPosition(now, details.localFocalPoint);
+    }
     _lastFocal = details.localFocalPoint;
     _lastScale = details.scale;
     final zoom = (gesture.camera.zoom * math.pow(details.scale, _zoomGain))
@@ -743,6 +801,9 @@ class _ReaderBookMapState extends State<ReaderBookMap>
   void _handleScaleEnd(ScaleEndDetails details) {
     if (_gesture == null) return;
     _gesture = null;
+    // 多了一指，或三指少了一指：還在縮放，下一次移動接著算。
+    if (details.pointerCount > 1) return;
+    _oneLeft = details.pointerCount == 1;
     final rate = _lastScale > 0
         ? details.scaleVelocity / _lastScale * _zoomGain
         : 0.0;
@@ -754,8 +815,18 @@ class _ReaderBookMapState extends State<ReaderBookMap>
         rate: rate,
       );
     } else {
-      _glide(details.velocity.pixelsPerSecond, _zooming ? rate : 0);
+      _zooming
+          ? _glide(_focalVelocity, rate)
+          : _glide(details.velocity.pixelsPerSecond, 0);
     }
+  }
+
+  /// 兩指中心放手時的速度，快慢的界線和單指甩動一樣。
+  Offset get _focalVelocity {
+    final velocity = _focalMotion.getVelocity().pixelsPerSecond;
+    final speed = velocity.distance;
+    if (speed < kMinFlingVelocity) return Offset.zero;
+    return velocity * math.min(1, kMaxFlingVelocity / speed);
   }
 
   /// 書比畫面大時拖不出邊界，比畫面小時停在整本攤開的位置。
@@ -787,27 +858,23 @@ class _ReaderBookMapState extends State<ReaderBookMap>
     final scene = _scene;
     if (scene == null || _landing || _pinching || _caught) return;
     final point = details.localPosition;
-    if (_home case final home?
-        when scene.hitsHome(
-          point,
-          _screen,
-          _camera,
-          current: scene.sheetOf(_pagePose.viewOf(_screen), _camera, _screen),
-          home: home.spot,
-          homeLabel: home.label,
-        )) {
-      _goHome();
-      return;
-    }
-    final here = _camera.toScreen(
-      scene.layout.pointOf(_here.chapter, _here.fraction),
+    // 看得到的標示才點得到。
+    final home = _marksShown > 0 ? _home : null;
+    switch (scene.placeAt(
+      point,
       _screen,
-    );
-    if ((point - here).distance < 20) {
-      _returnToPage();
-      return;
+      _camera,
+      current: _currentFrame(scene),
+      home: home?.spot,
+      homeLabel: home?.label ?? '',
+    )) {
+      case BookMapPlace.here:
+        _returnToPage();
+      case BookMapPlace.home:
+        _goHome();
+      case null:
+        _land(scene.spotAt(point, _screen, _camera));
     }
-    _land(scene.layout.nearest(_camera.toWorld(point, _screen)));
   }
 
   void _goHome() {
@@ -1032,7 +1099,8 @@ class _ReaderBookMapState extends State<ReaderBookMap>
                     ..canStart = _canStart
                     ..onStart = _handlePinchStart
                     ..onUpdate = _handlePinchUpdate
-                    ..onEnd = _handlePinchEnd,
+                    ..onEnd = _handlePinchEnd
+                    ..onCancel = _handlePinchCancel,
                 ),
           },
           excludeFromSemantics: true,
@@ -1071,6 +1139,7 @@ class _ReaderBookMapState extends State<ReaderBookMap>
                       opacity: _cover,
                       child: Listener(
                         onPointerDown: _handlePointerDown,
+                        onPointerCancel: _handlePointerCancel,
                         child: GestureDetector(
                           behavior: HitTestBehavior.opaque,
                           onScaleStart: _handleScaleStart,
@@ -1179,6 +1248,18 @@ class _ReaderBookMapState extends State<ReaderBookMap>
   static double _within(double t, double from, double to) =>
       AppMotion.fadeCurve.transform(((t - from) / (to - from)).clamp(0.0, 1.0));
 
+  /// 縮小前那一頁現在在畫面上的框，也就是目前的位置：畫的和點的是同一個。
+  RRect _currentFrame(BookMapScene scene) =>
+      scene.sheetOf(_pagePose.viewOf(_screen), _camera, _screen);
+
+  /// 整本停住後，標示看得多清楚：放大到看得清字就讓開。只有一兩章的書整本攤開
+  /// 也很大，照整本的大小算。
+  double get _marksShown =>
+      ((math.max(.35, _wholeBook.zoom) + .1 - _camera.zoom) / .1).clamp(
+        0.0,
+        1.0,
+      );
+
   void _paint(Canvas canvas, Size size) {
     final scene = _scene;
     if (scene == null) return;
@@ -1190,7 +1271,7 @@ class _ReaderBookMapState extends State<ReaderBookMap>
       scene.paintVeil(canvas, _screen, _camera, _here, _within(opened, .08, 1));
     }
     final pageView = _pagePose.viewOf(_screen);
-    final sheet = scene.sheetOf(pageView, _camera, _screen);
+    final sheet = _currentFrame(scene);
     final near =
         (math.log(_camera.zoom / _pageGone) / math.log(_pageFull / _pageGone))
             .clamp(0.0, 1.0);
@@ -1209,13 +1290,9 @@ class _ReaderBookMapState extends State<ReaderBookMap>
         )
         ..restore();
     }
-    // 標示在縮到快看得見整本時才淡入，選了落點先淡掉；放大到看得清字就讓開，
-    // 只有一兩章的書整本攤開也很大，照整本的大小算。
+    // 標示在縮到快看得見整本時才淡入，選了落點先淡掉。
     final landing = _landingView;
-    final shown = math.max(.35, _wholeBook.zoom);
-    var marks = opening
-        ? _within(opened, .82, 1)
-        : ((shown + .1 - _camera.zoom) / .1).clamp(0.0, 1.0);
+    var marks = opening ? _within(opened, .82, 1) : _marksShown;
     if (landing != null) marks *= 1 - _within(_flying.value, 0, .3);
     final edge = _within(1 - _camera.zoom, .02, .12);
     // 縮小前的那一頁帶著框一路縮到它在書裡的那一格；回來時也是。
