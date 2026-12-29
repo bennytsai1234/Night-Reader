@@ -31,7 +31,7 @@ class BookshelfProvider extends BookshelfProviderBase
     firstLoad = loadBooks();
     _bookshelfSub = AppEventBus()
         .onName(AppEventBus.upBookshelf)
-        .listen((_) => _reloadSoon());
+        .listen((event) => _reloadSoon(event.data));
     _switchedSub = AppEventBus()
         .onName(AppEventBus.bookSwitched)
         .listen(_bookSwitched);
@@ -62,12 +62,48 @@ class BookshelfProvider extends BookshelfProviderBase
     return current;
   }
 
-  void _reloadSoon() {
+  /// [changed] 是只有這本書變了時的網址（例如它下載完成），其他是 null。
+  void _reloadSoon([Object? changed]) {
     if (_covered) {
       _reloadWhenUncovered = true;
       return;
     }
-    unawaited(loadBooks());
+    unawaited(changed is String ? _reloadBook(changed) : loadBooks());
+  }
+
+  /// 只有一本書變了：只讀那一本，更新它的書卡。正在讀書架、上次整份沒讀成，
+  /// 或這本書讓書架要重排時，照舊整份重讀。
+  Future<void> _reloadBook(String url) {
+    if (_loadsInFlight > 0 || loadErrorMessage != null) return loadBooks();
+    return _track(() async {
+      if (!await _updateBook(url)) await loadBooks();
+    });
+  }
+
+  /// 書還在書架上原本的位置、類別與分組也沒變時換上新讀到的這本，回傳
+  /// true；其他情況什麼都不改，回傳 false。
+  Future<bool> _updateBook(String url) async {
+    final started = _fullLoads;
+    final Book? stored;
+    try {
+      stored = await bookDao.getByUrl(url);
+    } catch (error) {
+      AppLog.w('書架重讀一本書失敗，改成整份重讀: $error');
+      return false;
+    }
+    // 途中開始的整份重讀比較新，由它更新，不拿這份可能較舊的蓋回去。
+    if (started != _fullLoads) return true;
+    final at = books.indexWhere((book) => book.bookUrl == url);
+    if (at < 0 || stored == null || !stored.isInBookshelf) return false;
+    final updated = List.of(books)..[at] = stored;
+    applyUnsavedOrder(updated);
+    final sorted = sortedBooks(updated);
+    if (!_sameOrder(books, sorted)) return false;
+    _movedTo.remove(url);
+    books = sorted;
+    rememberShelf(books);
+    publishBooks();
+    return true;
   }
 
   /// 同步套用了另一台的書架設定（網格或列表、排序、統一封面、列表併成一面）。
@@ -104,6 +140,9 @@ class BookshelfProvider extends BookshelfProviderBase
   void reloadWhenUncovered() => _reloadWhenUncovered = true;
 
   int _loadsInFlight = 0;
+
+  /// 整份重讀開始過幾次。
+  int _fullLoads = 0;
   Completer<void>? _allLoaded;
 
   @override
@@ -117,10 +156,16 @@ class BookshelfProvider extends BookshelfProviderBase
   @override
   Future<void> loadBooksQuietly() => _runLoad(notify: false);
 
-  Future<void> _runLoad({required bool notify}) async {
+  Future<void> _runLoad({required bool notify}) {
+    _fullLoads++;
+    return _track(() => _load(notify: notify));
+  }
+
+  /// [load] 做完之前都算還在讀（[loaded]）。
+  Future<void> _track(Future<void> Function() load) async {
     _loadsInFlight++;
     try {
-      await _load(notify: notify);
+      await load();
     } finally {
       _loadsInFlight--;
       if (_loadsInFlight == 0) {
