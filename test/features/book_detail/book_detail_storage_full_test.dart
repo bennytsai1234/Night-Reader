@@ -41,10 +41,12 @@ class _Site extends BookSourceService {
 
 /// 資料庫壞在別的地方：不是空間不足。
 class _BrokenBooks extends BookDao {
-  _BrokenBooks(super.db);
+  _BrokenBooks(super.db, this.error);
+
+  final Object error;
 
   @override
-  Future<void> upsert(Book book) async => throw StateError('資料不對');
+  Future<void> upsert(Book book) async => throw error;
 }
 
 void main() {
@@ -134,8 +136,25 @@ void main() {
     expect(logged.join('\n'), isNot(contains('很長的簡介')));
   });
 
+  test('新書暫存遇到一般磁碟寫入錯誤時回報載入失敗，日誌不含書籍資料', () async {
+    final error = SqliteException(
+      extendedResultCode: 778,
+      message: 'disk I/O error',
+      causingStatement: 'INSERT INTO books VALUES (?)',
+      parametersToStatement: [_intro],
+    );
+    final detail = await open(books: _BrokenBooks(db, error));
+    expect(detail.worldState, BookDetailWorldState.unavailable);
+    expect(detail.loadErrorMessage, '書籍詳情載入失敗，請重試');
+    expect(await db.bookDao.getByUrl('$_origin/book'), isNull);
+    final log = logged.join('\n');
+    expect(log, contains('SqliteException(778)'));
+    expect(log, isNot(contains('INSERT')));
+    expect(log, isNot(contains('很長的簡介')));
+  });
+
   test('不是空間的問題照樣是載入失敗', () async {
-    final detail = await open(books: _BrokenBooks(db));
+    final detail = await open(books: _BrokenBooks(db, StateError('資料不對')));
     expect(detail.worldState, BookDetailWorldState.unavailable);
   });
 }

@@ -15,8 +15,8 @@ import 'hidden_books.dart';
 import 'models/search_scope.dart';
 import 'search_model.dart';
 
-/// 一次搜尋用的條件：[kind] 是搜尋頁上選的類別，[byKind] 是有沒有照類別送
-/// 與篩（書源不只一類時才照類別），[scope] 是範圍（[SearchScope] 的字串）。
+/// [kind] 是這次搜尋的類別，[byKind] 決定首次選書源和顯示結果時是否篩類別。
+/// 接著搜一律核對原類別。[scope] 是範圍（[SearchScope] 的字串）。
 typedef SearchConditions = ({
   BookSourceKind kind,
   bool byKind,
@@ -241,7 +241,7 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
   /// 各書源（網址）搜到第幾頁；上一頁搜到新書的書源（[_withMore]）捲到底時
   /// 接著搜下一頁，同 Legado `SearchModel`。
   final Map<String, int> _pages = {};
-  final Map<String, BookSource> _withMore = {};
+  final Set<String> _withMore = {};
 
   /// 各書源（網址）搜到過的書（過濾前，網址或書名加作者）：這一頁有沒有
   /// 新書照它判斷，不照合併後的卡（合併卡展開時別的書源會被填上代表書的
@@ -333,44 +333,45 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
     return _searchByConditions();
   }
 
-  Future<void> _searchByConditions() {
+  Future<void> _searchByConditions({bool resuming = false}) {
     final conditions = this.conditions!;
     return _track(
       _model.search(
         key: key,
         scope: SearchScope(conditions.scope),
         precisionSearch: conditions.precision,
-        kind: conditions.byKind ? conditions.kind : null,
+        kind: resuming || conditions.byKind ? conditions.kind : null,
       ),
     );
   }
 
-  /// 「重試」重試得了的書源：照網址讀現在的書源（同接著搜暫停的搜尋）。
-  /// 失敗之後刪掉、停用的略過，它們的失敗從畫面與結果檔一起拿掉；全部略過
-  /// 時沒有失敗可列，「重試」跟著不在。
-  Future<List<BookSource>> retryableSources() async {
-    final enabled = {
+  /// 翻頁、重試與繼續都照原清單和類別，重讀最新規則，保留書源管理的順序。
+  /// 即使第一次只有一類、畫面不篩聚合源的結果，一般書源仍須符合原類別。
+  Future<List<BookSource>> _stillSearchable(Set<String> urls) async {
+    if (urls.isEmpty) return const [];
+    final kind = conditions!.kind;
+    return [
       for (final source in await getIt<BookSourceDao>().getEnabled())
-        if (source.isSearchEnabledByRuntime) source.bookSourceUrl: source,
-    };
-    if (_disposed) return const [];
-    final skipped = {
-      for (final failure in failures)
-        if (!enabled.containsKey(failure.source.bookSourceUrl))
-          failure.source.bookSourceUrl,
-    };
+        if (urls.contains(source.bookSourceUrl) &&
+            source.isSearchableFor(kind, includeAggregates: true))
+          source,
+    ];
+  }
+
+  /// 「重試」略過已經不能搜的書源，從畫面與之後的存檔一起拿掉它們的失敗。
+  Future<List<BookSource>> retryableSources() async {
+    final ticket = _ticket;
+    final failedUrls = {for (final f in failures) f.source.bookSourceUrl};
+    final sources = await _stillSearchable(failedUrls);
+    if (_disposed || ticket != _ticket || isSearching) return const [];
+    final skipped = failedUrls..removeAll(sources.map((s) => s.bookSourceUrl));
     if (skipped.isNotEmpty) {
       failures.removeWhere((f) => skipped.contains(f.source.bookSourceUrl));
       skipped.forEach(_failedNotes.remove);
       failed = failures.length;
       notifyListeners();
     }
-    // 照書源管理的先後，不照失敗的先後。
-    final failedUrls = {for (final f in failures) f.source.bookSourceUrl};
-    return [
-      for (final source in enabled.values)
-        if (failedUrls.contains(source.bookSourceUrl)) source,
-    ];
+    return sources;
   }
 
   Future<void> retryFailed() async {
@@ -407,17 +408,18 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
   Future<void> loadMore() async {
     if (_disposed || isSearching || key.isEmpty || !hasMorePages) return;
     final ticket = _ticket;
-    final sources = await _stillSearchable(_withMore.keys.toSet());
+    final sources = await _stillSearchable(_withMore);
     // 讀書源的時候開始了新的一次、重試、按了結束或放到背景：這次不搜。
     if (_disposed || ticket != _ticket || isSearching || !hasMorePages) return;
-    if (sources.isEmpty) {
-      notifyListeners();
-      return;
-    }
     final pages = {
       for (final source in sources)
         source.bookSourceUrl: (_pages[source.bookSourceUrl] ?? 1) + 1,
     };
+    _withMore.retainAll(pages.keys);
+    if (sources.isEmpty) {
+      notifyListeners();
+      return;
+    }
     _failuresBefore = List.of(failures);
     _doneBefore = 0;
     _phase = _Phase.loadingMore;
@@ -435,22 +437,6 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
     );
   }
 
-  /// [urls] 裡現在還搜得了的書源，照書源管理的先後；不行的不再往下搜。
-  Future<List<BookSource>> _stillSearchable(Set<String> urls) async {
-    final wanted = conditions!;
-    final sources = [
-      for (final source in await getIt<BookSourceDao>().getEnabled())
-        if (urls.contains(source.bookSourceUrl) &&
-            (wanted.byKind
-                ? source.isSearchableFor(wanted.kind, includeAggregates: true)
-                : source.isSearchEnabledByRuntime))
-          source,
-    ];
-    final kept = {for (final source in sources) source.bookSourceUrl};
-    urls.difference(kept).forEach(_withMore.remove);
-    return sources;
-  }
-
   /// 一個書源這一頁搜完：記下搜到第幾頁，沒搜到新書（過濾前）的不再往
   /// 下一頁搜。
   void _recordPage(BookSource source, List<SearchBook> books) {
@@ -466,15 +452,23 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
       _pages[url] = 1;
     }
     if (foundNew) {
-      _withMore[url] = source;
+      _withMore.add(url);
     } else {
       _withMore.remove(url);
     }
   }
 
-  /// 接著搜暫停的搜尋：只搜 [remaining]，前面搜完的結果帶著、進度接著數。
-  /// 這次要搜、這段時間刪掉或停用的書源算搜完。還沒選好書源就暫停的
-  /// （[remaining] 是 null）照條件重新搜。
+  /// 暫停前已選好、還沒搜完的書源。尚未選好就暫停時，繼續時再按原條件選。
+  Future<List<BookSource>?> remainingSources() async {
+    if (_sourceUrls.isEmpty) return null;
+    return _stillSearchable(
+      _sourceUrls.toSet()
+        ..removeAll(_searched.keys)
+        ..removeAll(_failedNotes.keys),
+    );
+  }
+
+  /// 只搜 [remaining]，保留結果、進度接著數，已經不能搜的書源算搜完。
   Future<void> continueWith(List<BookSource>? remaining) async {
     await mergeRestored();
     // 引擎真正開始前（讀字典、讀同時搜幾個）就算搜尋中，不閃出工具列。
@@ -482,7 +476,7 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
     _startAttempt();
     notifyListeners();
     if (remaining == null) {
-      await _searchByConditions();
+      await _searchByConditions(resuming: true);
       return;
     }
     _doneBefore = _sourceUrls.length - remaining.length;
