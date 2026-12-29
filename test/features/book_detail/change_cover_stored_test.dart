@@ -22,6 +22,7 @@ const _searchable = 'https://search.example';
 /// 每次搜尋各自等一個 [Completer]，照順序放行。
 class _SlowSite extends BookSourceService {
   final List<Completer<List<SearchBook>>> calls = [];
+  final List<CancelToken?> tokens = [];
 
   @override
   Future<List<SearchBook>> searchBooks(
@@ -34,6 +35,7 @@ class _SlowSite extends BookSourceService {
   }) {
     final call = Completer<List<SearchBook>>();
     calls.add(call);
+    tokens.add(cancelToken);
     return call.future;
   }
 }
@@ -206,7 +208,6 @@ void main() {
     test('停止後馬上重搜：上一輪晚到的結果不把這一輪停掉', () async {
       final site = _SlowSite();
       final provider = ChangeCoverProvider(service: site);
-      addTearDown(provider.dispose);
       Future<void> untilCalls(int count) async {
         while (site.calls.length < count) {
           await Future<void>.delayed(const Duration(milliseconds: 5));
@@ -217,6 +218,7 @@ void main() {
       await untilCalls(1);
 
       provider.stopSearch();
+      expect(site.tokens[0]!.isCancelled, isTrue, reason: '不等了就停掉請求');
       final again = provider.search('甲書', '乙作者');
       await untilCalls(2);
 
@@ -233,6 +235,12 @@ void main() {
         [for (final c in provider.covers.skip(1)) c.book.coverUrl],
         ['b.jpg'],
       );
+      expect(site.tokens[1]!.isCancelled, isFalse);
+
+      unawaited(provider.search('甲書', '乙作者'));
+      await untilCalls(3);
+      provider.dispose();
+      expect(site.tokens[2]!.isCancelled, isTrue, reason: '關掉面板也停');
     });
   });
 }

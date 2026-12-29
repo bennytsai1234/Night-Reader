@@ -247,6 +247,10 @@ class SearchModel {
   List<SearchBook> _searchBooks = [];
   CancelToken? _cancelToken;
 
+  /// 還沒回來的請求，每個書源的每種寫法各一個：整次停下時一起取消，回來了就
+  /// 拿掉。
+  final Set<CancelToken> _requests = {};
+
   /// 每次搜尋或取消都遞增；工作完成時代號已過期，就丟掉結果、不更新進度、
   /// 不回呼，舊搜尋晚到的結果不會混進新搜尋。
   int _generation = 0;
@@ -396,7 +400,6 @@ class SearchModel {
             pages[source.bookSourceUrl] ?? 1,
             precisionSearch,
             generation,
-            cancelToken,
             respondTimes,
           );
         }),
@@ -444,7 +447,6 @@ class SearchModel {
     int page,
     bool precisionSearch,
     int generation,
-    CancelToken cancelToken,
     Map<String, int> respondTimes,
   ) async {
     bool stale() => generation != _generation;
@@ -455,7 +457,7 @@ class SearchModel {
 
     try {
       final stopwatch = Stopwatch()..start();
-      final books = await _searchKeyVariants(source, key, page, cancelToken);
+      final books = await _searchKeyVariants(source, key, page);
       final elapsed = stopwatch.elapsedMilliseconds;
       respondTimes[source.bookSourceUrl] = _smoothedRespondTime(
         source.respondTime,
@@ -499,35 +501,51 @@ class SearchModel {
   }
 
   /// 在同一個書源同時搜關鍵字的每種寫法。有一種成功就算這個書源成功；
-  /// 全部失敗才拋出第一個錯誤，照原本的失敗流程處理。
+  /// 全部失敗才拋出第一個錯誤，照原本的失敗流程處理；有的只是逾時就取另一個，
+  /// 要登入、要驗證這類原因不被蓋掉。
+  ///
+  /// 每種寫法各自計時、各自取消：一種等到時限就停掉它的請求，不再佔著連線，
+  /// 也不連累還沒到時限的另一種。
   Future<List<SearchBook>> _searchKeyVariants(
     BookSource source,
     String key,
     int page,
-    CancelToken cancelToken,
   ) async {
     (Object, StackTrace)? firstError;
-    final found = await Future.wait([
-      for (final variant in searchKeyVariants(key))
+    const limit = Duration(seconds: sourceWaitSeconds);
+    Future<List<SearchBook>?> searchVariant(String variant) async {
+      final cancelToken = CancelToken();
+      _requests.add(cancelToken);
+      try {
         // 書源程式也只等這麼久（[RuleJsBudget.limitStage]）：這裡不等了，
         // 規則就不再佔著書源 isolate。
-        RuleJsBudget.limitStage(
-              const Duration(seconds: sourceWaitSeconds),
-              () => _searchSource(
-                source,
-                variant,
-                cancelToken: cancelToken,
-                page: page,
-              ),
-            )
-            .timeout(const Duration(seconds: sourceWaitSeconds))
-            .then<List<SearchBook>?>(
-              (books) => books,
-              onError: (Object error, StackTrace stackTrace) {
-                firstError ??= (error, stackTrace);
-                return null;
-              },
-            ),
+        return await RuleJsBudget.limitStage(
+          limit,
+          () => _searchSource(
+            source,
+            variant,
+            cancelToken: cancelToken,
+            page: page,
+          ),
+        ).timeout(
+          limit,
+          onTimeout: () {
+            cancelToken.cancel('搜尋逾時');
+            throw TimeoutException('搜尋逾時', limit);
+          },
+        );
+      } catch (error, stackTrace) {
+        if (firstError == null || firstError!.$1 is TimeoutException) {
+          firstError = (error, stackTrace);
+        }
+        return null;
+      } finally {
+        _requests.remove(cancelToken);
+      }
+    }
+
+    final found = await Future.wait([
+      for (final variant in searchKeyVariants(key)) searchVariant(variant),
     ]);
     final succeeded = found.nonNulls;
     if (succeeded.isEmpty) {
@@ -704,6 +722,10 @@ class SearchModel {
     _dropPendingPublish();
     _cancelToken?.cancel('搜尋取消');
     _cancelToken = null;
+    for (final request in _requests.toList()) {
+      request.cancel('搜尋取消');
+    }
+    _requests.clear();
   }
 
   /// 暫停送出還沒開始的書源；已經送出的照常跑完，結果照常併入。搜尋頁被

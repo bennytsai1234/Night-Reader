@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/source_switch/same_book.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
@@ -23,6 +24,7 @@ class ChangeCoverProvider extends ChangeNotifier {
     // 還在排隊或進行中的書源搜尋看到輪次換了就不再寫入結果。
     _searchRound++;
     _isSearching = false;
+    _cancelToken?.cancel('換封面搜尋已取消');
     super.dispose();
   }
 
@@ -67,6 +69,9 @@ class ChangeCoverProvider extends ChangeNotifier {
   /// 都不算進這一輪。
   int _searchRound = 0;
 
+  /// 這一輪的請求；停下或關面板時一起取消。
+  CancelToken? _cancelToken;
+
   List<AggregatedSearchBook> get covers => _covers;
   bool get isInitialized => _isInitialized;
   bool get isSearching => _isSearching;
@@ -88,6 +93,7 @@ class ChangeCoverProvider extends ChangeNotifier {
 
   void stopSearch() {
     _searchRound++;
+    _cancelToken?.cancel('換封面搜尋已取消');
     _isSearching = false;
     notifyListeners();
   }
@@ -124,6 +130,7 @@ class ChangeCoverProvider extends ChangeNotifier {
   Future<void> search(String name, String author) async {
     if (_isSearching || _disposed) return;
     final round = ++_searchRound;
+    final cancelToken = _cancelToken = CancelToken();
     bool current() => round == _searchRound;
     _isInitialized = true;
     _isSearching = true;
@@ -159,7 +166,14 @@ class ChangeCoverProvider extends ChangeNotifier {
       for (final source in coverSources) {
         tasks.add(
           coverPool.withResource(
-            () => _searchSingleSource(source, name, names, author, round),
+            () => _searchSingleSource(
+              source,
+              name,
+              names,
+              author,
+              round,
+              cancelToken,
+            ),
           ),
         );
       }
@@ -247,11 +261,16 @@ class ChangeCoverProvider extends ChangeNotifier {
     Set<String> names,
     String author,
     int round,
+    CancelToken cancelToken,
   ) async {
     bool current() => round == _searchRound;
     if (!current()) return true;
     try {
-      final books = await _service.searchBooks(source, name);
+      final books = await _service.searchBooks(
+        source,
+        name,
+        cancelToken: cancelToken,
+      );
       if (!current()) return true;
 
       final filtered = books.where((book) => _isCoverOf(book, names, author));
@@ -277,6 +296,7 @@ class ChangeCoverProvider extends ChangeNotifier {
       }
       return true;
     } catch (error) {
+      if (!current()) return true;
       AppLog.e('搜尋封面書源 ${source.bookSourceName} 失敗: $error', error: error);
       return false;
     } finally {
