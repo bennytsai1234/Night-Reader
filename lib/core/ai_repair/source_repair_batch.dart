@@ -22,6 +22,7 @@ import 'ai_repair_backups.dart';
 import 'ai_repair_defaults.dart';
 import 'ai_repair_apply.dart';
 import 'ai_repair_prompt.dart';
+import 'ai_repair_secrets.dart';
 import 'ai_repair_session.dart';
 import 'ai_repair_settings.dart';
 import 'repair_verdict.dart';
@@ -339,7 +340,7 @@ class SourceRepairBatch extends ChangeNotifier {
       if (!_halting) await _moveSites();
       if (!_halting) await _repairWithAi();
     } catch (error, stack) {
-      AppLog.e('修復異常書源失敗', error: error, stackTrace: stack);
+      AppLog.e('修復異常書源失敗（${error.runtimeType}）', stackTrace: stack);
       if (!_halting) {
         errorMessage = '$error';
         failedStage = stage;
@@ -679,11 +680,16 @@ class SourceRepairBatch extends ChangeNotifier {
         draft,
         item.source.getKey(),
       );
+      final secrets = await aiRepairSecretsOf(item.source);
+      if (_halting) return false;
       final checked = await BaseSource.inDraftVariables(
         draft,
         () => SourceNetPolicy.run(
           trialPolicyFor(item.source),
-          () => _check(candidate, _cancelToken),
+          () => withAiRepairSecrets(
+            secrets,
+            () => _check(candidate, _cancelToken),
+          ),
         ),
       );
       if (_halting ||
@@ -695,7 +701,7 @@ class SourceRepairBatch extends ChangeNotifier {
       try {
         await _save(saved, item.source);
       } catch (error) {
-        notSaved('$error');
+        notSaved(redactAiRepairSecrets('$error', secrets));
         return false;
       }
       final keeps = keepsLoginData(item.source, saved);
@@ -709,7 +715,7 @@ class SourceRepairBatch extends ChangeNotifier {
             started: started,
           );
         } catch (error) {
-          AppLog.w('修復異常書源的草稿變數沒寫回書源: $error');
+          AppLog.w('修復異常書源的草稿變數沒寫回書源（${error.runtimeType}）');
         }
       }
       return true;
@@ -720,7 +726,7 @@ class SourceRepairBatch extends ChangeNotifier {
       try {
         await BaseSource.discardDraftVariables(draft);
       } catch (error) {
-        AppLog.w('修復異常書源的草稿變數沒丟掉: $error');
+        AppLog.w('修復異常書源的草稿變數沒丟掉（${error.runtimeType}）');
       }
     }
   }
@@ -847,7 +853,7 @@ class SourceRepairBatch extends ChangeNotifier {
         try {
           await work(value);
         } catch (error, stack) {
-          AppLog.e('修復異常書源有一件出錯', error: error, stackTrace: stack);
+          AppLog.e('修復異常書源有一件出錯（${error.runtimeType}）', stackTrace: stack);
         } finally {
           stageDone++;
           _notify();
@@ -899,7 +905,22 @@ class SourceRepairBatch extends ChangeNotifier {
     void update() => onProgress(checking.currentCount);
     checking.addListener(update);
     try {
-      return (await checking.check(urls, onResult: onResult)).entries;
+      final report = await checking.check(
+        urls,
+        onResult: onResult,
+        // 只為手上這一個書源讀取。沿用這次校驗時只帶走已遮過的診斷。
+        spawn: (source, config, timeout) async {
+          final secrets = await aiRepairSecretsOf(source);
+          if (_halting || !checking.isChecking) {
+            return SourceCheckIsolateHandle(
+              result: Future.value(null),
+              abort: () {},
+            );
+          }
+          return spawnSourceCheck(source, config, timeout, secrets: secrets);
+        },
+      );
+      return report.entries;
     } finally {
       checking.removeListener(update);
       _activeRecheckService = null;

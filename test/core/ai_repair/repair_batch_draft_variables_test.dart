@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_backups.dart';
+import 'package:night_reader/core/ai_repair/ai_repair_secrets.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_session.dart';
 import 'package:night_reader/core/ai_repair/site_check.dart';
 import 'package:night_reader/core/ai_repair/source_probe.dart';
@@ -9,6 +10,7 @@ import 'package:night_reader/core/ai_repair/source_repair_batch.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/network/cookie_store.dart';
 import 'package:night_reader/core/network/local_network.dart';
+import 'package:night_reader/core/network/network_service.dart';
 import 'package:night_reader/core/source_check/check_source_service.dart';
 import 'package:night_reader/core/source_check/source_check_isolate.dart';
 import 'package:night_reader/core/utils/cache_manager.dart';
@@ -62,6 +64,7 @@ void main() {
   late List<BookSource> saved;
 
   setUp(() async {
+    await NetworkService().init(ephemeral: true);
     final file = await AiRepairBackups.file();
     if (file.existsSync()) file.deleteSync();
     saved = [];
@@ -162,6 +165,27 @@ void main() {
       backups: AiRepairBackups(),
     ),
   );
+
+  test('搬家試校驗先備妥原站的個別 Cookie，下一個書源不沿用', () async {
+    const old = 'https://www.old.example';
+    const value = 'fake-saved-session';
+    await CacheManager().put(
+      loginHeaderOf(old),
+      '{"Cookie":"a=fake-other; sid=$value"}',
+    );
+    final seen = <bool>[];
+    for (final url in [old, 'https://other.example']) {
+      final run = batch(
+        [url],
+        movedTo: 'https://www.bad.example',
+        draft: (_) async => seen.add(currentAiRepairSecrets.contains(value)),
+      );
+      addTearDown(run.dispose);
+      await run.start();
+    }
+    expect(seen, [true, false]);
+    expect(currentAiRepairSecrets, isEmpty);
+  });
 
   test('a move that fails the check leaves nothing behind', () async {
     const old = 'https://www.old.example';

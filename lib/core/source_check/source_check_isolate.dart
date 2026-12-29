@@ -104,7 +104,7 @@ class SourceCheckBroken implements Exception {
   final Object cause;
 
   @override
-  String toString() => '$cause';
+  String toString() => '校驗環境出錯（${cause.runtimeType}）';
 }
 
 class SourceCheckIsolateHandle {
@@ -163,7 +163,7 @@ Future<SourceCheckIsolateHandle> spawnSourceCheck(
       worker = await openWorker(stop);
     } catch (e, stack) {
       if (!stop.isCancelled) {
-        AppLog.e('書源校驗 worker 開不起來: $e', error: e, stackTrace: stack);
+        AppLog.e('書源校驗 worker 開不起來（${e.runtimeType}）', stackTrace: stack);
       }
       fail(e, stack);
       return;
@@ -186,12 +186,7 @@ Future<SourceCheckIsolateHandle> spawnSourceCheck(
       // 記成錯誤（App 日誌；App 沒有閃退，不寫崩潰日誌）；結束 worker 的那
       // 一次不算。
       if (!completer.isCompleted) {
-        AppLog.e(
-          '書源校驗失敗 [${source.bookSourceName}] '
-          '(${source.bookSourceUrl})',
-          error: error,
-          stackTrace: stack,
-        );
+        AppLog.e('書源校驗失敗（${error.runtimeType}）', stackTrace: stack);
       }
       fail(error, stack);
     }
