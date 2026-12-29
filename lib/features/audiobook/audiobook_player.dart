@@ -1913,6 +1913,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     if (book == null || chapter == null) return;
     final shown = _shownPlaying =
         playing ?? (this.playing || (_continuing && _wantPlay));
+    final cover = UnifiedCovers.coverOf(book);
     _playback.show(
       this,
       item: NowPlaying(
@@ -1920,8 +1921,8 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
         title: chapter.title,
         bookName: book.name,
         author: book.getRealAuthor(),
-        coverSource: UnifiedCovers.coverOf(book),
-        coverOrigin: book.origin,
+        coverSource: cover.url,
+        coverOrigin: cover.origin,
         kind: BookSourceKind.audio,
         duration: _duration,
       ),

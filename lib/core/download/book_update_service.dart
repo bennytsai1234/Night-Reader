@@ -10,6 +10,7 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
+import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/core/storage/book_toc_replacer.dart';
 import 'package:night_reader/core/storage/chapter_file_moves.dart';
 import 'package:night_reader/core/storage/book_toc_reverser.dart';
@@ -192,7 +193,10 @@ Future<_Refreshed?> _refreshFromSource(
     if (current.kind != book.kind) info.kind = current.kind;
     if (current.tocUrl != book.tocUrl) info.tocUrl = current.tocUrl;
     info.originName = current.originName;
-    info.coverLocalPath = current.coverUrl == info.coverUrl
+    // 別的書源給的封面不跟著這個書源的網址換。
+    info.coverLocalPath =
+        current.coverUrl == info.coverUrl ||
+            BookCoverStorageService.isPicked(current.coverLocalPath)
         ? current.coverLocalPath
         : null;
     info.isInBookshelf = current.isInBookshelf;

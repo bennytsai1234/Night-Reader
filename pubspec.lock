@@ -1701,7 +1701,7 @@ packages:
       path: "third_party/xpath_selector"
       relative: true
     source: path
-    version: "3.0.2+nightreader.2"
+    version: "3.0.2+nightreader.3"
   xpath_selector_html_parser:
     dependency: "direct main"
     description:

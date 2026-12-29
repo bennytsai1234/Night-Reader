@@ -72,6 +72,41 @@ void main() {
     expect(await latestIds(), hasLength(20));
   });
 
+  test('舊找書紀錄無法核對封面來源，推薦與排除都不用代表書源抓圖，備份照舊', () async {
+    final book = SearchBook(
+      name: '書名',
+      bookUrl: 'https://a.example/book',
+      origin: 'https://a.example',
+      coverUrl: 'https://b.example/shared.jpg',
+    );
+    final original = AiFindRecord(
+      id: 'old',
+      description: '想看的書',
+      depth: 'normal',
+      createdAt: 1,
+      outcome: AiFindOutcome.found,
+      picks: [(book: book, reason: '推薦')],
+      passed: [(book: book, reason: '略過')],
+    );
+    final stored = original.picksJson;
+    final backup = original.toJson();
+    await dao.upsert(original);
+    for (final history in [
+      (await dao.getById('old'))!,
+      AiFindRecord.fromJson(backup),
+    ]) {
+      for (final pick in [...history.picks, ...history.passed]) {
+        expect(pick.book.cover, isNull);
+        expect(pick.book.toBook().coverUrl, isNull);
+        expect(pick.book.bookUrl, book.bookUrl);
+        expect(pick.book.origin, book.origin);
+      }
+      expect(history.picksJson, stored);
+      expect(history.toJson(), backup);
+    }
+    expect(book.cover, isNotNull, reason: '本次尚未關閉的結果不受舊紀錄影響');
+  });
+
   test('推薦與排除存在同一欄：來回讀得回來，舊版只讀得到推薦', () async {
     SearchBook book(String name) => SearchBook(
       bookUrl: 'https://a.test/$name',
