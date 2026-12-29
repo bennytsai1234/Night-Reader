@@ -60,6 +60,7 @@ Future<void> _openMarks(WidgetTester tester, String tab) async {
 class _ChangingBookmarks extends BookmarkDao {
   _ChangingBookmarks(super.db);
   Completer<void>? hold;
+  bool rejectDelete = false;
 
   @override
   Stream<List<Bookmark>> watchByBook(String bookName, String bookAuthor) =>
@@ -67,11 +68,18 @@ class _ChangingBookmarks extends BookmarkDao {
         if (hold case final gate?) await gate.future;
         return items;
       });
+
+  @override
+  Future<void> deleteByIds(Iterable<int> ids) async {
+    if (rejectDelete) throw const FileSystemException();
+    await super.deleteByIds(ids);
+  }
 }
 
 class _ChangingHighlights extends HighlightDao {
   _ChangingHighlights(super.db);
   Completer<void>? hold;
+  bool rejectDelete = false;
 
   @override
   Stream<List<Highlight>> watchByBook(String bookName, String bookAuthor) =>
@@ -79,6 +87,12 @@ class _ChangingHighlights extends HighlightDao {
         if (hold case final gate?) await gate.future;
         return items;
       });
+
+  @override
+  Future<void> deleteByIds(Iterable<int> ids) async {
+    if (rejectDelete) throw const FileSystemException();
+    await super.deleteByIds(ids);
+  }
 }
 
 void main() {
@@ -221,6 +235,20 @@ void main() {
     await rest(tester);
     expect(shares.single.text, isNot(contains('備忘')));
   });
+
+  for (final tab in ['書籤', '標註']) {
+    testExport('刪除$tab失敗如實提示，原來的內容仍可匯出', (tester) async {
+      changedBookmarks.rejectDelete = true;
+      changedHighlights.rejectDelete = true;
+      await tester.drag(find.text('這本書的$tab'), const Offset(-400, 0));
+      await rest(tester);
+      expect(find.text('已刪除$tab'), findsNothing);
+      expect(find.textContaining('刪除${tab}失敗'), findsOneWidget);
+      await tester.tap(find.byTooltip('匯出'));
+      await rest(tester);
+      expect(shares.single.text, both);
+    }, tab: tab);
+  }
 
   testExport('準備匯出時滑掉書籤，重按只分享標註和備忘，舊檔晚到也不能覆蓋', (tester) async {
     final first = await _holdExport(tester);

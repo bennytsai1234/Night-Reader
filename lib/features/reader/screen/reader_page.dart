@@ -1019,9 +1019,14 @@ class _ReaderPageState extends State<ReaderPage>
     ]);
   }
 
-  void _deleteBookmark(Bookmark bookmark) {
+  Future<void> _deleteBookmark(Bookmark bookmark) async {
     final bookmarks = _host.bookmarks;
-    unawaited(bookmarks.remove(bookmark));
+    try {
+      await bookmarks.remove(bookmark);
+    } catch (error, stackTrace) {
+      _showNotice(failureMessage('刪除書籤', error, stackTrace));
+      return;
+    }
     _showUndo(
       ReaderUndoKind.deleteBookmark,
       '已刪除書籤',
