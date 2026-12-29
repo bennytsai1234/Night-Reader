@@ -108,6 +108,14 @@ void main() {
       '> 這本書的標註\n\n這本書的備忘\n';
   final both = '$highlightText\n## ${kChapterTitles[2]}\n\n> 這本書的書籤\n';
 
+  /// 匯出真的會寫檔：機器忙時照固定時間推進等不到，還沒分享就多等幾輪。
+  Future<void> untilShared(WidgetTester tester) async {
+    await rest(tester);
+    for (var round = 0; shares.isEmpty && round < 100; round++) {
+      await settleRound(tester, round);
+    }
+  }
+
   void testExport(
     String name,
     WidgetTesterCallback run, {
@@ -204,7 +212,7 @@ void main() {
         await rest(tester);
         expect(find.text('這本書的$tab'), findsOneWidget);
         await tester.tap(find.byTooltip('匯出'));
-        await rest(tester);
+        await untilShared(tester);
         expect(shares.single.text, contains('這本書的$tab'));
       },
       tab: tab,
@@ -222,7 +230,7 @@ void main() {
     await rest(tester);
     expect(shares, isEmpty);
     first.release();
-    await rest(tester);
+    await untilShared(tester);
     expect(shares.single.title, '夜雨聽書 書籤與標註');
     expect(shares.single.file.path, endsWith('/夜雨聽書_書籤與標註.md'));
     expect(shares.single.text, both);
@@ -238,7 +246,7 @@ void main() {
     await rest(tester);
     expect(shares, isEmpty);
     gate.complete();
-    await rest(tester);
+    await untilShared(tester);
     expect(shares.single.text, contains('這本書的書籤'));
     expect(shares.single.text, isNot(contains('標註')));
     expect(shares.single.text, isNot(contains('備忘')));
@@ -257,7 +265,7 @@ void main() {
     await rest(tester);
     expect(shares, isEmpty);
     gate.complete();
-    await rest(tester);
+    await untilShared(tester);
     expect(shares.single.text, highlightText);
   });
 
@@ -273,7 +281,7 @@ void main() {
     await rest(tester);
     expect(shares, isEmpty);
     await tester.tap(find.byTooltip('匯出'));
-    await rest(tester);
+    await untilShared(tester);
     expect(shares.single.text, isNot(contains('備忘')));
   });
 
@@ -286,7 +294,7 @@ void main() {
       expect(find.text('已刪除$tab'), findsNothing);
       expect(find.textContaining('刪除$tab失敗'), findsOneWidget);
       await tester.tap(find.byTooltip('匯出'));
-      await rest(tester);
+      await untilShared(tester);
       expect(shares.single.text, both);
     }, tab: tab);
   }
@@ -299,10 +307,10 @@ void main() {
     final saved = await tester.runAsync(() => getIt<BookmarkDao>().getAll());
     expect(saved!.map((b) => b.id), [200]);
     await tester.tap(find.byTooltip('匯出'));
-    await rest(tester);
+    await untilShared(tester);
     expect(shares.single.text, highlightText);
     first.release();
-    await rest(tester);
+    await untilShared(tester);
     expect(shares.single.file.readAsStringSync(), highlightText);
   });
 
@@ -325,7 +333,7 @@ void main() {
     await rest(tester);
     expect(shares, isEmpty);
     second.release();
-    await rest(tester);
+    await untilShared(tester);
     expect(shares.single.text, both.replaceFirst('這本書的備忘', '新備忘'));
   }, tab: '標註');
 
@@ -348,7 +356,7 @@ void main() {
     await rest(tester);
     expect(shares, isEmpty);
     await tester.tap(find.byTooltip('匯出'));
-    await rest(tester);
+    await untilShared(tester);
     expect(
       shares.single.text,
       stringContainsInOrder(['> 新書籤', '> 這本書的標註', '> 這本書的書籤']),
@@ -381,7 +389,7 @@ void main() {
     expect(highlights.value.single.quote, '新標註');
     expect(find.byTooltip('匯出'), findsOneWidget);
     await tester.tap(find.byTooltip('匯出'));
-    await rest(tester);
+    await untilShared(tester);
     expect(
       shares.single.text,
       '# 夜雨聽書\n\n沈知秋\n\n## ${kChapterTitles[1]}\n\n> 新標註\n',
@@ -410,7 +418,7 @@ void main() {
     await rest(tester);
     expect(shares, isEmpty);
     second.release();
-    await rest(tester);
+    await untilShared(tester);
     expect(shares.single.text, both);
   });
 
@@ -428,7 +436,7 @@ void main() {
     await rest(tester);
     expect(find.text('匯出失敗：讀寫檔案失敗'), findsOneWidget);
     await tester.tap(find.byTooltip('匯出'));
-    await rest(tester);
+    await untilShared(tester);
     expect(shares.single.text, both);
   });
 
@@ -449,7 +457,7 @@ void main() {
     await rest(tester);
     expect(shares, isEmpty);
     await tester.tap(find.byTooltip('匯出'));
-    await rest(tester);
+    await untilShared(tester);
     expect(
       shares.single.text,
       stringContainsInOrder(['> 這本書的書籤', '> 這本書的標註', '這本書的備忘']),
