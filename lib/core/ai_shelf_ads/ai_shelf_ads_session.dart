@@ -23,7 +23,8 @@ import 'ai_shelf_ads_library.dart';
 import 'ai_shelf_ads_prompt.dart';
 
 /// 暫停的找廣告存檔的格式版本：改了存什麼就加一。
-const int aiShelfAdsProgressVersion = 1;
+// 第二版的書目只存比對用的識別。第一版的文字與網址仍能接續，下次存改用新版。
+const int aiShelfAdsProgressVersion = 2;
 
 /// 完整紀錄裡統計那一行的開頭，後面接 JSON（同 AI 找書）。
 const String aiShelfAdsStatsMarker = 'NR-AI-SHELF-ADS-STATS ';
@@ -92,7 +93,8 @@ class AiShelfAdsSession extends ChangeNotifier {
   }) {
     final json = switch (jsonDecode(progress)) {
       final Map<String, Object?> map
-          when map['version'] == aiShelfAdsProgressVersion =>
+          when map['version'] == 1 ||
+              map['version'] == aiShelfAdsProgressVersion =>
         map,
       _ => throw const FormatException('不是這一版存的找廣告'),
     };
@@ -274,7 +276,8 @@ class AiShelfAdsSession extends ChangeNotifier {
     _interrupted = false;
     log.redact = (text) => redactAiRepairSecrets(text, _secrets);
     log.header(serviceLabel, prompt: aiShelfAdsPromptVersion);
-    _save(_resume);
+    // 重開先讀這幾本書的登入值。讀取途中暫停仍有原存檔可接續。
+    if (_books.isEmpty && _resume == null) _save(null);
     AiReplaceRuleBookJob? job;
     try {
       final sample = await _read();
@@ -321,6 +324,7 @@ class AiShelfAdsSession extends ChangeNotifier {
           _step(reading, AiRepairStepState.running, '第 $done／$total 章'),
     );
     _checkCancelled();
+    _books = sample.books;
     _chineseConvertType = sample.chineseConvertType;
     if (sample.chapters.isEmpty) {
       _step(reading, AiRepairStepState.failed);
@@ -637,26 +641,43 @@ class AiShelfAdsSession extends ChangeNotifier {
     asking.state = AiRepairStepState.done;
   }
 
+  // 規則要原樣試套，不能在搜尋文字或替換文字中插入遮蔽符號。
+  // 連附帶的說明、例句也確認，遇到包含登入資料的整條略過。
+  List<Object?>? _savedRules(List<Object?>? rules, Set<String> secrets) {
+    if (rules == null || secrets.isEmpty) return rules;
+    return rules.where((rule) {
+      final json = jsonEncode(rule);
+      return redactAiRepairSecrets(json, secrets) == json;
+    }).toList();
+  }
+
   void _save(AgentCheckpoint? loop, {AiMessage? received}) {
     final save = onCheckpoint;
     if (save == null) return;
+    final secrets = _secrets;
+    final checkpoint = loop?.toJson();
+    if (checkpoint != null && secrets.isNotEmpty) {
+      AgentCheckpoint.hideSecretsIn(checkpoint, secrets);
+    }
     final progress = jsonEncode({
       'version': aiShelfAdsProgressVersion,
       'prompt': aiShelfAdsPromptVersion,
-      'description': description,
-      'bookUrls': bookUrls,
-      'serviceLabel': serviceLabel,
+      'description': redactAiRepairSecrets(description, secrets),
+      'bookUrls': bookUrls.map(AiShelfAdsBook.savedKey).toList(),
+      'serviceLabel': redactAiRepairSecrets(serviceLabel, secrets),
       'serviceStamp': ?_serviceStamp,
       'log': log.fileName,
       'tokens': tokens,
       'narrowed': _narrowed,
-      'books': [for (final book in _books) book.toJson()],
+      'books': [for (final book in _books) book.checkpoint()],
       'chineseConvertType': ?_chineseConvertType,
       if ((received ?? _pending) case final reply?)
-        'pending': agentMessageToJson(reply),
-      'previous': ?_previous,
-      'submitted': ?_submitted,
-      'loop': ?loop?.toJson(),
+        'pending': agentMessageToJson(
+          hideSecretsInMessages([reply], secrets).single,
+        ),
+      'previous': ?_savedRules(_previous, secrets),
+      'submitted': ?_savedRules(_submitted, secrets),
+      'loop': ?checkpoint,
     });
     _lastSaved = progress;
     save(progress);

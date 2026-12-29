@@ -70,6 +70,76 @@ void main() {
     return session;
   }
 
+  test('抽書與接續的每次存檔都不寫入書目原文或含登入值的網址', () async {
+    const secret = 'only-this-session-9876';
+    final library = FakeShelfAdsLibrary(
+      books: const [
+        AiShelfAdsBook(
+          bookUrl: 'https://a.test/1?t=$secret',
+          origin: 'https://a.test',
+          name: '夜雨',
+          sourceName: '站名$secret',
+          isLocal: false,
+          chapters: [
+            (url: 'https://a.test/c?t=$secret', index: 2, title: '章$secret'),
+          ],
+        ),
+      ],
+      secrets: {secret},
+    );
+    final saves = <String>[];
+    final session = AiShelfAdsSession(
+      description: '去掉閒話區',
+      bookUrls: [library.books.single.bookUrl],
+      library: library,
+      ask: (messages, _) async {
+        expect(messages.last.content, isNot(contains(secret)));
+        throw const AiServiceException('合成中斷');
+      },
+      log: newLog(),
+    )..onCheckpoint = saves.add;
+    sessions.add(session);
+    await session.start();
+    expect(session.phase, WorkPhase.paused);
+    expect(saves.length, greaterThanOrEqualTo(3));
+    final next = restore(
+      saves.last,
+      (messages, _) async => adsReply([]),
+      library: library,
+    )..onCheckpoint = saves.add;
+    await next.start();
+    expect(next.books.single.name, '夜雨');
+    for (final progress in saves) {
+      expect(progress, isNot(contains(secret)));
+      final data = jsonDecode(progress) as Map;
+      expect(jsonEncode(data['books']), isNot(contains('https://')));
+    }
+  });
+
+  test('收到的規則帶有登入值，保留其他原樣可試套的規則，舊進度仍能重開', () async {
+    const secret = 'only-session-z393';
+    final saves = <String>[];
+    final library = FakeShelfAdsLibrary(secrets: {secret});
+    final session = sessionOf(
+      (messages, _) async => adsReply([
+        {...adsWideRule, 'name': secret},
+        adsPromoRule,
+      ]),
+      library: library,
+    )..onCheckpoint = saves.add;
+    await session.start();
+    for (final progress in saves) {
+      expect(progress, isNot(contains(secret)));
+    }
+    final last = jsonDecode(saves.last) as Map<String, Object?>;
+    expect(last['version'], aiShelfAdsProgressVersion);
+    expect(last['submitted'], [adsPromoRule]);
+    last['version'] = 1;
+    final next = restore(jsonEncode(last), (_, _) async => fail('已經交回規則'));
+    await next.start();
+    expect(next.outcome, AiShelfAdsOutcome.found);
+  });
+
   test('抽樣、找候選並在每一本試套，分清楚各條改到哪幾本', () async {
     final sent = <List<AiMessage>>[];
     final session = sessionOf((messages, _) async {
