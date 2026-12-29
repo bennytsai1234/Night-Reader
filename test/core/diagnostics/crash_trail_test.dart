@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:drift/native.dart' show SqliteException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/diagnostics/crash_trail.dart';
@@ -189,6 +190,29 @@ void main() {
     expect(text, contains('q=夜雨'));
     expect(text, contains('page=2'));
     expect(text, contains('"User-Agent": "夜讀"'));
+  });
+
+  test('what the reader wrote never lands in the log when a save fails', () {
+    final error = SqliteException(
+      extendedResultCode: 8,
+      message: 'attempt to write a readonly database',
+      causingStatement: 'UPDATE "highlights" SET "note" = ? WHERE "id" = ?',
+      parametersToStatement: ['合成草稿\n第二行, parameters: 又一段', 300],
+    );
+    AppLog.e(
+      '儲存標註失敗: $error',
+      error: error,
+      stackTrace: StackTrace.fromString('#0 save (package:a.dart:1:2)'),
+    );
+    AppLog.d('晚點再試: $error');
+
+    final text = CrashTrail.render();
+    expect(text, contains('儲存標註失敗: SqliteException(8)'));
+    expect(text, contains('UPDATE "highlights"'));
+    expect(text, contains('#0 save (package:a.dart:1:2)'));
+    expect(text, isNot(contains('合成草稿')));
+    expect(text, isNot(contains('第二行')));
+    expect(text, isNot(contains('又一段')));
   });
 
   test('the next start reads back when the last session began, in '
