@@ -64,6 +64,12 @@ class _FakeBookDao extends Fake implements BookDao {
   @override
   Future<void> saveJoinedShelf(Book book) => saving.future;
 
+  @override
+  Future<T> transaction<T>(
+    Future<T> Function() action, {
+    bool requireNew = false,
+  }) => action();
+
   /// 編輯資訊存不存得進去；false 是書已在別處移出書架。
   bool onShelf = true;
 
