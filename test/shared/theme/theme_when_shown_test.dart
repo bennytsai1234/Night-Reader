@@ -114,6 +114,15 @@ void main() {
     expect(builds['乙'], 1, reason: '返回時已經換好');
   });
 
+  testWidgets('只推入一頁、配色沒換：底下那頁不排補換，不多畫一幀', (tester) async {
+    await pumpApp(tester);
+    await push(tester, '乙');
+    await tester.pump(AppMotion.stillGap * 2);
+    expect(tester.binding.hasScheduledFrame, isFalse);
+    await tester.pump(const Duration(seconds: 1));
+    expect(tester.binding.hasScheduledFrame, isFalse);
+  });
+
   testWidgets('還沒補換就返回：露出來的第一幀就是新配色', (tester) async {
     await pumpApp(tester);
     await push(tester, '乙');

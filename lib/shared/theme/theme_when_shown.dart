@@ -62,22 +62,18 @@ class _ThemeWhenShownState extends State<ThemeWhenShown> {
     // 會跟著它重建。
     final cupertino = CupertinoTheme.of(context);
     final shown = TickerMode.valuesOf(context).enabled;
-    if (_theme == null || shown || _due) {
+    // 配色沒變時內容照常更新：推入一頁也會換掉底下那頁的外殼，不必為它補一幀。
+    if (_theme == null || shown || _due || _theme == theme) {
       _theme = theme;
       _cupertino = cupertino;
       // 換配色時 Navigator 會叫每一個路由重新產生頁面，不是 const 的頁面整頁
       // 重建，所以連內容一起留著。
       _child = widget.child;
-    }
-    _due = false;
-    final current =
-        identical(_child, widget.child) &&
-        (identical(_theme, theme) || _theme == theme);
-    if (current) {
       StillWork.instance.remove(_catchUp);
     } else {
       StillWork.instance.add(_catchUp);
     }
+    _due = false;
     return _Outside(
       context: ThemeWhenShown.outsideOf(context),
       child: CupertinoTheme(
