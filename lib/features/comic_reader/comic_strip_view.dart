@@ -17,6 +17,7 @@ import 'comic_chapter_transition.dart';
 import 'comic_page_view.dart';
 import 'comic_page_images.dart';
 import 'comic_strip_model.dart';
+import 'measured_sliver_list.dart';
 
 /// 畫面頂端讀到哪：第幾話第幾張，在那張的幾成。
 @immutable
@@ -455,12 +456,12 @@ class _ComicStripViewState extends State<ComicStripView>
   /// 上面沒有內容時，落在上面的位置算第 0 塊。
   (int, double) _itemAt(double pixels) {
     if (pixels >= 0 || _model.before.isEmpty) {
-      final i = _countBelow(_afterTops, pixels, orEqual: true) - 1;
+      final i = countBelow(_afterTops, pixels, orEqual: true) - 1;
       final index = i.clamp(0, math.max(0, _model.after.length - 1)).toInt();
       return (index, pixels - _afterTops[index]);
     }
     final distance = -pixels;
-    final k = (_countBelow(_beforeEnds, distance) - 1)
+    final k = (countBelow(_beforeEnds, distance) - 1)
         .clamp(0, math.max(0, _model.before.length - 1))
         .toInt();
     return (-k - 1, _beforeEnds[k + 1] - distance);
@@ -993,19 +994,17 @@ class _ComicStripViewState extends State<ComicStripView>
       // 圖本身由 [_demandImages] 在更遠的地方就先解碼好。
       scrollCacheExtent: const ScrollCacheExtent.viewport(1),
       slivers: [
-        SliverVariedExtentList(
-          itemExtentBuilder: (index, _) =>
-              index < before.length ? _extentOf(before[index]) : null,
+        MeasuredSliverList(
+          offsets: _beforeEnds,
           delegate: SliverChildBuilderDelegate(
             (context, index) => _buildItem(before[index]),
             childCount: before.length,
             findChildIndexCallback: (key) => _indexByKey(before, key),
           ),
         ),
-        SliverVariedExtentList(
+        MeasuredSliverList(
           key: _centerKey,
-          itemExtentBuilder: (index, _) =>
-              index < after.length ? _extentOf(after[index]) : null,
+          offsets: _afterTops,
           delegate: SliverChildBuilderDelegate(
             (context, index) => _buildItem(after[index]),
             childCount: after.length,
@@ -1088,25 +1087,6 @@ class _ComicStripViewState extends State<ComicStripView>
           color: Skeleton.readerColorOf(context),
         );
     }
-  }
-
-  /// 由小到大的 [values] 裡有幾個比 [target] 小（[orEqual] 時一樣大的也算）。
-  static int _countBelow(
-    List<double> values,
-    double target, {
-    bool orEqual = false,
-  }) {
-    var lo = 0;
-    var hi = values.length;
-    while (lo < hi) {
-      final mid = (lo + hi) >> 1;
-      if (values[mid] < target || (orEqual && values[mid] == target)) {
-        lo = mid + 1;
-      } else {
-        hi = mid;
-      }
-    }
-    return lo;
   }
 }
 
