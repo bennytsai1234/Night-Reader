@@ -1,4 +1,5 @@
 import 'package:night_reader/core/chinese/chinese_utils.dart';
+import 'package:night_reader/core/models/book/book_help.dart';
 import 'package:night_reader/core/utils/string_utils.dart';
 
 /// 比對用的書名、作者與關鍵字：全形轉半形、去空白、轉小寫，繁體轉成簡體，
@@ -60,6 +61,43 @@ bool Function(String name, String author) sameBookFilter(
       bookAuthor,
       checkAuthor: checkAuthor,
     );
+
+/// 自動換源沒有人確認結果，顯示的書名作者、詳情頁另外提供的值都要
+/// 對得上（ADR 0069）。忽略網站字樣，但不借用手動換源的作者包含比對。
+bool isSameBookAfterDetails(
+  String name,
+  String? author,
+  String bookName,
+  String? bookAuthor, {
+  required ({String name, String author})? parsed,
+}) {
+  final title = _bareTitle(bookName);
+  String bare(String? value) =>
+      normalizeSearchText(BookHelp.formatBookAuthor(value ?? ''))
+          .replaceFirst(_authorSuffix, '');
+  final writer = bare(bookAuthor);
+  if (_bareTitle(name) != title || bare(author) != writer) return false;
+  if (parsed == null) return true;
+  return (parsed.name.isEmpty || _bareTitle(parsed.name) == title) &&
+      (parsed.author.isEmpty || bare(parsed.author) == writer);
+}
+
+String _bareTitle(String name) {
+  final title = normalizeSearchText(BookHelp.formatBookName(name))
+      .replaceAll(_titleMarks, '');
+  return _siteWords.firstMatch(title)?.group(1) ?? title;
+}
+
+final RegExp _authorSuffix = RegExp(r'\(著\)$');
+final RegExp _titleMarks = RegExp('[《》]');
+
+/// 書名後面只剩網站字樣時，第 1 組是書名。繁簡字典還沒載入時書名沒轉成
+/// 簡體，兩種寫法都列。
+final RegExp _siteWords = RegExp(
+  r'^(.+?)(?:[()\[\]【】\-_—|,:·]*(?:最新|章[节節]|目[录錄]|列表|全文|全本|全集|'
+  r'完整版|精校版|已?完[结結本]|[连連][载載]中?|在[线線]|免[费費]|[阅閱][读讀]|'
+  r'[无無][弹彈]窗|小[说說]|txt|下[载載]))+[()\[\]【】\-_—|,:·]*$',
+);
 
 /// 手動換源與單章借源的清單列不列 [name]、[author] 這個結果（同 Legado
 /// `ChangeBookSourceViewModel`）：書名正規化後相同；[checkAuthor] 時搜到的

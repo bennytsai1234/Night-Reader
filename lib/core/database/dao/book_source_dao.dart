@@ -21,7 +21,14 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
     with _$BookSourceDaoMixin {
   BookSourceDao(super.db);
 
-  Future<List<BookSource>> getAll() => select(bookSources).get();
+  /// 照書源管理的手動順序；順序值相同的照加入的先後，每次讀都一樣。
+  Future<List<BookSource>> getAll() =>
+      (select(bookSources)..orderBy(_manualOrder)).get();
+
+  static final List<OrderClauseGenerator<$BookSourcesTable>> _manualOrder = [
+    (t) => OrderingTerm.asc(t.customOrder),
+    (t) => OrderingTerm.asc(t.rowId),
+  ];
 
   Future<List<BookSource>> getAllPart() {
     return _partQuery().map(_readPartSource).get();
@@ -44,8 +51,12 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
     return query.watch().map((rows) => rows.isNotEmpty);
   }
 
+  /// 啟用的書源，先後同 [getAll]。
   Future<List<BookSource>> getEnabled() {
-    return (select(bookSources)..where((t) => t.enabled.equals(true))).get();
+    return (select(bookSources)
+          ..where((t) => t.enabled.equals(true))
+          ..orderBy(_manualOrder))
+        .get();
   }
 
   Future<BookSource?> getByUrl(String url) {
