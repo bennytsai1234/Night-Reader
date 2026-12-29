@@ -1,14 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/context_ext.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
-import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
 /// 多選工具列上寫選了幾個：「2/5」是看得到的清單裡選了幾個，被搜尋或篩選
-/// 藏起來的另外寫。
+/// 藏起來的另外寫。一行放不下時分成兩行，不切字。
 class SelectionCount extends StatelessWidget {
   const SelectionCount({
     super.key,
@@ -39,16 +39,41 @@ class SelectionCount extends StatelessWidget {
   );
 
   @override
-  Widget build(BuildContext context) => DragOverflowText(
-    child: UiText(
-      _label(visibleSelected, visible, selected - visibleSelected),
-      textAlign: TextAlign.center,
-      maxLines: 1,
-      style: AppTextStyles.uiSm.copyWith(
-        color: AppChrome.of(context).sectionText,
-      ),
-    ),
-  );
+  Widget build(BuildContext context) {
+    final hidden = selected - visibleSelected;
+    final label = _label(visibleSelected, visible, hidden);
+    final style = AppTextStyles.uiSm.copyWith(
+      color: AppChrome.of(context).sectionText,
+    );
+    Widget line(String text) =>
+        UiText(text, textAlign: TextAlign.center, maxLines: 1, style: style);
+    return LayoutBuilder(
+      builder: (context, box) {
+        if (barLabelWidth(context, label, style) <= box.maxWidth) {
+          return line(label);
+        }
+        // 動作連看不到的也一起套用，數字一個都不能被切掉：一行排不下時數量與
+        // 「另選幾個」各一行（清單是空的時只留選了幾個），再放不下才縮小。
+        final lines = [
+          if (visible > 0 || hidden == 0) '$visibleSelected/$visible',
+          if (hidden > 0) visible == 0 ? '已選 $hidden 個' : '另選 $hidden 個',
+        ];
+        return Semantics(
+          label: UiLanguageText.convert(context, label),
+          excludeSemantics: true,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final text in lines)
+                Flexible(
+                  child: FittedBox(fit: BoxFit.scaleDown, child: line(text)),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
 }
 
 /// 多選工具列上的文字動作；[onTap] 是 null 時灰掉。
