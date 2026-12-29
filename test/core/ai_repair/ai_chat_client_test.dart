@@ -1531,26 +1531,42 @@ void main() {
       ]);
     });
 
-    test('models that take the server-side fallback get it', () async {
-      final service = _Service(200, {
-        'content': [
-          {'type': 'text', 'text': 'ok'},
-        ],
-        'stop_reason': 'end_turn',
-      });
+    test('only the models that take the server-side fallback ask for '
+        'it', () async {
+      for (final (model, takes) in [
+        ('claude-fable-5', true),
+        ('claude-fable-5-1', true),
+        ('claude-fable-5-2', true),
+        ('claude-mythos-5-1', true),
+        ('claude-mythos-5-2', true),
+        ('claude-opus-5', true),
+        ('claude-opus-5-5', true),
+        ('claude-opus-5-6', true),
+        ('claude-sonnet-5-5', true),
+        ('claude-sonnet-5-6', true),
+        ('claude-haiku-5-5', false),
+      ]) {
+        final service = _Service(200, {
+          'content': [
+            {'type': 'text', 'text': 'ok'},
+          ],
+          'stop_reason': 'end_turn',
+        });
 
-      await claude(
-        service,
-        model: 'claude-opus-5-5',
-      ).complete([const AiMessage.user('hi')]);
+        await claude(
+          service,
+          model: model,
+        ).complete([const AiMessage.user('hi')]);
 
-      final body = service.request!.data as Map<String, Object?>;
-      expect(body['fallbacks'], 'default');
-      expect(
-        service.request!.headers['anthropic-beta'],
-        'server-side-fallback-2026-07-01',
-      );
-      expect(body.containsKey('output_config'), isFalse);
+        final body = service.request!.data as Map<String, Object?>;
+        expect(body['fallbacks'], takes ? 'default' : isNull, reason: model);
+        expect(
+          service.request!.headers['anthropic-beta'],
+          takes ? 'server-side-fallback-2026-07-01' : isNull,
+          reason: model,
+        );
+        expect(body.containsKey('output_config'), isFalse);
+      }
     });
 
     test('blocks saved in a checkpoint go back unchanged', () {

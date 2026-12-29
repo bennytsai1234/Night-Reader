@@ -750,12 +750,16 @@ class AiChatClient {
   /// 接受官方「拒答時改用備援模型」（`fallbacks: "default"`）的模型。其他
   /// 模型送了會被拒，不送；拒答時照 [_StreamReader.declined] 回報。
   static const Set<String> anthropicFallbackModels = {
+    'claude-fable-5',
     'claude-fable-5-1',
     'claude-fable-5-2',
+    'claude-mythos-5-1',
     'claude-mythos-5-2',
     'claude-opus-5',
     'claude-opus-5-5',
+    'claude-opus-5-6',
     'claude-sonnet-5-5',
+    'claude-sonnet-5-6',
   };
 
   List<String> get _anthropicBetas => [
