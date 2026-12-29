@@ -20,6 +20,7 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
 
+import '../../../features/comic_reader/comic_test_pages.dart';
 import '../../../support/real_work.dart';
 
 /// 1×1 的 PNG。
@@ -80,13 +81,14 @@ void main() {
       .opacity
       .value;
 
-  /// 換封面時每張封面是一層（以來源為 key），這一層此刻的透明度。
+  /// 換封面時每張封面是一層（以那張圖為 key），這一層此刻的透明度。
   double layerOpacity(WidgetTester tester, Finder finder) {
     final layer = find
         .ancestor(
           of: finder,
           matching: find.byWidgetPredicate(
-            (w) => w is KeyedSubtree && w.key is ValueKey<(String, String?)>,
+            (w) =>
+                w is KeyedSubtree && w.key is ValueKey<(String, CoverPicture)>,
           ),
         )
         .first;
@@ -105,7 +107,7 @@ void main() {
     of: find.byWidgetPredicate(
       (w) =>
           w is KeyedSubtree &&
-          w.key == ValueKey<(String, String?)>(('cover', url)),
+          w.key == ValueKey(('cover', coverPictureOf(url, null))),
     ),
     matching: find.byType(RawImage),
   );
@@ -149,6 +151,46 @@ void main() {
     await settleIo(tester);
     await tester.pumpAndSettle();
     expect(find.byType(DefaultBookCover), findsOneWidget);
+  });
+
+  testWidgets('同一個封面網址換了書源，舊的那張留到新的解碼好才淡換', (tester) async {
+    const url = 'https://covers.example/a.jpg';
+    const from = 'https://a.example', to = 'https://b.example';
+    GetIt.instance.registerSingleton<BookSourceDao>(
+      _FakeSourceDao([
+        for (final origin in [from, to])
+          BookSource(
+            bookSourceUrl: origin,
+            bookSourceName: '書源',
+            header: '{"Referer":"$origin/"}',
+          ),
+      ]),
+    );
+    addTearDown(() => GetIt.instance.unregister<BookSourceDao>());
+    SourceCoverLoader.clearSourcesForTest();
+    addTearDown(SourceCoverLoader.clearSourcesForTest);
+    final cache = _DiskCache();
+    CachedNetworkImageProvider.defaultCacheManager = cache;
+    for (final (origin, width) in [(from, 30), (to, 20)]) {
+      final file = File('${dir.path}/$width.png')
+        ..writeAsBytesSync(stripedPng(width, 70, 0x112233, 0x445566));
+      cache.onDevice[SourceCoverLoader.sourceKey(origin, url)] = file.path;
+    }
+    List<int?> widths() => [
+      for (final image in tester.widgetList<RawImage>(find.byType(RawImage)))
+        image.image?.width,
+    ];
+
+    await tester.pumpWidget(cover(url, origin: from));
+    await settleIo(tester);
+    await tester.pumpAndSettle();
+    expect(widths(), [30]);
+
+    await tester.pumpWidget(cover(url, origin: to));
+    expect(widths(), [30, null], reason: '新的還沒解碼，舊的照畫');
+    await settleIo(tester);
+    await tester.pumpAndSettle();
+    expect(widths(), [20]);
   });
 
   testWidgets('switching to the default cover crossfades', (tester) async {
@@ -405,13 +447,13 @@ void main() {
         'holds the reveal until it is drawn', (tester) async {
       const origin = 'https://source.example';
       GetIt.instance.registerSingleton<BookSourceDao>(
-        _FakeSourceDao(
+        _FakeSourceDao([
           BookSource(
             bookSourceUrl: origin,
             bookSourceName: '書源',
             header: '{"Referer":"$origin/"}',
           ),
-        ),
+        ]),
       );
       addTearDown(() => GetIt.instance.unregister<BookSourceDao>());
       cache.onDevice[SourceCoverLoader.sourceKey(origin, network)] = Uri.parse(
@@ -478,15 +520,15 @@ class _UnavailableCache implements BaseCacheManager {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-/// 資料庫裡的書源：只認 [source] 的網址。
+/// 資料庫裡的書源：只認 [sources] 的網址。
 class _FakeSourceDao extends Fake implements BookSourceDao {
-  _FakeSourceDao(this.source);
+  _FakeSourceDao(this.sources);
 
-  final BookSource source;
+  final List<BookSource> sources;
 
   @override
   Future<BookSource?> getByUrl(String url) async =>
-      url == source.bookSourceUrl ? source : null;
+      sources.where((source) => source.bookSourceUrl == url).firstOrNull;
 }
 
 /// 網路封面的磁碟快取：[onDevice] 裡的網址算已經存在手機裡；讀取（不論
