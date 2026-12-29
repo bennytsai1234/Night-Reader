@@ -281,7 +281,7 @@ class _RenderSkeletonAnchor extends RenderProxyBox {
 /// 就回到一開始的樣子。
 class SharedSkeletonBreath {
   SharedSkeletonBreath({required TickerProvider vsync})
-    : _clock = _BreathClock(vsync).._stage = const _Waiting();
+    : _clock = _BreathClock(vsync, shared: true).._stage = const _Waiting();
 
   final _BreathClock _clock;
 
@@ -469,7 +469,7 @@ final class _Still extends _BreathStage {
 /// （[rest]）每個位置等到下一次最深就停在那裡：呼吸曲線在最深處的變化是
 /// 零，停下來接得上，不是動到一半定住。
 class _BreathClock extends ChangeNotifier implements SkeletonPhase {
-  _BreathClock(TickerProvider vsync) {
+  _BreathClock(TickerProvider vsync, {this.shared = false}) {
     _ticker = vsync.createTicker(_tick);
   }
 
@@ -501,6 +501,10 @@ class _BreathClock extends ChangeNotifier implements SkeletonPhase {
     }
     return _anchorToScreen;
   }
+
+  /// 共用的呼吸：有沒有人在用另外登記（[SharedSkeletonBreath.acquire]），不看
+  /// 底下有沒有形狀。
+  final bool shared;
 
   late final Ticker _ticker;
 
@@ -568,8 +572,29 @@ class _BreathClock extends ChangeNotifier implements SkeletonPhase {
 
   void _start() {
     if (!_allowed || !_moving || _shared != null || _ticker.isActive) return;
+    if (_idle) return;
     _base = _cycles;
     _ticker.start();
+  }
+
+  /// 正在呼吸、但底下沒有任何要照它畫的形狀：計時器停著，不空排畫面；之後
+  /// 有形狀出現時（[addListener]）從停下的相位接著走。
+  ///
+  /// 拆掉後形狀才放手的（[removeListener] 允許），計時器已經沒了，不再問。
+  bool get _idle =>
+      !_disposed && !shared && _stage is _Breathing && !hasListeners;
+  bool _disposed = false;
+
+  @override
+  void addListener(VoidCallback listener) {
+    super.addListener(listener);
+    _start();
+  }
+
+  @override
+  void removeListener(VoidCallback listener) {
+    super.removeListener(listener);
+    if (_idle) _ticker.stop();
   }
 
   /// 照這口共用的呼吸走（[SharedSkeletonBreathScope]），自己的計時器不走；
@@ -892,6 +917,7 @@ class _BreathClock extends ChangeNotifier implements SkeletonPhase {
 
   @override
   void dispose() {
+    _disposed = true;
     _leaveShared();
     _releaseHold();
     _ticker.dispose();
