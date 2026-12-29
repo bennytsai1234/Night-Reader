@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
@@ -13,9 +16,12 @@ import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/database/dao/read_record_dao.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/core/models/reading/read_record.dart';
+import 'package:night_reader/core/storage/book_toc_reverser.dart';
 import 'package:night_reader/features/bookmarks/bookmarks_page.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
@@ -63,6 +69,43 @@ class _ProbeReadRecordDao extends ReadRecordDao {
   }
 }
 
+/// 記下讀過哪幾本書的章名，也能讓讀取停住或失敗。
+class _ProbeChapterDao extends ChapterDao {
+  _ProbeChapterDao(super.db);
+
+  final titleReads = <String>[];
+  Object? failure;
+  Future<void>? hold;
+
+  @override
+  Future<List<String>> titlesByBook(String bookUrl) async {
+    titleReads.add(bookUrl);
+    await hold;
+    if (failure case final failure?) throw failure;
+    return super.titlesByBook(bookUrl);
+  }
+}
+
+/// 照常監看，能延後回覆或在監看中途回報一次錯誤。
+class _ProbeHighlightDao extends HighlightDao {
+  _ProbeHighlightDao(super.db);
+
+  Future<void>? hold;
+  late void Function() fail;
+  int watches = 0;
+
+  @override
+  Stream<List<Highlight>> watchAll() => Stream.multi((out) {
+    watches++;
+    final sub = super.watchAll().listen((list) async {
+      await hold;
+      out.add(list);
+    }, onError: out.addError);
+    fail = () => out.addError(StateError('模擬讀取標註失敗'));
+    out.onCancel = sub.cancel;
+  });
+}
+
 /// 《夜雨聽書》讀過 1234 秒。
 Future<void> recordReading(WidgetTester tester) => tester.runAsync(
   () => GetIt.instance<ReadRecordDao>().upsert(
@@ -78,8 +121,9 @@ Future<void> recordReading(WidgetTester tester) => tester.runAsync(
 void main() {
   late AppDatabase db;
   late _ProbeBookmarkDao dao;
-  late HighlightDao highlightDao;
+  late _ProbeHighlightDao highlightDao;
   late _ProbeReadRecordDao readRecordDao;
+  late _ProbeChapterDao chapterDao;
 
   setUp(() async {
     await GetIt.instance.reset();
@@ -90,12 +134,14 @@ void main() {
     db = AppDatabase.forTesting(NativeDatabase.memory());
     dao = _ProbeBookmarkDao(db);
     GetIt.instance.registerSingleton<BookmarkDao>(dao);
-    highlightDao = HighlightDao(db);
+    highlightDao = _ProbeHighlightDao(db);
     GetIt.instance.registerSingleton<HighlightDao>(highlightDao);
     readRecordDao = _ProbeReadRecordDao(db);
     GetIt.instance.registerSingleton<ReadRecordDao>(readRecordDao);
     GetIt.instance.registerSingleton<BookDao>(BookDao(db));
-    GetIt.instance.registerSingleton<ChapterDao>(ChapterDao(db));
+    GetIt.instance.registerSingleton<ChapterDao>(
+      chapterDao = _ProbeChapterDao(db),
+    );
   });
 
   tearDown(() async {
@@ -667,5 +713,367 @@ void main() {
     expect(find.text('匯出失敗：讀寫檔案失敗'), findsOneWidget);
     expect(logged, [startsWith('匯出失敗')]);
     await closePage(tester);
+  });
+
+  group('每本書的目錄', () {
+    late Map<String, Book> books;
+    final shared = <String>[];
+
+    setUp(() {
+      shared.clear();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('dev.fluttercommunity.plus/share'),
+            (call) async {
+              final paths = (call.arguments as Map)['paths'] as List;
+              shared.add(File(paths.single as String).readAsStringSync());
+              return 'dev.fluttercommunity.plus/share/unavailable';
+            },
+          );
+    });
+
+    BookChapter chapter(String book, int index, int number) => BookChapter(
+      url: 'https://a.test/$book/$number',
+      bookUrl: 'https://a.test/$book',
+      title: '第$number章',
+      index: index,
+    );
+
+    /// 《夜航》《孤帆》《遠燈》各三章，第 1、3 章有書籤；《夜航》的第 1、3
+    /// 章另有標註。
+    Future<void> open(WidgetTester tester, {String? tab = '書籤'}) async {
+      books = {};
+      await tester.runAsync(() async {
+        for (final name in ['夜航', '孤帆', '遠燈']) {
+          final book = books[name] = Book(
+            bookUrl: 'https://a.test/$name',
+            name: name,
+            author: '作者',
+            isInBookshelf: true,
+            totalChapterNum: 3,
+          );
+          await db.bookDao.upsert(book);
+          await db.chapterDao.insertChapters([
+            for (var i = 0; i < 3; i++) chapter(name, i, i + 1),
+          ]);
+        }
+      });
+      await pumpPage(
+        tester,
+        [
+          mark(5, '夜航', excerpt: '夜航首'),
+          mark(6, '夜航', chapter: 2, excerpt: '夜航末'),
+          mark(3, '孤帆', excerpt: '孤帆首'),
+          mark(4, '孤帆', chapter: 2, excerpt: '孤帆末'),
+          mark(1, '遠燈', excerpt: '遠燈首'),
+          mark(2, '遠燈', chapter: 2, excerpt: '遠燈末'),
+        ],
+        highlights: [
+          highlight(11, '夜航', quote: '夜航首句'),
+          highlight(12, '夜航', chapter: 2, quote: '夜航末句'),
+        ],
+        tab: tab,
+      );
+    }
+
+    bool canExport(WidgetTester tester) =>
+        tester
+            .widget<GlassIconButton>(
+              find.ancestor(
+                of: find.byTooltip('匯出書籤與標註'),
+                matching: find.byType(GlassIconButton),
+              ),
+            )
+            .onPressed !=
+        null;
+
+    /// 只按一次，直接檢查交給分享選單的那一份檔案。
+    Future<String> exported(WidgetTester tester) async {
+      await tester.tap(find.byTooltip('匯出書籤與標註'));
+      await settle(tester);
+      return shared.single;
+    }
+
+    bool inOrder(WidgetTester tester, String first, String second) =>
+        tester.getTopLeft(find.text(first)).dy <
+        tester.getTopLeft(find.text(second)).dy;
+
+    Future<void> reverse(WidgetTester tester, String name) => tester.runAsync(
+      () => BookTocReverser(
+        bookDao: db.bookDao,
+        chapterDao: db.chapterDao,
+        bookmarkDao: db.bookmarkDao,
+        highlightDao: db.highlightDao,
+      ).setReversed(books[name]!, true),
+    );
+
+    testWidgets('反轉目錄後，書籤與標註照新的章序排，別本書不重讀', (tester) async {
+      await open(tester);
+      expect(inOrder(tester, '夜航首', '夜航末'), isTrue);
+      chapterDao.titleReads.clear();
+      await reverse(tester, '夜航');
+      await settle(tester);
+      expect(inOrder(tester, '夜航末', '夜航首'), isTrue);
+      expect(inOrder(tester, '孤帆首', '孤帆末'), isTrue);
+      expect(chapterDao.titleReads, [books['夜航']!.bookUrl]);
+      await tester.tap(find.text('標註'));
+      await settle(tester);
+      expect(inOrder(tester, '夜航末句', '夜航首句'), isTrue);
+
+      // 再反轉另一本：上一本已經是新的，不再讀。
+      chapterDao.titleReads.clear();
+      await reverse(tester, '孤帆');
+      await settle(tester);
+      expect(chapterDao.titleReads, [books['孤帆']!.bookUrl]);
+      await closePage(tester);
+    });
+
+    testWidgets('檢查更新把章節換了順序、章數沒變，也照新的排', (tester) async {
+      await open(tester);
+      for (final name in ['夜航', '遠燈']) {
+        chapterDao.titleReads.clear();
+        await tester.runAsync(
+          () => db.chapterDao.replaceByBook(books[name]!.bookUrl, [
+            for (final (i, number) in [3, 2, 1].indexed)
+              chapter(name, i, number),
+          ]),
+        );
+        await settle(tester);
+        expect(inOrder(tester, '$name末', '$name首'), isTrue);
+        expect(chapterDao.titleReads, [books[name]!.bookUrl]);
+      }
+      expect(inOrder(tester, '孤帆首', '孤帆末'), isTrue);
+      await closePage(tester);
+    });
+
+    testWidgets('原本沒有目錄的書，抓到目錄後照目錄排', (tester) async {
+      await open(tester);
+      final name = books['孤帆']!;
+      await tester.runAsync(() => db.chapterDao.deleteByBook(name.bookUrl));
+      await settle(tester);
+      expect(inOrder(tester, '孤帆首', '孤帆末'), isTrue);
+      await tester.runAsync(
+        () => db.chapterDao.insertChaptersIfNone(name.bookUrl, [
+          for (final (i, number) in [3, 2, 1].indexed) chapter('孤帆', i, number),
+        ]),
+      );
+      await settle(tester);
+      expect(inOrder(tester, '孤帆末', '孤帆首'), isTrue);
+      await closePage(tester);
+    });
+
+    testWidgets('讀書時一直寫進度，沒換目錄就不重讀章名', (tester) async {
+      await open(tester);
+      chapterDao.titleReads.clear();
+      for (var i = 0; i < 5; i++) {
+        await tester.runAsync(
+          () => db.bookDao.writeFields(
+            books['遠燈']!,
+            BooksCompanion(charOffset: Value(i)),
+          ),
+        );
+        await settle(tester);
+      }
+      await tester.runAsync(
+        () => db.chapterDao.updateFetchedChapter(
+          chapter('夜航', 0, 1)..wordCount = '123',
+        ),
+      );
+      await settle(tester);
+      expect(chapterDao.titleReads, isEmpty);
+      await closePage(tester);
+    });
+
+    testWidgets('閱讀頁蓋著時不讀，回來才照新的章序排', (tester) async {
+      await open(tester);
+      chapterDao.titleReads.clear();
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+      unawaited(
+        navigator.push(
+          MaterialPageRoute<void>(builder: (_) => const Text('閱讀頁')),
+        ),
+      );
+      await settle(tester);
+      await reverse(tester, '夜航');
+      await settle(tester);
+      expect(chapterDao.titleReads, isEmpty);
+      navigator.pop();
+      await settle(tester);
+      expect(inOrder(tester, '夜航末', '夜航首'), isTrue);
+      await closePage(tester);
+    });
+
+    testWidgets('抓正文補齊章名後，清單與第一次匯出都跟重開一致', (tester) async {
+      final book = Book(
+        bookUrl: 'https://a.test/夜航',
+        name: '夜航',
+        author: '作者',
+        isInBookshelf: true,
+      );
+      await tester.runAsync(() async {
+        await db.bookDao.upsert(book);
+        await db.chapterDao.insertChapters([
+          chapter('夜航', 0, 1)..title = '序幕',
+          chapter('夜航', 1, 2)..title = '岸邊',
+          chapter('夜航', 2, 3)..title = '未命名',
+          chapter('孤帆', 0, 1),
+        ]);
+      });
+      await pumpPage(tester, [
+        mark(1, '夜航', excerpt: '月色').copyWith(chapterTitle: '渡口'),
+        mark(2, '夜航', chapter: 1, excerpt: '白帆').copyWith(chapterTitle: '岸邊'),
+      ]);
+      expect(inOrder(tester, '月色', '白帆'), isTrue);
+      chapterDao.titleReads.clear();
+      await tester.runAsync(
+        () => db.chapterDao.updateFetchedChapter(
+          chapter('夜航', 2, 3)..title = '渡口',
+        ),
+      );
+      await settle(tester);
+      expect(inOrder(tester, '白帆', '月色'), isTrue);
+      expect(chapterDao.titleReads, [book.bookUrl]);
+      final text = await exported(tester);
+      expect(text, stringContainsInOrder(['> 白帆', '> 月色']));
+      await closePage(tester);
+      await pumpPage(tester, const []);
+      expect(inOrder(tester, '白帆', '月色'), isTrue);
+      await closePage(tester);
+    });
+
+    testWidgets('反轉後新目錄還在讀，第一次匯出等新章序且只分享一次', (tester) async {
+      await open(tester);
+      final hold = Completer<void>();
+      chapterDao.titleReads.clear();
+      chapterDao.hold = hold.future;
+      await reverse(tester, '夜航');
+      await settle(tester);
+      expect(chapterDao.titleReads, contains(books['夜航']!.bookUrl));
+      await tester.tap(find.byTooltip('匯出書籤與標註'));
+      await settle(tester);
+      final premature = shared.isNotEmpty;
+      hold.complete();
+      await settle(tester);
+      expect(premature, isFalse);
+      expect(inOrder(tester, '夜航末', '夜航首'), isTrue);
+      expect(
+        shared.single,
+        stringContainsInOrder(['> 夜航末\n', '> 夜航末句', '> 夜航首\n', '> 夜航首句']),
+      );
+      await closePage(tester);
+    });
+
+    testWidgets('首次匯出時書籤已到、標註稍晚，按一次就等兩份一起分享', (tester) async {
+      final hold = Completer<void>();
+      highlightDao.hold = hold.future;
+      await open(tester, tab: null);
+      final enabled = canExport(tester);
+      await tester.tap(find.byTooltip('匯出書籤與標註'));
+      await settle(tester);
+      final premature = shared.isNotEmpty;
+      hold.complete();
+      await settle(tester);
+      expect(premature, isFalse);
+      expect(enabled, isTrue);
+      expect(shared.single, contains('> 孤帆末'));
+      expect(shared.single, contains('> 夜航首句'));
+      await closePage(tester);
+    });
+
+    testWidgets('首次匯出時同一輪刪書籤又加標註，兩份都更新才分享', (tester) async {
+      await open(tester);
+      final hold = Completer<void>();
+      highlightDao.hold = hold.future;
+      await tester.runAsync(
+        () => db.transaction(() async {
+          await dao.deleteByIds([5]);
+          await highlightDao.upsertAll([highlight(13, '孤帆', quote: '孤帆新句')]);
+        }),
+      );
+      await settle(tester);
+      await tester.tap(find.byTooltip('匯出書籤與標註'));
+      await settle(tester);
+      final premature = shared.isNotEmpty;
+      hold.complete();
+      await settle(tester);
+      expect(premature, isFalse);
+      expect(shared.single, contains('> 孤帆新句'));
+      expect(shared.single, isNot(contains('> 夜航首\n')));
+      expect(find.text('夜航首'), findsNothing);
+      await closePage(tester);
+    });
+
+    testWidgets('讀目錄時標註監看失敗，保留重試，已刪書籤不能分享', (tester) async {
+      final hold = Completer<void>();
+      chapterDao.hold = hold.future;
+      await open(tester);
+      expect(chapterDao.titleReads, isNotEmpty);
+      await tester.tap(find.byTooltip('匯出書籤與標註'));
+      highlightDao.fail();
+      await settle(tester);
+      final before = find.text('重試').evaluate().length;
+      hold.complete();
+      await settle(tester);
+      expect(before, 1);
+      expect(find.text('重試'), findsOneWidget);
+      await tester.runAsync(() => dao.deleteByIds([5]));
+      await settle(tester);
+      expect(find.text('夜航首'), findsNothing);
+      expect(canExport(tester), isFalse);
+      expect(shared, isEmpty);
+      final retry = Completer<void>();
+      highlightDao.hold = retry.future;
+      await tester.tap(find.text('重試'));
+      await settle(tester);
+      expect(find.text('重新載入中…'), findsOneWidget);
+      expect(dao.watches, 2);
+      expect(highlightDao.watches, 2);
+      await tester.tap(find.byTooltip('匯出書籤與標註'));
+      await settle(tester);
+      expect(shared, isEmpty);
+      retry.complete();
+      await settle(tester);
+      expect(find.text('夜航首'), findsNothing);
+      expect(find.text('夜航末'), findsOneWidget);
+      expect(shared.single, isNot(contains('> 夜航首\n')));
+      expect(shared.single, contains('> 夜航首句'));
+      await closePage(tester);
+    });
+
+    testWidgets('等待匯出時按返回，退場途中到的目錄不能再分享', (tester) async {
+      await open(tester, tab: null);
+      await closePage(tester);
+      final hold = Completer<void>();
+      chapterDao.hold = hold.future;
+      chapterDao.titleReads.clear();
+      await openBookmarks(tester);
+      await settle(tester);
+      await tester.tap(find.text('書籤'));
+      await settle(tester);
+      expect(chapterDao.titleReads, isNotEmpty);
+      await tester.tap(find.byTooltip('匯出書籤與標註'));
+      await tester.pump();
+      tester.state<NavigatorState>(find.byType(Navigator)).pop();
+      await tester.pump();
+      hold.complete();
+      for (var i = 0; i < 25; i++) {
+        await step(tester, 2);
+      }
+      expect(find.byType(BookmarksPage), findsOneWidget);
+      await settle(tester);
+      expect(find.byType(BookmarksPage), findsNothing);
+      expect(shared, isEmpty);
+      await closePage(tester);
+    });
+
+    testWidgets('在統計停著時反轉，匯出的檔照新的章序排', (tester) async {
+      await open(tester, tab: '統計');
+      await reverse(tester, '夜航');
+      await settle(tester);
+      final text = await exported(tester);
+      expect(text.indexOf('夜航末'), lessThan(text.indexOf('夜航首')));
+      expect(text.indexOf('孤帆首'), lessThan(text.indexOf('孤帆末')));
+      await closePage(tester);
+    });
   });
 }
