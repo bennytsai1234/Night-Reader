@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:night_reader/core/playback/sleep_timer.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/number_stepper_row.dart';
@@ -247,8 +248,12 @@ void main() {
         MaterialApp(
           home: Scaffold(
             body: SingleChildScrollView(
+              padding: const EdgeInsets.all(20),
               child: Center(
-                child: SizedBox(width: width, child: section),
+                child: SizedBox(
+                  width: width + AppGrouped.rowPadding * 2,
+                  child: GroupedContent(child: section),
+                ),
               ),
             ),
           ),
@@ -272,6 +277,19 @@ void main() {
         expect(shown.width, lessThanOrEqualTo(cell), reason: '「$label」$reason');
       }
 
+      // 每一段往上往下補的點擊範圍合起來有 44：第二排緊接著加減鈕。
+      if (runs > 1) {
+        for (var i = 0; i < runs; i++) {
+          final track = tracks.at(i);
+          final rect = tester.getRect(track);
+          final far = reach(tester, rect, track, max: 12);
+          expect(
+            rect.height + far.top + far.bottom,
+            greaterThanOrEqualTo(43),
+            reason: '第 ${i + 1} 排，$far，$reason',
+          );
+        }
+      }
       for (final option in options) {
         await tester.tap(find.text(option.label));
         await tester.pumpAndSettle();

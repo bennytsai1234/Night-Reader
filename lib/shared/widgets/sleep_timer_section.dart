@@ -44,8 +44,18 @@ class SleepTimerSection extends StatelessWidget implements GroupedSkeletonItem {
       if (option != SleepTimerOption.custom) GlassSegment(option, option.label),
   ];
 
-  /// 兩排之間；每排上下各補到 44 的點擊範圍不互相搶。
-  static const double _runGap = AppSpacing.sm;
+  /// 兩排之間；每排上下各補到 44 的點擊範圍剛好相接，不互相搶。
+  static double _runGapOf(BuildContext context) => math.max(
+    AppSpacing.sm,
+    AppGlass.buttonSize - GlassSegmented.trackHeightOf(context),
+  );
+
+  /// 分兩排時，第二排和「自訂」那一列之間另外留的空：那一列的加減鈕往上占到
+  /// 列的內距，第二排往下補的點擊範圍才不會被它蓋掉。
+  static double _minutesGapOf(BuildContext context) => math.max(
+    0,
+    _runGapOf(context) / 2 - NumberStepperRow.insetOf(AppGlass.buttonSize),
+  );
 
   /// 字放大到一排放不下時分成兩排，每一段一樣寬。
   static List<List<GlassSegment<SleepTimerOption>>> _runs(
@@ -102,13 +112,18 @@ class SleepTimerSection extends StatelessWidget implements GroupedSkeletonItem {
     required double width,
   }) {
     final track = GlassSegmented.trackHeightOf(context);
+    final gap = _runGapOf(context);
     final runs = _runs(context, width);
     final minutes = _minutes(
       width,
       runs.first.length,
       countdown: runs.length == 1,
     ).skeletonShape(context, width: width);
-    final top = track * runs.length + _runGap * (runs.length - 1);
+    final top = runs.length == 1
+        ? track
+        : track * runs.length +
+              gap * (runs.length - 1) +
+              _minutesGapOf(context);
     final status = runs.length == 1 ? null : _statusOf(timer.remaining);
     final below = status == null
         ? null
@@ -124,7 +139,7 @@ class SleepTimerSection extends StatelessWidget implements GroupedSkeletonItem {
       marks: [
         for (var i = 0; i < runs.length; i++)
           SkeletonShape(
-            Rect.fromLTWH(0, (track + _runGap) * i, width, track),
+            Rect.fromLTWH(0, (track + gap) * i, width, track),
             radius: AppRadius.pillShape,
           ),
         ...minutes.marksAt(Offset(0, top)),
@@ -148,7 +163,7 @@ class SleepTimerSection extends StatelessWidget implements GroupedSkeletonItem {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               for (final (index, run) in runs.indexed) ...[
-                if (index > 0) const SizedBox(height: _runGap),
+                if (index > 0) SizedBox(height: _runGapOf(context)),
                 GlassSegmented<SleepTimerOption>(
                   dense: true,
                   segments: run,
@@ -156,6 +171,7 @@ class SleepTimerSection extends StatelessWidget implements GroupedSkeletonItem {
                   onChanged: (option) => unawaited(timer.choose(option)),
                 ),
               ],
+              if (runs.length > 1) SizedBox(height: _minutesGapOf(context)),
               _minutes(
                 box.maxWidth,
                 runs.first.length,
