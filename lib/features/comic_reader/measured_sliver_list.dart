@@ -31,8 +31,8 @@ class MeasuredSliverList extends SliverMultiBoxAdaptorWidget {
   final List<double> offsets;
 
   @override
-  _RenderMeasuredSliverList createRenderObject(BuildContext context) =>
-      _RenderMeasuredSliverList(
+  RenderMeasuredSliverList createRenderObject(BuildContext context) =>
+      RenderMeasuredSliverList(
         childManager: context as SliverMultiBoxAdaptorElement,
         offsets: offsets,
       );
@@ -40,12 +40,12 @@ class MeasuredSliverList extends SliverMultiBoxAdaptorWidget {
   @override
   void updateRenderObject(
     BuildContext context,
-    _RenderMeasuredSliverList renderObject,
+    RenderMeasuredSliverList renderObject,
   ) => renderObject.offsets = offsets;
 }
 
-class _RenderMeasuredSliverList extends RenderSliverVariedExtentList {
-  _RenderMeasuredSliverList({
+class RenderMeasuredSliverList extends RenderSliverVariedExtentList {
+  RenderMeasuredSliverList({
     required super.childManager,
     required this._offsets,
   }) : super(itemExtentBuilder: (_, _) => null);
