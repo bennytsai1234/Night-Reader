@@ -24,11 +24,13 @@ import 'package:night_reader/features/book_detail/book_detail_page.dart';
 import 'package:night_reader/features/search/search_page.dart';
 import 'package:night_reader/features/search/search_provider.dart';
 import 'package:night_reader/features/search/widgets/search_app_bar.dart';
+import 'package:night_reader/features/search/widgets/search_history_view.dart';
 import 'package:night_reader/features/search/widgets/search_suggestion_view.dart';
 import 'package:night_reader/features/search/widgets/search_result_item.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:provider/provider.dart';
@@ -564,6 +566,57 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('最後一批'), findsOneWidget);
     expect(find.text('2/2'), findsOneWidget);
+  });
+
+  testWidgets('紀錄很多時只建畫面附近的列，推入與通知都不會整份重建，捲到底仍是完整的卡片', (tester) async {
+    await tester.runAsync(() async {
+      final keywords = GetIt.instance<SearchKeywordDao>();
+      for (var i = 0; i < 50; i++) {
+        await keywords.saveKeyword('關鍵字 $i');
+      }
+      final finds = GetIt.instance<AiFindDao>();
+      for (var i = 0; i < 60; i++) {
+        await finds.upsert(pastFind('想看的書 $i'));
+      }
+      await finds.getNewestFirst();
+      await keywords.getByTime();
+    });
+    final provider = await pushSearch(tester);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    final rows = find.byType(GroupedRow, skipOffstage: false);
+    expect(rows, findsAtLeastNWidgets(5));
+    expect(rows.evaluate().length, lessThan(40));
+
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => provider().ready);
+    await tester.pump();
+    var rebuilt = 0;
+    final previous = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget is GroupedRow) rebuilt++;
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = previous);
+    provider().setOnlyInBookshelf(true);
+    await tester.pump();
+    debugOnRebuildDirtyWidget = previous;
+    expect(rebuilt, lessThan(40));
+
+    await tester.scrollUntilVisible(
+      find.text('清除搜尋紀錄'),
+      600,
+      maxScrolls: 100,
+      scrollable: find
+          .descendant(
+            of: find.byType(SearchHistoryView),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('清除搜尋紀錄'));
+    await tester.pumpAndSettle();
+    expect(find.text('清除所有搜尋紀錄？'), findsOneWidget);
   });
 
   testWidgets('只有搜尋進度改變時，結果卡與頁首不跟著重建', (tester) async {
@@ -1225,6 +1278,73 @@ void main() {
     await tester.pumpAndSettle();
     expect(provider.sourceFilters, contains('甲源'));
     expect(check(), findsOneWidget);
+  });
+
+  testWidgets('書源很多時篩選面板只建畫面附近的書源，最後一個捲到就能勾', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: const SearchPage(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final provider = Provider.of<SearchProvider>(
+      tester.element(find.byType(SearchAppBar)),
+      listen: false,
+    );
+    String label(int i) => '書源 ${'$i'.padLeft(3, '0')}';
+    provider.onSearchStart();
+    provider.onSearchSuccess([
+      for (var i = 0; i < 200; i++)
+        SearchBook(
+          bookUrl: 'https://b.example/$i',
+          name: '書 $i',
+          author: '作者 $i',
+          origin: 'https://s$i.example',
+          originName: label(i),
+        ),
+    ]);
+    provider.onSearchFinish(isEmpty: false);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('篩選'));
+    await tester.pumpAndSettle();
+    final sheet = find
+        .ancestor(of: find.text('篩選搜尋結果'), matching: find.byType(SafeArea))
+        .first;
+    final rows = find.descendant(
+      of: sheet,
+      matching: find.byType(GroupedRow, skipOffstage: false),
+      skipOffstage: false,
+    );
+    expect(rows.evaluate().length, inInclusiveRange(3, 40));
+
+    // 打到一半捲走再回來，字還在。
+    final author = find.descendant(of: sheet, matching: find.byType(TextField));
+    await tester.enterText(author.first, '作者');
+    await tester.pumpAndSettle();
+    final list = find
+        .descendant(of: sheet, matching: find.byType(Scrollable))
+        .first;
+    await tester.scrollUntilVisible(
+      find.descendant(of: sheet, matching: find.text(label(199))),
+      600,
+      maxScrolls: 100,
+      scrollable: list,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(of: sheet, matching: find.text(label(199))),
+    );
+    await tester.pumpAndSettle();
+    expect(provider.sourceFilters, {label(199)});
+    tester.state<ScrollableState>(list).position.jumpTo(0);
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: sheet, matching: find.text('作者')),
+      findsOneWidget,
+    );
+    expect(provider.authorFilter, '作者');
   });
 
   testWidgets('relevance order names each tier above its first book', (

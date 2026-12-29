@@ -12,6 +12,7 @@ import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 import '../ai_find/ai_find_page.dart';
 import '../search_provider.dart';
+import 'sliced_rows.dart';
 
 /// SearchHistoryView - 搜尋歷史顯示元件
 /// (對標 Legado SearchActivity 的輸入輔助區域 + HistoryKeyAdapter)
@@ -63,79 +64,84 @@ class _SearchHistoryViewState extends State<SearchHistoryView> {
             bottom: padding.bottom + AppGrouped.sectionGap,
           ) +
           ReadableWidth.insetOf(context),
-      children: GroupedListView.itemsOf([
-        ...widget.leading,
-        if (provider.pastFinds.isNotEmpty)
-          GroupedSection(
-            separatorIndent: _separatorIndent,
-            children: [
-              for (final find in provider.pastFinds)
-                GroupedRow(
-                  title: find.description,
-                  translateTitle: false,
-                  maxTitleLines: 1,
-                  leading: Icon(
-                    Icons.auto_awesome_outlined,
-                    size: 20,
-                    color: chrome.sectionText,
-                  ),
-                  // 同一筆在列的字沒變時不重建，報告照 id 拿最新讀到的。
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => AiFindPage(
-                        record: provider.pastFindById(find.id) ?? find,
+      // 紀錄可能上百筆：一列一項，只建畫面附近的列。
+      children: slicedRowsOf(
+        GroupedListView.itemsOf([
+          ...widget.leading,
+          if (provider.pastFinds.isNotEmpty)
+            GroupedSection(
+              sliced: true,
+              separatorIndent: _separatorIndent,
+              children: [
+                for (final find in provider.pastFinds)
+                  GroupedRow(
+                    title: find.description,
+                    translateTitle: false,
+                    maxTitleLines: 1,
+                    leading: Icon(
+                      Icons.auto_awesome_outlined,
+                      size: 20,
+                      color: chrome.sectionText,
+                    ),
+                    // 同一筆在列的字沒變時不重建，報告照 id 拿最新讀到的。
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => AiFindPage(
+                          record: provider.pastFindById(find.id) ?? find,
+                        ),
                       ),
                     ),
+                    onLongPress: () => _confirmDeleteFind(context, find),
                   ),
-                  onLongPress: () => _confirmDeleteFind(context, find),
-                ),
-            ],
-          ),
-        if (provider.historyKeywords.isNotEmpty)
-          GroupedSection(
-            separatorIndent: _separatorIndent,
-            children: [
-              for (final keyword in provider.historyKeywords)
-                GroupedRow(
-                  translateTitle: false,
-                  title: keyword.word,
-                  leading: Icon(
-                    Icons.history_rounded,
-                    size: 20,
-                    color: chrome.sectionText,
-                  ),
-                  showChevron: false,
-                  onTap: () {
-                    widget.controller.text = keyword.word;
-                    widget.onSearch(keyword.word);
-                  },
-                  onLongPress: () => _deleteKeyword(context, keyword),
-                ),
-              GroupedRow(
-                leading: Icon(
-                  Icons.delete_sweep_outlined,
-                  size: 20,
-                  color: Theme.of(context).colorScheme.primary,
-                ),
-                title: '清除搜尋紀錄',
-                accent: true,
-                showChevron: false,
-                onTap: () => _confirmClearHistory(context),
-              ),
-            ],
-          )
-        // 還在讀紀錄時不畫「沒有紀錄」的空頁（開 App 後還沒讀到就點進來）。
-        else if (provider.historyLoaded && provider.pastFinds.isEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 80),
-            child: Icon(
-              Icons.search_rounded,
-              key: const ValueKey('emptyHistory'),
-              size: 64,
-              color: chrome.sectionText.withValues(alpha: 0.35),
+              ],
             ),
-          ),
-      ]),
+          if (provider.historyKeywords.isNotEmpty)
+            GroupedSection(
+              sliced: true,
+              separatorIndent: _separatorIndent,
+              children: [
+                for (final keyword in provider.historyKeywords)
+                  GroupedRow(
+                    translateTitle: false,
+                    title: keyword.word,
+                    leading: Icon(
+                      Icons.history_rounded,
+                      size: 20,
+                      color: chrome.sectionText,
+                    ),
+                    showChevron: false,
+                    onTap: () {
+                      widget.controller.text = keyword.word;
+                      widget.onSearch(keyword.word);
+                    },
+                    onLongPress: () => _deleteKeyword(context, keyword),
+                  ),
+                GroupedRow(
+                  leading: Icon(
+                    Icons.delete_sweep_outlined,
+                    size: 20,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                  title: '清除搜尋紀錄',
+                  accent: true,
+                  showChevron: false,
+                  onTap: () => _confirmClearHistory(context),
+                ),
+              ],
+            )
+          // 還在讀紀錄時不畫「沒有紀錄」的空頁（開 App 後還沒讀到就點進來）。
+          else if (provider.historyLoaded && provider.pastFinds.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 80),
+              child: Icon(
+                Icons.search_rounded,
+                key: const ValueKey('emptyHistory'),
+                size: 64,
+                color: chrome.sectionText.withValues(alpha: 0.35),
+              ),
+            ),
+        ]),
+      ),
     );
   }
 
