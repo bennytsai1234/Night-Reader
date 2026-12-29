@@ -32,6 +32,7 @@ import 'package:night_reader/shared/navigation/open_book_routes.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/theme/theme_when_shown.dart';
 import 'package:night_reader/shared/widgets/glass/floating_tab_bar.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/skeleton/launch_entrance.dart';
@@ -420,6 +421,9 @@ class _MainPageState extends State<MainPage>
             if (scroll != null) {
               page = PrimaryScrollController(controller: scroll, child: page);
             }
+            // 換配色時沒露出來的分頁晚一點換；整個主頁被蓋住時，各分頁分開
+            // 幾幀補換。
+            page = ThemeWhenShown(child: page);
             if (_destinations[index].prebuild != null) {
               page = _TicksWhenShown(
                 controller: _pageController,

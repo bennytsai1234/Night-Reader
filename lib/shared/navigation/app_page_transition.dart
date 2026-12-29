@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:night_reader/shared/navigation/back_swipe.dart';
 import 'package:night_reader/shared/navigation/transition_origin.dart';
 import 'package:night_reader/shared/navigation/transition_poses.dart';
+import 'package:night_reader/shared/theme/theme_when_shown.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// 全 App 換頁共用的轉場，在「外觀與主題 → 換頁動畫」選擇。
@@ -89,7 +90,8 @@ class AppPageTransitionsBuilder extends PageTransitionsBuilder {
       route: route,
       animation: animation,
       secondaryAnimation: secondaryAnimation,
-      child: child,
+      // 被上面的頁蓋住時換配色，這一頁等靜止再補換。
+      child: ThemeWhenShown(child: child),
     ),
   );
 }
