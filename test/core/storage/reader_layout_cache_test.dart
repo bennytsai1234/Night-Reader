@@ -111,6 +111,7 @@ void main() {
     Process.runSync('chmod', ['555', old.parent.path]);
     try {
       await sweep();
+      expect(old.existsSync(), isTrue, reason: '這次真的沒刪掉');
       expect(await hasPlan('book://gone', styleOfSize(18), '1.0.0+1'), isFalse);
     } finally {
       if (old.parent.existsSync()) {
