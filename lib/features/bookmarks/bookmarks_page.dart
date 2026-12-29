@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:drift/drift.dart' show TableUpdateQuery;
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
@@ -20,6 +21,7 @@ import 'package:night_reader/features/reader/text_view/overlay/highlight_marks.d
 import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/features/reader/session/reader_open_target.dart';
 import 'package:night_reader/features/search/search_page.dart';
+import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/navigation/book_open_route.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
@@ -60,7 +62,7 @@ class BookmarksPage extends StatefulWidget {
 
 enum _Tab { stats, bookmarks, highlights }
 
-/// 清單與匯出用的一份：記錄與那時每本書的目錄，三樣一起換。
+/// 清單與匯出用同一份資料，書籤、標註與目錄一起換。
 typedef _Marks = ({
   List<Bookmark> items,
   List<Highlight> highlights,
@@ -68,7 +70,31 @@ typedef _Marks = ({
 });
 
 /// 書籤與標註這兩段讀到哪了。
-enum _MarksPhase { loading, loaded, failed }
+enum _MarksPhase { loading, loaded, failed, retrying }
+
+enum _ExportPhase { idle, waiting, sharing }
+
+/// 從開始監看到失敗或離頁為一輪。重試換一輪，舊目錄回來也不能接手新匯出。
+class _MarksWatch {
+  final tocs = BookmarksTocs();
+  final subscriptions = <StreamSubscription<void>>[];
+  final waiting = {_Tab.bookmarks, _Tab.highlights};
+  List<Bookmark> items = const [];
+  List<Highlight> highlights = const [];
+  bool get hasMarks => items.isNotEmpty || highlights.isNotEmpty;
+
+  // 讀取中仍會收到變動。合併這段時間的通知，讀完再對一次。
+  bool reading = false;
+  bool outdated = true;
+  _ExportPhase export = _ExportPhase.idle;
+
+  void stop() {
+    tocs.close();
+    for (final subscription in subscriptions) {
+      unawaited(subscription.cancel());
+    }
+  }
+}
 
 /// 一列要的東西：書籤與標註共用分組、排序與開書。
 typedef _Entry = ({
@@ -82,23 +108,12 @@ typedef _Entry = ({
 });
 
 class _BookmarksPageState extends State<BookmarksPage> {
-  /// 資料表現在的書籤與標註；還沒讀到是 null。
-  List<Bookmark>? _items;
-  List<Highlight>? _highlights;
-  late BookmarksTocs _tocReader;
-
-  /// 對好目錄、畫在清單上的那一份。
+  _MarksWatch? _watch;
   _Marks _shown = (items: const [], highlights: const [], tocs: const {});
-
-  /// [_shown] 不是最新的：書籤、標註、書或目錄後來又變了。
-  bool _outdated = true;
-  Future<void>? _updating;
   _MarksPhase _marks = _MarksPhase.loading;
   Object? _marksError;
+  bool get _retrying => _marks == _MarksPhase.retrying;
 
-  /// 載入失敗後按了「重試」、還在讀：錯誤畫面留著，按鈕寫「重新載入中…」。
-  bool _retrying = false;
-  final _subscriptions = <StreamSubscription<void>>[];
   final _tab = ValueNotifier(_Tab.stats);
   final _visited = {_Tab.stats};
   final _statsVisible = ValueNotifier(true);
@@ -107,7 +122,8 @@ class _BookmarksPageState extends State<BookmarksPage> {
   void _select(_Tab tab) {
     _visited.add(tab);
     _tab.value = tab;
-    if (tab != _Tab.stats) _update().ignore();
+    final watch = _watch;
+    if (tab != _Tab.stats && watch != null) unawaited(_update(watch));
     _statsVisible.value = tab == _Tab.stats;
   }
 
@@ -125,127 +141,134 @@ class _BookmarksPageState extends State<BookmarksPage> {
   Future<void> _loadMarks() async {
     await _entrance;
     if (!mounted) return;
-    // 失敗後重試也從頭讀：沒在聽的時候目錄可能換過。
-    _tocReader = BookmarksTocs();
-    void listen<T>(Stream<T> stream, void Function(T value) use) {
-      _subscriptions.add(
-        stream.listen((value) {
-          if (mounted) use(value);
-        }, onError: _watchFailed),
+    final watch = _watch = _MarksWatch();
+    void listen<T>(Stream<T> stream, void Function(T) use) {
+      watch.subscriptions.add(
+        stream.listen(
+          (value) {
+            if (_watch != watch) return;
+            final had = watch.hasMarks;
+            use(value);
+            if (had != watch.hasMarks) setState(() {});
+            watch.outdated = true;
+            unawaited(_update(watch));
+          },
+          onError: (Object error, StackTrace stack) =>
+              _failed(watch, error, stack),
+        ),
       );
     }
 
-    // 兩份清單的第一次通知就是初始資料。
-    listen(getIt<BookmarkDao>().watchAll(), (items) {
-      _marksChanged(() => _items = items);
+    final bookmarks = getIt<BookmarkDao>();
+    final highlights = getIt<HighlightDao>();
+    // 同一筆交易可能同時改了兩份清單。通知先到，等改過的每一份都回覆才換上，
+    // 避免用新書籤搭配舊標註。第一次通知就是初始資料，不另查一遍。
+    listen(
+      bookmarks.attachedDatabase.tableUpdates(
+        TableUpdateQuery.onAllTables([
+          bookmarks.bookmarks,
+          highlights.highlights,
+        ]),
+      ),
+      (updates) {
+        for (final update in updates) {
+          watch.waiting.add(
+            update.table == bookmarks.bookmarks.actualTableName
+                ? _Tab.bookmarks
+                : _Tab.highlights,
+          );
+        }
+      },
+    );
+    listen(bookmarks.watchAll(), (items) {
+      watch.items = items;
+      watch.waiting.remove(_Tab.bookmarks);
     });
-    listen(getIt<HighlightDao>().watchAll(), (highlights) {
-      _marksChanged(() => _highlights = highlights);
+    listen(highlights.watchAll(), (items) {
+      watch.highlights = items;
+      watch.waiting.remove(_Tab.highlights);
     });
-    listen(_tocReader.changes, (_) => _tocsChanged());
+    listen(watch.tocs.changes, (_) {});
   }
 
-  bool get _hasMarks =>
-      (_items?.isNotEmpty ?? false) || (_highlights?.isNotEmpty ?? false);
-
-  void _marksChanged(void Function() change) {
-    final had = _hasMarks;
-    change();
-    // 匯出鈕只看有沒有；清單等對好目錄再換上。
-    if (_hasMarks != had) setState(() {});
-    _outdate();
-  }
-
-  bool _waitingForReturn = false;
-
-  /// 書或目錄改過：等這一頁露出來再對一次目錄，閱讀中一直在寫進度。
-  Future<void> _tocsChanged() async {
-    if (_waitingForReturn) return;
-    _waitingForReturn = true;
-    await TransitionSettled.uncovered(context);
-    _waitingForReturn = false;
-    if (!mounted) return;
-    _tocReader.recheck();
-    _outdate();
-  }
-
-  void _outdate() {
-    _outdated = true;
-    // 還沒看過清單就不讀目錄。
-    if (_visited.length > 1) _update().ignore();
-  }
-
-  /// 把 [_shown] 換成最新的，換好時完成；讀不到時丟出錯誤。清單與匯出共用
-  /// 同一次讀取，途中又變了就接著再讀，先開始的不會蓋掉後來的。
-  Future<void> _update() =>
-      _updating ??= _readTocs().whenComplete(() => _updating = null);
-
-  Future<void> _readTocs() async {
+  /// 目錄只讀一輪。還在等任一份資料時，匯出也留著一起等。
+  Future<void> _update(_MarksWatch watch) async {
+    // 統計只需要知道能不能匯出。用到清單或按了匯出再對目錄。
+    if (_visited.length == 1 && watch.export != _ExportPhase.waiting) return;
+    if (watch.reading || watch.waiting.isNotEmpty) return;
+    watch.reading = true;
     try {
-      while (_outdated) {
-        final items = _items;
-        final highlights = _highlights;
-        if (items == null || highlights == null) return;
-        _outdated = false;
-        final tocs = await _tocReader.read({
+      while (watch.outdated) {
+        // 閱讀中會一直寫進度，回到這頁才核對書源與目錄。
+        if (!mounted) return;
+        await TransitionSettled.uncovered(context);
+        if (_watch != watch || watch.waiting.isNotEmpty) return;
+        watch.outdated = false;
+        final items = watch.items;
+        final highlights = watch.highlights;
+        final tocs = await watch.tocs.read({
           for (final bookmark in items)
             (bookmark.bookName, bookmark.bookAuthor),
           for (final highlight in highlights)
             (highlight.bookName, highlight.bookAuthor),
         });
-        if (!mounted) return;
-        // 書改過、但目錄沒換：不必重新分組排序。
-        if (_marks == _MarksPhase.loaded &&
-            identical(items, _shown.items) &&
-            identical(highlights, _shown.highlights) &&
-            identical(tocs, _shown.tocs)) {
-          continue;
-        }
+        if (_watch != watch) return;
+        if (watch.outdated) continue;
+        final marks = (items: items, highlights: highlights, tocs: tocs);
+        if (_marks == _MarksPhase.loaded && _shown == marks) continue;
         setState(() {
-          _shown = (items: items, highlights: highlights, tocs: tocs);
+          _shown = marks;
           _marks = _MarksPhase.loaded;
-          _retrying = false;
+          _marksError = null;
         });
       }
-    } catch (error, stackTrace) {
-      _outdated = true;
-      _marksFailed(error, stackTrace);
-      rethrow;
+    } catch (error, stack) {
+      _failed(watch, error, stack);
+      return;
+    } finally {
+      watch.reading = false;
+    }
+    if (watch.export == _ExportPhase.waiting) {
+      // 按下返回後，退場動畫期間頁面還在，不能再叫出分享選單。
+      if (!mounted || pageRouteOf(context)?.isActive == false) return;
+      watch.export = _ExportPhase.sharing;
+      try {
+        await _shareMarks(_shown);
+      } catch (error) {
+        final message = failureMessage('匯出', error);
+        if (mounted) AppNotice.of(context).show(message);
+      } finally {
+        watch.export = _ExportPhase.idle;
+      }
     }
   }
 
-  void _watchFailed(Object error, StackTrace stackTrace) {
-    _stopWatching();
-    _marksFailed(error, stackTrace);
-  }
-
-  void _marksFailed(Object error, StackTrace stackTrace) {
-    AppLog.e('讀取書籤與標註失敗', error: error, stackTrace: stackTrace);
-    if (!mounted) return;
+  void _failed(_MarksWatch watch, Object error, StackTrace stack) {
+    if (_watch != watch) return;
+    _watch = null;
+    watch.stop();
+    AppLog.e('讀取書籤與標註失敗', error: error, stackTrace: stack);
     setState(() {
       _marks = _MarksPhase.failed;
       _marksError = error;
-      _retrying = false;
     });
+    if (watch.export == _ExportPhase.waiting) {
+      AppNotice.of(context).show('匯出失敗：${userErrorReason(error)}');
+    }
   }
 
   void _retryMarks() {
-    setState(() => _retrying = true);
-    _subscriptions.isEmpty ? unawaited(_loadMarks()) : _update().ignore();
-  }
-
-  void _stopWatching() {
-    for (final subscription in _subscriptions) {
-      unawaited(subscription.cancel());
-    }
-    _subscriptions.clear();
+    if (_marks != _MarksPhase.failed) return;
+    setState(() => _marks = _MarksPhase.retrying);
+    unawaited(_loadMarks());
   }
 
   @override
   void dispose() {
+    _watch?.stop();
+    _watch = null;
     _tab.dispose();
     _statsVisible.dispose();
-    _stopWatching();
     super.dispose();
   }
 
@@ -315,7 +338,9 @@ class _BookmarksPageState extends State<BookmarksPage> {
     _Entry entry,
     ReaderLocation Function(int chapterIndex) locationOf,
   ) async {
-    final book = await _tocReader.findBook(entry.bookName, entry.bookAuthor);
+    final watch = _watch;
+    if (watch == null) return;
+    final book = await watch.tocs.findBook(entry.bookName, entry.bookAuthor);
     if (book == null) {
       if (!mounted) return;
       await Navigator.push(
@@ -380,26 +405,15 @@ class _BookmarksPageState extends State<BookmarksPage> {
     );
   }
 
-  bool _exporting = false;
-
-  Future<void> _exportMarks() async {
-    if (_exporting) return;
-    _exporting = true;
-    try {
-      await _update();
-      if (mounted) await _shareMarks();
-    } catch (e) {
-      final message = failureMessage('匯出', e);
-      if (!mounted) return;
-      AppNotice.of(context).show(message);
-    } finally {
-      _exporting = false;
-    }
+  void _exportMarks() {
+    final watch = _watch;
+    if (watch == null || watch.export != _ExportPhase.idle) return;
+    watch.export = _ExportPhase.waiting;
+    unawaited(_update(watch));
   }
 
   /// 所有書的書籤與標註匯出成一個檔：一本書一組，最近留過的書在上。
-  Future<void> _shareMarks() async {
-    final shown = _shown;
+  Future<void> _shareMarks(_Marks shown) async {
     final bookmarks = <String, List<Bookmark>>{};
     final highlights = <String, List<Highlight>>{};
     for (final bookmark in shown.items) {
@@ -474,7 +488,7 @@ class _BookmarksPageState extends State<BookmarksPage> {
           GlassIconButton(
             tooltip: '匯出書籤與標註',
             icon: Icons.ios_share_rounded,
-            onPressed: _hasMarks ? _exportMarks : null,
+            onPressed: _watch?.hasMarks == true ? _exportMarks : null,
           ),
         ],
         bottomHeight: GlassSegmented.trackHeightOf(context),
@@ -515,7 +529,7 @@ class _BookmarksPageState extends State<BookmarksPage> {
   Widget _whenRead(BuildContext context, Widget Function(BuildContext) build) =>
       switch (_marks) {
         _MarksPhase.loading => const SizedBox.shrink(),
-        _MarksPhase.failed => Padding(
+        _MarksPhase.failed || _MarksPhase.retrying => Padding(
           padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
           child: AppStateView(
             icon: Icons.error_outline_rounded,

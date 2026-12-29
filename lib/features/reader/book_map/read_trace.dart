@@ -12,6 +12,8 @@ import 'package:night_reader/core/models/reading/text_fingerprint.dart';
 import 'package:night_reader/core/models/reading/text_ranges.dart';
 import 'package:night_reader/features/reader/chapter/reader_content.dart';
 
+import 'read_trace_save_exception.dart';
+
 typedef _RowKey = (String url, String textId);
 
 /// 開著的這本書看過、聽過哪些地方（ADR 0105）。
@@ -44,7 +46,7 @@ class ReadTrace extends ChangeNotifier {
   final Map<int, ({String contentHash, _RowKey row})> _matched = {};
 
   /// 還在對正文時記下的，對好再補上。
-  final Map<String, List<({int start, int end, bool heard})>> _waiting = {};
+  final Map<(String, String), _PendingTrace> _waiting = {};
 
   TocFinder? _toc;
   int? _tocRevision;
@@ -65,7 +67,7 @@ class ReadTrace extends ChangeNotifier {
 
   bool get available => _dao != null;
 
-  /// 讀出這本書以前的紀錄；只讀一次。
+  /// 讀出這本書以前的紀錄；成功後沿用，失敗讓下一次存檔重試。
   Future<void> load() => _loading ??= _load();
 
   Future<void> _load() async {
@@ -78,7 +80,8 @@ class ReadTrace extends ChangeNotifier {
         _rows[(row.chapterUrl, row.textId)] = row;
       }
     } catch (error, stackTrace) {
-      // 沒讀到就不記：照空的寫回去會蓋掉以前的。
+      // 沒讀到時先留著這次看過的範圍，不能當成空白寫回去。
+      _loading = null;
       AppLog.e('讀取看過的地方失敗', error: error, stackTrace: stackTrace);
       return;
     }
@@ -163,15 +166,19 @@ class ReadTrace extends ChangeNotifier {
     }
     // 已經有了不同的正文，對好段落前不能沿用舊的亮色。
     _current.remove(content.chapterIndex);
-    final waiting = _waiting[content.contentHash];
+    final toc = _toc!;
+    final chapter = toc.chapters.elementAtOrNull(content.chapterIndex);
+    if (chapter == null || content.displayText.isEmpty) return;
+    final key = (chapter.url, content.contentHash);
+    final waiting = _waiting[key];
     if (waiting != null) {
-      waiting.add((start: start, end: end, heard: heard));
+      waiting.add(start, end, heard);
       return;
     }
-    _waiting[content.contentHash] = [(start: start, end: end, heard: heard)];
+    final pending = _PendingTrace(toc, content)..add(start, end, heard);
+    _waiting[key] = pending;
     // 比對、存檔與重刷依序完成。剛看滿就離開時，最後一次存檔也會等它。
-    final toc = _toc!;
-    _writing = _writing.then((_) => _match(content, toc));
+    _writing = _writing.then((_) => _match(pending));
   }
 
   /// [content] 的 [start]～[end] 這一遍已經看過。
@@ -196,16 +203,18 @@ class ReadTrace extends ChangeNotifier {
     _changed.add(key);
   }
 
-  /// 把這一章以前的紀錄接到現在的正文 [content]，再補上等著的。
-  Future<void> _match(ReaderContent content, TocFinder toc) async {
+  /// 把這一章以前的紀錄接到現在的正文，再補上等著的範圍。
+  Future<void> _match(_PendingTrace pending) async {
     try {
       await load();
-      if (!_loaded) return;
-      final index = content.chapterIndex;
-      final chapter = toc.chapters.elementAtOrNull(index);
-      if (chapter == null || content.displayText.isEmpty) return;
-      final text =
-          content.traceFingerprint ?? TextFingerprint.of(content.displayText);
+      if (!_loaded) {
+        pending.retry = true;
+        return;
+      }
+      final toc = pending.toc;
+      final index = pending.index;
+      final chapter = toc.chapters[index];
+      final text = pending.text;
       final key = (chapter.url, text.id);
       final earlier = [
         for (final other in _rowsIn(toc)[index] ?? const <_RowKey>{})
@@ -253,7 +262,7 @@ class ReadTrace extends ChangeNotifier {
         textId: text.id,
         chapterTitle: chapter.title,
         chapterIndex: index,
-        textLength: content.displayText.length,
+        textLength: pending.length,
         seen: seen,
         heard: heard.minus(seen),
         before: before,
@@ -282,19 +291,22 @@ class ReadTrace extends ChangeNotifier {
         _resolve();
         if (_toc!.chapters.elementAtOrNull(index)?.url == chapter.url) {
           _current[index] = key;
-          _matched[index] = (contentHash: content.contentHash, row: key);
+          _matched[index] = (contentHash: pending.hash, row: key);
         } else {
           _unsorted = true;
         }
       }
-      for (final part in _waiting[content.contentHash] ?? const []) {
-        _add(key, part.start, part.end, heard: part.heard);
+      for (final (start, end) in pending.seen.list) {
+        _add(key, start, end, heard: false);
       }
+      for (final (start, end) in pending.heard.list) {
+        _add(key, start, end, heard: true);
+      }
+      _waiting.remove((chapter.url, pending.hash));
       if (!_disposed) notifyListeners();
     } catch (error, stackTrace) {
+      pending.retry = true;
       AppLog.e('對照看過的地方失敗', error: error, stackTrace: stackTrace);
-    } finally {
-      _waiting.remove(content.contentHash);
     }
   }
 
@@ -302,6 +314,12 @@ class ReadTrace extends ChangeNotifier {
   Future<void> flush() => _writing = _writing.then((_) => _flush());
 
   Future<void> _flush() async {
+    // 只重試前面已失敗的。排在換源後面的比對仍要等新身分確定。
+    final retry = _waiting.values.where((item) => item.retry).toList();
+    for (final item in retry) {
+      await _match(item);
+      if (!_loaded) break;
+    }
     final dao = _dao;
     if (dao == null || _changed.isEmpty && _gone.isEmpty) return;
     // 書名、作者可能剛被改過，寫在現在的身分底下。
@@ -334,7 +352,9 @@ class ReadTrace extends ChangeNotifier {
       // 從這裡起看到、聽到的先等著，搬完才對到現在的那一筆。
       _matched.clear();
       await _flush();
-      if (_changed.isNotEmpty || _gone.isNotEmpty) throw _notSaved();
+      if (!_saved) throw ReadTraceSaveException();
+      // 重試比對時也可能補回舊身分下的位置。
+      _matched.clear();
       await move();
       _book = to;
       // 新身分底下可能本來就有紀錄：用到時重讀。
@@ -347,7 +367,12 @@ class ReadTrace extends ChangeNotifier {
     return moved;
   }
 
-  static StateError _notSaved() => StateError('看過的地方還沒存好');
+  bool get _saved =>
+      !available ||
+      (_loaded &&
+          _changed.isEmpty &&
+          _gone.isEmpty &&
+          !_waiting.values.any((item) => item.retry));
 
   /// 重刷：這一遍看過的併進「以前看過」，從頭開始亮。寫不進去時丟出錯誤，
   /// 畫面照舊。
@@ -357,9 +382,7 @@ class ReadTrace extends ChangeNotifier {
     final written = _writing.then((_) async {
       await load();
       await _flush();
-      if (!_loaded || _changed.isNotEmpty || _gone.isNotEmpty) {
-        throw _notSaved();
-      }
+      if (!_saved) throw ReadTraceSaveException();
       await dao.startOver(_book.recordName, _book.author);
       _rows.updateAll((_, row) => row.startOver());
       if (!_disposed) notifyListeners();
@@ -373,5 +396,33 @@ class ReadTrace extends ChangeNotifier {
     _disposed = true;
     unawaited(flush());
     super.dispose();
+  }
+}
+
+/// 寫不進去時只留段落指紋、原目錄和合併過的範圍，不把整章正文留在記憶體。
+final class _PendingTrace {
+  _PendingTrace(this.toc, ReaderContent content)
+    : index = content.chapterIndex,
+      hash = content.contentHash,
+      length = content.displayText.length,
+      text =
+          content.traceFingerprint ?? TextFingerprint.of(content.displayText);
+
+  final TocFinder toc;
+  final int index;
+  final String hash;
+  final int length;
+  final TextFingerprint text;
+  var seen = TextRanges.empty;
+  var heard = TextRanges.empty;
+  bool retry = false;
+
+  void add(int start, int end, bool listening) {
+    final range = TextRanges([(start, end)]);
+    if (listening) {
+      heard = heard.union(range);
+    } else {
+      seen = seen.union(range);
+    }
   }
 }

@@ -179,6 +179,106 @@ void main() {
     expect((await dao.returnPlaceOf('夜航', '某人'))?.readMillis, 5000);
   });
 
+  test('讀取失敗後換源，重新比對原來那一章，移到新書後兩句都在', () async {
+    final failing = _FailingDao(db)..readFailures = 1;
+    trace = ReadTrace(
+      book: old,
+      dao: failing,
+      chapters: () => chapters,
+      chaptersRevision: () => 1,
+    )..mark(content(1), 10, 16, heard: true);
+    await change(commit);
+    trace.mark(content(1), 20, 26, heard: true);
+    await leave();
+    final row = (await dao.getAll()).single;
+    expect(row.bookAuthor, next.author);
+    expect(row.heard.list, [(10, 16), (20, 26)]);
+  });
+
+  test('一直讀不到地圖就留在原書，恢復後合併先前的紀錄與等待中的句子', () async {
+    trace.mark(content(1), 0, 6);
+    await trace.flush();
+    final failing = _FailingDao(db)..readFailures = 20;
+    trace = ReadTrace(
+      book: old,
+      dao: failing,
+      chapters: () => chapters,
+      chaptersRevision: () => 1,
+    )..mark(content(1), 10, 16, heard: true);
+    var moved = false;
+    await expectLater(
+      change(() async => moved = true),
+      throwsA(predicate<Object>(isSourceSwitchUnavailable)),
+    );
+    expect(moved, isFalse);
+    expect((await dao.getAll()).single.seen.list, [(0, 6)]);
+    trace.mark(content(1), 20, 26, heard: true);
+    failing.readFailures = 0;
+    await change(commit);
+    await leave();
+    final row = (await dao.getAll()).single;
+    expect(row.bookAuthor, next.author);
+    expect(row.heard.list, [(10, 16), (20, 26)]);
+    expect(row.seen.list, [(0, 6)]);
+  });
+
+  test('舊章段落對照失敗後，不能當作換源前都已經存好', () async {
+    final former = open(old, toc('c.test'))..mark(content(1), 0, 6);
+    await former.flush();
+    former.dispose();
+    await former.flush();
+    final failing = _FailingDao(db)..paragraphFailure = true;
+    trace = ReadTrace(
+      book: old,
+      dao: failing,
+      chapters: () => chapters,
+      chaptersRevision: () => 1,
+    )..mark(content(1), 10, 16, heard: true);
+    await expectLater(
+      change(commit),
+      throwsA(predicate<Object>(isSourceSwitchUnavailable)),
+    );
+    expect((await dao.getAll()).single.bookAuthor, old.author);
+    failing.paragraphFailure = false;
+    await change(commit);
+    await leave();
+    final row = (await dao.getAll()).single;
+    expect(row.bookAuthor, next.author);
+    expect(row.seen.list, [(0, 6)]);
+    expect(row.heard.list, [(10, 16)]);
+  });
+
+  for (final clear in [false, true]) {
+    test(clear ? '回到原處後清除失敗，換源前補清，不把已經清掉的位置搬過去' : '原處第一次沒存好，換源前補存最後一次改動', () async {
+      place.left(const ReaderLocation(chapterIndex: 2, charOffset: 7));
+      await place.flush();
+      expect((await dao.returnPlaceOf(old.name, old.author))?.charOffset, 7);
+      await db.customStatement(
+        'CREATE TRIGGER blocked BEFORE ${clear ? 'DELETE' : 'INSERT'} ON return_places '
+        "BEGIN SELECT RAISE(ABORT, 'blocked'); END",
+      );
+      if (clear) {
+        place.clear();
+      } else {
+        place.readFor(const Duration(seconds: 10));
+        place.readFor(const Duration(seconds: 3));
+      }
+      var moved = false;
+      await expectLater(
+        change(() async => moved = true),
+        throwsA(predicate<Object>(isSourceSwitchUnavailable)),
+      );
+      expect(moved, isFalse);
+      await db.customStatement('DROP TRIGGER blocked');
+      await change(commit);
+      await leave();
+      expect(await dao.returnPlaceOf(old.name, old.author), isNull);
+      final saved = await dao.returnPlaceOf(next.name, next.author);
+      expect(saved?.charOffset, clear ? null : 7);
+      expect(saved?.readMillis, clear ? null : 13000);
+    });
+  }
+
   test('手上的寫不進資料庫時不換源，之後寫得進去就補上', () async {
     final failing = _FailingDao(db);
     trace = ReadTrace(
@@ -189,7 +289,10 @@ void main() {
     )..mark(content(1), 0, 6);
     var moved = false;
     failing.fails = true;
-    await expectLater(change(() async => moved = true), throwsStateError);
+    await expectLater(
+      change(() async => moved = true),
+      throwsA(predicate<Object>(isSourceSwitchUnavailable)),
+    );
     expect(moved, isFalse);
     failing.fails = false;
     await leave();
@@ -216,6 +319,23 @@ class _FailingDao extends ChapterTraceDao {
   _FailingDao(super.db);
 
   bool fails = false;
+  int readFailures = 0;
+  bool paragraphFailure = false;
+
+  @override
+  Future<List<ChapterTrace>> getByBook(String name, String author) async {
+    if (readFailures > 0) {
+      readFailures--;
+      throw const FileSystemException('讀不到地圖');
+    }
+    return super.getByBook(name, author);
+  }
+
+  @override
+  Future<String> paragraphsOf(ChapterTrace row) async {
+    if (paragraphFailure) throw const FileSystemException('讀不到段落');
+    return super.paragraphsOf(row);
+  }
 
   @override
   Future<void> save(
