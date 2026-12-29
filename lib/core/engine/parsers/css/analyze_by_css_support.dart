@@ -414,11 +414,11 @@ bool _matchesBaseSelector(Element element, _BaseSelector base) {
       final own = element.classes;
       if (!base.classes.every(own.contains)) return false;
     }
-    return _matchesExactAttributes(element, base.exactAttributes);
+    return base.attributes.every((attribute) => attribute.matches(element)) &&
+        _matchesExactAttributes(element, base.exactAttributes);
   }
   if (base.rest case final rest?) {
-    // *、[href] 等剩下的條件另外比，屬性相等仍照 Jsoup
-    // 忽略大小寫。
+    // 剩下的條件另外比，屬性相等仍照 Jsoup 忽略大小寫。
     return _matchesExactAttributes(element, base.exactAttributes) &&
         _matchesBaseSelector(element, rest);
   }
@@ -986,7 +986,24 @@ class _BaseSelector {
     : css = normalizeCssSelectorCompat(selector.trim()) {
     final extracted = _extractExactAttributeSelectors(css);
     exactAttributes = extracted.attributeSelectors;
-    final match = _shape.firstMatch(extracted.baseSelector);
+    final others = <_AttributeSelector>[];
+    final name = _replaceAttributeBrackets(extracted.baseSelector, (inner) {
+      final match = _AttributeSelector.shape.firstMatch(inner);
+      if (match == null) return null;
+      others.add(
+        _AttributeSelector(
+          match[1]!.toLowerCase(),
+          match[2] ?? '',
+          match[3] ?? '',
+        ),
+      );
+      return '';
+    });
+    attributes = others;
+    // 屬性寫在標籤、類別後面的才拆，`a[href]b` 不能當成 `ab`。
+    final match = extracted.baseSelector.startsWith(name)
+        ? _shape.firstMatch(name)
+        : null;
     isDirect = match != null;
     tag = match?.group(1)?.toLowerCase();
     id = match?.group(2)?.substring(1);
@@ -1033,8 +1050,10 @@ class _BaseSelector {
     }
   }
 
-  /// 屬性相等的條件；其餘的在 [tag]、[id]、[classes]，或拆不開時在 [rest]。
+  /// 屬性相等的條件；其餘的在 [tag]、[id]、[classes]、[attributes]，或拆不開
+  /// 時在 [rest]。
   late final List<_AttributeExactSelector> exactAttributes;
+  late final List<_AttributeSelector> attributes;
 
   /// 這幾樣直接比得完。
   late final bool isDirect;
@@ -1096,6 +1115,31 @@ class _AttributeExactSelector {
   final String value;
 
   const _AttributeExactSelector({required this.name, required this.value});
+}
+
+/// `[href]`、`[href^="/book/"]`、`$=`、`*=`：照字面比，大小寫要一樣。
+class _AttributeSelector {
+  const _AttributeSelector(this.name, this.operator, this.value);
+
+  /// 值裡有跳脫、引號或 CSS 註解記號的不在這裡，交給套件讀。
+  static final RegExp shape = RegExp(
+    r'''^([A-Za-z_][\w-]*)(?:([\^$*])="([^"'\\*<>\x00-\x1F]*)")?$''',
+  );
+
+  final String name;
+  final String operator;
+  final String value;
+
+  bool matches(Element element) {
+    final actual = element.attributes[name];
+    if (actual == null) return false;
+    return switch (operator) {
+      '^' => actual.startsWith(value),
+      r'$' => actual.endsWith(value),
+      '*' => actual.contains(value),
+      _ => true,
+    };
+  }
 }
 
 class _PseudoMatch {

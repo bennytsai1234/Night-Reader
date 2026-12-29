@@ -68,6 +68,39 @@ void main() {
     expect(list.queries, 1);
   });
 
+  test('各種只看連結自己的寫法，逐章取值都不回頭查整份目錄', () {
+    final list = _ChapterList();
+    for (var i = 0; i < 64; i++) {
+      list.append(
+        dom.Element.tag('a')
+          ..text = '第${i + 1}章'
+          ..className = 't 連結'
+          ..attributes['href'] = '/book/$i.html',
+      );
+    }
+    final links = list.children.toList();
+    for (final selector in const [
+      'a[href]',
+      'a[href^="/book/"]',
+      'a.連結',
+      'a[class="t 連結"]',
+      'div > p a',
+      'a, h3 a',
+    ]) {
+      final matches = selector == 'div > p a' ? 0 : 1;
+      for (final link in links) {
+        for (final rule in [selector, '@css:$selector']) {
+          expect(
+            AnalyzeByCss(link).getElements(rule),
+            hasLength(matches),
+            reason: rule,
+          );
+        }
+      }
+    }
+    expect(list.queries, 0);
+  });
+
   test('目錄中途增減後，照新的位置選章節', () {
     final list = dom.Element.tag('dl');
     void add(String tag, String id) =>
