@@ -202,4 +202,14 @@ void main() {
     await provider.reorderSource(back);
     expect(await stored(), [0, 1, 2, 3, 4, 5]);
   });
+
+  test('一次讀很多個完整書源：照要的先後，已經不在的不列', () async {
+    await store([for (var i = 0; i < 1203; i++) _source(i)..header = '標頭$i']);
+    await dao.deleteByUrl(_url(600));
+    final wanted = [for (var i = 1202; i >= 0; i--) i];
+    final found = await dao.getByUrls(wanted.map(_url));
+    expect(_ids(found), wanted.where((i) => i != 600));
+    expect(found.first.header, '標頭1202');
+    expect(await dao.getByUrls(const []), isEmpty);
+  });
 }

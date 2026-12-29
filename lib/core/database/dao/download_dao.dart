@@ -38,16 +38,25 @@ class DownloadDao extends DatabaseAccessor<AppDatabase>
     return byBook.values.toList();
   }
 
-  /// 把整個佇列的順序寫回：清單中的位置就是 sortOrder。
-  Future<void> saveOrder(List<String> bookUrls) {
-    return transaction(() async {
-      for (var i = 0; i < bookUrls.length; i++) {
-        await (update(downloadTasks)
-              ..where((t) => t.bookUrl.equals(bookUrls[i])))
-            .write(DownloadTasksCompanion(sortOrder: Value(i)));
+  /// 把整個佇列的順序寫回：清單中的位置就是 sortOrder，只寫位置變了的。
+  Future<void> saveOrder(List<String> bookUrls) => transaction(() async {
+    final query = selectOnly(downloadTasks)
+      ..addColumns([downloadTasks.bookUrl, downloadTasks.sortOrder]);
+    final before = {
+      for (final row in await query.get())
+        row.read(downloadTasks.bookUrl)!: row.read(downloadTasks.sortOrder)!,
+    };
+    await batch((updates) {
+      for (final (index, url) in bookUrls.indexed) {
+        if ((before[url] ?? index) == index) continue;
+        updates.update(
+          downloadTasks,
+          DownloadTasksCompanion(sortOrder: Value(index)),
+          where: (task) => task.bookUrl.equals(url),
+        );
       }
     });
-  }
+  });
 
   /// 還原、復原刪除或替換任務，都一起換掉主任務與還沒執行的選取。
   Future<void> upsert(DownloadTask task) => transaction(() async {

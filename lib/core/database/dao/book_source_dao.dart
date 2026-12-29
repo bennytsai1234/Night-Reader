@@ -55,6 +55,24 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
     )..where((t) => t.bookSourceUrl.equals(url))).getSingleOrNull();
   }
 
+  /// [urls] 的完整書源，照給的先後；不在了的不列。
+  Future<List<BookSource>> getByUrls(Iterable<String> urls) async {
+    final wanted = urls.toList(growable: false);
+    final found = <String, BookSource>{};
+    // 網址一次最多給這麼多個：全部塞進同一句的話會超過 SQLite 的參數上限。
+    const size = 500;
+    for (var start = 0; start < wanted.length; start += size) {
+      final part = wanted.skip(start).take(size);
+      final rows = await (select(
+        bookSources,
+      )..where((t) => t.bookSourceUrl.isIn(part))).get();
+      for (final source in rows) {
+        found[source.bookSourceUrl] = source;
+      }
+    }
+    return [for (final url in wanted) ?found[url]];
+  }
+
   /// 存書源。校驗、手動、同步、匯入都經過這裡（和 [upsertAll]），類型改了
   /// 用它的書就跟著換類別（[_followKinds]）。
   Future<void> upsert(BookSource source) => transaction(() async {
@@ -469,15 +487,15 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
     });
   }
 
-  Future<void> removeGroupLabel(String name) async {
+  Future<void> removeGroupLabel(String name) => transaction(() async {
     final changes = <(String, String?)>[];
-    for (final s in await getAll()) {
+    for (final s in await getAllPart()) {
       final groups = splitSourceGroups(s.bookSourceGroup);
       if (!groups.remove(name)) continue;
       changes.add((s.bookSourceUrl, groups.isEmpty ? null : groups.join(',')));
     }
     await _writeGroupChanges(changes);
-  }
+  });
 
   Future<void> adjustSortNumbers() async {
     final stats = await customSelect(

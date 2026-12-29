@@ -1295,12 +1295,7 @@ class SourceManagerProvider with ChangeNotifier {
     final requestedUrls = Set<String>.from(urls);
     if (requestedUrls.isEmpty) return;
 
-    final sources = <BookSource>[];
-    for (var url in requestedUrls) {
-      final full = await _dao.getByUrl(url);
-      if (full != null) sources.add(full);
-    }
-
+    final sources = await _dao.getByUrls(requestedUrls);
     if (sources.isEmpty) return;
     await shareBookSources(sources, fileName: fileName);
   }
@@ -1321,11 +1316,7 @@ class SourceManagerProvider with ChangeNotifier {
 
   Future<bool> exportSelected() async {
     final selectedUrls = Set<String>.from(_selectedUrls);
-    final selectedFullSources = <BookSource>[];
-    for (var url in selectedUrls) {
-      final full = await _dao.getByUrl(url);
-      if (full != null) selectedFullSources.add(full);
-    }
+    final selectedFullSources = await _dao.getByUrls(selectedUrls);
     final json = encodeBookSources(selectedFullSources);
     if (_shouldShareExportPayload(json)) {
       final fileName = selectedFullSources.length == 1
@@ -1535,22 +1526,13 @@ class SourceManagerProvider with ChangeNotifier {
       // 整列讀出來再寫回：放在同一個交易裡，中間別處（同步）改的不會被
       // 蓋掉、刪掉的不會被加回來。
       await _dao.transaction(() async {
-        final targets = urls == null
-            ? await _dao.getAll()
-            : [for (final url in urls) ?await _dao.getByUrl(url)];
-        for (final source in targets) {
-          final group = source.bookSourceGroup;
-          final comment = source.bookSourceComment;
-          source
-            ..removeInvalidGroups()
-            ..removeGroup(aiUnfixableSourceGroupTag)
-            ..removeErrorComment();
-          if (source.bookSourceGroup != group ||
-              source.bookSourceComment != comment) {
-            source.lastCheckTime = 0;
-            changed.add(source);
-          }
-        }
+        final marked =
+            urls ??
+            {
+              for (final summary in await _dao.getAllPart())
+                if (_removeCheckMarks(summary)) summary.bookSourceUrl,
+            };
+        changed.addAll((await _dao.getByUrls(marked)).where(_removeCheckMarks));
         if (changed.isNotEmpty) await _dao.upsertAll(changed);
       });
       if (urls == null) {
@@ -1563,6 +1545,22 @@ class SourceManagerProvider with ChangeNotifier {
     } finally {
       _endBatchOperation();
     }
+  }
+
+  /// 拿掉 [source] 的校驗標記與錯誤註解；本來就沒有的不動，傳回 false。
+  static bool _removeCheckMarks(BookSource source) {
+    final group = source.bookSourceGroup;
+    final comment = source.bookSourceComment;
+    source
+      ..removeInvalidGroups()
+      ..removeGroup(aiUnfixableSourceGroupTag)
+      ..removeErrorComment();
+    if (source.bookSourceGroup == group &&
+        source.bookSourceComment == comment) {
+      return false;
+    }
+    source.lastCheckTime = 0;
+    return true;
   }
 
   Future<ParsedSourceImportResult> parseSourcesDetailedAsync(String jsonStr) =>
