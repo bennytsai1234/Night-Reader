@@ -448,8 +448,9 @@ void main() {
     first.release();
     await rest(tester);
     expect(shares, isEmpty);
-    runtime.book.bookUrl = url;
 
+    // 前一次要到讀寫檔案後才發現作廢。磁碟慢時它還沒收尾，這時換回原本的
+    // 網址會讓它又算數、擋掉重按，所以用新的網址重按，最後才換回來。
     final second = await _holdExport(tester);
     runtime.chapterAt(1)!.title = kChapterTitles[2];
     runtime.chapterAt(2)!.title = kChapterTitles[1];
@@ -462,5 +463,6 @@ void main() {
       shares.single.text,
       stringContainsInOrder(['> 這本書的書籤', '> 這本書的標註', '這本書的備忘']),
     );
+    runtime.book.bookUrl = url;
   });
 }

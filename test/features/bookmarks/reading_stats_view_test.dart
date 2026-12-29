@@ -72,6 +72,12 @@ void main() {
     appDir.deleteSync(recursive: true);
   });
 
+  /// 統計要讀別台的檔案，讀多久看磁碟：等 [shown] 真的出來，再把畫面推完。
+  Future<void> untilShown(WidgetTester tester, Finder shown) async {
+    await pumpUntil(tester, () => shown.evaluate().isNotEmpty, what: '$shown');
+    await settleIo(tester);
+  }
+
   Future<void> pumpPage(
     WidgetTester tester, {
     DateTime Function() now = DateTime.now,
@@ -155,7 +161,7 @@ void main() {
     expect(find.text('10 分鐘'), findsWidgets);
 
     await tester.runAsync(() => sync.apply({'phone-b': otherPhone(1200)}));
-    await settleIo(tester);
+    await untilShown(tester, find.text('30 分鐘'));
     expect(find.text('30 分鐘'), findsWidgets);
 
     // 別台再讀了、又多一本書。
@@ -165,7 +171,7 @@ void main() {
         'phone-c': otherPhone(60, book: '山海經'),
       }),
     );
-    await settleIo(tester);
+    await untilShown(tester, find.text('40 分鐘'));
     expect(find.text('40 分鐘'), findsWidgets);
     expect(find.text('山海經'), findsOneWidget);
   });
@@ -245,7 +251,8 @@ void main() {
         ),
       }),
     );
-    await settleIo(tester);
+    // 等同步後才有的總計；原本三本加起來也是 30 分鐘，不能等那個。
+    await untilShown(tester, find.text('50 分鐘', findRichText: true));
     expect(find.text('舊書'), findsOneWidget);
     expect(find.text('30 分鐘'), findsOneWidget);
     expect(find.text('50 分鐘', findRichText: true), findsOneWidget);
@@ -261,14 +268,12 @@ void main() {
     await readTenMinutes(tester, '夜雨聽書');
     await pumpPage(tester);
     await tester.runAsync(() => sync.apply({'phone-b': otherPhone(1200)}));
-    // 照 settleIo 的步驟一格一格看，每一格都不該是轉圈。
-    for (var i = 0; i < 5; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
+    // 一格一格看到新的時間出來為止，每一格都不該是轉圈。
+    final updated = find.text('30 分鐘');
+    await pumpUntil(tester, () {
       expect(find.byType(CircularProgressIndicator), findsNothing);
-    }
+      return updated.evaluate().isNotEmpty;
+    }, what: '加上別台的時間');
     expect(find.text('30 分鐘'), findsWidgets);
   });
 
