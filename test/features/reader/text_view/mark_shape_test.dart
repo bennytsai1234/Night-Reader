@@ -1,4 +1,4 @@
-// 朗讀高亮與標註底色的形狀：整句連成一塊、換句時順著文字流過去。
+// 朗讀高亮與標註底色的形狀：整句連成一塊、邊角是直角。
 
 import 'dart:ui';
 
@@ -61,26 +61,18 @@ void main() {
     expect({for (final row in rows) row.right}, {372.0});
   });
 
-  test('換句：起點是舊句、終點是新句，途中兩句連著、每一步都不跳', () {
-    // 舊句停在第二行中間，新句從那裡接著走到第三行。
-    final before = MarkShape.rowsOf([line(200, 372, 0), line(12, 180, 1)]);
-    final after = MarkShape.rowsOf([line(180, 372, 1), line(12, 90, 2)]);
-    List<Rect> at(double tail, double head) =>
-        MarkShape.between([before, after], tail: tail, head: head);
-
-    expect(at(0, 1), before);
-    expect(at(1, 2), after);
-    expect(
-      at(0.5, 1.5).where((row) => row.top == 22),
-      hasLength(1),
-      reason: '同一行的兩段併成一列',
+  test('邊角是直角，角上也塗滿', () {
+    final path = MarkShape.pathOf(
+      MarkShape.rowsOf([line(200, 372, 0), line(12, 90, 1), line(12, 90, 2)]),
     );
-    double area(List<Rect> rows) =>
-        rows.fold(0, (sum, row) => sum + row.width * row.height);
-    for (var i = 0; i < 200; i++) {
-      final step = (area(at(0, 1 + (i + 1) / 200)) - area(at(0, 1 + i / 200)))
-          .abs();
-      expect(step, lessThan(2 * 22), reason: '第 $i 步');
+    for (final corner in const [
+      Offset(200.5, 0.5),
+      Offset(371.5, 0.5),
+      Offset(371.5, 21.5),
+      Offset(12.5, 22.5),
+      Offset(89.5, 65.5),
+    ]) {
+      expect(path.contains(corner), isTrue, reason: '$corner');
     }
   });
 }

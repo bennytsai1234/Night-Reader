@@ -328,21 +328,6 @@ class AppMotion {
   static const Duration spring = Duration(milliseconds: 400);
   static const Curve springCurve = AppSpringCurve();
 
-  /// 朗讀高亮換到下一句：底色順著文字流過去，前緣（[sentenceFlowLead]）先到
-  /// 新句的結尾，後緣（[sentenceFlowTrail]）晚一點離開舊句，中途兩句連在一起。
-  /// 和 [spring] 一樣長，但不回彈：回彈會讓底色越過句尾再縮回來。
-  static const Duration sentenceFlow = spring;
-  static const Curve sentenceFlowLead = Interval(
-    0,
-    0.8,
-    curve: AppCurves.easeInOutCubic,
-  );
-  static const Curve sentenceFlowTrail = Interval(
-    0.2,
-    1,
-    curve: AppCurves.easeInOutCubic,
-  );
-
   /// 書卡移位時淡入的曲線：淡入（[fade]）比移位的彈簧（[spring]）短，在移位的
   /// 前段完成，新書淡入與移動同時到位。要 [fade] 不比 [spring] 長。
   static final Curve cardShiftFadeCurve = Interval(

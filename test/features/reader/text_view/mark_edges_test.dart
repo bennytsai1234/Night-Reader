@@ -14,7 +14,11 @@ void main() {
 
   test('上下以字墨為中心，行高小時不超過一行', () {
     const baseline = 30.0;
-    for (final (lineHeight, height) in [(20.0, 20.0), (40.0, 26.0)]) {
+    for (final (lineHeight, height) in [
+      (20.0, 20.0),
+      (33.0, 33.0),
+      (40.0, 34.0),
+    ]) {
       final (:top, :bottom) = MarkEdges.around(
         baseline: baseline,
         em: em,
