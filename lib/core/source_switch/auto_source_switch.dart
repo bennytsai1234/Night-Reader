@@ -235,7 +235,7 @@ class AutoSourceSwitch implements BackgroundJob {
       }
       // 寫回最新的這本：搜的時候分組、封面、閱讀設定這類可能改過。
       final rebased = latest.origin == book.origin
-          ? _switch.rebase(
+          ? _switch.rebaseAutomatic(
               prepared,
               latest,
               targetChapterTitle: await _readingTitle(latest),
@@ -272,7 +272,7 @@ class AutoSourceSwitch implements BackgroundJob {
               !autoSwitchCandidateSource(source, current.bookKind)) {
             return null;
           }
-          final again = _switch.rebase(
+          final again = _switch.rebaseAutomatic(
             prepared,
             current,
             targetChapterTitle: await _readingTitle(current),

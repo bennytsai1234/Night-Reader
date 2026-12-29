@@ -9,6 +9,7 @@ import 'package:night_reader/core/source_switch/source_switch_operation_lease.da
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/engine/web_book/book_info_parser.dart';
 import 'package:night_reader/core/database/app_database.dart';
+import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/utils/app_event_bus.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
@@ -39,6 +40,8 @@ class _Platform implements BackgroundWorkPlatform {
 class _Sites extends BookSourceService {
   final List<String> searches = [];
   String? detailHtml;
+  void Function(Book)? onContent;
+  final searching = Completer<void>();
   Completer<void>? gate;
 
   @override
@@ -51,7 +54,9 @@ class _Sites extends BookSourceService {
     CancelToken? cancelToken,
   }) async {
     searches.add(source.bookSourceUrl);
+    if (!searching.isCompleted) searching.complete();
     await gate?.future;
+    if (!(filter?.call(key, '作者') ?? true)) return [];
     return [
       SearchBook(
         bookUrl: '${source.bookSourceUrl}/book',
@@ -102,7 +107,10 @@ class _Sites extends BookSourceService {
     String? nextChapterUrl,
     int? pageConcurrency,
     CancelToken? cancelToken,
-  }) async => '這是一段足夠長的章節正文內容，用來通過可讀性檢查。';
+  }) async {
+    onContent?.call(book);
+    return '這是一段足夠長的章節正文內容，用來通過可讀性檢查。';
+  }
 }
 
 List<BookChapter> _toc(String bookUrl) => [
@@ -380,6 +388,77 @@ void main() {
     )..listen();
     return lease;
   }
+
+  for (final stage in ['抓正文時改書名', '抓正文時換書源', '搜尋中更正作者', '等下載收尾時更正作者']) {
+    test('自動換源$stage，保留原書、目錄與離線正文', () async {
+      final before = _book('old');
+      final changed = stage.endsWith('更正作者');
+      Future<void> edit(Book book) async {
+        final opened = await db.bookDao.revisionOf(book.bookUrl);
+        expect(
+          await db.bookDao.upsertEditedBookInfo(
+            book,
+            book.copyWith(author: '作者南'),
+            opened: opened,
+          ),
+          isTrue,
+        );
+      }
+
+      if (stage == '抓正文時改書名') {
+        sites.onContent = (book) => book.name = '霧中林';
+      } else if (stage == '抓正文時換書源') {
+        sites.onContent = (book) => book.origin = 'elsewhere';
+      } else if (stage == '搜尋中更正作者') {
+        sites.gate = Completer<void>();
+      } else {
+        waitWith(edit);
+      }
+      await shelve(before);
+      await db.readerChapterContentDao.saveContent(
+        contentKey: 'old-text',
+        origin: before.origin,
+        bookUrl: before.bookUrl,
+        chapterUrl: '${before.bookUrl}/c5',
+        chapterIndex: 5,
+        content: '原本的正文',
+        updatedAt: 1,
+      );
+      await launched();
+      await db.bookSourceDao.deleteByUrl('old');
+      if (sites.gate != null) {
+        await sites.searching.future;
+        await edit(before);
+        sites.gate!.complete();
+      }
+      await settled();
+      final actual = (await shelf()).single;
+      expect(actual.bookUrl, before.bookUrl);
+      expect(actual.author, changed ? '作者南' : before.author);
+      expect(await db.chapterDao.getByBook(before.bookUrl), hasLength(10));
+      expect(
+        await db.readerChapterContentDao.getContent(contentKey: 'old-text'),
+        '原本的正文',
+      );
+      if (changed) expect(sites.searches, ['new', 'new']);
+      expect(downloads, isEmpty);
+    });
+  }
+
+  test('第一個書源正文規則改了作者，繼續找下一個能認出原書的來源', () async {
+    await db.bookSourceDao.upsert(
+      BookSource(bookSourceUrl: 'spare', bookSourceName: '備用', customOrder: 9),
+    );
+    sites.onContent = (book) {
+      if (book.origin == 'new') book.author = '其他人';
+    };
+    await shelve(_book('old'));
+    await launched();
+    await db.bookSourceDao.deleteByUrl('old');
+    await settled();
+    expect((await shelf()).single.origin, 'spare');
+    expect(downloads, ['spare/book']);
+  });
 
   // 等的這段時間讀者打開了這本書：不換、不刪舊資料，放回原狀，等書關掉
   // 再換。

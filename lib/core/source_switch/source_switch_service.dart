@@ -51,6 +51,26 @@ bool autoSwitchCandidateSource(BookSource source, BookSourceKind kind) =>
           tag == aiUnfixableSourceGroupTag,
     );
 
+/// 詳情、目錄與正文規則都能改動書籍。自動換源每次拿到新的書籍資料，
+/// 都要認得出同一本書、同一個候選來源，才能繼續。
+bool _sameAutomaticBook(
+  Book original,
+  Book candidate,
+  BookSource source,
+  SearchBook hit, {
+  ({String name, String author})? parsed,
+}) =>
+    source.bookSourceUrl == hit.origin &&
+    candidate.origin == hit.origin &&
+    candidate.bookKind == original.bookKind &&
+    isSameBookAfterDetails(
+      candidate.name,
+      candidate.author,
+      original.name,
+      original.author,
+      parsed: parsed,
+    );
+
 /// 新書源上這本書的詳情與目錄（[loadSourceToc]）：換源清單抓來寫章數，
 /// 選它換源時交給 [SourceSwitchService.prepareSwitch]，不用再抓一次。
 class SourceToc {
@@ -144,6 +164,16 @@ class _AlignedSwitch {
   final List<BookChapter> chapters;
   final int targetIndex;
   final BookChapter targetChapter;
+
+  bool matches(Book original, String title) =>
+      _sameAutomaticBook(
+        original,
+        migratedBook,
+        source,
+        searchBook,
+        parsed: detailIdentity,
+      ) &&
+      sameChapterTitle(targetChapter.title, title);
 }
 
 /// 排書架自動下載（`DownloadService.keepShelfBookDownloaded`，ADR 0008）。
@@ -173,7 +203,7 @@ class SourceSwitchService {
 
   /// 自動換源（ADR 0069）：在書源被刪掉的 [book] 之外，從啟用、同一類、
   /// 沒有狀態標記與「AI 修不好」的書源（[autoSwitchCandidateSource]）裡找
-  /// 書名與作者都一樣的這本書（[isSameBook]，同手動換源）。讀到的那一章 [chapterTitle] 在新目錄裡對得上
+  /// 書名與完整作者都一樣的這本書。讀到的那一章 [chapterTitle] 在新目錄裡對得上
   /// （[sameChapterTitle]）、那一章抓得到的才算；幾個都算時挑目錄章數最多
   /// 的，一樣多照書源排序。沒有一個算是 null。
   ///
@@ -252,18 +282,7 @@ class SourceSwitchService {
               ),
             ),
         ]))
-          // 書的類別由書源的規則寫：換過去類別要一樣（ADR 0053）。書名與作者
-          // 也可能被詳情規則改掉，抓完再認一次。
-          if (candidate != null &&
-              candidate.migratedBook.bookKind == book.bookKind &&
-              isSameBookAfterDetails(
-                candidate.migratedBook.name,
-                candidate.migratedBook.author,
-                book.name,
-                book.author,
-                parsed: candidate.detailIdentity,
-              ) &&
-              sameChapterTitle(candidate.targetChapter.title, chapterTitle))
+          if (candidate != null && candidate.matches(book, chapterTitle))
             candidate,
       ];
       aligned.sort((a, b) {
@@ -276,7 +295,9 @@ class SourceSwitchService {
       for (final candidate in aligned) {
         if (cancelToken?.isCancelled ?? false) return null;
         try {
-          return await _validate(candidate, cancelToken: cancelToken);
+          final verified = await _validate(candidate, cancelToken: cancelToken);
+          // 正文、音訊或插圖規則也能改書名、作者與書源。
+          if (candidate.matches(book, chapterTitle)) return verified;
         } catch (error, stack) {
           _logUnexpected(
             candidate.source.bookSourceUrl,
@@ -304,6 +325,24 @@ class SourceSwitchService {
       return;
     }
     AppLog.e('自動換源：書源 $origin 出錯，跳過', error: error, stackTrace: stack);
+  }
+
+  /// 自動換源寫回前與等待舊下載結束後，都要重讀書架。編輯書名或作者
+  /// 不會換掉這本書的版本，不能拿編輯前的搜尋結果覆蓋它。
+  PreparedSourceSwitch? rebaseAutomatic(
+    PreparedSourceSwitch prepared,
+    Book latest, {
+    required String? targetChapterTitle,
+  }) {
+    if (!_sameAutomaticBook(
+      latest,
+      prepared.migratedBook,
+      prepared.source,
+      prepared.searchBook,
+    )) {
+      return null;
+    }
+    return rebase(prepared, latest, targetChapterTitle: targetChapterTitle);
   }
 
   /// [prepared] 改照 [latest] 寫回：準備時用的那份書之後被改過（分組、排序、
