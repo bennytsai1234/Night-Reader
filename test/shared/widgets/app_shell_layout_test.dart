@@ -9,6 +9,8 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/floating_tab_bar.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 
+import '../../support/lens.dart';
+
 class _Broken extends StatelessWidget {
   const _Broken();
 
@@ -210,21 +212,18 @@ void main() {
         ),
       ),
     );
-    final pill = find.descendant(
-      of: find.byType(FloatingTabBar),
-      matching: find.byType(AnimatedScale),
-    );
-    final home = tester.getCenter(pill).dx;
+    double pill() => lensRect(tester, find.byType(FloatingTabBar)).center.dx;
+    final home = pill();
     final step = tester.getCenter(find.text('發現')).dx - home;
 
-    // 往第二個分頁拖到四成格寬就放開：膠囊中心沒跨進第二個分頁，不換。
+    // 往第二個分頁拖到四成格寬就放開：離第一個分頁比較近，不換。
     final gesture = await tester.startGesture(
       tester.getCenter(find.text('書架')),
     );
     await gesture.moveBy(const Offset(20, 0));
     await gesture.moveBy(Offset(step * 0.4 - 20, 0));
     await tester.pump();
-    final dropped = tester.getCenter(pill).dx;
+    final dropped = pill();
     expect(dropped - home, closeTo(step * 0.4, 1));
     await gesture.up();
     expect(taps, isEmpty);
@@ -232,8 +231,8 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
     // 膠囊在路上，不是一幀跳回原位。
-    expect(tester.getCenter(pill).dx, inExclusiveRange(home, dropped));
+    expect(pill(), inExclusiveRange(home, dropped));
     await tester.pumpAndSettle();
-    expect(tester.getCenter(pill).dx, home);
+    expect(pill(), home);
   });
 }
