@@ -1643,6 +1643,87 @@ void main() {
       });
     }
 
+    for (final empty in [false, true]) {
+      test('中斷前只回文字的次數繼續計算（空白回覆=$empty）', () async {
+        final saved = <String>[];
+        const text = AiReply(content: '我想想');
+        var asked = 0;
+        final find = session(
+          library(),
+          _Ai([]),
+          ask: (_, _) async {
+            if (++asked <= 2) return text;
+            if (empty) throw const AiEmptyReply();
+            throw const AiServiceException('斷線', retryable: true);
+          },
+        )..onCheckpoint = saved.add;
+        await find.start();
+        expect(find.interrupted, isTrue);
+        expect(asked, 3);
+
+        var retried = 0;
+        final next = AiFindSession.restore(
+          saved.last,
+          library: library(),
+          ask: (_, _) async {
+            retried++;
+            return text;
+          },
+          log: find.log,
+        )..onCheckpoint = saved.add;
+        sessions.add(next);
+        await next.start();
+        expect(retried, 1);
+        expect(next.interrupted, isFalse);
+        expect(next.outcome, AiFindOutcome.unfinished);
+      });
+    }
+
+    test('連續收到空白回覆時暫停，繼續沿用對話、書號和用量', () async {
+      final saved = <String>[];
+      final seen = <String>[];
+      final find = session(
+        library(),
+        _Ai([]),
+        depth: AiFindDepth.quick,
+        ask: (messages, _) async {
+          seen.add(sent(messages));
+          if (seen.length == 1) return script().first;
+          throw const AiEmptyReply(
+            usage: (prompt: 70, cached: 60, completion: 2, reasoning: 0),
+          );
+        },
+      )..onCheckpoint = saved.add;
+      await find.start();
+      expect(find.interrupted, isTrue);
+      expect(find.isPaused, isTrue);
+      expect(find.record, isNull);
+      expect(seen, hasLength(4));
+      expect(seen.skip(1), everyElement(seen[1]));
+
+      var asked = 0;
+      final next = AiFindSession.restore(
+        saved.last,
+        library: library(),
+        ask: (messages, _) async {
+          expect(sent(messages), seen.last);
+          if (++asked == 1) throw const AiEmptyReply();
+          return script().last;
+        },
+        log: find.log,
+      )..onCheckpoint = saved.add;
+      sessions.add(next);
+      expect(next.conversationId, find.conversationId);
+      expect(next.id, find.id);
+      expect(next.tokens, 1100 + 3 * 72);
+      await next.start();
+      expect(asked, 2);
+      expect(next.tokens, 2200 + 3 * 72);
+      expect(next.stats!.cached, 180);
+      expect(next.outcome, AiFindOutcome.found);
+      expect(next.picks.map((pick) => pick.book.name), ['獵影人', '斬獸']);
+    });
+
     test('卡住而中斷後繼續：卡住的次數重新數，再卡一次不會又停下', () async {
       final saved = <String>[];
       Future<AiReply> stalled(List<AiMessage> _, CancelToken _) async =>

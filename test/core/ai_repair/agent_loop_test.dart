@@ -235,6 +235,43 @@ void main() {
     expect(task.restarts, ['重複']);
   });
 
+  test('空白回覆的用量照服務回報，有文字卻沒做事仍按原本的上限停下', () async {
+    final rounds = <AgentRoundRecord>[];
+    final end = await runAgent(
+      _Recording(rounds),
+      ask: _ai([
+        const AiEmptyReply(
+          usage: (prompt: 70, cached: 60, completion: 2, reasoning: 0),
+        ),
+        '等一下',
+        '再等一下',
+      ]),
+      cancelToken: CancelToken(),
+      attempts: 1,
+    );
+    expect(rounds, hasLength(3));
+    expect(rounds.first.estimated, isFalse);
+    expect(end.stats.cached, 60);
+    expect(end.kind, AgentEndKind.unconfirmed);
+    expect(end.serviceInterrupted, isFalse);
+  });
+
+  test('最後一次收到空白回覆時已取消，尊重停止操作', () async {
+    final cancel = CancelToken();
+    var asked = 0;
+    final end = await runAgent(
+      task,
+      ask: (_, _) async {
+        if (++asked == AiAgentKnobs.noCommandLimit) cancel.cancel();
+        throw const AiEmptyReply();
+      },
+      cancelToken: cancel,
+      attempts: 1,
+    );
+    expect(end.kind, AgentEndKind.cancelled);
+    expect(end.serviceInterrupted, isFalse);
+  });
+
   test('the estimated usage of a reply cut off midway still counts', () async {
     final rounds = <AgentRoundRecord>[];
     final recording = _Recording(rounds);

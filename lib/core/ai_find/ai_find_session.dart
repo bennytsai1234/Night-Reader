@@ -403,15 +403,10 @@ class AiFindSession extends ChangeNotifier {
       _interrupted = true;
       progress['interrupted'] = true;
       progress['tokens'] = tokens;
-      // 卡住的次數從頭數：繼續之後照樣可以再問一次，不會卡一次就又停下。
-      final loop = progress['loop']! as Map<String, Object?>..['stalls'] = 0;
-      final usage = loop['stats']! as Map<String, Object?>;
-      usage.addAll({
-        'prompt': end.stats.prompt,
-        'cached': end.stats.cached,
-        'completion': end.stats.completion,
-        'reasoning': end.stats.reasoning,
-      });
+      AgentCheckpoint.afterInterruption(
+        progress['loop']! as Map<String, Object?>,
+        end.stats,
+      );
       onCheckpoint?.call(jsonEncode(progress));
       _phase = WorkPhase.paused;
       log
