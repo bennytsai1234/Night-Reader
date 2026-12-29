@@ -147,7 +147,7 @@ void main() {
   ]);
 
   Future<BookDetailProvider> open({
-    SearchBook? openedCard,
+    Object? openedCard,
     CoverRef? cover,
     BookCoverStorageService? storage,
     bool preview = false,
@@ -358,6 +358,55 @@ void main() {
       expect(again.sourceIssueMessage, contains('《試讀》（甲（訂正））'));
       expect((await stored()).author, '甲（訂正）');
     });
+
+    for (final hasCover in [true, false]) {
+      test('按「打開」看完架上那本再返回，${hasCover ? '有圖' : '沒圖'}的另一本卡片不換圖', () async {
+        const second = (url: '$_a/second.png', origin: _a);
+        site.images[second] = await solidPng(5, 5);
+        final another = BookListEntry.restored(
+          SearchBook(
+            bookUrl: _bookUrl,
+            name: '試讀外傳',
+            author: '乙',
+            origin: _a,
+            originName: _a,
+            coverUrl: hasCover ? second.url : null,
+          ),
+          missingLink: true,
+        );
+        final search = await runSearch(
+          (origin, _) => origin == _a ? [shared('甲'), another] : [],
+        );
+        SearchBook card(String name) =>
+            search.results.singleWhere((book) => book.name == name);
+        await shelve(card('試讀'));
+        final kept = await open(openedCard: card('試讀'), cover: _own);
+        expect(
+          (await kept.updateCover(
+            _other.url,
+            origin: _other.origin,
+            displayed: bytesOf[_other],
+          )).success,
+          isTrue,
+        );
+        close(kept);
+        await search.search('試讀');
+
+        final before = search.covers.of(card('試讀外傳'));
+        expect(before, hasCover ? second : isNull);
+        search.rememberOpenedCard(card('試讀外傳'), shown: before);
+        final preview = await open(
+          openedCard: card('試讀外傳'),
+          cover: before,
+          preview: true,
+        );
+        close(await open(openedCard: preview.sharedShelfBook));
+        close(preview);
+        await pumpEventQueue();
+
+        expect(search.covers.of(card('試讀外傳')), before);
+      });
+    }
 
     test('代表書換成沒寫作者的這筆，同一張卡手選的圖仍沿用', () async {
       final search = await runSearch(

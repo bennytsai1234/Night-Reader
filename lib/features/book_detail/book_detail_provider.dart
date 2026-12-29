@@ -320,7 +320,8 @@ class BookDetailProvider extends ChangeNotifier {
   String get _sharedLinkMessage => switch (_sharedShelfBook) {
     final book? =>
       '書源沒有提供這本書的獨立連結，無法確認是不是書架上的'
-          '《${book.name}》（${book.author}）。',
+          '《${book.name}》（${book.author}）。是的話按「打開」，不是就回到搜尋結果'
+          '改選其他書源。',
     null => '書源沒有提供這本書的獨立連結，同一網址已存有另一本書。請回到搜尋結果改選其他書源。',
   };
 
