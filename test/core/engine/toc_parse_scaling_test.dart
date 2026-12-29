@@ -68,6 +68,19 @@ void main() {
     expect(list.queries, 1);
   });
 
+  test('規則把每一章的編號寫進選擇器時，每章都選到自己', () {
+    final link = dom.Element.tag('a');
+    dom.Element.tag('div').append(link);
+    for (final round in [0, 1]) {
+      for (var i = 0; i < 1500; i++) {
+        link.attributes['data-id'] = '$i';
+        expect(AnalyzeByCss(link).getElements('a[data-id="$i"]:first-child'), [
+          same(link),
+        ], reason: '第 $round 輪第 $i 章');
+      }
+    }
+  });
+
   Future<ChapterListResult> parse(String html) => ChapterListParser.parse(
     source: source,
     book: book,
