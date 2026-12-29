@@ -219,4 +219,16 @@ void main() {
       everyElement(isTrue),
     );
   });
+
+  testWidgets('清單停住後分幾格先拆好網址的主機，按域名分組時不必一次拆完', (tester) async {
+    final provider = await pumpPage(tester);
+    // 只在畫面靜止時做，要自己往前推。
+    final warmed = <int>{provider.warmedHosts};
+    for (var i = 0; i < 60; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      warmed.add(provider.warmedHosts);
+    }
+    expect(warmed.last, 40);
+    expect(warmed.length, greaterThan(2), reason: '不是一次拆完');
+  });
 }

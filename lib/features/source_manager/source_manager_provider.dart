@@ -1042,7 +1042,29 @@ class SourceManagerProvider with ChangeNotifier {
   }
 
   /// 「按域名分組」的組：和重複書源同一個分法（[siteHost]，ADR 0062）。
-  String getSourceHost(String url) => siteHost(url) ?? '其他';
+  String getSourceHost(String url) =>
+      _hosts.putIfAbsent(url, () => siteHost(url) ?? '其他');
+
+  /// 拆過的網址；同一個網址的主機不會變。
+  final Map<String, String> _hosts = {};
+
+  /// 先拆好 [_hostsPerCall] 筆的主機，全部拆好時是 false：第一次
+  /// 「按域名分組」的那一格不必一次拆幾百個。
+  bool warmHosts() {
+    final waiting = _sources
+        .where((source) => !_hosts.containsKey(source.bookSourceUrl))
+        .take(_hostsPerCall)
+        .toList();
+    for (final source in waiting) {
+      getSourceHost(source.bookSourceUrl);
+    }
+    return waiting.length == _hostsPerCall;
+  }
+
+  static const int _hostsPerCall = 16;
+
+  @visibleForTesting
+  int get warmedHosts => _hosts.length;
 
   void toggleSelect(String url) {
     if (_selectedUrls.contains(url)) {

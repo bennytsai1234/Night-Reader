@@ -426,6 +426,24 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
     );
   }
 
+  /// 上次建好的搜尋框：進出多選、勾選時頁首換標題與按鈕，搜尋框沒變就
+  /// 給同一個元件，不跟著重新排字。
+  (bool, Widget)? _search;
+
+  Widget _searchField({required bool enabled}) {
+    final last = _search;
+    if (last != null && last.$1 == enabled) return last.$2;
+    final field = SearchField(
+      controller: _searchController,
+      hintText: '搜尋規則名稱、分組',
+      glass: true,
+      enabled: enabled,
+      onChanged: _setSearchQuery,
+    );
+    _search = (enabled, field);
+    return field;
+  }
+
   GlassNavHeader _buildHeader({required bool editing}) {
     // 搜尋框一直在頁首下方（ADR 0059）：沒有規則時灰掉，讀取失敗也不給搜。
     final searchEnabled = !_loading && _loadError == null && _rules.isNotEmpty;
@@ -436,13 +454,7 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
         AppGrouped.margin,
         AppGlass.headerGap,
       ),
-      child: SearchField(
-        controller: _searchController,
-        hintText: '搜尋規則名稱、分組',
-        glass: true,
-        enabled: searchEnabled,
-        onChanged: _setSearchQuery,
-      ),
+      child: _searchField(enabled: searchEnabled),
     );
     final bottomHeight = SearchField.heightOf(context) + AppGlass.headerGap;
     if (editing) {
@@ -591,16 +603,7 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
                             children: [
                               for (final rule in visible)
                                 if (_rows[rule.id] case final row?)
-                                  DragReorderItem(
-                                    key: ValueKey(rule.id),
-                                    id: rule.id,
-                                    onHold: (rect) => _showRuleMenu(
-                                      row.cell.rule,
-                                      rect,
-                                      alreadyLifted: true,
-                                    ),
-                                    child: row,
-                                  ),
+                                  _slices[row] ??= _newSlice(row),
                             ],
                           ),
                       ],
@@ -611,6 +614,16 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
             ),
     );
   }
+
+  /// 每一列外面拖曳那一層；和列一樣一直是同一個，清單重建時不跟著重建。
+  final Expando<Widget> _slices = Expando();
+
+  Widget _newSlice(_RuleRow row) => DragReorderItem(
+    key: ValueKey(row.cell.rule.id),
+    id: row.cell.rule.id,
+    onHold: (rect) => _showRuleMenu(row.cell.rule, rect, alreadyLifted: true),
+    child: row,
+  );
 
   /// 一條規則的那一列；之後改到的內容由 [_RuleCell] 帶進去，元件不換。
   _RuleRow _newRow(ReplaceRule rule) {

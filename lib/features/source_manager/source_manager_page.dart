@@ -11,6 +11,7 @@ import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/services.dart';
 import 'package:night_reader/core/platform/app_file_selection_service.dart';
 import 'package:night_reader/shared/layout/readable_width.dart';
+import 'package:night_reader/shared/navigation/still_work.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -195,10 +196,20 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
 
   @override
   void dispose() {
+    StillWork.instance.remove(_warmHosts);
     _merged?.removeListener(_sayMerged);
     _searchController.dispose();
     _editMode.dispose();
     super.dispose();
+  }
+
+  /// 清單出來後趁畫面靜止先拆好網址的主機，一格拆一批，一頁做一次。
+  bool _hostsWarmed = false;
+
+  void _warmHosts() {
+    if (context.read<SourceManagerProvider>().warmHosts()) {
+      StillWork.instance.add(_warmHosts);
+    }
   }
 
   bool _isEditing(SourceManagerProvider p) =>
@@ -401,6 +412,24 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
     );
   }
 
+  /// 上次建好的搜尋框：進出多選、勾選時頁首換標題與按鈕，搜尋框沒變就
+  /// 給同一個元件，不跟著重新排字。
+  (bool, Widget)? _search;
+
+  Widget _searchField(SourceManagerProvider provider, {required bool enabled}) {
+    final last = _search;
+    if (last != null && last.$1 == enabled) return last.$2;
+    final field = SearchField(
+      controller: _searchController,
+      hintText: '搜尋書源名稱、網址',
+      glass: true,
+      enabled: enabled,
+      onChanged: provider.setSearchQuery,
+    );
+    _search = (enabled, field);
+    return field;
+  }
+
   Widget _buildHeaderBar(
     BuildContext context,
     NavigatorState nav,
@@ -421,13 +450,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
           AppGrouped.margin,
           AppGlass.headerGap,
         ),
-        child: SearchField(
-          controller: _searchController,
-          hintText: '搜尋書源名稱、網址',
-          glass: true,
-          enabled: shape.expectsSources,
-          onChanged: provider.setSearchQuery,
-        ),
+        child: _searchField(provider, enabled: shape.expectsSources),
       ),
       // 狀態列 40 高，「暫停」「結束」緊鄰：可點的高度上下補到 44，左右不動；
       // 上面接圓角的搜尋框、下面接頁首的淡出，空白接得住。
@@ -731,6 +754,10 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
           ],
         ),
       );
+    }
+    if (!_hostsWarmed) {
+      _hostsWarmed = true;
+      StillWork.instance.add(_warmHosts);
     }
     final groupByHost = shape.groupByDomain;
     final hostLabels = groupByHost
