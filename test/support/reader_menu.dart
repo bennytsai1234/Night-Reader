@@ -37,8 +37,9 @@ Future<void> waitForReaderMenu(
   throw StateError('閱讀選單在 100 格內未能${shown ? '展開' : '收起'}');
 }
 
-/// 按閱讀選單的「進階」。
+/// 按閱讀選單的「進階」，等到面板裡的列點得到：滑到位後一格建一列，都建好
+/// 才換掉骨架（ADR 0029）。
 Future<void> openReaderAdvanced(WidgetTester tester) async {
   await tester.tap(find.text('進階').last);
-  await settle(tester, const Duration(milliseconds: 600));
+  await settle(tester, const Duration(milliseconds: 1500));
 }

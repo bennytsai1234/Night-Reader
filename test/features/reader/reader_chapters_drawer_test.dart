@@ -364,10 +364,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('第3章 少年'), findsNothing);
 
-    // 卷內的章往右縮一個字：比卷名的字往右。
+    // 展開的章名和卷名同一條左緣。
     final volumeLeft = tester.getTopLeft(find.text('第一卷 雨夜書鋪')).dx;
     final chapterLeft = tester.getTopLeft(find.text('第1章 開門')).dx;
-    expect(chapterLeft - volumeLeft, closeTo(15, 0.5));
+    expect(chapterLeft, volumeLeft);
 
     await tester.tap(find.text('第1章 開門'));
     expect(tapped, [1]);

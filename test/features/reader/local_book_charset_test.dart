@@ -89,7 +89,7 @@ void main() {
     await openReaderAdvanced(tester);
     expect(find.text('設定編碼'), findsOneWidget);
     await tester.tap(find.text('設定編碼'));
-    await settle(tester, const Duration(milliseconds: 600));
+    await settle(tester, const Duration(milliseconds: 1500));
     for (final label in [
       'UTF-8',
       'GB2312',
