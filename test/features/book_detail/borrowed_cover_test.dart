@@ -294,7 +294,7 @@ void main() {
       author: '甲',
       origin: origin,
       originName: origin,
-      latestChapterTitle: '第${chapter}章',
+      latestChapterTitle: '第$chapter章',
       coverUrl: cover.url,
     );
     final search = await runSearch(

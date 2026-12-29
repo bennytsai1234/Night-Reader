@@ -22,8 +22,9 @@ class SearchCovers extends ChangeNotifier {
 
   void rememberChoice(SearchBook card, CoverRef? shown) {
     _openedChoice[card] = null;
-    if (shown == null || !shown.url.startsWith('local://') || _chosen.isEmpty)
+    if (shown == null || !shown.url.startsWith('local://') || _chosen.isEmpty) {
       return;
+    }
     for (final member in searchResultMembers(card) ?? const <SearchBook>[]) {
       if (member.origin == shown.origin &&
           _chosen[searchEntryId(member)] == shown) {
