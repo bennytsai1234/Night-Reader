@@ -40,17 +40,17 @@ String normalizeImportJson(String value) {
   return normalized;
 }
 
-Map<String, List<Map<String, dynamic>>> _parseSourcesPayloadForIsolate(
-  String jsonStr,
-) {
+/// 匯入檔解析成書源。在背景 isolate 跑，物件整份交回來，主執行緒不再解析
+/// 一次。
+ParsedSourceImportResult _parseSources(String jsonStr) {
   final normalized = normalizeImportJson(jsonStr);
   if (normalized.isEmpty) {
     throw const FormatException('匯入內容為空');
   }
   final decoded = jsonDecode(normalized);
   final List<dynamic> list = decoded is List ? decoded : [decoded];
-  final importable = <Map<String, dynamic>>[];
-  final unsupported = <Map<String, dynamic>>[];
+  final importable = <BookSource>[];
+  final unsupported = <BookSource>[];
   for (final e in list) {
     if (e is! Map<String, dynamic>) continue;
     final source = BookSource.fromJson(e);
@@ -62,15 +62,15 @@ Map<String, List<Map<String, dynamic>>> _parseSourcesPayloadForIsolate(
       source.enabled = false;
       source.enabledExplore = false;
       source.addGroup(nonNovelSourceGroupTag);
-      unsupported.add(source.toJson());
+      unsupported.add(source);
       continue;
     }
-    importable.add(source.toJson());
+    importable.add(source);
   }
-  return <String, List<Map<String, dynamic>>>{
-    'importable': importable,
-    'unsupported': unsupported,
-  };
+  return ParsedSourceImportResult(
+    importableSources: importable,
+    unsupportedSources: unsupported,
+  );
 }
 
 class ParsedSourceImportResult {
@@ -158,27 +158,11 @@ class SourceImportService {
     return null;
   }
 
-  Future<ParsedSourceImportResult> _parseSourcesAsync(String jsonStr) async =>
-      _decodeParsed(await compute(_parseSourcesPayloadForIsolate, jsonStr));
+  Future<ParsedSourceImportResult> _parseSourcesAsync(String jsonStr) =>
+      compute(_parseSources, jsonStr);
 
   ParsedSourceImportResult parseSourcesDetailed(String jsonStr) =>
-      _decodeParsed(_parseSourcesPayloadForIsolate(jsonStr));
-
-  static ParsedSourceImportResult _decodeParsed(
-    Map<String, List<Map<String, dynamic>>> payload,
-  ) {
-    List<BookSource> decodeList(String key) {
-      final rawList = payload[key] ?? const <Map<String, dynamic>>[];
-      return rawList
-          .map((item) => BookSource.fromJson(Map<String, dynamic>.from(item)))
-          .toList(growable: false);
-    }
-
-    return ParsedSourceImportResult(
-      importableSources: decodeList('importable'),
-      unsupportedSources: decodeList('unsupported'),
-    );
-  }
+      _parseSources(jsonStr);
 
   /// 預覽匯入：照更新時間（規則這一版的時間）分成新增、檔案比這台新、比這台
   /// 舊、無變化（同 Legado 的 ImportBookSourceViewModel）。
@@ -469,15 +453,18 @@ class SourceManagerProvider with ChangeNotifier {
 
     final comparator = _buildComparator();
     if (groupByDomain) {
+      // 主機先各算一次：排序時每比一次就重拆網址的話，書源多時會頓一下。
+      final hosts = {
+        for (final source in list)
+          source.bookSourceUrl: getSourceHost(source.bookSourceUrl),
+      };
       mergeSort(
         list,
         compare: (a, b) {
-          final hostCompare = getSourceHost(a.bookSourceUrl)
-              .compareTo(getSourceHost(b.bookSourceUrl));
-          if (hostCompare != 0) {
-            return hostCompare;
-          }
-          return comparator(a, b);
+          final byHost = hosts[a.bookSourceUrl]!.compareTo(
+            hosts[b.bookSourceUrl]!,
+          );
+          return byHost != 0 ? byHost : comparator(a, b);
         },
       );
     } else {
@@ -1300,12 +1287,7 @@ class SourceManagerProvider with ChangeNotifier {
     final requestedUrls = Set<String>.from(urls);
     if (requestedUrls.isEmpty) return;
 
-    final sources = <BookSource>[];
-    for (var url in requestedUrls) {
-      final full = await _dao.getByUrl(url);
-      if (full != null) sources.add(full);
-    }
-
+    final sources = await _dao.getByUrls(requestedUrls);
     if (sources.isEmpty) return;
     await shareBookSources(sources, fileName: fileName);
   }
@@ -1326,11 +1308,7 @@ class SourceManagerProvider with ChangeNotifier {
 
   Future<bool> exportSelected() async {
     final selectedUrls = Set<String>.from(_selectedUrls);
-    final selectedFullSources = <BookSource>[];
-    for (var url in selectedUrls) {
-      final full = await _dao.getByUrl(url);
-      if (full != null) selectedFullSources.add(full);
-    }
+    final selectedFullSources = await _dao.getByUrls(selectedUrls);
     final json = encodeBookSources(selectedFullSources);
     if (_shouldShareExportPayload(json)) {
       final fileName = selectedFullSources.length == 1
@@ -1540,22 +1518,13 @@ class SourceManagerProvider with ChangeNotifier {
       // 整列讀出來再寫回：放在同一個交易裡，中間別處（同步）改的不會被
       // 蓋掉、刪掉的不會被加回來。
       await _dao.transaction(() async {
-        final targets = urls == null
-            ? await _dao.getAll()
-            : [for (final url in urls) ?await _dao.getByUrl(url)];
-        for (final source in targets) {
-          final group = source.bookSourceGroup;
-          final comment = source.bookSourceComment;
-          source
-            ..removeInvalidGroups()
-            ..removeGroup(aiUnfixableSourceGroupTag)
-            ..removeErrorComment();
-          if (source.bookSourceGroup != group ||
-              source.bookSourceComment != comment) {
-            source.lastCheckTime = 0;
-            changed.add(source);
-          }
-        }
+        final marked =
+            urls ??
+            {
+              for (final summary in await _dao.getAllPart())
+                if (_removeCheckMarks(summary)) summary.bookSourceUrl,
+            };
+        changed.addAll((await _dao.getByUrls(marked)).where(_removeCheckMarks));
         if (changed.isNotEmpty) await _dao.upsertAll(changed);
       });
       if (urls == null) {
@@ -1568,6 +1537,22 @@ class SourceManagerProvider with ChangeNotifier {
     } finally {
       _endBatchOperation();
     }
+  }
+
+  /// 拿掉 [source] 的校驗標記與錯誤註解；本來就沒有的不動，傳回 false。
+  static bool _removeCheckMarks(BookSource source) {
+    final group = source.bookSourceGroup;
+    final comment = source.bookSourceComment;
+    source
+      ..removeInvalidGroups()
+      ..removeGroup(aiUnfixableSourceGroupTag)
+      ..removeErrorComment();
+    if (source.bookSourceGroup == group &&
+        source.bookSourceComment == comment) {
+      return false;
+    }
+    source.lastCheckTime = 0;
+    return true;
   }
 
   Future<ParsedSourceImportResult> parseSourcesDetailedAsync(String jsonStr) =>

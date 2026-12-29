@@ -234,6 +234,16 @@ void main() {
     expect(await stored(), [0, 1, 2, 3, 4, 5]);
   });
 
+  test('一次讀很多個完整書源：照要的先後，已經不在的不列', () async {
+    await store([for (var i = 0; i < 1203; i++) _source(i)..header = '標頭$i']);
+    await dao.deleteByUrl(_url(600));
+    final wanted = [for (var i = 1202; i >= 0; i--) i];
+    final found = await dao.getByUrls(wanted.map(_url));
+    expect(_ids(found), wanted.where((i) => i != 600));
+    expect(found.first.header, '標頭1202');
+    expect(await dao.getByUrls(const []), isEmpty);
+  });
+
   for (final importFirst in [true, false]) {
     test('從別處匯入時拖動，${importFirst ? '匯入' : '拖動'}先做，新規則與拖動都留著', () async {
       await store([for (var i = 0; i < 4; i++) _source(i)]);
@@ -288,5 +298,30 @@ void main() {
     await dao.adjustSortNumbers();
     expect(await stored(), [0, 1, 2, 4, 3, 5]);
     expect(await orders(), [0, 1, 2, 3, 4, 5]);
+  });
+
+  test('發現頁置頂只比發現看得到的，已在最前面、刪掉或停用的都不動', () async {
+    BookSource listed(int i, int order) =>
+        _source(i, order: order)..exploreUrl = '分類::/list';
+    // 0 在發現看不到；1、2、3 順序值一樣，照加入的先後。
+    await store([
+      _source(0, order: -20),
+      for (var i = 1; i < 4; i++) listed(i, 7),
+      listed(4, 9)..enabledExplore = false,
+    ]);
+    Future<Map<int, int>> orders() async => {
+      for (final source in await dao.getAllPart())
+        _ids([source]).single: source.customOrder,
+    };
+
+    final before = await orders();
+    expect(await dao.moveToDiscoveryTop(_url(1)), isFalse, reason: '已在最前面');
+    expect(await dao.moveToDiscoveryTop(_url(4)), isFalse, reason: '已停用');
+    expect(await dao.moveToDiscoveryTop(_url(9)), isFalse, reason: '已刪掉');
+    expect(await orders(), before);
+
+    expect(await dao.moveToDiscoveryTop(_url(3)), isTrue);
+    expect(await orders(), {...before, 3: 6});
+    expect(_ids(await dao.getDiscoveryPart()), [3, 1, 2]);
   });
 }
