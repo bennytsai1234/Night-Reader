@@ -202,6 +202,46 @@ void main() {
       expect(find.text('刪除'), findsOneWidget);
     });
 
+    /// 清單上面開一個提示框，跟按鈕無關（例如通知點進來）。
+    Future<void> openDialog(WidgetTester tester) async {
+      showDialog<void>(
+        context: tester.element(find.byType(ListView)),
+        builder: (_) => const AlertDialog(content: Text('提示')),
+      ).ignore();
+      await tester.pumpAndSettle();
+      expect(find.text('提示'), findsOneWidget);
+    }
+
+    testWidgets('在提示框裡點，底下滑開的列不收；返回後按外面才收', (tester) async {
+      await pumpPage(tester);
+      await swipe(tester, 'row0', -120);
+      await openDialog(tester);
+      await tester.tap(find.text('提示'));
+      await tester.pumpAndSettle();
+      expect(find.text('刪除'), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('提示'), findsNothing);
+      expect(find.text('刪除'), findsOneWidget);
+      await tester.tapAt(const Offset(400, 500));
+      await tester.pumpAndSettle();
+      expect(find.text('刪除'), findsNothing);
+    });
+
+    testWidgets('面板開關過之後才滑開的列，照樣按外面就收', (tester) async {
+      await pumpPage(tester);
+      await openDialog(tester);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await swipe(tester, 'row1', -120);
+      expect(find.text('刪除'), findsOneWidget);
+      await tester.tapAt(const Offset(400, 500));
+      await tester.pumpAndSettle();
+      expect(find.text('刪除'), findsNothing);
+      expect(log, isEmpty);
+    });
+
     testWidgets('不在 SwipeActionsGroup 裡的列一樣點旁邊收回', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
