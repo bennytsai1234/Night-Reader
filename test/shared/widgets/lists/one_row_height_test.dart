@@ -15,7 +15,6 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/book/toc_volume_row.dart';
 import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
 import 'package:night_reader/shared/widgets/lists/expandable_rows.dart';
-import 'package:night_reader/shared/widgets/lists/grouped_help_row.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_labeled_row.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/number_stepper_row.dart';
