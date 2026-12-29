@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
 import '../../theme/app_tokens.dart';
-
 import '../skeleton/skeleton_text.dart';
 import 'ui_text.dart';
 
@@ -546,7 +545,7 @@ class _RenderEdgeFadeMask extends RenderProxyBox {
 
   @override
   void paint(PaintingContext context, Offset offset) {
-    if (!_overflows) {
+    if (!_overflows || size.isEmpty) {
       layer = null;
       super.paint(context, offset);
       return;

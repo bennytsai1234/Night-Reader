@@ -119,7 +119,7 @@ class BookTocChapterRow extends StatelessWidget implements GroupedSkeletonItem {
 /// 章名）時跟著長高。閱讀器與借源面板的捲動定位用同一個值換算。
 double tocRowExtentOf(BuildContext context) => math.max(
   AppGrouped.rowMinHeight + AppGlass.hairline,
-  AppSpacing.md * 2 +
+  AppGrouped.rowInset * 2 +
       MediaQuery.textScalerOf(context).scale(AppTextStyles.bodyBase.fontSize!) *
           1.3 +
       2,
