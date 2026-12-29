@@ -210,13 +210,38 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
 
   /// 記錄裡的書名（閱讀統計、書籤、標註的 `bookName`，帶類別前綴，
   /// ADR 0053）對到的書：書名相同、類別也相同。點紀錄時用它找回那本書。
-  Future<List<Book>> getByRecordName(String recordName) async {
-    final (:kind, :name) = BookSourceKind.splitRecordName(recordName);
-    final rows = await (select(books)..where((t) => t.name.equals(name))).get();
-    return [
-      for (final book in rows)
-        if (book.bookKind == kind) book,
-    ];
+  Future<List<Book>> getByRecordName(String recordName) async =>
+      (await getByRecordNames({recordName}))[recordName]!;
+
+  /// 同 [getByRecordName]，一次找很多本（閱讀紀錄的書籤與標註可能分屬幾百
+  /// 本書）：記錄裡的書名 → 對到的書，找不到的是空清單。
+  Future<Map<String, List<Book>>> getByRecordNames(
+    Set<String> recordNames,
+  ) async {
+    final wanted = {
+      for (final recordName in recordNames)
+        recordName: BookSourceKind.splitRecordName(recordName),
+    };
+    final names = {for (final record in wanted.values) record.name};
+    final byName = <String, List<Book>>{};
+    // 全部塞進同一句的話會超過 SQLite 的參數上限（同 `BookSourceDao.getByUrls`）。
+    const size = 500;
+    for (var start = 0; start < names.length; start += size) {
+      final part = names.skip(start).take(size);
+      for (final book in await (select(
+        books,
+      )..where((t) => t.name.isIn(part))).get()) {
+        (byName[book.name] ??= []).add(book);
+      }
+    }
+    return {
+      for (final MapEntry(key: recordName, value: (:kind, :name))
+          in wanted.entries)
+        recordName: [
+          for (final book in byName[name] ?? const <Book>[])
+            if (book.bookKind == kind) book,
+        ],
+    };
   }
 
   Future<Book?> getByUrl(String url) {

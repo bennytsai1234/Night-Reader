@@ -35,6 +35,9 @@ import 'source_login_form.dart';
 
 import 'package:night_reader/core/chinese/ui_language.dart';
 
+/// 正開著登入頁的 [NavigatorState]。
+final Expando<bool> _loggingIn = Expando();
+
 /// 開 [source] 的登入（ADR 0038），關掉後傳回登入資料有沒有變（表單內容、
 /// 登入標頭、Cookie）。有變而且現在有登入資料時，拿掉書源的「需要登入」
 /// 標記。呼叫端照結果重抓失敗的東西（閱讀器重抓這一章、詳情重抓目錄）。
@@ -44,6 +47,9 @@ import 'package:night_reader/core/chinese/ui_language.dart';
 ///
 /// [beforePush] 在推頁之前呼叫，傳回 false 就不開（例如閱讀器要等選單
 /// 滑出畫面，這段時間使用者又改做別的事）。
+///
+/// 讀已存的登入資料期間還沒換頁，原頁點得到第二下：已經開著登入頁時傳回
+/// false、不再疊一頁。
 ///
 /// [onLoggedIn]：登入過（表單打勾、網頁登入或「在網站登入」關掉，或登入
 /// 資料變了）就在返回動畫播完後呼叫。書源管理拿它對這個書源跑一次書源
@@ -61,40 +67,46 @@ Future<bool> openSourceLogin(
   if (beforePush != null && !await beforePush()) return false;
   if (!context.mounted) return false;
   final navigator = Navigator.of(context);
+  if (_loggingIn[navigator] ?? false) return false;
   // 「登入」照介面語言，書源名稱照原文；網頁頁首整段不再轉（ADR 0066）。
   final loginTitle = '${context.ui('登入')} · ${source.bookSourceName}';
   final form = source.loginForm;
   final loginUrl = source.loginUrl?.trim() ?? '';
   final bool attempted;
-  if (form == null && !_looksLikeScript(loginUrl)) {
-    attempted = true;
-    await navigator.push<String>(
-      MaterialPageRoute(
-        builder: (_) => SourceBrowserPage(
-          sourceUrl: source.bookSourceUrl,
-          url: NetworkUtils.getAbsoluteURL(source.bookSourceUrl, loginUrl),
-          title: loginTitle,
-          headers: source.getHeaderMapSync(),
-        ),
-      ),
-    );
-  } else {
-    final closed = Completer<bool>();
-    unawaited(
-      navigator.push<void>(
+  _loggingIn[navigator] = true;
+  try {
+    if (form == null && !_looksLikeScript(loginUrl)) {
+      attempted = true;
+      await navigator.push<String>(
         MaterialPageRoute(
-          builder: (_) => SourceLoginPage(
-            source: source,
-            form: form ?? const SourceLoginUiRows([]),
-            savedInfo: saved,
-            closed: closed,
+          builder: (_) => SourceBrowserPage(
+            sourceUrl: source.bookSourceUrl,
+            url: NetworkUtils.getAbsoluteURL(source.bookSourceUrl, loginUrl),
+            title: loginTitle,
+            headers: source.getHeaderMapSync(),
           ),
         ),
-      ),
-    );
-    // 表單頁在卸載時才把沒按登入的修改存好，換成「在網站登入」的還要等
-    // 瀏覽器關掉；都好了再比。
-    attempted = await closed.future;
+      );
+    } else {
+      final closed = Completer<bool>();
+      unawaited(
+        navigator.push<void>(
+          MaterialPageRoute(
+            builder: (_) => SourceLoginPage(
+              source: source,
+              form: form ?? const SourceLoginUiRows([]),
+              savedInfo: saved,
+              closed: closed,
+            ),
+          ),
+        ),
+      );
+      // 表單頁在卸載時才把沒按登入的修改存好，換成「在網站登入」的還要等
+      // 瀏覽器關掉；都好了再比。
+      attempted = await closed.future;
+    }
+  } finally {
+    _loggingIn[navigator] = null;
   }
   final after = await _loginSnapshot(source);
   // Cookie 檔沒登入也會變（網站的回應常順手換 Cookie），只在登入過時算。

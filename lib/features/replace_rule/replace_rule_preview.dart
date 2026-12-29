@@ -133,8 +133,11 @@ class _PreviewRun {
   final ReceivePort _port = ReceivePort();
   final Completer<ReplaceRulePreviewResult?> _completer = Completer();
   Isolate? _isolate;
+
+  /// 正在套用第幾條。
+  int _running = 0;
   late final ReplaceRuleDeadline _deadline = ReplaceRuleDeadline(
-    (rule) => finish(ReplaceRulePreviewTimedOut(rule)),
+    () => finish(ReplaceRulePreviewTimedOut(_rules[_running])),
   );
 
   Future<ReplaceRulePreviewResult?> get result => _completer.future;
@@ -142,7 +145,8 @@ class _PreviewRun {
   void _onMessage(Object? message) {
     switch (message) {
       case ('rule', final int index):
-        _deadline.start(_rules[index]);
+        _running = index;
+        _deadline.start(_rules[index].getValidTimeoutMillisecond());
       case ('done', final String text, final AiReplaceRuleChanges? changes):
         finish(ReplaceRulePreviewDone(text, changes: changes));
       case ('invalid', final String reason, final String? feedback):

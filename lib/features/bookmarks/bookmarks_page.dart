@@ -381,8 +381,24 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
     });
   }
 
+  bool _opening = false;
+
   /// 手機上有這本書就開它、跳到 [locationOf] 給的位置；沒有就用書名搜尋。
+  /// 找書、讀目錄期間還沒換頁，連點兩下會疊兩頁；開啟中就忽略。
   Future<void> _open(
+    _Entry entry,
+    ReaderLocation Function(int chapterIndex) locationOf,
+  ) async {
+    if (_opening) return;
+    _opening = true;
+    try {
+      await _openEntry(entry, locationOf);
+    } finally {
+      _opening = false;
+    }
+  }
+
+  Future<void> _openEntry(
     _Entry entry,
     ReaderLocation Function(int chapterIndex) locationOf,
   ) async {
@@ -435,21 +451,47 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
 
   void _delete(Bookmark bookmark) {
     final dao = getIt<BookmarkDao>();
-    unawaited(dao.deleteByIds([bookmark.id]));
-    _bookmarkUndo.show(
-      context,
-      message: (count) => count == 1 ? '已刪除書籤' : '已刪除 $count 個書籤',
-      undo: () => dao.upsertAll([bookmark]),
+    unawaited(
+      _remove(
+        '書籤',
+        _bookmarkUndo,
+        delete: () => dao.deleteByIds([bookmark.id]),
+        restore: () => dao.upsertAll([bookmark]),
+      ),
     );
   }
 
   void _deleteHighlight(Highlight highlight) {
     final dao = getIt<HighlightDao>();
-    unawaited(dao.deleteByIds([highlight.id]));
-    _highlightUndo.show(
+    unawaited(
+      _remove(
+        '標註',
+        _highlightUndo,
+        delete: () => dao.deleteByIds([highlight.id]),
+        restore: () => dao.upsertAll([highlight]),
+      ),
+    );
+  }
+
+  /// 寫進去了才說已刪除；沒寫進去就說明原因，那一列還在（同閱讀器）。
+  Future<void> _remove(
+    String name,
+    UndoNotice undo, {
+    required Future<void> Function() delete,
+    required Future<void> Function() restore,
+  }) async {
+    final notices = AppNotice.of(context);
+    try {
+      await delete();
+    } catch (error, stackTrace) {
+      notices.show(failureMessage('刪除$name', error, stackTrace));
+      return;
+    }
+    if (!mounted) return;
+    undo.show(
       context,
-      message: (count) => count == 1 ? '已刪除標註' : '已刪除 $count 個標註',
-      undo: () => dao.upsertAll([highlight]),
+      message: (count) => count == 1 ? '已刪除$name' : '已刪除 $count 個$name',
+      undo: restore,
     );
   }
 
@@ -622,7 +664,7 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
     items: _shown.items,
     entryOf: _bookmarkEntry,
     delete: _delete,
-    rowOf: (bookmark) => GroupedRow(
+    rowOf: (context, bookmark) => GroupedRow(
       translateTitle: false,
       title: context.zh(withSingleLineBreaks(bookmark.excerpt)),
       maxTitleLines: 2,
@@ -647,7 +689,8 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
     items: _shown.highlights,
     entryOf: _highlightEntry,
     delete: _deleteHighlight,
-    rowOf: (highlight) => GroupedRow(
+    separatorIndent: AppGrouped.separatorIndentWithIcon,
+    rowOf: (context, highlight) => GroupedRow(
       leading: HighlightColorBar(color: highlight.color),
       translateTitle: false,
       title: context.zh(withSingleLineBreaks(highlight.quote)),
@@ -673,7 +716,9 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
     ),
   );
 
-  /// 一本書一張卡片，每一列往左滑可以刪除。
+  /// 一本書一張卡片，每一列往左滑可以刪除。書籤可能幾千筆，畫面附近的列才
+  /// 轉摘錄的繁簡；列還沒建時看不出有沒有列首，分隔線縮排由
+  /// [separatorIndent] 給。
   Widget _buildMarks<T>(
     BuildContext context, {
     required _Tab tab,
@@ -681,7 +726,8 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
     required List<T> items,
     required _Entry Function(T item) entryOf,
     required void Function(T item) delete,
-    required GroupedRow Function(T item) rowOf,
+    required Widget Function(BuildContext context, T item) rowOf,
+    double separatorIndent = AppGrouped.rowPadding,
   }) {
     if (items.isEmpty) return _empty(context, empty.$1, empty.$2);
     return SwipeActionsGroup(
@@ -691,6 +737,7 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
           for (final group in _groups(items, entryOf))
             GroupedSection(
               sliced: true,
+              separatorIndent: separatorIndent,
               children: [
                 GroupedRow(
                   title: context.zh(
@@ -713,7 +760,7 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
                         onPressed: () => delete(item),
                       ),
                     ],
-                    child: rowOf(item),
+                    child: Builder(builder: (context) => rowOf(context, item)),
                   ),
               ],
             ),

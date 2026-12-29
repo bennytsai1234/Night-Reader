@@ -58,6 +58,52 @@ void main() {
     expect(find.text('(無結果)'), findsNothing);
   });
 
+  testWidgets('只移動游標、沒改字時不重跑試跑；改了字才重跑', (tester) async {
+    useScreen(tester, const Size(1080, 2400), 3);
+    await pumpOpener(
+      tester,
+      (context) => ReaderReplaceRuleEditorSheet.show(
+        context,
+        rule: ReplaceRule(name: '去廣告', pattern: r'junk\d+'),
+        testSample: '甲junk123乙',
+        onSave: (_) async {},
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await settleWithFirstPreview(tester);
+
+    // 每跑完一次，整個面板重建一次。
+    var rebuilds = 0;
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget is ReaderReplaceRuleEditorSheet) rebuilds++;
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = null);
+    Future<void> settlePreview() async {
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+    }
+
+    final pattern = tester
+        .widgetList<TextField>(find.byType(TextField))
+        .map((field) => field.controller!)
+        .firstWhere((controller) => controller.text == r'junk\d+');
+    for (var i = 0; i < 5; i++) {
+      pattern.selection = TextSelection.collapsed(offset: i);
+      await settlePreview();
+    }
+    expect(rebuilds, 0);
+
+    pattern.text = 'junk';
+    await settlePreview();
+    expect(rebuilds, 1);
+    expect(find.text('甲123乙'), findsOneWidget);
+    debugOnRebuildDirtyWidget = null;
+  });
+
   group('ReplaceEditTestPanel', () {
     Future<void> pumpPanel(WidgetTester tester, String? result) async {
       final input = TextEditingController(text: '甲乙');

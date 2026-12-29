@@ -1286,17 +1286,18 @@ class ReaderContentTransformWorker {
       _deadline.stop();
       return;
     }
-    final json = Map<Object?, Object?>.from(rules[index] as Map);
+    final json = rules[index] as Map;
     _running = (id: id, json: json);
-    _deadline.start(ReplaceRule.fromJson(json.cast<String, dynamic>()));
+    _deadline.start(ReplaceRule.timeoutOf(json['timeoutMillisecond']));
   }
 
   /// 正在套用的規則跑超過逾時：結束 worker，等待中的請求都拿掉這條規則，
   /// 重新啟動後照順序重送。帶著這條規則的請求各自的 `onRuleTimedOut` 都
   /// 收到（同一個只收一次）：可能是不同的閱讀器（剛關掉的與剛開的）。
-  void _ruleTimedOut(ReplaceRule rule) {
+  void _ruleTimedOut() {
     final running = _running;
     if (running == null) return;
+    final rule = ReplaceRule.fromJson(running.json.cast<String, dynamic>());
     _discardWorker();
     final notify = <void Function(ReplaceRule rule)>{};
     for (final request in _pending.values) {

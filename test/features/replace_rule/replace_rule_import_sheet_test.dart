@@ -5,6 +5,7 @@ import 'package:night_reader/features/replace_rule/replace_rule_exchange.dart';
 import 'package:night_reader/features/replace_rule/widgets/replace_rule_import_sheet.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 
 import '../../support/opener.dart';
 
@@ -62,5 +63,46 @@ void main() {
     await tester.tap(find.text('匯入 2 個'));
     await tester.pumpAndSettle();
     expect([for (final rule in chosen!) rule.id], [5, 6]);
+  });
+
+  testWidgets('匯入 500 條時只建畫面附近的列，捲到底仍看得到最後一條', (tester) async {
+    final preview = ReplaceRuleImportPreview(
+      items: [
+        for (var i = 0; i < 500; i++)
+          ReplaceRuleImportItem(
+            ReplaceRule(id: i + 1, name: '規則$i', pattern: '廣告$i'),
+            ReplaceRuleImportState.added,
+          ),
+      ],
+      invalidCount: 1,
+    );
+    List<ReplaceRule>? chosen;
+    await pumpOpener(
+      tester,
+      (context) async =>
+          chosen = await showReplaceRuleImportSheet(context, preview),
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byType(GroupedCheckRow, skipOffstage: false).evaluate().length,
+      lessThan(60),
+    );
+
+    // 勾掉的列捲出畫面再回來仍是勾掉的，匯入時也不含它。
+    await tester.tap(find.text('規則3'));
+    await tester.pumpAndSettle();
+    expect(find.text('匯入 499 個'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('格式不對的 1 個，不匯入'),
+      4000,
+      scrollable: find.byType(Scrollable).last,
+    );
+    expect(find.text('規則499'), findsOneWidget);
+    await tester.tap(find.text('匯入 499 個'));
+    await tester.pumpAndSettle();
+    expect(chosen, hasLength(499));
+    expect(chosen!.map((rule) => rule.name), isNot(contains('規則3')));
   });
 }

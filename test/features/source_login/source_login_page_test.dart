@@ -140,6 +140,56 @@ void main() {
     return settle(tester, result);
   }
 
+  testWidgets('連點「登入」兩下只開一頁，關掉後還能再開', (tester) async {
+    setupTestDI();
+    await tester.runAsync(() => dao.upsert(source));
+    final results = <bool>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: BackdropGroup(
+          child: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () => unawaited(
+                  openSourceLogin(context, source).then(results.add),
+                ),
+                child: const Text('開啟'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    Finder pages() => find.byType(SourceLoginPage, skipOffstage: false);
+    Future<void> advance() async {
+      for (var i = 0; i < 20; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    // 還在讀已存的登入資料、頁面沒出來前，第二下照樣點得到。
+    await tester.tap(find.text('開啟'));
+    await tester.tap(find.text('開啟'));
+    await advance();
+    expect(pages(), findsOneWidget);
+    expect(results, [false], reason: '第二下當作沒登入，不觸發重抓');
+
+    await tester.state<NavigatorState>(find.byType(Navigator)).maybePop();
+    await advance();
+    expect(pages(), findsNothing);
+    expect(results, [false, false]);
+
+    await tester.tap(find.text('開啟'));
+    await advance();
+    expect(pages(), findsOneWidget);
+    await tester.state<NavigatorState>(find.byType(Navigator)).maybePop();
+    await advance();
+  });
+
   testWidgets('shows the saved form, saves edits on leaving and clears the '
       'login-required mark', (tester) async {
     setupTestDI();

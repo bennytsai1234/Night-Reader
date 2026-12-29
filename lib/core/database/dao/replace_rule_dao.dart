@@ -123,6 +123,28 @@ class ReplaceRuleDao extends DatabaseAccessor<AppDatabase>
     return _movedIds[attachedDatabase]?[id] ?? id;
   }
 
+  /// 同 [_current]，一次認一批。
+  Future<List<int>> _currentAll(Iterable<int> ids) async {
+    final asked = ids.toList();
+    final moved = _movedIds[attachedDatabase];
+    if (moved == null || !asked.any(moved.containsKey)) return asked;
+    final existing = await _orders();
+    return [
+      for (final id in asked) existing.containsKey(id) ? id : moved[id] ?? id,
+    ];
+  }
+
+  /// 每條規則的編號與順序號。
+  Future<Map<int, int>> _orders() async {
+    final rows = await (selectOnly(
+      replaceRules,
+    )..addColumns([replaceRules.id, replaceRules.order])).get();
+    return {
+      for (final row in rows)
+        row.read(replaceRules.id)!: row.read(replaceRules.order)!,
+    };
+  }
+
   /// 新規則的編號用建立的時間（毫秒，同 Legado）：兩台手機各自新增的規則
   /// 不會撞號，同步時分得開（ADR 0039）。直接寫進 [rules]，呼叫端拿得到。
   /// 呼叫端在同一個交易裡寫入，兩個同時新增的不會拿到同一個編號。
@@ -156,7 +178,7 @@ class ReplaceRuleDao extends DatabaseAccessor<AppDatabase>
 
   /// 多選一起刪除；被同步換過編號的照新編號（[_current]）。
   Future<void> deleteManyByIds(Iterable<int> ids) => transaction(() async {
-    final current = [for (final id in ids) await _current(id)];
+    final current = await _currentAll(ids);
     if (current.isEmpty) return;
     await (delete(replaceRules)..where((t) => t.id.isIn(current))).go();
   });
@@ -186,26 +208,29 @@ class ReplaceRuleDao extends DatabaseAccessor<AppDatabase>
   /// 多選一起啟用或停用；被同步換過編號的照新編號（[_current]）。
   Future<void> updateEnabledByIds(Iterable<int> ids, bool enabled) =>
       transaction(() async {
-        final current = [for (final id in ids) await _current(id)];
+        final current = await _currentAll(ids);
         if (current.isEmpty) return;
         await (update(replaceRules)..where((t) => t.id.isIn(current))).write(
           ReplaceRulesCompanion(isEnabled: Value(enabled)),
         );
       });
 
-  Future<void> updateOrder(int id, int order) => transaction(() async {
-    final current = await _current(id);
-    await (update(replaceRules)..where((t) => t.id.equals(current))).write(
-      ReplaceRulesCompanion(order: Value(order)),
-    );
-  });
-
-  /// 拖動排序：整份規則照 [ids] 的先後寫順序，同一個交易裡寫完。被同步換過
-  /// 編號的照新編號（[_current]）。
+  /// 拖動排序：整份規則照 [ids] 的先後寫順序，位置沒變的不寫，同一個
+  /// 交易裡寫完。被同步換過編號的照新編號（[_current]）。
   Future<void> updateOrders(List<int> ids) => transaction(() async {
-    for (final (index, id) in ids.indexed) {
-      await updateOrder(id, index);
-    }
+    final orders = await _orders();
+    final moved = _movedIds[attachedDatabase];
+    await batch((b) {
+      for (final (index, id) in ids.indexed) {
+        final current = orders.containsKey(id) ? id : moved?[id];
+        if (current == null || orders[current] == index) continue;
+        b.update(
+          replaceRules,
+          ReplaceRulesCompanion(order: Value(index)),
+          where: (t) => t.id.equals(current),
+        );
+      }
+    });
   });
 
   /// 置頂、置底（同 Legado）：順序號換到現有最小／最大的前後，其他規則的
