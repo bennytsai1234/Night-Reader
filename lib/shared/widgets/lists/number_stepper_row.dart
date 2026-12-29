@@ -83,9 +83,10 @@ class NumberStepperRow extends StatefulWidget
   /// 數值剛好是整數時不寫小數（18、18.5），而不是固定 [fractionDigits] 位。
   final bool trimZeroFraction;
 
-  /// 看得到的鈕離這一列上下緣多遠（列的內距加上鈕四周的點擊範圍）。
-  static const double controlInset =
-      _kRowPadding + (_kStepperTapTarget - _kStepperControlHeight) / 2;
+  /// 這一列裡 [height] 高的控件離列的上下緣多遠（列的內距加上控件上下的
+  /// 點擊範圍）。
+  static double insetOf(double height) =>
+      _kRowPadding + (_kStepperTapTarget - height) / 2;
 
   /// 標題與數值的字樣；骨架照同一份量高度。
   static final TextStyle _labelStyle = AppTextStyles.bodyBase.copyWith(

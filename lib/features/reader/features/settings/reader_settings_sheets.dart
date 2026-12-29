@@ -84,7 +84,7 @@ class _ReaderInterfaceSheetState extends State<_ReaderInterfaceSheet> {
               onTap: () => _openReadingSettings(context),
             ),
           ],
-        ),
+        ).withControls(),
       ],
     );
   }

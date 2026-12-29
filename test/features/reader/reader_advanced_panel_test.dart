@@ -62,6 +62,13 @@ void main() {
       findsNWidgets(3),
     );
     expect(find.text('取消'), findsNothing);
+    double pitch(String row, String next) =>
+        tester.getCenter(find.text(next)).dy -
+        tester.getCenter(find.text(row)).dy;
+    // 只有中間那張卡有打勾的列，三張卡的列距照樣一致。
+    final checked = pitch('重新分段', '反轉目錄');
+    expect(pitch('換源', '單章借源'), moreOrLessEquals(checked));
+    expect(pitch('書籍詳情', '閱讀偏好'), moreOrLessEquals(checked));
     final scroll = tester.state<ScrollableState>(
       find.descendant(of: sheet, matching: find.byType(Scrollable)).first,
     );
