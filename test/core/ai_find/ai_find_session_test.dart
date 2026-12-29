@@ -256,9 +256,20 @@ class _Ai {
   }
 }
 
+/// 只收每一輪開頭存的那份；同一輪後來補上用量的不收。
+void Function(String) _eachRound(List<String> saved) {
+  final rounds = <Object?>{};
+  return (text) {
+    final loop = (jsonDecode(text) as Map)['loop'] as Map;
+    if (rounds.add(loop['round'])) saved.add(text);
+  };
+}
+
 void main() {
   late Directory logs;
   final sessions = <AiFindSession>[];
+  setUp(() => AiAgentKnobs.debugResendDelay = Duration.zero);
+  tearDown(() => AiAgentKnobs.debugResendDelay = null);
   setUp(() => logs = Directory.systemTemp.createTempSync('ai-find-log'));
   tearDown(() async {
     // 紀錄一面做一面寫：等寫完再刪資料夾。
@@ -1593,7 +1604,7 @@ void main() {
         final find = session(library, ai);
         find.readChars = 1234;
         final saved = <String>[];
-        find.onCheckpoint = saved.add;
+        find.onCheckpoint = _eachRound(saved);
         await find.start();
 
         int count(String progress) =>
@@ -1725,7 +1736,7 @@ void main() {
           avoid: ['女頻', '後宮'],
         );
         final saved = <String>[];
-        full.onCheckpoint = saved.add;
+        full.onCheckpoint = _eachRound(saved);
         await full.start();
         expect(ai.seen.first[1].content, endsWith('# 不想看的\n女頻、後宮'));
         expect(full.outcome, AiFindOutcome.found);
@@ -1807,6 +1818,8 @@ void main() {
 
     for (final retryable in [true, false]) {
       test('服務中斷保留最後完整一輪、用量和對話標籤，繼續不重查（retryable=$retryable）', () async {
+        // 一時的錯補送過一次，兩次的用量都算。
+        final tries = retryable ? 2 : 1;
         final saved = <String>[];
         final seen = <String>[];
         final find = AiFindSession(
@@ -1843,14 +1856,15 @@ void main() {
         expect(next.conversationId, find.conversationId);
         expect(next.id, find.id);
         expect(next.rounds, hasLength(1));
-        expect(next.tokens, 1172);
+        expect(seen, hasLength(1 + tries));
+        expect(next.tokens, 1100 + 72 * tries);
         await next.start();
         expect(sent(ai.seen.single), seen.last);
         expect(next.interrupted, isFalse);
         expect(next.outcome, AiFindOutcome.found);
         expect(next.picks.map((pick) => pick.book.name), ['獵影人', '斬獸']);
-        expect(next.tokens, 2272);
-        expect(next.stats!.cached, 60);
+        expect(next.tokens, 2200 + 72 * tries);
+        expect(next.stats!.cached, 60 * tries);
       });
     }
 
@@ -1867,13 +1881,15 @@ void main() {
 
       final service = FakeClaude([
         claudeCall('a', 'search', {'keyword': '穿越'}),
-        ResponseBody(
-          interrupted(),
-          200,
-          headers: {
-            Headers.contentTypeHeader: ['text/event-stream'],
-          },
-        ),
+        // 補送的那次也斷。
+        for (var i = 0; i < 2; i++)
+          ResponseBody(
+            interrupted(),
+            200,
+            headers: {
+              Headers.contentTypeHeader: ['text/event-stream'],
+            },
+          ),
         claudeCall('b', 'submit', {
           'books': [
             {'book': 'b1', 'reason': '符合條件'},
@@ -1893,11 +1909,11 @@ void main() {
         ask: ask(service.client()),
       )..onCheckpoint = saved.add;
       await find.start();
-      expect(service.requests, hasLength(2));
+      expect(service.requests, hasLength(3));
       expect(find.isPaused, isTrue);
       expect(find.interrupted, isTrue);
       expect(find.record, isNull);
-      expect(find.tokens, 12 + 97 + 7);
+      expect(find.tokens, 12 + 2 * (97 + 7));
       expect(books.calls, hasLength(1));
       expect(saved, everyElement(isNot(contains(privateText))));
       expect(find.log.summary, isNot(contains(privateText)));
@@ -1914,13 +1930,13 @@ void main() {
       expect(next.tokens, find.tokens);
       expect(next.conversationId, find.conversationId);
       await next.start();
-      expect(service.requests, hasLength(3));
+      expect(service.requests, hasLength(4));
       expect(service.requests.last, service.requests[1]);
       expect(reopened.calls, isEmpty);
       expect(next.outcome, AiFindOutcome.found);
       expect(next.picks.single.book.name, books.results['穿越']!.first.name);
-      expect(next.tokens, 12 + 97 + 7 + 12);
-      expect(next.stats!.cached, 80);
+      expect(next.tokens, 12 + 2 * (97 + 7) + 12);
+      expect(next.stats!.cached, 160);
       expect(next.stats!.toolCalls, 2);
       expect(
         await (await next.log.file())!.readAsString(),
@@ -1944,7 +1960,7 @@ void main() {
         )..onCheckpoint = saved.add;
         await find.start();
         expect(find.interrupted, isTrue);
-        expect(asked, 3);
+        expect(asked, empty ? 3 : 4, reason: '斷線補送過一次');
 
         var retried = 0;
         final next = AiFindSession.restore(
@@ -2007,6 +2023,88 @@ void main() {
       expect(next.stats!.cached, 180);
       expect(next.outcome, AiFindOutcome.found);
       expect(next.picks.map((pick) => pick.book.name), ['獵影人', '斬獸']);
+    });
+
+    group('補送之前那次的用量', () {
+      Future<AiReply> Function(List<AiMessage>, CancelToken) flaky(
+        List<String> seen,
+      ) => (messages, _) async {
+        seen.add(sent(messages));
+        return switch (seen.length) {
+          1 => script().first,
+          2 => throw const AiServiceException(
+            '忙',
+            retryable: true,
+            usage: (prompt: 70, cached: 60, completion: 2, reasoning: 0),
+          ),
+          _ => AiReply(
+            content: '',
+            toolCalls: script().last.toolCalls,
+            usage: (prompt: 80, cached: 50, completion: 3, reasoning: 0),
+          ),
+        };
+      };
+
+      test('補送成功時兩次各算一次，算在同一輪', () async {
+        final seen = <String>[];
+        final find = session(
+          library(),
+          _Ai([]),
+          depth: AiFindDepth.quick,
+          ask: flaky(seen),
+        );
+        await find.start();
+        expect(find.outcome, AiFindOutcome.found);
+        expect(seen, hasLength(3));
+        expect(seen[2], seen[1]);
+        expect(find.rounds, hasLength(2));
+        expect(find.tokens, 1100 + 155);
+        expect(find.stats!.cached, 110);
+        expect(
+          find.rounds.map((round) => round.state),
+          everyElement(AiRepairStepState.done),
+        );
+        final log = await (await find.log.file())!.readAsString();
+        expect(log, contains('補送一次'));
+      });
+
+      for (final act in ['pause', 'stop']) {
+        test('等著補送時按下（$act）：馬上停、不再送，花掉的已經存下', () async {
+          AiAgentKnobs.debugResendDelay = const Duration(minutes: 1);
+          final seen = <String>[];
+          final saved = <String>[];
+          final find = session(
+            library(),
+            _Ai([]),
+            depth: AiFindDepth.quick,
+            ask: flaky(seen),
+          );
+          find.onCheckpoint = (text) {
+            saved.add(text);
+            // 兩輪的開頭、第一輪花掉的，第四份是等著補送。
+            if (saved.length == 4) {
+              Future<void>.microtask(act == 'pause' ? find.pause : find.stop);
+            }
+          };
+          await find.start().timeout(const Duration(seconds: 5));
+          expect(seen, hasLength(2));
+          expect(find.isPaused, act == 'pause');
+          final loop = (jsonDecode(saved.last) as Map)['loop'] as Map;
+          expect((loop['stats'] as Map)['cached'], 60);
+          final next = AiFindSession.restore(
+            saved.last,
+            library: library(),
+            ask: _Ai([script().last]).call,
+            log: find.log,
+          );
+          sessions.add(next);
+          expect(next.tokens, 1172);
+          expect(next.rounds, hasLength(1));
+          await next.start();
+          expect(next.outcome, AiFindOutcome.found);
+          expect(next.stats!.cached, 60);
+        });
+      }
     });
 
     test('卡住而中斷後繼續：卡住的次數重新數，再卡一次不會又停下', () async {
@@ -2169,7 +2267,7 @@ void main() {
         _Ai([
           _calls([('shelf', {})]),
         ]),
-      )..onCheckpoint = saved.add;
+      )..onCheckpoint = _eachRound(saved);
       await find.start();
       final ai = _Ai([]);
       final next = AiFindSession.restore(
@@ -2291,7 +2389,7 @@ void main() {
       final ai = _Ai([withData]);
       final full = session(library(), ai);
       final saved = <String>[];
-      full.onCheckpoint = saved.add;
+      full.onCheckpoint = _eachRound(saved);
       await full.start();
 
       // 第 2 輪開頭存的那份，對話裡有第 1 輪帶著服務資料的回覆。
@@ -2331,7 +2429,7 @@ void main() {
       ]);
       final find = session(lib, ai);
       final saved = <String>[];
-      find.onCheckpoint = saved.add;
+      find.onCheckpoint = _eachRound(saved);
       final running = find.start();
       await pumpEventQueue();
       find.pause();
@@ -2344,11 +2442,52 @@ void main() {
       expect(saved, hasLength(1), reason: '第一輪開頭就存了');
     });
 
+    test('搜尋途中暫停：這一輪花掉的已經存下，接續重問這一輪只再加新的', () async {
+      const usage = (prompt: 70, cached: 60, completion: 2, reasoning: 0);
+      final lib = _Library({})..searchGate = Completer<void>();
+      var saved = '';
+      final find = session(
+        lib,
+        _Ai([]),
+        ask: (_, _) async => AiReply(
+          content: '',
+          toolCalls: _calls([
+            ('search', {'keyword': '穿越'}),
+          ]).toolCalls,
+          usage: usage,
+        ),
+      )..onCheckpoint = (text) => saved = text;
+      final running = find.start();
+      await pumpEventQueue();
+      find.pause();
+      await running.timeout(const Duration(seconds: 5));
+      final progress = jsonDecode(saved) as Map;
+      expect(find.tokens, 72);
+      expect(progress['tokens'], 72);
+      expect(progress['rounds'], isEmpty, reason: '做到一半的這輪不留');
+      expect(((progress['loop'] as Map)['stats'] as Map)['prompt'], 70);
+
+      final next = AiFindSession.restore(
+        saved,
+        library: _Library({}),
+        ask: (_, _) async => throw const AiServiceException(
+          '額度用完',
+          usage: (prompt: 10, cached: 0, completion: 1, reasoning: 0),
+        ),
+        log: find.log,
+      )..onCheckpoint = (text) => saved = text;
+      sessions.add(next);
+      await next.start();
+      final again = jsonDecode(saved) as Map;
+      expect(again['tokens'], 83);
+      expect(((again['loop'] as Map)['stats'] as Map)['prompt'], 80);
+    });
+
     test('ending a paused find records it as ended', () async {
       final ai = _Ai(script());
       final find = session(library(), ai);
       final saved = <String>[];
-      find.onCheckpoint = saved.add;
+      find.onCheckpoint = _eachRound(saved);
       await find.start();
       final paused = AiFindSession.restore(
         saved[2],

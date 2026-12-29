@@ -17,9 +17,9 @@ import 'ai_chat_client.dart';
 /// - 執行中只回事實：結果後面附上跑的狀態（同樣的參數第幾次、剩幾輪），
 ///   不附指示。每個呼叫都有一句工具結果（參數讀不懂的也回哪裡不對）；這輪
 ///   沒有呼叫工具時才另發一句。
-/// - 卡住（[AiStalled]）：同一段對話原封不動重送；連續卡住
-///   [AiAgentKnobs.stallLimit] 次就整件重跑。
-/// - 失控（[AiRunaway]）、可重試的服務錯誤、未收斂：整件用全新的對話與工具
+/// - 卡住（[AiStalled]）與一時的服務錯誤：同一輪、同一段對話原封不動補送
+///   一次（[AiServiceException.resendWait]），還是不行就整件重跑。
+/// - 失控（[AiRunaway]）、補送後還是不行、未收斂：整件用全新的對話與工具
 ///   狀態重跑，含第一次最多 [AiAgentKnobs.attempts] 次，仍不行是
 ///   [AgentEndKind.unconfirmed]。
 /// - 每件都有結果：完成、無法確認、取消，或服務出了重跑也不會好的錯
@@ -66,6 +66,15 @@ abstract class AgentTask<C> {
   /// 是這輪要送出的全部對話。
   void roundStarted(int attempt, int round, List<AiMessage> messages) {}
 
+  /// 這一輪問到一時的錯，等 [wait] 之後補送一次：[record] 是剛才失敗的
+  /// 那次。補送的結果才叫 [roundEnded]。
+  void resending(AgentRoundRecord record, Duration wait) {}
+
+  /// 剛叫過 [resending] 或 [roundEnded]，[stats] 已經算進那一次：可以接著做的
+  /// 任務把用量補進最近一次 [checkpoint] 存的那份
+  /// （[AgentCheckpoint.afterInterruption]），其他照這一輪開頭的樣子。
+  void spent(AgentStats stats) {}
+
   /// 一輪問完：成功時有 [reply]，沒有時 [error] 說出了什麼事。
   void roundEnded(AgentRoundRecord record) {}
 
@@ -90,7 +99,6 @@ final class AgentCheckpoint {
     required this.noCommand,
     required this.badCommand,
     required this.rejections,
-    required this.stalls,
     required this.calls,
     required this.lastResult,
     required this.stats,
@@ -105,7 +113,6 @@ final class AgentCheckpoint {
   final int noCommand;
   final int badCommand;
   final int rejections;
-  final int stalls;
 
   /// 同樣的工具與參數各叫了幾次（[AiAgentKnobs.sameCallLimit]）。
   final Map<String, int> calls;
@@ -125,7 +132,6 @@ final class AgentCheckpoint {
     noCommand: noCommand,
     badCommand: badCommand,
     rejections: rejections,
-    stalls: stalls,
     calls: calls,
     lastResult: lastResult,
     stats: stats,
@@ -153,24 +159,29 @@ final class AgentCheckpoint {
     'noCommand': noCommand,
     'badCommand': badCommand,
     'rejections': rejections,
-    'stalls': stalls,
+    // 舊版讀回來時要有。
+    'stalls': 0,
     'calls': calls,
     'lastResult': lastResult,
     'stats': stats,
   };
 
-  /// 服務中斷時，從問這一輪之前的進度接續。卡住次數重新算，補上最後一次
-  /// 詢問的用量。不要整份覆寫統計，重試原因可能含服務回傳的帳戶資訊。
-  static void afterInterruption(Map<String, Object?> loop, AgentStats spent) {
-    loop['stalls'] = 0;
-    final usage = loop['stats']! as Map<String, Object?>;
-    usage.addAll({
-      'prompt': spent.prompt,
-      'cached': spent.cached,
-      'completion': spent.completion,
-      'reasoning': spent.reasoning,
-    });
-  }
+  /// 服務中斷時，從問這一輪之前的進度（[toJson] 的樣子）接續，補上這一輪
+  /// 問了卻沒有結果的用量。不要整份覆寫統計，重試原因可能含服務回傳的帳戶
+  /// 資訊。
+  static void afterInterruption(Map<String, Object?> loop, AgentStats spent) =>
+      _spend(loop['stats']! as Map<String, Object?>, spent);
+
+  /// 同 [afterInterruption]，補進還沒存的這一份。
+  void spend(AgentStats spent) => _spend(stats, spent);
+
+  static void _spend(Map<String, Object?> usage, AgentStats spent) =>
+      usage.addAll({
+        'prompt': spent.prompt,
+        'cached': spent.cached,
+        'completion': spent.completion,
+        'reasoning': spent.reasoning,
+      });
 
   /// 讀回 [toJson] 存的；格式不對時丟 [FormatException]。
   factory AgentCheckpoint.fromJson(Map<String, Object?> json) {
@@ -188,7 +199,6 @@ final class AgentCheckpoint {
       noCommand: read<int>('noCommand'),
       badCommand: read<int>('badCommand'),
       rejections: read<int>('rejections'),
-      stalls: read<int>('stalls'),
       calls: read<Map<String, Object?>>('calls')
           .map((key, value) => MapEntry(key, value is int ? value : 0)),
       lastResult: read<Map<String, Object?>>('lastResult')
@@ -412,6 +422,11 @@ String agentRoundText(AgentRoundRecord record) {
       '（思考 ${tokens(usage.reasoning)}）';
 }
 
+/// 等 [wait] 之後補送一次時寫進紀錄的那行。
+String agentResendText(Duration wait) =>
+    'AI 服務暫時出錯，${wait == Duration.zero ? '馬上' : '等 ${wait.inSeconds} 秒'}'
+    '補送一次（這一輪只補這一次）';
+
 /// AI 這輪回的話讀出來的樣子。
 sealed class AgentParse<C> {
   const AgentParse();
@@ -495,7 +510,11 @@ final class AgentEnd {
     this.reason,
     this.stats, {
     this.serviceInterrupted = false,
+    this.retryAt,
   });
+
+  /// 服務要求等很久而停下時，最早可以再送的時間。
+  final DateTime? retryAt;
 
   /// 服務出錯而中斷，可以保留上一輪的進度。工具不收斂與使用者停止不算。
   final bool serviceInterrupted;
@@ -520,6 +539,9 @@ final class AgentStats {
   int cached = 0;
   int completion = 0;
   int reasoning = 0;
+
+  /// 這次打開後真的送給 AI 幾次；不寫進存檔。
+  int sent = 0;
   Duration model = Duration.zero;
   Duration tools = Duration.zero;
   final Stopwatch _clock = Stopwatch()..start();
@@ -601,7 +623,7 @@ typedef AgentAsk = Future<AiReply> Function(
 /// 跑一件：照 [AgentTask] 開場，一輪一輪問 [ask]，直到有結果。
 /// [cancelToken] 取消時是 [AgentEndKind.cancelled]。[attempts] 是含第一次
 /// 最多跑幾次。給了 [resume] 是從暫停前存的那一刻接著跑（任務自己的狀態
-/// 由任務先讀回來），不再開場。
+/// 由任務先讀回來），不再開場。[gate] 是和別件共用的送出時間。
 Future<AgentEnd> runAgent<C>(
   AgentTask<C> task, {
   required AgentAsk ask,
@@ -609,7 +631,93 @@ Future<AgentEnd> runAgent<C>(
   int attempts = AiAgentKnobs.attempts,
   AgentCheckpoint? resume,
   void Function(List<AiMessage> messages)? onAccepted,
+  AiSendGate? gate,
 }) async {
+  final own = gate == null ? AiSendGate() : null;
+  try {
+    return await _run(
+      task,
+      ask,
+      cancelToken,
+      attempts,
+      resume,
+      onAccepted,
+      gate ?? own!,
+    );
+  } finally {
+    own?.close();
+  }
+}
+
+/// 最早可以再送給 AI 服務的時間。整批修書源共用一個：服務要求其中一個等時，
+/// 其他的也等到那時才送。要等超過 [AiAgentKnobs.resendWaitLimit] 的不排隊等，
+/// 那之前要送的直接停下（[held]）。
+final class AiSendGate {
+  AiSendGate({this._now = DateTime.now});
+
+  final DateTime Function() _now;
+  final Set<Timer> _waits = {};
+  Completer<void>? _open;
+  DateTime? _heldUntil;
+
+  /// 服務要求等很久、還沒到時，最早可以送的時間；可以送時是 null。
+  DateTime? get heldUntil =>
+      _heldUntil?.isAfter(_now()) ?? false ? _heldUntil : null;
+
+  /// 服務要求等很久、還沒到時，說明要等多久；可以送時是 null。
+  String? get held {
+    final left = _heldUntil?.difference(_now());
+    if (left == null || left <= Duration.zero) return null;
+    return 'AI 服務要求約 ${(left.inSeconds / 60).ceil()} 分鐘後再試，這次先不送出';
+  }
+
+  /// 從現在起 [wait] 之內都不送；已經要等更久的照舊。
+  void postpone(Duration wait) {
+    if (wait <= Duration.zero) return;
+    if (wait > AiAgentKnobs.resendWaitLimit) {
+      final until = _now().add(wait);
+      if (_heldUntil?.isBefore(until) ?? true) _heldUntil = until;
+      return;
+    }
+    late final Timer timer;
+    timer = Timer(wait, () {
+      _waits.remove(timer);
+      if (_waits.isEmpty) _release();
+    });
+    _waits.add(timer);
+  }
+
+  /// 可以送了才回來；[cancelToken] 取消時馬上回來。
+  Future<void> ready(CancelToken cancelToken) async {
+    while (_waits.isNotEmpty && !cancelToken.isCancelled) {
+      final open = _open ??= Completer<void>();
+      await Future.any<void>([open.future, cancelToken.whenCancel]);
+    }
+  }
+
+  void close() {
+    for (final timer in _waits) {
+      timer.cancel();
+    }
+    _waits.clear();
+    _release();
+  }
+
+  void _release() {
+    _open?.complete();
+    _open = null;
+  }
+}
+
+Future<AgentEnd> _run<C>(
+  AgentTask<C> task,
+  AgentAsk ask,
+  CancelToken cancelToken,
+  int attempts,
+  AgentCheckpoint? resume,
+  void Function(List<AiMessage> messages)? onAccepted,
+  AiSendGate gate,
+) async {
   final stats = AgentStats();
   if (resume != null) stats.restore(resume.stats);
 
@@ -624,6 +732,7 @@ Future<AgentEnd> runAgent<C>(
       cancelToken,
       from,
       onAccepted,
+      gate,
     );
     from = null;
     switch (why) {
@@ -633,6 +742,7 @@ Future<AgentEnd> runAgent<C>(
           reason,
           stats,
           serviceInterrupted: why.serviceInterrupted,
+          retryAt: gate.heldUntil,
         );
       case _Retry(:final reason):
         stats.restarts.add(reason);
@@ -642,6 +752,7 @@ Future<AgentEnd> runAgent<C>(
             attempt == 1 ? '沒有結果：$reason' : '跑了 $attempt 次都沒有結果，最後一次：$reason',
             stats,
             serviceInterrupted: why.serviceInterrupted,
+            retryAt: gate.heldUntil,
           );
         }
         task.restart(attempt + 1, reason);
@@ -674,6 +785,7 @@ Future<_AttemptEnd> _attempt<C>(
   CancelToken cancelToken,
   AgentCheckpoint? resume,
   void Function(List<AiMessage> messages)? onAccepted,
+  AiSendGate gate,
 ) async {
   var messages = resume != null
       ? [...resume.messages]
@@ -688,7 +800,6 @@ Future<_AttemptEnd> _attempt<C>(
   var emptyReplies = 0;
   var badCommand = resume?.badCommand ?? 0;
   var rejections = resume?.rejections ?? 0;
-  var stalls = resume?.stalls ?? 0;
   var calls = <String, int>{...?resume?.calls};
   var lastResult = <String, String>{...?resume?.lastResult};
   // 先前的對話已經遮過哪些秘密。讀回來的對話是上一次遮的，全部重看一次。
@@ -711,18 +822,22 @@ Future<_AttemptEnd> _attempt<C>(
     task.factAdded(line);
   }
 
+  /// 送出與存檔前，新認出的秘密在先前的對話裡也遮掉；沒有新的就不重組。
+  void hideLearned() {
+    final learned = task.secrets.difference(hidden);
+    if (learned.isEmpty) return;
+    hidden.addAll(learned);
+    messages = hideSecretsInMessages(messages, learned);
+    calls = _hideInMap(calls, learned);
+    lastResult = _hideInMap(lastResult, learned);
+  }
+
   while (true) {
     if (cancelToken.isCancelled) return cancelled;
     if (round >= AiAgentKnobs.maxRounds) {
       return _Retry('用完 ${AiAgentKnobs.maxRounds} 輪還沒交出');
     }
-    final learned = task.secrets.difference(hidden);
-    if (learned.isNotEmpty) {
-      hidden.addAll(learned);
-      messages = hideSecretsInMessages(messages, learned);
-      calls = _hideInMap(calls, learned);
-      lastResult = _hideInMap(lastResult, learned);
-    }
+    hideLearned();
     final completed = round;
     final completedTotal = stats.rounds;
     void save() => task.checkpoint(
@@ -733,7 +848,6 @@ Future<_AttemptEnd> _attempt<C>(
         noCommand: noCommand,
         badCommand: badCommand,
         rejections: rejections,
-        stalls: stalls,
         calls: Map.unmodifiable(calls),
         lastResult: Map.unmodifiable(lastResult),
         stats: stats.toMap()..['rounds'] = completedTotal,
@@ -751,8 +865,10 @@ Future<_AttemptEnd> _attempt<C>(
           m.reasoning.length +
           m.toolCalls.fold(0, (n, call) => n + call.arguments.length),
     );
-    final watch = Stopwatch()..start();
-    void record({
+    var stalled = 0;
+    var mismatched = false;
+    final watch = Stopwatch();
+    AgentRoundRecord record({
       AiReply? reply,
       AiServiceException? failure,
       AiUsage? cancelledUsage,
@@ -761,7 +877,7 @@ Future<_AttemptEnd> _attempt<C>(
       stats.model += watch.elapsed;
       final usage = reply?.usage ?? failure?.usage ?? cancelledUsage;
       if (usage != null) stats.add(usage);
-      task.roundEnded((
+      return (
         sentMessages: messages.length,
         sentChars: sentChars,
         reply: cancelToken.isCancelled ? null : reply,
@@ -769,45 +885,86 @@ Future<_AttemptEnd> _attempt<C>(
         estimated: usage != null && (failure?.estimated ?? false),
         elapsed: watch.elapsed,
         error: cancelToken.isCancelled ? '已停止' : error ?? failure?.message,
-      ));
+      );
     }
 
-    void rememberMismatch(AiServiceException error) {
-      if (error.usage != null) {
-        record(failure: error);
-        watch.reset();
-      }
-      // 接續時會重寫開場。把選項留在原來的回覆，不把這一輪當成已完成。
+    /// 這一輪的用量存回開頭那份：等補送、跑工具時暫停或關掉夜讀也算得到。
+    /// 對話多了要記的選項時整份重存。
+    void spent() {
+      if (!mismatched) return task.spent(stats);
+      mismatched = false;
+      save();
+    }
+
+    void ended(AgentRoundRecord record) {
+      task.roundEnded(record);
+      spent();
+    }
+
+    /// Claude 說思考對不上：當下就記在對話裡，補送沒成、重開後第一次送也記得。
+    /// 接續時會重寫開場，所以記在原來的回覆，不把這一輪當成已完成。
+    void rememberMismatch() {
       final i = messages.lastIndexWhere((m) => m.role == 'assistant');
       if (i < 0) return;
       messages[i] = messages[i].droppingMismatchedThinking;
-      save();
+      mismatched = true;
+    }
+
+    /// 送一次。等可以送的時間不算問 AI 的時間，也不算沒有回應。
+    Future<AiReply> send() async {
+      watch
+        ..stop()
+        ..reset();
+      await gate.ready(cancelToken);
+      if (cancelToken.isCancelled) {
+        throw DioException.requestCancelled(
+          requestOptions: RequestOptions(),
+          reason: '已停止',
+        );
+      }
+      if (gate.held case final why?) throw AiServiceHeld(why);
+      // 等的這段時間（或別件工作）可能又認出新的秘密。
+      hideLearned();
+      stats.sent++;
+      watch.start();
+      try {
+        return await ask(AiAgentMessages(messages), cancelToken);
+      } on AiServiceException catch (error) {
+        if (error is AiStalled) {
+          stalled++;
+          stats.stalls++;
+        }
+        if (error is AiThinkingMismatch) rememberMismatch();
+        if (error.resendWait ?? error.retryAfter case final wait?) {
+          gate.postpone(wait);
+        }
+        rethrow;
+      }
+    }
+
+    /// 這一輪問到一時的錯時，同一段對話補送一次，不管是哪一種錯。
+    Future<AiReply> askOnce() async {
+      try {
+        return await send();
+      } on AiServiceException catch (error) {
+        final wait = error.resendWait;
+        if (wait == null || cancelToken.isCancelled) rethrow;
+        task.resending(record(failure: error), wait);
+        spent();
+        return send();
+      }
     }
 
     final AiReply reply;
     try {
-      reply = await ask(
-        AiAgentMessages(messages, rememberMismatch),
-        cancelToken,
-      );
-    } on AiStalled catch (error) {
-      record(failure: error);
-      if (cancelToken.isCancelled) return cancelled;
-      stats.stalls++;
-      if (++stalls >= AiAgentKnobs.stallLimit) {
-        return _Retry(
-          '連續卡住 $stalls 次：${error.message}',
-          serviceInterrupted: true,
-        );
-      }
-      continue;
+      reply = await askOnce();
     } on AiRunaway catch (error) {
-      record(failure: error, error: '${error.message}\n${error.tail}');
+      ended(record(failure: error, error: '${error.message}\n${error.tail}'));
       if (cancelToken.isCancelled) return cancelled;
       return _Retry(error.message);
     } on AiEmptyReply catch (error) {
       // 空白的回覆不放進對話，同一段對話再問一次。
-      record(failure: error);
+      ended(record(failure: error));
       if (cancelToken.isCancelled) return cancelled;
       stats.noCommands++;
       emptyReplies++;
@@ -816,10 +973,13 @@ Future<_AttemptEnd> _attempt<C>(
       }
       continue;
     } on AiServiceException catch (error) {
-      record(failure: error);
+      ended(record(failure: error));
       if (cancelToken.isCancelled) return cancelled;
-      if (error.retryable) {
-        return _Retry(error.message, serviceInterrupted: true);
+      if (error.retryable && error is! AiServiceHeld) {
+        return _Retry(
+          '${stalled > 1 ? '連續卡住 $stalled 次：' : ''}${error.message}',
+          serviceInterrupted: true,
+        );
       }
       return _Finished(
         AgentEndKind.failed,
@@ -828,17 +988,18 @@ Future<_AttemptEnd> _attempt<C>(
       );
     } on DioException catch (error) {
       if (cancelToken.isCancelled || CancelToken.isCancel(error)) {
-        record(
-          cancelledUsage: error is AiCallCancelled ? error.usage : null,
-          error: '已停止',
+        ended(
+          record(
+            cancelledUsage: error is AiCallCancelled ? error.usage : null,
+            error: '已停止',
+          ),
         );
         return cancelled;
       }
-      record(error: '$error');
+      ended(record(error: '$error'));
       return _Retry('連不上 AI 服務：${error.message}', serviceInterrupted: true);
     }
-    record(reply: reply);
-    stalls = 0;
+    ended(record(reply: reply));
     if (cancelToken.isCancelled) return cancelled;
     final parsed = [for (final call in reply.toolCalls) task.parse(call)];
     // 一則回覆最多執行幾個：後面的每一個都回一句沒有執行（服務要求每個呼叫
