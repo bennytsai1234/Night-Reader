@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
@@ -12,9 +13,15 @@ import 'package:night_reader/core/ai_repair/ai_repair_session.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_apply.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_step.dart';
 import 'package:night_reader/core/ai_repair/source_probe.dart';
+import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/core/network/interceptors/lenient_cookie_manager.dart';
+import 'package:night_reader/core/network/request_log.dart';
+import 'package:night_reader/core/network/secret_text.dart';
+import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/source_check/source_check_isolate.dart';
 import 'package:night_reader/core/source_check/source_checker.dart';
+import 'package:night_reader/core/utils/cache_manager.dart';
 
 import '../../support/fake_ai.dart';
 
@@ -137,6 +144,38 @@ final _submitTested = jsonEncode({
   'note': '正文在 div.txt',
 });
 
+/// 沒有開啟 Cookie 儲存，網站在同一頁又印出剛發的值。
+class _EchoCheckService extends BookSourceService {
+  _EchoCheckService(this.prefix);
+  final String prefix;
+  static const value = 'FAKECHECK-test-value';
+
+  @override
+  Future<List<SearchBook>> searchBooks(
+    BookSource source,
+    String key, {
+    int page = 1,
+    bool Function(String, String)? filter,
+    bool Function(int)? shouldBreak,
+    CancelToken? cancelToken,
+  }) async {
+    final response = Response<String>(
+      requestOptions: RequestOptions(
+        path: '${source.bookSourceUrl}/',
+        extra: LenientCookieManager.sourceExtra(false),
+      ),
+      statusCode: 200,
+      data: '$prefix$value',
+      headers: Headers.fromMap({
+        'set-cookie': ['sid=$value; Path=/'],
+      }),
+    );
+    await LenientCookieManager(CookieJar()).saveCookies(response);
+    recordResponse(response);
+    return [];
+  }
+}
+
 void main() {
   late AiRepairBackups backups;
   late List<BookSource> applied;
@@ -227,6 +266,126 @@ void main() {
       backups: backups,
     );
   }
+
+  test('舊校驗只剩登入值前半段，開場與剪貼簿仍保留失效分類和新校驗', () async {
+    const old = '先前的診斷 fake-old-part…';
+    final original = _source('https://site.example')
+      ..addHealthGroups(_contentBroken)
+      ..addErrorComment(old);
+    final copied = <String>[];
+    for (final clipboard in [false, true]) {
+      final s = session(
+        [original],
+        replies: [
+          jsonEncode({
+            'action': 'give_up',
+            'why': 'site_broken',
+            'reason': '測試',
+          }),
+        ],
+        clipboard: clipboard,
+        copied: copied,
+      );
+      addTearDown(s.dispose);
+      await s.start();
+      final opening = clipboard ? copied.single : asked.first.last.content;
+      expect(opening, contains('上一次校驗的結論：正文失效'));
+      expect(opening, contains('正文為空'));
+      expect(opening, isNot(contains('fake-old-part')));
+      expect(original.errorComment, old);
+      s.stop();
+    }
+  });
+
+  test('書源校驗出錯，步驟、說明和摘要不留臨時登入值', () async {
+    const secret = 'fake-temporary-value';
+    final s = session(
+      [_source('https://site.example')],
+      replies: const [],
+      check: (_) {
+        noteSecrets([secret]);
+        throw StateError('校驗出錯 $secret');
+      },
+    );
+    await s.start();
+    expect(s.job.outcome, AiRepairOutcome.failed);
+    expect(s.job.explanation, isNot(contains(secret)));
+    expect(
+      s.job.steps.map((step) => step.detail),
+      everyElement(isNot(contains(secret))),
+    );
+    expect(s.log.summary, isNot(contains(secret)));
+  });
+
+  test('貼回書源帶有新的 Cookie，校驗照用但摘要和完整紀錄都先遮', () async {
+    const url = 'https://paste.example';
+    const secret = 'fake-pasted-session';
+    final logs = Directory.systemTemp.createTempSync('pasted-source');
+    addTearDown(() => logs.deleteSync(recursive: true));
+    final s = session(
+      [_source(url)],
+      replies: const [],
+      clipboard: true,
+      logs: logs,
+    );
+    addTearDown(s.dispose);
+    await s.start();
+    await s.submitPaste(
+      jsonEncode({
+        'bookSourceUrl': url,
+        'header': jsonEncode({
+          'Cookie': 'a=fake-other; sid=$secret',
+          'User-Agent': 'ordinary-browser',
+          'proxy': 'http://proxy.example:8888@fake-account@fake-proxy-value',
+        }),
+        'ruleContent': {'content': 'class.txt@text'},
+      }),
+    );
+    expect(s.job.outcome, AiRepairOutcome.repaired);
+    expect(applied.single.header, contains(secret));
+    expect(applied.single.header, isNot(contains('fake-proxy-value')));
+    final full = await (await s.log.file())!.readAsString();
+    for (final output in [s.log.summary, full]) {
+      expect(output, contains('貼回的書源'));
+      expect(output, isNot(contains(secret)));
+      expect(output, isNot(contains('fake-proxy-value')));
+      expect(output, contains('ordinary-browser'));
+      expect(output, contains(hiddenSecret));
+    }
+  });
+
+  test('還在複製時結束，不再等貼回或留下這次的草稿', () async {
+    final copying = Completer<void>();
+    final copied = Completer<void>();
+    late String draftKey;
+    final s = AiRepairSession(
+      source: _source('https://site.example'),
+      service: null,
+      check: (source, _) async {
+        draftKey = source.variableCacheKey;
+        await source.setVariable('fake-clipboard-value');
+        return _checked(source);
+      },
+      probe: (source, _, {start}) async => _probe(source),
+      secrets: (_) async => {'fake-clipboard-value'},
+      copy: (_) async {
+        copying.complete();
+        await copied.future;
+      },
+    );
+    addTearDown(s.dispose);
+    final running = s.start();
+    await copying.future;
+    final stored = await CacheManager().get(draftKey);
+    s.stop();
+    copied.complete();
+    await running;
+    expect(s.isFinished, isTrue);
+    expect(s.job.awaitingPaste, isFalse);
+    expect(s.job.steps.last.title, isNot('已複製給 AI'));
+    expect(stored, 'fake-clipboard-value');
+    expect(await CacheManager().get(draftKey), isNull);
+  });
 
   test('助手交接時，這次的描述和原本的校驗結果都會帶入修復', () async {
     final task = session(
@@ -1003,6 +1162,79 @@ void main() {
       expect(full, isNot(contains(fresh)));
       expect(s.log.summary, isNot(contains(fresh)));
     });
+  });
+
+  for (final padding in [0, 151]) {
+    test('整批沿用校驗時，回應第 ${padding + 1} 字起的短暫 Cookie 已遮掉', () async {
+      final original = _source('https://site.example');
+      final result = await SourceChecker(
+        source: BookSource.fromJson(original.toJson()),
+        config: const IsolateCheckConfig(
+          keyword: '測試',
+          timeoutSeconds: 3,
+          checkSearch: true,
+          checkDiscovery: false,
+          checkInfo: false,
+          checkCategory: false,
+          checkContent: false,
+        ),
+        service: _EchoCheckService('x' * padding),
+        networkCheck: () async => true,
+      ).run();
+      final logs = Directory.systemTemp.createTempSync('prior-check');
+      addTearDown(() => logs.deleteSync(recursive: true));
+      final s = session(
+        [original],
+        logs: logs,
+        replies: [_command('test'), _submitTested],
+        priorCheck: (result: result),
+        secrets: (_) async => padding == 0 ? {} : {_EchoCheckService.value},
+      );
+      addTearDown(s.dispose);
+      await s.start();
+      final full = await (await s.log.file())!.readAsString();
+      final texts = [
+        result.diagnostics.single,
+        asked.first.last.content,
+        s.log.summary,
+        full,
+      ];
+      expect(texts, everyElement(isNot(contains('FAKECHECK'))));
+      expect(texts, everyElement(contains(aiRepairRedacted)));
+      expect(jsonEncode(result.toMap()), isNot(contains('FAKECHECK')));
+      expect(s.log.summary, contains('沿用整批修復剛才的校驗'));
+    });
+  }
+
+  test('a login header a rule writes and overwrites at once is hidden: '
+      'reading it again no longer finds it', () async {
+    const gone = 'gone-secret-123';
+    final logs = Directory.systemTemp.createTempSync('ai-repair-log');
+    addTearDown(() => logs.deleteSync(recursive: true));
+    final source = _source('https://login-gone.example');
+    addTearDown(source.removeLoginHeader);
+    final s = session(
+      [source],
+      replies: [
+        jsonEncode({'action': 'fetch', 'url': '/next'}),
+        jsonEncode({'action': 'give_up', 'why': 'site_broken', 'reason': '測試'}),
+      ],
+      logs: logs,
+      secrets: aiRepairSecretsOf,
+      fetchLines: (url) {
+        unawaited(source.putLoginHeader(jsonEncode({'X-Login': gone})));
+        unawaited(source.putLoginHeader(jsonEncode({'X-Login': 'other-1'})));
+        return ['$url 標頭：X-Login: $gone', '  ← $url 200：<p>下一頁</p>'];
+      },
+    );
+
+    await s.start();
+
+    expect(asked[1].last.content, isNot(contains(gone)));
+    expect(asked[1].last.content, contains('«已遮蔽»'));
+    final full = (await s.log.file())!.readAsStringSync();
+    expect(full, isNot(contains(gone)));
+    expect(s.log.summary, isNot(contains(gone)));
   });
 
   test('an AI going in circles stops as not finished, not as unfixable, with '

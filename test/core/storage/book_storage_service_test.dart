@@ -585,12 +585,6 @@ class _JoinWhileStopping extends Fake implements DownloadService {
     );
     return _Lease(this, book.bookUrl);
   }
-
-  @override
-  Future<void> retireBook(String bookUrl) async {
-    await quiesceForSourceSwitch(Book(bookUrl: bookUrl));
-    await db.downloadDao.deleteByUrl(bookUrl);
-  }
 }
 
 class _Lease implements SourceSwitchOperationLease {

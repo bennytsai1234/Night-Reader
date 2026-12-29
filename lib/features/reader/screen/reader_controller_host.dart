@@ -259,6 +259,7 @@ class ReaderControllerHost {
   void _onTtsChanged() {
     final playing = tts?.isPlaying ?? false;
     if (playing && !_ttsWasPlaying) autoPage?.stop();
+    if (!playing && _ttsWasPlaying) traceRecorder.saveHeard();
     _ttsWasPlaying = playing;
     traceRecorder.wake();
     _onChanged();
@@ -307,6 +308,7 @@ class ReaderControllerHost {
       runtime: nextRuntime,
       followsReading: () => settings.ttsFollow,
       onSentenceFinished: traceRecorder.heard,
+      waitForHeard: () => readTrace.pendingWrites,
     )..addListener(_onTtsChanged);
     final nextAutoPage = ReaderAutoPageController(
       runtime: nextRuntime,
@@ -524,6 +526,11 @@ class ReaderControllerHost {
     return runtime?.flushProgress();
   }
 
+  /// 換源：看過的地方與原處先寫完，[commit] 換成了就歸 [to] 的書名、作者，
+  /// 沒換成照舊。
+  Future<void> moveRecordsTo(Book to, Future<void> Function() commit) =>
+      readTrace.moveTo(to, () => returnPlace.handOver(commit));
+
   /// 這本書要換目錄了（改編碼）：舊閱讀器停止存正文與寫進度，關掉時也不再
   /// 寫回。呼叫前先 [flushProgress] 存好最後一次。
   void retire() {
@@ -588,6 +595,7 @@ class ReaderControllerHost {
     _lifecycleListener.dispose();
     traceRecorder.dispose();
     readTrace.dispose();
+    unawaited(returnPlace.flush());
     settings.removeListener(_onSettingsChanged);
     menu.controlsVisible.removeListener(_onMenuChanged);
     _chapterPanelShown?.removeListener(_onChapterPanelShown);

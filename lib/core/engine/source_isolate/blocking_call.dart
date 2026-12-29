@@ -60,6 +60,8 @@ abstract final class BlockingCall {
     } finally {
       budget?.endWait();
     }
+    // 網路 isolate 那邊寫入或讀到的登入值與 Cookie：這裡截短前也要遮。
+    noteSecrets(outcome.secrets);
     // 書源除錯與校驗要列出規則 JS 自己送的請求；它們在網路 isolate 送出，
     // 記下的網址（與回應）跟著結果回來，照順序接進這裡的紀錄。
     log?.merge(
@@ -139,6 +141,7 @@ final class _Outcome {
     this.requestLines,
     this.transientResponses,
     this.requestPages,
+    this.secrets,
   );
 
   final Object? value;
@@ -149,19 +152,31 @@ final class _Outcome {
   /// 完整的請求紀錄（`RequestLog.pages`）。
   final List<LoggedPage> requestPages;
 
+  /// 做的時候寫入或讀到的登入值與 Cookie（[noteSecrets]）。
+  final List<String> secrets;
+
   static const int _json = 0;
   static const int _bytes = 1;
   static const int _error = 2;
 
-  static Uint8List success(Object? value, RequestLog? log) => value is Uint8List
-      ? _encode(_bytes, log, value)
-      : _encode(_json, log, utf8.encode(jsonEncode(value)));
+  static Uint8List success(
+    Object? value,
+    RequestLog? log,
+    Set<String> secrets,
+  ) => value is Uint8List
+      ? _encode(_bytes, log, secrets, value)
+      : _encode(_json, log, secrets, utf8.encode(jsonEncode(value)));
 
-  static Uint8List failure(Object error, RequestLog? log) {
+  static Uint8List failure(
+    Object error,
+    RequestLog? log, [
+    Set<String> secrets = const {},
+  ]) {
     final limit = responseLimitOf(error);
     return _encode(
       _error,
       log,
+      secrets,
       utf8.encode(
         jsonEncode({
           'message': limit?.message ?? '$error',
@@ -188,6 +203,7 @@ final class _Outcome {
     final pages = [
       for (final page in log['pages'] as List) loggedPageFromJson(page),
     ];
+    final secrets = (log['secrets'] as List).cast<String>();
     final content = Uint8List.sublistView(outcome, 5 + logLength);
     switch (outcome[0]) {
       case _json:
@@ -197,9 +213,10 @@ final class _Outcome {
           lines,
           transient,
           pages,
+          secrets,
         );
       case _bytes:
-        return _Outcome(content, null, lines, transient, pages);
+        return _Outcome(content, null, lines, transient, pages, secrets);
       default:
         final error = jsonDecode(utf8.decode(content)) as Map;
         return _Outcome(
@@ -213,16 +230,23 @@ final class _Outcome {
           lines,
           transient,
           pages,
+          secrets,
         );
     }
   }
 
-  static Uint8List _encode(int tag, RequestLog? log, List<int> content) {
+  static Uint8List _encode(
+    int tag,
+    RequestLog? log,
+    Set<String> secrets,
+    List<int> content,
+  ) {
     final header = utf8.encode(
       jsonEncode({
         'lines': log?.lines ?? const <String>[],
         'transient': log?.transientResponses ?? 0,
         'pages': [...?log?.pages.map(loggedPageToJson)],
+        'secrets': [...secrets],
       }),
     );
     final out = Uint8List(5 + header.length + content.length);

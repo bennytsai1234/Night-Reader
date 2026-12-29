@@ -243,7 +243,7 @@ void main() {
             ],
             onHighlightTap: (highlight) => tapped = highlight,
             onHighlightDelete: (highlight) => deleted = highlight,
-            onExport: (items) => exported = items,
+            onExport: (items) => exported = items(),
           ),
         ),
       ),
@@ -307,7 +307,7 @@ void main() {
             highlightChapters: (items) => [
               for (final item in items) item.chapterIndex,
             ],
-            onExport: (items) => exported = items,
+            onExport: (items) => exported = items(),
           ),
         ),
       ),

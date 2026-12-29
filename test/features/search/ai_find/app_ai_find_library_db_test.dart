@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
+import 'package:night_reader/core/ai_find/ai_find_library.dart';
 import 'package:night_reader/core/constant/book_type.dart';
 import 'package:night_reader/core/constant/source_type.dart';
 import 'package:night_reader/core/database/app_database.dart';
@@ -12,6 +13,7 @@ import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/read_record_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/source/explore_kind.dart';
 import 'package:night_reader/core/models/reading/read_record.dart';
@@ -57,6 +59,57 @@ class _Sites extends BookSourceService {
       originName: source.bookSourceUrl,
     ),
   ];
+}
+
+/// 刻意在兩次連線之間改變來源，確認下一次連線前會重新核對。
+class _ChangingSites extends _Sites {
+  _ChangingSites(super.infos);
+
+  final searched = <String>[];
+  bool requestedContent = false;
+
+  @override
+  Future<List<SearchBook>> preciseSearch(
+    BookSource source,
+    String name,
+    String author, {
+    CancelToken? cancelToken,
+  }) {
+    searched.add(source.bookSourceUrl);
+    return super.preciseSearch(source, name, author, cancelToken: cancelToken);
+  }
+
+  @override
+  Future<List<BookChapter>> getChapterList(
+    BookSource source,
+    Book book, {
+    int? chapterLimit,
+    int? pageConcurrency,
+    CancelToken? cancelToken,
+    bool requireComplete = false,
+  }) async {
+    await getIt<BookSourceDao>().deleteByUrl(source.bookSourceUrl);
+    return [
+      BookChapter(
+        bookUrl: book.bookUrl,
+        url: '${book.bookUrl}/1',
+        title: '第一章',
+      ),
+    ];
+  }
+
+  @override
+  Future<String> getContent(
+    BookSource source,
+    Book book,
+    BookChapter chapter, {
+    String? nextChapterUrl,
+    int? pageConcurrency,
+    CancelToken? cancelToken,
+  }) async {
+    requestedContent = true;
+    return '正文';
+  }
 }
 
 class _Category extends BookSourceService {
@@ -136,6 +189,7 @@ void main() {
 
   test('AI 找書搜尋與發現遵守讀者的隱藏和放回', () async {
     final source = await addSource('https://books.test');
+    await db.bookSourceDao.upsert(source..exploreUrl = '精選::/list');
     final books = [
       found(source.bookSourceUrl, '夜風'),
       found(source.bookSourceUrl, '夜色'),
@@ -207,6 +261,51 @@ void main() {
 
   // 同一輪幾個工具一起跑：後到的也要等書源的秘密讀好才交出結果，不然結果
   // 在秘密收進來之前就接進對話、沒遮掉。
+  test('已讀取過的備用來源移出分組後，不再拿書名補查或抓詳情', () async {
+    final a = await addSource('https://a.test');
+    final b = await addSource('https://b.test');
+    await db.bookSourceDao.upsertAll([
+      a..bookSourceGroup = '選取組',
+      b..bookSourceGroup = '選取組',
+    ]);
+    final first = found(a.bookSourceUrl, '夜風')..origins.add(b.bookSourceUrl);
+    final sites = _ChangingSites({
+      a.bookSourceUrl: first.toBook(),
+      b.bookSourceUrl: found(b.bookSourceUrl, '夜風', intro: '補充').toBook(),
+    });
+    final library = AppAiFindLibrary(
+      scope: SearchScope.fromGroups(['選取組']),
+      service: sites,
+    );
+    await library.learnSecrets([a.bookSourceUrl, b.bookSourceUrl]);
+    await db.bookSourceDao.upsert(b..bookSourceGroup = '別組');
+    await library.detail(first, CancelToken());
+    expect(sites.asked, [a.bookSourceUrl]);
+    expect(sites.searched, isEmpty);
+    await expectLater(
+      library.detail(found(b.bookSourceUrl, '夜風'), CancelToken()),
+      throwsA(isA<AiFindUnreadable>()),
+    );
+    expect(sites.asked, [a.bookSourceUrl]);
+  });
+
+  test('目錄回來前書源已被刪除，不再用舊書源查正文', () async {
+    final a = await addSource('https://a.test');
+    final book = found(a.bookSourceUrl, '夜風');
+    final sites = _ChangingSites({a.bookSourceUrl: book.toBook()});
+    final library = AppAiFindLibrary(scope: SearchScope(), service: sites);
+    await expectLater(
+      library.chapter(book, 1, CancelToken()),
+      throwsA(isA<AiFindUnreadable>()),
+    );
+    expect(sites.requestedContent, isFalse);
+    await expectLater(
+      library.detail(book, CancelToken()),
+      throwsA(isA<AiFindUnreadable>()),
+    );
+    expect(sites.asked, [a.bookSourceUrl]);
+  });
+
   test('a second lookup of a source waits for its secrets', () async {
     await addSource('https://a.test');
     final secretsRead = Completer<Set<String>>();

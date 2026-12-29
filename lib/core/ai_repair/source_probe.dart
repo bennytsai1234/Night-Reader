@@ -276,7 +276,8 @@ Future<_ProbeOutcome> Function(CancelToken) _probeTask(
 ) => (_) async {
   final debug = SourceDebugService();
   final progress = currentSourceProgress;
-  // 書源標頭程式算出的值也遮（[collectHeaderSecrets]，ADR 0054）。
+  // 途中寫入、讀到的登入值與書源標頭程式算出的值也遮（[collectSecrets]，
+  // ADR 0054）。
   final hidden = {...secrets};
   final requests = RequestLog(
     responsePreview: SourceProbeReport.responsePreview,
@@ -288,7 +289,7 @@ Future<_ProbeOutcome> Function(CancelToken) _probeTask(
   );
   var timedOut = false;
   try {
-    await collectHeaderSecrets(
+    await collectSecrets(
       hidden,
       () => requests.run(
         () => debug.startDebug(
@@ -402,7 +403,8 @@ Future<Map<String, Object?>> Function(CancelToken) _fetchTask(
   int pageLength,
   Set<String> secrets,
 ) => (_) async {
-  // 書源標頭程式算出的值也遮（[collectHeaderSecrets]，ADR 0054）。
+  // 途中寫入、讀到的登入值與書源標頭程式算出的值也遮（[collectSecrets]，
+  // ADR 0054）。
   final hidden = {...secrets};
   final requests = RequestLog(
     responsePreview: pageLength,
@@ -412,7 +414,7 @@ Future<Map<String, Object?>> Function(CancelToken) _fetchTask(
     secrets: hidden,
   );
   try {
-    await collectHeaderSecrets(
+    await collectSecrets(
       hidden,
       () => requests.run(
         () => AnalyzeUrl(

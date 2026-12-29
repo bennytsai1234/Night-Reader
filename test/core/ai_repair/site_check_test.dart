@@ -15,6 +15,21 @@ const _bookSite =
     '<a href="/b/2">第二本書</a></div></body></html>';
 
 void main() {
+  test('網站檢查只用錯誤與空殼原文判斷，不把含登入值的片段留進結果', () {
+    final echo = '${'E' * 52}FAKELEFT-fake-right';
+    final shell = _page(echo);
+    final connection = _judge(SitePage(error: echo));
+    final blocked = _judge(SitePage(error: '$echo 真人驗證'));
+    final gone = _judge(shell, missing: shell);
+    expect(connection.verdict, SiteVerdict.unreachable);
+    expect(blocked.verdict, SiteVerdict.blocked);
+    expect(gone.verdict, SiteVerdict.gone);
+    for (final result in [connection, blocked, gone]) {
+      expect(result.detail, isNotEmpty);
+      expect(result.toMap().toString(), isNot(contains('FAKELEFT')));
+    }
+  });
+
   test('a domain that does not resolve is gone, unless the phone itself is '
       'offline', () {
     final check = _judge(const SitePage(error: 'Failed host lookup'));
@@ -71,6 +86,18 @@ void main() {
     final check = _judge(_page(_bookSite, url: 'https://m.newdemo.test/'));
     expect(check.verdict, SiteVerdict.moved);
     expect(check.movedTo, 'https://m.newdemo.test');
+  });
+
+  test('轉址只留新網站與連接埠，不帶登入值、路徑或查詢', () {
+    final check = _judge(
+      _page(
+        _bookSite,
+        url: 'https://fake-user:fake-login@new.example:8443/path?q=fake-value',
+      ),
+    );
+    expect(check.verdict, SiteVerdict.moved);
+    expect(check.movedTo, 'https://new.example:8443');
+    expect(check.toMap().toString(), isNot(contains('fake-')));
   });
 
   test('moving between www, m and https of the same site is not a move', () {

@@ -1,7 +1,12 @@
+import 'dart:convert';
+import 'dart:math';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/features/source_manager/source_manager_provider.dart';
+
+import '../../support/heavy.dart';
 
 class _UnusedDao extends Fake implements BookSourceDao {}
 
@@ -160,4 +165,167 @@ void main() {
       expect(source.enabledExplore, isTrue);
     },
   );
+
+  test('背景解析交回來的分類、先後與每一層欄位，照固定的預期值', () async {
+    const json = '''
+[null, "不是書源", {"bookSourceName": "沒有網址"},
+ {"bookSourceUrl": "https://nameless.example"},
+ {"bookSourceName": "丁", "bookSourceUrl": "https://d.example",
+  "bookSourceType": 3, "bookSourceGroup": "工具"},
+ {"bookSourceName": "乙", "bookSourceUrl": "https://b.example",
+  "bookSourceType": 0, "bookSourceGroup": "精選,自用",
+  "bookSourceComment": "說明", "loginUrl": "https://b.example/login",
+  "loginUi": [{"name": "帳號", "type": "text"}], "loginCheckJs": "check()",
+  "coverDecodeJs": "decode()", "bookUrlPattern": "https://b.example/book/.*",
+  "header": {"Referer": "https://b.example/"}, "variableComment": "變數",
+  "customOrder": 12, "weight": 7, "enabled": false, "enabledExplore": true,
+  "enabledCookieJar": false, "lastUpdateTime": "1792825494301",
+  "respondTime": 321, "jsLib": "lib()", "concurrentRate": 1000,
+  "exploreUrl": "分類::/list", "exploreScreen": "篩選",
+  "searchUrl": "/search?q={{key}}", "lastCheckTime": 99,
+  "ruleSearch": {"bookList": ".item", "checkKeyWord": 123, "name": "a@text"},
+  "ruleExplore": "{\\"bookList\\":\\".hot\\",\\"author\\":\\".by@text\\"}",
+  "ruleBookInfo": {"intro": ".intro@html", "canReName": true},
+  "ruleToc": {"chapterList": "li", "isVolume": false, "nextPage": "a@href"},
+  "ruleContent": {"content": "#text@html", "replaceRegex": "##舊##新"},
+  "ruleReview": "壞掉的規則{"},
+ {"bookSourceName": "甲", "bookSourceUrl": "https://a.example",
+  "bookSourceType": 2}]
+''';
+    final parsed = await SourceImportService(dao: _UnusedDao())
+        .parseSourcesDetailedAsync(json);
+
+    expect(
+      [for (final s in parsed.importableSources) s.bookSourceName],
+      ['乙', '甲'],
+    );
+    expect(
+      [for (final s in parsed.unsupportedSources) s.bookSourceName],
+      ['丁'],
+    );
+    final [full, comic] = parsed.importableSources;
+    final fields = full.toJson();
+    Map<String, Object?> rule(String name) => {
+      for (final MapEntry(:key, :value)
+          in (jsonDecode(fields.remove(name) as String) as Map).entries)
+        key as String: ?value,
+    };
+    expect(rule('ruleSearch'), {
+      'bookList': '.item',
+      'checkKeyWord': '123',
+      'name': 'a@text',
+    });
+    expect(rule('ruleExplore'), {'bookList': '.hot', 'author': '.by@text'});
+    expect(rule('ruleBookInfo'), {'intro': '.intro@html', 'canReName': 'true'});
+    expect(rule('ruleToc'), {
+      'chapterList': 'li',
+      'isVolume': 'false',
+      'nextTocUrl': 'a@href',
+    });
+    expect(rule('ruleContent'), {
+      'content': '#text@html',
+      'replaceRegex': '##舊##新',
+    });
+    expect(rule('ruleReview'), isEmpty);
+    expect(fields, {
+      'bookSourceUrl': 'https://b.example',
+      'bookSourceName': '乙',
+      'bookSourceType': 0,
+      'bookSourceGroup': '精選,自用',
+      'bookSourceComment': '說明',
+      'loginUrl': 'https://b.example/login',
+      'loginUi': '[{"name":"帳號","type":"text"}]',
+      'loginCheckJs': 'check()',
+      'coverDecodeJs': 'decode()',
+      'bookUrlPattern': 'https://b.example/book/.*',
+      'header': '{"Referer":"https://b.example/"}',
+      'variableComment': '變數',
+      'customOrder': 12,
+      'weight': 7,
+      'enabled': 0,
+      'enabledExplore': 1,
+      'enabledCookieJar': 0,
+      'lastUpdateTime': 1792825494301,
+      'respondTime': 321,
+      'jsLib': 'lib()',
+      'concurrentRate': '1000',
+      'exploreUrl': '分類::/list',
+      'exploreScreen': '篩選',
+      'searchUrl': '/search?q={{key}}',
+    });
+    expect(full.lastCheckTime, 0, reason: '校驗時間只存在這台');
+    expect(comic.sourceKind, BookSourceKind.comic);
+    expect(comic.enabled, isTrue);
+    expect(parsed.unsupportedSources.single.enabled, isFalse);
+  });
+
+  test('背景解析交回來的書源，和存成檔案再讀回來的一樣', () async {
+    final random = Random(testSeed);
+    const values = <Object?>[
+      null, true, false, -1, 0, 1, 2, 3, 2.5, '0', '1', '2', ' 0009 ', //
+      'YES', 'off', 'TRUE', 'false', '', '  ', '@js:result;', '漫畫',
+      '非小說源,異常', '無效', '##舊##新', '[{}]', '[0,"a",true]',
+    ];
+    Object? any() => switch (random.nextInt(12)) {
+      0 => {
+        'x': [
+          1,
+          '2',
+          null,
+          {'n': '深'},
+        ],
+      },
+      1 => [0, 'a', true],
+      _ => values[random.nextInt(values.length)],
+    };
+    final schema = BookSource(
+      ruleExplore: ExploreRule(),
+      ruleSearch: SearchRule(),
+      ruleBookInfo: BookInfoRule(),
+      ruleToc: TocRule(),
+      ruleContent: ContentRule(),
+      ruleReview: ReviewRule(),
+    ).toJson();
+    Map<String, Object?> randomSource(int i) => {
+      '不認得的欄位': any(),
+      for (final MapEntry(:key, :value) in schema.entries)
+        if (random.nextInt(5) != 0)
+          key: value is! Map
+              ? any()
+              : switch (random.nextInt(5)) {
+                  0 => 'bad{',
+                  1 => null,
+                  2 => jsonEncode({
+                    for (final field in value.keys) field: any(),
+                  }),
+                  _ => {
+                    for (final field in value.keys)
+                      if (random.nextBool()) field: any(),
+                  },
+                },
+      if (i % 11 != 0) 'bookSourceUrl': 'https://s$i.example/',
+      if (i % 7 != 0) 'bookSourceName': '書源 $i',
+    };
+    final service = SourceImportService(dao: _UnusedDao());
+    var compared = 0;
+    for (var batch = 0; batch < (heavyTests ? 20 : 2); batch++) {
+      final parsed = await service.parseSourcesDetailedAsync(
+        jsonEncode([null, 42, for (var i = 0; i < 250; i++) randomSource(i)]),
+      );
+      expect(parsed.unsupportedSources, isNotEmpty);
+      for (final source in parsed.allSources) {
+        final stored = jsonEncode(source.toJson());
+        expect(
+          jsonEncode(
+            BookSource.fromJson(jsonDecode(stored) as Map<String, dynamic>)
+                .toJson(),
+          ),
+          stored,
+          reason: '種子 $testSeed',
+        );
+        compared++;
+      }
+    }
+    expect(compared, greaterThan(200));
+  });
 }

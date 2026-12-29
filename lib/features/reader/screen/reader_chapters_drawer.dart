@@ -1,6 +1,7 @@
+import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:super_sliver_list/super_sliver_list.dart' as super_list;
@@ -16,6 +17,7 @@ import 'package:night_reader/core/models/book/toc_search.dart';
 import 'package:night_reader/core/models/book/toc_volumes.dart';
 import 'package:night_reader/features/reader/text_view/overlay/highlight_marks.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
+import 'package:night_reader/features/reader/features/reader_marks.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -80,8 +82,8 @@ class ReaderChaptersDrawer extends StatefulWidget {
   /// 往左滑刪掉一個標註。
   final ValueChanged<Highlight>? onHighlightDelete;
 
-  /// 按了「匯出」，給這本書的書籤與標註（章節序號已對到這台目錄）。
-  final ValueChanged<List<BookmarkHighlightExportItem>>? onExport;
+  /// 按了「匯出」，等書庫的異動都交回後，才讀這本書的書籤與標註。
+  final ValueChanged<List<BookmarkHighlightExportItem> Function()>? onExport;
 
   final List<BookChapter> chapters;
 
@@ -116,6 +118,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
 
   /// 正在看哪個分頁；每次打開都從目錄開始。
   final _tab = ValueNotifier(_DrawerTab.chapters);
+  final _visitedMarks = <_DrawerTab>{};
 
   /// 剛打開、下一次建畫面時重設（[ReaderChaptersDrawer.shown]）。等到建
   /// 畫面時才做，用的是打開那一刻換上的最新目錄。
@@ -258,11 +261,15 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
     });
   }
 
-  /// [volume] 收完了，或還沒播完就要到位。
+  /// [volume] 收完了，或還沒播完（拉開或收起）就要到位。
   void _finishVolume(int volume) {
     final head = _moving.remove(volume);
     if (head == null) return;
-    RowMotion.forgetRows(
+    // 拉開的卷列還在，只重新記高度；當成拿掉的話，捲在它下面時會往上跳。
+    final finish = _collapsed.contains(volume)
+        ? RowMotion.forgetRows
+        : RowMotion.restoreRows;
+    finish(
       _listController,
       _scrollController,
       first: _rows.indexOf(volume) + 1,
@@ -304,7 +311,8 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
     if (!_resetPending && !identical(oldWidget.chapters, widget.chapters)) {
       final volumes = TocVolumes(widget.chapters);
       if (volumes.sameVolumes(_volumes)) {
-        _settleVolumes();
+        // 只是閱讀頁重建（鍵盤、旋轉），目錄還是同一份：動畫照播。
+        if (!listEquals(oldWidget.chapters, widget.chapters)) _settleVolumes();
         _volumes = volumes;
         _rows = _rowsFor();
       } else {
@@ -566,14 +574,8 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
                 alignment: Alignment.centerRight,
                 child: switch (_tab.value) {
                   _DrawerTab.chapters => _buildChapterActions(theme),
-                  _DrawerTab.bookmarks => _buildMarksActions<Bookmark>(
-                    theme,
-                    valueListenable: widget.bookmarks!,
-                  ),
-                  _DrawerTab.highlights => _buildMarksActions<Highlight>(
-                    theme,
-                    valueListenable: widget.highlights!,
-                  ),
+                  _DrawerTab.bookmarks ||
+                  _DrawerTab.highlights => _buildMarksActions(theme),
                 },
               ),
             ),
@@ -596,7 +598,14 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
     selected: _tab.value,
     onChanged: (tab) {
       _tab.value = tab;
-      if (tab == _DrawerTab.chapters) _scheduleScrollToCurrentChapter();
+      if (tab == _DrawerTab.chapters) {
+        _scheduleScrollToCurrentChapter();
+      } else if (!_visitedMarks.add(tab)) {
+        final marks = tab == _DrawerTab.bookmarks
+            ? widget.bookmarks
+            : widget.highlights;
+        if (marks is ReaderMarks<Object>) unawaited(marks.retryRead());
+      }
     },
   );
 
@@ -676,25 +685,23 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
 
   /// 書籤與標註頁右上：這頁有幾個，以及「匯出」（兩頁都匯出同一個檔）。
   /// 兩邊都沒有時不畫；另一頁有的話只畫「匯出」。
-  Widget _buildMarksActions<T>(
-    ThemeData theme, {
-    required ValueListenable<List<T>> valueListenable,
-  }) {
-    return ValueListenableBuilder<List<T>>(
-      valueListenable: valueListenable,
-      builder: (context, items, _) {
-        final hasAny =
-            items.isNotEmpty ||
-            (widget.bookmarks?.value.isNotEmpty ?? false) ||
-            (widget.highlights?.value.isNotEmpty ?? false);
-        if (!hasAny) return const SizedBox.shrink();
+  Widget _buildMarksActions(ThemeData theme) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([widget.bookmarks, widget.highlights]),
+      builder: (context, _) {
+        final bookmarks = widget.bookmarks?.value.length ?? 0;
+        final highlights = widget.highlights?.value.length ?? 0;
+        if (bookmarks == 0 && highlights == 0) return const SizedBox.shrink();
+        final count = _tab.value == _DrawerTab.bookmarks
+            ? bookmarks
+            : highlights;
         return _actions([
-          if (items.isNotEmpty) _countLabel(theme, '${items.length} 個'),
+          if (count > 0) _countLabel(theme, '$count 個'),
           if (widget.onExport case final onExport?)
             _iconAction(
               tooltip: context.ui('匯出'),
               icon: const Icon(Icons.ios_share_rounded, size: 20),
-              onPressed: () => onExport(_exportItems()),
+              onPressed: () => onExport(_exportItems),
             ),
         ]);
       },
@@ -842,6 +849,20 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
     return ValueListenableBuilder(
       valueListenable: marks,
       builder: (context, items, _) {
+        if (marks is ReaderMarks<T> && marks.readFailed) {
+          return AppStateView(
+            icon: Icons.error_outline_rounded,
+            title: identical(marks, widget.bookmarks) ? '讀取書籤失敗' : '讀取標註失敗',
+            tone: AppStateTone.error,
+            actions: [
+              AppStateAction(
+                label: '重試',
+                icon: Icons.refresh_rounded,
+                onPressed: marks.retryRead,
+              ),
+            ],
+          );
+        }
         if (items.isEmpty) return empty;
         final rows = placed(items)
           ..sort(

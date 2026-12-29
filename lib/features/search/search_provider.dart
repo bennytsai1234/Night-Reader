@@ -15,6 +15,7 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/search/search_keyword.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/storage/bookshelf_state_tracker.dart';
 import 'package:night_reader/shared/widgets/book/book_cover_widget.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -811,9 +812,13 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
     final ticket = _beginSearch(searchKey, _searchScope);
     final run = _run;
 
-    // 儲存搜尋歷史
-    await _keywordDao.saveKeyword(searchKey);
-    await loadHistory();
+    // 儲存搜尋歷史；存不進去（空間滿）只是沒有這筆紀錄，照樣搜。
+    try {
+      await _keywordDao.saveKeyword(searchKey);
+      await loadHistory();
+    } catch (error, stackTrace) {
+      AppLog.e('儲存搜尋紀錄失敗', error: loggableError(error), stackTrace: stackTrace);
+    }
 
     // 存紀錄的時候按了結束、暫停或開始了新的一次，就不開始。
     await run.start(ticket);
@@ -1111,7 +1116,11 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
     // 列出剛搜到的來源），離開搜尋頁就清掉，不在手機裡越積越多；接回的背景
     // 搜尋還沒看完時不清，之後還會回來看（ADR 0070）。
     if (background == null || background.isDone) {
-      unawaited(getIt<SearchBookDao>().clearAll());
+      unawaited(
+        getIt<SearchBookDao>().clearAll().catchError((Object error) {
+          AppLog.w('清搜尋快取失敗: ${loggableError(error)}');
+        }),
+      );
     }
     super.dispose();
   }

@@ -9,6 +9,7 @@ import 'package:night_reader/core/ai_repair/site_check.dart';
 import 'package:night_reader/core/ai_repair/source_probe.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/network/local_network.dart';
+import 'package:night_reader/core/network/secret_text.dart';
 import 'package:night_reader/core/source_check/source_check_isolate.dart';
 
 import '../../support/fake_ai.dart';
@@ -63,6 +64,7 @@ void main() {
   AiRepairSession session({
     required List<String> replies,
     SiteVerdict site = SiteVerdict.alive,
+    SiteCheck Function()? siteResult,
     String sampleTitle = '',
     SourceCheckIsolateResult Function(BookSource source)? check,
   }) {
@@ -73,7 +75,7 @@ void main() {
       service: _service,
       siteCheck: (_, _) async {
         trials.add(SourceNetPolicy.current?.trial);
-        return SiteCheck(site, site.name);
+        return siteResult?.call() ?? SiteCheck(site, site.name);
       },
       check: (source, _) async {
         trials.add(SourceNetPolicy.current?.trial);
@@ -98,6 +100,26 @@ void main() {
       secrets: (_) async => const {},
     );
   }
+
+  test('建立書源時網站檢查才發現的登入值，不進步驟、開場與紀錄', () async {
+    const secret = 'fake-site-login';
+    final s = session(
+      replies: [_submit],
+      siteResult: () {
+        noteSecrets([secret]);
+        return const SiteCheck(SiteVerdict.unreachable, '連線錯誤 $secret');
+      },
+    );
+    addTearDown(s.dispose);
+    await s.start();
+    expect(s.job.outcome, AiRepairOutcome.repaired);
+    expect([
+      s.job.steps.first.detail,
+      asked.first.last.content,
+      s.log.summary,
+      await (await s.log.file())!.readAsString(),
+    ], everyElement(contains('連線錯誤 $hiddenSecret')));
+  });
 
   test('a blank source starts from the origin of the pasted address', () {
     final blank = aiCreateBlankSource(_url)!;

@@ -55,5 +55,5 @@ class SearchBookDao extends DatabaseAccessor<AppDatabase>
     );
   }
 
-  Future<void> clearAll() => delete(searchBooks).go();
+  Future<void> clearAll() async => await delete(searchBooks).go();
 }

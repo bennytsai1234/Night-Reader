@@ -25,15 +25,15 @@ void main() {
     ],
   ];
 
-  Future<ScrollPosition> open(
+  Future<void> pumpDrawer(
     WidgetTester tester, {
     int current = 1502,
     ValueNotifier<int>? following,
     List<BookChapter>? list,
     bool still = false,
-  }) async {
+  }) {
     final shown = list ?? chapters;
-    await tester.pumpWidget(
+    return tester.pumpWidget(
       MaterialApp(
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context).copyWith(disableAnimations: still),
@@ -48,6 +48,22 @@ void main() {
           ),
         ),
       ),
+    );
+  }
+
+  Future<ScrollPosition> open(
+    WidgetTester tester, {
+    int current = 1502,
+    ValueNotifier<int>? following,
+    List<BookChapter>? list,
+    bool still = false,
+  }) async {
+    await pumpDrawer(
+      tester,
+      current: current,
+      following: following,
+      list: list,
+      still: still,
     );
     await tester.pumpAndSettle();
     return tester
@@ -149,6 +165,52 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('3之11', skipOffstage: false), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  group('閱讀頁重建時，目錄停在原處', () {
+    final short = [
+      BookChapter(url: '/v/1', title: '第1卷', isVolume: true),
+      for (var i = 1; i <= 8; i++) BookChapter(url: '/c/1/$i', title: '1之$i'),
+      ...chapters.skip(_perVolume + 1),
+    ];
+    final longer = [...short, BookChapter(url: '/c/3/11', title: '3之11')];
+
+    for (final (what, next) in [('同一份目錄', short), ('多了一章', longer)]) {
+      testWidgets('展開過的短卷在上面，換上$what', (tester) async {
+        final position = await open(tester, current: 20, list: short);
+        position.jumpTo(0);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('第1卷'));
+        await tester.pumpAndSettle();
+        expect(find.text('1之1'), findsOneWidget);
+        position.jumpTo(50 * _extent);
+        await tester.pumpAndSettle();
+        final reading = top(tester, '2之45');
+
+        await open(tester, current: 20, list: List.unmodifiable(next));
+
+        expect(position.pixels, 50 * _extent);
+        expect(top(tester, '2之45'), reading);
+      });
+    }
+
+    testWidgets('正在展開的卷照樣播完', (tester) async {
+      final position = await open(tester, current: 20, list: short);
+      position.jumpTo(0);
+      await tester.pumpAndSettle();
+      final closed = top(tester, '第2卷');
+      await tester.tap(find.text('第1卷'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      final moving = top(tester, '第2卷');
+      expect(moving, inExclusiveRange(closed, closed + 8 * _extent));
+
+      await pumpDrawer(tester, current: 20, list: List.unmodifiable(short));
+
+      expect(top(tester, '第2卷'), moving);
+      await tester.pumpAndSettle();
+      expect(top(tester, '第2卷'), closed + 8 * _extent);
+    });
   });
 
   testWidgets('長卷還在展開時換到卷內遠處的章，捲到新的目前章節', (tester) async {

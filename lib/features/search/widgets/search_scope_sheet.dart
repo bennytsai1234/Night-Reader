@@ -99,11 +99,9 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
     }
     try {
       final dao = getIt<BookSourceDao>();
-      final sources =
-          (await dao.getAll())
-              .where((source) => source.isSearchEnabledByRuntime)
-              .toList()
-            ..sort((a, b) => a.customOrder.compareTo(b.customOrder));
+      final sources = (await dao.getAll())
+          .where((source) => source.isSearchEnabledByRuntime)
+          .toList();
       if (!mounted) return;
       _allSources = sources;
       // 讀到前搜尋框已經可以打字：照打好的字篩。

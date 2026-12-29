@@ -176,11 +176,12 @@ Future<String> Function(CancelToken) _parseTask(
   Set<String> secrets,
 ) => (_) async {
   final source = BookSource.fromJson(sourceJson);
-  // 書源標頭程式算出的值也遮（[collectHeaderSecrets]，ADR 0054）。
+  // 途中寫入、讀到的登入值與書源標頭程式算出的值也遮（[collectSecrets]，
+  // ADR 0054）。
   final hidden = {...secrets};
   String clip(String text, int length) =>
       _clip(redactAiRepairSecrets(text, hidden), length);
-  final text = await collectHeaderSecrets(hidden, () async {
+  final text = await collectSecrets(hidden, () async {
     try {
       return switch (stage) {
         'search' || 'explore' => await _books(source, stage, body, url, clip),
@@ -313,7 +314,7 @@ Future<String> Function(CancelToken) _jsTask(
 ) => (_) async {
   final source = BookSource.fromJson(sourceJson);
   // 書源標頭程式算出的值也遮：規則 JS 讀得到（`source.getHeaderMap()`，
-  // [collectHeaderSecrets]，ADR 0054）。
+  // [collectSecrets]，ADR 0054）。
   final hidden = {...secrets};
   final prelude =
       'var __nrPages = ${jsonEncode({for (final MapEntry(:key, :value) in pages.entries) '$key': value})};'
@@ -324,7 +325,7 @@ Future<String> Function(CancelToken) _jsTask(
     live: true,
     secrets: hidden,
   );
-  return collectHeaderSecrets(
+  return collectSecrets(
     hidden,
     () => requests.run(() async {
       try {
