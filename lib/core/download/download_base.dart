@@ -40,6 +40,11 @@ abstract class DownloadBase extends ChangeNotifier {
     _taskKinds[bookUrl] = book?.bookKind ?? BookSourceKind.novel;
   }
 
+  /// 佇列裡每本書的類別一次查完：下載完的任務會留著，逐本查的話，開 App
+  /// 就把佇列裡每本書的整列都讀一遍。
+  Future<void> rememberKinds() async =>
+      _taskKinds.addAll(await downloadDao.kindsOfTasks());
+
   bool isDownloading = false;
   bool isPaused = false;
   bool isScheduling = false;
@@ -48,6 +53,18 @@ abstract class DownloadBase extends ChangeNotifier {
   final Map<String, int> _taskActivityCounts = <String, int>{};
   final Map<String, Completer<void>> _taskIdleSignals =
       <String, Completer<void>>{};
+
+  /// 把 [task] 當下的進度寫進資料庫，連同 [status]：改狀態時一起寫，重開 App
+  /// 看到的章數和按下那一刻一樣，不會停在上一次存的。
+  Future<void> saveProgress(DownloadTask task, {int? status}) =>
+      downloadDao.updateProgress(
+        task.bookUrl,
+        status: status,
+        currentChapterIndex: task.currentChapterIndex,
+        successCount: task.successCount,
+        errorCount: task.errorCount,
+        failureOf: task,
+      );
 
   /// 每本書正在跑的那一輪下載的取消訊號：退役時取消，已經送出的請求與
   /// 還沒開始的重試跟著停下，移出書架與換源不必等它們自己結束。
@@ -91,6 +108,11 @@ abstract class DownloadBase extends ChangeNotifier {
       _runCancelTokens.remove(bookUrl);
     }
   }
+
+  /// [task] 的這一輪還算數：沒被停下，佇列裡也還是這一筆。規劃好的範圍、
+  /// 進度與結果只在這時寫，不會記到之後同一本書的新任務上。
+  bool ownsRun(DownloadTask task, CancelToken cancelToken) =>
+      !cancelToken.isCancelled && tasks.contains(task);
 
   void clearTaskRetiring(String bookUrl) {
     final remaining = (_holds[bookUrl] ?? 0) - 1;

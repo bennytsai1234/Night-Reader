@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
@@ -206,9 +205,7 @@ class DownloadService extends DownloadBase
         status: DownloadTask.statusWaiting,
       );
     }
-    for (final task in storedTasks) {
-      await rememberKind(task.bookUrl);
-    }
+    await rememberKinds();
     tasks.clear();
     tasks.addAll(storedTasks);
     update();
@@ -267,10 +264,7 @@ class DownloadService extends DownloadBase
     task.status = DownloadTask.statusPaused;
     update();
     try {
-      await downloadDao.updateProgress(
-        bookUrl,
-        status: DownloadTask.statusPaused,
-      );
+      await saveProgress(task, status: DownloadTask.statusPaused);
     } catch (_) {
       if (tasks.contains(task) && task.isPaused) {
         task.status =
@@ -396,16 +390,7 @@ class DownloadService extends DownloadBase
       }
       if (task.isDownloading) task.status = DownloadTask.statusWaiting;
       await rememberKind(bookUrl);
-      final order = [for (final t in tasks) t.bookUrl];
-      order.insert(math.min(removal.index, order.length), bookUrl);
-      await downloadDao.transaction(() async {
-        await downloadDao.upsert(task);
-        await downloadDao.saveOrder(order);
-      });
-      tasks.insert(math.min(removal.index, tasks.length), task);
-      for (var i = 0; i < tasks.length; i++) {
-        tasks[i].sortOrder = i;
-      }
+      await insertTask(task, removal.index);
       update();
       return task.isWaiting;
     });
@@ -485,6 +470,9 @@ class DownloadService extends DownloadBase
             totalCount: need.totalCount,
             revision: revision,
             removals: removals,
+            // 排進去之前讀者先重試或選了別段：不換掉那一筆，等它結束再補。
+            onKept: (kept) => _keepAfterRun[kept] =
+                (_keepAfterRun[kept] ?? false) || hasNewChapters,
           );
           if (!queued && isTaskRetiring(bookUrl)) {
             _keepLater(bookUrl, hasNewChapters, removals);
@@ -567,20 +555,13 @@ class DownloadService extends DownloadBase
     };
   }
 
-  void moveTask(String bookUrl, int delta) {
-    final current = tasks.indexWhere((t) => t.bookUrl == bookUrl);
-    if (current < 0) return;
-    final next = current + delta;
-    if (next < 0 || next >= tasks.length) return;
-    final task = tasks.removeAt(current);
-    tasks.insert(next, task);
-    // 順序寫回資料庫，重開 App 後照使用者排的先後下載。
-    for (var i = 0; i < tasks.length; i++) {
-      tasks[i].sortOrder = i;
-    }
-    unawaited(downloadDao.saveOrder([for (final t in tasks) t.bookUrl]));
-    update();
-  }
+  /// 上移（負的）或下移 [delta] 格；已經在頭尾的不動。
+  Future<void> moveTask(String bookUrl, int delta) => arrangeTasks((tasks) {
+    final from = tasks.indexWhere((task) => task.bookUrl == bookUrl);
+    final to = from + delta;
+    if (from < 0 || to < 0 || to >= tasks.length) return tasks;
+    return tasks..insert(to, tasks.removeAt(from));
+  });
 }
 
 class _DownloadSourceSwitchLease implements SourceSwitchOperationLease {

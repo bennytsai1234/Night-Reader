@@ -126,6 +126,8 @@ void main() {
           ),
       ]);
       await tester.runAsync(() async {
+        final db = getIt<AppDatabase>();
+        await db.customStatement('DELETE FROM download_tasks');
         for (final task in service.tasks) {
           await getIt<DownloadDao>().upsert(task);
         }
@@ -170,6 +172,47 @@ void main() {
       }))!..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
       expect([for (final task in stored) task.bookName], names(service));
     });
+
+    for (final drag in [true, false]) {
+      testWidgets('${drag ? '拖動' : '上移'}沒存進去，畫面回到原位並說明原因', (tester) async {
+        final service = await open(tester, 3);
+        final db = getIt<AppDatabase>();
+        await tester.runAsync(
+          () => db.customStatement('PRAGMA query_only = ON'),
+        );
+        addTearDown(() => db.customStatement('PRAGMA query_only = OFF'));
+        final before = rowOf(tester, '任務3');
+        if (drag) {
+          await dragToReorder(
+            tester,
+            before,
+            rowOf(tester, '任務1') - const Offset(0, 8),
+          );
+        } else {
+          await (await pickUp(tester, before)).up();
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('上移'));
+        }
+        await settleIo(tester);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('調整下載順序失敗'), findsOneWidget);
+        expect(names(service), ['任務1', '任務2', '任務3']);
+        expect(rowOf(tester, '任務3').dy, moreOrLessEquals(before.dy));
+        final stored = await tester.runAsync(getIt<DownloadDao>().getAll);
+        expect([for (final task in stored!) task.bookName], names(service));
+
+        await tester.runAsync(
+          () => db.customStatement('PRAGMA query_only = OFF'),
+        );
+        await tester.tap(find.text('重試'));
+        await settleIo(tester);
+        await tester.pumpAndSettle();
+        expect(
+          names(service),
+          drag ? ['任務3', '任務1', '任務2'] : ['任務1', '任務3', '任務2'],
+        );
+      });
+    }
 
     testWidgets('拖到一半有任務下載完被清掉，照鄰居放', (tester) async {
       final service = await open(tester, 5);

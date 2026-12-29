@@ -1,4 +1,5 @@
 import 'package:drift/drift.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 
 import '../../utils/app_event_bus.dart';
 import '../../exception/app_exception.dart';
@@ -52,6 +53,24 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
     return (select(
       bookSources,
     )..where((t) => t.bookSourceUrl.equals(url))).getSingleOrNull();
+  }
+
+  /// [urls] 的完整書源，照給的先後；不在了的不列。
+  Future<List<BookSource>> getByUrls(Iterable<String> urls) async {
+    final wanted = urls.toList(growable: false);
+    final found = <String, BookSource>{};
+    // 網址一次最多給這麼多個：全部塞進同一句的話會超過 SQLite 的參數上限。
+    const size = 500;
+    for (var start = 0; start < wanted.length; start += size) {
+      final part = wanted.skip(start).take(size);
+      final rows = await (select(
+        bookSources,
+      )..where((t) => t.bookSourceUrl.isIn(part))).get();
+      for (final source in rows) {
+        found[source.bookSourceUrl] = source;
+      }
+    }
+    return [for (final url in wanted) ?found[url]];
   }
 
   /// 存書源。校驗、手動、同步、匯入都經過這裡（和 [upsertAll]），類型改了
@@ -244,11 +263,6 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
     await (delete(bookSources)..where((t) => t.bookSourceUrl.isIn(urls))).go();
   }
 
-  Future<void> updateCustomOrderByUrl(String url, int customOrder) {
-    return (update(bookSources)..where((t) => t.bookSourceUrl.equals(url)))
-        .write(BookSourcesCompanion(customOrder: Value(customOrder)));
-  }
-
   Future<void> updateEnabledByUrl(String url, bool enabled) {
     return (update(bookSources)..where((t) => t.bookSourceUrl.equals(url)))
         .write(BookSourcesCompanion(enabled: Value(enabled)));
@@ -343,17 +357,59 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
     });
   }
 
-  /// 整份書源照 [sources] 的先後寫順序；中途失敗一筆都不改，不會留下排到
-  /// 一半的清單。
-  Future<void> updateCustomOrder(List<BookSource> sources) {
-    return transaction(() async {
-      for (final (index, source) in sources.indexed) {
-        await (update(bookSources)
-              ..where((t) => t.bookSourceUrl.equals(source.bookSourceUrl)))
-            .write(BookSourcesCompanion(customOrder: Value(index)));
-      }
-    });
-  }
+  /// 照資料庫當下的順序換算新順序：[arrange] 收到全部網址，傳回排好的那一份。
+  /// 讀與寫在同一筆交易裡，別處（同步、匯入）剛改的順序不會被畫面上的舊順序
+  /// 蓋掉；只改位置變了的，中途失敗一筆都不改。傳回有沒有動。
+  Future<bool> reorder(List<String> Function(List<String> urls) arrange) =>
+      transaction(() async {
+        final before = await _storedOrders();
+        final urls = before.keys.toList(growable: false);
+        final arranged = arrange(urls);
+        if (listEquals(arranged, urls)) return false;
+        await _numberInOrder(arranged, before);
+        return true;
+      });
+
+  /// 發現頁的置頂：排到發現頁看得到的書源最前面，其他書源的順序值不動。照
+  /// 資料庫當下的清單算（和 [reorder] 同一個手動順序，也在同一筆交易裡）：
+  /// 長按選單開著時清單可能還沒跟上同步。已經在最前面、被刪掉或不再列在
+  /// 發現頁的不動，傳回有沒有動。
+  Future<bool> moveToDiscoveryTop(String url) => transaction(() async {
+    final shown = (await getDiscoveryPart())
+        .where((source) => source.canParticipateInDiscovery)
+        .toList(growable: false);
+    if (!shown.any((source) => source.bookSourceUrl == url)) return false;
+    final first = shown.first;
+    if (first.bookSourceUrl == url) return false;
+    await (update(bookSources)..where((t) => t.bookSourceUrl.equals(url)))
+        .write(BookSourcesCompanion(customOrder: Value(first.customOrder - 1)));
+    return true;
+  });
+
+  /// 每個書源現在的順序值，照手動順序列出。
+  Future<Map<String, int>> _storedOrders() async => {
+    for (final row in await customSelect(
+      'SELECT bookSourceUrl, customOrder FROM book_sources $_orderClause',
+      readsFrom: {bookSources},
+    ).get())
+      row.read<String>('bookSourceUrl'): row.read<int>('customOrder'),
+  };
+
+  /// 照 [urls] 的先後從 0 編號，只寫和 [before] 不同的。
+  Future<void> _numberInOrder(Iterable<String> urls, Map<String, int> before) =>
+      batch((updates) {
+        for (final (index, url) in urls.indexed) {
+          if (before[url] == index) continue;
+          updates.update(
+            bookSources,
+            BookSourcesCompanion(customOrder: Value(index)),
+            where: (source) => source.bookSourceUrl.equals(url),
+          );
+        }
+      });
+
+  /// 手動順序：順序值相同的照加入的先後，每次讀都一樣。
+  static const String _orderClause = 'ORDER BY customOrder ASC, rowid ASC';
 
   Selectable<QueryRow> _partQuery({bool discoveryOnly = false}) {
     return customSelect(
@@ -379,7 +435,7 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
         searchUrl
       FROM book_sources
       ${discoveryOnly ? _discoveryWhereClause : ''}
-      ORDER BY customOrder ASC
+      $_orderClause
       ''',
       variables: discoveryOnly ? const [Variable<String>('')] : const [],
       readsFrom: {bookSources},
@@ -448,59 +504,23 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
     });
   }
 
-  Future<void> removeGroupLabel(String name) async {
+  Future<void> removeGroupLabel(String name) => transaction(() async {
     final changes = <(String, String?)>[];
-    for (final s in await getAll()) {
+    for (final s in await getAllPart()) {
       final groups = splitSourceGroups(s.bookSourceGroup);
       if (!groups.remove(name)) continue;
       changes.add((s.bookSourceUrl, groups.isEmpty ? null : groups.join(',')));
     }
     await _writeGroupChanges(changes);
-  }
+  });
 
-  Future<void> adjustSortNumbers() async {
-    final stats = await customSelect(
-      '''
-          SELECT
-            COUNT(*) AS sourceCount,
-            COUNT(DISTINCT customOrder) AS distinctOrderCount,
-            MIN(customOrder) AS minOrder,
-            MAX(customOrder) AS maxOrder
-          FROM book_sources
-          ''',
-      readsFrom: {bookSources},
-    ).getSingle();
-    final sourceCount = stats.read<int>('sourceCount');
-    if (sourceCount == 0) return;
-
-    final distinctOrderCount = stats.read<int>('distinctOrderCount');
-    final minOrder = stats.read<int?>('minOrder') ?? 0;
-    final maxOrder = stats.read<int?>('maxOrder') ?? 0;
+  /// 順序值重複或離譜時照目前的先後改成連號。讀與寫在同一筆交易裡：開 App
+  /// 時同步也在跑，剛同步進來的順序不會被讀到的舊順序蓋掉。
+  Future<void> adjustSortNumbers() => transaction(() async {
+    final before = await _storedOrders();
     final needsAdjustment =
-        distinctOrderCount != sourceCount ||
-        minOrder < -99999 ||
-        maxOrder > 99999;
-    if (!needsAdjustment) return;
-
-    final rows = await customSelect(
-      '''
-          SELECT bookSourceUrl, customOrder
-          FROM book_sources
-          ORDER BY customOrder ASC
-          ''',
-      readsFrom: {bookSources},
-    ).get();
-    await batch((b) {
-      for (var i = 0; i < rows.length; i++) {
-        final row = rows[i];
-        if (row.read<int>('customOrder') == i) continue;
-        b.update(
-          bookSources,
-          BookSourcesCompanion(customOrder: Value(i)),
-          where: (t) =>
-              t.bookSourceUrl.equals(row.read<String>('bookSourceUrl')),
-        );
-      }
-    });
-  }
+        before.values.toSet().length != before.length ||
+        before.values.any((order) => order < -99999 || order > 99999);
+    if (needsAdjustment) await _numberInOrder(before.keys, before);
+  });
 }

@@ -28,6 +28,7 @@ import 'package:night_reader/features/reader/chapter/reader_content_transformer.
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/navigation/app_transition_switch.dart';
 import 'package:night_reader/shared/navigation/back_swipe.dart';
+import 'package:night_reader/shared/navigation/open_book_routes.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -41,6 +42,9 @@ Color _groupedBackground(BuildContext context) =>
 Future<void> _exploreSourcesRead(BuildContext context) =>
     context.read<ExploreProvider>().firstSources;
 
+void _exploreInView(BuildContext context, bool inView) =>
+    context.read<ExploreProvider>().inView = inView;
+
 const List<MainDestination> _defaultDestinations = [
   MainDestination(
     icon: Icons.auto_stories_outlined,
@@ -53,6 +57,7 @@ const List<MainDestination> _defaultDestinations = [
     page: ExplorePage(),
     background: _groupedBackground,
     prebuild: _exploreSourcesRead,
+    onInView: _exploreInView,
   ),
   MainDestination(
     icon: Icons.person_outline,
@@ -240,9 +245,9 @@ class _MainPageState extends State<MainPage>
     initialPage: _currentIndex,
     // 進出整頁編輯換捲動物理時 [PageView] 會換一個新的位置，跟著它換。
     onAttach: (position) =>
-        position.isScrollingNotifier.addListener(_buildAwaiting),
+        position.isScrollingNotifier.addListener(_onStillChanged),
     onDetach: (position) =>
-        position.isScrollingNotifier.removeListener(_buildAwaiting),
+        position.isScrollingNotifier.removeListener(_onStillChanged),
   );
 
   /// 分頁的 [PageView]；從這裡拍下換頁前的畫面。
@@ -285,6 +290,7 @@ class _MainPageState extends State<MainPage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    openBookRoutes.removeListener(_followCover);
     for (final controller in _scrollToTopControllers.values) {
       controller.dispose();
     }
@@ -309,6 +315,7 @@ class _MainPageState extends State<MainPage>
   /// 到；退到背景時也同步一次，把這台的改動送上去。
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _reportInView();
     // 回到前景抓別台的改動；退到背景把這台的改動（例如剛改的設定）送上去。
     if (!_launchWorkStarted) return;
     if (state == AppLifecycleState.resumed) {
@@ -325,7 +332,10 @@ class _MainPageState extends State<MainPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _scene.addListener(_buildAwaiting);
+    _scene.addListener(_onStillChanged);
+    // 關掉動畫時點分頁直接到位，不經過換頁與捲動。
+    _selection.addListener(_reportInView);
+    openBookRoutes.addListener(_followCover);
     _tabBarHidden.addListener(_buildAwaiting);
     if (_scrollToTopControllers.isNotEmpty) {
       _pageController.addListener(_scrollLeftTabsToTop);
@@ -539,7 +549,7 @@ class _MainPageState extends State<MainPage>
     );
     // 開 App 的進場只在真正的主頁面播（ADR 0025）。
     return _WhenRouteCurrent(
-      onCurrent: _buildAwaitingWhenUncovered,
+      onChanged: _onCoverChanged,
       child: widget.destinations == null
           ? LaunchEntrance(
               onFinished: _onLaunchSettled,
@@ -761,11 +771,14 @@ class _MainPageState extends State<MainPage>
 
   /// 畫面靜止、停在某個分頁上：沒在換頁、手指沒在左右滑、沒被別的頁蓋住、
   /// 不在整頁編輯中。
-  bool _canPrebuild() {
+  bool _canPrebuild() => !_tabBarHidden.value && _isStill();
+
+  /// 停在某個分頁上、整頁露在最上層：沒在換頁、手指沒在左右滑、沒被別的頁
+  /// 蓋住。
+  bool _isStill() {
     final boundary = _pagesKey.currentContext?.findRenderObject();
     return _scene.outgoing == null &&
         _follow == _Follow.none &&
-        !_tabBarHidden.value &&
         boundary is RenderRepaintBoundary &&
         boundary.hasSize &&
         _pageController.hasClients &&
@@ -774,6 +787,68 @@ class _MainPageState extends State<MainPage>
         (pageRouteOf(context)?.isCurrent ?? true) &&
         // 別的頁返回的轉場還在播時也算蓋著。
         (pageRouteOf(context)?.secondaryAnimation?.isDismissed ?? true);
+  }
+
+  /// 換頁或左右滑開始、停下。
+  void _onStillChanged() {
+    _reportInView();
+    _buildAwaiting();
+  }
+
+  /// 有頁面、面板或對話框蓋上來，或開始移走。
+  void _onCoverChanged({required bool current}) {
+    _followCover();
+    _reportInView();
+    if (!current) return;
+    _buildAwaitingWhenUncovered();
+    // 返回的轉場播完才算露出來。
+    unawaited(
+      TransitionSettled.uncovered(context).then((_) => _reportInView()),
+    );
+  }
+
+  /// 蓋在首頁上、還沒整個移走的頁面、面板與選單。面板與選單自己收起，首頁的
+  /// 轉場動畫不跟著動，看不出收完了沒。
+  final Set<TransitionRoute<dynamic>> _covers = {};
+
+  /// 記下蓋上來的那一個，等它收起的動畫播完、真的拿掉了再看一次。收起途中又
+  /// 蓋上別的（例如選單點完開面板）時，後面那個也在 [_covers] 裡。
+  void _followCover() {
+    final cover = openBookRoutes.top;
+    if (!mounted ||
+        cover is! TransitionRoute<dynamic> ||
+        cover == pageRouteOf(context) ||
+        !_covers.add(cover)) {
+      return;
+    }
+    unawaited(
+      cover.completed.whenComplete(() {
+        _covers.remove(cover);
+        _reportInView();
+      }),
+    );
+  }
+
+  /// 上次回報看得到的分頁；換頁中、被蓋住或 App 在背景時是 null。
+  int? _inView;
+
+  /// 看得到的分頁變了就告訴它（[MainDestination.onInView]）。
+  void _reportInView() {
+    if (!mounted) return;
+    final foreground = switch (WidgetsBinding.instance.lifecycleState) {
+      null || AppLifecycleState.resumed || AppLifecycleState.inactive => true,
+      _ => false,
+    };
+    final previous = _inView;
+    final index = foreground && _covers.isEmpty && _isStill()
+        ? _currentIndex
+        : null;
+    if (index == previous) return;
+    _inView = index;
+    if (previous != null) {
+      _destinations[previous].onInView?.call(context, false);
+    }
+    if (index != null) _destinations[index].onInView?.call(context, true);
   }
 
   /// 蓋上 [cover]（目前分頁的樣子），頁面借去 [index] 畫一幀再換回來。
@@ -1168,6 +1243,7 @@ class MainDestination {
     this.background,
     this.scrollsToTopWhenLeft = false,
     this.prebuild,
+    this.onInView,
   });
 
   final IconData icon;
@@ -1180,6 +1256,10 @@ class MainDestination {
   /// 動畫停著（[TickerMode]）。
   final Future<void> Function(BuildContext context)? prebuild;
 
+  /// 這個分頁停穩在畫面上時收到 true；開始換頁、左右滑、被別的頁蓋住或 App
+  /// 進到背景時收到 false。預先建的那一幀不算看得到。
+  final void Function(BuildContext context, bool inView)? onInView;
+
   /// 離開這個分頁後捲回頂端，每次來到都從頂端開始。分頁裡沒有指定
   /// controller 的直向清單會接上主頁提供的 [PrimaryScrollController]。
   final bool scrollsToTopWhenLeft;
@@ -1191,13 +1271,14 @@ class MainDestination {
       background?.call(context) ?? Theme.of(context).scaffoldBackgroundColor;
 }
 
-/// 這一頁變成最上層時呼叫 [onCurrent]：上面的頁、面板或對話框開始移走。
+/// 這一頁變成最上層（上面的頁、面板或對話框開始移走）或被蓋住時呼叫
+/// [onChanged]。
 /// 只有這一層聽路由，[child] 不跟著重建（[pageRouteOf]）。不用
 /// [RouteObserver]：直接拿掉的對話框（`removeRoute`）它不通知。
 class _WhenRouteCurrent extends StatefulWidget {
-  const _WhenRouteCurrent({required this.onCurrent, required this.child});
+  const _WhenRouteCurrent({required this.onChanged, required this.child});
 
-  final VoidCallback onCurrent;
+  final void Function({required bool current}) onChanged;
   final Widget child;
 
   @override
@@ -1208,7 +1289,7 @@ class _WhenRouteCurrentState extends State<_WhenRouteCurrent> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (ModalRoute.isCurrentOf(context) ?? true) widget.onCurrent();
+    widget.onChanged(current: ModalRoute.isCurrentOf(context) ?? true);
   }
 
   @override

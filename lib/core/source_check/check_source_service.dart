@@ -550,7 +550,15 @@ class CheckSourceService extends ChangeNotifier {
     // 上一輪按了停止、還在寫結果時也不開始：開始了，上一輪收尾時會蓋掉這一輪。
     if (_phase != _CheckPhase.idle) return _lastReport;
 
-    return _checkAll(urls, onResult, doneBefore, earlier, onFinished);
+    try {
+      return await _checkAll(urls, onResult, doneBefore, earlier, onFinished);
+    } catch (_) {
+      // 夜讀自己的校驗流程出錯，或最後一批結果寫不進去：這一輪沒有報告，回到
+      // 閒著並馬上通知，不然下一輪開不了，看著校驗狀態的人也以為還在跑。
+      _phase = _CheckPhase.idle;
+      _notifyIfAlive(immediate: true);
+      rethrow;
+    }
   }
 
   /// 暫停中的校驗按了結束（App 重開過，記憶體裡沒有那次的報告）：照存的
@@ -611,16 +619,10 @@ class CheckSourceService extends ChangeNotifier {
         },
       ).run(normalizedUrls);
     } catch (_) {
-      // 夜讀自己的校驗流程出錯（記錄錯誤時又讀不到書源）：這一輪沒有結果，
-      // 已經排的寫照寫，回到閒著，不然下一輪永遠開不了。
+      // 記錄錯誤時又讀不到書源：已經排的寫照寫，再交給 [check] 收尾。
       _phase = _CheckPhase.stopping;
       _activeTasks.clear();
-      try {
-        await _flushPendingStatusWrites();
-      } finally {
-        _phase = _CheckPhase.idle;
-        _notifyIfAlive(immediate: true);
-      }
+      await _flushPendingStatusWrites();
       rethrow;
     } finally {
       // 校驗結束（無論正常、取消或例外）都清除 JS 靜態快取。
@@ -637,11 +639,8 @@ class CheckSourceService extends ChangeNotifier {
 
     _phase = stopped ? _CheckPhase.stopping : _CheckPhase.writing;
     _activeTasks.clear();
-    try {
-      await _flushPendingStatusWrites();
-    } finally {
-      _phase = _CheckPhase.idle;
-    }
+    await _flushPendingStatusWrites();
+    _phase = _CheckPhase.idle;
     _lastReport = SourceCheckReport([
       ...earlier,
       ...results.whereType<SourceCheckEntry>(),
