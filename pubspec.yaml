@@ -109,7 +109,9 @@ dependencies:
 
   # === Intl (date formatting, etc.) ===
   intl: ^0.20.3
-  fast_gbk: ^1.0.0
+  # 自行維護（源自 1.0.0），見 third_party/fast_gbk/PATCHES.md。
+  fast_gbk:
+    path: third_party/fast_gbk
   archive: ^4.3.0
   webview_flutter_wkwebview: ^3.27.0
   webview_flutter_android: ^4.14.1
