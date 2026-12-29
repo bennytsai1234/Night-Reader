@@ -80,30 +80,30 @@ abstract class BookshelfProviderBase extends ChangeNotifier {
 
   final Map<String, _ShelfCardBook> _cardBooks = {};
 
+  /// 書架上每本書（網址）最新的樣子，[publishBooks] 時換成新的一份。書卡第
+  /// 一次建立與 [current] 都從這裡拿：頁面手上的清單是上次整頁重建時的，
+  /// 之後只有書的內容變時不會換。
+  Map<String, Book> _latest = const {};
+
   /// 一張書卡要畫的那本書：書架重讀時這本書畫面上看得到的內容（書名、
   /// 作者、封面、進度）變了才通知，只有這張書卡重建；清單本身（本數、
-  /// 順序）變了才通知整頁（ADR 0029）。[book] 是書卡建立時手上的那一本，
-  /// 移出書架、淡出中的書照它畫。
-  ValueListenable<Book> bookListenable(Book book) =>
-      _cardBooks.putIfAbsent(book.bookUrl, () => _ShelfCardBook(book));
+  /// 順序）變了才通知整頁（ADR 0029）。已經移出書架、淡出中的書照 [shown]
+  /// 畫。
+  ValueListenable<Book> bookListenable(Book shown) => _cardBooks.putIfAbsent(
+    shown.bookUrl,
+    () => _ShelfCardBook(current(shown)),
+  );
 
   /// 書架上這本書現在的樣子：點開、長按選單這類動作在按下的那一刻用它，
   /// 不用書卡畫的時候手上那一本（書卡只在看得到的內容變了才重建，閱讀
   /// 位置、自動檢查更新這些看不到的欄位可能已經換過）。不在書架上（淡出中）
   /// 時就是 [shown]。
-  Book current(Book shown) {
-    final card = _cardBooks[shown.bookUrl];
-    if (card != null) return card.value;
-    for (final book in books) {
-      if (book.bookUrl == shown.bookUrl) return book;
-    }
-    return shown;
-  }
+  Book current(Book shown) => _latest[shown.bookUrl] ?? shown;
 
   /// 把 [books] 交給各張書卡；畫面上的內容沒變的書卡不通知。
   @protected
   void publishBooks() {
-    final shelf = {for (final book in books) book.bookUrl: book};
+    final shelf = _latest = {for (final book in books) book.bookUrl: book};
     // 移出書架的書不再更新；淡出中的書卡可能還聽著，不釋放。
     _cardBooks.removeWhere((url, _) => !shelf.containsKey(url));
     for (final MapEntry(key: url, value: card) in _cardBooks.entries) {
