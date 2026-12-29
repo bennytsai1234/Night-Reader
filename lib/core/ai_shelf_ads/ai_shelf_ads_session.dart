@@ -406,12 +406,11 @@ class AiShelfAdsSession extends ChangeNotifier {
       return;
     }
     if (end.serviceInterrupted && _lastSaved != null) {
-      // 停在問 AI 之前；卡住的次數從頭數，繼續之後照樣可以再問一次。
       final progress = jsonDecode(_lastSaved!) as Map<String, Object?>
         ..['interrupted'] = true
         ..['tokens'] = tokens;
       if (progress['loop'] case final Map<String, Object?> loop) {
-        loop['stalls'] = 0;
+        AgentCheckpoint.afterInterruption(loop, end.stats);
       }
       onCheckpoint?.call(jsonEncode(progress));
       log.both('AI 服務中斷，已暫停：${end.reason}');

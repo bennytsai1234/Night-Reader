@@ -369,10 +369,19 @@ class _RenderSentenceBehind extends RenderProxyBox {
     markNeedsPaint();
   }
 
+  /// 第一行的基線；排版時才能問。
+  double? _baseline;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    _baseline = child?.getDistanceToBaseline(TextBaseline.alphabetic);
+  }
+
   @override
   void paint(PaintingContext context, Offset offset) {
     final paragraph = _paragraphIn(this);
-    final baseline = child?.getDistanceToBaseline(TextBaseline.alphabetic);
+    final baseline = _baseline;
     if (paragraph != null && baseline != null) {
       final origin = MatrixUtils.transformPoint(
         paragraph.getTransformTo(this),
@@ -392,20 +401,24 @@ class _RenderSentenceBehind extends RenderProxyBox {
     final text = paragraph.text.toPlainText();
     const style = _HighlightPreview.textStyle;
     final em = paragraph.textScaler.scale(style.fontSize!);
-    final lineHeight = em * style.height!;
     Iterable<TextBox> boxesOf(int start, int end) =>
         paragraph.getBoxesForSelection(
           TextSelection(baseOffset: start, extentOffset: end),
         );
     // 標點和漢字是不同的字型，同一行的框高低差一點，用行高分行。
     final firstTop = boxesOf(0, 1).firstOrNull?.top ?? 0;
-    int lineOf(TextBox box) => ((box.top - firstTop) / lineHeight).round();
+    final nominal = em * style.height!;
+    int lineOf(TextBox box) => ((box.top - firstTop) / nominal).round();
     int? lineAt(int offset) => offset < 0 || offset >= text.length
         ? null
         : switch (boxesOf(offset, offset + 1).firstOrNull) {
             final box? => lineOf(box),
             null => null,
           };
+
+    // 排版會把每一行的高度進位，用排好的高度算，上下兩行才接得上。
+    final lineHeight =
+        paragraph.size.height / ((lineAt(text.length - 1) ?? 0) + 1);
 
     final spans = <int, ({double left, double right})>{};
     for (final box in boxesOf(_start, _end)) {

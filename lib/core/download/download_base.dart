@@ -92,6 +92,11 @@ abstract class DownloadBase extends ChangeNotifier {
     }
   }
 
+  /// [task] 的這一輪還算數：沒被停下，佇列裡也還是這一筆。規劃好的範圍、
+  /// 進度與結果只在這時寫，不會記到之後同一本書的新任務上。
+  bool ownsRun(DownloadTask task, CancelToken cancelToken) =>
+      !cancelToken.isCancelled && tasks.contains(task);
+
   void clearTaskRetiring(String bookUrl) {
     final remaining = (_holds[bookUrl] ?? 0) - 1;
     if (remaining > 0) {

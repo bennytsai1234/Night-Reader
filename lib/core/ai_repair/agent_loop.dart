@@ -139,6 +139,19 @@ final class AgentCheckpoint {
     'stats': stats,
   };
 
+  /// 服務中斷時，從問這一輪之前的進度接續。卡住次數重新算，補上最後一次
+  /// 詢問的用量。不要整份覆寫統計，重試原因可能含服務回傳的帳戶資訊。
+  static void afterInterruption(Map<String, Object?> loop, AgentStats spent) {
+    loop['stalls'] = 0;
+    final usage = loop['stats']! as Map<String, Object?>;
+    usage.addAll({
+      'prompt': spent.prompt,
+      'cached': spent.cached,
+      'completion': spent.completion,
+      'reasoning': spent.reasoning,
+    });
+  }
+
   /// 讀回 [toJson] 存的；格式不對時丟 [FormatException]。
   factory AgentCheckpoint.fromJson(Map<String, Object?> json) {
     T read<T>(String key) => switch (json[key]) {
@@ -625,6 +638,9 @@ Future<_AttemptEnd> _attempt<C>(
         ];
   var round = resume?.round ?? 0;
   var noCommand = resume?.noCommand ?? 0;
+  // 空白回覆和有文字但沒呼叫工具的回覆共用上限。只有後者進了對話，
+  // 接續時要保留它們的次數，空白回覆則可以重新問。
+  var emptyReplies = 0;
   var badCommand = resume?.badCommand ?? 0;
   var rejections = resume?.rejections ?? 0;
   var stalls = resume?.stalls ?? 0;
@@ -688,7 +704,7 @@ Future<_AttemptEnd> _attempt<C>(
         sentChars: sentChars,
         reply: reply,
         usage: usage,
-        estimated: reply == null && usage != null,
+        estimated: failure != null && failure is! AiEmptyReply && usage != null,
         elapsed: watch.elapsed,
         error: error ?? failure?.message,
       ));
@@ -714,9 +730,11 @@ Future<_AttemptEnd> _attempt<C>(
     } on AiEmptyReply catch (error) {
       // 空白的回覆不放進對話，同一段對話再問一次。
       record(failure: error);
+      if (cancelToken.isCancelled) return cancelled;
       stats.noCommands++;
-      if (++noCommand >= AiAgentKnobs.noCommandLimit) {
-        return _Retry('連續 $noCommand 輪沒有呼叫工具');
+      emptyReplies++;
+      if (noCommand + emptyReplies >= AiAgentKnobs.noCommandLimit) {
+        return _Retry(error.message, serviceInterrupted: true);
       }
       continue;
     } on AiServiceException catch (error) {
@@ -764,13 +782,16 @@ Future<_AttemptEnd> _attempt<C>(
 
     if (reply.toolCalls.isEmpty) {
       stats.noCommands++;
-      if (++noCommand >= AiAgentKnobs.noCommandLimit) {
-        return _Retry('連續 $noCommand 輪沒有呼叫工具');
+      noCommand++;
+      final total = noCommand + emptyReplies;
+      if (total >= AiAgentKnobs.noCommandLimit) {
+        return _Retry('連續 $total 輪沒有呼叫工具');
       }
       fact(task.noToolCall(reply));
       continue;
     }
     noCommand = 0;
+    emptyReplies = 0;
     // 互不影響的查詢一起跑（AI 一則回覆常叫好幾個搜尋，一個接一個等的話
     // 一輪要好幾分鐘，2026-11-15 AI 找書實跑）：照呼叫的順序切段，相鄰、
     // 可以一起跑的那段輪到時一起開始，同時最多 task.maxParallelTools 個；

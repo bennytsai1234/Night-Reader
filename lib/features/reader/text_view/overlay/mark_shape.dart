@@ -3,14 +3,12 @@ import 'dart:ui';
 
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
 
-/// 朗讀高亮與標註底色的形狀：同一句（同一個標註）的每一行連成一整塊，外框
-/// 與轉折處都是圓角。整塊畫成一條路徑，行與行交界的半透明色不會疊深。
+/// 朗讀高亮與標註底色的形狀：同一句（同一個標註）的每一行連成一整塊，邊角
+/// 是直角。整塊畫成一條路徑，行與行交界的半透明色不會疊深。
 abstract final class MarkShape {
-  static const double _radius = 7;
-
-  /// 上下兩行的左緣（或右緣）只差這麼多時對齊到外側：更小的缺口放不下兩個
-  /// 圓角，看起來像沒對齊。
-  static const double _snap = _radius * 2;
+  /// 上下兩行的左緣（或右緣）只差這麼多時對齊到外側，不留看起來像沒對齊的
+  /// 小缺口。
+  static const double _snap = 14;
 
   /// 每一行底色的框（`TextGeometry` 的 `fill`）變成要畫的列：相連的行差一點點
   /// 的邊對齊。
@@ -45,43 +43,6 @@ abstract final class MarkShape {
     return rows;
   }
 
-  /// [sentences] 依閱讀順序接成一條，取 [tail] 到 [head] 這一段。單位是句：
-  /// 0 是第一句的開頭，1.5 是第二句走到一半（照畫出來的寬度算）。
-  static List<Rect> between(
-    List<List<Rect>> sentences, {
-    required double tail,
-    required double head,
-  }) {
-    final result = <Rect>[];
-    for (final (index, rows) in sentences.indexed) {
-      final from = (tail - index).clamp(0.0, 1.0);
-      final to = (head - index).clamp(0.0, 1.0);
-      if (to <= from) continue;
-      final length = rows.fold(0.0, (sum, row) => sum + row.width);
-      var walked = 0.0;
-      for (final row in rows) {
-        // 整句都在範圍裡時不經計算，停穩的位置沒有浮點誤差。
-        final left = from == 0
-            ? row.left
-            : math.max(row.left, row.left + from * length - walked);
-        final right = to == 1
-            ? row.right
-            : math.min(row.right, row.left + to * length - walked);
-        walked += row.width;
-        if (right <= left) continue;
-        final part = Rect.fromLTRB(left, row.top, right, row.bottom);
-        final last = result.isEmpty ? null : result.last;
-        // 前一句的句尾和這一句的句首在同一行。
-        if (last != null && _sameRow(last, part)) {
-          result.last = last.expandToInclude(part);
-        } else {
-          result.add(part);
-        }
-      }
-    }
-    return result;
-  }
-
   /// 相連的列圍成一塊；沒有相連的（段落之間空很開、上一行的開頭在下一行的
   /// 結尾右邊）各自一塊。
   static Path pathOf(List<Rect> rows) {
@@ -96,10 +57,6 @@ abstract final class MarkShape {
     }
     return path;
   }
-
-  static bool _sameRow(Rect a, Rect b) =>
-      math.min(a.bottom, b.bottom) - math.max(a.top, b.top) >
-      math.min(a.height, b.height) / 2;
 
   /// 行距大時字框之間有空隙，不到一行高就算相連。
   static bool _connected(Rect above, Rect below) =>
@@ -135,29 +92,6 @@ abstract final class MarkShape {
     }
     right.add(Offset(rows.last.right, rows.last.bottom));
     left.add(Offset(rows.last.left, rows.last.bottom));
-    final corners = [...right, ...left.reversed];
-    for (var i = 0; i < corners.length; i++) {
-      final corner = corners[i];
-      final enter = _toward(
-        corner,
-        corners[i == 0 ? corners.length - 1 : i - 1],
-      );
-      final leave = _toward(corner, corners[(i + 1) % corners.length]);
-      if (i == 0) {
-        path.moveTo(enter.dx, enter.dy);
-      } else {
-        path.lineTo(enter.dx, enter.dy);
-      }
-      path.quadraticBezierTo(corner.dx, corner.dy, leave.dx, leave.dy);
-    }
-    path.close();
-  }
-
-  /// 從轉角往 [next] 走一個圓角；邊太短時走到一半，留給另一端的圓角。
-  static Offset _toward(Offset corner, Offset next) {
-    final edge = next - corner;
-    final length = edge.distance;
-    if (length == 0) return corner;
-    return corner + edge * (math.min(_radius, length / 2) / length);
+    path.addPolygon([...right, ...left.reversed], true);
   }
 }

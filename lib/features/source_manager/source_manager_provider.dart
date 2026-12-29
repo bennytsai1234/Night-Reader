@@ -226,8 +226,13 @@ class SourceImportService {
   /// 匯入書源，接著把重複書源併成一個（ADR 0062）。
   Future<SourceImportCount> importSources(List<BookSource> sources) async {
     if (sources.isEmpty) return (imported: 0, merged: 0);
-    final preparedSources = await _prepareImportSources(sources);
-    await _dao.upsertAll(preparedSources);
+    // 順序和寫入在同一筆交易裡：中間拖動或同步改的順序不會被讀到的舊順序
+    // 蓋回去。
+    final preparedSources = await _dao.transaction(() async {
+      final prepared = await _prepareImportSources(sources);
+      await _dao.upsertAll(prepared);
+      return prepared;
+    });
     final merged = await mergeDuplicateSources();
     return (imported: preparedSources.length, merged: merged);
   }
@@ -388,10 +393,17 @@ class SourceManagerProvider with ChangeNotifier {
   int get totalSourceCount => _sources.length;
 
   /// 全部書源（依手動順序，不受目前的搜尋與篩選影響）。
-  List<BookSource> get allSources => List<BookSource>.unmodifiable(
-    List<BookSource>.from(_sources)
-      ..sort((a, b) => a.customOrder.compareTo(b.customOrder)),
-  );
+  List<BookSource> get allSources {
+    final list = List<BookSource>.from(_sources);
+    mergeSort(list, compare: _byManualOrder);
+    return List<BookSource>.unmodifiable(list);
+  }
+
+  /// 手動順序。順序值相同的要照清單原本的先後（資料庫讀出來的先後），拖動與
+  /// 置頂置底才和畫面上看到的一致，所以排的時候一律用穩定的 [mergeSort]。
+  static int _byManualOrder(BookSource a, BookSource b) =>
+      a.customOrder.compareTo(b.customOrder);
+
   String? get loadErrorMessage => _loadError == null ? null : '載入書源失敗，請稍後重試';
 
   List<BookSource> get sources {
@@ -457,16 +469,19 @@ class SourceManagerProvider with ChangeNotifier {
 
     final comparator = _buildComparator();
     if (groupByDomain) {
-      list.sort((a, b) {
-        final hostCompare = getSourceHost(a.bookSourceUrl)
-            .compareTo(getSourceHost(b.bookSourceUrl));
-        if (hostCompare != 0) {
-          return hostCompare;
-        }
-        return comparator(a, b);
-      });
+      mergeSort(
+        list,
+        compare: (a, b) {
+          final hostCompare = getSourceHost(a.bookSourceUrl)
+              .compareTo(getSourceHost(b.bookSourceUrl));
+          if (hostCompare != 0) {
+            return hostCompare;
+          }
+          return comparator(a, b);
+        },
+      );
     } else {
-      list.sort(comparator);
+      mergeSort(list, compare: comparator);
     }
     return list;
   }
@@ -1255,54 +1270,23 @@ class SourceManagerProvider with ChangeNotifier {
 
   Future<void> moveSelectedToBottom() => _moveSelected(toTop: false);
 
-  Future<void> _moveSelected({required bool toTop}) async {
-    final selectedUrls = Set<String>.from(_selectedUrls);
-    if (selectedUrls.isEmpty || !_beginBatchOperation()) return;
-    try {
-      final all = await _dao.getAll();
-      all.sort((a, b) => a.customOrder.compareTo(b.customOrder));
-      final selected = all
-          .where((s) => selectedUrls.contains(s.bookSourceUrl))
-          .toList();
-      final rest = all
-          .where((s) => !selectedUrls.contains(s.bookSourceUrl))
-          .toList();
-      final reordered = toTop ? [...selected, ...rest] : [...rest, ...selected];
-      await _dao.updateCustomOrder(reordered);
-      await loadSources();
-    } finally {
-      _endBatchOperation();
-    }
-  }
+  Future<void> _moveSelected({required bool toTop}) =>
+      _moveToEnd(Set<String>.from(_selectedUrls), toTop: toTop);
 
-  // 置頂／置底會改寫所有書源的順序，必須獨占執行。
-  Future<void> moveToTop(String url) async {
-    if (!_beginBatchOperation()) return;
-    try {
-      final all = await _dao.getAll();
-      all.sort((a, b) => a.customOrder.compareTo(b.customOrder));
-      final idx = all.indexWhere((s) => s.bookSourceUrl == url);
-      if (idx <= 0) return;
-      final item = all.removeAt(idx);
-      all.insert(0, item);
-      await _dao.updateCustomOrder(all);
-      await loadSources();
-    } finally {
-      _endBatchOperation();
-    }
-  }
+  Future<void> moveToTop(String url) => _moveToEnd({url}, toTop: true);
 
-  Future<void> moveToBottom(String url) async {
-    if (!_beginBatchOperation()) return;
+  Future<void> moveToBottom(String url) => _moveToEnd({url}, toTop: false);
+
+  /// 置頂／置底會改寫其他書源的順序，必須獨占執行；已經在那裡的不動。
+  Future<void> _moveToEnd(Set<String> moving, {required bool toTop}) async {
+    if (moving.isEmpty || !_beginBatchOperation()) return;
     try {
-      final all = await _dao.getAll();
-      all.sort((a, b) => a.customOrder.compareTo(b.customOrder));
-      final idx = all.indexWhere((s) => s.bookSourceUrl == url);
-      if (idx < 0 || idx == all.length - 1) return;
-      final item = all.removeAt(idx);
-      all.add(item);
-      await _dao.updateCustomOrder(all);
-      await loadSources();
+      final changed = await _dao.reorder((urls) {
+        final moved = urls.where(moving.contains);
+        final rest = urls.where((url) => !moving.contains(url));
+        return toTop ? [...moved, ...rest] : [...rest, ...moved];
+      });
+      if (changed) await loadSources();
     } finally {
       _endBatchOperation();
     }
@@ -1367,9 +1351,7 @@ class SourceManagerProvider with ChangeNotifier {
   Future<void> reorderSource(ReorderMove move) async {
     if (!canReorder || !_beginBatchOperation()) return;
     try {
-      await _dao.updateCustomOrder(
-        move.applyTo(sources, (source) => source.bookSourceUrl),
-      );
+      await _dao.reorder((urls) => move.applyTo(urls, (url) => url));
       await loadSources();
     } finally {
       _endBatchOperation();
@@ -1677,7 +1659,7 @@ class SourceManagerProvider with ChangeNotifier {
     final multiplier = sortDesc ? -1 : 1;
     switch (sortMode) {
       case 0:
-        return (a, b) => a.customOrder.compareTo(b.customOrder) * multiplier;
+        return (a, b) => _byManualOrder(a, b) * multiplier;
       case 1:
         return (a, b) => b.weight.compareTo(a.weight) * multiplier;
       case 2:
@@ -1690,7 +1672,7 @@ class SourceManagerProvider with ChangeNotifier {
         return (a, b) =>
             b.lastUpdateTime.compareTo(a.lastUpdateTime) * multiplier;
       default:
-        return (a, b) => a.customOrder.compareTo(b.customOrder) * multiplier;
+        return (a, b) => _byManualOrder(a, b) * multiplier;
     }
   }
 }

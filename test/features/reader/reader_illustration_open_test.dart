@@ -56,7 +56,7 @@ void main() {
       );
     });
 
-    // 第二次打開（換成深色）時圖已經解碼好留著。
+    // 關掉後解碼好的圖就放掉，第二次打開（換成深色）重新解碼。
     for (final (round, mode) in ['light', 'dark'].indexed) {
       await tester.runAsync(
         () => resetPrefs({
@@ -74,6 +74,7 @@ void main() {
       );
       await tester.pumpWidget(const SizedBox.shrink());
       await settle(tester, const Duration(milliseconds: 300));
+      expect(IllustrationImages.instance.peek(imagePath, 1107), isNull);
     }
     await tester.pump(const Duration(minutes: 1));
   });

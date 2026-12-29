@@ -10,8 +10,9 @@ abstract final class MarkEdges {
   /// 漢字與數字的字墨中心在基線上方幾個字高（同 `RenderInkCentered`）。
   static const double _inkCenter = 0.38;
 
-  /// 一行底色最多幾個字高：字墨上下各留約 0.2 個字高。
-  static const double _height = 1.3;
+  /// 一行底色最多幾個字高。行距 1.6 以內（排版還會進位一點）就是一整行高，上下
+  /// 兩行正好相接。
+  static const double _height = 1.7;
 
   /// 一行底色的上下緣：以字墨為中心，不超過一行高，上下兩行才不會疊到。
   static ({double top, double bottom}) around({

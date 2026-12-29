@@ -17,13 +17,15 @@ import 'package:night_reader/features/reader/text_view/reader_text_colors.dart';
 import 'bookmark_marks.dart';
 import 'highlight_marks.dart';
 import 'mark_shape.dart';
-import 'tts_highlight_layer.dart';
+import 'tts_highlight_overlay.dart';
 
 /// 書籤記號、標註與朗讀高亮在 viewport 上的行框。
 ///
-/// 書籤與標註的行框記在文件座標上（還沒扣捲動位置）：位置、那一章的正文
-/// 與文件索引都沒變就沿用，捲動時每一幀只扣掉捲動位置，不重新照錨點找字、
-/// 不查字形（幾何的行框只記最近一次，幾個書籤與朗讀高亮輪流查會互相擠掉）。
+/// 書籤與標註照那一章的正文找到的位置、行框都記著（[_MarksByChapter]）。行框
+/// 記在文件座標上（還沒扣捲動位置，x 從正文欄左緣起算），已放行段落的座標
+/// 沒變就沿用，捲動時每一幀只扣掉捲動位置、加上當下的左邊距，不重新照錨點
+/// 找字、不查字形（幾何的行框只記最近一次，幾個書籤與朗讀高亮輪流查會互相
+/// 擠掉）。
 final class ReaderMarkGeometry {
   ReaderMarkGeometry({
     required this._pipeline,
@@ -38,140 +40,114 @@ final class ReaderMarkGeometry {
   final double? Function() _scrollOffset;
   final double Function() _viewportHeight;
 
-  final Map<
-    int,
-    ({ReaderLocation location, ChapterBlocks blocks, int revision, LineBox box})
-  >
-  _markBoxes = {};
+  final _bookmarks = _MarksByChapter<_FoundBookmark>();
+  final _highlights = _MarksByChapter<_FoundHighlight>();
 
-  final Map<
-    int,
-    ({
-      ReaderHighlightMark mark,
-      ChapterBlocks blocks,
-      int revision,
-      ChapterTextRange range,
-      List<LineBox> boxes,
-      List<Rect> rows,
-      bool complete,
-    })
-  >
-  _highlightBoxes = {};
-
-  final Map<
-    ReaderTtsHighlight,
-    ({ChapterBlocks blocks, int revision, List<LineBox> boxes})
-  >
-  _sentenceBoxes = {};
+  /// 朗讀的那一句。停止朗讀後不會再來查，正文只弱引用，用來認是不是同一份。
+  ({
+    ReaderTtsHighlight sentence,
+    WeakReference<ChapterBlocks> blocks,
+    int placement,
+    List<LineBox> boxes,
+  })?
+  _sentence;
 
   /// 書籤那一行在 viewport 上的行框；那一章還沒排好的不畫。
   List<LineBox> bookmarkLines(List<ReaderMark> marks) {
     final scroll = _scrollOffset();
-    if (marks.isEmpty || scroll == null) return const <LineBox>[];
+    if (scroll == null) return const <LineBox>[];
     final pipeline = _pipeline();
-    final revision = _documentIndex.revisionNumber;
+    _bookmarks.retain(pipeline, marks, (mark) => mark.id);
+    final left = pipeline.layoutSpec.textPaddingLeft;
+    final placement = _documentIndex.placementRevision;
     final lines = <LineBox>[];
-    final seen = <int>{};
     for (final (:id, :location) in marks) {
-      seen.add(id);
       final blocks = pipeline.blocksOf(location.chapterIndex);
       if (blocks == null || blocks.displayText.isEmpty) continue;
-      var cached = _markBoxes[id];
-      if (cached == null ||
-          !identical(cached.location, location) ||
-          !identical(cached.blocks, blocks) ||
-          cached.revision != revision) {
-        final text = blocks.displayText;
-        final offset = ReaderContentLocationMapper.offsetIn(
-          location: location,
-          displayText: text,
-          contentHash: blocks.contentHash,
-        ).clamp(0, text.length - 1).toInt();
-        final world = pipeline.geometry.lineBoxes(
-          location.chapterIndex,
-          offset,
-          offset + 1,
+      final held = _bookmarks.of(blocks);
+      var found = held[id];
+      if (found == null || !identical(found.location, location)) {
+        found = held[id] = _FoundBookmark(
+          location,
+          _offsetIn(blocks, location),
         );
-        // 那一段還沒排好：這次不畫、不記，排好後文件索引換版再算。
-        if (world.isEmpty) continue;
-        cached = (
-          location: location,
-          blocks: blocks,
-          revision: revision,
-          box: world.first,
-        );
-        _markBoxes[id] = cached;
       }
-      lines.add(_scrolled(cached.box, scroll));
+      var line = found.line;
+      if (line == null || line.placement != placement) {
+        final world = pipeline.geometry
+            .columnLineBoxes(
+              location.chapterIndex,
+              found.offset,
+              found.offset + 1,
+            )
+            .boxes;
+        // 那一段還沒排好：這次不畫、不記，下次再看。
+        if (world.isEmpty) continue;
+        line = found.line = (placement: placement, box: world.first);
+      }
+      lines.add(_onScreen(line.box, left, scroll));
     }
-    _markBoxes.removeWhere((id, _) => !seen.contains(id));
     return lines;
   }
 
   /// 標註在 viewport 上的字形範圍；那一章還沒排好的不畫。
   List<HighlightPaint> highlightPaints(List<ReaderHighlightMark> marks) {
     final scroll = _scrollOffset();
-    if (marks.isEmpty || scroll == null) return const <HighlightPaint>[];
+    if (scroll == null) return const <HighlightPaint>[];
     final pipeline = _pipeline();
+    _highlights.retain(pipeline, marks, (mark) => mark.id);
+    final left = pipeline.layoutSpec.textPaddingLeft;
+    final placement = _documentIndex.placementRevision;
     final revision = _documentIndex.revisionNumber;
     final paints = <HighlightPaint>[];
-    final seen = <int>{};
     for (final mark in marks) {
-      seen.add(mark.id);
       final blocks = pipeline.blocksOf(mark.location.chapterIndex);
       if (blocks == null || blocks.displayText.isEmpty) continue;
-      var cached = _highlightBoxes[mark.id];
-      if (cached == null ||
-          !identical(cached.mark.location, mark.location) ||
-          cached.mark.length != mark.length ||
-          cached.mark.style != mark.style ||
-          !identical(cached.blocks, blocks) ||
-          cached.revision != revision) {
-        final range = highlightRangeIn(mark, blocks);
-        final world = range == null
-            ? null
-            : pipeline.geometry.lineBoxesChecked(
-                mark.location.chapterIndex,
-                range.start,
-                range.end,
-                fill: mark.style == HighlightStyle.fill,
-              );
-        // 那一段還沒排好：這次不畫、不記，排好後文件索引換版再算。
-        if (world != null && world.boxes.isEmpty) continue;
-        // 那一章找不到原文的也記下（空的範圍），同一份正文不再每幀找一次。
-        cached = (
-          mark: mark,
-          blocks: blocks,
-          revision: revision,
-          range: range ?? const ChapterTextRange(0, 0),
-          boxes: world?.boxes ?? const <LineBox>[],
-          rows: MarkShape.rowsOf(world?.boxes ?? const <LineBox>[]),
-          complete: world?.complete ?? true,
+      final found = _find(mark, blocks);
+      final range = found.range;
+      if (range == null) continue;
+      var lines = found.lines;
+      if (lines == null ||
+          lines.style != mark.style ||
+          lines.placement != placement ||
+          // 缺了幾段的，文件索引多排進幾段後再看齊了沒。
+          (!lines.complete && lines.revision != revision)) {
+        final world = pipeline.geometry.columnLineBoxes(
+          mark.location.chapterIndex,
+          range.start,
+          range.end,
+          fill: mark.style == HighlightStyle.fill,
         );
-        _highlightBoxes[mark.id] = cached;
+        // 那一段還沒排好：這次不畫、不記，下次再看。
+        if (world.boxes.isEmpty) continue;
+        lines = found.lines = (
+          style: mark.style,
+          placement: placement,
+          revision: revision,
+          boxes: world.boxes,
+          rows: MarkShape.rowsOf(world.boxes),
+          complete: world.complete,
+        );
       }
-      if (cached.range.isEmpty) continue;
       // 跨好幾屏的標註有幾段的排版不在手上（畫面外丟掉了）時，記下的框
       // 缺了那幾段；每幀只算畫面上看得到的那一段，捲回來的段落照樣畫到。
       // 排齊的照記下的框，只畫畫面上的那幾行。
       final bottom = scroll + _viewportHeight();
-      //
-      // 底色連成一塊，邊和圓角照上下行決定，所以多取畫面外的幾行，捲到上下
-      // 緣時形狀不變。
+      // 相鄰行決定底色的邊界，所以上下多取幾行，捲到畫面邊緣時形狀才不會變。
       final margin = _viewportHeight() / 4;
-      final complete = cached.complete;
+      final complete = lines.complete;
       final boxes = complete
-          ? cached.boxes.where((box) => box.bottom > scroll && box.top < bottom)
-          : pipeline.geometry.lineBoxesWithin(
+          ? lines.boxes.where((box) => box.bottom > scroll && box.top < bottom)
+          : pipeline.geometry.columnLineBoxesWithin(
               mark.location.chapterIndex,
-              cached.range.start,
-              cached.range.end,
+              range.start,
+              range.end,
               top: scroll - margin,
               bottom: bottom + margin,
               fill: mark.style == HighlightStyle.fill,
             );
       final rows = complete
-          ? cached.rows.where(
+          ? lines.rows.where(
               (row) =>
                   row.bottom > scroll - margin && row.top < bottom + margin,
             )
@@ -179,16 +155,20 @@ final class ReaderMarkGeometry {
       paints.add((
         boxes: [
           for (final box in boxes)
-            if (box.bottom > scroll && box.top < bottom) _scrolled(box, scroll),
+            if (box.bottom > scroll && box.top < bottom)
+              _onScreen(box, left, scroll),
         ],
-        rows: [for (final row in rows) row.translate(0, -scroll)],
+        rows: [for (final row in rows) row.translate(left, -scroll)],
         color: mark.color,
         style: mark.style,
       ));
     }
-    _highlightBoxes.removeWhere((id, _) => !seen.contains(id));
     return paints;
   }
+
+  /// 書籤、標註一個都不剩時不再畫那一層，記下的位置與正文在這裡放掉。
+  void dropBookmarks() => _bookmarks.clear();
+  void dropHighlights() => _highlights.clear();
 
   /// viewport 上 [point] 點到的標註；同一個字有好幾個標註時取最後畫的。
   int? highlightAt(List<ReaderHighlightMark>? marks, Offset point) {
@@ -199,13 +179,7 @@ final class ReaderMarkGeometry {
     int? found;
     for (final mark in marks) {
       if (mark.location.chapterIndex != hit.blocks.chapterIndex) continue;
-      final cached = _highlightBoxes[mark.id];
-      final range =
-          cached != null &&
-              identical(cached.mark.location, mark.location) &&
-              identical(cached.blocks, hit.blocks)
-          ? cached.range
-          : highlightRangeIn(mark, hit.blocks);
+      final range = _find(mark, hit.blocks).range;
       if (range != null && range.containsOffset(hit.offset)) {
         if (found == null || mark.id > found) found = mark.id;
       }
@@ -213,52 +187,64 @@ final class ReaderMarkGeometry {
     return found;
   }
 
-  /// 朗讀的每一句在 viewport 上的行框，照 [sentences] 的順序；還沒排好的是
-  /// 空的。換句途中舊句、新句每幀都要，各自記著，只扣掉捲動位置。
-  List<List<LineBox>> sentenceLines(List<ReaderTtsHighlight> sentences) {
-    final scroll = _scrollOffset();
-    final pipeline = _pipeline();
-    final revision = _documentIndex.revisionNumber;
-    _sentenceBoxes.removeWhere((sentence, _) => !sentences.contains(sentence));
-    return [
-      for (final sentence in sentences)
-        if (scroll == null)
-          const <LineBox>[]
-        else
-          [
-            for (final box in _sentenceLines(sentence, pipeline, revision))
-              _scrolled(box, scroll),
-          ],
-    ];
+  /// [mark] 在 [blocks] 裡的範圍；同一份正文只找一次，找不到的也記下。
+  _FoundHighlight _find(ReaderHighlightMark mark, ChapterBlocks blocks) {
+    final held = _highlights.of(blocks);
+    final known = held[mark.id];
+    if (known != null &&
+        identical(known.mark.location, mark.location) &&
+        known.mark.length == mark.length &&
+        known.mark.unanchoredQuote == mark.unanchoredQuote) {
+      return known;
+    }
+    return held[mark.id] = _FoundHighlight(
+      mark,
+      highlightRangeIn(mark, blocks),
+    );
   }
 
-  List<LineBox> _sentenceLines(
-    ReaderTtsHighlight sentence,
-    LayoutPipeline pipeline,
-    int revision,
-  ) {
+  static int _offsetIn(ChapterBlocks blocks, ReaderLocation location) {
+    final text = blocks.displayText;
+    return ReaderContentLocationMapper.offsetIn(
+      location: location,
+      displayText: text,
+      contentHash: blocks.contentHash,
+    ).clamp(0, text.length - 1).toInt();
+  }
+
+  /// 朗讀的那一句在 viewport 上的行框；還沒排好的是空的。
+  List<LineBox> sentenceLines(ReaderTtsHighlight sentence) {
+    final scroll = _scrollOffset();
+    final pipeline = _pipeline();
     final blocks = pipeline.blocksOf(sentence.chapterIndex);
-    if (blocks == null) return const <LineBox>[];
-    final cached = _sentenceBoxes[sentence];
+    if (scroll == null || blocks == null) return const <LineBox>[];
+    final placement = _documentIndex.placementRevision;
+    final cached = _sentence;
+    final List<LineBox> boxes;
     if (cached != null &&
-        identical(cached.blocks, blocks) &&
-        cached.revision == revision) {
-      return cached.boxes;
-    }
-    final world = pipeline.geometry.lineBoxesChecked(
-      sentence.chapterIndex,
-      sentence.sentenceStart,
-      sentence.sentenceEnd,
-      fill: true,
-    );
-    if (world.complete) {
-      _sentenceBoxes[sentence] = (
-        blocks: blocks,
-        revision: revision,
-        boxes: world.boxes,
+        cached.sentence == sentence &&
+        identical(cached.blocks.target, blocks) &&
+        cached.placement == placement) {
+      boxes = cached.boxes;
+    } else {
+      final world = pipeline.geometry.columnLineBoxes(
+        sentence.chapterIndex,
+        sentence.sentenceStart,
+        sentence.sentenceEnd,
+        fill: true,
       );
+      boxes = world.boxes;
+      _sentence = world.complete
+          ? (
+              sentence: sentence,
+              blocks: WeakReference(blocks),
+              placement: placement,
+              boxes: boxes,
+            )
+          : null;
     }
-    return world.boxes;
+    final left = pipeline.layoutSpec.textPaddingLeft;
+    return [for (final box in boxes) _onScreen(box, left, scroll)];
   }
 
   /// 標註在那一章正文裡的範圍：開頭照錨點找回（正文變了照前後原文），往
@@ -271,11 +257,7 @@ final class ReaderMarkGeometry {
     ChapterBlocks blocks,
   ) {
     final text = blocks.displayText;
-    final start = ReaderContentLocationMapper.offsetIn(
-      location: mark.location,
-      displayText: text,
-      contentHash: blocks.contentHash,
-    ).clamp(0, text.length - 1).toInt();
+    final start = _offsetIn(blocks, mark.location);
     if (mark.unanchoredQuote case final quote?) {
       return _unanchoredRangeIn(text, quote, near: start);
     }
@@ -351,12 +333,74 @@ final class ReaderMarkGeometry {
       unit == 0xFEFF ||
       (unit >= 0x2000 && unit <= 0x200B);
 
-  static LineBox _scrolled(LineBox box, double scroll) => LineBox(
-    left: box.left,
+  static LineBox _onScreen(LineBox box, double left, double scroll) => LineBox(
+    left: left + box.left,
     top: box.top - scroll,
-    right: box.right,
+    right: left + box.right,
     bottom: box.bottom - scroll,
   );
+}
+
+/// 一個書籤在那一章正文裡的位置，與它那一行的框（文件座標）。
+final class _FoundBookmark {
+  _FoundBookmark(this.location, this.offset);
+
+  final ReaderLocation location;
+  final int offset;
+  ({int placement, LineBox box})? line;
+}
+
+/// 一個標註在那一章正文裡的範圍（找不到原文時是 null），與它的行框（文件
+/// 座標）。
+final class _FoundHighlight {
+  _FoundHighlight(this.mark, this.range);
+
+  final ReaderHighlightMark mark;
+  final ChapterTextRange? range;
+  ({
+    HighlightStyle style,
+    int placement,
+    int revision,
+    List<LineBox> boxes,
+    List<Rect> rows,
+    bool complete,
+  })?
+  lines;
+}
+
+/// 找到的記號照章分開記，每章一份，綁著那一章當下的正文。整本書的記號都會
+/// 交進來，只有還排在文件裡的章留著：章節退場或整份換新時，那一章記下的
+/// 一起放掉，不替排版管線多留一份正文。
+final class _MarksByChapter<T> {
+  final Map<int, ({ChapterBlocks blocks, Map<int, T> found})> _chapters = {};
+  Object? _marks;
+
+  /// 畫之前呼叫：放掉已經不在的章，以及 [marks] 換一份後拿掉的記號。
+  void retain<M>(LayoutPipeline pipeline, List<M> marks, int Function(M) id) {
+    _chapters.removeWhere(
+      (chapter, held) => !identical(pipeline.blocksOf(chapter), held.blocks),
+    );
+    if (identical(_marks, marks)) return;
+    _marks = marks;
+    final ids = {for (final mark in marks) id(mark)};
+    _chapters.removeWhere((_, held) {
+      held.found.removeWhere((id, _) => !ids.contains(id));
+      return held.found.isEmpty;
+    });
+  }
+
+  Map<int, T> of(ChapterBlocks blocks) {
+    final held = _chapters[blocks.chapterIndex];
+    if (held != null && identical(held.blocks, blocks)) return held.found;
+    final found = <int, T>{};
+    _chapters[blocks.chapterIndex] = (blocks: blocks, found: found);
+    return found;
+  }
+
+  void clear() {
+    _chapters.clear();
+    _marks = null;
+  }
 }
 
 /// 墊在正文下、跟著捲動的三層：標註、書籤記號、朗讀高亮（由下而上）。底色
@@ -392,6 +436,7 @@ final class ReaderMarkLayers extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tts = ttsHighlight;
     return Stack(
       fit: StackFit.expand,
       clipBehavior: Clip.none,
@@ -402,16 +447,20 @@ final class ReaderMarkLayers extends StatelessWidget {
             child: ClipRect(
               child: ValueListenableBuilder(
                 valueListenable: highlights,
-                builder: (context, items, _) => items.isEmpty
-                    ? const SizedBox.shrink()
-                    : ListenableBuilder(
-                        listenable: scroll,
-                        builder: (context, _) {
-                          final paints = geometry.highlightPaints(items);
-                          if (paints.isEmpty) return const SizedBox.shrink();
-                          return HighlightMarksOverlay(items: paints);
-                        },
-                      ),
+                builder: (context, items, _) {
+                  if (items.isEmpty) {
+                    geometry.dropHighlights();
+                    return const SizedBox.shrink();
+                  }
+                  return ListenableBuilder(
+                    listenable: scroll,
+                    builder: (context, _) {
+                      final paints = geometry.highlightPaints(items);
+                      if (paints.isEmpty) return const SizedBox.shrink();
+                      return HighlightMarksOverlay(items: paints);
+                    },
+                  );
+                },
               ),
             ),
           ),
@@ -419,35 +468,41 @@ final class ReaderMarkLayers extends StatelessWidget {
           Positioned.fill(
             child: ValueListenableBuilder(
               valueListenable: marks,
-              builder: (context, items, _) => items.isEmpty
-                  ? const SizedBox.shrink()
-                  : ListenableBuilder(
-                      listenable: scroll,
-                      builder: (context, _) {
-                        final lines = geometry.bookmarkLines(items);
-                        if (lines.isEmpty) return const SizedBox.shrink();
-                        return BookmarkMarksOverlay(
-                          lines: lines,
-                          textLeft: textLeft,
-                          color: highlightColor,
-                        );
-                      },
-                    ),
+              builder: (context, items, _) {
+                if (items.isEmpty) {
+                  geometry.dropBookmarks();
+                  return const SizedBox.shrink();
+                }
+                return ListenableBuilder(
+                  listenable: scroll,
+                  builder: (context, _) {
+                    final lines = geometry.bookmarkLines(items);
+                    if (lines.isEmpty) return const SizedBox.shrink();
+                    return BookmarkMarksOverlay(
+                      lines: lines,
+                      textLeft: textLeft,
+                      color: highlightColor,
+                    );
+                  },
+                );
+              },
             ),
           ),
-        Positioned.fill(
-          // 朗讀高亮只畫在正文可視區內，捲到邊緣的句子不會在邊距與頁尾區
-          // 留下沒有字的色帶。
-          child: ClipRect(
-            child: TtsHighlightLayer(
-              highlight: ttsHighlight,
-              linesOf: geometry.sentenceLines,
-              scroll: scroll,
-              color: ReaderTextColors.of(context)
-                  .highlightFill(highlightColor, highlightStrength),
+        if (tts != null && tts.isValid)
+          Positioned.fill(
+            // 朗讀高亮只畫在正文可視區內，捲到邊緣的句子不會在邊距與頁尾區
+            // 留下沒有字的色帶。
+            child: ClipRect(
+              child: ListenableBuilder(
+                listenable: scroll,
+                builder: (context, _) => TtsHighlightOverlay(
+                  sentence: geometry.sentenceLines(tts),
+                  color: ReaderTextColors.of(context)
+                      .highlightFill(highlightColor, highlightStrength),
+                ),
+              ),
             ),
           ),
-        ),
       ],
     );
   }
