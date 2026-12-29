@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/background_work/work_phase.dart';
 import 'package:night_reader/core/ai_find/ai_find_library.dart';
 import 'package:night_reader/core/ai_find/ai_find_prompt.dart';
+import 'package:night_reader/core/ai_find/ai_find_privacy.dart';
 import 'package:night_reader/core/ai_find/ai_find_session.dart';
 import 'package:night_reader/core/ai_repair/agent_loop.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
@@ -1215,6 +1216,20 @@ void main() {
     expect(result, contains(aiRepairRedacted));
     final log = await (await find.log.file())!.readAsString();
     expect(log, isNot(contains(secret)));
+  });
+
+  test('推薦的書帶著別的書源補的封面：沒含登入值的留著，含的不留', () {
+    const secret = 'token-old-login-123456';
+    CoverRef? kept(CoverRef cover) =>
+        const AiFindPrivacy({secret})
+            .picks([(book: _book('獵影人')..cover = cover, reason: '可讀')])
+            .single
+            .book
+            .cover;
+
+    const safe = (url: 'https://b.test/1.jpg', origin: 'https://b.test');
+    expect(kept(safe), safe);
+    expect(kept((url: 'https://b.test/$secret', origin: safe.origin)), isNull);
   });
 
   test('找書的暫停、補條件、推薦與差一點的書都遮住登入值，重開後不再送出原文', () async {
