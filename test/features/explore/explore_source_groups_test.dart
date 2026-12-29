@@ -118,7 +118,10 @@ void main() {
     addTearDown(tester.view.reset);
     const group = '每個星期五晚上更新的科幻小說與短篇故事精選';
     final item = source('light', '山海書屋', group: group);
-    final provider = await openPage(tester, [item]);
+    final provider = await openPage(tester, [
+      item,
+      source('short', '星河書屋', group: '科幻'),
+    ]);
     provider.setGroupFilter(group);
     await tester.pumpAndSettle();
     Future<void> checkTitle(String title) async {

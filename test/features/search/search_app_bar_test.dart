@@ -167,8 +167,16 @@ void main() {
     expect(find.text('小說'), findsNothing);
     expect(typingRoom(tester), greaterThan(before));
 
-    FocusManager.instance.primaryFocus?.unfocus();
+    // 收成圖示時按下去、過幾格才放開，照樣打開選單，鍵盤收起。
+    final press = await tester.startGesture(capsuleRect(tester).center);
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 100));
+    await press.up();
     await tester.pumpAndSettle();
+    expect(find.text('精準搜尋'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.hasAnyClients, isFalse);
     expect(capsuleRect(tester), full);
   });
 

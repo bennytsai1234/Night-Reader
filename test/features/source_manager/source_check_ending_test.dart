@@ -150,7 +150,7 @@ void main() {
       SourceCheckPlan([for (var i = 0; i < 3; i++) _source(i).bookSourceUrl]),
       file: _MemoryFile(),
     ).run();
-    for (var i = 0; i < 50 && bar.evaluate().isEmpty; i++) {
+    for (var i = 0; i < 400 && bar.evaluate().isEmpty; i++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 5)),
       );

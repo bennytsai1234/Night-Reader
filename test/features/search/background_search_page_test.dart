@@ -256,6 +256,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      tester.widget<EditableText>(find.byType(EditableText)).controller.text =
+          'night';
       await tester.runAsync(() async {
         unawaited(provider.search('night'));
         for (var i = 0; i < 100 && pending.length < 2; i++) {

@@ -139,7 +139,14 @@ void main() {
     // 位置，第二幀才在畫面上。
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 16));
-    expect(find.textContaining('精選'), findsWidgets);
+    final capsule = tester.widget<GlassCapsule>(
+      find.descendant(
+        of: find.byType(SearchAppBar),
+        matching: find.byType(GlassCapsule),
+      ),
+    );
+    expect(capsule.selected, isTrue);
+    expect(capsule.tooltip, contains('範圍：精選'));
     expect(provider().precisionSearch, isTrue);
     await tester.pump(const Duration(milliseconds: 250));
     await tester.runAsync(

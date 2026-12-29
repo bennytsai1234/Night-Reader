@@ -288,23 +288,26 @@ class SearchField extends StatelessWidget {
             builder: (context, box) => Row(
               children: [
                 Expanded(child: field),
-                // 點擊範圍上下撐滿框、右邊到框邊；收成圓的時左邊再補到 44。
-                HitSlop(
-                  inflate: const EdgeInsets.fromLTRB(
-                    AppGlass.buttonSize - GlassCapsule.height - _capsuleInset,
-                    0,
-                    _capsuleInset,
-                    0,
-                  ),
-                  minSize: const Size(0, AppGlass.buttonSize),
-                  child: ListenableBuilder(
-                    listenable: Listenable.merge([controller, focusNode]),
-                    builder: (context, _) => trailing.builder(
-                      context,
-                      compact: _capsuleCompact(
+                // 點擊範圍上下撐滿框、右邊到框邊；收成圓的時左邊再補到 44。也算在
+                // 搜尋框裡：手指一放上去就收鍵盤的話，膠囊會在按著的時候變寬。
+                TextFieldTapRegion(
+                  child: HitSlop(
+                    inflate: const EdgeInsets.fromLTRB(
+                      AppGlass.buttonSize - GlassCapsule.height - _capsuleInset,
+                      0,
+                      _capsuleInset,
+                      0,
+                    ),
+                    minSize: const Size(0, AppGlass.buttonSize),
+                    child: ListenableBuilder(
+                      listenable: Listenable.merge([controller, focusNode]),
+                      builder: (context, _) => trailing.builder(
                         context,
-                        textStyle,
-                        box.maxWidth,
+                        compact: _capsuleCompact(
+                          context,
+                          textStyle,
+                          box.maxWidth,
+                        ),
                       ),
                     ),
                   ),

@@ -84,8 +84,14 @@ void main() {
     await tester.tap(find.byTooltip('更多'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('新增規則'));
-    await tester.pumpAndSettle();
-    await tester.pump();
+    // 選單收完，編輯面板才打開。
+    for (
+      var i = 0;
+      i < 50 && find.byType(ReaderReplaceRuleEditorSheet).evaluate().isEmpty;
+      i++
+    ) {
+      await tester.pump(const Duration(milliseconds: 20));
+    }
     // 面板一打開就在另一個 isolate 試跑，跑完前結果區是呼吸中的骨架。
     for (
       var i = 0;

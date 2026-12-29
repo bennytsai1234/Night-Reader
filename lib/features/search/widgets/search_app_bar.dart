@@ -115,6 +115,8 @@ class _FilterCapsule extends StatelessWidget {
   /// 類別同發現頁的書源類型：書源數、勾選目前那一類、右側圖示；沒有書源的
   /// 那一類灰掉（ADR 0059）。
   Future<void> _open(BuildContext capsuleContext) async {
+    // 選單關掉後鍵盤不再跳出來。
+    FocusManager.instance.primaryFocus?.unfocus();
     final scope = provider.searchScope;
     final scopeName = scope.isAll ? capsuleContext.ui('全部') : scope.display;
     final picked = await showGlassMenu<Object>(
