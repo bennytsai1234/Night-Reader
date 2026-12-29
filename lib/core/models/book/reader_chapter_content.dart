@@ -43,6 +43,9 @@ class ReaderChapterContentEntry {
   bool get isFailed => status == ReaderChapterContentStatus.failed;
   bool get hasDisplayContent => (content ?? '').trim().isNotEmpty;
 
+  /// 打開讀得到字的正文。抓取失敗的紀錄也帶著文字（失敗原因），不算。
+  bool get isReadable => isReady && hasDisplayContent;
+
   factory ReaderChapterContentEntry.fromJson(Map<String, dynamic> json) {
     return ReaderChapterContentEntry(
       contentKey: json['contentKey'] ?? '',
