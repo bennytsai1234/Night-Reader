@@ -188,8 +188,9 @@ class AiFindSession extends ChangeNotifier {
   static String _savedScope(Object? version, String scope) {
     if (version == 1) return AiFindScope.save(scope);
     if (version == aiFindProgressVersion &&
-        (scope.isEmpty || AiFindScope.isReference(scope)))
+        (scope.isEmpty || AiFindScope.isReference(scope))) {
       return scope;
+    }
     return AiFindScope.unavailable;
   }
 
