@@ -88,6 +88,15 @@ typedef _Lender = ({
   int estimated,
 });
 
+/// 清單一列的樣子；沒變就沿用原來那個元件。
+typedef _RowLook = ({
+  bool first,
+  bool last,
+  int? chapterCount,
+  bool onShelf,
+  bool enabled,
+});
+
 enum _SourceFilter { checkAuthor, excludeFarWordCount }
 
 class ChangeSourceSheet extends StatefulWidget {
@@ -268,18 +277,13 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
 
   @override
   Widget build(BuildContext context) {
-    final provider = context.watch<BookDetailChangeSourceProvider>();
-    // 搜尋已經照同一本書（繁簡、全半形、空白不同也算）篩過。
-    final sources = provider.filteredResults;
-
     final lender = _lender;
-    final notice = _notice;
-    final Widget panel;
-    if (lender != null) {
-      panel = _buildLender(lender);
-    } else {
-      panel = _buildSources(provider, sources, notice);
-    }
+    final panel = lender != null
+        ? _buildLender(lender)
+        : _buildSources(
+            Provider.of<BookDetailChangeSourceProvider>(context, listen: false),
+            _notice,
+          );
     if (widget.borrow == null) return panel;
     // 返回、點遮罩、下拉關掉面板的那一刻就取消還沒寫進去的那次，不等面板
     // 退場播完（ADR 0080）。
@@ -291,13 +295,13 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
     );
   }
 
+  /// 搜尋途中每個書源找到書都會通知一次：頁首、分組、進度條、來源數與清單各自
+  /// 只聽自己畫的那幾項，不整塊重建。
   Widget _buildSources(
     BookDetailChangeSourceProvider provider,
-    List<SearchBook> sources,
     _Notice? notice,
   ) {
     final chrome = AppChrome.of(context);
-    final count = sources.length;
     return Container(
       height: MediaQuery.of(context).size.height * 0.75,
       decoration: BoxDecoration(
@@ -318,9 +322,12 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
             height: AppGrouped.sectionGap,
             child: Align(
               alignment: Alignment.topCenter,
-              child: provider.isSearching || _isSwitchingSource
-                  ? const LinearProgressIndicator(minHeight: 2)
-                  : null,
+              child: Selector<BookDetailChangeSourceProvider, bool>(
+                selector: (_, p) => p.isSearching || _isSwitchingSource,
+                builder: (_, busy, _) => busy
+                    ? const LinearProgressIndicator(minHeight: 2)
+                    : const SizedBox.shrink(),
+              ),
             ),
           ),
           // 目前的書源固定在清單上方：一打開就看得到現在讀的是哪一個，
@@ -348,7 +355,12 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
             trailing: _isSwitchingSource
                 ? null
                 : _noticeAction(notice) ??
-                      (count > 0 ? UiText('共 $count 個來源') : null),
+                      Selector<BookDetailChangeSourceProvider, int>(
+                        selector: (_, p) => p.filteredResults.length,
+                        builder: (_, count, _) => count > 0
+                            ? UiText('共 $count 個來源')
+                            : const SizedBox.shrink(),
+                      ),
           ),
           Expanded(
             child: IgnorePointer(
@@ -356,55 +368,100 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
               // 整份清單一起灰掉，換完或沒換成就恢復。
               child: DisabledDim(
                 disabled: _isSwitchingSource,
-                // 一個來源都沒找到時，上面那一行狀態已經寫了原因（沒找到、或
-                // 書源都失敗），這裡不再寫一次；找到了但被篩選擋掉才提示。
-                child: sources.isEmpty && !provider.isSearching
-                    ? Center(
-                        child: provider.allResults.isEmpty
-                            ? null
-                            : UiText(
-                                '沒有符合篩選的來源',
-                                style: AppTextStyles.bodyBase.copyWith(
-                                  color: chrome.sectionText,
-                                ),
-                              ),
-                      )
-                    : ListView.builder(
-                        padding: EdgeInsets.only(
-                          bottom:
-                              MediaQuery.paddingOf(context).bottom +
-                              AppGrouped.sectionGap,
-                        ),
-                        itemCount: count,
-                        itemBuilder: (ctx, i) {
-                          final result = sources[i];
-                          return GroupedSliceItem(
-                            index: i,
-                            count: count,
-                            child: BookDetailChangeSourceItem(
-                              searchBook: result,
-                              chapterCount: provider.chapterCountOf(result),
-                              // 借源不受書架影響，照樣能借。
-                              onShelf:
-                                  widget.borrow == null &&
-                                  provider.isOnShelf(result),
-                              onTap: _isSwitchingSource
-                                  ? null
-                                  : () => _handleSelect(
-                                      context,
-                                      result,
-                                      provider.tocOf(result),
-                                    ),
-                            ),
-                          );
-                        },
-                      ),
+                child: _buildResults(provider),
               ),
             ),
           ),
         ],
       ),
     );
+  }
+
+  Widget _buildResults(BookDetailChangeSourceProvider provider) =>
+      Selector<
+        BookDetailChangeSourceProvider,
+        ({List<SearchBook> sources, bool searching, bool none})
+      >(
+        // 每次搜到、篩選都換一份新的清單，同一份就是沒變。搜尋已經照同一本書
+        // （繁簡、全半形、空白不同也算）篩過。
+        selector: (_, p) => (
+          sources: p.filteredResults,
+          searching: p.isSearching,
+          none: p.allResults.isEmpty,
+        ),
+        builder: (context, shown, _) {
+          final sources = shown.sources;
+          // 一個來源都沒找到時，上面那一行狀態已經寫了原因（沒找到、或書源都
+          // 失敗），這裡不再寫一次；找到了但被篩選擋掉才提示。
+          if (sources.isEmpty && !shown.searching) {
+            return Center(
+              child: shown.none
+                  ? null
+                  : UiText(
+                      '沒有符合篩選的來源',
+                      style: AppTextStyles.bodyBase.copyWith(
+                        color: AppChrome.of(context).sectionText,
+                      ),
+                    ),
+            );
+          }
+          _oldRows = _rows;
+          _rows = Map.identity();
+          return ListView.builder(
+            padding: EdgeInsets.only(
+              bottom:
+                  MediaQuery.paddingOf(context).bottom + AppGrouped.sectionGap,
+            ),
+            itemCount: sources.length,
+            // 快的書源會插到前面：換了位置的列照書找回來（[_rows]）。
+            findChildIndexCallback: (key) {
+              final index = sources.indexWhere(
+                (result) => identical(result, (key as ObjectKey).value),
+              );
+              return index < 0 ? null : index;
+            },
+            itemBuilder: (_, i) => _sourceRow(provider, sources, i),
+          );
+        },
+      );
+
+  /// 清單這次建出來的列與上次的。樣子沒變的沿用原來那一個，清單整列搬過去，
+  /// 不重建。
+  Map<SearchBook, (_RowLook, Widget)> _rows = Map.identity();
+  Map<SearchBook, (_RowLook, Widget)> _oldRows = Map.identity();
+
+  Widget _sourceRow(
+    BookDetailChangeSourceProvider provider,
+    List<SearchBook> sources,
+    int index,
+  ) {
+    final result = sources[index];
+    final look = (
+      first: index == 0,
+      last: index == sources.length - 1,
+      chapterCount: provider.chapterCountOf(result),
+      // 借源不受書架影響，照樣能借。
+      onShelf: widget.borrow == null && provider.isOnShelf(result),
+      enabled: !_isSwitchingSource,
+    );
+    final kept = _rows[result] ?? _oldRows[result];
+    final row = kept != null && kept.$1 == look
+        ? kept.$2
+        : GroupedSliceItem(
+            key: ObjectKey(result),
+            index: look.first ? 0 : 1,
+            count: (look.first ? 0 : 1) + (look.last ? 1 : 2),
+            child: BookDetailChangeSourceItem(
+              searchBook: result,
+              chapterCount: look.chapterCount,
+              onShelf: look.onShelf,
+              onTap: look.enabled
+                  ? () => _handleSelect(context, result, provider.tocOf(result))
+                  : null,
+            ),
+          );
+    _rows[result] = (look, row);
+    return row;
   }
 
   Future<void> _handleSelect(
@@ -450,7 +507,28 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
     }
   }
 
-  Widget _buildHeader(BookDetailChangeSourceProvider provider) {
+  Widget _buildHeader(BookDetailChangeSourceProvider provider) =>
+      Selector<
+        BookDetailChangeSourceProvider,
+        ({bool checkAuthor, bool excludeFarWordCount, bool searching})
+      >(
+        selector: (_, p) => (
+          checkAuthor: p.checkAuthor,
+          excludeFarWordCount: p.excludeFarWordCount,
+          searching: p.isSearching,
+        ),
+        builder: (context, shown, _) => _header(
+          provider,
+          filtered: shown.checkAuthor || shown.excludeFarWordCount,
+          searching: shown.searching,
+        ),
+      );
+
+  Widget _header(
+    BookDetailChangeSourceProvider provider, {
+    required bool filtered,
+    required bool searching,
+  }) {
     final primary = Theme.of(context).colorScheme.primary;
     return SheetHeader(
       title: widget.borrow == null ? '更換來源' : '單章借源',
@@ -459,9 +537,7 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
       leading: GlassMenuButton<_SourceFilter>(
         icon: Icons.filter_list_rounded,
         tooltip: '篩選',
-        color: provider.checkAuthor || provider.excludeFarWordCount
-            ? primary
-            : null,
+        color: filtered ? primary : null,
         enabled: !_isSwitchingSource,
         entriesBuilder: (_) => [
           GlassMenuItem(
@@ -485,7 +561,7 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
             provider.toggleExcludeFarWordCount(),
         },
       ),
-      trailing: provider.isSearching
+      trailing: searching
           ? const SizedBox.square(
               dimension: AppGlass.buttonSize,
               child: Center(child: LoadingSpinner(size: 18, strokeWidth: 2)),

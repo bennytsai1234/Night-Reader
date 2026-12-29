@@ -4,6 +4,7 @@ import 'package:night_reader/shared/widgets/lists/group_filter_bar.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/hit_slop.dart';
+import 'package:provider/provider.dart';
 
 /// 換源面板的篩選列：書源分組篩選列，下方是結果內篩選框。
 class BookDetailChangeSourceFilterBar extends StatelessWidget {
@@ -36,24 +37,38 @@ class BookDetailChangeSourceFilterBar extends StatelessWidget {
             inflate: const EdgeInsets.only(top: above, bottom: groupsBelow),
             child: Padding(
               padding: margin,
-              child: GroupFilterBar<String?>(
-                all: GroupFilterOption(
-                  null,
-                  '全部',
-                  count: provider.enabledSourceCount,
-                ),
-                groups: [
-                  for (final group in provider.groups)
-                    GroupFilterOption(
-                      group,
-                      group,
-                      count: provider.groupCounts[group],
-                      translate: false,
+              // 只有分組或選的那個變了才重建，不跟著搜尋的每次通知。
+              child:
+                  Selector<
+                    BookDetailChangeSourceProvider,
+                    ({
+                      List<String> groups,
+                      Map<String, int> counts,
+                      int total,
+                      String? selected,
+                    })
+                  >(
+                    selector: (_, p) => (
+                      groups: p.groups,
+                      counts: p.groupCounts,
+                      total: p.enabledSourceCount,
+                      selected: p.selectedGroup,
                     ),
-                ],
-                selected: provider.selectedGroup,
-                onChanged: provider.updateSelectedGroup,
-              ),
+                    builder: (_, shown, _) => GroupFilterBar<String?>(
+                      all: GroupFilterOption(null, '全部', count: shown.total),
+                      groups: [
+                        for (final group in shown.groups)
+                          GroupFilterOption(
+                            group,
+                            group,
+                            count: shown.counts[group],
+                            translate: false,
+                          ),
+                      ],
+                      selected: shown.selected,
+                      onChanged: provider.updateSelectedGroup,
+                    ),
+                  ),
             ),
           ),
           const SizedBox(height: AppSpacing.sm),
