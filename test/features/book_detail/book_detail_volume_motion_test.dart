@@ -49,12 +49,13 @@ class _ChapterDao extends Fake implements ChapterDao {
 void main() {
   const bookUrl = 'https://s.example/book/1';
 
-  /// 每卷 [counts] 章，讀到最後一卷的第一章；目錄捲到畫面上半。
+  /// 每卷 [counts] 章，讀到最後一卷的第 [current] 章。
   Future<ScrollPosition> open(
     WidgetTester tester,
     List<int> counts, {
     bool still = false,
     double height = 2340,
+    int current = 1,
   }) async {
     tester.view.physicalSize = Size(1080, height);
     tester.view.devicePixelRatio = 3;
@@ -83,7 +84,7 @@ void main() {
           originName: '測試書源',
           name: '夜讀測試書',
           author: '某作者',
-          chapterIndex: chapters.length - counts.last,
+          chapterIndex: chapters.length - counts.last + current - 1,
           durChapterTime: 1,
           totalChapterNum: chapters.length,
         )..isInBookshelf = true,
@@ -122,6 +123,108 @@ void main() {
 
   double top(WidgetTester tester, String title) =>
       tester.getTopLeft(find.text(title)).dy;
+
+  testWidgets('第一次收短卷就逐步讓位，已收進去的章節點不到', (tester) async {
+    await open(tester, [2, 3], height: 3000);
+    final label = find.text('第2卷');
+    double distance() => top(tester, '2之3') - top(tester, '第2卷');
+    final full = distance();
+    final other = tester.widget<TocVolumeRow>(find.byType(TocVolumeRow).first);
+    await tester.tap(label);
+    await tester.pump();
+    expect(distance(), full);
+    expect(find.text('2之2').hitTestable(), findsOneWidget);
+    final first = tester.widget<BookTocChapterRow>(
+      find.byType(BookTocChapterRow).first,
+    );
+    var last = full;
+    for (var i = 1; i <= 4; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(distance(), lessThan(last));
+      last = distance();
+      expect(find.text('2之2').hitTestable(), findsNothing);
+      expect(
+        find.text('2之1').hitTestable(),
+        i == 1 ? findsOneWidget : findsNothing,
+      );
+      expect(tester.widget(find.byType(BookTocChapterRow).first), same(first));
+      expect(tester.widget(find.byType(TocVolumeRow).first), same(other));
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('2之1'), findsNothing);
+  });
+
+  testWidgets('短卷連點，卷名立即報出新狀態，章節從目前的位置折返', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await open(tester, [2, 3], height: 3000);
+    final label = find.text('第2卷');
+    final full = top(tester, '2之3');
+    for (final expanded in [false, true]) {
+      final before = top(tester, '2之3');
+      await tester.tap(label);
+      await tester.pump();
+      expect(
+        tester.getSemantics(label),
+        isSemantics(isExpanded: expanded, hasTapAction: true),
+      );
+      expect(top(tester, '2之3'), moreOrLessEquals(before));
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(
+        top(tester, '2之3'),
+        expanded ? greaterThan(before) : lessThan(before),
+      );
+    }
+    await tester.pumpAndSettle();
+    expect(top(tester, '2之3'), full);
+    expect(find.text('2之2').hitTestable(), findsOneWidget);
+    semantics.dispose();
+  });
+
+  testWidgets('收卷途中定位目前章，箭頭與章節一起復原，再收從全高開始', (tester) async {
+    await open(tester, [2, 3], height: 3000);
+    final label = find.text('第2卷');
+    final arrow = find.descendant(
+      of: find.byType(TocVolumeRow).last,
+      matching: find.byType(RotationTransition),
+    );
+    double turn() => tester.widget<RotationTransition>(arrow).turns.value;
+    final up = turn();
+    final full = top(tester, '2之3');
+    await tester.tap(label);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tap(find.byTooltip('定位目前閱讀章節'));
+    await tester.pump();
+    final restored = turn();
+    final hits = find.text('2之2').hitTestable().evaluate().length;
+    await tester.tap(label);
+    await tester.pump();
+    final start = top(tester, '2之3');
+    await tester.pumpAndSettle();
+    expect(restored, up);
+    expect(hits, 1);
+    expect(start, full);
+    expect(find.text('2之1'), findsNothing);
+  });
+
+  for (final started in [false, true]) {
+    testWidgets('定位畫面外的章節，捲動${started ? '開始後' : '開始前'}收起長卷就停止定位', (
+      tester,
+    ) async {
+      final position = await open(tester, [2, 3000], height: 3000, current: 16);
+      expect(find.text('2之16', skipOffstage: false), findsNothing);
+      await tester.tap(find.byTooltip('定位目前閱讀章節'));
+      if (started) await tester.pump();
+      await tester.tap(find.text('第2卷'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 32));
+      expect(find.text('目前這一章不在目錄裡'), findsNothing);
+      await tester.pumpAndSettle();
+      expect(position.pixels, 0);
+      expect(find.text('2之1'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('展開一千五百章的卷：標題不動、下一卷往下讓，只建畫面附近的列', (tester) async {
     await open(tester, [1500, 1500, 3]);
@@ -188,6 +291,12 @@ void main() {
 
   testWidgets('系統關閉動畫時直接到位', (tester) async {
     await open(tester, [40, 3], still: true);
+    await tester.tap(find.text('第2卷'));
+    await tester.pump();
+    expect(find.text('2之1'), findsNothing);
+    await tester.tap(find.text('第2卷'));
+    await tester.pump();
+    expect(find.text('2之1').hitTestable(), findsOneWidget);
     await tester.tap(find.text('第1卷'));
     await tester.pump();
     expect(find.text('第2卷'), findsNothing);

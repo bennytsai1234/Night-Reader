@@ -350,6 +350,7 @@ class BookDetailProvider extends ChangeNotifier {
   BookDetailProvider(
     AggregatedSearchBook searchBook, {
     required Future<void> entrance,
+    this._cancelVolumeMotion,
     BookDao? bookDao,
     ChapterDao? chapterDao,
     BookSourceDao? sourceDao,
@@ -1034,6 +1035,7 @@ class BookDetailProvider extends ChangeNotifier {
 
   /// 正在展開或收起的卷，動畫中各留前幾章（`RowMotion`）。
   final Map<int, int> _movingVolumes = {};
+  final VoidCallback? _cancelVolumeMotion;
 
   /// 第 [position] 個分卷正在動的話，目錄裡留了它的前幾章；沒在動是 null。
   int? movingRowsOf(int position) => _movingVolumes[position];
@@ -1081,7 +1083,10 @@ class BookDetailProvider extends ChangeNotifier {
             current != _shownCurrent ||
             !groupsVolumes ||
             !identical(_displaySource, _allChapters));
-    if (settled) _movingVolumes.clear();
+    if (settled) {
+      _movingVolumes.clear();
+      _cancelVolumeMotion?.call();
+    }
     _shownCurrent = current;
     var positions = groupsVolumes
         ? _volumes.rows(_collapsedVolumes, moving: _movingVolumes)

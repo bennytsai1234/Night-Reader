@@ -184,6 +184,12 @@ class _BookDetailPageState extends State<BookDetailPage>
   /// 進場動畫播完時完成；詳情等它才開始載入（ADR 0018）。
   Future<void>? _entrance;
 
+  /// 目標在附近時的捲動。途中收卷會移除章節，要能立刻停止追那一列。
+  late final _chapterScroll = AnimationController(
+    vsync: this,
+    duration: AppMotion.scroll,
+  );
+
   /// 定位目前閱讀章節時蓋在內容上的頁面底色（0 透明、1 蓋滿）：目標離畫面
   /// 遠時蓋滿才跳、跳完再掀開，不捲過中間的每一列（ADR 0037）。
   late final AnimationController _locateCover = AnimationController(
@@ -201,6 +207,9 @@ class _BookDetailPageState extends State<BookDetailPage>
 
   /// 正在蓋上、跳、掀開：這段時間再按定位不理。
   bool _locating = false;
+
+  /// 清單還在重排、捲動尚未開始時，也能取消這一次定位。
+  int _locateRequest = 0;
 
   @override
   void initState() {
@@ -221,6 +230,7 @@ class _BookDetailPageState extends State<BookDetailPage>
     _titleCollapsed.dispose();
     _headerOpacity.dispose();
     _contentCovered.dispose();
+    _chapterScroll.dispose();
     _locateCover.dispose();
     _volumeMotion.dispose();
     _chapterListController.dispose();
@@ -246,6 +256,7 @@ class _BookDetailPageState extends State<BookDetailPage>
         widget.searchBook ??
             AggregatedSearchBook(book: widget.book!, sources: []),
         entrance: _entrance!,
+        cancelVolumeMotion: _volumeMotion.clear,
       ),
       update: (_, settings, provider) => provider!
         ..setHideUnreadChapterTitles(
@@ -731,35 +742,52 @@ class _BookDetailPageState extends State<BookDetailPage>
     );
   }
 
-  /// 目錄的第 [row] 列：正在展開或收起的卷，它的章照動畫露出一截。
+  /// 目錄的第 [row] 列。短卷開始收起時列數與順序都沒變，卷名和卷內各章
+  /// 也要接上動作。只看這一列的變化，逐幀的高度和圓角交給 [RowMotion]。
   Widget _tocSlice(BuildContext context, BookDetailProvider provider, int row) {
     final count = provider.filteredChapters.length;
+    final chapter = provider.filteredChapters[row];
     final position = provider.displayPositionAt(row);
     final volume = provider.groupsVolumes
-        ? provider.tocVolumes.volumeOf(position)
+        ? provider.tocVolumes.volumeAt(position)
         : -1;
-    final head = provider.movingRowsOf(volume);
-    // 分卷自己：底下的章正在動、又是卡片最後一段時，圓角跟著下緣走。
-    final below = provider.movingRowsOf(position);
-    return _volumeMotion.reveal(
-      volume,
-      index: position - volume - 1,
-      head: head,
-      rounded: head != null && row + head >= count + position - volume - 1,
-      child: GroupedSliceItem(
-        index: row,
-        count: count,
-        tail: below != null && row + below == count - 1
-            ? _volumeMotion.tailOf(position)
-            : null,
-        child: _BookTocRow(
-          row: row,
-          volumeMotion: _volumeMotion,
-          onOpen: (chapter) => _openChapter(context, provider, chapter),
-          onToggleVolume: (title, position) =>
-              _toggleVolume(title, provider, position),
-        ),
+    return Selector<
+      BookDetailProvider,
+      ({bool current, String? hidden, bool collapsed, int? moving})
+    >(
+      selector: (_, p) => (
+        current: p.book.chapterIndex == chapter.index,
+        hidden: p.hiddenTocTitle(position),
+        collapsed: p.isVolumeCollapsed(position),
+        moving: p.movingRowsOf(volume),
       ),
+      builder: (ctx, shape, _) {
+        final head = chapter.isVolume ? null : shape.moving;
+        final below = chapter.isVolume ? shape.moving : null;
+        final index = position - volume - 1;
+        return _volumeMotion.reveal(
+          volume,
+          index: index,
+          head: head,
+          rounded: head != null && row - index + head >= count,
+          child: GroupedSliceItem(
+            index: row,
+            count: count,
+            tail: below != null && row + below == count - 1
+                ? _volumeMotion.tailOf(position)
+                : null,
+            child: bookTocRow(
+              ctx,
+              provider,
+              row,
+              volumeMotion: _volumeMotion,
+              onOpen: (chapter) => _openChapter(context, provider, chapter),
+              onToggleVolume: (title, position) =>
+                  _toggleVolume(title, provider, position),
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -769,6 +797,7 @@ class _BookDetailPageState extends State<BookDetailPage>
     BookDetailProvider provider,
     int position,
   ) {
+    _cancelLocate();
     final opening = provider.isVolumeCollapsed(position);
     final chapters = provider.tocVolumes.countOf(position);
     final head = math.min(chapters, RowMotion.headRows(context, title: title));
@@ -1301,12 +1330,16 @@ class _BookDetailPageState extends State<BookDetailPage>
   /// 動畫時直接跳。
   Future<void> _locateCurrentChapter(BuildContext context) async {
     if (_locating) return;
+    _cancelLocate();
     final provider = context.read<BookDetailProvider>();
     final still = MediaQuery.disableAnimationsOf(context);
     if (still || !_locateNeedsCover(provider)) {
+      final request = _locateRequest;
       provider.resetTocViewForCurrentChapter();
       await WidgetsBinding.instance.endOfFrame;
-      if (context.mounted) _scrollToCurrent(context, provider, animate: !still);
+      if (context.mounted && request == _locateRequest) {
+        _scrollToCurrent(context, provider, animate: !still);
+      }
       return;
     }
     _locating = true;
@@ -1368,8 +1401,10 @@ class _BookDetailPageState extends State<BookDetailPage>
     return started.future;
   }
 
-  /// 蓋上途中使用者開始捲動或拖捲軸：照原來的速度淡回，不跳。
+  /// 改點卷名、捲動或拖捲軸時停止定位。正在蓋上的底色照原速淡回。
   void _cancelLocate() {
+    _locateRequest++;
+    _chapterScroll.stop();
     if (_locateCover.status == AnimationStatus.forward) {
       unawaited(_locateCover.reverse());
     }
@@ -1401,13 +1436,7 @@ class _BookDetailPageState extends State<BookDetailPage>
         ? 0.12
         : ((_headerExtent(context) + AppSpacing.xl) / viewport).clamp(0.0, 0.5);
     if (animate) {
-      _chapterListController.animateToItem(
-        index: index,
-        scrollController: _scrollController,
-        alignment: alignment,
-        duration: (_) => AppMotion.scroll,
-        curve: (_) => AppMotion.scrollCurve,
-      );
+      _scrollToNearbyChapter(provider, index, alignment);
     } else {
       _chapterListController.jumpToItem(
         index: index,
@@ -1415,6 +1444,53 @@ class _BookDetailPageState extends State<BookDetailPage>
         alignment: alignment,
       );
     }
+  }
+
+  /// 清單的 animateToItem 不能中止，收卷後還會繼續查舊的列號。
+  /// 跟捲軸一樣照排好的列算位置。目標還在畫面外，先按最靠近它的列高推算，
+  /// 一排到就用它自己的位置。
+  void _scrollToNearbyChapter(
+    BookDetailProvider provider,
+    int index,
+    double alignment,
+  ) {
+    final sliver = _tocListKey.currentContext?.findRenderObject();
+    if (sliver is! RenderSliverMultiBoxAdaptor) return;
+    final position = _scrollController.position;
+    if (position.minScrollExtent == position.maxScrollExtent) return;
+    final start = position.pixels;
+    final revision = provider.tocRevision;
+    void tick() {
+      final first = sliver.firstChild;
+      if (!sliver.attached ||
+          first == null ||
+          provider.tocRevision != revision) {
+        _chapterScroll.stop();
+        return;
+      }
+      var anchor = first;
+      while (sliver.indexOf(anchor) < index) {
+        final next = sliver.childAfter(anchor);
+        if (next == null) break;
+        anchor = next;
+      }
+      final viewport = RenderAbstractViewport.of(sliver);
+      final offset = viewport.getOffsetToReveal(anchor, alignment).offset;
+      final target =
+          offset + (index - sliver.indexOf(anchor)) * anchor.size.height;
+      final end = target.clamp(
+        position.minScrollExtent,
+        position.maxScrollExtent,
+      );
+      final t = AppMotion.scrollCurve.transform(_chapterScroll.value);
+      final pixels = start + (end - start) * t;
+      if (pixels != position.pixels) position.jumpTo(pixels);
+    }
+
+    _chapterScroll.addListener(tick);
+    _chapterScroll.forward(from: 0).whenCompleteOrCancel(() {
+      _chapterScroll.removeListener(tick);
+    });
   }
 
   void _showPhotoView(BuildContext context, String url, String origin) {
@@ -1678,41 +1754,4 @@ class _BookDetailPageState extends State<BookDetailPage>
           child: ChangeCoverSheet(bookName: p.book.name, author: p.book.author),
         ),
       );
-}
-
-/// 跟著進度只重建「目前這章」標記或遮名有變的列（ADR 0037）。
-class _BookTocRow extends StatelessWidget {
-  const _BookTocRow({
-    required this.row,
-    required this.volumeMotion,
-    required this.onOpen,
-    required this.onToggleVolume,
-  });
-
-  /// 在 [BookDetailProvider.filteredChapters] 裡的第幾列。
-  final int row;
-  final RowMotion<int> volumeMotion;
-  final ValueChanged<BookChapter> onOpen;
-  final void Function(BuildContext title, int position) onToggleVolume;
-
-  @override
-  Widget build(BuildContext context) {
-    final provider = context.read<BookDetailProvider>();
-    final chapter = provider.filteredChapters[row];
-    final position = provider.displayPositionAt(row);
-    return Selector<BookDetailProvider, (bool, String?)>(
-      selector: (_, provider) => (
-        provider.book.chapterIndex == chapter.index,
-        provider.hiddenTocTitle(position),
-      ),
-      builder: (context, _, _) => bookTocRow(
-        context,
-        provider,
-        row,
-        onOpen: onOpen,
-        volumeMotion: volumeMotion,
-        onToggleVolume: onToggleVolume,
-      ),
-    );
-  }
 }
