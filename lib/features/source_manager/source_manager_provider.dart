@@ -40,17 +40,17 @@ String normalizeImportJson(String value) {
   return normalized;
 }
 
-Map<String, List<Map<String, dynamic>>> _parseSourcesPayloadForIsolate(
-  String jsonStr,
-) {
+/// 匯入檔解析成書源。在背景 isolate 跑，物件整份交回來，主執行緒不再解析
+/// 一次。
+ParsedSourceImportResult _parseSources(String jsonStr) {
   final normalized = normalizeImportJson(jsonStr);
   if (normalized.isEmpty) {
     throw const FormatException('匯入內容為空');
   }
   final decoded = jsonDecode(normalized);
   final List<dynamic> list = decoded is List ? decoded : [decoded];
-  final importable = <Map<String, dynamic>>[];
-  final unsupported = <Map<String, dynamic>>[];
+  final importable = <BookSource>[];
+  final unsupported = <BookSource>[];
   for (final e in list) {
     if (e is! Map<String, dynamic>) continue;
     final source = BookSource.fromJson(e);
@@ -62,15 +62,15 @@ Map<String, List<Map<String, dynamic>>> _parseSourcesPayloadForIsolate(
       source.enabled = false;
       source.enabledExplore = false;
       source.addGroup(nonNovelSourceGroupTag);
-      unsupported.add(source.toJson());
+      unsupported.add(source);
       continue;
     }
-    importable.add(source.toJson());
+    importable.add(source);
   }
-  return <String, List<Map<String, dynamic>>>{
-    'importable': importable,
-    'unsupported': unsupported,
-  };
+  return ParsedSourceImportResult(
+    importableSources: importable,
+    unsupportedSources: unsupported,
+  );
 }
 
 class ParsedSourceImportResult {
@@ -158,27 +158,11 @@ class SourceImportService {
     return null;
   }
 
-  Future<ParsedSourceImportResult> _parseSourcesAsync(String jsonStr) async =>
-      _decodeParsed(await compute(_parseSourcesPayloadForIsolate, jsonStr));
+  Future<ParsedSourceImportResult> _parseSourcesAsync(String jsonStr) =>
+      compute(_parseSources, jsonStr);
 
   ParsedSourceImportResult parseSourcesDetailed(String jsonStr) =>
-      _decodeParsed(_parseSourcesPayloadForIsolate(jsonStr));
-
-  static ParsedSourceImportResult _decodeParsed(
-    Map<String, List<Map<String, dynamic>>> payload,
-  ) {
-    List<BookSource> decodeList(String key) {
-      final rawList = payload[key] ?? const <Map<String, dynamic>>[];
-      return rawList
-          .map((item) => BookSource.fromJson(Map<String, dynamic>.from(item)))
-          .toList(growable: false);
-    }
-
-    return ParsedSourceImportResult(
-      importableSources: decodeList('importable'),
-      unsupportedSources: decodeList('unsupported'),
-    );
-  }
+      _parseSources(jsonStr);
 
   /// 預覽匯入：照更新時間（規則這一版的時間）分成新增、檔案比這台新、比這台
   /// 舊、無變化（同 Legado 的 ImportBookSourceViewModel）。

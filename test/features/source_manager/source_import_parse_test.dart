@@ -1,7 +1,12 @@
+import 'dart:convert';
+import 'dart:math';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/features/source_manager/source_manager_provider.dart';
+
+import '../../support/heavy.dart';
 
 class _UnusedDao extends Fake implements BookSourceDao {}
 
@@ -160,4 +165,74 @@ void main() {
       expect(source.enabledExplore, isTrue);
     },
   );
+
+  test('背景解析交回來的書源，和存成檔案再讀回來的一樣', () async {
+    final random = Random(testSeed);
+    const values = <Object?>[
+      null, true, false, -1, 0, 1, 2, 3, 2.5, '0', '1', '2', ' 0009 ', //
+      'YES', 'off', 'TRUE', 'false', '', '  ', '@js:result;', '漫畫',
+      '非小說源,異常', '無效', '##舊##新', '[{}]', '[0,"a",true]',
+    ];
+    Object? any() => switch (random.nextInt(12)) {
+      0 => {
+        'x': [
+          1,
+          '2',
+          null,
+          {'n': '深'},
+        ],
+      },
+      1 => [0, 'a', true],
+      _ => values[random.nextInt(values.length)],
+    };
+    final schema = BookSource(
+      ruleExplore: ExploreRule(),
+      ruleSearch: SearchRule(),
+      ruleBookInfo: BookInfoRule(),
+      ruleToc: TocRule(),
+      ruleContent: ContentRule(),
+      ruleReview: ReviewRule(),
+    ).toJson();
+    Map<String, Object?> randomSource(int i) => {
+      '不認得的欄位': any(),
+      for (final MapEntry(:key, :value) in schema.entries)
+        if (random.nextInt(5) != 0)
+          key: value is! Map
+              ? any()
+              : switch (random.nextInt(5)) {
+                  0 => 'bad{',
+                  1 => null,
+                  2 => jsonEncode({
+                    for (final field in value.keys) field: any(),
+                  }),
+                  _ => {
+                    for (final field in value.keys)
+                      if (random.nextBool()) field: any(),
+                  },
+                },
+      if (i % 11 != 0) 'bookSourceUrl': 'https://s$i.example/',
+      if (i % 7 != 0) 'bookSourceName': '書源 $i',
+    };
+    final service = SourceImportService(dao: _UnusedDao());
+    var compared = 0;
+    for (var batch = 0; batch < (heavyTests ? 20 : 2); batch++) {
+      final parsed = await service.parseSourcesDetailedAsync(
+        jsonEncode([null, 42, for (var i = 0; i < 250; i++) randomSource(i)]),
+      );
+      expect(parsed.unsupportedSources, isNotEmpty);
+      for (final source in parsed.allSources) {
+        final stored = jsonEncode(source.toJson());
+        expect(
+          jsonEncode(
+            BookSource.fromJson(jsonDecode(stored) as Map<String, dynamic>)
+                .toJson(),
+          ),
+          stored,
+          reason: '種子 $testSeed',
+        );
+        compared++;
+      }
+    }
+    expect(compared, greaterThan(200));
+  });
 }
