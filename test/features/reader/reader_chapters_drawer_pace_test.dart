@@ -147,6 +147,40 @@ void main() {
     await openAndWatch(tester, at: 200);
   });
 
+  testWidgets('輪到標註清單掛上那一格，已經掛好的書籤清單不重建', (tester) async {
+    await pump(tester);
+    panel.open();
+    int marks(int list) => find
+        .byWidgetPredicate(
+          (widget) => widget is PacedDrawerRow && widget.list == list,
+          skipOffstage: false,
+        )
+        .evaluate()
+        .length;
+    for (var frame = 0; marks(1) == 0; frame++) {
+      expect(frame, lessThan(400), reason: '書籤清單一直沒掛上');
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    var rebuilt = 0;
+    debugOnRebuildDirtyWidget = (element, _) {
+      final widget = element.widget;
+      if (widget is PacedDrawerRow && widget.list == 1) {
+        if (element.renderObject?.attached ?? false) rebuilt++;
+      }
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = null);
+    var perFrame = 0;
+    for (var frame = 0; marks(2) == 0; frame++) {
+      expect(frame, lessThan(400), reason: '標註清單一直沒掛上');
+      rebuilt = 0;
+      await tester.pump(const Duration(milliseconds: 8));
+      if (rebuilt > perFrame) perFrame = rebuilt;
+    }
+    debugOnRebuildDirtyWidget = null;
+    // 一格照舊補一列，不是整份重來。
+    expect(perFrame, lessThanOrEqualTo(1));
+  });
+
   testWidgets('面板收著時加了標註：看不到的清單不重排；再打開是新的', (tester) async {
     await pump(tester);
     await openAndWatch(tester, at: 100);

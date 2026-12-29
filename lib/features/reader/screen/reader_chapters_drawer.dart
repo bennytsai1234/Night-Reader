@@ -20,6 +20,7 @@ import 'package:night_reader/features/reader/text_view/overlay/highlight_marks.d
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
 import 'package:night_reader/features/reader/features/reader_marks.dart';
 import 'package:night_reader/features/reader/screen/drawer_row_pace.dart';
+import 'package:night_reader/features/reader/screen/listen_select.dart';
 import 'package:night_reader/shared/widgets/text/steady_text_style.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
@@ -606,10 +607,12 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
   Widget _whenPaced(int list, Widget Function() build) {
     final pace = _pace;
     if (pace == null) return build();
-    return ValueListenableBuilder(
-      valueListenable: pace.marks,
+    // 只在輪到自己時重建：下一份清單掛上時，這一份已經掛好的列不必重來。
+    return ListenSelect(
+      listenable: pace.marks,
+      select: () => pace.marks.value >= list,
       builder: (context, mounted, _) =>
-          mounted < list ? const SizedBox.shrink() : build(),
+          mounted ? build() : const SizedBox.shrink(),
     );
   }
 
