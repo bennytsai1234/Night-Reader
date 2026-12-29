@@ -53,12 +53,14 @@ class ChangeCoverProvider extends ChangeNotifier {
     }
   }
 
-  ChangeCoverProvider({BookSourceService? service})
+  /// [entrance] 是面板的滑入動畫；播完才讀存過的封面、開始搜尋（ADR 0018）。
+  ChangeCoverProvider({BookSourceService? service, this._entrance})
     : _service = service ?? BookSourceService();
 
   final BookSourceDao _sourceDao = getIt<BookSourceDao>();
   final SearchBookDao _searchBookDao = getIt<SearchBookDao>();
   final BookSourceService _service;
+  final Future<void>? _entrance;
 
   List<AggregatedSearchBook> _covers = [];
   bool _isInitialized = false;
@@ -111,6 +113,8 @@ class ChangeCoverProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
+      if (_entrance != null) await _entrance;
+      if (_disposed) return;
       final stored = await _addStoredCovers(await _coverNames(name), author);
       // 等的時候面板關了：不再開始搜尋。
       if (_disposed) return;
@@ -164,11 +168,11 @@ class ChangeCoverProvider extends ChangeNotifier {
       final coverPool = Pool(await SearchModel.threadCount());
       if (!current()) return;
 
-      final tasks = <Future<bool>>[];
-      for (final source in coverSources) {
-        tasks.add(
-          coverPool.withResource(
-            () => _searchSingleSource(
+      // 輪到了才排下一個，幾百個書源不一次排進去佔住一格。
+      final results = await coverPool
+          .forEach(
+            coverSources,
+            (source) => _searchSingleSource(
               source,
               name,
               names,
@@ -176,10 +180,8 @@ class ChangeCoverProvider extends ChangeNotifier {
               round,
               cancelToken,
             ),
-          ),
-        );
-      }
-      final results = await Future.wait(tasks);
+          )
+          .toList();
       if (current() && results.isNotEmpty && results.every((ok) => !ok)) {
         _errorMessage = '封面搜尋失敗，請重試';
       }

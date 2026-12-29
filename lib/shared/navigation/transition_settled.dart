@@ -28,6 +28,13 @@ abstract final class TransitionSettled {
     });
   }
 
+  /// 同 [entered]，再等最後一格畫完：接著要做的事不和那一格擠在一起；進場
+  /// 途中被關掉時，完成時這一頁已經拆掉，照 `mounted` 或釋放與否就分得出來。
+  static Future<void> enteredAndDrawn(BuildContext context) async {
+    await entered(context);
+    await SchedulerBinding.instance.endOfFrame;
+  }
+
   /// 蓋在這一頁上的頁面完全移走（返回動畫播完）時完成。
   static Future<void> uncovered(BuildContext context) =>
       until(pageRouteOf(context)?.secondaryAnimation, (s) => s.isDismissed);

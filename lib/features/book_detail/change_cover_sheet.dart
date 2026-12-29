@@ -10,6 +10,7 @@ import 'package:provider/provider.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:night_reader/core/platform/app_permission_service.dart';
 import 'package:night_reader/core/storage/book_asset_cleanup.dart';
+import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -45,7 +46,7 @@ Future<bool> applyCoverFromSheet(
   return outcome.success;
 }
 
-class ChangeCoverSheet extends StatelessWidget {
+class ChangeCoverSheet extends StatefulWidget {
   final String bookName;
   final String author;
   final AppPermissionService? permissionService;
@@ -57,17 +58,31 @@ class ChangeCoverSheet extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    // 每次開面板一個新的 provider：不會帶著上一本書的封面或還在跑的搜尋。
-    return ChangeNotifierProvider(
-      create: (_) => ChangeCoverProvider()..init(bookName, author),
-      child: _ChangeCoverSheetBody(
-        bookName: bookName,
-        author: author,
-        permissionService: permissionService,
-      ),
-    );
+  State<ChangeCoverSheet> createState() => _ChangeCoverSheetState();
+}
+
+class _ChangeCoverSheetState extends State<ChangeCoverSheet> {
+  /// 這塊面板的滑入動畫，播完才讀存過的封面、開始搜尋。
+  Future<void>? _entrance;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _entrance ??= TransitionSettled.enteredAndDrawn(context);
   }
+
+  // 每次開面板一個新的 provider：不會帶著上一本書的封面或還在跑的搜尋。
+  @override
+  Widget build(BuildContext context) => ChangeNotifierProvider(
+    create: (_) =>
+        ChangeCoverProvider(entrance: _entrance)
+          ..init(widget.bookName, widget.author),
+    child: _ChangeCoverSheetBody(
+      bookName: widget.bookName,
+      author: widget.author,
+      permissionService: widget.permissionService,
+    ),
+  );
 }
 
 class _ChangeCoverSheetBody extends StatefulWidget {
@@ -80,10 +95,10 @@ class _ChangeCoverSheetBody extends StatefulWidget {
     this.permissionService,
   });
   @override
-  State<_ChangeCoverSheetBody> createState() => _ChangeCoverSheetState();
+  State<_ChangeCoverSheetBody> createState() => _ChangeCoverSheetBodyState();
 }
 
-class _ChangeCoverSheetState extends State<_ChangeCoverSheetBody> {
+class _ChangeCoverSheetBodyState extends State<_ChangeCoverSheetBody> {
   final TextEditingController _urlController = TextEditingController();
   final ImagePicker _picker = ImagePicker();
   late final AppPermissionService _permissionService =

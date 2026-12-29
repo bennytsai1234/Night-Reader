@@ -24,8 +24,11 @@ import 'package:night_reader/features/search/search_run.dart'
     show SearchRun, searchProgressText;
 
 class BookDetailChangeSourceProvider extends ChangeNotifier {
+  /// [entrance] 是面板的滑入動畫；播完才讀書源、開始搜尋（ADR 0018）。沒有
+  /// 面板時不給。
   BookDetailChangeSourceProvider(
     this.book, {
+    this._entrance,
     BookSourceService? service,
     BookSourceDao? sourceDao,
     SearchBookDao? searchBookDao,
@@ -39,9 +42,18 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
       // 一建立就算搜尋中：startSearch 要先等資料庫查詢才會標記，這段空檔
       // 不能讓面板閃出沒有來源的樣子。
       isSearching = true;
-      unawaited(loadGroups());
-      unawaited(startSearch());
+      final sources = _readSources();
+      unawaited(loadGroups(sources));
+      unawaited(startSearch(sources));
     }
+  }
+
+  final Future<void>? _entrance;
+
+  /// 啟用的書源，等面板滑入播完才讀。
+  Future<List<BookSource>> _readSources() async {
+    if (_entrance != null) await _entrance;
+    return _disposed ? const [] : await _sourceDao.getEnabled();
   }
 
   static const int _maxConcurrentSearches = 6;
@@ -90,8 +102,9 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
   bool _disposed = false;
   final Set<CancelToken> _activeSearchTokens = <CancelToken>{};
 
-  Future<void> loadGroups() async {
-    final sources = await _sourceDao.getEnabled();
+  /// [enabled] 是剛讀好的書源；沒給就讀一次。
+  Future<void> loadGroups([Future<List<BookSource>>? enabled]) async {
+    final sources = await (enabled ?? _readSources());
     if (_disposed) return;
 
     final counts = <String, int>{};
@@ -134,11 +147,12 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
   }
 
   /// 照目前的分組與校驗作者搜一輪；這次面板抓過目錄的書直接列，不重抓。
-  Future<void> startSearch() async {
+  /// [enabled] 同 [loadGroups]。
+  Future<void> startSearch([Future<List<BookSource>>? enabled]) async {
     _cancelActiveSearch();
     final searchId = ++_activeSearchId;
     try {
-      await _search(searchId);
+      await _search(searchId, enabled ?? _readSources());
     } catch (e) {
       // 任何一步出錯（含讀書源、讀搜尋快取）：收掉搜尋中，寫出原因。
       if (!_isSearchActive(searchId)) return;
@@ -148,8 +162,8 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> _search(int searchId) async {
-    final enabledSources = await _loadEnabledSources();
+  Future<void> _search(int searchId, Future<List<BookSource>> enabled) async {
+    final enabledSources = _searchable(await enabled);
     if (!_isSearchActive(searchId)) return;
     final shelf = await _readShelf();
     if (!_isSearchActive(searchId)) return;
@@ -237,29 +251,32 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
               _notifySafely();
             }(),
       ];
-      final searchTasks = enabledSources.map((source) async {
+      Future<List<SearchBook>> searchSource(BookSource source) async {
+        final shouldCheckAuthor = checkAuthor && book.author.trim().isNotEmpty;
+        final stopwatch = Stopwatch()..start();
+        final results = await _searchNames(
+          source,
+          names,
+          changeSourceFilter(
+            book.name,
+            book.author,
+            checkAuthor: shouldCheckAuthor,
+          ),
+        );
+        final elapsed = stopwatch.elapsedMilliseconds;
+        return [
+          for (final result in results)
+            if (_listable(result)) result..respondTime = elapsed,
+        ];
+      }
+
+      Future<void> listSource(
+        BookSource source,
+        Future<List<SearchBook>> searching,
+      ) async {
         try {
-          final matching = await searchPool.withResource(() async {
-            if (!_isSearchActive(searchId)) return null;
-            final shouldCheckAuthor =
-                checkAuthor && book.author.trim().isNotEmpty;
-            final stopwatch = Stopwatch()..start();
-            final results = await _searchNames(
-              source,
-              names,
-              changeSourceFilter(
-                book.name,
-                book.author,
-                checkAuthor: shouldCheckAuthor,
-              ),
-            );
-            final elapsed = stopwatch.elapsedMilliseconds;
-            return [
-              for (final result in results)
-                if (_listable(result)) result..respondTime = elapsed,
-            ];
-          });
-          if (matching == null || !_isSearchActive(searchId)) return;
+          final matching = await searching;
+          if (!_isSearchActive(searchId)) return;
           final loaded = await Future.wait([
             for (final result in matching)
               _loadToc(result, source, searchId, tocPool),
@@ -284,9 +301,17 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
             _updateSearchingStatus(completedSources, enabledSources.length);
           }
         }
-      }).toList();
+      }
 
-      await Future.wait([...cachedTasks, ...searchTasks]);
+      // 輪到了才排下一個：啟用的書源有好幾百個，一次全排進去會佔住一格。
+      final listing = <Future<void>>[];
+      await searchPool.forEach(enabledSources, (source) async {
+        if (!_isSearchActive(searchId)) return;
+        final searching = searchSource(source);
+        listing.add(listSource(source, searching));
+        await searching.then<void>((_) {}, onError: (_) {});
+      }).drain<void>();
+      await Future.wait([...cachedTasks, ...listing]);
       if (!_isSearchActive(searchId)) return;
 
       isSearching = false;
@@ -411,23 +436,18 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
   bool _isSearchActive(int searchId) =>
       !_disposed && searchId == _activeSearchId;
 
-  Future<List<BookSource>> _loadEnabledSources() async {
-    var enabledSources = (await _sourceDao.getEnabled())
-        .where(
-          (source) =>
-              source.isSearchableFor(book.bookKind, includeAggregates: true) &&
-              source.bookSourceUrl != book.origin,
-        )
-        .toList();
+  /// [enabled] 裡這一輪要搜的：找得到這類書、不是現在的書源、在選的分組裡。
+  List<BookSource> _searchable(List<BookSource> enabled) {
     final group = selectedGroup;
-    if (group == null) return enabledSources;
-    enabledSources = enabledSources
-        .where(
-          (source) =>
-              splitSourceGroups(source.bookSourceGroup ?? '').contains(group),
-        )
-        .toList();
-    return enabledSources;
+    return [
+      for (final source in enabled)
+        if (source.isSearchableFor(book.bookKind, includeAggregates: true) &&
+            source.bookSourceUrl != book.origin &&
+            (group == null ||
+                splitSourceGroups(source.bookSourceGroup ?? '')
+                    .contains(group)))
+          source,
+    ];
   }
 
   /// [result] 這個書源的同一本書（照詳情抓完後的網址）已經在書架上：換源

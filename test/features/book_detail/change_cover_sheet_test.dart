@@ -117,12 +117,12 @@ class _Detail extends ChangeNotifier implements BookDetailProvider {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-/// 等存過的封面讀完，「正在載入封面…」消失。
+/// 等面板滑入播完、存過的封面讀完，「正在載入封面…」消失。
 Future<void> coversLoaded(WidgetTester tester) async {
   await tester.runAsync(() async {
     while (find.text('正在載入封面…').evaluate().isNotEmpty) {
       await Future<void>.delayed(const Duration(milliseconds: 10));
-      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
     }
   });
 }

@@ -22,6 +22,7 @@ import 'package:night_reader/features/book_detail/book_detail_provider.dart';
 import 'package:night_reader/features/book_detail/source/book_detail_change_source_provider.dart';
 import 'package:night_reader/features/book_detail/widgets/book_detail_change_source_filter_bar.dart';
 import 'package:night_reader/features/book_detail/widgets/book_detail_change_source_item.dart';
+import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
@@ -89,7 +90,7 @@ typedef _Lender = ({
 
 enum _SourceFilter { checkAuthor, excludeFarWordCount }
 
-class ChangeSourceSheet extends StatelessWidget {
+class ChangeSourceSheet extends StatefulWidget {
   final Book book;
 
   /// 詳情頁情境：提供 detailProvider，走既有 changeSource 行為。
@@ -202,18 +203,31 @@ class ChangeSourceSheet extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
-    return ChangeNotifierProvider(
-      create: (_) =>
-          createProvider?.call(book) ?? BookDetailChangeSourceProvider(book),
-      child: _ChangeSourceContent(
-        originalBook: book,
-        detailProvider: detailProvider,
-        onSelectSource: onSelectSource,
-        borrow: borrow,
-      ),
-    );
+  State<ChangeSourceSheet> createState() => _ChangeSourceSheetState();
+}
+
+class _ChangeSourceSheetState extends State<ChangeSourceSheet> {
+  /// 這塊面板的滑入動畫，播完才讀書源、開始搜尋。
+  Future<void>? _entrance;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _entrance ??= TransitionSettled.enteredAndDrawn(context);
   }
+
+  @override
+  Widget build(BuildContext context) => ChangeNotifierProvider(
+    create: (_) =>
+        ChangeSourceSheet.createProvider?.call(widget.book) ??
+        BookDetailChangeSourceProvider(widget.book, entrance: _entrance),
+    child: _ChangeSourceContent(
+      originalBook: widget.book,
+      detailProvider: widget.detailProvider,
+      onSelectSource: widget.onSelectSource,
+      borrow: widget.borrow,
+    ),
+  );
 }
 
 class _ChangeSourceContent extends StatefulWidget {
