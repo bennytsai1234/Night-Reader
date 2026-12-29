@@ -381,7 +381,6 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
     if (moved.isEmpty) return;
     String key(String url) =>
         contentKey(origin: origin, bookUrl: bookUrl, chapterUrl: url);
-    final ready = ReaderChapterContentStatus.ready.code;
     await batch((b) {
       for (final move in moved.entries) {
         final old = key(move.key);
@@ -390,18 +389,17 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
           '''
           DELETE FROM reader_chapter_contents WHERE contentKey = ?
           AND EXISTS (SELECT 1 FROM reader_chapter_contents
-            WHERE contentKey = ? AND status = ?
-            AND length(trim(content, ?)) > 0)
+            WHERE contentKey = ? AND $_readable)
         ''',
-          [old, next, ready, _trimmedByDart],
+          [old, next, ..._readableArgs],
         );
         b.customStatement(
           '''
           UPDATE OR REPLACE reader_chapter_contents
           SET contentKey = ?, chapterUrl = ?, chapterIndex = ?
-          WHERE contentKey = ? AND status = ? AND length(trim(content, ?)) > 0
+          WHERE contentKey = ? AND $_readable
         ''',
-          [next, move.value.url, move.value.index, old, ready, _trimmedByDart],
+          [next, move.value.url, move.value.index, old, ..._readableArgs],
         );
       }
     });

@@ -79,6 +79,44 @@ void main() {
     });
   });
 
+  test('章節改網址：讀得到的跟著搬，讀不到的不搬也不蓋掉新網址那份', () async {
+    String key(String url) => ReaderChapterContentDao.contentKey(
+      origin: 's',
+      bookUrl: 'b',
+      chapterUrl: url,
+    );
+    Future<void> put(String url, String content) => dao.saveContent(
+      contentKey: key(url),
+      origin: 's',
+      bookUrl: 'b',
+      chapterUrl: url,
+      chapterIndex: 0,
+      content: content,
+      updatedAt: 1,
+    );
+    // 開頭是控制字元、後面有字的，清單算已下載，改網址時也要跟著搬。
+    await put('nul', '\u0000字');
+    await put('text', ' 字 ');
+    await put('blank', ' \u3000\n');
+    await put('blank-new', '新網址的正文');
+    await dao.moveChapters(
+      origin: 's',
+      bookUrl: 'b',
+      moved: {
+        for (final url in ['nul', 'text', 'blank'])
+          url: (url: '$url-new', index: 1),
+      },
+    );
+    expect(await dao.getContent(contentKey: key('nul-new')), '\u0000字');
+    expect(await dao.getContent(contentKey: key('text-new')), ' 字 ');
+    expect(await dao.getContent(contentKey: key('blank-new')), '新網址的正文');
+    expect(await dao.getStoredChapterUrls(origin: 's', bookUrl: 'b'), {
+      'nul-new',
+      'text-new',
+      'blank-new',
+    });
+  });
+
   test('補抓到的正文換掉存著的空白，不換掉有字的', () async {
     Future<bool> fill(int i) => dao.fillContent(
       contentKey: '$i',
