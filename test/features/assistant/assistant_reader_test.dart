@@ -48,11 +48,12 @@ void main() {
         expect(find.text('復原'), findsOneWidget);
       } else {
         expect(find.text('反轉目錄'), findsOneWidget);
+        // 面板的列一格一格建，等全部建好換上再找。
+        await settle(tester, const Duration(milliseconds: 1500));
         // 助手只開進階，地圖和重刷都由讀者自己按。
         final map = find.text('讀過的地圖');
         expect(map, findsOneWidget);
         expect(find.text('重刷'), findsNothing);
-        await settle(tester, const Duration(milliseconds: 600));
         await tester.ensureVisible(map);
         await tester.tap(map);
         await settle(tester, const Duration(milliseconds: 1500));
