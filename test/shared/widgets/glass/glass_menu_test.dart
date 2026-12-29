@@ -393,46 +393,62 @@ void main() {
     });
   }
 
-  testWidgets('上下都放不下、整張放得進螢幕時，移開錨點一次看得完', (tester) async {
-    tester.view
-      ..physicalSize = const Size(393, 640)
-      ..devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () => showGlassMenu<int>(
-              context: context,
-              // 上面比下面寬，往上開。
-              anchor: const Rect.fromLTWH(16, 340, 361, 48),
-              entries: [
-                for (var i = 0; i < 12; i++)
-                  GlassMenuItem(value: i, label: '項目$i'),
-              ],
+  for (final (:name, :scale, :count, :anchorTop) in [
+    (name: '往上開', scale: 1.0, count: 12, anchorTop: 380.0),
+    (name: '往下開', scale: 1.0, count: 12, anchorTop: 240.0),
+    (name: '往上開、字放大到標籤換行', scale: 2.0, count: 5, anchorTop: 380.0),
+  ]) {
+    testWidgets('上下都放不下、整張放得進螢幕時，移開錨點一次看得完：$name', (tester) async {
+      const safeTop = 40.0;
+      const safeBottom = 20.0;
+      tester.view
+        ..physicalSize = const Size(393, 660)
+        ..devicePixelRatio = 1
+        ..padding = const FakeViewPadding(top: safeTop, bottom: safeBottom);
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showGlassMenu<int>(
+                context: context,
+                anchor: Rect.fromLTWH(16, anchorTop, 361, 48),
+                entries: [
+                  for (var i = 0; i < count; i++)
+                    GlassMenuItem(
+                      value: i,
+                      label: scale > 1 ? '會換成兩行的長標籤$i' : '項目$i',
+                    ),
+                ],
+              ),
+              child: const Text('開'),
             ),
-            child: const Text('開'),
           ),
         ),
-      ),
-    );
-    await tester.tap(find.text('開'));
-    await tester.pumpAndSettle();
-    final menu = tester.getRect(find.byType(ListView));
-    expect(menu.top, greaterThanOrEqualTo(AppGrouped.margin));
-    expect(menu.bottom, lessThanOrEqualTo(640 - AppGrouped.margin));
-    for (var i = 0; i < 12; i++) {
-      expect(find.text('項目$i').hitTestable(), findsOneWidget);
-    }
-  });
+      );
+      await tester.tap(find.text('開'));
+      await tester.pumpAndSettle();
+      final menu = tester.getRect(find.byType(ListView));
+      // 真的走到「錨點那一側放不下」。
+      expect(menu.height, greaterThan(anchorTop - safeTop));
+      expect(menu.top, greaterThanOrEqualTo(safeTop + AppGrouped.margin));
+      expect(
+        menu.bottom,
+        lessThanOrEqualTo(660 - safeBottom - AppGrouped.margin),
+      );
+      final scroll = tester.state<ScrollableState>(find.byType(Scrollable));
+      expect(scroll.position.maxScrollExtent, 0, reason: '不用捲就看得完');
+    });
+  }
 
-  testWidgets('比整個螢幕還高的選單捲動，不往下蓋住錨點', (tester) async {
+  testWidgets('比整個螢幕還高的選單留在錨點那一側，捲得到最後一項', (tester) async {
     tester.view
       ..physicalSize = const Size(700, 360)
       ..devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    const anchor = Rect.fromLTWH(600, 290, 44, 44);
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(AppStyle.paper, Brightness.light),
@@ -440,7 +456,7 @@ void main() {
           builder: (context) => TextButton(
             onPressed: () => showGlassMenu<int>(
               context: context,
-              anchor: anchor,
+              anchor: const Rect.fromLTWH(600, 290, 44, 44),
               entries: [
                 for (var i = 0; i < 9; i++)
                   GlassMenuItem(value: i, label: '項目$i'),
@@ -454,8 +470,8 @@ void main() {
     await tester.tap(find.text('開'));
     await tester.pumpAndSettle();
     final list = find.byType(ListView);
-    expect(tester.getRect(list).bottom, anchor.top - AppSpacing.sm);
-    expect(tester.getRect(list).top, greaterThanOrEqualTo(AppGrouped.margin));
+    expect(tester.getRect(list).top, AppGrouped.margin);
+    expect(tester.getRect(list).bottom, 290 - AppSpacing.sm);
     await tester.drag(list, const Offset(0, -300));
     await tester.pumpAndSettle();
     expect(find.text('項目8').hitTestable(), findsOneWidget);

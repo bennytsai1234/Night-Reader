@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:night_reader/shared/widgets/app_scroll_behavior.dart';
 import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
@@ -282,6 +283,97 @@ class _GlassMenuRoute<T> extends PopupRoute<T> {
   }
 }
 
+/// 選單放在錨點的上面或下面，隔著一段。那一側放不下、整張放得進螢幕時移到看得
+/// 完的位置，蓋住錨點也可以；比螢幕還高、一定得捲的留在那一側，不蓋住錨點。
+/// 一律照排好的高度判斷，字放大後標籤換行也算在內。
+class _MenuPlacement extends SingleChildRenderObjectWidget {
+  const _MenuPlacement({
+    required this.left,
+    required this.width,
+    required this.minTop,
+    required this.maxBottom,
+    required this.above,
+    required this.below,
+    required this.opensBelow,
+    required this.keepClear,
+    required super.child,
+  });
+
+  final double left;
+  final double width;
+
+  /// 選單最高、最低能到哪裡（安全區與邊距以內）。
+  final double minTop;
+  final double maxBottom;
+
+  /// 開在上面時的下緣、開在下面時的上緣。
+  final double above;
+  final double below;
+  final bool opensBelow;
+
+  /// 錨點是長按浮起的預覽：放得進螢幕也不蓋上去，放不下就捲。
+  final bool keepClear;
+
+  @override
+  _RenderMenuPlacement createRenderObject(BuildContext context) =>
+      _RenderMenuPlacement(this);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderMenuPlacement renderObject,
+  ) => renderObject.spec = this;
+}
+
+class _RenderMenuPlacement extends RenderShiftedBox {
+  _RenderMenuPlacement(this._spec) : super(null);
+
+  _MenuPlacement _spec;
+  set spec(_MenuPlacement value) {
+    _spec = value;
+    markNeedsLayout();
+  }
+
+  @override
+  bool get sizedByParent => true;
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) => constraints.biggest;
+
+  @override
+  void performLayout() {
+    final child = this.child!;
+    final spec = _spec;
+    // 至少留一列的高度。
+    Size fit(double height) {
+      child.layout(
+        BoxConstraints.tightFor(width: spec.width)
+            .copyWith(maxHeight: math.max(height, AppGlass.menuRowHeight)),
+        parentUsesSize: true,
+      );
+      return child.size;
+    }
+
+    final side = spec.opensBelow
+        ? spec.maxBottom - spec.below
+        : spec.above - spec.minTop;
+    final screen = spec.maxBottom - spec.minTop;
+    var height = fit(spec.keepClear ? side : screen).height;
+    final scrolls = spec.keepClear || height >= screen;
+    if (scrolls && !spec.keepClear) height = fit(side).height;
+    final top = spec.opensBelow ? spec.below : spec.above - height;
+    (child.parentData! as BoxParentData).offset = Offset(
+      spec.left,
+      scrolls
+          ? top
+          : top.clamp(
+              spec.minTop,
+              math.max(spec.minTop, spec.maxBottom - height),
+            ),
+    );
+  }
+}
+
 class _GlassMenuOverlay<T> extends StatelessWidget {
   const _GlassMenuOverlay({required this.route, required this.animation});
 
@@ -311,14 +403,15 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
     final menuLeft = (alignRight ? anchor.right - menuWidth : anchor.left)
         .clamp(edge, maxLeft);
 
+    // 估的高度只用來決定往哪邊開；放在哪裡照實際的高度（[_MenuPlacement]）。
+    final spaceBelow = screen.height - safe.bottom - edge - anchor.bottom;
+    final menuBelow =
+        hasPreview ||
+        spaceBelow >= clampedMenuHeight ||
+        spaceBelow >= anchor.top - safe.top - edge;
+
     // 預覽：必要時往上推，讓預覽＋選單都放得下。
     Rect previewRect = anchor;
-    double menuTop;
-    // 開在錨點上方時對齊下緣：實際比估的高（字放大換行）時往上長，不壓到
-    // 錨點、也不畫出螢幕下緣。
-    double? menuBottom;
-    bool menuBelow;
-    var menuMaxHeight = maxMenuHeight;
     if (hasPreview) {
       final needed = anchor.height + AppSpacing.md + clampedMenuHeight;
       final double top = anchor.top.clamp(
@@ -331,45 +424,6 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
         anchor.width,
         anchor.height,
       );
-      menuTop = previewRect.bottom + AppSpacing.md;
-      menuBelow = true;
-    } else {
-      final spaceBelow = screen.height - safe.bottom - edge - anchor.bottom;
-      menuBelow =
-          spaceBelow >= clampedMenuHeight ||
-          spaceBelow >= anchor.top - safe.top - edge;
-      menuTop = (anchor.bottom + AppSpacing.sm).clamp(
-        safe.top + edge,
-        math.max(
-          safe.top + edge,
-          screen.height - safe.bottom - edge - clampedMenuHeight,
-        ),
-      );
-    }
-    // 位置照估的高度算；實際的列可能比估的高（字放大後標籤換成兩行），預覽
-    // 也可能很高（例如橫向）：選單的上限要照放好的位置剩下的空間，放不下的
-    // 捲動，最後幾項才不會畫到螢幕外。至少留一列的高度。
-    if (menuBelow) {
-      menuMaxHeight = math.max(
-        screen.height - safe.bottom - edge - menuTop,
-        AppGlass.menuRowHeight,
-      );
-    } else {
-      // 下緣和錨點隔著同一段。上面不夠、整張又放得進螢幕時往下移，蓋住錨點也
-      // 要一次看得完；本來就得捲的不移，留著錨點。
-      final fits = menuHeight <= maxMenuHeight;
-      final bottom = math.min(
-        math.max(
-          anchor.top - AppSpacing.sm,
-          fits ? safe.top + edge + menuHeight : 0,
-        ),
-        screen.height - safe.bottom - edge,
-      );
-      menuBottom = screen.height - bottom;
-      menuMaxHeight = math.max(
-        bottom - safe.top - edge,
-        AppGlass.menuRowHeight,
-      );
     }
 
     final curved = CurvedAnimation(
@@ -379,21 +433,17 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
     );
     final fade = CurvedAnimation(parent: animation, curve: AppMotion.fadeCurve);
 
-    final menu = ConstrainedBox(
-      constraints: BoxConstraints.tightFor(width: menuWidth)
-          .copyWith(maxHeight: menuMaxHeight),
-      child: GlassSurface(
-        borderRadius: AppRadius.cardXl,
-        grouped: false,
-        tint: chrome.popupTint(0.9),
-        child: Material(
-          type: MaterialType.transparency,
-          child: ListView(
-            padding: EdgeInsets.zero,
-            shrinkWrap: true,
-            physics: const ReleaseFlingPhysics(parent: ClampingScrollPhysics()),
-            children: _buildEntries(context, chrome),
-          ),
+    final menu = GlassSurface(
+      borderRadius: AppRadius.cardXl,
+      grouped: false,
+      tint: chrome.popupTint(0.9),
+      child: Material(
+        type: MaterialType.transparency,
+        child: ListView(
+          padding: EdgeInsets.zero,
+          shrinkWrap: true,
+          physics: const ReleaseFlingPhysics(parent: ClampingScrollPhysics()),
+          children: _buildEntries(context, chrome),
         ),
       ),
     );
@@ -463,25 +513,34 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
               child: IgnorePointer(child: route.preview),
             ),
           ),
-        Positioned(
-          left: menuLeft,
-          top: menuBottom == null ? menuTop : null,
-          bottom: menuBottom,
-          // 從靠錨點的那個角展開，不淡（ADR 0022）：選單是玻璃，淡入時模糊
-          // 到最後一幀才突然糊上去。選單一開始就是最終大小，只有圓角的
-          // 裁切框由小長大，字不縮放，不必每一幀重建字的貼圖。
-          child: AnimatedBuilder(
-            animation: curved,
-            builder: (context, child) {
-              final progress = curved.value.clamp(0.0, 1.0);
-              final clipper = _MenuRevealClipper(
-                progress: progress,
-                alignment: Alignment(alignRight ? 1 : -1, menuBelow ? -1 : 1),
-                radius: AppRadius.cardXl.topLeft,
-              );
-              return ClipRRect(clipper: clipper, child: child);
-            },
-            child: menu,
+        Positioned.fill(
+          child: _MenuPlacement(
+            left: menuLeft,
+            width: menuWidth,
+            minTop: safe.top + edge,
+            maxBottom: screen.height - safe.bottom - edge,
+            above: anchor.top - AppSpacing.sm,
+            below: hasPreview
+                ? previewRect.bottom + AppSpacing.md
+                : anchor.bottom + AppSpacing.sm,
+            opensBelow: menuBelow,
+            keepClear: hasPreview,
+            // 從靠錨點的那個角展開，不淡（ADR 0022）：選單是玻璃，淡入時模糊
+            // 到最後一幀才突然糊上去。選單一開始就是最終大小，只有圓角的
+            // 裁切框由小長大，字不縮放，不必每一幀重建字的貼圖。
+            child: AnimatedBuilder(
+              animation: curved,
+              builder: (context, child) {
+                final progress = curved.value.clamp(0.0, 1.0);
+                final clipper = _MenuRevealClipper(
+                  progress: progress,
+                  alignment: Alignment(alignRight ? 1 : -1, menuBelow ? -1 : 1),
+                  radius: AppRadius.cardXl.topLeft,
+                );
+                return ClipRRect(clipper: clipper, child: child);
+              },
+              child: menu,
+            ),
           ),
         ),
       ],
