@@ -486,6 +486,8 @@ void main() {
               required doneBefore,
               required earlier,
               required onFinished,
+              required awaitingRecheck,
+              required onAwaitingRecheck,
             }) async {
               doneBeforeSeen?.add(doneBefore);
               for (final (i, url) in urls.indexed) {
@@ -542,6 +544,8 @@ void main() {
           required doneBefore,
           required earlier,
           required onFinished,
+          required awaitingRecheck,
+          required onAwaitingRecheck,
         }) async {},
         file: _MemoryFile(),
         paused: PausedSourceCheck(file: _MemoryFile.new),
