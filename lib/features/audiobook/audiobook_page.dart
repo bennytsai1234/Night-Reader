@@ -103,6 +103,11 @@ class _AudiobookPageState extends State<AudiobookPage> {
   /// 再放）。換頁途中建整份清單、播換場，每一幀都超過上限。
   bool _entered = false;
 
+  /// 書資訊與清單的骨架先建，底部的控制列下一格才建：整頁都擠在換頁的第一
+  /// 格會超過上限；那一格這一頁還沒露出來，看不出先後。系統關閉動畫時頁面
+  /// 直接到位，一次建好。
+  final ValueNotifier<bool> _dockReady = ValueNotifier(false);
+
   /// 已經提示過的播放錯誤：同一次失敗只跳一次提示（重試又失敗會再跳）。
   String? _noticedError;
 
@@ -132,6 +137,9 @@ class _AudiobookPageState extends State<AudiobookPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _dockReady.value = true;
+    });
     // 進來之前就留著的失敗不再跳一次；按播放重試又失敗才跳。
     _noticedError = _playbackError;
     _seenFailure = _player.failure;
@@ -299,6 +307,7 @@ class _AudiobookPageState extends State<AudiobookPage> {
     _player.removeListener(_onPlayerChanged);
     _lifecycle.dispose();
     _offline.dispose();
+    _dockReady.dispose();
     unawaited(_notices.cancel());
     unawaited(_suggestions.cancel());
     _suggestionNotice?.close();
@@ -358,7 +367,14 @@ class _AudiobookPageState extends State<AudiobookPage> {
               left: 0,
               right: 0,
               bottom: 0,
-              child: _ControlDock(player: _player),
+              child: ValueListenableBuilder<bool>(
+                valueListenable: _dockReady,
+                builder: (context, ready, dock) =>
+                    ready || MediaQuery.disableAnimationsOf(context)
+                    ? dock!
+                    : const SizedBox.shrink(),
+                child: _ControlDock(player: _player),
+              ),
             ),
           ],
         ),

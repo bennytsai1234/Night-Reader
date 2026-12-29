@@ -259,6 +259,18 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('打開時書資訊與骨架先建，底部控制列下一格才建', (tester) async {
+    final book = _book();
+    world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
+    await tester.runAsync(() => world.seed(book));
+    await open(tester, book);
+    expect(find.byType(CustomScrollView), findsOneWidget);
+    expect(find.byTooltip('倍速'), findsNothing);
+    await tester.pump(const Duration(milliseconds: 8));
+    expect(find.byTooltip('倍速'), findsOneWidget);
+    await close(tester);
+  });
+
   testWidgets('骨架換成清單前一格只建一列', (tester) async {
     final book = _book();
     world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
