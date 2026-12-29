@@ -6,11 +6,11 @@ import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/download_task.dart';
-import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/core/storage/books_in_use.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/core/storage/pending_book_removals.dart';
+import 'package:synchronized/synchronized.dart';
 
 import '../models/source/book_source.dart';
 import 'book_asset_cleanup.dart';
@@ -26,7 +26,6 @@ class BookStorageService {
     ReaderChapterContentDao? contentDao,
     DownloadDao? downloadDao,
     DownloadService? downloadService,
-    BookCoverStorageService? coverStorage,
   }) : _bookDao = bookDao ?? getIt<BookDao>(),
        _chapterDao = chapterDao ?? getIt<ChapterDao>(),
        _contentDao =
@@ -39,16 +38,14 @@ class BookStorageService {
            (getIt.isRegistered<DownloadDao>() ? getIt<DownloadDao>() : null),
        _downloadService =
            downloadService ??
-           (getIt.isRegistered<DownloadDao>() ? DownloadService() : null),
-       _coverStorage = coverStorage ?? BookCoverStorageService();
+           (getIt.isRegistered<DownloadDao>() ? DownloadService() : null);
 
   final BookDao _bookDao;
   final ChapterDao _chapterDao;
   final ReaderChapterContentDao? _contentDao;
   final DownloadDao? _downloadDao;
   final DownloadService? _downloadService;
-  final BookCoverStorageService _coverStorage;
-  late final _removals = PendingBookRemovals(_bookDao, _coverStorage);
+  late final _removals = PendingBookRemovals(_bookDao);
 
   /// 清除下載要等這本書已送出的工作停下。書架會補抓文字與漫畫，保留原有
   /// 暫停狀態；有聲書只接手動選取，連同還沒開始的選取一起撤掉。
@@ -181,11 +178,23 @@ class BookStorageService {
     return true;
   }
 
+  /// 清理沒有書的資料，與把整份備份寫進來，一次只做一件。可重入：還原最後
+  /// 自己的那次清理直接跑。
+  static final _cleaning = Lock(reentrant: true);
+
+  /// 還原備份期間不清理：舊備份的正文與下載任務可能排在書的前面，這時清理
+  /// 會把剛寫回來的當成沒有書的刪掉。已經在跑的清理先做完。
+  static Future<T> withoutCleanup<T>(Future<T> Function() work) =>
+      _cleaning.synchronized(work);
+
   /// 書架以外的書只在打開它的詳情或閱讀器時暫存，離開時就刪；沒刪到的
   /// （App 在那時被關掉、還原舊備份帶回來）連同不屬於書架上任何一本書的
   /// 目錄、正文與下載任務一起刪掉。開著的書（[BooksInUse]）不動。開 App
   /// 的進場播完、還原備份之後各跑一次。
-  Future<void> discardUnshelvedBooks() async {
+  Future<void> discardUnshelvedBooks() =>
+      _cleaning.synchronized(_discardAllUnshelved);
+
+  Future<void> _discardAllUnshelved() async {
     // 先讀佇列再讀書架：讀的途中加入書架並排入下載的書，兩邊都看得到。
     final tasks = await _downloadDao?.getAll() ?? const <DownloadTask>[];
     final shelf = (await _bookDao.bookUrls(onShelf: true)).toSet();

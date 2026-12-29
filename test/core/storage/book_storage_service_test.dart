@@ -24,16 +24,6 @@ import 'package:path_provider_platform_interface/path_provider_platform_interfac
 
 import '../../support/path_providers.dart';
 
-/// 書的資料夾刪不掉（檔案被占用、刪的途中又寫進新檔）。
-class _AssetsStuck implements BookCoverStorageService {
-  @override
-  Future<void> deleteBookAssets(Book book) async =>
-      throw const FileSystemException('Directory not empty');
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
 final class _FileSystem extends IOOverrides {}
 
 class _BusyFile extends Fake implements File {
@@ -56,9 +46,14 @@ class _BusyDirectory extends Fake implements Directory {
   @override
   String get path => dir.path;
   @override
+  Directory get parent => dir.parent;
+  @override
   Future<bool> exists() => dir.exists();
   @override
   Future<FileStat> stat() => dir.stat();
+  @override
+  Future<Directory> rename(String newPath) async =>
+      throw const FileSystemException('Directory busy');
   @override
   Stream<FileSystemEntity> list({
     bool recursive = false,
@@ -182,16 +177,23 @@ void main() {
       isInBookshelf: true,
     );
     await books.upsert(book);
-    final storage = BookStorageService(
-      bookDao: books,
-      chapterDao: chapters,
-      coverStorage: _AssetsStuck(),
+    final assets = await AppStoragePaths.bookAssetDir(
+      BookCoverStorageService.bookStorageKey(book),
+      ensureExists: true,
     );
+    final storage = BookStorageService(bookDao: books, chapterDao: chapters);
 
-    await storage.removeFromShelf(() => book.bookUrl);
+    final files = IOOverrides.current ?? _FileSystem();
+    await IOOverrides.runZoned(
+      () => storage.removeFromShelf(() => book.bookUrl),
+      createDirectory: (path) => path == assets.path
+          ? _BusyDirectory(assets)
+          : files.createDirectory(path),
+    );
 
     expect(await books.getAll(), isEmpty);
     expect(await file.exists(), isFalse);
+    expect(await assets.exists(), isTrue);
   });
 
   group('移出後補清', () {
@@ -207,16 +209,16 @@ void main() {
       chapters = ChapterDao(db);
     }
 
-    BookStorageService service({bool busy = false}) => BookStorageService(
-      bookDao: books,
-      chapterDao: chapters,
-      coverStorage: busy ? _AssetsStuck() : null,
-    );
+    BookStorageService service() =>
+        BookStorageService(bookDao: books, chapterDao: chapters);
 
     Future<void> removeWhileBusy() {
       final files = IOOverrides.current ?? _FileSystem();
       return IOOverrides.runZoned(
-        () => service(busy: true).removeFromShelf(() => book.bookUrl),
+        () => service().removeFromShelf(() => book.bookUrl),
+        createDirectory: (path) => path == cover.parent.path
+            ? _BusyDirectory(cover.parent)
+            : files.createDirectory(path),
         createFile: (path) =>
             path == copy.path ? _BusyFile(copy) : files.createFile(path),
       );

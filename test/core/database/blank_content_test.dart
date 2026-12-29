@@ -52,6 +52,25 @@ void main() {
     expect(await dao.hasReadyContent(contentKey: '2'), isFalse);
   });
 
+  test('前後夾著全形空白或零寬字但有字、只有圖片、只有標記的都算有內容', () async {
+    const texts = [
+      '\u3000字\uFEFF',
+      '\uFEFF\u3000字',
+      '<img src="x"/>',
+      '<br/>',
+      '\u200B',
+      '\u200D',
+    ];
+    for (final (i, text) in texts.indexed) {
+      await save(i, text);
+      expect(await dao.hasReadyContent(contentKey: '$i'), isTrue);
+      expect((await dao.getEntry(contentKey: '$i'))?.isReadable, isTrue);
+    }
+    expect(await dao.getStoredChapterUrls(origin: 's', bookUrl: 'b'), {
+      for (var i = 0; i < texts.length; i++) 'c$i',
+    });
+  });
+
   test('補抓到的正文換掉存著的空白，不換掉有字的', () async {
     Future<bool> fill(int i) => dao.fillContent(
       contentKey: '$i',

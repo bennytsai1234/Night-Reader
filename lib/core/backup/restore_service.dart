@@ -153,6 +153,24 @@ class RestoreService {
     // 每一檔重開一次壓縮檔只解那一檔；整次還原解開的位元組由這裡跨檔
     // 累計，整包上限才不會因為重開壓縮檔而失效。
     final reader = _BackupReader(path, limits, outline.bytesRead);
+    // 開 App 的清理可能還在跑：等它做完才停下載、開始寫，寫完之前也不讓它
+    // 再開始。
+    return BookStorageService.withoutCleanup(
+      () => _restoreWith(
+        outline,
+        reader,
+        fromLegado: fromLegado,
+        restoreSettings: restoreSettings,
+      ),
+    );
+  }
+
+  Future<RestoreResult> _restoreWith(
+    _BackupOutline outline,
+    _BackupReader reader, {
+    required bool fromLegado,
+    required bool restoreSettings,
+  }) async {
     // 備份裡有下載任務的書：正在下載的先停下、等它收尾，整份還原完才照
     // 還原的資料接著（[DownloadService.holdForRestore]）。下載任務檔先讀
     // 一次只為了找出書，讀不懂不擋還原：正式還原到那個檔時仍照樣記成
@@ -796,9 +814,15 @@ class RestoreService {
           case 'readerChapterContent.json':
           case 'readerChapterContents.json':
             final entry = ReaderChapterContentEntry.fromJson(item);
-            // 只有空白的打開來是空的，不拿它蓋掉這台已下載的正文；缺的章由
-            // 書架自動下載補抓。
-            if (entry.isReady && !entry.hasDisplayContent) break;
+            // 只有空白的不存；其他讀不了的（抓取失敗、沒抓完）也不拿來蓋掉
+            // 這台讀得到的正文。缺的章由書架自動下載補抓。
+            if (!entry.isReadable &&
+                (entry.isReady ||
+                    await _chapterContentDao.hasReadyContent(
+                      contentKey: entry.contentKey,
+                    ))) {
+              break;
+            }
             await _chapterContentDao.upsertEntry(entry);
             await BookIllustrationStorage.markUnfetchedIfIllustrated(entry);
             break;
