@@ -3,9 +3,16 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get_it/get_it.dart';
+import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/fonts/app_font.dart';
 import 'package:night_reader/core/fonts/font_library.dart';
 import 'package:night_reader/core/fonts/phone_font.dart';
+import 'package:night_reader/core/sync/settings_sync.dart';
+import 'package:night_reader/core/sync/sync_records.dart';
+import 'package:night_reader/features/reader/features/settings/reader_settings_controller.dart';
+import 'package:night_reader/features/settings/theme_settings_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   final font = File('test/fixtures/fonts/mixed_width_test.ttf');
@@ -131,19 +138,91 @@ void main() {
       }
     });
 
-    test('只有正文換成手機字型：讀好以前照正文原本的，不變成 App 的', () async {
-      final fonts = open()..setAppFont(imported);
-      await fonts.start([imported, AppFont.wenkaiTc]);
-      expect(fonts.familyOf(AppFont.wenkaiTc), 'Downloaded');
-      expect(fonts.familyOf(imported), contains(imported.id));
-      gate = Completer();
-      final ready = fonts.ensure(AppFont.system);
-      expect(fonts.familyOf(AppFont.system), 'Downloaded');
-      gate.complete();
-      await ready;
-      expect(fonts.familyOf(AppFont.system), startsWith('NightReaderPhone-'));
-      expect(fonts.familyOf(AppFont.followApp), contains(imported.id));
-    });
+    for (final (who, both) in [('只有正文', false), ('App 與正文一起', true)]) {
+      test('$who換成手機字型，讀好以前各自沿用原本的字型', () async {
+        final fonts = open()..setAppFont(imported);
+        await fonts.start([imported, AppFont.wenkaiTc]);
+        String? body(AppFont font) => fonts.familyOf(font, forReader: true);
+        expect(body(AppFont.wenkaiTc), 'Downloaded');
+        expect(fonts.familyOf(imported), contains(imported.id));
+        gate = Completer();
+        if (both) fonts.setAppFont(AppFont.system);
+        final ready = fonts.ensure(AppFont.system);
+        expect(body(AppFont.system), 'Downloaded');
+        expect(fonts.familyOf(fonts.appFont), contains(imported.id));
+        gate.complete();
+        await ready;
+        expect(body(AppFont.system), startsWith('NightReaderPhone-'));
+        expect(
+          fonts.familyOf(AppFont.followApp),
+          both ? body(AppFont.system) : contains(imported.id),
+        );
+        expect(reads, 1);
+      });
+    }
+
+    for (final (scenario, followApp, reselect) in [
+      ('正文明選和 App 同一套', false, false),
+      ('正文跟隨 App', true, false),
+      ('查過別的字型，讀取中又改選', true, true),
+    ]) {
+      test('同步只將正文切回手機字型，讀好前沿用原字型：$scenario', () async {
+        final previous = FontLibrary.instance;
+        final fonts = FontLibrary.instance = open()..setAppFont(imported);
+        addTearDown(() async {
+          if (!gate.isCompleted) gate.complete();
+          FontLibrary.instance = previous;
+          await GetIt.instance.reset();
+        });
+        final body = followApp ? AppFont.followApp : imported;
+        SharedPreferences.setMockInitialValues({
+          PreferKey.uiFont: imported.id,
+          PreferKey.readerFont: body.id,
+        });
+        final prefs = await SharedPreferences.getInstance();
+        GetIt.instance.registerSingleton<SharedPreferences>(prefs);
+        await fonts.start([imported, body]);
+        final theme = ThemeSettingsProvider();
+        addTearDown(theme.dispose);
+        final first = ReaderSettingsController();
+        final before = first.readerFontFamily;
+        first.dispose();
+        expect(before, contains(imported.id));
+        expect(theme.uiFontFamily, before);
+        if (reselect) {
+          await fonts.ensure(AppFont.wenkaiTc);
+          expect(fonts.familyOf(AppFont.wenkaiTc), 'Downloaded');
+        }
+        expect(reads, 0);
+
+        gate = Completer();
+        await SettingsSync(prefs: prefs).apply({
+          PreferKey.readerFont: const SyncRecord(
+            time: 1,
+            data: {'t': 'string', 'v': 'system'},
+          ),
+        });
+        expect(reads, 0);
+        final reader = ReaderSettingsController();
+        addTearDown(reader.dispose);
+        expect(reads, 1);
+        expect(reader.readerFont, AppFont.system);
+        expect(reader.readerFontFamily, before);
+        expect(theme.uiFontFamily, before);
+        if (reselect) {
+          reader.setReaderFont(AppFont.wenkaiTc);
+          expect(reader.readerFontFamily, 'Downloaded');
+        }
+        gate.complete();
+        await fonts.preparePhoneFont();
+        expect(
+          reader.readerFontFamily,
+          reselect ? 'Downloaded' : startsWith('NightReaderPhone-'),
+        );
+        expect(theme.uiFontFamily, before);
+        expect(reads, 1);
+      });
+    }
 
     test('選的字型遺失、損壞或還沒下載，開 App 時等手機字型頂替', () async {
       final file = Directory('${dir.path}/imported')

@@ -78,7 +78,7 @@ class FontLibrary {
   /// 讀了排版引擎會一直留著。
   bool _phoneReady = false;
 
-  /// 換成手機字型、還沒讀好以前，App 與另選的正文各自照原本的字族（[familyOf]）。
+  /// 手機字型還沒讀好以前，App 與正文各自沿用原本的字族。
   String? _lastAppFamily;
   String? _lastBodyFamily;
 
@@ -168,17 +168,18 @@ class FontLibrary {
     ),
   );
 
-  /// 選的字型還不能用時，退回手機字型。null 交給平台排字。手機字型還沒讀好時
-  /// 先不換，照原本用的那一套，讀好了 [changes] 會通知。
-  String? familyOf(AppFont selection) {
-    final font = _resolve(selection);
-    final loaded = _loadedFamily(font);
-    if (loaded != null) {
-      if (selection != _appFont) _lastBodyFamily = loaded;
-      return loaded;
-    }
-    if (_phoneReady) return _phone.family;
-    return font == _appFont ? _lastAppFamily : _lastBodyFamily;
+  /// 選的字型還不能用時，退回手機字型。null 交給平台排字。
+  /// 正文取用時才記住它的字族，包含明選和 App 同一套的情況。
+  /// 介面或選單查詢其他字型時不能改到這份紀錄。
+  String? familyOf(AppFont selection, {bool forReader = false}) {
+    final previous = forReader && selection != AppFont.followApp
+        ? _lastBodyFamily
+        : _lastAppFamily;
+    final family =
+        _loadedFamily(_resolve(selection)) ??
+        (_phoneReady ? _phone.family : previous);
+    if (forReader) _lastBodyFamily = family;
+    return family;
   }
 
   /// 匯入或下載、已經可以用的字型；其他是 null。
