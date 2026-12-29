@@ -21,9 +21,10 @@ import 'tts_highlight_overlay.dart';
 
 /// 書籤記號、標註與朗讀高亮在 viewport 上的行框。
 ///
-/// 書籤與標註的行框記在文件座標上（還沒扣捲動位置）：位置、那一章的正文
-/// 與文件索引都沒變就沿用，捲動時每一幀只扣掉捲動位置，不重新照錨點找字、
-/// 不查字形（幾何的行框只記最近一次，幾個書籤與朗讀高亮輪流查會互相擠掉）。
+/// 書籤與標註的行框記在文件座標上（還沒扣捲動位置，x 從正文欄左緣起算）：
+/// 位置、那一章的正文與文件索引都沒變就沿用，捲動時每一幀只扣掉捲動位置、
+/// 加上當下的左邊距，不重新照錨點找字、不查字形（幾何的行框只記最近一次，
+/// 幾個書籤與朗讀高亮輪流查會互相擠掉）。
 final class ReaderMarkGeometry {
   ReaderMarkGeometry({
     required this._pipeline,
@@ -71,6 +72,7 @@ final class ReaderMarkGeometry {
     final scroll = _scrollOffset();
     if (marks.isEmpty || scroll == null) return const <LineBox>[];
     final pipeline = _pipeline();
+    final left = pipeline.layoutSpec.textPaddingLeft;
     final revision = _documentIndex.revisionNumber;
     final lines = <LineBox>[];
     final seen = <int>{};
@@ -89,11 +91,9 @@ final class ReaderMarkGeometry {
           displayText: text,
           contentHash: blocks.contentHash,
         ).clamp(0, text.length - 1).toInt();
-        final world = pipeline.geometry.lineBoxes(
-          location.chapterIndex,
-          offset,
-          offset + 1,
-        );
+        final world = pipeline.geometry
+            .columnLineBoxes(location.chapterIndex, offset, offset + 1)
+            .boxes;
         // 那一段還沒排好：這次不畫、不記，排好後文件索引換版再算。
         if (world.isEmpty) continue;
         cached = (
@@ -104,7 +104,7 @@ final class ReaderMarkGeometry {
         );
         _markBoxes[id] = cached;
       }
-      lines.add(_scrolled(cached.box, scroll));
+      lines.add(_onScreen(cached.box, left, scroll));
     }
     _markBoxes.removeWhere((id, _) => !seen.contains(id));
     return lines;
@@ -115,6 +115,7 @@ final class ReaderMarkGeometry {
     final scroll = _scrollOffset();
     if (marks.isEmpty || scroll == null) return const <HighlightPaint>[];
     final pipeline = _pipeline();
+    final left = pipeline.layoutSpec.textPaddingLeft;
     final revision = _documentIndex.revisionNumber;
     final paints = <HighlightPaint>[];
     final seen = <int>{};
@@ -132,7 +133,7 @@ final class ReaderMarkGeometry {
         final range = highlightRangeIn(mark, blocks);
         final world = range == null
             ? null
-            : pipeline.geometry.lineBoxesChecked(
+            : pipeline.geometry.columnLineBoxes(
                 mark.location.chapterIndex,
                 range.start,
                 range.end,
@@ -164,7 +165,7 @@ final class ReaderMarkGeometry {
       final complete = cached.complete;
       final boxes = complete
           ? cached.boxes.where((box) => box.bottom > scroll && box.top < bottom)
-          : pipeline.geometry.lineBoxesWithin(
+          : pipeline.geometry.columnLineBoxesWithin(
               mark.location.chapterIndex,
               cached.range.start,
               cached.range.end,
@@ -181,9 +182,10 @@ final class ReaderMarkGeometry {
       paints.add((
         boxes: [
           for (final box in boxes)
-            if (box.bottom > scroll && box.top < bottom) _scrolled(box, scroll),
+            if (box.bottom > scroll && box.top < bottom)
+              _onScreen(box, left, scroll),
         ],
-        rows: [for (final row in rows) row.translate(0, -scroll)],
+        rows: [for (final row in rows) row.translate(left, -scroll)],
         color: mark.color,
         style: mark.style,
       ));
@@ -230,7 +232,7 @@ final class ReaderMarkGeometry {
         cached.revision == revision) {
       boxes = cached.boxes;
     } else {
-      final world = pipeline.geometry.lineBoxesChecked(
+      final world = pipeline.geometry.columnLineBoxes(
         sentence.chapterIndex,
         sentence.sentenceStart,
         sentence.sentenceEnd,
@@ -246,7 +248,8 @@ final class ReaderMarkGeometry {
             )
           : null;
     }
-    return [for (final box in boxes) _scrolled(box, scroll)];
+    final left = pipeline.layoutSpec.textPaddingLeft;
+    return [for (final box in boxes) _onScreen(box, left, scroll)];
   }
 
   /// 標註在那一章正文裡的範圍：開頭照錨點找回（正文變了照前後原文），往
@@ -339,10 +342,10 @@ final class ReaderMarkGeometry {
       unit == 0xFEFF ||
       (unit >= 0x2000 && unit <= 0x200B);
 
-  static LineBox _scrolled(LineBox box, double scroll) => LineBox(
-    left: box.left,
+  static LineBox _onScreen(LineBox box, double left, double scroll) => LineBox(
+    left: left + box.left,
     top: box.top - scroll,
-    right: box.right,
+    right: left + box.right,
     bottom: box.bottom - scroll,
   );
 }
