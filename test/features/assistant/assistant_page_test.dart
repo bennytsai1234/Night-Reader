@@ -93,6 +93,7 @@ Future<AssistantSession> openChat(
   ThemeData theme,
   PageService client, {
   double scale = 1,
+  bool canPop = false,
   AiService service = const (
     baseUrl: 'https://ai.example.com',
     apiKey: '',
@@ -125,6 +126,11 @@ Future<AssistantSession> openChat(
       ...extra,
     ],
   );
+  final page = AssistantPage(
+    settings: settings,
+    client: client,
+    session: session,
+  );
   await tester.pumpWidget(
     MaterialApp(
       theme: theme,
@@ -133,7 +139,9 @@ Future<AssistantSession> openChat(
             .copyWith(textScaler: TextScaler.linear(scale)),
         child: child!,
       ),
-      home: AssistantPage(settings: settings, client: client, session: session),
+      home: canPop ? const Scaffold() : page,
+      initialRoute: canPop ? '/assistant' : null,
+      routes: {if (canPop) '/assistant': (_) => page},
     ),
   );
   await tester.pumpAndSettle();
@@ -580,6 +588,21 @@ void main() {
     expect(tester.widget<EditableText>(input).controller.text, request);
   });
 
+  void expectVisibleLine(WidgetTester tester, String text) {
+    final input = find.byType(EditableText);
+    final edit = tester.state<EditableTextState>(input).renderEditable;
+    final caret = edit
+        .getLocalRectForCaret(TextPosition(offset: text.length))
+        .shift(edit.localToGlobal(Offset.zero));
+    final field = tester.getRect(input.hitTestable());
+    expect(field.height, greaterThanOrEqualTo(caret.height));
+    expect(field.contains(caret.center), isTrue);
+    expect(caret.top, greaterThanOrEqualTo(field.top - 0.5));
+    expect(caret.bottom, lessThanOrEqualTo(field.bottom + 0.5));
+    expect(tester.widget<EditableText>(input).controller.text, text);
+    expect(tester.testTextInput.isVisible, isTrue);
+  }
+
   for (final (scale, text) in [
     (1.0, '請調整字級'),
     (2.0, '請調整字級'),
@@ -599,17 +622,7 @@ void main() {
       for (final inset in [190.0, 210.0, 0.0]) {
         tester.view.viewInsets = FakeViewPadding(bottom: inset);
         await tester.pumpAndSettle();
-        final edit = tester.state<EditableTextState>(input).renderEditable;
-        final caret = edit
-            .getLocalRectForCaret(TextPosition(offset: text.length))
-            .shift(edit.localToGlobal(Offset.zero));
-        final field = tester.getRect(input.hitTestable());
-        expect(field.height, greaterThanOrEqualTo(caret.height));
-        expect(field.contains(caret.center), isTrue);
-        expect(caret.top, greaterThanOrEqualTo(field.top - 0.5));
-        expect(caret.bottom, lessThanOrEqualTo(field.bottom + 0.5));
-        expect(tester.widget<EditableText>(input).controller.text, text);
-        expect(tester.testTextInput.isVisible, isTrue);
+        expectVisibleLine(tester, text);
         final button = tester.getRect(find.byTooltip('送出').hitTestable());
         final area = tester.getRect(find.byType(TextField));
         expect(area.overlaps(button), isFalse);
@@ -624,6 +637,125 @@ void main() {
       }
     });
   }
+
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('窄螢幕橫向字級 $scale，鍵盤升起後點清除和返回原位都不送出', (tester) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(320, 640)
+        ..padding = const FakeViewPadding(top: 24);
+      addTearDown(tester.view.reset);
+      final client = PageService()..args = {'name': '正文字號'};
+      final session = await openChat(
+        tester,
+        theme,
+        client,
+        scale: scale,
+        canPop: true,
+      );
+      await submit(tester, session, '原本的問題');
+      client.called = false;
+      final input = find.byType(EditableText);
+      const draft = '第一行\n第二行\n尚未送出的草稿';
+      await tester.enterText(input, draft);
+      final field = tester.state<EditableTextState>(input);
+      tester.view.physicalSize = const Size(640, 320);
+      await tester.pumpAndSettle();
+      final back = find.byTooltip('返回');
+      final clear = find.byTooltip('清除對話');
+      final left = tester.getRect(back.hitTestable());
+      final right = tester.getRect(clear.hitTestable());
+      expect(left.shortestSide, greaterThanOrEqualTo(44));
+      expect(right.shortestSide, greaterThanOrEqualTo(44));
+      for (final height in [190.0, 210.0, 0.0, 210.0]) {
+        tester.view.viewInsets = FakeViewPadding(bottom: height);
+        await tester.pumpAndSettle();
+        expect(tester.state<EditableTextState>(input), same(field));
+        expectVisibleLine(tester, draft);
+        expect(tester.getRect(back.hitTestable()), left);
+        expect(tester.getRect(clear.hitTestable()), right);
+        final area = tester.getRect(find.byType(TextField).hitTestable());
+        final send = tester.getRect(find.byTooltip('送出').hitTestable());
+        expect(area.overlaps(send), isFalse);
+        if (height > 0) {
+          final service = tester.getRect(
+            find
+                .descendant(
+                  of: find.byType(AssistantComposer),
+                  matching: find.byType(DragOverflowText),
+                )
+                .hitTestable(),
+          );
+          expect(area.left, greaterThanOrEqualTo(left.right));
+          expect(service.left, greaterThanOrEqualTo(area.right));
+          expect(service.right, lessThanOrEqualTo(send.left));
+          expect(send.right, lessThanOrEqualTo(right.left));
+          expect(send.center.dy, closeTo(right.center.dy, 0.5));
+        }
+        for (final box in [area, send]) {
+          expect(box.shortestSide, greaterThanOrEqualTo(44));
+          expect(box.overlaps(left) || box.overlaps(right), isFalse);
+          expect(box.bottom, lessThanOrEqualTo(320 - height));
+        }
+      }
+      await tester.tapAt(right.center);
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      expect(find.text('清除對話？').hitTestable(), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<EditableText>(input).controller.text, draft);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 210);
+      await tester.pump();
+      await tester.tapAt(left.center);
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      expect(find.byType(AssistantPage), findsNothing);
+      expect(client.called, isFalse);
+      expect(session.history.turns, hasLength(1));
+    });
+  }
+
+  testWidgets('窄螢幕橫向換排時放開不誤送，新位置才能送出和停止', (tester) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(640, 320)
+      ..padding = const FakeViewPadding(top: 24)
+      ..viewInsets = const FakeViewPadding(bottom: 160);
+    addTearDown(tester.view.reset);
+    final client = PageService();
+    final session = await openChat(
+      tester,
+      theme,
+      client,
+      scale: 2,
+      canPop: true,
+    );
+    final input = find.byType(EditableText);
+    final send = find.byTooltip('送出');
+    const draft = '查看字級';
+    await tester.enterText(input, draft);
+    await tester.pumpAndSettle();
+    final press = await tester.startGesture(tester.getCenter(send));
+    tester.view.viewInsets = const FakeViewPadding(bottom: 210);
+    await tester.pump();
+    await press.up();
+    await tester.pump();
+    expect(tester.testTextInput.isVisible, isTrue);
+    expect(client.called, isFalse);
+    expect(session.history.turns, isEmpty);
+
+    client.waitForStop = true;
+    final button = tester.getRect(send.hitTestable());
+    await tester.tapAt(button.center);
+    await waitForChat(tester, () => client.called);
+    expect(tester.getRect(find.byTooltip('停止').hitTestable()), button);
+    // 卡片的圓角也不能吃掉停止鈕的可按範圍。
+    await tester.tapAt(button.topRight + const Offset(-1, 1));
+    await waitForChat(tester, () => !session.busy);
+    expect(session.history.turns.single.answer, '已停止');
+    expect(tester.widget<EditableText>(input).controller.text, draft);
+  });
 
   testWidgets('窄螢幕大字級，服務和模型全名讀屏一次，末行能拖到日期結尾', (tester) async {
     tester.view
@@ -794,6 +926,24 @@ void main() {
         expect(find.text(answer).hitTestable(), findsOneWidget);
       });
     }
+
+    testWidgets('回看最早一筆時橫向開關鍵盤，輸入框換排不推走舊訊息', (tester) async {
+      await review(tester);
+      tester.view
+        ..physicalSize = const Size(640, 320)
+        ..padding = const FakeViewPadding(top: 24);
+      await tester.pumpAndSettle();
+      await tester.drag(list, const Offset(0, 1500));
+      await tester.pumpAndSettle();
+      final first = find.text('第 1 次確認正文字號').hitTestable();
+      final anchor = tester.getRect(first);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 210);
+      await tester.pumpAndSettle();
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      expect(tester.getRect(first), anchor);
+      expect(client.called, isFalse);
+    });
 
     testWidgets('從最早一筆送出，鍵盤收起改變清單範圍也會回到新問題', (tester) async {
       await review(tester);
@@ -1035,6 +1185,7 @@ void main() {
   });
 
   testWidgets('服務移除後留著舊對話和設定的路', (tester) async {
+    addTearDown(tester.view.reset);
     SharedPreferences.setMockInitialValues({});
     final settings = AiRepairSettings(await SharedPreferences.getInstance());
     final history = AssistantHistory(newChatFile());
@@ -1056,5 +1207,16 @@ void main() {
     expect(find.text('以前做好的事'), findsOneWidget);
     expect(find.byType(EditableText), findsNothing);
     expect(find.text('設定 AI 服務').hitTestable(), findsOneWidget);
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(640, 320)
+      ..padding = const FakeViewPadding(top: 24)
+      ..viewInsets = const FakeViewPadding(bottom: 210);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('清除對話').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('設定 AI 服務'));
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    expect(find.byType(AiRepairSettingsPage), findsOneWidget);
   });
 }

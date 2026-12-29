@@ -13,7 +13,6 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/fade_switch.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
-import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/loading_spinner.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
@@ -517,7 +516,7 @@ class _WrittenIn extends StatelessWidget {
   );
 }
 
-/// 停在畫面底部、鍵盤上方的一張卡片：輸入框，或還沒設定時的「設定 AI 服務」。
+/// 輸入框或「設定 AI 服務」共用的卡片。
 class AssistantDock extends StatelessWidget {
   const AssistantDock({super.key, required this.child});
 
@@ -525,33 +524,29 @@ class AssistantDock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final chrome = AppChrome.of(context);
-    final media = MediaQuery.of(context);
-    final keyboard = media.viewInsets.bottom;
-    return Padding(
-      padding:
-          ReadableWidth.cardInsetOf(context) +
-          EdgeInsets.only(
-            bottom: keyboard > 0
-                ? keyboard + AppSpacing.sm
-                : media.viewPadding.bottom + AppSpacing.md,
-          ),
-      child: Material(
-        color: chrome.groupedSurface,
-        borderRadius: BorderRadius.circular(AppRadius.xl),
-        clipBehavior: Clip.antiAlias,
+    final color = AppChrome.of(context).groupedSurface;
+    // 只有設定列的按壓底色要裁圓角。輸入框只畫底，送出鈕四角仍要按得到。
+    if (child is AssistantComposer) {
+      return DecoratedBox(
+        decoration: BoxDecoration(color: color, borderRadius: AppRadius.cardXl),
         child: child,
-      ),
+      );
+    }
+    return Material(
+      color: color,
+      borderRadius: AppRadius.cardXl,
+      clipBehavior: Clip.antiAlias,
+      child: child,
     );
   }
 }
 
-/// 停在畫面底部的輸入框：一張卡片，上面打字、下面一行寫送到哪裡，右下一顆
-/// 圓鈕，送出、停止與處理中都是它。
+/// 上面打字、下面一行寫送到哪裡，右下圓鈕負責送出、停止與處理中。
 class AssistantComposer extends StatelessWidget {
   const AssistantComposer({
     super.key,
-    required this.headerHeight,
+    required this.inputHeight,
+    required this.maxHeight,
     required this.field,
     required this.service,
     required this.phase,
@@ -559,7 +554,8 @@ class AssistantComposer extends StatelessWidget {
     required this.onStop,
   });
 
-  final double headerHeight;
+  final double inputHeight;
+  final double maxHeight;
   final Widget field;
 
   /// 送到哪個服務；還沒讀出來時是 null，那一行先空著。
@@ -569,20 +565,9 @@ class AssistantComposer extends StatelessWidget {
   final VoidCallback? onStop;
 
   @override
-  Widget build(BuildContext context) =>
-      AssistantDock(child: LayoutBuilder(builder: _layout));
-
-  Widget _layout(BuildContext context, BoxConstraints constraints) {
-    // 鍵盤和底部留白已由外層扣掉。先留一整行輸入，最擠時才借用頁首下的留白。
-    final oneLine = const GroupedTextFieldRow(minLines: 1)
-        .skeletonShape(context, width: constraints.maxWidth)
-        .height;
-    // 視窗剛好等於行高時，Flutter 會把多行的游標當作超高內容置中，
-    // 鍵盤再升高時會只剩半行。多留一個實體像素，讓它照游標邊緣捲動。
-    final inputHeight = oneLine + 1 / MediaQuery.devicePixelRatioOf(context);
-    final height = math.max(inputHeight, constraints.maxHeight - headerHeight);
+  Widget build(BuildContext context) {
     const edge = AppSpacing.sm - _ComposerButton.reach;
-    final room = height - inputHeight - edge;
+    final room = maxHeight - inputHeight - edge;
     final line = AppTextStyles.lineHeightOf(
       context,
       AppTextStyles.bodySm,
@@ -624,7 +609,7 @@ class AssistantComposer extends StatelessWidget {
     );
     // 同一個輸入框跟著轉向，鍵盤進出時不中斷輸入或丟掉選取範圍。
     return ConstrainedBox(
-      constraints: BoxConstraints(maxHeight: height),
+      constraints: BoxConstraints(maxHeight: maxHeight),
       child: Flex(
         direction: compact ? Axis.horizontal : Axis.vertical,
         mainAxisSize: MainAxisSize.min,
