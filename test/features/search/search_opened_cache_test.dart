@@ -12,6 +12,8 @@ import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/search_book_dao.dart';
 import 'package:night_reader/core/database/dao/search_keyword_dao.dart';
+import 'package:night_reader/core/engine/web_book/book_list_entry.dart';
+import 'package:night_reader/core/engine/web_book/book_list_parser.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
@@ -101,6 +103,38 @@ class _Sites extends BookSourceService {
       for (var i = 0; i < 10; i++)
         BookChapter(url: '${book.bookUrl}/$i', title: '第$i章', index: i),
     ];
+  }
+}
+
+/// 走正式解析，書名和作者相同時要讓書單真正執行提早結束的判斷。
+class _ListSite extends _Sites {
+  @override
+  Future<List<SearchBook>> searchBooks(
+    BookSource source,
+    String key, {
+    int page = 1,
+    bool Function(String name, String author)? filter,
+    bool Function(int size)? shouldBreak,
+    CancelToken? cancelToken,
+  }) async {
+    if (source.bookSourceName != '乙') return [];
+    return BookListParser.parse(
+      source: source
+        ..ruleSearch = SearchRule(
+          bookList: 'class.item',
+          name: 'a@text',
+          bookUrl: 'a@href',
+          author: 'span@text',
+        ),
+      baseUrl: 'https://rows.test/results',
+      body: [
+        for (final url in ['a', 'b', 'c'])
+          '<div class="item"><a href="/$url">長歌</a><span>作者</span></div>',
+      ].join(),
+      isSearch: true,
+      filter: filter,
+      shouldBreak: shouldBreak,
+    );
   }
 }
 
@@ -520,6 +554,71 @@ void main() {
         picker.dispose();
       }
     }
+
+    test('缺連結的書在搜尋中可用，隱藏後不會從另一輪搜尋的暫存回來', () async {
+      final shared = BookListEntry.restored(
+        result('乙', url: 'https://rows.test/list')..coverUrl = '書單圖.jpg',
+        missingLink: true,
+      );
+      var initial = true;
+      resultsFor = (site, _) => [
+        if (site == '甲') result(site)..coverUrl = '甲.jpg',
+        if (initial && site == '乙') shared,
+      ];
+      await search.search('長歌');
+      await tap('長歌');
+      expect(await offeredCovers(), contains('書單圖.jpg'));
+      expect(await offeredSources(), ['乙']);
+      await HiddenBooks.current.hide(shared);
+      expect(await offeredSources(), isEmpty);
+      initial = false;
+      await search.search('另一輪');
+      await tap('長歌');
+      expect(await offeredCovers(), ['甲.jpg']);
+      expect(await offeredSources(), isEmpty);
+      expect(await stored(), ['甲:長歌']);
+    });
+
+    test('換封面能選沒有獨立連結的圖，不能把整頁網址存成一本書', () async {
+      final source = (await db.bookSourceDao.getByUrl('https://乙.test'))!;
+      await db.bookSourceDao.upsert(
+        source..ruleSearch = SearchRule(coverUrl: 'img@src'),
+      );
+      final entry = BookListEntry.restored(
+        result('乙', url: 'https://rows.test/list')..coverUrl = '書單圖.jpg',
+        missingLink: true,
+      );
+      final sites = _Sites()..fresh = [entry];
+      final picker = ChangeCoverProvider(service: sites);
+      addTearDown(picker.dispose);
+      await picker.init('長歌', '作者');
+      expect(picker.covers.skip(1).single.book.coverUrl, entry.coverUrl);
+      expect(await stored(), isEmpty);
+    });
+
+    test('同站第一筆藏起來，換源只抓第一本還看得見的目錄，放回後照原順序', () async {
+      final sites = _ListSite();
+      final source = (await db.bookSourceDao.getByUrl('https://乙.test'))!;
+      final rows = await sites.searchBooks(source, '長歌');
+      expect(rows, hasLength(3));
+      final picker = BookDetailChangeSourceProvider(
+        Book(
+          bookUrl: 'https://甲.test/0',
+          name: '長歌',
+          author: '作者',
+          origin: 'https://甲.test',
+        ),
+        service: sites,
+        autoStart: false,
+      );
+      addTearDown(picker.dispose);
+      await HiddenBooks.current.hide(rows.first);
+      await picker.startSearch();
+      expect(picker.allResults.map((r) => r.bookUrl), [rows[1].bookUrl]);
+      await HiddenBooks.current.restore(rows.first);
+      await picker.startSearch();
+      expect(picker.allResults.map((r) => r.bookUrl), [rows.first.bookUrl]);
+    });
 
     test('另一頁也找到的書，隱藏後不從舊紀錄補回換封面，放回才列出', () async {
       final other = await open();

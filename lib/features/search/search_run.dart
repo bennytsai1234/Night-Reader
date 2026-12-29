@@ -562,7 +562,17 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
             run._choices.hides(book, query: run.key)) {
           continue;
         }
-        current.add(SearchBook.fromJson((run._revised[book] ?? book).toJson()));
+        final latest = run._revised[book] ?? book;
+        current.add(
+          book is BookListEntry
+              ? BookListEntry.restored(
+                  latest,
+                  missingLink: book.missingLink,
+                  suspicious: book.suspicious,
+                  site: book.site,
+                )
+              : SearchBook.fromJson(latest.toJson()),
+        );
       }
     }
     // 舊紀錄沒有「缺連結」的記號。書單網址相同時，舊紀錄不能再蓋過原始書。
@@ -640,8 +650,12 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
     return true;
   }
 
-  Iterable<SearchBook> _cacheBooks(SearchCardKey card) =>
-      _model.sourcesFor(card).map((book) => _revised[book] ?? book);
+  // 暫存用單本網址認書。整頁的連結只留在能按照書名與作者分書的搜尋中。
+  Iterable<SearchBook> _cacheBooks(SearchCardKey card) sync* {
+    for (final book in _model.sourcesFor(card)) {
+      if (!BookListEntry.missing(book)) yield _revised[book] ?? book;
+    }
+  }
 
   /// 快取存不進去（空間滿）不影響搜尋與詳情。
   Future<void> _store(Set<SearchCardKey> opened) async {
@@ -664,7 +678,7 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
             if (names.contains(book.name)) wanted[book.bookUrl] = book;
           }
         } else if (wanted.isNotEmpty) {
-          for (final book in _model.sourcesFor(card)) {
+          for (final book in _cacheBooks(card)) {
             wanted.remove(book.bookUrl);
           }
         }

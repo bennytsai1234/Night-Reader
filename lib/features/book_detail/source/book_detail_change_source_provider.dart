@@ -250,9 +250,7 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
             final elapsed = stopwatch.elapsedMilliseconds;
             return [
               for (final result in results)
-                if (_listable(result) &&
-                    !HiddenBooks.current.hides(result, query: book.name))
-                  result..respondTime = elapsed,
+                if (_listable(result)) result..respondTime = elapsed,
             ];
           });
           if (matching == null || !_isSearchActive(searchId)) return;
@@ -316,12 +314,16 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
       final cancelToken = CancelToken();
       _activeSearchTokens.add(cancelToken);
       try {
-        return await service
+        final choices = HiddenBooks.current;
+        // 解析時只能用書名、作者提前停止。讀者有隱藏選擇時，要等拿到
+        // 書籍網址與書單身分，才能挑出這一頁第一筆可見的結果。
+        final scan = choices.hasChoices;
+        final rows = await service
             .searchBooks(
               source,
               name,
               filter: filter,
-              shouldBreak: stopAtFirstSearchResult,
+              shouldBreak: scan ? null : stopAtFirstSearchResult,
               cancelToken: cancelToken,
             )
             .timeout(
@@ -331,6 +333,10 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
                 throw TimeoutException('換源搜尋逾時');
               },
             );
+        final visible = rows.where(
+          (row) => !choices.hides(row, query: book.name),
+        );
+        return (scan ? visible.take(1) : visible).toList();
       } catch (error, stackTrace) {
         firstError ??= (error, stackTrace);
         return null;

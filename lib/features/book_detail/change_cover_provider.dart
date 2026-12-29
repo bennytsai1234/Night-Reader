@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/source_switch/same_book.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/engine/web_book/book_list_entry.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/search_book_dao.dart';
@@ -287,6 +288,8 @@ class ChangeCoverProvider extends ChangeNotifier {
             );
             _covers.add(aggregated);
             notifyListeners();
+            // 書單網址可能同時指好幾本書，這次仍能選圖，不能存成單本。
+            if (BookListEntry.missing(result)) continue;
             // 存不進快取（空間滿）不是書源的錯，找到的封面照樣能選。
             try {
               await _searchBookDao.upsert(result);
