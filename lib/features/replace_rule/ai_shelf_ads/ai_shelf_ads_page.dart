@@ -632,7 +632,6 @@ class _AiShelfAdsPageState extends State<AiShelfAdsPage> {
             ),
             for (final (i, item) in candidates.indexed)
               aiReplaceRuleSuggestionRow(
-                context,
                 item.suggestion,
                 books: item.books.length,
                 checked: _checked.contains(i),
