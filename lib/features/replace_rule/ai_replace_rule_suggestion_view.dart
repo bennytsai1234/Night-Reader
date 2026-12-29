@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:night_reader/core/ai_replace_rule/ai_replace_rule_book.dart';
@@ -8,8 +10,12 @@ import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_haptics.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/theme/context_ext.dart';
+import 'package:night_reader/shared/widgets/fade_switch.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/lists/press_ink.dart';
+import 'package:night_reader/shared/widgets/lists/selection_circle.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
@@ -60,81 +66,243 @@ String aiReplaceRuleImpact(AiReplaceRuleSuggestion suggestion) {
       '${formatReplaceRuleCount(changes)} 處';
 }
 
-/// 一條候選規則：點了看會刪掉的字，右邊勾選。[books] 是改到幾本書（全書架
-/// 找廣告），寫在影響的前面。
+/// 一條候選規則；[books] 是改到幾本書（全書架找廣告），寫在影響的前面。
 Widget aiReplaceRuleSuggestionRow(
-  BuildContext context,
   AiReplaceRuleSuggestion suggestion, {
   required bool checked,
   required bool enabled,
   required VoidCallback onOpen,
   required ValueChanged<bool> onChecked,
   int? books,
-}) => GroupedRow(
-  title: suggestion.rule.name,
-  translateTitle: false,
-  maxTitleLines: 1,
-  subtitle: _summary(suggestion, books),
-  maxSubtitleLines: 1,
-  showChevron: true,
-  onTap: enabled ? onOpen : null,
-  trailing: _RuleCheck(
-    name: suggestion.rule.name,
-    checked: checked,
-    onChecked: enabled && suggestion.canSave ? onChecked : null,
-  ),
+}) => _RuleRow(
+  suggestion: suggestion,
+  books: books,
+  checked: checked,
+  enabled: enabled,
+  onOpen: onOpen,
+  onChecked: onChecked,
 );
 
-/// 候選規則右邊的勾選格；帶著結果進頁面時先畫骨架（ADR 0029）。
-class _RuleCheck extends StatelessWidget implements GroupedSkeletonItem {
-  const _RuleCheck({
-    required this.name,
+/// 一條候選規則：左邊圓勾決定要不要存（整個左側都點得到），其餘點了看全部
+/// 會刪掉的字。名稱下面直接列一句會刪掉的字，不必點進去就能判斷。
+class _RuleRow extends StatelessWidget
+    implements GroupedRowLike, GroupedSkeletonItem {
+  const _RuleRow({
+    required this.suggestion,
+    required this.books,
     required this.checked,
+    required this.enabled,
+    required this.onOpen,
     required this.onChecked,
   });
 
-  final String name;
+  final AiReplaceRuleSuggestion suggestion;
+  final int? books;
   final bool checked;
-  final ValueChanged<bool>? onChecked;
+  final bool enabled;
+  final VoidCallback onOpen;
+  final ValueChanged<bool> onChecked;
+
+  /// 圓勾那一欄：和其他有列首圖示的列對齊，字與分隔線從同一條線開始。
+  static const double _checkColumn = AppGrouped.separatorIndentWithIcon;
+
+  @override
+  bool get hasLeading => true;
+
+  bool get _clean => suggestion.canSave && suggestion.isClean;
+
+  /// 列在名稱下面的那一句：有像正文的先列它，最該看的就是它。存不了的規則
+  /// 不會刪任何字，不列。
+  String? get _sample {
+    if (!suggestion.canSave) return null;
+    final review = suggestion.bookReview;
+    final text =
+        (review?.possibleProse.firstOrNull ?? review?.removedText.firstOrNull)
+            ?.text ??
+        switch (suggestion.beforeRemoved.firstOrNull) {
+          (:final start, :final end) => suggestion.before.substring(start, end),
+          null => '',
+        };
+    final line = text.trim().replaceAll(RegExp(r'\s*\n\s*'), ' ');
+    return line.isEmpty ? null : line;
+  }
+
+  Widget _row(BuildContext context) {
+    final chrome = AppChrome.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final sample = _sample;
+    final summary = _summary(suggestion, books);
+    final small = AppTextStyles.bodySm.copyWith(height: 1.3);
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: AppGrouped.rowTallMinHeight),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          _checkColumn,
+          AppSpacing.md,
+          AppGrouped.rowPadding,
+          AppSpacing.md,
+        ),
+        child: Row(
+          spacing: AppSpacing.sm,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                spacing: AppSpacing.xs,
+                children: [
+                  DragOverflowText(
+                    child: UiText(
+                      suggestion.rule.name,
+                      translate: false,
+                      maxLines: 1,
+                      style: AppTextStyles.bodyBase.copyWith(
+                        height: 1.3,
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                  ),
+                  if (sample != null)
+                    // 刪除線畫在字上，拖著看會跟著跑：放不下的收在「…」，點進去
+                    // 看全部。
+                    Semantics(
+                      label: '${context.ui('會刪掉')}「$sample」',
+                      excludeSemantics: true,
+                      child: UiText(
+                        sample,
+                        translate: false,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: small.merge(_removedStyle(context)),
+                      ),
+                    ),
+                  DragOverflowText(
+                    child: UiText(
+                      summary,
+                      maxLines: 1,
+                      // 有疑慮的用警示色，和沒有疑慮的一眼分得出來。
+                      style: small.copyWith(
+                        color: _clean ? chrome.sectionText : context.warning,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Icon(
+              Icons.chevron_right_rounded,
+              size: GroupedRow.chevronSize,
+              color: chrome.sectionText.withValues(alpha: 0.6),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   @override
   GroupedItemShape skeletonShape(
     BuildContext context, {
     required double width,
-  }) => GroupedItemShape(
-    kMinInteractiveDimension,
-    width: kMinInteractiveDimension,
-    marks: [
-      SkeletonShape(
-        Rect.fromCenter(
-          center: const Offset(
-            kMinInteractiveDimension / 2,
-            kMinInteractiveDimension / 2,
-          ),
-          width: Checkbox.width,
-          height: Checkbox.width,
-        ),
-        radius: BorderRadius.circular(2),
-      ),
-    ],
-  );
+  }) {
+    const right = AppGrouped.rowPadding + GroupedRow.chevronSize;
+    final textWidth = width - _checkColumn - right - AppSpacing.sm;
+    final small = AppTextStyles.bodySm.copyWith(height: 1.3);
+    final lines = [
+      (suggestion.rule.name, AppTextStyles.bodyBase.copyWith(height: 1.3)),
+      if (_sample case final sample?) (sample, small),
+      (_summary(suggestion, books), small),
+    ];
+    var text = 0.0;
+    final marks = <SkeletonShape>[];
+    for (final (i, (line, style)) in lines.indexed) {
+      if (i > 0) text += AppSpacing.xs;
+      final shape = GroupedItemShape.text(
+        context,
+        line,
+        style: style,
+        width: textWidth,
+        maxLines: 1,
+        ellipsized: true,
+      );
+      marks.addAll(shape.marksAt(Offset(_checkColumn, text)));
+      text += shape.height;
+    }
+    final height = math.max(
+      AppGrouped.rowTallMinHeight,
+      text + AppSpacing.md * 2,
+    );
+    SkeletonShape glyph(double left, double size) => SkeletonShape(
+      Rect.fromLTWH(left, (height - size) / 2, size, size),
+      radius: BorderRadius.circular(size / 2),
+    );
+    return GroupedItemShape(
+      height,
+      marks: [
+        glyph(AppGrouped.rowPadding, SelectionCircle.size),
+        for (final mark in marks) mark.shift(Offset(0, (height - text) / 2)),
+        glyph(width - right, GroupedRow.chevronSize),
+      ],
+    );
+  }
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    label: '${context.ui('選取規則')}「$name」',
-    child: SizedBox.square(
-      dimension: kMinInteractiveDimension,
-      child: Checkbox(
-        value: checked,
-        onChanged: switch (onChecked) {
-          null => null,
-          final onChecked => (value) {
-            AppHaptics.select();
-            onChecked(value ?? false);
-          },
-        },
-      ),
-    ),
+  Widget build(BuildContext context) {
+    final canCheck = enabled && suggestion.canSave;
+    final circle = SelectionCircle(selected: checked);
+    void toggle() {
+      AppHaptics.select();
+      onChecked(!checked);
+    }
+
+    return Stack(
+      children: [
+        PressInk(onTap: enabled ? onOpen : null, child: _row(context)),
+        Positioned(
+          left: 0,
+          top: 0,
+          bottom: 0,
+          width: _checkColumn,
+          child: Semantics(
+            label: '${context.ui('選取規則')}「${suggestion.rule.name}」',
+            checked: checked,
+            enabled: canCheck,
+            onTap: canCheck ? toggle : null,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              excludeFromSemantics: true,
+              onTap: canCheck ? toggle : null,
+              child: Padding(
+                padding: const EdgeInsets.only(
+                  left: AppGrouped.rowPadding,
+                  right: AppGrouped.iconGap,
+                ),
+                child: canCheck
+                    ? circle
+                    : Opacity(opacity: AppDisabled.opacity, child: circle),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// 會刪掉的字：退成次要字色、墊一層淡淡的赭石，一條細線劃過去。
+TextStyle _removedStyle(BuildContext context) {
+  final danger = context.danger;
+  return TextStyle(
+    // 標點另用一套字型時，刪除線走到標點那幾個字會掉一階；整段用同一套。
+    fontFamily: 'sans-serif',
+    // 深色的次要字色墊上底色後看不清楚，改從正文字色退下來。
+    color: context.isDark
+        ? Color.lerp(Theme.of(context).colorScheme.onSurface, danger, 0.75)
+        : Color.lerp(AppChrome.of(context).sectionText, danger, 0.35),
+    backgroundColor: danger.withValues(alpha: context.isDark ? 0.14 : 0.1),
+    decoration: TextDecoration.lineThrough,
+    decorationColor: danger.withValues(alpha: 0.7),
+    decorationThickness: 1,
   );
 }
 
@@ -300,11 +468,7 @@ class _AiReplaceRuleSuggestionViewState
   );
 
   Widget _excerpt(String text, List<ReplaceRuleSelection> removed) {
-    final style = TextStyle(
-      color: Theme.of(context).colorScheme.primary,
-      decoration: TextDecoration.lineThrough,
-      decorationThickness: 1.35,
-    );
+    final style = _removedStyle(context);
     final spans = <TextSpan>[];
     var offset = 0;
     for (final (:start, :end) in removed) {
@@ -315,11 +479,26 @@ class _AiReplaceRuleSuggestionViewState
       offset = end;
     }
     if (offset < text.length) spans.add(TextSpan(text: text.substring(offset)));
+    final excerpt = UiText.rich(
+      TextSpan(children: spans),
+      translate: false,
+      style: AppTextStyles.bodyBase.copyWith(height: 1.7),
+    );
+    // 換一筆時整段淡換，面板的高度跟著滑到位，不跳。
     return GroupedContent(
-      child: UiText.rich(
-        TextSpan(children: spans),
-        translate: false,
-        style: AppTextStyles.bodyBase,
+      child: Semantics(
+        label: text,
+        excludeSemantics: true,
+        child: SwapSwitcher(
+          value: text,
+          decorative: true,
+          inCurve: AppMotion.textSwapInCurve,
+          outCurve: AppMotion.textSwapOutCurve,
+          alignment: Alignment.topLeft,
+          stretch: true,
+          resize: true,
+          child: excerpt,
+        ),
       ),
     );
   }

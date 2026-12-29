@@ -6,7 +6,7 @@
 - Archive: `https://pub.dev/api/archives/xpath_selector-3.0.2.tar.gz`
 - Archive SHA-256: `6d8295565a34a6e2821a0721592e584c70421e52a0f54955e0c8e41963db7c90`
 - Upstream repository: <https://github.com/simonkimi/xpath_selector>
-- Vendored version: `3.0.2+nightreader.2`
+- Vendored version: `3.0.2+nightreader.3`
 - License: BSD 3-Clause; the upstream [`LICENSE`](LICENSE) is retained unchanged.
 - Vendored files: `lib/`, `LICENSE`, `CHANGELOG.md`, `README.md`; `example/`, the
   IDE module file and the upstream `analysis_options.yaml` are left out.
@@ -84,7 +84,19 @@ uses (`cn.wanghaomiao:JsoupXpath`, its `Xpath.g4` grammar and the
   exported from `xpath_selector.dart`: a union is split on its top-level `|`
   only. Upstream split on every `|`, so a value such as
   `a[@data-ref='v1|part']` was cut into two broken paths.
-- `pubspec.yaml`: version `3.0.2+nightreader.2`, `publish_to: none`, Dart
+- `lib/src/execute.dart`, `lib/src/builder.dart` `XPath.query`: the nodes of
+  each step are collected in insertion-ordered sets, and predicates filter
+  into new lists. Upstream searched the whole result list before adding each
+  node, which is quadratic on a contents page with thousands of links. Order,
+  positions and which nodes count as the same are unchanged.
+  `lib/src/utils/utils.dart`, which held the old list helpers, is removed.
+- `lib/src/utils/dom_selector.dart` `followingSibling`, `precedingSibling`:
+  the siblings are read from the parent once. Upstream asked each node for the
+  next one, and an HTML node finds it by searching its parent from the start.
+- `lib/src/parser.dart` `parseAttr`: for `//text()`, an element inside another
+  selected one is found by walking up its parents. Upstream compared every
+  pair of selected elements.
+- `pubspec.yaml`: version `3.0.2+nightreader.3`, `publish_to: none`, Dart
   `>=3.0.0` (the evaluator uses Dart 3 syntax), no `expressions` dependency,
   no `dev_dependencies`. `lib/xpath_selector.dart` uses `library;`.
 - `analysis_options.yaml` includes the app's rules and turns off

@@ -578,11 +578,12 @@ void main() {
         [known],
         [other],
       ]);
-      provider.rememberOpenedCard(provider.results.single);
-      await report(unknown, chosen);
+      final opened = provider.results.single;
+      provider.rememberOpenedCard(opened);
+      await report(unknown, chosen, searchCard: opened);
       await provider.loadMorePages();
       expect(provider.results.single.author, '甲');
-      await report(unknown, detail);
+      await report(unknown, detail, searchCard: opened);
       expect(provider.covers.of(provider.results.single), chosen);
 
       await provider.loadMorePages();
@@ -592,7 +593,7 @@ void main() {
       expect(provider.covers.of(by('甲')), isNull);
       expect(provider.covers.of(by('乙')), isNull);
       expect(provider.covers.of(by('')), chosen);
-      await report(unknown, detail, reset: true);
+      await report(unknown, detail, searchCard: opened, reset: true);
       expect(provider.covers.of(by('')), detail);
     });
   });

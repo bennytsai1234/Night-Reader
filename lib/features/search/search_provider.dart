@@ -9,6 +9,7 @@ import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/search_book_dao.dart';
 import 'package:night_reader/core/database/dao/search_keyword_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/engine/web_book/book_list_entry.dart';
 import 'package:night_reader/core/utils/app_event_bus.dart';
 import 'package:night_reader/core/models/search/ai_find_record.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
@@ -416,14 +417,16 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
   }
 
   void _adoptDetailCover(BookCoverEvent event) {
-    // 書架等入口沒有搜尋卡，只有來源與網址能辨認唯一一本時才採用。
+    // 書架等入口沒有搜尋卡，只有來源與網址能辨認唯一一本時才採用；書單沒給
+    // 獨立連結的，同一網址上是好幾本書，認不出是哪一本。
     final card = event.searchCard;
     final opened = card == null
         ? _openedCards.values
               .where(
                 (entry) =>
                     entry.card.origin == event.origin &&
-                    entry.card.bookUrl == event.bookUrl,
+                    entry.card.bookUrl == event.bookUrl &&
+                    !BookListEntry.missing(originalOf(entry.card)),
               )
               .singleOrNull
         : _openedCards[searchEntryId(originalOf(card))];

@@ -8,11 +8,13 @@ import 'package:night_reader/core/ai_repair/ai_repair_backups.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/core/ai_repair/ai_create_prompt.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_session.dart';
+import 'package:night_reader/core/ai_repair/ai_repair_step.dart';
 import 'package:night_reader/core/ai_repair/site_check.dart';
 import 'package:night_reader/core/ai_repair/source_probe.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/source_check/source_check_isolate.dart';
 import 'package:night_reader/features/source_manager/ai_repair/ai_repair_page.dart';
+import 'package:night_reader/features/source_manager/ai_repair/ai_run_steps.dart';
 import 'package:night_reader/features/source_manager/ai_repair/repair_runs.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
@@ -90,6 +92,8 @@ void main() {
     expect(find.text('送到'), findsOneWidget);
     expect(find.text('ai.example · m'), findsOneWidget);
 
+    final stop = tester.getTopLeft(find.text('結束'));
+    final sentTo = tester.getTopLeft(find.text('送到'));
     reply.complete(
       fakeAiReply(
         jsonEncode({
@@ -101,6 +105,13 @@ void main() {
         }),
       ),
     );
+    // 第一次有「經過」時，退場的操作不能先往下跳一整張卡片。
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('經過'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('結束')), stop);
+    expect(tester.getTopLeft(find.text('送到')), sentTo);
+    expect(find.text('結束').hitTestable(), findsNothing);
     await _settle(tester);
 
     expect(find.text('校驗修好的書源'), findsOneWidget);
@@ -154,36 +165,36 @@ void main() {
     await _settle(tester);
     expect(asked, 2, reason: '退回後接著問 AI');
 
-    Icon iconOf(String title) => tester.widget<Icon>(
-      find.descendant(
-        of: find.ancestor(
-          of: find.text(title),
-          matching: find.byType(GroupedRow),
-        ),
-        matching: find.byType(Icon),
-      ),
-    );
+    AiRepairStepState stateOf(String title) => tester
+        .widget<AiRunSteps>(find.byType(AiRunSteps).first)
+        .steps
+        .singleWhere((step) => step.title == title)
+        .state;
     expect(find.text('1 步'), findsOneWidget, reason: '正在回覆的那一步不算經過');
     expect(
       find.byType(CircularProgressIndicator),
       findsOneWidget,
       reason: 'AI 修改規則又在做',
     );
-    expect(
-      iconOf('校驗修好的書源').icon,
-      Icons.radio_button_unchecked_rounded,
-      reason: '這一輪還沒交出',
-    );
+    expect(stateOf('校驗修好的書源'), AiRepairStepState.waiting, reason: '這一輪還沒交出');
 
-    // 這一輪 AI 說修不好：AI 那段是紅叉，校驗那段還是空心圓。
+    await tester.tap(find.text('經過'));
+    await _settle(tester);
+    List<AiRunStep> historySteps() =>
+        tester.widget<AiRunSteps>(find.byType(AiRunSteps).last).steps;
+    final firstStep = historySteps().single.title;
+
+    // 這一輪 AI 說修不好：AI 那段是紅叉，校驗那段還沒輪到。
     replies[1].complete(
       fakeAiReply(
         jsonEncode({'action': 'give_up', 'why': 'site_gone', 'reason': '網站關了'}),
       ),
     );
     await _settle(tester);
-    expect(iconOf('AI 修改規則').icon, Icons.cancel_rounded);
-    expect(iconOf('校驗修好的書源').icon, Icons.radio_button_unchecked_rounded);
+    expect(historySteps(), hasLength(2), reason: '做完後仍保持展開');
+    expect(historySteps().first.title, firstStep);
+    expect(stateOf('AI 修改規則'), AiRepairStepState.failed);
+    expect(stateOf('校驗修好的書源'), AiRepairStepState.waiting);
   });
 
   testWidgets('the clipboard way waits for a paste on the same page', (
