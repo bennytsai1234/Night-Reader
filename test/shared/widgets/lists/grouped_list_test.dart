@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/chinese/chinese_utils.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
+import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
@@ -30,6 +31,39 @@ void main() {
     () =>
         ChineseUtils.initializeFromDictionaryData(['', '', '', '書\t书\n籤\t签\n']),
   );
+
+  testWidgets('分隔線從文字起點縮排到另一端，顏色和粗細跟卡片一致', (tester) async {
+    for (final direction in TextDirection.values) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: Directionality(
+            textDirection: direction,
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 260),
+                child: const InsetSeparator(indent: 32),
+              ),
+            ),
+          ),
+        ),
+      );
+      final line = find.byType(InsetSeparator);
+      expect(tester.getSize(line), const Size(260, AppGlass.hairline));
+      expect(
+        line,
+        paints..rect(
+          rect: Rect.fromLTWH(
+            direction == TextDirection.ltr ? 32 : 0,
+            0,
+            228,
+            AppGlass.hairline,
+          ),
+          color: AppChrome.of(tester.element(line)).separator,
+        ),
+      );
+    }
+  });
 
   testWidgets('推入頁面的進場照組本身的設定畫組標題：書名不跟介面語言轉換', (tester) async {
     await tester.pumpWidget(
