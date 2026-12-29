@@ -4,13 +4,29 @@ import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/app_database.dart';
+import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/core/storage/book_asset_cleanup.dart';
 import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/core/storage/books_in_use.dart';
+import 'package:night_reader/core/storage/pending_book_removals.dart';
 import 'package:path/path.dart' as p;
+
+/// 查到書不在之後，[book] 才加回書架。
+class _RejoinAfterLookup extends BookDao {
+  _RejoinAfterLookup(super.db, this.book);
+
+  final Book book;
+
+  @override
+  Future<Book?> getByUrl(String url) async {
+    final found = await super.getByUrl(url);
+    if (found == null) await upsert(book);
+    return found;
+  }
+}
 
 void main() {
   late Directory root;
@@ -91,6 +107,39 @@ void main() {
 
     expect(await gone.exists(), isFalse);
     expect(await kept.readAsString(), '保留的內容');
+  });
+
+  test('移出的書，封面還被別本用編碼過的檔案網址指著：附件留著', () async {
+    final removed = Book(bookUrl: 'removed', origin: 's');
+    final file = await asset(removed, 'cover-${'a' * 40}.jpg');
+    final name = p.basename(file.parent.path);
+    // 資料夾名稱中間有一個字寫成百分比編碼，解開後是同一個檔。
+    final code = name.codeUnitAt(12).toRadixString(16);
+    final encoded = '${name.substring(0, 12)}%$code${name.substring(13)}';
+    final url = file.uri.toString().replaceFirst(name, encoded);
+    expect(File(Uri.parse(url).toFilePath()).path, file.path);
+    await db.bookDao.upsert(
+      Book(bookUrl: 'other', origin: 's', coverUrl: url, isInBookshelf: true),
+    );
+
+    final removals = PendingBookRemovals(db.bookDao, BookCoverStorageService());
+    await removals.finish(await removals.record(removed));
+
+    expect(await file.exists(), isTrue);
+  });
+
+  test('補刪附件途中同一本書又加回書架：附件留著', () async {
+    final book = Book(bookUrl: 'back', origin: 's', isInBookshelf: true);
+    final file = await asset(book, 'cover-${'a' * 40}.jpg');
+    final removals = PendingBookRemovals(
+      _RejoinAfterLookup(db, book),
+      BookCoverStorageService(),
+    );
+
+    await removals.finish(await removals.record(book));
+
+    expect((await db.bookDao.getByUrl('back'))?.isInBookshelf, isTrue);
+    expect(await file.exists(), isTrue);
   });
 
   test('舊書附件裡有捷徑時不跟到外面，也不動這份資料夾', () async {
