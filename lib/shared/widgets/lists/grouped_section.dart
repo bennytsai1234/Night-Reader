@@ -9,6 +9,11 @@ import '../../theme/app_tokens.dart';
 import '../text/ui_text.dart';
 import 'swipe_actions.dart';
 
+/// 換配色時卡片裡的字直接換成新的顏色。[Material] 預設把預設字樣漸變 0.2 秒，
+/// 卡片裡每一段字跟著逐幀重建；卡片底色本來就是一次換好，字慢慢變反而半新
+/// 半舊。
+const Duration _textStyleChange = Duration.zero;
+
 /// 分組清單的一組：圓角卡片，可在上方帶一行段落標題。
 ///
 /// 卡片外不放小字（ADR 0076）：只給一組卡片取名的標籤不寫；本身是資料的
@@ -170,6 +175,7 @@ class GroupedSection extends StatelessWidget {
               borderRadius: AppGrouped.cardRadius,
               child: Material(
                 color: chrome.groupedSurface,
+                animationDuration: _textStyleChange,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   mainAxisSize: MainAxisSize.min,
@@ -245,6 +251,7 @@ class GroupedSliceItem extends StatelessWidget {
           ),
           child: Material(
             type: MaterialType.transparency,
+            animationDuration: _textStyleChange,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,

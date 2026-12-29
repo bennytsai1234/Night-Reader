@@ -101,31 +101,36 @@ class GroupedListView extends StatelessWidget {
           : null,
       child: ExcludeSemantics(
         excluding: placeholder,
-        child: _GroupedEntrance(
-          items: items,
-          ready: ready,
-          padding: padding,
-          background: AppChrome.of(context).groupedBackground,
-          // 包一層重畫邊界：畫面外的列建好時清單重新排版，畫面上的圖層照舊
-          // （[_Prebuild]）。
-          builder: (context, items) => ready && items.isEmpty && empty != null
-              ? empty!
-              : RepaintBoundary(
-                  child: _PrebuildCacheExtent(
-                    builder: (context, cacheExtent) {
-                      final list = DragReorder.hasSlices(context)
-                          ? _DragListView.new
-                          : ListView.new;
-                      return list(
-                        controller: controller,
-                        physics: physics,
-                        padding: padding,
-                        scrollCacheExtent: cacheExtent,
-                        children: items,
-                      );
-                    },
+        // 頁面底層的 [Material] 換配色時把預設字樣漸變 0.2 秒；骨架量字讀
+        // 預設字樣，不隔開的話整份清單每一幀重建。
+        child: DefaultTextStyle(
+          style: Theme.of(context).textTheme.bodyMedium!,
+          child: _GroupedEntrance(
+            items: items,
+            ready: ready,
+            padding: padding,
+            background: AppChrome.of(context).groupedBackground,
+            // 包一層重畫邊界：畫面外的列建好時清單重新排版，畫面上的圖層照舊
+            // （[_Prebuild]）。
+            builder: (context, items) => ready && items.isEmpty && empty != null
+                ? empty!
+                : RepaintBoundary(
+                    child: _PrebuildCacheExtent(
+                      builder: (context, cacheExtent) {
+                        final list = DragReorder.hasSlices(context)
+                            ? _DragListView.new
+                            : ListView.new;
+                        return list(
+                          controller: controller,
+                          physics: physics,
+                          padding: padding,
+                          scrollCacheExtent: cacheExtent,
+                          children: items,
+                        );
+                      },
+                    ),
                   ),
-                ),
+          ),
         ),
       ),
     );
