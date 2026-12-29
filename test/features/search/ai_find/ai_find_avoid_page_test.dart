@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/ai_find/ai_find_avoid.dart';
 import 'package:night_reader/features/search/ai_find/ai_find_avoid_page.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/widgets/lists/swipe_actions.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -44,6 +45,24 @@ void main() {
     await tester.pumpAndSettle();
     expect(AiFindAvoid.read(prefs), ['女頻', '後宮', '穿越']);
     expect(find.text('後宮'), findsOneWidget);
+  });
+
+  testWidgets('項目很多時只建畫面附近的列，刪一項時其他列不重建，之後刪的仍是點的那一項', (tester) async {
+    await pumpPage(tester, [for (var i = 0; i < 60; i++) '項目$i。']);
+    final rows = find.byType(SwipeActions, skipOffstage: false);
+    expect(rows.evaluate().length, lessThan(40));
+    Widget rowOf(String item) => tester.widget(
+      find.ancestor(of: find.text(item), matching: find.byType(SwipeActions)),
+    );
+    final kept = rowOf('項目3。');
+
+    await deleteBySwipe(tester, '項目1。');
+    expect(rowOf('項目3。'), same(kept));
+
+    await deleteBySwipe(tester, '項目3。');
+    final left = AiFindAvoid.read(prefs);
+    expect(left, hasLength(58));
+    expect(left.take(4), ['項目0。', '項目2。', '項目4。', '項目5。']);
   });
 
   testWidgets('修改時清空等於刪除，一樣可「復原」放回原位', (tester) async {
