@@ -55,9 +55,12 @@ class _World {
   _World(this.db)
     : books = BookDao(db),
       chapters = ChapterDao(db),
-      sources = BookSourceDao(db);
+      sources = BookSourceDao(db) {
+    cleanup = PlayerCleanup(() => player, db);
+  }
 
   final AppDatabase db;
+  late final PlayerCleanup cleanup;
   final BookDao books;
   final ChapterDao chapters;
   final BookSourceDao sources;
@@ -140,11 +143,7 @@ void main() {
     }
   }
 
-  Future<void> close(WidgetTester tester) async {
-    await tester.runAsync(world.player.stop);
-    await tester.pumpWidget(const SizedBox());
-    await tester.runAsync(world.db.close);
-  }
+  Future<void> close(WidgetTester tester) => world.cleanup.close(tester);
 
   /// 等第 [episode] 集聽到的位置 [ms] 真的寫進資料庫。
   Future<void> expectStored(
@@ -702,9 +701,12 @@ void main() {
       };
 
       for (final at in roundingEdges) {
+        // 和播放時一樣連著回報：前一次在半秒前，只有這一次進位。
         Future<void> playTo() async {
-          world.engine.advance(Duration(milliseconds: at));
-          await tester.pump();
+          for (final ms in [at - 500, at]) {
+            world.engine.advance(Duration(milliseconds: ms));
+            await tester.pump();
+          }
         }
 
         await playTo();
