@@ -188,21 +188,7 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
     if (_opened.isNotEmpty) unawaited(_storeMissing(_opened));
   }
 
-  /// 合併卡可能補上別的作者或遺失沒有連結的記號，長按時取回代表書。
-  SearchBook originalOf(SearchBook card) {
-    // 同書源缺連結的幾筆可能共用書單網址。最新章節、回應時間和順序都是
-    // 代表書原值，不會從另一筆補上；三者相同時合卡也取排在前面的那筆。
-    for (final book in searchResultMembers(card) ?? const <SearchBook>[]) {
-      if (book.origin == card.origin &&
-          book.bookUrl == card.bookUrl &&
-          book.latestChapterTitle == card.latestChapterTitle &&
-          book.respondTime == card.respondTime &&
-          book.originOrder == card.originOrder) {
-        return book;
-      }
-    }
-    return card;
-  }
+  SearchBook originalOf(SearchBook card) => searchResultOriginal(card);
 
   final SearchBookLoader? _loader;
   final ReadingFetches _readingFetches;

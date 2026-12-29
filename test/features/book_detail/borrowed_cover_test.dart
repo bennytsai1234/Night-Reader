@@ -9,7 +9,12 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/app_database.dart';
+import 'package:night_reader/core/database/dao/ai_find_dao.dart';
+import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
+import 'package:night_reader/core/database/dao/search_book_dao.dart';
+import 'package:night_reader/core/database/dao/search_keyword_dao.dart';
+import 'package:night_reader/core/engine/web_book/book_list_entry.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
@@ -20,9 +25,12 @@ import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/core/storage/source_cover_loader.dart';
 import 'package:night_reader/core/utils/app_event_bus.dart';
 import 'package:night_reader/features/book_detail/book_detail_provider.dart';
+import 'package:night_reader/features/search/search_provider.dart';
 import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/book_detail_fakes.dart';
+import '../../support/chinese_dictionary.dart';
 import '../../support/cover_site.dart';
 import '../../support/picture_bytes.dart';
 import '../../support/settle_io.dart';
@@ -64,12 +72,13 @@ class _Source extends BookSourceService {
     int? pageConcurrency,
     CancelToken? cancelToken,
     bool requireComplete = false,
-  }) async => numberedChapters(_bookUrl, 3);
+  }) async => numberedChapters(book.bookUrl, 3);
 }
 
 /// 搜尋卡上畫的是別的書源給的封面：點進詳情是同一張，每一次抓圖都照給圖的
 /// 書源，存好後就是這本書自己的封面檔。
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late AppDatabase db;
   late Directory dir;
   late CoverSite site;
@@ -141,6 +150,7 @@ void main() {
     SearchBook? openedCard,
     CoverRef? cover,
     BookCoverStorageService? storage,
+    bool preview = false,
   }) async {
     final provider = BookDetailProvider(
       AggregatedSearchBook(
@@ -163,7 +173,9 @@ void main() {
       downloadService: IdleDownloads(),
     );
     opened.add(provider);
-    await waitUntil(() => provider.hasReadyWorld);
+    await waitUntil(
+      () => preview ? !provider.isLoading : provider.hasReadyWorld,
+    );
     return provider;
   }
 
@@ -180,6 +192,200 @@ void main() {
     }
     return File(path);
   }
+
+  Future<SearchProvider> runSearch(
+    List<SearchBook> Function(String origin, int page) load,
+  ) async {
+    loadChineseDictionary();
+    SharedPreferences.setMockInitialValues({});
+    GetIt.instance
+      ..registerSingleton<SharedPreferences>(
+        await SharedPreferences.getInstance(),
+      )
+      ..registerSingleton<BookDao>(db.bookDao)
+      ..registerSingleton<SearchBookDao>(db.searchBookDao)
+      ..registerSingleton<SearchKeywordDao>(db.searchKeywordDao)
+      ..registerSingleton<AiFindDao>(db.aiFindDao);
+    final search = SearchProvider(
+      entrance: Future<void>.value(),
+      searchLoader: (s, key, {page = 1, cancelToken}) async =>
+          load(s.bookSourceUrl, page),
+    );
+    addTearDown(() async {
+      search.dispose();
+      await pumpEventQueue();
+    });
+    await search.ready;
+    await search.search('試讀');
+    return search;
+  }
+
+  for (final manual in [false, true]) {
+    test('共用書單網址時，後開的書不能讀寫前一本的資料與圖（手選圖 $manual）', () async {
+      const second = (url: '$_a/second.png', origin: _a);
+      site.images[second] = await solidPng(5, 5);
+      BookListEntry row(String author, CoverRef cover) =>
+          BookListEntry.restored(
+            SearchBook(
+              bookUrl: _bookUrl,
+              name: '試讀',
+              author: author,
+              origin: _a,
+              originName: _a,
+              latestChapterTitle: '第3章',
+              coverUrl: cover.url,
+            ),
+            missingLink: true,
+          );
+      final search = await runSearch(
+        (origin, _) => origin == _a ? [row('甲', _own), row('乙', second)] : [],
+      );
+      final first = search.results.singleWhere((book) => book.author == '甲');
+      final next = search.results.singleWhere((book) => book.author == '乙');
+      search.rememberOpenedCard(first, shown: _own);
+      final a = await open(openedCard: first, cover: _own);
+      await storedFile();
+      if (manual) {
+        expect(
+          (await a.updateCover(
+            _other.url,
+            origin: _other.origin,
+            displayed: bytesOf[_other],
+          )).success,
+          isTrue,
+        );
+      }
+      await pumpEventQueue();
+      final previous = await stored();
+      final original = a.cover;
+      close(a);
+      expect(search.covers.of(first), original);
+      source.cover = second.url;
+      search.rememberOpenedCard(next, shown: second);
+      final b = await open(openedCard: next, cover: second, preview: true);
+      await pumpEventQueue();
+      expect(b.book.author, '乙');
+      expect(b.cover, second);
+      expect(b.allChapters, isEmpty);
+      expect(b.sourceIssueMessage, contains('獨立連結'));
+      expect((await b.setInBookshelf(true)).success, isFalse);
+      expect((await b.updateCover('')).success, isFalse);
+      expect(search.covers.of(next), second);
+      expect(search.covers.of(first), original);
+      final after = await stored();
+      expect(after.toJson(), previous.toJson());
+      expect(await File(after.coverLocalPath!).readAsBytes(), bytesOf[_own]);
+      if (manual) {
+        expect(
+          await File(after.customCoverLocalPath!).readAsBytes(),
+          bytesOf[_other],
+        );
+      }
+      final again = await open(openedCard: first, cover: original);
+      expect(again.book.author, '甲');
+      expect(again.allChapters, hasLength(3));
+    });
+  }
+
+  test('接著搜換了代表書源，手選圖存成自己的副本，上架、重開與恢復預設都可用', () async {
+    SearchBook row(String origin, int chapter, CoverRef cover) => SearchBook(
+      bookUrl: '$origin/book',
+      name: '試讀',
+      author: '甲',
+      origin: origin,
+      originName: origin,
+      latestChapterTitle: '第$chapter章',
+      coverUrl: cover.url,
+    );
+    final search = await runSearch(
+      (origin, page) => switch ((origin, page)) {
+        (_a, 1) => [row(_a, 3, _own)],
+        (_b, 1) => [
+          SearchBook(
+            bookUrl: '$_b/other',
+            name: '試讀續篇',
+            author: '乙',
+            origin: _b,
+            originName: _b,
+          ),
+        ],
+        (_b, 2) => [row(_b, 9, _borrowed)],
+        _ => [],
+      },
+    );
+    SearchBook current() => search.results.singleWhere((b) => b.name == '試讀');
+    final first = current();
+    expect(first.origin, _a);
+    search.rememberOpenedCard(first, shown: _own);
+    final a = await open(openedCard: first, cover: _own);
+    await storedFile();
+    expect(
+      (await a.updateCover(
+        _other.url,
+        origin: _other.origin,
+        displayed: bytesOf[_other],
+      )).success,
+      isTrue,
+    );
+    await pumpEventQueue();
+    final chosen = a.cover!;
+    final firstFile = File(a.book.customCoverLocalPath!);
+    close(a);
+
+    await search.loadMorePages();
+    final next = current();
+    expect(next.origin, _b);
+    expect(search.covers.of(next), chosen);
+    search.rememberOpenedCard(next, shown: chosen);
+    source.cover = _borrowed.url;
+    final b = await open(openedCard: next, cover: chosen);
+    expect(b.book.customCoverLocalPath, isNotNull);
+    final ownFile = File(b.book.customCoverLocalPath!);
+    expect(ownFile.path, isNot(firstFile.path));
+    expect(b.cover, (url: 'local://${ownFile.path}', origin: _b));
+    expect(await ownFile.readAsBytes(), bytesOf[_other]);
+    expect((await b.setInBookshelf(true)).success, isTrue);
+    close(b);
+    final saved = (await db.bookDao.getByUrl(next.bookUrl))!;
+    expect(saved.customCoverLocalPath, ownFile.path);
+    expect(saved.customCoverUrl, Uri.file(ownFile.path).toString());
+    expect(saved.isInBookshelf, isTrue);
+    final reopened = await open(openedCard: next);
+    expect(reopened.cover, (url: 'local://${ownFile.path}', origin: _b));
+    expect((await reopened.updateCover('')).success, isTrue);
+    await pumpEventQueue();
+    expect(reopened.book.customCoverLocalPath, isNull);
+    expect(reopened.cover, _borrowed);
+    expect(search.covers.of(next), isIn([_own, _borrowed]));
+    expect(await ownFile.exists(), isFalse);
+    expect(await firstFile.readAsBytes(), bytesOf[_other]);
+  });
+
+  test('沒有從同張搜尋卡點開，即使拿到別本書合法的手選圖路徑也不能沿用', () async {
+    final a = await open(cover: _own);
+    await storedFile();
+    expect(
+      (await a.updateCover(
+        _other.url,
+        origin: _other.origin,
+        displayed: bytesOf[_other],
+      )).success,
+      isTrue,
+    );
+    final chosen = a.cover!;
+    final other = SearchBook(
+      bookUrl: '$_b/book',
+      name: '書名',
+      author: '作者',
+      origin: _b,
+      coverUrl: _borrowed.url,
+    );
+    source.cover = _borrowed.url;
+    final b = await open(openedCard: other, cover: chosen);
+    expect(b.book.customCoverLocalPath, isNull);
+    expect(b.cover, isNot(chosen));
+    await waitUntil(() => b.book.coverLocalPath != null);
+  });
 
   test('詳情畫同一張，照給圖的書源抓；加入書架、重開後還是它', () async {
     final provider = await open(cover: _borrowed);

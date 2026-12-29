@@ -367,6 +367,8 @@ class _BookDetailPageState extends State<BookDetailPage>
         final padding = MediaQuery.paddingOf(context);
         return SliverToBoxAdapter(
           child: Stack(
+            // 預覽沒有動作列時，短書名與封面仍在內容欄中央。
+            fit: StackFit.passthrough,
             // 封面氛圍照整個畫面寬，伸出內容欄。
             clipBehavior: Clip.none,
             children: [
@@ -547,6 +549,9 @@ class _BookDetailPageState extends State<BookDetailPage>
   /// 出現的（例如目錄搜尋沒有結果的提示）第一次出現時淡入。每一塊各自聽
   /// 自己需要的資料，換了才重建。
   List<Widget> _buildLoadedSlivers(BuildContext context) {
+    if (context.read<BookDetailProvider>().sharedLink) {
+      return [_buildSourceIssueSliver(context), _buildIntroSliver(context)];
+    }
     return [
       _buildSourceIssueSliver(context),
       _buildDetailsSliver(context),

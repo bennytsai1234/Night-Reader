@@ -39,13 +39,27 @@ class BookAssetCleanup {
   static bool _custom(String name) =>
       name.startsWith('custom-cover-') && _cover.hasMatch(name);
 
+  /// 確認是這本書資料夾裡的自訂副本。不能把相簿原圖、連結或外部路徑
+  /// 當成程式管理的檔案。
+  static Future<File?> ownedCustomCover(Book book) async {
+    final saved = book.customCoverLocalPath;
+    if (saved == null || !_custom(p.basename(saved)) || !_plainPath(saved)) {
+      return null;
+    }
+    final dir = await AppStoragePaths.bookAssetDir(bookStorageKey(book));
+    if (p.dirname(saved) != dir.path ||
+        !await _managed(dir) ||
+        await FileSystemEntity.type(saved, followLinks: false) !=
+            FileSystemEntityType.file) {
+      return null;
+    }
+    return File(saved);
+  }
+
   /// 只接收相簿選圖器本次交回的那個路徑。Android 交回私有快取目錄下
   /// 的獨立子目錄，iOS 交回系統暫存目錄下的單檔。絕不依副檔名掃整個相簿。
   static Future<void> releasePickerCopy(String path, Book book) async {
-    final saved = book.customCoverLocalPath;
-    if (saved == null ||
-        !_custom(p.basename(saved)) ||
-        !_plainPath(path) ||
+    if (!_plainPath(path) ||
         !{
           Uri.file(path).toString(),
           'file://$path',
@@ -53,11 +67,7 @@ class BookAssetCleanup {
       return;
     }
     try {
-      final dir = await AppStoragePaths.bookAssetDir(bookStorageKey(book));
-      if (p.dirname(saved) != dir.path ||
-          !await _managed(dir) ||
-          await FileSystemEntity.type(saved, followLinks: false) !=
-              FileSystemEntityType.file ||
+      if (await ownedCustomCover(book) == null ||
           await FileSystemEntity.type(path, followLinks: false) !=
               FileSystemEntityType.file) {
         return;
