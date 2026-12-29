@@ -92,6 +92,15 @@ class FakeShelfAdsLibrary implements AiShelfAdsLibrary {
     void Function(int done, int total)? onProgress,
   }) async {
     reads.add(chineseConvertType);
+    books = [
+      for (final item in books)
+        if (item.isReference)
+          this.books.singleWhere(
+            (book) => AiShelfAdsBook.keyOf(book.bookUrl) == item.bookUrl,
+          )
+        else
+          item,
+    ];
     var number = 0;
     return AiShelfAdsSample(
       books: books,

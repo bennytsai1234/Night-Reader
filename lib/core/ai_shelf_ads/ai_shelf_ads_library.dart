@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 
 /// 一次最多抽查幾本書，與每本最多讀幾章。讀進來的章節都留在手機裡試套，
@@ -25,15 +28,29 @@ final class AiShelfAdsBook {
   /// 章節網址、在目錄裡第幾章與章名。
   final List<({String url, int index, String title})> chapters;
 
-  Map<String, Object?> toJson() => {
-    'bookUrl': bookUrl,
-    'origin': origin,
-    'name': name,
-    'sourceName': sourceName,
+  // 開始讀章之前還不知道書源的登入值。進度只需要能在這台裝置上
+  // 認出同一本、同一章，連第一次存都不寫入書目原文或網址。
+  static const _prefix = 'nr-ads-key:';
+  static String keyOf(String value) =>
+      '$_prefix${sha256.convert(utf8.encode(value))}';
+
+  static final _key = RegExp('^$_prefix[0-9a-f]{64}\$');
+  static bool isKey(String value) => _key.hasMatch(value);
+
+  static String savedKey(String value) => isKey(value) ? value : keyOf(value);
+
+  bool get isReference => isKey(bookUrl);
+
+  /// [fromJson] 也能讀以前直接存網址的版本。接續之前若又暫停，不重複轉換。
+  Map<String, Object?> checkpoint() => {
+    'bookUrl': savedKey(bookUrl),
+    'origin': savedKey(origin),
+    'name': savedKey(name),
+    'sourceName': '',
     'isLocal': isLocal,
     'chapters': [
       for (final chapter in chapters)
-        [chapter.url, chapter.index, chapter.title],
+        [savedKey(chapter.url), chapter.index, savedKey(chapter.title)],
     ],
   };
 

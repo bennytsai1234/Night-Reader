@@ -2,12 +2,15 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:night_reader/core/models/source/lenient_json.dart';
 import 'package:night_reader/core/models/source/source_cache_keys.dart';
 import 'package:night_reader/core/models/source/source_login_ui.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/utils/cache_manager.dart';
 import 'package:night_reader/core/network/cookie_store.dart';
 import 'package:night_reader/core/network/network_service.dart';
+import 'package:night_reader/core/network/secret_text.dart';
+import 'package:night_reader/core/network/source_proxy.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/core/utils/network_utils.dart';
 
@@ -353,6 +356,35 @@ abstract class BaseSource {
     await removeLoginHeader();
   }
 
+  /// 書源標頭（JSON 物件，寬鬆寫法也算）裡不給 AI 看的值：一般標頭以外的
+  /// 每個值、Cookie 的每個值與代理的帳號密碼。動態標頭與讀不懂的整段也算。
+  Iterable<String> get sensitiveHeaderValues => sensitiveHeaderValuesOf(header);
+
+  /// 尚未套用的書源也可直接從原始標頭取得要遮的值。
+  static Iterable<String> sensitiveHeaderValuesOf(String? raw) sync* {
+    if (raw == null || raw.trim().isEmpty) return;
+    final Object? decoded;
+    try {
+      decoded = decodeLenientJson(raw);
+    } on FormatException {
+      yield raw.trim();
+      return;
+    }
+    if (decoded is! Map) {
+      yield raw.trim();
+      return;
+    }
+    for (final MapEntry(:key, :value) in decoded.entries) {
+      final name = '$key'.toLowerCase();
+      final text = value == null ? '' : '$value';
+      if (name == 'proxy') {
+        yield* SourceProxy.secretsOf(text);
+      } else if (!isPlainHeader(name)) {
+        yield* headerSecretValues(name, text);
+      }
+    }
+  }
+
   /// 書源標頭或登入標頭的 JSON 解成的標頭；沒有或格式不對時是空的。
   static Map<String, String> decodeLoginHeader(String? raw) {
     if (raw == null || raw.isEmpty) return const {};
@@ -384,9 +416,7 @@ abstract class BaseSource {
 
     if (hasLoginHeader) {
       headerMap.addAll(
-        decodeLoginHeader(
-          CacheManager().getFromMemory(loginHeaderCacheKey)?.toString(),
-        ),
+        decodeLoginHeader(CacheManager().getMemoryText(loginHeaderCacheKey)),
       );
     }
     return headerMap;

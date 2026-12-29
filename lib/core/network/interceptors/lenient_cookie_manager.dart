@@ -9,6 +9,7 @@ import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/redirects.dart';
 
 import '../cookie_header.dart';
+import '../secret_text.dart';
 
 final _setCookieReg = RegExp('(?<=)(,)(?=[^;]+?=)');
 
@@ -146,6 +147,7 @@ class LenientCookieManager extends Interceptor {
         ...parseCookieHeader(header),
     }..remove('');
     final givenNames = given.keys.toSet();
+    noteSecrets([...given.values, ...savedCookies.map(cookieValueForRequest)]);
     return getCookies([
       for (final entry in given.entries) _LenientCookie(entry.key, entry.value),
       ...savedCookies.where((cookie) => !givenNames.contains(cookie.name)),
@@ -155,12 +157,6 @@ class LenientCookieManager extends Interceptor {
   /// 回應的 Cookie 存進 Cookie 罐。書源沒開 Cookie 罐（[saveResponseCookiesKey]）
   /// 時不存；AI 試跑時原本沒用到的網站回的不存（ADR 0054）。
   Future<void> saveCookies(Response response) async {
-    final request = response.requestOptions;
-    if (request.extra[saveResponseCookiesKey] == false) return;
-    if (!SourceNetPolicy.of(request)
-        .sendsCredentialsTo(response.finalUri.toString())) {
-      return;
-    }
     final setCookies = response.headers[HttpHeaders.setCookieHeader];
     if (setCookies == null || setCookies.isEmpty) {
       return;
@@ -173,7 +169,15 @@ class LenientCookieManager extends Interceptor {
         .map((str) => _fromSetCookieValue(str))
         .whereType<Cookie>()
         .toList();
+    // 不存的也算：網站常把剛發的值印在同一頁裡。
+    noteSecrets(cookies.map(cookieValueForRequest));
 
+    final request = response.requestOptions;
+    if (request.extra[saveResponseCookiesKey] == false) return;
+    if (!SourceNetPolicy.of(request)
+        .sendsCredentialsTo(response.finalUri.toString())) {
+      return;
+    }
     await cookieJar.saveFromResponse(response.finalUri, cookies);
   }
 

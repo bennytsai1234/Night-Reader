@@ -105,7 +105,7 @@ mixin DownloadScheduler on DownloadBase {
   Future<void> requeueStoppedRun(DownloadTask task) async {
     task.status = DownloadTask.statusWaiting;
     try {
-      await downloadDao.updateProgress(task.bookUrl, status: task.status);
+      await saveProgress(task, status: task.status);
     } catch (error) {
       // 磁碟上仍是下載中，重開時也會恢復成排隊。
       AppLog.w('下載停下時無法記下排隊狀態: $error');
@@ -121,7 +121,8 @@ mixin DownloadScheduler on DownloadBase {
       !isTaskRetiring(task.bookUrl) &&
       task.pendingRanges.isEmpty;
 
-  /// 暫停全部／繼續全部；記在偏好設定，重開 App 照樣停著（[restorePausedAll]）。
+  /// 暫停全部／繼續全部；馬上停住或繼續，存好才完成（[savePausedAll]），重開
+  /// App 照樣停著（[restorePausedAll]）。
   Future<void> togglePause() {
     isPaused = !isPaused;
     _wakeScheduler();
@@ -146,22 +147,52 @@ mixin DownloadScheduler on DownloadBase {
 
   Completer<void>? _savingPause;
 
-  /// 快速切換時照順序存，失敗不會放行下載。重試只補存當下的設定。
+  /// 暫停全部時正在下載、進度還沒存好的任務。
+  final Set<DownloadTask> _unsavedAtPause = {};
+
+  /// 存「暫停全部」的設定，暫停時連同停下的任務當下的進度，都存好才完成；
+  /// 還沒回來的章節不等。快速切換時照順序存。有一份寫不進去就交給呼叫端，
+  /// 其他的照寫，下載照樣停著。重試再呼叫一次：只補存當下的設定與還沒存好
+  /// 的進度，不切換開關。
   Future<void> savePausedAll() async {
     final paused = isPaused;
+    if (paused) {
+      _unsavedAtPause.addAll(tasks.where((task) => task.isDownloading));
+    } else {
+      // 繼續下載之後，進度由各自的那一輪存。
+      _unsavedAtPause.clear();
+    }
     final previous = _savingPause;
     final done = _savingPause = Completer<void>();
     try {
       if (previous != null) await previous.future;
-      final prefs = await SharedPreferences.getInstance();
-      if (!await prefs.setBool(PreferKey.downloadsPausedAll, paused)) {
-        throw StateError('重開後可能回到原設定');
-      }
+      await Future.wait([
+        _savePauseSetting(paused),
+        for (final task in [..._unsavedAtPause]) _saveStopped(task),
+      ]);
     } finally {
       if (_savingPause == done) _savingPause = null;
       done.complete();
     }
   }
+
+  Future<void> _savePauseSetting(bool paused) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!await prefs.setBool(PreferKey.downloadsPausedAll, paused)) {
+      throw StateError('重開後可能回到原設定');
+    }
+  }
+
+  /// 和這本書的其他操作排同一條隊；輪到時已經刪掉、換成另一筆，或正在換源、
+  /// 移出、還原的不寫。
+  Future<void> _saveStopped(DownloadTask task) =>
+      changeTask(task.bookUrl, () async {
+        if (tasks.contains(task) && !isTaskRetiring(task.bookUrl)) {
+          // 補存之前，最後一章可能已回來，收尾失敗的任務重開後仍要能重試。
+          await saveProgress(task, status: task.status);
+        }
+        _unsavedAtPause.remove(task);
+      });
 
   /// 使用者明確要下載的章節。[chapters] 是範圍裡的章節（已下載的也算），
   /// 決定排隊時顯示的總數，開跑時照當下的目錄重算；[from]／[to] 是範圍的

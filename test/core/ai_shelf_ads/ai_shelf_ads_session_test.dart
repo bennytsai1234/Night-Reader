@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/ai_repair/agent_loop.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_log.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
@@ -12,6 +13,7 @@ import 'package:night_reader/core/ai_shelf_ads/ai_shelf_ads_session.dart';
 import 'package:night_reader/core/background_work/work_phase.dart';
 
 import '../../support/ai_shelf_ads_fakes.dart';
+import '../../support/fake_claude.dart';
 
 void main() {
   late Directory logs;
@@ -67,6 +69,76 @@ void main() {
     sessions.add(session);
     return session;
   }
+
+  test('抽書與接續的每次存檔都不寫入書目原文或含登入值的網址', () async {
+    const secret = 'only-this-session-9876';
+    final library = FakeShelfAdsLibrary(
+      books: const [
+        AiShelfAdsBook(
+          bookUrl: 'https://a.test/1?t=$secret',
+          origin: 'https://a.test',
+          name: '夜雨',
+          sourceName: '站名$secret',
+          isLocal: false,
+          chapters: [
+            (url: 'https://a.test/c?t=$secret', index: 2, title: '章$secret'),
+          ],
+        ),
+      ],
+      secrets: {secret},
+    );
+    final saves = <String>[];
+    final session = AiShelfAdsSession(
+      description: '去掉閒話區',
+      bookUrls: [library.books.single.bookUrl],
+      library: library,
+      ask: (messages, _) async {
+        expect(messages.last.content, isNot(contains(secret)));
+        throw const AiServiceException('合成中斷');
+      },
+      log: newLog(),
+    )..onCheckpoint = saves.add;
+    sessions.add(session);
+    await session.start();
+    expect(session.phase, WorkPhase.paused);
+    expect(saves.length, greaterThanOrEqualTo(3));
+    final next = restore(
+      saves.last,
+      (messages, _) async => adsReply([]),
+      library: library,
+    )..onCheckpoint = saves.add;
+    await next.start();
+    expect(next.books.single.name, '夜雨');
+    for (final progress in saves) {
+      expect(progress, isNot(contains(secret)));
+      final data = jsonDecode(progress) as Map;
+      expect(jsonEncode(data['books']), isNot(contains('https://')));
+    }
+  });
+
+  test('收到的規則帶有登入值，保留其他原樣可試套的規則，舊進度仍能重開', () async {
+    const secret = 'only-session-z393';
+    final saves = <String>[];
+    final library = FakeShelfAdsLibrary(secrets: {secret});
+    final session = sessionOf(
+      (messages, _) async => adsReply([
+        {...adsWideRule, 'name': secret},
+        adsPromoRule,
+      ]),
+      library: library,
+    )..onCheckpoint = saves.add;
+    await session.start();
+    for (final progress in saves) {
+      expect(progress, isNot(contains(secret)));
+    }
+    final last = jsonDecode(saves.last) as Map<String, Object?>;
+    expect(last['version'], aiShelfAdsProgressVersion);
+    expect(last['submitted'], [adsPromoRule]);
+    last['version'] = 1;
+    final next = restore(jsonEncode(last), (_, _) async => fail('已經交回規則'));
+    await next.start();
+    expect(next.outcome, AiShelfAdsOutcome.found);
+  });
 
   test('抽樣、找候選並在每一本試套，分清楚各條改到哪幾本', () async {
     final sent = <List<AiMessage>>[];
@@ -282,6 +354,36 @@ void main() {
     expect(data['平常偏好（與讀者的要求衝突時，照讀者的要求）'], '改過的偏好');
     expect(sent.single[1].content, isNot(contains('暫停前的偏好')));
     expect(sent.single.last.content, contains('請依試套結果修正'));
+    expect(next.candidates.single.suggestion.isClean, isTrue);
+  });
+
+  test('暫停後換偏好再繼續，Claude 不再一直拒收先前的對話', () async {
+    final claude = FakeClaude([
+      claudeCall('a', aiShelfAdsSubmit, {
+        'rules': [adsWideRule],
+      }),
+      claudeError(529, 'overloaded_error', 'busy'),
+    ]);
+    AgentAsk ask() {
+      final client = claude.client();
+      return (messages, token) => client.complete(messages, cancelToken: token);
+    }
+
+    String? saved;
+    final session = sessionOf(ask(), preference: '暫停前的偏好')
+      ..onCheckpoint = (text) => saved = text;
+    await session.start();
+    expect(session.phase, WorkPhase.paused);
+
+    claude.replies.add(
+      claudeCall('b', aiShelfAdsSubmit, {
+        'rules': [adsNoticeRule],
+      }),
+    );
+    final next = restore(saved!, ask(), preference: '改過的偏好');
+    await next.start();
+    expect(claude.statuses, [200, 529, 400, 200]);
+    expect(claude.drops(3), isTrue);
     expect(next.candidates.single.suggestion.isClean, isTrue);
   });
 

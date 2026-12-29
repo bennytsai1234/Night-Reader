@@ -139,4 +139,20 @@ void main() {
     expect(await stored(), 'ACB');
     expect([for (final task in service.tasks) task.sortOrder], [0, 1, 2]);
   });
+
+  test('換順序只寫位置變了的任務', () async {
+    await db.customStatement('CREATE TABLE written (url TEXT)');
+    await db.customStatement('''
+      CREATE TRIGGER log_order AFTER UPDATE OF sortOrder ON download_tasks
+      BEGIN INSERT INTO written VALUES (NEW.bookUrl); END
+    ''');
+    await service.moveTask(url('C'), -1);
+    final written = await db.customSelect('SELECT url FROM written').get();
+    await db.customStatement('DROP TRIGGER log_order');
+    expect(shown(), 'ACB');
+    expect(
+      {for (final row in written) row.read<String>('url')},
+      {url('B'), url('C')},
+    );
+  });
 }

@@ -8,6 +8,7 @@ import 'package:night_reader/core/engine/source_isolate/source_isolate.dart';
 import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/interceptors/lenient_cookie_manager.dart';
 import 'package:night_reader/core/network/response_limits.dart';
+import 'package:night_reader/core/network/secret_text.dart';
 import 'package:night_reader/core/network/source_proxy.dart';
 import 'package:night_reader/core/utils/encoding_detect.dart';
 import 'package:night_reader/core/utils/network_utils.dart';
@@ -144,6 +145,7 @@ BlockingTask jsoupExecute(
         wire.remove(cookieKey);
       } else {
         wire[cookieKey] = kept.join('; ');
+        noteSecrets(cookieValuesOf(wire[cookieKey]!));
       }
     }
     final payload = hasBody
@@ -318,6 +320,7 @@ Future<void> _save(CookieJar jar, String url, String setCookie) async {
   );
   final uri = Uri.tryParse(url);
   if (cookie != null && uri != null) {
+    noteSecrets([cookieValueForRequest(cookie)]);
     await jar.saveFromResponse(uri, [cookie]);
   }
 }

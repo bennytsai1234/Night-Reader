@@ -207,9 +207,7 @@ class DownloadService extends DownloadBase
         status: DownloadTask.statusWaiting,
       );
     }
-    for (final task in storedTasks) {
-      await rememberKind(task.bookUrl);
-    }
+    await rememberKinds();
     tasks.clear();
     tasks.addAll(storedTasks);
     update();
@@ -268,10 +266,7 @@ class DownloadService extends DownloadBase
     task.status = DownloadTask.statusPaused;
     update();
     try {
-      await downloadDao.updateProgress(
-        bookUrl,
-        status: DownloadTask.statusPaused,
-      );
+      await saveProgress(task, status: DownloadTask.statusPaused);
     } catch (_) {
       if (tasks.contains(task) && task.isPaused) {
         task.status =
@@ -510,23 +505,6 @@ class DownloadService extends DownloadBase
     unawaited(
       keepShelfBookDownloaded(task.bookUrl, hasNewChapters: hasNewChapters),
     );
-  }
-
-  Future<void> retireBook(String bookUrl) async {
-    await _initialization;
-    markTaskRetiring(bookUrl);
-    try {
-      for (final task in tasks.where((task) => task.bookUrl == bookUrl)) {
-        task.status = DownloadTask.statusPaused;
-      }
-      update();
-      await waitForTaskIdle(bookUrl);
-      await downloadDao.deleteByUrl(bookUrl);
-      tasks.removeWhere((task) => task.bookUrl == bookUrl);
-    } finally {
-      clearTaskRetiring(bookUrl);
-      update();
-    }
   }
 
   /// 還原備份前呼叫：備份裡有下載任務的 [bookUrls]，正在跑的那一輪先停下、

@@ -231,6 +231,7 @@ void main() {
     Map<int, Completer<void>> gates = const {},
     Set<int> paid = const {},
     bool follows = true,
+    Future<void> Function()? waitForHeard,
     String failure = '暫時無法取得',
   }) async {
     final book = Book(
@@ -299,6 +300,7 @@ void main() {
       tts: engine,
       playback: playback,
       followsReading: () => follows,
+      waitForHeard: waitForHeard,
       onSentenceFinished: (content, sentence) {
         heardText = content.displayText;
         finished.add((sentence.startCharOffset, sentence.endCharOffset));
@@ -324,6 +326,28 @@ void main() {
       ReaderLocation(chapterIndex: chapterIndex, charOffset: 0),
     );
   }
+
+  test('停止朗讀立即停引擎，等這次停止觸發的寫入完成才結束', () async {
+    final saved = Completer<void>();
+    Future<void>? pending;
+    await open({0: '第一句。第二句。'}, waitForHeard: () => pending!);
+    await tts.startFromVisibleLocation();
+    tts.addListener(() {
+      if (!tts.isPlaying) pending = saved.future;
+    });
+    final engineStopped = Completer<void>();
+    engine.stopGates.add(engineStopped);
+    var done = false;
+    final stopping = tts.stop().whenComplete(() => done = true);
+    expect(tts.isPlaying, isFalse);
+    expect(engine.stopGates, isEmpty);
+    engineStopped.complete();
+    await pumpEventQueue();
+    expect(done, isFalse);
+    saved.complete();
+    await stopping;
+    expect(done, isTrue);
+  });
 
   test('獨立成行的刪節號不發聲，接著念下一句', () async {
     const text = '第一句。\n\n......\n\n……\n\n下一句。';

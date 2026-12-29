@@ -160,6 +160,7 @@ final class _Request extends AgentTask<_Command> {
   final Map<String, AssistantAction> actions;
   final List<AiMessage> previous;
   final String request;
+  @override
   final Set<String> secrets;
   late final tools = [for (final action in actions.values) action.tool];
   AssistantPlan? selected;

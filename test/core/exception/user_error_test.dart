@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -83,6 +84,24 @@ void main() {
     expect(logged, isNot(contains('INSERT')));
     final other = StateError('別的錯');
     expect(loggableError(other), same(other));
+  });
+
+  test('資料格式不對時，日誌只留說明與位置，不留讀到的內容', () {
+    try {
+      jsonDecode('{"note": 合成備忘}');
+      fail('應該解不開');
+    } on FormatException catch (error) {
+      expect('$error', contains('合成備忘'));
+      expect(
+        loggableError(error),
+        'FormatException: ${error.message} '
+        '(at offset 9)',
+      );
+    }
+    expect(
+      loggableError(const FormatException('備份格式有誤')),
+      'FormatException: 備份格式有誤',
+    );
   });
 
   test('一般寫入錯誤不能靠代碼或書籍參數判成空間不足', () {

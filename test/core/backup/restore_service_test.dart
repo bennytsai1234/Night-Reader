@@ -10,6 +10,7 @@ import 'package:drift/drift.dart'
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
+import 'package:night_reader/core/diagnostics/crash_trail.dart';
 import 'package:night_reader/core/backup/backup_service.dart';
 import 'package:night_reader/core/ai_repair/ai_task_preference.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
@@ -350,7 +351,7 @@ void main() {
       'bookSources.json': jsonEncode([
         {'bookSourceUrl': 'https://a.example', 'bookSourceName': '甲'},
       ]),
-      'replaceRules.json': '[{',
+      'replaceRules.json': '[{合成規則',
     });
 
     final result = await RestoreService().restoreFromZip(zip);
@@ -358,6 +359,10 @@ void main() {
     expect(result.invalidArchive, isFalse);
     expect(result.restoredAny, isTrue);
     expect(result.failedFiles, ['replaceRules.json']);
+    // 日誌只記哪個檔壞了，不帶出檔案內容。
+    final logged = CrashTrail.render();
+    expect(logged, contains('Restore failed for replaceRules.json'));
+    expect(logged, isNot(contains('合成規則')));
     expect(await BookSourceDao(db).getByUrl('https://a.example'), isNotNull);
   });
 
@@ -801,6 +806,74 @@ void main() {
       expect((await dao.getAll()).single.seen.list, [(0, 10), (50, 60)]);
     },
   );
+
+  test('讀過的地方寫到一半失敗時整份不還原；再還原一次，重複的章合在一起', () async {
+    final dao = ChapterTraceDao(db);
+    ChapterTrace trace(
+      String book,
+      (int, int) seen, {
+      String text = 't',
+      String author = '甲',
+      int updatedAt = 1,
+    }) => ChapterTrace(
+      bookName: book,
+      bookAuthor: author,
+      chapterUrl: 'https://a.test/1',
+      textId: text,
+      chapterTitle: '第一章',
+      chapterIndex: 0,
+      textLength: 100,
+      seen: TextRanges([seen]),
+      paragraphs: 'v$updatedAt',
+      updatedAt: updatedAt,
+    );
+    Future<List<ChapterTrace>> rows() async => [
+      for (final row in await dao.getAll())
+        if (row.bookName.startsWith('合併')) row,
+    ];
+    await dao.save([trace('合併一', (0, 5)), trace('合併二', (0, 5))]);
+    final zip = await writeZip('traces.zip', {
+      'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
+      'chapterTrace.json': jsonEncode([
+        trace('合併一', (10, 15), updatedAt: 5).toJson(),
+        trace('合併二', (20, 25)).toJson(),
+        trace('合併一', (30, 35), updatedAt: 2).toJson(),
+        trace('合併一', (50, 55), text: '別份').toJson(),
+        trace('合併一', (60, 65), author: '乙').toJson(),
+        <String, Object>{},
+        null,
+      ]),
+    });
+    await db.customStatement(
+      'CREATE TRIGGER blocked BEFORE INSERT ON chapter_traces '
+      "WHEN NEW.bookName = '合併二' "
+      "BEGIN SELECT RAISE(ABORT, 'blocked'); END",
+    );
+    final failed = await RestoreService().restoreFromZip(zip);
+    expect(failed.failedFiles, contains('chapterTrace.json'));
+    expect((await rows()).map((row) => row.seen.list), [
+      [(0, 5)],
+      [(0, 5)],
+    ]);
+    await db.customStatement('DROP TRIGGER blocked');
+
+    for (var time = 0; time < 2; time++) {
+      final result = await RestoreService().restoreFromZip(zip);
+      expect(result.failedFiles, isEmpty);
+      final all = await rows();
+      expect(all, hasLength(4));
+      final merged = all.singleWhere(
+        (row) =>
+            row.bookName == '合併一' && row.bookAuthor == '甲' && row.textId == 't',
+      );
+      expect(merged.seen.list, [(0, 5), (10, 15), (30, 35)]);
+      expect(merged.paragraphs, 'v5');
+      expect(all.singleWhere((row) => row.bookName == '合併二').seen.list, [
+        (0, 5),
+        (20, 25),
+      ]);
+    }
+  });
 
   test('highlights are restored with their color and style', () async {
     final zip = await writeZip('highlights.zip', {
