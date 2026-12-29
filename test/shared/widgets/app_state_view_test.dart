@@ -162,6 +162,8 @@ void main() {
               child: Padding(
                 padding: given,
                 child: AppStateView(
+                  // 每次重建一份，不留上一次的捲動位置。
+                  key: UniqueKey(),
                   icon: Icons.history_rounded,
                   title: '沒有閱讀紀錄',
                   description: description,

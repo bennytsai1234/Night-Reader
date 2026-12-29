@@ -530,7 +530,6 @@ class _HighlightColorRow extends StatelessWidget {
   );
 
   Widget _row(BuildContext context, double labelWidth) {
-    final scheme = Theme.of(context).colorScheme;
     final palette = StylePalette.of(context);
     // 只有色票寬（30）的格子左右各補到 44；格子已經比 44 高，上下不用補。
     return Row(

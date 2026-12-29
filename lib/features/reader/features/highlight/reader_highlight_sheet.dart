@@ -202,7 +202,6 @@ class HighlightColorRow extends StatelessWidget implements GroupedSkeletonItem {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: _padding,
       // 色票上下左右各補到 44 的點擊範圍：色票之間由各自的 [HitSlop] 接，

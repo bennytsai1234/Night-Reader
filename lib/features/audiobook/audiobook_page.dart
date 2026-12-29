@@ -13,6 +13,7 @@ import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/source_switch/source_switch_service.dart';
 import 'package:night_reader/features/book_detail/widgets/change_source_sheet.dart';
+import 'package:night_reader/shared/layout/readable_width.dart';
 import 'package:night_reader/shared/navigation/book_open_route.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -613,12 +614,14 @@ class _AudiobookPageState extends State<AudiobookPage> {
     required Widget rows,
     ScrollPhysics? physics,
   }) {
+    // 平板上收進內容欄，和頁首、其他清單頁一樣。
+    final column = ReadableWidth.insetOf(context);
     return CustomScrollView(
       controller: controller,
       physics: physics,
       slivers: [
         SliverPadding(
-          padding: EdgeInsets.only(top: _headerTop(context)),
+          padding: EdgeInsets.only(top: _headerTop(context)) + column,
           sliver: SliverToBoxAdapter(
             child: _BookHeader(
               book: book,
@@ -630,7 +633,7 @@ class _AudiobookPageState extends State<AudiobookPage> {
         const SliverToBoxAdapter(
           child: SizedBox(height: AppGrouped.sectionGap),
         ),
-        rows,
+        SliverPadding(padding: column, sliver: rows),
         SliverToBoxAdapter(
           child: SizedBox(height: _dockTop(context) + AppGrouped.sectionGap),
         ),
@@ -719,7 +722,7 @@ class _BookHeader extends StatelessWidget {
     final scaler = MediaQuery.textScalerOf(context);
     final width =
         MediaQuery.sizeOf(context).width -
-        AppGrouped.margin * 2 -
+        ReadableWidth.cardInsetOf(context).horizontal -
         coverWidth -
         AppSpacing.lg;
     // 畫面上的書名在 Material 底下，字樣合併了主題內文的字族（標點字型、
@@ -1032,12 +1035,8 @@ class _ControlDock extends StatelessWidget {
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     final tint = menuStyle.glassTintOf(context);
     final dock = Padding(
-      padding: EdgeInsets.fromLTRB(
-        AppGrouped.margin,
-        0,
-        AppGrouped.margin,
-        bottomInset + AppSpacing.sm,
-      ),
+      padding: ReadableWidth.cardInsetOf(context)
+          .copyWith(bottom: bottomInset + AppSpacing.sm),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [

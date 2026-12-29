@@ -366,6 +366,79 @@ void main() {
     await close(tester);
   });
 
+  for (final (size, side) in [
+    // 內容欄 640 置中，卡片邊再往內 16。
+    (const Size(1280, 880), 336.0),
+    (const Size(834, 1112), 113.0),
+  ]) {
+    testWidgets('平板 ${size.width.toInt()} 寬：書資訊、清單、圓鈕與播放列收在內容欄裡，'
+        '左右緣切齊', (tester) async {
+      // 書名長到會換行：內容欄的寬度也決定書資訊多高、清單捲到哪裡。
+      final book = _book(chapterIndex: 39)..name = '長夜將盡' * 14;
+      world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
+      await tester.runAsync(() => world.seed(book));
+      await open(tester, book);
+      tester.view
+        ..physicalSize = size
+        ..devicePixelRatio = 1;
+      await tester.pump();
+      await settle(tester);
+
+      final position = tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position;
+      position.jumpTo(0);
+      await tester.pump();
+      await tester.pump();
+      final (left, right) = (side, size.width - side);
+      final cover = tester.getRect(find.byType(AspectRatio).first);
+      expect(cover.left, left);
+      final row = tester.getRect(
+        find
+            .descendant(
+              of: find.byType(GroupedSliceItem).first,
+              matching: find.byType(ClipRRect),
+            )
+            .first,
+      );
+      expect((row.left, row.right), (left, right));
+      expect(row.top - cover.bottom, closeTo(AppGrouped.sectionGap, 0.01));
+      // 倍速鈕上寫的是倍數，不畫圖示，照元件的圖示找。
+      Rect rectOf(IconData icon) => tester.getRect(
+        find.byWidgetPredicate((w) => w is GlassIconButton && w.icon == icon),
+      );
+      expect(rectOf(Icons.speed_rounded).left, left);
+      expect(rectOf(Icons.playlist_play_rounded).right, right);
+      final capsule = tester.getRect(
+        find
+            .ancestor(
+              of: find.byType(Slider),
+              matching: find.byType(GlassSurface),
+            )
+            .first,
+      );
+      expect((capsule.left, capsule.right), (left, right));
+      final more = rectOf(Icons.more_horiz_rounded);
+      // 橫拿時頁首的鈕和內容欄切齊；直拿時置中在兩側的留白裡。
+      expect(more.right, size.width > size.height ? right : greaterThan(right));
+
+      position.jumpTo(position.maxScrollExtent);
+      await tester.pump();
+      await tester.pump();
+      final last = tester.getRect(
+        find.ancestor(
+          of: find.text('第 40 集'),
+          matching: find.byType(GroupedSliceItem),
+        ),
+      );
+      expect(
+        rectOf(Icons.speed_rounded).top - last.bottom,
+        closeTo(AppGrouped.sectionGap, 0.01),
+      );
+      await close(tester);
+    });
+  }
+
   testWidgets('進度條軌道、時間的字、最左最右的圖示切齊，鈕的大小不變', (tester) async {
     final book = _book(chapterIndex: 3);
     world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
