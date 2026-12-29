@@ -104,7 +104,7 @@ class GlassSurface extends StatelessWidget {
 }
 
 /// 按鈕、膠囊上的一行字自然排版多寬。
-double _textWidth(BuildContext context, String label, TextStyle style) {
+double barLabelWidth(BuildContext context, String label, TextStyle style) {
   final painter = TextPainter(
     text: skeletonTextSpan(context, text: label, style: style),
     textDirection: Directionality.of(context),
@@ -687,7 +687,7 @@ class GlassTextButton extends StatelessWidget {
     String label, {
     bool emphasized = false,
   }) =>
-      _textWidth(context, label, _styleOf(strong: emphasized)) +
+      barLabelWidth(context, label, _styleOf(strong: emphasized)) +
       AppSpacing.lg * 2;
 
   @override
@@ -884,7 +884,7 @@ class GlassCapsule extends StatelessWidget {
     String label, {
     bool selected = false,
   }) =>
-      _textWidth(context, label, _labelStyle(selected: selected)) +
+      barLabelWidth(context, label, _labelStyle(selected: selected)) +
       horizontalPadding * 2;
 
   /// 整顆膠囊不被壓縮時的寬度，連同左右的圖示。

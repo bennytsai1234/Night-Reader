@@ -22,22 +22,33 @@ class SelectionCount extends StatelessWidget {
   final int visibleSelected;
   final int visible;
 
+  static String _label(int visibleSelected, int visible, int hidden) =>
+      visible == 0 && hidden > 0
+      ? '已選 $hidden 個（目前篩選無項目）'
+      : '$visibleSelected/$visible${hidden > 0 ? '，另選 $hidden 個' : ''}';
+
+  /// 整句放得下要多寬。看得到的當成全部選了來量，勾選途中寬度不變。
+  static double widthOf(
+    BuildContext context, {
+    required int visible,
+    required int hidden,
+  }) => barLabelWidth(
+    context,
+    _label(visible, visible, hidden),
+    AppTextStyles.uiSm,
+  );
+
   @override
-  Widget build(BuildContext context) {
-    final hidden = selected - visibleSelected;
-    return DragOverflowText(
-      child: UiText(
-        visible == 0 && selected > 0
-            ? '已選 $selected 個（目前篩選無項目）'
-            : '$visibleSelected/$visible${hidden > 0 ? '，另選 $hidden 個' : ''}',
-        textAlign: TextAlign.center,
-        maxLines: 1,
-        style: AppTextStyles.uiSm.copyWith(
-          color: AppChrome.of(context).sectionText,
-        ),
+  Widget build(BuildContext context) => DragOverflowText(
+    child: UiText(
+      _label(visibleSelected, visible, selected - visibleSelected),
+      textAlign: TextAlign.center,
+      maxLines: 1,
+      style: AppTextStyles.uiSm.copyWith(
+        color: AppChrome.of(context).sectionText,
       ),
-    );
-  }
+    ),
+  );
 }
 
 /// 多選工具列上的文字動作；[onTap] 是 null 時灰掉。

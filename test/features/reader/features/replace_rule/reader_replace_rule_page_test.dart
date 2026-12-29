@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/app_database.dart';
@@ -17,6 +18,7 @@ import 'package:night_reader/features/replace_rule/ai_shelf_ads/ai_shelf_ads_pag
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/glass/bar_text_button.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
@@ -55,6 +57,22 @@ void main() {
         theme: buildAppTheme(AppStyle.paper, Brightness.light),
         home: const ReaderReplaceRulePage(),
       ),
+    );
+  }
+
+  void expectCountFits(WidgetTester tester, String label, String reason) {
+    final text = find.descendant(
+      of: find.text(label),
+      matching: find.byType(RichText),
+      matchRoot: true,
+    );
+    expect(text, findsOneWidget, reason: reason);
+    expect(
+      tester
+          .renderObject<RenderParagraph>(text)
+          .getMaxIntrinsicWidth(double.infinity),
+      lessThanOrEqualTo(tester.getSize(find.byType(SelectionCount)).width),
+      reason: reason,
     );
   }
 
@@ -437,6 +455,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('1/1，另選 1 個'), findsOneWidget);
 
+    // 「全不選」只取消看得到的，被搜尋藏起來的留著。
+    await tester.tap(find.text('全不選'));
+    await tester.pumpAndSettle();
+    expect(find.text('0/1，另選 1 個'), findsOneWidget);
+    await tester.tap(find.text('全選'));
+    await tester.pumpAndSettle();
+
     await tester.tap(find.byTooltip('清除'));
     await tester.pumpAndSettle();
     expect(find.text('2/3'), findsOneWidget);
@@ -472,6 +497,8 @@ void main() {
 
       final text = tester.getRect(find.byType(EditableText));
       expect(text.width, greaterThanOrEqualTo(15 * scale * 3), reason: reason);
+      // 另外還選了幾個要看得全；字放大後動作都收了還不夠寬，才用拖的。
+      if (scale == 1) expectCountFits(tester, '0/1，另選 1 個', reason);
       final buttons = find.byType(GlassMorph);
       for (final button in [buttons.first, buttons.last]) {
         expect(tester.getSize(button).height, AppGlass.buttonSize);
@@ -492,6 +519,23 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
     }
+  });
+
+  testWidgets('沒有藏起來的勾選時，360 寬的工具列直接看得到啟用、停用', (tester) async {
+    await addRules(tester);
+    await openPage(tester);
+    await settleIo(tester);
+    await tester.longPress(find.text('去廣告'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('選取'));
+    await tester.pumpAndSettle();
+    expectCountFits(tester, '1/3', '全部看得到');
+    expect(find.text('啟用'), findsOneWidget);
+    expect(find.text('停用'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), '找不到的字');
+    await tester.pumpAndSettle();
+    expectCountFits(tester, '已選 1 個（目前篩選無項目）', '篩選後沒有項目');
   });
 
   testWidgets('刪除一條規則後提示已刪除', (tester) async {

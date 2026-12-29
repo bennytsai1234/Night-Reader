@@ -189,7 +189,8 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
     });
   }
 
-  /// 目前清單上（有搜尋時只看符合的）全選；都選好了就全部取消。
+  /// 目前清單上（有搜尋時只看符合的）全選；都選好了就取消這些，被搜尋藏起來
+  /// 的勾選不動（同書源管理）。
   void _toggleSelectAll() {
     final visible = _visibleRules;
     if (visible.isEmpty) return;
@@ -197,7 +198,7 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
     final allSelected = visible.every((rule) => _selectedIds.contains(rule.id));
     setState(() {
       if (allSelected) {
-        _selectedIds.clear();
+        _selectedIds.removeAll(visible.map((rule) => rule.id));
       } else {
         _selectedIds.addAll(visible.map((rule) => rule.id));
       }

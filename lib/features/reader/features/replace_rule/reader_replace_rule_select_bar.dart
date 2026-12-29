@@ -7,7 +7,7 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 
 /// 替換規則多選時底部的玻璃工具列：選了幾條、啟用、停用、刪除，「⋯」裡是匯出
-/// 選中、分享選中（同書源管理的多選工具列）。字放大到排不下時，啟用、停用也
+/// 選中、分享選中（同書源管理的多選工具列）。數量那句排不下時，啟用、停用也
 /// 收進「⋯」。
 class ReaderReplaceRuleSelectBar extends StatelessWidget {
   const ReaderReplaceRuleSelectBar({
@@ -47,10 +47,15 @@ class ReaderReplaceRuleSelectBar extends StatelessWidget {
           final button =
               scaler.scale(AppTextStyles.uiMd.fontSize!) * 2 +
               AppSpacing.md * 2;
-          // 三個動作、「⋯」之外，數字那一格至少放得下「1/3」。
+          // 三個動作、「⋯」之外，數量那一格要放得下整句：動作連看不到的也
+          // 一起套用，「另選幾個」不能被切掉。
           final roomy =
               box.maxWidth - AppSpacing.md - button * 3 - AppGlass.buttonSize >=
-              scaler.scale(AppTextStyles.uiSm.fontSize!) * 3;
+              SelectionCount.widthOf(
+                context,
+                visible: visible,
+                hidden: selected - visibleSelected,
+              );
           return Row(
             children: [
               Expanded(
