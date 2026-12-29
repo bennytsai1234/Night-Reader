@@ -22,7 +22,7 @@ abstract final class ReadableWidth {
   );
 
   /// 卡片邊離螢幕邊的距離：內容欄邊再往內分組卡片的外距。底部的浮動膠囊
-  /// 與工具列照這個寬度，和卡片左右切齊。
+  /// 與工具列照這個寬度，和卡片左右切齊；頁首的搜尋框也不超出它。
   static EdgeInsets cardInsetOf(BuildContext context) => EdgeInsets.symmetric(
     horizontal: sideOf(MediaQuery.sizeOf(context).width) + AppGrouped.margin,
   );

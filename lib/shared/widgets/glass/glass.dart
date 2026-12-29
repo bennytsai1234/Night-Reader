@@ -1250,7 +1250,8 @@ class GlassNavHeader extends StatelessWidget implements PreferredSizeWidget {
 
   /// 這一頁固定的搜尋框（`SearchField`，不用玻璃底），放在標題的位置：頁首只有
   /// 一行，左鈕、搜尋框、右鈕。高度（[AppGlass.buttonSize]，和兩側的圓鈕一樣
-  /// 高）與兩側的間距由頁首給，每一頁都一樣。進出多選時也一直在
+  /// 高）與兩側的間距由頁首給，每一頁都一樣；平板直拿時左右和底下的卡片
+  /// 切齊（[ReadableWidth.cardInsetOf]）。進出多選時也一直在
   /// （[GlassNavHeader.selecting]）。
   final Widget? search;
 
