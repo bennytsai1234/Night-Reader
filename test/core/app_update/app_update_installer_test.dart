@@ -9,6 +9,8 @@ import 'package:night_reader/core/app_update/app_update_service.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' as p;
 
+import '../../support/late_cleanup_dio.dart';
+
 /// 回傳固定內容的 HTTP 轉接器，記下請求次數。
 class _FakeAdapter implements HttpClientAdapter {
   _FakeAdapter(this.bytes);
@@ -414,6 +416,26 @@ void main() {
 
       expect(await (await retried.apk).readAsBytes(), [1, 2, 3, 4]);
       expect(gated.requests, 2);
+    });
+
+    test('retried right after a cancel keeps its own file', () async {
+      final dio = LateCleanupDio(gated);
+      installer = AppUpdateInstaller(
+        dio: dio,
+        directoryLoader: () async => updates,
+      );
+      final cancelToken = CancelToken();
+      final cancelled = _Joined(installer, _info(), cancelToken: cancelToken);
+      await cancelled.joined;
+      cancelToken.cancel();
+      await expectLater(cancelled.apk, throwsA(isA<DioException>()));
+
+      final retried = _Joined(installer, _info());
+      await retried.joined;
+      dio.cleanUp();
+      gated.open();
+
+      expect(await (await retried.apk).readAsBytes(), [1, 2, 3, 4]);
     });
 
     test('is left alone by clearDownloads', () async {
