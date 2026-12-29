@@ -1400,10 +1400,32 @@ final class _StreamReader implements Sink<String> {
           // 串流時開始的 `input` 是空的，參數接在後面的片段。
           copy['input'] = const <String, Object?>{};
         }
+      case 'fallback':
+        _handOver(index);
       case 'text' when whole:
         if (copy['text'] case final String text) _out(content, text);
       case 'thinking' when whole:
         if (copy['thinking'] case final String text) _out(reasoning, text);
+    }
+  }
+
+  /// 前一個模型拒答，備援模型從 [index] 這個 `fallback` 區塊接手（可能接手
+  /// 好幾次）：前面放棄的工具呼叫不執行、也不回結果，它與思考都不送回；說過
+  /// 的話與接手的位置照留（官方的規定）。
+  void _handOver(int index) {
+    for (final before in _items.keys.where((i) => i < index).toList()) {
+      switch (_items[before]) {
+        case {
+          'type':
+              'tool_use' ||
+              'thinking' ||
+              'redacted_thinking' ||
+              'connector_text',
+        }:
+        case {'type': 'text', 'text': ''}:
+          _items.remove(before);
+          _calls.remove(_byIndex.remove(before));
+      }
     }
   }
 

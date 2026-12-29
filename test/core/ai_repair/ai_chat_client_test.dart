@@ -1521,6 +1521,119 @@ void main() {
       );
     });
 
+    // 備援模型接手後，前一個模型放棄的呼叫照樣執行的話，回的結果對不上
+    // 任何呼叫，服務整段拒收。
+    group('when a fallback model takes over', () {
+      const kept = {'type': 'text', 'text': '看一下'};
+      Map<String, Object?> call(String id) => {
+        'type': 'tool_use',
+        'id': id,
+        'name': 'fetch',
+        'input': {'url': '/$id'},
+      };
+      const handover = {
+        'type': 'fallback',
+        'to': {'model': 'claude-opus-5-5'},
+        'trigger': {'type': 'refusal', 'category': 'cyber'},
+      };
+      final blocks = <Map<String, Object?>>[
+        {'type': 'thinking', 'thinking': '', 'signature': 'first-signature'},
+        kept,
+        call('first'),
+        {'type': 'text', 'text': ''},
+        handover,
+        {'type': 'redacted_thinking', 'data': 'second-data'},
+        {'type': 'connector_text', 'connector_text': '接著'},
+        call('second'),
+        handover,
+        {'type': 'thinking', 'thinking': '', 'signature': 'third-signature'},
+        call('third'),
+        call('fourth'),
+      ];
+      final streamed = [
+        event({
+          'type': 'message_start',
+          'message': {
+            'usage': {'input_tokens': 9},
+          },
+        }),
+        for (final (i, block) in blocks.indexed) ...[
+          event({
+            'type': 'content_block_start',
+            'index': i,
+            'content_block': {
+              ...block,
+              if (block['type'] == 'tool_use') 'input': <String, Object?>{},
+              if (block['type'] == 'text') 'text': '',
+            },
+          }),
+          if (block case {'type': 'text', 'text': final String text}
+              when text.isNotEmpty)
+            event({
+              'type': 'content_block_delta',
+              'index': i,
+              'delta': {'type': 'text_delta', 'text': text},
+            }),
+          if (block case {'type': 'tool_use', 'input': final Object input})
+            event({
+              'type': 'content_block_delta',
+              'index': i,
+              'delta': {
+                'type': 'input_json_delta',
+                'partial_json': jsonEncode(input),
+              },
+            }),
+          event({'type': 'content_block_stop', 'index': i}),
+        ],
+        event({
+          'type': 'message_delta',
+          'delta': {'stop_reason': 'tool_use'},
+        }),
+        event({'type': 'message_stop'}),
+      ];
+
+      for (final (name, service) in [
+        ('streamed', () => _Stream(streamed)),
+        (
+          'whole',
+          () => _Service(200, {'content': blocks, 'stop_reason': 'tool_use'}),
+        ),
+      ]) {
+        test('only the calls after the last handover run; the text and the '
+            'handovers go back ($name)', () async {
+          final reply = await claude(service())
+              .complete([const AiMessage.user('hi')]);
+
+          expect([for (final c in reply.toolCalls) c.id], ['third', 'fourth']);
+          expect(reply.toolCalls.first.arguments, '{"url":"/third"}');
+          expect(reply.content, '看一下');
+          expect(
+            AiChatClient.anthropicInput([
+              const AiMessage.user('hi'),
+              AiMessage.reply(reply),
+            ]).turns.last['content'],
+            [kept, handover, handover, ...blocks.sublist(9)],
+          );
+        });
+      }
+
+      test('a refusal from every model is still a refusal', () async {
+        await expectLater(
+          claude(
+            _Service(200, {
+              'content': blocks.sublist(0, 5),
+              'stop_reason': 'refusal',
+            }),
+          ).complete([const AiMessage.user('hi')]),
+          throwsA(
+            isA<AiServiceException>()
+                .having((e) => e.message, 'message', startsWith('Claude 拒絕回答'))
+                .having((e) => e.retryable, 'retryable', isFalse),
+          ),
+        );
+      });
+    });
+
     test('hitting max_tokens is a runaway', () async {
       await expectLater(
         claude(_Stream(streamed(stop: 'max_tokens')))
