@@ -75,6 +75,14 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.testTextInput.hasAnyClients, isFalse);
         expect(position().pixels, ltr ? 0 : position().maxScrollExtent);
+
+        // 輸入法選字和送出落在同一格：系統排在後面的「捲到游標」不能蓋過去。
+        await tester.tap(field);
+        await tester.pump();
+        await tester.enterText(field, '更長的書名' * 9);
+        await leave();
+        await tester.pumpAndSettle();
+        expect(position().pixels, ltr ? 0 : position().maxScrollExtent);
       }
       await tester.pumpWidget(const SizedBox());
       controller.dispose();

@@ -347,6 +347,7 @@ class _RewindOnBlur extends StatefulWidget {
 
 class _RewindOnBlurState extends State<_RewindOnBlur> {
   final _scroll = ScrollController();
+  bool _focused = false;
 
   @override
   void dispose() {
@@ -355,7 +356,15 @@ class _RewindOnBlurState extends State<_RewindOnBlur> {
   }
 
   void _onFocusChange(bool focused) {
-    if (focused || !_scroll.hasClients) return;
+    _focused = focused;
+    if (focused) return;
+    // 輸入法選字和送出常落在同一格，那時系統的「捲到游標」還排在這一格之後，
+    // 要等它跑過再捲。
+    WidgetsBinding.instance.addPostFrameCallback((_) => _rewind());
+  }
+
+  void _rewind() {
+    if (!mounted || _focused || !_scroll.hasClients) return;
     final position = _scroll.position;
     // 輸入框一律由左往右捲，由右往左排的字開頭在另一端。
     _scroll.jumpTo(
