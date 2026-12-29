@@ -1,14 +1,19 @@
-// 標註、書籤與朗讀高亮照正文的位置畫：正文欄左右移了，底色跟著移。
+// 標註、書籤與朗讀高亮照正文的位置畫：正文欄左右移了，底色跟著移；同一份
+// 正文裡的位置只找一次，章節退場時一起放掉。
 
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/features/reader/features/tts/reader_tts_highlight.dart';
 import 'package:night_reader/features/reader/layout/reader_layout_spec.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
+import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
+import 'package:night_reader/features/reader/text_view/overlay/bookmark_marks.dart';
 import 'package:night_reader/features/reader/text_view/overlay/highlight_marks.dart';
+import 'package:night_reader/features/reader/text_view/overlay/reader_text_selection_layer.dart';
 import 'package:night_reader/features/reader/text_view/overlay/tts_highlight_overlay.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 import 'package:night_reader/features/reader/text_view/text/text_preprocessor.dart';
@@ -29,6 +34,39 @@ ReaderHighlightMark _highlight(
   color: HighlightColor.amber,
   style: style,
 );
+
+/// 記下照正文找了幾次：每找一次都要先比對內容識別。
+class _CountedLocation extends ReaderLocation {
+  _CountedLocation(this.searches, ReaderLocation at)
+    : _contentHash = at.contentHash,
+      super(
+        chapterIndex: at.chapterIndex,
+        charOffset: at.charOffset,
+        contentLength: at.contentLength,
+        anchorBefore: at.anchorBefore,
+        anchorAfter: at.anchorAfter,
+      );
+
+  final List<int> searches;
+  final String? _contentHash;
+
+  @override
+  String? get contentHash {
+    searches.add(chapterIndex);
+    return _contentHash;
+  }
+}
+
+/// 逼 Dart 回收記憶體：一批物件沒人引用後被收掉幾次，舊物件也收過了。
+void _collectGarbage() {
+  final ring = List<Object?>.filled(1024, null);
+  for (var round = 0; round < 6; round++) {
+    final probe = WeakReference(List<int>.filled(1 << 20, 0));
+    for (var i = 0; probe.target != null && i < 1 << 15; i++) {
+      ring[i & 1023] = List<int>.filled(1 << 12, i);
+    }
+  }
+}
 
 void main() {
   const portrait = Size(400, 600);
@@ -169,6 +207,229 @@ void main() {
 
       await show(from);
       expectSame(wanted, '轉回來');
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  String chapterText(int chapter) => [
+    for (var p = 0; p < 130; p++)
+      '第$chapter章第$p段，一扇窗開著，東風把書頁吹到桌角。小河的對岸，有人趁著夜色前來敲門。',
+  ].join('\n');
+
+  Future<void> scrollBy(
+    WidgetTester tester,
+    ReaderInteractionHarness reader,
+    double delta, {
+    int frames = 1,
+  }) async {
+    final position = reader.scrollPosition(tester);
+    for (var i = 0; i < frames; i++) {
+      position.jumpTo(
+        (position.pixels + delta).clamp(
+          position.minScrollExtent,
+          position.maxScrollExtent,
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+  }
+
+  List<Rect> rowsOf(WidgetTester tester) => [
+    for (final item
+        in tester
+            .widget<HighlightMarksOverlay>(find.byType(HighlightMarksOverlay))
+            .items)
+      ...item.rows,
+  ];
+
+  for (final (name, stale, unanchored) in [
+    ('同一份正文', false, false),
+    ('正文換過，照前後原文找', true, false),
+    ('沒有錨點，照記下的原文找', false, true),
+  ]) {
+    testWidgets('$name：一路捲動都不再重找，全部刪掉再加回來才重找一次', (tester) async {
+      useFixedLayoutCost(2);
+      final reader = ReaderInteractionHarness();
+      final runtime = makeReaderRuntime(
+        contentLoader: (_, chapter) async => chapterText(chapter.index),
+      );
+      final searches = <int>[];
+      final highlights = ValueNotifier<List<ReaderHighlightMark>>(const []);
+      addTearDown(highlights.dispose);
+      await reader.pumpReader(
+        tester,
+        customRuntime: runtime,
+        highlights: highlights,
+      );
+      await reader.settle(tester);
+      final marks = <ReaderHighlightMark>[];
+      for (var chapter = 0; chapter < 3; chapter++) {
+        final content = await runtime.repository.loadContent(chapter);
+        final text = content.displayText;
+        for (var i = 0; i < 30; i++) {
+          final at = 60 + (text.length - 200) * i ~/ 30;
+          var location = ReaderLocation(chapterIndex: chapter, charOffset: at);
+          if (!unanchored) {
+            location = location.withContentIdentity(
+              contentHash: stale ? 'old' : content.contentHash,
+              displayText: text,
+              contextRadius: 48,
+            );
+          }
+          marks.add((
+            id: chapter * 100 + i + 1,
+            location: _CountedLocation(searches, location),
+            length: 30,
+            unanchoredQuote: unanchored
+                ? text.substring(at, at + 30).replaceAll('\n', '')
+                : null,
+            color: HighlightColor.amber,
+            style: HighlightStyle.fill,
+          ));
+        }
+      }
+      highlights.value = marks;
+      await tester.pump(const Duration(milliseconds: 16));
+      final first = searches.length;
+      expect(first, inInclusiveRange(30, marks.length));
+      final drawn = rowsOf(tester);
+      expect(drawn, isNotEmpty);
+
+      // 往下 300 幀，途中接上新的段落；換到下一章時那一章的記號各找一次。
+      await scrollBy(tester, reader, 40, frames: 300);
+      expect(rowsOf(tester), isNotEmpty);
+      expect(searches.length, lessThanOrEqualTo(marks.length));
+      expect(
+        {
+          for (final chapter in searches) chapter,
+        }.every((chapter) => searches.where((c) => c == chapter).length == 30),
+        isTrue,
+        reason: '每個記號只找一次',
+      );
+      await scrollBy(tester, reader, -40, frames: 300);
+      expect(rowsOf(tester), drawn, reason: '捲回來畫在同一處');
+      expect(searches.length, lessThanOrEqualTo(marks.length));
+
+      searches.clear();
+      highlights.value = const [];
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(find.byType(HighlightMarksOverlay), findsNothing);
+      highlights.value = [...marks];
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(rowsOf(tester), drawn);
+      expect(searches, isNotEmpty, reason: '刪光時連位置一起放掉了');
+    });
+  }
+
+  for (final (name, offset) in [('排到了', 80), ('還沒排到', 3770)]) {
+    testWidgets('跳到別章後不再抱著原本那章的正文（記號$name）', (tester) async {
+      useFixedLayoutCost(2);
+      const segmenter = MethodChannel('com.inkpage.reader/word_segmenter');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(segmenter, (_) async => null);
+      addTearDown(() => messenger.setMockMethodCallHandler(segmenter, null));
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = readerTestSize;
+      addTearDown(tester.view.reset);
+      const chapters = 60;
+      final reader = ReaderInteractionHarness();
+      final runtime = makeReaderRuntime(
+        chapterCount: chapters,
+        paragraphs: 1,
+        contentLoader: (_, chapter) async => chapterText(chapter.index),
+      );
+      addTearDown(() => disposeReaderRuntime(runtime));
+      final marks = ValueNotifier<List<ReaderMark>>([
+        for (var c = 0; c < chapters; c++)
+          (
+            id: c,
+            location: ReaderLocation(chapterIndex: c, charOffset: offset),
+          ),
+      ]);
+      final highlights = ValueNotifier<List<ReaderHighlightMark>>([
+        for (final mark in marks.value)
+          (
+            id: mark.id,
+            location: mark.location,
+            length: 23,
+            unanchoredQuote: null,
+            color: HighlightColor.amber,
+            style: HighlightStyle.fill,
+          ),
+      ]);
+      addTearDown(marks.dispose);
+      addTearDown(highlights.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ReaderRuntimeOwner(
+            runtime: runtime,
+            child: ReaderTextView(
+              runtime: runtime,
+              backgroundColor: Colors.white,
+              textColor: Colors.black,
+              style: readerTestStyle,
+              marks: marks,
+              highlights: highlights,
+              textSelectionEnabled: true,
+              enableDiskCache: false,
+              preprocessor: const TextPreprocessor(useIsolate: false),
+            ),
+          ),
+        ),
+      );
+      unawaited(runtime.openBook());
+      await reader.settle(tester);
+
+      /// 目前這一章的正文：長按選一個字，選取的兩端就帶著它。
+      Future<WeakReference<ChapterBlocks>> currentChapter() async {
+        const held = Duration(milliseconds: 600);
+        final service = tester
+            .widget<ReaderTextSelectionLayer>(
+              find.byType(ReaderTextSelectionLayer),
+            )
+            .selection;
+        // 段落之間的空白長按選不到字，往下一點再按。
+        for (var y = 200.0; service.selection == null && y < 400; y += 12) {
+          final press = await tester.startGesture(Offset(100, y));
+          await tester.pump(held);
+          await press.up(timeStamp: held);
+          await tester.pump();
+        }
+        final chapter = WeakReference(service.selection!.start.blocks);
+        service.clear();
+        await tester.pump();
+        return chapter;
+      }
+
+      final left = <int, WeakReference<ChapterBlocks>>{};
+      for (var target = 0; target < chapters; target += 6) {
+        if (target > 0) {
+          unawaited(runtime.jumpToChapter(target));
+          await reader.settle(tester);
+        }
+        expect(runtime.state.visibleLocation.chapterIndex, target);
+        await scrollBy(tester, reader, 4);
+        left[target] = await currentChapter();
+      }
+      _collectGarbage();
+      expect(left.remove(chapters - 6)!.target, isNotNull);
+      expect(
+        [
+          for (final MapEntry(key: chapter, value: blocks) in left.entries)
+            if (blocks.target != null) chapter,
+        ],
+        isEmpty,
+        reason: '還抱著這幾章',
+      );
+
+      // 跳回第一章：重新找到、照樣畫。
+      unawaited(runtime.jumpToChapter(0));
+      await reader.settle(tester);
+      await scrollBy(tester, reader, offset == 80 ? 4 : 40);
+      if (offset == 80) {
+        expect(find.byType(HighlightMarksOverlay), findsOneWidget);
+        expect(find.byType(BookmarkMarksOverlay), findsOneWidget);
+      }
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
