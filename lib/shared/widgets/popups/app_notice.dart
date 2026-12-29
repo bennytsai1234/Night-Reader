@@ -122,9 +122,12 @@ final class AppNotice {
               notice._listen(animation);
               WidgetsBinding.instance.addPostFrameCallback((_) {
                 if (_current != notice || !context.mounted) return;
+                // 被整頁蓋住的那一頁也有一份，不排版、量不到高度。
+                final box = context.findRenderObject();
+                if (box is! RenderBox || !box.hasSize) return;
                 presence.value = (
                   animation: animation,
-                  height: context.size!.height,
+                  height: box.size.height,
                 );
               });
             }
