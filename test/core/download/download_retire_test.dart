@@ -25,6 +25,8 @@ import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/download_task.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/storage/app_cache.dart';
+import 'package:night_reader/core/storage/app_storage_paths.dart';
+import 'package:night_reader/core/storage/book_storage_service.dart';
 import 'package:night_reader/core/storage/cache_cleaner.dart';
 import 'package:night_reader/core/storage/chapter_content_preparation_pipeline.dart';
 import 'package:night_reader/core/download/download_service.dart';
@@ -89,12 +91,20 @@ void main() {
   late DriftIsolate databaseIsolate;
   late AppDatabase db;
   late HttpServer server;
+  late Directory root;
   late String base;
   final arrived = <String>[];
   final pausedChapters = Completer<void>();
   var cutLastPage = true;
 
   setUpAll(() async {
+    // 移出書架會清封面與下載檔，都落在這個暫存資料夾。
+    root = await Directory.systemTemp.createTemp('download_retire_test');
+    AppStoragePaths.useRoots((
+      documents: root.path,
+      support: root.path,
+      temporary: root.path,
+    ));
     await GetIt.instance.reset();
     databaseIsolate = await DriftIsolate.spawn(NativeDatabase.memory);
     db = AppDatabase.connected(await databaseIsolate.connect());
@@ -144,6 +154,7 @@ void main() {
     await server.close(force: true);
     await db.close();
     await databaseIsolate.shutdownAll();
+    await root.delete(recursive: true);
     await GetIt.instance.reset();
   });
 
@@ -172,11 +183,15 @@ void main() {
     await waitUntil(() => held.every(arrived.contains), '卡住的請求');
 
     final stopwatch = Stopwatch()..start();
-    await service.retireBook(book.bookUrl);
+    expect(await BookStorageService().discardBook(book), isTrue);
     await run;
     stopwatch.stop();
 
     expect(service.tasks.where((t) => t.bookUrl == book.bookUrl), isEmpty);
+    expect(
+      (await db.downloadDao.getAll()).where((t) => t.bookUrl == book.bookUrl),
+      isEmpty,
+    );
     // 取消不是下載失敗。
     expect(task.errorCount, 0);
     expect(task.lastErrorMessage, isNull);

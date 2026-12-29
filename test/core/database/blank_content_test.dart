@@ -40,6 +40,26 @@ void main() {
     expect(await dao.hasReadyContent(contentKey: '${blanks.length}'), isTrue);
   });
 
+  test('清單與大小用同一個條件：超過 3000 位元組直接算已下載，單章看全文', () async {
+    const short = 0, long = 1, padded = 2, blankLines = 3;
+    await save(short, ' ' * 3000);
+    // 比三千位元組還長的空白只可能是舊版留下的：清單不讀它，打開那章照樣重抓。
+    await save(long, ' ' * 3001);
+    await save(padded, '${' ' * 4000}字');
+    await save(blankLines, '\n' * 40);
+    const listed = {'c$long', 'c$padded'};
+    expect(await dao.getStoredChapterUrls(origin: 's', bookUrl: 'b'), listed);
+    expect(await dao.getStoredContentBytes(origin: 's', bookUrl: 'b'), {
+      'c$long': 3001,
+      'c$padded': 4003,
+    });
+    for (final i in [short, long, blankLines]) {
+      expect(await dao.hasReadyContent(contentKey: '$i'), isFalse);
+      expect((await dao.getEntry(contentKey: '$i'))?.isReadable, isFalse);
+    }
+    expect(await dao.hasReadyContent(contentKey: '$padded'), isTrue);
+  });
+
   test('前後夾著全形空白或零寬字但有字、只有圖片、只有標記的都算有內容', () async {
     const texts = [
       '\u3000字\uFEFF',
@@ -56,6 +76,44 @@ void main() {
     }
     expect(await dao.getStoredChapterUrls(origin: 's', bookUrl: 'b'), {
       for (var i = 0; i < texts.length; i++) 'c$i',
+    });
+  });
+
+  test('章節改網址：讀得到的跟著搬，讀不到的不搬也不蓋掉新網址那份', () async {
+    String key(String url) => ReaderChapterContentDao.contentKey(
+      origin: 's',
+      bookUrl: 'b',
+      chapterUrl: url,
+    );
+    Future<void> put(String url, String content) => dao.saveContent(
+      contentKey: key(url),
+      origin: 's',
+      bookUrl: 'b',
+      chapterUrl: url,
+      chapterIndex: 0,
+      content: content,
+      updatedAt: 1,
+    );
+    // 開頭是控制字元、後面有字的，清單算已下載，改網址時也要跟著搬。
+    await put('nul', '\u0000字');
+    await put('text', ' 字 ');
+    await put('blank', ' \u3000\n');
+    await put('blank-new', '新網址的正文');
+    await dao.moveChapters(
+      origin: 's',
+      bookUrl: 'b',
+      moved: {
+        for (final url in ['nul', 'text', 'blank'])
+          url: (url: '$url-new', index: 1),
+      },
+    );
+    expect(await dao.getContent(contentKey: key('nul-new')), '\u0000字');
+    expect(await dao.getContent(contentKey: key('text-new')), ' 字 ');
+    expect(await dao.getContent(contentKey: key('blank-new')), '新網址的正文');
+    expect(await dao.getStoredChapterUrls(origin: 's', bookUrl: 'b'), {
+      'nul-new',
+      'text-new',
+      'blank-new',
     });
   });
 
