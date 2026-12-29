@@ -1458,6 +1458,10 @@ final class _StreamReader implements Sink<String> {
     final delta = choice['delta'] ?? choice['message'];
     if (delta is! Map && choice['finish_reason'] == null) return malformed();
     if (delta is Map) {
+      // 結束原因後還可以有用量，不能再接新的內容或工具。
+      if (_end == _StreamEnd.finishReason && delta.isNotEmpty) {
+        return malformed();
+      }
       if (delta['refusal'] case final String refusal when refusal.isNotEmpty) {
         _reject('AI 服務拒絕回答這個請求');
       }
@@ -1588,6 +1592,8 @@ final class _StreamReader implements Sink<String> {
     switch (json['type']) {
       case 'response.output_text.delta':
         if (json['delta'] case final String delta) _out(content, delta);
+      case 'response.refusal.delta' || 'response.refusal.done':
+        _reject('AI 服務拒絕回答這個請求');
       case 'response.reasoning_summary_text.delta' ||
           'response.reasoning_text.delta':
         if (json['delta'] case final String delta) _out(reasoning, delta);

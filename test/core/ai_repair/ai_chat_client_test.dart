@@ -741,6 +741,7 @@ void main() {
       ('被過濾', _delta(finish: 'content_filter')),
       ('空白結束原因', _delta(finish: '')),
       ('不明結束原因', _delta(finish: 'error')),
+      ('正常結束後又送工具', _delta(finish: 'tool_calls') + call),
     ]) {
       test('$name，即使有結尾標記也不執行前面的工具或補送', () async {
         await expectLater(
@@ -1409,6 +1410,34 @@ void main() {
             ),
           ),
           reason: end,
+        );
+      }
+    });
+
+    test('已收到拒答片段，最後列出完整工具也不執行', () async {
+      for (final type in ['response.refusal.delta', 'response.refusal.done']) {
+        final service = _Stream([
+          event({'type': type, 'delta': '拒答', 'refusal': '拒答'}),
+          event({
+            'type': 'response.completed',
+            'response': {
+              'output': [callItem],
+            },
+          }),
+        ]);
+        await expectLater(
+          _client(
+            service,
+            baseUrl: base,
+          ).complete([const AiMessage.user('hi')]),
+          throwsA(
+            isA<AiServiceException>().having(
+              (e) => e.retryable,
+              '可重試',
+              isFalse,
+            ),
+          ),
+          reason: type,
         );
       }
     });
