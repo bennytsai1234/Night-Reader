@@ -723,10 +723,12 @@ Future<_AttemptEnd> _attempt<C>(
       calls = _hideInMap(calls, learned);
       lastResult = _hideInMap(lastResult, learned);
     }
-    task.checkpoint(
+    final completed = round;
+    final completedTotal = stats.rounds;
+    void save() => task.checkpoint(
       AgentCheckpoint(
         attempt: attempt,
-        round: round,
+        round: completed,
         messages: List.unmodifiable(messages),
         noCommand: noCommand,
         badCommand: badCommand,
@@ -734,9 +736,10 @@ Future<_AttemptEnd> _attempt<C>(
         stalls: stalls,
         calls: Map.unmodifiable(calls),
         lastResult: Map.unmodifiable(lastResult),
-        stats: stats.toMap(),
+        stats: stats.toMap()..['rounds'] = completedTotal,
       ),
     );
+    save();
     round++;
     stats.rounds++;
     task.roundStarted(attempt, round, messages);
@@ -769,9 +772,24 @@ Future<_AttemptEnd> _attempt<C>(
       ));
     }
 
+    void rememberMismatch(AiServiceException error) {
+      if (error.usage != null) {
+        record(failure: error);
+        watch.reset();
+      }
+      // 接續時會重寫開場。把選項留在原來的回覆，不把這一輪當成已完成。
+      final i = messages.lastIndexWhere((m) => m.role == 'assistant');
+      if (i < 0) return;
+      messages[i] = messages[i].droppingMismatchedThinking;
+      save();
+    }
+
     final AiReply reply;
     try {
-      reply = await ask(messages, cancelToken);
+      reply = await ask(
+        AiAgentMessages(messages, rememberMismatch),
+        cancelToken,
+      );
     } on AiStalled catch (error) {
       record(failure: error);
       if (cancelToken.isCancelled) return cancelled;

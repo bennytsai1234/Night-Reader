@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -60,9 +61,20 @@ final class AiMessage {
   final List<Object?> reasoningDetails;
   final List<Object?> responseItems;
 
-  /// 這則回覆是請 Claude 丟掉對不上的思考才拿到的（[AiChatClient.complete]）：
-  /// 它在的這段對話之後每次送都要這樣請，跟著對話存檔與接續。
+  /// 這段對話要請 Claude 丟掉對不上的思考。第一次遇到特定的拒收就記住，
+  /// 就算重送沒有成功，重開後也仍然生效。
   final bool dropsThinking;
+
+  AiMessage get droppingMismatchedThinking => AiMessage(
+    role,
+    content,
+    toolCalls: toolCalls,
+    toolCallId: toolCallId,
+    reasoning: reasoning,
+    reasoningDetails: reasoningDetails,
+    responseItems: responseItems,
+    dropsThinking: true,
+  );
 
   /// 拿掉只有原本那個服務認得的資料（[reasoningDetails]、[responseItems]、
   /// 工具呼叫的 [AiToolCall.extra]）：對話換給另一個服務接著問時用，話、
@@ -310,6 +322,13 @@ final class AiReply {
   final bool dropsThinking;
 }
 
+/// 迴圈送來的這一輪對話。原生服務拒收思考時，在重送前通知這一輪的存檔端。
+final class AiAgentMessages extends UnmodifiableListView<AiMessage> {
+  AiAgentMessages(super.source, this.onThinkingMismatch);
+
+  final void Function(AiServiceException error) onThinkingMismatch;
+}
+
 /// AI 服務回了錯，或回的東西讀不懂；[message] 給使用者看。[retryable] 是
 /// 一時的狀況（連線中斷、HTTP 408／429／5xx），整件重跑可能就好。[usage]
 /// 是出錯前服務回報的用量，沒回報過時是照字數的估計（[_StreamReader.estimate]）。
@@ -540,8 +559,9 @@ class AiChatClient {
     if (_dropsThinking) return send();
     try {
       return await send();
-    } on _ThinkingMismatch {
+    } on _ThinkingMismatch catch (error) {
       _dropsThinking = true;
+      if (messages is AiAgentMessages) messages.onThinkingMismatch(error);
       return send();
     }
   }
