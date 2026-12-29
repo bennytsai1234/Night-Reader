@@ -287,13 +287,21 @@ class BookCoverStorageService {
   }) async {
     final key = bookStorageKey(book);
     final retired = _retired[key];
-    final Uint8List? bytes;
+    SourceCoverRequest? request;
+    Uint8List? bytes = displayed;
     try {
-      bytes =
-          displayed ??
-          (cover.origin == book.origin
-              ? await _readCoverBytes(cover.url, book)
-              : await SourceCoverLoader.load(cover.url, cover.origin));
+      if (bytes == null) {
+        if (CoverFetcher.isNetworkCover(cover.url)) {
+          request = SourceCoverRequest(
+            cover.url,
+            cover.origin,
+            book: cover.origin == book.origin ? book : null,
+          );
+          bytes = await (await request.file).readAsBytes();
+        } else if (cover.origin == book.origin) {
+          bytes = await _readLocalCover(cover.url);
+        }
+      }
       if (bytes == null || bytes.isEmpty || _retired[key] != retired) {
         return null;
       }
@@ -308,6 +316,9 @@ class BookCoverStorageService {
         codec.dispose();
       }
     } catch (error, stack) {
+      if (request != null && bytes != null) {
+        await request.discardBroken(bytes, error);
+      }
       AppLog.e('封面無法讀取或顯示（${error.runtimeType}）', stackTrace: stack);
       return null;
     }
@@ -355,7 +366,7 @@ class BookCoverStorageService {
     }
   }
 
-  Future<Uint8List?> _readCoverBytes(String source, Book book) async {
+  Future<Uint8List?> _readLocalCover(String source) async {
     if (source.startsWith('memory://')) {
       return ResourceService().getMemoryResource(source);
     }
@@ -368,11 +379,6 @@ class BookCoverStorageService {
       final file = File(Uri.parse(source).toFilePath());
       if (!await file.exists()) return null;
       return file.readAsBytes();
-    }
-    if (CoverFetcher.isNetworkCover(source)) {
-      // 照這本書的書源抓（標頭、Cookie、封面解密），和畫面上的封面同一份
-      // 快取。
-      return SourceCoverLoader.load(source, book.origin, book: book);
     }
     final file = File(source);
     if (await file.exists()) {
