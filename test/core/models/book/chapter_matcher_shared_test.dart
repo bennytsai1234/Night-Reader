@@ -163,7 +163,7 @@ void main() {
 
       marks.value = bookmarks(40);
       expect(_CountedChapter.reads, size);
-      expect(marks.marks.value.last.location.chapterIndex, 39);
+      expect(marks.marks.value!.last.location.chapterIndex, 39);
 
       _CountedChapter.reads = 0;
       lines.value = highlights(40);

@@ -418,6 +418,22 @@ class AppMotion {
   /// [menuCurve]（ADR 0095）。
   static const Duration selectionMenuExpand = Duration(milliseconds: 140);
 
+  /// 加書籤：正文旁的短線長出來、那一句亮一下再退掉。按下時閱讀選單正往外
+  /// 收、亮度條還蓋著短線的位置，前 [readerMenuOut] 先不動；短線長 [spring]，
+  /// 底色 240ms 亮起、560ms 退掉，播完剛好是 0。刪書籤時短線縮回去用 [menu]。
+  static const Duration bookmarkArrive = Duration(milliseconds: 1000);
+  static final Curve bookmarkGrowCurve = Interval(
+    readerMenuOut.inMicroseconds / bookmarkArrive.inMicroseconds,
+    (readerMenuOut + spring).inMicroseconds / bookmarkArrive.inMicroseconds,
+    curve: menuCurve,
+  );
+  static final Curve bookmarkGlowInCurve = Interval(
+    readerMenuOut.inMicroseconds / bookmarkArrive.inMicroseconds,
+    0.44,
+    curve: fadeCurve,
+  );
+  static const Curve bookmarkGlowOutCurve = Interval(0.44, 1, curve: fadeCurve);
+
   /// 目錄面板（`ReaderSidePanel`）收放的基準時間，照 Flutter 抽屜的
   /// `_kBaseSettleDuration`，用彈簧收放（沒有曲線）。
   static const Duration sidePanelSettle = Duration(milliseconds: 246);

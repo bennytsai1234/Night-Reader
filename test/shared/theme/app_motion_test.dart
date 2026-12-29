@@ -174,6 +174,23 @@ void main() {
       expect(AppMotion.selectionMenuExpand, lessThan(AppMotion.menu));
     });
 
+    test('加書籤 1000ms：等閱讀選單收完才開始，短線 400ms、亮 240ms、退 560ms', () {
+      expect(AppMotion.bookmarkArrive, ms(1000));
+      const all = AppMotion.bookmarkArrive;
+      double at(Curve curve, Duration time) =>
+          curve.transform(time.inMicroseconds / all.inMicroseconds);
+      const start = AppMotion.readerMenuOut;
+      expect(at(AppMotion.bookmarkGrowCurve, start), 0);
+      expect(at(AppMotion.bookmarkGlowInCurve, start), 0);
+      expect(
+        at(AppMotion.bookmarkGrowCurve, start + AppMotion.spring),
+        closeTo(1, 1e-9),
+      );
+      expect(at(AppMotion.bookmarkGlowInCurve, ms(440)), closeTo(1, 1e-9));
+      expect(at(AppMotion.bookmarkGlowOutCurve, ms(440)), closeTo(0, 1e-9));
+      expect(at(AppMotion.bookmarkGlowOutCurve, all), 1);
+    });
+
     test('目錄面板收放基準 246ms', () {
       expect(AppMotion.sidePanelSettle, ms(246));
     });
