@@ -504,13 +504,14 @@ class AppAlert<T> extends StatelessWidget {
     final separator = chrome.popupSeparator;
 
     // 按鈕排得下就橫排，有一顆的字排不下就上下排（照這個寬度與系統字級量）。
-    bool fitsInRow(double width) {
+    // [inside] 要在 [Material] 之內：外面合到的是最外層的錯誤字樣，字型不同。
+    bool fitsInRow(BuildContext inside, double width) {
       final count = actions.length;
       if (count > 3) return false;
       final room =
           (width - AppGlass.hairline * (count - 1)) / count - _labelPadding * 2;
       return actions.every(
-        (action) => _labelWidth(context, action.label, labelStyle) <= room,
+        (action) => _labelWidth(inside, action.label, labelStyle) <= room,
       );
     }
 
@@ -625,7 +626,8 @@ class AppAlert<T> extends StatelessWidget {
                 builder: (context, constraints) {
                   // 上下排的按鈕可能比鍵盤上方剩的高度還高：連同說明整框一起
                   // 捲，才不會擠掉說明或按鈕。橫排時按鈕固定在底下。
-                  if (actions.isNotEmpty && !fitsInRow(constraints.maxWidth)) {
+                  if (actions.isNotEmpty &&
+                      !fitsInRow(context, constraints.maxWidth)) {
                     return SingleChildScrollView(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
