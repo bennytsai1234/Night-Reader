@@ -21,16 +21,12 @@ import 'book_info_header.dart';
 /// 書源有問題時資訊上方的一列：寫哪裡不能讀，要登入才讀得到時點了去登入
 /// （ADR 0038）。
 class BookSourceIssue extends StatelessWidget implements GroupedSkeletonItem {
-  const BookSourceIssue({
-    super.key,
-    required this.message,
-    required this.loginRequired,
-    this.onLogin,
-  });
+  const BookSourceIssue({super.key, required this.message, this.action});
 
   final String message;
-  final bool loginRequired;
-  final VoidCallback? onLogin;
+
+  /// 按這一列能做的事：登入書源，或打開占用同一網址的那本書。
+  final ({String label, VoidCallback onTap})? action;
 
   @override
   GroupedItemShape skeletonShape(
@@ -48,8 +44,8 @@ class BookSourceIssue extends StatelessWidget implements GroupedSkeletonItem {
           Icons.warning_amber_rounded,
           tint: AppTint.tea,
         ),
-        value: loginRequired ? '登入' : null,
-        onTap: loginRequired ? onLogin : null,
+        value: action?.label,
+        onTap: action?.onTap,
       ),
     ],
   );

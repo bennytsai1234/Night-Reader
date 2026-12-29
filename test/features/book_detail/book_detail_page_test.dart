@@ -516,6 +516,35 @@ void main() {
     }
   });
 
+  testWidgets('占用同一網址的書在書架上，從預覽打開它，返回不再經過預覽', (tester) async {
+    final result = BookListEntry.restored(
+      SearchBook(
+        bookUrl: bookUrl,
+        origin: 'https://s.example',
+        name: '夜',
+        author: '乙',
+      ),
+      missingLink: true,
+    );
+    await pumpDetail(
+      tester,
+      bookWith()..isInBookshelf = true,
+      home: BookDetailPage(
+        searchBook: AggregatedSearchBook(book: result, sources: const []),
+      ),
+    );
+    bookDao.gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('無法確認是不是書架上的'), findsOneWidget);
+
+    await tester.tap(find.text('打開'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('獨立連結'), findsNothing);
+    expect(capsule(tester).visible, isTrue);
+    expect(find.byType(BookDetailPage, skipOffstage: false), findsOneWidget);
+  });
+
   testWidgets('從最新章退回早一章再回到詳情，頁首和目錄都跟著進度遮住章名', (tester) async {
     final book = bookWith()
       ..totalChapterNum = 40
