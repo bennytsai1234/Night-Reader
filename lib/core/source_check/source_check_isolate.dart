@@ -6,6 +6,7 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 
+import 'source_check_verdict.dart';
 import 'source_checker.dart';
 
 // ═══════════════════════════════════════════════════════════════════
@@ -66,14 +67,15 @@ class SourceCheckIsolateResult {
   /// `SourceCheckDiagnostics`。
   final List<String> diagnostics;
 
-  /// 這次校驗的發現那一段，網站沒有好好回內容：逾時、連不上、回錯誤、被擋
-  /// 或網域查不到（[CheckIssue.discoveryUnreachable]）。發現規則抓不到東西、
-  /// 書源程式超過上限、要登入或要驗證都是 false；還沒看到發現就停下的（搜尋
-  /// 到正文已經隔離）也是。
+  /// 這次校驗看發現時，網站沒有好好回內容是哪一種（[DiscoveryOutage]）。
+  /// 發現頁正常、發現規則抓不到東西、書源程式超過上限、要登入或要驗證都是
+  /// null；還沒看到發現就停下的（搜尋到正文已經隔離）也是。
   ///
-  /// 只說發現那一段，不代表搜尋與閱讀正常：那要看書源的狀態標記。其中逾時、
-  /// 斷線再校驗一次可能就好；被擋、網域查不到多半不會。
-  final bool discoveryUnreachable;
+  /// 只說發現那一段，不代表搜尋與閱讀正常：那要看書源的狀態標記。
+  final DiscoveryOutage? discoveryOutage;
+
+  /// 發現頁是連不上，不是規則抓不到。
+  bool get discoveryUnreachable => discoveryOutage != null;
 
   const SourceCheckIsolateResult({
     required this.stage,
@@ -82,7 +84,7 @@ class SourceCheckIsolateResult {
     required this.updatedSourceJson,
     required this.logs,
     this.diagnostics = const [],
-    this.discoveryUnreachable = false,
+    this.discoveryOutage,
   });
 
   Map<String, dynamic> toMap() => {
@@ -92,7 +94,7 @@ class SourceCheckIsolateResult {
     'updatedSourceJson': updatedSourceJson,
     'logs': logs,
     'diagnostics': diagnostics,
-    'discoveryUnreachable': discoveryUnreachable,
+    'discoveryOutage': discoveryOutage?.name,
   };
 
   factory SourceCheckIsolateResult.fromMap(Map<String, dynamic> map) =>
@@ -105,7 +107,8 @@ class SourceCheckIsolateResult {
         ),
         logs: List<String>.from(map['logs'] as List),
         diagnostics: List<String>.from(map['diagnostics'] as List),
-        discoveryUnreachable: map['discoveryUnreachable'] as bool,
+        discoveryOutage: DiscoveryOutage.values
+            .asNameMap()[map['discoveryOutage']],
       );
 }
 

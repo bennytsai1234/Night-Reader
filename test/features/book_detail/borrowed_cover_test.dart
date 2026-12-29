@@ -521,9 +521,12 @@ void main() {
     final reopened = await open(openedCard: next);
     expect(reopened.cover, (url: 'local://${ownFile.path}', origin: _b));
     expect((await reopened.updateCover('')).success, isTrue);
-    await pumpEventQueue();
+    // 書源的封面在背景存檔，存好改畫存下的那一份；等存好才核對。
+    await waitUntil(() => reopened.book.coverLocalPath != null, '書源的封面存好');
+    final restored = reopened.book.coverLocalPath!;
     expect(reopened.book.customCoverLocalPath, isNull);
-    expect(reopened.cover, _borrowed);
+    expect(reopened.cover, (url: 'local://$restored', origin: _b));
+    expect(await File(restored).readAsBytes(), bytesOf[_borrowed]);
     expect(search.covers.of(next), isIn([_own, _borrowed]));
     expect(await ownFile.exists(), isFalse);
     expect(await firstFile.readAsBytes(), bytesOf[_other]);

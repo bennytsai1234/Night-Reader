@@ -20,21 +20,29 @@ enum CheckMode {
   String get label => this == CheckMode.search ? '搜尋' : '發現';
 }
 
+/// 看發現時網站沒有好好回內容（不是發現規則抓不到），是哪一種。
+enum DiscoveryOutage {
+  /// 逾時，或連線中途斷掉：手機一時忙不過來也會有，再校驗一次可能就好。
+  passing,
+
+  /// 網站擋下、回錯誤、連線被拒，或網域查不到：馬上再校驗多半一樣。
+  refused,
+}
+
 /// 校驗找到的一個問題：在哪一段、說明，和它讓書源變成哪種健康狀態。
 class CheckIssue {
   final String stage;
   final String message;
   final SourceRuntimeHealth health;
 
-  /// 看發現時網站沒有好好回內容：逾時、連不上、回錯誤、被擋或網域查不到，
-  /// 不是發現規則抓不到。
-  final bool discoveryUnreachable;
+  /// 這個問題是看發現時網站沒有好好回內容；其他問題是 null。
+  final DiscoveryOutage? discoveryOutage;
 
   const CheckIssue({
     required this.stage,
     required this.message,
     required this.health,
-    this.discoveryUnreachable = false,
+    this.discoveryOutage,
   });
 }
 
@@ -189,6 +197,15 @@ bool bookCannotOpen(CheckIssue issue) => const {
 bool hostNotFound(Object error) =>
     error.toString().contains('Failed host lookup');
 
+/// [text] 是連線建立之後斷掉時，系統與 Dart 的訊息。
+bool connectionDropped(String text) => _droppedLine.hasMatch(text);
+
+final RegExp _droppedLine = RegExp(
+  'Connection closed|Connection reset|connection abort|Broken pipe|'
+  'Connection terminated during handshake',
+  caseSensitive: false,
+);
+
 bool _looksLikeTimeout(String normalized) =>
     normalized.contains('timeout') ||
     normalized.contains('timed out') ||
@@ -314,23 +331,35 @@ CheckIssue issueFromException({
   required bool networkDown,
   required bool searchChecked,
 }) {
-  final inDiscovery = mode == CheckMode.discovery;
-  CheckIssue siteIssue(String siteStage, String message, String label) =>
-      inDiscovery && searchChecked
-      ? CheckIssue(
-          stage: stage,
-          message: message,
-          health: _brokenHealthFor(mode, stage),
-          discoveryUnreachable: true,
-        )
-      : CheckIssue(
-          stage: siteStage,
-          message: message,
-          health: upstreamHealth(label),
-          discoveryUnreachable: inDiscovery,
-        );
-
   final normalized = error.toString().toLowerCase();
+  final inDiscovery = mode == CheckMode.discovery;
+  final dropped = connectionDropped(normalized);
+  CheckIssue siteIssue(
+    String siteStage,
+    String message,
+    String label, {
+    bool passing = false,
+  }) {
+    final outage = !inDiscovery
+        ? null
+        : passing || dropped
+        ? DiscoveryOutage.passing
+        : DiscoveryOutage.refused;
+    return inDiscovery && searchChecked
+        ? CheckIssue(
+            stage: stage,
+            message: message,
+            health: _brokenHealthFor(mode, stage),
+            discoveryOutage: outage,
+          )
+        : CheckIssue(
+            stage: siteStage,
+            message: message,
+            health: upstreamHealth(label),
+            discoveryOutage: outage,
+          );
+  }
+
   final message = compactCheckMessage(
     error is TimeoutException
         ? error.message ?? '${checkStageLabel(stage)}檢查超時'
@@ -403,7 +432,12 @@ CheckIssue issueFromException({
   }
 
   if (_looksLikeTimeout(normalized)) {
-    return siteIssue('timeout', '校驗超時或來源響應過慢', timeoutSourceGroupTag);
+    return siteIssue(
+      'timeout',
+      '校驗超時或來源響應過慢',
+      timeoutSourceGroupTag,
+      passing: true,
+    );
   }
 
   if (_looksLikeBlockedUpstream(normalized)) {
@@ -414,6 +448,7 @@ CheckIssue issueFromException({
     stage: stage,
     message: message,
     health: _brokenHealthFor(mode, stage),
+    discoveryOutage: inDiscovery && dropped ? DiscoveryOutage.passing : null,
   );
 }
 

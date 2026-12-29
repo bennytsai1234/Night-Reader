@@ -554,14 +554,16 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
         provider: provider,
         onTap: shape.phase != null || shape.paused || shape.hasReport
             ? () {
-                // 有異常就篩出異常書源；校驗中（含還沒停好）或全部可用時打開
-                // 校驗日誌，狀態列的箭頭才不會點了沒反應。
+                // 有異常就先篩出異常書源；已經篩著、校驗中（含還沒停好）或
+                // 全部可用時打開校驗詳情，狀態列的箭頭才不會點了沒反應。
+                final abnormal = SourceManagerProvider.groupFilter(
+                  abnormalSourceGroupTag,
+                );
                 if (shape.phase == null &&
                     !shape.paused &&
-                    shape.affectedCount > 0) {
-                  provider.setFilterGroup(
-                    SourceManagerProvider.groupFilter(abnormalSourceGroupTag),
-                  );
+                    shape.affectedCount > 0 &&
+                    provider.filterGroup != abnormal) {
+                  provider.setFilterGroup(abnormal);
                 } else {
                   SourceManagerDialogs.showCheckLog(context, provider);
                 }

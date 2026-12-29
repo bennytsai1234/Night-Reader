@@ -19,6 +19,7 @@ import 'package:night_reader/core/network/request_log.dart';
 import 'package:night_reader/core/network/secret_text.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/source_check/source_check_isolate.dart';
+import 'package:night_reader/core/source_check/source_check_verdict.dart';
 import 'package:night_reader/core/source_check/source_checker.dart';
 import 'package:night_reader/core/source/source_interaction.dart';
 
@@ -1896,6 +1897,7 @@ void main() {
 
     final down = <String, Object>{
       '逾時': TimeoutException('太慢'),
+      '斷線': const HttpException('Connection closed while receiving data'),
       '回錯誤': status(403),
       '被擋': SiteBlockedException(),
       '網域查不到': Exception("Failed host lookup: 'list.example'"),
@@ -1917,8 +1919,10 @@ void main() {
         expect(result.discoveryUnreachable, isTrue);
         // 結果從書源 worker 傳回來也帶著。
         expect(
-          SourceCheckIsolateResult.fromMap(result.toMap()).discoveryUnreachable,
-          isTrue,
+          SourceCheckIsolateResult.fromMap(result.toMap()).discoveryOutage,
+          name == '逾時' || name == '斷線'
+              ? DiscoveryOutage.passing
+              : DiscoveryOutage.refused,
         );
       });
     }
