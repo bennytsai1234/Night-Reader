@@ -186,15 +186,15 @@ class BookStorageService {
   /// 目錄、正文與下載任務一起刪掉。開著的書（[BooksInUse]）不動。開 App
   /// 的進場播完、還原備份之後各跑一次。
   Future<void> discardUnshelvedBooks() async {
+    // 先讀佇列再讀書架：讀的途中加入書架並排入下載的書，兩邊都看得到。
+    final tasks = await _downloadDao?.getAll() ?? const <DownloadTask>[];
     final shelf = {
       for (final book in await _bookDao.getInBookshelf()) book.bookUrl,
     };
-    for (final task in await _downloadDao?.getAll() ?? const <DownloadTask>[]) {
-      if (shelf.contains(task.bookUrl) ||
-          BooksInUse.bookUrls.contains(task.bookUrl)) {
-        continue;
+    for (final task in tasks) {
+      if (!shelf.contains(task.bookUrl)) {
+        await _retireOrphanDownload(task.bookUrl);
       }
-      await _retireDownload(task.bookUrl);
     }
     await _removals.retry();
     void Function()? done;
@@ -233,12 +233,35 @@ class BookStorageService {
     }
   }
 
-  /// 下載服務在跑時連同它記在記憶體裡的任務一起退掉。
-  Future<void> _retireDownload(String bookUrl) async {
-    if (_downloadService != null) {
-      await _downloadService.retireBook(bookUrl);
-    } else {
-      await _downloadDao?.deleteByUrl(bookUrl);
+  /// 拿掉不屬於書架上任何一本書的下載任務，下載服務在跑時連同它記在記憶體
+  /// 裡的一起。等正在跑的那一輪停住要一段時間，這本書可能正好加入書架或被
+  /// 打開：停住之後在刪除的交易裡再看一次，還要用的就放行、照常下載。
+  Future<void> _retireOrphanDownload(String bookUrl) async {
+    if (BooksInUse.bookUrls.contains(bookUrl)) return;
+    final lease = await _downloadService?.quiesceForSourceSwitch(
+      Book(bookUrl: bookUrl),
+    );
+    var retired = false;
+    try {
+      retired = await _bookDao.appDatabase.transaction(() async {
+        final stored = await _bookDao.getByUrl(bookUrl);
+        if ((stored?.isInBookshelf ?? false) ||
+            BooksInUse.bookUrls.contains(bookUrl)) {
+          return false;
+        }
+        if (lease != null) {
+          await lease.retireInTransaction(_bookDao.appDatabase);
+        } else {
+          await _downloadDao?.deleteByUrl(bookUrl);
+        }
+        return true;
+      });
+    } finally {
+      if (retired) {
+        lease?.committed();
+      } else {
+        lease?.rolledBack();
+      }
     }
   }
 }
