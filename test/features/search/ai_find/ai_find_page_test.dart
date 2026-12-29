@@ -13,6 +13,7 @@ import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/core/ai_find/ai_find_avoid.dart';
 import 'package:night_reader/core/ai_find/ai_find_library.dart';
 import 'package:night_reader/core/ai_find/ai_find_prompt.dart';
+import 'package:night_reader/core/ai_find/ai_find_privacy.dart';
 import 'package:night_reader/core/ai_find/ai_find_session.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_log.dart';
@@ -911,6 +912,59 @@ void main() {
     await tester.tap(find.text('看過沒推薦'));
     await tester.pumpAndSettle();
     expect(find.text('誅仙'), findsNothing, reason: '再點一次收起');
+  });
+
+  testWidgets('連結含登入資料的書仍看得到推薦與理由，點擊不會開錯站', (tester) async {
+    const value = 'login-value-123';
+    final privacy = AiFindPrivacy({value});
+    final pick = _book('島上的末班車')..bookUrl = 'https://a.test/book?t=$value';
+    final passed = _book('窗邊的藍信封')..origin = 'https://b.test/?t=$value';
+    final record = AiFindRecord(
+      id: 'x',
+      description: '推理故事',
+      depth: 'normal',
+      createdAt: 0,
+      outcome: AiFindOutcome.found,
+      picks: privacy.picks([
+        (book: pick, reason: '解開全部線索'),
+        (book: _book('晚風'), reason: '完整結局'),
+      ]),
+      passed: privacy.picks([(book: passed, reason: '還在連載')]),
+    );
+    expect(record.picksJson, isNot(contains(value)));
+    expect(record.picks.map((p) => p.book.name), ['島上的末班車', '晚風']);
+    expect(record.passed.single.book.name, '窗邊的藍信封');
+    expect(pick.bookUrl, contains(value), reason: '不改到查詢中的書');
+    final opened = <String>[];
+    await show(
+      tester,
+      AiFindPage(
+        prefs: await prefs(),
+        record: AiFindRecord.fromJson(record.toJson()),
+        bookPage: (book) {
+          opened.add((book.book as SearchBook).name);
+          return const Scaffold();
+        },
+      ),
+    );
+    expect(find.text('解開全部線索'), findsOneWidget);
+    await tester.tap(find.text('島上的末班車'));
+    await tester.pumpAndSettle();
+    expect(find.text('這本書的連結已無法使用，請重新搜尋書名'), findsOneWidget);
+    expect(opened, isEmpty);
+    await tester.pump(AppNotice.duration);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('看過沒推薦'));
+    await tester.pumpAndSettle();
+    expect(find.text('還在連載'), findsOneWidget);
+    await tester.tap(find.text('窗邊的藍信封'));
+    await tester.pumpAndSettle();
+    expect(opened, isEmpty);
+    await tester.pump(AppNotice.duration);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('晚風'));
+    await tester.pumpAndSettle();
+    expect(opened, ['晚風']);
   });
 
   testWidgets('a recommended book opens its detail, back returns to the '

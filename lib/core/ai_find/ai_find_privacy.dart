@@ -35,12 +35,29 @@ class AiFindPrivacy {
     return result;
   }
 
+  /// 接續要能安全地請書源開書，報告只需保留讀者看到的資料。連結若含
+  /// 登入值，仍照原順序顯示書名和理由，不能拿改過的網址去開另一本。
+  SearchBook _reportBook(SearchBook book) {
+    final data = _card(book.toJson());
+    if (data != null) return SearchBook.fromJson(data);
+    String? masked(String? value) => value == null ? null : text(value);
+    return SearchBook(
+      bookUrl: '',
+      origin: '',
+      name: text(book.name),
+      author: masked(book.author),
+      kind: masked(book.kind),
+      type: book.type,
+      wordCount: masked(book.wordCount),
+      originName: masked(book.originName),
+    );
+  }
+
   List<AiFindPick> picks(List<AiFindPick> items) {
     if (_secrets.isEmpty) return items;
     return [
       for (final item in items)
-        if (_card(item.book.toJson()) case final data?)
-          (book: SearchBook.fromJson(data), reason: text(item.reason)),
+        (book: _reportBook(item.book), reason: text(item.reason)),
     ];
   }
 

@@ -858,18 +858,24 @@ class _AiFindPickRow extends StatelessWidget implements GroupedSkeletonItem {
   Widget build(BuildContext context) {
     final book = pick.book;
     return PressInk(
-      onTap: () => Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => bookPage(
-            AggregatedSearchBook(
-              book: book,
-              sources: book.sourceLabels.isNotEmpty
-                  ? book.sourceLabels
-                  : [book.originName ?? book.origin],
+      onTap: () {
+        if (book.bookUrl.isEmpty || book.origin.isEmpty) {
+          AppNotice.of(context).show('這本書的連結已無法使用，請重新搜尋書名');
+          return;
+        }
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => bookPage(
+              AggregatedSearchBook(
+                book: book,
+                sources: book.sourceLabels.isNotEmpty
+                    ? book.sourceLabels
+                    : [book.originName ?? book.origin],
+              ),
             ),
           ),
-        ),
-      ),
+        );
+      },
       child: Padding(
         padding: _padding,
         child: Row(
