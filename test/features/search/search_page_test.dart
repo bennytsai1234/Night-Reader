@@ -568,6 +568,47 @@ void main() {
     expect(find.text('2/2'), findsOneWidget);
   });
 
+  testWidgets('推入時紀錄分兩格建好，看得到的第一格就補滿畫面，畫面外的列等進場播完', (tester) async {
+    await tester.runAsync(() async {
+      final keywords = GetIt.instance<SearchKeywordDao>();
+      for (var i = 0; i < 40; i++) {
+        await keywords.saveKeyword('紀錄$i');
+      }
+      await SearchProvider.prefetchHistory();
+    });
+    final page = find.byType(SearchHistoryView, skipOffstage: false);
+    int built() => find
+        .descendant(
+          of: page,
+          matching: find.byType(GroupedRow, skipOffstage: false),
+          skipOffstage: false,
+        )
+        .evaluate()
+        .length;
+    double lowest() => tester
+        .renderObjectList<RenderBox>(
+          find.descendant(of: page, matching: find.byType(GroupedRow)),
+        )
+        .map((row) => row.localToGlobal(Offset(0, row.size.height)).dy)
+        .reduce((a, b) => a > b ? a : b);
+    await pushSearch(tester);
+
+    // 第一格新頁還藏著（Hero 量位置），只建頁面與前幾列。
+    await tester.pump();
+    final hidden = built();
+    // 露出來的第一格，畫面上的列都到齊。
+    await tester.pump(const Duration(milliseconds: 16));
+    final shown = built();
+    expect(hidden, lessThan(shown));
+    expect(lowest(), greaterThanOrEqualTo(600));
+
+    // 換頁途中不多建；播完才建畫面外的列。
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(built(), shown);
+    await tester.pumpAndSettle();
+    expect(built(), greaterThan(shown));
+  });
+
   testWidgets('紀錄很多時只建畫面附近的列，紀錄沒變時通知不重建，捲到底仍是完整的卡片', (tester) async {
     await tester.runAsync(() async {
       final keywords = GetIt.instance<SearchKeywordDao>();

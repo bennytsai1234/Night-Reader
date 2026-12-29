@@ -2,9 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:night_reader/core/models/search/ai_find_record.dart';
 import 'package:night_reader/core/models/search/search_keyword.dart';
 import 'package:night_reader/shared/layout/readable_width.dart';
+import 'package:night_reader/shared/navigation/app_page_transition.dart';
+import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
@@ -14,6 +18,18 @@ import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import '../ai_find/ai_find_page.dart';
 import '../search_provider.dart';
 import 'sliced_rows.dart';
+
+/// 頁面推入時紀錄清單建到哪。
+enum _HistoryEntrance {
+  /// 第一格，新頁還藏著：只建前幾列。
+  hidden,
+
+  /// 換頁中：建滿畫面，畫面外的列不建。
+  moving,
+
+  /// 播完或不是推入時掛上的：照一般清單，畫面外也先建幾列。
+  settled,
+}
 
 /// SearchHistoryView - 搜尋歷史顯示元件
 /// (對標 Legado SearchActivity 的輸入輔助區域 + HistoryKeyAdapter)
@@ -57,6 +73,42 @@ class _SearchHistoryViewState extends State<SearchHistoryView> {
   Widget? _list;
   List<Object>? _drawn;
 
+  /// 推入的第一格新頁還藏著（Hero 量位置），只建這麼多列；露出來的下一格
+  /// 補滿畫面。整頁與整個畫面的紀錄擠在同一格，點下去會慢一拍才動。
+  static const int _hiddenFrameRows = 6;
+
+  /// null 是還沒看過路由（第一次 [didChangeDependencies]）。
+  _HistoryEntrance? _entrance;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_entrance != null) return;
+    final route = pageRouteOf(context);
+    final hidden = route?.offstage ?? false;
+    if (!hidden && (route?.animation?.isCompleted ?? true)) {
+      _entrance = _HistoryEntrance.settled;
+      return;
+    }
+    _entrance = hidden ? _HistoryEntrance.hidden : _HistoryEntrance.moving;
+    if (hidden) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (_entrance == _HistoryEntrance.hidden) {
+          _enter(_HistoryEntrance.moving);
+        }
+      });
+    }
+    TransitionSettled.entered(context).then((_) async {
+      // 進場最後一格之後才建畫面外的列。
+      await SchedulerBinding.instance.endOfFrame;
+      _enter(_HistoryEntrance.settled);
+    });
+  }
+
+  void _enter(_HistoryEntrance entrance) {
+    if (mounted) setState(() => _entrance = entrance);
+  }
+
   @override
   Widget build(BuildContext context) {
     final padding = MediaQuery.paddingOf(context);
@@ -69,6 +121,7 @@ class _SearchHistoryViewState extends State<SearchHistoryView> {
     final icon = AppChrome.of(context).sectionText;
     final accent = Theme.of(context).colorScheme.primary;
     final drawn = [
+      _entrance!,
       insets,
       icon,
       accent,
@@ -80,21 +133,33 @@ class _SearchHistoryViewState extends State<SearchHistoryView> {
     if (list != null && widget.leading.isEmpty && listEquals(drawn, _drawn)) {
       return list;
     }
+    // 進場換階段時內容沒變：沿用同一批列，建好的不重建。
+    final rows =
+        list != null &&
+            widget.leading.isEmpty &&
+            _drawn != null &&
+            listEquals(drawn.sublist(1), _drawn!.sublist(1))
+        ? _rows
+        : _rows = _buildRows(icon: icon, accent: accent);
     // 上方有狀態列時每次照建：它的內容不在 [drawn] 裡。
     _drawn = widget.leading.isEmpty ? drawn : null;
-    return _list = _buildList(insets, icon: icon, accent: accent);
+    return _list = ListView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      padding: insets,
+      scrollCacheExtent: _entrance == _HistoryEntrance.settled
+          ? null
+          : const ScrollCacheExtent.pixels(0),
+      children: _entrance == _HistoryEntrance.hidden
+          ? rows.take(_hiddenFrameRows).toList()
+          : rows,
+    );
   }
 
-  Widget _buildList(
-    EdgeInsets padding, {
-    required Color icon,
-    required Color accent,
-  }) {
-    return ListView(
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      padding: padding,
-      // 紀錄可能上百筆：一列一項，只建畫面附近的列。
-      children: slicedRowsOf(
+  List<Widget> _rows = const [];
+
+  /// 紀錄可能上百筆：一列一項，清單只建畫面附近的列。
+  List<Widget> _buildRows({required Color icon, required Color accent}) =>
+      slicedRowsOf(
         GroupedListView.itemsOf([
           ...widget.leading,
           if (provider.pastFinds.isNotEmpty)
@@ -166,9 +231,7 @@ class _SearchHistoryViewState extends State<SearchHistoryView> {
               ),
             ),
         ]),
-      ),
-    );
-  }
+      );
 
   /// 長按一筆：直接刪，提示可「復原」（連使用次數與時間一起放回）。
   void _deleteKeyword(BuildContext context, SearchKeyword row) {
