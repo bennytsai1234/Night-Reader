@@ -14,6 +14,7 @@ import 'package:night_reader/features/explore/explore_provider.dart';
 import 'package:night_reader/features/source_manager/widgets/source_group_dialogs.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
@@ -112,14 +113,17 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('超長分組名稱在發現和分組成員頁首都能左右拖看全文', (tester) async {
+  testWidgets('選了分組寫在搜尋框、分組鈕用強調色；名稱太長時不縮成小字，成員頁首能拖看全文', (tester) async {
     tester.view
       ..physicalSize = const Size(393, 852)
       ..devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     const group = '每個星期五晚上更新的科幻小說與短篇故事精選';
     final item = source('light', '山海書屋', group: group);
-    final provider = await openPage(tester, [item]);
+    final provider = await openPage(tester, [
+      item,
+      source('short', '星河書屋', group: '科幻'),
+    ]);
     provider.setGroupFilter(group);
     await tester.pumpAndSettle();
     Future<void> checkTitle(String title) async {
@@ -144,7 +148,26 @@ void main() {
       );
     }
 
-    await checkTitle('發現・$group');
+    TextField field() => tester.widget<TextField>(find.byType(TextField).first);
+    GlassIconButton groupButton() => tester.widget<GlassIconButton>(
+      find.ancestor(
+        of: find.byTooltip('分組'),
+        matching: find.byType(GlassIconButton),
+      ),
+    );
+    final primary = Theme.of(tester.element(find.byType(ExplorePage)))
+        .colorScheme
+        .primary;
+    expect(field().decoration!.hintText, '搜尋書源');
+    expect(groupButton().color, primary);
+    provider.setGroupFilter('科幻');
+    await tester.pumpAndSettle();
+    expect(field().decoration!.hintText, '在「科幻」搜尋');
+    expect(field().decoration!.hintStyle!.fontSize, field().style!.fontSize);
+    provider.setGroupFilter(null);
+    await tester.pumpAndSettle();
+    expect(field().decoration!.hintText, '搜尋書源');
+    expect(groupButton().color, isNull);
     final selection = showSourceGroupMemberPicker(
       tester.element(find.byType(ExplorePage)),
       actionLabel: '加入分組',

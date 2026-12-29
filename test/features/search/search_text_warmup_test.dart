@@ -49,8 +49,8 @@ void main() {
       frames++;
     }
     expect(done(), isTrue);
-    // 膠囊與提示字五段、紀錄十四列，不管紀錄有幾筆。
-    expect(frames, inInclusiveRange(19, 24));
+    // 膠囊與提示字三段、紀錄十四列，不管紀錄有幾筆。
+    expect(frames, inInclusiveRange(17, 22));
     expect(tester.binding.hasScheduledFrame, isFalse);
     expect(tester.takeException(), isNull);
   });

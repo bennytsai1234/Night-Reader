@@ -142,6 +142,9 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
   /// Scaffold 內容區的系統內距（含玻璃頁首）。
   EdgeInsets _bodyPadding = EdgeInsets.zero;
 
+  /// 清單頂端每一條狀態列上方的留白（見 [SearchHistoryView.leadingSlop]）。
+  static const double _panelSlop = SearchHistoryView.leadingSlop;
+
   late final SearchProvider _provider;
 
   /// 畫面上的結果。新的一批先排隊，等畫面上的淡入與位移都播完才換上
@@ -401,7 +404,7 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
     super.dispose();
   }
 
-  /// 沒有字（或只有空白）不搜：「搜尋」鈕這時是灰的，鍵盤的搜尋鍵也不送出。
+  /// 沒有字（或只有空白）時鍵盤的搜尋鍵不送出。
   void _onSearch(String value) {
     if (value.trim().isNotEmpty) {
       FocusScope.of(context, createDependency: false).unfocus();
@@ -422,25 +425,16 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
     );
   }
 
-  /// 頁首整塊快取起來：結果批次換上時頁面會重建，頁首裡只有膠囊那一排自己
-  /// 跟著變（[SearchAppBar] 是同一個實例）；字級改了、膠囊變高時才換一份。
-  SearchAppBar? _cachedAppBar;
-
-  SearchAppBar _appBarOf(BuildContext context) {
-    final capsuleHeight = GlassCapsule.heightOf(context);
-    final cached = _cachedAppBar;
-    if (cached != null && cached.capsuleHeight == capsuleHeight) return cached;
-    return _cachedAppBar = SearchAppBar(
-      provider: _provider,
-      controller: _controller,
-      focusNode: _inputFocus,
-      onSearch: _onSearch,
-      onScopePressed: _openScopeSheet,
-      onBack: _onBack,
-      onAiFind: _onAiFind,
-      capsuleHeight: capsuleHeight,
-    );
-  }
+  /// 頁首只建一份：結果批次換上時頁面會重建，頁首裡只有搜尋框自己跟著變。
+  late final _appBar = SearchAppBar(
+    provider: _provider,
+    controller: _controller,
+    focusNode: _inputFocus,
+    onSearch: _onSearch,
+    onScopePressed: _openScopeSheet,
+    onBack: _onBack,
+    onAiFind: _onAiFind,
+  );
 
   void _openScopeSheet() {
     final provider = context.read<SearchProvider>();
@@ -465,7 +459,7 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
     return Scaffold(
       extendBodyBehindAppBar: true,
       backgroundColor: AppChrome.of(context).groupedBackground,
-      appBar: _appBarOf(context),
+      appBar: _appBar,
       // 內距要從 Scaffold 內取得：延伸到頁首下方時 top 才包含頁首高度。
       body: Builder(
         builder: (bodyContext) {
@@ -486,20 +480,23 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
                 top: padding.top - 2,
                 left: 0,
                 right: 0,
-                // 搜尋結束時停在最後的進度淡出，不在一幀內消失。
-                child: ListenableBuilder(
-                  listenable: provider.progressUpdates,
-                  builder: (context, _) => _FadeSwap(
-                    child: provider.stage.unfinished
-                        ? KeyedSubtree(
-                            key: const ValueKey('progress'),
-                            child: LinearProgressIndicator(
-                              value: provider.progress,
-                              minHeight: 2,
-                              backgroundColor: Colors.transparent,
-                            ),
-                          )
-                        : const SizedBox(width: double.infinity, height: 2),
+                // 搜尋結束時停在最後的進度淡出，不在一幀內消失。不接點擊：下面
+                // 那一列的動作往上補的點擊範圍經過這裡。
+                child: IgnorePointer(
+                  child: ListenableBuilder(
+                    listenable: provider.progressUpdates,
+                    builder: (context, _) => _FadeSwap(
+                      child: provider.stage.unfinished
+                          ? KeyedSubtree(
+                              key: const ValueKey('progress'),
+                              child: LinearProgressIndicator(
+                                value: provider.progress,
+                                minHeight: 2,
+                                backgroundColor: Colors.transparent,
+                              ),
+                            )
+                          : const SizedBox(width: double.infinity, height: 2),
+                    ),
                   ),
                 ),
               ),
@@ -579,13 +576,17 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
       );
     }
     final padding = _bodyPadding;
+    final panels = _buildPanels(provider);
     return Padding(
       padding:
-          EdgeInsets.only(top: padding.top, bottom: padding.bottom) +
+          EdgeInsets.only(
+            top: padding.top - (panels.isEmpty ? 0 : _panelSlop),
+            bottom: padding.bottom,
+          ) +
           ReadableWidth.insetOf(context),
       child: Column(
         children: [
-          ..._buildPanels(provider),
+          ...panels,
           Expanded(child: state),
         ],
       ),
@@ -617,7 +618,7 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
     );
     if (provider.lastSearchKey.isNotEmpty && provider.totalSources == 0) {
       final scoped = !provider.searchScope.isAll;
-      // 照類別搜時（頁首有類別膠囊）寫出是哪一類的書源。
+      // 照類別搜時寫出是哪一類的書源。
       final sources = provider.kinds.length > 1
           ? provider.kind.sourceLabel
           : '書源';
@@ -685,15 +686,12 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         AppGrouped.margin,
-        AppSpacing.sm,
+        _panelSlop,
         AppGrouped.margin,
         AppSpacing.xs,
       ),
       child: HitSlop(
-        inflate: const EdgeInsets.only(
-          top: AppSpacing.sm,
-          bottom: AppSpacing.xs,
-        ),
+        inflate: const EdgeInsets.only(top: _panelSlop, bottom: AppSpacing.xs),
         child: DecoratedBox(
           decoration: BoxDecoration(
             color: chrome.groupedSurface,
@@ -760,13 +758,13 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
   Widget _buildStatusSlot(BuildContext context, SearchProvider p) => Padding(
     padding: const EdgeInsets.fromLTRB(
       AppGrouped.margin,
-      AppSpacing.sm,
+      _panelSlop,
       AppGrouped.margin,
       AppSpacing.xs,
     ),
     // 進度與結果共用上下的留白。從留白起手橫滑也交給膠囊的捲動列。
     child: HitSlop(
-      inflate: const EdgeInsets.only(top: AppSpacing.sm, bottom: AppSpacing.xs),
+      inflate: const EdgeInsets.only(top: _panelSlop, bottom: AppSpacing.xs),
       child: _FadeSwap(
         alignment: AlignmentDirectional.centerStart,
         child: p.stage.unfinished
@@ -1087,7 +1085,8 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding:
             EdgeInsets.only(
-              top: padding.top,
+              // 面板一條都沒有時它自己補回這一段（[_ResultPanels]）。
+              top: padding.top - _panelSlop,
               bottom: padding.bottom + AppSpacing.xl,
             ) +
             ReadableWidth.insetOf(context),
@@ -1180,11 +1179,16 @@ class _ResultPanels extends StatelessWidget {
     return Selector<SearchProvider, _PanelState>(
       selector: (_, provider) => select(provider),
       shouldRebuild: (before, after) => before != after,
-      builder: (context, _, _) => Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: buildPanels(provider),
-      ),
+      builder: (context, _, _) {
+        final panels = buildPanels(provider);
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: panels.isEmpty
+              ? const [SizedBox(height: SearchHistoryView.leadingSlop)]
+              : panels,
+        );
+      },
     );
   }
 }

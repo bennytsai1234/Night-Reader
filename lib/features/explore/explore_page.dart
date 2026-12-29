@@ -302,7 +302,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
   /// 直接展開下一個書源時，上方被收合的書源；它這一幀立即收合，不播動畫。
   String? _snapCollapseUrl;
 
-  /// Scaffold 已把搜尋列計入頁首高度，清單、骨架與空狀態共用同一份內距。
+  /// Scaffold 已把頁首高度算進內距，清單、骨架與空狀態共用同一份內距。
   EdgeInsets _bodyPadding = EdgeInsets.zero;
 
   /// 監聽的 provider 與上次列的類別：類別一換（從類型鈕，或書源變動跟著
@@ -403,9 +403,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
       extendBodyBehindAppBar: true,
       backgroundColor: AppChrome.of(context).groupedBackground,
       appBar: PreferredSize(
-        preferredSize: GlassNavHeader(
-          bottomHeight: SearchField.heightOf(context),
-        ).preferredSize,
+        preferredSize: const GlassNavHeader().preferredSize,
         child: HeldWhileHidden<_HeaderState>(
           listenable: provider,
           select: () => _headerStateOf(provider),
@@ -440,7 +438,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
     );
   }
 
-  /// 頁首和書架一樣是「圓鈕＋置中標題」，搜尋框固定在附加列。
+  /// 頁首一行：分組、搜尋框、類型。底部的島已經寫著在哪一頁，不另外放標題。
   Widget _buildHeader(
     BuildContext context,
     ExploreProvider provider,
@@ -448,19 +446,14 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
   ) {
     final (:enabled, :selectedGroup, :kind, :kinds) = state;
     return GlassNavHeader(
-      morph: true,
-      title: selectedGroup == null ? '發現' : null,
-      titleWidget: selectedGroup == null
-          ? null
-          : NavHeaderTitle(
-              "${context.ui('發現')}・$selectedGroup",
-              key: ValueKey('發現・$selectedGroup'),
-              translate: false,
-            ),
       backgroundColor: AppChrome.of(context).groupedBackground,
       leading: GlassIconButton(
         icon: Icons.filter_list_rounded,
         tooltip: '分組',
+        // 選了分組：清單只列這一組，用強調色標出來。
+        color: selectedGroup == null
+            ? null
+            : Theme.of(context).colorScheme.primary,
         onPressed: enabled
             ? () => showExploreSourceGroupsSheet(context, provider)
             : null,
@@ -484,16 +477,17 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
           onSelected: provider.setKind,
         ),
       ],
-      bottom: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: AppGrouped.margin),
-        child: SearchField(
-          controller: _searchController,
-          hintText: '搜尋書源名稱或分組',
-          enabled: enabled,
-          onChanged: provider.setSearchQuery,
-        ),
+      search: SearchField(
+        controller: _searchController,
+        // 分組名稱照原文，前後的字照介面語言（ADR 0066）。
+        hintText: selectedGroup == null
+            ? context.ui('搜尋書源')
+            : "${context.ui('在')}「$selectedGroup」${context.ui('搜尋')}",
+        shortHintText: context.ui('搜尋書源'),
+        translateHint: false,
+        enabled: enabled,
+        onChanged: provider.setSearchQuery,
       ),
-      bottomHeight: SearchField.heightOf(context),
     );
   }
 

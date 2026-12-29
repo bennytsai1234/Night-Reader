@@ -17,8 +17,8 @@ abstract final class SearchTextWarmup {
   /// 第一個畫面放得下幾列紀錄。
   static const int _rows = 14;
 
-  /// 頁首膠囊的字（還沒選範圍、沒有字、沒在搜尋的樣子）。
-  static const List<String> _capsules = ['小說', '全部', '精準', '搜尋'];
+  /// 搜尋框裡的提示字，與窄手機上換成的那一句。
+  static const List<String> _hints = ['搜尋書名或作者', '書名或作者'];
 
   /// [finds] 是過去的找書，[keywords] 是搜尋紀錄，照搜尋頁的順序。
   static Future<void> run({
@@ -44,15 +44,16 @@ abstract final class SearchTextWarmup {
         ),
     ].take(_rows);
     final work = <void Function(BuildContext context)>[
-      for (final label in _capsules)
-        (context) => GlassCapsule.measuredLabelWidth(context, label),
-      (context) => GroupedItemShape.textSize(
-        context,
-        '搜尋書名或作者',
-        style: AppTextStyles.bodyBase.copyWith(height: 1.25),
-        maxWidth: double.infinity,
-        maxLines: 1,
-      ),
+      (context) => GlassCapsule.measuredLabelWidth(context, '小說'),
+      for (final hint in _hints)
+        (context) => GroupedItemShape.textSize(
+          context,
+          hint,
+          style: Theme.of(context).textTheme.bodyLarge!
+              .merge(AppTextStyles.bodyBase.copyWith(height: 1.25)),
+          maxWidth: double.infinity,
+          maxLines: 1,
+        ),
       for (final row in rows)
         (context) => row.skeletonShape(
           context,
