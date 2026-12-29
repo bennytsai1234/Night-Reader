@@ -477,6 +477,9 @@ class DownloadService extends DownloadBase
             totalCount: need.totalCount,
             revision: revision,
             removals: removals,
+            // 排進去之前讀者先重試或選了別段：不換掉那一筆，等它結束再補。
+            onKept: (kept) => _keepAfterRun[kept] =
+                (_keepAfterRun[kept] ?? false) || hasNewChapters,
           );
           if (!queued && isTaskRetiring(bookUrl)) {
             _keepLater(bookUrl, hasNewChapters, removals);

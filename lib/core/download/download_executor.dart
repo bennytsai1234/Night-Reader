@@ -438,6 +438,10 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
       // 這一輪被停下（退役、書源改網址）的話，規劃好的結果不寫進任務；
       // 照取消收尾（下面的 catch 不把取消記成失敗）。
       if (cancelToken.cancelError case final cancelled?) throw cancelled;
+      if (!ownsRun(task, cancelToken)) {
+        stoppedEarly = true;
+        return;
+      }
       // 進度是範圍裡每一章各算一次：已經有正文的直接算完成。總數照這次
       // 換算的範圍：排進來時可能還沒有目錄，排隊期間目錄也可能多了章節。
       // 只改還在的那一列：這一輪抓目錄時被讀者從佇列刪掉的，不寫回來。
@@ -512,7 +516,7 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
             }
             // 結果回來前這一輪已被停下：放行後整輪重來，這章不算成功也不算
             // 失敗（正文若已存好，下一輪規劃時會算成已下載）。
-            if (cancelToken.isCancelled) return;
+            if (!ownsRun(task, cancelToken)) return;
             if (result.failure case final failure?) {
               task.errorCount++;
               consecutiveFailures++;
@@ -552,7 +556,7 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
 
       // 被停下的一輪（最後一批章節已送出、迴圈照常走完時也一樣）不結算：
       // 狀態留給停下它的那一方（退役刪掉任務、書源改網址放行後排回去）。
-      if (!stoppedEarly && !cancelToken.isCancelled && task.isDownloading) {
+      if (!stoppedEarly && ownsRun(task, cancelToken) && task.isDownloading) {
         if (progressError case final error?) throw error;
         task.status = task.errorCount > 0
             ? DownloadTask.statusFailed
@@ -570,7 +574,7 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
           stackTrace: stack,
         );
       }
-      if (!cancelToken.isCancelled &&
+      if (ownsRun(task, cancelToken) &&
           (task.isDownloading || task.isCompleted || task.isFailed)) {
         // 規劃時（找書、找書源、抓目錄）的失敗在書源 isolate 已經判斷好。這時
         // 失敗的是整個任務，不是上一輪記的那幾章。
