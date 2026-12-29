@@ -116,7 +116,7 @@ class CrashHandler {
     final body = StringBuffer()
       ..writeln('=== Error Info ===')
       ..writeln('Crash Time: ${DateFormat('yyyy-MM-dd HH:mm:ss').format(now)}')
-      ..writeln('Error: $error');
+      ..writeln('Error: ${CrashTrail.withoutWrittenValues(error)}');
     if (stack != null) {
       body
         ..writeln('\n=== StackTrace ===')

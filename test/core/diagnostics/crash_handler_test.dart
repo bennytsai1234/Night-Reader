@@ -112,6 +112,19 @@ void main() {
     expect(read, contains('HttpException'));
   });
 
+  test('a crash log leaves out the values a failed save carried', () async {
+    await CrashHandler.saveLogForTesting(
+      'SqliteException(8): attempt to write a readonly database\n'
+      '  Causing statement: UPDATE "highlights" SET "note" = ?, '
+      'parameters: 合成草稿',
+    );
+
+    final logs = (await CrashHandler.readLogs()).join();
+    expect(logs, contains('UPDATE "highlights"'));
+    expect(logs, isNot(contains('合成草稿')));
+    expect(logs, contains('最近的動作與錯誤'));
+  });
+
   test('a newline right after the chunk limit stays with that chunk', () {
     final text = '${'a' * 10}\n${'b' * 3}';
     final chunks = CrashHandler.logChunks(text, maxChars: 10);
