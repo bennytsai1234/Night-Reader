@@ -119,8 +119,12 @@ void main() {
     await openReaderAdvanced(tester);
     await rest(tester);
     await tester.tap(find.text('重新分段'));
-    await rest(tester);
-    expect(find.text('已打開重新分段'), findsOneWidget);
+    // 寫資料庫、重載正文要真實時間，機器忙時比假時鐘慢。
+    final done = find.text('已打開重新分段');
+    for (var i = 0; i < 200 && done.evaluate().isEmpty; i++) {
+      await settleRound(tester, i);
+    }
+    expect(done, findsOneWidget);
     expect(sheet, findsNothing);
     expect(readerMenuAt(0), isTrue);
     await openMenuAgain(tester);

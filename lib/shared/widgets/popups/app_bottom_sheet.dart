@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
@@ -235,10 +236,40 @@ class _HeaderTrailing extends StatelessWidget {
     child: LayoutBuilder(
       builder: (context, box) => ConstrainedBox(
         constraints: BoxConstraints(maxWidth: box.maxWidth / 3),
-        child: FittedBox(fit: BoxFit.scaleDown, child: child),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: _TrimTapMargin(child: child),
+        ),
       ),
     ),
   );
+}
+
+/// 右緣量到看得到的地方為止，不算按鈕四周的點擊範圍：縮小時那一圈跟著縮，
+/// 算進去右緣就對不上卡片。點擊範圍由外面補回來。
+class _TrimTapMargin extends SingleChildRenderObjectWidget {
+  const _TrimTapMargin({required Widget super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderTrimTapMargin();
+}
+
+class _RenderTrimTapMargin extends RenderShiftedBox {
+  _RenderTrimTapMargin() : super(null);
+
+  Size _sizeFor(Size child, BoxConstraints constraints) => constraints
+      .constrain(Size(child.width - SheetHeader._tapMargin, child.height));
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) =>
+      _sizeFor(child!.getDryLayout(constraints), constraints);
+
+  @override
+  void performLayout() {
+    child!.layout(constraints, parentUsesSize: true);
+    size = _sizeFor(child!.size, constraints);
+  }
 }
 
 /// 底部面板的頁首：把手、置中標題、兩側各一顆鈕，全部的面板共用。
@@ -263,10 +294,13 @@ class SheetHeader extends StatelessWidget {
   static const double _handleWidth = 36;
   static const double _handleHeight = 5;
 
-  /// 頁首左右的留白：按鈕的觸控範圍是 44、看得到的圓是 32，往外讓 6，
-  /// 看得到的邊才和底下的卡片切齊。
-  static const double _inset =
-      AppGrouped.margin - (AppGlass.buttonSize - PanelButtons.size) / 2;
+  /// 按鈕的觸控範圍是 44、看得到的圓是 32，四周各多出來的那一圈。
+  static const double _tapMargin =
+      (AppGlass.buttonSize - PanelButtons.size) / 2;
+
+  /// 頁首左邊的留白：扣掉那一圈，看得到的邊才和底下的卡片切齊。右邊的鈕可能
+  /// 縮小，另外量（[_HeaderTrailing]）。
+  static const double _inset = AppGrouped.margin - _tapMargin;
 
   @override
   Widget build(BuildContext context) {
@@ -324,10 +358,13 @@ class SheetHeader extends StatelessWidget {
               trailing: leading != null && trailing == null
                   ? null
                   : Padding(
-                      padding: const EdgeInsets.only(right: _inset),
-                      child: Center(
-                        widthFactor: 1,
-                        child: _HeaderTrailing(child: trailing ?? close),
+                      padding: const EdgeInsets.only(right: AppGrouped.margin),
+                      child: HitSlop(
+                        inflate: const EdgeInsets.only(right: _tapMargin),
+                        child: Center(
+                          widthFactor: 1,
+                          child: _HeaderTrailing(child: trailing ?? close),
+                        ),
                       ),
                     ),
             ),
