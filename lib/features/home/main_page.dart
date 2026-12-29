@@ -21,6 +21,7 @@ import 'package:night_reader/features/about/update_check_runner.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/features/explore/explore_page.dart';
 import 'package:night_reader/features/explore/explore_provider.dart';
+import 'package:night_reader/features/home/tab_scrub.dart';
 import 'package:night_reader/features/search/search_page.dart';
 import 'package:night_reader/features/settings/settings_page.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
@@ -34,6 +35,7 @@ import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/theme_when_shown.dart';
 import 'package:night_reader/shared/widgets/glass/floating_tab_bar.dart';
+import 'package:night_reader/shared/widgets/glass/lens_motion.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/skeleton/launch_entrance.dart';
 
@@ -42,6 +44,10 @@ Color _groupedBackground(BuildContext context) =>
 
 Future<void> _exploreSourcesRead(BuildContext context) =>
     context.read<ExploreProvider>().firstSources;
+
+/// 「我的」都是固定的入口列，沒有資料要等。拖著切換第一次經過它時頁面正在
+/// 移動，整頁不能到那時才建（ADR 0037 策略四）。
+Future<void> _nothingToRead(BuildContext context) async {}
 
 void _exploreInView(BuildContext context, bool inView) =>
     context.read<ExploreProvider>().inView = inView;
@@ -66,13 +72,10 @@ const List<MainDestination> _defaultDestinations = [
     page: SettingsPage(),
     // 「我的」是 GroupedListView，底色是分組底色。
     background: _groupedBackground,
-    // 沒有要等的資料，進場播完、畫面靜止就建。
     prebuild: _nothingToRead,
     scrollsToTopWhenLeft: true,
   ),
 ];
-
-Future<void> _nothingToRead(BuildContext context) async {}
 
 class MainPage extends StatefulWidget {
   const MainPage({
@@ -111,6 +114,9 @@ class _SwitchScene extends ChangeNotifier {
   /// 換頁停在起點、準備新分頁中（[AppTransitionSwitch.held]）。
   bool held = false;
 
+  /// 手指按著切換島拖著切換；分頁這時不接別根手指。
+  bool scrubbed = false;
+
   /// 每一趟換頁給不同的值（[AppTransitionSwitch.trip]）。
   int trip = 0;
 
@@ -142,6 +148,12 @@ class _SwitchScene extends ChangeNotifier {
   void hold(bool value) {
     if (held == value) return;
     held = value;
+    notifyListeners();
+  }
+
+  void scrub(bool value) {
+    if (scrubbed == value) return;
+    scrubbed = value;
     notifyListeners();
   }
 
@@ -182,7 +194,7 @@ class _SwitchLayer extends StatelessWidget {
     builder: (context, incoming) {
       final outgoing = scene.outgoing;
       return _IgnoreTouch(
-        ignoring: outgoing != null,
+        ignoring: outgoing != null || scene.scrubbed,
         child: RepaintBoundary(
           key: boundaryKey,
           child: AppTransitionSwitch(
@@ -205,7 +217,7 @@ class _SwitchLayer extends StatelessWidget {
   );
 }
 
-/// 換頁中擋掉分頁的觸控，但不碰讀屏樹：換頁開始與播完時翻動
+/// 換頁與拖著切換時擋掉分頁的觸控，但不碰讀屏樹：換頁開始與播完時翻動
 /// [IgnorePointer] 會讓整頁的讀屏資料重算（收尾那一幀多出 1–2ms）。
 /// 換頁中舊頁快照已包在 [ExcludeSemantics] 裡，讀屏直接讀新分頁。
 class _IgnoreTouch extends SingleChildRenderObjectWidget {
@@ -265,8 +277,8 @@ class _MainPageState extends State<MainPage>
     });
   final _SwitchScene _scene = _SwitchScene();
 
-  /// 換頁中頁面直接到位，分頁列的膠囊照 [_currentIndex] 用彈簧滑過去（見
-  /// [FloatingTabBar.direct]）。收尾時只改值、不通知：分頁列不必跟著重建。
+  /// 換頁中與拖著切換時，分頁列的膠囊不跟頁面的捲動位置，照 [_currentIndex]
+  /// 用彈簧滑過去（見 [FloatingTabBar.direct]）。
   final ValueNotifier<bool> _tabBarDirect = ValueNotifier(false);
   _Follow _follow = _Follow.none;
   final PredictiveBackTracker _back = PredictiveBackTracker();
@@ -289,6 +301,13 @@ class _MainPageState extends State<MainPage>
     for (var i = 0; i < _destinations.length; i++)
       if (_destinations[i].scrollsToTopWhenLeft) i: ScrollController(),
   };
+
+  @override
+  void deactivate() {
+    // 分頁卸下時那段捲動會收掉，這時不再收尾。
+    _scrub = null;
+    super.deactivate();
+  }
 
   @override
   void dispose() {
@@ -408,8 +427,9 @@ class _MainPageState extends State<MainPage>
           controller: _pageController,
           physics: hidden ? const NeverScrollableScrollPhysics() : null,
           onPageChanged: (idx) {
-            // 預先建分頁時頁面借去那一頁一幀，目前的分頁沒有換。
-            if (_prebuilding != null) return;
+            // 預先建分頁時頁面借去那一頁一幀，目前的分頁沒有換；拖著切換時
+            // 放手才算選了分頁。
+            if (_prebuilding != null || _scrub != null) return;
             _selection.value = idx;
           },
           children: List.generate(_destinations.length, (index) {
@@ -547,7 +567,8 @@ class _MainPageState extends State<MainPage>
               }
               _switchTo(index);
             },
-            onSelect: _switchTo,
+            onDrag: _onTabDrag,
+            onDrop: _onTabDrop,
           ),
         ),
       ),
@@ -582,7 +603,11 @@ class _MainPageState extends State<MainPage>
   /// 換頁中又點了別的分頁時，從畫面現在的樣子接著換過去（[_retarget]），
   /// 不等這段播完、也不跳到這段的終點。跟著返回手勢時照舊記下最後要去的
   /// 分頁，手勢結束再換（[_finishSwitch]）。
+  ///
+  /// 手指正按著島拖著切換時不換，由放手決定停在哪（[_onTabDrop]）；放手後頁面
+  /// 還在滑時，從當下的樣子換過去。
   void _switchTo(int index) {
+    if (_lens != null) return;
     if (index != _currentIndex) _exitNotice?.close();
     if (_follow != _Follow.none) {
       _queuedIndex = index == _currentIndex ? null : index;
@@ -594,10 +619,96 @@ class _MainPageState extends State<MainPage>
     }
     _endSwitch();
     if (!_beginSwitch(index)) {
+      _tabBarDirect.value = false;
       _pageController.jumpToPage(index);
       return;
     }
     _startSwitch();
+  }
+
+  /// 手指按著島拖著切換時膠囊在第幾個分頁；沒在拖是 null。
+  double? _lens;
+
+  /// 跟著膠囊走的頁面；放手後一直到停妥。
+  TabScrub? _scrub;
+
+  /// 按住島拖著切換：頁面跟著膠囊連續走，不播換頁動畫。換頁還在播或跟著返回
+  /// 手勢時先等它走完，再從那個分頁接上（[_endSwitch]）。系統關閉動畫時，
+  /// 膠囊跨過中線就直接換。
+  void _onTabDrag(double lens) {
+    if (_lens == null) _queuedIndex = null;
+    _lens = lens;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      final index = LensMotion.cellAt(lens, from: _currentIndex);
+      if (index != _currentIndex) _jumpToTab(index);
+      return;
+    }
+    if (_scene.outgoing != null || _follow != _Follow.none) return;
+    _followLens(lens);
+  }
+
+  void _followLens(double lens) {
+    final scrub = _scrub ?? _startScrub();
+    if (scrub == null) return;
+    // 放手後頁面還在滑就又按住時，也要重新擋掉別根手指。
+    _scene.scrub(true);
+    scrub.follow(lens);
+  }
+
+  /// 拖著切換放手，停在 [index]。
+  void _onTabDrop(int index) {
+    _lens = null;
+    final scrub = _scrub;
+    if (scrub == null) {
+      if (MediaQuery.disableAnimationsOf(context)) {
+        _jumpToTab(index);
+      } else if (_scene.outgoing != null) {
+        // 換頁還沒播完就放手：照點分頁接著換過去。
+        _switchTo(index);
+      }
+      return;
+    }
+    if (index != _currentIndex) _exitNotice?.close();
+    _scene.scrub(false);
+    _selection.value = index;
+    scrub.settle(index);
+  }
+
+  void _jumpToTab(int index) {
+    if (_pagePosition() != index) _pageController.jumpToPage(index);
+  }
+
+  TabScrub? _startScrub() {
+    if (_tabBarHidden.value || !_pageController.hasClients) return null;
+    final position = _pageController.position;
+    if (position is! ScrollPositionWithSingleContext) return null;
+    final scrub = TabScrub(
+      position,
+      vsync: this,
+      page: _pagePosition(),
+      viewport: () => _pageController.position.viewportDimension,
+      onSettled: () {
+        final settled = _currentIndex;
+        _scrub = null;
+        _visited.add(settled);
+        _tabBarDirect.value = false;
+        _pageController.jumpToPage(settled);
+      },
+      onInterrupted: _onScrubInterrupted,
+    );
+    _scrub = scrub;
+    _tabBarDirect.value = true;
+    position.beginActivity(scrub);
+    return scrub;
+  }
+
+  /// 頁面停妥前被手指接走：分頁照頁面的位置算，和左右滑一樣。
+  void _onScrubInterrupted() {
+    if (_scrub == null) return;
+    _scrub = null;
+    _scene.scrub(false);
+    _tabBarDirect.value = false;
+    _selection.value = _pagePosition().round();
   }
 
   /// 換頁的第一幀要拍快照、排新分頁（第一次來還要整頁建起來），常常很重；
@@ -783,6 +894,7 @@ class _MainPageState extends State<MainPage>
   bool _isStill() {
     final boundary = _pagesKey.currentContext?.findRenderObject();
     return _scene.outgoing == null &&
+        _scrub == null &&
         _follow == _Follow.none &&
         boundary is RenderRepaintBoundary &&
         boundary.hasSize &&
@@ -972,6 +1084,7 @@ class _MainPageState extends State<MainPage>
   /// 拍下換頁前的畫面、把分頁換到 [index]，交給 [AppTransitionSwitch]；
   /// 關閉動畫或還沒畫出來時不開始，回傳 false。
   bool _beginSwitch(int index, {bool follow = false}) {
+    _scrub = null;
     final boundary = _pagesKey.currentContext?.findRenderObject();
     if (MediaQuery.disableAnimationsOf(context) ||
         boundary is! RenderRepaintBoundary ||
@@ -1019,6 +1132,8 @@ class _MainPageState extends State<MainPage>
     _retireOutgoing(outgoing);
     // 跟著手勢時暫停的回頂，換頁結束後補做。
     _scrollLeftTabsToTop();
+    // 換頁途中就按住島了：頁面從這裡接上手指。
+    if (_lens case final lens?) _followLens(lens);
   }
 
   // ---------- 在其他分頁用 Android 手勢返回回書架 ----------
@@ -1033,6 +1148,7 @@ class _MainPageState extends State<MainPage>
         _currentIndex == 0 ||
         _tabBarHidden.value ||
         _scene.outgoing != null ||
+        _lens != null ||
         // 用 pageRouteOf 不用 ModalRoute.isCurrentOf：後者會讓主頁從第一次
         // 返回手勢起依賴路由狀態，之後每次推入、返回都整頁重建（ADR 0018）。
         !(pageRouteOf(context)?.isCurrent ?? true)) {

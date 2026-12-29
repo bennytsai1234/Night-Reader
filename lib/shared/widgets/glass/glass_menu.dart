@@ -55,8 +55,8 @@ class GlassMenuItem<T> extends GlassMenuEntry<T> {
   final String? subtitle;
   final bool destructive;
 
-  /// 切換類選項給 true 或 false，一般項目不給（null）。
-  /// 有捷徑列的選單把勾號放在字後，其餘選單保留左側勾號欄。
+  /// 切換類選項給 true 或 false，一般項目不給（null）。勾號接在字後面；
+  /// 單選（不是 [toggle]）選中的那一項字同時加粗。
   final bool? checked;
   final bool enabled;
 
@@ -461,6 +461,9 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
     );
   }
 
+  /// 「›」右側的空白比一般圖示多出的量。
+  static const double _chevronShift = 5;
+
   static Rect _snapToPixels(Rect rect, double devicePixelRatio) {
     double snap(double v) =>
         (v * devicePixelRatio).roundToDouble() / devicePixelRatio;
@@ -493,12 +496,6 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
     final danger = Theme.of(context).brightness == Brightness.dark
         ? AppPalette.rustDark
         : AppPalette.rust;
-    final hasShortcuts = route.entries.any(
-      (e) => e is GlassMenuItem<T> && e.shortcuts != null,
-    );
-    final hasChecks =
-        !hasShortcuts &&
-        route.entries.any((e) => e is GlassMenuItem<T> && e.checked != null);
     final widgets = <Widget>[];
     GlassMenuEntry<T>? previous;
     for (final entry in route.entries) {
@@ -525,6 +522,7 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
           final color = entry.destructive && entry.enabled
               ? danger
               : scheme.onSurface;
+          final chosen = entry.checked == true && !entry.toggle;
           final label = DragOverflowText(
             child: UiText(
               entry.label,
@@ -533,16 +531,23 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
               style: AppTextStyles.bodyBase.copyWith(
                 height: 1.25,
                 color: color,
+                // 和捷徑列選中的那一個同一種粗。
+                fontWeight: chosen ? FontWeight.w700 : null,
               ),
             ),
           );
-          final check = entry.checked == true
-              ? Icon(Icons.check_rounded, size: 18, color: color)
-              : null;
+          final title = entry.checked == true
+              ? Row(
+                  children: [
+                    Flexible(child: label),
+                    const SizedBox(width: AppSpacing.sm),
+                    Icon(Icons.check_rounded, size: 18, color: color),
+                  ],
+                )
+              : label;
           widgets.add(
             // 讀屏要知道哪一項已勾選（單選群組或獨立的開關）、哪一項停用；
-            // 畫面上只靠勾號與透明度表示。沒有勾號的一般動作照按鈕念，
-            // 勾號欄（[hasChecks]）只管排版。
+            // 畫面上只靠勾號與透明度表示。沒有勾號的一般動作照按鈕念。
             Semantics(
               button: true,
               enabled: entry.enabled,
@@ -561,30 +566,17 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
                           : AppGrouped.rowTallMinHeight,
                     ),
                     child: Padding(
-                      padding: EdgeInsetsDirectional.only(
-                        start: hasShortcuts
-                            ? AppGlass.menuShortcutInset
-                            : AppGrouped.rowPadding,
-                        end: AppGrouped.rowPadding,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppGrouped.rowPadding,
                       ),
                       child: Row(
                         children: [
-                          if (hasChecks) SizedBox(width: 26, child: check),
                           Expanded(
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                if (hasShortcuts && check != null)
-                                  Row(
-                                    children: [
-                                      Flexible(child: label),
-                                      const SizedBox(width: AppSpacing.sm),
-                                      check,
-                                    ],
-                                  )
-                                else
-                                  label,
+                                title,
                                 if (entry.subtitle != null)
                                   DragOverflowText(
                                     child: UiText(
@@ -600,15 +592,20 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
                               ],
                             ),
                           ),
-                          if (entry.submenu || entry.icon != null) ...[
+                          if (entry.submenu) ...[
                             const SizedBox(width: AppSpacing.md),
-                            Icon(
-                              entry.submenu
-                                  ? Icons.chevron_right_rounded
-                                  : entry.icon,
-                              size: 20,
-                              color: color,
+                            // 「›」在框裡比其他圖示內縮，往右挪到同一條線。
+                            Transform.translate(
+                              offset: const Offset(_chevronShift, 0),
+                              child: Icon(
+                                Icons.chevron_right_rounded,
+                                size: 20,
+                                color: color,
+                              ),
                             ),
+                          ] else if (entry.icon != null) ...[
+                            const SizedBox(width: AppSpacing.md),
+                            Icon(entry.icon, size: 20, color: color),
                           ] else if (entry.swatch != null) ...[
                             const SizedBox(width: AppSpacing.md),
                             SizedBox.square(

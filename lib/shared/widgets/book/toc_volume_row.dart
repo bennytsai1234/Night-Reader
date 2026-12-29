@@ -6,11 +6,8 @@ import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 
-/// 卷內的章往右縮的寬度：一個字。
-const double tocChapterIndent = 15;
-
 /// 目錄裡分卷那一列：和章節一樣高，粗體卷名，右側章數與收起／展開的
-/// 箭頭，點了收起或展開。[collapsed] 為 null 時不能
+/// 箭頭，點了收起或展開；卷內的章名和卷名同一條左緣。[collapsed] 為 null 時不能
 /// 收起（目錄在搜尋或倒序），只畫卷名與章數。
 class TocVolumeRow extends StatelessWidget implements GroupedSkeletonItem {
   const TocVolumeRow({

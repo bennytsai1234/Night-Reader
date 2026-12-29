@@ -207,7 +207,20 @@ void main() {
 
     expect(find.text('長夜將盡'), findsOneWidget);
     final year = DateTime.fromMillisecondsSinceEpoch(3).year;
-    await tester.tap(find.text('$year 年'));
+    final period = find.text('$year 年');
+    final left = tester.getRect(period).left;
+    expect(
+      tester.getRect(find.text('長夜將盡')).left,
+      left,
+      reason: '展開的書名和段名同一條左緣',
+    );
+    await tester.tap(period);
+    await tester.pump();
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      if (find.text('長夜將盡').evaluate().isEmpty) break;
+      expect(tester.getRect(find.text('長夜將盡')).left, left);
+    }
     await tester.pumpAndSettle();
     expect(find.text('長夜將盡'), findsNothing);
     expect(find.text('1 本'), findsOneWidget);

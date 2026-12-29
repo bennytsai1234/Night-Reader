@@ -1,6 +1,6 @@
 // 開 App 的進場播完、還沒點「發現」與「我的」，兩頁就在畫面靜止時建好、
-// 畫過一幀；第一次切過去和第二次一樣畫完第一幀就開始換，不停 0.1 秒。整個
-// App（記憶體資料庫）跑一次。
+// 畫過一幀；第一次切過去和第二次一樣畫完第一幀就開始換，不停 0.1 秒，拖著
+// 切換第一次經過也不必當場建整頁。整個 App（記憶體資料庫）跑一次。
 
 import 'dart:async';
 
@@ -56,6 +56,10 @@ void main() {
       findsNothing,
     );
     expect(TickerMode.valuesOf(tester.element(explore)).enabled, isFalse);
+    final settings = find.byType(SettingsPage, skipOffstage: false);
+    expect(settings, findsOneWidget);
+    expect(find.byType(SettingsPage), findsNothing);
+    expect(TickerMode.valuesOf(tester.element(settings)).enabled, isFalse);
 
     AppTransitionSwitch transition() =>
         tester.widget<AppTransitionSwitch>(find.byType(AppTransitionSwitch));

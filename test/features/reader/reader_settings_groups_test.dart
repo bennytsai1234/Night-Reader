@@ -268,7 +268,7 @@ void main() {
     expect(settings.clickActions[4], ReaderTapAction.menu.code);
 
     // 另外留一格喚起選單，正中間那格就能換掉。
-    await tester.tap(find.text('取消'));
+    await tester.tap(find.byTooltip('關閉'));
     await tester.pumpAndSettle();
     settings.setClickAction(0, ReaderTapAction.menu.code);
     await tester.pump();

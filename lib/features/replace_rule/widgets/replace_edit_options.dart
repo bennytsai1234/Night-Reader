@@ -12,9 +12,6 @@ class ReplaceEditOptions extends StatelessWidget {
   final Function(bool) onTitleChanged;
   final Function(bool) onContentChanged;
 
-  /// 分組卡片外距；放在已有左右內距的面板內時傳 [EdgeInsets.zero]。
-  final EdgeInsetsGeometry? margin;
-
   const ReplaceEditOptions({
     super.key,
     required this.isEnabled,
@@ -25,13 +22,11 @@ class ReplaceEditOptions extends StatelessWidget {
     required this.onRegexChanged,
     required this.onTitleChanged,
     required this.onContentChanged,
-    this.margin,
   });
 
   @override
   Widget build(BuildContext context) {
     return GroupedSection(
-      margin: margin,
       children: [
         GroupedSwitchRow(
           title: '啟用規則',

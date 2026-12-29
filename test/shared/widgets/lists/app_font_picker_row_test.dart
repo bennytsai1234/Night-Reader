@@ -153,7 +153,8 @@ void main() {
     await tap('App 字型');
     await tap('移除匯入的字型');
     expect(find.text('使用中，請先切換字型'), findsOneWidget);
-    await tap('取消');
+    await tester.tap(find.byTooltip('關閉'));
+    await tester.pumpAndSettle();
     await tap('正文');
     await tap('跟隨 App');
     expect(reader, AppFont.followApp);

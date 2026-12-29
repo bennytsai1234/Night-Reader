@@ -16,7 +16,6 @@ import 'package:night_reader/features/reader/features/replace_rule/reader_replac
 import 'package:night_reader/features/reader/features/replace_rule/reader_replace_rule_editor_sheet.dart';
 import 'package:night_reader/features/replace_rule/replace_rule_preview.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
-import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
@@ -256,8 +255,6 @@ class _ReaderReplaceRuleSheetState extends State<ReaderReplaceRuleSheet> {
       skeletonEntrance: true,
       children: [
         GroupedSection(
-          margin: EdgeInsets.zero,
-          topGap: 0,
           children: [
             GroupedSwitchRow(
               leading: const GroupedIconTile(Icons.auto_fix_high_rounded),
@@ -304,7 +301,6 @@ class _ReaderReplaceRuleSheetState extends State<ReaderReplaceRuleSheet> {
           ],
         ),
         GroupedSection(
-          margin: EdgeInsets.zero,
           children: [
             // 固定三行高，長的原文在框內捲動：原文是面板打開後才讀到、填進
             // 來的，框的高度不能跟著它變（骨架第一幀就照三行畫）。
@@ -344,8 +340,6 @@ class _ReaderReplaceRuleSheetState extends State<ReaderReplaceRuleSheet> {
         ),
         if (_testResult case final result?)
           GroupedSection(
-            margin: EdgeInsets.zero,
-            topGap: AppSpacing.lg,
             children: [
               GroupedContent(
                 child: UiText(

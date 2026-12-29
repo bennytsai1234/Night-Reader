@@ -135,9 +135,12 @@ class LenientCookieManager extends Interceptor {
   /// `sid=新; sid=舊`。AI 試跑時送往原本沒用到的網站不加罐裡的
   /// （[SourceNetPolicy.sendsCredentialsTo]，ADR 0054）。
   Future<String> loadCookies(RequestOptions options) async {
+    final saved = await cookieJar.loadForRequest(options.uri);
+    // 不附上的也算要遮的。
+    noteSecrets(saved.map(cookieValueForRequest));
     final savedCookies =
         SourceNetPolicy.of(options).sendsCredentialsTo(options.uri.toString())
-        ? await cookieJar.loadForRequest(options.uri)
+        ? saved
         : const <Cookie>[];
     // 照 [parseCookieHeader] 切字串，空白、逗號、雙引號（`a={"k":1}`）
     // 照原樣，不經 dart:io Cookie 的字元檢查；沒有名字的不送。中文這種值
@@ -147,7 +150,7 @@ class LenientCookieManager extends Interceptor {
         ...parseCookieHeader(header),
     }..remove('');
     final givenNames = given.keys.toSet();
-    noteSecrets([...given.values, ...savedCookies.map(cookieValueForRequest)]);
+    noteSecrets(given.values);
     return getCookies([
       for (final entry in given.entries) _LenientCookie(entry.key, entry.value),
       ...savedCookies.where((cookie) => !givenNames.contains(cookie.name)),

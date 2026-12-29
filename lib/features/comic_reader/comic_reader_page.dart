@@ -760,7 +760,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
 
   /// 漫畫偏好：開著時上下選單與亮度條收起，關掉後回到選單打開的樣子
   /// （同文字閱讀器的面板）。
-  void _openPreferences() => openReaderMenuPanel(
+  Future<void> _openPreferences() => openReaderMenuPanel<void>(
     context,
     open: () => ReaderMenuSheet.show<void>(
       context,
@@ -776,46 +776,56 @@ class _ComicReaderPageState extends State<ComicReaderPage>
     showMenu: _menu.showControls,
   );
 
+  /// 「更多」：和文字閱讀器的「進階」同一種面板。
   Future<void> _showMore() async {
-    final action = await showAppActionSheet<_MoreAction>(
-      context: context,
-      // 本地漫畫與沒有登入的書源用不到的項目灰著留在原位（ADR 0059）。
-      actions: [
-        AppSheetAction(
-          label: '換源',
-          icon: Icons.swap_horiz_rounded,
-          value: _MoreAction.changeSource,
-          enabled: !_book.isLocal,
-        ),
-        AppSheetAction(
-          label: '重新取得本章',
-          icon: Icons.refresh_rounded,
-          value: _MoreAction.refetchChapter,
-          enabled: !_book.isLocal,
-        ),
-        AppSheetAction(
-          label: '登入',
-          icon: Icons.login_rounded,
-          value: _MoreAction.login,
-          enabled: !_book.isLocal && (_source?.hasLogin ?? false),
-        ),
-        const AppSheetAction(
-          label: '書籍詳情',
-          icon: Icons.info_outline_rounded,
-          value: _MoreAction.bookDetail,
-        ),
-        const AppSheetAction(
-          label: '全域系統設定',
-          icon: Icons.settings_suggest_rounded,
-          value: _MoreAction.globalSettings,
-        ),
-      ],
+    final action = await openReaderMenuPanel(
+      context,
+      open: () => ReaderMenuSheet.showActions<_MoreAction>(
+        context,
+        settings: _settings,
+        title: '更多',
+        // 本地漫畫與沒有登入的書源用不到的項目灰著留在原位（ADR 0059）。
+        groups: [
+          // 內容來源。
+          [
+            AppSheetAction(
+              label: '換源',
+              icon: Icons.swap_horiz_rounded,
+              value: _MoreAction.changeSource,
+              enabled: !_book.isLocal,
+            ),
+            AppSheetAction(
+              label: '重新取得本章',
+              icon: Icons.refresh_rounded,
+              value: _MoreAction.refetchChapter,
+              enabled: !_book.isLocal,
+            ),
+            AppSheetAction(
+              label: '登入',
+              icon: Icons.login_rounded,
+              value: _MoreAction.login,
+              enabled: !_book.isLocal && (_source?.hasLogin ?? false),
+            ),
+          ],
+          // 前往別的頁。
+          const [
+            AppSheetAction(
+              label: '書籍詳情',
+              icon: Icons.info_outline_rounded,
+              value: _MoreAction.bookDetail,
+            ),
+            AppSheetAction(
+              label: '全域系統設定',
+              icon: Icons.settings_suggest_rounded,
+              value: _MoreAction.globalSettings,
+            ),
+          ],
+        ],
+      ),
+      hideMenu: _menu.dismissControls,
+      showMenu: _menu.showControls,
     );
     if (!mounted || action == null) return;
-    if (action != _MoreAction.bookDetail &&
-        action != _MoreAction.globalSettings) {
-      _menu.dismissControls();
-    }
     switch (action) {
       case _MoreAction.changeSource:
         await _showChangeSource();
@@ -1411,28 +1421,33 @@ class _ComicPreferencesSheet extends StatelessWidget {
   Widget build(BuildContext context) => ReaderSheetScaffold(
     title: '漫畫偏好',
     children: [
-      NumberStepperRow(
-        label: '自動捲動速度',
-        value: settings.autoPageSpeed,
-        min: ReaderSettingsController.minAutoPageSpeed,
-        max: ReaderSettingsController.maxAutoPageSpeed,
-        step: 0.01,
-        displayScale: 100,
-        unit: '%',
-        onChanged: (speed) {
-          settings.setAutoPageSpeed(speed);
-          onAutoScrollSpeed(speed);
-        },
+      GroupedSection(
+        children: [
+          GroupedContent(
+            padding: GroupedContent.stepperPadding,
+            child: NumberStepperRow(
+              label: '自動捲動速度',
+              value: settings.autoPageSpeed,
+              min: ReaderSettingsController.minAutoPageSpeed,
+              max: ReaderSettingsController.maxAutoPageSpeed,
+              step: 0.01,
+              displayScale: 100,
+              unit: '%',
+              onChanged: (speed) {
+                settings.setAutoPageSpeed(speed);
+                onAutoScrollSpeed(speed);
+              },
+            ),
+          ),
+        ],
       ),
       GroupedSection(
         header: '深色時的紙色',
-        margin: EdgeInsets.zero,
         children: [
           GroupedContent(child: ComicPaperTintRow(settings: settings)),
         ],
       ),
-      // 面板自己有左右內距，卡片不再加外距。
-      ReaderSettingsGroups.clickActionsOf(settings, margin: EdgeInsets.zero),
+      ReaderSettingsGroups.clickActionsOf(settings),
     ],
   );
 }

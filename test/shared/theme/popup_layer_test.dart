@@ -57,11 +57,6 @@ void _openMenu(BuildContext context) => showGlassMenu<String>(
 void _openAlert(BuildContext context) =>
     showAppConfirm(context: context, title: '按標籤刪除');
 
-void _openActionSheet(BuildContext context) => showAppActionSheet<String>(
-  context: context,
-  actions: const [AppSheetAction(label: '系統字型', value: 'system')],
-);
-
 void main() {
   for (final style in AppStyle.values) {
     for (final pureBlack in [true, false]) {
@@ -126,11 +121,7 @@ void main() {
     }
   }
 
-  const openers = {
-    '彈出選單': _openMenu,
-    '提示框': _openAlert,
-    '動作表': _openActionSheet,
-  };
+  const openers = {'彈出選單': _openMenu, '提示框': _openAlert};
 
   for (final brightness in Brightness.values) {
     for (final MapEntry(key: name, value: open) in openers.entries) {
