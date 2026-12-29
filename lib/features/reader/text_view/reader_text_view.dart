@@ -127,7 +127,7 @@ class ReaderTextView extends StatefulWidget {
   final ValueChanged<SelectionBookmark>? onBookmarkText;
 
   /// 這本書的書籤，在那一行旁畫記號（[BookmarkMarksOverlay]）。
-  final ValueListenable<List<ReaderMark>>? marks;
+  final ValueListenable<List<ReaderMark>?>? marks;
 
   /// 選字選單「⋮」裡的「標註」：把選到的字畫上標註
   /// （[ReaderTextSelection.asHighlight]）。沒給就不顯示這個按鈕。

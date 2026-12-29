@@ -52,6 +52,28 @@ void main() {
     expect(bar, findsNothing);
   });
 
+  testWidgets('下面那頁還沒畫過時顯示提示，不去量它那一份', (tester) async {
+    Widget page(_) => Builder(
+      builder: (c) {
+        context = c;
+        return const Scaffold(body: SizedBox.expand());
+      },
+    );
+    // 一開始就疊兩頁，下面那頁被整頁蓋住，從來沒有排版。
+    await tester.pumpWidget(
+      MaterialApp(initialRoute: '/top', routes: {'/': page, '/top': page}),
+    );
+    notices = AppNotice.of(context)..show('已加入書架');
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(bar.hitTestable(), findsOneWidget);
+    expect(notices.presence.value!.height, tester.getSize(bar).height);
+    await tester.pump(AppNotice.duration);
+    await tester.pumpAndSettle();
+    expect(notices.presence.value, isNull);
+  });
+
   testWidgets('有按鈕也只停四秒', (tester) async {
     await open(tester);
     notices.show('需要登入', action: (label: '登入', onPressed: () {}));
