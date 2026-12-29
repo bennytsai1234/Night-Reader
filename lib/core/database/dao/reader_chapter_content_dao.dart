@@ -186,6 +186,30 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
     return row != null;
   }
 
+  /// 一本書「已下載好正文」的章節：[getStoredChapterUrls] 與
+  /// [countMissingChapters] 共用，兩邊認定的一定相同。空的、只有空白的不算
+  /// 已下載，書架自動下載才會補抓。
+  ///
+  /// 長度從標頭就讀得到，短的才讀出來看是不是空白（三千位元組以內和標頭在
+  /// 同一頁，不多讀檔）。抓下來與匯入時都擋掉只有空白的，更長的空白只可能是
+  /// 舊版留下的，打開那一章時照樣重抓。
+  static const String _storedChapters = '''
+          SELECT chapterUrl
+          FROM reader_chapter_contents
+          WHERE origin = ?
+            AND bookUrl = ?
+            AND status = ?
+            AND octet_length(content) > 0
+            AND (octet_length(content) > 3000 OR trim(content, ?) != '')
+          ''';
+
+  static List<Variable> _storedChaptersOf(String origin, String bookUrl) => [
+    Variable.withString(origin),
+    Variable.withString(bookUrl),
+    Variable.withInt(ReaderChapterContentStatus.ready.code),
+    Variable.withString(_trimmedByDart),
+  ];
+
   /// 已下載好正文的章節網址。用網址而不是章節序號：目錄中間插入章節時
   /// 序號會位移，網址（也是 [contentKey] 的一部分）不會。
   Future<Set<String>> getStoredChapterUrls({
@@ -193,23 +217,47 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
     required String bookUrl,
   }) async {
     final rows = await customSelect(
-      '''
-          SELECT chapterUrl
-          FROM reader_chapter_contents
-          WHERE origin = ?
-            AND bookUrl = ?
-            AND status = ?
-            AND content IS NOT NULL
-            AND content != ''
-          ''',
-      variables: [
-        Variable.withString(origin),
-        Variable.withString(bookUrl),
-        Variable.withInt(ReaderChapterContentStatus.ready.code),
-      ],
+      _storedChapters,
+      variables: _storedChaptersOf(origin, bookUrl),
       readsFrom: {readerChapterContents},
     ).get();
     return rows.map((row) => row.read<String>('chapterUrl')).toSet();
+  }
+
+  /// 這本書目錄的章數、要下載的章數，與其中還沒有正文的章數。在資料庫裡數完
+  /// 只傳回一列：開 App 時書架上每本書都要問一次，不必把整份目錄讀出來。
+  ///
+  /// 要下載的條件同 `chapterIsDownloadable`，改了其中一邊，
+  /// `missing_chapter_count_test.dart` 會失敗。
+  Future<({int total, int downloadable, int missing})> countMissingChapters({
+    required String origin,
+    required String bookUrl,
+  }) async {
+    final row = await customSelect(
+      '''
+          SELECT count(*) AS total,
+            count(*) FILTER (WHERE downloadable) AS downloadable,
+            count(*) FILTER (
+              WHERE downloadable AND url NOT IN ($_storedChapters)
+            ) AS missing
+          FROM (
+            SELECT url,
+              url != '' AND NOT isVolume AND (NOT isVip OR isPay)
+                AS downloadable
+            FROM chapters WHERE bookUrl = ?
+          )
+          ''',
+      variables: [
+        ..._storedChaptersOf(origin, bookUrl),
+        Variable.withString(bookUrl),
+      ],
+      readsFrom: {readerChapterContents, attachedDatabase.chapters},
+    ).getSingle();
+    return (
+      total: row.read<int>('total'),
+      downloadable: row.read<int>('downloadable'),
+      missing: row.read<int>('missing'),
+    );
   }
 
   /// 已下載好、正文裡有插圖標記的章節網址與正文（ADR 0050）。只在還原
