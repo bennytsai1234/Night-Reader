@@ -939,6 +939,9 @@ class ReaderContentTransformer {
     );
   }
 
+  // 只在處理章節的 isolate 用到，字面及轉過繁簡的條件一起沿用。
+  static final _patterns = ReplacePatternCache();
+
   static List<ReplaceRule> _rulesFrom(Map<String, Object?> args) {
     final rulesJson = (args['rulesJson'] as List<dynamic>? ?? const [])
         .cast<Map<String, dynamic>>();
@@ -946,7 +949,9 @@ class ReaderContentTransformer {
       for (var i = 0; i < rulesJson.length; i++)
         if (ReplaceRule.fromJson(rulesJson[i]) case final rule
             when rule.isEnabled)
-          rule.._sourceIndex = i,
+          rule
+            .._sourceIndex = i
+            ..patternCache = _patterns,
     ]..sort((a, b) => a.order.compareTo(b.order));
   }
 
