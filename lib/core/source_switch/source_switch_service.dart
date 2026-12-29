@@ -132,6 +132,7 @@ class _AlignedSwitch {
     required this.searchBook,
     required this.source,
     required this.migratedBook,
+    required this.detailIdentity,
     required this.chapters,
     required this.targetIndex,
   }) : targetChapter = chapters[targetIndex];
@@ -139,6 +140,7 @@ class _AlignedSwitch {
   final SearchBook searchBook;
   final BookSource source;
   final Book migratedBook;
+  final ({String name, String author})? detailIdentity;
   final List<BookChapter> chapters;
   final int targetIndex;
   final BookChapter targetChapter;
@@ -182,19 +184,14 @@ class SourceSwitchService {
     required String chapterTitle,
     CancelToken? cancelToken,
   }) async {
-    final sources =
-        (await _sourceDao.getEnabled())
-            .where(
-              (source) =>
-                  source.bookSourceUrl != book.origin &&
-                  autoSwitchCandidateSource(source, book.bookKind),
-            )
-            .toList()
-          ..sort((a, b) {
-            final byOrder = a.customOrder.compareTo(b.customOrder);
-            if (byOrder != 0) return byOrder;
-            return a.bookSourceUrl.compareTo(b.bookSourceUrl);
-          });
+    // getEnabled 已照書源管理排序，順序值相同時也保留加入的先後。
+    final sources = (await _sourceDao.getEnabled())
+        .where(
+          (source) =>
+              source.bookSourceUrl != book.origin &&
+              autoSwitchCandidateSource(source, book.bookKind),
+        )
+        .toList();
     if (sources.isEmpty) return null;
     // 章數一樣時照書源管理的排序（上面排好的順序）。
     final rank = {
@@ -264,6 +261,7 @@ class SourceSwitchService {
                 candidate.migratedBook.author,
                 book.name,
                 book.author,
+                parsed: candidate.detailIdentity,
               ) &&
               sameChapterTitle(candidate.targetChapter.title, chapterTitle))
             candidate,
@@ -442,6 +440,7 @@ class SourceSwitchService {
 
     final migrated = _migrate(alignmentBook, hydratedBook, chapters);
     return _AlignedSwitch(
+      detailIdentity: hydratedBook.detailIdentity,
       searchBook: candidate,
       source: source,
       migratedBook: migrated.book,

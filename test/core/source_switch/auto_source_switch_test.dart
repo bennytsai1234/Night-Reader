@@ -4,8 +4,10 @@ import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/source_switch/source_switch_operation_lease.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
+import 'package:night_reader/core/engine/web_book/book_info_parser.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/utils/app_event_bus.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -19,6 +21,7 @@ import 'package:night_reader/core/source_switch/source_switch_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/background_jobs.dart';
+import '../../test_helper.dart';
 
 class _Platform implements BackgroundWorkPlatform {
   @override
@@ -35,6 +38,7 @@ class _Platform implements BackgroundWorkPlatform {
 /// 搜了哪些書源；[gate] 給了就等它完成才回搜尋結果（模擬搜很久）。
 class _Sites extends BookSourceService {
   final List<String> searches = [];
+  String? detailHtml;
   Completer<void>? gate;
 
   @override
@@ -64,7 +68,21 @@ class _Sites extends BookSourceService {
     BookSource source,
     Book book, {
     CancelToken? cancelToken,
-  }) async => book;
+  }) async {
+    final html = detailHtml;
+    if (html == null) return book;
+    // 沒有 canReName，顯示沿用搜尋結果。自動換源還要看實際詳情。
+    return BookInfoParser.parse(
+      source: BookSource.fromJson({
+        'bookSourceName': source.bookSourceName,
+        'bookSourceUrl': source.bookSourceUrl,
+        'ruleBookInfo': {'name': 'tag.h1@text', 'author': 'tag.p@text'},
+      }),
+      book: book,
+      body: html,
+      baseUrl: 'https://example.test/book',
+    );
+  }
 
   @override
   Future<List<BookChapter>> getChapterList(
@@ -126,6 +144,7 @@ Book _book(String origin, {String name = '夜雨', bool shelf = true}) => Book(
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  quickJsUnavailableReason();
 
   late AppDatabase db;
   late _Sites sites;
@@ -139,6 +158,8 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     db = AppDatabase.forTesting(NativeDatabase.memory());
+    GetIt.instance.registerSingleton(db.cacheDao);
+    GetIt.instance.registerSingleton(db.cookieDao);
     sites = _Sites();
     platform = _Platform();
     work = BackgroundWork(platform: platform);
@@ -168,6 +189,7 @@ void main() {
     await auto.dispose();
     work.dispose();
     await released.close();
+    await GetIt.instance.reset();
     await db.close();
   });
 
@@ -192,6 +214,51 @@ void main() {
       auto.onLaunchSettled(await SharedPreferences.getInstance());
 
   Future<List<Book>> shelf() => db.bookDao.getInBookshelf();
+
+  for (final html in ['<h1>霧中林</h1><p>作者</p>', '<h1>夜雨</h1><p>作者南</p>']) {
+    test('詳情和搜尋的書名或作者矛盾時，不搬書、不清正文、不排下載：$html', () async {
+      sites.detailHtml = html;
+      final before = _book('old');
+      await shelve(before);
+      await db.readerChapterContentDao.saveContent(
+        contentKey: 'old-text',
+        origin: before.origin,
+        bookUrl: before.bookUrl,
+        chapterUrl: '${before.bookUrl}/c5',
+        chapterIndex: 5,
+        content: '原本的正文',
+        updatedAt: 1,
+      );
+      await launched();
+      await db.bookSourceDao.deleteByUrl('old');
+      await settled();
+      expect((await shelf()).single.bookUrl, before.bookUrl);
+      expect((await db.bookDao.getByUrl(before.bookUrl))?.chapterIndex, 5);
+      expect(
+        await db.readerChapterContentDao.getContent(contentKey: 'old-text'),
+        '原本的正文',
+      );
+      expect(downloads, isEmpty);
+    });
+  }
+
+  test('詳情多了網站字樣、沒寫作者，章數相同時依書源管理的先後換', () async {
+    sites.detailHtml = '<h1>《夜雨》最新章節</h1>';
+    await db.bookSourceDao.upsert(
+      BookSource(bookSourceUrl: 'aaa', bookSourceName: '後加入'),
+    );
+    await shelve(_book('old'));
+    await launched();
+    await db.bookSourceDao.deleteByUrl('old');
+    await settled();
+    expect((await db.bookSourceDao.getEnabled()).map((s) => s.bookSourceUrl), [
+      'new',
+      'aaa',
+    ]);
+    final after = (await shelf()).single;
+    expect((after.origin, after.name, after.author), ('new', '夜雨', '作者'));
+    expect(downloads, [after.bookUrl]);
+  });
 
   test('a shelf book whose source is deleted moves to another source, '
       'keeping its place, and downloads from there', () async {
