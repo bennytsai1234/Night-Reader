@@ -26,6 +26,7 @@ import 'models/search_scope.dart';
 import 'search_covers.dart';
 import 'search_model.dart';
 import 'search_run.dart';
+import 'widgets/search_text_warmup.dart';
 
 enum SearchResultSortMode {
   relevance,
@@ -1138,6 +1139,19 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
       if (finds.latestNewestFirst == null) await finds.getNewestFirst();
       final dao = getIt<SearchKeywordDao>();
       if (dao.latestByTime == null) await dao.getByTime();
+      unawaited(
+        SearchTextWarmup.run(
+          finds: [
+            for (final find
+                in finds.latestNewestFirst ?? const <AiFindRecord>[])
+              find.description,
+          ],
+          keywords: [
+            for (final row in dao.latestByTime ?? const <SearchKeyword>[])
+              row.word,
+          ],
+        ),
+      );
     } catch (error, stackTrace) {
       AppLog.e('預先讀搜尋紀錄失敗: $error', error: error, stackTrace: stackTrace);
     }
