@@ -65,9 +65,13 @@ const List<MainDestination> _defaultDestinations = [
     page: SettingsPage(),
     // 「我的」是 GroupedListView，底色是分組底色。
     background: _groupedBackground,
+    // 沒有要等的資料，進場播完、畫面靜止就建。
+    prebuild: _nothingToRead,
     scrollsToTopWhenLeft: true,
   ),
 ];
+
+Future<void> _nothingToRead(BuildContext context) async {}
 
 class MainPage extends StatefulWidget {
   const MainPage({

@@ -1166,6 +1166,24 @@ void main() {
       expect(find.text('乙0'), findsOneWidget);
     });
 
+    testWidgets('a tap on the tab while it is being built goes there at once', (
+      tester,
+    ) async {
+      await tester.pumpWidget(prebuilt((_) async {}));
+      await pumpToPrebuild(tester);
+
+      await tester.tap(find.text('二'));
+      await tester.pump();
+      expect(selectedTab(tester), 1, reason: '膠囊當下就換過去');
+      expect(transition(tester).held, isTrue);
+      expect(left(tester), 0);
+      await tester.pumpAndSettle();
+      expect(switching(tester), isFalse);
+      expect(find.text('乙0'), findsOneWidget);
+      expect(find.text('甲0'), findsNothing);
+      expect(selectedTab(tester), 1);
+    });
+
     testWidgets('waits while another page covers the tabs, without drawing, '
         'and builds it once that page is gone', (tester) async {
       final ready = Completer<void>();
