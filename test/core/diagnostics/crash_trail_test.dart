@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/diagnostics/crash_trail.dart';
 
+import '../../support/settle_io.dart';
+
 void main() {
   late Directory directory;
 
@@ -272,62 +274,87 @@ void main() {
     );
   });
 
+  // 倒數由測試接手，不看真的時間：寫檔多快看磁碟，機器忙時量秒數會誤報。
+  // 看的是排了多久、有沒有重排；到期由測試按下。
   group('多久存一次', () {
     late File file;
-    late Stopwatch clock;
+    late HeldTimers countdowns;
 
     setUp(() async {
       await CrashTrail.start(directory);
       await CrashTrail.flushForTesting();
       file = File('${directory.path}/${CrashTrail.fileName}');
-      clock = Stopwatch()..start();
+      countdowns = HeldTimers();
     });
 
-    Future<void> sleepUntil(int ms) =>
-        Future<void>.delayed(Duration(milliseconds: ms) - clock.elapsed);
+    /// 在接手倒數的地方記日誌；寫完接著排的下一次也在裡面。
+    void record(void Function() body) => countdowns.run(body);
 
-    /// [text] 在 [ms] 毫秒內存進檔案；那之前可以一直有新的日誌進來。
-    Future<void> expectSavedBy(int ms, String text) async {
-      while (!file.readAsStringSync().contains(text)) {
-        if (clock.elapsedMilliseconds > ms) fail('$ms 毫秒了，「$text」還沒存');
-        CrashTrail.log('後面的請求');
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
-    }
+    String saved() => file.readAsStringSync();
+    Future<void> untilSaved(String text) =>
+        waitUntil(() => saved().contains(text), '「$text」存進檔案');
 
     test('只有一般日誌時五秒內存一次，中間不寫，後來的不會往後推', () async {
-      CrashTrail.log('第一個請求');
-      for (var ms = 200; ms <= 4600; ms += 200) {
-        await sleepUntil(ms);
-        CrashTrail.log('請求 $ms');
-        expect(file.readAsStringSync(), isNot(contains('請求')));
+      record(() => CrashTrail.log('第一個請求'));
+      final first = countdowns.all.single;
+      expect(first.duration, lessThanOrEqualTo(CrashTrail.logWriteDelay));
+      expect(first.duration, greaterThan(CrashTrail.errorWriteDelay));
+      for (var i = 0; i < 20; i++) {
+        record(() => CrashTrail.log('請求 $i'));
+        await pumpEventQueue();
+        expect(saved(), isNot(contains('請求')));
       }
-      await expectSavedBy(5400, '第一個請求');
+      expect(countdowns.all, [first], reason: '後來的不重排');
+      expect(first.isActive, isTrue);
+
+      first.fire();
+      await untilSaved('請求 19');
+      expect(saved(), contains('第一個請求'));
     });
 
     test('混進錯誤就照半秒的期限，從這一批的第一則算起', () async {
-      CrashTrail.log('剛送出請求');
-      await sleepUntil(300);
-      CrashTrail.error('書源沒有回應');
-      expect(file.readAsStringSync(), isNot(contains('書源沒有回應')));
-      await expectSavedBy(750, '書源沒有回應');
+      const waited = Duration(milliseconds: 100);
+      record(() => CrashTrail.log('剛送出請求'));
+      // 多等一點點：計時器可能早不到一毫秒到期。
+      await Future<void>.delayed(waited + const Duration(milliseconds: 10));
+      record(() => CrashTrail.error('書源沒有回應'));
+
+      expect(countdowns.all.first.isActive, isFalse, reason: '不再等五秒');
+      // 機器很忙、已經等超過半秒時會馬上存，不再排。
+      for (final countdown in countdowns.all.skip(1).toList()) {
+        expect(
+          countdown.duration,
+          lessThanOrEqualTo(CrashTrail.errorWriteDelay - waited),
+        );
+        expect(saved(), isNot(contains('書源沒有回應')));
+        countdown.fire();
+      }
+      await untilSaved('書源沒有回應');
     });
 
     test('一般日誌已經等超過半秒，錯誤一來馬上存', () async {
-      CrashTrail.log('剛送出請求');
-      await sleepUntil(1000);
-      expect(file.readAsStringSync(), isNot(contains('剛送出請求')));
-      CrashTrail.error('書源沒有回應');
-      await expectSavedBy(1250, '書源沒有回應');
-      expect(file.readAsStringSync(), contains('剛送出請求'));
+      record(() => CrashTrail.log('剛送出請求'));
+      await Future<void>.delayed(
+        CrashTrail.errorWriteDelay + const Duration(milliseconds: 100),
+      );
+      expect(saved(), isNot(contains('剛送出請求')));
+      record(() => CrashTrail.error('書源沒有回應'));
+
+      expect(countdowns.all, hasLength(1), reason: '不再排，直接存');
+      expect(countdowns.all.single.isActive, isFalse);
+      await untilSaved('書源沒有回應');
+      expect(saved(), contains('剛送出請求'));
     });
 
     test('正在寫的時候來的動作，寫完馬上接著存', () async {
-      CrashTrail.action('進到背景');
-      CrashTrail.log('寫的時候的請求');
-      CrashTrail.action('回到前景');
-      await expectSavedBy(300, '回到前景');
-      expect(file.readAsStringSync(), contains('寫的時候的請求'));
+      record(() {
+        CrashTrail.action('進到背景');
+        CrashTrail.log('寫的時候的請求');
+        CrashTrail.action('回到前景');
+      });
+      await untilSaved('回到前景');
+      expect(saved(), contains('寫的時候的請求'));
+      expect(countdowns.all, isEmpty, reason: '寫完直接接著寫，不等期限');
     });
   });
 }
