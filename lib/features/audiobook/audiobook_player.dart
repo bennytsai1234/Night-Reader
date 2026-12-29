@@ -392,6 +392,14 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   /// 載入這一集、暫停時都可能是要或不要，所以不是一個階段。
   bool _wantPlay = false;
 
+  /// 最後交給系統的是不是播著（[_publish]）。
+  bool _shownPlaying = false;
+
+  /// 播著的時候換到別集（播完接下一集、選集、重新要網址），還沒接著出聲：
+  /// 上一集停聲、等網址、開檔的這段時間，系統播放資訊照樣是播著、在等資料。
+  /// 說成暫停的話 Android 會收掉前景服務與喚醒鎖，螢幕關著時可能就停在換集。
+  bool _continuing = false;
+
   /// 使用者按過幾次（開書、播放、暫停、拖動、換集、停止，含系統的按鍵與
   /// 定時到了）。回到前景接另一台的進度拿它看抓的途中有沒有按過什麼。
   int _commands = 0;
@@ -462,7 +470,8 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
 
   /// 換到 [phase]：收聽計時與定時跟著出聲與否，畫面重畫；開書、載入時先向
   /// 系統播放登記，途中開始的朗讀才算數。系統播放資訊由
-  /// 呼叫的地方決定交不交（載入這一集時刻意不交，停在上一集）。
+  /// 呼叫的地方決定交不交（載入這一集時刻意不交，停在上一集，見
+  /// [_continuing]）。
   void _moveTo(AudiobookPhase phase, {AudiobookFailure? failure}) {
     _phase = phase;
     _failure = failure;
@@ -891,6 +900,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     // 要不要出聲先記下：等的時候按了暫停，照後按的。
     if (play != null) _wantPlay = play;
     _cancelLookup(unless: index);
+    _continuing = _wantPlay && _shownPlaying;
     final entry = _generation;
     final previous = _engine;
     if (previous != null && previous.playing) await previous.pause();
@@ -963,6 +973,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
       _moveTo(engine.playing ? AudiobookPhase.playing : AudiobookPhase.paused);
       if (_wantPlay) await _startPlaying(engine);
       if (stale()) return false;
+      _continuing = false;
       notifyListeners();
       _publish();
       unawaited(_saveProgress());
@@ -1138,6 +1149,8 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     _commands++;
     _wantPlay = false;
     _lastSent = null;
+    // 換集途中引擎已經停著，不會再回報：這裡先告訴系統停了。
+    if (_continuing) _publish();
     await _engine?.pause();
     await _saveProgress();
     if (_book != null) _sync.requestSyncProgressFirst();
@@ -1339,6 +1352,8 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     _switchingTo = null;
     _buffering = false;
     _engineHolds = false;
+    _shownPlaying = false;
+    _continuing = false;
     _lastSent = null;
     _heardAt = null;
     _replayUntil = null;
@@ -1851,6 +1866,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
       if (!ready()) return;
     }
     _untouched = false;
+    _continuing = false;
     _publish(playing: true);
     await engine.play();
   }
@@ -1861,6 +1877,8 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     final book = _book;
     final chapter = this.chapter;
     if (book == null || chapter == null) return;
+    final shown = _shownPlaying =
+        playing ?? (this.playing || (_continuing && _wantPlay));
     _playback.show(
       this,
       item: NowPlaying(
@@ -1873,7 +1891,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
         kind: BookSourceKind.audio,
         duration: _duration,
       ),
-      playing: playing ?? this.playing,
+      playing: shown,
       controls: {
         if (hasPrevious) PlaybackControl.skipToPrevious,
         PlaybackControl.rewind,
@@ -1885,7 +1903,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
           ? _engine?.position ?? position.value
           : position.value,
       speed: _speed,
-      buffering: loading,
+      buffering: loading || _continuing,
     );
   }
 
