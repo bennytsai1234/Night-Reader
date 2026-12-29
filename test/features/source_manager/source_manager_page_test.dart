@@ -218,6 +218,22 @@ void main() {
         ?.fontWeight;
     expect(weightOf('手動排序'), FontWeight.w700);
     expect(weightOf('按域名分組'), isNot(FontWeight.w700));
+
+    // 「倒序排列」也是開關：選了有勾，字不加粗。
+    Finder checkOf(String label) => find.descendant(
+      of: find.ancestor(of: find.text(label), matching: find.byType(Row)).first,
+      matching: find.byIcon(Icons.check_rounded),
+    );
+    expect(checkOf('倒序排列'), findsNothing);
+    await tester.tap(find.text('倒序排列'));
+    await tester.pumpAndSettle();
+    expect(provider.sortDesc, isTrue);
+    await openMore();
+    await tester.tap(find.text('排序方式'));
+    await tester.pumpAndSettle();
+    expect(checkOf('倒序排列'), findsOneWidget);
+    expect(weightOf('倒序排列'), isNot(FontWeight.w700));
+    expect(weightOf('手動排序'), FontWeight.w700);
   });
 
   testWidgets('多選「⋯」收成七項，連續選取要選兩個以上', (tester) async {
