@@ -110,7 +110,7 @@ class GroupedTextFieldRow extends StatelessWidget
       _single ? _lineHeight(context) : field.height,
     );
     final label = layout.label;
-    final box = math.max(layout.box, field.height + AppSpacing.md * 2);
+    final box = math.max(layout.box, field.height + _boxInset(context) * 2);
     return GroupedItemShape(
       math.max(layout.height, layout.boxTop + box),
       marks: [
@@ -153,7 +153,7 @@ class GroupedTextFieldRow extends StatelessWidget
       final suffix? => groupedInputSuffixExtent(suffix),
       null => 0.0,
     };
-    final box = math.max(fieldHeight + AppSpacing.md * 2, suffixHeight);
+    final box = math.max(fieldHeight + _boxInset(context) * 2, suffixHeight);
     final labelHeight = label?.height ?? 0;
     if (!_single) {
       return _RowLayout(
@@ -184,6 +184,15 @@ class GroupedTextFieldRow extends StatelessWidget
   /// 只有一行的輸入框：標籤與字置中在列裡，列被右側按鈕撐高時也對著按鈕。
   bool get _single => _maxLines == 1;
 
+  /// 輸入框的上下內距。會跟著字長高的框，內距補到只有一行字時剛好是一列高：
+  /// 那一行在正中間，長到第二行時也留在原位。
+  double _boxInset(BuildContext context) => _single || minLines != 1
+      ? AppSpacing.md
+      : math.max(
+          AppSpacing.md,
+          (AppGrouped.rowMinHeight - _lineHeight(context)) / 2,
+        );
+
   TextStyle _textStyle(BuildContext context) => groupedInputStyle(
     context,
     style ??
@@ -208,7 +217,7 @@ class GroupedTextFieldRow extends StatelessWidget
       focusedErrorBorder: InputBorder.none,
       errorText: UiLanguageText.convertNullable(context, errorText),
       errorMaxLines: 3,
-      contentPadding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
+      contentPadding: EdgeInsets.symmetric(vertical: _boxInset(context)),
       hintText: UiLanguageText.convertNullable(context, hintText),
       // 字放大到一行放不下時換行，框跟著長高。
       hintMaxLines: hintLines,

@@ -120,6 +120,51 @@ void main() {
     }
   });
 
+  testWidgets('會跟著字長高的輸入框，只有一行字時字在列的正中間，骨架也是', (tester) async {
+    final controller = TextEditingController(text: '一行字');
+    addTearDown(controller.dispose);
+    final row = GroupedTextFieldRow(
+      controller: controller,
+      minLines: 1,
+      maxLines: 5,
+    );
+    await pump(tester, row);
+    final center = tester.getCenter(find.byType(GroupedTextFieldRow)).dy;
+    expect(tester.getSize(find.byType(GroupedTextFieldRow)).height, 48);
+    expect(
+      tester.getCenter(find.byType(EditableText)).dy,
+      moreOrLessEquals(center, epsilon: 0.5),
+    );
+    void expectSkeletonSame() {
+      final shape = GroupedItemShape.of(
+        row,
+        context: tester.element(find.byType(GroupedTextFieldRow)),
+        width: 393,
+      );
+      final box = tester.getRect(find.byType(GroupedTextFieldRow));
+      expect(shape.height, moreOrLessEquals(box.height, epsilon: 0.01));
+      expect(
+        shape.marks.first.rect.top,
+        inInclusiveRange(
+          tester.getRect(find.byType(EditableText)).top - box.top,
+          tester.getRect(find.byType(EditableText)).top - box.top + 4,
+        ),
+      );
+    }
+
+    expectSkeletonSame();
+    final top = tester.getTopLeft(find.byType(EditableText)).dy;
+    // 長到第二行時，第一行留在原位。
+    controller.text = '第一行\n第二行';
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.byType(EditableText)).dy, top);
+    expect(
+      tester.getSize(find.byType(GroupedTextFieldRow)).height,
+      greaterThan(48),
+    );
+    expectSkeletonSame();
+  });
+
   testWidgets('帶副標的列照舊 60', (tester) async {
     for (final leading in [null, tile]) {
       await pump(
