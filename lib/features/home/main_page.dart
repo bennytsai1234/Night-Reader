@@ -158,7 +158,6 @@ class _SwitchLayer extends StatelessWidget {
   const _SwitchLayer({
     required this.scene,
     required this.boundaryKey,
-    required this.transition,
     required this.animation,
     required this.follow,
     required this.incomingBackground,
@@ -169,7 +168,6 @@ class _SwitchLayer extends StatelessWidget {
   /// 從這裡拍下換到一半的樣子。
   final GlobalKey boundaryKey;
   final _SwitchScene scene;
-  final AppPageTransition transition;
   final Animation<double> animation;
   final bool follow;
   final Color incomingBackground;
@@ -188,7 +186,7 @@ class _SwitchLayer extends StatelessWidget {
           key: boundaryKey,
           child: AppTransitionSwitch(
             trip: scene.trip,
-            transition: transition,
+            transition: AppPageTransition.current.value,
             animation: animation,
             forward: scene.forward,
             outgoing: outgoing == null
@@ -460,7 +458,6 @@ class _MainPageState extends State<MainPage>
               builder: (context, selected, child) => _SwitchLayer(
                 scene: _scene,
                 boundaryKey: _switchKey,
-                transition: AppPageTransition.of(context),
                 animation: _switch,
                 follow: _follow != _Follow.none,
                 incomingBackground: _destinations[selected].backgroundOf(
@@ -618,7 +615,7 @@ class _MainPageState extends State<MainPage>
     final index = _currentIndex;
     final firstVisit = !_visited.contains(index);
     _switch
-      ..duration = AppPageTransition.of(context).duration
+      ..duration = AppPageTransition.current.value.duration
       ..value = 0;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _scene.trip != trip || _scene.outgoing == null) return;

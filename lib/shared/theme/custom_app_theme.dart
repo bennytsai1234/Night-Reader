@@ -17,7 +17,6 @@ ThemeData buildAppTheme(
   AppContrast contrast = AppContrast.standard,
   GlassStrength glassStrength = GlassStrength.unspecified,
   AppAccent accent = AppAccent.theme,
-  AppPageTransition pageTransition = AppPageTransition.slide,
   bool pureBlack = false,
   String? fontFamily,
 }) {
@@ -93,10 +92,10 @@ ThemeData buildAppTheme(
     hoverColor: Colors.transparent,
     // 全 App 換頁用使用者選的轉場（含開書），支援左緣右滑與 Android 預測
     // 返回；閱讀器關掉右滑返回（見 BookOpenRoute）。
-    pageTransitionsTheme: PageTransitionsTheme(
+    pageTransitionsTheme: const PageTransitionsTheme(
       builders: {
-        TargetPlatform.android: AppPageTransitionsBuilder(pageTransition),
-        TargetPlatform.iOS: AppPageTransitionsBuilder(pageTransition),
+        TargetPlatform.android: AppPageTransitionsBuilder(),
+        TargetPlatform.iOS: AppPageTransitionsBuilder(),
       },
     ),
     snackBarTheme: SnackBarThemeData(
