@@ -40,6 +40,7 @@ Future<void> openMapBook(
   int at = 12,
   Set<int> missing = const {},
   Set<int> volumes = const {},
+  Set<int> locked = const {},
   Map<String, Object> prefs = const {},
   String Function(int chapter)? title,
 }) async {
@@ -57,6 +58,7 @@ Future<void> openMapBook(
           bookUrl: _bookUrl,
           index: i,
           isVolume: volumes.contains(i),
+          isVip: locked.contains(i),
         ),
     ];
     final book = Book(

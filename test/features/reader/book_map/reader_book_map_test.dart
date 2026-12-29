@@ -23,6 +23,13 @@ import 'book_map_book.dart';
   return (at.chapterIndex, at.charOffset);
 }
 
+/// 目前位置以外的章還蓋著一層紙色。
+bool _veiled(WidgetTester tester) => mapPainting(tester).invocations.any(
+  (call) =>
+      call.invocation.memberName == #drawRect &&
+      (call.invocation.positionalArguments[1] as Paint).shader != null,
+);
+
 void main() {
   tearDown(() async => closeAppDatabase());
 
@@ -822,6 +829,31 @@ void main() {
     expect(bookMap, findsOneWidget);
     expect(find.byTooltip('返回').hitTestable(), findsOneWidget);
     expect(find.text('重刷').hitTestable(), findsOneWidget);
+    await tearDownApp(tester);
+  });
+
+  testWidgets('還在縮小時點到付費章，回到整本後按鈕、章名與亮度都和平常一樣', (tester) async {
+    await openMapBook(tester, locked: {for (var i = 21; i < 40; i++) i});
+    await pinch(tester);
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.tapAt(const Offset(196, 620));
+    await settle(tester);
+    expect(find.text('付費章節'), findsOneWidget);
+    expect(find.byTooltip('返回').hitTestable(), findsOneWidget);
+    expect(find.text('重刷').hitTestable(), findsOneWidget);
+    expect(_veiled(tester), isFalse);
+    await tearDownApp(tester);
+  });
+
+  testWidgets('還在縮小時就點一章，落下途中看得見周圍的章', (tester) async {
+    await openMapBook(tester);
+    await pinch(tester);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tapAt(const Offset(196, 620));
+    await settle(tester, const Duration(milliseconds: 250));
+    expect(bookMap, findsOneWidget);
+    expect(_veiled(tester), isFalse);
+    await settle(tester, const Duration(seconds: 2));
     await tearDownApp(tester);
   });
 

@@ -361,8 +361,15 @@ class _ReaderBookMapState extends State<ReaderBookMap>
 
   /// 還沒縮完就停在這裡，也算打開了：周圍的章亮完，按鈕照樣出來。
   void _openHere() {
-    unawaited(_opened.forward(from: _progress));
+    _brighten();
     _showButtons();
+  }
+
+  /// 不等縮完，周圍的章從現在的亮度亮完。
+  void _brighten() {
+    if (_opened.value < 1) {
+      unawaited(_opened.forward(from: math.max(_progress, _opened.value)));
+    }
   }
 
   void _settle() {
@@ -905,9 +912,11 @@ class _ReaderBookMapState extends State<ReaderBookMap>
     }
     if (runtime.chapterAt(spot.chapter)?.isLocked ?? false) {
       widget.showNotice(lockedChapterNotice);
-      _flyTo(_wholeBook);
+      // 還在縮小時點的，回到整本才算打開完。
+      _flyTo(_wholeBook, onArrive: _settle);
       return;
     }
+    _brighten();
     _landing = true;
     _buttonsShown.value = false;
     final host = widget.host;
