@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/engine/web_book/book_list_entry.dart';
 import 'package:night_reader/features/search/widgets/hidden_book_rows.dart';
+import 'package:night_reader/features/search/widgets/kept_rows.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:provider/provider.dart';
 import 'package:night_reader/shared/layout/readable_width.dart';
@@ -75,16 +76,31 @@ class _ExploreShowPageState extends State<ExploreShowPage> {
 const double _loadMoreHeight = AppSpacing.lg * 2 + 36;
 
 /// 分類書單的畫面；[ExploreShowProvider] 由上層提供（[ExploreShowPage]）。
-class ExploreShowView extends StatefulWidget {
+class ExploreShowView extends StatelessWidget {
   final String exploreName;
 
   const ExploreShowView({super.key, required this.exploreName});
 
   @override
-  State<ExploreShowView> createState() => _ExploreShowViewState();
+  Widget build(BuildContext context) => Scaffold(
+    extendBodyBehindAppBar: true,
+    // 發現分類是書源寫的，照原文（ADR 0066）。
+    appBar: GlassNavHeader(title: exploreName, translateTitle: false),
+    // 只有書單跟著 [ExploreShowProvider] 重建，頁首不必。
+    body: _ExploreBookList(exploreName: exploreName),
+  );
 }
 
-class _ExploreShowViewState extends State<ExploreShowView>
+class _ExploreBookList extends StatefulWidget {
+  const _ExploreBookList({required this.exploreName});
+
+  final String exploreName;
+
+  @override
+  State<_ExploreBookList> createState() => _ExploreBookListState();
+}
+
+class _ExploreBookListState extends State<_ExploreBookList>
     with TickerProviderStateMixin {
   /// 到底以後轉圈列收掉了，先留著同高的空白（見 [_buildLoaded]）。
   bool _loadMoreLeft = false;
@@ -97,26 +113,30 @@ class _ExploreShowViewState extends State<ExploreShowView>
   final _hideUndo = UndoNotice();
 
   /// 各本書的那一列。書與它的狀態都沒變時給清單同一個元件，隱藏一本、接著
-  /// 載下一頁時，已經在畫面上的列就不必整列重建。
-  final Expando<_ExploreBookRow> _rows = Expando();
+  /// 載下一頁、載到底時，已經在畫面上的列就不必重建。
+  final _rows = KeptRows();
 
-  _ExploreBookRow _rowOf(ExploreShowProvider provider, SearchBook book) {
+  Widget _rowOf(ExploreShowProvider provider, SearchBook book) {
+    final identity = BookListEntry.identity(book);
     final inShelf = provider.isInBookshelf(book);
-    final built = _rows[book];
-    if (built != null &&
-        built.isInBookshelf == inShelf &&
-        identical(built.details, provider.details) &&
-        identical(built.source, provider.source) &&
-        built.sourceName == widget.exploreName) {
-      return built;
-    }
-    return _rows[book] = _ExploreBookRow(
-      hideUndo: _hideUndo,
-      book: book,
-      details: provider.details,
-      source: provider.source,
-      isInBookshelf: inShelf,
-      sourceName: widget.exploreName,
+    final details = provider.details;
+    final source = provider.source;
+    return _rows.of(
+      identity,
+      (book, inShelf, details, source, widget.exploreName),
+      () => CoverRevealSlot(
+        key: ValueKey(identity),
+        placeholderBuilder: (context) =>
+            SizedBox(height: exploreBookRowHeight(context, book)),
+        child: _ExploreBookRow(
+          hideUndo: _hideUndo,
+          book: book,
+          details: details,
+          source: source,
+          isInBookshelf: inShelf,
+          sourceName: widget.exploreName,
+        ),
+      ),
     );
   }
 
@@ -132,15 +152,7 @@ class _ExploreShowViewState extends State<ExploreShowView>
     // 重新載入後又有下一頁：轉圈列照常畫，回來到底時再擋一次。
     if (provider.hasMore) _loadMoreLeft = false;
 
-    return Scaffold(
-      extendBodyBehindAppBar: true,
-      // 發現分類是書源寫的，照原文（ADR 0066）。
-      appBar: GlassNavHeader(title: widget.exploreName, translateTitle: false),
-      // 從 Scaffold 內取內距，top 才包含延伸到下方的頁首高度。
-      body: Builder(
-        builder: (bodyContext) => _buildBody(bodyContext, provider),
-      ),
-    );
+    return _buildBody(context, provider);
   }
 
   /// 書單讓出頁首與底部系統區。
@@ -267,18 +279,7 @@ class _ExploreShowViewState extends State<ExploreShowView>
               }
               return _buildLoadMoreIndicator(context, provider);
             }
-            final book = provider.books[index];
-            return CoverRevealSlot(
-              key: ValueKey(BookListEntry.identity(book)),
-              placeholderBuilder: (context) => SizedBox(
-                height: exploreBookRowHeight(
-                  context,
-                  book,
-                  isInBookshelf: provider.isInBookshelf(book),
-                ),
-              ),
-              child: _rowOf(provider, book),
-            );
+            return _rowOf(provider, provider.books[index]);
           },
         ),
       ),

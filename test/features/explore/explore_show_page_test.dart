@@ -16,6 +16,7 @@ import 'package:night_reader/features/explore/widgets/explore_book_item.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/book/toc_volume_row.dart';
+import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/skeleton/cover_reveal.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
@@ -364,10 +365,17 @@ void main() {
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
     final maxBefore = position.maxScrollExtent;
     final before = tester.getTopLeft(row(29));
+    final header = find.byType(GlassNavHeader).evaluate().single;
+    final headerWidget = header.widget;
+    final slots = find.byType(CoverRevealSlot).evaluate().toList();
+    final slotWidgets = [for (final slot in slots) slot.widget];
     // 下一頁沒有新書：到底了，轉圈列換成同高的空白，捲動範圍不變。
     secondPage.complete(const []);
     await tester.pump();
     await tester.pump();
+    // 頁首與已經在畫面上的書都沒變，不跟著重建。
+    expect(header.widget, same(headerWidget));
+    expect([for (final slot in slots) slot.widget], slotWidgets);
     expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(position.maxScrollExtent, maxBefore);
     expect(tester.getTopLeft(row(29)), before);
