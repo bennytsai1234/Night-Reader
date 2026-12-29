@@ -15,8 +15,9 @@ import 'package:intl/intl.dart';
 ///
 /// 三種分開留：書源校驗時規則 JS 的訊息一下就幾十則，不能把「按了停止」這種
 /// 動作與書源 isolate 的錯誤擠掉。只存在手機上，要使用者自己複製或分享才會
-/// 送出；網址裡的帳號密碼、token 這類參數與 Cookie、Authorization 的值先遮掉
-/// 再記，寫進資料庫失敗時也不記要寫的內容（備忘、書名、正文）。
+/// 送出；網址裡的帳號密碼與書源網址選項、token 這類欄位與 Cookie、
+/// Authorization 的值先遮掉再記（[redact]），出錯時也不記當時要寫或讀到的
+/// 內容（備忘、書名、正文、網站的回應，[withoutWrittenValues]）。
 abstract final class CrashTrail {
   static const int maxActions = 30;
   static const int maxErrors = 20;
@@ -37,6 +38,10 @@ abstract final class CrashTrail {
   /// 前面的日誌跟著存好）。
   static const Duration errorWriteDelay = Duration(milliseconds: 500);
 
+  /// 只看一則開頭這麼多字，後面反正不留：遮登入資料要整段比過，錯誤附上
+  /// 整頁網頁時會卡住畫面。
+  static const int _maxInput = 4000;
+
   static final ListQueue<String> _actions = ListQueue<String>();
   static final ListQueue<String> _errors = ListQueue<String>();
   static final ListQueue<String> _logs = ListQueue<String>();
@@ -51,9 +56,17 @@ abstract final class CrashTrail {
   static Future<void>? _writing;
   static Timer? _timer;
   static ({int start, String text})? _previous;
+  static ({int start, String text})? _previousShown;
 
   /// 上次開啟夜讀留下的紀錄與那次開啟的時刻；沒有時是 null。
-  static ({int start, String text})? get previous => _previous;
+  /// 開 App 時只讀進來，有人要看才遮（整份比一遍要好幾毫秒）。
+  static ({int start, String text})? get previous => switch (_previous) {
+    null => null,
+    (:final start, :final text) => _previousShown ??= (
+      start: start,
+      text: redact(withoutStoredValues(text)),
+    ),
+  };
 
   /// 這次的紀錄存進 [directory]；先讀出上次留下的那份。開始之前記的先留在
   /// 記憶體，開始時一起存。
@@ -84,15 +97,23 @@ abstract final class CrashTrail {
     _add(
       _errors,
       maxErrors,
-      [withoutWrittenValues(text), ...frames].join(' ← '),
+      [withoutWrittenValues(_head(text)), ...frames].join(' ← '),
       maxLength: maxErrorLength,
     );
     _schedule(errorWriteDelay);
   }
 
   static void log(String text) {
-    _add(_logs, maxLogs, withoutWrittenValues(text));
+    _add(_logs, maxLogs, withoutWrittenValues(_head(text)));
     _schedule(logWriteDelay);
+  }
+
+  /// [text] 的開頭 [_maxInput] 字，切在空白：不把一段網址切成認不出來的半段。
+  /// 空白離開頭太近時（一長串中間沒有空白）直接切，不然只剩開頭幾個字。
+  static String _head(String text) {
+    if (text.length <= _maxInput) return text;
+    final space = text.lastIndexOf(RegExp(r'\s'), _maxInput);
+    return '${text.substring(0, space > maxErrorLength ? space : _maxInput)}…';
   }
 
   /// 這次開啟到現在的整份紀錄：存進檔案、App 日誌顯示的。
@@ -143,7 +164,7 @@ abstract final class CrashTrail {
     final buffer = StringBuffer()
       ..writeln('=== 這次開啟 ===')
       ..writeln(render());
-    final previous = _previous;
+    final previous = CrashTrail.previous;
     if (previous != null) {
       buffer
         ..writeln('\n=== 上次開啟 ===')
@@ -159,6 +180,7 @@ abstract final class CrashTrail {
     _errors.clear();
     _logs.clear();
     _previous = null;
+    _previousShown = null;
     if (_file == null) return;
     _note(Duration.zero);
     await _drain();
@@ -245,23 +267,153 @@ abstract final class CrashTrail {
 
   static Object? _lastWriteError;
 
-  static final RegExp _urlUserInfo = RegExp(r'(\w+://)[^/\s@]+@');
-  static final RegExp _secretParameter = RegExp(
-    r'([?&;]\s*(?:access_?token|token|auth|password|passwd|pwd|secret|'
-    r'session_?id|sid|ticket|sign|signature|api_?key)=)[^&#\s"]*',
-    caseSensitive: false,
-  );
-  static final RegExp _secretHeader = RegExp(
-    r'''((?:set-)?cookie|authorization)(["']?\s*[:=]\s*["']?)[^"'\n}]+''',
+  /// 登入值的欄位名稱，網址參數、表單、JSON 與標頭都照它認。前一組可以接在
+  /// 別的字後面（`refresh_token`、`X-Auth-Token`），後一組要整個一樣。
+  static const String _credentialName =
+      r'token|passw(?:or)?d|pwd|secret|session_?id|signature|api[_-]?key|'
+      r'credentials?|cookie|authorization';
+  static const String _secretEnding = '$_credentialName|username';
+  static const String _secretWhole =
+      'auth|sid|ticket|sign|account|pass|(?:tele)?phone|mobile|email|'
+      '帳號|账号|密碼|密码';
+  static const String _secretName =
+      '(?:[\\w.-]*(?:$_secretEnding)|$_secretWhole)';
+
+  /// 有沒有任何一格可能是登入值。
+  static final RegExp _secretWord = RegExp(
+    '(?:$_secretEnding|$_secretWhole)[=\\s:"\'\\\\]',
     caseSensitive: false,
   );
 
-  /// 遮掉 [text] 裡網址的帳號密碼、看起來像登入資料的參數，與 Cookie、
-  /// Authorization 的值。崩潰日誌寫檔與讀出時也用它。
-  static String redact(String text) => text
-      .replaceAllMapped(_urlUserInfo, (m) => '${m[1]}***@')
-      .replaceAllMapped(_secretParameter, (m) => '${m[1]}***')
-      .replaceAllMapped(_secretHeader, (m) => '${m[1]}${m[2]}***');
+  /// 代理寫成 `主機:埠@帳號@密碼`，或密碼裡有 `@`：分不出哪一段是主機，
+  /// 整段不留。
+  static final RegExp _manyAts = RegExp(
+    r'''\b(\w+://)[^/\s"'@]+@[^/\s"'@]*@[^\s"',}]*''',
+  );
+  static final RegExp _urlUserInfo = RegExp(r'\b(\w+://)[^/\s@]+@');
+  static final RegExp _encodedUserInfo = RegExp(
+    r'(%3A%2F%2F)(?:(?!%2F|%3F|%40)[^\s&/?#])+%40',
+    caseSensitive: false,
+  );
+  static final RegExp _secretParameter = RegExp(
+    '((?:^|[?&;,{(\\s"\'])$_secretName=)[^&#\\s"]*',
+    caseSensitive: false,
+    multiLine: true,
+  );
+  static final RegExp _encodedParameter = RegExp(
+    '((?:%3F|%26)$_secretName%3D)(?:(?!%26|%23)[^&#\\s"])*',
+    caseSensitive: false,
+  );
+
+  /// JSON（跳脫過的也算）、JS 物件與 Map 印出來的一格。值有引號時到同一種
+  /// 引號為止，沒有的到逗號或大括號為止；空的值看得出是空的。
+  static final RegExp _secretField = RegExp(
+    '((?<!\\\\)\\\\*["\']$_secretName\\\\*["\']|[{,]\\s*$_secretName)(\\s*:\\s*)'
+    '(?!null\\b|\\\\*""|\\\\*\'\')'
+    '(?:(\\\\*["\'])(?:(?!(?<!\\\\)\\3)[^\\n])*(?:\\3)?|'
+    '[^\\s,{}\\[\\]"\'\\\\][^,}\\n]*)',
+    caseSensitive: false,
+  );
+  static final RegExp _secretHeader = RegExp(
+    r'''((?:set-)?cookie|authorization|\bx-[\w-]*(?:api[_-]?key|token|secret|auth))'''
+    r'''(\\*["']?\s*[:=]\s*\\*["']?)'''
+    r'''(?:="[^"\n]*"|[^"'\n}])+''',
+    caseSensitive: false,
+  );
+  static final RegExp _authScheme = RegExp(
+    r'\b(Bearer|Basic)\s+(?=\S*[\d=])[\w.~+/=-]{8,}',
+    caseSensitive: false,
+  );
+
+  static final RegExp _credential = RegExp(
+    '(?:$_credentialName)\\\\*["\']?\\s*[=:]\\s*\\\\*["\']?[^\\s"\'&,}\\\\]',
+    caseSensitive: false,
+  );
+
+  /// [text] 裡有沒有帳密：給讀者自己打的字用，有就請他拿掉。帳號、手機這些
+  /// 欄位與書源網址後面的選項本來就會寫到，不算；[redact] 遮的比這裡多。
+  static bool hasCredential(String text) =>
+      _urlUserInfo.hasMatch(text) ||
+      _encodedUserInfo.hasMatch(text) ||
+      _authScheme.hasMatch(text) ||
+      _credential.hasMatch(text);
+
+  /// 遮掉 [text] 裡網址的帳號密碼與書源網址選項、看起來像登入資料的欄位，
+  /// 與 Cookie、Authorization 的值。崩潰日誌寫檔與讀出時也用它。
+  static String redact(String text) {
+    var out = _withoutUrlOptions(text)
+        .replaceAllMapped(_manyAts, (m) => '${m[1]}***')
+        .replaceAllMapped(_urlUserInfo, (m) => '${m[1]}***@')
+        .replaceAllMapped(_authScheme, (m) => '${m[1]} ***');
+    if (out.contains('%')) {
+      out = out
+          .replaceAllMapped(_encodedUserInfo, (m) => '${m[1]}***%40')
+          .replaceAllMapped(_encodedParameter, (m) => '${m[1]}***');
+    }
+    // 大部分的紀錄（每個網路請求一則）沒有登入欄位，不用逐格比。
+    if (!_secretWord.hasMatch(out)) return out;
+    return out
+        .replaceAllMapped(_secretParameter, (m) => '${m[1]}***')
+        .replaceAllMapped(
+          _secretField,
+          (m) => '${m[1]}${m[2]}${m[3] ?? ''}***${m[3] ?? ''}',
+        )
+        .replaceAllMapped(_secretHeader, (m) => '${m[1]}${m[2]}***');
+  }
+
+  static final RegExp _optionsStart = RegExp(r',\s*(?=\{)');
+  static final RegExp _webUrl = RegExp('https?://', caseSensitive: false);
+
+  /// 往前找網址時停在這些字：網址裡不會有。
+  static const String _notInUrl = ' \t\r\n{}"\'<>';
+
+  /// 書源網址後面的選項（`網址,{"body":…,"headers":…}`）是要送出的表單與
+  /// 標頭，欄位名稱由網站定，認不出哪一格是登入值：整段不留。找不到結尾時
+  /// 留到這一行為止。
+  static String _withoutUrlOptions(String text) {
+    if (!_webUrl.hasMatch(text)) return text;
+    final buffer = StringBuffer();
+    var from = 0;
+    for (final match in _optionsStart.allMatches(text)) {
+      if (match.start < from) continue;
+      var end = match.start;
+      while (end > from && text[end - 1] == ' ') {
+        end--;
+      }
+      var start = end;
+      while (start > from && !_notInUrl.contains(text[start - 1])) {
+        start--;
+      }
+      if (!_webUrl.hasMatch(text.substring(start, end))) continue;
+      buffer
+        ..write(text.substring(from, match.end))
+        ..write('{…}');
+      from = _optionsEnd(text, match.end);
+    }
+    return from == 0 ? text : (buffer..write(text.substring(from))).toString();
+  }
+
+  /// [start] 的 `{` 對應的 `}` 之後；引號裡的括號不算。
+  static int _optionsEnd(String text, int start) {
+    var depth = 0;
+    String? quote;
+    for (var i = start; i < text.length; i++) {
+      final char = text[i];
+      if (char == r'\') {
+        i++;
+      } else if (quote != null) {
+        if (char == quote) quote = null;
+      } else if (char == '"' || char == "'") {
+        quote = char;
+      } else if (char == '{') {
+        depth++;
+      } else if (char == '}' && --depth == 0) {
+        return i + 1;
+      }
+    }
+    final lineEnd = text.indexOf('\n', start);
+    return lineEnd < 0 ? text.length : lineEnd;
+  }
 
   static const String _writtenStart =
       r'(Causing statement[^:]*: [\s\S]*?, parameters: )';
@@ -272,15 +424,76 @@ abstract final class CrashTrail {
     r'--- 最近的(?:動作|錯誤|日誌) ---|={20}|\d\d:\d\d:\d\d )|$)',
   );
 
-  /// 資料庫的錯誤文字會附上這次要寫的值。值裡什麼字都可能有，認不出在哪裡
-  /// 結束，所以從那裡起整段不留；堆疊要另外接，不要併進 [text]。
-  static String withoutWrittenValues(String text) =>
-      text.replaceFirstMapped(_writtenValues, (m) => '${m[1]}（不記內容）');
+  static const String _formatErrorMark = 'FormatException: ';
+  static final RegExp _formatPlace = RegExp(
+    r'\(at (?:line \d+, )?(?:character|offset) \d+\)',
+  );
+  static final RegExp _formatPointer = RegExp(r'^ *\^');
 
-  /// 存下的整份日誌：以前的版本寫過要寫的值，讀出時每一處各自去掉，留到下一
-  /// 段標頭或下一則紀錄（開頭有時間）為止。
-  static String withoutStoredValues(String text) =>
-      text.replaceAllMapped(_storedWrittenValues, (m) => '${m[1]}（不記內容）');
+  /// 以前的版本把位置、讀到的內容與 `^` 存成一行；太長被截短的沒有 `^`。
+  static final RegExp _storedFormatSource = RegExp(
+    r'(\(at (?:line \d+, )?character \d+\)) (?!←)(?:.* \^|.*…$)',
+  );
+
+  /// 格式錯誤的原文是原因與位置，下一行是那個位置讀到的內容，再下一行用
+  /// `^` 指出來：內容那兩行拿掉。沒寫位置的，內容直接接在下一行、認不出在
+  /// 哪裡結束，從那裡起整段不留；[stored] 是整份日誌，後面還有別則，不能這樣。
+  static String _withoutFormatSources(String text, {bool stored = false}) {
+    if (!text.contains(_formatErrorMark)) return text;
+    final lines = text.split('\n');
+    final kept = <String>[];
+    for (var i = 0; i < lines.length; i++) {
+      final at = lines[i].lastIndexOf(_formatErrorMark);
+      if (at < 0) {
+        kept.add(lines[i]);
+        continue;
+      }
+      kept.add(
+        stored
+            ? lines[i].replaceAllMapped(_storedFormatSource, (m) => m[1]!)
+            : lines[i],
+      );
+      if (!_formatPlace.hasMatch(lines[i].substring(at))) {
+        if (!stored) break;
+      } else if (i + 2 < lines.length &&
+          _formatPointer.hasMatch(lines[i + 2])) {
+        lines[i + 2] = lines[i + 2].replaceFirst(_formatPointer, '');
+        i++;
+      } else if (!stored && i + 2 == lines.length) {
+        break;
+      }
+    }
+    return kept.join('\n');
+  }
+
+  /// Dart 送出請求前檢查標頭，把整個值寫進錯誤的說明（Cookie 或登入標頭裡
+  /// 有換行、中文這類字時）。太長被截短的沒有結尾的引號，遮到這一行為止。
+  static final RegExp _headerValue = RegExp(
+    r'(Invalid HTTP header field (?:name|value): )"(?:[^"\\\n]|\\.)*"?',
+  );
+
+  static String _withoutHeaderValue(String text) =>
+      text.replaceAllMapped(_headerValue, (m) => '${m[1]}***');
+
+  /// 錯誤的文字會附上當時的內容：資料庫的是這次要寫的值，格式不對的是讀到
+  /// 的那一段（可能是網站的回應、登入資料或備忘），標頭不對的是標頭的值。
+  /// 原因與位置照留。認不出內容在哪裡結束的，從那裡起整段不留；堆疊要另外
+  /// 接，不要併進 [text]。
+  static String withoutWrittenValues(String text) => _withoutFormatSources(
+    _withoutHeaderValue(text)
+        .replaceFirstMapped(_writtenValues, (m) => '${m[1]}（不記內容）'),
+  );
+
+  /// 存下的整份日誌：以前的版本寫過這些內容，讀出時每一處各自去掉。資料庫
+  /// 的留到下一段標頭或下一則紀錄（開頭有時間）為止。
+  static String withoutStoredValues(String text) => _withoutFormatSources(
+    _withoutHeaderValue(text)
+        .replaceAllMapped(_storedWrittenValues, (m) => '${m[1]}（不記內容）'),
+    stored: true,
+  );
+
+  /// 一則錯誤的文字，可以存檔、複製或分享的樣子。
+  static String shareable(String text) => redact(withoutWrittenValues(text));
 
   static const String _sessionTag = 'session ';
 
@@ -288,7 +501,7 @@ abstract final class CrashTrail {
     final newline = content.indexOf('\n');
     if (newline < 0 || !content.startsWith(_sessionTag)) return null;
     final start = int.tryParse(content.substring(_sessionTag.length, newline));
-    final text = withoutStoredValues(content.substring(newline + 1).trim());
+    final text = content.substring(newline + 1).trim();
     if (start == null || !_hasEntries(text)) return null;
     return (start: start, text: text);
   }
@@ -321,6 +534,7 @@ abstract final class CrashTrail {
     _timer?.cancel();
     _timer = null;
     _previous = null;
+    _previousShown = null;
     _lastWriteError = null;
     _now = now ?? DateTime.now;
   }

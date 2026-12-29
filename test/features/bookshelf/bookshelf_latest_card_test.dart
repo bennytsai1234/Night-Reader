@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:file/file.dart' as pkgfile;
 import 'package:file/local.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -170,19 +171,30 @@ void main() {
     await pumpApp(tester);
     await settle(tester, const Duration(seconds: 3));
 
-    int? shownWidth() => tester
-        .widget<RawImage>(
-          find.descendant(
-            of: find.descendant(
-              of: shelfTile('同一個網址的書'),
-              matching: find.byType(BookCoverWidget),
-            ),
-            matching: find.byType(RawImage),
+    /// 書卡上畫著的每一張圖有多寬；還沒解碼好的是 null。
+    List<int?> shownWidths() => [
+      for (final image in tester.widgetList<RawImage>(
+        find.descendant(
+          of: find.descendant(
+            of: shelfTile('同一個網址的書'),
+            matching: find.byType(BookCoverWidget),
           ),
-        )
-        .image
-        ?.width;
-    expect(shownWidth(), 60);
+          matching: find.byType(RawImage),
+        ),
+      ))
+        image.image?.width,
+    ];
+
+    /// 圖在真實時間裡讀檔、解碼，換圖時舊的那張留到新的淡入完：等到只剩
+    /// 寬 [width] 的那一張。
+    Future<void> untilOnlyShows(int width, String what) async {
+      for (var i = 0; !listEquals(shownWidths(), [width]); i++) {
+        if (i == 160) fail('等不到$what，畫著的是 ${shownWidths()}');
+        await settleRound(tester, i);
+      }
+    }
+
+    await untilOnlyShows(60, '原本書源的那一張');
 
     final provider = tester
         .element(find.byType(BookshelfPage))
@@ -200,7 +212,7 @@ void main() {
     });
     await settle(tester);
     expect(provider.isLoading, isFalse);
-    expect(shownWidth(), 40, reason: '畫的是新書源抓的那一張');
+    await untilOnlyShows(40, '新書源抓的那一張');
     await closeBookshelf(tester);
   });
 }
