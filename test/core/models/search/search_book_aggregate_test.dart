@@ -66,6 +66,30 @@ void main() {
     expect(card.intro, '簡介');
   });
 
+  test('補來的封面帶著給它的書源，寫進書與紀錄的只有自己書源的', () {
+    final card = SearchBook.aggregate([
+      book('a', latest: '第2章', cover: 'https://img/a.jpg'),
+      book('b', latest: '第3章'),
+      book('c', latest: '第1章', cover: 'https://img/a.jpg'),
+    ]);
+
+    expect(card.cover, (url: 'https://img/a.jpg', origin: 'a'));
+    expect(card.covers, [
+      (url: 'https://img/a.jpg', origin: 'a'),
+      (url: 'https://img/a.jpg', origin: 'c'),
+    ]);
+    expect(card.toBook().coverUrl, isNull);
+    expect(card.toJson()['coverUrl'], isNull);
+
+    final own = SearchBook.aggregate([
+      book('a', latest: '第2章', cover: 'https://img/a.jpg'),
+      book('b', latest: '第3章', cover: 'https://img/b.jpg'),
+    ]);
+    expect(own.cover, (url: 'https://img/b.jpg', origin: 'b'));
+    expect(own.toBook().coverUrl, 'https://img/b.jpg');
+    expect(own.toJson()['coverUrl'], 'https://img/b.jpg');
+  });
+
   test('the card keeps the longest intro, not a placeholder from the chosen '
       'source', () {
     // 2026-11-18 實跑：代表來源的簡介是「...」，同一本 68 個書源裡別的有完整簡介。

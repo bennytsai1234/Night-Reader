@@ -132,7 +132,7 @@ class AiFindPage extends StatefulWidget {
   final Widget Function(AggregatedSearchBook book) bookPage;
 
   static Widget _bookDetail(AggregatedSearchBook book) =>
-      BookDetailPage(searchBook: book);
+      BookDetailPage(searchBook: book, cover: (book.book as SearchBook).cover);
 
   /// 在跑或跑完的那一次；開始前是 null。
   final AiFindRun? run;
@@ -899,8 +899,8 @@ class _AiFindPickRow extends StatelessWidget implements GroupedSkeletonItem {
             BookKindMark.onCover(
               book.bookKind,
               BookCoverWidget(
-                coverUrl: book.coverUrl,
-                origin: book.origin,
+                coverUrl: book.cover?.url,
+                origin: book.cover?.origin,
                 bookName: context.zh(book.name),
                 bookUrl: book.bookUrl,
                 kind: book.bookKind,

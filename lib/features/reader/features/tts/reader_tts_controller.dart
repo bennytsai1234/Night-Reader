@@ -506,6 +506,7 @@ class ReaderTtsController extends ChangeNotifier
       return;
     }
     final book = runtime.book;
+    final cover = UnifiedCovers.coverOf(book);
     _playback.show(
       this,
       item: NowPlaying(
@@ -513,8 +514,8 @@ class ReaderTtsController extends ChangeNotifier
         title: _chapterTitleOf(chapterIndex),
         bookName: book.name,
         author: book.getRealAuthor(),
-        coverSource: UnifiedCovers.coverOf(book),
-        coverOrigin: book.origin,
+        coverSource: cover.url,
+        coverOrigin: cover.origin,
       ),
       playing: isPlaying,
       // 上一章、下一章跳過付費章節：那個方向沒有能念的章就不放那顆。

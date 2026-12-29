@@ -137,9 +137,9 @@ typedef _PanelState = ({
   SearchResultSortMode sortMode,
 });
 
-/// 一列的封面與書架狀態；結果本身沒變時這兩個也會各自變（從詳情帶回封面、
-/// 加入書架）。
-typedef _RowMeta = ({String? cover, bool inShelf});
+/// 一列的書架狀態；結果本身沒變時它也會變（加入書架）。封面由每一列自己
+/// 跟著變（[SearchResultItem.covers]）。
+typedef _RowMeta = ({bool inShelf});
 
 class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
   final TextEditingController _controller = TextEditingController();
@@ -162,7 +162,7 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
   final _hideUndo = UndoNotice();
 
   /// 最近一次套用的每一列資料，用來判斷 provider 的通知有沒有畫面上要
-  /// 跟著變的封面或書架狀態。
+  /// 跟著變的書架狀態。
   List<_RowMeta> _rowMeta = const [];
 
   List<SearchBook>? _pendingResults;
@@ -243,10 +243,7 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
   static List<_RowMeta> _rowMetaOf(
     SearchProvider provider,
     List<SearchBook> books,
-  ) => [
-    for (final book in books)
-      (cover: provider.coverOf(book), inShelf: provider.isInBookshelf(book)),
-  ];
+  ) => [for (final book in books) (inShelf: provider.isInBookshelf(book))];
 
   /// 每次 provider 通知先比對畫面上真的會跟著變的東西；結果批次與列資料
   /// 先排隊、等 [_motion] 播完才換上，不讓新一批結果落在上一批的淡入裡。
@@ -1171,7 +1168,7 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
         undo: _hideUndo,
         preview: SearchResultItem(
           result: _aggregated(book),
-          coverUrl: _provider.coverOf(book),
+          covers: _provider.covers,
           isInBookshelf: _provider.isInBookshelf(book),
         ),
       ),
@@ -1286,8 +1283,8 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
                   motion: _motion,
                   child: SearchResultItem(
                     result: _aggregated(book),
-                    coverUrl: p.coverOf(book),
-                    onOpen: () => p.rememberOpenedCard(book),
+                    covers: p.covers,
+                    onOpen: (cover) => p.rememberOpenedCard(book, shown: cover),
                     onLongPress: (rect) => _showBookMenu(book, rect),
                     isInBookshelf: p.isInBookshelf(book),
                   ),

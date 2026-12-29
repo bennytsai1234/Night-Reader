@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/background_work/work_phase.dart';
 import 'package:night_reader/core/ai_find/ai_find_library.dart';
 import 'package:night_reader/core/ai_find/ai_find_prompt.dart';
+import 'package:night_reader/core/ai_find/ai_find_privacy.dart';
 import 'package:night_reader/core/ai_find/ai_find_session.dart';
 import 'package:night_reader/core/ai_repair/agent_loop.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
@@ -1228,6 +1229,20 @@ void main() {
     expect(log, isNot(contains(secret)));
   });
 
+  test('推薦的書帶著別的書源補的封面：沒含登入值的留著，含的不留', () {
+    const secret = 'token-old-login-123456';
+    CoverRef? kept(CoverRef cover) =>
+        const AiFindPrivacy({secret})
+            .picks([(book: _book('獵影人')..cover = cover, reason: '可讀')])
+            .single
+            .book
+            .cover;
+
+    const safe = (url: 'https://b.test/1.jpg', origin: 'https://b.test');
+    expect(kept(safe), safe);
+    expect(kept((url: 'https://b.test/$secret', origin: safe.origin)), isNull);
+  });
+
   test('找書的暫停、補條件、推薦與差一點的書都遮住登入值，重開後不再送出原文', () async {
     const secret = 'token-old-login-123456';
     final first = _book('獵影人')
@@ -1777,6 +1792,73 @@ void main() {
         }
       },
     );
+
+    test('別的書源補的封面帶著給它的書源，暫停再接著做也是；紀錄裡不記', () async {
+      const cover = (url: 'https://b.test/cover.jpg', origin: 'https://b.test');
+      _Library covered() => _Library({
+        '穿越': [
+          SearchBook.aggregate([
+            _book('獵影人')..latestChapterTitle = '第9章',
+            SearchBook(
+              bookUrl: 'https://b.test/1',
+              name: '獵影人',
+              author: '作者',
+              origin: 'https://b.test',
+              coverUrl: cover.url,
+            ),
+          ]),
+        ],
+      });
+      List<AiReply> replies() => [
+        _calls([
+          ('search', {'keyword': '穿越'}),
+        ]),
+        _calls([
+          (
+            'submit',
+            {
+              'books': [
+                {'book': 'b1', 'reason': '獵影'},
+              ],
+              'summary': '交出',
+            },
+          ),
+        ]),
+      ];
+      final saved = <String>[];
+      final find = session(covered(), _Ai(replies()), depth: AiFindDepth.quick)
+        ..onCheckpoint = saved.add;
+      await find.start();
+      expect(find.picks.single.book.cover, cover);
+      expect(find.record!.picks.single.book.toJson()['coverUrl'], isNull);
+
+      final resumed = AiFindSession.restore(
+        saved.last,
+        library: covered(),
+        ask: _Ai(replies().sublist(1)).call,
+        log: AiRepairLog.find(description: '穿越', directory: () async => logs),
+      );
+      sessions.add(resumed);
+      await resumed.start();
+      expect(resumed.picks.single.book.cover, cover);
+
+      // 以前只留了圖片網址，沒有給圖的書源；詳情也沒有記書源。
+      final old = jsonDecode(saved.last) as Map<String, dynamic>;
+      final candidate = old['agent']['books'].first as Map<String, dynamic>;
+      candidate.remove('cover');
+      candidate['book']['coverUrl'] = cover.url;
+      candidate['detail'] = {'coverUrl': cover.url};
+      final legacy = AiFindSession.restore(
+        jsonEncode(old),
+        library: covered(),
+        ask: _Ai(replies().sublist(1)).call,
+        log: AiRepairLog.find(description: '穿越', directory: () async => logs),
+      );
+      sessions.add(legacy);
+      await legacy.start();
+      expect(legacy.picks.single.book.cover, isNull);
+      expect(legacy.picks.single.book.toBook().coverUrl, isNull);
+    });
 
     test('找書偏好的金鑰與登入資料不進對話、接續存檔或完整紀錄', () async {
       final ai = _Ai([script().first, script().last]);

@@ -32,6 +32,34 @@ String searchResultIdentity(SearchBook book) =>
     book.groupIdentity ??
     '${_nameKeyOf(book)}\u0000${normalizeSearchText(book.author)}';
 
+/// 一筆原始結果的身分。沒有獨立連結時，沿用隱藏、翻頁認書的方式。
+typedef SearchEntryId = ({String origin, String identity});
+
+SearchEntryId searchEntryId(SearchBook book) =>
+    (origin: book.origin, identity: BookListEntry.identity(book));
+
+/// 合併卡上的作者、封面都可能由其他結果補上。留下合卡當時實際可見的
+/// 成員，讓封面和長按操作認得原始書。後續批次不能改到已經畫出的卡。
+final _members = Expando<List<SearchBook>>();
+
+List<SearchBook>? searchResultMembers(SearchBook card) => _members[card];
+
+/// 合併卡可能補上別的作者或遺失沒有連結的記號，長按、開詳情與回報封面時取回同一筆代表書。
+SearchBook searchResultOriginal(SearchBook card) {
+  // 同書源缺連結的幾筆可能共用書單網址。最新章節、回應時間和順序都是
+  // 代表書原值，不會從另一筆補上；三者相同時合卡也取排在前面的那筆。
+  for (final book in searchResultMembers(card) ?? const <SearchBook>[]) {
+    if (book.origin == card.origin &&
+        book.bookUrl == card.bookUrl &&
+        book.latestChapterTitle == card.latestChapterTitle &&
+        book.respondTime == card.respondTime &&
+        book.originOrder == card.originOrder) {
+      return book;
+    }
+  }
+  return card;
+}
+
 /// 合卡用的書名鍵：同名的小說、漫畫、有聲是不同的書，分成不同的卡
 /// （ADR 0053）。
 String _nameKeyOf(SearchBook book) =>
@@ -165,6 +193,7 @@ class _NameGroup {
       // 身分就是分組鍵，直接記上，搜尋頁不必再對每張卡重算一次（見
       // [searchResultIdentity]）。
       card.groupIdentity = '$nameKey\u0000$authorKey';
+      _members[card] = List.unmodifiable(books);
       result.add(card);
     }
 
@@ -221,10 +250,22 @@ class SearchModel {
 
   /// 判斷過的書（書源與 [BookListEntry.identity]）。同一筆在下一頁或另一種
   /// 寫法的搜尋裡同頁的書不同，判斷可能相反，照第一次的，不會又列又藏。
-  final _judged = <(String, String)>{};
+  final _judged = <SearchEntryId>{};
   final _hidden = <SearchBook>[];
   List<SearchBook> get hidden => List.unmodifiable(_hidden);
   String _query = '';
+
+  /// 書籍詳情回報時，可能已換代表、補上作者或拆成幾張卡。只在同書名、
+  /// 同類別裡找，已經隱藏的那筆不會在任何一張卡裡。
+  SearchBook? cardOf(SearchBook original) {
+    final group = _groups._byName[_nameKeyOf(original)];
+    if (group == null) return null;
+    final id = searchEntryId(original);
+    for (final card in group.cards) {
+      if (_members[card]!.any((book) => searchEntryId(book) == id)) return card;
+    }
+    return null;
+  }
 
   /// 重新套用讀者的選擇時從逐源的書開始。先拿掉被藏的來源再合卡，
   /// 才不會把別的書源提供的同名書、封面與章節一起拿掉。
@@ -566,7 +607,7 @@ class SearchModel {
   void _appendRawBooks(Iterable<SearchBook> newBooks) {
     final choices = HiddenBooks.current;
     for (final book in newBooks) {
-      if (!_judged.add((book.origin, BookListEntry.identity(book)))) continue;
+      if (!_judged.add(searchEntryId(book))) continue;
       // 同源去重：沿用既有 bookUrl / 同名同作者判定，群組內同源只算一個 origin。
       choices.remember(book, query: _query);
       if (choices.hides(book, query: _query)) {
@@ -670,7 +711,11 @@ class SearchModel {
               name: card.name,
               author: card.author,
               kind: card.kind,
-              coverUrl: card.coverUrl,
+              // 只帶這個書源自己給的封面，別的書源的不算它的。
+              coverUrl: card.covers
+                  .where((cover) => cover.origin == originUrl)
+                  .firstOrNull
+                  ?.url,
               intro: card.intro,
               wordCount: card.wordCount,
               latestChapterTitle: card.latestChapterTitle,

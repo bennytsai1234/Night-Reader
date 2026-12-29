@@ -337,17 +337,20 @@ class BookshelfListCard extends StatelessWidget {
       placeholder: const SizedBox(width: coverWidth, height: coverHeight),
       child: ValueListenableBuilder<bool>(
         valueListenable: UnifiedCovers.enabled,
-        builder: (context, _, _) => BookCoverWidget(
-          bookName: name,
-          bookUrl: book.bookUrl,
-          kind: book.bookKind,
-          author: book.author,
-          coverUrl: UnifiedCovers.coverOf(book),
-          origin: book.origin,
-          width: coverWidth,
-          height: coverHeight,
-          borderRadius: AppRadius.cardXs,
-        ),
+        builder: (context, _, _) {
+          final image = UnifiedCovers.coverOf(book);
+          return BookCoverWidget(
+            bookName: name,
+            bookUrl: book.bookUrl,
+            kind: book.bookKind,
+            author: book.author,
+            coverUrl: image.url,
+            origin: image.origin,
+            width: coverWidth,
+            height: coverHeight,
+            borderRadius: AppRadius.cardXs,
+          );
+        },
       ),
     );
     cover = Stack(
@@ -772,17 +775,20 @@ class BookshelfGridTile extends StatelessWidget {
                         child: CoverRevealSlot(
                           child: ValueListenableBuilder<bool>(
                             valueListenable: UnifiedCovers.enabled,
-                            builder: (context, _, _) => BookCoverWidget(
-                              bookName: name,
-                              bookUrl: book.bookUrl,
-                              kind: book.bookKind,
-                              author: book.author,
-                              coverUrl: UnifiedCovers.coverOf(book),
-                              origin: book.origin,
-                              width: double.infinity,
-                              height: double.infinity,
-                              borderRadius: AppRadius.cardXs,
-                            ),
+                            builder: (context, _, _) {
+                              final image = UnifiedCovers.coverOf(book);
+                              return BookCoverWidget(
+                                bookName: name,
+                                bookUrl: book.bookUrl,
+                                kind: book.bookKind,
+                                author: book.author,
+                                coverUrl: image.url,
+                                origin: image.origin,
+                                width: double.infinity,
+                                height: double.infinity,
+                                borderRadius: AppRadius.cardXs,
+                              );
+                            },
                           ),
                         ),
                       ),
