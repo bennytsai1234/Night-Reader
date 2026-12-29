@@ -775,7 +775,16 @@ class AiChatClient {
     return {
       'model': service.model,
       'max_tokens': anthropicMaxTokens,
-      if (system.isNotEmpty) 'system': system,
+      // 提示與工具清單每件都一樣，另外標一個快取點：整段對話的那一個只在
+      // 同一串對話裡找得到。
+      if (system.isNotEmpty)
+        'system': [
+          {
+            'type': 'text',
+            'text': system,
+            'cache_control': const {'type': 'ephemeral'},
+          },
+        ],
       'messages': turns,
       if (tools.isNotEmpty)
         'tools': [

@@ -1472,7 +1472,13 @@ void main() {
       expect(reply.content, 'ok');
       final body = service.request!.data as Map<String, Object?>;
       expect(body['model'], 'claude-haiku-5-5');
-      expect(body['system'], '規則');
+      expect(body['system'], [
+        {
+          'type': 'text',
+          'text': '規則',
+          'cache_control': {'type': 'ephemeral'},
+        },
+      ]);
       expect(body['max_tokens'], AiChatClient.anthropicMaxTokens);
       expect(body['thinking'], {'type': 'adaptive', 'display': 'summarized'});
       expect(body['output_config'], {'effort': 'low'});
