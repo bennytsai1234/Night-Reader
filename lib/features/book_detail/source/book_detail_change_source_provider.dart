@@ -424,7 +424,7 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
   /// 書架上的書的網址；讀不到是空的：只是不標，選了照樣由換源說明原因。
   Future<Set<String>> _readShelf() async {
     try {
-      final shelf = await (_bookDao ?? getIt<BookDao>()).getInBookshelf();
+      final shelf = await (_bookDao ?? getIt<BookDao>()).getBookshelfKeys();
       return {for (final book in shelf) book.bookUrl};
     } catch (error) {
       AppLog.w('換源清單讀書架失敗，不標已在書架上的書源: $error');
