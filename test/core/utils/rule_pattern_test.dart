@@ -42,7 +42,8 @@ void main() {
   });
 
   test('條件改過後重新比對，沿用規則時每段文字都會再看一次', () async {
-    final rule = ReplaceRule(pattern: '【?網站', replacement: '新');
+    final rule = ReplaceRule(pattern: '【?網站', replacement: '新')
+      ..patternCache = ReplacePatternCache();
     expect(rule.apply('正文'), '正文');
     expect(rule.apply('【網站'), '新');
     expect(rule.apply('網站'), '新');
@@ -54,6 +55,24 @@ void main() {
     expect(rule.apply('來源'), '來源');
     rule.pattern = '網站';
     expect(rule.apply('來源與網站'), '來源與另');
+  });
+
+  test('每章從欄位重建規則也能沿用條件，替換內容取新的，不影響匯出', () {
+    final cache = ReplacePatternCache();
+    ReplaceRule next(String replacement) =>
+        ReplaceRule.fromJson({'pattern': '【?網站', 'replacement': replacement})
+          ..patternCache = cache;
+    final first = next('甲');
+    expect(first.apply('沒有命中'), '沒有命中');
+    final second = next('乙');
+    expect(second.apply('網站'), '乙');
+    expect(first.apply('網站'), '甲');
+    expect(
+      second.toJson(),
+      ReplaceRule(pattern: '【?網站', replacement: '乙').toJson(),
+    );
+    second.pattern = '【?目錄';
+    expect(second.apply('網站、目錄'), '網站、乙');
   });
 
   test('說對不到的，正則真的都對不到', () {

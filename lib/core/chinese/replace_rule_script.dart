@@ -55,7 +55,7 @@ extension ReplaceRuleScript on ReplaceRule {
           isRegex: isRegex,
           timeoutMillisecond: timeoutMillisecond,
           order: order,
-        ),
+        )..patternCache = patternCache,
       );
     }
     return variants;
