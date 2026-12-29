@@ -393,7 +393,41 @@ void main() {
     });
   }
 
-  testWidgets('上面放不下整個選單時捲動，不往下蓋住錨點', (tester) async {
+  testWidgets('上下都放不下、整張放得進螢幕時，移開錨點一次看得完', (tester) async {
+    tester.view
+      ..physicalSize = const Size(393, 640)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showGlassMenu<int>(
+              context: context,
+              // 上面比下面寬，往上開。
+              anchor: const Rect.fromLTWH(16, 340, 361, 48),
+              entries: [
+                for (var i = 0; i < 12; i++)
+                  GlassMenuItem(value: i, label: '項目$i'),
+              ],
+            ),
+            child: const Text('開'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('開'));
+    await tester.pumpAndSettle();
+    final menu = tester.getRect(find.byType(ListView));
+    expect(menu.top, greaterThanOrEqualTo(AppGrouped.margin));
+    expect(menu.bottom, lessThanOrEqualTo(640 - AppGrouped.margin));
+    for (var i = 0; i < 12; i++) {
+      expect(find.text('項目$i').hitTestable(), findsOneWidget);
+    }
+  });
+
+  testWidgets('比整個螢幕還高的選單捲動，不往下蓋住錨點', (tester) async {
     tester.view
       ..physicalSize = const Size(700, 360)
       ..devicePixelRatio = 1;

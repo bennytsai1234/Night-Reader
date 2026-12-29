@@ -355,9 +355,14 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
         AppGlass.menuRowHeight,
       );
     } else {
-      // 下緣一律和錨點隔著同一段，上面放不下的捲動；不往下移，會蓋住錨點。
+      // 下緣和錨點隔著同一段。上面不夠、整張又放得進螢幕時往下移，蓋住錨點也
+      // 要一次看得完；本來就得捲的不移，留著錨點。
+      final fits = menuHeight <= maxMenuHeight;
       final bottom = math.min(
-        anchor.top - AppSpacing.sm,
+        math.max(
+          anchor.top - AppSpacing.sm,
+          fits ? safe.top + edge + menuHeight : 0,
+        ),
         screen.height - safe.bottom - edge,
       );
       menuBottom = screen.height - bottom;
