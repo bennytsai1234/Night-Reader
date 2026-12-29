@@ -82,7 +82,11 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
   }
 
   /// 備份與分享只讀書架上同一書源的離線正文。先讀長度再分批取文，不把整個
-  /// 書架的正文一起搬出資料庫。用鍵往後翻，不受中途移出其他書影響。
+  /// 書架的正文一起搬出資料庫。用鍵往後翻，不受中途移出其他書影響：同一章
+  /// 途中刪掉又存回來，還是同一個鍵，不會漏掉也不會多一份。
+  ///
+  /// 欄位前的 `+` 是不讓 SQLite 拿那一欄挑索引。剛還原、還沒重開 App 時資料庫
+  /// 沒有統計，會挑只分下載狀態的那個，每一批都重掃整張表。
   Stream<List<ReaderChapterContentEntry>> readyBatches(
     Map<String, String> shelfOrigins, {
     required int batchBytes,
@@ -91,15 +95,19 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
     if (shelfOrigins.isEmpty) return;
     // 書架分享按書輸出，直接用這本書的索引，避免每本都重掃整個書架。
     final book = shelfOrigins.length == 1 ? shelfOrigins.entries.single : null;
+    // 單本的索引不照鍵排，每翻一頁都要把這本查一遍，一頁就多拿一些；只有
+    // 長度，不是正文。
+    final page = book == null ? _readyBatch : 2048;
+    final key = book == null ? 'contentKey' : '+contentKey';
     String? after;
     while (true) {
       final sizes = await customSelect(
         '''
         SELECT contentKey, bookUrl, origin, octet_length(content) AS bytes
         FROM reader_chapter_contents
-        WHERE status = ? ${book == null ? '' : 'AND bookUrl = ? AND origin = ?'}
-          ${after == null ? '' : 'AND contentKey > ?'}
-        ORDER BY contentKey LIMIT 256
+        WHERE ${book == null ? '+status = ?' : 'status = ? AND bookUrl = ? AND origin = ?'}
+          ${after == null ? '' : 'AND $key > ?'}
+        ORDER BY $key LIMIT $page
         ''',
         variables: [
           Variable.withInt(ReaderChapterContentStatus.ready.code),
@@ -121,7 +129,8 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
           continue;
         }
         final size = row.readNullable<int>('bytes') ?? 0;
-        if (keys.isNotEmpty && bytes + size > batchBytes) {
+        if (keys.isNotEmpty &&
+            (bytes + size > batchBytes || keys.length == _readyBatch)) {
           yield await _readyEntries(keys, shelfOrigins);
           keys.clear();
           bytes = 0;
@@ -131,9 +140,12 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
         bytes += size;
       }
       if (keys.isNotEmpty) yield await _readyEntries(keys, shelfOrigins);
-      if (sizes.length < 256) return;
+      if (sizes.length < page) return;
     }
   }
+
+  /// [readyBatches] 一次最多交出這麼多章，免得在主執行緒一口氣轉太多。
+  static const int _readyBatch = 256;
 
   Future<List<ReaderChapterContentEntry>> _readyEntries(
     List<String> keys,
@@ -143,7 +155,8 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
         await (select(readerChapterContents)..where(
               (t) =>
                   t.contentKey.isIn(keys) &
-                  t.status.equals(ReaderChapterContentStatus.ready.code),
+                  const CustomExpression<int>('+status')
+                      .equals(ReaderChapterContentStatus.ready.code),
             ))
             .get();
     return [
