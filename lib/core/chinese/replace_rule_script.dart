@@ -1,5 +1,4 @@
 import 'package:night_reader/core/utils/java_regexp.dart';
-import 'package:night_reader/core/utils/rule_pattern.dart';
 import 'package:night_reader/core/chinese/chinese_text_converter.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
 
@@ -146,8 +145,8 @@ List<_Match>? _matchesOf(ReplaceRule variant, String text, {required bool js}) {
     return found;
   }
   try {
-    if (ruleCannotMatch(pattern, text)) return const [];
-    final reg = javaRegExp(pattern);
+    final reg = variant.expressionFor(text);
+    if (reg == null) return const [];
     return [
       for (final match in reg.allMatches(text))
         (

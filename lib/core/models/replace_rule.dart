@@ -88,6 +88,23 @@ class ReplaceRule {
         matchesScope(bookName: bookName, bookOrigin: bookOrigin);
   }
 
+  /// 每條規則只記目前寫法。讀者改了條件就重新準備，章節正文不留著。
+  String? _prepared;
+  List<String>? _needles;
+  RegExp? _expression;
+
+  /// 此章一定不符合時略過，其他情況交給原本的正則判斷。
+  RegExp? expressionFor(String text) {
+    if (_prepared != pattern) {
+      _expression = null;
+      _needles = ruleNeedles(pattern);
+      _prepared = pattern;
+    }
+    final needles = _needles;
+    if (needles != null && !needles.any(text.contains)) return null;
+    return _expression ??= javaRegExp(pattern);
+  }
+
   /// 套用這一條規則：正文、標題與試跑都用它。正則照 Java 預設（同
   /// Legado）：`.` 不跨段、`^`／`$` 不逐行，開頭寫 `(?s)`、`(?m)` 才開
   /// （[javaRegExp]）。
@@ -102,8 +119,8 @@ class ReplaceRule {
     if (pattern.isEmpty) return content;
     try {
       if (isRegex) {
-        if (ruleCannotMatch(pattern, content)) return content;
-        final reg = javaRegExp(pattern);
+        final reg = expressionFor(content);
+        if (reg == null) return content;
         if (replacement.startsWith('@js:')) {
           if (runJs == null) return content;
           final code = replacement.substring(4);

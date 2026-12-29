@@ -1,6 +1,8 @@
+import 'dart:isolate';
 import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/core/utils/java_regexp.dart';
 import 'package:night_reader/core/utils/rule_pattern.dart';
 
@@ -11,7 +13,7 @@ void main() {
       (r'.{0,20}(?:访问|浏览)用户请', ['用户请']),
       (r'\s*广告|推荐本书\d+', ['广告', '推荐本书']),
       (r'(?s).*开始.+结束了', ['结束了']),
-      (r'[【\[]?www\.abc\.com', ['www.abc.com']),
+      (r'[【\[]?www\.example\.com', ['www.example.com']),
       (r'x?abc?d+e*f{2}gh', ['ab']),
       (r'[^\n]*广告】?', ['广告']),
       (r'x{0,3}广告', ['广告']),
@@ -37,6 +39,21 @@ void main() {
     ]) {
       expect(ruleNeedles(pattern), needles, reason: pattern);
     }
+  });
+
+  test('條件改過後重新比對，沿用規則時每段文字都會再看一次', () async {
+    final rule = ReplaceRule(pattern: '【?網站', replacement: '新');
+    expect(rule.apply('正文'), '正文');
+    expect(rule.apply('【網站'), '新');
+    expect(rule.apply('網站'), '新');
+    rule.pattern = '【?來源';
+    expect(rule.apply('網站與來源'), '網站與新');
+    rule.replacement = '另';
+    expect(await Isolate.run(() => rule.apply('來源')), '另');
+    rule.pattern = '[';
+    expect(rule.apply('來源'), '來源');
+    rule.pattern = '網站';
+    expect(rule.apply('來源與網站'), '來源與另');
   });
 
   test('說對不到的，正則真的都對不到', () {
@@ -93,12 +110,13 @@ void main() {
       } on FormatException {
         continue;
       }
+      final rule = ReplaceRule(pattern: pattern);
       for (var t = 0; t < 4; t++) {
         final text = [
           for (var k = 0; k < random.nextInt(12); k++)
             letters[random.nextInt(letters.length)],
         ].join();
-        if (!ruleCannotMatch(pattern, text)) continue;
+        if (rule.expressionFor(text) != null) continue;
         skipped++;
         expect(reg.hasMatch(text), isFalse, reason: '$pattern ⟶ $text');
       }
