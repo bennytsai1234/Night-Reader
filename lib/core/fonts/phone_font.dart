@@ -39,7 +39,11 @@ class PhoneFont {
       if (key == _key) return;
       final index = source['index'] as int;
       final data = switch (source['path']) {
-        final String path => await FontData.read(File(path), index: index),
+        final String path => await FontData.read(
+          File(path),
+          index: index,
+          ofPhone: true,
+        ),
         _ => await _parse(source['bytes'] as Uint8List, index),
       };
       final name = 'NightReaderPhone-${data.digest}';
@@ -59,5 +63,5 @@ class PhoneFont {
   }
 
   static Future<FontData> _parse(Uint8List bytes, int index) =>
-      Isolate.run(() => FontData.parse(bytes, index: index));
+      Isolate.run(() => FontData.parse(bytes, index: index, ofPhone: true));
 }
