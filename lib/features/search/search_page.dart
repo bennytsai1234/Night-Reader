@@ -935,7 +935,6 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
     final searchProvider = context.read<SearchProvider>();
     AppBottomSheet.showCustom<void>(
       context: context,
-      showDragHandle: true,
       isScrollControlled: true,
       builder: (sheetContext) => ListenableBuilder(
         listenable: Listenable.merge([
@@ -945,69 +944,48 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
         builder: (context, _) {
           final provider = searchProvider;
           final failures = provider.sourceFailures;
-          return SafeArea(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: MediaQuery.sizeOf(context).height * 0.7,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SheetHeader(
-                    title: '失敗書源',
-                    // 沒有可重試的、或還在搜尋時留在原位灰著（ADR 0059）。
-                    trailing: PlainTextAction(
-                      label: '重試',
-                      onPressed: failures.isEmpty || provider.isSearching
-                          ? null
-                          : provider.retryFailedSources,
-                    ),
-                  ),
-                  if (failures.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        vertical: AppSpacing.xxl,
-                      ),
-                      child: UiText(
-                        '沒有可查看的失敗明細',
-                        textAlign: TextAlign.center,
-                        style: AppTextStyles.bodyBase.copyWith(
-                          color: AppChrome.of(context).sectionText,
-                        ),
-                      ),
-                    )
-                  else
-                    Flexible(
-                      child: ListView.builder(
-                        shrinkWrap: true,
-                        padding: const EdgeInsets.only(
-                          top: AppSpacing.sm,
-                          bottom: AppSpacing.xl,
-                        ),
-                        itemCount: failures.length,
-                        itemBuilder: (context, index) {
-                          final failure = failures[index];
-                          return GroupedSliceItem(
-                            index: index,
-                            count: failures.length,
-                            child: GroupedRow(
-                              translateTitle: false,
-                              title: failure.source.bookSourceName,
-                              subtitle: failure.message,
-                              onTap: () => _showTextDialog(
-                                context,
-                                title: failure.source.bookSourceName,
-                                text: failure.message,
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                ],
-              ),
+          return AppBottomSheet(
+            title: '失敗書源',
+            maxHeightFactor: 0.7,
+            // 沒有可重試的、或還在搜尋時留在原位灰著（ADR 0059）。
+            trailing: GlassTextButton(
+              label: '重試',
+              onPressed: failures.isEmpty || provider.isSearching
+                  ? null
+                  : provider.retryFailedSources,
             ),
+            // 可能有幾百個，只建畫面附近的列。
+            scrollableContent: failures.isEmpty
+                ? null
+                : ListView.builder(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.only(
+                      bottom: AppGrouped.sectionGap,
+                    ),
+                    itemCount: failures.length,
+                    itemBuilder: (context, index) {
+                      final failure = failures[index];
+                      return GroupedSliceItem(
+                        index: index,
+                        count: failures.length,
+                        child: GroupedRow(
+                          translateTitle: false,
+                          title: failure.source.bookSourceName,
+                          subtitle: failure.message,
+                          onTap: () => _showTextDialog(
+                            context,
+                            title: failure.source.bookSourceName,
+                            text: failure.message,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+            children: const [
+              GroupedSection(
+                children: [GroupedRow(title: '沒有可查看的失敗明細', showChevron: false)],
+              ),
+            ],
           );
         },
       ),

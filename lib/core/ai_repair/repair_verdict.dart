@@ -5,10 +5,22 @@ import 'package:night_reader/core/source_check/source_check_isolate.dart';
 
 import 'ai_repair_prompt.dart';
 
+/// 這次校驗搜尋、詳情、目錄、正文都過了：沒問題，或只有發現頁有事。
+bool readsFine(SourceCheckIsolateResult result) =>
+    result.isHealthy || _onlyDiscoveryFails(result);
+
+/// 只有發現頁連不上、回錯誤或太慢（[SourceCheckIsolateResult.discoveryUnreachable]），
+/// 搜尋到正文都過了。
+bool onlyDiscoveryDown(SourceCheckIsolateResult? result) =>
+    result != null && result.discoveryUnreachable && readsFine(result);
+
 /// 校驗的結果可以存：沒問題；或原本搜尋、閱讀有壞（[before] 不是只壞
 /// 發現頁），現在只剩發現頁失效、而 AI 沒動發現頁用的規則（[_touchedDiscovery]）
 /// ——發現頁原本就壞了，搜尋與閱讀修好了還是比原本好。原本就只壞發現頁、
 /// 或不知道原本壞在哪（[before] 是 null）的，要整個沒問題才算。
+///
+/// 發現頁是連不上、不是規則抓不到時（[onlyDiscoveryDown]），借用的搜尋規則
+/// 改了也不算 AI 弄壞的。
 bool usableFix(
   SourceCheckIsolateResult? result,
   BookSource original,
@@ -18,7 +30,10 @@ bool usableFix(
   if (result == null) return false;
   if (result.isHealthy) return true;
   if (before == null || _discoveryOnly.contains(before)) return false;
-  return _onlyDiscoveryFails(result) && !_touchedDiscovery(original, candidate);
+  if (!_onlyDiscoveryFails(result)) return false;
+  return result.discoveryUnreachable
+      ? !changedParts(original, candidate).contains('發現')
+      : !_touchedDiscovery(original, candidate);
 }
 
 bool _onlyDiscoveryFails(SourceCheckIsolateResult result) =>
@@ -44,7 +59,11 @@ String? discoveryNote(
   BookSource original,
   BookSource candidate,
 ) {
-  if (result == null || !_onlyDiscoveryFails(result)) return null;
+  if (result == null ||
+      result.discoveryUnreachable ||
+      !_onlyDiscoveryFails(result)) {
+    return null;
+  }
   final parts = changedParts(original, candidate);
   if (parts.contains('發現') || !parts.contains('搜尋')) return null;
   if (!_touchedDiscovery(original, candidate)) return null;

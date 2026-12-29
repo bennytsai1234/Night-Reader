@@ -31,8 +31,8 @@ import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/core/storage/moved_chapters.dart';
 
-/// 從閱讀選單開出去的東西：「進階」選單、推一整頁設定、替換規則管理頁、
-/// 書籍詳情，與從選單開的面板（排版、朗讀、替換規則）。推頁前等選單滑出
+/// 從閱讀選單開出去的東西：「進階」面板、推一整頁設定、替換規則管理頁、
+/// 書籍詳情，與從選單開的面板（進階、排版、朗讀、替換規則）。推頁前等選單滑出
 /// 畫面、確認閱讀器仍在最上面；推上去的頁關掉後等返回動畫播完，才重讀設定、
 /// 把選單滑回來（ADR 0018）。
 final class ReaderMenuPages {
@@ -76,7 +76,7 @@ final class ReaderMenuPages {
   );
 
   /// 「進階」正在查登入用的書源：第一次要讀資料庫，這段按鈕還點得到，連點
-  /// 兩下會疊兩個選單。選單推上去之後點擊就落在選單上。
+  /// 兩下會疊兩個面板。面板推上去之後點擊就落在面板上。
   bool _lookingUpAdvanced = false;
 
   Future<void> showAdvanced() async {
@@ -90,98 +90,117 @@ final class ReaderMenuPages {
       _lookingUpAdvanced = false;
     }
     if (!_mounted()) return;
-    final action = await showAppActionSheet<_ReaderAdvancedAction>(
-      context: _context(),
-      // 本地書與沒有登入的書源用不到的項目灰著留在原位（ADR 0059）。
-      actions: [
-        AppSheetAction(
-          label: '換源',
-          icon: Icons.swap_horiz_rounded,
-          value: _ReaderAdvancedAction.changeSource,
-          enabled: !isLocal,
-        ),
-        AppSheetAction(
-          label: '單章借源',
-          icon: Icons.content_paste_go_rounded,
-          value: _ReaderAdvancedAction.borrowChapter,
-          enabled: !isLocal,
-        ),
-        AppSheetAction(
-          label: '重新取得本章',
-          icon: Icons.refresh_rounded,
-          value: _ReaderAdvancedAction.refetchChapter,
-          enabled: !isLocal,
-        ),
-        AppSheetAction(
-          label: '重新分段',
-          icon: Icons.wrap_text_rounded,
-          value: _ReaderAdvancedAction.reSegment,
-          selected: _host.book.getReSegment(),
-        ),
-        // 本地書的目錄照檔案的順序，灰掉。
-        AppSheetAction(
-          label: '反轉目錄',
-          icon: Icons.swap_vert_rounded,
-          value: _ReaderAdvancedAction.reverseToc,
-          enabled: !isLocal,
-          selected: _host.book.getReverseToc(),
-        ),
-        // 只有本地 TXT 有編碼可改；EPUB 與網路書灰掉。
-        AppSheetAction(
-          label: '設定編碼',
-          icon: Icons.text_fields_rounded,
-          value: _ReaderAdvancedAction.charset,
-          enabled: _isLocalTxt,
-        ),
-        AppSheetAction(
-          label: '登入',
-          icon: Icons.login_rounded,
-          value: _ReaderAdvancedAction.login,
-          enabled: loginSource != null,
-        ),
-        const AppSheetAction(
-          label: '讀過的地圖',
-          icon: Icons.grid_view_rounded,
-          value: _ReaderAdvancedAction.bookMap,
-        ),
-        const AppSheetAction(
-          label: '書籍詳情',
-          icon: Icons.info_outline_rounded,
-          value: _ReaderAdvancedAction.bookDetail,
-        ),
-        const AppSheetAction(
-          label: '閱讀偏好',
-          icon: Icons.tune_rounded,
-          value: _ReaderAdvancedAction.readingPreferences,
-        ),
-        const AppSheetAction(
-          label: '全域系統設定',
-          icon: Icons.settings_suggest_rounded,
-          value: _ReaderAdvancedAction.globalSettings,
-        ),
-      ],
+    final menu = _host.menu;
+    final fromMenu = menu.controlsVisible.value;
+    // 面板開著時選單收起來，自動捲動照樣停著，做完選的事才接著捲。
+    _host.holdAutoPageWhileAway();
+    final action = await openReaderMenuPanel(
+      _context(),
+      open: () => ReaderMenuSheet.showActions<_ReaderAdvancedAction>(
+        _context(),
+        settings: _host.settings,
+        title: '進階',
+        // 本地書與沒有登入的書源用不到的項目灰著留在原位（ADR 0059）。
+        groups: [
+          // 內容來源。
+          [
+            AppSheetAction(
+              label: '換源',
+              icon: Icons.swap_horiz_rounded,
+              value: _ReaderAdvancedAction.changeSource,
+              enabled: !isLocal,
+            ),
+            AppSheetAction(
+              label: '單章借源',
+              icon: Icons.content_paste_go_rounded,
+              value: _ReaderAdvancedAction.borrowChapter,
+              enabled: !isLocal,
+            ),
+            AppSheetAction(
+              label: '重新取得本章',
+              icon: Icons.refresh_rounded,
+              value: _ReaderAdvancedAction.refetchChapter,
+              enabled: !isLocal,
+            ),
+            AppSheetAction(
+              label: '登入',
+              icon: Icons.login_rounded,
+              value: _ReaderAdvancedAction.login,
+              enabled: loginSource != null,
+            ),
+          ],
+          // 這本書的內文。
+          [
+            AppSheetAction(
+              label: '重新分段',
+              icon: Icons.wrap_text_rounded,
+              value: _ReaderAdvancedAction.reSegment,
+              selected: _host.book.getReSegment(),
+              exclusive: false,
+            ),
+            // 本地書的目錄照檔案的順序，灰掉。
+            AppSheetAction(
+              label: '反轉目錄',
+              icon: Icons.swap_vert_rounded,
+              value: _ReaderAdvancedAction.reverseToc,
+              enabled: !isLocal,
+              selected: _host.book.getReverseToc(),
+              exclusive: false,
+            ),
+            // 只有本地 TXT 有編碼可改；EPUB 與網路書灰掉。
+            AppSheetAction(
+              label: '設定編碼',
+              icon: Icons.text_fields_rounded,
+              value: _ReaderAdvancedAction.charset,
+              enabled: _isLocalTxt,
+            ),
+          ],
+          // 前往別的頁。
+          const [
+            AppSheetAction(
+              label: '讀過的地圖',
+              icon: Icons.grid_view_rounded,
+              value: _ReaderAdvancedAction.bookMap,
+            ),
+            AppSheetAction(
+              label: '書籍詳情',
+              icon: Icons.info_outline_rounded,
+              value: _ReaderAdvancedAction.bookDetail,
+            ),
+            AppSheetAction(
+              label: '閱讀偏好',
+              icon: Icons.tune_rounded,
+              value: _ReaderAdvancedAction.readingPreferences,
+            ),
+            AppSheetAction(
+              label: '全域系統設定',
+              icon: Icons.settings_suggest_rounded,
+              value: _ReaderAdvancedAction.globalSettings,
+            ),
+          ],
+        ],
+      ),
+      hideMenu: menu.dismissControls,
+      // 從書架直接打開「進階」時選單沒開過，關掉就回到正文。
+      showMenu: fromMenu ? menu.showControls : _host.releaseAutoPage,
     );
     if (!_mounted() || action == null) return;
+    // 要推一整頁的由推頁那一段接手（[_departMenu]）。
+    if (!action.opensPage) _host.releaseAutoPage();
     switch (action) {
       case _ReaderAdvancedAction.readingPreferences:
         await openReadingPreferences();
       case _ReaderAdvancedAction.changeSource:
-        _host.menu.dismissControls();
         await _changeSource.show();
       case _ReaderAdvancedAction.borrowChapter:
-        _host.menu.dismissControls();
         await _remedy.borrowCurrentChapter();
       case _ReaderAdvancedAction.refetchChapter:
-        _host.menu.dismissControls();
         await _remedy.refetchCurrentChapter();
       case _ReaderAdvancedAction.reSegment:
-        _host.menu.dismissControls();
         await _toggleReSegment();
       case _ReaderAdvancedAction.reverseToc:
-        _host.menu.dismissControls();
         await _toggleReverseToc();
       case _ReaderAdvancedAction.charset:
-        _host.menu.dismissControls();
         await _changeCharset();
       case _ReaderAdvancedAction.login:
         if (loginSource != null) {
@@ -392,16 +411,19 @@ final class ReaderMenuPages {
   /// 「進階」的「設定編碼」（L6，只有本地 TXT）：照選的編碼重新解碼、重新
   /// 分章，閱讀進度與書籤留在同一章，再用新的章節重開這本書。
   Future<void> _changeCharset() async {
-    final picked = await showAppActionSheet<String>(
-      context: _context(),
+    final picked = await ReaderMenuSheet.showActions<String>(
+      _context(),
+      settings: _host.settings,
       title: '設定編碼',
-      actions: [
-        for (final choice in _charsetChoices)
-          AppSheetAction(
-            label: choice,
-            value: choice,
-            selected: _isCharsetSelected(choice, _book.charset),
-          ),
+      groups: [
+        [
+          for (final choice in _charsetChoices)
+            AppSheetAction(
+              label: choice,
+              value: choice,
+              selected: _isCharsetSelected(choice, _book.charset),
+            ),
+        ],
       ],
     );
     if (!_mounted() || picked == null) return;
@@ -576,11 +598,13 @@ final class ReaderMenuPages {
   }
 
   /// 從選單開面板，見 [openReaderMenuPanel]。
-  void openPanel(Future<void> Function() open) => openReaderMenuPanel(
-    _context(),
-    open: open,
-    hideMenu: _host.menu.dismissControls,
-    showMenu: _host.menu.showControls,
+  void openPanel(Future<void> Function() open) => unawaited(
+    openReaderMenuPanel<void>(
+      _context(),
+      open: open,
+      hideMenu: _host.menu.dismissControls,
+      showMenu: _host.menu.showControls,
+    ),
   );
 
   Future<void> showTts() async {
@@ -624,9 +648,14 @@ enum _ReaderAdvancedAction {
   reSegment,
   reverseToc,
   charset,
-  login,
-  bookMap,
-  bookDetail,
-  readingPreferences,
-  globalSettings,
+  login(opensPage: true),
+  bookMap(opensPage: true),
+  bookDetail(opensPage: true),
+  readingPreferences(opensPage: true),
+  globalSettings(opensPage: true);
+
+  const _ReaderAdvancedAction({this.opensPage = false});
+
+  /// 蓋住整個閱讀器的那幾項；其他的在閱讀器裡做完。
+  final bool opensPage;
 }

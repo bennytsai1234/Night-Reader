@@ -371,9 +371,9 @@ class GroupedItemShape {
     double width, {
     double until = double.infinity,
   }) {
-    final margin = (section.margin ?? _defaultMargin).resolve(
-      Directionality.of(context),
-    );
+    final margin = section
+        .marginOf(context)
+        .resolve(Directionality.of(context));
     final left = margin.left;
     final right = width - margin.right;
     final marks = <SkeletonShape>[];
@@ -390,6 +390,8 @@ class GroupedItemShape {
       top += header.height + AppGrouped.sectionGap;
     }
     final cardTop = top;
+    final hasControls =
+        section.controls ?? section.children.any(groupedRowHasControl);
     final rowHeights = <double>[];
     for (final (index, child) in section.children.indexed) {
       // 畫面底以下的列骨架畫不到，也不排隊等（和組一起建），不必算。
@@ -398,7 +400,12 @@ class GroupedItemShape {
         continue;
       }
       if (index > 0) top += AppGlass.hairline;
-      final row = of(child, context: context, width: right - left);
+      var row = of(child, context: context, width: right - left);
+      // 和 build 一樣：帶控制元件的卡片每列至少那麼高，內容置中。
+      final short = AppGrouped.controlRowHeight - row.height;
+      if (short > 0 && hasControls && child is! GroupedTailRow) {
+        row = row.padded(EdgeInsets.symmetric(vertical: short / 2));
+      }
       rowHeights.add(row.height);
       marks.addAll(row.marksAt(Offset(left, top)));
       top += row.height;
@@ -597,10 +604,6 @@ class _ParagraphShapes {
     return shape;
   }
 }
-
-const EdgeInsetsGeometry _defaultMargin = EdgeInsets.symmetric(
-  horizontal: AppGrouped.margin,
-);
 
 /// 一段字每一行的佔位條：照排出來的筆畫範圍（[skeletonTextLines]），高度是
 /// 字號，對齊那一行的中線。圖示也是一個字，畫成和字形一樣大的圓角方塊。

@@ -71,6 +71,32 @@ void main() {
       expect((AppMotion.springCurve as AppSpringCurve).bounce, 0.12);
     });
 
+    test('選取膠囊的彈簧和 springCurve 同一條，形變照 Telegram', () {
+      expect(AppMotion.lensOmega, closeTo(22.5, 1e-9));
+      expect(AppMotion.lensDamping, closeTo(0.88, 1e-9));
+      expect(AppMotion.lensFlexOmega, closeTo(14.15, 0.01));
+      expect(AppMotion.lensFlexDamping, 0.56);
+      expect(AppMotion.lensStretch, 0.12);
+      expect(AppMotion.lensSquash, 0.08);
+      expect(AppMotion.lensSwipeFlex, 0.35);
+      expect(AppMotion.lensSmallFlex, 0.5);
+      expect(AppMotion.lensMagnify, 0.1);
+    });
+
+    test('膠囊浮起 3，分段切換 1，都不碰到邊', () {
+      expect(AppMotion.lensLift, 3);
+      expect(AppMotion.lensLift, lessThan(AppGlass.tabInnerInset));
+      expect(AppMotion.lensSmallLift, 1);
+    });
+
+    test('拖著切換：按住 200ms 進入、放手往前估 100ms、頁面落後 60ms', () {
+      expect(AppMotion.lensHold, ms(200));
+      expect(AppMotion.lensThrow, ms(100));
+      expect(AppMotion.lensPageLag, ms(60));
+      expect(AppMotion.lensPageRest, 0.1);
+      expect(AppMotion.lensCrossMargin, 0.06);
+    });
+
     test('書卡淡入比移位短，在移位的前段（250/400）完成', () {
       expect(AppMotion.fade, lessThan(AppMotion.spring));
       final fraction = 250 / 400;

@@ -10,7 +10,8 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
 /// 卡片內「左側標籤、右側控件」的一列。
-class GroupedLabeledRow extends StatelessWidget implements GroupedSkeletonItem {
+class GroupedLabeledRow extends StatelessWidget
+    implements GroupedControlRow, GroupedSkeletonItem {
   const GroupedLabeledRow({
     super.key,
     required this.label,
@@ -24,7 +25,8 @@ class GroupedLabeledRow extends StatelessWidget implements GroupedSkeletonItem {
     horizontal: AppGrouped.rowPadding,
     vertical: AppSpacing.xs,
   );
-  static const double _minHeight = AppGrouped.rowMinHeight - AppSpacing.xs * 2;
+  static const double _minHeight =
+      AppGrouped.controlRowHeight - AppSpacing.xs * 2;
   static final TextStyle _labelStyle = AppTextStyles.bodyBase.copyWith(
     height: 1.3,
   );
@@ -73,7 +75,7 @@ class GroupedLabeledRow extends StatelessWidget implements GroupedSkeletonItem {
   Widget build(BuildContext context) {
     return GroupedContent(
       padding: _padding,
-      // 控件（36 高的分段）上下的內距也算它的點擊範圍，整列 44 高都點得到。
+      // 控件（36 高的分段）上下的內距也算它的點擊範圍，整列都點得到。
       child: HitSlop(
         inflate: EdgeInsets.symmetric(vertical: _padding.vertical / 2),
         child: ConstrainedBox(
@@ -91,7 +93,7 @@ class GroupedLabeledRow extends StatelessWidget implements GroupedSkeletonItem {
               // 縮小後整列的高度照樣點得到。
               Expanded(
                 child: HitSlop.toMinSize(
-                  const Size(0, AppGrouped.rowMinHeight),
+                  const Size(0, AppGrouped.controlRowHeight),
                   child: Align(
                     alignment: Alignment.centerRight,
                     child: FittedBox(fit: BoxFit.scaleDown, child: child),

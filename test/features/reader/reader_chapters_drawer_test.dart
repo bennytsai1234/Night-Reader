@@ -9,28 +9,16 @@ import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
 
+import '../../support/lens.dart';
 import '../../support/tap_reach.dart';
 
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
 import 'package:night_reader/shared/widgets/book/locked_chapter_icon.dart';
 
-/// 目錄頂端分段（目錄｜書籤｜標註）選取塊的位置：0 是目錄。
-Animation<double> tabIndicator(WidgetTester tester) {
-  final painter =
-      tester
-              .widget<CustomPaint>(
-                find
-                    .descendant(
-                      of: find.byWidgetPredicate((w) => w is GlassSegmented),
-                      matching: find.byType(CustomPaint),
-                    )
-                    .first,
-              )
-              .painter
-          as dynamic;
-  return painter.position as Animation<double>;
-}
+/// 目錄頂端分段（目錄｜書籤｜標註）的選取塊畫在哪裡。
+Rect tabIndicator(WidgetTester tester) =>
+    lensRect(tester, find.byWidgetPredicate((w) => w is GlassSegmented).first);
 
 class _TocSettings extends ChangeNotifier implements SettingsProvider {
   @override
@@ -364,10 +352,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('第3章 少年'), findsNothing);
 
-    // 卷內的章往右縮一個字：比卷名的字往右。
+    // 展開的章名和卷名同一條左緣。
     final volumeLeft = tester.getTopLeft(find.text('第一卷 雨夜書鋪')).dx;
     final chapterLeft = tester.getTopLeft(find.text('第1章 開門')).dx;
-    expect(chapterLeft - volumeLeft, closeTo(15, 0.5));
+    expect(chapterLeft, volumeLeft);
 
     await tester.tap(find.text('第1章 開門'));
     expect(tapped, [1]);
@@ -446,9 +434,11 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    final onChapters = tabIndicator(tester);
     await tester.tap(find.text('書籤'));
     await tester.pumpAndSettle();
     expect(find.text('沒有書籤'), findsOneWidget);
+    expect(tabIndicator(tester), isNot(onChapters));
 
     // 收起來之後讀到第 151 章：收著的面板不跟著重建。
     shown.value = false;
@@ -462,9 +452,9 @@ void main() {
     // 一起）。
     shown.value = true;
     await tester.pump();
-    expect(tabIndicator(tester).value, 0);
+    expect(tabIndicator(tester), onChapters);
     await tester.pump(const Duration(milliseconds: 16));
-    expect(tabIndicator(tester).value, 0);
+    expect(tabIndicator(tester), onChapters);
     shown.value = false;
     await tester.pump();
 

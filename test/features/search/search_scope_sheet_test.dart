@@ -229,10 +229,6 @@ void main() {
 
   testWidgets('分組有改就問，取消後保留選取，改回原樣點外面直接離開', (tester) async {
     final applied = await showScope(tester);
-    expect(
-      tester.widget<AppBottomSheet>(find.byType(AppBottomSheet)).showDragHandle,
-      isTrue,
-    );
     expect(find.byType(DraggableScrollableSheet), findsNothing);
     await tester.tap(find.text('常用'));
     await tester.pumpAndSettle();

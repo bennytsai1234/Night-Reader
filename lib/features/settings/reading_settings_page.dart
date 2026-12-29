@@ -66,9 +66,11 @@ class _ReadingSettingsPageState extends State<ReadingSettingsPage> {
         valueListenable: _groups.shape,
         builder: (context, _, _) => GroupedListView(
           children: [
-            _groups.typography(),
-            ..._groups.pageLayout(),
-            _groups.pageTurn(),
+            // 這幾張卡片的步進、分段包在各組自己的外框裡，清單認不出來：
+            // 指明帶控制元件，整張卡的列一樣高。
+            _groups.typography().withControls(),
+            for (final section in _groups.pageLayout()) section.withControls(),
+            _groups.pageTurn().withControls(),
             _groups.autoPage(),
             _groups.chineseConvert(),
             _groups.illustrations(),
@@ -88,7 +90,7 @@ class _ReadingSettingsPageState extends State<ReadingSettingsPage> {
             _groups.clickActions(),
             if (ReaderDeviceChannel.supportsVolumeKeys) _groups.volumeKey(),
             _groups.tts(),
-            _groups.screen(),
+            _groups.screen().withControls(),
           ],
         ),
       ),

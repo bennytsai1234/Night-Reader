@@ -1,7 +1,7 @@
 // 閱讀器裡開書與跳章以外的互動，每一幀的成本（ADR 0018、0029）：叫出與
 // 收起選單、打開幾千章的目錄並在裡面甩動與拖快速捲軸、從目錄點一章、點暗幕
 // 收起目錄、從
-// 選單開外觀與排版、朗讀、替換規則面板，步進字號、行高與語速，拖章節
+// 選單開外觀與排版、朗讀、替換規則、進階面板，步進字號、行高與語速，拖章節
 // 進度條、慢慢拖過章界、點擊翻頁與自動翻頁。量的範圍從點下去（或手勢的
 // 第一步）開始，到動畫播完、正文排好，再多看 60 幀。用法見 `test/support/frame_budget.dart`；帶 `frame_budget`
 // 標籤，平常的全套測試跳過。
@@ -17,6 +17,7 @@ import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
+import 'package:night_reader/features/book_detail/widgets/book_toc_chapter_row.dart';
 import 'package:night_reader/features/reader/features/menu/reader_tap_action.dart';
 import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
@@ -195,7 +196,10 @@ void main() {
       await rest(tester);
 
       // 捲到跳過去的那一章，點它。
-      list.controller!.jumpTo((_jumpTarget - 4) * 56.0);
+      final rowExtent = tocRowExtentOf(
+        tester.element(find.byType(ReaderChaptersDrawer)),
+      );
+      list.controller!.jumpTo((_jumpTarget - 4) * rowExtent);
       await settle(tester, const Duration(milliseconds: 300));
       final target = find.text('第$_jumpTarget章 書頁之間（$_jumpTarget）');
       expect(target, findsOneWidget, reason: '$round 目錄裡找不到目標章');
@@ -269,7 +273,7 @@ void main() {
       );
       await rest(tester);
 
-      for (final label in ['朗讀', '替換規則']) {
+      for (final label in ['朗讀', '替換規則', '進階']) {
         await measureNavigation(
           tester,
           '$round 點「$label」→面板滑入、選單滑出',

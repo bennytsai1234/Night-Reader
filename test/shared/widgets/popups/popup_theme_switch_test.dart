@@ -8,7 +8,6 @@ import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
-import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
@@ -165,21 +164,6 @@ void main() {
           children: [GroupedRow(title: '項目', onTap: () {})],
         ),
       ],
-    ),
-    '系統把手的面板': (context) => AppBottomSheet.showCustom<void>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (context) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          SheetHeader(
-            title: '篩選搜尋結果',
-            trailing: PlainTextAction(label: '清除', onPressed: () {}),
-          ),
-          const SizedBox(height: 120),
-        ],
-      ),
     ),
     '提示框': (context) =>
         showAppConfirm(context: context, title: '刪除 3 本書？', message: '書會移出書架'),

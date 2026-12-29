@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -14,6 +15,8 @@ import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:path/path.dart' as p;
 
 import '../../features/audiobook/audiobook_test_doubles.dart';
+import '../../support/late_cleanup_dio.dart';
+import '../../support/settle_io.dart';
 
 /// 每個網址回固定的內容與類型。
 class _Adapter implements HttpClientAdapter {
@@ -34,6 +37,32 @@ class _Adapter implements HttpClientAdapter {
       Headers.contentTypeHeader: [type],
     },
   );
+
+  @override
+  void close({bool force = false}) {}
+}
+
+/// 每個請求先送一段就停住，等測試接著送。
+class _HeldAdapter implements HttpClientAdapter {
+  final streams = <StreamController<Uint8List>>[];
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    final stream = StreamController<Uint8List>()
+      ..add(Uint8List.fromList([0x49, 0x44, 0x33]));
+    streams.add(stream);
+    return ResponseBody(
+      stream.stream,
+      200,
+      headers: {
+        Headers.contentTypeHeader: ['audio/mpeg'],
+      },
+    );
+  }
 
   @override
   void close({bool force = false}) {}
@@ -108,6 +137,42 @@ void main() {
         );
         expect(await BookChapterFiles.fileFor(book, chapter), isNull);
       }
+    });
+
+    test('an episode downloaded again right after a cancel keeps its own '
+        'file', () async {
+      final adapter = _HeldAdapter();
+      final dio = LateCleanupDio(adapter);
+      Future<File> start([CancelToken? cancelToken]) =>
+          AudioChapterDownload.download(
+            source,
+            book,
+            chapter,
+            service: FakeAudioSourceService(),
+            dio: dio,
+            cancelToken: cancelToken,
+          );
+      final dir = Directory(await BookChapterFiles.dirFor(book));
+      bool writing() =>
+          dir.existsSync() &&
+          dir.listSync().whereType<File>().any((f) => f.lengthSync() == 3);
+
+      final cancelToken = CancelToken();
+      final cancelled = start(cancelToken);
+      await waitUntil(writing, '第一次寫到暫存檔');
+      cancelToken.cancel();
+      await expectLater(cancelled, throwsA(isA<DioException>()));
+
+      final retried = start();
+      await waitUntil(
+        () => adapter.streams.length == 2 && writing(),
+        '第二次寫到暫存檔',
+      );
+      dio.cleanUp();
+      adapter.streams.last.add(Uint8List.fromList([4]));
+      unawaited(adapter.streams.last.close());
+
+      expect(await (await retried).readAsBytes(), [0x49, 0x44, 0x33, 4]);
     });
   });
 }

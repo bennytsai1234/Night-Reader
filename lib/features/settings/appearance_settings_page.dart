@@ -70,10 +70,6 @@ class AppearanceSettingsPage extends StatelessWidget {
                           .run(current: true, change: () {}),
                 ),
               ),
-            ],
-          ),
-          GroupedSection(
-            children: [
               Builder(
                 builder: (rowContext) => GroupedRow(
                   title: '強調色',
@@ -91,29 +87,28 @@ class AppearanceSettingsPage extends StatelessWidget {
                   onTap: () => _pickAccent(rowContext, themeSettings),
                 ),
               ),
-            ],
-          ),
-          GroupedSection(
-            children: [
-              for (final (mode, label) in const [
-                (ThemeMode.system, '跟隨系統'),
-                (ThemeMode.light, '淺色'),
-                (ThemeMode.dark, '深色'),
-              ])
-                GroupedCheckRow(
-                  title: label,
-                  selected: appSettings.themeMode == mode,
-                  onTap: () => ThemeRevealScope.of(context).run(
-                    current: appSettings.themeMode == mode,
-                    change: () => appSettings.setThemeMode(mode),
-                  ),
+              GroupedLabeledRow(
+                label: '深淺',
+                child: GlassSegmented<ThemeMode>(
+                  expand: false,
+                  segments: const [
+                    GlassSegment(ThemeMode.system, '系統'),
+                    GlassSegment(ThemeMode.light, '淺色'),
+                    GlassSegment(ThemeMode.dark, '深色'),
+                  ],
+                  selected: appSettings.themeMode,
+                  onChanged: (mode) =>
+                      ThemeRevealScope.of(context)
+                          .run(change: () => appSettings.setThemeMode(mode)),
+                  onReselected: (mode) =>
+                      ThemeRevealScope.of(context)
+                          .run(current: true, change: () {}),
                 ),
-            ],
-          ),
-          GroupedSection(
-            children: [
-              GroupedContent(
+              ),
+              GroupedLabeledRow(
+                label: '玻璃效果',
                 child: GlassSegmented<GlassStrength>(
+                  expand: false,
                   segments: [
                     for (final strength in GlassStrength.values)
                       GlassSegment(strength, strength.label),
@@ -313,7 +308,7 @@ Future<void> _pickAccent(
 
 /// 風格卡：每個風格一張直式小書頁，全部排成一排，顯示各風格在
 /// [brightness] 下的樣子（深色含純黑）。淺色、深色各一排，一頁放得下兩排
-/// 與下面的強調色、深淺與玻璃效果。
+/// 與下面的對比、強調色、深淺與玻璃效果。
 class _StyleGrid extends StatelessWidget implements GroupedSkeletonItem {
   const _StyleGrid({
     required this.brightness,

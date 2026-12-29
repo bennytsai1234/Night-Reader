@@ -110,4 +110,47 @@ void main() {
     expect(panel(), restPanel);
     expect(button(), restButton);
   });
+
+  testWidgets('the four actions line up under the chapter buttons', (
+    tester,
+  ) async {
+    for (final (width, scale) in [(393.0, 1.0), (320.0, 1.0), (320.0, 2.0)]) {
+      tester.view.physicalSize = Size(width, 852);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await pumpMenu(tester);
+      expect(tester.takeException(), isNull);
+
+      double at(String label) => tester.getCenter(find.text(label)).dx;
+      final centers = [
+        for (final label in ['目錄', '朗讀', '排版', '進階']) at(label),
+      ];
+      // 左右對稱、彼此等距。
+      final panel = tester.getRect(find.byType(GlassSurface).last);
+      expect(
+        centers.first - panel.left,
+        closeTo(panel.right - centers.last, 0.5),
+      );
+      for (var i = 1; i < centers.length; i++) {
+        expect(
+          centers[i] - centers[i - 1],
+          closeTo((centers.last - centers.first) / 3, 0.5),
+        );
+      }
+      if (scale == 1) {
+        expect(centers.first, closeTo(at('上一章'), 0.5));
+        expect(centers.last, closeTo(at('下一章'), 0.5));
+      }
+      // 兩個之間的正中間也點得到，沒有空隙。
+      final hits = [
+        for (final element in find.byType(ReaderMenuIcon).evaluate())
+          tester.getRect(find.byWidget(element.widget)),
+      ];
+      for (var i = 1; i < hits.length; i++) {
+        expect(hits[i].left, closeTo(hits[i - 1].right, 0.01));
+      }
+    }
+  });
 }

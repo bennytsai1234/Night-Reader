@@ -63,6 +63,10 @@ abstract interface class RepairAgentHost {
     required bool probeSucceeded,
   });
 
+  /// AI 要以 [why]（[aiGiveUpLabels] 的 key）放棄，和這次校驗的結果對不上時
+  /// 是回給它的事實；沒有對不上是 null。
+  String? questionGiveUp(String why);
+
   /// 問了 AI 一輪。
   void countRound();
 }
@@ -394,10 +398,15 @@ final class RepairAgent implements AgentTask<AiRepairCommand> {
     final step = _step!;
     switch (command) {
       case AiGiveUp(:final reason, :final why):
+        if (_host.questionGiveUp(why) case final fact?) {
+          _host.finish(step, 'AI 說修不好，和校驗的結果對不上', failed: true);
+          _log.both('AI 說修不好（$why），退回：$fact');
+          return AgentRejected('# $fact');
+        }
         _host.finish(step, 'AI 說修不好');
         _log.both('AI 說修不好（$why）');
         _job
-          ..confirmedUnfixable = true
+          ..confirmedUnfixable = why != aiDiscoveryUnstable
           ..giveUpWhy = why;
         final label = aiGiveUpLabels[why] ?? why;
         _host.fail('AI：$label${reason.isEmpty ? '' : '。$reason'}');
@@ -578,8 +587,9 @@ final class RepairAgent implements AgentTask<AiRepairCommand> {
     if (failure != null) return AgentRejected(failure);
     if (_host.stopped) return _cancelled;
     if (_job.outcome == AiRepairOutcome.repaired) return const AgentAccepted();
-    // 規則沒改、只是網站時好時壞（[RepairAgentHost.validate]）：算放棄。
-    if (_job.confirmedUnfixable) return const AgentAccepted.gaveUp();
+    // 規則沒改、只是網站或發現頁時好時壞（[RepairAgentHost.validate]）：算
+    // 放棄。
+    if (_job.giveUpWhy != null) return const AgentAccepted.gaveUp();
     // 校驗過了卻存不進去（書源在修的時候被改過或刪掉）。
     return AgentStopped(AgentEndKind.failed, _job.explanation ?? '存不進去');
   }

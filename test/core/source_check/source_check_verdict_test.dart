@@ -17,6 +17,7 @@ void main() {
     error: error,
     mode: mode,
     networkDown: networkDown,
+    searchChecked: true,
   );
 
   group('抓取出錯歸成哪種問題', () {

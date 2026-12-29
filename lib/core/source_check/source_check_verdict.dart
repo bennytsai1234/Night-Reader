@@ -20,16 +20,32 @@ enum CheckMode {
   String get label => this == CheckMode.search ? '搜尋' : '發現';
 }
 
+/// 網站沒有好好回內容（不是規則抓不到），是哪一種。
+enum SiteOutage {
+  /// 逾時，或連線中途斷掉：手機一時忙不過來也會有，再校驗一次可能就好。
+  passing,
+
+  /// 網站擋下、回錯誤、連線被拒，或網域查不到：馬上再校驗多半一樣。
+  refused,
+}
+
 /// 校驗找到的一個問題：在哪一段、說明，和它讓書源變成哪種健康狀態。
 class CheckIssue {
   final String stage;
   final String message;
   final SourceRuntimeHealth health;
 
+  /// 這個問題是網站沒有好好回內容，出在看發現時（[discoveryOutage]）或
+  /// 搜尋到正文（[readingOutage]）；其他問題兩個都是 null。
+  final SiteOutage? discoveryOutage;
+  final SiteOutage? readingOutage;
+
   const CheckIssue({
     required this.stage,
     required this.message,
     required this.health,
+    this.discoveryOutage,
+    this.readingOutage,
   });
 }
 
@@ -184,6 +200,15 @@ bool bookCannotOpen(CheckIssue issue) => const {
 bool hostNotFound(Object error) =>
     error.toString().contains('Failed host lookup');
 
+/// [text] 是連線建立之後斷掉時，系統與 Dart 的訊息。
+bool connectionDropped(String text) => _droppedLine.hasMatch(text);
+
+final RegExp _droppedLine = RegExp(
+  'Connection closed|Connection reset|connection abort|Broken pipe|'
+  'Connection terminated during handshake',
+  caseSensitive: false,
+);
+
 bool _looksLikeTimeout(String normalized) =>
     normalized.contains('timeout') ||
     normalized.contains('timed out') ||
@@ -298,13 +323,44 @@ String compactChapterTitle(String title) {
   return '${trimmed.substring(0, 40)}...';
 }
 
+/// 一次抓取出錯是哪種問題。[searchChecked] 是這次也校驗搜尋：這時能走到
+/// 發現，代表搜尋到正文沒有要隔離的問題，發現那一段網站沒回內容、書源程式
+/// 超過上限都只標那一段的發現失效，搜尋與閱讀照常。只校驗發現時不知道搜尋
+/// 能不能用，照網站的問題隔離。
 CheckIssue issueFromException({
   required String stage,
   required Object error,
   required CheckMode mode,
   required bool networkDown,
+  required bool searchChecked,
 }) {
   final normalized = error.toString().toLowerCase();
+  final inDiscovery = mode == CheckMode.discovery;
+  final dropped = connectionDropped(normalized);
+  CheckIssue issue(
+    String stage,
+    String message,
+    SourceRuntimeHealth health,
+    SiteOutage? outage,
+  ) => CheckIssue(
+    stage: stage,
+    message: message,
+    health: health,
+    discoveryOutage: inDiscovery ? outage : null,
+    readingOutage: inDiscovery ? null : outage,
+  );
+  CheckIssue siteIssue(
+    String siteStage,
+    String message,
+    String label, {
+    bool passing = false,
+  }) {
+    final outage = passing || dropped ? SiteOutage.passing : SiteOutage.refused;
+    return inDiscovery && searchChecked
+        ? issue(stage, message, _brokenHealthFor(mode, stage), outage)
+        : issue(siteStage, message, upstreamHealth(label), outage);
+  }
+
   final message = compactCheckMessage(
     error is TimeoutException
         ? error.message ?? '${checkStageLabel(stage)}檢查超時'
@@ -317,19 +373,15 @@ CheckIssue issueFromException({
   // 網域查不到：網站多半已經不在了。手機自己斷網時每個網域都查不到，
   // 這時當成連不上（[networkDown]）。
   if (hostNotFound(error) && !networkDown) {
-    return CheckIssue(
-      stage: 'upstream',
-      message: '網域查不到，網站可能已經關了',
-      health: upstreamHealth(siteBrokenSourceGroupTag),
+    return siteIssue(
+      'upstream',
+      inDiscovery ? '發現頁的網域查不到' : '網域查不到，網站可能已經關了',
+      siteBrokenSourceGroupTag,
     );
   }
 
   if (blockedBySite(error, normalized)) {
-    return CheckIssue(
-      stage: 'upstream',
-      message: message,
-      health: upstreamHealth(upstreamBlockedSourceGroupTag),
-    );
+    return siteIssue('upstream', message, upstreamBlockedSourceGroupTag);
   }
 
   // 書源要使用者驗證：校驗不跳畫面、不等人，只標狀態；閱讀時讓使用者
@@ -374,32 +426,41 @@ CheckIssue issueFromException({
     return CheckIssue(
       stage: stage,
       message: overLimit,
-      health: upstreamHealth(quarantineSourceGroupTag),
+      health: inDiscovery && searchChecked
+          ? _brokenHealthFor(mode, stage)
+          : upstreamHealth(quarantineSourceGroupTag),
     );
   }
 
   if (_looksLikeTimeout(normalized)) {
-    return CheckIssue(
-      stage: 'timeout',
-      message: '校驗超時或來源響應過慢',
-      health: upstreamHealth(timeoutSourceGroupTag),
+    return siteIssue(
+      'timeout',
+      '校驗超時或來源響應過慢',
+      timeoutSourceGroupTag,
+      passing: true,
     );
   }
 
   if (_looksLikeBlockedUpstream(normalized)) {
-    return CheckIssue(
-      stage: 'upstream',
-      message: message,
-      health: upstreamHealth(upstreamBlockedSourceGroupTag),
-    );
+    return siteIssue('upstream', message, upstreamBlockedSourceGroupTag);
   }
 
-  return CheckIssue(
-    stage: stage,
-    message: message,
-    health: _brokenHealthFor(mode, stage),
+  return issue(
+    stage,
+    message,
+    _brokenHealthFor(mode, stage),
+    dropped
+        ? SiteOutage.passing
+        : _serverError(error)
+        ? SiteOutage.refused
+        : null,
   );
 }
+
+/// 網站回了 5xx。
+bool _serverError(Object error) => _errorChain(error).any(
+  (layer) => layer is DioException && (layer.response?.statusCode ?? 0) >= 500,
+);
 
 /// 錯誤與包在裡面的每一層：解析錯誤、網路錯誤會把規則 JS 的錯誤或登入牆
 /// 的錯誤包在裡面（同 `source_checker` 的 `_ruleJsError`）。

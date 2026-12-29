@@ -18,7 +18,6 @@ void showSearchFilterSheet(BuildContext context) {
   AppBottomSheet.showCustom<void>(
     context: context,
     isScrollControlled: true,
-    showDragHandle: true,
     // 輸入框控制器由面板擁有，退場動畫結束後才釋放。
     builder: (_) => TextControllersScope(
       initialTexts: [provider.authorFilter, provider.blockedWords],
@@ -62,44 +61,30 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet>
   }
 
   @override
-  Widget build(BuildContext context) => SafeArea(
-    child: ConstrainedBox(
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.sizeOf(context).height * 0.85,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SheetHeader(
-            title: '篩選搜尋結果',
-            trailing: PlainTextAction(label: '清除', onPressed: _clear),
-          ),
-          Flexible(
-            // 面板在另一條路由上，拿不到頁面的 provider，自己聽它的通知。
-            child: ListenableBuilder(
-              listenable: _provider,
-              builder: (context, _) => _buildList(context),
-            ),
-          ),
-        ],
-      ),
+  Widget build(BuildContext context) => AppBottomSheet(
+    title: '篩選搜尋結果',
+    trailing: GlassTextButton(label: '清除', onPressed: _clear),
+    // 面板在另一條路由上，拿不到頁面的 provider，自己聽它的通知。
+    scrollableContent: ListenableBuilder(
+      listenable: _provider,
+      builder: (context, _) => _buildList(),
     ),
+    children: const [],
   );
 
-  Widget _buildList(BuildContext context) {
-    final items = _buildItems(Theme.of(context).colorScheme.primary);
-    // 搜過的書源可能上百個，只建畫面附近的列。
+  /// 搜過的書源可能上百個，只建畫面附近的列。
+  Widget _buildList() {
+    final items = _buildItems();
     return ListView(
       shrinkWrap: true,
-      padding: const EdgeInsets.only(bottom: AppSpacing.xl),
+      padding: const EdgeInsets.only(bottom: AppGrouped.sectionGap),
       children: firstFrameHidden
           ? items.take(_hiddenFrameItems).toList()
           : items,
     );
   }
 
-  List<Widget> _buildItems(Color primary) {
+  List<Widget> _buildItems() {
     final sources = _provider.availableSourceFilters;
     final checkedSources = _provider.sourceFilters;
     final onlyInBookshelf = _provider.onlyInBookshelf;
@@ -110,7 +95,7 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet>
         #conditions,
         onlyInBookshelf,
         () => GroupedSection(
-          topGap: AppSpacing.sm,
+          topGap: 0,
           children: [
             GroupedSwitchRow(
               title: '只看已加入書架',
@@ -143,7 +128,9 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet>
         ),
       ),
       if (sources.isEmpty)
-        const GroupedSection(children: [GroupedRow(title: '目前沒有可篩選的書源')])
+        const GroupedSection(
+          children: [GroupedRow(title: '目前沒有可篩選的書源', showChevron: false)],
+        )
       else ...[
         const SizedBox(height: AppGrouped.sectionGap),
         for (final (index, source) in sources.indexed)
@@ -152,7 +139,6 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet>
             index: index,
             count: sources.length,
             checked: checkedSources.contains(source),
-            primary: primary,
           ),
       ],
     ];
@@ -163,30 +149,21 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet>
     required int index,
     required int count,
     required bool checked,
-    required Color primary,
   }) => _rows.of(
     source,
-    (index, count, checked, primary),
+    (index, count, checked),
     () => LaterRow(
       batch: openingRows,
-      height: AppGrouped.rowMinHeight,
+      height: AppGrouped.controlRowHeight,
       child: GroupedSliceItem(
         index: index,
         count: count,
-        child: Semantics(
-          checked: checked,
-          child: GroupedRow(
-            translateTitle: false,
-            title: source,
-            showChevron: false,
-            onTap: () => _provider.toggleSourceFilter(source),
-            trailing: SizedBox(
-              width: 22,
-              child: checked
-                  ? Icon(Icons.check_rounded, size: 22, color: primary)
-                  : null,
-            ),
-          ),
+        child: GroupedCheckRow(
+          translate: false,
+          exclusive: false,
+          title: source,
+          selected: checked,
+          onTap: () => _provider.toggleSourceFilter(source),
         ),
       ),
     ),

@@ -6,6 +6,7 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 
+import 'source_check_verdict.dart';
 import 'source_checker.dart';
 
 // ═══════════════════════════════════════════════════════════════════
@@ -66,6 +67,20 @@ class SourceCheckIsolateResult {
   /// `SourceCheckDiagnostics`。
   final List<String> diagnostics;
 
+  /// 這次校驗看發現時，網站沒有好好回內容是哪一種（[SiteOutage]）。
+  /// 發現頁正常、發現規則抓不到東西、書源程式超過上限、要登入或要驗證都是
+  /// null；還沒看到發現就停下的（搜尋到正文已經隔離）也是。
+  ///
+  /// 只說發現那一段，不代表搜尋與閱讀正常：那要看書源的狀態標記。
+  final SiteOutage? discoveryOutage;
+
+  /// 同 [discoveryOutage]，出在搜尋、詳情、目錄或正文。斷線、5xx 標的是那一
+  /// 段失效（例如「搜尋失效」），看標記分不出是網站的事還是規則抓不到。
+  final SiteOutage? readingOutage;
+
+  /// 發現頁是連不上，不是規則抓不到。
+  bool get discoveryUnreachable => discoveryOutage != null;
+
   const SourceCheckIsolateResult({
     required this.stage,
     required this.message,
@@ -73,6 +88,8 @@ class SourceCheckIsolateResult {
     required this.updatedSourceJson,
     required this.logs,
     this.diagnostics = const [],
+    this.discoveryOutage,
+    this.readingOutage,
   });
 
   Map<String, dynamic> toMap() => {
@@ -82,6 +99,8 @@ class SourceCheckIsolateResult {
     'updatedSourceJson': updatedSourceJson,
     'logs': logs,
     'diagnostics': diagnostics,
+    'discoveryOutage': discoveryOutage?.name,
+    'readingOutage': readingOutage?.name,
   };
 
   factory SourceCheckIsolateResult.fromMap(Map<String, dynamic> map) =>
@@ -94,6 +113,8 @@ class SourceCheckIsolateResult {
         ),
         logs: List<String>.from(map['logs'] as List),
         diagnostics: List<String>.from(map['diagnostics'] as List),
+        discoveryOutage: SiteOutage.values.asNameMap()[map['discoveryOutage']],
+        readingOutage: SiteOutage.values.asNameMap()[map['readingOutage']],
       );
 }
 
@@ -152,8 +173,20 @@ Future<SourceCheckIsolateHandle> spawnSourceCheck(
     complete();
   }
 
-  void finish(SourceCheckIsolateResult? result) =>
+  void finish(SourceCheckIsolateResult result) =>
       end(() => completer.complete(result));
+
+  /// 還沒做完就不要了（逾時、停止校驗）：結果立刻交回，先叫 worker 斷開手上
+  /// 的請求再結束它。直接結束的話，連線要等系統回收才關，網站照樣一直送。
+  void abandon() {
+    if (completer.isCompleted) return;
+    timer?.cancel();
+    stop.cancel();
+    completer.complete(null);
+    final stopping = worker;
+    if (stopping == null) return;
+    Timer(_disconnectGrace, () => stopping.kill(StateError('書源校驗已結束')));
+  }
 
   void fail(Object error, StackTrace stack) =>
       end(() => completer.completeError(SourceCheckBroken(error), stack));
@@ -172,16 +205,17 @@ Future<SourceCheckIsolateHandle> spawnSourceCheck(
       worker!.kill(StateError('書源校驗已結束'));
       return;
     }
-    timer = Timer(timeout, () => finish(null));
+    timer = Timer(timeout, abandon);
     try {
       final map = await worker!.run(
         _checkTask(source.toJson(), config.toMap(), secrets),
+        cancelToken: stop,
       );
       finish(SourceCheckIsolateResult.fromMap(map));
     } on RuleJsResourceLimitException {
       // 書源的程式停不下來，worker 被換掉（[SourceWorker.run]）：是這個書源
       // 太久，和 [timeout] 到了一樣。
-      finish(null);
+      abandon();
     } catch (error, stack) {
       // 記成錯誤（App 日誌；App 沒有閃退，不寫崩潰日誌）；結束 worker 的那
       // 一次不算。
@@ -193,11 +227,12 @@ Future<SourceCheckIsolateHandle> spawnSourceCheck(
   }
 
   unawaited(run());
-  return SourceCheckIsolateHandle(
-    result: completer.future,
-    abort: () => finish(null),
-  );
+  return SourceCheckIsolateHandle(result: completer.future, abort: abandon);
 }
+
+/// 不要的校驗留多久給 worker 斷開請求；書源程式還在跑、收不到通知的，到了
+/// 就直接結束。
+const Duration _disconnectGrace = Duration(milliseconds: 200);
 
 Future<SourceWorker> _openWorker(CancelToken stop) => SourceWorker.spawn(
   debugName: 'SourceCheck',

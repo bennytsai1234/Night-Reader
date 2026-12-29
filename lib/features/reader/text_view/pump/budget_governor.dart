@@ -29,7 +29,7 @@ final class BudgetGovernor {
   /// 尚無 vsync 實測值時的幀週期假設（120Hz）。
   final int defaultFramePeriodMicros;
 
-  static const int _ballisticCapMicros = 4000;
+  static const int _scrollCapMicros = 4000;
   static const int _rebuildingCapMicros = 6000;
   static const double _periodTolerance = 0.15;
 
@@ -102,15 +102,16 @@ final class BudgetGovernor {
     final slice = ballisticSliceBudget.inMicroseconds;
     // 上限是為了畫面上的動畫不掉幀。載入時正文蓋著、紙上的骨架靜止
     // （[ReaderOpening.loadingFillsFrame]），排版用掉這一幀剩下的時間；紙
-    // 上有動畫時和甩動捲動一樣用 [_ballisticCapMicros]（ADR 0018、0097）。
+    // 上有動畫時和快追上正文的捲動一樣用 [_scrollCapMicros]（ADR 0018、0097）。
     final cap = switch (state) {
-      // 拖動快追上已排好的正文時，才和甩動共用相同的餘裕與上限。
-      PumpState.dragging => urgent ? _ballisticCapMicros : slice,
-      PumpState.ballistic => _ballisticCapMicros,
+      // 捲動中正文自己就要用掉大半幀，前面排好的還夠時只補一小片，
+      // 快追上已排好的正文才用到上限。處理器在放手後會降速，甩動也一樣。
+      PumpState.dragging ||
+      PumpState.ballistic => urgent ? _scrollCapMicros : slice,
       PumpState.loading =>
         AppMotion.readerOpening.loadingFillsFrame
             ? _rebuildingCapMicros
-            : _ballisticCapMicros,
+            : _scrollCapMicros,
       PumpState.rebuilding || PumpState.idle => _rebuildingCapMicros,
     };
     return math.max(slice, _headroomMicros(capMicros: cap));

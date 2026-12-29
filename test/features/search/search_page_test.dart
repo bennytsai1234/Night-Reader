@@ -1156,9 +1156,9 @@ void main() {
     );
     final retry = find.descendant(
       of: header,
-      matching: find.widgetWithText(PlainTextAction, '重試'),
+      matching: find.widgetWithText(GlassTextButton, '重試'),
     );
-    expect(tester.widget<PlainTextAction>(retry).onPressed, isNotNull);
+    expect(tester.widget<GlassTextButton>(retry).onPressed, isNotNull);
 
     results['https://a.example'] = const [];
     await tester.tap(retry);
@@ -1170,7 +1170,7 @@ void main() {
     }
     expect(find.text('沒有可查看的失敗明細'), findsOneWidget);
     expect(retry, findsOneWidget);
-    expect(tester.widget<PlainTextAction>(retry).onPressed, isNull);
+    expect(tester.widget<GlassTextButton>(retry).onPressed, isNull);
   });
 
   testWidgets('提示條只排一行：字放不下時那一行可以拖，不出現刪節號', (tester) async {
@@ -1455,7 +1455,10 @@ void main() {
     await tester.tap(find.text('篩選'));
     await tester.pumpAndSettle();
     final sheet = find
-        .ancestor(of: find.text('篩選搜尋結果'), matching: find.byType(SafeArea))
+        .ancestor(
+          of: find.text('篩選搜尋結果'),
+          matching: find.byType(AppBottomSheet),
+        )
         .first;
     Finder check() =>
         find.descendant(of: sheet, matching: find.byIcon(Icons.check_rounded));
