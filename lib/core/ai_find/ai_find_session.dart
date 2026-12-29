@@ -651,6 +651,8 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
         {
           'id': found.id,
           'book': found.book.toJson(),
+          if (found.book.cover case final cover?)
+            'cover': [cover.url, cover.origin],
           'origins': [
             for (final (i, origin) in found.book.origins.indexed)
               [origin, found.book.sourceLabels[i]],
@@ -661,6 +663,7 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
           if (found.detail case final detail?)
             'detail': {
               'coverUrl': detail.coverUrl,
+              'origin': detail.origin,
               'intro': detail.intro,
               'wordCount': detail.wordCount,
               'kind': detail.kind,
@@ -693,6 +696,9 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
         'book': final Map<String, Object?> data,
       }) {
         final book = SearchBook.fromJson(data);
+        if (item['cover'] case [final String url, final String origin]) {
+          book.cover = (url: url, origin: origin);
+        }
         if (item['origins'] case final List<Object?> origins) {
           for (final origin in origins) {
             if (origin case [final String url, final String name]) {
@@ -713,6 +719,7 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
             name: book.name,
             author: book.author ?? '',
             coverUrl: text('coverUrl'),
+            origin: text('origin') ?? book.origin,
             intro: text('intro'),
             wordCount: text('wordCount'),
             kind: text('kind'),
@@ -1345,7 +1352,7 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
     card.author = filledOrNull(card.author) ?? other.author;
     card.kind = filledOrNull(card.kind) ?? other.kind;
     card.wordCount = filledOrNull(card.wordCount) ?? other.wordCount;
-    card.coverUrl = filledOrNull(card.coverUrl) ?? other.coverUrl;
+    card.cover ??= other.cover;
     if ((other.intro ?? '').trim().length > (card.intro ?? '').trim().length) {
       card.intro = other.intro;
     }
@@ -1364,7 +1371,13 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
     final book = found.book;
     final detail = found.detail;
     if (detail == null) return book;
-    if ((book.coverUrl ?? '').isEmpty) book.coverUrl = detail.coverUrl;
+    // 這本書自己的書源給的優先：找書紀錄只記一個書源，補來的存不進去。
+    final cover = filledOrNull(detail.coverUrl);
+    if (cover != null &&
+        (book.cover == null ||
+            (book.coverOrigin != null && detail.origin == book.origin))) {
+      book.cover = (url: cover, origin: detail.origin);
+    }
     if ((book.intro ?? '').isEmpty) book.intro = detail.intro;
     if ((book.wordCount ?? '').isEmpty) book.wordCount = detail.wordCount;
     if ((book.kind ?? '').isEmpty) book.kind = detail.kind;

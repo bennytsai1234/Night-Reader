@@ -23,7 +23,7 @@ class BookAssetCleanup {
   final BookDao _books;
   static final _key = RegExp(r'^[a-f0-9]{40}$');
   static final _cover = RegExp(
-    r'^(custom-)?cover-(embedded-)?[a-f0-9]{40}\.(png|jpe?g|gif|webp)$',
+    r'^(custom-)?cover-(embedded-|picked-)?[a-f0-9]{40}\.(png|jpe?g|gif|webp)$',
   );
 
   // 轉檔與索引先寫在成品旁，直到整份完成才改名。關閉程序後這些唯一檔名

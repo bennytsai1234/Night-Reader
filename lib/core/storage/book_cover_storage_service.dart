@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/search/search_book.dart' show CoverRef;
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/storage/resource_service.dart';
 import 'package:night_reader/core/storage/source_cover_loader.dart';
@@ -40,7 +41,46 @@ class BookCoverStorageService {
   static Future<bool> _missing(String? path) async =>
       path != null && path.isNotEmpty && !await File(path).exists();
 
+  /// 別的書源給的封面存成這本書自己的（[storePickedCover]）。書上只記一個
+  /// 書源，沒地方記圖是誰給的，所以認檔名。
+  static const pickedPrefix = 'cover-picked-';
+
+  static bool isPicked(String? path) =>
+      path != null && p.basename(path).startsWith(pickedPrefix);
+
+  /// 照 [cover] 自己的書源抓圖，存成 [book] 的封面檔，傳回路徑；抓不到或
+  /// 存不進去是 null。由呼叫端核對過還是這本書再記上去。
+  Future<String?> storePickedCover(Book book, CoverRef cover) =>
+      _storeFrom(book, cover, pickedPrefix);
+
+  /// 同 [storePickedCover]，存成讀者選的封面：和從相簿選的一樣，網址記的是
+  /// 存好的那個檔。傳回有沒有存成。
+  Future<bool> storeCustomCover(Book book, CoverRef cover) async {
+    final path = await _storeFrom(book, cover, 'custom-cover-');
+    if (path == null) return false;
+    book
+      ..customCoverUrl = Uri.file(path).toString()
+      ..customCoverLocalPath = path;
+    return true;
+  }
+
+  Future<String?> _storeFrom(Book book, CoverRef cover, String prefix) =>
+      _storing(book, () async {
+        final bytes = await SourceCoverLoader.load(cover.url, cover.origin);
+        // 兩個書源共用同一個網址時圖可能不同，檔名連書源一起算。
+        final key = utf8.encode('${cover.origin}\u0000${cover.url}');
+        return (
+          '$prefix${sha1.convert(key)}${_extensionForSource(cover.url)}',
+          bytes,
+        );
+      });
+
   Future<void> ensureBookCoverStored(Book book) async {
+    if (isPicked(book.coverLocalPath)) {
+      if (!await _missing(book.coverLocalPath)) return;
+      // 存好的檔沒了，沒有紀錄可以再抓一次：改用這本書自己的封面。
+      book.coverLocalPath = null;
+    }
     final source = book.coverUrl?.trim();
     if (source == null || source.isEmpty) return;
     final path = await _storeCoverSource(
@@ -77,6 +117,11 @@ class BookCoverStorageService {
     final source = book.customCoverUrl?.trim();
     if (source == null || source.isEmpty) {
       book.customCoverLocalPath = null;
+      return;
+    }
+    // 網址就是存好的那個檔（[storeCustomCover]），不必再存一份。
+    if (book.customCoverLocalPath case final stored?
+        when source == Uri.file(stored).toString() && !await _missing(stored)) {
       return;
     }
     final path = await _storeCoverSource(
@@ -226,20 +271,27 @@ class BookCoverStorageService {
     required Book book,
     required String source,
     required String prefix,
-  }) async {
+  }) => _storing(book, () async {
+    final sourceHash = sha1.convert(utf8.encode(source)).toString();
+    return (
+      '$prefix-$sourceHash${_extensionForSource(source)}',
+      await _readCoverBytes(source, book),
+    );
+  });
+
+  /// [read] 讀到的檔名與內容寫進 [book] 的資料夾，傳回路徑；讀不到、讀的
+  /// 途中資料夾收掉了、或寫不進去是 null。
+  Future<String?> _storing(
+    Book book,
+    Future<(String, Uint8List?)> Function() read,
+  ) async {
     try {
       final key = bookStorageKey(book);
       final retired = _retired[key];
-      final bytes = await _readCoverBytes(source, book);
+      final (name, bytes) = await read();
       if (bytes == null || bytes.isEmpty) return null;
       if (_retired[key] != retired) return null;
-
-      final sourceHash = sha1.convert(utf8.encode(source)).toString();
-      return await _writeCover(
-        book,
-        '$prefix-$sourceHash${_extensionForSource(source)}',
-        bytes,
-      );
+      return await _writeCover(book, name, bytes);
     } catch (e, stack) {
       AppLog.e('保存本地封面失敗: $e', error: e, stackTrace: stack);
       return null;

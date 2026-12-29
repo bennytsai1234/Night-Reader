@@ -203,14 +203,15 @@ void main() {
         data: const BookCoverEvent(
           bookUrl: 'https://b.example/甲',
           cover: 'local:///covers/甲.jpg',
+          origin: 'https://s0.example',
         ),
       );
       await pumpEventQueue();
-      expect(provider.coverOf(replaced), 'local:///covers/甲.jpg');
-      expect(provider.coverOf(provider.results.last), isNull);
+      expect(provider.covers.of(replaced)?.url, 'local:///covers/甲.jpg');
+      expect(provider.covers.of(provider.results.last), isNull);
 
       await provider.search('另一本');
-      expect(provider.coverOf(replaced), isNull);
+      expect(provider.covers.of(replaced), isNull);
     });
   });
 

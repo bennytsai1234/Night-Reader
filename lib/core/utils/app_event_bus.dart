@@ -50,9 +50,22 @@ class AppEvent {
 /// 搜尋結果多半沒有這個封面，收到後讓同一本書的卡片沿用。
 class BookCoverEvent {
   final String bookUrl;
+
+  /// 空的是沒有封面。
   final String cover;
 
-  const BookCoverEvent({required this.bookUrl, required this.cover});
+  /// 給這張封面的書源網址。
+  final String origin;
+
+  /// 讀者自己選的封面（換封面、編輯資訊），不是書源給的。
+  final bool chosen;
+
+  const BookCoverEvent({
+    required this.bookUrl,
+    required this.cover,
+    required this.origin,
+    this.chosen = false,
+  });
 }
 
 /// 換源前後這本書的網址；兩者可能相同（只換了書源）。

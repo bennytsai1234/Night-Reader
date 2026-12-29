@@ -8,11 +8,14 @@ import 'package:night_reader/core/database/dao/search_book_dao.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/platform/app_permission_service.dart';
+import 'package:night_reader/features/book_detail/book_detail_provider.dart';
 import 'package:night_reader/features/book_detail/change_cover_sheet.dart';
+import 'package:night_reader/features/book_detail/widgets/cover/cover_grid_item.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/book/book_cover_widget.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
+import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/chinese_dictionary.dart';
@@ -37,6 +40,23 @@ class _DeniedGateway implements AppPermissionGateway {
     settingsOpened++;
     return true;
   }
+}
+
+/// 記下換成哪張封面、是哪個書源給的。
+class _Detail extends ChangeNotifier implements BookDetailProvider {
+  final picked = <(String, String?)>[];
+
+  @override
+  Future<BookDetailOperationResult> updateCover(
+    String url, {
+    String? origin,
+  }) async {
+    picked.add((url, origin));
+    return BookDetailOperationResult.success('封面已更新');
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 /// 等存過的封面讀完，「正在載入封面…」消失。
@@ -139,6 +159,37 @@ void main() {
     await tester.tap(find.text('去設定'));
     await tester.pumpAndSettle();
     expect(gateway.settingsOpened, 1);
+  });
+
+  testWidgets('選封面時連給它的書源一起交出去，恢復預設沒有書源', (tester) async {
+    final detail = _Detail();
+    addTearDown(detail.dispose);
+    // 選好面板就關掉，每選一次重開一次。
+    for (final label in ['封面站', '恢復預設']) {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(
+        ChangeNotifierProvider<BookDetailProvider>.value(
+          value: detail,
+          child: MaterialApp(
+            theme: buildAppTheme(AppStyle.paper, Brightness.light),
+            home: const Scaffold(
+              body: ChangeCoverSheet(bookName: '甲書', author: '乙作者'),
+            ),
+          ),
+        ),
+      );
+      await coversLoaded(tester);
+      await tester.pump();
+      await tester.tap(
+        find.ancestor(
+          of: find.text(label),
+          matching: find.byType(CoverGridItem),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    expect(detail.picked, [('$_source/cover.jpg', _source), ('', null)]);
   });
 
   // 整區載入用骨架、不放置中轉圈；封面載入中鋪骨架底色、到了淡入

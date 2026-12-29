@@ -34,6 +34,7 @@ import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
 import 'package:night_reader/core/source_switch/source_switch_service.dart';
 import 'package:night_reader/core/utils/app_event_bus.dart';
 import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
 
 class StorageDownloadQueueResult {
   const StorageDownloadQueueResult._({
@@ -347,9 +348,11 @@ class BookDetailProvider extends ChangeNotifier {
 
   Timer? _debounce;
 
+  /// [cover] 是點進來的那張卡上正在畫的封面。
   BookDetailProvider(
     AggregatedSearchBook searchBook, {
     required Future<void> entrance,
+    CoverRef? cover,
     BookDao? bookDao,
     ChapterDao? chapterDao,
     BookSourceDao? sourceDao,
@@ -408,6 +411,11 @@ class BookDetailProvider extends ChangeNotifier {
         );
     final entry = searchBook.book;
     _book = entry is Book ? entry : _bookFromSearch(entry as SearchBook);
+    if (cover != null &&
+        cover.origin != _book.origin &&
+        cover.url.startsWith('http')) {
+      _borrowedCover = cover;
+    }
     _skeletonBook = entry is Book && entry.isInBookshelf
         ? _book.copyWith()
         : null;
@@ -422,6 +430,30 @@ class BookDetailProvider extends ChangeNotifier {
     // 的書畫。
     unawaited(entrance.then((_) => _init()));
   }
+
+  /// 點進來時卡上畫的是別的書源給的封面：這頁接著畫同一張，存好後就是這
+  /// 本書自己的封面檔。已經在書架上、讀者自己選過封面的，照原本的畫。
+  CoverRef? _borrowedCover;
+
+  /// 這頁畫的封面與給它的書源；null 是預設封面。
+  CoverRef? get cover {
+    if (UnifiedCovers.enabled.value && _book.isInBookshelf) return null;
+    if (_borrowedCover case final borrowed?) return borrowed;
+    return switch (_book.getDisplayCover()) {
+      final url? when url.isNotEmpty => (url: url, origin: _book.origin),
+      _ => null,
+    };
+  }
+
+  /// 這頁的封面載不到：別的書源給的那張改回這本書自己的。
+  void coverFailed(CoverRef cover) {
+    if (_disposed || cover != _borrowedCover) return;
+    _borrowedCover = null;
+    notifyListeners();
+    if (hasReadyWorld) unawaited(_storeDisplayCover());
+  }
+
+  bool get _hasCustomCover => (_book.customCoverUrl ?? '').trim().isNotEmpty;
 
   StreamSubscription<AppEvent>? _switchSub;
   StreamSubscription<AppEvent>? _moveSub;
@@ -538,6 +570,7 @@ class BookDetailProvider extends ChangeNotifier {
     final current = _bookEpoch;
     _book = stored;
     if (switched) {
+      _borrowedCover = null;
       _fetchIssue = _FetchIssue.none;
       await _loadSource();
     }
@@ -587,6 +620,7 @@ class BookDetailProvider extends ChangeNotifier {
           }
         }
         _book = existing;
+        if (_book.isInBookshelf || _hasCustomCover) _borrowedCover = null;
       }
       _fetchIssue = _FetchIssue.none;
       await _loadSource();
@@ -1139,6 +1173,7 @@ class BookDetailProvider extends ChangeNotifier {
 
       _bookEpoch++;
       _book = prepared.migratedBook;
+      _borrowedCover = null;
       _currentSource = prepared.source;
       _allChapters = prepared.chapters;
       _fetchIssue = _FetchIssue.none;
@@ -1315,6 +1350,7 @@ class BookDetailProvider extends ChangeNotifier {
         }
       }
       _book = next;
+      if (_hasCustomCover) _borrowedCover = null;
       if (previousName != next.recordName) {
         // 閱讀統計照書名記，改名要一起搬，不然會分成兩筆。搬失敗不擋存檔：
         // 書的資訊已經存好，統計只是留在舊名字下。
@@ -1330,6 +1366,7 @@ class BookDetailProvider extends ChangeNotifier {
           AppLog.e('改書名時搬閱讀統計失敗: $error', error: error);
         }
       }
+      if (editedCover != currentCover) _announceCover(changed: true);
       if (editedCover != currentCover && editedCover.isEmpty) {
         await BookAssetCleanup(_bookDao).replacedCover(previousCover, next);
       }
@@ -1378,7 +1415,16 @@ class BookDetailProvider extends ChangeNotifier {
   /// 第幾次換封面：存封面要等下載，先選的晚到時不蓋掉後選的。
   int _coverEdit = 0;
 
-  Future<BookDetailOperationResult> updateCover(String url) async {
+  /// 換成 [url] 這張封面，空的是恢復預設。[origin] 是給它的書源；不是這本
+  /// 書的書源時照它自己的書源抓好存進手機。
+  Future<BookDetailOperationResult> updateCover(
+    String url, {
+    String? origin,
+  }) async {
+    final borrowed =
+        url.trim().isEmpty || origin == null || origin == _book.origin
+        ? null
+        : (url: url.trim(), origin: origin);
     final previous = _book.copyWith();
     final edit = ++_coverEdit;
     late Book next;
@@ -1390,11 +1436,19 @@ class BookDetailProvider extends ChangeNotifier {
         final revision = next.isLocal
             ? await _bookDao.transaction(() => _relocate(next))
             : await _bookDao.revisionOf(next.bookUrl);
-        await _coverStorage.ensureDisplayCoverStored(next);
+        final stored =
+            borrowed == null ||
+            await _coverStorage.storeCustomCover(next, borrowed);
+        if (borrowed == null) {
+          await _coverStorage.ensureDisplayCoverStored(next);
+        }
         // 等的時候又換了一次封面，或換源換成了另一本：這次的結果不要了。
         // 書被移出書架或換掉了也一樣（[BookDao.saveCover] 不寫）。
         if (edit != _coverEdit) {
           return BookDetailOperationResult.success('封面已更新');
+        }
+        if (!stored) {
+          return BookDetailOperationResult.failure('這張封面讀不到或存不進手機，請再試一次或換一張');
         }
         if (await _bookDao.currentUrlOf(_book.bookUrl) == next.bookUrl &&
             await _bookDao.saveCover(next, revision: revision)) {
@@ -1410,6 +1464,8 @@ class BookDetailProvider extends ChangeNotifier {
         ..customCoverUrl = next.customCoverUrl
         ..customCoverLocalPath = next.customCoverLocalPath
         ..coverLocalPath = next.coverLocalPath;
+      _borrowedCover = null;
+      _announceCover(changed: true);
       await BookAssetCleanup(_bookDao).replacedCover(previous, next);
       AppEventBus().fire(AppEventBus.upBookshelf);
       notifyListeners();
@@ -1612,7 +1668,20 @@ class BookDetailProvider extends ChangeNotifier {
   Future<void> _storeDisplayCover({Book? replaced}) async {
     try {
       final book = _book;
-      await _coverStorage.ensureDisplayCoverStored(book);
+      final borrowed = _hasCustomCover ? null : _borrowedCover;
+      if (borrowed == null) {
+        await _coverStorage.ensureDisplayCoverStored(book);
+      } else {
+        final path = await _coverStorage.storePickedCover(book, borrowed);
+        // 存不進去時這頁照樣畫著它；等的時候選了別張或換了書源就不要了。
+        if (path == null ||
+            _borrowedCover != borrowed ||
+            _hasCustomCover ||
+            _book.bookUrl != book.bookUrl) {
+          return;
+        }
+        _book.coverLocalPath = path;
+      }
       // 下載的途中本地書換到新檔案：封面存進了舊的資料夾，照新位置再存一次。
       if (book.isLocal && _book.bookUrl != book.bookUrl) {
         return await _storeDisplayCover(replaced: replaced);
@@ -1630,13 +1699,20 @@ class BookDetailProvider extends ChangeNotifier {
   }
 
   /// 詳情頁常讀到搜尋結果沒有的封面，或已把封面存到手機；告訴搜尋頁，
-  /// 回去時同一本書的卡片沿用。
-  void _announceCover() {
-    final cover = _book.getDisplayCover();
-    if (cover == null || cover.isEmpty) return;
+  /// 回去時同一本書的卡片沿用。[changed] 是讀者剛換過封面：恢復預設後沒有
+  /// 封面也要說。
+  void _announceCover({bool changed = false}) {
+    final own = _book.getDisplayCover() ?? '';
+    final cover = _borrowedCover ?? (url: own, origin: _book.origin);
+    if (cover.url.isEmpty && !changed) return;
     AppEventBus().fire(
       AppEventBus.bookCover,
-      data: BookCoverEvent(bookUrl: _book.bookUrl, cover: cover),
+      data: BookCoverEvent(
+        bookUrl: _book.bookUrl,
+        cover: cover.url,
+        origin: cover.origin,
+        chosen: _hasCustomCover,
+      ),
     );
   }
 

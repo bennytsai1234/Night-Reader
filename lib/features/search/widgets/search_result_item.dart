@@ -13,6 +13,7 @@ import 'package:night_reader/shared/widgets/book/book_kind_mark.dart';
 
 import '../../book_detail/book_detail_page.dart';
 import '../../explore/widgets/explore_book_item.dart';
+import '../search_covers.dart';
 
 import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
@@ -22,8 +23,8 @@ class SearchResultItem extends StatefulWidget {
   final AggregatedSearchBook result;
   final bool isInBookshelf;
 
-  /// 要顯示的封面；沒給時用書本身的（見 `SearchProvider.coverOf`）。
-  final String? coverUrl;
+  /// 這次搜尋每張卡用哪一張封面；沒給時用書本身的。
+  final SearchCovers? covers;
 
   /// 進書籍詳情之前呼叫（見 `SearchProvider.rememberOpenedCard`）。
   final VoidCallback? onOpen;
@@ -34,7 +35,7 @@ class SearchResultItem extends StatefulWidget {
   const SearchResultItem({
     super.key,
     required this.result,
-    this.coverUrl,
+    this.covers,
     this.onOpen,
     this.onLongPress,
     this.isInBookshelf = false,
@@ -50,8 +51,7 @@ typedef _ResultContent = ({
   String? kind,
   String? wordCount,
   String? latestChapterTitle,
-  String? coverUrl,
-  String origin,
+  CoverRef? cover,
   bool inBookshelf,
   BookSourceKind bookKind,
 });
@@ -59,6 +59,23 @@ typedef _ResultContent = ({
 class _SearchResultItemState extends State<SearchResultItem> {
   late final _content = ValueNotifier(_visibleContent());
   late final _sourceCount = ValueNotifier(widget.result.sources.length);
+
+  /// 現在畫的封面；點進書籍詳情帶的也是它。
+  CoverRef? get _cover {
+    final SearchBook book = widget.result.book;
+    return switch (widget.covers) {
+      final covers? => covers.of(book),
+      null => book.cover,
+    };
+  }
+
+  void _coverChanged() => _content.value = _visibleContent();
+
+  @override
+  void initState() {
+    super.initState();
+    widget.covers?.addListener(_coverChanged);
+  }
 
   _ResultContent _visibleContent() {
     final book = widget.result.book;
@@ -68,8 +85,7 @@ class _SearchResultItemState extends State<SearchResultItem> {
       kind: book.kind,
       wordCount: book.wordCount,
       latestChapterTitle: book.latestChapterTitle,
-      coverUrl: widget.coverUrl ?? book.coverUrl,
-      origin: book.origin,
+      cover: _cover,
       inBookshelf: widget.isInBookshelf,
       bookKind: BookSourceKind.ofBookType(book.type as int),
     );
@@ -78,12 +94,17 @@ class _SearchResultItemState extends State<SearchResultItem> {
   @override
   void didUpdateWidget(SearchResultItem oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.covers, widget.covers)) {
+      oldWidget.covers?.removeListener(_coverChanged);
+      widget.covers?.addListener(_coverChanged);
+    }
     _content.value = _visibleContent();
     _sourceCount.value = widget.result.sources.length;
   }
 
   @override
   void dispose() {
+    widget.covers?.removeListener(_coverChanged);
     _content.dispose();
     _sourceCount.dispose();
     super.dispose();
@@ -92,11 +113,12 @@ class _SearchResultItemState extends State<SearchResultItem> {
   void _open() {
     // 內容子樹可以沿用，但點擊永遠帶本次更新後的代表書與完整書源清單。
     final result = widget.result;
+    final cover = _cover;
     widget.onOpen?.call();
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) => BookDetailPage(searchBook: result),
+        builder: (context) => BookDetailPage(searchBook: result, cover: cover),
       ),
     );
   }
@@ -157,8 +179,11 @@ class _SearchResultItemState extends State<SearchResultItem> {
           BookKindMark.onCover(
             book.bookKind,
             BookCoverWidget(
-              coverUrl: book.coverUrl,
-              origin: book.origin,
+              coverUrl: book.cover?.url,
+              origin: book.cover?.origin,
+              onShown: (cover) =>
+                  widget.covers?.shown(widget.result.book, cover),
+              onFailed: (cover) => widget.covers?.failed(cover),
               bookName: context.zh(book.name),
               kind: book.bookKind,
               author: context.zh(book.author ?? ''),

@@ -660,7 +660,11 @@ class SearchModel {
               name: card.name,
               author: card.author,
               kind: card.kind,
-              coverUrl: card.coverUrl,
+              // 只帶這個書源自己給的封面，別的書源的不算它的。
+              coverUrl: card.covers
+                  .where((cover) => cover.origin == originUrl)
+                  .firstOrNull
+                  ?.url,
               intro: card.intro,
               wordCount: card.wordCount,
               latestChapterTitle: card.latestChapterTitle,

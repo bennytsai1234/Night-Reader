@@ -25,6 +25,7 @@ class CoverGridItem extends StatelessWidget {
       onTap: () => applyCoverFromSheet(
         context,
         isDefault ? '' : (result.book.coverUrl ?? ''),
+        origin: isDefault ? null : result.book.origin,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/shared/widgets/book/book_cover_widget.dart';
-import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -64,7 +63,7 @@ class BookInfoHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final coverUrl = UnifiedCovers.coverOf(book);
+    final cover = provider.cover;
     final scheme = Theme.of(context).colorScheme;
     final chrome = AppChrome.of(context);
     final author = context.zh(book.author).trim();
@@ -74,13 +73,12 @@ class BookInfoHeader extends StatelessWidget {
         const SizedBox(height: _topGap),
         GestureDetector(
           onLongPress: () {
-            if (coverUrl != null && coverUrl.isNotEmpty) {
-              showPhotoView(context, coverUrl, book.origin);
-            }
+            if (cover != null) showPhotoView(context, cover.url, cover.origin);
           },
           child: BookCoverWidget(
-            coverUrl: coverUrl,
-            origin: book.origin,
+            coverUrl: cover?.url,
+            origin: cover?.origin,
+            onFailed: provider.coverFailed,
             bookName: context.zh(book.name),
             bookUrl: book.bookUrl,
             kind: book.bookKind,

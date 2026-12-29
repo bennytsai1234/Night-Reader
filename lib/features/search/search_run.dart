@@ -12,6 +12,7 @@ import 'package:night_reader/core/background_work/reading_fetches.dart';
 
 import 'hidden_books.dart';
 import 'models/search_scope.dart';
+import 'search_covers.dart';
 import 'search_model.dart';
 
 /// 一次搜尋用的條件：[kind] 是搜尋頁上選的類別，[byKind] 是有沒有照類別送
@@ -155,6 +156,7 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
     total = other.total;
     failed = other.failed;
     searchedSourceCount = other.searchedSourceCount;
+    covers = other.covers;
   }
 
   final _choices = HiddenBooks.current;
@@ -194,6 +196,10 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
   SearchConditions? conditions;
 
   List<SearchBook> results = const [];
+
+  /// 這次搜尋每張卡用哪一張封面；重排、下一頁、重試與放到背景都沿用，新的
+  /// 一次搜尋重新選。
+  SearchCovers covers = SearchCovers();
 
   _Phase _phase = _Phase.idle;
 
@@ -292,6 +298,7 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
     _withMore.clear();
     _seenBySource.clear();
     _stoppedByReader = false;
+    covers = SearchCovers();
     _phase = _Phase.saving;
     completed = 0;
     total = 0;

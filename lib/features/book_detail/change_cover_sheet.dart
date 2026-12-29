@@ -20,10 +20,15 @@ import 'widgets/cover/cover_grid_item.dart';
 import 'widgets/cover/cover_manual_input.dart';
 
 /// 套用一張封面：套用中忽略其他點選；成功時關閉面板（面板已不是最上層就
-/// 不 pop，避免把詳情頁也關掉），失敗時顯示原因。面板裡三種來源共用。
-Future<void> applyCoverFromSheet(BuildContext context, String url) async {
+/// 不 pop，避免把詳情頁也關掉），失敗時顯示原因。面板裡三種來源共用；
+/// [origin] 是給這張封面的書源（自己貼網址、從相簿選的沒有）。
+Future<void> applyCoverFromSheet(
+  BuildContext context,
+  String url, {
+  String? origin,
+}) async {
   final outcome = await context.read<ChangeCoverProvider>().runApplying(
-    () => context.read<BookDetailProvider>().updateCover(url),
+    () => context.read<BookDetailProvider>().updateCover(url, origin: origin),
   );
   if (outcome == null || !context.mounted) return;
   if (outcome.success) {

@@ -9,6 +9,10 @@ import 'package:night_reader/core/utils/string_utils.dart';
 
 import '../json_read.dart';
 
+/// 一張封面圖：網址與給它的書源。圖一律照給它的書源抓（標頭、Cookie、
+/// 解密），書源不同的同一個網址是兩張圖。
+typedef CoverRef = ({String url, String origin});
+
 /// SearchBook - 搜尋結果模型
 /// (原 Android data/entities/SearchBook.kt)
 class SearchBook with StoredRuleVariables {
@@ -37,6 +41,29 @@ class SearchBook with StoredRuleVariables {
   /// 搜尋合併卡的身分（類別前綴＋正規化書名＋作者），建立合併卡時由搜尋
   /// 分組填入；原始結果為 null。不存檔。
   String? groupIdentity;
+
+  /// [coverUrl] 是別的書源補的時，那個書源的網址；null 是這本書自己的書源。
+  /// 不存檔。
+  String? coverOrigin;
+
+  /// 合併卡能用的封面，代表來源的在前；原始結果是空的。不存檔。
+  List<CoverRef> covers = const [];
+
+  /// 這本書現在的封面與給它的書源；沒有封面是 null。
+  CoverRef? get cover => switch (filledOrNull(coverUrl)) {
+    final url? => (url: url.trim(), origin: coverOrigin ?? origin),
+    null => null,
+  };
+
+  set cover(CoverRef? value) {
+    coverUrl = value?.url;
+    coverOrigin = value == null || value.origin == origin ? null : value.origin;
+  }
+
+  /// 這本書自己的書源給的封面網址；封面是別的書源補的時沒有。寫進資料庫、
+  /// 紀錄與備份的只有它：那些地方只記一個書源，補來的網址寫進去就會照錯的
+  /// 書源抓。
+  String? get _ownCoverUrl => coverOrigin == null ? coverUrl : null;
 
   /// 這本書是小說、漫畫還是有聲（同 `Book.bookKind`，ADR 0053）。
   BookSourceKind get bookKind => BookSourceKind.ofBookType(type);
@@ -72,12 +99,17 @@ class SearchBook with StoredRuleVariables {
     }
     final representative = _pickRepresentative(group);
     final card = representative._cloneForCard();
+    final covers = <CoverRef>{
+      for (final book in [representative, ...group])
+        if (book.covers.isEmpty) ?book.cover else ...book.covers,
+    };
+    card.covers = covers.toList();
+    card.cover = covers.firstOrNull;
     for (final book in group) {
       card.addOrigin(book.origin, name: book.originName);
       // 缺作者的來源被選成代表時，作者也從其他來源補：卡片的身分（書名＋
       // 作者，見 searchResultIdentity）跟著分組，不會因為換代表就變成另一本。
       card.author = filledOrNull(card.author) ?? book.author;
-      card.coverUrl = filledOrNull(card.coverUrl) ?? book.coverUrl;
       if ((book.intro ?? '').trim().length > (card.intro ?? '').trim().length) {
         card.intro = book.intro;
       }
@@ -218,7 +250,7 @@ class SearchBook with StoredRuleVariables {
       'name': name,
       'author': author,
       'kind': kind,
-      'coverUrl': coverUrl,
+      'coverUrl': _ownCoverUrl,
       'intro': intro,
       'wordCount': wordCount,
       'latestChapterTitle': latestChapterTitle,
@@ -242,7 +274,7 @@ class SearchBook with StoredRuleVariables {
       name: name,
       author: author ?? '',
       kind: kind,
-      coverUrl: coverUrl,
+      coverUrl: _ownCoverUrl,
       intro: intro,
       latestChapterTitle: latestChapterTitle,
       wordCount: wordCount,

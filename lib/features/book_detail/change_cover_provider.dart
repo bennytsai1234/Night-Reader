@@ -212,7 +212,7 @@ class ChangeCoverProvider extends ChangeNotifier {
         .toList();
     if (_disposed) return 0;
     for (final book in stored) {
-      if (!_covers.any((cover) => cover.book.coverUrl == book.coverUrl)) {
+      if (!_covers.any((cover) => cover.book.cover == book.cover)) {
         _covers.add(AggregatedSearchBook(book: book, sources: const ['本地記錄']));
       }
     }
@@ -237,7 +237,7 @@ class ChangeCoverProvider extends ChangeNotifier {
       for (final result in filtered) {
         if (!current()) break;
         if (result.coverUrl != null && result.coverUrl!.isNotEmpty) {
-          if (!_covers.any((cover) => cover.book.coverUrl == result.coverUrl)) {
+          if (!_covers.any((cover) => cover.book.cover == result.cover)) {
             final aggregated = AggregatedSearchBook(
               book: result,
               sources: [result.originName ?? '未知'],
