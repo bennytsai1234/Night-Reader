@@ -604,6 +604,35 @@ void main() {
       },
     );
 
+    test('報錯的同一段也先讀用量，整份與非成功回覆都保留實報', () async {
+      const problem = {
+        'error': {'message': '測試忙碌', 'code': 'server_error'},
+        'usage': {
+          'prompt_tokens': 37,
+          'prompt_tokens_details': {'cached_tokens': 8},
+          'completion_tokens': 2,
+          'completion_tokens_details': {'reasoning_tokens': 1},
+        },
+      };
+      for (final service in [
+        _Stream([_delta(content: '先查'), _event(problem)]),
+        _Service(200, problem),
+        _Service(503, problem),
+      ]) {
+        await expectLater(
+          _client(service).complete([const AiMessage.user('hi')]),
+          throwsA(
+            isA<AiServiceException>().having((e) => e.usage, '實報', (
+              prompt: 37,
+              cached: 8,
+              completion: 2,
+              reasoning: 1,
+            )),
+          ),
+        );
+      }
+    });
+
     test('the usage a service reported before an error is kept', () async {
       await expectLater(
         _client(
@@ -1384,6 +1413,30 @@ void main() {
       }
     });
 
+    test('錯誤事件本身的用量也要留下', () async {
+      await expectLater(
+        _client(
+          _Stream([
+            event({
+              'type': 'error',
+              'code': 'server_error',
+              'message': 'busy',
+              'usage': {'input_tokens': 37, 'output_tokens': 2},
+            }),
+          ]),
+          baseUrl: base,
+        ).complete([const AiMessage.user('hi')]),
+        throwsA(
+          isA<AiServiceException>().having((e) => e.usage, '實報', (
+            prompt: 37,
+            cached: 0,
+            completion: 2,
+            reasoning: 0,
+          )),
+        ),
+      );
+    });
+
     test('the output the done response carries is the one kept', () async {
       final reply = await _client(
         _Stream([
@@ -1936,6 +1989,76 @@ void main() {
               .having((e) => e.retryable, 'retryable', isTrue),
         ),
       );
+    });
+
+    const used = {
+      'input_tokens': 20,
+      'output_tokens': 3,
+      'cache_read_input_tokens': 5,
+      'iterations': [
+        {
+          'type': 'message',
+          'input_tokens': 15,
+          'output_tokens': 4,
+          'cache_read_input_tokens': 2,
+          'cache_creation_input_tokens': 1,
+        },
+        {
+          'type': 'fallback_message',
+          'input_tokens': 20,
+          'output_tokens': 3,
+          'cache_read_input_tokens': 5,
+        },
+      ],
+    };
+    const combined = (prompt: 43, cached: 7, completion: 7, reasoning: 0);
+    for (final stream in [true, false]) {
+      test('備援只合計最後明細一次，包含快取讀寫（串流 $stream）', () async {
+        final service = stream
+            ? _Stream([
+                ...streamed().takeWhile(
+                  (line) => !line.contains('message_delta'),
+                ),
+                for (var i = 0; i < 2; i++)
+                  event({
+                    'type': 'message_delta',
+                    'usage': used,
+                    'delta': {'stop_reason': 'tool_use'},
+                  }),
+                event({'type': 'message_stop'}),
+              ])
+            : _Service(200, {
+                'usage': used,
+                'content': [
+                  {'type': 'fallback'},
+                  {'type': 'text', 'text': '好'},
+                ],
+                'stop_reason': 'end_turn',
+              });
+        final reply = await claude(service)
+            .complete([const AiMessage.user('hi')]);
+        expect(reply.usage, combined);
+      });
+    }
+
+    test('備援後錯誤與明細同時到，串流與整份都保留用量', () async {
+      const problem = {
+        'type': 'error',
+        'usage': used,
+        'error': {'type': 'overloaded_error', 'message': 'busy'},
+      };
+      for (final service in [
+        _Stream([event(problem)]),
+        _Service(200, problem),
+        _Service(529, problem),
+      ]) {
+        await expectLater(
+          claude(service).complete([const AiMessage.user('hi')]),
+          throwsA(
+            isA<AiServiceException>().having((e) => e.usage, '用量', combined),
+          ),
+        );
+      }
     });
 
     test('the usage reported before an error or a refusal is kept', () async {

@@ -290,9 +290,8 @@ AiMessage agentMessageFromJson(Object? json) {
   throw const FormatException('對話的一句格式不對');
 }
 
-/// 一輪問 AI 的紀錄（寫進修復紀錄）。[usage] 是這輪的用量：回完的照服務
-/// 回報的；沒回完就斷了的是估的（[AiServiceException.usage]），[estimated]
-/// 是 true。
+/// 一輪問 AI 的紀錄（寫進修復紀錄）。[usage] 優先用服務實報，只有沒收到
+/// 實報而照字數估時 [estimated] 才是 true。
 typedef AgentRoundRecord = ({
   int sentMessages,
   int sentChars,
@@ -759,7 +758,7 @@ Future<_AttemptEnd> _attempt<C>(
         sentChars: sentChars,
         reply: reply,
         usage: usage,
-        estimated: failure != null && failure is! AiEmptyReply && usage != null,
+        estimated: usage != null && (failure?.estimated ?? false),
         elapsed: watch.elapsed,
         error: error ?? failure?.message,
       ));
