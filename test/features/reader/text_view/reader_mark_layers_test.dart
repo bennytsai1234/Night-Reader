@@ -74,6 +74,135 @@ void _collectGarbage() {
 void main() {
   const portrait = Size(400, 600);
   const landscape = Size(600, 400);
+  testWidgets('正文欄收窄置中時，點標註、點書籤短線與長按選字都對到那一個字', (tester) async {
+    useFixedLayoutCost(2);
+    const segmenter = MethodChannel('com.inkpage.reader/word_segmenter');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(segmenter, (_) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(segmenter, null));
+    const size = Size(1280, 880);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = size;
+    addTearDown(tester.view.reset);
+    // 一行 30 字，兩側各留三百多。
+    final side = ReaderTextLayoutFrame.sidePadding(
+      viewportWidth: size.width,
+      minPadding: 12,
+      cellWidth: 18,
+      lineChars: 30,
+    );
+    expect(side, greaterThan(300));
+    final reader = ReaderInteractionHarness();
+    final runtime = makeReaderRuntime(chapterCount: 2, paragraphs: 200);
+    addTearDown(() => disposeReaderRuntime(runtime));
+    final highlights = ValueNotifier([_highlight(7, 45, 5)]);
+    addTearDown(highlights.dispose);
+    final bookmarks = ValueNotifier<List<ReaderMark>?>([
+      (id: 1, location: const ReaderLocation(chapterIndex: 0, charOffset: 45)),
+    ]);
+    addTearDown(bookmarks.dispose);
+    final opened = <int>[];
+    var contentTaps = 0;
+    unawaited(
+      runtime.applyPresentation(
+        spec: ReaderLayoutSpec.fromViewport(
+          viewportSize: size,
+          cellWidth: 18,
+          style: ReaderLayoutStyle(
+            fontSize: 18,
+            lineHeight: 1.5,
+            letterSpacing: 0,
+            paragraphSpacing: 0.8,
+            paddingTop: 12,
+            paddingBottom: 12,
+            paddingLeft: side,
+            paddingRight: side,
+            textIndent: 2,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReaderRuntimeOwner(
+          runtime: runtime,
+          child: ReaderTextView(
+            runtime: runtime,
+            backgroundColor: Colors.white,
+            textColor: Colors.black,
+            style: readerTestStyle.copyWith(
+              paddingLeft: side,
+              paddingRight: side,
+            ),
+            highlights: highlights,
+            marks: bookmarks,
+            onHighlightTap: opened.add,
+            onContentTapUp: (_) => contentTaps++,
+            textSelectionEnabled: true,
+            enableDiskCache: false,
+            preprocessor: const TextPreprocessor(useIsolate: false),
+          ),
+        ),
+      ),
+    );
+    unawaited(runtime.openBook());
+    await reader.settle(tester);
+
+    final marked = tester
+        .widget<HighlightMarksOverlay>(find.byType(HighlightMarksOverlay))
+        .items
+        .single
+        .boxes
+        .single;
+    final glyph = (marked.right - marked.left) / 5;
+    final y = (marked.top + marked.bottom) / 2;
+    expect(marked.left, greaterThan(side));
+
+    // 標註的頭尾兩個字點得到；前後各一個字點不到，照平常點正文。
+    for (final (x, hit) in [
+      (marked.left + glyph / 2, true),
+      (marked.right - glyph / 2, true),
+      (marked.left - glyph / 2, false),
+      (marked.right + glyph / 2, false),
+    ]) {
+      opened.clear();
+      contentTaps = 0;
+      await tester.tapAt(Offset(x, y));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(opened, hit ? [7] : isEmpty, reason: 'x $x');
+      expect(contentTaps, hit ? 0 : 1, reason: 'x $x');
+    }
+
+    // 短線在左邊的留白中間，對著那一行；它不接點擊，點了照平常點正文。
+    final line = tester.widget<BookmarkMarksOverlay>(
+      find.byType(BookmarkMarksOverlay),
+    );
+    expect(line.textLeft, side);
+    expect(line.lines.single.top, lessThan(y));
+    expect(line.lines.single.bottom, greaterThan(y));
+    opened.clear();
+    contentTaps = 0;
+    await tester.tapAt(Offset(side / 2, y));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(opened, isEmpty);
+    expect(contentTaps, 1);
+
+    // 長按標註的第三個字，選到的就是那個字。
+    const held = Duration(milliseconds: 600);
+    final press = await tester.startGesture(
+      Offset(marked.left + glyph * 2.5, y),
+    );
+    await tester.pump(held);
+    await press.up(timeStamp: held);
+    await tester.pump(const Duration(milliseconds: 16));
+    final selected = tester
+        .widget<ReaderTextSelectionLayer>(find.byType(ReaderTextSelectionLayer))
+        .selection
+        .selection!;
+    expect((selected.start.offset, selected.end.offset), (47, 48));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   // 一行固定 18 字，兩個方向都放得下：換行一樣，只有正文欄置中的留白變。
   for (final (:from, :to) in [
     (from: portrait, to: landscape),
