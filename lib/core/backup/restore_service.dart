@@ -123,7 +123,7 @@ class RestoreService {
     // 第一階段在背景 isolate 只讀目錄與 manifest；內容等要還原那個檔案時
     // 才逐檔解開，還原完就放掉。備份含已下載的正文時有幾十 MB，整包解完
     // 才開始還原會讓記憶體峰值是所有檔案解開後加起來。
-    final outline = await Isolate.run(() => _readOutline(path, limits));
+    final outline = await _readOutlineInIsolate(path, limits);
     if (outline == null) {
       AppLog.w('Restore aborted: not a zip archive or empty');
       return const RestoreResult.invalid();
@@ -164,6 +164,13 @@ class RestoreService {
       ),
     );
   }
+
+  /// 獨立成靜態函式：[restoreFromZip] 裡別的函式用到了 `this`，在那裡直接開
+  /// 會連資料庫一起送進 isolate 而失敗。
+  static Future<_BackupOutline?> _readOutlineInIsolate(
+    String path,
+    ArchiveLimit limits,
+  ) => Isolate.run(() => _readOutline(path, limits));
 
   Future<RestoreResult> _restoreWith(
     _BackupOutline outline,
