@@ -213,7 +213,7 @@ void main() {
       expect(find.byType(LoadingVeil), findsNothing);
     });
 
-    testWidgets('開書時條漫先建，選單下一格才建；紙還蓋著就叫得出選單', (tester) async {
+    testWidgets('開書時條漫先建，選單接著一格一塊；紙還蓋著就叫得出選單', (tester) async {
       final source = FakeComicSource();
       final gate = Completer<void>();
       source.pageGates[(1, 2)] = gate;
@@ -234,6 +234,15 @@ void main() {
       expect(menus, findsNothing, reason: '建條漫那一格不建選單');
       await tester.pump(const Duration(milliseconds: 16));
       expect(menus, findsOneWidget);
+      final buttons = find.byTooltip('開始自動捲動', skipOffstage: false);
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(
+        find.byType(ComicReaderBottomMenu, skipOffstage: false),
+        findsOneWidget,
+      );
+      expect(buttons, findsNothing, reason: '上方圓鈕不和下選單同一格');
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(buttons, findsOneWidget);
       expect(find.byType(LoadingVeil), findsOneWidget);
       gate.complete();
       await settle(tester);

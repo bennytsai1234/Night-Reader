@@ -1374,6 +1374,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
                 ),
                 bottom: ComicReaderBottomMenu(
                   controlsVisible: controlsVisible,
+                  built: built,
                   progress: _progress,
                   chapterCount: _chapters.length,
                   autoScrolling: _autoScrolling,
