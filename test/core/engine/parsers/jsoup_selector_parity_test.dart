@@ -187,6 +187,7 @@ void main() {
       ('li + li', <String>[]),
       ('li + li a', <String>[]),
       ('ul li:not(.x) h3 a', <String>[]),
+      ('a:not(div a)', ['a2', 'a3']),
       ('li a', ['a2', 'a3']),
       ('li > h3 > a, li > a', ['a2', 'a3']),
       ('h3 + a', ['a3']),
@@ -227,6 +228,40 @@ void main() {
       ),
       ['第一章|https://site.test/1', '第二章|https://site.test/2'],
     );
+  });
+
+  test('一次排除好幾種章節、數字開頭的類別都選得到', () async {
+    const body =
+        '<ul>'
+        '<li class="vip x"><a href="/1">一</a></li>'
+        '<li class="ad"><a href="/ad">廣告</a></li>'
+        '<li class="vip"><a href="/2">二</a></li>'
+        '<li class="1卷"><a href="/3">三</a></li>'
+        '</ul>';
+    for (final (list, expected) in const [
+      ('li:not(.ad, .x) a', ['二', '三']),
+      ('li:not(.vip.x) a', ['廣告', '二', '三']),
+      ('li a:not(.ad > a)', ['一', '二', '三']),
+      ('li.1卷 a', ['三']),
+      // 其中一組寫壞，整條都不取。
+      ('li a, li:first a', <String>[]),
+      ('li a:not()', <String>[]),
+      ('li:not(.ad, ) a', <String>[]),
+      ('li >', <String>[]),
+      ('li > + a', <String>[]),
+    ]) {
+      for (final rule in ['@css:$list', list]) {
+        expect(
+          (await toc(body, {
+            'chapterList': rule,
+            'chapterName': 'text',
+            'chapterUrl': 'href',
+          })).map((chapter) => chapter.split('|').first),
+          expected,
+          reason: rule,
+        );
+      }
+    }
   });
 
   test('內容就是一段標籤時，條件也看最外層那個標籤', () {

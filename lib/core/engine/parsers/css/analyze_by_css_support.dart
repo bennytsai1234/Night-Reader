@@ -19,11 +19,14 @@ Element? get _selectRoot => Zone.current[_selectRootKey] as Element?;
 /// 或在它裡面。
 List<Element> selectWithSelfCompat(Element root, String selector) => [
   if (elementMatchesSelectorCompat(root, selector, root: root)) root,
-  ...runZoned(
-    () => _selectBelow(root, selector),
-    zoneValues: {_selectRootKey: root},
-  ),
+  ..._below(root, selector),
 ];
+
+/// [root] 底下符合的元素，不含 [root] 自己。
+List<Element> _below(Element root, String selector) => runZoned(
+  () => _selectBelow(root, selector),
+  zoneValues: {_selectRootKey: root},
+);
 
 /// [element] 本身符不符合 [selector]（逗號分開的任一組）；不需要父節點，
 /// 複製出來、還沒放進文件的元素也能比對。給 Jsoup 的 `is()` 與「選取包含
@@ -50,7 +53,6 @@ bool elementMatchesSelectorCompat(
   );
 }
 
-/// [root] 底下符合的元素，不含 [root] 自己。
 List<Element> _selectBelow(Element root, String selector) {
   final normalizedSelector = normalizeCssSelectorCompat(selector);
   if (_hasUnknownPseudo(normalizedSelector)) return [];
@@ -74,7 +76,10 @@ List<Element> _selectBelow(Element root, String selector) {
         )
         .toList();
   } catch (_) {
-    return [];
+    // 套件讀不懂的寫法（`:not(.x, .y)`、數字開頭的類別）自己逐一比對；
+    // 寫壞的照舊什麼都不取。
+    if (!_isWellFormed(normalizedSelector)) return [];
+    return _querySelectorAllUnsupportedCompat(root, normalizedSelector);
   }
 }
 
@@ -123,6 +128,45 @@ bool _hasUnknownPseudo(String selector) {
     }
   }
   return false;
+}
+
+/// 每一組、每一段（含 `:not`、`:has` 裡的）都讀得懂。
+bool _isWellFormed(String selector) => _splitSelectorList(selector).every(
+  (group) =>
+      group.trim().isNotEmpty &&
+      !_hasDanglingCombinator(group) &&
+      _selectorSegmentsFor(group.trim()).every((segment) {
+        final parsed = _parsedCompoundSelectorFor(segment.compound);
+        return _isReadableBase(parsed.baseSelector) &&
+            parsed.selectorArguments.every(_isWellFormed);
+      }),
+);
+
+bool _isReadableBase(String selector) {
+  if (selector.isEmpty || selector == '*') return true;
+  final probe = Element.tag('a');
+  if (_matchesSimpleBaseSelectorDirectly(probe, selector) != null) return true;
+  try {
+    probe.querySelector(selector);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// 有沒有落單的關係符號（`a >`、`a > + b`）；開頭的 `> a` 是合法的。
+bool _hasDanglingCombinator(String group) {
+  final nesting = _SelectorNesting();
+  var waiting = false;
+  for (var i = 0; i < group.length; i++) {
+    final isCombinator =
+        !nesting.takes(group, i) &&
+        nesting.isTopLevel &&
+        '>+~'.contains(group[i]);
+    if (isCombinator && waiting) return true;
+    if (isCombinator || !_isWhitespace(group[i])) waiting = isCombinator;
+  }
+  return waiting;
 }
 
 bool _needsCompatSelector(String selector) {
@@ -375,8 +419,10 @@ bool? _matchesSimpleBaseSelectorDirectly(Element element, String selector) {
   final extracted = _extractExactAttributeSelectors(selector);
   final normalizedSelector = extracted.baseSelector;
 
-  final match = RegExp(r'^([a-zA-Z][\w-]*)?(#[\w-]+)?((?:\.[\w-]+)*)$')
-      .firstMatch(normalizedSelector);
+  final match = RegExp(
+    r'^([a-zA-Z\u00A0-\uFFFF][\w\u00A0-\uFFFF-]*)?(#[\w\u00A0-\uFFFF-]+)?'
+    r'((?:\.[\w\u00A0-\uFFFF-]+)*)$',
+  ).firstMatch(normalizedSelector);
   if (match == null) {
     if (extracted.attributeSelectors.isEmpty) return null;
     // 只拆同一個元素的條件。屬性值裡的 https:、空格、加號或逗號
@@ -388,7 +434,7 @@ bool? _matchesSimpleBaseSelectorDirectly(Element element, String selector) {
         return null;
       }
     }
-    // 中文類別、*、[href] 等剩下的條件另外比，屬性相等仍照 Jsoup
+    // *、[href] 等剩下的條件另外比，屬性相等仍照 Jsoup
     // 忽略大小寫。只有確實拿掉了條件才繼續。
     return _matchesExactAttributes(element, extracted.attributeSelectors) &&
         _matchesBaseSelector(element, normalizedSelector);
@@ -474,7 +520,7 @@ List<_SelectorSegment> _parseSelectorSegments(String selector) {
     if (nesting.isTopLevel) {
       if (char == '>' || char == '+' || char == '~') {
         flushCurrent();
-        combinator = char;
+        combinator ??= char;
         continue;
       }
       if (_isWhitespace(char)) {
@@ -507,6 +553,7 @@ _ParsedCompoundSelector _parseCompoundSelector(String compound) {
   final hasSelectors = <String>[];
   final notSelectors = <String>[];
   final structuralPseudos = <_StructuralPseudo>[];
+  final selectorArguments = <String>[];
 
   final nesting = _SelectorNesting();
   for (var i = 0; i < compound.length; i++) {
@@ -590,10 +637,12 @@ _ParsedCompoundSelector _parseCompoundSelector(String compound) {
         _StructuralPseudo.withArgument(pseudo.name, pseudo.argument.trim()),
       );
     } else if (pseudo.name == ':has') {
+      selectorArguments.add(pseudo.argument);
       if (pseudo.argument.trim().isNotEmpty) {
         hasSelectors.add(pseudo.argument.trim());
       }
     } else if (pseudo.name == ':not') {
+      selectorArguments.add(pseudo.argument);
       if (pseudo.argument.trim().isNotEmpty) {
         notSelectors.add(pseudo.argument.trim());
       }
@@ -632,6 +681,7 @@ _ParsedCompoundSelector _parseCompoundSelector(String compound) {
     hasSelectors: hasSelectors,
     notSelectors: notSelectors,
     structuralPseudos: structuralPseudos,
+    selectorArguments: selectorArguments,
   );
 }
 
@@ -936,6 +986,9 @@ class _ParsedCompoundSelector {
   final List<String> notSelectors;
   final List<_StructuralPseudo> structuralPseudos;
 
+  /// `:has`、`:not` 括號裡的原文。
+  final List<String> selectorArguments;
+
   const _ParsedCompoundSelector({
     required this.baseSelector,
     required this.attributeRegexes,
@@ -949,6 +1002,7 @@ class _ParsedCompoundSelector {
     required this.hasSelectors,
     required this.notSelectors,
     required this.structuralPseudos,
+    required this.selectorArguments,
   });
 }
 
@@ -1135,6 +1189,13 @@ class SourceRule {
   }
 }
 
+/// 空格分開的每個類別都要有。
+String _classSelector(String classNames) => classNames
+    .split(' ')
+    .where((name) => name.isNotEmpty)
+    .map((name) => '.$name')
+    .join();
+
 class ElementsSingle {
   String split = '.';
   String beforeRule = '';
@@ -1163,7 +1224,7 @@ class ElementsSingle {
             ? selectWithSelfCompat(temp, selector)
             : _withSelfIf(
                 temp,
-                descendants: temp.getElementsByClassName(rules[1]),
+                descendants: _below(temp, _classSelector(rules[1])),
                 selfMatches: temp.classes.contains(rules[1]),
               );
       } else if (rules[0] == 'tag' && rules.length > 1) {
@@ -1172,7 +1233,7 @@ class ElementsSingle {
             ? selectWithSelfCompat(temp, selector)
             : _withSelfIf(
                 temp,
-                descendants: temp.getElementsByTagName(rules[1]),
+                descendants: _below(temp, rules[1]),
                 selfMatches: temp.localName == rules[1],
               );
       } else if (rules[0] == 'id' && rules.length > 1) {
