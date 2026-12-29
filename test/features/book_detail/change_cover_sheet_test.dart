@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:drift/native.dart';
+import 'package:file/file.dart' as fs;
 import 'package:flutter/material.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/app_database.dart';
@@ -31,6 +34,49 @@ import '../../support/settle_io.dart';
 import '../comic_reader/comic_test_pages.dart' show tinyGif;
 
 const _source = 'https://cover.example';
+
+/// 保留上次取回的檔案，重開面板只在沒有快取時再向 [CoverSite] 索取。
+class _PreviewSite extends CoverSite {
+  _PreviewSite(super.dir);
+
+  final files = <String, FileInfo>{};
+  final removed = <String>[];
+  void Function(FileInfo)? beforeCheck;
+  Future<void>? waitToRemove;
+
+  @override
+  Future<fs.File> getSingleFile(
+    String url, {
+    String? key,
+    Map<String, String>? headers,
+  }) async {
+    if (files[url] case final cached?) return cached.file;
+    final file = await super.getSingleFile(url);
+    files[url] = FileInfo(file, FileSource.Cache, DateTime(2100), url);
+    return file;
+  }
+
+  @override
+  Future<FileInfo?> getFileFromCache(
+    String key, {
+    bool ignoreMemCache = false,
+  }) async {
+    if (files[key] case final cached?) {
+      beforeCheck?.call(cached);
+      return files[key];
+    }
+    final file = await super.getFileFromCache(key);
+    if (file != null) files[key] = file;
+    return file;
+  }
+
+  @override
+  Future<void> removeFile(String key) async {
+    removed.add(key);
+    await waitToRemove;
+    files.remove(key)?.file.deleteSync();
+  }
+}
 
 /// 使用者拒絕過相簿權限的 iPhone。
 class _DeniedGateway implements AppPermissionGateway {
@@ -86,7 +132,7 @@ void main() {
 
   const cover = (url: '$_source/cover.jpg', origin: _source);
   late Directory dir;
-  late CoverSite site;
+  late _PreviewSite site;
   late Uint8List png;
 
   setUpAll(() async {
@@ -109,7 +155,7 @@ void main() {
       ..clear()
       ..clearLiveImages();
     dir = Directory.systemTemp.createTempSync('nr_cover_preview_');
-    CachedNetworkImageProvider.defaultCacheManager = site = CoverSite(dir)
+    CachedNetworkImageProvider.defaultCacheManager = site = _PreviewSite(dir)
       ..images[cover] = png;
     await SearchBookDao(db).upsert(
       SearchBook(
@@ -188,12 +234,7 @@ void main() {
     expect(gateway.settingsOpened, 1);
   });
 
-  Future<void> choose(
-    WidgetTester tester,
-    _Detail detail,
-    String label, {
-    bool failed = false,
-  }) async {
+  Future<void> showSheet(WidgetTester tester, _Detail detail) async {
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(
       ChangeNotifierProvider<BookDetailProvider>.value(
@@ -207,6 +248,15 @@ void main() {
       ),
     );
     await coversLoaded(tester);
+  }
+
+  Future<Finder> open(
+    WidgetTester tester,
+    _Detail detail,
+    String label, {
+    bool failed = false,
+  }) async {
+    await showSheet(tester, detail);
     if (label != '恢復預設') {
       // 要等到圖或失敗後的預設圖真的出現，不能在還是載入骨架時點。
       final picture = failed
@@ -219,17 +269,135 @@ void main() {
     }
     await settleIo(tester);
     await tester.pumpAndSettle();
+    return find.ancestor(
+      of: find.text(label),
+      matching: find.byType(CoverGridItem),
+    );
+  }
+
+  Future<void> choose(
+    WidgetTester tester,
+    _Detail detail,
+    String label, {
+    bool failed = false,
+  }) async {
+    final tile = await open(tester, detail, label, failed: failed);
     // 顯示後來源離線、磁碟快取被清掉，仍要能存下剛才選的那一張。
     site.images.clear();
     for (final file in dir.listSync().whereType<File>()) {
       file.deleteSync();
     }
-    await tester.tap(
-      find.ancestor(of: find.text(label), matching: find.byType(CoverGridItem)),
-    );
+    await tester.tap(tile);
     await settleIo(tester);
     await tester.pumpAndSettle();
   }
+
+  testWidgets('一般圖片回傳登入頁，留在同一格不重抓，重開面板才抓回可選的原圖', (tester) async {
+    await tester.runAsync(
+      () => db.bookSourceDao.upsert(CoverSite.source(_source)..header = null),
+    );
+    final detail = _Detail();
+    addTearDown(detail.dispose);
+    final plain = (url: cover.url, origin: '');
+    site.images[plain] = Uint8List.fromList('<html>login</html>'.codeUnits);
+    final tile = await open(tester, detail, '封面站', failed: true);
+    site.images[plain] = png;
+    await tester.tap(tile);
+    await tester.pumpAndSettle();
+    expect(find.text(BookDetailProvider.coverUnavailable), findsOneWidget);
+    expect(detail.picked, isEmpty);
+    await tester.pump(const Duration(seconds: 6));
+    expect(site.asked, [plain]);
+
+    await choose(tester, detail, '封面站');
+    expect(site.removed, [cover.url]);
+    expect(site.asked, [plain, plain]);
+    expect(detail.picked, [(cover.url, cover.origin)]);
+    expect(detail.pickedImage, png);
+  });
+
+  testWidgets('只有圖片開頭的舊快取，預覽失敗只移除給圖書源的那一份', (tester) async {
+    final detail = _Detail();
+    addTearDown(detail.dispose);
+    final other = SourceCoverLoader.sourceKey(
+      'https://other.example',
+      cover.url,
+    );
+    site.images[(url: cover.url, origin: 'https://other.example')] = png;
+    final kept = (await site.getFileFromCache(other))!.file;
+    site.images[cover] = Uint8List.sublistView(png, 0, 33);
+    await open(tester, detail, '封面站', failed: true);
+    expect(site.removed, [
+      SourceCoverLoader.sourceKey(cover.origin, cover.url),
+    ]);
+    expect(kept.readAsBytesSync(), png);
+    site.images[cover] = png;
+    await choose(tester, detail, '封面站');
+    expect(detail.pickedImage, png);
+  });
+
+  testWidgets('檔頭完整但第一幀已壞，清完壞檔才顯示失敗，立即重開可選', (tester) async {
+    final detail = _Detail();
+    addTearDown(detail.dispose);
+    // 保留 GIF 檔頭與尺寸，破壞第一幀的 LZW 碼長。
+    site.images[cover] = tinyGif(20, 30)..[37] = 0xff;
+    final release = Completer<void>();
+    site.waitToRemove = release.future;
+    try {
+      await showSheet(tester, detail);
+      for (var i = 0; i < 40 && site.removed.isEmpty; i++) {
+        await settleIo(tester, rounds: 1);
+      }
+      expect(site.removed, [
+        SourceCoverLoader.sourceKey(cover.origin, cover.url),
+      ]);
+      await tester.pumpAndSettle();
+      expect(find.byType(DefaultBookCover), findsNothing);
+    } finally {
+      release.complete();
+    }
+    await tester.pumpAndSettle();
+    expect(find.byType(DefaultBookCover), findsOneWidget);
+    site.images[cover] = png;
+    await choose(tester, detail, '封面站');
+    expect(detail.pickedImage, png);
+  });
+
+  testWidgets('解圖失敗時同一位置已換成新圖，保留新檔且重開面板可選', (tester) async {
+    final detail = _Detail();
+    addTearDown(detail.dispose);
+    site.images[cover] = Uint8List.fromList('<html>login</html>'.codeUnits);
+    site.beforeCheck = (cached) => cached.file.writeAsBytesSync(png);
+    await open(tester, detail, '封面站', failed: true);
+    site.beforeCheck = null;
+    expect(site.removed, isEmpty);
+    expect(site.files.values.single.file.readAsBytesSync(), png);
+    await choose(tester, detail, '封面站');
+    expect(detail.pickedImage, png);
+    expect(site.asked, [cover]);
+  });
+
+  testWidgets('暫時連不上不刪檔，重開面板可再取圖', (tester) async {
+    final detail = _Detail();
+    addTearDown(detail.dispose);
+    site.images.clear();
+    await open(tester, detail, '封面站', failed: true);
+    expect(site.removed, isEmpty);
+    site.images[cover] = png;
+    await choose(tester, detail, '封面站');
+    expect(site.asked, [cover, cover]);
+    expect(detail.pickedImage, png);
+  });
+
+  testWidgets('原圖超出解碼上限，預覽失敗仍保留原檔', (tester) async {
+    final detail = _Detail();
+    addTearDown(detail.dispose);
+    final oversized = tinyGif(8000, 5000);
+    site.images[cover] = oversized;
+    await open(tester, detail, '封面站', failed: true);
+    expect(site.removed, isEmpty);
+    expect(site.files.values.single.file.readAsBytesSync(), oversized);
+  });
 
   testWidgets('選封面沿用已顯示的原圖和書源，恢復預設沒有書源', (tester) async {
     final detail = _Detail();
@@ -250,6 +418,7 @@ void main() {
     addTearDown(detail.dispose);
     site.images[cover] = tinyGif(900, 1200, frames: 2);
     await choose(tester, detail, '封面站', failed: true);
+    expect(site.removed, isEmpty);
     expect(detail.picked, isEmpty);
     expect(find.text(BookDetailProvider.coverUnavailable), findsOneWidget);
     expect(find.byType(ChangeCoverSheet), findsOneWidget);
