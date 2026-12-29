@@ -15,7 +15,6 @@ import 'package:night_reader/core/storage/storage_metrics.dart';
 import 'package:night_reader/core/storage/temp_files.dart';
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
 import 'package:night_reader/features/reader/text_view/measure/chapter_plan_disk_cache.dart';
-import 'package:night_reader/features/reader/text_view/measure/metrics_disk_cache.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -248,24 +247,10 @@ void main() {
 
     const bookUrl = 'https://source.example/book';
     final style = styleOfSize(18);
-    await MetricsDiskCache(baseDirectory: support).write(
-      bookUrl: bookUrl,
-      fingerprint: style,
-      metrics: {
-        const BlockKey(chapterIndex: 0, blockIndex: 0): BlockMetrics(
-          height: 30,
-          lineCount: 1,
-        ),
-      },
-    );
     await ChapterPlanDiskCache(
       baseDirectory: support,
       buildSignature: 'build',
     ).write(bookUrl: bookUrl, fingerprint: style, blocks: _blocks);
-    expect(
-      await Directory(p.join(support.path, 'hybrid_metrics')).list().isEmpty,
-      isFalse,
-    );
     expect(
       await Directory(p.join(support.path, 'hybrid_plans')).list().isEmpty,
       isFalse,

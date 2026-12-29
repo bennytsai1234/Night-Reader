@@ -592,7 +592,8 @@ class _ReaderBookMapState extends State<ReaderBookMap>
         AppMotion.bookMapFlightCurve.transform(_flying.value),
       ),
     );
-    if (!_flying.isCompleted) return;
+    // 時長是零（系統關閉動畫）時，這次通知比「播完」的狀態早到，所以看走到哪。
+    if (_flying.value < 1) return;
     final arrived = _onArrive;
     _flightFrom = null;
     _flightTo = null;
@@ -609,7 +610,10 @@ class _ReaderBookMapState extends State<ReaderBookMap>
 
   void _handleScaleStart(ScaleStartDetails details) {
     if (_landing || _pinching) return;
+    // 還沒縮完就被手指接走：停在這裡也算打開了，按鈕照樣出來。
+    final arrived = _onArrive;
     _stopFlight();
+    arrived?.call();
     _zooming = details.pointerCount > 1;
     _lastFocal = details.localFocalPoint;
     _gesture = (

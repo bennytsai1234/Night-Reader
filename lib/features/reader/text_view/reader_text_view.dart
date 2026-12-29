@@ -23,6 +23,7 @@ import 'package:night_reader/features/reader/viewport/reader_viewport_controller
 import 'anchor/anchor_manager.dart';
 import 'core/progress_snapshot.dart';
 import 'core/text_view_types.dart';
+import 'illustration/illustration_images.dart';
 import 'measure/document_index.dart';
 import 'measure/measurement_store.dart';
 import 'overlay/bookmark_marks.dart';
@@ -300,6 +301,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
   @override
   void initState() {
     super.initState();
+    IllustrationImages.instance.hold();
     _chapterRepo = ChapterTextWindow(
       repository: widget.runtime.repository,
       loadContent: widget.runtime.loadContentAt,
@@ -424,7 +426,6 @@ class _ReaderTextViewState extends State<ReaderTextView>
       _lastContentGeneration = widget.runtime.state.contentGeneration;
       _lastReportedLocation = widget.runtime.state.visibleLocation;
       _windowCenter = widget.runtime.state.visibleLocation.chapterIndex;
-      // 舊世代的段落尺寸由舊管線存回它那本書的快取。
       _diskCache = _diskCacheFor(widget);
       _handleEpochRebuild();
       _registerRuntime();
@@ -472,6 +473,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
     WidgetsBinding.instance.removeTimingsCallback(_handleFrameTimings);
     _chapterEventsSub?.cancel();
     _pipeline.dispose();
+    IllustrationImages.instance.release();
     unawaited(_chapterRepo.dispose());
     _admission.dispose();
     _scrollController?.dispose();

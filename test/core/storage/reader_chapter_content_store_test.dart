@@ -172,6 +172,46 @@ void main() {
     expect(entry?.isFailed, isTrue);
   });
 
+  test('只有空白的不存成正文，之前存下的空白由補抓的換掉', () async {
+    final a = chapter(0, '/c/a.html');
+    Future<String?> stored() async =>
+        (await store.getContentEntry(book: book, chapter: a))?.content;
+    expect(
+      await store.saveRawContent(book: book, chapter: a, content: ' \u3000\n'),
+      isFalse,
+    );
+    expect(await stored(), isNull);
+
+    // 舊版或書架檔留下的。
+    await store.contentDao.saveContent(
+      contentKey: ReaderChapterContentStore.contentKeyFor(
+        book: book,
+        chapter: a,
+      ),
+      origin: book.origin,
+      bookUrl: book.bookUrl,
+      chapterUrl: a.url,
+      chapterIndex: 0,
+      content: '\u3000\n',
+      updatedAt: 1,
+    );
+    expect(
+      chaptersMissingContent(
+        [a],
+        await store.contentDao.getStoredChapterUrls(
+          origin: book.origin,
+          bookUrl: book.bookUrl,
+        ),
+      ),
+      [a],
+    );
+    expect(
+      await store.saveRawContent(book: book, chapter: a, content: '正文'),
+      isTrue,
+    );
+    expect(await stored(), '正文');
+  });
+
   test('volume headings and chapters without a URL are never missing', () {
     final missing = chaptersMissingContent([
       chapter(0, '第一卷', isVolume: true),

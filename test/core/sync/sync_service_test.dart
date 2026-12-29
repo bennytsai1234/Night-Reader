@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/sync_store_blobs.dart';
 
+import 'package:night_reader/core/diagnostics/crash_trail.dart';
+import 'package:night_reader/core/storage/book_toc_replacer.dart';
 import 'package:night_reader/core/storage/book_toc_reverser.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
@@ -141,7 +143,7 @@ class _Storage implements BookStorageService {
 /// 指定檔案讀不了的同步空間（模擬雲端對某一份檔回 403、或整個連不上）。
 class _FailingStore extends _MemoryStore {
   /// 檔名 → 讀這份檔時丟的錯。
-  final Map<String, SyncStoreException> failing = {};
+  final Map<String, Exception> failing = {};
 
   @override
   Future<SyncFile?> read(String name) {
@@ -873,6 +875,34 @@ void main() {
     expect((await a.book('a-src')).chapterIndex, 3);
   });
 
+  // 同步過之後，甲的目錄前面多了一章同名的「番外」，讀到的那章往後移；甲沒有
+  // 再翻頁，進度的時間沒變。
+  test('目錄更新後章名才變成不只一章：另一台接到正確的那一章', () async {
+    await a.addBook('a-src', toc: ['序', '番外'], chapterIndex: 1, time: 200);
+    await a.sync.syncAll();
+    final book = await a.book('a-src');
+    await BookTocReplacer(chapterDao: a.chapters).replace(book, [
+      for (final (i, (url, title)) in [
+        ('a-src/0', '序'),
+        ('new/1', '番外'),
+        ('new/2', '中'),
+        ('a-src/1', '番外'),
+      ].indexed)
+        BookChapter(bookUrl: 'a-src', url: url, index: i, title: title),
+    ]);
+    expect(book.chapterIndex, 3);
+    await a.books.upsert(book);
+    expect((await a.book('a-src')).progressTime, 200);
+
+    await a.sync.syncAll();
+    await b.addBook('b-src', toc: ['序', '番外', '中', '番外'], time: 100);
+    await b.sync.syncAll();
+
+    expect((await b.book('b-src')).chapterIndex, 3);
+    expect(a.sync.status.value.error, isNull);
+    expect(b.sync.status.value.error, isNull);
+  });
+
   test('opening a book that never synced does not beat newer progress from '
       'the other phone', () async {
     await a.addBook('a-src', toc: toc, chapterIndex: 3, time: 200);
@@ -1107,6 +1137,30 @@ void main() {
     await service.start();
 
     expect(service.status.value.error, '連不上同步空間');
+  });
+
+  test('a cloud file that cannot be read keeps its content out of the '
+      'log', () async {
+    final broken = _FailingStore()
+      ..failing['progress.json'] = const FormatException(
+        '合成的格式錯誤',
+        '合成雲端內容',
+        2,
+      );
+    final service = SyncService(
+      settings: SyncSettings(),
+      bases: SyncBaseStorage(
+        directory: () async => Directory('${baseDir.path}/broken'),
+      ),
+      storeFactory: (_, _, _) => broken,
+      kinds: (service) => [a.progress(service)],
+    );
+
+    await service.start();
+
+    final logs = CrashTrail.render();
+    expect(logs, contains('合成的格式錯誤'));
+    expect(logs, isNot(contains('合成雲端內容')));
   });
 
   test('a full sync asked for on hearing "stopping" is not cancelled by the '

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/shared/widgets/glass/tab_bar_look.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
@@ -123,7 +124,7 @@ class RestoreService {
     // 第一階段在背景 isolate 只讀目錄與 manifest；內容等要還原那個檔案時
     // 才逐檔解開，還原完就放掉。備份含已下載的正文時有幾十 MB，整包解完
     // 才開始還原會讓記憶體峰值是所有檔案解開後加起來。
-    final outline = await Isolate.run(() => _readOutline(path, limits));
+    final outline = await _readOutlineInIsolate(path, limits);
     if (outline == null) {
       AppLog.w('Restore aborted: not a zip archive or empty');
       return const RestoreResult.invalid();
@@ -135,10 +136,10 @@ class RestoreService {
       );
       return const RestoreResult.invalid();
     }
-    if (outline.manifestError != null) {
+    if (outline.manifestError case final error?) {
       AppLog.e(
         'Restore aborted: unreadable manifest',
-        error: outline.manifestError,
+        error: loggableError(error),
       );
     }
     // Legado 的備份沒有 manifest（`Backup.kt`），照裡面的檔名認。
@@ -153,6 +154,31 @@ class RestoreService {
     // 每一檔重開一次壓縮檔只解那一檔；整次還原解開的位元組由這裡跨檔
     // 累計，整包上限才不會因為重開壓縮檔而失效。
     final reader = _BackupReader(path, limits, outline.bytesRead);
+    // 開 App 的清理可能還在跑：等它做完才停下載、開始寫，寫完之前也不讓它
+    // 再開始。
+    return BookStorageService.withoutCleanup(
+      () => _restoreWith(
+        outline,
+        reader,
+        fromLegado: fromLegado,
+        restoreSettings: restoreSettings,
+      ),
+    );
+  }
+
+  /// 獨立成靜態函式：[restoreFromZip] 裡別的函式用到了 `this`，在那裡直接開
+  /// 會連資料庫一起送進 isolate 而失敗。
+  static Future<_BackupOutline?> _readOutlineInIsolate(
+    String path,
+    ArchiveLimit limits,
+  ) => Isolate.run(() => _readOutline(path, limits));
+
+  Future<RestoreResult> _restoreWith(
+    _BackupOutline outline,
+    _BackupReader reader, {
+    required bool fromLegado,
+    required bool restoreSettings,
+  }) async {
     // 備份裡有下載任務的書：正在下載的先停下、等它收尾，整份還原完才照
     // 還原的資料接著（[DownloadService.holdForRestore]）。下載任務檔先讀
     // 一次只為了找出書，讀不懂不擋還原：正式還原到那個檔時仍照樣記成
@@ -302,12 +328,12 @@ class RestoreService {
         // 備份檔在還原途中被移走：直接中止，不讓剩下的檔案各失敗一次。已經
         // 還原的留著，下面的整理照做，再告訴讀者只還原了一部分。
         if (!restoredAny) rethrow;
-        AppLog.e('Restore interrupted at $fileName: $e', error: e);
+        AppLog.e('Restore interrupted at $fileName', error: loggableError(e));
         interrupted = true;
         break;
       } catch (e) {
         // 單一檔案失敗不中斷，其他檔案照樣還原，最後一起回報。
-        AppLog.e('Restore failed for $fileName: $e', error: e);
+        AppLog.e('Restore failed for $fileName', error: loggableError(e));
         failedFiles.add(fileName);
       }
     }
@@ -316,20 +342,29 @@ class RestoreService {
     try {
       await _sourceDao.followAllKinds();
     } catch (e) {
-      AppLog.e('Restore: books following source kinds failed: $e', error: e);
+      AppLog.e(
+        'Restore: books following source kinds failed',
+        error: loggableError(e),
+      );
     }
     // 舊備份的書、書籤與標註可能還帶著「作者：」這類字樣：照升級時的
     // 同一套拿掉，書名加作者才和這台、別台對得上。
     try {
       await getIt<AppDatabase>().cleanBookAuthors();
     } catch (e) {
-      AppLog.e('Restore: cleaning book authors failed: $e', error: e);
+      AppLog.e(
+        'Restore: cleaning book authors failed',
+        error: loggableError(e),
+      );
     }
     // 舊備份帶的正文與目錄可能屬於沒還原的書架以外的書，或早就刪掉的書。
     try {
       await BookStorageService().discardUnshelvedBooks();
     } catch (e) {
-      AppLog.e('Restore: discard unshelved books failed: $e', error: e);
+      AppLog.e(
+        'Restore: discard unshelved books failed',
+        error: loggableError(e),
+      );
     }
     if (readStatsFiles.isNotEmpty && !interrupted) {
       try {
@@ -345,10 +380,13 @@ class RestoreService {
             restoredAny;
       } on FileSystemException catch (e) {
         if (!restoredAny) rethrow;
-        AppLog.e('Restore interrupted at reading stats: $e', error: e);
+        AppLog.e(
+          'Restore interrupted at reading stats',
+          error: loggableError(e),
+        );
         interrupted = true;
       } catch (e) {
-        AppLog.e('Restore failed for reading stats: $e', error: e);
+        AppLog.e('Restore failed for reading stats', error: loggableError(e));
         failedFiles.addAll(readStatsFiles.map((file) => file.fileName));
       }
     }
@@ -698,6 +736,7 @@ class RestoreService {
     // 這次還原已經用掉的識別碼（`bookGroup.json` 用）：同一個備份裡重複的
     // 識別碼，後面那一列要換一個新的。
     final restoredGroupSyncIds = <String, int>{};
+    final traces = <ChapterTrace>[];
     for (var item in list) {
       if (item is Map<String, dynamic>) {
         importedAny = true;
@@ -776,7 +815,7 @@ class RestoreService {
             break;
           case 'chapterTrace.json':
             final trace = ChapterTrace.fromJson(item);
-            if (trace != null) await _chapterTraceDao.mergeAll([trace]);
+            if (trace != null) traces.add(trace);
             break;
           case 'aiFind.json':
             final find = AiFindRecord.fromJson(item);
@@ -796,12 +835,23 @@ class RestoreService {
           case 'readerChapterContent.json':
           case 'readerChapterContents.json':
             final entry = ReaderChapterContentEntry.fromJson(item);
+            // 只有空白的不存；其他讀不了的（抓取失敗、沒抓完）也不拿來蓋掉
+            // 這台讀得到的正文。缺的章由書架自動下載補抓。
+            if (!entry.isReadable &&
+                (entry.isReady ||
+                    await _chapterContentDao.hasReadyContent(
+                      contentKey: entry.contentKey,
+                    ))) {
+              break;
+            }
             await _chapterContentDao.upsertEntry(entry);
             await BookIllustrationStorage.markUnfetchedIfIllustrated(entry);
             break;
         }
       }
     }
+    // 讀得多的書架有上萬章，一起合併才不用每章查一次。
+    if (traces.isNotEmpty) await _chapterTraceDao.mergeAll(traces);
     return importedAny;
   }
 

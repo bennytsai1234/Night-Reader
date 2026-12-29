@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/core/exception/user_error.dart';
@@ -64,6 +66,14 @@ class AppFontPickerRow extends StatefulWidget implements GroupedSkeletonItem {
 class _AppFontPickerRowState extends State<AppFontPickerRow> {
   FontLibrary get _library => widget._library;
   String? _busy;
+  bool _opening = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // 可能換回手機字型，先讀好，點開選單時就不用等。
+    unawaited(_library.preparePhoneFont());
+  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -91,6 +101,12 @@ class _AppFontPickerRowState extends State<AppFontPickerRow> {
   );
 
   Future<void> _pick() async {
+    if (_opening) return;
+    // 選單的說明與選了之後的字，都要先知道手機用哪一套。
+    _opening = true;
+    await _library.preparePhoneFont();
+    _opening = false;
+    if (!mounted) return;
     final imported = _library.imported;
     final picked = await showAppActionSheet<Object>(
       context: context,

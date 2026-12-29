@@ -192,6 +192,31 @@ void main() {
     });
   }
 
+  test('缺幾章和已下載清單同一個條件：舊版留下的長空白兩邊都算已下載', () async {
+    await save(chapters[0].url, ' ' * 3000);
+    await save(chapters[1].url, ' ' * 3001);
+    await save(chapters[2].url, '${' ' * 4000}字');
+    final provider = await openDetail(
+      Book(
+        bookUrl: _bookUrl,
+        origin: _origin,
+        originName: '書源',
+        name: '測試書',
+        author: '作者',
+        isInBookshelf: true,
+      ),
+    );
+    await provider.refreshCacheStatus();
+
+    final stored = await db.readerChapterContentDao.getStoredChapterUrls(
+      origin: _origin,
+      bookUrl: _bookUrl,
+    );
+    expect(stored, {chapters[1].url, chapters[2].url});
+    expect(provider.cacheStatus.storedChapterCount, 2);
+    expect(provider.cacheStatus.exportMissingCount, 8);
+  });
+
   test('只有空白的判斷和 String.trim 一字不差', () async {
     final whitespace = [
       for (var unit = 1; unit <= 0xFFFF; unit++)
@@ -211,7 +236,6 @@ void main() {
     final stored = await db.readerChapterContentDao.getStoredContentBytes(
       origin: _origin,
       bookUrl: _bookUrl,
-      displayableOnly: true,
     );
     expect(stored.keys.toSet(), {
       for (final unit in units)

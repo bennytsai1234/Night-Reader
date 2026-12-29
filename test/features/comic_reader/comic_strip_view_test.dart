@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/comic/comic_chapter_files.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/features/comic_reader/comic_chapter_transition.dart';
+import 'package:night_reader/features/comic_reader/comic_page_view.dart';
 import 'package:night_reader/features/comic_reader/comic_strip_model.dart';
 import 'package:night_reader/features/comic_reader/comic_strip_view.dart';
 import 'package:night_reader/features/source_login/source_failure_remedy.dart';
@@ -18,13 +20,20 @@ import 'comic_test_pages.dart';
 const _screen = Size(400, 800);
 
 class _Harness {
-  _Harness(this.source, {int chapter = 0, int page = 0, int chapters = 5})
-    : model = ComicStripModel(
-        source: source,
-        chapterCount: chapters,
-        chapterIndex: chapter,
-        pageIndex: page,
-      );
+  _Harness(
+    this.source, {
+    int chapter = 0,
+    int page = 0,
+    int chapters = 5,
+    ComicStripModel? model,
+  }) : model =
+           model ??
+           ComicStripModel(
+             source: source,
+             chapterCount: chapters,
+             chapterIndex: chapter,
+             pageIndex: page,
+           );
 
   final FakeComicSource source;
   final ComicStripModel model;
@@ -96,6 +105,20 @@ class _LockedSource extends FakeComicSource {
       throw LoginCheckException('第 $chapterIndex 話需要登入才看得到');
     }
     return super.pagesOf(chapterIndex);
+  }
+}
+
+/// 數條漫問了幾次圖的比例：每算一次一張圖的高度問一次。
+class _CountingModel extends ComicStripModel {
+  _CountingModel({required super.source, required super.chapterCount})
+    : super(chapterIndex: 0);
+
+  int measured = 0;
+
+  @override
+  double aspectRatioOf(ComicPageItem item) {
+    measured++;
+    return super.aspectRatioOf(item);
   }
 }
 
@@ -621,5 +644,54 @@ void main() {
     await zoomFrames();
     expect(transform().getMaxScaleOnAxis(), closeTo(1, 0.001));
     expect(harness.taps, isEmpty);
+  });
+
+  testWidgets('連續讀到一千多張之後，捲動不再從第一張重算高度，圖也照樣首尾相接', (tester) async {
+    final source = FakeComicSource(pagesPerChapter: 100);
+    final model = _CountingModel(source: source, chapterCount: 20);
+    await _Harness(source, model: model).pump(tester);
+    final position = tester
+        .state<ScrollableState>(find.byType(Scrollable))
+        .position;
+    const page = 600.0; // 60×90 的圖鋪滿 400 寬。
+    for (var i = 0; i < 100 && position.pixels < 1200 * page; i++) {
+      position.jumpTo(
+        (position.pixels + 40 * page).clamp(0, position.maxScrollExtent),
+      );
+      await tester.pump();
+      await tester.pump();
+    }
+    expect(position.pixels, greaterThanOrEqualTo(1200 * page));
+    await _settle(tester);
+
+    void expectNoGaps() {
+      final blocks = [
+        for (final element
+            in find
+                .byWidgetPredicate(
+                  (w) => w is ComicPageView || w is ComicChapterTransition,
+                )
+                .evaluate())
+          tester.getRect(find.byElementPredicate((e) => e == element)),
+      ]..sort((a, b) => a.top.compareTo(b.top));
+      expect(blocks.first.top, lessThanOrEqualTo(0));
+      expect(blocks.last.bottom, greaterThanOrEqualTo(_screen.height));
+      for (var i = 1; i < blocks.length; i++) {
+        expect(blocks[i].top, closeTo(blocks[i - 1].bottom, 1e-6));
+      }
+    }
+
+    var highest = 0;
+    final loaded = model.after.length;
+    for (var i = 0; i < 120; i++) {
+      model.measured = 0;
+      position.jumpTo(position.pixels + 12);
+      await tester.pump(const Duration(milliseconds: 8));
+      highest = math.max(highest, model.measured);
+      if (i % 10 == 0) expectNoGaps();
+    }
+    expect(model.after.length, loaded, reason: '這一段沒有接上新的一話');
+    // 只有剛捲進來的那一兩張要問；從第一張加起會是一千多次。
+    expect(highest, lessThan(10));
   });
 }

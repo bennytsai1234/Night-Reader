@@ -346,11 +346,16 @@ class TxtParser {
     if (targets.any((offset) => offset < 0 || offset > expectedCodeUnits)) {
       return null;
     }
-    final wanted = targets.toSet();
     final offsets = <int, int>{};
     var codeUnits = 0;
     var index = initialByteOffset;
-    if (wanted.contains(0)) offsets[0] = initialByteOffset;
+    // [targets] 由小到大、不重複：只比下一個，不必每個字查一次表。
+    var next = 0;
+    if (targets.isNotEmpty && targets.first == 0) {
+      offsets[0] = initialByteOffset;
+      next = 1;
+    }
+    var target = next < targets.length ? targets[next] : -1;
     // 和解碼用同樣的塊：塊都切在一個字的結尾，每塊各自數和整份一起數一樣。
     var chunkStart = 0;
     for (final chunk in _chunks(handle, 0, length, decoding, chunkBytes)) {
@@ -362,11 +367,15 @@ class TxtParser {
         index += byteLength;
         for (var unit = 0; unit < produced; unit++) {
           codeUnits += 1;
-          if (wanted.contains(codeUnits)) offsets[codeUnits] = index;
+          if (codeUnits == target) {
+            offsets[codeUnits] = index;
+            next += 1;
+            target = next < targets.length ? targets[next] : -1;
+          }
         }
       }
     }
-    if (codeUnits != expectedCodeUnits || offsets.length != wanted.length) {
+    if (codeUnits != expectedCodeUnits || offsets.length != targets.length) {
       return null;
     }
     return offsets;

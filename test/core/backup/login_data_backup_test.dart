@@ -20,6 +20,7 @@ import 'package:night_reader/core/database/dao/chapter_trace_dao.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
+import 'package:night_reader/core/diagnostics/crash_trail.dart';
 import 'package:night_reader/core/engine/js/js_extensions.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/cache.dart';
@@ -226,6 +227,24 @@ void main() {
         unorderedEquals(['sid', 'shared']),
       );
       expect(await storage.read('broken.example'), '{broken');
+    });
+
+    test('讀不懂的 Cookie 不把內容寫進日誌', () async {
+      final writer = freshJar();
+      await writer.saveFromResponse(Uri.parse('https://a.example/'), [
+        io.Cookie('sid', 'abc'),
+      ]);
+      // 少了等號，讀的時候會拋出帶著原文的錯。
+      await writer.storage.write(
+        'a.example',
+        '{"/":{"sid":"synthetic-secret;_crt=1"}}',
+      );
+
+      expect(await LoginDataBackup.exportCookieJar(freshJar()), isEmpty);
+
+      final logs = CrashTrail.render();
+      expect(logs, contains('讀不懂的 Cookie 檔'));
+      expect(logs, isNot(contains('synthetic-secret')));
     });
 
     test('還原併進網站原本的 Cookie，沒在備份裡的照樣留著', () async {

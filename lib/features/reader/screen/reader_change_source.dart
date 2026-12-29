@@ -88,11 +88,14 @@ final class ReaderChangeSource {
       targetChapterTitle: currentTitle.isEmpty ? null : currentTitle,
       toc: toc,
     );
-    await _sourceSwitchService.commitSwitch(
-      _book,
-      prepared,
-      bookDao: _host.dependencies.bookDao,
-      chapterDao: _host.dependencies.chapterDao,
+    await _host.moveRecordsTo(
+      prepared.migratedBook,
+      () => _sourceSwitchService.commitSwitch(
+        _book,
+        prepared,
+        bookDao: _host.dependencies.bookDao,
+        chapterDao: _host.dependencies.chapterDao,
+      ),
     );
     AppEventBus().fire(AppEventBus.upBookshelf);
     return prepared;
