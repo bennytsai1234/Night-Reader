@@ -1,6 +1,7 @@
 import 'dart:ui' as ui;
 
 import 'package:dio/dio.dart' show DioException;
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
@@ -28,7 +29,7 @@ class ComicPageView extends StatefulWidget {
     this.onOpenWeb,
     this.remedyFor,
     this.tint,
-    this.fades = true,
+    this.covered = const AlwaysStoppedAnimation(false),
   });
 
   final ComicPageImages images;
@@ -52,9 +53,9 @@ class ComicPageView extends StatefulWidget {
   /// 地方維持透明。null 照原色。
   final Color? tint;
 
-  /// 圖到的時候在畫面上就淡入。開書、跳章時紙蓋著（[fades] 為 false），
-  /// 圖直接畫在紙底下，由掀紙露出來。
-  final bool fades;
+  /// 圖到的時候在畫面上就淡入。開書、跳章時紙蓋著（[covered]），圖直接畫
+  /// 在紙底下，由掀紙露出來。
+  final ValueListenable<bool> covered;
 
   @override
   State<ComicPageView> createState() => _ComicPageViewState();
@@ -109,7 +110,7 @@ class _ComicPageViewState extends State<ComicPageView> {
       setState(() {
         _image = image;
         _error = null;
-        _fadeIn = widget.fades && images.isVisible(key);
+        _fadeIn = !widget.covered.value && images.isVisible(key);
       });
     } else if (error != null && _error == null) {
       setState(() => _error = error);

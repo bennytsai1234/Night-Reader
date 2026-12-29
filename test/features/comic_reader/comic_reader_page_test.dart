@@ -103,6 +103,7 @@ void main() {
     FakeComicSource? source,
     bool untilPaperOpens = true,
     Book? initial,
+    bool settled = true,
   }) async {
     tester.view.physicalSize = const Size(400, 800);
     tester.view.devicePixelRatio = 1;
@@ -118,6 +119,7 @@ void main() {
         ),
       ),
     );
+    if (!settled) return;
     await settle(tester);
     // 紙等呼吸收住才掀（最多再一輪半），測試的假時間一步比較大。
     for (var i = 0; untilPaperOpens && i < 4; i++) {
@@ -209,6 +211,75 @@ void main() {
       await settle(tester);
       expect(find.text('第3話').hitTestable(), findsWidgets);
       expect(find.byType(LoadingVeil), findsNothing);
+    });
+
+    testWidgets('開書時條漫先建，選單下一格才建；紙還蓋著就叫得出選單', (tester) async {
+      final source = FakeComicSource();
+      final gate = Completer<void>();
+      source.pageGates[(1, 2)] = gate;
+      addTearDown(() {
+        if (!gate.isCompleted) gate.complete();
+      });
+      await open(tester, source: source, settled: false);
+      for (var i = 0; find.byType(ComicStripView).evaluate().isEmpty; i++) {
+        expect(i, lessThan(300), reason: '條漫一直沒建');
+        await waitForRealWork(
+          tester,
+          comicImagesSettled,
+          limit: const Duration(milliseconds: 5),
+        );
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      final menus = find.byType(ReaderTopMenu, skipOffstage: false);
+      expect(menus, findsNothing, reason: '建條漫那一格不建選單');
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(menus, findsOneWidget);
+      expect(find.byType(LoadingVeil), findsOneWidget);
+      gate.complete();
+      await settle(tester);
+      await settle(tester);
+    });
+
+    testWidgets('換話、掀紙時不重建選單與收著的目錄', (tester) async {
+      await open(tester);
+      await tester.tapAt(const Offset(200, 400));
+      await settle(tester);
+      // 看過一次目錄，收起後它留在畫面外。
+      await tester.tap(find.text('目錄').hitTestable());
+      await settle(tester);
+      await tester.binding.handlePopRoute();
+      await settle(tester);
+      expect(
+        find.byType(ReaderChaptersDrawer, skipOffstage: false),
+        findsOneWidget,
+      );
+      await tester.tapAt(const Offset(200, 400));
+      await settle(tester);
+
+      final rebuilds = <Type, int>{};
+      final previous = debugOnRebuildDirtyWidget;
+      debugOnRebuildDirtyWidget = (element, builtOnce) {
+        previous?.call(element, builtOnce);
+        final type = element.widget.runtimeType;
+        rebuilds[type] = (rebuilds[type] ?? 0) + 1;
+      };
+      try {
+        await tester.tap(find.text('下一話').hitTestable());
+        await settle(tester);
+        await settle(tester);
+      } finally {
+        debugOnRebuildDirtyWidget = previous;
+      }
+      expect(find.byType(LoadingVeil), findsNothing, reason: '紙掀開了');
+      expect(find.text('第3話').hitTestable(), findsWidgets, reason: '真的換話了');
+      for (final type in [
+        ComicReaderPage,
+        ReaderTopMenu,
+        ComicReaderBottomMenu,
+        ReaderChaptersDrawer,
+      ]) {
+        expect(rebuilds[type] ?? 0, 0, reason: '不重建 $type');
+      }
     });
 
     testWidgets('開書失敗：紙掀開露出原因與「重試」', (tester) async {
