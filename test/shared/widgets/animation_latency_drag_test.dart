@@ -21,7 +21,6 @@ import 'package:night_reader/features/reader/text_view/overlay/loading_veil.dart
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 import 'package:night_reader/features/reader/text_view/text/text_preprocessor.dart';
 import 'package:night_reader/features/reader/viewport/reader_viewport_controller.dart';
-import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
@@ -327,11 +326,7 @@ void _backSwipeTests() {
     await tester.pumpWidget(
       AnimationLatency(
         child: MaterialApp(
-          theme: buildAppTheme(
-            AppStyle.paper,
-            Brightness.light,
-            pageTransition: AppPageTransition.slide,
-          ),
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
           home: Builder(
             builder: (context) {
               home = context;

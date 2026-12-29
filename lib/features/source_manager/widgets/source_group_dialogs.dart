@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
-import 'package:night_reader/shared/layout/readable_width.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
@@ -61,6 +60,27 @@ class _SourceGroupMemberPickerPageState
   late final Set<String> _selected = Set<String>.of(widget.selectedUrls);
   String _query = '';
 
+  /// 每個書源上次建好的那一列；勾一個時只有那一列不同，其餘的不重建。
+  final Map<String, (bool, Widget)> _rows = {};
+
+  Widget _row(BookSource source) {
+    final url = source.bookSourceUrl;
+    final selected = _selected.contains(url);
+    final last = _rows[url];
+    if (last != null && last.$1 == selected) return last.$2;
+    final row = GroupedCheckRow(
+      translate: false,
+      title: source.bookSourceName,
+      subtitle: url,
+      selected: selected,
+      onTap: () => setState(() {
+        if (!_selected.remove(url)) _selected.add(url);
+      }),
+    );
+    _rows[url] = (selected, row);
+    return row;
+  }
+
   @override
   void dispose() {
     _searchController.dispose();
@@ -79,7 +99,6 @@ class _SourceGroupMemberPickerPageState
                     source.bookSourceUrl.toLowerCase().contains(query),
               )
               .toList();
-    final padding = MediaQuery.paddingOf(context);
 
     return Scaffold(
       extendBodyBehindAppBar: true,
@@ -108,36 +127,14 @@ class _SourceGroupMemberPickerPageState
         ),
         bottomHeight: SearchField.heightOf(context),
       ),
-      body: Builder(
-        builder: (bodyContext) {
-          final bodyPadding = MediaQuery.paddingOf(bodyContext);
-          return ListView.builder(
-            padding:
-                EdgeInsets.only(
-                  top: bodyPadding.top,
-                  bottom: padding.bottom + AppGrouped.sectionGap,
-                ) +
-                ReadableWidth.insetOf(context),
-            itemCount: sources.length,
-            itemBuilder: (context, index) {
-              final source = sources[index];
-              final url = source.bookSourceUrl;
-              return GroupedSliceItem(
-                index: index,
-                count: sources.length,
-                child: GroupedCheckRow(
-                  translate: false,
-                  title: source.bookSourceName,
-                  subtitle: url,
-                  selected: _selected.contains(url),
-                  onTap: () => setState(() {
-                    if (!_selected.remove(url)) _selected.add(url);
-                  }),
-                ),
-              );
-            },
-          );
-        },
+      body: GroupedListView(
+        children: [
+          if (sources.isNotEmpty)
+            GroupedSection(
+              sliced: true,
+              children: [for (final source in sources) _row(source)],
+            ),
+        ],
       ),
     );
   }

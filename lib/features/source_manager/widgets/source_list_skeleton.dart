@@ -169,13 +169,7 @@ GroupedItemShape _sourceRowShape(
   final labelStyle = AppTextStyles.labelXs.copyWith(height: 1.15);
   final errorStyle = AppTextStyles.labelSm.copyWith(height: 1.3);
   final labelHeight = SourceListSkeleton._tagHeightOf(context);
-  final textWidth = math.max(
-    0.0,
-    width -
-        AppGrouped.rowPadding * 2 -
-        AppSpacing.md -
-        GroupedSwitch.trackWidth,
-  );
+  final textWidth = sourceRowTextWidth(width);
   final marks = <SkeletonShape>[];
   final left = AppGrouped.rowPadding;
 

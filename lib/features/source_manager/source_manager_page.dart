@@ -11,6 +11,7 @@ import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/services.dart';
 import 'package:night_reader/core/platform/app_file_selection_service.dart';
 import 'package:night_reader/shared/layout/readable_width.dart';
+import 'package:night_reader/shared/navigation/still_work.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -40,6 +41,7 @@ import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
+import 'package:night_reader/shared/widgets/lists/list_swap.dart';
 import 'package:night_reader/shared/widgets/lists/swipe_actions.dart';
 import 'package:night_reader/shared/widgets/text/filled_text_builder.dart';
 
@@ -145,7 +147,6 @@ typedef _ListShape = ({
   List<BookSource> sources,
   bool loading,
   bool expectsSources,
-  bool editing,
   bool groupByDomain,
   bool manualOrder,
   int totalCount,
@@ -157,7 +158,6 @@ typedef _ListShape = ({
 /// 一列書源的內容要跟著變的純值；開關的值、鎖與「發現」開關另外用窄的
 /// Selector 聽。
 typedef _SourceRowShape = ({
-  bool selected,
   String name,
   String url,
   String? group,
@@ -176,7 +176,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
 
   /// Telegram 式編輯模式：左側勾選圈。底部批次工具列有書源時一直在，
   /// 沒選書源時按鈕灰著。有選取時也視為編輯模式，避免選取狀態沒有出口。
-  bool _editMode = false;
+  final ValueNotifier<bool> _editMode = ValueNotifier(false);
 
   /// 讀清單時併掉了重複書源（ADR 0062）：從底部提示。
   ValueNotifier<int>? _merged;
@@ -196,16 +196,27 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
 
   @override
   void dispose() {
+    StillWork.instance.remove(_warmHosts);
     _merged?.removeListener(_sayMerged);
     _searchController.dispose();
+    _editMode.dispose();
     super.dispose();
   }
 
+  /// 清單出來後趁畫面靜止先拆好網址的主機，一格拆一批，一頁做一次。
+  bool _hostsWarmed = false;
+
+  void _warmHosts() {
+    if (context.read<SourceManagerProvider>().warmHosts()) {
+      StillWork.instance.add(_warmHosts);
+    }
+  }
+
   bool _isEditing(SourceManagerProvider p) =>
-      _editMode || p.selectedSourceCount > 0;
+      _editMode.value || p.selectedSourceCount > 0;
 
   void _enterEditMode(SourceManagerProvider p, {String? selectUrl}) {
-    setState(() => _editMode = true);
+    _editMode.value = true;
     if (selectUrl != null && !p.selectedUrls.contains(selectUrl)) {
       AppHaptics.select();
       p.toggleSelect(selectUrl);
@@ -213,7 +224,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
   }
 
   void _exitEditMode(SourceManagerProvider p) {
-    setState(() => _editMode = false);
+    _editMode.value = false;
     p.clearSelection();
   }
 
@@ -222,42 +233,52 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
     final nav = Navigator.of(context);
     // 整頁只聽外殼要跟著變的值：開關一筆書源時外殼不動，只有那一列自己
     // 重建（ADR 0037 策略二）。
-    return Selector<SourceManagerProvider, _PageShell>(
-      selector: (_, p) => (
-        hasSelection: p.selectedSourceCount > 0,
-        totalCount: p.totalSourceCount,
-        loading: p.isLoading,
-      ),
-      shouldRebuild: (before, after) =>
-          before.hasSelection != after.hasSelection ||
-          before.totalCount != after.totalCount ||
-          before.loading != after.loading,
-      builder: (context, shell, _) {
-        // 書源全部刪光時順便結束編輯模式，之後匯入才不會直接回到選取狀態。
-        if (shell.totalCount == 0 && !shell.loading) {
-          _editMode = false;
-        }
-        final editing =
-            (_editMode || shell.hasSelection) && shell.totalCount > 0;
-        return PopScope<void>(
-          canPop: !editing,
-          onPopInvokedWithResult: (didPop, _) {
-            if (!didPop) {
-              _exitEditMode(context.read<SourceManagerProvider>());
-            }
-          },
-          child: Scaffold(
-            extendBodyBehindAppBar: true,
-            extendBody: true,
-            appBar: PreferredSize(
-              preferredSize: _headerPreferredSize,
-              child: _buildHeader(context, nav, editing: editing),
+    // 進出編輯模式只換外殼，清單不跟著重建：列裡會變的幾塊自己讀
+    // [SourceEditingScope]。
+    return ValueListenableBuilder<bool>(
+      valueListenable: _editMode,
+      child: _buildMainContent(context),
+      builder: (context, editMode, main) =>
+          Selector<SourceManagerProvider, _PageShell>(
+            child: main,
+            selector: (_, p) => (
+              hasSelection: p.selectedSourceCount > 0,
+              totalCount: p.totalSourceCount,
+              loading: p.isLoading,
             ),
-            body: _buildMainContent(context),
-            bottomNavigationBar: _buildSelectActionBar(context),
+            shouldRebuild: (before, after) =>
+                before.hasSelection != after.hasSelection ||
+                before.totalCount != after.totalCount ||
+                before.loading != after.loading,
+            builder: (context, shell, main) {
+              // 書源全部刪光時順便結束編輯模式，之後匯入才不會直接回到選取狀態。
+              if (editMode && shell.totalCount == 0 && !shell.loading) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) _editMode.value = false;
+                });
+              }
+              final editing =
+                  (editMode || shell.hasSelection) && shell.totalCount > 0;
+              return PopScope<void>(
+                canPop: !editing,
+                onPopInvokedWithResult: (didPop, _) {
+                  if (!didPop) {
+                    _exitEditMode(context.read<SourceManagerProvider>());
+                  }
+                },
+                child: Scaffold(
+                  extendBodyBehindAppBar: true,
+                  extendBody: true,
+                  appBar: PreferredSize(
+                    preferredSize: _headerPreferredSize,
+                    child: _buildHeader(context, nav, editing: editing),
+                  ),
+                  body: SourceEditingScope(editing: editing, child: main!),
+                  bottomNavigationBar: _buildSelectActionBar(context),
+                ),
+              );
+            },
           ),
-        );
-      },
     );
   }
 
@@ -391,6 +412,24 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
     );
   }
 
+  /// 上次建好的搜尋框：進出多選、勾選時頁首換標題與按鈕，搜尋框沒變就
+  /// 給同一個元件，不跟著重新排字。
+  (bool, Widget)? _search;
+
+  Widget _searchField(SourceManagerProvider provider, {required bool enabled}) {
+    final last = _search;
+    if (last != null && last.$1 == enabled) return last.$2;
+    final field = SearchField(
+      controller: _searchController,
+      hintText: '搜尋書源名稱、網址',
+      glass: true,
+      enabled: enabled,
+      onChanged: provider.setSearchQuery,
+    );
+    _search = (enabled, field);
+    return field;
+  }
+
   Widget _buildHeaderBar(
     BuildContext context,
     NavigatorState nav,
@@ -411,13 +450,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
           AppGrouped.margin,
           AppGlass.headerGap,
         ),
-        child: SearchField(
-          controller: _searchController,
-          hintText: '搜尋書源名稱、網址',
-          glass: true,
-          enabled: shape.expectsSources,
-          onChanged: provider.setSearchQuery,
-        ),
+        child: _searchField(provider, enabled: shape.expectsSources),
       ),
       // 狀態列 40 高，「暫停」「結束」緊鄰：可點的高度上下補到 44，左右不動；
       // 上面接圓角的搜尋框、下面接頁首的淡出，空白接得住。
@@ -593,7 +626,6 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
         sources: p.sources,
         loading: p.isLoading,
         expectsSources: p.expectsSources,
-        editing: _isEditing(p),
         groupByDomain: p.groupByDomain,
         manualOrder: p.showsManualOrder,
         totalCount: p.totalSourceCount,
@@ -607,7 +639,6 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
           !identical(before.sources, after.sources) ||
           before.loading != after.loading ||
           before.expectsSources != after.expectsSources ||
-          before.editing != after.editing ||
           before.groupByDomain != after.groupByDomain ||
           before.manualOrder != after.manualOrder ||
           before.totalCount != after.totalCount ||
@@ -646,7 +677,11 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
               progressOf: p.checkService.progressOf,
             )
           : const SizedBox.shrink(),
-      builder: (context) => _buildLoadedContent(context, p, shape),
+      builder: (context) => ListSwap(
+        view: p.listView,
+        builder: (context, controller) =>
+            _buildLoadedContent(context, p, shape, controller),
+      ),
     );
   }
 
@@ -654,6 +689,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
     BuildContext context,
     SourceManagerProvider p,
     _ListShape shape,
+    ScrollController controller,
   ) {
     final padding = MediaQuery.paddingOf(context);
     final chrome = AppChrome.of(context);
@@ -721,6 +757,10 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
         ),
       );
     }
+    if (!_hostsWarmed) {
+      _hostsWarmed = true;
+      StillWork.instance.add(_warmHosts);
+    }
     final groupByHost = shape.groupByDomain;
     final hostLabels = groupByHost
         ? list
@@ -732,7 +772,6 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
 
     final canReorder = shape.manualOrder;
     final ids = [for (final source in list) source.bookSourceUrl];
-    final editing = shape.editing;
     Widget itemAt(int i) {
       final source = list[i];
       final isLastInGroup = i == list.length - 1 || startsHostGroup(i + 1);
@@ -755,22 +794,24 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
         ),
         child: Selector<SourceManagerProvider, _SourceRowShape>(
           selector: (_, provider) => _sourceRowShape(provider, source),
-          builder: (context, row, _) {
+          builder: (context, _, _) {
             final content = SourceRowContent(
               source: source,
               checkService: p.checkService,
-              isSelected: row.selected,
-              editing: editing,
+              selection: (builder) => Selector<SourceManagerProvider, bool>(
+                selector: (_, provider) =>
+                    provider.isSourceSelected(source.bookSourceUrl),
+                builder: (_, selected, _) => builder(selected),
+              ),
               showSeparator: !isLastInGroup,
               exploreDot: _buildExploreDot(source),
               tags: _buildTags(source),
-              trailing: _buildTrailing(p, source, editing: editing),
+              trailing: _buildTrailing(p, source),
             );
             final tile = _buildItem(
               p,
               source,
               index: i,
-              editing: editing,
               content: content,
               showHostHeader: !canReorder && startsHostGroup(i),
               hostLabel: groupByHost ? hostLabels[i] : '',
@@ -794,15 +835,19 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
     return ColoredBox(
       color: chrome.groupedBackground,
       child: SwipeActionsGroup(
-        child: DragReorder(
-          ids: ids,
-          // 只有手動排序能拖；編輯模式改用列尾的把手，長按照舊不接。
-          enabled: canReorder,
-          holdToDrag: !editing,
-          look: const DragReorderLook.slices(),
-          onReorder: (move) =>
-              _runAction(() => p.reorderSource(move), actionName: '調整書源排序'),
+        child: _EditingBuilder(
+          builder: (context, editing, child) => DragReorder(
+            ids: ids,
+            // 只有手動排序能拖；編輯模式改用列尾的把手，長按照舊不接。
+            enabled: canReorder,
+            holdToDrag: !editing,
+            look: const DragReorderLook.slices(),
+            onReorder: (move) =>
+                _runAction(() => p.reorderSource(move), actionName: '調整書源排序'),
+            child: child!,
+          ),
           child: CustomScrollView(
+            controller: controller,
             slivers: [
               SliverPadding(padding: EdgeInsets.only(top: padding.top)),
               SliverPadding(
@@ -855,7 +900,6 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
   /// 開關另外用窄的 Selector 聽，不列在這裡（ADR 0037 策略二）。
   _SourceRowShape _sourceRowShape(SourceManagerProvider p, BookSource source) =>
       (
-        selected: p.isSourceSelected(source.bookSourceUrl),
         name: source.bookSourceName,
         url: source.bookSourceUrl,
         group: source.bookSourceGroup,
@@ -871,27 +915,25 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
   /// 列尾只聽這一塊會跟著變的值：開關的值、這一列鎖不鎖得住、編輯模式
   /// 現在有沒有排序把手；批次作業、校驗與改一筆都只重建列尾（ADR 0037
   /// 策略二）。
-  Widget _buildTrailing(
-    SourceManagerProvider p,
-    BookSource source, {
-    required bool editing,
-  }) {
+  Widget _buildTrailing(SourceManagerProvider p, BookSource source) {
     final url = source.bookSourceUrl;
     return Selector<
       SourceManagerProvider,
-      ({bool enabled, bool locked, bool canDrag})
+      ({bool editing, bool enabled, bool locked, bool canDrag})
     >(
-      selector: (_, provider) {
+      selector: (context, provider) {
+        final editing = SourceEditingScope.of(context);
         final locked = _isImporting || provider.isSourceLocked(url);
         return (
+          editing: editing,
           enabled: source.enabled,
           locked: locked,
           canDrag: editing && provider.canReorder && !locked,
         );
       },
       builder: (context, shape, _) => SourceRowTrailing(
-        editing: editing,
-        child: editing
+        editing: shape.editing,
+        child: shape.editing
             ? (shape.canDrag ? _buildDragHandle(context, source) : null)
             : SourceEnabledSwitch(
                 sourceName: source.bookSourceName,
@@ -951,7 +993,6 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
     SourceManagerProvider p,
     BookSource s, {
     required int index,
-    required bool editing,
     required Widget content,
     required bool showHostHeader,
     required String hostLabel,
@@ -963,8 +1004,6 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
     Widget previewContent(BuildContext context) => SourceRowContent(
       source: s,
       checkService: p.checkService,
-      isSelected: false,
-      editing: false,
       showSeparator: false,
       exploreDot: s.hasExploreUrl
           ? SourceExploreDot(enabled: s.enabledExplore)
@@ -985,7 +1024,6 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
       key: ValueKey(s.bookSourceUrl),
       source: s,
       index: index,
-      editing: editing,
       showHostHeader: showHostHeader,
       hostLabel: hostLabel,
       firstInGroup: firstInGroup,
@@ -1478,4 +1516,17 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
       AppNotice.of(context).show(message);
     }
   }
+}
+
+/// 進出編輯模式時只重建 [builder] 那一層，[child] 不動。
+class _EditingBuilder extends StatelessWidget {
+  const _EditingBuilder({required this.builder, required this.child});
+
+  final Widget Function(BuildContext context, bool editing, Widget? child)
+  builder;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) =>
+      builder(context, SourceEditingScope.of(context), child);
 }

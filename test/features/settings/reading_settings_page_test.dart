@@ -66,6 +66,32 @@ void main() {
   bool inPage(Element element) =>
       element.findAncestorWidgetOfExactType<ReadingSettingsPage>() != null;
 
+  /// 從現在起記下重建了哪幾列；用完把 [debugOnRebuildDirtyWidget] 清掉。
+  Set<String> watchRebuiltRows() {
+    // 每個重建的元件記在它所在的那一列（往上找）；不在任何一列裡的（清單
+    // 的 keep-alive、組標題的「恢復預設」）不算。子元件換了新的 widget 也會
+    // 經過這個回呼，整頁重建時每一列都會被記到。
+    final rebuilt = <String>{};
+    String? rowLabel(Widget widget) => switch (widget) {
+      NumberStepperRow(:final label) => label,
+      GroupedSwitchRow(:final title) => title,
+      GroupedRow(:final title) => title,
+      GlassSegmented() => 'GlassSegmented',
+      _ => null,
+    };
+    // 頁面已經建好，這之後經過的都是重建。
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (!inPage(element)) return;
+      var label = rowLabel(element.widget);
+      element.visitAncestorElements((ancestor) {
+        label ??= rowLabel(ancestor.widget);
+        return label == null;
+      });
+      if (label != null) rebuilt.add(label!);
+    };
+    return rebuilt;
+  }
+
   testWidgets('推入與返回時，頁面裡的控制項不跟著路由的焦點重建', (tester) async {
     await pumpHost(tester);
     // `builtOnce` 只在 debugPrintRebuildDirtyWidgets 開著時才會是 true，
@@ -157,27 +183,7 @@ void main() {
     await tester.tap(find.text('開啟'));
     await tester.pumpAndSettle();
 
-    // 每個重建的元件記在它所在的那一列（往上找）；不在任何一列裡的（清單
-    // 的 keep-alive、組標題的「恢復預設」）不算。子元件換了新的 widget 也會
-    // 經過這個回呼，整頁重建時每一列都會被記到。
-    final rebuilt = <String>{};
-    String? rowLabel(Widget widget) => switch (widget) {
-      NumberStepperRow(:final label) => label,
-      GroupedSwitchRow(:final title) => title,
-      GroupedRow(:final title) => title,
-      GlassSegmented() => 'GlassSegmented',
-      _ => null,
-    };
-    // 頁面已經建好，這之後經過的都是重建。
-    debugOnRebuildDirtyWidget = (element, _) {
-      if (!inPage(element)) return;
-      var label = rowLabel(element.widget);
-      element.visitAncestorElements((ancestor) {
-        label ??= rowLabel(ancestor.widget);
-        return label == null;
-      });
-      if (label != null) rebuilt.add(label!);
-    };
+    final rebuilt = watchRebuiltRows();
     try {
       await tester.tap(find.byIcon(Icons.add_rounded).first);
       // 步進在 120ms 內沒有再按才提交給設定，提交後設定通知一次。
@@ -192,6 +198,38 @@ void main() {
     // 20 字、18.5 號 19 字），那一列跟著重建；上限沒變時不重建。字號離開
     // 預設值，排版卡片最後一列的「恢復預設」從灰掉變成可按，也跟著重建。
     expect(rebuilt.difference({'每行字數'}), {'字號', '恢復預設'});
+  });
+
+  testWidgets('多一列、少一列時，列數沒變的組不重建', (tester) async {
+    await pumpHost(tester);
+    await tester.tap(find.text('開啟'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('隱藏系統狀態列'),
+      200,
+      scrollable: find
+          .descendant(
+            of: find.byType(GroupedListView),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('一起隱藏導覽列'), findsOneWidget);
+    final rebuilt = watchRebuiltRows();
+    try {
+      await tester.tap(find.text('隱藏系統狀態列'));
+      await tester.pumpAndSettle();
+    } finally {
+      debugOnRebuildDirtyWidget = null;
+    }
+    expect(find.text('一起隱藏導覽列'), findsNothing);
+    // 排版、翻頁、自動翻頁、雷點清單、螢幕各組的列。
+    expect(
+      rebuilt.intersection({'字號', '行高', '翻頁時淡化重複行', '顯示插圖', '雷點清單', '螢幕常亮'}),
+      isEmpty,
+    );
+    expect(rebuilt, contains('隱藏系統狀態列'));
   });
 
   testWidgets('一行放不到幾個字時，每行字數給的每個數都存得下', (tester) async {

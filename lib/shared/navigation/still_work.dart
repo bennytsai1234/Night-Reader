@@ -1,0 +1,143 @@
+import 'dart:async';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/scheduler.dart';
+
+import '../theme/app_tokens.dart';
+
+/// 趁畫面靜止先做的工作，一幀做一件（ADR 0037 策略一、四）：先建畫面外的
+/// 列、補換看不見的頁面的配色。
+///
+/// 手指按著、有動畫在播（捲動、換頁）就讓路，停了再等 [AppMotion.stillGap]
+/// 接著做。只提早做，不保證輪得到：畫面要用到的當下，自己直接做完並 [remove]。
+/// 不為了等而多畫一幀。
+class StillWork {
+  StillWork._();
+
+  static final StillWork instance = StillWork._();
+
+  /// 照排進來的順序做；同一件只排一次。
+  final Set<VoidCallback> _jobs = {};
+
+  /// 其中不必先等 [AppMotion.stillGap] 的；一讓路就都要等。
+  final Set<VoidCallback> _settled = {};
+
+  /// 正在做一件；它接著排的下一段不算新的打擾。
+  bool _running = false;
+
+  /// 有工作在排時才聽手指與動畫。
+  bool _active = false;
+
+  /// 按在畫面上的手指。
+  final Set<int> _touching = {};
+
+  /// 靜止了，正在等 [AppMotion.stillGap]。
+  Timer? _still;
+
+  /// 靜止滿 [AppMotion.stillGap] 了，之後沒有再動過。
+  bool _rested = false;
+
+  /// 已經登記在下一幀畫完時再看一次。
+  bool _watching = false;
+
+  /// [job] 做的事要排下一幀（通常是一次 `setState`）；做的那一刻已經從隊伍
+  /// 拿掉，還有下一段就再排一次。
+  ///
+  /// [settled]：呼叫端知道這一刻畫面已經停住（例如換場剛播完），不先等
+  /// [AppMotion.stillGap]。平常要等：動畫可能下一幀才開始。
+  void add(VoidCallback job, {bool settled = false}) {
+    _jobs.add(job);
+    if (settled) {
+      _settled.add(job);
+    } else if (!_running) {
+      _rested = false;
+    }
+    if (!_active) {
+      _active = true;
+      GestureBinding.instance.pointerRouter.addGlobalRoute(_onPointer);
+    } else if (_running || !settled) {
+      return;
+    }
+    switch (SchedulerBinding.instance.schedulerPhase) {
+      case SchedulerPhase.idle || SchedulerPhase.postFrameCallbacks:
+        _advance();
+      case _:
+        _afterFrame();
+    }
+  }
+
+  void remove(VoidCallback job) {
+    _settled.remove(job);
+    if (_jobs.remove(job) && _jobs.isEmpty) _rest();
+  }
+
+  void _rest() {
+    _active = false;
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(_onPointer);
+    _touching.clear();
+    _disturbed();
+  }
+
+  /// 畫面在動：之後要再靜止一段才接著做。
+  void _disturbed() {
+    _settled.clear();
+    _rested = false;
+    _still?.cancel();
+    _still = null;
+  }
+
+  void _onPointer(PointerEvent event) {
+    switch (event) {
+      case PointerDownEvent() || PointerMoveEvent():
+        _touching.add(event.pointer);
+      case PointerUpEvent() || PointerCancelEvent():
+        _touching.remove(event.pointer);
+      case _:
+        return;
+    }
+    _disturbed();
+    if (_touching.isEmpty) _waitStill();
+  }
+
+  void _waitStill() => _still ??= Timer(AppMotion.stillGap, () {
+    _still = null;
+    _rested = true;
+    _advance();
+  });
+
+  void _afterFrame() {
+    if (_watching) return;
+    _watching = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _watching = false;
+      _advance();
+    });
+  }
+
+  void _advance() {
+    if (_jobs.isEmpty || _touching.isNotEmpty) return;
+    final scheduler = SchedulerBinding.instance;
+    final moving = scheduler.transientCallbackCount > 0;
+    if (moving) _disturbed();
+    if (moving || scheduler.hasScheduledFrame) {
+      _afterFrame();
+      return;
+    }
+    final job = _rested ? _jobs.first : _settled.firstOrNull;
+    if (job == null) {
+      _waitStill();
+      return;
+    }
+    _jobs.remove(job);
+    _settled.remove(job);
+    _running = true;
+    job();
+    _running = false;
+    if (_jobs.isEmpty) {
+      _rest();
+    } else {
+      scheduler.ensureVisualUpdate();
+      _afterFrame();
+    }
+  }
+}
