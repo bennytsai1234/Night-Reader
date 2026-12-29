@@ -555,6 +555,7 @@ final class SourceWorker {
           dictionaries: withDictionaries ? await _dictionaries() : null,
           storageRoots: await _storageRoots(),
           webViewUserAgent: WebViewUserAgent.value,
+          webViewUserAgentSites: WebViewUserAgent.sites,
         ),
       );
     } catch (_) {
@@ -820,10 +821,14 @@ final class SourceWorker {
     switch (request) {
       case final BackstageWebView webView:
         return webView.getStrResponse();
-      case _Clearance(:final uri, :final policy):
-        return CloudflareClearance.clear(uri, policy: policy);
-      case _ClearanceRejected(:final uri, :final policy):
-        await CloudflareClearance.markRejected(uri, policy);
+      case _Clearance(:final uri, :final policy, :final userAgent):
+        return CloudflareClearance.clear(
+          uri,
+          policy: policy,
+          userAgent: userAgent,
+        );
+      case _ClearanceRejected(:final uri, :final policy, :final userAgent):
+        await CloudflareClearance.markRejected(uri, policy, userAgent);
         return null;
       case final SourceInteractionRequest interaction:
         return SourceInteraction.serve(interaction);
@@ -924,12 +929,15 @@ final class SourceWorker {
         _notifyWorkers(_CookieWrite(domain, cookie));
     WebViewUserAgent.onChanged = (userAgent) =>
         _notifyWorkers(_UserAgent(userAgent));
+    WebViewUserAgent.onSiteAdded = (site) =>
+        _notifyWorkers(_UserAgentSite(site));
   }
 
   static void _uninstallMainMirrors() {
     CacheManager.onMemoryWrite = null;
     CookieStore.onMemoryWrite = null;
     WebViewUserAgent.onChanged = null;
+    WebViewUserAgent.onSiteAdded = null;
   }
 
   static void _notifyWorkers(Object notice, {SourceWorker? except}) {
@@ -1137,6 +1145,8 @@ void _main(SendPort mainPort) {
           CookieStore().applyMirroredWrite(domain, cookie);
         case _UserAgent(:final userAgent):
           WebViewUserAgent.value = userAgent;
+        case _UserAgentSite(:final site):
+          WebViewUserAgent.restoreSites([site]);
       }
     },
   );
@@ -1161,15 +1171,17 @@ Future<void> _initialize(_Initialize init, IsolateChannel channel) async {
   );
   BackstageWebView.delegate = (request) async =>
       (await channel.request(request) as Map).cast<String, dynamic>();
-  CloudflareClearance.delegate = (uri, policy) async =>
-      await channel.request(_Clearance(uri, policy)) as ClearanceResult;
-  CloudflareClearance.rejectedDelegate = (uri, policy) =>
-      channel.request(_ClearanceRejected(uri, policy));
+  CloudflareClearance.delegate = (uri, policy, userAgent) async =>
+      await channel.request(_Clearance(uri, policy, userAgent))
+          as ClearanceResult;
+  CloudflareClearance.rejectedDelegate = (uri, policy, userAgent) =>
+      channel.request(_ClearanceRejected(uri, policy, userAgent));
   // 登入頁的書源要使用者操作：書源 isolate 停住，網路 isolate 把請求轉給
   // 主 isolate 的登入頁；訊息不用等，書源 isolate 直接送過去。
   SourceInteraction.delegate = channel.request;
   SourceInteraction.messageDelegate = (message) => _tryNotify(channel, message);
   WebViewUserAgent.value = init.webViewUserAgent;
+  WebViewUserAgent.restoreSites(init.webViewUserAgentSites);
   ConcurrentRateLimiter.delegate = _MainRateLimits(channel);
   CacheManager.onMemoryWrite = (key, value, deadline) =>
       _tryNotify(channel, _CacheWrite(key, value, deadline));
@@ -1323,6 +1335,7 @@ final class _Initialize {
     required this.dictionaries,
     required this.storageRoots,
     required this.webViewUserAgent,
+    required this.webViewUserAgentSites,
   });
 
   final _Role role;
@@ -1341,6 +1354,7 @@ final class _Initialize {
   final List<String>? dictionaries;
   final StorageRoots storageRoots;
   final String? webViewUserAgent;
+  final List<String> webViewUserAgentSites;
 }
 
 final class _RunTask {
@@ -1460,17 +1474,19 @@ final class _Log {
 }
 
 final class _Clearance {
-  const _Clearance(this.uri, this.policy);
+  const _Clearance(this.uri, this.policy, this.userAgent);
 
   final Uri uri;
   final SourceNetPolicy policy;
+  final String? userAgent;
 }
 
 final class _ClearanceRejected {
-  const _ClearanceRejected(this.uri, this.policy);
+  const _ClearanceRejected(this.uri, this.policy, this.userAgent);
 
   final Uri uri;
   final SourceNetPolicy policy;
+  final String? userAgent;
 }
 
 final class _CookieJarLoad {
@@ -1536,6 +1552,12 @@ final class _CookieWrite {
 
   final String? domain;
   final String? cookie;
+}
+
+final class _UserAgentSite {
+  const _UserAgentSite(this.site);
+
+  final String site;
 }
 
 final class _UserAgent {

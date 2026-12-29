@@ -57,6 +57,9 @@ class PreferKey {
   /// 不必為了讀標識載入瀏覽器元件。
   static const String webViewUserAgent = 'webViewUserAgent';
 
+  /// 要一直送手機內建瀏覽器標識的網站（`WebViewUserAgent.usedFor`）。
+  static const String webViewUserAgentSites = 'webViewUserAgentSites';
+
   static const String hiddenBooks = 'hidden_books';
 
   /// 一次搜尋同時送幾個書源（[SearchModel.threadCount]），沒有設定頁。

@@ -69,25 +69,34 @@ class WebViewCloudflareSolver implements CloudflareSolver {
   Future<void> _tail = Future.value();
 
   @override
-  Future<ClearanceResult> solve(Uri uri, SourceNetPolicy policy) async {
+  Future<ClearanceResult> solve(
+    Uri uri,
+    SourceNetPolicy policy,
+    String? userAgent,
+  ) async {
     final previous = _tail;
     final gate = Completer<void>();
     _tail = gate.future;
     try {
       await previous;
-      return await _solve(uri, policy);
+      return await _solve(uri, policy, userAgent);
     } finally {
       gate.complete();
     }
   }
 
-  Future<ClearanceResult> _solve(Uri uri, SourceNetPolicy policy) async {
+  Future<ClearanceResult> _solve(
+    Uri uri,
+    SourceNetPolicy policy,
+    String? userAgent,
+  ) async {
     if (await backgroundPageBlocked('$uri', policy: policy) case final why?) {
       AppLog.w('Cloudflare 檢查不開這個網址：$why');
       return const ClearanceResult.failed();
     }
     final controller = WebViewController();
     await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
+    if (userAgent != null) await controller.setUserAgent(userAgent);
     await blockLocalFiles(controller);
     var leftSite = false;
     await controller.setNavigationDelegate(
@@ -131,7 +140,7 @@ class WebViewCloudflareSolver implements CloudflareSolver {
             );
             return ClearanceResult.passed(
               cookies: cookies,
-              userAgent: await _userAgent(controller),
+              userAgent: userAgent ?? await _userAgent(controller),
             );
           }
           continue;

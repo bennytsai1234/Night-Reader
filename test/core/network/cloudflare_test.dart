@@ -21,22 +21,35 @@ import '../../test_helper.dart';
 
 const _webViewUserAgent = 'NightReaderTestWebView/1.0';
 
-/// 假的瀏覽器：照 [outcome] 回報，記下被叫了幾次。
+/// 網站發給 [userAgent] 的通行 Cookie，只對這個標識有效。
+String _clearanceFor(String? userAgent) => 'for-${userAgent.hashCode}';
+
+/// 假的瀏覽器：照 [outcome] 回報，[rejected] 裡的標識通不過；記下被叫了幾
+/// 次、用什麼標識開網站（null 是手機瀏覽器自己的）。
 class _FakeSolver implements CloudflareSolver {
   ClearanceOutcome outcome = ClearanceOutcome.passed;
   int calls = 0;
   SourceNetPolicy? lastPolicy;
+  final List<String?> userAgents = [];
+  final Set<String> rejected = {};
 
   @override
-  Future<ClearanceResult> solve(Uri uri, SourceNetPolicy policy) async {
+  Future<ClearanceResult> solve(
+    Uri uri,
+    SourceNetPolicy policy,
+    String? userAgent,
+  ) async {
     calls++;
+    userAgents.add(userAgent);
     lastPolicy = policy;
     // 讓同時被擋的請求都排到這一次後面。
     await Future<void>.delayed(const Duration(milliseconds: 50));
+    if (rejected.contains(userAgent)) return const ClearanceResult.failed();
+    final used = userAgent ?? _webViewUserAgent;
     return switch (outcome) {
-      ClearanceOutcome.passed => const ClearanceResult.passed(
-        cookies: 'cf_clearance=ok; __cf_bm=b',
-        userAgent: _webViewUserAgent,
+      ClearanceOutcome.passed => ClearanceResult.passed(
+        cookies: 'cf_clearance=${_clearanceFor(used)}; __cf_bm=b',
+        userAgent: used,
       ),
       ClearanceOutcome.needsHuman => const ClearanceResult.needsHuman(),
       ClearanceOutcome.failed => const ClearanceResult.failed(),
@@ -51,11 +64,17 @@ Future<void> Function(CancelToken) _holdRateSlot(String key) =>
     ).withLimit(() => Completer<void>().future);
 
 /// 在 worker 裡抓網頁；只捕捉網址。
-Future<String> Function(CancelToken) _fetchTask(String url) =>
+Future<String> Function(CancelToken) _fetchTask(
+  String url, {
+  String? userAgent,
+}) =>
     (_) async =>
         (await NetworkService().dio.get<String>(
           url,
-          options: Options(extra: SourceNetPolicy.anyNetwork.toExtra()),
+          options: Options(
+            headers: {'User-Agent': ?userAgent},
+            extra: SourceNetPolicy.anyNetwork.toExtra(),
+          ),
         )).data ??
         '';
 
@@ -65,6 +84,8 @@ void main() {
   late HttpServer server;
   late String baseUrl;
   final solver = _FakeSolver();
+  // 網站收到的（標識, Cookie）。
+  final seen = <(String?, String)>[];
 
   setUpAll(() async {
     await NetworkService().init(ephemeral: true);
@@ -78,17 +99,17 @@ void main() {
       final cookie = request.headers.value(HttpHeaders.cookieHeader) ?? '';
       final userAgent = request.headers.value(HttpHeaders.userAgentHeader);
       final response = request.response;
+      seen.add((userAgent, cookie));
       switch (request.uri.path) {
-        // 像 Cloudflare 保護的網站：要通行 Cookie，而且瀏覽器標識要和通過
-        // 檢查的瀏覽器一樣。
         // 網站不接受夜讀的請求：通過檢查也一樣被擋。
         case '/always-challenged':
           response.statusCode = HttpStatus.forbidden;
           response.headers.set('cf-mitigated', 'challenge');
           response.write('<script>window._cf_chl_opt={};</script>');
+        // 像 Cloudflare 保護的網站：要通行 Cookie，而且瀏覽器標識要和通過
+        // 檢查的瀏覽器一樣。
         case final path when path.startsWith('/protected'):
-          if (cookie.contains('cf_clearance=ok') &&
-              userAgent == _webViewUserAgent) {
+          if (cookie.contains('cf_clearance=${_clearanceFor(userAgent)}')) {
             response.write('<p>正文</p>');
           } else {
             response.statusCode = HttpStatus.forbidden;
@@ -99,6 +120,9 @@ void main() {
               '<script>window._cf_chl_opt={};</script>',
             );
           }
+        // 這一頁剛好沒檢查，直接給內容。
+        case '/open':
+          response.write('<p>正文</p>');
         case '/blocked':
           response.statusCode = HttpStatus.forbidden;
           response.headers.set('cf-ray', '1234');
@@ -118,7 +142,11 @@ void main() {
     CloudflareClearance.solver = solver;
     solver
       ..outcome = ClearanceOutcome.passed
-      ..calls = 0;
+      ..calls = 0
+      ..userAgents.clear()
+      ..rejected.clear();
+    WebViewUserAgent.resetSites();
+    seen.clear();
     await NetworkService().cookieJar.deleteAll();
   });
 
@@ -222,13 +250,141 @@ void main() {
     );
     expect(other.outcome, ClearanceOutcome.passed);
 
-    await CloudflareClearance.markRejected(site, SourceNetPolicy.anyNetwork);
+    await CloudflareClearance.markRejected(
+      site,
+      SourceNetPolicy.anyNetwork,
+      null,
+    );
     final rejected = await CloudflareClearance.clear(
       site,
       policy: SourceNetPolicy.anyNetwork,
     );
     expect(rejected.outcome, ClearanceOutcome.failed);
     expect(solver.calls, 2);
+  });
+
+  group('同一個書源一直送同一個標識', () {
+    // 網站對電腦版與手機版回不同的網頁，書源規則只對得上其中一種。
+    Future<String?> get(
+      String path, {
+      String? userAgent,
+      String? cookie,
+    }) async => (await NetworkService().dio.get<String>(
+      '$baseUrl$path',
+      options: Options(headers: {'User-Agent': ?userAgent, 'Cookie': ?cookie}),
+    )).data;
+    List<String?> sent() => [for (final (userAgent, _) in seen) userAgent];
+
+    test('沒寫標識的書源通過檢查後，沒帶通行 Cookie、重開 App 也照樣', () async {
+      List<String>? stored;
+      WebViewUserAgent.onStoreSites = (sites) => stored = sites;
+      addTearDown(() => WebViewUserAgent.onStoreSites = null);
+      expect(await get('/protected/1'), '<p>正文</p>');
+      expect(solver.userAgents, [null], reason: '用手機瀏覽器自己的標識通過');
+      seen.clear();
+
+      await get('/protected/2');
+      // 規則或使用者清掉了 Cookie，這一頁又剛好沒檢查。
+      await NetworkService().cookieJar.deleteAll();
+      await get('/open');
+      WebViewUserAgent.resetSites();
+      WebViewUserAgent.restoreSites(stored!);
+      await get('/open');
+
+      expect(sent(), List.filled(3, _webViewUserAgent));
+    });
+
+    for (final (name, written) in [
+      ('電腦版', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Written/1'),
+      ('手機版', 'Mozilla/5.0 (Linux; Android 16; K) Written/1 Mobile'),
+    ]) {
+      test('寫了$name標識的書源通過檢查前後都一樣', () async {
+        expect(await get('/protected/1', userAgent: written), '<p>正文</p>');
+        expect(await get('/protected/2', userAgent: written), '<p>正文</p>');
+        await get('/open', userAgent: written);
+
+        expect(solver.userAgents, [written], reason: '用書源的標識通過檢查');
+        expect(sent(), List.filled(4, written));
+      });
+    }
+
+    test('書源寫的標識通不過時改用手機瀏覽器的，之後不再換來換去', () async {
+      solver.rejected.add('A');
+      expect(await get('/protected/1', userAgent: 'A'), '<p>正文</p>');
+      expect(solver.userAgents, ['A', null]);
+      seen.clear();
+
+      await get('/protected/2', userAgent: 'A');
+      await NetworkService().cookieJar.deleteAll();
+      await get('/open', userAgent: 'A');
+      await get('/protected/3', userAgent: 'A');
+      expect(sent().toSet(), {_webViewUserAgent});
+      expect(solver.userAgents, ['A', null, null], reason: '不再拿通不過的試');
+    });
+
+    test('同網站的書源標識不同，通行 Cookie 各用各的', () async {
+      for (var i = 0; i < 3; i++) {
+        for (final userAgent in ['A', null, 'B']) {
+          expect(await get('/protected/$i', userAgent: userAgent), '<p>正文</p>');
+        }
+      }
+      expect(solver.userAgents, ['A', null, 'B'], reason: '各檢查一次就好');
+      expect(
+        [for (final (_, cookie) in seen) cookie],
+        everyElement(isNot(contains('cf_clearance.'))),
+        reason: '夜讀自己取的名稱不送給網站',
+      );
+    });
+
+    test('一個標識通不過，十分鐘內不再試，也不影響另一個標識的書源', () async {
+      solver.outcome = ClearanceOutcome.failed;
+      for (var i = 0; i < 2; i++) {
+        await expectLater(
+          get('/protected/$i', userAgent: 'A'),
+          throwsA(isA<DioException>()),
+        );
+      }
+      expect(solver.userAgents, ['A', null]);
+
+      solver.outcome = ClearanceOutcome.passed;
+      expect(await get('/protected/1', userAgent: 'B'), '<p>正文</p>');
+    });
+
+    test('舊版存下的通行 Cookie 還有效就照用，失效了自己換新', () async {
+      WebViewUserAgent.value = _webViewUserAgent;
+      Future<void> store(String clearance) =>
+          NetworkService().cookieJar.saveFromResponse(Uri.parse(baseUrl), [
+            Cookie('cf_clearance', clearance)..path = '/',
+          ]);
+      await store(_clearanceFor(_webViewUserAgent));
+      expect(await get('/protected/1'), '<p>正文</p>');
+      expect(solver.calls, 0);
+
+      await store('expired');
+      expect(await get('/protected/2'), '<p>正文</p>');
+      expect(await get('/protected/3'), '<p>正文</p>');
+      expect(solver.calls, 1);
+      expect(sent().toSet(), {_webViewUserAgent});
+    });
+
+    // 書源網頁（登入、前往驗證）裡拿到的通行 Cookie 由書源帶著，蓋過 Cookie
+    // 罐裡的。
+    test('存著的失效又通不過時，換用使用者親手通過的', () async {
+      expect(await get('/protected/1'), '<p>正文</p>');
+      final jar = NetworkService().cookieJar;
+      final site = Uri.parse(baseUrl);
+      await jar.saveFromResponse(site, [
+        for (final saved in await jar.loadForRequest(site))
+          if (saved.name.startsWith('cf_clearance'))
+            Cookie(saved.name, 'expired')..path = '/',
+      ]);
+      solver.outcome = ClearanceOutcome.needsHuman;
+      await expectLater(get('/protected/2'), throwsA(isA<DioException>()));
+
+      final cookie = 'cf_clearance=${_clearanceFor(_webViewUserAgent)}';
+      expect(await get('/protected/3', cookie: cookie), '<p>正文</p>');
+      expect(solver.calls, 2);
+    });
   });
 
   test('blocked networks are reported without opening a browser', () async {
@@ -325,6 +481,22 @@ void main() {
       );
       expect(main.data, '<p>正文</p>');
       expect(solver.calls, 1);
+    });
+
+    test('標識換成手機瀏覽器的，書源 isolate 與主 isolate 一樣', () async {
+      solver.rejected.add('A');
+      final task = _fetchTask('$baseUrl/protected/1', userAgent: 'A');
+      expect(await worker.run(task), '<p>正文</p>');
+      seen.clear();
+      await NetworkService().cookieJar.deleteAll();
+
+      final open = _fetchTask('$baseUrl/open', userAgent: 'A');
+      await worker.run(open);
+      await open(CancelToken());
+      expect(
+        [for (final (userAgent, _) in seen) userAgent],
+        [_webViewUserAgent, _webViewUserAgent],
+      );
     });
   });
 }

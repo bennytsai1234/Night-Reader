@@ -98,23 +98,45 @@ enum ClearanceOutcome {
 }
 
 /// 用真的瀏覽器通過 Cloudflare 檢查，只在主 isolate 做。[policy] 是發出
-/// 請求的書源能不能連區域網路，瀏覽器的跳轉照它擋（ADR 0089）。
+/// 請求的書源能不能連區域網路，瀏覽器的跳轉照它擋（ADR 0089）；用
+/// [userAgent] 這個標識開網站，null 是手機瀏覽器自己的。
 abstract interface class CloudflareSolver {
-  Future<ClearanceResult> solve(Uri uri, SourceNetPolicy policy);
+  Future<ClearanceResult> solve(
+    Uri uri,
+    SourceNetPolicy policy,
+    String? userAgent,
+  );
 }
+
+/// 一次檢查是替誰做的：網站、書源能不能連區域網路、書源寫的瀏覽器標識
+/// （沒寫是 null）。
+typedef _Check = (String host, SourceNetPolicy policy, String? userAgent);
 
 /// 請瀏覽器通過 [uri] 所在網站的 Cloudflare 檢查。同一個網站同時只做一
 /// 次，一起等的請求共用結果；通不過的網站記下來，一段時間內直接回報，不
 /// 讓每一個請求都再開一次瀏覽器等上半分鐘。
+///
+/// 通行 Cookie 只對通過檢查的標識有效。書源寫了標識的先用它；沒寫的、或寫的
+/// 通不過的，用手機瀏覽器自己的，這個網站之後一直送它
+/// （[WebViewUserAgent.usedFor]）。預設的電腦版標識不拿來試：瀏覽器的其他
+/// 特徵仍是手機，網站的檢查不放行（2026-12-30 在模擬器上實測）。
 abstract final class CloudflareClearance {
   /// 主 isolate 的瀏覽器（App 啟動時設定）；測試換成假的。
   static CloudflareSolver? solver;
 
   /// worker isolate 設定：交給主 isolate 做，閱讀與各個校驗共用同一份
   /// 紀錄。
-  static Future<ClearanceResult> Function(Uri uri, SourceNetPolicy policy)?
+  static Future<ClearanceResult> Function(
+    Uri uri,
+    SourceNetPolicy policy,
+    String? userAgent,
+  )?
   delegate;
-  static Future<void> Function(Uri uri, SourceNetPolicy policy)?
+  static Future<void> Function(
+    Uri uri,
+    SourceNetPolicy policy,
+    String? userAgent,
+  )?
   rejectedDelegate;
 
   /// 通不過的網站多久之內不再試。一次檢查最多要等半分鐘，閱讀、下載與搜尋
@@ -122,22 +144,22 @@ abstract final class CloudflareClearance {
   /// 再給它一次機會。
   static const Duration failureMemory = Duration(minutes: 10);
 
-  static final Map<(String, SourceNetPolicy), Future<ClearanceResult>>
-  _inFlight = {};
-  static final Map<(String, SourceNetPolicy), (DateTime, ClearanceResult)>
-  _recentFailures = {};
+  static final Map<_Check, Future<ClearanceResult>> _inFlight = {};
+  static final Map<_Check, (DateTime, ClearanceResult)> _recentFailures = {};
 
-  /// [policy] 是發出請求的書源的（[SourceNetPolicy]）；同一個網站准與不准
-  /// 連區域網路的請求各開各的瀏覽器，不共用結果。
+  /// [policy] 是發出請求的書源的（[SourceNetPolicy]），[userAgent] 是書源寫的
+  /// 標識，沒寫是 null；同一個網站准與不准連區域網路、標識不同的請求各開
+  /// 各的瀏覽器，不共用結果。
   static Future<ClearanceResult> clear(
     Uri uri, {
     SourceNetPolicy policy = SourceNetPolicy.publicOnly,
+    String? userAgent,
   }) {
     final delegate = CloudflareClearance.delegate;
-    if (delegate != null) return delegate(uri, policy);
+    if (delegate != null) return delegate(uri, policy, userAgent);
     final solver = CloudflareClearance.solver;
     if (solver == null) return Future.value(const ClearanceResult.failed());
-    final key = (uri.host, policy);
+    final key = (uri.host, policy, userAgent);
     final failure = _recentFailures[key];
     if (failure != null) {
       if (DateTime.now().difference(failure.$1) < failureMemory) {
@@ -145,20 +167,26 @@ abstract final class CloudflareClearance {
       }
       _recentFailures.remove(key);
     }
-    return _inFlight[key] ??= _solve(solver, uri, policy);
+    return _inFlight[key] ??= _solve(solver, uri, key);
   }
 
   static Future<ClearanceResult> _solve(
     CloudflareSolver solver,
     Uri uri,
-    SourceNetPolicy policy,
+    _Check key,
   ) async {
-    final key = (uri.host, policy);
+    final (host, policy, written) = key;
     try {
-      final result = await solver.solve(uri, policy);
+      if (written != null &&
+          written.isNotEmpty &&
+          !WebViewUserAgent.usedFor(host, written)) {
+        final result = await solver.solve(uri, policy, written);
+        if (result.outcome == ClearanceOutcome.passed) return result;
+      }
+      final result = await solver.solve(uri, policy, null);
       if (result.outcome == ClearanceOutcome.passed) {
-        final userAgent = result.userAgent;
-        if (userAgent != null) WebViewUserAgent.value = userAgent;
+        WebViewUserAgent.value = result.userAgent;
+        WebViewUserAgent.useFor(host, written);
       } else {
         _recentFailures[key] = (DateTime.now(), result);
       }
@@ -175,10 +203,14 @@ abstract final class CloudflareClearance {
 
   /// 瀏覽器通過了，帶著通行 Cookie 重送卻還是被擋（網站不接受夜讀的請求）：
   /// 和通不過一樣記下來。
-  static Future<void> markRejected(Uri uri, SourceNetPolicy policy) async {
+  static Future<void> markRejected(
+    Uri uri,
+    SourceNetPolicy policy,
+    String? userAgent,
+  ) async {
     final delegate = rejectedDelegate;
-    if (delegate != null) return delegate(uri, policy);
-    _recentFailures[(uri.host, policy)] = (
+    if (delegate != null) return delegate(uri, policy, userAgent);
+    _recentFailures[(uri.host, policy, userAgent)] = (
       DateTime.now(),
       const ClearanceResult.failed(),
     );
@@ -191,11 +223,12 @@ abstract final class CloudflareClearance {
   }
 }
 
-/// 手機內建瀏覽器的瀏覽器標識。帶著 Cloudflare 通行 Cookie 的請求要用它，
-/// 規則的 `java.getWebViewUA()` 也傳回它。主 isolate 開 App 時用上次存下的
-/// （[onStore]），夜讀自己打開瀏覽器時再讀一次新的，轉給 worker；從沒讀過
-/// 時是 null。不為了讀它在開 App 時載入瀏覽器元件：第一次載入在主執行緒上
-/// 要 70–95ms（2026-11-05 在手機上量到，正好卡住書架上的動畫）。
+/// 手機內建瀏覽器的瀏覽器標識。用它通過 Cloudflare 檢查的網站之後都送它
+/// （[usedFor]），規則的 `java.getWebViewUA()` 也傳回它。主 isolate 開 App
+/// 時用上次存下的（[onStore]），夜讀自己打開瀏覽器時再讀一次新的，轉給
+/// worker；從沒讀過時是 null。不為了讀它在開 App 時載入瀏覽器元件：第一次
+/// 載入在主執行緒上要 70–95ms（2026-11-05 在手機上量到，正好卡住書架上的
+/// 動畫）。
 abstract final class WebViewUserAgent {
   static String? _value;
 
@@ -213,6 +246,39 @@ abstract final class WebViewUserAgent {
     onChanged?.call(userAgent);
     onStore?.call(userAgent);
   }
+
+  static final Set<String> _sites = {};
+
+  /// 主 isolate 多記一個網站時轉給 worker。
+  static void Function(String site)? onSiteAdded;
+
+  /// 主 isolate 多記一個網站時整份存起來，下次開 App 還記得。
+  static void Function(List<String> sites)? onStoreSites;
+
+  /// 記著的網站，給 [restoreSites]（下次開 App、另一個 isolate）。
+  static List<String> get sites => List.unmodifiable(_sites);
+
+  static void restoreSites(Iterable<String> sites) => _sites.addAll(sites);
+
+  /// 寫 [written] 這個標識（沒寫是 null）的書源，連 [host] 時是不是改送手機
+  /// 瀏覽器的標識：用它通過過檢查。有的網站只是偶爾檢查，不記著的話，檢查
+  /// 前後會送不同的標識，網站一下回電腦版、一下回手機版網頁。
+  static bool usedFor(String host, String? written) =>
+      _sites.contains(_site(host, written));
+
+  /// 見 [usedFor]；只在主 isolate 呼叫。
+  static void useFor(String host, String? written) {
+    final site = _site(host, written);
+    if (!_sites.add(site)) return;
+    onSiteAdded?.call(site);
+    onStoreSites?.call(sites);
+  }
+
+  static String _site(String host, String? written) =>
+      written == null ? host : '$host $written';
+
+  /// 測試用：忘掉記著的網站。
+  static void resetSites() => _sites.clear();
 }
 
 /// 網站要求真人勾選才能通過 Cloudflare 檢查；夜讀不替你勾，這個網站當成

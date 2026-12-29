@@ -3,6 +3,8 @@ import 'package:night_reader/core/ai_repair/opening_facts.dart';
 import 'package:night_reader/core/ai_repair/repair_pages.dart';
 import 'package:night_reader/core/ai_repair/source_probe.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/core/network/cloudflare.dart';
+import 'package:night_reader/core/network/interceptors/app_interceptor.dart';
 
 /// 「我的」照 UTF-8 與 GBK 編碼的樣子。
 const _utf8Key = '%E6%88%91%E7%9A%84';
@@ -135,6 +137,51 @@ void main() {
     expect(lines.last, contains('m2.site.example 1'));
     expect(lines.last, contains('m.site.example 1'));
     expect(lines.last, isNot(contains('www.site.example')));
+  });
+
+  group('抓網頁用的瀏覽器標識', () {
+    const browser = 'Mozilla/5.0 (Linux; Android 16; wv) Test/1 Mobile';
+    SourceProbeReport sentAs(String userAgent) => SourceProbeReport(
+      logs: const [],
+      requests: [
+        'https://site.example/s 標頭：Referer: https://site.example；'
+            'User-Agent: $userAgent；Accept-Language: zh-CN',
+        '  ← https://site.example/s 200 text/html，900 位元組：…',
+      ],
+      pages: const [],
+    );
+    setUp(() => WebViewUserAgent.value = browser);
+
+    test('書源沒寫、改用手機瀏覽器的時，寫出來和可以寫進 header 的值', () {
+      final fact = userAgentFact(
+        BookSource(bookSourceUrl: 'https://site.example'),
+        sentAs(browser),
+      );
+      expect(fact, startsWith('site.example 的網頁是用手機瀏覽器的標識'));
+      expect(fact, contains('書源沒寫 User-Agent'));
+      expect(fact, contains(AppInterceptor.mobileUserAgent));
+      expect(fact, isNot(contains('Android 16')), reason: '不把這支手機的型號寫進書源');
+    });
+
+    test('書源寫的通不過時，不叫它再寫一次', () {
+      final fact = userAgentFact(
+        BookSource(
+          bookSourceUrl: 'https://site.example',
+          header: '{"user-agent":"Written/1"}',
+        ),
+        sentAs(browser),
+      );
+      expect(fact, contains('書源寫的 User-Agent 通不過'));
+      expect(fact, isNot(contains('書源沒寫')));
+    });
+
+    test('照預設的標識抓的不寫', () {
+      final source = BookSource(bookSourceUrl: 'https://site.example');
+      expect(
+        userAgentFact(source, sentAs(AppInterceptor.desktopUserAgent)),
+        isNull,
+      );
+    });
   });
 
   test('網址不同、內容一字不差的頁面標出是哪一頁', () {
