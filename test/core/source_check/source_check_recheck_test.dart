@@ -126,6 +126,7 @@ void main() {
             updatedSourceJson: checked.toJson(),
             logs: const [],
             discoveryOutage: issue?.discoveryOutage,
+            readingOutage: issue?.readingOutage,
           );
         }
 

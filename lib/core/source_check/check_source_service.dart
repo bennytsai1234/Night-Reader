@@ -14,7 +14,7 @@ import 'package:night_reader/core/diagnostics/crash_trail.dart';
 import 'package:night_reader/core/source_check/source_check_diagnostics.dart';
 import 'package:night_reader/core/source_check/source_check_isolate.dart';
 import 'package:night_reader/core/source_check/source_check_verdict.dart'
-    show DiscoveryOutage, checkStageLabel, connectionDropped;
+    show SiteOutage, checkStageLabel, connectionDropped;
 import 'package:night_reader/core/engine/js/js_engine.dart';
 import 'package:night_reader/core/engine/js/js_extensions_base.dart';
 import 'package:night_reader/core/constant/source_wait.dart';
@@ -1238,7 +1238,7 @@ bool _mayPassLater(SourceCheckIsolateResult? result) {
   if (health.label == timeoutSourceGroupTag) return true;
   // 主要壞掉的是發現那一段：逾時也只標「發現失效」，看它是哪一種。
   if (result.stage.startsWith('discovery')) {
-    return result.discoveryOutage == DiscoveryOutage.passing;
+    return result.discoveryOutage == SiteOutage.passing;
   }
   // 斷線沒有自己的標記，看結論裡主要的那一段（`composeIssueMessage`）。
   final primary = '${checkStageLabel(result.stage)}: ';

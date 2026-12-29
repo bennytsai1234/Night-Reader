@@ -137,10 +137,6 @@ class SourceChecker {
 
     final primary = primaryIssue(issues);
     final mergedMessage = composeIssueMessage(issues);
-    final discoveryOutage = issues
-        .map((i) => i.discoveryOutage)
-        .nonNulls
-        .firstOrNull;
     _applyHealthToSource(
       primary.health,
       mergedMessage,
@@ -155,7 +151,7 @@ class SourceChecker {
       primary.stage,
       mergedMessage,
       isHealthy: false,
-      discoveryOutage: discoveryOutage,
+      issues: issues,
     );
   }
 
@@ -163,7 +159,7 @@ class SourceChecker {
     String stage,
     String message, {
     required bool isHealthy,
-    DiscoveryOutage? discoveryOutage,
+    List<CheckIssue> issues = const [],
   }) {
     return SourceCheckIsolateResult(
       stage: stage,
@@ -173,7 +169,11 @@ class SourceChecker {
       // 後一段才知道的值，在交回整份校驗前也遮一次。
       logs: _logs.map(hideCollectedSecrets).toList(),
       diagnostics: _diagnostics.map(hideCollectedSecrets).toList(),
-      discoveryOutage: discoveryOutage,
+      discoveryOutage: issues
+          .map((i) => i.discoveryOutage)
+          .nonNulls
+          .firstOrNull,
+      readingOutage: issues.map((i) => i.readingOutage).nonNulls.firstOrNull,
     );
   }
 
@@ -734,6 +734,7 @@ class SourceChecker {
             '${issue.message}',
         health: issue.health,
         discoveryOutage: issue.discoveryOutage,
+        readingOutage: issue.readingOutage,
       ),
       error: failure,
     );

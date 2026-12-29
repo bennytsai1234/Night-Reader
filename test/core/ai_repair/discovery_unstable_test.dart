@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -316,6 +317,39 @@ void main() {
     );
     expect(onlyDiscoveryDown(result), isFalse);
   });
+
+  for (final (name, failure) in [
+    ('斷線', const HttpException('Connection closed while receiving data')),
+    (
+      '回 500',
+      DioException.badResponse(
+        statusCode: 500,
+        requestOptions: RequestOptions(path: 'https://site.example/s'),
+        response: Response<dynamic>(
+          requestOptions: RequestOptions(path: 'https://site.example/s'),
+          statusCode: 500,
+        ),
+      ),
+    ),
+  ]) {
+    test('開場搜尋$name過、之後只剩發現頁連不上：仍是網站不穩定', () async {
+      for (final replies in [
+        [_submit()],
+        [_giveUp('discovery_unstable'), _submit()],
+      ]) {
+        asked.clear();
+        final s = session(
+          _Site(searchFails: {1}, exploreFails: {1, 2, 3})..failure = failure,
+          replies,
+        );
+        await s.start();
+        expect(asked, hasLength(replies.length));
+        expect(s.job.giveUpWhy, 'site_unstable');
+        expect(s.job.confirmedUnfixable, isTrue);
+        expect(applied, isEmpty);
+      }
+    });
+  }
 
   test('AI 把只有發現頁的問題說成網站不穩定：先問它一次', () async {
     final s = session(_Site(exploreFails: {1}), [

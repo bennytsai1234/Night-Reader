@@ -1899,6 +1899,7 @@ void main() {
       '逾時': TimeoutException('太慢'),
       '斷線': const HttpException('Connection closed while receiving data'),
       '回錯誤': status(403),
+      '回 500': status(500),
       '被擋': SiteBlockedException(),
       '網域查不到': Exception("Failed host lookup: 'list.example'"),
       '連不上': const SocketException('Connection refused'),
@@ -1921,8 +1922,8 @@ void main() {
         expect(
           SourceCheckIsolateResult.fromMap(result.toMap()).discoveryOutage,
           name == '逾時' || name == '斷線'
-              ? DiscoveryOutage.passing
-              : DiscoveryOutage.refused,
+              ? SiteOutage.passing
+              : SiteOutage.refused,
         );
       });
     }
@@ -2015,6 +2016,27 @@ void main() {
       }
     });
 
+    test('搜尋斷線、回 500：標搜尋失效，結果另外說是網站的事', () async {
+      for (final (error, outage) in [
+        (
+          const HttpException('Connection closed while receiving data'),
+          SiteOutage.passing,
+        ),
+        (status(500), SiteOutage.refused),
+        (ParsingException('規則壞了'), null),
+      ]) {
+        final (result, checked) = await _check(
+          _FakeBookSourceService(search: () async => throw error),
+        );
+        expect(checked.runtimeHealth.label, searchBrokenSourceGroupTag);
+        expect(
+          SourceCheckIsolateResult.fromMap(result.toMap()).readingOutage,
+          outage,
+        );
+        expect(result.discoveryOutage, isNull);
+      }
+    });
+
     test('搜尋到的書連不上：照舊隔離，發現不看，也不算發現頁連不上', () async {
       final (result, checked) = await _check(
         _FakeBookSourceService(
@@ -2025,6 +2047,7 @@ void main() {
       );
       expect(checked.runtimeHealth.label, timeoutSourceGroupTag);
       expect(result.discoveryUnreachable, isFalse);
+      expect(result.readingOutage, SiteOutage.passing);
     });
   });
 }

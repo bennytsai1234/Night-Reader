@@ -95,8 +95,9 @@ class AiRepairJob {
   /// 原本的規則這次校驗過，搜尋到正文都正常（[readsFine]）。
   bool _originalReads = false;
 
-  /// 原本的規則這次校驗時，搜尋到正文連不上過（開場，或規則沒改就交出）的
-  /// 那個標記：後來通過了也是時好時壞，不能只算發現頁不穩定。
+  /// 原本的規則這次校驗時，搜尋到正文連不上過（開場，或規則沒改就交出）是
+  /// 怎麼說的（[_readingUnreachable]）：後來通過了也是時好時壞，不能只算發現
+  /// 頁不穩定。
   String? _originalUnreachable;
 
   /// 這次修復的校驗出現過：只有發現頁連不上、搜尋到正文有問題（或沒有結果）。
@@ -1149,15 +1150,23 @@ class AiRepairSession extends ChangeNotifier {
   }) {
     if (onlyDiscoveryDown(result)) job._sawDiscoveryDown = true;
     if (result == null || !readsFine(result)) job._sawReadingFail = true;
-    if (isOriginal) {
-      // 整個校驗超過時間沒有結果，也算校驗超時。
-      job._originalUnreachable ??= result == null
-          ? timeoutSourceGroupTag
-          : _unreachable(
-              BookSource.fromJson(result.updatedSourceJson).runtimeHealth.label,
-            );
-    }
+    if (isOriginal) job._originalUnreachable ??= _readingUnreachable(result);
     return (result, broken: false);
+  }
+
+  /// 這次校驗網站沒回內容、不能說搜尋到正文正常的說法；沒有是 null。
+  static String? _readingUnreachable(SourceCheckIsolateResult? result) {
+    // 整個校驗超過時間沒有結果，也算校驗超時。
+    if (result == null) return timeoutSourceGroupTag;
+    final label = BookSource.fromJson(result.updatedSourceJson)
+        .runtimeHealth
+        .label;
+    if (_unreachable(label) case final marked?) return marked;
+    // 斷線、5xx 標的是那一段失效。網域查不到是網站不在了，不是時好時壞。
+    if (result.readingOutage == null || label == siteBrokenSourceGroupTag) {
+      return null;
+    }
+    return '連線中斷或網站回錯誤';
   }
 
   /// 網站沒回內容的那兩個標記（連不上或回錯誤、超過時間），其他是 null。

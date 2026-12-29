@@ -20,8 +20,8 @@ enum CheckMode {
   String get label => this == CheckMode.search ? '搜尋' : '發現';
 }
 
-/// 看發現時網站沒有好好回內容（不是發現規則抓不到），是哪一種。
-enum DiscoveryOutage {
+/// 網站沒有好好回內容（不是規則抓不到），是哪一種。
+enum SiteOutage {
   /// 逾時，或連線中途斷掉：手機一時忙不過來也會有，再校驗一次可能就好。
   passing,
 
@@ -35,14 +35,17 @@ class CheckIssue {
   final String message;
   final SourceRuntimeHealth health;
 
-  /// 這個問題是看發現時網站沒有好好回內容；其他問題是 null。
-  final DiscoveryOutage? discoveryOutage;
+  /// 這個問題是網站沒有好好回內容，出在看發現時（[discoveryOutage]）或
+  /// 搜尋到正文（[readingOutage]）；其他問題兩個都是 null。
+  final SiteOutage? discoveryOutage;
+  final SiteOutage? readingOutage;
 
   const CheckIssue({
     required this.stage,
     required this.message,
     required this.health,
     this.discoveryOutage,
+    this.readingOutage,
   });
 }
 
@@ -334,30 +337,28 @@ CheckIssue issueFromException({
   final normalized = error.toString().toLowerCase();
   final inDiscovery = mode == CheckMode.discovery;
   final dropped = connectionDropped(normalized);
+  CheckIssue issue(
+    String stage,
+    String message,
+    SourceRuntimeHealth health,
+    SiteOutage? outage,
+  ) => CheckIssue(
+    stage: stage,
+    message: message,
+    health: health,
+    discoveryOutage: inDiscovery ? outage : null,
+    readingOutage: inDiscovery ? null : outage,
+  );
   CheckIssue siteIssue(
     String siteStage,
     String message,
     String label, {
     bool passing = false,
   }) {
-    final outage = !inDiscovery
-        ? null
-        : passing || dropped
-        ? DiscoveryOutage.passing
-        : DiscoveryOutage.refused;
+    final outage = passing || dropped ? SiteOutage.passing : SiteOutage.refused;
     return inDiscovery && searchChecked
-        ? CheckIssue(
-            stage: stage,
-            message: message,
-            health: _brokenHealthFor(mode, stage),
-            discoveryOutage: outage,
-          )
-        : CheckIssue(
-            stage: siteStage,
-            message: message,
-            health: upstreamHealth(label),
-            discoveryOutage: outage,
-          );
+        ? issue(stage, message, _brokenHealthFor(mode, stage), outage)
+        : issue(siteStage, message, upstreamHealth(label), outage);
   }
 
   final message = compactCheckMessage(
@@ -444,13 +445,22 @@ CheckIssue issueFromException({
     return siteIssue('upstream', message, upstreamBlockedSourceGroupTag);
   }
 
-  return CheckIssue(
-    stage: stage,
-    message: message,
-    health: _brokenHealthFor(mode, stage),
-    discoveryOutage: inDiscovery && dropped ? DiscoveryOutage.passing : null,
+  return issue(
+    stage,
+    message,
+    _brokenHealthFor(mode, stage),
+    dropped
+        ? SiteOutage.passing
+        : _serverError(error)
+        ? SiteOutage.refused
+        : null,
   );
 }
+
+/// 網站回了 5xx。
+bool _serverError(Object error) => _errorChain(error).any(
+  (layer) => layer is DioException && (layer.response?.statusCode ?? 0) >= 500,
+);
 
 /// 錯誤與包在裡面的每一層：解析錯誤、網路錯誤會把規則 JS 的錯誤或登入牆
 /// 的錯誤包在裡面（同 `source_checker` 的 `_ruleJsError`）。

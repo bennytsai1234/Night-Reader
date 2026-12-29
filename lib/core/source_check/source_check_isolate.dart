@@ -67,12 +67,16 @@ class SourceCheckIsolateResult {
   /// `SourceCheckDiagnostics`。
   final List<String> diagnostics;
 
-  /// 這次校驗看發現時，網站沒有好好回內容是哪一種（[DiscoveryOutage]）。
+  /// 這次校驗看發現時，網站沒有好好回內容是哪一種（[SiteOutage]）。
   /// 發現頁正常、發現規則抓不到東西、書源程式超過上限、要登入或要驗證都是
   /// null；還沒看到發現就停下的（搜尋到正文已經隔離）也是。
   ///
   /// 只說發現那一段，不代表搜尋與閱讀正常：那要看書源的狀態標記。
-  final DiscoveryOutage? discoveryOutage;
+  final SiteOutage? discoveryOutage;
+
+  /// 同 [discoveryOutage]，出在搜尋、詳情、目錄或正文。斷線、5xx 標的是那一
+  /// 段失效（例如「搜尋失效」），看標記分不出是網站的事還是規則抓不到。
+  final SiteOutage? readingOutage;
 
   /// 發現頁是連不上，不是規則抓不到。
   bool get discoveryUnreachable => discoveryOutage != null;
@@ -85,6 +89,7 @@ class SourceCheckIsolateResult {
     required this.logs,
     this.diagnostics = const [],
     this.discoveryOutage,
+    this.readingOutage,
   });
 
   Map<String, dynamic> toMap() => {
@@ -95,6 +100,7 @@ class SourceCheckIsolateResult {
     'logs': logs,
     'diagnostics': diagnostics,
     'discoveryOutage': discoveryOutage?.name,
+    'readingOutage': readingOutage?.name,
   };
 
   factory SourceCheckIsolateResult.fromMap(Map<String, dynamic> map) =>
@@ -107,8 +113,8 @@ class SourceCheckIsolateResult {
         ),
         logs: List<String>.from(map['logs'] as List),
         diagnostics: List<String>.from(map['diagnostics'] as List),
-        discoveryOutage: DiscoveryOutage.values
-            .asNameMap()[map['discoveryOutage']],
+        discoveryOutage: SiteOutage.values.asNameMap()[map['discoveryOutage']],
+        readingOutage: SiteOutage.values.asNameMap()[map['readingOutage']],
       );
 }
 
