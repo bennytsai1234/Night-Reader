@@ -7,29 +7,28 @@ import 'package:html/dom.dart';
 final Map<String, List<_SelectorSegment>> _selectorSegmentsCache = {};
 final Map<String, _ParsedCompoundSelector> _compoundSelectorCache = {};
 
-/// 這次選取從哪個元素開始，給 Jsoup 的 `:root` 用（`:has` 裡換成被檢查
-/// 的那個元素，和 Jsoup 一樣）。
+/// 這次選取從哪個元素開始（Jsoup 的 root）：`:root` 是它，往前找祖先、
+/// 兄弟也到它為止（[_matchesWithin]）。`:has` 裡換成被檢查的那個元素，和 Jsoup 一樣。
 final Object _selectRootKey = Object();
 
 Element? get _selectRoot => Zone.current[_selectRootKey] as Element?;
 
-List<Element> querySelectorAllCompat(Element root, String selector) => runZoned(
-  () => _querySelectorAllCompat(root, selector),
-  zoneValues: {_selectRootKey: root},
-);
-
-/// Jsoup 的 `select`：範圍包含 [root] 自己（Legado 的 `@css:` 規則與規則
-/// JS 裡的 `select` 都是）。
-List<Element> selectWithSelfCompat(Element root, String selector) {
-  final found = querySelectorAllCompat(root, selector);
-  if (found.isNotEmpty && identical(found.first, root)) return found;
-  if (!elementMatchesSelectorCompat(root, selector, root: root)) return found;
-  return [root, ...found];
-}
+/// Jsoup 的 `select`：範圍是 [root] 自己與底下的元素（Legado 的 `@css:`
+/// 規則、預設規則與規則 JS 裡的 `select` 都是）。[root] 外面的祖先、兄弟
+/// 不算（見 [_matchesWithin]）：從一個章節選 `.list a` 時，`.list` 要是它自己
+/// 或在它裡面。
+List<Element> selectWithSelfCompat(Element root, String selector) => [
+  if (elementMatchesSelectorCompat(root, selector, root: root)) root,
+  ...runZoned(
+    () => _selectBelow(root, selector),
+    zoneValues: {_selectRootKey: root},
+  ),
+];
 
 /// [element] 本身符不符合 [selector]（逗號分開的任一組）；不需要父節點，
 /// 複製出來、還沒放進文件的元素也能比對。給 Jsoup 的 `is()` 與「選取包含
-/// 起點自己」用。`:root` 是 [root]，沒給就是整棵樹的頂端（Jsoup 的 `is()`）。
+/// 起點自己」用。[root] 是這次選取的起點，沒給就是整棵樹的頂端（Jsoup 的
+/// `is()`）。
 bool elementMatchesSelectorCompat(
   Element element,
   String selector, {
@@ -51,7 +50,8 @@ bool elementMatchesSelectorCompat(
   );
 }
 
-List<Element> _querySelectorAllCompat(Element root, String selector) {
+/// [root] 底下符合的元素，不含 [root] 自己。
+List<Element> _selectBelow(Element root, String selector) {
   final normalizedSelector = normalizeCssSelectorCompat(selector);
   if (_hasUnknownPseudo(normalizedSelector)) return [];
   if (_needsCompatSelector(normalizedSelector)) {
@@ -59,68 +59,48 @@ List<Element> _querySelectorAllCompat(Element root, String selector) {
   }
   try {
     final matches = root.querySelectorAll(normalizedSelector);
-    if (_matchesSelectorAgainstElement(root, normalizedSelector) &&
-        !matches.contains(root)) {
-      return [root, ...matches];
-    }
-    return matches;
+    if (!_mayReachOutside(root, normalizedSelector)) return matches;
+    // 套件往前找祖先、兄弟時不管從哪裡開始查，把靠 [root] 外面才成立的
+    // 去掉。
+    final groups = _splitSelectorList(normalizedSelector)
+        .map((group) => group.trim())
+        .where((group) => group.isNotEmpty)
+        .toList();
+    return matches
+        .where(
+          (element) => groups.any(
+            (group) => _matchesSelectorAgainstElement(element, group),
+          ),
+        )
+        .toList();
   } catch (_) {
-    return _querySelectorAllUnsupportedCompat(root, normalizedSelector);
+    return [];
   }
 }
 
-bool matchesSelectorWithinParentCompat(Element temp, String selector) {
-  final trimmed = selector.trim();
-  if (_hasUnknownPseudo(trimmed)) return false;
-  // 簡單選擇器直接比對元素本身。在父節點底下查出全部符合者再找自己，
-  // 每次都要掃過所有兄弟節點；目錄頁的章節連結是同一層的上千個兄弟，
-  // 逐章取值就成了平方級（3000 章 3 秒，直接比對 0.18 秒）。
-  if (trimmed.isNotEmpty && trimmed != '*') {
-    final direct = _matchesSimpleBaseSelectorDirectly(temp, trimmed);
-    if (direct != null) return direct;
-  }
-  if (trimmed.isEmpty || trimmed == '*') {
-    final parent = temp.parent;
-    if (parent == null) return false;
-    try {
-      return querySelectorAllCompat(parent, trimmed).contains(temp);
-    } catch (_) {
-      return false;
-    }
-  }
-  try {
-    return _querySelectorAllFromContainer(
-      temp.parentNode,
-      trimmed,
-    ).contains(temp);
-  } catch (_) {
-    return false;
-  }
+/// [selector] 會不會往前找到 [root] 外面：有祖先、兄弟的關係，外面也有
+/// 元素。開頭就是關係的（`> a`）一律要核對，它是相對於 [root]。
+bool _mayReachOutside(Element root, String selector) {
+  final hasOutside = root.parentNode != null && root.parentNode is! Document;
+  return _splitSelectorList(selector).any((group) {
+    final segments = _selectorSegmentsFor(group.trim());
+    return segments.isNotEmpty &&
+        (segments.first.combinator != null ||
+            (hasOutside && segments.length > 1));
+  });
 }
 
 List<Element> _querySelectorAllUnsupportedCompat(
   Element root,
   String selector,
 ) {
-  if (!_needsCompatSelector(selector)) {
-    return [];
-  }
-
   final matches = <Element>{};
   for (final group in _splitSelectorList(selector)) {
     final trimmed = group.trim();
     if (trimmed.isEmpty) continue;
-    for (final element in _querySelectorGroupCompat(root, trimmed)) {
-      matches.add(element);
-    }
+    matches.addAll(_querySelectorGroupCompat(root, trimmed));
   }
-  final ordered = <Element>[];
-  if (_matchesSelectorAgainstElement(root, selector) &&
-      matches.contains(root)) {
-    ordered.add(root);
-  }
-  ordered.addAll(root.querySelectorAll('*').where(matches.contains));
-  return ordered;
+  return root.querySelectorAll('*').where(matches.contains).toList();
 }
 
 /// 這版 Jsoup 只接受能解析的條件。瀏覽器支援的 :link 等條件會另有
@@ -206,39 +186,47 @@ List<Element> _fallbackCandidatesForBaseSelector(
   Element root,
   String baseSelector,
 ) {
-  final candidates = <Element>[];
-  if (_matchesBaseSelector(root, baseSelector)) {
-    candidates.add(root);
-  }
-  candidates.addAll(
-    root
-        .querySelectorAll('*')
-        .where((element) => _matchesBaseSelector(element, baseSelector)),
-  );
-  return candidates;
+  return root
+      .querySelectorAll('*')
+      .where((element) => _matchesBaseSelector(element, baseSelector))
+      .toList();
 }
 
 bool _matchesSelectorAgainstElement(Element element, String selector) {
   final segments = _selectorSegmentsFor(selector);
   if (segments.isEmpty) return false;
-  return _matchesSelectorPathFrom(element, segments, segments.length - 1);
+  return _matchesWithin(element, segments, segments.length - 1, _selectRoot!);
 }
 
-bool _matchesSelectorPathFrom(
+/// [element] 符合 [segments] 到第 [index] 段。往前找的祖先、兄弟到 [root]
+/// 為止（可以是 [root] 自己），同 Jsoup 1.16.2 的 `StructuralEvaluator`；
+/// `>` 例外，它的 `ImmediateParentRun` 只看父元素、不看 [root]，從章節選
+/// `ul > li` 選得到章節自己。
+bool _matchesWithin(
   Element element,
   List<_SelectorSegment> segments,
   int index,
+  Element root,
 ) {
   if (!_matchesCompoundSelector(element, segments[index].compound)) {
     return false;
   }
-  if (index == 0) return true;
-
-  final combinator = segments[index].combinator ?? ' ';
-  for (final previous in _relatedElementsForCombinator(element, combinator)) {
-    if (_matchesSelectorPathFrom(previous, segments, index - 1)) {
-      return true;
-    }
+  final combinator = segments[index].combinator;
+  if (index == 0) {
+    // 開頭就是關係的（`> a`）相對於 [root]；兄弟都在外面，沒有符合的。
+    return switch (combinator) {
+      null || ' ' => true,
+      '>' => identical(element.parent, root),
+      _ => false,
+    };
+  }
+  if (combinator != '>' && identical(element, root)) return false;
+  for (final previous in _relatedElementsForCombinator(
+    element,
+    combinator ?? ' ',
+  )) {
+    if (_matchesWithin(previous, segments, index - 1, root)) return true;
+    if (identical(previous, root)) break;
   }
   return false;
 }
@@ -373,7 +361,10 @@ bool _matchesBaseSelector(Element element, String selector) {
     return switch (element.parentNode) {
       Element parent => parent.querySelectorAll(query).contains(element),
       Document parent => parent.querySelectorAll(query).contains(element),
-      _ => false,
+      // 內容就是一段標籤時，最外層沒有上層可查，複製一份放進臨時的外層。
+      _ => (Element.tag(
+        'div',
+      )..append(element.clone(false))).querySelectorAll(query).isNotEmpty,
     };
   } catch (_) {
     return false;
@@ -440,27 +431,6 @@ bool _matchesExactAttributes(
     }
   }
   return true;
-}
-
-List<Element> _querySelectorAllFromContainer(Node? container, String selector) {
-  if (container is Element) {
-    return querySelectorAllCompat(container, selector);
-  }
-  if (container is Document) {
-    final normalizedSelector = normalizeCssSelectorCompat(selector);
-    try {
-      return container.querySelectorAll(normalizedSelector);
-    } catch (_) {
-      if (_needsCompatSelector(normalizedSelector)) {
-        return _querySelectorAllUnsupportedCompat(
-          container.documentElement!,
-          normalizedSelector,
-        );
-      }
-      return [];
-    }
-  }
-  return [];
 }
 
 List<String> _splitSelectorList(String selector) {
@@ -1189,26 +1159,22 @@ class ElementsSingle {
         elements = temp.children;
       } else if (rules[0] == 'class' && rules.length > 1) {
         final selector = '.${rules.sublist(1).join('.')}';
-        elements = _withSelfIf(
-          temp,
-          descendants: selector.contains(':') || selector.contains('[')
-              ? querySelectorAllCompat(temp, selector)
-              : temp.getElementsByClassName(rules[1]),
-          selfMatches: selector.contains(':') || selector.contains('[')
-              ? matchesSelectorWithinParentCompat(temp, selector)
-              : temp.classes.contains(rules[1]),
-        );
+        elements = selector.contains(':') || selector.contains('[')
+            ? selectWithSelfCompat(temp, selector)
+            : _withSelfIf(
+                temp,
+                descendants: temp.getElementsByClassName(rules[1]),
+                selfMatches: temp.classes.contains(rules[1]),
+              );
       } else if (rules[0] == 'tag' && rules.length > 1) {
         final selector = rules.sublist(1).join('.');
-        elements = _withSelfIf(
-          temp,
-          descendants: selector.contains(':') || selector.contains('[')
-              ? querySelectorAllCompat(temp, selector)
-              : temp.getElementsByTagName(rules[1]),
-          selfMatches: selector.contains(':') || selector.contains('[')
-              ? matchesSelectorWithinParentCompat(temp, selector)
-              : temp.localName == rules[1],
-        );
+        elements = selector.contains(':') || selector.contains('[')
+            ? selectWithSelfCompat(temp, selector)
+            : _withSelfIf(
+                temp,
+                descendants: temp.getElementsByTagName(rules[1]),
+                selfMatches: temp.localName == rules[1],
+              );
       } else if (rules[0] == 'id' && rules.length > 1) {
         // 同 Legado `Collector.collect(Evaluator.Id(…), temp)`：自己與底下每個
         // 同 ID 的都算（網站重複用同一個 ID 時不只第一個）。
@@ -1232,11 +1198,7 @@ class ElementsSingle {
         );
       } else {
         try {
-          elements = _withSelfIf(
-            temp,
-            descendants: querySelectorAllCompat(temp, beforeRule),
-            selfMatches: matchesSelectorWithinParentCompat(temp, beforeRule),
-          );
+          elements = selectWithSelfCompat(temp, beforeRule);
         } catch (e) {
           elements = [];
         }
@@ -1508,39 +1470,12 @@ bool _hasGroup(Element element, String group) {
   // Jsoup `StructuralEvaluator.Has`：只看底下的元素，不算自己；整串選擇器
   // 以 [element] 為界，往上找祖先找到它就停（`div:has(section a)` 的
   // section 要在 div 裡）。
-  final segments = _selectorSegmentsFor(group);
-  if (segments.isEmpty) return false;
   return runZoned(
     () => element
         .querySelectorAll('*')
-        .any(
-          (candidate) =>
-              _matchesWithin(candidate, segments, segments.length - 1, element),
-        ),
+        .any((candidate) => _matchesSelectorAgainstElement(candidate, group)),
     zoneValues: {_selectRootKey: element},
   );
-}
-
-/// [element] 符合 [segments] 到第 [index] 段，往前找的元素都在 [root] 裡
-/// （可以是 [root] 自己）。
-bool _matchesWithin(
-  Element element,
-  List<_SelectorSegment> segments,
-  int index,
-  Element root,
-) {
-  if (!_matchesCompoundSelector(element, segments[index].compound)) {
-    return false;
-  }
-  if (index == 0) return true;
-  // 再往前的元素（root 的祖先、兄弟）在 root 外面。
-  if (identical(element, root)) return false;
-  final combinator = segments[index].combinator ?? ' ';
-  for (final previous in _relatedElementsForCombinator(element, combinator)) {
-    if (_matchesWithin(previous, segments, index - 1, root)) return true;
-    if (identical(previous, root)) break;
-  }
-  return false;
 }
 
 bool _hasRelative(Element anchor, String combinator, String selector) {

@@ -3,6 +3,7 @@ import 'dart:isolate';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:html/parser.dart' as html;
 import 'package:night_reader/core/engine/analyze_rule.dart';
+import 'package:night_reader/core/engine/parsers/analyze_by_css.dart';
 import 'package:night_reader/core/engine/parsers/css/analyze_by_css_support.dart';
 import 'package:night_reader/core/engine/web_book/chapter_list_parser.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -166,6 +167,88 @@ void main() {
           .getString('a@abs:href'),
       'https://x.test/b',
     );
+  });
+
+  // 預期值都用 Jsoup 1.16.2 的 select、is 跑過。
+  test('從一個章節往下選時，章節外面的祖先與兄弟不算', () {
+    final page = html.parse(
+      '<div id="w"><ul id="u"><li id="l1"><h3 id="h1"><a id="a1">一</a></h3></li>'
+      '<li id="l2"><h3 id="h2"><a id="a2">二</a><b id="b2">乙</b></h3>'
+      '<a id="a3">三</a></li></ul></div>',
+    );
+    final item = page.querySelector('#l2')!;
+    for (final (selector, expected) in const [
+      ('div a', <String>[]),
+      ('div li', <String>[]),
+      // Jsoup 的 `>` 只看父元素，不管父元素在不在範圍裡。
+      ('ul > li', ['l2']),
+      ('ul > li a', ['a2', 'a3']),
+      ('div > ul > li > a', ['a3']),
+      ('li + li', <String>[]),
+      ('li + li a', <String>[]),
+      ('ul li:not(.x) h3 a', <String>[]),
+      ('li a', ['a2', 'a3']),
+      ('li > h3 > a, li > a', ['a2', 'a3']),
+      ('h3 + a', ['a3']),
+      ('a + b', ['b2']),
+      ('> a', ['a3']),
+      ('> h3 > a', ['a2']),
+      ('+ a', <String>[]),
+      ('li', ['l2']),
+    ]) {
+      for (final rule in ['@css:$selector', selector]) {
+        expect(
+          AnalyzeByCss(item).getElements(rule).map((e) => e.id),
+          expected,
+          reason: rule,
+        );
+      }
+    }
+    // 問元素本身符不符合時仍看整棵樹。
+    expect(elementMatchesSelectorCompat(item, 'ul > li + li'), isTrue);
+    expect(
+      elementMatchesSelectorCompat(page.querySelector('#a2')!, 'div a'),
+      isTrue,
+    );
+  });
+
+  test('章名先找外層的寫法落空時，接著用後備的寫法', () async {
+    expect(
+      await toc(
+        '<div class="box"><ul>'
+        '<li><a class="tag">最新</a><a class="name" href="/1">第一章</a></li>'
+        '<li><a class="tag">免費</a><a class="name" href="/2">第二章</a></li>'
+        '</ul></div>',
+        {
+          'chapterList': 'tag.li',
+          'chapterName': '.box a@text||.name@text',
+          'chapterUrl': '.name@href',
+        },
+      ),
+      ['第一章|https://site.test/1', '第二章|https://site.test/2'],
+    );
+  });
+
+  test('內容就是一段標籤時，條件也看最外層那個標籤', () {
+    const link = '<a class="t 連結" href="/book/1.html"><b>第一章</b></a>';
+    for (final (selector, expected) in const [
+      ('a[href]', '第一章'),
+      ('a[href^="/book"]', '第一章'),
+      ('a.連結[href*=book]', '第一章'),
+      ('*.t b', '第一章'),
+      ('.連結 > b', '第一章'),
+      ('a[title]', null),
+      ('a[href^="/x"]', null),
+      ('*.x b', null),
+    ]) {
+      for (final rule in [selector, '@css:$selector']) {
+        expect(
+          AnalyzeByCss(link).getString('$rule@text'),
+          expected,
+          reason: rule,
+        );
+      }
+    }
   });
 
   test('網址值裡的冒號、空白和逗號不影響同一個條件裡的大小寫與下一頁', () async {
