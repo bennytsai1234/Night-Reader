@@ -15,23 +15,23 @@ String hideSecrets(String text, Set<String> secrets) {
   var out = text;
   String? comparable;
   for (final form in ordered) {
-    if (form.isEmpty) continue;
-    // 先找原值。相鄰的百分號也可能跟值的前兩字湊成跳脫。
-    if (out.contains(form)) {
-      out = out.replaceAll(form, hiddenSecret);
-      comparable = null;
+    if (form.isEmpty || form.length > out.length) continue;
+    if (!form.contains('%')) {
+      if (out.contains(form)) {
+        out = out.replaceAll(form, hiddenSecret);
+        comparable = null;
+      }
+      continue;
     }
-    if (!form.contains('%')) continue;
-    comparable ??= normalizeSecretEscapes(out);
-    if (identical(out, comparable)) continue;
-    // 對照用的文字和原文等長。只換命中位置，保留其他網址原本的大小寫。
+    if (!out.contains('%')) continue;
+    comparable ??= _normalizeSecretEscapes(out);
     final masked = StringBuffer();
     var from = 0;
-    for (final match in normalizeSecretEscapes(form).allMatches(comparable)) {
+    for (final start in _escapedMatches(out, comparable, form)) {
       masked
-        ..write(out.substring(from, match.start))
+        ..write(out.substring(from, start))
         ..write(hiddenSecret);
-      from = match.end;
+      from = start + form.length;
     }
     if (from == 0) continue;
     out = (masked..write(out.substring(from))).toString();
@@ -40,8 +40,63 @@ String hideSecrets(String text, Set<String> secrets) {
   return out;
 }
 
+/// 值前面的百分號可能和它的頭兩個字湊成另一個跳脫。第一個百分號以前只對
+/// 原文，後面才比等長的跳脫對照文字。原值本身以不完整的跳脫結尾也要遮。
+Iterable<int> _escapedMatches(
+  String text,
+  String comparable,
+  String form,
+) sync* {
+  final escape = form.indexOf('%');
+  final prefix = form.substring(0, escape + 1);
+  final rest = _normalizeSecretEscapes(form.substring(escape));
+  final last = text.length - form.length;
+  var from = 0;
+  while (from <= last) {
+    final start = text.indexOf(prefix, from);
+    if (start < 0 || start > last) return;
+    if (text.startsWith(form, start) ||
+        comparable.startsWith(rest, start + escape)) {
+      yield start;
+      from = start + form.length;
+    } else {
+      from = start + 1;
+    }
+  }
+}
+
+/// 切點落在已知登入值裡時退到開頭，或往後移到結尾。位置照原文算。
+int secretBoundary(
+  String text,
+  int at,
+  Set<String> forms, {
+  required bool toEnd,
+}) {
+  for (var moved = true; moved && at > 0 && at < text.length;) {
+    moved = false;
+    for (final form in forms) {
+      if (form.isEmpty) continue;
+      final from = (at - form.length + 1).clamp(0, text.length);
+      final to = (at + form.length - 1).clamp(0, text.length);
+      final around = text.substring(from, to);
+      final offset = form.contains('%')
+          ? _escapedMatches(
+                  around,
+                  _normalizeSecretEscapes(around),
+                  form,
+                ).firstOrNull ??
+                -1
+          : around.indexOf(form);
+      if (offset < 0) continue;
+      at = from + offset + (toEnd ? form.length : 0);
+      moved = true;
+    }
+  }
+  return at;
+}
+
 /// 只統一網址跳脫裡兩個十六進位數的大小寫，普通文字和切段位置不變。
-String normalizeSecretEscapes(String text) => text.contains('%')
+String _normalizeSecretEscapes(String text) => text.contains('%')
     ? text.replaceAllMapped(_lowerEscape, (match) => match[0]!.toUpperCase())
     : text;
 

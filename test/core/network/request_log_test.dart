@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -5,6 +6,7 @@ import 'package:fast_gbk/fast_gbk.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/network/interceptors/lenient_cookie_manager.dart';
 import 'package:night_reader/core/network/request_log.dart';
+import 'package:night_reader/core/network/secret_text.dart';
 
 Response<dynamic> _response(String url, int status, Object? data) =>
     Response<dynamic>(
@@ -71,6 +73,81 @@ void main() {
 
     // 跨過截字處的秘密兩半都不留（#529 第 47 條）：先遮再截。
     group('秘密先遮再截', () {
+      test('POST 的值本身含分隔符號，不留下截掉的半段', () async {
+        for (final delimiter in [',', '&', ' ']) {
+          final secret = 'FAKEFIRST${delimiter}FAKELAST';
+          final log = RequestLog(
+            responsePreview: RequestLog.diagnosisPreview,
+            secrets: {secret},
+          );
+          await log.run(() async {
+            recordRequestUrl(
+              'POST',
+              Uri.parse('https://site.example/s'),
+              body: {'login': '${'z' * 1980}$secret'},
+            );
+          });
+          expect(log.lines.single, contains(hiddenSecret));
+          expect(log.lines.single, isNot(contains('FAKEFIRST')));
+        }
+      });
+
+      test('換行與連續空格在排成一行前就遮，整頁原文還能解析', () async {
+        const secret = 'fake-first  \nfake-last';
+        final log = RequestLog(
+          responsePreview: 160,
+          secrets: {secret},
+          keepPages: true,
+        );
+        await log.run(() async {
+          const url = 'https://site.example/s';
+          recordRequestUrl('POST', Uri.parse(url), body: 'name=$secret');
+          recordResponse(_response(url, 200, '回覆 $secret'));
+        });
+        expect(log.lines, everyElement(contains(hiddenSecret)));
+        expect(log.lines, everyElement(isNot(contains('fake-first'))));
+        expect(log.pages.last.body, '回覆 $secret');
+      });
+
+      test('位元組回應解碼到一半的長值，在預覽也不留開頭', () async {
+        final secret = 'fake-first${'a' * 700}fake-last';
+        final log = RequestLog(
+          responsePreview: RequestLog.diagnosisPreview,
+          secrets: {secret},
+        );
+        await log.run(() async {
+          for (final tail in ['', 'z' * 4000]) {
+            recordResponse(
+              _response(
+                'https://site.example/s',
+                200,
+                utf8.encode('ok $secret$tail'),
+              ),
+            );
+          }
+        });
+        expect(log.lines, hasLength(2));
+        expect(log.lines, everyElement(contains('ok $hiddenSecret')));
+        expect(log.lines, everyElement(isNot(contains('fake-first'))));
+      });
+
+      test('網頁屬性值先遮再縮短，完整頁仍可讀取', () async {
+        final secret = 'fake-start${'a' * 44}fake-end';
+        final html = '<a href="${'x' * 89}$secret">下一頁</a>';
+        final log = RequestLog(
+          responsePreview: 160,
+          digestPages: true,
+          keepPages: true,
+          secrets: {secret},
+        );
+        await log.run(() async {
+          recordResponse(_response('https://site.example/s', 200, html));
+        });
+        expect(log.lines.single, contains(hiddenSecret));
+        expect(log.lines.single, isNot(contains('fake-start')));
+        expect(log.pages.single.body, html);
+      });
+
       const left = 'LEFTq7Wk';
       const right = 'RIGHTz3Pm';
       const secrets = {'$left$right'};

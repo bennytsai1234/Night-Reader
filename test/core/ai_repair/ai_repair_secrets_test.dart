@@ -42,11 +42,15 @@ void main() {
   });
 
   test('緊貼百分號或十六進位字母的原值仍然遮住', () {
-    const secret = 'abFake%a';
-    const text = '%${secret}f';
-    expect(redactAiRepairSecrets(text, {secret}), '%${aiRepairRedacted}f');
-    final slice = aiRepairSlice(text, 3, 6, {secret});
-    expect(slice, (text: aiRepairRedacted, start: 1, end: 9));
+    for (final (secret, echo) in [
+      ('abFake%a', 'abFake%a'),
+      ('abFake/值', 'abFake%2f%e5%80%bc'),
+    ]) {
+      final text = '%${echo}f';
+      expect(redactAiRepairSecrets(text, {secret}), '%${aiRepairRedacted}f');
+      final slice = aiRepairSlice(text, 3, 6, {secret});
+      expect(slice, (text: aiRepairRedacted, start: 1, end: echo.length + 1));
+    }
   });
 
   test('規則算出的標頭，Cookie 要分開遮，保留一般標頭', () async {
