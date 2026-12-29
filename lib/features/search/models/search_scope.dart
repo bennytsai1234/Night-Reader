@@ -74,11 +74,34 @@ class SearchScope {
     save();
   }
 
-  /// 照書源管理的先後（[BookSourceDao.getEnabled]）；範圍只從裡面篩，不再重排。
-  static Future<List<BookSource>> _searchable(BookSourceDao dao) async => [
-    for (final source in await dao.getEnabled())
-      if (source.isSearchEnabledByRuntime) source,
-  ];
+  /// 一次讀幾個完整書源。
+  static const int _readSize = 24;
+
+  /// 照書源管理的先後（[BookSourceDao.getAllPart]）；範圍只從裡面篩，不再重排。
+  static Future<List<BookSource>> _searchable(BookSourceDao dao) =>
+      readFull(dao, wanted: (part) => part.isSearchEnabledByRuntime);
+
+  /// 照書源管理的先後讀出 [wanted] 的完整書源。
+  ///
+  /// 完整的書源帶著整份規則，幾百個一次解析會讓畫面停住好幾格（按下搜尋時
+  /// 正在收鍵盤、換成結果）：先讀不含規則的那幾欄挑出要哪些，再分批讀。
+  static Future<List<BookSource>> readFull(
+    BookSourceDao dao, {
+    required bool Function(BookSource part) wanted,
+  }) async {
+    final urls = [
+      for (final part in await dao.getAllPart())
+        if (wanted(part)) part.bookSourceUrl,
+    ];
+    return [
+      for (var start = 0; start < urls.length; start += _readSize)
+        // 讀的途中被改掉的（停用、標了失效）以讀到的為準。
+        for (final source in await dao.getByUrls(
+          urls.skip(start).take(_readSize),
+        ))
+          if (wanted(source)) source,
+    ];
+  }
 
   /// 取得搜尋範圍內的書源列表 (對標 getBookSourceParts)
   Future<List<BookSource>> getBookSources() async {

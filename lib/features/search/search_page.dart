@@ -37,6 +37,8 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/features/source_manager/source_manager_page.dart';
 
 import 'ai_find/ai_find_page.dart';
+import 'widgets/kept_rows.dart';
+import 'widgets/later_row.dart';
 import 'widgets/search_app_bar.dart';
 import 'widgets/search_history_view.dart';
 import 'widgets/search_result_item.dart';
@@ -185,6 +187,12 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
   /// 改成淡入，不在一幀內冒出來。順序固定後新建的列是捲進來的，不播。
   bool _fadeUnseenRows = false;
 
+  /// 沒變的結果列不跟著清單重建；新的一次搜尋清空。
+  KeptRows _rows = KeptRows();
+
+  /// 一批新的結果淡入時分幾格建：頭幾格還全透明。
+  final RowBatch _arriving = RowBatch(first: 3, perFrame: 3);
+
   /// 畫面上的結果列；結果有變時先記下位置，重排後各自從舊位置滑過去。
   final _ResultMoves _moves = _ResultMoves();
 
@@ -284,11 +292,17 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
   void _trackArrivals() {
     // 新一輪搜尋開始時會先清空結果。不看「是否搜尋中」：最後一批結果可能和
     // 搜尋完成在同一幀到，那一批也要淡入。
-    if (_shownResults.isEmpty) _knownResultKeys.clear();
+    if (_shownResults.isEmpty) {
+      _knownResultKeys.clear();
+      _rows = KeptRows();
+    }
     final animate = _arrivalsPrimed;
     _arrivalsPrimed = true;
     _fadeUnseenRows = animate && !_provider.resultOrderHeld;
     _moves.rememberPositions();
+    if (_fadeUnseenRows && !MediaQuery.disableAnimationsOf(context)) {
+      _arriving.begin();
+    }
     var arrived = false;
     for (final book in _shownResults) {
       final key = _resultKey(book);
@@ -1044,6 +1058,7 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
       _ResultPanels(buildPanels: _buildPanels, select: _panelStateHeld),
     ];
     final padding = _bodyPadding;
+    final rowHeight = SearchResultItem.heightOf(context);
     // 重排時同一本書的列（連同它的狀態與畫面上的位置）跟著書走，才能從
     // 原本的位置滑到新位置。
     final indexByKey = <String, int>{
@@ -1115,34 +1130,52 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
           final startsTier =
               tier != null &&
               (index == 0 || tier != p.relevanceTierOf(results[index - 1]));
-          return _ResultEntrance(
-            // 以書名＋作者當 key，「展開來源」等列內狀態才會跟著那本書，不會
-            // 留在原本的位置。
-            key: ValueKey(key),
-            motion: _motion,
-            animate: _arrivingResultKeys.contains(key) || _fadeUnseenRows,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (startsTier)
-                  _RelevanceTierHeader(tier: tier, first: index == 0)
-                else if (index > 0)
-                  const InsetSeparator(indent: ExploreBookItem.textIndent),
-                // 只有書卡滑動；段名與分隔線屬於清單的位置，照新版面。
-                _ResultMove(
-                  key: const ValueKey('book'),
-                  moves: _moves,
-                  motion: _motion,
-                  child: SearchResultItem(
-                    result: _aggregated(book),
-                    covers: p.covers,
-                    onOpen: (cover) => p.rememberOpenedCard(book, shown: cover),
-                    onLongPress: (rect) => _showBookMenu(book, rect),
-                    isInBookshelf: p.isInBookshelf(book),
+          final inShelf = p.isInBookshelf(book);
+          return _rows.of(
+            key,
+            (
+              identityHashCode(book),
+              book.origins.length,
+              startsTier ? tier : null,
+              index == 0,
+              inShelf,
+              rowHeight,
+            ),
+            () => _ResultEntrance(
+              // 以書名＋作者當 key，「展開來源」等列內狀態才會跟著那本書，不會
+              // 留在原本的位置。
+              key: ValueKey(key),
+              motion: _motion,
+              animate: () =>
+                  _arrivingResultKeys.contains(key) || _fadeUnseenRows,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (startsTier)
+                    _RelevanceTierHeader(tier: tier, first: index == 0)
+                  else if (index > 0)
+                    const InsetSeparator(indent: ExploreBookItem.textIndent),
+                  LaterRow(
+                    key: const ValueKey('book'),
+                    batch: _arriving,
+                    height: rowHeight,
+                    // 只有書卡滑動；段名與分隔線屬於清單的位置，照新版面。
+                    child: _ResultMove(
+                      moves: _moves,
+                      motion: _motion,
+                      child: SearchResultItem(
+                        result: _aggregated(book),
+                        covers: p.covers,
+                        onOpen: (cover) =>
+                            p.rememberOpenedCard(book, shown: cover),
+                        onLongPress: (rect) => _showBookMenu(book, rect),
+                        isInBookshelf: inShelf,
+                      ),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           );
         },
@@ -1241,7 +1274,6 @@ class _FadeSwap extends StatelessWidget {
 /// 哪裡無關。只是畫的位置平移，不改版面。
 class _ResultMove extends StatefulWidget {
   const _ResultMove({
-    super.key,
     required this.moves,
     required this.motion,
     required this.child,
@@ -1483,7 +1515,9 @@ class _ResultEntrance extends StatefulWidget {
   });
 
   final _ResultMotion motion;
-  final bool animate;
+
+  /// 這一列第一次建出來時問一次。
+  final bool Function() animate;
   final Widget child;
 
   @override
@@ -1498,7 +1532,7 @@ class _ResultEntranceState extends State<_ResultEntrance>
   @override
   void initState() {
     super.initState();
-    if (!widget.animate) return;
+    if (!widget.animate()) return;
     final controller = AnimationController(
       vsync: this,
       duration: AppMotion.fade,

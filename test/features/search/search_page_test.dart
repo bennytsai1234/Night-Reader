@@ -747,6 +747,57 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('一批結果進來時一格只建三張書卡，位置一開始就是最後的位置', (tester) async {
+    final provider = await searchPage(tester);
+    provider.onSearchStart();
+    await tester.pump();
+    final cards = find.byType(SearchResultItem, skipOffstage: false);
+    provider.onSearchSuccess([for (var i = 0; i < 40; i++) book('書$i')]);
+    var built = 0;
+    double? second;
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+      final now = cards.evaluate().length;
+      expect(now - built, lessThanOrEqualTo(3));
+      built = now;
+      if (i == 0) second = tester.getTopLeft(find.text('書1')).dy;
+    }
+    expect(built, greaterThan(6));
+    final placed = {
+      for (var i = 0; i < 5; i++) i: tester.getTopLeft(find.text('書$i')).dy,
+    };
+    expect(placed[1], second);
+    // 佔位和真的書卡一樣高。
+    expect(
+      tester.getSize(cards.first).height,
+      moreOrLessEquals(
+        SearchResultItem.heightOf(tester.element(cards.first)),
+        epsilon: 0.5,
+      ),
+    );
+    provider.onSearchFinish(isEmpty: false);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('又到一批結果時，畫面上沒變的書卡不重建', (tester) async {
+    final provider = await searchPage(tester);
+    provider.onSearchStart();
+    final shown = [book('甲書'), book('乙書')];
+    provider.onSearchSuccess(shown);
+    await tester.pumpAndSettle();
+    List<Widget> cards() => [
+      for (final card in find.byType(SearchResultItem).evaluate()) card.widget,
+    ];
+    final before = cards();
+    provider.onSearchSuccess([...shown, book('丙書')]);
+    await tester.pumpAndSettle();
+    expect(cards().take(2), before);
+    expect(cards(), hasLength(3));
+    provider.onSearchFinish(isEmpty: false);
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('送出搜尋後收起輸入焦點不會再重建整頁', (tester) async {
     late _IdleSearchProvider provider;
     await tester.runAsync(() async {
@@ -1411,13 +1462,18 @@ void main() {
       matching: find.byType(GroupedRow, skipOffstage: false),
       skipOffstage: false,
     );
-    // 第一格面板還在畫面外，書源列留到看得到的下一格。
+    // 第一格面板還在畫面外，書源列從看得到的下一格起一格補三列。
     final hidden = rows.evaluate().length;
-    await tester.pump(const Duration(milliseconds: 8));
-    final firstShown = rows.evaluate().length;
-    expect(firstShown, greaterThan(hidden + 3));
+    var built = hidden;
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+      final now = rows.evaluate().length;
+      expect(now - built, lessThanOrEqualTo(3));
+      built = now;
+    }
+    expect(built, greaterThan(hidden + 6));
     await tester.pumpAndSettle();
-    expect(rows.evaluate().length, firstShown);
+    expect(rows.evaluate().length, built);
 
     // 改一個和書源無關的篩選，書源列不重建。
     List<Widget> sourceRows() => [

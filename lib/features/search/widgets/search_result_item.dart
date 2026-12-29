@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
@@ -40,6 +42,24 @@ class SearchResultItem extends StatefulWidget {
     this.onLongPress,
     this.isInBookshelf = false,
   });
+
+  static final TextStyle _nameStyle = AppTextStyles.bodyBase.copyWith(
+    height: 1.3,
+    fontWeight: FontWeight.w600,
+  );
+  static final TextStyle _secondaryStyle = AppTextStyles.bodySm.copyWith(
+    height: 1.35,
+  );
+  static const double _lineGap = 2;
+
+  /// 一列多高：書名、作者、章節各一行，矮於封面時照封面。還沒建時佔位用。
+  static double heightOf(BuildContext context) {
+    final scaler = MediaQuery.textScalerOf(context);
+    double line(TextStyle style) =>
+        scaler.scale(style.fontSize!) * style.height!;
+    final text = line(_nameStyle) + (line(_secondaryStyle) + _lineGap) * 2;
+    return math.max(text, ExploreBookItem.coverHeight) + AppSpacing.md * 2;
+  }
 
   @override
   State<SearchResultItem> createState() => _SearchResultItemState();
@@ -176,8 +196,7 @@ class _SearchResultItemState extends State<SearchResultItem> {
       wordCount: book.wordCount,
       ui: context.ui,
     );
-    final secondaryStyle = AppTextStyles.bodySm.copyWith(
-      height: 1.35,
+    final secondaryStyle = SearchResultItem._secondaryStyle.copyWith(
       color: secondary,
     );
     return Padding(
@@ -232,10 +251,8 @@ class _SearchResultItemState extends State<SearchResultItem> {
                             context.zh(book.name),
                             translate: false,
                             maxLines: 1,
-                            style: AppTextStyles.bodyBase.copyWith(
-                              height: 1.3,
+                            style: SearchResultItem._nameStyle.copyWith(
                               color: scheme.onSurface,
-                              fontWeight: FontWeight.w600,
                             ),
                           ),
                         ),
@@ -247,7 +264,7 @@ class _SearchResultItemState extends State<SearchResultItem> {
                       ?badge,
                     ],
                   ),
-                  const SizedBox(height: 2),
+                  const SizedBox(height: SearchResultItem._lineGap),
                   DragOverflowText(
                     child: UiText(
                       metadata,
@@ -256,7 +273,7 @@ class _SearchResultItemState extends State<SearchResultItem> {
                       style: secondaryStyle,
                     ),
                   ),
-                  const SizedBox(height: 2),
+                  const SizedBox(height: SearchResultItem._lineGap),
                   DragOverflowText(
                     child: UiText(
                       latestChapterLine(

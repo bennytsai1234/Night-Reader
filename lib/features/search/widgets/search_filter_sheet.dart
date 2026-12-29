@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 import '../search_provider.dart';
 import 'hidden_first_frame.dart';
 import 'kept_rows.dart';
+import 'later_row.dart';
 
 /// 搜尋結果的篩選面板。
 void showSearchFilterSheet(BuildContext context) {
@@ -165,21 +166,25 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet>
   }) => _rows.of(
     source,
     (index, count, checked, primary),
-    () => GroupedSliceItem(
-      index: index,
-      count: count,
-      child: Semantics(
-        checked: checked,
-        child: GroupedRow(
-          translateTitle: false,
-          title: source,
-          showChevron: false,
-          onTap: () => _provider.toggleSourceFilter(source),
-          trailing: SizedBox(
-            width: 22,
-            child: checked
-                ? Icon(Icons.check_rounded, size: 22, color: primary)
-                : null,
+    () => LaterRow(
+      batch: openingRows,
+      height: AppGrouped.rowMinHeight,
+      child: GroupedSliceItem(
+        index: index,
+        count: count,
+        child: Semantics(
+          checked: checked,
+          child: GroupedRow(
+            translateTitle: false,
+            title: source,
+            showChevron: false,
+            onTap: () => _provider.toggleSourceFilter(source),
+            trailing: SizedBox(
+              width: 22,
+              child: checked
+                  ? Icon(Icons.check_rounded, size: 22, color: primary)
+                  : null,
+            ),
           ),
         ),
       ),

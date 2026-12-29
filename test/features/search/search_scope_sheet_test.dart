@@ -23,7 +23,7 @@ class _HeldSourceDao extends Fake implements BookSourceDao {
   final Completer<List<BookSource>> load = Completer();
 
   @override
-  Future<List<BookSource>> getAll() => load.future;
+  Future<List<BookSource>> getAllPart() => load.future;
 }
 
 void main() {
@@ -150,9 +150,16 @@ void main() {
     await tester.tap(find.text('開'));
     await tester.pump();
     final hidden = rows.evaluate().length;
-    await tester.pump(const Duration(milliseconds: 8));
+    // 看得到之後一格補三列，不把一整頁的列擠在同一格。
+    var built = hidden;
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+      final now = rows.evaluate().length;
+      expect(now - built, lessThanOrEqualTo(3));
+      built = now;
+    }
     final before = [for (final row in rows.evaluate()) row.widget];
-    expect(hidden, lessThan(before.length));
+    expect(before.length, greaterThan(hidden + 6));
 
     dao.load.complete([]);
     await tester.pump(const Duration(milliseconds: 8));
@@ -183,13 +190,23 @@ void main() {
       theme: buildAppTheme(AppStyle.paper, Brightness.light),
     );
     await tester.tap(find.text('開'));
-    await tester.pumpAndSettle();
     final sources = find.byType(GroupedCheckRow, skipOffstage: false);
+    for (var i = 0; i < 40; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+    }
     expect(sources, findsNothing);
     await tester.pump(const Duration(milliseconds: 400));
-    await tester.pump();
+    // 備著的那一頁也是一格三列。
+    var built = sources.evaluate().length;
+    expect(built, lessThanOrEqualTo(3));
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+      final now = sources.evaluate().length;
+      expect(now - built, lessThanOrEqualTo(3));
+      built = now;
+    }
     final prepared = sources.evaluate().toList();
-    expect(prepared, isNotEmpty);
+    expect(prepared.length, greaterThan(6));
     // 備著的那一頁看不到、點不到，讀螢幕軟體也不念。
     expect(find.text('書源0'), findsNothing);
     expect(find.bySemanticsLabel(RegExp('書源0')), findsNothing);

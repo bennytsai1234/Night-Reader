@@ -20,6 +20,7 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton_switcher.dart';
 import '../models/search_scope.dart';
 import 'hidden_first_frame.dart';
 import 'kept_rows.dart';
+import 'later_row.dart';
 
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
@@ -103,7 +104,9 @@ class _SearchScopeSheetState extends State<SearchScopeSheet>
   void _scheduleSpare() {
     _spareTimer?.cancel();
     _spareTimer = Timer(_restBeforeSpare, () {
-      if (!_sourcesLoading) setState(() => _spareReady = true);
+      if (_sourcesLoading) return;
+      openingRows.begin();
+      setState(() => _spareReady = true);
     });
   }
 
@@ -136,7 +139,8 @@ class _SearchScopeSheetState extends State<SearchScopeSheet>
     }
     try {
       final dao = getIt<BookSourceDao>();
-      final sources = (await dao.getAll())
+      // 這裡只用到名稱、網址與能不能搜，不必把每個書源的規則整份讀出來。
+      final sources = (await dao.getAllPart())
           .where((source) => source.isSearchEnabledByRuntime)
           .toList();
       if (!mounted) return;
@@ -311,25 +315,29 @@ class _SearchScopeSheetState extends State<SearchScopeSheet>
         return _groupRows.of(
           group,
           (index, count, isSelected, primary),
-          () => GroupedSliceItem(
-            index: index,
-            count: count,
-            child: Semantics(
-              checked: isSelected,
-              child: GroupedRow(
-                translateTitle: false,
-                title: group,
-                showChevron: false,
-                onTap: () => setState(() {
-                  if (!_selectedGroups.remove(group)) {
-                    _selectedGroups.add(group);
-                  }
-                }),
-                trailing: SizedBox(
-                  width: 22,
-                  child: isSelected
-                      ? Icon(Icons.check_rounded, size: 22, color: primary)
-                      : null,
+          () => LaterRow(
+            batch: openingRows,
+            height: AppGrouped.rowMinHeight,
+            child: GroupedSliceItem(
+              index: index,
+              count: count,
+              child: Semantics(
+                checked: isSelected,
+                child: GroupedRow(
+                  translateTitle: false,
+                  title: group,
+                  showChevron: false,
+                  onTap: () => setState(() {
+                    if (!_selectedGroups.remove(group)) {
+                      _selectedGroups.add(group);
+                    }
+                  }),
+                  trailing: SizedBox(
+                    width: 22,
+                    child: isSelected
+                        ? Icon(Icons.check_rounded, size: 22, color: primary)
+                        : null,
+                  ),
                 ),
               ),
             ),
@@ -399,15 +407,19 @@ class _SearchScopeSheetState extends State<SearchScopeSheet>
         return _sourceRows.of(
           source.bookSourceUrl,
           (index, count, selected),
-          () => GroupedSliceItem(
-            index: index,
-            count: count,
-            child: GroupedCheckRow(
-              translate: false,
-              title: source.bookSourceName,
-              subtitle: source.bookSourceUrl,
-              selected: selected,
-              onTap: () => setState(() => _selectedSource = source),
+          () => LaterRow(
+            batch: openingRows,
+            height: AppGrouped.rowTallMinHeight,
+            child: GroupedSliceItem(
+              index: index,
+              count: count,
+              child: GroupedCheckRow(
+                translate: false,
+                title: source.bookSourceName,
+                subtitle: source.bookSourceUrl,
+                selected: selected,
+                onTap: () => setState(() => _selectedSource = source),
+              ),
             ),
           ),
         );
