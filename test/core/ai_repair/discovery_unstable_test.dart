@@ -155,8 +155,7 @@ String _giveUp(String why) =>
     jsonEncode({'action': 'give_up', 'why': why, 'reason': '看到的證據'});
 
 /// 讀者真的用得到的部分都正常、只有發現頁時好時壞：不算「網站不穩定」。
-/// 校驗用真的 [SourceChecker]：它把發現頁逾時也標成「校驗超時」，壞在哪一段
-/// 只寫在它的紀錄裡，那份紀錄改了寫法這裡會先發現。
+/// 校驗用真的 [SourceChecker]。
 void main() {
   late List<BookSource> applied;
   late List<List<AiMessage>> asked;
@@ -220,12 +219,12 @@ void main() {
     expectOnlyDiscovery(s);
   });
 
-  test('整批剛校驗過、書源上已經標了校驗超時：照那次壞在哪一段看', () async {
+  test('整批剛校驗過、只有發現頁連不上：照那次的結果看', () async {
     final site = _Site(exploreFails: {1});
     final source = _source();
     final prior = (await site.check(source))!;
     final marked = BookSource.fromJson(prior.updatedSourceJson);
-    expect(marked.runtimeHealth.label, timeoutSourceGroupTag);
+    expect(marked.runtimeHealth.label, discoveryBrokenSourceGroupTag);
 
     final s = session(
       site,
@@ -315,7 +314,7 @@ void main() {
       BookSource.fromJson(result.updatedSourceJson).runtimeHealth.category,
       SourceHealthCategory.upstreamUnstable,
     );
-    expect(discoveryOnlyVerdict(result).discoveryDown, isFalse);
+    expect(onlyDiscoveryDown(result), isFalse);
   });
 
   test('AI 把只有發現頁的問題說成網站不穩定：先問它一次', () async {

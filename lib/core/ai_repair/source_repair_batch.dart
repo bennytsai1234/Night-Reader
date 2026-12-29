@@ -530,14 +530,6 @@ class SourceRepairBatch extends ChangeNotifier {
   /// 照校驗的結論決定這個書源送不送 AI；送的話 [RepairItem.detail] 是壞在
   /// 哪裡。
   void _judge(RepairItem item, SourceRuntimeHealth health, String message) {
-    // 只有發現頁連不上：照發現失效看，搬家或借用規則時才知道原本能搜能讀。
-    if (discoveryOnlyVerdict(item.priorCheck?.result) case (
-      :final result?,
-      discoveryDown: true,
-    )) {
-      health = BookSource.fromJson(result.updatedSourceJson).runtimeHealth;
-      message = result.message;
-    }
     item.before = health.category;
     final source = item.source;
     if (health.category == SourceHealthCategory.healthy) {
@@ -715,27 +707,19 @@ class SourceRepairBatch extends ChangeNotifier {
       );
       final secrets = await aiRepairSecretsOf(item.source);
       if (_halting) return false;
-      final (result: checked, :discoveryDown) = discoveryOnlyVerdict(
-        await BaseSource.inDraftVariables(
-          draft,
-          () => SourceNetPolicy.run(
-            trialPolicyFor(item.source),
-            () => withAiRepairSecrets(
-              secrets,
-              () => _check(candidate, _cancelToken),
-            ),
+      final checked = await BaseSource.inDraftVariables(
+        draft,
+        () => SourceNetPolicy.run(
+          trialPolicyFor(item.source),
+          () => withAiRepairSecrets(
+            secrets,
+            () => _check(candidate, _cancelToken),
           ),
         ),
       );
       if (_halting ||
           checked == null ||
-          !usableFix(
-            checked,
-            item.source,
-            candidate,
-            before: item.before,
-            discoveryDown: discoveryDown,
-          )) {
+          !usableFix(checked, item.source, candidate, before: item.before)) {
         return false;
       }
       final saved = BookSource.fromJson(checked.updatedSourceJson);

@@ -66,6 +66,15 @@ class SourceCheckIsolateResult {
   /// `SourceCheckDiagnostics`。
   final List<String> diagnostics;
 
+  /// 這次校驗的發現那一段，網站沒有好好回內容：逾時、連不上、回錯誤、被擋
+  /// 或網域查不到（[CheckIssue.discoveryUnreachable]）。發現規則抓不到東西、
+  /// 書源程式超過上限、要登入或要驗證都是 false；還沒看到發現就停下的（搜尋
+  /// 到正文已經隔離）也是。
+  ///
+  /// 只說發現那一段，不代表搜尋與閱讀正常：那要看書源的狀態標記。其中逾時、
+  /// 斷線再校驗一次可能就好；被擋、網域查不到多半不會。
+  final bool discoveryUnreachable;
+
   const SourceCheckIsolateResult({
     required this.stage,
     required this.message,
@@ -73,6 +82,7 @@ class SourceCheckIsolateResult {
     required this.updatedSourceJson,
     required this.logs,
     this.diagnostics = const [],
+    this.discoveryUnreachable = false,
   });
 
   Map<String, dynamic> toMap() => {
@@ -82,6 +92,7 @@ class SourceCheckIsolateResult {
     'updatedSourceJson': updatedSourceJson,
     'logs': logs,
     'diagnostics': diagnostics,
+    'discoveryUnreachable': discoveryUnreachable,
   };
 
   factory SourceCheckIsolateResult.fromMap(Map<String, dynamic> map) =>
@@ -94,6 +105,7 @@ class SourceCheckIsolateResult {
         ),
         logs: List<String>.from(map['logs'] as List),
         diagnostics: List<String>.from(map['diagnostics'] as List),
+        discoveryUnreachable: map['discoveryUnreachable'] as bool,
       );
 }
 

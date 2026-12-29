@@ -89,7 +89,7 @@ class AiRepairJob {
   String? _beforeUnreachable;
   String? _markedUnreachable;
 
-  /// 開場的校驗只有發現頁連不上（[discoveryOnlyVerdict]）。
+  /// 開場的校驗只有發現頁連不上（[onlyDiscoveryDown]）。
   bool _beforeDiscoveryDown = false;
 
   /// 原本的規則這次校驗過，搜尋到正文都正常（[readsFine]）。
@@ -567,7 +567,7 @@ class AiRepairSession extends ChangeNotifier {
     final checkWatch = Stopwatch()..start();
     final prior = _priorCheck;
     _priorCheck = null;
-    final (checked, :broken, :discoveryDown) = prior != null
+    final (checked, :broken) = prior != null
         ? _judged(prior.result, isOriginal: true)
         : await _checkOnce(original, isOriginal: true);
     if (_halting) return;
@@ -580,7 +580,7 @@ class AiRepairSession extends ChangeNotifier {
     // 超過時間也算校驗超時；背景環境自己出錯不是網站的事，不算。
     job
       .._before = before?.category
-      .._beforeDiscoveryDown = discoveryDown
+      .._beforeDiscoveryDown = onlyDiscoveryDown(checked)
       .._originalReads = checked != null && readsFine(checked)
       .._markedUnreachable = _unreachable(original.runtimeHealth.label)
       .._beforeUnreachable = job._originalUnreachable;
@@ -805,19 +805,11 @@ class AiRepairSession extends ChangeNotifier {
     final checkWatch = Stopwatch()..start();
     final unchanged =
         job.create == null && changedParts(job.original, candidate).isEmpty;
-    var (checked, :broken, :discoveryDown) = await _checkOnce(
-      candidate,
-      isOriginal: unchanged,
-    );
+    var (checked, :broken) = await _checkOnce(candidate, isOriginal: unchanged);
     if (_halting) return null;
-    bool usable(SourceCheckIsolateResult? result) => usableFix(
-      result,
-      job.original,
-      candidate,
-      before: job._before,
-      discoveryDown: discoveryDown,
-    );
-    if (probeSucceeded && (!usable(checked) || discoveryDown)) {
+    bool usable(SourceCheckIsolateResult? result) =>
+        usableFix(result, job.original, candidate, before: job._before);
+    if (probeSucceeded && (!usable(checked) || onlyDiscoveryDown(checked))) {
       final firstText = _checkText(checked, broken: broken);
       step.detail = '$firstText；稍後再校驗一次…';
       log
@@ -833,10 +825,7 @@ class AiRepairSession extends ChangeNotifier {
       ]);
       if (_halting) return null;
       checkWatch.reset();
-      (checked, :broken, :discoveryDown) = await _checkOnce(
-        candidate,
-        isOriginal: unchanged,
-      );
+      (checked, :broken) = await _checkOnce(candidate, isOriginal: unchanged);
       if (_halting) return null;
     }
     final checkText = _checkText(checked, broken: broken);
@@ -861,11 +850,8 @@ class AiRepairSession extends ChangeNotifier {
     if (checked == null || !usable(checked)) {
       _finish(step, checkText, failed: true);
       if (!last) {
-        final discovery = discoveryDown
-            ? null
-            : discoveryNote(checked, job.original, candidate);
         return aiRepairCheckReply(checkText, [
-          ?discovery,
+          ?discoveryNote(checked, job.original, candidate),
           ...?checked?.diagnostics,
         ]);
       }
@@ -876,7 +862,8 @@ class AiRepairSession extends ChangeNotifier {
     // 能用（網站不穩定＝修不好，使用者 2026-11-16），不存回去當成沒問題。
     // 書源上留著的標記看不出是哪一段：這次連不上的只有發現頁時，上一次的
     // 也當成它，除非這次修復裡搜尋到正文也連不上過。
-    final onlyDiscovery = job._beforeDiscoveryDown || discoveryDown;
+    final downNow = onlyDiscoveryDown(checked);
+    final onlyDiscovery = job._beforeDiscoveryDown || downNow;
     if (job._beforeUnreachable ??
             (onlyDiscovery ? job._originalUnreachable : job._markedUnreachable)
         case final before? when unchanged) {
@@ -898,7 +885,7 @@ class AiRepairSession extends ChangeNotifier {
       _fail(
         job,
         'AI：${aiGiveUpLabels[aiDiscoveryUnstable]}。規則沒有要改的，'
-        '${discoveryDown ? '這次' : '原本的'}校驗只有發現頁連不上、回錯誤或太慢',
+        '${downNow ? '這次' : '原本的'}校驗只有發現頁連不上、回錯誤或太慢',
       );
       return null;
     }
@@ -1139,8 +1126,7 @@ class AiRepairSession extends ChangeNotifier {
   }
 
   /// 校驗一次。背景環境自己出錯（[spawnSourceCheck] 記過了）和逾時一樣沒有
-  /// 結果，修復照樣往下走；`broken` 讓紀錄與結論不把它當成網站逾時。只有發現
-  /// 頁連不上的改記成發現失效，`discoveryDown` 是 true（[_judged]）。
+  /// 結果，修復照樣往下走；`broken` 讓紀錄與結論不把它當成網站逾時。
   /// [isOriginal] 是規則和原本的一樣。
   Future<_Checked> _checkOnce(
     BookSource source, {
@@ -1152,17 +1138,16 @@ class AiRepairSession extends ChangeNotifier {
       );
       return _judged(result, isOriginal: isOriginal);
     } on SourceCheckBroken {
-      return (null, broken: true, discoveryDown: false);
+      return (null, broken: true);
     }
   }
 
-  /// 一次校驗的結果（[discoveryOnlyVerdict]），記下它看到的事。
+  /// 一次校驗的結果，記下它看到的事。
   _Checked _judged(
-    SourceCheckIsolateResult? checked, {
+    SourceCheckIsolateResult? result, {
     required bool isOriginal,
   }) {
-    final (:result, :discoveryDown) = discoveryOnlyVerdict(checked);
-    if (discoveryDown) job._sawDiscoveryDown = true;
+    if (onlyDiscoveryDown(result)) job._sawDiscoveryDown = true;
     if (result == null || !readsFine(result)) job._sawReadingFail = true;
     if (isOriginal) {
       // 整個校驗超過時間沒有結果，也算校驗超時。
@@ -1172,7 +1157,7 @@ class AiRepairSession extends ChangeNotifier {
               BookSource.fromJson(result.updatedSourceJson).runtimeHealth.label,
             );
     }
-    return (result, broken: false, discoveryDown: discoveryDown);
+    return (result, broken: false);
   }
 
   /// 網站沒回內容的那兩個標記（連不上或回錯誤、超過時間），其他是 null。
@@ -1229,11 +1214,7 @@ class AiRepairSession extends ChangeNotifier {
 }
 
 /// 一次校驗的結果（[AiRepairSession._checkOnce]）。
-typedef _Checked = (
-  SourceCheckIsolateResult?, {
-  bool broken,
-  bool discoveryDown,
-});
+typedef _Checked = (SourceCheckIsolateResult?, {bool broken});
 
 /// 修復流程給 AI 對話的事（[RepairAgentHost]）：轉給 [AiRepairSession] 的
 /// 私有成員，修復頁看不到。

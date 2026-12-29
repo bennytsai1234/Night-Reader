@@ -1868,4 +1868,159 @@ void main() {
       expect(result.logs.join('\n'), isNot(contains('改寫書源類型')));
     });
   });
+
+  group('發現頁連不上', () {
+    IsolateCheckConfig config({bool search = true}) => IsolateCheckConfig(
+      keyword: '我的',
+      timeoutSeconds: 5,
+      checkSearch: search,
+      checkDiscovery: true,
+      checkInfo: true,
+      checkCategory: true,
+      checkContent: true,
+    );
+    BookSource source({String? searchUrl = '/search?q={{key}}'}) => BookSource(
+      bookSourceUrl: 'https://site.example',
+      bookSourceName: '測試書源',
+      searchUrl: searchUrl,
+      exploreUrl: '最新::/list/{{page}}',
+    );
+    DioException status(int code) {
+      final request = RequestOptions(path: 'https://site.example/list/1');
+      return DioException.badResponse(
+        statusCode: code,
+        requestOptions: request,
+        response: Response<dynamic>(requestOptions: request, statusCode: code),
+      );
+    }
+
+    final down = <String, Object>{
+      '逾時': TimeoutException('太慢'),
+      '回錯誤': status(403),
+      '被擋': SiteBlockedException(),
+      '網域查不到': Exception("Failed host lookup: 'list.example'"),
+      '連不上': const SocketException('Connection refused'),
+    };
+    for (final MapEntry(key: name, value: error) in down.entries) {
+      test('$name、搜尋到正文正常：只標發現失效，結果說是連不上', () async {
+        final (result, checked) = await _check(
+          _FakeBookSourceService(explore: () async => throw error),
+          source: source(),
+          config: config(),
+        );
+        final health = checked.runtimeHealth;
+        expect(health.label, discoveryBrokenSourceGroupTag);
+        expect(health.allowsSearch && health.allowsReading, isTrue);
+        expect(checked.groupTags, isNot(contains(quarantineSourceGroupTag)));
+        expect(result.stage, 'discovery');
+        expect(result.message, startsWith('發現: '));
+        expect(result.discoveryUnreachable, isTrue);
+        // 結果從書源 worker 傳回來也帶著。
+        expect(
+          SourceCheckIsolateResult.fromMap(result.toMap()).discoveryUnreachable,
+          isTrue,
+        );
+      });
+    }
+
+    test('發現頁沒有書、書源程式超過上限：只標發現失效，不算連不上', () async {
+      for (final explore in [
+        () async => const <SearchBook>[],
+        () async => throw RuleJsResourceLimitException(RuleJsLimit.time),
+      ]) {
+        final (result, checked) = await _check(
+          _FakeBookSourceService(explore: explore),
+          source: source(),
+          config: config(),
+        );
+        expect(checked.runtimeHealth.label, discoveryBrokenSourceGroupTag);
+        expect(checked.runtimeHealth.allowsReading, isTrue);
+        expect(result.discoveryUnreachable, isFalse);
+      }
+    });
+
+    test('發現頁要登入、要驗證：照舊標需要登入、需要驗證', () async {
+      for (final (error, label) in [
+        (
+          LoginCheckException('${LoginCheckException.marker}後閱讀'),
+          loginRequiredSourceGroupTag,
+        ),
+        (SourceVerificationException(null), verificationRequiredSourceGroupTag),
+      ]) {
+        final (result, checked) = await _check(
+          _FakeBookSourceService(explore: () async => throw error),
+          source: source(),
+          config: config(),
+        );
+        expect(checked.runtimeHealth.label, label);
+        expect(result.discoveryUnreachable, isFalse);
+      }
+    });
+
+    test('沒有搜尋、或搜尋本來就失效：仍不能搜', () async {
+      Future<List<SearchBook>> explore() async => throw TimeoutException('太慢');
+      for (final (service, checking) in [
+        (_FakeBookSourceService(explore: explore), source(searchUrl: null)),
+        (
+          _FakeBookSourceService(
+            search: () async => throw ParsingException('規則壞了'),
+            explore: explore,
+          ),
+          source(),
+        ),
+        (
+          _FakeBookSourceService(search: () async => [], explore: explore),
+          source(),
+        ),
+      ]) {
+        final (result, checked) = await _check(
+          service,
+          source: checking,
+          config: config(),
+        );
+        expect(checked.runtimeHealth.label, searchBrokenSourceGroupTag);
+        expect(checked.runtimeHealth.allowsSearch, isFalse);
+        expect(result.discoveryUnreachable, isTrue);
+      }
+    });
+
+    test('只校驗發現、沒有驗過搜尋：不知道能不能搜，照舊隔離', () async {
+      for (final service in [
+        _FakeBookSourceService(
+          explore: () async => throw TimeoutException('太慢'),
+        ),
+        _FakeBookSourceService(
+          explore: () async => [
+            SearchBook(
+              bookUrl: 'https://site.example/book/1',
+              name: '測試書',
+              origin: 'https://site.example',
+            ),
+          ],
+          chapters: (_) async => throw TimeoutException('太慢'),
+        ),
+      ]) {
+        final (result, checked) = await _check(
+          service,
+          source: source(searchUrl: null),
+          config: config(search: false),
+        );
+        expect(checked.runtimeHealth.label, timeoutSourceGroupTag);
+        expect(checked.runtimeHealth.allowsSearch, isFalse);
+        expect(result.discoveryUnreachable, isTrue);
+      }
+    });
+
+    test('搜尋到的書連不上：照舊隔離，發現不看，也不算發現頁連不上', () async {
+      final (result, checked) = await _check(
+        _FakeBookSourceService(
+          chapters: (_) async => throw TimeoutException('太慢'),
+        ),
+        source: source(),
+        config: config(),
+      );
+      expect(checked.runtimeHealth.label, timeoutSourceGroupTag);
+      expect(result.discoveryUnreachable, isFalse);
+    });
+  });
 }

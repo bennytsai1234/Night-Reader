@@ -26,10 +26,15 @@ class CheckIssue {
   final String message;
   final SourceRuntimeHealth health;
 
+  /// 看發現時網站沒有好好回內容：逾時、連不上、回錯誤、被擋或網域查不到，
+  /// 不是發現規則抓不到。
+  final bool discoveryUnreachable;
+
   const CheckIssue({
     required this.stage,
     required this.message,
     required this.health,
+    this.discoveryUnreachable = false,
   });
 }
 
@@ -298,12 +303,33 @@ String compactChapterTitle(String title) {
   return '${trimmed.substring(0, 40)}...';
 }
 
+/// 一次抓取出錯是哪種問題。[searchChecked] 是這次也校驗搜尋：這時能走到
+/// 發現，代表搜尋到正文沒有要隔離的問題，發現那一段網站沒回內容、書源程式
+/// 超過上限都只標那一段的發現失效，搜尋與閱讀照常。只校驗發現時不知道搜尋
+/// 能不能用，照網站的問題隔離。
 CheckIssue issueFromException({
   required String stage,
   required Object error,
   required CheckMode mode,
   required bool networkDown,
+  required bool searchChecked,
 }) {
+  final inDiscovery = mode == CheckMode.discovery;
+  CheckIssue siteIssue(String siteStage, String message, String label) =>
+      inDiscovery && searchChecked
+      ? CheckIssue(
+          stage: stage,
+          message: message,
+          health: _brokenHealthFor(mode, stage),
+          discoveryUnreachable: true,
+        )
+      : CheckIssue(
+          stage: siteStage,
+          message: message,
+          health: upstreamHealth(label),
+          discoveryUnreachable: inDiscovery,
+        );
+
   final normalized = error.toString().toLowerCase();
   final message = compactCheckMessage(
     error is TimeoutException
@@ -317,19 +343,15 @@ CheckIssue issueFromException({
   // 網域查不到：網站多半已經不在了。手機自己斷網時每個網域都查不到，
   // 這時當成連不上（[networkDown]）。
   if (hostNotFound(error) && !networkDown) {
-    return CheckIssue(
-      stage: 'upstream',
-      message: '網域查不到，網站可能已經關了',
-      health: upstreamHealth(siteBrokenSourceGroupTag),
+    return siteIssue(
+      'upstream',
+      inDiscovery ? '發現頁的網域查不到' : '網域查不到，網站可能已經關了',
+      siteBrokenSourceGroupTag,
     );
   }
 
   if (blockedBySite(error, normalized)) {
-    return CheckIssue(
-      stage: 'upstream',
-      message: message,
-      health: upstreamHealth(upstreamBlockedSourceGroupTag),
-    );
+    return siteIssue('upstream', message, upstreamBlockedSourceGroupTag);
   }
 
   // 書源要使用者驗證：校驗不跳畫面、不等人，只標狀態；閱讀時讓使用者
@@ -374,24 +396,18 @@ CheckIssue issueFromException({
     return CheckIssue(
       stage: stage,
       message: overLimit,
-      health: upstreamHealth(quarantineSourceGroupTag),
+      health: inDiscovery && searchChecked
+          ? _brokenHealthFor(mode, stage)
+          : upstreamHealth(quarantineSourceGroupTag),
     );
   }
 
   if (_looksLikeTimeout(normalized)) {
-    return CheckIssue(
-      stage: 'timeout',
-      message: '校驗超時或來源響應過慢',
-      health: upstreamHealth(timeoutSourceGroupTag),
-    );
+    return siteIssue('timeout', '校驗超時或來源響應過慢', timeoutSourceGroupTag);
   }
 
   if (_looksLikeBlockedUpstream(normalized)) {
-    return CheckIssue(
-      stage: 'upstream',
-      message: message,
-      health: upstreamHealth(upstreamBlockedSourceGroupTag),
-    );
+    return siteIssue('upstream', message, upstreamBlockedSourceGroupTag);
   }
 
   return CheckIssue(
