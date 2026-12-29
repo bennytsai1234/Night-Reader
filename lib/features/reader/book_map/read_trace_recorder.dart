@@ -28,7 +28,13 @@ class ReadTraceRecorder {
     required this._isBlocked,
   }) {
     // 退到背景後可能不會再回來：手上的先寫進去。
-    _lifecycle = AppLifecycleListener(onHide: () => unawaited(_trace.flush()));
+    _lifecycle = AppLifecycleListener(
+      onHide: () {
+        _countReading(false);
+        unawaited(_returnPlace.flush());
+        unawaited(_trace.flush());
+      },
+    );
   }
 
   static const Duration dwell = Duration(milliseconds: 800);
