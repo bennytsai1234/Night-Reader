@@ -1232,7 +1232,7 @@ void main() {
   test('推薦的書帶著別的書源補的封面：沒含登入值的留著，含的不留', () {
     const secret = 'token-old-login-123456';
     CoverRef? kept(CoverRef cover) =>
-        const AiFindPrivacy({secret})
+        AiFindPrivacy({secret})
             .picks([(book: _book('獵影人')..cover = cover, reason: '可讀')])
             .single
             .book
@@ -1317,6 +1317,23 @@ void main() {
     expect(nextAi.toolResults(2).single, contains('b1｜'));
     expect(nextAi.toolResults(2).single, contains(aiRepairRedacted));
     expect(nextAi.toolResults(2).single, isNot(contains(secret)));
+  });
+
+  test('先看有沒有可能含登入值再遮，結果和每段都走整套一樣', () {
+    const secrets = {'a+b/祕 密"x', '短碼1234', 'k%2Fy'};
+    final privacy = AiFindPrivacy(secrets);
+    for (final value in [
+      '',
+      '沒有登入值的一段字',
+      '前短碼1234後',
+      'https://a.test/?t=a%2Bb%2F%E7%A5%95+%E5%AF%86%22x&n=1',
+      'https://a.test/?t=a%2bb%2f%e7%a5%95%20%e5%af%86%22x',
+      r'{"t":"a+b/祕 密\"x"}',
+      'k%2fy 與 k%2Fy',
+      '只有百分號 100%',
+    ]) {
+      expect(privacy.text(value), redactAiRepairSecrets(value, secrets));
+    }
   });
 
   test('敏感網址不寫進找書紀錄，接續搜尋不把舊書號交給別本書', () async {
@@ -2563,6 +2580,41 @@ void main() {
       final again = jsonDecode(saved) as Map;
       expect(again['tokens'], 83);
       expect(((again['loop'] as Map)['stats'] as Map)['prompt'], 80);
+    });
+
+    test('補存用量時只有用量不同，其餘和這一輪開頭存下的一字不差', () async {
+      var at = 0;
+      final replies = script();
+      final find = session(
+        library(),
+        _Ai([]),
+        ask: (_, _) async => AiReply(
+          content: '',
+          toolCalls: replies[at++].toolCalls,
+          usage: (prompt: 70, cached: 60, completion: 2, reasoning: 0),
+        ),
+      );
+      final saves = <Map<String, Object?>>[];
+      find.onCheckpoint = (text) =>
+          saves.add(jsonDecode(text) as Map<String, Object?>);
+      await find.start().timeout(const Duration(seconds: 5));
+      expect(find.isFinished, isTrue);
+
+      Map<String, Object?> withoutSpending(Map<String, Object?> save) => {
+        ...save,
+        'tokens': null,
+        'loop': {...save['loop']! as Map<String, Object?>, 'stats': null},
+      };
+      int roundsOf(Map<String, Object?> save) =>
+          (save['rounds']! as List<Object?>).length;
+      var again = 0;
+      for (var i = 1; i < saves.length; i++) {
+        if (roundsOf(saves[i]) != roundsOf(saves[i - 1])) continue;
+        again++;
+        expect(saves[i]['tokens'], isNot(saves[i - 1]['tokens']));
+        expect(withoutSpending(saves[i]), withoutSpending(saves[i - 1]));
+      }
+      expect(again, greaterThan(1));
     });
 
     test('ending a paused find records it as ended', () async {
