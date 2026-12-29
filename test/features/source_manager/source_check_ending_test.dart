@@ -280,6 +280,21 @@ void main() {
     expect(find.text('已結束'), findsOneWidget);
   });
 
+  testWidgets('done with broken sources, the bar shows only those, and once '
+      'they are shown opens the details', (tester) async {
+    await pumpPage(tester);
+    await startCheck(tester);
+    await finish(tester, running);
+
+    await tester.tap(inBar(find.textContaining('上次校驗摘要')));
+    await settle(tester);
+    expect(find.text('校驗詳情'), findsNothing);
+    await tester.tap(inBar(find.textContaining('上次校驗摘要')));
+    await settle(tester);
+    expect(find.text('校驗詳情'), findsOneWidget);
+    expect(find.text('複製診斷'), findsOneWidget);
+  });
+
   group('a repair batch checking its sources again', () {
     Future<(BatchRepairRun, List<String>)> startBatch(
       WidgetTester tester,
