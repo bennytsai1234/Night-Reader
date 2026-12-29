@@ -177,8 +177,9 @@ class AiRepairSession extends ChangeNotifier {
     Future<Directory> Function()? logDirectory,
     AiCreateRequest? create,
     AiSiteChecker? siteCheck,
-  }) : preference = maskPreferenceKey(preference, service?.apiKey),
-       job = AiRepairJob(source, create: create),
+  }) : _source = source,
+       preference = maskPreferenceKey(preference, service?.apiKey),
+       job = AiRepairJob(_sourceForRepair(source), create: create),
        log = AiRepairLog(
          sourceName: source.bookSourceName,
          sourceUrl: source.bookSourceUrl,
@@ -208,6 +209,18 @@ class AiRepairSession extends ChangeNotifier {
                   saveRepairedSource(repaired, original, backups: _backups));
     _onUsage = onUsage;
     _ask = ask ?? (service == null ? null : AiRepairDefaults.ask(service!));
+  }
+
+  /// 校驗、試抓與存檔核對仍使用原書源。
+  final BookSource _source;
+
+  /// 以前留下的錯誤註解可能只剩半段登入值。給 AI 的副本保留失效分類，詳細原因
+  /// 只取這次的校驗（含整批剛做完的那次），原書源與改前備份照舊。
+  static BookSource _sourceForRepair(BookSource source) {
+    if (source.errorComment == null) return source;
+    return BookSource.fromJson(source.toJson())
+      ..lastCheckTime = source.lastCheckTime
+      ..removeErrorComment();
   }
 
   void Function(AiUsage usage)? _onUsage;
@@ -498,7 +511,7 @@ class AiRepairSession extends ChangeNotifier {
   }
 
   Future<void> _repair(AiRepairJob job) async {
-    final original = job.original;
+    final original = _source;
     _draftStart = await BaseSource.startDraftVariables(
       _draft,
       original.getKey(),
@@ -571,7 +584,7 @@ class AiRepairSession extends ChangeNotifier {
       final prompt = _redact(
         job,
         aiRepairClipboardPrompt(
-          source: original,
+          source: job.original,
           checkResult: job._checkResult!,
           probe: probe.withoutPages,
           preference: preference,
@@ -815,7 +828,7 @@ class AiRepairSession extends ChangeNotifier {
     job._committing = true;
     final saved = BookSource.fromJson(checked.updatedSourceJson);
     try {
-      await _apply(saved, job.original);
+      await _apply(saved, _source);
     } on AiRepairConflict catch (error) {
       _finish(step, error.message, failed: true);
       _fail(job, error.message);
@@ -915,9 +928,9 @@ class AiRepairSession extends ChangeNotifier {
   Future<void> _refreshSecrets(AiRepairJob job) async {
     job._secrets = {
       ...job._secrets,
-      ...await _secretsOf(job.original),
+      ...await _secretsOf(_source),
       // 草稿試抓時規則存的變數在草稿那一份（[BaseSource.inDraftVariables]）。
-      ...await _inDraft(() => _secretsOf(job.original)),
+      ...await _inDraft(() => _secretsOf(_source)),
       if (service?.apiKey case final key? when key.length >= 6) key,
     };
   }

@@ -265,6 +265,36 @@ void main() {
     );
   }
 
+  test('舊校驗只剩登入值前半段，開場與剪貼簿仍保留失效分類和新校驗', () async {
+    const old = '先前的診斷 fake-old-part…';
+    final original = _source('https://site.example')
+      ..addHealthGroups(_contentBroken)
+      ..addErrorComment(old);
+    final copied = <String>[];
+    for (final clipboard in [false, true]) {
+      final s = session(
+        [original],
+        replies: [
+          jsonEncode({
+            'action': 'give_up',
+            'why': 'site_broken',
+            'reason': '測試',
+          }),
+        ],
+        clipboard: clipboard,
+        copied: copied,
+      );
+      addTearDown(s.dispose);
+      await s.start();
+      final opening = clipboard ? copied.single : asked.first.last.content;
+      expect(opening, contains('上一次校驗的結論：正文失效'));
+      expect(opening, contains('正文為空'));
+      expect(opening, isNot(contains('fake-old-part')));
+      expect(original.errorComment, old);
+      s.stop();
+    }
+  });
+
   test('助手交接時，這次的描述和原本的校驗結果都會帶入修復', () async {
     final task = session(
       [_source('https://site.example')],
