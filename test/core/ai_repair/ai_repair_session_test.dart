@@ -17,6 +17,7 @@ import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/network/interceptors/lenient_cookie_manager.dart';
 import 'package:night_reader/core/network/request_log.dart';
+import 'package:night_reader/core/network/secret_text.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/source_check/source_check_isolate.dart';
 import 'package:night_reader/core/source_check/source_checker.dart';
@@ -293,6 +294,26 @@ void main() {
       expect(original.errorComment, old);
       s.stop();
     }
+  });
+
+  test('書源校驗出錯，步驟、說明和摘要不留臨時登入值', () async {
+    const secret = 'fake-temporary-value';
+    final s = session(
+      [_source('https://site.example')],
+      replies: const [],
+      check: (_) {
+        noteSecrets([secret]);
+        throw StateError('校驗出錯 $secret');
+      },
+    );
+    await s.start();
+    expect(s.job.outcome, AiRepairOutcome.failed);
+    expect(s.job.explanation, isNot(contains(secret)));
+    expect(
+      s.job.steps.map((step) => step.detail),
+      everyElement(isNot(contains(secret))),
+    );
+    expect(s.log.summary, isNot(contains(secret)));
   });
 
   test('助手交接時，這次的描述和原本的校驗結果都會帶入修復', () async {

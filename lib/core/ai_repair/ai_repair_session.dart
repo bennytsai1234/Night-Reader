@@ -347,7 +347,7 @@ class AiRepairSession extends ChangeNotifier {
     } catch (error, stack) {
       // 校驗、試抓或存檔丟出沒料到的錯：記成沒修好，做著的步驟標失敗，
       // 不讓畫面停在轉圈。
-      AppLog.e('AI 修書源出錯', error: error, stackTrace: stack);
+      AppLog.e('AI 修書源出錯（${error.runtimeType}）', stackTrace: stack);
       if (job.outcome == null && !_halting) {
         for (final step in job.steps) {
           if (step.state == AiRepairStepState.running) {
@@ -483,7 +483,7 @@ class AiRepairSession extends ChangeNotifier {
         ..both(text);
       await _noting(() => _validate(job, candidate, ''));
     } catch (error, stack) {
-      AppLog.e('AI 貼回書源出錯', error: error, stackTrace: stack);
+      AppLog.e('AI 貼回書源出錯（${error.runtimeType}）', stackTrace: stack);
       if (!_halting) {
         _fail(job, '校驗貼回的書源出錯，書源沒有改：$error');
       }
@@ -552,7 +552,10 @@ class AiRepairSession extends ChangeNotifier {
           ? timeoutSourceGroupTag
           : unreachable(before?.label) ??
                 unreachable(original.runtimeHealth.label);
-    job._checkResult = [checkText, ...?checked?.diagnostics].join('\n\n');
+    job._checkResult = _redact(
+      job,
+      [checkText, ...?checked?.diagnostics].join('\n\n'),
+    );
     _finish(checkStep, prior == null ? checkText : '沿用剛才的校驗：$checkText');
     log
       ..both(
@@ -576,7 +579,7 @@ class AiRepairSession extends ChangeNotifier {
 
     // 程式讀得到、AI 要好幾輪才推得出來的事實，寫進開場。
     for (final fact in openingFacts(original, probe)) {
-      job._checkResult = '${job._checkResult}\n\n$fact';
+      job._checkResult = '${job._checkResult}\n\n${_redact(job, fact)}';
       log.both(fact);
     }
 
@@ -612,12 +615,13 @@ class AiRepairSession extends ChangeNotifier {
       () => _inDraft(() => _siteCheck(job.original, _cancelToken)),
     );
     if (_halting || site == null) return;
-    final siteText = '${_siteVerdictLabel(site.verdict)}：${site.detail}';
+    final detail = _redact(job, site.detail);
+    final siteText = '${_siteVerdictLabel(site.verdict)}：$detail';
     final gone = site.verdict == SiteVerdict.gone;
     _finish(siteStep, siteText, failed: gone);
     log.both(siteText);
     if (gone) {
-      _fail(job, '網站失效：${site.detail}');
+      _fail(job, '網站失效：$detail');
       return;
     }
     job._checkResult = siteText;
@@ -834,7 +838,7 @@ class AiRepairSession extends ChangeNotifier {
       _fail(job, error.message);
       return null;
     } catch (error, stack) {
-      AppLog.e('存 AI 修好的書源失敗', error: error, stackTrace: stack);
+      AppLog.e('存 AI 修好的書源失敗（${error.runtimeType}）', stackTrace: stack);
       _finish(step, '存不進去', failed: true);
       _fail(job, '校驗通過了，但存不進去：$error');
       return null;
@@ -853,7 +857,7 @@ class AiRepairSession extends ChangeNotifier {
           started: _draftStart,
         );
       } catch (error) {
-        AppLog.w('AI 修書源的草稿變數沒寫回書源: $error');
+        AppLog.w('AI 修書源的草稿變數沒寫回書源（${error.runtimeType}）');
       }
     }
     _finish(step, checkText);
@@ -873,7 +877,7 @@ class AiRepairSession extends ChangeNotifier {
     job
       ..outcome = AiRepairOutcome.repaired
       ..repairedSource = saved
-      ..explanation = explanation.isEmpty ? null : explanation;
+      ..explanation = explanation.isEmpty ? null : _redact(job, explanation);
     _logOutcome('$result${note.isEmpty ? '' : '\nAI：$note'}');
     _notify();
     return null;
@@ -977,7 +981,11 @@ class AiRepairSession extends ChangeNotifier {
     String? detail,
     AiRepairStepKind kind = AiRepairStepKind.stage,
   }) {
-    final step = AiRepairStep(title, detail: detail, kind: kind);
+    final step = AiRepairStep(
+      _redact(job, title),
+      detail: detail == null ? null : _redact(job, detail),
+      kind: kind,
+    );
     job.steps.add(step);
     _notify();
     return step;
@@ -985,7 +993,7 @@ class AiRepairSession extends ChangeNotifier {
 
   void _finish(AiRepairStep step, String? detail, {bool failed = false}) {
     step
-      ..detail = detail
+      ..detail = detail == null ? null : _redact(job, detail)
       ..state = failed ? AiRepairStepState.failed : AiRepairStepState.done;
     _notify();
   }
@@ -993,7 +1001,7 @@ class AiRepairSession extends ChangeNotifier {
   void _fail(AiRepairJob job, String explanation) {
     job
       ..outcome = AiRepairOutcome.failed
-      ..explanation = explanation;
+      ..explanation = _redact(job, explanation);
     _logOutcome('沒修好：$explanation');
     _notify();
   }
@@ -1042,7 +1050,7 @@ class AiRepairSession extends ChangeNotifier {
     try {
       await BaseSource.discardDraftVariables(_draft);
     } catch (error) {
-      AppLog.w('AI 修書源的草稿變數沒丟掉: $error');
+      AppLog.w('AI 修書源的草稿變數沒丟掉（${error.runtimeType}）');
     }
   }
 
