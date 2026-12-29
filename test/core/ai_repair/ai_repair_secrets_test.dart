@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +8,47 @@ import 'package:night_reader/core/network/network_service.dart';
 import 'package:night_reader/core/network/secret_text.dart';
 
 void main() {
+  test('網址的兩種空白編碼和大小寫混用的跳脫都遮，值本身仍區分大小寫', () {
+    const secret = 'Fake slash/part+more==';
+    const query = 'Fake+slash%2fpart%2Bmore%3d%3D';
+    const component = 'Fake%20slash%2Fpart%2bmore%3D%3d';
+    const keep = 'fake+slash%2fpart%2Bmore%3d%3D';
+    expect(
+      redactAiRepairSecrets('$query $component $keep', {secret}),
+      '$aiRepairRedacted $aiRepairRedacted $keep',
+    );
+    for (final echo in [query, component]) {
+      final slice = aiRepairSlice('前${echo}後', 5, 13, {secret});
+      expect(slice, (text: aiRepairRedacted, start: 1, end: 1 + echo.length));
+    }
+  });
+
+  test('原文、網址與 JSON 裡的特殊字元沿用同一份遮蔽', () {
+    const secret = 'Fake "quoted" & /\n尾';
+    String escaped(String text) {
+      final json = jsonEncode(text);
+      return json.substring(1, json.length - 1);
+    }
+
+    for (final echo in {
+      secret,
+      Uri.encodeQueryComponent(secret),
+      Uri.encodeComponent(secret),
+      escaped(secret),
+      escaped(escaped(secret)),
+    }) {
+      expect(redactAiRepairSecrets(echo, {secret}), aiRepairRedacted);
+    }
+  });
+
+  test('緊貼百分號或十六進位字母的原值仍然遮住', () {
+    const secret = 'abFake%a';
+    const text = '%${secret}f';
+    expect(redactAiRepairSecrets(text, {secret}), '%${aiRepairRedacted}f');
+    final slice = aiRepairSlice(text, 3, 6, {secret});
+    expect(slice, (text: aiRepairRedacted, start: 1, end: 9));
+  });
+
   test('規則算出的標頭，Cookie 要分開遮，保留一般標頭', () async {
     final values = <String>{};
     await collectSecrets(values, () async {

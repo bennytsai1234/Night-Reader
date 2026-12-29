@@ -8,17 +8,44 @@ const String hiddenSecret = '«已遮蔽»';
 /// 時不會只換掉一半。要截短的文字先遮再截：截在一段秘密中間時，留下的半段
 /// 認不出來。
 String hideSecrets(String text, Set<String> secrets) {
-  if (secrets.isEmpty) return text;
-  final ordered = secrets.toList()
-    ..sort((a, b) => b.length.compareTo(a.length));
+  if (secrets.isEmpty || text.isEmpty) return text;
+  final ordered = {
+    for (final secret in secrets) ...secretForms(secret),
+  }.toList()..sort((a, b) => b.length.compareTo(a.length));
   var out = text;
-  for (final secret in ordered) {
-    for (final form in secretForms(secret)) {
+  String? comparable;
+  for (final form in ordered) {
+    if (form.isEmpty) continue;
+    // 先找原值。相鄰的百分號也可能跟值的前兩字湊成跳脫。
+    if (out.contains(form)) {
       out = out.replaceAll(form, hiddenSecret);
+      comparable = null;
     }
+    if (!form.contains('%')) continue;
+    comparable ??= normalizeSecretEscapes(out);
+    if (identical(out, comparable)) continue;
+    // 對照用的文字和原文等長。只換命中位置，保留其他網址原本的大小寫。
+    final masked = StringBuffer();
+    var from = 0;
+    for (final match in normalizeSecretEscapes(form).allMatches(comparable)) {
+      masked
+        ..write(out.substring(from, match.start))
+        ..write(hiddenSecret);
+      from = match.end;
+    }
+    if (from == 0) continue;
+    out = (masked..write(out.substring(from))).toString();
+    comparable = null;
   }
   return out;
 }
+
+/// 只統一網址跳脫裡兩個十六進位數的大小寫，普通文字和切段位置不變。
+String normalizeSecretEscapes(String text) => text.contains('%')
+    ? text.replaceAllMapped(_lowerEscape, (match) => match[0]!.toUpperCase())
+    : text;
+
+final _lowerEscape = RegExp(r'%(?:[a-f][a-fA-F0-9]|[A-F0-9][a-f])');
 
 /// 秘密在文字裡可能長的樣子：原樣、網址編碼，與放進 JSON 字串後跳脫一層、
 /// 兩層的（書源標頭本身是 JSON 字串，放進書源 JSON 又跳脫一層）。
@@ -29,7 +56,13 @@ Set<String> secretForms(String secret) {
   }
 
   final once = escaped(secret);
-  return {secret, Uri.encodeQueryComponent(secret), once, escaped(once)};
+  return {
+    secret,
+    Uri.encodeQueryComponent(secret),
+    Uri.encodeComponent(secret),
+    once,
+    escaped(once),
+  };
 }
 
 /// 書源標頭是 `@js:`／`<js>` 程式時算出的值裡、不是一般標頭（[isPlainHeader]）

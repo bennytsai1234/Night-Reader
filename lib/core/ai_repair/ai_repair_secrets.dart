@@ -92,12 +92,16 @@ String redactAiRepairSecrets(String text, Set<String> secrets) =>
   Set<String> secrets,
 ) {
   final forms = {for (final secret in secrets) ...secretForms(secret)};
+  late final comparable = normalizeSecretEscapes(text);
   int widen(int at, {required bool toEnd}) {
     for (var moved = true; moved;) {
       moved = false;
       for (final form in forms) {
         final from = (at - form.length + 1).clamp(0, text.length);
-        final found = text.indexOf(form, from);
+        var found = text.indexOf(form, from);
+        if ((found < 0 || found >= at) && form.contains('%')) {
+          found = comparable.indexOf(normalizeSecretEscapes(form), from);
+        }
         if (found < 0 || found >= at || found + form.length <= at) continue;
         at = toEnd ? found + form.length : found;
         moved = true;
