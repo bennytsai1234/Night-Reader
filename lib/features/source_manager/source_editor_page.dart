@@ -57,7 +57,10 @@ class _SourceEditorPageState extends State<SourceEditorPage>
   /// 開啟時各欄位的內容；與目前內容不同就是有未儲存的修改。
   late Map<String, String> _initialTexts;
   late int _initialSourceType;
-  bool _dirty = false;
+
+  /// 改過還沒存；只有離開時要不要先問看它，不必為它重建六個分頁
+  /// （ADR 0037）。
+  final ValueNotifier<bool> _dirty = ValueNotifier(false);
 
   /// 資料庫現在那一筆的網址與內容（非 null 就是已經存過）。登入、搜尋前
   /// 先存檔但留在這一頁，之後再存時照這一份找原來那一筆、比改了哪些規則。
@@ -90,12 +93,11 @@ class _SourceEditorPageState extends State<SourceEditorPage>
   }
 
   void _updateDirty() {
-    final dirty =
+    _dirty.value =
         _editingSource.bookSourceType != _initialSourceType ||
         _controllers.entries.any(
           (entry) => entry.value.text != _initialTexts[entry.key],
         );
-    if (dirty != _dirty) setState(() => _dirty = dirty);
   }
 
   void _initControllers() {
@@ -339,7 +341,7 @@ class _SourceEditorPageState extends State<SourceEditorPage>
         _editingSource.removeGroup(aiUnfixableSourceGroupTag);
       }
       // 內容改了就記下修改的時間，匯入另一台時才認得出這是新的一版（同 Legado）。
-      if (before == null || _dirty) {
+      if (before == null || _dirty.value) {
         _editingSource.lastUpdateTime = DateTime.now().millisecondsSinceEpoch;
       }
       await _bookSourceService.saveEditedSource(
@@ -373,7 +375,7 @@ class _SourceEditorPageState extends State<SourceEditorPage>
       for (final entry in _controllers.entries) entry.key: entry.value.text,
     };
     _initialSourceType = _editingSource.bookSourceType;
-    if (_dirty) setState(() => _dirty = false);
+    _dirty.value = false;
   }
 
   Future<void> _runEditorAction(_EditorAction action) async {
@@ -506,7 +508,12 @@ class _SourceEditorPageState extends State<SourceEditorPage>
 
   @override
   Widget build(BuildContext context) {
-    return DiscardChangesScope(dirty: _dirty, child: _buildScaffold(context));
+    return ValueListenableBuilder(
+      valueListenable: _dirty,
+      builder: (_, dirty, page) =>
+          DiscardChangesScope(dirty: dirty, child: page!),
+      child: _buildScaffold(context),
+    );
   }
 
   Widget _buildScaffold(BuildContext context) {
@@ -614,6 +621,7 @@ class _SourceEditorPageState extends State<SourceEditorPage>
   @override
   void dispose() {
     _tabController.dispose();
+    _dirty.dispose();
     for (var c in _controllers.values) {
       c.dispose();
     }

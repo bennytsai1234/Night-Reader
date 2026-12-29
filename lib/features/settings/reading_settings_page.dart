@@ -32,6 +32,30 @@ class _ReadingSettingsPageState extends State<ReadingSettingsPage> {
   );
   late final StreamSubscription<String> _saveFailures;
 
+  /// 列數固定的各組，只建一次：別組多一列、少一列時沿用同一份，不跟著重建
+  /// （ADR 0037）。帶步進、分段的幾張卡片把控制元件包在各組自己的外框裡，
+  /// 清單認不出來：指明帶控制元件，整張卡的列一樣高。
+  late final _typography = _groups.typography().withControls();
+  late final _fixedMiddle = [
+    _groups.pageTurn().withControls(),
+    _groups.autoPage(),
+    _groups.chineseConvert(),
+    _groups.illustrations(),
+    _bookDefaults(),
+    GroupedSection(
+      children: [
+        GroupedRow(
+          title: '雷點清單',
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => const MineWordsPage()),
+          ),
+        ),
+      ],
+    ),
+    _groups.clickActions(),
+  ];
+  late final _fixedEnd = [_groups.tts(), _groups.screen().withControls()];
+
   @override
   void initState() {
     super.initState();
@@ -61,36 +85,16 @@ class _ReadingSettingsPageState extends State<ReadingSettingsPage> {
       appBar: const GlassNavHeader(title: '閱讀偏好'),
       // 一組是清單的一項，進頁時只建畫面上看得到的組；每一列只聽自己的值。
       // 跟著別的設定出現的列（例如「頁尾位置」）有無變了，才重排各組
-      // （ADR 0029）。
+      // （ADR 0029），而且只重做會增減列的組。
       body: ValueListenableBuilder<Object>(
         valueListenable: _groups.shape,
         builder: (context, _, _) => GroupedListView(
           children: [
-            // 這幾張卡片的步進、分段包在各組自己的外框裡，清單認不出來：
-            // 指明帶控制元件，整張卡的列一樣高。
-            _groups.typography().withControls(),
+            _typography,
             for (final section in _groups.pageLayout()) section.withControls(),
-            _groups.pageTurn().withControls(),
-            _groups.autoPage(),
-            _groups.chineseConvert(),
-            _groups.illustrations(),
-            _bookDefaults(),
-            GroupedSection(
-              children: [
-                GroupedRow(
-                  title: '雷點清單',
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const MineWordsPage(),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            _groups.clickActions(),
+            ..._fixedMiddle,
             if (ReaderDeviceChannel.supportsVolumeKeys) _groups.volumeKey(),
-            _groups.tts(),
-            _groups.screen().withControls(),
+            ..._fixedEnd,
           ],
         ),
       ),

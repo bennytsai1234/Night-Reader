@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
 import 'package:night_reader/core/app_lock/app_lock.dart';
+import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -9,6 +10,8 @@ import 'package:flutter/services.dart';
 import 'package:night_reader/shared/navigation/back_swipe.dart';
 import 'package:night_reader/shared/navigation/transition_origin.dart';
 import 'package:night_reader/shared/navigation/transition_poses.dart';
+import 'package:night_reader/shared/theme/theme_when_shown.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// 全 App 換頁共用的轉場，在「外觀與主題 → 換頁動畫」選擇。
 ///
@@ -48,37 +51,29 @@ enum AppPageTransition {
   static AppPageTransition fromStorage(String? name) =>
       values.where((value) => value.name == name).firstOrNull ?? slide;
 
-  /// 主題目前選的換頁動畫（掛在 [PageTransitionsTheme]）；沒掛時用預設的
-  /// [slide]。
-  static AppPageTransition of(BuildContext context) {
-    final theme = Theme.of(context);
-    final builder = theme.pageTransitionsTheme.builders[theme.platform];
-    return builder is AppPageTransitionsBuilder ? builder.transition : slide;
-  }
+  /// 目前選的換頁動畫。不放進主題：換一種只有換頁要跟著變，放進去的話所有
+  /// 讀 `Theme.of` 的元件（含看不見的分頁）都在選下去的那一幀重建。
+  static final ValueNotifier<AppPageTransition> current = ValueNotifier(slide);
+
+  /// 從偏好設定讀回來（開 App 時、同步套用了另一台的設定時）。
+  static void restore(SharedPreferences prefs) =>
+      current.value = fromStorage(prefs.getString(PreferKey.pageTransition));
 }
 
 /// 把 [AppPageTransition] 掛到 [PageTransitionsTheme]，所有
 /// [MaterialPageRoute]（含開書的 `BookOpenRoute`）都用它。
 ///
-/// 相同的換頁設定照值比較，App 根部重新套用相同主題時，不連帶重建所有讀
-/// `Theme.of` 的元件（ADR 0018、0029）。
+/// 選的那一種用到時才讀（[AppPageTransition.current]），所以只有一個常數，
+/// 主題不會因為它不相等（ADR 0018、0029）。
 class AppPageTransitionsBuilder extends PageTransitionsBuilder {
-  const AppPageTransitionsBuilder(this.transition);
-
-  final AppPageTransition transition;
+  const AppPageTransitionsBuilder();
 
   @override
-  bool operator ==(Object other) =>
-      other is AppPageTransitionsBuilder && other.transition == transition;
+  Duration get transitionDuration => AppPageTransition.current.value.duration;
 
   @override
-  int get hashCode => transition.hashCode;
-
-  @override
-  Duration get transitionDuration => transition.duration;
-
-  @override
-  Duration get reverseTransitionDuration => transition.duration;
+  Duration get reverseTransitionDuration =>
+      AppPageTransition.current.value.duration;
 
   @override
   Widget buildTransitions<T>(
@@ -87,12 +82,17 @@ class AppPageTransitionsBuilder extends PageTransitionsBuilder {
     Animation<double> animation,
     Animation<double> secondaryAnimation,
     Widget child,
-  ) => _AppTransition(
-    transition: transition,
-    route: route,
-    animation: animation,
-    secondaryAnimation: secondaryAnimation,
-    child: child,
+  ) => ValueListenableBuilder<AppPageTransition>(
+    // 開著的頁面選了別種，返回就照新的那一種走。
+    valueListenable: AppPageTransition.current,
+    builder: (context, transition, _) => _AppTransition(
+      transition: transition,
+      route: route,
+      animation: animation,
+      secondaryAnimation: secondaryAnimation,
+      // 被上面的頁蓋住時換配色，這一頁等靜止再補換。
+      child: ThemeWhenShown(child: child),
+    ),
   );
 }
 

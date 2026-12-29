@@ -1,0 +1,172 @@
+import 'package:drift/native.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:get_it/get_it.dart';
+import 'package:night_reader/core/database/app_database.dart';
+import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
+import 'package:night_reader/core/models/replace_rule.dart';
+import 'package:night_reader/features/reader/features/replace_rule/reader_replace_rule_page.dart';
+import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_row.dart';
+import 'package:night_reader/shared/widgets/lists/selection_circle.dart';
+import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
+
+import '../../../../support/screen.dart';
+import '../../../../support/settle_io.dart';
+
+/// 替換規則清單的每個操作，每一幀做多少事（ADR 0037）。
+void main() {
+  late AppDatabase db;
+  late ReplaceRuleDao dao;
+
+  setUp(() async {
+    await GetIt.instance.reset();
+    db = AppDatabase.forTesting(NativeDatabase.memory());
+    dao = ReplaceRuleDao(db);
+    GetIt.instance.registerSingleton<ReplaceRuleDao>(dao);
+  });
+
+  tearDown(() async {
+    await db.close();
+    await GetIt.instance.reset();
+  });
+
+  Future<void> openPage(WidgetTester tester) async {
+    await tester.runAsync(() async {
+      for (var i = 0; i < 40; i++) {
+        await dao.upsert(
+          ReplaceRule(id: i + 1, name: '規則$i號', pattern: 'p$i', order: i),
+        );
+      }
+    });
+    useScreen(tester, const Size(1080, 2400), 3);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: const ReaderReplaceRulePage(),
+      ),
+    );
+    await settleIo(tester);
+  }
+
+  /// 做 [action] 推到停下，每一幀重建了幾列規則的字（一列兩段）。
+  Future<List<int>> rowsPerFrame(
+    WidgetTester tester,
+    Future<void> Function() action,
+  ) async {
+    final frames = <int>[];
+    var texts = 0;
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget is! DragOverflowText) return;
+      // 頁首的標題也是 [DragOverflowText]，只數清單裡的。
+      if (element.findAncestorWidgetOfExactType<ListView>() == null &&
+          element.findAncestorWidgetOfExactType<CustomScrollView>() == null &&
+          element.findAncestorWidgetOfExactType<BoxScrollView>() == null &&
+          element.findAncestorStateOfType<ScrollableState>() == null) {
+        return;
+      }
+      texts++;
+    };
+    try {
+      await action();
+      for (var i = 0; i < 100; i++) {
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        texts = 0;
+        await tester.pump(const Duration(milliseconds: 8));
+        frames.add((texts / 2).ceil());
+      }
+    } finally {
+      debugOnRebuildDirtyWidget = null;
+    }
+    return frames;
+  }
+
+  Finder rule(int i) => find.text('規則$i號').hitTestable();
+
+  testWidgets('開關一條只重建那一列', (tester) async {
+    await openPage(tester);
+    final rows = await rowsPerFrame(
+      tester,
+      () => tester.tap(find.byType(GroupedSwitch).at(1)),
+    );
+    expect(rows.reduce((a, b) => a + b), 1);
+    expect(find.text('已停用'), findsOneWidget);
+    expect(
+      tester.widget<GroupedSwitch>(find.byType(GroupedSwitch).at(1)).value,
+      isFalse,
+    );
+    // 再開回來：拿到的是最新的那一條。
+    await tester.tap(find.byType(GroupedSwitch).at(1));
+    await settleIo(tester);
+    expect(find.text('已停用'), findsNothing);
+  });
+
+  testWidgets('進出多選、勾一條、全選都不重建列裡的字', (tester) async {
+    await openPage(tester);
+    await tester.longPress(rule(2));
+    await tester.pumpAndSettle();
+    final enter = await rowsPerFrame(tester, () => tester.tap(find.text('選取')));
+    // 長按選單的浮起預覽收掉時有它自己的那一列。
+    expect(enter.reduce((a, b) => a + b), lessThanOrEqualTo(1));
+    Iterable<bool> circles() => tester
+        .widgetList<SelectionCircle>(find.byType(SelectionCircle))
+        .map((circle) => circle.selected);
+    expect(circles().where((on) => on), hasLength(1));
+
+    expect(
+      await rowsPerFrame(tester, () => tester.tap(rule(4))),
+      everyElement(0),
+    );
+    expect(circles().where((on) => on), hasLength(2));
+    expect(find.text('2/40'), findsOneWidget);
+    expect(
+      await rowsPerFrame(tester, () => tester.tap(find.text('全選'))),
+      everyElement(0),
+    );
+    expect(circles(), everyElement(isTrue));
+    expect(
+      await rowsPerFrame(tester, () => tester.tap(find.text('完成'))),
+      everyElement(0),
+    );
+    expect(find.text('完成'), findsNothing);
+    expect(find.byType(GroupedSwitch), findsWidgets);
+  });
+
+  testWidgets('搜尋、置頂時一幀最多建一列，建好前留著原本的清單', (tester) async {
+    await openPage(tester);
+    final search = await rowsPerFrame(
+      tester,
+      () => tester.enterText(find.byType(TextField), '規則1'),
+    );
+    expect(search, everyElement(lessThanOrEqualTo(1)));
+    expect(rule(0), findsNothing);
+    expect(rule(11), findsOneWidget);
+    final clear = await rowsPerFrame(
+      tester,
+      () => tester.enterText(find.byType(TextField), ''),
+    );
+    expect(clear, everyElement(lessThanOrEqualTo(1)));
+    expect(rule(0), findsOneWidget);
+
+    await tester.longPress(rule(3));
+    await tester.pumpAndSettle();
+    final top = await rowsPerFrame(tester, () => tester.tap(find.text('置頂')));
+    expect(top, everyElement(lessThanOrEqualTo(1)));
+    expect(
+      tester.getTopLeft(rule(3)).dy,
+      lessThan(tester.getTopLeft(rule(0)).dy),
+    );
+  });
+
+  testWidgets('搜尋不到再清除，清單照樣回來', (tester) async {
+    await openPage(tester);
+    await tester.enterText(find.byType(TextField), '沒有這條');
+    await settleIo(tester);
+    expect(find.text('找不到符合條件的規則').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('清除搜尋'));
+    await tester.pumpAndSettle();
+    expect(rule(0), findsOneWidget);
+    expect(find.text('找不到符合條件的規則'), findsNothing);
+  });
+}

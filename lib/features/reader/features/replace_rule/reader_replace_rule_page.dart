@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:night_reader/shared/theme/app_haptics.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:flutter/services.dart';
@@ -31,6 +32,7 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/lists/list_swap.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:night_reader/shared/widgets/lists/selection_circle.dart';
 import 'package:night_reader/shared/widgets/lists/trailing_swap.dart';
@@ -56,15 +58,17 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
   String _searchQuery = '';
 
   /// 多選：進入時先把長按的那一條選起來；清單重讀後把已經不在的編號清掉。
-  bool _editMode = false;
-  final Set<int> _selectedIds = {};
+  /// 頁首、工具列與每一列各自聽它，勾選與進出多選都不重建整頁。
+  final _RuleSelection _selection = _RuleSelection();
 
-  bool get _editing => _editMode && _rules.isNotEmpty;
+  Set<int> get _selectedIds => _selection.ids;
 
-  /// 分隔線從文字起點開始；多選時讓出前面的勾選圈。
-  double get _separatorIndent => _editing
-      ? AppGrouped.rowPadding + _RuleRow.checkSlotWidth
-      : AppGrouped.rowPadding;
+  /// 每條規則的那一列。改了一條只有它自己重建，整份清單不動。
+  Map<int, _RuleRow> _rows = {};
+
+  /// 置頂、置底之後換一個值：整份清單的順序變了，先排好再換上
+  /// （[ListSwap]）。
+  int _arrangement = 0;
 
   @override
   void initState() {
@@ -78,6 +82,7 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
     ReplaceRuleSync.applied.removeListener(_rulesSynced);
     unawaited(_adsChanges?.cancel());
     _searchController.dispose();
+    _selection.dispose();
     super.dispose();
   }
 
@@ -109,16 +114,31 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
     try {
       final rules = await _replaceDao.getAll();
       if (!mounted) return;
-      setState(() {
-        _rules = rules;
-        _loadError = null;
-        final ids = {for (final rule in rules) rule.id};
+      final before = [for (final rule in _visibleRules) rule.id];
+      _adopt(rules);
+      final after = [for (final rule in _visibleRules) rule.id];
+      // 看得到的還是同樣幾條、同樣順序：改到的那幾列自己重建。
+      if (_loadError != null || !listEquals(before, after)) {
+        setState(() => _loadError = null);
+      }
+      final ids = {for (final rule in rules) rule.id};
+      _selection.update(() {
         _selectedIds.removeWhere((id) => !ids.contains(id));
-        if (rules.isEmpty) _editMode = false;
+        if (rules.isEmpty) _selection.editing = false;
       });
     } catch (error) {
       AppLog.e('重讀替換規則失敗', error: error);
     }
+  }
+
+  /// 換上 [rules]；每一列換成新的內容，樣子沒變的不重建。
+  void _adopt(List<ReplaceRule> rules) {
+    _rules = rules;
+    final old = _rows;
+    _rows = {
+      for (final rule in rules)
+        rule.id: (old.remove(rule.id)?..cell.rule = rule) ?? _newRow(rule),
+    };
   }
 
   /// 第一次讀與失敗後按「重試」：讀到之前畫骨架。
@@ -131,7 +151,7 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
       final rules = await _replaceDao.getAll();
       if (!mounted) return;
       setState(() {
-        _rules = rules;
+        _adopt(rules);
         _loading = false;
       });
     } catch (error) {
@@ -168,23 +188,22 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
 
   void _enterEditMode(ReplaceRule rule) {
     AppHaptics.select();
-    setState(() {
-      _editMode = true;
+    _selection.update(() {
+      _selection.editing = true;
       _selectedIds.add(rule.id);
     });
   }
 
   void _exitEditMode() {
-    if (!_editMode && _selectedIds.isEmpty) return;
-    setState(() {
-      _editMode = false;
+    _selection.update(() {
+      _selection.editing = false;
       _selectedIds.clear();
     });
   }
 
   void _toggleSelected(ReplaceRule rule) {
     AppHaptics.select();
-    setState(() {
+    _selection.update(() {
       if (!_selectedIds.remove(rule.id)) _selectedIds.add(rule.id);
     });
   }
@@ -196,7 +215,7 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
     if (visible.isEmpty) return;
     AppHaptics.select();
     final allSelected = visible.every((rule) => _selectedIds.contains(rule.id));
-    setState(() {
+    _selection.update(() {
       if (allSelected) {
         _selectedIds.removeAll(visible.map((rule) => rule.id));
       } else {
@@ -253,12 +272,12 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
       );
 
   Future<void> _moveRule(ReplaceRule rule, {required bool toTop}) =>
-      _writeAndRefresh(
-        '移動規則',
-        () => toTop
+      _writeAndRefresh('移動規則', () async {
+        await (toTop
             ? _replaceDao.moveToTop(rule.id)
-            : _replaceDao.moveToBottom(rule.id),
-      );
+            : _replaceDao.moveToBottom(rule.id));
+        _arrangement++;
+      });
 
   /// 拖動一條規則：以整份規則存順序，搜尋中沒列出來的留在原位。先換好清單
   /// 再寫，寫完重讀；沒寫成時重讀會換回原本的順序。
@@ -338,20 +357,24 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
       );
 
   @override
-  Widget build(BuildContext context) {
-    final editing = _editing;
-    return PopScope<void>(
-      canPop: !editing,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _exitEditMode();
-      },
-      child: Scaffold(
-        extendBodyBehindAppBar: true,
-        appBar: _buildHeader(editing: editing),
-        body: Builder(builder: _buildBody),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: _selection,
+    child: Builder(builder: _buildBody),
+    builder: (context, body) {
+      final editing = _selection.editing;
+      return PopScope<void>(
+        canPop: !editing,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _exitEditMode();
+        },
+        child: Scaffold(
+          extendBodyBehindAppBar: true,
+          appBar: _buildHeader(editing: editing),
+          body: body,
+        ),
+      );
+    },
+  );
 
   /// 規則清單與多選工具列疊在一起：工具列浮在清單下緣，進出場只滑動、
   /// 不淡（ADR 0022，同書架的多選工具列）。
@@ -359,7 +382,7 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
     final inset = ReadableWidth.cardInsetOf(context);
     return Stack(
       children: [
-        Positioned.fill(child: _buildRuleContent(context)),
+        Positioned.fill(child: _buildRuleContent()),
         Positioned(
           left: inset.left,
           right: inset.right,
@@ -378,39 +401,65 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
     final duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
         : AppMotion.menu;
-    return AnimatedSwitcher(
-      duration: duration,
-      switchInCurve: AppMotion.menuCurve,
-      switchOutCurve: AppMotion.exitCurve,
-      transitionBuilder: GlassSlide.fromBottom(gap),
-      child: _editing
-          ? ReaderReplaceRuleSelectBar(
-              key: const ValueKey('replace-rule-select-bar'),
-              selected: _selectedIds.length,
-              visibleSelected: _visibleRules
-                  .where((rule) => _selectedIds.contains(rule.id))
-                  .length,
-              visible: _visibleRules.length,
-              onEnable: () => _setSelectedEnabled(true),
-              onDisable: () => _setSelectedEnabled(false),
-              onExport: _exportSelected,
-              onShare: _shareSelected,
-              onDelete: _confirmDeleteSelected,
-            )
-          : const SizedBox.shrink(
-              key: ValueKey('replace-rule-select-bar-hidden'),
-            ),
+    return _SelectionBuilder(
+      selection: _selection,
+      of: (selection) {
+        final visible = _visibleRules;
+        return (
+          editing: selection.editing,
+          selected: selection.ids.length,
+          visibleSelected: visible
+              .where((rule) => selection.ids.contains(rule.id))
+              .length,
+          visible: visible.length,
+        );
+      },
+      builder: (context, shown, _) => AnimatedSwitcher(
+        duration: duration,
+        switchInCurve: AppMotion.menuCurve,
+        switchOutCurve: AppMotion.exitCurve,
+        transitionBuilder: GlassSlide.fromBottom(gap),
+        child: shown.editing
+            ? ReaderReplaceRuleSelectBar(
+                key: const ValueKey('replace-rule-select-bar'),
+                selected: shown.selected,
+                visibleSelected: shown.visibleSelected,
+                visible: shown.visible,
+                onEnable: () => _setSelectedEnabled(true),
+                onDisable: () => _setSelectedEnabled(false),
+                onExport: _exportSelected,
+                onShare: _shareSelected,
+                onDelete: _confirmDeleteSelected,
+              )
+            : const SizedBox.shrink(
+                key: ValueKey('replace-rule-select-bar-hidden'),
+              ),
+      ),
     );
+  }
+
+  /// 上次建好的搜尋框：進出多選、勾選時頁首換兩側的按鈕，搜尋框沒變就
+  /// 給同一個元件，不跟著重新排字。
+  (bool, Widget)? _search;
+
+  Widget _searchField({required bool enabled}) {
+    final last = _search;
+    if (last != null && last.$1 == enabled) return last.$2;
+    final field = SearchField(
+      controller: _searchController,
+      hintText: '搜尋規則名稱、分組',
+      enabled: enabled,
+      onChanged: _setSearchQuery,
+    );
+    _search = (enabled, field);
+    return field;
   }
 
   GlassNavHeader _buildHeader({required bool editing}) {
     // 搜尋框一直在（ADR 0059）：沒有規則時灰掉，讀取失敗也不給搜；多選時也在，
     // 可以換關鍵字接著勾。
-    final search = SearchField(
-      controller: _searchController,
-      hintText: '搜尋規則名稱、分組',
+    final search = _searchField(
       enabled: !_loading && _loadError == null && _rules.isNotEmpty,
-      onChanged: _setSearchQuery,
     );
     if (editing) {
       final visible = _visibleRules;
@@ -450,9 +499,23 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
     );
   }
 
-  Widget _buildRuleContent(BuildContext context) {
-    final padding = MediaQuery.paddingOf(context);
+  /// 搜尋、置頂與置底時新的清單先在底下排好再換上（[ListSwap]）；[visible]
+  /// 定在這裡，換上之前畫面上那一份照舊是原本的規則。
+  Widget _buildRuleContent() {
     final visible = _visibleRules;
+    return ListSwap(
+      view: (_searchQuery, _arrangement),
+      builder: (context, controller) =>
+          _buildRuleList(context, visible, controller),
+    );
+  }
+
+  Widget _buildRuleList(
+    BuildContext context,
+    List<ReplaceRule> visible,
+    ScrollController controller,
+  ) {
+    final padding = MediaQuery.paddingOf(context);
     final noResults = !_loading && _rules.isNotEmpty && visible.isEmpty;
     return Padding(
       padding: EdgeInsets.only(
@@ -500,66 +563,75 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
             )
           // 推入時還不知道有哪些規則：載入中留白，讀到了直接換場成內容
           // （[GroupedListView.ready]）。
-          : SwipeActionsGroup(
-              child: DragReorder(
-                ids: [for (final rule in visible) rule.id],
-                holdToDrag: !_editing,
-                onReorder: _reorder,
-                look: DragReorderLook.slices(separatorIndent: _separatorIndent),
-                child: GroupedListView(
-                  ready: !_loading,
-                  loadingLabel: '正在載入替換規則',
-                  // 多選時工具列浮在清單下緣，最後一條要留在它上面；和平常
-                  // 一樣再加上組間距。
-                  bottomPadding: _editing
-                      ? AppGlass.tabBarBottomGap +
-                            ReaderReplaceRuleSelectBar.height +
-                            AppGrouped.sectionGap
-                      : AppGrouped.sectionGap,
-                  children: [
-                    if (!_loading)
-                      GroupedSection(
-                        sliced: true,
-                        separatorIndent: _separatorIndent,
-                        children: [
-                          for (final rule in visible)
-                            _buildRuleRow(context, rule),
-                        ],
-                      ),
-                  ],
-                ),
-              ),
+          : _SelectionBuilder(
+              selection: _selection,
+              of: (selection) => selection.editing,
+              builder: (context, editing, _) {
+                // 分隔線從文字起點開始；多選時讓出前面的勾選圈。
+                final separatorIndent = editing
+                    ? AppGrouped.rowPadding + _RuleRow.checkSlotWidth
+                    : AppGrouped.rowPadding;
+                return SwipeActionsGroup(
+                  child: DragReorder(
+                    ids: [for (final rule in visible) rule.id],
+                    holdToDrag: !editing,
+                    onReorder: _reorder,
+                    look: DragReorderLook.slices(
+                      separatorIndent: separatorIndent,
+                    ),
+                    child: GroupedListView(
+                      controller: controller,
+                      ready: !_loading,
+                      loadingLabel: '正在載入替換規則',
+                      // 多選時工具列浮在清單下緣，最後一條要留在它上面；和
+                      // 平常一樣再加上組間距。
+                      bottomPadding: editing
+                          ? AppGlass.tabBarBottomGap +
+                                ReaderReplaceRuleSelectBar.height +
+                                AppGrouped.sectionGap
+                          : AppGrouped.sectionGap,
+                      children: [
+                        if (!_loading)
+                          GroupedSection(
+                            sliced: true,
+                            separatorIndent: separatorIndent,
+                            children: [
+                              for (final rule in visible)
+                                if (_rows[rule.id] case final row?)
+                                  _slices[row] ??= _newSlice(row),
+                            ],
+                          ),
+                      ],
+                    ),
+                  ),
+                );
+              },
             ),
     );
   }
 
-  Widget _buildRuleRow(BuildContext context, ReplaceRule rule) {
-    final editing = _editing;
-    final row = SwipeActions(
-      enabled: !editing,
-      trailing: [
-        SwipeAction(
-          label: '刪除',
-          icon: Icons.delete_outline_rounded,
-          color: AppTint.rust.color,
-          destructive: true,
-          onPressed: () => _confirmDelete(rule),
-        ),
-      ],
-      child: _RuleRow(
-        rule: rule,
-        editing: editing,
-        isSelected: _selectedIds.contains(rule.id),
-        onTap: () => editing ? _toggleSelected(rule) : _openEditor(rule: rule),
-        onMenu: (rect) => _showRuleMenu(rule, rect),
-        onToggle: (value) => _toggleEnabled(rule, value),
-      ),
-    );
-    return DragReorderItem(
-      key: ValueKey(rule.id),
-      id: rule.id,
-      onHold: (rect) => _showRuleMenu(rule, rect, alreadyLifted: true),
-      child: row,
+  /// 每一列外面拖曳那一層；和列一樣一直是同一個，清單重建時不跟著重建。
+  final Expando<Widget> _slices = Expando();
+
+  Widget _newSlice(_RuleRow row) => DragReorderItem(
+    key: ValueKey(row.cell.rule.id),
+    id: row.cell.rule.id,
+    onHold: (rect) => _showRuleMenu(row.cell.rule, rect, alreadyLifted: true),
+    child: row,
+  );
+
+  /// 一條規則的那一列；之後改到的內容由 [_RuleCell] 帶進去，元件不換。
+  _RuleRow _newRow(ReplaceRule rule) {
+    final cell = _RuleCell(rule);
+    return _RuleRow(
+      cell: cell,
+      selection: _selection,
+      onTap: () => _selection.editing
+          ? _toggleSelected(cell.rule)
+          : _openEditor(rule: cell.rule),
+      onMenu: (rect) => _showRuleMenu(cell.rule, rect),
+      onToggle: (value) => _toggleEnabled(cell.rule, value),
+      onDelete: () => _confirmDelete(cell.rule),
     );
   }
 
@@ -569,18 +641,20 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
     Rect sourceRect, {
     bool alreadyLifted = false,
   }) async {
+    final previewCell = _RuleCell(rule);
+    final previewSelection = _RuleSelection();
     final action = await showContextPreviewMenu<String>(
       context: context,
       sourceRect: sourceRect,
       alreadyLifted: alreadyLifted,
       // 預覽不接收觸控，開關保持一般外觀而非停用的淡色。
       preview: _RuleRow(
-        rule: rule,
-        editing: false,
-        isSelected: false,
+        cell: previewCell,
+        selection: previewSelection,
         onTap: () {},
         onMenu: (_) {},
         onToggle: (_) {},
+        onDelete: () {},
       ),
       // 編輯（點一下那一列）與啟用、停用（列尾的開關）列上就有；這裡放
       // 置頂、置底、選取與刪除，同書源的長按選單。
@@ -650,7 +724,7 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
       if (!mounted) return;
       // 和書源管理的多選一樣留在選取，按「完成」才離開；全刪光時清單會
       // 自己結束多選。
-      setState(() => _selectedIds.clear());
+      _selection.update(_selectedIds.clear);
       await _refreshRules();
       if (!mounted) return;
       notices.show('已刪除 $count 個規則');
@@ -661,26 +735,114 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
   }
 }
 
+/// 多選的狀態：在不在多選、選了哪幾條。
+class _RuleSelection extends ChangeNotifier {
+  bool editing = false;
+  final Set<int> ids = {};
+
+  void update(VoidCallback change) {
+    change();
+    notifyListeners();
+  }
+}
+
+/// 照 [of] 取多選狀態的一部分，那一部分變了才重建。
+class _SelectionBuilder<T> extends StatefulWidget {
+  const _SelectionBuilder({
+    required this.selection,
+    required this.of,
+    required this.builder,
+    this.child,
+  });
+
+  final _RuleSelection selection;
+  final T Function(_RuleSelection selection) of;
+  final ValueWidgetBuilder<T> builder;
+  final Widget? child;
+
+  @override
+  State<_SelectionBuilder<T>> createState() => _SelectionBuilderState<T>();
+}
+
+class _SelectionBuilderState<T> extends State<_SelectionBuilder<T>> {
+  late T _value = widget.of(widget.selection);
+
+  @override
+  void initState() {
+    super.initState();
+    widget.selection.addListener(_onChanged);
+  }
+
+  @override
+  void didUpdateWidget(_SelectionBuilder<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selection != widget.selection) {
+      oldWidget.selection.removeListener(_onChanged);
+      widget.selection.addListener(_onChanged);
+    }
+    _value = widget.of(widget.selection);
+  }
+
+  @override
+  void dispose() {
+    widget.selection.removeListener(_onChanged);
+    super.dispose();
+  }
+
+  void _onChanged() {
+    final value = widget.of(widget.selection);
+    if (value != _value) setState(() => _value = value);
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      widget.builder(context, _value, widget.child);
+}
+
+/// 一條規則現在的內容；看得到的部分變了才通知。
+class _RuleCell extends ChangeNotifier {
+  _RuleCell(this._rule);
+
+  ReplaceRule _rule;
+  ReplaceRule get rule => _rule;
+  set rule(ReplaceRule value) {
+    final changed = _look(value) != _look(_rule);
+    _rule = value;
+    if (changed) notifyListeners();
+  }
+
+  static Object _look(ReplaceRule rule) => (
+    rule.name,
+    rule.pattern,
+    rule.replacement,
+    rule.isEnabled,
+    rule.isRegex,
+    rule.scopeContent,
+    rule.scopeTitle,
+  );
+}
+
 /// 一條替換規則：名稱、規則內容與標籤，右側是啟用開關；多選時左側是
-/// 勾選圈、列尾的開關收起來。
+/// 勾選圈、列尾的開關收起來。規則改了、進出多選或勾選時，只重建跟著變的
+/// 那幾塊。
 class _RuleRow extends StatelessWidget implements GroupedSkeletonItem {
   const _RuleRow({
-    required this.rule,
-    required this.editing,
-    required this.isSelected,
+    required this.cell,
+    required this.selection,
     required this.onTap,
     required this.onMenu,
     required this.onToggle,
+    required this.onDelete,
   });
 
-  final ReplaceRule rule;
-  final bool editing;
-  final bool isSelected;
+  final _RuleCell cell;
+  final _RuleSelection selection;
   final VoidCallback onTap;
 
   /// 長按；參數是這一列在螢幕上的範圍。
   final ValueChanged<Rect> onMenu;
   final ValueChanged<bool> onToggle;
+  final VoidCallback onDelete;
 
   /// 多選左側勾選圈佔用的寬度（圈 22 + 間距），和書源列一樣。
   static const double checkSlotWidth = 22 + AppGrouped.iconGap;
@@ -706,6 +868,7 @@ class _RuleRow extends StatelessWidget implements GroupedSkeletonItem {
     height: 1.15,
   );
 
+  ReplaceRule get rule => cell.rule;
   String get _name => rule.name.isEmpty ? '未命名規則' : rule.name;
   String get _pattern => '${rule.pattern} → ${rule.replacement}';
   List<String> get _chips => [
@@ -789,121 +952,162 @@ class _RuleRow extends StatelessWidget implements GroupedSkeletonItem {
     ).padded(_padding);
   }
 
+  bool _selectedIn(_RuleSelection selection) => selection.ids.contains(rule.id);
+
   @override
-  Widget build(BuildContext context) {
-    final chrome = AppChrome.of(context);
-    final scheme = Theme.of(context).colorScheme;
-    return Material(
-      color: chrome.groupedSurface,
-      child: Builder(
-        builder: (rowContext) => PressInk(
-          onTap: onTap,
-          onLongPress: editing ? null : () => onMenu(globalRectOf(rowContext)),
-          child: Semantics(
-            selected: editing ? isSelected : null,
-            child: ColoredBox(
-              color: isSelected && editing
-                  ? scheme.primary.withValues(alpha: 0.06)
-                  : Colors.transparent,
-              child: Padding(
-                padding: _padding,
-                child: TrailingSwap.rowEnd(
-                  child: Row(
-                    children: [
-                      // 多選的勾選圈從左側滑入，收合時由外層裁切（同書源列）。
-                      ClipRect(
-                        child: AnimatedSize(
-                          duration: AppMotion.spring,
-                          curve: AppMotion.springCurve,
-                          alignment: Alignment.centerLeft,
-                          child: SizedBox(
-                            width: editing ? checkSlotWidth : 0,
-                            child: OverflowBox(
-                              fit: OverflowBoxFit.deferToChild,
-                              alignment: Alignment.centerLeft,
-                              minWidth: checkSlotWidth,
-                              maxWidth: checkSlotWidth,
-                              child: SelectionCircle(selected: isSelected),
-                            ),
-                          ),
-                        ),
-                      ),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            DragOverflowText(
-                              child: UiText(
-                                rule.name.isEmpty ? context.ui(_name) : _name,
-                                translate: false,
-                                maxLines: 1,
-                                style: _nameStyle.copyWith(
-                                  color: scheme.onSurface,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: _patternGap),
-                            DragOverflowText(
-                              child: UiText(
-                                _pattern,
-                                translate: false,
-                                maxLines: 2,
-                                style: _patternStyle.copyWith(
-                                  color: chrome.sectionText,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: _chipGap),
-                            Wrap(
-                              spacing: _chipGap,
-                              runSpacing: _chipGap,
-                              children: [
-                                for (final label in _chips)
-                                  Container(
-                                    padding: _chipPadding,
-                                    decoration: BoxDecoration(
-                                      color: chrome.sectionText.withValues(
-                                        alpha: 0.1,
-                                      ),
-                                      borderRadius: AppRadius.cardXs,
-                                    ),
-                                    child: UiText(
-                                      label,
-                                      style: _chipStyle.copyWith(
-                                        color: chrome.sectionText,
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                      TrailingSwap(
-                        child: editing
-                            ? const SizedBox.shrink()
-                            : Padding(
-                                key: const ValueKey('enabled'),
-                                padding: const EdgeInsets.only(
-                                  left: AppSpacing.md,
-                                ),
-                                child: GroupedSwitch(
-                                  value: rule.isEnabled,
-                                  onChanged: onToggle,
-                                  semanticLabel:
-                                      '${context.ui('啟用')} ${rule.name}',
-                                ),
-                              ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+  Widget build(BuildContext context) => ListSwapSlot(
+    placeholderBuilder: (context) => LayoutBuilder(
+      builder: (context, constraints) => SizedBox(
+        height: skeletonShape(context, width: constraints.maxWidth).height,
+      ),
+    ),
+    child: _SelectionBuilder(
+      selection: selection,
+      of: (selection) => selection.editing,
+      builder: (context, editing, content) => SwipeActions(
+        enabled: !editing,
+        trailing: [
+          SwipeAction(
+            label: '刪除',
+            icon: Icons.delete_outline_rounded,
+            color: AppTint.rust.color,
+            destructive: true,
+            onPressed: onDelete,
+          ),
+        ],
+        child: Material(
+          color: AppChrome.of(context).groupedSurface,
+          child: Builder(
+            builder: (rowContext) => PressInk(
+              onTap: onTap,
+              onLongPress: editing
+                  ? null
+                  : () => onMenu(globalRectOf(rowContext)),
+              child: content!,
             ),
           ),
         ),
       ),
+      child: _SelectionBuilder(
+        selection: selection,
+        of: (selection) =>
+            (editing: selection.editing, selected: _selectedIn(selection)),
+        builder: (context, state, content) => Semantics(
+          selected: state.editing ? state.selected : null,
+          child: ColoredBox(
+            color: state.selected && state.editing
+                ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.06)
+                : Colors.transparent,
+            child: content,
+          ),
+        ),
+        child: Padding(
+          padding: _padding,
+          child: TrailingSwap.rowEnd(
+            child: Row(
+              children: [
+                _SelectionBuilder(
+                  selection: selection,
+                  of: (selection) => (
+                    editing: selection.editing,
+                    selected: _selectedIn(selection),
+                  ),
+                  // 多選的勾選圈從左側滑入，收合時由外層裁切（同書源列）。
+                  builder: (context, state, _) => ClipRect(
+                    child: AnimatedSize(
+                      duration: AppMotion.spring,
+                      curve: AppMotion.springCurve,
+                      alignment: Alignment.centerLeft,
+                      child: SizedBox(
+                        width: state.editing ? checkSlotWidth : 0,
+                        child: OverflowBox(
+                          fit: OverflowBoxFit.deferToChild,
+                          alignment: Alignment.centerLeft,
+                          minWidth: checkSlotWidth,
+                          maxWidth: checkSlotWidth,
+                          child: SelectionCircle(selected: state.selected),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: ListenableBuilder(
+                    listenable: cell,
+                    builder: (context, _) => _buildTexts(context),
+                  ),
+                ),
+                _SelectionBuilder(
+                  selection: selection,
+                  of: (selection) => selection.editing,
+                  builder: (context, editing, enabledSwitch) => TrailingSwap(
+                    child: editing ? const SizedBox.shrink() : enabledSwitch!,
+                  ),
+                  child: Padding(
+                    key: const ValueKey('enabled'),
+                    padding: const EdgeInsets.only(left: AppSpacing.md),
+                    child: ListenableBuilder(
+                      listenable: cell,
+                      builder: (context, _) => GroupedSwitch(
+                        value: rule.isEnabled,
+                        onChanged: onToggle,
+                        semanticLabel: '${context.ui('啟用')} ${rule.name}',
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget _buildTexts(BuildContext context) {
+    final chrome = AppChrome.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        DragOverflowText(
+          child: UiText(
+            rule.name.isEmpty ? context.ui(_name) : _name,
+            translate: false,
+            maxLines: 1,
+            style: _nameStyle.copyWith(color: scheme.onSurface),
+          ),
+        ),
+        const SizedBox(height: _patternGap),
+        DragOverflowText(
+          child: UiText(
+            _pattern,
+            translate: false,
+            maxLines: 2,
+            style: _patternStyle.copyWith(color: chrome.sectionText),
+          ),
+        ),
+        const SizedBox(height: _chipGap),
+        Wrap(
+          spacing: _chipGap,
+          runSpacing: _chipGap,
+          children: [
+            for (final label in _chips)
+              Container(
+                padding: _chipPadding,
+                decoration: BoxDecoration(
+                  color: chrome.sectionText.withValues(alpha: 0.1),
+                  borderRadius: AppRadius.cardXs,
+                ),
+                child: UiText(
+                  label,
+                  style: _chipStyle.copyWith(color: chrome.sectionText),
+                ),
+              ),
+          ],
+        ),
+      ],
     );
   }
 }

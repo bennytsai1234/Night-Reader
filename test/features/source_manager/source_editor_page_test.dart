@@ -108,6 +108,21 @@ void main() {
     );
   }
 
+  testWidgets('打第一個字時分頁的內容不重建', (tester) async {
+    await pumpEditor(tester, sampleSource());
+    var rebuilt = 0;
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget is SourceEditBasic) rebuilt++;
+    };
+    try {
+      await tester.enterText(field(0), '乙書源');
+      await tester.pumpAndSettle();
+    } finally {
+      debugOnRebuildDirtyWidget = null;
+    }
+    expect(rebuilt, 0);
+  });
+
   testWidgets('編輯書源切換分頁後舊欄位不再收字', (tester) async {
     await pumpEditor(tester, sampleSource());
     await tester.enterText(field(0), '乙書源');
