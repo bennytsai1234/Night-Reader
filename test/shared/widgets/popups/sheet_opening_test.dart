@@ -230,6 +230,121 @@ void main() {
     );
   });
 
+  testWidgets('填寫表單的面板：第一格只建前四個輸入框，滑入的軌跡不變；'
+      '一打開就要焦點的照舊第一格就在', (tester) async {
+    final texts = [
+      for (var i = 0; i < 8; i++)
+        TextEditingController(text: i == 7 ? '很長的簡介，會折成好幾行。' * 12 : '內容$i'),
+    ];
+    addTearDown(() {
+      for (final text in texts) {
+        text.dispose();
+      }
+    });
+    List<Widget> form({bool autofocus = false}) => [
+      GroupedSection(
+        children: [
+          for (var i = 0; i < 7; i++)
+            GroupedTextFieldRow(
+              label: '欄位$i',
+              controller: texts[i],
+              autofocus: autofocus && i == 6,
+            ),
+        ],
+      ),
+      GroupedSection(
+        children: [
+          GroupedTextFieldRow(controller: texts[7], minLines: 3, maxLines: 8),
+        ],
+      ),
+    ];
+    final fields = find.byType(EditableText, skipOffstage: false);
+
+    Future<(List<Rect>, List<int>)> path(List<Widget> children) async {
+      final rects = <Rect>[];
+      final counts = <int>[];
+      await open(
+        tester,
+        children,
+        frame: const Duration(microseconds: 8333),
+        onFrame: (_) {
+          rects.add(tester.getRect(sheet));
+          counts.add(fields.evaluate().length);
+        },
+      );
+      return (rects, counts);
+    }
+
+    final (reference, all) = await path(whole(form()));
+    final (paced, counts) = await path(form());
+    expect(all.first, 8);
+    expect(counts.first, 4);
+    expect(counts[2], 8);
+    for (final (i, rect) in paced.indexed) {
+      expect(rect.top, closeTo(reference[i].top, 0.01), reason: '第 $i 格');
+      expect(rect.height, closeTo(reference[i].height, 0.01), reason: '第 $i 格');
+    }
+
+    await open(tester, form(autofocus: true), frames: 2);
+    expect(
+      tester
+          .widgetList<EditableText>(fields)
+          .any((field) => field.focusNode.hasFocus),
+      isTrue,
+    );
+  });
+
+  testWidgets('滑入途中點還沒建出來的輸入框：面板照舊滑到底，建好後點它照常聚焦、打得進字；'
+      '先建好的輸入框在其他列補上時不會丟掉焦點', (tester) async {
+    final texts = [for (var i = 0; i < 12; i++) TextEditingController()];
+    addTearDown(() {
+      for (final text in texts) {
+        text.dispose();
+      }
+    });
+    final form = [
+      GroupedSection(
+        children: [
+          for (final (i, text) in texts.indexed)
+            GroupedTextFieldRow(label: '欄位$i', controller: text),
+        ],
+      ),
+    ];
+    final fields = find.byType(EditableText, skipOffstage: false);
+    Finder field(int i) => find.byWidgetPredicate(
+      (widget) => widget is EditableText && widget.controller == texts[i],
+      skipOffstage: false,
+    );
+
+    // 手機慢到一格就滑進一大段，才看得到還沒建的位置。
+    await open(
+      tester,
+      form,
+      frame: const Duration(milliseconds: 150),
+      frames: 2,
+    );
+    expect(fields, findsNWidgets(7));
+    final step = tester.getCenter(field(1)) - tester.getCenter(field(0));
+    final missing = tester.getCenter(field(6)) + step;
+    expect(missing.dy, lessThan(screen.height), reason: '要點得到才算數');
+    await tester.tapAt(missing);
+    await tester.tapAt(tester.getCenter(field(0)));
+    await tester.pump(const Duration(milliseconds: 8));
+    expect(fields, findsNWidgets(10));
+    await tester.pumpAndSettle();
+    expect(sheet, findsOneWidget);
+    expect(fields, findsNWidgets(12));
+    expect(tester.widget<EditableText>(field(0)).focusNode.hasFocus, isTrue);
+
+    await tester.tapAt(tester.getCenter(field(7)));
+    await tester.pumpAndSettle();
+    expect(tester.widget<EditableText>(field(7)).focusNode.hasFocus, isTrue);
+    tester.testTextInput.enterText('新的內容');
+    await tester.pump();
+    expect(texts[7].text, '新的內容');
+    expect(texts[0].text, isEmpty);
+  });
+
   testWidgets('滑入途中改內容：狀態照新的畫，之後多出來的列馬上建', (tester) async {
     final more = ValueNotifier(false);
     addTearDown(more.dispose);

@@ -117,7 +117,7 @@ class RowPace {
   }
 
   /// 高度和實際畫出來一樣的列：一般的列、開關與勾選（列首與右側是認得的
-  /// 小元件），和標明自己可以晚建的列。
+  /// 小元件）、不會一打開就要焦點的輸入框，和標明自己可以晚建的列。
   static bool _measurable(Widget row) => switch (row) {
     PaceableRow() => true,
     GroupedRow(
@@ -129,6 +129,8 @@ class RowPace {
       _isPart(leading) && _isPart(trailing),
     GroupedSwitchRow(:final leading) ||
     GroupedCheckRow(:final leading) => _isPart(leading),
+    // 外面給的焦點可能一打開就用，這一格就要接得到。
+    GroupedTextFieldRow(autofocus: false, focusNode: null) => true,
     _ => false,
   };
 
