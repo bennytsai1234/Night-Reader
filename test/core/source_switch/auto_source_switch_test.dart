@@ -262,10 +262,10 @@ void main() {
     await launched();
     await db.bookSourceDao.deleteByUrl('old');
     await settled();
-    expect((await db.bookSourceDao.getEnabled()).map((s) => s.bookSourceUrl), [
-      'new',
-      'aaa',
-    ]);
+    expect(
+      (await db.bookSourceDao.getEnabledPart()).map((s) => s.bookSourceUrl),
+      ['new', 'aaa'],
+    );
     final after = (await shelf()).single;
     expect((after.origin, after.name, after.author), ('new', '夜雨', '作者'));
     expect(downloads, [after.bookUrl]);

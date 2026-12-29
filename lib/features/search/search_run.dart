@@ -364,11 +364,15 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
   Future<List<BookSource>> _stillSearchable(Set<String> urls) async {
     if (urls.isEmpty) return const [];
     final kind = conditions!.kind;
+    final ticket = _ticket;
+    // 是不是這一類要看規則（聚合源），讀回來才篩得準。
+    final sources = await getIt<BookSourceDao>().readEnabled(
+      wanted: (source) => urls.contains(source.bookSourceUrl),
+      stopped: () => _disposed || ticket != _ticket,
+    );
     return [
-      for (final source in await getIt<BookSourceDao>().getEnabled())
-        if (urls.contains(source.bookSourceUrl) &&
-            source.isSearchableFor(kind, includeAggregates: true))
-          source,
+      for (final source in sources)
+        if (source.isSearchableFor(kind, includeAggregates: true)) source,
     ];
   }
 
