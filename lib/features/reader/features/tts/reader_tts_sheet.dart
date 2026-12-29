@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/hit_slop.dart';
+import 'package:night_reader/features/reader/features/reader_color_dot.dart';
 import 'package:night_reader/features/reader/features/tts/tts_settings_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/playback/tts_service.dart';
@@ -484,7 +485,7 @@ class _HighlightColorRow extends StatelessWidget {
 
   final ReaderSettingsController settings;
 
-  static const double _swatchSize = 30;
+  static const double _swatchSize = ReaderColorDot.size;
 
   /// 色票下方名稱的字樣與間距。
   static const TextStyle labelStyle = AppTextStyles.labelSm;
@@ -558,33 +559,13 @@ class _HighlightColorRow extends StatelessWidget {
                     _ => CrossAxisAlignment.center,
                   },
                   children: [
-                    Container(
-                      width: _swatchSize,
-                      height: _swatchSize,
-                      decoration: BoxDecoration(
-                        color: option.resolve(palette),
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: option == settings.highlightColor
-                              ? scheme.primary
-                              : scheme.outlineVariant,
-                          width: option == settings.highlightColor ? 2.5 : 1,
-                        ),
-                      ),
+                    ReaderColorDot(
+                      color: option.resolve(palette),
+                      selected: option == settings.highlightColor,
                       // 「跟隨主題」在有些風格剛好和某個固定色同色，沒選時也畫
                       // 一個調色盤，看得出它不是單一顏色。
-                      child: option == settings.highlightColor
-                          ? Icon(
-                              Icons.check_rounded,
-                              size: 18,
-                              color: Colors.black.withValues(alpha: 0.7),
-                            )
-                          : option == ReaderHighlightColor.theme
-                          ? Icon(
-                              Icons.palette_outlined,
-                              size: 16,
-                              color: Colors.black.withValues(alpha: 0.55),
-                            )
+                      unselectedIcon: option == ReaderHighlightColor.theme
+                          ? Icons.palette_outlined
                           : null,
                     ),
                     const SizedBox(height: labelGap),

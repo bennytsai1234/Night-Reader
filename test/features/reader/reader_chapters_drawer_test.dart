@@ -731,4 +731,48 @@ void main() {
     expect(find.text('1 個'), findsOneWidget);
     expectReach44(find.widgetWithIcon(IconButton, Icons.ios_share_rounded));
   });
+
+  testWidgets('右上的圖示和列尾的勾右緣切齊，字與分段的上下置中一致，三頁都一樣', (tester) async {
+    final chapters = [BookChapter(url: '/c/1', title: '第一章')];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ReaderChaptersDrawer(
+            chapters: chapters,
+            currentChapter: ValueNotifier(0),
+            titleFor: (index) => chapters[index].title,
+            onChapterTap: (_) {},
+            bookmarks: ValueNotifier<List<Bookmark>>([
+              Bookmark(id: 1, bookName: '書', chapterTitle: '第一章'),
+            ]),
+            highlights: ValueNotifier<List<Highlight>>([
+              Highlight(
+                id: 1,
+                bookName: '書',
+                chapterIndex: 0,
+                chapterTitle: '第一章',
+                quote: '畫的字',
+              ),
+            ]),
+            onExport: (_) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final right = tester.getRect(find.byIcon(Icons.check_rounded)).right;
+    final tabs = find.byWidgetPredicate((w) => w is GlassSegmented);
+    for (final (tab, icon, count) in [
+      ('目錄', Icons.search_rounded, '共 1 章'),
+      ('書籤', Icons.ios_share_rounded, '1 個'),
+      ('標註', Icons.ios_share_rounded, '1 個'),
+    ]) {
+      await tester.tap(find.text(tab).first);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.byIcon(icon)).right, right, reason: tab);
+      final middle = tester.getRect(tabs).center.dy;
+      expect(tester.getRect(find.byIcon(icon)).center.dy, middle);
+      expect(tester.getRect(find.text(count)).center.dy, middle, reason: tab);
+    }
+  });
 }

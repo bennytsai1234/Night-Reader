@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 
 import '../../../support/opener.dart';
@@ -302,5 +303,127 @@ void main() {
     }
     expect(back.length, greaterThan(2));
     await tester.pumpAndSettle();
+  });
+
+  for (final onRight in [true, false]) {
+    testWidgets('底部工具列裡的選單往上開：和工具列隔一段，'
+        '${onRight ? '右' : '左'}緣切齊工具列', (tester) async {
+      tester.view
+        ..physicalSize = const Size(393, 852)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      Widget menu(Widget? child) => GlassMenuButton<int>(
+        entriesBuilder: (_) => const [
+          GlassMenuItem(value: 1, label: '匯出'),
+          GlassMenuItem(value: 2, label: '分享'),
+        ],
+        onSelected: (_) {},
+        child: child,
+      );
+      final dots = menu(
+        const SizedBox.square(
+          dimension: AppGlass.buttonSize,
+          child: Icon(Icons.more_horiz_rounded),
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: Scaffold(
+            body: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppGrouped.margin,
+                  ),
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: menu(null),
+                  ),
+                ),
+                const Spacer(),
+                Padding(
+                  padding: const EdgeInsets.all(AppGrouped.margin),
+                  child: FloatingGlassToolbar(
+                    height: 56,
+                    child: Row(
+                      children: [
+                        if (!onRight) dots,
+                        const Spacer(),
+                        if (onRight) dots,
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      Rect menuRect() => tester.getRect(find.byType(ListView));
+
+      final header = tester.getRect(find.byType(GlassIconButton));
+      await tester.tap(find.byType(GlassIconButton));
+      await tester.pumpAndSettle();
+      final down = menuRect();
+      expect(down.right, header.right);
+      await tester.tapAt(const Offset(4, 400));
+      await tester.pumpAndSettle();
+
+      final bar = tester.getRect(
+        find.descendant(
+          of: find.byType(FloatingGlassToolbar),
+          matching: find.byType(GlassSurface),
+        ),
+      );
+      await tester.tap(
+        find.descendant(
+          of: find.byType(FloatingGlassToolbar),
+          matching: find.byIcon(Icons.more_horiz_rounded),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final up = menuRect();
+      expect(bar.top - up.bottom, down.top - header.bottom);
+      if (onRight) {
+        expect(up.right, bar.right);
+      } else {
+        expect(up.left, bar.left);
+      }
+    });
+  }
+
+  testWidgets('上面放不下整個選單時捲動，不往下蓋住錨點', (tester) async {
+    tester.view
+      ..physicalSize = const Size(700, 360)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const anchor = Rect.fromLTWH(600, 290, 44, 44);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showGlassMenu<int>(
+              context: context,
+              anchor: anchor,
+              entries: [
+                for (var i = 0; i < 9; i++)
+                  GlassMenuItem(value: i, label: '項目$i'),
+              ],
+            ),
+            child: const Text('開'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('開'));
+    await tester.pumpAndSettle();
+    final list = find.byType(ListView);
+    expect(tester.getRect(list).bottom, anchor.top - AppSpacing.sm);
+    expect(tester.getRect(list).top, greaterThanOrEqualTo(AppGrouped.margin));
+    await tester.drag(list, const Offset(0, -300));
+    await tester.pumpAndSettle();
+    expect(find.text('項目8').hitTestable(), findsOneWidget);
   });
 }

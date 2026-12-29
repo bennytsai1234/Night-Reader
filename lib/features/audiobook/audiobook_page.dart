@@ -484,11 +484,10 @@ class _AudiobookPageState extends State<AudiobookPage> {
         ? _player.error
         : null;
     if (error != null) {
-      final padding = MediaQuery.paddingOf(context);
       return Padding(
         padding: EdgeInsets.only(
           top: _headerTop(context),
-          bottom: _ControlDock.heightOf(context) + padding.bottom,
+          bottom: _dockTop(context),
         ),
         child: RemedyOrRetry(
           remedy: SourceFailureRemedy.of(error, _player.source),
@@ -633,11 +632,7 @@ class _AudiobookPageState extends State<AudiobookPage> {
         ),
         rows,
         SliverToBoxAdapter(
-          child: SizedBox(
-            height:
-                _ControlDock.heightOf(context) +
-                MediaQuery.paddingOf(context).bottom,
-          ),
+          child: SizedBox(height: _dockTop(context) + AppGrouped.sectionGap),
         ),
       ],
     );
@@ -648,8 +643,15 @@ class _AudiobookPageState extends State<AudiobookPage> {
       (_player.isCurrent(book) ? _player.source?.bookSourceName : null) ??
       book.originName;
 
+  /// 第一個內容的上緣：這裡的 context 在 [Scaffold] 的 body 裡，上方內距已經
+  /// 含頁首與它下緣的淡出（同 [GroupedListView.topOf]），不再加一次頁首。
   static double _headerTop(BuildContext context) =>
-      AppGlass.headerBottomOf(MediaQuery.paddingOf(context).top);
+      GroupedListView.topOf(context);
+
+  /// 圓鈕上緣離螢幕底部多遠。清單捲到底時最後一列離圓鈕再空
+  /// [AppGrouped.sectionGap]，和頁首下面那一段一樣。
+  static double _dockTop(BuildContext context) =>
+      _ControlDock.heightOf(context) + MediaQuery.paddingOf(context).bottom;
 
   /// 打開時清單捲到哪裡：正在播的第 [index] 列（共 [count] 列）在第一個
   /// 畫面就看得到時不捲，否則捲到它在頁首與圓鈕之間約三分之一高的地方。
@@ -667,16 +669,10 @@ class _AudiobookPageState extends State<AudiobookPage> {
     final rowExtent = _rowExtentOf(context);
     final rowTop = listTop + index * rowExtent;
     final visibleTop = _headerTop(context);
-    final visibleBottom =
-        media.size.height -
-        _ControlDock.heightOf(context) -
-        media.padding.bottom;
+    final visibleBottom = media.size.height - _dockTop(context);
     if (rowTop + rowExtent <= visibleBottom) return 0;
     final end =
-        listTop +
-        count * rowExtent +
-        _ControlDock.heightOf(context) +
-        media.padding.bottom;
+        listTop + count * rowExtent + AppGrouped.sectionGap + _dockTop(context);
     final target = rowTop - visibleTop - (visibleBottom - visibleTop) / 3;
     return target.clamp(0.0, math.max(0.0, end - media.size.height));
   }
@@ -1002,7 +998,7 @@ String formatPlayTime(Duration value) {
 class _ControlDock extends StatelessWidget {
   const _ControlDock({required this.player});
 
-  /// 圓鈕、間距與膠囊的高度，清單底部讓出這麼多。
+  /// 圓鈕、間距與膠囊的高度。
   static double heightOf(BuildContext context) =>
       AppGlass.buttonSize +
       AppSpacing.md +
@@ -1019,6 +1015,14 @@ class _ControlDock extends StatelessWidget {
     );
     return 148 + grown(AppTextStyles.uiMd) + grown(AppTextStyles.labelSm);
   }
+
+  static SliderThemeData sliderThemeOf(BuildContext context) =>
+      ReaderBottomMenu.sliderThemeOf(context, ReaderMenuStyle.of(context));
+
+  /// 膠囊內容的左右緣：進度條的軌道從這裡畫起（兩端各留半顆圓鈕），時間的字
+  /// 與最左、最右那兩顆鈕看得到的圖示也切齊這條線。
+  static double trackInsetOf(SliderThemeData theme) =>
+      theme.thumbShape!.getPreferredSize(true, false).width / 2;
 
   final AudiobookPlayer player;
 
@@ -1247,6 +1251,7 @@ class _ProgressBarState extends State<_ProgressBar> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final total = player.duration;
+    final sliderTheme = _ControlDock.sliderThemeOf(context);
     final timeStyle = AppTextStyles.labelSm.copyWith(
       color: scheme.onSurfaceVariant,
       fontFeatures: const [FontFeature.tabularFigures()],
@@ -1270,10 +1275,7 @@ class _ProgressBarState extends State<_ProgressBar> {
         return Column(
           children: [
             SliderTheme(
-              data: ReaderBottomMenu.sliderThemeOf(
-                context,
-                ReaderMenuStyle.of(context),
-              ),
+              data: sliderTheme,
               child: SizedBox(
                 height: 28,
                 child: Slider(
@@ -1297,15 +1299,20 @@ class _ProgressBarState extends State<_ProgressBar> {
                 ),
               ),
             ),
-            Row(
-              children: [
-                UiText(formatPlayTime(at), style: timeStyle),
-                const Spacer(),
-                UiText(
-                  total == null ? '--:--' : formatPlayTime(total),
-                  style: timeStyle,
-                ),
-              ],
+            Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: _ControlDock.trackInsetOf(sliderTheme),
+              ),
+              child: Row(
+                children: [
+                  UiText(formatPlayTime(at), style: timeStyle),
+                  const Spacer(),
+                  UiText(
+                    total == null ? '--:--' : formatPlayTime(total),
+                    style: timeStyle,
+                  ),
+                ],
+              ),
             ),
           ],
         );
@@ -1319,23 +1326,39 @@ class _Controls extends StatelessWidget {
   const _Controls({required this.player});
 
   static const double _playSize = 52;
+  static const double _iconSize = 28;
+
+  /// 上一集、下一集的圖形離 [_iconSize] 的圖示框邊多遠（24 格裡空 6 格）。
+  static const double _skipIconInset = _iconSize * 6 / 24;
 
   final AudiobookPlayer player;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    Widget button(IconData icon, String tooltip, VoidCallback? onPressed) =>
-        PressScaleButton(
-          builder: (_, states) => IconButton(
-            statesController: states,
-            style: PressScaleButton.style,
-            icon: Icon(icon, size: 28),
-            tooltip: tooltip,
-            color: scheme.onSurface,
-            onPressed: onPressed,
-          ),
-        );
+    // 最左、最右兩顆只把圖示往外挪到軌道的兩端，鈕與點擊範圍不動。
+    final outward =
+        (kMinInteractiveDimension - _iconSize) / 2 +
+        _skipIconInset -
+        _ControlDock.trackInsetOf(_ControlDock.sliderThemeOf(context));
+    Widget button(
+      IconData icon,
+      String tooltip,
+      VoidCallback? onPressed, {
+      double shift = 0,
+    }) => PressScaleButton(
+      builder: (_, states) => IconButton(
+        statesController: states,
+        style: PressScaleButton.style,
+        icon: Transform.translate(
+          offset: Offset(shift, 0),
+          child: Icon(icon, size: _iconSize),
+        ),
+        tooltip: tooltip,
+        color: scheme.onSurface,
+        onPressed: onPressed,
+      ),
+    );
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
@@ -1344,6 +1367,7 @@ class _Controls extends StatelessWidget {
           Icons.skip_previous_rounded,
           '上一集',
           player.hasPrevious ? () => unawaited(player.previous()) : null,
+          shift: -outward,
         ),
         button(
           Icons.replay_10_rounded,
@@ -1393,6 +1417,7 @@ class _Controls extends StatelessWidget {
           Icons.skip_next_rounded,
           '下一集',
           player.hasNext ? () => unawaited(player.next()) : null,
+          shift: outward,
         ),
       ],
     );

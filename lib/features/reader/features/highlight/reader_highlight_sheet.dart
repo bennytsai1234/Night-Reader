@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
+import 'package:night_reader/features/reader/features/reader_color_dot.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_sheet.dart';
 import 'package:night_reader/features/reader/text_view/overlay/highlight_marks.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -170,7 +171,7 @@ class HighlightColorRow extends StatelessWidget implements GroupedSkeletonItem {
   final HighlightColor selected;
   final ValueChanged<HighlightColor> onSelected;
 
-  static const double _swatchSize = 30;
+  static const double _swatchSize = ReaderColorDot.size;
 
   /// 色票（30）四邊各補到 44 的點擊範圍。
   static const double _swatchSlop = (AppGlass.buttonSize - _swatchSize) / 2;
@@ -223,26 +224,9 @@ class HighlightColorRow extends StatelessWidget implements GroupedSkeletonItem {
                   onTap: () => onSelected(color),
                   child: PressScale(
                     onTap: () => onSelected(color),
-                    child: Container(
-                      width: _swatchSize,
-                      height: _swatchSize,
-                      decoration: BoxDecoration(
-                        color: color.value,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: color == selected
-                              ? scheme.primary
-                              : scheme.outlineVariant,
-                          width: color == selected ? 2.5 : 1,
-                        ),
-                      ),
-                      child: color == selected
-                          ? Icon(
-                              Icons.check_rounded,
-                              size: 18,
-                              color: Colors.black.withValues(alpha: 0.7),
-                            )
-                          : null,
+                    child: ReaderColorDot(
+                      color: color.value,
+                      selected: color == selected,
                     ),
                   ),
                 ),

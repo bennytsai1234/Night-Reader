@@ -113,7 +113,7 @@ Future<T?> showGlassSubmenu<T>(
   List<GlassMenuEntry<T>> entries,
 ) => showGlassMenu<T>(
   context: buttonContext,
-  anchor: globalRectOf(buttonContext),
+  anchor: menuAnchorOf(buttonContext),
   entries: entries,
 );
 
@@ -147,6 +147,27 @@ Rect globalRectOf(BuildContext context) {
   return box.localToGlobal(Offset.zero) & box.size;
 }
 
+/// 按鈕開選單時的錨點：平常是按鈕自己；按鈕在底部浮動工具列
+/// （[FloatingGlassToolbar]）裡時，上下照整條工具列、靠哪一側就照工具列那一側
+/// 的邊，選單才和看得到的那一塊隔一段、邊緣切齊，不照裡面沒畫出來的按鈕框算。
+Rect menuAnchorOf(BuildContext buttonContext) {
+  final button = globalRectOf(buttonContext);
+  Rect? toolbar;
+  buttonContext.visitAncestorElements((element) {
+    if (element.widget is FloatingGlassToolbar) toolbar = globalRectOf(element);
+    return toolbar == null;
+  });
+  final bar = toolbar;
+  if (bar == null) return button;
+  final onRight = button.center.dx > bar.center.dx;
+  return Rect.fromLTRB(
+    onRight ? button.left : bar.left,
+    bar.top,
+    onRight ? bar.right : button.right,
+    bar.bottom,
+  );
+}
+
 /// 圓形玻璃按鈕＋選單，取代 [PopupMenuButton]。
 class GlassMenuButton<T> extends StatelessWidget {
   const GlassMenuButton({
@@ -177,7 +198,7 @@ class GlassMenuButton<T> extends StatelessWidget {
   Future<void> _open(BuildContext context) async {
     final value = await showGlassMenu<T>(
       context: context,
-      anchor: globalRectOf(context),
+      anchor: menuAnchorOf(context),
       entries: entriesBuilder(context),
     );
     if (value != null) onSelected(value);
@@ -317,10 +338,7 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
       menuBelow =
           spaceBelow >= clampedMenuHeight ||
           spaceBelow >= anchor.top - safe.top - edge;
-      menuTop = menuBelow
-          ? anchor.bottom + AppSpacing.sm
-          : anchor.top - AppSpacing.sm - clampedMenuHeight;
-      menuTop = menuTop.clamp(
+      menuTop = (anchor.bottom + AppSpacing.sm).clamp(
         safe.top + edge,
         math.max(
           safe.top + edge,
@@ -337,7 +355,11 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
         AppGlass.menuRowHeight,
       );
     } else {
-      final bottom = menuTop + clampedMenuHeight;
+      // 下緣一律和錨點隔著同一段，上面放不下的捲動；不往下移，會蓋住錨點。
+      final bottom = math.min(
+        anchor.top - AppSpacing.sm,
+        screen.height - safe.bottom - edge,
+      );
       menuBottom = screen.height - bottom;
       menuMaxHeight = math.max(
         bottom - safe.top - edge,

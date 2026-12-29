@@ -29,9 +29,12 @@ import 'package:night_reader/features/reader/features/menu/reader_menu_style.dar
 import 'package:night_reader/shared/theme/app_layers.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
+import 'package:night_reader/shared/widgets/sleep_timer_section.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/heavy.dart';
@@ -304,6 +307,93 @@ void main() {
       });
     }
   }
+
+  testWidgets('頁首、清單頭尾與圓鈕之間都是同一段間距，骨架和清單一樣', (tester) async {
+    tester.view.padding = const FakeViewPadding(top: 35 * 3, bottom: 34 * 3);
+    final book = _book();
+    world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
+    await tester.runAsync(() => world.seed(book));
+    await open(tester, book);
+
+    double gap() =>
+        tester.getRect(find.byType(AspectRatio).first).top -
+        tester
+            .getRect(
+              find.widgetWithIcon(GlassIconButton, Icons.more_horiz_rounded),
+            )
+            .bottom;
+    expect(gap(), AppGlass.headerGap, reason: '骨架');
+    await settle(tester);
+    expect(gap(), AppGlass.headerGap, reason: '清單');
+
+    final position = tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position;
+    position.jumpTo(position.maxScrollExtent);
+    await tester.pump();
+    await tester.pump();
+    final last = tester.getRect(
+      find.ancestor(
+        of: find.text('第 40 集'),
+        matching: find.byType(GroupedSliceItem),
+      ),
+    );
+    final timer = tester.getRect(find.byType(SleepTimerButton));
+    expect(timer.top - last.bottom, closeTo(AppGrouped.sectionGap, 0.01));
+    await close(tester);
+  });
+
+  testWidgets('打開時正在播最後一集，停的位置就是清單捲到底的位置', (tester) async {
+    tester.view.padding = const FakeViewPadding(top: 35 * 3, bottom: 34 * 3);
+    final book = _book(chapterIndex: 39);
+    world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
+    await tester.runAsync(() => world.seed(book));
+    await open(tester, book);
+
+    ScrollPosition position() =>
+        tester.state<ScrollableState>(find.byType(Scrollable).first).position;
+    expect(
+      position().pixels,
+      closeTo(position().maxScrollExtent, 0.01),
+      reason: '骨架',
+    );
+    await settle(tester);
+    expect(
+      position().pixels,
+      closeTo(position().maxScrollExtent, 0.01),
+      reason: '清單',
+    );
+    await close(tester);
+  });
+
+  testWidgets('進度條軌道、時間的字、最左最右的圖示切齊，鈕的大小不變', (tester) async {
+    final book = _book(chapterIndex: 3);
+    world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
+    await tester.runAsync(() => world.seed(book));
+    await open(tester, book);
+    await settle(tester);
+
+    final slider = tester.getRect(find.byType(Slider));
+    // 軌道兩端各留半顆圓鈕（13）。
+    final (left, right) = (slider.left + 13, slider.right - 13);
+    final times = find.textContaining(RegExp(r'^(\d\d|--):(\d\d|--)$'));
+    expect(tester.getRect(times.first).left, closeTo(left, 0.01));
+    expect(tester.getRect(times.last).right, closeTo(right, 0.01));
+    // 圖形在 28 的圖示框裡左右各空 7。
+    final previous = find.byIcon(Icons.skip_previous_rounded);
+    final next = find.byIcon(Icons.skip_next_rounded);
+    expect(tester.getRect(previous).left + 7, closeTo(left, 0.01));
+    expect(tester.getRect(next).right - 7, closeTo(right, 0.01));
+    for (final icon in [previous, next]) {
+      expect(
+        tester.getSize(
+          find.ancestor(of: icon, matching: find.byType(IconButton)),
+        ),
+        const Size.square(kMinInteractiveDimension),
+      );
+    }
+    await close(tester);
+  });
 
   testWidgets('opening scrolls to the episode being played', (tester) async {
     final book = _book(chapterIndex: 30);

@@ -130,4 +130,118 @@ void main() {
     expect(icons, findsNWidgets(2));
     expect(tester.getTopLeft(icons.first).dy, tester.getTopLeft(icons.last).dy);
   });
+
+  group('整塊的中心都在頁首下緣到底部的同一個比例', () {
+    const size = Size(393, 852);
+    const padding = EdgeInsets.only(top: 93, bottom: 34);
+    // 頁首下緣 93、底部 818。
+    const center = 93 + (818 - 93) * AppStateView.centerAt;
+
+    Future<Rect> block(
+      WidgetTester tester, {
+      EdgeInsets given = EdgeInsets.zero,
+      Size size = size,
+      EdgeInsets padding = padding,
+      double scale = 1,
+      String? description,
+      List<String> actions = const [],
+    }) async {
+      tester.view
+        ..physicalSize = size
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: MediaQueryData(
+              size: size,
+              padding: padding,
+              textScaler: TextScaler.linear(scale),
+            ),
+            child: Material(
+              child: Padding(
+                padding: given,
+                child: AppStateView(
+                  icon: Icons.history_rounded,
+                  title: '沒有閱讀紀錄',
+                  description: description,
+                  actions: [
+                    for (final label in actions)
+                      AppStateAction(
+                        label: label,
+                        icon: Icons.refresh_rounded,
+                        onPressed: () {},
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      return tester.getRect(
+        find
+            .descendant(
+              of: find.byType(AppStateView),
+              matching: find.byType(Column),
+            )
+            .first,
+      );
+    }
+
+    testWidgets('呼叫端讓出頁首、讓出上下、整頁交過來都一樣，有沒有按鈕也一樣', (tester) async {
+      for (final given in [
+        EdgeInsets.zero,
+        EdgeInsets.only(top: padding.top),
+        padding,
+      ]) {
+        for (final (description, actions) in [
+          (null, <String>[]),
+          ('請確認網路連線後再試一次。', <String>[]),
+          (null, ['重試']),
+          ('請確認網路連線後再試一次。', ['重試', '換源', '單章借源']),
+        ]) {
+          final rect = await block(
+            tester,
+            given: given,
+            description: description,
+            actions: actions,
+          );
+          expect(rect.center.dy, closeTo(center, 0.5), reason: '$given');
+        }
+      }
+    });
+
+    testWidgets('分頁列、附加分段列在內距裡時照剩下的高度算', (tester) async {
+      const tabs = EdgeInsets.only(top: 143, bottom: 110);
+      final rect = await block(tester, given: tabs, padding: tabs);
+      expect(
+        rect.center.dy,
+        closeTo(143 + (742 - 143) * AppStateView.centerAt, 0.5),
+      );
+    });
+
+    testWidgets('橫拿、窄螢幕加大字級放不下時從頁首下面排起，捲得到最後一顆', (tester) async {
+      for (final (size, scale) in [
+        (const Size(852, 300), 1.0),
+        (const Size(320, 420), 2.0),
+      ]) {
+        final rect = await block(
+          tester,
+          size: size,
+          scale: scale,
+          description: '請確認網路連線後再試一次。',
+          actions: ['重試', '換源'],
+        );
+        expect(rect.top, greaterThanOrEqualTo(padding.top));
+        await tester.drag(find.byType(AppStateView), const Offset(0, -900));
+        await tester.pumpAndSettle();
+        expect(
+          tester.getRect(find.byType(ActionTile).last).bottom,
+          lessThanOrEqualTo(size.height - padding.bottom),
+        );
+      }
+    });
+  });
 }
