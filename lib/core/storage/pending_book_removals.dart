@@ -93,6 +93,8 @@ class PendingBookRemovals {
     var complete = true;
     for (final step in [
       () async {
+        // 還沒有資料夾時也要擋住晚到的封面，否則下載完成又會建回來。
+        BookCoverStorageService.retireAssets(book);
         final dir = await AppStoragePaths.bookAssetDir(
           BookCoverStorageService.bookStorageKey(book),
         );
@@ -103,7 +105,6 @@ class PendingBookRemovals {
               complete = false;
               return false;
             }
-            BookCoverStorageService.retireAssets(book);
             return true;
           },
         );

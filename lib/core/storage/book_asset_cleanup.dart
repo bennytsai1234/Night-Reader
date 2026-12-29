@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -155,11 +154,7 @@ class BookAssetCleanup {
         if (live.uses(dir)) {
           await _oldCovers(dir, live, cutoff);
         } else if (await _abandoned(dir, cutoff)) {
-          await discardUnused(
-            dir,
-            ready: () async =>
-                (await dir.stat()).modified.isBefore(cutoff) && !_busy,
-          );
+          await discardUnused(dir, ready: () => !_busy, olderThan: cutoff);
         }
       } on FileSystemException catch (error, stack) {
         AppLog.e('回收過期書籍附件失敗', error: error, stackTrace: stack);
@@ -172,30 +167,34 @@ class BookAssetCleanup {
   /// 才加回來的書寫的是新的資料夾。整份刪除放在交易之外，避免大量漫畫檔案
   /// 擋住書架與進度寫入；刪到一半被關掉的由 [TempFiles] 收。
   ///
-  /// [ready] 在確定沒有人在用之後、搬走之前呼叫，false 時這次不動。
+  /// 準備暫存位置、查書與封面時仍可能有人開書。最後同步問 [ready]，
+  /// 中間不再等其他工作就送出搬移。過期清理也要重看 [olderThan]。
   Future<void> discardUnused(
     Directory dir, {
-    required FutureOr<bool> Function() ready,
+    required bool Function() ready,
+    DateTime? olderThan,
   }) async {
-    final trash = await _books.transaction(() async {
+    if (!await _managed(dir)) return;
+    final base = Directory(
+      p.join(
+        (await AppStoragePaths.temporaryDir()).path,
+        TempFiles.retiredAssets,
+      ),
+    );
+    if (await FileSystemEntity.isLink(base.path)) return;
+    await base.create(recursive: true);
+    final retired = await base.createTemp();
+    await _books.transaction(() async {
       if ((await BookAssetReferences.read(_books)).uses(dir) ||
-          !await ready() ||
-          !await _managed(dir)) {
-        return null;
+          !await _managed(dir) ||
+          (olderThan != null &&
+              !(await dir.stat()).modified.isBefore(olderThan)) ||
+          !ready()) {
+        return;
       }
-      final base = Directory(
-        p.join(
-          (await AppStoragePaths.temporaryDir()).path,
-          TempFiles.retiredAssets,
-        ),
-      );
-      if (await FileSystemEntity.isLink(base.path)) return null;
-      await base.create(recursive: true);
-      final retired = await base.createTemp();
       await dir.rename(p.join(retired.path, p.basename(dir.path)));
-      return retired;
     });
-    await trash?.delete(recursive: true);
+    await retired.delete(recursive: true);
   }
 
   Future<void> _discardInterruptedWrites(Directory dir, DateTime cutoff) async {

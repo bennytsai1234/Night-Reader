@@ -16,6 +16,26 @@ import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/core/storage/books_in_use.dart';
 import 'package:night_reader/core/storage/pending_book_removals.dart';
 import 'package:path/path.dart' as p;
+import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+
+import '../../support/path_providers.dart';
+
+/// 用平台回覆的時機，控制開書落在找暫存位置的途中。
+class _SlowTempPath extends RootPaths {
+  _SlowTempPath(super.root);
+
+  final asked = Completer<void>();
+  final resume = Completer<void>();
+
+  @override
+  Future<String?> getTemporaryPath() async {
+    if (!asked.isCompleted) {
+      asked.complete();
+      await resume.future;
+    }
+    return super.getTemporaryPath();
+  }
+}
 
 /// 查到書不在之後，[book] 才加回書架。
 class _RejoinAfterLookup extends BookDao {
@@ -62,11 +82,9 @@ void main() {
   setUp(() async {
     db = AppDatabase.forTesting(NativeDatabase.memory());
     root = await Directory.systemTemp.createTemp('book_assets');
-    AppStoragePaths.useRoots((
-      documents: p.join(root.path, 'docs'),
-      support: p.join(root.path, 'support'),
-      temporary: p.join(root.path, 'cache'),
-    ));
+    final previous = PathProviderPlatform.instance;
+    PathProviderPlatform.instance = RootPaths(root.path);
+    addTearDown(() => PathProviderPlatform.instance = previous);
     cleanup = BookAssetCleanup(db.bookDao);
   });
   tearDown(() async {
@@ -215,6 +233,58 @@ void main() {
     await removals.retry();
 
     expect(await file.exists(), isFalse);
+    expect(
+      await db.customSelect('SELECT id FROM pending_book_removals').get(),
+      isEmpty,
+    );
+  });
+
+  for (final retry in [true, false]) {
+    test('${retry ? '補清' : '過期清理'}等暫存位置時打開書，保留音檔到關書後', () async {
+      final book = Book(bookUrl: 'back', origin: 's');
+      final file = await asset(book, 'chapters/${'1' * 40}.mp3');
+      final paths = _SlowTempPath(root.path);
+      PathProviderPlatform.instance = paths;
+      final removals = PendingBookRemovals(db.bookDao);
+      if (retry) await removals.record(book);
+
+      Future<void> clean() => retry
+          ? removals.retry()
+          : cleanup.sweep(now: DateTime.now().add(const Duration(days: 2)));
+      Future<int> pending() async =>
+          (await db.customSelect('SELECT id FROM pending_book_removals').get())
+              .length;
+
+      final running = clean();
+      await paths.asked.future.timeout(const Duration(seconds: 5));
+      final holder = BooksInUse.hold(book.bookUrl);
+      addTearDown(holder.release);
+      paths.resume.complete();
+      await running;
+      expect(await file.readAsString(), '保留的內容');
+      expect(await pending(), retry ? 1 : 0);
+      final temp = await AppStoragePaths.temporaryDir();
+      final trash = Directory(p.join(temp.path, 'retired_book_assets'));
+      expect(await trash.list().isEmpty, isTrue);
+
+      holder.release();
+      await clean();
+      expect(await file.exists(), isFalse);
+      expect(await pending(), 0);
+    });
+  }
+
+  test('移出沒有附件的書，不讀整個書架的封面', () async {
+    final reads = _AfterReadingCovers(() async {});
+    final db = AppDatabase.forTesting(
+      NativeDatabase.memory().interceptWith(reads),
+    );
+    addTearDown(db.close);
+    final removals = PendingBookRemovals(db.bookDao);
+    final book = Book(bookUrl: 'no-files', origin: 's');
+    await removals.finish(await removals.record(book));
+
+    expect(reads.work, isNull);
     expect(
       await db.customSelect('SELECT id FROM pending_book_removals').get(),
       isEmpty,
