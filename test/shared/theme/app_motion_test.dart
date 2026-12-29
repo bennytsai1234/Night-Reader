@@ -114,6 +114,21 @@ void main() {
       );
     });
 
+    test('換一整組卡片：舊的退到一半新的就進來，中間沒有整片空白', () {
+      for (var i = 1; i < 20; i++) {
+        final t = i / 20;
+        final incoming = AppMotion.stageSwapInCurve.transform(t);
+        final leaving = AppMotion.stageSwapOutCurve.transform(1 - t);
+        expect(incoming + leaving, greaterThan(0), reason: '走到 $t');
+      }
+    });
+
+    test('步驟之間的線：走完上半截才走下半截', () {
+      expect(AppMotion.stepLineOutCurve.transform(0.5), 1);
+      expect(AppMotion.stepLineInCurve.transform(0.5), 0);
+      expect(AppMotion.stepLineInCurve.transform(1), 1);
+    });
+
     test('墨水暈開 450ms easeInOutCubic，比彈簧長', () {
       expect(AppMotion.themeReveal, ms(450));
       expect(AppMotion.themeRevealCurve, precise(Curves.easeInOutCubic));
