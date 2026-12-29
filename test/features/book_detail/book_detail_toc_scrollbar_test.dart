@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/features/book_detail/widgets/book_toc_chapter_row.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_section.dart';
 
@@ -26,11 +27,32 @@ void main() {
     fail('頁首下緣沒有目錄的列');
   }
 
+  /// 目錄相鄰兩列相隔多遠。
+  double rowPitch(WidgetTester tester) {
+    final rows = find.byType(GroupedSliceItem);
+    return tester.getTopLeft(rows.at(1)).dy - tester.getTopLeft(rows.at(0)).dy;
+  }
+
   Future<void> settle(WidgetTester tester) async {
     for (var i = 0; i < 200 && tester.binding.hasScheduledFrame; i++) {
       await tester.pump(const Duration(milliseconds: 16));
     }
   }
+
+  testWidgets('目錄一列和閱讀器的目錄一樣高', (tester) async {
+    await openDetailAtToc(tester, current: 0);
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -1500));
+    await settle(tester);
+    expect(
+      rowPitch(tester),
+      closeTo(
+        tocRowExtentOf(tester.element(find.byType(CustomScrollView))),
+        0.01,
+      ),
+    );
+    // 單行列 48 加下面的分隔線。
+    expect(rowPitch(tester), closeTo(48.5, 0.01));
+  });
 
   testWidgets('甩動目錄後接著拖捲軸：一像素一像素往下拖，頁首下的列只往前、'
       '第一下不往回跳', (tester) async {
@@ -79,7 +101,7 @@ void main() {
     for (var round = 0; round < 3; round++) {
       // 清單另外捲了幾列（例如甩動），再按住捲軸微動：不動。
       final p = detailPosition(tester);
-      p.jumpTo(p.pixels + 44.5 * (round + 1));
+      p.jumpTo(p.pixels + rowPitch(tester) * (round + 1));
       await tester.pumpAndSettle();
       final offset = p.pixels;
       await nudge();

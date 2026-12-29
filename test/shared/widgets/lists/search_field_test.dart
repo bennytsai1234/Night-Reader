@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
 
@@ -27,6 +29,64 @@ void main() {
     await tester.pump();
     expect(tester.testTextInput.hasAnyClients, isFalse);
     expect(controller.text, '書源');
+  });
+
+  testWidgets('放不下的字送出或點外面離開輸入後，捲回開頭；再點進去照系統行為', (tester) async {
+    for (final direction in TextDirection.values) {
+      final controller = TextEditingController();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: Directionality(
+            textDirection: direction,
+            child: Scaffold(
+              body: Align(
+                alignment: Alignment.topLeft,
+                child: SizedBox(
+                  width: 240,
+                  child: SearchField(controller: controller),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final field = find.byType(TextField);
+      ScrollPosition position() => tester
+          .state<ScrollableState>(
+            find.descendant(of: field, matching: find.byType(Scrollable)),
+          )
+          .position;
+      final ltr = direction == TextDirection.ltr;
+      for (final leave in [
+        () => tester.testTextInput.receiveAction(TextInputAction.search),
+        () => tester.tapAt(const Offset(200, 400)),
+      ]) {
+        await tester.tap(field);
+        await tester.enterText(field, '');
+        await tester.pump();
+        await tester.enterText(field, '很長的書名' * 8);
+        await tester.pumpAndSettle();
+        expect(position().maxScrollExtent, greaterThan(100));
+        final end = ltr ? position().maxScrollExtent : 0.0;
+        expect(position().pixels, moreOrLessEquals(end, epsilon: 4));
+
+        await leave();
+        await tester.pumpAndSettle();
+        expect(tester.testTextInput.hasAnyClients, isFalse);
+        expect(position().pixels, ltr ? 0 : position().maxScrollExtent);
+
+        // 輸入法選字和送出落在同一格：系統排在後面的「捲到游標」不能蓋過去。
+        await tester.tap(field);
+        await tester.pump();
+        await tester.enterText(field, '更長的書名' * 9);
+        await leave();
+        await tester.pumpAndSettle();
+        expect(position().pixels, ltr ? 0 : position().maxScrollExtent);
+      }
+      await tester.pumpWidget(const SizedBox());
+      controller.dispose();
+    }
   });
 
   testWidgets('tapping anywhere on the capsule focuses the field', (
@@ -63,5 +123,94 @@ void main() {
       isA<Focus>(),
     );
     expect(tester.testTextInput.isVisible, isTrue);
+  });
+
+  testWidgets('搜尋中清除鈕的位置原地淡換成「結束」，字的寬度不變', (tester) async {
+    final controller = TextEditingController(text: '夜航');
+    addTearDown(controller.dispose);
+    var stopped = 0;
+    Widget page({required bool searching}) => MaterialApp(
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
+      home: Scaffold(
+        body: SearchField(
+          controller: controller,
+          onStop: searching ? () => stopped++ : null,
+        ),
+      ),
+    );
+    await tester.pumpWidget(page(searching: false));
+    final clear = tester.getRect(find.byTooltip('清除'));
+    final text = tester.getRect(find.byType(EditableText));
+
+    await tester.pumpWidget(page(searching: true));
+    await tester.pump(AppMotion.fade ~/ 2);
+    // 淡換途中兩個圖示都在同一格。
+    final cross = tester.getRect(find.byIcon(Icons.cancel_rounded));
+    final stop = tester.getRect(find.byIcon(Icons.stop_circle_rounded));
+    expect(stop.center, cross.center);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(find.byTooltip('結束搜尋')), clear);
+    expect(tester.getRect(find.byType(EditableText)), text);
+    await tester.tap(find.byTooltip('結束搜尋'));
+    expect(stopped, 1);
+    expect(controller.text, '夜航');
+
+    // 搜尋中把字刪光，照樣能結束。
+    controller.clear();
+    await tester.pump();
+    expect(find.byTooltip('結束搜尋'), findsOneWidget);
+    await tester.pumpWidget(page(searching: false));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('結束搜尋'), findsNothing);
+    expect(find.byTooltip('清除'), findsNothing);
+  });
+
+  testWidgets('字和提示字都只有一行：長字往左捲，放大到最大時提示字縮到放得下', (tester) async {
+    final controller = TextEditingController();
+    addTearDown(controller.dispose);
+    for (final scale in [1.0, 1.5, 2.0]) {
+      controller.clear();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: MediaQuery(
+            data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+            child: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 224,
+                  height: AppGlass.buttonSize,
+                  child: SearchField(
+                    controller: controller,
+                    hintText: '搜尋規則名稱、分組',
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final hint = tester.renderObject<RenderParagraph>(
+        find.descendant(
+          of: find.text('搜尋規則名稱、分組'),
+          matching: find.byType(RichText),
+        ),
+      );
+      expect(hint.didExceedMaxLines, isFalse, reason: '字級 $scale');
+      final field = tester.getRect(find.byType(SearchField));
+      final short = tester.getRect(find.byType(EditableText));
+      expect(short.center.dy, moreOrLessEquals(field.center.dy, epsilon: 0.5));
+      expect(short.height, lessThanOrEqualTo(field.height));
+
+      await tester.enterText(find.byType(TextField), '一個長到放不下的書名' * 3);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getRect(find.byType(EditableText)).height,
+        short.height,
+        reason: '字級 $scale',
+      );
+      expect(tester.takeException(), isNull);
+    }
   });
 }

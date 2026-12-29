@@ -42,7 +42,7 @@ import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 /// 閱讀設定的各組與它們的暫存值。所在頁面的 State 在 initState 建立、
 /// dispose 時呼叫 [dispose]（還沒提交的步進在這時提交）。
 class ReaderSettingsGroups {
-  ReaderSettingsGroups(this.settings, {this.margin, this.undoNotice}) {
+  ReaderSettingsGroups(this.settings, {this.undoNotice}) {
     settings.addListener(_onSettingsChanged);
   }
 
@@ -51,10 +51,6 @@ class ReaderSettingsGroups {
   /// 「恢復預設」之後跳「復原」提示用的；沒給就不跳（卡片放在提示條被
   /// 蓋住的面板裡時）。
   final UndoNotice? undoNotice;
-
-  /// 各組卡片的外距；null 時是分組清單的預設（左右 [AppGrouped.margin]）。
-  /// 閱讀器面板自己有左右內距，傳 [EdgeInsets.zero]。
-  final EdgeInsetsGeometry? margin;
 
   // 排版與邊距變更會觸發正文重新排版；連按或長按步進時合併為一次提交。
   late final _StagedEdits<_TypographyField> _typography =
@@ -135,7 +131,6 @@ class ReaderSettingsGroups {
   GroupedSection typography({bool compact = false}) {
     final full = !compact;
     return GroupedSection(
-      margin: margin,
       children: [
         _StagedStepper(
           edits: _typography,
@@ -335,12 +330,11 @@ class ReaderSettingsGroups {
     final horizontal = _lineCharsStepper();
     if (compact) {
       return [
-        GroupedSection(margin: margin, children: [horizontal]),
+        GroupedSection(children: [horizontal]),
       ];
     }
     return [
       GroupedSection(
-        margin: margin,
         children: [
           horizontal,
           _boolSwitchRow(
@@ -390,7 +384,6 @@ class ReaderSettingsGroups {
         ],
       ),
       GroupedSection(
-        margin: margin,
         children: [
           _boolSwitchRow(
             '隱藏系統狀態列',
@@ -408,7 +401,6 @@ class ReaderSettingsGroups {
         ],
       ),
       GroupedSection(
-        margin: margin,
         children: [
           for (final (label, footer, right) in const [
             ('頁首左側', false, false),
@@ -495,7 +487,6 @@ class ReaderSettingsGroups {
 
   /// 點擊、音量鍵與選單翻頁：上一屏留幾行在畫面上、捲過一屏的快慢。
   GroupedSection pageTurn() => GroupedSection(
-    margin: margin,
     children: [
       _StepperRow(
         _Watch<int>(
@@ -540,7 +531,6 @@ class ReaderSettingsGroups {
 
   /// 螢幕常亮、螢幕方向與最暗程度。
   GroupedSection screen() => GroupedSection(
-    margin: margin,
     children: [
       _boolSwitchRow(
         '螢幕常亮',
@@ -586,7 +576,6 @@ class ReaderSettingsGroups {
 
   /// 自動翻頁速度。
   GroupedSection autoPage() => GroupedSection(
-    margin: margin,
     children: [
       _StepperRow(
         _Watch<double>(
@@ -609,9 +598,9 @@ class ReaderSettingsGroups {
 
   /// 繁簡轉換。
   GroupedSection chineseConvert() => GroupedSection(
-    margin: margin,
     children: [
       GroupedContent(
+        padding: GroupedContent.segmentedPadding,
         child: _Watch<int>(
           listenable: settings,
           select: () => settings.chineseConvert,
@@ -631,7 +620,6 @@ class ReaderSettingsGroups {
 
   /// 顯示插圖（ADR 0050），預設關。
   GroupedSection illustrations() => GroupedSection(
-    margin: margin,
     children: [
       _boolSwitchRow(
         '顯示插圖',
@@ -643,19 +631,17 @@ class ReaderSettingsGroups {
 
   /// 九宮格點擊區域，見 [clickActionsOf]。
   GroupedSection clickActions() =>
-      clickActionsOf(settings, margin: margin, undoNotice: undoNotice);
+      clickActionsOf(settings, undoNotice: undoNotice);
 
   /// 九宮格點擊區域與最後一列「恢復預設」。閱讀偏好與漫畫閱讀器的「漫畫
   /// 偏好」共用，改的是同一個值。
   static GroupedSection clickActionsOf(
     ReaderSettingsController settings, {
-    EdgeInsetsGeometry? margin,
     UndoNotice? undoNotice,
   }) {
     bool isDefault() =>
         listEquals(settings.clickActions, ReaderTapAction.defaultGrid());
     return GroupedSection(
-      margin: margin,
       children: [
         GroupedContent(
           padding: const EdgeInsets.all(AppSpacing.md),
@@ -687,7 +673,6 @@ class ReaderSettingsGroups {
 
   /// 音量鍵翻頁：音量下是下一頁、音量上是上一頁；打開「反向」時對調。
   GroupedSection volumeKey() => GroupedSection(
-    margin: margin,
     children: [
       _boolSwitchRow(
         '音量鍵翻頁',
@@ -705,7 +690,6 @@ class ReaderSettingsGroups {
 
   /// 朗讀時畫面跟著念到的句子捲動。
   GroupedSection tts() => GroupedSection(
-    margin: margin,
     children: [
       _boolSwitchRow(
         '畫面跟著朗讀捲動',

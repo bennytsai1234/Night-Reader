@@ -13,6 +13,8 @@ import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/diagnostics/crash_trail.dart';
 import 'package:night_reader/core/source_check/source_check_diagnostics.dart';
 import 'package:night_reader/core/source_check/source_check_isolate.dart';
+import 'package:night_reader/core/source_check/source_check_verdict.dart'
+    show SiteOutage, checkStageLabel, connectionDropped;
 import 'package:night_reader/core/engine/js/js_engine.dart';
 import 'package:night_reader/core/engine/js/js_extensions_base.dart';
 import 'package:night_reader/core/constant/source_wait.dart';
@@ -24,12 +26,17 @@ class SourceCheckEntry {
   final String message;
   final SourceRuntimeHealth health;
 
+  /// 校驗完是哪一類（正文看起來是別類時已經改過，ADR 0051）；讀回沒有
+  /// 記類別的舊存檔時是 null。
+  final BookSourceKind? kind;
+
   const SourceCheckEntry({
     required this.sourceUrl,
     required this.sourceName,
     required this.stage,
     required this.message,
     required this.health,
+    this.kind,
   });
 
   bool get isHealthy => health.category == SourceHealthCategory.healthy;
@@ -48,6 +55,7 @@ class SourceCheckEntry {
     'allowsReading': health.allowsReading,
     'cleanupCandidate': health.cleanupCandidate,
     'quarantined': health.quarantined,
+    'kind': ?kind?.name,
   };
 
   /// 讀回 [toJson] 存的；格式不對是 null。
@@ -82,6 +90,7 @@ class SourceCheckEntry {
           cleanupCandidate: cleanupCandidate,
           quarantined: quarantined,
         ),
+        kind: BookSourceKind.values.asNameMap()[json['kind']],
       );
     }
     return null;
@@ -131,19 +140,55 @@ class SourceCheckReport {
   /// 寫「已停止，校驗了 0/N 個」）。
   bool get isPresent => hasEntries || stopped;
 
+  /// 每一類各校驗幾個、可用幾個，照 [BookSourceKind] 的順序。只有一類，或有
+  /// 不知道類別的（[SourceCheckEntry.kind]）時是空的：[summary] 就夠了。
+  List<({BookSourceKind kind, int total, int healthy})> get byKind {
+    if (entries.any((entry) => entry.kind == null)) return const [];
+    final kinds = [
+      for (final kind in BookSourceKind.values)
+        if (entries.where((entry) => entry.kind == kind) case final of
+            when of.isNotEmpty)
+          (
+            kind: kind,
+            total: of.length,
+            healthy: of.where((entry) => entry.isHealthy).length,
+          ),
+    ];
+    return kinds.length > 1 ? kinds : const [];
+  }
+
   String get summary =>
       '${stopped ? '已結束，校驗了 $total/$plannedCount 個：' : ''}'
       '可用 $healthyCount / 異常 $affectedCount / 建議清理 $cleanupCandidateCount';
 }
 
 class SourceCheckLogEntry {
-  final DateTime time;
+  /// 暫停前校驗完、從存檔讀回來的結果沒有時間。
+  final DateTime? time;
   final String message;
 
-  const SourceCheckLogEntry({required this.time, required this.message});
+  /// 校驗途中的細部步驟：只留最近的（[CheckSourceService.logs]）。
+  final bool isStep;
 
-  String get formattedTime =>
-      '[${_twoDigits(time.hour)}:${_twoDigits(time.minute)}:${_twoDigits(time.second)}.${_threeDigits(time.millisecond)}]';
+  const SourceCheckLogEntry({
+    required this.time,
+    required this.message,
+    this.isStep = false,
+  });
+
+  /// 一個書源的結果，一行。
+  SourceCheckLogEntry.result(SourceCheckEntry entry, {this.time})
+    : message = entry.isHealthy
+          ? '  ✓ [${entry.sourceName}] 校驗成功'
+          : '  ✕ [${entry.sourceName}] ${entry.health.label}: ${entry.message}',
+      isStep = false;
+
+  /// 畫面上的那一行：時間接內容。
+  String get line => switch (time) {
+    final time? =>
+      '[${_twoDigits(time.hour)}:${_twoDigits(time.minute)}:${_twoDigits(time.second)}.${_threeDigits(time.millisecond)}] $message',
+    null => message,
+  };
 }
 
 class SourceCheckProgress {
@@ -288,7 +333,8 @@ class SourceCheckConfig {
 
   /// 一個書源整個校驗的時限：每一段各自照 [timeoutDuration]，整份是時限乘
   /// 上要跑的段數；時限調高時總時限跟著變長。正文抽查的中段、後段算多一
-  /// 段。
+  /// 段；搜不到時改搜發現頁上的書多兩段，漫畫開一張圖、一個請求逾時重試各
+  /// 多一段（這幾段只有遇到時才跑，少算會在做完之前被總時限停掉）。
   Duration get sourceTimeoutDuration {
     final activeFlows = (checkSearch ? 1 : 0) + (checkDiscovery ? 1 : 0);
     final stageBudget =
@@ -296,7 +342,11 @@ class SourceCheckConfig {
         (checkInfo ? activeFlows : 0) +
         (checkCategory ? activeFlows : 0) +
         (checkContent ? activeFlows * 2 : 0);
-    final multiplier = math.max(2, math.min(stageBudget, 6));
+    final multiplier =
+        math.max(2, math.min(stageBudget, 6)) +
+        (checkSearch ? 2 : 0) +
+        (checkContent ? 1 : 0) +
+        1;
     return Duration(seconds: timeoutSeconds * multiplier);
   }
 
@@ -403,6 +453,15 @@ enum _CheckPhase {
 /// 整個 App 共用一份（DI 單例）：離開書源管理頁校驗照跑，回來接著看進度。
 class CheckSourceService extends ChangeNotifier {
   static const int _sourceCheckConcurrency = 8;
+
+  /// 第一輪逾時、斷線的書源再校驗時同時跑幾個：手機同時跑八個時自己就會忙
+  /// 不過來。
+  static const int _recheckConcurrency = 2;
+
+  /// [logs] 留最近幾行細部步驟。
+  static const int _keptLogSteps = 400;
+
+  /// 結果湊到幾個才寫進資料庫。
   static const int _statusWriteBatchSize = 16;
   static const Duration _notifyThrottleInterval = Duration(milliseconds: 350);
   final BookSourceDao _sourceDao;
@@ -421,6 +480,14 @@ class CheckSourceService extends ChangeNotifier {
   final Map<String, SourceCheckProgress> _sourceProgress =
       <String, SourceCheckProgress>{};
   final Set<String> _timedOutSourceUrls = <String>{};
+
+  /// 第一輪逾時、斷線的書源：第一輪全部跑完後再校驗一次，照第二次的結果。
+  /// 在那之前不算校驗完，也不寫標記。
+  final Set<String> _awaitingRecheck = <String>{};
+
+  /// 正在跑第二次：每個都慢，結果做完一個寫一個。湊著等的話，夜讀在這時被
+  /// 收掉，做完的接著做時又要重校。
+  bool _checkingAgain = false;
   final Map<String, SourceCheckIsolateHandle> _activeTasks =
       <String, SourceCheckIsolateHandle>{};
 
@@ -472,8 +539,22 @@ class CheckSourceService extends ChangeNotifier {
   SourceCheckReport get lastReport => _lastReport;
   bool get hasLastReport => _lastReport.isPresent;
   SourceCheckConfig get config => _config;
+
+  /// 這一次校驗的日誌：每個書源一行結果，整次都查得到；細部步驟只留最近
+  /// [_keptLogSteps] 行，書源再多也不會一直長。
   UnmodifiableListView<SourceCheckLogEntry> get logs =>
       UnmodifiableListView<SourceCheckLogEntry>(_logs);
+
+  /// 停下的那次校驗（結果 [entries]，本來要校驗 [plannedCount] 個）的日誌：
+  /// 還記得就是 [logs]，App 重開過或之後校驗過別的就只有每個書源的結果。
+  List<SourceCheckLogEntry> stoppedLogs(
+    List<SourceCheckEntry> entries,
+    int plannedCount,
+  ) =>
+      _lastReport.plannedCount == plannedCount &&
+          _lastReport.total == entries.length
+      ? logs
+      : [for (final entry in entries) SourceCheckLogEntry.result(entry)];
   UnmodifiableMapView<String, SourceCheckProgress> get sourceProgress =>
       UnmodifiableMapView<String, SourceCheckProgress>(_sourceProgress);
 
@@ -537,6 +618,10 @@ class CheckSourceService extends ChangeNotifier {
   /// 暫停後接著做（ADR 0058）：[earlier] 是暫停前校驗完的結果，進度從它的
   /// 個數接著數、報告接在它後面；[onFinished] 收到每個校驗完、而且結果已經
   /// 寫進資料庫的書源，背景工作照它存進度。
+  ///
+  /// 一次校驗兩個以上時，第一輪逾時、斷線的書源等其他的都校驗完再校驗一次，
+  /// 照第二次的結果：[onAwaitingRecheck] 收到它們，[awaitingRecheck] 是暫停
+  /// 前就等著的（[urls] 裡的），接著做時直接從第二次開始。
   Future<SourceCheckReport> check(
     List<String> urls, {
     SourceCheckResultListener? onResult,
@@ -544,6 +629,8 @@ class CheckSourceService extends ChangeNotifier {
     int doneBefore = 0,
     List<SourceCheckEntry> earlier = const [],
     SourceCheckFinished? onFinished,
+    Set<String> awaitingRecheck = const {},
+    void Function(String sourceUrl)? onAwaitingRecheck,
   }) async {
     // 上一輪按了停止、還在寫結果時也不開始：開始了，上一輪收尾時會蓋掉這一輪。
     if (_phase != _CheckPhase.idle) return _lastReport;
@@ -555,6 +642,8 @@ class CheckSourceService extends ChangeNotifier {
         doneBefore,
         earlier,
         onFinished,
+        awaitingRecheck,
+        onAwaitingRecheck,
         _spawn ?? spawn ?? spawnSourceCheck,
       );
     } catch (_) {
@@ -570,6 +659,10 @@ class CheckSourceService extends ChangeNotifier {
   /// 結果寫成上次校驗摘要。
   void showStoppedReport(List<SourceCheckEntry> entries, int plannedCount) {
     if (_phase != _CheckPhase.idle) return;
+    final logs = [...stoppedLogs(entries, plannedCount)];
+    _logs
+      ..clear()
+      ..addAll(logs);
     _lastReport = SourceCheckReport(entries, plannedCount: plannedCount);
     _statusMsg = _lastReport.summary;
     _notifyIfAlive();
@@ -581,6 +674,8 @@ class CheckSourceService extends ChangeNotifier {
     int doneBefore,
     List<SourceCheckEntry> earlier,
     SourceCheckFinished? onFinished,
+    Set<String> awaitingRecheck,
+    void Function(String sourceUrl)? onAwaitingRecheck,
     SourceCheckSpawner spawn,
   ) async {
     final normalizedUrls = LinkedHashSet<String>.from(
@@ -588,6 +683,7 @@ class CheckSourceService extends ChangeNotifier {
     ).toList(growable: false);
     final config = _config.normalized();
     _phase = _CheckPhase.checking;
+    _checkingAgain = false;
     CrashTrail.action('開始校驗書源（${normalizedUrls.length} 個）');
     _totalCount = doneBefore + normalizedUrls.length;
     _currentCount = doneBefore;
@@ -596,6 +692,9 @@ class CheckSourceService extends ChangeNotifier {
     _logs.clear();
     _sourceProgress.clear();
     _timedOutSourceUrls.clear();
+    _awaitingRecheck
+      ..clear()
+      ..addAll(normalizedUrls.where(awaitingRecheck.contains));
     _activeTasks.clear();
     _pendingStatusWrites.clear();
     _unwrittenUrls.clear();
@@ -607,23 +706,51 @@ class CheckSourceService extends ChangeNotifier {
     unawaited(diagnostics.begin());
 
     _appendLog('開始校驗，共 $_totalCount 個書源 (${config.summary})');
+    for (final entry in earlier) {
+      _logs.add(SourceCheckLogEntry.result(entry));
+    }
     _notifyIfAlive();
 
-    List<SourceCheckEntry?> results;
-    try {
-      results = await _SourceCheckExecutionPool(
-        workerCount: _sourceCheckConcurrency,
-        checkSource: (url) =>
-            _checkSingleSourceWithBudget(url, config, onResult, spawn),
+    final results = <String, SourceCheckEntry>{};
+    Future<void> checkRound(List<String> urls, {required bool again}) async {
+      final entries = await _SourceCheckExecutionPool(
+        workerCount: again ? _recheckConcurrency : _sourceCheckConcurrency,
+        checkSource: (url) => _checkSingleSourceWithBudget(
+          url,
+          config,
+          onResult,
+          spawn,
+          again: again,
+        ),
         recordFailure: _recordUnexpectedSourceFailure,
         shouldContinue: () => isChecking,
         onFinished: (url, entry) {
+          if (!again && _awaitingRecheck.contains(url)) {
+            onAwaitingRecheck?.call(url);
+            return;
+          }
           _currentCount++;
           _notifyIfAlive();
           _unreported[url] = entry;
           _reportFinished();
         },
-      ).run(normalizedUrls);
+      ).run(urls);
+      for (final (i, url) in urls.indexed) {
+        if (entries[i] case final entry?) results[url] = entry;
+      }
+    }
+
+    try {
+      await checkRound([
+        for (final url in normalizedUrls)
+          if (!_awaitingRecheck.contains(url)) url,
+      ], again: false);
+      if (isChecking && _awaitingRecheck.isNotEmpty) {
+        _appendLog('重新校驗 ${_awaitingRecheck.length} 個逾時或斷線的書源');
+        _checkingAgain = true;
+        await _flushPendingStatusWrites();
+        await checkRound([..._awaitingRecheck], again: true);
+      }
     } catch (_) {
       // 記錄錯誤時又讀不到書源：已經排的寫照寫，再交給 [check] 收尾。
       _phase = _CheckPhase.stopping;
@@ -649,7 +776,7 @@ class CheckSourceService extends ChangeNotifier {
     _phase = _CheckPhase.idle;
     _lastReport = SourceCheckReport([
       ...earlier,
-      ...results.whereType<SourceCheckEntry>(),
+      for (final url in normalizedUrls) ?results[url],
     ], plannedCount: stopped ? _totalCount : null);
     _statusMsg = _lastReport.summary;
     _appendLog('校驗完成：${_lastReport.summary}');
@@ -663,13 +790,19 @@ class CheckSourceService extends ChangeNotifier {
     String url,
     SourceCheckConfig config,
     SourceCheckResultListener? onResult,
-    SourceCheckSpawner spawn,
-  ) async {
+    SourceCheckSpawner spawn, {
+    required bool again,
+  }) async {
     final source = await _sourceDao.getByUrl(url);
     if (source == null || _shouldIgnoreSourceUpdate(url)) return null;
 
-    _statusMsg = '正在校驗: ${source.bookSourceName}';
-    _setSourceProgress(source, '等待校驗', isFinal: false, hasIssue: false);
+    _statusMsg = '${again ? '正在重新校驗' : '正在校驗'}: ${source.bookSourceName}';
+    _setSourceProgress(
+      source,
+      again ? '正在重新校驗' : '等待校驗',
+      isFinal: false,
+      hasIssue: false,
+    );
     _notifyIfAlive();
 
     SourceCheckIsolateHandle handle;
@@ -698,6 +831,14 @@ class CheckSourceService extends ChangeNotifier {
         // 錯誤在發生的地方記過了（[spawnSourceCheck]）。
         return await _recordUnexpectedSourceFailure(url, e);
       }
+      if (!again &&
+          isChecking &&
+          _totalCount > 1 &&
+          !source.hasGroupTag(unstableSourceGroupTag) &&
+          _mayPassLater(result)) {
+        _awaitRecheck(source, result, config);
+        return null;
+      }
       final entry = result == null
           ? await _recordSourceTimeout(url, config)
           : await _applyIsolateResult(url, result, started: source);
@@ -708,6 +849,31 @@ class CheckSourceService extends ChangeNotifier {
     }
   }
 
+  /// 第一輪的結果先不定案：[source] 等其他書源校驗完再校驗一次。
+  void _awaitRecheck(
+    BookSource source,
+    SourceCheckIsolateResult? result,
+    SourceCheckConfig config,
+  ) {
+    _awaitingRecheck.add(source.bookSourceUrl);
+    _appendSteps(result);
+    final why =
+        result?.message ??
+        '整體校驗超時 (${config.sourceTimeoutDuration.inSeconds}s)';
+    _addLog('  ↻ [${source.bookSourceName}] $why，稍後重新校驗', isStep: true);
+    if (result != null) {
+      unawaited(
+        diagnostics.record(
+          sourceName: source.bookSourceName,
+          sourceUrl: source.bookSourceUrl,
+          outcome: '逾時或斷線，稍後重新校驗',
+          entries: result.diagnostics,
+        ),
+      );
+    }
+    _setSourceProgress(source, '等待重新校驗', isFinal: false, hasIssue: false);
+  }
+
   Future<SourceCheckEntry?> _applyIsolateResult(
     String url,
     SourceCheckIsolateResult result, {
@@ -716,9 +882,6 @@ class CheckSourceService extends ChangeNotifier {
     if (_shouldIgnoreSourceUpdate(url)) return null;
     final source = BookSource.fromJson(result.updatedSourceJson)
       ..lastCheckTime = DateTime.now().millisecondsSinceEpoch;
-    for (final log in result.logs) {
-      _appendLog(log, sourceUrl: url);
-    }
     await _queueStatusWrite(
       source,
       typeChanged: source.bookSourceType != started.bookSourceType,
@@ -742,12 +905,16 @@ class CheckSourceService extends ChangeNotifier {
         ? '${source.runtimeHealth.label}: $message'
         : '校驗成功';
     _setSourceProgress(source, progressMsg, isFinal: true, hasIssue: hasIssue);
-    return SourceCheckEntry(
-      sourceUrl: source.bookSourceUrl,
-      sourceName: source.bookSourceName,
-      stage: confirmedUnstable ? 'upstream' : result.stage,
-      message: hasIssue ? message : '校驗成功',
-      health: source.runtimeHealth,
+    _appendSteps(result);
+    return _logResult(
+      SourceCheckEntry(
+        sourceUrl: source.bookSourceUrl,
+        sourceName: source.bookSourceName,
+        stage: confirmedUnstable ? 'upstream' : result.stage,
+        message: hasIssue ? message : '校驗成功',
+        health: source.runtimeHealth,
+        kind: source.sourceKind,
+      ),
     );
   }
 
@@ -773,11 +940,6 @@ class CheckSourceService extends ChangeNotifier {
     );
 
     await _persistStatus(source, health, message, force: true);
-    _appendLog(
-      '  ✕ [${source.bookSourceName}] $message',
-      sourceUrl: url,
-      force: true,
-    );
     _setSourceProgress(
       source,
       message,
@@ -785,12 +947,15 @@ class CheckSourceService extends ChangeNotifier {
       hasIssue: true,
       force: true,
     );
-    return SourceCheckEntry(
-      sourceUrl: source.bookSourceUrl,
-      sourceName: source.bookSourceName,
-      stage: 'timeout',
-      message: message,
-      health: source.runtimeHealth,
+    return _logResult(
+      SourceCheckEntry(
+        sourceUrl: source.bookSourceUrl,
+        sourceName: source.bookSourceName,
+        stage: 'timeout',
+        message: message,
+        health: source.runtimeHealth,
+        kind: source.sourceKind,
+      ),
     );
   }
 
@@ -809,14 +974,16 @@ class CheckSourceService extends ChangeNotifier {
     final health = upstreamHealth(quarantineSourceGroupTag);
 
     await _persistStatus(source, health, message);
-    _appendLog('  ✕ [${source.bookSourceName}] $message', sourceUrl: url);
     _setSourceProgress(source, message, isFinal: true, hasIssue: true);
-    return SourceCheckEntry(
-      sourceUrl: source.bookSourceUrl,
-      sourceName: source.bookSourceName,
-      stage: 'error',
-      message: message,
-      health: source.runtimeHealth,
+    return _logResult(
+      SourceCheckEntry(
+        sourceUrl: source.bookSourceUrl,
+        sourceName: source.bookSourceName,
+        stage: 'error',
+        message: message,
+        health: source.runtimeHealth,
+        kind: source.sourceKind,
+      ),
     );
   }
 
@@ -867,7 +1034,8 @@ class CheckSourceService extends ChangeNotifier {
       checked: source,
       typeChanged: typeChanged,
     );
-    if (_pendingStatusWrites.length >= _statusWriteBatchSize) {
+    if (_checkingAgain ||
+        _pendingStatusWrites.length >= _statusWriteBatchSize) {
       await _flushPendingStatusWrites();
     }
   }
@@ -973,16 +1141,41 @@ class CheckSourceService extends ChangeNotifier {
   bool _shouldIgnoreSourceUpdate(String sourceUrl) =>
       _isDisposed || !isChecking || _timedOutSourceUrls.contains(sourceUrl);
 
-  void _appendLog(String msg, {String? sourceUrl, bool force = false}) {
-    if (_isDisposed) return;
-    if (!force && sourceUrl != null && _shouldIgnoreSourceUpdate(sourceUrl)) {
-      return;
-    }
-    _logs.add(SourceCheckLogEntry(time: DateTime.now(), message: msg));
-    if (_logs.length > 400) {
-      _logs.removeAt(0);
-    }
+  void _appendLog(String msg) {
+    _addLog(msg);
     _notifyIfAlive();
+  }
+
+  void _addLog(String msg, {bool isStep = false}) {
+    if (_isDisposed) return;
+    _logs.add(
+      SourceCheckLogEntry(time: DateTime.now(), message: msg, isStep: isStep),
+    );
+  }
+
+  /// 這個書源校驗途中的步驟；它自己寫的最後一行結論拿掉，結果由 [_logResult]
+  /// 寫。放不下的從最舊的步驟丟起。
+  void _appendSteps(SourceCheckIsolateResult? result) {
+    final steps = [...?result?.logs];
+    if (steps.isNotEmpty && _conclusion.hasMatch(steps.last)) {
+      steps.removeLast();
+    }
+    for (final step in steps) {
+      _addLog(step, isStep: true);
+    }
+    var extra = _logs.where((log) => log.isStep).length - _keptLogSteps;
+    if (extra > 0) _logs.removeWhere((log) => log.isStep && extra-- > 0);
+  }
+
+  static final RegExp _conclusion = RegExp(r'^\s*[✓✕] \[');
+
+  /// 一個書源定案：寫一行結果，整次都留著。
+  SourceCheckEntry _logResult(SourceCheckEntry entry) {
+    if (!_isDisposed) {
+      _logs.add(SourceCheckLogEntry.result(entry, time: DateTime.now()));
+      _notifyIfAlive();
+    }
+    return entry;
   }
 
   void _setSourceProgress(
@@ -1033,6 +1226,25 @@ class CheckSourceService extends ChangeNotifier {
     _notifyTimer = null;
     super.dispose();
   }
+}
+
+/// 第一輪的這個結果是不是手機一時忙不過來也會有的：整個書源或主要壞掉的那
+/// 一段逾時、連線中途斷掉。網站明確拒絕（封鎖、要登入、要驗證、網域查不到、
+/// 連線被拒）與規則解析失敗不算。
+bool _mayPassLater(SourceCheckIsolateResult? result) {
+  if (result == null) return true;
+  if (result.isHealthy) return false;
+  final health = BookSource.fromJson(result.updatedSourceJson).runtimeHealth;
+  if (health.label == timeoutSourceGroupTag) return true;
+  // 主要壞掉的是發現那一段：逾時也只標「發現失效」，看它是哪一種。
+  if (result.stage.startsWith('discovery')) {
+    return result.discoveryOutage == SiteOutage.passing;
+  }
+  // 斷線沒有自己的標記，看結論裡主要的那一段（`composeIssueMessage`）。
+  final primary = '${checkStageLabel(result.stage)}: ';
+  return result.message
+      .split('；')
+      .any((part) => part.startsWith(primary) && connectionDropped(part));
 }
 
 String _twoDigits(int value) => value.toString().padLeft(2, '0');

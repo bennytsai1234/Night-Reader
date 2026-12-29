@@ -73,7 +73,7 @@ class GroupedLabeledRow extends StatelessWidget implements GroupedSkeletonItem {
   Widget build(BuildContext context) {
     return GroupedContent(
       padding: _padding,
-      // 控件（36 高的分段）上下的內距也算它的點擊範圍，整列 44 高都點得到。
+      // 控件（36 高的分段）上下的內距也算它的點擊範圍，整列都點得到。
       child: HitSlop(
         inflate: EdgeInsets.symmetric(vertical: _padding.vertical / 2),
         child: ConstrainedBox(

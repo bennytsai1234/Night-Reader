@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/hit_slop.dart';
+import 'package:night_reader/features/reader/features/reader_color_dot.dart';
 import 'package:night_reader/features/reader/features/tts/tts_settings_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/playback/tts_service.dart';
@@ -54,7 +55,6 @@ class ReaderTtsPanel extends StatelessWidget {
           children: [
             // 分組卡片，和閱讀器其他面板一致（DESIGN 不再使用 ListTile）。
             GroupedSection(
-              margin: EdgeInsets.zero,
               children: [
                 GroupedRow(
                   leading: GroupedIconTile(
@@ -83,17 +83,12 @@ class ReaderTtsPanel extends StatelessWidget {
                 ),
               ],
             ),
+            SleepTimerSection.card(tts.sleepTimer),
             GroupedSection(
-              margin: EdgeInsets.zero,
               children: [
-                GroupedContent(child: SleepTimerSection(timer: tts.sleepTimer)),
-              ],
-            ),
-            GroupedSection(
-              margin: EdgeInsets.zero,
-              children: [
-                _stepperRow(
-                  NumberStepperRow(
+                GroupedContent(
+                  padding: GroupedContent.stepperPadding,
+                  child: NumberStepperRow(
                     label: '語速',
                     valueWidthSample: SleepTimerSection.valueWidthSample,
                     value: tts.rate,
@@ -111,10 +106,10 @@ class ReaderTtsPanel extends StatelessWidget {
               ],
             ),
             GroupedSection(
-              margin: EdgeInsets.zero,
               children: [
                 GroupedContent(
-                  padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
+                  // 最後一列「深淺」比字高很多，自己就留了底下的空白。
+                  padding: const EdgeInsets.only(top: AppSpacing.md),
                   child: _HighlightSection(settings: settings),
                 ),
               ],
@@ -125,12 +120,6 @@ class ReaderTtsPanel extends StatelessWidget {
     );
   }
 }
-
-/// 數值步進列放進卡片時只補列的左右內距，同其他閱讀器面板。
-Widget _stepperRow(Widget stepper) => GroupedContent(
-  padding: const EdgeInsets.symmetric(horizontal: AppGrouped.rowPadding),
-  child: stepper,
-);
 
 /// 高亮預覽、色票與深淺。拖動深淺時只更新面板內的暫存值與預覽，放開才
 /// 寫入偏好：每一格都寫入會連帶整個閱讀器重建。
@@ -153,7 +142,7 @@ class _HighlightSection extends StatefulWidget implements GroupedSkeletonItem {
       _HighlightPreview.span(_HighlightPreview.textStyle),
       width: width - _HighlightPreview.padding.horizontal,
     ).padded(_HighlightPreview.padding);
-    // 色票一格是色點與名稱置中疊起來、取較寬的那個，幾格頭尾對齊、平均分開。
+    // 色票一格是色點與名稱疊起來、取較寬的那個，幾格頭尾對齊、平均分開。
     const swatch = _HighlightColorRow._swatchSize;
     final labelWidth = _HighlightColorRow.labelWidthOf(context, width);
     final labels = [
@@ -178,17 +167,25 @@ class _HighlightSection extends StatefulWidget implements GroupedSkeletonItem {
     var left = 0.0;
     for (final (index, label) in labels.indexed) {
       final cell = cellWidths[index];
+      final align = _HighlightColorRow.alignOf(index);
       marks
         ..add(
           SkeletonShape(
-            Rect.fromLTWH(left + (cell - swatch) / 2, colorTop, swatch, swatch),
+            Rect.fromLTWH(
+              left + align.alongOffset(Offset(cell - swatch, 0)).dx,
+              colorTop,
+              swatch,
+              swatch,
+            ),
             radius: AppRadius.pillShape,
           ),
         )
         ..addAll(
           label.marksAt(
             Offset(
-              left + (cell - label.width!) / 2,
+              label.width! < swatch
+                  ? left + (cell - label.width!) / 2
+                  : left + align.alongOffset(Offset(cell - label.width!, 0)).dx,
               colorTop + swatch + _HighlightColorRow.labelGap,
             ),
           ),
@@ -266,7 +263,14 @@ class _HighlightSectionState extends State<_HighlightSection> {
               Expanded(
                 child: Semantics(
                   label: context.ui('高亮深淺'),
+                  // 軌道右端和卡片內容切齊；拖到底時手把超出去的那一截由
+                  // 右邊的內距接。
                   child: Slider(
+                    padding: const EdgeInsets.only(left: AppSpacing.xl),
+                    // 和閱讀選單的拖動條同一種淡軌道；預設的和卡片同色，看
+                    // 不出右端在哪裡。
+                    inactiveColor: AppChrome.of(context).sectionText
+                        .withValues(alpha: 0.24),
                     value: strength,
                     min: ReaderHighlightStrength.min,
                     max: ReaderHighlightStrength.max,
@@ -481,11 +485,20 @@ class _HighlightColorRow extends StatelessWidget {
 
   final ReaderSettingsController settings;
 
-  static const double _swatchSize = 30;
+  static const double _swatchSize = ReaderColorDot.size;
 
   /// 色票下方名稱的字樣與間距。
   static const TextStyle labelStyle = AppTextStyles.labelSm;
   static const double labelGap = AppSpacing.xs;
+
+  /// 名稱比色點寬時，最左一格的色點與名稱靠左、最右一格靠右，整排的左右緣
+  /// 才和卡片裡其他內容切齊；中間幾格置中。
+  static Alignment alignOf(int index) => switch (index) {
+    0 => Alignment.centerLeft,
+    _ when index == ReaderHighlightColor.values.length - 1 =>
+      Alignment.centerRight,
+    _ => Alignment.center,
+  };
 
   /// 名稱最多多寬：字放大到格子之間留不出補到 44 的空白時，四個字的名稱排成
   /// 兩行。[width] 是整排的寬度。
@@ -517,7 +530,6 @@ class _HighlightColorRow extends StatelessWidget {
   );
 
   Widget _row(BuildContext context, double labelWidth) {
-    final scheme = Theme.of(context).colorScheme;
     final palette = StylePalette.of(context);
     // 只有色票寬（30）的格子左右各補到 44；格子已經比 44 高，上下不用補。
     return Row(
@@ -525,7 +537,7 @@ class _HighlightColorRow extends StatelessWidget {
       // 名稱行數不同時色點仍在同一條線上。
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        for (final option in ReaderHighlightColor.values)
+        for (final (index, option) in ReaderHighlightColor.values.indexed)
           HitSlop.toMinSize(
             const Size.square(AppGlass.buttonSize),
             child: Semantics(
@@ -540,39 +552,28 @@ class _HighlightColorRow extends StatelessWidget {
                 onTap: () => settings.setHighlightColor(option),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: switch (alignOf(index).x) {
+                    < 0 => CrossAxisAlignment.start,
+                    > 0 => CrossAxisAlignment.end,
+                    _ => CrossAxisAlignment.center,
+                  },
                   children: [
-                    Container(
-                      width: _swatchSize,
-                      height: _swatchSize,
-                      decoration: BoxDecoration(
-                        color: option.resolve(palette),
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: option == settings.highlightColor
-                              ? scheme.primary
-                              : scheme.outlineVariant,
-                          width: option == settings.highlightColor ? 2.5 : 1,
-                        ),
-                      ),
+                    ReaderColorDot(
+                      color: option.resolve(palette),
+                      selected: option == settings.highlightColor,
                       // 「跟隨主題」在有些風格剛好和某個固定色同色，沒選時也畫
                       // 一個調色盤，看得出它不是單一顏色。
-                      child: option == settings.highlightColor
-                          ? Icon(
-                              Icons.check_rounded,
-                              size: 18,
-                              color: Colors.black.withValues(alpha: 0.7),
-                            )
-                          : option == ReaderHighlightColor.theme
-                          ? Icon(
-                              Icons.palette_outlined,
-                              size: 16,
-                              color: Colors.black.withValues(alpha: 0.55),
-                            )
+                      unselectedIcon: option == ReaderHighlightColor.theme
+                          ? Icons.palette_outlined
                           : null,
                     ),
                     const SizedBox(height: labelGap),
                     ConstrainedBox(
-                      constraints: BoxConstraints(maxWidth: labelWidth),
+                      // 比色點窄的名稱對著色點置中。
+                      constraints: BoxConstraints(
+                        minWidth: math.min(_swatchSize, labelWidth),
+                        maxWidth: labelWidth,
+                      ),
                       child: UiText(
                         option.label,
                         textAlign: TextAlign.center,

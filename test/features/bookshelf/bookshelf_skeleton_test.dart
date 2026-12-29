@@ -180,6 +180,46 @@ void main() {
     }
   }
 
+  // 進度線緊貼自己的封面下緣，書名在它下面：離自己的封面一定比離下一排的
+  // 封面近，書名再長、字再大都一樣，不會看成下一排的。
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('grid progress line belongs to the cover above it '
+        '(text x$scale)', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      tester.view.physicalSize = const Size(1080, 2340);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      await pumpReal(
+        tester,
+        grid: true,
+        names: ['短', '一本書名很長很長的小說很長很長的小說', '丙', '丁', '戊', '己'],
+      );
+      final cards = find.byType(BookshelfGridTile);
+      Rect cover(int i) => tester.getRect(
+        find.descendant(of: cards.at(i), matching: find.byType(AspectRatio)),
+      );
+      Rect line(int i) => tester.getRect(
+        find.descendant(
+          of: cards.at(i),
+          matching: find.byType(BookshelfProgressLine),
+        ),
+      );
+      final title = tester.getRect(find.textContaining('一本書名很長'));
+      for (var i = 0; i < 3; i++) {
+        expect(line(i).top - cover(i).bottom, closeTo(6, 0.01));
+        expect(line(i).left, cover(i).left);
+        expect(line(i).right, cover(i).right);
+      }
+      expect(title.top, greaterThan(line(1).bottom));
+      expect(
+        cover(4).top - title.bottom,
+        greaterThan(title.top - cover(1).bottom),
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   // 骨架照上次記下的書名畫：每一條長條就是那本書名露出的一行，寬度與位置
   // 都和真的文字相同，換場時長條剛好換成字；放不下時最後一行收在「…」，
   // 長條畫到「…」。
@@ -352,7 +392,7 @@ Future<void> pumpReal(
                         MediaQuery.textScalerOf(context),
                       ),
                       crossAxisSpacing: AppSpacing.lg,
-                      mainAxisSpacing: AppSpacing.md,
+                      mainAxisSpacing: BookshelfGridTile.rowGap,
                     ),
                     itemCount: books.length,
                     itemBuilder: (_, i) => BookshelfGridTile(book: books[i]),
@@ -364,7 +404,9 @@ Future<void> pumpReal(
                 children: [
                   for (final book in books)
                     Padding(
-                      padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+                      padding: const EdgeInsets.only(
+                        bottom: BookshelfListCard.gap,
+                      ),
                       child: BookshelfListCard(book: book),
                     ),
                 ],

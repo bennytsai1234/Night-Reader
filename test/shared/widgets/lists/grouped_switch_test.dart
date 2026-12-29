@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/lists/trailing_swap.dart';
 
 void main() {
@@ -47,14 +48,20 @@ void main() {
     );
   });
 
-  testWidgets('a switch row is as tall as a plain row', (tester) async {
+  testWidgets('a switch row is 48 tall and so are its card neighbours', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       host(
         Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const GroupedRow(title: '一般列'),
-            GroupedSwitchRow(title: '開關列', value: true, onChanged: (_) {}),
+            GroupedSection(
+              children: [
+                const GroupedRow(title: '一般列'),
+                GroupedSwitchRow(title: '開關列', value: true, onChanged: (_) {}),
+              ],
+            ),
           ],
         ),
       ),
@@ -62,8 +69,12 @@ void main() {
 
     expect(
       tester.getSize(find.byType(GroupedSwitchRow)).height,
-      tester.getSize(find.byType(GroupedRow).first).height,
+      AppGrouped.rowMinHeight,
     );
+    final plain = find
+        .ancestor(of: find.text('一般列'), matching: find.byType(ConstrainedBox))
+        .first;
+    expect(tester.getSize(plain).height, AppGrouped.rowMinHeight);
   });
 
   group('a switch at the end of a tappable row', () {

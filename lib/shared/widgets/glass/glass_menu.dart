@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:night_reader/shared/widgets/app_scroll_behavior.dart';
 import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
@@ -55,8 +56,8 @@ class GlassMenuItem<T> extends GlassMenuEntry<T> {
   final String? subtitle;
   final bool destructive;
 
-  /// 切換類選項給 true 或 false，一般項目不給（null）。
-  /// 有捷徑列的選單把勾號放在字後，其餘選單保留左側勾號欄。
+  /// 切換類選項給 true 或 false，一般項目不給（null）。勾號接在字後面；
+  /// 單選（不是 [toggle]）選中的那一項字同時加粗。
   final bool? checked;
   final bool enabled;
 
@@ -113,7 +114,7 @@ Future<T?> showGlassSubmenu<T>(
   List<GlassMenuEntry<T>> entries,
 ) => showGlassMenu<T>(
   context: buttonContext,
-  anchor: globalRectOf(buttonContext),
+  anchor: menuAnchorOf(buttonContext),
   entries: entries,
 );
 
@@ -147,6 +148,27 @@ Rect globalRectOf(BuildContext context) {
   return box.localToGlobal(Offset.zero) & box.size;
 }
 
+/// 按鈕開選單時的錨點：平常是按鈕自己；按鈕在底部浮動工具列
+/// （[FloatingGlassToolbar]）裡時，上下照整條工具列、靠哪一側就照工具列那一側
+/// 的邊，選單才和看得到的那一塊隔一段、邊緣切齊，不照裡面沒畫出來的按鈕框算。
+Rect menuAnchorOf(BuildContext buttonContext) {
+  final button = globalRectOf(buttonContext);
+  Rect? toolbar;
+  buttonContext.visitAncestorElements((element) {
+    if (element.widget is FloatingGlassToolbar) toolbar = globalRectOf(element);
+    return toolbar == null;
+  });
+  final bar = toolbar;
+  if (bar == null) return button;
+  final onRight = button.center.dx > bar.center.dx;
+  return Rect.fromLTRB(
+    onRight ? button.left : bar.left,
+    bar.top,
+    onRight ? bar.right : button.right,
+    bar.bottom,
+  );
+}
+
 /// 圓形玻璃按鈕＋選單，取代 [PopupMenuButton]。
 class GlassMenuButton<T> extends StatelessWidget {
   const GlassMenuButton({
@@ -177,7 +199,7 @@ class GlassMenuButton<T> extends StatelessWidget {
   Future<void> _open(BuildContext context) async {
     final value = await showGlassMenu<T>(
       context: context,
-      anchor: globalRectOf(context),
+      anchor: menuAnchorOf(context),
       entries: entriesBuilder(context),
     );
     if (value != null) onSelected(value);
@@ -261,6 +283,115 @@ class _GlassMenuRoute<T> extends PopupRoute<T> {
   }
 }
 
+/// 選單放在錨點的上面或下面，隔著一段。那一側放不下、整張放得進螢幕時移到看得
+/// 完的位置，蓋住錨點也可以；比螢幕還高、一定得捲的留在那一側，不蓋住錨點。
+/// 一律照排好的高度判斷，字放大後標籤換行也算在內。
+class _MenuPlacement extends SingleChildRenderObjectWidget {
+  const _MenuPlacement({
+    required this.left,
+    required this.width,
+    required this.minTop,
+    required this.maxBottom,
+    required this.above,
+    required this.below,
+    required this.opensBelow,
+    required this.keepClear,
+    required super.child,
+  });
+
+  final double left;
+  final double width;
+
+  /// 選單最高、最低能到哪裡（安全區與邊距以內）。
+  final double minTop;
+  final double maxBottom;
+
+  /// 開在上面時的下緣、開在下面時的上緣。
+  final double above;
+  final double below;
+  final bool opensBelow;
+
+  /// 錨點是長按浮起的預覽：放得進螢幕也不蓋上去，放不下就捲。
+  final bool keepClear;
+
+  @override
+  _RenderMenuPlacement createRenderObject(BuildContext context) =>
+      _RenderMenuPlacement(this);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderMenuPlacement renderObject,
+  ) => renderObject.spec = this;
+}
+
+class _RenderMenuPlacement extends RenderShiftedBox {
+  _RenderMenuPlacement(this._spec) : super(null);
+
+  /// 上次排版時整張放不進螢幕、要捲。
+  bool _scrolls = false;
+  double _side = 0;
+  double _screen = 0;
+
+  _MenuPlacement _spec;
+  set spec(_MenuPlacement value) {
+    _spec = value;
+    markNeedsLayout();
+  }
+
+  @override
+  bool get sizedByParent => true;
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) => constraints.biggest;
+
+  @override
+  void performLayout() {
+    final child = this.child!;
+    final spec = _spec;
+    // 至少留一列的高度。
+    Size fit(double height) {
+      child.layout(
+        BoxConstraints.tightFor(width: spec.width)
+            .copyWith(maxHeight: math.max(height, AppGlass.menuRowHeight)),
+        parentUsesSize: true,
+      );
+      return child.size;
+    }
+
+    final side = spec.opensBelow
+        ? spec.maxBottom - spec.below
+        : spec.above - spec.minTop;
+    final screen = spec.maxBottom - spec.minTop;
+    // 旋轉、分割畫面後可用的高度變了，重新判斷。
+    if (side != _side || screen != _screen) _scrolls = false;
+    _side = side;
+    _screen = screen;
+    // 上次就得捲的先只照那一側排：捲動時每一幀都會重排，先撐到整個螢幕高再
+    // 縮回來，可捲的範圍跟著來回跳，放手後的慣性會被打斷。
+    double? height;
+    if (spec.keepClear || _scrolls) {
+      height = fit(side).height;
+      _scrolls = height >= side;
+    }
+    if (!spec.keepClear && !_scrolls) {
+      height = fit(screen).height;
+      _scrolls = height >= screen;
+      if (_scrolls) height = fit(side).height;
+    }
+    final top = spec.opensBelow ? spec.below : spec.above - height!;
+    (child.parentData! as BoxParentData).offset = Offset(
+      spec.left,
+      spec.keepClear || _scrolls
+          ? top
+          : top.clamp(
+              spec.minTop,
+              math.max(spec.minTop, spec.maxBottom - height!),
+            ),
+    );
+  }
+}
+
 class _GlassMenuOverlay<T> extends StatelessWidget {
   const _GlassMenuOverlay({required this.route, required this.animation});
 
@@ -290,14 +421,15 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
     final menuLeft = (alignRight ? anchor.right - menuWidth : anchor.left)
         .clamp(edge, maxLeft);
 
+    // 估的高度只用來決定往哪邊開；放在哪裡照實際的高度（[_MenuPlacement]）。
+    final spaceBelow = screen.height - safe.bottom - edge - anchor.bottom;
+    final menuBelow =
+        hasPreview ||
+        spaceBelow >= clampedMenuHeight ||
+        spaceBelow >= anchor.top - safe.top - edge;
+
     // 預覽：必要時往上推，讓預覽＋選單都放得下。
     Rect previewRect = anchor;
-    double menuTop;
-    // 開在錨點上方時對齊下緣：實際比估的高（字放大換行）時往上長，不壓到
-    // 錨點、也不畫出螢幕下緣。
-    double? menuBottom;
-    bool menuBelow;
-    var menuMaxHeight = maxMenuHeight;
     if (hasPreview) {
       final needed = anchor.height + AppSpacing.md + clampedMenuHeight;
       final double top = anchor.top.clamp(
@@ -310,39 +442,6 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
         anchor.width,
         anchor.height,
       );
-      menuTop = previewRect.bottom + AppSpacing.md;
-      menuBelow = true;
-    } else {
-      final spaceBelow = screen.height - safe.bottom - edge - anchor.bottom;
-      menuBelow =
-          spaceBelow >= clampedMenuHeight ||
-          spaceBelow >= anchor.top - safe.top - edge;
-      menuTop = menuBelow
-          ? anchor.bottom + AppSpacing.sm
-          : anchor.top - AppSpacing.sm - clampedMenuHeight;
-      menuTop = menuTop.clamp(
-        safe.top + edge,
-        math.max(
-          safe.top + edge,
-          screen.height - safe.bottom - edge - clampedMenuHeight,
-        ),
-      );
-    }
-    // 位置照估的高度算；實際的列可能比估的高（字放大後標籤換成兩行），預覽
-    // 也可能很高（例如橫向）：選單的上限要照放好的位置剩下的空間，放不下的
-    // 捲動，最後幾項才不會畫到螢幕外。至少留一列的高度。
-    if (menuBelow) {
-      menuMaxHeight = math.max(
-        screen.height - safe.bottom - edge - menuTop,
-        AppGlass.menuRowHeight,
-      );
-    } else {
-      final bottom = menuTop + clampedMenuHeight;
-      menuBottom = screen.height - bottom;
-      menuMaxHeight = math.max(
-        bottom - safe.top - edge,
-        AppGlass.menuRowHeight,
-      );
     }
 
     final curved = CurvedAnimation(
@@ -352,21 +451,17 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
     );
     final fade = CurvedAnimation(parent: animation, curve: AppMotion.fadeCurve);
 
-    final menu = ConstrainedBox(
-      constraints: BoxConstraints.tightFor(width: menuWidth)
-          .copyWith(maxHeight: menuMaxHeight),
-      child: GlassSurface(
-        borderRadius: AppRadius.cardXl,
-        grouped: false,
-        tint: chrome.popupTint(0.9),
-        child: Material(
-          type: MaterialType.transparency,
-          child: ListView(
-            padding: EdgeInsets.zero,
-            shrinkWrap: true,
-            physics: const ReleaseFlingPhysics(parent: ClampingScrollPhysics()),
-            children: _buildEntries(context, chrome),
-          ),
+    final menu = GlassSurface(
+      borderRadius: AppRadius.cardXl,
+      grouped: false,
+      tint: chrome.popupTint(0.9),
+      child: Material(
+        type: MaterialType.transparency,
+        child: ListView(
+          padding: EdgeInsets.zero,
+          shrinkWrap: true,
+          physics: const ReleaseFlingPhysics(parent: ClampingScrollPhysics()),
+          children: _buildEntries(context, chrome),
         ),
       ),
     );
@@ -436,30 +531,42 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
               child: IgnorePointer(child: route.preview),
             ),
           ),
-        Positioned(
-          left: menuLeft,
-          top: menuBottom == null ? menuTop : null,
-          bottom: menuBottom,
-          // 從靠錨點的那個角展開，不淡（ADR 0022）：選單是玻璃，淡入時模糊
-          // 到最後一幀才突然糊上去。選單一開始就是最終大小，只有圓角的
-          // 裁切框由小長大，字不縮放，不必每一幀重建字的貼圖。
-          child: AnimatedBuilder(
-            animation: curved,
-            builder: (context, child) {
-              final progress = curved.value.clamp(0.0, 1.0);
-              final clipper = _MenuRevealClipper(
-                progress: progress,
-                alignment: Alignment(alignRight ? 1 : -1, menuBelow ? -1 : 1),
-                radius: AppRadius.cardXl.topLeft,
-              );
-              return ClipRRect(clipper: clipper, child: child);
-            },
-            child: menu,
+        Positioned.fill(
+          child: _MenuPlacement(
+            left: menuLeft,
+            width: menuWidth,
+            minTop: safe.top + edge,
+            maxBottom: screen.height - safe.bottom - edge,
+            above: anchor.top - AppSpacing.sm,
+            below: hasPreview
+                ? previewRect.bottom + AppSpacing.md
+                : anchor.bottom + AppSpacing.sm,
+            opensBelow: menuBelow,
+            keepClear: hasPreview,
+            // 從靠錨點的那個角展開，不淡（ADR 0022）：選單是玻璃，淡入時模糊
+            // 到最後一幀才突然糊上去。選單一開始就是最終大小，只有圓角的
+            // 裁切框由小長大，字不縮放，不必每一幀重建字的貼圖。
+            child: AnimatedBuilder(
+              animation: curved,
+              builder: (context, child) {
+                final progress = curved.value.clamp(0.0, 1.0);
+                final clipper = _MenuRevealClipper(
+                  progress: progress,
+                  alignment: Alignment(alignRight ? 1 : -1, menuBelow ? -1 : 1),
+                  radius: AppRadius.cardXl.topLeft,
+                );
+                return ClipRRect(clipper: clipper, child: child);
+              },
+              child: menu,
+            ),
           ),
         ),
       ],
     );
   }
+
+  /// 「›」右側的空白比一般圖示多出的量。
+  static const double _chevronShift = 5;
 
   static Rect _snapToPixels(Rect rect, double devicePixelRatio) {
     double snap(double v) =>
@@ -493,12 +600,6 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
     final danger = Theme.of(context).brightness == Brightness.dark
         ? AppPalette.rustDark
         : AppPalette.rust;
-    final hasShortcuts = route.entries.any(
-      (e) => e is GlassMenuItem<T> && e.shortcuts != null,
-    );
-    final hasChecks =
-        !hasShortcuts &&
-        route.entries.any((e) => e is GlassMenuItem<T> && e.checked != null);
     final widgets = <Widget>[];
     GlassMenuEntry<T>? previous;
     for (final entry in route.entries) {
@@ -525,6 +626,7 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
           final color = entry.destructive && entry.enabled
               ? danger
               : scheme.onSurface;
+          final chosen = entry.checked == true && !entry.toggle;
           final label = DragOverflowText(
             child: UiText(
               entry.label,
@@ -533,16 +635,23 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
               style: AppTextStyles.bodyBase.copyWith(
                 height: 1.25,
                 color: color,
+                // 和捷徑列選中的那一個同一種粗。
+                fontWeight: chosen ? FontWeight.w700 : null,
               ),
             ),
           );
-          final check = entry.checked == true
-              ? Icon(Icons.check_rounded, size: 18, color: color)
-              : null;
+          final title = entry.checked == true
+              ? Row(
+                  children: [
+                    Flexible(child: label),
+                    const SizedBox(width: AppSpacing.sm),
+                    Icon(Icons.check_rounded, size: 18, color: color),
+                  ],
+                )
+              : label;
           widgets.add(
             // 讀屏要知道哪一項已勾選（單選群組或獨立的開關）、哪一項停用；
-            // 畫面上只靠勾號與透明度表示。沒有勾號的一般動作照按鈕念，
-            // 勾號欄（[hasChecks]）只管排版。
+            // 畫面上只靠勾號與透明度表示。沒有勾號的一般動作照按鈕念。
             Semantics(
               button: true,
               enabled: entry.enabled,
@@ -561,30 +670,17 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
                           : AppGrouped.rowTallMinHeight,
                     ),
                     child: Padding(
-                      padding: EdgeInsetsDirectional.only(
-                        start: hasShortcuts
-                            ? AppGlass.menuShortcutInset
-                            : AppGrouped.rowPadding,
-                        end: AppGrouped.rowPadding,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppGrouped.rowPadding,
                       ),
                       child: Row(
                         children: [
-                          if (hasChecks) SizedBox(width: 26, child: check),
                           Expanded(
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                if (hasShortcuts && check != null)
-                                  Row(
-                                    children: [
-                                      Flexible(child: label),
-                                      const SizedBox(width: AppSpacing.sm),
-                                      check,
-                                    ],
-                                  )
-                                else
-                                  label,
+                                title,
                                 if (entry.subtitle != null)
                                   DragOverflowText(
                                     child: UiText(
@@ -600,15 +696,20 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
                               ],
                             ),
                           ),
-                          if (entry.submenu || entry.icon != null) ...[
+                          if (entry.submenu) ...[
                             const SizedBox(width: AppSpacing.md),
-                            Icon(
-                              entry.submenu
-                                  ? Icons.chevron_right_rounded
-                                  : entry.icon,
-                              size: 20,
-                              color: color,
+                            // 「›」在框裡比其他圖示內縮，往右挪到同一條線。
+                            Transform.translate(
+                              offset: const Offset(_chevronShift, 0),
+                              child: Icon(
+                                Icons.chevron_right_rounded,
+                                size: 20,
+                                color: color,
+                              ),
                             ),
+                          ] else if (entry.icon != null) ...[
+                            const SizedBox(width: AppSpacing.md),
+                            Icon(entry.icon, size: 20, color: color),
                           ] else if (entry.swatch != null) ...[
                             const SizedBox(width: AppSpacing.md),
                             SizedBox.square(

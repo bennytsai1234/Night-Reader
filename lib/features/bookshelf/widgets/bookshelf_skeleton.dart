@@ -59,7 +59,7 @@ class BookshelfSkeleton extends StatelessWidget {
     );
     final rows = _countToFill(
       constraints.maxHeight - padding.top,
-      cellHeight + AppSpacing.md,
+      cellHeight + BookshelfGridTile.rowGap,
     );
     return GridView.builder(
       // 骨架呼吸時整片每一幀都重畫，每格各一層只多了每一幀的開銷（Skeleton）。
@@ -70,7 +70,7 @@ class BookshelfSkeleton extends StatelessWidget {
         crossAxisCount: columns,
         mainAxisExtent: cellHeight,
         crossAxisSpacing: BookshelfGridTile.columnGap,
-        mainAxisSpacing: AppSpacing.md,
+        mainAxisSpacing: BookshelfGridTile.rowGap,
       ),
       itemCount: _limit(rows * columns),
       itemBuilder: (context, index) => Column(
@@ -80,8 +80,10 @@ class BookshelfSkeleton extends StatelessWidget {
             aspectRatio: BookshelfGridTile.coverAspectRatio,
             child: SkeletonBox(),
           ),
-          const SizedBox(height: AppSpacing.sm),
-          // 書名區與真的書卡一樣固定兩行高，進度線才落在同一個位置。
+          const SizedBox(height: BookshelfGridTile.progressGap),
+          const _ProgressLineSkeleton(),
+          const SizedBox(height: BookshelfGridTile.titleGap),
+          // 書名區與真的書卡一樣固定兩行高。
           SizedBox(
             height: BookshelfGridTile.titleHeightFor(
               MediaQuery.textScalerOf(context),
@@ -98,21 +100,18 @@ class BookshelfSkeleton extends StatelessWidget {
                   )
                 : null,
           ),
-          const SizedBox(height: AppSpacing.sm),
-          const _ProgressLineSkeleton(),
         ],
       ),
     );
   }
 
   Widget _buildList(BoxConstraints constraints) {
-    const cardHeight = BookshelfListCard.coverHeight + AppSpacing.md * 2;
     // 「列表併成一面」時書與書之間不留縫（ADR 0079）。
     final merged = ShelfLook.mergedList.value;
-    final gap = merged ? 0.0 : AppSpacing.sm;
+    final gap = merged ? 0.0 : BookshelfListCard.gap;
     final count = _countToFill(
       constraints.maxHeight - padding.top,
-      cardHeight + gap,
+      BookshelfListCard.height + gap,
     );
     final shown = _limit(count);
     // 書比畫面多時最後一張骨架在分頁列底下、後面還有書，下緣不收圓角。
@@ -156,39 +155,46 @@ class _ListCardSkeleton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final chrome = AppChrome.of(context);
+    final author = context.zh(title?.author ?? '').trim();
     return DecoratedBox(
       decoration: BoxDecoration(
         color: chrome.groupedSurface,
         borderRadius: radius,
       ),
       child: Padding(
-        padding: const EdgeInsets.all(AppSpacing.md),
+        padding: BookshelfListCard.padding,
         child: Row(
           children: [
             const SkeletonBox(
               width: BookshelfListCard.coverWidth,
               height: BookshelfListCard.coverHeight,
             ),
-            const SizedBox(width: AppSpacing.lg),
+            const SizedBox(width: BookshelfListCard.textGap),
             Expanded(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   if (title case final title?) ...[
-                    SkeletonText(
-                      bookshelfTitleText(context, title.name),
-                      style: BookshelfListCard.titleStyle,
-                      maxLines: 1,
-                      ellipsis: true,
+                    Padding(
+                      padding: author.isEmpty
+                          ? BookshelfListCard.loneTitlePadding(context)
+                          : EdgeInsets.zero,
+                      child: SkeletonText(
+                        bookshelfTitleText(context, title.name),
+                        style: BookshelfListCard.titleStyle,
+                        maxLines: 1,
+                        ellipsis: true,
+                      ),
                     ),
-                    const SizedBox(height: 2),
-                    // 沒有作者時和真的書卡一樣只留這一行的高度。
-                    SkeletonText(
-                      context.zh(title.author).trim(),
-                      style: BookshelfListCard.authorStyle,
-                      maxLines: 1,
-                    ),
+                    if (author.isNotEmpty) ...[
+                      const SizedBox(height: BookshelfListCard.authorGap),
+                      SkeletonText(
+                        author,
+                        style: BookshelfListCard.authorStyle,
+                        maxLines: 1,
+                      ),
+                    ],
                   ] else ...[
                     SizedBox(
                       height:
@@ -196,7 +202,7 @@ class _ListCardSkeleton extends StatelessWidget {
                             context,
                             BookshelfListCard.titleStyle,
                           ) +
-                          2 +
+                          BookshelfListCard.authorGap +
                           AppTextStyles.lineHeightOf(
                             context,
                             BookshelfListCard.authorStyle,
@@ -215,7 +221,7 @@ class _ListCardSkeleton extends StatelessWidget {
   }
 }
 
-/// 書名下方細進度線（[BookshelfProgressLine]）的佔位，同高、撐滿寬度。
+/// 細進度線（[BookshelfProgressLine]）的佔位，同高、撐滿寬度。
 class _ProgressLineSkeleton extends StatelessWidget {
   const _ProgressLineSkeleton();
 

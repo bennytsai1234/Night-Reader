@@ -13,6 +13,7 @@ import '../text/clause_text.dart';
 import '../text/filled_text_builder.dart';
 import '../glass/glass.dart';
 import '../hit_slop.dart';
+import 'app_bottom_sheet.dart';
 import 'popup_routes.dart';
 import '../lists/grouped_list.dart';
 
@@ -472,9 +473,7 @@ class AppAlert<T> extends StatelessWidget {
               }
             : null,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            minHeight: AppGrouped.rowMinHeight + AppSpacing.xs,
-          ),
+          constraints: const BoxConstraints(minHeight: AppGrouped.rowMinHeight),
           child: Padding(
             padding: const EdgeInsets.symmetric(
               horizontal: _labelPadding,
@@ -794,7 +793,7 @@ class AlertTextField extends StatelessWidget {
   }
 }
 
-/// 底部動作表的一個動作。
+/// 動作面板（[showAppActionSheet]）的一個動作。
 class AppSheetAction<T> {
   const AppSheetAction({
     required this.label,
@@ -803,7 +802,8 @@ class AppSheetAction<T> {
     this.icon,
     this.subtitle,
     this.destructive = false,
-    this.selected = false,
+    this.selected,
+    this.exclusive = true,
     this.enabled = true,
   });
 
@@ -814,190 +814,90 @@ class AppSheetAction<T> {
   final String? subtitle;
   final bool destructive;
 
-  /// 單選情境中目前選中的項目，右側打勾。
-  final bool selected;
-  final bool enabled;
-}
+  /// 可以選的項目給選了沒有，選中的右側打勾；null 是一般的動作。
+  final bool? selected;
 
-/// iOS 式底部動作表：動作卡片＋獨立的「取消」卡片，取代簡單的選擇對話框。
-Future<T?> showAppActionSheet<T>({
-  required BuildContext context,
-  String? title,
-  String? message,
-  required List<AppSheetAction<T>> actions,
-  String cancelLabel = '取消',
-}) {
-  // 面板裡的 MediaQuery 已被移除頂端內距，狀態列高度要先從外層取。
-  final topInset = MediaQuery.paddingOf(context).top;
-  final origin = PopupOrigin.of(context);
-  return pushAppSheet<T>(
-    origin: origin,
-    useRootNavigator: true,
-    isScrollControlled: true,
-    backgroundColor: Colors.transparent,
-    elevation: 0,
-    builder: (context) => origin.wrap(
-      _AppActionSheet<T>(
-        title: title,
-        message: message,
-        actions: actions,
-        cancelLabel: cancelLabel,
-        topInset: topInset,
-      ),
-    ),
+  /// 一組裡只勾一個；自己開、自己關的（重新分段）給 false。
+  final bool exclusive;
+  final bool enabled;
+
+  static const double _iconSize = 22;
+
+  Widget _row(BuildContext context) {
+    final leading = icon == null
+        ? null
+        : Icon(
+            icon,
+            size: _iconSize,
+            // 危險項目的圖示和文字同為危險色。
+            color: destructive
+                ? context.danger
+                : Theme.of(context).colorScheme.onSurface
+                      .withValues(alpha: 0.8),
+          );
+    void pick() => Navigator.of(context).pop(value);
+    if (selected case final selected?) {
+      return GroupedCheckRow(
+        title: label,
+        subtitle: subtitle,
+        translate: translateLabel,
+        leading: leading,
+        exclusive: exclusive,
+        selected: selected,
+        enabled: enabled,
+        onTap: pick,
+      );
+    }
+    return GroupedRow(
+      title: label,
+      translateTitle: translateLabel,
+      subtitle: subtitle,
+      destructive: destructive,
+      enabled: enabled,
+      showChevron: false,
+      leading: leading,
+      onTap: pick,
+    );
+  }
+
+  /// 面板裡一張放這些動作的卡片，一列一個，點了收起面板並傳回它的值。
+  /// [message] 是卡片第一列的一句說明。閱讀器的動作面板
+  /// （`ReaderMenuSheet.showActions`）用同一張。
+  static GroupedSection section<T>(
+    BuildContext context,
+    List<AppSheetAction<T>> actions, {
+    String? message,
+  }) => GroupedSection(
+    separatorIndent: actions.any((action) => action.icon != null)
+        ? AppGrouped.rowPadding + _iconSize + AppGrouped.iconGap
+        : null,
+    children: [
+      if (message != null)
+        GroupedContent(
+          child: UiText(
+            message,
+            style: AppTextStyles.bodySm.copyWith(
+              color: AppChrome.of(context).sectionText,
+            ),
+          ),
+        ),
+      for (final action in actions) action._row(context),
+    ],
   );
 }
 
-class _AppActionSheet<T> extends StatelessWidget {
-  const _AppActionSheet({
-    required this.title,
-    required this.message,
-    required this.actions,
-    required this.cancelLabel,
-    required this.topInset,
-  });
-
-  final String? title;
-  final String? message;
-  final List<AppSheetAction<T>> actions;
-  final String cancelLabel;
-
-  /// 外層的狀態列高度；項目很多時卡片頂端才不會頂到狀態列。
-  final double topInset;
-
-  @override
-  Widget build(BuildContext context) {
-    final chrome = AppChrome.of(context);
-    final media = MediaQuery.of(context);
-    final scheme = Theme.of(context).colorScheme;
-    final hasHeader = title != null || message != null;
-    final anySelected = actions.any((a) => a.selected);
-
-    return Padding(
-      // 左右和頁面上的卡片、分頁列同一條線。
-      padding: EdgeInsets.fromLTRB(
-        AppGrouped.margin,
-        topInset + AppSpacing.xxxl,
-        AppGrouped.margin,
-        media.padding.bottom + AppSpacing.md,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Flexible(
-            child: GlassSurface(
-              borderRadius: AppRadius.cardXl,
-              grouped: false,
-              tint: chrome.popupTint(0.94),
-              child: Material(
-                type: MaterialType.transparency,
-                child: ListView(
-                  shrinkWrap: true,
-                  padding: EdgeInsets.zero,
-                  children: [
-                    if (hasHeader)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppSpacing.xl,
-                          vertical: AppSpacing.lg,
-                        ),
-                        child: Column(
-                          children: [
-                            if (title != null)
-                              UiText(
-                                title!,
-                                textAlign: TextAlign.center,
-                                style: AppTextStyles.uiSm.copyWith(
-                                  color: chrome.sectionText,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            if (message != null) ...[
-                              if (title != null)
-                                const SizedBox(height: AppSpacing.xs),
-                              UiText(
-                                message!,
-                                textAlign: TextAlign.center,
-                                style: AppTextStyles.bodySm.copyWith(
-                                  color: chrome.sectionText,
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    for (var i = 0; i < actions.length; i++) ...[
-                      if (i > 0 || hasHeader)
-                        Container(
-                          height: AppGlass.hairline,
-                          color: chrome.popupSeparator,
-                        ),
-                      GroupedRow(
-                        title: actions[i].label,
-                        translateTitle: actions[i].translateLabel,
-                        subtitle: actions[i].subtitle,
-                        destructive: actions[i].destructive,
-                        enabled: actions[i].enabled,
-                        showChevron: false,
-                        leading: actions[i].icon == null
-                            ? null
-                            : Icon(
-                                actions[i].icon,
-                                size: 22,
-                                // 危險項目的圖示和文字同為危險色。
-                                color: actions[i].destructive
-                                    ? context.danger
-                                    : scheme.onSurface.withValues(alpha: 0.8),
-                              ),
-                        trailing: anySelected
-                            ? SizedBox(
-                                width: 22,
-                                child: actions[i].selected
-                                    ? Icon(
-                                        Icons.check_rounded,
-                                        size: 22,
-                                        color: scheme.primary,
-                                      )
-                                    : null,
-                              )
-                            : null,
-                        onTap: () =>
-                            Navigator.of(context).pop(actions[i].value),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: AppSpacing.sm),
-          PressScale(
-            scale: 0.95,
-            onTap: () => Navigator.of(context).pop(),
-            child: GlassSurface(
-              borderRadius: AppRadius.cardXl,
-              grouped: false,
-              tint: chrome.popupTint(0.94),
-              child: Material(
-                type: MaterialType.transparency,
-                child: SizedBox(
-                  height: AppGrouped.rowMinHeight + AppSpacing.md,
-                  child: Center(
-                    child: UiText(
-                      cancelLabel,
-                      style: AppTextStyles.bodyMd.copyWith(
-                        color: scheme.primary,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
+/// 選一個動作或一個選項：底部面板裡一張分組卡片，一列一個，點了就收起。
+/// 樣子和其他底部面板完全一樣（[AppBottomSheet]）。
+Future<T?> showAppActionSheet<T>({
+  required BuildContext context,
+  required String title,
+  String? message,
+  required List<AppSheetAction<T>> actions,
+}) => AppBottomSheet.showCustom<T>(
+  context: context,
+  isScrollControlled: true,
+  builder: (context) => AppBottomSheet(
+    title: title,
+    children: [AppSheetAction.section(context, actions, message: message)],
+  ),
+);

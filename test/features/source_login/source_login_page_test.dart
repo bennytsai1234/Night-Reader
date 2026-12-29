@@ -17,6 +17,8 @@ import 'package:night_reader/features/source_login/source_browser_page.dart';
 import 'package:night_reader/features/source_login/source_login_page.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/app_state_view.dart';
+import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 
@@ -494,6 +496,19 @@ void main() {
       await openLogin(tester, login: broken);
 
       expect(find.text('登入表單讀不出來'), findsOneWidget);
+      // 整塊的中心在頁首下緣到動作卡片之間，和其他頁同一個比例。
+      final state = find.byType(AppStateView);
+      final header = tester.getRect(find.byType(GlassNavHeader)).bottom;
+      final below = tester.getRect(state).bottom;
+      expect(
+        tester
+            .getRect(
+              find.descendant(of: state, matching: find.byType(Column)).first,
+            )
+            .center
+            .dy,
+        closeTo(header + (below - header) * AppStateView.centerAt, 0.5),
+      );
       // 表單壞了還能改在網站登入、看標頭、清掉舊資料。
       for (final title in ['在網站登入', '登入標頭', '清除登入資料']) {
         final row = tester.widget<GroupedRow>(

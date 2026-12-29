@@ -104,7 +104,7 @@ Widget _liveBarrier(
   ),
 );
 
-/// 底部面板與動作表的路由：遮罩跟著當下主題（[_liveBarrier]），其餘照
+/// 底部面板的路由：遮罩跟著當下主題（[_liveBarrier]），其餘照
 /// [showModalBottomSheet]。時長與曲線照節奏表的 [AppMotion.sheetIn]、
 /// [AppMotion.sheetOut]、[AppMotion.sheetCurve]（數字同 Flutter 預設）。
 class _AppSheetRoute<T> extends ModalBottomSheetRoute<T> {
@@ -120,7 +120,6 @@ class _AppSheetRoute<T> extends ModalBottomSheetRoute<T> {
     super.clipBehavior,
     super.constraints,
     super.isDismissible,
-    super.showDragHandle,
     super.useSafeArea,
     required this._barrier,
     required this.liveBarrier,
@@ -191,7 +190,6 @@ Future<T?> pushAppSheet<T>({
   bool useRootNavigator = false,
   bool useSafeArea = false,
   bool isDismissible = true,
-  bool? showDragHandle,
   String? barrierLabel,
   Color? backgroundColor,
   Color? barrierColor,
@@ -231,7 +229,6 @@ Future<T?> pushAppSheet<T>({
       clipBehavior: clipBehavior,
       constraints: constraints,
       isDismissible: isDismissible,
-      showDragHandle: showDragHandle,
       useSafeArea: useSafeArea,
       barrier: barrierColor ?? AppChrome.of(context).barrier,
       liveBarrier: barrierColor == null,

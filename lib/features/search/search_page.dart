@@ -148,6 +148,9 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
   /// Scaffold 內容區的系統內距（含玻璃頁首）。
   EdgeInsets _bodyPadding = EdgeInsets.zero;
 
+  /// 清單頂端每一條狀態列上方的留白（見 [SearchHistoryView.leadingSlop]）。
+  static const double _panelSlop = SearchHistoryView.leadingSlop;
+
   late final SearchProvider _provider;
 
   /// 畫面上的結果。新的一批先排隊，等畫面上的淡入與位移都播完才換上
@@ -415,7 +418,7 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
     super.dispose();
   }
 
-  /// 沒有字（或只有空白）不搜：「搜尋」鈕這時是灰的，鍵盤的搜尋鍵也不送出。
+  /// 沒有字（或只有空白）時鍵盤的搜尋鍵不送出。
   void _onSearch(String value) {
     if (value.trim().isNotEmpty) {
       FocusScope.of(context, createDependency: false).unfocus();
@@ -436,25 +439,16 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
     );
   }
 
-  /// 頁首整塊快取起來：結果批次換上時頁面會重建，但頁首只跟著
-  /// [_TopBarState] 變（[SearchAppBar] 收到的是同一個 widget 實例）；字級
-  /// 改了、膠囊變高時才換一份。
-  _SearchAppBarSlot? _cachedAppBarSlot;
-
-  _SearchAppBarSlot _appBarSlotOf(BuildContext context) {
-    final capsuleHeight = GlassCapsule.heightOf(context);
-    final cached = _cachedAppBarSlot;
-    if (cached != null && cached.capsuleHeight == capsuleHeight) return cached;
-    return _cachedAppBarSlot = _SearchAppBarSlot(
-      controller: _controller,
-      focusNode: _inputFocus,
-      onSearch: _onSearch,
-      onScopePressed: _openScopeSheet,
-      onBack: _onBack,
-      onAiFind: _onAiFind,
-      capsuleHeight: capsuleHeight,
-    );
-  }
+  /// 頁首只建一份：結果批次換上時頁面會重建，但頁首只跟著 [_TopBarState]
+  /// 變。
+  late final _appBarSlot = _SearchAppBarSlot(
+    controller: _controller,
+    focusNode: _inputFocus,
+    onSearch: _onSearch,
+    onScopePressed: _openScopeSheet,
+    onBack: _onBack,
+    onAiFind: _onAiFind,
+  );
 
   void _openScopeSheet() {
     final provider = context.read<SearchProvider>();
@@ -479,7 +473,7 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
     return Scaffold(
       extendBodyBehindAppBar: true,
       backgroundColor: AppChrome.of(context).groupedBackground,
-      appBar: _appBarSlotOf(context),
+      appBar: _appBarSlot,
       // 內距要從 Scaffold 內取得：延伸到頁首下方時 top 才包含頁首高度。
       body: Builder(
         builder: (bodyContext) {
@@ -500,20 +494,23 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
                 top: padding.top - 2,
                 left: 0,
                 right: 0,
-                // 搜尋結束時停在最後的進度淡出，不在一幀內消失。
-                child: ListenableBuilder(
-                  listenable: provider.progressUpdates,
-                  builder: (context, _) => _FadeSwap(
-                    child: provider.stage.unfinished
-                        ? KeyedSubtree(
-                            key: const ValueKey('progress'),
-                            child: LinearProgressIndicator(
-                              value: provider.progress,
-                              minHeight: 2,
-                              backgroundColor: Colors.transparent,
-                            ),
-                          )
-                        : const SizedBox(width: double.infinity, height: 2),
+                // 搜尋結束時停在最後的進度淡出，不在一幀內消失。不接點擊：下面
+                // 那一列的動作往上補的點擊範圍經過這裡。
+                child: IgnorePointer(
+                  child: ListenableBuilder(
+                    listenable: provider.progressUpdates,
+                    builder: (context, _) => _FadeSwap(
+                      child: provider.stage.unfinished
+                          ? KeyedSubtree(
+                              key: const ValueKey('progress'),
+                              child: LinearProgressIndicator(
+                                value: provider.progress,
+                                minHeight: 2,
+                                backgroundColor: Colors.transparent,
+                              ),
+                            )
+                          : const SizedBox(width: double.infinity, height: 2),
+                    ),
                   ),
                 ),
               ),
@@ -593,13 +590,17 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
       );
     }
     final padding = _bodyPadding;
+    final panels = _buildPanels(provider);
     return Padding(
       padding:
-          EdgeInsets.only(top: padding.top, bottom: padding.bottom) +
+          EdgeInsets.only(
+            top: padding.top - (panels.isEmpty ? 0 : _panelSlop),
+            bottom: padding.bottom,
+          ) +
           ReadableWidth.insetOf(context),
       child: Column(
         children: [
-          ..._buildPanels(provider),
+          ...panels,
           Expanded(child: state),
         ],
       ),
@@ -631,7 +632,7 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
     );
     if (provider.lastSearchKey.isNotEmpty && provider.totalSources == 0) {
       final scoped = !provider.searchScope.isAll;
-      // 照類別搜時（頁首有類別膠囊）寫出是哪一類的書源。
+      // 照類別搜時寫出是哪一類的書源。
       final sources = provider.kinds.length > 1
           ? provider.kind.sourceLabel
           : '書源';
@@ -699,15 +700,12 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         AppGrouped.margin,
-        AppSpacing.sm,
+        _panelSlop,
         AppGrouped.margin,
         AppSpacing.xs,
       ),
       child: HitSlop(
-        inflate: const EdgeInsets.only(
-          top: AppSpacing.sm,
-          bottom: AppSpacing.xs,
-        ),
+        inflate: const EdgeInsets.only(top: _panelSlop, bottom: AppSpacing.xs),
         child: DecoratedBox(
           decoration: BoxDecoration(
             color: chrome.groupedSurface,
@@ -774,13 +772,13 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
   Widget _buildStatusSlot(BuildContext context, SearchProvider p) => Padding(
     padding: const EdgeInsets.fromLTRB(
       AppGrouped.margin,
-      AppSpacing.sm,
+      _panelSlop,
       AppGrouped.margin,
       AppSpacing.xs,
     ),
     // 進度與結果共用上下的留白。從留白起手橫滑也交給膠囊的捲動列。
     child: HitSlop(
-      inflate: const EdgeInsets.only(top: AppSpacing.sm, bottom: AppSpacing.xs),
+      inflate: const EdgeInsets.only(top: _panelSlop, bottom: AppSpacing.xs),
       child: _FadeSwap(
         alignment: AlignmentDirectional.centerStart,
         child: p.stage.unfinished
@@ -949,7 +947,6 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
     final searchProvider = context.read<SearchProvider>();
     AppBottomSheet.showCustom<void>(
       context: context,
-      showDragHandle: true,
       isScrollControlled: true,
       builder: (sheetContext) => ListenableBuilder(
         listenable: Listenable.merge([
@@ -959,69 +956,48 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
         builder: (context, _) {
           final provider = searchProvider;
           final failures = provider.sourceFailures;
-          return SafeArea(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: MediaQuery.sizeOf(context).height * 0.7,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SheetHeader(
-                    title: '失敗書源',
-                    // 沒有可重試的、或還在搜尋時留在原位灰著（ADR 0059）。
-                    trailing: PlainTextAction(
-                      label: '重試',
-                      onPressed: failures.isEmpty || provider.isSearching
-                          ? null
-                          : provider.retryFailedSources,
-                    ),
-                  ),
-                  if (failures.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        vertical: AppSpacing.xxl,
-                      ),
-                      child: UiText(
-                        '沒有可查看的失敗明細',
-                        textAlign: TextAlign.center,
-                        style: AppTextStyles.bodyBase.copyWith(
-                          color: AppChrome.of(context).sectionText,
-                        ),
-                      ),
-                    )
-                  else
-                    Flexible(
-                      child: ListView.builder(
-                        shrinkWrap: true,
-                        padding: const EdgeInsets.only(
-                          top: AppSpacing.sm,
-                          bottom: AppSpacing.xl,
-                        ),
-                        itemCount: failures.length,
-                        itemBuilder: (context, index) {
-                          final failure = failures[index];
-                          return GroupedSliceItem(
-                            index: index,
-                            count: failures.length,
-                            child: GroupedRow(
-                              translateTitle: false,
-                              title: failure.source.bookSourceName,
-                              subtitle: failure.message,
-                              onTap: () => _showTextDialog(
-                                context,
-                                title: failure.source.bookSourceName,
-                                text: failure.message,
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                ],
-              ),
+          return AppBottomSheet(
+            title: '失敗書源',
+            maxHeightFactor: 0.7,
+            // 沒有可重試的、或還在搜尋時留在原位灰著（ADR 0059）。
+            trailing: GlassTextButton(
+              label: '重試',
+              onPressed: failures.isEmpty || provider.isSearching
+                  ? null
+                  : provider.retryFailedSources,
             ),
+            // 可能有幾百個，只建畫面附近的列。
+            scrollableContent: failures.isEmpty
+                ? null
+                : ListView.builder(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.only(
+                      bottom: AppGrouped.sectionGap,
+                    ),
+                    itemCount: failures.length,
+                    itemBuilder: (context, index) {
+                      final failure = failures[index];
+                      return GroupedSliceItem(
+                        index: index,
+                        count: failures.length,
+                        child: GroupedRow(
+                          translateTitle: false,
+                          title: failure.source.bookSourceName,
+                          subtitle: failure.message,
+                          onTap: () => _showTextDialog(
+                            context,
+                            title: failure.source.bookSourceName,
+                            text: failure.message,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+            children: const [
+              GroupedSection(
+                children: [GroupedRow(title: '沒有可查看的失敗明細', showChevron: false)],
+              ),
+            ],
           );
         },
       ),
@@ -1034,7 +1010,6 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
     AppBottomSheet.showCustom<void>(
       context: context,
       isScrollControlled: true,
-      showDragHandle: true,
       // 輸入框控制器由面板擁有，退場動畫結束後才釋放。
       builder: (_) => TextControllersScope(
         initialTexts: [provider.authorFilter, provider.blockedWords],
@@ -1046,104 +1021,65 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
             builder: (context, p, _) {
               final [authorController, blockedController] = fields;
               final sources = p.availableSourceFilters;
-              final primary = Theme.of(context).colorScheme.primary;
-              return SafeArea(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxHeight: MediaQuery.sizeOf(context).height * 0.85,
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+              return AppBottomSheet(
+                title: '篩選搜尋結果',
+                trailing: GlassTextButton(
+                  label: '清除',
+                  onPressed: () {
+                    authorController.clear();
+                    p.clearResultFilters();
+                  },
+                ),
+                children: [
+                  // 「只看有封面」「分類包含」拿掉了：封面是書源給不給的事，
+                  // 分類字樣各書源寫法不一（ADR 0030）。
+                  GroupedSection(
                     children: [
-                      SheetHeader(
-                        title: '篩選搜尋結果',
-                        trailing: PlainTextAction(
-                          label: '清除',
-                          onPressed: () {
-                            authorController.clear();
-                            p.clearResultFilters();
-                          },
-                        ),
+                      GroupedSwitchRow(
+                        title: '只看已加入書架',
+                        value: p.onlyInBookshelf,
+                        onChanged: p.setOnlyInBookshelf,
                       ),
-                      Flexible(
-                        child: SingleChildScrollView(
-                          padding: const EdgeInsets.only(bottom: AppSpacing.xl),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              // 「只看有封面」「分類包含」拿掉了：封面
-                              // 是書源給不給的事，分類字樣各書源寫法不
-                              // 一（ADR 0030）。
-                              GroupedSection(
-                                topGap: AppSpacing.sm,
-                                children: [
-                                  GroupedSwitchRow(
-                                    title: '只看已加入書架',
-                                    value: p.onlyInBookshelf,
-                                    onChanged: p.setOnlyInBookshelf,
-                                  ),
-                                  GroupedTextFieldRow(
-                                    label: '作者包含',
-                                    controller: authorController,
-                                    hintText: '不限',
-                                    onChanged: p.setAuthorFilter,
-                                  ),
-                                ],
-                              ),
-                              // 屏蔽詞記在手機上、每次搜尋都套用，「清除」
-                              // 不清它：清的是這次搜尋的篩選。
-                              GroupedSection(
-                                children: [
-                                  GroupedTextFieldRow(
-                                    label: '屏蔽詞',
-                                    controller: blockedController,
-                                    hintText: '不屏蔽',
-                                    onChanged: p.setBlockedWords,
-                                  ),
-                                ],
-                              ),
-                              if (sources.isEmpty)
-                                const GroupedSection(
-                                  children: [GroupedRow(title: '目前沒有可篩選的書源')],
-                                )
-                              else
-                                GroupedSection(
-                                  children: [
-                                    for (final source in sources)
-                                      Semantics(
-                                        checked: p.sourceFilters.contains(
-                                          source,
-                                        ),
-                                        child: GroupedRow(
-                                          translateTitle: false,
-                                          title: source,
-                                          showChevron: false,
-                                          onTap: () =>
-                                              p.toggleSourceFilter(source),
-                                          trailing: SizedBox(
-                                            width: 22,
-                                            child:
-                                                p.sourceFilters.contains(source)
-                                                ? Icon(
-                                                    Icons.check_rounded,
-                                                    size: 22,
-                                                    color: primary,
-                                                  )
-                                                : null,
-                                          ),
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                            ],
-                          ),
-                        ),
+                      GroupedTextFieldRow(
+                        label: '作者包含',
+                        controller: authorController,
+                        hintText: '不限',
+                        onChanged: p.setAuthorFilter,
                       ),
                     ],
                   ),
-                ),
+                  // 屏蔽詞記在手機上、每次搜尋都套用，「清除」不清它：清的是
+                  // 這次搜尋的篩選。
+                  GroupedSection(
+                    children: [
+                      GroupedTextFieldRow(
+                        label: '屏蔽詞',
+                        controller: blockedController,
+                        hintText: '不屏蔽',
+                        onChanged: p.setBlockedWords,
+                      ),
+                    ],
+                  ),
+                  if (sources.isEmpty)
+                    const GroupedSection(
+                      children: [
+                        GroupedRow(title: '目前沒有可篩選的書源', showChevron: false),
+                      ],
+                    )
+                  else
+                    GroupedSection(
+                      children: [
+                        for (final source in sources)
+                          GroupedCheckRow(
+                            translate: false,
+                            exclusive: false,
+                            title: source,
+                            selected: p.sourceFilters.contains(source),
+                            onTap: () => p.toggleSourceFilter(source),
+                          ),
+                      ],
+                    ),
+                ],
               );
             },
           ),
@@ -1246,7 +1182,8 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding:
             EdgeInsets.only(
-              top: padding.top,
+              // 面板一條都沒有時它自己補回這一段（[_ResultPanels]）。
+              top: padding.top - _panelSlop,
               bottom: padding.bottom + AppSpacing.xl,
             ) +
             ReadableWidth.insetOf(context),
@@ -1314,7 +1251,6 @@ class _SearchAppBarSlot extends StatelessWidget implements PreferredSizeWidget {
     required this.onScopePressed,
     required this.onBack,
     required this.onAiFind,
-    required this.capsuleHeight,
   });
 
   final TextEditingController controller;
@@ -1324,12 +1260,8 @@ class _SearchAppBarSlot extends StatelessWidget implements PreferredSizeWidget {
   final VoidCallback onBack;
   final VoidCallback onAiFind;
 
-  /// 膠囊那一列多高（[GlassCapsule.heightOf]）；要先知道才排得出頁首的高度。
-  final double capsuleHeight;
-
   @override
-  Size get preferredSize =>
-      GlassNavHeader(bottomHeight: capsuleHeight).preferredSize;
+  Size get preferredSize => const GlassNavHeader().preferredSize;
 
   @override
   Widget build(BuildContext context) {
@@ -1346,7 +1278,6 @@ class _SearchAppBarSlot extends StatelessWidget implements PreferredSizeWidget {
         onScopePressed: onScopePressed,
         onBack: onBack,
         onAiFind: onAiFind,
-        capsuleHeight: capsuleHeight,
       ),
     );
   }
@@ -1368,11 +1299,16 @@ class _ResultPanels extends StatelessWidget {
     return Selector<SearchProvider, _PanelState>(
       selector: (_, provider) => select(provider),
       shouldRebuild: (before, after) => before != after,
-      builder: (context, _, _) => Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: buildPanels(provider),
-      ),
+      builder: (context, _, _) {
+        final panels = buildPanels(provider);
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: panels.isEmpty
+              ? const [SizedBox(height: SearchHistoryView.leadingSlop)]
+              : panels,
+        );
+      },
     );
   }
 }

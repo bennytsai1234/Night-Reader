@@ -25,6 +25,7 @@ import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:night_reader/core/models/source/explore_kind.dart';
 import 'package:night_reader/features/search/search_page.dart';
+import 'package:night_reader/shared/widgets/lists/expandable_rows.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/features/source_manager/source_editor_page.dart';
 import 'package:night_reader/features/source_manager/source_manager_page.dart';
@@ -254,7 +255,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
   /// 直接展開下一個書源時，上方被收合的書源；它這一幀立即收合，不播動畫。
   String? _snapCollapseUrl;
 
-  /// Scaffold 已把搜尋列計入頁首高度，清單、骨架與空狀態共用同一份內距。
+  /// Scaffold 已把頁首高度算進內距，清單、骨架與空狀態共用同一份內距。
   EdgeInsets _bodyPadding = EdgeInsets.zero;
 
   /// 監聽的 provider 與上次列的類別：類別一換（從類型鈕，或書源變動跟著
@@ -393,27 +394,21 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
     );
   }
 
-  /// 頁首和書架一樣是「圓鈕＋置中標題」，搜尋框固定在附加列。
+  /// 頁首一行：分組、搜尋框、類型。底部的島已經寫著在哪一頁，不另外放標題。
   GlassNavHeader _buildHeader(ExploreProvider provider) {
     final hasGroupSources =
         provider.sourceLoadError == null && provider.totalSourceCount > 0;
     final kinds = provider.sourceLoadError == null
         ? provider.kinds
         : const <BookSourceKind>[];
+    final group = provider.selectedGroup;
     return GlassNavHeader(
-      morph: true,
-      title: provider.selectedGroup == null ? '發現' : null,
-      titleWidget: provider.selectedGroup == null
-          ? null
-          : NavHeaderTitle(
-              "${context.ui('發現')}・${provider.selectedGroup}",
-              key: ValueKey('發現・${provider.selectedGroup}'),
-              translate: false,
-            ),
       backgroundColor: AppChrome.of(context).groupedBackground,
       leading: GlassIconButton(
         icon: Icons.filter_list_rounded,
         tooltip: '分組',
+        // 選了分組：清單只列這一組，用強調色標出來。
+        color: group == null ? null : Theme.of(context).colorScheme.primary,
         onPressed: hasGroupSources && !provider.isLoadingSources
             ? () => showExploreSourceGroupsSheet(context, provider)
             : null,
@@ -437,16 +432,17 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
           onSelected: provider.setKind,
         ),
       ],
-      bottom: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: AppGrouped.margin),
-        child: SearchField(
-          controller: _searchController,
-          hintText: '搜尋書源名稱或分組',
-          enabled: hasGroupSources && !provider.isLoadingSources,
-          onChanged: provider.setSearchQuery,
-        ),
+      search: SearchField(
+        controller: _searchController,
+        // 分組名稱照原文，前後的字照介面語言（ADR 0066）。
+        hintText: group == null
+            ? context.ui('搜尋書源')
+            : "${context.ui('在')}「$group」${context.ui('搜尋')}",
+        shortHintText: context.ui('搜尋書源'),
+        translateHint: false,
+        enabled: hasGroupSources && !provider.isLoadingSources,
+        onChanged: provider.setSearchQuery,
       ),
-      bottomHeight: SearchField.heightOf(context),
     );
   }
 
@@ -676,11 +672,13 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
                 : () => _startExpansionMotion(motion),
             child: isExpanded && !isLoadingKinds
                 ? Padding(
+                    // 左右和書源名、箭頭同一條線；上下同一般列的內距（上面
+                    // 那一段在書源列裡）。
                     padding: const EdgeInsets.fromLTRB(
                       AppGrouped.rowPadding,
                       0,
                       AppGrouped.rowPadding,
-                      AppSpacing.lg,
+                      AppSpacing.md,
                     ),
                     child: kinds.isEmpty
                         ? UiText(
@@ -1018,7 +1016,6 @@ class _SourceRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final chrome = AppChrome.of(context);
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: AppGrouped.rowMinHeight),
       child: Padding(
@@ -1037,7 +1034,6 @@ class _SourceRow extends StatelessWidget {
                   style: AppTextStyles.bodyBase.copyWith(
                     height: 1.3,
                     color: scheme.onSurface,
-                    fontWeight: expanded ? FontWeight.w600 : FontWeight.w400,
                   ),
                 ),
               ),
@@ -1051,16 +1047,7 @@ class _SourceRow extends StatelessWidget {
               ),
               const SizedBox(width: AppSpacing.sm),
             ],
-            AnimatedRotation(
-              turns: expanded ? 0.25 : 0,
-              duration: AppMotion.menu,
-              curve: AppMotion.menuCurve,
-              child: Icon(
-                Icons.chevron_right_rounded,
-                size: 22,
-                color: chrome.sectionText.withValues(alpha: 0.6),
-              ),
-            ),
+            ExpandChevron.expanded(expanded),
           ],
         ),
       ),

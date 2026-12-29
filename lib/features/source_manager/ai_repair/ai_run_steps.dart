@@ -26,6 +26,10 @@ class AiRunSteps extends StatelessWidget
 
   final List<AiRunStep> steps;
 
+  /// 每一步的字從哪裡開始，和列首同樣大圖示的列對齊。
+  static const double textInset =
+      AppGrouped.rowPadding + _icon + AppGrouped.iconGap;
+
   @override
   bool get hasLeading => true;
 
@@ -35,7 +39,7 @@ class AiRunSteps extends StatelessWidget
     required double width,
   }) {
     final marks = <SkeletonShape>[];
-    var height = AppSpacing.xs;
+    var height = 0.0;
     for (final step in steps) {
       final shape = GroupedRow(
         leading: Icon(Icons.circle_outlined, size: _icon),
@@ -47,24 +51,21 @@ class AiRunSteps extends StatelessWidget
       marks.addAll(shape.marksAt(Offset(0, height)));
       height += shape.height;
     }
-    return GroupedItemShape(height + AppSpacing.xs, marks: marks);
+    return GroupedItemShape(height, marks: marks);
   }
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (final (i, step) in steps.indexed)
-          _LinedStep(
-            step: step,
-            above: i == 0 ? null : steps[i - 1].state,
-            last: i == steps.length - 1,
-          ),
-      ],
-    ),
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      for (final (i, step) in steps.indexed)
+        _LinedStep(
+          step: step,
+          above: i == 0 ? null : steps[i - 1].state,
+          last: i == steps.length - 1,
+        ),
+    ],
   );
 }
 
@@ -72,7 +73,7 @@ class AiRunSteps extends StatelessWidget
 const double _icon = 22;
 const _stepPadding = EdgeInsets.symmetric(
   horizontal: AppGrouped.rowPadding,
-  vertical: AppSpacing.md,
+  vertical: AppGrouped.rowInset,
 );
 
 class _LinedStep extends StatelessWidget {

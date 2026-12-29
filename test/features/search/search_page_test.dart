@@ -27,6 +27,7 @@ import 'package:night_reader/features/search/widgets/search_app_bar.dart';
 import 'package:night_reader/features/search/widgets/search_suggestion_view.dart';
 import 'package:night_reader/features/search/widgets/search_result_item.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
@@ -139,21 +140,27 @@ void main() {
     // 位置，第二幀才在畫面上。
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 16));
-    expect(find.textContaining('精選'), findsWidgets);
+    final capsule = tester.widget<GlassCapsule>(
+      find.descendant(
+        of: find.byType(SearchAppBar),
+        matching: find.byType(GlassCapsule),
+      ),
+    );
+    expect(capsule.selected, isTrue);
+    expect(capsule.tooltip, contains('範圍：精選'));
     expect(provider().precisionSearch, isTrue);
     await tester.pump(const Duration(milliseconds: 250));
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 50)),
     );
     expect(provider().historyLoaded, isFalse);
-    // 還不知道有沒有紀錄時，不畫「沒有紀錄」的空頁。
-    expect(find.byKey(const ValueKey('emptyHistory')), findsNothing);
 
     await tester.pumpAndSettle();
     await tester.runAsync(() => provider().ready);
     await tester.pump();
     expect(provider().historyLoaded, isTrue);
-    expect(find.byKey(const ValueKey('emptyHistory')), findsOneWidget);
+    // 沒有紀錄時就是空頁，不另外畫裝飾；放大鏡只有搜尋框裡那一顆。
+    expect(find.byIcon(Icons.search_rounded), findsOneWidget);
   });
 
   testWidgets('search history read before shows from the first frame', (
@@ -169,7 +176,6 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 16));
     expect(find.text('夜雨'), findsOneWidget);
-    expect(find.byKey(const ValueKey('emptyHistory')), findsNothing);
 
     await tester.pumpAndSettle();
     await tester.runAsync(() => provider().ready);
@@ -263,7 +269,6 @@ void main() {
 
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 16));
-    expect(find.byKey(const ValueKey('emptyHistory')), findsNothing);
     expect(find.text('想看很刺激的'), findsOneWidget);
     await tester.pumpAndSettle();
   });
@@ -885,6 +890,11 @@ void main() {
       expect(rect.height, greaterThanOrEqualTo(44));
       expect(rect.width, greaterThanOrEqualTo(44));
     }
+    // 上緣和別頁的第一張卡在同一條線上。
+    final panel = find
+        .ancestor(of: view, matching: find.byType(DecoratedBox))
+        .first;
+    expect(tester.getTopLeft(panel).dy, AppGlass.headerBottomOf(0));
     final viewRect = tester.getRect(view);
     final retryRect = tester.getRect(retry);
     // 兩顆之間只隔一條短豎線，各自的點擊範圍不重疊。
@@ -916,9 +926,9 @@ void main() {
     );
     final retry = find.descendant(
       of: header,
-      matching: find.widgetWithText(PlainTextAction, '重試'),
+      matching: find.widgetWithText(GlassTextButton, '重試'),
     );
-    expect(tester.widget<PlainTextAction>(retry).onPressed, isNotNull);
+    expect(tester.widget<GlassTextButton>(retry).onPressed, isNotNull);
 
     results['https://a.example'] = const [];
     await tester.tap(retry);
@@ -930,7 +940,7 @@ void main() {
     }
     expect(find.text('沒有可查看的失敗明細'), findsOneWidget);
     expect(retry, findsOneWidget);
-    expect(tester.widget<PlainTextAction>(retry).onPressed, isNull);
+    expect(tester.widget<GlassTextButton>(retry).onPressed, isNull);
   });
 
   testWidgets('提示條只排一行：字放不下時那一行可以拖，不出現刪節號', (tester) async {
@@ -1074,7 +1084,7 @@ void main() {
     expect(find.text('找不到相關書籍'), findsOneWidget);
   });
 
-  testWidgets('搜尋框沒有字時「搜尋」灰著，有字才能按', (tester) async {
+  testWidgets('鍵盤的搜尋鍵送出：只有空白不搜，有字才搜', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(AppStyle.paper, Brightness.light),
@@ -1082,23 +1092,25 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    final provider = Provider.of<SearchProvider>(
+      tester.element(find.byType(SearchAppBar)),
+      listen: false,
+    );
 
-    VoidCallback? searchTap() => tester
-        .widget<GlassCapsule>(find.widgetWithText(GlassCapsule, '搜尋'))
-        .onTap;
-    expect(searchTap(), isNull);
+    Future<void> submit(String text) async {
+      await tester.enterText(find.byType(TextField), text);
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pump();
+    }
 
-    await tester.enterText(find.byType(TextField), '   ');
-    await tester.pump();
-    expect(searchTap(), isNull);
-
-    await tester.enterText(find.byType(TextField), '夜航');
-    await tester.pump();
-    expect(searchTap(), isNotNull);
-
-    await tester.enterText(find.byType(TextField), '');
-    await tester.pump();
-    expect(searchTap(), isNull);
+    await submit('   ');
+    expect(provider.lastSearchKey, isEmpty);
+    await submit('夜航');
+    expect(provider.lastSearchKey, '夜航');
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await tester.pumpAndSettle();
   });
 
   testWidgets('typing suggests matching history in either script', (
@@ -1179,7 +1191,7 @@ void main() {
     expect(find.text('還在等：甲源、乙源'), findsOneWidget);
 
     // 不想等了按頁首的「結束」，已找到的結果留著。
-    await tester.tap(find.text('結束'));
+    await tester.tap(find.byTooltip('結束搜尋'));
     await tester.pumpAndSettle();
     expect(provider.isSearching, isFalse);
     expect(find.text('甲書'), findsOneWidget);
@@ -1215,7 +1227,10 @@ void main() {
     await tester.tap(find.text('篩選'));
     await tester.pumpAndSettle();
     final sheet = find
-        .ancestor(of: find.text('篩選搜尋結果'), matching: find.byType(SafeArea))
+        .ancestor(
+          of: find.text('篩選搜尋結果'),
+          matching: find.byType(AppBottomSheet),
+        )
         .first;
     Finder check() =>
         find.descendant(of: sheet, matching: find.byIcon(Icons.check_rounded));
@@ -1422,6 +1437,11 @@ void main() {
     final button = tester.getRect(progress);
     final far = reach(tester, button, progress);
     expect(button.height, 28);
+    // 進度列和換上來的膠囊佔同一格：都是 34 高，上緣在第一張卡那條線上。
+    expect(
+      button.center.dy,
+      AppGlass.headerBottomOf(0) + GlassCapsule.height / 2,
+    );
     expect(button.height + far.top + far.bottom, closeTo(44, 0.5));
     provider.onSearchFinish(isEmpty: false);
     await tester.pumpAndSettle();
@@ -1429,6 +1449,7 @@ void main() {
     final sort = find.widgetWithText(GlassCapsule, '排序：相關度');
     final rect = tester.getRect(sort);
     expect(rect.height, 34);
+    expect(rect.top, AppGlass.headerBottomOf(0));
     final extent = reach(tester, rect, sort);
     expect(extent.top, closeTo(6, 0.5));
     expect(extent.bottom, closeTo(4, 0.5));

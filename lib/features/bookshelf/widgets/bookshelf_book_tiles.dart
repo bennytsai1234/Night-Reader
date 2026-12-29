@@ -19,6 +19,7 @@ import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/context_ext.dart';
 import 'package:night_reader/shared/widgets/skeleton/cover_reveal.dart';
+import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
@@ -228,7 +229,7 @@ class _BadgePill extends StatelessWidget {
   }
 }
 
-/// 書名下方的細進度線：只畫已讀比例，不顯示數字。
+/// 細進度線（網格在封面下方，列表在作者下方）：只畫已讀比例，不顯示數字。
 class BookshelfProgressLine extends StatelessWidget {
   const BookshelfProgressLine({super.key, required this.book});
 
@@ -300,6 +301,24 @@ class BookshelfListCard extends StatelessWidget {
   static const double coverWidth = 52;
   static const double coverHeight = 72;
 
+  /// 封面離卡片上、下、左緣一樣遠；字的右邊和封面到字的距離一樣，書名與
+  /// 進度線在封面右邊那一塊左右對稱。載入骨架共用。
+  static const EdgeInsets padding = EdgeInsets.fromLTRB(
+    AppSpacing.sm,
+    AppSpacing.sm,
+    textGap,
+    AppSpacing.sm,
+  );
+
+  /// 封面到書名的距離。
+  static const double textGap = AppSpacing.lg;
+
+  /// 一般字級下一張卡的高度（由封面撐開）。
+  static const double height = coverHeight + AppSpacing.sm * 2;
+
+  /// 卡片與卡片之間；「列表併成一面」時不留縫（ADR 0079）。
+  static const double gap = AppSpacing.sm;
+
   /// 書名與作者的字型；載入骨架照它們量出每一行的寬度。
   static final TextStyle titleStyle = AppTextStyles.uiMd.copyWith(
     height: 1.3,
@@ -308,6 +327,24 @@ class BookshelfListCard extends StatelessWidget {
   static final TextStyle authorStyle = AppTextStyles.bodySm.copyWith(
     height: 1.3,
   );
+
+  /// 書名與作者之間。
+  static const double authorGap = 2;
+
+  /// 沒有作者時書名上下各留多少：書名自己置中在兩行字的位置，進度線和其他
+  /// 書卡同一個高度。載入骨架共用。
+  static EdgeInsets loneTitlePadding(BuildContext context) =>
+      EdgeInsets.symmetric(
+        vertical:
+            (authorGap +
+                GroupedItemShape.textSize(
+                  context,
+                  '',
+                  style: authorStyle,
+                  maxWidth: double.infinity,
+                ).height) /
+            2,
+      );
 
   /// 編輯模式時勾選圓圈佔用的寬度（含與封面的間距）。
   static const double _checkSlot = BookshelfCheckMark.size + AppSpacing.md;
@@ -366,7 +403,7 @@ class BookshelfListCard extends StatelessWidget {
     );
 
     final content = Padding(
-      padding: const EdgeInsets.all(AppSpacing.md),
+      padding: padding,
       child: Row(
         children: [
           // 圓圈的濃淡由此刻讓出的寬度決定：寬度不到圓圈本身（22）時完全
@@ -398,7 +435,7 @@ class BookshelfListCard extends StatelessWidget {
             ),
           ),
           cover,
-          const SizedBox(width: AppSpacing.lg),
+          const SizedBox(width: textGap),
           Expanded(
             // 書名、作者與進度線另外排一塊：一幀建一塊時（[CoverReveal.paced]）
             // 和書卡外框、封面分在不同幀建。卡片高度由封面撐，
@@ -410,24 +447,29 @@ class BookshelfListCard extends StatelessWidget {
                 children: [
                   // 書架的書名放不下時收在「…」，不像其他過長文字可以拖
                   //
-                  UiText(
-                    name,
-                    translate: false,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: titleStyle.copyWith(color: scheme.onSurface),
-                  ),
-                  // 沒有作者也留著這一行的高度：每張卡的文字位置一樣，
-                  // 載入骨架（不知道哪本沒有作者）才對得上。
-                  const SizedBox(height: 2),
-                  DragOverflowText(
+                  Padding(
+                    padding: author.isEmpty
+                        ? loneTitlePadding(context)
+                        : EdgeInsets.zero,
                     child: UiText(
-                      author,
+                      name,
                       translate: false,
                       maxLines: 1,
-                      style: authorStyle.copyWith(color: chrome.sectionText),
+                      overflow: TextOverflow.ellipsis,
+                      style: titleStyle.copyWith(color: scheme.onSurface),
                     ),
                   ),
+                  if (author.isNotEmpty) ...[
+                    const SizedBox(height: authorGap),
+                    DragOverflowText(
+                      child: UiText(
+                        author,
+                        translate: false,
+                        maxLines: 1,
+                        style: authorStyle.copyWith(color: chrome.sectionText),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: AppSpacing.md),
                   BookshelfProgressLine(book: book),
                 ],
@@ -663,8 +705,8 @@ class _RenderCoverScale extends RenderProxyBox {
   }
 }
 
-/// 網格視圖的書籍：封面、兩行書名與細進度線；編輯模式時封面右上角
-/// 顯示勾選圓圈，選取的封面微縮。
+/// 網格視圖的書籍：封面、緊貼封面下緣的細進度線、最多兩行的書名；編輯模式
+/// 時封面右上角顯示勾選圓圈，選取的封面微縮。
 class BookshelfGridTile extends StatelessWidget {
   const BookshelfGridTile({
     super.key,
@@ -684,6 +726,17 @@ class BookshelfGridTile extends StatelessWidget {
 
   /// 欄與欄之間的距離。
   static const double columnGap = AppSpacing.lg;
+
+  /// 排與排之間的距離，和欄距相同。書名只有一行時，空著的第二行也算在排距
+  /// 裡，進度線與書名離自己的封面一定比離下一排近。
+  static const double rowGap = columnGap;
+
+  /// 封面到進度線。
+  static const double progressGap = AppSpacing.sm;
+
+  /// 進度線到書名。書名那一行的行距上緣本來就空一點，看起來和
+  /// [progressGap] 一樣寬。
+  static const double titleGap = AppSpacing.xs;
 
   /// 內容寬 [width]（已扣掉左右外距）排幾欄：手機 3 欄，平板收在 640 寬
   /// 的內容欄裡，直拿橫拿都是 4 欄。書架與它的骨架共用。
@@ -705,17 +758,18 @@ class BookshelfGridTile extends StatelessWidget {
     height: _titleLineHeight,
   );
 
-  /// 一格的實際高度：封面、兩行書名（跟著系統字級放大）與進度線，
+  /// 一格的實際高度：封面、進度線與兩行書名（跟著系統字級放大），
   /// 網格據此決定列高，字級放大時才不會溢出。
   static double heightFor(double width, TextScaler textScaler) {
     return width / coverAspectRatio +
-        AppSpacing.sm * 2 +
-        titleHeightFor(textScaler) +
+        progressGap +
         BookshelfProgressLine.height +
+        titleGap +
+        titleHeightFor(textScaler) +
         1; // 字形度量取整的餘裕。
   }
 
-  /// 書名區固定兩行高：一行的書名下方留白，同一列的進度線才對齊。
+  /// 書名區固定兩行高：每一排一樣高，一行的書名下方留白。
   static double titleHeightFor(TextScaler textScaler) =>
       textScaler.scale(_titleFontSize) * _titleLineHeight * 2;
 
@@ -730,7 +784,7 @@ class BookshelfGridTile extends StatelessWidget {
   /// 書架檢查後暫時顯示在封面右上角的結果；編輯模式時讓位給勾選圓圈。
   final BookUpdateCheckResult? updateBadge;
 
-  /// 整格（封面在上、書名在下）裡封面的範圍。
+  /// 整格（封面在上，進度線與書名在下）裡封面的範圍。
   static Rect _coverOf(Rect tile) => Rect.fromLTWH(
     tile.left,
     tile.top,
@@ -825,21 +879,23 @@ class BookshelfGridTile extends StatelessWidget {
                   ],
                 ),
               ),
-              const SizedBox(height: AppSpacing.sm),
-              // 書名與進度線另外排一塊：一幀建一塊時（[CoverReveal.paced]）
+              const SizedBox(height: progressGap),
+              // 進度線與書名另外排一塊：一幀建一塊時（[CoverReveal.paced]）
               // 和書卡外框、封面分在不同幀建。還沒建時照樣佔住
               // 同樣的高度。
               CoverRevealSlot(
                 placeholder: SizedBox(
                   height:
-                      titleHeightFor(MediaQuery.textScalerOf(context)) +
-                      AppSpacing.sm +
-                      BookshelfProgressLine.height,
+                      BookshelfProgressLine.height +
+                      titleGap +
+                      titleHeightFor(MediaQuery.textScalerOf(context)),
                 ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    BookshelfProgressLine(book: book),
+                    const SizedBox(height: titleGap),
                     SizedBox(
                       height: titleHeightFor(MediaQuery.textScalerOf(context)),
                       // 放不下時收在「…」。
@@ -851,8 +907,6 @@ class BookshelfGridTile extends StatelessWidget {
                         style: titleStyle.copyWith(color: scheme.onSurface),
                       ),
                     ),
-                    const SizedBox(height: AppSpacing.sm),
-                    BookshelfProgressLine(book: book),
                   ],
                 ),
               ),

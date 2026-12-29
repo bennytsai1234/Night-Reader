@@ -11,6 +11,7 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
 import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_section.dart';
 import 'package:night_reader/shared/widgets/lists/number_stepper_row.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
@@ -19,6 +20,23 @@ class SleepTimerSection extends StatelessWidget implements GroupedSkeletonItem {
   const SleepTimerSection({super.key, required this.timer});
 
   final SleepTimer timer;
+
+  /// 面板裡放定時的那張卡片。最後一列的控件四周自己留了點擊範圍，底下只
+  /// 補到「自訂」離卡片下緣和第一排離上緣一樣遠。
+  static GroupedSection card(SleepTimer timer) => GroupedSection(
+    children: [
+      GroupedContent(
+        padding: EdgeInsets.fromLTRB(
+          AppGrouped.rowPadding,
+          AppGrouped.rowPadding,
+          AppGrouped.rowPadding,
+          AppGrouped.rowPadding -
+              NumberStepperRow.insetOf(_CustomTimerLabel._pillHeight),
+        ),
+        child: SleepTimerSection(timer: timer),
+      ),
+    ],
+  );
 
   static const valueWidthSample = '${SleepTimer.maxCustomMinutes} 分鐘';
   static final _presets = [
@@ -108,6 +126,14 @@ class _CustomTimerLabel extends StatelessWidget implements GroupedSkeletonItem {
   final VoidCallback onTap;
   final double optionWidth;
 
+  /// 「自訂」膠囊和同一列的步進鈕、數值膠囊一樣高；字放大到放不下時才跟著
+  /// 長高（上下是軌道的內距）。
+  static const double _pillHeight = 32;
+  static double _pillHeightOf(BuildContext context) => math.max(
+    _pillHeight,
+    AppTextStyles.lineHeightOf(context, AppTextStyles.uiSm) + AppSpacing.xs,
+  );
+
   static double _heightOf(BuildContext context) =>
       math.max(AppGlass.buttonSize, GlassSegmented.trackHeightOf(context));
 
@@ -127,7 +153,7 @@ class _CustomTimerLabel extends StatelessWidget implements GroupedSkeletonItem {
     required double width,
   }) {
     final w = math.min(optionWidth, width);
-    final track = GlassSegmented.trackHeightOf(context);
+    final track = _pillHeightOf(context);
     final rowHeight = _heightOf(context);
     final status = _status(timer.remaining);
     final text = status == null || width <= w
@@ -163,11 +189,15 @@ class _CustomTimerLabel extends StatelessWidget implements GroupedSkeletonItem {
     child: LayoutBuilder(
       builder: (context, box) => Row(
         children: [
-          // 撐滿列高，比 44 矮的那一段上下才補得到點擊範圍。
+          // 撐滿列高，比 44 矮的那一段上下才補得到點擊範圍：用內距收到膠囊的
+          // 高度，內距收得到點擊。
           SizedBox(
             width: math.min(optionWidth, box.maxWidth),
             height: _heightOf(context),
-            child: Center(
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                vertical: (_heightOf(context) - _pillHeightOf(context)) / 2,
+              ),
               child: GlassSegmented<bool>(
                 dense: true,
                 segments: const [GlassSegment(true, '自訂')],

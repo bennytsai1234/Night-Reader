@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/action_tiles.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
@@ -10,6 +12,12 @@ export 'package:night_reader/shared/widgets/action_tiles.dart'
 enum AppStateTone { neutral, error }
 
 /// Shared full-page state for empty, filtered-empty, and recoverable error views.
+///
+/// 圖示到按鈕整塊的中心，一律在頁首下緣到底部之間的 [centerAt]，有沒有說明、
+/// 按鈕都一樣。放不下（鍵盤、橫拿、字放大）時從上緣排起、可以捲。
+///
+/// 呼叫端可以自己讓出頁首與底部，也可以整頁交給這裡：還沒讓出的由這裡讓出
+/// （[_insetOf]）。
 class AppStateView extends StatelessWidget {
   const AppStateView({
     super.key,
@@ -29,6 +37,20 @@ class AppStateView extends StatelessWidget {
   final List<AppStateAction> actions;
   final AppStateTone tone;
 
+  /// 整塊的中心在可用高度的哪裡；比正中間高一點，看起來才不會往下沉。
+  static const double centerAt = 0.45;
+
+  /// 頁首與底部系統區還沒讓出的部分。照手上的高度 [height] 比整頁矮多少判斷：
+  /// 上方只補還差的（有的頁只讓出狀態列），少了上下兩段的一段是只讓出頁首。
+  static EdgeInsets _insetOf(BuildContext context, double height) {
+    final padding = MediaQuery.paddingOf(context);
+    final taken = MediaQuery.sizeOf(context).height - height;
+    return EdgeInsets.only(
+      top: math.max(0, padding.top - taken),
+      bottom: taken + 0.5 < padding.vertical ? padding.bottom : 0,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -40,15 +62,19 @@ class AppStateView extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final verticalInset = AppSpacing.xxl * 2;
-        final minHeight = constraints.hasBoundedHeight
-            ? (constraints.maxHeight - verticalInset)
-                  .clamp(0.0, double.infinity)
-                  .toDouble()
+        final bounded = constraints.hasBoundedHeight;
+        final height = constraints.maxHeight;
+        final inset = bounded ? _insetOf(context, height) : EdgeInsets.zero;
+        // 在上面這一段裡置中，中心就落在 [centerAt]；比這一段高時往下長。
+        final minHeight = bounded
+            ? math.max(
+                0.0,
+                (height - inset.vertical) * centerAt * 2 - AppSpacing.xxl * 2,
+              )
             : 0.0;
 
         return SingleChildScrollView(
-          padding: const EdgeInsets.all(AppSpacing.xxl),
+          padding: inset + const EdgeInsets.all(AppSpacing.xxl),
           child: ConstrainedBox(
             constraints: BoxConstraints(minHeight: minHeight),
             child: Center(

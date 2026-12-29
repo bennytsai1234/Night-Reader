@@ -15,6 +15,7 @@ import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/core/models/book/toc_search.dart';
 import 'package:night_reader/core/models/book/toc_volumes.dart';
+import 'package:night_reader/features/book_detail/widgets/book_toc_chapter_row.dart';
 import 'package:night_reader/features/reader/text_view/overlay/highlight_marks.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
 import 'package:night_reader/features/reader/features/reader_marks.dart';
@@ -107,10 +108,8 @@ class ReaderChaptersDrawer extends StatefulWidget {
 
 class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
     with TickerProviderStateMixin {
-  /// 列高：1 倍字級時固定 56，字級放大到放不下（GroupedRow 上下內距 20
-  /// 加一行 15×1.3 的標題）時跟著長高。捲動定位用同一個值。
-  double get _tileExtent =>
-      math.max(56.0, 20 + MediaQuery.textScalerOf(context).scale(15) * 1.3 + 2);
+  /// 列高，和書籍詳情的目錄一樣；捲動定位用同一個值。
+  double get _tileExtent => tocRowExtentOf(context);
 
   final ScrollController _scrollController = ScrollController();
   final super_list.ListController _listController = super_list.ListController();
@@ -351,7 +350,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
 
   /// Telegram 式平面列：固定高度（捲動定位依賴 [_tileExtent]），
   /// 目前章節以主色加粗並在右側打勾，付費還沒買的章節右側鎖頭，列間以
-  /// 髮絲線分隔。分卷是粗體的一列，點了收起或展開；卷內的章往右縮一個字。
+  /// 髮絲線分隔。分卷是粗體的一列，點了收起或展開；卷內的章名和卷名同一條左緣。
   Widget _buildChapterTile(BuildContext context, int row) {
     final scheme = Theme.of(context).colorScheme;
     final index = _rows[row];
@@ -380,24 +379,15 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
           : null;
       tile = GroupedRow(
         title: chapterTitle,
-        titleWidget: Padding(
-          padding: EdgeInsets.only(
-            left: _query.isEmpty && _volumes.volumeOf(index) >= 0
-                ? tocChapterIndent
-                : 0,
-          ),
-          child: DragOverflowText(
-            child: UiText(
-              chapterTitle,
-              translate: false,
-              maxLines: 1,
-              style: AppTextStyles.bodyBase.copyWith(
-                height: 1.3,
-                color: isCurrentChapter ? scheme.primary : scheme.onSurface,
-                fontWeight: isCurrentChapter
-                    ? FontWeight.w600
-                    : FontWeight.w400,
-              ),
+        titleWidget: DragOverflowText(
+          child: UiText(
+            chapterTitle,
+            translate: false,
+            maxLines: 1,
+            style: AppTextStyles.bodyBase.copyWith(
+              height: 1.3,
+              color: isCurrentChapter ? scheme.primary : scheme.onSurface,
+              fontWeight: isCurrentChapter ? FontWeight.w600 : FontWeight.w400,
             ),
           ),
         ),
@@ -516,7 +506,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
                   padding: const EdgeInsets.fromLTRB(
                     AppGrouped.margin,
                     AppSpacing.lg,
-                    AppGrouped.margin,
+                    AppGrouped.margin - _iconInset,
                     AppSpacing.md,
                   ),
                   child: _buildTabs(theme),
@@ -626,11 +616,17 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
       _segments().skeletonShape(context, width: 0).width! +
       AppGlass.buttonSize +
       _actionSize +
-      AppGrouped.margin * 2;
+      AppGrouped.margin * 2 -
+      _iconInset;
 
   /// 緊湊的 [IconButton] 佔 40 見方。點擊範圍左右各補一半差額到 44。
   static const double _actionSize = 40;
   static const double _iconSlop = (AppGlass.buttonSize - _actionSize) / 2;
+
+  /// 圖示（20，同列尾的勾）在鈕框裡的內距。這一排往右多排這麼多，看得到的
+  /// 圖示才和下面各列的勾右緣切齊。
+  static const double _iconSize = 20;
+  static const double _iconInset = (_actionSize - _iconSize) / 2;
 
   /// 右上的圖示鈕：看得到的大小與位置不變，四邊各補到 44 的點擊範圍。右邊
   /// 那一截在這一排外面，由整列接（[_buildTabs]）；左邊緊貼著字時由這裡接，
@@ -675,7 +671,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
         tooltip: context.ui('搜尋目錄'),
         icon: Icon(
           Icons.search_rounded,
-          size: 20,
+          size: _iconSize,
           color: searching ? theme.colorScheme.primary : null,
         ),
         onPressed: _openSearch,
@@ -700,7 +696,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
           if (widget.onExport case final onExport?)
             _iconAction(
               tooltip: context.ui('匯出'),
-              icon: const Icon(Icons.ios_share_rounded, size: 20),
+              icon: const Icon(Icons.ios_share_rounded, size: _iconSize),
               onPressed: () => onExport(_exportItems),
             ),
         ]);

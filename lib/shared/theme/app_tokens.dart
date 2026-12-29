@@ -106,9 +106,6 @@ class AppRadius {
   static const BorderRadius cardLg = BorderRadius.all(Radius.circular(lg));
   static const BorderRadius cardXl = BorderRadius.all(Radius.circular(xl));
   static const BorderRadius pillShape = BorderRadius.all(Radius.circular(pill));
-  static const BorderRadius topSheetLg = BorderRadius.vertical(
-    top: Radius.circular(lg),
-  );
   static const BorderRadius topSheetXl = BorderRadius.vertical(
     top: Radius.circular(xl),
   );
@@ -124,8 +121,9 @@ class AppGrouped {
   /// 列內左右內距。
   static const double rowPadding = 16.0;
 
-  /// 單行列最小高度（iOS 觸控目標）。
-  static const double rowMinHeight = 44.0;
+  /// 單行列的高度：不分有沒有圖示、開關、步進或打勾，全 App 一種。點擊範圍
+  /// 至少多大是另一回事，用 [AppGlass.buttonSize]。
+  static const double rowMinHeight = 48.0;
 
   /// 帶副標的列最小高度。
   static const double rowTallMinHeight = 60.0;
@@ -142,6 +140,9 @@ class AppGrouped {
   static const double iconTile = 29.0;
   static const double iconTileRadius = 7.0;
   static const double iconGap = 14.0;
+
+  /// 列內上下內距：帶 [iconTile] 的單行列剛好是 [rowMinHeight]。
+  static const double rowInset = (rowMinHeight - iconTile) / 2;
 
   /// 有列首圖示時分隔線從文字起點開始。
   static const double separatorIndentWithIcon = rowPadding + iconTile + iconGap;
@@ -212,7 +213,9 @@ class AppGlass {
   static const double menuWidth = 250.0;
   static const double menuRowHeight = 44.0;
   static const double menuShortcutHeight = 40.0;
-  static const double menuShortcutInset = 24.0;
+
+  /// 捷徑列文字的起點，和選單其他列的文字起點同一條線。
+  static const double menuShortcutInset = AppGrouped.rowPadding;
 }
 
 /// 動畫節奏表：全 App 的動畫時長、動畫曲線與預留停頓都在這裡，每一種動作
@@ -330,6 +333,55 @@ class AppMotion {
   /// 分頁選取指示、按壓回彈、書卡移位等彈簧動畫（Telegram spring 0.4s）。
   static const Duration spring = Duration(milliseconds: 400);
   static const Curve springCurve = AppSpringCurve();
+
+  // 選取膠囊（`LensMotion`：切換島與分段切換）。按下浮起、跟手、放手滑到定位
+  // 用同一條彈簧，和 [springCurve] 一樣快、一樣輕微回彈，差在中途換目標時
+  // 接得住當下的速度。
+
+  /// 膠囊彈簧的快慢與阻尼。
+  static final double lensOmega =
+      AppSpringCurve.omega *
+      Duration.microsecondsPerSecond /
+      spring.inMicroseconds;
+  static final double lensDamping = 1 - (springCurve as AppSpringCurve).bounce;
+
+  /// 膠囊拉長壓扁與彈回：比位移慢、回彈比較明顯，看得出重量（Telegram iOS
+  /// 的 0.444 秒、阻尼 0.56）。
+  static const double lensFlexOmega = 2 * math.pi / 0.444;
+  static const double lensFlexDamping = 0.56;
+
+  /// 加速時沿移動方向最多拉長一成二、同時最多壓扁百分之八；慢下來時反過來，
+  /// 比較輕。
+  static const double lensStretch = 0.12;
+  static const double lensSquash = 0.08;
+
+  /// 手指在頁面上左右滑時膠囊只跟著走，形變只留三成五；分段切換的膠囊小，
+  /// 形變減半。
+  static const double lensSwipeFlex = 0.35;
+  static const double lensSmallFlex = 0.5;
+
+  /// 浮起時四邊各往外長多少：切換島與分段切換。都比各自的內距小，不碰到邊。
+  static const double lensLift = 3;
+  static const double lensSmallLift = 1;
+
+  /// 浮起的膠囊底下，圖示與字最多放大多少。
+  static const double lensMagnify = 0.1;
+
+  /// 在切換島上按住不動多久，頁面開始跟著膠囊走。
+  static const Duration lensHold = Duration(milliseconds: 200);
+
+  /// 放手時照手指的速度往前估多久，決定停在哪一格。
+  static const Duration lensThrow = Duration(milliseconds: 100);
+
+  /// 過了兩格的中線再多走幾分之一格才算跨過去。
+  static const double lensCrossMargin = 0.06;
+
+  /// 拖著切換時，頁面落後膠囊多久：島上一格約 90、頁面一格約 390，手指的微抖
+  /// 放大四倍，要在這段時間裡吃掉。
+  static const Duration lensPageLag = Duration(milliseconds: 60);
+
+  /// 膠囊離分頁中央幾分之一格以內，頁面定在那個分頁上不動。
+  static const double lensPageRest = 0.1;
 
   /// 書卡移位時淡入的曲線：淡入（[fade]）比移位的彈簧（[spring]）短，在移位的
   /// 前段完成，新書淡入與移動同時到位。要 [fade] 不比 [spring] 長。
@@ -520,10 +572,12 @@ class AppSpringCurve extends Curve {
   /// 0 為無回彈；Telegram 的選取指示大約有輕微回彈。
   final double bounce;
 
+  /// 彈簧的快慢，以整段時長為單位。
+  static const double omega = 9.0;
+
   @override
   double transformInternal(double t) {
     // 阻尼振盪：x(t) = 1 - e^(-ζωt) * (cos(ωd t) + ζω/ωd sin(ωd t))
-    const omega = 9.0;
     final zeta = 1.0 - bounce;
     final omegaD = omega * math.sqrt(1 - zeta * zeta + 1e-9);
     final decay = math.exp(-zeta * omega * t);

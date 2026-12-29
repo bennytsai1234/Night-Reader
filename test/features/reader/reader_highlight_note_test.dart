@@ -12,6 +12,7 @@ import 'package:night_reader/features/reader/text_view/overlay/highlight_marks.d
 
 import '../../support/app_harness.dart';
 import '../../support/navigation_budget.dart';
+import '../../support/settle_io.dart';
 
 void main() {
   const note = '測試用舊備忘';
@@ -117,6 +118,8 @@ void main() {
       );
       expect(shares, isEmpty);
       await tester.tap(find.byTooltip('匯出'));
+      // 匯出真的會寫檔，機器忙時照固定時間推進等不到。
+      await pumpUntil(tester, () => shares.isNotEmpty, what: '分享出去的檔案');
       await rest(tester);
       expect(shares.single, contains(quote));
       expect(shares.single, isNot(contains(note)));

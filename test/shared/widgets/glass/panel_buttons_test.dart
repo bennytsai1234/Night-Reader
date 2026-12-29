@@ -90,6 +90,30 @@ void main() {
     expect(glass.bottom, greaterThanOrEqualTo(text.bottom));
   });
 
+  testWidgets('右邊的鈕字太長要縮小時，看得到的右緣照樣和卡片切齊，旁邊照樣點得到', (tester) async {
+    var saved = 0;
+    await _pump(
+      tester,
+      AppBottomSheet(
+        title: '編輯規則',
+        trailing: GlassTextButton(
+          label: '儲存全部一百二十個規則',
+          onPressed: () => saved++,
+        ),
+        children: const [SizedBox(height: 40)],
+      ),
+    );
+    final save = find.byType(GlassTextButton);
+    final right = _screen.width - AppGrouped.margin;
+    final box = tester.getRect(
+      find.descendant(of: save, matching: find.byType(GlassSurface)),
+    );
+    expect(box.height, lessThan(PanelButtons.size), reason: '有縮小');
+    expect(box.right, moreOrLessEquals(right));
+    await tester.tapAt(Offset(right + 5, box.center.dy));
+    expect(saved, 1);
+  });
+
   testWidgets('只有關閉的面板：關閉在右邊，右緣和卡片切齊', (tester) async {
     await _pump(
       tester,

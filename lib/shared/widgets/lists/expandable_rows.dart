@@ -6,6 +6,7 @@ import 'package:super_sliver_list/super_sliver_list.dart' show ListController;
 
 import '../../theme/app_tokens.dart';
 import '../skeleton/grouped_list_skeleton.dart';
+import 'grouped_row.dart';
 import 'grouped_section.dart';
 
 /// 一段列正在拉開或收起。
@@ -477,26 +478,52 @@ class _RenderRowReveal extends RenderProxyBox {
 }
 
 /// 展開列右邊的箭頭：朝下，展開時轉到朝上。
+///
+/// [turn] 是拉開途中轉到哪裡；展開由別的動畫負責、只知道開了沒的（發現頁的
+/// 分類）用 [ExpandChevron.expanded]，自己轉過去。
 class ExpandChevron extends StatelessWidget implements GroupedSkeletonItem {
-  const ExpandChevron({super.key, required this.turn});
+  const ExpandChevron({super.key, required Animation<double> this.turn})
+    : _expanded = false;
 
-  static const double size = 22;
+  const ExpandChevron.expanded(this._expanded, {super.key}) : turn = null;
 
-  final Animation<double> turn;
+  static const double size = GroupedRow.chevronSize;
+
+  /// 字形往右畫到哪裡（[TrailingGlyph.new]）；朝上朝下左右對稱，右緣一樣。
+  static const double drawnTo = 17.6;
+
+  final Animation<double>? turn;
+  final bool _expanded;
 
   @override
   GroupedItemShape skeletonShape(
     BuildContext context, {
     required double width,
-  }) => groupedGlyphShape(size);
+  }) => const TrailingGlyph(
+    size: size,
+    drawnTo: drawnTo,
+    child: SizedBox.shrink(),
+  ).skeletonShape(context, width: width);
 
   @override
-  Widget build(BuildContext context) => RotationTransition(
-    turns: turn.drive(Tween(begin: 0, end: 0.5)),
-    child: Icon(
+  Widget build(BuildContext context) {
+    final icon = Icon(
       Icons.keyboard_arrow_down_rounded,
       size: size,
       color: Theme.of(context).colorScheme.onSurfaceVariant,
-    ),
-  );
+    );
+    final turning = switch (turn) {
+      final turn? => RotationTransition(
+        turns: turn.drive(Tween(begin: 0, end: 0.5)),
+        child: icon,
+      ),
+      null => AnimatedRotation(
+        turns: _expanded ? 0.5 : 0,
+        duration: AppMotion.menu,
+        curve: AppMotion.menuCurve,
+        child: icon,
+      ),
+    };
+    return TrailingGlyph(size: size, drawnTo: drawnTo, child: turning);
+  }
 }

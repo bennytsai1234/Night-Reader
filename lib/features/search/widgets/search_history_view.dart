@@ -26,8 +26,13 @@ class SearchHistoryView extends StatefulWidget {
   final TextEditingController controller;
   final Function(String) onSearch;
 
-  /// 清單最上方的狀態列（失敗書源），跟著清單捲動。
+  /// 清單最上方的狀態列（失敗書源），跟著清單捲動。第一條自己帶著
+  /// [leadingSlop] 的上方留白。
   final List<Widget> leading;
+
+  /// [leading] 每一條上方的留白，也收點擊。清單往上讓出同樣多，第一條畫出來
+  /// 的上緣和別頁的第一張卡在同一條線上。
+  static const double leadingSlop = AppSpacing.sm;
 
   const SearchHistoryView({
     super.key,
@@ -59,7 +64,9 @@ class _SearchHistoryViewState extends State<SearchHistoryView> {
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding:
           EdgeInsets.only(
-            top: padding.top,
+            top:
+                padding.top -
+                (widget.leading.isEmpty ? 0 : SearchHistoryView.leadingSlop),
             bottom: padding.bottom + AppGrouped.sectionGap,
           ) +
           ReadableWidth.insetOf(context),
@@ -123,17 +130,6 @@ class _SearchHistoryViewState extends State<SearchHistoryView> {
                 onTap: () => _confirmClearHistory(context),
               ),
             ],
-          )
-        // 還在讀紀錄時不畫「沒有紀錄」的空頁（開 App 後還沒讀到就點進來）。
-        else if (provider.historyLoaded && provider.pastFinds.isEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 80),
-            child: Icon(
-              Icons.search_rounded,
-              key: const ValueKey('emptyHistory'),
-              size: 64,
-              color: chrome.sectionText.withValues(alpha: 0.35),
-            ),
           ),
       ]),
     );
