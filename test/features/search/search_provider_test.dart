@@ -391,6 +391,165 @@ void main() {
     );
   });
 
+  group('重組後的詳情封面', () {
+    const origin = 'https://a.test';
+    const detail = (origin: origin, url: '$origin/detail.png');
+    const chosen = (origin: origin, url: 'local:///covers/chosen.png');
+
+    SearchBook book(String path, {String author = '甲', int chapter = 1}) =>
+        SearchBook(
+          name: '試讀',
+          origin: origin,
+          bookUrl: '$origin/$path',
+          author: author,
+          latestChapterTitle: '第$chapter章',
+        );
+
+    Future<SearchProvider> searchPages(List<List<SearchBook>> pages) async {
+      final origins = {
+        for (final page in pages)
+          for (final b in page) b.origin,
+      };
+      await GetIt.instance<BookSourceDao>().upsertAll([
+        for (final url in origins)
+          BookSource(bookSourceUrl: url, bookSourceName: url),
+      ]);
+      final provider = await openSearch(
+        (source, key, {page = 1, cancelToken}) async => [
+          for (final b in pages[page - 1])
+            if (b.origin == source.bookSourceUrl) b,
+        ],
+      );
+      await provider.search('試讀');
+      return provider;
+    }
+
+    Future<void> report(
+      SearchBook opened,
+      CoverRef cover, {
+      bool reset = false,
+    }) async {
+      AppEventBus().fire(
+        AppEventBus.bookCover,
+        data: BookCoverEvent(
+          bookUrl: opened.bookUrl,
+          origin: cover.origin,
+          cover: cover.url,
+          chosen: cover == chosen,
+          changed: reset || cover == chosen,
+        ),
+      );
+      await pumpEventQueue();
+    }
+
+    test('同源同名的另一筆還在，已藏那筆晚到的回報連放回後都不採用', () async {
+      final first = book('first', chapter: 9);
+      final second = book('second');
+      final provider = await searchPages([
+        [first, second],
+      ]);
+      provider.rememberOpenedCard(provider.results.single);
+      final undo = await HiddenBooks.current.hide(first);
+      expect(provider.results.single.bookUrl, second.bookUrl);
+      await report(first, detail);
+      expect(provider.covers.of(provider.results.single), isNull);
+      expect(await undo!(), isTrue);
+      expect(provider.covers.of(provider.results.single), isNull);
+    });
+
+    test('詳情回報同源另一筆借來的圖，提供它的那筆已隱藏就不再用', () async {
+      final first = book('first', chapter: 9);
+      final second = book('second')..cover = detail;
+      final provider = await searchPages([
+        [first, second],
+      ]);
+      final card = provider.results.single;
+      expect(provider.covers.of(card), detail);
+      provider.rememberOpenedCard(card);
+      await HiddenBooks.current.hide(second);
+      await report(first, detail);
+      expect(provider.results.single.covers, isEmpty);
+      expect(provider.covers.of(provider.results.single), isNull);
+    });
+
+    test('書籍網址相同的兩個書源，晚到的詳情圖只回到提供它的那筆', () async {
+      final first = book('shared');
+      final second = book('shared', author: '乙')..origin = 'https://b.test';
+      final provider = await searchPages([
+        [first, second],
+      ]);
+      SearchBook card(SearchBook book) =>
+          provider.results.singleWhere((b) => b.origin == book.origin);
+      provider.rememberOpenedCard(card(first));
+      provider.rememberOpenedCard(card(second));
+      await report(first, detail);
+      expect(provider.covers.of(card(first)), detail);
+      expect(provider.covers.of(card(second)), isNull);
+    });
+
+    test('換了代表結果，重新點開恢復預設時能放掉原來那筆的手選圖', () async {
+      final first = book('first');
+      final second = book('newer', chapter: 5)..cover = detail;
+      final provider = await searchPages([
+        [first],
+        [second],
+      ]);
+      provider.rememberOpenedCard(provider.results.single);
+      await report(first, chosen);
+      await provider.loadMorePages();
+      final next = provider.results.single;
+      expect(next.bookUrl, second.bookUrl);
+      expect(provider.covers.of(next), chosen);
+      provider.rememberOpenedCard(next);
+      await report(second, detail, reset: true);
+      expect(provider.covers.of(next), detail);
+    });
+
+    BookListEntry row(String author, int chapter) => BookListEntry.restored(
+      book('list', author: author, chapter: chapter),
+      missingLink: true,
+    );
+
+    test('同一書單裡的兩筆都缺連結，補作者後長按仍對應章節較新的原書', () async {
+      final unknown = row('', 9);
+      final known = row('甲', 3);
+      final provider = await searchPages([
+        [known, unknown],
+      ]);
+      final card = provider.results.single;
+      expect(card.latestChapterTitle, unknown.latestChapterTitle);
+      expect(card.author, known.author);
+      expect(provider.originalOf(card), same(unknown));
+    });
+
+    test('缺獨立連結時，手選封面跟著原始書合卡、拆卡，恢復預設才換回', () async {
+      final unknown = row('', 1);
+      final known = row('甲', 3);
+      final other = row('乙', 5);
+      final provider = await searchPages([
+        [unknown],
+        [known],
+        [other],
+      ]);
+      provider.rememberOpenedCard(provider.results.single);
+      await report(unknown, chosen);
+      await provider.loadMorePages();
+      expect(provider.results.single.author, '甲');
+      await report(unknown, detail);
+      expect(provider.covers.of(provider.results.single), chosen);
+
+      await provider.loadMorePages();
+      SearchBook by(String author) =>
+          provider.results.singleWhere((b) => b.author == author);
+      expect(provider.originalOf(by('甲')), same(known));
+      expect(provider.covers.of(by('甲')), isNull);
+      expect(provider.covers.of(by('乙')), isNull);
+      expect(provider.covers.of(by('')), chosen);
+      await report(unknown, detail, reset: true);
+      expect(provider.covers.of(by('')), detail);
+    });
+  });
+
   test('隱藏後翻頁、篩選與放回都保留同名書的另一來源', () async {
     await GetIt.instance<BookSourceDao>().upsertAll([
       BookSource(bookSourceUrl: 'https://a.test', bookSourceName: '甲站'),

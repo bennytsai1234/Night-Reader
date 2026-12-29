@@ -172,15 +172,27 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
   Iterable<SearchBook> get _raw => _searched.values.expand((books) => books);
   List<SearchBook> hidden = const [];
 
+  SearchBook? cardOf(SearchBook original) => _model.cardOf(original);
+
   void _visibilityChanged() {
     if (_disposed || isRestoring || _searched.isEmpty) return;
-    onSearchSuccess(_model.regroup(_raw, key, conditions!.precision));
+    final cards = _model.regroup(_raw, key, conditions!.precision);
+    covers.forgetHidden(_model.hidden);
+    onSearchSuccess(cards);
   }
 
   /// 合併卡可能補上別的作者或遺失沒有連結的記號，長按時取回代表書。
   SearchBook originalOf(SearchBook card) {
-    for (final book in _searched[card.origin] ?? const <SearchBook>[]) {
-      if (book.bookUrl == card.bookUrl && book.name == card.name) return book;
+    // 同書源缺連結的幾筆可能共用書單網址。最新章節、回應時間和順序都是
+    // 代表書原值，不會從另一筆補上；三者相同時合卡也取排在前面的那筆。
+    for (final book in searchResultMembers(card) ?? const <SearchBook>[]) {
+      if (book.origin == card.origin &&
+          book.bookUrl == card.bookUrl &&
+          book.latestChapterTitle == card.latestChapterTitle &&
+          book.respondTime == card.respondTime &&
+          book.originOrder == card.originOrder) {
+        return book;
+      }
     }
     return card;
   }
