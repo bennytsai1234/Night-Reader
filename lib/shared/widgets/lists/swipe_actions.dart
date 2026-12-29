@@ -6,8 +6,8 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
+import 'package:flutter/semantics.dart';
 
 import '../../theme/app_haptics.dart';
 import '../../theme/app_text_styles.dart';
@@ -229,8 +229,6 @@ class _SwipeActionsState extends State<SwipeActions>
   /// 按在列以外的地方：展開著就收合。拖動中與已經觸發動作的不理。
   void _closeOnOutsideTap() {
     if (_dragging || _fired || _offset.value == 0) return;
-    // 上面開著提示框或面板時，按的是那一層。
-    if (!(ModalRoute.isCurrentOf(context) ?? true)) return;
     _close();
   }
 
@@ -394,11 +392,7 @@ class _SwipeActionsState extends State<SwipeActions>
         );
         // 展開時按在列以外的任何地方（清單空白、頁首、別的列）就收合；
         // 按下那一刻就收，那一下點擊照樣送到被點的東西。
-        row = _OutsideTap(
-          offset: _offset,
-          onTap: _closeOnOutsideTap,
-          child: row,
-        );
+        row = TapRegion(onTapOutside: (_) => _closeOnOutsideTap(), child: row);
         // 無障礙：不靠滑動也能從列的自訂動作選單執行。停用時也包同一層
         // Semantics，只是不給動作：開關 [enabled] 時樹的形狀不變，列裡的
         // 元件（例如書源列進出選取時的勾選圈與列尾）才不會被整個重建、
@@ -416,72 +410,6 @@ class _SwipeActionsState extends State<SwipeActions>
         );
       },
     );
-  }
-}
-
-/// 列滑開（[offset] 不是 0）時才登記「按在外面」。
-///
-/// 不用 [TapRegion]：它每一列都一直登記著，還跟著所在的頁是不是最上層重建，
-/// 開關任何提示框或面板時，清單的每一列都要重建一次。
-class _OutsideTap extends SingleChildRenderObjectWidget {
-  const _OutsideTap({
-    required this.offset,
-    required this.onTap,
-    required Widget super.child,
-  });
-
-  final Animation<double> offset;
-  final VoidCallback onTap;
-
-  @override
-  _RenderOutsideTap createRenderObject(BuildContext context) =>
-      _RenderOutsideTap(offset, onTap, TapRegionRegistry.maybeOf(context));
-
-  @override
-  void updateRenderObject(
-    BuildContext context,
-    _RenderOutsideTap renderObject,
-  ) => renderObject
-    ..offset = offset
-    ..onTap = onTap
-    ..registry = TapRegionRegistry.maybeOf(context);
-}
-
-class _RenderOutsideTap extends RenderTapRegion {
-  _RenderOutsideTap(
-    this._offset,
-    VoidCallback onTap,
-    TapRegionRegistry? registry,
-  ) : super(registry: registry, enabled: _offset.value != 0) {
-    this.onTap = onTap;
-  }
-
-  Animation<double> _offset;
-  set offset(Animation<double> value) {
-    if (identical(value, _offset)) return;
-    if (attached) {
-      _offset.removeListener(_sync);
-      value.addListener(_sync);
-    }
-    _offset = value;
-    _sync();
-  }
-
-  set onTap(VoidCallback value) => onTapOutside = (_) => value();
-
-  void _sync() => enabled = _offset.value != 0;
-
-  @override
-  void attach(PipelineOwner owner) {
-    super.attach(owner);
-    _offset.addListener(_sync);
-    _sync();
-  }
-
-  @override
-  void detach() {
-    _offset.removeListener(_sync);
-    super.detach();
   }
 }
 
