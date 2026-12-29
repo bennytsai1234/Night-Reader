@@ -1,4 +1,5 @@
 import 'package:drift/drift.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 
 import '../../utils/app_event_bus.dart';
 import '../../exception/app_exception.dart';
@@ -343,17 +344,37 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
     });
   }
 
-  /// 整份書源照 [sources] 的先後寫順序；中途失敗一筆都不改，不會留下排到
-  /// 一半的清單。
-  Future<void> updateCustomOrder(List<BookSource> sources) {
-    return transaction(() async {
-      for (final (index, source) in sources.indexed) {
-        await (update(bookSources)
-              ..where((t) => t.bookSourceUrl.equals(source.bookSourceUrl)))
-            .write(BookSourcesCompanion(customOrder: Value(index)));
-      }
-    });
-  }
+  /// 照資料庫當下的順序換算新順序：[arrange] 收到全部網址，傳回排好的那一份。
+  /// 讀與寫在同一筆交易裡，別處（同步、匯入）剛改的順序不會被畫面上的舊順序
+  /// 蓋掉；只改位置變了的，中途失敗一筆都不改。傳回有沒有動。
+  Future<bool> reorder(List<String> Function(List<String> urls) arrange) =>
+      transaction(() async {
+        final stored = await customSelect(
+          'SELECT bookSourceUrl, customOrder FROM book_sources $_orderClause',
+          readsFrom: {bookSources},
+        ).get();
+        final before = {
+          for (final row in stored)
+            row.read<String>('bookSourceUrl'): row.read<int>('customOrder'),
+        };
+        final urls = before.keys.toList(growable: false);
+        final arranged = arrange(urls);
+        if (listEquals(arranged, urls)) return false;
+        await batch((updates) {
+          for (final (index, url) in arranged.indexed) {
+            if (before[url] == index) continue;
+            updates.update(
+              bookSources,
+              BookSourcesCompanion(customOrder: Value(index)),
+              where: (source) => source.bookSourceUrl.equals(url),
+            );
+          }
+        });
+        return true;
+      });
+
+  /// 手動順序：順序值相同的照加入的先後，每次讀都一樣。
+  static const String _orderClause = 'ORDER BY customOrder ASC, rowid ASC';
 
   Selectable<QueryRow> _partQuery({bool discoveryOnly = false}) {
     return customSelect(
@@ -379,7 +400,7 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
         searchUrl
       FROM book_sources
       ${discoveryOnly ? _discoveryWhereClause : ''}
-      ORDER BY customOrder ASC
+      $_orderClause
       ''',
       variables: discoveryOnly ? const [Variable<String>('')] : const [],
       readsFrom: {bookSources},
@@ -486,7 +507,7 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
       '''
           SELECT bookSourceUrl, customOrder
           FROM book_sources
-          ORDER BY customOrder ASC
+          $_orderClause
           ''',
       readsFrom: {bookSources},
     ).get();
