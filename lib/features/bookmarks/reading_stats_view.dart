@@ -266,7 +266,7 @@ class _ReadingStatsViewState extends State<ReadingStatsView>
 
   /// 紀錄只有書名（漫畫、有聲帶類別前綴，ADR 0053）。書還在（書架上優先，
   /// 其次最近讀的那本）就開書籍詳情；已經移除的書找不到，改用書名搜尋。
-  /// 找書與換頁動畫期間這一頁還能點，連點兩下會疊兩頁；開啟中就忽略。
+  /// 找書期間還沒換頁，連點兩下會疊兩頁；開啟中就忽略。
   Future<void> _openBook(String bookName) async {
     if (_opening) return;
     _opening = true;

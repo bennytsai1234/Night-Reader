@@ -384,8 +384,7 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
   bool _opening = false;
 
   /// 手機上有這本書就開它、跳到 [locationOf] 給的位置；沒有就用書名搜尋。
-  /// 找書、讀目錄與換頁動畫期間這一頁還能點，連點兩下會疊兩頁；開啟中就
-  /// 忽略。
+  /// 找書、讀目錄期間還沒換頁，連點兩下會疊兩頁；開啟中就忽略。
   Future<void> _open(
     _Entry entry,
     ReaderLocation Function(int chapterIndex) locationOf,
