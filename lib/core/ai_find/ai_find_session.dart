@@ -1486,7 +1486,7 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
     // 書名、作者照搜尋頁合併同一本的寫法正規化（繁簡、全半形、空白、大小寫）：
     // 不同搜尋各挑的代表來源寫法不一樣時，同一本才不會拿兩個編號、被推薦兩次
     // （程式審查）。書架的書有時沒寫作者，再照網址認。
-    final existing = _idByIdentity[_identity(book)] ?? _idByUrl[_urlKey(book)];
+    final existing = _idByIdentity[_identity(book)] ?? _sameAddress(book);
     if (existing != null) {
       final found = _books[existing]!;
       _absorb(found.book, book);
@@ -1498,6 +1498,22 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
     _books[id] = found;
     _index(id, book);
     return found;
+  }
+
+  /// 同一個書源同一個網址的那本。有些書源的書共用一個網址，書名和作者都不同
+  /// 就是另一本，簡介與詳情不能混在一起；只差書名時多半是讀者改過名字。
+  String? _sameAddress(SearchBook book) {
+    final id = _idByUrl[_urlKey(book)];
+    if (id == null) return null;
+    final known = _books[id]!.book;
+    final author = _identityText(book.author ?? '');
+    final knownAuthor = _identityText(known.author ?? '');
+    final another =
+        author.isNotEmpty &&
+        knownAuthor.isNotEmpty &&
+        author != knownAuthor &&
+        _identityText(book.name) != _identityText(known.name);
+    return another ? null : id;
   }
 
   void _index(String id, SearchBook book) {
