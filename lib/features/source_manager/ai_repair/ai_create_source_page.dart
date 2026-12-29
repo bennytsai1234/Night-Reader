@@ -16,6 +16,7 @@ import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
+import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'ai_repair_page.dart';
@@ -102,7 +103,18 @@ class _AiCreateSourcePageState extends State<AiCreateSourcePage> {
   final TextEditingController _title = TextEditingController();
   AiService? _service;
   SharedPreferences? _prefs;
-  bool _starting = false;
+
+  /// 正在開始建立；不能離開，也不能再按。
+  final ValueNotifier<bool> _starting = ValueNotifier(false);
+
+  /// 能不能開始、離開要不要先問，看這些；打字時只重建看它們的那兩處
+  /// （ADR 0037）。
+  late final Listenable _changes = Listenable.merge([
+    _url,
+    _title,
+    _starting,
+    BackgroundWork.instance,
+  ]);
 
   AiRepairSettings get _settings => widget.settings ?? AiRepairSettings();
   RepairRuns get _runs => widget.runs ?? RepairRuns.instance;
@@ -112,9 +124,6 @@ class _AiCreateSourcePageState extends State<AiCreateSourcePage> {
     super.initState();
     _url.text = widget.url ?? '';
     _title.text = widget.sample ?? '';
-    _url.addListener(_redraw);
-    _title.addListener(_redraw);
-    BackgroundWork.instance.addListener(_redraw);
     unawaited(_loadService());
   }
 
@@ -128,15 +137,11 @@ class _AiCreateSourcePageState extends State<AiCreateSourcePage> {
     });
   }
 
-  void _redraw() {
-    if (mounted) setState(() {});
-  }
-
   @override
   void dispose() {
     _url.dispose();
     _title.dispose();
-    BackgroundWork.instance.removeListener(_redraw);
+    _starting.dispose();
     super.dispose();
   }
 
@@ -147,7 +152,8 @@ class _AiCreateSourcePageState extends State<AiCreateSourcePage> {
   /// 背景工作的位置空著、也沒有還沒看過結果的那一件（ADR 0058）。
   bool get _slotFree => backgroundWorkIdle() && _runs.canStartNew;
 
-  bool get _canStart => !_starting && _url.text.trim().isNotEmpty && _slotFree;
+  bool get _canStart =>
+      !_starting.value && _url.text.trim().isNotEmpty && _slotFree;
 
   Future<void> _openSettings() async {
     await Navigator.of(context).push(
@@ -164,7 +170,7 @@ class _AiCreateSourcePageState extends State<AiCreateSourcePage> {
       _say('讀不出網址，要是 http 或 https 開頭的網站');
       return;
     }
-    setState(() => _starting = true);
+    _starting.value = true;
     try {
       final service = await _settings.service();
       if (!mounted) return;
@@ -200,7 +206,7 @@ class _AiCreateSourcePageState extends State<AiCreateSourcePage> {
       }
       unawaited(Navigator.of(context).pushReplacement(run.pageRoute()));
     } finally {
-      if (mounted) setState(() => _starting = false);
+      if (mounted) _starting.value = false;
     }
   }
 
@@ -221,9 +227,13 @@ class _AiCreateSourcePageState extends State<AiCreateSourcePage> {
 
   @override
   Widget build(BuildContext context) {
-    return DiscardChangesScope(
-      dirty: _url.text.isNotEmpty || _title.text.isNotEmpty,
-      blocked: _starting,
+    return ListenableBuilder(
+      listenable: _changes,
+      builder: (context, page) => DiscardChangesScope(
+        dirty: _url.text.isNotEmpty || _title.text.isNotEmpty,
+        blocked: _starting.value,
+        child: page!,
+      ),
       child: _buildPage(context),
     );
   }
@@ -288,12 +298,10 @@ class _AiCreateSourcePageState extends State<AiCreateSourcePage> {
                   translateValue: false,
                   showChevron: false,
                 ),
-              GroupedRow(
-                title: '開始建立',
-                accent: true,
-                showChevron: false,
-                enabled: _canStart,
-                onTap: _canStart ? () => unawaited(_start()) : null,
+              _StartRow(
+                changes: _changes,
+                canStart: () => _canStart,
+                onStart: () => unawaited(_start()),
               ),
             ],
           ),
@@ -301,4 +309,42 @@ class _AiCreateSourcePageState extends State<AiCreateSourcePage> {
       ),
     );
   }
+}
+
+/// 「開始建立」：能不能按跟著 [changes] 換。
+class _StartRow extends StatelessWidget
+    implements GroupedRowLike, GroupedSkeletonItem {
+  const _StartRow({
+    required this.changes,
+    required this.canStart,
+    required this.onStart,
+  });
+
+  final Listenable changes;
+  final bool Function() canStart;
+  final VoidCallback onStart;
+
+  GroupedRow _row() {
+    final enabled = canStart();
+    return GroupedRow(
+      title: '開始建立',
+      accent: true,
+      showChevron: false,
+      enabled: enabled,
+      onTap: enabled ? onStart : null,
+    );
+  }
+
+  @override
+  bool get hasLeading => false;
+
+  @override
+  GroupedItemShape skeletonShape(
+    BuildContext context, {
+    required double width,
+  }) => _row().skeletonShape(context, width: width);
+
+  @override
+  Widget build(BuildContext context) =>
+      ListenableBuilder(listenable: changes, builder: (_, _) => _row());
 }
