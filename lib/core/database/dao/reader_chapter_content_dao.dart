@@ -166,6 +166,9 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
     );
   }
 
+  /// 這一章有沒有存好、打開看得到字的正文，同
+  /// [ReaderChapterContentEntry.hasDisplayContent]：只有空白的不算，補抓到的
+  /// 可以換掉它。
   Future<bool> hasReadyContent({required String contentKey}) async {
     final row = await customSelect(
       '''
@@ -173,13 +176,13 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
           FROM reader_chapter_contents
           WHERE contentKey = ?
             AND status = ?
-            AND content IS NOT NULL
-            AND content != ''
+            AND trim(content, ?) != ''
           LIMIT 1
           ''',
       variables: [
         Variable.withString(contentKey),
         Variable.withInt(ReaderChapterContentStatus.ready.code),
+        Variable.withString(_trimmedByDart),
       ],
       readsFrom: {readerChapterContents},
     ).getSingleOrNull();
@@ -187,7 +190,8 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
   }
 
   /// 已下載好正文的章節網址。用網址而不是章節序號：目錄中間插入章節時
-  /// 序號會位移，網址（也是 [contentKey] 的一部分）不會。
+  /// 序號會位移，網址（也是 [contentKey] 的一部分）不會。空的、只有空白的不算
+  /// 已下載（[hasReadyContent]），書架自動下載才會補抓。
   Future<Set<String>> getStoredChapterUrls({
     required String origin,
     required String bookUrl,
@@ -199,13 +203,13 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
           WHERE origin = ?
             AND bookUrl = ?
             AND status = ?
-            AND content IS NOT NULL
-            AND content != ''
+            AND trim(content, ?) != ''
           ''',
       variables: [
         Variable.withString(origin),
         Variable.withString(bookUrl),
         Variable.withInt(ReaderChapterContentStatus.ready.code),
+        Variable.withString(_trimmedByDart),
       ],
       readsFrom: {readerChapterContents},
     ).get();

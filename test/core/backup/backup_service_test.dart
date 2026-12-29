@@ -204,6 +204,41 @@ void main() {
     expect(await dao.getContent(contentKey: key), '還讀得到的正文');
   });
 
+  test('備份裡只有空白的章節不蓋掉這台已下載的正文', () async {
+    const url = 'https://backup.example/blank';
+    const origin = 'https://backup.example';
+    final dao = db.readerChapterContentDao;
+    final key = ReaderChapterContentDao.contentKey(
+      origin: origin,
+      bookUrl: url,
+      chapterUrl: '$url/0',
+    );
+    Future<void> save(String content) => dao.saveContent(
+      contentKey: key,
+      origin: origin,
+      bookUrl: url,
+      chapterUrl: '$url/0',
+      chapterIndex: 0,
+      content: content,
+      updatedAt: 1,
+    );
+    addTearDown(() async {
+      await dao.deleteByBook(origin, url);
+      await db.bookDao.deleteByUrl(url);
+    });
+    await db.bookDao.upsert(
+      Book(bookUrl: url, origin: origin, name: '空白章', isInBookshelf: true),
+    );
+    await save(' \u3000\n');
+    final zip = (await BackupService().createBackupZip())!;
+    await save('這台的正文');
+
+    final result = await RestoreService().restoreFromZip(zip);
+
+    expect(result.failedFiles, isEmpty);
+    expect(await dao.getContent(contentKey: key), '這台的正文');
+  });
+
   test('備份總量或其中一項放不下，不替換上一份能還原的備份', () async {
     final zip = (await BackupService().createBackupZip())!;
     final previous = await zip.readAsBytes();
