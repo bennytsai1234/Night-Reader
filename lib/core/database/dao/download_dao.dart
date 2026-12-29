@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart';
 
 import '../../models/download_task.dart';
+import '../../models/source/book_source_logic.dart';
 import '../tables/app_tables.dart';
 import '../app_database.dart';
 
@@ -36,6 +37,24 @@ class DownloadDao extends DatabaseAccessor<AppDatabase>
       ));
     }
     return byBook.values.toList();
+  }
+
+  /// 佇列裡每本書的類別；書已經不在的不列。
+  Future<Map<String, BookSourceKind>> kindsOfTasks() async {
+    final books = attachedDatabase.books;
+    final query = selectOnly(downloadTasks).join([
+      innerJoin(
+        books,
+        books.bookUrl.equalsExp(downloadTasks.bookUrl),
+        useColumns: false,
+      ),
+    ])..addColumns([books.bookUrl, books.type]);
+    return {
+      for (final row in await query.get())
+        row.read(books.bookUrl)!: BookSourceKind.ofBookType(
+          row.read(books.type) ?? 0,
+        ),
+    };
   }
 
   /// 把整個佇列的順序寫回：清單中的位置就是 sortOrder，只寫位置變了的。

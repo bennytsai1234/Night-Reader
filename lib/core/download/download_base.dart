@@ -40,6 +40,11 @@ abstract class DownloadBase extends ChangeNotifier {
     _taskKinds[bookUrl] = book?.bookKind ?? BookSourceKind.novel;
   }
 
+  /// 佇列裡每本書的類別一次查完：下載完的任務會留著，逐本查的話，開 App
+  /// 就把佇列裡每本書的整列都讀一遍。
+  Future<void> rememberKinds() async =>
+      _taskKinds.addAll(await downloadDao.kindsOfTasks());
+
   bool isDownloading = false;
   bool isPaused = false;
   bool isScheduling = false;
