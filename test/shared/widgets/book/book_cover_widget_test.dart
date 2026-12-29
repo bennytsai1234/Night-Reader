@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:dio/dio.dart';
 import 'package:file/file.dart' as pkgfile;
 import 'package:file/local.dart';
 import 'package:flutter/material.dart';
@@ -12,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/core/network/network_service.dart';
 import 'package:night_reader/core/storage/source_cover_loader.dart';
 import 'package:night_reader/shared/widgets/book/book_cover_widget.dart';
 import 'package:night_reader/shared/widgets/skeleton/cover_reveal.dart';
@@ -21,7 +23,9 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
 
 import '../../../features/comic_reader/comic_test_pages.dart';
+import '../../../support/device_network.dart';
 import '../../../support/real_work.dart';
+import '../../../test_helper.dart';
 
 /// 1×1 的 PNG。
 final _png = Uint8List.fromList([
@@ -475,6 +479,75 @@ void main() {
       expect(allDrawn(), isTrue, reason: '換場開始時封面已經到位');
     });
 
+    for (final (label, needsHeader, cachedForSource, expired, wait) in [
+      ('已不需要標頭，只有舊的書源專用檔', false, true, false, false),
+      ('改成需要標頭，只有舊的一般檔', true, false, false, false),
+      ('不需要標頭且已有一般檔', false, false, false, true),
+      ('不需要標頭但一般檔已過期', false, false, true, false),
+    ]) {
+      testWidgets('$label，換場只等這次會用到的檔案', (tester) async {
+        const origin = 'https://source.example';
+        SourceCoverLoader.clearSourcesForTest();
+        addTearDown(SourceCoverLoader.clearSourcesForTest);
+        setupTestDI();
+        GetIt.instance.registerSingleton<BookSourceDao>(
+          _FakeSourceDao([
+            BookSource(
+              bookSourceUrl: origin,
+              bookSourceName: '書源',
+              header: needsHeader ? '{"Referer":"$origin/"}' : null,
+            ),
+          ]),
+        );
+        addTearDown(() => GetIt.instance.reset());
+        final site = _HeldSite();
+        await tester.runAsync(() => NetworkService().init(ephemeral: true));
+        final client = NetworkService().dio;
+        final previous = client.httpClientAdapter;
+        client.httpClientAdapter = site;
+        addTearDown(() => client.httpClientAdapter = previous);
+
+        final sourceKey = SourceCoverLoader.sourceKey(origin, network);
+        final file = Uri.parse(coverUrl).toFilePath();
+        cache.expired = expired;
+        cache.onDevice[cachedForSource ? sourceKey : network] = file;
+        await tester.pumpWidget(
+          page(loading: true, urls: [network], origin: origin),
+        );
+        await tester.pumpWidget(
+          page(loading: false, urls: [network], origin: origin),
+        );
+        for (var i = 0; i < 120; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        final during = revealed(tester);
+        expect(site.requested, needsHeader);
+        expect(cache.general, needsHeader ? isEmpty : [network]);
+        if (needsHeader) {
+          site.release.complete();
+          // 換場已完成，測試仍須推進重試的計時，等到確實改畫預設圖。
+          for (var i = 0; i < 6 && !noPendingImages(); i++) {
+            await tester.pump(const Duration(seconds: 2));
+          }
+        } else {
+          cache.onDevice[network] = file;
+          cache.release(network);
+        }
+        await settleIo(tester);
+        await tester.pumpAndSettle();
+        expect(revealed(tester), 1);
+        expect(during, wait ? 0 : 1);
+        expect(
+          cache.checked,
+          isNot(contains(needsHeader ? network : sourceKey)),
+        );
+        expect(
+          find.byType(needsHeader ? DefaultBookCover : RawImage),
+          findsOneWidget,
+        );
+      });
+    }
+
     testWidgets('a network cover that is not on the phone does not hold the '
         'shelf', (tester) async {
       // 要上網抓：一直抓不到也不等。
@@ -537,6 +610,20 @@ class _DiskCache implements BaseCacheManager {
   /// 網址 → 快取檔案的路徑。
   final Map<String, String> onDevice = {};
   final Map<String, Completer<String>> _reads = {};
+  bool expired = false;
+  final checked = <String>[];
+  final general = <String>[];
+
+  @override
+  Future<pkgfile.File> getSingleFile(
+    String url, {
+    String? key,
+    Map<String, String>? headers,
+  }) async {
+    general.add(key ?? url);
+    final path = await (_reads[key ?? url] ??= Completer<String>()).future;
+    return const LocalFileSystem().file(path);
+  }
 
   void release(String url) =>
       (_reads[url] ??= Completer<String>()).complete(onDevice[url]);
@@ -544,7 +631,7 @@ class _DiskCache implements BaseCacheManager {
   FileInfo _info(String path, String url) => FileInfo(
     const LocalFileSystem().file(path),
     FileSource.Cache,
-    DateTime(2100),
+    DateTime(expired ? 2000 : 2100),
     url,
   );
 
@@ -553,6 +640,7 @@ class _DiskCache implements BaseCacheManager {
     String key, {
     bool ignoreMemCache = false,
   }) async {
+    checked.add(key);
     final path = onDevice[key];
     return path == null ? null : _info(path, key);
   }
@@ -570,4 +658,23 @@ class _DiskCache implements BaseCacheManager {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// 需要書源標頭的圖片暫時抓不到，放行後回報連線失敗。
+class _HeldSite extends FakeWebsite {
+  _HeldSite() : super(reachable: false);
+
+  final release = Completer<void>();
+  bool requested = false;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    requested = true;
+    await release.future;
+    return super.fetch(options, requestStream, cancelFuture);
+  }
 }
