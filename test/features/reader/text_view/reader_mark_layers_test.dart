@@ -10,6 +10,7 @@ import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/features/reader/features/tts/reader_tts_highlight.dart';
 import 'package:night_reader/features/reader/layout/reader_layout_spec.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
+import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
 import 'package:night_reader/features/reader/text_view/overlay/bookmark_marks.dart';
 import 'package:night_reader/features/reader/text_view/overlay/highlight_marks.dart';
@@ -321,85 +322,108 @@ void main() {
     });
   }
 
-  for (final (name, offset) in [('排到了', 80), ('還沒排到', 3770)]) {
-    testWidgets('跳到別章後不再抱著原本那章的正文（記號$name）', (tester) async {
-      useFixedLayoutCost(2);
-      const segmenter = MethodChannel('com.inkpage.reader/word_segmenter');
-      final messenger = tester.binding.defaultBinaryMessenger;
-      messenger.setMockMethodCallHandler(segmenter, (_) async => null);
-      addTearDown(() => messenger.setMockMethodCallHandler(segmenter, null));
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = readerTestSize;
-      addTearDown(tester.view.reset);
-      const chapters = 60;
-      final reader = ReaderInteractionHarness();
-      final runtime = makeReaderRuntime(
-        chapterCount: chapters,
-        paragraphs: 1,
-        contentLoader: (_, chapter) async => chapterText(chapter.index),
-      );
-      addTearDown(() => disposeReaderRuntime(runtime));
-      final marks = ValueNotifier<List<ReaderMark>>([
-        for (var c = 0; c < chapters; c++)
-          (
-            id: c,
-            location: ReaderLocation(chapterIndex: c, charOffset: offset),
-          ),
-      ]);
-      final highlights = ValueNotifier<List<ReaderHighlightMark>>([
-        for (final mark in marks.value)
-          (
-            id: mark.id,
-            location: mark.location,
-            length: 23,
-            unanchoredQuote: null,
-            color: HighlightColor.amber,
-            style: HighlightStyle.fill,
-          ),
-      ]);
-      addTearDown(marks.dispose);
-      addTearDown(highlights.dispose);
-      await tester.pumpWidget(
-        MaterialApp(
-          home: ReaderRuntimeOwner(
+  /// 開一本固定版面的書；回傳換朗讀那一句的動作，停止朗讀是 null。
+  Future<Future<void> Function(ReaderTtsHighlight?)> openMarkedBook(
+    WidgetTester tester,
+    ReaderInteractionHarness reader,
+    ReaderRuntime runtime, {
+    required ValueNotifier<List<ReaderMark>> marks,
+    required ValueNotifier<List<ReaderHighlightMark>> highlights,
+    ReaderTtsHighlight? sentence,
+  }) async {
+    useFixedLayoutCost(2);
+    const segmenter = MethodChannel('com.inkpage.reader/word_segmenter');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(segmenter, (_) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(segmenter, null));
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = readerTestSize;
+    addTearDown(tester.view.reset);
+    addTearDown(() => disposeReaderRuntime(runtime));
+    addTearDown(marks.dispose);
+    addTearDown(highlights.dispose);
+    Future<void> read(ReaderTtsHighlight? sentence) => tester.pumpWidget(
+      MaterialApp(
+        home: ReaderRuntimeOwner(
+          runtime: runtime,
+          child: ReaderTextView(
             runtime: runtime,
-            child: ReaderTextView(
-              runtime: runtime,
-              backgroundColor: Colors.white,
-              textColor: Colors.black,
-              style: readerTestStyle,
-              marks: marks,
-              highlights: highlights,
-              textSelectionEnabled: true,
-              enableDiskCache: false,
-              preprocessor: const TextPreprocessor(useIsolate: false),
-            ),
+            backgroundColor: Colors.white,
+            textColor: Colors.black,
+            style: readerTestStyle,
+            marks: marks,
+            highlights: highlights,
+            ttsHighlight: sentence,
+            textSelectionEnabled: true,
+            enableDiskCache: false,
+            preprocessor: const TextPreprocessor(useIsolate: false),
           ),
         ),
-      );
-      unawaited(runtime.openBook());
-      await reader.settle(tester);
+      ),
+    );
+    await read(sentence);
+    unawaited(runtime.openBook());
+    await reader.settle(tester);
+    return read;
+  }
 
-      /// 目前這一章的正文：長按選一個字，選取的兩端就帶著它。
-      Future<WeakReference<ChapterBlocks>> currentChapter() async {
-        const held = Duration(milliseconds: 600);
-        final service = tester
-            .widget<ReaderTextSelectionLayer>(
-              find.byType(ReaderTextSelectionLayer),
-            )
-            .selection;
-        // 段落之間的空白長按選不到字，往下一點再按。
-        for (var y = 200.0; service.selection == null && y < 400; y += 12) {
-          final press = await tester.startGesture(Offset(100, y));
-          await tester.pump(held);
-          await press.up(timeStamp: held);
-          await tester.pump();
-        }
-        final chapter = WeakReference(service.selection!.start.blocks);
-        service.clear();
-        await tester.pump();
-        return chapter;
-      }
+  ReaderRuntime makeLongBook(int chapters) => makeReaderRuntime(
+    chapterCount: chapters,
+    paragraphs: 1,
+    contentLoader: (_, chapter) async => chapterText(chapter.index),
+  );
+
+  ReaderMark markAt(int chapter, int offset) => (
+    id: chapter,
+    location: ReaderLocation(chapterIndex: chapter, charOffset: offset),
+  );
+
+  ReaderHighlightMark highlightAt(int chapter, int offset) => (
+    id: chapter,
+    location: ReaderLocation(chapterIndex: chapter, charOffset: offset),
+    length: 23,
+    unanchoredQuote: null,
+    color: HighlightColor.amber,
+    style: HighlightStyle.fill,
+  );
+
+  /// 目前這一章的正文：長按選一個字，選取的兩端就帶著它。
+  Future<WeakReference<ChapterBlocks>> currentChapter(
+    WidgetTester tester,
+  ) async {
+    const held = Duration(milliseconds: 600);
+    final service = tester
+        .widget<ReaderTextSelectionLayer>(find.byType(ReaderTextSelectionLayer))
+        .selection;
+    // 段落之間的空白長按選不到字，往下一點再按。
+    for (var y = 200.0; service.selection == null && y < 400; y += 12) {
+      final press = await tester.startGesture(Offset(100, y));
+      await tester.pump(held);
+      await press.up(timeStamp: held);
+      await tester.pump();
+    }
+    final chapter = WeakReference(service.selection!.start.blocks);
+    service.clear();
+    await tester.pump();
+    return chapter;
+  }
+
+  for (final (name, offset) in [('排到了', 80), ('還沒排到', 3770)]) {
+    testWidgets('跳到別章後不再抱著原本那章的正文（記號$name）', (tester) async {
+      const chapters = 60;
+      final reader = ReaderInteractionHarness();
+      final runtime = makeLongBook(chapters);
+      await openMarkedBook(
+        tester,
+        reader,
+        runtime,
+        marks: ValueNotifier([
+          for (var c = 0; c < chapters; c++) markAt(c, offset),
+        ]),
+        highlights: ValueNotifier([
+          for (var c = 0; c < chapters; c++) highlightAt(c, offset),
+        ]),
+      );
 
       final left = <int, WeakReference<ChapterBlocks>>{};
       for (var target = 0; target < chapters; target += 6) {
@@ -409,7 +433,7 @@ void main() {
         }
         expect(runtime.state.visibleLocation.chapterIndex, target);
         await scrollBy(tester, reader, 4);
-        left[target] = await currentChapter();
+        left[target] = await currentChapter(tester);
       }
       _collectGarbage();
       expect(left.remove(chapters - 6)!.target, isNotNull);
@@ -430,6 +454,153 @@ void main() {
         expect(find.byType(HighlightMarksOverlay), findsOneWidget);
         expect(find.byType(BookmarkMarksOverlay), findsOneWidget);
       }
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  /// 畫面上書籤、標註與朗讀底色的位置。
+  ({List<Rect> marks, List<Rect> highlights, List<Rect> sentence}) drawn(
+    WidgetTester tester,
+  ) {
+    Rect rect(LineBox box) =>
+        Rect.fromLTRB(box.left, box.top, box.right, box.bottom);
+    return (
+      marks: [
+        for (final layer in tester.widgetList<BookmarkMarksOverlay>(
+          find.byType(BookmarkMarksOverlay),
+        ))
+          ...layer.lines.map(rect),
+      ],
+      highlights: [
+        for (final layer in tester.widgetList<HighlightMarksOverlay>(
+          find.byType(HighlightMarksOverlay),
+        ))
+          for (final item in layer.items) ...item.rows,
+      ],
+      sentence: [
+        for (final layer in tester.widgetList<TtsHighlightOverlay>(
+          find.byType(TtsHighlightOverlay),
+        ))
+          ...layer.sentence.map(rect),
+      ],
+    );
+  }
+
+  // 最後看的、最後念的那一章也要放掉，不等新的章有記號來頂替。
+  for (final (name, :marked, :deletes, :reads, :stops, :newMark) in [
+    (
+      '只有那一章有記號',
+      marked: true,
+      deletes: false,
+      reads: false,
+      stops: false,
+      newMark: false,
+    ),
+    (
+      '記號先刪光',
+      marked: true,
+      deletes: true,
+      reads: false,
+      stops: false,
+      newMark: false,
+    ),
+    (
+      '念過一句後停止朗讀',
+      marked: false,
+      deletes: false,
+      reads: true,
+      stops: true,
+      newMark: false,
+    ),
+    (
+      '念過一句後停止朗讀，新的章有記號',
+      marked: false,
+      deletes: false,
+      reads: true,
+      stops: true,
+      newMark: true,
+    ),
+    (
+      '朗讀暫停在那一句',
+      marked: false,
+      deletes: false,
+      reads: true,
+      stops: false,
+      newMark: false,
+    ),
+    (
+      '沒有記號也沒有朗讀',
+      marked: false,
+      deletes: false,
+      reads: false,
+      stops: false,
+      newMark: false,
+    ),
+  ]) {
+    testWidgets('$name，跳到別章後放掉原本那章的正文，回來照樣畫在原處', (tester) async {
+      const target = 6;
+      const sentence = ReaderTtsHighlight(
+        chapterIndex: 0,
+        sentenceStart: 80,
+        sentenceEnd: 92,
+      );
+      final reader = ReaderInteractionHarness();
+      final runtime = makeLongBook(13);
+      final places = [if (marked) 0, if (newMark) target];
+      final marks = ValueNotifier([for (final c in places) markAt(c, 80)]);
+      final highlights = ValueNotifier([
+        for (final c in places) highlightAt(c, 80),
+      ]);
+      final read = await openMarkedBook(
+        tester,
+        reader,
+        runtime,
+        marks: marks,
+        highlights: highlights,
+        sentence: reads ? sentence : null,
+      );
+      await scrollBy(tester, reader, 4);
+      final before = drawn(tester);
+      expect(before.marks, marked ? isNotEmpty : isEmpty);
+      expect(before.highlights, marked ? isNotEmpty : isEmpty);
+      expect(before.sentence, reads ? isNotEmpty : isEmpty);
+      final chapter = await currentChapter(tester);
+
+      if (deletes) {
+        marks.value = const [];
+        highlights.value = const [];
+        await tester.pump();
+        expect(drawn(tester).marks, isEmpty);
+        expect(drawn(tester).highlights, isEmpty);
+      }
+      if (stops) {
+        await read(null);
+        expect(find.byType(TtsHighlightOverlay), findsNothing);
+      } else if (reads) {
+        await read(sentence);
+        expect(drawn(tester).sentence, before.sentence);
+      }
+
+      unawaited(runtime.jumpToChapter(target));
+      await reader.settle(tester);
+      await scrollBy(tester, reader, 4);
+      expect(runtime.state.visibleLocation.chapterIndex, target);
+      expect(drawn(tester).highlights, newMark ? isNotEmpty : isEmpty);
+      _collectGarbage();
+      expect(chapter.target, isNull, reason: '還抱著第一章');
+
+      if (deletes) {
+        marks.value = [markAt(0, 80)];
+        highlights.value = [highlightAt(0, 80)];
+      }
+      if (stops) await read(sentence);
+      unawaited(runtime.jumpToChapter(0));
+      await reader.settle(tester);
+      await scrollBy(tester, reader, 4);
+      final after = drawn(tester);
+      expect(after.marks, before.marks);
+      expect(after.highlights, before.highlights);
+      expect(after.sentence, before.sentence);
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }

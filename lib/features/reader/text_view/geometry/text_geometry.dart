@@ -21,8 +21,9 @@ int indentCharsFor(ChapterBlock block, ReaderLayoutSpec spec) {
   return spec.style.textIndent.clamp(0, 8).toInt();
 }
 
+/// 正文只弱引用：用來認是不是同一份，不替排版管線多留一章。
 typedef _LineBoxMemo = ({
-  ChapterBlocks blocks,
+  WeakReference<ChapterBlocks> blocks,
   ChapterTextRange range,
   bool fill,
   int revision,
@@ -134,7 +135,7 @@ final class TextGeometry {
     if (range.isEmpty) return (boxes: const <LineBox>[], complete: true);
     final memo = _lineBoxMemo;
     if (memo != null &&
-        identical(memo.blocks, blocks) &&
+        identical(memo.blocks.target, blocks) &&
         memo.range == range &&
         memo.fill == fill &&
         memo.revision == _documentIndex.revisionNumber) {
@@ -165,7 +166,7 @@ final class TextGeometry {
     }
     _lineBoxMemo = complete
         ? (
-            blocks: blocks,
+            blocks: WeakReference(blocks),
             range: range,
             fill: fill,
             revision: _documentIndex.revisionNumber,

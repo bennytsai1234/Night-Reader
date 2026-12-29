@@ -43,9 +43,10 @@ final class ReaderMarkGeometry {
   final _bookmarks = _MarksByChapter<_FoundBookmark>();
   final _highlights = _MarksByChapter<_FoundHighlight>();
 
+  /// 朗讀的那一句。停止朗讀後不會再來查，正文只弱引用，用來認是不是同一份。
   ({
     ReaderTtsHighlight sentence,
-    ChapterBlocks blocks,
+    WeakReference<ChapterBlocks> blocks,
     int placement,
     List<LineBox> boxes,
   })?
@@ -218,14 +219,13 @@ final class ReaderMarkGeometry {
     final scroll = _scrollOffset();
     final pipeline = _pipeline();
     final blocks = pipeline.blocksOf(sentence.chapterIndex);
-    if (blocks == null) _sentence = null;
     if (scroll == null || blocks == null) return const <LineBox>[];
     final placement = _documentIndex.placementRevision;
     final cached = _sentence;
     final List<LineBox> boxes;
     if (cached != null &&
         cached.sentence == sentence &&
-        identical(cached.blocks, blocks) &&
+        identical(cached.blocks.target, blocks) &&
         cached.placement == placement) {
       boxes = cached.boxes;
     } else {
@@ -239,7 +239,7 @@ final class ReaderMarkGeometry {
       _sentence = world.complete
           ? (
               sentence: sentence,
-              blocks: blocks,
+              blocks: WeakReference(blocks),
               placement: placement,
               boxes: boxes,
             )
