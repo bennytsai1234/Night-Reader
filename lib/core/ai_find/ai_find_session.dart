@@ -641,6 +641,9 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
   /// 回來的越少（2026-11-15 量的，396 個書源：單獨搜有 2 到 5 個沒回來，兩個
   /// 一起搜 48 到 52 個）。使用者 2026-11-15 選兩個，其餘排隊。
   final Pool _searchSlots = Pool(2);
+
+  /// 篩選一次做一個：幾個一起做的話，它們的每一小段會接在一起佔住畫面。
+  final Pool _filterSlot = Pool(1);
   final Map<String, List<String>> _categories = {};
   AiRepairStep? _round;
 
@@ -878,6 +881,7 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
 
   @override
   Future<AgentResult> execute(AiFindCommand command) async {
+    if (_cancel.isCancelled) return const AgentToolResult('已停止');
     // 額度用完就不能再讀：交出照舊，免得進退兩難整次失敗。
     if (command is! AiFindSubmit && s.readChars >= aiFindReadBudget) {
       return const AgentToolResult(aiFindReadBudgetSpent);
@@ -901,6 +905,8 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
       s.log.both('工具出錯：$message');
       return _metered(AgentToolResult('# 出錯：$message'));
     }
+    // 停止或暫停後才回來的不算數：不扣讀取額度，接著做時重問這一輪。
+    if (_cancel.isCancelled) return const AgentToolResult('已停止');
     return _metered(result);
   }
 
@@ -955,20 +961,28 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
       _say('$label，出錯', replacing: '$label…');
       rethrow;
     }
+    _checkCancelled();
     var books = search.books;
     var tiers = search.tiers;
     var heading =
         '# 搜尋「${command.keyword}」（${_kindLabel(command.kind)}，${search.facts}）';
     if (filter != null) {
       final groups = aiFindFilterGroups(filter);
-      final kept = [
-        for (final (i, book) in books.indexed)
-          if (_matches(book, groups)) i,
-      ];
+      // 開始篩時一次取好文字：同時跑的另一個搜尋會替同一本書補上更長的
+      // 簡介，邊篩邊讀的話同一批書用到的是不同時刻的資料。
+      final cards = [for (final book in books) _MatchCard(book)];
+      final otherCards = [for (final book in search.others) _MatchCard(book)];
+      final (kept, others) = await _filterSlot.withResource(() async {
+        // 幾個搜尋剛一起取好文字，或前一個篩選剛做完最後一小段：先讓出一次。
+        await Future<void>.delayed(Duration.zero);
+        return (
+          await _matching(cards, groups),
+          (await _matching(otherCards, groups)).length,
+        );
+      });
       heading += '，篩選「$filter」：${books.length} 本裡符合 ${kept.length} 本';
       // 書名不含關鍵字、沒列給 AI 的那些裡有幾本也符合：只記進紀錄，量過再定
       // 要不要也篩它們（2026-11-15 定只給完全相符與部分相符）。
-      final others = search.others.where((b) => _matches(b, groups)).length;
       if (search.others.isNotEmpty) {
         s.log.note(
           '書名與作者不含「${command.keyword}」的 ${search.others.length} 本裡另有 $others 本符合篩選（沒列出）',
@@ -989,20 +1003,35 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
     return AgentToolResult(text);
   }
 
-  /// [book] 的書名、作者、分類與標籤、簡介裡，[groups] 的每一組都有其中一個詞
-  /// （繁簡、全半形、大小寫都不分）。
-  static bool _matches(SearchBook book, List<List<String>> groups) {
-    final text = _matchText(
-      [
-        book.name,
-        book.author ?? '',
-        book.kind ?? '',
-        aiFindPlainText(book.intro ?? ''),
-      ].join(' '),
-    );
-    return groups.every(
-      (words) => words.any((word) => text.contains(_matchText(word))),
-    );
+  /// [cards] 裡第幾本符合：書名、作者、分類與標籤、簡介裡，[groups] 的每一組
+  /// 都有其中一個詞（繁簡、全半形、大小寫都不分）。一次搜尋常有上萬本，每做
+  /// [_filterSlice] 就讓出畫面執行緒，讀者正在翻頁時不卡；停止或暫停時丟出
+  /// 取消，不再往下比。
+  Future<List<int>> _matching(
+    List<_MatchCard> cards,
+    List<List<String>> groups,
+  ) async {
+    final wanted = [
+      for (final words in groups) [for (final word in words) _matchText(word)],
+    ];
+    final kept = <int>[];
+    final slice = Stopwatch()..start();
+    for (final (i, card) in cards.indexed) {
+      if (slice.elapsed >= _filterSlice) {
+        await Future<void>.delayed(Duration.zero);
+        slice.reset();
+      }
+      _checkCancelled();
+      final text = _matchText(card.text);
+      if (wanted.every((words) => words.any(text.contains))) kept.add(i);
+    }
+    return kept;
+  }
+
+  static const _filterSlice = Duration(milliseconds: 4);
+
+  void _checkCancelled() {
+    if (_cancel.cancelError case final error?) throw error;
   }
 
   static String _matchText(String? text) =>
@@ -1531,3 +1560,21 @@ typedef _Search = ({
   List<SearchBook> others,
   String facts,
 });
+
+/// 篩選那一刻的書卡文字（[_FindAgent._matching]）。
+final class _MatchCard {
+  _MatchCard(SearchBook book)
+    : _fields = (book.name, book.author, book.kind, book.intro);
+
+  final (String, String?, String?, String?) _fields;
+
+  String get text {
+    final (name, author, kind, intro) = _fields;
+    return [
+      name,
+      author ?? '',
+      kind ?? '',
+      aiFindPlainText(intro ?? ''),
+    ].join(' ');
+  }
+}
