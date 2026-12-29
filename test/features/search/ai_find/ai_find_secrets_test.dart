@@ -222,6 +222,68 @@ void main() {
     await resumed.log.file();
   });
 
+  test('還沒搜過書就列出發現頁，名稱、暫停和接續都不帶登入值，來源消失時不遞補', () async {
+    const address = '$_site/api?sid=$_value';
+    final selected = BookSource(
+      bookSourceName: '甲站-$_value',
+      bookSourceUrl: address,
+      exploreUrl: '精選::/list',
+    );
+    await db.bookSourceDao.upsertAll([
+      selected,
+      other
+        ..exploreUrl = '精選::/list'
+        ..customOrder = 1,
+    ]);
+    await CookieStore().setCookie(address, 'sid=$_value');
+    final saved = <String>[], sent = <String>[];
+    AiRepairLog log() =>
+        AiRepairLog.find(description: '燈下', directory: () async => logs);
+    final first = AiFindSession(
+      description: '燈下',
+      depth: AiFindDepth.quick,
+      library: AppAiFindLibrary(scope: SearchScope()),
+      log: log(),
+      ask: (messages, _) async {
+        sent.add(messages.last.content);
+        if (sent.length == 1) return _calls('explore', {});
+        throw const AiServiceException('測試中斷');
+      },
+    )..onCheckpoint = saved.add;
+    await first.start();
+    expect(first.isPaused, isTrue);
+    expect(sent.last, contains('s1｜甲站'));
+    expect(sent.last, contains('s2｜乙站'));
+    final full = await (await first.log.file())!.readAsString();
+    expect(saved.last, isNot(contains(_other)));
+    await db.bookSourceDao.deleteByUrl(address);
+    final resumed = AiFindSession.restore(
+      saved.last,
+      library: AppAiFindLibrary(scope: SearchScope()),
+      log: log(),
+      ask: (messages, _) async {
+        sent.add(messages.last.content);
+        if (sent.length == 3) return _calls('explore', {'source': 's1'});
+        return _calls('submit', {'books': <Object>[], 'summary': '完成'});
+      },
+    )..onCheckpoint = saved.add;
+    await resumed.start();
+    expect(sent.last, contains('s1 的網址無法沿用'));
+    final followUp = resumed.followUpProgress('已完結');
+    for (final text in [
+      ...saved,
+      ...sent,
+      full,
+      first.log.summary,
+      followUp,
+      await (await resumed.log.file())!.readAsString(),
+    ]) {
+      expect(text, isNot(contains(_left)));
+    }
+    first.dispose();
+    resumed.dispose();
+  });
+
   for (final single in [true, false]) {
     test('指定${single ? '單站' : '分組'}含登入值，從第一次存就不留原文，接續與補條件都只問選取站', () async {
       const url = '$_site/api?sid=$_value';

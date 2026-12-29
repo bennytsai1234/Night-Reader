@@ -433,8 +433,14 @@ class AiFindSession extends ChangeNotifier {
     }
     final agent = _FindAgent(this);
     if (resume != null) {
-      agent.restore(_agentState ?? const {}, resume);
-      await _library.learnSecrets(agent.origins);
+      try {
+        await agent.restore(_agentState ?? const {}, resume);
+        await _library.learnSecrets(agent.origins);
+      } catch (_) {
+        // 核對失敗時，不能拿可能仍有登入值的舊對話再問一次。
+        _end(AiFindOutcome.unfinished, AiFindScope.message);
+        return;
+      }
     }
     // 讀取分組或還原來源時已可按暫停。取消後不會進入第一輪，先補存
     // 這一輪的開頭，接續時一樣要核對原來的範圍，不能先送出詢問。
@@ -750,14 +756,21 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
     if (_exploreSources case final sources?)
       'exploreSources': [
         for (final source in sources)
-          {'url': source.url, 'name': source.name, 'kind': source.kind.name},
+          {
+            'url': source.url.isEmpty ? '' : AiFindScope.source(source.url),
+            'name': source.name,
+            'kind': source.kind.name,
+          },
       ],
     // 舊存檔沒有這欄：當成 0，不讓暫停中的找書作廢。
     'readChars': s.readChars,
   };
 
   /// 讀回 [checkpoint] 存的工具狀態；[resume] 的對話已經寫進紀錄。
-  void restore(Map<String, Object?> json, AgentCheckpoint resume) {
+  Future<void> restore(
+    Map<String, Object?> json,
+    AgentCheckpoint resume,
+  ) async {
     _logged = resume.messages.length;
     if (s._newTurn && _logged > 0) _logged--;
     s.readChars = switch (json['readChars']) {
@@ -809,23 +822,37 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
       }
     }
     if (json['exploreSources'] case final List<Object?> sources) {
+      // 用現有書庫重新對照，不照目前的排列補位。舊檔存的是網址，這裡只在
+      // 本機換成識別再比對。原來源消失時保留編號，不能讓下一站遞補。
+      final available = {
+        for (final source in await _library.exploreSources())
+          AiFindScope.source(source.url): source,
+      };
       _exploreSources = [
-        for (final source in sources)
-          if (source case {
-            'url': final String url,
-            'name': final String name,
-            'kind': final String kind,
-          })
-            (
-              url: url,
-              name: name,
-              kind: BookSourceKind.values.firstWhere(
-                (value) => value.name == kind,
-                orElse: () => BookSourceKind.novel,
-              ),
-            ),
+        for (final saved in sources) _restoreSource(saved, available),
       ];
     }
+  }
+
+  AiFindExploreSource _restoreSource(
+    Object? saved,
+    Map<String, AiFindExploreSource> available,
+  ) {
+    if (saved case {'url': final String url, 'kind': final String kind}
+        when url.isNotEmpty) {
+      final key = AiFindScope.isSingle(url) ? url : AiFindScope.source(url);
+      final source = available[key];
+      // 舊版的名稱可能也含登入值。來源已移除或改名時，不能再拿舊名稱
+      // 去問服務；編號仍保留，接續時不讓別站冒用。
+      if (saved case {'name': final String name}
+          when !AiFindScope.isSingle(url) &&
+              name != source?.name &&
+              name.length >= minSecretLength) {
+        _library.secrets.add(name);
+      }
+      if (source != null && source.kind.name == kind) return source;
+    }
+    return (url: '', name: '原書源已無法使用', kind: BookSourceKind.novel);
   }
 
   @override
