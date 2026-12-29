@@ -10,10 +10,11 @@ import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 /// 照 `text/event-stream` 一段一段送 [chunks] 的服務；[hangAfter] 段之後就
 /// 不再送（卡住）。
 class _Stream implements HttpClientAdapter {
-  _Stream(this.chunks, {this.hangAfter});
+  _Stream(this.chunks, {this.hangAfter, this.disconnect = false});
 
   final List<String> chunks;
   final int? hangAfter;
+  final bool disconnect;
   RequestOptions? request;
 
   @override
@@ -30,6 +31,13 @@ class _Stream implements HttpClientAdapter {
         await Future<void>.delayed(Duration.zero);
         if (controller.isClosed) return;
         controller.add(Uint8List.fromList(utf8.encode(chunk)));
+      }
+      if (disconnect) {
+        await Future<void>.delayed(Duration.zero);
+        if (controller.isClosed) return;
+        controller.addError(
+          DioException.connectionError(requestOptions: options, reason: '測試斷線'),
+        );
       }
       await controller.close();
     }());
@@ -667,6 +675,95 @@ void main() {
       }
     });
 
+    final call = _event({
+      'choices': [
+        {
+          'delta': {
+            'tool_calls': [
+              {
+                'index': 0,
+                'id': 'a',
+                'function': {'name': 'submit', 'arguments': '{}'},
+              },
+            ],
+          },
+        },
+      ],
+    });
+    final usage = _event({
+      'choices': <Object>[],
+      'usage': {'prompt_tokens': 37, 'completion_tokens': 2},
+    });
+    const done = 'data: [DONE]\n\n';
+    for (final (name, bad) in [
+      ('壞掉的第二段', 'data: {"choices":[{"delta":{"tool_calls":\n\n'),
+      (
+        '錯誤的工具片段',
+        _event({
+          'choices': [
+            {
+              'delta': {
+                'tool_calls': [null],
+              },
+            },
+          ],
+        }),
+      ),
+      ('被過濾', _delta(finish: 'content_filter')),
+      ('空白結束原因', _delta(finish: '')),
+      ('不明結束原因', _delta(finish: 'error')),
+    ]) {
+      test('$name，即使有結尾標記也不執行前面的工具或補送', () async {
+        await expectLater(
+          _client(_Stream([call, bad, usage, done]))
+              .complete([const AiMessage.user('hi')]),
+          throwsA(
+            isA<AiServiceException>()
+                .having((e) => e.retryable, '可重試', isFalse)
+                .having((e) => e.usage?.prompt, '用量', 37),
+          ),
+        );
+      });
+    }
+
+    test('等結束原因後面的用量，收到結尾標記之後斷線仍交回唯一的完整指令', () async {
+      final response = [call, _delta(finish: 'tool_calls'), usage];
+      for (final service in [
+        _Stream(response),
+        _Stream([...response, done], disconnect: true),
+      ]) {
+        final reply = await _client(service)
+            .complete([const AiMessage.user('hi')]);
+        expect(reply.toolCalls.single.id, 'a');
+        expect(reply.usage?.prompt, 37);
+      }
+    });
+
+    test('只有錯誤文字或未知種類不當成忙碌，額度與憑證錯誤也不重試', () async {
+      for (final (failure, retryable) in [
+        ({'message': 'Invalid API key for this account'}, false),
+        ({'type': 'unknown_error', 'message': 'busy'}, false),
+        ({'code': 'invalid_api_key'}, false),
+        ({'code': 'insufficient_quota', 'type': 'rate_limit_error'}, false),
+        ({'code': 'server_error'}, true),
+        ({'code': 503}, true),
+      ]) {
+        final error = _event({'error': failure});
+        await expectLater(
+          _client(_Stream([call, error, done], disconnect: true))
+              .complete([const AiMessage.user('hi')]),
+          throwsA(
+            isA<AiServiceException>().having(
+              (e) => e.retryable,
+              '可重試',
+              retryable,
+            ),
+          ),
+          reason: '$failure',
+        );
+      }
+    });
+
     test('busy and server errors can be retried; a wrong key cannot', () async {
       for (final (status, retryable) in [
         (429, true),
@@ -1251,6 +1348,42 @@ void main() {
       );
     });
 
+    test('失敗、中斷或只收到工具開頭，不能把先前的呼叫當成完成', () async {
+      for (final end in [
+        'response.failed',
+        'response.incomplete',
+        'response.completed',
+      ]) {
+        final service = _Stream([
+          event({
+            'type': 'response.output_item.added',
+            'output_index': 0,
+            'item': callItem,
+          }),
+          event({
+            'type': end,
+            'response': {
+              if (end != 'response.completed') 'output': [callItem],
+            },
+          }),
+        ]);
+        await expectLater(
+          _client(
+            service,
+            baseUrl: base,
+          ).complete([const AiMessage.user('hi')]),
+          throwsA(
+            isA<AiServiceException>().having(
+              (e) => e.retryable,
+              '可重試',
+              isFalse,
+            ),
+          ),
+          reason: end,
+        );
+      }
+    });
+
     test('the output the done response carries is the one kept', () async {
       final reply = await _client(
         _Stream([
@@ -1623,6 +1756,22 @@ void main() {
       );
     });
 
+    test('工具參數完整但區塊沒收完，不接受整封結束或尾端斷線', () async {
+      final open = streamed()
+        ..removeWhere(
+          (e) => e.contains('content_block_stop') && e.contains('"index":2'),
+        );
+      await expectLater(
+        claude(_Stream(open, disconnect: true))
+            .complete([const AiMessage.user('hi')]),
+        throwsA(
+          isA<AiServiceException>()
+              .having((e) => e.retryable, '可重試', isFalse)
+              .having((e) => e.usage?.completion, '已回報的輸出', 42),
+        ),
+      );
+    });
+
     test('a refusal says so and is not retried', () async {
       await expectLater(
         claude(
@@ -1735,6 +1884,16 @@ void main() {
           );
         });
       }
+
+      test('被放棄的工具沒收完，只接最後一次接手的完整呼叫', () async {
+        final open = [...streamed]
+          ..removeWhere(
+            (e) => e.contains('content_block_stop') && e.contains('"index":2'),
+          );
+        final reply = await claude(_Stream(open, disconnect: true))
+            .complete([const AiMessage.user('hi')]);
+        expect(reply.toolCalls.map((call) => call.id), ['third', 'fourth']);
+      });
 
       test('a refusal from every model is still a refusal', () async {
         await expectLater(
