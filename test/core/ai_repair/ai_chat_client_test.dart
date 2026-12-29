@@ -529,6 +529,7 @@ void main() {
           _delta(reasoning: '第 $i 次試的是新的寫法。'),
         ],
         _delta(content: '{"action":"read"}'),
+        'data: [DONE]\n\n',
       ]);
 
       final reply = await _client(service)
@@ -551,6 +552,53 @@ void main() {
         );
       },
     );
+
+    // 連線半路斷掉、服務沒說這則回完了：前半段的指令可能不完整，不執行。
+    test('a stream that closes without an ending is a dropped connection, '
+        'even with a complete call', () async {
+      String call([String? finish]) => _event({
+        'choices': [
+          {
+            'delta': {
+              'tool_calls': [
+                {
+                  'index': 0,
+                  'id': 'a',
+                  'function': {'name': 'search', 'arguments': '{"q":"x"}'},
+                },
+              ],
+            },
+            'finish_reason': finish,
+          },
+        ],
+      });
+
+      for (final cut in [
+        [call()],
+        [_delta(content: '{"action":"read"}')],
+        <String>[],
+      ]) {
+        await expectLater(
+          _client(_Stream(cut))
+              .complete([const AiMessage.user('hi')], limits: limits),
+          throwsA(
+            isA<AiServiceException>()
+                .having((e) => e.message, 'message', 'AI 服務的連線中斷了')
+                .having((e) => e.retryable, 'retryable', isTrue),
+          ),
+        );
+      }
+      // 相容服務有的只給結束原因，有的只給結尾標記。
+      for (final ended in [
+        [call('tool_calls')],
+        [call(), 'data: [DONE]\n\n'],
+        [call(), 'data: [DONE]'],
+      ]) {
+        final reply = await _client(_Stream(ended))
+            .complete([const AiMessage.user('hi')], limits: limits);
+        expect(reply.toolCalls.single.id, 'a');
+      }
+    });
 
     test('busy and server errors can be retried; a wrong key cannot', () async {
       for (final (status, retryable) in [
@@ -762,6 +810,7 @@ void main() {
             ],
           }),
         ),
+        'data: [DONE]\n\n',
       ]);
 
       final reply = await _client(service)
@@ -790,6 +839,7 @@ void main() {
               ],
             }),
           ),
+        'data: [DONE]\n\n',
       ]);
 
       final reply = await _client(service)
@@ -816,6 +866,7 @@ void main() {
                 ],
               }),
             ),
+          'data: [DONE]\n\n',
         ]);
 
         final reply = await _client(service)
@@ -860,6 +911,7 @@ void main() {
           }),
         ),
         _event(piece({'content': 'ok'})),
+        'data: [DONE]\n\n',
       ]);
 
       final reply = await _client(service)

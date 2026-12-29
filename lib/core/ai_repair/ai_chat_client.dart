@@ -567,9 +567,9 @@ class AiChatClient {
       if (reader.declined case final message?) {
         throw AiServiceException(message);
       }
-      // `responses` 與 Claude 的回覆以結束事件為準：沒收到就斷的，工具呼叫
-      // 與要送回的項目都可能不完整，同連線中斷（程式審查）。
-      if (wire != AiWire.chat && !reader.ended) {
+      // 沒收到結束就斷的，工具呼叫與要送回的項目都可能不完整，同連線中斷
+      // （程式審查）。
+      if (!reader.ended) {
         throw AiServiceException(
           'AI 服務的連線中斷了',
           retryable: true,
@@ -989,8 +989,9 @@ final class _StreamReader implements Sink<String> {
   final Set<String> _seen = {};
   int _repeats = 0;
 
-  /// `responses` 收到了結束事件（完成、沒完成或失敗）或整份回應；Claude
-  /// 收到了 `message_stop` 或整份回應。
+  /// 回覆收完了：整份回應，或串流的結束。`responses` 是結束事件（完成、沒
+  /// 完成或失敗），Claude 是 `message_stop`，`chat/completions` 是結束原因
+  /// （`finish_reason`）或 `[DONE]`：相容服務有的只給其中一個。
   bool ended = false;
 
   bool get hasOutput =>
@@ -1070,7 +1071,11 @@ final class _StreamReader implements Sink<String> {
   void _line(String line) {
     if (!line.startsWith('data:')) return;
     final payload = line.substring(5).trim();
-    if (payload.isEmpty || payload == '[DONE]') return;
+    if (payload == '[DONE]') {
+      if (wire == AiWire.chat) ended = true;
+      return;
+    }
+    if (payload.isEmpty) return;
     final Object? json;
     try {
       json = jsonDecode(payload);
@@ -1090,6 +1095,7 @@ final class _StreamReader implements Sink<String> {
 
   /// 整份 JSON 的回應（服務不理 `stream`）。
   void whole(Object? json) {
+    if (wire == AiWire.chat) ended = true;
     if (json is! Map) return;
     if (wire == AiWire.responses) {
       _completed(json, whole: true);
@@ -1136,7 +1142,9 @@ final class _StreamReader implements Sink<String> {
         }
       }
     }
-    if (choice['finish_reason'] == 'length') {
+    final finish = choice['finish_reason'];
+    if (finish != null) ended = true;
+    if (finish == 'length') {
       runaway ??= AiRunaway('AI 回覆碰到服務的單次輸出上限', tail: tail, usage: estimate);
     }
   }
