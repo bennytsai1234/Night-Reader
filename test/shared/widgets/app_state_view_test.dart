@@ -192,10 +192,12 @@ void main() {
       );
     }
 
-    testWidgets('呼叫端讓出頁首、讓出上下、整頁交過來都一樣，有沒有按鈕也一樣', (tester) async {
+    testWidgets('呼叫端讓出頁首、只讓狀態列、讓出上下、整頁交過來都一樣，有沒有按鈕也一樣', (tester) async {
       for (final given in [
         EdgeInsets.zero,
         EdgeInsets.only(top: padding.top),
+        // 只讓出狀態列，頁首還沒讓。
+        const EdgeInsets.only(top: 35),
         padding,
       ]) {
         for (final (description, actions) in [

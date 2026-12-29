@@ -41,13 +41,13 @@ class AppStateView extends StatelessWidget {
   static const double centerAt = 0.45;
 
   /// 頁首與底部系統區還沒讓出的部分。照手上的高度 [height] 比整頁矮多少判斷：
-  /// 連上方內距都不到是整頁交過來的，少了上下兩段的一段是只讓出頁首。
+  /// 上方只補還差的（有的頁只讓出狀態列），少了上下兩段的一段是只讓出頁首。
   static EdgeInsets _insetOf(BuildContext context, double height) {
     final padding = MediaQuery.paddingOf(context);
-    final taken = MediaQuery.sizeOf(context).height - height + 0.5;
+    final taken = MediaQuery.sizeOf(context).height - height;
     return EdgeInsets.only(
-      top: taken < padding.top ? padding.top : 0,
-      bottom: taken < padding.vertical ? padding.bottom : 0,
+      top: math.max(0, padding.top - taken),
+      bottom: taken + 0.5 < padding.vertical ? padding.bottom : 0,
     );
   }
 
