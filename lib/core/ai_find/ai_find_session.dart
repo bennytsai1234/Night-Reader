@@ -615,6 +615,7 @@ class AiFindSession extends ChangeNotifier {
     final saved = _lastSaved;
     if (saved == null) return;
     final progress = jsonDecode(saved) as Map<String, Object?>;
+    if (progress['tokens'] == tokens) return;
     progress['tokens'] = tokens;
     AgentCheckpoint.afterInterruption(
       progress['loop']! as Map<String, Object?>,

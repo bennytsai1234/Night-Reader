@@ -2431,6 +2431,47 @@ void main() {
       expect(saved, hasLength(1), reason: '第一輪開頭就存了');
     });
 
+    test('搜尋途中暫停：這一輪花掉的已經存下，接續重問這一輪只再加新的', () async {
+      const usage = (prompt: 70, cached: 60, completion: 2, reasoning: 0);
+      final lib = _Library({})..searchGate = Completer<void>();
+      var saved = '';
+      final find = session(
+        lib,
+        _Ai([]),
+        ask: (_, _) async => AiReply(
+          content: '',
+          toolCalls: _calls([
+            ('search', {'keyword': '穿越'}),
+          ]).toolCalls,
+          usage: usage,
+        ),
+      )..onCheckpoint = (text) => saved = text;
+      final running = find.start();
+      await pumpEventQueue();
+      find.pause();
+      await running.timeout(const Duration(seconds: 5));
+      final progress = jsonDecode(saved) as Map;
+      expect(find.tokens, 72);
+      expect(progress['tokens'], 72);
+      expect(progress['rounds'], isEmpty, reason: '做到一半的這輪不留');
+      expect(((progress['loop'] as Map)['stats'] as Map)['prompt'], 70);
+
+      final next = AiFindSession.restore(
+        saved,
+        library: _Library({}),
+        ask: (_, _) async => throw const AiServiceException(
+          '額度用完',
+          usage: (prompt: 10, cached: 0, completion: 1, reasoning: 0),
+        ),
+        log: find.log,
+      )..onCheckpoint = (text) => saved = text;
+      sessions.add(next);
+      await next.start();
+      final again = jsonDecode(saved) as Map;
+      expect(again['tokens'], 83);
+      expect(((again['loop'] as Map)['stats'] as Map)['prompt'], 80);
+    });
+
     test('ending a paused find records it as ended', () async {
       final ai = _Ai(script());
       final find = session(library(), ai);

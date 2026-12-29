@@ -237,7 +237,7 @@ class SourceRepairBatch extends ChangeNotifier {
   final CancelToken _cancelToken = CancelToken();
 
   /// 同一批問的是同一個 AI 服務：它要求等時，每個書源都等。
-  final AiSendGate _gate = AiSendGate();
+  final AiSendGate gate = AiSendGate();
   CheckSourceService? _activeRecheckService;
   Future<void>? _startTask;
   WorkPhase _phase = WorkPhase.ready;
@@ -350,7 +350,7 @@ class SourceRepairBatch extends ChangeNotifier {
         failedStage = stage;
       }
     } finally {
-      _gate.close();
+      gate.close();
       for (final item in items) {
         item.priorCheck = null;
       }
@@ -600,7 +600,7 @@ class SourceRepairBatch extends ChangeNotifier {
         }
       }
 
-      if (_gate.held case final why?) return notTried(why);
+      if (gate.held case final why?) return notTried(why);
       final lead = group.first;
       final others = group.skip(1).toList();
       final session = _session(lead.source, lead);
@@ -960,7 +960,7 @@ class SourceRepairBatch extends ChangeNotifier {
         service: service,
         preference: preference,
         priorCheck: item.priorCheck,
-        gate: _gate,
+        gate: gate,
         onUsage: (usage) {
           final used = usage.prompt + usage.completion;
           item.tokens += used;

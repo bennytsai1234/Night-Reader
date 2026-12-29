@@ -620,6 +620,38 @@ void main() {
     expect(next.candidates.single.suggestion.rule.name, '移除閒話區');
   });
 
+  test('補送後收到清單、試套時暫停：兩次用量都存下，重開不重算', () async {
+    var saved = '';
+    var asked = 0;
+    final session = sessionOf((_, _) async {
+      if (++asked > 1) return adsReply([adsWideRule]);
+      throw const AiServiceException(
+        '忙',
+        retryable: true,
+        usage: (prompt: 70, cached: 60, completion: 2, reasoning: 0),
+      );
+    })..onCheckpoint = (text) => saved = text;
+    session.addListener(() {
+      if (session.trying.detail != null) session.pause();
+    });
+    await session.start();
+    expect(session.phase, WorkPhase.paused);
+    void counted() {
+      final progress = jsonDecode(saved) as Map;
+      final stats = (progress['loop'] as Map)['stats'] as Map;
+      expect(progress['tokens'], 1272);
+      expect((stats['prompt'], stats['completion']), (1070, 202));
+    }
+
+    counted();
+    final next = restore(
+      saved,
+      (_, _) async => throw const AiServiceException('連不上'),
+    )..onCheckpoint = (text) => saved = text;
+    await next.start();
+    counted();
+  });
+
   test('等收窄時中斷，繼續後服務一直回空，仍能看原先已試套的候選', () async {
     String? saved;
     var round = 0;

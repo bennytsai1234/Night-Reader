@@ -10,6 +10,8 @@ final class _Job extends AgentTask<String> {
   final List<String> done = [];
   final List<AgentRoundRecord> rounds = [];
   final List<(AgentRoundRecord, Duration)> resends = [];
+  @override
+  final Set<String> secrets = {};
 
   @override
   List<AiMessage> opening() => [const AiMessage.user('這一件')];
@@ -142,6 +144,46 @@ void main() {
         await run(_Job(), service);
         expect(service.sent, hasLength(1), reason: error.message);
       }
+    });
+
+    test('等補送時才認出的登入資料，補送前也遮掉', () async {
+      final job = _Job();
+      final sent = <String>[];
+      final end = await runAgent(
+        job,
+        ask: (messages, _) async {
+          sent.add(messages.last.content);
+          if (sent.length > 1) return _call('submit');
+          job.secrets.add('這一件');
+          throw _busy();
+        },
+        cancelToken: CancelToken(),
+      );
+      expect(end.kind, AgentEndKind.completed);
+      expect(sent.first, contains('這一件'));
+      expect(sent.last, isNot(contains('這一件')));
+    });
+
+    test('服務要求等超過 60 秒：同批的下一件到時間才送，之前直接停下', () async {
+      var now = DateTime(2026);
+      final gate = AiSendGate(now: () => now);
+      addTearDown(gate.close);
+      final first = _Service([_busy(after: 61), _call('submit')]);
+      await run(_Job(), first, gate: gate);
+      expect(first.sent, hasLength(1));
+
+      final next = _Service([_call('submit')]);
+      final held = await run(_Job(), next, gate: gate);
+      expect(next.sent, isEmpty);
+      expect(held.kind, AgentEndKind.failed);
+      expect(held.stats.sent, 0);
+      expect(held.reason, contains('分鐘後再試'));
+
+      now = now.add(const Duration(seconds: 61));
+      expect(
+        (await run(_Job(), next, gate: gate)).kind,
+        AgentEndKind.completed,
+      );
     });
 
     test('做過的工具不因為下一輪補送而再做一次', () async {
