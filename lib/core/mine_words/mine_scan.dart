@@ -81,7 +81,9 @@ class MineScan {
         db,
         snapshot,
         words,
-        seen,
+        // 本地書同章、同樣長度也可能換了檔。補掃和重開都透過下方的
+        // 文字版本和範圍核對，網路書才沿用這一頁下載時累積的結果。
+        snapshot.isLocal ? const {} : seen,
         settled,
         roots,
         dictionaries,
@@ -200,6 +202,9 @@ class _Worker {
         return await _scan(matches, round == 0 ? previous : const {});
       } on _BookFileChanged {
         if (round == 2) rethrow;
+      } finally {
+        // 這一輪的讀取檔只屬於這個背景工作。下輪同一路徑可能已指向新檔。
+        if (book.isLocal) await LocalBookService().closeOpenFile();
       }
     }
   }
@@ -310,7 +315,10 @@ class _Worker {
       }
     }
     if (cancelled) return null;
-    if ((await _localText())?.state != localText?.state) {
+    final current = await _localText();
+    if (current?.state != localText?.state ||
+        (localText?.version != null &&
+            current?.version != localText?.version)) {
       throw const _BookFileChanged();
     }
     // 補讀的只記在這一頁，下次開詳情核對整本時再寫。

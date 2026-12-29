@@ -283,6 +283,20 @@ void main() {
         expect(await scan(words: ['尋人', '失憶']), '1');
       });
 
+      test('同一頁補掃時換了等長的文字，不沿用原本的章號', () async {
+        for (final settled in [Duration.zero, const Duration(hours: 1)]) {
+          await text.writeAsString('失憶尋人');
+          final first = MineScan(db, settled: settled);
+          expect((await first.run(local, ['失憶']))!.chapters, '1');
+          final replacement = File('${text.path}.next');
+          await replacement.writeAsString('尋人失憶', flush: true);
+          await replacement.rename(text.path);
+          final next = MineScan(db, seen: first.seen, settled: settled);
+          expect((await next.run(local, ['失憶']))!.chapters, isEmpty);
+          expect(await scan(settled: settled), isEmpty);
+        }
+      });
+
       test('大小、時間、指紋都沒變，字換了就照新的', () async {
         expect(await scan(), '1');
         final modified = await text.lastModified();
@@ -339,6 +353,50 @@ void main() {
       });
     });
   }
+
+  test('開始讀取後才換掉文字檔，當次和重開都要讀到新檔', () async {
+    const count = 300;
+    final root = await AppStoragePaths.localBooksDir(ensureExists: true);
+    final file = File('${root.path}/reading.txt');
+    final next = File('${file.path}.next');
+    final local = Book(
+      bookUrl: 'local://${file.path}',
+      charset: 'utf-8',
+      fileFingerprint: 'b' * 64,
+    );
+    await file.writeAsString('失憶${'尋人' * (count - 1)}');
+    await next.writeAsString('${'尋人' * (count - 1)}失憶', flush: true);
+    await db.chapterDao.insertChapters([
+      for (var i = 0; i < count; i++)
+        BookChapter(
+          bookUrl: local.bookUrl,
+          index: i,
+          url: '$i',
+          start: i * 6,
+          end: i * 6 + 6,
+        ),
+    ]);
+    // 等檔案系統確認真的讀過才換。停用存取時間的磁碟無法觀察這個時機。
+    final old = DateTime.utc(2000);
+    await file.setLastAccessed(old);
+    await file.readAsBytes();
+    if (file.statSync().accessed.isAtSameMomentAs(old)) {
+      markTestSkipped('這個磁碟不記錄讀取時間');
+      return;
+    }
+    await file.setLastAccessed(old);
+    var done = false;
+    final scan = MineScan(db)
+        .run(local, ['失憶'])
+        .whenComplete(() => done = true);
+    while (!done && file.statSync().accessed.isAtSameMomentAs(old)) {
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+    }
+    expect(done, isFalse);
+    next.renameSync(file.path);
+    expect((await scan)!.chapters, '$count');
+    expect((await MineScan(db).run(local, ['失憶']))!.chapters, '$count');
+  }, skip: Platform.isWindows);
 
   test('掃到一半換了檔，不把新舊兩份的章拼在一起', () async {
     const count = 600;
