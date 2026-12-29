@@ -63,15 +63,20 @@ Future<void> waitForChat(WidgetTester tester, bool Function() ready) async {
   await tester.pumpAndSettle();
 }
 
+File newChatFile() {
+  final dir = Directory.systemTemp.createTempSync('assistant-page-');
+  addTearDown(() => dir.deleteSync(recursive: true));
+  return File('${dir.path}/assistant.json');
+}
+
 Future<AssistantSession> openChat(
   WidgetTester tester,
   ThemeData theme,
   PageService client, {
   double scale = 1,
   List<AssistantAction> extra = const [],
+  File? historyFile,
 }) async {
-  final dir = Directory.systemTemp.createTempSync('assistant-page-');
-  addTearDown(() => dir.deleteSync(recursive: true));
   SharedPreferences.setMockInitialValues({
     ReaderSettings.fontSize.key: 18.0,
     aiFindDescriptionKey: '原本的草稿',
@@ -85,7 +90,7 @@ Future<AssistantSession> openChat(
     effort: '',
   ));
   final session = AssistantSession(
-    AssistantHistory(File('${dir.path}/assistant.json')),
+    AssistantHistory(historyFile ?? newChatFile()),
     [
       ...preferenceActions([
         AssistantPreference<double>(
@@ -325,10 +330,12 @@ void main() {
     final service = PageService()
       ..tool = 'slow'
       ..args = {};
+    final file = newChatFile();
     final session = await openChat(
       tester,
       theme,
       service,
+      historyFile: file,
       extra: [
         AssistantAction(
           'slow',
@@ -375,6 +382,9 @@ void main() {
       tester,
       () => !session.busy && find.text('做完了').evaluate().isNotEmpty,
     );
+    final fresh = AssistantHistory(file);
+    await tester.runAsync(fresh.load);
+    expect(fresh.turns.single.answer, '做完了');
   });
 
   for (final existing in [false, true]) {
