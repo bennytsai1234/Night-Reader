@@ -6,7 +6,6 @@ import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/download_task.dart';
-import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/core/storage/books_in_use.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
@@ -26,7 +25,6 @@ class BookStorageService {
     ReaderChapterContentDao? contentDao,
     DownloadDao? downloadDao,
     DownloadService? downloadService,
-    BookCoverStorageService? coverStorage,
   }) : _bookDao = bookDao ?? getIt<BookDao>(),
        _chapterDao = chapterDao ?? getIt<ChapterDao>(),
        _contentDao =
@@ -39,16 +37,14 @@ class BookStorageService {
            (getIt.isRegistered<DownloadDao>() ? getIt<DownloadDao>() : null),
        _downloadService =
            downloadService ??
-           (getIt.isRegistered<DownloadDao>() ? DownloadService() : null),
-       _coverStorage = coverStorage ?? BookCoverStorageService();
+           (getIt.isRegistered<DownloadDao>() ? DownloadService() : null);
 
   final BookDao _bookDao;
   final ChapterDao _chapterDao;
   final ReaderChapterContentDao? _contentDao;
   final DownloadDao? _downloadDao;
   final DownloadService? _downloadService;
-  final BookCoverStorageService _coverStorage;
-  late final _removals = PendingBookRemovals(_bookDao, _coverStorage);
+  late final _removals = PendingBookRemovals(_bookDao);
 
   /// 清除下載要等這本書已送出的工作停下。書架會補抓文字與漫畫，保留原有
   /// 暫停狀態；有聲書只接手動選取，連同還沒開始的選取一起撤掉。
