@@ -160,6 +160,28 @@ void main() {
     expect([for (final book in shelf.books.take(2)) book.name], ['新一', '新二']);
   });
 
+  test('同一自訂序號的書改了最近閱讀時間，單本與整份重讀順序相同', () async {
+    await dao.updateOrders({for (final url in urls()) url: 0});
+    await shelf.setSortMode(BookshelfSortMode.custom);
+    await dao.upsert(
+      book(8)
+        ..order = 0
+        ..durChapterTime = 500,
+    );
+    await changed('b8');
+    final single = urls();
+    await shelf.loadBooks();
+    expect(urls().first, 'b8');
+    expect(single, urls());
+  });
+
+  test('讀者改的是書卡拿著的那本，單本通知也要用上次真正排好的順序核對', () async {
+    final last = shelf.books.last..durChapterTime = 500;
+    await dao.upsert(last);
+    await changed('b8');
+    expect(urls().first, 'b8');
+  });
+
   for (final fail in [false, true]) {
     test('移出後舊的整份重讀最後才交回，不蓋掉新的書架與骨架（舊讀取失敗：$fail）', () async {
       final held = dao.hold(full: true, fail: fail);
@@ -195,6 +217,64 @@ void main() {
     await changed('b1');
     expect(dao.single, 0);
     expect(shelf.loadErrorMessage, isNull);
+  });
+
+  for (final (full, reorder) in [(false, true), (false, false), (true, true)]) {
+    test('背景通知後才蓋住書架，返回前不更新書卡或整頁（整讀：$full，重排：$reorder）', () async {
+      final changedBook = book(8)..name = '改名';
+      if (reorder) changedBook.durChapterTime = 500;
+      await dao.upsert(changedBook);
+      var page = 0, card = 0;
+      shelf.addListener(() => page++);
+      shelf.bookListenable(shelf.books.last).addListener(() => card++);
+      final held = dao.hold(full: full);
+      AppEventBus().fire(AppEventBus.upBookshelf, data: full ? null : 'b8');
+      await held.reading;
+      shelf.setCovered(true);
+      held.release();
+      await shelf.loaded;
+      final covered = (dao.full, page, card, urls().first);
+      shelf.setCovered(false);
+      await shelf.loaded;
+      expect(covered, (full ? 1 : 0, 0, 0, 'b1'));
+      expect(dao.full, full ? 2 : 1);
+      expect(urls().first, reorder ? 'b8' : 'b1');
+      expect(shelf.books.singleWhere((b) => b.bookUrl == 'b8').name, '改名');
+      expect(card, 1);
+    });
+  }
+
+  test('查一本失敗時若已被蓋住，也等返回才改成整份重讀', () async {
+    final held = dao.hold(fail: true);
+    final done = changed('b1');
+    await held.reading;
+    shelf.setCovered(true);
+    held.release();
+    await done;
+    expect(dao.full, 0);
+    shelf.setCovered(false);
+    await shelf.loaded;
+    expect(dao.full, 1);
+  });
+
+  test('較舊的單本讀取失敗，不能再啟動一輪整讀', () async {
+    final held = dao.hold(fail: true);
+    final done = changed('b1');
+    await held.reading;
+    await shelf.loadBooks();
+    held.release();
+    await done;
+    expect(dao.full, 1);
+  });
+
+  test('蓋住書架時主動要求的安靜重讀仍會讀完，且不通知整頁', () async {
+    shelf.setCovered(true);
+    await dao.updateInBookshelf('b3', false);
+    var events = 0;
+    shelf.addListener(() => events++);
+    await shelf.loadBooksQuietly();
+    expect(urls(), isNot(contains('b3')));
+    expect((dao.full, events), (1, 0));
   });
 
   test('上次整份沒讀成，下一次改成整份讀並清掉錯誤', () async {
