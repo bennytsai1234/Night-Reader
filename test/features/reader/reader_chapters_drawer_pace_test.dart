@@ -184,19 +184,40 @@ void main() {
     expect(find.text('書籤5'), findsOneWidget);
   });
 
-  testWidgets('剛滑到位就捲到遠處：看得到的列幾格內補上', (tester) async {
+  testWidgets('剛滑到位就一路快捲：每一格看得到的列都在，不留空白', (tester) async {
     await pump(tester);
     panel.open();
     await tester.pump();
     while (!panel.settled.value) {
       await tester.pump(const Duration(milliseconds: 8));
     }
-    await tester.drag(find.text('章100'), const Offset(0, -500));
-    for (var i = 0; i < 12; i++) {
+    final list = tester.state<ScrollableState>(
+      find
+          .ancestor(of: find.text('章100'), matching: find.byType(Scrollable))
+          .first,
+    );
+    for (var i = 0; i < 6; i++) {
+      list.position.jumpTo(list.position.pixels + 1000);
       await tester.pump(const Duration(milliseconds: 8));
+      // 滑到位時就掛在畫面邊緣外、還沒輪到的那幾列，捲到後下一格補上。
+      if (i == 0) await tester.pump(const Duration(milliseconds: 8));
+      final height = tester.getSize(find.byType(ReaderSidePanel)).height;
+      final onScreen = [
+        for (final element
+            in find
+                .byWidgetPredicate(
+                  (widget) => widget is PacedDrawerRow && widget.list == 0,
+                )
+                .evaluate())
+          if (tester.getRect(find.byWidget(element.widget)) case final rect
+              when rect.bottom > 0 && rect.top < height)
+            (element.widget as PacedDrawerRow).index,
+      ];
+      expect(onScreen.length, greaterThan(10));
+      for (final row in onScreen) {
+        expect(find.text('章$row'), findsOneWidget, reason: '第 $i 次捲動後有空白列');
+      }
     }
-    expect(find.text('章110'), findsOneWidget);
-    expect(find.text('章114'), findsOneWidget);
   });
 
   testWidgets('還沒滑出就要求收起，再打開照樣完整', (tester) async {
