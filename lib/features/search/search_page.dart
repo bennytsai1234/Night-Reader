@@ -113,17 +113,6 @@ class SearchView extends StatefulWidget {
   State<SearchView> createState() => _SearchViewState();
 }
 
-/// 搜尋頁首看得到的狀態；只有這些值變了才重建，搜尋進度與結果批次不會
-/// 順便更新頁首。
-typedef _TopBarState = ({
-  BookSourceKind kind,
-  List<BookSourceKind> kinds,
-  Map<BookSourceKind, int> kindCounts,
-  String scope,
-  bool precision,
-  bool unfinished,
-});
-
 /// 結果清單上方那幾個面板看得到的狀態。與結果無關的變動（例如書源失敗數）
 /// 不必連同每一列一起重建，但面板要換成新的那一個。
 typedef _PanelState = ({
@@ -198,26 +187,6 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
 
   /// 畫面上的結果列；結果有變時先記下位置，重排後各自從舊位置滑過去。
   final _ResultMoves _moves = _ResultMoves();
-
-  static _TopBarState _topBarStateOf(SearchProvider provider) {
-    final scope = provider.searchScope;
-    return (
-      kind: provider.kind,
-      kinds: provider.kinds,
-      kindCounts: provider.kindCounts,
-      scope: scope.toString(),
-      precision: provider.precisionSearch,
-      unfinished: provider.stage.unfinished,
-    );
-  }
-
-  static bool _sameTopBar(_TopBarState before, _TopBarState after) =>
-      before.kind == after.kind &&
-      listEquals(before.kinds, after.kinds) &&
-      mapEquals(before.kindCounts, after.kindCounts) &&
-      before.scope == after.scope &&
-      before.precision == after.precision &&
-      before.unfinished == after.unfinished;
 
   /// 面板最後一次照畫面上的結果畫出的狀態。結果還在排隊時面板也停在這裡，
   /// 工具列的數量不先於結果更新。
@@ -437,16 +406,16 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
     );
   }
 
-  /// 頁首整塊快取起來：結果批次換上時頁面會重建，但頁首只跟著
-  /// [_TopBarState] 變（[SearchAppBar] 收到的是同一個 widget 實例）；字級
-  /// 改了、膠囊變高時才換一份。
-  _SearchAppBarSlot? _cachedAppBarSlot;
+  /// 頁首整塊快取起來：結果批次換上時頁面會重建，頁首裡只有膠囊那一排自己
+  /// 跟著變（[SearchAppBar] 是同一個實例）；字級改了、膠囊變高時才換一份。
+  SearchAppBar? _cachedAppBar;
 
-  _SearchAppBarSlot _appBarSlotOf(BuildContext context) {
+  SearchAppBar _appBarOf(BuildContext context) {
     final capsuleHeight = GlassCapsule.heightOf(context);
-    final cached = _cachedAppBarSlot;
+    final cached = _cachedAppBar;
     if (cached != null && cached.capsuleHeight == capsuleHeight) return cached;
-    return _cachedAppBarSlot = _SearchAppBarSlot(
+    return _cachedAppBar = SearchAppBar(
+      provider: _provider,
       controller: _controller,
       focusNode: _inputFocus,
       onSearch: _onSearch,
@@ -480,7 +449,7 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
     return Scaffold(
       extendBodyBehindAppBar: true,
       backgroundColor: AppChrome.of(context).groupedBackground,
-      appBar: _appBarSlotOf(context),
+      appBar: _appBarOf(context),
       // 內距要從 Scaffold 內取得：延伸到頁首下方時 top 才包含頁首高度。
       body: Builder(
         builder: (bodyContext) {
@@ -1177,53 +1146,6 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
             ),
           );
         },
-      ),
-    );
-  }
-}
-
-/// 結果頁首只跟著 [_TopBarState] 重建；搜尋進度與結果批次的通知不會更新它。
-class _SearchAppBarSlot extends StatelessWidget implements PreferredSizeWidget {
-  const _SearchAppBarSlot({
-    required this.controller,
-    required this.focusNode,
-    required this.onSearch,
-    required this.onScopePressed,
-    required this.onBack,
-    required this.onAiFind,
-    required this.capsuleHeight,
-  });
-
-  final TextEditingController controller;
-  final FocusNode focusNode;
-  final ValueChanged<String> onSearch;
-  final VoidCallback onScopePressed;
-  final VoidCallback onBack;
-  final VoidCallback onAiFind;
-
-  /// 膠囊那一列多高（[GlassCapsule.heightOf]）；要先知道才排得出頁首的高度。
-  final double capsuleHeight;
-
-  @override
-  Size get preferredSize =>
-      GlassNavHeader(bottomHeight: capsuleHeight).preferredSize;
-
-  @override
-  Widget build(BuildContext context) {
-    final provider = context.read<SearchProvider>();
-    return Selector<SearchProvider, _TopBarState>(
-      selector: (_, provider) => _SearchViewState._topBarStateOf(provider),
-      shouldRebuild: (before, after) =>
-          !_SearchViewState._sameTopBar(before, after),
-      builder: (context, _, _) => SearchAppBar(
-        controller: controller,
-        focusNode: focusNode,
-        provider: provider,
-        onSearch: onSearch,
-        onScopePressed: onScopePressed,
-        onBack: onBack,
-        onAiFind: onAiFind,
-        capsuleHeight: capsuleHeight,
       ),
     );
   }

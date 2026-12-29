@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/shared/widgets/book/book_kind_mark.dart';
@@ -6,12 +7,25 @@ import 'package:night_reader/shared/layout/readable_width.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 
+import 'package:provider/provider.dart';
+
 import '../search_provider.dart';
 
 import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:night_reader/shared/widgets/text/filled_text_builder.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
+
+/// 膠囊那一排看得到的狀態；只有這些值變了才重建，搜尋進度與結果批次不會
+/// 順便更新它。
+typedef _CapsuleState = ({
+  BookSourceKind kind,
+  List<BookSourceKind> kinds,
+  Map<BookSourceKind, int> kindCounts,
+  String scope,
+  bool precision,
+  bool unfinished,
+});
 
 /// SearchAppBar - 搜尋頁面頂部欄
 /// (對標 Legado SearchActivity 的 TitleBar + SearchView)
@@ -22,6 +36,9 @@ import 'package:night_reader/core/chinese/ui_language.dart';
 /// - 搜尋範圍（點擊觸發 onScopePressed）
 /// - 精準搜尋切換
 /// - 開始／停止搜尋
+///
+/// 跟著 [provider] 變的只有膠囊那一排（[_CapsuleState]），搜尋框與左右兩顆鈕
+/// 不重建。
 class SearchAppBar extends StatelessWidget implements PreferredSizeWidget {
   final TextEditingController controller;
   final FocusNode focusNode;
@@ -125,10 +142,31 @@ class SearchAppBar extends StatelessWidget implements PreferredSizeWidget {
       bottomHeight: capsuleHeight,
       bottom: Padding(
         padding: const EdgeInsets.symmetric(horizontal: AppGrouped.margin),
-        child: _buildCapsules(context),
+        child: Selector<SearchProvider, _CapsuleState>(
+          selector: (_, provider) => _capsuleStateOf(provider),
+          shouldRebuild: (before, after) => !_sameCapsules(before, after),
+          builder: (context, _, _) => _buildCapsules(context),
+        ),
       ),
     );
   }
+
+  static _CapsuleState _capsuleStateOf(SearchProvider provider) => (
+    kind: provider.kind,
+    kinds: provider.kinds,
+    kindCounts: provider.kindCounts,
+    scope: provider.searchScope.toString(),
+    precision: provider.precisionSearch,
+    unfinished: provider.stage.unfinished,
+  );
+
+  static bool _sameCapsules(_CapsuleState before, _CapsuleState after) =>
+      before.kind == after.kind &&
+      listEquals(before.kinds, after.kinds) &&
+      mapEquals(before.kindCounts, after.kindCounts) &&
+      before.scope == after.scope &&
+      before.precision == after.precision &&
+      before.unfinished == after.unfinished;
 
   /// 類別、範圍、精準與「搜尋」一排。
   ///

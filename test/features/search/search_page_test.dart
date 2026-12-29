@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -66,6 +67,11 @@ class _PushedRouteObserver extends NavigatorObserver {
     pushed = route;
   }
 }
+
+/// [element] 是搜尋頁首或它裡面的元件。
+bool inAppBar(Element element) =>
+    element.widget is SearchAppBar ||
+    element.findAncestorWidgetOfExactType<SearchAppBar>() != null;
 
 void main() {
   late AppDatabase db;
@@ -463,10 +469,13 @@ void main() {
       expect(fadingIn(tester, '書0'), isTrue);
 
       final rebuilt = <Widget>[];
+      final header = <Widget>[];
       final previous = debugOnRebuildDirtyWidget;
       debugOnRebuildDirtyWidget = (element, builtOnce) {
         // 只看已經存在的元件重建；新加入的列第一次建不算。
-        if (builtOnce) rebuilt.add(element.widget);
+        if (!builtOnce) return;
+        rebuilt.add(element.widget);
+        if (inAppBar(element)) header.add(element.widget);
       };
       addTearDown(() => debugOnRebuildDirtyWidget = previous);
 
@@ -474,7 +483,7 @@ void main() {
       for (var i = 0; i < 5; i++) {
         await tester.pump(const Duration(milliseconds: 16));
       }
-      expect(rebuilt.whereType<SearchAppBar>(), isEmpty, reason: '淡入途中不重建頁首');
+      expect(header, isEmpty, reason: '淡入途中不重建頁首');
       expect(
         rebuilt.whereType<SearchResultItem>(),
         isEmpty,
@@ -674,6 +683,29 @@ void main() {
     expect(find.text('清除所有搜尋紀錄？'), findsOneWidget);
   });
 
+  testWidgets('頁首跟著搜尋狀態變的只有膠囊，搜尋框不重建', (tester) async {
+    final provider = await searchPage(tester);
+    final rebuilt = <Element>[];
+    final previous = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (inAppBar(element)) rebuilt.add(element);
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = previous);
+
+    provider.onSearchStart();
+    await tester.pump();
+    expect(find.text('結束'), findsOneWidget);
+    expect(rebuilt.map((e) => e.widget).whereType<GlassCapsule>(), isNotEmpty);
+    expect(
+      rebuilt.map((e) => e.widget).whereType<SearchField>(),
+      isEmpty,
+      reason: '開始搜尋時搜尋框沒有變',
+    );
+    debugOnRebuildDirtyWidget = previous;
+    provider.onSearchFinish(isEmpty: true);
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('只有搜尋進度改變時，結果卡與頁首不跟著重建', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -690,8 +722,12 @@ void main() {
     provider.onSearchSuccess([book('已經顯示的書')]);
     await tester.pumpAndSettle();
     final rebuilt = <Widget>[];
+    final header = <Widget>[];
     final previous = debugOnRebuildDirtyWidget;
-    debugOnRebuildDirtyWidget = (element, _) => rebuilt.add(element.widget);
+    debugOnRebuildDirtyWidget = (element, _) {
+      rebuilt.add(element.widget);
+      if (inAppBar(element)) header.add(element.widget);
+    };
     addTearDown(() => debugOnRebuildDirtyWidget = previous);
 
     provider.onSearchProgress(
@@ -705,7 +741,7 @@ void main() {
 
     expect(find.text('正在搜尋 1/60'), findsOneWidget);
     expect(rebuilt.whereType<SearchResultItem>(), isEmpty);
-    expect(rebuilt.whereType<SearchAppBar>(), isEmpty);
+    expect(header, isEmpty);
     debugOnRebuildDirtyWidget = previous;
     provider.onSearchFinish(isEmpty: false);
     await tester.pumpAndSettle();
