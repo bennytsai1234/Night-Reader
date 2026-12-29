@@ -40,6 +40,7 @@ import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
+import 'package:night_reader/shared/widgets/lists/list_swap.dart';
 import 'package:night_reader/shared/widgets/lists/swipe_actions.dart';
 import 'package:night_reader/shared/widgets/text/filled_text_builder.dart';
 
@@ -47,7 +48,6 @@ import 'widgets/import_preview_sheet.dart';
 import 'widgets/source_item_tile.dart';
 import '../source_login/source_login_page.dart';
 import 'widgets/source_list_skeleton.dart';
-import 'widgets/source_list_swap.dart';
 import 'widgets/select_action_bar.dart';
 import 'widgets/source_check_status_bar.dart';
 import 'widgets/source_manager_menus.dart';
@@ -652,7 +652,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
               progressOf: p.checkService.progressOf,
             )
           : const SizedBox.shrink(),
-      builder: (context) => SourceListSwap(
+      builder: (context) => ListSwap(
         view: p.listView,
         builder: (context, controller) =>
             _buildLoadedContent(context, p, shape, controller),
