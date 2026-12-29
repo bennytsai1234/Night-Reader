@@ -1,4 +1,6 @@
 import '../utils/java_regexp.dart';
+import '../utils/lru_map.dart';
+import '../utils/rule_pattern.dart';
 import 'json_read.dart';
 
 /// ReplaceRule - 替換淨化規則模型
@@ -87,6 +89,13 @@ class ReplaceRule {
         matchesScope(bookName: bookName, bookOrigin: bookOrigin);
   }
 
+  /// 處理章節的背景工作提供。設定、匯出、同步都不帶出準備過的條件。
+  ReplacePatternCache? patternCache;
+
+  /// 此章一定不符合時略過，其他情況交給原本的正則判斷。
+  RegExp? expressionFor(String text) =>
+      (patternCache?._get(pattern) ?? _PreparedPattern(pattern)).forText(text);
+
   /// 套用這一條規則：正文、標題與試跑都用它。正則照 Java 預設（同
   /// Legado）：`.` 不跨段、`^`／`$` 不逐行，開頭寫 `(?s)`、`(?m)` 才開
   /// （[javaRegExp]）。
@@ -101,7 +110,8 @@ class ReplaceRule {
     if (pattern.isEmpty) return content;
     try {
       if (isRegex) {
-        final reg = javaRegExp(pattern);
+        final reg = expressionFor(content);
+        if (reg == null) return content;
         if (replacement.startsWith('@js:')) {
           if (runJs == null) return content;
           final code = replacement.substring(4);
@@ -196,4 +206,32 @@ class ReplaceRule {
   static String _readString(dynamic value) => readJsonString(value) ?? '';
 
   static String? _readNullableString(dynamic value) => readJsonString(value);
+}
+
+/// 閱讀器每章都從欄位重新建立規則。只共用相同條件的準備結果，正文、
+/// 替換文字、套用範圍、是否啟用和逾時設定都不留。工作結束時一起放掉。
+final class ReplacePatternCache {
+  // 每條至少算一千個字元，短條件最多 1,024 條，長條件依字數減少。
+  final _patterns = LruMap<String, _PreparedPattern>(
+    maxSize: 1024 * 1024,
+    sizeOf: (value) =>
+        value.pattern.length < 1024 ? 1024 : value.pattern.length,
+  );
+
+  _PreparedPattern _get(String pattern) =>
+      _patterns.putIfAbsent(pattern, () => _PreparedPattern(pattern));
+}
+
+final class _PreparedPattern {
+  _PreparedPattern(this.pattern) : needles = ruleNeedles(pattern);
+
+  final String pattern;
+  final List<String>? needles;
+  RegExp? _expression;
+
+  RegExp? forText(String text) {
+    final required = needles;
+    if (required != null && !required.any(text.contains)) return null;
+    return _expression ??= javaRegExp(pattern);
+  }
 }

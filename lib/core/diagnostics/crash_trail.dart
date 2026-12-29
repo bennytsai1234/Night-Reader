@@ -16,7 +16,7 @@ import 'package:intl/intl.dart';
 /// 三種分開留：書源校驗時規則 JS 的訊息一下就幾十則，不能把「按了停止」這種
 /// 動作與書源 isolate 的錯誤擠掉。只存在手機上，要使用者自己複製或分享才會
 /// 送出；網址裡的帳號密碼、token 這類參數與 Cookie、Authorization 的值先遮掉
-/// 再記。
+/// 再記，寫進資料庫失敗時也不記要寫的內容（備忘、書名、正文）。
 abstract final class CrashTrail {
   static const int maxActions = 30;
   static const int maxErrors = 20;
@@ -84,14 +84,14 @@ abstract final class CrashTrail {
     _add(
       _errors,
       maxErrors,
-      [text, ...frames].join(' ← '),
+      [withoutWrittenValues(text), ...frames].join(' ← '),
       maxLength: maxErrorLength,
     );
     _schedule(errorWriteDelay);
   }
 
   static void log(String text) {
-    _add(_logs, maxLogs, text);
+    _add(_logs, maxLogs, withoutWrittenValues(text));
     _schedule(logWriteDelay);
   }
 
@@ -262,6 +262,15 @@ abstract final class CrashTrail {
       .replaceAllMapped(_urlUserInfo, (m) => '${m[1]}***@')
       .replaceAllMapped(_secretParameter, (m) => '${m[1]}***')
       .replaceAllMapped(_secretHeader, (m) => '${m[1]}${m[2]}***');
+
+  static final RegExp _writtenValues = RegExp(
+    r'(Causing statement[^:]*: [\s\S]*?, parameters: )[\s\S]*',
+  );
+
+  /// 資料庫的錯誤文字會附上這次要寫的值。值裡什麼字都可能有，認不出在哪裡
+  /// 結束，所以從那裡起整段不留；堆疊要另外接，不要併進 [text]。
+  static String withoutWrittenValues(String text) =>
+      text.replaceFirstMapped(_writtenValues, (m) => '${m[1]}（不記內容）');
 
   static const String _sessionTag = 'session ';
 

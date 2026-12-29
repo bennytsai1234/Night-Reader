@@ -197,9 +197,7 @@ class BookStorageService {
   Future<void> _discardAllUnshelved() async {
     // 先讀佇列再讀書架：讀的途中加入書架並排入下載的書，兩邊都看得到。
     final tasks = await _downloadDao?.getAll() ?? const <DownloadTask>[];
-    final shelf = {
-      for (final book in await _bookDao.getInBookshelf()) book.bookUrl,
-    };
+    final shelf = (await _bookDao.bookUrls(onShelf: true)).toSet();
     for (final task in tasks) {
       if (!shelf.contains(task.bookUrl)) {
         await _retireOrphanDownload(task.bookUrl);
@@ -224,8 +222,8 @@ class BookStorageService {
     final discarded = await _bookDao.appDatabase.transaction(() async {
       final inUse = BooksInUse.bookUrls;
       final books = [
-        for (final book in await _bookDao.getAll())
-          if (!book.isInBookshelf && !inUse.contains(book.bookUrl)) book,
+        for (final book in await _bookDao.getOffShelf())
+          if (!inUse.contains(book.bookUrl)) book,
       ];
       onChosen(books);
       final removals = <int>[];

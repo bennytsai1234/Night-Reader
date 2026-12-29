@@ -507,23 +507,6 @@ class DownloadService extends DownloadBase
     );
   }
 
-  Future<void> retireBook(String bookUrl) async {
-    await _initialization;
-    markTaskRetiring(bookUrl);
-    try {
-      for (final task in tasks.where((task) => task.bookUrl == bookUrl)) {
-        task.status = DownloadTask.statusPaused;
-      }
-      update();
-      await waitForTaskIdle(bookUrl);
-      await downloadDao.deleteByUrl(bookUrl);
-      tasks.removeWhere((task) => task.bookUrl == bookUrl);
-    } finally {
-      clearTaskRetiring(bookUrl);
-      update();
-    }
-  }
-
   /// 還原備份前呼叫：備份裡有下載任務的 [bookUrls]，正在跑的那一輪先停下、
   /// 等它收尾，整份還原期間也不開新的一輪，舊的那一輪不會事後把還原的狀態
   /// 蓋掉（暫停的照樣暫停，ADR 0008）。在還原的資料庫交易之外等：那一輪

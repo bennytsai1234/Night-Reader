@@ -652,6 +652,35 @@ void main() {
     );
   });
 
+  test('同一檔的錨點：不讀的標籤裡、終點在起點前、同名的錨點', () async {
+    final path = await write(
+      'anchors.epub',
+      _simple(
+        {
+          'one.xhtml': _xhtml(
+            '<div><p id="a">甲<b id="b">乙</b>丙</p></div>'
+            '<svg><g id="c"></g></svg><p>丁</p>'
+            '<svg><g id="d"></g></svg><p id="d">戊</p><p id="e">己</p>'
+            '<p id="a">庚</p>',
+          ),
+        },
+        [
+          ('一', 'one.xhtml#a'),
+          ('二', 'one.xhtml#b'),
+          ('三', 'one.xhtml#d'),
+          ('四', 'one.xhtml#a'),
+          ('五', 'one.xhtml#c'),
+          ('六', 'one.xhtml#e'),
+        ],
+      ),
+    );
+    final (info, texts) = await convert(path);
+    expect(
+      [for (final (i, c) in info.chapters.indexed) (c.title, texts[i])],
+      [('一', '甲'), ('二', '乙丙\n丁'), ('四', '甲乙丙\n丁\n戊\n己\n庚'), ('六', '己\n庚')],
+    );
+  });
+
   test('EPUB 2 讀 NCX 巢狀目錄，卷名頁是分卷', () async {
     final (info, texts) = await convert(await write('book2.epub', _epub2()));
 
