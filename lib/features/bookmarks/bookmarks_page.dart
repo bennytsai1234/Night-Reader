@@ -435,21 +435,47 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
 
   void _delete(Bookmark bookmark) {
     final dao = getIt<BookmarkDao>();
-    unawaited(dao.deleteByIds([bookmark.id]));
-    _bookmarkUndo.show(
-      context,
-      message: (count) => count == 1 ? '已刪除書籤' : '已刪除 $count 個書籤',
-      undo: () => dao.upsertAll([bookmark]),
+    unawaited(
+      _remove(
+        '書籤',
+        _bookmarkUndo,
+        delete: () => dao.deleteByIds([bookmark.id]),
+        restore: () => dao.upsertAll([bookmark]),
+      ),
     );
   }
 
   void _deleteHighlight(Highlight highlight) {
     final dao = getIt<HighlightDao>();
-    unawaited(dao.deleteByIds([highlight.id]));
-    _highlightUndo.show(
+    unawaited(
+      _remove(
+        '標註',
+        _highlightUndo,
+        delete: () => dao.deleteByIds([highlight.id]),
+        restore: () => dao.upsertAll([highlight]),
+      ),
+    );
+  }
+
+  /// 寫進去了才說已刪除；沒寫進去就說明原因，那一列還在（同閱讀器）。
+  Future<void> _remove(
+    String name,
+    UndoNotice undo, {
+    required Future<void> Function() delete,
+    required Future<void> Function() restore,
+  }) async {
+    final notices = AppNotice.of(context);
+    try {
+      await delete();
+    } catch (error, stackTrace) {
+      notices.show(failureMessage('刪除$name', error, stackTrace));
+      return;
+    }
+    if (!mounted) return;
+    undo.show(
       context,
-      message: (count) => count == 1 ? '已刪除標註' : '已刪除 $count 個標註',
-      undo: () => dao.upsertAll([highlight]),
+      message: (count) => count == 1 ? '已刪除$name' : '已刪除 $count 個$name',
+      undo: restore,
     );
   }
 

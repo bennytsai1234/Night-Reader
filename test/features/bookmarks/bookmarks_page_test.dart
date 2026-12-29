@@ -70,6 +70,14 @@ class _CountedBookmark extends Bookmark {
 class _ProbeBookmarkDao extends BookmarkDao {
   _ProbeBookmarkDao(super.db);
 
+  Object? deleteFailure;
+
+  @override
+  Future<void> deleteByIds(Iterable<int> ids) async {
+    if (deleteFailure case final failure?) throw failure;
+    return super.deleteByIds(ids);
+  }
+
   /// 設了就數每一筆的摘錄讀了幾次。
   void Function()? onExcerptRead;
 
@@ -347,6 +355,25 @@ void main() {
     await settle(tester);
     expect((await tester.runAsync(dao.getAll))!.single.id, 1);
     expect(find.text('燈下的字句'), findsOneWidget);
+    await closePage(tester);
+  });
+
+  testWidgets('刪除書籤沒寫進去時說明原因，那一筆留著，不說已刪除', (tester) async {
+    await pumpPage(tester, [mark(1, '夜雨聽書', excerpt: '燈下的字句')]);
+    dao.deleteFailure = const FileSystemException('壞了');
+
+    await tester.drag(find.text('燈下的字句'), const Offset(-500, 0));
+    await settle(tester);
+
+    expect(find.text('已刪除書籤'), findsNothing);
+    expect(find.textContaining('刪除書籤失敗'), findsOneWidget);
+    expect(find.text('燈下的字句'), findsOneWidget);
+
+    dao.deleteFailure = null;
+    await tester.drag(find.text('燈下的字句'), const Offset(-500, 0));
+    await settle(tester);
+    expect(find.text('已刪除書籤'), findsOneWidget);
+    expect(await tester.runAsync(dao.getAll), isEmpty);
     await closePage(tester);
   });
 
