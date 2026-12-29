@@ -74,6 +74,23 @@ class FontLibrary {
   Future<void>? _refreshing;
   bool _refreshAgain = false;
 
+  /// 讀過手機字型了。App 與正文都用別的字型、檔案也都在時不讀：那一份十幾 MB，
+  /// 讀了排版引擎會一直留著。
+  bool _phoneReady = false;
+
+  /// 手機字型還沒讀好以前，App 與正文各自沿用原本的字族。
+  String? _lastAppFamily;
+  String? _lastBodyFamily;
+
+  /// 要用手機字型（選了它，或選的字型還不能用）時先呼叫，讀好才換上
+  /// （[familyOf]）；讀過就不再讀。
+  Future<void> preparePhoneFont() =>
+      _phoneReady ? Future.value() : _refreshing ?? refreshPhoneFont();
+
+  /// 回到前景時核對手機有沒有換字型。沒用過手機字型就不必看。
+  Future<void> recheckPhoneFont() =>
+      _phoneReady || _refreshing != null ? refreshPhoneFont() : Future.value();
+
   /// 連續回到前景時仍以最後一次讀到的手機字型為準。
   Future<void> refreshPhoneFont() {
     _refreshAgain = true;
@@ -84,9 +101,17 @@ class FontLibrary {
     try {
       while (_refreshAgain) {
         _refreshAgain = false;
-        final before = _phone.family;
+        final before = {
+          if (_phoneReady)
+            _phone.family
+          else ...[
+            _lastAppFamily,
+            _lastBodyFamily,
+          ],
+        };
         await _phone.refresh();
-        if (before != _phone.family) _changes.value++;
+        _phoneReady = true;
+        if (before.any((family) => family != _phone.family)) _changes.value++;
       }
     } finally {
       _refreshing = null;
@@ -122,6 +147,7 @@ class FontLibrary {
   /// 跟著 App 的正文即使已經打開，也要在切換到已載入的字型時重排。
   void setAppFont(AppFont value) {
     if (_appFont == value) return;
+    _lastAppFamily = familyOf(_appFont);
     _appFont = value;
     _changes.value++;
   }
@@ -143,18 +169,35 @@ class FontLibrary {
   );
 
   /// 選的字型還不能用時，退回手機字型。null 交給平台排字。
-  String? familyOf(AppFont selection) {
-    final font = _resolve(selection);
-    if (_notifier(font).value is! FontReady) return _phone.family;
-    return font.isImported
-        ? ImportedFonts.familyOf(font)
-        : _fileOf(font)?.family ?? _phone.family;
+  /// 正文取用時才記住它的字族，包含明選和 App 同一套的情況。
+  /// 介面或選單查詢其他字型時不能改到這份紀錄。
+  String? familyOf(AppFont selection, {bool forReader = false}) {
+    final previous = forReader && selection != AppFont.followApp
+        ? _lastBodyFamily
+        : _lastAppFamily;
+    final family =
+        _loadedFamily(_resolve(selection)) ??
+        (_phoneReady ? _phone.family : previous);
+    if (forReader) _lastBodyFamily = family;
+    return family;
   }
 
+  /// 匯入或下載、已經可以用的字型；其他是 null。
+  String? _loadedFamily(AppFont font) => switch (_notifier(font).value) {
+    FontReady() when font.isImported => ImportedFonts.familyOf(font),
+    FontReady() => _fileOf(font)?.family,
+    _ => null,
+  };
+
   /// 開 App 時呼叫：選了的字型已經下載過就載入（等它好，第一幀就是這套
-  /// 字）；還沒下載的在背景下載，好了再換上。
+  /// 字）；還沒下載的在背景下載，好了再換上。手機字型只在有地方要用、或要
+  /// 暫時頂替時才讀。
   Future<void> start(Iterable<AppFont> selected) async {
-    final phone = refreshPhoneFont();
+    final fonts = selected.map(_resolve).toSet();
+    final loads = <Future<void>>[
+      if (fonts.any((font) => !font.isImported && _fileOf(font) == null))
+        preparePhoneFont(),
+    ];
     await _deleteLeftoverParts();
     try {
       await _imported.open();
@@ -162,20 +205,14 @@ class FontLibrary {
       // 清單暫時讀不到時，已選的手機或下載字型仍可正常使用。
       AppLog.e('讀取匯入字型清單失敗', error: error, stackTrace: stack);
     }
-    final wanted = {
-      for (final font in selected.map(_resolve))
-        if (font.isImported || _fileOf(font) != null) font,
-    };
-    final loads = <Future<void>>[phone];
-    for (final font in wanted) {
-      if (font.isImported) {
-        loads.add(ensure(font).then((_) {}));
-        continue;
-      }
-      final file = await _fileFor(font);
-      if (await _isComplete(file, _fileOf(font)!)) {
-        loads.add(ensure(font).then((_) {}));
+    for (final font in fonts) {
+      final spec = _fileOf(font);
+      if (!font.isImported && spec == null) continue;
+      if (font.isImported || await _isComplete(await _fileFor(font), spec!)) {
+        loads.add(ensure(font));
       } else {
+        // 下載好以前先用手機的。
+        loads.add(preparePhoneFont());
         unawaited(ensure(font));
       }
     }
@@ -187,7 +224,9 @@ class FontLibrary {
   Future<bool> ensure(AppFont selection) {
     final font = _resolve(selection);
     final spec = _fileOf(font);
-    if (!font.isImported && spec == null) return Future.value(true);
+    if (!font.isImported && spec == null) {
+      return preparePhoneFont().then((_) => true);
+    }
     if (_notifier(font).value is FontReady) return Future.value(true);
     return _pending.putIfAbsent(font, () async {
       try {
@@ -214,6 +253,7 @@ class FontLibrary {
           error: error,
           stackTrace: stack,
         );
+        await preparePhoneFont();
         _notifier(font).value = const FontFailed();
         return false;
       } finally {
@@ -226,6 +266,7 @@ class FontLibrary {
 
   Future<void> _download(AppFont font, AppFontFile spec, File file) async {
     final status = _notifier(font)..value = const FontDownloading(0);
+    unawaited(preparePhoneFont());
     await file.parent.create(recursive: true);
     final partial = File('${file.path}.part');
     try {

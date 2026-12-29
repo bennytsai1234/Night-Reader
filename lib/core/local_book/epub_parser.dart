@@ -585,7 +585,7 @@ class _EpubText {
 
   final _Archive _archive;
   final _Package _package;
-  ({int spine, dom.Document document})? _shared;
+  ({int spine, dom.Document document, _Anchors? anchors})? _shared;
 
   /// 正文用到的插圖（EPUB 裡的路徑），轉完抽出來（[_extractImages]）。
   final Set<String> images = {};
@@ -662,19 +662,26 @@ class _EpubText {
     // 結束在開始之前是空範圍（卷名和第一章指向同一個檔案），不讀。
     final last = math.min(range.endSpine, _package.spine.length - 1);
     for (var spine = range.startSpine; spine <= last; spine++) {
-      final document = _document(spine);
-      if (document == null) continue;
+      final opened = _open(spine);
+      if (opened == null) continue;
+      final document = opened.document;
       title ??= _documentTitle(document);
       final body = document.body;
       if (body == null) continue;
       final startId = spine == range.startSpine ? range.startFragment : null;
       final stopId = spine == range.endSpine ? range.endFragment : null;
-      if (stopId != null) _shared = (spine: spine, document: document);
+      final anchors = startId == null && stopId == null
+          ? null
+          : opened.anchors ?? _Anchors(body);
+      if (stopId != null) {
+        _shared = (spine: spine, document: document, anchors: anchors);
+      }
       // 錨點在檔案裡找不到時當作沒有錨點：從頭讀、讀到尾。
       _TextWalker(
           add,
-          startId: startId != null && _hasId(body, startId) ? startId : null,
-          stopId: stopId != null && _hasId(body, stopId) ? stopId : null,
+          startId: startId != null && anchors!.has(startId) ? startId : null,
+          stopId: stopId != null && anchors!.has(stopId) ? stopId : null,
+          anchors: anchors,
           imageMarker: (href) => _imageMarker(spine, href),
         )
         ..walk(body)
@@ -697,12 +704,14 @@ class _EpubText {
   }
 
   /// 目錄只往後走；只有錨點切在同一檔時才會再用到它。
-  dom.Document? _document(int spine) {
+  ({dom.Document document, _Anchors? anchors})? _open(int spine) {
     final shared = _shared;
     _shared = null;
-    if (shared != null && shared.spine == spine) return shared.document;
+    if (shared != null && shared.spine == spine) {
+      return (document: shared.document, anchors: shared.anchors);
+    }
     final data = _archive.bytes(_package.spine[spine]);
-    return data == null ? null : _parseHtml(data);
+    return data == null ? null : (document: _parseHtml(data), anchors: null);
   }
 }
 
@@ -712,7 +721,11 @@ class _TextWalker {
     required this.startId,
     required this.stopId,
     required this.imageMarker,
-  }) : _started = startId == null;
+    _Anchors? anchors,
+  }) : _started = startId == null,
+       _path = startId == null
+           ? const {}
+           : anchors!.pathTo(startId, before: stopId);
 
   final void Function(String) _add;
   final _buffer = StringBuffer();
@@ -722,6 +735,10 @@ class _TextWalker {
   /// 一張圖（`src` 或 SVG 裡 `<image>` 的連結）在正文裡寫成什麼。
   final String Function(String href) imageMarker;
   bool _started;
+
+  /// 從 body 到起點，每一層要走第幾個子節點。還沒到起點時只走這一條，前面的
+  /// 章不重走。
+  final Map<dom.Node, int> _path;
   bool _stopped = false;
   int _preDepth = 0;
 
@@ -792,8 +809,10 @@ class _TextWalker {
     final block = _EpubText._blockTags.contains(tag);
     if (block && _started) endBlock();
     if (tag == 'pre') _preDepth++;
-    for (final child in node.nodes) {
-      walk(child);
+    final nodes = node.nodes;
+    final first = _started ? 0 : _path[node] ?? nodes.length;
+    for (var i = first; i < nodes.length && !_stopped; i++) {
+      walk(nodes[i]);
     }
     if (tag == 'pre') _preDepth--;
     if (!_started) return;
@@ -807,10 +826,60 @@ class _TextWalker {
 
 final _whitespace = RegExp(r'[ \t\r\n\f]+');
 
+/// 一個檔案裡的錨點，同一檔切成很多章時只找一次。同名的取 [_TextWalker] 走得
+/// 到的第一個。
+///
 /// 不用 `getElementById`：它走 CSS 選擇器，數字開頭或帶點的 id 會出錯。
-bool _hasId(dom.Element root, String id) {
-  if (root.attributes['id'] == id) return true;
-  return root.children.any((child) => _hasId(child, id));
+class _Anchors {
+  _Anchors(dom.Element body) {
+    _collect(body, reachable: true);
+  }
+
+  /// [order] 是文件順序；圖片、注音這類不讀的元素裡面的走不到，是 null。
+  final _found = <String, ({int? order, dom.Element element})>{};
+  int _order = 0;
+
+  /// 每個元素是父節點的第幾個子節點。
+  final _positions = Map<dom.Node, int>.identity();
+
+  void _collect(dom.Element element, {required bool reachable}) {
+    final id = element.attributes['id'];
+    if (id != null && _found[id]?.order == null) {
+      final order = reachable ? _order++ : null;
+      if (order != null || !_found.containsKey(id)) {
+        _found[id] = (order: order, element: element);
+      }
+    }
+    final inside =
+        reachable &&
+        !_EpubText._skippedTags.contains(element.localName?.toLowerCase());
+    for (final (i, child) in element.nodes.indexed) {
+      if (child is! dom.Element) continue;
+      _positions[child] = i;
+      _collect(child, reachable: inside);
+    }
+  }
+
+  bool has(String id) => _found.containsKey(id);
+
+  /// 從 body 走到 [id] 的路：每一層的節點要走第幾個子節點。走不到，或終點
+  /// [before] 排在起點之前時是空的，這一章沒有字。
+  Map<dom.Node, int> pathTo(String id, {String? before}) {
+    final start = _found[id]!;
+    final order = start.order;
+    if (order == null) return const {};
+    final stop = before == null ? null : _found[before]!.order;
+    if (stop != null && stop <= order) return const {};
+    final path = Map<dom.Node, int>.identity();
+    dom.Node node = start.element;
+    var position = _positions[node];
+    while (position != null) {
+      node = node.parentNode!;
+      path[node] = position;
+      position = _positions[node];
+    }
+    return path;
+  }
 }
 
 Iterable<XmlElement> _elements(XmlDocument document, String localName) =>

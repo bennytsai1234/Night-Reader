@@ -85,8 +85,8 @@ class ReaderSettingsController extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
-  /// 正文目前用的字族。選的字型還不能用時，先跟隨手機。
-  String? get readerFontFamily => _fonts.familyOf(readerFont);
+  /// 正文目前用的字族。手機字型還沒讀好時，沿用上次排版的字族。
+  String? get readerFontFamily => _fonts.familyOf(readerFont, forReader: true);
 
   static const double minAutoPageSpeed = ReaderPrefsRepository.minAutoPageSpeed;
   static const double maxAutoPageSpeed = ReaderPrefsRepository.maxAutoPageSpeed;
