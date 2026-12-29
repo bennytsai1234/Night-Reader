@@ -44,9 +44,34 @@ class _DelayedTemporaryPath extends PathProviderPlatform {
   }
 }
 
+/// 數摘錄讀了幾次（畫一列要讀一次）。
+class _CountedBookmark extends Bookmark {
+  _CountedBookmark(Bookmark from, this._onRead)
+    : super(
+        id: from.id,
+        bookName: from.bookName,
+        bookAuthor: from.bookAuthor,
+        chapterIndex: from.chapterIndex,
+        chapterTitle: from.chapterTitle,
+        charOffset: from.charOffset,
+        excerpt: from.excerpt,
+      );
+
+  final void Function() _onRead;
+
+  @override
+  String get excerpt {
+    _onRead();
+    return super.excerpt;
+  }
+}
+
 /// 數有沒有人來讀、也能讓讀取失敗的書籤資料。
 class _ProbeBookmarkDao extends BookmarkDao {
   _ProbeBookmarkDao(super.db);
+
+  /// 設了就數每一筆的摘錄讀了幾次。
+  void Function()? onExcerptRead;
 
   Object? failure;
   int reads = 0;
@@ -56,7 +81,11 @@ class _ProbeBookmarkDao extends BookmarkDao {
   Stream<List<Bookmark>> watchAll() {
     watches++;
     if (failure case final failure?) return Stream.error(failure);
-    return super.watchAll();
+    final onRead = onExcerptRead;
+    if (onRead == null) return super.watchAll();
+    return super.watchAll().map(
+      (items) => [for (final item in items) _CountedBookmark(item, onRead)],
+    );
   }
 
   @override
@@ -263,6 +292,44 @@ void main() {
     expect(find.text('舊句'), findsOneWidget);
     expect(dao.reads, 0);
     expect(dao.watches, 1);
+    await closePage(tester);
+  });
+
+  testWidgets('幾十本書、上百筆書籤時，書一次查完，只轉畫面附近的摘錄', (tester) async {
+    var excerpts = 0;
+    dao.onExcerptRead = () => excerpts++;
+    final books = GetIt.instance<BookDao>() as _HoldBookRead;
+    Book book(int i, {int readAt = 0}) => Book(
+      bookUrl: 'https://s.example/$i',
+      name: '書$i',
+      author: '作者',
+      isInBookshelf: true,
+      durChapterTime: readAt,
+    );
+    await tester.runAsync(
+      () => db.transaction(() async {
+        for (var i = 0; i < 40; i++) {
+          await db.bookDao.upsert(book(i));
+        }
+      }),
+    );
+    await pumpPage(tester, [
+      for (var i = 1; i <= 400; i++)
+        mark(i, '書${i % 40}', chapter: i, excerpt: '摘錄$i'),
+    ]);
+    expect(find.text('摘錄40'), findsOneWidget);
+    expect(books.reads, 1);
+    expect(excerpts, lessThan(60));
+
+    // 刪一筆只重畫看得到的；別本書存了進度也只再查一次書。
+    excerpts = 0;
+    await tester.runAsync(() => dao.deleteByIds([1]));
+    await settle(tester);
+    expect(excerpts, lessThan(60));
+    books.reads = 0;
+    await tester.runAsync(() => db.bookDao.upsert(book(3, readAt: 5)));
+    await settle(tester);
+    expect(books.reads, 1);
     await closePage(tester);
   });
 
@@ -1426,9 +1493,13 @@ class _HoldBookRead extends BookDao {
   _HoldBookRead(super.db);
   Future<void>? allow;
   int held = 0;
+  int reads = 0;
   @override
-  Future<List<Book>> getByRecordName(String recordName) async {
-    final rows = await super.getByRecordName(recordName);
+  Future<Map<String, List<Book>>> getByRecordNames(
+    Set<String> recordNames,
+  ) async {
+    if (recordNames.isNotEmpty) reads++;
+    final rows = await super.getByRecordNames(recordNames);
     if (allow != null) {
       held++;
       await allow;

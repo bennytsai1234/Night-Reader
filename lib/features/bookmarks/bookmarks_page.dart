@@ -622,7 +622,7 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
     items: _shown.items,
     entryOf: _bookmarkEntry,
     delete: _delete,
-    rowOf: (bookmark) => GroupedRow(
+    rowOf: (context, bookmark) => GroupedRow(
       translateTitle: false,
       title: context.zh(withSingleLineBreaks(bookmark.excerpt)),
       maxTitleLines: 2,
@@ -647,7 +647,8 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
     items: _shown.highlights,
     entryOf: _highlightEntry,
     delete: _deleteHighlight,
-    rowOf: (highlight) => GroupedRow(
+    separatorIndent: AppGrouped.separatorIndentWithIcon,
+    rowOf: (context, highlight) => GroupedRow(
       leading: HighlightColorBar(color: highlight.color),
       translateTitle: false,
       title: context.zh(withSingleLineBreaks(highlight.quote)),
@@ -673,7 +674,9 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
     ),
   );
 
-  /// 一本書一張卡片，每一列往左滑可以刪除。
+  /// 一本書一張卡片，每一列往左滑可以刪除。書籤可能幾千筆，畫面附近的列才
+  /// 轉摘錄的繁簡；列還沒建時看不出有沒有列首，分隔線縮排由
+  /// [separatorIndent] 給。
   Widget _buildMarks<T>(
     BuildContext context, {
     required _Tab tab,
@@ -681,7 +684,8 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
     required List<T> items,
     required _Entry Function(T item) entryOf,
     required void Function(T item) delete,
-    required GroupedRow Function(T item) rowOf,
+    required Widget Function(BuildContext context, T item) rowOf,
+    double separatorIndent = AppGrouped.rowPadding,
   }) {
     if (items.isEmpty) return _empty(context, empty.$1, empty.$2);
     return SwipeActionsGroup(
@@ -691,6 +695,7 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
           for (final group in _groups(items, entryOf))
             GroupedSection(
               sliced: true,
+              separatorIndent: separatorIndent,
               children: [
                 GroupedRow(
                   title: context.zh(
@@ -713,7 +718,7 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
                         onPressed: () => delete(item),
                       ),
                     ],
-                    child: rowOf(item),
+                    child: Builder(builder: (context) => rowOf(context, item)),
                   ),
               ],
             ),

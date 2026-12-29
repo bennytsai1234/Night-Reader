@@ -46,6 +46,10 @@ class BookmarksTocs {
     _booksChanged = false;
     _titlesChanged = {};
     final next = <String, _Known>{};
+    final onDevice = await _bookDao.getByRecordNames({
+      for (final (name, author) in books)
+        if (checkBooks || !_known.containsKey(keyOf(name, author))) name,
+    });
     for (final (name, author) in books) {
       if (_closed) return _tocs;
       final key = keyOf(name, author);
@@ -53,8 +57,7 @@ class BookmarksTocs {
       var url = known?.bookUrl;
       var reversed = known?.toc.reversed ?? false;
       if (known == null || checkBooks) {
-        final book = await findBook(name, author);
-        if (_closed) return _tocs;
+        final book = _pick(onDevice[name]!, author);
         url = book?.bookUrl;
         reversed = book?.getReverseToc() ?? false;
       }
@@ -87,9 +90,12 @@ class BookmarksTocs {
   /// 書籤與標註跟著書名加作者（ADR 0042）：手機上的這本書，書架上的優先，
   /// 其次最近讀的那本（同閱讀統計）。[name] 是記錄裡的書名，帶類別前綴
   /// （ADR 0053）。
-  Future<Book?> findBook(String name, String author) async {
+  Future<Book?> findBook(String name, String author) async =>
+      _pick(await _bookDao.getByRecordName(name), author);
+
+  static Book? _pick(List<Book> candidates, String author) {
     Book? book;
-    for (final candidate in await _bookDao.getByRecordName(name)) {
+    for (final candidate in candidates) {
       if (candidate.author != author) continue;
       if (book == null ||
           (candidate.isInBookshelf && !book.isInBookshelf) ||
