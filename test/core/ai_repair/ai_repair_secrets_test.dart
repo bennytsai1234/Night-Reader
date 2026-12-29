@@ -18,7 +18,7 @@ void main() {
       '$aiRepairRedacted $aiRepairRedacted $keep',
     );
     for (final echo in [query, component]) {
-      final slice = aiRepairSlice('前${echo}後', 5, 13, {secret});
+      final slice = aiRepairSlice('前$echo後', 5, 13, {secret});
       expect(slice, (text: aiRepairRedacted, start: 1, end: 1 + echo.length));
     }
   });
