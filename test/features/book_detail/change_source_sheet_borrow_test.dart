@@ -21,6 +21,7 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/book/locked_chapter_icon.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
+import '../../support/chinese_dictionary.dart';
 import '../../support/tap_reach.dart';
 
 /// 借的書源：書源管理裡只有它。
@@ -62,6 +63,8 @@ class _LenderSite extends BookSourceService {
 }
 
 void main() {
+  // 這裡直接填入搜尋結果，補上正常搜尋先載好的繁簡字典。
+  setUpAll(loadChineseDictionary);
   final book = Book(
     bookUrl: 'https://main.example/book',
     origin: 'https://main.example',

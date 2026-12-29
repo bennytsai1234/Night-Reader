@@ -770,6 +770,43 @@ void main() {
       expect(sites.contentFetched, isEmpty);
     });
 
+    test('清單交回同網址另一個作者的目錄，換源要重抓所選書籍', () async {
+      final candidate = _candidate('new-origin');
+      final service = SourceSwitchService(
+        service: _FakeBookSourceService(
+          chapters: _chapters(candidate.bookUrl, 3),
+        ),
+        sourceDao: db.bookSourceDao,
+      );
+      final other = SourceToc(
+        candidate.toBook()..author = '別人',
+        _chapters(candidate.bookUrl, 2),
+      );
+      final prepared = await service.prepareSwitch(
+        _currentBook(chapterIndex: 1, durChapterTitle: '第2章'),
+        candidate,
+        toc: other,
+      );
+      expect(prepared.migratedBook.author, candidate.author);
+      expect(prepared.chapters, hasLength(3));
+    });
+
+    test('重新抓到的詳情仍是另一位作者，保留原書也不抓正文', () async {
+      final sites = _SitesBookSourceService(
+        {'new-origin': _titles(10)},
+        detailed: {'new-origin': ('測試書', '另一位')},
+      );
+      final service = SourceSwitchService(
+        service: sites,
+        sourceDao: db.bookSourceDao,
+      );
+      await expectLater(
+        service.prepareSwitch(_currentBook(), _candidate('new-origin')),
+        _switchFails('目錄與選取的書籍不符'),
+      );
+      expect(sites.contentFetched, isEmpty);
+    });
+
     test('換源清單抓好的目錄交進來就不再抓一次', () async {
       final candidate = _candidate('new-origin');
       final sourceService = _FakeBookSourceService(

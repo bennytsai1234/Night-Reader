@@ -192,7 +192,7 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
     _loadingTocs.clear();
     allResults = _sortResults([
       for (final result in cachedResults)
-        if (_tocs.containsKey(_resultKey(result))) result,
+        if (_tocs.containsKey(sourceCandidateKey(result))) result,
     ]);
     _rebuildFilteredResults();
 
@@ -219,7 +219,7 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
     try {
       final cachedTasks = [
         for (final result in cachedResults)
-          if (!_tocs.containsKey(_resultKey(result)))
+          if (!_tocs.containsKey(sourceCandidateKey(result)))
             () async {
               final source = sourcesByUrl[result.origin]!;
               if (!await _loadToc(result, source, searchId, tocPool)) return;
@@ -417,7 +417,7 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
   /// 換不過去（兩本各有自己的進度，[SourceSwitchService.commitSwitch] 擋
   /// 下），清單上標出來。書架照最近一輪還有效的搜尋讀的。
   bool isOnShelf(SearchBook result) {
-    final url = _tocs[_resultKey(result)]?.bookUrl ?? result.bookUrl;
+    final url = _tocs[sourceCandidateKey(result)]?.bookUrl ?? result.bookUrl;
     return url != book.bookUrl && _shelfUrls.contains(url);
   }
 
@@ -450,9 +450,9 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
   }
 
   void _addResults(List<SearchBook> results) {
-    final merged = <String, SearchBook>{
-      for (final result in allResults) _resultKey(result): result,
-      for (final result in results) _resultKey(result): result,
+    final merged = <SourceCandidateKey, SearchBook>{
+      for (final result in allResults) sourceCandidateKey(result): result,
+      for (final result in results) sourceCandidateKey(result): result,
     };
     allResults = _sortResults(merged.values.toList());
     _resultsChanged = true;
@@ -464,19 +464,21 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
   /// 留著的目錄總共超過 [_maxKeptChapters] 章時只記章數（同 Legado
   /// 換源的上限），選它換源時再抓一次。換分組、切換校驗作者時沿用，按
   /// 「重新搜尋」時清掉（[refreshSearch]）。
-  final Map<String, ({int count, String bookUrl, SourceToc? toc})> _tocs = {};
+  final Map<SourceCandidateKey, ({int count, String bookUrl, SourceToc? toc})>
+  _tocs = {};
   int _keptChapters = 0;
   static const int _maxKeptChapters = 30000;
 
   /// 這次搜尋正在抓或抓過的目錄：同一本（快取與這次搜到的）只抓一次，
   /// 抓不到的這一輪也不重抓；按「重新搜尋」、換分組、切換校驗作者時清掉。
-  final Map<String, Future<bool>> _loadingTocs = {};
+  final Map<SourceCandidateKey, Future<bool>> _loadingTocs = {};
 
   /// [result] 的目錄有幾章；還沒抓到是 null。
-  int? chapterCountOf(SearchBook result) => _tocs[_resultKey(result)]?.count;
+  int? chapterCountOf(SearchBook result) =>
+      _tocs[sourceCandidateKey(result)]?.count;
 
   /// [result] 抓好的詳情與目錄，換源時交給 [SourceSwitchService.prepareSwitch]。
-  SourceToc? tocOf(SearchBook result) => _tocs[_resultKey(result)]?.toc;
+  SourceToc? tocOf(SearchBook result) => _tocs[sourceCandidateKey(result)]?.toc;
 
   /// 抓 [result] 的詳情與目錄（[pool] 排隊）；抓到了傳回 true。要整份
   /// 目錄：哪一頁抓不到就算這本抓不到，章數才不會少算。
@@ -486,7 +488,7 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
     int searchId,
     Pool pool,
   ) {
-    final key = _resultKey(result);
+    final key = sourceCandidateKey(result);
     if (_tocs.containsKey(key)) return Future.value(true);
     return _loadingTocs.putIfAbsent(
       key,
@@ -545,8 +547,6 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
     }
     _activeSearchTokens.clear();
   }
-
-  String _resultKey(SearchBook result) => '${result.origin}\n${result.bookUrl}';
 
   void _rebuildFilteredResults() {
     final candidates = excludeFarWordCount

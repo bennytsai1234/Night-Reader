@@ -10,6 +10,7 @@ import 'package:night_reader/core/database/dao/read_book_print_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/utils/app_event_bus.dart';
+import 'package:night_reader/core/engine/web_book/book_list_entry.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -71,10 +72,48 @@ bool _sameAutomaticBook(
       parsed: parsed,
     );
 
+/// 書單可能把整頁網址填在每一本書上，詳情規則也能改寫網址。
+/// 保留點選前的書名與作者，讓目錄、進行中的請求及選取列認同一筆結果。
+typedef SourceCandidateKey = ({
+  String origin,
+  String url,
+  String name,
+  String author,
+  bool missingLink,
+});
+
+SourceCandidateKey sourceCandidateKey(SearchBook hit) => (
+  origin: hit.origin,
+  url: hit.bookUrl.trim(),
+  name: hit.name,
+  author: hit.author ?? '',
+  missingLink: BookListEntry.missing(hit),
+);
+
+bool _matchesChoice(Book book, SearchBook hit) =>
+    book.origin == hit.origin &&
+    isSameBookAfterDetails(
+      book.name,
+      book.author,
+      hit.name,
+      // 書單缺作者時容許詳情補上，沒有勾校驗作者時仍要用選中的那本。
+      (hit.author ?? '').trim().isEmpty ? book.author : hit.author,
+      parsed: book.detailIdentity,
+    );
+
 /// 新書源上這本書的詳情與目錄（[loadSourceToc]）：換源清單抓來寫章數，
 /// 選它換源時交給 [SourceSwitchService.prepareSwitch]，不用再抓一次。
 class SourceToc {
-  const SourceToc(this.book, this.chapters);
+  const SourceToc(this.book, this.chapters) : _request = null;
+  const SourceToc._loaded(this.book, this.chapters, this._request);
+
+  final SourceCandidateKey? _request;
+
+  bool matches(SearchBook hit) =>
+      (_request == null
+          ? !BookListEntry.missing(hit) && book.bookUrl == hit.bookUrl
+          : _request == sourceCandidateKey(hit)) &&
+      _matchesChoice(book, hit);
 
   /// 照詳情頁補好的書。
   final Book book;
@@ -93,6 +132,7 @@ Future<SourceToc> loadSourceToc(
   required bool requireComplete,
   CancelToken? cancelToken,
 }) async {
+  final request = sourceCandidateKey(candidate);
   final book = await service.getBookInfo(
     source,
     candidate.toBook(),
@@ -107,7 +147,11 @@ Future<SourceToc> loadSourceToc(
   if (chapters.isEmpty) {
     throw SourceException('新來源沒有可用目錄', sourceUrl: candidate.origin);
   }
-  return SourceToc(book, chapters);
+  final result = SourceToc._loaded(book, chapters, request);
+  if (source.bookSourceUrl != candidate.origin || !result.matches(candidate)) {
+    throw SourceException('目錄與選取的書籍不符', sourceUrl: request.origin);
+  }
+  return result;
 }
 
 class PreparedSourceSwitch {
@@ -453,8 +497,7 @@ class SourceSwitchService {
     return (book: book, index: index);
   }
 
-  /// 換到 [candidate]。[toc] 是換源清單已經抓好的它的詳情與目錄，給了就
-  /// 不再抓一次。
+  /// 換到 [candidate]。清單已抓好的 [toc] 與這一筆相符才沿用。
   Future<PreparedSourceSwitch> prepareSwitch(
     Book currentBook,
     SearchBook candidate, {
@@ -473,11 +516,15 @@ class SourceSwitchService {
       toc: toc,
     );
     final target = aligned.migratedBook.bookUrl;
-    return _validate(
+    final prepared = await _validate(
       aligned,
       from: from,
       to: target == to.url ? to : await books.revisionOf(target),
     );
+    if (!_matchesChoice(prepared.migratedBook, candidate)) {
+      throw SourceException('正文與選取的書籍不符', sourceUrl: candidate.origin);
+    }
+    return prepared;
   }
 
   /// 換源的前一半：新書源的詳情與目錄，進度照章名對到新目錄
@@ -499,7 +546,10 @@ class SourceSwitchService {
       chapterIndex: targetChapterIndex ?? currentBook.chapterIndex,
       durChapterTitle: targetChapterTitle ?? currentBook.durChapterTitle,
     );
-    final SourceToc(book: hydratedBook, chapters: fetched) = toc == null
+    final SourceToc(
+      book: hydratedBook,
+      chapters: fetched,
+    ) = toc == null || !toc.matches(candidate)
         ? await loadSourceToc(
             _service,
             source,
