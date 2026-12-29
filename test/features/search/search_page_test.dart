@@ -471,9 +471,12 @@ void main() {
       final rebuilt = <Widget>[];
       final header = <Widget>[];
       final previous = debugOnRebuildDirtyWidget;
-      debugOnRebuildDirtyWidget = (element, builtOnce) {
-        // 只看已經存在的元件重建；新加入的列第一次建不算。
-        if (!builtOnce) return;
+      // 只看已經存在的元件重建；新加入的列第一次建不算。
+      final built = tester.allElements.toSet();
+      debugOnRebuildDirtyWidget = (element, _) {
+        if (built.add(element)) return;
+        // Selector 每次通知都會重新比對一次，值沒變時底下不重建。
+        if (element.widget is Selector0) return;
         rebuilt.add(element.widget);
         if (inAppBar(element)) header.add(element.widget);
       };

@@ -21,7 +21,7 @@ import 'package:night_reader/core/chinese/ui_language.dart';
 typedef _CapsuleState = ({
   BookSourceKind kind,
   List<BookSourceKind> kinds,
-  Map<BookSourceKind, int> kindCounts,
+  bool noKinds,
   String scope,
   bool precision,
   bool unfinished,
@@ -154,7 +154,7 @@ class SearchAppBar extends StatelessWidget implements PreferredSizeWidget {
   static _CapsuleState _capsuleStateOf(SearchProvider provider) => (
     kind: provider.kind,
     kinds: provider.kinds,
-    kindCounts: provider.kindCounts,
+    noKinds: provider.kindCounts.isEmpty,
     scope: provider.searchScope.toString(),
     precision: provider.precisionSearch,
     unfinished: provider.stage.unfinished,
@@ -163,7 +163,7 @@ class SearchAppBar extends StatelessWidget implements PreferredSizeWidget {
   static bool _sameCapsules(_CapsuleState before, _CapsuleState after) =>
       before.kind == after.kind &&
       listEquals(before.kinds, after.kinds) &&
-      mapEquals(before.kindCounts, after.kindCounts) &&
+      before.noKinds == after.noKinds &&
       before.scope == after.scope &&
       before.precision == after.precision &&
       before.unfinished == after.unfinished;
