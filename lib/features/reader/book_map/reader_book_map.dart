@@ -1078,8 +1078,10 @@ class _ReaderBookMapState extends State<ReaderBookMap>
     final scene = _scene;
     if (!mounted || scene == null) return;
     final moving = _pinching || _gesture != null || _flying.isAnimating;
+    // 地圖補的是當下就看得到的形狀，沒有「前面排好的還夠」，動的時候一律用到上限。
     final budget = _governor.frameBudgetMicros(
       moving ? PumpState.ballistic : PumpState.idle,
+      urgent: moving,
     );
     final watch = Stopwatch()..start();
     while (scene.prepare() && watch.elapsedMicroseconds < budget) {}
