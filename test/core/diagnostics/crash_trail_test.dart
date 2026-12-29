@@ -215,6 +215,23 @@ void main() {
     expect(text, isNot(contains('又一段')));
   });
 
+  test(
+    'what an older version stored is read back without the written values',
+    () async {
+      File('${directory.path}/${CrashTrail.fileName}').writeAsStringSync(
+        'session 1000\n--- 最近的錯誤 ---\n'
+        '12:00:00 存不進去: Causing statement: UPDATE "a" SET "x" = ?, '
+        'parameters: 合成草稿 ← #0 save\n12:00:01 接著的錯誤\n',
+      );
+      await CrashTrail.start(directory);
+
+      final text = CrashTrail.previous!.text;
+      expect(text, contains('UPDATE "a"'));
+      expect(text, contains('12:00:01 接著的錯誤'));
+      expect(text, isNot(contains('合成草稿')));
+    },
+  );
+
   test('the next start reads back when the last session began, in '
       'milliseconds', () async {
     await CrashTrail.start(directory);

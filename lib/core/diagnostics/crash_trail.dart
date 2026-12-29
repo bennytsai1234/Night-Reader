@@ -249,8 +249,11 @@ abstract final class CrashTrail {
       .replaceAllMapped(_secretParameter, (m) => '${m[1]}***')
       .replaceAllMapped(_secretHeader, (m) => '${m[1]}${m[2]}***');
 
-  static final RegExp _writtenValues = RegExp(
-    r'(Causing statement[^:]*: [\s\S]*?, parameters: )[\s\S]*',
+  static const String _writtenStart =
+      r'(Causing statement[^:]*: [\s\S]*?, parameters: )';
+  static final RegExp _writtenValues = RegExp('$_writtenStart[\\s\\S]*');
+  static final RegExp _storedWrittenValues = RegExp(
+    _writtenStart + r'[\s\S]*?(?=\n(?:=== |--- |\d\d:\d\d:\d\d )|$)',
   );
 
   /// 資料庫的錯誤文字會附上這次要寫的值。值裡什麼字都可能有，認不出在哪裡
@@ -258,13 +261,18 @@ abstract final class CrashTrail {
   static String withoutWrittenValues(String text) =>
       text.replaceFirstMapped(_writtenValues, (m) => '${m[1]}（不記內容）');
 
+  /// 存下的整份日誌：以前的版本寫過要寫的值，讀出時每一處各自去掉，留到下一
+  /// 段標頭或下一則紀錄（開頭有時間）為止。
+  static String withoutStoredValues(String text) =>
+      text.replaceAllMapped(_storedWrittenValues, (m) => '${m[1]}（不記內容）');
+
   static const String _sessionTag = 'session ';
 
   static ({int start, String text})? _parse(String content) {
     final newline = content.indexOf('\n');
     if (newline < 0 || !content.startsWith(_sessionTag)) return null;
     final start = int.tryParse(content.substring(_sessionTag.length, newline));
-    final text = content.substring(newline + 1).trim();
+    final text = withoutStoredValues(content.substring(newline + 1).trim());
     if (start == null || !_hasEntries(text)) return null;
     return (start: start, text: text);
   }

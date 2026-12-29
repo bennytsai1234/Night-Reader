@@ -6,6 +6,7 @@ import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/cache_dao.dart';
 import 'package:night_reader/core/database/dao/cookie_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/cache.dart';
 import 'package:night_reader/core/models/cookie.dart';
 import 'package:night_reader/core/models/source/source_cache_keys.dart';
@@ -172,7 +173,7 @@ abstract final class LoginDataBackup {
     try {
       return jsonDecode(raw);
     } on FormatException catch (error) {
-      AppLog.w('備份略過讀不懂的 Cookie 檔 $name: $error');
+      AppLog.w('備份略過讀不懂的 Cookie 檔 $name: ${loggableError(error)}');
       return null;
     }
   }
@@ -195,7 +196,7 @@ abstract final class LoginDataBackup {
       };
     } on Object catch (error) {
       // 型別不對、Cookie 寫法壞掉（FormatException、HttpException）。
-      AppLog.w('備份略過讀不懂的 Cookie 檔 $name: $error');
+      AppLog.w('備份略過讀不懂的 Cookie 檔 $name: ${loggableError(error)}');
       return null;
     }
   }
