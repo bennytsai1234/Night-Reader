@@ -427,6 +427,31 @@ void main() {
     );
   });
 
+  test('整份錯誤與串流出錯都先遮掉網址編碼的金鑰，再截短', () async {
+    const key = 'FAKE+VALUE/ONLY= A';
+    for (final encoded in [
+      Uri.encodeQueryComponent(key),
+      Uri.encodeComponent(key).replaceAll('%2F', '%2f'),
+    ]) {
+      final error = {
+        'error': {'message': '${'x' * 105} $encoded'},
+      };
+      for (final service in [
+        _Service(401, error),
+        _Stream([_event(error)]),
+      ]) {
+        await expectLater(
+          _client(service, apiKey: key).complete([const AiMessage.user('hi')]),
+          throwsA(
+            isA<AiServiceException>()
+                .having((e) => e.message, '回顯', isNot(contains('FAKE')))
+                .having((e) => e.message, '已遮', contains('«已遮蔽»')),
+          ),
+        );
+      }
+    }
+  });
+
   test('errors say what to fix, with the service message', () async {
     final service = _Service(401, {
       'error': {'message': 'Incorrect API key provided'},
@@ -518,6 +543,24 @@ void main() {
               // 60 字（第 6 句是第 5 次重複），每 token 2.5 字。
               .having((e) => e.usage?.prompt, 'prompt', 1)
               .having((e) => e.usage?.reasoning, 'reasoning', 24),
+        ),
+      );
+    });
+
+    test('服務在回覆裡回顯金鑰，失控時保留的尾段不會切出半段', () async {
+      const key = 'FAKE+VALUE/ONLY=';
+      final service = _Stream([
+        _delta(content: '${'x' * 1000}${Uri.encodeComponent(key)}${'y' * 990}'),
+      ]);
+      await expectLater(
+        _client(
+          service,
+          apiKey: key,
+        ).complete([const AiMessage.user('hi')], limits: limits),
+        throwsA(
+          isA<AiRunaway>()
+              .having((e) => e.tail, '尾段', isNot(contains('ONLY')))
+              .having((e) => e.tail, '已遮', contains('«已遮蔽»')),
         ),
       );
     });

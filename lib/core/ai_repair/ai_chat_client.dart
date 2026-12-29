@@ -512,6 +512,7 @@ class AiChatClient {
     final reader = _StreamReader(
       bounds,
       wire: wire,
+      apiKey: service.apiKey,
       promptChars: messages.fold(
         0,
         (sum, m) =>
@@ -654,7 +655,10 @@ class AiChatClient {
         );
       }
       if (reader.declined case final message?) {
-        throw AiServiceException(message, usage: reader.estimate);
+        throw AiServiceException(
+          _withoutKey(message, service.apiKey),
+          usage: reader.estimate,
+        );
       }
       // 沒收到結束就斷的，工具呼叫與要送回的項目都可能不完整，同連線中斷
       // （程式審查）。
@@ -960,8 +964,20 @@ class AiChatClient {
 
   /// 服務的錯誤訊息有時把收到的金鑰原樣回顯（「Incorrect API key provided:
   /// sk-…」）：錯誤離開這裡之前換掉，畫面、紀錄與結果都看不到。
-  static String _withoutKey(String text, String key) =>
-      key.isEmpty ? text : text.replaceAll(key, aiRepairRedacted);
+  static String _withoutKey(String text, String key) {
+    if (key.isEmpty) return text;
+    final hidden = hideSecrets(text, {key});
+    if (!hidden.contains('%')) return hidden;
+    // 只統一網址跳脫碼的大小寫，金鑰本身仍要逐字相同。空格可能是 + 或 %20。
+    final normalized = hidden.replaceAllMapped(
+      RegExp(r'%[0-9a-fA-F]{2}'),
+      (match) => match[0]!.toUpperCase(),
+    );
+    final safe = normalized
+        .replaceAll(Uri.encodeQueryComponent(key), aiRepairRedacted)
+        .replaceAll(Uri.encodeComponent(key), aiRepairRedacted);
+    return safe == normalized ? hidden : safe;
+  }
 
   static String _failure(int status, Object? data, String key) {
     final detail = switch (data) {
@@ -1054,10 +1070,16 @@ final class _Call {
 /// [wire] 是 `responses` 與 Claude `messages` 時讀它們的事件（每筆資料帶
 /// `type`），否則是 `chat/completions` 的片段。
 final class _StreamReader implements Sink<String> {
-  _StreamReader(this.limits, {required this.wire, required this.promptChars});
+  _StreamReader(
+    this.limits, {
+    required this.wire,
+    required this.apiKey,
+    required this.promptChars,
+  });
 
   final AiCallLimits limits;
   final AiWire wire;
+  final String apiKey;
 
   /// 送出的對話共幾字，估用量用（[estimate]）。
   final int promptChars;
@@ -1122,8 +1144,11 @@ final class _StreamReader implements Sink<String> {
   /// 思考、回覆與工具呼叫各自的最後 1,000 字，分開標出來：看得出失控出在
   /// 哪一段。
   String get tail {
-    String last(String text) =>
-        text.length <= 1000 ? text : text.substring(text.length - 1000);
+    String last(String text) {
+      final safe = AiChatClient._withoutKey(text, apiKey);
+      return safe.length <= 1000 ? safe : safe.substring(safe.length - 1000);
+    }
+
     final calls = [for (final call in _calls) '${call.name} ${call.arguments}']
         .join('\n');
     return [
