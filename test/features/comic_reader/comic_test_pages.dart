@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/comic/comic_chapter_files.dart';
 import 'package:night_reader/features/comic_reader/comic_page_source.dart';
@@ -102,11 +103,22 @@ class FakeComicSource implements ComicPageSource {
   final Map<(int, int), Completer<void>> pageGates = {};
 
   final List<int> requestedChapters = [];
+
+  /// 抓到一半被取消的那幾話，照話的順序。
+  List<int> get cancelledChapters => [
+    for (final MapEntry(key: chapter, value: token) in _listTokens.entries)
+      if (token.isCancelled) chapter,
+  ]..sort();
+  final Map<int, CancelToken> _listTokens = {};
   final Map<int, Uint8List> _images = {};
 
   @override
-  Future<List<ComicPage>> pagesOf(int chapterIndex) async {
+  Future<List<ComicPage>> pagesOf(
+    int chapterIndex, {
+    CancelToken? cancelToken,
+  }) async {
     requestedChapters.add(chapterIndex);
+    if (cancelToken != null) _listTokens[chapterIndex] = cancelToken;
     await chapterGates[chapterIndex]?.future;
     if (failingChapters.contains(chapterIndex)) {
       throw StateError('第 $chapterIndex 話抓不到');
@@ -126,6 +138,7 @@ class FakeComicSource implements ComicPageSource {
     int chapterIndex,
     ComicPage page, {
     bool refresh = false,
+    CancelToken? cancelToken,
   }) async {
     final index = int.parse(page.name.split('-').last.split('.').first);
     await pageGates[(chapterIndex, index)]?.future;

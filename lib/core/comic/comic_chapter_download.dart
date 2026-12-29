@@ -102,6 +102,24 @@ abstract final class ComicChapterDownload {
     return null;
   }
 
+  /// 暫存資料夾裡已經抓到的每一張：第幾張（從 0 起）對到檔案。要看整話時用
+  /// 它，只讀一次資料夾；一張一張問 [pageFileIn] 會每張都把資料夾讀一遍。
+  static Map<int, File> pageFilesIn(Directory dir) {
+    final files = <int, File>{};
+    if (!dir.existsSync()) return files;
+    for (final entity in dir.listSync(followLinks: false)) {
+      final name = p.basename(entity.path);
+      if (entity is! File || name.endsWith(BookChapterFiles.partialSuffix)) {
+        continue;
+      }
+      final index = (int.tryParse(name.split('.').first) ?? 0) - 1;
+      if (index >= 0 && name.startsWith(pageFileName(index, '.'))) {
+        files.putIfAbsent(index, () => entity);
+      }
+    }
+    return files;
+  }
+
   /// 這一話依序的圖片網址：暫存資料夾記著就用，否則照書源抓正文；
   /// 閱讀與下載共用這份清單。閱讀時由 [opened] 確認還是原來的書。
   static Future<List<String>> pageUrls(
@@ -205,13 +223,16 @@ abstract final class ComicChapterDownload {
 
   /// 暫存資料夾 [dir] 裡前 [count] 張已經抓到的圖的寬高；還沒抓到是 null。
   /// 只讀檔案，可以在任何 isolate 跑。
-  static List<({int width, int height})?> sizesIn(String dir, int count) => [
-    for (var i = 0; i < count; i++)
-      switch (pageFileIn(Directory(dir), i)) {
-        final File file => ImageSize.ofFile(file.path),
-        null => null,
-      },
-  ];
+  static List<({int width, int height})?> sizesIn(String dir, int count) {
+    final files = pageFilesIn(Directory(dir));
+    return [
+      for (var i = 0; i < count; i++)
+        switch (files[i]) {
+          final File file => ImageSize.ofFile(file.path),
+          null => null,
+        },
+    ];
+  }
 
   /// 抓齊這一話還沒抓到的圖，打包成 CBZ。已經是 CBZ 就不動。抓不到的圖
   /// 讓整話失敗（下載照重試規則再試），已抓到的留在暫存資料夾。
@@ -258,9 +279,10 @@ abstract final class ComicChapterDownload {
     Directory dir,
     int count,
   ) => BookChapterFiles.save(book, chapter, cbzExtension, (partial) async {
+    final files = pageFilesIn(dir);
     final pages = <(File, String)>[];
     for (var i = 0; i < count; i++) {
-      final file = pageFileIn(dir, i);
+      final file = files[i];
       if (file == null) throw StateError('第 ${i + 1} 張還沒抓到');
       pages.add((file, p.basename(file.path)));
     }

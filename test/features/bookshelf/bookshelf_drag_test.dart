@@ -20,6 +20,7 @@ import 'package:night_reader/shared/navigation/app_route_observer.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
+import 'package:night_reader/shared/widgets/book/book_cover_widget.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -587,6 +588,25 @@ void main() {
     await tester.pumpAndSettle();
     expect(shelf(), urls([1, 3, 2, 4, 5, 6]));
   });
+
+  for (final grid in [false, true]) {
+    // 封面元件留著，舊封面才能畫到新書源的那一張好為止。
+    testWidgets('同網址換書源時留著書卡，網格 $grid', (tester) async {
+      await pumpShelf(tester, grid: grid);
+      Element cover() => tester.element(
+        find.descendant(
+          of: find.byKey(const ValueKey('u3')),
+          matching: find.byType(BookCoverWidget),
+        ),
+      );
+      final before = cover();
+      dao.shelf[2].origin = 'another';
+      await provider.loadBooks();
+      await tester.pumpAndSettle();
+      expect(provider.books[2].origin, 'another');
+      expect(cover(), same(before));
+    });
+  }
 
   testWidgets('拖動途中不重建書架', (tester) async {
     await pumpShelf(tester, grid: true);

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/comic/comic_chapter_files.dart';
@@ -99,7 +100,10 @@ class _LockedSource extends FakeComicSource {
   bool locked = true;
 
   @override
-  Future<List<ComicPage>> pagesOf(int chapterIndex) async {
+  Future<List<ComicPage>> pagesOf(
+    int chapterIndex, {
+    CancelToken? cancelToken,
+  }) async {
     if (locked) {
       requestedChapters.add(chapterIndex);
       throw LoginCheckException('第 $chapterIndex 話需要登入才看得到');
@@ -277,6 +281,39 @@ void main() {
     await tester.drag(find.byType(ComicStripView), const Offset(0, -1200));
     await _settle(tester);
     expect(harness.last.chapterIndex, 2);
+  });
+
+  testWidgets('開書、跳章時畫面上的圖讀完，才向書源要前後幾話的圖片清單', (tester) async {
+    final source = FakeComicSource(knownSizes: false)
+      ..pageGates[(10, 0)] = Completer<void>()
+      ..pageGates[(20, 0)] = Completer<void>();
+    final harness = _Harness(source, chapter: 10, chapters: 30);
+    await harness.pump(tester);
+    expect(source.requestedChapters, [10]);
+    source.pageGates[(10, 0)]!.complete();
+    await _settle(tester);
+    expect(source.requestedChapters, [10, 11, 9, 12, 8]);
+
+    source.requestedChapters.clear();
+    harness.model.jumpTo(20);
+    await _settle(tester);
+    expect(source.requestedChapters, [20]);
+    source.pageGates[(20, 0)]!.complete();
+    await _settle(tester);
+    expect(source.requestedChapters, [20, 21, 19, 22, 18]);
+  });
+
+  testWidgets('第一張圖一直讀不出來，讀者動手捲了就照樣接上下一話', (tester) async {
+    final source = FakeComicSource(knownSizes: false)
+      ..pageGates[(1, 0)] = Completer<void>();
+    final harness = _Harness(source, chapter: 1);
+    await harness.pump(tester);
+    expect(source.requestedChapters, [1]);
+    await tester.drag(find.byType(ComicStripView), const Offset(0, -80));
+    await _settle(tester);
+    expect(source.requestedChapters, containsAll([0, 2, 3]));
+    source.pageGates[(1, 0)]!.complete();
+    await _settle(tester);
   });
 
   testWidgets('第一話上面寫已達盡頭，往上捲到也不會再要上一話', (tester) async {
