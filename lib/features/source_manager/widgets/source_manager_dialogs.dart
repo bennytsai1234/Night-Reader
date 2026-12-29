@@ -40,11 +40,21 @@ class SourceManagerDialogs {
         animation: Listenable.merge([provider.checkService, provider]),
         builder: (sheetContext, _) {
           final service = provider.checkService;
-          final logs = service.logs;
           final chrome = AppChrome.of(sheetContext);
           final phase = provider.sourceCheckPhase;
           final settlingText = sourceCheckSettlingText(phase);
           final paused = phase == null ? provider.pausedCheck.plan : null;
+          final logs = paused == null
+              ? service.logs
+              : service.stoppedLogs(paused.entries, paused.urls.length);
+          final byKind = [
+            for (final (:kind, :total, :healthy)
+                in (paused == null
+                        ? service.lastReport
+                        : SourceCheckReport(paused.entries))
+                    .byKind)
+              '${kind.sourceLabel} $total 個：可用 $healthy / 異常 ${total - healthy}',
+          ];
           final progress = '進度 ${service.currentCount}/${service.totalCount}';
           final Widget? trailing = phase != null || paused != null
               ? GlassTextButton(
@@ -78,12 +88,14 @@ class SourceManagerDialogs {
                         : '已完成',
                     // 還沒停好、暫停中時，服務的那一句是上一步的（正在校驗哪
                     // 一個、已結束的摘要），對不上標題。
-                    subtitle: settlingText != null
-                        ? progress
-                        : paused != null || service.statusMsg.isEmpty
-                        ? null
-                        : service.statusMsg,
-                    maxSubtitleLines: 3,
+                    subtitle: [
+                      if (settlingText != null)
+                        progress
+                      else if (paused == null && service.statusMsg.isNotEmpty)
+                        service.statusMsg,
+                      ...byKind,
+                    ].join('\n'),
+                    maxSubtitleLines: 3 + byKind.length * 2,
                     showChevron: false,
                   ),
                   GroupedRow(
@@ -124,7 +136,7 @@ class SourceManagerDialogs {
                             itemBuilder: (context, index) {
                               final entry = logs[index];
                               return SelectableText(
-                                '${entry.formattedTime} ${entry.message}',
+                                entry.line,
                                 style: AppTextStyles.labelSm.copyWith(
                                   fontFamily: 'monospace',
                                   height: 1.45,
