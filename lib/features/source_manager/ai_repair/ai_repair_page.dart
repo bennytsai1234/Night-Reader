@@ -22,6 +22,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../source_share.dart';
 import 'ai_repair_settings_page.dart';
+import 'ai_run_steps.dart';
 import 'repair_runs.dart';
 import 'source_repair_page.dart';
 
@@ -319,6 +320,12 @@ class _AiRepairPageState extends State<AiRepairPage>
       listenable: _session,
       builder: (context, _) {
         final job = _session.job;
+        final showStages = !_clipboard || job.steps.isNotEmpty;
+        final history = aiStepsHistory(
+          context,
+          steps: _history(job),
+          expansion: _expansion,
+        );
         final service = _session.service;
         final sentTo = service == null
             ? null
@@ -357,12 +364,13 @@ class _AiRepairPageState extends State<AiRepairPage>
                 ),
               ],
             ),
-            body: GroupedListView(
-              children: [
-                if (!_clipboard || job.steps.isNotEmpty) ...[
+            body: AiRunList(
+              stage: job.outcome != null,
+              fixed: [
+                if (showStages)
                   GroupedSection(
                     children: [
-                      ..._stageRows(context, job),
+                      AiRunSteps(_stages(job)),
                       if (run?.isPaused ?? false)
                         GroupedRow(
                           leading: aiInfoIcon(
@@ -383,11 +391,10 @@ class _AiRepairPageState extends State<AiRepairPage>
                         ),
                     ],
                   ),
-                  ?aiStepsHistory(
-                    context,
-                    steps: _history(job),
-                    expansion: _expansion,
-                  ),
+                if (showStages) AiRunList.history(context, history),
+              ],
+              sections: [
+                if (showStages) ...[
                   if (job.awaitingPaste)
                     GroupedSection(
                       children: [
@@ -470,21 +477,16 @@ class _AiRepairPageState extends State<AiRepairPage>
   }
 
   /// 卡片上的段：用 AI 服務時固定四段（校驗原本的書源、抓網頁、AI 修改規則、
-  /// 校驗修好的書源），還沒輪到的畫空心圓；剪貼簿照做過的步一步一列。
-  List<Widget> _stageRows(BuildContext context, AiRepairJob job) {
-    GroupedRow row(AiRepairStepState state, String title, String? detail) =>
-        GroupedRow(
-          leading: aiRepairStepIcon(context, state),
-          title: title,
-          subtitle: detail,
-          showChevron: false,
-        );
+  /// 校驗修好的書源），還沒輪到的畫小圓點；剪貼簿照做過的步一步一列。
+  List<AiRunStep> _stages(AiRepairJob job) {
+    AiRunStep row(AiRepairStepState state, String title, String? detail) =>
+        (state: state, title: title, detail: detail);
     if (_clipboard) {
       return [
         for (final step in job.steps) row(step.state, step.title, step.detail),
       ];
     }
-    GroupedRow stage(String title) {
+    AiRunStep stage(String title) {
       final step = job.steps.where((step) => step.title == title).lastOrNull;
       return step == null
           ? row(AiRepairStepState.waiting, title, null)

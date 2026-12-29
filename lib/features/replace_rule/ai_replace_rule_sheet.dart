@@ -307,7 +307,6 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
                 ),
               for (final (i, suggestion) in result.suggestions.indexed)
                 aiReplaceRuleSuggestionRow(
-                  context,
                   suggestion,
                   checked: _checked.contains(i),
                   enabled: !_saving,
