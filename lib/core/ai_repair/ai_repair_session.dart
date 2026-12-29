@@ -363,14 +363,15 @@ class AiRepairSession extends ChangeNotifier {
       // 等貼回書源的，貼回校驗完才丟（[submitPaste]）。
       if (!job.awaitingPaste) await _discardDraft();
       _settle();
-      // 抓到的網頁只給這次的 AI 用；整批修復一次開幾十段，不留在記憶體。
-      // 開場試抓的報告也帶著整頁原文：做完了（等貼回書源的不算）一起放掉。
+      // 開場診斷與網頁原文只供這次對話使用，等貼回時也不再需要。
       _pages.clear();
+      job
+        .._firstProbe = null
+        .._checkResult = null;
       // 暫停了也不再寫這份（接著做是另開一段），紀錄放回一般的修剪。
       if (_phase == WorkPhase.paused) log.finish();
       if (job.outcome != null) {
         log.finish();
-        job._firstProbe = null;
         // 迴圈到了未收斂的門檻直接結束，那一輪的步驟還是執行中：標成沒做完，
         // 畫面不停在轉圈。
         for (final step in job.steps) {
@@ -443,6 +444,7 @@ class AiRepairSession extends ChangeNotifier {
         _phase = WorkPhase.pausing;
       case WorkPhase.ready:
         // 還沒輪到就暫停（整批暫停時）：直接停好。
+        _priorCheck = null;
         _phase = WorkPhase.paused;
       case _:
         return;
@@ -598,8 +600,9 @@ class AiRepairSession extends ChangeNotifier {
         ..note('${prompt.length} 字，全文見完整紀錄')
         ..full(prompt);
       await _copy(prompt);
+      if (_halting) return;
       _finish(_addStep(job, '已複製給 AI'), null);
-      job.awaitingPaste = true;
+      job.awaitingPaste = !_halting;
       _notify();
       return;
     }
@@ -1047,6 +1050,11 @@ class AiRepairSession extends ChangeNotifier {
 
   /// 丟掉這次修復的草稿；丟不掉只記下來，不影響修復的結果。
   Future<void> _discardDraft() async {
+    // 等貼回時仍要遮，貼回、取消、暫停或完成後不再把登入值留在歷史工作裡。
+    _draftStart = const {};
+    _noted.clear();
+    job._secrets = const {};
+    _priorCheck = null;
     try {
       await BaseSource.discardDraftVariables(_draft);
     } catch (error) {

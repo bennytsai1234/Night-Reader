@@ -21,6 +21,7 @@ import 'package:night_reader/core/network/secret_text.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/source_check/source_check_isolate.dart';
 import 'package:night_reader/core/source_check/source_checker.dart';
+import 'package:night_reader/core/utils/cache_manager.dart';
 
 import '../../support/fake_ai.dart';
 
@@ -314,6 +315,39 @@ void main() {
       everyElement(isNot(contains(secret))),
     );
     expect(s.log.summary, isNot(contains(secret)));
+  });
+
+  test('還在複製時結束，不再等貼回或留下這次的草稿', () async {
+    final copying = Completer<void>();
+    final copied = Completer<void>();
+    late String draftKey;
+    final s = AiRepairSession(
+      source: _source('https://site.example'),
+      service: null,
+      check: (source, _) async {
+        draftKey = source.variableCacheKey;
+        await source.setVariable('fake-clipboard-value');
+        return _checked(source);
+      },
+      probe: (source, _, {start}) async => _probe(source),
+      secrets: (_) async => {'fake-clipboard-value'},
+      copy: (_) async {
+        copying.complete();
+        await copied.future;
+      },
+    );
+    addTearDown(s.dispose);
+    final running = s.start();
+    await copying.future;
+    final stored = await CacheManager().get(draftKey);
+    s.stop();
+    copied.complete();
+    await running;
+    expect(s.isFinished, isTrue);
+    expect(s.job.awaitingPaste, isFalse);
+    expect(s.job.steps.last.title, isNot('已複製給 AI'));
+    expect(stored, 'fake-clipboard-value');
+    expect(await CacheManager().get(draftKey), isNull);
   });
 
   test('助手交接時，這次的描述和原本的校驗結果都會帶入修復', () async {
