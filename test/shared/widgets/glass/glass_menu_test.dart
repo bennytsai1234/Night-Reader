@@ -38,6 +38,40 @@ void main() {
     expect(await labelLeft(on: false), await labelLeft(on: true));
   });
 
+  testWidgets('長選單打開的第一格只建看得到的項目，下一格補上畫面外預留的', (tester) async {
+    await pumpOpener(
+      tester,
+      (context) => showGlassMenu<int>(
+        context: context,
+        anchor: const Rect.fromLTWH(20, 20, 40, 40),
+        entries: [
+          for (var i = 0; i < 120; i++) GlassMenuItem(value: i, label: '模型$i'),
+        ],
+      ),
+      label: '開',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
+    );
+    await tester.tap(find.text('開'));
+    await tester.pump();
+    final list = find.byType(ListView);
+    List<double> tops() => [
+      for (final row
+          in find.textContaining('模型', skipOffstage: false).evaluate())
+        (row.renderObject! as RenderBox).localToGlobal(Offset.zero).dy,
+    ];
+    final bottom = tester.getBottomLeft(list).dy;
+    final first = tops();
+    expect(first, isNotEmpty);
+    expect(first.every((top) => top < bottom), isTrue);
+    await tester.pump();
+    expect(tops().any((top) => top >= bottom), isTrue);
+
+    await tester.pumpAndSettle();
+    expect(tester.getBottomLeft(list).dy, bottom, reason: '選單的大小不變');
+    await tester.scrollUntilVisible(find.text('模型119'), 300);
+    expect(find.text('模型119').hitTestable(), findsOneWidget);
+  });
+
   testWidgets('a toggle reads as a checkbox and a plain action as a button', (
     tester,
   ) async {

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:night_reader/shared/widgets/app_scroll_behavior.dart';
 import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
@@ -361,12 +362,7 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
         tint: chrome.popupTint(0.9),
         child: Material(
           type: MaterialType.transparency,
-          child: ListView(
-            padding: EdgeInsets.zero,
-            shrinkWrap: true,
-            physics: const ReleaseFlingPhysics(parent: ClampingScrollPhysics()),
-            children: _buildEntries(context, chrome),
-          ),
+          child: _MenuList(children: _buildEntries(context, chrome)),
         ),
       ),
     );
@@ -665,4 +661,36 @@ class _MenuRevealClipper extends CustomClipper<RRect> {
       old.progress != progress ||
       old.alignment != alignment ||
       old.radius != radius;
+}
+
+/// 選單的項目。長選單打開的第一格只建看得到的，畫面外預留的下一格才建：
+/// 第一格還沒展開，工作全擠在那裡會慢一拍才跳出來。
+class _MenuList extends StatefulWidget {
+  const _MenuList({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  State<_MenuList> createState() => _MenuListState();
+}
+
+class _MenuListState extends State<_MenuList> {
+  bool _opened = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() => _opened = true);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => ListView(
+    padding: EdgeInsets.zero,
+    shrinkWrap: true,
+    physics: const ReleaseFlingPhysics(parent: ClampingScrollPhysics()),
+    scrollCacheExtent: _opened ? null : const ScrollCacheExtent.pixels(0),
+    children: widget.children,
+  );
 }
