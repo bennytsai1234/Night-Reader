@@ -326,6 +326,27 @@ void main() {
     },
   );
 
+  test('while checking again, everything settled so far is already stored, so '
+      'a check the system kills there does not redo it', () async {
+    final urls = await store(5);
+    final (:service, :started, mostAtOnceAgain: _) = serviceWith({
+      urls[0]: const [_TimedOut(), _TimedOut()],
+      urls[1]: const [_TimedOut(), _Stuck()],
+    });
+    final finished = <String>[];
+    final run = service.check(urls, onFinished: (url, _) => finished.add(url));
+    await waitUntil(() => started.length == 7 && service.currentCount == 4);
+    await waitUntil(() => finished.length == 4);
+    expect(finished.toSet(), {urls[0], urls[2], urls[3], urls[4]});
+    expect(
+      (await dao.getByUrl(urls[0]))!.hasGroupTag(timeoutSourceGroupTag),
+      isTrue,
+    );
+    service.cancel();
+    await run;
+    expect(finished, hasLength(4));
+  });
+
   test('a repair batch takes the second result: passed then is healthy, '
       'timed out again goes on to the site check', () async {
     final urls = await store(3);

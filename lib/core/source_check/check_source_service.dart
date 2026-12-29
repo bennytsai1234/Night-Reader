@@ -460,6 +460,8 @@ class CheckSourceService extends ChangeNotifier {
 
   /// [logs] 留最近幾行細部步驟。
   static const int _keptLogSteps = 400;
+
+  /// 結果湊到幾個才寫進資料庫。
   static const int _statusWriteBatchSize = 16;
   static const Duration _notifyThrottleInterval = Duration(milliseconds: 350);
   final BookSourceDao _sourceDao;
@@ -482,6 +484,10 @@ class CheckSourceService extends ChangeNotifier {
   /// 第一輪逾時、斷線的書源：第一輪全部跑完後再校驗一次，照第二次的結果。
   /// 在那之前不算校驗完，也不寫標記。
   final Set<String> _awaitingRecheck = <String>{};
+
+  /// 正在跑第二次：每個都慢，結果做完一個寫一個。湊著等的話，夜讀在這時被
+  /// 收掉，做完的接著做時又要重校。
+  bool _checkingAgain = false;
   final Map<String, SourceCheckIsolateHandle> _activeTasks =
       <String, SourceCheckIsolateHandle>{};
 
@@ -677,6 +683,7 @@ class CheckSourceService extends ChangeNotifier {
     ).toList(growable: false);
     final config = _config.normalized();
     _phase = _CheckPhase.checking;
+    _checkingAgain = false;
     CrashTrail.action('開始校驗書源（${normalizedUrls.length} 個）');
     _totalCount = doneBefore + normalizedUrls.length;
     _currentCount = doneBefore;
@@ -740,6 +747,8 @@ class CheckSourceService extends ChangeNotifier {
       ], again: false);
       if (isChecking && _awaitingRecheck.isNotEmpty) {
         _appendLog('重新校驗 ${_awaitingRecheck.length} 個逾時或斷線的書源');
+        _checkingAgain = true;
+        await _flushPendingStatusWrites();
         await checkRound([..._awaitingRecheck], again: true);
       }
     } catch (_) {
@@ -1025,7 +1034,8 @@ class CheckSourceService extends ChangeNotifier {
       checked: source,
       typeChanged: typeChanged,
     );
-    if (_pendingStatusWrites.length >= _statusWriteBatchSize) {
+    if (_checkingAgain ||
+        _pendingStatusWrites.length >= _statusWriteBatchSize) {
       await _flushPendingStatusWrites();
     }
   }
