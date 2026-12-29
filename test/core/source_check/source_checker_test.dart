@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_js/flutter_js.dart' show JsInterruptFlag;
@@ -21,6 +22,7 @@ import 'package:night_reader/core/source_check/source_check_isolate.dart';
 import 'package:night_reader/core/source_check/source_checker.dart';
 import 'package:night_reader/core/source/source_interaction.dart';
 
+import '../../features/comic_reader/comic_test_pages.dart';
 import '../../test_helper.dart';
 
 const _readable = '這是一段足夠長的正文內容，用來確認校驗會把它當成可以閱讀的章節。';
@@ -30,14 +32,19 @@ const _readable = '這是一段足夠長的正文內容，用來確認校驗會�
 class _FakeBookSourceService extends BookSourceService {
   _FakeBookSourceService({
     this.search,
+    this.searchFor,
     this.nonsense,
+    this.explore,
     this.info,
     this.chapters,
     this.content,
   });
 
   final Future<List<SearchBook>> Function()? search;
+  final Future<List<SearchBook>> Function(String key)? searchFor;
   final Future<List<SearchBook>> Function()? nonsense;
+  final Future<List<SearchBook>> Function()? explore;
+  final List<String> exploredUrls = <String>[];
   final List<String> searchedKeys = <String>[];
   final Future<Book> Function(Book book)? info;
   final Future<List<BookChapter>> Function(Book book)? chapters;
@@ -63,6 +70,7 @@ class _FakeBookSourceService extends BookSourceService {
     }
     final search = this.search;
     if (search != null) return search();
+    if (searchFor case final searchFor?) return searchFor(key);
     return [
       SearchBook(
         bookUrl: 'https://site.example/book/1',
@@ -70,6 +78,17 @@ class _FakeBookSourceService extends BookSourceService {
         origin: source.bookSourceUrl,
       ),
     ];
+  }
+
+  @override
+  Future<List<SearchBook>> exploreBooks(
+    BookSource source,
+    String url, {
+    int? page = 1,
+    CancelToken? cancelToken,
+  }) async {
+    exploredUrls.add(url);
+    return explore?.call() ?? const <SearchBook>[];
   }
 
   @override
@@ -161,12 +180,15 @@ Future<(SourceCheckIsolateResult, BookSource)> _check(
   BookSource? source,
   bool networkUp = true,
   IsolateCheckConfig? config,
+  Future<Uint8List> Function(String url)? image,
 }) async {
   final result = await SourceChecker(
     source: source ?? _source(),
     config: config ?? _searchOnly,
     service: service,
     networkCheck: () async => networkUp,
+    fetchImage: (source, book, url, {cancelToken}) async =>
+        image == null ? stripedPng(2, 2, 0, 0) : await image(url),
   ).run();
   return (result, BookSource.fromJson(result.updatedSourceJson));
 }
@@ -1002,6 +1024,34 @@ void main() {
     });
   });
 
+  test('a request that times out by itself is retried once', () async {
+    for (final type in [
+      DioExceptionType.connectionTimeout,
+      DioExceptionType.receiveTimeout,
+    ]) {
+      for (final recovers in [true, false]) {
+        var tries = 0;
+        final (result, checked) = await _check(
+          _FakeBookSourceService(
+            info: (book) async {
+              if (++tries > 1 && recovers) return book;
+              throw DioException(
+                requestOptions: RequestOptions(path: 'https://site.example/b'),
+                type: type,
+              );
+            },
+          ),
+        );
+
+        expect(tries, 2);
+        expect(result.isHealthy, recovers, reason: result.logs.join('\n'));
+        if (!recovers) {
+          expect(checked.runtimeHealth.label, timeoutSourceGroupTag);
+        }
+      }
+    }
+  });
+
   test('a dropped connection is retried once before judging', () async {
     var attempts = 0;
     final service = _FakeBookSourceService(
@@ -1373,6 +1423,449 @@ void main() {
 
       expect(checked.groupTags, contains(contentBrokenSourceGroupTag));
       expect(checked.bookSourceType, 2);
+    });
+  });
+
+  group('a source whose keyword finds nothing', () {
+    BookSource source({String? explore = '排行::/rank'}) =>
+        _source()..exploreUrl = explore;
+    SearchBook book(String name) => SearchBook(
+      bookUrl: 'https://site.example/book/$name',
+      name: name,
+      origin: 'https://site.example',
+    );
+    Future<String> pictures(BookChapter _) async =>
+        '<img src="https://img.example/1.jpg">\n'
+        '<img src="https://img.example/2.jpg">';
+
+    test(
+      'is searched again with a title from its own discovery page',
+      () async {
+        for (final (keyword, type) in [
+          (null, SourceType.book),
+          ('書源自己寫的', SourceType.book),
+          (null, SourceType.image),
+        ]) {
+          final service = _FakeBookSourceService(
+            searchFor: (key) async => key == '站上的書' ? [book(key)] : [],
+            explore: () async => [book(' '), book('站上的書'), book('第二本')],
+            content: type == SourceType.image ? pictures : null,
+          );
+          final checking = source()
+            ..ruleSearch = SearchRule(checkKeyWord: keyword);
+          final (result, _) = await _check(service, source: checking);
+
+          expect(result.isHealthy, isTrue, reason: result.logs.join('\n'));
+          expect(service.searchedKeys, [
+            keyword ?? '我的',
+            '站上的書',
+            nonsenseKeyword,
+          ]);
+          expect(service.exploredUrls, ['/rank']);
+          expect(service.contentRequests, isNotEmpty);
+        }
+      },
+    );
+
+    test('still fails when any word brings the same books back', () async {
+      final (result, checked) = await _check(
+        _FakeBookSourceService(
+          searchFor: (key) async => key == '站上的書' ? [book('固定')] : [],
+          nonsense: () async => [book('固定')],
+          explore: () async => [book('站上的書')],
+        ),
+        source: source(),
+      );
+
+      expect(checked.runtimeHealth.category, SourceHealthCategory.searchBroken);
+      expect(result.message, contains(searchIgnoresKeywordMessage));
+      expect(result.message, contains('站上的書'));
+    });
+
+    for (final (name, exploreUrl, explore, again) in [
+      ('has no discovery page', null, null, null),
+      (
+        'has a discovery page without books',
+        '排行::/rank',
+        () async => <SearchBook>[],
+        null,
+      ),
+      (
+        'has a discovery page whose books have no title',
+        '排行::/rank',
+        () async => [book('')],
+        null,
+      ),
+      (
+        'has a discovery page that fails',
+        '排行::/rank',
+        () async => throw StateError('壞掉'),
+        null,
+      ),
+      (
+        'finds nothing by that title either',
+        '排行::/rank',
+        () async => [book('站上的書')],
+        () async => <SearchBook>[],
+      ),
+      (
+        'fails to search that title',
+        '排行::/rank',
+        () async => [book('站上的書')],
+        () async => throw StateError('壞掉'),
+      ),
+    ]) {
+      test('keeps the empty search conclusion when it $name', () async {
+        final (result, checked) = await _check(
+          _FakeBookSourceService(
+            searchFor: (key) async => key == '站上的書' ? await again!() : const [],
+            explore: explore,
+          ),
+          source: source(explore: exploreUrl),
+        );
+
+        expect(result.message, '搜尋: 搜尋結果為空 (我的)');
+        expect(result.diagnostics, hasLength(1));
+        expect(
+          checked.runtimeHealth.category,
+          SourceHealthCategory.searchBroken,
+        );
+        expect(checked.runtimeHealth.allowsReading, isTrue);
+      });
+    }
+
+    test('is not searched again when the search itself fails', () async {
+      final service = _FakeBookSourceService(
+        searchFor: (_) async => throw StateError('壞掉'),
+        explore: () async => [book('站上的書')],
+      );
+      await _check(service, source: source());
+
+      expect(service.exploredUrls, isEmpty);
+      expect(service.searchedKeys, ['我的']);
+    });
+
+    test('is not searched again when the keyword finds books', () async {
+      final service = _FakeBookSourceService(
+        explore: () async => [book('站上的書')],
+      );
+      final (result, _) = await _check(service, source: source());
+
+      expect(result.isHealthy, isTrue);
+      expect(service.exploredUrls, isEmpty);
+      expect(service.searchedKeys, ['我的', nonsenseKeyword]);
+    });
+
+    test('has its discovery page fetched only once', () async {
+      final service = _FakeBookSourceService(
+        searchFor: (key) async => key == '站上的書' ? [book(key)] : [],
+        explore: () async => [book('站上的書')],
+      );
+      final (result, _) = await _check(
+        service,
+        source: source(),
+        config: const IsolateCheckConfig(
+          keyword: '我的',
+          timeoutSeconds: 5,
+          checkSearch: true,
+          checkDiscovery: true,
+          checkInfo: true,
+          checkCategory: true,
+          checkContent: true,
+        ),
+      );
+
+      expect(result.isHealthy, isTrue, reason: result.logs.join('\n'));
+      expect(service.exploredUrls, ['/rank']);
+    });
+  });
+
+  group('a picture of the first chapter is really opened', () {
+    const first = 'https://img.example/1.jpg';
+    const second = 'https://img.example/2.jpg';
+    const pictures =
+        '<img src="$first">\n<img src="$second">\n'
+        '<img src="https://img.example/3.jpg">';
+    BookSource comic() => _source()..bookSourceType = SourceType.image;
+
+    Future<(SourceCheckIsolateResult, BookSource, List<String>)> open(
+      Future<Uint8List> Function(String url) image, {
+      String content = pictures,
+      BookSource? source,
+      bool networkUp = true,
+    }) async {
+      final asked = <String>[];
+      final (result, checked) = await _check(
+        _FakeBookSourceService(content: (_) async => content),
+        source: source ?? comic(),
+        networkUp: networkUp,
+        image: (url) {
+          asked.add(url);
+          return image(url);
+        },
+      );
+      return (result, checked, asked);
+    }
+
+    test('one that opens is enough', () async {
+      final (result, _, asked) = await open(
+        (_) async => stripedPng(2, 2, 0, 0),
+      );
+
+      expect(result.isHealthy, isTrue, reason: result.logs.join('\n'));
+      expect(asked, [first]);
+    });
+
+    test('a broken first one is followed by another', () async {
+      final (result, _, asked) = await open(
+        (url) async => url == first
+            ? throw FormatException('網站回的不是圖：$url')
+            : stripedPng(2, 2, 0, 0),
+      );
+
+      expect(result.isHealthy, isTrue, reason: result.logs.join('\n'));
+      expect(asked, [first, second]);
+    });
+
+    test('two broken ones mark the content broken and say why', () async {
+      final (result, checked, asked) = await open((url) async {
+        _siteAnswered(200, '第 ${url == first ? 1 : 2} 張');
+        throw FormatException('網站回的不是圖：$url');
+      });
+
+      expect(asked, [first, second]);
+      expect(result.stage, 'content');
+      expect(result.message, '正文: 第1章的圖片打不開：網站回的不是圖');
+      expect(checked.groupTags, contains(contentBrokenSourceGroupTag));
+      expect(
+        result.diagnostics.single,
+        allOf(contains('第 1 張'), contains('第 2 張')),
+      );
+    });
+
+    test('two pictures that time out are asked for once each', () async {
+      final (result, checked, asked) = await open(
+        (url) async => throw DioException(
+          requestOptions: RequestOptions(path: url),
+          type: DioExceptionType.receiveTimeout,
+        ),
+      );
+
+      expect(asked, [first, second]);
+      expect(checked.runtimeHealth.label, timeoutSourceGroupTag);
+      expect(result.message, contains('圖片打不開'));
+    });
+
+    test('a chapter with a single picture tries only that one', () async {
+      for (final content in [
+        '<img src="$first">',
+        '<img src="$first">\n<img src="$first">',
+      ]) {
+        final (result, _, asked) = await open(
+          (url) async => throw FormatException('網站回的不是圖：$url'),
+          content: content,
+        );
+        expect(result.isHealthy, isFalse);
+        expect(asked, [first]);
+      }
+    });
+
+    test('an embedded picture or its address decides nothing: the text of the '
+        'address stays out of the result', () async {
+      const embedded = 'data:image/png;base64,Y2xvdWRmbGFyZSB0aW1lb3V0';
+      final (result, checked, _) = await open(
+        (url) async => throw FormatException('網站回的不是圖：$url cloudflare timeout'),
+        content: '<img src="$embedded">',
+      );
+
+      expect(checked.groupTags, contains(contentBrokenSourceGroupTag));
+      expect(result.toMap().toString(), isNot(contains('Y2xvdWRm')));
+    });
+
+    test('a blocked site, a timeout and a phone without network keep their own '
+        'labels', () async {
+      DioException dio(Object error) => DioException(
+        requestOptions: RequestOptions(path: first),
+        error: error,
+      );
+      for (final (error, networkUp, label) in [
+        (dio(SiteBlockedException()), true, upstreamBlockedSourceGroupTag),
+        (TimeoutException('太慢'), true, timeoutSourceGroupTag),
+        (
+          dio(const SocketException('Failed host lookup: img.example')),
+          false,
+          upstreamBlockedSourceGroupTag,
+        ),
+        (
+          dio(const SocketException('Failed host lookup: img.example')),
+          true,
+          siteBrokenSourceGroupTag,
+        ),
+      ]) {
+        final (result, checked, _) = await open(
+          (_) async => throw error,
+          networkUp: networkUp,
+        );
+        expect(checked.runtimeHealth.label, label, reason: result.message);
+        expect(result.message, contains('圖片打不開'));
+      }
+    });
+
+    test('a novel that opens with a chapter of broken illustrations stays a '
+        'novel', () async {
+      for (final chapters in [12, 3]) {
+        final asked = <String>[];
+        final (result, checked) = await _check(
+          _FakeBookSourceService(
+            chapters: (_) async => [
+              for (var i = 0; i < chapters; i++)
+                BookChapter(
+                  url: 'https://site.example/c/$i',
+                  title: i == 0 ? '插圖' : '第$i章',
+                  index: i,
+                ),
+            ],
+            content: (chapter) async => chapter.title == '插圖'
+                ? pictures
+                : '　　${'${chapter.title}的夜色很深，' * 60}',
+          ),
+          source: _source(),
+          image: (url) async {
+            asked.add(url);
+            throw FormatException('網站回的不是圖：$url');
+          },
+        );
+
+        expect(asked, isEmpty);
+        expect(result.isHealthy, isTrue, reason: result.logs.join('\n'));
+        // 只抽得到開頭那一章時，類型照舊照它看起來的改（ADR 0051）。
+        if (chapters == 12) {
+          expect(checked.bookSourceType, SourceType.book);
+        }
+      }
+    });
+
+    test('a source marked as novels whose every sample is pictures is a comic '
+        'and has one opened', () async {
+      final asked = <String>[];
+      final (result, checked) = await _check(
+        _FakeBookSourceService(
+          chapters: (_) async => [
+            for (var i = 1; i <= 12; i++)
+              BookChapter(
+                url: 'https://site.example/c/$i',
+                title: '第$i章',
+                index: i - 1,
+              ),
+          ],
+          content: (_) async => pictures,
+        ),
+        source: _source(),
+        image: (url) async {
+          asked.add(url);
+          throw FormatException('網站回的不是圖：$url');
+        },
+      );
+
+      expect(asked, [first, second]);
+      expect(checked.bookSourceType, SourceType.image);
+      expect(result.message, contains('圖片打不開'));
+    });
+
+    test('novels, audiobooks and aggregates open none', () async {
+      for (final (source, content) in [
+        (_source(), _readable),
+        (_source(), '$_readable\n<img src="$first">'),
+        (
+          _source()..bookSourceType = SourceType.audio,
+          'https://a.example/1.mp3',
+        ),
+        (comic(), '　　${'夜色很深，' * 60}'),
+        (
+          comic()
+            ..ruleToc = TocRule(chapterList: '<js>book.type = 64; result</js>'),
+          pictures,
+        ),
+      ]) {
+        final (result, _, asked) = await open(
+          (_) async => throw StateError('不該抓圖'),
+          source: source,
+          content: content,
+        );
+        expect(result.isHealthy, isTrue, reason: result.logs.join('\n'));
+        expect(asked, isEmpty);
+      }
+    });
+  });
+
+  group('picture addresses without an extension', () {
+    Future<(SourceCheckIsolateResult, BookSource)> read(
+      int type,
+      String Function(BookChapter chapter) content, {
+      int chapters = 3,
+    }) => _check(
+      _FakeBookSourceService(
+        chapters: (_) async => [
+          for (var i = 1; i <= chapters; i++)
+            BookChapter(
+              url: 'https://site.example/c/$i',
+              title: '第$i章',
+              index: i - 1,
+            ),
+        ],
+        content: (chapter) async => content(chapter),
+      ),
+      source: _source()..bookSourceType = type,
+    );
+
+    test('are pictures to a comic source, as in the comic reader', () async {
+      final (result, checked) = await read(
+        SourceType.image,
+        (_) => 'https://img.example/get?id=1\nhttps://img.example/get?id=2',
+      );
+
+      expect(result.isHealthy, isTrue, reason: result.logs.join('\n'));
+      expect(checked.bookSourceType, SourceType.image);
+    });
+
+    test('that differ only after the question mark are not the same chapter '
+        'again', () async {
+      for (final pages in [1, 2]) {
+        for (final tag in [false, true]) {
+          final (result, _) = await read(SourceType.image, (chapter) {
+            final id = chapter.url.split('/').last;
+            return [
+              for (var page = 1; page <= pages; page++)
+                if ('https://img.example/a/long/way/to/get?id=$id-$page'
+                    case final url)
+                  tag ? '<img src="$url">' : url,
+            ].join('\n');
+          }, chapters: 12);
+
+          expect(result.isHealthy, isTrue, reason: result.message);
+        }
+      }
+    });
+
+    test('shown in every chapter alike are still caught', () async {
+      final (result, _) = await read(
+        SourceType.image,
+        (_) => 'https://img.example/get?id=placeholder',
+        chapters: 12,
+      );
+
+      expect(result.message, contains('同一段文字'));
+    });
+
+    test('are still not enough for a novel source', () async {
+      final (result, checked) = await read(
+        SourceType.book,
+        (_) => 'https://img.example/get?id=1\nhttps://img.example/get?id=2',
+      );
+
+      // 小說的判斷照舊：一行網址也算字，讀得到。
+      expect(checked.bookSourceType, SourceType.book);
+      expect(result.logs.join('\n'), isNot(contains('改寫書源類型')));
     });
   });
 }
