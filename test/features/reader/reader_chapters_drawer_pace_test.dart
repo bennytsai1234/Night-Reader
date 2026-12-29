@@ -84,7 +84,12 @@ void main() {
       // 準備那一格很重時停一下才滑，計時器照測試的時鐘走。
       await tester.pump(const Duration(milliseconds: 8));
       final now = rows.evaluate().length;
-      expect(now - before, lessThanOrEqualTo(2), reason: '第 $frame 格');
+      final atRest = moving && left(tester) == last;
+      expect(
+        now - before,
+        lessThanOrEqualTo(atRest ? 1 : 2),
+        reason: '第 $frame 格',
+      );
       // 空著的列也不能一口氣掛上整頁。
       final marks = mounted.evaluate().length;
       expect(marks - mountedBefore, lessThanOrEqualTo(4), reason: '第 $frame 格');
@@ -110,7 +115,7 @@ void main() {
     expect(left(tester), 0);
   }
 
-  testWidgets('每一格最多建兩列；看得到的都建好才滑出，書籤與標註停下後才建', (tester) async {
+  testWidgets('看得到的一格最多建兩列、都建好才滑出；書籤與標註停下後一格建一列', (tester) async {
     await pump(tester);
     await openAndWatch(tester, at: 100);
     // 看不到的分頁也已經建好，切過去不必再建。

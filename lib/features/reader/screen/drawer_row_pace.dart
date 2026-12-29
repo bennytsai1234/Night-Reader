@@ -4,14 +4,14 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
-/// 目錄面板打開一次，各份清單的列照什麼順序建：一格只建 [perFrame] 列
+/// 目錄面板打開一次，各份清單的列照什麼順序建：一格只建一兩列
 /// （ADR 0037 策略一、二、四）。整頁的目錄和看不到的書籤、標註擠在同一格建，
 /// 點下去會頓一下。
 ///
-/// 1. 面板還在左邊外面時，先建目錄看得到的那幾列；都好了 [ready] 完成，面板
-///    才滑出來。
+/// 1. 面板還在左邊外面時，先建目錄看得到的那幾列，一格 [visiblePerFrame]
+///    列；都好了 [ready] 完成，面板才滑出來。
 /// 2. 面板滑到位、停著（[rest]）時，建目錄看不到的列，再掛上一份份書籤、標註清單
-///    （[marks]）、建它們的列。滑出途中不建，除非捲到了還沒建的列。
+///    （[marks]）、建它們的列，一格一列。滑出途中不建，除非捲到了還沒建的列。
 ///
 /// 全部做完之後新出現的列（捲動）照平常直接建。
 class DrawerRowPace {
@@ -19,7 +19,7 @@ class DrawerRowPace {
     _schedule();
   }
 
-  static const int perFrame = 2;
+  static const int visiblePerFrame = 2;
 
   /// 目錄現在看得到第幾列到第幾列（含）；沒有列時為 null。
   final ({int first, int last})? Function() visibleRows;
@@ -91,6 +91,7 @@ class DrawerRowPace {
         row.widget.index >= window.first &&
         row.widget.index <= window.last;
     var next = _waiting.where(visible).toList();
+    var count = visiblePerFrame;
     if (next.isEmpty) {
       // 剛捲到目前這章時，那裡的列下一格才掛上。
       if (!_ready.isCompleted) {
@@ -103,6 +104,7 @@ class DrawerRowPace {
       }
       if (!_resting) return;
       next = _waiting.toList();
+      count = 1;
       if (next.isEmpty) {
         if (_marks.value < _markLists) {
           _marks.value++;
@@ -121,7 +123,7 @@ class DrawerRowPace {
           ? a.widget.list.compareTo(b.widget.list)
           : a.widget.index.compareTo(b.widget.index),
     );
-    for (final row in next.take(perFrame)) {
+    for (final row in next.take(count)) {
       _waiting.remove(row);
       row._build();
     }
