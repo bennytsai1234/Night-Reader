@@ -480,10 +480,20 @@ class AiRepairSession extends ChangeNotifier {
     _phase = WorkPhase.running;
     _notify();
     try {
-      log
-        ..section('貼回的書源')
-        ..both(text);
-      await _noting(() => _validate(job, candidate, ''));
+      await _noting(() async {
+        // 貼回的標頭可能帶了新值。紀錄寫的是原文，連試跑時會拿掉的代理也要遮。
+        if (json?['header'] case final header?) {
+          noteSecrets(
+            BaseSource.sensitiveHeaderValuesOf(
+              header is String ? header : jsonEncode(header),
+            ),
+          );
+        }
+        log
+          ..section('貼回的書源')
+          ..both(text);
+        await _validate(job, candidate, '');
+      });
     } catch (error, stack) {
       AppLog.e('AI 貼回書源出錯（${error.runtimeType}）', stackTrace: stack);
       if (!_halting) {

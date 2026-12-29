@@ -358,8 +358,10 @@ abstract class BaseSource {
 
   /// 書源標頭（JSON 物件，寬鬆寫法也算）裡不給 AI 看的值：一般標頭以外的
   /// 每個值、Cookie 的每個值與代理的帳號密碼。動態標頭與讀不懂的整段也算。
-  Iterable<String> get sensitiveHeaderValues sync* {
-    final raw = header;
+  Iterable<String> get sensitiveHeaderValues => sensitiveHeaderValuesOf(header);
+
+  /// 尚未套用的書源也可直接從原始標頭取得要遮的值。
+  static Iterable<String> sensitiveHeaderValuesOf(String? raw) sync* {
     if (raw == null || raw.trim().isEmpty) return;
     final Object? decoded;
     try {

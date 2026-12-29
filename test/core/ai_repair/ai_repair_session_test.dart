@@ -317,6 +317,43 @@ void main() {
     expect(s.log.summary, isNot(contains(secret)));
   });
 
+  test('貼回書源帶有新的 Cookie，校驗照用但摘要和完整紀錄都先遮', () async {
+    const url = 'https://paste.example';
+    const secret = 'fake-pasted-session';
+    final logs = Directory.systemTemp.createTempSync('pasted-source');
+    addTearDown(() => logs.deleteSync(recursive: true));
+    final s = session(
+      [_source(url)],
+      replies: const [],
+      clipboard: true,
+      logs: logs,
+    );
+    addTearDown(s.dispose);
+    await s.start();
+    await s.submitPaste(
+      jsonEncode({
+        'bookSourceUrl': url,
+        'header': jsonEncode({
+          'Cookie': 'a=fake-other; sid=$secret',
+          'User-Agent': 'ordinary-browser',
+          'proxy': 'http://proxy.example:8888@fake-account@fake-proxy-value',
+        }),
+        'ruleContent': {'content': 'class.txt@text'},
+      }),
+    );
+    expect(s.job.outcome, AiRepairOutcome.repaired);
+    expect(applied.single.header, contains(secret));
+    expect(applied.single.header, isNot(contains('fake-proxy-value')));
+    final full = await (await s.log.file())!.readAsString();
+    for (final output in [s.log.summary, full]) {
+      expect(output, contains('貼回的書源'));
+      expect(output, isNot(contains(secret)));
+      expect(output, isNot(contains('fake-proxy-value')));
+      expect(output, contains('ordinary-browser'));
+      expect(output, contains(hiddenSecret));
+    }
+  });
+
   test('還在複製時結束，不再等貼回或留下這次的草稿', () async {
     final copying = Completer<void>();
     final copied = Completer<void>();
