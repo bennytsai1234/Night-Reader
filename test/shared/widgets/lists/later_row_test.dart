@@ -36,4 +36,22 @@ void main() {
     await tester.pumpWidget(list(12));
     expect(shown(), hasLength(12));
   });
+
+  testWidgets('系統關閉動畫時一次建完，不讓空位一格一格補滿', (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final batch = RowBatch(first: 2, perFrame: 3)..begin();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Column(
+          children: [
+            for (var i = 0; i < 8; i++)
+              LaterRow(batch: batch, height: 20, child: Text('列$i')),
+          ],
+        ),
+      ),
+    );
+    expect(find.byType(Text), findsNWidgets(8));
+  });
 }

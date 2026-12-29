@@ -305,9 +305,7 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
     _arrivalsPrimed = true;
     _fadeUnseenRows = animate && !_provider.resultOrderHeld;
     _moves.rememberPositions();
-    if (_fadeUnseenRows && !MediaQuery.disableAnimationsOf(context)) {
-      _arriving.begin();
-    }
+    if (_fadeUnseenRows) _arriving.begin();
     var arrived = false;
     for (final book in _shownResults) {
       final key = _resultKey(book);
