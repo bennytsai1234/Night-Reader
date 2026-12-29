@@ -1417,7 +1417,11 @@ class GlassNavHeader extends StatelessWidget implements PreferredSizeWidget {
                     ),
                   ),
                   child: CustomMultiChildLayout(
-                    delegate: _HeaderRowLayout(),
+                    delegate: _HeaderRowLayout(
+                      searchInset: readable
+                          ? ReadableWidth.cardInsetOf(context).left
+                          : 0,
+                    ),
                     children: [
                       if (hasLeading)
                         LayoutId(
@@ -1495,8 +1499,14 @@ class GlassNavHeader extends StatelessWidget implements PreferredSizeWidget {
 enum _HeaderSlot { leading, title, search, trailing }
 
 /// 頁首那一行：標題置中在整個頁首（兩側的鈕太寬時讓開），搜尋框填滿兩側的鈕
-/// 之間，兩側的玻璃變寬變窄時跟著讓。
+/// 之間，但不超出底下的卡片；兩側的玻璃變寬變窄時跟著讓。
 class _HeaderRowLayout extends MultiChildLayoutDelegate {
+  _HeaderRowLayout({required this.searchInset});
+
+  /// 底下的卡片離頁首兩端多遠：平板直拿時兩側的鈕放在卡片外面的留白裡，
+  /// 搜尋框只到這裡，和卡片左右切齊。
+  final double searchInset;
+
   /// 兩側的鈕和中間的標題、搜尋框之間。
   static const double _gap = AppSpacing.md;
 
@@ -1537,16 +1547,19 @@ class _HeaderRowLayout extends MultiChildLayoutDelegate {
       );
     }
     if (hasChild(_HeaderSlot.search)) {
+      final left = math.max(start, searchInset);
+      final right = math.min(start + room, size.width - searchInset);
       layoutChild(
         _HeaderSlot.search,
-        BoxConstraints.tight(Size(room, size.height)),
+        BoxConstraints.tight(Size(math.max(0.0, right - left), size.height)),
       );
-      positionChild(_HeaderSlot.search, Offset(start, 0));
+      positionChild(_HeaderSlot.search, Offset(left, 0));
     }
   }
 
   @override
-  bool shouldRelayout(_HeaderRowLayout oldDelegate) => false;
+  bool shouldRelayout(_HeaderRowLayout oldDelegate) =>
+      oldDelegate.searchInset != searchInset;
 }
 
 /// 頁首置中的小標題（18／w600）。

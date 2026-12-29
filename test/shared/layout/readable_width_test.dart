@@ -3,9 +3,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/book_detail/widgets/book_read_capsule.dart';
 import 'package:night_reader/shared/layout/readable_width.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/lists/search_field.dart';
 
 void main() {
   const row = Key('row');
@@ -135,6 +137,135 @@ void main() {
       expect(capsule.right, size.width - left);
     });
   }
+
+  group('the search field in the header', () {
+    final controller = TextEditingController();
+    tearDownAll(controller.dispose);
+
+    Widget app({required bool selecting, bool all = false, double scale = 1}) {
+      final search = SearchField(controller: controller);
+      return MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: Builder(
+          builder: (context) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(scale)),
+            child: Builder(
+              builder: (context) => Scaffold(
+                extendBodyBehindAppBar: true,
+                appBar: selecting
+                    ? GlassNavHeader.selecting(
+                        context,
+                        search: search,
+                        allSelected: all,
+                        onSelectAll: () {},
+                        onDone: () {},
+                      )
+                    : GlassNavHeader(
+                        morph: true,
+                        search: search,
+                        leading: GlassIconButton(
+                          icon: Icons.arrow_back_ios_new_rounded,
+                          onPressed: () {},
+                        ),
+                        actions: [
+                          GlassIconButton(
+                            icon: Icons.more_horiz_rounded,
+                            onPressed: () {},
+                          ),
+                        ],
+                      ),
+                body: const GroupedListView(
+                  children: [
+                    GroupedSection(children: [SizedBox(key: row, height: 44)]),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    void useSize(WidgetTester tester, Size size) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+    }
+
+    Rect field(WidgetTester tester) => tester.getRect(find.byType(SearchField));
+    Rect button(WidgetTester tester, int index) =>
+        tester.getRect(find.byType(GlassMorph).at(index));
+
+    for (final size in const [Size(834, 1112), Size(880, 1280)]) {
+      testWidgets('lines up with the cards on a portrait tablet at $size', (
+        tester,
+      ) async {
+        useSize(tester, size);
+        for (final selecting in [false, true]) {
+          await tester.pumpWidget(app(selecting: selecting));
+          await tester.pumpAndSettle();
+          final card = tester.getRect(find.byKey(row));
+          expect(field(tester).left, card.left, reason: '多選 $selecting');
+          expect(field(tester).right, card.right, reason: '多選 $selecting');
+        }
+      });
+    }
+
+    testWidgets('gives way to select buttons wider than the margin, through '
+        'the whole transition', (tester) async {
+      useSize(tester, const Size(834, 1112));
+      const gap = AppSpacing.md;
+      await tester.pumpWidget(app(selecting: false, scale: 1.8));
+      await tester.pumpAndSettle();
+      final card = tester.getRect(find.byKey(row));
+      expect(field(tester).left, card.left);
+
+      void expectClear(String reason) {
+        final left = button(tester, 0).right + gap;
+        final right = button(tester, 1).left - gap;
+        expect(
+          field(tester).left,
+          closeTo(left > card.left ? left : card.left, 0.01),
+          reason: reason,
+        );
+        expect(
+          field(tester).right,
+          closeTo(right < card.right ? right : card.right, 0.01),
+          reason: reason,
+        );
+      }
+
+      for (final selecting in [true, false]) {
+        await tester.pumpWidget(
+          app(selecting: selecting, all: true, scale: 1.8),
+        );
+        for (var frame = 0; frame < 40; frame++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          expectClear('多選 $selecting，第 $frame 幀');
+        }
+        await tester.pumpAndSettle();
+        expectClear('多選 $selecting，停下');
+        if (selecting) {
+          expect(field(tester).left, greaterThan(card.left), reason: '真的讓位了');
+        } else {
+          expect(field(tester).left, card.left);
+        }
+      }
+    });
+
+    for (final size in const [Size(390, 844), Size(1280, 880)]) {
+      testWidgets('fills the space between the buttons at $size', (
+        tester,
+      ) async {
+        useSize(tester, size);
+        await tester.pumpWidget(app(selecting: false));
+        await tester.pumpAndSettle();
+        expect(field(tester).left, button(tester, 0).right + AppSpacing.md);
+        expect(field(tester).right, button(tester, 1).left - AppSpacing.md);
+      });
+    }
+  });
 
   testWidgets('a page that fills the screen keeps its header at the edges', (
     tester,
