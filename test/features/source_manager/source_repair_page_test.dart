@@ -139,6 +139,24 @@ void main() {
     expect(find.text('網站不在了的 1 個已刪除'), findsOneWidget);
   });
 
+  testWidgets('整批結束時保留已列出的結果，舊的操作淡出中不能再按', (tester) async {
+    final batch = _batch([('甲', RepairOutcome.aiFixed), ('乙', null)])
+      ..stage = RepairStage.repairing;
+    await _pump(tester, batch);
+    expect(find.text('修好了 · 1'), findsOneWidget);
+    expect(find.text('暫停').hitTestable(), findsOneWidget);
+    batch.stop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(find.text('修好了 · 1'), findsOneWidget);
+    expect(find.text('暫停'), findsOneWidget);
+    expect(find.text('暫停').hitTestable(), findsNothing);
+    expect(find.text('完成'), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(find.text('暫停'), findsNothing);
+    expect(find.text('完成').hitTestable(), findsOneWidget);
+  });
+
   testWidgets('a finished batch groups the sources by what happened', (
     tester,
   ) async {

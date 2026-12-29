@@ -27,6 +27,7 @@ import 'package:share_plus/share_plus.dart';
 
 import 'ai_repair_page.dart';
 import 'ai_repair_settings_page.dart';
+import 'ai_run_steps.dart';
 import 'repair_runs.dart';
 
 /// 修復一批書源：已經有一批在修、修完還沒看過結果，或暫停中的就是這一批時，
@@ -222,17 +223,19 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
               ),
             ],
           ),
-          body: GroupedListView(
-            children: [
+          body: AiRunList(
+            stage: _batch.isFinished,
+            fixed: [
               GroupedSection(
                 children: [
-                  for (final stage in repairStages)
-                    GroupedRow(
-                      leading: _stageIcon(context, stage),
-                      title: repairStageTitle(stage),
-                      subtitle: _stageDetail(stage),
-                      showChevron: false,
-                    ),
+                  AiRunSteps([
+                    for (final stage in repairStages)
+                      (
+                        state: _stageState(stage),
+                        title: repairStageTitle(stage),
+                        detail: _stageDetail(stage),
+                      ),
+                  ]),
                   if (_run.isPaused)
                     GroupedRow(
                       leading: aiInfoIcon(context, Icons.pause_circle_rounded),
@@ -256,9 +259,11 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
                   ),
                 ],
               ),
+              // 整批的結果從第一個修好就陸續列出，維持逐組建立。最後只把
+              // 還能操作的「暫停、結束」換成「完成」，已經看過的結果不重播。
               ..._results(context),
-              GroupedSection(children: _controls()),
             ],
+            sections: [GroupedSection(children: _controls())],
           ),
         );
       },
@@ -305,25 +310,23 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
 
   /// 出錯或按了結束的那一步畫紅叉（同單一書源的 AI 修），後面的步驟沒做，
   /// 畫成還沒輪到。
-  Widget _stageIcon(BuildContext context, RepairStage stage) {
+  AiRepairStepState _stageState(RepairStage stage) {
     // 暫停中：接著做時從頭一段一段重新走（已經有結果的不再處理）。
     if (_run.isPaused) {
-      return aiRepairStepIcon(context, AiRepairStepState.waiting);
+      return AiRepairStepState.waiting;
     }
     final cut = _batch.failedStage ?? _batch.stoppedStage;
     if (cut != null && stage.index >= cut.index) {
-      return aiRepairStepIcon(
-        context,
-        stage == cut ? AiRepairStepState.failed : AiRepairStepState.waiting,
-      );
+      return stage == cut
+          ? AiRepairStepState.failed
+          : AiRepairStepState.waiting;
     }
     final current = _batch.stage;
-    final state = stage.index < current.index || _batch.isFinished
+    return stage.index < current.index || _batch.isFinished
         ? AiRepairStepState.done
         : stage == current
         ? AiRepairStepState.running
         : AiRepairStepState.waiting;
-    return aiRepairStepIcon(context, state);
   }
 
   List<Widget> _results(BuildContext context) {
@@ -590,27 +593,14 @@ GroupedSection? aiStepsHistory(
       ...expansion.rowsOf(
         context,
         'history',
-        count: steps.length,
+        count: 1,
         separatorIndent: AppGrouped.separatorIndentWithIcon,
-        row: (i) => switch (steps[i]) {
-          AiRepairStep(
-            kind: AiRepairStepKind.restart,
-            :final state,
-            :final detail,
-          ) =>
-            GroupedRow(
-              leading: aiRepairStepIcon(context, state),
-              title: '重新開始',
-              subtitle: detail,
-              showChevron: false,
-            ),
-          final step => GroupedRow(
-            leading: aiRepairStepIcon(context, step.state),
-            title: step.line,
-            maxTitleLines: 3,
-            showChevron: false,
-          ),
-        },
+        row: (_) => AiRunSteps([
+          for (final step in steps)
+            step.kind == AiRepairStepKind.restart
+                ? (state: step.state, title: '重新開始', detail: step.detail)
+                : (state: step.state, title: step.line, detail: null),
+        ]),
       ),
     ],
   );

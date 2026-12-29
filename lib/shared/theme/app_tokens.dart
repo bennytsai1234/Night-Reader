@@ -365,6 +365,24 @@ class AppMotion {
   /// 打斷。
   static final Duration viewSwitchWait = glassMenuExit + stillGap;
 
+  /// 同一處換一整組卡片（AI 工作做完換成結果）：舊的退到一半新的就進來，
+  /// 中間沒有整片空白的一格；交會時兩邊都淡，字不會疊成看不清的一團。
+  static const Curve stageSwapInCurve = Interval(0.2, 1, curve: fadeCurve);
+  static const Curve stageSwapOutCurve = Interval(0.4, 1, curve: fadeCurve);
+
+  /// AI 工作的步驟之間那條線：上一步做完，先走完它下面那半截，再接著走進
+  /// 下一步，兩截接成一筆（各佔 [spring] 的一半）。
+  static const Curve stepLineOutCurve = Interval(
+    0,
+    0.5,
+    curve: AppCurves.easeInCubic,
+  );
+  static const Curve stepLineInCurve = Interval(
+    0.5,
+    1,
+    curve: AppCurves.easeOutCubic,
+  );
+
   /// 切換深淺或風格時新配色從觸發點暈開（`ThemeRevealScope`）。比 [spring]
   /// 長一點：圓要從一點擴到螢幕最遠的角，400ms 以內在大螢幕上顯得急；超過
   /// 500ms 則換色後要等太久才看得到全貌。前後放緩，起點與收尾都不突兀。
