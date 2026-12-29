@@ -40,6 +40,8 @@ class _Platform implements BackgroundWorkPlatform {
 class _Sites extends BookSourceService {
   final List<String> searches = [];
   String? detailHtml;
+  String? foundName;
+  String foundAuthor = '作者';
   void Function(Book)? onContent;
   final searching = Completer<void>();
   Completer<void>? gate;
@@ -56,12 +58,13 @@ class _Sites extends BookSourceService {
     searches.add(source.bookSourceUrl);
     if (!searching.isCompleted) searching.complete();
     await gate?.future;
-    if (!(filter?.call(key, '作者') ?? true)) return [];
+    final name = foundName ?? key;
+    if (!(filter?.call(name, foundAuthor) ?? true)) return [];
     return [
       SearchBook(
         bookUrl: '${source.bookSourceUrl}/book',
-        name: key,
-        author: '作者',
+        name: name,
+        author: foundAuthor,
         origin: source.bookSourceUrl,
         originName: source.bookSourceName,
       ),
@@ -443,6 +446,71 @@ void main() {
       if (changed) expect(sites.searches, ['new', 'new']);
       expect(downloads, isEmpty);
     });
+  }
+
+  for (final change in ['書名加上精校版', '作者拿掉著字']) {
+    for (final stage in ['搜尋前', '搜尋中', '等舊下載收尾時']) {
+      test('$stage$change，舊的搜尋結果都不能蓋回書架', () async {
+        final title = change.startsWith('書名');
+        sites.foundName = '夜雨';
+        sites.foundAuthor = title ? '作者' : '作者（著）';
+        final before = _book('old')..author = sites.foundAuthor;
+        final corrected = before.copyWith(
+          name: title ? '夜雨（精校版）' : before.name,
+          author: '作者',
+        );
+        Future<void> edit(Book book) async {
+          final opened = await db.bookDao.revisionOf(book.bookUrl);
+          expect(
+            await db.bookDao.upsertEditedBookInfo(
+              book,
+              corrected,
+              opened: opened,
+            ),
+            isTrue,
+          );
+        }
+
+        await shelve(before);
+        await db.readerChapterContentDao.saveContent(
+          contentKey: 'old-text',
+          origin: before.origin,
+          bookUrl: before.bookUrl,
+          chapterUrl: '${before.bookUrl}/c5',
+          chapterIndex: 5,
+          content: '原本的正文',
+          updatedAt: 1,
+        );
+        if (stage == '搜尋前') {
+          await edit(before);
+        } else if (stage == '搜尋中') {
+          sites.gate = Completer<void>();
+        } else {
+          waitWith(edit);
+        }
+        await launched();
+        await db.bookSourceDao.deleteByUrl('old');
+        if (sites.gate != null) {
+          await sites.searching.future;
+          await edit(before);
+          sites.gate!.complete();
+        }
+        await settled();
+
+        final actual = (await shelf()).single;
+        expect(
+          (actual.bookUrl, actual.name, actual.author),
+          (before.bookUrl, corrected.name, corrected.author),
+        );
+        expect(await db.chapterDao.getByBook(before.bookUrl), hasLength(10));
+        expect(
+          await db.readerChapterContentDao.getContent(contentKey: 'old-text'),
+          '原本的正文',
+        );
+        expect(downloads, isEmpty);
+        expect(sites.searches, hasLength(stage == '搜尋前' ? 1 : 2));
+      });
+    }
   }
 
   test('第一個書源正文規則改了作者，繼續找下一個能認出原書的來源', () async {
