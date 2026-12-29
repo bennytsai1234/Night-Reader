@@ -84,6 +84,65 @@ void main() {
     );
   });
 
+  test('整個書架一起查的結果，和一本一本查的一樣', () async {
+    // 跨過好幾批（一批 20 本），各種章名都有。
+    const titles = ['番外', ' 番外', '序', '', '  ', '沒有這一章', 'A', 'a'];
+    for (var i = 0; i < 90; i++) {
+      final url = 'book$i';
+      await chapterDao.insertChapters([
+        for (final (c, title) in [
+          '序',
+          '番外',
+          if (i.isEven) '番外',
+          if (i % 3 == 0) ' 番外',
+          if (i % 3 == 0) ' 番外',
+          'A',
+          if (i % 5 == 0) 'A',
+          '',
+          '',
+        ].indexed)
+          BookChapter(url: '$c', title: title, bookUrl: url, index: c),
+      ]);
+      await bookDao.upsert(
+        Book(
+          bookUrl: url,
+          // 第 7 的倍數是本地漫畫，照章的識別認。
+          origin: i % 7 == 0 ? 'loc_comic' : 's',
+          type: i % 7 == 0 ? 2 : 0,
+          fileFingerprint: i % 7 == 0 ? 'print$i' : null,
+          name: '第$i本',
+          isInBookshelf: true,
+          chapterIndex: i % 5,
+          durChapterTitle: titles[i % titles.length],
+        ),
+      );
+    }
+    // 同名同作者的兩本只跟最近讀的那本。
+    await bookDao.upsert(
+      Book(
+        bookUrl: 'twin',
+        origin: 's2',
+        name: '第1本',
+        isInBookshelf: true,
+        durChapterTime: 9,
+        durChapterTitle: '序',
+      ),
+    );
+    final sync = ProgressSync(bookDao: bookDao, chapterDao: chapterDao);
+
+    final together = await sync.local();
+
+    final books = await sync.shelfBooks();
+    expect(together.keys, books.keys);
+    var repeated = 0;
+    for (final MapEntry(:key, value: book) in books.entries) {
+      final alone = await ProgressSync.recordOn(book, chapterDao);
+      expect(together[key]!.toJson(), alone.toJson(), reason: key);
+      if (alone.data['titleRepeats'] == true) repeated++;
+    }
+    expect(repeated, inInclusiveRange(5, 85));
+  });
+
   test('a book opened while the cloud progress is being compared is left '
       'to the reader', () async {
     final book = Book(

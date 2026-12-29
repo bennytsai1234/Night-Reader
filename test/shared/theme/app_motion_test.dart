@@ -95,12 +95,38 @@ void main() {
       expect(AppMotion.viewSwitchOutCurve.transform(1), 1);
     });
 
+    test('由左而右寫出來的進度等速往前', () {
+      expect(AppMotion.sweepProgress.transform(0.3), closeTo(0.3, 1e-9));
+    });
+
+    test('同一處換一段字：舊的退完，新的才進來', () {
+      // 退場倒著播：剩 60% 時已經退完，這時新的剛要進。
+      expect(AppMotion.textSwapOutCurve.transform(0.6), 0);
+      expect(AppMotion.textSwapInCurve.transform(0.4), 0);
+      expect(AppMotion.textSwapInCurve.transform(1), 1);
+    });
+
     test('換排序前等玻璃選單收完再靜止：200 + 100 = 300ms', () {
       expect(AppMotion.viewSwitchWait, ms(300));
       expect(
         AppMotion.viewSwitchWait,
         AppMotion.glassMenuExit + AppMotion.stillGap,
       );
+    });
+
+    test('換一整組卡片：舊的退到一半新的就進來，中間沒有整片空白', () {
+      for (var i = 1; i < 20; i++) {
+        final t = i / 20;
+        final incoming = AppMotion.stageSwapInCurve.transform(t);
+        final leaving = AppMotion.stageSwapOutCurve.transform(1 - t);
+        expect(incoming + leaving, greaterThan(0), reason: '走到 $t');
+      }
+    });
+
+    test('步驟之間的線：走完上半截才走下半截', () {
+      expect(AppMotion.stepLineOutCurve.transform(0.5), 1);
+      expect(AppMotion.stepLineInCurve.transform(0.5), 0);
+      expect(AppMotion.stepLineInCurve.transform(1), 1);
     });
 
     test('墨水暈開 450ms easeInOutCubic，比彈簧長', () {
@@ -199,6 +225,23 @@ void main() {
     test('選字選單展開 140ms，比選單短', () {
       expect(AppMotion.selectionMenuExpand, ms(140));
       expect(AppMotion.selectionMenuExpand, lessThan(AppMotion.menu));
+    });
+
+    test('加書籤 1000ms：等閱讀選單收完才開始，短線 400ms、亮 240ms、退 560ms', () {
+      expect(AppMotion.bookmarkArrive, ms(1000));
+      const all = AppMotion.bookmarkArrive;
+      double at(Curve curve, Duration time) =>
+          curve.transform(time.inMicroseconds / all.inMicroseconds);
+      const start = AppMotion.readerMenuOut;
+      expect(at(AppMotion.bookmarkGrowCurve, start), 0);
+      expect(at(AppMotion.bookmarkGlowInCurve, start), 0);
+      expect(
+        at(AppMotion.bookmarkGrowCurve, start + AppMotion.spring),
+        closeTo(1, 1e-9),
+      );
+      expect(at(AppMotion.bookmarkGlowInCurve, ms(440)), closeTo(1, 1e-9));
+      expect(at(AppMotion.bookmarkGlowOutCurve, ms(440)), closeTo(0, 1e-9));
+      expect(at(AppMotion.bookmarkGlowOutCurve, all), 1);
     });
 
     test('目錄面板收放基準 246ms', () {

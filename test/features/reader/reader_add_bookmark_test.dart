@@ -96,6 +96,16 @@ void main() {
     await openReader(tester);
     await showReaderMenu(tester);
     final button = find.byTooltip('加入書籤').last;
+    final semantics = tester.ensureSemantics();
+    await tester.pump();
+    final size = tester.getSize(button);
+    expect(size.width, greaterThanOrEqualTo(44));
+    expect(size.height, greaterThanOrEqualTo(44));
+    expect(
+      find.semantics.byLabel('加入書籤').evaluate().single,
+      isSemantics(label: '加入書籤', isButton: true, hasTapAction: true),
+    );
+    semantics.dispose();
     // 兩下落在同一格：選單還沒來得及不接點擊。
     await tester.tap(button);
     await tester.tap(button);

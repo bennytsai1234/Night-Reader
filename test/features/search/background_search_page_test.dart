@@ -27,6 +27,37 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/background_jobs.dart';
 
+/// 記下搜尋收尾時寫回的書源回應時間，[written] 是寫完（或寫失敗）了：這是
+/// 搜尋最後碰資料庫的一步。
+class _RecordedTimes extends BookSourceDao {
+  _RecordedTimes(super.db);
+
+  bool written = false;
+  final List<Set<String>> writes = [];
+
+  @override
+  Future<void> updateRespondTimes(Map<String, int> respondTimes) async {
+    writes.add(respondTimes.keys.toSet());
+    try {
+      await super.updateRespondTimes(respondTimes);
+    } finally {
+      written = true;
+    }
+  }
+}
+
+/// 搜尋、寫檔與寫資料庫一半在測試的時鐘、一半真的在跑：兩邊輪流往前，直到
+/// [done]。
+Future<void> _until(WidgetTester tester, bool Function() done) async {
+  for (var i = 0; i < 200 && !done(); i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 20)),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+  expect(done(), isTrue);
+}
+
 void main() {
   late AppDatabase db;
   late Directory dir;
@@ -163,6 +194,9 @@ void main() {
     late bool rejectWrite;
     late Map<String, Completer<List<SearchBook>>> pending;
     late SearchProvider provider;
+    late BackgroundWork work;
+    late List<String> asked;
+    late List<String> cancelled;
 
     /// 搜尋頁搜「night」（只有一種寫法，每個書源送一次）、放到背景；結果檔的寫入在 [holding] 時卡住，按了暫停
     /// 或結束之後停在還沒停好的那一刻。
@@ -174,6 +208,9 @@ void main() {
       holding = false;
       rejectWrite = denyWrite;
       pending = {};
+      work = BackgroundWork();
+      asked = [];
+      cancelled = [];
       await tester.runAsync(
         () => GetIt.instance<BookSourceDao>().upsertAll([
           BookSource(bookSourceUrl: 'https://甲.example', bookSourceName: '甲'),
@@ -188,14 +225,16 @@ void main() {
       }) {
         final completer = Completer<List<SearchBook>>();
         pending[source.bookSourceName] = completer;
+        asked.add(source.bookSourceName);
         cancelToken?.whenCancel.then((error) {
+          cancelled.add(source.bookSourceName);
           if (!completer.isCompleted) completer.completeError(error);
         });
         return completer.future;
       }
 
       final searches = BackgroundSearches(
-        work: BackgroundWork(),
+        work: work,
         directory: () async {
           if (holding) await hold.future;
           if (rejectWrite) throw const FileSystemException('寫入被拒');
@@ -357,6 +396,9 @@ void main() {
     });
 
     testWidgets('ending while it runs', (tester) async {
+      final sources = _RecordedTimes(db);
+      await GetIt.instance.unregister<BookSourceDao>();
+      GetIt.instance.registerSingleton<BookSourceDao>(sources);
       await openInBackground(tester);
       await answerFirst(tester);
       holding = true;
@@ -370,6 +412,14 @@ void main() {
       expect(find.text('正在結束…'), findsNothing);
       expect(find.text('排序：相關度'), findsOneWidget);
       await release(tester, find.text('排序：相關度'));
+      // 畫面先回應，搜尋與背景那件之後才收完：等它們真的寫完再關資料庫。
+      await _until(tester, () => sources.written && !work.isBusy);
+      expect(cancelled, contains('乙'));
+      expect(asked, ['甲', '乙']);
+      expect(sources.writes, [
+        {'https://甲.example'},
+      ]);
+      expect(provider.results.map((book) => book.name), ['甲書']);
     });
   });
 }

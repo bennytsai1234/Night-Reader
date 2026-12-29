@@ -1,21 +1,18 @@
 import 'dart:async';
-import 'dart:convert';
+
+import 'package:cookie_jar/cookie_jar.dart' show DefaultCookieJar;
 
 import '../models/source/base_source.dart';
 import '../models/source/book_source.dart';
-import '../models/source/lenient_json.dart';
 import '../network/cookie_store.dart';
 import '../network/interceptors/lenient_cookie_manager.dart';
 import '../network/network_service.dart';
 import '../network/secret_text.dart';
-import '../network/source_proxy.dart';
 import '../diagnostics/app_log_service.dart';
+import '../utils/network_utils.dart';
 
 /// 送給 AI 的內容裡換掉秘密的那段字。
 const String aiRepairRedacted = hiddenSecret;
-
-/// 太短的值不遮：「1」「true」這類會把整份內容遮得看不懂，也不是秘密。
-const int _minSecretLength = 6;
 
 /// 這個書源的秘密（ADR 0054：登入資料、Cookie 與書源變數不送）：登入表單
 /// 填的內容、登入標頭、夜讀存的網站 Cookie（書源的與網路層 Cookie 罐裡這個
@@ -28,7 +25,7 @@ Future<Set<String>> aiRepairSecretsOf(BookSource source) async {
   void addAll(Iterable<String> values) {
     for (final value in values) {
       final trimmed = value.trim();
-      if (trimmed.length >= _minSecretLength) secrets.add(trimmed);
+      if (trimmed.length >= minSecretLength) secrets.add(trimmed);
     }
   }
 
@@ -36,33 +33,45 @@ Future<Set<String>> aiRepairSecretsOf(BookSource source) async {
     try {
       await work();
     } catch (error) {
-      AppLog.e('AI 修書源讀不到書源的$what: $error', error: error);
+      AppLog.e('AI 修書源讀不到書源的$what（${error.runtimeType}）');
     }
   }
 
-  addAll(_sensitiveHeaderValues(source.header));
+  addAll(source.sensitiveHeaderValues);
   await read('登入資料', () async {
     final info = await source.getLoginInfo();
     addAll([?info, ...?(await source.getLoginInfoMap())?.values]);
   });
   await read('登入標頭', () async {
     final raw = await source.getLoginHeader();
-    addAll([?raw, ...BaseSource.decodeLoginHeader(raw).values]);
+    addAll([
+      ?raw,
+      for (final MapEntry(:key, :value) in BaseSource.decodeLoginHeader(
+        raw,
+      ).entries)
+        ...headerSecretValues(key, value),
+    ]);
   });
   await read('Cookie', () async {
-    addAll(_cookieValues(await CookieStore().getCookie(source.getKey())));
+    addAll(cookieValuesOf(await CookieStore().getCookie(source.getKey())));
   });
   // 網站回的 Cookie 存在網路層的 Cookie 罐，抓網頁時照網址帶上（同一個網站
   // 別的書源存的也算），值可能被網頁原樣印出來。
   await read('網站的 Cookie 罐', () async {
     final uri = Uri.tryParse(source.getKey());
     if (uri == null || !uri.hasScheme) return;
-    final saved = await NetworkService().cookieJar.loadForRequest(uri);
-    addAll([for (final cookie in saved) cookieValueForRequest(cookie)]);
+    final jar = NetworkService().cookieJar;
+    final saved = await jar.loadForRequest(uri);
+    addAll([
+      for (final cookie in saved) cookieValueForRequest(cookie),
+      // 只在某個路徑或子網域有效的，書源抓那一頁時照樣帶上。
+      if (jar is DefaultCookieJar)
+        ..._siteCookieValues(jar, NetworkUtils.getSubDomain(source.getKey())),
+    ]);
   });
   await read('書源變數', () async {
     final variable = await source.getVariable();
-    addAll([variable, ..._jsonValues(variable)]);
+    addAll(savedSecretValues(variable));
   });
   return secrets;
 }
@@ -81,22 +90,8 @@ String redactAiRepairSecrets(String text, Set<String> secrets) =>
   Set<String> secrets,
 ) {
   final forms = {for (final secret in secrets) ...secretForms(secret)};
-  int widen(int at, {required bool toEnd}) {
-    for (var moved = true; moved;) {
-      moved = false;
-      for (final form in forms) {
-        final from = (at - form.length + 1).clamp(0, text.length);
-        final found = text.indexOf(form, from);
-        if (found < 0 || found >= at || found + form.length <= at) continue;
-        at = toEnd ? found + form.length : found;
-        moved = true;
-      }
-    }
-    return at;
-  }
-
-  final from = widen(start, toEnd: false);
-  final to = widen(end, toEnd: true);
+  final from = secretBoundary(text, start, forms, toEnd: false);
+  final to = secretBoundary(text, end, forms, toEnd: true);
   return (
     text: redactAiRepairSecrets(text.substring(from, to), secrets),
     start: from,
@@ -121,61 +116,22 @@ final Object _secretsZoneKey = Object();
 /// （[aiRepairSecretsOf] 只在開始時讀一次）。同步讀，每次遮蔽前都看。
 Set<String> aiRepairLiveCookieSecrets(Iterable<String> urls) => {
   for (final url in urls)
-    for (final value in _cookieValues(CookieStore().getMemoryCookie(url) ?? ''))
-      if (value.trim().length >= _minSecretLength) value.trim(),
+    for (final value in cookieValuesOf(
+      CookieStore().getMemoryCookie(url) ?? '',
+    ))
+      if (value.trim().length >= minSecretLength) value.trim(),
 };
 
-/// 書源標頭（JSON 物件，寬鬆寫法也算）裡不給 AI 看的值：一般標頭以外的
-/// 每個值、Cookie 的每個值與代理的帳號密碼。動態標頭與讀不懂的整段也算。
-Iterable<String> _sensitiveHeaderValues(String? header) sync* {
-  if (header == null || header.trim().isEmpty) return;
-  final Object? decoded;
-  try {
-    decoded = decodeLenientJson(header);
-  } on FormatException {
-    yield header.trim();
-    return;
-  }
-  if (decoded is! Map) {
-    yield header.trim();
-    return;
-  }
-  for (final MapEntry(:key, :value) in decoded.entries) {
-    final name = '$key'.toLowerCase();
-    final text = value == null ? '' : '$value';
-    if (name == 'cookie') {
-      yield text;
-      yield* _cookieValues(text);
-    } else if (name == 'authorization' || name == 'proxy-authorization') {
-      yield text;
-      final parts = text.split(' ');
-      if (parts.length == 2) yield parts.last;
-    } else if (name == 'proxy') {
-      yield* SourceProxy.secretsOf(text);
-    } else if (!isPlainHeader(name)) {
-      yield text;
-    }
-  }
-}
-
-/// `a=1; b=2` 每個 Cookie 的值。
-Iterable<String> _cookieValues(String cookie) sync* {
-  for (final pair in cookie.split(';')) {
-    final at = pair.indexOf('=');
-    if (at > 0) yield pair.substring(at + 1);
-  }
-}
-
-/// 變數是 JSON 物件時，裡面每個值。
-Iterable<String> _jsonValues(String text) sync* {
-  if (!text.trimLeft().startsWith('{')) return;
-  try {
-    if (jsonDecode(text) case final Map<dynamic, dynamic> map) {
-      for (final value in map.values) {
-        if (value is String || value is num) yield '$value';
+/// Cookie 罐裡 [site] 這個網域與它的子網域，每個路徑的 Cookie 值。
+Iterable<String> _siteCookieValues(DefaultCookieJar jar, String site) sync* {
+  for (final cookies in [jar.hostCookies, jar.domainCookies]) {
+    for (final MapEntry(key: domain, value: paths) in cookies.entries) {
+      if (domain != site && !domain.endsWith('.$site')) continue;
+      for (final path in paths.values) {
+        for (final saved in path.values) {
+          yield cookieValueForRequest(saved.cookie);
+        }
       }
     }
-  } on FormatException {
-    return;
   }
 }

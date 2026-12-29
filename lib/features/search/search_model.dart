@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show mergeSort;
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/engine/js/rule_js_budget.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
@@ -406,19 +407,23 @@ class SearchModel {
     }
     final write = getIt<BookSourceDao>().updateRespondTimes(respondTimes);
     onResponseWrite?.call(write);
-    unawaited(write);
+    unawaited(
+      write.catchError((Object error) {
+        AppLog.w('書源回應時間沒存下來: ${loggableError(error)}');
+      }),
+    );
   }
 
   /// 上次搜尋回得快的書源先送，結果早點出現；還沒量過的照使用者排的
-  /// 書源順序排在後面。
+  /// 書源順序排在後面。一樣快的維持 [sources] 的先後（書源管理的順序）。
   static List<BookSource> _fastestFirst(List<BookSource> sources) {
     // 0 是舊版書源校驗留下的值，180000 是預設值，兩者都代表沒量過。
     int speed(BookSource source) =>
         source.respondTime <= 0 ? _unmeasuredRespondTime : source.respondTime;
-    return [...sources]..sort((a, b) {
-      final bySpeed = speed(a).compareTo(speed(b));
-      return bySpeed != 0 ? bySpeed : a.customOrder.compareTo(b.customOrder);
-    });
+    // List.sort 不保證一樣快的維持原本的先後。
+    final ordered = [...sources];
+    mergeSort(ordered, compare: (a, b) => speed(a).compareTo(speed(b)));
+    return ordered;
   }
 
   static const _unmeasuredRespondTime = 180000;
@@ -472,7 +477,12 @@ class SearchModel {
             .where((b) => !choices.hides(b, query: key))
             .toList();
         if (visible.isNotEmpty) {
-          await getIt<SearchBookDao>().insertList(visible);
+          // 快取存不進去（空間滿）不是書源的錯，搜到的照樣列。
+          try {
+            await getIt<SearchBookDao>().insertList(visible);
+          } catch (error) {
+            AppLog.w('搜尋結果沒存進快取: ${loggableError(error)}');
+          }
         }
         if (stale()) return;
       }

@@ -16,7 +16,7 @@ import 'package:intl/intl.dart';
 /// 三種分開留：書源校驗時規則 JS 的訊息一下就幾十則，不能把「按了停止」這種
 /// 動作與書源 isolate 的錯誤擠掉。只存在手機上，要使用者自己複製或分享才會
 /// 送出；網址裡的帳號密碼、token 這類參數與 Cookie、Authorization 的值先遮掉
-/// 再記。
+/// 再記，寫進資料庫失敗時也不記要寫的內容（備忘、書名、正文）。
 abstract final class CrashTrail {
   static const int maxActions = 30;
   static const int maxErrors = 20;
@@ -29,8 +29,13 @@ abstract final class CrashTrail {
   static const int maxErrorLength = 600;
   static const int errorFrames = 3;
 
-  /// 一般日誌隔多久存一次；動作馬上存。
-  static const Duration logWriteDelay = Duration(milliseconds: 500);
+  /// 還沒存的這一批裡只有一般日誌時，第一則最多等多久：每個網路請求都有
+  /// 一則，每次存都是整份重寫。
+  static const Duration logWriteDelay = Duration(seconds: 5);
+
+  /// 這一批裡有錯誤時，第一則最多等多久。動作馬上存（App 進到背景也是動作，
+  /// 前面的日誌跟著存好）。
+  static const Duration errorWriteDelay = Duration(milliseconds: 500);
 
   static final ListQueue<String> _actions = ListQueue<String>();
   static final ListQueue<String> _errors = ListQueue<String>();
@@ -39,10 +44,10 @@ abstract final class CrashTrail {
   static DateTime Function() _now = DateTime.now;
 
   static File? _file;
-  static bool _dirty = false;
 
-  /// 還沒存的裡面有動作：寫完正在寫的那次就接著寫，不等日誌的間隔。
-  static bool _urgent = false;
+  /// 還沒存的這一批：第一則記下到現在多久、整批最多等多久（照其中最急的）。
+  /// 都存好了是 null。後來的只會把期限提前，不會往後推。
+  static ({Stopwatch age, Duration limit})? _unsaved;
   static Future<void>? _writing;
   static Timer? _timer;
   static ({int start, String text})? _previous;
@@ -58,17 +63,17 @@ abstract final class CrashTrail {
       if (await file.exists()) _previous = _parse(await file.readAsString());
     } catch (_) {}
     _file = file;
-    _schedule(immediately: true);
+    _schedule(Duration.zero);
   }
 
   static const String fileName = 'trail.log';
 
   static void action(String text) {
     _add(_actions, maxActions, text);
-    _schedule(immediately: true);
+    _schedule(Duration.zero);
   }
 
-  /// 錯誤和一般日誌一樣隔 [logWriteDelay] 存：書源出錯時一下就好幾則。
+  /// 錯誤不馬上存（[errorWriteDelay]）：書源出錯時一下就好幾則。
   /// 接著閃退的話，Dart 的錯誤當場從記憶體附進崩潰日誌，不靠這個檔。
   static void error(String text, {StackTrace? stackTrace}) {
     final frames = (stackTrace?.toString() ?? '')
@@ -79,15 +84,15 @@ abstract final class CrashTrail {
     _add(
       _errors,
       maxErrors,
-      [text, ...frames].join(' ← '),
+      [withoutWrittenValues(text), ...frames].join(' ← '),
       maxLength: maxErrorLength,
     );
-    _schedule();
+    _schedule(errorWriteDelay);
   }
 
   static void log(String text) {
-    _add(_logs, maxLogs, text);
-    _schedule();
+    _add(_logs, maxLogs, withoutWrittenValues(text));
+    _schedule(logWriteDelay);
   }
 
   /// 這次開啟到現在的整份紀錄：存進檔案、App 日誌顯示的。
@@ -155,14 +160,14 @@ abstract final class CrashTrail {
     _logs.clear();
     _previous = null;
     if (_file == null) return;
-    _dirty = true;
+    _note(Duration.zero);
     await _drain();
     if (_lastWriteError case final error?) throw error;
   }
 
   /// 寫完正在寫的與還沒寫的。
   static Future<void> _drain() async {
-    while (_writing != null || _dirty) {
+    while (_writing != null || _unsaved != null) {
       _timer?.cancel();
       _timer = null;
       await (_writing ?? _write());
@@ -185,27 +190,37 @@ abstract final class CrashTrail {
     }
   }
 
-  static void _schedule({bool immediately = false}) {
-    if (_file == null) return;
-    _dirty = true;
-    if (immediately) {
-      _urgent = true;
-      _timer?.cancel();
-      _timer = null;
+  static void _schedule(Duration limit) {
+    if (_file == null || !_note(limit)) return;
+    if (_writing == null) _arm();
+  }
+
+  /// 記下還有沒存的；期限有沒有提前。
+  static bool _note(Duration limit) {
+    final unsaved = _unsaved;
+    if (unsaved != null && unsaved.limit <= limit) return false;
+    _unsaved = (age: unsaved?.age ?? (Stopwatch()..start()), limit: limit);
+    return true;
+  }
+
+  /// 照這一批的期限排寫入，已經過了就馬上寫。
+  static void _arm() {
+    _timer?.cancel();
+    _timer = null;
+    final unsaved = _unsaved;
+    if (unsaved == null) return;
+    final left = unsaved.limit - unsaved.age.elapsed;
+    if (left <= Duration.zero) {
       unawaited(_write());
     } else {
-      _timer ??= Timer(logWriteDelay, () {
-        _timer = null;
-        unawaited(_write());
-      });
+      _timer = Timer(left, _write);
     }
   }
 
-  /// 同一時間只寫一次。寫的時候又有新的：有動作就接著寫，只有日誌就隔
-  /// [logWriteDelay] 再寫。
+  /// 同一時間只寫一次。寫的時候又有新的，寫完照它們的期限再寫。
   static Future<void> _write() => _writing ??= _writeOnce().whenComplete(() {
     _writing = null;
-    if (_dirty) _schedule(immediately: _urgent);
+    _arm();
   });
 
   /// 先寫到暫存檔再換掉正式的那份：寫到一半被系統結束或空間不夠時，上一份
@@ -213,8 +228,7 @@ abstract final class CrashTrail {
   static Future<void> _writeOnce() async {
     final file = _file;
     if (file == null) return;
-    _dirty = false;
-    _urgent = false;
+    _unsaved = null;
     try {
       final temp = File('${file.path}.tmp');
       await temp.writeAsString(
@@ -249,13 +263,32 @@ abstract final class CrashTrail {
       .replaceAllMapped(_secretParameter, (m) => '${m[1]}***')
       .replaceAllMapped(_secretHeader, (m) => '${m[1]}${m[2]}***');
 
+  static const String _writtenStart =
+      r'(Causing statement[^:]*: [\s\S]*?, parameters: )';
+  static final RegExp _writtenValues = RegExp('$_writtenStart[\\s\\S]*');
+  static final RegExp _storedWrittenValues = RegExp(
+    '$_writtenStart'
+    r'[\s\S]*?(?=\n(?:=== (?:Device|Error|StackTrace|最近的|上次結束|結束前的)|'
+    r'--- 最近的(?:動作|錯誤|日誌) ---|={20}|\d\d:\d\d:\d\d )|$)',
+  );
+
+  /// 資料庫的錯誤文字會附上這次要寫的值。值裡什麼字都可能有，認不出在哪裡
+  /// 結束，所以從那裡起整段不留；堆疊要另外接，不要併進 [text]。
+  static String withoutWrittenValues(String text) =>
+      text.replaceFirstMapped(_writtenValues, (m) => '${m[1]}（不記內容）');
+
+  /// 存下的整份日誌：以前的版本寫過要寫的值，讀出時每一處各自去掉，留到下一
+  /// 段標頭或下一則紀錄（開頭有時間）為止。
+  static String withoutStoredValues(String text) =>
+      text.replaceAllMapped(_storedWrittenValues, (m) => '${m[1]}（不記內容）');
+
   static const String _sessionTag = 'session ';
 
   static ({int start, String text})? _parse(String content) {
     final newline = content.indexOf('\n');
     if (newline < 0 || !content.startsWith(_sessionTag)) return null;
     final start = int.tryParse(content.substring(_sessionTag.length, newline));
-    final text = content.substring(newline + 1).trim();
+    final text = withoutStoredValues(content.substring(newline + 1).trim());
     if (start == null || !_hasEntries(text)) return null;
     return (start: start, text: text);
   }
@@ -283,8 +316,7 @@ abstract final class CrashTrail {
     _errors.clear();
     _logs.clear();
     _file = null;
-    _dirty = false;
-    _urgent = false;
+    _unsaved = null;
     _writing = null;
     _timer?.cancel();
     _timer = null;

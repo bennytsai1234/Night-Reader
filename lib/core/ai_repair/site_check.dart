@@ -84,10 +84,11 @@ SiteCheck judgeSite({
           ? const SiteCheck(SiteVerdict.gone, '網域查不到')
           : const SiteCheck(SiteVerdict.unreachable, '手機連不上網路');
     }
-    if (_blockedError.hasMatch(error)) {
-      return SiteCheck(SiteVerdict.blocked, _short(error));
+    // 錯誤可能帶有網址或登入值。只交回認得的原因，不節錄網站的原文。
+    if (_blockedError.firstMatch(error) case final blocked?) {
+      return SiteCheck(SiteVerdict.blocked, blocked[0]!);
     }
-    return SiteCheck(SiteVerdict.unreachable, '連不上：${_short(error)}');
+    return const SiteCheck(SiteVerdict.unreachable, '無法取得首頁的回應');
   }
   final status = home.status ?? 0;
   final body = home.body;
@@ -110,7 +111,7 @@ SiteCheck judgeSite({
     return SiteCheck(
       SiteVerdict.moved,
       '首頁轉到 $to',
-      movedTo: '${target.scheme}://${target.authority}',
+      movedTo: '${target.scheme}://${target.replace(userInfo: '').authority}',
     );
   }
   // 單頁式網站的首頁也是一個小殼、每個網址都回同一頁，但殼裡有載入內容的
@@ -123,7 +124,7 @@ SiteCheck judgeSite({
       digestPage(missing.body) == shell) {
     return SiteCheck(
       SiteVerdict.gone,
-      shell.isEmpty ? '每個網址都回空白頁' : '每個網址都回同一份內容：${_short(shell)}',
+      shell.isEmpty ? '每個網址都回空白頁' : '每個網址都回同一份內容',
     );
   }
   if (status >= 400 && shell.length < _shellLength) {
@@ -155,11 +156,6 @@ final RegExp _scriptTag = RegExp(r'<script\b', caseSensitive: false);
 
 String _site(String host) => registrableDomain(host) ?? host;
 
-String _short(String text) {
-  final line = text.replaceAll(RegExp(r'\s+'), ' ').trim();
-  return line.length <= 60 ? line : '${line.substring(0, 60)}…';
-}
-
 /// 檢查 [source] 的網站：照書源的標頭與 Cookie 抓首頁與一個不存在的網址，
 /// 交給 [judgeSite]；都在書源 worker 裡做（和試抓一樣），網頁的精簡不佔主
 /// 執行緒。
@@ -179,11 +175,11 @@ Future<SiteCheck> checkSite(
       withDictionaries: false,
       cancelToken: cancelToken,
     );
-  } catch (error) {
+  } catch (_) {
     if (cancelToken?.isCancelled ?? false) {
       return const SiteCheck(SiteVerdict.unreachable, '已停止');
     }
-    return SiteCheck(SiteVerdict.alive, '檢查不了：$error');
+    return const SiteCheck(SiteVerdict.alive, '無法啟動網站檢查');
   }
   try {
     if (cancelToken?.isCancelled ?? false) {
@@ -200,8 +196,8 @@ Future<SiteCheck> checkSite(
               const SiteCheck(SiteVerdict.unreachable, '連不上：檢查超過時間').toMap(),
         );
     return SiteCheck.fromMap(map);
-  } catch (error) {
-    return SiteCheck(SiteVerdict.alive, '檢查不了：$error');
+  } catch (_) {
+    return const SiteCheck(SiteVerdict.alive, '網站檢查未完成');
   } finally {
     worker.kill(StateError('網站檢查已結束'));
   }

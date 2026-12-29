@@ -1,46 +1,55 @@
-import 'dart:async';
 import 'dart:convert';
 
+import 'package:drift/drift.dart' show TableUpdateQuery;
 import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/chapter_alignment.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
+import 'package:night_reader/features/reader/features/reader_marks.dart';
 import 'package:night_reader/features/reader/text_view/overlay/bookmark_marks.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
 
 /// 閱讀器裡這本書的書籤：照書名加作者讀出來，資料表一變（新增、刪除、
 /// 另一台同步過來）就跟著更新，正文旁的記號與目錄的書籤分頁都看它。
-class ReaderBookmarks extends ValueNotifier<List<Bookmark>> {
+class ReaderBookmarks extends ReaderMarks<Bookmark> {
   ReaderBookmarks({
     required Book book,
     required BookmarkDao? dao,
     required this._chapters,
   }) : _book = book,
-       _dao = dao,
-       super(const <Bookmark>[]) {
-    _subscription = dao
-        ?.watchByBook(book.recordName, book.author)
-        .listen((items) => value = items);
+       _dao = dao {
+    if (dao != null) {
+      watch(
+        dao.attachedDatabase.tableUpdates(
+          TableUpdateQuery.onTable(dao.bookmarks),
+        ),
+        () => dao.watchByBook(book.recordName, book.author),
+      );
+    }
   }
 
   final Book _book;
   final BookmarkDao? _dao;
   final List<BookChapter> Function() _chapters;
-  StreamSubscription<List<Bookmark>>? _subscription;
 
-  /// 正文旁要畫記號的位置，章節序號已經對到這台的目錄。
-  late final ValueNotifier<List<ReaderMark>> marks = ValueNotifier(const []);
+  /// 正文旁要畫記號的位置，章節序號已經對到這台的目錄。書籤還沒讀出來時是
+  /// null：之後讀到的本來就有，不是剛加的。
+  late final ValueNotifier<List<ReaderMark>?> marks = ValueNotifier(null);
+
+  bool _loaded = false;
 
   @override
   set value(List<Bookmark> items) {
     super.value = items;
+    _loaded = true;
     refreshMarks();
   }
 
   /// 目錄讀出來或換過時重算記號落在哪一章。
   void refreshMarks() {
+    if (!_loaded) return;
     final indexes = chapterIndexesIn(
       value,
       _chapters(),
@@ -77,7 +86,7 @@ class ReaderBookmarks extends ValueNotifier<List<Bookmark>> {
     required ReaderLocation location,
     required String chapterTitle,
     required String excerpt,
-  }) async {
+  }) => edit(() async {
     final dao = _dao;
     if (dao == null) return null;
     return dao.add(
@@ -93,13 +102,14 @@ class ReaderBookmarks extends ValueNotifier<List<Bookmark>> {
         tocReversed: _book.getReverseToc(),
       ),
     );
-  }
+  });
 
-  Future<void> remove(Bookmark bookmark) async =>
-      _dao?.deleteByIds([bookmark.id]);
+  Future<void> remove(Bookmark bookmark) =>
+      edit(() async => _dao?.deleteByIds([bookmark.id]));
 
   /// 刪掉後按「復原」：照原本的編號放回去。
-  Future<void> restore(Bookmark bookmark) async => _dao?.upsertAll([bookmark]);
+  Future<void> restore(Bookmark bookmark) =>
+      edit(() async => _dao?.upsertAll([bookmark]));
 
   /// 書籤在這台目錄（[chapters]，[reversed] 是這本書現在反轉了沒）裡是
   /// 第幾章（[chapterIndexByTitle]）。
@@ -147,7 +157,6 @@ class ReaderBookmarks extends ValueNotifier<List<Bookmark>> {
 
   @override
   void dispose() {
-    unawaited(_subscription?.cancel());
     marks.dispose();
     super.dispose();
   }

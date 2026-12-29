@@ -24,21 +24,19 @@ import 'package:night_reader/features/search/models/search_scope.dart';
 import 'package:night_reader/features/search/widgets/search_result_item.dart';
 import 'package:night_reader/features/source_manager/ai_repair/ai_repair_settings_page.dart';
 import 'package:night_reader/features/source_manager/ai_repair/ai_task_preference_row.dart';
+import 'package:night_reader/features/source_manager/ai_repair/ai_run_steps.dart';
 import 'package:night_reader/features/source_manager/ai_repair/repair_runs.dart';
 import 'package:night_reader/features/source_manager/ai_repair/source_repair_page.dart'
-    show
-        aiInfoIcon,
-        aiRepairStepIcon,
-        aiRunMenuItems,
-        aiStepsHistory,
-        repairRunControls;
+    show aiInfoIcon, aiRunMenuItems, aiStepsHistory, repairRunControls;
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/fade_switch.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/book/book_kind_mark.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
+import 'package:night_reader/shared/widgets/lists/expandable_rows.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
@@ -163,7 +161,7 @@ class AiFindPage extends StatefulWidget {
   State<AiFindPage> createState() => _AiFindPageState();
 }
 
-class _AiFindPageState extends State<AiFindPage> {
+class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
   final TextEditingController _description = TextEditingController();
   AiFindRun? _run;
   AiFindDepth _depth = AiFindDepth.normal;
@@ -176,11 +174,13 @@ class _AiFindPageState extends State<AiFindPage> {
   /// 還沒送出的描述讀回來了：在這之前輸入框裡的字不存，免得把存著的蓋掉。
   bool _draftLoaded = false;
 
-  /// 「經過」展開著：每次進這一頁都是收起的。
-  bool _historyOpen = false;
-
-  /// 「看過沒推薦」展開著：每次進這一頁都是收起的。
-  bool _passedOpen = false;
+  /// 「經過」與「看過沒推薦」展開了哪個：每次進這一頁都是收起的。
+  late final _expansion = ExpandableRows<String>(
+    vsync: this,
+    changed: () {
+      if (mounted) setState(() {});
+    },
+  );
 
   @override
   void initState() {
@@ -271,6 +271,7 @@ class _AiFindPageState extends State<AiFindPage> {
   @override
   void dispose() {
     _description.dispose();
+    _expansion.dispose();
     BackgroundWork.instance.removeListener(_redraw);
     final run = _run;
     if (run != null) {
@@ -401,8 +402,7 @@ class _AiFindPageState extends State<AiFindPage> {
       );
       if (!mounted) return;
       if (began) {
-        _historyOpen = false;
-        _passedOpen = false;
+        _expansion.retainWhere((_) => false);
       } else if (!backgroundWorkIdle()) {
         _say('有其他工作進行中，請稍後再試');
       }
@@ -514,15 +514,33 @@ class _AiFindPageState extends State<AiFindPage> {
             ),
         ],
       ),
-      body: GroupedListView(
-        children: [
-          if (record != null)
-            ..._report(context, record, finished: widget.record == null)
-          else if (session != null)
-            ..._running(context, _run!, session)
-          else
-            ..._draft(context),
-        ],
+      body: SwapSwitcher(
+        value: record == null && session == null,
+        inCurve: AppMotion.stageSwapInCurve,
+        outCurve: AppMotion.stageSwapOutCurve,
+        child: widget.record != null
+            // 看過去的紀錄不會換場，照一般的清單排。
+            ? GroupedListView(
+                children: [
+                  _reportHead(widget.record!),
+                  ..._report(context, widget.record!, finished: false),
+                ],
+              )
+            : record != null
+            ? AiRunList(
+                stage: true,
+                fixed: [_reportHead(record)],
+                sections: _report(context, record, finished: true),
+              )
+            : session != null
+            ? AiRunList(
+                stage: false,
+                fixed: [
+                  _head(session.description, '深度：${session.depth.label}'),
+                ],
+                sections: _running(context, _run!, session),
+              )
+            : GroupedListView(children: _draft(context)),
       ),
     );
   }
@@ -600,9 +618,29 @@ class _AiFindPageState extends State<AiFindPage> {
     ),
   ];
 
-  /// 進行中與暫停中：第一張卡片是描述、
-  /// 現在在做的事（暫停中是「已暫停」）與用量，問過的輪收在「經過」；最後一張
-  /// 卡片兩列，做著時「暫停｜結束」，暫停中「繼續｜結束」。
+  /// 最上面那張卡片：使用者自己寫的描述照原文（ADR 0066），做完時原地換副標。
+  static GroupedSection _head(String description, String about) =>
+      GroupedSection(
+        children: [
+          GroupedRow(
+            translateTitle: false,
+            title: description,
+            subtitle: about,
+            showChevron: false,
+            maxTitleLines: 3,
+          ),
+        ],
+      );
+
+  static GroupedSection _reportHead(AiFindRecord record) => _head(
+    record.description,
+    '深度：${AiFindDepth.fromName(record.depth).label} · '
+    '${aiFindTokens(record.tokens)}',
+  );
+
+  /// 進行中與暫停中：描述下面一張是現在在做的事（暫停中是「已暫停」）與
+  /// 用量，問過的輪收在「經過」；最後一張卡片兩列，做著時「暫停｜結束」，
+  /// 暫停中「繼續｜結束」。
   List<Widget> _running(
     BuildContext context,
     AiFindRun run,
@@ -615,24 +653,10 @@ class _AiFindPageState extends State<AiFindPage> {
         : rounds.sublist(0, rounds.length - 1);
     final failed =
         !run.isPaused && rounds.lastOrNull?.state == AiRepairStepState.failed;
-    final history = aiStepsHistory(
-      context,
-      steps: past,
-      expanded: _historyOpen,
-      onToggle: () => setState(() => _historyOpen = !_historyOpen),
-    );
+    final history = aiStepsHistory(context, steps: past, expansion: _expansion);
     return [
       GroupedSection(
         children: [
-          GroupedRow(
-            leading: aiInfoIcon(context, Icons.auto_awesome_outlined),
-            // 使用者自己寫的描述照原文（ADR 0066）。
-            translateTitle: false,
-            title: session.description,
-            subtitle: '深度：${session.depth.label}',
-            showChevron: false,
-            maxTitleLines: 3,
-          ),
           if (run.isPaused)
             GroupedRow(
               leading: aiInfoIcon(context, Icons.pause_circle_rounded),
@@ -642,15 +666,15 @@ class _AiFindPageState extends State<AiFindPage> {
               showChevron: false,
             )
           else
-            GroupedRow(
-              leading: aiRepairStepIcon(
-                context,
-                failed ? AiRepairStepState.failed : AiRepairStepState.running,
+            AiRunSteps([
+              (
+                state: failed
+                    ? AiRepairStepState.failed
+                    : AiRepairStepState.running,
+                title: session.now,
+                detail: null,
               ),
-              title: session.now,
-              maxTitleLines: 3,
-              showChevron: false,
-            ),
+            ]),
           GroupedRow(
             leading: aiInfoIcon(context, Icons.data_usage_rounded),
             title: 'AI 用量',
@@ -660,7 +684,7 @@ class _AiFindPageState extends State<AiFindPage> {
           ?_sentToRow(leading: aiInfoIcon(context, Icons.send_rounded)),
         ],
       ),
-      ?history,
+      AiRunList.history(context, history),
       GroupedSection(
         children: repairRunControls(run, onResume: () => _resume(run)),
       ),
@@ -673,22 +697,10 @@ class _AiFindPageState extends State<AiFindPage> {
     AiFindRecord record, {
     required bool finished,
   }) {
-    final depth = AiFindDepth.fromName(record.depth);
     final bodyStyle = AppTextStyles.bodySm.copyWith(
       color: Theme.of(context).colorScheme.onSurface,
     );
     return [
-      GroupedSection(
-        children: [
-          GroupedRow(
-            translateTitle: false,
-            title: record.description,
-            subtitle: '深度：${depth.label} · ${aiFindTokens(record.tokens)}',
-            showChevron: false,
-            maxTitleLines: 3,
-          ),
-        ],
-      ),
       if (record.outcome != AiFindOutcome.found)
         GroupedSection(
           children: [
@@ -719,19 +731,19 @@ class _AiFindPageState extends State<AiFindPage> {
               GroupedRow(
                 title: '看過沒推薦',
                 value: '${record.passed.length} 本',
-                trailing: Icon(
-                  _passedOpen
-                      ? Icons.keyboard_arrow_up_rounded
-                      : Icons.keyboard_arrow_down_rounded,
-                  size: 22,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
+                trailing: ExpandChevron(turn: _expansion.turnOf('passed')),
                 showChevron: false,
-                onTap: () => setState(() => _passedOpen = !_passedOpen),
+                onTap: () => _expansion.toggle(context, 'passed'),
               ),
-              if (_passedOpen)
-                for (final pick in record.passed)
-                  _AiFindPickRow(pick: pick, bookPage: widget.bookPage),
+              ..._expansion.rowsOf(
+                context,
+                'passed',
+                count: record.passed.length,
+                row: (i) => _AiFindPickRow(
+                  pick: record.passed[i],
+                  bookPage: widget.bookPage,
+                ),
+              ),
             ],
           ),
         if (record.summary.trim().isNotEmpty)
@@ -858,18 +870,24 @@ class _AiFindPickRow extends StatelessWidget implements GroupedSkeletonItem {
   Widget build(BuildContext context) {
     final book = pick.book;
     return PressInk(
-      onTap: () => Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => bookPage(
-            AggregatedSearchBook(
-              book: book,
-              sources: book.sourceLabels.isNotEmpty
-                  ? book.sourceLabels
-                  : [book.originName ?? book.origin],
+      onTap: () {
+        if (book.bookUrl.isEmpty || book.origin.isEmpty) {
+          AppNotice.of(context).show('這本書的連結已無法使用，請重新搜尋書名');
+          return;
+        }
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => bookPage(
+              AggregatedSearchBook(
+                book: book,
+                sources: book.sourceLabels.isNotEmpty
+                    ? book.sourceLabels
+                    : [book.originName ?? book.origin],
+              ),
             ),
           ),
-        ),
-      ),
+        );
+      },
       child: Padding(
         padding: _padding,
         child: Row(

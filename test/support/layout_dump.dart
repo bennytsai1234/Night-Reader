@@ -472,7 +472,16 @@ class _Collector {
     final slack = math.max(1.0, (glyphBox - t.fontSize) / 2);
     switch (t.box) {
       case final RenderParagraph p:
+        // 只允許規則下方帶刪除線的那一句用省略號，點進去看全部。
+        final removalSample =
+            p.maxLines == 1 &&
+            p.overflow == TextOverflow.ellipsis &&
+            p.text.style?.decoration == TextDecoration.lineThrough &&
+            t.where.startsWith(
+              'lib/features/replace_rule/ai_replace_rule_suggestion_view.dart',
+            );
         if (p.didExceedMaxLines &&
+            !removalSample &&
             !_ellipsisAllowed.any(t.where.startsWith) &&
             !_fitsInRealFont(p)) {
           return fault('超過 ${p.maxLines} 行');

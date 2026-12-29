@@ -408,9 +408,8 @@ Future<void> _pruneStoredBooks() async {
     AppLog.e('Discard unshelved books failed: $e', error: e, stackTrace: stack);
   }
   try {
-    final books = await getIt<BookDao>().getAll();
     await ReaderLayoutCache.retainOnly(
-      bookUrls: books.map((book) => book.bookUrl),
+      bookUrls: await getIt<BookDao>().bookUrls(),
       build: await ReaderLayoutCache.currentBuild(),
     );
   } catch (e, stack) {

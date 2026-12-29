@@ -8,6 +8,7 @@ import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/network/cloudflare.dart';
 import 'package:night_reader/core/network/error_text.dart';
+import 'package:night_reader/core/network/secret_text.dart';
 import 'package:night_reader/core/network/str_response.dart';
 import 'package:night_reader/core/source/source_interaction.dart';
 
@@ -283,7 +284,7 @@ bool blockedBySite(Object error, String normalized) {
 }
 
 String compactCheckMessage(String input) {
-  final trimmed = input.trim();
+  final trimmed = hideCollectedSecrets(input).trim();
   if (trimmed.isEmpty) return '未知錯誤';
   final firstLine = trimmed.split('\n').first.trim();
   return firstLine.length > 220
@@ -292,7 +293,7 @@ String compactCheckMessage(String input) {
 }
 
 String compactChapterTitle(String title) {
-  final trimmed = title.trim();
+  final trimmed = hideCollectedSecrets(title).trim();
   if (trimmed.length <= 40) return trimmed;
   return '${trimmed.substring(0, 40)}...';
 }

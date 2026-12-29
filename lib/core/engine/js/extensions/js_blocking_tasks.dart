@@ -19,6 +19,7 @@ import 'package:night_reader/core/network/http_client.dart';
 import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/network_service.dart';
 import 'package:night_reader/core/network/response_limits.dart';
+import 'package:night_reader/core/network/secret_text.dart';
 import 'package:night_reader/core/source/source_interaction.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/core/utils/network_utils.dart';
@@ -51,7 +52,9 @@ BlockingTask cookieRead(String url) => () async {
   // 為準。
   final store = CookieStore();
   final merged = store.cookieToMap(stored);
-  for (final cookie in await NetworkService().cookieJar.loadForRequest(uri)) {
+  final saved = await NetworkService().cookieJar.loadForRequest(uri);
+  noteSecrets(saved.map(cookieValueForRequest));
+  for (final cookie in saved) {
     merged.putIfAbsent(cookie.name, () => cookieValueForRequest(cookie));
   }
   return store.mapToCookie(merged);

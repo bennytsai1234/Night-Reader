@@ -253,6 +253,9 @@ class AppMotion {
   /// 骨架長出與換成內容共用。右緣晚整段 [skeletonReveal] 的三成開始。
   static const double skeletonSweepLag = 0.3;
 
+  /// 由左而右寫出來的進度等速往前，快慢由每一格自己的 [fadeCurve] 給。
+  static const Curve sweepProgress = Interval(0, 1);
+
   /// 骨架載入的呼吸脈動：一次由深到淺（往返一輪 [skeletonBreathCycle]）。比
   /// [fade] 慢六倍以上，讀起來是安靜的等待，不像閃爍。
   static const Duration skeletonPulse = Duration(milliseconds: 800);
@@ -356,10 +359,32 @@ class AppMotion {
     curve: fadeCurve,
   );
 
+  /// 同一個位置換一段文字：舊的先退完，新的才進來，兩段字不疊在一起看不清。
+  static const Curve textSwapInCurve = Interval(0.4, 1, curve: fadeCurve);
+  static const Curve textSwapOutCurve = Interval(0.6, 1, curve: fadeCurve);
+
   /// 從玻璃選單選了換排序之後，等選單收完（[glassMenuExit]）再靜止 [stillGap]，
   /// 才開始換內容；重的工作在這段靜止裡做完，接著的 [viewSwitchFade] 才不被
   /// 打斷。
   static final Duration viewSwitchWait = glassMenuExit + stillGap;
+
+  /// 同一處換一整組卡片（AI 工作做完換成結果）：舊的退到一半新的就進來，
+  /// 中間沒有整片空白的一格；交會時兩邊都淡，字不會疊成看不清的一團。
+  static const Curve stageSwapInCurve = Interval(0.2, 1, curve: fadeCurve);
+  static const Curve stageSwapOutCurve = Interval(0.4, 1, curve: fadeCurve);
+
+  /// AI 工作的步驟之間那條線：上一步做完，先走完它下面那半截，再接著走進
+  /// 下一步，兩截接成一筆（各佔 [spring] 的一半）。
+  static const Curve stepLineOutCurve = Interval(
+    0,
+    0.5,
+    curve: AppCurves.easeInCubic,
+  );
+  static const Curve stepLineInCurve = Interval(
+    0.5,
+    1,
+    curve: AppCurves.easeOutCubic,
+  );
 
   /// 切換深淺或風格時新配色從觸發點暈開（`ThemeRevealScope`）。比 [spring]
   /// 長一點：圓要從一點擴到螢幕最遠的角，400ms 以內在大螢幕上顯得急；超過
@@ -436,6 +461,22 @@ class AppMotion {
   /// 選字選單展開（工具列寬度變化）：比 [menu] 短，改成 [menu] 會變慢；曲線同
   /// [menuCurve]（ADR 0095）。
   static const Duration selectionMenuExpand = Duration(milliseconds: 140);
+
+  /// 加書籤：正文旁的短線長出來、那一句亮一下再退掉。按下時閱讀選單正往外
+  /// 收、亮度條還蓋著短線的位置，前 [readerMenuOut] 先不動；短線長 [spring]，
+  /// 底色 240ms 亮起、560ms 退掉，播完剛好是 0。刪書籤時短線縮回去用 [menu]。
+  static const Duration bookmarkArrive = Duration(milliseconds: 1000);
+  static final Curve bookmarkGrowCurve = Interval(
+    readerMenuOut.inMicroseconds / bookmarkArrive.inMicroseconds,
+    (readerMenuOut + spring).inMicroseconds / bookmarkArrive.inMicroseconds,
+    curve: menuCurve,
+  );
+  static final Curve bookmarkGlowInCurve = Interval(
+    readerMenuOut.inMicroseconds / bookmarkArrive.inMicroseconds,
+    0.44,
+    curve: fadeCurve,
+  );
+  static const Curve bookmarkGlowOutCurve = Interval(0.44, 1, curve: fadeCurve);
 
   /// 目錄面板（`ReaderSidePanel`）收放的基準時間，照 Flutter 抽屜的
   /// `_kBaseSettleDuration`，用彈簧收放（沒有曲線）。

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/features/source_login/remedy_or_retry.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
+import 'package:flutter/semantics.dart' show SemanticsBinding;
 import 'package:flutter/services.dart';
 import 'package:night_reader/core/utils/app_event_bus.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
@@ -46,6 +47,7 @@ import 'package:night_reader/shared/widgets/sleep_timer_section.dart';
 import 'package:night_reader/shared/widgets/book/toc_volume_row.dart';
 
 import 'audiobook_player.dart';
+import 'playback_steps.dart';
 
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
@@ -1156,8 +1158,12 @@ class _ControlDock extends StatelessWidget {
   }
 }
 
-/// 進度條與已播／總長；播著時只有這一塊跟著位置重建。拖動時畫拖到的位置
-/// （[_scrubbing]），不跟著播放位置跳回去，放開才跳過去（同漫畫的進度條）。
+/// 進度條與已播／總長；播著時只有這一塊跟著位置重建，看得出差別才重建
+/// （[PlaybackSteps]）。拖動時畫拖到的位置（[_scrubbing]），不跟著播放位置跳
+/// 回去，放開才跳過去（同漫畫的進度條）。
+///
+/// 讀屏念的百分比、讀屏與鍵盤往前往後跳的起點都是滑桿手上的位置，所以開著
+/// 讀屏或進度條拿著鍵盤焦點時，每次回報都交給滑桿。
 class _ProgressBar extends StatefulWidget {
   const _ProgressBar({required this.player});
 
@@ -1171,11 +1177,63 @@ class _ProgressBarState extends State<_ProgressBar> {
   /// 拖到的位置（毫秒）；沒在拖時是 null。
   double? _scrubbing;
 
-  /// 開始拖時是哪一集、總長多少（毫秒）。拖的途中換了集、重載這一集（總長
-  /// 先變成沒有），這次拖動就作廢：進度條跟著新的這一集，放手時不跳。
-  (int, int)? _scrubbingIn;
+  /// 手指按下時是哪一集、總長多少（毫秒），只在按下時記。拖的途中換了集、
+  /// 重載這一集（總長先變成沒有）或總長變了，這次拖動就整次作廢
+  /// （[_dropStaleDrag]）：進度條跟著播放位置，手指再移動、放開都不算，下一次
+  /// 按下才重新記。
+  (int, int)? _dragIn;
+
+  final FocusNode _focus = FocusNode(debugLabel: '有聲書進度條');
+  late bool _operable = _operableNow;
+
+  bool get _operableNow =>
+      SemanticsBinding.instance.semanticsEnabled || _focus.hasFocus;
 
   AudiobookPlayer get player => widget.player;
+
+  (int, int) get _playingIn =>
+      (player.chapterIndex, player.duration?.inMilliseconds ?? 0);
+
+  @override
+  void initState() {
+    super.initState();
+    player.addListener(_dropStaleDrag);
+    SemanticsBinding.instance.addSemanticsEnabledListener(_syncOperable);
+    _focus.addListener(_syncOperable);
+  }
+
+  @override
+  void didUpdateWidget(_ProgressBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (identical(oldWidget.player, player)) return;
+    oldWidget.player.removeListener(_dropStaleDrag);
+    player.addListener(_dropStaleDrag);
+    _dragIn = null;
+    _scrubbing = null;
+  }
+
+  @override
+  void dispose() {
+    player.removeListener(_dropStaleDrag);
+    SemanticsBinding.instance.removeSemanticsEnabledListener(_syncOperable);
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _syncOperable() {
+    if (_operable != _operableNow) setState(() => _operable = _operableNow);
+  }
+
+  /// 播放器一換集、重載就查，不等下一幀：同一幀裡重載完，總長又和原來一樣。
+  void _dropStaleDrag() {
+    if (_dragIn == null || _dragIn == _playingIn) return;
+    setState(_endDrag);
+  }
+
+  void _endDrag() {
+    _dragIn = null;
+    _scrubbing = null;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1185,14 +1243,15 @@ class _ProgressBarState extends State<_ProgressBar> {
       color: scheme.onSurfaceVariant,
       fontFeatures: const [FontFeature.tabularFigures()],
     );
-    return ValueListenableBuilder<Duration>(
-      valueListenable: player.position,
-      builder: (context, played, _) {
+    return PlaybackSteps(
+      position: player.position,
+      total: total,
+      // 進度條約 330 點寬，一格不到一點。
+      steps: 400,
+      seconds: true,
+      everyReport: _operable,
+      builder: (context, played) {
         final max = total?.inMilliseconds ?? 0;
-        if (_scrubbing != null && _scrubbingIn != (player.chapterIndex, max)) {
-          _scrubbing = null;
-          _scrubbingIn = null;
-        }
         final scrubbing = _scrubbing;
         final at = scrubbing == null
             ? played
@@ -1210,27 +1269,23 @@ class _ProgressBarState extends State<_ProgressBar> {
               child: SizedBox(
                 height: 28,
                 child: Slider(
+                  focusNode: _focus,
                   value: value,
                   max: max <= 0 ? 1 : max.toDouble(),
+                  // 讀屏與鍵盤每調一次也照這三步走。
+                  onChangeStart: (_) => _dragIn = _playingIn,
                   onChanged: max <= 0
                       ? null
-                      : (ms) => setState(() {
-                          _scrubbing = ms;
-                          _scrubbingIn = (player.chapterIndex, max);
-                        }),
-                  onChangeEnd: max <= 0
-                      ? null
                       : (ms) {
-                          // 拖的途中換了集：這次拖動已經作廢，不跳。
-                          if (_scrubbing == null) return;
-                          setState(() {
-                            _scrubbing = null;
-                            _scrubbingIn = null;
-                          });
-                          unawaited(
-                            player.seek(Duration(milliseconds: ms.round())),
-                          );
+                          if (_dragIn != _playingIn) return;
+                          setState(() => _scrubbing = ms);
                         },
+                  onChangeEnd: (ms) {
+                    final moved = _scrubbing != null && _dragIn == _playingIn;
+                    setState(_endDrag);
+                    if (!moved) return;
+                    unawaited(player.seek(Duration(milliseconds: ms.round())));
+                  },
                 ),
               ),
             ),

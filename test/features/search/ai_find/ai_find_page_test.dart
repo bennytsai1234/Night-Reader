@@ -13,6 +13,7 @@ import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/core/ai_find/ai_find_avoid.dart';
 import 'package:night_reader/core/ai_find/ai_find_library.dart';
 import 'package:night_reader/core/ai_find/ai_find_prompt.dart';
+import 'package:night_reader/core/ai_find/ai_find_privacy.dart';
 import 'package:night_reader/core/ai_find/ai_find_session.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_log.dart';
@@ -28,6 +29,7 @@ import 'package:night_reader/features/search/ai_find/ai_find_page.dart';
 import 'package:night_reader/features/search/ai_find/ai_find_run.dart';
 import 'package:night_reader/features/search/models/search_scope.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -44,6 +46,9 @@ SearchBook _book(String name) => SearchBook(
 class _Library implements AiFindLibrary {
   @override
   final Set<String> secrets = {};
+
+  @override
+  Future<void> learnSecrets(Iterable<String> origins) async {}
 
   @override
   Future<AiFindSearchResult> search(
@@ -568,6 +573,7 @@ void main() {
 
   testWidgets('while it runs, the page shows what the AI is doing now and '
       'keeps the earlier rounds folded under 經過', (tester) async {
+    final first = Completer<AiReply>();
     final hold = Completer<AiReply>();
     var asked = 0;
     late AiFindRun run;
@@ -589,9 +595,7 @@ void main() {
                 description: description,
                 depth: depth,
                 library: _Library(),
-                ask: (_, _) async => ++asked == 1
-                    ? _call('search', {'keyword': '穿越'})
-                    : hold.future,
+                ask: (_, _) async => ++asked == 1 ? first.future : hold.future,
                 log: logOf(description),
               ),
               save: (_) async {},
@@ -603,6 +607,17 @@ void main() {
     await tester.enterText(find.byType(TextField), '穿越');
     await tester.pumpAndSettle();
     await tester.tap(find.text('開始找書'));
+    await settle(tester, () => asked == 1);
+    await tester.pump(const Duration(seconds: 1));
+    double pauseTop() => tester.getTopLeft(find.text('暫停')).dy;
+    final start = pauseTop();
+    first.complete(_call('search', {'keyword': '穿越'}));
+    await settle(tester, () => find.text('經過').evaluate().isNotEmpty);
+    expect(pauseTop(), start, reason: '第一筆經過不能讓暫停直接跳到下一列');
+    await tester.pump(AppMotion.sheetIn ~/ 2);
+    final midway = pauseTop();
+    await tester.pump(AppMotion.sheetIn);
+    expect(midway, inExclusiveRange(start, pauseTop()));
     await settle(tester, () => asked >= 2);
     await tester.pump();
 
@@ -908,6 +923,59 @@ void main() {
     await tester.tap(find.text('看過沒推薦'));
     await tester.pumpAndSettle();
     expect(find.text('誅仙'), findsNothing, reason: '再點一次收起');
+  });
+
+  testWidgets('連結含登入資料的書仍看得到推薦與理由，點擊不會開錯站', (tester) async {
+    const value = 'login-value-123';
+    final privacy = AiFindPrivacy({value});
+    final pick = _book('島上的末班車')..bookUrl = 'https://a.test/book?t=$value';
+    final passed = _book('窗邊的藍信封')..origin = 'https://b.test/?t=$value';
+    final record = AiFindRecord(
+      id: 'x',
+      description: '推理故事',
+      depth: 'normal',
+      createdAt: 0,
+      outcome: AiFindOutcome.found,
+      picks: privacy.picks([
+        (book: pick, reason: '解開全部線索'),
+        (book: _book('晚風'), reason: '完整結局'),
+      ]),
+      passed: privacy.picks([(book: passed, reason: '還在連載')]),
+    );
+    expect(record.picksJson, isNot(contains(value)));
+    expect(record.picks.map((p) => p.book.name), ['島上的末班車', '晚風']);
+    expect(record.passed.single.book.name, '窗邊的藍信封');
+    expect(pick.bookUrl, contains(value), reason: '不改到查詢中的書');
+    final opened = <String>[];
+    await show(
+      tester,
+      AiFindPage(
+        prefs: await prefs(),
+        record: AiFindRecord.fromJson(record.toJson()),
+        bookPage: (book) {
+          opened.add((book.book as SearchBook).name);
+          return const Scaffold();
+        },
+      ),
+    );
+    expect(find.text('解開全部線索'), findsOneWidget);
+    await tester.tap(find.text('島上的末班車'));
+    await tester.pumpAndSettle();
+    expect(find.text('這本書的連結已無法使用，請重新搜尋書名'), findsOneWidget);
+    expect(opened, isEmpty);
+    await tester.pump(AppNotice.duration);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('看過沒推薦'));
+    await tester.pumpAndSettle();
+    expect(find.text('還在連載'), findsOneWidget);
+    await tester.tap(find.text('窗邊的藍信封'));
+    await tester.pumpAndSettle();
+    expect(opened, isEmpty);
+    await tester.pump(AppNotice.duration);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('晚風'));
+    await tester.pumpAndSettle();
+    expect(opened, ['晚風']);
   });
 
   testWidgets('a recommended book opens its detail, back returns to the '

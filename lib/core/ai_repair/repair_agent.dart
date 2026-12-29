@@ -173,6 +173,9 @@ final class RepairAgent implements AgentTask<AiRepairCommand> {
   String redact(String text) => _host.redact(text);
 
   @override
+  Set<String> get secrets => _host.secrets;
+
+  @override
   List<AiMessage> opening() {
     final messages = _opening();
     final request = aiPreferenceText(_job.request ?? '');

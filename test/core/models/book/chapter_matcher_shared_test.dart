@@ -105,6 +105,73 @@ void main() {
     compare();
   });
 
+  test('繁簡不同的書籤還在原本的位置時，不必轉換整份目錄；結果和逐章找最近的一樣', () {
+    ChineseUtils.initializeFromDictionaryData(['', '', '', '風\t风\n雲\t云']);
+    const names = ['風雲', '风云', '風 雲', '番外', '', '第3章 風', '第3章 风'];
+    for (var seed = 0; seed < 200; seed++) {
+      final random = Random(seed);
+      final size = [0, 1, 6, 40][seed % 4];
+      final toc = [
+        for (var i = 0; i < size; i++)
+          BookChapter(
+            url: '/c/$i',
+            index: i,
+            title: names[random.nextInt(names.length)],
+          ),
+      ];
+      // 檢查更新只在新出現的章裡找。
+      bool among(BookChapter chapter) => seed.isEven || chapter.index % 3 != 0;
+      final matcher = ChapterMatcher(toc, among: among);
+      for (var item = 0; item < 40; item++) {
+        final index = random.nextInt(size + 8) - 4;
+        final title = names[random.nextInt(names.length)];
+        final total = [0, size, size + 5][random.nextInt(3)];
+        final estimated = total == 0 ? index : (index * size / total).round();
+        int? nearest(bool Function(BookChapter chapter) same) {
+          int? best;
+          for (final (i, chapter) in toc.indexed) {
+            if (!among(chapter) || !same(chapter)) continue;
+            if (best == null ||
+                (i - estimated).abs() < (best - estimated).abs()) {
+              best = i;
+            }
+          }
+          return best;
+        }
+
+        final expected = title.isEmpty
+            ? null
+            : nearest((chapter) => chapter.title == title) ??
+                  nearest((chapter) => sameChapterTitle(chapter.title, title));
+        if (expected == null) continue;
+        expect(
+          matcher.sameChapter(
+            oldIndex: index,
+            oldTitle: title,
+            oldTotalCount: total,
+          ),
+          expected,
+          reason: 'seed $seed, item $item',
+        );
+      }
+    }
+
+    // 原字索引讀一遍，原本的位置再讀一次；整份轉換會再多讀一遍。
+    final chapters = [for (var i = 0; i < 60; i++) _CountedChapter(i)];
+    _CountedChapter.reads = 0;
+    expect(
+      chapterIndexByTitle(
+        chapterIndex: 30,
+        chapterTitle: '第31章 风30',
+        countedReversed: null,
+        reversed: false,
+        chapters: chapters,
+      ),
+      30,
+    );
+    expect(_CountedChapter.reads, lessThan(120));
+  });
+
   test('空目錄對不到，照原本的序號', () {
     for (final index in [-3, 0, 7]) {
       for (final total in [0, 5]) {
@@ -163,7 +230,7 @@ void main() {
 
       marks.value = bookmarks(40);
       expect(_CountedChapter.reads, size);
-      expect(marks.marks.value.last.location.chapterIndex, 39);
+      expect(marks.marks.value!.last.location.chapterIndex, 39);
 
       _CountedChapter.reads = 0;
       lines.value = highlights(40);
