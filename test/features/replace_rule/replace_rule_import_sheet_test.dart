@@ -6,6 +6,7 @@ import 'package:night_reader/features/replace_rule/widgets/replace_rule_import_s
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 
 import '../../support/opener.dart';
 
@@ -104,5 +105,48 @@ void main() {
     await tester.pumpAndSettle();
     expect(chosen, hasLength(499));
     expect(chosen!.map((rule) => rule.name), isNot(contains('規則3')));
+  });
+
+  testWidgets('打開匯入預覽，列分幾格建，滑入時面板的高度不變', (tester) async {
+    tester.view.physicalSize = const Size(1179, 2556);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    final preview = ReplaceRuleImportPreview(
+      items: [
+        for (var i = 0; i < 300; i++)
+          ReplaceRuleImportItem(
+            ReplaceRule(id: i, name: '規則$i${i % 4 == 0 ? '很長的名稱' * 8 : ''}'),
+            ReplaceRuleImportState.added,
+          ),
+      ],
+      invalidCount: 0,
+    );
+    await pumpOpener(
+      tester,
+      (context) => showReplaceRuleImportSheet(context, preview),
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
+    );
+    await tester.tap(find.text('open'));
+    final rows = find.byType(GroupedCheckRow, skipOffstage: false);
+    final counts = <int>[];
+    final heights = <double>{};
+    final extents = <double>{};
+    for (var i = 0; i < 40; i++) {
+      await tester.pump(const Duration(microseconds: 8333));
+      counts.add(rows.evaluate().length);
+      heights.add(tester.getSize(find.byType(AppBottomSheet)).height);
+      extents.add(
+        tester
+            .getRect(find.byType(GroupedSliceItem, skipOffstage: false).last)
+            .height,
+      );
+    }
+    expect(counts.first, 4);
+    for (var i = 1; i < counts.length; i++) {
+      expect(counts[i] - counts[i - 1], lessThanOrEqualTo(3));
+    }
+    expect(counts.last, greaterThan(10));
+    expect(heights, hasLength(1));
+    expect(extents, hasLength(1));
   });
 }
