@@ -165,7 +165,8 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
       ..onSourcesChosen = _rememberSources
       ..onScopeNarrowed = _narrowScope
       ..onSourceSearched = _recordSearched
-      ..onSourcePage = _recordPage;
+      ..onSourcePage = _recordPage
+      ..live = false;
   }
 
   Iterable<SearchBook> get _raw => _searched.values.expand((books) => books);
@@ -567,6 +568,19 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
   }
 
   void resume() => _model.resume();
+
+  /// 正在看結果的搜尋頁。一個都沒有時不必每批重排（[SearchModel.live]）。
+  final Set<Object> _viewers = {};
+
+  void addViewer(Object viewer) {
+    if (_disposed || !_viewers.add(viewer)) return;
+    _model.live = true;
+  }
+
+  void removeViewer(Object viewer) {
+    if (_disposed || !_viewers.remove(viewer)) return;
+    _model.live = _viewers.isNotEmpty;
+  }
 
   bool get isPaused => _model.isPaused;
 

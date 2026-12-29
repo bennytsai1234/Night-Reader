@@ -388,6 +388,13 @@ class _SearchViewState extends State<SearchView> {
     final provider = context.read<SearchProvider>();
     if (_tickerMode!.value.enabled) {
       provider.resumeSearch();
+      unawaited(
+        TransitionSettled.uncovered(context).then((_) {
+          if (mounted && _tickerMode!.value.enabled) {
+            provider.showCollectedResults();
+          }
+        }),
+      );
     } else {
       provider.pauseSearch();
     }

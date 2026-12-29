@@ -584,12 +584,27 @@ class SearchModel {
   Timer? _publishTimer;
   void Function()? _pendingPublish;
 
+  /// 有沒有人在看結果。沒有人看時（放到背景後離開、被整頁蓋住、AI 找書）收到
+  /// 的書照樣分好組，重排與通知等到有人看、搜完或停下才做一次。
+  bool get live => _live;
+  bool _live = true;
+  set live(bool value) {
+    if (_live == value) return;
+    _live = value;
+    if (value) {
+      _flushPublish();
+    } else {
+      _publishTimer?.cancel();
+      _publishTimer = null;
+    }
+  }
+
   void _schedulePublish(String searchKey, bool precision) {
     _pendingPublish = () {
       _searchBooks = _rebuild(searchKey, precision);
       callback.onSearchSuccess(List.from(_searchBooks));
     };
-    _publishTimer ??= Timer(_publishDelay, _flushPublish);
+    if (_live) _publishTimer ??= Timer(_publishDelay, _flushPublish);
   }
 
   void _flushPublish() {
