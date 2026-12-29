@@ -20,10 +20,33 @@ Future<void> showExploreSourceGroupsSheet(
   builder: (_) => _ExploreSourceGroupsSheet(provider),
 );
 
-class _ExploreSourceGroupsSheet extends StatelessWidget {
+class _ExploreSourceGroupsSheet extends StatefulWidget {
   const _ExploreSourceGroupsSheet(this.provider);
 
   final ExploreProvider provider;
+
+  @override
+  State<_ExploreSourceGroupsSheet> createState() =>
+      _ExploreSourceGroupsSheetState();
+}
+
+/// 一列照著畫的內容：第幾列、共幾列、名稱、書源數、有沒有打勾、能不能編輯。
+typedef _RowContent = (int, int, String, int, bool, bool);
+
+class _ExploreSourceGroupsSheetState extends State<_ExploreSourceGroupsSheet> {
+  ExploreProvider get provider => widget.provider;
+
+  /// 各列上次建好的元件。選分組時面板邊收起邊換打勾的位置，底下的書源清單
+  /// 也在同一格換掉；內容沒變的列給同一個元件，不跟著重建。
+  final Map<Key, (_RowContent, Widget)> _rows = {};
+
+  Widget _row(Key key, _RowContent content, Widget Function() build) {
+    final last = _rows[key];
+    if (last != null && last.$1 == content) return last.$2;
+    final row = build();
+    _rows[key] = (content, row);
+    return row;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -61,67 +84,102 @@ class _ExploreSourceGroupsSheet extends StatelessWidget {
                 groupIds,
                 leading: 1,
               ),
-              itemBuilder: (context, index) {
-                if (index < primaryCount) {
-                  final slice = GroupedSliceItem(
-                    key: index == 0 ? const ValueKey('all') : null,
-                    index: index,
-                    count: primaryCount,
-                    child: index == 0
-                        ? _AllSourcesRow(
-                            kindName: provider.kind.sourceLabel,
-                            count: provider.totalSourceCount,
-                            selected: provider.selectedGroup == null,
-                            onTap: () => _selectGroup(context, null),
-                          )
-                        : _UserGroupRow(
-                            group: userGroups[index - 1],
-                            count:
-                                provider.groupCounts[userGroups[index - 1]] ??
-                                0,
-                            selected:
-                                provider.selectedGroup == userGroups[index - 1],
-                            canEdit: provider.canManageGroups,
-                            onTap: () =>
-                                _selectGroup(context, userGroups[index - 1]),
-                            onEdit: () =>
-                                _editGroup(context, userGroups[index - 1]),
-                          ),
-                  );
-                  if (index == 0) return slice;
-                  return DragReorderItem(
-                    key: ValueKey(groupIds[index - 1]),
-                    id: groupIds[index - 1],
-                    onHold: (_) => _editGroup(context, userGroups[index - 1]),
-                    child: slice,
-                  );
-                }
-
-                final validationIndex = index - primaryCount - 1;
-                if (validationIndex < 0) {
-                  return const SizedBox(
-                    key: ValueKey('validation-gap'),
-                    height: AppGrouped.sectionGap,
-                  );
-                }
-                final group = validationGroups[validationIndex];
-                return GroupedSliceItem(
-                  key: ValueKey('validation:$group'),
-                  index: validationIndex,
-                  count: validationGroups.length,
-                  child: _ValidationGroupRow(
-                    group: group,
-                    count: provider.groupCounts[group] ?? 0,
-                    selected: provider.selectedGroup == group,
-                    onTap: () => _selectGroup(context, group),
-                  ),
-                );
-              },
+              itemBuilder: (_, index) => _buildItem(
+                index,
+                userGroups: userGroups,
+                validationGroups: validationGroups,
+              ),
             ),
           ),
           children: const [],
         );
       },
+    );
+  }
+
+  Widget _buildItem(
+    int index, {
+    required List<String> userGroups,
+    required List<String> validationGroups,
+  }) {
+    final primaryCount = userGroups.length + 1;
+    final selectedGroup = provider.selectedGroup;
+    final canEdit = provider.canManageGroups;
+    if (index == 0) {
+      const key = ValueKey('all');
+      final kindName = provider.kind.sourceLabel;
+      final count = provider.totalSourceCount;
+      final selected = selectedGroup == null;
+      return _row(
+        key,
+        (index, primaryCount, kindName, count, selected, false),
+        () => GroupedSliceItem(
+          key: key,
+          index: index,
+          count: primaryCount,
+          child: _AllSourcesRow(
+            kindName: kindName,
+            count: count,
+            selected: selected,
+            onTap: () => _selectGroup(context, null),
+          ),
+        ),
+      );
+    }
+    if (index < primaryCount) {
+      final group = userGroups[index - 1];
+      final id = _groupId(group);
+      final key = ValueKey(id);
+      final count = provider.groupCounts[group] ?? 0;
+      final selected = selectedGroup == group;
+      return _row(
+        key,
+        (index, primaryCount, group, count, selected, canEdit),
+        () => DragReorderItem(
+          key: key,
+          id: id,
+          onHold: (_) => _editGroup(context, group),
+          child: GroupedSliceItem(
+            index: index,
+            count: primaryCount,
+            child: _UserGroupRow(
+              group: group,
+              count: count,
+              selected: selected,
+              canEdit: canEdit,
+              onTap: () => _selectGroup(context, group),
+              onEdit: () => _editGroup(context, group),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final validationIndex = index - primaryCount - 1;
+    if (validationIndex < 0) {
+      return const SizedBox(
+        key: ValueKey('validation-gap'),
+        height: AppGrouped.sectionGap,
+      );
+    }
+    final group = validationGroups[validationIndex];
+    final key = ValueKey('validation:$group');
+    final count = provider.groupCounts[group] ?? 0;
+    final selected = selectedGroup == group;
+    return _row(
+      key,
+      (validationIndex, validationGroups.length, group, count, selected, false),
+      () => GroupedSliceItem(
+        key: key,
+        index: validationIndex,
+        count: validationGroups.length,
+        child: _ValidationGroupRow(
+          group: group,
+          count: count,
+          selected: selected,
+          onTap: () => _selectGroup(context, group),
+        ),
+      ),
     );
   }
 

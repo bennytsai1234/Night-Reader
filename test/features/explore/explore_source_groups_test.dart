@@ -544,6 +544,34 @@ void main() {
     expect(provider.orderedUserGroups, ['A', 'C', 'B']);
   });
 
+  testWidgets('選分組時面板邊收起邊換打勾，其他列不重建', (tester) async {
+    final provider = await openPage(tester, [
+      for (var i = 0; i < 6; i++) source('s$i', '書源$i', group: '分組$i'),
+    ]);
+    await openGroupSheet(tester);
+    Finder row(String title) =>
+        find.widgetWithText(GroupedRow, title, skipOffstage: false);
+    final before = {for (var i = 0; i < 6; i++) i: tester.widget(row('分組$i'))};
+
+    await tester.tap(find.text('分組2'));
+    await tester.pump();
+    expect(provider.selectedGroup, '分組2');
+    // 打勾換到這一列。
+    expect(
+      find.descendant(
+        of: row('分組2'),
+        matching: find.byIcon(Icons.check_rounded),
+      ),
+      findsOneWidget,
+    );
+    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+    for (final i in [0, 1, 3, 4, 5]) {
+      expect(tester.widget(row('分組$i')), same(before[i]), reason: '分組$i');
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('書源分組'), findsNothing);
+  });
+
   testWidgets('dragging groups updates the saved order', (tester) async {
     final provider = await openPage(tester, [
       source('a', '甲書源', group: 'A'),
