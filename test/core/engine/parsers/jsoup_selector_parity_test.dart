@@ -213,6 +213,45 @@ void main() {
     );
   });
 
+  test('逗號後面那幾組開頭的 > 不算，同 Jsoup', () {
+    const html = '<div id="w"><p><a>一</a></p><ul><li><a>二</a></li></ul></div>';
+    for (final (selector, expected) in const [
+      ('p:contains(一) a, > li a', ['一', '二']),
+      ('p:contains(一) a, + li a', ['一', '二']),
+      ('div:has(zzz, > li a) a', ['一', '二']),
+      ('p:contains(一), > li > a', ['一', '二']),
+      // 整條開頭的照樣相對於起點。
+      ('> li a, p:contains(一) a', ['一']),
+    ]) {
+      expect(
+        rule(html).getStringList('@css:$selector@text'),
+        expected,
+        reason: selector,
+      );
+    }
+  });
+
+  test('詳情初始化只找到一個元素時，之後的規則仍可以從 body 寫起', () {
+    const html =
+        '<html><body><div class="page"><div class="info"><h1>書</h1>'
+        '<p>作者</p></div></div></body></html>';
+    final info = rule(html).getElement('class.info');
+    final item = AnalyzeRule().setContent(info, baseUrl: 'https://site.test/');
+    for (final selector in const [
+      'body .info h1',
+      'html body h1',
+      'html > body .info > h1',
+      'body h1:contains(書)',
+    ]) {
+      for (final rule in ['@css:$selector@text', '$selector@text']) {
+        expect(item.getStringList(rule), ['書'], reason: rule);
+      }
+    }
+    // 其餘外層照舊不算。
+    expect(item.getStringList('@css:.page h1@text'), isEmpty);
+    expect(item.getStringList('@css:body .page h1@text'), isEmpty);
+  });
+
   test('章名先找外層的寫法落空時，接著用後備的寫法', () async {
     expect(
       await toc(

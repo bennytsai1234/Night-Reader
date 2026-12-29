@@ -16,7 +16,13 @@ _Selector _selectorFor(String selector) =>
 /// 一次選取：從哪裡開始，與途中數過、查過的東西。選取是同步的，途中不會改
 /// 網頁（不跑規則 JS），最外層的選取結束就整份丟掉。
 class _Selection {
-  _Selection._(this.root, this._siblings, this._copies, this._queries);
+  _Selection._(
+    this.root,
+    this.page,
+    this._siblings,
+    this._copies,
+    this._queries,
+  );
 
   static _Selection? _running;
   static _Selection get current => _running!;
@@ -26,6 +32,7 @@ class _Selection {
     final outer = _running;
     _running = _Selection._(
       root,
+      outer == null ? _pageAround(root) : const [],
       outer?._siblings ?? Map.identity(),
       outer?._copies ?? Map.identity(),
       outer?._queries ?? {},
@@ -40,6 +47,16 @@ class _Selection {
   /// Jsoup 的 root：`:root` 是它，往前找祖先、兄弟也到它為止
   /// （[_matchesWithin]）。`:has` 裡是被檢查的那個元素，和 Jsoup 一樣。
   final Element root;
+
+  /// [root] 外面的 `body` 與 `html`。詳情規則的初始化只找到一個元素時，
+  /// Legado 把它重新讀成一份網頁，之後的規則寫 `body .info` 仍選得到；夜讀
+  /// 沿用原本的元素，所以往前找到 [root] 之後還看這兩個。
+  final List<Element> page;
+
+  static List<Element> _pageAround(Element root) => [
+    for (var outer = root.parent; outer != null; outer = outer.parent)
+      if (outer.localName == 'body' || outer.localName == 'html') outer,
+  ];
 
   final Map<Node, _Siblings> _siblings;
 
@@ -299,7 +316,8 @@ bool _matchesGroup(Element element, _SelectorGroup group) =>
     _matchesWithin(element, group, group.length - 1, _Selection.current.root);
 
 /// [element] 符合 [segments] 到第 [index] 段。往前找的祖先、兄弟到 [root]
-/// 為止（可以是 [root] 自己），同 Jsoup 1.16.2 的 `StructuralEvaluator`；
+/// 為止（可以是 [root] 自己），同 Jsoup 1.16.2 的 `StructuralEvaluator`，
+/// 外面只多看 `body` 與 `html`（[_Selection.page]）；
 /// `>` 例外，它的 `ImmediateParentRun` 只看父元素、不看 [root]，從章節選
 /// `ul > li` 選得到章節自己。
 bool _matchesWithin(
@@ -320,15 +338,22 @@ bool _matchesWithin(
       _ => false,
     };
   }
-  if (combinator != '>' && identical(element, root)) return false;
-  for (final previous in _relatedElementsForCombinator(
-    element,
-    combinator ?? ' ',
-  )) {
-    if (_matchesWithin(previous, segments, index - 1, root)) return true;
-    if (identical(previous, root)) break;
+  var atRoot = identical(element, root);
+  if (combinator == '>' || !atRoot) {
+    for (final previous in _relatedElementsForCombinator(
+      element,
+      combinator ?? ' ',
+    )) {
+      if (_matchesWithin(previous, segments, index - 1, root)) return true;
+      atRoot = identical(previous, root);
+      if (atRoot) break;
+    }
   }
-  return false;
+  return atRoot &&
+      (combinator ?? ' ') == ' ' &&
+      _Selection.current.page.any(
+        (outer) => _matchesWithin(outer, segments, index - 1, root),
+      );
 }
 
 Iterable<Element> _relatedElementsForCombinator(
@@ -472,12 +497,18 @@ List<String> _splitSelectorList(String selector) {
   return _splitSelectorAtTopLevel(selector, ',');
 }
 
+/// 逗號後面那幾組開頭的關係不算（`a, > b` 等於 `a, b`），同 Jsoup 的
+/// `QueryParser.consumeSubQuery`；只有整條開頭的才相對於起點。
 List<_SelectorGroup> _readGroups(String selector) => [
-  for (final group in _splitSelectorList(selector))
-    if (group.trim().isNotEmpty) _parseSelectorSegments(group.trim()),
+  for (final (i, group) in _splitSelectorList(selector).indexed)
+    if (group.trim().isNotEmpty)
+      _parseSelectorSegments(group.trim(), afterComma: i > 0),
 ];
 
-_SelectorGroup _parseSelectorSegments(String selector) {
+_SelectorGroup _parseSelectorSegments(
+  String selector, {
+  required bool afterComma,
+}) {
   final segments = <_SelectorSegment>[];
   final current = StringBuffer();
   final nesting = _SelectorNesting();
@@ -500,6 +531,7 @@ _SelectorGroup _parseSelectorSegments(String selector) {
     if (nesting.isTopLevel) {
       if (char == '>' || char == '+' || char == '~') {
         flushCurrent();
+        if (afterComma && segments.isEmpty) continue;
         combinator ??= char;
         continue;
       }
