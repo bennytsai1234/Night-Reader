@@ -273,9 +273,17 @@ class ExploreProvider extends ChangeNotifier {
   void _bindSources() {
     _sourceSubscription = _sourceDao.watchDiscoveryPart().listen(
       (sources) {
-        _isLoadingSources = false;
-        _sourceLoadError = null;
-        _reloadFromSnapshot(sources);
+        // 每搜完一次書就寫回各書源的回應時間，發現頁沒有列它：只有它變了
+        // 就不重排，免得正在看搜尋結果時背後整頁跟著重建。
+        final unchanged =
+            !_isLoadingSources &&
+            _sourceLoadError == null &&
+            _sameExceptRespondTime(_snapshot, sources);
+        if (!unchanged) {
+          _isLoadingSources = false;
+          _sourceLoadError = null;
+          _reloadFromSnapshot(sources);
+        }
         if (!_firstSources.isCompleted) _firstSources.complete();
         _followSources();
       },
@@ -331,7 +339,39 @@ class ExploreProvider extends ChangeNotifier {
     return _sourceDao.getByUrl(url);
   }
 
+  /// 目前的清單是照哪一份書源排出來的。
+  List<BookSource> _snapshot = const [];
+
+  /// 比 `watchDiscoveryPart` 讀的每一欄，回應時間除外；那裡加欄位這裡要跟上。
+  static bool _sameExceptRespondTime(List<BookSource> a, List<BookSource> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      final x = a[i], y = b[i];
+      if (x.bookSourceUrl != y.bookSourceUrl ||
+          x.bookSourceName != y.bookSourceName ||
+          x.bookSourceType != y.bookSourceType ||
+          x.bookSourceGroup != y.bookSourceGroup ||
+          x.bookSourceComment != y.bookSourceComment ||
+          x.loginUrl != y.loginUrl ||
+          x.bookUrlPattern != y.bookUrlPattern ||
+          x.customOrder != y.customOrder ||
+          x.weight != y.weight ||
+          x.enabled != y.enabled ||
+          x.enabledExplore != y.enabledExplore ||
+          x.enabledCookieJar != y.enabledCookieJar ||
+          x.lastUpdateTime != y.lastUpdateTime ||
+          x.lastCheckTime != y.lastCheckTime ||
+          x.concurrentRate != y.concurrentRate ||
+          x.exploreUrl != y.exploreUrl ||
+          x.searchUrl != y.searchUrl) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   void _reloadFromSnapshot(List<BookSource> sources) {
+    _snapshot = sources;
     final expandedSource =
         _expandedIndex >= 0 && _expandedIndex < _filteredSources.length
         ? _filteredSources[_expandedIndex]

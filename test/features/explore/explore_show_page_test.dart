@@ -152,6 +152,51 @@ void main() {
     await tester.pump(AppNotice.duration);
   });
 
+  testWidgets('隱藏一本後，下面的書沿用原本那一列，只是往上補', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    if (getIt.isRegistered<HiddenBooks>()) {
+      await getIt.unregister<HiddenBooks>();
+    }
+    getIt.registerSingleton<SharedPreferences>(
+      await SharedPreferences.getInstance(),
+    );
+    addTearDown(() async {
+      await getIt.unregister<HiddenBooks>();
+      await getIt.unregister<SharedPreferences>();
+    });
+    await pumpCategory(
+      tester,
+      (source, url, {page, cancelToken}) async =>
+          page == 1 ? [for (var i = 0; i < 30; i++) listed(i)] : [],
+      extras: (source, book, {cancelToken}) async =>
+          (coverUrl: '', wordCount: ''),
+    );
+    await tester.pumpAndSettle();
+    State row(int i) => tester.state(
+      find.ancestor(
+        of: find.text('書$i'),
+        matching: find.byType(CoverRevealSlot),
+      ),
+    );
+    final before = [for (var i = 1; i < 6; i++) row(i)];
+    final top = tester.getTopLeft(find.text('書0'));
+    await tester.longPress(find.text('書0'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('隱藏'));
+    await tester.pumpAndSettle();
+    expect(find.text('書0'), findsNothing);
+    expect([for (var i = 1; i < 6; i++) row(i)], before);
+    expect(tester.getTopLeft(find.text('書1')), top);
+
+    // 放回時原本的列也不重建。
+    await tester.tap(find.text('復原'));
+    await tester.pumpAndSettle();
+    await tester.pump();
+    expect(tester.getTopLeft(find.text('書0')), top);
+    expect([for (var i = 1; i < 6; i++) row(i)], before);
+    await tester.pump(AppNotice.duration);
+  });
+
   testWidgets('重新整理回來同一本書時沿用原本那一列，封面不重新淡入', (tester) async {
     await pumpCategory(
       tester,

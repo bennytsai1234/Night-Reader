@@ -192,6 +192,8 @@ class _ExploreShowViewState extends State<ExploreShowView>
     }
     final hidden = HiddenBookRows(context, provider.hidden, _expansion);
     final visible = provider.books.length;
+    // 上面少一本或多一本時，下面的列跟著各自的書走，不必整頁重建。
+    Map<String, int>? indexByBook;
     return NotificationListener<ScrollNotification>(
       onNotification: (notification) {
         if (notification.depth != 0 ||
@@ -214,6 +216,12 @@ class _ExploreShowViewState extends State<ExploreShowView>
         child: ListView.separated(
           padding: _listPadding(context),
           itemCount: visible + hidden.length + (showLoadMore ? 1 : 0),
+          findItemIndexCallback: (key) => key is ValueKey<String>
+              ? (indexByBook ??= {
+                  for (final (i, book) in provider.books.indexed)
+                    BookListEntry.identity(book): i,
+                })[key.value]
+              : null,
           separatorBuilder: (_, index) =>
               index >= visible - 1 && hidden.length > 0
               ? const SizedBox.shrink()
