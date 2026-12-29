@@ -705,9 +705,10 @@ void main() {
     await tester.tap(find.text('分組2'));
     await tester.pump();
     // 面板先開始收，底下的清單下一格才換，不擠在同一格。
-    expect(provider.selectedGroup, isNull);
+    expect(find.text('書源1', skipOffstage: false), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 8));
     expect(provider.selectedGroup, '分組2');
+    expect(find.text('書源1', skipOffstage: false), findsNothing);
     // 打勾換到這一列。
     expect(
       find.descendant(
