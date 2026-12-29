@@ -580,7 +580,11 @@ class BatchRepairRun extends RepairRun {
     _savedDone = -1;
     _save();
     await _batch.start();
-    if (_batch.isPaused) return WorkPhase.paused;
+    if (_batch.isPaused) {
+      // 停下的那幾句花掉的用量也存：沒有新做完的書源時不會另外存。
+      _save();
+      return WorkPhase.paused;
+    }
     await _file.close();
     return WorkPhase.finished;
   }

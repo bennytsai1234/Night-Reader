@@ -185,6 +185,8 @@ AgentAsk _ai(List<Object> script, {Object rest = 'tool:more'}) {
 void main() {
   late _Task task;
   setUp(() => task = _Task());
+  setUp(() => AiAgentKnobs.debugResendDelay = Duration.zero);
+  tearDown(() => AiAgentKnobs.debugResendDelay = null);
 
   // 重跑的機制照技能的預設 3 次測；目前設定是一次（AiAgentKnobs.attempts）。
   Future<AgentEnd> run(AgentAsk ask, {CancelToken? cancel}) => runAgent(
@@ -354,14 +356,19 @@ void main() {
         }
       }
 
+      // 途中斷線的補送一次，兩次都照實記。
+      final times = expected == AgentEndKind.unconfirmed && !limited ? 2 : 1;
+      AiAgentKnobs.debugResendDelay = Duration.zero;
+      addTearDown(() => AiAgentKnobs.debugResendDelay = null);
       final service = FakeClaude([
-        ResponseBody(
-          stream(),
-          200,
-          headers: {
-            Headers.contentTypeHeader: ['text/event-stream'],
-          },
-        ),
+        for (var i = 0; i < times; i++)
+          ResponseBody(
+            stream(),
+            200,
+            headers: {
+              Headers.contentTypeHeader: ['text/event-stream'],
+            },
+          ),
       ]);
       final client = service.client();
       final end = await runAgent(
@@ -369,16 +376,16 @@ void main() {
         cancelToken: cancel,
         ask: (messages, token) => client.complete(messages, cancelToken: token),
       );
-      expect(service.requests, hasLength(1));
+      expect(service.requests, hasLength(times));
       expect(end.kind, expected);
       if (expected == AgentEndKind.unconfirmed) {
         expect(end.serviceInterrupted, !limited);
         expect(end.reason, contains(limited ? '服務的單次輸出上限' : 'AI 服務的連線中斷了'));
       }
       expect(end.stats.toolCalls, 0);
-      expect(end.stats.prompt, 97);
-      expect(end.stats.cached, 80);
-      expect(end.stats.completion, limited ? 42 : 1);
+      expect(end.stats.prompt, 97 * times);
+      expect(end.stats.cached, 80 * times);
+      expect(end.stats.completion, (limited ? 42 : 1) * times);
       expect(rounds.single.usage, (
         prompt: 97,
         cached: 80,
@@ -675,12 +682,12 @@ void main() {
     expect(once.reason, '沒有結果：用完 ${AiAgentKnobs.maxRounds} 輪還沒交出');
   });
 
-  test('a busy service is retried with a fresh conversation; a wrong key '
-      'ends the case at once', () async {
-    final busy = await run(
-      _ai([const AiServiceException('忙', retryable: true)], rest: 'submit:ok'),
-    );
+  test('a service still busy after one resend is retried with a fresh '
+      'conversation; a wrong key ends the case at once', () async {
+    const error = AiServiceException('忙', retryable: true);
+    final busy = await run(_ai([error, error], rest: 'submit:ok'));
     expect(busy.kind, AgentEndKind.completed);
+    expect(task.restarts, ['忙']);
 
     final key = await runAgent(
       _Task(),

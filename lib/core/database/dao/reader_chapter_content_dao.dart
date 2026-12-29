@@ -26,14 +26,18 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
       "(status = ? AND trim(coalesce(content, ''), ?) != '')";
 
   /// 一次看很多章「已下載」時用的條件：已下載清單、缺哪幾章、章數與大小都
-  /// 照它，參數同 [_readable]。長度從標頭就讀得到，超過三千位元組的直接算有
-  /// 字，短的才讀出來看是不是空白（和標頭在同一頁，不多讀檔）。
+  /// 照它，參數只有狀態。
+  static final String _stored = "(status = ? AND ${hasText('content')})";
+
+  /// [column] 這一欄的正文有沒有字，也給要和別的表一起問的查詢用。長度從標頭
+  /// 就讀得到，超過三千位元組的直接算有字，短的才讀出來看是不是空白（和標頭在
+  /// 同一頁，不多讀檔）。
   ///
   /// 和 [_readable] 只差在三千位元組以上、整章都是空白的：抓下來、匯入與還原
   /// 都不收只有空白的，那只可能是舊版留下的，打開那一章時照樣重抓。
-  static const String _stored =
-      "(status = ? AND octet_length(content) > 0 "
-      "AND (octet_length(content) > 3000 OR trim(content, ?) != ''))";
+  static String hasText(String column) =>
+      '(octet_length($column) > 0 AND (octet_length($column) > 3000 '
+      "OR trim($column, '$_trimmedByDart') != ''))";
   static final List<Object> _readableArgs = [
     ReaderChapterContentStatus.ready.code,
     _trimmedByDart,
@@ -262,7 +266,7 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
   }
 
   /// 清單和缺章統計共用同一份查詢，正文長度與章數也沿用 [_stored]。
-  static const String _storedChapters =
+  static final String _storedChapters =
       '''
           SELECT chapterUrl
           FROM reader_chapter_contents
@@ -272,7 +276,7 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
   static List<Variable> _storedChaptersOf(String origin, String bookUrl) => [
     Variable.withString(origin),
     Variable.withString(bookUrl),
-    for (final arg in _readableArgs) Variable(arg),
+    Variable(ReaderChapterContentStatus.ready.code),
   ];
 
   /// 已下載好正文的章節網址。用網址而不是章節序號：目錄中間插入章節時
