@@ -156,6 +156,8 @@ dev_dependencies:
   vm_service: ^15.3.0
 
 # Adaptive launcher icon：深棕 #1A1612 底板 + 品牌圖前景，消除桌面/開啟動畫白板。
+# android/ 裡放的是產生後再轉成無損 WebP 的檔；重新產生時，把新的 PNG 轉好再刪掉 PNG，
+# 同名的兩種格式並存時建置會失敗。
 flutter_launcher_icons:
   android: "ic_launcher"
   ios: true
