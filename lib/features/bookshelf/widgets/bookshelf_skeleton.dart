@@ -155,6 +155,7 @@ class _ListCardSkeleton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final chrome = AppChrome.of(context);
+    final author = context.zh(title?.author ?? '').trim();
     return DecoratedBox(
       decoration: BoxDecoration(
         color: chrome.groupedSurface,
@@ -175,19 +176,25 @@ class _ListCardSkeleton extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   if (title case final title?) ...[
-                    SkeletonText(
-                      bookshelfTitleText(context, title.name),
-                      style: BookshelfListCard.titleStyle,
-                      maxLines: 1,
-                      ellipsis: true,
+                    Padding(
+                      padding: author.isEmpty
+                          ? BookshelfListCard.loneTitlePadding(context)
+                          : EdgeInsets.zero,
+                      child: SkeletonText(
+                        bookshelfTitleText(context, title.name),
+                        style: BookshelfListCard.titleStyle,
+                        maxLines: 1,
+                        ellipsis: true,
+                      ),
                     ),
-                    const SizedBox(height: 2),
-                    // 沒有作者時和真的書卡一樣只留這一行的高度。
-                    SkeletonText(
-                      context.zh(title.author).trim(),
-                      style: BookshelfListCard.authorStyle,
-                      maxLines: 1,
-                    ),
+                    if (author.isNotEmpty) ...[
+                      const SizedBox(height: BookshelfListCard.authorGap),
+                      SkeletonText(
+                        author,
+                        style: BookshelfListCard.authorStyle,
+                        maxLines: 1,
+                      ),
+                    ],
                   ] else ...[
                     SizedBox(
                       height:
@@ -195,7 +202,7 @@ class _ListCardSkeleton extends StatelessWidget {
                             context,
                             BookshelfListCard.titleStyle,
                           ) +
-                          2 +
+                          BookshelfListCard.authorGap +
                           AppTextStyles.lineHeightOf(
                             context,
                             BookshelfListCard.authorStyle,

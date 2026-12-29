@@ -176,7 +176,7 @@ class HighlightColorRow extends StatelessWidget implements GroupedSkeletonItem {
   static const double _swatchSlop = (AppGlass.buttonSize - _swatchSize) / 2;
   static const EdgeInsets _padding = EdgeInsets.symmetric(
     horizontal: AppGrouped.rowPadding,
-    vertical: AppSpacing.md,
+    vertical: (AppGrouped.rowMinHeight - _swatchSize) / 2,
   );
 
   @override

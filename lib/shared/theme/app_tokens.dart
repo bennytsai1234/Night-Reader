@@ -121,12 +121,9 @@ class AppGrouped {
   /// 列內左右內距。
   static const double rowPadding = 16.0;
 
-  /// 單行列最小高度（iOS 觸控目標）。
-  static const double rowMinHeight = 44.0;
-
-  /// 帶控制元件（步進、分段、開關、打勾）的列最小高度；同一張卡片裡有這種
-  /// 列時，整張卡的單行列都用它，列高不忽高忽低。
-  static const double controlRowHeight = 48.0;
+  /// 單行列的高度：不分有沒有圖示、開關、步進或打勾，全 App 一種。點擊範圍
+  /// 至少多大是另一回事，用 [AppGlass.buttonSize]。
+  static const double rowMinHeight = 48.0;
 
   /// 帶副標的列最小高度。
   static const double rowTallMinHeight = 60.0;
@@ -143,6 +140,9 @@ class AppGrouped {
   static const double iconTile = 29.0;
   static const double iconTileRadius = 7.0;
   static const double iconGap = 14.0;
+
+  /// 列內上下內距：帶 [iconTile] 的單行列剛好是 [rowMinHeight]。
+  static const double rowInset = (rowMinHeight - iconTile) / 2;
 
   /// 有列首圖示時分隔線從文字起點開始。
   static const double separatorIndentWithIcon = rowPadding + iconTile + iconGap;

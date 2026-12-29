@@ -31,6 +31,64 @@ void main() {
     expect(controller.text, '書源');
   });
 
+  testWidgets('放不下的字送出或點外面離開輸入後，捲回開頭；再點進去照系統行為', (tester) async {
+    for (final direction in TextDirection.values) {
+      final controller = TextEditingController();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: Directionality(
+            textDirection: direction,
+            child: Scaffold(
+              body: Align(
+                alignment: Alignment.topLeft,
+                child: SizedBox(
+                  width: 240,
+                  child: SearchField(controller: controller),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final field = find.byType(TextField);
+      ScrollPosition position() => tester
+          .state<ScrollableState>(
+            find.descendant(of: field, matching: find.byType(Scrollable)),
+          )
+          .position;
+      final ltr = direction == TextDirection.ltr;
+      for (final leave in [
+        () => tester.testTextInput.receiveAction(TextInputAction.search),
+        () => tester.tapAt(const Offset(200, 400)),
+      ]) {
+        await tester.tap(field);
+        await tester.enterText(field, '');
+        await tester.pump();
+        await tester.enterText(field, '很長的書名' * 8);
+        await tester.pumpAndSettle();
+        expect(position().maxScrollExtent, greaterThan(100));
+        final end = ltr ? position().maxScrollExtent : 0.0;
+        expect(position().pixels, moreOrLessEquals(end, epsilon: 4));
+
+        await leave();
+        await tester.pumpAndSettle();
+        expect(tester.testTextInput.hasAnyClients, isFalse);
+        expect(position().pixels, ltr ? 0 : position().maxScrollExtent);
+
+        // 輸入法選字和送出落在同一格：系統排在後面的「捲到游標」不能蓋過去。
+        await tester.tap(field);
+        await tester.pump();
+        await tester.enterText(field, '更長的書名' * 9);
+        await leave();
+        await tester.pumpAndSettle();
+        expect(position().pixels, ltr ? 0 : position().maxScrollExtent);
+      }
+      await tester.pumpWidget(const SizedBox());
+      controller.dispose();
+    }
+  });
+
   testWidgets('tapping anywhere on the capsule focuses the field', (
     tester,
   ) async {
