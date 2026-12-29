@@ -547,6 +547,9 @@ class _BookDetailPageState extends State<BookDetailPage>
   /// 出現的（例如目錄搜尋沒有結果的提示）第一次出現時淡入。每一塊各自聽
   /// 自己需要的資料，換了才重建。
   List<Widget> _buildLoadedSlivers(BuildContext context) {
+    if (context.read<BookDetailProvider>().sharedLink) {
+      return [_buildSourceIssueSliver(context), _buildIntroSliver(context)];
+    }
     return [
       _buildSourceIssueSliver(context),
       _buildDetailsSliver(context),

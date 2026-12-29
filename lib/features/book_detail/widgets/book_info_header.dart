@@ -123,23 +123,24 @@ class BookInfoHeader extends StatelessWidget {
           ),
         ],
         const SizedBox(height: AppSpacing.xl),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: AppGrouped.margin),
-          child: SizedBox(
-            height: ActionTile.heightOf(context),
-            child: SkeletonSwitcher(
-              loading: loading,
-              skeleton: _actionRow([
-                for (var i = 0; i < 3; i++)
-                  SkeletonBox(
-                    height: ActionTile.heightOf(context),
-                    borderRadius: AppRadius.cardMd,
-                  ),
-              ]),
-              builder: (_) => _actionRow(_actionButtons()),
+        if (!provider.sharedLink)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppGrouped.margin),
+            child: SizedBox(
+              height: ActionTile.heightOf(context),
+              child: SkeletonSwitcher(
+                loading: loading,
+                skeleton: _actionRow([
+                  for (var i = 0; i < 3; i++)
+                    SkeletonBox(
+                      height: ActionTile.heightOf(context),
+                      borderRadius: AppRadius.cardMd,
+                    ),
+                ]),
+                builder: (_) => _actionRow(_actionButtons()),
+              ),
             ),
           ),
-        ),
       ],
     );
   }

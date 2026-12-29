@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io' show FileSystemException;
 
 import 'package:path/path.dart' as p;
+import 'package:night_reader/core/engine/web_book/book_list_entry.dart';
 import 'package:night_reader/core/engine/web_book/cover_fetcher.dart';
 import 'package:night_reader/core/download/audio_chapter_download.dart';
 
@@ -36,6 +37,9 @@ import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
 import 'package:night_reader/core/source_switch/source_switch_service.dart';
 import 'package:night_reader/core/utils/app_event_bus.dart';
 import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/source_switch/same_book.dart';
+import 'package:night_reader/features/search/search_model.dart'
+    show searchResultOriginal;
 import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
 
 class StorageDownloadQueueResult {
@@ -200,7 +204,7 @@ class BookDetailCacheStatus {
 
 /// 這一輪載入到哪：載入中是骨架，載入失敗是錯誤頁與「重試」，可以操作時
 /// 才有選單與閱讀鈕。
-enum BookDetailWorldState { initializing, ready, unavailable }
+enum BookDetailWorldState { initializing, ready, sharedLink, unavailable }
 
 /// 檢查更新、換源、加入或移出書架：三件可以同時進行，各自進行中再按一次
 /// 只回「正在…」，不重複開始（[BookDetailProvider.isRunning]）。
@@ -252,8 +256,9 @@ class BookDetailProvider extends ChangeNotifier {
 
   /// 書源問題那一列寫什麼；null 是沒有這一列。書源本身不能讀時寫它的健康
   /// 狀態，蓋過這一輪抓書源的結果。
-  String? get sourceIssueMessage =>
-      _sourceUnreadableReason ?? _shownFetchIssue.message;
+  String? get sourceIssueMessage => sharedLink
+      ? _sharedLinkMessage
+      : _sourceUnreadableReason ?? _shownFetchIssue.message;
 
   /// [sourceIssueMessage] 那一列點了去登入（ADR 0038）。
   bool get loginRequired =>
@@ -307,6 +312,11 @@ class BookDetailProvider extends ChangeNotifier {
   BookDetailWorldState get worldState => _worldState;
   bool get isLoading => _worldState == BookDetailWorldState.initializing;
   bool get hasReadyWorld => _worldState == BookDetailWorldState.ready;
+
+  /// 書單只有整頁網址且已由另一本書使用。只預覽點進來的書，不能把
+  /// 另一筆的目錄、進度和檔案拿來用，也不能把這本的資料寫到另一筆。
+  bool get sharedLink => _worldState == BookDetailWorldState.sharedLink;
+  static const _sharedLinkMessage = '書源沒有提供這本書的獨立連結，同一網址已存有另一本書。請回到搜尋結果改選其他書源。';
   String? get loadErrorMessage =>
       _worldState == BookDetailWorldState.unavailable ? '書籍詳情載入失敗，請重試' : null;
   bool get isInBookshelf => _book.isInBookshelf;
@@ -413,6 +423,9 @@ class BookDetailProvider extends ChangeNotifier {
         );
     final entry = searchBook.book;
     _searchCard = entry is SearchBook ? entry : null;
+    _listLink =
+        entry is SearchBook &&
+        BookListEntry.missing(searchResultOriginal(entry));
     _book = entry is Book ? entry : _bookFromSearch(entry as SearchBook);
     if (entry is SearchBook &&
         cover != null &&
@@ -438,6 +451,18 @@ class BookDetailProvider extends ChangeNotifier {
   /// 已經在書架上、讀者自己選過封面的，照原本的畫。
   CoverRef? _searchCover;
   late final SearchBook? _searchCard;
+  late final bool _listLink;
+
+  bool _sameSelection(Book other) =>
+      other.origin == _book.origin &&
+      other.bookKind == _book.bookKind &&
+      isSameBook(
+        other.name,
+        other.author,
+        _book.name,
+        _book.author,
+        checkAuthor: true,
+      );
 
   /// 這頁畫的封面與給它的書源；null 是預設封面。
   CoverRef? get cover {
@@ -480,6 +505,7 @@ class BookDetailProvider extends ChangeNotifier {
   /// 換源時不管，換完就是換過去的書源。書可能和其他頁面共用、那邊先改了
   /// 網址，手上的書源還是舊的也算。
   void _followMove(SourceMovedEvent event) {
+    if (sharedLink) return;
     if (_disposed || isRunning(BookDetailAction.changeSource)) return;
     if (_book.origin != event.fromUrl &&
         _currentSource?.bookSourceUrl != event.fromUrl) {
@@ -502,6 +528,7 @@ class BookDetailProvider extends ChangeNotifier {
   String? _switchedBookUrl;
 
   void _followSwitch(BookSwitchedEvent event) {
+    if (sharedLink) return;
     if (_book.isLocal) {
       // 閱讀器和這頁共用手上的書，可能先改好了網址。
       final BookSwitchedEvent(fromBookUrl: from, toBookUrl: to) = event;
@@ -607,10 +634,15 @@ class BookDetailProvider extends ChangeNotifier {
       notifyListeners();
     }
     try {
-      final existing = _book.isLocal
+      // 兩本共用書單網址時要在同一次交易查與新增，不能各自查到空列後覆寫。
+      final existing = _book.isLocal || _listLink
           ? await _bookDao.transaction(_storedOrAdded)
           : await _storedOrAdded();
       if (existing != null) {
+        if (_listLink && !_sameSelection(existing)) {
+          _worldState = BookDetailWorldState.sharedLink;
+          return;
+        }
         // 資料庫不存搜尋時那一頁：這次帶進來的詳情頁與目錄頁要留著，不然
         // 詳情頁就是搜尋結果的網站會再抓一次，POST 搜尋換成 GET 可能拿到
         // 另一頁（同 Legado 的 `Book.infoHtml`）。資料庫裡那本是別的書源的
@@ -686,7 +718,7 @@ class BookDetailProvider extends ChangeNotifier {
   /// 的書源：那邊存的規則、啟用與健康狀態只寫進資料庫，詳情手上的還是舊的；
   /// 不重讀的話，再進一次編輯頁會帶入舊規則，存檔就蓋掉上一次的修改。
   Future<void> reloadSource() async {
-    if (_disposed) return;
+    if (_disposed || sharedLink) return;
     // 編輯頁可能改了書源網址：資料庫裡的書已經改記新網址，照它找書源。
     final epoch = _bookEpoch;
     final stored = await _bookDao.getByUrl(_book.bookUrl);
@@ -872,6 +904,9 @@ class BookDetailProvider extends ChangeNotifier {
     bool fromFirstResolved = false,
     bool toLastResolved = false,
   }) async {
+    if (sharedLink) {
+      return StorageDownloadQueueResult.blocked(_sharedLinkMessage);
+    }
     var joined = false;
     try {
       final blockedReason = await _prepareStorageDownloadQueue();
@@ -1138,6 +1173,9 @@ class BookDetailProvider extends ChangeNotifier {
     SearchBook newSource,
     SourceToc? toc,
   ) async {
+    if (sharedLink) {
+      return BookDetailOperationResult.failure(_sharedLinkMessage);
+    }
     final oldBook = _book.copyWith();
     try {
       final prepared = await _sourceSwitchService.prepareSwitch(
@@ -1214,6 +1252,9 @@ class BookDetailProvider extends ChangeNotifier {
   );
 
   Future<BookDetailOperationResult> _setInBookshelf(bool value) async {
+    if (sharedLink) {
+      return BookDetailOperationResult.failure(_sharedLinkMessage);
+    }
     if (isInBookshelf == value) {
       return BookDetailOperationResult.success(value ? '已在書架中' : '已移出書架');
     }
@@ -1290,6 +1331,9 @@ class BookDetailProvider extends ChangeNotifier {
     String? originName,
     String? tocUrl,
   }) async {
+    if (sharedLink) {
+      return BookDetailOperationResult.failure(_sharedLinkMessage);
+    }
     final normalizedName = name.trim();
     if (normalizedName.isEmpty) {
       return BookDetailOperationResult.failure('書名不能為空');
@@ -1401,6 +1445,9 @@ class BookDetailProvider extends ChangeNotifier {
 
   /// 這本書是否參與下拉與啟動時的書架更新；明確按「檢查更新」時照查。
   Future<BookDetailOperationResult> setCanUpdate(bool value) async {
+    if (sharedLink) {
+      return BookDetailOperationResult.failure(_sharedLinkMessage);
+    }
     try {
       await _bookDao.updateCanUpdate(_book.bookUrl, value);
       _book.canUpdate = value;
@@ -1491,6 +1538,9 @@ class BookDetailProvider extends ChangeNotifier {
     String? origin,
     Uint8List? displayed,
   }) async {
+    if (sharedLink) {
+      return BookDetailOperationResult.failure(_sharedLinkMessage);
+    }
     final previous = _book.copyWith();
     final edit = ++_coverEdit;
     final source = url.trim();
@@ -1564,6 +1614,9 @@ class BookDetailProvider extends ChangeNotifier {
   );
 
   Future<BookDetailOperationResult> _clearContentAndRefresh() async {
+    if (sharedLink) {
+      return BookDetailOperationResult.failure(_sharedLinkMessage);
+    }
     try {
       await _bookStorageService.clearDownloads(_book.copyWith());
     } catch (e) {
@@ -1583,12 +1636,12 @@ class BookDetailProvider extends ChangeNotifier {
   Future<void> refreshCacheStatus() => _refreshCacheStatus();
 
   Future<BookDetailUpdateResult> checkForUpdates() async {
-    if (_book.isLocal) {
-      return const BookDetailUpdateResult(
+    if (sharedLink || _book.isLocal) {
+      return BookDetailUpdateResult(
         success: false,
         newChapterCount: 0,
         totalChapterCount: 0,
-        message: '本地書不需要檢查線上更新',
+        message: sharedLink ? _sharedLinkMessage : '本地書不需要檢查線上更新',
       );
     }
     return _runOnce(
@@ -1747,6 +1800,7 @@ class BookDetailProvider extends ChangeNotifier {
   }
 
   Future<void> _storeDisplayCover() async {
+    if (sharedLink) return;
     try {
       final borrowed = _hasCustomCover ? null : _searchCover;
       final before = _book.copyWith();
@@ -1768,6 +1822,8 @@ class BookDetailProvider extends ChangeNotifier {
       bool unchanged(Book book) =>
           book.bookUrl == before.bookUrl &&
           book.origin == before.origin &&
+          book.name == before.name &&
+          book.author == before.author &&
           book.coverUrl == before.coverUrl &&
           book.customCoverUrl == before.customCoverUrl &&
           book.customCoverLocalPath == before.customCoverLocalPath &&
@@ -1804,6 +1860,7 @@ class BookDetailProvider extends ChangeNotifier {
   /// 回去時同一本書的卡片沿用。[changed] 是讀者剛換過封面：恢復預設後沒有
   /// 封面也要說。
   void _announceCover({bool changed = false}) {
+    if (sharedLink) return;
     final card = _searchCard;
     // 從詳情頁換到別的書源後的封面不屬於當初那筆搜尋結果。
     if (card != null &&
