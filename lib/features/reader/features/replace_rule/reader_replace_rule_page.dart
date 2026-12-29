@@ -208,7 +208,8 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
     });
   }
 
-  /// 目前清單上（有搜尋時只看符合的）全選；都選好了就全部取消。
+  /// 目前清單上（有搜尋時只看符合的）全選；都選好了就取消這些，被搜尋藏起來
+  /// 的勾選不動（同書源管理）。
   void _toggleSelectAll() {
     final visible = _visibleRules;
     if (visible.isEmpty) return;
@@ -216,7 +217,7 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
     final allSelected = visible.every((rule) => _selectedIds.contains(rule.id));
     _selection.update(() {
       if (allSelected) {
-        _selectedIds.clear();
+        _selectedIds.removeAll(visible.map((rule) => rule.id));
       } else {
         _selectedIds.addAll(visible.map((rule) => rule.id));
       }
@@ -402,8 +403,17 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
         : AppMotion.menu;
     return _SelectionBuilder(
       selection: _selection,
-      of: (selection) =>
-          (editing: selection.editing, any: selection.ids.isNotEmpty),
+      of: (selection) {
+        final visible = _visibleRules;
+        return (
+          editing: selection.editing,
+          selected: selection.ids.length,
+          visibleSelected: visible
+              .where((rule) => selection.ids.contains(rule.id))
+              .length,
+          visible: visible.length,
+        );
+      },
       builder: (context, shown, _) => AnimatedSwitcher(
         duration: duration,
         switchInCurve: AppMotion.menuCurve,
@@ -412,7 +422,9 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
         child: shown.editing
             ? ReaderReplaceRuleSelectBar(
                 key: const ValueKey('replace-rule-select-bar'),
-                hasSelection: shown.any,
+                selected: shown.selected,
+                visibleSelected: shown.visibleSelected,
+                visible: shown.visible,
                 onEnable: () => _setSelectedEnabled(true),
                 onDisable: () => _setSelectedEnabled(false),
                 onExport: _exportSelected,
@@ -426,7 +438,7 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
     );
   }
 
-  /// 上次建好的搜尋框：進出多選、勾選時頁首換標題與按鈕，搜尋框沒變就
+  /// 上次建好的搜尋框：進出多選、勾選時頁首換兩側的按鈕，搜尋框沒變就
   /// 給同一個元件，不跟著重新排字。
   (bool, Widget)? _search;
 
@@ -436,7 +448,6 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
     final field = SearchField(
       controller: _searchController,
       hintText: '搜尋規則名稱、分組',
-      glass: true,
       enabled: enabled,
       onChanged: _setSearchQuery,
     );
@@ -445,62 +456,46 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
   }
 
   GlassNavHeader _buildHeader({required bool editing}) {
-    // 搜尋框一直在頁首下方（ADR 0059）：沒有規則時灰掉，讀取失敗也不給搜。
-    final searchEnabled = !_loading && _loadError == null && _rules.isNotEmpty;
-    final bottom = Padding(
-      padding: const EdgeInsets.fromLTRB(
-        AppGrouped.margin,
-        0,
-        AppGrouped.margin,
-        AppGlass.headerGap,
-      ),
-      child: _searchField(enabled: searchEnabled),
+    // 搜尋框一直在（ADR 0059）：沒有規則時灰掉，讀取失敗也不給搜；多選時也在，
+    // 可以換關鍵字接著勾。
+    final search = _searchField(
+      enabled: !_loading && _loadError == null && _rules.isNotEmpty,
     );
-    final bottomHeight = SearchField.heightOf(context) + AppGlass.headerGap;
     if (editing) {
       final visible = _visibleRules;
       final allSelected =
           visible.isNotEmpty &&
           visible.every((rule) => _selectedIds.contains(rule.id));
-      return GlassNavHeader(
-        morph: true,
-        title: _selectedIds.isEmpty ? '選取規則' : '已選 ${_selectedIds.length} 項',
-        // 同書源管理的多選：左全選、右完成。
-        leading: GlassTextButton(
-          label: allSelected ? '全不選' : '全選',
-          onPressed: visible.isEmpty ? null : _toggleSelectAll,
-        ),
-        actions: [
-          GlassTextButton(
-            label: '完成',
-            emphasized: true,
-            onPressed: _exitEditMode,
-          ),
-        ],
-        bottom: bottom,
-        bottomHeight: bottomHeight,
+      return GlassNavHeader.selecting(
+        context,
+        search: search,
+        allSelected: allSelected,
+        onSelectAll: visible.isEmpty ? null : _toggleSelectAll,
+        onDone: _exitEditMode,
       );
     }
-    // 進出多選時標題淡換、兩側按鈕的玻璃留著只改大小（GlassMorph）。
+    // 進出多選時搜尋框不動、兩側按鈕的玻璃留著只改大小（GlassMorph）。
     return GlassNavHeader(
       morph: true,
-      title: '替換規則',
+      search: search,
       actions: [
-        GlassIconButton(
-          onPressed: _findAds,
-          icon: Icons.auto_awesome_outlined,
-          tooltip: aiShelfAdsTitle,
-        ),
-        GlassIconButton(
-          onPressed: _loading || _loadError != null
-              ? null
-              : () => _openEditor(),
-          icon: Icons.add_rounded,
-          tooltip: '新增規則',
+        GlassMenuButton<VoidCallback>(
+          entriesBuilder: (_) => [
+            GlassMenuItem(
+              value: _openEditor,
+              label: '新增規則',
+              icon: Icons.add_rounded,
+              enabled: !_loading && _loadError == null,
+            ),
+            GlassMenuItem(
+              value: _findAds,
+              label: aiShelfAdsTitle,
+              icon: Icons.auto_awesome_outlined,
+            ),
+          ],
+          onSelected: (action) => action(),
         ),
       ],
-      bottom: bottom,
-      bottomHeight: bottomHeight,
     );
   }
 
