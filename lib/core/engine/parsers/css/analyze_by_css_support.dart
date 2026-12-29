@@ -183,6 +183,16 @@ bool elementMatchesSelectorCompat(
 List<Element> _selectBelow(Element root, String selector) {
   final parsed = _selectorFor(selector);
   if (parsed.hasUnknownPseudo) return [];
+  if (parsed.isPlain) {
+    return _elementsBelow(root)
+        .where(
+          (element) => parsed.groups.any(
+            (group) =>
+                _matchesBaseSelector(element, group.single.compound.base),
+          ),
+        )
+        .toList();
+  }
   if (parsed.needsCompat) return _selectOneByOne(root, parsed.groups);
   try {
     final matches = root.querySelectorAll(parsed.css);
@@ -203,6 +213,21 @@ List<Element> _selectBelow(Element root, String selector) {
   }
 }
 
+/// [root] 底下的每個元素，照在網頁裡的順序。
+List<Element> _elementsBelow(Element root) {
+  final found = <Element>[];
+  void visit(Element parent) {
+    for (final node in parent.nodes) {
+      if (node is! Element) continue;
+      found.add(node);
+      visit(node);
+    }
+  }
+
+  visit(root);
+  return found;
+}
+
 /// [groups] 會不會往前找到 [root] 外面：有祖先、兄弟的關係，外面也有
 /// 元素。開頭就是關係的（`> a`）一律要核對，它是相對於 [root]。
 bool _mayReachOutside(Element root, List<_SelectorGroup> groups) {
@@ -215,10 +240,11 @@ bool _mayReachOutside(Element root, List<_SelectorGroup> groups) {
 }
 
 List<Element> _selectOneByOne(Element root, List<_SelectorGroup> groups) {
+  if (groups.length == 1) return _querySelectorGroupCompat(root, groups.single);
   final matches = {
     for (final group in groups) ..._querySelectorGroupCompat(root, group),
   };
-  return root.querySelectorAll('*').where(matches.contains).toList();
+  return _elementsBelow(root).where(matches.contains).toList();
 }
 
 bool _needsCompatSelector(String selector) {
@@ -258,11 +284,11 @@ List<Element> _querySelectorGroupCompat(Element root, _SelectorGroup group) {
   try {
     // 屬性相等照 Jsoup 不分大小寫，瀏覽器的選擇器分大小寫，選出的候選
     // 會少：有屬性相等時自己逐一比對。
-    candidates = root.querySelectorAll(
-      base.matchesAll || base.hasExactAttribute ? '*' : base.css,
-    );
+    candidates = base.matchesAll || base.isDirect || base.hasExactAttribute
+        ? _elementsBelow(root)
+        : root.querySelectorAll(base.css);
   } catch (_) {
-    candidates = root.querySelectorAll('*');
+    candidates = _elementsBelow(root);
   }
   return candidates.where((element) => _matchesGroup(element, group)).toList();
 }
@@ -922,6 +948,16 @@ class _Selector {
 
   /// 每一組、每一段（含 `:not`、`:has` 裡的）都讀得懂。
   late final bool isWellFormed = _isWellFormed(css, groups);
+
+  /// 每一組都只有一段，而且只看標籤、ID、類別與屬性。
+  late final bool isPlain =
+      isWellFormed &&
+      groups.every(
+        (group) =>
+            group.length == 1 &&
+            group.single.combinator == null &&
+            group.single.compound.isPlain,
+      );
 }
 
 bool _isWellFormed(String css, List<_SelectorGroup> groups) =>
@@ -1071,6 +1107,21 @@ extension on List<Pattern> {
 
 class _ParsedCompoundSelector {
   final _BaseSelector base;
+
+  /// 只有 [base] 的條件，而且直接比得完。
+  bool get isPlain =>
+      (base.matchesAll || base.isDirect) &&
+      attributeRegexes.isEmpty &&
+      containsValues.isEmpty &&
+      containsOwnValues.isEmpty &&
+      containsDataValues.isEmpty &&
+      wholeText.isEmpty &&
+      wholeOwnText.isEmpty &&
+      matchesPatterns.isEmpty &&
+      matchesOwnPatterns.isEmpty &&
+      hasGroups.isEmpty &&
+      notGroups.isEmpty &&
+      structuralPseudos.isEmpty;
   final List<_AttributeRegexSelector> attributeRegexes;
   final List<String> containsValues;
   final List<String> containsOwnValues;
@@ -1347,9 +1398,7 @@ class ElementsSingle {
         // 同 ID 的都算（網站重複用同一個 ID 時不只第一個）。
         elements = _withSelfIf(
           temp,
-          descendants: temp
-              .querySelectorAll('*')
-              .where((el) => el.id == rules[1]),
+          descendants: _elementsBelow(temp).where((el) => el.id == rules[1]),
           selfMatches: temp.id == rules[1],
         );
       } else if (rules[0] == 'text' && rules.length > 1) {
@@ -1360,7 +1409,7 @@ class ElementsSingle {
             jsoupOwnText(el).toLowerCase().contains(needle);
         elements = _withSelfIf(
           temp,
-          descendants: temp.querySelectorAll('*').where(ownTextHas),
+          descendants: _elementsBelow(temp).where(ownTextHas),
           selfMatches: ownTextHas(temp),
         );
       } else {
@@ -1625,10 +1674,9 @@ bool _hasGroup(Element element, _SelectorGroup group) {
         (candidate) =>
             _matchesAnchoredPath(candidate, group, group.length - 1, element),
       ),
-      _ =>
-        element
-            .querySelectorAll('*')
-            .any((candidate) => _matchesGroup(candidate, group)),
+      _ => _elementsBelow(
+        element,
+      ).any((candidate) => _matchesGroup(candidate, group)),
     },
   );
 }
@@ -1657,7 +1705,7 @@ Iterable<Element> _followingSiblingsAndDescendants(Element anchor) sync* {
   if (siblings == null) return;
   for (final sibling in siblings.elements.skip(siblings.indexOf(anchor) + 1)) {
     yield sibling;
-    yield* sibling.querySelectorAll('*');
+    yield* _elementsBelow(sibling);
   }
 }
 
