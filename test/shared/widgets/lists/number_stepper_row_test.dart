@@ -345,6 +345,10 @@ void main() {
         }
         if (scale == 1) expect(boxes.first.width, 64);
 
+        // 數值框讓出標題的位置：一行至少放得下兩個字。
+        final size = tester.renderObject<RenderBox>(find.text('字號')).size;
+        expect(size.width, greaterThan(size.height), reason: '標題一行，$reason');
+
         final edge = tester
             .getRect(
               find.descendant(
