@@ -420,7 +420,6 @@ class BookDetailProvider extends ChangeNotifier {
           chapterDao: _chapterDao,
           contentDao: _chapterContentDao,
           downloadService: _downloadService,
-          coverStorage: _coverStorage,
         );
     final entry = searchBook.book;
     _searchCard = entry is SearchBook ? entry : null;
