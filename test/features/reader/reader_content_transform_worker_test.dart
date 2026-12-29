@@ -190,6 +190,33 @@ void main() {
       expect(result['content'], '　　開頭。\n　　${'a' * 30}!');
     });
 
+    test('前面有幾百條跑得快的規則，仍停在卡住的那一條', () async {
+      final timedOut = <ReplaceRule>[];
+      final watch = Stopwatch()..start();
+      final result = await worker.process(
+        _args(
+          rules: [
+            for (var i = 0; i < 300; i++)
+              ReplaceRule(
+                id: 1000 + i,
+                name: '廣告$i',
+                pattern: '廣告詞$i號',
+                isRegex: false,
+              ).toJson(),
+            _backtracking.toJson(),
+            _after.toJson(),
+          ],
+          rawContent: _backtrackingContent,
+        ),
+        onRuleTimedOut: timedOut.add,
+      );
+
+      // 前面每條的逾時都是 3 秒，卡住的那條 200 毫秒就要停。
+      expect(watch.elapsed, lessThan(const Duration(milliseconds: 2500)));
+      expect(timedOut.map((rule) => rule.name), ['回溯']);
+      expect(result['content'], '　　開頭。\n　　${'a' * 30}!');
+    });
+
     test('排在後面、也有那一條的章不再跑它', () async {
       final first = <ReplaceRule>[];
       final second = <ReplaceRule>[];

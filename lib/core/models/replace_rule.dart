@@ -53,9 +53,11 @@ class ReplaceRule {
     return true;
   }
 
-  int getValidTimeoutMillisecond() {
-    return timeoutMillisecond <= 0 ? 3000 : timeoutMillisecond;
-  }
+  int getValidTimeoutMillisecond() => timeoutOf(timeoutMillisecond);
+
+  /// 能用的逾時（毫秒）；沒寫或不是正數時 3 秒。
+  static int timeoutOf(Object? milliseconds) =>
+      milliseconds is int && milliseconds > 0 ? milliseconds : 3000;
 
   bool matchesScope({required String bookName, required String bookOrigin}) {
     final includeScope = scope?.trim();
