@@ -142,6 +142,40 @@ void main() {
     }
   });
 
+  test('自動補圖成功才回收換下的圖，其他書仍共用時保留', () async {
+    final book = Book(bookUrl: 'active', isInBookshelf: true);
+    final old = await asset(book, 'cover-picked-${'a' * 40}.png');
+    final next = await asset(book, 'cover-${'b' * 40}.png');
+    book.coverLocalPath = old.path;
+    final changed = book.copyWith()..coverLocalPath = next.path;
+    await db.bookDao.upsert(changed);
+    await db.bookDao.upsert(Book(bookUrl: 'other', coverLocalPath: old.path));
+
+    await cleanup.replacedCover(book, changed);
+    expect(await old.exists(), isTrue);
+    await db.bookDao.deleteByUrl('other');
+    await cleanup.replacedCover(book, changed);
+    expect(await old.exists(), isFalse);
+    expect(await next.exists(), isTrue);
+  });
+
+  test('回收寫到一半的舊封面，只刪夜讀的暫存檔', () async {
+    final book = Book(bookUrl: 'active', isInBookshelf: true);
+    await db.bookDao.upsert(book);
+    final name = 'cover-picked-${'a' * 40}.png';
+    final pending = await asset(book, '$name.123.456.tmp');
+    final elsewhere = await asset(book, '.update/$name.123.456.tmp');
+    final unknown = await asset(book, 'notes.png.123.456.tmp');
+    final original = await asset(book, name);
+    await cleanup.sweep();
+    expect(await pending.exists(), isTrue);
+    await cleanup.sweep(now: DateTime.now().add(const Duration(days: 2)));
+    expect(await pending.exists(), isFalse);
+    expect(await elsewhere.exists(), isTrue);
+    expect(await unknown.exists(), isTrue);
+    expect(await original.exists(), isTrue);
+  });
+
   test('書架上有沒有書源的書，其他過期附件照樣回收，它自己的留著', () async {
     final sourceless = Book(bookUrl: 'local', origin: '', isInBookshelf: true);
     await db.bookDao.upsert(sourceless);

@@ -274,6 +274,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
       await tester.pump();
       expect(redirected?.outcome, ClearanceOutcome.failed);
+      expect(webView.html, ['<html></html>'], reason: '用完換成空白頁，網頁的程式停下');
     });
   });
 
@@ -358,6 +359,9 @@ class _RecordingWebView extends WebViewPlatform {
 
   /// 網頁開過的網址（`loadRequest`）。
   final List<String> loaded = [];
+
+  /// 直接給內容開的網頁（`loadHtmlString`）。
+  final List<String> html = [];
   Completer<void>? pendingLoad;
 
   @override
@@ -388,7 +392,8 @@ class _Controller extends PlatformWebViewController {
   }
 
   @override
-  Future<void> loadHtmlString(String html, {String? baseUrl}) async {}
+  Future<void> loadHtmlString(String html, {String? baseUrl}) async =>
+      _web.html.add(html);
 
   @override
   Future<void> setJavaScriptMode(JavaScriptMode javaScriptMode) async {}

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/engine/web_book/book_info_parser.dart';
+import 'package:night_reader/core/engine/web_book/book_list_entry.dart';
 import 'package:night_reader/core/engine/web_book/book_list_parser.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
@@ -131,5 +132,23 @@ void main() {
             '<span class="meta">玄幻,25萬字</span></body></html>',
     );
     expect(extras.wordCount, '25萬字');
+  });
+
+  test('連結留空或只有 # 都是這一頁，回覆留著給詳情與目錄用', () async {
+    final books = await BookListParser.parse(
+      source: BookSource.fromJson({
+        'bookSourceName': '搜尋',
+        'bookSourceUrl': 'https://s.example',
+        'ruleSearch': listRule,
+      }),
+      body: [
+        for (final href in ['', '#', '#more', '/book/1'])
+          '<div class="item"><a class="name" href="$href">書「$href」</a></div>',
+      ].join(),
+      baseUrl: 'https://s.example/search',
+      isSearch: true,
+    );
+    expect(books.map((b) => b.infoHtml != null), [true, true, false, false]);
+    expect(books.map(BookListEntry.missing), [true, true, false, false]);
   });
 }

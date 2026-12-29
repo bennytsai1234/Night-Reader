@@ -195,6 +195,7 @@ void main() {
     late Map<String, Completer<List<SearchBook>>> pending;
     late SearchProvider provider;
     late BackgroundWork work;
+    late BackgroundSearches searches;
     late List<String> asked;
     late List<String> cancelled;
 
@@ -233,7 +234,7 @@ void main() {
         return completer.future;
       }
 
-      final searches = BackgroundSearches(
+      searches = BackgroundSearches(
         work: work,
         directory: () async {
           if (holding) await hold.future;
@@ -312,6 +313,60 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 200));
     }
+
+    testWidgets('a source that comes back during the return changes the page '
+        'only after it', (tester) async {
+      await openInBackground(tester);
+      final navigator = Navigator.of(tester.element(find.byType(SearchView)));
+      unawaited(
+        navigator.push(
+          MaterialPageRoute<void>(builder: (_) => const Scaffold()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> answer(String source) async {
+        pending.remove(source)!.complete([
+          SearchBook(
+            bookUrl: 'https://$source.example/book',
+            name: '$source書',
+            author: '作者',
+            origin: 'https://$source.example',
+            originName: source,
+          ),
+        ]);
+        await tester.runAsync(() => pumpEventQueue());
+        await tester.pump();
+      }
+
+      await answer('甲');
+      navigator.pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      // 最後一個書源在返回途中回來，搜尋跟著結束。
+      await answer('乙');
+      final run = searches.current!;
+      for (var i = 0; i < 200 && run.search.isSearching; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+        // 動畫停在原處。
+        await tester.pump();
+      }
+      expect(run.search.isSearching, isFalse);
+      expect(run.search.results, hasLength(2));
+      await tester.pump(const Duration(milliseconds: 35));
+      expect(provider.completedSources, 0);
+      expect(provider.results, isEmpty);
+      expect(provider.stage, SearchStage.inBackground);
+      expect(find.text('甲書'), findsNothing);
+
+      await tester.pumpAndSettle();
+      expect(provider.completedSources, 2);
+      expect(provider.stage, SearchStage.idle);
+      expect(find.text('甲書'), findsOneWidget);
+      expect(find.text('乙書'), findsOneWidget);
+      await _until(tester, () => !work.isBusy);
+    });
 
     testWidgets('pausing says so at once and takes the action away', (
       tester,

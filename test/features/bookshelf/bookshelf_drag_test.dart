@@ -12,11 +12,14 @@ import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_group.dart';
+import 'package:night_reader/core/utils/app_event_bus.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_book_tiles.dart';
+import 'package:night_reader/shared/navigation/app_route_observer.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -31,10 +34,24 @@ class _FakeBookDao extends Fake implements BookDao {
   Future<void>? gate;
   Object? failure;
 
+  bool failNextRead = false;
   @override
-  Future<List<Book>> getInBookshelf() async => [
-    for (final book in shelf) book.copyWith(),
-  ];
+  Future<List<Book>> getInBookshelf() async {
+    if (failNextRead) {
+      failNextRead = false;
+      throw StateError('書單暫時讀不到');
+    }
+    return [for (final book in shelf) book.copyWith()];
+  }
+
+  @override
+  Future<T> transaction<T>(
+    Future<T> Function() action, {
+    bool requireNew = false,
+  }) => action();
+
+  @override
+  Future<List<Book>> getShelfOrder() => getInBookshelf();
 
   @override
   Future<void> updateOrders(Map<String, int> orders) async {
@@ -114,6 +131,7 @@ void main() {
     });
     await tester.pumpWidget(
       MaterialApp(
+        navigatorObservers: [appRouteObserver],
         theme: buildAppTheme(AppStyle.paper, Brightness.light),
         home: ChangeNotifierProvider<BookshelfProvider>.value(
           value: provider,
@@ -342,6 +360,187 @@ void main() {
     });
   }
 
+  Future<void> dragIntoCustomOrder(
+    WidgetTester tester, {
+    Future<void>? gate,
+  }) async {
+    await pumpShelf(tester);
+    dao.gate = gate;
+    await dragToReorder(
+      tester,
+      at(tester, 1),
+      at(tester, 4) + const Offset(0, 8),
+    );
+    await tester.pumpAndSettle();
+    expect(painted(tester), urls([2, 3, 4, 1, 5, 6]));
+    expect(find.text('復原'), gate == null ? findsOneWidget : findsNothing);
+  }
+
+  Future<void> moveThirdToFront(WidgetTester tester) async {
+    await dragToReorder(
+      tester,
+      at(tester, 3),
+      at(tester, 2) - const Offset(0, 8),
+    );
+    await tester.pumpAndSettle();
+    expect(painted(tester), urls([3, 2, 4, 1, 5, 6]));
+  }
+
+  testWidgets('排序失敗有提示，補讀成功時撤回提示，套用選擇的順序', (tester) async {
+    await pumpShelf(tester);
+    await tester.tap(find.byTooltip('整理書架'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('排序與篩選').last);
+    await tester.pumpAndSettle();
+    dao.failNextRead = true;
+    await tester.tap(find.text('自訂排序').last);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+    final retry = find.text('排序更新失敗，請再選一次');
+    expect(retry, findsOneWidget);
+    expect(painted(tester), urls([1, 2, 3, 4, 5, 6]));
+    await provider.loadBooks();
+    await tester.pumpAndSettle();
+    expect(provider.sortMode, BookshelfSortMode.custom);
+    expect(painted(tester), urls([6, 5, 4, 3, 2, 1]));
+    expect(retry, findsNothing);
+  });
+
+  for (final saving in [false, true]) {
+    testWidgets('收到同址換源時立即收回復原，不等重讀，仍在寫入 $saving', (tester) async {
+      final gate = saving ? Completer<void>() : null;
+      await dragIntoCustomOrder(tester, gate: gate?.future);
+      Future<void> switched(String url) async {
+        AppEventBus().fire(
+          AppEventBus.bookSwitched,
+          data: BookSwitchedEvent(fromBookUrl: url, toBookUrl: url),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await switched('其他書');
+      if (!saving) expect(find.text('復原'), findsOneWidget);
+      await switched('u5');
+      expect(find.text('復原'), findsNothing);
+      dao.failNextRead = true;
+      if (gate == null) {
+        await provider.loadBooks();
+      } else {
+        gate.complete();
+      }
+      await tester.pumpAndSettle();
+      expect(provider.loadErrorMessage, isNotNull);
+      expect(find.text('復原'), findsNothing);
+    });
+  }
+
+  for (final change in ['章數', '同址換源', '換源改址', '序號']) {
+    testWidgets('背景更新$change，只有仍有效的復原留在畫面上', (tester) async {
+      await dragIntoCustomOrder(tester);
+      final edited = dao.shelf[4];
+      if (change == '章數') {
+        edited.totalChapterNum++;
+      } else if (change == '序號') {
+        edited.order = 10;
+      } else {
+        final url = change == '同址換源' ? 'u5' : 'u9';
+        dao.shelf[4] = edited.copyWith(bookUrl: url, origin: '新來源');
+        AppEventBus().fire(
+          AppEventBus.bookSwitched,
+          data: BookSwitchedEvent(fromBookUrl: 'u5', toBookUrl: url),
+        );
+      }
+      AppEventBus().fire(AppEventBus.upBookshelf);
+      await tester.pumpAndSettle();
+      await provider.loaded;
+      await tester.pumpAndSettle();
+      final undo = find.text('復原');
+      if (change == '章數') {
+        await tester.tap(undo);
+        await tester.pumpAndSettle();
+        expect(provider.sortMode, BookshelfSortMode.recentRead);
+        expect(painted(tester), urls([1, 2, 3, 4, 5, 6]));
+        expect(provider.books[4].totalChapterNum, edited.totalChapterNum);
+      } else {
+        expect(undo, findsNothing);
+        expect(find.text('已改成自訂排序'), findsNothing);
+        expect(provider.sortMode, BookshelfSortMode.custom);
+      }
+    });
+  }
+
+  testWidgets('第二次放下就收起第一次的復原，重開保留兩次移動', (tester) async {
+    await dragIntoCustomOrder(tester);
+    final gate = Completer<void>();
+    dao.gate = gate.future;
+    await moveThirdToFront(tester);
+    expect(find.text('復原'), findsNothing);
+    gate.complete();
+    await tester.pumpAndSettle();
+    final order = urls([3, 2, 4, 1, 5, 6]);
+    expect(painted(tester), order);
+    expect(find.text('已改成自訂排序'), findsNothing);
+    expect(find.text('復原'), findsNothing);
+    final reopened = open();
+    addTearDown(reopened.dispose);
+    await reopened.firstLoad;
+    expect(reopened.sortMode, BookshelfSortMode.custom);
+    expect(reopened.books.map((book) => book.bookUrl), order);
+  });
+
+  testWidgets('取消第二次拖動仍能復原第一次', (tester) async {
+    await dragIntoCustomOrder(tester);
+    final from = at(tester, 3);
+    final gesture = await pickUp(tester, from);
+    await moveFinger(tester, gesture, from, at(tester, 2));
+    await gesture.cancel();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('復原'));
+    await tester.pumpAndSettle();
+    expect(provider.sortMode, BookshelfSortMode.recentRead);
+    expect(painted(tester), urls([1, 2, 3, 4, 5, 6]));
+  });
+
+  testWidgets('再拖動不會收掉後來的其他提示', (tester) async {
+    await dragIntoCustomOrder(tester);
+    AppNotice.of(tester.element(find.byType(BookshelfPage))).show('已複製');
+    await tester.pumpAndSettle();
+    await moveThirdToFront(tester);
+    expect(find.text('已複製'), findsOneWidget);
+    expect(find.text('復原'), findsNothing);
+  });
+
+  testWidgets('已換回其他排序，不再顯示改成自訂排序的提示', (tester) async {
+    await dragIntoCustomOrder(tester);
+    await provider.setSortMode(BookshelfSortMode.recentRead);
+    await tester.pumpAndSettle();
+    expect(painted(tester), urls([1, 2, 3, 4, 5, 6]));
+    expect(find.text('復原'), findsNothing);
+  });
+
+  for (final saving in [false, true]) {
+    testWidgets('${saving ? '儲存中' : '提示出現後'}離開書架，下一頁和回來後都沒有舊的復原', (
+      tester,
+    ) async {
+      final gate = saving ? Completer<void>() : null;
+      await dragIntoCustomOrder(tester, gate: gate?.future);
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+      unawaited(
+        navigator.push(
+          MaterialPageRoute<void>(builder: (_) => const Scaffold()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('復原'), findsNothing);
+      navigator.pop();
+      await tester.pumpAndSettle();
+      gate?.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('復原'), findsNothing);
+    });
+  }
+
   testWidgets('列表拖好的順序，換成網格一樣', (tester) async {
     await pumpShelf(tester);
     await dragToReorder(
@@ -369,6 +568,24 @@ void main() {
     await dragToReorder(tester, at(tester, 1), at(tester, 7));
     await tester.pumpAndSettle();
     expect(painted(tester), urls([2, 3, 4, 5, 6, 7, 1, 8, 9, 10]));
+  });
+
+  testWidgets('拿起後同網址換了書源，放掉舊拖動，仍能重新拖新書', (tester) async {
+    await pumpShelf(tester);
+    final from = at(tester, 3);
+    final to = at(tester, 2) - const Offset(0, 8);
+    final held = await pickUp(tester, from);
+    await moveFinger(tester, held, from, to);
+    dao.shelf[2].origin = 'another';
+    await provider.loadBooks();
+    await tester.pump();
+    await held.up();
+    await tester.pumpAndSettle();
+    expect(shelf(), urls([1, 2, 3, 4, 5, 6]));
+    expect(provider.sortMode, BookshelfSortMode.recentRead);
+    await dragToReorder(tester, at(tester, 3), to);
+    await tester.pumpAndSettle();
+    expect(shelf(), urls([1, 3, 2, 4, 5, 6]));
   });
 
   testWidgets('拖動途中不重建書架', (tester) async {

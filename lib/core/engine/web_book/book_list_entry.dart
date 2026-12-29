@@ -30,8 +30,11 @@ class BookListEntry extends SearchBook {
     required super.originOrder,
     required super.type,
     required super.variable,
+    this.reversedList = false,
   }) : super(bookUrl: '', name: '');
 
+  /// 書單顯示的先後與解析相反。換源挑第一筆可用結果時仍依解析順序。
+  final bool reversedList;
   bool missingLink = false;
   bool suspicious = false;
   BookSite site = BookSite.unclear;
@@ -140,6 +143,7 @@ class BookListEntry extends SearchBook {
   // 背景搜尋按書源存，讀回時可能已經過精準搜尋篩選，不能再拿來推算整頁。
   BookListEntry.restored(
     SearchBook book, {
+    this.reversedList = false,
     this.missingLink = false,
     this.suspicious = false,
     this.site = BookSite.unclear,

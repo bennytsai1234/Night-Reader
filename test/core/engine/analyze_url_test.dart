@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/diagnostics/crash_trail.dart';
 import 'package:night_reader/core/engine/analyze_url.dart';
 import 'package:night_reader/core/engine/js/js_response.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
@@ -136,6 +137,18 @@ void main() {
 
     // 笔下文学、新八零电子书：選項用 `;` 分隔。Legado 先 GSONStrict、再 GSON
     // （寬鬆模式），讀得出來；夜讀不能整個丟掉變成沒有 body 的 GET。
+    test('讀不懂的選項不把要送出的表單與標頭寫進日誌', () {
+      CrashTrail.resetForTesting();
+      addTearDown(CrashTrail.resetForTesting);
+      AnalyzeUrl('https://a.test/login,{"body":"u=me-1&p=pw-1",,"headers":[}');
+
+      final text = CrashTrail.render();
+      expect(text, contains('網址選項不是 JSON'));
+      expect(text, contains('https://a.test/login'));
+      expect(text, isNot(contains('me-1')));
+      expect(text, isNot(contains('pw-1')));
+    });
+
     test('網址選項照 Gson 寬鬆模式讀：; 當逗號', () {
       final analyzeUrl = AnalyzeUrl(
         'https://example.com/search.html,'

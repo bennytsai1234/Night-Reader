@@ -8,6 +8,7 @@ import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/search_book_dao.dart';
+import 'package:night_reader/core/engine/web_book/book_list_entry.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/chapter_alignment.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
@@ -62,6 +63,9 @@ class _BrokenTocSites extends _SingleScriptSites {
 
 /// 同一個書源搜到兩本同名、作者不同的書。
 class _TwoAuthors extends BookSourceService with ChapterListSites {
+  _TwoAuthors({this.shared = false});
+  final bool shared;
+
   @override
   Future<List<SearchBook>> searchBooks(
     BookSource source,
@@ -89,9 +93,17 @@ class _TwoAuthors extends BookSourceService with ChapterListSites {
         originName: origin,
       ),
     ];
+    final matches = results.where(
+      (result) => filter == null || filter(result.name, result.author ?? ''),
+    );
+    if (!shared) return matches.toList();
+    // 沒有獨立連結的兩位作者共用書單網址。每次搜尋只交回第一筆相符的。
+    if (matches.isEmpty) return [];
     return [
-      for (final result in results)
-        if (filter == null || filter(result.name, result.author ?? '')) result,
+      BookListEntry.restored(
+        matches.last..bookUrl = '$origin/list',
+        missingLink: true,
+      ),
     ];
   }
 }
@@ -252,6 +264,26 @@ void main() {
     provider.checkAuthor = true;
     await provider.startSearch();
     expect(provider.allResults.map((r) => r.author), ['青燈說書人']);
+  });
+
+  test('同一書單共用網址，打開校驗作者後用新選的那本抓目錄', () async {
+    final provider = await searchFor(
+      Book(
+        bookUrl: 'https://mine.example/book',
+        origin: 'https://mine.example',
+        name: '長歌',
+        author: '青燈說書人',
+      ),
+      _TwoAuthors(shared: true),
+    );
+    final first = provider.allResults.single;
+    expect(provider.tocOf(first)?.book.author, '別人');
+    provider.checkAuthor = true;
+    await provider.startSearch();
+    final selected = provider.allResults.single;
+    expect(selected.bookUrl, first.bookUrl);
+    expect(selected.author, '青燈說書人');
+    expect(provider.tocOf(selected)?.book.author, selected.author);
   });
 
   test('a book opened from a simplified site finds the traditional-site '

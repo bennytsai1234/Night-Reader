@@ -483,14 +483,42 @@ void main() {
     // 等的時候關掉自動檢查更新。
     await provider.setCanUpdate(false);
     covers.finish('https://img.example/b.jpg');
-    await second;
+    expect((await second).success, isTrue);
     expect(provider.book.customCoverUrl, 'https://img.example/b.jpg');
 
     covers.finish('https://img.example/a.jpg');
-    await first;
+    expect((await first).success, isFalse);
     expect(provider.book.customCoverUrl, 'https://img.example/b.jpg');
     expect(provider.book.canUpdate, isFalse);
   });
+
+  for (final inEditor in [false, true]) {
+    test('${inEditor ? '編輯資訊' : ''}換封面等待期間同一網址已換成新圖，先前的選擇不能蓋回去', () async {
+      final covers = _Covers();
+      final provider = await openDetail(coverStorage: covers);
+      final book = provider.book
+        ..customCoverUrl = 'https://img.example/old.jpg'
+        ..customCoverLocalPath = '/covers/old.jpg';
+      await db.bookDao.upsert(book);
+
+      const url = 'https://img.example/slow.jpg';
+      if (inEditor) provider.beginInfoEdit();
+      final saving = inEditor
+          ? provider.updateBookInfo('改過的書名', '作者', '', url)
+          : provider.updateCover(url);
+      await db.bookDao.upsert(
+        book.copyWith()..customCoverLocalPath = '/covers/new.jpg',
+      );
+      await pumpEventQueue();
+      covers.finish(url);
+
+      expect((await saving).success, isFalse);
+      final stored = (await db.bookDao.getByUrl(oldUrl))!;
+      expect(stored.name, '測試書');
+      expect(stored.customCoverUrl, book.customCoverUrl);
+      expect(stored.customCoverLocalPath, '/covers/new.jpg');
+    });
+  }
 
   test('換封面等下載時書被移出書架：下載完不把書寫回書架', () async {
     await db.bookDao.upsert(
@@ -504,8 +532,9 @@ void main() {
     // 等封面下載的時候，書在別處被移出書架（書架多選、別台同步刪除）。
     await db.bookDao.deleteByUrl(oldUrl);
     covers.finish('https://img.example/a.jpg');
-    await saving;
-
+    final result = await saving;
+    expect(result.success, isFalse);
+    expect(result.message, contains('書'));
     expect(await db.bookDao.getByUrl(oldUrl), isNull);
   });
 
@@ -581,8 +610,12 @@ class _Covers implements BookCoverStorageService {
   void finish(String url) => _pending[url]!.complete();
 
   @override
-  Future<void> ensureDisplayCoverStored(Book book) =>
-      (_pending[book.customCoverUrl!] = Completer<void>()).future;
+  Future<void> ensureDisplayCoverStored(Book book) async {
+    final url = book.customCoverUrl;
+    if (url == null || url.isEmpty) return;
+    await (_pending[url] = Completer<void>()).future;
+    book.customCoverLocalPath = '/covers/${Uri.parse(url).pathSegments.last}';
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

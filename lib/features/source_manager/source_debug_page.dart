@@ -46,8 +46,7 @@ class _SourceDebugPageState extends State<SourceDebugPage> {
     }
   }
 
-  Future<void> _copyFullLog(List<DebugLog> logs) async {
-    final fullLog = logs.join('\n');
+  Future<void> _copyFullLog(String fullLog) async {
     try {
       await Clipboard.setData(ClipboardData(text: fullLog));
       if (!mounted) return;
@@ -111,7 +110,7 @@ class _SourceDebugPageState extends State<SourceDebugPage> {
                     ),
                   ],
                   onSelected: (action) => switch (action) {
-                    _DebugAction.copy => _copyFullLog(provider.logs),
+                    _DebugAction.copy => _copyFullLog(provider.shareText),
                     _DebugAction.restart => provider.startDebug(),
                   },
                 ),

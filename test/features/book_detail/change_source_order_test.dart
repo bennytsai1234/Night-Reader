@@ -31,7 +31,9 @@ class _Sites extends BookSourceService with ChapterListSites {
     bool Function(int size)? shouldBreak,
     CancelToken? cancelToken,
   }) async {
-    final (delay, words) = _sites[source.bookSourceUrl]!;
+    final site = _sites[source.bookSourceUrl];
+    if (site == null) return const [];
+    final (delay, words) = site;
     await Future<void>.delayed(Duration(milliseconds: delay));
     return [
       SearchBook(
@@ -213,5 +215,49 @@ void main() {
 
     expect(big, hasLength(2));
     expect(big.where((r) => provider.tocOf(r) == null), hasLength(1));
+  });
+
+  // 幾百個書源多半沒有這本書：每搜完一個只有進度那行字變，清單不重建。
+  test('sources without this book only update the progress line', () async {
+    for (var i = 0; i < 30; i++) {
+      await sourceDao.upsert(
+        BookSource(
+          bookSourceUrl: 'https://empty$i.example',
+          bookSourceName: '沒有$i',
+          customOrder: 10 + i,
+        ),
+      );
+    }
+    final provider = BookDetailChangeSourceProvider(
+      Book(
+        bookUrl: 'https://mine.example/book',
+        origin: 'https://mine.example',
+        name: '夜雨聽書',
+        author: '沈知秋',
+      ),
+      service: _Sites(),
+      sourceDao: sourceDao,
+      searchBookDao: SearchBookDao(db),
+      bookDao: BookDao(db),
+      autoStart: false,
+    );
+    var lists = 0;
+    final lines = <String>{};
+    final shown = <int>[];
+    provider
+      ..addListener(() {
+        lists++;
+        shown.add(provider.filteredResults.length);
+      })
+      ..statusText.addListener(() => lines.add(provider.status));
+    await provider.startSearch();
+
+    // 開始、四個有結果的書源、完成。
+    expect(lists, 6);
+    expect(shown, [0, 1, 2, 3, 4, 4], reason: '每次有新結果都通知');
+    expect(lines.length, greaterThan(30));
+    expect(provider.status, '搜尋完成 (已自動優選)');
+    expect(provider.isSearching, isFalse);
+    provider.dispose();
   });
 }

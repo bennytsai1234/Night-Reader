@@ -20,6 +20,7 @@ import 'package:night_reader/core/background_work/background_work.dart';
 import 'package:night_reader/core/background_work/reading_fetches.dart';
 import 'package:night_reader/core/background_work/work_phase.dart';
 import 'package:night_reader/features/search/background_search.dart';
+import 'package:night_reader/features/search/hidden_books.dart';
 import 'package:night_reader/features/search/models/search_scope.dart';
 import 'package:night_reader/features/search/search_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -292,6 +293,117 @@ void main() {
     expect(names(reopened), unorderedEquals(['甲書', '丙書']));
     expect(reopened.completedSources, 3);
     expect(reopened.sourceFailures.single.source.bookSourceName, '乙');
+  });
+
+  group('while a full page covers the search page', () {
+    late BackgroundSearches background;
+    late _Loader loader;
+    late SearchProvider provider;
+    late int listUpdates;
+    late int progressUpdates;
+
+    /// 三個書源都送出，甲回來了，這時點進一本書。
+    Future<void> coverAfterFirst({bool inBackground = true}) async {
+      background = searches();
+      loader = _Loader();
+      provider = await page(background, loader);
+      unawaited(provider.search('night'));
+      await until(() => loader.sent.length == 3);
+      loader.answer('甲');
+      await until(() => provider.results.isNotEmpty);
+      if (inBackground) provider.moveToBackground();
+      await settle();
+      provider.pauseSearch();
+      listUpdates = progressUpdates = 0;
+      provider
+        ..addListener(() => listUpdates++)
+        ..progressUpdates.addListener(() => progressUpdates++);
+    }
+
+    void expectUntouched() {
+      expect(names(provider), ['甲書']);
+      expect(provider.completedSources, 1);
+      expect(provider.failedSources, 0);
+      expect(provider.sourceFailures, isEmpty);
+      expect(provider.stage.unfinished, isTrue);
+      expect((listUpdates, progressUpdates), (0, 0));
+    }
+
+    test('the last batch, a failure and the finish wait together and show '
+        'in one update', () async {
+      await coverAfterFirst();
+      loader
+        ..answer('乙')
+        ..fail('丙');
+      final run = background.current!;
+      await until(() => run.isFinished);
+      // 返回動畫開始：先接著送書源，畫面還不動。
+      provider.resumeSearch();
+      await settle();
+      expectUntouched();
+
+      provider.showCollectedResults();
+      expect(names(provider), unorderedEquals(['甲書', '乙書']));
+      expect(provider.completedSources, 3);
+      expect(provider.failedSources, 1);
+      expect(provider.sourceFailures.single.source.bookSourceName, '丙');
+      expect(provider.stage, SearchStage.idle);
+      expect((listUpdates, progressUpdates), (1, 1));
+      await settle();
+      expect(listUpdates, 1);
+      provider.dispose();
+    });
+
+    test('pausing from the notification waits too', () async {
+      await coverAfterFirst();
+      final run = background.current!;
+      loader.answer('乙');
+      await until(() => run.search.completed == 2);
+      run.pauseNow();
+      await until(() => run.isPaused);
+      expectUntouched();
+      provider.showCollectedResults();
+      expect(provider.stage, SearchStage.paused);
+      expect(names(provider), unorderedEquals(['甲書', '乙書']));
+      expect(listUpdates, 1);
+      provider.dispose();
+    });
+
+    test('books hidden and put back meanwhile wait too', () async {
+      await coverAfterFirst(inBackground: false);
+      final card = provider.originalOf(provider.results.single);
+      await HiddenBooks.current.hide(card);
+      expectUntouched();
+      provider.showCollectedResults();
+      expect(provider.results, isEmpty);
+      expect(provider.hidden.map((book) => book.name), ['甲書']);
+      provider.pauseSearch();
+      await HiddenBooks.current.restore(card);
+      expect(provider.results, isEmpty);
+      provider.showCollectedResults();
+      expect(names(provider), ['甲書']);
+      provider.dispose();
+    });
+
+    test('a search that finishes there has not been looked at', () async {
+      await coverAfterFirst();
+      loader
+        ..answer('乙')
+        ..answer('丙');
+      final run = background.current!;
+      await until(() => run.isFinished);
+      // 整疊頁面一次關掉，沒有回到搜尋頁。
+      provider.dispose();
+      await settle();
+      expect(background.resumable, same(run));
+
+      final reopened = await page(background, loader, resume: true);
+      await settle();
+      expect(names(reopened), hasLength(3));
+      reopened.dispose();
+      await until(() => background.current == null);
+      expect(background.current, isNull);
+    });
   });
 
   test('a finished search not yet looked at survives a restart', () async {

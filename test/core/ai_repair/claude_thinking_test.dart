@@ -61,6 +61,9 @@ final class _Job extends AgentTask<String> {
 /// 思考的簽章認它前面的每一個字（[FakeClaude]）：接著做時換了偏好、遮掉
 /// 後來才認出的秘密，原本整段對話會被拒收，怎麼按繼續都一樣。
 void main() {
+  setUp(() => AiAgentKnobs.debugResendDelay = Duration.zero);
+  tearDown(() => AiAgentKnobs.debugResendDelay = null);
+  ResponseBody busy() => claudeError(529, 'overloaded_error', 'busy');
   Future<AgentEnd> run(
     FakeClaude claude,
     _Job job, {
@@ -100,34 +103,34 @@ void main() {
     final replies = [...claude.replies.skip(1)];
     claude.replies.length = 1;
     // 第二輪服務中斷，存的是第一輪問完的樣子。
-    claude.replies.add(claudeError(529, 'overloaded_error', 'busy'));
+    claude.replies.addAll([busy(), busy()]);
     await run(claude, first);
-    expect(claude.statuses, [200, 529]);
+    expect(claude.statuses, [200, 529, 529]);
 
     claude.replies.addAll(replies.take(2));
-    claude.replies.add(claudeError(529, 'overloaded_error', 'busy'));
+    claude.replies.addAll([busy(), busy()]);
     final second = _Job('長篇');
     await run(claude, second, resume: first.lastSaved);
     // 被拒、丟掉思考重送、再問一輪、服務中斷。
-    expect(claude.statuses.skip(2), [400, 200, 200, 529]);
+    expect(claude.statuses.skip(3), [400, 200, 200, 529, 529]);
     expect(
-      [for (var i = 2; i < 6; i++) claude.drops(i)],
-      [false, true, true, true],
+      [for (var i = 3; i < 8; i++) claude.drops(i)],
+      [false, true, true, true, true],
     );
 
     claude.replies.add(replies.last);
     final end = await run(claude, _Job('長篇'), resume: second.lastSaved);
     expect(end.kind, AgentEndKind.completed);
     expect(claude.statuses.last, 200);
-    expect(claude.statuses, hasLength(7), reason: '記得要丟，不用再被拒一次');
-    expect(claude.drops(6), isTrue);
+    expect(claude.statuses, hasLength(9), reason: '記得要丟，不用再被拒一次');
+    expect(claude.drops(8), isTrue);
     // 接上備援模型的 beta，兩個都送。
     expect(claude.betas.last, contains('server-side-fallback-2026-07-01,'));
   });
 
   test('思考被拒當下就記住，補送仍忙碌時重開第一封就能接著問', () async {
     ResponseBody busy() => claudeError(529, 'overloaded_error', 'busy');
-    final claude = FakeClaude([claudeCall('a', 'look'), busy()]);
+    final claude = FakeClaude([claudeCall('a', 'look'), busy(), busy()]);
     final first = _Job('短篇');
     await run(claude, first);
 
@@ -137,13 +140,13 @@ void main() {
     final second = _Job('長篇');
     final end = await run(claude, second, resume: first.lastSaved);
     expect(end.serviceInterrupted, isTrue);
-    expect(claude.statuses, [200, 529, 400, 529]);
-    expect(claude.drops(3), isTrue);
+    expect(claude.statuses, [200, 529, 529, 400, 529]);
+    expect(claude.drops(4), isTrue);
 
     final last = await run(claude, _Job('長篇'), resume: second.lastSaved);
     expect(last.kind, AgentEndKind.completed);
-    expect(claude.statuses.skip(4), [200]);
-    expect(claude.drops(4), isTrue);
+    expect(claude.statuses.skip(5), [200]);
+    expect(claude.drops(5), isTrue);
     final before = AgentCheckpoint.fromJson(second.lastSaved);
     expect(before.round, first.lastSaved['round']);
     expect(
@@ -189,10 +192,8 @@ void main() {
       for (var i = 0; i < 3; i++)
         claudeError(400, 'invalid_request_error', message),
     ]);
-    await expectLater(
-      claude.client().complete([const AiMessage.user('hi')]),
-      throwsA(isA<AiServiceException>()),
-    );
+    final end = await run(claude, _Job('短篇'));
+    expect(end.serviceInterrupted, isTrue);
     expect(claude.requests, hasLength(2));
   });
 
@@ -206,11 +207,34 @@ void main() {
         claudeError(400, 'invalid_request_error', message),
         claudeCall('a', 'submit'),
       ]);
-      await expectLater(
-        claude.client().complete([const AiMessage.user('hi')]),
-        throwsA(isA<AiServiceException>()),
-      );
+      final end = await run(claude, _Job('短篇'));
+      expect(end.serviceInterrupted, isTrue);
       expect(claude.requests, hasLength(1), reason: message);
+    }
+  });
+
+  test('思考對不上和一時的錯碰在同一輪：先後怎樣都最多送兩次，再繼續就好了', () async {
+    for (final mismatchFirst in [true, false]) {
+      final claude = FakeClaude([claudeCall('a', 'look'), busy(), busy()]);
+      final first = _Job('短篇');
+      await run(claude, first);
+
+      final second = _Job('長篇');
+      // 一筆 [busy] 不檢查對話就回忙；對不上的那次由假服務自己判斷。
+      if (mismatchFirst) {
+        claude
+          ..replies.add(claudeCall('b', 'submit'))
+          ..afterMismatch = busy();
+      } else {
+        claude.replies.addAll([busy(), claudeCall('b', 'submit')]);
+      }
+      final end = await run(claude, second, resume: first.lastSaved);
+      expect(end.serviceInterrupted, isTrue);
+      expect(claude.statuses.skip(3), mismatchFirst ? [400, 529] : [529, 400]);
+
+      final last = await run(claude, _Job('長篇'), resume: second.lastSaved);
+      expect(last.kind, AgentEndKind.completed);
+      expect(claude.statuses.skip(5), [200], reason: '已經記得，不再被拒一次');
     }
   });
 
@@ -244,7 +268,8 @@ void main() {
     final claude = FakeClaude([
       claudeCall('a', 'look'),
       claudeCall('b', 'look'),
-      claudeError(529, 'overloaded_error', 'busy'),
+      busy(),
+      busy(),
     ]);
     final first = _Job('喜歡 $secret');
     await run(claude, first);
@@ -253,10 +278,10 @@ void main() {
     final next = _Job('喜歡 $secret')..secrets.add(secret);
     final end = await run(claude, next, resume: first.lastSaved);
     expect(end.kind, AgentEndKind.completed);
-    expect(claude.statuses, [200, 200, 529, 200]);
+    expect(claude.statuses, [200, 200, 529, 529, 200]);
     expect(jsonEncode(claude.requests.last), isNot(contains(secret)));
-    expect(claude.blockTypes(3), isNot(contains('thinking')));
-    expect(claude.drops(3), isFalse);
+    expect(claude.blockTypes(4), isNot(contains('thinking')));
+    expect(claude.drops(4), isFalse);
   });
 
   test('新回覆的思考含已知登入值，存檔與下一輪都不帶回原值', () async {

@@ -67,9 +67,9 @@ class AiFindRecord {
   /// 誤讀成推薦。沒有排除的書時字串和以前完全一樣。
   String get picksJson => jsonEncode([
     for (final pick in picks)
-      {'book': pick.book.toJson(), 'reason': pick.reason},
+      {'book': pick.book.toFindRecord(), 'reason': pick.reason},
     for (final pick in passed)
-      {'passed': pick.book.toJson(), 'reason': pick.reason},
+      {'passed': pick.book.toFindRecord(), 'reason': pick.reason},
   ]);
 
   /// 資料表 `picks` 欄裡的推薦（有 `book` 鍵的元素）。
@@ -91,7 +91,7 @@ class AiFindRecord {
       final reason = item['reason'];
       if (book is! Map || reason is! String) continue;
       picks.add((
-        book: SearchBook.fromJson(Map<String, dynamic>.from(book)),
+        book: SearchBook.fromFindRecord(Map<String, dynamic>.from(book)),
         reason: reason,
       ));
     }
@@ -160,13 +160,13 @@ class AiFindRecord {
     'summary': summary,
     'picks': [
       for (final pick in picks)
-        {'book': pick.book.toJson(), 'reason': pick.reason},
+        {'book': pick.book.toFindRecord(), 'reason': pick.reason},
     ],
     // 只在有排除的書時輸出：舊版的指紋與紀錄維持原樣。
     if (passed.isNotEmpty)
       'passed': [
         for (final pick in passed)
-          {'book': pick.book.toJson(), 'reason': pick.reason},
+          {'book': pick.book.toFindRecord(), 'reason': pick.reason},
       ],
     'rounds': rounds,
     'tokens': tokens,
