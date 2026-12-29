@@ -68,6 +68,28 @@ void main() {
     expect(list.queries, 1);
   });
 
+  test('目錄中途增減後，照新的位置選章節', () {
+    final list = dom.Element.tag('dl');
+    void add(String tag, String id) =>
+        list.append(dom.Element.tag(tag)..id = id);
+    add('dt', 't');
+    for (final id in ['a', 'b', 'c', 'd']) {
+      add('dd', id);
+    }
+    List<String> pick(String rule) =>
+        AnalyzeByCss(list).getElements(rule).map((e) => e.id).toList();
+
+    expect(pick('dd:nth-of-type(2)'), ['b']);
+    expect(pick('dt ~ dd:gt(2)'), ['c', 'd']);
+    expect(pick('children[0:-2]'), ['t', 'a', 'b', 'c']);
+    list.children.first.remove();
+    list.nodes.add(list.children.first..remove());
+    expect(pick('dd:nth-of-type(2)'), ['c']);
+    expect(pick('dt ~ dd:gt(2)'), <String>[]);
+    expect(pick('dd:last-child'), ['a']);
+    expect(pick('children[0:-2]'), ['b', 'c', 'd']);
+  });
+
   test('規則把每一章的編號寫進選擇器時，每章都選到自己', () {
     final link = dom.Element.tag('a');
     dom.Element.tag('div').append(link);

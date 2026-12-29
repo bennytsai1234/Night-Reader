@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:night_reader/core/utils/java_regexp.dart';
 import 'package:night_reader/core/utils/lru_map.dart';
 import 'package:night_reader/core/engine/parsers/jsoup_text.dart';
@@ -15,11 +13,138 @@ final LruMap<String, _Selector> _selectors = LruMap(
 _Selector _selectorFor(String selector) =>
     _selectors.putIfAbsent(selector, () => _Selector(selector));
 
-/// 這次選取從哪個元素開始（Jsoup 的 root）：`:root` 是它，往前找祖先、
-/// 兄弟也到它為止（[_matchesWithin]）。`:has` 裡換成被檢查的那個元素，和 Jsoup 一樣。
-final Object _selectRootKey = Object();
+/// 一次選取：從哪裡開始，與途中數過、查過的東西。選取是同步的，途中不會改
+/// 網頁（不跑規則 JS），最外層的選取結束就整份丟掉。
+class _Selection {
+  _Selection._(this.root, this._siblings, this._copies, this._queries);
 
-Element? get _selectRoot => Zone.current[_selectRootKey] as Element?;
+  static _Selection? _running;
+  static _Selection get current => _running!;
+
+  /// 從 [root] 開始跑 [select]；在另一次選取裡面時（`:has`）共用數過的位置。
+  static T run<T>(Element root, T Function() select) {
+    final outer = _running;
+    _running = _Selection._(
+      root,
+      outer?._siblings ?? Map.identity(),
+      outer?._copies ?? Map.identity(),
+      outer?._queries ?? {},
+    );
+    try {
+      return select();
+    } finally {
+      _running = outer;
+    }
+  }
+
+  /// Jsoup 的 root：`:root` 是它，往前找祖先、兄弟也到它為止
+  /// （[_matchesWithin]）。`:has` 裡是被檢查的那個元素，和 Jsoup 一樣。
+  final Element root;
+
+  final Map<Node, _Siblings> _siblings;
+
+  /// [parent] 底下的元素與各自的位置，只數一次。逐個元素重數的話，
+  /// `dd:gt(8)`、`dt ~ dd` 這類選擇器在幾千章的目錄上是平方級。
+  _Siblings siblingsUnder(Node parent) =>
+      _siblings[parent] ??= _Siblings(parent);
+
+  /// 套件只能從上層往下查。內容就是一段標籤時，最外層沒有上層，複製一份放進
+  /// 臨時的外層。
+  Element queryable(Element element) => switch (element.parentNode) {
+    Element() || Document() => element,
+    _ => _copies[element] ??= _copyUnderParent(element),
+  };
+
+  static Element _copyUnderParent(Element element) {
+    final copy = element.clone(false);
+    Element.tag('div').append(copy);
+    return copy;
+  }
+
+  final Map<Element, Element> _copies;
+  final Map<(Node, String), _QueryResult> _queries;
+
+  /// 套件在 [parent] 底下查 [css] 找不找得到 [element]，同一處只查一次。
+  bool finds(Node parent, String css, Element element) =>
+      (_queries[(parent, css)] ??= _QueryResult(parent, css)).has(element);
+}
+
+class _QueryResult {
+  _QueryResult(Node parent, String css) : _found = _query(parent, css);
+
+  static List<Element> _query(Node parent, String css) {
+    try {
+      return switch (parent) {
+        Element() => parent.querySelectorAll(css),
+        Document() => parent.querySelectorAll(css),
+        _ => const [],
+      };
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  final List<Element> _found;
+  Set<Element>? _set;
+  bool _asked = false;
+
+  bool has(Element element) {
+    // 只問一次的（逐章核對自己）不必另外做一份索引。
+    if (_set == null && !_asked) {
+      _asked = true;
+      return _found.contains(element);
+    }
+    return (_set ??= Set.identity()..addAll(_found)).contains(element);
+  }
+}
+
+/// 同一個父節點底下的元素，照順序。
+class _Siblings {
+  _Siblings(Node parent)
+    : elements = parent.nodes.whereType<Element>().toList(growable: false);
+
+  final List<Element> elements;
+  Map<Element, int>? _index;
+  bool _asked = false;
+
+  /// 每個元素是同種標籤裡的第幾個，與每種標籤有幾個。
+  final List<int> _typeIndex = [];
+  final Map<String?, int> _typeCounts = {};
+
+  int indexOf(Element element) {
+    // 只問一次的（逐章核對自己）不必另外做一份索引。
+    if (_index == null && !_asked) {
+      _asked = true;
+      return elements.indexOf(element);
+    }
+    if (_index == null) {
+      _index = Map.identity();
+      for (final (i, sibling) in elements.indexed) {
+        _index![sibling] = i;
+      }
+    }
+    return _index![element]!;
+  }
+
+  int typeIndexOf(Element element) {
+    _countTypes();
+    return _typeIndex[indexOf(element)];
+  }
+
+  int typeCount(String? localName) {
+    _countTypes();
+    return _typeCounts[localName]!;
+  }
+
+  void _countTypes() {
+    if (_typeIndex.isNotEmpty) return;
+    for (final element in elements) {
+      final before = _typeCounts[element.localName] ?? 0;
+      _typeIndex.add(before);
+      _typeCounts[element.localName] = before + 1;
+    }
+  }
+}
 
 /// Jsoup 的 `select`：範圍是 [root] 自己與底下的元素（Legado 的 `@css:`
 /// 規則、預設規則與規則 JS 裡的 `select` 都是）。[root] 外面的祖先、兄弟
@@ -31,10 +156,8 @@ List<Element> selectWithSelfCompat(Element root, String selector) => [
 ];
 
 /// [root] 底下符合的元素，不含 [root] 自己。
-List<Element> _below(Element root, String selector) => runZoned(
-  () => _selectBelow(root, selector),
-  zoneValues: {_selectRootKey: root},
-);
+List<Element> _below(Element root, String selector) =>
+    _Selection.run(root, () => _selectBelow(root, selector));
 
 /// [element] 本身符不符合 [selector]（逗號分開的任一組）；不需要父節點，
 /// 複製出來、還沒放進文件的元素也能比對。給 Jsoup 的 `is()` 與「選取包含
@@ -51,9 +174,9 @@ bool elementMatchesSelectorCompat(
   while (root == null && top.parent != null) {
     top = top.parent!;
   }
-  return runZoned(
+  return _Selection.run(
+    root ?? top,
     () => parsed.groups.any((group) => _matchesGroup(element, group)),
-    zoneValues: {_selectRootKey: root ?? top},
   );
 }
 
@@ -147,7 +270,7 @@ List<Element> _querySelectorGroupCompat(Element root, _SelectorGroup group) {
 /// [group] 的每一段都要符合，往前找的元素不超出這次選取的起點。
 bool _matchesGroup(Element element, _SelectorGroup group) =>
     group.isNotEmpty &&
-    _matchesWithin(element, group, group.length - 1, _selectRoot!);
+    _matchesWithin(element, group, group.length - 1, _Selection.current.root);
 
 /// [element] 符合 [segments] 到第 [index] 段。往前找的祖先、兄弟到 [root]
 /// 為止（可以是 [root] 自己），同 Jsoup 1.16.2 的 `StructuralEvaluator`；
@@ -191,15 +314,12 @@ Iterable<Element> _relatedElementsForCombinator(
       final parent = element.parent;
       if (parent != null) yield parent;
       return;
-    case '+':
-      final sibling = element.previousElementSibling;
-      if (sibling != null) yield sibling;
-      return;
-    case '~':
-      var sibling = element.previousElementSibling;
-      while (sibling != null) {
-        yield sibling;
-        sibling = sibling.previousElementSibling;
+    case '+' || '~':
+      final siblings = _siblingsOf(element);
+      if (siblings == null) return;
+      for (var i = siblings.indexOf(element) - 1; i >= 0; i--) {
+        yield siblings.elements[i];
+        if (combinator == '+') return;
       }
       return;
     case ' ':
@@ -211,6 +331,12 @@ Iterable<Element> _relatedElementsForCombinator(
       }
       return;
   }
+}
+
+/// [element] 和它的兄弟；沒有父節點時是 null。
+_Siblings? _siblingsOf(Element element) {
+  final parent = element.parentNode;
+  return parent == null ? null : _Selection.current.siblingsUnder(parent);
 }
 
 bool _matchesCompoundSelector(Element element, _ParsedCompoundSelector parsed) {
@@ -298,18 +424,8 @@ bool _matchesBaseSelector(Element element, _BaseSelector base) {
   }
   // 已經在逐一比對候選。只用套件查剩下的條件，不能把同一條規則
   // 再交回相容查詢，否則它會從父節點找到自己，一直繞回這裡。
-  try {
-    return switch (element.parentNode) {
-      Element parent => parent.querySelectorAll(base.css).contains(element),
-      Document parent => parent.querySelectorAll(base.css).contains(element),
-      // 內容就是一段標籤時，最外層沒有上層可查，複製一份放進臨時的外層。
-      _ => (Element.tag(
-        'div',
-      )..append(element.clone(false))).querySelectorAll(base.css).isNotEmpty,
-    };
-  } catch (_) {
-    return false;
-  }
+  final target = _Selection.current.queryable(element);
+  return _Selection.current.finds(target.parentNode!, base.css, target);
 }
 
 /// Jsoup `AttributeWithValue`：有這個屬性，值去掉頭尾空白後不分大小寫相等。
@@ -1034,12 +1150,13 @@ bool _matchesStructuralPseudo(Element element, _StructuralPseudo pseudo) {
       final index = pseudo.index;
       return index != null && _elementIndex(element) > index;
     case ':only-child':
-      return (element.parent?.children.length ?? 1) == 1;
+      return (_countedSiblings(element)?.elements.length ?? 1) == 1;
     case ':only-of-type':
-      return _sameTypeSiblings(element).length == 1;
+      return (_countedSiblings(element)?.typeCount(element.localName) ?? 1) ==
+          1;
     case ':root':
       // Jsoup：這次選取的起點（從文件選是 <html>）。
-      return identical(element, _selectRoot);
+      return identical(element, _Selection.current.root);
     case ':empty':
       // Jsoup 1.16.2 IsEmpty：照順序看，註解跳過；碰到的第一個文字節點是
       // 空白就算空（後面還有元素也一樣），碰到元素就不是。
@@ -1061,38 +1178,29 @@ bool _matchesStructuralPseudo(Element element, _StructuralPseudo pseudo) {
   }
 }
 
-int _elementIndex(Element element) {
-  final parent = element.parent;
-  if (parent == null) return 0;
-  return parent.children.indexOf(element);
-}
+/// 算位置用的兄弟；父節點不是元素時（`<html>`、拿下來的元素）是 null，
+/// 位置都算第一個。
+_Siblings? _countedSiblings(Element element) =>
+    element.parent == null ? null : _siblingsOf(element);
+
+int _elementIndex(Element element) =>
+    _countedSiblings(element)?.indexOf(element) ?? 0;
 
 int _elementIndexFromEnd(Element element) {
-  final parent = element.parent;
-  if (parent == null) return 0;
-  final siblings = parent.children;
-  final index = siblings.indexOf(element);
-  return index == -1 ? 0 : siblings.length - index - 1;
+  final siblings = _countedSiblings(element);
+  if (siblings == null) return 0;
+  return siblings.elements.length - siblings.indexOf(element) - 1;
 }
 
-int _typeIndex(Element element) {
-  final siblings = _sameTypeSiblings(element);
-  return siblings.indexOf(element);
-}
+int _typeIndex(Element element) =>
+    _countedSiblings(element)?.typeIndexOf(element) ?? 0;
 
 int _typeIndexFromEnd(Element element) {
-  final siblings = _sameTypeSiblings(element);
-  final index = siblings.indexOf(element);
-  return index == -1 ? 0 : siblings.length - index - 1;
-}
-
-List<Element> _sameTypeSiblings(Element element) {
-  final parent = element.parent;
-  if (parent == null) return [element];
-  final localName = element.localName;
-  return parent.children
-      .where((child) => child.localName == localName)
-      .toList();
+  final siblings = _countedSiblings(element);
+  if (siblings == null) return 0;
+  return siblings.typeCount(element.localName) -
+      siblings.typeIndexOf(element) -
+      1;
 }
 
 ({int a, int b})? _parseNthExpression(String? expression) {
@@ -1165,13 +1273,13 @@ class ElementsSingle {
 
     List<Element> elements;
     if (beforeRule.isEmpty) {
-      elements = temp.children;
+      elements = temp.children.toList();
     } else {
       final rules = beforeRule.split('.');
       if (rules[0] == ':root' || rules[0] == 'root') {
         elements = [temp];
       } else if (rules[0] == 'children') {
-        elements = temp.children;
+        elements = temp.children.toList();
       } else if (rules[0] == 'class' && rules.length > 1) {
         final selector = '.${rules.sublist(1).join('.')}';
         elements = selector.contains(':') || selector.contains('[')
@@ -1300,16 +1408,8 @@ class ElementsSingle {
     required Iterable<Element> descendants,
     required bool selfMatches,
   }) {
-    final results = <Element>[];
-    if (selfMatches) {
-      results.add(temp);
-    }
-    for (final element in descendants) {
-      if (!results.contains(element)) {
-        results.add(element);
-      }
-    }
-    return results;
+    // 底下選出來的每個元素只有一次，也不會是起點自己。
+    return [if (selfMatches) temp, ...descendants];
   }
 
   void findIndexSet(String rule) {
@@ -1474,7 +1574,8 @@ bool _hasGroup(Element element, _SelectorGroup group) {
   // 選擇器以 [element] 為界，往上找祖先找到它就停（`div:has(section a)` 的
   // section 要在 div 裡）。
   final relation = group.first.combinator;
-  return runZoned(
+  return _Selection.run(
+    element,
     () => switch (relation) {
       '+' || '~' => _followingSiblingsAndDescendants(element).any(
         (candidate) =>
@@ -1485,7 +1586,6 @@ bool _hasGroup(Element element, _SelectorGroup group) {
             .querySelectorAll('*')
             .any((candidate) => _matchesGroup(candidate, group)),
     },
-    zoneValues: {_selectRootKey: element},
   );
 }
 
@@ -1499,9 +1599,8 @@ bool _matchesAnchoredPath(
   if (!_matchesCompoundSelector(element, group[index].compound)) return false;
   final combinator = group[index].combinator ?? ' ';
   if (index == 0) {
-    return combinator == '+'
-        ? identical(element.previousElementSibling, anchor)
-        : _isFollowingSibling(element, anchor);
+    final distance = _distanceAfter(element, anchor);
+    return distance != null && (combinator == '~' || distance == 1);
   }
   return _relatedElementsForCombinator(
     element,
@@ -1510,21 +1609,21 @@ bool _matchesAnchoredPath(
 }
 
 Iterable<Element> _followingSiblingsAndDescendants(Element anchor) sync* {
-  var sibling = anchor.nextElementSibling;
-  while (sibling != null) {
+  final siblings = _siblingsOf(anchor);
+  if (siblings == null) return;
+  for (final sibling in siblings.elements.skip(siblings.indexOf(anchor) + 1)) {
     yield sibling;
     yield* sibling.querySelectorAll('*');
-    sibling = sibling.nextElementSibling;
   }
 }
 
-bool _isFollowingSibling(Element element, Element anchor) {
-  var previous = element.previousElementSibling;
-  while (previous != null) {
-    if (identical(previous, anchor)) return true;
-    previous = previous.previousElementSibling;
-  }
-  return false;
+/// [element] 在 [anchor] 後面第幾個；不是它後面的兄弟時是 null。
+int? _distanceAfter(Element element, Element anchor) {
+  final parent = element.parentNode;
+  if (parent == null || !identical(parent, anchor.parentNode)) return null;
+  final siblings = _Selection.current.siblingsUnder(parent);
+  final distance = siblings.indexOf(element) - siblings.indexOf(anchor);
+  return distance > 0 ? distance : null;
 }
 
 /// Jsoup `StringUtil.isBlank`：只有空格、tab、換行、換頁、歸位。
