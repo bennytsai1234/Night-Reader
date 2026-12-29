@@ -146,26 +146,30 @@ void main() {
     await tester.runAsync(world.db.close);
   }
 
-  /// 等聽到的位置 [ms] 真的寫進資料庫。拖動後的存檔從測試的時鐘開始，寫完才能
-  /// 在真的時鐘裡停播放器，不然兩邊互等。
-  Future<void> expectStored(WidgetTester tester, Book book, int ms) async {
-    int? stored;
+  /// 等第 [episode] 集聽到的位置 [ms] 真的寫進資料庫。
+  Future<void> expectStored(
+    WidgetTester tester,
+    Book book,
+    int ms, {
+    int episode = 0,
+  }) async {
+    (int, int)? stored;
     var reading = false;
     bool done() {
-      if (!reading && stored != ms) {
+      if (!reading && stored != (episode, ms)) {
         reading = true;
         unawaited(
           world.books.getByUrl(book.bookUrl).then((saved) {
-            stored = saved?.charOffset;
+            stored = (saved!.chapterIndex, saved.charOffset);
             reading = false;
           }),
         );
       }
-      return !reading && stored == ms;
+      return !reading && stored == (episode, ms);
     }
 
     await waitForRealWork(tester, done, limit: const Duration(seconds: 2));
-    expect(stored, ms);
+    expect(stored, (episode, ms));
   }
 
   testWidgets('the list shows a skeleton until the episodes arrive', (
@@ -358,6 +362,9 @@ void main() {
         await tester.pump(const Duration(milliseconds: 20));
       }
       if (!liftWhileLoading) {
+        await gesture.moveBy(const Offset(8, 0));
+        await tester.pump();
+        expect(tester.widget<Slider>(slider).value, 0);
         await gesture.up();
         await tester.pump();
         await tester.runAsync(
@@ -377,6 +384,74 @@ void main() {
         tester.widget<Slider>(slider).value,
         const Duration(minutes: 1).inMilliseconds,
       );
+      await close(tester);
+    });
+  }
+
+  // 手指還按著時換集、重載或總長變了，再移動也不算：以前滑桿會照舊的那次
+  // 拖動接著算，把新的一集跳到中間、還存進去。下一次重新按下才算。
+  for (final (what, interrupt, episode) in [
+    ('the next episode starts', (AudiobookPlayer p) => p.next(), 1),
+    (
+      'the episode is reloaded within one frame',
+      (AudiobookPlayer p) => p.playChapter(0),
+      0,
+    ),
+    ('the length changes', null, 0),
+  ]) {
+    testWidgets('a drag stays dropped when the finger keeps moving after '
+        '$what, and the next drag works', (tester) async {
+      final book = _book();
+      world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
+      await tester.runAsync(() => world.seed(book));
+      await open(tester, book);
+      await settle(tester);
+
+      final slider = find.byType(Slider);
+      final box = tester.getRect(slider);
+      final gesture = await tester.startGesture(
+        box.centerLeft + const Offset(20, 0),
+      );
+      await gesture.moveTo(box.center);
+      await tester.pump();
+      expect(tester.widget<Slider>(slider).value, greaterThan(300000));
+
+      if (interrupt == null) {
+        world.engine.reportDuration(const Duration(minutes: 30));
+      } else {
+        // 換好之前都不畫：重載完總長和原來一樣，畫面看不出中間換過。
+        var switched = false;
+        unawaited(interrupt(world.player).then((_) => switched = true));
+        await waitForRealWork(
+          tester,
+          () => switched,
+          limit: const Duration(seconds: 10),
+        );
+        expect(switched, isTrue);
+      }
+      expect(world.player.chapterIndex, episode);
+      await gesture.moveBy(const Offset(8, 0));
+      await tester.pump();
+      expect(tester.widget<Slider>(slider).value, 0);
+      await gesture.moveBy(const Offset(8, 0));
+      await tester.pump();
+      await gesture.up();
+      await tester.pump();
+      expect(world.engine.position, Duration.zero);
+      expect(world.player.position.value, Duration.zero);
+      await expectStored(tester, book, 0, episode: episode);
+
+      final again = await tester.startGesture(
+        box.centerLeft + const Offset(20, 0),
+      );
+      await again.moveTo(box.center);
+      await tester.pump();
+      final dragged = tester.widget<Slider>(slider).value.round();
+      expect(dragged, greaterThan(300000));
+      await again.up();
+      await tester.pump();
+      expect(world.engine.position.inMilliseconds, dragged);
+      await expectStored(tester, book, dragged, episode: episode);
       await close(tester);
     });
   }

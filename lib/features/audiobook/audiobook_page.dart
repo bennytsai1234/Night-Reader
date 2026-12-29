@@ -1177,9 +1177,11 @@ class _ProgressBarState extends State<_ProgressBar> {
   /// 拖到的位置（毫秒）；沒在拖時是 null。
   double? _scrubbing;
 
-  /// 開始拖時是哪一集、總長多少（毫秒）。拖的途中換了集、重載這一集（總長
-  /// 先變成沒有），這次拖動就作廢：進度條跟著新的這一集，放手時不跳。
-  (int, int)? _scrubbingIn;
+  /// 手指按下時是哪一集、總長多少（毫秒），只在按下時記。拖的途中換了集、
+  /// 重載這一集（總長先變成沒有）或總長變了，這次拖動就整次作廢
+  /// （[_dropStaleDrag]）：進度條跟著播放位置，手指再移動、放開都不算，下一次
+  /// 按下才重新記。
+  (int, int)? _dragIn;
 
   final FocusNode _focus = FocusNode(debugLabel: '有聲書進度條');
   late bool _operable = _operableNow;
@@ -1189,15 +1191,30 @@ class _ProgressBarState extends State<_ProgressBar> {
 
   AudiobookPlayer get player => widget.player;
 
+  (int, int) get _playingIn =>
+      (player.chapterIndex, player.duration?.inMilliseconds ?? 0);
+
   @override
   void initState() {
     super.initState();
+    player.addListener(_dropStaleDrag);
     SemanticsBinding.instance.addSemanticsEnabledListener(_syncOperable);
     _focus.addListener(_syncOperable);
   }
 
   @override
+  void didUpdateWidget(_ProgressBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (identical(oldWidget.player, player)) return;
+    oldWidget.player.removeListener(_dropStaleDrag);
+    player.addListener(_dropStaleDrag);
+    _dragIn = null;
+    _scrubbing = null;
+  }
+
+  @override
   void dispose() {
+    player.removeListener(_dropStaleDrag);
     SemanticsBinding.instance.removeSemanticsEnabledListener(_syncOperable);
     _focus.dispose();
     super.dispose();
@@ -1205,6 +1222,17 @@ class _ProgressBarState extends State<_ProgressBar> {
 
   void _syncOperable() {
     if (_operable != _operableNow) setState(() => _operable = _operableNow);
+  }
+
+  /// 播放器一換集、重載就查，不等下一幀：同一幀裡重載完，總長又和原來一樣。
+  void _dropStaleDrag() {
+    if (_dragIn == null || _dragIn == _playingIn) return;
+    setState(_endDrag);
+  }
+
+  void _endDrag() {
+    _dragIn = null;
+    _scrubbing = null;
   }
 
   @override
@@ -1224,10 +1252,6 @@ class _ProgressBarState extends State<_ProgressBar> {
       everyReport: _operable,
       builder: (context, played) {
         final max = total?.inMilliseconds ?? 0;
-        if (_scrubbing != null && _scrubbingIn != (player.chapterIndex, max)) {
-          _scrubbing = null;
-          _scrubbingIn = null;
-        }
         final scrubbing = _scrubbing;
         final at = scrubbing == null
             ? played
@@ -1248,25 +1272,20 @@ class _ProgressBarState extends State<_ProgressBar> {
                   focusNode: _focus,
                   value: value,
                   max: max <= 0 ? 1 : max.toDouble(),
+                  // 讀屏與鍵盤每調一次也照這三步走。
+                  onChangeStart: (_) => _dragIn = _playingIn,
                   onChanged: max <= 0
                       ? null
-                      : (ms) => setState(() {
-                          _scrubbing = ms;
-                          _scrubbingIn = (player.chapterIndex, max);
-                        }),
-                  onChangeEnd: max <= 0
-                      ? null
                       : (ms) {
-                          // 拖的途中換了集：這次拖動已經作廢，不跳。
-                          if (_scrubbing == null) return;
-                          setState(() {
-                            _scrubbing = null;
-                            _scrubbingIn = null;
-                          });
-                          unawaited(
-                            player.seek(Duration(milliseconds: ms.round())),
-                          );
+                          if (_dragIn != _playingIn) return;
+                          setState(() => _scrubbing = ms);
                         },
+                  onChangeEnd: (ms) {
+                    final moved = _scrubbing != null && _dragIn == _playingIn;
+                    setState(_endDrag);
+                    if (!moved) return;
+                    unawaited(player.seek(Duration(milliseconds: ms.round())));
+                  },
                 ),
               ),
             ),
