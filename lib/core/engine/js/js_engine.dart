@@ -419,6 +419,8 @@ globalThis.__lrStartedRule = -1;
   bool get sourceInjected => _sourceInjected;
   bool _sourceInjected = false;
 
+  static const String _srcFromResult = 'var src = result;';
+
   /// 每次執行前把脈絡寫進 JS 全域。全部合成一段腳本一次執行：逐項分開執行
   /// 時，每次都要多付十幾次跨 FFI 的解析與執行。
   void _injectContext(Map<String, dynamic>? context) {
@@ -448,6 +450,7 @@ globalThis.__lrStartedRule = -1;
         }
       }
     }
+    Object? writtenResult;
     context.forEach((key, value) {
       switch (key) {
         case 'java':
@@ -474,9 +477,15 @@ globalThis.__lrStartedRule = -1;
         case '__lrUrl':
           statements.add('__lrUseUrl(${_encodeJsonContextValue(value)});');
           return;
+        case 'src' when value is String && value == writtenResult:
+          // 整頁直接交給規則 JS 時，`src` 和 `result` 是同一份字，不再編碼、
+          // 解析第二次。
+          statements.add(_srcFromResult);
+          return;
         default:
           final jsLiteral = _encodeContextValue(value);
           statements.add('var $key = $jsLiteral;');
+          if (key == 'result') writtenResult = value;
       }
     });
     if (statements.isEmpty) return;
@@ -503,7 +512,12 @@ globalThis.__lrStartedRule = -1;
     // 那是上一章的。逐句再寫一次，壞掉的那句不影響其他。
     AppLog.w('JS 脈絡注入失敗，改逐項寫入：${batch.stringResult}');
     for (final statement in statements) {
-      _runtime!.evaluate(statement);
+      // 逐句寫時 `result` 那句可能就是壞掉的，`src` 照原文寫。
+      _runtime!.evaluate(
+        statement == _srcFromResult
+            ? 'var src = ${_encodeContextValue(context['src'])};'
+            : statement,
+      );
     }
   }
 
