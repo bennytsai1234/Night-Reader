@@ -512,18 +512,62 @@ void main() {
       });
     }
 
-    test('解碼途中圖檔換了：照新的檔再讀一次', () async {
-      final path = await picture('a');
-      final old = await start(path, decoding: true);
-      final file = File(path);
-      final before = file.lastModifiedSync();
-      file
-        ..writeAsBytesSync(await solidPng(120, 60))
-        ..setLastModifiedSync(before.add(const Duration(minutes: 1)));
-      final fresh = await images.load(path, 60);
-      expect(fresh?.height, 30);
-      expect(await old.loaded, isNotNull);
-      expect(images.peek(path, 60)?.height, 30);
-    });
+    for (final closes in [false, true]) {
+      test(closes ? '解碼途中圖檔換了、重讀時又關掉再開：重讀的不留' : '解碼途中圖檔換了：照新的檔再讀一次', () async {
+        final path = await picture('a');
+        final file = File(path);
+        final before = file.statSync();
+        final replacement = await solidPng(120, 60);
+
+        // 第一次查檔馬上回、開始解碼；解完發現換過檔，再查的那次先攔著。
+        var checks = 0;
+        final checkedAgain = Completer<void>();
+        final answer = Completer<FileStat>();
+        final old = IOOverrides.runZoned(
+          () => images.load(path, 60),
+          stat: (_) async {
+            checks++;
+            if (checks == 1) return before;
+            checkedAgain.complete();
+            return answer.future;
+          },
+        );
+        // 微任務之間解碼的結果進不來，換檔一定趕在解完之前。
+        Future<void> microtasks() async {
+          for (var i = 0; i < 10; i++) {
+            await Future<void>.microtask(() {});
+          }
+        }
+
+        await microtasks();
+        file
+          ..writeAsBytesSync(replacement)
+          ..setLastModifiedSync(
+            before.modified.add(const Duration(minutes: 1)),
+          );
+        final changed = file.statSync();
+        final fresh = IOOverrides.runZoned(
+          () => images.load(path, 60),
+          stat: (_) async => changed,
+        );
+        await microtasks();
+
+        await checkedAgain.future.timeout(const Duration(seconds: 10));
+        var current = await fresh;
+        expect(current?.height, 30);
+        if (closes) {
+          images
+            ..release()
+            ..hold();
+          expect(current!.debugDisposed, isTrue);
+          current = await images.load(path, 60);
+        }
+        answer.complete(changed);
+        expect(await old, closes ? isNull : same(current));
+        expect(checks, 2);
+        expect(current!.debugDisposed, isFalse);
+        expect(images.peek(path, 60), same(current));
+      });
+    }
   });
 }

@@ -27,6 +27,17 @@ void main() {
     expect(stored!.coverLocalPath, '/covers/1.jpg');
   });
 
+  test('沒有書源的書，存好的封面檔也記得住', () async {
+    await db.bookDao.upsert(book().copyWith(origin: ''));
+
+    await db.bookDao.saveStoredCover(
+      book().copyWith(origin: '')..coverLocalPath = '/covers/1.jpg',
+    );
+
+    final stored = await db.bookDao.getByUrl('https://s.example/book/1');
+    expect(stored!.coverLocalPath, '/covers/1.jpg');
+  });
+
   test(
     'a cover stored after the reader picked another one is dropped',
     () async {

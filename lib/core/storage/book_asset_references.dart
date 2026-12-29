@@ -25,7 +25,8 @@ class BookAssetReferences {
         bookStorageKey(
           Book(
             bookUrl: row.read<String>('bookUrl'),
-            origin: row.read<String>('origin'),
+            // 沒有書源的書存成 NULL。
+            origin: row.readNullable<String>('origin') ?? '',
           ),
         ),
       );

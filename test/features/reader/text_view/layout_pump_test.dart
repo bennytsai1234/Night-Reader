@@ -2,7 +2,6 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/features/reader/text_view/view/admission_controller.dart';
 import 'package:night_reader/features/reader/text_view/view/reader_scroll_view.dart';
 import 'package:night_reader/features/reader/text_view/measure/chapter_plan_disk_cache.dart';
-import 'package:night_reader/features/reader/text_view/measure/metrics_disk_cache.dart';
 import 'package:night_reader/features/reader/text_view/measure/document_index.dart';
 import 'package:night_reader/features/reader/text_view/text/text_preprocessor.dart';
 
@@ -493,7 +492,7 @@ void main() {
       pump.setDemandRange(10, 12);
       expect(pump.queueDepth, 0);
       expect(pump.discardedWorkCount, 1);
-      expect(store.snapshot(ns), isEmpty);
+      expect(store.count(ns), 0);
     });
 
     testWidgets(
@@ -783,9 +782,9 @@ void main() {
       expect(await pump.pumpPending(), 1);
       expect(await pump.pumpPending(), 0);
       expect(await pump.pumpPending(), 0);
-      expect(store.snapshot(ns).length, 1);
+      expect(store.count(ns), 1);
       await tester.pump(const Duration(milliseconds: 16));
-      expect(store.snapshot(ns).length, 2);
+      expect(store.count(ns), 2);
     });
 
     testWidgets(
@@ -849,7 +848,7 @@ void main() {
         expect(pump.queueDepth, 0);
         expect(pump.discardedWorkCount, 2);
         await tester.pump(const Duration(milliseconds: 16));
-        expect(store.snapshot(ns), isEmpty);
+        expect(store.count(ns), 0);
       },
     );
   });
@@ -1647,145 +1646,6 @@ void main() {
       // 只有新 segmentation 的高度，沒有舊切法遺留的 blockIndex 1/2。
       expect(index.admittedCount, 1);
       expect(index.chapterExtent(0), 42);
-    });
-  });
-
-  group('MetricsDiskCache', () {
-    test('identical content with different block boundaries cannot share disk metrics', () async {
-      final temp = await Directory.systemTemp.createTemp(
-        'reader_segmentation_',
-      );
-      addTearDown(() => temp.delete(recursive: true));
-      final cache = MetricsDiskCache(baseDirectory: temp);
-      final text = ChapterText(
-        id: 0,
-        title: '',
-        paragraphs: const ['abcdefgh'],
-        displayText: 'abcdefgh',
-        contentHash: 'same-content',
-      );
-      const preprocessor = TextPreprocessor(useIsolate: false);
-      final small = await preprocessor.process(text, maxBlockChars: 2);
-      final large = await preprocessor.process(text, maxBlockChars: 4);
-      final repeated = await preprocessor.process(text, maxBlockChars: 2);
-      expect(small.contentHash, large.contentHash);
-      expect(small.layoutIdentity, isNot(large.layoutIdentity));
-      expect(small.layoutIdentity, repeated.layoutIdentity);
-      final metrics = {
-        small.blocks.first.key: const BlockMetrics(height: 40, lineCount: 2),
-      };
-      final fingerprint = _fingerprint(width: 360);
-      await cache.write(
-        bookUrl: 'book://segmentation',
-        fingerprint: fingerprint,
-        metrics: metrics,
-        chapterLayoutIdentities: {0: small.layoutIdentity},
-      );
-      expect(
-        await cache.read(
-          bookUrl: 'book://segmentation',
-          fingerprint: fingerprint,
-          chapterLayoutIdentities: {0: repeated.layoutIdentity},
-        ),
-        metrics,
-      );
-      expect(
-        await cache.read(
-          bookUrl: 'book://segmentation',
-          fingerprint: fingerprint,
-          chapterLayoutIdentities: {0: large.layoutIdentity},
-        ),
-        isEmpty,
-      );
-    });
-
-    test(
-      'same metrics file serializes writes and keeps the latest snapshot',
-      () async {
-        final temp = await Directory.systemTemp.createTemp(
-          'night_reader_metrics_serial_',
-        );
-        addTearDown(() async {
-          if (await temp.exists()) await temp.delete(recursive: true);
-        });
-        final firstCache = MetricsDiskCache(baseDirectory: temp);
-        final secondCache = MetricsDiskCache(baseDirectory: temp);
-        final fp = _fingerprint(width: 360);
-        const firstKey = BlockKey(chapterIndex: 0, blockIndex: 0);
-        const secondKey = BlockKey(chapterIndex: 0, blockIndex: 1);
-        const identity = <int, String>{0: 'same-layout'};
-        final first = <BlockKey, BlockMetrics>{
-          firstKey: const BlockMetrics(height: 40, lineCount: 2),
-        };
-        final second = <BlockKey, BlockMetrics>{
-          secondKey: const BlockMetrics(height: 88, lineCount: 4),
-        };
-
-        final writeFirst = firstCache.write(
-          bookUrl: 'book://serialized',
-          fingerprint: fp,
-          metrics: first,
-          chapterLayoutIdentities: identity,
-        );
-        final writeSecond = secondCache.write(
-          bookUrl: 'book://serialized',
-          fingerprint: fp,
-          metrics: second,
-          chapterLayoutIdentities: identity,
-        );
-        await Future.wait([writeFirst, writeSecond]);
-
-        expect(
-          await firstCache.read(
-            bookUrl: 'book://serialized',
-            fingerprint: fp,
-            chapterLayoutIdentities: identity,
-          ),
-          second,
-        );
-      },
-    );
-
-    test('round-trips versioned binary metrics', () async {
-      final temp = await Directory.systemTemp.createTemp(
-        'night_reader_metrics_',
-      );
-      addTearDown(() async {
-        if (await temp.exists()) await temp.delete(recursive: true);
-      });
-      final cache = MetricsDiskCache(baseDirectory: temp);
-      final fp = _fingerprint(width: 360);
-      final metrics = <BlockKey, BlockMetrics>{
-        const BlockKey(chapterIndex: 2, blockIndex: 1): const BlockMetrics(
-          height: 42.5,
-          lineCount: 3,
-        ),
-      };
-
-      expect(
-        await cache.write(
-          bookUrl: 'book://1',
-          fingerprint: fp,
-          metrics: metrics,
-          chapterLayoutIdentities: const <int, String>{2: 'content-v1'},
-        ),
-        1,
-      );
-
-      final restored = await cache.read(
-        bookUrl: 'book://1',
-        fingerprint: fp,
-        chapterLayoutIdentities: const <int, String>{2: 'content-v1'},
-      );
-      expect(restored, metrics);
-      expect(
-        await cache.read(
-          bookUrl: 'book://1',
-          fingerprint: fp,
-          chapterLayoutIdentities: const <int, String>{2: 'content-v2'},
-        ),
-        isEmpty,
-      );
     });
   });
 
