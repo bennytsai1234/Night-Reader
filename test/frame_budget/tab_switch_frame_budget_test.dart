@@ -31,8 +31,7 @@ void main() {
       matching: find.text(label),
     );
     Future<void> tapTab(String label) => tester.tap(tab(label));
-    // 發現在開 App 的進場播完就預先建好，我的第一次到時才建起來；來回兩輪，
-    // 第二輪是建好之後的樣子。
+    // 發現與我的在開 App 的進場播完就預先建好；來回兩輪，第一輪是第一次到。
     for (final round in ['第一輪', '第二輪']) {
       for (final (from, to) in [
         ('書架', '發現'),

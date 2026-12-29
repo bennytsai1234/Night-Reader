@@ -44,6 +44,10 @@ Color _groupedBackground(BuildContext context) =>
 Future<void> _exploreSourcesRead(BuildContext context) =>
     context.read<ExploreProvider>().firstSources;
 
+/// 「我的」都是固定的入口列，沒有資料要等。拖著切換第一次經過它時頁面正在
+/// 移動，整頁不能到那時才建（ADR 0037 策略四）。
+Future<void> _nothingToRead(BuildContext context) async {}
+
 void _exploreInView(BuildContext context, bool inView) =>
     context.read<ExploreProvider>().inView = inView;
 
@@ -67,6 +71,7 @@ const List<MainDestination> _defaultDestinations = [
     page: SettingsPage(),
     // 「我的」是 GroupedListView，底色是分組底色。
     background: _groupedBackground,
+    prebuild: _nothingToRead,
     scrollsToTopWhenLeft: true,
   ),
 ];

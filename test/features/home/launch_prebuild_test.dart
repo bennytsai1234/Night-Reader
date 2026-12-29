@@ -1,5 +1,6 @@
-// 開 App 的進場播完、還沒點「發現」，發現頁就在畫面靜止時建好、畫過一幀；
-// 第一次切過去和第二次一樣畫完第一幀就開始換，不停 0.1 秒。整個 App
+// 開 App 的進場播完、還沒點「發現」與「我的」，兩頁就在畫面靜止時建好、畫過
+// 一幀；第一次切過去和第二次一樣畫完第一幀就開始換，不停 0.1 秒，拖著切換
+// 第一次經過也不必當場建整頁。整個 App
 // （記憶體資料庫）跑一次。
 
 import 'dart:async';
@@ -10,6 +11,7 @@ import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
 import 'package:night_reader/features/explore/explore_page.dart';
 import 'package:night_reader/features/reader/screen/reader_page.dart';
+import 'package:night_reader/features/settings/settings_page.dart';
 import 'package:night_reader/shared/navigation/book_open_route.dart';
 import 'package:night_reader/shared/navigation/app_transition_switch.dart';
 import 'package:night_reader/shared/widgets/glass/floating_tab_bar.dart';
@@ -52,6 +54,10 @@ void main() {
       findsNothing,
     );
     expect(TickerMode.valuesOf(tester.element(explore)).enabled, isFalse);
+    final settings = find.byType(SettingsPage, skipOffstage: false);
+    expect(settings, findsOneWidget);
+    expect(find.byType(SettingsPage), findsNothing);
+    expect(TickerMode.valuesOf(tester.element(settings)).enabled, isFalse);
 
     AppTransitionSwitch transition() =>
         tester.widget<AppTransitionSwitch>(find.byType(AppTransitionSwitch));
