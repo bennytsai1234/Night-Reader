@@ -14,6 +14,7 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/source_check/check_source_service.dart';
 import 'package:night_reader/core/source_check/source_check_diagnostics.dart';
 import 'package:night_reader/core/source_check/source_check_isolate.dart';
+import 'package:night_reader/core/sync/source_sync.dart';
 import 'package:night_reader/features/explore/explore_provider.dart';
 import 'package:night_reader/features/source_manager/source_check_job.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -173,6 +174,29 @@ void main() {
     finishSite();
     await run;
     await expectShown(['更新的名']);
+  });
+
+  test('長按選單開著時同步進來，置頂照同步後的順序排', () async {
+    await db.bookSourceDao.upsert(_source(2, '另一個'));
+    await expectShown(['原名', '另一個']);
+    final run = check.check(['https://s1.example']);
+    await noticed();
+    final held = explore.sources.last;
+    await SourceSync().apply({
+      for (final (source, order) in [
+        (_source(1, '原名'), -4),
+        (_source(2, '另一個'), 0),
+      ])
+        source.bookSourceUrl: SourceSync.recordOf(source..customOrder = order),
+    });
+    expect(explore.sources.first.customOrder, 1, reason: '清單還沒跟上');
+
+    await explore.topSource(held);
+    explore.inView = true;
+    await expectShown(['另一個', '原名']);
+    finishSite();
+    await run;
+    await expectShown(['另一個', '原名']);
   });
 
   test('系統暫停、存進檔案，重開後接著做，兩次都讀到最新的', () async {

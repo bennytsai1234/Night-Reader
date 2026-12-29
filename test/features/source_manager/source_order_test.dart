@@ -299,4 +299,29 @@ void main() {
     expect(await stored(), [0, 1, 2, 4, 3, 5]);
     expect(await orders(), [0, 1, 2, 3, 4, 5]);
   });
+
+  test('發現頁置頂只比發現看得到的，已在最前面、刪掉或停用的都不動', () async {
+    BookSource listed(int i, int order) =>
+        _source(i, order: order)..exploreUrl = '分類::/list';
+    // 0 在發現看不到；1、2、3 順序值一樣，照加入的先後。
+    await store([
+      _source(0, order: -20),
+      for (var i = 1; i < 4; i++) listed(i, 7),
+      listed(4, 9)..enabledExplore = false,
+    ]);
+    Future<Map<int, int>> orders() async => {
+      for (final source in await dao.getAllPart())
+        _ids([source]).single: source.customOrder,
+    };
+
+    final before = await orders();
+    expect(await dao.moveToDiscoveryTop(_url(1)), isFalse, reason: '已在最前面');
+    expect(await dao.moveToDiscoveryTop(_url(4)), isFalse, reason: '已停用');
+    expect(await dao.moveToDiscoveryTop(_url(9)), isFalse, reason: '已刪掉');
+    expect(await orders(), before);
+
+    expect(await dao.moveToDiscoveryTop(_url(3)), isTrue);
+    expect(await orders(), {...before, 3: 6});
+    expect(_ids(await dao.getDiscoveryPart()), [3, 1, 2]);
+  });
 }

@@ -639,15 +639,9 @@ class ExploreProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> topSource(BookSource source) async {
-    final minOrder = _discoverable.isEmpty
-        ? 0
-        : _discoverable
-              .map((item) => item.customOrder)
-              .reduce((a, b) => a < b ? a : b);
-    // 清單由 watchDiscoveryPart 推送新快照更新，不必整頁重新載入。
-    await _sourceDao.updateCustomOrderByUrl(source.bookSourceUrl, minOrder - 1);
-  }
+  /// 清單由 watchDiscoveryPart 推送新快照更新，不必整頁重新載入。
+  Future<void> topSource(BookSource source) =>
+      _sourceDao.moveToDiscoveryTop(source.bookSourceUrl);
 
   Future<void> deleteSource(BookSource source) async {
     await _sourceDao.deleteByUrl(source.bookSourceUrl);
