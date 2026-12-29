@@ -242,4 +242,37 @@ void main() {
     );
     expect(find.text('1.0 倍'), findsOneWidget);
   });
+
+  testWidgets('a narrow card at 200% text keeps the row inside its width', (
+    tester,
+  ) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            // 320 寬的手機上，卡片內距之內的一列。
+            child: SizedBox(
+              width: 256,
+              child: NumberStepperRow(
+                label: '語速',
+                value: 2.75,
+                min: 0.5,
+                max: 3,
+                step: 0.25,
+                fractionDigits: 2,
+                trimZeroFraction: true,
+                unit: '倍',
+                onChanged: (_) {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(tester.takeException(), isNull);
+    expect(tester.getSize(find.text('語速')).width, greaterThan(0));
+  });
 }

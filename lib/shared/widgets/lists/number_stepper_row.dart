@@ -107,8 +107,9 @@ class NumberStepperRow extends StatefulWidget
       _kValuePadding * 2;
 
   /// 放在 [width] 寬裡的數值膠囊寬。有對齊需求的列（[valueWidthSample]）保留
-  /// 那段字的寬度，窄螢幕仍留兩個觸控寬給列首，放不下的字縮小。其他列的基本
-  /// 寬 64 跟著系統字級放大，再照範圍兩端的字撐開，同一列加減時寬度不變。
+  /// 那段字的寬度，窄螢幕仍留兩個觸控寬給列首。其他列的基本寬 64 跟著系統
+  /// 字級放大，再照範圍兩端的字撐開，同一列加減時寬度不變；最寬到兩顆鈕之外
+  /// 還留兩個字給標題。兩種列放不下的字都縮小。
   double _valueWidth(BuildContext context, double width) {
     final available = math.max(
       _kValueMinWidth,
@@ -131,7 +132,10 @@ class NumberStepperRow extends StatefulWidget
         _capsuleWidthFor(context, displayTextOf(snap(sample, min, max, step))),
       );
     }
-    return result;
+    final labelMin =
+        MediaQuery.textScalerOf(context).scale(_labelStyle.fontSize!) * 2;
+    final most = width - 2 * _kStepperTapTarget - labelMin;
+    return math.min(result, math.max(_kValueMinWidth, most));
   }
 
   String _format(double value) {
@@ -152,17 +156,21 @@ class NumberStepperRow extends StatefulWidget
     required double width,
   }) {
     final valueWidth = _valueWidth(context, width);
-    final valueHeight = valueWidthSample == null
-        ? math.max(
-            _kStepperControlHeight,
-            GroupedItemShape.textSize(
-              context,
-              displayText,
-              style: _valueStyle,
-              maxWidth: double.infinity,
-            ).height,
-          )
-        : _kStepperControlHeight;
+    var valueHeight = _kStepperControlHeight;
+    if (valueWidthSample == null) {
+      final text = GroupedItemShape.textSize(
+        context,
+        displayText,
+        style: _valueStyle,
+        maxWidth: double.infinity,
+      );
+      // 放不下的字縮小，高度跟著縮。
+      final shrink = math.min(
+        1.0,
+        (valueWidth - _kValuePadding * 2) / text.width,
+      );
+      valueHeight = math.max(_kStepperControlHeight, text.height * shrink);
+    }
     final labelWidth =
         width - _kStepperControlHeight * 2 - valueWidth - _kValueMargin * 2;
     final label = switch (leading) {
@@ -565,7 +573,7 @@ class _ValueButton extends StatelessWidget {
   final VoidCallback onTap;
   final double width;
 
-  /// 有對齊需求的列固定高度，放不下的字縮小。
+  /// 有對齊需求的列固定高度；其他列的高跟著字級。
   final bool fixedHeight;
 
   @override
@@ -603,9 +611,7 @@ class _ValueButton extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(
                     horizontal: _kValuePadding,
                   ),
-                  child: fixedHeight
-                      ? FittedBox(fit: BoxFit.scaleDown, child: label)
-                      : Center(heightFactor: 1, child: label),
+                  child: FittedBox(fit: BoxFit.scaleDown, child: label),
                 ),
               ),
             ),

@@ -165,6 +165,8 @@ class GroupedSection extends StatelessWidget {
   static Widget _floorRow(Widget row) => row is GroupedTailRow
       ? row
       : ConstrainedBox(
+          // 列數會變的卡片靠 key 對回原來那一列；外層照列自己的 key 另給一把。
+          key: row.key == null ? null : ValueKey<Key>(row.key!),
           constraints: const BoxConstraints(
             minHeight: AppGrouped.controlRowHeight,
           ),
