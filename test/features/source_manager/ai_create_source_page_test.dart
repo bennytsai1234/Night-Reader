@@ -64,6 +64,21 @@ void main() {
     expect(find.text('星夜'), findsOneWidget);
   });
 
+  testWidgets('打字只動輸入框和「開始建立」，其他列不重建', (tester) async {
+    await pumpPage(tester, withService: true);
+    final rebuilt = <String>{};
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget case GroupedRow(:final title)) rebuilt.add(title);
+    };
+    try {
+      await tester.enterText(find.byType(TextField).first, 'site.example');
+      await tester.pumpAndSettle();
+    } finally {
+      debugOnRebuildDirtyWidget = null;
+    }
+    expect(rebuilt, {'開始建立'});
+  });
+
   testWidgets('開始建立 waits for an address and asks for an AI service when '
       'none is set', (tester) async {
     await pumpPage(tester, withService: false);

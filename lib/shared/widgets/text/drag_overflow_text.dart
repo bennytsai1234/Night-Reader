@@ -1,8 +1,45 @@
+import 'dart:math' as math;
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../skeleton/skeleton_text.dart';
 import 'ui_text.dart';
+
+/// 算得出一行一定放得下的短標題，不必先排一次字才知道（清單、選單一格換上
+/// 很多列時，每一列都省一次）。寧可說不確定：說放得下卻放不下，字會被切掉
+/// 又拖不動。
+///
+/// 只認單純字串，而且每個字都是一格寬以內的常用字（[_plainUnit]）；表情符號、
+/// 組合字、由右到左的文字都照舊先排。每個字當成 [_roomPerGlyph] 個字級寬：
+/// 一般字型不到一個字級，介面字型是使用者選的，留餘量。
+@visibleForTesting
+bool surelyFitsOneLine(TextSpan span, TextScaler textScaler, double maxWidth) {
+  final text = span.text;
+  final style = span.style;
+  if (text == null || span.children != null || style == null) return false;
+  if ((style.wordSpacing ?? 0) != 0) return false;
+  final glyph =
+      textScaler.scale(style.fontSize ?? kDefaultFontSize) * _roomPerGlyph +
+      math.max(0, style.letterSpacing ?? 0);
+  if (text.length * glyph > maxWidth) return false;
+  return text.codeUnits.every(_plainUnit);
+}
+
+const double _roomPerGlyph = 1.5;
+
+/// 英數與半形標點、常用的西文標點、注音、假名、漢字、全形標點與英數。假名的
+/// 濁點（組合字）與控制字元不算。
+bool _plainUnit(int unit) =>
+    (unit >= 0x20 && unit <= 0x7E) ||
+    (unit >= 0x4E00 && unit <= 0x9FFF) ||
+    (unit >= 0x3001 && unit <= 0x301C) ||
+    (unit >= 0xFF01 && unit <= 0xFF5E) ||
+    (unit >= 0x3041 && unit <= 0x3096) ||
+    (unit >= 0x30A0 && unit <= 0x30FF) ||
+    (unit >= 0x3105 && unit <= 0x312F) ||
+    (unit >= 0x3400 && unit <= 0x4DBF) ||
+    const {0xB7, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D, 0x2026}.contains(unit);
 
 /// 文字放得下時照原本的行數與排版；放不下時前幾行照常換行，最後一行接著排
 /// 剩下的字，讀者可以左右拖動看完，不會自動跑馬燈，也不把卡片撐寬
@@ -49,16 +86,21 @@ class DragOverflowText extends StatelessWidget {
         if (maxLines == null) return centered(child);
         final textAlign =
             child.textAlign ?? defaults.textAlign ?? TextAlign.start;
+        final span = skeletonTextSpan(
+          context,
+          text: child.data,
+          child: child.textSpan,
+          style: child.style,
+        );
+        final textScaler = child.textScaler ?? MediaQuery.textScalerOf(context);
+        if (surelyFitsOneLine(span, textScaler, constraints.maxWidth)) {
+          return centered(child);
+        }
         final painter = TextPainter(
-          text: skeletonTextSpan(
-            context,
-            text: child.data,
-            child: child.textSpan,
-            style: child.style,
-          ),
+          text: span,
           textAlign: textAlign,
           textDirection: child.textDirection ?? Directionality.of(context),
-          textScaler: child.textScaler ?? MediaQuery.textScalerOf(context),
+          textScaler: textScaler,
           locale: child.locale ?? Localizations.maybeLocaleOf(context),
           strutStyle: child.strutStyle,
           textHeightBehavior:

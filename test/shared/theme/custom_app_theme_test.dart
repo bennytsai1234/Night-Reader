@@ -16,13 +16,11 @@ void main() {
     Brightness brightness = Brightness.light,
     GlassStrength glassStrength = GlassStrength.frosted,
     AppAccent accent = AppAccent.theme,
-    AppPageTransition pageTransition = AppPageTransition.slide,
   }) => buildAppTheme(
     style,
     brightness,
     glassStrength: glassStrength,
     accent: accent,
-    pageTransition: pageTransition,
   );
 
   test('同一組設定連算兩次相等', () {
@@ -48,7 +46,6 @@ void main() {
     expect(build(brightness: Brightness.dark), isNot(base));
     expect(build(glassStrength: GlassStrength.values.last), isNot(base));
     expect(build(accent: AppAccent.values.last), isNot(base));
-    expect(build(pageTransition: AppPageTransition.paper), isNot(base));
   });
 
   test('介面文字的標點由標點字型畫，其餘字照介面字型', () {
@@ -78,14 +75,19 @@ void main() {
     );
   });
 
-  test('換頁動畫的 builder 照值比較', () {
-    // 不用 const：const 的兩個會是同一個物件，比不出有沒有照值比較。
-    final transition = AppPageTransition.slide;
-    final a = AppPageTransitionsBuilder(transition);
-    final b = AppPageTransitionsBuilder(transition);
-    expect(a, b);
-    expect(a.hashCode, b.hashCode);
-    expect(a, isNot(const AppPageTransitionsBuilder(AppPageTransition.zoom)));
+  test('換一種換頁動畫，主題不變，換頁的時長照新的', () {
+    addTearDown(
+      () => AppPageTransition.current.value = AppPageTransition.slide,
+    );
+    final base = build();
+    for (final transition in AppPageTransition.values) {
+      AppPageTransition.current.value = transition;
+      expect(build(), base, reason: transition.name);
+      for (final builder in base.pageTransitionsTheme.builders.values) {
+        expect(builder.transitionDuration, transition.duration);
+        expect(builder.reverseTransitionDuration, transition.duration);
+      }
+    }
   });
 
   test('iPhone 用平台原有字族，匯入後深淺兩色的介面都沿用臺灣標點', () {

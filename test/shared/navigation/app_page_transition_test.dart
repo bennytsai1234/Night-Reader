@@ -23,36 +23,41 @@ void main() {
   /// 可以按、會開新頁的卡片範圍。
   const card = Rect.fromLTWH(600, 400, 120, 160);
 
-  Future<void> pumpApp(WidgetTester tester, AppPageTransition transition) =>
-      tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(
-            AppStyle.paper,
-            Brightness.light,
-            pageTransition: transition,
-          ),
-          builder: (context, child) => TransitionOriginRecorder(child: child!),
-          home: Builder(
-            builder: (context) {
-              home = context;
-              return Scaffold(
-                body: Stack(
-                  children: [
-                    const Center(child: Text('主頁')),
-                    Positioned.fromRect(
-                      rect: card,
-                      child: const TransitionSource(
-                        radius: 8,
-                        child: ColoredBox(color: Colors.brown),
-                      ),
+  void choose(AppPageTransition transition) {
+    AppPageTransition.current.value = transition;
+    addTearDown(
+      () => AppPageTransition.current.value = AppPageTransition.slide,
+    );
+  }
+
+  Future<void> pumpApp(WidgetTester tester, AppPageTransition transition) {
+    choose(transition);
+    return tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        builder: (context, child) => TransitionOriginRecorder(child: child!),
+        home: Builder(
+          builder: (context) {
+            home = context;
+            return Scaffold(
+              body: Stack(
+                children: [
+                  const Center(child: Text('主頁')),
+                  Positioned.fromRect(
+                    rect: card,
+                    child: const TransitionSource(
+                      radius: 8,
+                      child: ColoredBox(color: Colors.brown),
                     ),
-                  ],
-                ),
-              );
-            },
-          ),
+                  ),
+                ],
+              ),
+            );
+          },
         ),
-      );
+      ),
+    );
+  }
 
   void pushNewPage() => unawaited(
     Navigator.push(
@@ -83,15 +88,12 @@ void main() {
   for (final transition in AppPageTransition.values) {
     testWidgets('${transition.name}: the first page builds before the first '
         'frame', (tester) async {
+      choose(transition);
       final binding = tester.binding;
       binding.attachRootWidget(
         binding.wrapWithDefaultView(
           MaterialApp(
-            theme: buildAppTheme(
-              AppStyle.paper,
-              Brightness.light,
-              pageTransition: transition,
-            ),
+            theme: buildAppTheme(AppStyle.paper, Brightness.light),
             home: const Scaffold(body: Center(child: Text('主頁'))),
           ),
         ),
@@ -332,6 +334,7 @@ void main() {
     testWidgets('${transition.name}: neither page is rebuilt while moving', (
       tester,
     ) async {
+      choose(transition);
       var homeBuilds = 0;
       var pageBuilds = 0;
       // 兩頁都依賴主題，和真的頁面一樣：被搬到別的位置時會跟著重建。
@@ -346,11 +349,7 @@ void main() {
       );
       await tester.pumpWidget(
         MaterialApp(
-          theme: buildAppTheme(
-            AppStyle.paper,
-            Brightness.light,
-            pageTransition: transition,
-          ),
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
           home: Builder(
             builder: (context) {
               home = context;
@@ -520,14 +519,11 @@ void main() {
   });
 
   testWidgets('a card can grow out of just part of itself', (tester) async {
+    choose(AppPageTransition.expand);
     const tile = Rect.fromLTWH(100, 100, 120, 240);
     await tester.pumpWidget(
       MaterialApp(
-        theme: buildAppTheme(
-          AppStyle.paper,
-          Brightness.light,
-          pageTransition: AppPageTransition.expand,
-        ),
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
         builder: (context, child) => TransitionOriginRecorder(child: child!),
         home: Builder(
           builder: (context) {
@@ -619,6 +615,22 @@ void main() {
       );
       await gesture.up();
       await tester.pumpAndSettle();
+    });
+
+    testWidgets('an open page drags back the way chosen after it opened', (
+      tester,
+    ) async {
+      await pumpApp(tester, AppPageTransition.slide);
+      await push(tester);
+      choose(AppPageTransition.paper);
+      await tester.pump();
+      final gesture = await holdDrag(tester);
+      // 照上浮淡出，不是照開啟時的平移跟著手指橫移。
+      expect(pose(tester).first, closeTo(72.5, 0.5));
+      expect(tester.getCenter(find.text('新頁')).dx, closeTo(400, 0.5));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(find.text('新頁'), findsNothing);
     });
 
     for (final transition in AppPageTransition.values.where(

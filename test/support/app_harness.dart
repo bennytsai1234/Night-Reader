@@ -145,9 +145,10 @@ Future<void> setUpApp({
   rootBundle.clear();
   _databaseInIsolate = databaseInIsolate;
   SharedPreferences.setMockInitialValues(_harnessPrefs(prefs));
-  // 分頁列的樣子是整個程式共用的，照這個測試的偏好重讀，不帶著上一個
-  // 測試選的（App 在 main.dart 第一幀前讀）。
+  // 分頁列的樣子與換頁動畫是整個程式共用的，照這個測試的偏好重讀，不帶著
+  // 上一個測試選的（App 在 main.dart 第一幀前讀）。
   TabBarLook.restore(await SharedPreferences.getInstance());
+  AppPageTransition.restore(await SharedPreferences.getInstance());
   // 同步服務是整個程式共用的，記著上一個測試的偏好設定與執行狀態。
   SyncService.instance = SyncService();
   // 上一個測試失敗時可能還有沒收完的查詢，關檔會一直等；不讓它拖住這一個。
@@ -267,6 +268,7 @@ Future<void> resetPrefs(Map<String, Object> values) async {
   }
   _startChineseDisplay(prefs);
   TabBarLook.restore(prefs);
+  AppPageTransition.restore(prefs);
   ShelfLook.restore(prefs);
 }
 

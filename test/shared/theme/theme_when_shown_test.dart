@@ -1,0 +1,330 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/shared/navigation/app_page_transition.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/theme/theme_when_shown.dart';
+
+/// 換配色時看不見的頁面晚一點補換：露出來的每一幀都已經是新配色。
+void main() {
+  late ValueNotifier<Color> seed;
+  late GlobalKey<NavigatorState> navigator;
+
+  /// 每一頁重建了幾次。
+  late Map<String, int> builds;
+
+  setUp(() {
+    seed = ValueNotifier(Colors.red);
+    navigator = GlobalKey();
+    builds = {};
+    addTearDown(seed.dispose);
+    AppPageTransition.current.value = AppPageTransition.slide;
+    addTearDown(
+      () => AppPageTransition.current.value = AppPageTransition.slide,
+    );
+  });
+
+  /// 用主題顏色寫字的一頁。
+  Widget page(String name) => Scaffold(
+    body: Center(
+      child: Builder(
+        builder: (context) {
+          builds[name] = (builds[name] ?? 0) + 1;
+          return Text(
+            name,
+            style: TextStyle(color: Theme.of(context).primaryColor),
+          );
+        },
+      ),
+    ),
+  );
+
+  Future<void> pumpApp(
+    WidgetTester tester, {
+    Widget? home,
+    ThemeData? darkTheme,
+  }) => tester.pumpWidget(
+    ValueListenableBuilder(
+      valueListenable: seed,
+      builder: (context, color, _) => MaterialApp(
+        navigatorKey: navigator,
+        themeAnimationStyle: AnimationStyle.noAnimation,
+        theme: ThemeData(
+          primaryColor: color,
+          pageTransitionsTheme: const PageTransitionsTheme(
+            builders: {TargetPlatform.android: AppPageTransitionsBuilder()},
+          ),
+        ),
+        darkTheme: darkTheme,
+        home: home ?? page('甲'),
+      ),
+    ),
+  );
+
+  Future<void> push(WidgetTester tester, String name) async {
+    navigator.currentState!.push(
+      MaterialPageRoute<void>(builder: (_) => page(name)),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  /// 畫面上每一頁的字色（被整頁蓋住的不算）。
+  Map<String, Color?> shown(WidgetTester tester) => {
+    for (final text in tester.widgetList<Text>(find.byType(Text)))
+      text.data!: text.style?.color,
+  };
+
+  /// 一幀一幀推到停下，每一幀看得到的頁面都是 [color]；傳回看過哪些頁。
+  Future<Set<String>> watch(WidgetTester tester, Color color) async {
+    final seen = <String>{};
+    for (var i = 0; i < 100; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+      final now = shown(tester);
+      seen.addAll(now.keys);
+      expect(now.values, everyElement(color), reason: '第 $i 幀露出舊配色：$now');
+    }
+    return seen;
+  }
+
+  testWidgets('換配色那一幀只有看得見的頁面重建，靜止後一幀補一頁', (tester) async {
+    await pumpApp(tester);
+    await push(tester, '乙');
+    await push(tester, '丙');
+    builds.clear();
+
+    seed.value = Colors.green;
+    await tester.pump();
+    expect(builds, {'丙': 1});
+    expect(shown(tester), {'丙': Colors.green});
+
+    // 停滿一段才開始，一幀一頁。
+    await tester.pump(AppMotion.stillGap ~/ 2);
+    expect(builds, {'丙': 1});
+    final perFrame = <int>[];
+    for (var i = 0; i < 20; i++) {
+      final before = builds.values.fold(0, (a, b) => a + b);
+      await tester.pump(const Duration(milliseconds: 8));
+      perFrame.add(builds.values.fold(0, (a, b) => a + b) - before);
+    }
+    expect(perFrame, everyElement(lessThanOrEqualTo(1)));
+    expect(builds, {'甲': 1, '乙': 1, '丙': 1});
+    expect(tester.binding.hasScheduledFrame, isFalse, reason: '補完就停');
+
+    navigator.currentState!.pop();
+    expect(await watch(tester, Colors.green), {'乙', '丙'});
+    expect(builds['乙'], 1, reason: '返回時已經換好');
+  });
+
+  testWidgets('只推入一頁、配色沒換：底下那頁不排補換，不多畫一幀', (tester) async {
+    await pumpApp(tester);
+    await push(tester, '乙');
+    // 只讓時間過去、不畫幀：有人排了一幀就看得到。
+    await tester.binding.delayed(AppMotion.stillGap * 2);
+    expect(tester.binding.hasScheduledFrame, isFalse);
+  });
+
+  testWidgets('還沒補換就返回：露出來的第一幀就是新配色', (tester) async {
+    await pumpApp(tester);
+    await push(tester, '乙');
+    await push(tester, '丙');
+    seed.value = Colors.green;
+    await tester.pump();
+
+    navigator.currentState!.pop();
+    expect(await watch(tester, Colors.green), {'乙', '丙'});
+    navigator.currentState!.pop();
+    expect(await watch(tester, Colors.green), {'甲', '乙'});
+  });
+
+  testWidgets('還沒補換就一次退回最底下那一頁', (tester) async {
+    await pumpApp(tester);
+    await push(tester, '乙');
+    await push(tester, '丙');
+    seed.value = Colors.green;
+    await tester.pump();
+
+    navigator.currentState!.popUntil((route) => route.isFirst);
+    expect(await watch(tester, Colors.green), containsAll(['甲', '丙']));
+    expect(shown(tester), {'甲': Colors.green});
+  });
+
+  testWidgets('還沒補換就開始右滑返回，拖到一半放回去再補', (tester) async {
+    await pumpApp(tester);
+    await push(tester, '乙');
+    builds.clear();
+    seed.value = Colors.green;
+    await tester.pump();
+    expect(builds, {'乙': 1});
+
+    final finger = await tester.startGesture(const Offset(2, 300));
+    final seen = <String>{};
+    for (var i = 0; i < 20; i++) {
+      await finger.moveBy(const Offset(6, 0));
+      await tester.pump(const Duration(milliseconds: 8));
+      final now = shown(tester);
+      seen.addAll(now.keys);
+      expect(now.values, everyElement(Colors.green));
+    }
+    expect(seen, {'甲', '乙'}, reason: '拖曳時底下那頁露出來');
+    await finger.moveBy(const Offset(-100, 0));
+    await finger.up();
+    await watch(tester, Colors.green);
+    expect(shown(tester), {'乙': Colors.green});
+  });
+
+  testWidgets('補換前又換一次：直接換成最後的配色；換回原本的也對', (tester) async {
+    await pumpApp(tester);
+    await push(tester, '乙');
+    builds.clear();
+    seed.value = Colors.green;
+    await tester.pump();
+    seed.value = Colors.blue;
+    await tester.pump();
+    expect(builds['甲'], isNull);
+    await watch(tester, Colors.blue);
+    expect(builds['甲'], 1);
+
+    seed.value = Colors.green;
+    await tester.pump();
+    seed.value = Colors.blue;
+    await tester.pump();
+    await watch(tester, Colors.blue);
+
+    navigator.currentState!.pop();
+    await watch(tester, Colors.blue);
+    expect(shown(tester), {'甲': Colors.blue});
+  });
+
+  testWidgets('系統自動換深淺也一樣', (tester) async {
+    addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+    await pumpApp(
+      tester,
+      darkTheme: ThemeData(
+        brightness: Brightness.dark,
+        primaryColor: Colors.amber,
+        pageTransitionsTheme: const PageTransitionsTheme(
+          builders: {TargetPlatform.android: AppPageTransitionsBuilder()},
+        ),
+      ),
+    );
+    await push(tester, '乙');
+    builds.clear();
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+    await tester.pump();
+    expect(builds['甲'], isNull);
+    expect(shown(tester), {'乙': Colors.amber});
+
+    navigator.currentState!.pop();
+    expect(await watch(tester, Colors.amber), {'甲', '乙'});
+  });
+
+  testWidgets('手指按著或動畫在播時讓路，停了再補', (tester) async {
+    await pumpApp(tester);
+    await push(tester, '乙');
+    builds.clear();
+    seed.value = Colors.green;
+    await tester.pump();
+
+    final finger = await tester.startGesture(const Offset(400, 100));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    expect(builds['甲'], isNull, reason: '手指按著');
+    await finger.up();
+
+    final spin = AnimationController(
+      vsync: tester,
+      duration: const Duration(seconds: 1),
+    );
+    addTearDown(spin.dispose);
+    spin.forward();
+    for (var i = 0; i < 60; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(builds['甲'], isNull, reason: '動畫在播');
+    }
+    await watch(tester, Colors.green);
+    expect(builds['甲'], 1);
+  });
+
+  testWidgets('一頁裡沒露出來的分頁分開補，左右滑動剛露出就是新配色', (tester) async {
+    final pages = PageController();
+    addTearDown(pages.dispose);
+    Widget tab(int index, String name) => ListenableBuilder(
+      listenable: pages,
+      builder: (context, child) => TickerMode(
+        enabled:
+            ((pages.hasClients && pages.position.hasContentDimensions
+                        ? pages.page!
+                        : 0) -
+                    index)
+                .abs() <
+            1,
+        child: child!,
+      ),
+      child: _KeepAlive(child: ThemeWhenShown(child: page(name))),
+    );
+    await pumpApp(
+      tester,
+      home: PageView(
+        controller: pages,
+        children: [tab(0, '一'), tab(1, '二'), tab(2, '三')],
+      ),
+    );
+    pages.jumpToPage(1);
+    await tester.pumpAndSettle();
+    pages.jumpToPage(2);
+    await tester.pumpAndSettle();
+    pages.jumpToPage(0);
+    await tester.pumpAndSettle();
+
+    builds.clear();
+    seed.value = Colors.green;
+    await tester.pump();
+    expect(builds, {'一': 1});
+
+    final finger = await tester.startGesture(const Offset(600, 300));
+    for (var i = 0; i < 20; i++) {
+      await finger.moveBy(const Offset(-20, 0));
+      await tester.pump(const Duration(milliseconds: 8));
+      expect(shown(tester).values, everyElement(Colors.green));
+    }
+    expect(builds, {'一': 1, '二': 1}, reason: '還在畫面外的分頁不跟著換');
+    await finger.up();
+    expect(await watch(tester, Colors.green), contains('二'));
+    pages.jumpToPage(2);
+    expect(await watch(tester, Colors.green), contains('三'));
+    expect(builds, {'一': 1, '二': 1, '三': 1});
+
+    // 整頁被蓋住時，外框與各分頁也是一幀補一個。
+    await push(tester, '乙');
+    builds.clear();
+    seed.value = Colors.blue;
+    await tester.pump();
+    expect(builds, {'乙': 1});
+    for (var i = 0; i < 40; i++) {
+      final before = builds.length;
+      await tester.pump(const Duration(milliseconds: 8));
+      expect(builds.length - before, lessThanOrEqualTo(1));
+    }
+    expect(builds, {'一': 1, '二': 1, '三': 1, '乙': 1});
+  });
+}
+
+class _KeepAlive extends StatefulWidget {
+  const _KeepAlive({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_KeepAlive> createState() => _KeepAliveState();
+}
+
+class _KeepAliveState extends State<_KeepAlive>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
+  }
+}

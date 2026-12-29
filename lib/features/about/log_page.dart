@@ -75,14 +75,13 @@ class _LogPageState extends State<LogPage> {
   bool _hasLogs = false;
   bool _busy = false;
 
-  /// 進場播完：讀好的日誌等到這時才放上來，不和換頁搶同一幀（ADR 0037
+  /// 進場播完：這時才讀日誌、放上來，不和換頁搶同一幀（ADR 0037
   /// 「等靜止再放」）。
   Future<void>? _entrance;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // 先有進場的等待才開始讀：讀取當下就完成時，也照樣等換頁播完。
     if (_entrance != null) return;
     _entrance = TransitionSettled.entered(context);
     _loadLogs();
@@ -96,8 +95,9 @@ class _LogPageState extends State<LogPage> {
       });
     }
     try {
-      final chunks = await widget.readLogs();
       await _entrance;
+      if (!mounted) return;
+      final chunks = await widget.readLogs();
       if (!mounted) return;
       setState(() {
         _chunks = chunks;

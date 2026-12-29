@@ -1,13 +1,13 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart'
-    show RenderAbstractViewport, ScrollCacheExtent;
+import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 
 import '../../../core/chinese/ui_language.dart';
 import '../../layout/readable_width.dart';
 import '../../navigation/app_page_transition.dart';
+import '../../navigation/still_work.dart';
 import '../../navigation/transition_settled.dart';
 import '../../theme/app_chrome.dart';
 import '../../theme/app_tokens.dart';
@@ -15,6 +15,7 @@ import '../glass/glass.dart';
 import '../skeleton/cover_reveal.dart';
 import '../skeleton/grouped_list_skeleton.dart';
 import '../skeleton/skeleton.dart';
+import '../text/steady_text_style.dart';
 import 'drag_reorder.dart';
 import 'grouped_section.dart';
 
@@ -35,8 +36,8 @@ export 'grouped_text_field_row.dart';
 /// 整個畫面一個元件），換頁的第一格不建任何一列；進場播完的下一格才在骨架
 /// 底下建：組標題與卡片外框先建，畫面裡的列一格一列（[CoverRevealSlot]），
 /// 都建好再照骨架換場換成內容
-/// （ADR 0029）。畫面下面三個畫面以內的列，換場播完的下一格趁畫面靜止一次
-/// 建好、留著（[_Prebuild]），手指捲過去時不必在那一幀整組建出來（ADR 0037
+/// （ADR 0029）。畫面下面三個畫面以內的列，換場播完後趁畫面靜止一格建一列、
+/// 留著（[_Prebuild]），手指捲過去時不必在那一幀整組建出來（ADR 0037
 /// 策略四）。不是在進場中掛上的（分頁、已經在畫面上的頁面）直接建內容。
 class GroupedListView extends StatelessWidget {
   const GroupedListView({
@@ -101,31 +102,35 @@ class GroupedListView extends StatelessWidget {
           : null,
       child: ExcludeSemantics(
         excluding: placeholder,
-        child: _GroupedEntrance(
-          items: items,
-          ready: ready,
-          padding: padding,
-          background: AppChrome.of(context).groupedBackground,
-          // 包一層重畫邊界：畫面外的列建好時清單重新排版，畫面上的圖層照舊
-          // （[_Prebuild]）。
-          builder: (context, items) => ready && items.isEmpty && empty != null
-              ? empty!
-              : RepaintBoundary(
-                  child: _PrebuildCacheExtent(
-                    builder: (context, cacheExtent) {
-                      final list = DragReorder.hasSlices(context)
-                          ? _DragListView.new
-                          : ListView.new;
-                      return list(
-                        controller: controller,
-                        physics: physics,
-                        padding: padding,
-                        scrollCacheExtent: cacheExtent,
-                        children: items,
-                      );
-                    },
+        // 頁面底層的 [Material] 換配色時把預設字樣漸變 0.2 秒；骨架量字讀
+        // 預設字樣，不隔開的話整份清單每一幀重建。
+        child: SteadyTextStyle(
+          child: _GroupedEntrance(
+            items: items,
+            ready: ready,
+            padding: padding,
+            background: AppChrome.of(context).groupedBackground,
+            // 包一層重畫邊界：畫面外的列建好時清單重新排版，畫面上的圖層照舊
+            // （[_Prebuild]）。
+            builder: (context, items) => ready && items.isEmpty && empty != null
+                ? empty!
+                : RepaintBoundary(
+                    child: _PrebuildCacheExtent(
+                      builder: (context, cacheExtent) {
+                        final list = DragReorder.hasSlices(context)
+                            ? _DragListView.new
+                            : ListView.new;
+                        return list(
+                          controller: controller,
+                          physics: physics,
+                          padding: padding,
+                          scrollCacheExtent: cacheExtent,
+                          children: items,
+                        );
+                      },
+                    ),
                   ),
-                ),
+          ),
         ),
       ),
     );
@@ -257,30 +262,41 @@ class _GroupedEntranceState extends State<_GroupedEntrance> {
 
   /// 上一次算好的樣子，以及算的時候的寬度、字級與項目。
   List<GroupedItemShape>? _cached;
-  (double, double, double, List<Widget>)? _cachedFor;
+  ({double width, double bottom, double scale, List<Widget> items, bool ready})?
+  _cachedFor;
 
   /// 每一項的樣子（[GroupedItemShape.of]）。骨架還在時，寬度、高度、字級或
-  /// 項目變了才重算；換成內容後只有項目數變了（例如多出測試結果）才補算，
-  /// 鍵盤升降、面板重建都不再重排骨架的字。面板的高度就是骨架的高度，
-  /// 每一項照它本身算，第一次打開就是換上內容後的高度。撐滿畫面的頁面只算
+  /// 項目數變了才重算；換成內容後只有項目數變了（例如多出測試結果）才補算，
+  /// 鍵盤升降、頁面重建都不再重排骨架的字：骨架照第一次的樣子畫
+  /// （[_entranceShapes]），之後的高度只給還沒建的列佔位。面板的高度就是
+  /// 骨架的高度，項目換了就重算，每一項照它本身算，第一次打開就是換上內容
+  /// 後的高度。撐滿畫面的頁面只算
   /// 到畫面底（[bottom]，從清單頂端算起）：再下面的骨架畫不到，那些項目也
   /// 不排隊等，和第一個畫面一起建，高度記 0。
   List<GroupedItemShape> _shapes(double width, double top, double bottom) {
     final items = widget.items;
     final scale = MediaQuery.textScalerOf(context).scale(100);
     final cached = _cached;
+    final fill = widget.fit != StackFit.loose;
     if (cached != null) {
-      final (cachedWidth, cachedBottom, cachedScale, cachedItems) = _cachedFor!;
+      final last = _cachedFor!;
+      final sameCount = cached.length == items.length;
       final same = _stage == _EntranceStage.revealed
-          ? cached.length == items.length
-          : cachedWidth == width &&
-                cachedBottom == bottom &&
-                cachedScale == scale &&
-                identical(cachedItems, items);
+          ? sameCount
+          : last.width == width &&
+                last.bottom == bottom &&
+                last.scale == scale &&
+                (identical(last.items, items) ||
+                    fill && sameCount && last.ready == widget.ready);
       if (same) return cached;
     }
-    _cachedFor = (width, bottom, scale, items);
-    final fill = widget.fit != StackFit.loose;
+    _cachedFor = (
+      width: width,
+      bottom: bottom,
+      scale: scale,
+      items: items,
+      ready: widget.ready,
+    );
     final shapes = <GroupedItemShape>[];
     var y = top;
     for (final item in items) {
@@ -366,50 +382,46 @@ class _GroupedEntranceState extends State<_GroupedEntrance> {
           color: background,
           child: _PrebuildScope(
             prebuild: _prebuild,
-            child: SkeletonSwitcher(
-              fit: widget.fit,
-              loading: stage == _EntranceStage.entering || !widget.ready,
-              waitForCovers: CoverWait.brief,
-              backdrop: background,
-              // 不重建：換成內容的這一格已經畫好，骨架的樣子下次才用得到。
-              // 畫面外的列等換場收掉骨架的那一格畫完、畫面靜止了才建：
-              // 和收掉骨架擠在同一格，那一格畫面在變。
-              onRevealed: () {
-                _stage = _EntranceStage.revealed;
-                _entranceShapes = null;
-                SchedulerBinding.instance.addPostFrameCallback((_) {
-                  if (!mounted) return;
-                  _prebuild.release();
-                  // 列建好的下一格，清單多建的範圍才縮回預設
-                  // （[_PrebuildCacheExtent]）：同一格縮的話，捲出範圍
-                  // 的項目先收起來，裡面的列要等捲回來才建。
+            child: NotificationListener<Notification>(
+              onNotification: _prebuild.onNotification,
+              child: SkeletonSwitcher(
+                fit: widget.fit,
+                loading: stage == _EntranceStage.entering || !widget.ready,
+                waitForCovers: CoverWait.brief,
+                backdrop: background,
+                // 不重建：換成內容的這一格已經畫好，骨架的樣子下次才用得到。
+                // 畫面外的列等換場收掉骨架的那一格畫完、畫面靜止了才建：
+                // 和收掉骨架擠在同一格，那一格畫面在變。
+                onRevealed: () {
+                  _stage = _EntranceStage.revealed;
+                  _entranceShapes = null;
                   SchedulerBinding.instance.addPostFrameCallback((_) {
-                    if (mounted) _prebuild.settle();
+                    if (mounted) _prebuild.start(padding.top);
                   });
-                });
-              },
-              skeleton: skeleton,
-              builder: (context) => widget.builder(context, [
-                for (final (i, item) in widget.items.indexed)
-                  if (fill && item is GroupedSection && item.sliced)
-                    ..._slicedSlots(
-                      item,
-                      shape: shapes[i],
-                      visible: visible[i],
-                      prebuildRows: prebuildRows - firstRow[i],
-                    )
-                  else
-                    _GroupedListSlot(
-                      key: _slotKey(item),
-                      index: i,
-                      shape: shapes[i],
-                      visible: visible[i],
-                      // 面板一次排好整個內容，沒有畫面外才建這回事。
-                      prebuildRows: fill ? prebuildRows - firstRow[i] : 0,
-                      keepAlive: fill,
-                      item: item,
-                    ),
-              ]),
+                },
+                skeleton: skeleton,
+                builder: (context) => widget.builder(context, [
+                  for (final (i, item) in widget.items.indexed)
+                    if (fill && item is GroupedSection && item.sliced)
+                      ..._slicedSlots(
+                        item,
+                        shape: shapes[i],
+                        visible: visible[i],
+                        prebuildRows: prebuildRows - firstRow[i],
+                      )
+                    else
+                      _GroupedListSlot(
+                        key: _slotKey(item),
+                        index: i,
+                        shape: shapes[i],
+                        visible: visible[i],
+                        // 面板一次排好整個內容，沒有畫面外才建這回事。
+                        prebuildRows: fill ? prebuildRows - firstRow[i] : 0,
+                        keepAlive: fill,
+                        item: item,
+                      ),
+                ]),
+              ),
             ),
           ),
         );
@@ -587,7 +599,7 @@ class _KeepAlive extends StatefulWidget {
 
 class _KeepAliveState extends State<_KeepAlive>
     with AutomaticKeepAliveClientMixin {
-  late final bool _keep = !(_PrebuildScope.maybeOf(context)?.released ?? true);
+  late final bool _keep = !(_PrebuildScope.maybeOf(context)?.started ?? true);
 
   @override
   bool get wantKeepAlive => _keep;
@@ -605,7 +617,7 @@ enum _EntranceKind {
   /// 換場前在骨架底下一格建一列（[CoverRevealSlot]）：畫面裡的列。
   queued,
 
-  /// 換場播完的下一格才建（[_Prebuild]）：整組在畫面外的列。
+  /// 換場播完、畫面靜止時一格建一列（[_Prebuild]）：整組在畫面外的列。
   deferred,
 
   /// 直接建：換場後才掛上的，或在先建的列數上限之外的。
@@ -634,15 +646,19 @@ class _EntranceSlot extends StatefulWidget {
 class _EntranceSlotState extends State<_EntranceSlot> {
   late _EntranceKind _kind = widget.kind;
 
-  /// 排著等換場播完的那一份。
+  /// [_EntranceKind.deferred] 的列走到哪一步。
+  _DeferredStage _stage = _DeferredStage.waiting;
+
   _Prebuild? _waitingOn;
+
+  _RenderHeldRow get _box => context.findRenderObject()! as _RenderHeldRow;
 
   @override
   void initState() {
     super.initState();
     if (_kind != _EntranceKind.deferred) return;
     final prebuild = _PrebuildScope.maybeOf(context);
-    if (prebuild == null || prebuild.released) {
+    if (prebuild == null || prebuild.started) {
       _kind = _EntranceKind.direct;
       return;
     }
@@ -655,9 +671,27 @@ class _EntranceSlotState extends State<_EntranceSlot> {
     super.dispose();
   }
 
-  void _release() {
-    _waitingOn = null;
-    if (mounted) setState(() => _kind = _EntranceKind.direct);
+  void _advance(_DeferredStage stage) {
+    if (stage == _DeferredStage.shown) _waitingOn = null;
+    if (mounted) setState(() => _stage = stage);
+  }
+
+  /// 在清單內容裡從哪裡到哪裡（照上一次排版）；不在清單上（捲遠了先留著的）
+  /// 是 null。
+  ({double top, double bottom})? get _extent {
+    final box = _box;
+    if (!box.attached || !box.hasSize) return null;
+    RenderObject item = box;
+    while (item.parentData is! SliverMultiBoxAdaptorParentData) {
+      final parent = item.parent;
+      if (parent == null) return null;
+      item = parent;
+    }
+    final data = item.parentData! as SliverMultiBoxAdaptorParentData;
+    final offset = data.layoutOffset;
+    if (offset == null || data.keptAlive) return null;
+    final top = offset + box.localToGlobal(Offset.zero, ancestor: item).dy;
+    return (top: top, bottom: top + box.size.height);
   }
 
   @override
@@ -666,24 +700,115 @@ class _EntranceSlotState extends State<_EntranceSlot> {
       placeholder: SizedBox(height: widget.height),
       child: widget.child,
     ),
-    _EntranceKind.deferred => SizedBox(height: widget.height),
+    _EntranceKind.deferred => _HeldRow(
+      height: _stage == _DeferredStage.shown ? null : widget.height,
+      child: _stage == _DeferredStage.waiting
+          ? const SizedBox.shrink()
+          : widget.child,
+    ),
     _EntranceKind.direct => widget.child,
   };
 }
 
-/// 整組在畫面外的列，換場播完的下一格一次建好（ADR 0037 策略一、四：手指
-/// 動之前在靜止時先把會用到的列建好）。換場播完後畫面靜止，那一格再重也
-/// 看不出來；清單整個包一層重畫邊界（[GroupedListView]），畫面外的列長出來時
-/// 畫面上的圖層不變。換場前清單在畫面上下多建三個畫面的項目
-/// （[_PrebuildCacheExtent]），建好的留著（[_KeepAlive]），一般的設定頁整頁建好就
-/// 一直留著，捲過去、捲回來都不再建。換場後才出現的列（打開開關多出來的、
-/// 捲到三個畫面外才建的）直接建，和以前一樣。
+/// 畫面外的列先建時的三步。
+enum _DeferredStage {
+  /// 還沒輪到，只佔位。
+  waiting,
+
+  /// 建好、排好版了，仍只佔原本的高度，不畫。
+  held,
+
+  /// 照自己的高度顯示。
+  shown,
+}
+
+/// 先建好的一列：[height] 不是 null 時只佔這麼高、不畫，[child] 照自己的高度
+/// 排好等著；排版在這裡隔開，建一列不會讓整份清單跟著排。
+class _HeldRow extends SingleChildRenderObjectWidget {
+  const _HeldRow({required this.height, required super.child});
+
+  final double? height;
+
+  @override
+  _RenderHeldRow createRenderObject(BuildContext context) =>
+      _RenderHeldRow(height);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderHeldRow renderObject) {
+    renderObject.held = height;
+  }
+}
+
+class _RenderHeldRow extends RenderProxyBox {
+  _RenderHeldRow(this._held);
+
+  double? _held;
+  set held(double? value) {
+    if (_held == value) return;
+    _held = value;
+    markNeedsLayoutForSizedByParentChange();
+    markNeedsPaint();
+    markNeedsSemanticsUpdate();
+  }
+
+  /// 照自己的高度顯示時，比現在佔的多多少。
+  double get growth =>
+      _held == null || child == null ? 0 : child!.size.height - size.height;
+
+  @override
+  bool get sizedByParent => _held != null;
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) => switch (_held) {
+    final held? => constraints.constrain(Size(constraints.maxWidth, held)),
+    null => super.computeDryLayout(constraints),
+  };
+
+  @override
+  void performLayout() {
+    if (_held == null) return super.performLayout();
+    // 清單與卡片給列的高度都不設限，換成照自己的高度時不用再排一次。
+    child?.layout(
+      constraints.copyWith(minHeight: 0, maxHeight: double.infinity),
+      parentUsesSize: true,
+    );
+  }
+
+  @override
+  bool paintsChild(RenderBox child) => _held == null;
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (_held == null) super.paint(context, offset);
+  }
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) =>
+      _held == null && super.hitTest(result, position: position);
+
+  @override
+  void visitChildrenForSemantics(RenderObjectVisitor visitor) {
+    if (_held == null) super.visitChildrenForSemantics(visitor);
+  }
+}
+
+/// 整組在畫面外的列，換場播完後趁畫面靜止一格建一列（[StillWork]，ADR 0037
+/// 策略一、四：手指動之前先把會用到的列建好）。手指按下、捲動或換頁時讓路，
+/// 停了再接著建；捲到還沒建的列就當場建那一列（[onNotification]）。
+///
+/// 建好的列先只佔原本的高度，全部建好才在同一格換成自己的高度，途中捲軸的
+/// 長度與位置都不動；那一格每一列都排好版了，只剩把高度加起來。
+///
+/// 換場前清單在畫面上下多建三個畫面的項目（[_PrebuildCacheExtent]），建好的
+/// 留著（[_KeepAlive]），一般的設定頁整頁建好就一直留著，捲過去、捲回來都不再
+/// 建。換場後才出現的列（打開開關多出來的、捲到三個畫面外才建的）直接建，和
+/// 以前一樣。
 class _Prebuild {
   /// 清單在畫面上下各留幾個畫面的列。
   static const double sectionScreens = 3;
 
   /// 一列一項的清單（[GroupedSection.sliced]）只留一個畫面：上百列的清單
-  /// 留再多也捲得出去，先建的列越少，進場後那一格越輕。
+  /// 留再多也捲得出去。
   static const double slicedScreens = 1;
 
   double screens = sectionScreens;
@@ -693,32 +818,98 @@ class _Prebuild {
   int rowsFor(double viewport) =>
       ((screens + 1) * viewport / AppGrouped.rowMinHeight).ceil();
 
-  final Set<_EntranceSlotState> _waiting = {};
-  bool _released = false;
+  /// 還沒照自己的高度顯示的列，由上到下。
+  final Set<_EntranceSlotState> _rows = {};
+
+  /// 第一列的上緣離清單內容的頂端多遠。
+  double _top = 0;
+
+  bool _started = false;
+  bool _disposed = false;
 
   /// 列都建好了：清單多建的範圍縮回預設（[_PrebuildCacheExtent]）。
   final ValueNotifier<bool> _settled = ValueNotifier(false);
 
-  void settle() => _settled.value = true;
-
-  void dispose() => _settled.dispose();
+  void dispose() {
+    _disposed = true;
+    StillWork.instance.remove(_step);
+    _settled.dispose();
+  }
 
   /// 換場播完了：之後掛上的列直接建。
-  bool get released => _released;
+  bool get started => _started;
 
-  void add(_EntranceSlotState slot) => _waiting.add(slot);
+  void add(_EntranceSlotState row) => _rows.add(row);
 
-  void remove(_EntranceSlotState slot) => _waiting.remove(slot);
+  void remove(_EntranceSlotState row) => _rows.remove(row);
 
-  /// 換場播完：等著的列下一格一起建。
-  void release() {
-    if (_released) return;
-    _released = true;
-    final waiting = _waiting.toList();
-    _waiting.clear();
-    for (final slot in waiting) {
-      slot._release();
+  /// 換場播完：開始一格建一列。
+  void start(double top) {
+    if (_started) return;
+    _started = true;
+    _top = top;
+    StillWork.instance.add(_step, settled: true);
+  }
+
+  void _step() {
+    for (final row in _rows) {
+      if (row._stage != _DeferredStage.waiting) continue;
+      row._advance(_DeferredStage.held);
+      StillWork.instance.add(_step, settled: true);
+      return;
     }
+    _showAll();
+  }
+
+  /// 全部建好：同一格換成各自的高度。直接跳到下面去的話，畫面上方的列也在
+  /// 裡面，捲動位置跟著補，看著的內容不動。
+  void _showAll() {
+    ScrollPosition? position;
+    var above = 0.0;
+    for (final row in _rows) {
+      position ??= Scrollable.maybeOf(row.context)?.position;
+      final extent = row._extent;
+      if (position == null || extent == null) continue;
+      if (_top + extent.bottom <= position.pixels) above += row._box.growth;
+    }
+    if (above != 0) position!.correctBy(above);
+    for (final row in _rows.toList()) {
+      row._advance(_DeferredStage.shown);
+    }
+    _rows.clear();
+    // 列換好高度的下一格，清單多建的範圍才縮回預設：同一格縮的話，捲出範圍的
+    // 項目先收起來，裡面的列要等捲回來才建。
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (!_disposed) _settled.value = true;
+    });
+    SchedulerBinding.instance.ensureVisualUpdate();
+  }
+
+  /// 捲動，或畫面變高（轉向、鍵盤收起）：露出來的列當場照自己的高度顯示。
+  bool onNotification(Notification notification) {
+    if (!_started || _rows.isEmpty) return false;
+    final metrics = switch (notification) {
+      ScrollUpdateNotification(depth: 0, :final metrics) => metrics,
+      OverscrollNotification(depth: 0, :final metrics) => metrics,
+      ScrollMetricsNotification(depth: 0, :final metrics) => metrics,
+      _ => null,
+    };
+    if (metrics == null || metrics.axis != Axis.vertical) return false;
+    // 通知在這一格排版之前，只要當格會露出來的：多建幾列又擠在一起了。
+    final from = metrics.pixels - _top;
+    final to = from + metrics.viewportDimension + AppGrouped.rowMinHeight;
+    final near = <_EntranceSlotState>[];
+    for (final row in _rows) {
+      final extent = row._extent;
+      if (extent == null) continue;
+      if (extent.top >= to) break;
+      if (extent.bottom > from) near.add(row);
+    }
+    for (final row in near) {
+      row._advance(_DeferredStage.shown);
+      _rows.remove(row);
+    }
+    return false;
   }
 }
 
