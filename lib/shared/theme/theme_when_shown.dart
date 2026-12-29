@@ -21,8 +21,25 @@ class ThemeWhenShown extends StatefulWidget {
 
   final Widget child;
 
+  /// [context] 所在頁面留著配色的那幾層的外面；沒有就是 [context] 自己。
+  ///
+  /// 彈出層會把打開處到 Navigator 之間的主題複製一份定住，複製到這一層的話，
+  /// 開著時系統換深淺就不跟著換，所以從這裡打開（`PopupOrigin`）。
+  static BuildContext outsideOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<_Outside>()?.context ?? context;
+
   @override
   State<ThemeWhenShown> createState() => _ThemeWhenShownState();
+}
+
+/// 記住最外面那一層 [ThemeWhenShown] 的位置。
+class _Outside extends InheritedWidget {
+  const _Outside({required this.context, required super.child});
+
+  final BuildContext context;
+
+  @override
+  bool updateShouldNotify(_Outside oldWidget) => false;
 }
 
 class _ThemeWhenShownState extends State<ThemeWhenShown> {
@@ -65,9 +82,12 @@ class _ThemeWhenShownState extends State<ThemeWhenShown> {
     } else {
       _Backlog.instance.add(this);
     }
-    return CupertinoTheme(
-      data: _cupertino,
-      child: Theme(data: _theme!, child: _child),
+    return _Outside(
+      context: ThemeWhenShown.outsideOf(context),
+      child: CupertinoTheme(
+        data: _cupertino,
+        child: Theme(data: _theme!, child: _child),
+      ),
     );
   }
 }

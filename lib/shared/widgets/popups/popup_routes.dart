@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/theme/theme_when_shown.dart';
 import 'package:night_reader/shared/widgets/app_scroll_behavior.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
@@ -16,20 +17,27 @@ typedef ThemeDerivation = ThemeData Function(ThemeData base);
 /// （[InheritedTheme.capture]）。從 [DerivedTheme] 底下打開時，複製到的是
 /// 那一層主題在它打開當下的樣子，之後系統切換深淺也不跟著換。所以改從那一層
 /// 的外面（[DerivedThemeScope.base]）打開，進了新的路由再照當下的主題算出
-/// 那一層（[wrap]）。
+/// 那一層（[wrap]）。頁面留著配色的那一層（[ThemeWhenShown]）同樣從外面打開。
 @immutable
 class PopupOrigin {
   const PopupOrigin._(this.context, this.derive);
 
   factory PopupOrigin.of(BuildContext context) {
     final scope = context.getInheritedWidgetOfExactType<DerivedThemeScope>();
+    BuildContext outside(BuildContext context) {
+      final outer = ThemeWhenShown.outsideOf(context);
+      return Navigator.maybeOf(outer) == Navigator.maybeOf(context)
+          ? outer
+          : context;
+    }
+
     // 那一層和打開處之間隔著另一個 Navigator 時，從外面打開會推到別的
     // Navigator 上，照原本的位置打開。
     if (scope == null ||
         Navigator.maybeOf(context) != Navigator.maybeOf(scope.base)) {
-      return PopupOrigin._(context, null);
+      return PopupOrigin._(outside(context), null);
     }
-    return PopupOrigin._(scope.base, scope.derive);
+    return PopupOrigin._(outside(scope.base), scope.derive);
   }
 
   /// 拿來找 Navigator、複製主題的位置。
