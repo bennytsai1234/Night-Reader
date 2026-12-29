@@ -90,7 +90,7 @@ final class AssistantHistory extends ChangeNotifier {
 
   Future<({int generation, int index})> begin(String request, String stamp) =>
       _writes.synchronized(() async {
-        _loaded = true;
+        final previous = serviceStamp;
         serviceStamp = stamp;
         turns.add((request: request, answer: '上次操作中斷，請核對結果', receipt: '操作中斷'));
         // 先標成處理中再存檔：存檔途中畫面重畫，才不會先閃一下「上次操作中斷」。
@@ -98,8 +98,13 @@ final class AssistantHistory extends ChangeNotifier {
         _running.add(index);
         try {
           await _save();
+          _loaded = true;
         } catch (_) {
+          // 還沒送到服務。不能在下一次對話裡帶入這個草稿，或當作已換過服務。
+          turns.removeLast();
+          serviceStamp = previous;
           _running.remove(index);
+          notifyListeners();
           rethrow;
         }
         return (generation: _generation, index: index);
