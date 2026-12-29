@@ -1214,6 +1214,114 @@ void main() {
     expect(log, isNot(contains(secret)));
   });
 
+  test('找書的暫停、補條件、推薦與差一點的書都遮住登入值，重開後不再送出原文', () async {
+    const secret = 'token-old-login-123456';
+    final first = _book('獵影人')
+      ..intro = '穿越 $secret 的故事'
+      ..kind = '武俠 $secret'
+      ..originName = '書站 $secret'
+      ..coverUrl = 'https://a.test/cover?t=$secret'
+      ..variable = jsonEncode({'login': secret})
+      ..addOrigin('https://b.test', name: '另一站 $secret');
+    final second = _book('斬獸')..intro = '也有 $secret';
+    final library =
+        _Library({
+            '穿越': [first, second],
+          })
+          ..detailIntro = '網站詳情 $secret'
+          ..secrets.add(secret);
+    final submit = _calls([
+      (
+        'submit',
+        {
+          'books': [
+            {'book': 'b1', 'reason': '可讀'},
+          ],
+          'passed': [
+            {'book': 'b2', 'reason': '太短'},
+          ],
+          'summary': '完成',
+        },
+      ),
+    ]);
+    final ai = _Ai([
+      _calls([
+        ('search', {'keyword': '穿越'}),
+      ]),
+      _calls([
+        ('detail', {'book': 'b1'}),
+      ]),
+      submit,
+    ]);
+    final saved = <String>[];
+    final find = session(library, ai, depth: AiFindDepth.quick)
+      ..onCheckpoint = saved.add;
+    await find.start();
+    expect(find.canFollowUp, isTrue);
+    final history = find.record!;
+    expect(history.picks.single.book.bookUrl, first.bookUrl);
+    expect(history.passed.single.book.bookUrl, second.bookUrl);
+    expect(history.picks.single.book.intro, contains(aiRepairRedacted));
+    expect(history.picks.single.book.coverUrl, isNull);
+    expect(first.intro, contains(secret), reason: '不改動來源交來的書卡');
+    final followUp = find.followUpProgress('繼續找');
+    for (final data in [...saved, followUp, jsonEncode(history.toJson())]) {
+      expect(data, isNot(contains(secret)));
+    }
+    // 換一份書庫，原登入值已刪除。重搜時簡介較短，會保留上次的。
+    final nextAi = _Ai([
+      _calls([
+        ('search', {'keyword': '重搜'}),
+      ]),
+      submit,
+    ]);
+    final next = AiFindSession.restore(
+      followUp,
+      library: _Library({
+        '重搜': [_book('獵影人')..intro = null],
+      }),
+      ask: nextAi.call,
+      log: find.log,
+    );
+    sessions.add(next);
+    await next.start();
+    expect(nextAi.toolResults(2).single, contains('b1｜'));
+    expect(nextAi.toolResults(2).single, contains(aiRepairRedacted));
+    expect(nextAi.toolResults(2).single, isNot(contains(secret)));
+  });
+
+  test('敏感網址不寫進找書紀錄，接續搜尋不把舊書號交給別本書', () async {
+    const secret = 'only-this-login-token';
+    final library = _Library({
+      '穿越': [_book('書一')..bookUrl = 'https://a.test/1?t=$secret', _book('書二')],
+    })..secrets.add(secret);
+    final ai = _Ai([
+      _calls([
+        ('search', {'keyword': '穿越'}),
+      ]),
+    ]);
+    final find = session(library, ai, depth: AiFindDepth.quick);
+    await find.start();
+    final progress = find.followUpProgress('換一種');
+    expect(progress, isNot(contains(secret)));
+    final nextAi = _Ai([
+      _calls([
+        ('search', {'keyword': '武俠'}),
+      ]),
+    ]);
+    final next = AiFindSession.restore(
+      progress,
+      library: _Library({
+        '武俠': [_book('書三')],
+      }),
+      ask: nextAi.call,
+      log: find.log,
+    );
+    sessions.add(next);
+    await next.start();
+    expect(nextAi.toolResults(2).single, contains('b3｜'));
+  });
+
   // 章節先遮秘密再分段：秘密剛好跨過分段處時，兩半都不留（#529 第 47 條）。
   test('a secret across where a chapter is cut is masked whole', () async {
     const left = 'LEFTq7Wk';
@@ -1956,6 +2064,7 @@ void main() {
       final loop = (jsonDecode(saved.last) as Map)['loop'];
       expect(jsonEncode(loop), contains('夜行'));
       expect(jsonEncode(loop), isNot(contains(secret)));
+      expect(saved.last, isNot(contains(secret)));
 
       final late = library()..shelfBook = _book('夜行', author: secret);
       final done = session(
@@ -1972,6 +2081,7 @@ void main() {
       final followUp = jsonDecode(done.followUpProgress('再找')) as Map;
       expect(jsonEncode(followUp['loop']), contains('夜行'));
       expect(jsonEncode(followUp['loop']), isNot(contains(secret)));
+      expect(jsonEncode(followUp), isNot(contains(secret)));
     });
 
     test('接著做時先讀回查過的書源的秘密，舊對話重送前就遮得到', () async {
