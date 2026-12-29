@@ -151,7 +151,7 @@ void main() {
     GetIt.instance.registerSingleton<HighlightDao>(highlightDao);
     readRecordDao = _ProbeReadRecordDao(db);
     GetIt.instance.registerSingleton<ReadRecordDao>(readRecordDao);
-    GetIt.instance.registerSingleton<BookDao>(BookDao(db));
+    GetIt.instance.registerSingleton<BookDao>(_HoldBookRead(db));
     GetIt.instance.registerSingleton<ChapterDao>(
       chapterDao = _ProbeChapterDao(db),
     );
@@ -732,15 +732,19 @@ void main() {
   group('每本書的目錄', () {
     late Map<String, Book> books;
     final shared = <String>[];
+    final files = <File>[];
 
     setUp(() {
       shared.clear();
+      files.clear();
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
             const MethodChannel('dev.fluttercommunity.plus/share'),
             (call) async {
               final paths = (call.arguments as Map)['paths'] as List;
-              shared.add(File(paths.single as String).readAsStringSync());
+              final file = File(paths.single as String);
+              files.add(file);
+              shared.add(file.readAsStringSync());
               return 'dev.fluttercommunity.plus/share/unavailable';
             },
           );
@@ -1101,6 +1105,57 @@ void main() {
       await closePage(tester);
     });
 
+    for (final tab in [null, '書籤']) {
+      testWidgets('${tab ?? '統計'}匯出等背景核對，另一本書的檢查不取消分享', (tester) async {
+        final other = Book(
+          bookUrl: 'https://a.test/無書籤',
+          name: '無書籤',
+          author: '甲',
+          isInBookshelf: true,
+        );
+        await tester.runAsync(() => db.bookDao.upsert(other));
+        await open(tester, tab: tab);
+        final release = await holdExport(tester);
+        final bookDao = GetIt.instance<BookDao>() as _HoldBookRead;
+        chapterDao.titleReads.clear();
+        final check = Completer<void>();
+        bookDao.allow = check.future;
+        await tester.runAsync(
+          () => db.bookDao.updateLastCheckTime(other.bookUrl, 98123),
+        );
+        await settle(tester);
+        expect(bookDao.held, greaterThan(0));
+        release();
+        await settle(tester);
+        expect(shared, isEmpty);
+        check.complete();
+        await settle(tester);
+        expect(shared.single, contains('> 夜航首\n'));
+        expect(shared.single, contains('> 夜航末句\n'));
+        expect(shared.single, isNot(contains('無書籤')));
+        expect(chapterDao.titleReads, isEmpty);
+        await closePage(tester);
+      });
+    }
+
+    testWidgets('再次匯出同名的檔案，分享已收到的那一份仍能讀到原內容', (tester) async {
+      await pumpPage(tester, [mark(1, '夜航', excerpt: '首份書籤')]);
+      final first = await exported(tester);
+      await tester.runAsync(
+        () => dao.upsertAll([mark(1, '夜航', excerpt: '更新後')]),
+      );
+      await settle(tester);
+      await tester.tap(find.byTooltip('匯出書籤與標註'));
+      await settle(tester);
+      expect(files, hasLength(2));
+      expect(files.first.path, endsWith('/夜航_書籤與標註.md'));
+      expect(files.last.path, endsWith('/夜航_書籤與標註.md'));
+      expect(files.first.parent.path, isNot(files.last.parent.path));
+      expect(files.first.readAsStringSync(), first);
+      expect(files.last.readAsStringSync(), contains('> 更新後'));
+      await closePage(tester);
+    });
+
     testWidgets('準備匯出檔時按返回，離頁後不再分享', (tester) async {
       await tester.runAsync(
         () => dao.upsertAll([mark(1, '夜航', excerpt: '夜航首')]),
@@ -1188,4 +1243,19 @@ void main() {
       await closePage(tester);
     });
   });
+}
+
+class _HoldBookRead extends BookDao {
+  _HoldBookRead(super.db);
+  Future<void>? allow;
+  int held = 0;
+  @override
+  Future<List<Book>> getByRecordName(String recordName) async {
+    final rows = await super.getByRecordName(recordName);
+    if (allow != null) {
+      held++;
+      await allow;
+    }
+    return rows;
+  }
 }
