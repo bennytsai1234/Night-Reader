@@ -144,6 +144,22 @@ class _AlignedSwitch {
   final BookChapter targetChapter;
 }
 
+/// 自動換源的一個候選：照 [chapterCount] 排名；[aligned] 是 null 時目錄沒留在
+/// 手上，輪到它再抓。
+class _RankedSwitch {
+  _RankedSwitch(this.hit, _AlignedSwitch this.aligned)
+    : chapterCount = aligned.chapters.length;
+
+  final SearchBook hit;
+  int chapterCount;
+  _AlignedSwitch? aligned;
+
+  void update(_AlignedSwitch fetched) {
+    aligned = fetched;
+    chapterCount = fetched.chapters.length;
+  }
+}
+
 /// 排書架自動下載（`DownloadService.keepShelfBookDownloaded`，ADR 0008）。
 typedef SourceSwitchShelfDownload = Future<void> Function(String bookUrl);
 
@@ -158,6 +174,11 @@ class SourceSwitchService {
        _sourceDao = sourceDao ?? getIt<BookSourceDao>();
 
   static const int _maxConcurrentSearches = 6;
+
+  /// 自動換源挑書源時手上最多留幾章的目錄（同換源面板的上限）：熱門書上百個
+  /// 書源都有，整份留著是幾十萬章。排在前面的留著，其他只記章數，輪到它時
+  /// 再抓一次。
+  static const int _maxKeptChapters = 30000;
 
   final BookSourceService _service;
   final BookSourceDao _sourceDao;
@@ -242,50 +263,72 @@ class SourceSwitchService {
             if (seen.add('${hit.origin}\u0000${hit.bookUrl}')) hit,
       ];
 
-      final aligned = [
-        for (final candidate in await Future.wait([
-          for (final hit in hits)
-            skipFailed(
-              hit.origin,
-              () => _align(
-                book,
-                hit,
-                targetChapterTitle: chapterTitle,
-                cancelToken: cancelToken,
-              ),
-            ),
-        ]))
-          // 書的類別由書源的規則寫：換過去類別要一樣（ADR 0053）。書名與作者
-          // 也可能被詳情規則改掉，抓完再認一次。
-          if (candidate != null &&
-              candidate.migratedBook.bookKind == book.bookKind &&
-              isSameBookAfterDetails(
-                candidate.migratedBook.name,
-                candidate.migratedBook.author,
-                book.name,
-                book.author,
-              ) &&
-              sameChapterTitle(candidate.targetChapter.title, chapterTitle))
-            candidate,
-      ];
-      aligned.sort((a, b) {
-        final byChapters = b.chapters.length.compareTo(a.chapters.length);
-        if (byChapters != 0) return byChapters;
-        return rank[a.source.bookSourceUrl]!.compareTo(
-          rank[b.source.bookSourceUrl]!,
+      /// [hit] 對好目錄的樣子；已經不是這本書、書源不能用了、讀到的那一章
+      /// 對不上時是 null。
+      Future<_AlignedSwitch?> align(SearchBook hit) async {
+        final candidate = await _align(
+          book,
+          hit,
+          targetChapterTitle: chapterTitle,
+          cancelToken: cancelToken,
         );
+        final migrated = candidate.migratedBook;
+        // 書的類別由書源的規則寫：換過去類別要一樣（ADR 0053）。書名與作者
+        // 也可能被詳情規則改掉，抓完再認一次。
+        return autoSwitchCandidateSource(candidate.source, book.bookKind) &&
+                migrated.bookKind == book.bookKind &&
+                isSameBookAfterDetails(
+                  migrated.name,
+                  migrated.author,
+                  book.name,
+                  book.author,
+                ) &&
+                sameChapterTitle(candidate.targetChapter.title, chapterTitle)
+            ? candidate
+            : null;
+      }
+
+      final candidates = <_RankedSwitch>[];
+      void sort() => candidates.sort((a, b) {
+        final byChapters = b.chapterCount.compareTo(a.chapterCount);
+        if (byChapters != 0) return byChapters;
+        return rank[a.hit.origin]!.compareTo(rank[b.hit.origin]!);
       });
-      for (final candidate in aligned) {
+      await Future.wait([
+        for (final hit in hits)
+          skipFailed(hit.origin, () async {
+            final aligned = await align(hit);
+            if (aligned == null) return;
+            candidates.add(_RankedSwitch(hit, aligned));
+            sort();
+            var kept = 0;
+            for (final (i, candidate) in candidates.indexed) {
+              kept += candidate.chapterCount;
+              if (i > 0 && kept > _maxKeptChapters) candidate.aligned = null;
+            }
+          }),
+      ]);
+
+      while (candidates.isNotEmpty) {
         if (cancelToken?.isCancelled ?? false) return null;
+        final best = candidates.first;
         try {
-          return await _validate(candidate, cancelToken: cancelToken);
+          if (best.aligned case final aligned?) {
+            candidates.removeAt(0);
+            return await _validate(aligned, cancelToken: cancelToken);
+          }
+          // 目錄沒留著，重抓：這段時間網站可能換成別本或少了章節。照新的
+          // 章數重新排，還排最前才確認正文；留著這一份，不再抓第二次。
+          final again = await align(best.hit);
+          if (again == null) {
+            candidates.removeAt(0);
+          } else {
+            best.update(again);
+            sort();
+          }
         } catch (error, stack) {
-          _logUnexpected(
-            candidate.source.bookSourceUrl,
-            error,
-            stack,
-            cancelToken,
-          );
+          candidates.remove(best);
+          _logUnexpected(best.hit.origin, error, stack, cancelToken);
         }
       }
       return null;
