@@ -724,6 +724,73 @@ void main() {
       'usage': {'prompt_tokens': 37, 'completion_tokens': 2},
     });
     const done = 'data: [DONE]\n\n';
+    final limited = _delta(content: '暫時的回覆', finish: 'length');
+    final reported = _event({
+      'choices': <Object>[],
+      'usage': {
+        'prompt_tokens': 3072,
+        'prompt_tokens_details': {'cached_tokens': 1500},
+        'completion_tokens': 128,
+      },
+    });
+    for (final (name, service) in [
+      ('同批', _Stream(['$limited$reported$done'])),
+      ('分批', _Stream([limited, reported, done])),
+      ('結尾斷線', _Stream([limited, reported], disconnect: true)),
+      ('結尾卡住', _Stream([limited, reported, done], hangAfter: 2)),
+      (
+        '後面又送工具和正常結束原因',
+        _Stream([usage, limited, call, _delta(finish: 'stop'), reported, done]),
+      ),
+    ]) {
+      test('服務回報輸出上限仍以最後實報記一次（$name）', () async {
+        await expectLater(
+          _client(service)
+              .complete([const AiMessage.user('合成測試')], limits: limits),
+          throwsA(
+            isA<AiRunaway>()
+                .having((e) => e.message, '原因', contains('服務的單次輸出上限'))
+                .having((e) => e.tail, '尾段', '回覆的最後一段：\n暫時的回覆')
+                .having((e) => e.estimated, '估算', isFalse)
+                .having((e) => e.usage, '用量', (
+                  prompt: 3072,
+                  cached: 1500,
+                  completion: 128,
+                  reasoning: 0,
+                )),
+          ),
+        );
+      });
+    }
+
+    test('上限後斷線且沒有實報，只估算上限前的內容', () async {
+      await expectLater(
+        _client(_Stream([limited, call], disconnect: true))
+            .complete([const AiMessage.user('合成測試')], limits: limits),
+        throwsA(
+          isA<AiRunaway>().having((e) => e.estimated, '估算', isTrue).having(
+            (e) => e.usage,
+            '用量',
+            (prompt: 2, cached: 0, completion: 2, reasoning: 0),
+          ),
+        ),
+      );
+    });
+
+    test('本機先攔下過長回覆，不等服務後面的用量', () async {
+      final long = _delta(content: 'x' * 2500, finish: 'length');
+      await expectLater(
+        _client(_Stream([long, reported, done]))
+            .complete([const AiMessage.user('hi')], limits: limits),
+        throwsA(
+          isA<AiRunaway>()
+              .having((e) => e.message, '原因', contains('超過 2000 字'))
+              .having((e) => e.estimated, '估算', isTrue)
+              .having((e) => e.usage?.completion, '輸出', 1000),
+        ),
+      );
+    });
+
     for (final (name, bad) in [
       ('壞掉的第二段', 'data: {"choices":[{"delta":{"tool_calls":\n\n'),
       (
@@ -1490,6 +1557,29 @@ void main() {
       ]);
     });
 
+    test('服務回報輸出上限時工具被截斷，仍以原本的上限原因和實報收尾', () async {
+      final service = _Stream([
+        event({
+          'type': 'response.incomplete',
+          'response': {
+            'incomplete_details': {'reason': 'max_output_tokens'},
+            'output': [
+              {...callItem, 'status': 'incomplete', 'arguments': '{"s":'},
+            ],
+            'usage': {'input_tokens': 97, 'output_tokens': 42},
+          },
+        }),
+      ]);
+      await expectLater(
+        _client(service, baseUrl: base).complete([const AiMessage.user('hi')]),
+        throwsA(
+          isA<AiRunaway>()
+              .having((e) => e.estimated, '估算', isFalse)
+              .having((e) => e.usage?.completion, '輸出', 42),
+        ),
+      );
+    });
+
     test('running out of output is a runaway; a failed response is an '
         'error', () async {
       await expectLater(
@@ -2041,6 +2131,21 @@ void main() {
       ],
     };
     const combined = (prompt: 43, cached: 7, completion: 7, reasoning: 0);
+    test('服務回報輸出上限後才送備援明細，尾端斷線仍用最後明細', () async {
+      final service = _Stream([
+        ...streamed(stop: 'max_tokens', end: false),
+        event({'type': 'message_delta', 'usage': used}),
+      ], disconnect: true);
+      await expectLater(
+        claude(service).complete([const AiMessage.user('hi')]),
+        throwsA(
+          isA<AiRunaway>()
+              .having((e) => e.estimated, '估算', isFalse)
+              .having((e) => e.usage, '實報', combined),
+        ),
+      );
+    });
+
     for (final stream in [true, false]) {
       test('備援只合計最後明細一次，包含快取讀寫（串流 $stream）', () async {
         final service = stream

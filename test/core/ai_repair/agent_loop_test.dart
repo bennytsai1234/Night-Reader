@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HttpException;
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -300,8 +301,13 @@ void main() {
     expect(end.serviceInterrupted, isFalse);
   });
 
-  for (final stop in [true, false]) {
-    test('已收實報才${stop ? '取消' : '報錯'}，照實記一次，不執行先到的工具', () async {
+  for (final (name, limited, expected) in [
+    ('已收實報才取消', false, AgentEndKind.cancelled),
+    ('已收實報才報錯', false, AgentEndKind.failed),
+    ('服務回報輸出上限後斷線', true, AgentEndKind.unconfirmed),
+    ('服務回報輸出上限後取消', true, AgentEndKind.cancelled),
+  ]) {
+    test('$name，照實記一次，不執行先到的工具', () async {
       final cancel = CancelToken();
       final rounds = <AgentRoundRecord>[];
       Uint8List event(Map<String, Object?> data) =>
@@ -323,10 +329,22 @@ void main() {
           'content_block': claudeCall('a', 'submit:ok').single,
         });
         yield event({'type': 'content_block_stop', 'index': 0});
-        if (stop) {
+        if (limited) {
+          yield event({
+            'type': 'message_delta',
+            'delta': {'stop_reason': 'max_tokens'},
+          });
+          yield event({
+            'type': 'message_delta',
+            'usage': {'output_tokens': 42},
+          });
+        }
+        if (expected == AgentEndKind.cancelled) {
           await Future<void>.delayed(Duration.zero);
           cancel.cancel();
           await Future<void>.delayed(Duration.zero);
+        } else if (limited) {
+          throw const HttpException('測試回覆途中斷線');
         } else {
           yield event({
             'type': 'error',
@@ -351,11 +369,14 @@ void main() {
         ask: (messages, token) => client.complete(messages, cancelToken: token),
       );
       expect(service.requests, hasLength(1));
-      expect(end.kind, stop ? AgentEndKind.cancelled : AgentEndKind.failed);
+      expect(end.kind, expected);
+      if (expected == AgentEndKind.unconfirmed) {
+        expect(end.reason, contains('服務的單次輸出上限'));
+      }
       expect(end.stats.toolCalls, 0);
       expect(end.stats.prompt, 97);
       expect(end.stats.cached, 80);
-      expect(end.stats.completion, 1);
+      expect(end.stats.completion, limited ? 42 : 1);
       expect(rounds.single.usage?.prompt, 97);
       expect(rounds.single.estimated, isFalse);
       expect(rounds.single.reply, isNull);
