@@ -369,10 +369,19 @@ class _RenderSentenceBehind extends RenderProxyBox {
     markNeedsPaint();
   }
 
+  /// 第一行的基線；排版時才能問。
+  double? _baseline;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    _baseline = child?.getDistanceToBaseline(TextBaseline.alphabetic);
+  }
+
   @override
   void paint(PaintingContext context, Offset offset) {
     final paragraph = _paragraphIn(this);
-    final baseline = child?.getDistanceToBaseline(TextBaseline.alphabetic);
+    final baseline = _baseline;
     if (paragraph != null && baseline != null) {
       final origin = MatrixUtils.transformPoint(
         paragraph.getTransformTo(this),
