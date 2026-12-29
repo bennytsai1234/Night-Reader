@@ -240,6 +240,40 @@ void main() {
       expect(rules.firstWhere((rule) => rule.name == '丙').id, 1700000000001);
     });
 
+    for (final id in [1, 1700000000001]) {
+      test('撞號的規則重匯同一份檔案：認得上次匯入的，不多出一條，編號 $id', () async {
+        // 這台原本就有別的規則用這個編號，檔案裡又有兩條用它。
+        await dao.upsert(_rule(id: id, name: '甲', pattern: '甲'));
+        final file = encodeReplaceRules([
+          _rule(id: id, name: '甲', pattern: '甲'),
+          _rule(id: id, name: '乙', pattern: '乙'),
+          _rule(id: id, name: '乙', pattern: '乙'),
+          _rule(id: id, name: '丙', pattern: '丙'),
+        ]);
+        final first = await previewReplaceRuleImport(file, dao);
+        expect(first.items, hasLength(3));
+        await importReplaceRules(first.defaultSelection, dao);
+        expect(
+          (await dao.getAll()).map((rule) => rule.name),
+          unorderedEquals(['甲', '乙', '丙']),
+        );
+
+        final again = await previewReplaceRuleImport(file, dao);
+        expect([
+          for (final item in again.items) item.state,
+        ], List.filled(3, ReplaceRuleImportState.unchanged));
+        expect(again.defaultSelection, isEmpty);
+
+        // 這台改過開關後再匯：標更新；勾了就蓋掉那一條，不是多一條。
+        final mine = (await dao.getAll()).firstWhere((r) => r.name == '乙');
+        await dao.upsert(mine..isEnabled = !mine.isEnabled);
+        final changed = await previewReplaceRuleImport(file, dao);
+        expect(changed.items[1].state, ReplaceRuleImportState.updated);
+        await importReplaceRules([changed.items[1].rule], dao);
+        expect(await dao.getAll(), hasLength(3));
+      });
+    }
+
     test('檔案裡同編號的兩條，和這台一樣的那條標已有，另一條當成新增', () async {
       await dao.upsert(_rule(id: 1700000000005, name: '乙', pattern: '乙'));
       final preview = await previewReplaceRuleImport(

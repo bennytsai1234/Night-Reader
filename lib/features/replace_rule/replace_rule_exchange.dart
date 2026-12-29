@@ -45,9 +45,10 @@ ReplaceRule? decodeOneReplaceRule(String? text) {
 }
 
 /// 匯入預覽裡一條規則和這台的關係（Legado 匯入規則的「新增」「更新」
-/// 「已有」）：用編號對，舊流水號另看規則本身（[_stateOf]）。
+/// 「已有」）：用編號對，撞號的另看規則本身（[_importItems]）。
 enum ReplaceRuleImportState {
-  /// 這台沒有這個編號，或編號撞到這台或檔案裡的另一條規則（會配新編號）。
+  /// 這台沒有這一條：沒有這個編號，或編號撞到這台或檔案裡的另一條規則（會配
+  /// 新編號）。
   added('新增'),
 
   /// 這台有同一條，有任何一欄不一樣（名稱、分組、開關也算，順序不算）：
@@ -104,8 +105,11 @@ Future<ReplaceRuleImportPreview> previewReplaceRuleImport(
 }
 
 /// 檔案自己也可能有兩條用同一個編號（手動合併過的規則檔）：照編號存會後面
-/// 蓋掉前面。和這台一樣的那條、或排在前面的那條用這個編號，別條規則當成
-/// 新增、另外配號；同一條寫了兩次的只列一次。
+/// 蓋掉前面。和這台一樣的那條、或排在前面的那條用這個編號，別條規則撞號，另外
+/// 找編號（[_rehome]）；同一條寫了兩次的只列一次。
+///
+/// 和這台同號的，舊流水號（1、2、3……）又不是同一條規則時也算撞號，不蓋掉
+/// 這台的那條（同同步的做法，ADR 0039、[ReplaceRuleSync.reconcile]）。
 List<ReplaceRuleImportItem> _importItems(
   List<ReplaceRule> rules,
   Map<int, ReplaceRule> local,
@@ -115,33 +119,64 @@ List<ReplaceRuleImportItem> _importItems(
     final mine = local[rule.id];
     if (mine != null && _sameContent(mine, rule)) holders[rule.id] ??= rule;
   }
-  final items = <ReplaceRuleImportItem>[];
+  final listed = <ReplaceRule>[];
+  final displaced = <ReplaceRule>{};
+  final seen = <(int, String)>{};
   for (final rule in rules) {
-    final holder = holders[rule.id];
-    if (holder == null || identical(holder, rule)) {
-      final state = _stateOf(rule, local[rule.id]);
-      if (rule.id > 0) holders[rule.id] = rule;
-      items.add(ReplaceRuleImportItem(rule, state));
-    } else if (_identity(holder) != _identity(rule)) {
-      rule.id = 0;
-      items.add(ReplaceRuleImportItem(rule, ReplaceRuleImportState.added));
+    final mine = local[rule.id];
+    final holder = holders[rule.id] ?? mine;
+    final collides =
+        holder != null &&
+        !identical(holder, rule) &&
+        _identity(holder) != _identity(rule) &&
+        (!identical(holder, mine) || rule.id < ReplaceRuleSync.firstTimeId);
+    if (collides) {
+      if (!seen.add((rule.id, _identity(rule)))) continue;
+      displaced.add(rule);
+    } else if (rule.id > 0) {
+      if (!identical(holders[rule.id] ??= rule, rule)) continue;
     }
+    listed.add(rule);
   }
-  return items;
+  // 沒撞號的先認走自己的編號，撞號的才從剩下的裡找。
+  final free = {...local}..removeWhere((id, _) => holders.containsKey(id));
+  return [
+    for (final rule in listed)
+      ReplaceRuleImportItem(
+        rule,
+        displaced.contains(rule)
+            ? _rehome(rule, free)
+            : _stateOf(rule, local[rule.id]),
+      ),
+  ];
 }
 
-/// [incoming] 和這台同號的 [mine] 是什麼關係。舊流水號（1、2、3……）撞號、
-/// 規則本身不同時是別條規則：當成新增，編號清成 0，寫入時配一個新的，兩條
-/// 都留，不蓋掉這台的那條（同同步的做法，ADR 0039、[ReplaceRuleSync.reconcile]）。
+/// 撞號的 [rule] 改用哪個編號：[free]（這台還沒被認走的規則）裡有同一條就用
+/// 它的（上次匯入時配的），重匯同一份檔案才不會每次多一條；沒有就清成 0，
+/// 寫入時配新的。
+ReplaceRuleImportState _rehome(ReplaceRule rule, Map<int, ReplaceRule> free) {
+  final identity = _identity(rule);
+  ReplaceRule? mine;
+  for (final candidate in free.values) {
+    if (_identity(candidate) != identity) continue;
+    rule.id = candidate.id;
+    if (_sameContent(candidate, rule)) {
+      mine = candidate;
+      break;
+    }
+    mine ??= candidate;
+  }
+  rule.id = mine?.id ?? 0;
+  free.remove(mine?.id);
+  return _stateOf(rule, mine);
+}
+
+/// [incoming] 和這台同號的 [mine] 是什麼關係。
 ReplaceRuleImportState _stateOf(ReplaceRule incoming, ReplaceRule? mine) {
   if (mine == null) return ReplaceRuleImportState.added;
-  if (_sameContent(mine, incoming)) return ReplaceRuleImportState.unchanged;
-  if (incoming.id < ReplaceRuleSync.firstTimeId &&
-      _identity(mine) != _identity(incoming)) {
-    incoming.id = 0;
-    return ReplaceRuleImportState.added;
-  }
-  return ReplaceRuleImportState.updated;
+  return _sameContent(mine, incoming)
+      ? ReplaceRuleImportState.unchanged
+      : ReplaceRuleImportState.updated;
 }
 
 /// 規則本身（找什麼、換成什麼、套用在哪），同同步認同一條的方式。

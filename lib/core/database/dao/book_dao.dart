@@ -154,10 +154,15 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
     };
     final names = {for (final record in wanted.values) record.name};
     final byName = <String, List<Book>>{};
-    for (final book in await (select(
-      books,
-    )..where((t) => t.name.isIn(names))).get()) {
-      (byName[book.name] ??= []).add(book);
+    // 全部塞進同一句的話會超過 SQLite 的參數上限（同 `BookSourceDao.getByUrls`）。
+    const size = 500;
+    for (var start = 0; start < names.length; start += size) {
+      final part = names.skip(start).take(size);
+      for (final book in await (select(
+        books,
+      )..where((t) => t.name.isIn(part))).get()) {
+        (byName[book.name] ??= []).add(book);
+      }
     }
     return {
       for (final MapEntry(key: recordName, value: (:kind, :name))

@@ -130,6 +130,11 @@ void main() {
       expect((await books.getByUrl('b2'))!.bookKind, BookSourceKind.novel);
       expect(await books.getByRecordName('comic:夜航'), hasLength(1));
       expect(await books.getByRecordName('夜航'), isEmpty);
+      // 一次問的書名比一句 SQL 放得下的還多，也找得到最後一個。
+      final many = {for (var i = 0; i < 40000; i++) 'comic:沒有$i', 'comic:夜航'};
+      final found = await books.getByRecordNames(many);
+      expect(found, hasLength(many.length));
+      expect(found['comic:夜航'], hasLength(1));
     });
 
     test('saved in a batch (sync, import) does the same', () async {
