@@ -2,6 +2,8 @@
 // 值相同的照原本的先後。
 import 'dart:async';
 
+import 'package:drift/drift.dart'
+    show ApplyInterceptor, QueryExecutor, QueryInterceptor;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
@@ -32,15 +34,44 @@ List<int> _ids(Iterable<BookSource> sources) => [
   for (final source in sources) int.parse(source.bookSourceName.split(' ')[1]),
 ];
 
+/// 讀完書源順序的那一刻插進 [then]，等它做完或等到確定它得排在後面。
+class _AfterOrderRead extends QueryInterceptor {
+  Future<void> Function()? then;
+  Future<void>? running;
+
+  @override
+  Future<List<Map<String, Object?>>> runSelect(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) async {
+    final rows = await super.runSelect(executor, statement, args);
+    final next = then;
+    if (next != null &&
+        statement.contains('SELECT bookSourceUrl, customOrder')) {
+      then = null;
+      await Future.any<void>([
+        running = next(),
+        Future<void>.delayed(const Duration(milliseconds: 200)),
+      ]);
+    }
+    return rows;
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late AppDatabase db;
   late BookSourceDao dao;
+  late _AfterOrderRead orderRead;
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await GetIt.instance.reset();
-    db = AppDatabase.forTesting(NativeDatabase.memory());
+    orderRead = _AfterOrderRead();
+    db = AppDatabase.forTesting(
+      NativeDatabase.memory().interceptWith(orderRead),
+    );
     registerDatabase(db);
     dao = db.bookSourceDao;
     GetIt.instance
@@ -201,5 +232,61 @@ void main() {
     await db.customStatement('DROP TRIGGER reject_order');
     await provider.reorderSource(back);
     expect(await stored(), [0, 1, 2, 3, 4, 5]);
+  });
+
+  for (final importFirst in [true, false]) {
+    test('從別處匯入時拖動，${importFirst ? '匯入' : '拖動'}先做，新規則與拖動都留著', () async {
+      await store([for (var i = 0; i < 4; i++) _source(i)]);
+      final provider = await loadedSourceManager();
+      final held = Completer<void>();
+      final release = Completer<void>();
+      final holding = db.transaction(() async {
+        held.complete();
+        await release.future;
+      });
+      await held.future;
+
+      Future<void> import() =>
+          SourceImportService(dao: dao)
+              .importSources([_source(3)..header = '新標頭', _source(4)]);
+      Future<void> drag() => provider.reorderSource(
+        ReorderMove(_url(3), previous: _url(0), next: _url(1)),
+      );
+      final both = importFirst ? [import(), drag()] : [drag(), import()];
+      release.complete();
+      await holding;
+      await Future.wait(both);
+
+      expect(await stored(), [0, 3, 1, 2, 4]);
+      expect((await dao.getByUrl(_url(3)))!.header, '新標頭');
+    });
+  }
+
+  test('開 App 整理順序時另一台剛好同步進來，照同步來的順序', () async {
+    await store([for (var i = 0; i < 4; i++) _source(i, order: 10)]);
+    // 在整理的交易外面做：另一台的同步是自己的一筆交易。
+    orderRead.then = Zone.current.bindCallback(
+      () => SourceSync().apply({
+        for (final (index, i) in [3, 0, 1, 2].indexed)
+          _url(i): SourceSync.recordOf(_source(i, order: index)),
+      }),
+    );
+    await dao.adjustSortNumbers();
+    await orderRead.running;
+    expect(await stored(), [3, 0, 1, 2]);
+  });
+
+  test('開 App 整理順序：重複的照原本先後改成連號，本來就好好的不動', () async {
+    Future<List<int>> orders() async => [
+      for (final source in await dao.getAllPart()) source.customOrder,
+    ];
+    await store([for (var i = 0; i < 4; i++) _source(i, order: i * 5 - 3)]);
+    await dao.adjustSortNumbers();
+    expect(await orders(), [-3, 2, 7, 12]);
+
+    await store([_source(4, order: 7), _source(5, order: 100000)]);
+    await dao.adjustSortNumbers();
+    expect(await stored(), [0, 1, 2, 4, 3, 5]);
+    expect(await orders(), [0, 1, 2, 3, 4, 5]);
   });
 }
