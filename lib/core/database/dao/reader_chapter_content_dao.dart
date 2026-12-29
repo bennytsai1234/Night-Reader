@@ -24,6 +24,16 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
   /// 可以直接加 NOT。
   static const String _readable =
       "(status = ? AND trim(coalesce(content, ''), ?) != '')";
+
+  /// 一次看很多章「已下載」時用的條件：已下載清單、缺哪幾章、章數與大小都
+  /// 照它，參數同 [_readable]。長度從標頭就讀得到，超過三千位元組的直接算有
+  /// 字，短的才讀出來看是不是空白（和標頭在同一頁，不多讀檔）。
+  ///
+  /// 和 [_readable] 只差在三千位元組以上、整章都是空白的：抓下來、匯入與還原
+  /// 都不收只有空白的，那只可能是舊版留下的，打開那一章時照樣重抓。
+  static const String _stored =
+      "(status = ? AND octet_length(content) > 0 "
+      "AND (octet_length(content) > 3000 OR trim(content, ?) != ''))";
   static final List<Object> _readableArgs = [
     ReaderChapterContentStatus.ready.code,
     _trimmedByDart,
@@ -212,11 +222,7 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
 
   /// 已下載好正文的章節網址。用網址而不是章節序號：目錄中間插入章節時
   /// 序號會位移，網址（也是 [contentKey] 的一部分）不會。空的、只有空白的不算
-  /// 已下載（[hasReadyContent]），書架自動下載才會補抓。
-  ///
-  /// 長度從標頭就讀得到，短的才讀出來看是不是空白（三千位元組以內和標頭在
-  /// 同一頁，不多讀檔）。抓下來與匯入時都擋掉只有空白的，更長的空白只可能是
-  /// 舊版留下的，打開那一章時照樣重抓。
+  /// 已下載（[_stored]），書架自動下載才會補抓。
   Future<Set<String>> getStoredChapterUrls({
     required String origin,
     required String bookUrl,
@@ -225,17 +231,12 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
       '''
           SELECT chapterUrl
           FROM reader_chapter_contents
-          WHERE origin = ?
-            AND bookUrl = ?
-            AND status = ?
-            AND octet_length(content) > 0
-            AND (octet_length(content) > 3000 OR trim(content, ?) != '')
+          WHERE origin = ? AND bookUrl = ? AND $_stored
           ''',
       variables: [
         Variable.withString(origin),
         Variable.withString(bookUrl),
-        Variable.withInt(ReaderChapterContentStatus.ready.code),
-        Variable.withString(_trimmedByDart),
+        for (final arg in _readableArgs) Variable(arg),
       ],
       readsFrom: {readerChapterContents},
     ).get();
@@ -270,33 +271,24 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
     };
   }
 
-  /// 已下載好正文的章節網址與正文的位元組數，全書進度照它算每章多長。
+  /// 已下載好正文的章節網址與正文的位元組數，全書進度照它算每章多長。算不算
+  /// 已下載和 [getStoredChapterUrls] 同一個條件（[_stored]）。
   /// `octet_length` 從資料列的標頭就讀得到長度，不用把正文讀出來：3000 章
   /// 約 10–25ms，`length` 要逐字數、約 200ms（2026-11-02 在電腦上量）。
-  ///
-  /// [displayableOnly] 只留有字可顯示的，同
-  /// [ReaderChapterContentEntry.hasDisplayContent]：空的、只有空白的不算。
-  /// 要讀出正文才知道，但只在資料庫的 isolate 裡讀，不傳回來。
   Future<Map<String, int>> getStoredContentBytes({
     required String origin,
     required String bookUrl,
-    bool displayableOnly = false,
   }) async {
     final rows = await customSelect(
       '''
           SELECT chapterUrl, octet_length(content) AS bytes
           FROM reader_chapter_contents
-          WHERE origin = ?
-            AND bookUrl = ?
-            AND status = ?
-            AND content IS NOT NULL
-            ${displayableOnly ? "AND trim(content, ?) != ''" : ''}
+          WHERE origin = ? AND bookUrl = ? AND $_stored
           ''',
       variables: [
         Variable.withString(origin),
         Variable.withString(bookUrl),
-        Variable.withInt(ReaderChapterContentStatus.ready.code),
-        if (displayableOnly) Variable.withString(_trimmedByDart),
+        for (final arg in _readableArgs) Variable(arg),
       ],
       readsFrom: {readerChapterContents},
     ).get();

@@ -40,16 +40,24 @@ void main() {
     expect(await dao.hasReadyContent(contentKey: '${blanks.length}'), isTrue);
   });
 
-  test('已下載清單不把長的正文讀出來，也不漏掉前後帶空白的長正文', () async {
-    await save(0, '${' ' * 4000}字');
-    await save(1, '字${'\n' * 4000}');
-    // 比一頁還長的空白只可能是舊版留下的：清單不讀它，打開那章照樣重抓。
-    await save(2, ' ' * 4000);
-    expect(
-      await dao.getStoredChapterUrls(origin: 's', bookUrl: 'b'),
-      containsAll(['c0', 'c1']),
-    );
-    expect(await dao.hasReadyContent(contentKey: '2'), isFalse);
+  test('清單與大小用同一個條件：超過 3000 位元組直接算已下載，單章看全文', () async {
+    const short = 0, long = 1, padded = 2, blankLines = 3;
+    await save(short, ' ' * 3000);
+    // 比三千位元組還長的空白只可能是舊版留下的：清單不讀它，打開那章照樣重抓。
+    await save(long, ' ' * 3001);
+    await save(padded, '${' ' * 4000}字');
+    await save(blankLines, '\n' * 40);
+    const listed = {'c$long', 'c$padded'};
+    expect(await dao.getStoredChapterUrls(origin: 's', bookUrl: 'b'), listed);
+    expect(await dao.getStoredContentBytes(origin: 's', bookUrl: 'b'), {
+      'c$long': 3001,
+      'c$padded': 4003,
+    });
+    for (final i in [short, long, blankLines]) {
+      expect(await dao.hasReadyContent(contentKey: '$i'), isFalse);
+      expect((await dao.getEntry(contentKey: '$i'))?.isReadable, isFalse);
+    }
+    expect(await dao.hasReadyContent(contentKey: '$padded'), isTrue);
   });
 
   test('前後夾著全形空白或零寬字但有字、只有圖片、只有標記的都算有內容', () async {
