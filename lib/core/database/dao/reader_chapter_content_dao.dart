@@ -19,6 +19,14 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
       '\t\n\v\f\r \u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005'
       '\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF';
 
+  /// 查詢裡「[table] 這一列的正文打開看得到字」的條件，給要和別的表一起問的
+  /// 查詢用，同 [ReaderChapterContentEntry.hasDisplayContent]：空的、只有空白
+  /// 的不算。長度從標頭就讀得到，短的才讀出來看是不是空白，不為了知道有沒有
+  /// 而讀整篇。
+  static String hasText(String table) =>
+      '(octet_length($table.content) > 0 AND (octet_length($table.content) > 3000 '
+      "OR trim($table.content, '$_trimmedByDart') != ''))";
+
   static String contentKey({
     required String origin,
     required String bookUrl,

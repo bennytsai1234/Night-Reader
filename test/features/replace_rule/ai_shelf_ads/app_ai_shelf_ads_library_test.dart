@@ -91,6 +91,37 @@ void main() {
     expect((await pick()).map((book) => book.name), ['可以抽']);
   });
 
+  test('只有空白的正文不算已下載：整本都是的不列，其他書只抽有字的章', () async {
+    final contents = getIt<ReaderChapterContentDao>();
+    Future<void> store(Book book, int index, String content) =>
+        contents.saveContent(
+          contentKey: ReaderChapterContentDao.contentKey(
+            origin: book.origin,
+            bookUrl: book.bookUrl,
+            chapterUrl: '${book.bookUrl}/$index',
+          ),
+          origin: book.origin,
+          bookUrl: book.bookUrl,
+          chapterUrl: '${book.bookUrl}/$index',
+          chapterIndex: index,
+          content: content,
+          updatedAt: 1,
+        );
+    final blank = await addBook('全是空白', stored: const {});
+    await store(blank, 0, '');
+    await store(blank, 1, ' \n\u3000\u00A0\uFEFF\t');
+    final library = AppAiShelfAdsLibrary();
+    expect((await library.shelf()).empty, AiShelfAdsEmpty.noContent);
+    expect(await pick([blank.bookUrl]), isEmpty);
+
+    final mixed = await addBook('有的有字', chapters: 4, stored: const {});
+    await store(mixed, 0, '\u3000\n');
+    await store(mixed, 1, '\u3000短');
+    await store(mixed, 2, '長' * 5000);
+    expect((await library.shelf()).books.map((book) => book.name), ['有的有字']);
+    expect((await pick()).single.chapters.map((c) => c.index), [1, 2]);
+  });
+
   test('各書源輪流挑，最多十二本；每本平均抽十章，沒存與鎖住的章不抽', () async {
     for (var i = 0; i < 14; i++) {
       await addBook('甲$i', readAt: 100 - i, chapters: 1, stored: const {0});

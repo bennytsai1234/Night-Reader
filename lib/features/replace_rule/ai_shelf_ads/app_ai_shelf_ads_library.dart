@@ -61,12 +61,13 @@ class AppAiShelfAdsLibrary implements AiShelfAdsLibrary {
   final Duration timeLimit;
   final int textLimit;
 
-  // 與 chapterIsDownloadable 一致。兩個查詢都用同一份條件，避免每本
+  // 章節的條件與 chapterIsDownloadable 一致。兩個查詢都用同一份條件，避免每本
   // 各取一份完整目錄及所有正文網址。真正讀正文前再核對一次。
-  static const _stored = '''
+  static final _stored =
+      '''
     FROM reader_chapter_contents AS r
     JOIN chapters AS c ON c.bookUrl = r.bookUrl AND c.url = r.chapterUrl
-    WHERE r.status = ? AND r.content IS NOT NULL AND r.content != ''
+    WHERE r.status = ? AND ${ReaderChapterContentDao.hasText('r')}
       AND c.url != '' AND NOT c.isVolume AND (NOT c.isVip OR c.isPay)
   ''';
 
