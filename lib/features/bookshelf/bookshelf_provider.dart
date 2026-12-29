@@ -157,8 +157,8 @@ class BookshelfProvider extends BookshelfProviderBase
   Future<void> loadBooksQuietly() => _runLoad(notify: false);
 
   Future<void> _runLoad({required bool notify}) {
-    _fullLoads++;
-    return _track(() => _load(notify: notify));
+    final ticket = ++_fullLoads;
+    return _track(() => _load(ticket, notify: notify));
   }
 
   /// [load] 做完之前都算還在讀（[loaded]）。
@@ -175,7 +175,7 @@ class BookshelfProvider extends BookshelfProviderBase
     }
   }
 
-  Future<void> _load({required bool notify}) async {
+  Future<void> _load(int ticket, {required bool notify}) async {
     // 書架上已經有書時，載入中不換回骨架，開始時通知只會讓整頁白白重建
     // 一次（書架檢查、下載完成都會重讀）；空書架或上次失敗時才要畫骨架。
     final showsLoading = books.isEmpty || loadErrorMessage != null;
@@ -187,15 +187,19 @@ class BookshelfProvider extends BookshelfProviderBase
     // ADR 0029）。書架檢查、下載完成都會重讀，多半只改了其中幾本。
     var listChanged = true;
     try {
+      // 書與分組一起交回。途中若有更新的一次重讀，連錯誤、骨架與通知都交給它。
+      final shelf = await bookDao.getInBookshelf();
+      if (ticket != _fullLoads) return;
+      final nextGroups = await readGroups();
+      if (ticket != _fullLoads) return;
       final previous = books;
       final previousGroups = groups;
-      books = await bookDao.getInBookshelf();
+      applyUnsavedOrder(shelf);
+      books = sortedBooks(shelf);
+      groups = nextGroups;
       for (final book in books) {
         _movedTo.remove(book.bookUrl);
       }
-      applyUnsavedOrder(books);
-      books = sortedBooks(books);
-      groups = await readGroups();
       // 分組被另一台還原、或匯入 Legado 備份後不見了：篩選回到全部。
       if (groupFilterId != null &&
           !groups.any((group) => group.groupId == groupFilterId)) {
@@ -207,13 +211,13 @@ class BookshelfProvider extends BookshelfProviderBase
           !_sameOrder(previous, books) ||
           !BookshelfLogicMixin.sameGroups(previousGroups, groups);
     } catch (error, stackTrace) {
+      if (ticket != _fullLoads) return;
       AppLog.e('載入書架失敗: $error', error: error, stackTrace: stackTrace);
       loadErrorMessage = '書架載入失敗，請重試';
-    } finally {
-      isLoading = false;
-      publishBooks();
-      if (notify && listChanged) notifyListeners();
     }
+    isLoading = false;
+    publishBooks();
+    if (notify && listChanged) notifyListeners();
   }
 
   /// 同樣幾本、同樣順序、每本還是同一類：類別決定篩選畫哪幾本與哪幾類能選
