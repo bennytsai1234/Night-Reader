@@ -289,32 +289,42 @@ void main() {
     expect(report.affectedCount, 1);
   });
 
-  test('stopped while checking again, only settled sources count and the '
-      'others keep the marks they had', () async {
-    final urls = await store(5);
-    final (:service, :started, mostAtOnceAgain: _) = serviceWith({
-      urls[0]: const [_TimedOut(), _TimedOut()],
-      urls[1]: const [_TimedOut(), _Stuck()],
-      urls[2]: const [_TimedOut(), _Stuck()],
-    });
-    final finished = <String>[];
-    final run = service.check(urls, onFinished: (url, _) => finished.add(url));
-    await waitUntil(() => started.length == 8);
-    await waitUntil(() => service.currentCount == 3);
-    service.cancel();
-    final report = await run;
+  test(
+    'stopped while checking again, it ends at once: the ones waiting never '
+    'start, only settled sources count, the others keep their marks',
+    () async {
+      final urls = await store(6);
+      final (:service, :started, mostAtOnceAgain: _) = serviceWith({
+        urls[0]: const [_TimedOut(), _TimedOut()],
+        urls[1]: const [_TimedOut(), _Stuck()],
+        urls[2]: const [_TimedOut(), _Stuck()],
+        urls[3]: const [_TimedOut(), _Healthy()],
+      });
+      final finished = <String>[];
+      final run = service.check(
+        urls,
+        onFinished: (url, _) => finished.add(url),
+      );
+      // 第二輪：0 定案，1、2 佔著兩個位置，3 還在排。
+      await waitUntil(() => started.length == 9 && service.currentCount == 3);
+      service.cancel();
+      final report = await run.timeout(const Duration(seconds: 2));
 
-    expect(report.plannedCount, 5);
-    expect(report.total, 3);
-    expect(service.currentCount, 3);
-    expect(finished.toSet(), {urls[0], urls[3], urls[4]});
-    expect(finished, hasLength(3));
-    expect((await dao.getByUrl(urls[1]))!.groupTags, isEmpty);
-    expect(
-      (await dao.getByUrl(urls[0]))!.hasGroupTag(timeoutSourceGroupTag),
-      isTrue,
-    );
-  });
+      expect(started, hasLength(9), reason: '排著的不再開始');
+      expect(report.plannedCount, 6);
+      expect(report.total, 3);
+      expect(service.currentCount, 3);
+      expect(finished.toSet(), {urls[0], urls[4], urls[5]});
+      expect(finished, hasLength(3));
+      for (final url in [urls[1], urls[2], urls[3]]) {
+        expect((await dao.getByUrl(url))!.groupTags, isEmpty);
+      }
+      expect(
+        (await dao.getByUrl(urls[0]))!.hasGroupTag(timeoutSourceGroupTag),
+        isTrue,
+      );
+    },
+  );
 
   test('a repair batch takes the second result: passed then is healthy, '
       'timed out again goes on to the site check', () async {
