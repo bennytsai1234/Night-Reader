@@ -4,6 +4,7 @@ import 'package:night_reader/core/models/book/chapter_alignment.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
+import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
 
 /// 匯出的一筆：書籤的那一句，或標註畫到的字；[note] 是標註的備忘。
@@ -127,10 +128,11 @@ String bookmarksAndHighlightsToMarkdown(
 
 /// 把書籤與標註寫成 Markdown 檔，從系統的分享選單存起來或傳出去。只有一本
 /// 書時檔名是書名，好幾本時是「夜讀」，後面都接「書籤與標註」。閱讀紀錄頁
-/// 用 [canShare] 在等檔案的途中取消已失效的匯出。
+/// 透過 [pendingUpdate] 等背景核對結束，用 [canShare] 取消已失效的匯出。
 Future<void> shareBookmarksAndHighlights(
   List<BookmarkHighlightExportBook> books, {
   bool Function()? canShare,
+  Future<void>? Function()? pendingUpdate,
 }) async {
   final kept = [
     for (final book in books)
@@ -138,30 +140,38 @@ Future<void> shareBookmarksAndHighlights(
   ];
   if (kept.isEmpty) return;
   final title = kept.length == 1 ? '${kept.single.bookName} 書籤與標註' : '夜讀書籤與標註';
-  final file = await AppStoragePaths.shareExportFile(
-    '${title.replaceAll(RegExp(r'[\\/:*?"<>|\s]+'), '_')}.md',
-  );
+  final root = await AppStoragePaths.shareExportDir(ensureExists: true);
   if (canShare?.call() == false) return;
-  // 離頁後可以馬上回來重按，舊的寫入不能蓋掉新匯出的同名檔。
-  final staging = await file.parent.createTemp('marks-');
+  // 每次都把自己的檔案交給分享。即使讀者重新匯出同一本書，已交出的內容也不變。
+  final folder = await root.createTemp('marks-');
+  var shared = false;
   try {
     if (canShare?.call() == false) return;
-    final writing = File('${staging.path}/marks.md');
-    await writing.writeAsString(bookmarksAndHighlightsToMarkdown(kept));
-    if (canShare?.call() == false) return;
-    await writing.rename(file.path);
+    final name = title.replaceAll(RegExp(r'[\\/:*?"<>|\s]+'), '_');
+    final file = File(p.join(folder.path, '$name.md'));
+    await file.writeAsString(bookmarksAndHighlightsToMarkdown(kept));
+    // 等待期間可能又有下一次更新。最後一次檢查和叫出分享之間不要再等。
+    while (canShare?.call() != false) {
+      final waiting = pendingUpdate?.call();
+      if (waiting == null) {
+        await SharePlus.instance.share(
+          ShareParams(
+            files: [XFile(file.path, mimeType: 'text/markdown')],
+            text: title,
+          ),
+        );
+        shared = true;
+        return;
+      }
+      await waiting;
+    }
   } finally {
-    try {
-      await staging.delete(recursive: true);
-    } on FileSystemException {
-      // 刪不掉就留給 TempFiles.sweep，不影響匯出的結果。
+    if (!shared) {
+      try {
+        await folder.delete(recursive: true);
+      } on FileSystemException {
+        // 清不掉的暫存和已交給分享的檔案都由 TempFiles.sweep 收尾。
+      }
     }
   }
-  if (canShare?.call() == false) return;
-  await SharePlus.instance.share(
-    ShareParams(
-      files: [XFile(file.path, mimeType: 'text/markdown')],
-      text: title,
-    ),
-  );
 }

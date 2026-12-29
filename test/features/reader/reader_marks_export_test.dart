@@ -1,0 +1,306 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/database/dao/bookmark_dao.dart';
+import 'package:night_reader/core/database/dao/highlight_dao.dart';
+import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/models/reading/bookmark.dart';
+import 'package:night_reader/core/models/reading/highlight.dart';
+import 'package:night_reader/features/reader/features/bookmark/reader_bookmarks.dart';
+import 'package:night_reader/features/reader/features/highlight/reader_highlights.dart';
+import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
+import 'package:night_reader/features/reader/session/reader_location.dart';
+import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+
+import '../../support/app_harness.dart';
+import '../../support/navigation_budget.dart';
+
+/// 只攔住這次點擊要的暫存位置，讓下一次匯出能先完成。
+class _HeldPath extends PathProviderPlatform {
+  final previous = PathProviderPlatform.instance;
+  final _path = Completer<String?>();
+  int requests = 0;
+
+  @override
+  Future<String?> getTemporaryPath() {
+    requests++;
+    return _path.future;
+  }
+
+  void release() => _path.complete(previous.getTemporaryPath());
+  void fail() => _path.completeError(const FileSystemException());
+}
+
+Future<_HeldPath> _holdExport(WidgetTester tester) async {
+  final held = _HeldPath();
+  PathProviderPlatform.instance = held;
+  try {
+    await tester.tap(find.byTooltip('匯出'));
+    await tester.pump(const Duration(milliseconds: 160));
+    expect(held.requests, 1);
+    return held;
+  } finally {
+    PathProviderPlatform.instance = held.previous;
+  }
+}
+
+Future<void> _openMarks(WidgetTester tester, String tab) async {
+  await showReaderMenu(tester);
+  await tester.tap(find.text('目錄'));
+  await rest(tester);
+  await tester.tap(find.text(tab));
+  await rest(tester);
+}
+
+void main() {
+  final shares = <({File file, String title, String text})>[];
+  final highlightText =
+      '# 夜雨聽書\n\n沈知秋\n\n## ${kChapterTitles[1]}\n\n'
+      '> 這本書的標註\n\n這本書的備忘\n';
+  final both = '$highlightText\n## ${kChapterTitles[2]}\n\n> 這本書的書籤\n';
+
+  void testExport(String name, WidgetTesterCallback run, {String tab = '書籤'}) {
+    testWidgets(name, (tester) async {
+      setUpPhone(tester);
+      await tester.runAsync(() async {
+        await setUpApp();
+        await seedLibrary();
+        await getIt<BookmarkDao>().upsertAll([
+          Bookmark(
+            id: 100,
+            bookName: '夜雨聽書',
+            bookAuthor: '沈知秋',
+            chapterIndex: 2,
+            chapterTitle: kChapterTitles[2],
+            excerpt: '這本書的書籤',
+          ),
+          Bookmark(
+            id: 200,
+            bookName: '孤帆',
+            bookAuthor: '作者',
+            excerpt: '另一本書的書籤',
+          ),
+        ]);
+        await getIt<HighlightDao>().upsertAll([
+          Highlight(
+            id: 300,
+            bookName: '夜雨聽書',
+            bookAuthor: '沈知秋',
+            chapterIndex: 1,
+            chapterTitle: kChapterTitles[1],
+            quote: '這本書的標註',
+            note: '這本書的備忘',
+          ),
+        ]);
+      });
+      shares.clear();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('dev.fluttercommunity.plus/share'),
+            (call) async {
+              final args = call.arguments as Map;
+              final file = File((args['paths'] as List).single as String);
+              shares.add((
+                file: file,
+                title: args['text'] as String,
+                text: file.readAsStringSync(),
+              ));
+              return 'dev.fluttercommunity.plus/share/unavailable';
+            },
+          );
+      await pumpApp(tester);
+      try {
+        await openReader(tester);
+        await rest(tester);
+        await _openMarks(tester, tab);
+        await run(tester);
+      } finally {
+        await tearDownApp(tester);
+      }
+    });
+  }
+
+  testExport('書籤與標註共用一次匯出，連按或另一本書更新不重送也不漏送', (tester) async {
+    final first = await _holdExport(tester);
+    await tester.tap(find.byTooltip('匯出'));
+    await tester.runAsync(() => getIt<BookmarkDao>().deleteByIds([200]));
+    await tester.tap(find.text('標註'));
+    await rest(tester);
+    await tester.tap(find.byTooltip('匯出'));
+    await rest(tester);
+    expect(shares, isEmpty);
+    first.release();
+    await rest(tester);
+    expect(shares.single.title, '夜雨聽書 書籤與標註');
+    expect(shares.single.file.path, endsWith('/夜雨聽書_書籤與標註.md'));
+    expect(shares.single.text, both);
+  });
+
+  testExport('準備匯出時滑掉書籤，重按只分享標註和備忘，舊檔晚到也不能覆蓋', (tester) async {
+    final first = await _holdExport(tester);
+    await tester.drag(find.text('這本書的書籤'), const Offset(-400, 0));
+    await rest(tester);
+    expect(find.text('這本書的書籤'), findsNothing);
+    final saved = await tester.runAsync(() => getIt<BookmarkDao>().getAll());
+    expect(saved!.map((b) => b.id), [200]);
+    await tester.tap(find.byTooltip('匯出'));
+    await rest(tester);
+    expect(shares.single.text, highlightText);
+    first.release();
+    await rest(tester);
+    expect(shares.single.file.readAsStringSync(), highlightText);
+  });
+
+  testExport('改備忘後可立即重按，舊要求報錯不提示也不解除這次的防重複', (tester) async {
+    final first = await _holdExport(tester);
+    final drawer = tester.widget<ReaderChaptersDrawer>(
+      find.byType(ReaderChaptersDrawer),
+    );
+    final highlights = drawer.highlights! as ReaderHighlights;
+    await tester.runAsync(
+      () => highlights.save(highlights.value.single.copyWith(note: '新備忘')),
+    );
+    await rest(tester);
+    expect(find.textContaining('新備忘'), findsOneWidget);
+    final second = await _holdExport(tester);
+    first.fail();
+    await rest(tester);
+    expect(find.textContaining('匯出失敗'), findsNothing);
+    await tester.tap(find.byTooltip('匯出'));
+    await rest(tester);
+    expect(shares, isEmpty);
+    second.release();
+    await rest(tester);
+    expect(shares.single.text, both.replaceFirst('這本書的備忘', '新備忘'));
+  }, tab: '標註');
+
+  testExport('準備時加入書籤，沒重按也不分享舊清單', (tester) async {
+    final first = await _holdExport(tester);
+    final drawer = tester.widget<ReaderChaptersDrawer>(
+      find.byType(ReaderChaptersDrawer),
+    );
+    final bookmarks = drawer.bookmarks! as ReaderBookmarks;
+    await tester.runAsync(
+      () => bookmarks.add(
+        location: const ReaderLocation(chapterIndex: 0, charOffset: 0),
+        chapterTitle: kChapterTitles.first,
+        excerpt: '新書籤',
+      ),
+    );
+    await rest(tester);
+    expect(find.text('新書籤'), findsOneWidget);
+    first.release();
+    await rest(tester);
+    expect(shares, isEmpty);
+    await tester.tap(find.byTooltip('匯出'));
+    await rest(tester);
+    expect(
+      shares.single.text,
+      stringContainsInOrder(['> 新書籤', '> 這本書的標註', '> 這本書的書籤']),
+    );
+  });
+
+  testExport('清空後只新增標註，留在書籤頁也能一次匯出新標註', (tester) async {
+    final drawer = tester.widget<ReaderChaptersDrawer>(
+      find.byType(ReaderChaptersDrawer),
+    );
+    final marks = drawer.bookmarks! as ReaderBookmarks;
+    final highlights = drawer.highlights! as ReaderHighlights;
+    final first = await _holdExport(tester);
+    await tester.runAsync(() => highlights.remove(highlights.value.single));
+    await rest(tester);
+    await tester.runAsync(() => marks.remove(marks.value.single));
+    await rest(tester);
+    expect(find.byTooltip('匯出'), findsNothing);
+    first.release();
+    await rest(tester);
+    expect(shares, isEmpty);
+    await tester.runAsync(
+      () => highlights.add(
+        location: const ReaderLocation(chapterIndex: 1, charOffset: 0),
+        chapterTitle: kChapterTitles[1],
+        quote: '新標註',
+      ),
+    );
+    await rest(tester);
+    expect(highlights.value.single.quote, '新標註');
+    expect(find.byTooltip('匯出'), findsOneWidget);
+    await tester.tap(find.byTooltip('匯出'));
+    await rest(tester);
+    expect(
+      shares.single.text,
+      '# 夜雨聽書\n\n沈知秋\n\n## ${kChapterTitles[1]}\n\n> 新標註\n',
+    );
+    await tester.runAsync(() => highlights.remove(highlights.value.single));
+    await rest(tester);
+    expect(find.byTooltip('匯出'), findsNothing);
+  });
+
+  testExport('切到別頁又回來可立即重按，前次晚到不影響新匯出', (tester) async {
+    final first = await _holdExport(tester);
+    final navigator = Navigator.of(
+      tester.element(find.byType(ReaderChaptersDrawer)),
+    );
+    unawaited(
+      navigator.push(
+        MaterialPageRoute<void>(builder: (_) => const Text('另一頁')),
+      ),
+    );
+    await rest(tester);
+    expect(find.text('另一頁'), findsOneWidget);
+    navigator.pop();
+    await rest(tester);
+    final second = await _holdExport(tester);
+    first.release();
+    await rest(tester);
+    expect(shares, isEmpty);
+    second.release();
+    await rest(tester);
+    expect(shares.single.text, both);
+  });
+
+  testExport('收起目錄再打開，舊要求失效，匯出失敗可提示並重試', (tester) async {
+    final first = await _holdExport(tester);
+    await tester.binding.handlePopRoute();
+    await rest(tester);
+    expect(find.byTooltip('匯出'), findsNothing);
+    await _openMarks(tester, '標註');
+    first.release();
+    await rest(tester);
+    expect(shares, isEmpty);
+    final next = await _holdExport(tester);
+    next.fail();
+    await rest(tester);
+    expect(find.text('匯出失敗：讀寫檔案失敗'), findsOneWidget);
+    await tester.tap(find.byTooltip('匯出'));
+    await rest(tester);
+    expect(shares.single.text, both);
+  });
+
+  testExport('書的身分或章名次序已換，舊匯出作廢，重按照新章序', (tester) async {
+    final runtime = readerRuntimeOf(tester);
+    final first = await _holdExport(tester);
+    final url = runtime.book.bookUrl;
+    runtime.book.bookUrl = 'https://other.test/book';
+    first.release();
+    await rest(tester);
+    expect(shares, isEmpty);
+    runtime.book.bookUrl = url;
+
+    final second = await _holdExport(tester);
+    runtime.chapterAt(1)!.title = kChapterTitles[2];
+    runtime.chapterAt(2)!.title = kChapterTitles[1];
+    second.release();
+    await rest(tester);
+    expect(shares, isEmpty);
+    await tester.tap(find.byTooltip('匯出'));
+    await rest(tester);
+    expect(
+      shares.single.text,
+      stringContainsInOrder(['> 這本書的書籤', '> 這本書的標註', '這本書的備忘']),
+    );
+  });
+}

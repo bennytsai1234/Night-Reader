@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:drift/drift.dart' show TableUpdateQuery;
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
@@ -89,14 +90,27 @@ class _MarksWatch {
   bool outdated = true;
   _ExportPhase export = _ExportPhase.idle;
   int exportId = 0;
+  Completer<void>? _checking;
+
+  Future<void>? pendingUpdate() {
+    if (!outdated && !reading && waiting.isEmpty) return null;
+    return (_checking ??= Completer<void>()).future;
+  }
+
+  void finishCheck() {
+    _checking?.complete();
+    _checking = null;
+  }
 
   // 取消後立刻可以再按。舊的檔案即使晚到，也不能接手或結束新的匯出。
   void cancelExport() {
     exportId++;
     export = _ExportPhase.idle;
+    finishCheck();
   }
 
   void stop() {
+    finishCheck();
     tocs.close();
     for (final subscription in subscriptions) {
       unawaited(subscription.cancel());
@@ -211,7 +225,7 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
   /// 目錄只讀一輪。還在等任一份資料時，匯出也留著一起等。
   Future<void> _update(_MarksWatch watch) async {
     // 統計只需要知道能不能匯出。用到清單或按了匯出再對目錄。
-    if (_visited.length == 1 && watch.export != _ExportPhase.waiting) return;
+    if (_visited.length == 1 && watch.export == _ExportPhase.idle) return;
     if (watch.reading || watch.waiting.isNotEmpty) return;
     watch.reading = true;
     try {
@@ -233,8 +247,11 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
         if (watch.outdated) continue;
         final marks = (items: items, highlights: highlights, tocs: tocs);
         if (_marks == _MarksPhase.loaded && _shown == marks) continue;
-        // 等目錄的匯出跟著新清單走，已經開始寫的檔案則是舊清單。
-        if (watch.export == _ExportPhase.sharing) watch.cancelExport();
+        // 另一部書的背景檢查也會通知。只在匯出內容或章序真的變了才取消舊檔。
+        if (watch.export == _ExportPhase.sharing &&
+            !_sameExport(_shown, marks)) {
+          watch.cancelExport();
+        }
         setState(() {
           _shown = marks;
           _marks = _MarksPhase.loaded;
@@ -246,6 +263,7 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
       return;
     } finally {
       watch.reading = false;
+      if (!watch.outdated && watch.waiting.isEmpty) watch.finishCheck();
     }
     if (!mounted || watch.export != _ExportPhase.waiting) return;
     final route = pageRouteOf(context);
@@ -253,8 +271,6 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
     bool canShare() =>
         _watch == watch &&
         watch.exportId == request &&
-        !watch.outdated &&
-        !watch.reading &&
         route?.isCurrent != false;
 
     watch.export = _ExportPhase.sharing;
@@ -263,6 +279,7 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
       await shareBookmarksAndHighlights(
         _exportBooks(_shown),
         canShare: canShare,
+        pendingUpdate: watch.pendingUpdate,
       );
     } catch (error) {
       final message = failureMessage('匯出', error);
@@ -441,6 +458,20 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
     if (watch == null || watch.export != _ExportPhase.idle) return;
     watch.export = _ExportPhase.waiting;
     unawaited(_update(watch));
+  }
+
+  bool _sameExport(_Marks before, _Marks after) {
+    final a = _exportBooks(before);
+    final b = _exportBooks(after);
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].bookName != b[i].bookName ||
+          a[i].bookAuthor != b[i].bookAuthor ||
+          !listEquals(a[i].items, b[i].items)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /// 所有書的書籤與標註匯出成一個檔：一本書一組，最近留過的書在上。
