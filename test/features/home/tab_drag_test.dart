@@ -389,6 +389,32 @@ void main() {
     expect(find.text('甲0'), findsOneWidget);
   });
 
+  testWidgets('放手後頁面還在滑就又按住：從當下接著走，仍只認這一根手指', (tester) async {
+    await pump(tester);
+    final (first, middle, last) = (
+      tab(tester, '一'),
+      tab(tester, '二'),
+      tab(tester, '三'),
+    );
+    var finger = await tester.startGesture(first);
+    await glide(tester, finger, first, middle, frames: 10);
+    await finger.up(timeStamp: _frame * seen.length);
+    await steps(tester, 3);
+    expect(page(tester), inExclusiveRange(0, 1));
+    finger = await tester.startGesture(middle);
+    await glide(tester, finger, middle, last, frames: 12);
+    final swipe = await tester.startGesture(const Offset(200, 300));
+    await swipe.moveBy(const Offset(40, 0));
+    await swipe.moveBy(const Offset(160, 0));
+    await steps(tester, 40);
+    expect(page(tester), closeTo(2, 1e-6));
+    await swipe.up();
+    await finger.up(timeStamp: _frame * seen.length);
+    await steps(tester, 40);
+    expect(selected(tester), 2);
+    expectSmooth(page: 0.12);
+  });
+
   testWidgets('放手後頁面還在滑就點別的分頁、按返回鍵，都到得了', (tester) async {
     await pump(tester);
     Future<void> flickToSecond() async {

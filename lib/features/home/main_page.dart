@@ -638,7 +638,15 @@ class _MainPageState extends State<MainPage>
       return;
     }
     if (_scene.outgoing != null || _follow != _Follow.none) return;
-    (_scrub ?? _startScrub())?.follow(lens);
+    _followLens(lens);
+  }
+
+  void _followLens(double lens) {
+    final scrub = _scrub ?? _startScrub();
+    if (scrub == null) return;
+    // 放手後頁面還在滑就又按住時，也要重新擋掉別根手指。
+    _scene.scrub(true);
+    scrub.follow(lens);
   }
 
   /// 拖著切換放手，停在 [index]。
@@ -648,9 +656,9 @@ class _MainPageState extends State<MainPage>
     if (scrub == null) {
       if (MediaQuery.disableAnimationsOf(context)) {
         _jumpToTab(index);
-      } else {
+      } else if (_scene.outgoing != null) {
         // 換頁還沒播完就放手：照點分頁接著換過去。
-        if (_scene.outgoing != null) _switchTo(index);
+        _switchTo(index);
       }
       return;
     }
@@ -684,7 +692,6 @@ class _MainPageState extends State<MainPage>
     );
     _scrub = scrub;
     _tabBarDirect.value = true;
-    _scene.scrub(true);
     position.beginActivity(scrub);
     return scrub;
   }
@@ -1120,7 +1127,7 @@ class _MainPageState extends State<MainPage>
     // 跟著手勢時暫停的回頂，換頁結束後補做。
     _scrollLeftTabsToTop();
     // 換頁途中就按住島了：頁面從這裡接上手指。
-    if (_lens case final lens?) _startScrub()?.follow(lens);
+    if (_lens case final lens?) _followLens(lens);
   }
 
   // ---------- 在其他分頁用 Android 手勢返回回書架 ----------
