@@ -27,6 +27,7 @@ final class AiMessage {
     this.reasoning = '',
     this.reasoningDetails = const [],
     this.responseItems = const [],
+    this.dropsThinking = false,
   });
 
   const AiMessage.system(String content) : this('system', content);
@@ -48,6 +49,7 @@ final class AiMessage {
         reasoning: reply.reasoning,
         reasoningDetails: reply.reasoningDetails,
         responseItems: reply.responseItems,
+        dropsThinking: reply.dropsThinking,
       );
 
   final String role;
@@ -57,6 +59,10 @@ final class AiMessage {
   final String reasoning;
   final List<Object?> reasoningDetails;
   final List<Object?> responseItems;
+
+  /// 這則回覆是請 Claude 丟掉對不上的思考才拿到的（[AiChatClient.complete]）：
+  /// 它在的這段對話之後每次送都要這樣請，跟著對話存檔與接續。
+  final bool dropsThinking;
 
   /// 拿掉只有原本那個服務認得的資料（[reasoningDetails]、[responseItems]、
   /// 工具呼叫的 [AiToolCall.extra]）：對話換給另一個服務接著問時用，話、
@@ -99,6 +105,7 @@ final class AiMessage {
       toolCallId: toolCallId,
       reasoning: hide(reasoning),
       reasoningDetails: reasoningDetails,
+      dropsThinking: dropsThinking,
       responseItems: [
         for (final item in responseItems)
           if (item case {
@@ -116,6 +123,38 @@ final class AiMessage {
         ? this
         : hidden;
   }
+
+  /// 拿掉 Claude 帶簽章的思考，其他照舊。對話改過以後，改的地方之後的思考
+  /// 都對不上（簽章認前面的每一個字），服務會拒收整段對話；別家服務的資料
+  /// 不受影響，不動。[from] 是和這一句改之前比：從第一個不同的區塊算起。
+  AiMessage withoutClaudeThinking({AiMessage? from}) {
+    final was = from?.responseItems ?? const [];
+    var same = 0;
+    while (same < was.length &&
+        jsonEncode(was[same]) == jsonEncode(responseItems[same])) {
+      same++;
+    }
+    final kept = [
+      for (final (i, item) in responseItems.indexed)
+        if (!(i >= same && _isClaudeThinking(item))) item,
+    ];
+    if (kept.length == responseItems.length) return this;
+    return AiMessage(
+      role,
+      content,
+      toolCalls: toolCalls,
+      toolCallId: toolCallId,
+      reasoning: reasoning,
+      reasoningDetails: reasoningDetails,
+      responseItems: kept,
+      dropsThinking: dropsThinking,
+    );
+  }
+
+  static bool _isClaudeThinking(Object? item) => switch (item) {
+    {'type': 'thinking' || 'redacted_thinking'} => true,
+    _ => false,
+  };
 
   /// 送給服務的樣子（OpenAI 的 `chat/completions`）。思考放在
   /// `reasoning_content`（DeepSeek 的欄位，OpenRouter、OpenCode Go 也認）。
@@ -225,6 +264,7 @@ final class AiReply {
     this.responseItems = const [],
     this.usage,
     this.firstData = Duration.zero,
+    this.dropsThinking = false,
   });
 
   final String content;
@@ -234,6 +274,9 @@ final class AiReply {
   final List<Object?> responseItems;
   final AiUsage? usage;
   final Duration firstData;
+
+  /// [AiMessage.dropsThinking]。
+  final bool dropsThinking;
 }
 
 /// AI 服務回了錯，或回的東西讀不懂；[message] 給使用者看。[retryable] 是
@@ -269,6 +312,12 @@ class AiRunaway extends AiServiceException {
     : super(retryable: true);
 
   final String tail;
+}
+
+/// Claude 拒收對話裡的思考：思考的簽章認它前面的每一個字，前面改過
+/// （接著做時換了偏好、遮掉後來才認出的秘密）就對不上。
+class _ThinkingMismatch extends AiServiceException {
+  const _ThinkingMismatch(super.message);
 }
 
 /// 送給服務的格式：OpenAI 相容的 `chat/completions`、OpenAI 官方的
@@ -308,6 +357,10 @@ class AiChatClient {
   final String? _conversationId;
   late final String _opencodeSession =
       'ses_${_conversationId ?? const Uuid().v4()}';
+
+  /// 這段對話要請 Claude 丟掉對不上的思考（[complete]）：服務不記得，每次
+  /// 都要請。
+  bool _dropsThinking = false;
 
   /// 這個服務網址用哪一種格式：OpenAI 官方走 `responses`；Anthropic 官方走
   /// Claude 原生的 `messages`（它的 OpenAI 相容層官方定位是測試用，不交回
@@ -416,12 +469,33 @@ class AiChatClient {
   /// 不送 `temperature`（用模型預設）與 `max_tokens`（OpenAI 的新模型只認
   /// `max_completion_tokens`，送錯會被拒）：輸出上限在這裡數收到的字。
   /// Claude 規定要送 `max_tokens`，只對它送（[anthropicMaxTokens]）。
+  ///
+  /// Claude 說對話裡的思考對不上時，請它丟掉對不上的，重送一次；這段對話
+  /// 之後都這樣送（[AiMessage.dropsThinking]）。其他的錯不重送。
   Future<AiReply> complete(
     List<AiMessage> messages, {
     List<AiTool> tools = const [],
     CancelToken? cancelToken,
     AiCallLimits? limits,
   }) async {
+    Future<AiReply> send() => _send(messages, tools, cancelToken, limits);
+    _dropsThinking =
+        _dropsThinking || messages.any((message) => message.dropsThinking);
+    if (_dropsThinking) return send();
+    try {
+      return await send();
+    } on _ThinkingMismatch {
+      _dropsThinking = true;
+      return send();
+    }
+  }
+
+  Future<AiReply> _send(
+    List<AiMessage> messages,
+    List<AiTool> tools,
+    CancelToken? cancelToken,
+    AiCallLimits? limits,
+  ) async {
     final bounds = limits ?? AiAgentKnobs.call;
     final guard = CancelToken();
     unawaited(
@@ -495,9 +569,9 @@ class AiChatClient {
           options: Options(
             headers: {
               ..._keyHeaders(wire),
-              if (wire == AiWire.messages &&
-                  anthropicFallbackModels.contains(service.model))
-                'anthropic-beta': 'server-side-fallback-2026-07-01',
+              if (wire == AiWire.messages)
+                if (_anthropicBetas case final betas when betas.isNotEmpty)
+                  'anthropic-beta': betas.join(','),
               // OpenCode Go 必須帶 session；一般額度也能用來維持路由與快取。
               // 僅對 OpenCode 官方推理端點送出，不影響其他相容服務。
               if (uri.host == 'opencode.ai' &&
@@ -555,8 +629,19 @@ class AiChatClient {
       }
       if (stopped case final reason?) throw reason;
       if (status < 200 || status >= 300) {
+        final data = _json(bytes);
+        final failure = _failure(status, data, service.apiKey);
+        if (wire == AiWire.messages && status == 400) {
+          // 官方說這個錯只能認這句話，其他的字會改。
+          if (data case {'error': {'message': final String message}}
+              when message.contains(
+                'The block is bound to a different conversation',
+              )) {
+            throw _ThinkingMismatch(failure);
+          }
+        }
         throw AiServiceException(
-          _failure(status, _json(bytes), service.apiKey),
+          failure,
           retryable: status == 408 || status == 429 || status >= 500,
         );
       }
@@ -594,6 +679,7 @@ class AiChatClient {
         responseItems: reader.responseItems,
         usage: reader.usage,
         firstData: firstData ?? watch.elapsed,
+        dropsThinking: _dropsThinking,
       );
     } on DioException catch (error) {
       if (stopped case final reason?) throw reason;
@@ -672,6 +758,12 @@ class AiChatClient {
     'claude-sonnet-5-5',
   };
 
+  List<String> get _anthropicBetas => [
+    if (anthropicFallbackModels.contains(service.model))
+      'server-side-fallback-2026-07-01',
+    if (_dropsThinking) 'thinking-binding-controls-2026-08-01',
+  ];
+
   /// Claude `messages` 的請求：每輪送整段對話；思考開摘要（不開的話長思考
   /// 一個字都不出，會被當成卡住整段重送），帶簽章的思考區塊原樣送回；整段
   /// 對話打快取，多輪的開頭不重算。思考程度送 `output_config.effort`。
@@ -696,7 +788,12 @@ class AiChatClient {
                   : tool.parameters,
             },
         ],
-      'thinking': const {'type': 'adaptive', 'display': 'summarized'},
+      'thinking': {
+        'type': 'adaptive',
+        'display': 'summarized',
+        if (_dropsThinking)
+          'block_binding': const {'prefix_mismatch_behavior': 'drop_block'},
+      },
       if (service.effort.isNotEmpty)
         'output_config': {'effort': service.effort},
       'cache_control': const {'type': 'ephemeral'},

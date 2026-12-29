@@ -206,11 +206,27 @@ Map<String, V> _hideInMap<V>(Map<String, V> map, Set<String> secrets) => {
         : value,
 };
 
-/// 重送的舊對話遮掉 [secrets]：當時還沒認出來、所以留著的也算。
+/// 重送的舊對話遮掉 [secrets]：當時還沒認出來、所以留著的也算。改到的地方
+/// 之後，Claude 的思考拿掉（[AiMessage.withoutClaudeThinking]）。
 List<AiMessage> hideSecretsInMessages(
   List<AiMessage> messages,
   Set<String> secrets,
-) => [for (final message in messages) message.hiding(secrets)];
+) {
+  var changed = false;
+  final result = <AiMessage>[];
+  for (final message in messages) {
+    final hidden = message.hiding(secrets);
+    if (changed) {
+      result.add(hidden.withoutClaudeThinking());
+    } else {
+      changed = !identical(hidden, message);
+      result.add(
+        changed ? hidden.withoutClaudeThinking(from: message) : message,
+      );
+    }
+  }
+  return result;
+}
 
 /// 存檔用的一句對話：和送給服務的樣子（[AiMessage.toJson]）分開，原樣存
 /// 每個欄位（送出時空白的內容會變成 null，讀回來就不一樣了）。
@@ -221,6 +237,7 @@ Map<String, Object?> agentMessageToJson(AiMessage message) => {
   if (message.reasoningDetails.isNotEmpty)
     'reasoningDetails': message.reasoningDetails,
   if (message.responseItems.isNotEmpty) 'responseItems': message.responseItems,
+  if (message.dropsThinking) 'dropsThinking': true,
   'toolCallId': ?message.toolCallId,
   if (message.toolCalls.isNotEmpty)
     'toolCalls': [
@@ -251,6 +268,7 @@ AiMessage agentMessageFromJson(Object? json) {
         final List<Object?> items => items,
         _ => const [],
       },
+      dropsThinking: json['dropsThinking'] == true,
       toolCallId: switch (json['toolCallId']) {
         final String id => id,
         _ => null,

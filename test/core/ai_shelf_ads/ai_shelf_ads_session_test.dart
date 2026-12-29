@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/ai_repair/agent_loop.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_log.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
@@ -12,6 +13,7 @@ import 'package:night_reader/core/ai_shelf_ads/ai_shelf_ads_session.dart';
 import 'package:night_reader/core/background_work/work_phase.dart';
 
 import '../../support/ai_shelf_ads_fakes.dart';
+import '../../support/fake_claude.dart';
 
 void main() {
   late Directory logs;
@@ -282,6 +284,36 @@ void main() {
     expect(data['平常偏好（與讀者的要求衝突時，照讀者的要求）'], '改過的偏好');
     expect(sent.single[1].content, isNot(contains('暫停前的偏好')));
     expect(sent.single.last.content, contains('請依試套結果修正'));
+    expect(next.candidates.single.suggestion.isClean, isTrue);
+  });
+
+  test('暫停後換偏好再繼續，Claude 不再一直拒收先前的對話', () async {
+    final claude = FakeClaude([
+      claudeCall('a', aiShelfAdsSubmit, {
+        'rules': [adsWideRule],
+      }),
+      claudeError(529, 'overloaded_error', 'busy'),
+    ]);
+    AgentAsk ask() {
+      final client = claude.client();
+      return (messages, token) => client.complete(messages, cancelToken: token);
+    }
+
+    String? saved;
+    final session = sessionOf(ask(), preference: '暫停前的偏好')
+      ..onCheckpoint = (text) => saved = text;
+    await session.start();
+    expect(session.phase, WorkPhase.paused);
+
+    claude.replies.add(
+      claudeCall('b', aiShelfAdsSubmit, {
+        'rules': [adsNoticeRule],
+      }),
+    );
+    final next = restore(saved!, ask(), preference: '改過的偏好');
+    await next.start();
+    expect(claude.statuses, [200, 529, 400, 200]);
+    expect(claude.drops(3), isTrue);
     expect(next.candidates.single.suggestion.isClean, isTrue);
   });
 

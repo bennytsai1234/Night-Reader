@@ -370,6 +370,7 @@ class AiShelfAdsSession extends ChangeNotifier {
       reasoning: reply.reasoning,
       reasoningDetails: reply.reasoningDetails,
       responseItems: reply.responseItems,
+      dropsThinking: reply.dropsThinking,
     );
   }
 
