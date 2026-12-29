@@ -904,6 +904,41 @@ void main() {
       expect(queued.firstWhere((t) => t.bookUrl == book.bookUrl).totalCount, 2);
     });
 
+    test('漫畫還沒有目錄時照樣排，書的資料夾讀不到也一樣', () async {
+      const comicOrigin = 'https://comic.example';
+      await GetIt.instance<BookSourceDao>().upsert(
+        BookSource.fromJson({
+          'bookSourceName': '漫',
+          'bookSourceUrl': comicOrigin,
+          'bookSourceType': 2,
+        }),
+      );
+      final book = Book(
+        bookUrl: '$comicOrigin/book/no-toc',
+        origin: comicOrigin,
+        name: '漫畫',
+        type: 2,
+        isInBookshelf: true,
+      );
+      await GetIt.instance<BookDao>().upsert(book);
+      final folder = Directory(await BookChapterFiles.dirFor(book))
+        ..createSync(recursive: true);
+      final service = DownloadService()..isDownloading = true;
+      addTearDown(() async {
+        Process.runSync('chmod', ['700', folder.path]);
+        service.isDownloading = false;
+        await service.removeTask(book.bookUrl);
+      });
+      expect(Process.runSync('chmod', ['000', folder.path]).exitCode, 0);
+
+      await service.keepShelfBookDownloaded(book.bookUrl);
+
+      expect(
+        service.tasks.singleWhere((t) => t.bookUrl == book.bookUrl).totalCount,
+        0,
+      );
+    }, skip: Platform.isWindows ? '用檔案權限讓資料夾讀不到' : null);
+
     test('leaves a book that is not on the shelf alone', () async {
       final book = await seed('book/off-shelf', inShelf: false);
 

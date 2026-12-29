@@ -109,7 +109,9 @@ dependencies:
 
   # === Intl (date formatting, etc.) ===
   intl: ^0.20.3
-  fast_gbk: ^1.0.0
+  # 自行維護（源自 1.0.0），見 third_party/fast_gbk/PATCHES.md。
+  fast_gbk:
+    path: third_party/fast_gbk
   archive: ^4.3.0
   webview_flutter_wkwebview: ^3.27.0
   webview_flutter_android: ^4.14.1
@@ -154,6 +156,8 @@ dev_dependencies:
   vm_service: ^15.3.0
 
 # Adaptive launcher icon：深棕 #1A1612 底板 + 品牌圖前景，消除桌面/開啟動畫白板。
+# android/ 裡放的是產生後再轉成無損 WebP 的檔；重新產生時，把新的 PNG 轉好再刪掉 PNG，
+# 同名的兩種格式並存時建置會失敗。
 flutter_launcher_icons:
   android: "ic_launcher"
   ios: true

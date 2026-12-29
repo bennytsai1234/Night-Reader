@@ -573,6 +573,47 @@ void main() {
     semantics.dispose();
   });
 
+  testWidgets('系統重報一樣的電量時畫面不重畫，數字或充電變了才畫', (tester) async {
+    late MockStreamHandlerEventSink sink;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const channel = EventChannel('night_reader/battery');
+    messenger.setMockStreamHandler(
+      channel,
+      MockStreamHandler.inline(
+        onListen: (_, events) {
+          sink = events;
+        },
+      ),
+    );
+    addTearDown(() => messenger.setMockStreamHandler(channel, null));
+    await pumpShell(
+      tester,
+      headerInfo: const ReaderInfoSlots(
+        left: ReaderInfoItem.none,
+        right: ReaderInfoItem.battery,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 回報之後需不需要多畫一幀。
+    Future<bool> redraws(int percent, {bool charging = false}) async {
+      sink.success({'percent': percent, 'charging': charging});
+      await tester.idle();
+      final scheduled = tester.binding.hasScheduledFrame;
+      await tester.pump();
+      return scheduled;
+    }
+
+    await redraws(80);
+    expect(find.text('80%'), findsOneWidget);
+    expect(await redraws(80), isFalse);
+    expect(await redraws(79), isTrue);
+    expect(find.text('79%'), findsOneWidget);
+    expect(await redraws(79, charging: true), isTrue);
+    expect(await redraws(79, charging: true), isFalse);
+  });
+
   testWidgets('a chapter change updates the chapter titles and the prev/next '
       'buttons without rebuilding the frame or the menus', (tester) async {
     final chapter = ValueNotifier(0);

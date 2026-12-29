@@ -62,11 +62,12 @@ class _Sites extends BookSourceService with ChapterListSites {
 class _Books extends BookDao {
   _Books(super.db);
 
-  Future<List<Book>> Function()? shelf;
+  Future<List<({String bookUrl, String origin, String name})>> Function()?
+  shelf;
 
   @override
-  Future<List<Book>> getInBookshelf() =>
-      shelf?.call() ?? super.getInBookshelf();
+  Future<List<({String bookUrl, String origin, String name})>>
+  getBookshelfKeys() => shelf?.call() ?? super.getBookshelfKeys();
 }
 
 void main() {
@@ -163,7 +164,8 @@ void main() {
   test('被新一輪取代的搜尋晚讀完書架，不蓋掉新一輪的', () async {
     final provider = await search();
     addTearDown(provider.dispose);
-    final stale = Completer<List<Book>>();
+    final stale =
+        Completer<List<({String bookUrl, String origin, String name})>>();
     books.shelf = () => stale.future;
     final first = provider.startSearch();
     await pumpEventQueue();
