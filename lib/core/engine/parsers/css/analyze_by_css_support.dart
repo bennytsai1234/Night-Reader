@@ -317,8 +317,9 @@ bool _matchesCompoundSelector(Element element, String compound) {
     }
   }
   if (parsed.wholeText.isNotEmpty &&
-      !parsed.wholeText.matches(jsoupWholeText(element)))
+      !parsed.wholeText.matches(jsoupWholeText(element))) {
     return false;
+  }
   if (parsed.wholeOwnText.isNotEmpty &&
       !parsed.wholeOwnText.matches(jsoupWholeText(element, ownOnly: true))) {
     return false;
@@ -392,8 +393,9 @@ bool? _matchesSimpleBaseSelectorDirectly(Element element, String selector) {
     final nesting = _SelectorNesting();
     for (var i = 0; i < selector.length; i++) {
       if (nesting.takes(selector, i) || !nesting.isTopLevel) continue;
-      if (':>+~,'.contains(selector[i]) || _isWhitespace(selector[i]))
+      if (':>+~,'.contains(selector[i]) || _isWhitespace(selector[i])) {
         return null;
+      }
     }
     // 中文類別、*、[href] 等剩下的條件另外比，屬性相等仍照 Jsoup
     // 忽略大小寫。只有確實拿掉了條件才繼續。
@@ -841,8 +843,9 @@ _extractExactAttributeSelectors(String selector) {
     if (match == null) return null;
     final name = match.group(1)!.trim().toLowerCase();
     final rawValue = match.group(2)!.trim();
-    if (rawValue.isEmpty || _looksLikeRegexAttributeValue(rawValue))
+    if (rawValue.isEmpty || _looksLikeRegexAttributeValue(rawValue)) {
       return null;
+    }
     final value = _unwrapCssAttributeValue(rawValue);
     attributeSelectors.add(_AttributeExactSelector(name: name, value: value));
     return '';
