@@ -1196,13 +1196,13 @@ class _BookshelfPageState extends State<BookshelfPage>
           : const DragReorderLook.card(
               inset: EdgeInsets.only(bottom: AppSpacing.sm),
             ),
-      builder: (ids) => ListView.builder(
+      builder: (keys) => ListView.builder(
         padding: padding,
         itemCount: books.length,
         // 每張書卡外面的 BookshelfMotionItem 已經自成一個繪製層，清單不再
         // 多包一層：少一層要合成，開 App 建清單那一格也少建一些。
         addRepaintBoundaries: false,
-        findChildIndexCallback: DragReorder.indexFinder(ids),
+        findChildIndexCallback: DragReorder.indexFinder(keys),
         itemBuilder: (context, index) => _buildListCard(
           provider,
           books[index],
@@ -1220,16 +1220,15 @@ class _BookshelfPageState extends State<BookshelfPage>
     List<Book> books, {
     required DragReorderLook look,
     DragReorderGrid? grid,
-    required Widget Function(List<Object> ids) builder,
+    required Widget Function(List<String> keys) builder,
   }) {
-    final ids = books.map(provider.bookDragId).toList();
     return DragReorder(
-      ids: ids,
+      ids: books.map(provider.bookDragId).toList(),
       holdToDrag: !_isMultiSelect,
       look: look,
       grid: grid,
       onReorder: (move) => _moveBook(provider, move),
-      child: builder(ids),
+      child: builder([for (final book in books) book.bookUrl]),
     );
   }
 
@@ -1402,7 +1401,9 @@ class _BookshelfPageState extends State<BookshelfPage>
     // 建一塊時（[CoverReveal.paced]）建清單那一格每一列只建佔位，跟書卡一起
     // 輪到時才建。
     return CoverRevealSlot(
-      key: ValueKey(provider.bookDragId(shown)),
+      // 同網址換書源時留著這張書卡，舊封面才畫得到新的好為止；拖動認的是
+      // [DragReorderItem.id]。
+      key: ValueKey(shown.bookUrl),
       placeholder: SizedBox(
         height:
             BookshelfListCard.coverHeight +
@@ -1464,7 +1465,7 @@ class _BookshelfPageState extends State<BookshelfPage>
         ),
         radius: AppRadius.cardXs,
       ),
-      builder: (ids) => GridView.builder(
+      builder: (keys) => GridView.builder(
         padding: side.copyWith(top: topInset, bottom: bottomInset),
         // 每格外面的 BookshelfMotionItem 已經自成一個繪製層，不再多包一層；
         // 格狀書卡沒有要捲出畫面也留著的狀態（按壓回饋是 PressScale，不是
@@ -1478,7 +1479,7 @@ class _BookshelfPageState extends State<BookshelfPage>
           mainAxisSpacing: AppSpacing.md,
         ),
         itemCount: books.length,
-        findChildIndexCallback: DragReorder.indexFinder(ids),
+        findChildIndexCallback: DragReorder.indexFinder(keys),
         itemBuilder: (context, index) => _buildGridCard(provider, books[index]),
       ),
     );
@@ -1515,7 +1516,7 @@ class _BookshelfPageState extends State<BookshelfPage>
     // 建一塊時（[CoverReveal.paced]）建清單那一格每一格只建佔位，跟書卡一
     // 起輪到時才建。
     return CoverRevealSlot(
-      key: ValueKey(provider.bookDragId(shown)),
+      key: ValueKey(shown.bookUrl),
       child: _draggableBook(provider, shown, card, grid: true),
     );
   }
