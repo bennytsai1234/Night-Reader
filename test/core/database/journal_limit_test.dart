@@ -10,7 +10,7 @@ import '../../support/temp_roots.dart';
 
 /// 還原大備份後，資料庫的日誌檔不一直佔著和正文一樣大的空間。
 void main() {
-  const limit = 8 * 1024 * 1024;
+  const limit = 32 * 1024 * 1024;
 
   test('舊的資料庫重開也套用，大筆寫入完成、沒有人在讀之後縮回上限', () async {
     final path = p.join((await tempFolder()).path, 'app.db');
@@ -41,7 +41,7 @@ void main() {
     await app.customStatement('CREATE TABLE pad (data BLOB)');
     await source.customStatement('BEGIN');
     await source.customSelect('SELECT count(*) FROM pad').get();
-    await app.customStatement('INSERT INTO pad VALUES (zeroblob(16777216))');
+    await app.customStatement('INSERT INTO pad VALUES (zeroblob(50331648))');
     await app.customStatement('INSERT INTO pad VALUES (NULL)');
     expect(await wal.length(), greaterThan(limit), reason: '還有人在讀，不能縮');
 
@@ -55,6 +55,6 @@ void main() {
           'SELECT count(*) AS n, max(length(data)) AS size FROM pad',
         )
         .getSingle();
-    expect(rows.data, {'n': 4, 'size': 16777216});
+    expect(rows.data, {'n': 4, 'size': 50331648});
   });
 }
