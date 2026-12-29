@@ -423,6 +423,7 @@ class _RunProgress {
   Future<void> _write() {
     _timer = null;
     return _writing = _save().catchError((Object error) {
+      AppLog.w('下載進度沒存進去: $error');
       this.error ??= error;
     });
   }

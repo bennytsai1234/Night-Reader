@@ -194,8 +194,8 @@ class DownloadDao extends DatabaseAccessor<AppDatabase>
     int? errorCount,
     int? totalCount,
     DownloadTask? failureOf,
-  }) {
-    return (update(
+  }) async {
+    await (update(
       downloadTasks,
     )..where((t) => t.bookUrl.equals(bookUrl))).write(
       DownloadTasksCompanion(

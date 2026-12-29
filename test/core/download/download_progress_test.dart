@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/download/download_service.dart';
@@ -138,6 +139,80 @@ void main() {
     await run;
     expect(task.successCount, 2);
     expect(await stored(), (task.status, 2, 2));
+  });
+
+  test('暫停全部：資料庫正忙時等進度存好才完成，慢的那章不等', () async {
+    await start('busy');
+    final held = Completer<void>();
+    final release = Completer<void>();
+    final holding = db.transaction(() async {
+      held.complete();
+      await release.future;
+    });
+    await held.future;
+    var saved = false;
+    final pausing = service.togglePause().then((_) => saved = true);
+    expect(service.isPaused, isTrue, reason: '馬上停住');
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(saved, isFalse, reason: '進度還沒存進去');
+    release.complete();
+    await holding;
+    await pausing;
+    expect(service.activeTaskUrls, isNotEmpty, reason: '慢的那章還沒回來');
+    expect(await afterRestart(), (DownloadTask.statusDownloading, 1, 2));
+  });
+
+  test('暫停全部：進度寫不進去時回報失敗、照樣停著，重試只補存', () async {
+    await start('reject');
+    await db.customStatement('''
+      CREATE TRIGGER reject_pause BEFORE UPDATE OF successCount
+      ON download_tasks BEGIN SELECT RAISE(ABORT, 'blocked'); END
+    ''');
+    await expectLater(service.togglePause(), throwsA(isA<Exception>()));
+    expect(service.isPaused, isTrue);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getBool(PreferKey.downloadsPausedAll), isTrue);
+    expect((await stored())!.$2, 0);
+
+    // 慢的那章這時回來，這一輪收尾也寫不進去；重試仍要補到最新的數字。
+    site.gate.complete();
+    await run;
+    expect((await stored())!.$2, 0);
+    await db.customStatement('DROP TRIGGER reject_pause');
+    await service.savePausedAll();
+    expect(service.isPaused, isTrue, reason: '重試不切換開關');
+    expect((await afterRestart())!.$2, 2);
+  });
+
+  test('暫停全部沒存好、任務已刪掉重排，重試不寫到新任務', () async {
+    await start('replaced');
+    await db.customStatement('''
+      CREATE TRIGGER reject_pause BEFORE UPDATE OF successCount
+      ON download_tasks BEGIN SELECT RAISE(ABORT, 'blocked'); END
+    ''');
+    await expectLater(service.togglePause(), throwsA(isA<Exception>()));
+    await db.customStatement('DROP TRIGGER reject_pause');
+    await service.removeTask(task.bookUrl);
+    final fresh = DownloadTask(
+      bookUrl: task.bookUrl,
+      bookName: task.bookName,
+      status: DownloadTask.statusPaused,
+      totalCount: 5,
+    );
+    await db.downloadDao.upsert(fresh);
+    service.tasks.add(fresh);
+    await service.savePausedAll();
+    expect(await stored(), (DownloadTask.statusPaused, 0, 5));
+  });
+
+  test('暫停全部後馬上繼續：設定停在繼續，兩章都抓完', () async {
+    await start('quick');
+    await Future.wait([service.togglePause(), service.togglePause()]);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getBool(PreferKey.downloadsPausedAll), isFalse);
+    site.gate.complete();
+    await waitUntil(() => task.isCompleted && !service.isScheduling);
+    expect(await stored(), (DownloadTask.statusCompleted, 2, 2));
   });
 
   test('斷線停下時，章數和排隊一起存', () async {
