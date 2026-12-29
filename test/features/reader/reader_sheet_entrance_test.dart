@@ -27,11 +27,11 @@ import '../../support/skeleton_match.dart';
 import '../../support/screenshot.dart';
 import '../../support/sheet_edges.dart';
 
-/// 閱讀器的四個面板（外觀與排版、進階、朗讀、替換規則）滑入時先只畫骨架，滑到位
+/// 閱讀器內容重的三個面板（外觀與排版、朗讀、替換規則）滑入時先只畫骨架，滑到位
 /// 才在骨架底下逐列建立內容（ADR 0029）。骨架照真的內容的高度畫：從滑入
 /// 第一幀到換成內容，面板的高度一格都不變。
 ///
-/// 畫面比手機高（393×1200），四個面板都放得下、不會頂到最大高度，高度
+/// 畫面比手機高（393×1200），三個面板都放得下、不會頂到最大高度，高度
 /// 不對時面板真的會長高或縮短。
 void main() {
   const screen = Size(393, 1200);
@@ -95,7 +95,6 @@ void main() {
     final heavy = switch (label) {
       '排版' => find.byType(NumberStepperRow),
       '朗讀' => find.byType(GlassSegmented<SleepTimerOption>),
-      '進階' => find.widgetWithText(GroupedRow, '換源'),
       _ => find.byType(TextField),
     };
     await tester.tap(
@@ -169,9 +168,9 @@ void main() {
   }
 
   for (final brightness in [Brightness.dark, Brightness.light]) {
-    testWidgets('四種面板滑入第一幀只畫骨架，換成內容前後高度不變（$brightness）', (tester) async {
+    testWidgets('三種面板滑入第一幀只畫骨架，換成內容前後高度不變（$brightness）', (tester) async {
       await openReaderOn(tester, brightness: brightness);
-      for (final label in ['排版', '進階', '朗讀', '替換規則']) {
+      for (final label in ['排版', '朗讀', '替換規則']) {
         await expectSteadyEntrance(tester, label);
 
         // 骨架墊的底色就是面板本身的底色，關閉鈕維持原樣。
@@ -244,9 +243,9 @@ void main() {
   // 放大字級時標題會換行（2 倍時「本書套用替換規則」排成兩行），步進列與
   // 組標題也跟著變高；骨架照字與可用寬度真的排。
   for (final scale in [1.3, 2.0]) {
-    testWidgets('系統字級 $scale 倍時四種面板換成內容前後高度不變', (tester) async {
+    testWidgets('系統字級 $scale 倍時三種面板換成內容前後高度不變', (tester) async {
       await openReaderOn(tester, textScale: scale);
-      for (final label in ['排版', '進階', '朗讀', '替換規則']) {
+      for (final label in ['排版', '朗讀', '替換規則']) {
         await expectSteadyEntrance(tester, label);
         await closePanel(tester);
       }

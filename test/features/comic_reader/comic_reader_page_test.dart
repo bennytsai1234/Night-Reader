@@ -96,14 +96,6 @@ void main() {
     }
   }
 
-  /// 打開「更多」，等到面板裡的列點得到：滑到位後一格建一列，都建好才換掉
-  /// 骨架（ADR 0029），比一輪 [settle] 的格數多。
-  Future<void> openMore(WidgetTester tester) async {
-    await tester.tap(find.byTooltip('更多').hitTestable());
-    await settle(tester);
-    await settle(tester);
-  }
-
   Future<void> open(
     WidgetTester tester, {
     Brightness brightness = Brightness.light,
@@ -479,7 +471,8 @@ void main() {
       await open(tester);
       await tester.tapAt(const Offset(200, 400));
       await settle(tester);
-      await openMore(tester);
+      await tester.tap(find.byTooltip('更多').hitTestable());
+      await settle(tester);
       final visible = tester
           .widget<ReaderTopMenu>(find.byType(ReaderTopMenu))
           .controlsVisible;
@@ -500,7 +493,8 @@ void main() {
     await open(tester);
     await tester.tapAt(const Offset(200, 400));
     await settle(tester);
-    await openMore(tester);
+    await tester.tap(find.byTooltip('更多').hitTestable());
+    await settle(tester);
     await tester.tap(find.text('書籍詳情'));
     await settle(tester);
     Navigator.of(tester.element(find.byType(BookDetailPage)))

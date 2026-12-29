@@ -117,6 +117,9 @@ class ReaderMenuSheet {
         gone ??= ModalRoute.of(context)?.completed;
         return ReaderSheetScaffold(
           title: title,
+          // 只有十來列固定的操作，第一格就畫得完；和其他列操作的面板一樣，
+          // 一打開就有字。
+          skeletonEntrance: false,
           children: [
             for (final actions in groups)
               AppSheetAction.section(context, actions),
@@ -130,13 +133,14 @@ class ReaderMenuSheet {
 }
 
 /// 閱讀器設定面板的版面：和 App 其他底部面板同一個（[AppBottomSheet]），
-/// 滑入時先畫骨架；配色取自 [ReaderMenuSheet] 套上的選單主題。
+/// 內容重的滑入時先畫骨架；配色取自 [ReaderMenuSheet] 套上的選單主題。
 class ReaderSheetScaffold extends StatelessWidget {
   const ReaderSheetScaffold({
     super.key,
     required this.title,
     required this.children,
     this.maxHeightFactor = 0.9,
+    this.skeletonEntrance = true,
   });
 
   final String title;
@@ -145,11 +149,14 @@ class ReaderSheetScaffold extends StatelessWidget {
   /// 面板最大高度佔螢幕高度的比例；需要同時看到正文的面板使用較小值。
   final double maxHeightFactor;
 
+  /// 見 [AppBottomSheet.skeletonEntrance]。
+  final bool skeletonEntrance;
+
   @override
   Widget build(BuildContext context) => AppBottomSheet(
     title: title,
     maxHeightFactor: maxHeightFactor,
-    skeletonEntrance: true,
+    skeletonEntrance: skeletonEntrance,
     children: children,
   );
 }

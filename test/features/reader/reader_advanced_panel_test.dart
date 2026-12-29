@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/book_detail/book_detail_page.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
 import '../../support/app_harness.dart';
 import '../../support/navigation_budget.dart';
@@ -62,14 +63,26 @@ void main() {
     );
     expect(find.text('取消'), findsNothing);
     final scroll = tester.state<ScrollableState>(
-      find
-          .descendant(
-            of: find.byType(GroupedSheetContent),
-            matching: find.byType(Scrollable),
-          )
-          .first,
+      find.descendant(of: sheet, matching: find.byType(Scrollable)).first,
     );
     expect(scroll.position.maxScrollExtent, 0);
+    await tearDownApp(tester);
+  });
+
+  testWidgets('打開第一格就看得到換源，不先畫骨架，滑入途中高度不變', (tester) async {
+    await openMenu(tester);
+    await tester.tap(find.text('進階'));
+    await tester.pump();
+    Finder inSheet(Finder matching) =>
+        find.descendant(of: sheet, matching: matching);
+    expect(inSheet(find.text('換源')), findsOneWidget);
+    expect(inSheet(find.text('全域系統設定')), findsOneWidget);
+    final first = tester.getSize(sheet);
+    for (var i = 0; i < 40; i++) {
+      expect(inSheet(find.byType(SkeletonShapes)), findsNothing);
+      expect(tester.getSize(sheet), first, reason: '第 $i 格');
+      await tester.pump(const Duration(milliseconds: 16));
+    }
     await tearDownApp(tester);
   });
 
