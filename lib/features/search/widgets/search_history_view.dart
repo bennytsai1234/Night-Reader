@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:night_reader/core/models/search/ai_find_record.dart';
 import 'package:night_reader/core/models/search/search_keyword.dart';
@@ -18,6 +17,7 @@ import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import '../ai_find/ai_find_page.dart';
 import '../search_provider.dart';
 import 'hidden_first_frame.dart';
+import 'offscreen_rows.dart';
 import 'sliced_rows.dart';
 
 /// SearchHistoryView - 搜尋歷史顯示元件
@@ -66,22 +66,29 @@ class _SearchHistoryViewState extends State<SearchHistoryView>
   /// 推入的第一格新頁還藏著，只建這麼多列（[HiddenFirstFrame]）。
   static const int _hiddenFrameRows = 6;
 
-  /// 進場播完（或不是推入時掛上的）才照一般清單先建畫面外的幾列；換頁途中
-  /// 只建滿畫面。null 是還沒看過路由。
-  bool? _settled;
+  /// 換頁途中只建滿畫面，畫面外的列等進場最後一格之後才建。
+  final OffscreenRows _offscreen = OffscreenRows();
+  bool _entranceSeen = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_settled != null) return;
-    final route = pageRouteOf(context);
-    _settled = !firstFrameHidden && (route?.animation?.isCompleted ?? true);
-    if (_settled!) return;
-    TransitionSettled.entered(context).then((_) async {
-      // 進場最後一格之後才建畫面外的列。
-      await SchedulerBinding.instance.endOfFrame;
-      if (mounted) setState(() => _settled = true);
-    });
+    if (_entranceSeen) return;
+    _entranceSeen = true;
+    if (!firstFrameHidden &&
+        (pageRouteOf(context)?.animation?.isCompleted ?? true)) {
+      return;
+    }
+    _offscreen.holdUntil(
+      TransitionSettled.entered(context)
+          .then((_) => SchedulerBinding.instance.endOfFrame),
+    );
+  }
+
+  @override
+  void dispose() {
+    _offscreen.dispose();
+    super.dispose();
   }
 
   @override
@@ -96,7 +103,7 @@ class _SearchHistoryViewState extends State<SearchHistoryView>
     final icon = AppChrome.of(context).sectionText;
     final accent = Theme.of(context).colorScheme.primary;
     final drawn = [
-      (firstFrameHidden, _settled!),
+      firstFrameHidden,
       insets,
       icon,
       accent,
@@ -118,10 +125,10 @@ class _SearchHistoryViewState extends State<SearchHistoryView>
         : _rows = _buildRows(icon: icon, accent: accent);
     // 上方有狀態列時每次照建：它的內容不在 [drawn] 裡。
     _drawn = widget.leading.isEmpty ? drawn : null;
-    return _list = ListView(
+    return _list = OffscreenRowsListView(
+      offscreen: _offscreen,
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: insets,
-      scrollCacheExtent: _settled! ? null : const ScrollCacheExtent.pixels(0),
       children: firstFrameHidden ? rows.take(_hiddenFrameRows).toList() : rows,
     );
   }

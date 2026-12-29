@@ -302,7 +302,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final list = find.byType(ListView).first;
+    final list = find.bySubtype<ListView>().first;
     final listScrollable = find
         .descendant(of: list, matching: find.byType(Scrollable))
         .first;
@@ -576,7 +576,7 @@ void main() {
     expect(find.text('分類499'), findsNothing);
 
     Set<int> visibleCategoryIndices() {
-      final viewport = tester.getRect(find.byType(ListView));
+      final viewport = tester.getRect(find.bySubtype<ListView>());
       return {
         for (final index in builtCategoryIndices())
           if (tester.getRect(find.text('分類$index')).overlaps(viewport)) index,
@@ -612,7 +612,7 @@ void main() {
     await gesture.up();
     await tester.pumpAndSettle();
     final visibleBeforeFling = visibleCategoryIndices();
-    await tester.fling(find.byType(ListView), const Offset(0, -900), 8000);
+    await tester.fling(find.bySubtype<ListView>(), const Offset(0, -900), 8000);
     await tester.pump();
     final visibleOnFirstFlingFrame = visibleCategoryIndices();
     expect(visibleOnFirstFlingFrame, isNotEmpty);
@@ -1600,7 +1600,7 @@ void main() {
         await tester.tap(find.text('小說0'));
         await tester.pumpAndSettle();
         expect(provider.expandedIndex, 0);
-        await tester.drag(find.byType(ListView), const Offset(0, -600));
+        await tester.drag(find.bySubtype<ListView>(), const Offset(0, -600));
         await tester.pumpAndSettle();
         final list = find.byType(Scrollable).first;
         expect(

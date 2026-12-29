@@ -25,6 +25,7 @@ import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:night_reader/core/models/source/explore_kind.dart';
 import 'package:night_reader/features/search/search_page.dart';
+import 'package:night_reader/features/search/widgets/offscreen_rows.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/features/source_manager/source_editor_page.dart';
 import 'package:night_reader/features/source_manager/source_manager_page.dart';
@@ -233,6 +234,9 @@ class _SourceScrollController extends ScrollController {
 class _ExplorePageContentState extends State<_ExplorePageContent>
     with TickerProviderStateMixin {
   final _scrollController = _SourceScrollController();
+
+  /// 換分組、換類型時整份清單換掉，畫面外的書源晚一格建。
+  final _offscreen = OffscreenRows();
   final _searchController = TextEditingController();
 
   /// 沒有發現書源時用到：連一個書源都沒有時改成帶去匯入。
@@ -313,7 +317,10 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
     _shownKind = kind;
     _shownSearchQuery = _provider!.searchQuery;
     _shownGroup = _provider!.selectedGroup;
-    if (kindChanged || filtersChanged) _cancelExpansionMotion();
+    if (kindChanged || filtersChanged) {
+      _cancelExpansionMotion();
+      _offscreen.holdForThisFrame();
+    }
     if (kindChanged || _searchController.text.trim() != _shownSearchQuery) {
       _searchController.text = _shownSearchQuery!;
     }
@@ -340,6 +347,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
     }
     _retiringMotions.clear();
     _scrollController.dispose();
+    _offscreen.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -579,7 +587,8 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
     final count = provider.sources.length;
     return NotificationListener<ScrollNotification>(
       onNotification: _onScrollNotification,
-      child: ListView.builder(
+      child: OffscreenRowsListView.builder(
+        offscreen: _offscreen,
         controller: _scrollController,
         padding: _listPadding,
         itemCount: count,

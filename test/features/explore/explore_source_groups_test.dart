@@ -544,6 +544,29 @@ void main() {
     expect(provider.orderedUserGroups, ['A', 'C', 'B']);
   });
 
+  testWidgets('換回全部的那一格只建看得到的書源，畫面外的下一格才建', (tester) async {
+    final provider = await openPage(tester, [
+      for (var i = 0; i < 40; i++)
+        source('s$i', '書源$i', group: i == 0 ? '分組' : null),
+    ]);
+    final rows = find.byType(GroupedSliceItem, skipOffstage: false);
+    final settled = rows.evaluate().length;
+    provider.setGroupFilter('分組');
+    await tester.pumpAndSettle();
+    expect(rows, findsOneWidget);
+
+    provider.setGroupFilter(null);
+    await tester.pump();
+    final shown = rows.evaluate().length;
+    expect(shown, lessThan(settled));
+    expect(
+      tester.getBottomLeft(rows.at(shown - 1)).dy,
+      greaterThanOrEqualTo(600),
+    );
+    await tester.pump(const Duration(milliseconds: 8));
+    expect(rows.evaluate().length, settled);
+  });
+
   testWidgets('打開分組面板的第一格還看不到，只建一部分的列', (tester) async {
     await openPage(tester, [
       for (var i = 0; i < 9; i++) source('s$i', '書源$i', group: '分組$i'),
