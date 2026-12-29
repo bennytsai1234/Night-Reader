@@ -12,6 +12,9 @@ class _ReleaseApi implements HttpClientAdapter {
   final Object list;
   final paths = <String>[];
 
+  /// 每次請求要幾筆。
+  final sizes = <int>[];
+
   /// 每次請求的頁碼（沒帶 `page` 時是第 1 頁）。
   final pages = <int>[];
 
@@ -23,6 +26,7 @@ class _ReleaseApi implements HttpClientAdapter {
   ) async {
     paths.add(options.uri.path);
     pages.add(int.parse(options.uri.queryParameters['page'] ?? '1'));
+    sizes.add(int.parse(options.uri.queryParameters['per_page'] ?? '30'));
     Object body = list;
     // 清單照 page／per_page 分頁，和 GitHub 一樣。
     final query = options.uri.queryParameters;
@@ -265,7 +269,36 @@ void main() {
       expect(log, contains('- 第149條'));
       expect(log, contains('另有 145 項改動，詳見「更新紀錄」。'));
       expect(log, isNot(contains('- 第2條')), reason: '更新視窗只顯示摘要');
-      expect(api.paths, hasLength(2), reason: '仍需讀完版本，才能正確計算略過的數量');
+      expect(api.sizes, [20, 100, 100], reason: '仍需讀完版本，才能正確計算略過的數量');
+    });
+
+    test('已是最新版時只抓最近幾筆，不抓一整頁', () async {
+      final list = [
+        for (var i = 150; i >= 1; i--) release('v0.3.5-beta.$i', '- 第$i條'),
+        release('v0.3.4', '- 上一版', prerelease: false),
+      ];
+      final newestBeta = _ReleaseApi(list: list);
+      expect(
+        await _service(
+          newestBeta,
+          '0.3.5-beta.150',
+        ).checkLatest(includeBeta: true),
+        isNull,
+      );
+      expect(newestBeta.sizes, [20]);
+
+      final newestStable = _ReleaseApi(list: list.skip(140).toList());
+      expect(await _service(newestStable, '0.3.4').checkLatest(), isNull);
+      expect(newestStable.sizes, [20]);
+
+      // 最近幾筆都比目前的新：正式版可能在更後面，照舊往下找。
+      final behind = _ReleaseApi(list: list);
+      final info = await _service(
+        behind,
+        '0.3.5-beta.100',
+      ).checkLatest(includeBeta: true);
+      expect(info?.versionName, '0.3.5-beta.150');
+      expect(behind.sizes, [20, 100, 100]);
     });
   });
 

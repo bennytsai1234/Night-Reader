@@ -41,7 +41,10 @@ class _Source extends FakeComicSource {
   }
 
   @override
-  Future<List<ComicPage>> pagesOf(int chapterIndex) async {
+  Future<List<ComicPage>> pagesOf(
+    int chapterIndex, {
+    CancelToken? cancelToken,
+  }) async {
     final pages = await super.pagesOf(chapterIndex);
     _connect(chapterIndex);
     return pages;
@@ -52,6 +55,7 @@ class _Source extends FakeComicSource {
     int chapterIndex,
     ComicPage page, {
     bool refresh = false,
+    CancelToken? cancelToken,
   }) async {
     requestedPages.add((chapterIndex, page.name));
     _connect(chapterIndex);

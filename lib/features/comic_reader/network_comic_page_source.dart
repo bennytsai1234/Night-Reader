@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:dio/dio.dart';
 import 'package:night_reader/core/background_work/reading_fetches.dart';
 import 'package:night_reader/core/comic/comic_chapter_download.dart';
 import 'package:night_reader/core/comic/comic_chapter_files.dart';
@@ -42,7 +43,10 @@ class NetworkComicPageSource implements ComicPageSource {
   final Map<int, Future<ComicChapterContents?>> _packed = {};
 
   @override
-  Future<List<ComicPage>> pagesOf(int chapterIndex) async {
+  Future<List<ComicPage>> pagesOf(
+    int chapterIndex, {
+    CancelToken? cancelToken,
+  }) async {
     final chapter = chapters[chapterIndex];
     final cbz = await ComicChapterDownload.cbzFor(book, chapter);
     _cbz.remove(chapterIndex);
@@ -70,6 +74,7 @@ class NetworkComicPageSource implements ComicPageSource {
           book,
           chapter,
           remember: book.isInBookshelf,
+          cancelToken: cancelToken,
         ),
       );
     } on FormatException catch (error) {
@@ -97,6 +102,7 @@ class NetworkComicPageSource implements ComicPageSource {
     int chapterIndex,
     ComicPage page, {
     bool refresh = false,
+    CancelToken? cancelToken,
   }) async {
     if (_cbz[chapterIndex] case final cbz?) {
       final bytes = await cbz.read(page.name);
@@ -130,6 +136,7 @@ class NetworkComicPageSource implements ComicPageSource {
       index,
       page.name,
       keep: book.isInBookshelf,
+      cancelToken: cancelToken,
     );
   }
 

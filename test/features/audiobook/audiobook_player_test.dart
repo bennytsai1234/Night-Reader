@@ -2396,19 +2396,21 @@ void main() {
     expect(playback.buffering, isFalse);
   });
 
-  test('換集抓網址時，系統播放資訊停在上一集、暫停；載好換成新的一集', () async {
+  test('換集抓網址時，系統播放資訊停在上一集、播著但在等資料；載好換成新的一集', () async {
     await player.open(book);
     await pumpEventQueue();
     source.gate = Completer<void>();
     final switching = player.playChapter(1);
     await pumpEventQueue();
     expect(playback.item?.title, '第 2 集');
-    expect(playback.playing, isFalse);
+    expect(playback.playing, isTrue);
+    expect(playback.buffering, isTrue);
 
     source.gate!.complete();
     await switching;
     expect(playback.item?.title, '第 1 集');
     expect(playback.playing, isTrue);
+    expect(playback.buffering, isFalse);
   });
 
   test('最後一集播完、換集失敗時，系統播放資訊是暫停', () async {

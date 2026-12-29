@@ -100,6 +100,27 @@ Future<int> _limitedRequestStart(BookSource source) => _onTestServer(
           .withLimit(() async => DateTime.now().millisecondsSinceEpoch),
 );
 
+/// 在書源 isolate 裡讓六個請求排隊等 [source] 的限流名額再全部取消，回傳取消後
+/// 才來的那個請求等了幾毫秒。
+Future<int> _waitAfterCancelledQueue(BookSource source) =>
+    _onTestServer((_) async {
+      final limiter = ConcurrentRateLimiter(source);
+      await limiter.withLimit(() async {});
+      final cancelToken = CancelToken();
+      final queued = [
+        for (var i = 0; i < 6; i++)
+          limiter
+              .withLimit(() async {}, cancelToken: cancelToken)
+              .then((_) {}, onError: (_) {}),
+      ];
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      cancelToken.cancel();
+      await Future.wait(queued);
+      final watch = Stopwatch()..start();
+      await limiter.withLimit(() async {});
+      return watch.elapsedMilliseconds;
+    });
+
 Future<Object?> _backstageInSourceIsolate(String html) => _onTestServer(
   (_) async => (await BackstageWebView(
     html: html,
@@ -930,6 +951,16 @@ void main() {
 
     // 主 isolate 的請求還沒結束，書源 isolate 的請求不能開始。
     expect(await sourceRequest, greaterThanOrEqualTo(releasedAt));
+  });
+
+  test('cancelled requests leave the rate limit queue', () async {
+    final source = BookSource.fromJson({
+      'bookSourceUrl': 'https://limited-queue.test',
+      'bookSourceName': '限流',
+      'concurrentRate': '1000',
+    });
+    // 取消的六個若還佔著，要等六秒以上。
+    expect(await _waitAfterCancelledQueue(source), lessThan(4000));
   });
 
   group('WebView requests are served by the main isolate', () {

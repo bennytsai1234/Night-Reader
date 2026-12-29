@@ -32,7 +32,9 @@ void main() {
       'retry loads it', () async {
     final source = FakeComicSource()..failingChapters.add(1);
     final model = await _strip(source);
-    // 錨點放上去後先拿前後兩話：第 1 話這時就失敗了。
+    // 畫面上的圖讀完後先拿前後兩話（條漫叫的）：第 1 話這時就失敗了。
+    model.prefetchAround(0);
+    await _idle();
     expect(model.stateOf(1), isA<ComicChapterFailed>());
     expect(source.requestedChapters.where((c) => c == 1), hasLength(1));
 
@@ -65,12 +67,54 @@ void main() {
     await _idle();
     expect(model.stateOf(0), isA<ComicChapterReady>());
     // 錨點那一話放上去後，先拿前後各兩話的圖片清單。
+    model.prefetchAround(0);
+    await _idle();
     expect(source.requestedChapters, [0, 0, 1, 2]);
 
     // 沒有失敗的話時不再抓。
     model.retryFailed();
     await _idle();
     expect(source.requestedChapters, [0, 0, 1, 2]);
+  });
+
+  test('跳到遠處時，還在抓的那幾話圖片清單取消；跳回來照樣抓得到', () async {
+    final source = FakeComicSource();
+    final model = await _strip(source, chapterCount: 30, chapterIndex: 10);
+    for (final c in [8, 9, 11, 12]) {
+      source.chapterGates[c] = Completer<void>();
+    }
+    model.prefetchAround(10);
+    await _idle();
+    expect(source.cancelledChapters, isEmpty);
+
+    // 往下跳一話：前後兩話內的照樣等，只有離太遠的不抓了。
+    model.jumpTo(12);
+    expect(source.cancelledChapters, [8, 9]);
+    model.jumpTo(20);
+    expect(source.cancelledChapters, [8, 9, 11, 12]);
+    expect(model.stateOf(11), isNull);
+
+    // 取消後晚到的不算；跳回來重新抓。
+    source.chapterGates.values.toList().forEach((gate) => gate.complete());
+    source.chapterGates.clear();
+    await _idle();
+    expect(model.stateOf(11), isNull);
+    model.jumpTo(11);
+    await _idle();
+    expect(model.stateOf(11), isA<ComicChapterReady>());
+    expect(model.pageCountOf(11), 4);
+  });
+
+  test('關掉閱讀器時，還在抓的圖片清單取消', () async {
+    final source = FakeComicSource()..chapterGates[0] = Completer<void>();
+    final model = ComicStripModel(
+      source: source,
+      chapterCount: 3,
+      chapterIndex: 0,
+    )..start();
+    await _idle();
+    model.dispose();
+    expect(source.cancelledChapters, [0]);
   });
 
   test('a chapter with no pages (for example a broken file) is a failure '
