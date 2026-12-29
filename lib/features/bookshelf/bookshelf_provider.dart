@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:night_reader/core/utils/app_event_bus.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/book/book_group.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/storage/book_storage_service.dart';
 import 'package:night_reader/core/sync/settings_sync.dart';
@@ -221,7 +222,10 @@ class BookshelfProvider extends BookshelfProviderBase
       // 書與分組一起交回。途中若有更新的一次重讀，連錯誤、骨架與通知都交給它。
       final shelf = await bookDao.getInBookshelf();
       if (discard()) return;
-      final nextGroups = await readGroups();
+      // 沒有分組服務時，書單已經齊了，可直接發布。
+      final nextGroups = groupDao == null
+          ? const <BookGroup>[]
+          : await readGroups();
       if (discard()) return;
       final previous = books;
       final previousGroups = groups;
