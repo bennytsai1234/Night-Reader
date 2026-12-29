@@ -42,6 +42,14 @@ abstract final class SourceCacheKeys {
   }) =>
       isLegacyProtected(key, sourceKeys: sourceKeys) ? protect(key) : ofJs(key);
 
+  /// 存的鍵 [stored] 是登入資訊、登入標頭或書源變數：值不給 AI 看
+  /// （`noteSecrets`，ADR 0054）。
+  static bool holdsLogin(String stored) =>
+      stored.startsWith(_protected) &&
+      _wholeKeyPrefixes.any(
+        (prefix) => stored.startsWith(prefix, _protected.length),
+      );
+
   static const List<String> _wholeKeyPrefixes = [
     'userInfo_',
     'loginHeader_',

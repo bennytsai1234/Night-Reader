@@ -55,6 +55,10 @@ abstract interface class AiFindLibrary {
   /// 這次抓過的書源的秘密（登入資料、Cookie、書源變數，ADR 0054）：工具結果
   /// 接進對話、寫進紀錄前換掉（`AgentTask.redact`）。
   Set<String> get secrets;
+
+  /// 接著做時，先把 [origins] 這些書源的秘密讀進 [secrets]：先前的對話提過
+  /// 它們的書，重送前才遮得到。
+  Future<void> learnSecrets(Iterable<String> origins);
 }
 
 /// 一次搜尋：[books] 是合併後的書，照搜尋頁的相關度排；[tiers] 和它一一對應，

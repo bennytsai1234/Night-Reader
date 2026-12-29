@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -73,7 +74,7 @@ final class RequestLog {
       keepPages = settings.keepPages,
       sentHeaders = settings.sentHeaders,
       live = settings.live,
-      secrets = settings.secrets,
+      secrets = {...settings.secrets},
       _returnsPages = settings.returnsPages;
 
   /// 網頁先精簡（[digestPage]）再取開頭，給 AI 看。
@@ -101,12 +102,11 @@ final class RequestLog {
   /// 網路 isolate 的這份紀錄要把整頁帶回停住的 worker（[settingsFor]）。
   final bool _returnsPages;
 
-  /// 回應開頭截短前先遮掉的值（[hideSecrets]；送出的內容截在欄位之間，不切
-  /// 在值的中間）：AI 修書源拿這份
+  /// 送出的內容和回應開頭截短前先遮掉的值（[hideSecrets]）：AI 修書源拿這份
   /// 紀錄給 AI 看，截在一段秘密中間時，留下的半段後面認不出來。每一行的
   /// 網址與送出的內容也遮。整頁原文（[pages]）不遮，規則解析要用。跟著
   /// [settingsFor] 帶到網路 isolate，只用在這份紀錄；之後才加進這一份的值
-  /// （[collectHeaderSecrets]）接著也遮。
+  /// （[collectSecrets]）接著也遮。
   final Set<String> secrets;
 
   /// 規則 JS 的請求在網路 isolate 照這份設定記。[forwardsDirectly]：網路
@@ -263,7 +263,7 @@ void recordRequestUrl(
   final log = currentRequestLog;
   if (log == null) return;
   final upper = method.toUpperCase();
-  final sent = log.withResponses ? _sentBody(body) : null;
+  final sent = log.withResponses ? _sentBody(body, log.secrets) : null;
   final sentHeaders = log.sentHeaders && headers != null
       ? _sentHeaders(headers)
       : null;
@@ -302,7 +302,7 @@ String? _sentHeaders(Map<String, dynamic> headers) {
 }
 
 /// 送出的內容寫成一行，最長 [_sentBodyLength] 字；沒有內容是 null。
-String? _sentBody(Object? body) {
+String? _sentBody(Object? body, Set<String> secrets) {
   final String text;
   switch (body) {
     case null:
@@ -322,11 +322,14 @@ String? _sentBody(Object? body) {
     default:
       text = '$body';
   }
-  final line = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+  // 值本身也會有換行、空白、逗號或 &，排成一行或拆欄位前先遮。
+  final line = hideSecrets(
+    text,
+    secrets,
+  ).replaceAll(RegExp(r'\s+'), ' ').trim();
   if (line.isEmpty) return null;
   if (line.length <= _sentBodyLength) return line;
-  // 截在欄位之間（`&`、`,`、空白），不切在一個值的中間：值可能是登入資料，
-  // 切掉一半的秘密後面的遮蔽認不出來，會留下前綴。
+  // 儘量在欄位之間截短。
   final cut = line.substring(0, _sentBodyLength);
   final boundary = cut.lastIndexOf(RegExp(r'[&, ]'));
   return '${boundary > 0 ? cut.substring(0, boundary) : ''}…';
@@ -437,6 +440,7 @@ bool _recordBody(
   final decoded = _decode(
     data,
     full || log.digestPages ? _digestBytes : log.responsePreview! * 4,
+    log.secrets,
   );
   if (decoded == null) {
     log._add(head);
@@ -447,12 +451,14 @@ bool _recordBody(
     log._add('$head，沒有內容');
     return true;
   }
-  final raw = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+  // 精簡網頁會截短屬性值，排成一行會改掉值裡的空白。原文只給本機解析。
+  final visible = hideSecrets(text, log.secrets);
+  final raw = visible.replaceAll(RegExp(r'\s+'), ' ').trim();
   if (raw.isEmpty) {
     log._add('$head，$length，沒有內容', full ? text : null);
     return true;
   }
-  var collapsed = log.digestPages ? digestPage(text) : raw;
+  var collapsed = log.digestPages ? digestPage(visible) : raw;
   // 很短的頁面精簡後沒有任何字（整頁只有一段 alert 程式，例如「搜索间隔:
   // 30 秒」）：給原文，不然看的人要再讀一次原文才知道網站回了什麼。
   final tooShort =
@@ -544,24 +550,40 @@ String _thousands(int count) =>
 
 /// 回應內容的長度與文字；不認得的型別是 null，沒有內容時長度是 null。
 /// 位元組照網頁宣告的編碼解開（GBK 這類中文網站），沒宣告的照內容猜，最多
-/// 解開 [maxBytes] 位元組。
-(String?, String)? _decode(Object? data, int maxBytes) {
+/// 取 [maxBytes] 位元組；保留足夠辨識跨過結尾的登入值的餘量。
+(String?, String)? _decode(Object? data, int maxBytes, Set<String> secrets) {
   switch (data) {
     case null:
       return (null, '');
     case String():
       return ('${data.length} 字', data);
     case List<int>():
+      final forms = {
+        if (data.length > maxBytes)
+          for (final secret in secrets) ...secretForms(secret),
+      };
+      final width = forms.fold(0, (size, form) => math.max(size, form.length));
+      final limit = width == 0
+          ? maxBytes
+          : math.min(RequestLog.fullPageBytes, maxBytes + 4 * (width + 1));
       final bytes = Uint8List.fromList(
-        data.length > maxBytes ? data.sublist(0, maxBytes) : data,
+        data.length > limit ? data.sublist(0, limit) : data,
       );
-      return (
-        '${data.length} 位元組',
-        EncodingDetect.decodeWithCharset(
-          bytes,
-          EncodingDetect.getHtmlEncode(bytes),
-        ),
+      var text = EncodingDetect.decodeWithCharset(
+        bytes,
+        EncodingDetect.getHtmlEncode(bytes),
       );
+      if (width > 0 && data.length > limit) {
+        // 最後一個字元可能沒解完，再往前留一個最長值。已看完整的值也不切半。
+        final end = secretBoundary(
+          text,
+          (text.length - width - 1).clamp(0, maxBytes),
+          forms,
+          toEnd: true,
+        );
+        text = end == 0 ? hiddenSecret : text.substring(0, end);
+      }
+      return ('${data.length} 位元組', text);
     case Map() || List():
       final text = jsonEncode(data);
       return ('${text.length} 字', text);

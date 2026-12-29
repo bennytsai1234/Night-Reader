@@ -15,6 +15,8 @@ import 'package:night_reader/core/engine/source_isolate/source_isolate.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/network/cookie_store.dart';
 import 'package:night_reader/core/network/network_service.dart';
+import 'package:night_reader/core/network/request_log.dart';
+import 'package:night_reader/core/network/secret_text.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../test_helper.dart';
@@ -72,6 +74,19 @@ void main() {
             0x0A,
             ...List.filled(59, 0xAB),
           ]);
+        await request.response.close();
+        return;
+      }
+      // 剛發的 Cookie 印在同一頁裡，正好跨過請求紀錄的截短處。
+      if (request.uri.path == '/session') {
+        request.response
+          ..headers.contentType = ContentType.html
+          ..headers.set(
+            HttpHeaders.setCookieHeader,
+            'sid=$_left$_right; Path=/private',
+          )
+          ..write('a' * (RequestLog.diagnosisPreview - _left.length))
+          ..write('$_left$_right');
         await request.response.close();
         return;
       }
@@ -526,6 +541,46 @@ void main() {
       CookieStore().getMemoryCookie(site),
       contains('fresh-cookie-123456'),
     );
+  }, skip: quickJsUnavailableReason());
+
+  group('login values rule JS meets on the way', () {
+    late Set<String> noted;
+    late void Function() stop;
+    setUp(() {
+      noted = {};
+      stop = watchSecrets(noted);
+    });
+    tearDown(() => stop());
+
+    Future<String> js(String code) => runRepairJs(
+      source(),
+      code: code,
+      pages: const {},
+      timeout: const Duration(seconds: 30),
+      database: Future.value(databaseIsolate),
+    );
+
+    for (final (name, code) in [
+      ('java.ajax', 'java.ajax("SITE/session")'),
+      ('Jsoup', 'org.jsoup.Jsoup.connect("SITE/session").execute().body()'),
+    ]) {
+      test('a cookie the site sends to $name is hidden even when the source '
+          'does not keep it', () async {
+        final result = await js(code.replaceAll('SITE', site));
+        expect(noted, contains('$_left$_right'), reason: result);
+        expect(result, isNot(contains(_left)));
+        expect(result, contains('«已遮蔽»'));
+      });
+    }
+
+    test('a cookie that is set and removed at once is hidden', () async {
+      final result = await js(
+        'cookie.setCookie("$site", "sid=$_left$_right"); '
+        'cookie.removeCookie("$site"); "value $_left$_right"',
+      );
+      expect(noted, contains('$_left$_right'));
+      expect(result, '傳回：value «已遮蔽»');
+    });
   }, skip: quickJsUnavailableReason());
 
   // 同 Legado，java.ajax 只收網址一個參數；AI 把標頭當第二個參數傳時，

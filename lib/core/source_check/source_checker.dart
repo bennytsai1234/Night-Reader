@@ -15,6 +15,7 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/network/request_log.dart';
+import 'package:night_reader/core/network/secret_text.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/source/chapter_content_kind.dart';
 import 'package:night_reader/core/source/content_next_page.dart';
@@ -51,8 +52,8 @@ class SourceChecker {
     secrets: _secrets,
   );
 
-  /// 回應開頭截短前先遮掉的值：AI 修書源的開場校驗把診斷送給 AI
-  /// （[RequestLog.secrets]）。一般的校驗是空的。
+  /// 開始時已知的值和這次校驗才遇到的值。整批修復會沿用這份診斷，
+  /// 回應和錯誤一旦截短，修復開始時才遮就認不出剩下的半段。
   final Set<String> _secrets;
 
   /// 網域查不到時查過網路本身通不通：true 是手機斷網了，null 是還沒查過。
@@ -73,16 +74,19 @@ class SourceChecker {
     required this._config,
     BookSourceService? service,
     Future<bool> Function()? networkCheck,
-    this._secrets = const {},
-  }) : _service = service ?? BookSourceService(),
+    Set<String> secrets = const {},
+  }) : _secrets = {...secrets},
+       _service = service ?? BookSourceService(),
        _networkCheck = networkCheck ?? networkReachable;
 
   /// 網路本身通不通（[networkReachable]）。
   final Future<bool> Function() _networkCheck;
 
-  Future<SourceCheckIsolateResult> run() => _requests.run(_run);
+  Future<SourceCheckIsolateResult> run() =>
+      collectSecrets(_secrets, () => _requests.run(_run));
 
   Future<SourceCheckIsolateResult> _run() async {
+    noteSecrets(_source.sensitiveHeaderValues);
     _source.removeInvalidGroups();
     _source.removeErrorComment();
 
@@ -142,8 +146,9 @@ class SourceChecker {
       message: message,
       isHealthy: isHealthy,
       updatedSourceJson: _source.toJson(),
-      logs: List<String>.from(_logs),
-      diagnostics: List<String>.from(_diagnostics),
+      // 後一段才知道的值，在交回整份校驗前也遮一次。
+      logs: _logs.map(hideCollectedSecrets).toList(),
+      diagnostics: _diagnostics.map(hideCollectedSecrets).toList(),
     );
   }
 
@@ -751,9 +756,9 @@ class SourceChecker {
         final shared = sharedSentences(samples[i].content, samples[j].content);
         if (shared == null) continue;
         for (final sample in [samples[i], samples[j]]) {
-          final text = flatText(sample.content);
+          final text = flatText(hideCollectedSecrets(sample.content));
           _log(
-            '  ◇ ${sample.chapter.title}：${text.length} 字，開頭「'
+            '  ◇ ${sample.chapter.title}：${flatText(sample.content).length} 字，開頭「'
             '${text.length > 40 ? text.substring(0, 40) : text}」',
           );
         }
@@ -905,7 +910,7 @@ class SourceChecker {
     if (_wrapped<RuleJsException>(error)?.code case final code?) {
       buffer
         ..writeln('實際執行的 JS:')
-        ..writeln(_clip(code, _diagnosisCodeLimit));
+        ..writeln(_clip(hideCollectedSecrets(code), _diagnosisCodeLimit));
     }
     final lines = _requests.lines;
     final requests = lines.sublist(

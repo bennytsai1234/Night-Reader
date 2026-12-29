@@ -54,6 +54,20 @@ void main() {
     expect(positions, orderedEquals([...positions]..sort()));
   });
 
+  test('診斷識別網站，不把書源網址裡的帳密或參數另寫一份', () async {
+    await diagnostics.begin();
+    await diagnostics.record(
+      sourceName: '甲',
+      sourceUrl:
+          'https://fake-user:fake-login@site.example:8443/path?q=fake-value',
+      outcome: '搜尋失效',
+      entries: const ['[搜尋] 搜尋結果為空'],
+    );
+    final text = await diagnostics.read();
+    expect(text, contains('[甲] (https://site.example:8443)'));
+    expect(text, isNot(contains('fake-')));
+  });
+
   test('a source without diagnoses writes nothing', () async {
     await diagnostics.begin();
     await diagnostics.record(
