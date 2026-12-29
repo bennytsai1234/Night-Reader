@@ -147,6 +147,36 @@ void main() {
     },
   );
 
+  test('only an unstable discovery page is recorded as such: the source goes '
+      'back to search and reading', () async {
+    final source =
+        BookSource(
+            bookSourceUrl: 'https://discovery.example',
+            bookSourceName: '發現頁不穩定',
+            bookSourceGroup: '精選',
+            bookSourceComment: '作者的說明',
+          )
+          // 以前的校驗與 AI 誤標的。
+          ..addHealthGroups(upstreamHealth(unstableSourceGroupTag))
+          ..addGroup(aiUnfixableSourceGroupTag)
+          ..addErrorComment('AI：網站不穩定，無法修復');
+    await dao.upsert(source);
+
+    await markAiUnfixable(source, 'discovery_unstable');
+
+    final marked = (await dao.getByUrl(source.bookSourceUrl))!;
+    expect(marked.groupTags, {
+      '精選',
+      abnormalSourceGroupTag,
+      discoveryBrokenSourceGroupTag,
+    });
+    expect(marked.isSearchEnabledByRuntime, isTrue);
+    expect(marked.isReadingEnabledByRuntime, isTrue);
+    expect(marked.runtimeHealth.cleanupCandidate, isFalse);
+    expect(marked.errorComment, contains('只有發現頁不穩定'));
+    expect(marked.bookSourceComment, contains('作者的說明'));
+  });
+
   test('clearing marks neither writes over rules changed elsewhere meanwhile '
       'nor brings back a source deleted meanwhile', () async {
     final provider = await loadedSourceManager();

@@ -15,6 +15,7 @@ import 'package:night_reader/core/source_check/check_source_service.dart';
 import 'package:night_reader/core/diagnostics/crash_trail.dart';
 import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/source_check/source_check_isolate.dart';
+import 'package:night_reader/core/source_check/source_check_verdict.dart';
 import 'package:night_reader/core/utils/public_suffix.dart';
 import 'package:uuid/uuid.dart';
 
@@ -529,6 +530,14 @@ class SourceRepairBatch extends ChangeNotifier {
   /// 照校驗的結論決定這個書源送不送 AI；送的話 [RepairItem.detail] 是壞在
   /// 哪裡。
   void _judge(RepairItem item, SourceRuntimeHealth health, String message) {
+    // 只有發現頁連不上：照發現失效看，搬家或借用規則時才知道原本能搜能讀。
+    if (discoveryOnlyVerdict(item.priorCheck?.result) case (
+      :final result?,
+      discoveryDown: true,
+    )) {
+      health = BookSource.fromJson(result.updatedSourceJson).runtimeHealth;
+      message = result.message;
+    }
     item.before = health.category;
     final source = item.source;
     if (health.category == SourceHealthCategory.healthy) {
@@ -625,7 +634,17 @@ class SourceRepairBatch extends ChangeNotifier {
         notTried(job.explanation!);
       } else if (!_halting) {
         _finish(lead, RepairOutcome.notFixed, job.explanation ?? '沒修好');
-        if (job.confirmedUnfixable) {
+        if (job.giveUpWhy == aiDiscoveryUnstable) {
+          // 同網站的不跟著標：說的只是這個書源的發現頁。
+          await _markUnfixable(lead.source, job.giveUpWhy);
+          for (final item in others) {
+            _finish(
+              item,
+              RepairOutcome.notTried,
+              '同網站的「${lead.source.bookSourceName}」只有發現頁不穩定，這個沒有另外修',
+            );
+          }
+        } else if (job.confirmedUnfixable) {
           await _markUnfixable(lead.source, job.giveUpWhy);
           for (final item in others) {
             if (_halting) return;
@@ -696,19 +715,27 @@ class SourceRepairBatch extends ChangeNotifier {
       );
       final secrets = await aiRepairSecretsOf(item.source);
       if (_halting) return false;
-      final checked = await BaseSource.inDraftVariables(
-        draft,
-        () => SourceNetPolicy.run(
-          trialPolicyFor(item.source),
-          () => withAiRepairSecrets(
-            secrets,
-            () => _check(candidate, _cancelToken),
+      final (result: checked, :discoveryDown) = discoveryOnlyVerdict(
+        await BaseSource.inDraftVariables(
+          draft,
+          () => SourceNetPolicy.run(
+            trialPolicyFor(item.source),
+            () => withAiRepairSecrets(
+              secrets,
+              () => _check(candidate, _cancelToken),
+            ),
           ),
         ),
       );
       if (_halting ||
           checked == null ||
-          !usableFix(checked, item.source, candidate, before: item.before)) {
+          !usableFix(
+            checked,
+            item.source,
+            candidate,
+            before: item.before,
+            discoveryDown: discoveryDown,
+          )) {
         return false;
       }
       final saved = BookSource.fromJson(checked.updatedSourceJson);
@@ -971,10 +998,12 @@ class SourceRepairBatch extends ChangeNotifier {
 }
 
 /// AI 確認無法修復：標「AI 修不好」，下次整批修復跳過（ADR 0054）。
-/// 網站不穩定時另外標狀態並列入建議清理，讓使用者自行選擇移除。
+/// 網站不穩定時另外標狀態並列入建議清理，讓使用者自行選擇移除。只有發現頁
+/// 不穩定的不是修不好，只記發現失效（[_markDiscoveryUnstable]）。
 /// 這段時間已刪掉的書源不寫。
 Future<void> markAiUnfixable(BookSource source, String? reason) =>
     _mark(source, (current) {
+      if (reason == aiDiscoveryUnstable) return _markDiscoveryUnstable(current);
       final unstable = reason == 'site_unstable';
       if (current.hasGroupTag(aiUnfixableSourceGroupTag) &&
           (!unstable || current.hasGroupTag(unstableSourceGroupTag))) {
@@ -990,6 +1019,19 @@ Future<void> markAiUnfixable(BookSource source, String? reason) =>
       current.addGroup(aiUnfixableSourceGroupTag);
       return true;
     });
+
+/// 只有發現頁不穩定、搜尋到正文都正常：標記換成「發現失效」，照樣能搜能讀。
+/// 上一次校驗標的「校驗超時」、AI 以前標的「AI 修不好」一起拿掉，下一次
+/// 校驗通過就恢復。
+bool _markDiscoveryUnstable(BookSource current) {
+  current
+    ..removeInvalidGroups()
+    ..removeErrorComment()
+    ..removeGroup(aiUnfixableSourceGroupTag)
+    ..addHealthGroups(discoveryBrokenHealth)
+    ..addErrorComment('AI：${aiGiveUpLabels[aiDiscoveryUnstable]}');
+  return true;
+}
 
 /// 網站不在了：書源標「網站失效」（ADR 0054），原因寫進錯誤註解；書源在這
 /// 段時間被刪掉了就不寫。
