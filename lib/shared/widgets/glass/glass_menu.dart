@@ -328,6 +328,11 @@ class _MenuPlacement extends SingleChildRenderObjectWidget {
 class _RenderMenuPlacement extends RenderShiftedBox {
   _RenderMenuPlacement(this._spec) : super(null);
 
+  /// 上次排版時整張放不進螢幕、要捲。
+  bool _scrolls = false;
+  double _side = 0;
+  double _screen = 0;
+
   _MenuPlacement _spec;
   set spec(_MenuPlacement value) {
     _spec = value;
@@ -358,17 +363,30 @@ class _RenderMenuPlacement extends RenderShiftedBox {
         ? spec.maxBottom - spec.below
         : spec.above - spec.minTop;
     final screen = spec.maxBottom - spec.minTop;
-    var height = fit(spec.keepClear ? side : screen).height;
-    final scrolls = spec.keepClear || height >= screen;
-    if (scrolls && !spec.keepClear) height = fit(side).height;
-    final top = spec.opensBelow ? spec.below : spec.above - height;
+    // 旋轉、分割畫面後可用的高度變了，重新判斷。
+    if (side != _side || screen != _screen) _scrolls = false;
+    _side = side;
+    _screen = screen;
+    // 上次就得捲的先只照那一側排：捲動時每一幀都會重排，先撐到整個螢幕高再
+    // 縮回來，可捲的範圍跟著來回跳，放手後的慣性會被打斷。
+    double? height;
+    if (spec.keepClear || _scrolls) {
+      height = fit(side).height;
+      _scrolls = height >= side;
+    }
+    if (!spec.keepClear && !_scrolls) {
+      height = fit(screen).height;
+      _scrolls = height >= screen;
+      if (_scrolls) height = fit(side).height;
+    }
+    final top = spec.opensBelow ? spec.below : spec.above - height!;
     (child.parentData! as BoxParentData).offset = Offset(
       spec.left,
-      scrolls
+      spec.keepClear || _scrolls
           ? top
           : top.clamp(
               spec.minTop,
-              math.max(spec.minTop, spec.maxBottom - height),
+              math.max(spec.minTop, spec.maxBottom - height!),
             ),
     );
   }

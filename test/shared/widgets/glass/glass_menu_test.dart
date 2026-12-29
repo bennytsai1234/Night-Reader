@@ -472,8 +472,18 @@ void main() {
     final list = find.byType(ListView);
     expect(tester.getRect(list).top, AppGrouped.margin);
     expect(tester.getRect(list).bottom, 290 - AppSpacing.sm);
-    await tester.drag(list, const Offset(0, -300));
+    // 快滑放手後照慣性繼續捲，不會一放就停。
+    await tester.fling(list, const Offset(0, -100), 1500);
     await tester.pumpAndSettle();
+    final position = tester
+        .state<ScrollableState>(find.byType(Scrollable))
+        .position;
+    expect(position.pixels, position.maxScrollExtent);
+
+    // 開著時螢幕變高（旋轉），放得下就全部露出。
+    tester.view.physicalSize = const Size(700, 460);
+    await tester.pumpAndSettle();
+    expect(position.maxScrollExtent, 0);
     expect(find.text('項目8').hitTestable(), findsOneWidget);
   });
 }
