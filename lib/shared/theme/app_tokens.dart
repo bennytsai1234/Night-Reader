@@ -356,6 +356,10 @@ class AppMotion {
     curve: fadeCurve,
   );
 
+  /// 同一個位置換一段文字：舊的先退完，新的才進來，兩段字不疊在一起看不清。
+  static const Curve textSwapInCurve = Interval(0.4, 1, curve: fadeCurve);
+  static const Curve textSwapOutCurve = Interval(0.6, 1, curve: fadeCurve);
+
   /// 從玻璃選單選了換排序之後，等選單收完（[glassMenuExit]）再靜止 [stillGap]，
   /// 才開始換內容；重的工作在這段靜止裡做完，接著的 [viewSwitchFade] 才不被
   /// 打斷。
