@@ -19,6 +19,7 @@ import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/context_ext.dart';
 import 'package:night_reader/shared/widgets/skeleton/cover_reveal.dart';
+import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
@@ -327,6 +328,24 @@ class BookshelfListCard extends StatelessWidget {
     height: 1.3,
   );
 
+  /// 書名與作者之間。
+  static const double authorGap = 2;
+
+  /// 沒有作者時書名上下各留多少：書名自己置中在兩行字的位置，進度線和其他
+  /// 書卡同一個高度。載入骨架共用。
+  static EdgeInsets loneTitlePadding(BuildContext context) =>
+      EdgeInsets.symmetric(
+        vertical:
+            (authorGap +
+                GroupedItemShape.textSize(
+                  context,
+                  '',
+                  style: authorStyle,
+                  maxWidth: double.infinity,
+                ).height) /
+            2,
+      );
+
   /// 編輯模式時勾選圓圈佔用的寬度（含與封面的間距）。
   static const double _checkSlot = BookshelfCheckMark.size + AppSpacing.md;
 
@@ -428,24 +447,29 @@ class BookshelfListCard extends StatelessWidget {
                 children: [
                   // 書架的書名放不下時收在「…」，不像其他過長文字可以拖
                   //
-                  UiText(
-                    name,
-                    translate: false,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: titleStyle.copyWith(color: scheme.onSurface),
-                  ),
-                  // 沒有作者也留著這一行的高度：每張卡的文字位置一樣，
-                  // 載入骨架（不知道哪本沒有作者）才對得上。
-                  const SizedBox(height: 2),
-                  DragOverflowText(
+                  Padding(
+                    padding: author.isEmpty
+                        ? loneTitlePadding(context)
+                        : EdgeInsets.zero,
                     child: UiText(
-                      author,
+                      name,
                       translate: false,
                       maxLines: 1,
-                      style: authorStyle.copyWith(color: chrome.sectionText),
+                      overflow: TextOverflow.ellipsis,
+                      style: titleStyle.copyWith(color: scheme.onSurface),
                     ),
                   ),
+                  if (author.isNotEmpty) ...[
+                    const SizedBox(height: authorGap),
+                    DragOverflowText(
+                      child: UiText(
+                        author,
+                        translate: false,
+                        maxLines: 1,
+                        style: authorStyle.copyWith(color: chrome.sectionText),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: AppSpacing.md),
                   BookshelfProgressLine(book: book),
                 ],

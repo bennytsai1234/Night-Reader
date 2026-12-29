@@ -40,7 +40,7 @@ class RuleTextField extends StatelessWidget implements PaceableRow {
     fontFamily: 'monospace',
   );
   static const TextStyle _hintStyle = AppTextStyles.bodySm;
-  static const Size _helperSize = Size(AppGrouped.rowMinHeight, 36);
+  static const Size _helperSize = Size(AppGlass.buttonSize, 36);
   static const double _helperIconSize = 18;
 
   /// 一般字級的單行輸入框高 29，往上補到 44。不蓋住整段標籤：在標籤上左右滑

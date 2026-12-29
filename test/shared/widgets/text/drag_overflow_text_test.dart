@@ -86,6 +86,124 @@ void main() {
     return (controller, line, position);
   }
 
+  group('還有字的那一側淡出', () {
+    const width = 112.0;
+
+    /// 一行全是實心方塊的字（測試字型）各點有多濃：最左、中間、最右。
+    Future<(double, double, double)> inkOf(
+      WidgetTester tester,
+      GlobalKey boundary,
+    ) async {
+      final box =
+          boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+      final image = (await tester.runAsync(box.toImage))!;
+      final data = (await tester.runAsync(image.toByteData))!;
+      final y = image.height ~/ 2;
+      double at(int x) => data.getUint8((y * image.width + x) * 4 + 3) / 255;
+      final ink = (at(1), at(image.width ~/ 2), at(image.width - 2));
+      image.dispose();
+      return ink;
+    }
+
+    Future<GlobalKey> pumpLine(
+      WidgetTester tester,
+      String text, {
+      TextDirection direction = TextDirection.ltr,
+      TextAlign? align,
+      int maxLines = 1,
+    }) async {
+      final boundary = GlobalKey();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Directionality(
+            textDirection: direction,
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: RepaintBoundary(
+                key: boundary,
+                child: SizedBox(
+                  width: width,
+                  child: DragOverflowText(
+                    child: Text(
+                      text,
+                      maxLines: maxLines,
+                      textAlign: align,
+                      style: const TextStyle(
+                        fontFamily: 'FlutterTest',
+                        fontSize: 16,
+                        color: Color(0xFF000000),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      return boundary;
+    }
+
+    ScrollPosition positionOf(WidgetTester tester) =>
+        tester.widget<SingleChildScrollView>(dragView).controller!.position;
+
+    for (final direction in TextDirection.values) {
+      testWidgets('停在開頭淡尾端、中間兩側都淡、拖到底不淡（${direction.name}）', (tester) async {
+        for (final align in [null, TextAlign.end]) {
+          final boundary = await pumpLine(
+            tester,
+            'X' * 20,
+            direction: direction,
+            align: align,
+          );
+          final ltr = direction == TextDirection.ltr;
+          Future<(double, double, double)> ink() async {
+            final (left, middle, right) = await inkOf(tester, boundary);
+            return ltr ? (left, middle, right) : (right, middle, left);
+          }
+
+          final position = positionOf(tester);
+          expect(position.pixels, 0);
+          var (start, middle, end) = await ink();
+          expect((start, middle), (1, 1));
+          expect(end, inInclusiveRange(0.01, 0.3));
+
+          position.jumpTo(position.maxScrollExtent / 2);
+          await tester.pump();
+          (start, middle, end) = await ink();
+          expect(middle, 1);
+          expect(start, inInclusiveRange(0.01, 0.3));
+          expect(end, inInclusiveRange(0.01, 0.3));
+
+          // 快到底時跟著剩下的字變淡，不是到底那一格才跳掉。
+          position.jumpTo(position.maxScrollExtent - 5);
+          await tester.pump();
+          expect((await ink()).$3, inInclusiveRange(0.4, 0.95));
+
+          position.jumpTo(position.maxScrollExtent);
+          await tester.pump();
+          (start, middle, end) = await ink();
+          expect((middle, end), (1, 1));
+          expect(start, inInclusiveRange(0.01, 0.3));
+        }
+      });
+    }
+
+    testWidgets('放得下的字不開遮罩圖層；換行擠出去、接起來卻放得下的也不開', (tester) async {
+      for (final (text, maxLines) in [('X' * 7, 1), ('X\nX\nX', 2)]) {
+        final boundary = await pumpLine(tester, text, maxLines: maxLines);
+        expect(
+          tester.layers.whereType<ShaderMaskLayer>(),
+          isEmpty,
+          reason: '$text，$maxLines 行',
+        );
+        expect((await inkOf(tester, boundary)).$1, 1);
+      }
+      await pumpLine(tester, 'X' * 20);
+      expect(tester.layers.whereType<ShaderMaskLayer>(), hasLength(1));
+    });
+  });
+
   testWidgets('unlimited long text still wraps and never becomes a marquee', (
     tester,
   ) async {

@@ -26,7 +26,7 @@ import 'package:night_reader/shared/widgets/loading_spinner.dart';
 const double _kCheckSlotWidth = SelectionCircle.size + AppGrouped.iconGap;
 
 /// 列尾固定留的寬度：間距加上編輯模式的排序把手（比開關寬）。
-const double _kTrailingWidth = AppSpacing.md + AppGrouped.rowMinHeight;
+const double _kTrailingWidth = AppSpacing.md + AppGlass.buttonSize;
 
 /// 書源列的字能用的寬度，[width] 是整列的寬。平常與編輯模式都用同一個（取
 /// 兩者中窄的那個），進出編輯模式時字只平移、不重排，「…」不跳、標籤不換行

@@ -5,7 +5,6 @@ import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
 import 'package:night_reader/features/reader/features/settings/reader_settings_controller.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
-import 'package:night_reader/shared/widgets/lists/grouped_section.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 
@@ -116,21 +115,14 @@ class ReaderMenuSheet {
       barrierColor: Colors.transparent,
       builder: (context) {
         gone ??= ModalRoute.of(context)?.completed;
-        final cards = [
-          for (final actions in groups)
-            AppSheetAction.section(context, actions),
-        ];
-        // 有一張卡帶打勾的列時，上下幾張跟著一樣高，整個面板的列距一致。
-        final controls = cards.any(
-          (card) => card.children.any(groupedRowHasControl),
-        );
         return ReaderSheetScaffold(
           title: title,
           // 只有十來列固定的操作，第一格就畫得完；和其他列操作的面板一樣，
           // 一打開就有字。
           skeletonEntrance: false,
           children: [
-            for (final card in cards) controls ? card.withControls() : card,
+            for (final actions in groups)
+              AppSheetAction.section(context, actions),
           ],
         );
       },
