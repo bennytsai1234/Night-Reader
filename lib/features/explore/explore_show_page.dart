@@ -96,6 +96,30 @@ class _ExploreShowViewState extends State<ExploreShowView>
   );
   final _hideUndo = UndoNotice();
 
+  /// 各本書的那一列。書與它的狀態都沒變時給清單同一個元件，隱藏一本、接著
+  /// 載下一頁時，已經在畫面上的列就不必整列重建。
+  final Expando<_ExploreBookRow> _rows = Expando();
+
+  _ExploreBookRow _rowOf(ExploreShowProvider provider, SearchBook book) {
+    final inShelf = provider.isInBookshelf(book);
+    final built = _rows[book];
+    if (built != null &&
+        built.isInBookshelf == inShelf &&
+        identical(built.details, provider.details) &&
+        identical(built.source, provider.source) &&
+        built.sourceName == widget.exploreName) {
+      return built;
+    }
+    return _rows[book] = _ExploreBookRow(
+      hideUndo: _hideUndo,
+      book: book,
+      details: provider.details,
+      source: provider.source,
+      isInBookshelf: inShelf,
+      sourceName: widget.exploreName,
+    );
+  }
+
   @override
   void dispose() {
     _expansion.dispose();
@@ -253,14 +277,7 @@ class _ExploreShowViewState extends State<ExploreShowView>
                   isInBookshelf: provider.isInBookshelf(book),
                 ),
               ),
-              child: _ExploreBookRow(
-                hideUndo: _hideUndo,
-                book: book,
-                details: provider.details,
-                source: provider.source,
-                isInBookshelf: provider.isInBookshelf(book),
-                sourceName: widget.exploreName,
-              ),
+              child: _rowOf(provider, book),
             );
           },
         ),

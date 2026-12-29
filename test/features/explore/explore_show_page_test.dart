@@ -178,7 +178,14 @@ void main() {
         matching: find.byType(CoverRevealSlot),
       ),
     );
+    Widget card(int i) => tester.widget(
+      find.ancestor(
+        of: find.text('書$i'),
+        matching: find.byType(ExploreBookItem),
+      ),
+    );
     final before = [for (var i = 1; i < 6; i++) row(i)];
+    final cards = [for (var i = 1; i < 6; i++) card(i)];
     final top = tester.getTopLeft(find.text('書0'));
     await tester.longPress(find.text('書0'));
     await tester.pumpAndSettle();
@@ -186,6 +193,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('書0'), findsNothing);
     expect([for (var i = 1; i < 6; i++) row(i)], before);
+    // 書沒變，那一列的內容也不必重建。
+    expect([for (var i = 1; i < 6; i++) card(i)], cards);
     expect(tester.getTopLeft(find.text('書1')), top);
 
     // 放回時原本的列也不重建。
@@ -194,6 +203,7 @@ void main() {
     await tester.pump();
     expect(tester.getTopLeft(find.text('書0')), top);
     expect([for (var i = 1; i < 6; i++) row(i)], before);
+    expect([for (var i = 1; i < 6; i++) card(i)], cards);
     await tester.pump(AppNotice.duration);
   });
 
