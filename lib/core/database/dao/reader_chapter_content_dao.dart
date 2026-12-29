@@ -265,6 +265,20 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
     return row != null;
   }
 
+  /// 清單和缺章統計共用同一份查詢，正文長度與章數也沿用 [_stored]。
+  static final String _storedChapters =
+      '''
+          SELECT chapterUrl
+          FROM reader_chapter_contents
+          WHERE origin = ? AND bookUrl = ? AND $_stored
+          ''';
+
+  static List<Variable> _storedChaptersOf(String origin, String bookUrl) => [
+    Variable.withString(origin),
+    Variable.withString(bookUrl),
+    Variable(ReaderChapterContentStatus.ready.code),
+  ];
+
   /// 已下載好正文的章節網址。用網址而不是章節序號：目錄中間插入章節時
   /// 序號會位移，網址（也是 [contentKey] 的一部分）不會。空的、只有空白的不算
   /// 已下載（[_stored]），書架自動下載才會補抓。
@@ -273,19 +287,47 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
     required String bookUrl,
   }) async {
     final rows = await customSelect(
-      '''
-          SELECT chapterUrl
-          FROM reader_chapter_contents
-          WHERE origin = ? AND bookUrl = ? AND $_stored
-          ''',
-      variables: [
-        Variable.withString(origin),
-        Variable.withString(bookUrl),
-        Variable(ReaderChapterContentStatus.ready.code),
-      ],
+      _storedChapters,
+      variables: _storedChaptersOf(origin, bookUrl),
       readsFrom: {readerChapterContents},
     ).get();
     return rows.map((row) => row.read<String>('chapterUrl')).toSet();
+  }
+
+  /// 這本書目錄的章數、要下載的章數，與其中還沒有正文的章數。在資料庫裡數完
+  /// 只傳回一列：開 App 時書架上每本書都要問一次，不必把整份目錄讀出來。
+  ///
+  /// 要下載的條件同 `chapterIsDownloadable`，改了其中一邊，
+  /// `missing_chapter_count_test.dart` 會失敗。
+  Future<({int total, int downloadable, int missing})> countMissingChapters({
+    required String origin,
+    required String bookUrl,
+  }) async {
+    final row = await customSelect(
+      '''
+          SELECT count(*) AS total,
+            count(*) FILTER (WHERE downloadable) AS downloadable,
+            count(*) FILTER (
+              WHERE downloadable AND url NOT IN ($_storedChapters)
+            ) AS missing
+          FROM (
+            SELECT url,
+              url != '' AND NOT isVolume AND (NOT isVip OR isPay)
+                AS downloadable
+            FROM chapters WHERE bookUrl = ?
+          )
+          ''',
+      variables: [
+        ..._storedChaptersOf(origin, bookUrl),
+        Variable.withString(bookUrl),
+      ],
+      readsFrom: {readerChapterContents, attachedDatabase.chapters},
+    ).getSingle();
+    return (
+      total: row.read<int>('total'),
+      downloadable: row.read<int>('downloadable'),
+      missing: row.read<int>('missing'),
+    );
   }
 
   /// 已下載好、正文裡有插圖標記的章節網址與正文（ADR 0050）。只在還原
@@ -330,11 +372,7 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
           FROM reader_chapter_contents
           WHERE origin = ? AND bookUrl = ? AND $_stored
           ''',
-      variables: [
-        Variable.withString(origin),
-        Variable.withString(bookUrl),
-        Variable(ReaderChapterContentStatus.ready.code),
-      ],
+      variables: _storedChaptersOf(origin, bookUrl),
       readsFrom: {readerChapterContents},
     ).get();
     return {

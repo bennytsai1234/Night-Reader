@@ -48,7 +48,7 @@ abstract final class SourceIsolate {
 
   /// 書源 isolate 的條數。規則 JS 等網路時整條停住，一條的話一個書源在等，
   /// 其他書源全部排隊；搜尋一次上百個書源，等的時間會疊起來。每條約多
-  /// 8MB（幾乎都是繁簡字典）。手機多半八核，畫面、繪製、資料庫、網路
+  /// 1MB（幾乎都是繁簡字典）。手機多半八核，畫面、繪製、資料庫、網路
   /// （[SourceIo]）各佔一條，留四條給書源。
   static const int workerCount = 4;
 

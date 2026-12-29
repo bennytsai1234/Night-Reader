@@ -58,7 +58,7 @@ abstract class BookshelfProviderBase extends ChangeNotifier {
 
   /// [shelf] 照目前的排序方式排好的新清單。
   @protected
-  List<Book> sortedBooks(List<Book> shelf);
+  List<Book> sortedBooks(List<Book> shelf, {BookshelfSortMode? mode});
 
   /// 進行中的讀取（[loadBooks]）都讀完時完成；沒有在讀時馬上完成。要等
   /// 「書架讀完」的地方等這個，不等通知：讀回來的書沒變時不通知。
