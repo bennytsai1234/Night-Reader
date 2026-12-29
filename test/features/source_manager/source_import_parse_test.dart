@@ -166,6 +166,99 @@ void main() {
     },
   );
 
+  test('背景解析交回來的分類、先後與每一層欄位，照固定的預期值', () async {
+    const json = '''
+[null, "不是書源", {"bookSourceName": "沒有網址"},
+ {"bookSourceUrl": "https://nameless.example"},
+ {"bookSourceName": "丁", "bookSourceUrl": "https://d.example",
+  "bookSourceType": 3, "bookSourceGroup": "工具"},
+ {"bookSourceName": "乙", "bookSourceUrl": "https://b.example",
+  "bookSourceType": 0, "bookSourceGroup": "精選,自用",
+  "bookSourceComment": "說明", "loginUrl": "https://b.example/login",
+  "loginUi": [{"name": "帳號", "type": "text"}], "loginCheckJs": "check()",
+  "coverDecodeJs": "decode()", "bookUrlPattern": "https://b.example/book/.*",
+  "header": {"Referer": "https://b.example/"}, "variableComment": "變數",
+  "customOrder": 12, "weight": 7, "enabled": false, "enabledExplore": true,
+  "enabledCookieJar": false, "lastUpdateTime": "1792825494301",
+  "respondTime": 321, "jsLib": "lib()", "concurrentRate": 1000,
+  "exploreUrl": "分類::/list", "exploreScreen": "篩選",
+  "searchUrl": "/search?q={{key}}", "lastCheckTime": 99,
+  "ruleSearch": {"bookList": ".item", "checkKeyWord": 123, "name": "a@text"},
+  "ruleExplore": "{\\"bookList\\":\\".hot\\",\\"author\\":\\".by@text\\"}",
+  "ruleBookInfo": {"intro": ".intro@html", "canReName": true},
+  "ruleToc": {"chapterList": "li", "isVolume": false, "nextPage": "a@href"},
+  "ruleContent": {"content": "#text@html", "replaceRegex": "##舊##新"},
+  "ruleReview": "壞掉的規則{"},
+ {"bookSourceName": "甲", "bookSourceUrl": "https://a.example",
+  "bookSourceType": 2}]
+''';
+    final parsed = await SourceImportService(dao: _UnusedDao())
+        .parseSourcesDetailedAsync(json);
+
+    expect(
+      [for (final s in parsed.importableSources) s.bookSourceName],
+      ['乙', '甲'],
+    );
+    expect(
+      [for (final s in parsed.unsupportedSources) s.bookSourceName],
+      ['丁'],
+    );
+    final [full, comic] = parsed.importableSources;
+    final fields = full.toJson();
+    Map<String, Object?> rule(String name) => {
+      for (final MapEntry(:key, :value)
+          in (jsonDecode(fields.remove(name) as String) as Map).entries)
+        key as String: ?value,
+    };
+    expect(rule('ruleSearch'), {
+      'bookList': '.item',
+      'checkKeyWord': '123',
+      'name': 'a@text',
+    });
+    expect(rule('ruleExplore'), {'bookList': '.hot', 'author': '.by@text'});
+    expect(rule('ruleBookInfo'), {'intro': '.intro@html', 'canReName': 'true'});
+    expect(rule('ruleToc'), {
+      'chapterList': 'li',
+      'isVolume': 'false',
+      'nextTocUrl': 'a@href',
+    });
+    expect(rule('ruleContent'), {
+      'content': '#text@html',
+      'replaceRegex': '##舊##新',
+    });
+    expect(rule('ruleReview'), isEmpty);
+    expect(fields, {
+      'bookSourceUrl': 'https://b.example',
+      'bookSourceName': '乙',
+      'bookSourceType': 0,
+      'bookSourceGroup': '精選,自用',
+      'bookSourceComment': '說明',
+      'loginUrl': 'https://b.example/login',
+      'loginUi': '[{"name":"帳號","type":"text"}]',
+      'loginCheckJs': 'check()',
+      'coverDecodeJs': 'decode()',
+      'bookUrlPattern': 'https://b.example/book/.*',
+      'header': '{"Referer":"https://b.example/"}',
+      'variableComment': '變數',
+      'customOrder': 12,
+      'weight': 7,
+      'enabled': 0,
+      'enabledExplore': 1,
+      'enabledCookieJar': 0,
+      'lastUpdateTime': 1792825494301,
+      'respondTime': 321,
+      'jsLib': 'lib()',
+      'concurrentRate': '1000',
+      'exploreUrl': '分類::/list',
+      'exploreScreen': '篩選',
+      'searchUrl': '/search?q={{key}}',
+    });
+    expect(full.lastCheckTime, 0, reason: '校驗時間只存在這台');
+    expect(comic.sourceKind, BookSourceKind.comic);
+    expect(comic.enabled, isTrue);
+    expect(parsed.unsupportedSources.single.enabled, isFalse);
+  });
+
   test('背景解析交回來的書源，和存成檔案再讀回來的一樣', () async {
     final random = Random(testSeed);
     const values = <Object?>[
