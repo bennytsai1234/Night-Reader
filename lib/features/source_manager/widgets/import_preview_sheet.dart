@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/features/source_manager/source_manager_provider.dart';
-import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
@@ -156,8 +155,6 @@ Future<List<BookSource>?> showImportPreviewSheet(
           ),
           children: [
             GroupedSection(
-              margin: EdgeInsets.zero,
-              topGap: AppSpacing.md,
               children: [
                 if (nothing)
                   const GroupedRow(title: '沒有需要匯入的變更', showChevron: false),
@@ -189,7 +186,6 @@ Future<List<BookSource>?> showImportPreviewSheet(
             ),
             if (comicCount > 0 || audioCount > 0)
               GroupedSection(
-                margin: EdgeInsets.zero,
                 children: [
                   if (comicCount > 0)
                     GroupedSwitchRow(

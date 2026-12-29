@@ -40,6 +40,7 @@ class GroupedRow extends StatelessWidget
     this.translateTitle = true,
     this.translateSubtitle = true,
     this.translateValue = true,
+    this.control = false,
   });
 
   final String title;
@@ -94,6 +95,16 @@ class GroupedRow extends StatelessWidget
   /// 擠掉時由呼叫端收窄。
   final double? valueMaxWidth;
 
+  /// 這一列帶控制元件（開關、打勾）：單行時照
+  /// [AppGrouped.controlRowHeight] 排。
+  final bool control;
+
+  double get _minHeight => subtitle != null && subtitle!.isNotEmpty
+      ? AppGrouped.rowTallMinHeight
+      : control
+      ? AppGrouped.controlRowHeight
+      : AppGrouped.rowMinHeight;
+
   @override
   bool get hasLeading => leading != null;
 
@@ -127,6 +138,8 @@ class GroupedRow extends StatelessWidget
   /// 右側箭頭的大小。
   static const double chevronSize = 22;
 
+  static const Widget _chevron = _TrailingGlyph.chevron();
+
   /// 右側數值最寬佔螢幕的四成，再長以「…」截斷、靠右對齊。
   double _valueMaxWidth(BuildContext context) => math.min(
     MediaQuery.sizeOf(context).width * 0.4,
@@ -146,8 +159,9 @@ class GroupedRow extends StatelessWidget
     final parts = <(double, GroupedItemShape)>[];
     var right = width - AppGrouped.rowPadding;
     if (showChevron ?? (onTap != null && trailing == null)) {
-      right -= chevronSize;
-      parts.add((right, groupedGlyphShape(chevronSize)));
+      final shape = groupedPartShape(_chevron, context);
+      right -= shape.width!;
+      parts.add((right, shape));
       right -= AppSpacing.sm;
     }
     if (trailing case final trailing?) {
@@ -209,10 +223,7 @@ class GroupedRow extends StatelessWidget
       text,
       (height, part) => math.max(height, part.$2.height),
     );
-    final height = math.max(
-      hasSubtitle ? AppGrouped.rowTallMinHeight : AppGrouped.rowMinHeight,
-      content + AppSpacing.md * 2,
-    );
+    final height = math.max(_minHeight, content + AppSpacing.md * 2);
     final textTop = (height - text) / 2;
     return GroupedItemShape(
       height,
@@ -246,11 +257,7 @@ class GroupedRow extends StatelessWidget
     final hasSubtitle = subtitle != null && subtitle!.isNotEmpty;
 
     Widget row = ConstrainedBox(
-      constraints: BoxConstraints(
-        minHeight: hasSubtitle
-            ? AppGrouped.rowTallMinHeight
-            : AppGrouped.rowMinHeight,
-      ),
+      constraints: BoxConstraints(minHeight: _minHeight),
       child: Padding(
         padding: const EdgeInsets.symmetric(
           horizontal: AppGrouped.rowPadding,
@@ -319,14 +326,7 @@ class GroupedRow extends StatelessWidget
               const SizedBox(width: AppSpacing.md),
               trailing!,
             ],
-            if (chevron) ...[
-              const SizedBox(width: AppSpacing.sm),
-              Icon(
-                Icons.chevron_right_rounded,
-                size: chevronSize,
-                color: chrome.sectionText.withValues(alpha: 0.6),
-              ),
-            ],
+            if (chevron) ...[const SizedBox(width: AppSpacing.sm), _chevron],
           ],
         ),
       ),
@@ -346,6 +346,62 @@ class GroupedRow extends StatelessWidget
       ),
     );
   }
+}
+
+/// 列右側的箭頭與打勾：字形在自己的框裡右邊還空著一截，框只佔到字形的
+/// 右緣、空白伸出去，畫出來的右緣和開關、分段、數值停在同一條線。
+class _TrailingGlyph extends StatelessWidget implements GroupedSkeletonItem {
+  const _TrailingGlyph.chevron()
+    : icon = Icons.chevron_right_rounded,
+      size = GroupedRow.chevronSize,
+      // chevron_right_rounded 在 24 格裡畫到 15.6。
+      inset = GroupedRow.chevronSize * 8.4 / 24,
+      muted = true;
+
+  const _TrailingGlyph.check()
+    : icon = Icons.check_rounded,
+      size = GroupedCheckRow._checkSize,
+      // check_rounded 在 24 格裡畫到 20.4。
+      inset = GroupedCheckRow._checkSize * 3.6 / 24,
+      muted = false;
+
+  final IconData icon;
+  final double size;
+  final double inset;
+
+  /// 次要色（箭頭）；否則用主色（打勾）。
+  final bool muted;
+
+  double get width => size - inset;
+
+  /// 骨架和內容一樣：佔到字形的右緣，字形的方塊照樣畫滿。
+  @override
+  GroupedItemShape skeletonShape(
+    BuildContext context, {
+    required double width,
+  }) => GroupedItemShape(
+    size,
+    width: this.width,
+    marks: groupedGlyphShape(size).marks,
+  );
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: width,
+    height: size,
+    child: OverflowBox(
+      alignment: AlignmentDirectional.centerStart,
+      minWidth: size,
+      maxWidth: size,
+      child: Icon(
+        icon,
+        size: size,
+        color: muted
+            ? AppChrome.of(context).sectionText.withValues(alpha: 0.6)
+            : Theme.of(context).colorScheme.primary,
+      ),
+    ),
+  );
 }
 
 /// 去掉顏色、只留明暗（照 Rec. 709 的亮度）。
@@ -470,7 +526,7 @@ class GroupedSwitch extends StatelessWidget {
 
 /// 帶開關的列；點整列也會切換。
 class GroupedSwitchRow extends StatelessWidget
-    implements GroupedRowLike, GroupedSkeletonItem {
+    implements GroupedRowLike, GroupedControlRow, GroupedSkeletonItem {
   const GroupedSwitchRow({
     super.key,
     required this.title,
@@ -495,6 +551,7 @@ class GroupedSwitchRow extends StatelessWidget
       title: title,
       leading: leading,
       enabled: enabled,
+      control: true,
       showChevron: false,
       onTap: active ? () => GroupedSwitch.toggle(value, onChanged!) : null,
       trailing: GroupedSwitch(
@@ -516,7 +573,7 @@ class GroupedSwitchRow extends StatelessWidget
 
 /// 單選清單的一列：選中時右側打勾（取代 Radio）。
 class GroupedCheckRow extends StatelessWidget
-    implements GroupedRowLike, GroupedSkeletonItem {
+    implements GroupedRowLike, GroupedControlRow, GroupedSkeletonItem {
   const GroupedCheckRow({
     super.key,
     required this.title,
@@ -548,8 +605,11 @@ class GroupedCheckRow extends StatelessWidget
 
   static const double _checkSize = 22;
 
+  static const _TrailingGlyph _check = _TrailingGlyph.check();
+
   GroupedRow _row(BuildContext context) => GroupedRow(
     title: title,
+    control: true,
     subtitle: subtitle,
     translateTitle: translate,
     translateSubtitle: translate,
@@ -557,17 +617,8 @@ class GroupedCheckRow extends StatelessWidget
     enabled: enabled,
     showChevron: false,
     onTap: onTap,
-    trailing: SizedBox(
-      width: _checkSize,
-      height: selected ? _checkSize : null,
-      child: selected
-          ? Icon(
-              Icons.check_rounded,
-              size: _checkSize,
-              color: Theme.of(context).colorScheme.primary,
-            )
-          : null,
-    ),
+    // 沒勾的列留一樣寬，勾上去時標題不重排。
+    trailing: selected ? _check : SizedBox(width: _check.width),
   );
 
   @override

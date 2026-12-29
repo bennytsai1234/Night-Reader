@@ -55,8 +55,11 @@ class BookInfoHeader extends StatelessWidget {
   static const double coverHeight = CoverSizedImage.detailHeight;
   static const double _topGap = 0;
 
+  /// 封面到書名。書名的行距上緣還空一點，看起來和下面各組的間距一樣寬。
+  static const double _titleGap = AppSpacing.md;
+
   /// 書名的上緣（從這一區頂端算起）；封面氛圍在這裡之前完全漸隱。
-  static const double titleTop = _topGap + coverHeight + AppSpacing.lg;
+  static const double titleTop = _topGap + coverHeight + _titleGap;
 
   /// 書名捲進頁首、照 [HeaderScrollFade] 完全淡掉時的捲動位移；超過後頁首標題
   /// 淡入。
@@ -89,7 +92,7 @@ class BookInfoHeader extends StatelessWidget {
             borderRadius: AppRadius.cardXs,
           ),
         ),
-        const SizedBox(height: AppSpacing.lg),
+        const SizedBox(height: _titleGap),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xxl),
           // 捲進頁首前淡掉，頁首標題在它完全透明時才接手（[collapseOffset]）。
@@ -106,7 +109,7 @@ class BookInfoHeader extends StatelessWidget {
           ),
         ),
         if (author.isNotEmpty) ...[
-          const SizedBox(height: 2),
+          const SizedBox(height: AppSpacing.xs),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xxl),
             child: DragOverflowText(
@@ -116,16 +119,22 @@ class BookInfoHeader extends StatelessWidget {
                 textAlign: TextAlign.center,
                 maxLines: 1,
                 style: AppTextStyles.bodyBase.copyWith(
+                  height: 1.3,
                   color: chrome.sectionText,
                 ),
               ),
             ),
           ),
         ],
-        const SizedBox(height: AppSpacing.xl),
+        // 沒有動作列時，下一組自己帶上方間距。
         if (!provider.sharedLink)
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppGrouped.margin),
+            padding: const EdgeInsets.fromLTRB(
+              AppGrouped.margin,
+              AppGrouped.sectionGap,
+              AppGrouped.margin,
+              0,
+            ),
             child: SizedBox(
               height: ActionTile.heightOf(context),
               child: SkeletonSwitcher(

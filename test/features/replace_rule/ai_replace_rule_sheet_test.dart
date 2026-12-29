@@ -403,7 +403,7 @@ void main() {
       await tap('開始');
       await tap(initial);
       expect(find.text('同一書源'), local ? findsNothing : findsOneWidget);
-      await tester.tap(find.text('取消').last);
+      await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       await tap(initial);
       await tap('所有書');

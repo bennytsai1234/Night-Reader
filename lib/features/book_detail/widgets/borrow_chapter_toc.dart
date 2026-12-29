@@ -41,13 +41,10 @@ class _BorrowChapterTocState extends State<BorrowChapterToc> {
     super.dispose();
   }
 
-  /// 列高固定（同閱讀器的目錄），估計的那一章一打開就停在清單中間。
-  double get _rowExtent =>
-      math.max(56.0, 20 + MediaQuery.textScalerOf(context).scale(15) * 1.3 + 2);
-
   @override
   Widget build(BuildContext context) {
-    final extent = _rowExtent;
+    // 列高固定，估計的那一章一打開就停在清單中間。
+    final extent = tocRowExtentOf(context);
     final count = widget.chapters.length;
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -75,8 +72,6 @@ class _BorrowChapterTocState extends State<BorrowChapterToc> {
                   ? TocVolumeRow(title: title, count: _volumes.countOf(i))
                   : BookTocChapterRow(
                       title: title,
-                      indented:
-                          _volumes.hasVolumes && _volumes.volumeOf(i) >= 0,
                       isCurrent: i == widget.estimated,
                       isLocked: chapter.isLocked,
                       onTap: chapter.isLocked

@@ -259,4 +259,75 @@ void main() {
     expect(find.text('甲按鈕'), findsNothing);
     expect(find.text('乙按鈕'), findsOneWidget);
   });
+
+  group('按住分頁列拖著換頁', () {
+    Offset at(WidgetTester tester, int tab) =>
+        tester.getCenter(find.text('分頁$tab'));
+
+    /// 三頁都去過，停在第一頁。
+    Future<List<(int, int, int)>> visitAll(WidgetTester tester) async {
+      await open(tester);
+      await goTo(tester, 3);
+      await goTo(tester, 2);
+      await goTo(tester, 1);
+      return [for (final log in logs) (log.builds, log.paints, log.layouts)];
+    }
+
+    List<(int, int, int)> work() => [
+      for (final log in logs) (log.builds, log.paints, log.layouts),
+    ];
+
+    /// 一格送一步，走 [frames] 格到 [to]。
+    Future<void> move(
+      WidgetTester tester,
+      TestGesture finger,
+      Offset from,
+      Offset to,
+      int frames,
+    ) async {
+      for (var i = 1; i <= frames; i++) {
+        await finger.moveTo(Offset.lerp(from, to, i / frames)!);
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+    }
+
+    testWidgets('慢慢拖到底再放手：停在最後一頁，途中三頁都不重建、不重畫', (tester) async {
+      final before = await visitAll(tester);
+      final (from, to) = (at(tester, 1), at(tester, 3));
+      final finger = await tester.startGesture(from);
+      await move(tester, finger, from, to, 60);
+      await finger.up();
+      await play(tester);
+      expect(find.text('丙按鈕'), findsOneWidget);
+      expect(find.text('甲按鈕'), findsNothing);
+      expect(work(), before);
+      final ticks = (logs[0].ticks, logs[1].ticks);
+      await play(tester, 3);
+      expect((logs[0].ticks, logs[1].ticks), ticks);
+    });
+
+    testWidgets('拖到一半拖回來、快速來回，都停在原頁且不重建、不重畫', (tester) async {
+      final before = await visitAll(tester);
+      final (from, to) = (at(tester, 1), at(tester, 3));
+      final half = Offset.lerp(from, at(tester, 2), 0.5)!;
+      final finger = await tester.startGesture(from);
+      await move(tester, finger, from, half, 20);
+      expect(find.text('甲按鈕'), findsOneWidget);
+      expect(find.text('乙按鈕'), findsOneWidget);
+      await move(tester, finger, half, from, 20);
+      for (var i = 0; i < 3; i++) {
+        await move(tester, finger, from, to, 4);
+        await move(tester, finger, to, from, 4);
+      }
+      await play(tester, 30);
+      await finger.up();
+      await play(tester);
+      expect(find.text('甲按鈕'), findsOneWidget);
+      expect(find.text('乙按鈕'), findsNothing);
+      expect(work(), before);
+      await tester.tap(find.text('甲按鈕'));
+      await tester.pump();
+      expect([for (final log in logs) log.taps], [1, 0, 0]);
+    });
+  });
 }

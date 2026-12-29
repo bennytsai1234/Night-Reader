@@ -161,7 +161,6 @@ class _ChangeCoverSheetBodyState extends State<_ChangeCoverSheetBody> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _buildHandle(chrome),
               CoverHeader(bookName: widget.bookName, author: widget.author),
               Expanded(child: _buildCoverGrid()),
               CoverManualInput(
@@ -174,18 +173,6 @@ class _ChangeCoverSheetBodyState extends State<_ChangeCoverSheetBody> {
       ),
     );
   }
-
-  Widget _buildHandle(AppChrome chrome) => Center(
-    child: Container(
-      margin: const EdgeInsets.only(top: AppSpacing.sm),
-      width: 36,
-      height: 5,
-      decoration: BoxDecoration(
-        color: chrome.sectionText.withValues(alpha: 0.35),
-        borderRadius: AppRadius.pillShape,
-      ),
-    ),
-  );
 
   Widget _buildCoverGrid() {
     return Consumer<ChangeCoverProvider>(

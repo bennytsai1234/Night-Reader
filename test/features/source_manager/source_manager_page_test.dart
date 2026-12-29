@@ -200,6 +200,24 @@ void main() {
     await tester.tap(find.text('按域名分組'));
     await tester.pumpAndSettle();
     expect(provider.groupByDomain, isTrue);
+
+    // 「按域名分組」是獨立的開關，只有排序裡選中的那一項加粗。
+    await openMore();
+    await tester.tap(find.text('排序方式'));
+    await tester.pumpAndSettle();
+    FontWeight? weightOf(String label) => tester
+        .widget<RichText>(
+          find.descendant(
+            of: find.text(label),
+            matching: find.byType(RichText),
+            matchRoot: true,
+          ),
+        )
+        .text
+        .style
+        ?.fontWeight;
+    expect(weightOf('手動排序'), FontWeight.w700);
+    expect(weightOf('按域名分組'), isNot(FontWeight.w700));
   });
 
   testWidgets('多選「⋯」收成七項，連續選取要選兩個以上', (tester) async {

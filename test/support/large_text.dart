@@ -25,6 +25,7 @@ import 'app_harness.dart';
 import 'heavy.dart';
 import 'layout_dump.dart';
 import 'screenshot.dart';
+import 'sheet_edges.dart';
 
 /// 開出要看的畫面；開始時在書架，結束後 [checkLargeText] 收掉推上去的頁面。
 typedef OpenScreen = Future<void> Function(WidgetTester tester);
@@ -246,6 +247,7 @@ Future<void> checkLargeText(
           for (final fault in await layoutFaults(tester)) {
             report('${fault.problem}　${fault.what}　${fault.where}');
           }
+          sheetFaults(tester).forEach(report);
           await _shoot(tester, '${name}_${look.name}_${brightness.name}');
         }
       }

@@ -272,6 +272,22 @@ void main() {
       expect(why['description'], contains('慢到超過校驗的時限'));
     });
 
+    test('only an unstable discovery page is not an unstable website', () {
+      // 發現頁一次 15 秒沒回應、再送就成功，搜尋到正文都正常，AI 照「書源
+      // 要用的一段不穩定」放棄，整個書源被排出搜尋與閱讀。
+      expect(
+        aiRepairSystemPrompt,
+        allOf([
+          contains('搜尋、詳情、目錄、正文有一段不穩定'),
+          contains('只有發現頁這樣（時好時壞、被限流或太慢）'),
+          contains('不算網站不穩定，不用 site_unstable'),
+          contains('give_up 的 discovery_unstable'),
+          isNot(contains('書源要用的一段不穩定')),
+          isNot(contains('書源要用的一段時好時壞')),
+        ]),
+      );
+    });
+
     test('the AI sends every variant of one question at once, stops trying '
         'one site after a database error, and may use domains from the '
         'source comment', () {

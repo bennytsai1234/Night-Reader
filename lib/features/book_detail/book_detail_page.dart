@@ -856,14 +856,20 @@ class _BookDetailPageState extends State<BookDetailPage>
             tail: below != null && row + below == count - 1
                 ? _volumeMotion.tailOf(position)
                 : null,
-            child: bookTocRow(
-              ctx,
-              provider,
-              row,
-              volumeMotion: _volumeMotion,
-              onOpen: (chapter) => _openChapter(context, provider, chapter),
-              onToggleVolume: (title, position) =>
-                  _toggleVolume(title, provider, position),
+            child: ConstrainedBox(
+              // 和閱讀器的目錄同一個列高（扣掉另外畫的分隔線）。
+              constraints: BoxConstraints(
+                minHeight: tocRowExtentOf(ctx) - AppGlass.hairline,
+              ),
+              child: bookTocRow(
+                ctx,
+                provider,
+                row,
+                volumeMotion: _volumeMotion,
+                onOpen: (chapter) => _openChapter(context, provider, chapter),
+                onToggleVolume: (title, position) =>
+                    _toggleVolume(title, provider, position),
+              ),
             ),
           ),
         );
@@ -1781,8 +1787,6 @@ class _BookDetailPageState extends State<BookDetailPage>
                   ),
                   children: [
                     GroupedSection(
-                      margin: EdgeInsets.zero,
-                      topGap: AppSpacing.md,
                       children: [
                         field('書名', n),
                         field('作者', a),
@@ -1790,7 +1794,6 @@ class _BookDetailPageState extends State<BookDetailPage>
                       ],
                     ),
                     GroupedSection(
-                      margin: EdgeInsets.zero,
                       children: [
                         field('封面', c),
                         field('來源名稱', sourceName),
@@ -1798,7 +1801,6 @@ class _BookDetailPageState extends State<BookDetailPage>
                       ],
                     ),
                     GroupedSection(
-                      margin: EdgeInsets.zero,
                       children: [
                         GroupedRow(title: '簡介', showChevron: false),
                         GroupedTextFieldRow(

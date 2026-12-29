@@ -261,7 +261,6 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
       children: [
         if (result == null)
           GroupedSection(
-            margin: EdgeInsets.zero,
             children: [
               GroupedRow(
                 title:
@@ -284,7 +283,6 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
           )
         else
           GroupedSection(
-            margin: EdgeInsets.zero,
             children: [
               if (result.suggestions.isNotEmpty)
                 GroupedRow(

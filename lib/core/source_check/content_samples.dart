@@ -7,6 +7,7 @@ import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/network/secret_text.dart';
 import 'package:night_reader/core/source/chapter_content_kind.dart';
+import 'package:night_reader/core/utils/illustration_markers.dart';
 
 import 'source_check_verdict.dart';
 
@@ -40,19 +41,36 @@ List<int> laterSampleIndexes(List<BookChapter> chapters) {
 }
 
 /// 兩段文字有一半以上（各自的字數）是同一些句子時，傳回共同的句子；
-/// 是圖或音訊網址的、或沒有共同到一半的是 null。
-List<String>? sharedSentences(String a, String b) {
+/// 是圖或音訊網址的、或沒有共同到一半的是 null。[comic] 時照漫畫閱讀器認圖
+/// （[comicImageUrls]）：一個網址整個比，不從問號切開，只差在 `?id=` 後面的
+/// 兩張圖才不會被當成同一段文字。
+List<String>? sharedSentences(String a, String b, {bool comic = false}) {
   // 付費提示只有幾十字，類型看不出來（不到小說的字數）也要比。
   bool media(String text) => switch (ChapterContentKind.of(text)) {
     ChapterContentKind.images || ChapterContentKind.audio => true,
-    _ => false,
+    _ =>
+      comic &&
+          comicImageUrls(text).length >= ChapterContentKind.comicMinImages &&
+          ChapterContentShape.of(text).textRunes <
+              ChapterContentKind.comicMaxRunes,
   };
+  Iterable<String> parts(String text) sync* {
+    for (final line in text.split('\n')) {
+      final images = comic ? comicImageUrls(line) : const <String>[];
+      yield* images;
+      final words = images.isEmpty ? line : IllustrationMarkers.strip(line);
+      // 整行就是一個網址的已經當成圖了。
+      if (images.length == 1 && images.single == words.trim()) continue;
+      yield* words.split(RegExp(r'[。！？!?；;]'));
+    }
+  }
+
   if (media(a) || media(b)) return null;
   // 照每句出現的次數算：章內重複的台詞先去重的話，作者的話只佔一小段也會
   // 算成一半以上（程式審查）。
   Map<String, int> sentences(String text) {
     final counts = <String, int>{};
-    for (final part in text.split(RegExp(r'[\n。！？!?；;]'))) {
+    for (final part in parts(text)) {
       final sentence = part.trim();
       if (sentence.isNotEmpty) {
         counts.update(sentence, (n) => n + 1, ifAbsent: () => 1);
@@ -160,8 +178,9 @@ CheckIssue repeatedTextIssue(
   ({BookChapter chapter, String content}) a,
   ({BookChapter chapter, String content}) b,
   List<String> shared,
-  CheckMode mode,
-) {
+  CheckMode mode, {
+  bool comic = false,
+}) {
   final prefix = mode == CheckMode.search ? '' : '發現書籍';
   String title(BookChapter chapter) => compactChapterTitle(chapter.title);
   String quote(String text) =>
@@ -188,7 +207,7 @@ CheckIssue repeatedTextIssue(
   final right = hideCollectedSecrets(b.content);
   final sharedText = left == a.content && right == b.content
       ? shared.join('。')
-      : sharedSentences(left, right)?.join('。') ?? hiddenSecret;
+      : sharedSentences(left, right, comic: comic)?.join('。') ?? hiddenSecret;
   // 付費提示的句子不一定每句都有付費字樣（「開通會員可免費閱讀全站作品」），
   // 照句數算：三分之一以上帶付費字樣才算。故事重複時，帶「訂閱」的頁尾只是
   // 幾百句裡的一句。

@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/source/chapter_content_kind.dart';
 
 String _prose(int runes) => '　　${'夜' * runes}';
@@ -50,6 +51,34 @@ void main() {
       ChapterContentKind.of(
         'https://cdn.test/one.mp3\nhttps://cdn.test/two.mp4',
       ),
+      ChapterContentKind.unclear,
+    );
+  });
+
+  test('正文裡依序的圖片網址：img 標記與整行網址', () {
+    const content =
+        '<img src="https://a.test/1.jpg">\n'
+        'https://a.test/2.webp\n'
+        '說明文字\n'
+        'https://a.test/get?id=5\n'
+        '<img src="https://a.test/3.png"><img src="https://a.test/4.png">';
+    expect(comicImageUrls(content), [
+      'https://a.test/1.jpg',
+      'https://a.test/2.webp',
+      'https://a.test/get?id=5',
+      'https://a.test/3.png',
+      'https://a.test/4.png',
+    ]);
+  });
+
+  test('a comic chapter is usable with any picture the reader would show', () {
+    const address = 'https://img.test/get?id=1';
+    expect(chapterContentUsable(BookSourceKind.comic, address), isTrue);
+    expect(chapterContentUsable(BookSourceKind.comic, '<img src="">'), isFalse);
+    expect(chapterContentUsable(BookSourceKind.comic, '第一話'), isFalse);
+    // 是哪一類照舊要有副檔名才算圖：有聲源的網址不會被認成漫畫。
+    expect(
+      ChapterContentKind.of('$address\nhttps://img.test/get?id=2'),
       ChapterContentKind.unclear,
     );
   });

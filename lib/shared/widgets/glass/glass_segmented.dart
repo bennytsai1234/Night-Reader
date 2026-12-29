@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
 import '../../theme/app_chrome.dart';
@@ -13,6 +14,7 @@ import '../../theme/context_ext.dart';
 import '../hit_slop.dart';
 import '../skeleton/grouped_list_skeleton.dart';
 import '../skeleton/skeleton.dart';
+import 'lens_motion.dart';
 
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 
@@ -33,7 +35,8 @@ class GlassSegment<T> {
 ///
 /// 單選，取代 Material [SegmentedButton] 的單選用法。[selected] 不在
 /// [segments] 中時（例如舊版寫入的非選項值）不顯示選取塊，也不選取任何分段。
-/// 點擊分段切換；按住選取塊可左右拖動，放開時對齊最近的分段。
+/// 點擊分段切換；按住選取塊會微微浮起、可左右拖動，放開時照手指的速度停到
+/// 分段上。選取塊的動作和切換島同一套（[LensMotion]）。
 ///
 /// 為受控元件：只透過 [onChanged] 回報，選取塊最終位置以 [selected] 為準。
 class GlassSegmented<T> extends StatefulWidget implements GroupedSkeletonItem {
@@ -115,63 +118,88 @@ const double _kThumbInset = 2.0;
 
 class _GlassSegmentedState<T> extends State<GlassSegmented<T>>
     with SingleTickerProviderStateMixin {
-  /// 選取塊位置，以分段索引為單位（可為小數）。
-  late final AnimationController _position;
+  /// 選取塊的位置與形變，位置以分段索引為單位（可為小數）。
+  late final LensMotion _lens = LensMotion(
+    at: (_selectedIndex ?? 0).toDouble(),
+    flexibility: AppMotion.lensSmallFlex,
+  );
+  late final Ticker _ticker;
+  Duration _tickedAt = Duration.zero;
 
-  /// 拖動中的選取塊位置；null 表示沒有在拖動。
-  double? _dragPosition;
+  /// 手指把選取塊拖到第幾段（可以超出兩端）；null 表示沒有在拖動。
+  double? _drag;
+
+  /// 拖動中選取塊在哪一段：這一段的字用粗體，放開前就能看出會落在哪裡。
+  int? _dragCell;
 
   int? get _selectedIndex {
     final index = widget.segments.indexWhere((s) => s.value == widget.selected);
     return index < 0 ? null : index;
   }
 
+  bool get _isStill => MediaQuery.disableAnimationsOf(context);
+
+  /// 從右到左排版時第一段在右邊。
+  bool get _mirrored => Directionality.of(context) == TextDirection.rtl;
+
   @override
   void initState() {
     super.initState();
-    _position = AnimationController.unbounded(
-      vsync: this,
-      value: (_selectedIndex ?? 0).toDouble(),
-    );
+    _ticker = createTicker(_onTick);
   }
 
   @override
   void didUpdateWidget(GlassSegmented<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final oldIndex = oldWidget.segments.indexWhere(
-      (s) => s.value == oldWidget.selected,
-    );
     final index = _selectedIndex;
     if (index == null) return;
-    if (oldIndex < 0) {
+    if (oldWidget.segments.every((s) => s.value != oldWidget.selected)) {
       // 從「無選取」變成有選取：選取塊直接出現在目標位置，不從舊位置滑入。
-      _position.value = index.toDouble();
-      _target = index;
+      _lens.place(index.toDouble());
     } else {
-      _animateTo(index);
+      _slideTo(index);
     }
   }
 
   @override
   void dispose() {
-    _position.dispose();
+    _ticker.dispose();
+    _lens.dispose();
     super.dispose();
   }
 
-  /// 目前動畫的目標索引；避免同一目標重新起跑而打斷彈簧曲線。
-  int? _target;
+  void _wake() {
+    if (_ticker.isActive) return;
+    _tickedAt = Duration.zero;
+    _ticker.start();
+  }
 
-  void _animateTo(int index) {
-    if (_dragPosition != null) return;
-    if (_position.isAnimating ? _target == index : _position.value == index) {
-      return;
-    }
-    _target = index;
-    _position.animateTo(
-      index.toDouble(),
-      duration: AppMotion.spring,
-      curve: AppMotion.springCurve,
+  void _onTick(Duration elapsed) {
+    final passed = elapsed - _tickedAt;
+    _tickedAt = elapsed;
+    if (passed <= Duration.zero) return;
+    _lens.extent = _segmentWidth();
+    final resting = _lens.tick(
+      passed.inMicroseconds / Duration.microsecondsPerSecond,
     );
+    if (resting) _ticker.stop();
+  }
+
+  /// 選取塊滑到第 [index] 段；拖動中不動。
+  void _slideTo(int index, {double? velocity}) {
+    if (_drag != null) return;
+    if (_isStill) {
+      if (_lens.position != index) _lens.place(index.toDouble());
+    } else if (_lens.target != index || velocity != null) {
+      _lens.moveTo(index.toDouble(), velocity: velocity);
+      _wake();
+    }
+  }
+
+  void _lift(bool lifted) {
+    if (_isStill) return;
+    _lens.lifted = lifted;
+    _wake();
   }
 
   double _segmentWidth() {
@@ -182,10 +210,9 @@ class _GlassSegmentedState<T> extends State<GlassSegmented<T>>
   int _indexAt(double dx) {
     final segment = _segmentWidth();
     if (segment <= 0) return 0;
-    return ((dx - _kThumbInset) / segment).floor().clamp(
-      0,
-      widget.segments.length - 1,
-    );
+    final last = widget.segments.length - 1;
+    final index = ((dx - _kThumbInset) / segment).floor().clamp(0, last);
+    return _mirrored ? last - index : index;
   }
 
   void _select(int index) {
@@ -201,44 +228,75 @@ class _GlassSegmentedState<T> extends State<GlassSegmented<T>>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final current = _selectedIndex;
-      if (current != null) _animateTo(current);
+      if (current != null) _slideTo(current);
     });
+  }
+
+  /// 按在選取塊上就浮起，準備拖。
+  void _onTapDown(TapDownDetails details) {
+    if (_indexAt(details.localPosition.dx) == _selectedIndex) _lift(true);
+  }
+
+  void _onTapCancel() {
+    if (_drag == null) _lift(false);
   }
 
   void _onDragStart(DragStartDetails details) {
     final index = _selectedIndex;
     // 只有從選取塊上開始的拖動才移動選取塊。
     if (index == null || _indexAt(details.localPosition.dx) != index) return;
-    _position.stop();
-    setState(() => _dragPosition = _position.value);
+    _lens.moveTo(_lens.position, velocity: 0);
+    _lift(true);
+    _drag = _lens.position;
+    setState(() => _dragCell = index);
   }
 
   void _onDragUpdate(DragUpdateDetails details) {
-    final start = _dragPosition;
+    final drag = _drag;
     final segment = _segmentWidth();
-    if (start == null || segment <= 0) return;
-    final next = (start + details.delta.dx / segment).clamp(
-      0.0,
-      (widget.segments.length - 1).toDouble(),
-    );
-    _position.value = next;
-    setState(() => _dragPosition = next);
+    if (drag == null || segment <= 0) return;
+    final moved = _mirrored ? -details.delta.dx : details.delta.dx;
+    final wanted = drag + moved / segment;
+    _drag = wanted;
+    final at = wanted.clamp(0.0, widget.segments.length - 1.0);
+    if (_isStill) {
+      _lens.place(at);
+    } else {
+      _lens
+        ..extent = segment
+        ..track(at, pull: (wanted - at) * segment);
+      _wake();
+    }
+    final cell = LensMotion.cellAt(at, from: _dragCell!);
+    if (cell != _dragCell) setState(() => _dragCell = cell);
   }
 
   void _onDragEnd(DragEndDetails details) {
-    final end = _dragPosition;
-    if (end == null) return;
-    setState(() => _dragPosition = null);
-    final target = end.round();
-    _animateTo(target);
+    if (_drag == null) return;
+    final segment = _segmentWidth();
+    final speed = details.velocity.pixelsPerSecond.dx;
+    final velocity = segment > 0 ? (_mirrored ? -speed : speed) / segment : 0.0;
+    final target = LensMotion.landing(
+      _lens.target,
+      velocity,
+      count: widget.segments.length,
+    );
+    _stopDragging();
+    _slideTo(target, velocity: velocity);
     _select(target);
   }
 
   void _onDragCancel() {
-    if (_dragPosition == null) return;
-    setState(() => _dragPosition = null);
+    if (_drag == null) return;
+    _stopDragging();
     final index = _selectedIndex;
-    if (index != null) _animateTo(index);
+    if (index != null) _slideTo(index);
+  }
+
+  void _stopDragging() {
+    _drag = null;
+    _lift(false);
+    setState(() => _dragCell = null);
   }
 
   @override
@@ -258,8 +316,7 @@ class _GlassSegmentedState<T> extends State<GlassSegmented<T>>
             chrome.groupedSurface,
           );
     final selectedIndex = _selectedIndex;
-    // 拖動中以選取塊所在的分段顯示粗體，放開前就能看出會落在哪一段。
-    final emphasized = _dragPosition?.round() ?? selectedIndex;
+    final emphasized = _dragCell ?? selectedIndex;
 
     Widget row = Row(
       children: [
@@ -319,7 +376,12 @@ class _GlassSegmentedState<T> extends State<GlassSegmented<T>>
       excludeFromSemantics: true,
       // 以按下位置判斷是否從選取塊開始拖動，並讓選取塊跟上觸控斜率內的位移。
       dragStartBehavior: DragStartBehavior.down,
-      onTapUp: (details) => _select(_indexAt(details.localPosition.dx)),
+      onTapDown: _onTapDown,
+      onTapCancel: _onTapCancel,
+      onTapUp: (details) {
+        _lift(false);
+        _select(_indexAt(details.localPosition.dx));
+      },
       onHorizontalDragStart: _onDragStart,
       onHorizontalDragUpdate: _onDragUpdate,
       onHorizontalDragEnd: _onDragEnd,
@@ -328,10 +390,10 @@ class _GlassSegmentedState<T> extends State<GlassSegmented<T>>
         height: GlassSegmented.trackHeightOf(context),
         child: CustomPaint(
           painter: _TrackPainter(
-            position: _position,
+            lens: _lens,
             count: widget.segments.length,
             visible: selectedIndex != null,
-            pressed: _dragPosition != null,
+            mirrored: _mirrored,
             trackColor: track,
             thumbColor: thumb,
           ),
@@ -442,21 +504,21 @@ class _SegmentLabel extends StatelessWidget {
   }
 }
 
-/// 畫膠囊軌道與選取塊；選取塊位置跟著 [position] 重繪，不重建子樹。
+/// 畫膠囊軌道與選取塊；選取塊跟著 [lens] 重繪，不重建子樹。
 class _TrackPainter extends CustomPainter {
   _TrackPainter({
-    required this.position,
+    required this.lens,
     required this.count,
     required this.visible,
-    required this.pressed,
+    required this.mirrored,
     required this.trackColor,
     required this.thumbColor,
-  }) : super(repaint: position);
+  }) : super(repaint: lens);
 
-  final Animation<double> position;
+  final LensMotion lens;
   final int count;
   final bool visible;
-  final bool pressed;
+  final bool mirrored;
   final Color trackColor;
   final Color thumbColor;
 
@@ -468,30 +530,25 @@ class _TrackPainter extends CustomPainter {
       Paint()..color = trackColor,
     );
     if (!visible || count == 0) return;
-    final segment = (size.width - _kThumbInset * 2) / count;
-    var rect = Rect.fromLTWH(
-      _kThumbInset + segment * position.value,
-      _kThumbInset,
-      segment,
-      size.height - _kThumbInset * 2,
+    final rect = (lens..extent = (size.width - _kThumbInset * 2) / count)
+        .rectIn(
+          size,
+          inset: _kThumbInset,
+          rise: AppMotion.lensSmallLift,
+          mirrored: mirrored,
+        );
+    canvas.drawRRect(
+      AppRadius.pillShape.toRRect(rect),
+      Paint()..color = thumbColor,
     );
-    if (pressed) {
-      // 拖動時選取塊略為放大，表示已被拿起。
-      rect = rect.inflate(1);
-    }
-    final thumb = RRect.fromRectAndRadius(
-      rect,
-      Radius.circular(rect.height / 2),
-    );
-    canvas.drawRRect(thumb, Paint()..color = thumbColor);
   }
 
   @override
   bool shouldRepaint(_TrackPainter oldDelegate) =>
-      oldDelegate.position != position ||
+      oldDelegate.lens != lens ||
       oldDelegate.count != count ||
       oldDelegate.visible != visible ||
-      oldDelegate.pressed != pressed ||
+      oldDelegate.mirrored != mirrored ||
       oldDelegate.trackColor != trackColor ||
       oldDelegate.thumbColor != thumbColor;
 }

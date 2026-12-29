@@ -729,36 +729,31 @@ void main() {
       final governor = BudgetGovernor();
       // No vsync samples yet: the period defaults to 120Hz (8333us).
       expect(governor.frameBudgetMicros(PumpState.rebuilding), 6000);
-      expect(governor.frameBudgetMicros(PumpState.ballistic), 4000);
       expect(
         governor.frameBudgetMicros(PumpState.loading),
         AppMotion.readerOpening.loadingFillsFrame ? 6000 : 4000,
       );
     });
 
-    test('拖動快追上邊緣才用甩動的餘裕，忙碌時仍受同一幀限制', () {
-      final governor = BudgetGovernor();
-      expect(governor.frameBudgetMicros(PumpState.dragging), 2000);
-      expect(
-        governor.frameBudgetMicros(PumpState.dragging, urgent: true),
-        4000,
-      );
-      governor.recordFrameTimings([
-        ui.FrameTiming(
-          frameNumber: 1,
-          vsyncStart: 0,
-          buildStart: 0,
-          buildFinish: 4500,
-          rasterStart: 4500,
-          rasterFinish: 5000,
-          rasterFinishWallTime: 5000,
-        ),
-      ]);
-      expect(
-        governor.frameBudgetMicros(PumpState.dragging, urgent: true),
-        2633,
-      );
-    });
+    for (final state in [PumpState.dragging, PumpState.ballistic]) {
+      test('${state.name}：前面排好的還夠時只補一小片，快追上才用到上限，忙碌時再縮', () {
+        final governor = BudgetGovernor();
+        expect(governor.frameBudgetMicros(state), 2000);
+        expect(governor.frameBudgetMicros(state, urgent: true), 4000);
+        governor.recordFrameTimings([
+          ui.FrameTiming(
+            frameNumber: 1,
+            vsyncStart: 0,
+            buildStart: 0,
+            buildFinish: 4500,
+            rasterStart: 4500,
+            rasterFinish: 5000,
+            rasterFinishWallTime: 5000,
+          ),
+        ]);
+        expect(governor.frameBudgetMicros(state, urgent: true), 2633);
+      });
+    }
 
     testWidgets('一章排到夠用就讓出優先，正在跑的那一步也算，還缺的那章先排完', (tester) async {
       final cache = ParagraphCache();

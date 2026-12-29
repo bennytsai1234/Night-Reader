@@ -11,6 +11,7 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
 import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_section.dart';
 import 'package:night_reader/shared/widgets/lists/number_stepper_row.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
@@ -19,6 +20,23 @@ class SleepTimerSection extends StatelessWidget implements GroupedSkeletonItem {
   const SleepTimerSection({super.key, required this.timer});
 
   final SleepTimer timer;
+
+  /// 面板裡放定時的那張卡片。最後一列的控件四周自己留了點擊範圍，底下只
+  /// 補到「自訂」離卡片下緣和第一排離上緣一樣遠。
+  static GroupedSection card(SleepTimer timer) => GroupedSection(
+    children: [
+      GroupedContent(
+        padding: EdgeInsets.fromLTRB(
+          AppGrouped.rowPadding,
+          AppGrouped.rowPadding,
+          AppGrouped.rowPadding,
+          AppGrouped.rowPadding -
+              NumberStepperRow.insetOf(GlassSegmented.trackHeight),
+        ),
+        child: SleepTimerSection(timer: timer),
+      ),
+    ],
+  );
 
   static const valueWidthSample = '${SleepTimer.maxCustomMinutes} 分鐘';
   static final _presets = [

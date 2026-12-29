@@ -1411,7 +1411,7 @@ class _BookshelfPageState extends State<BookshelfPage>
     // 書卡不設左滑動作：
     // 檢查更新、移出書架從長按選單走。
     final card = Padding(
-      padding: EdgeInsets.only(bottom: merged ? 0 : AppSpacing.sm),
+      padding: EdgeInsets.only(bottom: merged ? 0 : BookshelfListCard.gap),
       // 書架重讀時只有這本書看得到的內容變了才重建這張書卡；點開、長按
       // 在按下時才讀書架上現在的那本（閱讀位置這些看不到的欄位可能已經
       // 換過）。
@@ -1449,10 +1449,7 @@ class _BookshelfPageState extends State<BookshelfPage>
       // [DragReorderItem.id]。
       key: ValueKey(shown.bookUrl),
       placeholder: SizedBox(
-        height:
-            BookshelfListCard.coverHeight +
-            AppSpacing.md * 2 +
-            (merged ? 0 : AppSpacing.sm),
+        height: BookshelfListCard.height + (merged ? 0 : BookshelfListCard.gap),
       ),
       child: _draggableBook(provider, shown, card, grid: false),
     );
@@ -1499,10 +1496,10 @@ class _BookshelfPageState extends State<BookshelfPage>
         columns: columns,
         stride: Offset(
           cellWidth + BookshelfGridTile.columnGap,
-          cellHeight + AppSpacing.md,
+          cellHeight + BookshelfGridTile.rowGap,
         ),
       ),
-      // 浮起的陰影與長按選單照封面，不含書名。
+      // 浮起的陰影與長按選單照封面，不含進度線與書名。
       look: DragReorderLook.card(
         inset: EdgeInsets.only(
           bottom: cellHeight - cellWidth / BookshelfGridTile.coverAspectRatio,
@@ -1520,7 +1517,7 @@ class _BookshelfPageState extends State<BookshelfPage>
           crossAxisCount: columns,
           mainAxisExtent: cellHeight,
           crossAxisSpacing: BookshelfGridTile.columnGap,
-          mainAxisSpacing: AppSpacing.md,
+          mainAxisSpacing: BookshelfGridTile.rowGap,
         ),
         itemCount: books.length,
         findChildIndexCallback: DragReorder.indexFinder(keys),
