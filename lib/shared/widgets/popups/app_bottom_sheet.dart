@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
@@ -19,7 +17,12 @@ import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 class AppBottomSheet extends StatelessWidget {
   final String title;
   final bool translateTitle;
+
+  /// 面板的內容。左右外距由面板留（[GroupedMarginScope]），分組卡片直接放、
+  /// 不另外給外距。
   final List<Widget> children;
+
+  /// 自己捲動的內容（上百列的清單），取代 [children]；左右外距自己留。
   final Widget? scrollableContent;
 
   /// 滑入時內容先畫骨架，滑到位才在骨架底下逐列建立、再換成內容
@@ -32,7 +35,6 @@ class AppBottomSheet extends StatelessWidget {
 
   /// 頁首右邊的動作。有它時預設關閉鈕移到左邊。
   final Widget? trailing;
-  final bool showDragHandle;
 
   /// 有確認動作的表單才傳入。改回開啟時的值就不再詢問，儲存中暫停離開。
   final bool? dirty;
@@ -50,19 +52,10 @@ class AppBottomSheet extends StatelessWidget {
     this.skeletonEntrance = false,
     this.leading,
     this.trailing,
-    this.showDragHandle = true,
     this.maxHeightFactor = 0.9,
     this.dirty,
     this.saving = false,
   });
-
-  static const double _handleWidth = 36;
-  static const double _handleHeight = 5;
-
-  /// 頁首左右的留白：按鈕的觸控範圍是 44、看得到的圓是 32，往外讓 6，
-  /// 看得到的邊才和底下的卡片切齊。
-  static const double _headerInset =
-      AppGrouped.margin - (AppGlass.buttonSize - PanelButtons.size) / 2;
 
   /// 內容左右對齊分組卡片的外距；第一張卡接在頁首列下面，最後一張卡到
   /// 面板底部和卡與卡之間一樣（[AppGrouped.sectionGap]）。
@@ -75,28 +68,16 @@ class AppBottomSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final chrome = AppChrome.of(context);
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     final maxHeight =
         (MediaQuery.sizeOf(context).height - keyboard) * maxHeightFactor;
-    final body = _buildBody(context, scheme, chrome, maxHeight);
+    final body = _buildBody(chrome, maxHeight);
     if (dirty == null) return body;
     return DiscardChangesScope(dirty: dirty!, blocked: saving, child: body);
   }
 
-  Widget _buildBody(
-    BuildContext context,
-    ColorScheme scheme,
-    AppChrome chrome,
-    double maxHeight,
-  ) {
-    final close = GlassIconButton(
-      icon: Icons.close_rounded,
-      tooltip: '關閉',
-      color: chrome.sectionText,
-      onPressed: () => Navigator.maybePop(context),
-    );
+  Widget _buildBody(AppChrome chrome, double maxHeight) {
     return SafeArea(
       top: false,
       child: ConstrainedBox(
@@ -106,64 +87,11 @@ class AppBottomSheet extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             // 把手與標題列固定不捲動。
-            if (showDragHandle)
-              Center(
-                child: Container(
-                  margin: const EdgeInsets.only(top: AppSpacing.sm),
-                  width: _handleWidth,
-                  height: _handleHeight,
-                  decoration: BoxDecoration(
-                    color: chrome.sectionText.withValues(alpha: 0.35),
-                    borderRadius: AppRadius.pillShape,
-                  ),
-                ),
-              ),
-            PanelButtons(
-              child: SizedBox(
-                height: AppGlass.sheetHeaderHeight,
-                child: NavigationToolbar(
-                  centerMiddle: true,
-                  middleSpacing: AppSpacing.md,
-                  // 左右各一顆：有右側動作時關閉在左邊；沒有時左邊空出和
-                  // 關閉鈕一樣寬，長標題也留在正中。兩側照按鈕自己的大小置中，
-                  // 不被撐高。
-                  leading: leading == null && trailing == null
-                      ? const SizedBox(
-                          width: _headerInset + AppGlass.buttonSize,
-                        )
-                      : Padding(
-                          padding: const EdgeInsets.only(left: _headerInset),
-                          child: Center(
-                            widthFactor: 1,
-                            child: leading ?? close,
-                          ),
-                        ),
-                  middle: Semantics(
-                    header: true,
-                    child: DragOverflowText(
-                      child: UiText(
-                        title,
-                        translate: translateTitle,
-                        maxLines: 1,
-                        textAlign: TextAlign.center,
-                        style: AppTextStyles.titleSm.copyWith(
-                          fontWeight: FontWeight.w600,
-                          color: scheme.onSurface,
-                        ),
-                      ),
-                    ),
-                  ),
-                  trailing: leading != null && trailing == null
-                      ? null
-                      : Padding(
-                          padding: const EdgeInsets.only(right: _headerInset),
-                          child: Center(
-                            widthFactor: 1,
-                            child: _HeaderTrailing(child: trailing ?? close),
-                          ),
-                        ),
-                ),
-              ),
+            SheetHeader(
+              title: title,
+              translateTitle: translateTitle,
+              leading: leading,
+              trailing: trailing,
             ),
 
             // 可捲動的內容區域
@@ -176,20 +104,22 @@ class AppBottomSheet extends StatelessWidget {
                 ),
                 child:
                     scrollableContent ??
-                    (skeletonEntrance
-                        ? GroupedSheetContent(
-                            padding: _contentPadding,
-                            background: chrome.groupedBackground,
-                            children: children,
-                          )
-                        : SingleChildScrollView(
-                            padding: _contentPadding,
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: GroupedListView.itemsOf(children),
+                    GroupedMarginScope(
+                      child: skeletonEntrance
+                          ? GroupedSheetContent(
+                              padding: _contentPadding,
+                              background: chrome.groupedBackground,
+                              children: children,
+                            )
+                          : SingleChildScrollView(
+                              padding: _contentPadding,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: GroupedListView.itemsOf(children),
+                              ),
                             ),
-                          )),
+                    ),
               ),
             ),
           ],
@@ -216,7 +146,7 @@ class AppBottomSheet extends StatelessWidget {
   /// 顯示需要自訂內容與狀態管理的底部工作表，同時統一外層底色、形狀與裁切。
   ///
   /// 未指定 [backgroundColor] 時使用分組清單底色，讓面板內的分組卡片浮在
-  /// 底色之上。底色、把手與遮罩照當下的主題畫，面板開著時系統切換深淺也
+  /// 底色之上。底色與遮罩照當下的主題畫，面板開著時系統切換深淺也
   /// 跟著換；指定 [backgroundColor] 的面板在裡面自己照主題畫底色。
   ///
   /// [noticeTheme]：面板自己算一層主題（閱讀選單配色）時給，浮在面板上的
@@ -227,7 +157,6 @@ class AppBottomSheet extends StatelessWidget {
     bool isScrollControlled = false,
     bool useSafeArea = false,
     bool isDismissible = true,
-    bool? showDragHandle,
     Color? backgroundColor,
     Color? barrierColor,
     ShapeBorder? shape,
@@ -240,8 +169,7 @@ class AppBottomSheet extends StatelessWidget {
     // 用選單主題自己分層，給 raised: false。
     final origin = PopupOrigin.of(context);
     // 外殼不畫底色：外殼的顏色在打開時就定住，底色由裡面的 Material 照
-    // 當下的主題畫。系統的把手畫在外殼裡、內容上方，底下就沒有底色，所以
-    // 把手也由裡面畫（[_SheetDragHandle]）。
+    // 當下的主題畫。
     final paintsSurface = backgroundColor == null;
     return pushAppSheet<T>(
       origin: origin,
@@ -249,16 +177,7 @@ class AppBottomSheet extends StatelessWidget {
         Widget sheet = Builder(builder: builder);
         if (raised) sheet = DerivedTheme(derive: sheetThemeOf, child: sheet);
         if (paintsSurface) {
-          sheet = _SheetSurface(
-            raised: raised,
-            // 沒指定時照 Material：主題要把手、而且拉得動才畫。
-            showDragHandle:
-                showDragHandle ??
-                (isDismissible &&
-                    (Theme.of(context).bottomSheetTheme.showDragHandle ??
-                        false)),
-            child: sheet,
-          );
+          sheet = _SheetSurface(raised: raised, child: sheet);
         }
         return origin.wrap(sheet);
       },
@@ -271,7 +190,6 @@ class AppBottomSheet extends StatelessWidget {
       isScrollControlled: isScrollControlled,
       useSafeArea: useSafeArea,
       isDismissible: isDismissible,
-      showDragHandle: paintsSurface ? false : showDragHandle,
       backgroundColor: backgroundColor ?? Colors.transparent,
       elevation: 0,
       shape:
@@ -282,83 +200,24 @@ class AppBottomSheet extends StatelessWidget {
   }
 }
 
-/// 底部面板的底色（分組清單底色）與系統樣式的把手，照當下的主題畫。
+/// 底部面板的底色（分組清單底色），照當下的主題畫。
 ///
 /// 放在墊高一階的面板主題外面，和原本畫在外殼的 Material 同一個主題：
-/// 把手顏色與預設字樣照外面的主題，只有底色取墊高後的那一階。
+/// 預設字樣照外面的主題，只有底色取墊高後的那一階。
 class _SheetSurface extends StatelessWidget {
-  const _SheetSurface({
-    required this.raised,
-    required this.showDragHandle,
-    required this.child,
-  });
+  const _SheetSurface({required this.raised, required this.child});
 
   final bool raised;
-  final bool showDragHandle;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final chrome = raised ? sheetThemeOf(theme).extension<AppChrome>() : null;
+    final chrome = raised
+        ? sheetThemeOf(Theme.of(context)).extension<AppChrome>()
+        : null;
     return Material(
       color: (chrome ?? AppChrome.of(context)).groupedBackground,
-      child: showDragHandle
-          ? Stack(
-              alignment: Alignment.topCenter,
-              children: [
-                const _SheetDragHandle(),
-                Padding(
-                  padding: const EdgeInsets.only(top: kMinInteractiveDimension),
-                  child: child,
-                ),
-              ],
-            )
-          : child,
-    );
-  }
-}
-
-/// 照 Material 3 底部面板的把手畫（`showDragHandle`）：32×4 的圓角條，
-/// 置中在 48 見方的觸控範圍裡；讀螢幕軟體點了關閉面板。拖曳由整個面板
-/// 接（`pushAppSheet` 的往下拉）；Material 在面板不能拉掉時還讓把手自己
-/// 拉得動、滑鼠停在上面時換色，夜讀沒有這樣的面板，不照做。
-class _SheetDragHandle extends StatelessWidget {
-  const _SheetDragHandle();
-
-  static const Size _defaultSize = Size(32, 4);
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final sheetTheme = theme.bottomSheetTheme;
-    final size = sheetTheme.dragHandleSize ?? _defaultSize;
-    return Semantics(
-      label: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-      container: true,
-      button: true,
-      onTap: () {
-        // 照 Material：只關掉這個面板，而且它要在最上層。
-        if (ModalRoute.of(context)?.isCurrent ?? false) {
-          Navigator.pop(context);
-        }
-      },
-      child: SizedBox(
-        width: math.max(size.width, kMinInteractiveDimension),
-        height: math.max(size.height, kMinInteractiveDimension),
-        child: Center(
-          child: Container(
-            width: size.width,
-            height: size.height,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(size.height / 2),
-              color:
-                  sheetTheme.dragHandleColor ??
-                  theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ),
-      ),
+      child: child,
     );
   }
 }
@@ -382,60 +241,99 @@ class _HeaderTrailing extends StatelessWidget {
   );
 }
 
-/// 分組樣式底部面板的標題列：置中標題、兩側放文字或圓形玻璃按鈕。
+/// 底部面板的頁首：把手、置中標題、兩側各一顆鈕，全部的面板共用。
+/// [AppBottomSheet] 用它；內容自己排的面板（換源、換封面）直接放它。
 class SheetHeader extends StatelessWidget {
   const SheetHeader({
     super.key,
     required this.title,
+    this.translateTitle = true,
     this.leading,
     this.trailing,
   });
 
   final String title;
+  final bool translateTitle;
+
+  /// 左右的鈕：兩邊都沒給時關閉在右邊，只給 [trailing] 時關閉在左邊，只給
+  /// [leading]（返回）時右邊空著。
   final Widget? leading;
   final Widget? trailing;
 
+  static const double _handleWidth = 36;
+  static const double _handleHeight = 5;
+
+  /// 頁首左右的留白：按鈕的觸控範圍是 44、看得到的圓是 32，往外讓 6，
+  /// 看得到的邊才和底下的卡片切齊。
+  static const double _inset =
+      AppGrouped.margin - (AppGlass.buttonSize - PanelButtons.size) / 2;
+
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppBottomSheet._headerInset,
-      ),
-      child: PanelButtons(
-        child: SizedBox(
-          // 和 [AppBottomSheet] 的頁首列同高：看得到的圓鈕上下各 14。
-          height: AppGlass.sheetHeaderHeight,
-          child: NavigationToolbar(
-            middleSpacing: AppSpacing.md,
-            // 兩側的鈕照自己的大小置中，不被頁首列撐高。
-            leading: leading == null
-                ? null
-                : Center(widthFactor: 1, child: leading),
-            // 兩個字的動作不到 44 寬，往標題那一側的間隔補。
-            trailing: trailing == null
-                ? null
-                : HitSlop(
-                    inflate: const EdgeInsets.only(left: AppSpacing.sm),
-                    child: Center(
-                      widthFactor: 1,
-                      child: _HeaderTrailing(child: trailing!),
-                    ),
-                  ),
-            middle: Semantics(
-              header: true,
-              child: DragOverflowText(
-                child: UiText(
-                  title,
-                  maxLines: 1,
-                  style: AppTextStyles.titleMd.copyWith(
-                    color: Theme.of(context).colorScheme.onSurface,
-                  ),
-                ),
-              ),
+    final chrome = AppChrome.of(context);
+    final close = GlassIconButton(
+      icon: Icons.close_rounded,
+      tooltip: '關閉',
+      color: chrome.sectionText,
+      onPressed: () => Navigator.maybePop(context),
+    );
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Center(
+          child: Container(
+            margin: const EdgeInsets.only(top: AppSpacing.sm),
+            width: _handleWidth,
+            height: _handleHeight,
+            decoration: BoxDecoration(
+              color: chrome.sectionText.withValues(alpha: 0.35),
+              borderRadius: AppRadius.pillShape,
             ),
           ),
         ),
-      ),
+        PanelButtons(
+          child: SizedBox(
+            height: AppGlass.sheetHeaderHeight,
+            child: NavigationToolbar(
+              centerMiddle: true,
+              middleSpacing: AppSpacing.md,
+              // 只有關閉鈕時左邊空出和它一樣寬，長標題也留在正中。兩側照
+              // 按鈕自己的大小置中，不被撐高。
+              leading: leading == null && trailing == null
+                  ? const SizedBox(width: _inset + AppGlass.buttonSize)
+                  : Padding(
+                      padding: const EdgeInsets.only(left: _inset),
+                      child: Center(widthFactor: 1, child: leading ?? close),
+                    ),
+              middle: Semantics(
+                header: true,
+                child: DragOverflowText(
+                  child: UiText(
+                    title,
+                    translate: translateTitle,
+                    maxLines: 1,
+                    textAlign: TextAlign.center,
+                    style: AppTextStyles.titleSm.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: Theme.of(context).colorScheme.onSurface,
+                    ),
+                  ),
+                ),
+              ),
+              trailing: leading != null && trailing == null
+                  ? null
+                  : Padding(
+                      padding: const EdgeInsets.only(right: _inset),
+                      child: Center(
+                        widthFactor: 1,
+                        child: _HeaderTrailing(child: trailing ?? close),
+                      ),
+                    ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

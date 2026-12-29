@@ -366,7 +366,6 @@ class _AiReplaceRuleSuggestionViewState
       leading: GlassTextButton(label: '返回', onPressed: widget.onBack),
       children: [
         GroupedSection(
-          margin: EdgeInsets.zero,
           children: [
             GroupedRow(
               title: '已試套 ${formatReplaceRuleCount(book?.checked ?? 1)} 章',

@@ -2,16 +2,11 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
 import 'package:night_reader/features/reader/features/settings/reader_settings_controller.dart';
-import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
-import 'package:night_reader/shared/widgets/glass/glass.dart';
-import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
-import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
-import 'package:night_reader/core/chinese/ui_language.dart';
+import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 
 /// 閱讀器內設定面板的唯一開啟入口。
 ///
@@ -101,10 +96,41 @@ class ReaderMenuSheet {
       ),
     );
   }
+
+  /// 閱讀選單的動作面板（文字閱讀器的「進階」、漫畫閱讀器的「更多」）：和
+  /// 排版面板同一種樣子，[groups] 一組一張卡片，正文不加暗。
+  ///
+  /// 沒選就關掉時馬上回傳 null，選單和面板一起換場；選了一項時等面板完全
+  /// 收起才回傳，接著推的頁、開的下一個面板不和收起疊在同一幀（ADR 0018）。
+  static Future<T?> showActions<T>(
+    BuildContext context, {
+    required ReaderSettingsController settings,
+    required String title,
+    required List<List<AppSheetAction<T>>> groups,
+  }) async {
+    Future<Object?>? gone;
+    final picked = await show<T>(
+      context,
+      settings: settings,
+      barrierColor: Colors.transparent,
+      builder: (context) {
+        gone ??= ModalRoute.of(context)?.completed;
+        return ReaderSheetScaffold(
+          title: title,
+          children: [
+            for (final actions in groups)
+              AppSheetAction.section(context, actions),
+          ],
+        );
+      },
+    );
+    if (picked != null) await gone;
+    return picked;
+  }
 }
 
-/// 閱讀器設定面板的版面：拖曳把手、置中標題與右側圓形關閉鈕，
-/// 下方為可捲動內容。配色取自 [ReaderMenuSheet] 套上的選單主題。
+/// 閱讀器設定面板的版面：和 App 其他底部面板同一個（[AppBottomSheet]），
+/// 滑入時先畫骨架；配色取自 [ReaderMenuSheet] 套上的選單主題。
 class ReaderSheetScaffold extends StatelessWidget {
   const ReaderSheetScaffold({
     super.key,
@@ -119,128 +145,11 @@ class ReaderSheetScaffold extends StatelessWidget {
   /// 面板最大高度佔螢幕高度的比例；需要同時看到正文的面板使用較小值。
   final double maxHeightFactor;
 
-  static const double _handleWidth = 36;
-  static const double _handleHeight = 5;
-  static const double _closeSize = PanelButtons.size;
-
   @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
-    final maxHeight =
-        (MediaQuery.sizeOf(context).height - keyboard) * maxHeightFactor;
-    return SafeArea(
-      top: false,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: maxHeight),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Center(
-              child: Container(
-                margin: const EdgeInsets.only(top: AppSpacing.sm),
-                width: _handleWidth,
-                height: _handleHeight,
-                decoration: BoxDecoration(
-                  color: scheme.onSurfaceVariant.withValues(alpha: 0.35),
-                  borderRadius: AppRadius.pillShape,
-                ),
-              ),
-            ),
-            SizedBox(
-              height: AppGlass.sheetHeaderHeight,
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  Padding(
-                    // 左右讓出關閉鈕的寬度，標題才能真正置中。
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppGrouped.margin + AppGlass.buttonSize,
-                    ),
-                    child: Semantics(
-                      header: true,
-                      child: DragOverflowText(
-                        child: UiText(
-                          title,
-                          maxLines: 1,
-                          textAlign: TextAlign.center,
-                          style: AppTextStyles.titleSm.copyWith(
-                            fontWeight: FontWeight.w600,
-                            color: scheme.onSurface,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    right:
-                        AppGrouped.margin -
-                        (AppGlass.buttonSize - _closeSize) / 2,
-                    child: _CloseButton(size: _closeSize),
-                  ),
-                ],
-              ),
-            ),
-            Flexible(
-              child: GroupedSheetContent(
-                background: scheme.surface,
-                padding: const EdgeInsets.fromLTRB(
-                  AppGrouped.margin,
-                  0,
-                  AppGrouped.margin,
-                  AppGrouped.sectionGap,
-                ),
-                children: children,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// 實心圓形關閉鈕；面板本身不透明，不需要再疊一層玻璃模糊。
-class _CloseButton extends StatelessWidget {
-  const _CloseButton({required this.size});
-
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Tooltip(
-      message: context.ui('關閉'),
-      child: Semantics(
-        button: true,
-        label: context.ui('關閉'),
-        excludeSemantics: true,
-        // 排除子語意也排除了 PressScale 的點擊：讀屏的點擊接在這裡。
-        onTap: () => Navigator.maybePop(context),
-        child: PressScale(
-          onTap: () => Navigator.maybePop(context),
-          child: SizedBox.square(
-            // 觸控範圍維持 44，視覺圓鈕較小。
-            dimension: AppGlass.buttonSize,
-            child: Center(
-              child: Container(
-                width: size,
-                height: size,
-                decoration: BoxDecoration(
-                  color: scheme.surfaceContainerHigh,
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  Icons.close_rounded,
-                  size: 18,
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => AppBottomSheet(
+    title: title,
+    maxHeightFactor: maxHeightFactor,
+    skeletonEntrance: true,
+    children: children,
+  );
 }

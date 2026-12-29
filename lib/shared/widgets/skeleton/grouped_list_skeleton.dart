@@ -371,9 +371,9 @@ class GroupedItemShape {
     double width, {
     double until = double.infinity,
   }) {
-    final margin = (section.margin ?? _defaultMargin).resolve(
-      Directionality.of(context),
-    );
+    final margin = section
+        .marginOf(context)
+        .resolve(Directionality.of(context));
     final left = margin.left;
     final right = width - margin.right;
     final marks = <SkeletonShape>[];
@@ -597,10 +597,6 @@ class _ParagraphShapes {
     return shape;
   }
 }
-
-const EdgeInsetsGeometry _defaultMargin = EdgeInsets.symmetric(
-  horizontal: AppGrouped.margin,
-);
 
 /// 一段字每一行的佔位條：照排出來的筆畫範圍（[skeletonTextLines]），高度是
 /// 字號，對齊那一行的中線。圖示也是一個字，畫成和字形一樣大的圓角方塊。

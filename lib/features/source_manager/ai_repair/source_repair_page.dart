@@ -13,7 +13,6 @@ import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/background_work/background_work.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
-import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/context_ext.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
@@ -594,7 +593,7 @@ GroupedSection? aiStepsHistory(
         context,
         'history',
         count: 1,
-        separatorIndent: AppGrouped.separatorIndentWithIcon,
+        separatorIndent: AiRunSteps.textInset,
         row: (_) => AiRunSteps([
           for (final step in steps)
             step.kind == AiRepairStepKind.restart

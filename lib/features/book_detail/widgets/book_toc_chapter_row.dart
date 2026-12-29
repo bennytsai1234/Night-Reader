@@ -48,7 +48,6 @@ Widget bookTocRow(
   }
   return BookTocChapterRow(
     title: context.zh(provider.tocTitleAt(row)),
-    indented: provider.groupsVolumes && volumes.volumeOf(position) >= 0,
     isCurrent: chapter.index == provider.book.chapterIndex,
     isLocked: chapter.isLocked,
     onTap: onOpen == null ? null : () => onOpen(chapter),
@@ -61,7 +60,6 @@ class BookTocChapterRow extends StatelessWidget implements GroupedSkeletonItem {
   const BookTocChapterRow({
     super.key,
     required this.title,
-    required this.indented,
     required this.isCurrent,
     required this.isLocked,
     required this.onTap,
@@ -69,8 +67,6 @@ class BookTocChapterRow extends StatelessWidget implements GroupedSkeletonItem {
 
   final String title;
 
-  /// 卷內的章往右縮一個字（目錄照卷分組時）。
-  final bool indented;
   final bool isCurrent;
   final bool isLocked;
   final VoidCallback? onTap;
@@ -89,18 +85,15 @@ class BookTocChapterRow extends StatelessWidget implements GroupedSkeletonItem {
     return GroupedRow(
       title: title,
       translateTitle: false,
-      titleWidget: Padding(
-        padding: EdgeInsets.only(left: indented ? tocChapterIndent : 0),
-        child: DragOverflowText(
-          child: UiText(
-            title,
-            translate: false,
-            maxLines: 1,
-            style: AppTextStyles.bodyBase.copyWith(
-              height: 1.3,
-              color: isCurrent ? scheme.primary : scheme.onSurface,
-              fontWeight: isCurrent ? FontWeight.w600 : FontWeight.w400,
-            ),
+      titleWidget: DragOverflowText(
+        child: UiText(
+          title,
+          translate: false,
+          maxLines: 1,
+          style: AppTextStyles.bodyBase.copyWith(
+            height: 1.3,
+            color: isCurrent ? scheme.primary : scheme.onSurface,
+            fontWeight: isCurrent ? FontWeight.w600 : FontWeight.w400,
           ),
         ),
       ),

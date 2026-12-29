@@ -393,12 +393,7 @@ class _ReadingStatsViewState extends State<ReadingStatsView>
                   context,
                   group.key,
                   count: group.value.length,
-                  row: (i) => Padding(
-                    padding: const EdgeInsetsDirectional.only(
-                      start: AppSpacing.lg,
-                    ),
-                    child: _row(group.value[i]),
-                  ),
+                  row: (i) => _row(group.value[i]),
                 ),
               ],
             ],
@@ -412,6 +407,8 @@ class _ReadingStatsViewState extends State<ReadingStatsView>
       expanded: _expansion.isOpen(label),
       child: GroupedRow(
         title: label,
+        // 和「最近在讀」同樣粗體，展開後分得出段名與書名。
+        heading: true,
         value: '$count 本',
         trailing: ExpandChevron(turn: _expansion.turnOf(label)),
         onTap: () => _expansion.toggle(context, label),

@@ -75,8 +75,6 @@ class _BorrowChapterTocState extends State<BorrowChapterToc> {
                   ? TocVolumeRow(title: title, count: _volumes.countOf(i))
                   : BookTocChapterRow(
                       title: title,
-                      indented:
-                          _volumes.hasVolumes && _volumes.volumeOf(i) >= 0,
                       isCurrent: i == widget.estimated,
                       isLocked: chapter.isLocked,
                       onTap: chapter.isLocked

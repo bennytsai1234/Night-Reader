@@ -1725,8 +1725,6 @@ class _BookDetailPageState extends State<BookDetailPage>
                   ),
                   children: [
                     GroupedSection(
-                      margin: EdgeInsets.zero,
-                      topGap: AppSpacing.md,
                       children: [
                         field('書名', n),
                         field('作者', a),
@@ -1734,7 +1732,6 @@ class _BookDetailPageState extends State<BookDetailPage>
                       ],
                     ),
                     GroupedSection(
-                      margin: EdgeInsets.zero,
                       children: [
                         field('封面', c),
                         field('來源名稱', sourceName),
@@ -1742,7 +1739,6 @@ class _BookDetailPageState extends State<BookDetailPage>
                       ],
                     ),
                     GroupedSection(
-                      margin: EdgeInsets.zero,
                       children: [
                         GroupedRow(title: '簡介', showChevron: false),
                         GroupedTextFieldRow(

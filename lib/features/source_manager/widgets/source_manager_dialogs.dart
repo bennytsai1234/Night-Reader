@@ -65,8 +65,6 @@ class SourceManagerDialogs {
             trailing: trailing,
             children: [
               GroupedSection(
-                margin: EdgeInsets.zero,
-                topGap: AppSpacing.md,
                 children: [
                   GroupedRow(
                     title: phase != null
@@ -95,7 +93,6 @@ class SourceManagerDialogs {
                 ],
               ),
               GroupedSection(
-                margin: EdgeInsets.zero,
                 children: [
                   SizedBox(
                     height: MediaQuery.sizeOf(sheetContext).height * 0.45,
@@ -265,8 +262,6 @@ class SourceManagerDialogs {
               ),
               children: [
                 GroupedSection(
-                  margin: EdgeInsets.zero,
-                  topGap: AppSpacing.md,
                   children: [
                     GroupedTextFieldRow(
                       label: '關鍵字',
@@ -285,7 +280,6 @@ class SourceManagerDialogs {
                   ],
                 ),
                 GroupedSection(
-                  margin: EdgeInsets.zero,
                   children: [
                     // 搜尋與發現至少留一個。
                     GroupedSwitchRow(
@@ -585,7 +579,6 @@ Future<SourceTagDeletion?> pickSourceTagsToDelete(
             for (final (_, rows) in sections)
               if (rows.isNotEmpty)
                 GroupedSection(
-                  margin: EdgeInsets.zero,
                   children: [
                     for (final row in rows)
                       GroupedCheckRow(

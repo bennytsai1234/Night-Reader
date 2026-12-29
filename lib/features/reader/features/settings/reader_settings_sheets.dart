@@ -45,11 +45,9 @@ class _ReaderInterfaceSheet extends StatefulWidget {
 }
 
 class _ReaderInterfaceSheetState extends State<_ReaderInterfaceSheet> {
-  // 面板自己有左右內距，各組卡片不再加外距。關掉面板時還沒提交的步進
-  // 在 dispose 提交。
+  // 關掉面板時還沒提交的步進在 dispose 提交。
   late final ReaderSettingsGroups _groups = ReaderSettingsGroups(
     widget.settings,
-    margin: EdgeInsets.zero,
   );
 
   @override
@@ -68,7 +66,6 @@ class _ReaderInterfaceSheetState extends State<_ReaderInterfaceSheet> {
         const _ReaderStyleSelector(),
         if (StylePalette.of(context).brightness == Brightness.dark)
           GroupedSection(
-            margin: EdgeInsets.zero,
             children: [
               GroupedSwitchRow(
                 title: '整晚慢慢變',
@@ -81,7 +78,6 @@ class _ReaderInterfaceSheetState extends State<_ReaderInterfaceSheet> {
         _groups.typography(compact: true),
         ..._groups.pageLayout(compact: true),
         GroupedSection(
-          margin: EdgeInsets.zero,
           children: [
             GroupedRow(
               title: '更多排版設定',
