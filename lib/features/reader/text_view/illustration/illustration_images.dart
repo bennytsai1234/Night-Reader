@@ -61,6 +61,9 @@ final class IllustrationBox {
 /// 的正文」後重抓會把新圖寫回同一個路徑。所以 [load] 每次先看圖檔的修改時間
 /// 與大小，和上次不同就把這個路徑的解碼結果、解不開的記錄、進行中的解碼都
 /// 作廢。
+///
+/// 開著的閱讀器各登記一次（[hold]），最後一個關掉時全部放掉（[release]）：
+/// 一張佔好幾 MB，回書架之後不必留著。
 final class IllustrationImages {
   IllustrationImages({this.capacity = 16}) : assert(capacity > 0);
 
@@ -77,6 +80,21 @@ final class IllustrationImages {
   /// 每個圖檔上次 [load] 時的版本；上面三份記錄都是這個版本的。
   final Map<String, _FileVersion> _versions = {};
 
+  /// 開著幾個閱讀器。
+  int _holders = 0;
+
+  /// 每次全部放掉（[clear]）換一號。還在查圖檔或解碼的記著開始時的號，對
+  /// 不上就結束：不留圖，也不碰之後才開的書。
+  int _batch = 0;
+
+  void hold() => _holders += 1;
+
+  void release() {
+    assert(_holders > 0);
+    _holders -= 1;
+    if (_holders == 0) clear();
+  }
+
   /// 已經解碼好的那張；不在時回傳 null。不看圖檔換了沒有，那是 [load] 的事。
   ui.Image? peek(String path, int width) {
     final key = _ImageKey(path, width);
@@ -86,9 +104,12 @@ final class IllustrationImages {
     return image;
   }
 
-  /// 解碼 [path]，寬 [width] 像素；讀不到或解不開時是 null。
+  /// 解碼 [path]，寬 [width] 像素；讀不到、解不開或途中閱讀器都關了時是
+  /// null。
   Future<ui.Image?> load(String path, int width) async {
+    final batch = _batch;
     final version = await _FileVersion.of(path);
+    if (batch != _batch) return null;
     _refresh(path, version);
     if (version == null) return null;
     final key = _ImageKey(path, width);
@@ -116,12 +137,17 @@ final class IllustrationImages {
   }
 
   Future<ui.Image?> _startDecode(_ImageKey key, _FileVersion version) {
+    final batch = _batch;
     late final Future<ui.Image?> decoding;
     decoding = () async {
       try {
         final image = await _decode(key.path, key.width);
+        if (batch != _batch) {
+          image?.dispose();
+          return null;
+        }
         if (_versions[key.path] != version) {
-          // 解碼途中圖檔換了或快取清了：這張是舊檔的，不存，照現在的檔再來。
+          // 解碼途中圖檔換了：這張是舊檔的，不存，照現在的檔再來。
           image?.dispose();
           return await load(key.path, key.width);
         }
@@ -167,9 +193,9 @@ final class IllustrationImages {
     }
   }
 
-  /// 全部作廢：解碼結果、解不開的記錄、看過的版本。進行中的解碼完成時
-  /// 不存，照現在的檔再解。
+  /// 全部作廢：解碼結果、解不開的記錄、看過的版本，連同進行中的。
   void clear() {
+    _batch += 1;
     for (final image in _images.values) {
       image.dispose();
     }

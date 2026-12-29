@@ -151,6 +151,16 @@ void main() {
     );
   });
 
+  test('兩個書源給同一個封面網址時各列一張', () async {
+    const other = 'https://other-cover.example';
+    await BookSourceDao(db)
+        .upsert(BookSource(bookSourceUrl: other, bookSourceName: '另一站'));
+    await store('甲書', '乙作者', 'shared.jpg');
+    await store('甲書', '乙作者', 'shared.jpg', origin: other);
+
+    expect(await storedCovers('甲書', '乙作者'), ['shared.jpg', 'shared.jpg']);
+  });
+
   test('a cover stored under the other script of the name is found', () async {
     await store('長歌', '青燈說書人', 'traditional.jpg');
 

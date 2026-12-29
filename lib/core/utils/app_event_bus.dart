@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:event_bus/event_bus.dart';
+import 'package:night_reader/core/models/search/search_book.dart';
 
 class AppEventBus {
   static final AppEventBus _instance = AppEventBus._internal();
@@ -50,9 +51,30 @@ class AppEvent {
 /// 搜尋結果多半沒有這個封面，收到後讓同一本書的卡片沿用。
 class BookCoverEvent {
   final String bookUrl;
+
+  /// 從搜尋開啟時的那張卡。同一書單的幾本書可能共用一個網址。
+  final SearchBook? searchCard;
+
+  /// 空的是沒有封面。
   final String cover;
 
-  const BookCoverEvent({required this.bookUrl, required this.cover});
+  /// 給這張封面的書源網址。
+  final String origin;
+
+  /// 讀者自己選的封面（換封面、編輯資訊），不是書源給的。
+  final bool chosen;
+
+  /// 讀者剛換過封面（含恢復預設）。自動補圖的回報不能撤銷手動選圖。
+  final bool changed;
+
+  const BookCoverEvent({
+    this.searchCard,
+    required this.bookUrl,
+    required this.cover,
+    required this.origin,
+    this.chosen = false,
+    this.changed = false,
+  });
 }
 
 /// 換源前後這本書的網址；兩者可能相同（只換了書源）。
