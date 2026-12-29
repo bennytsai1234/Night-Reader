@@ -18,9 +18,10 @@ import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart'
 import 'package:night_reader/shared/widgets/skeleton/skeleton_switcher.dart';
 
 import '../models/search_scope.dart';
-import 'hidden_first_frame.dart';
-import 'kept_rows.dart';
-import 'later_row.dart';
+
+import 'package:night_reader/shared/widgets/lists/hidden_first_frame.dart';
+import 'package:night_reader/shared/widgets/lists/kept_rows.dart';
+import 'package:night_reader/shared/widgets/lists/later_row.dart';
 
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';

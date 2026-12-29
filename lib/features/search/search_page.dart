@@ -37,8 +37,10 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/features/source_manager/source_manager_page.dart';
 
 import 'ai_find/ai_find_page.dart';
-import 'widgets/kept_rows.dart';
-import 'widgets/later_row.dart';
+
+import 'package:night_reader/shared/widgets/lists/kept_rows.dart';
+import 'package:night_reader/shared/widgets/lists/later_row.dart';
+
 import 'widgets/search_app_bar.dart';
 import 'widgets/search_history_view.dart';
 import 'widgets/search_result_item.dart';

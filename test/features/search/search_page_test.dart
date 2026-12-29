@@ -801,6 +801,48 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('換深色、放大字級後，沿用的書卡跟著換色、變高', (tester) async {
+    Widget app(Brightness brightness, double scale) => MaterialApp(
+      theme: buildAppTheme(AppStyle.paper, brightness),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(scale)),
+        child: child!,
+      ),
+      home: const SearchPage(),
+    );
+    await tester.pumpWidget(app(Brightness.light, 1));
+    await tester.pumpAndSettle();
+    final provider = Provider.of<SearchProvider>(
+      tester.element(find.byType(SearchAppBar)),
+      listen: false,
+    );
+    provider.onSearchStart();
+    provider.onSearchSuccess([book('甲書'), book('乙書')]);
+    provider.onSearchFinish(isEmpty: false);
+    await tester.pumpAndSettle();
+    Color? color() => tester
+        .widget<RichText>(
+          find.descendant(of: find.text('甲書'), matching: find.byType(RichText)),
+        )
+        .text
+        .style!
+        .color;
+    double height() =>
+        tester.getSize(find.byType(SearchResultItem).first).height;
+    final light = color();
+    final small = height();
+
+    await tester.pumpWidget(app(Brightness.dark, 1));
+    await tester.pumpAndSettle();
+    expect(color(), isNot(light));
+
+    await tester.pumpWidget(app(Brightness.dark, 2));
+    await tester.pumpAndSettle();
+    expect(height(), greaterThan(small));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('送出搜尋後收起輸入焦點不會再重建整頁', (tester) async {
     late _IdleSearchProvider provider;
     await tester.runAsync(() async {

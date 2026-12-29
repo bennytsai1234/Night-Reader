@@ -7,9 +7,10 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:provider/provider.dart';
 
 import '../search_provider.dart';
-import 'hidden_first_frame.dart';
-import 'kept_rows.dart';
-import 'later_row.dart';
+
+import 'package:night_reader/shared/widgets/lists/hidden_first_frame.dart';
+import 'package:night_reader/shared/widgets/lists/kept_rows.dart';
+import 'package:night_reader/shared/widgets/lists/later_row.dart';
 
 /// 搜尋結果的篩選面板。
 void showSearchFilterSheet(BuildContext context) {

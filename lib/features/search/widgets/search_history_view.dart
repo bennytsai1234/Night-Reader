@@ -16,8 +16,10 @@ import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 import '../ai_find/ai_find_page.dart';
 import '../search_provider.dart';
-import 'hidden_first_frame.dart';
-import 'offscreen_rows.dart';
+
+import 'package:night_reader/shared/widgets/lists/hidden_first_frame.dart';
+import 'package:night_reader/shared/widgets/lists/offscreen_rows.dart';
+
 import 'sliced_rows.dart';
 
 /// SearchHistoryView - 搜尋歷史顯示元件

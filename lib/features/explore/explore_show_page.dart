@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/engine/web_book/book_list_entry.dart';
 import 'package:night_reader/features/search/widgets/hidden_book_rows.dart';
-import 'package:night_reader/features/search/widgets/kept_rows.dart';
+import 'package:night_reader/shared/widgets/lists/kept_rows.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:provider/provider.dart';
 import 'package:night_reader/shared/layout/readable_width.dart';

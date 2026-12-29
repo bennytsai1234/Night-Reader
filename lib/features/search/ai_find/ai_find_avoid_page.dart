@@ -12,7 +12,7 @@ import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../widgets/kept_rows.dart';
+import 'package:night_reader/shared/widgets/lists/kept_rows.dart';
 
 /// AI 找書「不想看的」清單：一項一列，
 /// 點了修改、往左滑刪除（提示可「復原」），最後一列「新增」。改了就存，
