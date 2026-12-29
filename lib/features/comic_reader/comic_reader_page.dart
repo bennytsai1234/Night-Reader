@@ -52,6 +52,7 @@ import 'package:night_reader/features/reader/features/settings/reader_settings_g
 import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
 import 'package:night_reader/features/reader/screen/reader_device_channel.dart';
 import 'package:night_reader/features/reader/screen/reader_side_panel.dart';
+import 'package:night_reader/shared/widgets/text/steady_text_style.dart';
 import 'package:night_reader/features/reader/screen/reader_volume_keys.dart';
 import 'package:night_reader/features/reader/screen/reader_window_settings.dart';
 import 'package:night_reader/features/reader/text_view/overlay/loading_veil.dart';
@@ -1160,7 +1161,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
         menus: [_chapterPanel.shown, _menu.controlsVisible],
         child: Scaffold(
           backgroundColor: palette.readerBackground,
-          body: _buildBody(context, palette, dark),
+          body: SteadyTextStyle(child: _buildBody(context, palette, dark)),
         ),
       ),
     );

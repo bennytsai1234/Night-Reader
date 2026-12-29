@@ -25,6 +25,7 @@ import 'package:night_reader/features/reader/screen/reader_battery_glyph.dart';
 import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
 import 'package:night_reader/features/reader/screen/reader_device_channel.dart';
 import 'package:night_reader/features/reader/screen/reader_side_panel.dart';
+import 'package:night_reader/shared/widgets/text/steady_text_style.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
@@ -414,136 +415,138 @@ class ReaderPageShell extends StatelessWidget {
       // 目錄蓋在 Scaffold 的內容上、不蓋 Scaffold 自己：提示（SnackBar）畫在
       // 暗幕與目錄上面，目錄裡左滑刪書籤、標註的「復原」點得到。
       child: Scaffold(
-        body: ReaderSidePanel(
-          controller: chapterPanelController,
-          panel: chapterPanel,
-          onOpenChanged: onChapterPanelChanged,
-          onClosed: onChapterPanelClosed,
-          child: Container(
-            color: backgroundColor,
-            child: Stack(
-              children: [
-                // 正文上下緣常露出半行（ADR 0006）。正文區本身不動：跨在邊上
-                // 的那一行畫進正文與頁首頁尾之間的空隙，在空隙裡漸隱，不蓋到
-                // 頁首頁尾，也不淡掉正文區裡的字。
-                Positioned.fill(
-                  top: layout.contentTop - fadeTop,
-                  bottom: layout.contentBottom - fadeBottom,
-                  child: ClipRect(
-                    child: Padding(
-                      padding: EdgeInsets.only(
-                        top: fadeTop,
-                        bottom: fadeBottom,
-                      ),
-                      child: content,
-                    ),
-                  ),
-                ),
-                if (fadeTop > 0)
-                  Positioned(
+        body: SteadyTextStyle(
+          child: ReaderSidePanel(
+            controller: chapterPanelController,
+            panel: chapterPanel,
+            onOpenChanged: onChapterPanelChanged,
+            onClosed: onChapterPanelClosed,
+            child: Container(
+              color: backgroundColor,
+              child: Stack(
+                children: [
+                  // 正文上下緣常露出半行（ADR 0006）。正文區本身不動：跨在邊上
+                  // 的那一行畫進正文與頁首頁尾之間的空隙，在空隙裡漸隱，不蓋到
+                  // 頁首頁尾，也不淡掉正文區裡的字。
+                  Positioned.fill(
                     top: layout.contentTop - fadeTop,
-                    left: 0,
-                    right: 0,
-                    child: EdgeFade(
-                      edge: AxisDirection.up,
-                      height: fadeTop,
-                      color: backgroundColor,
-                    ),
-                  ),
-                if (fadeBottom > 0)
-                  Positioned(
                     bottom: layout.contentBottom - fadeBottom,
-                    left: 0,
-                    right: 0,
-                    child: EdgeFade(
-                      edge: AxisDirection.down,
-                      height: fadeBottom,
-                      color: backgroundColor,
+                    child: ClipRect(
+                      child: Padding(
+                        padding: EdgeInsets.only(
+                          top: fadeTop,
+                          bottom: fadeBottom,
+                        ),
+                        child: content,
+                      ),
                     ),
                   ),
-                if (layout.headerExtent > 0)
-                  Positioned(
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    height: layout.headerExtent,
-                    child: _ShowControlsTap(
-                      controlsVisible: controlsVisible,
-                      onShowControls: onShowControls,
-                      child: ColoredBox(
+                  if (fadeTop > 0)
+                    Positioned(
+                      top: layout.contentTop - fadeTop,
+                      left: 0,
+                      right: 0,
+                      child: EdgeFade(
+                        edge: AxisDirection.up,
+                        height: fadeTop,
                         color: backgroundColor,
-                        child: layout.showHeaderInfo
-                            ? Padding(
-                                padding: EdgeInsets.only(
-                                  top: layout.headerRowTop,
-                                ),
-                                child: Center(
-                                  child:
-                                      ValueListenableBuilder<
-                                        ReaderInfoSnapshot
-                                      >(
-                                        valueListenable: info,
-                                        builder: (context, snapshot, _) =>
-                                            _InfoLayer(
-                                              state: snapshot.state,
-                                              builder: (skeleton) => _InfoRow(
-                                                shell: this,
-                                                info: snapshot,
-                                                slots: headerInfo,
-                                                showAutoPage:
-                                                    snapshot.autoPaging &&
-                                                    !autoPageInFooter,
-                                                skeleton: skeleton,
+                      ),
+                    ),
+                  if (fadeBottom > 0)
+                    Positioned(
+                      bottom: layout.contentBottom - fadeBottom,
+                      left: 0,
+                      right: 0,
+                      child: EdgeFade(
+                        edge: AxisDirection.down,
+                        height: fadeBottom,
+                        color: backgroundColor,
+                      ),
+                    ),
+                  if (layout.headerExtent > 0)
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      height: layout.headerExtent,
+                      child: _ShowControlsTap(
+                        controlsVisible: controlsVisible,
+                        onShowControls: onShowControls,
+                        child: ColoredBox(
+                          color: backgroundColor,
+                          child: layout.showHeaderInfo
+                              ? Padding(
+                                  padding: EdgeInsets.only(
+                                    top: layout.headerRowTop,
+                                  ),
+                                  child: Center(
+                                    child:
+                                        ValueListenableBuilder<
+                                          ReaderInfoSnapshot
+                                        >(
+                                          valueListenable: info,
+                                          builder: (context, snapshot, _) =>
+                                              _InfoLayer(
+                                                state: snapshot.state,
+                                                builder: (skeleton) => _InfoRow(
+                                                  shell: this,
+                                                  info: snapshot,
+                                                  slots: headerInfo,
+                                                  showAutoPage:
+                                                      snapshot.autoPaging &&
+                                                      !autoPageInFooter,
+                                                  skeleton: skeleton,
+                                                ),
                                               ),
-                                            ),
-                                      ),
-                                ),
-                              )
-                            : null,
+                                        ),
+                                  ),
+                                )
+                              : null,
+                        ),
+                      ),
+                    ),
+                  if (layout.showFooterInfo)
+                    Positioned(
+                      bottom: 0,
+                      left: 0,
+                      right: 0,
+                      height: layout.footerExtent,
+                      child: _ShowControlsTap(
+                        controlsVisible: controlsVisible,
+                        onShowControls: onShowControls,
+                        child: _PermanentInfoBar(
+                          shell: this,
+                          info: info,
+                          rowBottom: layout.footerRowBottom,
+                        ),
+                      ),
+                    ),
+                  Positioned.fill(child: _buildFailure(layout)),
+                  Positioned.fill(
+                    child: _ReaderControlsDismissLayer(
+                      controlsVisible: controlsVisible,
+                      onDismiss: onDismissControls,
+                    ),
+                  ),
+                  Positioned.fill(
+                    // 選單和頁面之間隔一層不取焦點、不進鍵盤巡覽的 Focus：目錄
+                    // 面板的焦點範圍開關時，選單裡的 Focus 不跟著重建（同
+                    // `app_page_transition.dart`，ADR 0037 策略二）。
+                    child: Focus(
+                      canRequestFocus: false,
+                      skipTraversal: true,
+                      includeSemantics: false,
+                      child: _DeferredMenus(
+                        ready: menusReady,
+                        controlsVisible: controlsVisible,
+                        builder: (controlsVisible) =>
+                            _buildMenus(controlsVisible, layout),
+                        onHidden: onMenuHidden,
                       ),
                     ),
                   ),
-                if (layout.showFooterInfo)
-                  Positioned(
-                    bottom: 0,
-                    left: 0,
-                    right: 0,
-                    height: layout.footerExtent,
-                    child: _ShowControlsTap(
-                      controlsVisible: controlsVisible,
-                      onShowControls: onShowControls,
-                      child: _PermanentInfoBar(
-                        shell: this,
-                        info: info,
-                        rowBottom: layout.footerRowBottom,
-                      ),
-                    ),
-                  ),
-                Positioned.fill(child: _buildFailure(layout)),
-                Positioned.fill(
-                  child: _ReaderControlsDismissLayer(
-                    controlsVisible: controlsVisible,
-                    onDismiss: onDismissControls,
-                  ),
-                ),
-                Positioned.fill(
-                  // 選單和頁面之間隔一層不取焦點、不進鍵盤巡覽的 Focus：目錄
-                  // 面板的焦點範圍開關時，選單裡的 Focus 不跟著重建（同
-                  // `app_page_transition.dart`，ADR 0037 策略二）。
-                  child: Focus(
-                    canRequestFocus: false,
-                    skipTraversal: true,
-                    includeSemantics: false,
-                    child: _DeferredMenus(
-                      ready: menusReady,
-                      controlsVisible: controlsVisible,
-                      builder: (controlsVisible) =>
-                          _buildMenus(controlsVisible, layout),
-                      onHidden: onMenuHidden,
-                    ),
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

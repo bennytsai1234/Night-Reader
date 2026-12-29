@@ -7,6 +7,8 @@ import 'package:night_reader/features/reader/features/menu/reader_top_menu.dart'
 import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
 import 'package:night_reader/features/reader/screen/reader_page.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 
 import '../../support/app_harness.dart';
 import '../../support/navigation_budget.dart';
@@ -128,6 +130,35 @@ void main() {
     final rebuilds = await countRebuilds(tester, () => tester.tap(chapter));
     expectJumpStarted(tester);
     expectMenusUntouched(rebuilds, '目錄跳章');
+    await tearDownApp(tester);
+  });
+
+  testWidgets('日夜切換只在換色那一格重建，收著的目錄不跟著墨暈每格重做', (tester) async {
+    await openAppAndReader(tester);
+    // 看過一次目錄，收起後它留在畫面外。
+    await showReaderMenu(tester);
+    await tester.tap(find.text('目錄'));
+    await rest(tester);
+    await tester.binding.handlePopRoute();
+    await rest(tester);
+    await showReaderMenu(tester);
+    expect(
+      find.byType(ReaderChaptersDrawer, skipOffstage: false),
+      findsOneWidget,
+    );
+
+    final toDark = find.byTooltip('切換深色模式');
+    final toLight = find.byTooltip('切換淺色模式');
+    final wasLight = toDark.evaluate().isNotEmpty;
+    final rebuilds = await countRebuilds(
+      tester,
+      () => tester.tap(wasLight ? toDark : toLight),
+    );
+    expect(wasLight ? toLight : toDark, findsOneWidget);
+    for (final type in [ReaderChaptersDrawer, DragOverflowText, GroupedRow]) {
+      expect(rebuilds[type] ?? 0, 0, reason: '不重建 $type');
+    }
+    await rest(tester);
     await tearDownApp(tester);
   });
 
