@@ -400,6 +400,10 @@ class SourceManagerProvider with ChangeNotifier {
     return _visibleSourcesCache!;
   }
 
+  /// 現在用哪一種看法看清單（搜尋、篩選、排序），照值比較。
+  Object get listView =>
+      (_searchQuery, filterGroup, sortMode, sortDesc, groupByDomain);
+
   /// 停用、啟用一筆會不會改變目前的篩選結果：「已啟用」「已停用」才要重算
   /// 清單，其他篩選（含「全部」）只看得到同一批書源。
   bool get _enabledAffectsVisibleSources =>

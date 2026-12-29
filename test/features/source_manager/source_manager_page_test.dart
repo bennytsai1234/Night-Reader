@@ -500,7 +500,7 @@ void main() {
   });
 
   testWidgets('不在多選時看不到勾選圈', (tester) async {
-    // 勾選圈在槽外溢出，看得到多寬取決於它和列之間的裁切。
+    // 平常停在卡片左緣外，看得到多寬取決於卡片的裁切。
     double visibleCircleWidth() {
       final tile = find.byType(SourceItemTile).first;
       final circle = tester.renderObject<RenderBox>(
@@ -514,7 +514,7 @@ void main() {
       final tileBox = tester.renderObject(tile);
       var visible = circle.localToGlobal(Offset.zero) & circle.size;
       for (var node = circle.parent; node != null && node != tileBox;) {
-        if (node is RenderClipRect) {
+        if (node is RenderClipRRect) {
           visible = visible.intersect(
             node.localToGlobal(Offset.zero) & node.size,
           );
@@ -1173,12 +1173,11 @@ void main() {
     await tester.pump();
   });
 
-  testWidgets('the text area widens continuously when the switch fades out', (
+  testWidgets('entering selection moves the text without resizing it', (
     tester,
   ) async {
     await pumpPage(tester);
-    // 篩選中沒有排序把手：進入選取時列尾從開關換成空的，文字區要多出
-    // 整個開關的寬度。
+    // 篩選中沒有排序把手，列尾從開關換成空的，字的寬度也一樣（ADR 0037）。
     await tester.enterText(find.byType(TextField), 'example');
     await tester.pumpAndSettle();
     final textArea = find
@@ -1187,31 +1186,23 @@ void main() {
           matching: find.byType(Column),
         )
         .first;
-    final restWidth = tester.getSize(textArea).width;
+    final rest = tester.getRect(textArea);
 
     await tester.tap(find.text('全選'));
     await tester.pump();
-    final widths = <double>[];
     for (var i = 0; i < 40; i++) {
       await tester.pump(const Duration(milliseconds: 16));
-      widths.add(tester.getSize(textArea).width);
+      expect(tester.getSize(textArea), rest.size);
     }
     await tester.pumpAndSettle();
-    final settled = tester.getSize(textArea).width;
 
     expect(find.byType(GroupedSwitch), findsNothing);
-    // 勾選圈佔掉的比開關讓出的少，文字區最後比原本寬。
-    expect(settled, greaterThan(restWidth + 10));
-    var previous = restWidth;
-    for (final width in widths) {
-      expect(
-        (width - previous).abs(),
-        lessThan(12),
-        reason: '文字區每一幀只變一點，不在淡換結束時一口氣跳寬',
-      );
-      previous = width;
-    }
-    expect(widths.last, moreOrLessEquals(settled, epsilon: 0.01));
+    expect(tester.getRect(textArea).left, greaterThan(rest.left + 30));
+    // 沒有蓋到列尾留的位置。
+    expect(
+      tester.getRect(textArea).right,
+      lessThan(tester.getRect(find.byType(SourceItemTile).first).right),
+    );
   });
 
   group('first open', () {
