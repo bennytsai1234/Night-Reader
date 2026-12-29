@@ -3,7 +3,9 @@ import 'dart:async';
 
 import 'package:audio_session/audio_session.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/engine/web_book/audio_url_resolver.dart';
 import 'package:night_reader/core/playback/audio_focus.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -14,6 +16,8 @@ import 'package:night_reader/core/playback/system_playback.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
 import 'package:night_reader/features/audiobook/audio_engine.dart';
 import 'package:night_reader/features/audiobook/audiobook_player.dart';
+
+import '../../support/real_work.dart';
 
 /// 假的播放引擎：記下開了哪一集、停在哪裡，測試自己推進播放。
 class FakeAudioEngine implements AudioEngine {
@@ -361,6 +365,44 @@ class FakeSync extends Fake implements SyncService {
     pulls++;
     await pullGate?.future;
     return pulled;
+  }
+}
+
+/// 收掉測試建的播放器與資料庫。播放器聽著整個程式共用的設定與事件，只停止
+/// 不會解除，會留到下一項測試；測試中途失敗沒走到 [close] 時也照樣放掉。
+class PlayerCleanup {
+  PlayerCleanup(this._player, this._db) {
+    addTearDown(() async {
+      if (_released) return;
+      _release();
+      // 失敗時可能還有等不到的寫入占著資料庫，不讓它拖住下一項。
+      await _db.close().timeout(const Duration(seconds: 2), onTimeout: () {});
+    });
+  }
+
+  final AudiobookPlayer Function() _player;
+  final AppDatabase _db;
+  bool _released = false;
+
+  void _release() {
+    _released = true;
+    _player().dispose();
+  }
+
+  /// 停下播放器，等最後一次進度寫完，再收掉畫面、播放器與資料庫。寫入可能從
+  /// 測試的時鐘開始，也可能從真的時鐘開始，兩邊都要讓出來等，不然會互等。
+  Future<void> close(WidgetTester tester) async {
+    var stopped = false;
+    unawaited(_player().stop().then((_) => stopped = true));
+    await waitForRealWork(
+      tester,
+      () => stopped,
+      limit: const Duration(seconds: 10),
+    );
+    expect(stopped, isTrue, reason: '停下播放器、存好進度');
+    await tester.pumpWidget(const SizedBox());
+    _release();
+    await tester.runAsync(_db.close);
   }
 }
 

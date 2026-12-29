@@ -293,7 +293,8 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
     return (update(books)..where(
           (t) =>
               t.bookUrl.equals(book.bookUrl) &
-              t.origin.equals(book.origin) &
+              // 沒有書源的書存成 NULL。
+              coalesce([t.origin, const Constant('')]).equals(book.origin) &
               (custom == null
                   ? t.customCoverUrl.isNull()
                   : t.customCoverUrl.equals(custom)),

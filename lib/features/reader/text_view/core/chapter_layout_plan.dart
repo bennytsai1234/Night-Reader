@@ -22,7 +22,6 @@ final class ChapterLayoutPlan extends ChapterLayout {
     : chapterIndex = source.chapterIndex,
       contentHash = source.contentHash,
       textLength = source.displayText.length,
-      layoutIdentity = source.layoutIdentity,
       _spans = [
         for (final block in source.blocks)
           (
@@ -44,7 +43,6 @@ final class ChapterLayoutPlan extends ChapterLayout {
   final int chapterIndex;
   final String contentHash;
   final int textLength;
-  final String layoutIdentity;
   final List<
     ({
       ChapterTextRange range,
@@ -58,9 +56,6 @@ final class ChapterLayoutPlan extends ChapterLayout {
     })
   >
   _spans;
-
-  /// 有插圖的章節不存進磁碟快取（[LayoutDiskCache.readPlan]）。
-  bool get hasIllustrations => _spans.any((span) => span.illustration != null);
 
   ChapterBlocks materialize(ChapterText text) {
     if (text.id != chapterIndex ||

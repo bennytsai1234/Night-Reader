@@ -19,6 +19,16 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
       '\t\n\v\f\r \u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005'
       '\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF';
 
+  /// 同 [ReaderChapterContentEntry.isReadable]：單一章「讀不讀得到」都用這個
+  /// 條件，參數照 [_readableArgs]。沒有正文（NULL）時是 false，不是 NULL，前面
+  /// 可以直接加 NOT。
+  static const String _readable =
+      "(status = ? AND trim(coalesce(content, ''), ?) != '')";
+  static final List<Object> _readableArgs = [
+    ReaderChapterContentStatus.ready.code,
+    _trimmedByDart,
+  ];
+
   static String contentKey({
     required String origin,
     required String bookUrl,
@@ -166,20 +176,19 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
     );
   }
 
+  /// 這一章有沒有存好、打開看得到字的正文（[_readable]）：只有空白的不算，
+  /// 補抓到的可以換掉它。
   Future<bool> hasReadyContent({required String contentKey}) async {
     final row = await customSelect(
       '''
           SELECT 1
           FROM reader_chapter_contents
-          WHERE contentKey = ?
-            AND status = ?
-            AND content IS NOT NULL
-            AND content != ''
+          WHERE contentKey = ? AND $_readable
           LIMIT 1
           ''',
       variables: [
         Variable.withString(contentKey),
-        Variable.withInt(ReaderChapterContentStatus.ready.code),
+        for (final arg in _readableArgs) Variable(arg),
       ],
       readsFrom: {readerChapterContents},
     ).getSingleOrNull();
@@ -187,7 +196,8 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
   }
 
   /// 已下載好正文的章節網址。用網址而不是章節序號：目錄中間插入章節時
-  /// 序號會位移，網址（也是 [contentKey] 的一部分）不會。
+  /// 序號會位移，網址（也是 [contentKey] 的一部分）不會。空的、只有空白的不算
+  /// 已下載（[hasReadyContent]），書架自動下載才會補抓。
   Future<Set<String>> getStoredChapterUrls({
     required String origin,
     required String bookUrl,
@@ -199,13 +209,13 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
           WHERE origin = ?
             AND bookUrl = ?
             AND status = ?
-            AND content IS NOT NULL
-            AND content != ''
+            AND trim(content, ?) != ''
           ''',
       variables: [
         Variable.withString(origin),
         Variable.withString(bookUrl),
         Variable.withInt(ReaderChapterContentStatus.ready.code),
+        Variable.withString(_trimmedByDart),
       ],
       readsFrom: {readerChapterContents},
     ).get();
@@ -390,8 +400,8 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
 
   /// 書源換了網址（[from] → [to]）：已存的正文改記新網址，鍵（[contentKey]
   /// 含書源網址）跟著重算，已下載的章節照樣讀得到。新鍵已經有一筆時以搬過去
-  /// 的這筆為準；例外是搬過去的是抓取失敗的紀錄、新鍵那筆是已存好的正文
-  /// （不是失敗紀錄）：好的正文留著，搬過去的失敗紀錄丟掉。
+  /// 的這筆為準；例外是新鍵那筆讀得到、搬過去的讀不到（抓取失敗、沒抓完或
+  /// 只有空白，[_readable]）：讀得到的留著，搬過去的丟掉。
   Future<void> moveOrigin(String from, String to) async {
     await customStatement(
       'UPDATE OR REPLACE chapter_file_moves SET origin = ? WHERE origin = ?',
@@ -403,7 +413,6 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
                 readerChapterContents.contentKey,
                 readerChapterContents.bookUrl,
                 readerChapterContents.chapterUrl,
-                readerChapterContents.status,
               ])
               ..where(readerChapterContents.origin.equals(from)))
             .get();
@@ -416,15 +425,13 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
           bookUrl: row.read(readerChapterContents.bookUrl)!,
           chapterUrl: row.read(readerChapterContents.chapterUrl)!,
         );
-        if (row.read(readerChapterContents.status) ==
-            ReaderChapterContentStatus.failed.code) {
-          b.customStatement(
-            'DELETE FROM reader_chapter_contents WHERE contentKey = ? '
-            'AND EXISTS (SELECT 1 FROM reader_chapter_contents '
-            'WHERE contentKey = ? AND status <> ?)',
-            [oldKey, newKey, ReaderChapterContentStatus.failed.code],
-          );
-        }
+        b.customStatement(
+          'DELETE FROM reader_chapter_contents '
+          'WHERE contentKey = ? AND NOT $_readable '
+          'AND EXISTS (SELECT 1 FROM reader_chapter_contents '
+          'WHERE contentKey = ? AND $_readable)',
+          [oldKey, ..._readableArgs, newKey, ..._readableArgs],
+        );
         b.customStatement(
           'UPDATE OR REPLACE reader_chapter_contents '
           'SET contentKey = ?, origin = ? WHERE contentKey = ?',
@@ -453,7 +460,9 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
       ..where(
         books.isInBookshelf.equals(true) &
             books.bookUrl.equalsExp(readerChapterContents.bookUrl) &
-            books.origin.equalsExp(readerChapterContents.origin),
+            // 沒有書源的書存成 NULL，正文存成空字串，是同一本。
+            coalesce([books.origin, const Constant('')])
+                .equalsExp(readerChapterContents.origin),
       );
     return (delete(
       readerChapterContents,

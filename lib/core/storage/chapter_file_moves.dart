@@ -107,7 +107,7 @@ class ChapterFileMoves {
       final book = await db.bookDao.getByUrl(url);
       if (book == null || book.origin != origin) {
         await db.customStatement(
-          'DELETE FROM chapter_file_moves WHERE origin = ? AND book_url = ? AND NOT EXISTS (SELECT 1 FROM books WHERE origin = ? AND bookUrl = ?)',
+          "DELETE FROM chapter_file_moves WHERE origin = ? AND book_url = ? AND NOT EXISTS (SELECT 1 FROM books WHERE coalesce(origin, '') = ? AND bookUrl = ?)",
           [origin, url, origin, url],
         );
       } else {
@@ -143,11 +143,12 @@ class ChapterFileMoves {
           continue;
         }
         final completed = await db.transaction(() async {
+          // 沒有書源的書存成 NULL，這裡記成空字串。
           final pending = await db
               .customSelect(
                 '''
             SELECT 1 FROM chapter_file_moves m
-            JOIN books b ON b.bookUrl = m.book_url AND b.origin = m.origin
+            JOIN books b ON b.bookUrl = m.book_url AND coalesce(b.origin, '') = m.origin
             WHERE m.origin = ? AND m.book_url = ? AND m.old_url = ? AND m.new_url = ?
               AND NOT EXISTS (SELECT 1 FROM download_tasks WHERE bookUrl = m.book_url AND status = ?)
           ''',
