@@ -130,7 +130,7 @@ void main() {
 
   test('思考被拒當下就記住，補送仍忙碌時重開第一封就能接著問', () async {
     ResponseBody busy() => claudeError(529, 'overloaded_error', 'busy');
-    final claude = FakeClaude([claudeCall('a', 'look'), busy()]);
+    final claude = FakeClaude([claudeCall('a', 'look'), busy(), busy()]);
     final first = _Job('短篇');
     await run(claude, first);
 
@@ -140,13 +140,13 @@ void main() {
     final second = _Job('長篇');
     final end = await run(claude, second, resume: first.lastSaved);
     expect(end.serviceInterrupted, isTrue);
-    expect(claude.statuses, [200, 529, 400, 529]);
-    expect(claude.drops(3), isTrue);
+    expect(claude.statuses, [200, 529, 529, 400, 529]);
+    expect(claude.drops(4), isTrue);
 
     final last = await run(claude, _Job('長篇'), resume: second.lastSaved);
     expect(last.kind, AgentEndKind.completed);
-    expect(claude.statuses.skip(4), [200]);
-    expect(claude.drops(4), isTrue);
+    expect(claude.statuses.skip(5), [200]);
+    expect(claude.drops(5), isTrue);
     final before = AgentCheckpoint.fromJson(second.lastSaved);
     expect(before.round, first.lastSaved['round']);
     expect(

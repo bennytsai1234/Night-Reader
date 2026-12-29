@@ -1153,7 +1153,9 @@ void main() {
       await session.start();
       await session.log.file();
       session.dispose();
-      return saves[1];
+      return saves.firstWhere(
+        (text) => ((jsonDecode(text) as Map)['loop'] as Map)['round'] == 1,
+      );
     }
 
     test('comes back paused; ending it saves it as an ended find and drops '

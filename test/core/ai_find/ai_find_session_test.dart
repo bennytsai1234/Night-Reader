@@ -256,6 +256,15 @@ class _Ai {
   }
 }
 
+/// 只收每一輪開頭存的那份；同一輪後來補上用量的不收。
+void Function(String) _eachRound(List<String> saved) {
+  final rounds = <Object?>{};
+  return (text) {
+    final loop = (jsonDecode(text) as Map)['loop'] as Map;
+    if (rounds.add(loop['round'])) saved.add(text);
+  };
+}
+
 void main() {
   late Directory logs;
   final sessions = <AiFindSession>[];
@@ -1595,7 +1604,7 @@ void main() {
         final find = session(library, ai);
         find.readChars = 1234;
         final saved = <String>[];
-        find.onCheckpoint = saved.add;
+        find.onCheckpoint = _eachRound(saved);
         await find.start();
 
         int count(String progress) =>
@@ -1727,7 +1736,7 @@ void main() {
           avoid: ['女頻', '後宮'],
         );
         final saved = <String>[];
-        full.onCheckpoint = saved.add;
+        full.onCheckpoint = _eachRound(saved);
         await full.start();
         expect(ai.seen.first[1].content, endsWith('# 不想看的\n女頻、後宮'));
         expect(full.outcome, AiFindOutcome.found);
@@ -1872,13 +1881,15 @@ void main() {
 
       final service = FakeClaude([
         claudeCall('a', 'search', {'keyword': '穿越'}),
-        ResponseBody(
-          interrupted(),
-          200,
-          headers: {
-            Headers.contentTypeHeader: ['text/event-stream'],
-          },
-        ),
+        // 補送的那次也斷。
+        for (var i = 0; i < 2; i++)
+          ResponseBody(
+            interrupted(),
+            200,
+            headers: {
+              Headers.contentTypeHeader: ['text/event-stream'],
+            },
+          ),
         claudeCall('b', 'submit', {
           'books': [
             {'book': 'b1', 'reason': '符合條件'},
@@ -1898,11 +1909,11 @@ void main() {
         ask: ask(service.client()),
       )..onCheckpoint = saved.add;
       await find.start();
-      expect(service.requests, hasLength(2));
+      expect(service.requests, hasLength(3));
       expect(find.isPaused, isTrue);
       expect(find.interrupted, isTrue);
       expect(find.record, isNull);
-      expect(find.tokens, 12 + 97 + 7);
+      expect(find.tokens, 12 + 2 * (97 + 7));
       expect(books.calls, hasLength(1));
       expect(saved, everyElement(isNot(contains(privateText))));
       expect(find.log.summary, isNot(contains(privateText)));
@@ -1919,13 +1930,13 @@ void main() {
       expect(next.tokens, find.tokens);
       expect(next.conversationId, find.conversationId);
       await next.start();
-      expect(service.requests, hasLength(3));
+      expect(service.requests, hasLength(4));
       expect(service.requests.last, service.requests[1]);
       expect(reopened.calls, isEmpty);
       expect(next.outcome, AiFindOutcome.found);
       expect(next.picks.single.book.name, books.results['穿越']!.first.name);
-      expect(next.tokens, 12 + 97 + 7 + 12);
-      expect(next.stats!.cached, 80);
+      expect(next.tokens, 12 + 2 * (97 + 7) + 12);
+      expect(next.stats!.cached, 160);
       expect(next.stats!.toolCalls, 2);
       expect(
         await (await next.log.file())!.readAsString(),
@@ -2070,8 +2081,8 @@ void main() {
           );
           find.onCheckpoint = (text) {
             saved.add(text);
-            // 前兩份是兩輪的開頭，第三份是等著補送。
-            if (saved.length == 3) {
+            // 兩輪的開頭、第一輪花掉的，第四份是等著補送。
+            if (saved.length == 4) {
               Future<void>.microtask(act == 'pause' ? find.pause : find.stop);
             }
           };
@@ -2256,7 +2267,7 @@ void main() {
         _Ai([
           _calls([('shelf', {})]),
         ]),
-      )..onCheckpoint = saved.add;
+      )..onCheckpoint = _eachRound(saved);
       await find.start();
       final ai = _Ai([]);
       final next = AiFindSession.restore(
@@ -2378,7 +2389,7 @@ void main() {
       final ai = _Ai([withData]);
       final full = session(library(), ai);
       final saved = <String>[];
-      full.onCheckpoint = saved.add;
+      full.onCheckpoint = _eachRound(saved);
       await full.start();
 
       // 第 2 輪開頭存的那份，對話裡有第 1 輪帶著服務資料的回覆。
@@ -2418,7 +2429,7 @@ void main() {
       ]);
       final find = session(lib, ai);
       final saved = <String>[];
-      find.onCheckpoint = saved.add;
+      find.onCheckpoint = _eachRound(saved);
       final running = find.start();
       await pumpEventQueue();
       find.pause();
@@ -2476,7 +2487,7 @@ void main() {
       final ai = _Ai(script());
       final find = session(library(), ai);
       final saved = <String>[];
-      find.onCheckpoint = saved.add;
+      find.onCheckpoint = _eachRound(saved);
       await find.start();
       final paused = AiFindSession.restore(
         saved[2],
