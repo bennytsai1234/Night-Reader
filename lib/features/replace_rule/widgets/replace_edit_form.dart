@@ -10,9 +10,6 @@ class ReplaceEditForm extends StatelessWidget {
   final TextEditingController patternCtrl;
   final TextEditingController replacementCtrl;
 
-  /// 分組卡片外距；放在已有左右內距的面板內時傳 [EdgeInsets.zero]。
-  final EdgeInsetsGeometry? margin;
-
   const ReplaceEditForm({
     super.key,
     required this.nameCtrl,
@@ -20,7 +17,6 @@ class ReplaceEditForm extends StatelessWidget {
     required this.timeoutCtrl,
     required this.patternCtrl,
     required this.replacementCtrl,
-    this.margin,
   });
 
   @override
@@ -31,7 +27,6 @@ class ReplaceEditForm extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         GroupedSection(
-          margin: margin,
           topGap: 0,
           children: [
             GroupedTextFieldRow(controller: nameCtrl, label: '規則名稱 *'),
@@ -44,7 +39,6 @@ class ReplaceEditForm extends StatelessWidget {
           ],
         ),
         GroupedSection(
-          margin: margin,
           children: [
             GroupedRow(title: '替換正則內容 *', showChevron: false),
             GroupedTextFieldRow(
@@ -55,7 +49,6 @@ class ReplaceEditForm extends StatelessWidget {
           ],
         ),
         GroupedSection(
-          margin: margin,
           children: [
             GroupedRow(title: '替換為內容', showChevron: false),
             GroupedTextFieldRow(

@@ -949,7 +949,6 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
     final searchProvider = context.read<SearchProvider>();
     AppBottomSheet.showCustom<void>(
       context: context,
-      showDragHandle: true,
       isScrollControlled: true,
       builder: (sheetContext) => ListenableBuilder(
         listenable: Listenable.merge([
@@ -959,69 +958,48 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
         builder: (context, _) {
           final provider = searchProvider;
           final failures = provider.sourceFailures;
-          return SafeArea(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: MediaQuery.sizeOf(context).height * 0.7,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SheetHeader(
-                    title: '失敗書源',
-                    // 沒有可重試的、或還在搜尋時留在原位灰著（ADR 0059）。
-                    trailing: PlainTextAction(
-                      label: '重試',
-                      onPressed: failures.isEmpty || provider.isSearching
-                          ? null
-                          : provider.retryFailedSources,
-                    ),
-                  ),
-                  if (failures.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        vertical: AppSpacing.xxl,
-                      ),
-                      child: UiText(
-                        '沒有可查看的失敗明細',
-                        textAlign: TextAlign.center,
-                        style: AppTextStyles.bodyBase.copyWith(
-                          color: AppChrome.of(context).sectionText,
-                        ),
-                      ),
-                    )
-                  else
-                    Flexible(
-                      child: ListView.builder(
-                        shrinkWrap: true,
-                        padding: const EdgeInsets.only(
-                          top: AppSpacing.sm,
-                          bottom: AppSpacing.xl,
-                        ),
-                        itemCount: failures.length,
-                        itemBuilder: (context, index) {
-                          final failure = failures[index];
-                          return GroupedSliceItem(
-                            index: index,
-                            count: failures.length,
-                            child: GroupedRow(
-                              translateTitle: false,
-                              title: failure.source.bookSourceName,
-                              subtitle: failure.message,
-                              onTap: () => _showTextDialog(
-                                context,
-                                title: failure.source.bookSourceName,
-                                text: failure.message,
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                ],
-              ),
+          return AppBottomSheet(
+            title: '失敗書源',
+            maxHeightFactor: 0.7,
+            // 沒有可重試的、或還在搜尋時留在原位灰著（ADR 0059）。
+            trailing: GlassTextButton(
+              label: '重試',
+              onPressed: failures.isEmpty || provider.isSearching
+                  ? null
+                  : provider.retryFailedSources,
             ),
+            // 可能有幾百個，只建畫面附近的列。
+            scrollableContent: failures.isEmpty
+                ? null
+                : ListView.builder(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.only(
+                      bottom: AppGrouped.sectionGap,
+                    ),
+                    itemCount: failures.length,
+                    itemBuilder: (context, index) {
+                      final failure = failures[index];
+                      return GroupedSliceItem(
+                        index: index,
+                        count: failures.length,
+                        child: GroupedRow(
+                          translateTitle: false,
+                          title: failure.source.bookSourceName,
+                          subtitle: failure.message,
+                          onTap: () => _showTextDialog(
+                            context,
+                            title: failure.source.bookSourceName,
+                            text: failure.message,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+            children: const [
+              GroupedSection(
+                children: [GroupedRow(title: '沒有可查看的失敗明細', showChevron: false)],
+              ),
+            ],
           );
         },
       ),
@@ -1034,7 +1012,6 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
     AppBottomSheet.showCustom<void>(
       context: context,
       isScrollControlled: true,
-      showDragHandle: true,
       // 輸入框控制器由面板擁有，退場動畫結束後才釋放。
       builder: (_) => TextControllersScope(
         initialTexts: [provider.authorFilter, provider.blockedWords],
@@ -1046,104 +1023,65 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
             builder: (context, p, _) {
               final [authorController, blockedController] = fields;
               final sources = p.availableSourceFilters;
-              final primary = Theme.of(context).colorScheme.primary;
-              return SafeArea(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxHeight: MediaQuery.sizeOf(context).height * 0.85,
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+              return AppBottomSheet(
+                title: '篩選搜尋結果',
+                trailing: GlassTextButton(
+                  label: '清除',
+                  onPressed: () {
+                    authorController.clear();
+                    p.clearResultFilters();
+                  },
+                ),
+                children: [
+                  // 「只看有封面」「分類包含」拿掉了：封面是書源給不給的事，
+                  // 分類字樣各書源寫法不一（ADR 0030）。
+                  GroupedSection(
                     children: [
-                      SheetHeader(
-                        title: '篩選搜尋結果',
-                        trailing: PlainTextAction(
-                          label: '清除',
-                          onPressed: () {
-                            authorController.clear();
-                            p.clearResultFilters();
-                          },
-                        ),
+                      GroupedSwitchRow(
+                        title: '只看已加入書架',
+                        value: p.onlyInBookshelf,
+                        onChanged: p.setOnlyInBookshelf,
                       ),
-                      Flexible(
-                        child: SingleChildScrollView(
-                          padding: const EdgeInsets.only(bottom: AppSpacing.xl),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              // 「只看有封面」「分類包含」拿掉了：封面
-                              // 是書源給不給的事，分類字樣各書源寫法不
-                              // 一（ADR 0030）。
-                              GroupedSection(
-                                topGap: AppSpacing.sm,
-                                children: [
-                                  GroupedSwitchRow(
-                                    title: '只看已加入書架',
-                                    value: p.onlyInBookshelf,
-                                    onChanged: p.setOnlyInBookshelf,
-                                  ),
-                                  GroupedTextFieldRow(
-                                    label: '作者包含',
-                                    controller: authorController,
-                                    hintText: '不限',
-                                    onChanged: p.setAuthorFilter,
-                                  ),
-                                ],
-                              ),
-                              // 屏蔽詞記在手機上、每次搜尋都套用，「清除」
-                              // 不清它：清的是這次搜尋的篩選。
-                              GroupedSection(
-                                children: [
-                                  GroupedTextFieldRow(
-                                    label: '屏蔽詞',
-                                    controller: blockedController,
-                                    hintText: '不屏蔽',
-                                    onChanged: p.setBlockedWords,
-                                  ),
-                                ],
-                              ),
-                              if (sources.isEmpty)
-                                const GroupedSection(
-                                  children: [GroupedRow(title: '目前沒有可篩選的書源')],
-                                )
-                              else
-                                GroupedSection(
-                                  children: [
-                                    for (final source in sources)
-                                      Semantics(
-                                        checked: p.sourceFilters.contains(
-                                          source,
-                                        ),
-                                        child: GroupedRow(
-                                          translateTitle: false,
-                                          title: source,
-                                          showChevron: false,
-                                          onTap: () =>
-                                              p.toggleSourceFilter(source),
-                                          trailing: SizedBox(
-                                            width: 22,
-                                            child:
-                                                p.sourceFilters.contains(source)
-                                                ? Icon(
-                                                    Icons.check_rounded,
-                                                    size: 22,
-                                                    color: primary,
-                                                  )
-                                                : null,
-                                          ),
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                            ],
-                          ),
-                        ),
+                      GroupedTextFieldRow(
+                        label: '作者包含',
+                        controller: authorController,
+                        hintText: '不限',
+                        onChanged: p.setAuthorFilter,
                       ),
                     ],
                   ),
-                ),
+                  // 屏蔽詞記在手機上、每次搜尋都套用，「清除」不清它：清的是
+                  // 這次搜尋的篩選。
+                  GroupedSection(
+                    children: [
+                      GroupedTextFieldRow(
+                        label: '屏蔽詞',
+                        controller: blockedController,
+                        hintText: '不屏蔽',
+                        onChanged: p.setBlockedWords,
+                      ),
+                    ],
+                  ),
+                  if (sources.isEmpty)
+                    const GroupedSection(
+                      children: [
+                        GroupedRow(title: '目前沒有可篩選的書源', showChevron: false),
+                      ],
+                    )
+                  else
+                    GroupedSection(
+                      children: [
+                        for (final source in sources)
+                          GroupedCheckRow(
+                            translate: false,
+                            exclusive: false,
+                            title: source,
+                            selected: p.sourceFilters.contains(source),
+                            onTap: () => p.toggleSourceFilter(source),
+                          ),
+                      ],
+                    ),
+                ],
               );
             },
           ),

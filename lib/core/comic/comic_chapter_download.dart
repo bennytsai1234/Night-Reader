@@ -7,7 +7,6 @@ import 'package:archive/archive_io.dart';
 import 'package:dio/dio.dart';
 import 'package:path/path.dart' as p;
 
-import '../constant/app_pattern.dart';
 import '../database/dao/book_dao.dart';
 import '../di/injection.dart';
 import '../engine/analyze_url.dart';
@@ -16,6 +15,7 @@ import '../engine/web_book/illustration_fetcher.dart';
 import '../models/book/book.dart';
 import '../models/source/book_source.dart';
 import '../models/book/book_chapter.dart';
+import '../source/chapter_content_kind.dart';
 import '../storage/book_chapter_files.dart';
 import '../storage/chapter_file_moves.dart';
 import '../utils/illustration_markers.dart';
@@ -64,24 +64,6 @@ abstract final class ComicChapterDownload {
     }
     return result;
   }
-
-  /// 正文裡依序的圖片網址：`<img src>`，以及整行只有一個網址的行（有些
-  /// 漫畫源的正文規則直接回傳一串網址）。
-  static List<String> imageUrlsOf(String content) {
-    final urls = <String>[];
-    for (final line in content.split('\n')) {
-      final tags = IllustrationMarkers.sourcesOf(line);
-      if (tags.isNotEmpty) {
-        urls.addAll(tags);
-        continue;
-      }
-      final bare = line.replaceAll(AppPattern.imgPattern, '').trim();
-      if (_urlLine.hasMatch(bare)) urls.add(bare);
-    }
-    return urls;
-  }
-
-  static final RegExp _urlLine = RegExp(r'^https?://\S+$');
 
   /// 第 [index] 張（從 0 起）在暫存資料夾與 CBZ 裡的檔名。
   static String pageFileName(int index, String extension) =>
@@ -148,7 +130,7 @@ abstract final class ComicChapterDownload {
       chapter,
       cancelToken: cancelToken,
     );
-    final urls = imageUrlsOf(content);
+    final urls = comicImageUrls(content);
     if (urls.isEmpty) throw const FormatException('這一話的正文裡沒有圖');
     if (downloading || opened != null) {
       await _writePartial(

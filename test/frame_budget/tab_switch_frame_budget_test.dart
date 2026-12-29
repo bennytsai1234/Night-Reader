@@ -4,6 +4,7 @@
 @Tags(['frame_budget'])
 library;
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/widgets/glass/floating_tab_bar.dart';
 
@@ -30,8 +31,7 @@ void main() {
       matching: find.text(label),
     );
     Future<void> tapTab(String label) => tester.tap(tab(label));
-    // 發現在開 App 的進場播完就預先建好，我的第一次到時才建起來；來回兩輪，
-    // 第二輪是建好之後的樣子。
+    // 發現與我的在開 App 的進場播完就預先建好；來回兩輪，第一輪是第一次到。
     for (final round in ['第一輪', '第二輪']) {
       for (final (from, to) in [
         ('書架', '發現'),
@@ -74,33 +74,53 @@ void main() {
     );
     expect(switching, isTrue, reason: '切回書架前應仍在切換到發現');
 
-    // 每格送一次移動，量到中途切進發現和放手後的換頁。
-    await rest(tester);
-    final from = tester.getCenter(tab('書架'));
-    final to = tester.getCenter(tab('我的'));
-    late TestGesture gesture;
-    var visited = false;
-    var released = false;
-    await measureNavigation(
-      tester,
-      '拖著膠囊 書架→發現→我的',
-      action: () async {
-        gesture = await tester.startGesture(from);
-      },
-      onFrame: (frame) async {
-        if (frame < 24) {
-          await gesture.moveTo(Offset.lerp(from, to, (frame + 1) / 24)!);
-        } else if (frame == 24) {
-          await gesture.up();
-          released = true;
-        }
-      },
-      settled: () {
-        if (!released) visited |= selectedTab(tester) == '發現';
-        return released && tabSettled(tester, '我的');
-      },
-    );
-    expect(visited, isTrue, reason: '拖曳途中應切進發現');
+    // 每格送一次移動，一路拖過中間的分頁不放手，量到放手後停妥。
+    double page() =>
+        tester.widget<PageView>(find.byType(PageView)).controller!.page!;
+    Future<void> dragAlong(List<String> labels) async {
+      await rest(tester);
+      final stops = [for (final label in labels) tester.getCenter(tab(label))];
+      const framesPerTab = 24;
+      final frames = framesPerTab * (stops.length - 1);
+      late TestGesture gesture;
+      final passed = <int>{};
+      var released = false;
+      await measureNavigation(
+        tester,
+        '拖著膠囊 ${labels.join('→')}',
+        action: () async {
+          gesture = await tester.startGesture(stops.first);
+        },
+        onFrame: (frame) async {
+          if (frame < frames) {
+            final leg = frame ~/ framesPerTab;
+            await gesture.moveTo(
+              Offset.lerp(
+                stops[leg],
+                stops[leg + 1],
+                (frame % framesPerTab + 1) / framesPerTab,
+              )!,
+              timeStamp: const Duration(milliseconds: 16) * frame,
+            );
+          } else if (frame == frames) {
+            await gesture.up(
+              timeStamp: const Duration(milliseconds: 16) * frame,
+            );
+            released = true;
+          }
+        },
+        settled: () {
+          passed.add(page().round());
+          return released &&
+              tabSettled(tester, labels.last) &&
+              page() == page().roundToDouble();
+        },
+      );
+      expect(passed, contains(1), reason: '拖曳途中應經過發現');
+    }
+
+    await dragAlong(['書架', '發現', '我的']);
+    await dragAlong(['我的', '發現', '書架', '發現']);
 
     await tearDownApp(tester);
   });

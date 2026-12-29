@@ -288,7 +288,7 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
       height: MediaQuery.of(context).size.height * 0.75,
       decoration: BoxDecoration(
         color: chrome.groupedBackground,
-        borderRadius: AppRadius.topSheetLg,
+        borderRadius: AppRadius.topSheetXl,
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -299,26 +299,27 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
             provider: provider,
             filterController: _filterController,
           ),
+          // 進度條畫在篩選框與卡片之間的間隔裡。
           SizedBox(
-            height: 2,
-            child: provider.isSearching || _isSwitchingSource
-                ? const LinearProgressIndicator(minHeight: 2)
-                : null,
+            height: AppGrouped.sectionGap,
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: provider.isSearching || _isSwitchingSource
+                  ? const LinearProgressIndicator(minHeight: 2)
+                  : null,
+            ),
           ),
           // 目前的書源固定在清單上方：一打開就看得到現在讀的是哪一個，
           // 不用在清單裡找；它不參加搜尋，所以不會出現在下面的清單裡。
-          Padding(
-            padding: const EdgeInsets.only(top: AppSpacing.sm),
-            child: GroupedSliceItem(
-              index: 0,
-              count: 1,
-              child: BookDetailChangeSourceItem(
-                searchBook: widget.originalBook.toSearchBook(),
-                chapterCount: widget.originalBook.totalChapterNum > 0
-                    ? widget.originalBook.totalChapterNum
-                    : null,
-                isCurrent: true,
-              ),
+          GroupedSliceItem(
+            index: 0,
+            count: 1,
+            child: BookDetailChangeSourceItem(
+              searchBook: widget.originalBook.toSearchBook(),
+              chapterCount: widget.originalBook.totalChapterNum > 0
+                  ? widget.originalBook.totalChapterNum
+                  : null,
+              isCurrent: true,
             ),
           ),
           _statusRow(
@@ -477,7 +478,6 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
             )
           : GlassIconButton(
               icon: Icons.refresh_rounded,
-              iconSize: 20,
               tooltip: '重新搜尋',
               onPressed: _isSwitchingSource ? null : provider.refreshSearch,
             ),
@@ -617,43 +617,39 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
       height: MediaQuery.of(context).size.height * 0.75,
       decoration: BoxDecoration(
         color: chrome.groupedBackground,
-        borderRadius: AppRadius.topSheetLg,
+        borderRadius: AppRadius.topSheetXl,
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SheetHeader(
-            title: '單章借源',
-            leading: GlassIconButton(
-              icon: Icons.arrow_back_rounded,
-              iconSize: 20,
-              tooltip: '返回',
-              onPressed: () {
-                _borrowing?.cancel();
-                setState(() {
-                  _borrowing = null;
-                  _notice = null;
-                  _lender = null;
-                });
-              },
-            ),
-          ),
-          SizedBox(
-            height: 2,
-            child: borrowing
-                ? const LinearProgressIndicator(minHeight: 2)
-                : null,
-          ),
-          Padding(
-            padding: const EdgeInsets.only(top: AppSpacing.sm),
-            child: GroupedSliceItem(
-              index: 0,
-              count: 1,
-              child: BookDetailChangeSourceItem(
-                searchBook: lender.candidate,
-                chapterCount: lender.toc.chapters.length,
+          Stack(
+            alignment: Alignment.bottomCenter,
+            children: [
+              SheetHeader(
+                title: '單章借源',
+                leading: GlassIconButton(
+                  icon: Icons.arrow_back_rounded,
+                  tooltip: '返回',
+                  onPressed: () {
+                    _borrowing?.cancel();
+                    setState(() {
+                      _borrowing = null;
+                      _notice = null;
+                      _lender = null;
+                    });
+                  },
+                ),
               ),
+              if (borrowing) const LinearProgressIndicator(minHeight: 2),
+            ],
+          ),
+          GroupedSliceItem(
+            index: 0,
+            count: 1,
+            child: BookDetailChangeSourceItem(
+              searchBook: lender.candidate,
+              chapterCount: lender.toc.chapters.length,
             ),
           ),
           _statusRow(

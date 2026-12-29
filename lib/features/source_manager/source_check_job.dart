@@ -21,8 +21,10 @@ class SourceCheckPlan {
     this.urls, {
     Set<String>? finished,
     List<SourceCheckEntry>? entries,
+    Set<String>? awaitingRecheck,
   }) : finished = finished ?? {},
-       entries = entries ?? [];
+       entries = entries ?? [],
+       awaitingRecheck = awaitingRecheck ?? {};
 
   /// 這次要校驗的書源，照順序。
   final List<String> urls;
@@ -33,12 +35,17 @@ class SourceCheckPlan {
   /// 校驗完的結果，照完成的順序。
   final List<SourceCheckEntry> entries;
 
+  /// 第一輪逾時或斷線、等著再校驗一次的書源：還不算校驗完，接著做時直接從
+  /// 第二次開始，不會校驗到第三次。
+  final Set<String> awaitingRecheck;
+
   List<String> get remaining => [
     for (final url in urls)
       if (!finished.contains(url)) url,
   ];
 
-  /// 存檔的格式版本：改了存什麼就加一，舊版的讀不回來。
+  /// 存檔的格式版本：舊版讀不懂的改動才加一。[awaitingRecheck] 是後來加的，
+  /// 沒有這一欄的存檔照樣讀得回來。
   static const int version = 1;
 
   String encode() => jsonEncode({
@@ -46,12 +53,14 @@ class SourceCheckPlan {
     'urls': urls,
     'finished': [...finished],
     'entries': [for (final entry in entries) entry.toJson()],
+    'awaitingRecheck': [...awaitingRecheck],
   });
 
   /// 讀回 [encode] 存的；格式不對是 null。
   static SourceCheckPlan? decode(String text) {
     try {
-      if (jsonDecode(text) case {
+      final json = jsonDecode(text);
+      if (json case {
         'version': version,
         'urls': final List<Object?> urls,
         'finished': final List<Object?> finished,
@@ -61,6 +70,10 @@ class SourceCheckPlan {
           [for (final url in urls) '$url'],
           finished: {for (final url in finished) '$url'},
           entries: [...entries.map(SourceCheckEntry.fromJson).nonNulls],
+          awaitingRecheck: switch (json['awaitingRecheck']) {
+            final List<Object?> waiting => {for (final url in waiting) '$url'},
+            _ => null,
+          },
         );
       }
     } on FormatException {
@@ -146,6 +159,8 @@ typedef SourceCheckRunner = Future<void> Function(
   required int doneBefore,
   required List<SourceCheckEntry> earlier,
   required SourceCheckFinished onFinished,
+  required Set<String> awaitingRecheck,
+  required void Function(String sourceUrl) onAwaitingRecheck,
 });
 
 /// 從書源管理按下去的校驗（「校驗所有書源」「校驗選中」）：離開夜讀也繼續，
@@ -187,11 +202,15 @@ class SourceCheckJob implements BackgroundJob {
                required doneBefore,
                required earlier,
                required onFinished,
+               required awaitingRecheck,
+               required onAwaitingRecheck,
              }) => service.check(
                urls,
                doneBefore: doneBefore,
                earlier: earlier,
                onFinished: onFinished,
+               awaitingRecheck: awaitingRecheck,
+               onAwaitingRecheck: onAwaitingRecheck,
              ),
          file: file,
        );
@@ -264,7 +283,13 @@ class SourceCheckJob implements BackgroundJob {
         earlier: [...plan.entries],
         onFinished: (url, entry) {
           plan.finished.add(url);
+          plan.awaitingRecheck.remove(url);
           if (entry != null) plan.entries.add(entry);
+          if (_phase != WorkPhase.ending) _file.saveLater(plan.encode);
+        },
+        awaitingRecheck: {...plan.awaitingRecheck},
+        onAwaitingRecheck: (url) {
+          plan.awaitingRecheck.add(url);
           if (_phase != WorkPhase.ending) _file.saveLater(plan.encode);
         },
       );

@@ -134,12 +134,7 @@ class _ComicReaderBottomMenuState extends State<ComicReaderBottomMenu> {
                 tint: tint,
                 grouped: false,
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    AppSpacing.sm,
-                    AppSpacing.md,
-                    AppSpacing.sm,
-                    AppSpacing.sm,
-                  ),
+                  padding: ReaderBottomMenu.panelPadding,
                   child: ValueListenableBuilder<ComicMenuProgress>(
                     valueListenable: widget.progress,
                     builder: (context, progress, _) => Column(

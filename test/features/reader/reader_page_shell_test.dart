@@ -631,7 +631,7 @@ void main() {
     TextButton button(String label) => tester.widget<TextButton>(
       find.ancestor(of: find.text(label), matching: find.byType(TextButton)),
     );
-    // 上方選單的章節卡與頁首各一份。
+    // 上方選單與頁首各一份。
     expect(find.text('第一章'), findsNWidgets(2));
     expect(button('上一章').onPressed, isNull);
 

@@ -97,12 +97,20 @@ class AppUpdateInstaller {
     await dir.create(recursive: true);
     final partial = File('${apk.path}$_partSuffix');
     await _rejectLink(partial.path);
-    await _dio.download(
-      info.downloadUrl,
-      partial.path,
-      onReceiveProgress: shared.report,
-      cancelToken: shared.cancelToken,
-    );
+    try {
+      await _dio.download(
+        info.downloadUrl,
+        partial.path,
+        onReceiveProgress: shared.report,
+        cancelToken: shared.cancelToken,
+        // Dio 取消後先回錯誤、晚一步才刪檔，會刪到緊接著重新下載的那一份；
+        // 自己在交回錯誤之前刪。
+        deleteOnError: false,
+      );
+    } catch (_) {
+      if (await partial.exists()) await partial.delete();
+      rethrow;
+    }
     final length = await partial.length();
     final complete = info.assetSize > 0 ? length == info.assetSize : length > 0;
     if (!complete) {

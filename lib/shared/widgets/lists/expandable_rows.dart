@@ -477,12 +477,19 @@ class _RenderRowReveal extends RenderProxyBox {
 }
 
 /// 展開列右邊的箭頭：朝下，展開時轉到朝上。
+///
+/// [turn] 是拉開途中轉到哪裡；展開由別的動畫負責、只知道開了沒的（發現頁的
+/// 分類）用 [ExpandChevron.expanded]，自己轉過去。
 class ExpandChevron extends StatelessWidget implements GroupedSkeletonItem {
-  const ExpandChevron({super.key, required this.turn});
+  const ExpandChevron({super.key, required Animation<double> this.turn})
+    : _expanded = false;
+
+  const ExpandChevron.expanded(this._expanded, {super.key}) : turn = null;
 
   static const double size = 22;
 
-  final Animation<double> turn;
+  final Animation<double>? turn;
+  final bool _expanded;
 
   @override
   GroupedItemShape skeletonShape(
@@ -491,12 +498,23 @@ class ExpandChevron extends StatelessWidget implements GroupedSkeletonItem {
   }) => groupedGlyphShape(size);
 
   @override
-  Widget build(BuildContext context) => RotationTransition(
-    turns: turn.drive(Tween(begin: 0, end: 0.5)),
-    child: Icon(
+  Widget build(BuildContext context) {
+    final icon = Icon(
       Icons.keyboard_arrow_down_rounded,
       size: size,
       color: Theme.of(context).colorScheme.onSurfaceVariant,
-    ),
-  );
+    );
+    return switch (turn) {
+      final turn? => RotationTransition(
+        turns: turn.drive(Tween(begin: 0, end: 0.5)),
+        child: icon,
+      ),
+      null => AnimatedRotation(
+        turns: _expanded ? 0.5 : 0,
+        duration: AppMotion.menu,
+        curve: AppMotion.menuCurve,
+        child: icon,
+      ),
+    };
+  }
 }
