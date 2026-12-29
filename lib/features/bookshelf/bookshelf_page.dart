@@ -1532,14 +1532,15 @@ class _BookshelfPageState extends State<BookshelfPage>
     final removing =
         _batchAction != null || _removingBooks.contains(book.bookUrl);
     final checking = _checkingBooks.contains(book.bookUrl);
+    final cover = UnifiedCovers.coverOf(book);
     final preview = grid
         ? BookCoverWidget(
             bookName: context.zh(book.name),
             bookUrl: book.bookUrl,
             kind: book.bookKind,
             author: book.author,
-            coverUrl: UnifiedCovers.coverOf(book),
-            origin: book.origin,
+            coverUrl: cover.url,
+            origin: cover.origin,
             width: sourceRect.width,
             height: sourceRect.height,
             borderRadius: AppRadius.cardXs,

@@ -21,6 +21,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'background_search.dart';
 import 'models/search_scope.dart';
+import 'search_covers.dart';
 import 'search_model.dart';
 import 'search_run.dart';
 
@@ -372,37 +373,57 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
   late final Future<void> ready;
   bool _disposed = false;
 
-  /// 從書籍詳情帶回來的封面，依合併卡身分記下；新的一次搜尋清掉。
-  final Map<String, String> _detailCovers = {};
   StreamSubscription<AppEvent>? _coverSubscription;
 
-  /// 卡片要顯示的封面：進過書籍詳情的書用詳情頁的封面（搜尋結果常沒有
-  /// 封面，或只有載不到的網址），否則用搜尋結果的。
-  String? coverOf(SearchBook book) =>
-      _detailCovers[searchResultIdentity(book)] ?? book.coverUrl;
+  /// 這次搜尋每張卡的封面；結果列自己訂閱，換封面不必重建清單。
+  SearchCovers get covers => _run.covers;
 
-  /// 點開詳情時的網址對應到哪張合併卡。詳情回報封面時，卡片的代表來源可能
-  /// 已經換了（網址跟著變），不同作者的兩張卡也可能同網址；所以在點開的
-  /// 當下記下身分，不用回報當時的結果去找。
-  final Map<String, String> _openedCards = {};
+  /// 回報時代表、作者都可能已換。記住點開的原始結果與帶進去的圖，
+  /// 才不會把借來的搜尋圖當作這本書自己新找到的詳情圖。
+  final _openedCards = <SearchEntryId, ({SearchBook card, CoverRef? cover})>{};
 
   /// 搜尋頁點開一張卡、進書籍詳情之前呼叫。
-  void rememberOpenedCard(SearchBook book) {
-    _openedCards[book.bookUrl] = searchResultIdentity(book);
+  void rememberOpenedCard(SearchBook book, {CoverRef? shown}) {
+    _openedCards[searchEntryId(originalOf(book))] = (
+      card: book,
+      cover: shown ?? covers.of(book),
+    );
   }
 
   void _adoptDetailCover(BookCoverEvent event) {
-    // 在詳情裡換了源的書網址不同，不屬於任何一張卡，不帶回來。
-    final identity = _openedCards[event.bookUrl];
-    if (identity == null || _detailCovers[identity] == event.cover) return;
-    _detailCovers[identity] = event.cover;
-    notifyListeners();
+    // 書架等入口沒有搜尋卡，只有來源與網址能辨認唯一一本時才採用。
+    final card = event.searchCard;
+    final opened = card == null
+        ? _openedCards.values
+              .where(
+                (entry) =>
+                    entry.card.origin == event.origin &&
+                    entry.card.bookUrl == event.bookUrl,
+              )
+              .singleOrNull
+        : _openedCards[searchEntryId(originalOf(card))];
+    if (opened == null || (card != null && !identical(opened.card, card))) {
+      return;
+    }
+    if (!event.chosen &&
+        !event.changed &&
+        opened.cover == (origin: event.origin, url: event.cover)) {
+      return;
+    }
+    final original = originalOf(opened.card);
+    final current = _run.cardOf(original);
+    if (current == null && searchResultMembers(opened.card) != null) return;
+    covers.adopt(
+      searchResultIdentity(opened.card),
+      event,
+      original: searchEntryId(original),
+      card: current,
+    );
   }
 
-  /// 新的一次搜尋：結果換了一批，詳情帶回的封面不再適用，載入失敗過的
-  /// 封面也再試一次。
+  /// 新的一次搜尋：封面重新選（[SearchRun.covers]），載入失敗過的也再試
+  /// 一次。
   void _resetCovers() {
-    _detailCovers.clear();
     _openedCards.clear();
     BookCoverWidget.forgetFailedCovers();
   }

@@ -6,7 +6,6 @@ import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/features/reader/chapter/reader_content_transformer.dart';
 
-import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
@@ -80,6 +79,9 @@ class BookDetailPage extends StatefulWidget {
   final Book? book;
   final AggregatedSearchBook? searchBook;
 
+  /// 點進來的那張卡上畫的封面與給它的書源；沒給時照書自己的。
+  final CoverRef? cover;
+
   /// 從閱讀器的「進階」（漫畫是「更多」）開啟：閱讀鈕與點目錄回到原本的閱讀器（點章節時以
   /// 章節網址為結果 pop：這裡的目錄可能比閱讀器手上的新，序號對不上），
   /// 不另開一個閱讀器；加入／移出書架與換源留給
@@ -90,6 +92,7 @@ class BookDetailPage extends StatefulWidget {
     super.key,
     this.book,
     this.searchBook,
+    this.cover,
     this.fromReader = false,
   }) : assert(book != null || searchBook != null);
 
@@ -126,8 +129,7 @@ typedef _NavHeaderShape = ({
 typedef _DetailHeaderShape = ({
   String name,
   String author,
-  String? cover,
-  String origin,
+  CoverRef? cover,
   String bookUrl,
   BookSourceKind kind,
   bool inShelf,
@@ -240,6 +242,7 @@ class _BookDetailPageState extends State<BookDetailPage>
         widget.searchBook ??
             AggregatedSearchBook(book: widget.book!, sources: []),
         entrance: _entrance!,
+        cover: widget.cover,
       ),
       update: (_, settings, provider) => provider!
         ..setHideUnreadChapterTitles(
@@ -350,8 +353,7 @@ class _BookDetailPageState extends State<BookDetailPage>
       selector: (_, provider) => (
         name: provider.book.name,
         author: provider.book.author,
-        cover: UnifiedCovers.coverOf(provider.book),
-        origin: provider.book.origin,
+        cover: provider.cover,
         bookUrl: provider.book.bookUrl,
         kind: provider.book.bookKind,
         inShelf: provider.isInBookshelf,
@@ -368,7 +370,7 @@ class _BookDetailPageState extends State<BookDetailPage>
             // 封面氛圍照整個畫面寬，伸出內容欄。
             clipBehavior: Clip.none,
             children: [
-              if (BookCoverAmbience.supports(shape.cover))
+              if (BookCoverAmbience.supports(shape.cover?.url))
                 Positioned(
                   left: -ReadableWidth.insetOf(context).left,
                   top: 0,
@@ -376,10 +378,10 @@ class _BookDetailPageState extends State<BookDetailPage>
                   // 書名之前完全漸隱成底色，書名與作者畫在純底色上。
                   height: padding.top + BookInfoHeader.titleTop,
                   child: BookCoverAmbience(
-                    coverUrl: shape.cover,
+                    coverUrl: shape.cover?.url,
                     bookName: context.zh(shape.name),
                     bookUrl: shape.bookUrl,
-                    origin: shape.origin,
+                    origin: shape.cover?.origin,
                     kind: shape.kind,
                   ),
                 ),
@@ -783,7 +785,7 @@ class _BookDetailPageState extends State<BookDetailPage>
           failed: provider.worldState == BookDetailWorldState.unavailable,
           ready: provider.hasReadyWorld,
           name: provider.book.name,
-          cover: UnifiedCovers.coverOf(provider.book),
+          cover: provider.cover?.url,
           local: provider.book.isLocal,
           inShelf: provider.isInBookshelf,
           canUpdate: provider.book.canUpdate,

@@ -30,7 +30,12 @@ class SourceCoverImage extends ImageProvider<String> {
 
   Future<ui.Codec> _load(ImageDecoderCallback decode) async {
     final bytes = await (await _request.file).readAsBytes();
-    return decode(await ui.ImmutableBuffer.fromUint8List(bytes));
+    try {
+      return await decode(await ui.ImmutableBuffer.fromUint8List(bytes));
+    } catch (error) {
+      await _request.discardBroken(bytes, error);
+      rethrow;
+    }
   }
 
   @override

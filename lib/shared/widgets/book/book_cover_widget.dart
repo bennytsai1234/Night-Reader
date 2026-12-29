@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:night_reader/core/models/search/search_book.dart' show CoverRef;
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/core/storage/resource_service.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -34,6 +35,14 @@ class BookCoverWidget extends StatefulWidget {
   final double height;
   final BorderRadius? borderRadius;
 
+  /// 封面畫出來了、載不到：這一幀畫完才通知，同一張只通知一次。給的是
+  /// [coverUrl] 與 [origin]。
+  final ValueChanged<CoverRef>? onShown;
+  final ValueChanged<CoverRef>? onFailed;
+
+  /// 只在目前的格子放不下，換到大圖時依舊可以顯示。
+  final ValueChanged<CoverRef>? onTooLarge;
+
   const BookCoverWidget({
     super.key,
     this.coverUrl,
@@ -45,6 +54,9 @@ class BookCoverWidget extends StatefulWidget {
     this.width = 50,
     this.height = 70,
     this.borderRadius,
+    this.onShown,
+    this.onFailed,
+    this.onTooLarge,
   });
 
   /// 載入失敗的封面：清單每次重建都會重新建立圖片，不記下來會一直重抓。
@@ -112,6 +124,7 @@ class _BookCoverWidgetState extends State<BookCoverWidget>
     super.didUpdateWidget(oldWidget);
     final next = _target;
     if (coverPictureOf(oldWidget.coverUrl, oldWidget.origin) == next) return;
+    _reported = null;
     _swapController?.stop();
     if (MediaQuery.disableAnimationsOf(context)) {
       _settle();
@@ -147,6 +160,34 @@ class _BookCoverWidgetState extends State<BookCoverWidget>
     // 換回還看得到的那張（淡到一半又換回來）不必等，直接接著淡。
     final target = kept.firstWhere((layer) => layer.picture == next);
     if (target.opacity > 0 || _drawable.contains(next)) _start();
+  }
+
+  /// 同圖換到較大或較小的格子，結果也可能改變。
+  (CoverPicture, _CoverResult)? _reported;
+
+  /// 這張封面有結果了：要換成的那張通知用它的頁面。
+  void _arrived(CoverPicture picture, _CoverResult result) {
+    final url = picture.url;
+    if (result != _CoverResult.placeholder &&
+        url != null &&
+        picture == _target &&
+        (picture, result) != _reported) {
+      final report = _reported = (picture, result);
+      final cover = (url: url, origin: widget.origin ?? '');
+      final notify = switch (result) {
+        _CoverResult.failed => widget.onFailed,
+        _CoverResult.tooLarge => widget.onTooLarge,
+        _CoverResult.shown => widget.onShown,
+        _CoverResult.placeholder => null,
+      };
+      // 正在建這一幀，接到通知的多半要重建。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && picture == _target && report == _reported) {
+          notify?.call(cover);
+        }
+      });
+    }
+    _ready(picture);
   }
 
   @override
@@ -245,7 +286,7 @@ class _BookCoverWidgetState extends State<BookCoverWidget>
                             constraints: constraints,
                             // 換封面時由外面這層淡入，圖本身不再淡一次。
                             instant: swapping,
-                            onReady: _ready,
+                            onReady: _arrived,
                           ),
                         ),
                       ),
@@ -290,6 +331,9 @@ class _LayerOpacity extends Animation<double>
       (start + (end - start) * parent.value).clamp(0.0, 1.0).toDouble();
 }
 
+/// 預設封面能結束換場，卻不能把小格子放不下的圖當成成功或失敗。
+enum _CoverResult { shown, failed, tooLarge, placeholder }
+
 /// 一張封面圖：網路、檔案、記憶體或預設封面。
 class _CoverImage extends StatefulWidget {
   const _CoverImage({
@@ -316,7 +360,7 @@ class _CoverImage extends StatefulWidget {
   final bool instant;
 
   /// 這張封面畫得出來了（圖解碼好，或改畫預設封面）。
-  final ValueChanged<CoverPicture> onReady;
+  final void Function(CoverPicture, _CoverResult) onReady;
 
   @override
   State<_CoverImage> createState() => _CoverImageState();
@@ -397,21 +441,21 @@ class _CoverImageState extends State<_CoverImage> {
   bool get instant => widget.instant;
 
   /// 這張畫得出來了（圖解碼好，或改畫預設封面）。
-  void _drawn() => widget.onReady(widget.picture);
+  void _drawn(_CoverResult result) => widget.onReady(widget.picture, result);
 
   @override
   Widget build(BuildContext context) {
     final (url: source, :origin) = widget.picture;
     if (source == null) {
       _unregister();
-      _drawn();
+      _drawn(_CoverResult.placeholder);
       return _buildDefaultCover();
     }
     if (_failed.contains(widget.picture)) {
       // 失敗過的不再重抓。剛才在這裡失敗、還在淡入的照原本的淡入接著播；
       // 之前就記下失敗的（新建的封面）直接畫。
       _unregister();
-      _drawn();
+      _drawn(_CoverResult.failed);
       return _FadeInOnce(
         key: _fallbackKey,
         instant: true,
@@ -516,7 +560,7 @@ class _CoverImageState extends State<_CoverImage> {
       _register(reveal, network: network);
     } else {
       _unregister();
-      _drawn();
+      _drawn(_CoverResult.shown);
     }
     if (wasSynchronouslyLoaded) return child;
     return Stack(
@@ -545,8 +589,12 @@ class _CoverImageState extends State<_CoverImage> {
     final reveal = CoverRevealScope.waitingOf(context);
     _unregister();
     // 小格子放不下的動圖，詳情頁的大格子仍可再試。
-    if (error is! CoverSlotTooSmall) _failed.add(widget.picture);
-    _drawn();
+    if (error is CoverSlotTooSmall) {
+      _drawn(_CoverResult.tooLarge);
+    } else {
+      _failed.add(widget.picture);
+      _drawn(_CoverResult.failed);
+    }
     return _FadeInOnce(
       key: _fallbackKey,
       instant: _instantIn(context, reveal),

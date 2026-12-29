@@ -1,8 +1,11 @@
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
+import 'package:night_reader/core/exception/app_exception.dart';
+import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
@@ -105,6 +108,29 @@ final class SourceCoverRequest {
     final bytes = CoverFetcher.needsScript(source, url)
         ? await BookSourceService().fetchCover(source, url, book: book)
         : await CoverFetcher.fetch(source, book, url);
+    // 網站也可能以成功狀態送回登入頁。只讀取圖片格式，不展開原圖或動圖。
+    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+    try {
+      (await ui.ImageDescriptor.encoded(buffer)).dispose();
+    } finally {
+      buffer.dispose();
+    }
     return _cache.putFile(_key, bytes, key: _key);
+  }
+
+  /// 舊快取或只有圖片開頭的檔案要到解碼才知道已損壞。只移除該次讀取的
+  /// 那份，不能刪掉其他書源、剛補好的圖片，或只是超出顯示上限的原圖。
+  Future<void> discardBroken(Uint8List bytes, Object failure) async {
+    if (failure is ResourceLimitException) return;
+    try {
+      final key = await _source == null ? url : _key;
+      final current = await _cache.getFileFromCache(key);
+      if (current == null || current.file.path != (await file).path) return;
+      if (listEquals(await current.file.readAsBytes(), bytes)) {
+        await _cache.removeFile(key);
+      }
+    } catch (error) {
+      AppLog.w('無法清除損壞的封面快取（${error.runtimeType}）');
+    }
   }
 }

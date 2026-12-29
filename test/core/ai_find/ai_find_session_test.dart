@@ -1556,6 +1556,73 @@ void main() {
       },
     );
 
+    test('別的書源補的封面帶著給它的書源，暫停再接著做也是；紀錄裡不記', () async {
+      const cover = (url: 'https://b.test/cover.jpg', origin: 'https://b.test');
+      _Library covered() => _Library({
+        '穿越': [
+          SearchBook.aggregate([
+            _book('獵影人')..latestChapterTitle = '第9章',
+            SearchBook(
+              bookUrl: 'https://b.test/1',
+              name: '獵影人',
+              author: '作者',
+              origin: 'https://b.test',
+              coverUrl: cover.url,
+            ),
+          ]),
+        ],
+      });
+      List<AiReply> replies() => [
+        _calls([
+          ('search', {'keyword': '穿越'}),
+        ]),
+        _calls([
+          (
+            'submit',
+            {
+              'books': [
+                {'book': 'b1', 'reason': '獵影'},
+              ],
+              'summary': '交出',
+            },
+          ),
+        ]),
+      ];
+      final saved = <String>[];
+      final find = session(covered(), _Ai(replies()), depth: AiFindDepth.quick)
+        ..onCheckpoint = saved.add;
+      await find.start();
+      expect(find.picks.single.book.cover, cover);
+      expect(find.record!.picks.single.book.toJson()['coverUrl'], isNull);
+
+      final resumed = AiFindSession.restore(
+        saved.last,
+        library: covered(),
+        ask: _Ai(replies().sublist(1)).call,
+        log: AiRepairLog.find(description: '穿越', directory: () async => logs),
+      );
+      sessions.add(resumed);
+      await resumed.start();
+      expect(resumed.picks.single.book.cover, cover);
+
+      // 以前只留了圖片網址，沒有給圖的書源；詳情也沒有記書源。
+      final old = jsonDecode(saved.last) as Map<String, dynamic>;
+      final candidate = old['agent']['books'].first as Map<String, dynamic>;
+      candidate.remove('cover');
+      candidate['book']['coverUrl'] = cover.url;
+      candidate['detail'] = {'coverUrl': cover.url};
+      final legacy = AiFindSession.restore(
+        jsonEncode(old),
+        library: covered(),
+        ask: _Ai(replies().sublist(1)).call,
+        log: AiRepairLog.find(description: '穿越', directory: () async => logs),
+      );
+      sessions.add(legacy);
+      await legacy.start();
+      expect(legacy.picks.single.book.cover, isNull);
+      expect(legacy.picks.single.book.toBook().coverUrl, isNull);
+    });
+
     test('找書偏好的金鑰與登入資料不進對話、接續存檔或完整紀錄', () async {
       final ai = _Ai([script().first, script().last]);
       final saved = <String>[];
