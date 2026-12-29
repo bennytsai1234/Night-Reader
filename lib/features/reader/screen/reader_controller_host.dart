@@ -593,6 +593,7 @@ class ReaderControllerHost {
     _lifecycleListener.dispose();
     traceRecorder.dispose();
     readTrace.dispose();
+    unawaited(returnPlace.flush());
     settings.removeListener(_onSettingsChanged);
     menu.controlsVisible.removeListener(_onMenuChanged);
     _chapterPanelShown?.removeListener(_onChapterPanelShown);

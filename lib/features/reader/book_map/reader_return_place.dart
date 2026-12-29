@@ -10,6 +10,8 @@ import 'package:night_reader/features/reader/features/bookmark/reader_bookmarks.
     show locationFromAnchor;
 import 'package:night_reader/features/reader/session/reader_location.dart';
 
+import 'read_trace_save_exception.dart';
+
 /// 原處：讀者跳走之前在讀的地方，地圖上點它就回去（ADR 0105）。
 ///
 /// 只有讀者自己的跳轉才算，朗讀跟著走、同步進度與跳過付費章都不經過這裡。
@@ -37,6 +39,16 @@ class ReaderReturnPlace {
   /// 照順序一筆一筆寫，換源時才擋得住途中的。
   Future<void> _writing = Future.value();
   bool _handedOver = false;
+
+  /// 原處只有一筆，後來的寫入或清除取代前一次失敗的動作。
+  Future<void> Function(ChapterTraceDao)? _retry;
+
+  Future<void> flush() => _writing = _writing.then((_) => _retrySave());
+
+  Future<void> _retrySave() async {
+    final pending = _retry;
+    if (pending != null && !_handedOver) await _save(pending);
+  }
 
   /// 讀出上次留下的。
   Future<void> load() async {
@@ -117,6 +129,8 @@ class ReaderReturnPlace {
   /// 閱讀頁接著記，這裡不再寫；沒搬成照舊。
   Future<void> handOver(Future<void> Function() move) {
     final moved = _writing.then((_) async {
+      await _retrySave();
+      if (_retry != null) throw ReadTraceSaveException();
       await move();
       _handedOver = true;
     });
@@ -130,15 +144,18 @@ class ReaderReturnPlace {
   ) {
     _touched = true;
     _place = place;
-    final dao = _dao;
-    if (dao == null) return;
-    _writing = _writing.then((_) async {
-      if (_handedOver) return;
-      try {
-        await save(dao);
-      } catch (error, stackTrace) {
-        AppLog.e('記下原處失敗', error: error, stackTrace: stackTrace);
-      }
-    });
+    if (_dao == null) return;
+    _writing = _writing.then((_) => _save(save));
+  }
+
+  Future<void> _save(Future<void> Function(ChapterTraceDao) save) async {
+    if (_handedOver) return;
+    try {
+      await save(_dao!);
+      _retry = null;
+    } catch (error, stackTrace) {
+      _retry = save;
+      AppLog.e('記下原處失敗', error: error, stackTrace: stackTrace);
+    }
   }
 }
