@@ -208,16 +208,30 @@ void main() {
       expect(skeleton(), isFalse);
     }
 
-    testWidgets('換場播完的下一格一次建好畫面外的列，之後捲到底再捲回來不再建列、也不拆掉', (tester) async {
+    ScrollPosition position(WidgetTester tester) =>
+        tester.state<ScrollableState>(find.byType(Scrollable).last).position;
+
+    testWidgets('換場播完後一格最多建一列，捲軸長度不動；都建好後捲動不再建列、也不拆掉', (tester) async {
       await open(tester, page: page());
       await reveal(tester);
+      var built = builtRows();
       expect(
-        builtRows(),
+        built,
         lessThan(sections * rowsPerSection),
         reason: '整組在畫面外的列換場不等它們',
       );
-      await tester.pump(const Duration(milliseconds: 16));
-      expect(builtRows(), sections * rowsPerSection, reason: '換場播完的下一格都建好');
+      final length = position(tester).maxScrollExtent;
+      // 開頭可能先讓一格給還在排的畫面，之後一格一列、不停下來。
+      final frames = sections * rowsPerSection - built + 2;
+      for (var i = 0; i < frames; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(builtRows() - built, lessThanOrEqualTo(1), reason: '一格最多一列');
+        built = builtRows();
+        expect(position(tester).maxScrollExtent, length);
+        expect(position(tester).pixels, 0);
+      }
+      expect(built, sections * rowsPerSection, reason: '逐格建完');
+      await tester.pumpAndSettle();
 
       // 手指捲到底再捲回來，每一格都沒有新建或拆掉的列。
       final gesture = await tester.startGesture(const Offset(400, 500));
@@ -231,11 +245,103 @@ void main() {
       expect(builtRows(), sections * rowsPerSection);
     });
 
+    Finder row(int index) => find.text(
+      title(index ~/ rowsPerSection, index % rowsPerSection),
+      findRichText: true,
+      skipOffstage: false,
+    );
+
+    /// 這一列在畫面裡而且真的畫出來了。
+    bool painted(WidgetTester tester, int index) {
+      final element = row(index).evaluate().firstOrNull;
+      if (element == null) return false;
+      RenderObject child = element.renderObject!;
+      if (!child.attached) return false;
+      for (var up = child.parent; up != null; child = up, up = up.parent) {
+        if (!up.paintsChild(child)) return false;
+      }
+      return tester
+          .getRect(find.byType(ListView))
+          .overlaps(tester.getRect(row(index)));
+    }
+
+    testWidgets('還沒建完就按住往下捲：讓路，露出來的列當場就有；放手停了再接著建', (tester) async {
+      await open(tester, page: page());
+      await reveal(tester);
+      await tester.pump(const Duration(milliseconds: 16));
+      final gesture = await tester.startGesture(const Offset(400, 500));
+      await tester.pump(const Duration(milliseconds: 16));
+      final held = builtRows();
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(builtRows(), held, reason: '手指按著不建');
+
+      var before = position(tester).pixels;
+      for (var i = 0; i < 40; i++) {
+        final rows = builtRows();
+        await gesture.moveBy(const Offset(0, -30));
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(builtRows() - rows, lessThanOrEqualTo(2), reason: '第 $i 格');
+        final now = position(tester).pixels;
+        expect(now - before, lessThanOrEqualTo(30.01), reason: '位置不跳');
+        before = now;
+        // 畫面裡沒有只佔位的列：看得到的列連著，一直排到畫面底。
+        final shown = [
+          for (var row = 0; row < sections * rowsPerSection; row++)
+            if (painted(tester, row)) row,
+        ];
+        expect(shown, isNotEmpty);
+        expect(shown.last - shown.first, shown.length - 1, reason: '中間缺列');
+        if (shown.last < sections * rowsPerSection - 1) {
+          final bottom = tester.getRect(find.byType(ListView)).bottom;
+          expect(
+            tester.getRect(row(shown.last)).bottom,
+            greaterThan(bottom - 90),
+            reason: '第 $i 格底下留白',
+          );
+        }
+      }
+      await gesture.up();
+      await tester.pumpAndSettle();
+      await tester.pump(AppMotion.stillGap);
+      await tester.pumpAndSettle();
+      expect(builtRows(), sections * rowsPerSection);
+    });
+
+    testWidgets('還沒建完就跳到最下面：看著的列不動，上方的列照樣建完', (tester) async {
+      await open(tester, page: page());
+      await reveal(tester);
+      position(tester).jumpTo(position(tester).maxScrollExtent);
+      await tester.pump();
+      final last = find.text(
+        title(sections - 1, rowsPerSection - 1),
+        findRichText: true,
+      );
+      expect(last.hitTestable(), findsOneWidget);
+      final y = tester.getTopLeft(last).dy;
+      for (var i = 0; i < 80; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(tester.getTopLeft(last).dy, closeTo(y, 0.5), reason: '第 $i 格');
+      }
+      expect(builtRows(), sections * rowsPerSection);
+    });
+
+    testWidgets('建到一半離開頁面，不留計時器也不出錯', (tester) async {
+      await open(tester, page: page());
+      await reveal(tester);
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    });
+
     testWidgets('換場後清單高度變了（鍵盤升降），建好的列不拆掉重建', (tester) async {
       addTearDown(tester.view.reset);
       await open(tester, page: page());
       await reveal(tester);
-      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pumpAndSettle();
       final before = [
         for (var s = 0; s < 2; s++)
           for (var r = 0; r < rowsPerSection; r++)
