@@ -1997,18 +1997,17 @@ void main() {
       });
       Future<void>? sweeping;
       if (sweep) {
-        afterContentCommit.run = () async {
+        // 和開 App 時一樣，讀書與清理都從還原外面開始，不能沿用
+        // 剛提交的交易或還原自己持有的清理鎖。
+        afterContentCommit.run = Zone.current.bindCallback(() async {
           expect(await books.getByUrl(url), isNull);
-          // 不在還原自己的 zone 裡，和開 App 時一樣是另一件工作。
-          final running = Zone.root.run(
-            () => BookStorageService().discardUnshelvedBooks(),
-          );
+          final running = BookStorageService().discardUnshelvedBooks();
           sweeping = running;
           await Future.any([
             running,
             Future<void>.delayed(const Duration(milliseconds: 500)),
           ]);
-        };
+        });
       }
       final result = await RestoreService().restoreFromZip(zip);
       expect(result.failedFiles, isEmpty);
