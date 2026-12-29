@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_book_tiles.dart';
@@ -78,4 +81,49 @@ void main() {
       );
     });
   }
+
+  testWidgets('主字型沒有中文時，字放大後沒有作者的書卡照樣和其他書卡一樣高', (tester) async {
+    // 手機上中文由後備字型畫，升降部和主字型不同，行高取整後會差 1。
+    await tester.runAsync(() async {
+      final file = File('assets/fonts/NightReaderPunct-Regular.ttf');
+      final loader = FontLoader('主字型')
+        ..addFont(
+          file.readAsBytes().then((bytes) => ByteData.sublistView(bytes)),
+        );
+      await loader.load();
+    });
+    for (final scale in [1.3, 1.6, 2.0, 2.4]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(fontFamily: '主字型', extensions: _extensions),
+          builder: (context, child) => MediaQuery.withClampedTextScaling(
+            minScaleFactor: scale,
+            maxScaleFactor: scale,
+            child: child!,
+          ),
+          home: Scaffold(
+            body: ListView(
+              children: [
+                for (final author in ['作者名', ''])
+                  BookshelfListCard(
+                    key: ValueKey(author),
+                    book: Book(bookUrl: author, name: '書名', author: author),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+      expect(
+        tester.getSize(find.byKey(const ValueKey(''))),
+        tester.getSize(find.byKey(const ValueKey('作者名'))),
+        reason: '字級 $scale',
+      );
+    }
+  });
 }
+
+final _extensions = buildAppTheme(
+  AppStyle.paper,
+  Brightness.light,
+).extensions.values;
