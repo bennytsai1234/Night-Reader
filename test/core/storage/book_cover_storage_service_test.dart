@@ -6,6 +6,7 @@ import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 
 import '../../support/picture_bytes.dart';
+import '../../features/comic_reader/comic_test_pages.dart' show tinyGif;
 
 void main() {
   final covers = BookCoverStorageService();
@@ -78,6 +79,19 @@ void main() {
 
     await covers.ensureDisplayCoverStored(book);
     expect(await File(book.coverLocalPath!).readAsBytes(), original);
+  });
+
+  test('自動補存跳過詳情放不下的動圖，小張的動圖仍照原圖保存', () async {
+    book.coverUrl = picked.uri.toString();
+    final small = tinyGif(100, 140, frames: 2);
+    await picked.writeAsBytes(small);
+    await covers.ensureDisplayCoverStored(book);
+    final path = book.coverLocalPath!;
+    expect(await File(path).readAsBytes(), small);
+    await picked.writeAsBytes(tinyGif(900, 1200, frames: 2));
+    await covers.ensureDisplayCoverStored(book);
+    expect(book.coverLocalPath, path);
+    expect(await File(path).readAsBytes(), small);
   });
 
   test('自動存書源圖遇到壞內容時沿用原檔', () async {

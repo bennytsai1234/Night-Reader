@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/shared/widgets/book/book_cover_widget.dart';
+import 'package:night_reader/shared/widgets/book/cover_sized_image.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -50,8 +51,8 @@ class BookInfoHeader extends StatelessWidget {
     this.loading = false,
   });
 
-  static const double coverWidth = 108;
-  static const double coverHeight = 152;
+  static const double coverWidth = CoverSizedImage.detailWidth;
+  static const double coverHeight = CoverSizedImage.detailHeight;
   static const double _topGap = 0;
 
   /// 書名的上緣（從這一區頂端算起）；封面氛圍在這裡之前完全漸隱。

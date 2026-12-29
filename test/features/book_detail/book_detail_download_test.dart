@@ -18,6 +18,7 @@ import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/features/book_detail/book_detail_provider.dart';
 
 import '../../support/picture_bytes.dart';
+import '../comic_reader/comic_test_pages.dart' show tinyGif;
 
 class _Source extends BookSourceService {
   _Source(this.toc);
@@ -153,6 +154,30 @@ void main() {
     );
     if (inShelf) await db.bookDao.upsert(book);
     return _openProvider(db, book, chapters, downloads);
+  }
+
+  for (final (width, height, frames) in [
+    (900, 1200, 2),
+    (4096, 2304, 2),
+    (8000, 5000, 1),
+  ]) {
+    test('詳情無法顯示的封面不取代舊圖，也不刪舊檔（$width × $height，$frames 幀）', () async {
+      final provider = await openDetail(_Downloads(), inShelf: true);
+      final dir = await AppStoragePaths.temporaryDir();
+      final old = await File('${dir.path}/old.png')
+          .writeAsBytes(await solidPng(5, 5));
+      expect((await provider.updateCover(old.uri.toString())).success, isTrue);
+      final path = provider.book.customCoverLocalPath!;
+      final photo = await File('${dir.path}/next.gif')
+          .writeAsBytes(tinyGif(width, height, frames: frames));
+      final result = await provider.updateCover(photo.uri.toString());
+      expect(result.success, isFalse);
+      expect(result.message, BookDetailProvider.coverUnavailable);
+      expect((await db.bookDao.getByUrl(bookUrl))!.customCoverLocalPath, path);
+      expect(provider.book.getDisplayCover(), 'local://$path');
+      expect(await File(path).readAsBytes(), await old.readAsBytes());
+      expect(await photo.exists(), isTrue);
+    });
   }
 
   test('換封面與恢復預設都只清掉已經沒有書在用的自訂副本', () async {

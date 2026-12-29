@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/painting.dart';
@@ -44,6 +45,56 @@ class CoverSizedImage extends ImageProvider<CoverSizedKey> {
   }
 
   static const int slotBudget = 4;
+  static const double detailWidth = 108;
+  static const double detailHeight = 152;
+
+  /// 替換舊檔前先試讀一幀。尺寸和詳情頁共用，靜圖只試讀一個像素；
+  /// 動圖會略過縮圖要求，要在讀第一幀之前就按原圖大小檢查。
+  static Future<void> checkForDetail(Uint8List bytes) async {
+    final ratio =
+        ui.PlatformDispatcher.instance.implicitView?.devicePixelRatio ?? 1;
+    final pixels =
+        slotBudget *
+        (detailWidth * ratio).ceil() *
+        (detailHeight * ratio).ceil();
+    final codec = await _open(
+      await ui.ImmutableBuffer.fromUint8List(bytes),
+      decode: ui.instantiateImageCodecWithSize,
+      limit: pixels,
+      resize: (_, _) => const ui.TargetImageSize(width: 1, height: 1),
+    );
+    try {
+      (await codec.getNextFrame()).image.dispose();
+    } finally {
+      codec.dispose();
+    }
+  }
+
+  static Future<ui.Codec> _open(
+    ui.ImmutableBuffer buffer, {
+    required ImageDecoderCallback decode,
+    required int? limit,
+    required ui.TargetImageSizeCallback resize,
+  }) async {
+    late bool overBudget;
+    final decoder = await ReaderImageDecoder.open(
+      buffer,
+      decode: (buffer, {getTargetSize}) => decode(
+        buffer,
+        getTargetSize: (width, height) {
+          // 先檢查原圖上限，封面的縮圖尺寸另按格子決定。
+          getTargetSize!(width, height);
+          overBudget = limit != null && width * height > limit;
+          return resize(width, height);
+        },
+      ),
+    );
+    if (overBudget && decoder.codec.frameCount > 1) {
+      decoder.codec.dispose();
+      throw CoverSlotTooSmall();
+    }
+    return decoder.codec;
+  }
 
   /// 長邊的上限，同 [ReaderImageDecoder]：再長會超出貼圖尺寸。
   static const int maxSide = 8192;
@@ -66,28 +117,15 @@ class CoverSizedImage extends ImageProvider<CoverSizedKey> {
     CoverSizedKey key,
     ImageDecoderCallback decode,
   ) {
-    final stream = image.loadImage(key.image, (buffer, {getTargetSize}) async {
-      late bool overBudget;
-      final decoder = await ReaderImageDecoder.open(
+    final stream = image.loadImage(
+      key.image,
+      (buffer, {getTargetSize}) => _open(
         buffer,
-        decode: (buffer, {getTargetSize}) => decode(
-          buffer,
-          getTargetSize: (width, height) {
-            // 先讓它檢查原圖尺寸（太大時丟例外），縮成多大由這裡決定。
-            getTargetSize!(width, height);
-            final limit = key.maxPixels;
-            overBudget = limit != null && width * height > limit;
-            return _targetSize(key, width, height);
-          },
-        ),
-      );
-      // 多格圖片會忽略縮圖尺寸。讀第一格之前就要照原圖判斷。
-      if (overBudget && decoder.codec.frameCount > 1) {
-        decoder.codec.dispose();
-        throw CoverSlotTooSmall();
-      }
-      return decoder.codec;
-    });
+        decode: decode,
+        limit: key.maxPixels,
+        resize: (width, height) => _targetSize(key, width, height),
+      ),
+    );
     // 同 [ResizeImage]：失敗時清掉這個鍵，下次顯示重新載入。
     stream.addEphemeralErrorListener((_, _) {
       scheduleMicrotask(() => PaintingBinding.instance.imageCache.evict(key));

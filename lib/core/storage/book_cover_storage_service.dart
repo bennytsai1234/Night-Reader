@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
-import 'dart:ui' as ui;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show listEquals;
@@ -12,6 +11,7 @@ import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/storage/resource_service.dart';
 import 'package:night_reader/core/storage/source_cover_loader.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
+import 'package:night_reader/shared/widgets/book/cover_sized_image.dart';
 import 'package:path/path.dart' as p;
 
 import 'book_storage_key.dart' as assets;
@@ -305,16 +305,7 @@ class BookCoverStorageService {
       if (bytes == null || bytes.isEmpty || _retired[key] != retired) {
         return null;
       }
-      final codec = await ui.instantiateImageCodec(
-        bytes,
-        targetWidth: 1,
-        targetHeight: 1,
-      );
-      try {
-        (await codec.getNextFrame()).image.dispose();
-      } finally {
-        codec.dispose();
-      }
+      await CoverSizedImage.checkForDetail(bytes);
     } catch (error, stack) {
       if (request != null && bytes != null) {
         await request.discardBroken(bytes, error);
