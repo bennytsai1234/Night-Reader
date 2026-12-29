@@ -47,7 +47,7 @@ ReplaceRule? decodeOneReplaceRule(String? text) {
 /// 匯入預覽裡一條規則和這台的關係（Legado 匯入規則的「新增」「更新」
 /// 「已有」）：用編號對，舊流水號另看規則本身（[_stateOf]）。
 enum ReplaceRuleImportState {
-  /// 這台沒有這個編號，或舊流水號撞到這台另一條規則（會配新編號）。
+  /// 這台沒有這個編號，或編號撞到這台或檔案裡的另一條規則（會配新編號）。
   added('新增'),
 
   /// 這台有同一條，有任何一欄不一樣（名稱、分組、開關也算，順序不算）：
@@ -98,12 +98,36 @@ Future<ReplaceRuleImportPreview> previewReplaceRuleImport(
   ];
   final local = {for (final rule in await dao.getAll()) rule.id: rule};
   return ReplaceRuleImportPreview(
-    items: [
-      for (final rule in valid)
-        ReplaceRuleImportItem(rule, _stateOf(rule, local[rule.id])),
-    ],
+    items: _importItems(valid, local),
     invalidCount: rules.length - valid.length,
   );
+}
+
+/// 檔案自己也可能有兩條用同一個編號（手動合併過的規則檔）：照編號存會後面
+/// 蓋掉前面。和這台一樣的那條、或排在前面的那條用這個編號，別條規則當成
+/// 新增、另外配號；同一條寫了兩次的只列一次。
+List<ReplaceRuleImportItem> _importItems(
+  List<ReplaceRule> rules,
+  Map<int, ReplaceRule> local,
+) {
+  final holders = <int, ReplaceRule>{};
+  for (final rule in rules) {
+    final mine = local[rule.id];
+    if (mine != null && _sameContent(mine, rule)) holders[rule.id] ??= rule;
+  }
+  final items = <ReplaceRuleImportItem>[];
+  for (final rule in rules) {
+    final holder = holders[rule.id];
+    if (holder == null || identical(holder, rule)) {
+      final state = _stateOf(rule, local[rule.id]);
+      if (rule.id > 0) holders[rule.id] = rule;
+      items.add(ReplaceRuleImportItem(rule, state));
+    } else if (_identity(holder) != _identity(rule)) {
+      rule.id = 0;
+      items.add(ReplaceRuleImportItem(rule, ReplaceRuleImportState.added));
+    }
+  }
+  return items;
 }
 
 /// [incoming] 和這台同號的 [mine] 是什麼關係。舊流水號（1、2、3……）撞號、
