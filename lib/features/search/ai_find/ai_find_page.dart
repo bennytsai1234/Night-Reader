@@ -39,6 +39,7 @@ import 'package:night_reader/shared/widgets/book/book_kind_mark.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
+import 'package:night_reader/shared/widgets/lists/expandable_rows.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
@@ -163,7 +164,7 @@ class AiFindPage extends StatefulWidget {
   State<AiFindPage> createState() => _AiFindPageState();
 }
 
-class _AiFindPageState extends State<AiFindPage> {
+class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
   final TextEditingController _description = TextEditingController();
   AiFindRun? _run;
   AiFindDepth _depth = AiFindDepth.normal;
@@ -176,11 +177,13 @@ class _AiFindPageState extends State<AiFindPage> {
   /// 還沒送出的描述讀回來了：在這之前輸入框裡的字不存，免得把存著的蓋掉。
   bool _draftLoaded = false;
 
-  /// 「經過」展開著：每次進這一頁都是收起的。
-  bool _historyOpen = false;
-
-  /// 「看過沒推薦」展開著：每次進這一頁都是收起的。
-  bool _passedOpen = false;
+  /// 「經過」與「看過沒推薦」展開了哪個：每次進這一頁都是收起的。
+  late final _expansion = ExpandableRows<String>(
+    vsync: this,
+    changed: () {
+      if (mounted) setState(() {});
+    },
+  );
 
   @override
   void initState() {
@@ -271,6 +274,7 @@ class _AiFindPageState extends State<AiFindPage> {
   @override
   void dispose() {
     _description.dispose();
+    _expansion.dispose();
     BackgroundWork.instance.removeListener(_redraw);
     final run = _run;
     if (run != null) {
@@ -401,8 +405,7 @@ class _AiFindPageState extends State<AiFindPage> {
       );
       if (!mounted) return;
       if (began) {
-        _historyOpen = false;
-        _passedOpen = false;
+        _expansion.retainWhere((_) => false);
       } else if (!backgroundWorkIdle()) {
         _say('有其他工作進行中，請稍後再試');
       }
@@ -615,12 +618,7 @@ class _AiFindPageState extends State<AiFindPage> {
         : rounds.sublist(0, rounds.length - 1);
     final failed =
         !run.isPaused && rounds.lastOrNull?.state == AiRepairStepState.failed;
-    final history = aiStepsHistory(
-      context,
-      steps: past,
-      expanded: _historyOpen,
-      onToggle: () => setState(() => _historyOpen = !_historyOpen),
-    );
+    final history = aiStepsHistory(context, steps: past, expansion: _expansion);
     return [
       GroupedSection(
         children: [
@@ -719,19 +717,19 @@ class _AiFindPageState extends State<AiFindPage> {
               GroupedRow(
                 title: '看過沒推薦',
                 value: '${record.passed.length} 本',
-                trailing: Icon(
-                  _passedOpen
-                      ? Icons.keyboard_arrow_up_rounded
-                      : Icons.keyboard_arrow_down_rounded,
-                  size: 22,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
+                trailing: ExpandChevron(turn: _expansion.turnOf('passed')),
                 showChevron: false,
-                onTap: () => setState(() => _passedOpen = !_passedOpen),
+                onTap: () => _expansion.toggle(context, 'passed'),
               ),
-              if (_passedOpen)
-                for (final pick in record.passed)
-                  _AiFindPickRow(pick: pick, bookPage: widget.bookPage),
+              ..._expansion.rowsOf(
+                context,
+                'passed',
+                count: record.passed.length,
+                row: (i) => _AiFindPickRow(
+                  pick: record.passed[i],
+                  bookPage: widget.bookPage,
+                ),
+              ),
             ],
           ),
         if (record.summary.trim().isNotEmpty)

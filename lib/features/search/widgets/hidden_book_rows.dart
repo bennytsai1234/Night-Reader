@@ -7,6 +7,7 @@ import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/book/toc_volume_row.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
+import 'package:night_reader/shared/widgets/lists/expandable_rows.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
@@ -69,46 +70,63 @@ Future<void> _restore(BuildContext context, SearchBook book) async {
 
 /// 和搜尋或發現的清單共用一個捲動區，展開時也只建畫面附近的列。
 class HiddenBookRows {
-  HiddenBookRows(this.books, this.expanded, this.onToggle);
+  HiddenBookRows(BuildContext context, this.books, this.expansion)
+    : _rows = books.isEmpty
+          ? const []
+          : expansion.rowsOf(
+              context,
+              key,
+              count: books.length,
+              row: (i) => _HiddenBookRow(books[i]),
+            );
+
+  /// [ExpandableRows] 裡這一段的名字。
+  static const key = 'hidden';
 
   final List<SearchBook> books;
-  final bool expanded;
-  final VoidCallback onToggle;
+  final ExpandableRows<String> expansion;
+  final List<Widget> _rows;
 
-  int get length => books.isEmpty ? 0 : 1 + (expanded ? books.length : 0);
+  int get length => books.isEmpty ? 0 : 1 + _rows.length;
 
-  Widget build(BuildContext context, int index) {
-    final book = index == 0 ? null : books[index - 1];
-    return Padding(
-      padding: EdgeInsets.only(top: index == 0 ? AppGrouped.sectionGap : 0),
-      child: GroupedSliceItem(
-        index: index,
-        count: length,
-        child: book == null
-            ? TocVolumeRow(
-                title: context.ui('已隱藏'),
-                count: books.length,
-                unit: '筆',
-                collapsed: !expanded,
-                onToggle: onToggle,
-              )
-            : GroupedRow(
-                title: context.zh(book.name),
-                translateTitle: false,
-                subtitle: book.author?.isNotEmpty == true
-                    ? context.zh(book.author!)
-                    : null,
-                translateSubtitle: false,
-                trailing: UiText(
-                  '放回',
-                  style: AppTextStyles.bodyBase.copyWith(
-                    color: Theme.of(context).colorScheme.primary,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                onTap: () => _restore(context, book),
-              ),
+  Widget build(BuildContext context, int index) => Padding(
+    padding: EdgeInsets.only(top: index == 0 ? AppGrouped.sectionGap : 0),
+    child: GroupedSliceItem(
+      index: index,
+      count: length,
+      tail: index == length - 2 ? GroupedTail.of(_rows.last) : null,
+      child: index == 0
+          ? TocVolumeRow(
+              title: context.ui('已隱藏'),
+              count: books.length,
+              unit: '筆',
+              collapsed: !expansion.isOpen(key),
+              turn: expansion.turnOf(key),
+              onToggle: () => expansion.toggle(context, key),
+            )
+          : _rows[index - 1],
+    ),
+  );
+}
+
+class _HiddenBookRow extends StatelessWidget {
+  const _HiddenBookRow(this.book);
+
+  final SearchBook book;
+
+  @override
+  Widget build(BuildContext context) => GroupedRow(
+    title: context.zh(book.name),
+    translateTitle: false,
+    subtitle: book.author?.isNotEmpty == true ? context.zh(book.author!) : null,
+    translateSubtitle: false,
+    trailing: UiText(
+      '放回',
+      style: AppTextStyles.bodyBase.copyWith(
+        color: Theme.of(context).colorScheme.primary,
+        fontWeight: FontWeight.w600,
       ),
-    );
-  }
+    ),
+    onTap: () => _restore(context, book),
+  );
 }
