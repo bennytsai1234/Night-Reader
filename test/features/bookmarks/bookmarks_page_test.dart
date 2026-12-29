@@ -641,6 +641,46 @@ void main() {
     await closePage(tester);
   });
 
+  for (final (scale, count) in [(1.0, 1), (2.0, 80)]) {
+    testWidgets('推入閱讀紀錄時只有舊書，第一組直接展開也能收起（字級 $scale 倍）', (tester) async {
+      tester.view.physicalSize = const Size(393, 852);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final now = DateTime.now();
+      final old = DateTime(now.year, now.month, now.day - 8, 12);
+      await tester.runAsync(
+        () => db.transaction(() async {
+          for (var i = 0; i < count; i++) {
+            await readRecordDao.upsert(
+              ReadRecord(
+                bookName: '舊書$i',
+                readTime: 1234,
+                lastRead: old.millisecondsSinceEpoch - i,
+              ),
+            );
+          }
+        }),
+      );
+
+      await openBookmarks(tester);
+      await untilShown(tester, find.text('舊書0'));
+      expect(tester.takeException(), isNull);
+      expect(readRecordDao.reads, 1);
+      expect(find.byType(SkeletonShapes), findsNothing);
+      expect(find.text('舊書0').hitTestable(), findsOneWidget);
+      if (count > 1) {
+        expect(find.text('舊書${count - 1}', skipOffstage: false), findsNothing);
+      }
+      await tester.tap(find.text('1 週前'));
+      await settle(tester);
+      expect(find.text('舊書0'), findsNothing);
+      expect(find.text('$count 本'), findsOneWidget);
+      await closePage(tester);
+    });
+  }
+
   testWidgets('什麼紀錄都沒有時，骨架換成「沒有閱讀紀錄」，不停在骨架', (tester) async {
     await openBookmarks(tester);
     await untilShown(tester, find.text('沒有閱讀紀錄'));

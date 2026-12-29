@@ -15,6 +15,7 @@ import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
+import 'package:night_reader/shared/widgets/lists/expandable_rows.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/text/filled_text_builder.dart';
 import 'package:share_plus/share_plus.dart';
@@ -133,12 +134,18 @@ class AiRepairPage extends StatefulWidget {
   State<AiRepairPage> createState() => _AiRepairPageState();
 }
 
-class _AiRepairPageState extends State<AiRepairPage> {
+class _AiRepairPageState extends State<AiRepairPage>
+    with TickerProviderStateMixin {
   final TextEditingController _paste = TextEditingController();
   bool _closing = false;
 
   /// 「經過」展開著：每次進這一頁都是收起的。
-  bool _historyOpen = false;
+  late final _expansion = ExpandableRows<String>(
+    vsync: this,
+    changed: () {
+      if (mounted) setState(() {});
+    },
+  );
 
   /// 背景跑的修復暫停後按繼續會換成新的一段，照 [AiRepairPage.run] 的。
   AiRepairSession get _session => widget.run?.session ?? widget.session;
@@ -202,6 +209,7 @@ class _AiRepairPageState extends State<AiRepairPage> {
   @override
   void dispose() {
     _paste.dispose();
+    _expansion.dispose();
     widget.run?.detach();
     if (widget.owned && widget.run == null) _session.dispose();
     super.dispose();
@@ -378,9 +386,7 @@ class _AiRepairPageState extends State<AiRepairPage> {
                   ?aiStepsHistory(
                     context,
                     steps: _history(job),
-                    expanded: _historyOpen,
-                    onToggle: () =>
-                        setState(() => _historyOpen = !_historyOpen),
+                    expansion: _expansion,
                   ),
                   if (job.awaitingPaste)
                     GroupedSection(

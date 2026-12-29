@@ -13,10 +13,12 @@ import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/background_work/background_work.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/context_ext.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
+import 'package:night_reader/shared/widgets/lists/expandable_rows.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
@@ -572,8 +574,7 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
 GroupedSection? aiStepsHistory(
   BuildContext context, {
   required List<AiRepairStep> steps,
-  required bool expanded,
-  required VoidCallback onToggle,
+  required ExpandableRows<String> expansion,
 }) {
   if (steps.isEmpty) return null;
   return GroupedSection(
@@ -582,32 +583,35 @@ GroupedSection? aiStepsHistory(
         leading: aiInfoIcon(context, Icons.history_rounded),
         title: '經過',
         value: '${steps.length} 步',
-        trailing: Icon(
-          expanded
-              ? Icons.keyboard_arrow_up_rounded
-              : Icons.keyboard_arrow_down_rounded,
-          size: 22,
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-        ),
+        trailing: ExpandChevron(turn: expansion.turnOf('history')),
         showChevron: false,
-        onTap: onToggle,
+        onTap: () => expansion.toggle(context, 'history'),
       ),
-      if (expanded)
-        for (final step in steps)
-          switch (step.kind) {
-            AiRepairStepKind.restart => GroupedRow(
-              leading: aiRepairStepIcon(context, step.state),
+      ...expansion.rowsOf(
+        context,
+        'history',
+        count: steps.length,
+        separatorIndent: AppGrouped.separatorIndentWithIcon,
+        row: (i) => switch (steps[i]) {
+          AiRepairStep(
+            kind: AiRepairStepKind.restart,
+            :final state,
+            :final detail,
+          ) =>
+            GroupedRow(
+              leading: aiRepairStepIcon(context, state),
               title: '重新開始',
-              subtitle: step.detail,
+              subtitle: detail,
               showChevron: false,
             ),
-            _ => GroupedRow(
-              leading: aiRepairStepIcon(context, step.state),
-              title: step.line,
-              maxTitleLines: 3,
-              showChevron: false,
-            ),
-          },
+          final step => GroupedRow(
+            leading: aiRepairStepIcon(context, step.state),
+            title: step.line,
+            maxTitleLines: 3,
+            showChevron: false,
+          ),
+        },
+      ),
     ],
   );
 }

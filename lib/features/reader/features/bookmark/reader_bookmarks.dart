@@ -34,17 +34,22 @@ class ReaderBookmarks extends ReaderMarks<Bookmark> {
   final BookmarkDao? _dao;
   final List<BookChapter> Function() _chapters;
 
-  /// 正文旁要畫記號的位置，章節序號已經對到這台的目錄。
-  late final ValueNotifier<List<ReaderMark>> marks = ValueNotifier(const []);
+  /// 正文旁要畫記號的位置，章節序號已經對到這台的目錄。書籤還沒讀出來時是
+  /// null：之後讀到的本來就有，不是剛加的。
+  late final ValueNotifier<List<ReaderMark>?> marks = ValueNotifier(null);
+
+  bool _loaded = false;
 
   @override
   set value(List<Bookmark> items) {
     super.value = items;
+    _loaded = true;
     refreshMarks();
   }
 
   /// 目錄讀出來或換過時重算記號落在哪一章。
   void refreshMarks() {
+    if (!_loaded) return;
     final indexes = chapterIndexesIn(
       value,
       _chapters(),
