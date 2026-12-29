@@ -704,9 +704,14 @@ class ReaderPageCoordinator {
   }
 
   /// 刪掉一個標註，提示可「復原」。
-  void deleteHighlight(Highlight highlight) {
+  Future<void> deleteHighlight(Highlight highlight) async {
     final highlights = _host.highlights;
-    unawaited(highlights.remove(highlight));
+    try {
+      await highlights.remove(highlight);
+    } catch (error, stackTrace) {
+      _showNotice(failureMessage('刪除標註', error, stackTrace));
+      return;
+    }
     _showUndo(
       ReaderUndoKind.deleteHighlight,
       '已刪除標註',

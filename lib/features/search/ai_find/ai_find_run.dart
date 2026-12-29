@@ -105,7 +105,8 @@ class AiFindRun extends RepairRun {
   }
 
   static String _scopeOf(String progress) =>
-      AiFindSession.scopeOf(progress) ?? '';
+      AiFindSession.scopeOf(progress) ??
+      (throw const FormatException('找不到搜尋範圍'));
 
   void _adopt(AiFindSession session) {
     _session = session
@@ -310,6 +311,9 @@ class _NoLibrary implements AiFindLibrary {
 
   @override
   Set<String> get secrets => const {};
+
+  @override
+  Future<void> learnSecrets(Iterable<String> origins) async => _paused();
 
   static Never _paused() => throw StateError('暫停中的找書不抓書源');
 

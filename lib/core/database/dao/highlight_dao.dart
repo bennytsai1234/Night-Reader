@@ -58,6 +58,27 @@ class HighlightDao extends DatabaseAccessor<AppDatabase>
     ),
   );
 
+  /// 只改仍存在的原標註。重試編輯不能重建已刪除的列，也不覆寫換源後
+  /// 重新定位的章節與原文。
+  Future<bool> updateMark(Highlight mark) async {
+    final count =
+        await (update(highlights)..where(
+              (t) =>
+                  t.id.equals(mark.id) &
+                  t.bookName.equals(mark.bookName) &
+                  t.bookAuthor.equals(mark.bookAuthor) &
+                  t.quote.equals(mark.quote),
+            ))
+            .write(
+              HighlightsCompanion(
+                note: Value(mark.note),
+                color: Value(mark.color),
+                style: Value(mark.style),
+              ),
+            );
+    return count == 1;
+  }
+
   Future<void> deleteByIds(Iterable<int> ids) =>
       (delete(highlights)..where((t) => t.id.isIn(ids))).go();
 

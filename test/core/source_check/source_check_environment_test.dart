@@ -59,7 +59,7 @@ void main() {
   for (final (name, openWorker, label) in [
     (
       'cannot start is quarantined',
-      (CancelToken _) async => throw StateError('worker 開不起來'),
+      (CancelToken _) async => throw StateError('worker 開不起來 fake-login-value'),
       quarantineSourceGroupTag,
     ),
     (
@@ -91,6 +91,15 @@ void main() {
       expect(report.entries.single.health.label, label);
       final stored = await dao.getByUrl(url);
       expect(stored!.runtimeHealth.label, label);
+      expect(
+        report.entries.single.message,
+        isNot(contains('fake-login-value')),
+      );
+      expect(stored.toJson().toString(), isNot(contains('fake-login-value')));
+      expect(
+        service.logs.map((log) => log.message),
+        everyElement(isNot(contains('fake-login-value'))),
+      );
       // 只有校驗超時算這次的完整結果，修復才沿用。
       expect(results, hasLength(label == timeoutSourceGroupTag ? 1 : 0));
     });

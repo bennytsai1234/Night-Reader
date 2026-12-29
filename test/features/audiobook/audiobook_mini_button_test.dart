@@ -28,7 +28,7 @@ final _book = Book(
 );
 
 /// 一個只有一集的有聲書播放器（假的播放引擎與記憶體資料庫）。
-Future<(AudiobookPlayer, AppDatabase)> _player(
+Future<(AudiobookPlayer, PlayerCleanup)> _player(
   WidgetTester tester, {
   FakeAudioEngine? audio,
 }) async {
@@ -63,7 +63,7 @@ Future<(AudiobookPlayer, AppDatabase)> _player(
       random: Random(1),
     );
   });
-  return (player, db);
+  return (player, PlayerCleanup(() => player, db));
 }
 
 void main() {
@@ -71,7 +71,7 @@ void main() {
     testWidgets('the round button slides out and back with the tab bar '
         '(${brightness.name})', (tester) async {
       final semantics = tester.ensureSemantics();
-      final (player, db) = await _player(tester);
+      final (player, cleanup) = await _player(tester);
       final hidden = ValueNotifier(false);
       await tester.pumpWidget(
         MaterialApp(
@@ -130,13 +130,7 @@ void main() {
       expect(button.hitTestable(), findsOneWidget);
       expect(announced(), isTrue);
 
-      // 停止後收聽進度照記，等它寫完才關資料庫。
-      await tester.runAsync(() async {
-        await player.stop();
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      });
-      await tester.pumpWidget(const SizedBox());
-      await tester.runAsync(db.close);
+      await cleanup.close(tester);
       semantics.dispose();
     });
   }
@@ -145,7 +139,7 @@ void main() {
       'tap, and leaves when the book is stopped by a swipe down', (
     tester,
   ) async {
-    final (player, db) = await _player(tester);
+    final (player, cleanup) = await _player(tester);
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(AppStyle.paper, Brightness.light),
@@ -181,15 +175,14 @@ void main() {
     expect(player.book, isNull);
     expect(button, findsNothing);
 
-    await tester.pumpWidget(const SizedBox());
-    await tester.runAsync(db.close);
+    await cleanup.close(tester);
   });
 
   // 有些音檔開好才知道總長。停著時播放位置不會再回報，外圈要自己跟上。
   testWidgets('the ring shows the progress once the length of a paused '
       'episode is known', (tester) async {
     final engine = FakeAudioEngine()..openDuration = null;
-    final (player, db) = await _player(tester, audio: engine);
+    final (player, cleanup) = await _player(tester, audio: engine);
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(AppStyle.paper, Brightness.light),
@@ -223,11 +216,38 @@ void main() {
         ..arc(sweepAngle: pi),
     );
 
+    await cleanup.close(tester);
+  });
+
+  testWidgets('the ring is only redrawn once it has moved a pixel', (
+    tester,
+  ) async {
+    final engine = FakeAudioEngine();
+    final (player, cleanup) = await _player(tester, audio: engine);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: Scaffold(body: AudiobookMiniButton(player: player)),
+      ),
+    );
     await tester.runAsync(() async {
-      await player.stop();
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await player.open(_book);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
     });
-    await tester.pumpWidget(const SizedBox());
-    await tester.runAsync(db.close);
+    await tester.pumpAndSettle();
+    final circumference =
+        AudiobookMiniButton.size * pi * tester.view.devicePixelRatio;
+
+    // 20 分鐘一集播一分鐘，每半秒回報一次。
+    var frames = 0;
+    for (var i = 1; i <= 120; i++) {
+      engine.advance(Duration(milliseconds: 60000 + i * 500));
+      if (tester.binding.hasScheduledFrame) frames++;
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+    expect(frames, lessThanOrEqualTo((circumference / 20).ceil() + 1));
+    expect(frames, greaterThanOrEqualTo((circumference / 20).floor() - 1));
+
+    await cleanup.close(tester);
   });
 }
