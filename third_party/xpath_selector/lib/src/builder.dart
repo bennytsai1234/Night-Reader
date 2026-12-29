@@ -57,7 +57,7 @@ class XPath<T> {
       final value = evaluateExpression(xpath, XContext(root));
       return XPathResult(const [], [value.asString]);
     }
-    final result = <XPathNode<T>>[];
+    final result = <XPathNode<T>>{};
     final resultAttrs = <String?>[];
     final selectorGroup = _selectorGroups[xpath] ??= parseSelectGroup(xpath);
     if (_selectorGroups.length > 256) {
@@ -73,7 +73,7 @@ class XPath<T> {
         elements: newResult.toList(),
       ));
     }
-    return XPathResult(result, resultAttrs);
+    return XPathResult(result.toList(), resultAttrs);
   }
 
   /// Equal to [query]

@@ -15,11 +15,14 @@ import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/features/downloads/download_manager_page.dart';
 import 'package:night_reader/features/replace_rule/ai_replace_rule_suggestion_view.dart';
 import 'package:night_reader/features/source_manager/ai_repair/ai_repair_settings_page.dart';
+import 'package:night_reader/features/source_manager/ai_repair/ai_run_steps.dart';
 import 'package:night_reader/features/source_manager/ai_repair/repair_runs.dart';
 import 'package:night_reader/features/source_manager/ai_repair/source_repair_page.dart'
-    show aiInfoIcon, aiRepairStepIcon, aiRunMenuItems, repairRunControls;
+    show aiInfoIcon, aiRunMenuItems, repairRunControls;
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
+import 'package:night_reader/shared/widgets/fade_switch.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
@@ -430,12 +433,21 @@ class _AiShelfAdsPageState extends State<AiShelfAdsPage> {
                 child: empty,
               ),
             )
-          : GroupedListView(
-              children: run == null || session == null
-                  ? _draft()
-                  : run.isFinished
-                  ? _result(run, session)
-                  : _running(run, session),
+          : SwapSwitcher(
+              value: run == null,
+              inCurve: AppMotion.stageSwapInCurve,
+              outCurve: AppMotion.stageSwapOutCurve,
+              child: run == null || session == null
+                  ? GroupedListView(children: _draft())
+                  : AiRunList(
+                      stage: run.isFinished,
+                      fixed: [
+                        GroupedSection(children: [_descriptionRow(session)]),
+                      ],
+                      sections: run.isFinished
+                          ? _result(run, session)
+                          : _running(run, session),
+                    ),
             ),
     );
   }
@@ -541,10 +553,9 @@ class _AiShelfAdsPageState extends State<AiShelfAdsPage> {
     ];
   }
 
-  Widget _descriptionRow(AiShelfAdsSession session, {Widget? leading}) {
+  Widget _descriptionRow(AiShelfAdsSession session) {
     final typed = session.description.trim();
     return GroupedRow(
-      leading: leading,
       // 使用者自己寫的描述照原文（ADR 0066）。
       translateTitle: typed.isEmpty,
       title: typed.isEmpty ? aiShelfAdsDefaultDescription : typed,
@@ -556,18 +567,10 @@ class _AiShelfAdsPageState extends State<AiShelfAdsPage> {
   List<Widget> _running(AiShelfAdsRun run, AiShelfAdsSession session) => [
     GroupedSection(
       children: [
-        _descriptionRow(
-          session,
-          leading: aiInfoIcon(context, Icons.auto_awesome_outlined),
-        ),
-        for (final stage in session.stages)
-          GroupedRow(
-            leading: aiRepairStepIcon(context, stage.state),
-            title: stage.title,
-            subtitle: stage.detail,
-            showChevron: false,
-            maxSubtitleLines: 2,
-          ),
+        AiRunSteps([
+          for (final stage in session.stages)
+            (state: stage.state, title: stage.title, detail: stage.detail),
+        ]),
         if (run.isPaused)
           GroupedRow(
             leading: aiInfoIcon(context, Icons.pause_circle_rounded),
@@ -593,21 +596,18 @@ class _AiShelfAdsPageState extends State<AiShelfAdsPage> {
     _syncResult(session);
     final candidates = session.candidates;
     final sample = session.sample;
+    final read = sample != null && sample.chapters.isNotEmpty
+        ? GroupedRow(
+            title: '抽查了',
+            value: session.reading.detail,
+            showChevron: false,
+          )
+        : null;
     return [
-      GroupedSection(
-        children: [
-          _descriptionRow(session),
-          if (sample != null && sample.chapters.isNotEmpty)
-            GroupedRow(
-              title: '抽查了',
-              value: session.reading.detail,
-              showChevron: false,
-            ),
-        ],
-      ),
       if (candidates.isEmpty)
         GroupedSection(
           children: [
+            ?read,
             GroupedRow(
               title: switch (session.outcome) {
                 AiShelfAdsOutcome.nothing => '沒有找到',
@@ -625,6 +625,7 @@ class _AiShelfAdsPageState extends State<AiShelfAdsPage> {
       else
         GroupedSection(
           children: [
+            ?read,
             GroupedRow(
               title: '套用範圍',
               value: context.ui(_scope.label),
@@ -635,7 +636,6 @@ class _AiShelfAdsPageState extends State<AiShelfAdsPage> {
             ),
             for (final (i, item) in candidates.indexed)
               aiReplaceRuleSuggestionRow(
-                context,
                 item.suggestion,
                 books: item.books.length,
                 checked: _checked.contains(i),

@@ -21,6 +21,7 @@ import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
+import 'package:night_reader/shared/widgets/lists/expandable_rows.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 
 import 'search_model.dart';
@@ -140,7 +141,7 @@ typedef _PanelState = ({
 /// 加入書架）。
 typedef _RowMeta = ({String? cover, bool inShelf});
 
-class _SearchViewState extends State<SearchView> {
+class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
   final TextEditingController _controller = TextEditingController();
   final FocusNode _inputFocus = FocusNode();
 
@@ -152,7 +153,12 @@ class _SearchViewState extends State<SearchView> {
   /// 畫面上的結果。新的一批先排隊，等畫面上的淡入與位移都播完才換上
   /// （ADR 0037 策略三）；搜尋頁自己訂閱 provider，不讓每一次發布都重建整頁。
   List<SearchBook> _shownResults = const [];
-  bool _expandedHidden = false;
+  late final _expansion = ExpandableRows<String>(
+    vsync: this,
+    changed: () {
+      if (mounted) setState(() {});
+    },
+  );
   final _hideUndo = UndoNotice();
 
   /// 最近一次套用的每一列資料，用來判斷 provider 的通知有沒有畫面上要
@@ -246,7 +252,9 @@ class _SearchViewState extends State<SearchView> {
   /// 先排隊、等 [_motion] 播完才換上，不讓新一批結果落在上一批的淡入裡。
   void _onProviderChanged() {
     final books = _provider.results;
-    if (_provider.hidden.isEmpty) _expandedHidden = false;
+    if (_provider.hidden.isEmpty) {
+      _expansion.retainWhere((_) => false);
+    }
     final resultsChanged = !listEquals(books, _shownResults);
     final metaChanged =
         !resultsChanged &&
@@ -398,6 +406,7 @@ class _SearchViewState extends State<SearchView> {
     _provider.removeListener(_onProviderChanged);
     _tickerMode?.removeListener(_onTickerModeChanged);
     _controller.dispose();
+    _expansion.dispose();
     _inputFocus.dispose();
     super.dispose();
   }
@@ -1178,11 +1187,7 @@ class _SearchViewState extends State<SearchView> {
 
   Widget _buildResults(SearchProvider p) {
     final results = _shownResults;
-    final hidden = HiddenBookRows(
-      p.hidden,
-      _expandedHidden,
-      () => setState(() => _expandedHidden = !_expandedHidden),
-    );
+    final hidden = HiddenBookRows(context, p.hidden, _expansion);
     // 面板自己訂閱狀態、馬上換（結束搜尋時工具列要立刻出現），不必等結果
     // 批次；清單本身只在結果換上時重建。
     final panels = <Widget>[

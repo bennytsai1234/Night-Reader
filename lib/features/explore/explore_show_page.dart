@@ -11,6 +11,7 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/lists/expandable_rows.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/skeleton/cover_reveal.dart';
@@ -83,11 +84,23 @@ class ExploreShowView extends StatefulWidget {
   State<ExploreShowView> createState() => _ExploreShowViewState();
 }
 
-class _ExploreShowViewState extends State<ExploreShowView> {
+class _ExploreShowViewState extends State<ExploreShowView>
+    with TickerProviderStateMixin {
   /// 到底以後轉圈列收掉了，先留著同高的空白（見 [_buildLoaded]）。
   bool _loadMoreLeft = false;
-  bool _expandedHidden = false;
+  late final _expansion = ExpandableRows<String>(
+    vsync: this,
+    changed: () {
+      if (mounted) setState(() {});
+    },
+  );
   final _hideUndo = UndoNotice();
+
+  @override
+  void dispose() {
+    _expansion.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -174,12 +187,10 @@ class _ExploreShowViewState extends State<ExploreShowView> {
     }
 
     final showLoadMore = provider.hasMore || !_loadMoreLeft;
-    if (provider.hidden.isEmpty) _expandedHidden = false;
-    final hidden = HiddenBookRows(
-      provider.hidden,
-      _expandedHidden,
-      () => setState(() => _expandedHidden = !_expandedHidden),
-    );
+    if (provider.hidden.isEmpty) {
+      _expansion.retainWhere((_) => false);
+    }
+    final hidden = HiddenBookRows(context, provider.hidden, _expansion);
     final visible = provider.books.length;
     return NotificationListener<ScrollNotification>(
       onNotification: (notification) {

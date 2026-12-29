@@ -20,6 +20,7 @@ import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 import 'package:night_reader/features/replace_rule/ai_replace_rule_sheet.dart';
 import 'package:night_reader/features/source_manager/ai_repair/ai_repair_settings_page.dart';
+import 'package:night_reader/shared/widgets/lists/selection_circle.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/app_harness.dart';
@@ -208,6 +209,25 @@ void main() {
     for (final label in ['4 章 · 4 處', '無法儲存', '可能誤刪正文']) {
       expect(tester.widget<Text>(find.text(label)).maxLines, 1);
     }
+    // 存不了的那一條沒有刪除示例。可以存但有風險的優先列出正文。
+    final unsavable = find
+        .ancestor(of: find.text('無法儲存'), matching: find.byType(Row))
+        .first;
+    expect(
+      find.descendant(
+        of: unsavable,
+        matching: find.byWidgetPredicate(
+          (item) =>
+              item is Text &&
+              item.style?.decoration == TextDecoration.lineThrough,
+        ),
+      ),
+      findsNothing,
+    );
+    final sample = tester.widget<Text>(find.text(_prose));
+    expect(sample.maxLines, 1);
+    expect(sample.overflow, TextOverflow.ellipsis);
+    expect(sample.style?.decoration, TextDecoration.lineThrough);
     expect(find.text('儲存 1 條'), findsOneWidget);
     expect(inputs.first['已檢查的其他本機章節數'], 4);
     expect(inputs.first['其他章的相似處數'], 3);
@@ -215,16 +235,28 @@ void main() {
       {'第幾章': 2, '文字': _bonus},
       {'第幾章': 4, '文字': _author},
     ]);
-    final boxes = tester.widgetList<Checkbox>(find.byType(Checkbox)).toList();
-    expect(boxes.map((box) => box.value), [true, false, false]);
-    expect(boxes[1].onChanged, isNull);
-    expect(boxes[2].onChanged, isNotNull);
+    final boxes = tester
+        .widgetList<SelectionCircle>(find.byType(SelectionCircle))
+        .toList();
+    expect(boxes.map((box) => box.selected), [true, false, false]);
+    // 存不了的按不下去。
+    await tester.tap(find.byType(SelectionCircle).at(1));
+    await tester.tap(find.byType(SelectionCircle).at(2));
+    await tester.pump();
+    expect(
+      tester
+          .widgetList<SelectionCircle>(find.byType(SelectionCircle))
+          .map((box) => box.selected),
+      [true, false, true],
+    );
+    await tester.tap(find.byType(SelectionCircle).at(2));
+    await tester.pump();
     final vibrations = recordHaptics(tester);
-    final option = find.byType(Checkbox).first;
+    final option = find.byType(SelectionCircle).first;
     await tester.ensureVisible(option);
     await tester.tap(option);
     await tester.pumpAndSettle();
-    expect(tester.widget<Checkbox>(option).value, isFalse);
+    expect(tester.widget<SelectionCircle>(option).selected, isFalse);
     await tester.tap(option);
     await tester.pumpAndSettle();
     expect(vibrations, List.filled(2, 'HapticFeedbackType.selectionClick'));
@@ -235,7 +267,7 @@ void main() {
     Future<void> tap(Finder finder) async {
       await tester.ensureVisible(finder);
       await tester.tap(finder);
-      await settle(tester, const Duration(milliseconds: 300));
+      await settle(tester, const Duration(milliseconds: 400));
     }
 
     // 每次只畫一段，刪除線只落在要移除的文字上。
@@ -267,7 +299,7 @@ void main() {
     expect(find.text('首見第 1 章 · 2 次'), findsOneWidget);
     expect(find.text('1 / 2'), findsOneWidget);
     expect(find.text(aiReplaceRuleTitle), findsNothing);
-    expect(find.byType(Checkbox), findsNothing);
+    expect(find.byType(SelectionCircle), findsNothing);
     expect(find.textContaining('儲存'), findsNothing);
     expect(preview(_ad), isNot(contains(_prose)));
     await tap(find.byTooltip('下一筆'));
@@ -377,7 +409,7 @@ void main() {
       await tap('所有書');
       expect(find.text('只在這本書試套'), findsOneWidget);
       expect(saved, isEmpty);
-      await tester.tap(find.byType(Checkbox).last);
+      await tester.tap(find.byType(SelectionCircle).last);
       await tester.pumpAndSettle();
       expect(find.text('儲存 1 條'), findsOneWidget);
       await tap('閒話區');
@@ -386,7 +418,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('所有書'), findsOneWidget);
       expect(
-        tester.widgetList<Checkbox>(find.byType(Checkbox)).map((b) => b.value),
+        tester
+            .widgetList<SelectionCircle>(find.byType(SelectionCircle))
+            .map((b) => b.selected),
         [true, false],
       );
       await tap('儲存 1 條');
@@ -419,7 +453,7 @@ void main() {
         await tap('同名書');
         expect(find.text(book), findsOneWidget);
       }
-      await tester.tap(find.byType(Checkbox).first);
+      await tester.tap(find.byType(SelectionCircle).first);
       await tester.pumpAndSettle();
       await tap('儲存 1 條');
       expect(saved, hasLength(2));
@@ -509,7 +543,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('1 章 · 1 處'), findsOneWidget);
     expect(find.textContaining('JavaScript'), findsNothing);
-    expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isTrue);
+    expect(
+      tester.widget<SelectionCircle>(find.byType(SelectionCircle)).selected,
+      isTrue,
+    );
     await tester.tap(find.text('去廣告'));
     await tester.pumpAndSettle();
     expect(find.text('檢查了這一章前後的 1 章'), findsOneWidget);
@@ -517,7 +554,10 @@ void main() {
     expect(find.byTooltip('下一筆'), findsNothing);
     await tester.tap(find.text('返回'));
     await tester.pumpAndSettle();
-    expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isTrue);
+    expect(
+      tester.widget<SelectionCircle>(find.byType(SelectionCircle)).selected,
+      isTrue,
+    );
   });
 
   testWidgets('分析中關閉面板會取消，沒有儲存規則', (tester) async {

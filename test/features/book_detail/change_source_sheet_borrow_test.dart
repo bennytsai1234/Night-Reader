@@ -295,7 +295,11 @@ void main() {
         ),
         findsOneWidget,
       );
+      final before = tester.getRect(find.text('第一章').hitTestable());
       await tester.tap(find.text('第一卷'));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.getRect(find.text('第一章').hitTestable()), before);
+      expect(find.text('目前'), findsOneWidget);
       await tester.tap(find.text('第二章'));
       expect(picked, isEmpty);
       expect(locked, 1);

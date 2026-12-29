@@ -71,29 +71,29 @@ List<XPathNode<T>> following<T>(XPathNode<T> root, XPathNode<T>? e) {
   return result;
 }
 
-/// Selects all siblings after the current node
-List<XPathNode<T>> followingSibling<T>(XPathNode<T>? e) {
-  final result = <XPathNode<T>>[];
-  if (e == null) return result;
-  var currentDom = e;
-  while (currentDom.nextSibling != null) {
-    result.add(currentDom.nextSibling!);
-    currentDom = currentDom.nextSibling!;
-  }
-  return result;
+/// Night Reader patch: the siblings are read from the parent once. Upstream
+/// asked each node for the next one, and an HTML node finds it by searching
+/// its parent from the start.
+(List<XPathNode<T>>, int)? _siblings<T>(XPathNode<T>? e) {
+  final siblings = e?.parent?.children;
+  final index = siblings?.indexOf(e!) ?? -1;
+  return index < 0 ? null : (siblings!, index);
 }
 
+/// Selects all siblings after the current node
+List<XPathNode<T>> followingSibling<T>(XPathNode<T>? e) =>
+    switch (_siblings(e)) {
+      (final siblings, final index) => siblings.sublist(index + 1),
+      null => [],
+    };
+
 /// Selects all siblings before the current node
-List<XPathNode<T>> precedingSibling<T>(XPathNode<T>? e) {
-  final result = <XPathNode<T>>[];
-  if (e == null) return result;
-  var currentDom = e;
-  while (currentDom.previousSibling != null) {
-    result.add(currentDom.previousSibling!);
-    currentDom = currentDom.previousSibling!;
-  }
-  return result;
-}
+List<XPathNode<T>> precedingSibling<T>(XPathNode<T>? e) =>
+    switch (_siblings(e)) {
+      (final siblings, final index) =>
+        siblings.sublist(0, index).reversed.toList(),
+      null => [],
+    };
 
 /// Night Reader patch: JsoupXpath `preceding`, the preceding siblings of the
 /// node and of each of its ancestors, nearest first.

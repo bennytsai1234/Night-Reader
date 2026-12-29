@@ -15,12 +15,14 @@ import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
+import 'package:night_reader/shared/widgets/lists/expandable_rows.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/text/filled_text_builder.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../source_share.dart';
 import 'ai_repair_settings_page.dart';
+import 'ai_run_steps.dart';
 import 'repair_runs.dart';
 import 'source_repair_page.dart';
 
@@ -133,12 +135,18 @@ class AiRepairPage extends StatefulWidget {
   State<AiRepairPage> createState() => _AiRepairPageState();
 }
 
-class _AiRepairPageState extends State<AiRepairPage> {
+class _AiRepairPageState extends State<AiRepairPage>
+    with TickerProviderStateMixin {
   final TextEditingController _paste = TextEditingController();
   bool _closing = false;
 
   /// 「經過」展開著：每次進這一頁都是收起的。
-  bool _historyOpen = false;
+  late final _expansion = ExpandableRows<String>(
+    vsync: this,
+    changed: () {
+      if (mounted) setState(() {});
+    },
+  );
 
   /// 背景跑的修復暫停後按繼續會換成新的一段，照 [AiRepairPage.run] 的。
   AiRepairSession get _session => widget.run?.session ?? widget.session;
@@ -202,6 +210,7 @@ class _AiRepairPageState extends State<AiRepairPage> {
   @override
   void dispose() {
     _paste.dispose();
+    _expansion.dispose();
     widget.run?.detach();
     if (widget.owned && widget.run == null) _session.dispose();
     super.dispose();
@@ -311,6 +320,12 @@ class _AiRepairPageState extends State<AiRepairPage> {
       listenable: _session,
       builder: (context, _) {
         final job = _session.job;
+        final showStages = !_clipboard || job.steps.isNotEmpty;
+        final history = aiStepsHistory(
+          context,
+          steps: _history(job),
+          expansion: _expansion,
+        );
         final service = _session.service;
         final sentTo = service == null
             ? null
@@ -349,12 +364,13 @@ class _AiRepairPageState extends State<AiRepairPage> {
                 ),
               ],
             ),
-            body: GroupedListView(
-              children: [
-                if (!_clipboard || job.steps.isNotEmpty) ...[
+            body: AiRunList(
+              stage: job.outcome != null,
+              fixed: [
+                if (showStages)
                   GroupedSection(
                     children: [
-                      ..._stageRows(context, job),
+                      AiRunSteps(_stages(job)),
                       if (run?.isPaused ?? false)
                         GroupedRow(
                           leading: aiInfoIcon(
@@ -375,13 +391,10 @@ class _AiRepairPageState extends State<AiRepairPage> {
                         ),
                     ],
                   ),
-                  ?aiStepsHistory(
-                    context,
-                    steps: _history(job),
-                    expanded: _historyOpen,
-                    onToggle: () =>
-                        setState(() => _historyOpen = !_historyOpen),
-                  ),
+                if (showStages) AiRunList.history(context, history),
+              ],
+              sections: [
+                if (showStages) ...[
                   if (job.awaitingPaste)
                     GroupedSection(
                       children: [
@@ -464,21 +477,16 @@ class _AiRepairPageState extends State<AiRepairPage> {
   }
 
   /// 卡片上的段：用 AI 服務時固定四段（校驗原本的書源、抓網頁、AI 修改規則、
-  /// 校驗修好的書源），還沒輪到的畫空心圓；剪貼簿照做過的步一步一列。
-  List<Widget> _stageRows(BuildContext context, AiRepairJob job) {
-    GroupedRow row(AiRepairStepState state, String title, String? detail) =>
-        GroupedRow(
-          leading: aiRepairStepIcon(context, state),
-          title: title,
-          subtitle: detail,
-          showChevron: false,
-        );
+  /// 校驗修好的書源），還沒輪到的畫小圓點；剪貼簿照做過的步一步一列。
+  List<AiRunStep> _stages(AiRepairJob job) {
+    AiRunStep row(AiRepairStepState state, String title, String? detail) =>
+        (state: state, title: title, detail: detail);
     if (_clipboard) {
       return [
         for (final step in job.steps) row(step.state, step.title, step.detail),
       ];
     }
-    GroupedRow stage(String title) {
+    AiRunStep stage(String title) {
       final step = job.steps.where((step) => step.title == title).lastOrNull;
       return step == null
           ? row(AiRepairStepState.waiting, title, null)

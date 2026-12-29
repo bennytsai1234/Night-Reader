@@ -350,6 +350,7 @@ class BookDetailProvider extends ChangeNotifier {
   BookDetailProvider(
     AggregatedSearchBook searchBook, {
     required Future<void> entrance,
+    this._cancelVolumeMotion,
     BookDao? bookDao,
     ChapterDao? chapterDao,
     BookSourceDao? sourceDao,
@@ -1066,9 +1067,26 @@ class BookDetailProvider extends ChangeNotifier {
 
   bool isVolumeCollapsed(int position) => _collapsedVolumes.contains(position);
 
-  void toggleVolume(int position) {
+  /// 正在展開或收起的卷，動畫中各留前幾章（`RowMotion`）。
+  final Map<int, int> _movingVolumes = {};
+  final VoidCallback? _cancelVolumeMotion;
+
+  /// 第 [position] 個分卷正在動的話，目錄裡留了它的前幾章；沒在動是 null。
+  int? movingRowsOf(int position) => _movingVolumes[position];
+
+  /// 展開或收起；[moving] 是動畫中先留前幾章，播完呼叫 [finishVolume]。
+  void toggleVolume(int position, {int? moving}) {
     if (!_collapsedVolumes.remove(position)) _collapsedVolumes.add(position);
+    if (moving == null) {
+      _movingVolumes.remove(position);
+    } else {
+      _movingVolumes[position] = moving;
+    }
     _applyFilter();
+  }
+
+  void finishVolume(int position) {
+    if (_movingVolumes.remove(position) != null) _applyFilter();
   }
 
   int get _currentPosition =>
@@ -1092,9 +1110,20 @@ class BookDetailProvider extends ChangeNotifier {
     if (revealCurrent || current != _shownCurrent) {
       _collapsedVolumes.remove(_volumes.volumeAt(current));
     }
+    // 目錄換了或要捲到目前這章：還在展開、收起的卷直接到位。
+    final settled =
+        _movingVolumes.isNotEmpty &&
+        (revealCurrent ||
+            current != _shownCurrent ||
+            !groupsVolumes ||
+            !identical(_displaySource, _allChapters));
+    if (settled) {
+      _movingVolumes.clear();
+      _cancelVolumeMotion?.call();
+    }
     _shownCurrent = current;
     var positions = groupsVolumes
-        ? _volumes.rows(_collapsedVolumes)
+        ? _volumes.rows(_collapsedVolumes, moving: _movingVolumes)
         : _tocSearch.matches(
             _allChapters,
             _searchQuery,
@@ -1104,7 +1133,8 @@ class BookDetailProvider extends ChangeNotifier {
     // 位置、目錄或分卷的樣子沒變就沿用手上的清單：閱讀進度之後的通知不會
     // 讓目錄的列重建（ADR 0037）。
     final groups = groupsVolumes;
-    if (!identical(_displaySource, _allChapters) ||
+    if (settled ||
+        !identical(_displaySource, _allChapters) ||
         _shownGroups != groups ||
         !listEquals(positions, _displayPositions) ||
         !_titlesUnchanged()) {

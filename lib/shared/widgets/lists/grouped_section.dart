@@ -124,6 +124,9 @@ class GroupedSection extends StatelessWidget {
                 index: index,
                 count: children.length,
                 separatorIndent: indent,
+                tail: index == children.length - 2
+                    ? GroupedTail.of(children.last)
+                    : null,
                 child: row,
               ),
             ),
@@ -141,7 +144,9 @@ class GroupedSection extends StatelessWidget {
     final indent = _indent;
     final rows = <Widget>[];
     for (var i = 0; i < children.length; i++) {
-      if (i > 0) rows.add(InsetSeparator(indent: indent));
+      if (i > 0 && children[i] is! GroupedTailRow) {
+        rows.add(InsetSeparator(indent: indent));
+      }
       rows.add(children[i]);
     }
     final effectiveMargin = margin ?? _defaultMargin;
@@ -179,6 +184,24 @@ class GroupedSection extends StatelessWidget {
   }
 }
 
+/// 卡片最後一段正在拉開或收起（`ExpandableRows`）：排版後記下它現在多高，上面
+/// 那一段畫的時候照著把圓角接完整。
+class GroupedTail {
+  GroupedTail(this.moving);
+
+  final Listenable moving;
+  double height = 0;
+
+  static GroupedTail? of(Widget row) =>
+      row is GroupedTailRow ? (row as GroupedTailRow).tail : null;
+}
+
+/// 會拉開、收起的那一段；停著時 [tail] 是 null。上面的分隔線自己畫，跟著一起
+/// 拉開，第一格與最後一格才和收起時一樣高。
+abstract interface class GroupedTailRow {
+  GroupedTail? get tail;
+}
+
 /// 惰性清單中的一列分組卡片切片。
 ///
 /// [GroupedSection] 一次建出所有列；書源、章節這類可能上百列的清單改由
@@ -194,10 +217,14 @@ class GroupedSliceItem extends StatelessWidget {
     required this.child,
     this.separatorIndent = AppGrouped.rowPadding,
     this.separated = true,
+    this.tail,
   });
 
   final int index;
   final int count;
+
+  /// 下面那段（整張卡的最後一段）正在拉開或收起。
+  final GroupedTail? tail;
   final Widget child;
   final double separatorIndent;
   final bool separated;
@@ -210,7 +237,7 @@ class GroupedSliceItem extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: AppGrouped.margin),
       child: ClipRRect(
-        clipper: _SliceClip(first: first, last: last),
+        clipper: _SliceClip(first: first, last: last, tail: tail),
         child: CustomPaint(
           painter: _SliceSurface(
             color: chrome.groupedSurface,
@@ -222,7 +249,7 @@ class GroupedSliceItem extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (!first && separated)
+                if (!first && separated && child is! GroupedTailRow)
                   InsetSeparator(indent: separatorIndent),
                 child,
               ],
@@ -240,29 +267,38 @@ const double _sliceBleed = 1;
 
 /// 頭、尾裁圓角；和別段相接的那一邊往外放，不裁到接縫。
 class _SliceClip extends CustomClipper<RRect> {
-  const _SliceClip({required this.first, required this.last});
+  _SliceClip({required this.first, required this.last, this.tail})
+    : super(reclip: tail?.moving);
 
   final bool first;
   final bool last;
+  final GroupedTail? tail;
 
   @override
   RRect getClip(Size size) {
     const corner = Radius.circular(AppGrouped.radius);
+    // 尾巴比圓角還矮時，圓角有一截落在這一段上：照整張卡的下緣裁，拉開的第
+    // 一格與收完的最後一格都不會變成直角。
+    final below = tail?.height;
+    final rounded = last || below != null;
     return RRect.fromLTRBAndCorners(
       0,
-      first ? 0 : -_sliceBleed,
+      // 尾巴還沒拉開、比圓角還矮時，圓角照樣是完整的弧，不被壓扁。
+      first ? 0 : (last ? -AppGrouped.radius : -_sliceBleed),
       size.width,
-      size.height + (last ? 0 : _sliceBleed),
+      size.height + (last ? 0 : below ?? _sliceBleed),
       topLeft: first ? corner : Radius.zero,
       topRight: first ? corner : Radius.zero,
-      bottomLeft: last ? corner : Radius.zero,
-      bottomRight: last ? corner : Radius.zero,
+      bottomLeft: rounded ? corner : Radius.zero,
+      bottomRight: rounded ? corner : Radius.zero,
     );
   }
 
   @override
   bool shouldReclip(_SliceClip oldClipper) =>
-      oldClipper.first != first || oldClipper.last != last;
+      oldClipper.first != first ||
+      oldClipper.last != last ||
+      oldClipper.tail != tail;
 }
 
 class _SliceSurface extends CustomPainter {
@@ -293,9 +329,10 @@ class InsetSeparator extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: EdgeInsetsDirectional.only(start: indent),
-      child: Container(
+      child: SizedBox(
+        width: double.infinity,
         height: AppGlass.hairline,
-        color: AppChrome.of(context).separator,
+        child: ColoredBox(color: AppChrome.of(context).separator),
       ),
     );
   }

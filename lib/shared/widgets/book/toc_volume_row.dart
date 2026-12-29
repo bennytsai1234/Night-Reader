@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
+import 'package:night_reader/shared/widgets/lists/expandable_rows.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
@@ -19,6 +20,7 @@ class TocVolumeRow extends StatelessWidget implements GroupedSkeletonItem {
     this.collapsed,
     this.onToggle,
     this.unit = '章',
+    this.turn,
   });
 
   final String title;
@@ -28,6 +30,9 @@ class TocVolumeRow extends StatelessWidget implements GroupedSkeletonItem {
 
   /// 數量的單位：書的目錄是「章」，有聲書是「集」。
   final String unit;
+
+  /// 正在展開或收起時箭頭轉到哪裡；沒給時照 [collapsed] 停著。
+  final Animation<double>? turn;
 
   @override
   GroupedItemShape skeletonShape(
@@ -66,12 +71,8 @@ class TocVolumeRow extends StatelessWidget implements GroupedSkeletonItem {
       value: '$count $unit',
       trailing: collapsed == null
           ? null
-          : Icon(
-              collapsed
-                  ? Icons.keyboard_arrow_down_rounded
-                  : Icons.keyboard_arrow_up_rounded,
-              size: 22,
-              color: scheme.onSurfaceVariant,
+          : ExpandChevron(
+              turn: turn ?? AlwaysStoppedAnimation(collapsed ? 0 : 1),
             ),
       showChevron: false,
       onTap: collapsed == null ? null : onToggle,

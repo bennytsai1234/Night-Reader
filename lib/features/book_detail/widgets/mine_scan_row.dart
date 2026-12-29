@@ -6,7 +6,13 @@ import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/mine_words/mine_scan.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/shared/theme/app_chrome.dart';
+import 'package:night_reader/shared/theme/app_text_styles.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/fade_switch.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
+import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
 /// 書、書源或雷點改變就換掉這一列，舊作業不會把結果畫回來。
 class MineScanRow extends StatefulWidget {
@@ -111,8 +117,19 @@ class _MineScanRowState extends State<MineScanRow> {
     super.dispose();
   }
 
+  /// 掃描中、結果與失敗之間淡換，列高跟著長到位，不在讀者眼前跳一下。
   @override
   Widget build(BuildContext context) {
+    return SwapSwitcher(
+      value: (_failed, _cancelled, _result == null, _result?.chapters),
+      alignment: Alignment.topCenter,
+      stretch: true,
+      resize: true,
+      child: _row(),
+    );
+  }
+
+  Widget _row() {
     final result = _result;
     if (_failed || _cancelled) {
       return GroupedRow(
@@ -142,12 +159,58 @@ class _MineScanRowState extends State<MineScanRow> {
         subtitle: result.total == 0 ? null : '已掃描 0 / ${result.total} 章',
       );
     }
-    return GroupedRow(
-      title: result.chapters.isEmpty ? '未發現雷點' : '可能踩雷',
-      subtitle: result.scanned < result.total
-          ? '已掃描 ${result.scanned} / ${result.total} 章'
-          : null,
-      value: result.chapters.isEmpty ? null : '第 ${result.chapters} 章',
+    return _ResultView(result);
+  }
+}
+
+/// 掃完的結果：名稱和掃了幾章在同一行，踩到的章號在下面用整列的寬度換行，
+/// 好幾十個也看得完，不擠在右邊。
+class _ResultView extends StatelessWidget {
+  const _ResultView(this.result);
+
+  final MineResult result;
+
+  @override
+  Widget build(BuildContext context) {
+    final chrome = AppChrome.of(context);
+    final base = AppTextStyles.bodyBase.copyWith(height: 1.3);
+    return GroupedContent(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 字放大到一行放不下時，章數換到下一行。
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            spacing: AppSpacing.md,
+            children: [
+              UiText(
+                result.chapters.isEmpty ? '未發現雷點' : '可能踩雷',
+                style: base.copyWith(
+                  color: Theme.of(context).colorScheme.onSurface,
+                ),
+              ),
+              if (result.scanned < result.total)
+                UiText(
+                  '已掃描 ${result.scanned} / ${result.total} 章',
+                  style: base.copyWith(color: chrome.sectionText),
+                ),
+            ],
+          ),
+          if (result.chapters.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.xs),
+            DragOverflowText(
+              child: UiText(
+                '第 ${result.chapters} 章',
+                maxLines: 4,
+                style: AppTextStyles.bodySm.copyWith(
+                  height: 1.3,
+                  color: chrome.sectionText,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

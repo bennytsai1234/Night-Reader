@@ -22,6 +22,7 @@ import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
+import 'package:night_reader/shared/widgets/lists/expandable_rows.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
@@ -45,11 +46,11 @@ typedef _Version = ({int local, int synced, DateTime day});
 
 /// 最後讀好的統計和正在讀的版本，離開閱讀紀錄時一起釋放。
 class _StatsMemory {
-  _StatsMemory(this._changed);
+  _StatsMemory(this._changed, this._expanded);
 
   final VoidCallback _changed;
   _Stats? _stats;
-  final _expanded = <String>{};
+  final ExpandableRows<String> _expanded;
   Object? _error;
   StreamSubscription<void>? _changes;
   int _local = 0;
@@ -86,11 +87,11 @@ class _StatsMemory {
       // 快速切回或同步可能已經啟動更新的讀取，舊回覆不能覆蓋新資料。
       if (_pending?.version != version) return;
       final history = result.history;
-      _expanded.removeWhere((period) => !history.earlier.containsKey(period));
+      _expanded.retainWhere(history.earlier.containsKey);
       if ((_stats?.history.isEmpty ?? true) &&
           history.recent.isEmpty &&
           history.earlier.isNotEmpty) {
-        _expanded.add(history.earlier.keys.first);
+        _expanded.open(history.earlier.keys.first);
       }
       _stats = result;
       _loaded = version;
@@ -154,8 +155,14 @@ class _StatsMemory {
 }
 
 class _ReadingStatsViewState extends State<ReadingStatsView>
-    with WidgetsBindingObserver {
-  late final _memory = _StatsMemory(_dataChanged);
+    with WidgetsBindingObserver, TickerProviderStateMixin {
+  late final _expansion = ExpandableRows<String>(
+    vsync: this,
+    changed: () {
+      if (mounted) setState(() {});
+    },
+  );
+  late final _memory = _StatsMemory(_dataChanged, _expansion);
   Timer? _midnight;
   bool _foreground = true;
   bool get _visible => _foreground && (widget.visible?.value ?? true);
@@ -226,6 +233,7 @@ class _ReadingStatsViewState extends State<ReadingStatsView>
     widget.visible?.removeListener(_refreshVisible);
     ReadStatsSync.applied.removeListener(_dataChanged);
     _memory.dispose();
+    _expansion.dispose();
     super.dispose();
   }
 
@@ -368,14 +376,17 @@ class _ReadingStatsViewState extends State<ReadingStatsView>
             children: [
               for (final group in history.earlier.entries) ...[
                 _period(context, group.key, group.value.length),
-                if (_memory._expanded.contains(group.key))
-                  for (final book in group.value)
-                    Padding(
-                      padding: const EdgeInsetsDirectional.only(
-                        start: AppSpacing.lg,
-                      ),
-                      child: _row(book),
+                ..._expansion.rowsOf(
+                  context,
+                  group.key,
+                  count: group.value.length,
+                  row: (i) => Padding(
+                    padding: const EdgeInsetsDirectional.only(
+                      start: AppSpacing.lg,
                     ),
+                    child: _row(group.value[i]),
+                  ),
+                ),
               ],
             ],
           ),
@@ -384,23 +395,13 @@ class _ReadingStatsViewState extends State<ReadingStatsView>
   }
 
   Widget _period(BuildContext context, String label, int count) {
-    final expanded = _memory._expanded;
-    final open = expanded.contains(label);
     return Semantics(
-      expanded: open,
+      expanded: _expansion.isOpen(label),
       child: GroupedRow(
         title: label,
         value: '$count 本',
-        trailing: Icon(
-          open
-              ? Icons.keyboard_arrow_up_rounded
-              : Icons.keyboard_arrow_down_rounded,
-          size: 22,
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-        ),
-        onTap: () => setState(() {
-          if (!expanded.remove(label)) expanded.add(label);
-        }),
+        trailing: ExpandChevron(turn: _expansion.turnOf(label)),
+        onTap: () => _expansion.toggle(context, label),
       ),
     );
   }
