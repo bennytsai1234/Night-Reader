@@ -227,6 +227,40 @@ void main() {
     });
   }
 
+  test('單本同一頁剩下的章節要再核對來源、書址和大小，不能沿用上批的狀態', () async {
+    for (var i = 1; i <= 6; i++) {
+      await put(i, value: '原文');
+    }
+    final batches = <List<int>>[];
+    const limit = 8;
+    await for (final batch in dao.readyBatches({'a': 's'}, batchBytes: limit)) {
+      batches.add(batch.map((entry) => entry.chapterIndex).toList());
+      for (final entry in batch) {
+        expect(entry.bookUrl, 'a');
+        expect(entry.origin, 's');
+        expect(entry.isReady, isTrue);
+        expect(entry.chapterUrl, 'c${entry.chapterIndex}');
+        expect(entry.updatedAt, 1);
+      }
+      if (batches.length == 1) {
+        await put(2, origin: 's2');
+        await db.customStatement(
+          "UPDATE reader_chapter_contents SET bookUrl = 'b' WHERE contentKey = ?",
+          [key(3)],
+        );
+        await put(4, value: '新正文超過一批');
+        await put(5, value: '新');
+        await put(6, value: '文');
+      }
+    }
+    expect(batches, [
+      [1],
+      [4],
+      [5, 6],
+    ]);
+    expect(queries.mostRows, lessThanOrEqualTo(256));
+  });
+
   test('一批最多 256 章，取消後不再讀，之後照樣能寫', () async {
     await fill(600);
     final first = await dao.readyBatches({'a': 's'}, batchBytes: 1 << 20).first;
