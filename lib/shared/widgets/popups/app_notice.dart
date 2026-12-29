@@ -34,6 +34,11 @@ final class AppNotice {
       _hosts[host] ??= AppNotice._(host);
 
   final ScaffoldMessengerState _host;
+
+  /// 正在顯示的提示：進退場的動畫與它佔的高度。內容貼著畫面底部的頁面（對話）
+  /// 照它讓出位置，不被提示蓋住剛出來的那一則。
+  final presence =
+      ValueNotifier<({Animation<double> animation, double height})?>(null);
   NoticeHandle? _current;
   // 提示顯示後才按下、沒拖動就放開的指頭，放開時收起按下那時的提示。
   final _taps = <int, ({NoticeHandle notice, Offset down, Duration at})>{};
@@ -113,7 +118,19 @@ final class AppNotice {
                 .findAncestorWidgetOfExactType<SnackBar>()
                 ?.animation;
             notice._animation = animation;
-            if (animation != null) notice._listen(animation);
+            if (animation != null) {
+              notice._listen(animation);
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (_current != notice || !context.mounted) return;
+                // 被整頁蓋住的那一頁也有一份，不排版、量不到高度。
+                final box = context.findRenderObject();
+                if (box is! RenderBox || !box.hasSize) return;
+                presence.value = (
+                  animation: animation,
+                  height: box.size.height,
+                );
+              });
+            }
             return _NoticeFrame(
               notice: notice,
               child: progress
@@ -134,6 +151,7 @@ final class AppNotice {
         _tick(notice);
         if (_current != notice) return;
         _current = null;
+        presence.value = null;
         notice._animation = null;
         notice.undo?._release(notice);
         if (!_host.mounted) return;

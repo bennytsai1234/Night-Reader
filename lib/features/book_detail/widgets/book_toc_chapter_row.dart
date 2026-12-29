@@ -4,6 +4,7 @@ import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/widgets/book/locked_chapter_icon.dart';
 import 'package:night_reader/shared/widgets/book/toc_volume_row.dart';
+import 'package:night_reader/shared/widgets/lists/expandable_rows.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
@@ -13,12 +14,16 @@ import '../book_detail_provider.dart';
 
 /// 書籍詳情目錄的第 [row] 列（[BookDetailProvider.filteredChapters]）：分卷
 /// 或章節。頁面與資料到了之後的骨架（`BookDetailSkeleton`）用同一個，骨架
-/// 照它排。[onOpen] 是點了章節。
+/// 照它排。[onOpen] 是點了章節，[onToggleVolume] 是點了第幾個分卷（連同
+/// 那一列），
+/// [volumeMotion] 是分卷展開、收起的動畫。
 Widget bookTocRow(
   BuildContext context,
   BookDetailProvider provider,
   int row, {
   ValueChanged<BookChapter>? onOpen,
+  RowMotion<int>? volumeMotion,
+  void Function(BuildContext title, int position)? onToggleVolume,
 }) {
   final chapter = provider.filteredChapters[row];
   final position = provider.displayPositionAt(row);
@@ -30,7 +35,15 @@ Widget bookTocRow(
       collapsed: provider.groupsVolumes
           ? provider.isVolumeCollapsed(position)
           : null,
-      onToggle: () => provider.toggleVolume(position),
+      turn: provider.groupsVolumes
+          ? volumeMotion?.turnOf(
+              position,
+              open: !provider.isVolumeCollapsed(position),
+            )
+          : null,
+      onToggle: onToggleVolume == null
+          ? null
+          : () => onToggleVolume(context, position),
     );
   }
   return BookTocChapterRow(

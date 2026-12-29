@@ -93,13 +93,14 @@ class _World {
     ),
   );
 
-  Future<void> addBook(Book book) async {
+  Future<void> addBook(Book book, {int? volumeAt}) async {
     await books.upsert(book);
     await chapters.insertChapters([
       for (var i = 0; i < 40; i++)
         BookChapter(
           url: '$_sourceUrl/ep$i',
-          title: '第 ${i + 1} 集',
+          title: i == volumeAt ? '下一卷' : '第 ${i + 1} 集',
+          isVolume: i == volumeAt,
           bookUrl: book.bookUrl,
           index: i,
         ),
@@ -315,6 +316,26 @@ void main() {
     // 第 31 集（序號 30）在畫面上、點得到；開頭幾集已經捲出去。
     expect(find.text('第 31 集').hitTestable(), findsWidgets);
     expect(find.text('第 1 集').hitTestable(), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('有聲書目錄直接展開，按卷名不會換集或把正在聽的那一集收起來', (tester) async {
+    final book = _book(chapterIndex: 30);
+    world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
+    await tester.runAsync(() async {
+      await world.addSource();
+      await world.addBook(book, volumeAt: 29);
+    });
+    await open(tester, book);
+    await settle(tester);
+    final current = find.text('第 31 集').hitTestable().first;
+    final before = tester.getRect(current);
+    expect(find.text('10 集'), findsOneWidget);
+    await tester.tap(find.text('下一卷'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(world.player.chapterIndex, 30);
+    expect(tester.getRect(current), before);
+    expect(find.text('第 32 集').hitTestable(), findsOneWidget);
     await close(tester);
   });
 

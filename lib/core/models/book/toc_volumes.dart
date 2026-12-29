@@ -75,9 +75,16 @@ class TocVolumes {
       _counts.length == other._counts.length &&
       _counts.keys.every(other._counts.containsKey);
 
-  /// 收起 [collapsed] 裡的卷之後，畫面上一列列對應的位置。
-  List<int> rows(Set<int> collapsed) => [
+  /// 收起 [collapsed] 裡的卷之後，畫面上一列列對應的位置。[moving] 是正在
+  /// 展開或收起的卷，不論收不收都只留前幾章（值）。
+  List<int> rows(Set<int> collapsed, {Map<int, int> moving = const {}}) => [
     for (var i = 0; i < chapters.length; i++)
-      if (!collapsed.contains(volumeOf(i))) i,
+      if (_shows(i, collapsed, moving)) i,
   ];
+
+  bool _shows(int index, Set<int> collapsed, Map<int, int> moving) {
+    final volume = volumeOf(index);
+    final head = moving[volume];
+    return head == null ? !collapsed.contains(volume) : index - volume <= head;
+  }
 }
