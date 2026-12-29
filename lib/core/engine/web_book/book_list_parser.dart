@@ -110,6 +110,7 @@ class BookListParser {
       for (final element in elements) {
         // 建立空的 SearchBook 作為 ruleData，以便儲存解析過程中產生的變數 (@put)
         final searchBook = BookListEntry(
+          reversedList: isReverse,
           origin: source.bookSourceUrl,
           originName: source.bookSourceName,
           originOrder: source.customOrder,

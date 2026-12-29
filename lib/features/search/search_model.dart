@@ -88,12 +88,18 @@ String _normalizeBookUrl(String value) {
 class _SameSourceIndex {
   final Set<String> _urls = {};
   final Set<String> _names = {};
-  final Set<String> _namesWithoutUrl = {};
+  final _namesWithoutUrl = <String, SearchBook>{};
+  final _links = <SearchBook, List<SearchBook>>{};
+
+  /// 同名同作者的書單項目先到，保留原本的呈現與排序。補存時仍找得到
+  /// 同一書源後來提供的單本連結，換一輪搜尋也能用它找封面和目錄。
+  Iterable<SearchBook> linksFor(SearchBook book) => _links[book] ?? const [];
 
   void clear() {
     _urls.clear();
     _names.clear();
     _namesWithoutUrl.clear();
+    _links.clear();
   }
 
   /// 不是重複時記下並回傳 true。
@@ -106,10 +112,14 @@ class _SameSourceIndex {
         '\u0000${normalizeSearchText(book.author)}';
     if (url.isEmpty) {
       if (_names.contains(name)) return false;
-      _namesWithoutUrl.add(name);
+      _namesWithoutUrl[name] = book;
     } else {
       final urlKey = '${book.origin}\u0000$url';
-      if (_urls.contains(urlKey) || _namesWithoutUrl.contains(name)) {
+      if (_urls.contains(urlKey)) return false;
+      if (_namesWithoutUrl[name] case final earlier?) {
+        if (earlier.bookKind == book.bookKind) {
+          (_links[earlier] ??= []).add(book);
+        }
         return false;
       }
       _urls.add(urlKey);
@@ -254,6 +264,16 @@ class SearchModel {
   /// 這張卡現在包含的逐源結果，已經去重並排除隱藏的書，不必重排整份清單。
   Iterable<SearchBook> sourcesFor(SearchCardKey card) =>
       _groups._byName[card.name]?.sourcesFor(card.author) ?? const [];
+
+  Iterable<SearchBook> cacheSourcesFor(SearchCardKey card) sync* {
+    for (final book in sourcesFor(card)) {
+      if (BookListEntry.missing(book)) {
+        yield* _rawIndex.linksFor(book);
+      } else {
+        yield book;
+      }
+    }
+  }
 
   /// 書籍詳情回報時，可能已換代表、補上作者或拆成幾張卡。只在同書名、
   /// 同類別裡找，已經隱藏的那筆不會在任何一張卡裡。

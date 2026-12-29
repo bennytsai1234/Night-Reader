@@ -563,16 +563,20 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
           continue;
         }
         final latest = run._revised[book] ?? book;
-        current.add(
-          book is BookListEntry
-              ? BookListEntry.restored(
-                  latest,
-                  missingLink: book.missingLink,
-                  suspicious: book.suspicious,
-                  site: book.site,
-                )
-              : SearchBook.fromJson(latest.toJson()),
-        );
+        final copy = book is BookListEntry
+            ? BookListEntry.restored(
+                latest,
+                missingLink: book.missingLink,
+                suspicious: book.suspicious,
+                site: book.site,
+              )
+            : SearchBook.fromJson(latest.toJson());
+        // 有些網站只在送出搜尋表單時給目錄。頁面沿用在記憶體裡，
+        // 不重新用網址發請求，也不寫進搜尋暫存。
+        copy
+          ..infoHtml = latest.infoHtml ?? book.infoHtml
+          ..tocHtml = latest.tocHtml ?? book.tocHtml;
+        current.add(copy);
       }
     }
     // 舊紀錄沒有「缺連結」的記號。書單網址相同時，舊紀錄不能再蓋過原始書。
@@ -643,19 +647,18 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
     if (mapEquals(fields, _storedFields(_revised[first] ?? first))) {
       return false;
     }
-    if (!cards.any((card) => _model.sourcesFor(card).contains(first))) {
+    if (!cards.any((card) => _model.cacheSourcesFor(card).contains(first))) {
       return false;
     }
-    _revised[first] = SearchBook.fromJson(fields);
+    _revised[first] = SearchBook.fromJson(fields)
+      ..infoHtml = next.infoHtml
+      ..tocHtml = next.tocHtml;
     return true;
   }
 
   // 暫存用單本網址認書。整頁的連結只留在能按照書名與作者分書的搜尋中。
-  Iterable<SearchBook> _cacheBooks(SearchCardKey card) sync* {
-    for (final book in _model.sourcesFor(card)) {
-      if (!BookListEntry.missing(book)) yield _revised[book] ?? book;
-    }
-  }
+  Iterable<SearchBook> _cacheBooks(SearchCardKey card) =>
+      _model.cacheSourcesFor(card).map((book) => _revised[book] ?? book);
 
   /// 快取存不進去（空間滿）不影響搜尋與詳情。
   Future<void> _store(Set<SearchCardKey> opened) async {

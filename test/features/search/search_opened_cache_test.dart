@@ -108,6 +108,9 @@ class _Sites extends BookSourceService {
 
 /// 走正式解析，書名和作者相同時要讓書單真正執行提早結束的判斷。
 class _ListSite extends _Sites {
+  _ListSite({this.reverse = false});
+  final bool reverse;
+
   @override
   Future<List<SearchBook>> searchBooks(
     BookSource source,
@@ -121,7 +124,7 @@ class _ListSite extends _Sites {
     return BookListParser.parse(
       source: source
         ..ruleSearch = SearchRule(
-          bookList: 'class.item',
+          bookList: reverse ? '-class.item' : 'class.item',
           name: 'a@text',
           bookUrl: 'a@href',
           author: 'span@text',
@@ -135,6 +138,22 @@ class _ListSite extends _Sites {
       filter: filter,
       shouldBreak: shouldBreak,
     );
+  }
+}
+
+/// 只有搜尋回覆才有詳情和目錄，直接重開網址讀不到。
+class _FormSite extends _Sites {
+  final requests = <(String?, String?)>[];
+
+  @override
+  Future<Book> getBookInfo(
+    BookSource source,
+    Book book, {
+    CancelToken? cancelToken,
+  }) async {
+    requests.add((book.infoHtml, book.tocHtml));
+    if (book.infoHtml == null) throw StateError('缺少搜尋回覆');
+    return book;
   }
 }
 
@@ -596,29 +615,90 @@ void main() {
       expect(await stored(), isEmpty);
     });
 
-    test('同站第一筆藏起來，換源只抓第一本還看得見的目錄，放回後照原順序', () async {
-      final sites = _ListSite();
-      final source = (await db.bookSourceDao.getByUrl('https://乙.test'))!;
-      final rows = await sites.searchBooks(source, '長歌');
-      expect(rows, hasLength(3));
-      final picker = BookDetailChangeSourceProvider(
-        Book(
-          bookUrl: 'https://甲.test/0',
-          name: '長歌',
-          author: '作者',
-          origin: 'https://甲.test',
-        ),
-        service: sites,
-        autoStart: false,
+    for (final reverse in [false, true]) {
+      test('同站第一筆藏起來，換源只抓可見的第一本，放回後照原順序（倒序 $reverse）', () async {
+        final sites = _ListSite(reverse: reverse);
+        final source = (await db.bookSourceDao.getByUrl('https://乙.test'))!;
+        final rows = await sites.searchBooks(source, '長歌');
+        expect(rows, hasLength(3));
+        final picker = BookDetailChangeSourceProvider(
+          Book(
+            bookUrl: 'https://甲.test/0',
+            name: '長歌',
+            author: '作者',
+            origin: 'https://甲.test',
+          ),
+          service: sites,
+          autoStart: false,
+        );
+        addTearDown(picker.dispose);
+        await picker.startSearch();
+        final first = rows.singleWhere((row) => row.bookUrl.endsWith('/a'));
+        expect(picker.allResults.single.bookUrl, first.bookUrl);
+        await HiddenBooks.current.hide(first);
+        await picker.startSearch();
+        expect(picker.allResults.map((r) => r.bookUrl), [rows[1].bookUrl]);
+        await HiddenBooks.current.restore(first);
+        await picker.startSearch();
+        expect(picker.allResults.map((r) => r.bookUrl), [first.bookUrl]);
+      });
+    }
+
+    test('書單連結先回來，補存後面同一筆的有效網址，不改代表也不帶別人', () async {
+      final shared = BookListEntry.restored(
+        result('乙', url: 'https://rows.test/list')..latestChapterTitle = '第9章',
+        missingLink: true,
       );
-      addTearDown(picker.dispose);
-      await HiddenBooks.current.hide(rows.first);
-      await picker.startSearch();
-      expect(picker.allResults.map((r) => r.bookUrl), [rows[1].bookUrl]);
-      await HiddenBooks.current.restore(rows.first);
-      await picker.startSearch();
-      expect(picker.allResults.map((r) => r.bookUrl), [rows.first.bookUrl]);
+      final linked = result('乙', url: 'https://rows.test/item')
+        ..coverUrl = '乙.jpg';
+      var initial = true;
+      resultsFor = (site, _) => [
+        if (site == '甲') result(site)..coverUrl = '甲.jpg',
+        if (initial && site == '乙') ...[
+          shared,
+          linked,
+          result('乙', author: '別人', url: 'https://rows.test/other'),
+        ],
+      ];
+      await search.search('長歌');
+      final selected = search.results.singleWhere((b) => b.author == '作者');
+      expect(selected.bookUrl, shared.bookUrl);
+      await tapCard(selected);
+      expect(
+        (await cache.getByNames(['長歌'])).map((b) => b.bookUrl),
+        unorderedEquals([linked.bookUrl, result('甲').bookUrl]),
+      );
+      initial = false;
+      await search.search('夜');
+      await tap('長歌');
+      expect(await offeredCovers(), contains('乙.jpg'));
+      expect(await offeredSources(), ['乙']);
     });
+
+    for (final current in [false, true]) {
+      test('換源用搜尋回覆內的目錄，只有網址的舊暫存不能擋住它（本輪有回覆 $current）', () async {
+        final entry = result('乙')
+          ..infoHtml = '搜尋表單回覆'
+          ..tocHtml = '目錄';
+        resultsFor = (site, _) => [
+          if (site == '甲') result('甲'),
+          if (current && site == '乙') entry,
+        ];
+        await search.search('長歌');
+        if (!current) await cache.upsert(result('乙'));
+        final sites = _FormSite()..fresh = [entry];
+        final picker = BookDetailChangeSourceProvider(
+          result('甲').toBook(),
+          service: sites,
+          autoStart: false,
+        );
+        addTearDown(picker.dispose);
+        await picker.startSearch();
+        expect(picker.allResults.single.originName, '乙');
+        expect(picker.tocOf(picker.allResults.single)?.chapters, hasLength(10));
+        expect(sites.requests, [if (!current) (null, null), ('搜尋表單回覆', '目錄')]);
+      });
+    }
 
     test('另一頁也找到的書，隱藏後不從舊紀錄補回換封面，放回才列出', () async {
       final other = await open();

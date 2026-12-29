@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:night_reader/core/engine/web_book/book_list_entry.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -333,7 +334,12 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
                 throw TimeoutException('換源搜尋逾時');
               },
             );
-        final visible = rows.where(
+        // 提前結束取的是解析時第一筆，並非書單倒序後的第一筆。
+        final ordered = switch (rows.firstOrNull) {
+          BookListEntry(reversedList: true) when scan => rows.reversed,
+          _ => rows,
+        };
+        final visible = ordered.where(
           (row) => !choices.hides(row, query: book.name),
         );
         return (scan ? visible.take(1) : visible).toList();
@@ -476,8 +482,9 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
   static const int _maxKeptChapters = 30000;
 
   /// 這次搜尋正在抓或抓過的目錄：同一本（快取與這次搜到的）只抓一次，
-  /// 抓不到的這一輪也不重抓；按「重新搜尋」、換分組、切換校驗作者時清掉。
-  final Map<SourceCandidateKey, Future<bool>> _loadingTocs = {};
+  /// 抓不到且沒有新頁面可用時不重抓；按「重新搜尋」、換分組、切換校驗作者時清掉。
+  final _loadingTocs =
+      <SourceCandidateKey, ({Future<bool> ready, bool withPage})>{};
 
   /// [result] 的目錄有幾章；還沒抓到是 null。
   int? chapterCountOf(SearchBook result) =>
@@ -496,9 +503,17 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
   ) {
     final key = sourceCandidateKey(result);
     if (_tocs.containsKey(key)) return Future.value(true);
-    return _loadingTocs.putIfAbsent(
-      key,
-      () => pool.withResource(() async {
+    final withPage =
+        (result.infoHtml ?? '').isNotEmpty || (result.tocHtml ?? '').isNotEmpty;
+    final earlier = _loadingTocs[key];
+    if (earlier != null && (earlier.withPage || !withPage))
+      return earlier.ready;
+
+    Future<bool> load() async {
+      // 先試了僅有網址的暫存，後到的搜尋回覆才附上完整頁面。第一次
+      // 失敗才借用新資料再解析，已有目錄或同一批頁面不重抓。
+      if (earlier != null && await earlier.ready) return true;
+      return pool.withResource(() async {
         if (!_isSearchActive(searchId)) return false;
         final cancelToken = CancelToken();
         _activeSearchTokens.add(cancelToken);
@@ -532,8 +547,12 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
         } finally {
           _activeSearchTokens.remove(cancelToken);
         }
-      }),
-    );
+      });
+    }
+
+    final ready = load();
+    _loadingTocs[key] = (ready: ready, withPage: withPage);
+    return ready;
   }
 
   /// 進度寫法同搜尋頁（[searchProgressText]）；這裡不列還在等哪幾個。
