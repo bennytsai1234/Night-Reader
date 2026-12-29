@@ -40,11 +40,13 @@ class PendingBookRemovals {
         .customSelect('SELECT id FROM pending_book_removals ORDER BY id')
         .get();
     for (final row in rows) {
-      await finish(row.read<int>('id'), retrying: true);
+      await finish(row.read<int>('id'));
     }
   }
 
-  Future<void> finish(int id, {bool retrying = false}) async {
+  /// 自動清理和上次沒做完的項目，都可能在等檔案時又開了書。
+  /// 只有明確移出時，詳情或閱讀器本身還開著也照常收尾。
+  Future<void> finish(int id, {bool explicitlyRemoved = false}) async {
     try {
       final db = _books.appDatabase;
       final row = await db
@@ -59,7 +61,7 @@ class PendingBookRemovals {
         origin: row.read<String>('origin'),
       );
       bool waiting() =>
-          retrying &&
+          !explicitlyRemoved &&
           (BooksInUse.bookUrls.contains(book.bookUrl) ||
               LocalBookService.isPlaceClaimed(book));
       if (waiting()) return;

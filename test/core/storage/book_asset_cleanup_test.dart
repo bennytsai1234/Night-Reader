@@ -13,6 +13,7 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/core/storage/book_asset_cleanup.dart';
 import 'package:night_reader/core/storage/book_cover_storage_service.dart';
+import 'package:night_reader/core/storage/book_storage_service.dart';
 import 'package:night_reader/core/storage/books_in_use.dart';
 import 'package:night_reader/core/storage/pending_book_removals.dart';
 import 'package:path/path.dart' as p;
@@ -196,7 +197,7 @@ void main() {
     final old = await asset(book, 'cover-${'a' * 40}.jpg');
     final removals = PendingBookRemovals(db.bookDao);
 
-    await removals.finish(await removals.record(book), retrying: true);
+    await removals.finish(await removals.record(book));
     await rejoin.work;
 
     expect((await db.bookDao.getByUrl('back'))?.isInBookshelf, isTrue);
@@ -270,6 +271,49 @@ void main() {
       holder.release();
       await clean();
       expect(await file.exists(), isFalse);
+      expect(await pending(), 0);
+    });
+  }
+
+  for (final manual in [false, true]) {
+    test(manual ? '詳情開著時主動移出，照常清理' : '開機才找到的試讀書在清理中又開啟，關書後再收附件', () async {
+      final book = Book(
+        bookUrl: 'sample',
+        origin: 'source',
+        isInBookshelf: manual,
+      );
+      await db.bookDao.upsert(book);
+      final cover = await asset(book, 'cover-${'a' * 40}.jpg');
+      final picture = await asset(book, 'images/${'1' * 40}');
+      final paths = _SlowTempPath(root.path);
+      PathProviderPlatform.instance = paths;
+      final storage = BookStorageService(
+        bookDao: db.bookDao,
+        chapterDao: db.chapterDao,
+        contentDao: db.readerChapterContentDao,
+        downloadDao: db.downloadDao,
+      );
+      Future<int> pending() async =>
+          (await db.customSelect('SELECT id FROM pending_book_removals').get())
+              .length;
+
+      final before = manual ? BooksInUse.hold(book.bookUrl) : null;
+      final running = manual
+          ? storage.removeFromShelf(() => book.bookUrl)
+          : storage.discardUnshelvedBooks();
+      await paths.asked.future.timeout(const Duration(seconds: 5));
+      final holder = before ?? BooksInUse.hold(book.bookUrl);
+      addTearDown(holder.release);
+      paths.resume.complete();
+      await running;
+
+      expect(await cover.exists(), !manual);
+      expect(await picture.exists(), !manual);
+      expect(await pending(), manual ? 0 : 1);
+      holder.release();
+      await storage.discardUnshelvedBooks();
+      expect(await cover.exists(), isFalse);
+      expect(await picture.exists(), isFalse);
       expect(await pending(), 0);
     });
   }
