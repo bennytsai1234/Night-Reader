@@ -215,6 +215,38 @@ class ChapterDao extends DatabaseAccessor<AppDatabase> with _$ChapterDaoMixin {
     return (row.read(count) ?? 0) > 1;
   }
 
+  /// 同 [titleRepeats]，一次問很多本：[titles] 是書的網址到要問的章名，傳回
+  /// 重複的那幾本。章名沒有索引，每本都要翻它的目錄，所以分批問，讓其他查詢
+  /// （翻頁存進度）插得進來。
+  Future<Set<String>> booksWithRepeatedTitle(Map<String, String> titles) async {
+    const batch = 20;
+    final asked = titles.entries.toList();
+    final repeated = <String>{};
+    for (var start = 0; start < asked.length; start += batch) {
+      final part = asked.skip(start).take(batch);
+      final rows = await customSelect(
+        '''
+        WITH asked(book, name) AS (VALUES ${part.map((_) => '(?, ?)').join(', ')})
+        SELECT book FROM asked WHERE (
+          SELECT count(*) FROM (
+            SELECT 1 FROM chapters c
+            WHERE c.bookUrl = asked.book AND c.title = asked.name LIMIT 2
+          )
+        ) > 1
+        ''',
+        variables: [
+          for (final MapEntry(:key, :value) in part) ...[
+            Variable.withString(key),
+            Variable.withString(value),
+          ],
+        ],
+        readsFrom: {chapters},
+      ).get();
+      repeated.addAll(rows.map((row) => row.read<String>('book')));
+    }
+    return repeated;
+  }
+
   /// 和完整目錄相同的順序，讓章名和本地漫畫每一話的識別對得上。
   Future<List<String>> _orderedColumn(
     String bookUrl,
