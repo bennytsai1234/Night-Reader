@@ -72,11 +72,11 @@ class BookshelfProvider extends BookshelfProviderBase
 
   void _reloadSoon([Object? changed]) {
     if (_deferBackground()) return;
-    final quiet = _quietLoad;
-    if (quiet != null && quiet.ticket != _fullLoads) {
-      // 已有更新的一次接手排序。其餘下載合併到它交回後，避免接連的通知
-      // 一直讓排序等不到結果。
-      _reloadAfterSort = true;
+    final request = _foreground;
+    if (request != null && request.ticket != _fullLoads) {
+      // 已有新讀取接手前景操作。其他下載合併到它交回後，避免接連的通知
+      // 一直讓檢查更新或排序等不到結果。
+      request.refreshAgain = true;
       return;
     }
     if (changed is String && _loadsInFlight == 0 && loadErrorMessage == null) {
@@ -186,33 +186,32 @@ class BookshelfProvider extends BookshelfProviderBase
   @override
   Future<void> loadBooksQuietly() => _runLoad(notify: false);
 
-  /// 排序要等到新清單或錯誤真的交回。較新的整讀接手時，連同前景讀取及
-  /// 通知責任一起接手，仍由切換排序的一方一次通知。
-  ({int ticket, Completer<void> ready})? _quietLoad;
-  bool _reloadAfterSort = false;
+  /// 前景等的是最新的一份清單或錯誤，不等已被取代的查詢或後續下載。
+  /// 排序時連同通知的責任一起交給接手的讀取，仍由排序的一方一次通知。
+  _ShelfRequest? _foreground;
 
   Future<void> _runLoad({required bool notify, bool background = false}) {
     final ticket = ++_fullLoads;
-    if (!notify) _quietLoad ??= (ticket: ticket, ready: Completer<void>());
-    final quiet = _quietLoad;
-    if (quiet == null) {
-      return _track(() => _load(ticket, notify: true, background: background));
+    if (!background) _foreground ??= _ShelfRequest(ticket);
+    final request = _foreground;
+    if (request == null) {
+      return _track(() => _load(ticket, notify: true, background: true));
     }
-    return _track(() async {
-      try {
-        await _load(ticket, notify: false, background: false);
-      } finally {
-        if (ticket == _fullLoads) {
-          _quietLoad = null;
-          quiet.ready.complete();
-          if (_reloadAfterSort) {
-            _reloadAfterSort = false;
-            _reloadSoon();
+    if (!notify) request.quiet = true;
+    unawaited(
+      _track(() async {
+        try {
+          await _load(ticket, notify: !request.quiet, background: false);
+        } finally {
+          if (ticket == _fullLoads) {
+            _foreground = null;
+            request.ready.complete();
+            if (request.refreshAgain) _reloadSoon();
           }
         }
-      }
-      await quiet.ready.future;
-    });
+      }),
+    );
+    return request.ready.future;
   }
 
   /// [load] 做完之前都算還在讀（[loaded]）。
@@ -242,10 +241,10 @@ class BookshelfProvider extends BookshelfProviderBase
     }
 
     // 書架上已經有書時，載入中不換回骨架，開始時通知只會讓整頁白白重建
-    // 一次（書架檢查、下載完成都會重讀）；空書架或上次失敗時才要畫骨架。
-    final showsLoading = books.isEmpty || loadErrorMessage != null;
+    // 一次。保留讀取失敗的狀態到成功交回，避免補讀先清掉前景操作的錯誤。
+    final hadError = loadErrorMessage != null;
+    final showsLoading = books.isEmpty;
     isLoading = true;
-    loadErrorMessage = null;
     if (notify && showsLoading) notifyListeners();
     // 讀回來的書和原本同樣幾本、同樣順序、同樣類別時，書架本身沒變：不通知整頁，
     // 只有畫面上看得到的內容變了的那幾張書卡各自更新（[bookListenable]，
@@ -269,6 +268,7 @@ class BookshelfProvider extends BookshelfProviderBase
       final previous = books;
       final previousGroups = groups;
       applyUnsavedOrder(shelf);
+      applyRequestedSort();
       books = sortedBooks(shelf);
       applyGroupOrder(nextGroups);
       groups = nextGroups;
@@ -282,7 +282,9 @@ class BookshelfProvider extends BookshelfProviderBase
         groupFilterId = null;
       }
       rememberShelf(books);
+      loadErrorMessage = null;
       listChanged =
+          hadError ||
           showsLoading ||
           !_sameOrder(previous, books) ||
           !BookshelfLogicMixin.sameGroups(previousGroups, groups);
@@ -367,4 +369,13 @@ class BookshelfProvider extends BookshelfProviderBase
     SettingsSync.applied.removeListener(_settingsSynced);
     super.dispose();
   }
+}
+
+class _ShelfRequest {
+  _ShelfRequest(this.ticket);
+
+  final int ticket;
+  final ready = Completer<void>();
+  bool quiet = false;
+  bool refreshAgain = false;
 }

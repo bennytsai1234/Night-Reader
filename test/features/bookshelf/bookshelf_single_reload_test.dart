@@ -4,6 +4,7 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_group_dao.dart';
@@ -351,6 +352,98 @@ void main() {
     expect(urls().first, 'b8');
   });
 
+  test('接手的讀取先回來，排序立即交回，不等已失效的舊結果', () async {
+    await dao.updateOrders({'b8': 0});
+    final events = <String>[];
+    shelf.addListener(() => events.add(urls().first));
+    final first = dao.hold(full: true);
+    var finished = false;
+    final selected = shelf
+        .setSortMode(BookshelfSortMode.custom)
+        .then((_) => finished = true);
+    await first.reading;
+    AppEventBus().fire(AppEventBus.upBookshelf, data: 'b2');
+    await pumpEventQueue();
+    final early = finished;
+    first.release();
+    await selected;
+    await shelf.loaded;
+    expect(early, isTrue);
+    expect(events, ['b8']);
+  });
+
+  test('接手的讀取失敗，還在補讀時仍能看到錯誤和原排序，重選就會重試', () async {
+    await dao.updateOrders({'b8': 0});
+    final prefs = getIt<SharedPreferences>();
+    final before = prefs.getInt(PreferKey.bookshelfSort);
+    final first = dao.hold(full: true);
+    final selected = shelf.setSortMode(BookshelfSortMode.custom);
+    await first.reading;
+    final second = dao.hold(full: true, fail: true);
+    AppEventBus().fire(AppEventBus.upBookshelf, data: 'b2');
+    await second.reading;
+    AppEventBus().fire(AppEventBus.upBookshelf, data: 'b3');
+    first.release();
+    await pumpEventQueue();
+    final last = dao.hold(full: true);
+    second.release();
+    await last.reading;
+    await selected;
+    expect(shelf.sortMode, BookshelfSortMode.recentRead);
+    expect(urls().first, 'b1');
+    expect(shelf.loadErrorMessage, isNotNull);
+    expect(prefs.getInt(PreferKey.bookshelfSort), before);
+    await shelf.setSortMode(BookshelfSortMode.custom);
+    last.release();
+    await shelf.loaded;
+    expect(shelf.sortMode, BookshelfSortMode.custom);
+    expect(shelf.loadErrorMessage, isNull);
+    expect(urls().first, 'b8');
+    expect(
+      prefs.getInt(PreferKey.bookshelfSort),
+      BookshelfSortMode.custom.index,
+    );
+  });
+
+  for (final fails in [false, true]) {
+    test('下拉檢查更新要等另一本下載交回新書卡才掛角標，接手失敗 $fails', () async {
+      shelf.dispose();
+      shelf = _UpdatingShelf();
+      await shelf.firstLoad;
+      final card = shelf.bookListenable(
+        shelf.books.firstWhere((b) => b.bookUrl == 'b1'),
+      );
+      int? chaptersAtBadge;
+      shelf.updateBadges.addListener(
+        () => chaptersAtBadge = card.value.totalChapterNum,
+      );
+      final first = dao.hold(full: true);
+      final refresh = shelf.refreshBookshelf(userInitiated: true);
+      await first.reading;
+      final pending = dao.hold(full: true);
+      first.release();
+      await pending.reading;
+      final second = dao.hold(full: true, fail: fails);
+      AppEventBus().fire(AppEventBus.upBookshelf, data: 'b2');
+      await second.reading;
+      pending.release();
+      await pumpEventQueue();
+      expect(shelf.checkingShelf.value, isTrue);
+      expect(chaptersAtBadge, isNull);
+      second.release();
+      final error = await refresh;
+      if (fails) {
+        expect(error, isNotNull);
+        expect(chaptersAtBadge, isNull);
+        expect(shelf.updateBadges.value, isEmpty);
+      } else {
+        expect(error, isNull);
+        expect(chaptersAtBadge, 15);
+        expect(shelf.updateBadges.value['b1']?.newChapterCount, 1);
+      }
+    });
+  }
+
   test('蓋住書架時主動要求的安靜重讀仍會讀完，且不通知整頁', () async {
     shelf.setCovered(true);
     await dao.updateInBookshelf('b3', false);
@@ -380,4 +473,23 @@ void main() {
     await changed('b5');
     expect(urls(), ['b5']);
   });
+}
+
+/// 只替第一本補一章，讓檢查和下載交錯的時點可控。
+class _UpdatingShelf extends BookshelfProvider {
+  _UpdatingShelf()
+    : super(keepBookDownloaded: (_, {hasNewChapters = false}) async {});
+
+  @override
+  Future<BookUpdateCheckResult> checkBookUpdate(Book book) async {
+    final update = book.bookUrl == 'b1';
+    if (update) {
+      book.totalChapterNum++;
+      await getIt<BookDao>().upsert(book);
+    }
+    return BookUpdateCheckResult(
+      bookUrl: book.bookUrl,
+      newChapterCount: update ? 1 : 0,
+    );
+  }
 }

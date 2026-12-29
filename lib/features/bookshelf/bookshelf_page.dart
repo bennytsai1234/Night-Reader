@@ -671,6 +671,11 @@ class _BookshelfPageState extends State<BookshelfPage>
         await showShelfGroupsSheet(context, provider);
       case BookshelfSortMode mode:
         await provider.setSortMode(mode);
+        if (mounted &&
+            provider.loadErrorMessage != null &&
+            provider.books.isNotEmpty) {
+          AppNotice.of(context).show('排序更新失敗，請再選一次');
+        }
       case _KindFilterChoice choice:
         provider.setKindFilter(choice.kind);
       case _ShelfMenuAction.gridView:

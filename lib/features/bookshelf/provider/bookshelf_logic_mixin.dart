@@ -21,6 +21,7 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
   /// 沒存的一律回到預設值，不沿用記憶體裡的：同步把另一台改回預設的設定
   /// 套用過來時，畫面也要跟著回到預設。
   void loadUiPreferences() {
+    _requestedSort = null;
     final prefs = getIt<SharedPreferences>();
     isGridView =
         prefs.getBool('bookshelf_is_grid') ??
@@ -377,16 +378,42 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
     _groupsChanged();
   }
 
+  BookshelfSortMode? _requestedSort;
+  int _sortRequests = 0;
+
+  /// 排序和這次讀到的書一起換（ADR 0037）。失敗時仍以舊順序顯示，
+  /// 重選或下一次重讀都能重試。連選兩次只通知最後那一次。
   Future<void> setSortMode(BookshelfSortMode value) async {
-    if (sortMode == value) return;
-    sortMode = value;
-    // 先記住選擇，再在畫面靜止的這幾幀把新順序讀好；讀完才通知一次，
-    // 交叉淡化開始時清單已經是新的，淡化途中不再重建清單（ADR 0037
-    // 策略一）。頁面照排序方式決定能不能拖曳，順序沒變時也要通知。
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt(PreferKey.bookshelfSort, value.index);
+    if (sortMode == value &&
+        _requestedSort == null &&
+        loadErrorMessage == null) {
+      return;
+    }
+    final request = ++_sortRequests;
+    _requestedSort = value;
     await loadBooksQuietly();
-    notifyListeners();
+    if (request == _sortRequests) notifyListeners();
+  }
+
+  @protected
+  void applyRequestedSort() {
+    final mode = _requestedSort;
+    if (mode == null) return;
+    _requestedSort = null;
+    sortMode = mode;
+    // 讀不到時不把未曾顯示的排序記成下次的預設值。
+    unawaited(_saveSortMode(mode));
+  }
+
+  Future<void> _saveSortMode(BookshelfSortMode mode) async {
+    try {
+      await getIt<SharedPreferences>().setInt(
+        PreferKey.bookshelfSort,
+        mode.index,
+      );
+    } catch (error) {
+      AppLog.w('儲存書架排序失敗: $error');
+    }
   }
 
   /// 同址刪掉重加也要放掉舊拖動。畫面交來版本，直接按網址移動時取當下那一本。
@@ -431,6 +458,7 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
     final group = groups.where((g) => g.groupId == groupId).firstOrNull;
     final kind = activeKindFilter;
     final identified = _identifyMove(move, books, (b) => b.bookUrl, bookDragId);
+    _requestedSort = null;
     final number = ++_moves;
     _undo = null;
     books = identified.applyTo(books, bookDragId);
@@ -528,6 +556,7 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
         if (restored &&
             before.moves + 1 == _moves &&
             sortMode == BookshelfSortMode.custom) {
+          _requestedSort = null;
           sortMode = before.sortMode;
           await getIt<SharedPreferences>().setInt(
             PreferKey.bookshelfSort,
