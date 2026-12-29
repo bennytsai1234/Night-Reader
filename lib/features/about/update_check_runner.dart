@@ -54,6 +54,8 @@ class UpdateCheckRunner {
       await _clearDownloads();
       return;
     }
+    // 查的時候使用者可能已從手動檢查的視窗按了取消：不再下載。
+    if (!await _shouldPrompt()) return;
     final apk = await _downloadInBackground(info);
     // 到視窗關掉之前，這份 APK 不能被其他清理（例如手動檢查得到已是最新版）刪掉。
     if (apk != null) _installer.hold(apk);

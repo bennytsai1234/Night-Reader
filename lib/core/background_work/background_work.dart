@@ -235,8 +235,8 @@ class BackgroundWork extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   /// [job] 做到哪裡了：內容和上一次一樣（同一個千分位）時不送。只有內文與
-  /// 進度變時照 [progressInterval] 送最後的樣子；標題或按鈕變了（按了暫停、
-  /// 結束）馬上送。
+  /// 進度變時照 [progressInterval] 送最後的樣子；標題或按鈕變了、正在暫停
+  /// 又按了結束，馬上送。
   void update(BackgroundJob job, BackgroundWorkStatus status) {
     if (!identical(_job, job) || _shown == null || status == _shown) return;
     _shown = status;
@@ -244,7 +244,8 @@ class BackgroundWork extends ChangeNotifier with WidgetsBindingObserver {
     if (_quiet != null &&
         sent != null &&
         sent.title == status.title &&
-        listEquals(sent.actions, status.actions)) {
+        listEquals(sent.actions, status.actions) &&
+        (!status.settling || sent.text == status.text)) {
       _held = true;
       return;
     }

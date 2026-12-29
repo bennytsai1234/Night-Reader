@@ -162,6 +162,18 @@ void main() {
     await tester.pump();
     expect(platform.calls.last, 'show 校驗書源｜正在暫停…｜503');
 
+    // 還在暫停就按了結束：一樣馬上換字。
+    work.update(
+      job,
+      const BackgroundWorkStatus.settling(
+        '校驗書源',
+        pausing: false,
+        progress: 302 / 600,
+      ),
+    );
+    await tester.pump();
+    expect(platform.calls.last, 'show 校驗書源｜正在結束…｜503');
+
     work.end(job);
     await tester.pump(BackgroundWork.progressInterval);
     expect(platform.calls.last, 'hide');
