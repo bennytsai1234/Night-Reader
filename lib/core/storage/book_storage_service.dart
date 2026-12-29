@@ -174,7 +174,7 @@ class BookStorageService {
       rethrow;
     }
     if (removal == null) return false;
-    await _removals.finish(removal!);
+    await _removals.finish(removal!, explicitlyRemoved: true);
     return true;
   }
 
