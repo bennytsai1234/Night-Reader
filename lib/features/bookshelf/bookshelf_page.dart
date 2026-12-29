@@ -33,6 +33,7 @@ import 'package:night_reader/features/bookshelf/widgets/bookshelf_group_sheets.d
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_menu_shortcuts.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_motion.dart';
 import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
+import 'package:night_reader/shared/widgets/lists/later_row.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_skeleton.dart';
 import 'package:night_reader/features/book_detail/book_detail_page.dart';
 import 'package:night_reader/features/reader/session/reader_open_target.dart';
@@ -1444,14 +1445,18 @@ class _BookshelfPageState extends State<BookshelfPage>
     // 換位動畫的那一層也包在這一塊裡：書卡在骨架底下準備時不會移動，一幀
     // 建一塊時（[CoverReveal.paced]）建清單那一格每一列只建佔位，跟書卡一起
     // 輪到時才建。
-    return CoverRevealSlot(
+    final height =
+        BookshelfListCard.height + (merged ? 0 : BookshelfListCard.gap);
+    return LaterRow(
       // 同網址換書源時留著這張書卡，舊封面才畫得到新的好為止；拖動認的是
       // [DragReorderItem.id]。
       key: ValueKey(shown.bookUrl),
-      placeholder: SizedBox(
-        height: BookshelfListCard.height + (merged ? 0 : BookshelfListCard.gap),
+      batch: _motion.newCards,
+      height: height,
+      child: CoverRevealSlot(
+        placeholder: SizedBox(height: height),
+        child: _draggableBook(provider, shown, card, grid: false),
       ),
-      child: _draggableBook(provider, shown, card, grid: false),
     );
   }
 
@@ -1572,9 +1577,14 @@ class _BookshelfPageState extends State<BookshelfPage>
     // 換位動畫的那一層也包在這一塊裡：書卡在骨架底下準備時不會移動，一幀
     // 建一塊時（[CoverReveal.paced]）建清單那一格每一格只建佔位，跟書卡一
     // 起輪到時才建。
-    return CoverRevealSlot(
+    return LaterRow(
       key: ValueKey(shown.bookUrl),
-      child: _draggableBook(provider, shown, card, grid: true),
+      batch: _motion.newCards,
+      // 格子的大小由清單給。
+      height: 0,
+      child: CoverRevealSlot(
+        child: _draggableBook(provider, shown, card, grid: true),
+      ),
     );
   }
 

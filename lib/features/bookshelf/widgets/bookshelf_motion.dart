@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/lists/later_row.dart';
 
 /// 書架清單的版面動畫：書因閱讀移到最前面這類順序改變時，書卡從舊位置平滑
 /// 移到新位置；新加入的書淡入；移出的書先在原位淡出，淡完其他書卡才移過去
@@ -49,6 +50,11 @@ class BookshelfLayoutMotion {
 
   /// 移出的書淡完，清單要重建一次，讓 [update] 拿掉它們、開始補位。
   final VoidCallback? onRemovalsFaded;
+
+  /// 開始一輪動畫、換檢視或換排序的那一格，新露出來的書卡分幾格建
+  /// （[LaterRow]，ADR 0037 策略一）：它們都從全透明淡入，晚幾格看不出來。
+  /// 換檢視時整份在 [AppMotion.stillGap] 內建完，趕在淡化開始之前。
+  final RowBatch newCards = RowBatch(first: 3, perFrame: 3);
 
   final AnimationController _controller;
   final AnimationController _exit;
@@ -152,6 +158,7 @@ class BookshelfLayoutMotion {
       // 不讓新檢視的書卡從舊檢視的位置飛過來。
       _dropLeaving();
       _stop();
+      if (animate && previousGrid != null) newCards.begin();
       return urls;
     }
     // 淡出中的書又出現在資料裡（例如很快又加回書架）：不再淡出，從當下的
@@ -217,6 +224,7 @@ class BookshelfLayoutMotion {
     _before = before;
     _beforeOpacity = beforeOpacity;
     _generation++;
+    newCards.begin();
     _controller.forward(from: 0);
     return urls;
   }

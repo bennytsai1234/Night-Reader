@@ -12,6 +12,7 @@ import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/book/book_group.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/core/chinese/chinese_utils.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
@@ -172,6 +173,97 @@ void main() {
     expect(find.byType(GridView), findsNothing);
     expect(find.byType(ListView), findsOneWidget);
     expect(find.widgetWithText(BookshelfListCard, '甲'), findsWidgets);
+  });
+
+  /// 畫出來的書卡（還沒輪到的只佔位），不管是不是全透明。
+  int cards<T extends Widget>() =>
+      find.byType(T, skipOffstage: false).evaluate().length;
+
+  List<Book> manyBooks() => [
+    for (var i = 0; i < 40; i++)
+      Book(
+        bookUrl: 'm$i',
+        origin: 'o',
+        name: '書$i',
+        durChapterTime: 100 - i,
+        group: i < 20 ? 0 : 1,
+      )..isInBookshelf = true,
+  ];
+
+  for (final toGrid in [false, true]) {
+    testWidgets('換成${toGrid ? '網格' : '列表'}：新的書卡分幾幀建，開始淡化前就都在', (tester) async {
+      reshelve(manyBooks());
+      provider.setGridView(!toGrid);
+      await pumpShelf(tester);
+      provider.setGridView(!toGrid);
+      await tester.pumpAndSettle();
+      final built = toGrid
+          ? cards<BookshelfGridTile>
+          : cards<BookshelfListCard>;
+      expect(built(), 0);
+
+      provider.setGridView(toGrid);
+      await tester.pump();
+      final counts = [built()];
+      // 照 60Hz 的手機算：淡化前靜止的那一段有幾幀。
+      const frame = Duration(microseconds: 16667);
+      for (var at = frame; at < AppMotion.stillGap; at += frame) {
+        await tester.pump(frame);
+        counts.add(built());
+      }
+      final before = counts.last;
+      await tester.pumpAndSettle();
+      final whole = built();
+      expect(whole, greaterThan(3), reason: '一次建完要建好幾張');
+      expect(before, whole, reason: '開始淡化時都在了');
+      for (final (i, count) in counts.indexed) {
+        final added = count - (i == 0 ? 0 : counts[i - 1]);
+        expect(added, lessThanOrEqualTo(3), reason: '第 $i 幀');
+      }
+    });
+  }
+
+  testWidgets('選分組：新露出來的書卡分幾幀建，從全透明淡入；關閉動畫時一次建完', (tester) async {
+    reshelve(manyBooks());
+    await pumpShelf(tester);
+    provider.groups = [BookGroup(groupId: 1, groupName: '睡前讀')];
+    final before = cards<BookshelfGridTile>();
+    expect(before, greaterThan(3));
+
+    provider.setGroupFilter(1);
+    await tester.pump();
+    int fresh() => [
+      for (var i = 20; i < 40; i++)
+        if (find
+            .widgetWithText(BookshelfGridTile, '書$i', skipOffstage: false)
+            .evaluate()
+            .isNotEmpty)
+          i,
+    ].length;
+    // 不在這一組的先淡出，淡完才換上。
+    final counts = [fresh()];
+    while (tester.binding.hasScheduledFrame) {
+      await tester.pump(const Duration(microseconds: 8333));
+      counts.add(fresh());
+    }
+    final first = counts.indexWhere((count) => count > 0);
+    expect(first, greaterThan(0));
+    expect(counts[first + 5], counts.last, reason: '幾幀內就補齊');
+    expect(counts.last, fresh());
+    expect(fresh(), greaterThan(3));
+    for (final (i, count) in counts.indexed) {
+      final added = count - (i == 0 ? 0 : counts[i - 1]);
+      expect(added, lessThanOrEqualTo(3), reason: '第 $i 幀');
+    }
+    expect(slotOf(tester, '書20').dx, lessThan(slotOf(tester, '書21').dx));
+
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pumpAndSettle();
+    provider.setGroupFilter(null);
+    await tester.pump();
+    expect(cards<BookshelfGridTile>(), before);
   });
 
   testWidgets('移出的書先淡出，淡完其他書卡才移過去補位', (tester) async {
