@@ -106,13 +106,14 @@ void main() {
   });
 
   /// 甲沒有封面、乙有的合併卡。
-  SearchBook card() => SearchBook.aggregate([
+  SearchBook card({CoverRef? own}) => SearchBook.aggregate([
     SearchBook(
       bookUrl: _bookUrl,
       name: '書名',
       author: '作者',
       origin: _a,
       latestChapterTitle: '第9章',
+      coverUrl: own?.url,
     ),
     SearchBook(
       bookUrl: '$_b/book',
@@ -128,7 +129,10 @@ void main() {
     BookCoverStorageService? storage,
   }) async {
     final provider = BookDetailProvider(
-      AggregatedSearchBook(book: card(), sources: const []),
+      AggregatedSearchBook(
+        book: card(own: cover?.origin == _a ? cover : null),
+        sources: const [],
+      ),
       entrance: Future<void>.value(),
       cover: cover,
       coverStorage: storage,
@@ -175,6 +179,24 @@ void main() {
     expect((await stored()).coverLocalPath, file.path);
     expect(site.asked.toSet(), {_borrowed}, reason: '不拿自己書源的蓋掉');
   });
+
+  for (final url in ['$_a/search.jpg', "@js:'$_a/computed.jpg'"]) {
+    test('同一書源給的搜尋圖和詳情圖不同，加入書架重開仍是搜尋圖（$url）', () async {
+      final search = (url: url, origin: _a);
+      final png = await solidPng(5, 5);
+      site.images[search] = png;
+      final provider = await open(cover: search);
+      expect(provider.cover, search);
+      final file = await storedFile();
+      expect((await stored()).coverUrl, _own.url);
+      expect((await provider.setInBookshelf(true)).success, isTrue);
+      close(provider);
+      final again = await open();
+      expect(again.cover?.url, 'local://${file.path}');
+      expect(await file.readAsBytes(), png);
+      expect(site.asked.toSet(), {search});
+    });
+  }
 
   test('存好的檔沒了，回到這本書自己的封面', () async {
     await open(cover: _borrowed);

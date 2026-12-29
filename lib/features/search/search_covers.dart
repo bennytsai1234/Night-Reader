@@ -31,16 +31,25 @@ class SearchCovers extends ChangeNotifier {
   CoverRef? of(SearchBook card) {
     final id = searchResultIdentity(card);
     if (_chosen[id] case final chosen?) return chosen;
+    // 搜尋和詳情的圖一起挑。無論哪裡給的，只要畫出來過、來源仍在這張卡
+    // 就沿用。詳情可能又回報了剛存好的本機檔，不因此更換畫面上的圖。
     final candidates = card.covers.isEmpty ? [?card.cover] : card.covers;
+    bool available(CoverRef cover) =>
+        card.origins.contains(cover.origin) && !_failed.contains(cover);
     for (final kept in [_pinned[id], _loading[id]]) {
-      // 給圖的書源不在這張卡裡了（被隱藏、分到別張卡）就不再用它的圖。
-      if (kept != null && candidates.contains(kept)) return kept;
+      if (kept != null && available(kept)) return kept;
     }
+    _pinned.remove(id);
+    _loading.remove(id);
     // 卡片補上作者後身分會變：這張卡裡已經顯示過的那張接著用。
+    final detail = _fromDetail[id];
     final next =
-        candidates.where(_shown.contains).firstOrNull ??
-        candidates.where((cover) => !_failed.contains(cover)).firstOrNull;
-    if (next == null) return _fromDetail[id];
+        candidates
+            .where((c) => _shown.contains(c) && available(c))
+            .firstOrNull ??
+        candidates.where(available).firstOrNull ??
+        (detail != null && available(detail) ? detail : null);
+    if (next == null) return null;
     return _loading[id] = next;
   }
 
@@ -57,6 +66,7 @@ class SearchCovers extends ChangeNotifier {
   void failed(CoverRef cover) {
     if (!_failed.add(cover)) return;
     bool same(String _, CoverRef value) => value == cover;
+    _chosen.removeWhere(same);
     _pinned.removeWhere(same);
     _loading.removeWhere(same);
     _fromDetail.removeWhere(same);
@@ -73,7 +83,7 @@ class SearchCovers extends ChangeNotifier {
     if (event.chosen && cover != null) {
       _chosen[id] = cover;
     } else {
-      _chosen.remove(id);
+      if (event.changed || cover == null) _chosen.remove(id);
       if (cover != null) _fromDetail[id] = cover;
     }
     if (before != (_chosen[id], _fromDetail[id])) notifyListeners();

@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:night_reader/core/engine/web_book/cover_fetcher.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/storage/source_cover_loader.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
@@ -30,10 +31,8 @@ class _CoverGridItemState extends State<CoverGridItem> {
   SearchBook get _book => widget.result.book as SearchBook;
   late final _cover = _book.cover;
   late final Future<File>? _preview = switch (_cover) {
-    final cover? when cover.url.startsWith('http') => SourceCoverLoader.file(
-      cover.url,
-      cover.origin,
-    ),
+    final cover? when CoverFetcher.isNetworkCover(cover.url) =>
+      SourceCoverLoader.file(cover.url, cover.origin),
     _ => null,
   };
   Future<Uint8List?>? _displayed;

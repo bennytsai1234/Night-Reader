@@ -167,6 +167,52 @@ void main() {
     expect(drawn(tester), (url: url, origin: _b));
   });
 
+  testWidgets('詳情補的圖一旦畫出來，後到的搜尋圖和本機存檔都不換它', (tester) async {
+    final covers = SearchCovers();
+    final first = book(_a, chapter: 9);
+    final card = SearchBook.aggregate([first]);
+    final id = searchResultIdentity(card);
+    final detail = ref(_a, 'detail');
+    site.images[detail] = png;
+    site.images[ref(_b)] = png;
+    covers.adopt(
+      id,
+      BookCoverEvent(bookUrl: card.bookUrl, cover: detail.url, origin: _a),
+    );
+    await show(tester, covers, card);
+    expect(drawn(tester), detail);
+    covers.adopt(
+      id,
+      BookCoverEvent(
+        bookUrl: card.bookUrl,
+        cover: 'local:///saved.jpg',
+        origin: _a,
+      ),
+    );
+    await show(
+      tester,
+      covers,
+      SearchBook.aggregate([first, book(_b, chapter: 12, cover: ref(_b).url)]),
+    );
+    expect(drawn(tester), detail);
+    expect(site.asked.toSet(), {detail});
+  });
+
+  testWidgets('隱藏借圖的書源後，詳情回報也不能把那張圖放回來', (tester) async {
+    final covers = SearchCovers();
+    final first = book(_a, chapter: 9);
+    final card = SearchBook.aggregate([first, book(_b, cover: ref(_b).url)]);
+    site.images[ref(_b)] = png;
+    await show(tester, covers, card);
+    expect(drawn(tester), ref(_b));
+    covers.adopt(
+      searchResultIdentity(card),
+      BookCoverEvent(bookUrl: first.bookUrl, cover: ref(_b).url, origin: _b),
+    );
+    await show(tester, covers, SearchBook.aggregate([first]));
+    expect(drawn(tester), isNull);
+  });
+
   group('選哪一張', () {
     late SearchCovers covers;
     final a = book(_a, chapter: 9);
@@ -207,6 +253,25 @@ void main() {
           origin: cover?.origin ?? _a,
           chosen: chosen,
         );
+
+    test('自動補圖不能撤銷手動選圖，讀者恢復預設才改回來', () {
+      final card = SearchBook.aggregate([a, b]);
+      final id = searchResultIdentity(card);
+      const chosen = (url: 'local:///covers/chosen.jpg', origin: _a);
+      covers.adopt(id, event(chosen, chosen: true));
+      covers.adopt(id, event(ref(_a, 'detail')));
+      expect(covers.of(card), chosen);
+      covers.adopt(
+        id,
+        BookCoverEvent(
+          bookUrl: a.bookUrl,
+          cover: ref(_a, 'detail').url,
+          origin: _a,
+          changed: true,
+        ),
+      );
+      expect(covers.of(card), ref(_b));
+    });
 
     test('詳情讀到的封面只補空缺，讀者選的優先，恢復預設就回到原本那張', () {
       final card = SearchBook.aggregate([a, b]);

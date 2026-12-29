@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show listEquals;
+import 'package:night_reader/core/engine/web_book/cover_fetcher.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/search/search_book.dart' show CoverRef;
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
@@ -362,8 +363,7 @@ class BookCoverStorageService {
       if (!await file.exists()) return null;
       return file.readAsBytes();
     }
-    final uri = Uri.tryParse(source);
-    if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
+    if (CoverFetcher.isNetworkCover(source)) {
       // 照這本書的書源抓（標頭、Cookie、封面解密），和畫面上的封面同一份
       // 快取。
       return SourceCoverLoader.load(source, book.origin, book: book);
