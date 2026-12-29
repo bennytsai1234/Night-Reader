@@ -723,8 +723,8 @@ class CheckSourceService extends ChangeNotifier {
           _reportFinished();
         },
       ).run(urls);
-      for (final entry in entries.nonNulls) {
-        results[entry.sourceUrl] = entry;
+      for (final (i, url) in urls.indexed) {
+        if (entries[i] case final entry?) results[url] = entry;
       }
     }
 
