@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:super_sliver_list/super_sliver_list.dart' as super_list;
@@ -261,11 +261,15 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
     });
   }
 
-  /// [volume] 收完了，或還沒播完就要到位。
+  /// [volume] 收完了，或還沒播完（拉開或收起）就要到位。
   void _finishVolume(int volume) {
     final head = _moving.remove(volume);
     if (head == null) return;
-    RowMotion.forgetRows(
+    // 拉開的卷列還在，只重新記高度；當成拿掉的話，捲在它下面時會往上跳。
+    final finish = _collapsed.contains(volume)
+        ? RowMotion.forgetRows
+        : RowMotion.restoreRows;
+    finish(
       _listController,
       _scrollController,
       first: _rows.indexOf(volume) + 1,
@@ -307,7 +311,8 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
     if (!_resetPending && !identical(oldWidget.chapters, widget.chapters)) {
       final volumes = TocVolumes(widget.chapters);
       if (volumes.sameVolumes(_volumes)) {
-        _settleVolumes();
+        // 只是閱讀頁重建（鍵盤、旋轉），目錄還是同一份：動畫照播。
+        if (!listEquals(oldWidget.chapters, widget.chapters)) _settleVolumes();
         _volumes = volumes;
         _rows = _rowsFor();
       } else {
