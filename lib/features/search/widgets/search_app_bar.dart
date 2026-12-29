@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/book/book_kind_mark.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
@@ -121,7 +122,9 @@ class _FilterCapsule extends StatelessWidget {
     final scopeName = scope.isAll ? capsuleContext.ui('全部') : scope.display;
     final picked = await showGlassMenu<Object>(
       context: capsuleContext,
-      anchor: globalRectOf(capsuleContext),
+      // 從整個搜尋框往下開：和其他頁首選單一樣離一段，右緣切齊框邊。
+      anchor: globalRectOf(capsuleContext)
+          .inflate((AppGlass.buttonSize - GlassCapsule.height) / 2),
       entries: [
         for (final option in SearchProvider.switchableKinds)
           GlassMenuItem(

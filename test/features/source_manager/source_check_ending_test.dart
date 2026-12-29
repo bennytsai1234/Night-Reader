@@ -15,6 +15,7 @@ import 'package:night_reader/core/source_check/check_source_service.dart';
 import 'package:night_reader/core/source_check/source_check_isolate.dart';
 import 'package:night_reader/features/source_manager/ai_repair/repair_runs.dart';
 import 'package:night_reader/features/source_manager/source_check_job.dart';
+import 'package:night_reader/features/source_manager/source_manager_provider.dart';
 import 'package:night_reader/features/source_manager/source_manager_page.dart';
 import 'package:night_reader/features/source_manager/widgets/source_check_status_bar.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
@@ -22,6 +23,7 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/path_providers.dart';
@@ -150,12 +152,12 @@ void main() {
       SourceCheckPlan([for (var i = 0; i < 3; i++) _source(i).bookSourceUrl]),
       file: _MemoryFile(),
     ).run();
-    for (var i = 0; i < 400 && bar.evaluate().isEmpty; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 5)),
-      );
-      await tester.pump(const Duration(milliseconds: 16));
-    }
+    // 按下去就開始拉開，不等校驗服務合併過的通知（快一秒）。
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(bar, findsOneWidget);
+    expect(inBar(find.textContaining('準備校驗')), findsOneWidget);
     final top = tester.getTopLeft(bar).dy;
     var last = row();
     expect(last, greaterThanOrEqualTo(first));
@@ -182,6 +184,29 @@ void main() {
     await finish(tester, running);
     expect(bar, findsOneWidget);
     expect(header(), moreOrLessEquals(oneRow + full));
+  });
+
+  testWidgets('按下校驗的下一格狀態列就開始拉開，不等合併過的通知', (tester) async {
+    await pumpPage(tester);
+    final bar = find.byType(SourceCheckStatusBar);
+    expect(bar, findsNothing);
+    final provider = Provider.of<SourceManagerProvider>(
+      tester.element(find.text('書源0')),
+      listen: false,
+    )..selectAll();
+    await tester.pump();
+    final pressed = provider.checkSelectedSources();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(bar, findsOneWidget);
+    expect(inBar(find.textContaining('準備校驗')), findsOneWidget);
+    expect(inBar(find.text('還沒校驗過')), findsNothing);
+    await settle(tester);
+    expect(inBar(find.textContaining('正在校驗')), findsOneWidget);
+
+    await tester.tap(inBar(find.text('結束')));
+    await finish(tester, pressed);
+    expect(bar, findsOneWidget);
   });
 
   testWidgets('end pressed while pausing turns the bar to ending', (

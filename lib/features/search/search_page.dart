@@ -148,6 +148,9 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
   /// Scaffold 內容區的系統內距（含玻璃頁首）。
   EdgeInsets _bodyPadding = EdgeInsets.zero;
 
+  /// 清單頂端每一條狀態列上方的留白（見 [SearchHistoryView.leadingSlop]）。
+  static const double _panelSlop = SearchHistoryView.leadingSlop;
+
   late final SearchProvider _provider;
 
   /// 畫面上的結果。新的一批先排隊，等畫面上的淡入與位移都播完才換上
@@ -584,13 +587,17 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
       );
     }
     final padding = _bodyPadding;
+    final panels = _buildPanels(provider);
     return Padding(
       padding:
-          EdgeInsets.only(top: padding.top, bottom: padding.bottom) +
+          EdgeInsets.only(
+            top: padding.top - (panels.isEmpty ? 0 : _panelSlop),
+            bottom: padding.bottom,
+          ) +
           ReadableWidth.insetOf(context),
       child: Column(
         children: [
-          ..._buildPanels(provider),
+          ...panels,
           Expanded(child: state),
         ],
       ),
@@ -690,15 +697,12 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         AppGrouped.margin,
-        AppSpacing.sm,
+        _panelSlop,
         AppGrouped.margin,
         AppSpacing.xs,
       ),
       child: HitSlop(
-        inflate: const EdgeInsets.only(
-          top: AppSpacing.sm,
-          bottom: AppSpacing.xs,
-        ),
+        inflate: const EdgeInsets.only(top: _panelSlop, bottom: AppSpacing.xs),
         child: DecoratedBox(
           decoration: BoxDecoration(
             color: chrome.groupedSurface,
@@ -765,13 +769,13 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
   Widget _buildStatusSlot(BuildContext context, SearchProvider p) => Padding(
     padding: const EdgeInsets.fromLTRB(
       AppGrouped.margin,
-      AppSpacing.sm,
+      _panelSlop,
       AppGrouped.margin,
       AppSpacing.xs,
     ),
     // 進度與結果共用上下的留白。從留白起手橫滑也交給膠囊的捲動列。
     child: HitSlop(
-      inflate: const EdgeInsets.only(top: AppSpacing.sm, bottom: AppSpacing.xs),
+      inflate: const EdgeInsets.only(top: _panelSlop, bottom: AppSpacing.xs),
       child: _FadeSwap(
         alignment: AlignmentDirectional.centerStart,
         child: p.stage.unfinished
@@ -1237,7 +1241,8 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding:
             EdgeInsets.only(
-              top: padding.top,
+              // 面板一條都沒有時它自己補回這一段（[_ResultPanels]）。
+              top: padding.top - _panelSlop,
               bottom: padding.bottom + AppSpacing.xl,
             ) +
             ReadableWidth.insetOf(context),
@@ -1353,11 +1358,16 @@ class _ResultPanels extends StatelessWidget {
     return Selector<SearchProvider, _PanelState>(
       selector: (_, provider) => select(provider),
       shouldRebuild: (before, after) => before != after,
-      builder: (context, _, _) => Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: buildPanels(provider),
-      ),
+      builder: (context, _, _) {
+        final panels = buildPanels(provider);
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: panels.isEmpty
+              ? const [SizedBox(height: SearchHistoryView.leadingSlop)]
+              : panels,
+        );
+      },
     );
   }
 }

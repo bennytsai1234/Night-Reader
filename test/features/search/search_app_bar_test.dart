@@ -218,6 +218,15 @@ void main() {
       top('精準搜尋'),
     ];
     expect(order, [...order]..sort());
+    // 和其他頁首選單一樣在搜尋框下面隔一段，右緣切齊框邊。
+    final menu = tester.getRect(
+      find
+          .ancestor(of: find.text('精準搜尋'), matching: find.byType(GlassSurface))
+          .first,
+    );
+    final field = tester.getRect(find.byType(SearchField));
+    expect(menu.top, moreOrLessEquals(field.bottom + AppSpacing.sm));
+    expect(menu.right, moreOrLessEquals(field.right));
     // 沒有書源的那一類灰掉，點了不動。
     await tester.tap(find.text('有聲源　0'));
     await tester.pumpAndSettle();

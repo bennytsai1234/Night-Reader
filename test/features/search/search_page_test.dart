@@ -27,6 +27,7 @@ import 'package:night_reader/features/search/widgets/search_app_bar.dart';
 import 'package:night_reader/features/search/widgets/search_suggestion_view.dart';
 import 'package:night_reader/features/search/widgets/search_result_item.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
@@ -889,6 +890,11 @@ void main() {
       expect(rect.height, greaterThanOrEqualTo(44));
       expect(rect.width, greaterThanOrEqualTo(44));
     }
+    // 上緣和別頁的第一張卡在同一條線上。
+    final panel = find
+        .ancestor(of: view, matching: find.byType(DecoratedBox))
+        .first;
+    expect(tester.getTopLeft(panel).dy, AppGlass.headerBottomOf(0));
     final viewRect = tester.getRect(view);
     final retryRect = tester.getRect(retry);
     // 兩顆之間只隔一條短豎線，各自的點擊範圍不重疊。
@@ -1428,6 +1434,11 @@ void main() {
     final button = tester.getRect(progress);
     final far = reach(tester, button, progress);
     expect(button.height, 28);
+    // 進度列和換上來的膠囊佔同一格：都是 34 高，上緣在第一張卡那條線上。
+    expect(
+      button.center.dy,
+      AppGlass.headerBottomOf(0) + GlassCapsule.height / 2,
+    );
     expect(button.height + far.top + far.bottom, closeTo(44, 0.5));
     provider.onSearchFinish(isEmpty: false);
     await tester.pumpAndSettle();
@@ -1435,6 +1446,7 @@ void main() {
     final sort = find.widgetWithText(GlassCapsule, '排序：相關度');
     final rect = tester.getRect(sort);
     expect(rect.height, 34);
+    expect(rect.top, AppGlass.headerBottomOf(0));
     final extent = reach(tester, rect, sort);
     expect(extent.top, closeTo(6, 0.5));
     expect(extent.bottom, closeTo(4, 0.5));

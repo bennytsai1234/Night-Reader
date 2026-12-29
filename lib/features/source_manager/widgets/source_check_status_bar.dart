@@ -29,6 +29,13 @@ String? sourceCheckSettlingText(WorkPhase? phase) => switch (phase) {
   _ => null,
 };
 
+/// 按下校驗、還在存設定與結束暫停中的那次，校驗服務還沒開始的那一小段：背景
+/// 工作的位置已經佔住了。
+bool get sourceCheckStarting => switch (BackgroundWork.instance.current) {
+  final SourceCheckJob job => job.phase == WorkPhase.ready,
+  _ => false,
+};
+
 /// 校驗進度／上次校驗摘要的玻璃膠囊，放在導航頁首搜尋框下方。還沒校驗過、也
 /// 沒有校驗在跑時頁首不留它的位置；清除校驗標記後收起的途中寫「還沒校驗過」，
 /// [onTap] 為 null、灰掉。
@@ -62,11 +69,12 @@ class SourceCheckStatusBar extends StatelessWidget {
     // 正在暫停時還能按結束。
     final phase = provider.sourceCheckPhase;
     final settlingText = sourceCheckSettlingText(phase);
-    final isChecking = phase != null;
+    final starting = phase == null && sourceCheckStarting;
+    final isChecking = phase != null || starting;
     final paused = isChecking ? null : provider.pausedCheck.plan;
     final report = provider.lastCheckReport;
     final accent = isChecking ? scheme.primary : context.warning;
-    final idle = onTap == null;
+    final idle = onTap == null && !starting;
 
     return SizedBox(
       height: heightOf(context),
@@ -113,7 +121,9 @@ class SourceCheckStatusBar extends StatelessWidget {
                           Expanded(
                             child: DragOverflowText(
                               child: UiText(
-                                isChecking
+                                starting
+                                    ? '準備校驗'
+                                    : isChecking
                                     // statusMsg 已經是「正在校驗: 書源名」，前面只補進度。
                                     ? '(${provider.checkService.currentCount}/${provider.checkService.totalCount}) ${settlingText ?? provider.checkService.statusMsg}'
                                     : paused != null
@@ -156,7 +166,8 @@ class SourceCheckStatusBar extends StatelessWidget {
                 label: '結束',
                 color: context.danger,
                 onTap:
-                    (isChecking && phase != WorkPhase.ending) || paused != null
+                    (phase != null && phase != WorkPhase.ending) ||
+                        paused != null
                     ? provider.endSourceCheck
                     : null,
               ),

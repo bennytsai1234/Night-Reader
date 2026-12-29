@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:night_reader/core/background_work/background_work.dart';
 import 'package:night_reader/core/background_work/work_phase.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/storage/import_text_file.dart';
@@ -122,6 +123,7 @@ typedef _HeaderShape = ({
 
 /// 校驗狀態列要跟著變的值。
 typedef _CheckBarShape = ({
+  bool starting,
   WorkPhase? phase,
   bool paused,
   bool hasReport,
@@ -194,7 +196,8 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent>
 
   bool get _hasCheck {
     final p = _provider!;
-    return p.sourceCheckPhase != null ||
+    return sourceCheckStarting ||
+        p.sourceCheckPhase != null ||
         p.pausedCheck.isPaused ||
         p.hasLastCheckReport;
   }
@@ -205,10 +208,24 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent>
     if (_provider != null) return;
     final provider = _provider = context.read<SourceManagerProvider>()
       ..addListener(_followCheck);
+    // 校驗服務一秒通知幾次、[SourceManagerProvider] 再合併，按下去快一秒才
+    // 知道；佔住背景工作的位置則馬上通知，狀態列一按就拉開。
+    BackgroundWork.instance.addListener(_followCheck);
     _merged = provider.duplicatesMerged..addListener(_sayMerged);
   }
 
+  bool _checkFollowed = false;
+
+  /// 換手的途中（佔住位置到開始、停下到暫停好）會連著通知幾次，前後的樣子
+  /// 一次看完再決定要不要動。
   void _followCheck() {
+    if (_checkFollowed) return;
+    _checkFollowed = true;
+    scheduleMicrotask(_moveCheckBar);
+  }
+
+  void _moveCheckBar() {
+    _checkFollowed = false;
     if (!mounted || _checkBarShown == _hasCheck) return;
     setState(() => _checkBarShown = !_checkBarShown);
     _checkBarMotion.run(
@@ -229,6 +246,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent>
   @override
   void dispose() {
     _provider?.removeListener(_followCheck);
+    BackgroundWork.instance.removeListener(_followCheck);
     _merged?.removeListener(_sayMerged);
     _checkBarMotion.dispose();
     _searchController.dispose();
@@ -563,34 +581,39 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent>
     BuildContext context,
     SourceManagerProvider provider,
   ) {
-    return Selector<SourceManagerProvider, _CheckBarShape>(
-      selector: (_, p) => (
-        phase: p.sourceCheckPhase,
-        paused: p.pausedCheck.isPaused,
-        hasReport: p.hasLastCheckReport,
-        affectedCount: p.lastCheckReport.affectedCount,
-        currentCount: p.checkService.currentCount,
-        totalCount: p.checkService.totalCount,
-        statusMessage: p.checkService.statusMsg,
-        canResume: p.canResumeSourceCheck,
-      ),
-      builder: (context, shape, _) => SourceCheckStatusBar(
-        provider: provider,
-        onTap: shape.phase != null || shape.paused || shape.hasReport
-            ? () {
-                // 有異常就篩出異常書源；校驗中（含還沒停好）或全部可用時打開
-                // 校驗日誌，狀態列的箭頭才不會點了沒反應。
-                if (shape.phase == null &&
-                    !shape.paused &&
-                    shape.affectedCount > 0) {
-                  provider.setFilterGroup(
-                    SourceManagerProvider.groupFilter(abnormalSourceGroupTag),
-                  );
-                } else {
-                  SourceManagerDialogs.showCheckLog(context, provider);
+    // 開始、暫停與結束照背景工作的通知馬上換字，進度照 provider 合併過的。
+    return ListenableBuilder(
+      listenable: BackgroundWork.instance,
+      builder: (context, _) => Selector<SourceManagerProvider, _CheckBarShape>(
+        selector: (_, p) => (
+          starting: sourceCheckStarting,
+          phase: p.sourceCheckPhase,
+          paused: p.pausedCheck.isPaused,
+          hasReport: p.hasLastCheckReport,
+          affectedCount: p.lastCheckReport.affectedCount,
+          currentCount: p.checkService.currentCount,
+          totalCount: p.checkService.totalCount,
+          statusMessage: p.checkService.statusMsg,
+          canResume: p.canResumeSourceCheck,
+        ),
+        builder: (context, shape, _) => SourceCheckStatusBar(
+          provider: provider,
+          onTap: shape.phase != null || shape.paused || shape.hasReport
+              ? () {
+                  // 有異常就篩出異常書源；校驗中（含還沒停好）或全部可用時打開
+                  // 校驗日誌，狀態列的箭頭才不會點了沒反應。
+                  if (shape.phase == null &&
+                      !shape.paused &&
+                      shape.affectedCount > 0) {
+                    provider.setFilterGroup(
+                      SourceManagerProvider.groupFilter(abnormalSourceGroupTag),
+                    );
+                  } else {
+                    SourceManagerDialogs.showCheckLog(context, provider);
+                  }
                 }
-              }
-            : null,
+              : null,
+        ),
       ),
     );
   }
