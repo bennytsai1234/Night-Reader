@@ -613,12 +613,19 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
       final stored = await dao.getByNames(names);
       if (_disposed || ticket != _ticket) return;
       // 等待時可能有來源被隱藏、補上作者或拆成別張卡，照現在的分組取。
-      // 同一網址只能存一筆，多張卡共用時以最後點開的為準。
-      final wanted = {
-        for (final card in _opened.where(opened.contains))
-          for (final book in _cacheBooks(card))
-            if (names.contains(book.name)) book.bookUrl: book,
-      };
+      // 同一網址只能存一筆。較晚點開的卡就算不在這批，也不能被前一張蓋掉。
+      final wanted = <String, SearchBook>{};
+      for (final card in _opened) {
+        if (opened.contains(card)) {
+          for (final book in _cacheBooks(card)) {
+            if (names.contains(book.name)) wanted[book.bookUrl] = book;
+          }
+        } else if (wanted.isNotEmpty) {
+          for (final book in _model.sourcesFor(card)) {
+            wanted.remove(book.bookUrl);
+          }
+        }
+      }
       for (final old in stored) {
         final book = wanted[old.bookUrl];
         if (book != null &&

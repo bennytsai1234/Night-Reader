@@ -330,6 +330,28 @@ void main() {
       }
     });
 
+    test('兩張卡共用網址，翻頁只多了沒點過的作者，不來回覆寫', () async {
+      resultsFor = (site, page) => [
+        if (site != '丙')
+          result(site, type: site == '甲' ? 0 : 2, url: 'https://book.test/1'),
+        if (site == '甲' && page == 2)
+          result(site, author: '另一位', url: 'https://甲.test/2'),
+      ];
+      await search.search('夜');
+      for (final site in ['甲', '乙']) {
+        final selected = search.results.singleWhere(
+          (b) => b.originName == site,
+        );
+        expect(await tapCard(selected), ['$site:長歌']);
+      }
+      cache.written.clear();
+      await search.loadMorePages();
+      await pumpEventQueue();
+      expect(search.results, hasLength(3));
+      expect(cache.written, isEmpty);
+      expect(await stored(), ['乙:長歌']);
+    });
+
     test('放回第二位作者，缺作者的書拆出後不再跟著原卡補存', () async {
       final other = result('丙', author: '另一位');
       await HiddenBooks.current.hide(other);
