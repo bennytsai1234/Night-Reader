@@ -8,6 +8,7 @@ import '../network/cookie_store.dart';
 import '../network/interceptors/lenient_cookie_manager.dart';
 import '../network/network_service.dart';
 import '../network/secret_text.dart';
+import '../network/source_cookie_jar.dart';
 import '../diagnostics/app_log_service.dart';
 import '../utils/network_utils.dart';
 
@@ -56,18 +57,20 @@ Future<Set<String>> aiRepairSecretsOf(BookSource source) async {
     addAll(cookieValuesOf(await CookieStore().getCookie(source.getKey())));
   });
   // 網站回的 Cookie 存在網路層的 Cookie 罐，抓網頁時照網址帶上（同一個網站
-  // 別的書源存的也算），值可能被網頁原樣印出來。
+  // 別的書源存的也算），值可能被網頁原樣印出來。只在某個路徑或子網域有效的，
+  // 書源抓那一頁時照樣帶上，這次開 App 還沒連過的也是。
   await read('網站的 Cookie 罐', () async {
-    final uri = Uri.tryParse(source.getKey());
-    if (uri == null || !uri.hasScheme) return;
+    final uri = NetworkUtils.cookieJarUri(source.getKey());
+    if (uri == null) return;
+    final site = NetworkUtils.getSubDomain('$uri');
     final jar = NetworkService().cookieJar;
-    final saved = await jar.loadForRequest(uri);
-    addAll([
-      for (final cookie in saved) cookieValueForRequest(cookie),
-      // 只在某個路徑或子網域有效的，書源抓那一頁時照樣帶上。
-      if (jar is DefaultCookieJar)
-        ..._siteCookieValues(jar, NetworkUtils.getSubDomain(source.getKey())),
-    ]);
+    try {
+      if (jar is SourceCookieJar) await jar.loadSite(site);
+    } finally {
+      // 有一個子網域讀不到時，讀得到的照樣遮。
+      if (jar is DefaultCookieJar) addAll(_siteCookieValues(jar, site));
+    }
+    addAll((await jar.loadForRequest(uri)).map(cookieValueForRequest));
   });
   await read('書源變數', () async {
     final variable = await source.getVariable();
