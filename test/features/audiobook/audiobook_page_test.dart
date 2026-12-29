@@ -3,7 +3,9 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:drift/native.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/constant/source_type.dart';
@@ -142,6 +144,28 @@ void main() {
     await tester.runAsync(world.player.stop);
     await tester.pumpWidget(const SizedBox());
     await tester.runAsync(world.db.close);
+  }
+
+  /// 等聽到的位置 [ms] 真的寫進資料庫。拖動後的存檔從測試的時鐘開始，寫完才能
+  /// 在真的時鐘裡停播放器，不然兩邊互等。
+  Future<void> expectStored(WidgetTester tester, Book book, int ms) async {
+    int? stored;
+    var reading = false;
+    bool done() {
+      if (!reading && stored != ms) {
+        reading = true;
+        unawaited(
+          world.books.getByUrl(book.bookUrl).then((saved) {
+            stored = saved?.charOffset;
+            reading = false;
+          }),
+        );
+      }
+      return !reading && stored == ms;
+    }
+
+    await waitForRealWork(tester, done, limit: const Duration(seconds: 2));
+    expect(stored, ms);
   }
 
   testWidgets('the list shows a skeleton until the episodes arrive', (
@@ -576,4 +600,146 @@ void main() {
     expect(find.byType(SnackBar), findsOneWidget);
     await close(tester);
   });
+
+  // 20 分鐘一集時，這些位置（毫秒）前後半秒內百分比會進位。滑桿手上的位置
+  // 晚半秒，讀屏就少念一個百分點，往前往後跳的落點也早半秒。
+  const roundingEdges = [
+    173500, 174000, 174500, 175000, //
+    341500, 342000, 342500, 343000,
+    677500, 678000, 678500, 679000,
+    689500, 690000, 690500, 691000,
+  ];
+
+  testWidgets(
+    'with a screen reader on, the progress bar reads out and adjusts from '
+    'the exact playing position',
+    (tester) async {
+      final book = _book();
+      world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
+      await tester.runAsync(() => world.seed(book));
+      await open(tester, book);
+      await settle(tester);
+      final bar = find.semantics.byFlag(SemanticsFlag.isSlider);
+      // 系統規定的一步：Android 是全長的 5%，iPhone 是 10%。
+      final step = switch (defaultTargetPlatform) {
+        TargetPlatform.iOS => 120000,
+        _ => 60000,
+      };
+
+      for (final at in roundingEdges) {
+        Future<void> playTo() async {
+          world.engine.advance(Duration(milliseconds: at));
+          await tester.pump();
+        }
+
+        await playTo();
+        expect(
+          bar.evaluate().single.value,
+          '${(at / 1200000 * 100).round()}%',
+          reason: '$at',
+        );
+        tester.semantics.increase(bar);
+        await tester.pump();
+        expect(world.engine.position.inMilliseconds, at + step);
+        await expectStored(tester, book, at + step);
+        await playTo();
+        tester.semantics.decrease(bar);
+        await tester.pump();
+        expect(world.engine.position.inMilliseconds, at - step);
+        await expectStored(tester, book, at - step);
+      }
+
+      await close(tester);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
+
+  testWidgets('the progress bar only follows visible progress, and catches up '
+      'the moment a screen reader is turned on', (tester) async {
+    final book = _book();
+    world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
+    await tester.runAsync(() => world.seed(book));
+    await open(tester, book);
+    await settle(tester);
+    final slider = find.byType(Slider);
+    double shown() => tester.widget<Slider>(slider).value;
+    Future<void> playTo(int ms) async {
+      world.engine.advance(Duration(milliseconds: ms));
+      await tester.pump();
+    }
+
+    // 一分鐘回報 120 次，時間文字只換 60 次。
+    var rebuilt = 0;
+    var last = tester.widget<Slider>(slider);
+    for (var i = 1; i <= 120; i++) {
+      final at = 60000 + i * 500;
+      await playTo(at);
+      expect(find.text(formatPlayTime(Duration(milliseconds: at))), findsOne);
+      final now = tester.widget<Slider>(slider);
+      if (!identical(now, last)) rebuilt++;
+      last = now;
+    }
+    expect(rebuilt, lessThanOrEqualTo(61));
+
+    await playTo(174000);
+    await playTo(174500);
+    expect(shown(), 174000);
+    final reader = tester.ensureSemantics();
+    await tester.pump();
+    expect(shown(), 174500);
+    await playTo(174750);
+    expect(shown(), 174750);
+
+    reader.dispose();
+    await tester.pump();
+    await playTo(175000);
+    await playTo(175500);
+    expect(shown(), 175000);
+
+    // 關掉頁面之後再開關讀屏，不再叫到已經收掉的進度條。
+    await close(tester);
+    tester.ensureSemantics().dispose();
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+  }, semanticsEnabled: false);
+
+  testWidgets('while the progress bar has keyboard focus, the arrow keys '
+      'move from the exact playing position', (tester) async {
+    final book = _book();
+    world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
+    await tester.runAsync(() => world.seed(book));
+    await open(tester, book);
+    await settle(tester);
+    final slider = find.byType(Slider);
+    bool focused() =>
+        FocusManager.instance.primaryFocus?.context
+            ?.findAncestorWidgetOfExactType<Slider>() !=
+        null;
+    for (var i = 0; i < 100 && !focused(); i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+    }
+    expect(focused(), isTrue);
+
+    for (final at in [174000, 174500]) {
+      world.engine.advance(Duration(milliseconds: at));
+      await tester.pump();
+      expect(tester.widget<Slider>(slider).value, at);
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    expect(world.engine.position.inMilliseconds, 234500);
+    await expectStored(tester, book, 234500);
+
+    FocusManager.instance.primaryFocus!.unfocus();
+    await tester.pump();
+    for (final at in [240000, 240500]) {
+      world.engine.advance(Duration(milliseconds: at));
+      await tester.pump();
+    }
+    expect(tester.widget<Slider>(slider).value, 240000);
+    await close(tester);
+  }, semanticsEnabled: false);
 }

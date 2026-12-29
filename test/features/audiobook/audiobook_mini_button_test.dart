@@ -230,4 +230,41 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.runAsync(db.close);
   });
+
+  testWidgets('the ring is only redrawn once it has moved a pixel', (
+    tester,
+  ) async {
+    final engine = FakeAudioEngine();
+    final (player, db) = await _player(tester, audio: engine);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: Scaffold(body: AudiobookMiniButton(player: player)),
+      ),
+    );
+    await tester.runAsync(() async {
+      await player.open(_book);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    });
+    await tester.pumpAndSettle();
+    final circumference =
+        AudiobookMiniButton.size * pi * tester.view.devicePixelRatio;
+
+    // 20 分鐘一集播一分鐘，每半秒回報一次。
+    var frames = 0;
+    for (var i = 1; i <= 120; i++) {
+      engine.advance(Duration(milliseconds: 60000 + i * 500));
+      if (tester.binding.hasScheduledFrame) frames++;
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+    expect(frames, lessThanOrEqualTo((circumference / 20).ceil() + 1));
+    expect(frames, greaterThanOrEqualTo((circumference / 20).floor() - 1));
+
+    await tester.runAsync(() async {
+      await player.stop();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pumpWidget(const SizedBox());
+    await tester.runAsync(db.close);
+  });
 }
