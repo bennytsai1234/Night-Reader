@@ -266,6 +266,12 @@ class AutoSourceSwitch implements BackgroundJob {
           }
           final current = await _stillOrphaned(bookUrl);
           if (current == null || current.origin != latest.origin) return null;
+          // 找書到寫回隔了一兩分鐘：換過去的書源這時可能也刪掉、停用了。
+          final source = await _sources.getByUrl(prepared.source.bookSourceUrl);
+          if (source == null ||
+              !autoSwitchCandidateSource(source, current.bookKind)) {
+            return null;
+          }
           final again = _switch.rebase(
             prepared,
             current,

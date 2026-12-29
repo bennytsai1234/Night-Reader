@@ -255,9 +255,16 @@ class SourceSwitchService {
               ),
             ),
         ]))
-          // 書的類別由書源的規則寫：換過去類別要一樣（ADR 0053）。
+          // 書的類別由書源的規則寫：換過去類別要一樣（ADR 0053）。書名與作者
+          // 也可能被詳情規則改掉，抓完再認一次。
           if (candidate != null &&
               candidate.migratedBook.bookKind == book.bookKind &&
+              isSameBookAfterDetails(
+                candidate.migratedBook.name,
+                candidate.migratedBook.author,
+                book.name,
+                book.author,
+              ) &&
               sameChapterTitle(candidate.targetChapter.title, chapterTitle))
             candidate,
       ];
@@ -560,7 +567,11 @@ class SourceSwitchService {
               current.book.origin != oldBook.origin ||
               current.prepared.migratedBook.bookUrl != targetUrl ||
               current.prepared.migratedBook.origin !=
-                  prepared.migratedBook.origin) {
+                  prepared.migratedBook.origin ||
+              // 寫進去的正文與章節要是驗過的那一份。
+              current.prepared.targetChapter.url !=
+                  prepared.targetChapter.url ||
+              current.prepared.validatedContent != prepared.validatedContent) {
             return false;
           }
           (oldBook, prepared) = (current.book, current.prepared);

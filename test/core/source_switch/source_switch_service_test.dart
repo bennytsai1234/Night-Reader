@@ -136,6 +136,7 @@ class _SitesBookSourceService extends BookSourceService {
     this.incomplete = const {},
     this.searchErrors = const {},
     this.listed = ('測試書', '作者'),
+    this.detailed = const {},
     this.content = '這是一段足夠長的章節正文內容，用來通過可讀性檢查。',
   });
 
@@ -144,6 +145,9 @@ class _SitesBookSourceService extends BookSourceService {
   final Set<String> incomplete;
   final Map<String, Object> searchErrors;
   final (String, String) listed;
+
+  /// 詳情頁把書改成的書名與作者（書源寫了 canReName）。
+  final Map<String, (String, String)> detailed;
   final String content;
   final List<String> searched = [];
   final List<String> contentFetched = [];
@@ -177,7 +181,14 @@ class _SitesBookSourceService extends BookSourceService {
     BookSource source,
     Book book, {
     CancelToken? cancelToken,
-  }) async => book;
+  }) async {
+    if (detailed[source.bookSourceUrl] case (final name, final author)?) {
+      book
+        ..name = name
+        ..author = author;
+    }
+    return book;
+  }
 
   @override
   Future<List<BookChapter>> getChapterList(
@@ -385,6 +396,68 @@ void main() {
         [ordered('a', 0)],
       ).prepareAutomaticSwitch(_currentBook(), chapterTitle: '第6章');
       expect(other, isNull);
+    });
+
+    test('詳情頁說是另一本書的不換：書名或作者換掉都算，改挑下一個', () async {
+      for (final other in [
+        ('另一本書', '別人'),
+        ('測試書', '別人'),
+        ('測試書外傳', '作者'),
+        ('《測試書》續集', '作者'),
+        ('', '作者'),
+      ]) {
+        final prepared = await switcher(
+          _SitesBookSourceService(
+            {'a': _titles(12), 'b': _titles(10)},
+            detailed: {'a': other},
+          ),
+          [ordered('a', 1), ordered('b', 2)],
+        ).prepareAutomaticSwitch(_currentBook(), chapterTitle: '第6章');
+        expect(prepared?.source.bookSourceUrl, 'b', reason: '$other');
+      }
+    });
+
+    test('詳情頁的書名、作者只是多了網站字樣或寫法不同，還是同一本', () async {
+      for (final same in [
+        ('《測試書》最新章節', '張三'),
+        ('測試書(全文閱讀)', '作者：張三'),
+        ('測試書 最新章節列表', '張三（著）'),
+        ('　測 試 書　', '張三／李四'),
+        ('測試書', ' 張三 著'),
+        ('測試書', '作者：張三 著'),
+      ]) {
+        final prepared =
+            await switcher(
+              _SitesBookSourceService(
+                {'a': _titles(12), 'b': _titles(10)},
+                listed: ('測試書', '張三'),
+                detailed: {'a': same},
+              ),
+              [ordered('a', 1), ordered('b', 2)],
+            ).prepareAutomaticSwitch(
+              _currentBook()..author = '張三',
+              chapterTitle: '第6章',
+            );
+        expect(prepared?.source.bookSourceUrl, 'a', reason: '$same');
+      }
+    });
+
+    test('合寫的書詳情頁只列一位、沒寫作者的書詳情頁補上作者，照樣換', () async {
+      for (final (mine, detail) in [('作者甲、作者乙', '作者甲'), ('', '作者')]) {
+        final prepared =
+            await switcher(
+              _SitesBookSourceService(
+                {'a': _titles(12)},
+                listed: ('測試書', mine),
+                detailed: {'a': ('測試書', detail)},
+              ),
+              [ordered('a', 1)],
+            ).prepareAutomaticSwitch(
+              _currentBook()..author = mine,
+              chapterTitle: '第6章',
+            );
+        expect(prepared?.source.bookSourceUrl, 'a', reason: mine);
+      }
     });
 
     test('漫畫書換到漫畫書源，正文是圖也算抓到', () async {

@@ -357,6 +357,38 @@ void main() {
     ]);
   });
 
+  // 找好到寫回的這段時間，換過去的書源也被刪掉、停用或標成異常：不寫進書架，
+  // 再找一次。
+  for (final (what, change) in <(String, void Function(BookSource))>[
+    ('deleted', (_) {}),
+    ('disabled', (source) => source.enabled = false),
+    ('flagged', (source) => source.bookSourceGroup = '網站失效'),
+  ]) {
+    test('the new source is $what while the switch waits: the book moves to '
+        'one that is still usable', () async {
+      final lease = waitWith((_) async {
+        if (what == 'deleted') return db.bookSourceDao.deleteByUrl('new');
+        final source = (await db.bookSourceDao.getByUrl('new'))!;
+        change(source);
+        await db.bookSourceDao.upsert(source);
+      });
+      await db.bookSourceDao.upsert(
+        BookSource(
+          bookSourceUrl: 'spare',
+          bookSourceName: 'spare',
+          customOrder: 9,
+        ),
+      );
+      await launched();
+      await shelve(_book('old'));
+
+      await db.bookSourceDao.deleteByUrl('old');
+      await settled();
+      expect(lease.didRollBack, isTrue);
+      expect((await shelf()).map((b) => b.origin), ['spare']);
+    });
+  }
+
   test(
     'another background job runs first; the switch waits behind it',
     () async {
