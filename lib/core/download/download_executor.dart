@@ -411,10 +411,9 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
     beginTaskActivity(task.bookUrl);
     final cancelToken = beginRun(task.bookUrl);
     activeTaskUrls.add(task.bookUrl);
+    // 已完成幾章、失敗幾章與原因照上一輪的，規劃好才換成實際的：還沒比對過
+    // 已存的章節就斷線或關掉 App，畫面上的進度不會歸零。
     task.status = DownloadTask.statusDownloading;
-    task.successCount = 0;
-    task.errorCount = 0;
-    task.clearFailure();
 
     var stoppedEarly = false;
     int? run;
@@ -424,9 +423,6 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
       await downloadDao.updateProgress(
         task.bookUrl,
         status: DownloadTask.statusDownloading,
-        successCount: 0,
-        errorCount: 0,
-        failureOf: task,
       );
       update();
       if (cancelToken.cancelError case final cancelled?) throw cancelled;
@@ -445,23 +441,20 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
       // 進度是範圍裡每一章各算一次：已經有正文的直接算完成。總數照這次
       // 換算的範圍：排進來時可能還沒有目錄，排隊期間目錄也可能多了章節。
       // 只改還在的那一列：這一輪抓目錄時被讀者從佇列刪掉的，不寫回來。
-      if (plan.total != task.totalCount) {
-        task.totalCount = plan.total;
-        await downloadDao.updateProgress(
-          task.bookUrl,
-          totalCount: task.totalCount,
-        );
-      }
-      if (plan.ready > 0) {
-        task.successCount = plan.ready;
-        task.lastUpdateTime = DateTime.now().millisecondsSinceEpoch;
-        await downloadDao.updateProgress(
-          task.bookUrl,
-          successCount: task.successCount,
-          errorCount: task.errorCount,
-        );
-        update();
-      }
+      task
+        ..totalCount = plan.total
+        ..successCount = plan.ready
+        ..errorCount = 0
+        ..lastUpdateTime = DateTime.now().millisecondsSinceEpoch
+        ..clearFailure();
+      await downloadDao.updateProgress(
+        task.bookUrl,
+        totalCount: task.totalCount,
+        successCount: task.successCount,
+        errorCount: task.errorCount,
+        failureOf: task,
+      );
+      update();
       var poolCount = 0;
       var consecutiveFailures = 0;
       Object? progressError;
@@ -579,7 +572,9 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
       }
       if (!cancelToken.isCancelled &&
           (task.isDownloading || task.isCompleted || task.isFailed)) {
-        // 規劃時（找書、找書源、抓目錄）的失敗在書源 isolate 已經判斷好。
+        // 規劃時（找書、找書源、抓目錄）的失敗在書源 isolate 已經判斷好。這時
+        // 失敗的是整個任務，不是上一輪記的那幾章。
+        if (run == null) task.errorCount = 0;
         final failure = DownloadFailure.of(e, part: DownloadPart.toc);
         task.setFailure(
           reason: failure.recordedReason,
@@ -591,6 +586,7 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
           await downloadDao.updateProgress(
             task.bookUrl,
             status: DownloadTask.statusFailed,
+            errorCount: task.errorCount,
             failureOf: task,
           );
         } catch (writeError) {
