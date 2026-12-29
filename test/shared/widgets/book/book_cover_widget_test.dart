@@ -157,45 +157,60 @@ void main() {
     expect(find.byType(DefaultBookCover), findsOneWidget);
   });
 
-  testWidgets('同一個封面網址換了書源，舊的那張留到新的解碼好才淡換', (tester) async {
-    const url = 'https://covers.example/a.jpg';
-    const from = 'https://a.example', to = 'https://b.example';
-    GetIt.instance.registerSingleton<BookSourceDao>(
-      _FakeSourceDao([
-        for (final origin in [from, to])
-          BookSource(
-            bookSourceUrl: origin,
-            bookSourceName: '書源',
-            header: '{"Referer":"$origin/"}',
-          ),
-      ]),
-    );
-    addTearDown(() => GetIt.instance.unregister<BookSourceDao>());
-    SourceCoverLoader.clearSourcesForTest();
-    addTearDown(SourceCoverLoader.clearSourcesForTest);
-    final cache = _DiskCache();
-    CachedNetworkImageProvider.defaultCacheManager = cache;
-    for (final (origin, width) in [(from, 30), (to, 20)]) {
-      final file = File('${dir.path}/$width.png')
-        ..writeAsBytesSync(stripedPng(width, 70, 0x112233, 0x445566));
-      cache.onDevice[SourceCoverLoader.sourceKey(origin, url)] = file.path;
+  test('預設圖和直接讀取的封面不隨書源改變', () {
+    for (final url in [null, ' ', 'memory://a', 'local:///a', 'file:///a']) {
+      expect(
+        coverPictureOf(url, 'https://a.example'),
+        coverPictureOf(url, null),
+      );
     }
-    List<int?> widths() => [
-      for (final image in tester.widgetList<RawImage>(find.byType(RawImage)))
-        image.image?.width,
-    ];
-
-    await tester.pumpWidget(cover(url, origin: from));
-    await settleIo(tester);
-    await tester.pumpAndSettle();
-    expect(widths(), [30]);
-
-    await tester.pumpWidget(cover(url, origin: to));
-    expect(widths(), [30, null], reason: '新的還沒解碼，舊的照畫');
-    await settleIo(tester);
-    await tester.pumpAndSettle();
-    expect(widths(), [20]);
+    expect(coverPictureOf('https://covers.example/a.jpg', '').origin, isNull);
   });
+
+  for (final (kind, url) in [
+    ('一般網址', 'https://covers.example/a.jpg'),
+    ('整段程式', "@js:'https://covers.example/a.jpg'"),
+    ('運算式', "{{'https://covers.example/a.jpg'}}"),
+  ]) {
+    testWidgets('同一個封面（$kind）換了書源，舊的那張留到新的解碼好才淡換', (tester) async {
+      const from = 'https://a.example', to = 'https://b.example';
+      GetIt.instance.registerSingleton<BookSourceDao>(
+        _FakeSourceDao([
+          for (final origin in [from, to])
+            BookSource(
+              bookSourceUrl: origin,
+              bookSourceName: '書源',
+              header: '{"Referer":"$origin/"}',
+            ),
+        ]),
+      );
+      addTearDown(() => GetIt.instance.unregister<BookSourceDao>());
+      SourceCoverLoader.clearSourcesForTest();
+      addTearDown(SourceCoverLoader.clearSourcesForTest);
+      final cache = _DiskCache();
+      CachedNetworkImageProvider.defaultCacheManager = cache;
+      for (final (origin, width) in [(from, 30), (to, 20)]) {
+        final file = File('${dir.path}/$width.png')
+          ..writeAsBytesSync(stripedPng(width, 70, 0x112233, 0x445566));
+        cache.onDevice[SourceCoverLoader.sourceKey(origin, url)] = file.path;
+      }
+      List<int?> widths() => [
+        for (final image in tester.widgetList<RawImage>(find.byType(RawImage)))
+          image.image?.width,
+      ];
+
+      await tester.pumpWidget(cover(url, origin: from));
+      await settleIo(tester);
+      await tester.pumpAndSettle();
+      expect(widths(), [30]);
+
+      await tester.pumpWidget(cover(url, origin: to));
+      expect(widths(), [30, null], reason: '新的還沒解碼，舊的照畫');
+      await settleIo(tester);
+      await tester.pumpAndSettle();
+      expect(widths(), [20]);
+    });
+  }
 
   testWidgets('switching to the default cover crossfades', (tester) async {
     await tester.pumpWidget(cover(coverUrl));

@@ -67,11 +67,12 @@ typedef CoverPicture = ({String? url, String? origin});
 CoverPicture coverPictureOf(String? coverUrl, String? origin) {
   final url = coverUrl?.trim();
   if (url == null || url.isEmpty) return (url: null, origin: null);
-  final bySource =
-      origin != null &&
-      origin.isNotEmpty &&
-      (url.startsWith('http://') || url.startsWith('https://'));
-  return (url: url, origin: bySource ? origin : null);
+  // 其餘都由網路取圖入口處理，包含要先由書源算出網址的規則。
+  final local =
+      url.startsWith('memory://') ||
+      url.startsWith('local://') ||
+      url.startsWith('file://');
+  return (url: url, origin: local || origin == '' ? null : origin);
 }
 
 class _BookCoverWidgetState extends State<BookCoverWidget>
