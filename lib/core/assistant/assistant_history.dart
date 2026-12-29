@@ -93,9 +93,16 @@ final class AssistantHistory extends ChangeNotifier {
         _loaded = true;
         serviceStamp = stamp;
         turns.add((request: request, answer: '上次操作中斷，請核對結果', receipt: '操作中斷'));
-        await _save();
-        _running.add(turns.length - 1);
-        return (generation: _generation, index: turns.length - 1);
+        // 先標成處理中再存檔：存檔途中畫面重畫，才不會先閃一下「上次操作中斷」。
+        final index = turns.length - 1;
+        _running.add(index);
+        try {
+          await _save();
+        } catch (_) {
+          _running.remove(index);
+          rethrow;
+        }
+        return (generation: _generation, index: index);
       });
 
   Future<AssistantResult> finish(

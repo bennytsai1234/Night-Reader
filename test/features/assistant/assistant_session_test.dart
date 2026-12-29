@@ -200,6 +200,30 @@ void main() {
     confirm: confirm ?? (_) => throw StateError('不應要求確認'),
   );
 
+  test('送出當下存檔還沒好，這一筆已是處理中；重開才算中斷', () async {
+    final history = session.history;
+    final saving = history.begin('調整字號', '服務');
+    await Future<void>.value();
+    final pending = history.isRunning(0);
+    final turn = await saving;
+    expect(pending, isTrue);
+    expect(history.isRunning(turn.index), isTrue);
+
+    final reopened = AssistantHistory(file);
+    await reopened.load();
+    expect(reopened.isRunning(turn.index), isFalse);
+    expect(reopened.turns.single.answer, '上次操作中斷，請核對結果');
+  });
+
+  test('送出當下存檔失敗，不再顯示處理中', () async {
+    final history = AssistantHistory(File('${file.path}/missing/chat.json'));
+    await expectLater(
+      history.begin('調整字號', '服務'),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(history.isRunning(0), isFalse);
+  });
+
   test('查目前字號，調大，復原後重開可接著問', () async {
     final ai = _Service([
       call('inspect', {'name': '正文字號'}),
