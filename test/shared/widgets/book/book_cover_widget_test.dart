@@ -65,18 +65,6 @@ void main() {
     ),
   );
 
-  /// 讓檔案讀取與解碼在真實事件迴圈上跑完，再畫出來。
-  Future<void> settleIo(WidgetTester tester) async {
-    for (var i = 0; i < 20; i++) {
-      await waitForRealWork(
-        tester,
-        noPendingImages,
-        limit: const Duration(milliseconds: 20),
-      );
-      await tester.pump();
-    }
-  }
-
   /// 離某個元件最近的 [FadeTransition] 此刻的透明度。
   double opacityAbove(WidgetTester tester, Finder finder) => tester
       .widget<FadeTransition>(
@@ -123,7 +111,7 @@ void main() {
       cover(Uri.file('${dir.path}/missing.png').toString()),
     );
     expect(find.byType(DefaultBookCover), findsNothing);
-    await settleIo(tester);
+    await settleImages(tester);
 
     expect(find.byType(DefaultBookCover), findsOneWidget);
     expect(opacityAbove(tester, find.byType(DefaultBookCover)), lessThan(1));
@@ -141,7 +129,7 @@ void main() {
   ) async {
     const url = 'https://covers.example/a.jpg';
     await tester.pumpWidget(cover(url, origin: 'https://a.example'));
-    await settleIo(tester);
+    await settleImages(tester);
     await tester.pumpAndSettle();
     expect(find.byType(DefaultBookCover), findsOneWidget);
 
@@ -152,7 +140,7 @@ void main() {
     expect(find.byType(Image), findsOneWidget);
     expect(find.byType(DefaultBookCover), findsNothing);
 
-    await settleIo(tester);
+    await settleImages(tester);
     await tester.pumpAndSettle();
     expect(find.byType(DefaultBookCover), findsOneWidget);
   });
@@ -200,13 +188,13 @@ void main() {
       ];
 
       await tester.pumpWidget(cover(url, origin: from));
-      await settleIo(tester);
+      await settleImages(tester);
       await tester.pumpAndSettle();
       expect(widths(), [30]);
 
       await tester.pumpWidget(cover(url, origin: to));
       expect(widths(), [30, null], reason: '新的還沒解碼，舊的照畫');
-      await settleIo(tester);
+      await settleImages(tester);
       await tester.pumpAndSettle();
       expect(widths(), [20]);
     });
@@ -214,7 +202,7 @@ void main() {
 
   testWidgets('switching to the default cover crossfades', (tester) async {
     await tester.pumpWidget(cover(coverUrl));
-    await settleIo(tester);
+    await settleImages(tester);
     await tester.pumpAndSettle();
     expect(find.byType(RawImage), findsOneWidget);
     expect(find.byType(DefaultBookCover), findsNothing);
@@ -246,7 +234,7 @@ void main() {
     expect(layerOpacity(tester, find.byType(DefaultBookCover)), 1);
     expect(layerOpacity(tester, find.byType(RawImage)), 0);
 
-    await settleIo(tester);
+    await settleImages(tester);
     await tester.pump(const Duration(milliseconds: 60));
     expect(find.byType(DefaultBookCover), findsOneWidget);
     expect(layerOpacity(tester, find.byType(RawImage)), inExclusiveRange(0, 1));
@@ -261,7 +249,7 @@ void main() {
   ) async {
     final missing = Uri.file('${dir.path}/missing.png').toString();
     await tester.pumpWidget(cover(missing));
-    await settleIo(tester);
+    await settleImages(tester);
     await tester.pump(AppMotion.fade ~/ 4);
     final before = opacityAbove(tester, find.byType(DefaultBookCover));
     expect(before, inExclusiveRange(0, 1));
@@ -283,7 +271,7 @@ void main() {
   ) async {
     final missing = Uri.file('${dir.path}/missing.png').toString();
     await tester.pumpWidget(cover(missing));
-    await settleIo(tester);
+    await settleImages(tester);
     await tester.pumpAndSettle();
 
     // 換一個新的封面元件（例如清單重新建立）：記得載不到，不再重抓、不再淡。
@@ -316,7 +304,7 @@ void main() {
   ) async {
     await tester.pumpWidget(cover(null));
     await tester.pumpWidget(cover(coverUrl));
-    await settleIo(tester);
+    await settleImages(tester);
     await tester.pump(AppMotion.fade ~/ 2);
     final half = layerOpacity(tester, imageOf(coverUrl));
     expect(half, inExclusiveRange(0, 1));
@@ -338,7 +326,7 @@ void main() {
   ) async {
     await tester.pumpWidget(cover(null));
     await tester.pumpWidget(cover(coverUrl));
-    await settleIo(tester);
+    await settleImages(tester);
     await tester.pump(AppMotion.fade ~/ 2);
     final half = layerOpacity(tester, imageOf(coverUrl));
     expect(half, inExclusiveRange(0, 1));
@@ -351,7 +339,7 @@ void main() {
     expect(layerOpacity(tester, find.byType(DefaultBookCover)), 1);
     expect(layerOpacity(tester, imageOf(coverUrl)), half);
 
-    await settleIo(tester);
+    await settleImages(tester);
     await tester.pump(AppMotion.fade ~/ 2);
     expect(layerOpacity(tester, imageOf(coverUrl)), half);
     expect(layerOpacity(tester, imageOf(otherUrl)), inExclusiveRange(0, 1));
@@ -548,7 +536,7 @@ void main() {
           cache.onDevice[network] = file;
           cache.release(network);
         }
-        await settleIo(tester);
+        await settleImages(tester);
         await tester.pumpAndSettle();
         expect(revealed(tester), 1);
         expect(during, wait ? 0 : 1);

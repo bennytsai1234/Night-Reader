@@ -27,6 +27,31 @@ Future<void> waitForRealWork(
 bool noPendingImages() =>
     PaintingBinding.instance.imageCache.pendingImageCount == 0;
 
+/// 讓圖真的讀完、解碼好再畫出來。載不到改試下一張、換一張圖的，前一張有結果
+/// 才開始下一張，所以看好幾輪；每輪推進 [frame]。動圖顯示後仍算還在讀、先讀好
+/// 檔案才建立圖片的還沒開始算，這兩種用 [shown] 說明怎樣算畫出來了。圖一直
+/// 沒有結果時，全部加起來最多等 10 秒（真實時間），由呼叫端的斷言判定。
+Future<void> settleImages(
+  WidgetTester tester, {
+  Duration frame = Duration.zero,
+  bool Function()? shown,
+}) async {
+  const limit = Duration(seconds: 10);
+  final waited = Stopwatch()..start();
+  for (var rounds = 0; rounds < 20;) {
+    await waitForRealWork(
+      tester,
+      noPendingImages,
+      // [shown] 要畫一幀才看得出來，邊等邊畫。
+      limit: shown == null
+          ? limit - waited.elapsed
+          : const Duration(milliseconds: 5),
+    );
+    await tester.pump(frame);
+    if (shown == null || shown() || waited.elapsed >= limit) rounds++;
+  }
+}
+
 /// 等目前為止要拍的圖（`toImage`）都交回。拍圖在同一條執行緒上照順序做，排在
 /// 後面的這一張交回時，前面的都做完了；沒有東西在拍也不會誤等。
 Future<void> finishSnapshots(WidgetTester tester) => tester.runAsync(() async {
