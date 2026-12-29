@@ -64,7 +64,12 @@ String jsoupOwnText(dom.Node node, {bool Function(dom.Text)? isData}) {
 
 /// Jsoup 的 `Element.wholeText()`：文字照原樣不整理空白，`<br>` 換成
 /// 換行；資料（`<script>`、`<style>` 的內容）不算。
-String jsoupWholeText(dom.Node node, {bool Function(dom.Text)? isData}) {
+/// [ownOnly] 只看直接的文字和換行，對應 wholeOwnText。
+String jsoupWholeText(
+  dom.Node node, {
+  bool Function(dom.Text)? isData,
+  bool ownOnly = false,
+}) {
   final data = isData ?? isParsedDataNode;
   final buffer = StringBuffer();
   void visit(dom.Node current) {
@@ -75,11 +80,11 @@ String jsoupWholeText(dom.Node node, {bool Function(dom.Text)? isData}) {
         case dom.Element():
           if (child.localName == 'br') {
             buffer.write('\n');
-          } else {
+          } else if (!ownOnly) {
             visit(child);
           }
         default:
-          visit(child);
+          if (!ownOnly) visit(child);
       }
     }
   }
