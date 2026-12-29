@@ -1,0 +1,141 @@
+import '../ai_repair/agent_loop.dart';
+import '../ai_repair/ai_repair_secrets.dart';
+import '../models/search/ai_find_record.dart';
+import '../models/search/search_book.dart';
+
+/// 找書暫停、補條件與歷史共用。登入值可能在一輪工具執行完才知道，
+/// 寫出時要用當下的清單再遮一次，不能改到書庫給的原書或原對話。
+class AiFindPrivacy {
+  const AiFindPrivacy(this._secrets);
+
+  final Set<String> _secrets;
+
+  String text(String value) => redactAiRepairSecrets(value, _secrets);
+
+  /// 網址和變數要原樣才能交給書源。不能保留的略去，不能用遮過的網址
+  /// 抓書或用另一個書源代替。書和主書源對不起來就只保留原來的編號。
+  Map<String, Object?>? _card(Map<String, Object?> data) {
+    final result = <String, Object?>{};
+    for (final MapEntry(:key, :value) in data.entries) {
+      if (value is! String) {
+        result[key] = value;
+        continue;
+      }
+      final safe = text(value);
+      if (safe != value) {
+        switch (key) {
+          case 'bookUrl' || 'origin':
+            return null;
+          case 'coverUrl' || 'tocUrl' || 'variable':
+            continue;
+        }
+      }
+      result[key] = safe;
+    }
+    return result;
+  }
+
+  /// 接續要能安全地請書源開書，報告只需保留讀者看到的資料。連結若含
+  /// 登入值，仍照原順序顯示書名和理由，不能拿改過的網址去開另一本。
+  SearchBook _reportBook(SearchBook book) {
+    final data = _card(book.toJson());
+    if (data != null) {
+      // 補來的封面不在 toJson 裡，沒含登入值的照帶。
+      final copy = SearchBook.fromJson(data);
+      if (book.cover case final cover?
+          when text(cover.url) == cover.url &&
+              text(cover.origin) == cover.origin) {
+        copy.cover = cover;
+      }
+      return copy;
+    }
+    String? masked(String? value) => value == null ? null : text(value);
+    return SearchBook(
+      bookUrl: '',
+      origin: '',
+      name: text(book.name),
+      author: masked(book.author),
+      kind: masked(book.kind),
+      type: book.type,
+      wordCount: masked(book.wordCount),
+      originName: masked(book.originName),
+    );
+  }
+
+  List<AiFindPick> picks(List<AiFindPick> items) {
+    if (_secrets.isEmpty) return items;
+    return [
+      for (final item in items)
+        (book: _reportBook(item.book), reason: text(item.reason)),
+    ];
+  }
+
+  Map<String, Object?> _candidate(Map<String, Object?> item) {
+    final reserved = {'id': item['id']};
+    if (item['book'] case final Map<String, Object?> book) {
+      final card = _card(book);
+      if (card == null) return reserved;
+      return {
+        ...item,
+        'book': card,
+        // 封面另記在這一欄，含登入值就不存。
+        if (item['cover'] case [final String url, final String origin])
+          'cover': text(url) == url && text(origin) == origin
+              ? [url, origin]
+              : null,
+        if (item['origins'] case final List<Object?> origins)
+          'origins': [
+            for (final entry in origins)
+              if (entry case [final String url, final String label]
+                  when text(url) == url)
+                [url, text(label)],
+          ],
+        if (item['detail'] case final Map<String, Object?> detail)
+          'detail': _card(detail),
+      };
+    }
+    return reserved;
+  }
+
+  /// 發現頁也是按序編號，拿掉網址後留在原位，避免後面的書源遞補。
+  Map<String, Object?> _agent(Map<String, Object?> data) => {
+    ...data,
+    if (data['books'] case final List<Object?> books)
+      'books': [
+        for (final item in books.whereType<Map<String, Object?>>())
+          _candidate(item),
+      ],
+    if (data['exploreSources'] case final List<Object?> sources)
+      'exploreSources': [
+        for (final item in sources.whereType<Map<String, Object?>>())
+          if (item case {'name': final String name, 'url': final String url})
+            {...item, 'name': text(name), 'url': text(url) == url ? url : ''},
+      ],
+  };
+
+  /// 只改準備寫出的副本。對話內有成對的工具回執、簽章與服務專用欄位，
+  /// 交由共用的對話處理，不在整串 JSON 上換字。
+  Map<String, Object?> progress(Map<String, Object?> data) {
+    if (_secrets.isEmpty) return data;
+    if (data['loop'] case final Map<String, Object?> loop) {
+      AgentCheckpoint.hideSecretsIn(loop, _secrets);
+    }
+    if (data['agent'] case final Map<String, Object?> agent) {
+      data['agent'] = _agent(agent);
+    }
+    for (final key in ['description', 'serviceLabel']) {
+      if (data[key] case final String value) data[key] = text(value);
+    }
+    if (data['avoid'] case final List<Object?> avoid) {
+      data['avoid'] = avoid.whereType<String>().map(text).toList();
+    }
+    if (data['rounds'] case final List<Object?> rounds) {
+      for (final row in rounds.whereType<Map<String, Object?>>()) {
+        for (final key in ['title', 'detail']) {
+          if (row[key] case final String value) row[key] = text(value);
+        }
+      }
+    }
+    return data;
+  }
+}

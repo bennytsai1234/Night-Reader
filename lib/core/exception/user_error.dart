@@ -45,10 +45,15 @@ final _noSpace = RegExp(
 );
 
 /// 寫進日誌的錯誤。資料庫的錯誤原文帶著整句 SQL 與全部參數（整本書的簡介、
-/// 變數），只留錯誤代碼與說明；其他照原樣。
+/// 變數），只留錯誤代碼與說明；資料格式不對時，原文會帶一段讀到的內容，只留
+/// 說明與位置。其他照原樣。
 Object loggableError(Object error) => switch (_sqliteError(error)) {
-  null => error,
-  final sqlite => 'SqliteException(${sqlite.code}): ${sqlite.message}',
+  final sqlite? => 'SqliteException(${sqlite.code}): ${sqlite.message}',
+  null => switch (error) {
+    FormatException(:final message, :final offset) =>
+      'FormatException: $message${offset == null ? '' : ' (at offset $offset)'}',
+    _ => error,
+  },
 };
 
 /// 直接讀錯誤欄位，不展開 SQL 和參數。書庫在背景、只傳回文字時，也只讀

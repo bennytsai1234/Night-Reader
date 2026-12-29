@@ -4,6 +4,7 @@ import 'package:night_reader/core/engine/js/js_encode_utils.dart';
 import 'package:night_reader/core/engine/js/js_extensions.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/source/source_cache_keys.dart';
+import 'package:night_reader/core/network/secret_text.dart';
 import 'package:night_reader/core/utils/cache_manager.dart';
 
 import '../../../test_helper.dart';
@@ -111,6 +112,27 @@ void main() {
     expect(eval('source.get("token")'), 'victim-token');
     eval('source.put("token", "changed")');
     expect(JsExtensions.sourceRuleVariable(victim, 'token'), 'changed');
+  }, skip: skip);
+
+  test('規則讀完登入資訊就刪掉，仍能遮住回傳值，普通快取與規則變數不受影響', () async {
+    final eval = engineFor(victim);
+    final values = <String>{};
+    await collectSecrets(values, () async {
+      final result = eval(
+        'var text = JSON.parse(source.getLoginInfo())["密碼"]; '
+        'source.removeLoginInfo(); text;',
+      );
+      await JsExtensions.settleWrites();
+      expect(result, 'secret');
+      expect(eval('source.getVariable()'), 'victim-variable');
+      expect(eval('source.getLoginHeader()'), contains('Bearer victim'));
+      expect(eval('source.get("token")'), 'victim-token');
+      eval('cache.putMemory("userInfo_x", "ordinary-cache")');
+      expect(eval('cache.getFromMemory("userInfo_x")'), 'ordinary-cache');
+    });
+    expect(values, containsAll(['secret', 'victim-variable', 'Bearer victim']));
+    expect(values, isNot(contains('ordinary-cache')));
+    expect(values, isNot(contains('victim-token')));
   }, skip: skip);
 
   test('Legado keys written by a source through cache.* work as before', () {

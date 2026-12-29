@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/core/network/secret_text.dart';
 import 'package:night_reader/core/source/chapter_content_kind.dart';
 
 import 'source_check_verdict.dart';
@@ -176,13 +177,18 @@ CheckIssue repeatedTextIssue(
         stage: checkStage(mode, 'content'),
         message:
             '$prefix${title(whole.chapter)}的正文把${title(part.chapter)}也抓進來了'
-            '（下一頁的規則抓過頭，跨到別章）：「${quote(head)}」',
+            '（下一頁的規則抓過頭，跨到別章）：「${quote(flatText(hideCollectedSecrets(part.content)))}」',
         health: contentHealthFor(mode),
       );
     }
   }
   final both = '${title(a.chapter)}與${title(b.chapter)}';
-  final sharedText = shared.join('。');
+  // 只改顯示的引文。先分句再遮，登入值裡有換行或標點時會只剩半段。
+  final left = hideCollectedSecrets(a.content);
+  final right = hideCollectedSecrets(b.content);
+  final sharedText = left == a.content && right == b.content
+      ? shared.join('。')
+      : sharedSentences(left, right)?.join('。') ?? hiddenSecret;
   // 付費提示的句子不一定每句都有付費字樣（「開通會員可免費閱讀全站作品」），
   // 照句數算：三分之一以上帶付費字樣才算。故事重複時，帶「訂閱」的頁尾只是
   // 幾百句裡的一句。

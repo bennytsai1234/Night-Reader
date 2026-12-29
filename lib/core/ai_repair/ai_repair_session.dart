@@ -12,6 +12,7 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/diagnostics/crash_trail.dart';
 import 'package:night_reader/core/network/local_network.dart';
+import 'package:night_reader/core/network/secret_text.dart';
 import 'package:night_reader/core/source_check/source_check_isolate.dart';
 
 import 'agent_loop.dart';
@@ -176,8 +177,9 @@ class AiRepairSession extends ChangeNotifier {
     Future<Directory> Function()? logDirectory,
     AiCreateRequest? create,
     AiSiteChecker? siteCheck,
-  }) : preference = maskPreferenceKey(preference, service?.apiKey),
-       job = AiRepairJob(source, create: create),
+  }) : _source = source,
+       preference = maskPreferenceKey(preference, service?.apiKey),
+       job = AiRepairJob(_sourceForRepair(source), create: create),
        log = AiRepairLog(
          sourceName: source.bookSourceName,
          sourceUrl: source.bookSourceUrl,
@@ -207,6 +209,18 @@ class AiRepairSession extends ChangeNotifier {
                   saveRepairedSource(repaired, original, backups: _backups));
     _onUsage = onUsage;
     _ask = ask ?? (service == null ? null : AiRepairDefaults.ask(service!));
+  }
+
+  /// 校驗、試抓與存檔核對仍使用原書源。
+  final BookSource _source;
+
+  /// 以前留下的錯誤註解可能只剩半段登入值。給 AI 的副本保留失效分類，詳細原因
+  /// 只取這次的校驗（含整批剛做完的那次），原書源與改前備份照舊。
+  static BookSource _sourceForRepair(BookSource source) {
+    if (source.errorComment == null) return source;
+    return BookSource.fromJson(source.toJson())
+      ..lastCheckTime = source.lastCheckTime
+      ..removeErrorComment();
   }
 
   void Function(AiUsage usage)? _onUsage;
@@ -329,11 +343,11 @@ class AiRepairSession extends ChangeNotifier {
     CrashTrail.action('開始 AI 修復：${job.original.bookSourceName}');
     _notify();
     try {
-      await _repair(job);
+      await _noting(() => _repair(job));
     } catch (error, stack) {
       // 校驗、試抓或存檔丟出沒料到的錯：記成沒修好，做著的步驟標失敗，
       // 不讓畫面停在轉圈。
-      AppLog.e('AI 修書源出錯', error: error, stackTrace: stack);
+      AppLog.e('AI 修書源出錯（${error.runtimeType}）', stackTrace: stack);
       if (job.outcome == null && !_halting) {
         for (final step in job.steps) {
           if (step.state == AiRepairStepState.running) {
@@ -349,14 +363,15 @@ class AiRepairSession extends ChangeNotifier {
       // 等貼回書源的，貼回校驗完才丟（[submitPaste]）。
       if (!job.awaitingPaste) await _discardDraft();
       _settle();
-      // 抓到的網頁只給這次的 AI 用；整批修復一次開幾十段，不留在記憶體。
-      // 開場試抓的報告也帶著整頁原文：做完了（等貼回書源的不算）一起放掉。
+      // 開場診斷與網頁原文只供這次對話使用，等貼回時也不再需要。
       _pages.clear();
+      job
+        .._firstProbe = null
+        .._checkResult = null;
       // 暫停了也不再寫這份（接著做是另開一段），紀錄放回一般的修剪。
       if (_phase == WorkPhase.paused) log.finish();
       if (job.outcome != null) {
         log.finish();
-        job._firstProbe = null;
         // 迴圈到了未收斂的門檻直接結束，那一輪的步驟還是執行中：標成沒做完，
         // 畫面不停在轉圈。
         for (final step in job.steps) {
@@ -429,6 +444,7 @@ class AiRepairSession extends ChangeNotifier {
         _phase = WorkPhase.pausing;
       case WorkPhase.ready:
         // 還沒輪到就暫停（整批暫停時）：直接停好。
+        _priorCheck = null;
         _phase = WorkPhase.paused;
       case _:
         return;
@@ -464,12 +480,22 @@ class AiRepairSession extends ChangeNotifier {
     _phase = WorkPhase.running;
     _notify();
     try {
-      log
-        ..section('貼回的書源')
-        ..both(text);
-      await _validate(job, candidate, '');
+      await _noting(() async {
+        // 貼回的標頭可能帶了新值。紀錄寫的是原文，連試跑時會拿掉的代理也要遮。
+        if (json?['header'] case final header?) {
+          noteSecrets(
+            BaseSource.sensitiveHeaderValuesOf(
+              header is String ? header : jsonEncode(header),
+            ),
+          );
+        }
+        log
+          ..section('貼回的書源')
+          ..both(text);
+        await _validate(job, candidate, '');
+      });
     } catch (error, stack) {
-      AppLog.e('AI 貼回書源出錯', error: error, stackTrace: stack);
+      AppLog.e('AI 貼回書源出錯（${error.runtimeType}）', stackTrace: stack);
       if (!_halting) {
         _fail(job, '校驗貼回的書源出錯，書源沒有改：$error');
       }
@@ -497,7 +523,7 @@ class AiRepairSession extends ChangeNotifier {
   }
 
   Future<void> _repair(AiRepairJob job) async {
-    final original = job.original;
+    final original = _source;
     _draftStart = await BaseSource.startDraftVariables(
       _draft,
       original.getKey(),
@@ -538,7 +564,10 @@ class AiRepairSession extends ChangeNotifier {
           ? timeoutSourceGroupTag
           : unreachable(before?.label) ??
                 unreachable(original.runtimeHealth.label);
-    job._checkResult = [checkText, ...?checked?.diagnostics].join('\n\n');
+    job._checkResult = _redact(
+      job,
+      [checkText, ...?checked?.diagnostics].join('\n\n'),
+    );
     _finish(checkStep, prior == null ? checkText : '沿用剛才的校驗：$checkText');
     log
       ..both(
@@ -562,7 +591,7 @@ class AiRepairSession extends ChangeNotifier {
 
     // 程式讀得到、AI 要好幾輪才推得出來的事實，寫進開場。
     for (final fact in openingFacts(original, probe)) {
-      job._checkResult = '${job._checkResult}\n\n$fact';
+      job._checkResult = '${job._checkResult}\n\n${_redact(job, fact)}';
       log.both(fact);
     }
 
@@ -570,7 +599,7 @@ class AiRepairSession extends ChangeNotifier {
       final prompt = _redact(
         job,
         aiRepairClipboardPrompt(
-          source: original,
+          source: job.original,
           checkResult: job._checkResult!,
           probe: probe.withoutPages,
           preference: preference,
@@ -581,8 +610,9 @@ class AiRepairSession extends ChangeNotifier {
         ..note('${prompt.length} 字，全文見完整紀錄')
         ..full(prompt);
       await _copy(prompt);
+      if (_halting) return;
       _finish(_addStep(job, '已複製給 AI'), null);
-      job.awaitingPaste = true;
+      job.awaitingPaste = !_halting;
       _notify();
       return;
     }
@@ -598,12 +628,13 @@ class AiRepairSession extends ChangeNotifier {
       () => _inDraft(() => _siteCheck(job.original, _cancelToken)),
     );
     if (_halting || site == null) return;
-    final siteText = '${_siteVerdictLabel(site.verdict)}：${site.detail}';
+    final detail = _redact(job, site.detail);
+    final siteText = '${_siteVerdictLabel(site.verdict)}：$detail';
     final gone = site.verdict == SiteVerdict.gone;
     _finish(siteStep, siteText, failed: gone);
     log.both(siteText);
     if (gone) {
-      _fail(job, '網站失效：${site.detail}');
+      _fail(job, '網站失效：$detail');
       return;
     }
     job._checkResult = siteText;
@@ -814,13 +845,13 @@ class AiRepairSession extends ChangeNotifier {
     job._committing = true;
     final saved = BookSource.fromJson(checked.updatedSourceJson);
     try {
-      await _apply(saved, job.original);
+      await _apply(saved, _source);
     } on AiRepairConflict catch (error) {
       _finish(step, error.message, failed: true);
       _fail(job, error.message);
       return null;
     } catch (error, stack) {
-      AppLog.e('存 AI 修好的書源失敗', error: error, stackTrace: stack);
+      AppLog.e('存 AI 修好的書源失敗（${error.runtimeType}）', stackTrace: stack);
       _finish(step, '存不進去', failed: true);
       _fail(job, '校驗通過了，但存不進去：$error');
       return null;
@@ -839,7 +870,7 @@ class AiRepairSession extends ChangeNotifier {
           started: _draftStart,
         );
       } catch (error) {
-        AppLog.w('AI 修書源的草稿變數沒寫回書源: $error');
+        AppLog.w('AI 修書源的草稿變數沒寫回書源（${error.runtimeType}）');
       }
     }
     _finish(step, checkText);
@@ -859,7 +890,7 @@ class AiRepairSession extends ChangeNotifier {
     job
       ..outcome = AiRepairOutcome.repaired
       ..repairedSource = saved
-      ..explanation = explanation.isEmpty ? null : explanation;
+      ..explanation = explanation.isEmpty ? null : _redact(job, explanation);
     _logOutcome('$result${note.isEmpty ? '' : '\nAI：$note'}');
     _notify();
     return null;
@@ -892,17 +923,31 @@ class AiRepairSession extends ChangeNotifier {
   /// 與 [_guard] 裡在背景 worker 截的）。
   Set<String> _secretSet(AiRepairJob job) => {
     ...job._secrets,
+    ..._noted,
     ...aiRepairLiveCookieSecrets({job.original.getKey(), ?job.repairedUrl}),
   };
+
+  /// 修復途中寫入或讀到的登入值與 Cookie（[watchSecrets]）：寫了又馬上刪掉
+  /// 的，重讀時已經看不到（[_refreshSecrets]）。
+  final Set<String> _noted = {};
+
+  Future<void> _noting(Future<void> Function() work) async {
+    final stop = watchSecrets(_noted);
+    try {
+      await work();
+    } finally {
+      stop();
+    }
+  }
 
   /// 重讀這個書源的秘密，併進已知的：修復途中規則可能寫了新的 Cookie、登入
   /// 標頭或書源變數，舊的也照樣遮（ADR 0054）。AI 服務的金鑰也算。
   Future<void> _refreshSecrets(AiRepairJob job) async {
     job._secrets = {
       ...job._secrets,
-      ...await _secretsOf(job.original),
+      ...await _secretsOf(_source),
       // 草稿試抓時規則存的變數在草稿那一份（[BaseSource.inDraftVariables]）。
-      ...await _inDraft(() => _secretsOf(job.original)),
+      ...await _inDraft(() => _secretsOf(_source)),
       if (service?.apiKey case final key? when key.length >= 6) key,
     };
   }
@@ -949,7 +994,11 @@ class AiRepairSession extends ChangeNotifier {
     String? detail,
     AiRepairStepKind kind = AiRepairStepKind.stage,
   }) {
-    final step = AiRepairStep(title, detail: detail, kind: kind);
+    final step = AiRepairStep(
+      _redact(job, title),
+      detail: detail == null ? null : _redact(job, detail),
+      kind: kind,
+    );
     job.steps.add(step);
     _notify();
     return step;
@@ -957,7 +1006,7 @@ class AiRepairSession extends ChangeNotifier {
 
   void _finish(AiRepairStep step, String? detail, {bool failed = false}) {
     step
-      ..detail = detail
+      ..detail = detail == null ? null : _redact(job, detail)
       ..state = failed ? AiRepairStepState.failed : AiRepairStepState.done;
     _notify();
   }
@@ -965,7 +1014,7 @@ class AiRepairSession extends ChangeNotifier {
   void _fail(AiRepairJob job, String explanation) {
     job
       ..outcome = AiRepairOutcome.failed
-      ..explanation = explanation;
+      ..explanation = _redact(job, explanation);
     _logOutcome('沒修好：$explanation');
     _notify();
   }
@@ -1011,10 +1060,15 @@ class AiRepairSession extends ChangeNotifier {
 
   /// 丟掉這次修復的草稿；丟不掉只記下來，不影響修復的結果。
   Future<void> _discardDraft() async {
+    // 等貼回時仍要遮，貼回、取消、暫停或完成後不再把登入值留在歷史工作裡。
+    _draftStart = const {};
+    _noted.clear();
+    job._secrets = const {};
+    _priorCheck = null;
     try {
       await BaseSource.discardDraftVariables(_draft);
     } catch (error) {
-      AppLog.w('AI 修書源的草稿變數沒丟掉: $error');
+      AppLog.w('AI 修書源的草稿變數沒丟掉（${error.runtimeType}）');
     }
   }
 

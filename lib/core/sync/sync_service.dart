@@ -8,6 +8,7 @@ import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:synchronized/synchronized.dart';
 
 import 'bookmark_sync.dart';
@@ -114,7 +115,7 @@ class PulledProgress {
     try {
       await _commit(applied);
     } catch (error, stackTrace) {
-      AppLog.e('記下同步紀錄失敗', error: error, stackTrace: stackTrace);
+      AppLog.e('記下同步紀錄失敗', error: loggableError(error), stackTrace: stackTrace);
     }
   }
 
@@ -703,7 +704,7 @@ class SyncService {
     try {
       await load();
     } catch (error, stackTrace) {
-      AppLog.e('讀同步設定失敗', error: error, stackTrace: stackTrace);
+      AppLog.e('讀同步設定失敗', error: loggableError(error), stackTrace: stackTrace);
       return;
     }
     _watchEdits();
@@ -801,7 +802,7 @@ class SyncService {
             if (error is SyncStoreException && error.wholeSpace) rethrow;
             AppLog.e(
               '同步 ${kind.name} 失敗',
-              error: error,
+              error: loggableError(error),
               stackTrace: stackTrace,
             );
             failure ??= error;
@@ -838,7 +839,7 @@ class SyncService {
         return const FullSyncDone();
       });
     } catch (error, stackTrace) {
-      AppLog.e('同步失敗', error: error, stackTrace: stackTrace);
+      AppLog.e('同步失敗', error: loggableError(error), stackTrace: stackTrace);
       return FullSyncFailed(_recordFailure(error, full));
     } finally {
       if (kindTimes.values.any((ms) => ms >= 500)) {
@@ -857,7 +858,11 @@ class SyncService {
     try {
       await _syncKind(store, progress);
     } catch (error, stackTrace) {
-      AppLog.e('優先同步閱讀進度失敗', error: error, stackTrace: stackTrace);
+      AppLog.e(
+        '優先同步閱讀進度失敗',
+        error: loggableError(error),
+        stackTrace: stackTrace,
+      );
     }
   }
 
@@ -1061,7 +1066,7 @@ class SyncService {
         },
       );
     } catch (error, stackTrace) {
-      AppLog.e('抓雲端進度失敗', error: error, stackTrace: stackTrace);
+      AppLog.e('抓雲端進度失敗', error: loggableError(error), stackTrace: stackTrace);
       return null;
     }
   }

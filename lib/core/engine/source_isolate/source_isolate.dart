@@ -28,6 +28,7 @@ import 'package:night_reader/core/network/cookie_store.dart';
 import 'package:night_reader/core/network/network_service.dart';
 import 'package:night_reader/core/network/concurrent_rate_limiter.dart';
 import 'package:night_reader/core/network/response_limits.dart';
+import 'package:night_reader/core/network/secret_text.dart';
 import 'package:night_reader/core/source/source_interaction.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/core/source/source_progress.dart';
@@ -892,6 +893,8 @@ final class SourceWorker {
       case _CookieWrite(:final domain, :final cookie):
         CookieStore().applyMirroredWrite(domain, cookie);
         _notifyWorkers(notice, except: from);
+      case _SecretsNoted(:final values):
+        noteSecrets(values);
     }
   }
 
@@ -1153,6 +1156,7 @@ Future<void> _initialize(_Initialize init, IsolateChannel channel) async {
       _tryNotify(channel, _CacheWrite(key, value, deadline));
   CookieStore.onMemoryWrite = (domain, cookie) =>
       _tryNotify(channel, _CookieWrite(domain, cookie));
+  onSecretsNoted = (values) => _tryNotify(channel, _SecretsNoted(values));
 
   AppStoragePaths.useRoots(init.storageRoots);
   if (init.interruptFlag case final address?) {
@@ -1203,20 +1207,25 @@ Future<Uint8List> _perform(
   required void Function(Object entry)? progress,
 }) async {
   final log = requestLog == null ? null : RequestLog.from(requestLog);
+  final secrets = log?.secrets ?? <String>{};
+  Set<String> noted() => secrets.difference(requestLog?.secrets ?? const {});
   // 停住的書源工作能不能連區域網路，網路 isolate 替它發的請求照樣
   // （ADR 0089）。
   final inPolicy = netPolicy == null
       ? task
       : () => SourceNetPolicy.run(netPolicy, task);
   try {
-    final value = await _runCancellable(
-      (_) => log == null ? inPolicy() : log.run(inPolicy),
-      cancelToken,
-      progress: progress,
+    final value = await collectSecrets(
+      secrets,
+      () => _runCancellable(
+        (_) => log == null ? inPolicy() : log.run(inPolicy),
+        cancelToken,
+        progress: progress,
+      ),
     );
-    return _Outcome.success(value, log);
+    return _Outcome.success(value, log, noted());
   } catch (error) {
-    return _Outcome.failure(error, log);
+    return _Outcome.failure(error, log, noted());
   }
 }
 
@@ -1467,6 +1476,14 @@ final class _CacheWrite {
   final String key;
   final Object? value;
   final int deadline;
+}
+
+/// 這個 isolate 剛寫入或讀到的登入值與 Cookie（[noteSecrets]），主 isolate 上
+/// 正在做的 AI 工作要遮。
+final class _SecretsNoted {
+  const _SecretsNoted(this.values);
+
+  final Set<String> values;
 }
 
 final class _CookieWrite {

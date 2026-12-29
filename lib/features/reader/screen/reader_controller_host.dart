@@ -259,6 +259,7 @@ class ReaderControllerHost {
   void _onTtsChanged() {
     final playing = tts?.isPlaying ?? false;
     if (playing && !_ttsWasPlaying) autoPage?.stop();
+    if (!playing && _ttsWasPlaying) traceRecorder.saveHeard();
     _ttsWasPlaying = playing;
     traceRecorder.wake();
     _onChanged();
@@ -307,6 +308,7 @@ class ReaderControllerHost {
       runtime: nextRuntime,
       followsReading: () => settings.ttsFollow,
       onSentenceFinished: traceRecorder.heard,
+      waitForHeard: () => readTrace.pendingWrites,
     )..addListener(_onTtsChanged);
     final nextAutoPage = ReaderAutoPageController(
       runtime: nextRuntime,

@@ -5,6 +5,7 @@ import 'dart:isolate';
 import 'package:archive/archive_io.dart';
 import 'package:synchronized/synchronized.dart';
 import 'package:night_reader/core/backup/chapter_backup.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/storage/bounded_zip_archive.dart';
 import 'package:path/path.dart' as p;
 import 'package:intl/intl.dart';
@@ -356,7 +357,9 @@ class BackupService {
             ? _legadoReadable(name, json)
             : json;
       } catch (err) {
-        AppLog.w('Backup: toJson failed for item in $name: $err');
+        AppLog.w(
+          'Backup: toJson failed for item in $name: ${loggableError(err)}',
+        );
         return e;
       }
     }).toList();

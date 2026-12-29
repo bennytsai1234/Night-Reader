@@ -1,4 +1,4 @@
-import 'package:drift/drift.dart';
+import 'package:drift/drift.dart' show DatabaseConnection;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
@@ -6,6 +6,7 @@ import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/cookie.dart';
 import 'package:night_reader/core/network/cookie_store.dart';
+import 'package:night_reader/core/network/secret_text.dart';
 
 /// 記憶體裡還沒有這個網站的 Cookie 時要問資料庫；等資料庫的時候別處可能剛
 /// 登入或清除，讀到的舊值不能蓋過去。
@@ -35,6 +36,17 @@ void main() {
 
   test('從資料庫讀出上次存的 Cookie', () async {
     expect(await store.getCookie(url), 'token=old');
+  });
+
+  test('同步只讀記憶體，也要記下每一個值，刪掉後不再讀得到', () async {
+    await store.setCookie(url, 'a=fake-first; b=fake-second==');
+    final values = <String>{};
+    await collectSecrets(values, () async {
+      expect(store.getMemoryCookie(url), contains('fake-second=='));
+      await store.removeCookie(url);
+      expect(store.getMemoryCookie(url), isNull);
+    });
+    expect(values, {'fake-first', 'fake-second=='});
   });
 
   test('讀到一半剛好登入：用新的，不變回舊的', () async {

@@ -215,6 +215,41 @@ void main() {
     expect(text, isNot(contains('又一段')));
   });
 
+  test(
+    'what an older version stored is read back without the written values',
+    () async {
+      File('${directory.path}/${CrashTrail.fileName}').writeAsStringSync(
+        'session 1000\n--- 最近的錯誤 ---\n'
+        '12:00:00 存不進去: Causing statement: UPDATE "a" SET "x" = ?, '
+        'parameters: 合成草稿 ← #0 save\n12:00:01 接著的錯誤\n',
+      );
+      await CrashTrail.start(directory);
+
+      final text = CrashTrail.previous!.text;
+      expect(text, contains('UPDATE "a"'));
+      expect(text, contains('12:00:01 接著的錯誤'));
+      expect(text, isNot(contains('合成草稿')));
+    },
+  );
+
+  test('written values with lines that look like headers are all dropped', () {
+    const stored =
+        '=== Error Info ===\n'
+        'Error: Causing statement: UPDATE "a" SET "x" = ?, parameters: 合成一\n'
+        '--- 合成分隔 ---\n'
+        '=== 合成標題 ===\n'
+        '合成二\n'
+        '\n=== StackTrace ===\n'
+        '#0 save\n'
+        '========================================';
+
+    final text = CrashTrail.withoutStoredValues(stored);
+
+    expect(text, isNot(contains('合成')));
+    expect(text, contains('#0 save'));
+    expect(text, endsWith('========================================'));
+  });
+
   test('the next start reads back when the last session began, in '
       'milliseconds', () async {
     await CrashTrail.start(directory);
