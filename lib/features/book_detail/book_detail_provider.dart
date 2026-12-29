@@ -317,7 +317,17 @@ class BookDetailProvider extends ChangeNotifier {
   /// 書單只有整頁網址且已由另一本書使用。只預覽點進來的書，不能把
   /// 另一筆的目錄、進度和檔案拿來用，也不能把這本的資料寫到另一筆。
   bool get sharedLink => _worldState == BookDetailWorldState.sharedLink;
-  static const _sharedLinkMessage = '書源沒有提供這本書的獨立連結，同一網址已存有另一本書。請回到搜尋結果改選其他書源。';
+  String get _sharedLinkMessage => switch (_sharedShelfBook) {
+    final book? =>
+      '書源沒有提供這本書的獨立連結，無法確認是不是書架上的'
+          '《${book.name}》（${book.author}）。',
+    null => '書源沒有提供這本書的獨立連結，同一網址已存有另一本書。請回到搜尋結果改選其他書源。',
+  };
+
+  /// 占用同一網址的那本在書架上：可能就是這本，只是讀者改過書名或作者，
+  /// 讓讀者自己打開它。
+  Book? get sharedShelfBook => sharedLink ? _sharedShelfBook : null;
+  Book? _sharedShelfBook;
   String? get loadErrorMessage =>
       _worldState == BookDetailWorldState.unavailable ? '書籍詳情載入失敗，請重試' : null;
   bool get isInBookshelf => _book.isInBookshelf;
@@ -423,10 +433,16 @@ class BookDetailProvider extends ChangeNotifier {
         );
     final entry = searchBook.book;
     _searchCard = entry is SearchBook ? entry : null;
-    _listLink =
-        entry is SearchBook &&
-        BookListEntry.missing(searchResultOriginal(entry));
+    final original = entry is SearchBook ? searchResultOriginal(entry) : null;
+    _listLink = original != null && BookListEntry.missing(original);
     _book = entry is Book ? entry : _bookFromSearch(entry as SearchBook);
+    if (_listLink) {
+      // 沒有獨立連結時只能靠書名與作者認書：照這個書源自己寫的，別的書源
+      // 補的作者這次有、下次沒有，會把同一本認成兩本。
+      _book
+        ..name = original!.name
+        ..author = original.author ?? '未知';
+    }
     if (entry is SearchBook && cover != null) {
       if (CoverFetcher.isNetworkCover(cover.url)) {
         _searchCover = cover;
@@ -644,6 +660,7 @@ class BookDetailProvider extends ChangeNotifier {
           : await _storedOrAdded();
       if (existing != null) {
         if (_listLink && !_sameSelection(existing)) {
+          _sharedShelfBook = existing.isInBookshelf ? existing : null;
           _worldState = BookDetailWorldState.sharedLink;
           return;
         }
@@ -1851,14 +1868,7 @@ class BookDetailProvider extends ChangeNotifier {
         _book.isInBookshelf ||
         _hasCustomCover ||
         _book.origin != card.origin ||
-        _book.bookUrl != card.bookUrl ||
-        !isSameBook(
-          _book.name,
-          _book.author,
-          card.name,
-          card.author ?? '未知',
-          checkAuthor: true,
-        )) {
+        _book.bookUrl != card.bookUrl) {
       return;
     }
     final edit = _coverEdit;
@@ -1870,12 +1880,19 @@ class BookDetailProvider extends ChangeNotifier {
         (book.customCoverUrl ?? '').isNotEmpty &&
         book.customCoverLocalPath != null &&
         book.displayCover == cover &&
-        isSameBook(
-          book.name,
-          book.author,
-          _book.name,
-          _book.author,
-          checkAuthor: true,
+        [
+          (name: _book.name, author: _book.author),
+          // 原來那筆或這張卡的作者可能由別的書源補上，或根本沒有。
+          (name: card.name, author: card.author ?? '未知'),
+          (name: owner.name, author: owner.author ?? '未知'),
+        ].any(
+          (known) => isSameBook(
+            book.name,
+            book.author,
+            known.name,
+            known.author,
+            checkAuthor: true,
+          ),
         );
     try {
       final original = await _bookDao.getByUrl(owner.bookUrl);

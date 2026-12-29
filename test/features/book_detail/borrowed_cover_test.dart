@@ -287,6 +287,125 @@ void main() {
     });
   }
 
+  group('書源沒給獨立連結，架上的書再從搜尋點開', () {
+    BookListEntry shared(String? author) => BookListEntry.restored(
+      SearchBook(
+        bookUrl: _bookUrl,
+        name: '試讀',
+        author: author,
+        origin: _a,
+        originName: _a,
+        latestChapterTitle: '第9章',
+        coverUrl: _own.url,
+      ),
+      missingLink: true,
+    );
+    final named = SearchBook(
+      bookUrl: '$_b/book',
+      name: '試讀',
+      author: '甲',
+      origin: _b,
+      originName: _b,
+    );
+
+    Future<void> shelve(SearchBook card) async {
+      final provider = await open(openedCard: card, cover: _own);
+      expect((await provider.setInBookshelf(true)).success, isTrue);
+      await storedFile();
+      close(provider);
+    }
+
+    for (final namedFirst in [true, false]) {
+      test('別的書源補的作者${namedFirst ? '這次沒回來' : '後來才回來'}，仍是架上那本', () async {
+        var withNamed = namedFirst;
+        final search = await runSearch(
+          (origin, _) => switch (origin) {
+            _a => [shared(null)],
+            _b when withNamed => [named],
+            _ => [],
+          },
+        );
+        expect(search.results.single.author, namedFirst ? '甲' : isNull);
+        await shelve(search.results.single);
+
+        withNamed = !namedFirst;
+        await search.search('試讀');
+        expect(search.results.single.author, namedFirst ? isNull : '甲');
+        final again = await open(openedCard: search.results.single);
+
+        expect(again.isInBookshelf, isTrue);
+        expect(again.allChapters, hasLength(3));
+      });
+    }
+
+    test('讀者改過作者就認不出，但指得出架上那本', () async {
+      final search = await runSearch(
+        (origin, _) => origin == _a ? [shared('甲')] : [],
+      );
+      final card = search.results.single;
+      await shelve(card);
+      final edited = await open(openedCard: card);
+      edited.beginInfoEdit();
+      expect(
+        (await edited.updateBookInfo('試讀', '甲（訂正）', '', '')).success,
+        isTrue,
+      );
+      close(edited);
+
+      final again = await open(openedCard: card, preview: true);
+
+      expect(again.sharedShelfBook?.author, '甲（訂正）');
+      expect(again.sourceIssueMessage, contains('《試讀》（甲（訂正））'));
+      expect((await stored()).author, '甲（訂正）');
+    });
+
+    test('代表書換成沒寫作者的這筆，同一張卡手選的圖仍沿用', () async {
+      final search = await runSearch(
+        (origin, page) => switch ((origin, page)) {
+          (_b, 1) => [named],
+          (_a, 1) => [
+            SearchBook(
+              bookUrl: '$_a/other',
+              name: '試讀續篇',
+              author: '乙',
+              origin: _a,
+              originName: _a,
+            ),
+          ],
+          (_a, 2) => [shared(null)],
+          _ => [],
+        },
+      );
+      SearchBook current() => search.results.singleWhere((b) => b.name == '試讀');
+      final first = current();
+      search.rememberOpenedCard(first, shown: null);
+      final opened = await open(openedCard: first);
+      expect(
+        (await opened.updateCover(
+          _other.url,
+          origin: _other.origin,
+          displayed: bytesOf[_other],
+        )).success,
+        isTrue,
+      );
+      await pumpEventQueue();
+      final chosen = opened.cover!;
+      close(opened);
+
+      await search.loadMorePages();
+      final next = current();
+      expect(next.origin, _a);
+      search.rememberOpenedCard(next, shown: chosen);
+      final book = (await open(openedCard: next, cover: chosen)).book;
+
+      expect(book.author, '未知');
+      expect(
+        await File(book.customCoverLocalPath!).readAsBytes(),
+        bytesOf[_other],
+      );
+    });
+  });
+
   test('接著搜換了代表書源，手選圖存成自己的副本，上架、重開與恢復預設都可用', () async {
     SearchBook row(String origin, int chapter, CoverRef cover) => SearchBook(
       bookUrl: '$origin/book',

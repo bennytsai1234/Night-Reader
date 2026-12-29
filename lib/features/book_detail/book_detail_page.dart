@@ -565,11 +565,12 @@ class _BookDetailPageState extends State<BookDetailPage>
   Widget _buildSourceIssueSliver(BuildContext context) {
     return Selector<
       BookDetailProvider,
-      ({String? message, bool loginRequired})
+      ({String? message, bool loginRequired, Book? shelfBook})
     >(
       selector: (_, provider) => (
         message: provider.sourceIssueMessage,
         loginRequired: provider.loginRequired,
+        shelfBook: provider.sharedShelfBook,
       ),
       builder: (context, issue, _) {
         final message = issue.message ?? '';
@@ -581,8 +582,24 @@ class _BookDetailPageState extends State<BookDetailPage>
           sliver: SliverToBoxAdapter(
             child: BookSourceIssue(
               message: message,
-              loginRequired: issue.loginRequired,
-              onLogin: () => unawaited(_login(context)),
+              action: switch (issue) {
+                (shelfBook: final book?, message: _, loginRequired: _) => (
+                  label: '打開',
+                  // 換掉這頁：那本打開後，返回要回到搜尋結果。
+                  onTap: () => unawaited(
+                    Navigator.of(context).pushReplacement(
+                      MaterialPageRoute<void>(
+                        builder: (_) => BookDetailPage(book: book),
+                      ),
+                    ),
+                  ),
+                ),
+                (loginRequired: true, message: _, shelfBook: _) => (
+                  label: '登入',
+                  onTap: () => unawaited(_login(context)),
+                ),
+                _ => null,
+              },
             ),
           ),
         );
