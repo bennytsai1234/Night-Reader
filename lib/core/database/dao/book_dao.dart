@@ -114,15 +114,66 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
 
   Future<List<Book>> getAll() => select(books).get();
 
-  Future<List<Book>> getInBookshelf() {
-    return (select(books)
-          ..where((t) => t.isInBookshelf.equals(true))
-          ..orderBy([
-            (t) => OrderingTerm(
-              expression: t.durChapterTime,
-              mode: OrderingMode.desc,
-            ),
-          ]))
+  static const _revision = CustomExpression<int>(
+    '(SELECT revision FROM temp.book_revisions WHERE url = books."bookUrl")',
+  );
+
+  /// 版本跟書一起讀，避免刪掉同址重加後才查，會把舊書當作新書。
+  Selectable<Book> _withRevision(
+    SimpleSelectStatement<$BooksTable, Book> query,
+  ) {
+    if (!appDatabase.hasBookRevisions) return query;
+    return query
+        .addColumns([_revision])
+        .map(
+          (row) =>
+              row.readTable(books)..shelfRevision = row.read(_revision) ?? 0,
+        );
+  }
+
+  Future<List<Book>> getInBookshelf() => _withRevision(
+    select(books)
+      ..where((t) => t.isInBookshelf.equals(true))
+      ..orderBy([(t) => OrderingTerm.desc(t.durChapterTime)]),
+  ).get();
+
+  /// 放手時僅重讀身分、排序與篩選依據，書的簡介、閱讀設定等不必隨排序搬動。
+  Future<List<Book>> getShelfOrder() {
+    if (!appDatabase.hasBookRevisions) return getInBookshelf();
+    final query = selectOnly(books)
+      ..addColumns([
+        books.bookUrl,
+        _revision,
+        books.origin,
+        books.type,
+        books.group,
+        books.order,
+        books.name,
+        books.author,
+        books.durChapterTime,
+        books.syncTime,
+        books.latestChapterTime,
+        books.lastCheckTime,
+      ])
+      ..where(books.isInBookshelf.equals(true))
+      ..orderBy([OrderingTerm.desc(books.durChapterTime)]);
+    return query
+        .map(
+          (row) => Book(
+            bookUrl: row.read(books.bookUrl)!,
+            origin: row.read(books.origin) ?? '',
+            type: row.read(books.type)!,
+            group: row.read(books.group)!,
+            order: row.read(books.order)!,
+            name: row.read(books.name)!,
+            author: row.read(books.author) ?? '',
+            durChapterTime: row.read(books.durChapterTime)!,
+            syncTime: row.read(books.syncTime)!,
+            latestChapterTime: row.read(books.latestChapterTime)!,
+            lastCheckTime: row.read(books.lastCheckTime)!,
+            isInBookshelf: true,
+          )..shelfRevision = row.read(_revision) ?? 0,
+        )
         .get();
   }
 
@@ -138,9 +189,8 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
   }
 
   Future<Book?> getByUrl(String url) {
-    return (select(
-      books,
-    )..where((t) => t.bookUrl.equals(url))).getSingleOrNull();
+    return _withRevision(select(books)..where((t) => t.bookUrl.equals(url)))
+        .getSingleOrNull();
   }
 
   /// 書源是 [origin] 的書（書架上的與還沒加入的都算）。
@@ -357,30 +407,20 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
         return book;
       });
 
-  /// 書架的自訂排序：每本書（網址）寫上它的順序，只改這一欄。先讀出現在的
-  /// 順序，只寫真的變了的那幾本，一批送出：把一本往前挪一格時不必把整個
-  /// 書架各改寫一次。
-  Future<void> updateOrders(Map<String, int> orders) {
-    return transaction(() async {
-      final query = selectOnly(books)..addColumns([books.bookUrl, books.order]);
-      final changed = <String, int>{};
-      for (final row in await query.get()) {
-        final url = row.read(books.bookUrl)!;
-        final order = orders[url];
-        if (order != null && order != row.read(books.order)) {
-          changed[url] = order;
-        }
+  /// 只寫還在架上、序號有變的書。呼叫端在同一筆交易內按最新順序算出差異。
+  Future<void> updateOrders(Map<String, int> orders) async {
+    if (orders.isEmpty) return;
+    await batch((batch) {
+      for (final MapEntry(key: url, value: order) in orders.entries) {
+        batch.update(
+          books,
+          BooksCompanion(order: Value(order)),
+          where: (t) =>
+              t.bookUrl.equals(url) &
+              t.isInBookshelf.equals(true) &
+              t.order.equals(order).not(),
+        );
       }
-      if (changed.isEmpty) return;
-      await batch((batch) {
-        for (final MapEntry(key: bookUrl, value: order) in changed.entries) {
-          batch.update(
-            books,
-            BooksCompanion(order: Value(order)),
-            where: (t) => t.bookUrl.equals(bookUrl),
-          );
-        }
-      });
     });
   }
 

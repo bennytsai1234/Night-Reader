@@ -149,7 +149,7 @@ typedef _ShelfHeaderState = ({int shownCount});
 /// 書架主體看起來會變的狀態：書卡內容由書卡自己聽（[bookListenable]），
 /// 這裡只管畫哪幾本、用哪種版面與排序，以及骨架、錯誤與空書架的說明。
 typedef _ShelfBodyState = ({
-  List<String> shownUrls,
+  List<Object> shownIds,
   bool hasBooks,
   bool isLoading,
   bool isGridView,
@@ -348,9 +348,10 @@ class _BookshelfPageState extends State<BookshelfPage>
                   // 書（[bookListenable]），這裡只跟著畫哪幾本與版面變。
                   child: Selector<BookshelfProvider, _ShelfBodyState>(
                     selector: (_, provider) => (
-                      shownUrls: [
-                        for (final book in provider.shownBooks) book.bookUrl,
-                      ],
+                      // 同網址換書時也要放掉舊拖動，重新綁定新書卡。
+                      shownIds: provider.shownBooks
+                          .map(provider.bookDragId)
+                          .toList(),
                       hasBooks: provider.books.isNotEmpty,
                       isLoading: provider.isLoading,
                       isGridView: provider.isGridView,
@@ -362,7 +363,7 @@ class _BookshelfPageState extends State<BookshelfPage>
                       kindFilter: provider.activeKindFilter,
                     ),
                     shouldRebuild: (before, after) =>
-                        !listEquals(before.shownUrls, after.shownUrls) ||
+                        !listEquals(before.shownIds, after.shownIds) ||
                         !listEquals(
                           before.lastShelfTitles,
                           after.lastShelfTitles,
@@ -1217,9 +1218,9 @@ class _BookshelfPageState extends State<BookshelfPage>
     List<Book> books, {
     required DragReorderLook look,
     DragReorderGrid? grid,
-    required Widget Function(List<String> ids) builder,
+    required Widget Function(List<Object> ids) builder,
   }) {
-    final ids = [for (final book in books) book.bookUrl];
+    final ids = books.map(provider.bookDragId).toList();
     return DragReorder(
       ids: ids,
       holdToDrag: !_isMultiSelect,
@@ -1239,7 +1240,14 @@ class _BookshelfPageState extends State<BookshelfPage>
     // 順序，不再播換位動畫。
     final moved = provider.moveBook(move);
     _motion.accept([for (final book in provider.shownBooks) book.bookUrl]);
-    if (becomesCustom) {
+    try {
+      await moved;
+      if (!mounted ||
+          !becomesCustom ||
+          provider.sortMode != BookshelfSortMode.custom ||
+          provider.arrangement.moves != before.moves + 1) {
+        return;
+      }
       notices.show(
         '已改成自訂排序',
         action: (
@@ -1247,9 +1255,6 @@ class _BookshelfPageState extends State<BookshelfPage>
           onPressed: () => unawaited(_restoreShelf(provider, before)),
         ),
       );
-    }
-    try {
-      await moved;
     } catch (e) {
       notices.show(failureMessage('調整順序', e));
     }
@@ -1314,7 +1319,7 @@ class _BookshelfPageState extends State<BookshelfPage>
     // 建一塊時（[CoverReveal.paced]）建清單那一格每一列只建佔位，跟書卡一起
     // 輪到時才建。
     return CoverRevealSlot(
-      key: ValueKey(shown.bookUrl),
+      key: ValueKey(provider.bookDragId(shown)),
       placeholder: SizedBox(
         height:
             BookshelfListCard.coverHeight +
@@ -1331,7 +1336,7 @@ class _BookshelfPageState extends State<BookshelfPage>
     Widget card, {
     required bool grid,
   }) => DragReorderItem(
-    id: shown.bookUrl,
+    id: provider.bookDragId(shown),
     onHold: (rect) => _showBookMenu(
       provider,
       provider.current(shown),
@@ -1427,7 +1432,7 @@ class _BookshelfPageState extends State<BookshelfPage>
     // 建一塊時（[CoverReveal.paced]）建清單那一格每一格只建佔位，跟書卡一
     // 起輪到時才建。
     return CoverRevealSlot(
-      key: ValueKey(shown.bookUrl),
+      key: ValueKey(provider.bookDragId(shown)),
       child: _draggableBook(provider, shown, card, grid: true),
     );
   }

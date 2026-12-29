@@ -90,7 +90,8 @@ class BookshelfProvider extends BookshelfProviderBase
     }
     if (started != _fullLoads || _deferBackground()) return;
     final at = books.indexWhere((book) => book.bookUrl == url);
-    if (at < 0 ||
+    if (orderPending ||
+        at < 0 ||
         at >= _positions.length ||
         stored == null ||
         !stored.isInBookshelf ||
@@ -109,6 +110,8 @@ class BookshelfProvider extends BookshelfProviderBase
 
   Record _positionOf(Book book) => (
     book.bookUrl,
+    book.origin,
+    book.shelfRevision,
     book.bookKind,
     book.group,
     book.durChapterTime,
@@ -256,7 +259,11 @@ class BookshelfProvider extends BookshelfProviderBase
   static bool _sameOrder(List<Book> a, List<Book> b) {
     if (a.length != b.length) return false;
     for (var i = 0; i < a.length; i++) {
-      if (a[i].bookUrl != b[i].bookUrl) return false;
+      if (a[i].origin != b[i].origin ||
+          a[i].shelfRevision != b[i].shelfRevision ||
+          a[i].bookUrl != b[i].bookUrl) {
+        return false;
+      }
       if (a[i].bookKind != b[i].bookKind) return false;
       if (a[i].group != b[i].group) return false;
     }
@@ -264,8 +271,8 @@ class BookshelfProvider extends BookshelfProviderBase
   }
 
   @override
-  List<Book> sortedBooks(List<Book> shelf) {
-    int compare(Book a, Book b) => switch (sortMode) {
+  List<Book> sortedBooks(List<Book> shelf, {BookshelfSortMode? mode}) {
+    int compare(Book a, Book b) => switch (mode ?? sortMode) {
       BookshelfSortMode.custom => a.order.compareTo(b.order),
       BookshelfSortMode.recentRead => b.durChapterTime.compareTo(
         a.durChapterTime,
