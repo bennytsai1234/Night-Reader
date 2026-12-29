@@ -203,4 +203,103 @@ void main() {
       expect(playback.playing, isTrue);
     });
   });
+
+  group('網址放到過期', () {
+    test('暫停三小時後再播，伺服器不再給資料：重新要網址，從停下的地方接著播', () async {
+      await listening();
+      const stopped = Duration(minutes: 4);
+      engine.advance(stopped);
+      await player.pause();
+      clock = clock.add(const Duration(hours: 3));
+      final asked = source.resolved.where((url) => url.endsWith('ep0')).length;
+
+      // 真的引擎倒退時就向伺服器要資料：出錯了，那一次倒退也不會完成。
+      engine.seekGate = Completer<void>();
+      unawaited(player.play());
+      await pumpEventQueue();
+      expect(engine.playing, isFalse);
+      engine.fail(StateError('Source error'));
+      await opened(2);
+      await waitUntil(() => player.playing, '重開後接著播');
+      await pumpEventQueue();
+
+      expect(player.error, isNull);
+      expect(
+        source.resolved.where((url) => url.endsWith('ep0')),
+        hasLength(asked + 1),
+      );
+      // 停久了倒退 10 秒，和按播放重載時一樣。
+      expect(engine.opened.last.$2, stopped - AudiobookPlayer.skipStep);
+      expect(
+        (await BookDao(db).getByUrl(book.bookUrl))!.charOffset,
+        stopped.inMilliseconds,
+      );
+    });
+
+    test('重新要來的網址照樣播不了：停下、寫原因，不一直重試', () async {
+      await listening();
+      clock = clock.add(const Duration(hours: 1));
+      engine.fail(StateError('Source error'));
+      await opened(2);
+      await waitUntil(() => player.playing, '重開');
+      engine.fail(StateError('Source error'));
+      await pumpEventQueue();
+
+      expect(player.phase, AudiobookPhase.failed);
+      expect(engine.opened, hasLength(2));
+    });
+
+    test('剛要來的網址播不了：照舊停下，不自動重試', () async {
+      await listening();
+      engine.fail(StateError('Source error'));
+      await pumpEventQueue();
+      expect(player.phase, AudiobookPhase.failed);
+      expect(engine.opened, hasLength(1));
+    });
+
+    test('暫停中才出錯：不自己打書源，按播放才重載', () async {
+      await listening();
+      await player.pause();
+      clock = clock.add(const Duration(hours: 1));
+      engine.fail(StateError('Source error'));
+      await pumpEventQueue();
+      expect(player.phase, AudiobookPhase.failed);
+      expect(engine.opened, hasLength(1));
+    });
+
+    test('拔掉耳機停下後才出錯：不自己又播起來', () async {
+      await listening();
+      clock = clock.add(const Duration(hours: 1));
+      await engine.pause();
+      engine.fail(StateError('Source error'));
+      await pumpEventQueue();
+      expect(player.phase, AudiobookPhase.failed);
+      expect(engine.playing, isFalse);
+      expect(engine.opened, hasLength(1));
+    });
+
+    test('一集很長、播到一半網址過期：不停下，從那裡接著播', () async {
+      await listening();
+      clock = clock.add(const Duration(minutes: 40));
+      engine.advance(const Duration(minutes: 40));
+      playback.states.clear();
+      engine.fail(StateError('Source error'));
+      await opened(2);
+      await waitUntil(() => player.playing, '重開後接著播');
+      await pumpEventQueue();
+      expect(engine.opened.last.$2, const Duration(minutes: 40));
+      expect(playback.states, [true]);
+    });
+
+    test('重新要網址時手機沒有網路：停下，連上後照原本的意思接著播', () async {
+      await listening();
+      clock = clock.add(const Duration(hours: 1));
+      source.failing.add('https://audio.test/ep0');
+      engine.fail(StateError('Source error'));
+      await waitUntil(() => player.phase == AudiobookPhase.failed, '停下');
+      source.failing.clear();
+      await player.retryFailed(resume: true);
+      expect(player.playing, isTrue);
+    });
+  });
 }
