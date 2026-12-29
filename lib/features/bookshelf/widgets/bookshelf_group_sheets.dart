@@ -58,7 +58,7 @@ class _ShelfGroupsSheet extends StatelessWidget {
       listenable: provider,
       builder: (context, _) {
         return DragReorder(
-          ids: [for (final group in provider.groups) group.groupId],
+          ids: provider.groups.map(provider.groupDragId).toList(),
           onReorder: (move) =>
               _reorderGroups(context, () => provider.reorderGroup(move)),
           look: const DragReorderLook.section(
@@ -72,8 +72,8 @@ class _ShelfGroupsSheet extends StatelessWidget {
                 children: [
                   for (final (index, group) in provider.groups.indexed)
                     DragReorderItem(
-                      key: ValueKey(group.groupId),
-                      id: group.groupId,
+                      key: ValueKey(provider.groupDragId(group)),
+                      id: provider.groupDragId(group),
                       onHold: (rect) =>
                           _showGroupMenu(context, rect, provider, group, index),
                       child: _ShelfGroupRow(

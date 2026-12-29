@@ -117,6 +117,9 @@ class AppDatabase extends _$AppDatabase {
   /// （`PRAGMA optimize`），停住的書源 isolate 手上有交易時那會等到逾時。
   bool _separateConnection = false;
 
+  /// 網路工作另開的連線沒有主連線用來防止寫回舊書的暫存表。
+  bool get hasBookRevisions => !_separateConnection;
+
   /// 執行查詢的 drift isolate。主 isolate 與書源 isolate 都連到它；兩邊各自
   /// 開連線的話，一邊的寫入不會更新另一邊的 `watch()`（drift 文件 Isolates）。
   static Future<DriftIsolate> get sharedIsolate => _sharedIsolate.future;

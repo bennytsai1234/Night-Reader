@@ -115,13 +115,14 @@ final class TextGeometry {
   /// 與選字反白在捲動時每幀都要畫，所以文件索引與這段文字都沒變時沿用
   /// 上次的結果；有 block 還沒排好時不記，下次再算。
   List<LineBox> lineBoxes(int chapterIndex, int start, int end) =>
-      lineBoxesChecked(chapterIndex, start, end).boxes;
+      _fromViewportLeft(columnLineBoxes(chapterIndex, start, end).boxes);
 
-  /// 同 [lineBoxes]，另外回傳範圍內的 block 是不是都排好了（沒排好的那幾
-  /// 塊沒有框）；要把結果記下來的呼叫端只在排齊時記。[fill] 時回傳
-  /// 底色的框：上下以字墨為中心，左右往有空白的地方外擴、不碰到隔壁的字
-  /// （[MarkEdges]）。
-  ({List<LineBox> boxes, bool complete}) lineBoxesChecked(
+  /// 同 [lineBoxes]，但 x 從正文欄左緣起算，要記下來的用這個：正文欄左右
+  /// 移（固定每行字數時轉向）不重排，畫的時候再加當下的左邊距。另外回傳
+  /// 範圍內的 block 是不是都排好了（沒排好的那幾塊沒有框），只在排齊時記。
+  /// [fill] 時回傳底色的框：上下以字墨為中心，左右往有空白的地方外擴、不
+  /// 碰到隔壁的字（[MarkEdges]）。
+  ({List<LineBox> boxes, bool complete}) columnLineBoxes(
     int chapterIndex,
     int start,
     int end, {
@@ -177,8 +178,19 @@ final class TextGeometry {
   /// [start, end) 落在文件座標 [top, bottom) 之間的字形範圍，每條視覺行
   /// 一個框，只含這段高度裡的行；不記結果。選取跨好幾屏時只畫看得到的
   /// 那一段：畫面外的段落排版可能已經丟掉，照 [lineBoxes] 算出的頭尾不一
-  /// 定是真的頭尾。[fill] 同 [lineBoxesChecked]。
+  /// 定是真的頭尾。
   List<LineBox> lineBoxesWithin(
+    int chapterIndex,
+    int start,
+    int end, {
+    required double top,
+    required double bottom,
+  }) => _fromViewportLeft(
+    columnLineBoxesWithin(chapterIndex, start, end, top: top, bottom: bottom),
+  );
+
+  /// 同 [lineBoxesWithin]，x 與 [fill] 同 [columnLineBoxes]。
+  List<LineBox> columnLineBoxesWithin(
     int chapterIndex,
     int start,
     int end, {
@@ -203,8 +215,21 @@ final class TextGeometry {
     return result;
   }
 
-  /// 把 [block] 裡屬於 [range] 的字形框加到 [result]（文件座標）；那一塊
-  /// 還沒進文件索引或還沒排好時回傳 false。
+  List<LineBox> _fromViewportLeft(List<LineBox> boxes) {
+    final left = _layoutSpec().textPaddingLeft;
+    return [
+      for (final box in boxes)
+        LineBox(
+          left: left + box.left,
+          top: box.top,
+          right: left + box.right,
+          bottom: box.bottom,
+        ),
+    ];
+  }
+
+  /// 把 [block] 裡屬於 [range] 的字形框加到 [result]（文件座標，x 從正文欄
+  /// 左緣起算）；那一塊還沒進文件索引或還沒排好時回傳 false。
   bool _addBlockBoxes(
     List<LineBox> result,
     ChapterBlocks blocks,
@@ -217,14 +242,13 @@ final class TextGeometry {
         ? null
         : _blockLocalBoxesForRange(blocks, block, range, fill: fill);
     if (top == null || boxes == null) return false;
-    final paintLeft = _layoutSpec().textPaddingLeft;
     for (final box in boxes) {
       addLine(
         result,
         LineBox(
-          left: paintLeft + box.left,
+          left: box.left,
           top: top + box.top,
-          right: paintLeft + box.right,
+          right: box.right,
           bottom: top + box.bottom,
         ),
       );

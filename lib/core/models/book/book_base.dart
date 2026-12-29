@@ -48,6 +48,8 @@ class BookBase {
   String? fileFingerprint;
 
   // --- Transient Properties (Not persisted, Android parity) ---
+  /// 讀書架時的版本，拖動放手時辨別同址重加的另一本。只在這次執行有效。
+  int shelfRevision = 0;
   String? infoHtml; // 緩存的書籍詳情 HTML
   String? tocHtml; // 緩存的目錄 HTML
 

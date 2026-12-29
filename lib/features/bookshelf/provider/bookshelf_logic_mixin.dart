@@ -31,14 +31,17 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
     UnifiedCovers.enabled.value =
         prefs.getBool(_unifiedCoversKey) ?? UnifiedCovers.defaultEnabled;
     ShelfLook.readMergedList(prefs);
+    sortMode = _savedSort(prefs);
+    _readShelfSkeleton(prefs.getString(_skeletonKey));
+  }
+
+  BookshelfSortMode _savedSort(SharedPreferences prefs) {
     final savedSort = prefs.getInt(PreferKey.bookshelfSort);
-    sortMode =
-        savedSort != null &&
+    return savedSort != null &&
             savedSort >= 0 &&
             savedSort < BookshelfSortMode.values.length
         ? BookshelfSortMode.values[savedSort]
         : BookshelfProviderBase.defaultSortMode;
-    _readShelfSkeleton(prefs.getString(_skeletonKey));
   }
 
   /// 上次書架讀完時的樣子：本數與前面幾本的書名、作者，JSON
@@ -250,35 +253,68 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
     notifyListeners();
   }
 
-  /// 分組往上或往下移一格（[delta] 是 -1 或 1）。
+  /// 分組位元可重用。從拿起到寫入都認當時的同步身分。
+  Object groupDragId(BookGroup group) => (group.groupId, group.syncId);
+
+  /// 選單的上移、下移和直接拖動一樣，以鄰居定位。
   Future<void> moveGroup(BookGroup group, int delta) async {
-    final index = groups.indexWhere((item) => item.groupId == group.groupId);
+    final id = groupDragId(group);
+    final index = groups.indexWhere((item) => groupDragId(item) == id);
     final target = index + delta;
     if (index < 0 || target < 0 || target >= groups.length) return;
-    final reordered = [...groups];
-    reordered.insert(target, reordered.removeAt(index));
-    await _arrangeGroups(reordered);
+    final ids = groups.map(groupDragId).toList();
+    ids.insert(target, ids.removeAt(index));
+    await reorderGroup(
+      ReorderMove(
+        id,
+        next: ids.elementAtOrNull(target + 1),
+        previous: target > 0 ? ids[target - 1] : null,
+      ),
+    );
   }
 
-  /// 拖動一個分組，把整份順序寫回去。第一個 await 之前就換好 [groups]。
-  Future<void> reorderGroup(ReorderMove move) =>
-      _arrangeGroups(move.applyTo(groups, (group) => group.groupId));
+  Map<Object, int>? _pendingGroups;
 
-  Future<void> _arrangeGroups(List<BookGroup> arranged) async {
+  @protected
+  void applyGroupOrder(List<BookGroup> items) {
+    final pending = _pendingGroups;
+    if (pending == null || items.isEmpty) return;
+    for (final item in items) {
+      item.order = pending[groupDragId(item)] ?? item.order;
+    }
+    items.sort((a, b) => a.order.compareTo(b.order));
+  }
+
+  Future<void> reorderGroup(ReorderMove move) async {
     final dao = groupDao;
     if (dao == null) return;
-    // 記憶體裡的順序也跟著換，不然下次整頁重畫還照舊的 order 排。
-    for (final (index, group) in arranged.indexed) {
-      group.order = index;
-    }
-    groups = arranged;
+    final identified = _identifyMove(
+      move,
+      groups,
+      (g) => g.groupId,
+      groupDragId,
+    );
+    groups = identified.applyTo(groups, groupDragId);
+    final pending = _pendingGroups = {
+      for (final (index, group) in groups.indexed) groupDragId(group): index,
+    };
+    applyGroupOrder(groups);
     notifyListeners();
-    try {
-      await dao.updateOrder(arranged);
-    } finally {
-      // 寫好之前已經開始的書架重讀會帶回舊的順序；沒寫成也照資料庫的排。
-      await loadBooks();
-    }
+    await _saveInOrder(() async {
+      try {
+        await dao.transaction(() async {
+          final latest = await readGroups();
+          final valid = _checkedMove(identified, latest.map(groupDragId));
+          if (valid == null) return;
+          await dao.updateOrder(valid.applyTo(latest, groupDragId));
+        });
+      } finally {
+        if (identical(_pendingGroups, pending)) {
+          _pendingGroups = null;
+          await loadBooks();
+        }
+      }
+    });
   }
 
   /// [groupIds] 裡現在還在的分組合成的位元。選分組的途中同步可能刪掉其中
@@ -342,81 +378,182 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
     notifyListeners();
   }
 
-  /// 剛排好、還沒寫進資料庫的順序。這時重讀書架，讀回來的書還帶著舊的順
-  /// 序，照這份排（[applyUnsavedOrder]），畫面不會跳回去。
-  Map<String, int>? _unsavedOrder;
+  /// 同址刪掉重加也要放掉舊拖動。畫面交來版本，直接按網址移動時取當下那一本。
+  Object bookDragId(Book book) =>
+      (book.bookUrl, book.origin, book.shelfRevision);
+
+  /// 剛放手、還沒寫進資料庫的順序。寫入途中重讀書架，仍照這次放手的順序畫。
+  Map<Object, int>? _unsavedOrder;
+
+  @protected
+  bool get orderPending => _unsavedOrder != null;
 
   @protected
   void applyUnsavedOrder(List<Book> shelf) {
     final orders = _unsavedOrder;
     if (orders == null) return;
     for (final book in shelf) {
-      if (orders[book.bookUrl] case final order?) book.order = order;
+      if (orders[bookDragId(book)] case final order?) book.order = order;
     }
   }
 
-  /// 書架現在怎麼排：排序方式，以及每本書存著的自訂順序。拖動前記下來，要
-  /// 復原時交給 [restoreArrangement]。
-  ShelfArrangement get arrangement => (
-    sortMode: sortMode,
-    orders: {for (final book in books) book.bookUrl: book.order},
-  );
+  /// 連續放手或馬上復原，依操作先後各自讀取上次真正存好的結果。
+  Future<void> _savingOrder = Future.value();
 
-  /// 拖動一本書：以畫面上整個書架的順序為底存成自訂順序，不是自訂排序的
-  /// 一併改成自訂。畫面上只有一部分的書（分組、篩選）時，其他書留在原位。
-  /// 第一個 await 之前就換好 [books]。
-  Future<void> moveBook(ReorderMove move) => _arrange((
-    sortMode: BookshelfSortMode.custom,
-    orders: {
-      for (final (index, book)
-          in move.applyTo(books, (book) => book.bookUrl).indexed)
-        book.bookUrl: index,
-    },
-  ));
+  Future<void> _saveInOrder(Future<void> Function() write) {
+    final task = _savingOrder.then((_) => write());
+    // 失敗由呼叫端顯示，後面的移動仍能繼續。
+    _savingOrder = task.catchError((Object _) {});
+    return task;
+  }
 
-  /// 復原到 [before] 的排法。拖動之後又選了別的排序方式時，只還原存著的自
-  /// 訂順序。
-  Future<void> restoreArrangement(ShelfArrangement before) => _arrange((
-    sortMode: sortMode == BookshelfSortMode.custom ? before.sortMode : sortMode,
-    orders: before.orders,
-  ));
+  int _moves = 0;
+  _SavedMove? _undo;
 
-  Future<void> _arrange(ShelfArrangement next) async {
-    final previous = arrangement;
-    final orders = _unsavedOrder = next.orders;
-    sortMode = next.sortMode;
+  /// 只記是哪一次移動，能復原的序號要等交易內讀到當下的清單才知道。
+  ShelfArrangement get arrangement => (sortMode: sortMode, moves: _moves);
+
+  /// 先把書卡放到定位。落筆時重新套用這次移動，不把畫面上過時的清單寫回去。
+  Future<void> moveBook(ReorderMove move) {
+    final mode = sortMode;
+    final groupId = activeGroupId;
+    final group = groups.where((g) => g.groupId == groupId).firstOrNull;
+    final kind = activeKindFilter;
+    final identified = _identifyMove(move, books, (b) => b.bookUrl, bookDragId);
+    final number = ++_moves;
+    _undo = null;
+    books = identified.applyTo(books, bookDragId);
+    final pending = _unsavedOrder = {
+      for (final (index, book) in books.indexed) bookDragId(book): index,
+    };
+    sortMode = BookshelfSortMode.custom;
     applyUnsavedOrder(books);
-    books = sortedBooks(books);
     notifyListeners();
-    // 只寫順序這一欄：背景檢查更新剛寫進去的章節不被記憶體裡的舊資料蓋掉。
-    try {
-      if (next.sortMode != previous.sortMode) {
-        final prefs = getIt<SharedPreferences>();
-        await prefs.setInt(PreferKey.bookshelfSort, next.sortMode.index);
+
+    return _saveInOrder(() async {
+      final prefs = getIt<SharedPreferences>();
+      var saved = false;
+      try {
+        final change = await _storeBookMove(identified, mode, group, kind);
+        if (change == null) return;
+        if (sortMode == BookshelfSortMode.custom &&
+            prefs.getInt(PreferKey.bookshelfSort) !=
+                BookshelfSortMode.custom.index) {
+          await prefs.setInt(
+            PreferKey.bookshelfSort,
+            BookshelfSortMode.custom.index,
+          );
+        }
+        saved = true;
+        if (number == _moves) _undo = change;
+      } finally {
+        if (identical(_unsavedOrder, pending)) {
+          _unsavedOrder = null;
+          if (!saved && sortMode == BookshelfSortMode.custom) {
+            sortMode = _savedSort(prefs);
+            await loadBooksQuietly();
+            notifyListeners();
+          } else {
+            await loadBooks();
+          }
+        }
       }
-      await bookDao.updateOrders(orders);
-    } catch (_) {
-      // 沒存成：回到原本的排法，重讀資料庫裡的順序。
-      if (identical(_unsavedOrder, orders)) {
-        _unsavedOrder = null;
-        sortMode = previous.sortMode;
-        await getIt<SharedPreferences>().setInt(
-          PreferKey.bookshelfSort,
-          previous.sortMode.index,
-        );
+    });
+  }
+
+  /// 讀、定位和只寫異動的序號都在這筆短交易裡，交易外才記偏好和重讀畫面。
+  Future<_SavedMove?> _storeBookMove(
+    ReorderMove move,
+    BookshelfSortMode mode,
+    BookGroup? group,
+    BookSourceKind? kind,
+  ) => bookDao.transaction(() async {
+    if (group != null &&
+        !(await readGroups()).any(
+          (g) => g.groupId == group.groupId && g.syncId == group.syncId,
+        )) {
+      return null;
+    }
+    final latest = await bookDao.getShelfOrder();
+    final visible = latest.where(
+      (book) =>
+          (group == null || book.hasGroup(group.groupId)) &&
+          (kind == null || book.bookKind == kind),
+    );
+    final valid = _checkedMove(move, visible.map(bookDragId));
+    if (valid == null) return null;
+    final arranged = valid.applyTo(sortedBooks(latest, mode: mode), bookDragId);
+    final changed = <String, int>{}, restore = <String, int>{};
+    for (final (index, book) in arranged.indexed) {
+      if (book.order == index) continue;
+      changed[book.bookUrl] = index;
+      restore[book.bookUrl] = book.order;
+    }
+    await bookDao.updateOrders(changed);
+    return (ids: arranged.map(bookDragId).toList(), restore: restore);
+  });
+
+  /// 只復原最後一次成功的拖動。清單或序號被別人改過就重讀，不蓋掉那次改動。
+  /// 期間另選了排序方式時，只還原自訂序號。
+  Future<void> restoreArrangement(ShelfArrangement before) =>
+      _saveInOrder(() async {
+        final undo = _undo;
+        if (before.moves + 1 != _moves || undo == null) return;
+        final restored = await bookDao.transaction(() async {
+          final latest = await bookDao.getShelfOrder();
+          if (latest.length != undo.ids.length) return false;
+          for (final book in latest) {
+            final at = book.order;
+            if (at < 0 ||
+                at >= undo.ids.length ||
+                undo.ids[at] != bookDragId(book)) {
+              return false;
+            }
+          }
+          await bookDao.updateOrders(undo.restore);
+          return true;
+        });
+        _undo = null;
+        if (restored &&
+            before.moves + 1 == _moves &&
+            sortMode == BookshelfSortMode.custom) {
+          sortMode = before.sortMode;
+          await getIt<SharedPreferences>().setInt(
+            PreferKey.bookshelfSort,
+            sortMode.index,
+          );
+        }
         await loadBooksQuietly();
         notifyListeners();
-      }
-      rethrow;
-    }
-    // 寫好之前已經開始的重讀會帶回舊的順序：再讀一次才不用替它補。
-    await loadBooks();
-    if (identical(_unsavedOrder, orders)) _unsavedOrder = null;
-  }
+      });
 }
 
-/// 書架的排法，見 [BookshelfLogicMixin.arrangement]。
-typedef ShelfArrangement = ({
-  BookshelfSortMode sortMode,
-  Map<String, int> orders,
-});
+/// 畫面上一次拖動前的排法。可復原的順序只留在書架上，下一次拖動就失效。
+typedef ShelfArrangement = ({BookshelfSortMode sortMode, int moves});
+typedef _SavedMove = ({List<Object> ids, Map<String, int> restore});
+
+/// 直接給網址或分組編號時，在放手這一刻就認出是哪一筆；已經帶著身分的沿用。
+ReorderMove _identifyMove<T>(
+  ReorderMove move,
+  List<T> shown,
+  Object Function(T) key,
+  Object Function(T) identify,
+) {
+  if (move.id is Record) return move;
+  final ids = {for (final item in shown) key(item): identify(item)};
+  return ReorderMove(
+    ids[move.id] ?? move.id,
+    next: ids[move.next],
+    previous: ids[move.previous],
+  );
+}
+
+/// 標的與至少一個鄰居仍在這份篩選裡才移動，離開篩選的鄰居不拿來定位。
+ReorderMove? _checkedMove(ReorderMove move, Iterable<Object> eligible) {
+  final ids = eligible.toSet();
+  if (!ids.contains(move.id)) return null;
+  final next = ids.contains(move.next) ? move.next : null;
+  final previous = ids.contains(move.previous) ? move.previous : null;
+  if (next == null && previous == null) return null;
+  return ReorderMove(move.id, next: next, previous: previous);
+}

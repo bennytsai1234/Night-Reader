@@ -98,20 +98,15 @@ class BookCoverAmbience extends StatelessWidget {
         : _imageOf(source, origin);
     if (image == null) return _defaultCover();
     return Image(
+      // 同一本書改用存好的副本時保留原圖，換書時不能沿用上一本的背景。
+      key: ValueKey(bookUrl?.isNotEmpty == true ? bookUrl : (bookName, kind)),
       image: image,
       fit: BoxFit.cover,
       gaplessPlayback: true,
       // 讀不到圖時詳情頁封面畫預設封面，氛圍也跟著用它。
       errorBuilder: (context, error, stackTrace) => _defaultCover(),
-      frameBuilder: (context, child, frame, synchronous) {
-        if (synchronous) return child;
-        return AnimatedOpacity(
-          opacity: frame == null ? 0 : 1,
-          duration: AppMotion.fade,
-          curve: AppMotion.fadeCurve,
-          child: child,
-        );
-      },
+      frameBuilder: (context, child, frame, synchronous) =>
+          _AmbienceFrame(ready: frame != null, child: child),
     );
   }
 
@@ -149,6 +144,33 @@ class BookCoverAmbience extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// 換檔會重設格號，但 gaplessPlayback 還畫著上一格。只等第一次出圖，
+/// 同步命中一開始就可見。改畫預設封面或讀取失敗時這一層隨圖片拆掉。
+class _AmbienceFrame extends StatefulWidget {
+  const _AmbienceFrame({required this.ready, required this.child});
+
+  final bool ready;
+  final Widget child;
+
+  @override
+  State<_AmbienceFrame> createState() => _AmbienceFrameState();
+}
+
+class _AmbienceFrameState extends State<_AmbienceFrame> {
+  bool _shown = false;
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.ready) _shown = true;
+    return AnimatedOpacity(
+      opacity: _shown ? 1 : 0,
+      duration: AppMotion.fade,
+      curve: AppMotion.fadeCurve,
+      child: widget.child,
     );
   }
 }

@@ -1,7 +1,6 @@
 // 只有一本書變了（下載完成、從閱讀器回來）時只讀那一本；書架要重排、換清單
 // 或上次沒讀成時照舊整份重讀，結果與整份重讀相同。
 
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -16,10 +15,11 @@ import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/app_harness.dart';
+import 'controlled_book_dao.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  late _CountingBookDao dao;
+  late ControlledBookDao dao;
   late BookshelfProvider shelf;
 
   Book book(int i) => Book(
@@ -36,7 +36,7 @@ void main() {
 
   setUp(() async {
     await setUpApp();
-    dao = _CountingBookDao(getIt<AppDatabase>());
+    dao = ControlledBookDao(getIt<AppDatabase>());
     await getIt.unregister<BookDao>();
     getIt.registerSingleton<BookDao>(dao);
     await getIt<BookGroupDao>().upsert(BookGroup(groupId: 1, groupName: '偶數'));
@@ -160,6 +160,123 @@ void main() {
     expect([for (final book in shelf.books.take(2)) book.name], ['新一', '新二']);
   });
 
+  test('同一自訂序號的書改了最近閱讀時間，單本與整份重讀順序相同', () async {
+    await dao.updateOrders({for (final url in urls()) url: 0});
+    await shelf.setSortMode(BookshelfSortMode.custom);
+    await dao.upsert(
+      book(8)
+        ..order = 0
+        ..durChapterTime = 500,
+    );
+    await changed('b8');
+    final single = urls();
+    await shelf.loadBooks();
+    expect(urls().first, 'b8');
+    expect(single, urls());
+  });
+
+  test('讀者改的是書卡拿著的那本，單本通知也要用上次真正排好的順序核對', () async {
+    final last = shelf.books.last..durChapterTime = 500;
+    await dao.upsert(last);
+    await changed('b8');
+    expect(urls().first, 'b8');
+  });
+
+  for (final fail in [false, true]) {
+    test('移出後舊的整份重讀最後才交回，不蓋掉新的書架與骨架（舊讀取失敗：$fail）', () async {
+      final held = dao.hold(full: true, fail: fail);
+      final old = shelf.loadBooks();
+      await held.reading;
+      await dao.updateInBookshelf('b3', false);
+      AppEventBus().fire(AppEventBus.upBookshelf, data: 'b3');
+      await pumpEventQueue();
+      expect(urls(), isNot(contains('b3')));
+      expect(shelf.isLoading, isFalse);
+      var events = 0;
+      shelf.addListener(() => events++);
+      held.release();
+      await old;
+      await shelf.loaded;
+      expect(urls(), isNot(contains('b3')));
+      expect(shelf.lastBookCount, 7);
+      expect(shelf.loadErrorMessage, isNull);
+      expect(events, 0);
+    });
+  }
+
+  test('舊的整份成功不清掉較新的讀取錯誤，下一次仍須整讀', () async {
+    final held = dao.hold(full: true);
+    final old = shelf.loadBooks();
+    await held.reading;
+    dao.failFull = true;
+    await shelf.loadBooks();
+    expect(shelf.loadErrorMessage, isNotNull);
+    held.release();
+    await old;
+    expect(shelf.loadErrorMessage, isNotNull);
+    await changed('b1');
+    expect(dao.single, 0);
+    expect(shelf.loadErrorMessage, isNull);
+  });
+
+  for (final (full, reorder) in [(false, true), (false, false), (true, true)]) {
+    test('背景通知後才蓋住書架，返回前不更新書卡或整頁（整讀：$full，重排：$reorder）', () async {
+      final changedBook = book(8)..name = '改名';
+      if (reorder) changedBook.durChapterTime = 500;
+      await dao.upsert(changedBook);
+      var page = 0, card = 0;
+      shelf.addListener(() => page++);
+      shelf.bookListenable(shelf.books.last).addListener(() => card++);
+      final held = dao.hold(full: full);
+      AppEventBus().fire(AppEventBus.upBookshelf, data: full ? null : 'b8');
+      await held.reading;
+      shelf.setCovered(true);
+      held.release();
+      await shelf.loaded;
+      final covered = (dao.full, page, card, urls().first);
+      shelf.setCovered(false);
+      await shelf.loaded;
+      expect(covered, (full ? 1 : 0, 0, 0, 'b1'));
+      expect(dao.full, full ? 2 : 1);
+      expect(urls().first, reorder ? 'b8' : 'b1');
+      expect(shelf.books.singleWhere((b) => b.bookUrl == 'b8').name, '改名');
+      expect(card, 1);
+    });
+  }
+
+  test('查一本失敗時若已被蓋住，也等返回才改成整份重讀', () async {
+    final held = dao.hold(fail: true);
+    final done = changed('b1');
+    await held.reading;
+    shelf.setCovered(true);
+    held.release();
+    await done;
+    expect(dao.full, 0);
+    shelf.setCovered(false);
+    await shelf.loaded;
+    expect(dao.full, 1);
+  });
+
+  test('較舊的單本讀取失敗，不能再啟動一輪整讀', () async {
+    final held = dao.hold(fail: true);
+    final done = changed('b1');
+    await held.reading;
+    await shelf.loadBooks();
+    held.release();
+    await done;
+    expect(dao.full, 1);
+  });
+
+  test('蓋住書架時主動要求的安靜重讀仍會讀完，且不通知整頁', () async {
+    shelf.setCovered(true);
+    await dao.updateInBookshelf('b3', false);
+    var events = 0;
+    shelf.addListener(() => events++);
+    await shelf.loadBooksQuietly();
+    expect(urls(), isNot(contains('b3')));
+    expect((dao.full, events), (1, 0));
+  });
+
   test('上次整份沒讀成，下一次改成整份讀並清掉錯誤', () async {
     dao.failFull = true;
     await shelf.loadBooks();
@@ -179,44 +296,4 @@ void main() {
     await changed('b5');
     expect(urls(), ['b5']);
   });
-}
-
-/// 數讀了幾次單本與整份；可以扣住下一次單本，或讓下一次整份失敗。
-class _CountingBookDao extends BookDao {
-  _CountingBookDao(super.db);
-
-  int single = 0;
-  int full = 0;
-  bool failFull = false;
-  ({Completer<void> read, Completer<void> release})? _held;
-
-  void reset() => single = full = 0;
-
-  /// 下一次單本讀到之後扣著，[release] 才交回。
-  ({Future<void> reading, void Function() release}) hold() {
-    final held = _held = (read: Completer(), release: Completer());
-    return (reading: held.read.future, release: held.release.complete);
-  }
-
-  @override
-  Future<Book?> getByUrl(String url) async {
-    single++;
-    final book = await super.getByUrl(url);
-    if (_held case final held?) {
-      _held = null;
-      held.read.complete();
-      await held.release.future;
-    }
-    return book;
-  }
-
-  @override
-  Future<List<Book>> getInBookshelf() async {
-    full++;
-    if (failFull) {
-      failFull = false;
-      throw StateError('讀不到');
-    }
-    return super.getInBookshelf();
-  }
 }

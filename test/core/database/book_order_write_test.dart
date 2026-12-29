@@ -35,6 +35,21 @@ void main() {
     expect(await writtenBy(() => db.bookDao.updateOrders({})), 0);
   });
 
+  test('舊排序清單有已移出的書也不再改它', () async {
+    expect(await writtenBy(() => db.bookDao.updateOrders({'b99': 1})), 0);
+    expect((await orders())['b99'], 99);
+  });
+
+  test('另開的連線沒有暫存版本表，仍能讀書架與單本', () async {
+    await db.close();
+    db = AppDatabase.separateConnection(':memory:');
+    await db.bookDao.upsert(
+      Book(bookUrl: 'x', name: '新書', isInBookshelf: true),
+    );
+    expect((await db.bookDao.getInBookshelf()).single.bookUrl, 'x');
+    expect((await db.bookDao.getByUrl('x'))!.name, '新書');
+  });
+
   test('整份反過來排也對；清單外的書與其他欄位不動', () async {
     final reversed = {for (var i = 0; i < 99; i++) 'b$i': 98 - i};
     // 排好之後才寫進去：畫面手上的清單還沒有這本，也還不知道 b3 的新章節。

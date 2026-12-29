@@ -37,6 +37,15 @@ class _FakeBookDao extends Fake implements BookDao {
   ];
 
   @override
+  Future<T> transaction<T>(
+    Future<T> Function() action, {
+    bool requireNew = false,
+  }) => action();
+
+  @override
+  Future<List<Book>> getShelfOrder() => getInBookshelf();
+
+  @override
   Future<void> updateOrders(Map<String, int> orders) async {
     await gate;
     if (failure case final failure?) throw failure;
@@ -369,6 +378,24 @@ void main() {
     await dragToReorder(tester, at(tester, 1), at(tester, 7));
     await tester.pumpAndSettle();
     expect(painted(tester), urls([2, 3, 4, 5, 6, 7, 1, 8, 9, 10]));
+  });
+
+  testWidgets('拿起後同網址換了書源，放掉舊拖動，仍能重新拖新書', (tester) async {
+    await pumpShelf(tester);
+    final from = at(tester, 3);
+    final to = at(tester, 2) - const Offset(0, 8);
+    final held = await pickUp(tester, from);
+    await moveFinger(tester, held, from, to);
+    dao.shelf[2].origin = 'another';
+    await provider.loadBooks();
+    await tester.pump();
+    await held.up();
+    await tester.pumpAndSettle();
+    expect(shelf(), urls([1, 2, 3, 4, 5, 6]));
+    expect(provider.sortMode, BookshelfSortMode.recentRead);
+    await dragToReorder(tester, at(tester, 3), to);
+    await tester.pumpAndSettle();
+    expect(shelf(), urls([1, 3, 2, 4, 5, 6]));
   });
 
   testWidgets('拖動途中不重建書架', (tester) async {

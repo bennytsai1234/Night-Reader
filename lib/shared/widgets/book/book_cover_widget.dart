@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/core/storage/resource_service.dart';
-import 'package:night_reader/core/storage/source_cover_loader.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/book/cover_sized_image.dart';
 import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
@@ -346,11 +345,11 @@ class _CoverImageState extends State<_CoverImage> {
 
   /// 這張封面還畫不出來，換場要等它。[network] 的封面在
   /// [CoverWait.onDevice] 的等待裡，查到不在手機裡就不等。
-  void _register(CoverReveal? reveal, {bool network = false}) {
+  void _register(CoverReveal? reveal, {ImageProvider? network}) {
     if (reveal == null) return;
-    if (network && reveal.wait == CoverWait.onDevice) {
+    if (network != null && reveal.wait == CoverWait.onDevice) {
       if (_onDevice == false) return;
-      _checkOnDevice(widget.picture.url!);
+      _checkOnDevice(network);
     }
     if (identical(_waitingOn, reveal)) return;
     _unregister();
@@ -365,21 +364,18 @@ class _CoverImageState extends State<_CoverImage> {
     _waitingOn = null;
   }
 
-  /// 查一次這張網路封面是不是已經在手機裡（`CachedNetworkImageProvider`
-  /// 用的同一個磁碟快取，照書源抓的在 [SourceCoverLoader.sourceKey]）；查不到
-  /// 或出錯都算不在。
-  void _checkOnDevice(String source) {
+  /// 只查取圖會用到的那一份，失敗或要上網抓都不等。
+  void _checkOnDevice(ImageProvider network) {
     if (_checking || _onDevice != null) return;
     _checking = true;
-    final cache = CachedNetworkImageProvider.defaultCacheManager;
-    final origin = widget.picture.origin;
-    Future<bool> inCache() async =>
-        await cache.getFileFromCache(source) != null ||
-        (origin != null &&
-            await cache.getFileFromCache(
-                  SourceCoverLoader.sourceKey(origin, source),
-                ) !=
-                null);
+    Future<bool> inCache() async {
+      if (network is SourceCoverImage) {
+        return network.isOnDevice();
+      }
+      final cache = CachedNetworkImageProvider.defaultCacheManager;
+      return await cache.getFileFromCache(widget.picture.url!) != null;
+    }
+
     inCache().then(
       _onDeviceChecked,
       onError: (Object _) => _onDeviceChecked(false),
@@ -455,8 +451,7 @@ class _CoverImageState extends State<_CoverImage> {
             height: height,
             frameBuilder: (context, child, frame, sync) =>
                 _fadeInFrame(context, child, frame, sync),
-            errorBuilder: (context, error, stackTrace) =>
-                _buildFailedCover(context),
+            errorBuilder: _buildFailedCover,
           );
         },
       );
@@ -473,25 +468,23 @@ class _CoverImageState extends State<_CoverImage> {
         height: height,
         frameBuilder: (context, child, frame, sync) =>
             _fadeInFrame(context, child, frame, sync),
-        errorBuilder: (context, error, stackTrace) =>
-            _buildFailedCover(context),
+        errorBuilder: _buildFailedCover,
       );
     }
 
     // 與檔案、記憶體封面走同一條淡入（[_fadeInFrame]）；磁碟快取照舊由
     // CachedNetworkImageProvider 負責。
+    final ImageProvider network = origin == null
+        ? CachedNetworkImageProvider(source)
+        : SourceCoverImage(source, origin);
     return Image(
-      image: sized(
-        origin == null
-            ? CachedNetworkImageProvider(source)
-            : SourceCoverImage(source, origin),
-      ),
+      image: sized(network),
       fit: BoxFit.cover,
       width: width,
       height: height,
       frameBuilder: (context, child, frame, sync) =>
-          _fadeInFrame(context, child, frame, sync, network: true),
-      errorBuilder: (context, error, stackTrace) => _buildFailedCover(context),
+          _fadeInFrame(context, child, frame, sync, network: network),
+      errorBuilder: _buildFailedCover,
     );
   }
 
@@ -515,7 +508,7 @@ class _CoverImageState extends State<_CoverImage> {
     Widget child,
     int? frame,
     bool wasSynchronouslyLoaded, {
-    bool network = false,
+    ImageProvider? network,
   }) {
     final reveal = CoverRevealScope.waitingOf(context);
     if (frame == null) {
@@ -543,10 +536,15 @@ class _CoverImageState extends State<_CoverImage> {
 
   /// 載不到的封面記下來、不再讓一次淡入等它，改畫預設封面：鋪在載入底上
   /// 以 [AppMotion.fade] 淡入，不在載入底上一幀冒出來。
-  Widget _buildFailedCover(BuildContext context) {
+  Widget _buildFailedCover(
+    BuildContext context, [
+    Object? error,
+    StackTrace? stack,
+  ]) {
     final reveal = CoverRevealScope.waitingOf(context);
     _unregister();
-    _failed.add(widget.picture);
+    // 小格子放不下的動圖，詳情頁的大格子仍可再試。
+    if (error is! CoverSlotTooSmall) _failed.add(widget.picture);
     _drawn();
     return _FadeInOnce(
       key: _fallbackKey,

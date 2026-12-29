@@ -148,6 +148,76 @@ void main() {
     });
   }
 
+  for (final (width, height, expected) in [
+    (1, 12000, (1, 5760)),
+    (12000, 1, (5760, 1)),
+  ]) {
+    testWidgets('$width×$height 的靜圖短邊補成一像素後仍守住格子上限', (tester) async {
+      final url = write('thin.gif', tinyGif(width, height));
+      await show(
+        tester,
+        Center(
+          child: BookCoverWidget(
+            bookName: '書',
+            coverUrl: url,
+            width: 32,
+            height: 45,
+          ),
+        ),
+      );
+      expect(decoded(tester), expected);
+    });
+  }
+
+  for (final ratio in [1.0, 3.0]) {
+    testWidgets('倍率 $ratio 的小格子不展開 2048×2048 動圖，也不阻擋換場', (tester) async {
+      tester.view.devicePixelRatio = ratio;
+      addTearDown(tester.view.reset);
+      final url = write('large.gif', tinyGif(2048, 2048, frames: 2));
+      final reveal = CoverReveal(CoverWait.onDevice);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CoverRevealScope(
+            reveal: reveal,
+            child: Center(
+              child: BookCoverWidget(
+                bookName: '書',
+                coverUrl: url,
+                width: 50,
+                height: 70,
+              ),
+            ),
+          ),
+        ),
+      );
+      var ready = false;
+      final settled = reveal.settle().then((_) => ready = true);
+      await settleIo(tester);
+      expect(ready, isTrue);
+      await settled;
+      expect(find.byType(DefaultBookCover), findsOneWidget);
+      expect(find.byType(RawImage), findsNothing);
+    });
+  }
+
+  testWidgets('小格子擋下的動圖換到剛好放得下的格子照樣顯示', (tester) async {
+    final url = write('fit.gif', tinyGif(300, 420, frames: 2));
+    Widget slot(double side) => Center(
+      child: BookCoverWidget(
+        bookName: '書',
+        coverUrl: url,
+        width: side,
+        height: side * 1.4,
+      ),
+    );
+    await show(tester, slot(50));
+    expect(find.byType(DefaultBookCover), findsOneWidget);
+    await show(tester, slot(150));
+    expect(decoded(tester), (300, 420));
+    expect(find.byType(DefaultBookCover), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('記憶體與網路封面同樣維持比例、同樣有上限', (tester) async {
     final (square, wide) = (await tester.runAsync(
       () async => (await solidPng(800, 800), await solidPng(12000, 480)),
