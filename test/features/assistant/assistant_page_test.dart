@@ -370,7 +370,11 @@ void main() {
     expect(find.text('處理中…'), findsOneWidget);
     expect(find.textContaining('中斷'), findsNothing);
     gate.complete();
-    await waitForChat(tester, () => find.text('做完了').evaluate().isNotEmpty);
+    // 重開的頁面先收到結果，原本的工作還要把對話寫完才能清理暫存資料。
+    await waitForChat(
+      tester,
+      () => !session.busy && find.text('做完了').evaluate().isNotEmpty,
+    );
   });
 
   for (final existing in [false, true]) {
