@@ -222,13 +222,27 @@ class _ComicStripViewState extends State<ComicStripView>
 
   bool _readyCheckScheduled = false;
 
-  /// 這一幀畫完後檢查畫面上的圖讀完了沒（[ComicStripView.onScreenReady]）。
+  /// 開書、跳章後，畫面上的圖讀完之前先不拿前後幾話的圖片清單（ADR 0061）：
+  /// 清單和圖向同一個書源要，書源限制多久才能抓一次時，先要清單會讓第一張
+  /// 圖排在四份清單後面。讀完或讀者動手捲了就照常拿。
+  bool _neighboursHeld = true;
+
+  /// 已經替哪一話拿過前後幾話的清單。
+  int? _neighboursOf;
+
+  /// 這一幀畫完後檢查畫面上的圖讀完了沒（[ComicStripView.onScreenReady]），
+  /// 讀完就接著拿前後幾話的清單（[_neighboursHeld]）。
   void _scheduleReadyCheck() {
-    if (widget.onScreenReady == null || _readyCheckScheduled) return;
+    if (_readyCheckScheduled ||
+        (widget.onScreenReady == null && !_neighboursHeld)) {
+      return;
+    }
     _readyCheckScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _readyCheckScheduled = false;
-      if (mounted && _screenReady()) widget.onScreenReady?.call();
+      if (!mounted || !_screenReady()) return;
+      widget.onScreenReady?.call();
+      if (_neighboursHeld && _scroll.hasClients) _loadNeighbours();
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
@@ -302,6 +316,8 @@ class _ComicStripViewState extends State<ComicStripView>
   /// 跳章後換一個捲動位置（條漫整個換了內容），舊的等這一幀畫完再丟。
   void _resetScroll(double fraction) {
     _generation = _model.generation;
+    _neighboursHeld = true;
+    _neighboursOf = null;
     _restoring = null;
     _pendingFraction = fraction > 0 ? fraction : null;
     final old = _scrollController;
@@ -505,19 +521,30 @@ class _ComicStripViewState extends State<ComicStripView>
     // 圖內位置尚未還原時，不把暫時顯示的圖頂記成新進度。
     final location = _pendingFraction == null ? _locationAt(pixels) : null;
     if (location != null && location != _lastLocation) {
-      if (location.chapterIndex != _lastLocation?.chapterIndex) {
-        _model.prefetchAround(location.chapterIndex);
-      }
       _lastLocation = location;
       widget.onLocation(location);
     }
-    // 預載範圍伸到已放上的內容外面就接上下一話、上一話。
-    const reach = ComicStripView.preloadExtent;
-    if (_afterTops.last - (pixels + _viewportHeight) < reach) {
-      _model.loadNext();
-    }
-    if (_beforeEnds.last + pixels < reach) _model.loadPrevious();
     _demandImages(pixels);
+    _loadNeighbours();
+  }
+
+  /// 先拿目前這一話前後幾話的圖片清單，預載範圍伸到已放上的內容外面就接上
+  /// 下一話、上一話。
+  void _loadNeighbours() {
+    if (_neighboursHeld && !_screenReady()) return;
+    final pixels = _scroll.position.pixels;
+    final chapter = _locationAt(pixels)?.chapterIndex;
+    if (chapter == null) return;
+    _neighboursHeld = false;
+    const reach = ComicStripView.preloadExtent;
+    final needNext = _afterTops.last - (pixels + _viewportHeight) < reach;
+    final needPrevious = _beforeEnds.last + pixels < reach;
+    if (chapter != _neighboursOf) {
+      _neighboursOf = chapter;
+      _model.prefetchAround(chapter);
+    }
+    if (needNext) _model.loadNext();
+    if (needPrevious) _model.loadPrevious();
   }
 
   int get _decodeWidth =>
@@ -677,6 +704,7 @@ class _ComicStripViewState extends State<ComicStripView>
 
   void _onPointerDown(PointerDownEvent event) {
     _restoring = null;
+    _neighboursHeld = false;
     // 慣性滑動或自動捲動中按下去只停下來，不算點擊（同 Mihon）：點擊區域
     // 是「自動翻頁」時，停了不會放開時又開回來。
     _tapStoppedScroll = false;

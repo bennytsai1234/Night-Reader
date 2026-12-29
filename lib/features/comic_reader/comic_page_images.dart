@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:ui' as ui;
 
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/comic/comic_chapter_files.dart';
 import 'package:night_reader/core/network/offline_failures.dart';
@@ -76,7 +77,9 @@ class ComicPageImages {
 
   final Map<ComicImageKey, ui.Image> _ready = {};
   final Map<ComicImageKey, Object> _failed = {};
-  final Set<ComicImageKey> _running = {};
+
+  /// 正在讀、解碼的，與取消那一次讀圖用的。
+  final Map<ComicImageKey, CancelToken> _running = {};
 
   /// 大圖從讀取到釋放解碼器只做一張。清單沒記尺寸或記錯時也共用這個位置。
   late final _largeImages = Pool(1);
@@ -139,7 +142,7 @@ class ComicPageImages {
       if (!_visible.contains(key)) return;
       _speculativeFailed.remove(key);
     }
-    if (_running.contains(key)) return;
+    if (_running.containsKey(key)) return;
     _queue.remove(key);
     _queue.addFirst(key);
     _pump();
@@ -162,6 +165,10 @@ class ComicPageImages {
   /// 範圍內要準備的圖換成 [ordered]（照先後，前 [visibleCount] 張在畫面
   /// 上）：範圍外、沒有人在畫的放掉，還沒開始的照新的順序排。預載時載不到
   /// 的，捲進畫面那一次再試；一直在畫面上的不再自己試，免得每幀打書源。
+  ///
+  /// 畫面上還有圖沒讀到（跳章時連清單都還沒到）時，已經用不到的那幾張不再
+  /// 等網站回完：同一個書源常限制多久才能抓一次，不知道大小的圖又一次只抓
+  /// 一張，不取消的話眼前那張要排在它們後面。
   void demand(List<ComicImageKey> ordered, {int visibleCount = 0}) {
     if (_disposed) return;
     final window = ordered.toSet();
@@ -175,11 +182,16 @@ class ComicPageImages {
         .where((key) => !window.contains(key))
         .toList()
         .forEach(_releaseIfUnneeded);
+    if (visible.isEmpty || visible.any((key) => !isSettled(key))) {
+      for (final MapEntry(:key, value: token) in _running.entries) {
+        if (!_needed(key)) token.cancel();
+      }
+    }
     _queue.clear();
     for (final key in ordered) {
       if (_ready.containsKey(key) ||
           _failed.containsKey(key) ||
-          _running.contains(key) ||
+          _running.containsKey(key) ||
           _speculativeFailed.contains(key)) {
         continue;
       }
@@ -194,12 +206,12 @@ class ComicPageImages {
 
   void _pump() {
     if (_disposed || _queue.isEmpty) return;
-    var largeBusy = _running.any(_large);
+    var largeBusy = _running.keys.any(_large);
     bool canStart(ComicImageKey key) => !largeBusy || !_large(key);
     void start(ComicImageKey key) {
       if (_large(key)) largeBusy = true;
-      _running.add(key);
-      unawaited(_load(key));
+      final token = _running[key] = CancelToken();
+      unawaited(_load(key, token));
     }
 
     // 畫面上的圖優先，可以超過預載張數，但大圖仍一次一張。
@@ -218,13 +230,14 @@ class ComicPageImages {
   bool _needed(ComicImageKey key) =>
       _window.contains(key) || _listeners.containsKey(key);
 
-  Future<void> _load(ComicImageKey key) async {
+  Future<void> _load(ComicImageKey key, CancelToken token) async {
     _DecodedPage? decoded;
     Object? failure;
     try {
-      decoded = await _decode(key);
+      decoded = await _decode(key, token);
     } catch (error) {
-      failure = error;
+      // 取消的不是載不到：又捲回來時照樣重新排入。
+      if (!token.isCancelled) failure = error;
     }
     _running.remove(key);
     if (_disposed || !_needed(key)) {
@@ -240,7 +253,7 @@ class ComicPageImages {
       if (_heldBytes > _peakBytes) _peakBytes = _heldBytes;
       onSize?.call(key, decoded.ratio);
     } else if (failure == null) {
-      // 等圖時移出範圍，略過解碼。這時已經又捲回來，就重新排入。
+      // 等圖時移出範圍，取消或略過解碼。這時已經又捲回來，就重新排入。
       want(key);
       _pump();
       return;
@@ -257,7 +270,7 @@ class ComicPageImages {
     _pump();
   }
 
-  Future<_DecodedPage?> _decode(ComicImageKey key) async {
+  Future<_DecodedPage?> _decode(ComicImageKey key, CancelToken token) async {
     PoolResource? slot;
     try {
       if (_large(key)) {
@@ -268,6 +281,7 @@ class ComicPageImages {
         key.chapterIndex,
         key.page,
         refresh: _refresh.remove(key),
+        cancelToken: token,
       );
       if (_disposed || !_needed(key)) return null;
       // 書源未提供尺寸、清單記錯或圖換過：再看實際檔頭，先排隊才複製
@@ -318,8 +332,13 @@ class ComicPageImages {
     }
   }
 
+  /// 關掉：解碼好的放掉，還在向書源抓的也取消，不佔著同一個書源接下來
+  /// 要抓的名額。
   void dispose() {
     _disposed = true;
+    for (final token in _running.values) {
+      token.cancel();
+    }
     for (final image in _ready.values) {
       image.dispose();
     }

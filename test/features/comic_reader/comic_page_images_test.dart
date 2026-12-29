@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/comic/comic_chapter_files.dart';
@@ -19,22 +20,34 @@ import 'comic_test_pages.dart';
 class _GatedSource implements ComicPageSource {
   final List<String> requested = [];
   final List<String> refreshed = [];
+  final List<String> cancelled = [];
   final Map<String, Completer<Uint8List>> _pending = {};
   final Set<String> failing = {};
   final Uint8List _png = stripedPng(20, 40, 0x336699, 0x112233);
 
   @override
-  Future<List<ComicPage>> pagesOf(int chapterIndex) async => const [];
+  Future<List<ComicPage>> pagesOf(
+    int chapterIndex, {
+    CancelToken? cancelToken,
+  }) async => const [];
 
   @override
   Future<Uint8List> bytesOf(
     int chapterIndex,
     ComicPage page, {
     bool refresh = false,
+    CancelToken? cancelToken,
   }) {
     if (refresh) refreshed.add(page.name);
     requested.add(page.name);
-    return (_pending[page.name] = Completer<Uint8List>()).future;
+    final completer = _pending[page.name] = Completer<Uint8List>();
+    cancelToken?.whenCancel.then((error) {
+      cancelled.add(page.name);
+      // 取消後同一張可能又要了一次：只放掉這一次的。
+      if (identical(_pending[page.name], completer)) _pending.remove(page.name);
+      if (!completer.isCompleted) completer.completeError(error);
+    }).ignore();
+    return completer.future;
   }
 
   void release(String name, {Uint8List? image}) {
@@ -101,6 +114,57 @@ void main() {
       limit: const Duration(seconds: 2),
     );
     expect(images.heldBytes, 3 * 20 * 40 * 4);
+  });
+
+  testWidgets('捲到遠處時，捲走的那張不再等網站回完，眼前這張馬上抓', (tester) async {
+    final source = _GatedSource();
+    final settled = <ComicImageKey>[];
+    final images = ComicPageImages(source: source, onSettled: settled.add);
+    addTearDown(images.dispose);
+    final urls = [
+      for (final url in ['a', 'b', 'far'])
+        ComicImageKey(0, ComicPage(name: url), 20),
+    ];
+    final [a, b, far] = urls;
+    images.demand([a, b], visibleCount: 1);
+    await tester.pump();
+    expect(source.requested, ['a']);
+
+    images.demand([far], visibleCount: 1);
+    await tester.pump();
+    expect(source.cancelled, ['a']);
+    expect(source.requested, ['a', 'far']);
+    // 取消不是載不到。
+    expect(settled, isEmpty);
+
+    // 還沒取消完就捲回來：照樣重新抓、不當成失敗。
+    images.demand([a], visibleCount: 1);
+    images.demand([far], visibleCount: 1);
+    images.demand([a], visibleCount: 1);
+    await tester.pump();
+    expect(source.requested.last, 'a');
+    source.release('a');
+    await _settle(tester);
+    expect(images.error(a), isNull);
+    expect(images.isSettled(a), isTrue);
+  });
+
+  testWidgets('眼前的圖都好了，捲走的那張照樣讀完（下載接著用），關掉時才取消', (tester) async {
+    final source = _GatedSource();
+    final images = ComicPageImages(source: source);
+    final ready = _key('ready');
+    final slow = _key('slow');
+    images.demand([ready, slow], visibleCount: 1);
+    await tester.pump();
+    source.release('ready');
+    await _settle(tester);
+    images.demand([ready], visibleCount: 1);
+    await tester.pump();
+    expect(source.cancelled, isEmpty);
+
+    images.dispose();
+    await tester.pump();
+    expect(source.cancelled, ['slow']);
   });
 
   testWidgets('三張高解析度圖同時進場，上一張解碼完才開始讀下一張原檔', (tester) async {
