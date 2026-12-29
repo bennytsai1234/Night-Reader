@@ -5,10 +5,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/home/main_page.dart';
 import 'package:night_reader/shared/navigation/app_transition_switch.dart';
+import 'package:night_reader/shared/navigation/open_book_routes.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/floating_tab_bar.dart';
+import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 
 import '../../support/real_work.dart';
 
@@ -158,6 +160,8 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        // 和 App 一樣（`main.dart`）。
+        navigatorObservers: [openBookRoutes],
         home: MainPage(
           destinations: [
             const MainDestination(
@@ -220,6 +224,47 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
     expect(seen, ['二看不到'], reason: '返回的轉場還在播');
+    await tester.pumpAndSettle();
+    expect(seen, ['二看不到', '二看得到']);
+
+    // 面板自己收起，整個拿掉了才算；收起途中又開一個，要等後面那個也拿掉。
+    final here = tester.element(find.byType(PageView));
+    void open(String name) => unawaited(
+      AppBottomSheet.showCustom<void>(
+        context: here,
+        builder: (_) => SizedBox(height: 260, child: Text(name)),
+      ),
+    );
+    for (final again in [false, true]) {
+      seen.clear();
+      open('面板');
+      await tester.pumpAndSettle();
+      expect(seen, ['二看不到']);
+      navigator.pop();
+      if (again) open('下一個面板');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 30));
+      expect(find.text('面板'), findsOneWidget, reason: '還在收起');
+      expect(seen, ['二看不到']);
+      await tester.pumpAndSettle();
+      if (again) {
+        expect(find.text('面板'), findsNothing);
+        expect(seen, ['二看不到'], reason: '後面那個還蓋著');
+        navigator.pop();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 30));
+        expect(seen, ['二看不到']);
+        await tester.pumpAndSettle();
+      }
+      expect(seen, ['二看不到', '二看得到']);
+    }
+
+    // 沒有動畫、直接拿掉的也接得回來。
+    seen.clear();
+    final direct = MaterialPageRoute<void>(builder: (_) => const Scaffold());
+    unawaited(navigator.push(direct));
+    await tester.pumpAndSettle();
+    navigator.removeRoute(direct);
     await tester.pumpAndSettle();
     expect(seen, ['二看不到', '二看得到']);
 

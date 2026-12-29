@@ -28,6 +28,7 @@ import 'package:night_reader/features/reader/chapter/reader_content_transformer.
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/navigation/app_transition_switch.dart';
 import 'package:night_reader/shared/navigation/back_swipe.dart';
+import 'package:night_reader/shared/navigation/open_book_routes.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -289,6 +290,7 @@ class _MainPageState extends State<MainPage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    openBookRoutes.removeListener(_followCover);
     for (final controller in _scrollToTopControllers.values) {
       controller.dispose();
     }
@@ -333,6 +335,7 @@ class _MainPageState extends State<MainPage>
     _scene.addListener(_onStillChanged);
     // 關掉動畫時點分頁直接到位，不經過換頁與捲動。
     _selection.addListener(_reportInView);
+    openBookRoutes.addListener(_followCover);
     _tabBarHidden.addListener(_buildAwaiting);
     if (_scrollToTopControllers.isNotEmpty) {
       _pageController.addListener(_scrollLeftTabsToTop);
@@ -794,12 +797,35 @@ class _MainPageState extends State<MainPage>
 
   /// 有頁面、面板或對話框蓋上來，或開始移走。
   void _onCoverChanged({required bool current}) {
+    _followCover();
     _reportInView();
     if (!current) return;
     _buildAwaitingWhenUncovered();
     // 返回的轉場播完才算露出來。
     unawaited(
       TransitionSettled.uncovered(context).then((_) => _reportInView()),
+    );
+  }
+
+  /// 蓋在首頁上、還沒整個移走的頁面、面板與選單。面板與選單自己收起，首頁的
+  /// 轉場動畫不跟著動，看不出收完了沒。
+  final Set<TransitionRoute<dynamic>> _covers = {};
+
+  /// 記下蓋上來的那一個，等它收起的動畫播完、真的拿掉了再看一次。收起途中又
+  /// 蓋上別的（例如選單點完開面板）時，後面那個也在 [_covers] 裡。
+  void _followCover() {
+    final cover = openBookRoutes.top;
+    if (!mounted ||
+        cover is! TransitionRoute<dynamic> ||
+        cover == pageRouteOf(context) ||
+        !_covers.add(cover)) {
+      return;
+    }
+    unawaited(
+      cover.completed.whenComplete(() {
+        _covers.remove(cover);
+        _reportInView();
+      }),
     );
   }
 
@@ -814,7 +840,9 @@ class _MainPageState extends State<MainPage>
       _ => false,
     };
     final previous = _inView;
-    final index = foreground && _isStill() ? _currentIndex : null;
+    final index = foreground && _covers.isEmpty && _isStill()
+        ? _currentIndex
+        : null;
     if (index == previous) return;
     _inView = index;
     if (previous != null) {
