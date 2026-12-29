@@ -15,15 +15,19 @@ import 'package:night_reader/core/source_check/check_source_service.dart';
 import 'package:night_reader/core/source_check/source_check_isolate.dart';
 import 'package:night_reader/features/source_manager/ai_repair/repair_runs.dart';
 import 'package:night_reader/features/source_manager/source_check_job.dart';
+import 'package:night_reader/features/source_manager/source_manager_provider.dart';
 import 'package:night_reader/features/source_manager/source_manager_page.dart';
 import 'package:night_reader/features/source_manager/widgets/source_check_status_bar.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/path_providers.dart';
+import '../../support/tap_reach.dart';
 
 /// 存在記憶體裡的暫停存檔。
 class _MemoryFile extends PausedWorkFile {
@@ -132,6 +136,86 @@ void main() {
     expect(done, isTrue, reason: '停不下來');
     await settle(tester);
   }
+
+  // 第一個書源很快就輪到，字可能已經換成它的名稱。
+  final started = RegExp('準備校驗|正在校驗');
+
+  testWidgets('開始校驗時狀態列從搜尋框下面拉開，清單一路讓開；停下後一直在', (tester) async {
+    await pumpPage(tester);
+    final bar = find.byType(SourceCheckStatusBar);
+    double header() => tester.getSize(find.byType(GlassNavHeader)).height;
+    double row() => tester.getTopLeft(find.text('書源0')).dy;
+    expect(bar, findsNothing);
+    final oneRow = AppGlass.headerBottomOf(0);
+    expect(header(), oneRow);
+    final first = row();
+
+    running = SourceCheckJob.of(
+      service,
+      SourceCheckPlan([for (var i = 0; i < 3; i++) _source(i).bookSourceUrl]),
+      file: _MemoryFile(),
+    ).run();
+    // 按下去就開始拉開，不等校驗服務合併過的通知（快一秒）。
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(bar, findsOneWidget);
+    expect(inBar(find.textContaining(started)), findsOneWidget);
+    final top = tester.getTopLeft(bar).dy;
+    var last = row();
+    expect(last, greaterThanOrEqualTo(first));
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(AppMotion.sheetIn ~/ 8);
+      expect(tester.getTopLeft(bar).dy, moreOrLessEquals(top), reason: '停在原位');
+      expect(row(), greaterThanOrEqualTo(last));
+      expect(row() - first, moreOrLessEquals(header() - oneRow, epsilon: 0.01));
+      last = row();
+    }
+    await settle(tester);
+    const full = AppGlass.headerGap + SourceCheckStatusBar.height;
+    expect(header(), moreOrLessEquals(oneRow + full));
+    expect(row() - first, moreOrLessEquals(full, epsilon: 0.01));
+
+    // 40 高，上下各補到 44，「暫停」「結束」也是。
+    final rect = tester.getRect(bar);
+    expect(rect.height, SourceCheckStatusBar.height);
+    final far = reach(tester, rect, bar, max: 8);
+    expect(far.top, closeTo(2, 0.5));
+    expect(far.bottom, closeTo(2, 0.5));
+
+    await tester.tap(inBar(find.text('結束')));
+    await finish(tester, running);
+    expect(bar, findsOneWidget);
+    expect(header(), moreOrLessEquals(oneRow + full));
+  });
+
+  testWidgets('按下校驗的下一格狀態列就開始拉開，不等合併過的通知', (tester) async {
+    await pumpPage(tester);
+    final bar = find.byType(SourceCheckStatusBar);
+    expect(bar, findsNothing);
+    final provider = Provider.of<SourceManagerProvider>(
+      tester.element(find.text('書源0')),
+      listen: false,
+    )..selectAll();
+    await tester.pump();
+    double header() => tester.getSize(find.byType(GlassNavHeader)).height;
+    final before = header();
+    final pressed = provider.checkSelectedSources();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    // 先拉開和搜尋框之間的空隙，接著列才露出來。
+    expect(header(), greaterThan(before));
+    await tester.pump(AppMotion.sheetIn ~/ 2);
+    expect(bar, findsOneWidget);
+    expect(inBar(find.textContaining(started)), findsOneWidget);
+    expect(inBar(find.text('還沒校驗過')), findsNothing);
+    await settle(tester);
+    expect(inBar(find.textContaining('正在校驗')), findsOneWidget);
+
+    await tester.tap(inBar(find.text('結束')));
+    await finish(tester, pressed);
+    expect(bar, findsOneWidget);
+  });
 
   testWidgets('end pressed while pausing turns the bar to ending', (
     tester,
