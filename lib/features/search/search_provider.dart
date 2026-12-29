@@ -414,6 +414,7 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
   /// 搜尋頁點開一張卡、進書籍詳情之前呼叫。
   void rememberOpenedCard(SearchBook book) {
     _openedCards[book.bookUrl] = searchResultIdentity(book);
+    _run.rememberOpened(book);
   }
 
   void _adoptDetailCover(BookCoverEvent event) {

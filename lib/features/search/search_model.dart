@@ -9,7 +9,6 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
-import 'package:night_reader/core/database/dao/search_book_dao.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/engine/web_book/book_list_entry.dart';
@@ -261,17 +260,11 @@ class SearchModel {
   /// 暫停中時不為 null，[resume] 時完成。
   Completer<void>? _resumed;
 
-  /// [persist] 是 false 時搜到的書不存進搜尋快取：快取給從搜尋頁進詳情後換源、
-  /// 換封面先列剛搜到的來源；AI 找書一次搜好幾十次全部書源，存了用不到、
-  /// 還在主執行緒寫幾萬列。
   SearchModel({
     required this.callback,
     SearchBookLoader? loader,
-    this.persist = true,
     this.onResponseWrite,
   }) : _searchSource = loader ?? BookSourceService().searchBooks;
-
-  final bool persist;
 
   /// 讓關閉資料庫的呼叫端能等寫入完成，不拖延搜尋結果。
   final void Function(Future<void> write)? onResponseWrite;
@@ -480,22 +473,6 @@ class SearchModel {
           ? books.where((b) => matchesPrecisionSearch(b, key)).toList()
           : books;
 
-      if (filteredBooks.isNotEmpty && persist) {
-        // 持久化到搜尋快取
-        final choices = HiddenBooks.current;
-        final visible = filteredBooks
-            .where((b) => !choices.hides(b, query: key))
-            .toList();
-        if (visible.isNotEmpty) {
-          // 快取存不進去（空間滿）不是書源的錯，搜到的照樣列。
-          try {
-            await getIt<SearchBookDao>().insertList(visible);
-          } catch (error) {
-            AppLog.w('搜尋結果沒存進快取: ${loggableError(error)}');
-          }
-        }
-        if (stale()) return;
-      }
       onSourceSearched?.call(source, filteredBooks);
       onSourcePage?.call(source, books);
       if (filteredBooks.isNotEmpty) {

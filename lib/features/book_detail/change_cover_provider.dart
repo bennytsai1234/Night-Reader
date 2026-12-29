@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/source_switch/same_book.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/search_book_dao.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
@@ -8,6 +9,7 @@ import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/chinese/chinese_utils.dart';
 import 'package:night_reader/features/search/search_model.dart';
+import 'package:night_reader/features/search/search_run.dart';
 import 'package:pool/pool.dart';
 import 'package:night_reader/core/di/injection.dart';
 
@@ -204,10 +206,30 @@ class ChangeCoverProvider extends ChangeNotifier {
             normalizeSearchText(result.author).isNotEmpty,
       );
 
-  /// 把資料庫裡這本書的封面候選加進清單，回傳讀到幾個；面板已經關了時
-  /// 不加。
+  /// 把已經搜到的這本書的封面候選加進清單（資料庫的，加上搜尋頁手上還沒
+  /// 存進去的），照書源順序；回傳有幾個，面板已經關了時不加。
   Future<int> _addStoredCovers(Set<String> names, String author) async {
-    final stored = (await _searchBookDao.getEnabledWithCoverByNames(names))
+    final saved = await _searchBookDao.getEnabledWithCoverByNames(names);
+    final known = {for (final book in saved) (book.origin, book.bookUrl)};
+    final found = [
+      for (final book in SearchRun.foundNamed(names))
+        if ((book.coverUrl ?? '').isNotEmpty &&
+            known.add((book.origin, book.bookUrl)))
+          book,
+    ];
+    if (found.isNotEmpty) {
+      final orders = {
+        for (final source in await _sourceDao.getEnabled())
+          source.bookSourceUrl: source.customOrder,
+      };
+      found.removeWhere((book) => !orders.containsKey(book.origin));
+      mergeSort(
+        saved..addAll(found),
+        compare: (a, b) =>
+            (orders[a.origin] ?? 0).compareTo(orders[b.origin] ?? 0),
+      );
+    }
+    final stored = saved
         .where((book) => _isCoverOf(book, names, author))
         .toList();
     if (_disposed) return 0;
@@ -243,8 +265,13 @@ class ChangeCoverProvider extends ChangeNotifier {
               sources: [result.originName ?? '未知'],
             );
             _covers.add(aggregated);
-            await _searchBookDao.upsert(aggregated.book);
             notifyListeners();
+            // 存不進快取（空間滿）不是書源的錯，找到的封面照樣能選。
+            try {
+              await _searchBookDao.upsert(result);
+            } catch (error) {
+              AppLog.w('找到的封面沒存進搜尋快取: ${loggableError(error)}');
+            }
           }
         }
       }

@@ -19,7 +19,7 @@ import 'package:night_reader/core/utils/string_utils.dart';
 import 'package:pool/pool.dart';
 import 'package:night_reader/core/constant/source_wait.dart';
 import 'package:night_reader/features/search/search_run.dart'
-    show searchProgressText;
+    show SearchRun, searchProgressText;
 
 class BookDetailChangeSourceProvider extends ChangeNotifier {
   BookDetailChangeSourceProvider(
@@ -154,7 +154,14 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
     }
     final names = searchKeyVariants(book.name);
 
-    final cached = await searchBookDao.getByNames(names);
+    // 剛搜到的在搜尋頁手上，搜尋快取可能還沒寫好或寫不進去。
+    final cached = {
+      for (final result in [
+        ...await searchBookDao.getByNames(names),
+        ...SearchRun.foundNamed(names),
+      ])
+        _resultKey(result): result,
+    }.values;
     if (!_isSearchActive(searchId)) return;
 
     final sourcesByUrl = {

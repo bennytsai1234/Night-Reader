@@ -87,7 +87,6 @@ void main() {
     };
     final model = SearchModel(
       callback: const _SilentCallback(),
-      persist: false,
       loader: (source, key, {cancelToken, page = 1}) async =>
           pages[source.bookSourceUrl]![page - 1],
     );
