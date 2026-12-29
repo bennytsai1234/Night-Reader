@@ -161,7 +161,7 @@ void main() {
     final toc = List.generate(3, (i) => chapter(i));
     await db.chapterDao.insertChapters(toc);
     await save(book, toc[0], '失憶');
-    var seen = const <String, ({int? start, int size, bool? hit})>{};
+    MineSeen seen = const {};
     Future<MineResult?> next() async {
       final scan = MineScan(db, seen: seen);
       final result = await scan.run(book, ['失憶']);
@@ -171,7 +171,9 @@ void main() {
 
     expect(await next(), (scanned: 1, total: 3, chapters: '1'));
     // 沒換過的不重讀：同一輪記著的結果照用。
-    seen = {'/0': (start: null, size: seen['/0']!.size, hit: false)};
+    seen = {
+      '/0': (start: null, size: seen['/0']!.size, version: null, hit: false),
+    };
     expect(await next(), (scanned: 1, total: 3, chapters: ''));
     await save(book, toc[0], '他失憶了');
     await save(book, toc[2], '也失憶');
@@ -341,6 +343,36 @@ void main() {
         expect(await scan(words: ['失憶', '失憶 ']), isEmpty);
         expect(await scan(words: ['尋人', '失憶']), '1');
       });
+
+      test('剛匯入才開始掃，穩定後補讀一次就能沿用本頁的結果', () async {
+        final first = MineScan(db, settled: const Duration(hours: 1));
+        expect((await first.run(local, ['失憶']))!.chapters, '1');
+        expect(first.seen['a']!.version, isNull);
+        final stable = MineScan(db, seen: first.seen, settled: Duration.zero);
+        expect((await stable.run(local, ['失憶']))!.chapters, '1');
+        final read = stable.seen['a']!;
+        expect(read.version, isNotNull);
+        // 只改這一頁的結果。磁碟上的舊快取與檔案正文都仍然命中。
+        final MineSeen page = {
+          'a': (
+            start: read.start,
+            size: read.size,
+            version: read.version,
+            hit: false,
+          ),
+        };
+        final again = MineScan(db, seen: page, settled: Duration.zero);
+        expect((await again.run(local, ['失憶']))!.chapters, isEmpty);
+        expect((await again.run(local, ['失憶', '尋人']))!.chapters, '1');
+        expect(
+          (await MineScan(
+            db,
+            seen: page,
+            settled: const Duration(hours: 1),
+          ).run(local, ['失憶']))!.chapters,
+          '1',
+        );
+      }, skip: Platform.isWindows);
 
       test('同一頁補掃時換了等長的文字，不沿用原本的章號', () async {
         for (final settled in [Duration.zero, const Duration(hours: 1)]) {

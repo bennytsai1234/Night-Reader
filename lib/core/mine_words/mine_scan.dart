@@ -28,7 +28,9 @@ typedef MineResult = ({int scanned, int total, String chapters});
 
 /// 讀過的章（鍵是章節網址）：讀的是哪一份（本地書是原檔裡的起點，存著的正文
 /// 是 null，[size] 是位元組數）、有沒有命中；沒有字可比對的 [hit] 是 null。
-typedef MineSeen = Map<String, ({int? start, int size, bool? hit})>;
+/// [version] 是本頁最後核對好的本地文字版本。所有直接讀檔的章共用同一份。
+typedef MineSeen =
+    Map<String, ({int? start, int size, String? version, bool? hit})>;
 
 /// 一次掃雷。整本目錄、分批取正文、讀本地書、轉字與快取都在同一個背景
 /// isolate；主 isolate 只提供平台路徑、字典原文及取消訊號。
@@ -224,7 +226,12 @@ class _Worker {
     );
     // 每一章現在讀得到的是哪一份：存著的正文優先，本地書沒存的照原檔的範圍。
     final pending = <String, (BookChapter, {int? start, int size})>{};
-    final seen = <String, ({int? start, int size, bool? hit})>{};
+    final MineSeen seen = {};
+    // 剛匯入時版本可能還不可信。穩定後第一次補掃才拿得到的版本也要
+    // 留在這一頁，否則別本書每次寫入都會再讀這本書的整份檔案。
+    final version = localText?.version == null
+        ? null
+        : _Cache._digest(jsonEncode([localText!.version, words]));
     for (final chapter in chapters.where(chapterIsDownloadable)) {
       final (int? start, int size) = switch ((
         stored[chapter.url],
@@ -240,12 +247,11 @@ class _Worker {
       };
       if (size < 0) continue;
       final old = previous[chapter.url];
-      // 本地書也有另存正文。只有另存的章可以照這頁上次記的長度
-      // 補讀；直接讀檔的章即使一樣長，也要在下方核對文字版本與範圍。
-      if (start == null &&
-          old != null &&
-          old.start == null &&
-          old.size == size) {
+      // 另存的正文仍照同頁長度補讀。直接讀檔須另外核對版本與章節起點。
+      if (old != null &&
+          old.start == start &&
+          old.size == size &&
+          (start == null || (version != null && old.version == version))) {
         seen[chapter.url] = old;
       } else {
         pending[chapter.url] = (chapter, start: start, size: size);
@@ -260,7 +266,12 @@ class _Worker {
         if (start == null) return false;
         final known = cache.placed(start, size);
         if (known == null) return false;
-        seen[url] = (start: start, size: size, hit: known.hit);
+        seen[url] = (
+          start: start,
+          size: size,
+          version: version,
+          hit: known.hit,
+        );
         return true;
       });
     }
@@ -275,7 +286,12 @@ class _Worker {
       } else {
         hit = body.isEmpty ? null : cache.match(body, found);
       }
-      seen[url] = (start: start, size: size, hit: hit);
+      seen[url] = (
+        start: start,
+        size: size,
+        version: start == null ? null : version,
+        hit: hit,
+      );
     }
 
     if (previous.isEmpty) {
