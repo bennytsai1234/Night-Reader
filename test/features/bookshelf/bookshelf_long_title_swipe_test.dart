@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/features/home/tab_pages.dart';
 
 import '../../support/app_harness.dart';
 import '../../support/shelf_fakes.dart';
@@ -14,7 +15,7 @@ void main() {
   const longTitle = '霧港之後：一部很長很長很長的書名測試，還有更多更多更多更多更多的字';
 
   double page(WidgetTester tester) =>
-      tester.widget<PageView>(find.byType(PageView).first).controller!.page!;
+      tester.widget<TabPages>(find.byType(TabPages).first).controller.page!;
 
   testWidgets('在放不下的書名上往左拖：書名不動，直接換分頁', (tester) async {
     setUpPhone(tester);

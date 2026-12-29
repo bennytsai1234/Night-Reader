@@ -4,13 +4,14 @@
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/features/home/tab_pages.dart';
 
 import '../../support/app_harness.dart';
 import '../../support/shelf_fakes.dart';
 
 void main() {
   double page(WidgetTester tester) =>
-      tester.widget<PageView>(find.byType(PageView).first).controller!.page!;
+      tester.widget<TabPages>(find.byType(TabPages).first).controller.page!;
 
   for (final (name, step, steps) in [
     ('慢慢拖', const Offset(-3, 0), 40),

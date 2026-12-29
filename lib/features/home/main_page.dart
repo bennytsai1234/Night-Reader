@@ -21,6 +21,7 @@ import 'package:night_reader/features/about/update_check_runner.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/features/explore/explore_page.dart';
 import 'package:night_reader/features/explore/explore_provider.dart';
+import 'package:night_reader/features/home/tab_pages.dart';
 import 'package:night_reader/features/search/search_page.dart';
 import 'package:night_reader/features/settings/settings_page.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
@@ -243,14 +244,14 @@ class _MainPageState extends State<MainPage>
 
   late final PageController _pageController = PageController(
     initialPage: _currentIndex,
-    // 進出整頁編輯換捲動物理時 [PageView] 會換一個新的位置，跟著它換。
+    // 進出整頁編輯換捲動物理時 [TabPages] 會換一個新的位置，跟著它換。
     onAttach: (position) =>
         position.isScrollingNotifier.addListener(_onStillChanged),
     onDetach: (position) =>
         position.isScrollingNotifier.removeListener(_onStillChanged),
   );
 
-  /// 分頁的 [PageView]；從這裡拍下換頁前的畫面。
+  /// 分頁的 [TabPages]；從這裡拍下換頁前的畫面。
   final GlobalKey _pagesKey = GlobalKey();
 
   /// 換頁的進度；換頁中 [_SwitchScene.outgoing] 是換頁前畫面的快照。跟著
@@ -401,7 +402,7 @@ class _MainPageState extends State<MainPage>
       // 分頁列收起時鎖住左右換頁；只重建這一塊，整頁不跟著重建。
       child: ValueListenableBuilder<bool>(
         valueListenable: _tabBarHidden,
-        builder: (context, hidden, _) => PageView(
+        builder: (context, hidden, _) => TabPages(
           controller: _pageController,
           physics: hidden ? const NeverScrollableScrollPhysics() : null,
           onPageChanged: (idx) {
@@ -418,22 +419,12 @@ class _MainPageState extends State<MainPage>
             if (scroll != null) {
               page = PrimaryScrollController(controller: scroll, child: page);
             }
-            if (_destinations[index].prebuild != null) {
-              page = _TicksWhenShown(
-                controller: _pageController,
-                index: index,
-                fallbackIndex: () => _currentIndex,
-                child: page,
-              );
-            }
             // 分頁保留內容，但離開後不能再接收輸入或在返回主頁時取回焦點。
-            return _KeepAliveWrapper(
-              child: ValueListenableBuilder<int>(
-                valueListenable: _selection,
-                child: page,
-                builder: (_, selected, child) =>
-                    ExcludeFocus(excluding: index != selected, child: child!),
-              ),
+            return ValueListenableBuilder<int>(
+              valueListenable: _selection,
+              child: page,
+              builder: (_, selected, child) =>
+                  ExcludeFocus(excluding: index != selected, child: child!),
             );
           }),
         ),
@@ -1294,53 +1285,4 @@ class _WhenRouteCurrentState extends State<_WhenRouteCurrent> {
 
   @override
   Widget build(BuildContext context) => widget.child;
-}
-
-/// 分頁不在畫面上時停住它的動畫（骨架呼吸之類），不在看不見的地方重畫；
-/// 手指滑動換頁時只要露出一點就照常動。只重建 [TickerMode] 這一層。
-class _TicksWhenShown extends StatelessWidget {
-  const _TicksWhenShown({
-    required this.controller,
-    required this.index,
-    required this.fallbackIndex,
-    required this.child,
-  });
-
-  final PageController controller;
-  final int index;
-
-  /// 頁面還沒排版、量不到位置時的分頁。
-  final int Function() fallbackIndex;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: controller,
-    child: child,
-    builder: (context, child) {
-      final page =
-          controller.hasClients && controller.position.hasContentDimensions
-          ? controller.page ?? fallbackIndex().toDouble()
-          : fallbackIndex().toDouble();
-      return TickerMode(enabled: (page - index).abs() < 1, child: child!);
-    },
-  );
-}
-
-class _KeepAliveWrapper extends StatefulWidget {
-  const _KeepAliveWrapper({required this.child});
-  final Widget child;
-  @override
-  State<_KeepAliveWrapper> createState() => _KeepAliveWrapperState();
-}
-
-class _KeepAliveWrapperState extends State<_KeepAliveWrapper>
-    with AutomaticKeepAliveClientMixin {
-  @override
-  bool get wantKeepAlive => true;
-  @override
-  Widget build(BuildContext context) {
-    super.build(context);
-    return widget.child;
-  }
 }

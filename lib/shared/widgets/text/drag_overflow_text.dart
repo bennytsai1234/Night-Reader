@@ -256,7 +256,7 @@ class _DragLine extends StatefulWidget {
 class _DragLineState extends State<_DragLine> {
   final _controller = ScrollController();
 
-  /// 外層的分頁捲動（主頁的 [PageView]）；第一次拖到邊界時才找。
+  /// 外層的分頁捲動（主頁的分頁）；第一次拖到邊界時才找。
   ScrollableState? _pagerState;
   ScrollPosition? _pagerPosition;
 
