@@ -1,10 +1,33 @@
+import 'dart:isolate';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:html/parser.dart' as html;
 import 'package:night_reader/core/engine/analyze_rule.dart';
+import 'package:night_reader/core/engine/parsers/css/analyze_by_css_support.dart';
 import 'package:night_reader/core/engine/web_book/chapter_list_parser.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 
 import '../../../test_helper.dart';
+
+const _links =
+    '<div><p>'
+    '<a href="/Book/1" class="連結" target="_BLANK" data-x="x:first-child">甲</a>'
+    '<a href="/2" target="_blank">乙</a>'
+    '<a href="/3" class="連結">丙</a>'
+    '</p></div>';
+
+void _selectLinks((SendPort, List<String>) args) {
+  final (port, selectors) = args;
+  final root = html.parse(_links).querySelector('div')!;
+  port.send({
+    for (final selector in selectors)
+      selector: selectWithSelfCompat(
+        root,
+        selector,
+      ).map((e) => e.text).toList(),
+  });
+}
 
 /// 預設規則與 CSS 選擇器照 Legado（`AnalyzeByJSoup`）與它用的 Jsoup 1.16.2。
 void main() {
@@ -142,6 +165,46 @@ void main() {
       rule('<div><base href="https://x.test/"><a href="b">b</a></div>')
           .getString('a@abs:href'),
       'https://x.test/b',
+    );
+  });
+
+  test('屬性相等搭配中文類別、萬用符號與無效條件都能結束，接著仍能取目錄', () async {
+    const expected = {
+      'a.連結[target=_blank]': ['甲'],
+      '*[target=_blank]': ['甲', '乙'],
+      'p:has(a.連結[target=_blank])': ['甲乙丙'],
+      'a:not(.連結[target=_blank])': ['乙', '丙'],
+      'a[target=_blank]:first-child': ['甲'],
+      'a[data-x="x:first-child"]': ['甲'],
+      'a[target=_blank]:first': <String>[],
+      'a[target=_blank]:link': <String>[],
+      'a[target=_blank]:visited': <String>[],
+      'a[target=_blank]:hover': <String>[],
+      'a[target=_blank]:unknown': <String>[],
+      'a + a, a[target=_blank]:first': <String>[],
+      'a:not([target=_blank]:link)': <String>[],
+      'a[target=_blank][href]': ['甲', '乙'],
+      'a[href]': ['甲', '乙', '丙'],
+    };
+    // 同步查詢一旦又繞回原條件，同一條執行緒的計時器也不會響。
+    final port = ReceivePort();
+    final worker = await Isolate.spawn(_selectLinks, (
+      port.sendPort,
+      expected.keys.toList(),
+    ), onError: port.sendPort);
+    try {
+      expect(await port.first.timeout(const Duration(seconds: 5)), expected);
+    } finally {
+      worker.kill(priority: Isolate.immediate);
+      port.close();
+    }
+    expect(
+      await toc(_links, {
+        'chapterList': '@css:a.連結[target=_blank]',
+        'chapterName': 'text',
+        'chapterUrl': 'href',
+      }),
+      ['甲|https://site.test/Book/1'],
     );
   });
 

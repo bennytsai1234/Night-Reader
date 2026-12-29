@@ -36,6 +36,7 @@ bool elementMatchesSelectorCompat(
   Element? root,
 }) {
   final normalized = normalizeCssSelectorCompat(selector);
+  if (_hasUnknownPseudo(normalized)) return false;
   var top = element;
   while (root == null && top.parent != null) {
     top = top.parent!;
@@ -52,6 +53,7 @@ bool elementMatchesSelectorCompat(
 
 List<Element> _querySelectorAllCompat(Element root, String selector) {
   final normalizedSelector = normalizeCssSelectorCompat(selector);
+  if (_hasUnknownPseudo(normalizedSelector)) return [];
   if (_needsCompatSelector(normalizedSelector)) {
     return _querySelectorAllUnsupportedCompat(root, normalizedSelector);
   }
@@ -69,6 +71,7 @@ List<Element> _querySelectorAllCompat(Element root, String selector) {
 
 bool matchesSelectorWithinParentCompat(Element temp, String selector) {
   final trimmed = selector.trim();
+  if (_hasUnknownPseudo(trimmed)) return false;
   // 簡單選擇器直接比對元素本身。在父節點底下查出全部符合者再找自己，
   // 每次都要掃過所有兄弟節點；目錄頁的章節連結是同一層的上千個兄弟，
   // 逐章取值就成了平方級（3000 章 3 秒，直接比對 0.18 秒）。
@@ -118,6 +121,28 @@ List<Element> _querySelectorAllUnsupportedCompat(
   }
   ordered.addAll(root.querySelectorAll('*').where(matches.contains));
   return ordered;
+}
+
+/// 這版 Jsoup 只接受能解析的條件。瀏覽器支援的 :link 等條件會另有
+/// 意義，不能交給它猜。逗號分組和 :not 裡有一處無效，整條都不取。
+bool _hasUnknownPseudo(String selector) {
+  if (!selector.contains(':')) return false;
+  for (final group in _splitSelectorList(selector)) {
+    for (final segment in _selectorSegmentsFor(group)) {
+      final parsed = _parsedCompoundSelectorFor(segment.compound);
+      final base = parsed.baseSelector;
+      final nesting = _SelectorNesting();
+      for (var i = 0; i < base.length; i++) {
+        if (nesting.takes(base, i) || !nesting.isTopLevel) continue;
+        if (base[i] == ':' && !_isEscaped(base, i)) return true;
+      }
+      if (parsed.hasSelectors.any(_hasUnknownPseudo) ||
+          parsed.notSelectors.any(_hasUnknownPseudo)) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 bool _needsCompatSelector(String selector) {
@@ -329,15 +354,15 @@ bool _matchesBaseSelector(Element element, String selector) {
   if (directMatch != null) {
     return directMatch;
   }
-  final parentNode = element.parentNode;
-  if (parentNode == null) {
-    return false;
-  }
+  // 已經在逐一比對候選。只用套件查剩下的條件，不能把同一條規則
+  // 再交回相容查詢，否則它會從父節點找到自己，一直繞回這裡。
   try {
-    return _querySelectorAllFromContainer(
-      parentNode,
-      trimmed,
-    ).contains(element);
+    final query = normalizeCssSelectorCompat(trimmed);
+    return switch (element.parentNode) {
+      Element parent => parent.querySelectorAll(query).contains(element),
+      Document parent => parent.querySelectorAll(query).contains(element),
+      _ => false,
+    };
   } catch (_) {
     return false;
   }
@@ -355,20 +380,17 @@ bool? _matchesSimpleBaseSelectorDirectly(Element element, String selector) {
     return null;
   }
 
-  if (_hasUnsupportedAttributeSyntax(normalizedSelector)) {
-    if (extracted.attributeSelectors.isEmpty) return null;
-    // 屬性相等先在這個元素上比完，剩下的條件另外比；整串交回去比會又
-    // 走到這裡，一直繞（`a[data-type=chapter][href]`）。
-    if (!_matchesExactAttributes(element, extracted.attributeSelectors)) {
-      return false;
-    }
-    return _matchesBaseSelector(element, normalizedSelector);
-  }
-
   final match = RegExp(r'^([a-zA-Z][\w-]*)?(#[\w-]+)?((?:\.[\w-]+)*)$')
       .firstMatch(normalizedSelector);
   if (match == null) {
-    return null;
+    if (extracted.attributeSelectors.isEmpty ||
+        normalizedSelector.contains(',')) {
+      return null;
+    }
+    // 中文類別、*、[href] 等剩下的條件另外比，屬性相等仍照 Jsoup
+    // 忽略大小寫。只有確實拿掉了條件才繼續。
+    return _matchesExactAttributes(element, extracted.attributeSelectors) &&
+        _matchesBaseSelector(element, normalizedSelector);
   }
 
   final tag = match.group(1);
@@ -504,7 +526,15 @@ _ParsedCompoundSelector _parseCompoundSelector(String compound) {
   final notSelectors = <String>[];
   final structuralPseudos = <_StructuralPseudo>[];
 
+  final nesting = _SelectorNesting();
   for (var i = 0; i < compound.length; i++) {
+    if (nesting.takes(compound, i) ||
+        !nesting.isTopLevel ||
+        compound[i] != ':' ||
+        _isEscaped(compound, i)) {
+      base.write(compound[i]);
+      continue;
+    }
     final pseudo =
         _matchPseudo(compound, i, ':containsOwn(') ??
         _matchPseudo(compound, i, ':containsData(') ??
@@ -838,10 +868,6 @@ String _replaceAttributeBrackets(
     i = end + 1;
   }
   return out.toString();
-}
-
-bool _hasUnsupportedAttributeSyntax(String selector) {
-  return selector.contains('[') || selector.contains(']');
 }
 
 bool _looksLikeRegexAttributeValue(String value) {
