@@ -167,14 +167,14 @@ void main() {
     expect(find.text('已暫停 0/1'), findsOneWidget);
     expect(action(tester, '繼續').onPressed, isNotNull);
     // 還沒搜完：頁首照樣是「結束」。
-    expect(find.text('結束'), findsOneWidget);
+    expect(find.byTooltip('結束搜尋'), findsOneWidget);
 
     work.begin(other, const BackgroundWorkStatus(title: '校驗書源', text: ''));
     await tester.pump();
     expect(action(tester, '繼續').onPressed, isNull);
     work.end(other);
 
-    await tester.tap(find.text('結束'));
+    await tester.tap(find.byTooltip('結束搜尋'));
     for (
       var i = 0;
       i < 200 && find.text('已暫停 0/1').evaluate().isNotEmpty;
@@ -379,7 +379,7 @@ void main() {
       await tester.pump();
       expect(find.text('正在暫停…'), findsOneWidget);
       expect(find.byType(PlainTextAction), findsNothing);
-      expect(find.text('結束'), findsOneWidget);
+      expect(find.byTooltip('結束搜尋'), findsOneWidget);
       await release(tester, find.text('已暫停 1/2'));
     });
 
@@ -423,7 +423,7 @@ void main() {
       );
 
       rejectWrite = true;
-      await tester.tap(find.text('結束'));
+      await tester.tap(find.byTooltip('結束搜尋'));
       await release(tester, find.text('排序：相關度'));
       expect(find.text('搜尋結果未儲存'), findsOneWidget);
       expect(action(tester, '重試儲存').onPressed, isNotNull);
@@ -436,18 +436,19 @@ void main() {
       await tester.tap(find.text('暫停'));
       hold.complete();
       await release(tester, find.text('已暫停 1/2'));
-      expect(find.text('結束'), findsOneWidget);
+      expect(find.byTooltip('結束搜尋'), findsOneWidget);
 
       hold = Completer<void>();
       holding = true;
-      await tester.tap(find.text('結束'));
+      await tester.tap(find.byTooltip('結束搜尋'));
       await tester.pump();
       expect(find.text('正在結束…'), findsOneWidget);
       expect(find.byType(PlainTextAction), findsNothing);
-      expect(find.text('結束'), findsOneWidget);
+      expect(find.byTooltip('結束搜尋'), findsOneWidget);
 
       await release(tester, find.text('排序：相關度'));
-      expect(find.text('搜尋'), findsOneWidget);
+      expect(find.byTooltip('結束搜尋'), findsNothing);
+      expect(find.byTooltip('清除'), findsOneWidget);
     });
 
     testWidgets('ending while it runs', (tester) async {
@@ -457,12 +458,13 @@ void main() {
       await openInBackground(tester);
       await answerFirst(tester);
       holding = true;
-      await tester.tap(find.text('結束'));
+      await tester.tap(find.byTooltip('結束搜尋'));
       await tester.pump();
-      // 搜尋本身已經停下：結果工具列馬上淡入、頁首「搜尋」；背景那件還在
+      // 搜尋本身已經停下：結果工具列馬上淡入、頁首的「結束」換回清除鈕；背景那件還在
       // 寫結束那一行（通知欄寫「正在結束…」）。
       expect(find.text('排序：相關度'), findsOneWidget);
-      expect(find.text('搜尋'), findsOneWidget);
+      expect(find.byTooltip('結束搜尋'), findsNothing);
+      expect(find.byTooltip('清除'), findsOneWidget);
       await tester.pump(const Duration(seconds: 1));
       expect(find.text('正在結束…'), findsNothing);
       expect(find.text('排序：相關度'), findsOneWidget);

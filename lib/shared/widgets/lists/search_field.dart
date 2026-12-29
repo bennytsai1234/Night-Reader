@@ -6,26 +6,43 @@ import 'package:night_reader/core/chinese/ui_language.dart';
 import '../../theme/app_chrome.dart';
 import '../../theme/app_text_styles.dart';
 import '../../theme/app_tokens.dart';
+import '../fade_switch.dart';
 import '../glass/glass.dart';
 import '../hit_slop.dart';
 import '../skeleton/grouped_list_skeleton.dart';
 
+/// 搜尋框右端的小膠囊（搜尋頁的類別與範圍）。
+class SearchFieldCapsule {
+  const SearchFieldCapsule({required this.widthOf, required this.builder});
+
+  /// 完整的膠囊多寬，用來判斷字放不放得下。
+  final double Function(BuildContext context) widthOf;
+
+  /// [compact] 時字放不下，收成一顆 [GlassCapsule.height] 寬的圓。
+  final Widget Function(BuildContext context, {required bool compact}) builder;
+}
+
 /// Telegram 式圓角搜尋框：左側放大鏡、有字時右側出現清除鈕。
 ///
 /// 預設為淡墨填色底（放在面板、頁首玻璃上）；浮在捲動內容上方時傳
-/// `glass: true` 改用玻璃底。
+/// `glass: true` 改用玻璃底。放在頁首標題的位置（`GlassNavHeader.search`）時
+/// 高度由頁首給。
 class SearchField extends StatelessWidget {
   const SearchField({
     super.key,
     required this.controller,
     this.hintText = '搜尋',
+    this.shortHintText,
+    this.translateHint = true,
     this.onChanged,
     this.onSubmitted,
     this.focusNode,
     this.textInputAction = TextInputAction.search,
     this.glass = false,
     this.enabled = true,
-  });
+    this.onStop,
+    this.capsule,
+  }) : assert(capsule == null || focusNode != null);
 
   static const double height = 36.0;
 
@@ -44,23 +61,51 @@ class SearchField extends StatelessWidget {
     right: AppSpacing.xs,
   );
 
+  /// 輸入框在圖示與字之間自己還留一點。
+  static const double _textInset = 6;
+
+  static double _widthOf(BuildContext context, String text, TextStyle style) =>
+      GroupedItemShape.textSize(
+        context,
+        text,
+        style: style,
+        maxWidth: double.infinity,
+        maxLines: 1,
+      ).width;
+
+  /// 提示字縮到這個比例還放不下，就換成 [shortHintText]。
+  static const double _hintMinScale = 0.75;
+
   /// 提示字只有一行、不能拖：字放大到放不下 [width] 時縮到剛好放得下。
-  TextStyle _fitHint(BuildContext context, TextStyle style, double width) {
-    // 輸入框在圖示與字之間自己還留一點。
-    final room = width - _iconPadding.horizontal - _iconSize - 6;
-    final needed = GroupedItemShape.textSize(
-      context,
-      UiLanguageText.convert(context, hintText),
-      style: style,
-      maxWidth: double.infinity,
-      maxLines: 1,
-    ).width;
-    if (needed <= room || room <= 0) return style;
-    return style.copyWith(fontSize: style.fontSize! * room / needed);
+  (String, TextStyle) _fitHint(
+    BuildContext context,
+    TextStyle style,
+    double width,
+  ) {
+    final room = width - _iconPadding.horizontal - _iconSize - _textInset;
+    final hint = _hintOf(context, hintText);
+    if (room <= 0) return (hint, style);
+    var text = hint;
+    var needed = _widthOf(context, text, style);
+    if (shortHintText != null && needed * _hintMinScale > room) {
+      text = _hintOf(context, shortHintText!);
+      needed = _widthOf(context, text, style);
+    }
+    if (needed <= room) return (text, style);
+    return (text, style.copyWith(fontSize: style.fontSize! * room / needed));
   }
+
+  String _hintOf(BuildContext context, String hint) =>
+      translateHint ? UiLanguageText.convert(context, hint) : hint;
 
   final TextEditingController controller;
   final String hintText;
+
+  /// [hintText] 帶著名稱、名稱太長放不下時改寫這一句。
+  final String? shortHintText;
+
+  /// 提示字裡有分組名稱這類資料時給 false，不跟介面語言轉換（ADR 0066）。
+  final bool translateHint;
   final ValueChanged<String>? onChanged;
   final ValueChanged<String>? onSubmitted;
   final FocusNode? focusNode;
@@ -71,6 +116,43 @@ class SearchField extends StatelessWidget {
 
   /// 停用時變淡、不能輸入（例如還沒有書源可搜，ADR 0059）。
   final bool enabled;
+
+  /// 正在搜尋、按了就結束：不是 null 時清除鈕的位置換成紅色的「結束」，兩顆
+  /// 一樣大，原地淡換。
+  final VoidCallback? onStop;
+
+  /// 框右端的小膠囊；要給 [focusNode]。
+  final SearchFieldCapsule? capsule;
+
+  /// 清除鈕、結束鈕那一格的寬度。
+  static const double _actionWidth = 36;
+
+  /// 小膠囊到框邊，上下與右邊一樣。
+  static const double _capsuleInset =
+      (AppGlass.buttonSize - GlassCapsule.height) / 2;
+
+  /// 沒在打字時，字的位置至少留幾個字寬才放完整的膠囊。
+  static const double _minChars = 4;
+
+  /// 膠囊要不要收成只剩圖示：提示字放不下、正在打的字放不下，或框太窄只
+  /// 看得到兩三個字時。照完整的膠囊算，不會收起、放開來回跳。
+  bool _capsuleCompact(BuildContext context, TextStyle style, double width) {
+    final text = controller.text;
+    final room =
+        width -
+        _iconPadding.horizontal -
+        _iconSize -
+        _textInset -
+        (text.isEmpty && onStop == null ? 0 : _actionWidth) -
+        capsule!.widthOf(context) -
+        _capsuleInset;
+    if (text.isEmpty) {
+      return _widthOf(context, _hintOf(context, hintText), style) > room;
+    }
+    final em = MediaQuery.textScalerOf(context).scale(style.fontSize!);
+    return (focusNode!.hasFocus || room < em * _minChars) &&
+        _widthOf(context, text, style) > room;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -89,69 +171,103 @@ class SearchField extends StatelessWidget {
           // 輸入區撐滿整個膠囊高度、放大鏡放在前綴：點膠囊任何地方（清除鈕
           // 以外）都會聚焦，不只中間一條字高。
           child: LayoutBuilder(
-            builder: (context, box) => TextField(
-              controller: controller,
-              focusNode: focusNode,
-              enabled: enabled,
-              onTapOutside: (_) =>
-                  FocusManager.instance.primaryFocus?.unfocus(),
-              textInputAction: textInputAction,
-              onChanged: onChanged,
-              onSubmitted: onSubmitted,
-              expands: true,
-              maxLines: null,
-              textAlignVertical: TextAlignVertical.center,
-              style: textStyle.copyWith(color: scheme.onSurface),
-              decoration: InputDecoration(
-                isCollapsed: true,
-                filled: false,
-                border: InputBorder.none,
-                enabledBorder: InputBorder.none,
-                focusedBorder: InputBorder.none,
-                prefixIcon: Padding(
-                  padding: _iconPadding,
-                  child: Icon(
-                    Icons.search_rounded,
-                    size: _iconSize,
-                    color: muted,
+            builder: (context, box) {
+              final (hint, hintStyle) = _fitHint(
+                context,
+                textStyle,
+                box.maxWidth,
+              );
+              return TextField(
+                controller: controller,
+                focusNode: focusNode,
+                enabled: enabled,
+                onTapOutside: (_) =>
+                    FocusManager.instance.primaryFocus?.unfocus(),
+                textInputAction: textInputAction,
+                onChanged: onChanged,
+                onSubmitted: onSubmitted,
+                expands: true,
+                maxLines: null,
+                textAlignVertical: TextAlignVertical.center,
+                style: textStyle.copyWith(color: scheme.onSurface),
+                decoration: InputDecoration(
+                  isCollapsed: true,
+                  filled: false,
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  prefixIcon: Padding(
+                    padding: _iconPadding,
+                    child: Icon(
+                      Icons.search_rounded,
+                      size: _iconSize,
+                      color: muted,
+                    ),
+                  ),
+                  prefixIconConstraints: const BoxConstraints(),
+                  hintText: hint,
+                  hintStyle: hintStyle.copyWith(
+                    color: muted.withValues(alpha: 0.8),
                   ),
                 ),
-                prefixIconConstraints: const BoxConstraints(),
-                hintText: UiLanguageText.convert(context, hintText),
-                hintStyle: _fitHint(
-                  context,
-                  textStyle,
-                  box.maxWidth,
-                ).copyWith(color: muted.withValues(alpha: 0.8)),
-              ),
-            ),
+              );
+            },
           ),
         ),
         ValueListenableBuilder<TextEditingValue>(
           valueListenable: controller,
           builder: (context, value, _) {
-            if (value.text.isEmpty) {
-              return const SizedBox(width: AppSpacing.md);
+            final stopping = onStop != null;
+            if (value.text.isEmpty && !stopping) {
+              return SizedBox(
+                width: capsule == null ? AppSpacing.md : AppSpacing.xs,
+              );
             }
-            // 清除鈕 36 見方，寬度往字的那一側補到 44；字放大後框比它高，上下
-            // 也補。
+            final label = UiLanguageText.convert(
+              context,
+              stopping ? '結束搜尋' : '清除',
+            );
+            // 圖示那一格 36 見方，寬度往字的那一側補到 44；字放大後框比它高，
+            // 上下也補。
             return HitSlop(
               minSize: const Size(0, AppGlass.buttonSize),
-              inflate: const EdgeInsets.only(
-                left: AppGlass.buttonSize - height,
+              // 右邊那一截讓給小膠囊時，左邊多補一樣多。
+              inflate: EdgeInsets.only(
+                left:
+                    AppGlass.buttonSize -
+                    _actionWidth +
+                    (capsule == null ? 0 : _capsuleInset),
               ),
               child: Semantics(
                 button: true,
-                label: UiLanguageText.convert(context, '清除'),
-                child: PressScale(
-                  onTap: () {
-                    controller.clear();
-                    onChanged?.call('');
-                  },
-                  child: SizedBox(
-                    width: height,
-                    height: height,
-                    child: Icon(Icons.cancel_rounded, size: 17, color: muted),
+                label: label,
+                child: Tooltip(
+                  message: label,
+                  excludeFromSemantics: true,
+                  child: PressScale(
+                    onTap:
+                        onStop ??
+                        () {
+                          controller.clear();
+                          onChanged?.call('');
+                        },
+                    child: SizedBox.square(
+                      dimension: _actionWidth,
+                      child: SwapSwitcher(
+                        value: stopping,
+                        decorative: true,
+                        child: SizedBox.square(
+                          dimension: _actionWidth,
+                          child: Icon(
+                            stopping
+                                ? Icons.stop_circle_rounded
+                                : Icons.cancel_rounded,
+                            size: stopping ? 20 : 17,
+                            color: stopping ? scheme.error : muted,
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -165,13 +281,45 @@ class SearchField extends StatelessWidget {
       // 清除鈕也屬於搜尋框，清空後可以直接接著打字。
       child: TextFieldTapRegion(child: content),
     );
+    final trailing = capsule;
+    final row = trailing == null
+        ? field
+        : LayoutBuilder(
+            builder: (context, box) => Row(
+              children: [
+                Expanded(child: field),
+                // 點擊範圍上下撐滿框、右邊到框邊；收成圓的時左邊再補到 44。
+                HitSlop(
+                  inflate: const EdgeInsets.fromLTRB(
+                    AppGlass.buttonSize - GlassCapsule.height - _capsuleInset,
+                    0,
+                    _capsuleInset,
+                    0,
+                  ),
+                  minSize: const Size(0, AppGlass.buttonSize),
+                  child: ListenableBuilder(
+                    listenable: Listenable.merge([controller, focusNode]),
+                    builder: (context, _) => trailing.builder(
+                      context,
+                      compact: _capsuleCompact(
+                        context,
+                        textStyle,
+                        box.maxWidth,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: _capsuleInset),
+              ],
+            ),
+          );
     // 框高 36，可點的範圍上下各補到 44。
     return HitSlop.toMinSize(
       const Size(0, AppGlass.buttonSize),
       child: SizedBox(
         height: heightOf(context),
         child: glass
-            ? GlassSurface(borderRadius: AppRadius.pillShape, child: field)
+            ? GlassSurface(borderRadius: AppRadius.pillShape, child: row)
             : DecoratedBox(
                 decoration: BoxDecoration(
                   color: scheme.onSurface.withValues(
@@ -181,7 +329,7 @@ class SearchField extends StatelessWidget {
                   ),
                   borderRadius: AppRadius.pillShape,
                 ),
-                child: field,
+                child: row,
               ),
       ),
     );

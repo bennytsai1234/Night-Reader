@@ -123,17 +123,6 @@ class _SearchHistoryViewState extends State<SearchHistoryView> {
                 onTap: () => _confirmClearHistory(context),
               ),
             ],
-          )
-        // 還在讀紀錄時不畫「沒有紀錄」的空頁（開 App 後還沒讀到就點進來）。
-        else if (provider.historyLoaded && provider.pastFinds.isEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 80),
-            child: Icon(
-              Icons.search_rounded,
-              key: const ValueKey('emptyHistory'),
-              size: 64,
-              color: chrome.sectionText.withValues(alpha: 0.35),
-            ),
           ),
       ]),
     );

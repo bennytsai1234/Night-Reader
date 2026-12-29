@@ -782,34 +782,35 @@ void main() {
     expect(find.text('書源1'), findsNothing);
   });
 
-  testWidgets('entering selection crossfades the title and morphs the glass', (
-    tester,
-  ) async {
-    await pumpPage(tester);
-    double trailingWidth() =>
-        tester.getSize(find.byType(GlassMorph).last).width;
-    final menuWidth = trailingWidth();
+  testWidgets(
+    'entering selection crossfades the search box into the title and morphs the glass',
+    (tester) async {
+      await pumpPage(tester);
+      double trailingWidth() =>
+          tester.getSize(find.byType(GlassMorph).last).width;
+      final menuWidth = trailingWidth();
 
-    await tester.longPress(find.text('書源0'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('選取'));
-    await tester.pump();
-    await tester.pump(AppMotion.fade ~/ 2);
-    // 淡換途中新舊標題都在；玻璃按鈕不在淡入裡，寬度在半路。
-    Finder header(String text) => find.descendant(
-      of: find.byType(GlassNavHeader),
-      matching: find.text(text),
-    );
-    expect(header('書源管理'), findsOneWidget);
-    expect(header('已選 1 項'), findsOneWidget);
-    expectNoGlassUnderFade(tester);
-    final midway = trailingWidth();
-    expect(midway, greaterThan(menuWidth));
+      await tester.longPress(find.text('書源0'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('選取'));
+      await tester.pump();
+      await tester.pump(AppMotion.fade ~/ 2);
+      // 淡換途中新舊標題都在；玻璃按鈕不在淡入裡，寬度在半路。
+      Finder header(String text) => find.descendant(
+        of: find.byType(GlassNavHeader),
+        matching: find.text(text),
+      );
+      expect(find.byType(SearchField), findsOneWidget);
+      expect(header('已選 1 項'), findsOneWidget);
+      expectNoGlassUnderFade(tester);
+      final midway = trailingWidth();
+      expect(midway, greaterThan(menuWidth));
 
-    await tester.pumpAndSettle();
-    expect(find.text('書源管理'), findsNothing);
-    expect(trailingWidth(), greaterThan(midway));
-  });
+      await tester.pumpAndSettle();
+      expect(find.byType(SearchField), findsNothing);
+      expect(trailingWidth(), greaterThan(midway));
+    },
+  );
 
   testWidgets('reloading keeps the list instead of a full-page spinner', (
     tester,
@@ -1105,18 +1106,6 @@ void main() {
     expect(find.text('反選'), findsOneWidget);
   });
 
-  testWidgets('the check status bar is 40 tall but reaches 44, the pause and '
-      'end buttons included', (tester) async {
-    await pumpPage(tester);
-    final bar = find.byType(SourceCheckStatusBar);
-    final rect = tester.getRect(bar);
-    expect(rect.height, SourceCheckStatusBar.height);
-
-    final far = reach(tester, rect, bar, max: 8);
-    expect(far.top, closeTo(2, 0.5));
-    expect(far.bottom, closeTo(2, 0.5));
-  });
-
   testWidgets('a tap up to 22 from the middle of a row switch is the switch, '
       'further out is the row', (tester) async {
     await pumpPage(tester);
@@ -1381,7 +1370,8 @@ void main() {
         isFalse,
       );
       expect(find.byType(SelectActionBar), findsOneWidget);
-      expect(find.text('還沒校驗過'), findsOneWidget);
+      // 還沒校驗過、也沒有校驗在跑：狀態列不佔位置。
+      expect(find.byType(SourceCheckStatusBar), findsNothing);
       expect(find.text('尚未加入書源'), findsNothing);
 
       gatedDao.gate!.complete();

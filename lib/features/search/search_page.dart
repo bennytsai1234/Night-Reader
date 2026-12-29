@@ -415,7 +415,7 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
     super.dispose();
   }
 
-  /// 沒有字（或只有空白）不搜：「搜尋」鈕這時是灰的，鍵盤的搜尋鍵也不送出。
+  /// 沒有字（或只有空白）時鍵盤的搜尋鍵不送出。
   void _onSearch(String value) {
     if (value.trim().isNotEmpty) {
       FocusScope.of(context, createDependency: false).unfocus();
@@ -436,25 +436,16 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
     );
   }
 
-  /// 頁首整塊快取起來：結果批次換上時頁面會重建，但頁首只跟著
-  /// [_TopBarState] 變（[SearchAppBar] 收到的是同一個 widget 實例）；字級
-  /// 改了、膠囊變高時才換一份。
-  _SearchAppBarSlot? _cachedAppBarSlot;
-
-  _SearchAppBarSlot _appBarSlotOf(BuildContext context) {
-    final capsuleHeight = GlassCapsule.heightOf(context);
-    final cached = _cachedAppBarSlot;
-    if (cached != null && cached.capsuleHeight == capsuleHeight) return cached;
-    return _cachedAppBarSlot = _SearchAppBarSlot(
-      controller: _controller,
-      focusNode: _inputFocus,
-      onSearch: _onSearch,
-      onScopePressed: _openScopeSheet,
-      onBack: _onBack,
-      onAiFind: _onAiFind,
-      capsuleHeight: capsuleHeight,
-    );
-  }
+  /// 頁首只建一份：結果批次換上時頁面會重建，但頁首只跟著 [_TopBarState]
+  /// 變。
+  late final _appBarSlot = _SearchAppBarSlot(
+    controller: _controller,
+    focusNode: _inputFocus,
+    onSearch: _onSearch,
+    onScopePressed: _openScopeSheet,
+    onBack: _onBack,
+    onAiFind: _onAiFind,
+  );
 
   void _openScopeSheet() {
     final provider = context.read<SearchProvider>();
@@ -479,7 +470,7 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
     return Scaffold(
       extendBodyBehindAppBar: true,
       backgroundColor: AppChrome.of(context).groupedBackground,
-      appBar: _appBarSlotOf(context),
+      appBar: _appBarSlot,
       // 內距要從 Scaffold 內取得：延伸到頁首下方時 top 才包含頁首高度。
       body: Builder(
         builder: (bodyContext) {
@@ -631,7 +622,7 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
     );
     if (provider.lastSearchKey.isNotEmpty && provider.totalSources == 0) {
       final scoped = !provider.searchScope.isAll;
-      // 照類別搜時（頁首有類別膠囊）寫出是哪一類的書源。
+      // 照類別搜時寫出是哪一類的書源。
       final sources = provider.kinds.length > 1
           ? provider.kind.sourceLabel
           : '書源';
@@ -1314,7 +1305,6 @@ class _SearchAppBarSlot extends StatelessWidget implements PreferredSizeWidget {
     required this.onScopePressed,
     required this.onBack,
     required this.onAiFind,
-    required this.capsuleHeight,
   });
 
   final TextEditingController controller;
@@ -1324,12 +1314,8 @@ class _SearchAppBarSlot extends StatelessWidget implements PreferredSizeWidget {
   final VoidCallback onBack;
   final VoidCallback onAiFind;
 
-  /// 膠囊那一列多高（[GlassCapsule.heightOf]）；要先知道才排得出頁首的高度。
-  final double capsuleHeight;
-
   @override
-  Size get preferredSize =>
-      GlassNavHeader(bottomHeight: capsuleHeight).preferredSize;
+  Size get preferredSize => const GlassNavHeader().preferredSize;
 
   @override
   Widget build(BuildContext context) {
@@ -1346,7 +1332,6 @@ class _SearchAppBarSlot extends StatelessWidget implements PreferredSizeWidget {
         onScopePressed: onScopePressed,
         onBack: onBack,
         onAiFind: onAiFind,
-        capsuleHeight: capsuleHeight,
       ),
     );
   }

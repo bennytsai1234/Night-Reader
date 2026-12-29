@@ -18,12 +18,14 @@ import 'package:night_reader/features/source_manager/source_check_job.dart';
 import 'package:night_reader/features/source_manager/source_manager_page.dart';
 import 'package:night_reader/features/source_manager/widgets/source_check_status_bar.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/path_providers.dart';
+import '../../support/tap_reach.dart';
 
 /// 存在記憶體裡的暫停存檔。
 class _MemoryFile extends PausedWorkFile {
@@ -132,6 +134,55 @@ void main() {
     expect(done, isTrue, reason: '停不下來');
     await settle(tester);
   }
+
+  testWidgets('開始校驗時狀態列從搜尋框下面拉開，清單一路讓開；停下後一直在', (tester) async {
+    await pumpPage(tester);
+    final bar = find.byType(SourceCheckStatusBar);
+    double header() => tester.getSize(find.byType(GlassNavHeader)).height;
+    double row() => tester.getTopLeft(find.text('書源0')).dy;
+    expect(bar, findsNothing);
+    final oneRow = AppGlass.headerBottomOf(0);
+    expect(header(), oneRow);
+    final first = row();
+
+    running = SourceCheckJob.of(
+      service,
+      SourceCheckPlan([for (var i = 0; i < 3; i++) _source(i).bookSourceUrl]),
+      file: _MemoryFile(),
+    ).run();
+    for (var i = 0; i < 50 && bar.evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    final top = tester.getTopLeft(bar).dy;
+    var last = row();
+    expect(last, greaterThanOrEqualTo(first));
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(AppMotion.sheetIn ~/ 8);
+      expect(tester.getTopLeft(bar).dy, moreOrLessEquals(top), reason: '停在原位');
+      expect(row(), greaterThanOrEqualTo(last));
+      expect(row() - first, moreOrLessEquals(header() - oneRow, epsilon: 0.01));
+      last = row();
+    }
+    await settle(tester);
+    const full = AppGlass.headerGap + SourceCheckStatusBar.height;
+    expect(header(), moreOrLessEquals(oneRow + full));
+    expect(row() - first, moreOrLessEquals(full, epsilon: 0.01));
+
+    // 40 高，上下各補到 44，「暫停」「結束」也是。
+    final rect = tester.getRect(bar);
+    expect(rect.height, SourceCheckStatusBar.height);
+    final far = reach(tester, rect, bar, max: 8);
+    expect(far.top, closeTo(2, 0.5));
+    expect(far.bottom, closeTo(2, 0.5));
+
+    await tester.tap(inBar(find.text('結束')));
+    await finish(tester, running);
+    expect(bar, findsOneWidget);
+    expect(header(), moreOrLessEquals(oneRow + full));
+  });
 
   testWidgets('end pressed while pausing turns the bar to ending', (
     tester,

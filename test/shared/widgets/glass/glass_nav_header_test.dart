@@ -4,6 +4,9 @@ import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/lists/search_field.dart';
+
+import '../../../support/glass_motion.dart';
 
 void main() {
   Widget page(GlassNavHeader header, {bool disableAnimations = false}) {
@@ -112,6 +115,46 @@ void main() {
     await tester.pumpWidget(page(header(withButton: false)));
     await tester.pumpAndSettle();
     expect(leading(), Size.zero);
+  });
+
+  testWidgets('搜尋框和標題互換時交叉淡換：標題一路置中，玻璃不在淡入裡', (tester) async {
+    final controller = TextEditingController();
+    addTearDown(controller.dispose);
+    GlassNavHeader header({required bool selecting}) => GlassNavHeader(
+      morph: true,
+      title: selecting ? '選取書源' : null,
+      search: selecting ? null : SearchField(controller: controller),
+      leading: GlassTextButton(
+        label: selecting ? '全不選' : '返回',
+        onPressed: () {},
+      ),
+      actions: [GlassTextButton(label: '完成', onPressed: () {})],
+    );
+    await tester.pumpWidget(page(header(selecting: false)));
+    final row = tester.getRect(find.byType(GlassMorph).first);
+    final field = tester.getRect(find.byType(SearchField));
+    expect((field.top, field.bottom), (row.top, row.bottom));
+    expect(field.left - row.right, AppSpacing.md);
+    final height = tester.getSize(find.byType(GlassNavHeader)).height;
+
+    final middle = tester.getCenter(find.byType(GlassNavHeader)).dx;
+    await tester.pumpWidget(page(header(selecting: true)));
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(AppMotion.fade ~/ 5);
+      expect(find.byType(SearchField), findsOneWidget);
+      expect(tester.getCenter(find.text('選取書源')).dx, closeTo(middle, 0.5));
+      expectNoGlassUnderFade(tester);
+    }
+    // 快速來回：退場中的和新的不會撞在一起，退場的那個也點不到。
+    await tester.pumpWidget(page(header(selecting: false)));
+    await tester.pump(AppMotion.fade ~/ 5);
+    await tester.pumpWidget(page(header(selecting: true)));
+    await tester.pump(AppMotion.fade ~/ 5);
+    expect(tester.takeException(), isNull);
+    expect(find.byType(SearchField).hitTestable(), findsNothing);
+    await tester.pumpAndSettle();
+    expect(find.byType(SearchField), findsNothing);
+    expect(tester.getSize(find.byType(GlassNavHeader)).height, height);
   });
 
   testWidgets('the left button keeps its own height like the right one', (

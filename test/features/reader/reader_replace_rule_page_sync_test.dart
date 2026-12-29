@@ -81,7 +81,10 @@ void main() {
     await openPage(tester);
     await settleIo(tester);
 
-    await tester.tap(find.byTooltip('新增規則'));
+    await tester.tap(find.byTooltip('更多'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('新增規則'));
+    await tester.pumpAndSettle();
     await tester.pump();
     // 面板一打開就在另一個 isolate 試跑，跑完前結果區是呼吸中的骨架。
     for (

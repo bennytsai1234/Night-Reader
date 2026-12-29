@@ -5,7 +5,6 @@ import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/storage/import_text_file.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/theme/app_haptics.dart';
-import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/services.dart';
@@ -37,6 +36,7 @@ import 'package:night_reader/shared/widgets/skeleton/cover_reveal.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
+import 'package:night_reader/shared/widgets/lists/expandable_rows.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
@@ -170,7 +170,8 @@ typedef _SourceRowShape = ({
   bool hasContentRule,
 });
 
-class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
+class _SourceManagerPageContentState extends State<_SourceManagerPageContent>
+    with TickerProviderStateMixin {
   final _searchController = TextEditingController();
   bool _isImporting = false;
 
@@ -181,11 +182,42 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
   /// 讀清單時併掉了重複書源（ADR 0062）：從底部提示。
   ValueNotifier<int>? _merged;
 
+  SourceManagerProvider? _provider;
+
+  /// 校驗狀態列只有一段，用一個固定的鍵認它。
+  static const _checkBar = 'checkBar';
+  late final _checkBarMotion = RowMotion<String>(vsync: this);
+
+  /// 還沒校驗過、也沒有校驗在跑時狀態列不佔位置；開始校驗時拉開，之後
+  /// 一直在。
+  late bool _checkBarShown = _hasCheck;
+
+  bool get _hasCheck {
+    final p = _provider!;
+    return p.sourceCheckPhase != null ||
+        p.pausedCheck.isPaused ||
+        p.hasLastCheckReport;
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _merged ??= context.read<SourceManagerProvider>().duplicatesMerged
-      ..addListener(_sayMerged);
+    if (_provider != null) return;
+    final provider = _provider = context.read<SourceManagerProvider>()
+      ..addListener(_followCheck);
+    _merged = provider.duplicatesMerged..addListener(_sayMerged);
+  }
+
+  void _followCheck() {
+    if (!mounted || _checkBarShown == _hasCheck) return;
+    setState(() => _checkBarShown = !_checkBarShown);
+    _checkBarMotion.run(
+      context,
+      _checkBar,
+      opening: _checkBarShown,
+      whole: () => true,
+      onDone: () => setState(() {}),
+    );
   }
 
   void _sayMerged() {
@@ -196,7 +228,9 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
 
   @override
   void dispose() {
+    _provider?.removeListener(_followCheck);
     _merged?.removeListener(_sayMerged);
+    _checkBarMotion.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -246,18 +280,55 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
               _exitEditMode(context.read<SourceManagerProvider>());
             }
           },
-          child: Scaffold(
-            extendBodyBehindAppBar: true,
-            extendBody: true,
-            appBar: PreferredSize(
-              preferredSize: _headerPreferredSize,
-              child: _buildHeader(context, nav, editing: editing),
-            ),
-            body: _buildMainContent(context),
-            bottomNavigationBar: _buildSelectActionBar(context),
-          ),
+          child: _buildScaffold(context, nav, editing: editing),
         );
       },
+    );
+  }
+
+  /// 狀態列拉開途中只有頁首與內容讓出的高度逐格變，清單與工具列不重建。
+  Widget _buildScaffold(
+    BuildContext context,
+    NavigatorState nav, {
+    required bool editing,
+  }) {
+    final body = _buildMainContent(context);
+    final toolbar = _buildSelectActionBar(context);
+    final checkBar = _checkBarMotion.turnOf(_checkBar, open: _checkBarShown);
+    return AnimatedBuilder(
+      animation: checkBar,
+      builder: (context, _) => Scaffold(
+        extendBodyBehindAppBar: true,
+        extendBody: true,
+        appBar: PreferredSize(
+          preferredSize: _headerSize(checkBar.value),
+          child: Stack(
+            fit: StackFit.passthrough,
+            children: [
+              _buildHeader(
+                context,
+                nav,
+                editing: editing,
+                checkBar: checkBar.value,
+              ),
+              // 匯入的進度條貼著頁首淡出的下緣，同搜尋頁：不佔高度，清單不動。
+              if (_isImporting)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: LinearProgressIndicator(
+                    minHeight: 2,
+                    backgroundColor: Colors.transparent,
+                    semanticsLabel: context.ui('正在處理書源匯入'),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        body: body,
+        bottomNavigationBar: toolbar,
+      ),
     );
   }
 
@@ -341,27 +412,17 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
     );
   }
 
-  /// 頁首高度：標題列、搜尋框與校驗狀態列（匯入時多一條進度條），和
-  /// [GlassNavHeader] 的 `preferredSize` 同一套算法。
-  Size get _headerPreferredSize {
-    final bottomHeight =
-        SearchField.heightOf(context) +
-        AppGlass.headerGap +
-        SourceCheckStatusBar.heightOf(context) +
-        (_isImporting ? 2.0 : 0.0);
-    return Size.fromHeight(
-      AppGlass.headerToolbarHeight +
-          AppGlass.headerGap +
-          bottomHeight +
-          AppGlass.headerFadeHeight -
-          AppGlass.statusBarSlack,
-    );
-  }
+  /// 頁首高度：一行搜尋框，加上校驗狀態列拉開的那一截。
+  Size _headerSize(double checkBar) => GlassNavHeader(
+    bottomHeight: SourceCheckStatusBar.heightOf(context),
+    bottomReveal: checkBar,
+  ).preferredSize;
 
   Widget _buildHeader(
     BuildContext context,
     NavigatorState nav, {
     required bool editing,
+    required double checkBar,
   }) {
     return Selector<SourceManagerProvider, _HeaderShape>(
       selector: (_, p) {
@@ -386,7 +447,14 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
           before.expectsSources != after.expectsSources,
       builder: (context, shape, _) {
         final provider = context.read<SourceManagerProvider>();
-        return _buildHeaderBar(context, nav, provider, shape, editing: editing);
+        return _buildHeaderBar(
+          context,
+          nav,
+          provider,
+          shape,
+          editing: editing,
+          checkBar: checkBar,
+        );
       },
     );
   }
@@ -397,58 +465,14 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
     SourceManagerProvider provider,
     _HeaderShape shape, {
     required bool editing,
+    required double checkBar,
   }) {
     final mutationEnabled = !_isImporting && !shape.busy;
-    // 搜尋框與校驗狀態列一直在（ADR 0059）：沒有書源時搜尋框灰掉，
-    // 還沒校驗過時狀態列寫「還沒校驗過」、不能點。
-    final bottomChildren = <Widget>[
-      // 頁首附加列照上下一樣：圓鈕、搜尋框、校驗狀態列之間都隔
-      // [AppGlass.headerGap]，狀態列下面接頁首的淡出。
-      Padding(
-        padding: const EdgeInsets.fromLTRB(
-          AppGrouped.margin,
-          0,
-          AppGrouped.margin,
-          AppGlass.headerGap,
-        ),
-        child: SearchField(
-          controller: _searchController,
-          hintText: '搜尋書源名稱、網址',
-          glass: true,
-          enabled: shape.expectsSources,
-          onChanged: provider.setSearchQuery,
-        ),
-      ),
-      // 狀態列 40 高，「暫停」「結束」緊鄰：可點的高度上下補到 44，左右不動；
-      // 上面接圓角的搜尋框、下面接頁首的淡出，空白接得住。
-      HitSlop.toMinSize(
-        const Size(0, AppGlass.buttonSize),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: AppGrouped.margin),
-          child: _buildCheckStatusBar(context, provider),
-        ),
-      ),
-      if (_isImporting)
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: AppGrouped.margin),
-          child: ClipRRect(
-            borderRadius: AppRadius.pillShape,
-            child: LinearProgressIndicator(
-              minHeight: 2,
-              semanticsLabel: context.ui('正在處理書源匯入'),
-            ),
-          ),
-        ),
-    ];
-    final double bottomHeight =
-        SearchField.heightOf(context) +
-        AppGlass.headerGap +
-        SourceCheckStatusBar.heightOf(context) +
-        (_isImporting ? 2.0 : 0.0);
-    final bottom = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: bottomChildren,
+    final bottom = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AppGrouped.margin),
+      child: _buildCheckStatusBar(context, provider),
     );
+    final bottomHeight = SourceCheckStatusBar.heightOf(context);
 
     if (editing) {
       final busy = shape.busy || _isImporting;
@@ -474,15 +498,20 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
         ],
         bottom: bottom,
         bottomHeight: bottomHeight,
-        // 最下面的校驗狀態列 40 高，下緣補到 44。
-        bottomHitSlop: _statusBarHitSlop,
+        bottomReveal: checkBar,
       );
     }
 
-    // 進出多選時標題淡換、兩側按鈕的玻璃留著只改大小（GlassMorph）。
+    // 進出多選時搜尋框和標題淡換、兩側按鈕的玻璃留著只改大小（GlassMorph）。
     return GlassNavHeader(
       morph: true,
-      title: '書源管理',
+      // 搜尋框一直在，沒有書源時灰掉（ADR 0059）。
+      search: SearchField(
+        controller: _searchController,
+        hintText: '搜尋書源名稱、網址',
+        enabled: shape.expectsSources,
+        onChanged: provider.setSearchQuery,
+      ),
       actions: [
         SourceManagerMenus.buildMoreMenu(
           context,
@@ -525,14 +554,9 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
       ],
       bottom: bottom,
       bottomHeight: bottomHeight,
-      // 最下面的校驗狀態列 40 高，下緣補到 44。
-      bottomHitSlop: _statusBarHitSlop,
+      bottomReveal: checkBar,
     );
   }
-
-  static const EdgeInsets _statusBarHitSlop = EdgeInsets.only(
-    bottom: (AppGlass.buttonSize - SourceCheckStatusBar.height) / 2,
-  );
 
   /// 校驗狀態列只聽自己顯示的進度與摘要，校驗跑著時不重建整頁。
   Widget _buildCheckStatusBar(
@@ -624,7 +648,6 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
     SourceManagerProvider p,
     _ListShape shape,
   ) {
-    final padding = MediaQuery.paddingOf(context);
     // 只有還沒有任何資料時才畫骨架；之後的重新載入保留清單與捲動位置。
     // 只畫上次記下的那幾列；沒有紀錄、上次沒有書源時不畫列，空著等內容。
     return SkeletonSwitcher(
@@ -632,32 +655,39 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
       waitForCovers: CoverWait.brief,
       backdrop: AppChrome.of(context).groupedBackground,
       skeleton: shape.expectsSources
-          ? SourceListSkeleton(
-              padding:
-                  EdgeInsets.only(
-                    top: padding.top,
-                    bottom: padding.bottom + AppGrouped.sectionGap,
-                  ) +
-                  ReadableWidth.insetOf(context),
-              count: shape.lastSourceCount,
-              rows: shape.lastRows,
-              progressOf: p.checkService.progressOf,
+          ? _insetBy(
+              (padding) => SourceListSkeleton(
+                padding:
+                    EdgeInsets.only(
+                      top: padding.top,
+                      bottom: padding.bottom + AppGrouped.sectionGap,
+                    ) +
+                    ReadableWidth.insetOf(context),
+                count: shape.lastSourceCount,
+                rows: shape.lastRows,
+                progressOf: p.checkService.progressOf,
+              ),
             )
           : const SizedBox.shrink(),
       builder: (context) => _buildLoadedContent(context, p, shape),
     );
   }
 
+  /// 頁首高度會動（校驗狀態列拉開），讓出的高度各自聽：清單的列不跟著重建。
+  static Widget _insetBy(Widget Function(EdgeInsets padding) build) =>
+      Builder(builder: (context) => build(MediaQuery.paddingOf(context)));
+
   Widget _buildLoadedContent(
     BuildContext context,
     SourceManagerProvider p,
     _ListShape shape,
   ) {
-    final padding = MediaQuery.paddingOf(context);
     final chrome = AppChrome.of(context);
-    Widget stateView(Widget child) => Padding(
-      padding: EdgeInsets.only(top: padding.top, bottom: padding.bottom),
-      child: child,
+    Widget stateView(Widget child) => _insetBy(
+      (padding) => Padding(
+        padding: EdgeInsets.only(top: padding.top, bottom: padding.bottom),
+        child: child,
+      ),
     );
 
     if (shape.loadError != null && shape.totalCount == 0) {
@@ -789,6 +819,11 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
       );
     }
 
+    final rows = DragReorderSliverList.builder(
+      itemCount: list.length,
+      findChildIndexCallback: DragReorder.indexFinder(ids),
+      itemBuilder: (ctx, i) => itemAt(i),
+    );
     return ColoredBox(
       color: chrome.groupedBackground,
       child: SwipeActionsGroup(
@@ -802,7 +837,10 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
               _runAction(() => p.reorderSource(move), actionName: '調整書源排序'),
           child: CustomScrollView(
             slivers: [
-              SliverPadding(padding: EdgeInsets.only(top: padding.top)),
+              _insetBy(
+                (padding) =>
+                    SliverPadding(padding: EdgeInsets.only(top: padding.top)),
+              ),
               SliverPadding(
                 padding: ReadableWidth.insetOf(context),
                 sliver: SliverMainAxisGroup(
@@ -827,14 +865,12 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
                           ],
                         ),
                       ),
-                    SliverPadding(
-                      padding: EdgeInsets.only(
-                        bottom: padding.bottom + AppGrouped.sectionGap,
-                      ),
-                      sliver: DragReorderSliverList.builder(
-                        itemCount: list.length,
-                        findChildIndexCallback: DragReorder.indexFinder(ids),
-                        itemBuilder: (ctx, i) => itemAt(i),
+                    _insetBy(
+                      (padding) => SliverPadding(
+                        padding: EdgeInsets.only(
+                          bottom: padding.bottom + AppGrouped.sectionGap,
+                        ),
+                        sliver: rows,
                       ),
                     ),
                   ],

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
 
@@ -63,5 +64,45 @@ void main() {
       isA<Focus>(),
     );
     expect(tester.testTextInput.isVisible, isTrue);
+  });
+
+  testWidgets('搜尋中清除鈕的位置原地淡換成「結束」，字的寬度不變', (tester) async {
+    final controller = TextEditingController(text: '夜航');
+    addTearDown(controller.dispose);
+    var stopped = 0;
+    Widget page({required bool searching}) => MaterialApp(
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
+      home: Scaffold(
+        body: SearchField(
+          controller: controller,
+          onStop: searching ? () => stopped++ : null,
+        ),
+      ),
+    );
+    await tester.pumpWidget(page(searching: false));
+    final clear = tester.getRect(find.byTooltip('清除'));
+    final text = tester.getRect(find.byType(EditableText));
+
+    await tester.pumpWidget(page(searching: true));
+    await tester.pump(AppMotion.fade ~/ 2);
+    // 淡換途中兩個圖示都在同一格。
+    final cross = tester.getRect(find.byIcon(Icons.cancel_rounded));
+    final stop = tester.getRect(find.byIcon(Icons.stop_circle_rounded));
+    expect(stop.center, cross.center);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(find.byTooltip('結束搜尋')), clear);
+    expect(tester.getRect(find.byType(EditableText)), text);
+    await tester.tap(find.byTooltip('結束搜尋'));
+    expect(stopped, 1);
+    expect(controller.text, '夜航');
+
+    // 搜尋中把字刪光，照樣能結束。
+    controller.clear();
+    await tester.pump();
+    expect(find.byTooltip('結束搜尋'), findsOneWidget);
+    await tester.pumpWidget(page(searching: false));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('結束搜尋'), findsNothing);
+    expect(find.byTooltip('清除'), findsNothing);
   });
 }

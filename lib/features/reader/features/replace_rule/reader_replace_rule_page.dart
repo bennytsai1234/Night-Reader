@@ -399,24 +399,6 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
   }
 
   GlassNavHeader _buildHeader({required bool editing}) {
-    // 搜尋框一直在頁首下方（ADR 0059）：沒有規則時灰掉，讀取失敗也不給搜。
-    final searchEnabled = !_loading && _loadError == null && _rules.isNotEmpty;
-    final bottom = Padding(
-      padding: const EdgeInsets.fromLTRB(
-        AppGrouped.margin,
-        0,
-        AppGrouped.margin,
-        AppGlass.headerGap,
-      ),
-      child: SearchField(
-        controller: _searchController,
-        hintText: '搜尋規則名稱、分組',
-        glass: true,
-        enabled: searchEnabled,
-        onChanged: _setSearchQuery,
-      ),
-    );
-    final bottomHeight = SearchField.heightOf(context) + AppGlass.headerGap;
     if (editing) {
       final visible = _visibleRules;
       final allSelected =
@@ -437,30 +419,36 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
             onPressed: _exitEditMode,
           ),
         ],
-        bottom: bottom,
-        bottomHeight: bottomHeight,
       );
     }
-    // 進出多選時標題淡換、兩側按鈕的玻璃留著只改大小（GlassMorph）。
+    // 進出多選時搜尋框和標題淡換、兩側按鈕的玻璃留著只改大小（GlassMorph）。
     return GlassNavHeader(
       morph: true,
-      title: '替換規則',
+      // 搜尋框一直在（ADR 0059）：沒有規則時灰掉，讀取失敗也不給搜。
+      search: SearchField(
+        controller: _searchController,
+        hintText: '搜尋規則名稱、分組',
+        enabled: !_loading && _loadError == null && _rules.isNotEmpty,
+        onChanged: _setSearchQuery,
+      ),
       actions: [
-        GlassIconButton(
-          onPressed: _findAds,
-          icon: Icons.auto_awesome_outlined,
-          tooltip: aiShelfAdsTitle,
-        ),
-        GlassIconButton(
-          onPressed: _loading || _loadError != null
-              ? null
-              : () => _openEditor(),
-          icon: Icons.add_rounded,
-          tooltip: '新增規則',
+        GlassMenuButton<VoidCallback>(
+          entriesBuilder: (_) => [
+            GlassMenuItem(
+              value: _openEditor,
+              label: '新增規則',
+              icon: Icons.add_rounded,
+              enabled: !_loading && _loadError == null,
+            ),
+            GlassMenuItem(
+              value: _findAds,
+              label: aiShelfAdsTitle,
+              icon: Icons.auto_awesome_outlined,
+            ),
+          ],
+          onSelected: (action) => action(),
         ),
       ],
-      bottom: bottom,
-      bottomHeight: bottomHeight,
     );
   }
 

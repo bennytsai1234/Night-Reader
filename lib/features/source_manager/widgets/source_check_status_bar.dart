@@ -29,8 +29,9 @@ String? sourceCheckSettlingText(WorkPhase? phase) => switch (phase) {
   _ => null,
 };
 
-/// 校驗進度／上次校驗摘要的玻璃膠囊，放在導航頁首搜尋框下方。一直在
-/// （ADR 0059）：還沒校驗過時寫「還沒校驗過」，[onTap] 為 null、灰掉。
+/// 校驗進度／上次校驗摘要的玻璃膠囊，放在導航頁首搜尋框下方。還沒校驗過、也
+/// 沒有校驗在跑時頁首不留它的位置；清除校驗標記後收起的途中寫「還沒校驗過」，
+/// [onTap] 為 null、灰掉。
 /// 右側兩顆鈕（使用者 2026-11-15 在候選圖上選的甲）：校驗中「暫停｜結束」，
 /// 暫停中「繼續｜結束」，其他時候「暫停｜結束」灰掉（ADR 0058）。
 class SourceCheckStatusBar extends StatelessWidget {

@@ -146,14 +146,13 @@ void main() {
       () => Future<void>.delayed(const Duration(milliseconds: 50)),
     );
     expect(provider().historyLoaded, isFalse);
-    // 還不知道有沒有紀錄時，不畫「沒有紀錄」的空頁。
-    expect(find.byKey(const ValueKey('emptyHistory')), findsNothing);
 
     await tester.pumpAndSettle();
     await tester.runAsync(() => provider().ready);
     await tester.pump();
     expect(provider().historyLoaded, isTrue);
-    expect(find.byKey(const ValueKey('emptyHistory')), findsOneWidget);
+    // 沒有紀錄時就是空頁，不另外畫裝飾；放大鏡只有搜尋框裡那一顆。
+    expect(find.byIcon(Icons.search_rounded), findsOneWidget);
   });
 
   testWidgets('search history read before shows from the first frame', (
@@ -169,7 +168,6 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 16));
     expect(find.text('夜雨'), findsOneWidget);
-    expect(find.byKey(const ValueKey('emptyHistory')), findsNothing);
 
     await tester.pumpAndSettle();
     await tester.runAsync(() => provider().ready);
@@ -263,7 +261,6 @@ void main() {
 
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 16));
-    expect(find.byKey(const ValueKey('emptyHistory')), findsNothing);
     expect(find.text('想看很刺激的'), findsOneWidget);
     await tester.pumpAndSettle();
   });
@@ -1074,7 +1071,7 @@ void main() {
     expect(find.text('找不到相關書籍'), findsOneWidget);
   });
 
-  testWidgets('搜尋框沒有字時「搜尋」灰著，有字才能按', (tester) async {
+  testWidgets('鍵盤的搜尋鍵送出：只有空白不搜，有字才搜', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(AppStyle.paper, Brightness.light),
@@ -1082,23 +1079,25 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    final provider = Provider.of<SearchProvider>(
+      tester.element(find.byType(SearchAppBar)),
+      listen: false,
+    );
 
-    VoidCallback? searchTap() => tester
-        .widget<GlassCapsule>(find.widgetWithText(GlassCapsule, '搜尋'))
-        .onTap;
-    expect(searchTap(), isNull);
+    Future<void> submit(String text) async {
+      await tester.enterText(find.byType(TextField), text);
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pump();
+    }
 
-    await tester.enterText(find.byType(TextField), '   ');
-    await tester.pump();
-    expect(searchTap(), isNull);
-
-    await tester.enterText(find.byType(TextField), '夜航');
-    await tester.pump();
-    expect(searchTap(), isNotNull);
-
-    await tester.enterText(find.byType(TextField), '');
-    await tester.pump();
-    expect(searchTap(), isNull);
+    await submit('   ');
+    expect(provider.lastSearchKey, isEmpty);
+    await submit('夜航');
+    expect(provider.lastSearchKey, '夜航');
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await tester.pumpAndSettle();
   });
 
   testWidgets('typing suggests matching history in either script', (
@@ -1179,7 +1178,7 @@ void main() {
     expect(find.text('還在等：甲源、乙源'), findsOneWidget);
 
     // 不想等了按頁首的「結束」，已找到的結果留著。
-    await tester.tap(find.text('結束'));
+    await tester.tap(find.byTooltip('結束搜尋'));
     await tester.pumpAndSettle();
     expect(provider.isSearching, isFalse);
     expect(find.text('甲書'), findsOneWidget);
