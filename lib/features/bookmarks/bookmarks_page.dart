@@ -34,7 +34,6 @@ import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/list_swap.dart';
 import 'package:night_reader/shared/widgets/lists/swipe_actions.dart';
-import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 
 import 'bookmarks_tocs.dart';
 import 'reading_stats_view.dart';
@@ -732,7 +731,7 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
           ReaderHighlights.locationOf(highlight, chapterIndex: chapterIndex),
     ),
     rowOf: (context, highlight, open) => GroupedRow(
-      leading: _ColorBar(highlight.color),
+      leading: HighlightColorBar(color: highlight.color),
       translateTitle: false,
       title: context.zh(withSingleLineBreaks(highlight.quote)),
       maxTitleLines: 3,
@@ -818,7 +817,7 @@ typedef _MarkContent<T> = GroupedRow Function(
 
 /// 一筆書籤或標註。每次通知都是整份新讀的資料；看得見的內容（[look]）沒變時
 /// 沿用原本的那一列，刪一筆只動少掉的那一筆。
-class _MarkRow<T> extends StatefulWidget implements GroupedSkeletonItem {
+class _MarkRow<T> extends StatefulWidget {
   const _MarkRow({
     super.key,
     required this.item,
@@ -833,12 +832,6 @@ class _MarkRow<T> extends StatefulWidget implements GroupedSkeletonItem {
   final _MarkContent<T> content;
   final Future<void> Function(T item) onOpen;
   final void Function(T item) onDelete;
-
-  @override
-  GroupedItemShape skeletonShape(
-    BuildContext context, {
-    required double width,
-  }) => content(context, item, () {}).skeletonShape(context, width: width);
 
   @override
   State<_MarkRow<T>> createState() => _MarkRowState<T>();
@@ -860,13 +853,10 @@ class _MarkRowState<T> extends State<_MarkRow<T>> {
   Widget _build() {
     final item = widget.item;
     return ListSwapSlot(
-      placeholderBuilder: (context) => LayoutBuilder(
-        builder: (context, constraints) => SizedBox(
-          height: widget
-              .skeletonShape(context, width: constraints.maxWidth)
-              .height,
-        ),
-      ),
+      // 還沒露出來時佔位，照最矮的算就好：照字排出真正的高度，第一格要把
+      // 整個畫面的摘錄都排過一遍。
+      placeholderBuilder: (_) =>
+          const SizedBox(height: AppGrouped.rowTallMinHeight),
       child: SwipeActions(
         trailing: [
           SwipeAction(
@@ -890,23 +880,4 @@ class _MarkRowState<T> extends State<_MarkRow<T>> {
 
   @override
   Widget build(BuildContext context) => _content;
-}
-
-/// 標註的顏色；還沒輪到建的列照它的大小算列高。
-class _ColorBar extends StatelessWidget implements GroupedSkeletonItem {
-  const _ColorBar(this.color);
-
-  final HighlightColor color;
-
-  /// [HighlightColorBar] 的大小。
-  static const Size _size = Size(4, 28);
-
-  @override
-  GroupedItemShape skeletonShape(
-    BuildContext context, {
-    required double width,
-  }) => GroupedItemShape(_size.height, width: _size.width);
-
-  @override
-  Widget build(BuildContext context) => HighlightColorBar(color: color);
 }
