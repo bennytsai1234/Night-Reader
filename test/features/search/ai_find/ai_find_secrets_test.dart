@@ -162,6 +162,107 @@ void main() {
     return received;
   }
 
+  for (final single in [true, false]) {
+    test('指定${single ? '單站' : '分組'}含登入值，從第一次存就不留原文，接續與補條件都只問選取站', () async {
+      const url = '$_site/api?sid=$_value';
+      final selected = BookSource(
+        bookSourceName: '選取站',
+        bookSourceUrl: url,
+        bookSourceGroup: _value,
+      );
+      await db.bookSourceDao.upsert(selected);
+      await CookieStore().setCookie(url, 'sid=$_value');
+      final original = single
+          ? SearchScope.fromSource(selected)
+          : SearchScope.fromGroups([_value]);
+      final hits = <String>[];
+      final searches = PendingSearches();
+      final saved = <String>[];
+      AppAiFindLibrary library(SearchScope scope) => AppAiFindLibrary(
+        scope: scope,
+        onSearchSettled: searches.track,
+        searchLoader: (source, key, {cancelToken, page = 1}) async {
+          hits.add(source.bookSourceUrl);
+          return [
+            SearchBook(
+              bookUrl: '$_site/book',
+              name: '燈下',
+              author: '作者',
+              origin: source.bookSourceUrl,
+            ),
+          ];
+        },
+      );
+      AiRepairLog log() =>
+          AiRepairLog.find(description: '燈下', directory: () async => logs);
+      var round = 0;
+      final first = AiFindSession(
+        description: '燈下',
+        depth: AiFindDepth.quick,
+        scope: original.toString(),
+        library: library(original),
+        log: log(),
+        ask: (_, _) async {
+          if (++round == 1) return _calls('search', {'keyword': '燈下'});
+          throw const AiServiceException('測試中斷');
+        },
+      )..onCheckpoint = saved.add;
+      await first.start();
+      await searches.wait();
+      await first.log.file();
+      expect(first.isPaused, isTrue);
+      // 「燈下」繁簡各搜一次，兩次都只送給所選的站。
+      expect(hits, [url, url]);
+      expect(saved, isNotEmpty);
+      expect(saved, everyElement(isNot(contains(_value))));
+      first.dispose();
+
+      Future<AiFindSession> resume(String progress) async {
+        round = 0;
+        hits.clear();
+        final run = AiFindSession.restore(
+          progress,
+          library: library(SearchScope(AiFindSession.scopeOf(progress)!)),
+          log: log(),
+          ask: (_, _) async {
+            if (++round == 1) return _calls('search', {'keyword': '燈下'});
+            return _calls('submit', {'books': <Object>[], 'summary': '完成'});
+          },
+        )..onCheckpoint = saved.add;
+        await run.start();
+        await searches.wait();
+        await run.log.file();
+        addTearDown(run.dispose);
+        return run;
+      }
+
+      final paused = saved.last;
+      final next = await resume(paused);
+      expect(next.canFollowUp, isTrue);
+      expect(hits, [url, url]);
+      final extra = next.followUpProgress('結局完整');
+      expect(extra, isNot(contains(_value)));
+      await resume(extra);
+      expect(hits, [url, url]);
+      expect(saved, everyElement(isNot(contains(_value))));
+
+      final legacy = jsonDecode(paused) as Map<String, dynamic>
+        ..['version'] = 1
+        ..['scope'] = original.toString();
+      await resume(jsonEncode(legacy));
+      expect(hits, [url, url]);
+      legacy['scope'] = original.toString().replaceAll(_value, '«已遮蔽»');
+      expect((await resume(jsonEncode(legacy))).failure, contains('重新選擇'));
+      expect((round, hits.length), (0, 0));
+
+      await db.bookSourceDao.deleteByUrl(url);
+      expect((await resume(paused)).failure, contains('重新選擇'));
+      expect((round, hits.length), (0, 0));
+      expect((await resume(extra)).failure, contains('重新選擇'));
+      expect((round, hits.length), (0, 0));
+    });
+  }
+
   Future<void> save(String url, Cookie cookie) =>
       NetworkService().cookieJar.saveFromResponse(Uri.parse(url), [cookie]);
 

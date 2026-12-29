@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/ai_find/ai_find_library.dart';
 import 'package:night_reader/core/ai_find/ai_find_prompt.dart';
+import 'package:night_reader/core/ai_find/ai_find_scope.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_secrets.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
@@ -28,16 +29,17 @@ import 'package:night_reader/features/search/search_model.dart';
 /// 不動進度與閱讀時間：這本書還不在書架上。
 ///
 /// 書源要使用者操作（網頁驗證、驗證碼）時照 ADR 0038 立刻失敗，訊息照實回。
-class AppAiFindLibrary implements AiFindLibrary {
+class AppAiFindLibrary implements AiFindLibrary, AiFindScopeGuard {
   AppAiFindLibrary({
-    required this._scope,
+    required SearchScope scope,
     BookSourceService? service,
     this._searchLoader,
     @visibleForTesting this._onSearchSettled,
     this.searchLimit = aiFindSearchLimit,
     Dio? wikipedia,
     @visibleForTesting this._secretsOf = aiRepairSecretsOf,
-  }) : _service = service ?? BookSourceService(),
+  }) : _scope = _FindScope(scope),
+       _service = service ?? BookSourceService(),
        _wikipedia = wikipedia ?? NetworkService().appDio;
 
   /// 查作品別名用的連線：夜讀自己對外的那一條（照常驗憑證、不帶書源的 Cookie）。
@@ -47,7 +49,13 @@ class AppAiFindLibrary implements AiFindLibrary {
   final Duration searchLimit;
 
   /// 開始找書時搜尋頁的範圍；找書中途改範圍不影響這次。
-  final SearchScope _scope;
+  final _FindScope _scope;
+
+  @override
+  Future<bool> acceptsScope(String saved) async =>
+      saved == _scope.toString() &&
+      (_scope.isAll || (await _scope.getBookSources()).isNotEmpty);
+
   final BookSourceService _service;
   final SearchBookLoader? _searchLoader;
 
@@ -561,6 +569,13 @@ class AppAiFindLibrary implements AiFindLibrary {
     AiFindExploreSource source,
     CancelToken cancelToken,
   ) async {
+    // 接續時可能沿用上次的發現頁編號。來源已離開分組就不能沿用。
+    if (!_scope.isAll &&
+        !(await _scope.getBookSources()).any(
+          (s) => s.bookSourceUrl == source.url,
+        )) {
+      throw const AiFindUnreadable(AiFindScope.message);
+    }
     final cached = _kinds[source.url];
     if (cached != null) return cached;
     final full = await _source(source.url);
@@ -702,5 +717,54 @@ class _SearchCollector implements SearchModelCallback {
     this.total = total;
     this.failed = failed;
     this.completed = completed;
+  }
+}
+
+/// 搜尋頁遇到範圍消失會改成全部。找書會在背景自己接著查，必須保留原選擇，
+/// 不改動搜尋頁偏好，也不讓缺少的分組換成其他書源。
+class _FindScope extends SearchScope {
+  _FindScope(SearchScope selected)
+    : super(AiFindScope.save(selected.toString())) {
+    final raw = selected.toString();
+    if (!AiFindScope.isReference(raw) && selected.isSource) {
+      _url = raw.substring(raw.indexOf('::') + 2);
+    }
+  }
+
+  String? _url;
+
+  @override
+  Future<List<BookSource>> getBookSources() async {
+    if (isAll) return super.getBookSources();
+    final key = toString();
+    if (key == AiFindScope.unavailable) return const [];
+    final dao = getIt<BookSourceDao>();
+    if (AiFindScope.isSingle(key)) {
+      _url ??= (await dao.getAllPart())
+          .where((s) => AiFindScope.source(s.bookSourceUrl) == key)
+          .singleOrNull
+          ?.bookSourceUrl;
+      final url = _url;
+      if (url == null) return const [];
+      final source = await dao.getByUrl(url);
+      return [if (source != null && source.isOpenableSource) source];
+    }
+    // 用搜尋頁排好的書源清單，一個分組名稱只核對一次。
+    final requested = key.split(',').toSet();
+    final remaining = {...requested};
+    final groups = <String, String>{};
+    final result = <BookSource>[];
+    for (final source in await SearchScope().getBookSources()) {
+      var include = false;
+      for (final name in splitSourceGroups(source.bookSourceGroup)) {
+        final id = groups[name] ??= AiFindScope.group(name);
+        if (requested.contains(id)) {
+          remaining.remove(id);
+          include = true;
+        }
+      }
+      if (include) result.add(source);
+    }
+    return remaining.isEmpty ? result : const [];
   }
 }

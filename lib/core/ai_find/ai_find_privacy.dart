@@ -92,7 +92,7 @@ class AiFindPrivacy {
     if (data['agent'] case final Map<String, Object?> agent) {
       data['agent'] = _agent(agent);
     }
-    for (final key in ['description', 'serviceLabel', 'scope']) {
+    for (final key in ['description', 'serviceLabel']) {
       if (data[key] case final String value) data[key] = text(value);
     }
     if (data['avoid'] case final List<Object?> avoid) {

@@ -25,14 +25,14 @@ import 'package:uuid/uuid.dart';
 import 'ai_find_library.dart';
 import 'ai_find_prompt.dart';
 import 'ai_find_privacy.dart';
+import 'ai_find_scope.dart';
 import '../models/json_read.dart';
 
 /// 完整紀錄裡統計那一行的開頭，後面接 JSON（同 AI 修復的評估表）。
 const String aiFindStatsMarker = 'NR-AI-FIND-STATS ';
 
-/// 暫停的找書存檔的格式版本（[AiFindSession.restore]）：改了存什麼就加一，
-/// 舊版存的接不下去，照沒找完收尾。
-const int aiFindProgressVersion = 1;
+/// 第 2 版起只存本機可核對的搜尋範圍。能核對的第 1 版仍可接續。
+const int aiFindProgressVersion = 2;
 
 /// AI 回覆中、還沒叫工具時，這一輪寫的事。
 const String aiFindThinking = '想下一步…';
@@ -52,11 +52,12 @@ class AiFindSession extends ChangeNotifier {
     this.count = aiFindDefaultCount,
     this.avoid = const [],
     this.serviceLabel = '',
-    this.scope = '',
+    String scope = '',
     AiRepairLog? log,
     String? id,
     DateTime? startedAt,
   }) : assert(ask != null || service != null),
+       scope = AiFindScope.save(scope),
        preference = maskPreferenceKey(preference, service?.apiKey),
        _apiKey = service?.apiKey ?? '',
        log = log ?? AiRepairLog.find(description: description),
@@ -103,7 +104,7 @@ class AiFindSession extends ChangeNotifier {
   }) {
     final json = switch (jsonDecode(progress)) {
       final Map<String, Object?> map
-          when map['version'] == aiFindProgressVersion =>
+          when map['version'] == 1 || map['version'] == aiFindProgressVersion =>
         map,
       _ => throw const FormatException('不是這一版存的找書'),
     };
@@ -139,7 +140,7 @@ class AiFindSession extends ChangeNotifier {
       library: library,
       ask: ask,
       serviceLabel: serviceLabel,
-      scope: read<String>('scope'),
+      scope: _savedScope(json['version'], read<String>('scope')),
       log:
           log ??
           AiRepairLog.find(
@@ -170,7 +171,27 @@ class AiFindSession extends ChangeNotifier {
   }
 
   /// 存檔裡的搜尋範圍；讀不出來是 null。
-  static String? scopeOf(String progress) => _field(progress, 'scope');
+  static String? scopeOf(String progress) {
+    try {
+      if (jsonDecode(progress) case {
+        'version': final int version,
+        'scope': final String scope,
+      }) {
+        return _savedScope(version, scope);
+      }
+    } on FormatException {
+      return null;
+    }
+    return null;
+  }
+
+  static String _savedScope(Object? version, String scope) {
+    if (version == 1) return AiFindScope.save(scope);
+    if (version == aiFindProgressVersion &&
+        (scope.isEmpty || AiFindScope.isReference(scope)))
+      return scope;
+    return AiFindScope.unavailable;
+  }
 
   /// 存檔裡的「主機名 · 模型」；讀不出來是 null。
   static String? serviceLabelOf(String progress) =>
@@ -243,7 +264,7 @@ class AiFindSession extends ChangeNotifier {
   /// 「送到 主機名 · 模型」那行。
   final String serviceLabel;
 
-  /// 搜尋範圍（`SearchScope` 的文字）：存進暫停的存檔，接著做時照同一個範圍。
+  /// 搜尋範圍的本機識別。接續和補充條件都沿用。
   final String scope;
   final AiRepairLog log;
   final AiFindLibrary _library;
@@ -393,6 +414,19 @@ class AiFindSession extends ChangeNotifier {
       log
         ..section('接著做')
         ..both('從第 $nextRound 輪接著問（$serviceLabel）');
+    }
+    // 找不到原來的站或分組時，不能把關鍵字送到使用者沒有選的站。
+    if (_library case final AiFindScopeGuard guard) {
+      bool available;
+      try {
+        available = await guard.acceptsScope(scope);
+      } catch (_) {
+        available = false;
+      }
+      if (!available && _phase == WorkPhase.running) {
+        _end(AiFindOutcome.unfinished, AiFindScope.message);
+        return;
+      }
     }
     final agent = _FindAgent(this);
     if (resume != null) {
