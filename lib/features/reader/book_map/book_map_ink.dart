@@ -13,9 +13,11 @@ final class BookMapInk {
     required this.before,
     required this.heard,
     required this.unread,
+    required this.missing,
+    required this.quiet,
+    required this.tag,
     required this.label,
     required this.home,
-    required this.onHome,
   });
 
   /// 看過的就是正文的字色，越久以前越淡；聽過的用冷色。整張圖只有原處用
@@ -28,14 +30,16 @@ final class BookMapInk {
         Color.lerp(paper, color, strength)!;
     return BookMapInk._(
       paper: paper,
-      seen: on(text, dark ? .92 : .82),
-      before: on(text, dark ? .46 : .42),
+      seen: on(text, dark ? .80 : .74),
+      before: on(text, dark ? .44 : .38),
       // 和字色、點綴色都分得開；淺色的紙上要深一點。
-      heard: on(dark ? const Color(0xFF5FB4CC) : const Color(0xFF2F7F98), .85),
-      unread: on(text, dark ? .15 : .12),
+      heard: on(dark ? const Color(0xFF5FB4CC) : const Color(0xFF2F7F98), .82),
+      unread: on(text, dark ? .20 : .155),
+      missing: on(text, dark ? .10 : .07),
+      quiet: on(text, dark ? .16 : .10),
+      tag: on(palette.highlight, dark ? .30 : .42),
       label: text,
       home: palette.highlight,
-      onHome: const Color(0xFF241800),
     );
   }
 
@@ -44,11 +48,21 @@ final class BookMapInk {
   final Color before;
   final Color heard;
   final Color unread;
+
+  /// 還沒下載的章。
+  final Color missing;
+
+  /// 按鈕的底：紙往字色靠一點，不和地圖搶。
+  final Color quiet;
+
+  /// 原處那張標籤的底。
+  final Color tag;
+
+  /// 章名、按鈕與標籤上的字，目前位置的框。
   final Color label;
 
-  /// 原處的標示與寫在它上面的字。
+  /// 原處的書籤帶。
   final Color home;
-  final Color onHome;
 
   /// 一段主要畫成什麼顏色。後來自己看過的，就不再畫成聽過。
   Color fillOf(int marks) {
@@ -70,11 +84,23 @@ final class BookMapInk {
       other.before == before &&
       other.heard == heard &&
       other.unread == unread &&
+      other.missing == missing &&
+      other.quiet == quiet &&
+      other.tag == tag &&
       other.label == label &&
-      other.home == home &&
-      other.onHome == onHome;
+      other.home == home;
 
   @override
-  int get hashCode =>
-      Object.hash(paper, seen, before, heard, unread, label, home, onHome);
+  int get hashCode => Object.hash(
+    paper,
+    seen,
+    before,
+    heard,
+    unread,
+    missing,
+    quiet,
+    tag,
+    label,
+    home,
+  );
 }
