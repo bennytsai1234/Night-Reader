@@ -32,7 +32,9 @@ import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/lists/list_swap.dart';
 import 'package:night_reader/shared/widgets/lists/swipe_actions.dart';
+import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 
 import 'bookmarks_tocs.dart';
 import 'reading_stats_view.dart';
@@ -138,11 +140,15 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
 
   final _tab = ValueNotifier(_Tab.stats);
   final _visited = {_Tab.stats};
+
+  /// 建好的分頁：點過的，加上趁畫面停著先建的另一份清單。
+  final _built = ValueNotifier(const {_Tab.stats});
   final _statsVisible = ValueNotifier(true);
   late final _statsPage = ReadingStatsView(visible: _statsVisible);
 
   void _select(_Tab tab) {
     _visited.add(tab);
+    _built.value = {..._built.value, tab};
     _tab.value = tab;
     final watch = _watch;
     if (tab != _Tab.stats && watch != null) unawaited(_update(watch));
@@ -316,6 +322,7 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
     _watch?.stop();
     _watch = null;
     _tab.dispose();
+    _built.dispose();
     _statsVisible.dispose();
     super.dispose();
   }
@@ -357,6 +364,26 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
       for (final MapEntry(:key, value: group) in books.entries)
         _inReadingOrder(group, _shown.tocs[key]!, entryOf),
     ]..sort((a, b) => latest(b).compareTo(latest(a)));
+  }
+
+  final _grouped =
+      <_Tab, ({Object items, Object tocs, List<List<Object?>> groups})>{};
+
+  /// [_groups]，清單與目錄都沒換時沿用上一次分好的。
+  List<List<T>> _groupsOf<T>(
+    _Tab tab,
+    List<T> items,
+    _Entry Function(T item) entryOf,
+  ) {
+    final last = _grouped[tab];
+    if (last != null &&
+        identical(last.items, items) &&
+        identical(last.tocs, _shown.tocs)) {
+      return last.groups as List<List<T>>;
+    }
+    final groups = _groups(items, entryOf);
+    _grouped[tab] = (items: items, tocs: _shown.tocs, groups: groups);
+    return groups;
   }
 
   static List<T> _inReadingOrder<T>(
@@ -613,16 +640,19 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
         ),
       ),
       body: ValueListenableBuilder(
-        valueListenable: _tab,
-        builder: (context, tab, _) => IndexedStack(
-          index: tab.index,
-          sizing: StackFit.expand,
-          children: [
-            for (final page in _Tab.values)
-              _visited.contains(page)
-                  ? pages[page.index]
-                  : const SizedBox.shrink(),
-          ],
+        valueListenable: _built,
+        builder: (context, built, _) => ValueListenableBuilder(
+          valueListenable: _tab,
+          builder: (context, tab, _) => IndexedStack(
+            index: tab.index,
+            sizing: StackFit.expand,
+            children: [
+              for (final page in _Tab.values)
+                built.contains(page)
+                    ? pages[page.index]
+                    : const SizedBox.shrink(),
+            ],
+          ),
         ),
       ),
     );
@@ -664,7 +694,13 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
     items: _shown.items,
     entryOf: _bookmarkEntry,
     delete: _delete,
-    rowOf: (context, bookmark) => GroupedRow(
+    look: (bookmark) => (bookmark.excerpt, bookmark.chapterTitle),
+    open: (bookmark) => _open(
+      _bookmarkEntry(bookmark),
+      (chapterIndex) =>
+          ReaderBookmarks.locationOf(bookmark, chapterIndex: chapterIndex),
+    ),
+    rowOf: (context, bookmark, open) => GroupedRow(
       translateTitle: false,
       title: context.zh(withSingleLineBreaks(bookmark.excerpt)),
       maxTitleLines: 2,
@@ -672,13 +708,7 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
       subtitle: context.zh(bookmark.chapterTitle),
       maxSubtitleLines: 1,
       showChevron: false,
-      onTap: () => unawaited(
-        _open(
-          _bookmarkEntry(bookmark),
-          (chapterIndex) =>
-              ReaderBookmarks.locationOf(bookmark, chapterIndex: chapterIndex),
-        ),
-      ),
+      onTap: open,
     ),
   );
 
@@ -690,8 +720,19 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
     entryOf: _highlightEntry,
     delete: _deleteHighlight,
     separatorIndent: AppGrouped.separatorIndentWithIcon,
-    rowOf: (context, highlight) => GroupedRow(
-      leading: HighlightColorBar(color: highlight.color),
+    look: (highlight) => (
+      highlight.quote,
+      highlight.chapterTitle,
+      highlight.note,
+      highlight.color,
+    ),
+    open: (highlight) => _open(
+      _highlightEntry(highlight),
+      (chapterIndex) =>
+          ReaderHighlights.locationOf(highlight, chapterIndex: chapterIndex),
+    ),
+    rowOf: (context, highlight, open) => GroupedRow(
+      leading: _ColorBar(highlight.color),
       translateTitle: false,
       title: context.zh(withSingleLineBreaks(highlight.quote)),
       maxTitleLines: 3,
@@ -704,21 +745,16 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
       ].join('\n'),
       maxSubtitleLines: highlight.note.isEmpty ? 1 : 3,
       showChevron: false,
-      onTap: () => unawaited(
-        _open(
-          _highlightEntry(highlight),
-          (chapterIndex) => ReaderHighlights.locationOf(
-            highlight,
-            chapterIndex: chapterIndex,
-          ),
-        ),
-      ),
+      onTap: open,
     ),
   );
 
   /// 一本書一張卡片，每一列往左滑可以刪除。書籤可能幾千筆，畫面附近的列才
   /// 轉摘錄的繁簡；列還沒建時看不出有沒有列首，分隔線縮排由
   /// [separatorIndent] 給。
+  ///
+  /// 第一次切過來時一幀建一列，排好才露出來；這份換上後畫面停著，另一份清單
+  /// 接著先建，切過去就有（ADR 0037 策略一）。
   Widget _buildMarks<T>(
     BuildContext context, {
     required _Tab tab,
@@ -726,46 +762,151 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
     required List<T> items,
     required _Entry Function(T item) entryOf,
     required void Function(T item) delete,
-    required Widget Function(BuildContext context, T item) rowOf,
+    required Object Function(T item) look,
+    required Future<void> Function(T item) open,
+    required _MarkContent<T> rowOf,
     double separatorIndent = AppGrouped.rowPadding,
   }) {
     if (items.isEmpty) return _empty(context, empty.$1, empty.$2);
     return SwipeActionsGroup(
       key: ValueKey(tab),
-      child: GroupedListView(
-        children: [
-          for (final group in _groups(items, entryOf))
-            GroupedSection(
-              sliced: true,
-              separatorIndent: separatorIndent,
-              children: [
-                GroupedRow(
-                  title: context.zh(
-                    BookSourceKind.splitRecordName(
-                      entryOf(group.first).bookName,
-                    ).name,
+      child: ListSwap(
+        view: tab,
+        fromBlank: true,
+        onSwapped: () =>
+            _built.value = {..._built.value, _Tab.bookmarks, _Tab.highlights},
+        builder: (context, controller) => GroupedListView(
+          controller: controller,
+          children: [
+            for (final group in _groupsOf(tab, items, entryOf))
+              GroupedSection(
+                sliced: true,
+                separatorIndent: separatorIndent,
+                children: [
+                  GroupedRow(
+                    title: context.zh(
+                      BookSourceKind.splitRecordName(
+                        entryOf(group.first).bookName,
+                      ).name,
+                    ),
+                    heading: true,
+                    translateTitle: false,
                   ),
-                  heading: true,
-                  translateTitle: false,
-                ),
-                for (final item in group)
-                  SwipeActions(
-                    key: ValueKey(entryOf(item).id),
-                    trailing: [
-                      SwipeAction(
-                        label: '刪除',
-                        icon: Icons.delete_outline_rounded,
-                        color: AppTint.rust.color,
-                        destructive: true,
-                        onPressed: () => delete(item),
-                      ),
-                    ],
-                    child: Builder(builder: (context) => rowOf(context, item)),
-                  ),
-              ],
-            ),
-        ],
+                  for (final item in group)
+                    _MarkRow(
+                      key: ValueKey(entryOf(item).id),
+                      item: item,
+                      look: look,
+                      content: rowOf,
+                      onOpen: open,
+                      onDelete: delete,
+                    ),
+                ],
+              ),
+          ],
+        ),
       ),
     );
   }
+}
+
+typedef _MarkContent<T> = GroupedRow Function(
+  BuildContext context,
+  T item,
+  VoidCallback open,
+);
+
+/// 一筆書籤或標註。每次通知都是整份新讀的資料；看得見的內容（[look]）沒變時
+/// 沿用原本的那一列，刪一筆只動少掉的那一筆。
+class _MarkRow<T> extends StatefulWidget implements GroupedSkeletonItem {
+  const _MarkRow({
+    super.key,
+    required this.item,
+    required this.look,
+    required this.content,
+    required this.onOpen,
+    required this.onDelete,
+  });
+
+  final T item;
+  final Object Function(T item) look;
+  final _MarkContent<T> content;
+  final Future<void> Function(T item) onOpen;
+  final void Function(T item) onDelete;
+
+  @override
+  GroupedItemShape skeletonShape(
+    BuildContext context, {
+    required double width,
+  }) => content(context, item, () {}).skeletonShape(context, width: width);
+
+  @override
+  State<_MarkRow<T>> createState() => _MarkRowState<T>();
+}
+
+class _MarkRowState<T> extends State<_MarkRow<T>> {
+  late Widget _content = _build();
+
+  @override
+  void didUpdateWidget(_MarkRow<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (identical(oldWidget.item, widget.item)) return;
+    if (widget.look(oldWidget.item) != widget.look(widget.item)) {
+      _content = _build();
+    }
+  }
+
+  /// 動作做的是按下當時的那一筆。
+  Widget _build() {
+    final item = widget.item;
+    return ListSwapSlot(
+      placeholderBuilder: (context) => LayoutBuilder(
+        builder: (context, constraints) => SizedBox(
+          height: widget
+              .skeletonShape(context, width: constraints.maxWidth)
+              .height,
+        ),
+      ),
+      child: SwipeActions(
+        trailing: [
+          SwipeAction(
+            label: '刪除',
+            icon: Icons.delete_outline_rounded,
+            color: AppTint.rust.color,
+            destructive: true,
+            onPressed: () => widget.onDelete(widget.item),
+          ),
+        ],
+        child: Builder(
+          builder: (context) => widget.content(
+            context,
+            item,
+            () => unawaited(widget.onOpen(widget.item)),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => _content;
+}
+
+/// 標註的顏色；還沒輪到建的列照它的大小算列高。
+class _ColorBar extends StatelessWidget implements GroupedSkeletonItem {
+  const _ColorBar(this.color);
+
+  final HighlightColor color;
+
+  /// [HighlightColorBar] 的大小。
+  static const Size _size = Size(4, 28);
+
+  @override
+  GroupedItemShape skeletonShape(
+    BuildContext context, {
+    required double width,
+  }) => GroupedItemShape(_size.height, width: _size.width);
+
+  @override
+  Widget build(BuildContext context) => HighlightColorBar(color: color);
 }
