@@ -28,6 +28,9 @@ class BookCoverWidget extends StatefulWidget {
   /// （[SourceCoverImage]，同 Legado 封面帶著的 `sourceOrigin`）。
   final String? origin;
 
+  /// 換封面時已取回的網路原圖，只在這次預覽使用。
+  final ImageProvider? preview;
+
   /// 書的類別：沒有封面時畫哪一種預設封面（[DefaultBookCover]）。
   final BookSourceKind kind;
   final String? author;
@@ -49,6 +52,7 @@ class BookCoverWidget extends StatefulWidget {
     required this.bookName,
     this.bookUrl,
     this.origin,
+    this.preview,
     this.kind = BookSourceKind.novel,
     this.author,
     this.width = 50,
@@ -278,6 +282,11 @@ class _BookCoverWidgetState extends State<BookCoverWidget>
                           opacity: layer.opacity,
                           child: _CoverImage(
                             picture: layer.picture,
+                            preview:
+                                widget.preview != null &&
+                                    layer.picture == _target
+                                ? widget.preview
+                                : null,
                             bookName: widget.bookName,
                             bookUrl: widget.bookUrl,
                             kind: widget.kind,
@@ -338,6 +347,7 @@ enum _CoverResult { shown, failed, tooLarge, placeholder }
 class _CoverImage extends StatefulWidget {
   const _CoverImage({
     required this.picture,
+    required this.preview,
     required this.bookName,
     required this.bookUrl,
     required this.kind,
@@ -349,6 +359,7 @@ class _CoverImage extends StatefulWidget {
   });
 
   final CoverPicture picture;
+  final ImageProvider? preview;
   final String bookName;
   final String? bookUrl;
   final BookSourceKind kind;
@@ -371,7 +382,10 @@ class _CoverImageState extends State<_CoverImage> {
   /// 重建直接在這裡畫它；同一個 key 接手同一段淡入，不會被截斷。
   final GlobalKey _fallbackKey = GlobalKey();
 
-  Set<CoverPicture> get _failed => BookCoverWidget._failedCovers;
+  // 預覽只在這一格記住失敗，重開面板可用新取回的圖，不影響搜尋列。
+  late final _failed = widget.preview == null
+      ? BookCoverWidget._failedCovers
+      : <CoverPicture>{};
 
   /// 這張封面登記在哪一次等待裡（[CoverReveal]），畫得出來、失敗或拆掉時
   /// 拿掉。
@@ -519,16 +533,23 @@ class _CoverImageState extends State<_CoverImage> {
 
     // 與檔案、記憶體封面走同一條淡入（[_fadeInFrame]）；磁碟快取照舊由
     // CachedNetworkImageProvider 負責。
-    final ImageProvider network = origin == null
-        ? CachedNetworkImageProvider(source)
-        : SourceCoverImage(source, origin);
+    final ImageProvider image =
+        widget.preview ??
+        (origin == null
+            ? CachedNetworkImageProvider(source)
+            : SourceCoverImage(source, origin));
     return Image(
-      image: sized(network),
+      image: sized(image),
       fit: BoxFit.cover,
       width: width,
       height: height,
-      frameBuilder: (context, child, frame, sync) =>
-          _fadeInFrame(context, child, frame, sync, network: network),
+      frameBuilder: (context, child, frame, sync) => _fadeInFrame(
+        context,
+        child,
+        frame,
+        sync,
+        network: widget.preview == null ? image : null,
+      ),
       errorBuilder: _buildFailedCover,
     );
   }
