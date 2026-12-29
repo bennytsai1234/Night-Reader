@@ -492,13 +492,14 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
     return finds;
   }
 
-  /// 從找書頁回來、刪了一筆之後重讀。
+  /// 從找書頁回來、刪了一筆之後重讀；列和畫著的一樣就不重建。
   Future<void> loadPastFinds() async {
     if (_disposed) return;
     final finds = await _readPastFinds();
     if (finds == null) return;
+    final changed = !_sameFindRows(finds, _pastFinds);
     _pastFinds = finds;
-    notifyListeners();
+    if (changed) notifyListeners();
   }
 
   /// 最近一次讀到的那一筆：列的字沒變時不重建，點列時照 id 拿最新的報告。

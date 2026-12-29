@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/models/search/ai_find_record.dart';
 import 'package:night_reader/core/models/search/search_keyword.dart';
@@ -51,19 +52,47 @@ class _SearchHistoryViewState extends State<SearchHistoryView> {
 
   SearchProvider get provider => widget.provider;
 
+  /// 上次建好的清單，與它照著畫的內容。搜尋頁的通知大多和紀錄無關（書源數、
+  /// 書架讀好、設定），內容一樣就給同一個元件，一列都不重建。
+  Widget? _list;
+  List<Object>? _drawn;
+
   @override
   Widget build(BuildContext context) {
-    final chrome = AppChrome.of(context);
     final padding = MediaQuery.paddingOf(context);
+    final insets =
+        EdgeInsets.only(
+          top: padding.top,
+          bottom: padding.bottom + AppGrouped.sectionGap,
+        ) +
+        ReadableWidth.insetOf(context);
+    final icon = AppChrome.of(context).sectionText;
+    final accent = Theme.of(context).colorScheme.primary;
+    final drawn = [
+      insets,
+      icon,
+      accent,
+      provider.historyLoaded,
+      for (final find in provider.pastFinds) (find.id, find.description),
+      for (final keyword in provider.historyKeywords) keyword.word,
+    ];
+    final list = _list;
+    if (list != null && widget.leading.isEmpty && listEquals(drawn, _drawn)) {
+      return list;
+    }
+    // 上方有狀態列時每次照建：它的內容不在 [drawn] 裡。
+    _drawn = widget.leading.isEmpty ? drawn : null;
+    return _list = _buildList(insets, icon: icon, accent: accent);
+  }
 
+  Widget _buildList(
+    EdgeInsets padding, {
+    required Color icon,
+    required Color accent,
+  }) {
     return ListView(
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      padding:
-          EdgeInsets.only(
-            top: padding.top,
-            bottom: padding.bottom + AppGrouped.sectionGap,
-          ) +
-          ReadableWidth.insetOf(context),
+      padding: padding,
       // 紀錄可能上百筆：一列一項，只建畫面附近的列。
       children: slicedRowsOf(
         GroupedListView.itemsOf([
@@ -81,7 +110,7 @@ class _SearchHistoryViewState extends State<SearchHistoryView> {
                     leading: Icon(
                       Icons.auto_awesome_outlined,
                       size: 20,
-                      color: chrome.sectionText,
+                      color: icon,
                     ),
                     // 同一筆在列的字沒變時不重建，報告照 id 拿最新讀到的。
                     onTap: () => Navigator.of(context).push(
@@ -104,11 +133,7 @@ class _SearchHistoryViewState extends State<SearchHistoryView> {
                   GroupedRow(
                     translateTitle: false,
                     title: keyword.word,
-                    leading: Icon(
-                      Icons.history_rounded,
-                      size: 20,
-                      color: chrome.sectionText,
-                    ),
+                    leading: Icon(Icons.history_rounded, size: 20, color: icon),
                     showChevron: false,
                     onTap: () {
                       widget.controller.text = keyword.word;
@@ -120,7 +145,7 @@ class _SearchHistoryViewState extends State<SearchHistoryView> {
                   leading: Icon(
                     Icons.delete_sweep_outlined,
                     size: 20,
-                    color: Theme.of(context).colorScheme.primary,
+                    color: accent,
                   ),
                   title: '清除搜尋紀錄',
                   accent: true,
@@ -137,7 +162,7 @@ class _SearchHistoryViewState extends State<SearchHistoryView> {
                 Icons.search_rounded,
                 key: const ValueKey('emptyHistory'),
                 size: 64,
-                color: chrome.sectionText.withValues(alpha: 0.35),
+                color: icon.withValues(alpha: 0.35),
               ),
             ),
         ]),
@@ -146,7 +171,12 @@ class _SearchHistoryViewState extends State<SearchHistoryView> {
   }
 
   /// 長按一筆：直接刪，提示可「復原」（連使用次數與時間一起放回）。
-  void _deleteKeyword(BuildContext context, SearchKeyword keyword) {
+  void _deleteKeyword(BuildContext context, SearchKeyword row) {
+    // 列的字沒變時不重建，次數與時間照最新讀到的。
+    final keyword = provider.historyKeywords.firstWhere(
+      (keyword) => keyword.word == row.word,
+      orElse: () => row,
+    );
     unawaited(provider.deleteHistoryKeyword(keyword));
     _undoNotice.show(
       context,

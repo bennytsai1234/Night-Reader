@@ -226,11 +226,11 @@ void main() {
     fail('資料層沒有重讀過去的找書');
   }
 
-  AiFindRecord pastFind(String description) => AiFindRecord(
+  AiFindRecord pastFind(String description, {int day = 19}) => AiFindRecord(
     id: description,
     description: description,
     depth: 'normal',
-    createdAt: DateTime(2026, 11, 19).millisecondsSinceEpoch,
+    createdAt: DateTime(2026, 11, day).millisecondsSinceEpoch,
     outcome: AiFindOutcome.found,
   );
 
@@ -568,7 +568,7 @@ void main() {
     expect(find.text('2/2'), findsOneWidget);
   });
 
-  testWidgets('紀錄很多時只建畫面附近的列，推入與通知都不會整份重建，捲到底仍是完整的卡片', (tester) async {
+  testWidgets('紀錄很多時只建畫面附近的列，紀錄沒變時通知不重建，捲到底仍是完整的卡片', (tester) async {
     await tester.runAsync(() async {
       final keywords = GetIt.instance<SearchKeywordDao>();
       for (var i = 0; i < 50; i++) {
@@ -597,10 +597,24 @@ void main() {
       if (element.widget is GroupedRow) rebuilt++;
     };
     addTearDown(() => debugOnRebuildDirtyWidget = previous);
+    // 紀錄沒變的通知（書源數、書架讀好、從找書頁回來重讀），列都不重建。
     provider().setOnlyInBookshelf(true);
     await tester.pump();
+    expect(rebuilt, 0);
+    var notified = 0;
+    void count() => notified++;
+    provider().addListener(count);
+    await tester.runAsync(() => provider().loadPastFinds());
+    expect(notified, 0);
+    await tester.runAsync(() async {
+      await GetIt.instance<AiFindDao>().upsert(pastFind('剛找完的書', day: 20));
+      await provider().loadPastFinds();
+    });
+    provider().removeListener(count);
+    expect(notified, 1);
+    await tester.pump();
     debugOnRebuildDirtyWidget = previous;
-    expect(rebuilt, lessThan(40));
+    expect(find.text('剛找完的書'), findsOneWidget);
 
     await tester.scrollUntilVisible(
       find.text('清除搜尋紀錄'),
