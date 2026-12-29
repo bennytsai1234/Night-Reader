@@ -208,6 +208,17 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
     return true;
   }
 
+  /// 只計已經寫好的分組。寫入期間開始的舊讀取不能蓋掉畫面上的新歸屬。
+  int _groupRevision = 0;
+
+  @protected
+  int get groupRevision => _groupRevision;
+
+  void _groupsChanged() {
+    _groupRevision++;
+    notifyListeners();
+  }
+
   /// 建立分組；分組數用完（沒有空的位元）時回 null。
   Future<BookGroup?> createGroup(String name) async {
     final dao = groupDao;
@@ -222,7 +233,7 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
     );
     await dao.upsert(group);
     groups = [...groups, group];
-    notifyListeners();
+    _groupsChanged();
     return group;
   }
 
@@ -234,7 +245,7 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
     for (final item in groups) {
       if (item.groupId == group.groupId) item.groupName = name;
     }
-    notifyListeners();
+    _groupsChanged();
   }
 
   /// 刪分組：書不會刪除，只拿掉這個分組的歸屬。
@@ -250,7 +261,7 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
     for (final book in books) {
       if (book.hasGroup(group.groupId)) book.removeGroup(group.groupId);
     }
-    notifyListeners();
+    _groupsChanged();
   }
 
   /// 分組位元可重用。從拿起到寫入都認當時的同步身分。
@@ -344,7 +355,7 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
     for (final book in books) {
       if (urls.contains(book.bookUrl)) book.group = mask;
     }
-    notifyListeners();
+    _groupsChanged();
   }
 
   /// 把這幾本書加進 [groupIds] 這幾組，每一本原本待的分組留著（多選的
@@ -363,7 +374,7 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
     for (final book in books) {
       if (urls.contains(book.bookUrl)) book.addGroup(mask);
     }
-    notifyListeners();
+    _groupsChanged();
   }
 
   Future<void> setSortMode(BookshelfSortMode value) async {

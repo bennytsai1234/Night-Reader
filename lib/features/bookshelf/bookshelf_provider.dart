@@ -72,6 +72,13 @@ class BookshelfProvider extends BookshelfProviderBase
 
   void _reloadSoon([Object? changed]) {
     if (_deferBackground()) return;
+    final quiet = _quietLoad;
+    if (quiet != null && quiet.ticket != _fullLoads) {
+      // 已有更新的一次接手排序。其餘下載合併到它交回後，避免接連的通知
+      // 一直讓排序等不到結果。
+      _reloadAfterSort = true;
+      return;
+    }
     if (changed is String && _loadsInFlight == 0 && loadErrorMessage == null) {
       unawaited(_track(() => _reloadBook(changed)));
     } else {
@@ -82,6 +89,7 @@ class BookshelfProvider extends BookshelfProviderBase
   /// 單本、整份都只交回最新的結果。單本讀不到或可能移位才改讀整份。
   Future<void> _reloadBook(String url) async {
     final started = _fullLoads;
+    final revision = groupRevision;
     Book? stored;
     try {
       stored = await bookDao.getByUrl(url);
@@ -91,7 +99,8 @@ class BookshelfProvider extends BookshelfProviderBase
     }
     if (started != _fullLoads || _deferBackground()) return;
     final at = books.indexWhere((book) => book.bookUrl == url);
-    if (orderPending ||
+    if (revision != groupRevision ||
+        orderPending ||
         at < 0 ||
         at >= _positions.length ||
         stored == null ||
@@ -177,9 +186,33 @@ class BookshelfProvider extends BookshelfProviderBase
   @override
   Future<void> loadBooksQuietly() => _runLoad(notify: false);
 
+  /// 排序要等到新清單或錯誤真的交回。較新的整讀接手時，連同前景讀取及
+  /// 通知責任一起接手，仍由切換排序的一方一次通知。
+  ({int ticket, Completer<void> ready})? _quietLoad;
+  bool _reloadAfterSort = false;
+
   Future<void> _runLoad({required bool notify, bool background = false}) {
     final ticket = ++_fullLoads;
-    return _track(() => _load(ticket, notify: notify, background: background));
+    if (!notify) _quietLoad ??= (ticket: ticket, ready: Completer<void>());
+    final quiet = _quietLoad;
+    if (quiet == null) {
+      return _track(() => _load(ticket, notify: true, background: background));
+    }
+    return _track(() async {
+      try {
+        await _load(ticket, notify: false, background: false);
+      } finally {
+        if (ticket == _fullLoads) {
+          _quietLoad = null;
+          quiet.ready.complete();
+          if (_reloadAfterSort) {
+            _reloadAfterSort = false;
+            _reloadSoon();
+          }
+        }
+      }
+      await quiet.ready.future;
+    });
   }
 
   /// [load] 做完之前都算還在讀（[loaded]）。
@@ -220,13 +253,19 @@ class BookshelfProvider extends BookshelfProviderBase
     var listChanged = true;
     try {
       // 書與分組一起交回。途中若有更新的一次重讀，連錯誤、骨架與通知都交給它。
-      final shelf = await bookDao.getInBookshelf();
-      if (discard()) return;
-      // 沒有分組服務時，書單已經齊了，可直接發布。
-      final nextGroups = groupDao == null
-          ? const <BookGroup>[]
-          : await readGroups();
-      if (discard()) return;
+      List<Book> shelf;
+      List<BookGroup> nextGroups;
+      int revision;
+      do {
+        revision = groupRevision;
+        shelf = await bookDao.getInBookshelf();
+        if (discard()) return;
+        // 兩份都讀完前若有分組存好，一起補讀，保留同時改到的其他書。
+        nextGroups = groupDao == null
+            ? const <BookGroup>[]
+            : await readGroups();
+        if (discard()) return;
+      } while (revision != groupRevision);
       final previous = books;
       final previousGroups = groups;
       applyUnsavedOrder(shelf);

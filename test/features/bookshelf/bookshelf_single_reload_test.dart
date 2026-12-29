@@ -267,6 +267,90 @@ void main() {
     expect(dao.full, 1);
   });
 
+  for (final single in [false, true]) {
+    for (final add in [false, true]) {
+      test('分組存好後才交回舊書單，畫面仍照新歸屬，也收到別本的更新（單本 $single，加入 $add）', () async {
+        final target = add ? 'b1' : 'b2';
+        shelf.setGroupFilter(1);
+        bool visible() => shelf.shownBooks.any((b) => b.bookUrl == target);
+        expect(visible(), !add);
+        final held = dao.hold(full: !single);
+        final reading = single ? changed(target) : shelf.loadBooks();
+        await held.reading;
+        await dao.upsert(book(5)..name = '新書名');
+        if (add) {
+          await shelf.addBooksToGroups([target, 'b3'], {1});
+        } else {
+          await shelf.setBookGroups([target], {});
+        }
+        expect(visible(), add);
+        final events = <bool>[];
+        shelf.addListener(() => events.add(visible()));
+        held.release();
+        await reading;
+        await shelf.loaded;
+        expect(visible(), add);
+        expect(events, everyElement(add));
+        expect(shelf.books.firstWhere((b) => b.bookUrl == 'b5').name, '新書名');
+        expect((await dao.getByUrl(target))!.group, add ? 1 : 0);
+      });
+    }
+  }
+
+  test('下載完成接手切換排序，讀好才通知一次，其餘背景更新合在後面', () async {
+    await dao.updateOrders({'b8': 0});
+    final events = <String>[];
+    shelf.addListener(() => events.add(urls().first));
+    final first = dao.hold(full: true);
+    var finished = false;
+    final selected = shelf
+        .setSortMode(BookshelfSortMode.custom)
+        .then((_) => finished = true);
+    await first.reading;
+    final next = dao.hold(full: true);
+    AppEventBus().fire(AppEventBus.upBookshelf, data: 'b2');
+    await next.reading;
+    first.release();
+    await dao.upsert(book(3)..name = '第三本更新了');
+    for (var i = 0; i < 10; i++) {
+      AppEventBus().fire(AppEventBus.upBookshelf, data: 'b3');
+    }
+    await pumpEventQueue();
+    expect(finished, isFalse);
+    expect(events, isEmpty);
+    final later = dao.hold(full: true);
+    next.release();
+    await later.reading;
+    await selected;
+    expect(events, ['b8']);
+    later.release();
+    await shelf.loaded;
+    expect(events, ['b8']);
+    expect(dao.full, 3);
+    expect(shelf.books.firstWhere((b) => b.bookUrl == 'b3').name, '第三本更新了');
+  });
+
+  test('接手排序後讀取失敗，顯示一次錯誤，能以新排序重試', () async {
+    await dao.updateOrders({'b8': 0});
+    final errors = <String?>[];
+    shelf.addListener(() => errors.add(shelf.loadErrorMessage));
+    final first = dao.hold(full: true);
+    final selected = shelf.setSortMode(BookshelfSortMode.custom);
+    await first.reading;
+    final next = dao.hold(full: true, fail: true);
+    AppEventBus().fire(AppEventBus.upBookshelf);
+    await next.reading;
+    first.release();
+    await pumpEventQueue();
+    expect(errors, isEmpty);
+    next.release();
+    await selected;
+    expect(errors, [isNotNull]);
+    await shelf.loadBooks();
+    expect(shelf.loadErrorMessage, isNull);
+    expect(urls().first, 'b8');
+  });
+
   test('蓋住書架時主動要求的安靜重讀仍會讀完，且不通知整頁', () async {
     shelf.setCovered(true);
     await dao.updateInBookshelf('b3', false);
