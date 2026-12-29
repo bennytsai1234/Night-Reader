@@ -578,10 +578,11 @@ Future<void> _stage(
         reason: '${phone.name} 讀《$title》到 $own，被拉回 $now',
       );
       // 只有另一台在讀：往前跟到它讀過的地方。它中途讀到更前面、後來翻回來
-      // 的，這台可能已經先跟上，不再拉回。
+      // 的，這台可能已經先跟上，不再拉回。翻出去又翻回原地的等於沒讀，不送。
       final other = phone == ahead ? behind : ahead;
       if (read[title]?[other] case final theirs?
-          when read[title]?[phone] == null) {
+          when read[title]?[phone] == null &&
+              theirs.last != start[other]![title]) {
         expect(
           {own, ...theirs}.contains(now) && !_ahead(theirs.last, now),
           isTrue,
