@@ -474,6 +474,24 @@ void main() {
     expect(await chapters.getByBook('gone'), isEmpty);
     expect(await downloads.getAll(), isEmpty);
   });
+
+  test('沒有書源的書在書架上，清理不刪它的正文', () async {
+    await books.upsert(
+      Book(bookUrl: 'sourceless', origin: '', name: '甲', isInBookshelf: true),
+    );
+    await addChapter('sourceless', origin: '');
+    await addChapter('sourceless', origin: 'https://old-source.example');
+
+    await BookStorageService(
+      bookDao: books,
+      chapterDao: chapters,
+      contentDao: contents,
+      downloadDao: downloads,
+    ).discardUnshelvedBooks();
+
+    expect(await contentBooks(), [' sourceless']);
+    expect(await chapters.getByBook('sourceless'), hasLength(1));
+  });
 }
 
 /// 查到書之後、刪之前先做 [before]。

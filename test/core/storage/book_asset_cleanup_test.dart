@@ -81,6 +81,18 @@ void main() {
     }
   });
 
+  test('書架上有沒有書源的書，其他過期附件照樣回收，它自己的留著', () async {
+    final sourceless = Book(bookUrl: 'local', origin: '', isInBookshelf: true);
+    await db.bookDao.upsert(sourceless);
+    final kept = await asset(sourceless, 'chapters/${'3' * 40}.mp3');
+    final gone = await asset(Book(bookUrl: 'gone'), 'chapters/${'1' * 40}.mp3');
+
+    await cleanup.sweep(now: DateTime.now().add(const Duration(days: 2)));
+
+    expect(await gone.exists(), isFalse);
+    expect(await kept.readAsString(), '保留的內容');
+  });
+
   test('舊書附件裡有捷徑時不跟到外面，也不動這份資料夾', () async {
     final book = Book(bookUrl: 'old');
     final file = await asset(book, 'chapters/${'1' * 40}.cbz');

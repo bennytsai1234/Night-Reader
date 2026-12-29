@@ -453,7 +453,9 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
       ..where(
         books.isInBookshelf.equals(true) &
             books.bookUrl.equalsExp(readerChapterContents.bookUrl) &
-            books.origin.equalsExp(readerChapterContents.origin),
+            // 沒有書源的書存成 NULL，正文存成空字串，是同一本。
+            coalesce([books.origin, const Constant('')])
+                .equalsExp(readerChapterContents.origin),
       );
     return (delete(
       readerChapterContents,
