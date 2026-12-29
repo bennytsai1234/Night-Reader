@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals, mergeSort;
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
@@ -45,6 +47,60 @@ mixin DownloadScheduler on DownloadBase {
       completeTaskActivity(bookUrl);
       done.complete();
     }
+  }
+
+  Completer<void>? _arranging;
+
+  /// 改變佇列先後的寫入一個接一個做，每一個都照上一個寫完後的清單算；上一個
+  /// 失敗不影響後面的。同時要排隊等同一本書時先拿 [changeTask] 再拿這個。
+  Future<T> _changeOrder<T>(Future<T> Function() change) async {
+    final previous = _arranging;
+    final done = _arranging = Completer<void>();
+    try {
+      if (previous != null) await previous.future;
+      return await change();
+    } finally {
+      if (_arranging == done) _arranging = null;
+      done.complete();
+    }
+  }
+
+  /// 照 [arrange] 換佇列的先後，存好才換：重開 App 後照使用者排的先後下載，
+  /// 存不進去時清單照舊、錯誤交給呼叫端。寫的途中新增的留在後面，刪掉的不
+  /// 放回來。
+  Future<void> arrangeTasks(
+    List<DownloadTask> Function(List<DownloadTask> tasks) arrange,
+  ) => _changeOrder(() async {
+    final order = [
+      for (final task in arrange([...tasks])) task.bookUrl,
+    ];
+    if (listEquals(order, [for (final task in tasks) task.bookUrl])) return;
+    await downloadDao.saveOrder(order);
+    _showOrder(order);
+    update();
+  });
+
+  /// 把 [task] 放進佇列第 [index] 格，連同整份先後一起存好才放。
+  Future<void> insertTask(DownloadTask task, int index) =>
+      _changeOrder(() async {
+        final order = [for (final other in tasks) other.bookUrl];
+        order.insert(math.min(index, order.length), task.bookUrl);
+        await downloadDao.transaction(() async {
+          await downloadDao.upsert(task);
+          await downloadDao.saveOrder(order);
+        });
+        tasks.add(task);
+        _showOrder(order);
+      });
+
+  /// 清單換成剛存好的 [order]；不在裡面的是寫的途中加入的，留在後面。
+  void _showOrder(List<String> order) {
+    final places = {for (final (index, url) in order.indexed) url: index};
+    for (final task in tasks) {
+      task.sortOrder = places[task.bookUrl] ?? task.sortOrder;
+    }
+    int placeOf(DownloadTask task) => places[task.bookUrl] ?? order.length;
+    mergeSort(tasks, compare: (a, b) => placeOf(a).compareTo(placeOf(b)));
   }
 
   /// 暫停全部、斷線或換源中止的一輪，保留原本的範圍等下一輪再比對。
@@ -297,48 +353,53 @@ mixin DownloadScheduler on DownloadBase {
         }
       }
 
-      // 重新加入的任務保留原本的位置；新任務排在佇列最後。
-      final sortOrder = existingIndex != -1
-          ? tasks[existingIndex].sortOrder
-          : tasks.fold<int>(-1, (m, t) => t.sortOrder > m ? t.sortOrder : m) +
-                1;
-      final task = DownloadTask(
-        bookUrl: bookUrl,
-        bookName: bookName,
-        startChapterUrl: fromUrl,
-        endChapterUrl: toUrl,
-        totalCount: totalCount,
-        status: DownloadTask.statusWaiting,
-        lastUpdateTime: DateTime.now().millisecondsSinceEpoch,
-        sortOrder: sortOrder,
-      );
-      if (revision != null) {
-        final added = await bookDao.writeIfCurrent(revision, () async {
-          final stored = await bookDao.getByUrl(bookUrl);
-          if (stored == null ||
-              !stored.isInBookshelf ||
-              isTaskRetiring(bookUrl) ||
-              removalsOf(bookUrl) != removals) {
-            return false;
-          }
+      final added = await _changeOrder(() async {
+        // 重新加入的任務保留原本的位置；新任務排在佇列最後。
+        existingIndex = tasks.indexWhere((t) => t.bookUrl == bookUrl);
+        final sortOrder = existingIndex != -1
+            ? tasks[existingIndex].sortOrder
+            : tasks.fold<int>(-1, (m, t) => t.sortOrder > m ? t.sortOrder : m) +
+                  1;
+        final task = DownloadTask(
+          bookUrl: bookUrl,
+          bookName: bookName,
+          startChapterUrl: fromUrl,
+          endChapterUrl: toUrl,
+          totalCount: totalCount,
+          status: DownloadTask.statusWaiting,
+          lastUpdateTime: DateTime.now().millisecondsSinceEpoch,
+          sortOrder: sortOrder,
+        );
+        if (revision != null) {
+          final written = await bookDao.writeIfCurrent(revision, () async {
+            final stored = await bookDao.getByUrl(bookUrl);
+            if (stored == null ||
+                !stored.isInBookshelf ||
+                isTaskRetiring(bookUrl) ||
+                removalsOf(bookUrl) != removals) {
+              return false;
+            }
+            await downloadDao.upsert(task);
+            return true;
+          });
+          if (written != true) return false;
+        } else {
+          if (removalsOf(bookUrl) != removals) return false;
           await downloadDao.upsert(task);
-          return true;
-        });
-        if (added != true) return dropped;
-      } else {
-        if (removalsOf(bookUrl) != removals) return dropped;
-        await downloadDao.upsert(task);
-      }
-      await rememberKind(bookUrl);
-      // 寫進資料庫之後才刪的，那一列已由刪除清掉，這裡不放回清單。
-      if (removalsOf(bookUrl) != removals) return dropped;
+        }
+        await rememberKind(bookUrl);
+        // 寫進資料庫之後才刪的，那一列已由刪除清掉，這裡不放回清單。
+        if (removalsOf(bookUrl) != removals) return false;
 
-      existingIndex = tasks.indexWhere((t) => t.bookUrl == bookUrl);
-      if (existingIndex != -1) {
-        tasks[existingIndex] = task;
-      } else {
-        tasks.add(task);
-      }
+        existingIndex = tasks.indexWhere((t) => t.bookUrl == bookUrl);
+        if (existingIndex != -1) {
+          tasks[existingIndex] = task;
+        } else {
+          tasks.add(task);
+        }
+        return true;
+      });
+      if (!added) return dropped;
       update();
       if (!isTaskRetiring(bookUrl) && !isDownloading) {
         unawaited(startDownloads());
