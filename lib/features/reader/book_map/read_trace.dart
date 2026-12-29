@@ -28,7 +28,7 @@ class ReadTrace extends ChangeNotifier {
     @visibleForTesting DateTime Function()? now,
   }) : _now = now ?? DateTime.now;
 
-  final Book _book;
+  Book _book;
   final ChapterTraceDao? _dao;
   final List<BookChapter> Function() _chapters;
 
@@ -288,6 +288,31 @@ class ReadTrace extends ChangeNotifier {
     }
   }
 
+  /// 換源：[move] 會把這本書的紀錄搬到 [to] 的書名、作者底下。先把手上的寫完，
+  /// 搬的途中不寫；搬成之後記的都歸 [to]，沒搬成照舊。手上的寫不進去時丟出
+  /// 錯誤、不搬。
+  Future<void> moveTo(Book to, Future<void> Function() move) {
+    final moved = _writing.then((_) async {
+      await load();
+      // 從這裡起看到、聽到的先等著，搬完才對到現在的那一筆。
+      _matched.clear();
+      await _flush();
+      if (_changed.isNotEmpty || _gone.isNotEmpty) throw _notSaved();
+      await move();
+      _book = to;
+      // 新身分底下可能本來就有紀錄：用到時重讀。
+      _rows.clear();
+      _current = const {};
+      _toc = null;
+      _loaded = false;
+      _loading = null;
+    });
+    _writing = moved.catchError((_) {});
+    return moved;
+  }
+
+  static StateError _notSaved() => StateError('看過的地方還沒存好');
+
   /// 重刷：這一遍看過的併進「以前看過」，從頭開始亮。寫不進去時丟出錯誤，
   /// 畫面照舊。
   Future<void> startOver() async {
@@ -297,7 +322,7 @@ class ReadTrace extends ChangeNotifier {
       await load();
       await _flush();
       if (!_loaded || _changed.isNotEmpty || _gone.isNotEmpty) {
-        throw StateError('看過的地方還沒存好');
+        throw _notSaved();
       }
       await dao.startOver(_book.recordName, _book.author);
       _rows.updateAll((_, row) => row.startOver());

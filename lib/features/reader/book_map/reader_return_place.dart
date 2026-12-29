@@ -34,6 +34,10 @@ class ReaderReturnPlace {
   /// 這次開書已經跳過或清掉：晚讀出來的舊紀錄不蓋掉它。
   bool _touched = false;
 
+  /// 照順序一筆一筆寫，換源時才擋得住途中的。
+  Future<void> _writing = Future.value();
+  bool _handedOver = false;
+
   /// 讀出上次留下的。
   Future<void> load() async {
     try {
@@ -109,6 +113,17 @@ class ReaderReturnPlace {
     );
   }
 
+  /// 換源：[move] 會把原處搬到新的書名、作者底下，途中不寫。搬成之後由新的
+  /// 閱讀頁接著記，這裡不再寫；沒搬成照舊。
+  Future<void> handOver(Future<void> Function() move) {
+    final moved = _writing.then((_) async {
+      await move();
+      _handedOver = true;
+    });
+    _writing = moved.catchError((_) {});
+    return moved;
+  }
+
   void _change(
     ReturnPlace? place,
     Future<void> Function(ChapterTraceDao) save,
@@ -117,10 +132,13 @@ class ReaderReturnPlace {
     _place = place;
     final dao = _dao;
     if (dao == null) return;
-    unawaited(
-      save(dao).catchError((Object error, StackTrace stackTrace) {
+    _writing = _writing.then((_) async {
+      if (_handedOver) return;
+      try {
+        await save(dao);
+      } catch (error, stackTrace) {
         AppLog.e('記下原處失敗', error: error, stackTrace: stackTrace);
-      }),
-    );
+      }
+    });
   }
 }
