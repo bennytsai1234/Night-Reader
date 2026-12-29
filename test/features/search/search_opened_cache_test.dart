@@ -32,11 +32,13 @@ class _Cache extends SearchBookDao {
 
   final List<String> written = [];
   bool full = false;
+  Completer<void>? writing;
 
   @override
   Future<void> insertList(List<SearchBook> books) async {
     if (full) throw StateError('空間滿了');
     written.addAll([for (final book in books) _label(book)]);
+    if (writing case final gate?) await gate.future;
     await super.insertList(books);
   }
 }
@@ -89,9 +91,11 @@ void main() {
   late _Cache cache;
   late SearchProvider search;
   Completer<void>? late_;
+  final requested = <(String, int)>[];
 
   setUp(() async {
     late_ = null;
+    requested.clear();
     SharedPreferences.setMockInitialValues({});
     db = AppDatabase.forTesting(NativeDatabase.memory());
     cache = _Cache(db);
@@ -132,6 +136,7 @@ void main() {
       int page = 1,
     }) async {
       final site = source.bookSourceName;
+      requested.add((site, page));
       if (site == '丙') await late_?.future;
       return [
         for (final (i, name) in [
@@ -195,6 +200,55 @@ void main() {
       expect(await tap('別的書'), ['丙:別的書', '乙:別的書', '甲:別的書']);
       expect(await tap('長歌'), isEmpty, reason: '已經存著的不重寫');
       expect(await stored(), hasLength(6));
+    });
+
+    test('下一頁三個來源都回同樣的書，不重寫也不繼續翻頁', () async {
+      await search.search('夜');
+      expect(await tap('長歌'), ['丙:長歌', '乙:长歌', '甲:長歌']);
+      requested.clear();
+      cache.written.clear();
+      await search.loadMorePages();
+      await pumpEventQueue();
+      expect(requested, unorderedEquals([('甲', 2), ('乙', 2), ('丙', 2)]));
+      expect(search.results, hasLength(2));
+      expect(search.hasMorePages, isFalse);
+      expect(cache.written, isEmpty);
+    });
+
+    test('同一網址的暫存內容過時，再點只更新有變的來源', () async {
+      await search.search('夜');
+      expect(await tap('長歌'), hasLength(3));
+      final old = (await cache.getByNames(['长歌'])).single;
+      await cache.upsert(old..intro = '舊簡介');
+      expect(await tap('長歌'), ['乙:长歌']);
+      expect((await cache.getByNames(['长歌'])).single.intro, isNull);
+      expect(await tap('長歌'), isEmpty);
+    });
+
+    test('點開還沒寫完就又點了，接著搜也只寫一次', () async {
+      await search.search('夜');
+      final gate = cache.writing = Completer<void>();
+      try {
+        expect(await tap('長歌'), hasLength(3));
+        search.rememberOpenedCard(card('長歌'));
+        await search.loadMorePages();
+      } finally {
+        gate.complete();
+      }
+      await pumpEventQueue();
+      expect(cache.written..sort(), ['丙:長歌', '乙:长歌', '甲:長歌']);
+      expect(await stored(), cache.written);
+    });
+
+    test('點開寫失敗，下一頁即使都是舊結果也要補存', () async {
+      await search.search('夜');
+      cache.full = true;
+      expect(await tap('長歌'), isEmpty);
+      cache.full = false;
+      await search.loadMorePages();
+      await pumpEventQueue();
+      expect(cache.written..sort(), ['丙:長歌', '乙:长歌', '甲:長歌']);
+      expect(await stored(), cache.written);
     });
 
     test('a source that comes back later is stored for opened books', () async {

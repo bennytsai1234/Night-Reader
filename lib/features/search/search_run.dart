@@ -299,6 +299,7 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
     _withMore.clear();
     _seenBySource.clear();
     _opened.clear();
+    _pending.clear();
     _stoppedByReader = false;
     _phase = _Phase.saving;
     completed = 0;
@@ -547,40 +548,61 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
     unawaited(_storeMissing({name}));
   }
 
-  /// [opened] 這幾個書名的結果，搜尋快取裡還沒有的補進去，已經有的不重寫。
-  Future<void> _storeMissing(Set<String> opened) => _store(() async {
-    final wanted = _openedIn(_raw, opened);
-    if (wanted.isEmpty) return wanted;
-    final stored = {
-      for (final book in await getIt<SearchBookDao>().getByNames({
-        for (final book in wanted) book.name,
-      }))
-        (book.origin, book.bookUrl),
-    };
-    return [
-      for (final book in wanted)
-        if (!stored.contains((book.origin, book.bookUrl))) book,
-    ];
-  });
+  /// 同一次搜尋的補存依序做。上一批還沒寫完就又點開或有書源回來，合在
+  /// 下一批一起核對，才不會兩批都讀到還沒存的舊資料。
+  final Set<String> _pending = {};
+  bool _writing = false;
 
-  /// [books] 裡點開過的；繁簡兩種寫法都搜到的同一本只算一次。
-  List<SearchBook> _openedIn(Iterable<SearchBook> books, Set<String> opened) {
-    final seen = <(String, String)>{};
-    return [
-      for (final book in books)
-        if (opened.contains(normalizeSearchText(book.name)) &&
-            !_choices.hides(book, query: key) &&
-            seen.add((book.origin, book.bookUrl)))
-          book,
-    ];
+  Future<void> _storeMissing(Iterable<String> opened) async {
+    _pending.addAll(opened);
+    if (_writing || _pending.isEmpty) return;
+    _writing = true;
+    try {
+      while (!_disposed && _pending.isNotEmpty) {
+        final batch = Set.of(_pending);
+        _pending.clear();
+        await _store(batch);
+      }
+    } finally {
+      _writing = false;
+    }
   }
 
+  /// 回應時間只用來選代表書，不存進搜尋快取。
+  Map<String, dynamic> _storedFields(SearchBook book) =>
+      book.toJson()..remove('respondTime');
+
   /// 快取存不進去（空間滿）不影響搜尋與詳情。
-  Future<void> _store(Future<List<SearchBook>> Function() pick) async {
+  Future<void> _store(Set<String> opened) async {
     try {
-      final books = await pick();
-      if (_disposed || books.isEmpty) return;
-      await getIt<SearchBookDao>().insertList(books);
+      final ticket = _ticket;
+      // 翻頁與繁簡兩種寫法可能送回重複的書，只取已合併的結果。快取同一
+      // 網址只能存一筆，書源或內容換了仍要更新。
+      final wanted = <String, SearchBook>{};
+      for (final book in _raw) {
+        if (opened.contains(normalizeSearchText(book.name)) &&
+            !_choices.hides(book, query: key)) {
+          wanted.putIfAbsent(book.bookUrl, () => book);
+        }
+      }
+      if (wanted.isEmpty) return;
+      final dao = getIt<SearchBookDao>();
+      final stored = await dao.getByNames({
+        for (final book in wanted.values) book.name,
+      });
+      if (_disposed || ticket != _ticket) return;
+      for (final old in stored) {
+        final book = wanted[old.bookUrl];
+        if (book != null &&
+            mapEquals(_storedFields(book), _storedFields(old))) {
+          wanted.remove(old.bookUrl);
+        }
+      }
+      final books = [
+        for (final book in wanted.values)
+          if (!_choices.hides(book, query: key)) book,
+      ];
+      if (books.isNotEmpty) await dao.insertList(books);
     } catch (error) {
       AppLog.w('SearchRun: 點開的書沒放進搜尋快取：${loggableError(error)}');
     }
@@ -676,7 +698,13 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
     }
     _failedNotes.remove(url);
     if (_opened.isNotEmpty) {
-      unawaited(_store(() async => _openedIn(books, _opened)));
+      unawaited(
+        _storeMissing(
+          books
+              .map((book) => normalizeSearchText(book.name))
+              .where(_opened.contains),
+        ),
+      );
     }
     recorder?.sourceDone(url, books, null);
   }
