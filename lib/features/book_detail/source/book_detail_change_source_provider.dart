@@ -18,6 +18,7 @@ import 'package:night_reader/core/source_switch/source_switch_service.dart';
 import 'package:night_reader/core/utils/string_utils.dart';
 import 'package:pool/pool.dart';
 import 'package:night_reader/core/constant/source_wait.dart';
+import 'package:night_reader/features/search/hidden_books.dart';
 import 'package:night_reader/features/search/search_run.dart'
     show SearchRun, searchProgressText;
 
@@ -163,13 +164,10 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
     final names = searchKeyVariants(book.name);
 
     // 剛搜到的在搜尋頁手上，搜尋快取可能還沒寫好或寫不進去。
-    final cached = {
-      for (final result in [
-        ...await searchBookDao.getByNames(names),
-        ...SearchRun.foundNamed(names),
-      ])
-        _resultKey(result): result,
-    }.values;
+    final cached = SearchRun.candidates(
+      names,
+      await searchBookDao.getByNames(names),
+    );
     if (!_isSearchActive(searchId)) return;
 
     final sourcesByUrl = {
@@ -180,7 +178,7 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
         source.bookSourceUrl: source.respondTime,
     };
     final cachedResults = [
-      for (final result in cached)
+      for (final result in [...cached.current, ...cached.saved])
         if (sourcesByUrl.containsKey(result.origin) &&
             _isSameBook(
               result.name,
@@ -252,7 +250,9 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
             final elapsed = stopwatch.elapsedMilliseconds;
             return [
               for (final result in results)
-                if (_listable(result)) result..respondTime = elapsed,
+                if (_listable(result) &&
+                    !HiddenBooks.current.hides(result, query: book.name))
+                  result..respondTime = elapsed,
             ];
           });
           if (matching == null || !_isSearchActive(searchId)) return;

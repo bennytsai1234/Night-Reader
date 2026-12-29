@@ -525,17 +525,37 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
   /// 還沒放掉的搜尋：開著的搜尋頁與放到背景的那一件。
   static final Set<SearchRun> _alive = {};
 
-  /// 書名是 [names] 其中之一、現在這些搜尋已經搜到而且沒被藏起來的書；換源、
-  /// 換封面先列它們，不必等搜尋快取寫好。每次都是新的一份，改它不動到結果。
-  static List<SearchBook> foundNamed(Iterable<String> names) {
+  /// 換源與換封面先用目前搜尋中的資料，舊紀錄只補沒有找到的來源。
+  /// 先核對原始書再複製，保留書單對沒有獨立連結和可疑書的判斷。
+  static ({List<SearchBook> current, List<SearchBook> saved}) candidates(
+    Iterable<String> names,
+    List<SearchBook> saved,
+  ) {
     final wanted = names.toSet();
-    return [
-      for (final run in _alive)
-        for (final book in run._raw)
-          if (wanted.contains(book.name) &&
-              !run._choices.hides(book, query: run.key))
-            SearchBook.fromJson(book.toJson()),
-    ];
+    final seen = <(String, String)>{};
+    final addresses = <(String, String)>{};
+    final current = <SearchBook>[];
+    for (final run in _alive.toList().reversed) {
+      for (final book in run._raw) {
+        if (!wanted.contains(book.name)) continue;
+        addresses.add((book.origin, book.bookUrl));
+        if (!seen.add((book.origin, BookListEntry.identity(book))) ||
+            run._choices.hides(book, query: run.key)) {
+          continue;
+        }
+        current.add(SearchBook.fromJson((run._revised[book] ?? book).toJson()));
+      }
+    }
+    // 舊紀錄沒有「缺連結」的記號。書單網址相同時，舊紀錄不能再蓋過原始書。
+    return (
+      current: current,
+      saved: [
+        for (final book in saved)
+          if (!addresses.contains((book.origin, book.bookUrl)) &&
+              !HiddenBooks.current.hides(book))
+            book,
+      ],
+    );
   }
 
   /// 點開過的合併卡。同名不同作者或類別的書，只有各自點開才存。
@@ -544,6 +564,10 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
   /// 搜尋頁點開 [card]。寫失敗、被別的搜尋頁清掉的，再點一次就補上。
   void rememberOpened(SearchBook card) {
     if (_searched.isEmpty) return;
+    // 兩頁點開同一張卡，詳情頁先拿到剛才點開的這一頁。
+    _alive
+      ..remove(this)
+      ..add(this);
     final group = searchCardKey(card);
     _opened
       ..remove(group)

@@ -55,9 +55,11 @@ class _Cache extends SearchBookDao {
 
 String _label(SearchBook book) => '${book.originName}:${book.name}';
 
-/// 換源抓目錄用：每本都有十章；搜尋都沒有結果。
+/// 換源抓目錄用：每本都有十章，沒有指定搜尋結果時停在等書源。
 class _Sites extends BookSourceService {
   int searches = 0;
+  List<SearchBook>? fresh;
+  final checked = <String>{};
 
   @override
   Future<List<SearchBook>> searchBooks(
@@ -69,6 +71,12 @@ class _Sites extends BookSourceService {
     CancelToken? cancelToken,
   }) {
     searches++;
+    if (fresh case final books?) {
+      return Future.value([
+        for (final book in books)
+          if (book.origin == source.bookSourceUrl) book,
+      ]);
+    }
     return Completer<List<SearchBook>>().future;
   }
 
@@ -87,10 +95,13 @@ class _Sites extends BookSourceService {
     int? pageConcurrency,
     bool requireComplete = false,
     CancelToken? cancelToken,
-  }) async => [
-    for (var i = 0; i < 10; i++)
-      BookChapter(url: '${book.bookUrl}/$i', title: '第$i章', index: i),
-  ];
+  }) async {
+    checked.add(source.bookSourceUrl);
+    return [
+      for (var i = 0; i < 10; i++)
+        BookChapter(url: '${book.bookUrl}/$i', title: '第$i章', index: i),
+    ];
+  }
 }
 
 void main() {
@@ -474,6 +485,132 @@ void main() {
       await HiddenBooks.current.restore(hidden);
       await pumpEventQueue();
       expect(cache.written, ['甲:長歌']);
+    });
+
+    Future<List<String>> offeredCovers() async {
+      final picker = ChangeCoverProvider(service: _Sites());
+      try {
+        await picker.init('長歌', '作者');
+        return [
+          for (final choice in picker.covers.skip(1))
+            choice.book.coverUrl as String,
+        ];
+      } finally {
+        picker.dispose();
+      }
+    }
+
+    Future<List<String>> offeredSources() async {
+      final picker = BookDetailChangeSourceProvider(
+        Book(
+          bookUrl: 'https://甲.test/0',
+          name: '長歌',
+          author: '作者',
+          origin: 'https://甲.test',
+        ),
+        service: _Sites(),
+        autoStart: false,
+      );
+      try {
+        unawaited(picker.startSearch());
+        await pumpEventQueue();
+        return [for (final choice in picker.allResults) choice.originName!]
+          ..sort();
+      } finally {
+        picker.dispose();
+      }
+    }
+
+    test('另一頁也找到的書，隱藏後不從舊紀錄補回換封面，放回才列出', () async {
+      final other = await open();
+      addTearDown(other.dispose);
+      await other.search('夜');
+      await search.search('長歌');
+      await tap('長歌');
+      final hidden = result('丙');
+      await HiddenBooks.current.hide(hidden);
+      expect(await offeredCovers(), [
+        'https://甲.test/0.jpg',
+        'https://乙.test/0.jpg',
+      ]);
+      await HiddenBooks.current.restore(hidden);
+      expect(await offeredCovers(), hasLength(3));
+    });
+
+    test('曾經存過的書，換源不再抓取已隱藏的目錄，放回仍能用', () async {
+      await search.search('長歌');
+      await tap('長歌');
+      final hidden = result('丙');
+      await HiddenBooks.current.hide(hidden);
+      expect(await offeredSources(), ['乙']);
+      await HiddenBooks.current.restore(hidden);
+      expect(await offeredSources(), ['丙', '乙']);
+    });
+
+    test('兩頁都有這本書，換封面優先採用剛點開那頁，即使暫存寫入失敗', () async {
+      await search.search('長歌');
+      await tap('長歌');
+      final other = await open();
+      addTearDown(other.dispose);
+      resultsFor = (site, page) => [result(site)..coverUrl = '換過-$site.jpg'];
+      cache.full = true;
+      await other.search('夜');
+      other.rememberOpenedCard(other.results.single);
+      await pumpEventQueue();
+      expect(await offeredCovers(), ['換過-甲.jpg', '換過-乙.jpg', '換過-丙.jpg']);
+      await tap('長歌');
+      expect(await offeredCovers(), [
+        'https://甲.test/0.jpg',
+        'https://乙.test/0.jpg',
+        'https://丙.test/0.jpg',
+      ]);
+    });
+
+    test('下一頁補來新圖時，不把已失效的封面列回候選', () async {
+      resultsFor = (site, page) => [result(site)..coverUrl = '$page-$site.jpg'];
+      await search.search('長歌');
+      await tap('長歌');
+      await search.loadMorePages();
+      await pumpEventQueue();
+      expect(await offeredCovers(), ['2-甲.jpg', '2-乙.jpg', '2-丙.jpg']);
+    });
+
+    test('換源重新向網站查詢，隱藏的書不列出也不抓目錄', () async {
+      final hidden = result('丙');
+      await HiddenBooks.current.hide(hidden);
+      final sites = _Sites()..fresh = [hidden, result('乙')];
+      final picker = BookDetailChangeSourceProvider(
+        Book(
+          bookUrl: 'https://甲.test/0',
+          name: '長歌',
+          author: '作者',
+          origin: 'https://甲.test',
+        ),
+        service: sites,
+        autoStart: false,
+      );
+      addTearDown(picker.dispose);
+      await picker.startSearch();
+      expect(picker.allResults.single.originName, '乙');
+      expect(sites.checked, {'https://乙.test'});
+    });
+
+    test('從書架重新找封面，隱藏項目不列出也不再寫回暫存', () async {
+      final hidden = result('丙')..coverUrl = '藏起來.jpg';
+      await HiddenBooks.current.hide(hidden);
+      for (final site in ['乙', '丙']) {
+        final source = (await db.bookSourceDao.getByUrl('https://$site.test'))!;
+        await db.bookSourceDao.upsert(
+          source..ruleSearch = SearchRule(coverUrl: 'img@src'),
+        );
+      }
+      final sites = _Sites()
+        ..fresh = [hidden, result('乙')..coverUrl = '可見.jpg'];
+      final picker = ChangeCoverProvider(service: sites);
+      addTearDown(picker.dispose);
+      await picker.init('長歌', '作者');
+      expect(picker.covers.skip(1).single.book.coverUrl, '可見.jpg');
+      expect(await stored(), ['乙:長歌']);
     });
 
     // 快取寫不進去時，換源與換封面照樣先列剛搜到的來源。

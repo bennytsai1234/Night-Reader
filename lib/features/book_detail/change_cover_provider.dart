@@ -10,6 +10,7 @@ import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/chinese/chinese_utils.dart';
 import 'package:night_reader/features/search/search_model.dart';
+import 'package:night_reader/features/search/hidden_books.dart';
 import 'package:night_reader/features/search/search_run.dart';
 import 'package:pool/pool.dart';
 import 'package:night_reader/core/di/injection.dart';
@@ -223,29 +224,26 @@ class ChangeCoverProvider extends ChangeNotifier {
   /// 把已經搜到的這本書的封面候選加進清單（資料庫的，加上搜尋頁手上還沒
   /// 存進去的），照書源順序；回傳有幾個，面板已經關了時不加。
   Future<int> _addStoredCovers(Set<String> names, String author) async {
-    final saved = await _searchBookDao.getEnabledWithCoverByNames(names);
-    final known = {for (final book in saved) (book.origin, book.bookUrl)};
-    final found = [
-      for (final book in SearchRun.foundNamed(names))
-        if ((book.coverUrl ?? '').isNotEmpty &&
-            known.add((book.origin, book.bookUrl)))
+    final candidates = SearchRun.candidates(
+      names,
+      await _searchBookDao.getEnabledWithCoverByNames(names),
+    );
+    final stored = [
+      for (final book in [...candidates.current, ...candidates.saved])
+        if ((book.coverUrl ?? '').isNotEmpty && _isCoverOf(book, names, author))
           book,
     ];
-    if (found.isNotEmpty) {
+    if (candidates.current.isNotEmpty) {
       final orders = {
         for (final source in await _sourceDao.getEnabled())
           source.bookSourceUrl: source.customOrder,
       };
-      found.removeWhere((book) => !orders.containsKey(book.origin));
+      stored.removeWhere((book) => !orders.containsKey(book.origin));
       mergeSort(
-        saved..addAll(found),
-        compare: (a, b) =>
-            (orders[a.origin] ?? 0).compareTo(orders[b.origin] ?? 0),
+        stored,
+        compare: (a, b) => orders[a.origin]!.compareTo(orders[b.origin]!),
       );
     }
-    final stored = saved
-        .where((book) => _isCoverOf(book, names, author))
-        .toList();
     if (_disposed) return 0;
     for (final book in stored) {
       if (!_covers.any((cover) => cover.book.coverUrl == book.coverUrl)) {
@@ -273,7 +271,11 @@ class ChangeCoverProvider extends ChangeNotifier {
       );
       if (!current()) return true;
 
-      final filtered = books.where((book) => _isCoverOf(book, names, author));
+      final filtered = books.where(
+        (book) =>
+            _isCoverOf(book, names, author) &&
+            !HiddenBooks.current.hides(book, query: name),
+      );
 
       for (final result in filtered) {
         if (!current()) break;
