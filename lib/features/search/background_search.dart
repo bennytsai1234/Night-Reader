@@ -3,8 +3,6 @@ import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 import 'package:night_reader/core/background_work/work_phase.dart';
-import 'package:night_reader/core/database/dao/book_source_dao.dart';
-import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
@@ -360,20 +358,7 @@ class BackgroundSearchRun extends RepairRun implements SearchRecorder {
   @override
   Future<bool> prepareResume() async {
     await search.mergeRestored();
-    if (search.sourceUrls.isEmpty) {
-      _resume = (remaining: null);
-    } else {
-      final done = {...search.searched.keys, ...search.failedNotes.keys};
-      final left = search.sourceUrls.toSet().difference(done);
-      _resume = (
-        remaining: [
-          for (final source in await getIt<BookSourceDao>().getEnabled())
-            if (source.isSearchEnabledByRuntime &&
-                left.contains(source.bookSourceUrl))
-              source,
-        ],
-      );
-    }
+    _resume = (remaining: await search.remainingSources());
     return true;
   }
 
