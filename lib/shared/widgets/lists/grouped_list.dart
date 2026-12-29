@@ -15,6 +15,7 @@ import '../glass/glass.dart';
 import '../skeleton/cover_reveal.dart';
 import '../skeleton/grouped_list_skeleton.dart';
 import '../skeleton/skeleton.dart';
+import '../text/steady_text_style.dart';
 import 'drag_reorder.dart';
 import 'grouped_section.dart';
 
@@ -103,8 +104,7 @@ class GroupedListView extends StatelessWidget {
         excluding: placeholder,
         // 頁面底層的 [Material] 換配色時把預設字樣漸變 0.2 秒；骨架量字讀
         // 預設字樣，不隔開的話整份清單每一幀重建。
-        child: DefaultTextStyle(
-          style: Theme.of(context).textTheme.bodyMedium!,
+        child: SteadyTextStyle(
           child: _GroupedEntrance(
             items: items,
             ready: ready,
