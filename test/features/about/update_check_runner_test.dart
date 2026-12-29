@@ -24,9 +24,13 @@ class _FakeService extends AppUpdateService {
 
   int checks = 0;
 
+  /// 設定時，查詢會停在這裡直到完成。
+  Completer<void>? gate;
+
   @override
   Future<UpdateInfo?> checkLatest({bool includeBeta = false}) async {
     checks++;
+    await gate?.future;
     return _info;
   }
 }
@@ -124,6 +128,20 @@ void main() {
     expect(find.text('發現新版 0.4.0'), findsNothing);
   });
 
+  testWidgets('還在查新版時已按過取消：不下載、不跳視窗', (tester) async {
+    final installer = _FakeInstaller();
+    service.gate = Completer<void>();
+
+    final run = await startAutomatic(tester, installer);
+    await preferences.remindLater();
+    service.gate!.complete();
+    await run.done;
+    await tester.pumpAndSettle();
+
+    expect(installer.downloaded, isEmpty);
+    expect(find.text('發現新版 0.4.0'), findsNothing);
+  });
+
   testWidgets('on an unmetered network the dialog opens ready to install', (
     tester,
   ) async {
@@ -189,6 +207,7 @@ void main() {
     now = now.add(const Duration(days: 6));
     await (await startAutomatic(tester, installer)).done;
     expect(find.text('發現新版 0.4.0'), findsNothing);
+    expect(service.checks, 1, reason: '不會跳視窗的這幾天，開 App 不必連線查');
 
     now = now.add(const Duration(days: 1));
     await startAutomatic(tester, installer);

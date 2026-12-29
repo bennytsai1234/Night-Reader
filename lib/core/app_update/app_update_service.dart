@@ -32,16 +32,8 @@ class AppUpdateService {
     if (current == null) return null;
     final releases = await _fetchSince(current);
 
-    final published = <(ReleaseVersion, Map<String, dynamic>)>[];
-    for (final data in releases) {
-      if (data is! Map<String, dynamic> || data['draft'] == true) continue;
-      final tagName = data['tag_name'];
-      final version = tagName is String
-          ? ReleaseVersion.tryParse(tagName)
-          : null;
-      if (version != null) published.add((version, data));
-    }
-    published.sort((a, b) => b.$1.compareTo(a.$1));
+    final published = _published(releases).toList()
+      ..sort((a, b) => b.$1.compareTo(a.$1));
 
     for (final (version, data) in published) {
       if (version.compareTo(current) <= 0) break;
@@ -63,30 +55,60 @@ class AppUpdateService {
   /// 一次讀一頁（GitHub 一頁最多 100 筆）、新的在前，讀到版本不大於 [current]
   /// 的正式版（目前版本所在的那一輪從那裡開始）或清單讀完為止：更新說明要用到
   /// 目前版本之後的每一版，以及這一輪已經收過的說明（[_notesSince]）。
+  ///
+  /// 每次開 App 都會查，多半沒有新版：先只要最新的 [_recentSize] 筆，讀到上面
+  /// 說的正式版、或裡面沒有更新的版本就夠了，不必每次抓一整頁。
   Future<List<dynamic>> _fetchSince(ReleaseVersion current) async {
+    final recent = await _fetch<List<dynamic>>(
+      '$_releasesUrl?per_page=$_recentSize&page=1',
+    );
+    if (recent.length < _recentSize ||
+        _reachesCycle(recent, current) ||
+        _upToDate(recent, current)) {
+      return recent;
+    }
     final releases = <dynamic>[];
     for (var page = 1; page <= maxPages; page++) {
       final batch = await _fetch<List<dynamic>>(
         '$_releasesUrl?per_page=$_pageSize&page=$page',
       );
       releases.addAll(batch);
-      if (batch.length < _pageSize) break;
-      final reachedCycle = batch.any((data) {
-        if (data is! Map<String, dynamic> || data['draft'] == true) {
-          return false;
-        }
-        final tagName = data['tag_name'];
-        final version = tagName is String
-            ? ReleaseVersion.tryParse(tagName)
-            : null;
-        return version != null &&
-            !_isBeta(version, data) &&
-            version.compareTo(current) <= 0;
-      });
-      if (reachedCycle) break;
+      if (batch.length < _pageSize || _reachesCycle(batch, current)) break;
     }
     return releases;
   }
+
+  /// [releases] 裡已公布、認得版號的版本。
+  static Iterable<(ReleaseVersion, Map<String, dynamic>)> _published(
+    List<dynamic> releases,
+  ) sync* {
+    for (final data in releases) {
+      if (data is! Map<String, dynamic> || data['draft'] == true) continue;
+      final tagName = data['tag_name'];
+      final version = tagName is String
+          ? ReleaseVersion.tryParse(tagName)
+          : null;
+      if (version != null) yield (version, data);
+    }
+  }
+
+  /// 讀到不大於 [current] 的正式版了。
+  static bool _reachesCycle(List<dynamic> releases, ReleaseVersion current) =>
+      _published(releases).any(
+        (release) =>
+            !_isBeta(release.$1, release.$2) &&
+            release.$1.compareTo(current) <= 0,
+      );
+
+  /// 最新的這幾筆裡看得到目前或更早的版本，而且沒有一版比它新。
+  static bool _upToDate(List<dynamic> releases, ReleaseVersion current) {
+    final versions = [for (final (version, _) in _published(releases)) version];
+    return versions.isNotEmpty &&
+        versions.every((version) => version.compareTo(current) <= 0);
+  }
+
+  /// 開 App 先讀的筆數：兩個正式版之間多半不到這麼多個測試版。
+  static const int _recentSize = 20;
 
   static const int _pageSize = 100;
 

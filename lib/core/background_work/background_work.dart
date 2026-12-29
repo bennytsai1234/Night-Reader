@@ -116,6 +116,11 @@ class BackgroundWork extends ChangeNotifier with WidgetsBindingObserver {
     requestPermission: () => AppPermissionService().requestNotification(),
   );
 
+  /// 通知上只有數字在變時，兩次更新至少隔多久。Android 一秒收太多次更新會
+  /// 直接丟掉後面的，連「正在暫停…」也可能不見；校驗與背景搜尋一秒可以做完
+  /// 好幾個書源，每個都送也只是讓系統一直重畫通知欄。
+  static const Duration progressInterval = Duration(seconds: 1);
+
   /// 進度條的總格數，和 `BackgroundWorkService.kt` 一致。
   static const int progressMax = 1000;
 
@@ -145,6 +150,11 @@ class BackgroundWork extends ChangeNotifier with WidgetsBindingObserver {
   /// 送給系統的順序：前一個送完才送下一個，收掉之後不會被晚到的更新叫回來。
   Future<void> _sending = Future<void>.value();
   int _notification = 0;
+
+  /// 剛更新過通知、還沒過 [progressInterval]；這段時間變的進度記在 [_held]，
+  /// 時間到只送最後的樣子。
+  Timer? _quiet;
+  bool _held = false;
 
   /// 系統拒絕或送不過去的錯誤：連續相同的只記一次。
   String? _lastError;
@@ -224,12 +234,39 @@ class BackgroundWork extends ChangeNotifier with WidgetsBindingObserver {
     return started.future;
   }
 
-  /// [job] 做到哪裡了：內容和上一次一樣（同一個千分位）時不送；前一次還沒
-  /// 送完時連續幾次變動只送最後一次。
+  /// [job] 做到哪裡了：內容和上一次一樣（同一個千分位）時不送。只有內文與
+  /// 進度變時照 [progressInterval] 送最後的樣子；標題或按鈕變了、正在暫停
+  /// 又按了結束，馬上送。
   void update(BackgroundJob job, BackgroundWorkStatus status) {
     if (!identical(_job, job) || _shown == null || status == _shown) return;
     _shown = status;
+    final sent = _sent;
+    if (_quiet != null &&
+        sent != null &&
+        sent.title == status.title &&
+        listEquals(sent.actions, status.actions) &&
+        (!status.settling || sent.text == status.text)) {
+      _held = true;
+      return;
+    }
     _show(job);
+  }
+
+  void _startQuiet() {
+    _quiet?.cancel();
+    _held = false;
+    _quiet = Timer(progressInterval, () {
+      _quiet = null;
+      final job = _job;
+      if (_held && job != null) _show(job);
+      _held = false;
+    });
+  }
+
+  void _stopQuiet() {
+    _quiet?.cancel();
+    _quiet = null;
+    _held = false;
   }
 
   /// [job] 結束了（做完、停下、出錯，或佔著還沒開始就不做了）：收掉通知，
@@ -255,6 +292,7 @@ class BackgroundWork extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _hide() {
+    _stopQuiet();
     _notification++;
     _send(() async {
       _sent = null;
@@ -282,6 +320,7 @@ class BackgroundWork extends ChangeNotifier with WidgetsBindingObserver {
       if (!identical(_job, job) || shown == null || shown == _sent) return;
       final first = _sent == null;
       _sent = shown;
+      _startQuiet();
       final started = await _platform!.show(shown);
       if (first && !started) {
         _log('show', 'the system did not start the service');
@@ -348,6 +387,7 @@ class BackgroundWork extends ChangeNotifier with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _stopQuiet();
     if (_terminated) WidgetsBinding.instance.removeObserver(this);
     _platform?.onAction = null;
     super.dispose();

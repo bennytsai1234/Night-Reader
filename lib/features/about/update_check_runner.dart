@@ -26,8 +26,9 @@ class UpdateCheckRunner {
   final AppUpdateInstaller _installer;
   final bool Function() _isAndroid;
 
-  /// 啟動時的背景檢查。非 Android、關閉自動檢查時直接 return；
-  /// 按過「取消」的冷卻期內也不跳視窗。
+  /// 啟動時的背景檢查。非 Android、關閉自動檢查，或還在按過「取消」的
+  /// 冷卻期內時不連線：查到新版也不會跳視窗。留下的安裝檔由開 App 的維護
+  /// 清（[AppUpdateInstaller.clearDownloads]）。
   ///
   /// 不計流量的網路下會先在背景下載好 APK，視窗直接停在可安裝的狀態；
   /// 背景下載失敗就照原本流程跳視窗，讓使用者手動下載。
@@ -36,6 +37,7 @@ class UpdateCheckRunner {
   Future<void> runAutomatic(BuildContext? Function() contextProvider) async {
     if (!_isAndroid()) return;
     if (!await _preferences.autoCheck()) return;
+    if (!await _shouldPrompt()) return;
     final UpdateInfo? info;
     try {
       info = await _check();
@@ -52,6 +54,7 @@ class UpdateCheckRunner {
       await _clearDownloads();
       return;
     }
+    // 查的時候使用者可能已從手動檢查的視窗按了取消：不再下載。
     if (!await _shouldPrompt()) return;
     final apk = await _downloadInBackground(info);
     // 到視窗關掉之前，這份 APK 不能被其他清理（例如手動檢查得到已是最新版）刪掉。
