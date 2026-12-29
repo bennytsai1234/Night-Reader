@@ -23,6 +23,7 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/core/models/book/book_reading_state.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
+import 'package:night_reader/core/models/book/toc_volumes.dart';
 import 'package:night_reader/core/backup/export_book_service.dart';
 import 'package:night_reader/shared/layout/readable_width.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
@@ -76,6 +77,18 @@ String exportResultNotice(BookExportResult result) => switch (result) {
   BookExportResult(missingChapters: 0) => '已建立匯出檔案',
   BookExportResult(:final missingChapters) => '已建立匯出檔案，缺 $missingChapters 章',
 };
+
+/// 目錄一列的樣子；沒變就沿用原來那個元件。
+typedef _TocSliceLook = ({
+  BookChapter chapter,
+  String title,
+  bool locked,
+  TocVolumes volumes,
+  int volume,
+  bool first,
+  bool last,
+  (int, int)? place,
+});
 
 class BookDetailPage extends StatefulWidget {
   final Book? book;
@@ -751,6 +764,8 @@ class _BookDetailPageState extends State<BookDetailPage>
           );
         }
         final chapters = provider.filteredChapters;
+        _oldTocSlices = _tocSlices;
+        _tocSlices = {};
         return SliverFadeIn(
           key: const ValueKey('toc'),
           sliver: super_list.SuperSliverList(
@@ -759,6 +774,9 @@ class _BookDetailPageState extends State<BookDetailPage>
             delegate: SliverChildBuilderDelegate(
               (ctx, i) => _tocSlice(ctx, provider, i),
               childCount: chapters.length,
+              // 換了位置的列照章節找回來（[_tocSlices]）。
+              findChildIndexCallback: (key) =>
+                  provider.displayRowOf((key as ValueKey<int>).value),
             ),
           ),
         );
@@ -766,19 +784,54 @@ class _BookDetailPageState extends State<BookDetailPage>
     );
   }
 
-  /// 目錄的第 [row] 列。短卷開始收起時列數與順序都沒變，卷名和卷內各章
-  /// 也要接上動作。只看這一列的變化，逐幀的高度和圓角交給 [RowMotion]。
+  /// 目錄這次建出來的列與上次的，照章節的位置記。分卷展開、收完時底下的列只是
+  /// 換了位置，樣子沒變的沿用原來那一個：清單整列搬過去，不重建（ADR 0037）。
+  Map<int, (_TocSliceLook, Widget)> _tocSlices = {};
+  Map<int, (_TocSliceLook, Widget)> _oldTocSlices = {};
+
+  /// 目錄的第 [row] 列。
   Widget _tocSlice(BuildContext context, BookDetailProvider provider, int row) {
     final count = provider.filteredChapters.length;
-    final chapter = provider.filteredChapters[row];
     final position = provider.displayPositionAt(row);
     final volume = provider.groupsVolumes
         ? provider.tocVolumes.volumeAt(position)
         : -1;
+    final look = (
+      chapter: provider.filteredChapters[row],
+      // 章節會就地改章名、改成買過，同一個物件也要看。
+      title: provider.tocTitleAt(row),
+      locked: provider.filteredChapters[row].isLocked,
+      volumes: provider.tocVolumes,
+      volume: volume,
+      first: row == 0,
+      last: row == count - 1,
+      // 正在動的那一段接圓角要看在第幾列。
+      place: provider.movingRowsOf(volume) == null ? null : (row, count),
+    );
+    final kept = _tocSlices[position] ?? _oldTocSlices[position];
+    final slice = kept != null && kept.$1 == look
+        ? kept.$2
+        : _drawTocSlice(context, provider, look, position);
+    _tocSlices[position] = (look, slice);
+    return slice;
+  }
+
+  /// 短卷開始收起時列數與順序都沒變，卷名和卷內各章也要接上動作。只看這一列的
+  /// 變化，逐幀的高度和圓角交給 [RowMotion]。這一列會跟著章節換位置，在第幾列
+  /// 畫的時候才問。
+  Widget _drawTocSlice(
+    BuildContext context,
+    BookDetailProvider provider,
+    _TocSliceLook look,
+    int position,
+  ) {
+    final chapter = look.chapter;
+    final volume = look.volume;
     return Selector<
       BookDetailProvider,
       ({bool current, String? hidden, bool collapsed, int? moving})
     >(
+      key: ValueKey(position),
       selector: (_, p) => (
         current: p.book.chapterIndex == chapter.index,
         hidden: p.hiddenTocTitle(position),
@@ -786,6 +839,9 @@ class _BookDetailPageState extends State<BookDetailPage>
         moving: p.movingRowsOf(volume),
       ),
       builder: (ctx, shape, _) {
+        final row = provider.displayRowOf(position);
+        if (row == null) return const SizedBox.shrink();
+        final count = provider.filteredChapters.length;
         final head = chapter.isVolume ? null : shape.moving;
         final below = chapter.isVolume ? shape.moving : null;
         final index = position - volume - 1;
@@ -795,8 +851,8 @@ class _BookDetailPageState extends State<BookDetailPage>
           head: head,
           rounded: head != null && row - index + head >= count,
           child: GroupedSliceItem(
-            index: row,
-            count: count,
+            index: look.first ? 0 : 1,
+            count: (look.first ? 0 : 1) + (look.last ? 1 : 2),
             tail: below != null && row + below == count - 1
                 ? _volumeMotion.tailOf(position)
                 : null,

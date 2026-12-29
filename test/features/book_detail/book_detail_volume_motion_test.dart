@@ -226,6 +226,40 @@ void main() {
     });
   }
 
+  testWidgets('展開或收完一卷時，底下沒變的章節整列搬過去，不重建', (tester) async {
+    await open(tester, [2, 20, 3], height: 3000, current: 2);
+    final rebuilt = <String>[];
+    var built = <Element>{};
+    addTearDown(() => debugOnRebuildDirtyWidget = null);
+    Future<void> toggle(String title) async {
+      rebuilt.clear();
+      built = tester.allElements.toSet();
+      debugOnRebuildDirtyWidget = (element, _) {
+        final widget = element.widget;
+        if (!built.add(element) && widget is BookTocChapterRow) {
+          rebuilt.add(widget.title);
+        }
+      };
+      await tester.tap(find.text(title));
+      await tester.pumpAndSettle();
+      debugOnRebuildDirtyWidget = null;
+    }
+
+    final below = tester.element(find.text('3之2'));
+    await toggle('第1卷');
+    expect(find.text('1之2'), findsOneWidget);
+    expect(rebuilt, isEmpty);
+    await toggle('第1卷');
+    expect(find.text('1之2'), findsNothing);
+    expect(rebuilt.where((title) => title.startsWith('3')), isEmpty);
+    expect(tester.element(find.text('3之2')), same(below));
+    // 搬過位置之後照樣點得到自己、反應自己的變化。
+    await toggle('第3卷');
+    expect(find.text('3之2'), findsNothing);
+    await toggle('第3卷');
+    expect(find.text('3之2').hitTestable(), findsOneWidget);
+  });
+
   testWidgets('展開一千五百章的卷：標題不動、下一卷往下讓，只建畫面附近的列', (tester) async {
     await open(tester, [1500, 1500, 3]);
     final title = top(tester, '第1卷');
