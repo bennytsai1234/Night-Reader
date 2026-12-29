@@ -1,21 +1,38 @@
+import 'dart:async';
+import 'dart:math';
+
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 
-/// 記下 [_Queries.seen] 期間跑過的查詢與參數。
+/// 記下跑過的查詢與參數，還有每次最多查回幾列。
 class _Queries extends QueryInterceptor {
   final seen = <(String, List<Object?>)>[];
+  int mostRows = 0;
+
+  /// 查完一批的長度、還沒取正文時做一次。查詢在交易裡的話，寫資料庫的要等
+  /// 那筆交易做完，不在這裡等它。
+  Future<void> Function()? afterLengths;
+  Future<void>? work;
 
   @override
   Future<List<Map<String, Object?>>> runSelect(
     QueryExecutor executor,
     String statement,
     List<Object?> args,
-  ) {
+  ) async {
     seen.add((statement, args));
-    return executor.runSelect(statement, args);
+    final rows = await executor.runSelect(statement, args);
+    mostRows = max(mostRows, rows.length);
+    final then = afterLengths;
+    if (then != null && statement.contains('octet_length(content) AS bytes')) {
+      afterLengths = null;
+      final running = work = Zone.root.run(then);
+      if (executor is! TransactionExecutor) await running;
+    }
+    return rows;
   }
 }
 
@@ -24,9 +41,10 @@ class _Queries extends QueryInterceptor {
 void main() {
   late AppDatabase db;
   late ReaderChapterContentDao dao;
-  final queries = _Queries();
+  late _Queries queries;
 
   setUp(() {
+    queries = _Queries();
     db = AppDatabase.forTesting(NativeDatabase.memory().interceptWith(queries));
     dao = db.readerChapterContentDao;
   });
@@ -85,7 +103,7 @@ void main() {
     final mode = single ? '單本' : '整個書架';
 
     test('$mode：途中把還沒讀到、已讀過的同一章刪掉再存回，每章剛好一次', () async {
-      // 單本一頁 2048 章、整個書架一頁 256 章，都跨過好幾頁。
+      // 一頁 256 章，跨過好幾頁。
       const count = 2300;
       await fill(count);
       final chapters = await read(
@@ -99,6 +117,57 @@ void main() {
       );
       expect(chapters, hasLength(count));
       expect(chapters.toSet(), {for (var i = 1; i <= count; i++) i});
+    });
+
+    test('$mode：途中後面的章重新下載變長、又多了新章：新章也帶，一批不超量', () async {
+      const count = 512;
+      const limit = 4 << 20;
+      await fill(count);
+      final chapters = <int>[];
+      var first = true;
+      await for (final batch in dao.readyBatches({
+        'a': 's',
+        if (!single) 'b': 's',
+      }, batchBytes: limit)) {
+        chapters.addAll(batch.map((entry) => entry.chapterIndex));
+        final bytes = batch.fold(0, (sum, e) => sum + e.content!.length);
+        expect(bytes, lessThanOrEqualTo(limit));
+        if (!first) continue;
+        first = false;
+        final read = chapters.toSet();
+        await db.transaction(() async {
+          for (var i = 1; i <= count; i++) {
+            if (!read.contains(i)) await put(i, value: 'x' * 65536);
+          }
+          await put(count + 1);
+        });
+      }
+      expect(chapters, [for (var i = 1; i <= count + 1; i++) i]);
+      expect(queries.mostRows, lessThanOrEqualTo(256));
+    });
+
+    test('$mode：看完長度、還沒取正文時章節變長，這批仍照新的長度分', () async {
+      const limit = 100;
+      for (var i = 1; i <= 5; i++) {
+        await put(i);
+      }
+      queries.afterLengths = () => db.transaction(() async {
+        for (var i = 1; i <= 5; i++) {
+          await put(i, value: 'x' * 60);
+        }
+      });
+      final chapters = <int>[];
+      await for (final batch in dao.readyBatches({
+        'a': 's',
+        if (!single) 'b': 's',
+      }, batchBytes: limit)) {
+        chapters.addAll(batch.map((entry) => entry.chapterIndex));
+        final bytes = batch.fold(0, (sum, e) => sum + e.content!.length);
+        expect(bytes, lessThanOrEqualTo(limit));
+        await queries.work;
+      }
+      expect(chapters, [1, 2, 3, 4, 5]);
+      expect((await dao.getEntry(contentKey: key(1)))?.content, 'x' * 60);
     });
 
     test('$mode：途中刪掉的、變成下載失敗的不帶，換上來的別章不頂替', () async {

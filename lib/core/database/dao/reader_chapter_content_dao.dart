@@ -91,88 +91,90 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
     return rows.map(_entryOf).toList();
   }
 
-  /// 備份與分享只讀書架上同一書源的離線正文。先讀長度再分批取文，不把整個
-  /// 書架的正文一起搬出資料庫。用鍵往後翻，不受中途移出其他書影響：同一章
-  /// 途中刪掉又存回來，還是同一個鍵，不會漏掉也不會多一份。
+  /// 備份與分享只讀書架上同一書源的離線正文，分批交出，不把整個書架的正文
+  /// 一起搬出資料庫。一批最多 [batchBytes]（一章就超過的自成一批）。
   ///
-  /// 欄位前的 `+` 是不讓 SQLite 拿那一欄挑索引。剛還原、還沒重開 App 時資料庫
-  /// 沒有統計，會挑只分下載狀態的那個，每一批都重掃整張表。
+  /// 用鍵往後翻，不受中途移出其他書影響：同一章途中刪掉又存回來，還是同一個
+  /// 鍵，不會漏掉也不會多一份。
   Stream<List<ReaderChapterContentEntry>> readyBatches(
     Map<String, String> shelfOrigins, {
     required int batchBytes,
     void Function(int bytes)? checkEntrySize,
   }) async* {
     if (shelfOrigins.isEmpty) return;
-    // 書架分享按書輸出，直接用這本書的索引，避免每本都重掃整個書架。
-    final book = shelfOrigins.length == 1 ? shelfOrigins.entries.single : null;
-    // 單本的索引不照鍵排，每翻一頁都要把這本查一遍，一頁就多拿一些；只有
-    // 長度，不是正文。
-    final page = book == null ? _readyBatch : 2048;
-    final key = book == null ? 'contentKey' : '+contentKey';
     String? after;
-    while (true) {
-      final sizes = await customSelect(
-        '''
-        SELECT contentKey, bookUrl, origin, octet_length(content) AS bytes
-        FROM reader_chapter_contents
-        WHERE ${book == null ? '+status = ?' : 'status = ? AND bookUrl = ? AND origin = ?'}
-          ${after == null ? '' : 'AND $key > ?'}
-        ORDER BY $key LIMIT $page
-        ''',
-        variables: [
-          Variable.withInt(ReaderChapterContentStatus.ready.code),
-          if (book != null) ...[
-            Variable.withString(book.key),
-            Variable.withString(book.value),
-          ],
-          if (after != null) Variable.withString(after),
-        ],
-        readsFrom: {readerChapterContents},
-      ).get();
-      if (sizes.isEmpty) return;
-      after = sizes.last.read<String>('contentKey');
-      final keys = <String>[];
-      var bytes = 0;
-      for (final row in sizes) {
-        if (shelfOrigins[row.read<String>('bookUrl')] !=
-            row.read<String>('origin')) {
-          continue;
-        }
-        final size = row.readNullable<int>('bytes') ?? 0;
-        if (keys.isNotEmpty &&
-            (bytes + size > batchBytes || keys.length == _readyBatch)) {
-          yield await _readyEntries(keys, shelfOrigins);
-          keys.clear();
-          bytes = 0;
-        }
-        checkEntrySize?.call(size);
-        keys.add(row.read<String>('contentKey'));
-        bytes += size;
-      }
-      if (keys.isNotEmpty) yield await _readyEntries(keys, shelfOrigins);
-      if (sizes.length < page) return;
-    }
+    do {
+      // 讀完這一批就放開資料庫，再交出去壓縮、寫檔。
+      final batch = await transaction(
+        () => _readyBatch(shelfOrigins, after, batchBytes, checkEntrySize),
+      );
+      if (batch.entries.isNotEmpty) yield batch.entries;
+      after = batch.next;
+    } while (after != null);
   }
 
-  /// [readyBatches] 一次最多交出這麼多章，免得在主執行緒一口氣轉太多。
-  static const int _readyBatch = 256;
-
-  Future<List<ReaderChapterContentEntry>> _readyEntries(
-    List<String> keys,
+  /// 鍵在 [after] 之後的一批；[next] 是下一批從哪個鍵之後接著讀，讀完了是
+  /// null。先看長度再決定這批到哪一章，兩步要在同一筆交易裡：中間有章節重新
+  /// 下載而變長時，才不會照舊的長度一次讀進好幾批的量。
+  Future<({List<ReaderChapterContentEntry> entries, String? next})> _readyBatch(
     Map<String, String> shelfOrigins,
+    String? after,
+    int batchBytes,
+    void Function(int bytes)? checkEntrySize,
   ) async {
-    final rows =
-        await (select(readerChapterContents)..where(
-              (t) =>
-                  t.contentKey.isIn(keys) &
-                  const CustomExpression<int>('+status')
-                      .equals(ReaderChapterContentStatus.ready.code),
-            ))
-            .get();
-    return [
-      for (final row in rows)
-        if (shelfOrigins[row.bookUrl] == row.origin) _entryOf(row),
-    ];
+    // 一次最多這麼多章，免得在主執行緒一口氣轉太多。
+    const page = 256;
+    // 書架分享按書輸出，直接用這本書的索引，避免每本都重掃整個書架。
+    //
+    // 欄位前的 `+` 是不讓 SQLite 拿那一欄挑索引。剛還原、還沒重開 App 時資料庫
+    // 沒有統計，整個書架會挑只分下載狀態的那個，每一批都重掃整張表；單本會
+    // 照鍵翻完整個書庫找這一本。
+    final book = shelfOrigins.length == 1 ? shelfOrigins.entries.single : null;
+    final key = book == null ? 'contentKey' : '+contentKey';
+    final sizes = await customSelect(
+      '''
+      SELECT contentKey, bookUrl, origin, octet_length(content) AS bytes
+      FROM reader_chapter_contents
+      WHERE ${book == null ? '+status = ?' : 'status = ? AND bookUrl = ? AND origin = ?'}
+        ${after == null ? '' : 'AND $key > ?'}
+      ORDER BY $key LIMIT $page
+      ''',
+      variables: [
+        Variable.withInt(ReaderChapterContentStatus.ready.code),
+        if (book != null) ...[
+          Variable.withString(book.key),
+          Variable.withString(book.value),
+        ],
+        if (after != null) Variable.withString(after),
+      ],
+      readsFrom: {readerChapterContents},
+    ).get();
+    final keys = <String>[];
+    var bytes = 0;
+    var next = sizes.length < page
+        ? null
+        : sizes.last.read<String>('contentKey');
+    var last = after;
+    for (final row in sizes) {
+      final contentKey = row.read<String>('contentKey');
+      if (shelfOrigins[row.read<String>('bookUrl')] ==
+          row.read<String>('origin')) {
+        final size = row.readNullable<int>('bytes') ?? 0;
+        if (keys.isNotEmpty && bytes + size > batchBytes) {
+          next = last;
+          break;
+        }
+        checkEntrySize?.call(size);
+        keys.add(contentKey);
+        bytes += size;
+      }
+      last = contentKey;
+    }
+    if (keys.isEmpty) return (entries: const [], next: next);
+    final rows = await (select(
+      readerChapterContents,
+    )..where((t) => t.contentKey.isIn(keys))).get();
+    return (entries: rows.map(_entryOf).toList(), next: next);
   }
 
   Future<void> upsertEntry(ReaderChapterContentEntry entry) {
