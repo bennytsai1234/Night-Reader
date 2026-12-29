@@ -461,18 +461,36 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('按下後往上滑開再放手，不換分頁，膠囊回原位', (tester) async {
+  for (final (name, frames) in [('馬上', 4), ('停一下才', 30)]) {
+    testWidgets('按下後往上滑開，$name放手，不換分頁，膠囊回原位', (tester) async {
+      await pump(tester);
+      final rest = lens(tester);
+      final at = tab(tester, '三');
+      final finger = await tester.startGesture(at);
+      await step(tester);
+      await finger.moveTo(at + const Offset(0, -80));
+      await steps(tester, frames);
+      expect(page(tester), 0);
+      await finger.up();
+      await tester.pumpAndSettle();
+      expect(selected(tester), 0);
+      expect(lens(tester), rest);
+    });
+  }
+
+  testWidgets('往上滑開後再橫移，仍然拖著切換', (tester) async {
     await pump(tester);
-    final rest = lens(tester);
-    final at = tab(tester, '三');
-    final finger = await tester.startGesture(at);
-    await step(tester);
-    await finger.moveTo(at + const Offset(0, -80));
-    await steps(tester, 4);
-    await finger.up();
+    final (first, middle) = (tab(tester, '一'), tab(tester, '二'));
+    const up = Offset(0, -80);
+    final finger = await tester.startGesture(first);
+    await finger.moveTo(first + up);
+    await steps(tester, 30);
+    await glide(tester, finger, first + up, middle + up, frames: 20);
+    await steps(tester, 20);
+    expect(page(tester), closeTo(1, 1e-6));
+    await finger.up(timeStamp: _frame * seen.length);
     await tester.pumpAndSettle();
-    expect(selected(tester), 0);
-    expect(lens(tester), rest);
+    expect(selected(tester), 1);
   });
 
   testWidgets('只認第一根手指；拖著時頁面不接別根手指', (tester) async {

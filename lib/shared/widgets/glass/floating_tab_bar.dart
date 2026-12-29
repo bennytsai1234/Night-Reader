@@ -391,7 +391,11 @@ class _FloatingTabBarState extends State<FloatingTabBar>
     if (touch == null) return;
     final offset = event.position - touch.start;
     touch.moved = _mirrored ? -offset.dx : offset.dx;
-    if (offset.distance > touch.slop) touch.strayed = true;
+    if (offset.distance > touch.slop) {
+      touch.strayed = true;
+      // 往上滑開是反悔，停久了也不算按住；之後橫移仍可以拖著切換。
+      _hold?.cancel();
+    }
     final wanted = touch.index + touch.moved / _lens.extent;
     final last = widget.items.length - 1.0;
     final at = wanted.clamp(0.0, last);
