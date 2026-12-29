@@ -146,7 +146,7 @@ void main() {
     }
   });
 
-  testWidgets('打字放不下時膠囊收成只剩圖示、讓出位置；字短了或收起鍵盤就回來', (tester) async {
+  testWidgets('打字放不下時膠囊收成只剩圖示、讓出位置；收起鍵盤也不擠掉字，清空才回來', (tester) async {
     await pumpSearch(tester);
     final full = capsuleRect(tester);
     expect(find.text('小說').hitTestable(), findsOneWidget);
@@ -180,7 +180,99 @@ void main() {
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(tester.testTextInput.hasAnyClients, isFalse);
+    expect(capsuleRect(tester).width, GlassCapsule.height);
+    await tester.tap(find.byTooltip('清除'));
+    await tester.pumpAndSettle();
     expect(capsuleRect(tester), full);
+    expect(find.text('小說').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('送出搜尋後照字放不放得下：長書名讓出位置，短書名照樣寫類別', (tester) async {
+    for (final width in [360.0, 393.0]) {
+      final reason = '寬 $width';
+      await pumpSearch(tester, width: width);
+      final full = capsuleRect(tester);
+      Future<void> submit(String text) async {
+        await tester.enterText(find.byType(TextField), text);
+        await tester.testTextInput.receiveAction(TextInputAction.search);
+        await tester.pumpAndSettle();
+        expect(tester.testTextInput.hasAnyClients, isFalse, reason: reason);
+      }
+
+      await submit('夜雨');
+      expect(capsuleRect(tester), full, reason: reason);
+      expect(find.text('小說').hitTestable(), findsOneWidget, reason: reason);
+      final before = typingRoom(tester);
+
+      await submit('長安十二時辰之外的故事');
+      expect(capsuleRect(tester).width, GlassCapsule.height, reason: reason);
+      expect(find.text('小說'), findsNothing, reason: reason);
+      expect(
+        typingRoom(tester) - before,
+        closeTo(full.width - GlassCapsule.height, 0.01),
+        reason: '$reason：收起來的寬度全讓給字',
+      );
+      expect(typingRoom(tester), greaterThan(15 * 6), reason: reason);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    }
+  });
+
+  testWidgets('組字時字數忽長忽短，膠囊收起後不跟著伸縮；離開輸入且放得下、或清空才展開', (tester) async {
+    await pumpSearch(tester, width: 360);
+    final full = capsuleRect(tester);
+    await tester.showKeyboard(find.byType(TextField));
+    Future<void> compose(String done, String typing) async {
+      final text = '$done$typing';
+      tester.testTextInput.updateEditingValue(
+        TextEditingValue(
+          text: text,
+          selection: TextSelection.collapsed(offset: text.length),
+          composing: typing.isEmpty
+              ? TextRange.empty
+              : TextRange(start: done.length, end: text.length),
+        ),
+      );
+      await tester.pump();
+    }
+
+    await compose('長安十二', 'ㄕˊ');
+    await tester.pumpAndSettle();
+    expect(capsuleRect(tester).width, GlassCapsule.height);
+    for (final (done, typing) in [
+      ('長安', ''),
+      ('長安', 'ㄕˊ'),
+      ('長安時', ''),
+      ('長', ''),
+      ('長', 'ㄢ'),
+      ('長安十二', 'ㄔㄣˊ'),
+      ('長安', ''),
+    ]) {
+      await compose(done, typing);
+      for (var i = 0; i < 4; i++) {
+        expect(
+          capsuleRect(tester).width,
+          GlassCapsule.height,
+          reason: '$done｜$typing',
+        );
+        await tester.pump(AppMotion.fade ~/ 3);
+      }
+    }
+
+    // 「長安」放得下：離開輸入就展開。
+    FocusManager.instance.primaryFocus!.unfocus();
+    await tester.pumpAndSettle();
+    expect(capsuleRect(tester), full);
+
+    // 收起後在輸入中清空，也展開。
+    await tester.showKeyboard(find.byType(TextField));
+    await compose('長安十二時辰', '');
+    await tester.pumpAndSettle();
+    expect(capsuleRect(tester).width, GlassCapsule.height);
+    await compose('', '');
+    await tester.pumpAndSettle();
+    expect(capsuleRect(tester), full);
+    expect(find.text('小說').hitTestable(), findsOneWidget);
   });
 
   testWidgets('選單由上而下是三個類別、搜尋範圍、精準搜尋；選了照舊生效，有篩選時膠囊換選中色', (tester) async {

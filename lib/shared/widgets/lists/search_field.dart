@@ -133,12 +133,8 @@ class SearchField extends StatelessWidget {
   static const double _capsuleInset =
       (AppGlass.buttonSize - GlassCapsule.height) / 2;
 
-  /// 沒在打字時，字的位置至少留幾個字寬才放完整的膠囊。
-  static const double _minChars = 4;
-
-  /// 膠囊要不要收成只剩圖示：提示字換成短的還放不下、正在打的字放不下，或框太窄只
-  /// 看得到兩三個字時。照完整的膠囊算，不會收起、放開來回跳。
-  bool _capsuleCompact(BuildContext context, TextStyle style, double width) {
+  /// 旁邊放完整的膠囊時，框裡的字（還沒打字時是短的提示字）放不放得下。
+  bool _fitsBesideCapsule(BuildContext context, TextStyle style, double width) {
     final text = controller.text;
     final room =
         width -
@@ -148,13 +144,10 @@ class SearchField extends StatelessWidget {
         (text.isEmpty && onStop == null ? 0 : _actionWidth) -
         capsule!.widthOf(context) -
         _capsuleInset;
-    if (text.isEmpty) {
-      final hint = _hintOf(context, shortHintText ?? hintText);
-      return _widthOf(context, hint, style) > room;
-    }
-    final em = MediaQuery.textScalerOf(context).scale(style.fontSize!);
-    return (focusNode!.hasFocus || room < em * _minChars) &&
-        _widthOf(context, text, style) > room;
+    final shown = text.isEmpty
+        ? _hintOf(context, shortHintText ?? hintText)
+        : text;
+    return _widthOf(context, shown, style) <= room;
   }
 
   @override
@@ -304,16 +297,10 @@ class SearchField extends StatelessWidget {
                   ),
                   minSize: const Size(0, AppGlass.buttonSize),
                   child: TextFieldTapRegion(
-                    child: ListenableBuilder(
-                      listenable: Listenable.merge([controller, focusNode]),
-                      builder: (context, _) => trailing.builder(
-                        context,
-                        compact: _capsuleCompact(
-                          context,
-                          textStyle,
-                          box.maxWidth,
-                        ),
-                      ),
+                    child: _CapsuleSlot(
+                      field: this,
+                      textStyle: textStyle,
+                      width: box.maxWidth,
                     ),
                   ),
                 ),
@@ -340,6 +327,44 @@ class SearchField extends StatelessWidget {
                 child: row,
               ),
       ),
+    );
+  }
+}
+
+/// 小膠囊那一格，記得膠囊現在是不是收成圖示：打的字比類別重要，放不下就收，
+/// 送出後也一樣。收起後在輸入中一直維持圖示，組字時字數忽長忽短不會跟著伸縮；
+/// 清空，或離開輸入而且整串放得下時才展開。
+class _CapsuleSlot extends StatefulWidget {
+  const _CapsuleSlot({
+    required this.field,
+    required this.textStyle,
+    required this.width,
+  });
+
+  final SearchField field;
+  final TextStyle textStyle;
+  final double width;
+
+  @override
+  State<_CapsuleSlot> createState() => _CapsuleSlotState();
+}
+
+class _CapsuleSlotState extends State<_CapsuleSlot> {
+  bool _compact = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final field = widget.field;
+    return ListenableBuilder(
+      listenable: Listenable.merge([field.controller, field.focusNode]),
+      builder: (context, _) {
+        final typing =
+            field.focusNode!.hasFocus && field.controller.text.isNotEmpty;
+        _compact =
+            (_compact && typing) ||
+            !field._fitsBesideCapsule(context, widget.textStyle, widget.width);
+        return field.capsule!.builder(context, compact: _compact);
+      },
     );
   }
 }
