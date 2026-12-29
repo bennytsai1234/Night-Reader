@@ -1,5 +1,10 @@
+import 'dart:math' as math;
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+
+import '../../theme/app_tokens.dart';
 
 import '../skeleton/skeleton_text.dart';
 import 'ui_text.dart';
@@ -13,6 +18,7 @@ import 'ui_text.dart';
 /// 文字已經拖到邊上、還往邊外拖時，手勢讓給外層（列的滑動動作、換頁）；
 /// 手勢途中才拖到邊上時，剩下的位移接著拖外層的分頁，放開後停到整頁。
 /// 外層分頁已經在該方向的邊界時，手勢留在字上，同一次手勢反向可以拉回。
+/// 可拖的那一行在還有字的那一側淡出一小段（[_EdgeFadeMask]），拖到底就不淡。
 /// 骨架照同一套排法畫（[dragOverflowCut]、[dragOverflowTailSpan]）。
 class DragOverflowText extends StatelessWidget {
   const DragOverflowText({
@@ -457,16 +463,116 @@ class _DragLineState extends State<_DragLine> {
                 ..onCancel = _cancel,
             ),
       },
-      child: SingleChildScrollView(
+      child: _EdgeFadeMask(
         controller: _controller,
-        scrollDirection: Axis.horizontal,
-        physics: const NeverScrollableScrollPhysics(),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minWidth: widget.width),
-          child: widget.child,
+        child: SingleChildScrollView(
+          controller: _controller,
+          scrollDirection: Axis.horizontal,
+          physics: const NeverScrollableScrollPhysics(),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minWidth: widget.width),
+            child: widget.child,
+          ),
         ),
       ),
     );
+  }
+}
+
+/// 可拖的那一行，還有字的那一側淡出 [_width] 寬，看得出後面還有。離底不到
+/// 這麼寬時照剩下的寬度淡，拖到底剛好淡完，不會跳一下。
+///
+/// 淡的是字本身，不疊底色：同一行字會放在卡片、玻璃、封面與按下的高亮上。
+/// 排出來放得下時不開圖層。
+class _EdgeFadeMask extends SingleChildRenderObjectWidget {
+  const _EdgeFadeMask({required this.controller, required super.child});
+
+  final ScrollController controller;
+
+  @override
+  _RenderEdgeFadeMask createRenderObject(BuildContext context) =>
+      _RenderEdgeFadeMask(controller);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderEdgeFadeMask renderObject,
+  ) => renderObject.controller = controller;
+}
+
+class _RenderEdgeFadeMask extends RenderProxyBox {
+  _RenderEdgeFadeMask(this._controller);
+
+  /// 和其他淡出（頁首、分頁列）同一段。
+  static const double _width = AppGlass.headerFadeHeight;
+
+  ScrollController _controller;
+  set controller(ScrollController value) {
+    if (identical(value, _controller)) return;
+    if (attached) {
+      _controller.removeListener(markNeedsPaint);
+      value.addListener(markNeedsPaint);
+    }
+    _controller = value;
+    markNeedsLayout();
+  }
+
+  bool _overflows = false;
+
+  @override
+  bool get alwaysNeedsCompositing => _overflows;
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _controller.addListener(markNeedsPaint);
+  }
+
+  @override
+  void detach() {
+    _controller.removeListener(markNeedsPaint);
+    super.detach();
+  }
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    // 裡面的捲動排完才知道放不放得下。
+    final overflows = _controller.position.maxScrollExtent > 0;
+    if (overflows == _overflows) return;
+    _overflows = overflows;
+    markNeedsCompositingBitsUpdate();
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (!_overflows) {
+      layer = null;
+      super.paint(context, offset);
+      return;
+    }
+    final position = _controller.position;
+    final widest = math.min(_width, size.width / 2);
+    final before = math.min(widest, position.extentBefore);
+    final after = math.min(widest, position.extentAfter);
+    // 由右往左排時，捲動的起點在右邊。
+    final fromLeft = position.axisDirection == AxisDirection.right;
+    const solid = Color(0xFF000000);
+    const clear = Color(0x00000000);
+    // 靠邊的那一格照還剩多少字淡：剩得少時不會淡到全透明。
+    Color edge(double fade) => Color.lerp(solid, clear, fade / widest)!;
+    final (left, right) = fromLeft ? (before, after) : (after, before);
+    final mask = layer is ShaderMaskLayer
+        ? layer! as ShaderMaskLayer
+        : ShaderMaskLayer();
+    layer = mask
+      ..shader = LinearGradient(
+        colors: [edge(left), solid, solid, edge(right)],
+        stops: [0, left / size.width, 1 - right / size.width, 1],
+      ).createShader(Offset.zero & size)
+      ..maskRect = offset & size
+      ..blendMode = BlendMode.dstIn;
+    context.pushLayer(mask, super.paint, offset);
   }
 }
 

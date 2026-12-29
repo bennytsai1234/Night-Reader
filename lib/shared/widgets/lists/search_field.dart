@@ -174,38 +174,41 @@ class SearchField extends StatelessWidget {
                 box.maxWidth,
               );
               final line = AppTextStyles.lineHeightOf(context, textStyle);
-              return TextField(
-                controller: controller,
-                focusNode: focusNode,
-                enabled: enabled,
-                onTapOutside: (_) =>
-                    FocusManager.instance.primaryFocus?.unfocus(),
-                textInputAction: textInputAction,
-                onChanged: onChanged,
-                onSubmitted: onSubmitted,
-                style: textStyle.copyWith(color: scheme.onSurface),
-                decoration: InputDecoration(
-                  isCollapsed: true,
-                  // 只有一行、字長了往左捲；上下補到撐滿整個膠囊。
-                  contentPadding: EdgeInsets.symmetric(
-                    vertical: math.max(0, (box.maxHeight - line) / 2),
-                  ),
-                  filled: false,
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  prefixIcon: Padding(
-                    padding: _iconPadding,
-                    child: Icon(
-                      Icons.search_rounded,
-                      size: _iconSize,
-                      color: muted,
+              return _RewindOnBlur(
+                builder: (scroll) => TextField(
+                  scrollController: scroll,
+                  controller: controller,
+                  focusNode: focusNode,
+                  enabled: enabled,
+                  onTapOutside: (_) =>
+                      FocusManager.instance.primaryFocus?.unfocus(),
+                  textInputAction: textInputAction,
+                  onChanged: onChanged,
+                  onSubmitted: onSubmitted,
+                  style: textStyle.copyWith(color: scheme.onSurface),
+                  decoration: InputDecoration(
+                    isCollapsed: true,
+                    // 只有一行、字長了往左捲；上下補到撐滿整個膠囊。
+                    contentPadding: EdgeInsets.symmetric(
+                      vertical: math.max(0, (box.maxHeight - line) / 2),
                     ),
-                  ),
-                  prefixIconConstraints: const BoxConstraints(),
-                  hintText: hint,
-                  hintStyle: hintStyle.copyWith(
-                    color: muted.withValues(alpha: 0.8),
+                    filled: false,
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    prefixIcon: Padding(
+                      padding: _iconPadding,
+                      child: Icon(
+                        Icons.search_rounded,
+                        size: _iconSize,
+                        color: muted,
+                      ),
+                    ),
+                    prefixIconConstraints: const BoxConstraints(),
+                    hintText: hint,
+                    hintStyle: hintStyle.copyWith(
+                      color: muted.withValues(alpha: 0.8),
+                    ),
                   ),
                 ),
               );
@@ -329,6 +332,47 @@ class SearchField extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 離開輸入時把字捲回開頭：打完一長串送出後停在字尾，看不到搜的是什麼。
+/// 再點進去，游標與捲動照系統的行為。
+class _RewindOnBlur extends StatefulWidget {
+  const _RewindOnBlur({required this.builder});
+
+  final Widget Function(ScrollController scroll) builder;
+
+  @override
+  State<_RewindOnBlur> createState() => _RewindOnBlurState();
+}
+
+class _RewindOnBlurState extends State<_RewindOnBlur> {
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _onFocusChange(bool focused) {
+    if (focused || !_scroll.hasClients) return;
+    final position = _scroll.position;
+    // 輸入框一律由左往右捲，由右往左排的字開頭在另一端。
+    _scroll.jumpTo(
+      Directionality.of(context) == TextDirection.ltr
+          ? position.minScrollExtent
+          : position.maxScrollExtent,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Focus(
+    canRequestFocus: false,
+    skipTraversal: true,
+    includeSemantics: false,
+    onFocusChange: _onFocusChange,
+    child: widget.builder(_scroll),
+  );
 }
 
 /// 小膠囊那一格，記得膠囊現在是不是收成圖示：打的字比類別重要，放不下就收，

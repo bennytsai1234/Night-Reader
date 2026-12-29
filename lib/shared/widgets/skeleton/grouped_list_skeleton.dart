@@ -390,8 +390,6 @@ class GroupedItemShape {
       top += header.height + AppGrouped.sectionGap;
     }
     final cardTop = top;
-    final hasControls =
-        section.controls ?? section.children.any(groupedRowHasControl);
     final rowHeights = <double>[];
     for (final (index, child) in section.children.indexed) {
       // 畫面底以下的列骨架畫不到，也不排隊等（和組一起建），不必算。
@@ -400,12 +398,7 @@ class GroupedItemShape {
         continue;
       }
       if (index > 0) top += AppGlass.hairline;
-      var row = of(child, context: context, width: right - left);
-      // 和 build 一樣：帶控制元件的卡片每列至少那麼高，內容置中。
-      final short = AppGrouped.controlRowHeight - row.height;
-      if (short > 0 && hasControls && child is! GroupedTailRow) {
-        row = row.padded(EdgeInsets.symmetric(vertical: short / 2));
-      }
+      final row = of(child, context: context, width: right - left);
       rowHeights.add(row.height);
       marks.addAll(row.marksAt(Offset(left, top)));
       top += row.height;
@@ -446,8 +439,6 @@ GroupedItemShape groupedPartShape(Widget widget, BuildContext context) {
       );
     case Icon(:final size):
       return groupedGlyphShape(size ?? IconTheme.of(context).size ?? 24);
-    case PasswordRevealButton():
-      return groupedGlyphShape(PasswordRevealButton.iconSize);
     case Text(:final data?, :final style, :final maxLines):
       return GroupedItemShape.text(
         context,

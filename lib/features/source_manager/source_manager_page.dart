@@ -965,7 +965,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent>
             '${source.bookSourceName} '
             '${context.ui('順序')}',
         child: SizedBox.square(
-          dimension: AppGrouped.rowMinHeight,
+          dimension: AppGlass.buttonSize,
           child: Icon(
             Icons.drag_handle_rounded,
             size: 22,

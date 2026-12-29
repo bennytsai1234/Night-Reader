@@ -69,12 +69,12 @@ void main() {
 
     expect(
       tester.getSize(find.byType(GroupedSwitchRow)).height,
-      AppGrouped.controlRowHeight,
+      AppGrouped.rowMinHeight,
     );
     final plain = find
         .ancestor(of: find.text('一般列'), matching: find.byType(ConstrainedBox))
         .first;
-    expect(tester.getSize(plain).height, AppGrouped.controlRowHeight);
+    expect(tester.getSize(plain).height, AppGrouped.rowMinHeight);
   });
 
   group('a switch at the end of a tappable row', () {

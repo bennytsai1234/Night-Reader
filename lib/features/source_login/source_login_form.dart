@@ -323,8 +323,8 @@ class _SourceLoginFieldState extends State<SourceLoginField> {
                       )
                     : null,
                 suffixIconConstraints: const BoxConstraints(
-                  minWidth: AppGrouped.rowMinHeight,
-                  minHeight: AppGrouped.rowMinHeight,
+                  minWidth: AppGlass.buttonSize,
+                  minHeight: AppGlass.buttonSize,
                 ),
               ),
             ),

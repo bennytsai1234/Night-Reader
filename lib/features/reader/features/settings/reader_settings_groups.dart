@@ -600,6 +600,7 @@ class ReaderSettingsGroups {
   GroupedSection chineseConvert() => GroupedSection(
     children: [
       GroupedContent(
+        padding: GroupedContent.segmentedPadding,
         child: _Watch<int>(
           listenable: settings,
           select: () => settings.chineseConvert,

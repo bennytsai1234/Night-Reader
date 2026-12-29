@@ -572,6 +572,7 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
     GroupedSection(
       children: [
         GroupedContent(
+          padding: GroupedContent.segmentedPadding,
           child: GlassSegmented<AiFindDepth>(
             segments: [
               for (final depth in AiFindDepth.values)
