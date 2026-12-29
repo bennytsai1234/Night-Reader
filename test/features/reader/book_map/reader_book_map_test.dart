@@ -1,16 +1,18 @@
 import 'dart:ui' as ui;
 
-import 'package:night_reader/core/constant/prefer_key.dart';
-import 'package:night_reader/features/reader/session/reader_read_time_scope.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/constant/prefer_key.dart';
+import 'package:night_reader/features/reader/features/menu/reader_tap_action.dart';
 import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
 import 'package:night_reader/features/reader/screen/reader_page.dart';
+import 'package:night_reader/features/reader/session/reader_read_time_scope.dart';
 import 'package:night_reader/features/reader/text_view/overlay/reader_text_selection_layer.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 
 import '../../../support/app_harness.dart';
+import '../../../support/device_network.dart';
 import '../../../support/navigation_budget.dart' show tearDownApp;
 import '../../../support/reader_menu.dart';
 import 'book_map_book.dart';
@@ -200,6 +202,63 @@ void main() {
     await tearDownApp(tester);
   });
 
+  testWidgets('縮到整本後反悔張開或按返回，還沒收起就已經看得見原頁', (tester) async {
+    await openMapBook(
+      tester,
+      prefs: {
+        PreferKey.readerClickActions: List.filled(
+          9,
+          ReaderTapAction.nextPage.code,
+        ).join(','),
+      },
+    );
+    final start = _reading(tester);
+    bool showsPage() =>
+        mapPainting(tester).invocations
+            .any((call) => call.invocation.memberName == #drawImageRect);
+    const center = Offset(196, 420);
+    Offset span(double half) => Offset(0, half);
+    final a = await tester.startGesture(center - span(150), pointer: 51);
+    final b = await tester.startGesture(center + span(150), pointer: 52);
+    for (final end in [140.0, 90.0, 50.0, 30.0, 70.0, 130.0, 149.0]) {
+      await a.moveTo(center - span(end));
+      await b.moveTo(center + span(end));
+      await tester.pump(const Duration(milliseconds: 16));
+      if (end == 30) expect(mapCamera(tester).zoom, lessThan(.11));
+      if (bookMap.evaluate().isNotEmpty) {
+        expect(
+          mapPainting(tester).invocations
+              .where((call) => call.invocation.memberName == #drawParagraph),
+          isEmpty,
+          reason: '手指還在縮放正文時，章名不能閃一下',
+        );
+      }
+    }
+    expect(showsPage(), isTrue, reason: '手指還沒放開就看得見');
+    await a.up();
+    await b.up();
+    await settle(tester);
+    expect(bookMap, findsNothing);
+    expect(_reading(tester), start);
+
+    await pinch(tester);
+    await settle(tester);
+    await tester.binding.handlePopRoute();
+    for (var i = 0; i < 24; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(bookMap, findsOneWidget);
+    expect(mapCamera(tester).zoom, greaterThan(.8));
+    expect(showsPage(), isTrue, reason: '按返回時最後一段不能先空白再突然跳成正文');
+    await settle(tester);
+    expect(bookMap, findsNothing);
+    expect(_reading(tester), start);
+    await tester.tapAt(center);
+    await settle(tester);
+    expect(_reading(tester), isNot(start), reason: '回到正文後照樣能點一下翻頁');
+    await tearDownApp(tester);
+  });
+
   testWidgets('正在捲動時第二指靠近也能接手，正文停在接手的地方', (tester) async {
     await openMapBook(tester);
     final first = await tester.startGesture(const Offset(196, 650), pointer: 5);
@@ -253,10 +312,17 @@ void main() {
         const FakeAccessibilityFeatures(disableAnimations: true);
     addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
     await openMapBook(tester);
+    await settle(tester, const Duration(seconds: 4));
     final start = _reading(tester);
     await pinch(tester);
     await settle(tester);
     expect(find.text('重刷').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('重刷').hitTestable());
+    await settle(tester);
+    expect(find.text('重刷這本書？'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await settle(tester);
+    expect(bookMap, findsOneWidget);
     await tester.tap(find.byTooltip('返回').hitTestable());
     await settle(tester);
     expect(bookMap, findsNothing);
@@ -268,6 +334,154 @@ void main() {
     await waitForText(tester);
     expect(bookMap, findsNothing);
     expect(_reading(tester).$1, greaterThan(start.$1 + 5));
+
+    // 拖著看時放手就停在那裡，不順勢滑。
+    await pinch(tester);
+    await settle(tester);
+    await pinch(tester, from: 100, to: 250);
+    final finger = await _drag(tester);
+    final held = mapCamera(tester);
+    await _lift(finger);
+    await settle(tester);
+    expect(mapCamera(tester).center, held.center);
+    await tearDownApp(tester);
+  });
+
+  testWidgets('拖著地圖放手後順勢滑一段再停；滑動時碰一下只停住，不跳章', (tester) async {
+    await openMapBook(tester, chapters: 200, at: 80);
+    await pinch(tester);
+    await settle(tester);
+    // 放大到上下都還有路，否則拖到書首就會停住。
+    await pinch(tester, from: 100, to: 250);
+    await settle(tester);
+
+    final drag = await _drag(tester);
+    final released = mapCamera(tester);
+    await _lift(drag);
+    await settle(tester, const Duration(milliseconds: 1200));
+    final rested = mapCamera(tester);
+    expect(
+      (released.center - rested.center).dy * rested.zoom,
+      greaterThan(30),
+      reason: '往下拖，放手後畫面還要往下滑一段',
+    );
+    await settle(tester, const Duration(milliseconds: 200));
+    expect(mapCamera(tester).center, rested.center);
+
+    for (final ms in [40, 710]) {
+      await _lift(await _drag(tester, by: const Offset(0, -12)));
+      await tester.pump();
+      await tester.pump(Duration(milliseconds: ms));
+      final finger = await tester.startGesture(const Offset(200, 500));
+      await tester.pump(const Duration(milliseconds: 16));
+      final caught = mapCamera(tester);
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(mapCamera(tester).center, caught.center, reason: '碰到就停');
+      await finger.up();
+      await settle(tester, const Duration(milliseconds: 900));
+      expect(bookMap, findsOneWidget, reason: '滑了 $ms 毫秒後停住的那一下不能當成點章');
+      expect(mapCamera(tester).center, caught.center);
+    }
+
+    // 停穩之後再點才是跳過去。
+    await tester.tapAt(const Offset(200, 500));
+    await waitForText(tester);
+    expect(bookMap, findsNothing);
+    await tearDownApp(tester);
+  });
+
+  testWidgets('手還拖著地圖時按返回，放手後也要回到原頁', (tester) async {
+    await openMapBook(tester);
+    final start = _reading(tester);
+    for (final zoomed in [false, true]) {
+      await pinch(tester);
+      await settle(tester);
+      if (zoomed) {
+        await pinch(tester, from: 100, to: 180);
+        await settle(tester);
+      }
+      final finger = await _drag(tester);
+      await tester.binding.handlePopRoute();
+      await tester.pump(const Duration(milliseconds: 16));
+      await finger.moveBy(
+        const Offset(0, 12),
+        timeStamp: const Duration(milliseconds: 112),
+      );
+      await finger.up(timeStamp: const Duration(milliseconds: 120));
+      await settle(tester, const Duration(milliseconds: 900));
+      expect(bookMap, findsNothing);
+      expect(_reading(tester), start);
+    }
+    await tearDownApp(tester);
+  });
+
+  testWidgets('跳到還沒下載的章，選中的是那一章，地圖能正常收起', (tester) async {
+    const last = 39;
+    await openMapBook(tester, missing: {last});
+    final site = FakeWebsite(reachable: false);
+    await tester.runAsync(site.install);
+    await pinch(tester);
+    await settle(tester);
+    expect(site.requests, 0);
+    await tester.tapAt(const Offset(370, 790));
+    await tester.pump(const Duration(milliseconds: 48));
+    expect(readerRuntimeOf(tester).pendingLocation?.chapterIndex, last);
+    await settle(tester, const Duration(seconds: 2));
+    expect(bookMap, findsNothing);
+    expect(find.byType(ReaderPage), findsOneWidget);
+    await tearDownApp(tester);
+  });
+
+  testWidgets('還在縮小時再捏一次、按返回，都接得下去', (tester) async {
+    await openMapBook(tester);
+    final start = _reading(tester);
+    await pinch(tester);
+    await tester.pump(const Duration(milliseconds: 60));
+    await pinch(tester, from: 100, to: 170);
+    await settle(tester);
+    expect(bookMap, findsOneWidget);
+    expect(find.text('重刷').hitTestable(), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(bookMap, findsNothing);
+
+    await pinch(tester);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(bookMap, findsNothing);
+    expect(_reading(tester), start);
+    await tearDownApp(tester);
+  });
+
+  testWidgets('讀屏聽得到返回、重刷與回到原處，兩顆按鈕都有 44 寬高', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await openMapBook(tester);
+    final start = _reading(tester);
+    await pinch(tester);
+    await settle(tester);
+    await tester.tapAt(const Offset(330, 700));
+    await waitForText(tester);
+    await pinch(tester);
+    await settle(tester);
+    for (final label in ['返回', '重刷']) {
+      final button = find.bySemanticsLabel(label).hitTestable();
+      final node = tester.getSemantics(button);
+      final size = node.rect.size;
+      expect(size.width, greaterThanOrEqualTo(44));
+      expect(size.height, greaterThanOrEqualTo(44));
+      expect(
+        node,
+        isSemantics(isButton: true, isEnabled: true, hasTapAction: true),
+      );
+    }
+    expect(find.bySemanticsLabel('返回'), findsOneWidget);
+    final map = tester.widget<Semantics>(bookMap).properties;
+    expect(map.value, '原本在讀：第 ${start.$1 + 1} 章');
+    map.customSemanticsActions!.entries.single.value();
+    await waitForText(tester);
+    expect(_reading(tester), start);
+    semantics.dispose();
     await tearDownApp(tester);
   });
 
@@ -314,6 +528,22 @@ void main() {
     await tearDownApp(tester);
   });
 }
+
+/// 一根手指在地圖上每幀拖 [by]，拖十二幀，先不放手。
+Future<TestGesture> _drag(
+  WidgetTester tester, {
+  Offset by = const Offset(0, 12),
+}) async {
+  final finger = await tester.startGesture(const Offset(200, 420));
+  for (var i = 1; i <= 12; i++) {
+    await finger.moveBy(by, timeStamp: Duration(milliseconds: i * 8));
+    await tester.pump(const Duration(milliseconds: 8));
+  }
+  return finger;
+}
+
+Future<void> _lift(TestGesture finger) =>
+    finger.up(timeStamp: const Duration(milliseconds: 100));
 
 Future<void> _openFromMenu(WidgetTester tester) async {
   await showReaderMenu(tester);

@@ -1,19 +1,20 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
-import 'dart:ui' show PictureRecorder;
-
-import 'package:night_reader/features/reader/book_map/book_map_ink.dart';
-import 'package:night_reader/features/reader/book_map/book_map_scene.dart';
-import 'package:night_reader/shared/theme/app_style.dart';
+import 'dart:ui' show Paragraph, PictureRecorder;
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/models/reading/chapter_trace.dart';
 import 'package:night_reader/core/models/reading/text_ranges.dart';
 import 'package:night_reader/features/reader/book_map/book_map_camera.dart';
+import 'package:night_reader/features/reader/book_map/book_map_ink.dart';
 import 'package:night_reader/features/reader/book_map/book_map_layout.dart';
 import 'package:night_reader/features/reader/book_map/book_map_outline.dart';
+import 'package:night_reader/features/reader/book_map/book_map_scene.dart';
 import 'package:night_reader/features/reader/book_map/book_map_trace.dart';
+import 'package:night_reader/shared/theme/app_layers.dart';
+import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/theme/custom_app_theme.dart';
 
 const _area = Size(353, 740);
 const BookMapMetrics _metrics = (
@@ -21,6 +22,35 @@ const BookMapMetrics _metrics = (
   lineExtent: 30,
   paragraphGap: 15,
   indent: 2,
+);
+
+/// 原處的標籤能放的高度。
+const _band = (top: 60.0, bottom: 720.0);
+
+BookMapScene _sceneOf(
+  BookMapLayout layout, {
+  BookMapOutlines? outlines,
+  TextScaler textScaler = TextScaler.noScaling,
+}) => BookMapScene(
+  layout: layout,
+  outlines:
+      outlines ??
+      BookMapOutlines(
+        metrics: _metrics,
+        readStored: (_) async => null,
+        onTextArrived: () {},
+      ),
+  ink: BookMapInk.of(AppStyle.paper.light),
+  trace: BookMapTrace((_) => null),
+  titleOf: (chapter) => '第 ${chapter + 1} 章',
+  missingLabel: '未下載',
+  textStyle: const TextStyle(fontSize: 13),
+  textDirection: TextDirection.ltr,
+  textScaler: textScaler,
+  labelBand: _band,
+  fadesIn: false,
+  inset: 12,
+  lineExtent: 30,
 );
 
 void main() {
@@ -81,7 +111,7 @@ void main() {
     expect((back - const Offset(5, 7)).distance, lessThan(1e-6));
   });
 
-  for (final count in [1, 2, 37, 800, 3200]) {
+  for (final count in [1, 2, 37, 64, 123, 800, 3200]) {
     test('$count 章不重疊、塞得進畫面，範圍查詢與逐章比對相同', () {
       final random = math.Random(count);
       final heights = Float64List.fromList([
@@ -135,6 +165,43 @@ void main() {
     });
   }
 
+  test('每十章空一格，一排是十的倍數；四十章起五章一組，更少不分組', () {
+    for (final (count, group) in [
+      (30, 0),
+      (39, 0),
+      (40, 5),
+      (64, 5),
+      (119, 5),
+      (120, 10),
+      (123, 10),
+      (800, 10),
+      (3200, 10),
+    ]) {
+      final layout = BookMapLayout.arrange(
+        heights: Float64List(count)..fillRange(0, count, 1500),
+        chapterWidth: 393,
+        area: _area,
+      );
+      var columns = 1;
+      while (columns < count && layout.rectOf(columns).top == 0) {
+        columns++;
+      }
+      double gapBefore(int chapter) =>
+          layout.rectOf(chapter).left - layout.rectOf(chapter - 1).right;
+      final between = gapBefore(1);
+      for (var i = 1; i < columns; i++) {
+        expect(
+          gapBefore(i),
+          group > 0 && i % group == 0
+              ? greaterThan(between * 1.5)
+              : moreOrLessEquals(between, epsilon: 1e-6),
+          reason: '$count 章的第 ${i + 1} 欄',
+        );
+      }
+      if (group > 0) expect(columns % group, 0, reason: '$count 章');
+    }
+  });
+
   test('只有章名或插圖的章節沒有文字線條，放大時也能畫完', () {
     final outlines = BookMapOutlines(
       metrics: _metrics,
@@ -146,28 +213,301 @@ void main() {
       chapterWidth: 350,
       area: _area,
     );
-    final scene = BookMapScene(
-      layout: layout,
-      outlines: outlines,
-      ink: BookMapInk.of(AppStyle.paper.light),
-      trace: BookMapTrace((_) => null),
-      titleOf: (_) => '卷一',
-      missingLabel: '未下載',
-      textStyle: const TextStyle(),
-      textDirection: TextDirection.ltr,
-      textScaler: TextScaler.noScaling,
-      topReserved: 50,
-      inset: 12,
-      lineExtent: 30,
-    );
+    final scene = _sceneOf(layout, outlines: outlines);
     addTearDown(scene.dispose);
     final recorder = PictureRecorder();
     scene.paint(
       Canvas(recorder),
       _area,
       BookMapCamera(layout.size.center(Offset.zero), 1),
+      titled: true,
     );
     recorder.endRecording().dispose();
+  });
+
+  test('拖到哪、縮放多少，原處的標籤都指著看得到的那一章；看不到就收掉', () {
+    final layout = BookMapLayout.arrange(
+      heights: Float64List(300)..fillRange(0, 300, 1500),
+      chapterWidth: 393,
+      area: _area,
+    );
+    final scene = _sceneOf(layout);
+    addTearDown(scene.dispose);
+    const label = '原本在讀：第 146 章';
+    final tagColor = BookMapInk.of(AppStyle.paper.light).tag;
+    final random = math.Random(5);
+    var hidden = 0;
+    var placed = 0;
+    for (var round = 0; round < 400; round++) {
+      final home = (chapter: round < 20 ? round * 15 : 145, fraction: .3);
+      final cell = layout.rectOf(home.chapter);
+      final zoom = .03 * math.pow(4, random.nextDouble());
+      final camera = BookMapCamera(
+        cell.center +
+            Offset(
+              (random.nextDouble() - .5) * _area.width * 1.6 / zoom,
+              (random.nextDouble() - .5) * _area.height * 1.6 / zoom,
+            ),
+        zoom,
+      );
+      final canvas = TestRecordingCanvas();
+      final current = scene.sheetOf(
+        Rect.fromCenter(
+          center: layout.pointOf(151, .4),
+          width: 393,
+          height: 852,
+        ),
+        camera,
+        _area,
+      );
+      scene.paintPlaces(
+        canvas,
+        _area,
+        camera,
+        current: current,
+        drawCurrent: true,
+        home: home,
+        homeLabel: label,
+        opacity: 1,
+      );
+      final tags = [
+        for (final call in canvas.invocations)
+          if (call.invocation.memberName == #drawRRect)
+            if (call.invocation.positionalArguments
+                case [final RRect shape, final Paint paint]
+                when paint.color.toARGB32() == tagColor.toARGB32())
+              shape.outerRect,
+      ];
+      final seen = Rect.fromPoints(
+        camera.toScreen(cell.topLeft, _area),
+        camera.toScreen(cell.bottomRight, _area),
+      );
+      final inView = seen.overlaps(
+        Rect.fromLTRB(0, _band.top, _area.width, _band.bottom),
+      );
+      if (tags.isEmpty) {
+        hidden++;
+        continue;
+      }
+      placed++;
+      final tag = tags.single;
+      expect(inView, isTrue, reason: '$round：那一章不在畫面裡');
+      expect(tag.top, greaterThanOrEqualTo(_band.top));
+      expect(tag.bottom, lessThanOrEqualTo(_band.bottom));
+      expect(tag.left, greaterThanOrEqualTo(0));
+      expect(tag.right, lessThanOrEqualTo(_area.width));
+      expect(tag.overlaps(seen), isFalse, reason: '$round：蓋住原處');
+      expect(tag.overlaps(current.outerRect), isFalse, reason: '$round：蓋住目前位置');
+      expect(
+        scene.hitsHome(
+          tag.center,
+          _area,
+          camera,
+          current: current,
+          home: home,
+          homeLabel: label,
+        ),
+        isTrue,
+      );
+      expect(tag.left - 8, lessThanOrEqualTo(seen.left), reason: '$round');
+      expect(tag.right, greaterThan(seen.left), reason: '$round');
+    }
+    expect(hidden, greaterThan(50));
+    expect(placed, greaterThan(50));
+  });
+
+  test('原處跟目前是同一章或相鄰章，點書籤帶回原處，點小框仍回現在這一頁', () {
+    final layout = BookMapLayout.arrange(
+      heights: Float64List(300)..fillRange(0, 300, 1800),
+      chapterWidth: 393,
+      area: _area,
+    );
+    final scene = _sceneOf(layout);
+    addTearDown(scene.dispose);
+    const home = (chapter: 145, fraction: .1);
+    const label = '原本在讀：第 146 章';
+    final camera = BookMapCamera(layout.rectOf(home.chapter).center, .047);
+    final ink = BookMapInk.of(AppStyle.paper.light);
+    for (final chapter in [home.chapter, home.chapter + 1]) {
+      final current = scene.sheetOf(
+        Rect.fromCenter(
+          center: layout.pointOf(chapter, .7),
+          width: 393,
+          height: 852,
+        ),
+        camera,
+        _area,
+      );
+      final canvas = TestRecordingCanvas();
+      scene.paintPlaces(
+        canvas,
+        _area,
+        camera,
+        current: current,
+        drawCurrent: true,
+        home: home,
+        homeLabel: label,
+        opacity: 1,
+      );
+      final ribbon =
+          canvas.invocations
+                  .where((call) => call.invocation.memberName == #drawRRect)
+                  .map((call) => call.invocation.positionalArguments)
+                  .singleWhere(
+                    (args) =>
+                        (args[1] as Paint).color.toARGB32() ==
+                        ink.home.toARGB32(),
+                  )
+                  .first
+              as RRect;
+      bool hits(Offset at) => scene.hitsHome(
+        at,
+        _area,
+        camera,
+        current: current,
+        home: home,
+        homeLabel: label,
+      );
+      expect(hits(ribbon.center), isTrue);
+      expect(hits(current.center), isFalse);
+    }
+  });
+
+  test('短章已經捲出畫面，留在畫面裡的行間空白不畫標籤也不攔下點擊', () {
+    final heights = Float64List(200)..fillRange(0, 200, 1800);
+    heights[80] = 120;
+    final layout = BookMapLayout.arrange(
+      heights: heights,
+      chapterWidth: 393,
+      area: _area,
+    );
+    final scene = _sceneOf(layout);
+    addTearDown(scene.dispose);
+    const home = (chapter: 80, fraction: .3);
+    const label = '原本在讀：第 81 章';
+    const zoom = .1;
+    final camera = BookMapCamera(
+      layout.rectOf(home.chapter).bottomCenter + const Offset(0, 380) / zoom,
+      zoom,
+    );
+    final canvas = TestRecordingCanvas();
+    const current = RRect.zero;
+    scene.paintPlaces(
+      canvas,
+      _area,
+      camera,
+      current: current,
+      drawCurrent: false,
+      home: home,
+      homeLabel: label,
+      opacity: 1,
+    );
+    expect(
+      canvas.invocations.where(
+        (c) => c.invocation.memberName == #drawParagraph,
+      ),
+      isEmpty,
+    );
+    expect(
+      scene.hitsHome(
+        const Offset(153, 110),
+        _area,
+        camera,
+        current: current,
+        home: home,
+        homeLabel: label,
+      ),
+      isFalse,
+    );
+  });
+
+  for (final scale in [1.0, 2.0, 2.4]) {
+    test('字級 $scale 倍時，章名寫在章的上方，不壓到任何一章', () {
+      final layout = BookMapLayout.arrange(
+        heights: Float64List(40)..fillRange(0, 40, 1200),
+        chapterWidth: 393,
+        area: _area,
+      );
+      final scene = _sceneOf(layout, textScaler: TextScaler.linear(scale));
+      addTearDown(scene.dispose);
+      var written = 0;
+      final chapter = layout.rectOf(17);
+      // 大字放得下時，章首可能已經捲到畫面外。再把章首移到中央。
+      for (final focus in [chapter.center, chapter.topCenter]) {
+        for (var zoom = .1; zoom < 1; zoom *= 1.08) {
+          final camera = BookMapCamera(focus, zoom);
+          scene.wantTitles(camera, _area);
+          while (scene.prepare()) {}
+          final canvas = TestRecordingCanvas();
+          scene.paint(canvas, _area, camera, titled: true);
+          for (final call in canvas.invocations) {
+            if (call.invocation.memberName != #drawParagraph) continue;
+            final [paragraph as Paragraph, at as Offset] =
+                call.invocation.positionalArguments;
+            written++;
+            final title = at & Size(paragraph.longestLine, paragraph.height);
+            expect(title.left, greaterThanOrEqualTo(0));
+            expect(title.right, lessThanOrEqualTo(_area.width));
+            expect(title.top, greaterThanOrEqualTo(_band.top));
+            expect(title.bottom, lessThanOrEqualTo(_band.bottom));
+            for (var i = 0; i < layout.length; i++) {
+              final rect = layout.rectOf(i);
+              expect(
+                title.overlaps(
+                  Rect.fromPoints(
+                    camera.toScreen(rect.topLeft, _area),
+                    camera.toScreen(rect.bottomRight, _area),
+                  ),
+                ),
+                isFalse,
+                reason: '放大到 $zoom 時章名壓到第 ${i + 1} 章',
+              );
+            }
+          }
+        }
+      }
+      expect(written, greaterThan(0));
+    });
+  }
+
+  test('每種風格、深淺、對比與夜間配色，按鈕與標籤上的字對底至少 4.5', () {
+    for (final style in AppStyle.values) {
+      for (final brightness in Brightness.values) {
+        for (final pureBlack in [true, false]) {
+          for (final contrast in AppContrast.values) {
+            for (final ReaderTextStyle? text in [
+              null,
+              ...AppStyle.values,
+              if (brightness == Brightness.dark) ...NightTextStyle.values,
+            ]) {
+              final ink = BookMapInk.of(
+                StylePalette.ofTheme(
+                  buildAppTheme(
+                    style,
+                    brightness,
+                    textStyle: text,
+                    pureBlack: pureBlack,
+                    contrast: contrast,
+                  ),
+                ),
+              );
+              for (final (name, ground) in [
+                ('按鈕', ink.quiet),
+                ('標籤', ink.tag),
+              ]) {
+                expect(
+                  AppLayers.contrastRatio(ink.label, ground),
+                  greaterThanOrEqualTo(4.5),
+                  reason:
+                      '$name・${style.label}・${brightness.name}・'
+                      '純黑 $pureBlack・${contrast.label}・正文 $text',
+                );
+              }
+            }
+          }
+        }
+      }
+    }
   });
 
   test('段落輪廓照字數切行，縮排與最後一行的長短都留著', () {

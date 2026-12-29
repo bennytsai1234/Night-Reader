@@ -109,10 +109,37 @@ void main() {
       expect(AppMotion.themeReveal, greaterThan(AppMotion.spring));
     });
 
-    test('讀過的地圖縮放 520ms easeInOutCubic，比墨水暈開長', () {
-      expect(AppMotion.bookMapFlight, ms(520));
-      expect(AppMotion.bookMapFlightCurve, precise(Curves.easeInOutCubic));
-      expect(AppMotion.bookMapFlight, greaterThan(AppMotion.themeReveal));
+    test('讀過的地圖縮到整本 480ms、回正文 440ms，從靜止出發先慢後穩', () {
+      expect(AppMotion.bookMapOpen, ms(480));
+      expect(AppMotion.bookMapLand, ms(440));
+      expect(AppMotion.bookMapCurve, const AppCubic(.42, 0, .14, 1));
+      expect(AppMotion.bookMapOpen, greaterThan(AppMotion.themeReveal));
+      expect(AppMotion.bookMapLand, lessThan(AppMotion.bookMapOpen));
+    });
+
+    test('讀過的地圖放手後接著手指速度停下，不過頭、不倒退，剛好到位', () {
+      const seconds = .48;
+      for (final speed in [-3.0, 0.0, 2.0, 9.0, 80.0]) {
+        final curve = AppMotion.bookMapSettleCurve(ms(480), speed: speed);
+        expect(curve.transform(1), 1);
+        var before = 0.0;
+        for (var i = 1; i < 1000; i++) {
+          final at = curve.transform(i / 1000);
+          expect(at, inInclusiveRange(before, 1), reason: '$speed 第 $i 步');
+          before = at;
+        }
+      }
+      final curve = AppMotion.bookMapSettleCurve(ms(480), speed: 9);
+      expect(curve.transform(.001) / (.001 * seconds), closeTo(9, .2));
+    });
+
+    test('拖著地圖放手滑 910ms，走的距離是放手速度乘七分之一的時間', () {
+      expect(AppMotion.bookMapGlide, ms(910));
+      expect(AppMotion.bookMapGlideReach, ms(130));
+      expect(AppMotion.bookMapGlide, greaterThan(AppMotion.bookMapOpen));
+      const curve = AppMotion.bookMapGlideCurve;
+      expect(curve.transform(.001) / .001 * .13 / .91, closeTo(1, .02));
+      expect(curve.transform(1), 1);
     });
   });
 

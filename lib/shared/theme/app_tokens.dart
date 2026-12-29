@@ -367,10 +367,29 @@ class AppMotion {
   static const Duration themeReveal = Duration(milliseconds: 450);
   static const Curve themeRevealCurve = AppCurves.easeInOutCubic;
 
-  /// 讀過的地圖從正文縮到整本書、從整本書落到一處：倍率差幾十倍，每一步
-  /// 縮放同樣多，比 [themeReveal] 再長一點才看得出落在哪裡。
-  static const Duration bookMapFlight = Duration(milliseconds: 520);
-  static const Curve bookMapFlightCurve = AppCurves.easeInOutCubic;
+  /// 讀過的地圖從正文縮到整本書：倍率差幾十倍，每一步縮放同樣多，比
+  /// [themeReveal] 再長一點才看得出落在哪裡。
+  static const Duration bookMapOpen = Duration(milliseconds: 480);
+
+  /// 讀過的地圖放大回正文（返回、點一處）：比 [bookMapOpen] 短，到了才開始
+  /// 載入，早到早看到字。
+  static const Duration bookMapLand = Duration(milliseconds: 440);
+
+  /// 地圖從靜止出發（點一處、從選單打開）：先慢後穩，看得出要往哪裡去。
+  static const Curve bookMapCurve = AppCubic(0.42, 0, 0.14, 1);
+
+  /// 手指還在動就放開：地圖接著那個速度停下來。[speed] 是每秒走完全程的幾倍。
+  static Curve bookMapSettleCurve(Duration duration, {required double speed}) =>
+      SettleCurve(
+        stiffness: 8.2,
+        speed: speed * duration.inMicroseconds / Duration.microsecondsPerSecond,
+      );
+
+  /// 拖著地圖放手後順勢滑一小段：滑到放手的速度再走 [bookMapGlideReach] 那麼
+  /// 遠的地方，後半段慢慢停穩，所以比 [bookMapOpen] 長。
+  static const Duration bookMapGlide = Duration(milliseconds: 910);
+  static final Duration bookMapGlideReach = bookMapGlide ~/ 7;
+  static const Curve bookMapGlideCurve = SettleCurve(stiffness: 7, speed: 7);
 
   // ─── 面板 ───────────────────────────────────────────────────────────
 
@@ -479,6 +498,37 @@ class AppSpringCurve extends Curve {
             (math.cos(omegaD) + (zeta * omega / omegaD) * math.sin(omegaD));
     return value / end;
   }
+}
+
+/// 接著原本的速度出發、不過頭地停下來（臨界阻尼的彈簧），在時長結束時剛好
+/// 到位。放手後要接手指速度的動畫用。
+@immutable
+class SettleCurve extends Curve {
+  const SettleCurve({required this.stiffness, required this.speed});
+
+  /// 多快停下來，以整段時長為單位：7 時走完一半時長只剩不到一成五的路。
+  final double stiffness;
+
+  /// 出發的速度，以整段時長走完全程為 1；超過 [stiffness] 就會衝過頭，照
+  /// [stiffness] 算，反方向的當作靜止。
+  final double speed;
+
+  double _left(double t) =>
+      (1 + (stiffness - speed.clamp(0.0, stiffness)) * t) *
+      math.exp(-stiffness * t);
+
+  // 時長結束時還剩的一點點路攤進後半段，最後一格才剛好到位。
+  @override
+  double transformInternal(double t) => 1 - _left(t) + _left(1) * t * t;
+
+  @override
+  bool operator ==(Object other) =>
+      other is SettleCurve &&
+      other.stiffness == stiffness &&
+      other.speed == speed;
+
+  @override
+  int get hashCode => Object.hash(stiffness, speed);
 }
 
 /// 全 App 的三次貝茲曲線：和 Flutter 同名曲線是同一條，求值改用 [AppCubic]。

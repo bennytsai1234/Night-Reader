@@ -1,4 +1,4 @@
-import 'dart:ui';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 
@@ -22,8 +22,14 @@ class BookMapPinchRecognizer extends OneSequenceGestureRecognizer {
   /// 兩指距離是接手時的幾倍。
   void Function(double scale)? onUpdate;
 
-  /// 任一指離開。
-  VoidCallback? onEnd;
+  /// 任一指離開；放手前兩指的距離每秒變幾倍（取自然對數）。
+  void Function(double rate)? onEnd;
+
+  /// 放手前這麼久之內的移動才算數，停住再放手就是 0。
+  static const Duration _memory = Duration(milliseconds: 50);
+
+  /// 這段時間裡兩指的距離，由舊到新。
+  final List<({Duration at, double span})> _recent = [];
 
   final Map<int, _Finger> _fingers = {};
   double _downSpan = 0;
@@ -64,17 +70,39 @@ class BookMapPinchRecognizer extends OneSequenceGestureRecognizer {
       for (final each in _fingers.values) {
         each.settleFate(slop);
       }
+      if (_fingers.length == 2) {
+        _recent.add((at: event.timeStamp, span: _span));
+        while (_recent.length > 2 &&
+            event.timeStamp - _recent.first.at > _memory) {
+          _recent.removeAt(0);
+        }
+      }
       _track(slop);
     } else if (event is PointerUpEvent || event is PointerCancelEvent) {
       if (_startSpan != null) {
         _startSpan = null;
-        onEnd?.call();
+        final rate = _rateAt(event.timeStamp);
+        _recent.clear();
+        onEnd?.call(rate);
       }
       _finished = true;
       resolvePointer(event.pointer, GestureDisposition.rejected);
       _fingers.remove(event.pointer);
       stopTrackingPointer(event.pointer);
     }
+  }
+
+  /// [now] 放手時，兩指距離每秒變幾倍（取自然對數）。
+  double _rateAt(Duration now) {
+    if (_recent.length < 2) return 0;
+    final first = _recent.first;
+    final last = _recent.last;
+    final passed = last.at - first.at;
+    if (now - last.at > _memory || passed <= Duration.zero) return 0;
+    if (first.span <= 0 || last.span <= 0) return 0;
+    return math.log(last.span / first.span) *
+        Duration.microsecondsPerSecond /
+        passed.inMicroseconds;
   }
 
   void _track(double slop) {
@@ -120,6 +148,7 @@ class BookMapPinchRecognizer extends OneSequenceGestureRecognizer {
   @override
   void didStopTrackingLastPointer(int pointer) {
     _fingers.clear();
+    _recent.clear();
     _startSpan = null;
     _finished = false;
   }

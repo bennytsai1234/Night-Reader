@@ -16,6 +16,7 @@ import 'package:night_reader/core/models/reading/chapter_trace.dart';
 import 'package:night_reader/core/models/reading/return_place.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
+import 'package:night_reader/features/reader/book_map/book_map_camera.dart';
 
 import '../../../support/app_harness.dart';
 
@@ -103,6 +104,33 @@ Future<ReturnPlace?> returnPlace(WidgetTester tester) async {
 }
 
 Finder get bookMap => find.bySemanticsLabel('讀過的地圖');
+
+/// 讀地圖畫到螢幕上的圖形，不在產品程式另開測試入口。
+TestRecordingCanvas mapPainting(WidgetTester tester) {
+  final map = tester.renderObject<RenderCustomPaint>(
+    find.descendant(
+      of: bookMap,
+      matching: find.byWidgetPredicate(
+        (widget) => widget is CustomPaint && widget.isComplex,
+      ),
+    ),
+  );
+  final canvas = TestRecordingCanvas();
+  map.painter!.paint(canvas, map.size);
+  return canvas;
+}
+
+/// 地圖現在的鏡頭：請地圖畫一次，讀它把畫布移到哪、縮成多大。
+BookMapCamera mapCamera(WidgetTester tester) {
+  final canvas = mapPainting(tester);
+  List<Object?> args(Symbol name, int at) => canvas.invocations
+      .where((call) => call.invocation.memberName == name)
+      .elementAt(at)
+      .invocation
+      .positionalArguments;
+  final [x as double, y as double] = args(#translate, 1);
+  return BookMapCamera(Offset(-x, -y), args(#scale, 0).first! as double);
+}
 
 /// 兩指從相距 [from] 捏到相距 [to]，一幀走一步，放手。
 Future<void> pinch(
