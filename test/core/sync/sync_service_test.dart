@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/sync_store_blobs.dart';
 
+import 'package:night_reader/core/diagnostics/crash_trail.dart';
 import 'package:night_reader/core/storage/book_toc_replacer.dart';
 import 'package:night_reader/core/storage/book_toc_reverser.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
@@ -142,7 +143,7 @@ class _Storage implements BookStorageService {
 /// 指定檔案讀不了的同步空間（模擬雲端對某一份檔回 403、或整個連不上）。
 class _FailingStore extends _MemoryStore {
   /// 檔名 → 讀這份檔時丟的錯。
-  final Map<String, SyncStoreException> failing = {};
+  final Map<String, Exception> failing = {};
 
   @override
   Future<SyncFile?> read(String name) {
@@ -1136,6 +1137,30 @@ void main() {
     await service.start();
 
     expect(service.status.value.error, '連不上同步空間');
+  });
+
+  test('a cloud file that cannot be read keeps its content out of the '
+      'log', () async {
+    final broken = _FailingStore()
+      ..failing['progress.json'] = const FormatException(
+        '合成的格式錯誤',
+        '合成雲端內容',
+        2,
+      );
+    final service = SyncService(
+      settings: SyncSettings(),
+      bases: SyncBaseStorage(
+        directory: () async => Directory('${baseDir.path}/broken'),
+      ),
+      storeFactory: (_, _, _) => broken,
+      kinds: (service) => [a.progress(service)],
+    );
+
+    await service.start();
+
+    final logs = CrashTrail.render();
+    expect(logs, contains('合成的格式錯誤'));
+    expect(logs, isNot(contains('合成雲端內容')));
   });
 
   test('a full sync asked for on hearing "stopping" is not cancelled by the '

@@ -136,10 +136,10 @@ class RestoreService {
       );
       return const RestoreResult.invalid();
     }
-    if (outline.manifestError != null) {
+    if (outline.manifestError case final error?) {
       AppLog.e(
         'Restore aborted: unreadable manifest',
-        error: outline.manifestError,
+        error: loggableError(error),
       );
     }
     // Legado 的備份沒有 manifest（`Backup.kt`），照裡面的檔名認。

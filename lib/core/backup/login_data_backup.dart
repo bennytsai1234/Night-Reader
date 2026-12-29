@@ -195,8 +195,9 @@ abstract final class LoginDataBackup {
           },
       };
     } on Object catch (error) {
-      // 型別不對、Cookie 寫法壞掉（FormatException、HttpException）。
-      AppLog.w('備份略過讀不懂的 Cookie 檔 $name: ${loggableError(error)}');
+      // 型別不對、Cookie 寫法壞掉（FormatException、HttpException）：原文帶著
+      // Cookie 的值，只記是哪一種。
+      AppLog.w('備份略過讀不懂的 Cookie 檔 $name: ${error.runtimeType}');
       return null;
     }
   }

@@ -232,6 +232,24 @@ void main() {
     },
   );
 
+  test('written values with lines that look like headers are all dropped', () {
+    const stored =
+        '=== Error Info ===\n'
+        'Error: Causing statement: UPDATE "a" SET "x" = ?, parameters: 合成一\n'
+        '--- 合成分隔 ---\n'
+        '=== 合成標題 ===\n'
+        '合成二\n'
+        '\n=== StackTrace ===\n'
+        '#0 save\n'
+        '========================================';
+
+    final text = CrashTrail.withoutStoredValues(stored);
+
+    expect(text, isNot(contains('合成')));
+    expect(text, contains('#0 save'));
+    expect(text, endsWith('========================================'));
+  });
+
   test('the next start reads back when the last session began, in '
       'milliseconds', () async {
     await CrashTrail.start(directory);

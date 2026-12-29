@@ -267,7 +267,9 @@ abstract final class CrashTrail {
       r'(Causing statement[^:]*: [\s\S]*?, parameters: )';
   static final RegExp _writtenValues = RegExp('$_writtenStart[\\s\\S]*');
   static final RegExp _storedWrittenValues = RegExp(
-    _writtenStart + r'[\s\S]*?(?=\n(?:=== |--- |\d\d:\d\d:\d\d )|$)',
+    '$_writtenStart'
+    r'[\s\S]*?(?=\n(?:=== (?:Device|Error|StackTrace|最近的|上次結束|結束前的)|'
+    r'--- 最近的(?:動作|錯誤|日誌) ---|={20}|\d\d:\d\d:\d\d )|$)',
   );
 
   /// 資料庫的錯誤文字會附上這次要寫的值。值裡什麼字都可能有，認不出在哪裡
