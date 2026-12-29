@@ -426,7 +426,6 @@ class _ReaderTextViewState extends State<ReaderTextView>
       _lastContentGeneration = widget.runtime.state.contentGeneration;
       _lastReportedLocation = widget.runtime.state.visibleLocation;
       _windowCenter = widget.runtime.state.visibleLocation.chapterIndex;
-      // 舊世代的段落尺寸由舊管線存回它那本書的快取。
       _diskCache = _diskCacheFor(widget);
       _handleEpochRebuild();
       _registerRuntime();

@@ -9,10 +9,12 @@ import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/download_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
+import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/download_task.dart';
+import 'package:night_reader/core/source_switch/source_switch_operation_lease.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/core/storage/book_storage_service.dart';
@@ -21,16 +23,6 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 
 import '../../support/path_providers.dart';
-
-/// 書的資料夾刪不掉（檔案被占用、刪的途中又寫進新檔）。
-class _AssetsStuck implements BookCoverStorageService {
-  @override
-  Future<void> deleteBookAssets(Book book) async =>
-      throw const FileSystemException('Directory not empty');
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
 
 final class _FileSystem extends IOOverrides {}
 
@@ -54,9 +46,14 @@ class _BusyDirectory extends Fake implements Directory {
   @override
   String get path => dir.path;
   @override
+  Directory get parent => dir.parent;
+  @override
   Future<bool> exists() => dir.exists();
   @override
   Future<FileStat> stat() => dir.stat();
+  @override
+  Future<Directory> rename(String newPath) async =>
+      throw const FileSystemException('Directory busy');
   @override
   Stream<FileSystemEntity> list({
     bool recursive = false,
@@ -180,16 +177,23 @@ void main() {
       isInBookshelf: true,
     );
     await books.upsert(book);
-    final storage = BookStorageService(
-      bookDao: books,
-      chapterDao: chapters,
-      coverStorage: _AssetsStuck(),
+    final assets = await AppStoragePaths.bookAssetDir(
+      BookCoverStorageService.bookStorageKey(book),
+      ensureExists: true,
     );
+    final storage = BookStorageService(bookDao: books, chapterDao: chapters);
 
-    await storage.removeFromShelf(() => book.bookUrl);
+    final files = IOOverrides.current ?? _FileSystem();
+    await IOOverrides.runZoned(
+      () => storage.removeFromShelf(() => book.bookUrl),
+      createDirectory: (path) => path == assets.path
+          ? _BusyDirectory(assets)
+          : files.createDirectory(path),
+    );
 
     expect(await books.getAll(), isEmpty);
     expect(await file.exists(), isFalse);
+    expect(await assets.exists(), isTrue);
   });
 
   group('移出後補清', () {
@@ -205,16 +209,18 @@ void main() {
       chapters = ChapterDao(db);
     }
 
-    BookStorageService service({bool busy = false}) => BookStorageService(
-      bookDao: books,
-      chapterDao: chapters,
-      coverStorage: busy ? _AssetsStuck() : null,
-    );
+    BookStorageService service() =>
+        BookStorageService(bookDao: books, chapterDao: chapters);
 
     Future<void> removeWhileBusy() {
       final files = IOOverrides.current ?? _FileSystem();
+      // 在換掉之前取得，不然又會繞回替身。
+      final assets = cover.parent;
       return IOOverrides.runZoned(
-        () => service(busy: true).removeFromShelf(() => book.bookUrl),
+        () => service().removeFromShelf(() => book.bookUrl),
+        createDirectory: (path) => path == assets.path
+            ? _BusyDirectory(assets)
+            : files.createDirectory(path),
         createFile: (path) =>
             path == copy.path ? _BusyFile(copy) : files.createFile(path),
       );
@@ -474,6 +480,134 @@ void main() {
     expect(await chapters.getByBook('gone'), isEmpty);
     expect(await downloads.getAll(), isEmpty);
   });
+
+  test('沒有書源的書在書架上，清理不刪它的正文', () async {
+    await books.upsert(
+      Book(bookUrl: 'sourceless', origin: '', name: '甲', isInBookshelf: true),
+    );
+    await addChapter('sourceless', origin: '');
+    await addChapter('sourceless', origin: 'https://old-source.example');
+
+    await BookStorageService(
+      bookDao: books,
+      chapterDao: chapters,
+      contentDao: contents,
+      downloadDao: downloads,
+    ).discardUnshelvedBooks();
+
+    expect(await contentBooks(), [' sourceless']);
+    expect(await chapters.getByBook('sourceless'), hasLength(1));
+  });
+
+  // 開 App 清理還在跑，讀者就把書加進書架並開始下載。
+  test('清理途中剛加入書架的書，下載任務留著，沒有書的任務照樣拿掉', () async {
+    await downloads.upsert(DownloadTask(bookUrl: 'gone', bookName: '已刪'));
+    for (final read in [1, 2]) {
+      await BookStorageService(
+        bookDao: books,
+        chapterDao: chapters,
+        contentDao: contents,
+        downloadDao: _JoinBeforeRead(db, read, 'joined$read'),
+      ).discardUnshelvedBooks();
+      expect(
+        (await downloads.getAll()).map((task) => task.bookUrl),
+        contains('joined$read'),
+      );
+    }
+    expect(
+      (await downloads.getAll()).map((task) => task.bookUrl),
+      isNot(contains('gone')),
+    );
+  });
+
+  test('停下沒有書的下載時，那本書正好加入書架：任務留著繼續下載', () async {
+    await downloads.upsert(DownloadTask(bookUrl: 'late', bookName: '乙'));
+    final service = _JoinWhileStopping(db, 'late');
+
+    await BookStorageService(
+      bookDao: books,
+      chapterDao: chapters,
+      contentDao: contents,
+      downloadDao: downloads,
+      downloadService: service,
+    ).discardUnshelvedBooks();
+
+    expect((await downloads.getAll()).single.bookUrl, 'late');
+    expect(service.released, isTrue);
+  });
+}
+
+/// 清理讀下載佇列的前（[order] 為 1）或後（2），[url] 加入書架並排入下載。
+class _JoinBeforeRead extends DownloadDao {
+  _JoinBeforeRead(super.db, this.order, this.url);
+
+  final int order;
+  final String url;
+
+  Future<void> _join() async {
+    await attachedDatabase.bookDao.upsert(
+      Book(
+        bookUrl: url,
+        origin: 'https://source.example',
+        name: url,
+        isInBookshelf: true,
+      ),
+    );
+    await upsert(DownloadTask(bookUrl: url, bookName: url));
+  }
+
+  @override
+  Future<List<DownloadTask>> getAll() async {
+    if (order == 1) await _join();
+    final tasks = await super.getAll();
+    if (order == 2) await _join();
+    return tasks;
+  }
+}
+
+/// 等下載停住的期間 [url] 加入書架。
+class _JoinWhileStopping extends Fake implements DownloadService {
+  _JoinWhileStopping(this.db, this.url);
+
+  final AppDatabase db;
+  final String url;
+  bool released = false;
+
+  @override
+  Future<SourceSwitchOperationLease> quiesceForSourceSwitch(Book book) async {
+    await db.bookDao.upsert(
+      Book(
+        bookUrl: url,
+        origin: 'https://source.example',
+        name: url,
+        isInBookshelf: true,
+      ),
+    );
+    return _Lease(this, book.bookUrl);
+  }
+
+  @override
+  Future<void> retireBook(String bookUrl) async {
+    await quiesceForSourceSwitch(Book(bookUrl: bookUrl));
+    await db.downloadDao.deleteByUrl(bookUrl);
+  }
+}
+
+class _Lease implements SourceSwitchOperationLease {
+  _Lease(this.service, this.url);
+
+  final _JoinWhileStopping service;
+  final String url;
+
+  @override
+  Future<void> retireInTransaction(AppDatabase db) =>
+      db.downloadDao.deleteByUrl(url);
+
+  @override
+  void committed() {}
+
+  @override
+  void rolledBack() => service.released = true;
 }
 
 /// 查到書之後、刪之前先做 [before]。

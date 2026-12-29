@@ -74,6 +74,7 @@ class SearchScope {
     save();
   }
 
+  /// 照書源管理的先後（[BookSourceDao.getEnabled]）；範圍只從裡面篩，不再重排。
   static Future<List<BookSource>> _searchable(BookSourceDao dao) async => [
     for (final source in await dao.getEnabled())
       if (source.isSearchEnabledByRuntime) source,
@@ -85,7 +86,7 @@ class SearchScope {
 
     if (_scope.isEmpty) {
       // 全部啟用書源
-      return _sortSources(await _searchable(dao));
+      return _searchable(dao);
     }
 
     if (_scope.contains('::')) {
@@ -95,51 +96,40 @@ class SearchScope {
       final url = _scope.substring(_scope.indexOf('::') + 2);
       final source = await dao.getByUrl(url);
       if (source != null && source.isOpenableSource) {
-        return _sortSources([source]);
+        return [source];
       }
       _scope = '';
-      return _sortSources(await _searchable(dao));
+      return _searchable(dao);
     }
 
     // 分組模式
     final groups = _scope.split(',').where((s) => s.isNotEmpty).toList();
     final allEnabled = await _searchable(dao);
+    final found = <String>{};
     final result = <BookSource>[];
-    final validGroups = <String>[];
-
-    for (final group in groups) {
-      final matched = allEnabled.where((s) {
-        return splitSourceGroups(s.bookSourceGroup).contains(group);
-      }).toList();
-      if (matched.isNotEmpty) {
-        validGroups.add(group);
-        result.addAll(matched);
-      }
+    for (final source in allEnabled) {
+      final matched = splitSourceGroups(source.bookSourceGroup)
+          .where(groups.contains)
+          .toList();
+      if (matched.isEmpty) continue;
+      found.addAll(matched);
+      result.add(source);
     }
 
     // 若分組內已無可用書源，退回全部
     if (result.isEmpty) {
       _scope = '';
-      return _sortSources(await _searchable(dao));
+      return allEnabled;
     }
 
     // 清理無效分組
+    final validGroups = groups.where(found.contains).toList();
     if (validGroups.length != groups.length) {
       _scope = validGroups.join(',');
       unawaited(save());
     }
 
-    // 去重
-    final seen = <String>{};
-    result.retainWhere((s) => seen.add(s.bookSourceUrl));
-
-    return _sortSources(result);
-  }
-
-  List<BookSource> _sortSources(List<BookSource> sources) {
-    final sorted = List<BookSource>.from(sources);
-    sorted.sort((a, b) => a.customOrder.compareTo(b.customOrder));
-    return sorted;
+    return result;
   }
 
   /// 寫入偏好設定；使用者在範圍面板選定的範圍由 SearchProvider 呼叫。

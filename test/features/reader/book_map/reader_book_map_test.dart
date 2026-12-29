@@ -248,6 +248,46 @@ void main() {
     await tearDownApp(tester);
   });
 
+  testWidgets('系統關閉動畫時直接到位，按鈕出得來，點章、返回都有效', (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await openMapBook(tester);
+    final start = _reading(tester);
+    await pinch(tester);
+    await settle(tester);
+    expect(find.text('重刷').hitTestable(), findsOneWidget);
+    await tester.tap(find.byTooltip('返回').hitTestable());
+    await settle(tester);
+    expect(bookMap, findsNothing);
+    expect(_reading(tester), start);
+
+    await pinch(tester);
+    await settle(tester);
+    await tester.tapAt(const Offset(330, 700));
+    await waitForText(tester);
+    expect(bookMap, findsNothing);
+    expect(_reading(tester).$1, greaterThan(start.$1 + 5));
+    await tearDownApp(tester);
+  });
+
+  testWidgets('還在縮小時就用手指拖著看，返回與重刷照樣出現', (tester) async {
+    await openMapBook(tester);
+    await pinch(tester);
+    await tester.pump(const Duration(milliseconds: 60));
+    final finger = await tester.startGesture(const Offset(200, 500));
+    for (var i = 0; i < 8; i++) {
+      await finger.moveBy(const Offset(0, 8));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await finger.up();
+    await settle(tester);
+    expect(bookMap, findsOneWidget);
+    expect(find.byTooltip('返回').hitTestable(), findsOneWidget);
+    expect(find.text('重刷').hitTestable(), findsOneWidget);
+    await tearDownApp(tester);
+  });
+
   testWidgets('重刷先問過，確定後看過的併進以前看過，沒有這一遍的就不能再按', (tester) async {
     await openMapBook(tester);
     await settle(tester, const Duration(seconds: 4));

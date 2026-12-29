@@ -55,7 +55,7 @@ extension ReplaceRuleScript on ReplaceRule {
           isRegex: isRegex,
           timeoutMillisecond: timeoutMillisecond,
           order: order,
-        ),
+        )..patternCache = patternCache,
       );
     }
     return variants;
@@ -145,7 +145,8 @@ List<_Match>? _matchesOf(ReplaceRule variant, String text, {required bool js}) {
     return found;
   }
   try {
-    final reg = javaRegExp(pattern);
+    final reg = variant.expressionFor(text);
+    if (reg == null) return const [];
     return [
       for (final match in reg.allMatches(text))
         (
