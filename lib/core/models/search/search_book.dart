@@ -223,6 +223,25 @@ class SearchBook with StoredRuleVariables {
     this.tocHtml,
   });
 
+  /// 舊找書紀錄只有代表書源，沒記下封面是哪個書源給的。沿用原來的
+  /// 備份和同步內容，但不把這個網址帶進畫面、詳情或書架。
+  String? _unpairedCover;
+
+  factory SearchBook.fromFindRecord(Map<String, dynamic> json) {
+    final book = SearchBook.fromJson(json);
+    book._unpairedCover = book.coverUrl;
+    book.coverUrl = null;
+    return book;
+  }
+
+  Map<String, dynamic> toFindRecord() {
+    final json = toJson();
+    if (coverUrl == null && _unpairedCover != null) {
+      json['coverUrl'] = _unpairedCover;
+    }
+    return json;
+  }
+
   factory SearchBook.fromJson(Map<String, dynamic> json) {
     return SearchBook(
       bookUrl: json['bookUrl'] ?? '',

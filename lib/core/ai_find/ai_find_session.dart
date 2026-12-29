@@ -695,16 +695,18 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
         'id': final String id,
         'book': final Map<String, Object?> data,
       }) {
-        final book = SearchBook.fromJson(data);
-        if (item['cover'] case [final String url, final String origin]) {
-          book.cover = (url: url, origin: origin);
-        }
+        // 舊進度的書卡可能把補圖記成自己的。只恢復有配對書源的圖。
+        final book = SearchBook.fromJson(data)..cover = null;
         if (item['origins'] case final List<Object?> origins) {
           for (final origin in origins) {
             if (origin case [final String url, final String name]) {
               book.addOrigin(url, name: name == url ? null : name);
             }
           }
+        }
+        if (item['cover'] case [final String url, final String origin]
+            when origin.isNotEmpty && book.origins.contains(origin)) {
+          book.cover = (url: url, origin: origin);
         }
         final found = _Found(id, book)
           ..detailTried = item['detailTried'] == true
@@ -715,11 +717,16 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
             final String value => value,
             _ => null,
           };
+          final origin = text('origin');
+          final paired =
+              origin != null &&
+              origin.isNotEmpty &&
+              book.origins.contains(origin);
           found.detail = Book(
             name: book.name,
             author: book.author ?? '',
-            coverUrl: text('coverUrl'),
-            origin: text('origin') ?? book.origin,
+            coverUrl: paired ? text('coverUrl') : null,
+            origin: origin ?? book.origin,
             intro: text('intro'),
             wordCount: text('wordCount'),
             kind: text('kind'),
