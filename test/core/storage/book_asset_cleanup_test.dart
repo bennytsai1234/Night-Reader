@@ -209,6 +209,7 @@ void main() {
     await removals.record(book);
 
     await removals.retry();
+    addTearDown(holder.release);
     expect(await file.exists(), isTrue);
     holder.release();
     await removals.retry();

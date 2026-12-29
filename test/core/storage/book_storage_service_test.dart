@@ -214,10 +214,12 @@ void main() {
 
     Future<void> removeWhileBusy() {
       final files = IOOverrides.current ?? _FileSystem();
+      // 在換掉之前取得，不然又會繞回替身。
+      final assets = cover.parent;
       return IOOverrides.runZoned(
         () => service().removeFromShelf(() => book.bookUrl),
-        createDirectory: (path) => path == cover.parent.path
-            ? _BusyDirectory(cover.parent)
+        createDirectory: (path) => path == assets.path
+            ? _BusyDirectory(assets)
             : files.createDirectory(path),
         createFile: (path) =>
             path == copy.path ? _BusyFile(copy) : files.createFile(path),
