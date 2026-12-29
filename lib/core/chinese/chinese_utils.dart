@@ -9,17 +9,10 @@ import 'package:flutter/services.dart' show rootBundle;
 class ChineseUtils {
   ChineseUtils._();
 
-  /// 解析好的字典；null 表示還沒載入，或只收到原文（[_unparsed]）。
-  static _Direction? _s2t;
-  static _Direction? _t2s;
+  /// 解析好的字典；null 表示還沒載入。
+  static _Dictionaries? _dictionaries;
 
-  /// [deferDictionaryData] 收到的原文，順序同 [dictionaryAssetPaths]；兩個
-  /// 方向都解析好就放掉。
-  static List<String>? _unparsed;
-
-  /// 可以轉換了；只收到原文的也算，第一次轉換時才解析。
-  static bool get isInitialized =>
-      _unparsed != null || _s2t != null && _t2s != null;
+  static bool get isInitialized => _dictionaries != null;
 
   /// OpenCC 字典 asset 路徑，順序與 [initializeFromDictionaryData] 的參數
   /// 一一對應：STPhrases、STCharacters、TSPhrases、TSCharacters。
@@ -49,56 +42,45 @@ class ChineseUtils {
     final results = await Future.wait(
       dictionaryAssetPaths.map(rootBundle.loadString),
     );
-    final parsed = await Isolate.run(
-      () => (s2t: _parseS2t(results), t2s: _parseT2s(results)),
-    );
-    _s2t ??= parsed.s2t;
-    _t2s ??= parsed.t2s;
+    final parsed = await Isolate.run(() => _Dictionaries.parse(results));
+    _dictionaries ??= parsed;
   }
-
-  static _Direction _parseS2t(List<String> data) =>
-      _Direction.parse(phrases: data[0], chars: data[1]);
-
-  static _Direction _parseT2s(List<String> data) =>
-      _Direction.parse(phrases: data[2], chars: data[3]);
 
   /// 用原始字典內容直接初始化。給背景 isolate 用——背景 isolate 拿不到
   /// rootBundle，由主 isolate 把字典原文（rootBundle 已快取）送過去。
   /// [dictionaryData] 順序須與 [dictionaryAssetPaths] 一致。
   static void initializeFromDictionaryData(List<String> dictionaryData) {
     if (isInitialized || dictionaryData.length != 4) return;
-    _s2t = _parseS2t(dictionaryData);
-    _t2s = _parseT2s(dictionaryData);
-  }
-
-  /// 同 [initializeFromDictionaryData]，但先只留著原文，哪個方向第一次要轉換
-  /// 才解析那個方向。給常駐的書源 isolate 用：有四條，多半整次開 App 都不
-  /// 轉換，或只轉成簡體比對書名；轉成繁體的字典佔了幾乎全部的記憶體與解析
-  /// 時間。畫面與閱讀器的正文要一轉就有，用另外兩個。
-  static void deferDictionaryData(List<String> dictionaryData) {
-    if (isInitialized || dictionaryData.length != 4) return;
-    _unparsed = dictionaryData;
+    _dictionaries = _Dictionaries.parse(dictionaryData);
   }
 
   /// 簡體轉繁體 (同步)
   static String s2t(String text) {
-    if (text.isEmpty) return text;
-    if (_unparsed case final data?) {
-      _s2t ??= _parseS2t(data);
-      if (_t2s != null) _unparsed = null;
-    }
-    return _s2t?.convert(text) ?? text;
+    final dictionaries = _dictionaries;
+    if (text.isEmpty || dictionaries == null) return text;
+    return dictionaries.s2t.convert(text);
   }
 
   /// 繁體轉簡體 (同步)
   static String t2s(String text) {
-    if (text.isEmpty) return text;
-    if (_unparsed case final data?) {
-      _t2s ??= _parseT2s(data);
-      if (_s2t != null) _unparsed = null;
-    }
-    return _t2s?.convert(text) ?? text;
+    final dictionaries = _dictionaries;
+    if (text.isEmpty || dictionaries == null) return text;
+    return dictionaries.t2s.convert(text);
   }
+}
+
+/// 兩個方向的字典。
+class _Dictionaries {
+  const _Dictionaries(this.s2t, this.t2s);
+
+  /// [data] 順序同 [ChineseUtils.dictionaryAssetPaths]。
+  factory _Dictionaries.parse(List<String> data) => _Dictionaries(
+    _Direction.parse(phrases: data[0], chars: data[1]),
+    _Direction.parse(phrases: data[2], chars: data[3]),
+  );
+
+  final _Direction s2t;
+  final _Direction t2s;
 }
 
 /// 一個方向的詞組與單字表。
