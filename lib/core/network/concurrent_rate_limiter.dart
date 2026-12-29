@@ -14,9 +14,14 @@ class ConcurrentRecord {
 }
 
 /// 另一個 isolate 擁有的限流紀錄：[acquire] 等到可以發請求時回傳一張票，
-/// 請求結束時 [release] 交回。
+/// 請求結束時 [release] 交回。[cancelToken] 取消時離開隊伍，不佔名額；取消前
+/// 剛好借到的照樣回傳，要交回。
 abstract interface class ConcurrentRateDelegate {
-  Future<int> acquire(String key, String concurrentRate);
+  Future<int> acquire(
+    String key,
+    String concurrentRate, {
+    CancelToken? cancelToken,
+  });
   void release(int ticket);
 }
 
@@ -47,12 +52,13 @@ class ConcurrentRateLimiter {
 
     final delegate = ConcurrentRateLimiter.delegate;
     if (delegate != null) {
-      final pending = delegate.acquire(key, rate!);
+      if (cancelToken?.cancelError case final cancelled?) throw cancelled;
+      final pending = delegate.acquire(key, rate!, cancelToken: cancelToken);
       final int ticket;
       try {
         ticket = await untilCancelled(pending, cancelToken);
       } on DioException catch (e) {
-        // 取消後名額可能之後才借到：借到就還，不佔著這個書源。
+        // 取消時名額可能剛好借到：借到就還，不佔著這個書源。
         if (e.type == DioExceptionType.cancel) {
           unawaited(pending.then(delegate.release, onError: (_) {}));
         }

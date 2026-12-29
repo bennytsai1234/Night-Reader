@@ -344,6 +344,10 @@ final class SourceWorker {
   /// 固定間隔限流的書源之後的請求會一直排隊。
   final Set<int> _tickets = {};
 
+  /// 這個 worker 還在排隊等的限流名額；它說不等了就取消，不讓沒人要的排在
+  /// 前面。
+  final Map<int, CancelToken> _rateWaits = {};
+
   /// 活著的 worker；主 isolate 的記憶體寫入轉送給它們。
   static final Set<SourceWorker> _live = {};
 
@@ -832,8 +836,18 @@ final class SourceWorker {
           await jar.delete(uri, withDomainSharedCookie);
         }
         return null;
-      case _RateAcquire(:final key, :final concurrentRate):
-        final record = await ConcurrentRateLimiter.acquire(key, concurrentRate);
+      case _RateAcquire(:final id, :final key, :final concurrentRate):
+        final waiting = from._rateWaits[id] = CancelToken();
+        final ConcurrentRecord? record;
+        try {
+          record = await ConcurrentRateLimiter.acquire(
+            key,
+            concurrentRate,
+            cancelToken: waiting,
+          );
+        } finally {
+          from._rateWaits.remove(id);
+        }
         if (from._killed) {
           // 排隊時 worker 已經結束，沒有人會交回。
           ConcurrentRateLimiter.release(record);
@@ -881,6 +895,8 @@ final class SourceWorker {
               : StackTrace.fromString(stackTrace),
           isError: isError,
         );
+      case _RateCancel(:final id):
+        from._rateWaits[id]?.cancel();
       case _RateRelease(:final ticket):
         from._tickets.remove(ticket);
         ConcurrentRateLimiter.release(_rateTickets.remove(ticket));
@@ -1258,10 +1274,28 @@ final class _MainRateLimits implements ConcurrentRateDelegate {
   _MainRateLimits(this._channel);
 
   final IsolateChannel _channel;
+  int _nextId = 0;
 
   @override
-  Future<int> acquire(String key, String concurrentRate) async =>
-      await _channel.request(_RateAcquire(key, concurrentRate)) as int;
+  Future<int> acquire(
+    String key,
+    String concurrentRate, {
+    CancelToken? cancelToken,
+  }) async {
+    final id = _nextId++;
+    var waiting = true;
+    unawaited(
+      cancelToken?.whenCancel.then((_) {
+        if (waiting) _channel.notify(_RateCancel(id));
+      }),
+    );
+    try {
+      return await _channel.request(_RateAcquire(id, key, concurrentRate))
+          as int;
+    } finally {
+      waiting = false;
+    }
+  }
 
   @override
   void release(int ticket) => _channel.notify(_RateRelease(ticket));
@@ -1457,10 +1491,18 @@ final class _CookieJarDelete {
 }
 
 final class _RateAcquire {
-  const _RateAcquire(this.key, this.concurrentRate);
+  const _RateAcquire(this.id, this.key, this.concurrentRate);
 
+  final int id;
   final String key;
   final String concurrentRate;
+}
+
+/// 排隊中的 [_RateAcquire] 不等了。
+final class _RateCancel {
+  const _RateCancel(this.id);
+
+  final int id;
 }
 
 final class _RateRelease {

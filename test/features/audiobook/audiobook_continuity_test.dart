@@ -80,6 +80,7 @@ void main() {
   late AudiobookPlayer player;
   late Book book;
   late DateTime clock;
+  late FakeAudioFocusSession focusSession;
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
@@ -121,7 +122,7 @@ void main() {
       sourceService: source,
       sync: FakeSync(),
       playback: playback,
-      audioFocus: AudioFocus(platform: FakeAudioFocusSession()),
+      audioFocus: AudioFocus(platform: focusSession = FakeAudioFocusSession()),
       now: () => clock,
     );
   });
@@ -180,6 +181,21 @@ void main() {
       expect(playback.playing, isFalse);
     });
 
+    test('換集途中拔了耳機：載好也不從喇叭出聲', () async {
+      await listening();
+      source.gate = Completer<void>();
+      final switching = player.playChapter(2);
+      await waitUntil(() => player.phase == AudiobookPhase.loading, '載入選的那一集');
+      focusSession.noisyEvents.add(null);
+      await pumpEventQueue();
+      expect(playback.playing, isFalse);
+      source.gate!.complete();
+      await switching;
+      await pumpEventQueue();
+      expect(player.phase, AudiobookPhase.paused);
+      expect(engine.playing, isFalse);
+    });
+
     test('下一集播不出來：回報暫停', () async {
       await listening();
       source.failing.add('https://audio.test/ep2');
@@ -187,6 +203,7 @@ void main() {
       await pumpEventQueue();
       expect(player.phase, AudiobookPhase.failed);
       expect(playback.playing, isFalse);
+      expect(playback.buffering, isFalse);
     });
 
     test('暫停中換集：還沒出聲前不說播著', () async {
@@ -297,6 +314,9 @@ void main() {
       source.failing.add('https://audio.test/ep0');
       engine.fail(StateError('Source error'));
       await waitUntil(() => player.phase == AudiobookPhase.failed, '停下');
+      await pumpEventQueue();
+      expect(playback.playing, isFalse);
+      expect(playback.buffering, isFalse);
       source.failing.clear();
       await player.retryFailed(resume: true);
       expect(player.playing, isTrue);

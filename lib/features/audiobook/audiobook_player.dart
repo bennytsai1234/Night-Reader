@@ -503,6 +503,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
       commands: _commands,
     );
     _wantPlay = false;
+    _continuing = false;
     _engineHolds = false;
     final opened = _chapters.isNotEmpty;
     // 打不開就不再是載入中；這一集播不出來的由呼叫的地方交出停著的狀態。
@@ -1108,8 +1109,20 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
       ..add(engine.durationStream.listen(_onDuration))
       ..add(engine.bufferingStream.listen(_onBuffering))
       ..add(engine.completedStream.listen((_) => unawaited(_onCompleted())))
-      ..add(engine.errorStream.listen(_onError));
+      ..add(engine.errorStream.listen(_onError))
+      ..add(_audioFocus.changes.listen(_onFocusChange));
     return engine;
+  }
+
+  /// 載入或換集途中拔了耳機：引擎這時沒在播、不會自己停，載好會從喇叭出聲，
+  /// 所以當成按了暫停。播著時由引擎自己停。
+  void _onFocusChange(AudioFocusChange change) {
+    if (change != AudioFocusChange.lost || !_wantPlay) return;
+    if (_continuing ||
+        _phase == AudiobookPhase.opening ||
+        _phase == AudiobookPhase.loading) {
+      unawaited(pause());
+    }
   }
 
   // --- 播放控制 ---
