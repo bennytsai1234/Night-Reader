@@ -24,6 +24,7 @@ import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/cookie_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
+import 'package:night_reader/core/models/book/reader_chapter_content.dart';
 import 'package:night_reader/core/models/download_task.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/core/storage/book_toc_reverser.dart';
@@ -2070,5 +2071,60 @@ void main() {
       const Duration(seconds: 5),
     );
     expect(await BookDao(db).getByUrl(url), isNotNull);
+  });
+
+  test('舊備份裡讀不了的章不蓋掉這台讀得到的，這台沒有時照樣記下失敗', () async {
+    const origin = 'https://unread.example';
+    const url = '$origin/b';
+    final contents = ReaderChapterContentDao(db);
+    await BookDao(db).upsert(
+      Book(bookUrl: url, origin: origin, name: '讀不了', isInBookshelf: true),
+    );
+    addTearDown(() async {
+      await contents.deleteByBook(origin, url);
+      await BookDao(db).deleteByUrl(url);
+    });
+    final unread = [
+      ('blank', 1, ' \n'),
+      ('failed-blank', 2, ' \n'),
+      ('pending', 0, '半章'),
+      ('failed', 2, '下載失敗'),
+    ];
+    for (final (chapter, _, _) in unread) {
+      await contents.upsertEntry(
+        ReaderChapterContentEntry.fromJson(
+          _downloaded(origin, '這台的正文', chapterUrl: chapter),
+        ),
+      );
+    }
+    final zip = await writeZip('unread.zip', {
+      'manifest.json': jsonEncode({'schemaVersion': 14}),
+      'readerChapterContent.json': jsonEncode([
+        for (final (chapter, status, text) in [
+          ...unread,
+          ('only-there', 2, '下載失敗'),
+        ])
+          {
+            ..._downloaded(origin, text, chapterUrl: chapter),
+            'status': status,
+            'failureMessage': status == 2 ? text : null,
+          },
+        _downloaded(origin, '備份的正文', chapterUrl: 'good'),
+      ]),
+    });
+
+    final result = await RestoreService().restoreFromZip(zip);
+
+    expect(result.failedFiles, isEmpty);
+    final entries = {
+      for (final entry in await contents.getEntriesByBookUrls([url]))
+        entry.chapterUrl: (entry.status, entry.content),
+    };
+    const ready = ReaderChapterContentStatus.ready;
+    expect(entries, {
+      for (final (chapter, _, _) in unread) chapter: (ready, '這台的正文'),
+      'only-there': (ReaderChapterContentStatus.failed, '下載失敗'),
+      'good': (ready, '備份的正文'),
+    });
   });
 }

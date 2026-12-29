@@ -814,9 +814,15 @@ class RestoreService {
           case 'readerChapterContent.json':
           case 'readerChapterContents.json':
             final entry = ReaderChapterContentEntry.fromJson(item);
-            // 只有空白的打開來是空的，不拿它蓋掉這台已下載的正文；缺的章由
-            // 書架自動下載補抓。
-            if (entry.isReady && !entry.hasDisplayContent) break;
+            // 只有空白的不存；其他讀不了的（抓取失敗、沒抓完）也不拿來蓋掉
+            // 這台讀得到的正文。缺的章由書架自動下載補抓。
+            if (!entry.isReadable &&
+                (entry.isReady ||
+                    await _chapterContentDao.hasReadyContent(
+                      contentKey: entry.contentKey,
+                    ))) {
+              break;
+            }
             await _chapterContentDao.upsertEntry(entry);
             await BookIllustrationStorage.markUnfetchedIfIllustrated(entry);
             break;
