@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/background_work/work_phase.dart';
 import 'package:night_reader/core/ai_repair/ai_create_prompt.dart';
+import 'package:night_reader/core/ai_repair/ai_repair_prompt.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_session.dart';
 import 'package:night_reader/core/ai_repair/source_repair_batch.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
@@ -772,10 +773,13 @@ class SingleRepairRun extends RepairRun {
     await _session.start();
     if (_session.isPaused) return WorkPhase.paused;
     if (create != null && _session.job.repairedSource != null) _sourceEdits++;
-    // 單一修復也必須保留「網站不穩定＝無法修復」的可移除狀態。
+    // 單一修復也必須保留「網站不穩定＝無法修復」的可移除狀態；只有發現頁
+    // 不穩定的記成發現失效。
     if (create == null &&
-        _session.job.confirmedUnfixable &&
-        _session.job.giveUpWhy == 'site_unstable') {
+        const {
+          'site_unstable',
+          aiDiscoveryUnstable,
+        }.contains(_session.job.giveUpWhy)) {
       await _markUnfixable(_session.job.original, _session.job.giveUpWhy);
       _sourceEdits++;
     }

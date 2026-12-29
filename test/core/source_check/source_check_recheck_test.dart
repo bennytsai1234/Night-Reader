@@ -10,6 +10,7 @@ import 'package:night_reader/core/ai_repair/source_repair_batch.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/core/network/cloudflare.dart';
 import 'package:night_reader/core/source_check/check_source_service.dart';
 import 'package:night_reader/core/source_check/source_check_diagnostics.dart';
 import 'package:night_reader/core/source_check/source_check_isolate.dart';
@@ -43,12 +44,13 @@ class _Stuck extends _Outcome {
   const _Stuck();
 }
 
-CheckIssue _caught(Object error, {String stage = 'content'}) =>
+CheckIssue _caught(Object error, {CheckMode mode = CheckMode.search}) =>
     issueFromException(
-      stage: stage,
+      stage: mode == CheckMode.search ? 'content' : 'discovery',
       error: error,
-      mode: CheckMode.search,
+      mode: mode,
       networkDown: false,
+      searchChecked: true,
     );
 
 /// 整批校驗第一輪裡逾時、斷線的書源，其他都校驗完後再校驗一次，照第二次的
@@ -123,6 +125,8 @@ void main() {
             isHealthy: issue == null,
             updatedSourceJson: checked.toJson(),
             logs: const [],
+            discoveryOutage: issue?.discoveryOutage,
+            readingOutage: issue?.readingOutage,
           );
         }
 
@@ -247,17 +251,20 @@ void main() {
         const SocketException("Failed host lookup: 's0.example'"),
         false,
       ),
+      ('blocked by the site', SiteBlockedException(), false),
       ('rule broken', const FormatException('解析字串失敗'), false),
     ]) {
-      test('$name: ${again ? 'yes' : 'no'}', () async {
-        final urls = await store(2);
-        final (:service, :started, mostAtOnceAgain: _) = serviceWith({
-          urls.first: [_Failed(_caught(error)), const _Healthy()],
+      for (final mode in CheckMode.values) {
+        test('$name in ${mode.name}: ${again ? 'yes' : 'no'}', () async {
+          final urls = await store(2);
+          final (:service, :started, mostAtOnceAgain: _) = serviceWith({
+            urls.first: [_Failed(_caught(error, mode: mode)), const _Healthy()],
+          });
+          final report = await service.check(urls);
+          expect(started, hasLength(again ? 3 : 2));
+          expect(report.affectedCount, again ? 0 : 1);
         });
-        final report = await service.check(urls);
-        expect(started, hasLength(again ? 3 : 2));
-        expect(report.affectedCount, again ? 0 : 1);
-      });
+      }
     }
 
     test('login required: no', () async {

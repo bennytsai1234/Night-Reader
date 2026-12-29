@@ -147,13 +147,19 @@ class SourceChecker {
     _log(
       '  ✕ [${_source.bookSourceName}] ${_source.runtimeHealth.label}: $mergedMessage',
     );
-    return _buildResult(primary.stage, mergedMessage, isHealthy: false);
+    return _buildResult(
+      primary.stage,
+      mergedMessage,
+      isHealthy: false,
+      issues: issues,
+    );
   }
 
   SourceCheckIsolateResult _buildResult(
     String stage,
     String message, {
     required bool isHealthy,
+    List<CheckIssue> issues = const [],
   }) {
     return SourceCheckIsolateResult(
       stage: stage,
@@ -163,6 +169,11 @@ class SourceChecker {
       // 後一段才知道的值，在交回整份校驗前也遮一次。
       logs: _logs.map(hideCollectedSecrets).toList(),
       diagnostics: _diagnostics.map(hideCollectedSecrets).toList(),
+      discoveryOutage: issues
+          .map((i) => i.discoveryOutage)
+          .nonNulls
+          .firstOrNull,
+      readingOutage: issues.map((i) => i.readingOutage).nonNulls.firstOrNull,
     );
   }
 
@@ -711,6 +722,7 @@ class SourceChecker {
       error: failure,
       mode: mode,
       networkDown: _networkDown == true,
+      searchChecked: _config.checkSearch,
     );
     _recordIssue(
       issues,
@@ -721,6 +733,8 @@ class SourceChecker {
             '${compactChapterTitle(sample.chapter.title)}的圖片打不開：'
             '${issue.message}',
         health: issue.health,
+        discoveryOutage: issue.discoveryOutage,
+        readingOutage: issue.readingOutage,
       ),
       error: failure,
     );
@@ -1048,6 +1062,7 @@ class SourceChecker {
       error: error,
       mode: mode,
       networkDown: _networkDown == true,
+      searchChecked: _config.checkSearch,
     ),
     error: error,
   );
