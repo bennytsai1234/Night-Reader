@@ -56,7 +56,7 @@ final class AssistantSession {
     }
     if (_privateField.hasMatch(text) ||
         aiPreferenceText(text) != text.trim() ||
-        CrashTrail.redact(text) != text) {
+        CrashTrail.hasCredential(text)) {
       return const AssistantResult.stopped('請移除帳密或登入資料再送出');
     }
     final token = _active = CancelToken();
@@ -208,7 +208,7 @@ final class _Request extends AgentTask<_Command> {
         (text) =>
             aiPreferenceText(text) != text ||
             redact(text) != text ||
-            CrashTrail.redact(text) != text,
+            CrashTrail.hasCredential(text),
       )) {
         throw const FormatException('請移除帳密或登入資料');
       }
