@@ -74,9 +74,9 @@ class TrailingSwap extends StatelessWidget {
 class _HorizontalClipper extends CustomClipper<Rect> {
   const _HorizontalClipper();
 
-  /// 淡出中的那個以新的那個的中線為準上下置中，最高是一列的最小高度
-  /// （排序把手），上下各留這麼多就不會被裁到。
-  static const double _overhang = AppGrouped.rowMinHeight;
+  /// 淡出中的那個以新的那個的中線為準上下置中，最高是排序把手的
+  /// 點擊範圍，上下各留這麼多就不會被裁到。
+  static const double _overhang = AppGlass.buttonSize;
 
   @override
   Rect getClip(Size size) =>

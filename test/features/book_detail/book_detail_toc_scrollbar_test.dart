@@ -50,7 +50,8 @@ void main() {
         0.01,
       ),
     );
-    expect(rowPitch(tester), closeTo(48, 0.01));
+    // 單行列 48 加下面的分隔線。
+    expect(rowPitch(tester), closeTo(48.5, 0.01));
   });
 
   testWidgets('甩動目錄後接著拖捲軸：一像素一像素往下拖，頁首下的列只往前、'

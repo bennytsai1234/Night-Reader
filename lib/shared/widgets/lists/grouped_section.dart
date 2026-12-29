@@ -17,9 +17,6 @@ import 'swipe_actions.dart';
 /// [header] 只給說明文件（隱私說明、權限）的段落標題用，夾在兩張卡中間，
 /// 上下空白一樣。
 ///
-/// 卡片裡有帶控制元件的列（[GroupedControlRow]）時，整張卡的列都至少
-/// [AppGrouped.controlRowHeight] 高。
-///
 /// 列與列之間自動插入髮絲分隔線；有任一列（[GroupedRowLike]，可包在
 /// [SwipeActions]、[KeyedSubtree] 或單子元件的外框內）帶列首圖示時，分隔線
 /// 從文字起點開始。分組本身帶上方間距，連續排列即可。
@@ -32,7 +29,6 @@ class GroupedSection extends StatelessWidget {
     this.margin,
     this.topGap = AppGrouped.sectionGap,
     this.sliced = false,
-    this.controls,
   }) : assert(!sliced || margin == null, '逐列建的組，左右外距固定是 AppGrouped.margin');
 
   static const _defaultMargin = EdgeInsets.symmetric(
@@ -72,12 +68,6 @@ class GroupedSection extends StatelessWidget {
   /// 能拖的列要配 `DragReorderLook.slices`，而且這一組就是全部能拖的列。
   final bool sliced;
 
-  /// 這張卡片帶不帶控制元件；null 時看 [children]（[groupedRowHasControl]）。
-  /// 控制元件包在頁面自己的外框裡、認不出來時由頁面指定（[withControls]）。
-  final bool? controls;
-
-  bool get _hasControls => controls ?? children.any(groupedRowHasControl);
-
   /// 分隔線的左縮排：沒有覆寫時，有任一列帶列首圖示就從文字起點開始。
   double get _indent =>
       separatorIndent ??
@@ -94,19 +84,6 @@ class GroupedSection extends StatelessWidget {
     margin: margin,
     topGap: topGap,
     sliced: sliced,
-    controls: _hasControls,
-    children: children,
-  );
-
-  /// 同一組當成帶控制元件的卡片排（見 [controls]）。
-  GroupedSection withControls() => GroupedSection(
-    key: key,
-    header: header,
-    separatorIndent: separatorIndent,
-    margin: margin,
-    topGap: topGap,
-    sliced: sliced,
-    controls: true,
     children: children,
   );
 
@@ -119,7 +96,6 @@ class GroupedSection extends StatelessWidget {
     margin: margin,
     topGap: gap,
     sliced: sliced,
-    controls: controls,
     children: children,
   );
 
@@ -128,7 +104,6 @@ class GroupedSection extends StatelessWidget {
   /// 的列不會撞在一起；組沒有 key 時，列的 key 要在整份清單裡唯一。
   ({Widget? lead, List<Widget> rows}) slices() {
     final indent = _indent;
-    final floor = _hasControls;
     Key? keyOf(Object? part) =>
         part == null ? null : ValueKey<(Key?, Object)>((key, part));
     final header = this.header;
@@ -158,26 +133,13 @@ class GroupedSection extends StatelessWidget {
                 tail: index == children.length - 2
                     ? GroupedTail.of(children.last)
                     : null,
-                child: floor ? _floorRow(row) : row,
+                child: row,
               ),
             ),
           ),
       ],
     );
   }
-
-  /// 帶控制元件的卡片裡的一列：至少 [AppGrouped.controlRowHeight] 高。
-  /// 正在拉開收起的那一段高度照它自己。
-  static Widget _floorRow(Widget row) => row is GroupedTailRow
-      ? row
-      : ConstrainedBox(
-          // 列數會變的卡片靠 key 對回原來那一列；外層照列自己的 key 另給一把。
-          key: row.key == null ? null : ValueKey<Key>(row.key!),
-          constraints: const BoxConstraints(
-            minHeight: AppGrouped.controlRowHeight,
-          ),
-          child: row,
-        );
 
   static Widget _wrapRow(Widget row, Widget Function(Widget row) wrap) =>
       row is GroupedRowHost ? (row as GroupedRowHost).wrapRow(wrap) : wrap(row);
@@ -186,13 +148,12 @@ class GroupedSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final chrome = AppChrome.of(context);
     final indent = _indent;
-    final floor = _hasControls;
     final rows = <Widget>[];
     for (var i = 0; i < children.length; i++) {
       if (i > 0 && children[i] is! GroupedTailRow) {
         rows.add(InsetSeparator(indent: indent));
       }
-      rows.add(floor ? _floorRow(children[i]) : children[i]);
+      rows.add(children[i]);
     }
     final effectiveMargin = marginOf(context);
 
@@ -402,20 +363,6 @@ abstract interface class GroupedRowLike {
   bool get hasLeading;
 }
 
-/// 帶控制元件的列：開關、打勾、分段、步進。
-abstract interface class GroupedControlRow {}
-
-/// 穿過常見外框找出列本身，判斷是不是帶控制元件的列。
-bool groupedRowHasControl(Widget widget) => switch (widget) {
-  GroupedControlRow() => true,
-  GroupedContent(:final child) => groupedRowHasControl(child),
-  SwipeActions(:final child) => groupedRowHasControl(child),
-  KeyedSubtree(:final child) => groupedRowHasControl(child),
-  ProxyWidget(:final child) => groupedRowHasControl(child),
-  SingleChildRenderObjectWidget(:final child?) => groupedRowHasControl(child),
-  _ => false,
-};
-
 /// 一定要在最外層的列外框（能拖的列）：攤成一列一項時（[GroupedSection.sliced]）
 /// 卡片的那一段包在它裡面，拿起、讓位時整段卡片跟著列走。
 abstract interface class GroupedRowHost {
@@ -469,6 +416,12 @@ class GroupedContent extends StatelessWidget {
   /// 數值步進列自己有上下高度，只補左右。
   static const EdgeInsets stepperPadding = EdgeInsets.symmetric(
     horizontal: AppGrouped.rowPadding,
+  );
+
+  /// 整列只有一條分段（36 高）：上下補到 [AppGrouped.rowMinHeight]。
+  static const EdgeInsets segmentedPadding = EdgeInsets.symmetric(
+    horizontal: AppGrouped.rowPadding,
+    vertical: AppSpacing.sm,
   );
 
   final Widget child;
