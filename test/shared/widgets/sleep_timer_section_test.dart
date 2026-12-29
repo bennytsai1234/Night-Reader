@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:night_reader/core/playback/sleep_timer.dart';
 import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/sleep_timer_section.dart';
 
 import '../../support/tap_reach.dart';
@@ -220,5 +221,79 @@ void main() {
     final far = reach(tester, pill, custom, max: 12);
     expect(far.top, closeTo(6, 0.5));
     expect(far.bottom, closeTo(6, 0.5));
+  });
+
+  testWidgets('字放大後每個選項都看得完整、一樣寬，分兩排也都點得到，骨架同高', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final timer = SleepTimer(onExpired: () {});
+    addTearDown(timer.dispose);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final options = [
+      for (final option in SleepTimerOption.values)
+        if (option != SleepTimerOption.custom) option,
+    ];
+    for (final (width, scale, runs) in [
+      (326.0, 1.0, 1),
+      (256.0, 1.0, 1),
+      (326.0, 2.0, 2),
+      (256.0, 1.6, 2),
+      (256.0, 2.0, 2),
+    ]) {
+      final reason = '寬 $width、字級 $scale';
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      final section = SleepTimerSection(timer: timer);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: Center(
+                child: SizedBox(width: width, child: section),
+              ),
+            ),
+          ),
+        ),
+      );
+      final tracks = find.byType(GlassSegmented<SleepTimerOption>);
+      expect(tracks, findsNWidgets(runs), reason: reason);
+
+      final cell = (width - 4) / (options.length ~/ runs); // 軌道左右各內縮 2。
+      for (final label in [for (final o in options) o.label, '自訂']) {
+        final text = find.text(label);
+        final paragraph = tester.renderObject<RenderBox>(text);
+        final shown = tester.getRect(text);
+        expect(
+          paragraph.size.width,
+          greaterThanOrEqualTo(
+            paragraph.getMaxIntrinsicWidth(double.infinity) - 0.5,
+          ),
+          reason: '「$label」沒有被切，$reason',
+        );
+        expect(shown.width, lessThanOrEqualTo(cell), reason: '「$label」$reason');
+      }
+
+      for (final option in options) {
+        await tester.tap(find.text(option.label));
+        await tester.pumpAndSettle();
+        expect(timer.option, option, reason: reason);
+      }
+      await tester.tap(find.text('自訂'));
+      await tester.pumpAndSettle();
+      expect(timer.option, SleepTimerOption.custom, reason: reason);
+      expect(tester.takeException(), isNull, reason: reason);
+
+      final shape = GroupedItemShape.of(
+        section,
+        context: tester.element(find.byType(SleepTimerSection)),
+        width: width,
+      );
+      expect(
+        shape.height,
+        moreOrLessEquals(
+          tester.getSize(find.byType(SleepTimerSection)).height,
+          epsilon: 0.5,
+        ),
+        reason: '骨架，$reason',
+      );
+    }
   });
 }

@@ -3,6 +3,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/chinese/chinese_utils.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/number_stepper_row.dart';
 import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 
@@ -274,5 +276,105 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(tester.getSize(find.text('語速')).width, greaterThan(0));
+  });
+
+  testWidgets('同一張卡片的數值框一樣寬，「＋」和開關、箭頭同一條右緣', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    // 測試字型每個字都是全寬，只用兩個字以內的值，和真字型一樣裝得進 64。
+    final steppers = [
+      for (final (label, value, min, max, unit) in [
+        ('字號', 18.0, 14.0, 40.0, ''),
+        ('首行縮排', 2.0, 0.0, 4.0, ''),
+        ('左右留白', 5.0, 2.0, 9.0, '%'),
+      ])
+        NumberStepperRow(
+          label: label,
+          value: value,
+          min: min,
+          max: max,
+          step: 1,
+          unit: unit,
+          onChanged: (_) {},
+        ),
+    ];
+    for (final width in [320.0, 360.0, 390.0]) {
+      for (final scale in [1.0, 2.0]) {
+        final reason = '寬 $width、字級 $scale';
+        tester.view.physicalSize = Size(width, 1600);
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: GroupedSection(
+                  children: [
+                    GroupedSwitchRow(
+                      title: '開關',
+                      value: true,
+                      onChanged: (_) {},
+                    ),
+                    GroupedRow(title: '下一頁', onTap: () {}),
+                    for (final row in steppers)
+                      GroupedContent(
+                        padding: GroupedContent.stepperPadding,
+                        child: row,
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        expect(tester.takeException(), isNull, reason: reason);
+
+        // 數值膠囊是列裡唯一有底色的 Material。
+        final boxes = [
+          for (final row in steppers)
+            tester.getRect(
+              find.descendant(
+                of: find.byWidget(row),
+                matching: find.byType(Material),
+              ),
+            ),
+        ];
+        for (final box in boxes) {
+          expect(box.width, boxes.first.width, reason: reason);
+          expect(box.right, boxes.first.right, reason: reason);
+        }
+        if (scale == 1) expect(boxes.first.width, 64);
+
+        final edge = tester
+            .getRect(
+              find.descendant(
+                of: find.byType(GroupedSwitch),
+                matching: find.byType(AnimatedContainer),
+              ),
+            )
+            .right;
+        for (final row in steppers) {
+          final plus = tester.getRect(
+            find
+                .ancestor(
+                  of: find.descendant(
+                    of: find.byWidget(row),
+                    matching: find.byIcon(Icons.add_rounded),
+                  ),
+                  matching: find.byType(DecoratedBox),
+                )
+                .first,
+          );
+          expect(plus.right, edge, reason: '「＋」和開關，$reason');
+        }
+        // 箭頭的字形右緣也停在列的內距，one_row_height_test 量。
+        expect(
+          edge,
+          tester.getRect(find.byType(GroupedRow).last).right -
+              AppGrouped.rowPadding,
+          reason: reason,
+        );
+      }
+    }
   });
 }
