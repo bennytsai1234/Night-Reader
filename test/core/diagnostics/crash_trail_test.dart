@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/native.dart' show SqliteException;
@@ -191,6 +192,180 @@ void main() {
     expect(text, contains('page=2'));
     expect(text, contains('"User-Agent": "夜讀"'));
   });
+
+  /// 登入值不會進紀錄，[kept] 這些查問題要看的還在。
+  void expectMasked(
+    String line, {
+    required List<String> secrets,
+    List<String> kept = const [],
+  }) {
+    CrashTrail.resetForTesting();
+    CrashTrail.log(line);
+    final text = CrashTrail.render();
+    for (final secret in secrets) {
+      expect(text, isNot(contains(secret)), reason: line);
+    }
+    for (final part in kept) {
+      expect(text, contains(part), reason: line);
+    }
+  }
+
+  test('login values are masked however the text writes them', () {
+    // JSON、跳脫過的 JSON、JS 物件與 Dart 的 Map。
+    expectMasked(
+      '網站回了 {"code":401,"data":{"access_token":"abc\\"123","msg":"過期"}}',
+      secrets: ['abc', '123'],
+      kept: ['"code":401', '"msg":"過期"'],
+    );
+    expectMasked(
+      r'header: {\"X-Auth-Token\":\"tok-1\",\"Cookie\":\"sid=ck-1; b=ck-2\"}',
+      secrets: ['tok-1', 'ck-1', 'ck-2'],
+    );
+    expectMasked(
+      "{username: 'reader-1', password: 'pw-1,2', page: 3}",
+      secrets: ['reader-1', 'pw-1', ',2'],
+      kept: ['page: 3'],
+    );
+    expectMasked(
+      '{user-agent: 夜讀, refresh_token: rt-1, accept: text/html}',
+      secrets: ['rt-1'],
+      kept: ['user-agent: 夜讀', 'accept: text/html'],
+    );
+    // 表單的第一格前面沒有 ?、&。
+    expectMasked(
+      '送出 password=pw-1&page=2',
+      secrets: ['pw-1'],
+      kept: ['page=2'],
+    );
+    expectMasked(
+      'GET https://a.test/api?refresh_token=rt-1&client_secret=cs-1&q=夜雨',
+      secrets: ['rt-1', 'cs-1'],
+      kept: ['q=夜雨'],
+    );
+    expectMasked('帶了 Bearer abcdefgh12345678', secrets: ['abcdefgh']);
+    expectMasked('Cookie: a="ck-1"; b=ck-2', secrets: ['ck-1', 'ck-2']);
+  });
+
+  test('login values inside an encoded link are masked', () {
+    expectMasked(
+      '處理外部連結: legado://import/bookSource?src=https%3A%2F%2Fme%3Apw-1%40'
+      'a.test%2Fs.json%3Ftoken%3Dtok-1%26page%3D2',
+      secrets: ['pw-1', 'tok-1'],
+      kept: ['a.test%2Fs.json', 'page%3D2'],
+    );
+  });
+
+  test('proxy accounts and passwords with an @ are masked', () {
+    expectMasked(
+      '代理 socks5://10.0.0.1:1080@me-1@pw-1 連不上',
+      secrets: ['me-1', 'pw-1'],
+      kept: ['連不上'],
+    );
+    expectMasked(
+      'https://me-1:p@w-1@a.test/dav 沒有回應',
+      secrets: ['me-1', 'w-1'],
+      kept: ['沒有回應'],
+    );
+  });
+
+  test('what a source puts after a URL is left out, the URL stays', () {
+    expectMasked(
+      'java.ajax(https://a.test/login,{"method":"POST","body":"u=me-1&p={x}pw-1",'
+      '"headers":{"X-Id":"id-1"}}) error 逾時',
+      secrets: ['me-1', 'pw-1', 'id-1'],
+      kept: ['https://a.test/login', 'error 逾時'],
+    );
+    // 截斷的選項找不到結尾，後面都不留。
+    expectMasked(
+      'https://a.test/login , {"body":"u=me-1',
+      secrets: ['me-1'],
+      kept: ['https://a.test/login'],
+    );
+  });
+
+  test('an error that carries a whole page is masked before it is cut', () {
+    expectMasked(
+      '網站回了 {"token":"${'tok-1' * 1500}"} ${'字' * 5000}',
+      secrets: ['tok-1'],
+      kept: ['網站回了'],
+    );
+  });
+
+  test('ordinary messages are left as they are', () {
+    for (final line in [
+      'SyntaxError: unexpected token in expression: 0',
+      '備份略過讀不懂的 Cookie 檔 a.test: FormatException',
+      '{"max_tokens":1234,"tokens":56,"key":"夜雨"}',
+      'GET https://a.test/search?key=夜雨&page=2&code=7',
+      '同步各類耗時（ms）：shelf=12、marks=3',
+      'https://a.test/a, https://a.test/b',
+      'https://a.test/@author/12?mail=x@y',
+    ]) {
+      expect(CrashTrail.redact(line), line);
+    }
+  });
+
+  test(
+    'a format error keeps its reason and place, not what was read',
+    () async {
+      Object errorOf(void Function() body) {
+        try {
+          body();
+        } catch (error) {
+          return error;
+        }
+        fail('應該要丟出錯誤');
+      }
+
+      final json = errorOf(() => jsonDecode('{"note":"合成備忘",\n "a": 合成正文}'));
+      AppLog.w('讀不懂：$json');
+      AppLog.e('讀取失敗: $json', error: json);
+      // 沒寫位置的錯誤把讀到的內容直接接在下一行。
+      AppLog.w('讀不懂：${const FormatException('有一筆格式不對', '合成登入\n合成密碼')}');
+      // Dart 送出請求前檢查標頭，把整個值寫進錯誤的說明裡。
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final client = HttpClient();
+      final request = await client.get('127.0.0.1', server.port, '/');
+      final header = errorOf(() => request.headers.set('X-Id', 'id"合成標頭'));
+      request.abort();
+      client.close(force: true);
+      await server.close(force: true);
+      AppLog.e('Network Error: $header', error: header);
+
+      final text = CrashTrail.render();
+      expect(text, isNot(contains('合成')));
+      expect(text, isNot(contains('id"')));
+      expect(text, contains('讀不懂：FormatException: Unexpected character (at '));
+      expect(
+        text,
+        contains('讀取失敗: FormatException: Unexpected character (at '),
+      );
+      expect(text, contains('FormatException: 有一筆格式不對'));
+      expect(text, contains('Invalid HTTP header field value: *** (at '));
+    },
+  );
+
+  test(
+    'what an older version stored is masked by the rules of today',
+    () async {
+      File('${directory.path}/${CrashTrail.fileName}').writeAsStringSync(
+        'session 1000\n--- 最近的錯誤 ---\n'
+        '12:00:00 讀不懂: FormatException: Unexpected character (at character 5) '
+        '{"note":合成備忘} ^ ← #0 read\n'
+        '12:00:01 讀不懂: FormatException: Unexpected character (at character 5) '
+        '合成截斷…\n'
+        '12:00:02 網站回了 {"token":"tok-1"}\n12:00:03 接著的錯誤\n',
+      );
+      await CrashTrail.start(directory);
+
+      final text = CrashTrail.previous!.text;
+      expect(text, isNot(contains('合成')));
+      expect(text, isNot(contains('tok-1')));
+      expect(text, contains('Unexpected character (at character 5)'));
+      expect(text, contains('#0 read'));
+      expect(text, contains('12:00:03 接著的錯誤'));
+    },
+  );
 
   test('what the reader wrote never lands in the log when a save fails', () {
     final error = SqliteException(
