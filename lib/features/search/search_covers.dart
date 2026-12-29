@@ -16,6 +16,29 @@ class SearchCovers extends ChangeNotifier {
   final _chosen = <SearchEntryId, CoverRef>{};
   final _fromDetail = <SearchEntryId, CoverRef>{};
 
+  // 點開時卡上的手選圖和它所屬的原書。不把本機路徑寫入書單、傳給網站，
+  // 也不因外面單獨傳來一個 local:// 網址就把它當成讀者的選擇。
+  static final _openedChoice = Expando<({SearchBook owner, CoverRef cover})>();
+
+  void rememberChoice(SearchBook card, CoverRef? shown) {
+    _openedChoice[card] = null;
+    if (shown == null || !shown.url.startsWith('local://') || _chosen.isEmpty)
+      return;
+    for (final member in searchResultMembers(card) ?? const <SearchBook>[]) {
+      if (member.origin == shown.origin &&
+          _chosen[searchEntryId(member)] == shown) {
+        _openedChoice[card] = (owner: member, cover: shown);
+        return;
+      }
+    }
+  }
+
+  static SearchBook? takeChosenOwner(SearchBook card, CoverRef shown) {
+    final choice = _openedChoice[card];
+    _openedChoice[card] = null;
+    return choice?.cover == shown ? choice?.owner : null;
+  }
+
   // 直接交來的合併卡沒有逐筆結果，只能核對分組與提供者。搜尋引擎產生的
   // 卡一律從原始結果取身分，不會因為同書源還有另一本就沿用舊圖。
   final _reported = <String, SearchEntryId>{};

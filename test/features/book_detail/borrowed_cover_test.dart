@@ -287,6 +287,106 @@ void main() {
     });
   }
 
+  test('接著搜換了代表書源，手選圖存成自己的副本，上架、重開與恢復預設都可用', () async {
+    SearchBook row(String origin, int chapter, CoverRef cover) => SearchBook(
+      bookUrl: '$origin/book',
+      name: '試讀',
+      author: '甲',
+      origin: origin,
+      originName: origin,
+      latestChapterTitle: '第${chapter}章',
+      coverUrl: cover.url,
+    );
+    final search = await runSearch(
+      (origin, page) => switch ((origin, page)) {
+        (_a, 1) => [row(_a, 3, _own)],
+        (_b, 1) => [
+          SearchBook(
+            bookUrl: '$_b/other',
+            name: '試讀續篇',
+            author: '乙',
+            origin: _b,
+            originName: _b,
+          ),
+        ],
+        (_b, 2) => [row(_b, 9, _borrowed)],
+        _ => [],
+      },
+    );
+    SearchBook current() => search.results.singleWhere((b) => b.name == '試讀');
+    final first = current();
+    expect(first.origin, _a);
+    search.rememberOpenedCard(first, shown: _own);
+    final a = await open(openedCard: first, cover: _own);
+    await storedFile();
+    expect(
+      (await a.updateCover(
+        _other.url,
+        origin: _other.origin,
+        displayed: bytesOf[_other],
+      )).success,
+      isTrue,
+    );
+    await pumpEventQueue();
+    final chosen = a.cover!;
+    final firstFile = File(a.book.customCoverLocalPath!);
+    close(a);
+
+    await search.loadMorePages();
+    final next = current();
+    expect(next.origin, _b);
+    expect(search.covers.of(next), chosen);
+    search.rememberOpenedCard(next, shown: chosen);
+    source.cover = _borrowed.url;
+    final b = await open(openedCard: next, cover: chosen);
+    expect(b.book.customCoverLocalPath, isNotNull);
+    final ownFile = File(b.book.customCoverLocalPath!);
+    expect(ownFile.path, isNot(firstFile.path));
+    expect(b.cover, (url: 'local://${ownFile.path}', origin: _b));
+    expect(await ownFile.readAsBytes(), bytesOf[_other]);
+    expect((await b.setInBookshelf(true)).success, isTrue);
+    close(b);
+    final saved = (await db.bookDao.getByUrl(next.bookUrl))!;
+    expect(saved.customCoverLocalPath, ownFile.path);
+    expect(saved.customCoverUrl, Uri.file(ownFile.path).toString());
+    expect(saved.isInBookshelf, isTrue);
+    final reopened = await open(openedCard: next);
+    expect(reopened.cover, (url: 'local://${ownFile.path}', origin: _b));
+    expect((await reopened.updateCover('')).success, isTrue);
+    await pumpEventQueue();
+    expect(reopened.book.customCoverLocalPath, isNull);
+    expect(reopened.cover, _borrowed);
+    expect(search.covers.of(next), isIn([_own, _borrowed]));
+    expect(await ownFile.exists(), isFalse);
+    expect(await firstFile.readAsBytes(), bytesOf[_other]);
+  });
+
+  test('沒有從同張搜尋卡點開，即使拿到別本書合法的手選圖路徑也不能沿用', () async {
+    final a = await open(cover: _own);
+    await storedFile();
+    expect(
+      (await a.updateCover(
+        _other.url,
+        origin: _other.origin,
+        displayed: bytesOf[_other],
+      )).success,
+      isTrue,
+    );
+    final chosen = a.cover!;
+    final other = SearchBook(
+      bookUrl: '$_b/book',
+      name: '書名',
+      author: '作者',
+      origin: _b,
+      coverUrl: _borrowed.url,
+    );
+    source.cover = _borrowed.url;
+    final b = await open(openedCard: other, cover: chosen);
+    expect(b.book.customCoverLocalPath, isNull);
+    expect(b.cover, isNot(chosen));
+    await waitUntil(() => b.book.coverLocalPath != null);
+  });
+
   test('詳情畫同一張，照給圖的書源抓；加入書架、重開後還是它', () async {
     final provider = await open(cover: _borrowed);
     expect(provider.cover, _borrowed);
