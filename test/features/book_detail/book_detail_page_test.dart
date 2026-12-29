@@ -19,6 +19,7 @@ import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/engine/web_book/book_list_entry.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
@@ -48,6 +49,12 @@ class _FakeBookDao extends Fake implements BookDao {
 
   Book book;
   final Completer<void> gate = Completer<void>();
+
+  @override
+  Future<T> transaction<T>(
+    Future<T> Function() action, {
+    bool requireNew = false,
+  }) => action();
 
   @override
   Future<Book?> getByUrl(String url) async {
@@ -470,6 +477,43 @@ void main() {
       expect(await expectHeldSkeleton(tester), 0);
       expect(find.text('目錄（共 40 章）'), findsOneWidget);
     });
+  });
+
+  testWidgets('預覽共用網址的另一本書，短書名和封面仍在正中，不能讀寫原書', (tester) async {
+    final result = BookListEntry.restored(
+      SearchBook(
+        bookUrl: bookUrl,
+        origin: 'https://s.example',
+        name: '夜',
+        author: '乙',
+      ),
+      missingLink: true,
+    );
+    await pumpDetail(
+      tester,
+      bookWith(),
+      home: BookDetailPage(
+        searchBook: AggregatedSearchBook(book: result, sources: const []),
+      ),
+    );
+    bookDao.gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('獨立連結'), findsOneWidget);
+    expect(capsule(tester).visible, isFalse);
+    expect(find.text('加入書架'), findsNothing);
+    final center =
+        tester.view.physicalSize.width / tester.view.devicePixelRatio / 2;
+    final header = find.byType(BookInfoHeader);
+    for (final item in [
+      find.byType(BookCoverWidget),
+      find.text('夜'),
+      find.text('乙'),
+    ]) {
+      expect(
+        tester.getCenter(find.descendant(of: header, matching: item)).dx,
+        closeTo(center, 0.5),
+      );
+    }
   });
 
   testWidgets('從最新章退回早一章再回到詳情，頁首和目錄都跟著進度遮住章名', (tester) async {

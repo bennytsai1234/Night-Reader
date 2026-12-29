@@ -43,6 +43,22 @@ final _members = Expando<List<SearchBook>>();
 
 List<SearchBook>? searchResultMembers(SearchBook card) => _members[card];
 
+/// 合併卡可能補上別的作者或遺失沒有連結的記號，長按、開詳情與回報封面時取回同一筆代表書。
+SearchBook searchResultOriginal(SearchBook card) {
+  // 同書源缺連結的幾筆可能共用書單網址。最新章節、回應時間和順序都是
+  // 代表書原值，不會從另一筆補上；三者相同時合卡也取排在前面的那筆。
+  for (final book in searchResultMembers(card) ?? const <SearchBook>[]) {
+    if (book.origin == card.origin &&
+        book.bookUrl == card.bookUrl &&
+        book.latestChapterTitle == card.latestChapterTitle &&
+        book.respondTime == card.respondTime &&
+        book.originOrder == card.originOrder) {
+      return book;
+    }
+  }
+  return card;
+}
+
 /// 合卡用的書名鍵：同名的小說、漫畫、有聲是不同的書，分成不同的卡
 /// （ADR 0053）。
 String _nameKeyOf(SearchBook book) =>
