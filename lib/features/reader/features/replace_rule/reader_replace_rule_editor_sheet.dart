@@ -176,8 +176,22 @@ class _ReaderReplaceRuleEditorSheetState
     super.dispose();
   }
 
+  /// 上一次試跑的內容：輸入框移動游標、選字也會通知，沒改到字就不重跑。
+  Object? _tested;
+
   /// 每改一個字就重跑一次；還沒跑完的上一次直接作廢（[ReplaceRulePreview]）。
   void _runTest() {
+    final asked = (
+      _nameCtrl.text,
+      _timeoutCtrl.text,
+      _patternCtrl.text,
+      _replacementCtrl.text,
+      _testInputCtrl.text,
+      _isRegex,
+      ChineseDisplay.mode.value,
+    );
+    if (asked == _tested) return;
+    _tested = asked;
     final rule = ReplaceRule(
       name: _nameCtrl.text.trim(),
       pattern: _patternCtrl.text,
