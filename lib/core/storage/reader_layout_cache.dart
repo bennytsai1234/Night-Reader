@@ -9,15 +9,15 @@ import 'app_storage_paths.dart';
 
 /// 閱讀器排版快取在磁碟上的位置與清理。
 ///
-/// 兩種快取都只用來省掉重算，刪掉只會讓下次開書重新量測與換行：
-/// - 段落尺寸：`hybrid_metrics/<書>/<樣式>.bin`
-/// - 章節換行：`hybrid_plans/<App 版本>/<書>/<樣式>/<章>.json`
+/// 只用來省掉重算，刪掉只會讓下次開書重新換行：
+/// `hybrid_plans/<App 版本>/<書>/<樣式>/<章>.json`。
 ///
 /// 清理時機：書從資料庫刪除時一起刪；App 啟動時刪掉資料庫裡已經沒有的
 /// 書，以及其他 App 版本的換行快取（換行規則跟著程式走，換版後都失效）；
 /// 每本書寫入時只留最近使用的 [keptStylesPerBook] 組樣式。
 abstract final class ReaderLayoutCache {
-  static const String _metricsDirName = 'hybrid_metrics';
+  /// 舊版存段落尺寸的資料夾，已經沒有人讀；啟動時整個刪掉。
+  static const String _oldMetricsDirName = 'hybrid_metrics';
   static const String _plansDirName = 'hybrid_plans';
 
   /// 每本書保留的排版樣式組數。留兩組，讓轉向或把某個設定切過去再切
@@ -35,12 +35,6 @@ abstract final class ReaderLayoutCache {
   static String _key(String value) =>
       sha1.convert(utf8.encode(value)).toString();
 
-  static Directory metricsBookDir(Directory base, String bookUrl) =>
-      Directory(p.join(base.path, _metricsDirName, _key(bookUrl)));
-
-  static File metricsFile(Directory base, String bookUrl, String styleKey) =>
-      File(p.join(metricsBookDir(base, bookUrl).path, '${_key(styleKey)}.bin'));
-
   static Directory plansBookDir(Directory base, String build, String bookUrl) =>
       Directory(p.join(base.path, _plansDirName, _key(build), _key(bookUrl)));
 
@@ -57,7 +51,6 @@ abstract final class ReaderLayoutCache {
   static Future<void> deleteBook(String bookUrl, {Directory? base}) async {
     final root = base ?? await baseDirectory();
     final bookKey = _key(bookUrl);
-    await _deleteIfExists(metricsBookDir(root, bookUrl));
     final plans = Directory(p.join(root.path, _plansDirName));
     if (!await plans.exists()) return;
     await for (final build in plans.list()) {
@@ -75,7 +68,7 @@ abstract final class ReaderLayoutCache {
   }) async {
     final root = base ?? await baseDirectory();
     final keep = {for (final url in bookUrls) _key(url)};
-    await _retainChildren(Directory(p.join(root.path, _metricsDirName)), keep);
+    await _deleteIfExists(Directory(p.join(root.path, _oldMetricsDirName)));
     final plans = Directory(p.join(root.path, _plansDirName));
     final buildKey = _key(build);
     await _retainChildren(plans, {buildKey});
