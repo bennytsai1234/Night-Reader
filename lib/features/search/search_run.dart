@@ -8,6 +8,7 @@ import 'package:night_reader/core/engine/web_book/book_list_entry.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/background_work/reading_fetches.dart';
 
 import 'hidden_books.dart';
@@ -396,9 +397,20 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
 
   /// 結果捲到底：上一頁搜到新書的書源接著搜下一頁，搜到的書接在結果裡。
   /// 搜尋中、沒有下一頁（[hasMorePages]）時不做。
+  ///
+  /// 送出前照網址讀現在的書源（同重試與接著搜暫停的）：這段時間改過規則的
+  /// 照新的，停用、刪掉或換了類別的不再送，已經搜到的書留著。只看上一頁搜
+  /// 過的，新加入的書源不從第 2 頁插進來。
   Future<void> loadMore() async {
     if (_disposed || isSearching || key.isEmpty || !hasMorePages) return;
-    final sources = _withMore.values.toList();
+    final ticket = _ticket;
+    final sources = await _stillSearchable(_withMore.keys.toList());
+    // 讀書源的時候開始了新的一次、重試、按了結束或放到背景：這次不搜。
+    if (_disposed || ticket != _ticket || isSearching || !hasMorePages) return;
+    if (sources.isEmpty) {
+      notifyListeners();
+      return;
+    }
     final pages = {
       for (final source in sources)
         source.bookSourceUrl: (_pages[source.bookSourceUrl] ?? 1) + 1,
@@ -418,6 +430,28 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
         pages: pages,
       ),
     );
+  }
+
+  /// [urls] 裡現在還搜得了的書源，照原本的順序；不行的不再往下搜。
+  Future<List<BookSource>> _stillSearchable(List<String> urls) async {
+    final wanted = conditions!;
+    final enabled = {
+      for (final source in await getIt<BookSourceDao>().getEnabled())
+        source.bookSourceUrl: source,
+    };
+    final sources = <BookSource>[];
+    for (final url in urls) {
+      final source = enabled[url];
+      if (source != null &&
+          (wanted.byKind
+              ? source.isSearchableFor(wanted.kind, includeAggregates: true)
+              : source.isSearchEnabledByRuntime)) {
+        sources.add(source);
+      } else {
+        _withMore.remove(url);
+      }
+    }
+    return sources;
   }
 
   /// 一個書源這一頁搜完：記下搜到第幾頁，沒搜到新書（過濾前）的不再往
@@ -495,7 +529,7 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
           raw.where((book) => !_choices.hides(book, query: key)).toList(),
         );
       } catch (error) {
-        AppLog.w('SearchRun: 讀回的結果沒放回搜尋快取：$error');
+        AppLog.w('SearchRun: 讀回的結果沒放回搜尋快取：${loggableError(error)}');
       }
     }
   }

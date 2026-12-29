@@ -544,6 +544,76 @@ void main() {
       expect(names(search), ['夜行']);
     });
 
+    // 停用、刪掉、換了類別的書源不再往下搜，改過規則的照新的搜；這段時間
+    // 才加入的書源沒搜過第 1 頁，不從第 2 頁插進來。
+    test(
+      'the next page goes only to sources that can still be searched',
+      () async {
+        final dao = GetIt.instance<BookSourceDao>();
+        final searchUrls = <String?>[];
+        asked.clear();
+        gate = null;
+        pageBooks_ = (site, page) => ['$site$page'];
+        await dao.upsertAll([
+          for (final name in ['留', '停', '刪', '換', '改'])
+            BookSource(
+              bookSourceUrl: 'https://$name.example',
+              bookSourceName: name,
+              searchUrl: '/old?q={{key}}&page={{page}}',
+            ),
+          // 書源不只一類時才照類別送；有聲的這次不搜。
+          BookSource(
+            bookSourceUrl: 'https://聽.example',
+            bookSourceName: '聽',
+            bookSourceType: 1,
+          ),
+        ]);
+        final search = await openSearch((source, key, {cancelToken, page = 1}) {
+          if (page > 1) searchUrls.add(source.searchUrl);
+          return loader(source, key, cancelToken: cancelToken, page: page);
+        });
+        await search.search('夜');
+        expect(names(search), hasLength(5));
+
+        Future<void> change(String name, void Function(BookSource) edit) async {
+          final source = (await dao.getByUrl('https://$name.example'))!;
+          edit(source);
+          await dao.upsert(source);
+        }
+
+        await change('停', (source) => source.enabled = false);
+        await dao.deleteByUrl('https://刪.example');
+        await change('換', (source) => source.bookSourceType = 1);
+        await change('改', (source) => source.searchUrl = '/new');
+        await dao.upsert(
+          BookSource(bookSourceUrl: 'https://新.example', bookSourceName: '新'),
+        );
+
+        asked.clear();
+        await search.loadMorePages();
+        expect(asked..sort(), ['改2', '留2']);
+        expect(searchUrls, contains('/new'));
+        expect(names(search), [
+          '停1',
+          '刪1',
+          '換1',
+          '改1',
+          '改2',
+          '留1',
+          '留2',
+        ], reason: '已經搜到的書留著');
+
+        // 剩下的也都停用：不再送，也沒有下一頁了。
+        await change('留', (source) => source.enabled = false);
+        await change('改', (source) => source.enabled = false);
+        asked.clear();
+        await search.loadMorePages();
+        expect(asked, isEmpty);
+        expect(search.hasMorePages, isFalse);
+        expect(search.isSearching, isFalse);
+      },
+    );
+
     // 同 Legado `isManualStopSearch`：讀者按了結束，捲到底不再自己搜下去。
     test('pressing stop while loading more stops loading pages', () async {
       final search = await provider();
