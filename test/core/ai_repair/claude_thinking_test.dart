@@ -199,6 +199,154 @@ void main() {
     expect(claude.drops(3), isFalse);
   });
 
+  test('秘密只在帶簽章的思考時，從那一段起拿掉，不改先前的簽章', () {
+    const secret = 'SYNTHETIC_LOGIN';
+    const kept = {'type': 'thinking', 'thinking': '已讀', 'signature': 'fake'};
+    const text = {'type': 'text', 'text': '繼續'};
+    final restored = hideSecretsInMessages(
+      const [
+        AiMessage(
+          'assistant',
+          '繼續',
+          responseItems: [
+            kept,
+            {'type': 'thinking', 'thinking': secret, 'signature': 'fake-2'},
+            {'type': 'redacted_thinking', 'data': 'fake-data'},
+            text,
+          ],
+        ),
+        AiMessage.user('再查'),
+        AiMessage(
+          'assistant',
+          '繼續',
+          reasoning: secret,
+          responseItems: [
+            {'type': 'thinking', 'thinking': secret, 'signature': 'fake-3'},
+            text,
+          ],
+        ),
+      ],
+      {secret},
+    );
+    expect(restored.first.responseItems, [kept, text]);
+    expect(restored.last.responseItems, [text]);
+    expect(restored.last.reasoning, hiddenSecret);
+    expect(
+      jsonEncode(restored.map(agentMessageToJson).toList()),
+      isNot(contains(secret)),
+    );
+    expect(
+      jsonEncode(AiChatClient.anthropicInput(restored).turns),
+      isNot(contains(secret)),
+    );
+  });
+
+  test('登入值和工具名稱、編號或參數名重疊，只遮參數值，回執仍配對', () {
+    const id = 'call_fakeabc';
+    const call = AiToolCall(
+      id: id,
+      name: 'search',
+      arguments: '{"search":["fakeabc"]}',
+    );
+    const block = {'type': 'tool_use', 'id': id, 'name': 'search'};
+    final data = hideSecretsInMessages(
+      const [
+        AiMessage(
+          'assistant',
+          '',
+          toolCalls: [call],
+          responseItems: [
+            {
+              ...block,
+              'input': {
+                'search': ['fakeabc'],
+              },
+            },
+          ],
+        ),
+        AiMessage.tool(id, '查到'),
+      ],
+      {'search', 'fakeabc', 'tool_use'},
+    );
+    final turns = AiChatClient.anthropicInput(data).turns;
+    expect(turns.first['content'], [
+      {
+        ...block,
+        'input': {
+          'search': [hiddenSecret],
+        },
+      },
+    ]);
+    expect(turns.last['content'], [
+      {'type': 'tool_result', 'tool_use_id': id, 'content': '查到'},
+    ]);
+    expect(
+      data.first.toolCalls.single.arguments,
+      '{"search":["$hiddenSecret"]}',
+    );
+  });
+
+  test('其他服務只遮可讀文字與參數值，原始指令和結果的編號一致', () {
+    const call = {
+      'type': 'function_call',
+      'name': 'search',
+      'call_id': 'call_fakeabc',
+    };
+    final data = hideSecretsInMessages(
+      const [
+        AiMessage(
+          'assistant',
+          'fakeabc',
+          responseItems: [
+            {
+              'type': 'message',
+              'content': [
+                {'type': 'output_text', 'text': 'fakeabc'},
+              ],
+            },
+            {...call, 'arguments': '{"search":"fakeabc"}'},
+          ],
+        ),
+        AiMessage.tool('call_fakeabc', '查到'),
+      ],
+      {'search', 'fakeabc', 'message'},
+    );
+    final input = AiChatClient.responsesInput(data);
+    expect(input.first, {
+      'type': 'message',
+      'content': [
+        {'type': 'output_text', 'text': hiddenSecret},
+      ],
+    });
+    expect(input[1], {...call, 'arguments': '{"search":"$hiddenSecret"}'});
+    expect(input.last['call_id'], input[1]['call_id']);
+  });
+
+  test('推理細節命中登入值時略過不能改寫的簽章段，保留其他簽章與密文', () {
+    const secret = 'SYNTHETIC_LOGIN';
+    const kept = {'type': 'reasoning.encrypted', 'data': 'fake-opaque'};
+    final safe = hideSecretsInMessages(
+      const [
+        AiMessage(
+          'assistant',
+          '回覆',
+          reasoningDetails: [
+            {'type': 'reasoning.text', 'text': secret, 'signature': 'fake-sig'},
+            {'type': 'reasoning.summary', 'summary': secret},
+            kept,
+          ],
+        ),
+      ],
+      {secret},
+    ).single;
+    expect(safe.reasoningDetails, [
+      {'type': 'reasoning.summary', 'summary': hiddenSecret},
+      kept,
+    ]);
+    expect(safe.reasoning, contains(hiddenSecret));
+    expect(jsonEncode(agentMessageToJson(safe)), isNot(contains(secret)));
+  });
+
   test('改過對話時，別家服務的工具簽章、推理細節與原始回覆不動', () {
     const secret = 'late-secret-fake';
     const reply = AiMessage(

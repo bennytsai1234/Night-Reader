@@ -207,7 +207,7 @@ Map<String, V> _hideInMap<V>(Map<String, V> map, Set<String> secrets) => {
 };
 
 /// 重送的舊對話遮掉 [secrets]：當時還沒認出來、所以留著的也算。改到的地方
-/// 之後，Claude 的思考拿掉（[AiMessage.withoutClaudeThinking]）。
+/// 之後，Claude 的思考拿掉（[AiMessage.hiding]）。
 List<AiMessage> hideSecretsInMessages(
   List<AiMessage> messages,
   Set<String> secrets,
@@ -215,15 +215,9 @@ List<AiMessage> hideSecretsInMessages(
   var changed = false;
   final result = <AiMessage>[];
   for (final message in messages) {
-    final hidden = message.hiding(secrets);
-    if (changed) {
-      result.add(hidden.withoutClaudeThinking());
-    } else {
-      changed = !identical(hidden, message);
-      result.add(
-        changed ? hidden.withoutClaudeThinking(from: message) : message,
-      );
-    }
+    final hidden = message.hiding(secrets, dropThinking: changed);
+    if (!identical(hidden, message)) changed = true;
+    result.add(hidden);
   }
   return result;
 }

@@ -78,18 +78,88 @@ final class AiMessage {
     reasoning: reasoning,
   );
 
-  /// 遮掉 [secrets] 的這一句；沒有出現的原樣傳回。服務原樣收回的思考資料
-  /// （加密的思考、簽章、[reasoningDetails]）不動。
-  AiMessage hiding(Set<String> secrets) {
+  /// 只遮文字和工具參數的值。名稱、編號、簽章或密文碰巧和登入值有
+  /// 相同字樣也不能改，否則送回的工具與回執配不起來。
+  AiMessage hiding(Set<String> secrets, {bool dropThinking = false}) {
+    if (secrets.isEmpty && !dropThinking) return this;
     String hide(String text) => hideSecrets(text, secrets);
-    Object? hideIn(Object? value) => switch (value) {
+    Object? hideValues(Object? value) => switch (value) {
       final String text => hide(text),
-      final List<Object?> list => [for (final item in list) hideIn(item)],
-      final Map<Object?, Object?> map => <String, Object?>{
-        for (final MapEntry(:key, :value) in map.entries) '$key': hideIn(value),
-      },
+      final List<Object?> list => [for (final item in list) hideValues(item)],
+      final Map<String, Object?> map => map.map(
+        (key, value) => MapEntry(key, hideValues(value)),
+      ),
       _ => value,
     };
+
+    // 參數的鍵不遮。原文沒改就保留連空白在內的原樣。
+    String hideArguments(String raw) {
+      if (raw.isEmpty || !raw.contains('\\') && hide(raw) == raw) return raw;
+      try {
+        final value = jsonDecode(raw);
+        final safe = jsonEncode(hideValues(value));
+        return jsonEncode(value) == safe ? raw : safe;
+      } on FormatException {
+        return hide(raw);
+      }
+    }
+
+    Object? hideBlock(Object? item) {
+      if (item is! Map<String, Object?>) return item;
+      final safe = switch (item) {
+        {'type': 'tool_use', 'input': final Object input} => {
+          ...item,
+          'input': hideValues(input),
+        },
+        {'type': 'function_call', 'arguments': final String raw} => {
+          ...item,
+          'arguments': hideArguments(raw),
+        },
+        {'type': 'message' || 'reasoning'} => {
+          ...item,
+          for (final key in ['content', 'summary'])
+            if (item[key] case final List<Object?> parts)
+              key: [for (final part in parts) hideBlock(part)],
+        },
+        {'text': final String text} => {...item, 'text': hide(text)},
+        {'summary': final String text} => {...item, 'summary': hide(text)},
+        {'connector_text': final String text} => {
+          ...item,
+          'connector_text': hide(text),
+        },
+        _ => item,
+      };
+      return identical(item, safe) || jsonEncode(safe) == jsonEncode(item)
+          ? item
+          : safe;
+    }
+
+    // 簽章認前面的每一個字。命中思考本身時從該段拿掉，改到別的內容時
+    // 從下一段思考拿掉。隱藏思考不能讀，也不能改寫。
+    final items = <Object?>[];
+    for (final item in responseItems) {
+      if (item case {'type': 'thinking' || 'redacted_thinking'}) {
+        if (item case {'thinking': final String text} when hide(text) != text) {
+          dropThinking = true;
+        }
+        if (!dropThinking) items.add(item);
+      } else {
+        final safe = hideBlock(item);
+        if (!identical(safe, item)) dropThinking = true;
+        items.add(safe);
+      }
+    }
+    var thought = hide(reasoning);
+    final details = <Object?>[];
+    for (final detail in reasoningDetails) {
+      final safe = hideBlock(detail);
+      if (detail case {'signature': Object()} when !identical(safe, detail)) {
+        // 不能改寫其他服務簽過的文字。命中的整段略過，留下遮蔽說明。
+        if (!thought.contains(hiddenSecret)) thought = '$thought$hiddenSecret';
+        continue;
+      }
+      details.add(safe);
+    }
     final hidden = AiMessage(
       role,
       hide(content),
@@ -98,63 +168,24 @@ final class AiMessage {
           AiToolCall(
             id: call.id,
             name: call.name,
-            arguments: hide(call.arguments),
+            arguments: hideArguments(call.arguments),
             extra: call.extra,
           ),
       ],
       toolCallId: toolCallId,
-      reasoning: hide(reasoning),
-      reasoningDetails: reasoningDetails,
+      reasoning: thought,
+      reasoningDetails: details,
       dropsThinking: dropsThinking,
-      responseItems: [
-        for (final item in responseItems)
-          if (item case {
-            'type': 'thinking' || 'redacted_thinking' || 'reasoning',
-          })
-            item
-          else
-            hideIn(item),
-      ],
+      responseItems: items,
     );
     return hidden.content == content &&
             hidden.reasoning == reasoning &&
             listEquals(hidden.toolCalls, toolCalls) &&
-            jsonEncode(hidden.responseItems) == jsonEncode(responseItems)
+            listEquals(details, reasoningDetails) &&
+            listEquals(items, responseItems)
         ? this
         : hidden;
   }
-
-  /// 拿掉 Claude 帶簽章的思考，其他照舊。對話改過以後，改的地方之後的思考
-  /// 都對不上（簽章認前面的每一個字），服務會拒收整段對話；別家服務的資料
-  /// 不受影響，不動。[from] 是和這一句改之前比：從第一個不同的區塊算起。
-  AiMessage withoutClaudeThinking({AiMessage? from}) {
-    final was = from?.responseItems ?? const [];
-    var same = 0;
-    while (same < was.length &&
-        jsonEncode(was[same]) == jsonEncode(responseItems[same])) {
-      same++;
-    }
-    final kept = [
-      for (final (i, item) in responseItems.indexed)
-        if (!(i >= same && _isClaudeThinking(item))) item,
-    ];
-    if (kept.length == responseItems.length) return this;
-    return AiMessage(
-      role,
-      content,
-      toolCalls: toolCalls,
-      toolCallId: toolCallId,
-      reasoning: reasoning,
-      reasoningDetails: reasoningDetails,
-      responseItems: kept,
-      dropsThinking: dropsThinking,
-    );
-  }
-
-  static bool _isClaudeThinking(Object? item) => switch (item) {
-    {'type': 'thinking' || 'redacted_thinking'} => true,
-    _ => false,
-  };
 
   /// 送給服務的樣子（OpenAI 的 `chat/completions`）。思考放在
   /// `reasoning_content`（DeepSeek 的欄位，OpenRouter、OpenCode Go 也認）。
