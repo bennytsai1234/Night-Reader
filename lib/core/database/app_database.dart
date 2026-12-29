@@ -744,5 +744,9 @@ QueryExecutor _openFile(String path) => NativeDatabase(
   setup: (database) {
     database.execute('PRAGMA journal_mode = WAL');
     database.execute('PRAGMA busy_timeout = 5000');
+    // 還原備份這種大交易會把 WAL 撐到和資料一樣大，App 又多半是被系統收掉、
+    // 沒有正常關檔，不設上限就一直佔著。留 32 MiB 給平常的寫入重複用：太小
+    // 的話，每寫幾本書就縮回去又長出來，反覆配置空間。
+    database.execute('PRAGMA journal_size_limit = 33554432');
   },
 );

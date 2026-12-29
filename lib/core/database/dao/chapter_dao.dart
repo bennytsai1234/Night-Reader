@@ -40,18 +40,29 @@ class ChapterDao extends DatabaseAccessor<AppDatabase> with _$ChapterDaoMixin {
     String bookUrl,
     void Function(List<BookChapter>) consume,
   ) => transaction(() async {
-    for (var start = 0; ; start += _readBatch) {
+    // 照上一批最後一章接著找，不從頭數：一萬章的目錄用 OFFSET 會重讀十幾遍。
+    BookChapter? last;
+    while (true) {
+      final after = last;
       final batch =
           await (select(chapters)
-                ..where((t) => t.bookUrl.equals(bookUrl))
+                ..where((t) {
+                  final inBook = t.bookUrl.equals(bookUrl);
+                  if (after == null) return inBook;
+                  return inBook &
+                      t.index.isBiggerOrEqualValue(after.index) &
+                      (t.index.isBiggerThanValue(after.index) |
+                          t.url.isBiggerThanValue(after.url));
+                })
                 ..orderBy([
                   (t) => OrderingTerm(expression: t.index),
                   (t) => OrderingTerm(expression: t.url),
                 ])
-                ..limit(_readBatch, offset: start))
+                ..limit(_readBatch))
               .get();
       if (batch.isNotEmpty) consume(batch);
       if (batch.length < _readBatch) return;
+      last = batch.last;
     }
   });
 
@@ -215,6 +226,38 @@ class ChapterDao extends DatabaseAccessor<AppDatabase> with _$ChapterDaoMixin {
     return (row.read(count) ?? 0) > 1;
   }
 
+  /// 同 [titleRepeats]，一次問很多本：[titles] 是書的網址到要問的章名，傳回
+  /// 重複的那幾本。章名沒有索引，每本都要翻它的目錄，所以分批問，讓其他查詢
+  /// （翻頁存進度）插得進來。
+  Future<Set<String>> booksWithRepeatedTitle(Map<String, String> titles) async {
+    const batch = 20;
+    final asked = titles.entries.toList();
+    final repeated = <String>{};
+    for (var start = 0; start < asked.length; start += batch) {
+      final part = asked.skip(start).take(batch);
+      final rows = await customSelect(
+        '''
+        WITH asked(book, name) AS (VALUES ${part.map((_) => '(?, ?)').join(', ')})
+        SELECT book FROM asked WHERE (
+          SELECT count(*) FROM (
+            SELECT 1 FROM chapters c
+            WHERE c.bookUrl = asked.book AND c.title = asked.name LIMIT 2
+          )
+        ) > 1
+        ''',
+        variables: [
+          for (final MapEntry(:key, :value) in part) ...[
+            Variable.withString(key),
+            Variable.withString(value),
+          ],
+        ],
+        readsFrom: {chapters},
+      ).get();
+      repeated.addAll(rows.map((row) => row.read<String>('book')));
+    }
+    return repeated;
+  }
+
   /// 和完整目錄相同的順序，讓章名和本地漫畫每一話的識別對得上。
   Future<List<String>> _orderedColumn(
     String bookUrl,
@@ -246,17 +289,35 @@ class ChapterDao extends DatabaseAccessor<AppDatabase> with _$ChapterDaoMixin {
     return (delete(chapters)..where((t) => t.bookUrl.equals(bookUrl))).go();
   }
 
-  /// 刪掉不屬於書架上任何一本書的目錄；[except] 裡的書（正開著）不動。
-  Future<int> deleteNotOnShelf({Set<String> except = const {}}) {
-    final books = attachedDatabase.books;
-    final owner = selectOnly(books)
-      ..addColumns([books.bookUrl])
-      ..where(
-        books.isInBookshelf.equals(true) &
-            books.bookUrl.equalsExp(chapters.bookUrl),
-      );
-    return (delete(
-      chapters,
-    )..where((t) => notExistsQuery(owner) & t.bookUrl.isNotIn(except))).go();
-  }
+  /// 刪掉不屬於書架上任何一本書的目錄；[except] 裡的書（正開著）不動。同正文
+  /// 那邊，先在索引上找出有哪些書，不掃整張目錄表。
+  Future<int> deleteNotOnShelf({Set<String> except = const {}}) =>
+      transaction(() async {
+        // 欄名不能和目錄表的欄位相同，不然子查詢比到的是那一列自己。
+        final rows = await customSelect(
+          '''
+          WITH RECURSIVE owners(owner) AS (
+            SELECT min(bookUrl) FROM chapters
+            UNION ALL
+            SELECT (SELECT min(c.bookUrl) FROM chapters c
+                    WHERE c.bookUrl > owners.owner)
+            FROM owners WHERE owners.owner IS NOT NULL
+          )
+          SELECT owner FROM owners WHERE owner IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM books b
+            WHERE b.bookUrl = owners.owner AND b.isInBookshelf = 1
+          )
+          ''',
+          readsFrom: {chapters, attachedDatabase.books},
+        ).get();
+        var deleted = 0;
+        for (final row in rows) {
+          final url = row.read<String>('owner');
+          if (except.contains(url)) continue;
+          deleted += await (delete(
+            chapters,
+          )..where((t) => t.bookUrl.equals(url))).go();
+        }
+        return deleted;
+      });
 }

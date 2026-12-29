@@ -376,6 +376,35 @@ void main() {
     expect(await db.chapterDao.titlesByBook(url), ['序', '一']);
   });
 
+  test('書架檔裡只有空白的章節不當成已下載的正文', () async {
+    await useTempRoots();
+    ReaderChapterContentEntry entry(int i, String text) =>
+        ReaderChapterContentEntry(
+          contentKey: key(i),
+          origin: origin,
+          bookUrl: url,
+          chapterUrl: '$url/$i',
+          chapterIndex: i,
+          status: ReaderChapterContentStatus.ready,
+          content: text,
+          updatedAt: 1,
+        );
+
+    await BookshelfExchangeService().importFromText(
+      _shelfFile(
+        books: [Book(bookUrl: url, origin: origin, name: '甲').toJson()],
+        chapters: [
+          for (final c in toc(['一', '二'])) c.toJson(),
+        ],
+        contents: [entry(0, ' \u3000\n').toJson(), entry(1, '正文').toJson()],
+      ),
+    );
+
+    final dao = ReaderChapterContentDao(db);
+    expect(await dao.getEntry(contentKey: key(0)), isNull);
+    expect(await dao.getContent(contentKey: key(1)), '正文');
+  });
+
   // 書架檔帶正文、不帶圖檔：有插圖的書要排插圖補抓，離線才看得到圖。
   test('text with illustrations from the file is marked for the shelf '
       'download to fetch its pictures', () async {

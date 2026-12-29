@@ -68,6 +68,24 @@ Future<void> _addSource(String origin) =>
       }),
     );
 
+/// 移出書架時撤掉這本書的下載：停下、在交易裡刪紀錄、提交後清記憶體
+/// （同 [BookStorageService.discardBook]）。
+Future<void> _retire(
+  DownloadService service,
+  AppDatabase db,
+  String bookUrl,
+) async {
+  final lease = await service.quiesceForSourceSwitch(
+    Book(bookUrl: bookUrl, name: '書', origin: 'https://source.example'),
+  );
+  await db.transaction(() => lease.retireInTransaction(db));
+  lease.committed();
+  expect(
+    (await db.downloadDao.getAll()).where((t) => t.bookUrl == bookUrl),
+    isEmpty,
+  );
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late AppDatabase db;
@@ -129,18 +147,20 @@ void main() {
 
       // 這一輪收尾了：記成失敗、不再算下載中，名額放掉。
       expect(task.status, DownloadTask.statusFailed);
-      await service
-          .retireBook(task.bookUrl)
-          .timeout(const Duration(seconds: 5));
+      await _retire(
+        service,
+        db,
+        task.bookUrl,
+      ).timeout(const Duration(seconds: 5));
       expect(service.tasks.where((t) => t.bookUrl == task.bookUrl), isEmpty);
     },
   );
 
   test('書已移除的任務只能刪除：這一版記的與舊版留下的都不排回去', () async {
     final service = DownloadService();
-    // 等它讀完存著的佇列（retireBook 先等這個），下面加的任務才不會被讀回來
+    // 等它讀完存著的佇列（holdBooks 先等這個），下面加的任務才不會被讀回來
     // 的那份蓋掉。
-    await service.retireBook('https://book.example/none');
+    (await service.holdBooks(const []))();
     // 重試會叫排程開跑；這裡只看有沒有排回佇列。
     service.isDownloading = true;
     addTearDown(() => service.isDownloading = false);
@@ -681,7 +701,7 @@ void main() {
         service.isDownloading = true;
         addTearDown(() async {
           service.isDownloading = false;
-          await service.retireBook(book.bookUrl);
+          await service.removeTask(book.bookUrl);
         });
         final pending = service.keepShelfBookDownloaded(book.bookUrl);
         await sources.began.future;
@@ -723,7 +743,7 @@ void main() {
       final sources = WaitingBookSourceDao.install(db);
       addTearDown(() async {
         service.isDownloading = false;
-        await service.retireBook(book.bookUrl);
+        await service.removeTask(book.bookUrl);
       });
 
       final pending = service.keepShelfBookDownloaded(
@@ -907,7 +927,7 @@ void main() {
       addTearDown(() async {
         Process.runSync('chmod', ['700', folder.path]);
         service.isDownloading = false;
-        await service.retireBook(book.bookUrl);
+        await service.removeTask(book.bookUrl);
       });
       expect(Process.runSync('chmod', ['000', folder.path]).exitCode, 0);
 
@@ -1447,7 +1467,7 @@ void main() {
     test('移出又加回的書不沿用之前排著的下載範圍', () async {
       await request(0, 1);
       await request(6, 8);
-      await service.retireBook(bookUrl);
+      await _retire(service, db, bookUrl);
       await request(2, 3);
       final fresh = only()..status = DownloadTask.statusCompleted;
       service.onTaskFinished(fresh);

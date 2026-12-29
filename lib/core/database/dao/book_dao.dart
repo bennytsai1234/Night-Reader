@@ -177,6 +177,18 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
         .get();
   }
 
+  /// 書的網址；[onShelf] 時只有書架上的。只要知道有哪些書時用，不把簡介與
+  /// 書源變數整份讀出來。
+  Future<List<String>> bookUrls({bool onShelf = false}) {
+    final query = selectOnly(books)..addColumns([books.bookUrl]);
+    if (onShelf) query.where(books.isInBookshelf.equals(true));
+    return query.map((row) => row.read(books.bookUrl)!).get();
+  }
+
+  /// 不在書架上、暫存著的書。
+  Future<List<Book>> getOffShelf() =>
+      (select(books)..where((t) => t.isInBookshelf.equals(false))).get();
+
   /// 記錄裡的書名（閱讀統計、書籤、標註的 `bookName`，帶類別前綴，
   /// ADR 0053）對到的書：書名相同、類別也相同。點紀錄時用它找回那本書。
   Future<List<Book>> getByRecordName(String recordName) async {
@@ -324,7 +336,8 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
     return (update(books)..where(
           (t) =>
               t.bookUrl.equals(book.bookUrl) &
-              t.origin.equals(book.origin) &
+              // 沒有書源的書存成 NULL。
+              coalesce([t.origin, const Constant('')]).equals(book.origin) &
               (custom == null
                   ? t.customCoverUrl.isNull()
                   : t.customCoverUrl.equals(custom)),

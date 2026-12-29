@@ -1,3 +1,6 @@
+import 'dart:math';
+
+import 'package:drift/drift.dart' show Variable;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/app_database.dart';
@@ -21,6 +24,38 @@ void main() {
 
     expect(chapters.map((c) => c.index), [for (var i = 0; i < count; i++) i]);
     expect(chapters.map((c) => c.bookUrl).toSet(), {'book'});
+  });
+
+  test('序號重複、跳號的長目錄，分批讀和一次讀完一樣', () async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    for (final count in [0, 199, 200, 201, 400, 611, 1001]) {
+      final chapters = [
+        for (var i = 0; i < count; i++)
+          BookChapter(
+            bookUrl: 'book',
+            url: '${['a', 'A', '書', '𐐷'][i % 4]}$i',
+            title: '$i',
+            // 前 411 章同一個序號，跨過兩批；後面跳號。
+            index: i < 411 ? 0 : i ~/ 17 * 9,
+          ),
+      ]..shuffle(Random(count));
+      await db.chapterDao.replaceByBook('book', chapters);
+      final whole = await db
+          .customSelect(
+            'SELECT url FROM chapters WHERE bookUrl = ? ORDER BY "index", url',
+            variables: [Variable.withString('book')],
+          )
+          .get();
+
+      final batched = await db.chapterDao.getByBook('book');
+
+      expect(
+        batched.map((chapter) => chapter.url),
+        whole.map((row) => row.read<String>('url')),
+        reason: '$count 章',
+      );
+    }
   });
 
   test(
