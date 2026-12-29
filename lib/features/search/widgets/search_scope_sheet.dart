@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
@@ -15,6 +18,8 @@ import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart'
 import 'package:night_reader/shared/widgets/skeleton/skeleton_switcher.dart';
 
 import '../models/search_scope.dart';
+import 'hidden_first_frame.dart';
+import 'kept_rows.dart';
 
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
@@ -65,7 +70,8 @@ class SearchScopeSheet extends StatefulWidget {
 /// 範圍面板的兩種選法。
 enum _ScopeMode { groups, source }
 
-class _SearchScopeSheetState extends State<SearchScopeSheet> {
+class _SearchScopeSheetState extends State<SearchScopeSheet>
+    with HiddenFirstFrame {
   late _ScopeMode _mode;
   late final Set<String> _initialGroups = widget.currentScope.isSource
       ? <String>{}
@@ -81,12 +87,43 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
   bool _sourcesLoading = true;
   Object? _sourcesLoadError;
 
+  /// 滑入前看不到的那一格，分組只建這麼多列（[HiddenFirstFrame]）。
+  static const int _hiddenFrameRows = 5;
+
+  /// 滑入途中讀到書源、勾一列都會重建面板；內容沒變的列不跟著重建。
+  final KeptRows _groupRows = KeptRows();
+  KeptRows _sourceRows = KeptRows();
+
+  /// 沒選的那一頁先在底下建好，切過去只換畫面。面板靜止這麼久才建，不和
+  /// 滑入、選項滑動擠在同一格。
+  static const Duration _restBeforeSpare = Duration(milliseconds: 400);
+  Timer? _spareTimer;
+  bool _spareReady = false;
+
+  void _scheduleSpare() {
+    _spareTimer?.cancel();
+    _spareTimer = Timer(_restBeforeSpare, () {
+      if (!_sourcesLoading) setState(() => _spareReady = true);
+    });
+  }
+
+  void _setMode(_ScopeMode mode) {
+    if (mode == _mode) return;
+    // 離開的那一頁拿掉，再切回來從頂端開始，靜止後重新備好。
+    setState(() {
+      _mode = mode;
+      _spareReady = false;
+    });
+    _scheduleSpare();
+  }
+
   @override
   void initState() {
     super.initState();
     _mode = widget.currentScope.isSource
         ? _ScopeMode.source
         : _ScopeMode.groups;
+    _scheduleSpare();
     _loadSources();
   }
 
@@ -121,7 +158,11 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
       _allSources = [];
       _filteredSources = [];
     } finally {
-      if (mounted) setState(() => _sourcesLoading = false);
+      if (mounted) {
+        _sourceRows = KeptRows();
+        setState(() => _sourcesLoading = false);
+        _scheduleSpare();
+      }
     }
   }
 
@@ -140,6 +181,7 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
 
   @override
   void dispose() {
+    _spareTimer?.cancel();
     _searchController.dispose();
     super.dispose();
   }
@@ -187,16 +229,17 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
                       GlassSegment(_ScopeMode.source, '書源'),
                     ],
                     selected: _mode,
-                    onChanged: (mode) => setState(() => _mode = mode),
+                    onChanged: _setMode,
                   ),
                 ),
               ),
               Expanded(
-                child: KeyedSubtree(
-                  key: ValueKey(_mode),
-                  child: _mode == _ScopeMode.groups
-                      ? _buildGroupTab()
-                      : _buildSourceTab(),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    for (final mode in _ScopeMode.values)
+                      if (mode == _mode || _spareReady) _buildTab(mode),
+                  ],
                 ),
               ),
             ],
@@ -217,6 +260,24 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
         },
       ),
       children: const [],
+    );
+  }
+
+  Widget _buildTab(_ScopeMode mode) {
+    final shown = mode == _mode;
+    return Offstage(
+      key: ValueKey(mode),
+      offstage: !shown,
+      child: TickerMode(
+        enabled: shown,
+        child: ExcludeFocus(
+          excluding: !shown,
+          child: switch (mode) {
+            _ScopeMode.groups => _buildGroupTab(),
+            _ScopeMode.source => _buildSourceTab(),
+          },
+        ),
+      ),
     );
   }
 
@@ -242,34 +303,34 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
     final count = widget.groups.length;
     return ListView.builder(
       padding: _listPadding,
-      itemCount: count,
+      itemCount: firstFrameHidden ? math.min(count, _hiddenFrameRows) : count,
       itemBuilder: (context, index) {
         final group = widget.groups[index];
         final isSelected = _selectedGroups.contains(group);
         // 分組可複選：打勾表示納入，不套用互斥語意的 GroupedCheckRow。
-        return GroupedSliceItem(
-          index: index,
-          count: count,
-          child: Semantics(
-            checked: isSelected,
-            child: GroupedRow(
-              translateTitle: false,
-              title: group,
-              showChevron: false,
-              onTap: () {
-                setState(() {
-                  if (isSelected) {
-                    _selectedGroups.remove(group);
-                  } else {
+        return _groupRows.of(
+          group,
+          (index, count, isSelected, primary),
+          () => GroupedSliceItem(
+            index: index,
+            count: count,
+            child: Semantics(
+              checked: isSelected,
+              child: GroupedRow(
+                translateTitle: false,
+                title: group,
+                showChevron: false,
+                onTap: () => setState(() {
+                  if (!_selectedGroups.remove(group)) {
                     _selectedGroups.add(group);
                   }
-                });
-              },
-              trailing: SizedBox(
-                width: 22,
-                child: isSelected
-                    ? Icon(Icons.check_rounded, size: 22, color: primary)
-                    : null,
+                }),
+                trailing: SizedBox(
+                  width: 22,
+                  child: isSelected
+                      ? Icon(Icons.check_rounded, size: 22, color: primary)
+                      : null,
+                ),
               ),
             ),
           ),
@@ -334,15 +395,20 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
       itemCount: count,
       itemBuilder: (context, index) {
         final source = _filteredSources[index];
-        return GroupedSliceItem(
-          index: index,
-          count: count,
-          child: GroupedCheckRow(
-            translate: false,
-            title: source.bookSourceName,
-            subtitle: source.bookSourceUrl,
-            selected: _selectedSource?.bookSourceUrl == source.bookSourceUrl,
-            onTap: () => setState(() => _selectedSource = source),
+        final selected = _selectedSource?.bookSourceUrl == source.bookSourceUrl;
+        return _sourceRows.of(
+          source.bookSourceUrl,
+          (index, count, selected),
+          () => GroupedSliceItem(
+            index: index,
+            count: count,
+            child: GroupedCheckRow(
+              translate: false,
+              title: source.bookSourceName,
+              subtitle: source.bookSourceUrl,
+              selected: selected,
+              onTap: () => setState(() => _selectedSource = source),
+            ),
           ),
         );
       },
