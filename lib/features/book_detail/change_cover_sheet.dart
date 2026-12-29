@@ -9,6 +9,7 @@ import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:provider/provider.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:night_reader/core/platform/app_permission_service.dart';
+import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/storage/book_asset_cleanup.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
@@ -174,12 +175,23 @@ class _ChangeCoverSheetBodyState extends State<_ChangeCoverSheetBody> {
     );
   }
 
+  /// 每張封面的那一格；同一張一直沿用，新封面排進來時其他的不重建。
+  final _tiles = Expando<Widget>();
+
   Widget _buildCoverGrid() {
-    return Consumer<ChangeCoverProvider>(
-      builder: (context, provider, child) {
+    return Selector<
+      ChangeCoverProvider,
+      ({List<AggregatedSearchBook> covers, int count, bool searching})
+    >(
+      // 找到的封面加進同一份清單，另外看張數。每搜完一個書源都會通知，沒有
+      // 新封面就不必重建。
+      selector: (_, p) =>
+          (covers: p.covers, count: p.covers.length, searching: p.isSearching),
+      builder: (context, shown, _) {
+        final covers = shown.covers;
         // 讀存過的封面時照樣畫格子：第一格「恢復預設」一開始就在，讀到的
         // 封面接著排上去，各自淡入（頁首寫「正在載入封面…」）。
-        if (provider.covers.isEmpty && !provider.isSearching) {
+        if (shown.count == 0 && !shown.searching) {
           return Center(
             child: UiText(
               '未找到相關封面',
@@ -202,10 +214,10 @@ class _ChangeCoverSheetBodyState extends State<_ChangeCoverSheetBody> {
             crossAxisSpacing: 12,
             mainAxisSpacing: 16,
           ),
-          itemCount: provider.covers.length,
-          itemBuilder: (context, index) => CoverGridItem(
-            key: ObjectKey(provider.covers[index]),
-            result: provider.covers[index],
+          itemCount: shown.count,
+          itemBuilder: (_, index) => _tiles[covers[index]] ??= CoverGridItem(
+            key: ObjectKey(covers[index]),
+            result: covers[index],
           ),
         );
       },

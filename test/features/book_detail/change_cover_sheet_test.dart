@@ -234,6 +234,49 @@ void main() {
     expect(gateway.settingsOpened, 1);
   });
 
+  testWidgets('存過的封面排進來、套用封面時，已經在的那幾格不重建', (tester) async {
+    final detail = _Detail();
+    addTearDown(detail.dispose);
+    var rebuilt = 0;
+    var built = <Element>{};
+    addTearDown(() => debugOnRebuildDirtyWidget = null);
+    void watch() {
+      rebuilt = 0;
+      built = tester.allElements.toSet();
+      debugOnRebuildDirtyWidget = (element, _) {
+        if (!built.add(element) && element.widget is CoverGridItem) rebuilt++;
+      };
+    }
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<BookDetailProvider>.value(
+        value: detail,
+        child: MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: const Scaffold(
+            body: ChangeCoverSheet(bookName: '甲書', author: '乙作者'),
+          ),
+        ),
+      ),
+    );
+    expect(find.byType(CoverGridItem), findsOneWidget);
+    watch();
+    await coversLoaded(tester);
+    expect(find.byType(CoverGridItem), findsNWidgets(2));
+    expect(rebuilt, 0);
+
+    await settleIo(tester);
+    await tester.pumpAndSettle();
+    watch();
+    await tester.tap(find.byType(CoverGridItem).first);
+    await pumpUntil(tester, () => detail.picked.isNotEmpty, what: '套用封面');
+    debugOnRebuildDirtyWidget = null;
+    expect(detail.picked, [('', null)]);
+    expect(rebuilt, 0);
+    await settleIo(tester);
+    await tester.pumpAndSettle();
+  });
+
   Future<void> showSheet(WidgetTester tester, _Detail detail) async {
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(

@@ -23,26 +23,34 @@ class CoverHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final chrome = AppChrome.of(context);
     final error = Theme.of(context).colorScheme.error;
-    return Consumer<ChangeCoverProvider>(
-      builder: (context, provider, child) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SheetHeader(
-            title: '更換封面',
-            trailing: GlassIconButton(
-              tooltip: provider.isSearching ? '結束搜尋封面' : '重新搜尋封面',
-              icon: provider.isSearching
-                  ? Icons.stop_rounded
-                  : Icons.refresh_rounded,
-              color: provider.isSearching ? error : null,
-              onPressed: !provider.isInitialized
-                  ? null
-                  : () => provider.isSearching
-                        ? provider.stopSearch()
-                        : provider.search(bookName, author),
-            ),
-          ),
-          Padding(
+    // 每搜完一個書源只有進度變，頁首不跟著重建。
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Selector<ChangeCoverProvider, ({bool searching, bool ready})>(
+          selector: (_, p) =>
+              (searching: p.isSearching, ready: p.isInitialized),
+          builder: (context, shown, _) {
+            final provider = context.read<ChangeCoverProvider>();
+            return SheetHeader(
+              title: '更換封面',
+              trailing: GlassIconButton(
+                tooltip: shown.searching ? '結束搜尋封面' : '重新搜尋封面',
+                icon: shown.searching
+                    ? Icons.stop_rounded
+                    : Icons.refresh_rounded,
+                color: shown.searching ? error : null,
+                onPressed: !shown.ready
+                    ? null
+                    : () => shown.searching
+                          ? provider.stopSearch()
+                          : provider.search(bookName, author),
+              ),
+            );
+          },
+        ),
+        Consumer<ChangeCoverProvider>(
+          builder: (context, provider, _) => Padding(
             padding: const EdgeInsets.symmetric(
               horizontal: AppGrouped.margin + AppGrouped.rowPadding,
             ),
@@ -87,8 +95,8 @@ class CoverHeader extends StatelessWidget {
               ],
             ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
