@@ -772,7 +772,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
         if (marks is ReaderMarks<T> && marks.readFailed) {
           return AppStateView(
             icon: Icons.error_outline_rounded,
-            title: marks == widget.bookmarks ? '讀取書籤失敗' : '讀取標註失敗',
+            title: identical(marks, widget.bookmarks) ? '讀取書籤失敗' : '讀取標註失敗',
             tone: AppStateTone.error,
             actions: [
               AppStateAction(

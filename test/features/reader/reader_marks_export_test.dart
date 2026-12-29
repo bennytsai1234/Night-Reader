@@ -194,11 +194,11 @@ void main() {
       '只有$tab，第一次讀取失敗時原頁可重試，恢復後能匯出',
       (tester) async {
         expect(find.text('沒有$tab'), findsNothing);
-        expect(find.text('讀取${tab}失敗'), findsOneWidget);
+        expect(find.text('讀取$tab失敗'), findsOneWidget);
         expect(find.byTooltip('匯出'), findsNothing);
         await tester.tap(find.text('重試'));
         await rest(tester);
-        expect(find.text('讀取${tab}失敗'), findsOneWidget);
+        expect(find.text('讀取$tab失敗'), findsOneWidget);
         changedHighlights.rejectRead = changedBookmarks.rejectRead = false;
         await tester.tap(find.text('重試'));
         await rest(tester);
