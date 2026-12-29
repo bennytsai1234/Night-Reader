@@ -84,6 +84,9 @@ abstract final class AudioChapterDownload {
           },
         ),
         cancelToken: cancelToken,
+        // Dio 取消後先回錯誤、晚一步才刪檔，會刪到緊接著重新下載的那一份；
+        // 由下面的 finally 刪。
+        deleteOnError: false,
       );
       final contentType = response.headers.value(Headers.contentTypeHeader);
       await _checkIsAudio(temp, contentType);
