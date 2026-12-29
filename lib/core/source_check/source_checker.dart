@@ -79,7 +79,8 @@ class SourceChecker {
     Future<bool> Function()? networkCheck,
     this._fetchImage = ComicChapterDownload.fetchImage,
     Set<String> secrets = const {},
-  }) : _secrets = {...secrets},
+  }) : _kindAtStart = _source.sourceKind,
+       _secrets = {...secrets},
        _service = service ?? BookSourceService(),
        _networkCheck = networkCheck ?? networkReachable;
 
@@ -622,11 +623,6 @@ class SourceChecker {
       issues: issues,
     );
     if (head == null) return;
-    if (_kindShownBy(head.content, book) == BookSourceKind.comic &&
-        !_isAggregate &&
-        !await _pictureOpens(book, head, mode: mode, issues: issues)) {
-      return;
-    }
     // 一章一章抓：同時抓時，往後試的那一章可能被別的抽樣佔走，共用的
     // 「這一段的請求從哪開始」也會讓診斷列出別章的請求（程式審查）。
     final taken = <String>{head.chapter.url};
@@ -645,14 +641,30 @@ class SourceChecker {
       if (sample == null) return;
       later.add(sample);
     }
-    _checkRepeatedText(book, [head, ...later], mode: mode, issues: issues);
+    final samples = [head, ...later];
+    final found = issues.length;
+    _checkRepeatedText(book, samples, mode: mode, issues: issues);
+    if (issues.length > found || !_readsAsComic(book, samples)) return;
+    await _checkPictureOpens(book, head, mode: mode, issues: issues);
   }
+
+  /// 抽到的每一章都是漫畫才開圖：輕小說常把整章插圖放在目錄第一章，插圖
+  /// 打不開不影響讀文字。只抽得到開頭那一章時看不出來，照書源原本的類型。
+  bool _readsAsComic(
+    Book book,
+    List<({BookChapter chapter, String content})> samples,
+  ) =>
+      !_isAggregate &&
+      (samples.length > 1 || _kindAtStart == BookSourceKind.comic) &&
+      samples.every(
+        (sample) => _kindShownBy(sample.content, book) == BookSourceKind.comic,
+      );
 
   /// 漫畫正文抓到的只是網址，圖打不開照樣看不了（防盜連、解密程式壞了）：
   /// 抓第 1 章的一張圖，和漫畫閱讀器同一條路（[_fetchImage]：標頭、Cookie、
   /// 限流、`imageDecode`，確認真的是圖）。打不開時換同一章的另一張，兩張都
   /// 不行才記下問題。抓到的圖不留。
-  Future<bool> _pictureOpens(
+  Future<void> _checkPictureOpens(
     Book book,
     ({BookChapter chapter, String content}) sample, {
     required CheckMode mode,
@@ -661,7 +673,12 @@ class SourceChecker {
     final requestStart = _requests.lines.length;
     Object? failure;
     final urls = comicImageUrls(sample.content).toSet().take(2).toList();
+    final transientBefore = _requests.transientResponses;
     for (final url in urls) {
+      // 圖床一時忙碌（429、5xx）時隔一下再抓另一張，同 [_fetch] 的重試。
+      if (_requests.transientResponses > transientBefore) {
+        await Future<void>.delayed(_transientRetryDelay);
+      }
       _log(
         '  ◇ 測試${mode.label}圖片: ${compactChapterTitle(sample.chapter.title)}',
       );
@@ -677,7 +694,7 @@ class SourceChecker {
           // 換一張就是再試一次，不每張各自重試。
           retry: urls.length == 1,
         );
-        return true;
+        return;
       } catch (e) {
         // 「不是圖」的原文接著整個網址（可能是內嵌的圖），網址裡的字會被認成
         // 網站擋下或逾時；是哪個網址看請求紀錄。
@@ -687,7 +704,7 @@ class SourceChecker {
         stop.cancel();
       }
     }
-    if (failure == null) return true;
+    if (failure == null) return;
     _stageRequestStart = requestStart;
     final issue = issueFromException(
       stage: checkStage(mode, 'content'),
@@ -707,7 +724,6 @@ class SourceChecker {
       ),
       error: failure,
     );
-    return false;
   }
 
   Future<({BookChapter chapter, String content})?> _probeHead(
@@ -912,6 +928,9 @@ class SourceChecker {
   BookSourceKind _kindShownBy(String content, Book book) =>
       chapterKindShownBy(_source, book, content);
 
+  /// 校驗照正文改類型（[_reclassify]）之前的類別。
+  final BookSourceKind _kindAtStart;
+
   late final bool _isAggregate = _source.isAggregateSource;
 
   /// 正文和書源的類型不符時改寫類型（ADR 0051）：手動改的、匯入時照字樣
@@ -1072,7 +1091,7 @@ class SourceChecker {
   static String _withoutBinary(String line) =>
       _binary.hasMatch(line) ? line.replaceFirst(_afterSize, '，不是文字') : line;
 
-  static final RegExp _binary = RegExp(r'[\x00-\x08\x0E-\x1F\uFFFD]');
+  static final RegExp _binary = RegExp(r'[\x00-\x08\x0E-\x1F]');
   static final RegExp _afterSize = RegExp(r'(?<=位元組)：[\s\S]*$');
 
   void _log(String msg) => _logs.add(msg);

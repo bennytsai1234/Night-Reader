@@ -1711,6 +1711,67 @@ void main() {
       }
     });
 
+    test('a novel that opens with a chapter of broken illustrations stays a '
+        'novel', () async {
+      for (final chapters in [12, 3]) {
+        final asked = <String>[];
+        final (result, checked) = await _check(
+          _FakeBookSourceService(
+            chapters: (_) async => [
+              for (var i = 0; i < chapters; i++)
+                BookChapter(
+                  url: 'https://site.example/c/$i',
+                  title: i == 0 ? '插圖' : '第$i章',
+                  index: i,
+                ),
+            ],
+            content: (chapter) async => chapter.title == '插圖'
+                ? pictures
+                : '　　${'${chapter.title}的夜色很深，' * 60}',
+          ),
+          source: _source(),
+          image: (url) async {
+            asked.add(url);
+            throw FormatException('網站回的不是圖：$url');
+          },
+        );
+
+        expect(asked, isEmpty);
+        expect(result.isHealthy, isTrue, reason: result.logs.join('\n'));
+        // 只抽得到開頭那一章時，類型照舊照它看起來的改（ADR 0051）。
+        if (chapters == 12) {
+          expect(checked.bookSourceType, SourceType.book);
+        }
+      }
+    });
+
+    test('a source marked as novels whose every sample is pictures is a comic '
+        'and has one opened', () async {
+      final asked = <String>[];
+      final (result, checked) = await _check(
+        _FakeBookSourceService(
+          chapters: (_) async => [
+            for (var i = 1; i <= 12; i++)
+              BookChapter(
+                url: 'https://site.example/c/$i',
+                title: '第$i章',
+                index: i - 1,
+              ),
+          ],
+          content: (_) async => pictures,
+        ),
+        source: _source(),
+        image: (url) async {
+          asked.add(url);
+          throw FormatException('網站回的不是圖：$url');
+        },
+      );
+
+      expect(asked, [first, second]);
+      expect(checked.bookSourceType, SourceType.image);
+      expect(result.message, contains('圖片打不開'));
+    });
+
     test('novels, audiobooks and aggregates open none', () async {
       for (final (source, content) in [
         (_source(), _readable),
