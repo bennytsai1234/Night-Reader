@@ -417,11 +417,11 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
   }
 
   /// 同址刪掉重加也要放掉舊拖動。畫面交來版本，直接按網址移動時取當下那一本。
-  Object bookDragId(Book book) =>
+  (String, String, int) bookDragId(Book book) =>
       (book.bookUrl, book.origin, book.shelfRevision);
 
   /// 剛放手、還沒寫進資料庫的順序。寫入途中重讀書架，仍照這次放手的順序畫。
-  Map<Object, int>? _unsavedOrder;
+  Map<(String, String, int), int>? _unsavedOrder;
 
   @protected
   bool get orderPending => _unsavedOrder != null;
@@ -469,6 +469,18 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
     if (undo == null || orderPending || _canRestore(undo, latest)) return false;
     _undo = null;
     return true;
+  }
+
+  /// 換源已經寫入，書架可能還要等封面搬好才重讀。即使同址換源，
+  /// 只要這本在復原的書單內，就不能再按原先的身分還原順序。
+  @protected
+  void expireUndoForSwitch(String url) {
+    final ids = _undo?.ids ?? _unsavedOrder?.keys;
+    if (ids == null || !ids.any((id) => id.$1 == url)) return;
+    _undo = null;
+    // 連同仍在等寫入、還沒顯示的提示一起失效。
+    _moves++;
+    notifyListeners();
   }
 
   /// 只記是哪一次移動，能復原的序號要等交易內讀到當下的清單才知道。
@@ -585,7 +597,10 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
 
 /// 畫面上一次拖動前的排法。可復原的順序只留在書架上，下一次拖動就失效。
 typedef ShelfArrangement = ({BookshelfSortMode sortMode, int moves});
-typedef _SavedMove = ({List<Object> ids, Map<String, int> restore});
+typedef _SavedMove = ({
+  List<(String, String, int)> ids,
+  Map<String, int> restore,
+});
 
 /// 直接給網址或分組編號時，在放手這一刻就認出是哪一筆；已經帶著身分的沿用。
 ReorderMove _identifyMove<T>(

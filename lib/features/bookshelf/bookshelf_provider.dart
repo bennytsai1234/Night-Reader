@@ -43,6 +43,7 @@ class BookshelfProvider extends BookshelfProviderBase
     if (event.data case final BookSwitchedEvent switched) {
       ShelfLook.bookSwitched(switched);
       final BookSwitchedEvent(fromBookUrl: from, toBookUrl: to) = switched;
+      expireUndoForSwitch(from);
       if (from == to) return;
       _movedTo
         ..remove(to)

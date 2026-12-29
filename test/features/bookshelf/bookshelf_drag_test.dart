@@ -34,10 +34,15 @@ class _FakeBookDao extends Fake implements BookDao {
   Future<void>? gate;
   Object? failure;
 
+  bool failNextRead = false;
   @override
-  Future<List<Book>> getInBookshelf() async => [
-    for (final book in shelf) book.copyWith(),
-  ];
+  Future<List<Book>> getInBookshelf() async {
+    if (failNextRead) {
+      failNextRead = false;
+      throw StateError('書單暫時讀不到');
+    }
+    return [for (final book in shelf) book.copyWith()];
+  }
 
   @override
   Future<T> transaction<T>(
@@ -379,6 +384,55 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(painted(tester), urls([3, 2, 4, 1, 5, 6]));
+  }
+
+  testWidgets('排序失敗有提示，補讀成功時撤回提示，套用選擇的順序', (tester) async {
+    await pumpShelf(tester);
+    await tester.tap(find.byTooltip('整理書架'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('排序與篩選').last);
+    await tester.pumpAndSettle();
+    dao.failNextRead = true;
+    await tester.tap(find.text('自訂排序').last);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+    final retry = find.text('排序更新失敗，請再選一次');
+    expect(retry, findsOneWidget);
+    expect(painted(tester), urls([1, 2, 3, 4, 5, 6]));
+    await provider.loadBooks();
+    await tester.pumpAndSettle();
+    expect(provider.sortMode, BookshelfSortMode.custom);
+    expect(painted(tester), urls([6, 5, 4, 3, 2, 1]));
+    expect(retry, findsNothing);
+  });
+
+  for (final saving in [false, true]) {
+    testWidgets('收到同址換源時立即收回復原，不等重讀，仍在寫入 $saving', (tester) async {
+      final gate = saving ? Completer<void>() : null;
+      await dragIntoCustomOrder(tester, gate: gate?.future);
+      Future<void> switched(String url) async {
+        AppEventBus().fire(
+          AppEventBus.bookSwitched,
+          data: BookSwitchedEvent(fromBookUrl: url, toBookUrl: url),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await switched('其他書');
+      if (!saving) expect(find.text('復原'), findsOneWidget);
+      await switched('u5');
+      expect(find.text('復原'), findsNothing);
+      dao.failNextRead = true;
+      if (gate == null) {
+        await provider.loadBooks();
+      } else {
+        gate.complete();
+      }
+      await tester.pumpAndSettle();
+      expect(provider.loadErrorMessage, isNotNull);
+      expect(find.text('復原'), findsNothing);
+    });
   }
 
   for (final change in ['章數', '同址換源', '換源改址', '序號']) {

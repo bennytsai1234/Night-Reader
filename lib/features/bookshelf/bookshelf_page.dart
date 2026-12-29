@@ -260,6 +260,7 @@ class _BookshelfPageState extends State<BookshelfPage>
   @override
   void dispose() {
     _dismissSortNotice();
+    _dismissSortFailure?.call();
     appRouteObserver.unsubscribe(this);
     unawaited(_hasSourcesSub?.cancel());
     _motion.dispose();
@@ -670,12 +671,7 @@ class _BookshelfPageState extends State<BookshelfPage>
       case _GroupMenuAction.manage:
         await showShelfGroupsSheet(context, provider);
       case BookshelfSortMode mode:
-        await provider.setSortMode(mode);
-        if (mounted &&
-            provider.loadErrorMessage != null &&
-            provider.books.isNotEmpty) {
-          AppNotice.of(context).show('排序更新失敗，請再選一次');
-        }
+        await _selectSort(provider, mode);
       case _KindFilterChoice choice:
         provider.setKindFilter(choice.kind);
       case _ShelfMenuAction.gridView:
@@ -1247,24 +1243,68 @@ class _BookshelfPageState extends State<BookshelfPage>
     _sortNotice = null;
   }
 
-  /// 整頁蓋住書架時動畫停下，切到別的分頁時主頁會排除書架焦點。
+  int _sortSelections = 0;
+  VoidCallback? _dismissSortFailure;
+
+  Future<void> _selectSort(
+    BookshelfProvider provider,
+    BookshelfSortMode mode,
+  ) async {
+    final selection = ++_sortSelections;
+    _dismissSortFailure?.call();
+    await provider.setSortMode(mode);
+    if (!mounted ||
+        selection != _sortSelections ||
+        provider.books.isEmpty ||
+        provider.loadErrorMessage == null) {
+      return;
+    }
+    // 接手失敗之後可能還在補讀。成功就只撤回這一則，包括排隊中的提示。
+    final stop = _watchShelf(
+      provider,
+      expired: () => provider.loadErrorMessage == null,
+      dismiss: () => _dismissSortFailure?.call(),
+    );
+    if (stop == null) return;
+    final notice = AppNotice.of(context).show('排序更新失敗，請再選一次');
+    _dismissSortFailure = () {
+      _dismissSortFailure = null;
+      stop();
+      notice.close();
+    };
+  }
+
   /// 從放手就開始聽，避免存好時已經離開。暫時打開選單仍能復原。
   void _watchSortChange(BookshelfProvider provider) {
+    final arrangement = provider.arrangement;
+    _stopWatchingSort = _watchShelf(
+      provider,
+      expired: () =>
+          !provider.canRestoreBookOrder || provider.arrangement != arrangement,
+      dismiss: _dismissSortNotice,
+    );
+  }
+
+  /// 整頁蓋住書架時動畫停下，切到別的分頁時主頁會排除書架焦點。
+  VoidCallback? _watchShelf(
+    BookshelfProvider provider, {
+    required bool Function() expired,
+    required VoidCallback dismiss,
+  }) {
     final page = TickerMode.getValuesNotifier(context);
     final tab = Focus.maybeOf(context, createDependency: false);
-    final arrangement = provider.arrangement;
+    bool visible() =>
+        page.value.enabled && tab?.descendantsAreFocusable != false;
+    if (!visible()) return null;
     final changes = Listenable.merge([page, tab, provider]);
     void check() {
-      if (!page.value.enabled ||
-          tab?.descendantsAreFocusable == false ||
-          !provider.canRestoreBookOrder ||
-          provider.arrangement != arrangement) {
-        _dismissSortNotice();
+      if (!visible() || expired()) {
+        dismiss();
       }
     }
 
     changes.addListener(check);
-    _stopWatchingSort = () => changes.removeListener(check);
+    return () => changes.removeListener(check);
   }
 
   Future<void> _moveBook(BookshelfProvider provider, ReorderMove move) async {
