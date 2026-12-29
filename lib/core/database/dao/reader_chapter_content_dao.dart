@@ -463,19 +463,53 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
   /// 刪掉不屬於書架上任何一本書的正文：書已經不在資料庫裡，或還在但不在
   /// 書架上、或書換了書源（鍵含書源網址，舊書源的正文再也讀不到）。
   /// [except] 裡的書（正開著）不動。
-  Future<int> deleteNotOnShelf({Set<String> except = const {}}) {
-    final books = attachedDatabase.books;
-    final owner = selectOnly(books)
-      ..addColumns([books.bookUrl])
-      ..where(
-        books.isInBookshelf.equals(true) &
-            books.bookUrl.equalsExp(readerChapterContents.bookUrl) &
-            // 沒有書源的書存成 NULL，正文存成空字串，是同一本。
-            coalesce([books.origin, const Constant('')])
-                .equalsExp(readerChapterContents.origin),
-      );
-    return (delete(
-      readerChapterContents,
-    )..where((t) => notExistsQuery(owner) & t.bookUrl.isNotIn(except))).go();
-  }
+  ///
+  /// 每次開 App 都跑，多半一筆都不用刪：先在索引上一本跳一本找出有哪些書，
+  /// 只刪不在書架上的，不掃整張表（正文就存在那張表裡）。
+  Future<int> deleteNotOnShelf({Set<String> except = const {}}) =>
+      transaction(() async {
+        // 沒有書源的書存成 NULL，正文存成空字串，是同一本。
+        final rows = await customSelect(
+          '''
+          WITH RECURSIVE
+          origins(o) AS (
+            SELECT min(origin) FROM reader_chapter_contents
+            UNION ALL
+            SELECT (SELECT min(c.origin) FROM reader_chapter_contents c
+                    WHERE c.origin > origins.o)
+            FROM origins WHERE origins.o IS NOT NULL
+          ),
+          owners(o, u) AS (
+            SELECT origins.o, (SELECT min(c.bookUrl)
+                               FROM reader_chapter_contents c
+                               WHERE c.origin = origins.o)
+            FROM origins WHERE origins.o IS NOT NULL
+            UNION ALL
+            SELECT owners.o, (SELECT min(c.bookUrl)
+                              FROM reader_chapter_contents c
+                              WHERE c.origin = owners.o
+                                AND c.bookUrl > owners.u)
+            FROM owners WHERE owners.u IS NOT NULL
+          )
+          SELECT o, u FROM owners WHERE u IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM books b WHERE b.bookUrl = owners.u
+              AND coalesce(b.origin, '') = owners.o AND b.isInBookshelf = 1
+          )
+          ''',
+          readsFrom: {readerChapterContents, attachedDatabase.books},
+        ).get();
+        var deleted = 0;
+        for (final row in rows) {
+          final url = row.read<String>('u');
+          if (except.contains(url)) continue;
+          deleted +=
+              await (delete(readerChapterContents)..where(
+                    (t) =>
+                        t.origin.equals(row.read<String>('o')) &
+                        t.bookUrl.equals(url),
+                  ))
+                  .go();
+        }
+        return deleted;
+      });
 }
