@@ -188,16 +188,17 @@ class GlassMorph extends StatelessWidget {
           duration: duration,
           switchInCurve: AppMotion.fadeCurve,
           switchOutCurve: AppMotion.fadeCurve,
-          // 大小只照新按鈕：舊的縮成 0×0 的錨點、從中央溢出畫，外面的
+          // 大小只照新按鈕：舊的縮成 0×0 的錨點、從 [alignment] 溢出畫，外面的
           // AnimatedSize 一開始淡換就往新寬度走，不會等舊的淡完才縮。淡出
           // 中的舊按鈕不接點擊、不給讀屏念。
           layoutBuilder: (current, previous) => Stack(
-            alignment: Alignment.center,
+            alignment: alignment,
             clipBehavior: Clip.none,
             children: [
               for (final child in previous)
                 SizedBox.shrink(
                   child: OverflowBox(
+                    alignment: alignment,
                     maxWidth: double.infinity,
                     maxHeight: double.infinity,
                     child: IgnorePointer(child: ExcludeSemantics(child: child)),

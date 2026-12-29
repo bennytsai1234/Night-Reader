@@ -68,7 +68,9 @@ class SearchField extends StatelessWidget {
       GroupedItemShape.textSize(
         context,
         text,
-        style: style,
+        // [TextField] 的字接在 `bodyLarge` 上，字距照它；少算的話最後一個字
+        // 放不下。
+        style: Theme.of(context).textTheme.bodyLarge!.merge(style),
         maxWidth: double.infinity,
         maxLines: 1,
       ).width;
@@ -177,6 +179,7 @@ class SearchField extends StatelessWidget {
                 textStyle,
                 box.maxWidth,
               );
+              final line = AppTextStyles.lineHeightOf(context, textStyle);
               return TextField(
                 controller: controller,
                 focusNode: focusNode,
@@ -186,12 +189,13 @@ class SearchField extends StatelessWidget {
                 textInputAction: textInputAction,
                 onChanged: onChanged,
                 onSubmitted: onSubmitted,
-                expands: true,
-                maxLines: null,
-                textAlignVertical: TextAlignVertical.center,
                 style: textStyle.copyWith(color: scheme.onSurface),
                 decoration: InputDecoration(
                   isCollapsed: true,
+                  // 只有一行、字長了往左捲；上下補到撐滿整個膠囊。
+                  contentPadding: EdgeInsets.symmetric(
+                    vertical: math.max(0, (box.maxHeight - line) / 2),
+                  ),
                   filled: false,
                   border: InputBorder.none,
                   enabledBorder: InputBorder.none,

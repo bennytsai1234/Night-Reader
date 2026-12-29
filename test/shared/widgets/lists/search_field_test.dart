@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -104,5 +105,54 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byTooltip('結束搜尋'), findsNothing);
     expect(find.byTooltip('清除'), findsNothing);
+  });
+
+  testWidgets('字和提示字都只有一行：長字往左捲，放大到最大時提示字縮到放得下', (tester) async {
+    final controller = TextEditingController();
+    addTearDown(controller.dispose);
+    for (final scale in [1.0, 1.5, 2.0]) {
+      controller.clear();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: MediaQuery(
+            data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+            child: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 224,
+                  height: AppGlass.buttonSize,
+                  child: SearchField(
+                    controller: controller,
+                    hintText: '搜尋規則名稱、分組',
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final hint = tester.renderObject<RenderParagraph>(
+        find.descendant(
+          of: find.text('搜尋規則名稱、分組'),
+          matching: find.byType(RichText),
+        ),
+      );
+      expect(hint.didExceedMaxLines, isFalse, reason: '字級 $scale');
+      final field = tester.getRect(find.byType(SearchField));
+      final short = tester.getRect(find.byType(EditableText));
+      expect(short.center.dy, moreOrLessEquals(field.center.dy, epsilon: 0.5));
+      expect(short.height, lessThanOrEqualTo(field.height));
+
+      await tester.enterText(find.byType(TextField), '一個長到放不下的書名' * 3);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getRect(find.byType(EditableText)).height,
+        short.height,
+        reason: '字級 $scale',
+      );
+      expect(tester.takeException(), isNull);
+    }
   });
 }

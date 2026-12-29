@@ -156,8 +156,11 @@ void main() {
     expect(capsuleRect(tester), full);
     final before = typingRoom(tester);
 
+    final label = tester.getTopRight(find.text('小說'));
     await tester.enterText(find.byType(TextField), '一個長到放不下的書名一個長到放不下的書名');
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(tester.getTopRight(find.text('小說')), label, reason: '字留在原地淡掉');
     await tester.pump(AppMotion.fade ~/ 2);
     final midway = capsuleRect(tester);
     expect(midway.width, inExclusiveRange(GlassCapsule.height, full.width));
