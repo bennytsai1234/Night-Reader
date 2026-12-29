@@ -38,6 +38,7 @@ class _Site extends BookSourceService {
     this.searchFails = const {},
     this.exploreFails = const {},
     this.comic = false,
+    this.onlyKeyword,
   });
 
   final Set<int> searchFails;
@@ -45,6 +46,9 @@ class _Site extends BookSourceService {
 
   /// 正文是漫畫，圖床一直沒有回應。
   final bool comic;
+
+  /// 站上只搜得到這個書名；null 是搜什麼都有。
+  final String? onlyKeyword;
 
   /// 發現頁沒回應時的錯誤。
   Object failure = TimeoutException('太慢');
@@ -87,6 +91,7 @@ class _Site extends BookSourceService {
   }) async {
     if (key == nonsenseKeyword) return const [];
     if (searchFails.contains(checks)) throw failure;
+    if (onlyKeyword case final only? when key != only) return const [];
     return _books(source);
   }
 
@@ -256,6 +261,48 @@ void main() {
       expect(s.job.giveUpWhy, 'site_unstable');
       expect(s.job.confirmedUnfixable, isTrue);
     }
+  });
+
+  test('修復途中搜尋也連不上過：放棄或原樣再交出，都不能只算發現頁', () async {
+    for (final replies in [
+      [_submit(), _giveUp('discovery_unstable'), _giveUp('site_unstable')],
+      [
+        _submit(),
+        _submit({
+          'ruleContent': {'content': 'id.old@text'},
+        }),
+        _submit({
+          'ruleContent': {'content': 'class.txt@text'},
+        }),
+      ],
+    ]) {
+      asked.clear();
+      final s = session(
+        // 開場只有發現頁連不上；原樣交出的兩次校驗搜尋都連不上。
+        _Site(exploreFails: {1}, searchFails: {2, 3}),
+        replies,
+      );
+      await s.start();
+      expect(asked, hasLength(3));
+      expect(s.job.giveUpWhy, 'site_unstable');
+      expect(s.job.confirmedUnfixable, isTrue);
+      expect(applied, isEmpty);
+    }
+  });
+
+  test('站上沒有校驗關鍵字、發現頁又連不上：換了關鍵字驗得到搜尋就收下', () async {
+    final s = session(_Site(exploreFails: {1, 2, 3}, onlyKeyword: '測試書'), [
+      _giveUp('discovery_unstable'),
+      _submit({
+        'ruleSearch': {'checkKeyWord': '測試書'},
+      }),
+    ]);
+    await s.start();
+    expect(asked.last.last.content, contains('checkKeyWord'));
+    expect(s.job.outcome, AiRepairOutcome.repaired);
+    final health = applied.single.runtimeHealth;
+    expect(health.label, discoveryBrokenSourceGroupTag);
+    expect(health.allowsSearch && health.allowsReading, isTrue);
   });
 
   test('漫畫搜尋得到、圖片一直連不上：是閱讀壞了，不算只有發現頁', () async {

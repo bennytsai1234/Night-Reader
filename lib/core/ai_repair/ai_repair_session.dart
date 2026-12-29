@@ -95,6 +95,10 @@ class AiRepairJob {
   /// 原本的規則這次校驗過，搜尋到正文都正常（[readsFine]）。
   bool _originalReads = false;
 
+  /// 原本的規則這次校驗時，搜尋到正文連不上過（開場，或規則沒改就交出）的
+  /// 那個標記：後來通過了也是時好時壞，不能只算發現頁不穩定。
+  String? _originalUnreachable;
+
   /// 這次修復的校驗出現過：只有發現頁連不上、搜尋到正文有問題（或沒有結果）。
   bool _sawDiscoveryDown = false;
   bool _sawReadingFail = false;
@@ -564,20 +568,13 @@ class AiRepairSession extends ChangeNotifier {
     final prior = _priorCheck;
     _priorCheck = null;
     final (checked, :broken, :discoveryDown) = prior != null
-        ? _judged(prior.result)
-        : await _checkOnce(original);
+        ? _judged(prior.result, isOriginal: true)
+        : await _checkOnce(original, isOriginal: true);
     if (_halting) return;
     final checkText = _checkText(checked, broken: broken);
     final before = checked == null
         ? null
         : BookSource.fromJson(checked.updatedSourceJson).runtimeHealth;
-    String? unreachable(String? label) =>
-        const {
-          upstreamBlockedSourceGroupTag,
-          timeoutSourceGroupTag,
-        }.contains(label)
-        ? label
-        : null;
     // 這次開場的校驗，或送來修的原因（書源上留著的上一次校驗的結論）：
     // 整批沿用一天內校驗過的書源時，開場重校驗可能已經過了。開場校驗整個
     // 超過時間也算校驗超時；背景環境自己出錯不是網站的事，不算。
@@ -585,10 +582,8 @@ class AiRepairSession extends ChangeNotifier {
       .._before = before?.category
       .._beforeDiscoveryDown = discoveryDown
       .._originalReads = checked != null && readsFine(checked)
-      .._markedUnreachable = unreachable(original.runtimeHealth.label)
-      .._beforeUnreachable = checked == null && !broken
-          ? timeoutSourceGroupTag
-          : unreachable(before?.label);
+      .._markedUnreachable = _unreachable(original.runtimeHealth.label)
+      .._beforeUnreachable = job._originalUnreachable;
     job._checkResult = _redact(
       job,
       [checkText, ...?checked?.diagnostics].join('\n\n'),
@@ -808,7 +803,12 @@ class AiRepairSession extends ChangeNotifier {
     final step = _addStep(job, stage);
     log.section(stage);
     final checkWatch = Stopwatch()..start();
-    var (checked, :broken, :discoveryDown) = await _checkOnce(candidate);
+    final unchanged =
+        job.create == null && changedParts(job.original, candidate).isEmpty;
+    var (checked, :broken, :discoveryDown) = await _checkOnce(
+      candidate,
+      isOriginal: unchanged,
+    );
     if (_halting) return null;
     bool usable(SourceCheckIsolateResult? result) => usableFix(
       result,
@@ -833,7 +833,10 @@ class AiRepairSession extends ChangeNotifier {
       ]);
       if (_halting) return null;
       checkWatch.reset();
-      (checked, :broken, :discoveryDown) = await _checkOnce(candidate);
+      (checked, :broken, :discoveryDown) = await _checkOnce(
+        candidate,
+        isOriginal: unchanged,
+      );
       if (_halting) return null;
     }
     final checkText = _checkText(checked, broken: broken);
@@ -841,8 +844,6 @@ class AiRepairSession extends ChangeNotifier {
     if (checked != null && !usable(checked)) {
       log.both(checked.diagnostics.join('\n\n'));
     }
-    final unchanged =
-        job.create == null && changedParts(job.original, candidate).isEmpty;
     if (unchanged &&
         job._beforeUnreachable == null &&
         checked != null &&
@@ -874,10 +875,10 @@ class AiRepairSession extends ChangeNotifier {
     // 網站時好時壞：原本校驗時沒回內容，規則沒改再校驗就過了。偶爾通過不算
     // 能用（網站不穩定＝修不好，使用者 2026-11-16），不存回去當成沒問題。
     // 書源上留著的標記看不出是哪一段：這次連不上的只有發現頁時，上一次的
-    // 也當成它。
+    // 也當成它，除非這次修復裡搜尋到正文也連不上過。
     final onlyDiscovery = job._beforeDiscoveryDown || discoveryDown;
     if (job._beforeUnreachable ??
-            (onlyDiscovery ? null : job._markedUnreachable)
+            (onlyDiscovery ? job._originalUnreachable : job._markedUnreachable)
         case final before? when unchanged) {
       _finish(step, checkText);
       job
@@ -972,8 +973,10 @@ class AiRepairSession extends ChangeNotifier {
   }
 
   /// AI 放棄的原因和這次校驗的結果對不上時回給它的事實，沒有是 null：
-  /// - 說只有發現頁不穩定，原本的規則卻沒有一次從搜尋到正文都過：照收的話，
-  ///   搜不到、讀不到的書源會變回能用的樣子。
+  /// - 說只有發現頁不穩定，原本的規則卻沒有一次從搜尋到正文都過，或這次連
+  ///   不上過：照收的話，搜不到、讀不到的書源會變回能用的樣子。站上沒有校驗
+  ///   關鍵字時，校驗改從發現頁拿書名搜，發現頁連不上就驗不到搜尋：換了
+  ///   checkKeyWord 交出就驗得到。
   /// - 說網站不穩定，校驗連不上的卻只有發現頁：整個書源會排出搜尋與閱讀。
   ///   AI 可能在自己抓的網頁看到搜尋也時好時壞，所以只問一次，再說就照它的。
   String? _questionGiveUp(AiRepairJob job, String why) {
@@ -981,10 +984,16 @@ class AiRepairSession extends ChangeNotifier {
       if (job.create != null) {
         return '建立書源不記發現頁不穩定：拿掉 exploreUrl 與 ruleExplore 再交出';
       }
+      if (job._originalUnreachable case final label?) {
+        return '夜讀這次的校驗，原本的規則在搜尋到正文也出現過「$label」，不能只算'
+            '發現頁不穩定。搜尋到正文時好時壞用 site_unstable；改好了就交出改好的'
+            '規則（發現頁的規則不動）';
+      }
       if (job._originalReads) return null;
       return '夜讀這次的校驗，原本的規則不是從搜尋到正文都通過，不能只算發現頁'
-          '不穩定。改好了搜尋到正文就交出改好的規則（發現頁的規則不動）；搜尋到'
-          '正文也時好時壞用 site_unstable';
+          '不穩定。只是站上沒有校驗用的關鍵字時，把 ruleSearch.checkKeyWord 改成'
+          '站上有的書名再交出；其他的改好了搜尋到正文就交出改好的規則（發現頁的'
+          '規則都不動）；搜尋到正文也時好時壞用 site_unstable';
     }
     if (why != 'site_unstable' ||
         job.create != null ||
@@ -1132,24 +1141,48 @@ class AiRepairSession extends ChangeNotifier {
   /// 校驗一次。背景環境自己出錯（[spawnSourceCheck] 記過了）和逾時一樣沒有
   /// 結果，修復照樣往下走；`broken` 讓紀錄與結論不把它當成網站逾時。只有發現
   /// 頁連不上的改記成發現失效，`discoveryDown` 是 true（[_judged]）。
-  Future<_Checked> _checkOnce(BookSource source) async {
+  /// [isOriginal] 是規則和原本的一樣。
+  Future<_Checked> _checkOnce(
+    BookSource source, {
+    required bool isOriginal,
+  }) async {
     try {
       final result = await _guard(
         () => _inDraft(() => _check(source, _cancelToken)),
       );
-      return _judged(result);
+      return _judged(result, isOriginal: isOriginal);
     } on SourceCheckBroken {
       return (null, broken: true, discoveryDown: false);
     }
   }
 
   /// 一次校驗的結果（[discoveryOnlyVerdict]），記下它看到的事。
-  _Checked _judged(SourceCheckIsolateResult? checked) {
+  _Checked _judged(
+    SourceCheckIsolateResult? checked, {
+    required bool isOriginal,
+  }) {
     final (:result, :discoveryDown) = discoveryOnlyVerdict(checked);
     if (discoveryDown) job._sawDiscoveryDown = true;
     if (result == null || !readsFine(result)) job._sawReadingFail = true;
+    if (isOriginal) {
+      // 整個校驗超過時間沒有結果，也算校驗超時。
+      job._originalUnreachable ??= result == null
+          ? timeoutSourceGroupTag
+          : _unreachable(
+              BookSource.fromJson(result.updatedSourceJson).runtimeHealth.label,
+            );
+    }
     return (result, broken: false, discoveryDown: discoveryDown);
   }
+
+  /// 網站沒回內容的那兩個標記（連不上或回錯誤、超過時間），其他是 null。
+  static String? _unreachable(String? label) =>
+      const {
+        upstreamBlockedSourceGroupTag,
+        timeoutSourceGroupTag,
+      }.contains(label)
+      ? label
+      : null;
 
   /// 丟掉這次修復的草稿；丟不掉只記下來，不影響修復的結果。
   Future<void> _discardDraft() async {
