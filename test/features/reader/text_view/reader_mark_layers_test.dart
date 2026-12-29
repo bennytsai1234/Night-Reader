@@ -2,6 +2,7 @@
 // 正文裡的位置只找一次，章節退場時一起放掉。
 
 import 'dart:async';
+import 'dart:developer' show reachabilityBarrier;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -14,6 +15,7 @@ import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
 import 'package:night_reader/features/reader/text_view/overlay/bookmark_marks.dart';
 import 'package:night_reader/features/reader/text_view/overlay/highlight_marks.dart';
+import 'package:night_reader/features/reader/text_view/overlay/reader_mark_layers.dart';
 import 'package:night_reader/features/reader/text_view/overlay/reader_text_selection_layer.dart';
 import 'package:night_reader/features/reader/text_view/overlay/tts_highlight_overlay.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
@@ -58,15 +60,14 @@ class _CountedLocation extends ReaderLocation {
   }
 }
 
-/// 逼 Dart 回收記憶體：一批物件沒人引用後被收掉幾次，舊物件也收過了。
+/// 等 VM 收過已經離開的正文，保留的物件設上限，避免測試耗盡記憶體。
 void _collectGarbage() {
-  final ring = List<Object?>.filled(1024, null);
-  for (var round = 0; round < 6; round++) {
-    final probe = WeakReference(List<int>.filled(1 << 20, 0));
-    for (var i = 0; probe.target != null && i < 1 << 15; i++) {
-      ring[i & 1023] = List<int>.filled(1 << 12, i);
-    }
+  final target = reachabilityBarrier + 2;
+  final ring = List<Object?>.filled(64, null);
+  for (var i = 0; reachabilityBarrier < target && i < 8192; i++) {
+    ring[i % ring.length] = List<int>.filled(1 << 15, i);
   }
+  expect(reachabilityBarrier, greaterThanOrEqualTo(target), reason: '還沒有回收舊物件');
 }
 
 void main() {
@@ -458,12 +459,29 @@ void main() {
     });
   }
 
-  /// 畫面上書籤、標註與朗讀底色的位置。
+  /// 第一章正文第一段在記號層裡的位置。兩者一起對齊實體像素，
+  /// 不能把畫面座標和對齊前的行框座標直接相減。
+  Offset? firstParagraph(WidgetTester tester) {
+    final block = find.byWidgetPredicate(
+      (widget) =>
+          widget is CachedBlockWidget &&
+          widget.blockKey.chapterIndex == 0 &&
+          widget.blockKey.blockIndex == 1,
+    );
+    if (block.evaluate().isEmpty) return null;
+    return tester.getTopLeft(block) -
+        tester.getTopLeft(find.byType(ReaderMarkLayers));
+  }
+
+  /// 畫面上書籤、標註與朗讀底色的位置，從第一章正文第一段的左上角算起：
+  /// 開書與跳章停的捲動位置不同，要比的是有沒有對到字。
   ({List<Rect> marks, List<Rect> highlights, List<Rect> sentence}) drawn(
     WidgetTester tester,
   ) {
+    final origin = firstParagraph(tester) ?? Offset.zero;
+    Rect place(Rect rect) => rect.shift(-origin);
     Rect rect(LineBox box) =>
-        Rect.fromLTRB(box.left, box.top, box.right, box.bottom);
+        place(Rect.fromLTRB(box.left, box.top, box.right, box.bottom));
     return (
       marks: [
         for (final layer in tester.widgetList<BookmarkMarksOverlay>(
@@ -475,7 +493,7 @@ void main() {
         for (final layer in tester.widgetList<HighlightMarksOverlay>(
           find.byType(HighlightMarksOverlay),
         ))
-          for (final item in layer.items) ...item.rows,
+          for (final item in layer.items) ...item.rows.map(place),
       ],
       sentence: [
         for (final layer in tester.widgetList<TtsHighlightOverlay>(
@@ -560,6 +578,7 @@ void main() {
         sentence: reads ? sentence : null,
       );
       await scrollBy(tester, reader, 4);
+      expect(firstParagraph(tester), isNotNull);
       final before = drawn(tester);
       expect(before.marks, marked ? isNotEmpty : isEmpty);
       expect(before.highlights, marked ? isNotEmpty : isEmpty);
@@ -597,10 +616,18 @@ void main() {
       unawaited(runtime.jumpToChapter(0));
       await reader.settle(tester);
       await scrollBy(tester, reader, 4);
+      expect(firstParagraph(tester), isNotNull);
       final after = drawn(tester);
-      expect(after.marks, before.marks);
-      expect(after.highlights, before.highlights);
-      expect(after.sentence, before.sentence);
+      void expectSame(List<Rect> found, List<Rect> wanted) {
+        expect(found, hasLength(wanted.length));
+        for (final (index, rect) in found.indexed) {
+          expect(rect, rectMoreOrLessEquals(wanted[index], epsilon: 0.01));
+        }
+      }
+
+      expectSame(after.marks, before.marks);
+      expectSame(after.highlights, before.highlights);
+      expectSame(after.sentence, before.sentence);
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
