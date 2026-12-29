@@ -49,15 +49,18 @@ class ReaderReplaceRuleSelectBar extends StatelessWidget {
               AppSpacing.md * 2;
           // 三個動作、「⋯」之外，數字那一格至少放得下「1/3」。
           final roomy =
-              box.maxWidth - button * 3 - AppGlass.buttonSize >=
+              box.maxWidth - AppSpacing.md - button * 3 - AppGlass.buttonSize >=
               scaler.scale(AppTextStyles.uiSm.fontSize!) * 3;
           return Row(
             children: [
               Expanded(
-                child: SelectionCount(
-                  selected: selected,
-                  visibleSelected: visibleSelected,
-                  visible: visible,
+                child: Padding(
+                  padding: const EdgeInsets.only(left: AppSpacing.md),
+                  child: SelectionCount(
+                    selected: selected,
+                    visibleSelected: visibleSelected,
+                    visible: visible,
+                  ),
                 ),
               ),
               if (roomy) ...[

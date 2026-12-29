@@ -480,7 +480,7 @@ void main() {
           greaterThanOrEqualTo(AppGlass.buttonSize),
         );
       }
-      await tester.tap(find.byTooltip('更多批次操作'));
+      await tester.tap(find.byIcon(Icons.more_horiz_rounded));
       await tester.pumpAndSettle();
       expect(find.text('匯出選中'), findsOneWidget, reason: reason);
       // 啟用、停用不是在工具列上，就是在選單裡。
@@ -551,7 +551,7 @@ void main() {
     await tester.tap(find.text('去廣告'));
     await settleIo(tester);
 
-    await tester.tap(find.byTooltip('更多批次操作'));
+    await tester.tap(find.byIcon(Icons.more_horiz_rounded));
     await tester.pumpAndSettle();
     expect(find.text('分享選中'), findsOneWidget);
     await tester.tap(find.text('匯出選中'));

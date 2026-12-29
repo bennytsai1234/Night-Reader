@@ -157,11 +157,23 @@ void main() {
           );
           if (!words) expect(find.byTooltip(text), findsOneWidget);
         }
-        expect(
-          tester.getSize(find.byType(SearchField)).width,
-          greaterThanOrEqualTo(AppGlass.buttonSize * 2 + 15 * scale * 4),
-          reason: reason,
-        );
+        // 寫字時搜尋框至少留四個字；收成圖示時兩側只佔圓鈕的寬。
+        final field = tester.getSize(find.byType(SearchField)).width;
+        if (words) {
+          expect(
+            field,
+            greaterThanOrEqualTo(AppGlass.buttonSize * 2 + 15 * scale * 4),
+            reason: reason,
+          );
+        } else {
+          for (final button in [0, 1]) {
+            expect(
+              tester.getSize(find.byType(GlassMorph).at(button)).width,
+              AppGlass.buttonSize,
+              reason: reason,
+            );
+          }
+        }
         expect(tester.takeException(), isNull, reason: reason);
       }
     }
