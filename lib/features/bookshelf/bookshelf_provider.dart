@@ -227,6 +227,7 @@ class BookshelfProvider extends BookshelfProviderBase
       final previousGroups = groups;
       applyUnsavedOrder(shelf);
       books = sortedBooks(shelf);
+      applyGroupOrder(nextGroups);
       groups = nextGroups;
       _positions = books.map(_positionOf).toList(growable: false);
       for (final book in books) {

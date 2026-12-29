@@ -5,6 +5,7 @@ import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_group.dart';
 import 'package:night_reader/core/sync/progress_sync.dart';
+import 'package:night_reader/core/sync/shelf_group_sync.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
 import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
 
@@ -217,5 +218,71 @@ void main() {
     await expectLater(shelf.moveBook(move), throwsA(anything));
     expect(shelf.sortMode, BookshelfSortMode.recentRead);
     await expectOrder('b1 b2 b3 b4 b5');
+  });
+
+  group('分組調整', () {
+    BookGroup group(int id, int rank) =>
+        BookGroup(groupId: id, syncId: 's$id', groupName: '組$id', order: rank);
+    setUp(() async {
+      for (final (position, id) in [1, 2, 4, 8, 16].indexed) {
+        await db.bookGroupDao.upsert(group(id, position));
+      }
+      await shelf.loadBooks();
+    });
+
+    Future<void> expectGroups(List<int> expected) async {
+      expect((await db.bookGroupDao.getAll()).map((g) => g.groupId), expected);
+      expect(shelf.groups.map((g) => g.groupId), expected);
+    }
+
+    const move = ReorderMove(4, next: 2, previous: 1);
+
+    test('同步先改了另外兩組，放手後不調回去', () async {
+      final sync = ShelfGroupSync(books: db.bookDao, groups: db.bookGroupDao);
+      final held = dao.hold(full: true);
+      await sync.apply({
+        'g:s8': ShelfGroupSync.groupRecordOf(group(8, 4)),
+        'g:s16': ShelfGroupSync.groupRecordOf(group(16, 3)),
+      });
+      await held.reading;
+      final moved = shelf.reorderGroup(move);
+      held.release();
+      await moved;
+      await shelf.loaded;
+      await expectGroups([1, 4, 2, 16, 8]);
+    });
+
+    test('分組已被刪掉，不移動剛好沿用同一編號的新分組', () async {
+      await db.bookGroupDao.deleteGroup(4);
+      await db.bookGroupDao.upsert(group(4, 2)..syncId = 'replacement');
+      await shelf.reorderGroup(move);
+      await expectGroups([1, 2, 4, 8, 16]);
+      expect(shelf.groups[2].syncId, 'replacement');
+    });
+
+    test('鄰居編號被新組沿用，接在另一個仍在的鄰居後面', () async {
+      await db.bookGroupDao.deleteGroup(2);
+      await db.bookGroupDao.upsert(group(2, 6)..syncId = 'replacement');
+      await shelf.reorderGroup(move);
+      await expectGroups([1, 4, 8, 16, 2]);
+      expect(shelf.groups.last.syncId, 'replacement');
+    });
+
+    test('同一批分組只寫移動後序號不同的兩組', () async {
+      Future<int> total() async =>
+          (await db.customSelect('SELECT total_changes() AS n').getSingle())
+              .read<int>('n');
+      final before = await total();
+      await shelf.reorderGroup(move);
+      expect(await total() - before, 2);
+      await expectGroups([1, 4, 2, 8, 16]);
+    });
+
+    test('分組的上移也保留別處剛存的順序', () async {
+      await db.bookGroupDao.setOrder(8, 4);
+      await db.bookGroupDao.setOrder(16, 3);
+      await shelf.moveGroup(shelf.groups[2], -1);
+      await expectGroups([1, 4, 2, 16, 8]);
+    });
   });
 }

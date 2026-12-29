@@ -253,35 +253,68 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
     notifyListeners();
   }
 
-  /// 分組往上或往下移一格（[delta] 是 -1 或 1）。
+  /// 分組位元可重用。從拿起到寫入都認當時的同步身分。
+  Object groupDragId(BookGroup group) => (group.groupId, group.syncId);
+
+  /// 選單的上移、下移和直接拖動一樣，以鄰居定位。
   Future<void> moveGroup(BookGroup group, int delta) async {
-    final index = groups.indexWhere((item) => item.groupId == group.groupId);
+    final id = groupDragId(group);
+    final index = groups.indexWhere((item) => groupDragId(item) == id);
     final target = index + delta;
     if (index < 0 || target < 0 || target >= groups.length) return;
-    final reordered = [...groups];
-    reordered.insert(target, reordered.removeAt(index));
-    await _arrangeGroups(reordered);
+    final ids = groups.map(groupDragId).toList();
+    ids.insert(target, ids.removeAt(index));
+    await reorderGroup(
+      ReorderMove(
+        id,
+        next: ids.elementAtOrNull(target + 1),
+        previous: target > 0 ? ids[target - 1] : null,
+      ),
+    );
   }
 
-  /// 拖動一個分組，把整份順序寫回去。第一個 await 之前就換好 [groups]。
-  Future<void> reorderGroup(ReorderMove move) =>
-      _arrangeGroups(move.applyTo(groups, (group) => group.groupId));
+  Map<Object, int>? _pendingGroups;
 
-  Future<void> _arrangeGroups(List<BookGroup> arranged) async {
+  @protected
+  void applyGroupOrder(List<BookGroup> items) {
+    final pending = _pendingGroups;
+    if (pending == null || items.isEmpty) return;
+    for (final item in items) {
+      item.order = pending[groupDragId(item)] ?? item.order;
+    }
+    items.sort((a, b) => a.order.compareTo(b.order));
+  }
+
+  Future<void> reorderGroup(ReorderMove move) async {
     final dao = groupDao;
     if (dao == null) return;
-    // 記憶體裡的順序也跟著換，不然下次整頁重畫還照舊的 order 排。
-    for (final (index, group) in arranged.indexed) {
-      group.order = index;
-    }
-    groups = arranged;
+    final identified = _identifyMove(
+      move,
+      groups,
+      (g) => g.groupId,
+      groupDragId,
+    );
+    groups = identified.applyTo(groups, groupDragId);
+    final pending = _pendingGroups = {
+      for (final (index, group) in groups.indexed) groupDragId(group): index,
+    };
+    applyGroupOrder(groups);
     notifyListeners();
-    try {
-      await dao.updateOrder(arranged);
-    } finally {
-      // 寫好之前已經開始的書架重讀會帶回舊的順序；沒寫成也照資料庫的排。
-      await loadBooks();
-    }
+    await _saveInOrder(() async {
+      try {
+        await dao.transaction(() async {
+          final latest = await readGroups();
+          final valid = _checkedMove(identified, latest.map(groupDragId));
+          if (valid == null) return;
+          await dao.updateOrder(valid.applyTo(latest, groupDragId));
+        });
+      } finally {
+        if (identical(_pendingGroups, pending)) {
+          _pendingGroups = null;
+          await loadBooks();
+        }
+      }
+    });
   }
 
   /// [groupIds] 裡現在還在的分組合成的位元。選分組的途中同步可能刪掉其中
