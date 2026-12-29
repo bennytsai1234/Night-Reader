@@ -17,6 +17,7 @@ import 'package:night_reader/features/replace_rule/ai_shelf_ads/ai_shelf_ads_pag
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -396,11 +397,11 @@ void main() {
     final vibrations = recordHaptics(tester);
     await tester.tap(find.text('選取'));
     await tester.pumpAndSettle();
-    expect(find.text('已選 1 項'), findsOneWidget);
+    expect(find.text('1/3'), findsOneWidget);
 
     await tester.tap(find.text('去空白'));
     await settleIo(tester);
-    expect(find.text('已選 2 項'), findsOneWidget);
+    expect(find.text('2/3'), findsOneWidget);
     expect(vibrations, List.filled(2, 'HapticFeedbackType.selectionClick'));
     expect(find.text('編輯規則'), findsNothing);
 
@@ -415,8 +416,82 @@ void main() {
 
     await tester.tap(find.text('完成'));
     await tester.pumpAndSettle();
-    expect(find.text('已選 2 項'), findsNothing);
+    expect(find.byType(ReaderReplaceRuleSelectBar), findsNothing);
     expect(find.byType(SearchField), findsOneWidget);
+  });
+
+  testWidgets('多選途中可以換關鍵字接著勾，先前勾的還在', (tester) async {
+    await addRules(tester);
+    await openPage(tester);
+    await settleIo(tester);
+    await tester.longPress(find.text('去廣告'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('選取'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), '標點');
+    await tester.pumpAndSettle();
+    expect(find.text('去廣告'), findsNothing);
+    expect(find.text('0/1，另選 1 個'), findsOneWidget);
+    await tester.tap(find.text('全選'));
+    await tester.pumpAndSettle();
+    expect(find.text('1/1，另選 1 個'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('清除'));
+    await tester.pumpAndSettle();
+    expect(find.text('2/3'), findsOneWidget);
+    await tester.tap(find.text('停用'));
+    await settleIo(tester);
+    final rules = (await tester.runAsync(dao.getAll))!;
+    expect(
+      {for (final rule in rules) rule.name: rule.isEnabled},
+      {'去廣告': false, '修標點': false, '去空白': true},
+    );
+  });
+
+  testWidgets('字放大、螢幕窄時，多選的頁首與工具列都放得下', (tester) async {
+    await addRules(tester);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    for (final (width, scale) in [
+      (360.0, 1.0),
+      (320.0, 1.0),
+      (360.0, 1.5),
+      (320.0, 2.0),
+    ]) {
+      final reason = '寬 $width、字級 $scale';
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      await openPage(tester, screen: Size(width * 3, 2400));
+      await settleIo(tester);
+      await tester.longPress(find.text('去廣告'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('選取'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '去空白');
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: reason);
+
+      final text = tester.getRect(find.byType(EditableText));
+      expect(text.width, greaterThanOrEqualTo(15 * scale * 3), reason: reason);
+      final buttons = find.byType(GlassMorph);
+      for (final button in [buttons.first, buttons.last]) {
+        expect(tester.getSize(button).height, AppGlass.buttonSize);
+        expect(
+          tester.getSize(button).width,
+          greaterThanOrEqualTo(AppGlass.buttonSize),
+        );
+      }
+      await tester.tap(find.byTooltip('更多批次操作'));
+      await tester.pumpAndSettle();
+      expect(find.text('匯出選中'), findsOneWidget, reason: reason);
+      // 啟用、停用不是在工具列上，就是在選單裡。
+      expect(
+        find.text('停用').evaluate().length + find.text('停用選中').evaluate().length,
+        1,
+        reason: reason,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    }
   });
 
   testWidgets('刪除一條規則後提示已刪除', (tester) async {
@@ -457,8 +532,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(await namesInOrder(tester), ['去空白']);
-    expect(find.text('已選 2 項'), findsNothing);
-    expect(find.text('選取規則'), findsOneWidget);
+    expect(find.text('0/1'), findsOneWidget);
 
     await tester.tap(find.text('完成'));
     await tester.pumpAndSettle();
@@ -477,7 +551,7 @@ void main() {
     await tester.tap(find.text('去廣告'));
     await settleIo(tester);
 
-    await tester.tap(find.text('匯出'));
+    await tester.tap(find.byTooltip('更多批次操作'));
     await tester.pumpAndSettle();
     expect(find.text('分享選中'), findsOneWidget);
     await tester.tap(find.text('匯出選中'));

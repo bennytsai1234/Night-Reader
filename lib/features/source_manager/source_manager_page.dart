@@ -114,7 +114,6 @@ typedef _PageShell = ({bool hasSelection, int totalCount, bool loading});
 
 /// 頁首要跟著變的值。
 typedef _HeaderShape = ({
-  int selectedCount,
   bool allSelected,
   bool hasVisibleSources,
   bool busy,
@@ -446,7 +445,6 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent>
       selector: (_, p) {
         final sources = p.sources;
         return (
-          selectedCount: p.selectedSourceCount,
           allSelected:
               sources.isNotEmpty &&
               sources.every(
@@ -458,7 +456,6 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent>
         );
       },
       shouldRebuild: (before, after) =>
-          before.selectedCount != after.selectedCount ||
           before.allSelected != after.allSelected ||
           before.hasVisibleSources != after.hasVisibleSources ||
           before.busy != after.busy ||
@@ -492,44 +489,37 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent>
     );
     final bottomHeight = SourceCheckStatusBar.heightOf(context);
 
+    // 搜尋框一直在，沒有書源時灰掉（ADR 0059）；多選時也在，可以換關鍵字接著勾。
+    final search = SearchField(
+      controller: _searchController,
+      hintText: '搜尋書源名稱、網址',
+      enabled: shape.expectsSources,
+      onChanged: provider.setSearchQuery,
+    );
+
     if (editing) {
       final busy = shape.busy || _isImporting;
-      final count = shape.selectedCount;
-      return GlassNavHeader(
-        morph: true,
-        title: count == 0 ? '選取書源' : '已選 $count 項',
-        leading: GlassTextButton(
-          label: shape.allSelected ? '全不選' : '全選',
-          onPressed: shape.hasVisibleSources && !busy
-              ? () {
-                  AppHaptics.select();
-                  provider.selectAll();
-                }
-              : null,
-        ),
-        actions: [
-          GlassTextButton(
-            label: '完成',
-            emphasized: true,
-            onPressed: () => _exitEditMode(provider),
-          ),
-        ],
+      return GlassNavHeader.selecting(
+        context,
+        search: search,
+        allSelected: shape.allSelected,
+        onSelectAll: shape.hasVisibleSources && !busy
+            ? () {
+                AppHaptics.select();
+                provider.selectAll();
+              }
+            : null,
+        onDone: () => _exitEditMode(provider),
         bottom: bottom,
         bottomHeight: bottomHeight,
         bottomReveal: checkBar,
       );
     }
 
-    // 進出多選時搜尋框和標題淡換、兩側按鈕的玻璃留著只改大小（GlassMorph）。
+    // 進出多選時搜尋框不動、兩側按鈕的玻璃留著只改大小（GlassMorph）。
     return GlassNavHeader(
       morph: true,
-      // 搜尋框一直在，沒有書源時灰掉（ADR 0059）。
-      search: SearchField(
-        controller: _searchController,
-        hintText: '搜尋書源名稱、網址',
-        enabled: shape.expectsSources,
-        onChanged: provider.setSearchQuery,
-      ),
+      search: search,
       actions: [
         SourceManagerMenus.buildMoreMenu(
           context,

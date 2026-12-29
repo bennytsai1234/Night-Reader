@@ -103,6 +103,22 @@ class GlassSurface extends StatelessWidget {
   }
 }
 
+/// 按鈕、膠囊上的一行字自然排版多寬。
+double _textWidth(BuildContext context, String label, TextStyle style) {
+  final painter = TextPainter(
+    text: skeletonTextSpan(context, text: label, style: style),
+    textDirection: Directionality.of(context),
+    textScaler: MediaQuery.textScalerOf(context),
+    locale: Localizations.maybeLocaleOf(context),
+  );
+  try {
+    painter.layout();
+    return painter.width;
+  } finally {
+    painter.dispose();
+  }
+}
+
 /// 讓底下最近的一塊 [GlassSurface] 隨 [animation]（0→1）淡入淡出：色調、
 /// 亮邊與模糊強度一起變，內容跟著淡，最後一幀就是靜止的玻璃
 /// （ADR 0022）。用在原地出現、不從畫面外滑進來的玻璃（提示框）。
@@ -658,6 +674,18 @@ class GlassTextButton extends StatelessWidget {
   /// 見 [GlassIconButton.blur]。
   final bool blur;
 
+  static TextStyle _styleOf({required bool strong}) => AppTextStyles.uiMd
+      .copyWith(fontWeight: strong ? FontWeight.w600 : FontWeight.w500);
+
+  /// 頁首裡寫 [label] 時多寬。
+  static double _widthOf(
+    BuildContext context,
+    String label, {
+    bool emphasized = false,
+  }) =>
+      _textWidth(context, label, _styleOf(strong: emphasized)) +
+      AppSpacing.lg * 2;
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -692,11 +720,8 @@ class GlassTextButton extends StatelessWidget {
                   heightFactor: inPanel ? 1 : null,
                   child: UiText(
                     label,
-                    style: AppTextStyles.uiMd.copyWith(
+                    style: _styleOf(strong: emphasized || destructive).copyWith(
                       color: context.actionColor(color, enabled: enabled),
-                      fontWeight: emphasized || destructive
-                          ? FontWeight.w600
-                          : FontWeight.w500,
                     ),
                   ),
                 ),
@@ -854,24 +879,9 @@ class GlassCapsule extends StatelessWidget {
     BuildContext context,
     String label, {
     bool selected = false,
-  }) {
-    final painter = TextPainter(
-      text: skeletonTextSpan(
-        context,
-        text: label,
-        style: _labelStyle(selected: selected),
-      ),
-      textDirection: Directionality.of(context),
-      textScaler: MediaQuery.textScalerOf(context),
-      locale: Localizations.maybeLocaleOf(context),
-    );
-    try {
-      painter.layout();
-      return painter.width + horizontalPadding * 2;
-    } finally {
-      painter.dispose();
-    }
-  }
+  }) =>
+      _textWidth(context, label, _labelStyle(selected: selected)) +
+      horizontalPadding * 2;
 
   /// 整顆膠囊不被壓縮時的寬度，連同左右的圖示。
   static double widthOf(
@@ -1158,6 +1168,64 @@ class GlassNavHeader extends StatelessWidget implements PreferredSizeWidget {
     this.translateTitle = true,
   }) : assert(search == null || (title == null && titleWidget == null));
 
+  /// 有固定搜尋框的頁面進了多選：搜尋框是同一個、留在原位，可以邊勾邊換
+  /// 關鍵字；兩側換成「全選」與「完成」，選了幾個寫在底部工具列
+  /// （`SelectionCount`）。平常那一種頁首也要設 [morph]。
+  ///
+  /// 窄螢幕、字放大到搜尋框剩不到幾個字時，兩側收成圖示。照最長的字算，
+  /// 「全選」「全不選」互換時不會跟著變。
+  factory GlassNavHeader.selecting(
+    BuildContext context, {
+    required Widget search,
+    required bool allSelected,
+    required VoidCallback? onSelectAll,
+    required VoidCallback onDone,
+    Widget? bottom,
+    double bottomHeight = 0,
+    double bottomReveal = 1,
+  }) {
+    final size = MediaQuery.sizeOf(context);
+    final room =
+        size.width -
+        (ReadableWidth.headerInsetOf(size) + _HeaderRowLayout._gap) * 2 -
+        GlassTextButton._widthOf(context, '全不選') -
+        GlassTextButton._widthOf(context, '完成', emphasized: true);
+    // 放大鏡、清除鈕和四個字。
+    final compact =
+        room <
+        AppGlass.buttonSize * 2 +
+            MediaQuery.textScalerOf(context)
+                    .scale(AppTextStyles.bodyBase.fontSize!) *
+                4;
+    final selectAll = allSelected ? '全不選' : '全選';
+    return GlassNavHeader(
+      morph: true,
+      search: search,
+      leading: compact
+          ? GlassIconButton(
+              icon: allSelected
+                  ? Icons.remove_done_rounded
+                  : Icons.done_all_rounded,
+              tooltip: selectAll,
+              onPressed: onSelectAll,
+            )
+          : GlassTextButton(label: selectAll, onPressed: onSelectAll),
+      actions: [
+        compact
+            ? GlassIconButton(
+                icon: Icons.check_rounded,
+                tooltip: '完成',
+                color: Theme.of(context).colorScheme.primary,
+                onPressed: onDone,
+              )
+            : GlassTextButton(label: '完成', emphasized: true, onPressed: onDone),
+      ],
+      bottom: bottom,
+      bottomHeight: bottomHeight,
+      bottomReveal: bottomReveal,
+    );
+  }
+
   /// [title] 是書名、發現分類這類資料時給 false，不跟介面語言轉換（ADR 0066）。
   final bool translateTitle;
 
@@ -1178,7 +1246,8 @@ class GlassNavHeader extends StatelessWidget implements PreferredSizeWidget {
 
   /// 這一頁固定的搜尋框（`SearchField`，不用玻璃底），放在標題的位置：頁首只有
   /// 一行，左鈕、搜尋框、右鈕。高度（[AppGlass.buttonSize]，和兩側的圓鈕一樣
-  /// 高）與兩側的間距由頁首給，每一頁都一樣。[morph] 時和標題交叉淡換。
+  /// 高）與兩側的間距由頁首給，每一頁都一樣。進出多選時也一直在
+  /// （[GlassNavHeader.selecting]）。
   final Widget? search;
 
   /// 覆寫左側按鈕；為 null 且可返回時自動放返回鈕。
@@ -1294,17 +1363,13 @@ class GlassNavHeader extends StatelessWidget implements PreferredSizeWidget {
                 color: fg,
                 translate: translateTitle,
               ));
-    Widget? field = search == null
+    final field = search == null
         ? null
         : SizedBox.expand(child: LaunchSkeleton(child: search!));
-    if (morph) {
+    if (morph && search == null) {
       middle = SwapSwitcher(
         value: title ?? titleWidget?.key,
         child: middle ?? const SizedBox.shrink(),
-      );
-      field = SwapSwitcher(
-        value: search != null,
-        child: field ?? const SizedBox.shrink(),
       );
     }
 
@@ -1426,7 +1491,7 @@ class GlassNavHeader extends StatelessWidget implements PreferredSizeWidget {
 enum _HeaderSlot { leading, title, search, trailing }
 
 /// 頁首那一行：標題置中在整個頁首（兩側的鈕太寬時讓開），搜尋框填滿兩側的鈕
-/// 之間。標題與搜尋框各自排，淡換途中彼此的位置不互相牽動。
+/// 之間，兩側的玻璃變寬變窄時跟著讓。
 class _HeaderRowLayout extends MultiChildLayoutDelegate {
   /// 兩側的鈕和中間的標題、搜尋框之間。
   static const double _gap = AppSpacing.md;

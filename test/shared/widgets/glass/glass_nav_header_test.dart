@@ -6,8 +6,6 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
 
-import '../../../support/glass_motion.dart';
-
 void main() {
   Widget page(GlassNavHeader header, {bool disableAnimations = false}) {
     return MaterialApp(
@@ -117,44 +115,56 @@ void main() {
     expect(leading(), Size.zero);
   });
 
-  testWidgets('搜尋框和標題互換時交叉淡換：標題一路置中，玻璃不在淡入裡', (tester) async {
+  testWidgets('多選的頁首：一行放得下時兩側寫字，搜尋框太窄時收成圖示', (tester) async {
     final controller = TextEditingController();
     addTearDown(controller.dispose);
-    GlassNavHeader header({required bool selecting}) => GlassNavHeader(
-      morph: true,
-      title: selecting ? '選取書源' : null,
-      search: selecting ? null : SearchField(controller: controller),
-      leading: GlassTextButton(
-        label: selecting ? '全不選' : '返回',
-        onPressed: () {},
-      ),
-      actions: [GlassTextButton(label: '完成', onPressed: () {})],
-    );
-    await tester.pumpWidget(page(header(selecting: false)));
-    final row = tester.getRect(find.byType(GlassMorph).first);
-    final field = tester.getRect(find.byType(SearchField));
-    expect((field.top, field.bottom), (row.top, row.bottom));
-    expect(field.left - row.right, AppSpacing.md);
-    final height = tester.getSize(find.byType(GlassNavHeader)).height;
-
-    final middle = tester.getCenter(find.byType(GlassNavHeader)).dx;
-    await tester.pumpWidget(page(header(selecting: true)));
-    for (var i = 0; i < 4; i++) {
-      await tester.pump(AppMotion.fade ~/ 5);
-      expect(find.byType(SearchField), findsOneWidget);
-      expect(tester.getCenter(find.text('選取書源')).dx, closeTo(middle, 0.5));
-      expectNoGlassUnderFade(tester);
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    tester.view.devicePixelRatio = 1;
+    for (final (width, scale, words) in [
+      (412.0, 1.0, true),
+      (360.0, 1.0, true),
+      (360.0, 1.5, false),
+      (320.0, 2.0, false),
+    ]) {
+      tester.view.physicalSize = Size(width, 800);
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      for (final all in [false, true]) {
+        final label = all ? '全不選' : '全選';
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(AppStyle.paper, Brightness.light),
+            home: Builder(
+              builder: (context) => Scaffold(
+                appBar: GlassNavHeader.selecting(
+                  context,
+                  search: SearchField(controller: controller),
+                  allSelected: all,
+                  onSelectAll: () {},
+                  onDone: () {},
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final reason = '寬 $width、字級 $scale、$label';
+        for (final text in [label, '完成']) {
+          expect(
+            find.text(text),
+            words ? findsOneWidget : findsNothing,
+            reason: reason,
+          );
+          if (!words) expect(find.byTooltip(text), findsOneWidget);
+        }
+        expect(
+          tester.getSize(find.byType(SearchField)).width,
+          greaterThanOrEqualTo(AppGlass.buttonSize * 2 + 15 * scale * 4),
+          reason: reason,
+        );
+        expect(tester.takeException(), isNull, reason: reason);
+      }
     }
-    // 快速來回：退場中的和新的不會撞在一起，退場的那個也點不到。
-    await tester.pumpWidget(page(header(selecting: false)));
-    await tester.pump(AppMotion.fade ~/ 5);
-    await tester.pumpWidget(page(header(selecting: true)));
-    await tester.pump(AppMotion.fade ~/ 5);
-    expect(tester.takeException(), isNull);
-    expect(find.byType(SearchField).hitTestable(), findsNothing);
-    await tester.pumpAndSettle();
-    expect(find.byType(SearchField), findsNothing);
-    expect(tester.getSize(find.byType(GlassNavHeader)).height, height);
   });
 
   testWidgets('the left button keeps its own height like the right one', (

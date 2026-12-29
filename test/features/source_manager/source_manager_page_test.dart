@@ -466,7 +466,7 @@ void main() {
     await tester.tap(find.text('選取'));
     await tester.pumpAndSettle();
 
-    expect(find.text('已選 1 項'), findsOneWidget);
+    expect(find.text('1/3'), findsOneWidget);
     for (var i = 0; i < 3; i++) {
       expect(find.text('書源$i'), findsOneWidget);
     }
@@ -782,35 +782,60 @@ void main() {
     expect(find.text('書源1'), findsNothing);
   });
 
-  testWidgets(
-    'entering selection crossfades the search box into the title and morphs the glass',
-    (tester) async {
-      await pumpPage(tester);
-      double trailingWidth() =>
-          tester.getSize(find.byType(GlassMorph).last).width;
-      final menuWidth = trailingWidth();
+  testWidgets('進多選時搜尋框是同一個、留在原位，兩側的玻璃只改大小', (tester) async {
+    await pumpPage(tester);
+    await tester.enterText(find.byType(TextField), '書源');
+    await tester.pumpAndSettle();
+    final input = tester.state(find.byType(EditableText));
+    final header = tester.getSize(find.byType(GlassNavHeader));
+    double trailingWidth() =>
+        tester.getSize(find.byType(GlassMorph).last).width;
+    final menuWidth = trailingWidth();
 
-      await tester.longPress(find.text('書源0'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('選取'));
-      await tester.pump();
-      await tester.pump(AppMotion.fade ~/ 2);
-      // 淡換途中新舊標題都在；玻璃按鈕不在淡入裡，寬度在半路。
-      Finder header(String text) => find.descendant(
-        of: find.byType(GlassNavHeader),
-        matching: find.text(text),
-      );
-      expect(find.byType(SearchField), findsOneWidget);
-      expect(header('已選 1 項'), findsOneWidget);
-      expectNoGlassUnderFade(tester);
-      final midway = trailingWidth();
-      expect(midway, greaterThan(menuWidth));
+    await tester.longPress(find.text('書源0'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('選取'));
+    await tester.pump();
+    await tester.pump(AppMotion.fade ~/ 2);
+    final midway = trailingWidth();
+    expect(midway, greaterThan(menuWidth));
+    expectNoGlassUnderFade(tester);
+    await tester.pumpAndSettle();
+    expect(trailingWidth(), greaterThan(midway));
 
-      await tester.pumpAndSettle();
-      expect(find.byType(SearchField), findsNothing);
-      expect(trailingWidth(), greaterThan(midway));
-    },
-  );
+    expect(tester.state(find.byType(EditableText)), same(input));
+    expect(find.text('書源').hitTestable(), findsOneWidget);
+    expect(tester.getSize(find.byType(GlassNavHeader)), header);
+    final field = tester.getRect(find.byType(SearchField));
+    final buttons = find.byType(GlassMorph);
+    expect(field.left - tester.getRect(buttons.first).right, AppSpacing.md);
+    expect(tester.getRect(buttons.last).left - field.right, AppSpacing.md);
+  });
+
+  testWidgets('多選途中可以換關鍵字接著勾，先前勾的還在', (tester) async {
+    await pumpPage(tester);
+    final provider = Provider.of<SourceManagerProvider>(
+      tester.element(find.text('書源0')),
+      listen: false,
+    );
+    await tester.longPress(find.text('書源0'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('選取'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), '書源2');
+    await settleIo(tester);
+    expect(find.text('書源0'), findsNothing);
+    expect(find.text('0/1，另選 1 個'), findsOneWidget);
+    await tester.tap(find.text('全選'));
+    await tester.pumpAndSettle();
+    expect(find.text('1/1，另選 1 個'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('清除'));
+    await settleIo(tester);
+    expect(find.text('2/3'), findsOneWidget);
+    expect(provider.selectedUrls, {'https://s0.example', 'https://s2.example'});
+  });
 
   testWidgets('reloading keeps the list instead of a full-page spinner', (
     tester,
@@ -1102,7 +1127,6 @@ void main() {
     await tester.tap(find.text('全選'));
     await tester.pumpAndSettle();
     expect(find.text('3/3'), findsOneWidget);
-    expect(find.text('已選 3 項'), findsOneWidget);
     expect(find.text('反選'), findsOneWidget);
   });
 

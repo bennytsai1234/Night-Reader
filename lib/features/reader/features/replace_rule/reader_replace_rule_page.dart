@@ -385,7 +385,11 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
       child: _editing
           ? ReaderReplaceRuleSelectBar(
               key: const ValueKey('replace-rule-select-bar'),
-              hasSelection: _selectedIds.isNotEmpty,
+              selected: _selectedIds.length,
+              visibleSelected: _visibleRules
+                  .where((rule) => _selectedIds.contains(rule.id))
+                  .length,
+              visible: _visibleRules.length,
               onEnable: () => _setSelectedEnabled(true),
               onDisable: () => _setSelectedEnabled(false),
               onExport: _exportSelected,
@@ -399,38 +403,31 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
   }
 
   GlassNavHeader _buildHeader({required bool editing}) {
+    // 搜尋框一直在（ADR 0059）：沒有規則時灰掉，讀取失敗也不給搜；多選時也在，
+    // 可以換關鍵字接著勾。
+    final search = SearchField(
+      controller: _searchController,
+      hintText: '搜尋規則名稱、分組',
+      enabled: !_loading && _loadError == null && _rules.isNotEmpty,
+      onChanged: _setSearchQuery,
+    );
     if (editing) {
       final visible = _visibleRules;
       final allSelected =
           visible.isNotEmpty &&
           visible.every((rule) => _selectedIds.contains(rule.id));
-      return GlassNavHeader(
-        morph: true,
-        title: _selectedIds.isEmpty ? '選取規則' : '已選 ${_selectedIds.length} 項',
-        // 同書源管理的多選：左全選、右完成。
-        leading: GlassTextButton(
-          label: allSelected ? '全不選' : '全選',
-          onPressed: visible.isEmpty ? null : _toggleSelectAll,
-        ),
-        actions: [
-          GlassTextButton(
-            label: '完成',
-            emphasized: true,
-            onPressed: _exitEditMode,
-          ),
-        ],
+      return GlassNavHeader.selecting(
+        context,
+        search: search,
+        allSelected: allSelected,
+        onSelectAll: visible.isEmpty ? null : _toggleSelectAll,
+        onDone: _exitEditMode,
       );
     }
-    // 進出多選時搜尋框和標題淡換、兩側按鈕的玻璃留著只改大小（GlassMorph）。
+    // 進出多選時搜尋框不動、兩側按鈕的玻璃留著只改大小（GlassMorph）。
     return GlassNavHeader(
       morph: true,
-      // 搜尋框一直在（ADR 0059）：沒有規則時灰掉，讀取失敗也不給搜。
-      search: SearchField(
-        controller: _searchController,
-        hintText: '搜尋規則名稱、分組',
-        enabled: !_loading && _loadError == null && _rules.isNotEmpty,
-        onChanged: _setSearchQuery,
-      ),
+      search: search,
       actions: [
         GlassMenuButton<VoidCallback>(
           entriesBuilder: (_) => [
