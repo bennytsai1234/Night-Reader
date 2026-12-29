@@ -2000,9 +2000,10 @@ void main() {
         afterContentCommit.run = () async {
           expect(await books.getByUrl(url), isNull);
           // 不在還原自己的 zone 裡，和開 App 時一樣是另一件工作。
-          final running = sweeping = Zone.root.run(
+          final running = Zone.root.run(
             () => BookStorageService().discardUnshelvedBooks(),
           );
+          sweeping = running;
           await Future.any([
             running,
             Future<void>.delayed(const Duration(milliseconds: 500)),
