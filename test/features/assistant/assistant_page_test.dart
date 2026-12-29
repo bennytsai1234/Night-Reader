@@ -128,7 +128,7 @@ Future<void> submit(
   final index = session.history.turns.length;
   await tester.enterText(find.byType(EditableText), text);
   await tester.pump();
-  await tester.tap(find.text('送出'));
+  await tester.tap(find.byTooltip('送出'));
   await waitForChat(
     tester,
     () => !session.busy && session.history.turns.length > index,
@@ -180,12 +180,12 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.tap(find.text('對話助手'));
-    await waitForChat(tester, () => find.text('送出').evaluate().isNotEmpty);
+    await waitForChat(tester, () => find.byTooltip('送出').evaluate().isNotEmpty);
     expect(find.byType(AssistantPage), findsOneWidget);
     await settings.save((baseUrl: '', apiKey: '', model: '', effort: ''));
     await tester.enterText(find.byType(EditableText).last, '開書');
     await tester.pump();
-    await tester.tap(find.text('送出'));
+    await tester.tap(find.byTooltip('送出'));
     await tester.pumpAndSettle();
     expect(find.byType(AiRepairSettingsPage), findsOneWidget);
   });
@@ -256,7 +256,7 @@ void main() {
       '把正文字號改成 20',
     );
     service.error = null;
-    await tester.tap(find.text('送出'));
+    await tester.tap(find.byTooltip('送出'));
     await waitForChat(
       tester,
       () => !session.busy && session.history.turns.length == 2,
@@ -304,9 +304,9 @@ void main() {
       );
       await tester.enterText(find.byType(EditableText), '清空書架');
       await tester.pump();
-      await tester.ensureVisible(find.text('送出'));
+      await tester.ensureVisible(find.byTooltip('送出'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('送出'));
+      await tester.tap(find.byTooltip('送出'));
       await waitForChat(tester, () => find.text('取消').evaluate().isNotEmpty);
       final screen = Offset.zero & const Size(320, 640);
       for (final text in ['1200 本書', '無法復原']) {
@@ -350,7 +350,7 @@ void main() {
     );
     await tester.enterText(find.byType(EditableText), '慢慢做');
     await tester.pump();
-    await tester.tap(find.text('送出'));
+    await tester.tap(find.byTooltip('送出'));
     var turns = 0;
     final elapsed = Stopwatch()..start();
     while (!(session.busy && !session.canCancel && turns > 0) &&
@@ -454,5 +454,140 @@ void main() {
     expect(session.history.turns.last.answer, '已有工作，請先回到原任務');
     expect(RepairRuns.instance.current, same(paused));
     expect(find.byType(AiCreateSourcePage), findsNothing);
+  });
+
+  testWidgets('送出後一路是「處理中…」，不先閃一下「上次操作中斷」', (tester) async {
+    final gate = Completer<void>();
+    addTearDown(() => gate.isCompleted ? null : gate.complete());
+    final session = await openChat(
+      tester,
+      theme,
+      PageService()
+        ..tool = 'slow'
+        ..args = {},
+      extra: [
+        AssistantAction(
+          'slow',
+          '慢慢做',
+          const {},
+          (_) => AssistantPlan(() async {
+            await gate.future;
+            return const AssistantResult('做完了');
+          }),
+        ),
+      ],
+    );
+    await tester.enterText(find.byType(EditableText), '慢慢做');
+    await tester.pump();
+    await tester.tap(find.byTooltip('送出'));
+    // 對話存進檔案的那幾格，頁面因為別的事重畫。
+    final elapsed = Stopwatch()..start();
+    while (!(session.busy && !session.canCancel) &&
+        elapsed.elapsed < const Duration(seconds: 10)) {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      tester.element(find.byType(AssistantPage)).markNeedsBuild();
+      await tester.pump();
+      expect(find.textContaining('中斷'), findsNothing);
+    }
+    await waitForChat(tester, () => find.text('處理中…').evaluate().isNotEmpty);
+    gate.complete();
+    await waitForChat(tester, () => find.text('做完了').evaluate().isNotEmpty);
+    await waitForChat(tester, () => !session.busy);
+  });
+
+  testWidgets('對話由上而下照先後排，最新的貼著輸入框；結果是一整段一次念完', (tester) async {
+    final semantics = tester.ensureSemantics();
+    final session = await openChat(tester, theme, PageService());
+    expect(find.text('沒有對話'), findsOneWidget);
+    await submit(tester, session, '第一次');
+    await submit(tester, session, '第二次');
+    expect(find.text('沒有對話'), findsNothing);
+    final first = tester.getRect(find.text('第一次'));
+    final second = tester.getRect(find.text('第二次'));
+    final answer = tester.getRect(find.textContaining('正文字號').last);
+    final field = tester.getRect(find.byType(EditableText));
+    expect(first.bottom, lessThan(second.top));
+    expect(second.bottom, lessThan(answer.top));
+    expect(answer.bottom, lessThan(field.top));
+    // 回覆的字和輸入框裡的字同一條左緣，自己說的話靠右。
+    expect(answer.left, field.left);
+    expect(second.left, greaterThan(answer.left));
+    expect(
+      tester.getSemantics(find.textContaining('正文字號').last),
+      isSemantics(label: session.history.turns.last.answer),
+    );
+    semantics.dispose();
+  });
+
+  testWidgets('圓鈕：空白時不能按，打了字按得到 44 見方，念得出名稱', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await openChat(tester, theme, PageService());
+    final button = find.byTooltip('送出');
+    expect(
+      tester.getSemantics(button),
+      isSemantics(label: '送出', isButton: true, isEnabled: false),
+    );
+    await tester.enterText(find.byType(EditableText), '調大一點\n再亮一點\n謝謝');
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSemantics(button),
+      isSemantics(
+        label: '送出',
+        isButton: true,
+        isEnabled: true,
+        hasTapAction: true,
+      ),
+    );
+    expect(tester.getSize(button).width, greaterThanOrEqualTo(44));
+    expect(tester.getSize(button).height, greaterThanOrEqualTo(44));
+    semantics.dispose();
+  });
+
+  testWidgets('系統關閉動畫時，送出與結果直接到位', (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final session = await openChat(tester, theme, PageService());
+    await tester.enterText(find.byType(EditableText), '調大');
+    await tester.pump();
+    await tester.tap(find.byTooltip('送出'));
+    final elapsed = Stopwatch()..start();
+    while ((session.busy || session.history.turns.isEmpty) &&
+        elapsed.elapsed < const Duration(seconds: 10)) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+      await tester.pump();
+    }
+    await tester.pump();
+    final answer = find.text('正文字號：18 → 20');
+    final now = tester.getRect(answer);
+    expect(find.text('處理中…'), findsNothing);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(answer), now);
+  });
+
+  testWidgets('服務移除後留著舊對話和設定的路', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final settings = AiRepairSettings(await SharedPreferences.getInstance());
+    final history = AssistantHistory(newChatFile());
+    await tester.runAsync(() async {
+      final turn = await history.begin('以前說的話', '');
+      await history.finish(turn, const AssistantResult('以前做好的事'));
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: theme,
+        home: AssistantPage(
+          settings: settings,
+          session: AssistantSession(history, const []),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('以前說的話'), findsOneWidget);
+    expect(find.text('以前做好的事'), findsOneWidget);
+    expect(find.byType(EditableText), findsNothing);
+    expect(find.text('設定 AI 服務').hitTestable(), findsOneWidget);
   });
 }

@@ -21,7 +21,9 @@ import 'package:night_reader/features/source_manager/ai_repair/ai_repair_setting
 import 'package:night_reader/features/source_manager/ai_repair/repair_runs.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/navigation/book_open_route.dart';
-import 'package:night_reader/shared/theme/app_text_styles.dart';
+import 'package:night_reader/shared/theme/app_chrome.dart';
+import 'package:night_reader/shared/widgets/app_state_view.dart';
+import 'package:night_reader/shared/widgets/fade_switch.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
@@ -30,6 +32,7 @@ import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:provider/provider.dart';
 
 import 'assistant_catalog.dart';
+import 'assistant_conversation.dart';
 
 class AssistantPage extends StatefulWidget {
   const AssistantPage({
@@ -301,10 +304,12 @@ class _AssistantPageState extends State<AssistantPage>
   Widget build(BuildContext context) {
     final turns = _history?.turns ?? const <AssistantTurn>[];
     final service = _service;
+    final ready = _history != null;
     final canSend = !_busy && _input.text.trim().isNotEmpty;
     final pending = _session?.busy == true && _sending;
     return Scaffold(
       extendBodyBehindAppBar: true,
+      backgroundColor: AppChrome.of(context).groupedBackground,
       appBar: GlassNavHeader(
         title: '對話助手',
         actions: [
@@ -315,69 +320,38 @@ class _AssistantPageState extends State<AssistantPage>
           ),
         ],
       ),
-      body: GroupedListView(
-        ready: _history != null || _failed,
-        children: [
-          if (_failed)
-            const GroupedSection(
-              children: [GroupedRow(title: '讀不出對話', showChevron: false)],
-            )
-          else if (service == null)
-            GroupedSection(
+      body: SwapSwitcher(
+        value: (_failed, ready),
+        child: _failed
+            ? const AppStateView(
+                icon: Icons.error_outline_rounded,
+                title: '讀不出對話',
+                tone: AppStateTone.error,
+              )
+            : ready
+            ? AssistantConversation(
+                turns: turns,
+                isRunning: _history!.isRunning,
+              )
+            : const SizedBox.expand(),
+      ),
+      bottomNavigationBar: _failed
+          ? null
+          : service == null && ready
+          ? AssistantDock(
               children: [GroupedRow(title: '設定 AI 服務', onTap: _settings)],
             )
-          else ...[
-            aiRequestField(_input, hint: '想做什麼', minLines: 3),
-            GroupedSection(
-              children: [
-                GroupedRow(
-                  title: '送到',
-                  subtitle: aiFindServiceLabel(service),
-                  maxSubtitleLines: 4,
-                  translateSubtitle: false,
-                  showChevron: false,
-                ),
-                if (pending)
-                  GroupedRow(
-                    title: _session!.canCancel ? '停止' : '處理中…',
-                    showChevron: false,
-                    destructive: true,
-                    enabled: _session!.canCancel,
-                    onTap: _session!.canCancel ? _stop : null,
-                  )
-                else
-                  GroupedRow(
-                    title: '送出',
-                    accent: true,
-                    showChevron: false,
-                    enabled: canSend,
-                    onTap: canSend ? _send : null,
-                  ),
-              ],
+          : AssistantComposer(
+              controller: _input,
+              service: service == null ? null : aiFindServiceLabel(service),
+              phase: !pending
+                  ? ComposerPhase.idle
+                  : _session!.canCancel
+                  ? ComposerPhase.stoppable
+                  : ComposerPhase.applying,
+              onSend: canSend && ready ? _send : null,
+              onStop: _stop,
             ),
-          ],
-          for (final (i, turn) in turns.indexed.toList().reversed)
-            GroupedSection(
-              children: [
-                GroupedContent(
-                  child: UiText(
-                    turn.request,
-                    translate: false,
-                    style: AppTextStyles.bodyBase.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                GroupedContent(
-                  child: UiText(
-                    _history!.isRunning(i) ? '處理中…' : turn.answer,
-                    style: AppTextStyles.bodyBase,
-                  ),
-                ),
-              ],
-            ),
-        ],
-      ),
     );
   }
 }
