@@ -270,9 +270,11 @@ class _MiniFace extends StatelessWidget {
             color: Colors.white,
           ),
         ),
-        ValueListenableBuilder<Duration>(
-          valueListenable: player.position,
-          builder: (context, at, _) {
+        // 總長也要聽：有些音檔開好才知道總長，停著時位置不會再回報。
+        ListenableBuilder(
+          listenable: Listenable.merge([player, player.position]),
+          builder: (context, _) {
+            final at = player.position.value;
             final total = player.duration?.inMilliseconds ?? 0;
             final progress = total <= 0
                 ? 0.0
