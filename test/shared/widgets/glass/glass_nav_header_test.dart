@@ -4,6 +4,7 @@ import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/lists/search_field.dart';
 
 void main() {
   Widget page(GlassNavHeader header, {bool disableAnimations = false}) {
@@ -112,6 +113,70 @@ void main() {
     await tester.pumpWidget(page(header(withButton: false)));
     await tester.pumpAndSettle();
     expect(leading(), Size.zero);
+  });
+
+  testWidgets('多選的頁首：一行放得下時兩側寫字，搜尋框太窄時收成圖示', (tester) async {
+    final controller = TextEditingController();
+    addTearDown(controller.dispose);
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    tester.view.devicePixelRatio = 1;
+    for (final (width, scale, words) in [
+      (412.0, 1.0, true),
+      (360.0, 1.0, true),
+      (360.0, 1.5, false),
+      (320.0, 2.0, false),
+    ]) {
+      tester.view.physicalSize = Size(width, 800);
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      for (final all in [false, true]) {
+        final label = all ? '全不選' : '全選';
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(AppStyle.paper, Brightness.light),
+            home: Builder(
+              builder: (context) => Scaffold(
+                appBar: GlassNavHeader.selecting(
+                  context,
+                  search: SearchField(controller: controller),
+                  allSelected: all,
+                  onSelectAll: () {},
+                  onDone: () {},
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final reason = '寬 $width、字級 $scale、$label';
+        for (final text in [label, '完成']) {
+          expect(
+            find.text(text),
+            words ? findsOneWidget : findsNothing,
+            reason: reason,
+          );
+          if (!words) expect(find.byTooltip(text), findsOneWidget);
+        }
+        // 寫字時搜尋框至少留四個字；收成圖示時兩側只佔圓鈕的寬。
+        final field = tester.getSize(find.byType(SearchField)).width;
+        if (words) {
+          expect(
+            field,
+            greaterThanOrEqualTo(AppGlass.buttonSize * 2 + 15 * scale * 4),
+            reason: reason,
+          );
+        } else {
+          for (final button in [0, 1]) {
+            expect(
+              tester.getSize(find.byType(GlassMorph).at(button)).width,
+              AppGlass.buttonSize,
+              reason: reason,
+            );
+          }
+        }
+        expect(tester.takeException(), isNull, reason: reason);
+      }
+    }
   });
 
   testWidgets('the left button keeps its own height like the right one', (

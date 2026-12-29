@@ -1,10 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/theme/app_haptics.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/features/source_manager/ai_repair/repair_runs.dart';
 import 'package:night_reader/shared/layout/readable_width.dart';
-import 'package:night_reader/shared/theme/app_chrome.dart';
-import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/context_ext.dart';
 import 'package:night_reader/shared/widgets/glass/bar_text_button.dart';
@@ -12,8 +9,6 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 
 import '../source_manager_provider.dart';
-
-import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 
 /// 書源管理底部的浮動玻璃工具列（有書源時一直在）— 對標 legado SelectActionBar。
 /// 提供反選、刪除與其餘批次操作選單；全選放在導航頁首。
@@ -65,20 +60,14 @@ class SelectActionBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final chrome = AppChrome.of(context);
     final selectCount = provider.selectedSourceCount;
     final allCount = provider.sources.length;
     final visibleSelectedCount = provider.sources
         .where((source) => provider.isSourceSelected(source.bookSourceUrl))
         .length;
-    final hiddenSelectedCount = selectCount - visibleSelectedCount;
     final hasSelection = selectCount > 0;
     final isBusy = provider.isMutationBusy || externallyBusy;
     final actionsEnabled = hasSelection && !isBusy;
-    final selectionLabel = allCount == 0 && hasSelection
-        ? '已選 $selectCount 個（目前篩選無項目）'
-        : '$visibleSelectedCount/$allCount'
-              '${hiddenSelectedCount > 0 ? '，另選 $hiddenSelectedCount 個' : ''}';
 
     return SafeArea(
       top: false,
@@ -106,15 +95,10 @@ class SelectActionBar extends StatelessWidget {
                     : null,
               ),
               Expanded(
-                child: DragOverflowText(
-                  child: UiText(
-                    selectionLabel,
-                    textAlign: TextAlign.center,
-                    maxLines: 1,
-                    style: AppTextStyles.uiSm.copyWith(
-                      color: chrome.sectionText,
-                    ),
-                  ),
+                child: SelectionCount(
+                  selected: selectCount,
+                  visibleSelected: visibleSelectedCount,
+                  visible: allCount,
                 ),
               ),
               BarTextButton(

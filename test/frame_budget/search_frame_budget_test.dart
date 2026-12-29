@@ -27,7 +27,6 @@ import 'package:night_reader/core/background_work/background_work.dart';
 import 'package:night_reader/features/search/background_search.dart';
 import 'package:night_reader/features/search/search_page.dart';
 import 'package:night_reader/features/search/search_provider.dart';
-import 'package:night_reader/features/search/widgets/search_app_bar.dart';
 import 'package:night_reader/features/search/widgets/search_suggestion_view.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
@@ -201,17 +200,16 @@ void main() {
           ? '搜尋中 ${provider.completedSources}/${provider.totalSources}，'
                 '${provider.results.length} 本'
           : '結束，${provider.results.length} 本';
-      final searchButton = find.descendant(
-        of: find.byType(SearchAppBar),
-        matching: find.text('搜尋'),
-      );
+      // 送出搜尋：鍵盤的搜尋鍵。
+      Future<void> submit() =>
+          tester.testTextInput.receiveAction(TextInputAction.search);
 
       await tester.enterText(find.byType(TextField), '夜');
       await tester.pump();
       await measureActivity(
         tester,
         '$round 搜尋「夜」到結束',
-        action: () => tester.tap(searchButton),
+        action: submit,
         until: () => !provider.isSearching && provider.totalSources > 0,
         note: progress,
       );
@@ -275,7 +273,7 @@ void main() {
       await measureActivity(
         tester,
         '$round 再搜尋到首批結果',
-        action: () => tester.tap(searchButton),
+        action: submit,
         until: () => provider.results.length > 10,
         note: progress,
         tailFrames: 0,
@@ -311,7 +309,7 @@ void main() {
       await tester.runAsync(() => searching.ready);
       await tester.enterText(find.byType(TextField), '夜');
       await tester.pump();
-      await tester.tap(searchButton);
+      await submit();
       for (var i = 0; i < 100 && searching.results.length <= 10; i++) {
         await settle(tester, const Duration(milliseconds: 50));
       }
