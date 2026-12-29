@@ -66,16 +66,15 @@ class BookInfoParser {
       // 書名、作者拿掉網站常帶的「作者：」「某某 著」這類字樣，和搜尋結果
       // 同一套（同 Legado BookInfo）：書名加作者是同步、書籤認書的身分，帶著
       // 字樣的話，另一個書源的同一本書對不上。
-      working.name = pick(
-        BookHelp.formatBookName(_format(rule.getString(infoRule.name ?? ''))),
-        working.name,
+      final name = BookHelp.formatBookName(
+        _format(rule.getString(infoRule.name ?? '')),
       );
-      working.author = pick(
-        BookHelp.formatBookAuthor(
-          _format(rule.getString(infoRule.author ?? '')),
-        ),
-        working.author,
+      working.name = pick(name, working.name);
+      final author = BookHelp.formatBookAuthor(
+        _format(rule.getString(infoRule.author ?? '')),
       );
+      working.author = pick(author, working.author);
+      working.detailIdentity = (name: name, author: author);
       final kind = _optional(
         '分類',
         () => rule.getStringList(infoRule.kind ?? '').join(','),

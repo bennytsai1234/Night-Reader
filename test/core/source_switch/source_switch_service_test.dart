@@ -272,7 +272,15 @@ class _EnabledBookSourceDao extends Fake implements BookSourceDao {
   final List<BookSource> sources;
 
   @override
-  Future<List<BookSource>> getEnabled() async => sources;
+  Future<List<BookSource>> getEnabled() async {
+    // 和正式書源管理一樣，同一順位保留加入的先後。
+    final ordered = sources.indexed.toList()
+      ..sort((a, b) {
+        final byOrder = a.$2.customOrder.compareTo(b.$2.customOrder);
+        return byOrder == 0 ? a.$1.compareTo(b.$1) : byOrder;
+      });
+    return [for (final (_, source) in ordered) source];
+  }
 
   @override
   Future<BookSource?> getByUrl(String url) async {
@@ -511,7 +519,7 @@ void main() {
         ('《測試書》最新章節', '張三'),
         ('測試書(全文閱讀)', '作者：張三'),
         ('測試書 最新章節列表', '張三（著）'),
-        ('　測 試 書　', '張三／李四'),
+        ('　測 試 書　', '張三'),
         ('測試書', ' 張三 著'),
         ('測試書', '作者：張三 著'),
       ]) {
@@ -531,8 +539,13 @@ void main() {
       }
     });
 
-    test('合寫的書詳情頁只列一位、沒寫作者的書詳情頁補上作者，照樣換', () async {
-      for (final (mine, detail) in [('作者甲、作者乙', '作者甲'), ('', '作者')]) {
+    test('自動換源比對完整作者，不能只對上一部分或把沒作者的書換成有作者的', () async {
+      for (final (mine, detail) in [
+        ('作者甲、作者乙', '作者甲'),
+        ('', '作者'),
+        ('張三', '張三／李四'),
+        ('川谷', '川谷南'),
+      ]) {
         final prepared =
             await switcher(
               _SitesBookSourceService(
@@ -545,7 +558,7 @@ void main() {
               _currentBook()..author = mine,
               chapterTitle: '第6章',
             );
-        expect(prepared?.source.bookSourceUrl, 'a', reason: mine);
+        expect(prepared, isNull, reason: '$mine / $detail');
       }
     });
 

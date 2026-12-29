@@ -62,25 +62,24 @@ bool Function(String name, String author) sameBookFilter(
       checkAuthor: checkAuthor,
     );
 
-/// 搜尋時認過是《[bookName]》的候選（[isSameBook]），抓完詳情後書名、作者
-/// 變成 [name]、[author]，還是不是同一本。書源寫了 `canReName` 時詳情頁的
-/// 會蓋掉搜尋結果的，常多出網站字樣（「《夜雨》最新章節」「張三（著）」），
-/// 這些不算換了一本：書名去掉書名號與結尾的網站字樣後要相同，作者照
-/// [isChangeSourceMatch] 含這本書的作者就算，合寫的只剩其中一位也算。這本書
-/// 沒寫作者時搜尋已經只認也沒寫的，詳情頁補上作者不算不同。
+/// 自動換源沒有人確認結果，顯示的書名作者、詳情頁另外提供的值都要
+/// 對得上（ADR 0069）。忽略網站字樣，但不借用手動換源的作者包含比對。
 bool isSameBookAfterDetails(
   String name,
   String? author,
   String bookName,
-  String? bookAuthor,
-) {
-  if (_bareTitle(name) != _bareTitle(bookName)) return false;
+  String? bookAuthor, {
+  required ({String name, String author})? parsed,
+}) {
+  final title = _bareTitle(bookName);
   String bare(String? value) =>
-      normalizeSearchText(BookHelp.formatBookAuthor(value ?? ''));
-  final theirs = bare(author);
-  final mine = bare(bookAuthor);
-  return theirs.contains(mine) ||
-      mine.split(_authorSeparators).contains(theirs);
+      normalizeSearchText(BookHelp.formatBookAuthor(value ?? ''))
+          .replaceFirst(_authorSuffix, '');
+  final writer = bare(bookAuthor);
+  if (_bareTitle(name) != title || bare(author) != writer) return false;
+  if (parsed == null) return true;
+  return (parsed.name.isEmpty || _bareTitle(parsed.name) == title) &&
+      (parsed.author.isEmpty || bare(parsed.author) == writer);
 }
 
 String _bareTitle(String name) {
@@ -89,7 +88,7 @@ String _bareTitle(String name) {
   return _siteWords.firstMatch(title)?.group(1) ?? title;
 }
 
-final RegExp _authorSeparators = RegExp('[/、,&;|]');
+final RegExp _authorSuffix = RegExp(r'\(著\)$');
 final RegExp _titleMarks = RegExp('[《》]');
 
 /// 書名後面只剩網站字樣時，第 1 組是書名。繁簡字典還沒載入時書名沒轉成

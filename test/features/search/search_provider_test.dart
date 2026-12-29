@@ -359,6 +359,29 @@ void main() {
       expect(names(search)..sort(), ['小說站', '聚合站']);
     });
 
+    test('單一類別搜尋翻頁時略過改成漫畫的小說源，聚合源照樣搜', () async {
+      final dao = GetIt.instance<BookSourceDao>();
+      await dao.upsertAll([
+        source('甲', SourceType.book),
+        source('乙', SourceType.book),
+        source('丙', SourceType.book, aggregate: true),
+      ]);
+      final search = await provider();
+      await search.search('夜');
+      expect(search.kinds, [BookSourceKind.novel]);
+      expect(asked, unorderedEquals(['甲', '乙', '丙']));
+
+      await dao.upsertAll([
+        source('甲', SourceType.image),
+        source('丙', SourceType.image, aggregate: true),
+      ]);
+      asked.clear();
+      await search.loadMorePages();
+      expect(asked, unorderedEquals(['乙', '丙']));
+      expect(names(search), unorderedEquals(['甲', '乙', '丙']));
+      expect(search.hasMorePages, isFalse);
+    });
+
     test('a chosen kind with no sources falls back to the first kind there '
         'is', () async {
       await GetIt.instance<BookSourceDao>().upsertAll([

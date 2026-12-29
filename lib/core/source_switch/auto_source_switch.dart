@@ -15,6 +15,7 @@ import '../background_work/background_work.dart';
 import '../storage/book_cover_storage_service.dart';
 import '../storage/books_in_use.dart';
 import '../download/download_service.dart';
+import 'same_book.dart';
 import 'source_switch_service.dart';
 
 /// 自動換源（ADR 0069）：書架上的網路書的書源被刪掉時，在背景替每本找一次
@@ -221,6 +222,16 @@ class AutoSourceSwitch implements BackgroundJob {
       _work.update(this, _status(book));
       final chapterTitle = await _readingTitle(book);
       if (chapterTitle == null || cancel.isCancelled) return;
+      // 搜尋條件跟著這一輪。讀者用版次或署名區分的書，不能照網站
+      // 詳情附加的字樣省略；兩次重讀都用搜尋時的完整條件核對。
+      final match = sameBookFilter(book.name, book.author, checkAuthor: true);
+      final kind = book.bookKind;
+      final origin = book.origin;
+      bool sameSearch(Book current) =>
+          current.origin == origin &&
+          current.bookKind == kind &&
+          match(current.name, current.author);
+
       final prepared = await _switch.prepareAutomaticSwitch(
         book,
         chapterTitle: chapterTitle,
@@ -234,8 +245,8 @@ class AutoSourceSwitch implements BackgroundJob {
         return;
       }
       // 寫回最新的這本：搜的時候分組、封面、閱讀設定這類可能改過。
-      final rebased = latest.origin == book.origin
-          ? _switch.rebase(
+      final rebased = sameSearch(latest)
+          ? _switch.rebaseAutomatic(
               prepared,
               latest,
               targetChapterTitle: await _readingTitle(latest),
@@ -265,14 +276,14 @@ class AutoSourceSwitch implements BackgroundJob {
             return null;
           }
           final current = await _stillOrphaned(bookUrl);
-          if (current == null || current.origin != latest.origin) return null;
+          if (current == null || !sameSearch(current)) return null;
           // 找書到寫回隔了一兩分鐘：換過去的書源這時可能也刪掉、停用了。
           final source = await _sources.getByUrl(prepared.source.bookSourceUrl);
           if (source == null ||
               !autoSwitchCandidateSource(source, current.bookKind)) {
             return null;
           }
-          final again = _switch.rebase(
+          final again = _switch.rebaseAutomatic(
             prepared,
             current,
             targetChapterTitle: await _readingTitle(current),

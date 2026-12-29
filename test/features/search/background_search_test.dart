@@ -960,6 +960,74 @@ void main() {
     await dao.upsert(source..enabled = false);
   }
 
+  Future<void> changeKinds() => db.bookSourceDao.upsertAll([
+    for (final name in ['乙', '丙'])
+      BookSource(
+        bookSourceUrl: 'https://$name.example',
+        bookSourceName: name,
+        bookSourceType: SourceType.image,
+        jsLib: name == '丙' ? 'function m(){ book.type = 64; }' : null,
+      ),
+  ]);
+
+  test('單一類別搜尋重試時只送仍能搜原類別的失敗書源', () async {
+    final loader = _Loader();
+    final provider = await page(searches(), loader);
+    addTearDown(provider.dispose);
+    final first = provider.search('night');
+    await until(() => loader.sent.length == 3);
+    loader
+      ..answer('甲')
+      ..fail('乙')
+      ..fail('丙');
+    await first;
+    expect(provider.failedSources, 2);
+
+    await changeKinds();
+    loader.sent.clear();
+    final retry = provider.retryFailedSources();
+    await until(() => loader.sent.isNotEmpty);
+    expect(loader.sent, ['丙']);
+    loader.answer('丙');
+    await retry;
+    expect(provider.sourceFailures, isEmpty);
+    expect(names(provider), unorderedEquals(['甲書', '丙書']));
+  });
+
+  for (final chosen in [true, false]) {
+    test('單一類別搜尋在選定書源${chosen ? '後' : '前'}暫停，重開後仍照原類別繼續', () async {
+      final background = searches();
+      final loader = _Loader();
+      final provider = await page(background, loader);
+      unawaited(provider.search('night'));
+      if (chosen) {
+        await until(() => loader.sent.length == 3);
+        loader.answer('甲');
+        await until(() => provider.completedSources == 1);
+      }
+      provider.moveToBackground();
+      provider.pauseBackground();
+      await until(() => background.current!.isPaused);
+      provider.dispose();
+
+      await changeKinds();
+      final next = _Loader();
+      final restarted = searches(next);
+      await restarted.restore();
+      final reopened = await page(restarted, next, resume: true);
+      addTearDown(reopened.dispose);
+      await reopened.resumeBackground();
+      await until(() => next.sent.isNotEmpty);
+      expect(next.sent, unorderedEquals([if (!chosen) '甲', '丙']));
+      for (final name in next.sent) {
+        next.answer(name);
+      }
+      await until(() => restarted.current!.isFinished);
+      expect(reopened.completedSources, chosen ? 3 : 2);
+      expect(names(reopened), unorderedEquals(['甲書', '丙書']));
+    });
+  }
+
   test('retrying keeps showing what that search found after its kind lost '
       'its other sources', () async {
     final dao = GetIt.instance<BookSourceDao>();
