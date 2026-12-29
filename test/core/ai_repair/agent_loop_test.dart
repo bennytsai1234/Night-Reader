@@ -304,6 +304,7 @@ void main() {
   for (final (name, limited, expected) in [
     ('已收實報才取消', false, AgentEndKind.cancelled),
     ('已收實報才報錯', false, AgentEndKind.failed),
+    ('已收實報後系統直接報斷線', false, AgentEndKind.unconfirmed),
     ('服務回報輸出上限後斷線', true, AgentEndKind.unconfirmed),
     ('服務回報輸出上限後取消', true, AgentEndKind.cancelled),
   ]) {
@@ -343,7 +344,7 @@ void main() {
           await Future<void>.delayed(Duration.zero);
           cancel.cancel();
           await Future<void>.delayed(Duration.zero);
-        } else if (limited) {
+        } else if (expected == AgentEndKind.unconfirmed) {
           throw const HttpException('測試回覆途中斷線');
         } else {
           yield event({
@@ -371,13 +372,19 @@ void main() {
       expect(service.requests, hasLength(1));
       expect(end.kind, expected);
       if (expected == AgentEndKind.unconfirmed) {
-        expect(end.reason, contains('服務的單次輸出上限'));
+        expect(end.serviceInterrupted, !limited);
+        expect(end.reason, contains(limited ? '服務的單次輸出上限' : 'AI 服務的連線中斷了'));
       }
       expect(end.stats.toolCalls, 0);
       expect(end.stats.prompt, 97);
       expect(end.stats.cached, 80);
       expect(end.stats.completion, limited ? 42 : 1);
-      expect(rounds.single.usage?.prompt, 97);
+      expect(rounds.single.usage, (
+        prompt: 97,
+        cached: 80,
+        completion: limited ? 42 : 1,
+        reasoning: 0,
+      ));
       expect(rounds.single.estimated, isFalse);
       expect(rounds.single.reply, isNull);
     });
