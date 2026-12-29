@@ -146,6 +146,17 @@ enum _BookMenuAction {
 /// 有幾本。整理與加入選單的項目在打開時才讀書架，不必隨書架通知重建頁首。
 typedef _ShelfHeaderState = ({int shownCount});
 
+/// 一張書卡除了書的內容以外，畫面取決於哪些；都沒變就沿用上次那一個。
+/// 書移出又加回來時 [book] 會換成新的一個，那時要重建才聽得到之後的變化。
+typedef _ShelfCardLook = ({
+  Object id,
+  ValueListenable<Book> book,
+  bool grid,
+  BorderRadius? radius,
+  bool selecting,
+  bool selected,
+});
+
 /// 書架主體看起來會變的狀態：書卡內容由書卡自己聽（[bookListenable]），
 /// 這裡只管畫哪幾本、用哪種版面與排序，以及骨架、錯誤與空書架的說明。
 typedef _ShelfBodyState = ({
@@ -231,6 +242,21 @@ class _BookshelfPageState extends State<BookshelfPage>
 
   /// 畫面上的書（含淡出中、已不在書架上的書），供淡出期間照舊畫出來。
   Map<String, Book> _shownBooks = const {};
+
+  /// 畫好的書卡（以 bookUrl 辨識）與當時的樣子，見 [_keptCard]。
+  final Map<String, (_ShelfCardLook, Widget)> _cards = {};
+
+  /// 清單重建時（換分組、移出的書淡完、勾選別本），樣子沒變的書卡沿用上次
+  /// 那一個，只建新露出來的與真的變了的（ADR 0029、0037）。書的內容不算在
+  /// [look] 裡：書卡自己聽 [BookshelfProvider.bookListenable]。
+  Widget _keptCard(Book shown, _ShelfCardLook look, Widget Function() build) {
+    if (_cards[shown.bookUrl] case (final kept, final card) when kept == look) {
+      return card;
+    }
+    final card = build();
+    _cards[shown.bookUrl] = (look, card);
+    return card;
+  }
 
   /// 書架空著時才用到：還沒有書源時主按鈕改成匯入書源。第一次書架空著
   /// 時才開始查；查到之前是 null，骨架留著，不先畫其中一種空書架。
@@ -765,6 +791,7 @@ class _BookshelfPageState extends State<BookshelfPage>
     };
     final books = [for (final url in shownUrls) ?known[url]];
     _shownBooks = {for (final book in books) book.bookUrl: book};
+    _cards.removeWhere((url, _) => !_shownBooks.containsKey(url));
     ShelfLook.setShelfOrder([for (final book in books) book.bookUrl]);
     // 載入失敗時已有的書照常顯示；只有什麼都沒有時才換成錯誤頁。
     if (books.isEmpty && provider.loadErrorMessage != null) {
@@ -1360,8 +1387,27 @@ class _BookshelfPageState extends State<BookshelfPage>
     required int index,
     required int count,
   }) {
-    final selecting = _isMultiSelect;
     final merged = ShelfLook.mergedList.value;
+    final radius = merged
+        ? BookshelfListCard.mergedRadius(index: index, count: count)
+        : null;
+    final look = (
+      id: provider.bookDragId(shown),
+      book: provider.bookListenable(shown),
+      grid: false,
+      radius: radius,
+      selecting: _isMultiSelect,
+      selected: _selectedUrls.contains(shown.bookUrl),
+    );
+    return _keptCard(shown, look, () => _drawListCard(provider, shown, look));
+  }
+
+  Widget _drawListCard(
+    BookshelfProvider provider,
+    Book shown,
+    _ShelfCardLook look,
+  ) {
+    final merged = look.radius != null;
     // 書卡不設左滑動作：
     // 檢查更新、移出書架從長按選單走。
     final card = Padding(
@@ -1370,22 +1416,20 @@ class _BookshelfPageState extends State<BookshelfPage>
       // 在按下時才讀書架上現在的那本（閱讀位置這些看不到的欄位可能已經
       // 換過）。
       child: ValueListenableBuilder<Book>(
-        valueListenable: provider.bookListenable(shown),
+        valueListenable: look.book,
         builder: (context, book, _) => _UpdateBadgeOf(
           badges: provider.updateBadges,
           bookUrl: book.bookUrl,
           builder: (badge) => BookshelfListCard(
             book: book,
-            radius: merged
-                ? BookshelfListCard.mergedRadius(index: index, count: count)
-                : null,
-            updateBadge: selecting ? null : badge,
-            selecting: selecting,
-            selected: _selectedUrls.contains(book.bookUrl),
-            onTap: () => selecting
+            radius: look.radius,
+            updateBadge: look.selecting ? null : badge,
+            selecting: look.selecting,
+            selected: look.selected,
+            onTap: () => look.selecting
                 ? _toggleSelected(book)
                 : _openBook(provider.current(book)),
-            onLongPress: selecting
+            onLongPress: look.selecting
                 ? null
                 : (rect) => _showBookMenu(
                     provider,
@@ -1486,22 +1530,38 @@ class _BookshelfPageState extends State<BookshelfPage>
   }
 
   Widget _buildGridCard(BookshelfProvider provider, Book shown) {
+    final look = (
+      id: provider.bookDragId(shown),
+      book: provider.bookListenable(shown),
+      grid: true,
+      radius: null,
+      selecting: _isMultiSelect,
+      selected: _selectedUrls.contains(shown.bookUrl),
+    );
+    return _keptCard(shown, look, () => _drawGridCard(provider, shown, look));
+  }
+
+  Widget _drawGridCard(
+    BookshelfProvider provider,
+    Book shown,
+    _ShelfCardLook look,
+  ) {
     // 書架重讀時只有這本書看得到的內容變了才重建這張書卡；點開、長按在按下
     // 時才讀書架上現在的那本（閱讀位置這些看不到的欄位可能已經換過）。
     final card = ValueListenableBuilder<Book>(
-      valueListenable: provider.bookListenable(shown),
+      valueListenable: look.book,
       builder: (context, book, _) => _UpdateBadgeOf(
         badges: provider.updateBadges,
         bookUrl: book.bookUrl,
         builder: (badge) => BookshelfGridTile(
           book: book,
           updateBadge: badge,
-          selecting: _isMultiSelect,
-          selected: _selectedUrls.contains(book.bookUrl),
-          onTap: () => _isMultiSelect
+          selecting: look.selecting,
+          selected: look.selected,
+          onTap: () => look.selecting
               ? _toggleSelected(book)
               : _openBook(provider.current(book)),
-          onLongPress: _isMultiSelect
+          onLongPress: look.selecting
               ? null
               : (rect) => _showBookMenu(
                   provider,

@@ -200,6 +200,76 @@ void main() {
     expect(slotOf(tester, '丙'), slots[1]);
   });
 
+  /// 做 [action] 並推到停下，回傳途中重建了哪幾本已經在畫面上的書卡。
+  Future<List<String>> rebuiltCards(
+    WidgetTester tester,
+    Future<void> Function() action,
+  ) async {
+    final rebuilt = <String>[];
+    final built = tester.allElements.toSet();
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (built.add(element)) return;
+      if (element.widget case BookshelfGridTile(:final book)) {
+        rebuilt.add(book.name);
+      } else if (element.widget case BookshelfListCard(:final book)) {
+        rebuilt.add(book.name);
+      }
+    };
+    try {
+      await action();
+      await tester.pumpAndSettle();
+    } finally {
+      debugOnRebuildDirtyWidget = null;
+    }
+    return rebuilt;
+  }
+
+  for (final grid in [true, false]) {
+    testWidgets('${grid ? '網格' : '列表'}移出一本，留下來的書卡從淡出到補位都不重建', (tester) async {
+      await pumpShelf(tester);
+      provider.setGridView(grid);
+      await tester.pumpAndSettle();
+
+      final rebuilt = await rebuiltCards(tester, () async {
+        bookDao.shelf.removeWhere((book) => book.name == '乙');
+        await provider.loadBooks();
+      });
+      expect(find.text('乙'), findsNothing);
+      // 移出的那本一離開書架就不再聽書架的更新，按下那一格重建一次。
+      expect(rebuilt, ['乙']);
+    });
+  }
+
+  testWidgets('多選勾一本只重建那一本的書卡', (tester) async {
+    await pumpShelf(tester);
+    await enterSelect(tester);
+    await tester.pumpAndSettle();
+
+    final tile = find.widgetWithText(BookshelfGridTile, '乙');
+    final rebuilt = await rebuiltCards(tester, () => tester.tap(tile));
+    expect(tester.widget<BookshelfGridTile>(tile).selected, isTrue);
+    expect(rebuilt, ['乙']);
+  });
+
+  testWidgets('移出又加回來的書，之後改名書卡照樣跟著變', (tester) async {
+    await pumpShelf(tester);
+    Future<void> reload(void Function() change) async {
+      change();
+      await provider.loadBooks();
+      await tester.pumpAndSettle();
+    }
+
+    Book second(String name) =>
+        Book(bookUrl: 'u2', origin: 'o', name: name, durChapterTime: 2)
+          ..isInBookshelf = true;
+
+    await reload(() => bookDao.shelf.removeAt(1));
+    await reload(() => bookDao.shelf.insert(1, second('乙')));
+    expect(find.widgetWithText(BookshelfGridTile, '乙'), findsOneWidget);
+    await reload(() => bookDao.shelf[1] = second('乙新名'));
+    expect(find.widgetWithText(BookshelfGridTile, '乙新名'), findsOneWidget);
+  });
+
   testWidgets('進出多選時標題淡換、頁首按鈕的玻璃留著只改寬度', (tester) async {
     await pumpShelf(tester);
     double leadingWidth() =>
