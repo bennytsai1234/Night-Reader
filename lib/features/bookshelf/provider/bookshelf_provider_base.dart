@@ -11,6 +11,7 @@ import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/core/download/book_update_service.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/shared/widgets/book/book_cover_widget.dart';
 
 enum BookshelfSortMode {
   custom,
@@ -191,12 +192,13 @@ class _ShelfCardBook extends ChangeNotifier implements ValueListenable<Book> {
     notifyListeners();
   }
 
-  /// 書卡（網格與列表）上畫得到的東西：書名、作者、封面、是否在書架上
+  /// 書卡（網格與列表）上畫得到的東西：書名、作者、封面（換了書源、網址
+  /// 沒變也是另一張）、是否在書架上
   /// （統一封面看它）、進度線。
   static _CardFace _faceOf(Book book) => (
     name: book.name,
     author: book.author,
-    cover: book.getDisplayCover(),
+    cover: coverPictureOf(book.getDisplayCover(), book.origin),
     isInBookshelf: book.isInBookshelf,
     type: book.type,
     totalChapterNum: book.totalChapterNum,
@@ -208,7 +210,7 @@ class _ShelfCardBook extends ChangeNotifier implements ValueListenable<Book> {
 typedef _CardFace = ({
   String name,
   String author,
-  String? cover,
+  CoverPicture cover,
   bool isInBookshelf,
   int type,
   int totalChapterNum,
