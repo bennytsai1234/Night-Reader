@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:drift/drift.dart' show TableUpdateQuery;
 import 'package:flutter/foundation.dart';
+import 'package:synchronized/synchronized.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
@@ -42,6 +43,10 @@ class ReaderHighlights extends ReaderMarks<Highlight> {
 
   @override
   set value(List<Highlight> items) {
+    if (_drafts.isNotEmpty) {
+      final ids = items.map((item) => item.id).toSet();
+      _drafts.removeWhere((id, _) => !ids.contains(id));
+    }
     super.value = items;
     refreshMarks();
   }
@@ -106,12 +111,34 @@ class ReaderHighlights extends ReaderMarks<Highlight> {
     );
   });
 
-  /// 換顏色或樣子、刪掉後復原：照原本的編號存回去。
+  final _edits = Lock();
+  final _drafts = <int, Highlight>{};
+
+  /// 儲存失敗仍保留本次編輯，包括清空備忘。切回面板可以繼續修改。
+  Highlight? draftOf(int id) => _drafts[id];
+  Highlight? get unsaved => _drafts.values.firstOrNull;
+
+  /// 改顏色、樣式與備忘依次寫入。等候期間已改了下一版就只處理最新的。
+  Future<bool> update(Highlight next) => edit(() {
+    _drafts[next.id] = next;
+    return _edits.synchronized(() async {
+      if (!identical(_drafts[next.id], next)) return false;
+      final saved = await _dao?.updateMark(next) ?? false;
+      if (identical(_drafts[next.id], next)) _drafts.remove(next.id);
+      return saved;
+    });
+  });
+
+  /// 明確按復原才照原本的編號存回去。
   Future<void> save(Highlight highlight) =>
       edit(() async => _dao?.upsertAll([highlight]));
 
-  Future<void> remove(Highlight highlight) =>
-      edit(() async => _dao?.deleteByIds([highlight.id]));
+  Future<void> remove(Highlight highlight) => edit(
+    () => _edits.synchronized(() async {
+      await _dao?.deleteByIds([highlight.id]);
+      _drafts.remove(highlight.id);
+    }),
+  );
 
   /// 標註在這台目錄（[chapters]）裡是第幾章（同書籤）。
   static int chapterIndexIn(

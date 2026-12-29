@@ -992,9 +992,61 @@ class _ReaderPageState extends State<ReaderPage>
       context,
       settings: _host.settings,
       builder: (_) => ReaderHighlightSheet(
-        highlight: highlight,
-        onChanged: (next) => unawaited(highlights.save(next)),
+        highlight: highlights.draftOf(id) ?? highlight,
+        onChanged: (next) => unawaited(_saveHighlight(highlights, next)),
         onDelete: _coordinator.deleteHighlight,
+      ),
+    );
+  }
+
+  Future<void> _saveHighlight(
+    ReaderHighlights highlights,
+    Highlight next, {
+    bool retry = false,
+  }) async {
+    try {
+      final saved = await highlights.update(next);
+      if (!mounted ||
+          _disposing ||
+          !identical(highlights, _host.highlights) ||
+          highlights.draftOf(next.id) != null) {
+        return;
+      }
+      if (!saved) {
+        _showNotice('標註已變更，未儲存這次編輯');
+      } else if (retry) {
+        _showNotice('已儲存標註');
+      }
+    } catch (error, stack) {
+      if (!mounted ||
+          _disposing ||
+          !identical(highlights, _host.highlights) ||
+          !identical(highlights.draftOf(next.id), next)) {
+        return;
+      }
+      _canShareMarks = null;
+      _offerNoteRetry(highlights, next, failureMessage('儲存標註', error, stack));
+    }
+  }
+
+  void _offerNoteRetry(
+    ReaderHighlights highlights,
+    Highlight draft,
+    String message,
+  ) {
+    _showNotice(
+      message,
+      action: (
+        label: '重試儲存',
+        onPressed: () {
+          if (!mounted ||
+              _disposing ||
+              !identical(highlights, _host.highlights) ||
+              !identical(highlights.draftOf(draft.id), draft)) {
+            return;
+          }
+          unawaited(_saveHighlight(highlights, draft, retry: true));
+        },
       ),
     );
   }
@@ -1099,6 +1151,10 @@ class _ReaderPageState extends State<ReaderPage>
         await waiting;
       }
       if (!canShare()) return;
+      if (highlights.unsaved case final draft?) {
+        _offerNoteRetry(highlights, draft, '標註尚未儲存，這次沒有匯出');
+        return;
+      }
       final before = bookmarks.value;
       final notes = highlights.value;
       final snapshot = (bookName: name, bookAuthor: author, items: items());
