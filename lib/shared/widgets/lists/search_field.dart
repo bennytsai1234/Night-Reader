@@ -103,7 +103,7 @@ class SearchField extends StatelessWidget {
   final TextEditingController controller;
   final String hintText;
 
-  /// [hintText] 帶著名稱、名稱太長放不下時改寫這一句。
+  /// [hintText] 放不下時改寫這一句（帶著的名稱太長、窄手機上旁邊有小膠囊）。
   final String? shortHintText;
 
   /// 提示字裡有分組名稱這類資料時給 false，不跟介面語言轉換（ADR 0066）。
@@ -136,7 +136,7 @@ class SearchField extends StatelessWidget {
   /// 沒在打字時，字的位置至少留幾個字寬才放完整的膠囊。
   static const double _minChars = 4;
 
-  /// 膠囊要不要收成只剩圖示：提示字放不下、正在打的字放不下，或框太窄只
+  /// 膠囊要不要收成只剩圖示：提示字換成短的還放不下、正在打的字放不下，或框太窄只
   /// 看得到兩三個字時。照完整的膠囊算，不會收起、放開來回跳。
   bool _capsuleCompact(BuildContext context, TextStyle style, double width) {
     final text = controller.text;
@@ -149,7 +149,8 @@ class SearchField extends StatelessWidget {
         capsule!.widthOf(context) -
         _capsuleInset;
     if (text.isEmpty) {
-      return _widthOf(context, _hintOf(context, hintText), style) > room;
+      final hint = _hintOf(context, shortHintText ?? hintText);
+      return _widthOf(context, hint, style) > room;
     }
     final em = MediaQuery.textScalerOf(context).scale(style.fontSize!);
     return (focusNode!.hasFocus || room < em * _minChars) &&

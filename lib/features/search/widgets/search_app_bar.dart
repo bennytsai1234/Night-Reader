@@ -55,6 +55,8 @@ class SearchAppBar extends StatelessWidget implements PreferredSizeWidget {
         controller: controller,
         focusNode: focusNode,
         hintText: '搜尋書名或作者',
+        // 窄手機上讓位給寫著類別的小膠囊，沒打字時膠囊才不會只剩圖示。
+        shortHintText: '書名或作者',
         onSubmitted: onSearch,
         // 放到背景後暫停中的也還沒搜完：照樣是「結束」（ADR 0070）。
         onStop: provider.stage.unfinished ? provider.stopSearch : null,

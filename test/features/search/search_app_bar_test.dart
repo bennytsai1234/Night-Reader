@@ -267,6 +267,26 @@ void main() {
     expect(find.text('搜尋範圍　常用'), findsOneWidget);
   });
 
+  testWidgets('窄手機、字略放大時，還沒打字膠囊照樣寫著類別，提示字換短的', (tester) async {
+    for (final width in [360.0, 412.0]) {
+      for (final scale in [1.0, 1.15]) {
+        final reason = '寬 $width、字級 $scale';
+        await pumpSearch(tester, width: width, textScale: scale);
+        expect(find.text('小說').hitTestable(), findsOneWidget, reason: reason);
+        final field = tester.widget<TextField>(find.byType(TextField));
+        final hint = find.text(field.decoration!.hintText!);
+        expect(
+          tester.getRect(hint).right,
+          lessThanOrEqualTo(capsuleRect(tester).left),
+          reason: reason,
+        );
+        expect(tester.takeException(), isNull, reason: reason);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+      }
+    }
+  });
+
   testWidgets('各種寬度與字級：一行放得下，膠囊整顆在框裡，字看得到幾個', (tester) async {
     for (final width in [320.0, 360.0, 412.0]) {
       for (final scale in [1.0, 1.5, 2.0]) {
