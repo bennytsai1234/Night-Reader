@@ -78,8 +78,8 @@ class ReaderChaptersDrawer extends StatefulWidget {
   /// 往左滑刪掉一個標註。
   final ValueChanged<Highlight>? onHighlightDelete;
 
-  /// 按了「匯出」，給這本書的書籤與標註（章節序號已對到這台目錄）。
-  final ValueChanged<List<BookmarkHighlightExportItem>>? onExport;
+  /// 按了「匯出」，等書庫的異動都交回後，才讀這本書的書籤與標註。
+  final ValueChanged<List<BookmarkHighlightExportItem> Function()>? onExport;
 
   final List<BookChapter> chapters;
 
@@ -611,7 +611,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
             _iconAction(
               tooltip: context.ui('匯出'),
               icon: const Icon(Icons.ios_share_rounded, size: 20),
-              onPressed: () => onExport(_exportItems()),
+              onPressed: () => onExport(_exportItems),
             ),
         ]);
       },

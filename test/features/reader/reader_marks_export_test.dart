@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
@@ -55,7 +56,48 @@ Future<void> _openMarks(WidgetTester tester, String tab) async {
   await rest(tester);
 }
 
+/// 實際刪除及查詢照常完成，只把結果晚一點交回閱讀器。
+class _ChangingBookmarks extends BookmarkDao {
+  _ChangingBookmarks(super.db);
+  Completer<void>? hold;
+  bool rejectDelete = false;
+
+  @override
+  Stream<List<Bookmark>> watchByBook(String bookName, String bookAuthor) =>
+      super.watchByBook(bookName, bookAuthor).asyncMap((items) async {
+        if (hold case final gate?) await gate.future;
+        return items;
+      });
+
+  @override
+  Future<void> deleteByIds(Iterable<int> ids) async {
+    if (rejectDelete) throw const FileSystemException();
+    await super.deleteByIds(ids);
+  }
+}
+
+class _ChangingHighlights extends HighlightDao {
+  _ChangingHighlights(super.db);
+  Completer<void>? hold;
+  bool rejectDelete = false;
+
+  @override
+  Stream<List<Highlight>> watchByBook(String bookName, String bookAuthor) =>
+      super.watchByBook(bookName, bookAuthor).asyncMap((items) async {
+        if (hold case final gate?) await gate.future;
+        return items;
+      });
+
+  @override
+  Future<void> deleteByIds(Iterable<int> ids) async {
+    if (rejectDelete) throw const FileSystemException();
+    await super.deleteByIds(ids);
+  }
+}
+
 void main() {
+  late _ChangingBookmarks changedBookmarks;
+  late _ChangingHighlights changedHighlights;
   final shares = <({File file, String title, String text})>[];
   final highlightText =
       '# 夜雨聽書\n\n沈知秋\n\n## ${kChapterTitles[1]}\n\n'
@@ -68,6 +110,12 @@ void main() {
       await tester.runAsync(() async {
         await setUpApp();
         await seedLibrary();
+        changedBookmarks = _ChangingBookmarks(getIt<AppDatabase>());
+        changedHighlights = _ChangingHighlights(getIt<AppDatabase>());
+        await getIt.unregister<BookmarkDao>();
+        await getIt.unregister<HighlightDao>();
+        getIt.registerSingleton<BookmarkDao>(changedBookmarks);
+        getIt.registerSingleton<HighlightDao>(changedHighlights);
         await getIt<BookmarkDao>().upsertAll([
           Bookmark(
             id: 100,
@@ -138,6 +186,69 @@ void main() {
     expect(shares.single.file.path, endsWith('/夜雨聽書_書籤與標註.md'));
     expect(shares.single.text, both);
   });
+
+  testExport('已刪除標註但清單晚到，按一次等最新清單，不交出備忘', (tester) async {
+    final gate = changedHighlights.hold = Completer<void>();
+    await tester.drag(find.text('這本書的標註'), const Offset(-400, 0));
+    await rest(tester);
+    expect(find.text('已刪除標註'), findsOneWidget);
+    expect(await tester.runAsync(changedHighlights.getAll), isEmpty);
+    await tester.tap(find.byTooltip('匯出'));
+    await rest(tester);
+    expect(shares, isEmpty);
+    gate.complete();
+    await rest(tester);
+    expect(shares.single.text, contains('這本書的書籤'));
+    expect(shares.single.text, isNot(contains('標註')));
+    expect(shares.single.text, isNot(contains('備忘')));
+  }, tab: '標註');
+
+  testExport('舊檔準備好時，已經刪除的書籤還沒從畫面消失，重按只分享一次新檔', (tester) async {
+    final first = await _holdExport(tester);
+    final gate = changedBookmarks.hold = Completer<void>();
+    await tester.drag(find.text('這本書的書籤'), const Offset(-400, 0));
+    await rest(tester);
+    expect(find.text('已刪除書籤'), findsOneWidget);
+    first.release();
+    await rest(tester);
+    expect(shares, isEmpty);
+    await tester.tap(find.byTooltip('匯出'));
+    await rest(tester);
+    expect(shares, isEmpty);
+    gate.complete();
+    await rest(tester);
+    expect(shares.single.text, highlightText);
+  });
+
+  testExport('其他地方刪了標註，交出前等清單回來，撤掉含舊備忘的檔案', (tester) async {
+    final first = await _holdExport(tester);
+    final gate = changedHighlights.hold = Completer<void>();
+    await tester.runAsync(() => changedHighlights.deleteByIds([300]));
+    await rest(tester);
+    first.release();
+    await rest(tester);
+    expect(shares, isEmpty);
+    gate.complete();
+    await rest(tester);
+    expect(shares, isEmpty);
+    await tester.tap(find.byTooltip('匯出'));
+    await rest(tester);
+    expect(shares.single.text, isNot(contains('備忘')));
+  });
+
+  for (final tab in ['書籤', '標註']) {
+    testExport('刪除$tab失敗如實提示，原來的內容仍可匯出', (tester) async {
+      changedBookmarks.rejectDelete = true;
+      changedHighlights.rejectDelete = true;
+      await tester.drag(find.text('這本書的$tab'), const Offset(-400, 0));
+      await rest(tester);
+      expect(find.text('已刪除$tab'), findsNothing);
+      expect(find.textContaining('刪除$tab失敗'), findsOneWidget);
+      await tester.tap(find.byTooltip('匯出'));
+      await rest(tester);
+      expect(shares.single.text, both);
+    }, tab: tab);
+  }
 
   testExport('準備匯出時滑掉書籤，重按只分享標註和備忘，舊檔晚到也不能覆蓋', (tester) async {
     final first = await _holdExport(tester);
