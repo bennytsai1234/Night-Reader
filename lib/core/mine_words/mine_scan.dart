@@ -81,9 +81,7 @@ class MineScan {
         db,
         snapshot,
         words,
-        // 本地書同章、同樣長度也可能換了檔。補掃和重開都透過下方的
-        // 文字版本和範圍核對，網路書才沿用這一頁下載時累積的結果。
-        snapshot.isLocal ? const {} : seen,
+        seen,
         settled,
         roots,
         dictionaries,
@@ -242,7 +240,12 @@ class _Worker {
       };
       if (size < 0) continue;
       final old = previous[chapter.url];
-      if (old != null && old.start == start && old.size == size) {
+      // 本地書也有另存正文。只有另存的章可以照這頁上次記的長度
+      // 補讀；直接讀檔的章即使一樣長，也要在下方核對文字版本與範圍。
+      if (start == null &&
+          old != null &&
+          old.start == null &&
+          old.size == size) {
         seen[chapter.url] = old;
       } else {
         pending[chapter.url] = (chapter, start: start, size: size);
@@ -251,7 +254,7 @@ class _Worker {
 
     late final cache = _Cache(temporary, book, words, localText?.version);
     // 本地書的文字沒換過，上次掃過的範圍照用，不重讀整本。
-    if (localText?.version != null && previous.isEmpty) {
+    if (localText?.version != null) {
       pending.removeWhere((url, chapter) {
         final (_, :start, :size) = chapter;
         if (start == null) return false;

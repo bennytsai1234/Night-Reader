@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:drift/drift.dart'
+    show ApplyInterceptor, QueryExecutor, QueryInterceptor;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/app_database.dart';
@@ -191,6 +193,63 @@ void main() {
     expect(await next(), (scanned: 2, total: 2, chapters: '1–2'));
     await store.deleteStoredContentForBook(book: book);
     expect(await next(), (scanned: 0, total: 2, chapters: ''));
+  });
+
+  test('其他書下載一章，本地書只重看長度，不重讀已經另存的正文', () async {
+    final counter = _ContentsRead();
+    final library = AppDatabase.forTesting(
+      NativeDatabase.memory().interceptWith(counter),
+    );
+    addTearDown(library.close);
+    final dir = await AppStoragePaths.localBooksDir(ensureExists: true);
+    final file = File('${dir.path}/mixed.txt');
+    await file.writeAsString('尋人失憶');
+    final local = Book(
+      bookUrl: 'local://${file.path}',
+      charset: 'utf-8',
+      fileFingerprint: 'a' * 64,
+    );
+    final first = BookChapter(
+      bookUrl: local.bookUrl,
+      url: 'a',
+      start: 0,
+      end: 6,
+    );
+    await library.chapterDao.insertChapters([
+      first,
+      BookChapter(
+        bookUrl: local.bookUrl,
+        url: 'b',
+        index: 1,
+        start: 6,
+        end: 12,
+      ),
+    ]);
+    final saved = ReaderChapterContentStore(
+      chapterDao: library.chapterDao,
+      contentDao: library.readerChapterContentDao,
+    );
+    await saved.saveRawContent(
+      book: local,
+      chapter: first,
+      content: '尋人',
+      saveChapterMetadata: false,
+    );
+    final scan = MineScan(library, settled: Duration.zero);
+    expect((await scan.run(local, ['失憶']))!.chapters, '2');
+    expect(counter.count, 1);
+    counter.count = 0;
+    final changed = scan.changes.first;
+    await saved.saveRawContent(
+      book: book,
+      chapter: chapter(0),
+      content: '另一本',
+      saveChapterMetadata: false,
+    );
+    await changed;
+    final again = MineScan(library, seen: scan.seen, settled: Duration.zero);
+    expect((await again.run(local, ['失憶']))!.chapters, '2');
+    expect(counter.count, 0);
   });
 
   test('本地書重新分章後，接著掃也照新的範圍讀', () async {
@@ -466,4 +525,22 @@ void main() {
     scan.cancel();
     expect(await pending, isNull);
   });
+}
+
+/// 只計實際取回的正文，查長度與章名不算。
+class _ContentsRead extends QueryInterceptor {
+  int count = 0;
+
+  @override
+  Future<List<Map<String, Object?>>> runSelect(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) async {
+    final rows = await executor.runSelect(statement, args);
+    count += rows
+        .where((r) => r.containsKey('contentKey') && r['content'] is String)
+        .length;
+    return rows;
+  }
 }
