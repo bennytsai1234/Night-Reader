@@ -15,6 +15,25 @@ import 'package:path/path.dart' as p;
 
 import '../../features/comic_reader/comic_test_pages.dart';
 
+/// 記下資料夾被讀了幾次。
+class _CountedDirectory extends Fake implements Directory {
+  _CountedDirectory(this._inner, this._reads);
+  final Directory _inner;
+  final List<String> _reads;
+
+  @override
+  bool existsSync() => _inner.existsSync();
+
+  @override
+  List<FileSystemEntity> listSync({
+    bool recursive = false,
+    bool followLinks = true,
+  }) {
+    _reads.add(_inner.path);
+    return _inner.listSync(recursive: recursive, followLinks: followLinks);
+  }
+}
+
 void main() {
   late Directory root;
   final book = Book(
@@ -104,6 +123,39 @@ void main() {
     expect(await downloadedComicChapterUrls(book, [chapter, other]), {
       chapter.url,
     });
+  });
+
+  test('看整話抓到哪幾張、各多大，只讀一次資料夾；中間沒抓到的留空', () {
+    final dir = Directory(p.join(root.path, 'partial'))..createSync();
+    void write(String name, List<int> bytes) =>
+        File(p.join(dir.path, name)).writeAsBytesSync(bytes);
+    for (var i = 0; i < 12; i++) {
+      if (i == 4) continue;
+      write(
+        ComicChapterDownload.pageFileName(i, '.png'),
+        stripedPng(10, 20 + i, 0, 0),
+      );
+    }
+    write('0005.png.1-2-3.part', stripedPng(1, 1, 0, 0));
+    write(ComicChapterDownload.pageListName, [0x5b, 0x5d]);
+
+    final reads = <String>[];
+    final sizes = IOOverrides.runZoned(
+      () => ComicChapterDownload.sizesIn(dir.path, 14),
+      createDirectory: (path) => _CountedDirectory(dir, reads),
+    );
+    expect(sizes.map((size) => size?.height), [
+      for (var i = 0; i < 14; i++) i == 4 || i >= 12 ? null : 20 + i,
+    ]);
+    expect(reads, hasLength(1));
+    // 和一張一張問的結果一樣。
+    expect(
+      ComicChapterDownload.pageFilesIn(dir).map((i, f) => MapEntry(i, f.path)),
+      {
+        for (var i = 0; i < 14; i++)
+          i: ?ComicChapterDownload.pageFileIn(dir, i)?.path,
+      },
+    );
   });
 
   test('少了一張時不打包', () async {

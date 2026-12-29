@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/comic/comic_chapter_files.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
@@ -161,6 +162,9 @@ class ComicStripModel extends ChangeNotifier {
   final Map<int, ComicChapterState> _chapters = {};
   final Map<ComicPageItem, double> _ratios = {};
 
+  /// 還在抓圖片清單的那幾話，與取消那一次用的。
+  final Map<int, CancelToken> _loading = {};
+
   int _anchorChapter;
   int _anchorPage;
   int _lo = 0;
@@ -210,12 +214,21 @@ class ComicStripModel extends ChangeNotifier {
     _load(_anchorChapter);
   }
 
-  /// 跳到第 [chapterIndex] 話第 [pageIndex] 張：換錨點，已經載好的話留著用。
+  /// 跳到第 [chapterIndex] 話第 [pageIndex] 張：換錨點，已經載好的話留著用，
+  /// 還在抓、離新的錨點太遠的那幾話不抓了：書源限制多久才能抓一次時，它們
+  /// 會排在要看的這一話前面。
   void jumpTo(int chapterIndex, {int pageIndex = 0}) {
     _setAnchor(chapterIndex, pageIndex);
     _lo = 0;
     _hi = -1;
     _generation += 1;
+    final near = {_anchorChapter, ..._around(_anchorChapter)};
+    _loading.removeWhere((chapter, token) {
+      if (near.contains(chapter)) return false;
+      token.cancel();
+      _chapters.remove(chapter);
+      return true;
+    });
     if (_chapters[_anchorChapter] is ComicChapterFailed) {
       _chapters.remove(_anchorChapter);
     }
@@ -275,17 +288,25 @@ class ComicStripModel extends ChangeNotifier {
   /// 先拿第 [chapterIndex] 話前後各 [prefetchRadius] 話的圖片清單（同文字
   /// 閱讀器前後各留兩章）：捲到換章時下一話已經在條漫上，圖的預載不會因為
   /// 下一話還沒放上而停住。拿到的、接得上已放上範圍的就放上去；上次載不
-  /// 下來的不自動再試（同 [loadNext]）。
+  /// 下來的不自動再試（同 [loadNext]）。開書、跳章時由條漫等畫面上的圖讀完
+  /// 才叫：清單和圖向同一個書源要，先要清單的話第一張圖會排在後面。
   void prefetchAround(int chapterIndex) {
+    for (final c in _around(chapterIndex)) {
+      if (_chapters[c] == null) _load(c, prefetch: true);
+    }
+  }
+
+  /// 第 [chapterIndex] 話前後各 [prefetchRadius] 話，近的在前。
+  List<int> _around(int chapterIndex) {
+    final around = <int>[];
     int? forward = chapterIndex;
     int? backward = chapterIndex;
     for (var i = 0; i < prefetchRadius; i++) {
       forward = forward == null ? null : nextReadable(forward);
       backward = backward == null ? null : previousReadable(backward);
-      for (final c in [forward, backward]) {
-        if (c != null && _chapters[c] == null) _load(c, prefetch: true);
-      }
+      around.addAll([?forward, ?backward]);
     }
+    return around;
   }
 
   /// [prefetchAround] 前後各拿幾話。
@@ -327,18 +348,22 @@ class ComicStripModel extends ChangeNotifier {
     }
     if (existing is ComicChapterLoading) return;
     _chapters[chapterIndex] = const ComicChapterLoading();
+    final token = _loading[chapterIndex] = CancelToken();
     _notifyPending();
     ComicChapterState result;
     try {
-      final pages = await source.pagesOf(chapterIndex);
+      final pages = await source.pagesOf(chapterIndex, cancelToken: token);
       // 讀不出任何一張（檔案壞了、網站回了空的）：當成載不下來，給「重試」。
       if (pages.isEmpty) throw StateError('這一話沒有圖');
       result = ComicChapterReady(pages);
     } catch (error) {
+      if (token.isCancelled) return;
       AppLog.e('漫畫章節載入失敗（第 $chapterIndex 話）: $error', error: error);
       result = ComicChapterFailed(error);
     }
-    if (_disposed) return;
+    // 取消的那一次可能照樣抓完；那一話要的話已經重新抓了。
+    if (_disposed || token.isCancelled) return;
+    _loading.remove(chapterIndex);
     if (result case ComicChapterFailed(:final error)) {
       offline?.failed(chapterIndex, network: isNetworkFailure(error));
     } else {
@@ -366,7 +391,6 @@ class ComicStripModel extends ChangeNotifier {
         _anchorPage = pages.isEmpty ? 0 : pages.length - 1;
       }
       _lo = _hi = chapterIndex;
-      prefetchAround(chapterIndex);
     } else if (chapterIndex == nextReadable(_hi)) {
       _hi = chapterIndex;
     } else if (chapterIndex == previousReadable(_lo)) {
@@ -455,6 +479,9 @@ class ComicStripModel extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    for (final token in _loading.values) {
+      token.cancel();
+    }
     offline?.removeListener(_notifyPending);
     _releaseWaiters();
     super.dispose();

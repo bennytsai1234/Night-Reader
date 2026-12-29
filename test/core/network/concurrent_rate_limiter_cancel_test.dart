@@ -11,7 +11,11 @@ class _HeldDelegate implements ConcurrentRateDelegate {
   final released = <int>[];
 
   @override
-  Future<int> acquire(String key, String concurrentRate) => pending.future;
+  Future<int> acquire(
+    String key,
+    String concurrentRate, {
+    CancelToken? cancelToken,
+  }) => pending.future;
 
   @override
   void release(int ticket) => released.add(ticket);
