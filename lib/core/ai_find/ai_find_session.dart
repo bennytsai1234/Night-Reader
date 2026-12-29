@@ -311,21 +311,23 @@ class AiFindSession extends ChangeNotifier {
       'log': AiRepairLog.find(description: updated).fileName,
       'tokens': 0,
       'rounds': const [],
-      'loop': AgentCheckpoint(
-        attempt: 1,
-        round: 0,
-        messages: [..._accepted!, AiMessage.user(turn)],
-        noCommand: 0,
-        badCommand: 0,
-        rejections: 0,
-        stalls: 0,
-        calls: const {},
-        lastResult: const {},
-        stats: const {},
-      ).toJson(),
+      'loop': _opening([..._accepted!, AiMessage.user(turn)]).toJson(),
       'agent': {...?_agentState, 'readChars': 0},
     });
   }
+
+  static AgentCheckpoint _opening(List<AiMessage> messages) => AgentCheckpoint(
+    attempt: 1,
+    round: 0,
+    messages: messages,
+    noCommand: 0,
+    badCommand: 0,
+    rejections: 0,
+    stalls: 0,
+    calls: const {},
+    lastResult: const {},
+    stats: const {},
+  );
 
   Map<String, Object?>? _agentState;
 
@@ -433,6 +435,11 @@ class AiFindSession extends ChangeNotifier {
     if (resume != null) {
       agent.restore(_agentState ?? const {}, resume);
       await _library.learnSecrets(agent.origins);
+    }
+    // 讀取分組或還原來源時已可按暫停。取消後不會進入第一輪，先補存
+    // 這一輪的開頭，接續時一樣要核對原來的範圍，不能先送出詢問。
+    if (_phase == WorkPhase.pausing) {
+      agent.checkpoint(resume ?? _opening(agent.opening()));
     }
     _agentState = null;
     final AgentEnd end;

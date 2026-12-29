@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -55,7 +56,21 @@ class _Details extends BookSourceService {
 
 /// 找書途中書源寫入的登入值與 Cookie，不管寫在哪裡、留不留著，都不送給
 /// AI、不寫進紀錄（ADR 0054）。整條走正式的書庫、資料庫與 Cookie 存放處，
-/// 看假的 AI 服務實際收到什麼。
+/// 等待查詢原書源的期間就能按暫停。
+class _CheckingLibrary extends AppAiFindLibrary {
+  _CheckingLibrary({required super.scope});
+
+  final checking = Completer<void>();
+  final proceed = Completer<void>();
+
+  @override
+  Future<bool> acceptsScope(String saved) async {
+    checking.complete();
+    await proceed.future;
+    return super.acceptsScope(saved);
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory logs;
@@ -161,6 +176,51 @@ void main() {
     }
     return received;
   }
+
+  test('第一次還在確認書源就暫停，重開後能從第一輪開始，暫停前不送出詢問', () async {
+    final scope = SearchScope.fromSource(other);
+    final library = _CheckingLibrary(scope: scope);
+    final saved = <String>[];
+    var requests = 0;
+    final session = AiFindSession(
+      description: '燈下',
+      depth: AiFindDepth.quick,
+      scope: scope.toString(),
+      library: library,
+      log: AiRepairLog.find(description: '燈下', directory: () async => logs),
+      ask: (_, _) async {
+        requests++;
+        return _calls('submit', {'books': <Object>[], 'summary': '完成'});
+      },
+    )..onCheckpoint = saved.add;
+    final pending = session.start();
+    await library.checking.future;
+    session.pause();
+    library.proceed.complete();
+    await pending;
+    expect(session.isPaused, isTrue);
+    expect(requests, 0);
+    expect(saved, hasLength(1));
+    expect(saved.single, isNot(contains(_other)));
+    final resumed = AiFindSession.restore(
+      saved.single,
+      library: AppAiFindLibrary(
+        scope: SearchScope(AiFindSession.scopeOf(saved.single)!),
+      ),
+      log: AiRepairLog.find(description: '燈下', directory: () async => logs),
+      ask: (_, _) async {
+        requests++;
+        return _calls('submit', {'books': <Object>[], 'summary': '完成'});
+      },
+    );
+    await resumed.start();
+    expect(requests, 1);
+    expect(resumed.canFollowUp, isTrue);
+    session.dispose();
+    resumed.dispose();
+    await session.log.file();
+    await resumed.log.file();
+  });
 
   for (final single in [true, false]) {
     test('指定${single ? '單站' : '分組'}含登入值，從第一次存就不留原文，接續與補條件都只問選取站', () async {
