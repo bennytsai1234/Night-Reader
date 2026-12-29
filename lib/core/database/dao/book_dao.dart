@@ -114,6 +114,25 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
 
   Future<List<Book>> getAll() => select(books).get();
 
+  /// 書架上每本書的網址、書源與書名，順序同 [getInBookshelf]：只要知道在不在
+  /// 書架時用，不必把進度、簡介、閱讀設定整列讀出來。沒有書源的書存成 NULL，
+  /// 照整列讀的樣子回空字串。
+  Future<List<({String bookUrl, String origin, String name})>>
+  getBookshelfKeys() =>
+      customSelect(
+            'SELECT bookUrl, origin, name FROM books WHERE isInBookshelf = 1 '
+            'ORDER BY durChapterTime DESC',
+            readsFrom: {books},
+          )
+          .map(
+            (row) => (
+              bookUrl: row.read<String>('bookUrl'),
+              origin: row.read<String?>('origin') ?? '',
+              name: row.read<String>('name'),
+            ),
+          )
+          .get();
+
   static const _revision = CustomExpression<int>(
     '(SELECT revision FROM temp.book_revisions WHERE url = books."bookUrl")',
   );

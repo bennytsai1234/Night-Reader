@@ -59,6 +59,7 @@ class HiddenBooks extends ChangeNotifier {
   final SharedPreferences? _prefs;
   final _writes = Lock();
   Set<String> _choices = {};
+  bool get hasChoices => _choices.isNotEmpty;
 
   void _read() {
     final values = _prefs?.get(PreferKey.hiddenBooks);

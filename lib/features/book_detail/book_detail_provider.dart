@@ -687,7 +687,8 @@ class BookDetailProvider extends ChangeNotifier {
       _worldState = BookDetailWorldState.ready;
       unawaited(_storeDisplayCover());
     } catch (error, stackTrace) {
-      AppLog.e('載入書籍詳情失敗: $error', error: error, stackTrace: stackTrace);
+      final logged = loggableError(error);
+      AppLog.e('載入書籍詳情失敗: $logged', error: logged, stackTrace: stackTrace);
       _worldState = BookDetailWorldState.unavailable;
     } finally {
       notifyListeners();
@@ -712,11 +713,37 @@ class BookDetailProvider extends ChangeNotifier {
     final stored = await _bookDao.getByUrl(url);
     if (stored == null) {
       _book.isInBookshelf = false;
-      await _bookDao.upsert(_book);
+      _onlyShown = false;
+      final added = await _stage(() async {
+        await _bookDao.upsert(_book);
+        return true;
+      });
+      _onlyShown = added == null;
     } else if (url != _book.bookUrl) {
       _inUse.bookUrl = url;
     }
     return stored;
+  }
+
+  /// 這本書沒存進資料庫，只在畫面上（[_stage]）。
+  bool _onlyShown = false;
+
+  /// 還沒加入書架的書存進資料庫只是暫存（離開閱讀器、開 App 時會清掉）：
+  /// 手機空間滿了存不進去時照手上的顯示詳情與目錄，傳回 null。書架上的書、
+  /// 本地書與其他錯誤照常丟出去；加入書架、下載這些要存檔的動作各自再存
+  /// 一次，存不進去時各自說明。書沒存進去時目錄也不存：清掉暫存時照書找，
+  /// 只有目錄的會一直留著。
+  Future<T?> _stage<T>(Future<T> Function() write) async {
+    if (_onlyShown && !_book.isInBookshelf) return null;
+    try {
+      return await write();
+    } catch (error) {
+      if (_book.isInBookshelf || _book.isLocal || !isStorageFull(error)) {
+        rethrow;
+      }
+      AppLog.w('沒加入書架的書存不進資料庫，只在畫面上顯示: ${loggableError(error)}');
+      return null;
+    }
   }
 
   /// 從書源編輯或除錯頁回來、或別處換了書源網址（[_followMove]）時重讀這本書
@@ -785,21 +812,26 @@ class BookDetailProvider extends ChangeNotifier {
       updatedBook.customCoverLocalPath = customCoverLocalPath;
       _book = updatedBook;
       if (_fetchIssue == _FetchIssue.staleInfo) _fetchIssue = _FetchIssue.none;
-      await _bookDao.writeIfCurrent(
-        revision,
-        () => _bookDao.saveFetchedInfo(_book, before: before),
+      await _stage(
+        () => _bookDao.writeIfCurrent(
+          revision,
+          () => _bookDao.saveFetchedInfo(_book, before: before),
+        ),
       );
     } catch (e) {
-      AppLog.e('加載書籍詳情失敗: $e', error: e);
+      final logged = loggableError(e);
+      AppLog.e('加載書籍詳情失敗: $logged', error: logged);
       if (_fetchIssue == _FetchIssue.none) _fetchIssue = _FetchIssue.staleInfo;
       // 抓不到詳情：只補上目錄網址的預設值（詳情頁就是目錄頁），其他照舊。
       final before = _book.copyWith();
       if (_book.tocUrl.isEmpty) {
         _book.tocUrl = _book.bookUrl;
       }
-      await _bookDao.writeIfCurrent(
-        revision,
-        () => _bookDao.saveFetchedInfo(_book, before: before),
+      await _stage(
+        () => _bookDao.writeIfCurrent(
+          revision,
+          () => _bookDao.saveFetchedInfo(_book, before: before),
+        ),
       );
     }
   }
@@ -823,20 +855,23 @@ class BookDetailProvider extends ChangeNotifier {
         revision ??= await _bookDao.revisionOf(book.bookUrl);
         final fetched = await _service.getChapterList(source, book);
         if (epoch != _bookEpoch) return;
-        final chapters = await _chapterDao.fillMissingChapters(
-          book.bookUrl,
-          fetched,
-          revision: revision,
+        final chapters = await _stage(
+          () => _chapterDao.fillMissingChapters(
+            book.bookUrl,
+            fetched,
+            revision: revision,
+          ),
         );
         if (epoch != _bookEpoch) return;
-        _allChapters = chapters;
+        _allChapters = chapters ?? fetched;
       } catch (e) {
         if (epoch != _bookEpoch) return;
         final needsLogin = LoginCheckException.describes('$e');
         _fetchIssue = needsLogin
             ? _FetchIssue.tocNeedsLogin
             : _FetchIssue.tocFailed;
-        AppLog.e('加載目錄失敗: $e', error: e);
+        final logged = loggableError(e);
+        AppLog.e('加載目錄失敗: $logged', error: logged);
       }
     }
     _applyFilter();
@@ -1280,8 +1315,11 @@ class BookDetailProvider extends ChangeNotifier {
         // 的要求記上。
         _book.isInBookshelf = true;
         _book.fillChapterTitle(_allChapters);
-        await _bookDao.saveJoinedShelf(_book);
-        await _saveChapterMetadataIfPossible();
+        // 書與目錄一起存：目錄存不進去時，書也不留在書架上。
+        await _bookDao.transaction(() async {
+          await _bookDao.saveJoinedShelf(_book);
+          await _saveChapterMetadataIfPossible();
+        });
       } catch (e) {
         _book.isInBookshelf = previous;
         notifyListeners();

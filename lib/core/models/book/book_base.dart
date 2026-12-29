@@ -50,6 +50,11 @@ class BookBase {
   // --- Transient Properties (Not persisted, Android parity) ---
   /// 讀書架時的版本，拖動放手時辨別同址重加的另一本。只在這次執行有效。
   int shelfRevision = 0;
+
+  /// 這次詳情頁實際提供的書名與作者。顯示可能沿用搜尋結果，自動換源
+  /// 仍要核對詳情。只跟著本次解析結果，不寫入書架或交給下一次抓取。
+  ({String name, String author})? detailIdentity;
+
   String? infoHtml; // 緩存的書籍詳情 HTML
   String? tocHtml; // 緩存的目錄 HTML
 

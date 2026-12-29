@@ -136,6 +136,7 @@ class _SitesBookSourceService extends BookSourceService {
     this.incomplete = const {},
     this.searchErrors = const {},
     this.listed = ('測試書', '作者'),
+    this.detailed = const {},
     this.content = '這是一段足夠長的章節正文內容，用來通過可讀性檢查。',
   });
 
@@ -144,6 +145,9 @@ class _SitesBookSourceService extends BookSourceService {
   final Set<String> incomplete;
   final Map<String, Object> searchErrors;
   final (String, String) listed;
+
+  /// 詳情頁把書改成的書名與作者（書源寫了 canReName）。
+  final Map<String, (String, String)> detailed;
   final String content;
   final List<String> searched = [];
   final List<String> contentFetched = [];
@@ -177,7 +181,14 @@ class _SitesBookSourceService extends BookSourceService {
     BookSource source,
     Book book, {
     CancelToken? cancelToken,
-  }) async => book;
+  }) async {
+    if (detailed[source.bookSourceUrl] case (final name, final author)?) {
+      book
+        ..name = name
+        ..author = author;
+    }
+    return book;
+  }
 
   @override
   Future<List<BookChapter>> getChapterList(
@@ -216,6 +227,42 @@ class _SitesBookSourceService extends BookSourceService {
   }
 }
 
+/// 熱門書：目錄整份留著會超過上限，排後面的輪到時要重抓。[changed] 是那個
+/// 書源重抓時換成的章數，[renamed] 是換成的書名、作者。
+class _BigSites extends _SitesBookSourceService {
+  _BigSites({
+    required Map<String, int> counts,
+    this.changed = const {},
+    this.renamed = const {},
+    super.unreadable,
+  }) : super({
+         for (final MapEntry(:key, :value) in counts.entries)
+           key: _titles(value),
+       });
+
+  final Map<String, int> changed;
+  final Map<String, (String, String)> renamed;
+  final Map<String, int> fetches = {};
+
+  @override
+  Future<Book> getBookInfo(
+    BookSource source,
+    Book book, {
+    CancelToken? cancelToken,
+  }) async {
+    final url = source.bookSourceUrl;
+    final again = (fetches[url] = (fetches[url] ?? 0) + 1) > 1;
+    if (!again) return book;
+    if (changed[url] case final count?) tocs[url] = _titles(count);
+    if (renamed[url] case (final name, final author)?) {
+      book
+        ..name = name
+        ..author = author;
+    }
+    return book;
+  }
+}
+
 /// 第 1 到 [count] 章的章名。
 List<String> _titles(int count) => [for (var i = 1; i <= count; i++) '第$i章'];
 
@@ -225,7 +272,15 @@ class _EnabledBookSourceDao extends Fake implements BookSourceDao {
   final List<BookSource> sources;
 
   @override
-  Future<List<BookSource>> getEnabled() async => sources;
+  Future<List<BookSource>> getEnabled() async {
+    // 和正式書源管理一樣，同一順位保留加入的先後。
+    final ordered = sources.indexed.toList()
+      ..sort((a, b) {
+        final byOrder = a.$2.customOrder.compareTo(b.$2.customOrder);
+        return byOrder == 0 ? a.$1.compareTo(b.$1) : byOrder;
+      });
+    return [for (final (_, source) in ordered) source];
+  }
 
   @override
   Future<BookSource?> getByUrl(String url) async {
@@ -385,6 +440,126 @@ void main() {
         [ordered('a', 0)],
       ).prepareAutomaticSwitch(_currentBook(), chapterTitle: '第6章');
       expect(other, isNull);
+    });
+
+    test('詳情頁說是另一本書的不換：書名或作者換掉都算，改挑下一個', () async {
+      for (final other in [
+        ('另一本書', '別人'),
+        ('測試書', '別人'),
+        ('測試書外傳', '作者'),
+        ('《測試書》續集', '作者'),
+        ('', '作者'),
+      ]) {
+        final prepared = await switcher(
+          _SitesBookSourceService(
+            {'a': _titles(12), 'b': _titles(10)},
+            detailed: {'a': other},
+          ),
+          [ordered('a', 1), ordered('b', 2)],
+        ).prepareAutomaticSwitch(_currentBook(), chapterTitle: '第6章');
+        expect(prepared?.source.bookSourceUrl, 'b', reason: '$other');
+      }
+    });
+
+    group('目錄太多、輪到時才重抓的候選', () {
+      // 甲、乙章數最多、留在手上，但正文都抓不到；丙、丁只記了章數。
+      Future<(PreparedSourceSwitch?, _BigSites)> pick({
+        Map<String, int> changed = const {},
+        Map<String, (String, String)> renamed = const {},
+        Set<String> unreadable = const {'a', 'b'},
+      }) async {
+        final sites = _BigSites(
+          counts: {'a': 11004, 'b': 11003, 'c': 11002, 'd': 11001},
+          changed: changed,
+          renamed: renamed,
+          unreadable: unreadable,
+        );
+        final prepared = await switcher(sites, [
+          for (final (i, url) in ['a', 'b', 'c', 'd'].indexed) ordered(url, i),
+        ]).prepareAutomaticSwitch(_currentBook(), chapterTitle: '第6章');
+        return (prepared, sites);
+      }
+
+      test('沒變的照原本的排名換', () async {
+        final (prepared, sites) = await pick();
+        expect(prepared?.source.bookSourceUrl, 'c');
+        expect(prepared?.chapters, hasLength(11002));
+        expect(sites.contentFetched, ['a', 'b', 'c']);
+        expect(sites.fetches, {'a': 1, 'b': 1, 'c': 2, 'd': 1});
+      });
+
+      test('重抓後變成另一本的跳過', () async {
+        final (prepared, sites) = await pick(renamed: {'c': ('另一本書', '別人')});
+        expect(prepared?.source.bookSourceUrl, 'd');
+        expect(prepared?.migratedBook.name, '測試書');
+        expect(sites.contentFetched, ['a', 'b', 'd']);
+      });
+
+      test('重抓後只剩 10 章的照新章數重新排', () async {
+        final (prepared, sites) = await pick(changed: {'c': 10});
+        expect(prepared?.source.bookSourceUrl, 'd');
+        expect(prepared?.chapters, hasLength(11001));
+        expect(sites.contentFetched, ['a', 'b', 'd']);
+      });
+
+      test('章數變少本身不是不換的理由，也不再抓第三次', () async {
+        final (prepared, sites) = await pick(
+          changed: {'c': 10},
+          unreadable: {'a', 'b', 'd'},
+        );
+        expect(prepared?.source.bookSourceUrl, 'c');
+        expect(prepared?.chapters, hasLength(10));
+        expect(sites.contentFetched, ['a', 'b', 'd', 'c']);
+        expect(sites.fetches, {'a': 1, 'b': 1, 'c': 2, 'd': 2});
+      });
+    });
+
+    test('詳情頁的書名、作者只是多了網站字樣或寫法不同，還是同一本', () async {
+      for (final same in [
+        ('《測試書》最新章節', '張三'),
+        ('測試書(全文閱讀)', '作者：張三'),
+        ('測試書 最新章節列表', '張三（著）'),
+        ('　測 試 書　', '張三'),
+        ('測試書', ' 張三 著'),
+        ('測試書', '作者：張三 著'),
+      ]) {
+        final prepared =
+            await switcher(
+              _SitesBookSourceService(
+                {'a': _titles(12), 'b': _titles(10)},
+                listed: ('測試書', '張三'),
+                detailed: {'a': same},
+              ),
+              [ordered('a', 1), ordered('b', 2)],
+            ).prepareAutomaticSwitch(
+              _currentBook()..author = '張三',
+              chapterTitle: '第6章',
+            );
+        expect(prepared?.source.bookSourceUrl, 'a', reason: '$same');
+      }
+    });
+
+    test('自動換源比對完整作者，不能只對上一部分或把沒作者的書換成有作者的', () async {
+      for (final (mine, detail) in [
+        ('作者甲、作者乙', '作者甲'),
+        ('', '作者'),
+        ('張三', '張三／李四'),
+        ('川谷', '川谷南'),
+      ]) {
+        final prepared =
+            await switcher(
+              _SitesBookSourceService(
+                {'a': _titles(12)},
+                listed: ('測試書', mine),
+                detailed: {'a': ('測試書', detail)},
+              ),
+              [ordered('a', 1)],
+            ).prepareAutomaticSwitch(
+              _currentBook()..author = mine,
+              chapterTitle: '第6章',
+            );
+        expect(prepared, isNull, reason: '$mine / $detail');
+      }
     });
 
     test('漫畫書換到漫畫書源，正文是圖也算抓到', () async {
@@ -591,6 +766,43 @@ void main() {
       await expectLater(
         service.prepareSwitch(_currentBook(), _candidate('new-origin')),
         _switchFails('目錄分頁失敗'),
+      );
+      expect(sites.contentFetched, isEmpty);
+    });
+
+    test('清單交回同網址另一個作者的目錄，換源要重抓所選書籍', () async {
+      final candidate = _candidate('new-origin');
+      final service = SourceSwitchService(
+        service: _FakeBookSourceService(
+          chapters: _chapters(candidate.bookUrl, 3),
+        ),
+        sourceDao: db.bookSourceDao,
+      );
+      final other = SourceToc(
+        candidate.toBook()..author = '別人',
+        _chapters(candidate.bookUrl, 2),
+      );
+      final prepared = await service.prepareSwitch(
+        _currentBook(chapterIndex: 1, durChapterTitle: '第2章'),
+        candidate,
+        toc: other,
+      );
+      expect(prepared.migratedBook.author, candidate.author);
+      expect(prepared.chapters, hasLength(3));
+    });
+
+    test('重新抓到的詳情仍是另一位作者，保留原書也不抓正文', () async {
+      final sites = _SitesBookSourceService(
+        {'new-origin': _titles(10)},
+        detailed: {'new-origin': ('測試書', '另一位')},
+      );
+      final service = SourceSwitchService(
+        service: sites,
+        sourceDao: db.bookSourceDao,
+      );
+      await expectLater(
+        service.prepareSwitch(_currentBook(), _candidate('new-origin')),
+        _switchFails('目錄與選取的書籍不符'),
       );
       expect(sites.contentFetched, isEmpty);
     });

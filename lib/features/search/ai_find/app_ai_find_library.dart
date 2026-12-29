@@ -87,8 +87,7 @@ class AppAiFindLibrary implements AiFindLibrary {
             },
       callback: collector,
       loader: _searchLoader,
-      persist: false,
-    );
+    )..live = false;
     cancelToken.whenCancel.then((_) => model.cancelSearch()).ignore();
     final searching = model.search(
       key: keyword,

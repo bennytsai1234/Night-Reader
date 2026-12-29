@@ -2,13 +2,13 @@ import 'dart:async';
 
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show mergeSort;
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/engine/js/rule_js_budget.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
-import 'package:night_reader/core/database/dao/search_book_dao.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/engine/web_book/book_list_entry.dart';
@@ -22,14 +22,23 @@ import 'models/search_scope.dart';
 
 import 'package:night_reader/core/constant/source_wait.dart';
 
-/// 一張搜尋合併卡的身分，與 [SearchModel] 分組用的鍵相同（類別前綴＋正規化
-/// 書名＋作者）。代表書會隨書源陸續回傳而更換，bookUrl 跟著變，這個值不變。
+/// 合卡時先按類別與正規化書名分，再分作者（ADR 0053）。
+typedef SearchCardKey = ({String name, String author});
+
+SearchCardKey searchCardKey(SearchBook book) => (
+  name: '${book.bookKind.keyPrefix}${normalizeSearchText(book.name)}',
+  author: normalizeSearchText(book.author),
+);
+
+String _identity(SearchCardKey key) => '${key.name}\u0000${key.author}';
+
+/// 一張搜尋合併卡的身分。代表書會隨書源陸續回傳而更換，bookUrl 跟著變，
+/// 這個值不變。
 ///
 /// 搜尋頁每次重建都會對每張卡問一次；合併卡建立時已把分組鍵記在
 /// [SearchBook.groupIdentity]，直接取用。
 String searchResultIdentity(SearchBook book) =>
-    book.groupIdentity ??
-    '${_nameKeyOf(book)}\u0000${normalizeSearchText(book.author)}';
+    book.groupIdentity ?? _identity(searchCardKey(book));
 
 /// 一筆原始結果的身分。沒有獨立連結時，沿用隱藏、翻頁認書的方式。
 typedef SearchEntryId = ({String origin, String identity});
@@ -58,11 +67,6 @@ SearchBook searchResultOriginal(SearchBook card) {
   }
   return card;
 }
-
-/// 合卡用的書名鍵：同名的小說、漫畫、有聲是不同的書，分成不同的卡
-/// （ADR 0053）。
-String _nameKeyOf(SearchBook book) =>
-    '${book.bookKind.keyPrefix}${normalizeSearchText(book.name)}';
 
 /// 精準搜尋留哪些書：書名或作者含關鍵字（同 Legado `SearchModel`），比之前
 /// 先拿掉繁簡與空白的差別。
@@ -100,12 +104,18 @@ String _normalizeBookUrl(String value) {
 class _SameSourceIndex {
   final Set<String> _urls = {};
   final Set<String> _names = {};
-  final Set<String> _namesWithoutUrl = {};
+  final _namesWithoutUrl = <String, SearchBook>{};
+  final _links = <SearchBook, List<SearchBook>>{};
+
+  /// 同名同作者的書單項目先到，保留原本的呈現與排序。補存時仍找得到
+  /// 同一書源後來提供的單本連結，換一輪搜尋也能用它找封面和目錄。
+  Iterable<SearchBook> linksFor(SearchBook book) => _links[book] ?? const [];
 
   void clear() {
     _urls.clear();
     _names.clear();
     _namesWithoutUrl.clear();
+    _links.clear();
   }
 
   /// 不是重複時記下並回傳 true。
@@ -118,10 +128,14 @@ class _SameSourceIndex {
         '\u0000${normalizeSearchText(book.author)}';
     if (url.isEmpty) {
       if (_names.contains(name)) return false;
-      _namesWithoutUrl.add(name);
+      _namesWithoutUrl[name] = book;
     } else {
       final urlKey = '${book.origin}\u0000$url';
-      if (_urls.contains(urlKey) || _namesWithoutUrl.contains(name)) {
+      if (_urls.contains(urlKey)) return false;
+      if (_namesWithoutUrl[name] case final earlier?) {
+        if (earlier.bookKind == book.bookKind) {
+          (_links[earlier] ??= []).add(book);
+        }
         return false;
       }
       _urls.add(urlKey);
@@ -154,8 +168,7 @@ class _ResultGroups {
   }
 
   void add(SearchBook book) {
-    final nameKey = _nameKeyOf(book);
-    final authorKey = normalizeSearchText(book.author);
+    final (name: nameKey, author: authorKey) = searchCardKey(book);
     final group = _byName.putIfAbsent(nameKey, _NameGroup.new);
     if (authorKey.isEmpty) {
       group.authorless.add(book);
@@ -185,26 +198,33 @@ class _NameGroup {
   final List<SearchBook> authorless = [];
   List<SearchBook> cards = const [];
 
+  bool get _joinAuthorless => authorless.isNotEmpty && authored.length == 1;
+
+  /// 點開時還沒有作者，之後有了唯一作者，就跟著缺作者的來源併入那張卡。
+  /// 出現第二位作者時拆回原來的卡，不把兩位作者的書都算成點開過。
+  List<SearchBook> sourcesFor(String author) {
+    if (_joinAuthorless && (author.isEmpty || authored.containsKey(author))) {
+      return [...authored.values.first, ...authorless];
+    }
+    return author.isEmpty ? authorless : authored[author] ?? const [];
+  }
+
   void rebuildCards(String nameKey) {
     final result = <SearchBook>[];
-    void addCard(String authorKey, List<SearchBook> books) {
+    void addCard(String authorKey) {
+      final books = sourcesFor(authorKey);
       final card = SearchBook.aggregate(books);
       // 身分就是分組鍵，直接記上，搜尋頁不必再對每張卡重算一次（見
       // [searchResultIdentity]）。
-      card.groupIdentity = '$nameKey\u0000$authorKey';
+      card.groupIdentity = _identity((name: nameKey, author: authorKey));
       _members[card] = List.unmodifiable(books);
       result.add(card);
     }
 
-    if (authored.length == 1) {
-      final only = authored.entries.first;
-      addCard(only.key, [...only.value, ...authorless]);
-    } else {
-      for (final entry in authored.entries) {
-        addCard(entry.key, entry.value);
-      }
-      if (authorless.isNotEmpty) addCard('', authorless);
+    for (final author in authored.keys) {
+      addCard(author);
     }
+    if (authorless.isNotEmpty && !_joinAuthorless) addCard('');
     cards = result;
   }
 }
@@ -251,13 +271,30 @@ class SearchModel {
   /// 寫法的搜尋裡同頁的書不同，判斷可能相反，照第一次的，不會又列又藏。
   final _judged = <SearchEntryId>{};
   final _hidden = <SearchBook>[];
+
+  /// 這次搜尋收到的書還在這裡，接著搜時能照用（[searchSources]）。
+  bool get holdsResults => _judged.isNotEmpty;
   List<SearchBook> get hidden => List.unmodifiable(_hidden);
   String _query = '';
+
+  /// 這張卡現在包含的逐源結果，已經去重並排除隱藏的書，不必重排整份清單。
+  Iterable<SearchBook> sourcesFor(SearchCardKey card) =>
+      _groups._byName[card.name]?.sourcesFor(card.author) ?? const [];
+
+  Iterable<SearchBook> cacheSourcesFor(SearchCardKey card) sync* {
+    for (final book in sourcesFor(card)) {
+      if (BookListEntry.missing(book)) {
+        yield* _rawIndex.linksFor(book);
+      } else {
+        yield book;
+      }
+    }
+  }
 
   /// 書籍詳情回報時，可能已換代表、補上作者或拆成幾張卡。只在同書名、
   /// 同類別裡找，已經隱藏的那筆不會在任何一張卡裡。
   SearchBook? cardOf(SearchBook original) {
-    final group = _groups._byName[_nameKeyOf(original)];
+    final group = _groups._byName[searchCardKey(original).name];
     if (group == null) return null;
     final id = searchEntryId(original);
     for (final card in group.cards) {
@@ -285,6 +322,10 @@ class SearchModel {
   List<SearchBook> _searchBooks = [];
   CancelToken? _cancelToken;
 
+  /// 還沒回來的請求，每個書源的每種寫法各一個：整次停下時一起取消，回來了就
+  /// 拿掉。
+  final Set<CancelToken> _requests = {};
+
   /// 每次搜尋或取消都遞增；工作完成時代號已過期，就丟掉結果、不更新進度、
   /// 不回呼，舊搜尋晚到的結果不會混進新搜尋。
   int _generation = 0;
@@ -298,17 +339,11 @@ class SearchModel {
   /// 暫停中時不為 null，[resume] 時完成。
   Completer<void>? _resumed;
 
-  /// [persist] 是 false 時搜到的書不存進搜尋快取：快取給從搜尋頁進詳情後換源、
-  /// 換封面先列剛搜到的來源；AI 找書一次搜好幾十次全部書源，存了用不到、
-  /// 還在主執行緒寫幾萬列。
   SearchModel({
     required this.callback,
     SearchBookLoader? loader,
-    this.persist = true,
     this.onResponseWrite,
   }) : _searchSource = loader ?? BookSourceService().searchBooks;
-
-  final bool persist;
 
   /// 讓關閉資料庫的呼叫端能等寫入完成，不拖延搜尋結果。
   final void Function(Future<void> write)? onResponseWrite;
@@ -366,11 +401,14 @@ class SearchModel {
   ///
   /// [pages] 是各書源（網址）這次搜第幾頁，沒列的搜第 1 頁（接著搜下一頁，
   /// 同 Legado `SearchModel.searchPage`）。
+  ///
+  /// [initialResults] 是 null 時接著同一次搜尋往下搜：分好組的結果還在這裡
+  /// （[holdsResults]），照用，不把上萬筆拆掉重新合併一次。
   Future<void> searchSources({
     required String key,
     required List<BookSource> sources,
     required bool precisionSearch,
-    List<SearchBook> initialResults = const [],
+    List<SearchBook>? initialResults = const [],
     Map<String, int> pages = const {},
   }) async {
     cancelSearch();
@@ -388,8 +426,12 @@ class SearchModel {
     }
     final cancelToken = CancelToken();
     _cancelToken = cancelToken;
-    clearNormalizedSearchText();
-    regroup(_expandInitialResults(initialResults), key, precisionSearch);
+    if (initialResults == null) {
+      _query = key;
+    } else {
+      clearNormalizedSearchText();
+      regroup(_expandInitialResults(initialResults), key, precisionSearch);
+    }
     _failedCount = 0;
     _completedCount = 0;
     _waitingSources.clear();
@@ -397,7 +439,7 @@ class SearchModel {
     callback.onSearchStart();
     // 先放進去的結果（重試、接著搜暫停的）先給頁面：剩下的書源都沒回書時
     // 也看得到。
-    if (initialResults.isNotEmpty) {
+    if (initialResults != null && initialResults.isNotEmpty) {
       callback.onSearchSuccess(List.from(_searchBooks));
     }
 
@@ -433,7 +475,6 @@ class SearchModel {
             pages[source.bookSourceUrl] ?? 1,
             precisionSearch,
             generation,
-            cancelToken,
             respondTimes,
           );
         }),
@@ -447,19 +488,23 @@ class SearchModel {
     }
     final write = getIt<BookSourceDao>().updateRespondTimes(respondTimes);
     onResponseWrite?.call(write);
-    unawaited(write);
+    unawaited(
+      write.catchError((Object error) {
+        AppLog.w('書源回應時間沒存下來: ${loggableError(error)}');
+      }),
+    );
   }
 
   /// 上次搜尋回得快的書源先送，結果早點出現；還沒量過的照使用者排的
-  /// 書源順序排在後面。
+  /// 書源順序排在後面。一樣快的維持 [sources] 的先後（書源管理的順序）。
   static List<BookSource> _fastestFirst(List<BookSource> sources) {
     // 0 是舊版書源校驗留下的值，180000 是預設值，兩者都代表沒量過。
     int speed(BookSource source) =>
         source.respondTime <= 0 ? _unmeasuredRespondTime : source.respondTime;
-    return [...sources]..sort((a, b) {
-      final bySpeed = speed(a).compareTo(speed(b));
-      return bySpeed != 0 ? bySpeed : a.customOrder.compareTo(b.customOrder);
-    });
+    // List.sort 不保證一樣快的維持原本的先後。
+    final ordered = [...sources];
+    mergeSort(ordered, compare: (a, b) => speed(a).compareTo(speed(b)));
+    return ordered;
   }
 
   static const _unmeasuredRespondTime = 180000;
@@ -477,7 +522,6 @@ class SearchModel {
     int page,
     bool precisionSearch,
     int generation,
-    CancelToken cancelToken,
     Map<String, int> respondTimes,
   ) async {
     bool stale() => generation != _generation;
@@ -488,7 +532,7 @@ class SearchModel {
 
     try {
       final stopwatch = Stopwatch()..start();
-      final books = await _searchKeyVariants(source, key, page, cancelToken);
+      final books = await _searchKeyVariants(source, key, page);
       final elapsed = stopwatch.elapsedMilliseconds;
       respondTimes[source.bookSourceUrl] = _smoothedRespondTime(
         source.respondTime,
@@ -506,25 +550,15 @@ class SearchModel {
           ? books.where((b) => matchesPrecisionSearch(b, key)).toList()
           : books;
 
-      if (filteredBooks.isNotEmpty && persist) {
-        // 持久化到搜尋快取
-        final choices = HiddenBooks.current;
-        final visible = filteredBooks
-            .where((b) => !choices.hides(b, query: key))
-            .toList();
-        if (visible.isNotEmpty) {
-          await getIt<SearchBookDao>().insertList(visible);
-        }
-        if (stale()) return;
-      }
-      onSourceSearched?.call(source, filteredBooks);
-      onSourcePage?.call(source, books);
       if (filteredBooks.isNotEmpty) {
         // 合併結果：書源常常幾個一起回來，合併與通知頁面集中在一段時間內
         // 做一次（見 [_publishDelay]）。
         _appendRawBooks(filteredBooks);
         _schedulePublish(key, precisionSearch);
       }
+      // 補存點開過的書要看這批併入後的分組，不必等畫面重排。
+      onSourceSearched?.call(source, filteredBooks);
+      onSourcePage?.call(source, books);
     } catch (e) {
       final cancelled = e is DioException && e.type == DioExceptionType.cancel;
       if (cancelled || stale()) return;
@@ -543,35 +577,51 @@ class SearchModel {
   }
 
   /// 在同一個書源同時搜關鍵字的每種寫法。有一種成功就算這個書源成功；
-  /// 全部失敗才拋出第一個錯誤，照原本的失敗流程處理。
+  /// 全部失敗才拋出第一個錯誤，照原本的失敗流程處理；有的只是逾時就取另一個，
+  /// 要登入、要驗證這類原因不被蓋掉。
+  ///
+  /// 每種寫法各自計時、各自取消：一種等到時限就停掉它的請求，不再佔著連線，
+  /// 也不連累還沒到時限的另一種。
   Future<List<SearchBook>> _searchKeyVariants(
     BookSource source,
     String key,
     int page,
-    CancelToken cancelToken,
   ) async {
     (Object, StackTrace)? firstError;
-    final found = await Future.wait([
-      for (final variant in searchKeyVariants(key))
+    const limit = Duration(seconds: sourceWaitSeconds);
+    Future<List<SearchBook>?> searchVariant(String variant) async {
+      final cancelToken = CancelToken();
+      _requests.add(cancelToken);
+      try {
         // 書源程式也只等這麼久（[RuleJsBudget.limitStage]）：這裡不等了，
         // 規則就不再佔著書源 isolate。
-        RuleJsBudget.limitStage(
-              const Duration(seconds: sourceWaitSeconds),
-              () => _searchSource(
-                source,
-                variant,
-                cancelToken: cancelToken,
-                page: page,
-              ),
-            )
-            .timeout(const Duration(seconds: sourceWaitSeconds))
-            .then<List<SearchBook>?>(
-              (books) => books,
-              onError: (Object error, StackTrace stackTrace) {
-                firstError ??= (error, stackTrace);
-                return null;
-              },
-            ),
+        return await RuleJsBudget.limitStage(
+          limit,
+          () => _searchSource(
+            source,
+            variant,
+            cancelToken: cancelToken,
+            page: page,
+          ),
+        ).timeout(
+          limit,
+          onTimeout: () {
+            cancelToken.cancel('搜尋逾時');
+            throw TimeoutException('搜尋逾時', limit);
+          },
+        );
+      } catch (error, stackTrace) {
+        if (firstError == null || firstError!.$1 is TimeoutException) {
+          firstError = (error, stackTrace);
+        }
+        return null;
+      } finally {
+        _requests.remove(cancelToken);
+      }
+    }
+
+    final found = await Future.wait([
+      for (final variant in searchKeyVariants(key)) searchVariant(variant),
     ]);
     final succeeded = found.nonNulls;
     if (succeeded.isEmpty) {
@@ -615,12 +665,27 @@ class SearchModel {
   Timer? _publishTimer;
   void Function()? _pendingPublish;
 
+  /// 有沒有人在看結果。沒有人看時（放到背景後離開、被整頁蓋住、AI 找書）收到
+  /// 的書照樣分好組，重排與通知等到有人看、搜完或停下才做一次。
+  bool get live => _live;
+  bool _live = true;
+  set live(bool value) {
+    if (_live == value) return;
+    _live = value;
+    if (value) {
+      _flushPublish();
+    } else {
+      _publishTimer?.cancel();
+      _publishTimer = null;
+    }
+  }
+
   void _schedulePublish(String searchKey, bool precision) {
     _pendingPublish = () {
       _searchBooks = _rebuild(searchKey, precision);
       callback.onSearchSuccess(List.from(_searchBooks));
     };
-    _publishTimer ??= Timer(_publishDelay, _flushPublish);
+    if (_live) _publishTimer ??= Timer(_publishDelay, _flushPublish);
   }
 
   void _flushPublish() {
@@ -737,6 +802,10 @@ class SearchModel {
     _dropPendingPublish();
     _cancelToken?.cancel('搜尋取消');
     _cancelToken = null;
+    for (final request in _requests.toList()) {
+      request.cancel('搜尋取消');
+    }
+    _requests.clear();
   }
 
   /// 暫停送出還沒開始的書源；已經送出的照常跑完，結果照常併入。搜尋頁被

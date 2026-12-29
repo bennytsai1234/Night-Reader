@@ -15,6 +15,7 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/search/search_keyword.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/storage/bookshelf_state_tracker.dart';
 import 'package:night_reader/shared/widgets/book/book_cover_widget.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -91,6 +92,22 @@ enum _Attachment {
   watching,
 }
 
+/// 搜尋頁這時畫的進度、結果與失敗：同一刻的一份，被整頁蓋住時停在那裡
+/// （[SearchProvider.pauseSearch]）。
+typedef _ShownRun = ({
+  SearchStage stage,
+  bool isSearching,
+  bool saveFailed,
+  List<SearchBook> results,
+  List<SearchBook> hidden,
+  List<String> waitingSources,
+  List<SearchFailure> failures,
+  int completed,
+  int total,
+  int failed,
+  int searchedSources,
+});
+
 /// 輸入框下方的一條建議：搜尋紀錄或書架上的書名。
 class SearchSuggestion {
   const SearchSuggestion(this.word, {required this.fromBookshelf});
@@ -152,9 +169,7 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
   List<SearchBook>? _resultsCache;
   List<SearchBook>? _hiddenCache;
   List<SearchBook> get hidden =>
-      _hiddenCache ??= _attachment == _Attachment.holding
-      ? const []
-      : _filteredResults(_run.hidden);
+      _hiddenCache ??= _filteredResults(_shownHidden);
 
   SearchBook originalOf(SearchBook card) => _run.originalOf(card);
 
@@ -182,6 +197,7 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
   Listenable get progressUpdates => _progressUpdates;
 
   void _notifySoon() {
+    if (_missWhileHeld()) return;
     _progressNotify ??= Timer(_progressNotifyDelay, () {
       _progressNotify = null;
       _progressUpdates.publish();
@@ -190,33 +206,42 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
 
   /// 這次搜尋的書源總數，失敗數到這麼多就是全部失敗；重試失敗書源時不會被
   /// 縮成重試的數量。
-  int get searchedSourceCount => _run.searchedSourceCount;
+  int get searchedSourceCount =>
+      _held?.searchedSources ?? _run.searchedSourceCount;
 
   /// 畫面上的結果：接回放到背景的那一次時，進場播完才放出來，換頁的那幾幀
   /// 不建結果卡（ADR 0018、0070）。
-  List<SearchBook> get _shownResults =>
-      _attachment == _Attachment.holding ? const [] : _run.results;
+  List<SearchBook> get _shownResults => _attachment == _Attachment.holding
+      ? const []
+      : _held?.results ?? _run.results;
+
+  /// 被隱藏的結果；還沒放出來時一樣是空的。
+  List<SearchBook> get _shownHidden => _attachment == _Attachment.holding
+      ? const []
+      : _held?.hidden ?? _run.hidden;
   _Attachment _attachment = _Attachment.none;
 
   int get unfilteredResultCount => _shownResults.length;
   int get resultCount => results.length;
   bool get hasUnfilteredResults =>
-      _shownResults.isNotEmpty ||
-      (_attachment != _Attachment.holding && _run.hidden.isNotEmpty);
-  bool get isSearching => _run.isSearching;
+      _shownResults.isNotEmpty || _shownHidden.isNotEmpty;
+  bool get isSearching => _held?.isSearching ?? _run.isSearching;
 
   /// 已經送出、還沒回來的書源名稱。
-  List<String> get waitingSources => _run.waitingSources;
-  int get completedSources => _run.completed;
+  List<String> get waitingSources =>
+      _held?.waitingSources ?? _run.waitingSources;
+  int get completedSources => _held?.completed ?? _run.completed;
   String get lastSearchKey => _run.key;
   double get progress =>
-      _run.total == 0 ? 0 : (_run.completed / _run.total).clamp(0.0, 1.0);
-  int get failedSources => _run.failed;
-  int get totalSources => _run.total;
+      totalSources == 0 ? 0 : (completedSources / totalSources).clamp(0.0, 1.0);
+  int get failedSources => _held?.failed ?? _run.failed;
+  int get totalSources => _held?.total ?? _run.total;
 
   /// 進度那一列、頁首「結束」與進度條的樣子：放到背景的那一件照它的階段，
   /// 否則照這一次搜尋在不在搜。
-  SearchStage get stage {
+  SearchStage get stage => _held?.stage ?? _currentStage;
+
+  SearchStage get _currentStage {
     final background = _background;
     if (background == null) {
       return _run.isSearching ? SearchStage.searching : SearchStage.idle;
@@ -239,7 +264,7 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
 
   /// 進度那一列的「放到背景」能不能按：別的背景工作在跑時灰掉（ADR 0070）。
   bool get canMoveToBackground =>
-      stage == SearchStage.searching &&
+      _currentStage == SearchStage.searching &&
       !_run.isLoadingMore &&
       _backgroundSearches.canMoveToBackground;
 
@@ -263,7 +288,8 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
   bool get canResumeBackground =>
       _attachment != _Attachment.holding && (_background?.canResume ?? false);
 
-  bool get backgroundSaveFailed => _background?.saveFailed ?? false;
+  bool get backgroundSaveFailed =>
+      _held?.saveFailed ?? _background?.saveFailed ?? false;
   bool get canRetryBackgroundSave => _background?.canRetrySave ?? false;
 
   Future<void> retryBackgroundSave() async => _background?.retrySave();
@@ -305,7 +331,8 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
   Set<String> get sourceFilters => Set.unmodifiable(_sourceFilters);
   String get authorFilter => _authorFilter;
   bool get onlyInBookshelf => _onlyInBookshelf;
-  List<SearchFailure> get sourceFailures => List.unmodifiable(_run.failures);
+  List<SearchFailure> get sourceFailures =>
+      List.unmodifiable(_held?.failures ?? _run.failures);
   bool get hasActiveResultFilters =>
       _sourceFilters.isNotEmpty ||
       _authorFilter.trim().isNotEmpty ||
@@ -315,10 +342,8 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
     for (final book in _shownResults) {
       labels.addAll(_sourceLabelsFor(book));
     }
-    if (_attachment != _Attachment.holding) {
-      for (final book in _run.hidden) {
-        labels.addAll(_sourceLabelsFor(book));
-      }
+    for (final book in _shownHidden) {
+      labels.addAll(_sourceLabelsFor(book));
     }
     return labels.toList()..sort();
   }
@@ -387,6 +412,7 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
     final cover = shown ?? covers.of(book);
     covers.rememberChoice(book, cover);
     _openedCards[searchEntryId(originalOf(book))] = (card: book, cover: cover);
+    _run.rememberOpened(book);
   }
 
   void _adoptDetailCover(BookCoverEvent event) {
@@ -818,6 +844,7 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
     }
     _leaveBackground();
     final ticket = _run.begin(searchKey, _conditions(scope));
+    if (_held != null) _held = _currentRun;
     _resetCovers();
     _heldOrder = null;
     clearResultFilters();
@@ -831,9 +858,13 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
     final ticket = _beginSearch(searchKey, _searchScope);
     final run = _run;
 
-    // 儲存搜尋歷史
-    await _keywordDao.saveKeyword(searchKey);
-    await loadHistory();
+    // 儲存搜尋歷史；存不進去（空間滿）只是沒有這筆紀錄，照樣搜。
+    try {
+      await _keywordDao.saveKeyword(searchKey);
+      await loadHistory();
+    } catch (error, stackTrace) {
+      AppLog.e('儲存搜尋紀錄失敗', error: loggableError(error), stackTrace: stackTrace);
+    }
 
     // 存紀錄的時候按了結束、暫停或開始了新的一次，就不開始。
     await run.start(ticket);
@@ -864,10 +895,73 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
   }
 
   /// 搜尋頁被整頁蓋住（書籍詳情、閱讀器）時暫停還沒送出的書源，回到搜尋頁
-  /// 再接著送；放到背景的不暫停。進度與結果照舊，不通知畫面。
-  void pauseSearch() => _run.pause();
+  /// 再接著送；放到背景的不暫停。進度與結果停在這一刻，不通知畫面。
+  void pauseSearch() {
+    _held ??= _currentRun;
+    _run.pause();
+    _syncViewer();
+  }
 
   void resumeSearch() => _run.resume();
+
+  /// 蓋住搜尋頁的那一頁完全移走了：這段時間的進度、結果與失敗這時才一次
+  /// 換上，不疊在返回動畫裡（ADR 0018）。
+  void showCollectedResults() {
+    if (_disposed || _held == null) return;
+    if (_attachment != _Attachment.holding) _run.addViewer(this);
+    _held = null;
+    final missed = _missedWhileHeld;
+    _missedWhileHeld = false;
+    _syncViewer();
+    if (missed) _runChanged();
+    if (_entered && _attachment == _Attachment.holding) unawaited(_reveal());
+  }
+
+  /// 搜尋頁被整頁蓋住時停著的那一份；看得到時是 null，照 [_run]。
+  _ShownRun? _held;
+
+  /// 停著的時候搜尋有變動，還沒告訴畫面。
+  bool _missedWhileHeld = false;
+
+  _ShownRun get _currentRun => (
+    stage: _currentStage,
+    isSearching: _run.isSearching,
+    saveFailed: _background?.saveFailed ?? false,
+    results: _run.results,
+    hidden: _run.hidden,
+    waitingSources: _run.waitingSources,
+    failures: List.of(_run.failures),
+    completed: _run.completed,
+    total: _run.total,
+    failed: _run.failed,
+    searchedSources: _run.searchedSourceCount,
+  );
+
+  /// 這一頁現在看不看得到結果：看得到才要每批重排（[SearchRun.addViewer]），
+  /// 放到背景的那一件也才算有人看著，做完時看不到的留著等讀者回來。
+  void _syncViewer() {
+    final visible =
+        !_disposed && _held == null && _attachment != _Attachment.holding;
+    visible ? _run.addViewer(this) : _run.removeViewer(this);
+    _watch(visible && _attachment == _Attachment.watching);
+  }
+
+  bool _watching = false;
+
+  void _watch(bool watching) {
+    final background = _background;
+    if (background == null || background.isDisposed) return;
+    // 做完、看過的照舊算看著：被蓋住就放掉的話，回來時這一件已經收掉了。
+    if (_watching == watching || (!watching && background.isFinished)) return;
+    _watching = watching;
+    if (watching) {
+      background
+        ..route = _route
+        ..attach();
+    } else {
+      background.detach();
+    }
+  }
 
   bool get isSearchPaused => _run.isPaused;
 
@@ -911,6 +1005,8 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
 
   /// 接回：結果先不放，進場播完才放（[_reveal]）。
   void _attach(BackgroundSearchRun background) {
+    // 先記成還沒放出來再聽：正在跑的那一件不在換頁途中重排（ADR 0018）。
+    _attachment = _Attachment.holding;
     _listen(_run = background.search);
     _adopt(background, attach: false);
     // 類別、範圍、精準照那一次的，不寫回偏好。
@@ -938,33 +1034,39 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
   void Function(String key)? onResumedLate;
 
   /// 讀回的結果合併成卡（進場播完才做，ADR 0018），放出結果，這一頁才算看著。
+  /// 這時被整頁蓋住就等蓋住的那一頁移走（[showCollectedResults]）。
   Future<void> _reveal() async {
+    if (_held != null) return;
     if (_run.isRestoring) await _run.mergeRestored();
     final background = _background;
-    if (_disposed || background == null || _attachment != _Attachment.holding) {
+    if (_disposed ||
+        _held != null ||
+        background == null ||
+        _attachment != _Attachment.holding) {
       return;
     }
     if (background.isDisposed) {
       _attachment = _Attachment.none;
     } else {
-      background.attach();
       _attachment = _Attachment.watching;
     }
+    _syncViewer();
     notifyListeners();
   }
 
   void _adopt(BackgroundSearchRun background, {bool attach = true}) {
     _background = background
       ..route = _route
-      ..addListener(notifyListeners);
-    if (attach) background.attach();
+      ..addListener(_backgroundChanged);
     _attachment = attach ? _Attachment.watching : _Attachment.holding;
+    _syncViewer();
   }
 
   /// 不再看著那一件：背景那件照它自己的生命週期收掉。
   void _release(BackgroundSearchRun background) {
-    background.removeListener(notifyListeners);
-    final watching = _attachment == _Attachment.watching;
+    background.removeListener(_backgroundChanged);
+    final watching = _watching;
+    _watching = false;
     _attachment = _Attachment.none;
     if (background.isDisposed) return;
     background.route = null;
@@ -987,22 +1089,35 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
     run
       ..addListener(_runChanged)
       ..progressUpdates.addListener(_notifySoon);
+    if (identical(run, _run)) _syncViewer();
   }
 
   void _unlisten(SearchRun run) {
     run
       ..removeListener(_runChanged)
-      ..progressUpdates.removeListener(_notifySoon);
+      ..progressUpdates.removeListener(_notifySoon)
+      ..removeViewer(this);
   }
 
   void _runChanged() {
+    if (_missWhileHeld()) return;
     _appendToHeldOrder();
     notifyListeners();
   }
 
+  void _backgroundChanged() {
+    if (!_missWhileHeld()) notifyListeners();
+  }
+
+  /// 停著的時候：記下有變動，等看得到再一次換上。
+  bool _missWhileHeld() {
+    if (_held == null) return false;
+    return _missedWhileHeld = true;
+  }
+
   /// 別的背景工作開始或結束：「放到背景」「繼續」跟著能不能按。
   void _slotChanged() {
-    if (stage.unfinished) notifyListeners();
+    if (stage.unfinished) _backgroundChanged();
   }
 
   // ═══════════════════════════════════════════
@@ -1131,7 +1246,11 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
     // 列出剛搜到的來源），離開搜尋頁就清掉，不在手機裡越積越多；接回的背景
     // 搜尋還沒看完時不清，之後還會回來看（ADR 0070）。
     if (background == null || background.isDone) {
-      unawaited(getIt<SearchBookDao>().clearAll());
+      unawaited(
+        getIt<SearchBookDao>().clearAll().catchError((Object error) {
+          AppLog.w('清搜尋快取失敗: ${loggableError(error)}');
+        }),
+      );
     }
     super.dispose();
   }
