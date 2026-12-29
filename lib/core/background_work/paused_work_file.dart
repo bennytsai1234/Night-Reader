@@ -48,6 +48,7 @@ class PausedWorkFile {
   Future<String?> read() async {
     try {
       final file = await _file();
+      await _serial(() => _deleteTemps(file));
       if (!await file.exists()) return null;
       return await file.readAsString();
     } catch (error) {
@@ -85,14 +86,16 @@ class PausedWorkFile {
             if (_closed) return;
             final file = await _file();
             await file.parent.create(recursive: true);
-            final temp = File('${file.path}.${identityHashCode(this)}.tmp');
-            await temp.writeAsString(text, flush: true);
-            if (_closed) {
-              await temp.delete();
-              return;
+            final temp = File('${file.path}.tmp');
+            try {
+              await temp.writeAsString(text, flush: true);
+              if (_closed) return;
+              await temp.rename(file.path);
+              _owners[name] = this;
+            } finally {
+              // 沒換上去的（寫到一半沒空間、寫的時候按了結束）不留著。
+              if (await temp.exists()) await temp.delete();
             }
-            await temp.rename(file.path);
-            _owners[name] = this;
           });
         } catch (error) {
           AppLog.w('PausedWorkFile: 存不進 $name：$error');
@@ -120,6 +123,25 @@ class PausedWorkFile {
       });
     } catch (error) {
       AppLog.w('PausedWorkFile: 刪不掉 $name：$error');
+    }
+  }
+
+  /// 寫到一半被系統收掉時留下的暫存檔，開 App 讀存檔時清掉；以前的版本每次
+  /// 用不同的名字，會越積越多。和寫入排在同一列，不會刪到正在寫的。
+  Future<void> _deleteTemps(File file) async {
+    try {
+      if (!await file.parent.exists()) return;
+      final prefix = '$name.json.';
+      await for (final entry in file.parent.list(followLinks: false)) {
+        final entryName = entry.uri.pathSegments.last;
+        if (entry is File &&
+            entryName.startsWith(prefix) &&
+            entryName.endsWith('.tmp')) {
+          await entry.delete();
+        }
+      }
+    } catch (error) {
+      AppLog.w('PausedWorkFile: 清不掉 $name 的暫存檔：$error');
     }
   }
 

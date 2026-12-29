@@ -110,6 +110,7 @@ class BookListParser {
       for (final element in elements) {
         // 建立空的 SearchBook 作為 ruleData，以便儲存解析過程中產生的變數 (@put)
         final searchBook = BookListEntry(
+          reversedList: isReverse,
           origin: source.bookSourceUrl,
           originName: source.bookSourceName,
           originOrder: source.customOrder,
@@ -155,10 +156,10 @@ class BookListParser {
           if (bookUrl.isEmpty) bookUrl = baseUrl;
           searchBook.bookUrl = bookUrl;
           // 清單抓到的書網址就是這一頁時，這一頁也是它的詳情頁（同 Legado
-          // BookList.kt:134）：留給打開書時解析，不再連網。
-          if (bookUrl == baseUrl) searchBook.infoHtml = body;
-          // `href="#"` 補成的網址也還是這一頁。
+          // BookList.kt:134）：留給打開書時解析，不再連網。`href="#"` 補成的
+          // 網址也還是這一頁，重新請求會漏掉表單送出的內容。
           searchBook.missingLink = bookUrl == baseUrl || bookUrl == '$baseUrl#';
+          if (searchBook.missingLink) searchBook.infoHtml = body;
 
           // 去重：同一個 (name, author, bookUrl) 只保留首次出現
           final dedupKey = (name, searchBook.author ?? '', bookUrl);

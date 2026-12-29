@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:dio/dio.dart';
 import 'package:night_reader/core/comic/comic_chapter_files.dart';
 
 /// 漫畫閱讀器的圖從哪裡來：第幾話依序有哪些圖、讀出一張圖（ADR 0052）。
@@ -8,17 +9,19 @@ import 'package:night_reader/core/comic/comic_chapter_files.dart';
 /// 各一種實作，閱讀器只認這個介面。
 abstract interface class ComicPageSource {
   /// 第 [chapterIndex] 話依序的每一張圖。抓不到時丟出例外：換章分隔顯示
-  /// 原因與「重試」。
-  Future<List<ComicPage>> pagesOf(int chapterIndex);
+  /// 原因與「重試」。[cancelToken] 取消時（跳到別處、離開閱讀器）不再向
+  /// 書源抓；讀手機上的檔很快，不理會它。
+  Future<List<ComicPage>> pagesOf(int chapterIndex, {CancelToken? cancelToken});
 
   /// 讀出第 [chapterIndex] 話的 [page]。讀不到時丟出例外：那一張顯示載入
   /// 失敗，其他張照常。[refresh] 是使用者按了那一張的「重試」：照書源抓的
   /// 圖不用之前抓下來暫存的那份（可能是壞的），重新抓（同 Mihon 的
-  /// `retryPage`）；下載好的與本地的圖照舊讀。
+  /// `retryPage`）；下載好的與本地的圖照舊讀。[cancelToken] 同 [pagesOf]。
   Future<Uint8List> bytesOf(
     int chapterIndex,
     ComicPage page, {
     bool refresh = false,
+    CancelToken? cancelToken,
   });
 
   /// 載入失敗時「用網頁開啟」打開的網址；本地的圖沒有網址，是 null。
@@ -56,7 +59,10 @@ class ComicChapterFilesSource implements ComicPageSource {
   }
 
   @override
-  Future<List<ComicPage>> pagesOf(int chapterIndex) async {
+  Future<List<ComicPage>> pagesOf(
+    int chapterIndex, {
+    CancelToken? cancelToken,
+  }) async {
     // 列清單是開書、換話、「重試」時，照目前的檔重新打開。
     _opened.remove(chapterIndex)?.ignore();
     return (await _open(chapterIndex)).pages;
@@ -67,6 +73,7 @@ class ComicChapterFilesSource implements ComicPageSource {
     int chapterIndex,
     ComicPage page, {
     bool refresh = false,
+    CancelToken? cancelToken,
   }) async {
     final bytes = await (await _open(chapterIndex)).read(page.name);
     if (bytes == null) throw StateError('這張圖不見了：${page.name}');

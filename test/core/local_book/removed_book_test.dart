@@ -24,6 +24,7 @@ import 'package:path_provider_platform_interface/path_provider_platform_interfac
 import '../../support/held_discard.dart';
 import '../../support/chapters_read_once.dart';
 import '../../support/path_providers.dart';
+import '../../support/picture_bytes.dart';
 
 /// 照指紋找到書之後做 [onFound]。
 class _BooksFoundOnce extends BookDao {
@@ -66,7 +67,7 @@ class _SlowFile extends Fake implements File {
   @override
   Future<Uint8List> readAsBytes() async {
     await onRead();
-    return Uint8List.fromList([4, 5, 6]);
+    return solidPng(3, 3);
   }
 }
 
@@ -756,7 +757,10 @@ void main() {
       expect(await (await assetsOf(lost)).exists(), isFalse);
       // 照新位置再存一次就存得進去。
       final again = await storeCover(moved, () async {});
-      expect(await File(again.customCoverLocalPath!).readAsBytes(), [4, 5, 6]);
+      expect(
+        await File(again.customCoverLocalPath!).readAsBytes(),
+        await solidPng(3, 3),
+      );
     });
 
     test('本地書換到新檔案，原本還沒有資料夾', () async {

@@ -71,6 +71,12 @@ void main() {
     addTearDown(work.dispose);
   });
 
+  /// 假時鐘的測試裡重建一份：[setUp] 建的那份排的工作不跟著 `pump` 走。
+  void useFakeClock() {
+    work = BackgroundWork(platform: platform);
+    addTearDown(work.dispose);
+  }
+
   test('one job at a time: a second one is refused until the first ends', () {
     final first = _Job();
     final second = _Job();
@@ -85,10 +91,13 @@ void main() {
     expect(work.begin(second, _start), isTrue);
   });
 
-  test('the notification is updated only when what it shows changes', () async {
+  testWidgets('the notification is updated only when what it shows changes', (
+    tester,
+  ) async {
+    useFakeClock();
     final job = _Job();
     work.begin(job, _start);
-    await _flush();
+    await tester.pump(BackgroundWork.progressInterval);
     work.update(job, _start);
     // 同一個千分位：進度條畫不出差別，不重送。
     work.update(
@@ -99,7 +108,7 @@ void main() {
         progress: 0.0001,
       ),
     );
-    await _flush();
+    await tester.pump(BackgroundWork.progressInterval);
     work.update(
       job,
       const BackgroundWorkStatus(
@@ -108,15 +117,66 @@ void main() {
         progress: 0.25,
       ),
     );
-    await _flush();
+    await tester.pump();
     work.end(job);
-    await _flush();
+    await tester.pump();
 
     expect(platform.calls, [
       'show 校驗書源｜第 0／4 個｜0',
       'show 校驗書源｜第 1／4 個｜250',
       'hide',
     ]);
+  });
+
+  testWidgets('校驗六百個書源，通知一秒最多更新一次，最後的進度不漏；按暫停馬上換字', (tester) async {
+    useFakeClock();
+    BackgroundWorkStatus checked(int done) => BackgroundWorkStatus(
+      title: '校驗書源',
+      text: '第 $done／600 個',
+      progress: done / 600,
+      pausable: true,
+    );
+    final job = _Job();
+    work.begin(job, checked(0));
+    // 一秒做完二十個，做到一半停下來等慢的書源。
+    for (var done = 1; done <= 300; done++) {
+      work.update(job, checked(done));
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await tester.pump(BackgroundWork.progressInterval);
+
+    expect(platform.calls.length, lessThanOrEqualTo(17));
+    expect(platform.calls.last, 'show 校驗書源｜第 300／600 個｜500');
+
+    work.update(job, checked(301));
+    await tester.pump();
+    work.update(job, checked(302));
+    work.update(
+      job,
+      const BackgroundWorkStatus.settling(
+        '校驗書源',
+        pausing: true,
+        progress: 302 / 600,
+      ),
+    );
+    await tester.pump();
+    expect(platform.calls.last, 'show 校驗書源｜正在暫停…｜503');
+
+    // 還在暫停就按了結束：一樣馬上換字。
+    work.update(
+      job,
+      const BackgroundWorkStatus.settling(
+        '校驗書源',
+        pausing: false,
+        progress: 302 / 600,
+      ),
+    );
+    await tester.pump();
+    expect(platform.calls.last, 'show 校驗書源｜正在結束…｜503');
+
+    work.end(job);
+    await tester.pump(BackgroundWork.progressInterval);
+    expect(platform.calls.last, 'hide');
   });
 
   test('changes made before the last one was sent go out as one', () async {

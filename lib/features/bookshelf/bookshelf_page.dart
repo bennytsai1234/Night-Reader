@@ -149,7 +149,7 @@ typedef _ShelfHeaderState = ({int shownCount});
 /// 書架主體看起來會變的狀態：書卡內容由書卡自己聽（[bookListenable]），
 /// 這裡只管畫哪幾本、用哪種版面與排序，以及骨架、錯誤與空書架的說明。
 typedef _ShelfBodyState = ({
-  List<String> shownUrls,
+  List<Object> shownIds,
   bool hasBooks,
   bool isLoading,
   bool isGridView,
@@ -259,6 +259,8 @@ class _BookshelfPageState extends State<BookshelfPage>
 
   @override
   void dispose() {
+    _dismissSortNotice();
+    _dismissSortFailure?.call();
     appRouteObserver.unsubscribe(this);
     unawaited(_hasSourcesSub?.cancel());
     _motion.dispose();
@@ -348,9 +350,10 @@ class _BookshelfPageState extends State<BookshelfPage>
                   // 書（[bookListenable]），這裡只跟著畫哪幾本與版面變。
                   child: Selector<BookshelfProvider, _ShelfBodyState>(
                     selector: (_, provider) => (
-                      shownUrls: [
-                        for (final book in provider.shownBooks) book.bookUrl,
-                      ],
+                      // 同網址換書時也要放掉舊拖動，重新綁定新書卡。
+                      shownIds: provider.shownBooks
+                          .map(provider.bookDragId)
+                          .toList(),
                       hasBooks: provider.books.isNotEmpty,
                       isLoading: provider.isLoading,
                       isGridView: provider.isGridView,
@@ -362,7 +365,7 @@ class _BookshelfPageState extends State<BookshelfPage>
                       kindFilter: provider.activeKindFilter,
                     ),
                     shouldRebuild: (before, after) =>
-                        !listEquals(before.shownUrls, after.shownUrls) ||
+                        !listEquals(before.shownIds, after.shownIds) ||
                         !listEquals(
                           before.lastShelfTitles,
                           after.lastShelfTitles,
@@ -668,7 +671,7 @@ class _BookshelfPageState extends State<BookshelfPage>
       case _GroupMenuAction.manage:
         await showShelfGroupsSheet(context, provider);
       case BookshelfSortMode mode:
-        await provider.setSortMode(mode);
+        await _selectSort(provider, mode);
       case _KindFilterChoice choice:
         provider.setKindFilter(choice.kind);
       case _ShelfMenuAction.gridView:
@@ -1193,13 +1196,13 @@ class _BookshelfPageState extends State<BookshelfPage>
           : const DragReorderLook.card(
               inset: EdgeInsets.only(bottom: AppSpacing.sm),
             ),
-      builder: (ids) => ListView.builder(
+      builder: (keys) => ListView.builder(
         padding: padding,
         itemCount: books.length,
         // 每張書卡外面的 BookshelfMotionItem 已經自成一個繪製層，清單不再
         // 多包一層：少一層要合成，開 App 建清單那一格也少建一些。
         addRepaintBoundaries: false,
-        findChildIndexCallback: DragReorder.indexFinder(ids),
+        findChildIndexCallback: DragReorder.indexFinder(keys),
         itemBuilder: (context, index) => _buildListCard(
           provider,
           books[index],
@@ -1217,20 +1220,95 @@ class _BookshelfPageState extends State<BookshelfPage>
     List<Book> books, {
     required DragReorderLook look,
     DragReorderGrid? grid,
-    required Widget Function(List<String> ids) builder,
+    required Widget Function(List<String> keys) builder,
   }) {
-    final ids = [for (final book in books) book.bookUrl];
     return DragReorder(
-      ids: ids,
+      ids: books.map(provider.bookDragId).toList(),
       holdToDrag: !_isMultiSelect,
       look: look,
       grid: grid,
       onReorder: (move) => _moveBook(provider, move),
-      child: builder(ids),
+      child: builder([for (final book in books) book.bookUrl]),
     );
   }
 
+  NoticeHandle? _sortNotice;
+  VoidCallback? _stopWatchingSort;
+
+  void _dismissSortNotice() {
+    _stopWatchingSort?.call();
+    _stopWatchingSort = null;
+    _sortNotice?.close();
+    _sortNotice = null;
+  }
+
+  int _sortSelections = 0;
+  VoidCallback? _dismissSortFailure;
+
+  Future<void> _selectSort(
+    BookshelfProvider provider,
+    BookshelfSortMode mode,
+  ) async {
+    final selection = ++_sortSelections;
+    _dismissSortFailure?.call();
+    await provider.setSortMode(mode);
+    if (!mounted ||
+        selection != _sortSelections ||
+        provider.books.isEmpty ||
+        provider.loadErrorMessage == null) {
+      return;
+    }
+    // 接手失敗之後可能還在補讀。成功就只撤回這一則，包括排隊中的提示。
+    final stop = _watchShelf(
+      provider,
+      expired: () => provider.loadErrorMessage == null,
+      dismiss: () => _dismissSortFailure?.call(),
+    );
+    if (stop == null) return;
+    final notice = AppNotice.of(context).show('排序更新失敗，請再選一次');
+    _dismissSortFailure = () {
+      _dismissSortFailure = null;
+      stop();
+      notice.close();
+    };
+  }
+
+  /// 從放手就開始聽，避免存好時已經離開。暫時打開選單仍能復原。
+  void _watchSortChange(BookshelfProvider provider) {
+    final arrangement = provider.arrangement;
+    _stopWatchingSort = _watchShelf(
+      provider,
+      expired: () =>
+          !provider.canRestoreBookOrder || provider.arrangement != arrangement,
+      dismiss: _dismissSortNotice,
+    );
+  }
+
+  /// 整頁蓋住書架時動畫停下，切到別的分頁時主頁會排除書架焦點。
+  VoidCallback? _watchShelf(
+    BookshelfProvider provider, {
+    required bool Function() expired,
+    required VoidCallback dismiss,
+  }) {
+    final page = TickerMode.getValuesNotifier(context);
+    final tab = Focus.maybeOf(context, createDependency: false);
+    bool visible() =>
+        page.value.enabled && tab?.descendantsAreFocusable != false;
+    if (!visible()) return null;
+    final changes = Listenable.merge([page, tab, provider]);
+    void check() {
+      if (!visible() || expired()) {
+        dismiss();
+      }
+    }
+
+    changes.addListener(check);
+    return () => changes.removeListener(check);
+  }
+
   Future<void> _moveBook(BookshelfProvider provider, ReorderMove move) async {
+    // 放到新位置時上一次的復原就失效，不等這次寫完才收。
+    _dismissSortNotice();
     final notices = AppNotice.of(context);
     final before = provider.arrangement;
     final becomesCustom = before.sortMode != BookshelfSortMode.custom;
@@ -1238,18 +1316,25 @@ class _BookshelfPageState extends State<BookshelfPage>
     // moveBook 在第一個 await 之前就換好清單順序；書卡已經放在定位，採用新
     // 順序，不再播換位動畫。
     final moved = provider.moveBook(move);
+    if (becomesCustom) _watchSortChange(provider);
     _motion.accept([for (final book in provider.shownBooks) book.bookUrl]);
-    if (becomesCustom) {
-      notices.show(
+    try {
+      await moved;
+      if (!mounted ||
+          !becomesCustom ||
+          _stopWatchingSort == null ||
+          !provider.canRestoreBookOrder ||
+          provider.sortMode != BookshelfSortMode.custom ||
+          provider.arrangement.moves != before.moves + 1) {
+        return;
+      }
+      _sortNotice = notices.show(
         '已改成自訂排序',
         action: (
           label: '復原',
           onPressed: () => unawaited(_restoreShelf(provider, before)),
         ),
       );
-    }
-    try {
-      await moved;
     } catch (e) {
       notices.show(failureMessage('調整順序', e));
     }
@@ -1259,6 +1344,8 @@ class _BookshelfPageState extends State<BookshelfPage>
     BookshelfProvider provider,
     ShelfArrangement before,
   ) async {
+    if (!mounted || _sortNotice == null) return;
+    _dismissSortNotice();
     final notices = AppNotice.of(context);
     try {
       await provider.restoreArrangement(before);
@@ -1314,6 +1401,8 @@ class _BookshelfPageState extends State<BookshelfPage>
     // 建一塊時（[CoverReveal.paced]）建清單那一格每一列只建佔位，跟書卡一起
     // 輪到時才建。
     return CoverRevealSlot(
+      // 同網址換書源時留著這張書卡，舊封面才畫得到新的好為止；拖動認的是
+      // [DragReorderItem.id]。
       key: ValueKey(shown.bookUrl),
       placeholder: SizedBox(
         height:
@@ -1331,7 +1420,7 @@ class _BookshelfPageState extends State<BookshelfPage>
     Widget card, {
     required bool grid,
   }) => DragReorderItem(
-    id: shown.bookUrl,
+    id: provider.bookDragId(shown),
     onHold: (rect) => _showBookMenu(
       provider,
       provider.current(shown),
@@ -1376,7 +1465,7 @@ class _BookshelfPageState extends State<BookshelfPage>
         ),
         radius: AppRadius.cardXs,
       ),
-      builder: (ids) => GridView.builder(
+      builder: (keys) => GridView.builder(
         padding: side.copyWith(top: topInset, bottom: bottomInset),
         // 每格外面的 BookshelfMotionItem 已經自成一個繪製層，不再多包一層；
         // 格狀書卡沒有要捲出畫面也留著的狀態（按壓回饋是 PressScale，不是
@@ -1390,7 +1479,7 @@ class _BookshelfPageState extends State<BookshelfPage>
           mainAxisSpacing: AppSpacing.md,
         ),
         itemCount: books.length,
-        findChildIndexCallback: DragReorder.indexFinder(ids),
+        findChildIndexCallback: DragReorder.indexFinder(keys),
         itemBuilder: (context, index) => _buildGridCard(provider, books[index]),
       ),
     );
@@ -1444,14 +1533,15 @@ class _BookshelfPageState extends State<BookshelfPage>
     final removing =
         _batchAction != null || _removingBooks.contains(book.bookUrl);
     final checking = _checkingBooks.contains(book.bookUrl);
+    final cover = UnifiedCovers.coverOf(book);
     final preview = grid
         ? BookCoverWidget(
             bookName: context.zh(book.name),
             bookUrl: book.bookUrl,
             kind: book.bookKind,
             author: book.author,
-            coverUrl: UnifiedCovers.coverOf(book),
-            origin: book.origin,
+            coverUrl: cover.url,
+            origin: cover.origin,
             width: sourceRect.width,
             height: sourceRect.height,
             borderRadius: AppRadius.cardXs,

@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:night_reader/core/ai_repair/ai_repair_secrets.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/core/network/secret_text.dart';
 import 'package:night_reader/core/source/source_debug_service.dart';
 
 class SourceDebugProvider extends ChangeNotifier {
@@ -12,6 +14,13 @@ class SourceDebugProvider extends ChangeNotifier {
 
   final List<DebugLog> _logs = [];
   List<DebugLog> get logs => List<DebugLog>.unmodifiable(_logs);
+
+  /// 複製出去的整份日誌：已知的登入值與 Cookie 遮掉，畫面上的照原樣。
+  String get shareText => hideSecrets(_logs.join('\n'), _secrets);
+
+  /// 書源存著的登入值與 Cookie、標頭裡的，和這幾輪除錯讀到或寫下的。
+  final Set<String> _secrets = {};
+  void Function()? _stopWatching;
 
   bool _isFinished = false;
   bool get isFinished => _isFinished;
@@ -27,6 +36,9 @@ class SourceDebugProvider extends ChangeNotifier {
     _logs.clear();
     _isFinished = false;
     notifyListeners();
+    _stopWatching = watchSecrets(_secrets);
+    // 這一輪沒讀到、網站卻印在網頁上的登入值也要遮，所以先收一份存著的。
+    _secrets.addAll(await aiRepairSecretsOf(source));
     await _subscription?.cancel();
     if (_isDisposed) return;
 
@@ -44,6 +56,7 @@ class SourceDebugProvider extends ChangeNotifier {
         _isFinished = true;
       }
     } finally {
+      _stopWatching?.call();
       if (!_isDisposed) {
         _isRunning = false;
         _isFinished = true;
@@ -55,6 +68,7 @@ class SourceDebugProvider extends ChangeNotifier {
   @override
   void dispose() {
     _isDisposed = true;
+    _stopWatching?.call();
     unawaited(_subscription?.cancel());
     _debugService.cancel();
     super.dispose();

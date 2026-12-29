@@ -26,14 +26,18 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
       "(status = ? AND trim(coalesce(content, ''), ?) != '')";
 
   /// 一次看很多章「已下載」時用的條件：已下載清單、缺哪幾章、章數與大小都
-  /// 照它，參數同 [_readable]。長度從標頭就讀得到，超過三千位元組的直接算有
-  /// 字，短的才讀出來看是不是空白（和標頭在同一頁，不多讀檔）。
+  /// 照它，參數只有狀態。
+  static final String _stored = "(status = ? AND ${hasText('content')})";
+
+  /// [column] 這一欄的正文有沒有字，也給要和別的表一起問的查詢用。長度從標頭
+  /// 就讀得到，超過三千位元組的直接算有字，短的才讀出來看是不是空白（和標頭在
+  /// 同一頁，不多讀檔）。
   ///
   /// 和 [_readable] 只差在三千位元組以上、整章都是空白的：抓下來、匯入與還原
   /// 都不收只有空白的，那只可能是舊版留下的，打開那一章時照樣重抓。
-  static const String _stored =
-      "(status = ? AND octet_length(content) > 0 "
-      "AND (octet_length(content) > 3000 OR trim(content, ?) != ''))";
+  static String hasText(String column) =>
+      '(octet_length($column) > 0 AND (octet_length($column) > 3000 '
+      "OR trim($column, '$_trimmedByDart') != ''))";
   static final List<Object> _readableArgs = [
     ReaderChapterContentStatus.ready.code,
     _trimmedByDart,
@@ -261,6 +265,20 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
     return row != null;
   }
 
+  /// 清單和缺章統計共用同一份查詢，正文長度與章數也沿用 [_stored]。
+  static final String _storedChapters =
+      '''
+          SELECT chapterUrl
+          FROM reader_chapter_contents
+          WHERE origin = ? AND bookUrl = ? AND $_stored
+          ''';
+
+  static List<Variable> _storedChaptersOf(String origin, String bookUrl) => [
+    Variable.withString(origin),
+    Variable.withString(bookUrl),
+    Variable(ReaderChapterContentStatus.ready.code),
+  ];
+
   /// 已下載好正文的章節網址。用網址而不是章節序號：目錄中間插入章節時
   /// 序號會位移，網址（也是 [contentKey] 的一部分）不會。空的、只有空白的不算
   /// 已下載（[_stored]），書架自動下載才會補抓。
@@ -269,19 +287,47 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
     required String bookUrl,
   }) async {
     final rows = await customSelect(
-      '''
-          SELECT chapterUrl
-          FROM reader_chapter_contents
-          WHERE origin = ? AND bookUrl = ? AND $_stored
-          ''',
-      variables: [
-        Variable.withString(origin),
-        Variable.withString(bookUrl),
-        for (final arg in _readableArgs) Variable(arg),
-      ],
+      _storedChapters,
+      variables: _storedChaptersOf(origin, bookUrl),
       readsFrom: {readerChapterContents},
     ).get();
     return rows.map((row) => row.read<String>('chapterUrl')).toSet();
+  }
+
+  /// 這本書目錄的章數、要下載的章數，與其中還沒有正文的章數。在資料庫裡數完
+  /// 只傳回一列：開 App 時書架上每本書都要問一次，不必把整份目錄讀出來。
+  ///
+  /// 要下載的條件同 `chapterIsDownloadable`，改了其中一邊，
+  /// `missing_chapter_count_test.dart` 會失敗。
+  Future<({int total, int downloadable, int missing})> countMissingChapters({
+    required String origin,
+    required String bookUrl,
+  }) async {
+    final row = await customSelect(
+      '''
+          SELECT count(*) AS total,
+            count(*) FILTER (WHERE downloadable) AS downloadable,
+            count(*) FILTER (
+              WHERE downloadable AND url NOT IN ($_storedChapters)
+            ) AS missing
+          FROM (
+            SELECT url,
+              url != '' AND NOT isVolume AND (NOT isVip OR isPay)
+                AS downloadable
+            FROM chapters WHERE bookUrl = ?
+          )
+          ''',
+      variables: [
+        ..._storedChaptersOf(origin, bookUrl),
+        Variable.withString(bookUrl),
+      ],
+      readsFrom: {readerChapterContents, attachedDatabase.chapters},
+    ).getSingle();
+    return (
+      total: row.read<int>('total'),
+      downloadable: row.read<int>('downloadable'),
+      missing: row.read<int>('missing'),
+    );
   }
 
   /// 已下載好、正文裡有插圖標記的章節網址與正文（ADR 0050）。只在還原
@@ -326,11 +372,7 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
           FROM reader_chapter_contents
           WHERE origin = ? AND bookUrl = ? AND $_stored
           ''',
-      variables: [
-        Variable.withString(origin),
-        Variable.withString(bookUrl),
-        for (final arg in _readableArgs) Variable(arg),
-      ],
+      variables: _storedChaptersOf(origin, bookUrl),
       readsFrom: {readerChapterContents},
     ).get();
     return {

@@ -7,6 +7,15 @@ final class ReaderBattery {
 
   final int percent;
   final bool charging;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ReaderBattery &&
+      other.percent == percent &&
+      other.charging == charging;
+
+  @override
+  int get hashCode => Object.hash(percent, charging);
 }
 
 /// `MainActivity` 攔下音量鍵時的通知對象，見 [ReaderDeviceChannel.volumeKeyListener]。

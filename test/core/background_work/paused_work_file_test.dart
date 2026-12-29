@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -59,4 +61,58 @@ void main() {
     await fresh.flush();
     expect(await file().read(), '新的');
   });
+
+  test('存到一半被系統收掉留下的暫存檔，下次開 App 就清掉，不會越積越多', () async {
+    // 每次被收掉都可能剛好在寫：以前的版本每次留一個不同名字的。
+    for (final left in ['job.json.111.tmp', 'job.json.222.tmp']) {
+      File('${dir.path}/$left').writeAsStringSync('寫到一半');
+    }
+    final other = File('${dir.path}/other.json.333.tmp')
+      ..writeAsStringSync('別件工作的');
+    File('${dir.path}/job.json').writeAsStringSync('第 1 輪');
+
+    expect(await file().read(), '第 1 輪');
+    expect(
+      dir.listSync().map((e) => e.uri.pathSegments.last),
+      unorderedEquals(['job.json', other.uri.pathSegments.last]),
+    );
+  });
+
+  test('空間不夠、存不進去時，寫到一半的暫存檔不留著佔空間', () async {
+    await IOOverrides.runZoned(() async {
+      final job = file()..save('第 1 輪');
+      await job.flush();
+    }, createFile: (path) => _FullDisk(path));
+    expect(dir.listSync(), isEmpty);
+  });
+}
+
+/// 寫了一半就沒有空間的檔案。
+class _FullDisk extends Fake implements File {
+  _FullDisk(this.path);
+
+  @override
+  final String path;
+
+  File get _real => Zone.root.run(() => File(path));
+
+  @override
+  Directory get parent => _real.parent;
+
+  @override
+  Future<bool> exists() => _real.exists();
+
+  @override
+  Future<FileSystemEntity> delete({bool recursive = false}) => _real.delete();
+
+  @override
+  Future<File> writeAsString(
+    String contents, {
+    FileMode mode = FileMode.write,
+    Encoding encoding = utf8,
+    bool flush = false,
+  }) async {
+    await _real.writeAsString(contents.substring(0, 1));
+    throw FileSystemException('No space left on device', path);
+  }
 }

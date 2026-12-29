@@ -100,8 +100,7 @@ class AppAiFindLibrary implements AiFindLibrary, AiFindScopeGuard {
             },
       callback: collector,
       loader: _askIfStillAllowed(kind, sent, skipped),
-      persist: false,
-    );
+    )..live = false;
     cancelToken.whenCancel.then((_) => model.cancelSearch()).ignore();
     final searching = model.search(
       key: keyword,

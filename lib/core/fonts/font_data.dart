@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
+import 'xxh64.dart';
+
 /// 手機字型與選檔器共用的 OpenType 資料。字型集合的表格位置是相對於
 /// 整個檔案。只交換集合目錄的兩個位置，讓載入器讀到選定的那套。
 class FontData {
@@ -11,24 +13,39 @@ class FontData {
 
   final Uint8List bytes;
   final List<String> faces;
+
+  /// 內容的指紋：匯入的字型是 SHA-256（字型的識別碼，備份與同步也用它），
+  /// 手機字型是較快的 [xxh64]，只在這台手機分辨換了沒有。
   final String digest;
 
   // 字型要整份交給排版引擎。讀之前先擋下過大的檔案，也容得下中日韓集合。
   static const maxBytes = 64 * 1024 * 1024;
 
-  static Future<FontData> read(File file, {int index = 0}) => Isolate.run(() {
+  static Future<FontData> read(
+    File file, {
+    int index = 0,
+    bool ofPhone = false,
+  }) => Isolate.run(() {
     final input = file.openSync();
     try {
       final length = input.lengthSync();
       if (length > maxBytes) throw const FormatException('字型檔超過 64 MB');
-      return FontData.parse(input.readSync(length), index: index);
+      return FontData.parse(
+        input.readSync(length),
+        index: index,
+        ofPhone: ofPhone,
+      );
     } finally {
       input.closeSync();
     }
   });
 
   // 引擎遇到無法辨識的檔案不一定會報錯；先核對目錄、必要的表格和長度。
-  factory FontData.parse(Uint8List bytes, {int index = 0}) {
+  factory FontData.parse(
+    Uint8List bytes, {
+    int index = 0,
+    bool ofPhone = false,
+  }) {
     const invalid = FormatException('字型檔不完整或格式不支援');
     if (bytes.length < 12 || bytes.length > maxBytes) throw invalid;
     final data = ByteData.sublistView(bytes);
@@ -83,7 +100,11 @@ class FontData {
     }
     // 和讀檔在同一個背景工作完成，開 App 不必把整個字型再搬一次。
     if (index != 0) selectFace(bytes, index);
-    return FontData._(bytes, names, sha256.convert(bytes).toString());
+    return FontData._(
+      bytes,
+      names,
+      ofPhone ? xxh64(bytes) : sha256.convert(bytes).toString(),
+    );
   }
 
   /// 全名（name ID 4），優先繁中，其次英文。讀不到名字仍可按序號選。

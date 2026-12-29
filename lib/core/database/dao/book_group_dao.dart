@@ -90,13 +90,10 @@ class BookGroupDao extends DatabaseAccessor<AppDatabase>
     });
   }
 
-  Future<void> updateOrder(List<BookGroup> groups) {
-    return transaction(() async {
-      for (var i = 0; i < groups.length; i++) {
-        await (update(bookGroups)
-              ..where((t) => t.groupId.equals(groups[i].groupId)))
-            .write(BookGroupsCompanion(order: Value(i)));
-      }
-    });
+  /// 呼叫端已在交易內讀取分組，照這次移動後的位置只寫變動的序號。
+  Future<void> updateOrder(List<BookGroup> groups) async {
+    for (final (index, group) in groups.indexed) {
+      if (group.order != index) await setOrder(group.groupId, index);
+    }
   }
 }

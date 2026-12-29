@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
+import 'package:night_reader/core/ai_repair/ai_service_wait.dart';
 import 'package:night_reader/core/ai_repair/ai_task_preference.dart';
 import 'package:night_reader/core/ai_shelf_ads/ai_shelf_ads_prompt.dart';
 import 'package:night_reader/core/ai_shelf_ads/ai_shelf_ads_session.dart';
@@ -574,7 +575,9 @@ class _AiShelfAdsPageState extends State<AiShelfAdsPage> {
           GroupedRow(
             leading: aiInfoIcon(context, Icons.pause_circle_rounded),
             title: '已暫停',
-            subtitle: session.interrupted ? 'AI 服務中斷，請稍後繼續或檢查服務設定' : null,
+            subtitle: session.interrupted
+                ? aiInterruptedText(session.retryAt)
+                : null,
             maxSubtitleLines: 3,
             showChevron: false,
           ),

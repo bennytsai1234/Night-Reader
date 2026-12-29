@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
-import 'dart:io' show IOException;
+import 'dart:io' show HttpDate, HttpException, IOException;
 
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
 import 'package:uuid/uuid.dart';
 
 import '../network/secret_text.dart';
@@ -323,28 +323,40 @@ final class AiReply {
   final bool dropsThinking;
 }
 
-/// 迴圈送來的這一輪對話。原生服務拒收思考時，在重送前通知這一輪的存檔端。
+/// 迴圈（`runAgent`）送來的這一輪對話。迴圈一輪只補送一次，思考對不上時也由
+/// 它記住再補送，[AiChatClient] 不自己重送。
 final class AiAgentMessages extends UnmodifiableListView<AiMessage> {
-  AiAgentMessages(super.source, this.onThinkingMismatch);
-
-  final void Function(AiServiceException error) onThinkingMismatch;
+  AiAgentMessages(super.source);
 }
 
 /// AI 服務回了錯，或回的東西讀不懂；[message] 給使用者看。[retryable] 是
-/// 一時的狀況（連線中斷、HTTP 408／429／5xx），整件重跑可能就好。[usage]
-/// 是出錯前服務回報的用量，沒回報過時是照字數的估計（[_StreamReader.estimate]）。
+/// 一時的狀況（連線中斷、HTTP 408／429／5xx，不含額度用完），再送一次可能
+/// 就好。[usage] 是出錯前服務回報的用量，沒回報過時是照字數的估計
+/// （[_StreamReader.estimate]），[estimated] 是 true。
 class AiServiceException implements Exception {
   const AiServiceException(
     this.message, {
     this.retryable = false,
     this.usage,
     this.estimated = true,
+    this.retryAfter,
   });
 
   final String message;
   final bool retryable;
   final AiUsage? usage;
   final bool estimated;
+
+  /// 服務說多久之後再送（`Retry-After`）；沒說是 null。
+  final Duration? retryAfter;
+
+  /// 同一段對話等多久再補送一次；null 是不補送。服務說的照它，要等太久的
+  /// 不自動等。
+  Duration? get resendWait {
+    if (!retryable) return null;
+    final wait = retryAfter ?? AiAgentKnobs.resendDelay;
+    return wait > AiAgentKnobs.resendWaitLimit ? null : wait;
+  }
 
   @override
   String toString() => message;
@@ -369,10 +381,22 @@ final class AiCallCancelled extends DioException {
 }
 
 /// 卡住：[AiCallLimits.stall] 沒有任何資料，或到了總時限還沒有任何輸出。
-/// 多半是服務端的事，同一段對話原封不動重送。
+/// 多半是服務端的事，同一段對話原封不動重送；已經等夠久了，馬上送。
 class AiStalled extends AiServiceException {
   const AiStalled(super.message, {super.usage, super.estimated})
     : super(retryable: true);
+
+  @override
+  Duration get resendWait => Duration.zero;
+}
+
+/// 服務要求等很久（超過 [AiAgentKnobs.resendWaitLimit]），還沒到就不送：這次
+/// 沒有問 AI。
+class AiServiceHeld extends AiServiceException {
+  const AiServiceHeld(super.message) : super(retryable: true, estimated: false);
+
+  @override
+  Duration? get resendWait => null;
 }
 
 /// 失控：碰到單次輸出上限、超過總時限還在輸出，或連續好幾句都是前面出現
@@ -387,13 +411,20 @@ class AiRunaway extends AiServiceException {
   }) : super(retryable: true);
 
   final String tail;
+
+  @override
+  Duration? get resendWait => null;
 }
 
 /// Claude 拒收對話裡的思考：思考的簽章認它前面的每一個字，前面改過
-/// （接著做時換了偏好、遮掉後來才認出的秘密）就對不上。
-class _ThinkingMismatch extends AiServiceException {
-  const _ThinkingMismatch(super.message, {super.usage})
+/// （接著做時換了偏好、遮掉後來才認出的秘密）就對不上。同一段對話馬上重送
+/// 時，[AiChatClient] 會請它丟掉對不上的思考。
+class AiThinkingMismatch extends AiServiceException {
+  const AiThinkingMismatch(super.message, {super.usage})
     : super(estimated: false);
+
+  @override
+  Duration get resendWait => Duration.zero;
 }
 
 /// 送給服務的格式：OpenAI 相容的 `chat/completions`、OpenAI 官方的
@@ -546,24 +577,25 @@ class AiChatClient {
   /// `max_completion_tokens`，送錯會被拒）：輸出上限在這裡數收到的字。
   /// Claude 規定要送 `max_tokens`，只對它送（[anthropicMaxTokens]）。
   ///
-  /// Claude 說對話裡的思考對不上時，請它丟掉對不上的，重送一次；這段對話
-  /// 之後都這樣送（[AiMessage.dropsThinking]）。其他的錯不重送。
+  /// 一時的錯這裡不重送，由迴圈補送一次（[AiServiceException.resendWait]）。
+  /// Claude 說對話裡的思考對不上（[AiThinkingMismatch]）時，請它丟掉對不上的
+  /// 再送一次，這段對話之後都這樣送（[AiMessage.dropsThinking]）；迴圈送來的
+  /// （[AiAgentMessages]）由迴圈送這一次。
   Future<AiReply> complete(
     List<AiMessage> messages, {
     List<AiTool> tools = const [],
     CancelToken? cancelToken,
     AiCallLimits? limits,
   }) async {
-    Future<AiReply> send() => _send(messages, tools, cancelToken, limits);
     _dropsThinking =
         _dropsThinking || messages.any((message) => message.dropsThinking);
-    if (_dropsThinking) return send();
+    if (_dropsThinking) return _send(messages, tools, cancelToken, limits);
     try {
-      return await send();
-    } on _ThinkingMismatch catch (error) {
+      return await _send(messages, tools, cancelToken, limits);
+    } on AiThinkingMismatch {
       _dropsThinking = true;
-      if (messages is AiAgentMessages) messages.onThinkingMismatch(error);
-      return send();
+      if (messages is AiAgentMessages) rethrow;
+      return _send(messages, tools, cancelToken, limits);
     }
   }
 
@@ -727,19 +759,28 @@ class AiChatClient {
       if (cancelToken?.cancelError case final cancelled?) throw cancelled;
       final canRetry = disconnect != DioExceptionType.badCertificate;
       if (badStatus) {
-        final failure = _failure(status, data, service.apiKey);
+        var failure = _failure(status, data, service.apiKey);
         if (disconnect == null && wire == AiWire.messages && status == 400) {
           // 官方說這個錯只能認這句話，其他的字會改。
           if (data case {'error': {'message': final String message}}
               when message.contains(
                 'The block is bound to a different conversation',
               )) {
-            throw _ThinkingMismatch(failure, usage: reader.usage);
+            throw AiThinkingMismatch(failure, usage: reader.usage);
           }
+        }
+        final retryable = canRetry && _retryable(data, status: status);
+        final retryAfter = retryable
+            ? _retryAfter(response.headers['retry-after']?.firstOrNull)
+            : null;
+        if (retryAfter != null && retryAfter > AiAgentKnobs.resendWaitLimit) {
+          failure =
+              '$failure（服務要求約 ${(retryAfter.inSeconds / 60).ceil()} 分鐘後再試）';
         }
         throw AiServiceException(
           failure,
-          retryable: canRetry && _retryable(data, status: status),
+          retryable: retryable,
+          retryAfter: retryAfter,
           usage: reader.usage,
           estimated: false,
         );
@@ -860,12 +901,16 @@ class AiChatClient {
   /// 接受官方「拒答時改用備援模型」（`fallbacks: "default"`）的模型。其他
   /// 模型送了會被拒，不送；拒答時照 [_StreamReader.problem] 回報。
   static const Set<String> anthropicFallbackModels = {
+    'claude-fable-5',
     'claude-fable-5-1',
     'claude-fable-5-2',
+    'claude-mythos-5-1',
     'claude-mythos-5-2',
     'claude-opus-5',
     'claude-opus-5-5',
+    'claude-opus-5-6',
     'claude-sonnet-5-5',
+    'claude-sonnet-5-6',
   };
 
   List<String> get _anthropicBetas => [
@@ -885,7 +930,16 @@ class AiChatClient {
     return {
       'model': service.model,
       'max_tokens': anthropicMaxTokens,
-      if (system.isNotEmpty) 'system': system,
+      // 提示與工具清單每件都一樣，另外標一個快取點：整段對話的那一個只在
+      // 同一串對話裡找得到。
+      if (system.isNotEmpty)
+        'system': [
+          {
+            'type': 'text',
+            'text': system,
+            'cache_control': const {'type': 'ephemeral'},
+          },
+        ],
       'messages': turns,
       if (tools.isNotEmpty)
         'tools': [
@@ -1078,6 +1132,23 @@ class AiChatClient {
     );
   }
 
+  /// `Retry-After`：幾秒之後，或一個時刻（過了就是現在）。讀不懂當沒說。
+  static Duration? _retryAfter(String? header) {
+    final text = header?.trim() ?? '';
+    if (RegExp(r'^\d+$').hasMatch(text)) {
+      const most = 365 * 24 * 60 * 60;
+      return Duration(seconds: int.tryParse(text)?.clamp(0, most) ?? most);
+    }
+    try {
+      final left = HttpDate.parse(text).difference(DateTime.now());
+      return left.isNegative ? Duration.zero : left;
+    } on HttpException {
+      return null;
+    } on FormatException {
+      return null;
+    }
+  }
+
   /// 服務的錯誤訊息有時把收到的金鑰原樣回顯（「Incorrect API key provided:
   /// sk-…」）：錯誤離開這裡之前換掉，畫面、紀錄與結果都看不到。
   static String _withoutKey(String text, String key) {
@@ -1199,13 +1270,23 @@ abstract final class AiAgentKnobs {
   /// 等一次跑得通再談。
   static const int attempts = 1;
 
+  /// 一輪問到一時的錯（卡住、斷線、太頻繁、服務忙）時補送一次，還是不行才
+  /// 停。服務沒說多久再送時等 [resendDelay]；說要等超過 [resendWaitLimit]
+  /// 的不自動等，交給使用者決定何時繼續。
+  static Duration get resendDelay => debugResendDelay ?? _resendDelay;
+  static const Duration _resendDelay = Duration(seconds: 3);
+  static const Duration resendWaitLimit = Duration(seconds: 60);
+
+  /// 測試不真的等。
+  @visibleForTesting
+  static Duration? debugResendDelay;
+
   /// 判未收斂的門檻（技能的預設）：連續幾輪沒有呼叫工具、連續幾次工具呼叫讀不懂、
-  /// 同樣的指令與參數第幾次、交出連續被退幾次、連續卡住幾次就整件重跑。
+  /// 同樣的指令與參數第幾次、交出連續被退幾次就整件重跑。
   static const int noCommandLimit = 3;
   static const int badCommandLimit = 3;
   static const int sameCallLimit = 4;
   static const int rejectionLimit = 5;
-  static const int stallLimit = 2;
 
   /// 寫進紀錄開頭的一行。
   static String get summary =>
@@ -1214,7 +1295,7 @@ abstract final class AiAgentKnobs {
       '每件最多 $maxRounds 輪、剩 $warnRoundsLeft 輪起提醒、含第一次跑 $attempts 次、'
       '未收斂：沒有呼叫工具連續 $noCommandLimit 輪、呼叫讀不懂連續 $badCommandLimit 次、'
       '同樣參數第 $sameCallLimit 次、交出連續被退 $rejectionLimit 次、'
-      '卡住連續 $stallLimit 次重跑、思考原樣放回對話';
+      '一時的錯每輪補送一次、思考原樣放回對話';
 }
 
 /// 接收中的一個工具呼叫：編號與名稱用換的（服務每段都重送時不會接成

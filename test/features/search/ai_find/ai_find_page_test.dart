@@ -181,6 +181,8 @@ Future<void> settle(WidgetTester tester, bool Function() done) async {
 }
 
 void main() {
+  setUp(() => AiAgentKnobs.debugResendDelay = Duration.zero);
+  tearDown(() => AiAgentKnobs.debugResendDelay = null);
   late Directory logs;
 
   setUp(() {
@@ -237,6 +239,67 @@ void main() {
     await tester.pumpAndSettle();
     expect(settings.getString(AiTaskPreference.find.key), isNull);
     expect(find.text('偏好已完結'), findsNothing);
+  });
+
+  testWidgets('服務要求等很久：暫停的那一列寫出幾點可以再試，不顯示服務的原話', (tester) async {
+    final file = _MemoryFile();
+    final log = logOf('穿越');
+    late AiFindRun run;
+    var asked = 0;
+    await show(
+      tester,
+      AiFindPage(
+        prefs: await prefs(),
+        startRun:
+            ({
+              required description,
+              required depth,
+              required count,
+              required avoid,
+              required preference,
+              required service,
+              required scope,
+            }) => run = AiFindRun(
+              AiFindSession(
+                description: description,
+                depth: depth,
+                serviceLabel: 'ai.example · m',
+                library: _Library(),
+                log: log,
+                ask: (_, _) async {
+                  if (asked++ == 0) return _call('search', {'keyword': '穿越'});
+                  throw const AiServiceException(
+                    '合成帳戶說明',
+                    retryable: true,
+                    retryAfter: Duration(hours: 1),
+                  );
+                },
+              ),
+              save: (_) async {},
+              progress: file,
+              work: BackgroundWork(platform: _Platform()),
+              reopen: (progress, log) async => AiFindSession.restore(
+                progress,
+                library: _Library(),
+                log: log,
+                ask: (_, _) async => throw StateError('不該再問'),
+              ),
+            ),
+      ),
+    );
+    await tester.enterText(find.byType(TextField), '穿越');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('開始找書'));
+    await tester.pump();
+    await settle(tester, () => run.canResume);
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('後再試，到時再繼續，或先換別的服務'), findsOneWidget);
+    expect(find.textContaining('合成帳戶說明'), findsNothing);
+    expect(file.text, isNot(contains('合成帳戶說明')));
+    expect(asked, 2, reason: '要等很久的不自動補送');
+    await tester.tap(find.text('結束'));
+    await settle(tester, () => run.isFinished);
   });
 
   testWidgets('服務中斷繼續，交件後可補條件；換服務取消不送，確認才接著找，原報告保留', (tester) async {
@@ -323,7 +386,9 @@ void main() {
     await settle(tester, () => run.isFinished);
     await tester.pumpAndSettle();
     expect(run.session.conversationId, tag);
+    // 斷線時同一輪補送一次，按「繼續」又問一次，三次問的都一樣。
     expect(sent[2].last.content, sent[1].last.content);
+    expect(sent[3].last.content, sent[1].last.content);
     expect(file.closed, isTrue);
     expect(saved.single.description, '穿越');
     expect(find.text('第一份推薦'), findsOneWidget);
@@ -341,7 +406,7 @@ void main() {
     await askAgain();
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
-    expect(sent, hasLength(3));
+    expect(sent, hasLength(4));
     expect(saved, hasLength(1));
     expect(find.text('第一份推薦'), findsOneWidget);
     await askAgain();
@@ -1160,7 +1225,9 @@ void main() {
       await session.start();
       await session.log.file();
       session.dispose();
-      return saves[1];
+      return saves.firstWhere(
+        (text) => ((jsonDecode(text) as Map)['loop'] as Map)['round'] == 1,
+      );
     }
 
     test('comes back paused; ending it saves it as an ended find and drops '

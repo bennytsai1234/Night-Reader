@@ -520,7 +520,8 @@ void main() {
       await running;
       await _flush();
 
-      expect(platform.calls, ['第 0／4 個｜0', '第 1／4 個｜250', '正在結束…｜250', 'hide']);
+      // 同一秒做完的第 1 個不另外送，做到哪併在按下去的那一則。
+      expect(platform.calls, ['第 0／4 個｜0', '正在結束…｜250', 'hide']);
       expect(work.isBusy, isFalse);
       expect(file.closed, isTrue);
       expect(paused.isPaused, isFalse);
@@ -567,7 +568,8 @@ void main() {
       await _flush();
 
       expect(work.isBusy, isFalse, reason: '暫停空出位置、收掉通知');
-      expect(platform.calls, ['第 0／4 個｜0', '第 1／4 個｜250', '正在暫停…｜250', 'hide']);
+      // 同一秒做完的第 1 個不另外送，做到哪併在按下去的那一則。
+      expect(platform.calls, ['第 0／4 個｜0', '正在暫停…｜250', 'hide']);
       expect(paused.plan!.remaining, ['b', 'c', 'd']);
       expect(file.closed, isFalse);
       final saved = SourceCheckPlan.decode(file.text!)!;
@@ -849,6 +851,7 @@ void main() {
       await _flush();
       run.pauseNow();
       expect(run.status.text, '正在暫停…');
+      run.batch.tokensUsed = 72; // 停下來的那一句花掉的，沒有新做完的書源。
       gate.complete();
       await run.batch.completion;
       await _flush();
@@ -860,6 +863,7 @@ void main() {
       expect(platform.calls.last, 'hide');
       final saved = jsonDecode(file.text!) as Map<String, Object?>;
       expect(saved['kind'], 'batch');
+      expect(saved['tokensUsed'], 72);
       expect(saved['urls'], ['https://s0.example', 'https://s1.example']);
       expect(runs.current, same(run), reason: '入口推回暫停的這一批');
 

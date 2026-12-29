@@ -174,6 +174,7 @@ class AiRepairSession extends ChangeNotifier {
     this._priorCheck,
     String preference = '',
     void Function(AiUsage usage)? onUsage,
+    this._gate,
     Future<Directory> Function()? logDirectory,
     AiCreateRequest? create,
     AiSiteChecker? siteCheck,
@@ -224,6 +225,9 @@ class AiRepairSession extends ChangeNotifier {
   }
 
   void Function(AiUsage usage)? _onUsage;
+
+  /// 整批修復共用的送出時間；單獨修時是 null。
+  final AiSendGate? _gate;
 
   /// 試抓成功、校驗沒過時，隔多久再校驗一次。
   final Duration recheckDelay;
@@ -289,6 +293,10 @@ class AiRepairSession extends ChangeNotifier {
 
   /// 這次修復問 AI 的統計；沒問過 AI（剪貼簿、還沒跑到）是 null。
   AgentStats? get stats => _stats;
+
+  /// AI 服務要求等很久、還沒到，所以一句都沒有送出就停下：不算試過。
+  bool get notAsked =>
+      job.outcome == AiRepairOutcome.failed && _stats?.sent == 0;
   Future<void>? _startTask;
   Completer<void>? _pasteCompletion;
   WorkPhase _phase = WorkPhase.ready;
@@ -697,7 +705,12 @@ class AiRepairSession extends ChangeNotifier {
     log.tools(
       const JsonEncoder.withIndent('  ').convert(aiToolsJson(aiRepairTools)),
     );
-    final end = await runAgent(agent, ask: _ask!, cancelToken: _cancelToken);
+    final end = await runAgent(
+      agent,
+      ask: _ask!,
+      cancelToken: _cancelToken,
+      gate: _gate,
+    );
     _stats = end.stats;
     if (_halting || job.outcome != null) {
       _logStats(end);

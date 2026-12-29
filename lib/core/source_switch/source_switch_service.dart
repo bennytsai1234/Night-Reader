@@ -10,6 +10,7 @@ import 'package:night_reader/core/database/dao/read_book_print_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/utils/app_event_bus.dart';
+import 'package:night_reader/core/engine/web_book/book_list_entry.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -71,10 +72,48 @@ bool _sameAutomaticBook(
       parsed: parsed,
     );
 
+/// 書單可能把整頁網址填在每一本書上，詳情規則也能改寫網址。
+/// 保留點選前的書名與作者，讓目錄、進行中的請求及選取列認同一筆結果。
+typedef SourceCandidateKey = ({
+  String origin,
+  String url,
+  String name,
+  String author,
+  bool missingLink,
+});
+
+SourceCandidateKey sourceCandidateKey(SearchBook hit) => (
+  origin: hit.origin,
+  url: hit.bookUrl.trim(),
+  name: hit.name,
+  author: hit.author ?? '',
+  missingLink: BookListEntry.missing(hit),
+);
+
+bool _matchesChoice(Book book, SearchBook hit) =>
+    book.origin == hit.origin &&
+    isSameBookAfterDetails(
+      book.name,
+      book.author,
+      hit.name,
+      // 書單缺作者時容許詳情補上，沒有勾校驗作者時仍要用選中的那本。
+      (hit.author ?? '').trim().isEmpty ? book.author : hit.author,
+      parsed: book.detailIdentity,
+    );
+
 /// 新書源上這本書的詳情與目錄（[loadSourceToc]）：換源清單抓來寫章數，
 /// 選它換源時交給 [SourceSwitchService.prepareSwitch]，不用再抓一次。
 class SourceToc {
-  const SourceToc(this.book, this.chapters);
+  const SourceToc(this.book, this.chapters) : _request = null;
+  const SourceToc._loaded(this.book, this.chapters, this._request);
+
+  final SourceCandidateKey? _request;
+
+  bool matches(SearchBook hit) =>
+      (_request == null
+          ? !BookListEntry.missing(hit) && book.bookUrl == hit.bookUrl
+          : _request == sourceCandidateKey(hit)) &&
+      _matchesChoice(book, hit);
 
   /// 照詳情頁補好的書。
   final Book book;
@@ -93,6 +132,7 @@ Future<SourceToc> loadSourceToc(
   required bool requireComplete,
   CancelToken? cancelToken,
 }) async {
+  final request = sourceCandidateKey(candidate);
   final book = await service.getBookInfo(
     source,
     candidate.toBook(),
@@ -107,7 +147,11 @@ Future<SourceToc> loadSourceToc(
   if (chapters.isEmpty) {
     throw SourceException('新來源沒有可用目錄', sourceUrl: candidate.origin);
   }
-  return SourceToc(book, chapters);
+  final result = SourceToc._loaded(book, chapters, request);
+  if (source.bookSourceUrl != candidate.origin || !result.matches(candidate)) {
+    throw SourceException('目錄與選取的書籍不符', sourceUrl: request.origin);
+  }
+  return result;
 }
 
 class PreparedSourceSwitch {
@@ -176,6 +220,22 @@ class _AlignedSwitch {
       sameChapterTitle(targetChapter.title, title);
 }
 
+/// 自動換源的一個候選：照 [chapterCount] 排名；[aligned] 是 null 時目錄沒留在
+/// 手上，輪到它再抓。
+class _RankedSwitch {
+  _RankedSwitch(this.hit, _AlignedSwitch this.aligned)
+    : chapterCount = aligned.chapters.length;
+
+  final SearchBook hit;
+  int chapterCount;
+  _AlignedSwitch? aligned;
+
+  void update(_AlignedSwitch fetched) {
+    aligned = fetched;
+    chapterCount = fetched.chapters.length;
+  }
+}
+
 /// 排書架自動下載（`DownloadService.keepShelfBookDownloaded`，ADR 0008）。
 typedef SourceSwitchShelfDownload = Future<void> Function(String bookUrl);
 
@@ -190,6 +250,11 @@ class SourceSwitchService {
        _sourceDao = sourceDao ?? getIt<BookSourceDao>();
 
   static const int _maxConcurrentSearches = 6;
+
+  /// 自動換源挑書源時手上最多留幾章的目錄（同換源面板的上限）：熱門書上百個
+  /// 書源都有，整份留著是幾十萬章。排在前面的留著，其他只記章數，輪到它時
+  /// 再抓一次。
+  static const int _maxKeptChapters = 30000;
 
   final BookSourceService _service;
   final BookSourceDao _sourceDao;
@@ -269,42 +334,66 @@ class SourceSwitchService {
             if (seen.add('${hit.origin}\u0000${hit.bookUrl}')) hit,
       ];
 
-      final aligned = [
-        for (final candidate in await Future.wait([
-          for (final hit in hits)
-            skipFailed(
-              hit.origin,
-              () => _align(
-                book,
-                hit,
-                targetChapterTitle: chapterTitle,
-                cancelToken: cancelToken,
-              ),
-            ),
-        ]))
-          if (candidate != null && candidate.matches(book, chapterTitle))
-            candidate,
-      ];
-      aligned.sort((a, b) {
-        final byChapters = b.chapters.length.compareTo(a.chapters.length);
-        if (byChapters != 0) return byChapters;
-        return rank[a.source.bookSourceUrl]!.compareTo(
-          rank[b.source.bookSourceUrl]!,
+      /// [hit] 對好目錄的樣子；已經不是這本書、書源不能用了、讀到的那一章
+      /// 對不上時是 null。
+      Future<_AlignedSwitch?> align(SearchBook hit) async {
+        final candidate = await _align(
+          book,
+          hit,
+          targetChapterTitle: chapterTitle,
+          cancelToken: cancelToken,
         );
+        // 初查與重抓都以同樣的書名、完整作者、類別和章名確認。
+        return autoSwitchCandidateSource(candidate.source, book.bookKind) &&
+                candidate.matches(book, chapterTitle)
+            ? candidate
+            : null;
+      }
+
+      final candidates = <_RankedSwitch>[];
+      void sort() => candidates.sort((a, b) {
+        final byChapters = b.chapterCount.compareTo(a.chapterCount);
+        if (byChapters != 0) return byChapters;
+        return rank[a.hit.origin]!.compareTo(rank[b.hit.origin]!);
       });
-      for (final candidate in aligned) {
+      await Future.wait([
+        for (final hit in hits)
+          skipFailed(hit.origin, () async {
+            final aligned = await align(hit);
+            if (aligned == null) return;
+            candidates.add(_RankedSwitch(hit, aligned));
+            sort();
+            var kept = 0;
+            for (final (i, candidate) in candidates.indexed) {
+              kept += candidate.chapterCount;
+              if (i > 0 && kept > _maxKeptChapters) candidate.aligned = null;
+            }
+          }),
+      ]);
+
+      while (candidates.isNotEmpty) {
         if (cancelToken?.isCancelled ?? false) return null;
+        final best = candidates.first;
         try {
-          final verified = await _validate(candidate, cancelToken: cancelToken);
-          // 正文、音訊或插圖規則也能改書名、作者與書源。
-          if (candidate.matches(book, chapterTitle)) return verified;
+          if (best.aligned case final aligned?) {
+            candidates.removeAt(0);
+            final verified = await _validate(aligned, cancelToken: cancelToken);
+            // 正文、音訊或插圖規則也能改書名、作者與書源。
+            if (aligned.matches(book, chapterTitle)) return verified;
+            continue;
+          }
+          // 目錄沒留著，重抓：這段時間網站可能換成別本或少了章節。照新的
+          // 章數重新排，還排最前才確認正文；留著這一份，不再抓第二次。
+          final again = await align(best.hit);
+          if (again == null) {
+            candidates.removeAt(0);
+          } else {
+            best.update(again);
+            sort();
+          }
         } catch (error, stack) {
-          _logUnexpected(
-            candidate.source.bookSourceUrl,
-            error,
-            stack,
-            cancelToken,
-          );
+          candidates.remove(best);
+          _logUnexpected(best.hit.origin, error, stack, cancelToken);
         }
       }
       return null;
@@ -408,8 +497,7 @@ class SourceSwitchService {
     return (book: book, index: index);
   }
 
-  /// 換到 [candidate]。[toc] 是換源清單已經抓好的它的詳情與目錄，給了就
-  /// 不再抓一次。
+  /// 換到 [candidate]。清單已抓好的 [toc] 與這一筆相符才沿用。
   Future<PreparedSourceSwitch> prepareSwitch(
     Book currentBook,
     SearchBook candidate, {
@@ -428,11 +516,15 @@ class SourceSwitchService {
       toc: toc,
     );
     final target = aligned.migratedBook.bookUrl;
-    return _validate(
+    final prepared = await _validate(
       aligned,
       from: from,
       to: target == to.url ? to : await books.revisionOf(target),
     );
+    if (!_matchesChoice(prepared.migratedBook, candidate)) {
+      throw SourceException('正文與選取的書籍不符', sourceUrl: candidate.origin);
+    }
+    return prepared;
   }
 
   /// 換源的前一半：新書源的詳情與目錄，進度照章名對到新目錄
@@ -454,7 +546,10 @@ class SourceSwitchService {
       chapterIndex: targetChapterIndex ?? currentBook.chapterIndex,
       durChapterTitle: targetChapterTitle ?? currentBook.durChapterTitle,
     );
-    final SourceToc(book: hydratedBook, chapters: fetched) = toc == null
+    final SourceToc(
+      book: hydratedBook,
+      chapters: fetched,
+    ) = toc == null || !toc.matches(candidate)
         ? await loadSourceToc(
             _service,
             source,

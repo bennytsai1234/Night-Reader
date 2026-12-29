@@ -423,7 +423,8 @@ class AnalyzeUrl {
   void _applyOptions(String raw) {
     final options = _decodeLooseObject(raw.trim());
     if (options == null) {
-      AppLog.w('網址選項不是 JSON，略過：$raw');
+      // 選項是要送出的表單與標頭，可能帶著登入資料：只記是哪個網址的。
+      AppLog.w('網址選項不是 JSON，略過（${raw.length} 字）：$url');
       return;
     }
     if ('${options['method'] ?? ''}'.toUpperCase() == 'POST') method = 'POST';

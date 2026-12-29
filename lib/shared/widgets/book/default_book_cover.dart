@@ -18,9 +18,11 @@ abstract final class UnifiedCovers {
     defaultEnabled,
   );
 
-  /// 這本書要畫的封面：統一封面開著、而且書在書架上時為 null，畫預設封面。
-  static String? coverOf(Book book) =>
-      enabled.value && book.isInBookshelf ? null : book.getDisplayCover();
+  /// 這本書要畫的封面與提供者。統一封面開著而且書在書架上時畫預設封面。
+  static ({String? url, String origin}) coverOf(Book book) =>
+      enabled.value && book.isInBookshelf
+      ? (url: null, origin: book.origin)
+      : book.displayCover;
 }
 
 /// 沒有封面（或封面載不到）時的預設封面：深色是夜空，淺色是白天。月亮
