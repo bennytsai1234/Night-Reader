@@ -248,6 +248,34 @@ void main() {
     expectMasked('Cookie: a="ck-1"; b=ck-2', secrets: ['ck-1', 'ck-2']);
   });
 
+  test('每種登入欄位接哪一種寫法都遮，前面有沒有別的字都一樣', () {
+    const names = [
+      'token', 'refresh_token', 'X-Auth-Token', 'password', 'passwd', 'pwd', //
+      'secret', 'session_id', 'sessionId', 'signature', 'api_key', 'apikey',
+      'credential', 'credentials', 'cookie', 'authorization', 'username',
+      'auth', 'sid', 'ticket', 'sign', 'account', 'pass', 'phone', 'telephone',
+      'mobile', 'email', 'TOKEN', 'Email', '帳號', '账号', '密碼', '密码',
+    ];
+    for (final name in names) {
+      for (final text in [
+        '$name=hidden9',
+        '檢查更新失敗 https://a.test/?q=1&$name=hidden9',
+        '{"$name":"hidden9"}',
+        "{'$name' : 'hidden9'}",
+        '{$name: hidden9}',
+        r'{\"'
+            '$name'
+            r'\":\"hidden9\"}',
+      ]) {
+        expect(
+          CrashTrail.redact(text),
+          isNot(contains('hidden9')),
+          reason: text,
+        );
+      }
+    }
+  });
+
   test('login values inside an encoded link are masked', () {
     expectMasked(
       '處理外部連結: legado://import/bookSource?src=https%3A%2F%2Fme%3Apw-1%40'
