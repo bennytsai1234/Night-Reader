@@ -35,6 +35,8 @@ class ReadTraceRecorder {
       onHide: () {
         _hidden = true;
         // 退到背景後可能不會再回來：手上的先寫進去。
+        _countReading(false);
+        unawaited(_returnPlace.flush());
         unawaited(_trace.flush());
       },
       onShow: () {

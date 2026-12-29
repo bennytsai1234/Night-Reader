@@ -8,6 +8,7 @@ import 'package:night_reader/core/database/dao/chapter_trace_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/reading/chapter_trace.dart';
+import 'package:night_reader/core/models/reading/return_place.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/source_switch/source_switch_service.dart';
@@ -109,8 +110,7 @@ void main() {
     place.readFor(const Duration(seconds: 5));
     trace.dispose();
     await trace.flush();
-    // 原處是另外寫的。
-    await pumpEventQueue();
+    await place.flush();
   }
 
   test('換源前、換的途中與換好之後聽完的句子都在新作者名下，原處也只剩一份', () async {
@@ -248,6 +248,40 @@ void main() {
     expect(row.heard.list, [(10, 16)]);
   });
 
+  for (final exists in [true, false]) {
+    test('讀原處失敗就保留跳章與閱讀時間，恢復後才依兩分鐘規則存入（已有原處 $exists）', () async {
+      if (exists) {
+        place.left(const ReaderLocation(chapterIndex: 2, charOffset: 7));
+        place.readFor(const Duration(seconds: 30));
+        await place.flush();
+      }
+      final failing = _FailingDao(db)..blockReturn = true;
+      place = ReaderReturnPlace(
+        book: old,
+        dao: failing,
+        chapterAt: (i) => chapters[i],
+        find: trace.find,
+      );
+      await place.load();
+      place.left(const ReaderLocation(chapterIndex: 4, charOffset: 19));
+      place.readFor(const Duration(seconds: 8));
+      place.left(const ReaderLocation(chapterIndex: 3, charOffset: 10));
+      place.readFor(const Duration(seconds: 12));
+      await expectLater(
+        change(commit),
+        throwsA(predicate<Object>(isSourceSwitchUnavailable)),
+      );
+      final before = await dao.returnPlaceOf(old.name, old.author);
+      expect(before?.charOffset, exists ? 7 : null);
+      expect(before?.readMillis, exists ? 30000 : null);
+      failing.blockReturn = false;
+      await change(commit);
+      final after = await dao.returnPlaceOf(next.name, next.author);
+      expect(after?.charOffset, exists ? 7 : 19);
+      expect(after?.readMillis, 12000);
+    });
+  }
+
   for (final clear in [false, true]) {
     test(clear ? '回到原處後清除失敗，換源前補清，不把已經清掉的位置搬過去' : '原處第一次沒存好，換源前補存最後一次改動', () async {
       place.left(const ReaderLocation(chapterIndex: 2, charOffset: 7));
@@ -321,6 +355,13 @@ class _FailingDao extends ChapterTraceDao {
   bool fails = false;
   int readFailures = 0;
   bool paragraphFailure = false;
+  bool blockReturn = false;
+
+  @override
+  Future<ReturnPlace?> returnPlaceOf(String name, String author) async {
+    if (blockReturn) throw const FileSystemException('讀不到原處');
+    return super.returnPlaceOf(name, author);
+  }
 
   @override
   Future<List<ChapterTrace>> getByBook(String name, String author) async {
