@@ -157,6 +157,26 @@ class _FormSite extends _Sites {
   }
 }
 
+/// 搜尋回覆附上的那一頁寫著幾個「章」，目錄就有幾章；一個都沒有就抓不到。
+class _PageSite extends _FormSite {
+  @override
+  Future<List<BookChapter>> getChapterList(
+    BookSource source,
+    Book book, {
+    int? chapterLimit,
+    int? pageConcurrency,
+    bool requireComplete = false,
+    CancelToken? cancelToken,
+  }) async {
+    final count = '章'.allMatches(book.infoHtml!).length;
+    if (count == 0) throw StateError('這一頁沒有目錄');
+    return [
+      for (var i = 0; i < count; i++)
+        BookChapter(url: '${book.bookUrl}/$i', title: '第$i章', index: i),
+    ];
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadChineseDictionary);
@@ -699,6 +719,58 @@ void main() {
         expect(sites.requests, [if (!current) (null, null), ('搜尋表單回覆', '目錄')]);
       });
     }
+
+    group('搜尋頁留著的那一頁和換源搜到的不同', () {
+      late _PageSite sites;
+      late BookDetailChangeSourceProvider picker;
+      SearchBook page(String text) => result('乙')..infoHtml = text;
+      int? chapters() => picker.chapterCountOf(picker.allResults.single);
+
+      Future<void> open({required String kept, required String fresh}) async {
+        resultsFor = (site, _) => [
+          if (site == '甲') result('甲'),
+          if (site == '乙') page(kept),
+        ];
+        await search.search('長歌');
+        sites = _PageSite()..fresh = [page(fresh)];
+        picker = BookDetailChangeSourceProvider(
+          result('甲').toBook(),
+          service: sites,
+          autoStart: false,
+        );
+        addTearDown(picker.dispose);
+        await picker.startSearch();
+      }
+
+      test('按重新搜尋就照這次的目錄，切換校驗作者也不退回舊的', () async {
+        await open(kept: '章', fresh: '章');
+        expect(chapters(), 1);
+        expect(sites.requests, hasLength(1));
+
+        sites.fresh = [page('章章')];
+        await picker.refreshSearch();
+        expect(chapters(), 2);
+        expect(sites.requests, hasLength(2));
+        await picker.startSearch();
+        expect(chapters(), 2);
+        expect(sites.requests, hasLength(2));
+      });
+
+      test('重新搜尋時書源搜不到了，不拿舊的那一頁充數', () async {
+        await open(kept: '章', fresh: '章');
+        sites.fresh = [];
+        await picker.refreshSearch();
+        expect(picker.allResults, isEmpty);
+        await picker.startSearch();
+        expect(picker.allResults, isEmpty);
+      });
+
+      test('留著的只有書單、讀不到目錄時，改用這次附上目錄的那一頁', () async {
+        await open(kept: '只有書單', fresh: '章章');
+        expect(chapters(), 2);
+        expect(sites.requests, hasLength(2));
+      });
+    });
 
     test('另一頁也找到的書，隱藏後不從舊紀錄補回換封面，放回才列出', () async {
       final other = await open();

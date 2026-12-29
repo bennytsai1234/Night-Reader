@@ -116,11 +116,15 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
     _notifySafely();
   }
 
+  /// 按過「重新搜尋」：搜尋頁當時留下的那一頁是舊的，目錄只照之後搜到的。
+  bool _refreshed = false;
+
   /// 面板右上角的「重新搜尋」：網站可能更新過，這次面板抓過的目錄也丟掉
   /// 重抓（同 Legado 換源的重新搜尋），清單先清空、抓到目錄的再列。
   Future<void> refreshSearch() {
     _tocs.clear();
     _keptChapters = 0;
+    _refreshed = true;
     // 按下當下就清空：上一輪的列不再能點，也不閃出沒有來源的樣子。
     allResults = [];
     _rebuildFilteredResults();
@@ -220,7 +224,8 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
     try {
       final cachedTasks = [
         for (final result in cachedResults)
-          if (!_tocs.containsKey(sourceCandidateKey(result)))
+          if (!_tocs.containsKey(sourceCandidateKey(result)) &&
+              !(_refreshed && _pageOf(result) != null))
             () async {
               final source = sourcesByUrl[result.origin]!;
               if (!await _loadToc(result, source, searchId, tocPool)) return;
@@ -484,7 +489,13 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
   /// 這次搜尋正在抓或抓過的目錄：同一本（快取與這次搜到的）只抓一次，
   /// 抓不到且沒有新頁面可用時不重抓；按「重新搜尋」、換分組、切換校驗作者時清掉。
   final _loadingTocs =
-      <SourceCandidateKey, ({Future<bool> ready, bool withPage})>{};
+      <SourceCandidateKey, ({Future<bool> ready, String? page})>{};
+
+  /// 搜尋回覆附上的那一頁，目錄可以直接從裡面讀；只有網址時是 null。
+  static String? _pageOf(SearchBook result) => [
+    result.infoHtml,
+    result.tocHtml,
+  ].where((page) => page != null && page.isNotEmpty).firstOrNull;
 
   /// [result] 的目錄有幾章；還沒抓到是 null。
   int? chapterCountOf(SearchBook result) =>
@@ -503,16 +514,15 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
   ) {
     final key = sourceCandidateKey(result);
     if (_tocs.containsKey(key)) return Future.value(true);
-    final withPage =
-        (result.infoHtml ?? '').isNotEmpty || (result.tocHtml ?? '').isNotEmpty;
+    final page = _pageOf(result);
     final earlier = _loadingTocs[key];
-    if (earlier != null && (earlier.withPage || !withPage)) {
+    if (earlier != null && (page == null || page == earlier.page)) {
       return earlier.ready;
     }
 
     Future<bool> load() async {
-      // 先試了僅有網址的暫存，後到的搜尋回覆才附上完整頁面。第一次
-      // 失敗才借用新資料再解析，已有目錄或同一批頁面不重抓。
+      // 先試了只有網址或較舊的那一頁，後到的搜尋回覆附上不同的頁面。前一次
+      // 失敗才用新的那頁再解析，已有目錄或同一頁不重抓。
       if (earlier != null && await earlier.ready) return true;
       return pool.withResource(() async {
         if (!_isSearchActive(searchId)) return false;
@@ -552,7 +562,7 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
     }
 
     final ready = load();
-    _loadingTocs[key] = (ready: ready, withPage: withPage);
+    _loadingTocs[key] = (ready: ready, page: page);
     return ready;
   }
 
