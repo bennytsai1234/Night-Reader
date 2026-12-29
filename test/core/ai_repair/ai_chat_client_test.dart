@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show HttpDate;
+import 'dart:io' show HttpDate, SocketException;
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -8,13 +8,23 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/ai_repair/agent_loop.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 
-/// 照 `text/event-stream` 一段一段送 [chunks] 的服務；[hangAfter] 段之後就
-/// 不再送（卡住）。
+enum _Disconnect { dio, system }
+
+/// 一段一段送 [chunks] 的服務；[hangAfter] 段之後就不再送（卡住）。
 class _Stream implements HttpClientAdapter {
-  _Stream(this.chunks, {this.hangAfter});
+  _Stream(
+    this.chunks, {
+    this.hangAfter,
+    this.disconnect,
+    this.status = 200,
+    this.contentType = 'text/event-stream',
+  });
 
   final List<String> chunks;
   final int? hangAfter;
+  final _Disconnect? disconnect;
+  final int status;
+  final String contentType;
   RequestOptions? request;
 
   @override
@@ -32,14 +42,25 @@ class _Stream implements HttpClientAdapter {
         if (controller.isClosed) return;
         controller.add(Uint8List.fromList(utf8.encode(chunk)));
       }
+      if (disconnect case final cause?) {
+        await Future<void>.delayed(Duration.zero);
+        if (controller.isClosed) return;
+        controller.addError(switch (cause) {
+          _Disconnect.dio => DioException.connectionError(
+            requestOptions: options,
+            reason: '測試斷線',
+          ),
+          _Disconnect.system => const SocketException('測試斷線'),
+        });
+      }
       await controller.close();
     }());
     unawaited(cancelFuture?.then((_) => controller.close()));
     return ResponseBody(
       controller.stream,
-      200,
+      status,
       headers: {
-        Headers.contentTypeHeader: ['text/event-stream'],
+        Headers.contentTypeHeader: [contentType],
       },
     );
   }
@@ -430,6 +451,31 @@ void main() {
     );
   });
 
+  test('整份錯誤與串流出錯都先遮掉網址編碼的金鑰，再截短', () async {
+    const key = 'FAKE+VALUE/ONLY= A';
+    for (final encoded in [
+      Uri.encodeQueryComponent(key),
+      Uri.encodeComponent(key).replaceAll('%2F', '%2f'),
+    ]) {
+      final error = {
+        'error': {'message': '${'x' * 105} $encoded'},
+      };
+      for (final service in [
+        _Service(401, error),
+        _Stream([_event(error)]),
+      ]) {
+        await expectLater(
+          _client(service, apiKey: key).complete([const AiMessage.user('hi')]),
+          throwsA(
+            isA<AiServiceException>()
+                .having((e) => e.message, '回顯', isNot(contains('FAKE')))
+                .having((e) => e.message, '已遮', contains('«已遮蔽»')),
+          ),
+        );
+      }
+    }
+  });
+
   test('errors say what to fix, with the service message', () async {
     final service = _Service(401, {
       'error': {'message': 'Incorrect API key provided'},
@@ -525,6 +571,24 @@ void main() {
       );
     });
 
+    test('服務在回覆裡回顯金鑰，失控時保留的尾段不會切出半段', () async {
+      const key = 'FAKE+VALUE/ONLY=';
+      final service = _Stream([
+        _delta(content: '${'x' * 1000}${Uri.encodeComponent(key)}${'y' * 990}'),
+      ]);
+      await expectLater(
+        _client(
+          service,
+          apiKey: key,
+        ).complete([const AiMessage.user('hi')], limits: limits),
+        throwsA(
+          isA<AiRunaway>()
+              .having((e) => e.tail, '尾段', isNot(contains('ONLY')))
+              .having((e) => e.tail, '已遮', contains('«已遮蔽»')),
+        ),
+      );
+    });
+
     test('quoting the same line now and then is not a runaway', () async {
       final service = _Stream([
         for (var i = 0; i < 8; i++) ...[
@@ -555,6 +619,35 @@ void main() {
         );
       },
     );
+
+    test('報錯的同一段也先讀用量，整份與非成功回覆都保留實報', () async {
+      const problem = {
+        'error': {'message': '測試忙碌', 'code': 'server_error'},
+        'usage': {
+          'prompt_tokens': 37,
+          'prompt_tokens_details': {'cached_tokens': 8},
+          'completion_tokens': 2,
+          'completion_tokens_details': {'reasoning_tokens': 1},
+        },
+      };
+      for (final service in [
+        _Stream([_delta(content: '先查'), _event(problem)]),
+        _Service(200, problem),
+        _Service(503, problem),
+      ]) {
+        await expectLater(
+          _client(service).complete([const AiMessage.user('hi')]),
+          throwsA(
+            isA<AiServiceException>().having((e) => e.usage, '實報', (
+              prompt: 37,
+              cached: 8,
+              completion: 2,
+              reasoning: 1,
+            )),
+          ),
+        );
+      }
+    });
 
     test('the usage a service reported before an error is kept', () async {
       await expectLater(
@@ -695,8 +788,8 @@ void main() {
         ({'message': 'x', 'code': 502}, true),
         ({'message': 'x', 'code': 'server_error'}, true),
         ({'message': 'x', 'type': 'rate_limit_error'}, true),
-        ({'message': 'x'}, true),
-        ('x', true),
+        ({'message': 'x'}, false),
+        ('x', false),
         ({'message': 'x', 'code': 'insufficient_quota'}, false),
         ({'message': 'x', 'code': 429, 'type': 'insufficient_quota'}, false),
         ({'message': 'x', 'code': 400}, false),
@@ -717,6 +810,232 @@ void main() {
             ),
           ),
           reason: '$error',
+        );
+      }
+    });
+
+    const tool = {
+      'index': 0,
+      'id': 'a',
+      'function': {'name': 'submit', 'arguments': '{}'},
+    };
+    final call = _event({
+      'choices': [
+        {
+          'delta': {
+            'tool_calls': [tool],
+          },
+        },
+      ],
+    });
+    final usage = _event({
+      'choices': <Object>[],
+      'usage': {'prompt_tokens': 37, 'completion_tokens': 2},
+    });
+    const done = 'data: [DONE]\n\n';
+    final limited = _delta(content: '暫時的回覆', finish: 'length');
+    final reported = _event({
+      'choices': <Object>[],
+      'usage': {
+        'prompt_tokens': 3072,
+        'prompt_tokens_details': {'cached_tokens': 1500},
+        'completion_tokens': 128,
+      },
+    });
+    for (final (name, service) in [
+      ('同批', _Stream(['$limited$reported$done'])),
+      ('分批', _Stream([limited, reported, done])),
+      ('結尾斷線', _Stream([limited, reported], disconnect: _Disconnect.dio)),
+      ('結尾卡住', _Stream([limited, reported, done], hangAfter: 2)),
+      (
+        '後面又送工具和正常結束原因',
+        _Stream([usage, limited, call, _delta(finish: 'stop'), reported, done]),
+      ),
+    ]) {
+      test('服務回報輸出上限仍以最後實報記一次（$name）', () async {
+        await expectLater(
+          _client(service)
+              .complete([const AiMessage.user('合成測試')], limits: limits),
+          throwsA(
+            isA<AiRunaway>()
+                .having((e) => e.message, '原因', contains('服務的單次輸出上限'))
+                .having((e) => e.tail, '尾段', '回覆的最後一段：\n暫時的回覆')
+                .having((e) => e.estimated, '估算', isFalse)
+                .having((e) => e.usage, '用量', (
+                  prompt: 3072,
+                  cached: 1500,
+                  completion: 128,
+                  reasoning: 0,
+                )),
+          ),
+        );
+      });
+    }
+
+    test('上限後斷線且沒有實報，只估算上限前的內容', () async {
+      await expectLater(
+        _client(_Stream([limited, call], disconnect: _Disconnect.dio))
+            .complete([const AiMessage.user('合成測試')], limits: limits),
+        throwsA(
+          isA<AiRunaway>().having((e) => e.estimated, '估算', isTrue).having(
+            (e) => e.usage,
+            '用量',
+            (prompt: 2, cached: 0, completion: 2, reasoning: 0),
+          ),
+        ),
+      );
+    });
+
+    test('本機先攔下過長回覆，不等服務後面的用量', () async {
+      final long = _delta(content: 'x' * 2500, finish: 'length');
+      await expectLater(
+        _client(_Stream([long, reported, done]))
+            .complete([const AiMessage.user('hi')], limits: limits),
+        throwsA(
+          isA<AiRunaway>()
+              .having((e) => e.message, '原因', contains('超過 2000 字'))
+              .having((e) => e.estimated, '估算', isTrue)
+              .having((e) => e.usage?.completion, '輸出', 1000),
+        ),
+      );
+    });
+
+    for (final (name, bad) in [
+      ('壞掉的第二段', 'data: {"choices":[{"delta":{"tool_calls":\n\n'),
+      (
+        '錯誤的工具片段',
+        _event({
+          'choices': [
+            {
+              'delta': {
+                'tool_calls': [null],
+              },
+            },
+          ],
+        }),
+      ),
+      ('被過濾', _delta(finish: 'content_filter')),
+      ('空白結束原因', _delta(finish: '')),
+      ('不明結束原因', _delta(finish: 'error')),
+      ('正常結束後又送工具', _delta(finish: 'tool_calls') + call),
+    ]) {
+      test('$name，即使有結尾標記也不執行前面的工具或補送', () async {
+        await expectLater(
+          _client(_Stream([call, bad, usage, done]))
+              .complete([const AiMessage.user('hi')]),
+          throwsA(
+            isA<AiServiceException>()
+                .having((e) => e.retryable, '可重試', isFalse)
+                .having((e) => e.usage?.prompt, '用量', 37),
+          ),
+        );
+      });
+    }
+
+    test('等結束原因後面的用量，正式結束後斷線仍交回唯一的完整指令', () async {
+      final response = [call, _delta(finish: 'tool_calls'), usage];
+      for (final service in [
+        _Stream(response),
+        _Stream([...response, done], disconnect: _Disconnect.dio),
+        _Stream(response, disconnect: _Disconnect.system),
+      ]) {
+        final reply = await _client(service)
+            .complete([const AiMessage.user('hi')]);
+        expect(reply.toolCalls.single.id, 'a');
+        expect(reply.usage?.prompt, 37);
+      }
+    });
+
+    test('系統斷線不蓋掉服務先前的額度錯誤和用量', () async {
+      final error = _event({
+        'error': {
+          'code': 'insufficient_quota',
+          'type': 'rate_limit_error',
+          'message': '測試額度用完',
+        },
+      });
+      await expectLater(
+        _client(_Stream([call, error, usage], disconnect: _Disconnect.system))
+            .complete([const AiMessage.user('hi')]),
+        throwsA(
+          isA<AiServiceException>()
+              .having((e) => e.message, '服務錯誤', contains('測試額度用完'))
+              .having((e) => e.retryable, '可重試', isFalse)
+              .having((e) => e.usage?.prompt, '實報', 37),
+        ),
+      );
+    });
+
+    for (final (status, finish, reason, retryable) in [
+      (200, 'tool_calls', 'AI 服務的連線中斷了', true),
+      (200, 'length', 'AI 回覆碰到服務的單次輸出上限', true),
+      (200, 'content_filter', 'AI 服務擋下了這次回覆', false),
+      (401, null, '金鑰不對或沒有權限', false),
+      (429, null, '請求太頻繁或額度用完', false),
+    ]) {
+      test('整份回覆尾端系統斷線，保留實報和停下原因，不交出工具（${finish ?? status}）', () async {
+        final body = jsonEncode({
+          if (finish != null)
+            'choices': [
+              {
+                'message': {
+                  'tool_calls': [tool],
+                },
+                'finish_reason': finish,
+              },
+            ]
+          else
+            'error': {
+              'code': status == 401 ? 'invalid_api_key' : 'insufficient_quota',
+            },
+          'usage': {'prompt_tokens': 37, 'completion_tokens': 2},
+        });
+        final service = _Stream(
+          [body],
+          status: status,
+          contentType: Headers.jsonContentType,
+          disconnect: _Disconnect.system,
+        );
+        await expectLater(
+          _client(service).complete([const AiMessage.user('hi')]),
+          throwsA(
+            isA<AiServiceException>()
+                .having((e) => e.message, '停下原因', reason)
+                .having((e) => e is AiRunaway, '超過上限', finish == 'length')
+                .having((e) => e.retryable, '可重試', retryable)
+                .having((e) => e.estimated, '估算', isFalse)
+                .having((e) => e.usage, '實報', (
+                  prompt: 37,
+                  cached: 0,
+                  completion: 2,
+                  reasoning: 0,
+                )),
+          ),
+        );
+      });
+    }
+
+    test('只有錯誤文字或未知種類不當成忙碌，額度與憑證錯誤也不重試', () async {
+      for (final (failure, retryable) in [
+        ({'message': 'Invalid API key for this account'}, false),
+        ({'type': 'unknown_error', 'message': 'busy'}, false),
+        ({'code': 'invalid_api_key'}, false),
+        ({'code': 'insufficient_quota', 'type': 'rate_limit_error'}, false),
+        ({'code': 'server_error'}, true),
+        ({'code': 503}, true),
+      ]) {
+        final error = _event({'error': failure});
+        await expectLater(
+          _client(_Stream([call, error, done], disconnect: _Disconnect.dio))
+              .complete([const AiMessage.user('hi')]),
+          throwsA(
+            isA<AiServiceException>().having(
+              (e) => e.retryable,
+              '可重試',
+              retryable,
+            ),
+          ),
+          reason: '$failure',
         );
       }
     });
@@ -1305,6 +1624,94 @@ void main() {
       );
     });
 
+    test('失敗、中斷或只收到工具開頭，不能把先前的呼叫當成完成', () async {
+      for (final end in [
+        'response.failed',
+        'response.incomplete',
+        'response.completed',
+      ]) {
+        final service = _Stream([
+          event({
+            'type': 'response.output_item.added',
+            'output_index': 0,
+            'item': callItem,
+          }),
+          event({
+            'type': end,
+            'response': {
+              if (end != 'response.completed') 'output': [callItem],
+            },
+          }),
+        ]);
+        await expectLater(
+          _client(
+            service,
+            baseUrl: base,
+          ).complete([const AiMessage.user('hi')]),
+          throwsA(
+            isA<AiServiceException>().having(
+              (e) => e.retryable,
+              '可重試',
+              isFalse,
+            ),
+          ),
+          reason: end,
+        );
+      }
+    });
+
+    test('已收到拒答片段，最後列出完整工具也不執行', () async {
+      for (final type in ['response.refusal.delta', 'response.refusal.done']) {
+        final service = _Stream([
+          event({'type': type, 'delta': '拒答', 'refusal': '拒答'}),
+          event({
+            'type': 'response.completed',
+            'response': {
+              'output': [callItem],
+            },
+          }),
+        ]);
+        await expectLater(
+          _client(
+            service,
+            baseUrl: base,
+          ).complete([const AiMessage.user('hi')]),
+          throwsA(
+            isA<AiServiceException>().having(
+              (e) => e.retryable,
+              '可重試',
+              isFalse,
+            ),
+          ),
+          reason: type,
+        );
+      }
+    });
+
+    test('錯誤事件本身的用量也要留下', () async {
+      await expectLater(
+        _client(
+          _Stream([
+            event({
+              'type': 'error',
+              'code': 'server_error',
+              'message': 'busy',
+              'usage': {'input_tokens': 37, 'output_tokens': 2},
+            }),
+          ]),
+          baseUrl: base,
+        ).complete([const AiMessage.user('hi')]),
+        throwsA(
+          isA<AiServiceException>().having((e) => e.usage, '實報', (
+            prompt: 37,
+            cached: 0,
+            completion: 2,
+            reasoning: 0,
+          )),
+        ),
+      );
+    });
+
     test('the output the done response carries is the one kept', () async {
       final reply = await _client(
         _Stream([
@@ -1327,6 +1734,29 @@ void main() {
       expect(reply.toolCalls, [
         const AiToolCall(id: 'call_1', name: 'fetch', arguments: '{"url":"/"}'),
       ]);
+    });
+
+    test('服務回報輸出上限時工具被截斷，仍以原本的上限原因和實報收尾', () async {
+      final service = _Stream([
+        event({
+          'type': 'response.incomplete',
+          'response': {
+            'incomplete_details': {'reason': 'max_output_tokens'},
+            'output': [
+              {...callItem, 'status': 'incomplete', 'arguments': '{"s":'},
+            ],
+            'usage': {'input_tokens': 97, 'output_tokens': 42},
+          },
+        }),
+      ]);
+      await expectLater(
+        _client(service, baseUrl: base).complete([const AiMessage.user('hi')]),
+        throwsA(
+          isA<AiRunaway>()
+              .having((e) => e.estimated, '估算', isFalse)
+              .having((e) => e.usage?.completion, '輸出', 42),
+        ),
+      );
     });
 
     test('running out of output is a runaway; a failed response is an '
@@ -1699,6 +2129,22 @@ void main() {
       );
     });
 
+    test('工具參數完整但區塊沒收完，不接受整封結束或尾端斷線', () async {
+      final open = streamed()
+        ..removeWhere(
+          (e) => e.contains('content_block_stop') && e.contains('"index":2'),
+        );
+      await expectLater(
+        claude(_Stream(open, disconnect: _Disconnect.dio))
+            .complete([const AiMessage.user('hi')]),
+        throwsA(
+          isA<AiServiceException>()
+              .having((e) => e.retryable, '可重試', isFalse)
+              .having((e) => e.usage?.completion, '已回報的輸出', 42),
+        ),
+      );
+    });
+
     test('a refusal says so and is not retried', () async {
       await expectLater(
         claude(
@@ -1812,6 +2258,16 @@ void main() {
         });
       }
 
+      test('被放棄的工具沒收完，只接最後一次接手的完整呼叫', () async {
+        final open = [...streamed]
+          ..removeWhere(
+            (e) => e.contains('content_block_stop') && e.contains('"index":2'),
+          );
+        final reply = await claude(_Stream(open, disconnect: _Disconnect.dio))
+            .complete([const AiMessage.user('hi')]);
+        expect(reply.toolCalls.map((call) => call.id), ['third', 'fourth']);
+      });
+
       test('a refusal from every model is still a refusal', () async {
         await expectLater(
           claude(
@@ -1853,6 +2309,91 @@ void main() {
               .having((e) => e.retryable, 'retryable', isTrue),
         ),
       );
+    });
+
+    const used = {
+      'input_tokens': 20,
+      'output_tokens': 3,
+      'cache_read_input_tokens': 5,
+      'iterations': [
+        {
+          'type': 'message',
+          'input_tokens': 15,
+          'output_tokens': 4,
+          'cache_read_input_tokens': 2,
+          'cache_creation_input_tokens': 1,
+        },
+        {
+          'type': 'fallback_message',
+          'input_tokens': 20,
+          'output_tokens': 3,
+          'cache_read_input_tokens': 5,
+        },
+      ],
+    };
+    const combined = (prompt: 43, cached: 7, completion: 7, reasoning: 0);
+    test('服務回報輸出上限後才送備援明細，尾端斷線仍用最後明細', () async {
+      final service = _Stream([
+        ...streamed(stop: 'max_tokens', end: false),
+        event({'type': 'message_delta', 'usage': used}),
+      ], disconnect: _Disconnect.dio);
+      await expectLater(
+        claude(service).complete([const AiMessage.user('hi')]),
+        throwsA(
+          isA<AiRunaway>()
+              .having((e) => e.estimated, '估算', isFalse)
+              .having((e) => e.usage, '實報', combined),
+        ),
+      );
+    });
+
+    for (final stream in [true, false]) {
+      test('備援只合計最後明細一次，包含快取讀寫（串流 $stream）', () async {
+        final service = stream
+            ? _Stream([
+                ...streamed().takeWhile(
+                  (line) => !line.contains('message_delta'),
+                ),
+                for (var i = 0; i < 2; i++)
+                  event({
+                    'type': 'message_delta',
+                    'usage': used,
+                    'delta': {'stop_reason': 'tool_use'},
+                  }),
+                event({'type': 'message_stop'}),
+              ])
+            : _Service(200, {
+                'usage': used,
+                'content': [
+                  {'type': 'fallback'},
+                  {'type': 'text', 'text': '好'},
+                ],
+                'stop_reason': 'end_turn',
+              });
+        final reply = await claude(service)
+            .complete([const AiMessage.user('hi')]);
+        expect(reply.usage, combined);
+      });
+    }
+
+    test('備援後錯誤與明細同時到，串流與整份都保留用量', () async {
+      const problem = {
+        'type': 'error',
+        'usage': used,
+        'error': {'type': 'overloaded_error', 'message': 'busy'},
+      };
+      for (final service in [
+        _Stream([event(problem)]),
+        _Service(200, problem),
+        _Service(529, problem),
+      ]) {
+        await expectLater(
+          claude(service).complete([const AiMessage.user('hi')]),
+          throwsA(
+            isA<AiServiceException>().having((e) => e.usage, '用量', combined),
+          ),
+        );
+      }
     });
 
     test('the usage reported before an error or a refusal is kept', () async {

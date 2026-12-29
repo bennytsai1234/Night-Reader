@@ -366,11 +366,7 @@ class _SourceCheckExecutionPool {
         try {
           results[task.index] = await checkSource(task.sourceUrl);
         } catch (error, stack) {
-          AppLog.e(
-            '書源校驗任務失敗: ${task.sourceUrl}',
-            error: error,
-            stackTrace: stack,
-          );
+          AppLog.e('書源校驗任務失敗（${error.runtimeType}）', stackTrace: stack);
           results[task.index] = await recordFailure(task.sourceUrl, error);
         } finally {
           // 停下的那一刻剛好有結果的也算校驗完；沒有結果的是被打斷了。
@@ -447,12 +443,12 @@ class CheckSourceService extends ChangeNotifier {
   CheckSourceService({
     BookSourceDao? sourceDao,
     SourceCheckDiagnostics? diagnostics,
-    this._spawn = spawnSourceCheck,
+    this._spawn,
   }) : _sourceDao = sourceDao ?? getIt<BookSourceDao>(),
        diagnostics = diagnostics ?? SourceCheckDiagnostics();
 
   /// 開一個書源的校驗；測試換成直接給結果的。
-  final SourceCheckSpawner _spawn;
+  final SourceCheckSpawner? _spawn;
 
   /// 最近一次校驗的診斷（「校驗詳情」的「複製診斷」）。
   final SourceCheckDiagnostics diagnostics;
@@ -536,6 +532,7 @@ class CheckSourceService extends ChangeNotifier {
 
   /// 校驗 [urls]。[onResult] 收到每個書源這次校驗的完整結果（含診斷），
   /// 逾時是 null：整批修復交給 AI 那段沿用，不再校驗一次。
+  /// [spawn] 只在這一輪使用，讓整批修復先備妥這個書源要遮的值。
   ///
   /// 暫停後接著做（ADR 0058）：[earlier] 是暫停前校驗完的結果，進度從它的
   /// 個數接著數、報告接在它後面；[onFinished] 收到每個校驗完、而且結果已經
@@ -543,6 +540,7 @@ class CheckSourceService extends ChangeNotifier {
   Future<SourceCheckReport> check(
     List<String> urls, {
     SourceCheckResultListener? onResult,
+    SourceCheckSpawner? spawn,
     int doneBefore = 0,
     List<SourceCheckEntry> earlier = const [],
     SourceCheckFinished? onFinished,
@@ -550,7 +548,14 @@ class CheckSourceService extends ChangeNotifier {
     // 上一輪按了停止、還在寫結果時也不開始：開始了，上一輪收尾時會蓋掉這一輪。
     if (_phase != _CheckPhase.idle) return _lastReport;
 
-    return _checkAll(urls, onResult, doneBefore, earlier, onFinished);
+    return _checkAll(
+      urls,
+      onResult,
+      doneBefore,
+      earlier,
+      onFinished,
+      _spawn ?? spawn ?? spawnSourceCheck,
+    );
   }
 
   /// 暫停中的校驗按了結束（App 重開過，記憶體裡沒有那次的報告）：照存的
@@ -568,6 +573,7 @@ class CheckSourceService extends ChangeNotifier {
     int doneBefore,
     List<SourceCheckEntry> earlier,
     SourceCheckFinished? onFinished,
+    SourceCheckSpawner spawn,
   ) async {
     final normalizedUrls = LinkedHashSet<String>.from(
       urls.map((url) => url.trim()).where((url) => url.isNotEmpty),
@@ -600,7 +606,7 @@ class CheckSourceService extends ChangeNotifier {
       results = await _SourceCheckExecutionPool(
         workerCount: _sourceCheckConcurrency,
         checkSource: (url) =>
-            _checkSingleSourceWithBudget(url, config, onResult),
+            _checkSingleSourceWithBudget(url, config, onResult, spawn),
         recordFailure: _recordUnexpectedSourceFailure,
         shouldContinue: () => isChecking,
         onFinished: (url, entry) {
@@ -658,6 +664,7 @@ class CheckSourceService extends ChangeNotifier {
     String url,
     SourceCheckConfig config,
     SourceCheckResultListener? onResult,
+    SourceCheckSpawner spawn,
   ) async {
     final source = await _sourceDao.getByUrl(url);
     if (source == null || _shouldIgnoreSourceUpdate(url)) return null;
@@ -668,13 +675,13 @@ class CheckSourceService extends ChangeNotifier {
 
     SourceCheckIsolateHandle handle;
     try {
-      handle = await _spawn(
+      handle = await spawn(
         source,
         config.forIsolate,
         config.sourceTimeoutDuration,
       );
     } catch (e, stack) {
-      AppLog.e('書源校驗 Isolate 啟動失敗: $url', error: e, stackTrace: stack);
+      AppLog.e('書源校驗 Isolate 啟動失敗（${e.runtimeType}）', stackTrace: stack);
       return _recordUnexpectedSourceFailure(url, e);
     }
 
@@ -796,9 +803,8 @@ class CheckSourceService extends ChangeNotifier {
     final source = await _sourceDao.getByUrl(url);
     if (source == null || _shouldIgnoreSourceUpdate(url)) return null;
 
-    final message = _compactMessage(
-      error.toString().trim().isEmpty ? '校驗失敗' : error.toString(),
-    );
+    // 工作沒回來，拿不到當時的登入值，例外原文不能安全地寫進註記。
+    final message = error is SourceCheckBroken ? '校驗環境出錯' : '校驗失敗';
     // 校驗跑到一半意外出錯：判不出是網站的哪一種，標「已隔離」，一樣建議移除
     // 或交給 AI 修（ADR 0081）。
     final health = upstreamHealth(quarantineSourceGroupTag);
@@ -1028,17 +1034,6 @@ class CheckSourceService extends ChangeNotifier {
     _notifyTimer = null;
     super.dispose();
   }
-}
-
-String _compactMessage(String input) {
-  final trimmed = input.trim();
-  if (trimmed.isEmpty) {
-    return '未知錯誤';
-  }
-  final firstLine = trimmed.split('\n').first.trim();
-  return firstLine.length > 220
-      ? '${firstLine.substring(0, 220)}...'
-      : firstLine;
 }
 
 String _twoDigits(int value) => value.toString().padLeft(2, '0');

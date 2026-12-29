@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -18,6 +19,8 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/core/chinese/chinese_utils.dart';
+
+import '../../support/fake_claude.dart';
 
 SearchBook _book(String name, {String author = '作者', int type = 0}) =>
     SearchBook(
@@ -1216,6 +1219,114 @@ void main() {
     expect(log, isNot(contains(secret)));
   });
 
+  test('找書的暫停、補條件、推薦與差一點的書都遮住登入值，重開後不再送出原文', () async {
+    const secret = 'token-old-login-123456';
+    final first = _book('獵影人')
+      ..intro = '穿越 $secret 的故事'
+      ..kind = '武俠 $secret'
+      ..originName = '書站 $secret'
+      ..coverUrl = 'https://a.test/cover?t=$secret'
+      ..variable = jsonEncode({'login': secret})
+      ..addOrigin('https://b.test', name: '另一站 $secret');
+    final second = _book('斬獸')..intro = '也有 $secret';
+    final library =
+        _Library({
+            '穿越': [first, second],
+          })
+          ..detailIntro = '網站詳情 $secret'
+          ..secrets.add(secret);
+    final submit = _calls([
+      (
+        'submit',
+        {
+          'books': [
+            {'book': 'b1', 'reason': '可讀'},
+          ],
+          'passed': [
+            {'book': 'b2', 'reason': '太短'},
+          ],
+          'summary': '完成',
+        },
+      ),
+    ]);
+    final ai = _Ai([
+      _calls([
+        ('search', {'keyword': '穿越'}),
+      ]),
+      _calls([
+        ('detail', {'book': 'b1'}),
+      ]),
+      submit,
+    ]);
+    final saved = <String>[];
+    final find = session(library, ai, depth: AiFindDepth.quick)
+      ..onCheckpoint = saved.add;
+    await find.start();
+    expect(find.canFollowUp, isTrue);
+    final history = find.record!;
+    expect(history.picks.single.book.bookUrl, first.bookUrl);
+    expect(history.passed.single.book.bookUrl, second.bookUrl);
+    expect(history.picks.single.book.intro, contains(aiRepairRedacted));
+    expect(history.picks.single.book.coverUrl, isNull);
+    expect(first.intro, contains(secret), reason: '不改動來源交來的書卡');
+    final followUp = find.followUpProgress('繼續找');
+    for (final data in [...saved, followUp, jsonEncode(history.toJson())]) {
+      expect(data, isNot(contains(secret)));
+    }
+    // 換一份書庫，原登入值已刪除。重搜時簡介較短，會保留上次的。
+    final nextAi = _Ai([
+      _calls([
+        ('search', {'keyword': '重搜'}),
+      ]),
+      submit,
+    ]);
+    final next = AiFindSession.restore(
+      followUp,
+      library: _Library({
+        '重搜': [_book('獵影人')..intro = null],
+      }),
+      ask: nextAi.call,
+      log: find.log,
+    );
+    sessions.add(next);
+    await next.start();
+    expect(nextAi.toolResults(2).single, contains('b1｜'));
+    expect(nextAi.toolResults(2).single, contains(aiRepairRedacted));
+    expect(nextAi.toolResults(2).single, isNot(contains(secret)));
+  });
+
+  test('敏感網址不寫進找書紀錄，接續搜尋不把舊書號交給別本書', () async {
+    const secret = 'only-this-login-token';
+    final library = _Library({
+      '穿越': [_book('書一')..bookUrl = 'https://a.test/1?t=$secret', _book('書二')],
+    })..secrets.add(secret);
+    final ai = _Ai([
+      _calls([
+        ('search', {'keyword': '穿越'}),
+      ]),
+    ]);
+    final find = session(library, ai, depth: AiFindDepth.quick);
+    await find.start();
+    final progress = find.followUpProgress('換一種');
+    expect(progress, isNot(contains(secret)));
+    final nextAi = _Ai([
+      _calls([
+        ('search', {'keyword': '武俠'}),
+      ]),
+    ]);
+    final next = AiFindSession.restore(
+      progress,
+      library: _Library({
+        '武俠': [_book('書三')],
+      }),
+      ask: nextAi.call,
+      log: find.log,
+    );
+    sessions.add(next);
+    await next.start();
+    expect(nextAi.toolResults(2).single, contains('b3｜'));
+  });
+
   // 章節先遮秘密再分段：秘密剛好跨過分段處時，兩半都不留（#529 第 47 條）。
   test('a secret across where a chapter is cut is masked whole', () async {
     const left = 'LEFTq7Wk';
@@ -1748,6 +1859,80 @@ void main() {
       });
     }
 
+    test('系統斷線保留最後實報，重開後從同一輪繼續，不重查書源', () async {
+      const privateText = 'fake-login-in-connection-error';
+      Stream<Uint8List> interrupted() async* {
+        yield utf8.encode(
+          'data: {"type":"message_start","message":{"usage":{"input_tokens":17,'
+          '"cache_read_input_tokens":80,"output_tokens":1}}}\n\n'
+          'data: {"type":"message_delta","usage":{"output_tokens":7}}\n\n',
+        );
+        throw const SocketException(privateText);
+      }
+
+      final service = FakeClaude([
+        claudeCall('a', 'search', {'keyword': '穿越'}),
+        ResponseBody(
+          interrupted(),
+          200,
+          headers: {
+            Headers.contentTypeHeader: ['text/event-stream'],
+          },
+        ),
+        claudeCall('b', 'submit', {
+          'books': [
+            {'book': 'b1', 'reason': '符合條件'},
+          ],
+          'summary': '找到一本',
+        }),
+      ]);
+      AgentAsk ask(AiChatClient client) =>
+          (messages, token) =>
+              client.complete(messages, tools: aiFindTools, cancelToken: token);
+      final saved = <String>[];
+      final books = library();
+      final find = session(
+        books,
+        _Ai([]),
+        depth: AiFindDepth.quick,
+        ask: ask(service.client()),
+      )..onCheckpoint = saved.add;
+      await find.start();
+      expect(service.requests, hasLength(2));
+      expect(find.isPaused, isTrue);
+      expect(find.interrupted, isTrue);
+      expect(find.record, isNull);
+      expect(find.tokens, 12 + 97 + 7);
+      expect(books.calls, hasLength(1));
+      expect(saved, everyElement(isNot(contains(privateText))));
+      expect(find.log.summary, isNot(contains(privateText)));
+
+      final reopened = library();
+      final next = AiFindSession.restore(
+        saved.last,
+        library: reopened,
+        ask: ask(service.client()),
+        log: find.log,
+      );
+      sessions.add(next);
+      expect(next.nextRound, 2);
+      expect(next.tokens, find.tokens);
+      expect(next.conversationId, find.conversationId);
+      await next.start();
+      expect(service.requests, hasLength(3));
+      expect(service.requests.last, service.requests[1]);
+      expect(reopened.calls, isEmpty);
+      expect(next.outcome, AiFindOutcome.found);
+      expect(next.picks.single.book.name, books.results['穿越']!.first.name);
+      expect(next.tokens, 12 + 97 + 7 + 12);
+      expect(next.stats!.cached, 80);
+      expect(next.stats!.toolCalls, 2);
+      expect(
+        await (await next.log.file())!.readAsString(),
+        isNot(contains(privateText)),
+      );
+    });
+
     for (final empty in [false, true]) {
       test('中斷前只回文字的次數繼續計算（空白回覆=$empty）', () async {
         final saved = <String>[];
@@ -2043,6 +2228,7 @@ void main() {
       final loop = (jsonDecode(saved.last) as Map)['loop'];
       expect(jsonEncode(loop), contains('夜行'));
       expect(jsonEncode(loop), isNot(contains(secret)));
+      expect(saved.last, isNot(contains(secret)));
 
       final late = library()..shelfBook = _book('夜行', author: secret);
       final done = session(
@@ -2059,6 +2245,7 @@ void main() {
       final followUp = jsonDecode(done.followUpProgress('再找')) as Map;
       expect(jsonEncode(followUp['loop']), contains('夜行'));
       expect(jsonEncode(followUp['loop']), isNot(contains(secret)));
+      expect(jsonEncode(followUp), isNot(contains(secret)));
     });
 
     test('接著做時先讀回查過的書源的秘密，舊對話重送前就遮得到', () async {

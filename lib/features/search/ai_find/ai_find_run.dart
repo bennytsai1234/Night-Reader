@@ -105,7 +105,8 @@ class AiFindRun extends RepairRun {
   }
 
   static String _scopeOf(String progress) =>
-      AiFindSession.scopeOf(progress) ?? '';
+      AiFindSession.scopeOf(progress) ??
+      (throw const FormatException('找不到搜尋範圍'));
 
   void _adopt(AiFindSession session) {
     _session = session

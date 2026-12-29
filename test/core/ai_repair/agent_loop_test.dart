@@ -1,11 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HttpException;
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/ai_repair/agent_loop.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:night_reader/core/network/secret_text.dart';
+
+import '../../support/fake_claude.dart';
 
 /// 假任務：AI 呼叫 `tool:x` 是工具 x、`submit:ok` 交出通過、`submit:bad`
 /// 交出被退、`bad` 讀不懂；回的話沒有呼叫工具是沒有指令（[_reply]）。
@@ -297,6 +301,118 @@ void main() {
     );
     expect(end.kind, AgentEndKind.cancelled);
     expect(end.serviceInterrupted, isFalse);
+  });
+
+  for (final (name, limited, expected) in [
+    ('已收實報才取消', false, AgentEndKind.cancelled),
+    ('已收實報才報錯', false, AgentEndKind.failed),
+    ('已收實報後系統直接報斷線', false, AgentEndKind.unconfirmed),
+    ('服務回報輸出上限後斷線', true, AgentEndKind.unconfirmed),
+    ('服務回報輸出上限後取消', true, AgentEndKind.cancelled),
+  ]) {
+    test('$name，照實記一次，不執行先到的工具', () async {
+      final cancel = CancelToken();
+      final rounds = <AgentRoundRecord>[];
+      Uint8List event(Map<String, Object?> data) =>
+          utf8.encode('data: ${jsonEncode(data)}\n\n');
+      Stream<Uint8List> stream() async* {
+        yield event({
+          'type': 'message_start',
+          'message': {
+            'usage': {
+              'input_tokens': 17,
+              'cache_read_input_tokens': 80,
+              'output_tokens': 1,
+            },
+          },
+        });
+        yield event({
+          'type': 'content_block_start',
+          'index': 0,
+          'content_block': claudeCall('a', 'submit:ok').single,
+        });
+        yield event({'type': 'content_block_stop', 'index': 0});
+        if (limited) {
+          yield event({
+            'type': 'message_delta',
+            'delta': {'stop_reason': 'max_tokens'},
+          });
+          yield event({
+            'type': 'message_delta',
+            'usage': {'output_tokens': 42},
+          });
+        }
+        if (expected == AgentEndKind.cancelled) {
+          await Future<void>.delayed(Duration.zero);
+          cancel.cancel();
+          await Future<void>.delayed(Duration.zero);
+        } else if (expected == AgentEndKind.unconfirmed) {
+          throw const HttpException('測試回覆途中斷線');
+        } else {
+          yield event({
+            'type': 'error',
+            'error': {'type': 'authentication_error', 'message': '錯誤'},
+          });
+        }
+      }
+
+      final service = FakeClaude([
+        ResponseBody(
+          stream(),
+          200,
+          headers: {
+            Headers.contentTypeHeader: ['text/event-stream'],
+          },
+        ),
+      ]);
+      final client = service.client();
+      final end = await runAgent(
+        _Recording(rounds),
+        cancelToken: cancel,
+        ask: (messages, token) => client.complete(messages, cancelToken: token),
+      );
+      expect(service.requests, hasLength(1));
+      expect(end.kind, expected);
+      if (expected == AgentEndKind.unconfirmed) {
+        expect(end.serviceInterrupted, !limited);
+        expect(end.reason, contains(limited ? '服務的單次輸出上限' : 'AI 服務的連線中斷了'));
+      }
+      expect(end.stats.toolCalls, 0);
+      expect(end.stats.prompt, 97);
+      expect(end.stats.cached, 80);
+      expect(end.stats.completion, limited ? 42 : 1);
+      expect(rounds.single.usage, (
+        prompt: 97,
+        cached: 80,
+        completion: limited ? 42 : 1,
+        reasoning: 0,
+      ));
+      expect(rounds.single.estimated, isFalse);
+      expect(rounds.single.reply, isNull);
+    });
+  }
+
+  test('收到完整回覆時已取消，只回報實際用量，不交出待處理的指令', () async {
+    final cancel = CancelToken();
+    final rounds = <AgentRoundRecord>[];
+    const usage = (prompt: 37, cached: 8, completion: 2, reasoning: 1);
+    final end = await runAgent(
+      _Recording(rounds),
+      cancelToken: cancel,
+      ask: (_, _) async {
+        cancel.cancel();
+        return AiReply(
+          content: '',
+          toolCalls: _reply('submit:ok').toolCalls,
+          usage: usage,
+        );
+      },
+    );
+    expect(end.kind, AgentEndKind.cancelled);
+    expect(end.stats.toolCalls, 0);
+    expect(rounds.single.usage, usage);
+    expect(rounds.single.reply, isNull);
+    expect(rounds.single.estimated, isFalse);
   });
 
   test('the estimated usage of a reply cut off midway still counts', () async {

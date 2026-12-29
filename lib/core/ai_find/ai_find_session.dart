@@ -24,14 +24,15 @@ import 'package:uuid/uuid.dart';
 
 import 'ai_find_library.dart';
 import 'ai_find_prompt.dart';
+import 'ai_find_privacy.dart';
+import 'ai_find_scope.dart';
 import '../models/json_read.dart';
 
 /// 完整紀錄裡統計那一行的開頭，後面接 JSON（同 AI 修復的評估表）。
 const String aiFindStatsMarker = 'NR-AI-FIND-STATS ';
 
-/// 暫停的找書存檔的格式版本（[AiFindSession.restore]）：改了存什麼就加一，
-/// 舊版存的接不下去，照沒找完收尾。
-const int aiFindProgressVersion = 1;
+/// 第 2 版起只存本機可核對的搜尋範圍。能核對的第 1 版仍可接續。
+const int aiFindProgressVersion = 2;
 
 /// AI 回覆中、還沒叫工具時，這一輪寫的事。
 const String aiFindThinking = '想下一步…';
@@ -51,12 +52,14 @@ class AiFindSession extends ChangeNotifier {
     this.count = aiFindDefaultCount,
     this.avoid = const [],
     this.serviceLabel = '',
-    this.scope = '',
+    String scope = '',
     AiRepairLog? log,
     String? id,
     DateTime? startedAt,
   }) : assert(ask != null || service != null),
+       scope = AiFindScope.save(scope),
        preference = maskPreferenceKey(preference, service?.apiKey),
+       _apiKey = service?.apiKey ?? '',
        log = log ?? AiRepairLog.find(description: description),
        id = id ?? const Uuid().v4(),
        conversationId = conversationId ?? const Uuid().v4(),
@@ -101,7 +104,7 @@ class AiFindSession extends ChangeNotifier {
   }) {
     final json = switch (jsonDecode(progress)) {
       final Map<String, Object?> map
-          when map['version'] == aiFindProgressVersion =>
+          when map['version'] == 1 || map['version'] == aiFindProgressVersion =>
         map,
       _ => throw const FormatException('不是這一版存的找書'),
     };
@@ -137,7 +140,7 @@ class AiFindSession extends ChangeNotifier {
       library: library,
       ask: ask,
       serviceLabel: serviceLabel,
-      scope: read<String>('scope'),
+      scope: _savedScope(json['version'], read<String>('scope')),
       log:
           log ??
           AiRepairLog.find(
@@ -168,7 +171,28 @@ class AiFindSession extends ChangeNotifier {
   }
 
   /// 存檔裡的搜尋範圍；讀不出來是 null。
-  static String? scopeOf(String progress) => _field(progress, 'scope');
+  static String? scopeOf(String progress) {
+    try {
+      if (jsonDecode(progress) case {
+        'version': final int version,
+        'scope': final String scope,
+      }) {
+        return _savedScope(version, scope);
+      }
+    } on FormatException {
+      return null;
+    }
+    return null;
+  }
+
+  static String _savedScope(Object? version, String scope) {
+    if (version == 1) return AiFindScope.save(scope);
+    if (version == aiFindProgressVersion &&
+        (scope.isEmpty || AiFindScope.isReference(scope))) {
+      return scope;
+    }
+    return AiFindScope.unavailable;
+  }
 
   /// 存檔裡的「主機名 · 模型」；讀不出來是 null。
   static String? serviceLabelOf(String progress) =>
@@ -241,7 +265,7 @@ class AiFindSession extends ChangeNotifier {
   /// 「送到 主機名 · 模型」那行。
   final String serviceLabel;
 
-  /// 搜尋範圍（`SearchScope` 的文字）：存進暫停的存檔，接著做時照同一個範圍。
+  /// 搜尋範圍的本機識別。接續和補充條件都沿用。
   final String scope;
   final AiRepairLog log;
   final AiFindLibrary _library;
@@ -258,6 +282,14 @@ class AiFindSession extends ChangeNotifier {
   bool _newTurn = false;
   List<AiMessage>? _accepted;
 
+  final String _apiKey;
+  Set<String> get _secrets =>
+      _apiKey.isEmpty ? _library.secrets : {..._library.secrets, _apiKey};
+  AiFindPrivacy get _privacy => AiFindPrivacy(_secrets);
+
+  String _progress(Map<String, Object?> data) =>
+      jsonEncode(_privacy.progress(data));
+
   bool get canFollowUp => outcome == AiFindOutcome.found && _accepted != null;
 
   /// 只讓眼前的結果接著問。報告、用量和本輪上限另算，舊的對話和書號照留。
@@ -268,9 +300,9 @@ class AiFindSession extends ChangeNotifier {
     final updated = '$description\n補充：$extra';
     final turn = redactAiRepairSecrets(
       '# 補充條件\n$extra\n請沿用先前的要求和查過的書，條件有變時以這次為準，重新交出推薦。',
-      _library.secrets,
+      _secrets,
     );
-    return jsonEncode({
+    return _progress({
       ..._conversation(),
       'id': const Uuid().v4(),
       'description': updated,
@@ -279,23 +311,22 @@ class AiFindSession extends ChangeNotifier {
       'log': AiRepairLog.find(description: updated).fileName,
       'tokens': 0,
       'rounds': const [],
-      'loop': AgentCheckpoint(
-        attempt: 1,
-        round: 0,
-        messages: [
-          ...hideSecretsInMessages(_accepted!, _library.secrets),
-          AiMessage.user(turn),
-        ],
-        noCommand: 0,
-        badCommand: 0,
-        rejections: 0,
-        calls: const {},
-        lastResult: const {},
-        stats: const {},
-      ).toJson(),
+      'loop': _opening([..._accepted!, AiMessage.user(turn)]).toJson(),
       'agent': {...?_agentState, 'readChars': 0},
     });
   }
+
+  static AgentCheckpoint _opening(List<AiMessage> messages) => AgentCheckpoint(
+    attempt: 1,
+    round: 0,
+    messages: messages,
+    noCommand: 0,
+    badCommand: 0,
+    rejections: 0,
+    calls: const {},
+    lastResult: const {},
+    stats: const {},
+  );
 
   Map<String, Object?>? _agentState;
 
@@ -366,7 +397,7 @@ class AiFindSession extends ChangeNotifier {
     final resume = _resume;
     _resume = null;
     _interrupted = false;
-    log.redact = (text) => redactAiRepairSecrets(text, _library.secrets);
+    log.redact = (text) => _privacy.text(text);
     if (resume == null || _newTurn) {
       log
         ..header(
@@ -386,10 +417,34 @@ class AiFindSession extends ChangeNotifier {
         ..section('接著做')
         ..both('從第 $nextRound 輪接著問（$serviceLabel）');
     }
+    // 找不到原來的站或分組時，不能把關鍵字送到使用者沒有選的站。
+    if (_library case final AiFindScopeGuard guard) {
+      bool available;
+      try {
+        available = await guard.acceptsScope(scope);
+      } catch (_) {
+        available = false;
+      }
+      if (!available && _phase == WorkPhase.running) {
+        _end(AiFindOutcome.unfinished, AiFindScope.message);
+        return;
+      }
+    }
     final agent = _FindAgent(this);
     if (resume != null) {
-      agent.restore(_agentState ?? const {}, resume);
-      await _library.learnSecrets(agent.origins);
+      try {
+        await agent.restore(_agentState ?? const {}, resume);
+        await _library.learnSecrets(agent.origins);
+      } catch (_) {
+        // 核對失敗時，不能拿可能仍有登入值的舊對話再問一次。
+        _end(AiFindOutcome.unfinished, AiFindScope.message);
+        return;
+      }
+    }
+    // 讀取分組或還原來源時已可按暫停。取消後不會進入第一輪，先補存
+    // 這一輪的開頭，接續時一樣要核對原來的範圍，不能先送出詢問。
+    if (_phase == WorkPhase.pausing) {
+      agent.checkpoint(resume ?? _opening(agent.opening()));
     }
     _agentState = null;
     final AgentEnd end;
@@ -421,8 +476,7 @@ class AiFindSession extends ChangeNotifier {
       progress['tokens'] = tokens;
       final loop = progress['loop']! as Map<String, Object?>;
       AgentCheckpoint.afterInterruption(loop, end.stats);
-      AgentCheckpoint.hideSecretsIn(loop, _library.secrets);
-      onCheckpoint?.call(jsonEncode(progress));
+      onCheckpoint?.call(_progress(progress));
       _phase = WorkPhase.paused;
       log
         ..section('AI 服務中斷')
@@ -436,12 +490,8 @@ class AiFindSession extends ChangeNotifier {
       // 一個檔，這一段的紀錄放回一般的修剪。
       if (saved != null) {
         final progress = jsonDecode(saved) as Map<String, Object?>;
-        AgentCheckpoint.hideSecretsIn(
-          progress['loop']! as Map<String, Object?>,
-          _library.secrets,
-        );
         // 開頭已經存過，遮到東西才再存。
-        final text = jsonEncode(progress);
+        final text = _progress(progress);
         if (text != saved) onCheckpoint?.call(text);
       }
       _phase = WorkPhase.paused;
@@ -471,14 +521,14 @@ class AiFindSession extends ChangeNotifier {
     if (value == null) return null;
     return AiFindRecord(
       id: id,
-      description: description,
+      description: _privacy.text(description),
       depth: depth.name,
       createdAt: startedAt.millisecondsSinceEpoch,
       outcome: value,
-      failure: failure ?? '',
-      summary: summary,
-      picks: picks,
-      passed: passed,
+      failure: _privacy.text(failure ?? ''),
+      summary: _privacy.text(summary),
+      picks: _privacy.picks(picks),
+      passed: _privacy.picks(passed),
       rounds: rounds.length,
       tokens: tokens,
     );
@@ -532,16 +582,17 @@ class AiFindSession extends ChangeNotifier {
   void _checkpoint(AgentCheckpoint state, Map<String, Object?> agent) {
     final save = onCheckpoint;
     if (save == null) return;
-    final progress = jsonEncode({
+    final progress = _progress({
       ..._conversation(),
       'id': id,
       'description': description,
       'startedAt': startedAt.millisecondsSinceEpoch,
       'log': log.fileName,
       'tokens': tokens,
-      // 存的時候上一輪的每個呼叫都有結果了：還在轉的那一列存成做完。
+      // 存的時候上一輪的每個呼叫都有結果了：還在轉的那一列存成做完。正在問的
+      // 這一輪接續時會重問，不算。
       'rounds': [
-        for (final round in rounds)
+        for (final round in rounds.take(state.round))
           if (round.state == AiRepairStepState.running)
             (AiRepairStep(
               round.title,
@@ -558,8 +609,8 @@ class AiFindSession extends ChangeNotifier {
     save(progress);
   }
 
-  /// 這一輪要補送，剛才那次的用量先存進這一輪開頭的那份：等的時候暫停或
-  /// 關掉夜讀也算得到。
+  /// 剛花掉的用量存進這一輪開頭的那份：等補送、跑工具時暫停或關掉夜讀也算
+  /// 得到。
   void _spent(AgentStats stats) {
     final saved = _lastSaved;
     if (saved == null) return;
@@ -569,7 +620,7 @@ class AiFindSession extends ChangeNotifier {
       progress['loop']! as Map<String, Object?>,
       stats,
     );
-    onCheckpoint?.call(_lastSaved = jsonEncode(progress));
+    onCheckpoint?.call(_lastSaved = _progress(progress));
   }
 
   void _end(AiFindOutcome value, String? reason) {
@@ -640,6 +691,7 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
   final AiFindSession s;
 
   final Map<String, _Found> _books = {};
+  int _bookNumber = 0;
   final Map<String, String> _idByIdentity = {};
   final Map<String, String> _idByUrl = {};
 
@@ -677,10 +729,10 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
   );
 
   @override
-  String redact(String text) => redactAiRepairSecrets(text, _library.secrets);
+  String redact(String text) => s._privacy.text(text);
 
   @override
-  Set<String> get secrets => _library.secrets;
+  Set<String> get secrets => s._secrets;
 
   /// 查過的書各自的書源。
   Set<String> get origins => {
@@ -696,6 +748,7 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
   void checkpoint(AgentCheckpoint state) => s._checkpoint(state, snapshot());
 
   Map<String, Object?> snapshot() => {
+    if (_bookNumber != _books.length) 'bookNumber': _bookNumber,
     'books': [
       for (final found in _books.values)
         {
@@ -720,24 +773,37 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
     if (_exploreSources case final sources?)
       'exploreSources': [
         for (final source in sources)
-          {'url': source.url, 'name': source.name, 'kind': source.kind.name},
+          {
+            'url': source.url.isEmpty ? '' : AiFindScope.source(source.url),
+            'name': source.name,
+            'kind': source.kind.name,
+          },
       ],
     // 舊存檔沒有這欄：當成 0，不讓暫停中的找書作廢。
     'readChars': s.readChars,
   };
 
   /// 讀回 [checkpoint] 存的工具狀態；[resume] 的對話已經寫進紀錄。
-  void restore(Map<String, Object?> json, AgentCheckpoint resume) {
+  Future<void> restore(
+    Map<String, Object?> json,
+    AgentCheckpoint resume,
+  ) async {
     _logged = resume.messages.length;
     if (s._newTurn && _logged > 0) _logged--;
     s.readChars = switch (json['readChars']) {
       final int chars => chars,
       _ => 0,
     };
+    // 含登入值的書址不能存下來，但舊對話的書號不能重新配給另一本。
+    if (json['bookNumber'] case final int number) _bookNumber = number;
     for (final item in switch (json['books']) {
       final List<Object?> list => list,
       _ => const <Object?>[],
     }) {
+      if (item case {'id': final String id} when id.startsWith('b')) {
+        final number = int.tryParse(id.substring(1)) ?? 0;
+        if (number > _bookNumber) _bookNumber = number;
+      }
       if (item case {
         'id': final String id,
         'book': final Map<String, Object?> data,
@@ -773,28 +839,43 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
       }
     }
     if (json['exploreSources'] case final List<Object?> sources) {
+      // 用現有書庫重新對照，不照目前的排列補位。舊檔存的是網址，這裡只在
+      // 本機換成識別再比對。原來源消失時保留編號，不能讓下一站遞補。
+      final available = {
+        for (final source in await _library.exploreSources())
+          AiFindScope.source(source.url): source,
+      };
       _exploreSources = [
-        for (final source in sources)
-          if (source case {
-            'url': final String url,
-            'name': final String name,
-            'kind': final String kind,
-          })
-            (
-              url: url,
-              name: name,
-              kind: BookSourceKind.values.firstWhere(
-                (value) => value.name == kind,
-                orElse: () => BookSourceKind.novel,
-              ),
-            ),
+        for (final saved in sources) _restoreSource(saved, available),
       ];
     }
+  }
+
+  AiFindExploreSource _restoreSource(
+    Object? saved,
+    Map<String, AiFindExploreSource> available,
+  ) {
+    if (saved case {'url': final String url, 'kind': final String kind}
+        when url.isNotEmpty) {
+      final key = AiFindScope.isSingle(url) ? url : AiFindScope.source(url);
+      final source = available[key];
+      // 舊版的名稱可能也含登入值。來源已移除或改名時，不能再拿舊名稱
+      // 去問服務；編號仍保留，接續時不讓別站冒用。
+      if (saved case {'name': final String name}
+          when !AiFindScope.isSingle(url) &&
+              name != source?.name &&
+              name.length >= minSecretLength) {
+        _library.secrets.add(name);
+      }
+      if (source != null && source.kind.name == kind) return source;
+    }
+    return (url: '', name: '原書源已無法使用', kind: BookSourceKind.novel);
   }
 
   @override
   void restart(int attempt, String why) {
     _books.clear();
+    _bookNumber = 0;
     _idByIdentity.clear();
     _idByUrl.clear();
     _searches.clear();
@@ -830,7 +911,7 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
   }
 
   @override
-  void resending(AgentRoundRecord record, Duration wait, AgentStats stats) {
+  void resending(AgentRoundRecord record, Duration wait) {
     if (record.usage case final usage?) {
       s.tokens += usage.prompt + usage.completion;
     }
@@ -838,9 +919,11 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
       ..both(agentRoundText(record))
       ..both(agentResendText(wait))
       ..full(record.error ?? '');
-    s._spent(stats);
     s._notify();
   }
+
+  @override
+  void spent(AgentStats stats) => s._spent(stats);
 
   @override
   void roundEnded(AgentRoundRecord record) {
@@ -1175,7 +1258,7 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
         0,
         text.length,
       ),
-      _library.secrets,
+      secrets,
     );
     final from = slice.start;
     final to = slice.end;
@@ -1208,6 +1291,9 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
       return AgentToolResult('# 沒有編號 $sourceId 的書源：先不帶參數呼叫 explore 列出書源');
     }
     final source = sources[index - 1];
+    if (source.url.isEmpty) {
+      return AgentToolResult('# $sourceId 的網址無法沿用，請換另一個書源');
+    }
     final categories = _categories[source.url] ??= await _library
         .exploreCategories(source, _cancel);
     final category = command.category;
@@ -1407,7 +1493,7 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
       _index(existing, book);
       return found;
     }
-    final id = 'b${_books.length + 1}';
+    final id = 'b${++_bookNumber}';
     final found = _Found(id, book);
     _books[id] = found;
     _index(id, book);

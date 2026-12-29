@@ -64,8 +64,11 @@ class CookieStore {
   }
 
   /// 記憶體裡 [url] 的 Cookie；沒有時是 null，要連資料庫一起找用 [getCookie]。
-  String? getMemoryCookie(String url) =>
-      _memoryCache[NetworkUtils.getSubDomain(url)];
+  String? getMemoryCookie(String url) {
+    final cookie = _memoryCache[NetworkUtils.getSubDomain(url)];
+    if (cookie != null) noteSecrets(cookieValuesOf(cookie));
+    return cookie;
+  }
 
   /// 獲取 Cookie
   Future<String> getCookie(String url) async {

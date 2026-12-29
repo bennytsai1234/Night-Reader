@@ -73,6 +73,56 @@ void main() {
   Future<List<AiShelfAdsBook>> pick([List<String> urls = const []]) =>
       AppAiShelfAdsLibrary().pick(urls, CancelToken());
 
+  test('憑進度找回同一本和同一章，書名、章名或網址不符時不拿同位置的內容頂替', () async {
+    final target = await addBook('夜雨');
+    await addBook('別本');
+    final picked = (await pick([target.bookUrl])).single;
+    final saved = picked.checkpoint();
+    final resumed = AiShelfAdsBook.fromJson(saved);
+    expect(resumed.checkpoint(), saved, reason: '連著暫停不會再轉一次');
+    expect((await pick([resumed.bookUrl])).single.bookUrl, target.bookUrl);
+    final library = AppAiShelfAdsLibrary();
+    final sample = await library.read([resumed], CancelToken());
+    expect(sample.chapters.map((c) => c.number), [1, 2, 3]);
+    expect(sample.books.single.bookUrl, target.bookUrl);
+    expect(sample.books.single.origin, target.origin);
+    expect(sample.books.single.name, target.name);
+    expect(sample.chapters.first.title, picked.chapters.first.title);
+    expect(sample.chapters.first.text, contains('正文 0'));
+
+    // 第一章換網址、第二章改名，第三章仍在，號碼也不應補到前面。
+    final chapters = saved['chapters']! as List;
+    (chapters.first as List)[0] = AiShelfAdsBook.keyOf('已移除');
+    (chapters[1] as List)[2] = AiShelfAdsBook.keyOf('另一章');
+    final partial = await library.read([
+      AiShelfAdsBook.fromJson(saved),
+    ], CancelToken());
+    expect(partial.chapters.map((entry) => entry.number), [3]);
+    for (final key in ['name', 'origin', 'bookUrl']) {
+      final changed = AiShelfAdsBook.fromJson({
+        ...saved,
+        key: AiShelfAdsBook.keyOf('另一本'),
+      });
+      expect((await library.read([changed], CancelToken())).chapters, isEmpty);
+    }
+    // 第一版存的是原文，仍能接續。
+    final old = AiShelfAdsBook.fromJson({
+      'bookUrl': picked.bookUrl,
+      'origin': picked.origin,
+      'name': picked.name,
+      'sourceName': picked.sourceName,
+      'isLocal': picked.isLocal,
+      'chapters': [
+        for (final entry in picked.chapters)
+          [entry.url, entry.index, entry.title],
+      ],
+    });
+    expect(
+      (await library.read([old], CancelToken())).chapters,
+      sample.chapters,
+    );
+  });
+
   test('沒有小說、都關了替換規則、沒有已下載的章節，各說各的原因', () async {
     final library = AppAiShelfAdsLibrary();
     expect((await library.shelf()).empty, AiShelfAdsEmpty.noNovel);

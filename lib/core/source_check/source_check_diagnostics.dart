@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:intl/intl.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/diagnostics/crash_handler.dart';
+import 'package:night_reader/core/models/source/source_site.dart';
 
 /// 書源校驗的診斷：最近一次校驗裡每個出問題的書源一段——沒截斷的錯誤、
 /// 實際執行的 JS、送出的請求與網站的回應。寫在崩潰日誌旁的
@@ -37,9 +38,14 @@ final class SourceCheckDiagnostics {
     required List<String> entries,
   }) {
     if (entries.isEmpty) return Future<void>.value();
+    // 顯示是哪個網站就夠了。路徑、查詢、網址選項和主機前的帳密不寫進診斷。
+    final site = siteOrigin(sourceUrl)?.replaceFirstMapped(
+      RegExp(r'^(https?://).*@', caseSensitive: false),
+      (match) => match[1]!,
+    );
     final buffer = StringBuffer()
       ..writeln()
-      ..writeln('--- [$sourceName] ($sourceUrl)')
+      ..writeln('--- [$sourceName]${site == null ? '' : ' ($site)'}')
       ..writeln(
         '${_now()} · $outcome · 記憶體 '
         '${ProcessInfo.currentRss ~/ (1024 * 1024)} MB',

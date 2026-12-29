@@ -257,21 +257,26 @@ final class RepairAgent implements AgentTask<AiRepairCommand> {
   }
 
   @override
-  void resending(AgentRoundRecord record, Duration wait, AgentStats stats) {
-    if (_host.stopped) return;
+  void resending(AgentRoundRecord record, Duration wait) {
     if (record.usage case final usage?) _onUsage?.call(usage);
+    if (_host.stopped) return;
     _log
       ..both(agentRoundText(record))
       ..both(agentResendText(wait))
       ..full(record.error ?? '');
   }
 
+  /// 用量在每次收到時就累加（[resending]、[roundEnded]），不另外存。
+  @override
+  void spent(AgentStats stats) {}
+
   @override
   void roundEnded(AgentRoundRecord record) {
-    // 按了暫停或結束：做著的那一步已經標好（[AiRepairSession.stop]、[AiRepairSession.pause]）。
+    if (record.usage case final usage?) _onUsage?.call(usage);
+    // 按了暫停或結束：做著的那一步已經標好（[AiRepairSession.stop]、[AiRepairSession.pause]），
+    // 用掉的照算。
     if (_host.stopped) return;
     final reply = record.reply;
-    if (record.usage case final usage?) _onUsage?.call(usage);
     _log.both(agentRoundText(record));
     if (reply == null) {
       final error = record.error ?? '沒有回覆';

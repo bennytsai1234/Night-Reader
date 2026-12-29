@@ -1,6 +1,7 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
-import 'dart:io' show HttpDate, HttpException;
+import 'dart:io' show HttpDate, HttpException, IOException;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
@@ -61,9 +62,20 @@ final class AiMessage {
   final List<Object?> reasoningDetails;
   final List<Object?> responseItems;
 
-  /// 這則回覆是請 Claude 丟掉對不上的思考才拿到的（[AiChatClient.complete]）：
-  /// 它在的這段對話之後每次送都要這樣請，跟著對話存檔與接續。
+  /// 這段對話要請 Claude 丟掉對不上的思考。第一次遇到特定的拒收就記住，
+  /// 就算重送沒有成功，重開後也仍然生效。
   final bool dropsThinking;
+
+  AiMessage get droppingMismatchedThinking => AiMessage(
+    role,
+    content,
+    toolCalls: toolCalls,
+    toolCallId: toolCallId,
+    reasoning: reasoning,
+    reasoningDetails: reasoningDetails,
+    responseItems: responseItems,
+    dropsThinking: true,
+  );
 
   /// 拿掉只有原本那個服務認得的資料（[reasoningDetails]、[responseItems]、
   /// 工具呼叫的 [AiToolCall.extra]）：對話換給另一個服務接著問時用，話、
@@ -79,18 +91,88 @@ final class AiMessage {
     reasoning: reasoning,
   );
 
-  /// 遮掉 [secrets] 的這一句；沒有出現的原樣傳回。服務原樣收回的思考資料
-  /// （加密的思考、簽章、[reasoningDetails]）不動。
-  AiMessage hiding(Set<String> secrets) {
+  /// 只遮文字和工具參數的值。名稱、編號、簽章或密文碰巧和登入值有
+  /// 相同字樣也不能改，否則送回的工具與回執配不起來。
+  AiMessage hiding(Set<String> secrets, {bool dropThinking = false}) {
+    if (secrets.isEmpty && !dropThinking) return this;
     String hide(String text) => hideSecrets(text, secrets);
-    Object? hideIn(Object? value) => switch (value) {
+    Object? hideValues(Object? value) => switch (value) {
       final String text => hide(text),
-      final List<Object?> list => [for (final item in list) hideIn(item)],
-      final Map<Object?, Object?> map => <String, Object?>{
-        for (final MapEntry(:key, :value) in map.entries) '$key': hideIn(value),
-      },
+      final List<Object?> list => [for (final item in list) hideValues(item)],
+      final Map<String, Object?> map => map.map(
+        (key, value) => MapEntry(key, hideValues(value)),
+      ),
       _ => value,
     };
+
+    // 參數的鍵不遮。原文沒改就保留連空白在內的原樣。
+    String hideArguments(String raw) {
+      if (raw.isEmpty || !raw.contains('\\') && hide(raw) == raw) return raw;
+      try {
+        final value = jsonDecode(raw);
+        final safe = jsonEncode(hideValues(value));
+        return jsonEncode(value) == safe ? raw : safe;
+      } on FormatException {
+        return hide(raw);
+      }
+    }
+
+    Object? hideBlock(Object? item) {
+      if (item is! Map<String, Object?>) return item;
+      final safe = switch (item) {
+        {'type': 'tool_use', 'input': final Object input} => {
+          ...item,
+          'input': hideValues(input),
+        },
+        {'type': 'function_call', 'arguments': final String raw} => {
+          ...item,
+          'arguments': hideArguments(raw),
+        },
+        {'type': 'message' || 'reasoning'} => {
+          ...item,
+          for (final key in ['content', 'summary'])
+            if (item[key] case final List<Object?> parts)
+              key: [for (final part in parts) hideBlock(part)],
+        },
+        {'text': final String text} => {...item, 'text': hide(text)},
+        {'summary': final String text} => {...item, 'summary': hide(text)},
+        {'connector_text': final String text} => {
+          ...item,
+          'connector_text': hide(text),
+        },
+        _ => item,
+      };
+      return identical(item, safe) || jsonEncode(safe) == jsonEncode(item)
+          ? item
+          : safe;
+    }
+
+    // 簽章認前面的每一個字。命中思考本身時從該段拿掉，改到別的內容時
+    // 從下一段思考拿掉。隱藏思考不能讀，也不能改寫。
+    final items = <Object?>[];
+    for (final item in responseItems) {
+      if (item case {'type': 'thinking' || 'redacted_thinking'}) {
+        if (item case {'thinking': final String text} when hide(text) != text) {
+          dropThinking = true;
+        }
+        if (!dropThinking) items.add(item);
+      } else {
+        final safe = hideBlock(item);
+        if (!identical(safe, item)) dropThinking = true;
+        items.add(safe);
+      }
+    }
+    var thought = hide(reasoning);
+    final details = <Object?>[];
+    for (final detail in reasoningDetails) {
+      final safe = hideBlock(detail);
+      if (detail case {'signature': Object()} when !identical(safe, detail)) {
+        // 不能改寫其他服務簽過的文字。命中的整段略過，留下遮蔽說明。
+        if (!thought.contains(hiddenSecret)) thought = '$thought$hiddenSecret';
+        continue;
+      }
+      details.add(safe);
+    }
     final hidden = AiMessage(
       role,
       hide(content),
@@ -99,63 +181,24 @@ final class AiMessage {
           AiToolCall(
             id: call.id,
             name: call.name,
-            arguments: hide(call.arguments),
+            arguments: hideArguments(call.arguments),
             extra: call.extra,
           ),
       ],
       toolCallId: toolCallId,
-      reasoning: hide(reasoning),
-      reasoningDetails: reasoningDetails,
+      reasoning: thought,
+      reasoningDetails: details,
       dropsThinking: dropsThinking,
-      responseItems: [
-        for (final item in responseItems)
-          if (item case {
-            'type': 'thinking' || 'redacted_thinking' || 'reasoning',
-          })
-            item
-          else
-            hideIn(item),
-      ],
+      responseItems: items,
     );
     return hidden.content == content &&
             hidden.reasoning == reasoning &&
             listEquals(hidden.toolCalls, toolCalls) &&
-            jsonEncode(hidden.responseItems) == jsonEncode(responseItems)
+            listEquals(details, reasoningDetails) &&
+            listEquals(items, responseItems)
         ? this
         : hidden;
   }
-
-  /// 拿掉 Claude 帶簽章的思考，其他照舊。對話改過以後，改的地方之後的思考
-  /// 都對不上（簽章認前面的每一個字），服務會拒收整段對話；別家服務的資料
-  /// 不受影響，不動。[from] 是和這一句改之前比：從第一個不同的區塊算起。
-  AiMessage withoutClaudeThinking({AiMessage? from}) {
-    final was = from?.responseItems ?? const [];
-    var same = 0;
-    while (same < was.length &&
-        jsonEncode(was[same]) == jsonEncode(responseItems[same])) {
-      same++;
-    }
-    final kept = [
-      for (final (i, item) in responseItems.indexed)
-        if (!(i >= same && _isClaudeThinking(item))) item,
-    ];
-    if (kept.length == responseItems.length) return this;
-    return AiMessage(
-      role,
-      content,
-      toolCalls: toolCalls,
-      toolCallId: toolCallId,
-      reasoning: reasoning,
-      reasoningDetails: reasoningDetails,
-      responseItems: kept,
-      dropsThinking: dropsThinking,
-    );
-  }
-
-  static bool _isClaudeThinking(Object? item) => switch (item) {
-    {'type': 'thinking' || 'redacted_thinking'} => true,
-    _ => false,
-  };
 
   /// 送給服務的樣子（OpenAI 的 `chat/completions`）。思考放在
   /// `reasoning_content`（DeepSeek 的欄位，OpenRouter、OpenCode Go 也認）。
@@ -280,6 +323,12 @@ final class AiReply {
   final bool dropsThinking;
 }
 
+/// 迴圈（`runAgent`）送來的這一輪對話。迴圈一輪只補送一次，思考對不上時也由
+/// 它記住再補送，[AiChatClient] 不自己重送。
+final class AiAgentMessages extends UnmodifiableListView<AiMessage> {
+  AiAgentMessages(super.source);
+}
+
 /// AI 服務回了錯，或回的東西讀不懂；[message] 給使用者看。[retryable] 是
 /// 一時的狀況（連線中斷、HTTP 408／429／5xx，不含額度用完），再送一次可能
 /// 就好。[usage] 是出錯前服務回報的用量，沒回報過時是照字數的估計
@@ -318,6 +367,19 @@ class AiEmptyReply extends AiServiceException {
   const AiEmptyReply({super.usage}) : super('AI 服務回了空的內容', estimated: false);
 }
 
+/// 已收到實報才停止，仍是取消，不是可以補送的連線錯誤。
+final class AiCallCancelled extends DioException {
+  AiCallCancelled(DioException cause, this.usage)
+    : super(
+        requestOptions: cause.requestOptions,
+        type: DioExceptionType.cancel,
+        message: '已停止',
+        stackTrace: cause.stackTrace,
+      );
+
+  final AiUsage usage;
+}
+
 /// 卡住：[AiCallLimits.stall] 沒有任何資料，或到了總時限還沒有任何輸出。
 /// 多半是服務端的事，同一段對話原封不動重送；已經等夠久了，馬上送。
 class AiStalled extends AiServiceException {
@@ -326,6 +388,15 @@ class AiStalled extends AiServiceException {
 
   @override
   Duration get resendWait => Duration.zero;
+}
+
+/// 服務要求等很久（超過 [AiAgentKnobs.resendWaitLimit]），還沒到就不送：這次
+/// 沒有問 AI。
+class AiServiceHeld extends AiServiceException {
+  const AiServiceHeld(super.message) : super(retryable: true, estimated: false);
+
+  @override
+  Duration? get resendWait => null;
 }
 
 /// 失控：碰到單次輸出上限、超過總時限還在輸出，或連續好幾句都是前面出現
@@ -349,7 +420,8 @@ class AiRunaway extends AiServiceException {
 /// （接著做時換了偏好、遮掉後來才認出的秘密）就對不上。同一段對話馬上重送
 /// 時，[AiChatClient] 會請它丟掉對不上的思考。
 class AiThinkingMismatch extends AiServiceException {
-  const AiThinkingMismatch(super.message);
+  const AiThinkingMismatch(super.message, {super.usage})
+    : super(estimated: false);
 
   @override
   Duration get resendWait => Duration.zero;
@@ -505,9 +577,10 @@ class AiChatClient {
   /// `max_completion_tokens`，送錯會被拒）：輸出上限在這裡數收到的字。
   /// Claude 規定要送 `max_tokens`，只對它送（[anthropicMaxTokens]）。
   ///
-  /// 這裡不重送：一時的錯由迴圈補送一次（[AiServiceException.resendWait]）。
-  /// Claude 說對話裡的思考對不上（[AiThinkingMismatch]）之後，補送的這次與
-  /// 這段對話之後都請它丟掉對不上的（[AiMessage.dropsThinking]）。
+  /// 一時的錯這裡不重送，由迴圈補送一次（[AiServiceException.resendWait]）。
+  /// Claude 說對話裡的思考對不上（[AiThinkingMismatch]）時，請它丟掉對不上的
+  /// 再送一次，這段對話之後都這樣送（[AiMessage.dropsThinking]）；迴圈送來的
+  /// （[AiAgentMessages]）由迴圈送這一次。
   Future<AiReply> complete(
     List<AiMessage> messages, {
     List<AiTool> tools = const [],
@@ -516,6 +589,23 @@ class AiChatClient {
   }) async {
     _dropsThinking =
         _dropsThinking || messages.any((message) => message.dropsThinking);
+    if (_dropsThinking) return _send(messages, tools, cancelToken, limits);
+    try {
+      return await _send(messages, tools, cancelToken, limits);
+    } on AiThinkingMismatch {
+      _dropsThinking = true;
+      if (messages is AiAgentMessages) rethrow;
+      return _send(messages, tools, cancelToken, limits);
+    }
+  }
+
+  Future<AiReply> _send(
+    List<AiMessage> messages,
+    List<AiTool> tools,
+    CancelToken? cancelToken,
+    AiCallLimits? limits,
+  ) async {
+    if (cancelToken?.cancelError case final cancelled?) throw cancelled;
     final bounds = limits ?? AiAgentKnobs.call;
     final guard = CancelToken();
     unawaited(
@@ -532,6 +622,7 @@ class AiChatClient {
     final reader = _StreamReader(
       bounds,
       wire: wire,
+      apiKey: service.apiKey,
       promptChars: messages.fold(
         0,
         (sum, m) =>
@@ -622,15 +713,17 @@ class AiChatClient {
       final status = response.statusCode ?? 0;
       final body = response.data!;
       final type = response.headers.value(Headers.contentTypeHeader) ?? '';
+      final badStatus = status < 200 || status >= 300;
+      final streamed = !badStatus && type.contains('event-stream');
       Duration? firstData;
       final bytes = <int>[];
-      final decoder = const Utf8Decoder(allowMalformed: true)
-          .startChunkedConversion(reader);
+      final decoder = utf8.decoder.startChunkedConversion(reader);
+      DioExceptionType? disconnect;
       try {
         await for (final chunk in body.stream) {
           firstData ??= watch.elapsed;
           armStall();
-          if (status < 200 || status >= 300 || !type.contains('event-stream')) {
+          if (!streamed) {
             bytes.addAll(chunk);
             if (bytes.length > maxResponseBytes) {
               throw const AiServiceException('AI 回的內容太長');
@@ -638,35 +731,45 @@ class AiChatClient {
           } else {
             decoder.add(chunk);
             if (reader.runaway case final reason?) throw reason;
+            if (reader.done) break;
           }
         }
         decoder.close();
+      } on FormatException {
+        reader.malformed();
+      } on IOException {
+        // 連線套件也可能原樣轉交系統的斷線錯誤。和提早關閉一樣，
+        // 讓下面先處理停止、已收到的結尾和服務錯誤。
+        disconnect = DioExceptionType.connectionError;
       } on DioException catch (error) {
-        if (stopped case final reason?) throw reason;
-        if (CancelToken.isCancel(error)) rethrow;
-        throw AiServiceException(
-          'AI 服務的連線中斷了',
-          retryable: true,
-          usage: reader.estimate,
-          estimated: reader.estimated,
-        );
+        if (stopped == null && CancelToken.isCancel(error)) rethrow;
+        disconnect = error.type;
       }
-      if (stopped case final reason?) throw reason;
-      if (status < 200 || status >= 300) {
-        final data = _json(bytes);
+      if (stopped case final reason?
+          when reader.problem == null && !reader.ended) {
+        throw reason;
+      }
+      final data = streamed ? null : _json(bytes);
+      if (badStatus) {
+        reader.readUsage(data);
+      } else if (!streamed && (disconnect == null || data != null)) {
+        // 非串流的尾端斷線時，讀得懂的用量、錯誤與輸出上限仍有效。
+        reader.whole(data);
+      }
+      if (cancelToken?.cancelError case final cancelled?) throw cancelled;
+      final canRetry = disconnect != DioExceptionType.badCertificate;
+      if (badStatus) {
         var failure = _failure(status, data, service.apiKey);
-        if (wire == AiWire.messages && status == 400) {
+        if (disconnect == null && wire == AiWire.messages && status == 400) {
           // 官方說這個錯只能認這句話，其他的字會改。
           if (data case {'error': {'message': final String message}}
               when message.contains(
                 'The block is bound to a different conversation',
               )) {
-            _dropsThinking = true;
-            throw AiThinkingMismatch(failure);
+            throw AiThinkingMismatch(failure, usage: reader.usage);
           }
         }
-        final retryable =
-            status == 408 || status == 429 && !_spent(data) || status >= 500;
+        final retryable = canRetry && _retryable(data, status: status);
         final retryAfter = retryable
             ? _retryAfter(response.headers['retry-after']?.firstOrNull)
             : null;
@@ -678,35 +781,36 @@ class AiChatClient {
           failure,
           retryable: retryable,
           retryAfter: retryAfter,
+          usage: reader.usage,
+          estimated: false,
         );
       }
-      if (!type.contains('event-stream')) reader.whole(_json(bytes));
-      if (reader.error case final message?) {
+      if (reader.pendingServiceLimit) throw reader.serviceLimitError;
+      if (reader.problem case final problem?) {
         throw AiServiceException(
-          'AI 服務出錯：${_withoutKey(message, service.apiKey)}',
-          retryable: reader.transient,
-          usage: reader.estimate,
-          estimated: reader.estimated,
-        );
-      }
-      if (reader.declined case final message?) {
-        throw AiServiceException(
-          message,
-          usage: reader.estimate,
-          estimated: reader.estimated,
-        );
-      }
-      // 沒收到結束就斷的，工具呼叫與要送回的項目都可能不完整，同連線中斷
-      // （程式審查）。
-      if (!reader.ended) {
-        throw AiServiceException(
-          'AI 服務的連線中斷了',
-          retryable: true,
+          _withoutKey(problem.message, service.apiKey),
+          retryable: problem.retryable,
           usage: reader.estimate,
           estimated: reader.estimated,
         );
       }
       if (reader.runaway case final reason?) throw reason;
+      // 串流能用正式結尾確認收完。整份回覆要等傳輸成功，才可交出工具。
+      if (!reader.ended || !streamed && disconnect != null) {
+        throw AiServiceException(
+          'AI 服務的連線中斷了',
+          retryable: canRetry,
+          usage: reader.estimate,
+          estimated: reader.estimated,
+        );
+      }
+      if (reader.hasIncompleteCall) {
+        throw AiServiceException(
+          'AI 服務的工具呼叫沒有收完整',
+          usage: reader.estimate,
+          estimated: reader.estimated,
+        );
+      }
       final content = reader.content.toString();
       final toolCalls = reader.toolCalls;
       if (content.trim().isEmpty && toolCalls.isEmpty) {
@@ -723,12 +827,18 @@ class AiChatClient {
         dropsThinking: _dropsThinking,
       );
     } on DioException catch (error) {
+      if (CancelToken.isCancel(error) && stopped == null) {
+        if (reader.usage case final reported?) {
+          throw AiCallCancelled(error, reported);
+        }
+        rethrow;
+      }
       if (stopped case final reason?) throw reason;
-      if (CancelToken.isCancel(error)) rethrow;
       throw AiServiceException('連不上 AI 服務（${uri.host}）', retryable: true);
     } finally {
       stall?.cancel();
       total.cancel();
+      if (reader.done && !guard.isCancelled) guard.cancel('已收完');
     }
   }
 
@@ -789,7 +899,7 @@ class AiChatClient {
   static const int anthropicMaxTokens = 64000;
 
   /// 接受官方「拒答時改用備援模型」（`fallbacks: "default"`）的模型。其他
-  /// 模型送了會被拒，不送；拒答時照 [_StreamReader.declined] 回報。
+  /// 模型送了會被拒，不送；拒答時照 [_StreamReader.problem] 回報。
   static const Set<String> anthropicFallbackModels = {
     'claude-fable-5',
     'claude-fable-5-1',
@@ -965,19 +1075,29 @@ class AiChatClient {
 
   static Object? _json(List<int> bytes) {
     try {
-      return jsonDecode(utf8.decode(bytes, allowMalformed: true));
+      return jsonDecode(utf8.decode(bytes));
     } on FormatException {
       return null;
     }
   }
 
   /// Claude 的用量：`input_tokens` 不含快取讀到與寫入的部分，加回去才是
-  /// 送出的全部（同其他服務的 prompt）；沒有分開回報思考用了多少。
+  /// 送出的全部（同其他服務的 prompt）。有備援明細時，最外層只表示最後
+  /// 一次。這裡合計各次實際用量，和服務是否計費分開。
   static AiUsage anthropicUsageOf(Map<dynamic, dynamic> usage) {
-    int read(String key) => switch (usage[key]) {
-      final num value => value.toInt(),
-      _ => 0,
-    };
+    final iterations = usage['iterations'];
+    final attempts = iterations is List && iterations.isNotEmpty
+        ? iterations.whereType<Map>()
+        : [usage];
+    int read(String key) => attempts.fold<int>(
+      0,
+      (total, attempt) =>
+          total +
+          switch (attempt[key]) {
+            final num value => value.toInt(),
+            _ => 0,
+          },
+    );
     final cached = read('cache_read_input_tokens');
     return (
       prompt:
@@ -1012,17 +1132,6 @@ class AiChatClient {
     );
   }
 
-  /// HTTP 429 是額度用完，不是太頻繁：等多久都一樣，不補送（OpenAI 的
-  /// `insufficient_quota`、Claude 的 `enforced_spend_limit_reached`）。
-  static bool _spent(Object? data) => switch (data) {
-    {'error': {'code': 'insufficient_quota'}} ||
-    {'error': {'type': 'insufficient_quota'}} ||
-    {
-      'error': {'details': {'error_code': 'enforced_spend_limit_reached'}},
-    } => true,
-    _ => false,
-  };
-
   /// `Retry-After`：幾秒之後，或一個時刻（過了就是現在）。讀不懂當沒說。
   static Duration? _retryAfter(String? header) {
     final text = header?.trim() ?? '';
@@ -1042,8 +1151,65 @@ class AiChatClient {
 
   /// 服務的錯誤訊息有時把收到的金鑰原樣回顯（「Incorrect API key provided:
   /// sk-…」）：錯誤離開這裡之前換掉，畫面、紀錄與結果都看不到。
-  static String _withoutKey(String text, String key) =>
-      key.isEmpty ? text : text.replaceAll(key, aiRepairRedacted);
+  static String _withoutKey(String text, String key) {
+    if (key.isEmpty) return text;
+    final hidden = hideSecrets(text, {key});
+    if (!hidden.contains('%')) return hidden;
+    // 只統一網址跳脫碼的大小寫，金鑰本身仍要逐字相同。空格可能是 + 或 %20。
+    final normalized = hidden.replaceAllMapped(
+      RegExp(r'%[0-9a-fA-F]{2}'),
+      (match) => match[0]!.toUpperCase(),
+    );
+    final safe = normalized
+        .replaceAll(Uri.encodeQueryComponent(key), aiRepairRedacted)
+        .replaceAll(Uri.encodeComponent(key), aiRepairRedacted);
+    return safe == normalized ? hidden : safe;
+  }
+
+  /// 只認服務明示的暫時性錯誤，不從錯誤文字猜。額度與認證錯誤優先。
+  static bool _retryable(Object? data, {int? status}) {
+    bool temporary(int? value) =>
+        value == 408 ||
+        value == 429 ||
+        value != null && value >= 500 && value < 600;
+    final failure = data is Map ? data['error'] ?? data : data;
+    if (failure is! Map) return temporary(status);
+    final codes = [
+      for (final key in ['code', 'type', 'status'])
+        if (failure[key] case final Object code) '$code',
+    ];
+    if (failure['details'] case {
+      'error_code': 'enforced_spend_limit_reached',
+    }) {
+      return false;
+    }
+    if (codes.any(
+      const {
+        'insufficient_quota',
+        'authentication_error',
+        'invalid_api_key',
+        'permission_error',
+        '401',
+        '402',
+        '403',
+      }.contains,
+    )) {
+      return false;
+    }
+    if (status != null) return temporary(status);
+    return codes.any(
+      (code) =>
+          temporary(int.tryParse(code)) ||
+          const {
+            'overloaded_error',
+            'api_error',
+            'timeout_error',
+            'rate_limit_error',
+            'server_error',
+            'rate_limit_exceeded',
+          }.contains(code),
+    );
+  }
 
   static String _failure(int status, Object? data, String key) {
     final detail = switch (data) {
@@ -1141,15 +1307,24 @@ final class _Call {
   final Map<String, Object?> extra = {};
 }
 
+/// 相容服務可能只給結束原因。等後面的用量或結尾標記，連線關閉也可收尾。
+enum _StreamEnd { reading, finishReason, done }
+
 /// 讀 `text/event-stream`：每行 `data: {...}`，`[DONE]` 結束。邊讀邊數輸出
-/// 的字與重複的句子，失控時記下原因（[runaway]），呼叫的地方停掉連線。
+/// 的字與重複的句子，本機判定失控（[runaway]）就立刻停掉連線。
 /// [wire] 是 `responses` 與 Claude `messages` 時讀它們的事件（每筆資料帶
 /// `type`），否則是 `chat/completions` 的片段。
 final class _StreamReader implements Sink<String> {
-  _StreamReader(this.limits, {required this.wire, required this.promptChars});
+  _StreamReader(
+    this.limits, {
+    required this.wire,
+    required this.apiKey,
+    required this.promptChars,
+  });
 
   final AiCallLimits limits;
   final AiWire wire;
+  final String apiKey;
 
   /// 送出的對話共幾字，估用量用（[estimate]）。
   final int promptChars;
@@ -1168,39 +1343,75 @@ final class _StreamReader implements Sink<String> {
   /// `index`。
   final Map<int, Map<String, Object?>> _items = {};
   AiUsage? usage;
-  String? error;
+  ({String message, bool retryable})? problem;
 
-  /// 出錯時服務給的種類與代碼（[_failed]）。
-  final Set<String> _codes = {};
+  void _reject(String message, {bool retryable = false}) {
+    if (problem == null || problem!.retryable && !retryable) {
+      problem = (message: message, retryable: retryable);
+    }
+  }
 
-  /// 這個錯是一時的，再送一次可能就好。服務什麼都沒標時也算；額度用完的
-  /// 不算，就算同時標了太頻繁。
-  bool get transient =>
-      !_quotaSpent && (_codes.isEmpty || _codes.any(_transientCodes.contains));
-  bool _quotaSpent = false;
+  void malformed() => _reject('AI 服務回的內容讀不懂');
 
-  static const Set<String> _transientCodes = {
-    'overloaded_error', 'api_error', 'timeout_error', 'rate_limit_error', //
-    'server_error', 'rate_limit_exceeded',
-    '408', '429', '500', '502', '503', '504', '529',
-  };
-
-  /// Claude 拒絕回答（`stop_reason: refusal`）時給使用者看的話：不是一時的
-  /// 狀況，重送一樣被拒。
-  String? declined;
+  void _failed(Object failure) {
+    final message = switch (failure) {
+      {'message': final String text} || final String text => text,
+      _ => '',
+    };
+    _reject(
+      message.isEmpty ? 'AI 服務出錯' : 'AI 服務出錯：$message',
+      retryable: AiChatClient._retryable(failure),
+    );
+  }
 
   /// Claude 的用量分在開始與結束兩個事件裡，接起來。
   final Map<dynamic, dynamic> _anthropicUsage = {};
   AiRunaway? runaway;
+
+  /// 服務報上限時這輪就失敗。還沒收到結尾的串流只收尾和用量，
+  /// 等到收完、逾時或斷線才決定是否要估算。
+  bool pendingServiceLimit = false;
+
+  void _serviceLimit() {
+    if (done) {
+      runaway ??= serviceLimitError;
+    } else {
+      pendingServiceLimit = true;
+    }
+  }
+
+  AiRunaway get serviceLimitError => AiRunaway(
+    'AI 回覆碰到服務的單次輸出上限',
+    tail: tail,
+    usage: estimate,
+    estimated: estimated,
+  );
+
   String _pending = '';
   String _sentence = '';
   final Set<String> _seen = {};
   int _repeats = 0;
 
-  /// 回覆收完了：整份回應，或串流的結束。`responses` 是結束事件（完成、沒
+  /// 已知結束原因或收到結尾標記。`responses` 是結束事件（完成、沒
   /// 完成或失敗），Claude 是 `message_stop`，`chat/completions` 是結束原因
   /// （`finish_reason`）或 `[DONE]`：相容服務有的只給其中一個。
-  bool ended = false;
+  _StreamEnd _end = _StreamEnd.reading;
+  bool get ended => pendingServiceLimit || _end != _StreamEnd.reading;
+  bool get done => _end == _StreamEnd.done;
+
+  /// 以最後要送回的區塊核對呼叫。備援模型已放棄的工具不在這裡。
+  bool get hasIncompleteCall =>
+      _calls.any(
+        (call) =>
+            call.name.trim().isEmpty || wire != AiWire.chat && call.id.isEmpty,
+      ) ||
+      _byIndex.keys.any(
+        (i) => switch (wire) {
+          AiWire.chat => false,
+          AiWire.messages => _items[i]?['input'] is! Map,
+          AiWire.responses => _items[i]?['arguments'] is! String,
+        },
+      );
 
   bool get hasOutput =>
       content.isNotEmpty || reasoning.isNotEmpty || _calls.isNotEmpty;
@@ -1229,8 +1440,11 @@ final class _StreamReader implements Sink<String> {
   /// 思考、回覆與工具呼叫各自的最後 1,000 字，分開標出來：看得出失控出在
   /// 哪一段。
   String get tail {
-    String last(String text) =>
-        text.length <= 1000 ? text : text.substring(text.length - 1000);
+    String last(String text) {
+      final safe = AiChatClient._withoutKey(text, apiKey);
+      return safe.length <= 1000 ? safe : safe.substring(safe.length - 1000);
+    }
+
     final calls = [for (final call in _calls) '${call.name} ${call.arguments}']
         .join('\n');
     return [
@@ -1258,8 +1472,7 @@ final class _StreamReader implements Sink<String> {
     );
   }
 
-  /// [estimate] 是估的，不是服務回報的。
-  bool get estimated => usage == null;
+  bool get estimated => usage == null && hasOutput;
 
   static const double _charsPerToken = 2.5;
 
@@ -1280,10 +1493,10 @@ final class _StreamReader implements Sink<String> {
   }
 
   void _line(String line) {
-    if (!line.startsWith('data:')) return;
+    if (done || !line.startsWith('data:')) return;
     final payload = line.substring(5).trim();
     if (payload == '[DONE]') {
-      if (wire == AiWire.chat) ended = true;
+      if (wire == AiWire.chat) _end = _StreamEnd.done;
       return;
     }
     if (payload.isEmpty) return;
@@ -1291,9 +1504,15 @@ final class _StreamReader implements Sink<String> {
     try {
       json = jsonDecode(payload);
     } on FormatException {
+      return malformed();
+    }
+    if (json is! Map) return malformed();
+    readUsage(json);
+    if (wire == AiWire.messages && json['type'] == 'message_stop') {
+      _end = _StreamEnd.done;
       return;
     }
-    if (json is! Map) return;
+    if (pendingServiceLimit) return;
     switch (wire) {
       case AiWire.chat:
         _chunk(json);
@@ -1306,8 +1525,9 @@ final class _StreamReader implements Sink<String> {
 
   /// 整份 JSON 的回應（服務不理 `stream`）。
   void whole(Object? json) {
-    if (wire == AiWire.chat) ended = true;
-    if (json is! Map) return;
+    if (json is! Map) return malformed();
+    readUsage(json);
+    _end = _StreamEnd.done;
     if (wire == AiWire.responses) {
       _completed(json, whole: true);
       return;
@@ -1316,23 +1536,20 @@ final class _StreamReader implements Sink<String> {
       _claudeWhole(json);
       return;
     }
-    if (json['usage'] is Map) usage = AiChatClient.usageOf(json);
-    _chunk({...json, 'usage': null});
+    _chunk(json);
   }
 
-  /// 串流裡（或 HTTP 200 的整份回應裡）的錯：[failure] 是一句話，或帶著種類
-  /// 與代碼的物件。
-  void _failed(Object? failure) {
-    error = switch (failure) {
-      {'message': final String message} => message,
-      _ => '$failure',
-    };
-    if (failure is! Map) return;
-    _quotaSpent = AiChatClient._spent({'error': failure});
-    for (final key in const ['type', 'code']) {
-      final code = '${failure[key] ?? ''}';
-      // `responses` 的錯誤事件本身的 `type` 就叫 error，不是種類。
-      if (code.isNotEmpty && code != 'error') _codes.add(code);
+  /// 每段先取用量，再判斷錯誤。服務多次回報的是同一次請求的累計數。
+  void readUsage(Object? data) {
+    if (data case {'usage': final Map used} when used.isNotEmpty) {
+      if (wire == AiWire.messages) {
+        for (final MapEntry(:key, :value) in used.entries) {
+          if (value != null) _anthropicUsage[key] = value;
+        }
+        usage = AiChatClient.anthropicUsageOf(_anthropicUsage);
+      } else {
+        usage = AiChatClient.usageOf(data);
+      }
     }
   }
 
@@ -1340,15 +1557,24 @@ final class _StreamReader implements Sink<String> {
 
   void _chunk(Map<dynamic, dynamic> json) {
     if (json['error'] case final Object failure) {
-      _failed(failure);
-      return;
+      return _failed(failure);
     }
-    if (json['usage'] is Map) usage = AiChatClient.usageOf(json);
     final choices = json['choices'];
-    if (choices is! List || choices.isEmpty || choices.first is! Map) return;
+    if (choices == null && json['usage'] is Map) return;
+    if (choices is! List) return malformed();
+    if (choices.isEmpty) return;
+    if (choices.first is! Map) return malformed();
     final choice = choices.first as Map;
     final delta = choice['delta'] ?? choice['message'];
+    if (delta is! Map && choice['finish_reason'] == null) return malformed();
     if (delta is Map) {
+      // 結束原因後還可以有用量，不能再接新的內容或工具。
+      if (_end == _StreamEnd.finishReason && delta.isNotEmpty) {
+        return malformed();
+      }
+      if (delta['refusal'] case final String refusal when refusal.isNotEmpty) {
+        _reject('AI 服務拒絕回答這個請求');
+      }
       // DeepSeek 的 reasoning_content、OpenRouter 的 reasoning。
       final thought = delta['reasoning_content'] ?? delta['reasoning'];
       if (thought is String && thought.isNotEmpty) _out(reasoning, thought);
@@ -1360,21 +1586,25 @@ final class _StreamReader implements Sink<String> {
       final said = delta['content'];
       if (said is String && said.isNotEmpty) _out(content, said);
       final calls = delta['tool_calls'];
+      if (calls != null && calls is! List) return malformed();
       if (calls is List) {
         for (final call in calls) {
-          if (call is Map) _callPiece(call);
+          if (call is! Map) return malformed();
+          _callPiece(call);
         }
       }
     }
-    final finish = choice['finish_reason'];
-    if (finish != null) ended = true;
-    if (finish == 'length') {
-      runaway ??= AiRunaway(
-        'AI 回覆碰到服務的單次輸出上限',
-        tail: tail,
-        usage: estimate,
-        estimated: estimated,
-      );
+    switch (choice['finish_reason']) {
+      case null:
+        break;
+      case 'stop' || 'tool_calls' || 'function_call':
+        if (!done) _end = _StreamEnd.finishReason;
+      case 'length':
+        _serviceLimit();
+      case 'content_filter':
+        _reject('AI 服務擋下了這次回覆');
+      default:
+        _reject('AI 回覆沒有正常結束');
     }
   }
 
@@ -1384,8 +1614,15 @@ final class _StreamReader implements Sink<String> {
   /// 其他接在最後一個後面。參數只數字數（輸出上限），不數重複的句子。
   void _callPiece(Map<dynamic, dynamic> call) {
     final index = call['index'];
+    if (index != null && index is! int ||
+        call['function'] != null && call['function'] is! Map) {
+      return malformed();
+    }
     final id = call['id'] is String ? call['id'] as String : '';
     final function = call['function'] is Map ? call['function'] as Map : null;
+    if (function?['arguments'] != null && function?['arguments'] is! String) {
+      return malformed();
+    }
     final name = function?['name'] is String ? function!['name'] as String : '';
     final into = switch (index) {
       // 同一個位置換了編號是新的呼叫：有的服務每個呼叫都標 0。
@@ -1460,6 +1697,8 @@ final class _StreamReader implements Sink<String> {
     switch (json['type']) {
       case 'response.output_text.delta':
         if (json['delta'] case final String delta) _out(content, delta);
+      case 'response.refusal.delta' || 'response.refusal.done':
+        _reject('AI 服務拒絕回答這個請求');
       case 'response.reasoning_summary_text.delta' ||
           'response.reasoning_text.delta':
         if (json['delta'] case final String delta) _out(reasoning, delta);
@@ -1472,6 +1711,8 @@ final class _StreamReader implements Sink<String> {
         if (json['delta'] case final String delta) {
           _byIndex.putIfAbsent(position, _newCall).arguments.write(delta);
           _checkLength();
+        } else {
+          malformed();
         }
       case 'response.output_item.done':
         if (json['item'] case final Map<dynamic, dynamic> item) {
@@ -1480,6 +1721,13 @@ final class _StreamReader implements Sink<String> {
       case 'response.completed' || 'response.incomplete' || 'response.failed':
         if (json['response'] case final Map<dynamic, dynamic> response) {
           _completed(response, whole: false);
+          if (json['type'] != 'response.completed' &&
+              problem == null &&
+              runaway == null) {
+            _reject('AI 回覆沒有完成');
+          }
+        } else {
+          malformed();
         }
       case 'error':
         _failed(json['error'] ?? json);
@@ -1507,6 +1755,9 @@ final class _StreamReader implements Sink<String> {
     };
     switch (item['type']) {
       case 'function_call':
+        if (item['status'] != null && item['status'] != 'completed') {
+          return malformed();
+        }
         final call = _responseCall(position, item);
         if (item['arguments'] case final String arguments) {
           call.arguments
@@ -1514,10 +1765,14 @@ final class _StreamReader implements Sink<String> {
             ..write(arguments);
           _checkLength();
         }
-      case 'message' when whole:
+      case 'message':
         for (final part
             in item['content'] is List ? item['content'] as List : const []) {
-          if (part case {'type': 'output_text', 'text': final String text}) {
+          if (part case {'type': 'refusal'}) {
+            _reject('AI 服務拒絕回答這個請求');
+          }
+          if (part case {'type': 'output_text', 'text': final String text}
+              when whole) {
             _out(content, text);
           }
         }
@@ -1532,32 +1787,32 @@ final class _StreamReader implements Sink<String> {
   /// 回應結束（或整份回應）：用量、沒完成的原因、錯誤。帶著的輸出項目
   /// 是完整的一份，以它為準（串流時蓋過一路收到的項目）。
   void _completed(Map<dynamic, dynamic> response, {required bool whole}) {
-    ended = true;
-    if (response['usage'] is Map) usage = AiChatClient.usageOf(response);
+    _end = _StreamEnd.done;
+    if (!whole) readUsage(response);
     if (response['output'] case final List output when output.isNotEmpty) {
       _calls.clear();
       _byIndex.clear();
       _items.clear();
       for (final (position, item) in output.indexed) {
-        if (item is Map) _item(position, item, whole: whole);
+        if (item is! Map) return malformed();
+        _item(position, item, whole: whole);
       }
+    } else if (response['output'] != null && _calls.isNotEmpty) {
+      malformed();
     }
-    if (response['error'] case final Map<dynamic, dynamic> failure
-        when failure['message'] is String) {
+    if (response['error'] case final Object failure) {
       _failed(failure);
     }
     if (response['incomplete_details'] case {'reason': final reason}) {
       if (reason == 'max_output_tokens') {
-        runaway ??= AiRunaway(
-          'AI 回覆碰到服務的單次輸出上限',
-          tail: tail,
-          usage: estimate,
-          estimated: estimated,
-        );
+        _serviceLimit();
       } else {
-        error ??= 'AI 回覆沒有完成（$reason）';
-        _codes.add('$reason');
+        _reject('AI 回覆沒有完成（$reason）');
       }
+    } else if (response['status'] != null &&
+        response['status'] != 'completed' &&
+        problem == null) {
+      _reject('AI 回覆沒有完成');
     }
   }
 
@@ -1568,15 +1823,17 @@ final class _StreamReader implements Sink<String> {
     final index = json['index'] is int ? json['index'] as int : 0;
     switch (json['type']) {
       case 'message_start':
-        if (json['message'] case {'usage': final Map<dynamic, dynamic> used}) {
-          _claudeUsage(used);
-        }
+        readUsage(json['message']);
       case 'content_block_start':
         if (json['content_block'] case final Map<dynamic, dynamic> block) {
+          if (_items.containsKey(index)) return malformed();
           _claudeBlock(index, block, whole: false);
+        } else {
+          malformed();
         }
       case 'content_block_delta':
-        final block = _items[index] ??= {};
+        final block = _items[index];
+        if (block == null) return malformed();
         switch (json['delta']) {
           case {'type': 'text_delta', 'text': final String text}:
             block['text'] = '${block['text'] ?? ''}$text';
@@ -1587,12 +1844,18 @@ final class _StreamReader implements Sink<String> {
           case {'type': 'signature_delta', 'signature': final String text}:
             block['signature'] = '${block['signature'] ?? ''}$text';
           case {'type': 'input_json_delta', 'partial_json': final String text}:
-            _byIndex.putIfAbsent(index, _newCall).arguments.write(text);
+            if (block['type'] != 'tool_use') return;
+            final call = _byIndex[index];
+            if (call == null || block.containsKey('input')) return malformed();
+            call.arguments.write(text);
             _checkLength();
+          case {'type': 'input_json_delta'}:
+            malformed();
         }
       case 'content_block_stop':
         // 工具呼叫的參數接完了：送回的區塊帶物件。
         if (_items[index] case final block? when block['type'] == 'tool_use') {
+          if (json['incomplete'] == true) return;
           final call = _byIndex[index];
           final arguments = call?.arguments.toString() ?? '';
           block['input'] = AiChatClient._toolInput(
@@ -1600,14 +1863,9 @@ final class _StreamReader implements Sink<String> {
           );
         }
       case 'message_delta':
-        if (json['usage'] case final Map<dynamic, dynamic> used) {
-          _claudeUsage(used);
-        }
         if (json['delta'] case final Map<dynamic, dynamic> delta) {
           _claudeStop(delta);
         }
-      case 'message_stop':
-        ended = true;
       case 'error':
         _failed(json['error'] ?? json);
     }
@@ -1635,7 +1893,8 @@ final class _StreamReader implements Sink<String> {
           _checkLength();
         } else {
           // 串流時開始的 `input` 是空的，參數接在後面的片段。
-          copy['input'] = const <String, Object?>{};
+          // 到 content_block_stop 才補回；即使參數湊巧能解析也不能提前執行。
+          copy.remove('input');
         }
       case 'fallback':
         _handOver(index);
@@ -1668,26 +1927,16 @@ final class _StreamReader implements Sink<String> {
 
   /// 整份 JSON 的 Claude 回應。
   void _claudeWhole(Map<dynamic, dynamic> json) {
-    if (json['error'] case final Map<dynamic, dynamic> failure
-        when failure['message'] is String) {
-      _failed(failure);
-      return;
+    if (json['error'] case final Object failure) {
+      return _failed(failure);
     }
-    ended = true;
-    if (json['usage'] case final Map<dynamic, dynamic> used) _claudeUsage(used);
     if (json['content'] case final List blocks) {
       for (final (index, block) in blocks.indexed) {
-        if (block is Map) _claudeBlock(index, block, whole: true);
+        if (block is! Map) return malformed();
+        _claudeBlock(index, block, whole: true);
       }
     }
     _claudeStop(json);
-  }
-
-  void _claudeUsage(Map<dynamic, dynamic> used) {
-    for (final MapEntry(:key, :value) in used.entries) {
-      if (value != null) _anthropicUsage[key] = value;
-    }
-    usage = AiChatClient.anthropicUsageOf(_anthropicUsage);
   }
 
   /// 回覆為什麼停：碰到輸出上限是失控，拒答另外記，其他沒正常結束的是錯誤。
@@ -1696,21 +1945,15 @@ final class _StreamReader implements Sink<String> {
       case null || 'end_turn' || 'tool_use' || 'stop_sequence':
         break;
       case 'max_tokens':
-        runaway ??= AiRunaway(
-          'AI 回覆碰到服務的單次輸出上限',
-          tail: tail,
-          usage: estimate,
-          estimated: estimated,
-        );
+        _serviceLimit();
       case 'refusal':
         final category = switch (json['stop_details']) {
           {'category': final String category} => '（$category）',
           _ => '',
         };
-        declined = 'Claude 拒絕回答這個請求$category';
+        _reject('Claude 拒絕回答這個請求$category');
       case final reason:
-        error ??= 'AI 回覆沒有完成（$reason）';
-        _codes.add('$reason');
+        _reject('AI 回覆沒有完成（$reason）');
     }
   }
 

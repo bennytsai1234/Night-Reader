@@ -25,7 +25,7 @@ final class _Job extends AgentTask<String> {
   String noToolCall(AiReply reply) => '沒有叫工具';
 
   @override
-  void resending(AgentRoundRecord record, Duration wait, AgentStats stats) =>
+  void resending(AgentRoundRecord record, Duration wait) =>
       resends.add((record, wait));
 
   @override
