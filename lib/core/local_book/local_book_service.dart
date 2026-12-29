@@ -2350,8 +2350,7 @@ class LocalBookService {
     throw LocalBookContentException('本地書索引缺失，請重新匯入');
   }
 
-  /// 關掉讀章時留著的檔案；Windows 上開著的檔案刪不掉。
-  @visibleForTesting
+  /// 關掉讀章時留著的檔案。相同路徑換了檔要重新開啟，否則讀到舊文字。
   Future<void> closeOpenFile() => _queueTxtRead(() async {
     await _txtAccessFile?.close();
     _txtAccessFile = null;

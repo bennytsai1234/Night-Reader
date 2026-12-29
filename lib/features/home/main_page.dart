@@ -319,7 +319,7 @@ class _MainPageState extends State<MainPage>
     // 回到前景抓別台的改動；退到背景把這台的改動（例如剛改的設定）送上去。
     if (!_launchWorkStarted) return;
     if (state == AppLifecycleState.resumed) {
-      unawaited(FontLibrary.instance.refreshPhoneFont());
+      unawaited(FontLibrary.instance.recheckPhoneFont());
       SyncService.instance.syncAfterResume();
     } else if (state == AppLifecycleState.paused) {
       SyncService.instance.syncBeforeBackground();

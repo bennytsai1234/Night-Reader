@@ -1,4 +1,5 @@
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:flutter/services.dart' show rootBundle;
 
@@ -28,6 +29,10 @@ class ChineseUtils {
     'assets/opencc/TSPhrases.txt',
     'assets/opencc/TSCharacters.txt',
   ];
+
+  /// 四份字典依序接起來的 SHA-256 前 16 碼。存著轉換結果的暫存拿它認字典有沒有
+  /// 換過，不必每次重算；換字典時測試會說出新的值。
+  static const String dictionaryVersion = 'fb9c9d598fc72589';
 
   /// 在 App 啟動時呼叫一次，載入字典到記憶體。載入中再呼叫（例如搜尋要等
   /// 字典）接上同一次，不重複解析；載入失敗時下一次呼叫重試。
@@ -98,100 +103,192 @@ class ChineseUtils {
 
 /// 一個方向的詞組與單字表。
 class _Direction {
-  const _Direction(this.phrases, this.phraseLengths, this.chars);
+  _Direction._(this._phrases, this._lengths, this._longLengths, this._chars);
 
   factory _Direction.parse({required String phrases, required String chars}) {
-    final phraseMap = <String, String>{};
-    final phraseLengths = <int, List<int>>{};
-    final charMap = <String, String>{};
-    _parseDictionary(phrases, phraseMap, phraseLengths);
-    _parseDictionary(chars, charMap, null);
-    return _Direction(phraseMap, phraseLengths, charMap);
+    final lengths = Uint32List(0x10000);
+    final longLengths = <int, List<int>>{};
+    return _Direction._(
+      _DictionaryIndex.parse(phrases, (first, length) {
+        if (length < 32) {
+          lengths[first] |= 1 << length;
+          return;
+        }
+        final known = longLengths.putIfAbsent(first, () => []);
+        if (!known.contains(length)) {
+          known
+            ..add(length)
+            ..sort((a, b) => b.compareTo(a));
+        }
+      }),
+      lengths,
+      longLengths,
+      _DictionaryIndex.parse(chars),
+    );
   }
 
-  final Map<String, String> phrases;
+  final _DictionaryIndex _phrases;
 
-  /// 每個開頭字元有哪些詞長（由長到短）。
-  final Map<int, List<int>> phraseLengths;
-  final Map<String, String> chars;
+  /// 每個開頭字元有哪些詞長，第 n 個位元是「有 n 個碼元的詞」。
+  final Uint32List _lengths;
 
-  /// 解析 OpenCC 字典檔 (tab-separated: key\tvalue)。給了 [lengthsByFirst]
-  /// 時，另外記下每個開頭字元有哪些詞長（由長到短）。
-  static void _parseDictionary(
-    String data,
-    Map<String, String> dict,
-    Map<int, List<int>>? lengthsByFirst,
-  ) {
-    final lengthSets = <int, Set<int>>{};
-    final lines = data.split('\n');
-    for (final line in lines) {
-      if (line.isEmpty) continue;
-      final tabIdx = line.indexOf('\t');
-      if (tabIdx < 0) continue;
-      final key = line.substring(0, tabIdx);
-      // OpenCC 的 value 可能有多個候選 (空格分隔)，取第一個
-      final valuePart = line.substring(tabIdx + 1).trimRight();
-      final spaceIdx = valuePart.indexOf(' ');
-      final value = spaceIdx < 0 ? valuePart : valuePart.substring(0, spaceIdx);
-      dict[key] = value;
-      if (lengthsByFirst != null && key.length >= 2) {
-        lengthSets
-            .putIfAbsent(key.codeUnitAt(0), () => <int>{})
-            .add(key.length);
-      }
-    }
-    if (lengthsByFirst == null) return;
-    for (final entry in lengthSets.entries) {
-      lengthsByFirst[entry.key] = entry.value.toList()
-        ..sort((a, b) => b.compareTo(a));
-    }
-  }
+  /// 32 個碼元以上、[_lengths] 放不下的詞長，由長到短。內建的字典最長 16，
+  /// 平常是空的。
+  final Map<int, List<int>> _longLengths;
+  final _DictionaryIndex _chars;
 
-  /// 正向最長匹配轉換。每個位置只試字典裡以這個字開頭的詞長，不從最長詞長
-  /// 逐一切子字串：書名、章名在每次重建與每次書架檢查都會轉換，逐一切會在
-  /// 畫面執行緒上累積成整幀的停頓。
+  /// 正向最長匹配轉換。每個位置只試字典裡以這個字開頭的詞長，由長到短，不從
+  /// 最長詞長逐一試：書名、章名在每次重建與每次書架檢查都會轉換，逐一試會在
+  /// 畫面執行緒上累積成整幀的停頓。沒有字要換時傳回原本的 [text]。
   String convert(String text) {
-    final buf = StringBuffer();
-    int i = 0;
+    StringBuffer? out;
+    // 還沒寫進 [out] 的原文從這裡開始。
+    var kept = 0;
     final len = text.length;
-
+    var i = 0;
     while (i < len) {
-      String? match;
-      int matchLen = 0;
-
-      final lengths = phraseLengths[text.codeUnitAt(i)];
-      if (lengths != null) {
-        for (final tryLen in lengths) {
-          if (i + tryLen > len) continue;
-          final value = phrases[text.substring(i, i + tryLen)];
-          if (value != null) {
-            match = value;
-            matchLen = tryLen;
-            break;
-          }
+      final unit = text.codeUnitAt(i);
+      var value = -1;
+      var width = 0;
+      if (_longLengths.isNotEmpty) {
+        for (final length in _longLengths[unit] ?? const <int>[]) {
+          if (i + length > len) continue;
+          width = length;
+          value = _phrases.find(text, i, width);
+          if (value >= 0) break;
         }
       }
-
-      if (match != null) {
-        buf.write(match);
-        i += matchLen;
-      } else {
+      for (var mask = value < 0 ? _lengths[unit] : 0; mask != 0;) {
+        width = mask.bitLength - 1;
+        mask &= ~(1 << width);
+        if (i + width > len) continue;
+        value = _phrases.find(text, i, width);
+        if (value >= 0) break;
+      }
+      final found = value >= 0 ? _phrases : _chars;
+      if (value < 0) {
         // 單字映射：補充平面的字（𠮶）佔兩個 UTF-16 單位，整個字一起查。
-        final unit = text.codeUnitAt(i);
-        final width =
+        width =
             unit >= 0xD800 &&
                 unit <= 0xDBFF &&
                 i + 1 < len &&
                 (text.codeUnitAt(i + 1) & 0xFC00) == 0xDC00
             ? 2
             : 1;
-        final char = text.substring(i, i + width);
-        final mapped = chars[char];
-        buf.write(mapped ?? char);
-        i += width;
+        value = _chars.find(text, i, width);
       }
+      if (value >= 0) {
+        out ??= StringBuffer();
+        if (kept < i) out.write(text.substring(kept, i));
+        out.write(found.valueAt(value));
+        kept = i + width;
+      }
+      i += width;
     }
+    if (out == null) return text;
+    if (kept < len) out.write(text.substring(kept));
+    return out.toString();
+  }
+}
 
-    return buf.toString();
+/// 一份 OpenCC 字典檔（一行一筆，`詞\t對應`，對應有多個候選時用空格隔開、取
+/// 第一個）的索引：只記每一筆在 [_data] 裡的位置，不把五萬筆各拆成字串。
+/// [_data] 是 rootBundle 留著的那一份，字串在 isolate 之間共用，主畫面、內容
+/// 轉換與書源 isolate 各自建索引時不必各留一份拆開的字典。
+class _DictionaryIndex {
+  _DictionaryIndex._(this._data, this._slots);
+
+  /// 兩個碼元以上的詞另外交給 [onPhrase]：開頭字元與詞長。
+  factory _DictionaryIndex.parse(
+    String data, [
+    void Function(int first, int length)? onPhrase,
+  ]) {
+    var lines = 1;
+    for (
+      var at = data.indexOf('\n');
+      at >= 0;
+      at = data.indexOf('\n', at + 1)
+    ) {
+      lines++;
+    }
+    var capacity = 16;
+    while (capacity < lines * 2) {
+      capacity *= 2;
+    }
+    final index = _DictionaryIndex._(data, Int32List(capacity));
+    var start = 0;
+    while (start < data.length) {
+      var end = data.indexOf('\n', start);
+      if (end < 0) end = data.length;
+      final tab = data.indexOf('\t', start);
+      if (tab > start && tab < end) {
+        index._add(start, tab - start);
+        if (onPhrase != null && tab - start >= 2) {
+          onPhrase(data.codeUnitAt(start), tab - start);
+        }
+      }
+      start = end + 1;
+    }
+    return index;
+  }
+
+  final String _data;
+
+  /// 開放定址的雜湊表：每格是一筆開頭的位置加一，0 是空格。
+  final Int32List _slots;
+
+  static int _hash(String text, int from, int length) {
+    var hash = length;
+    for (var i = from; i < from + length; i++) {
+      hash = (hash * 31 + text.codeUnitAt(i)) & 0x3FFFFFFF;
+    }
+    return hash ^ (hash >> 15);
+  }
+
+  void _add(int start, int length) {
+    var slot = _hash(_data, start, length) & (_slots.length - 1);
+    while (_slots[slot] != 0 &&
+        !_matches(_slots[slot] - 1, _data, start, length)) {
+      slot = (slot + 1) & (_slots.length - 1);
+    }
+    _slots[slot] = start + 1;
+  }
+
+  bool _matches(int entry, String text, int from, int length) {
+    for (var i = 0; i < length; i++) {
+      final unit = text.codeUnitAt(from + i);
+      // 詞裡不會有定位字元，它是詞和對應的分界。
+      if (unit == 0x09 || unit != _data.codeUnitAt(entry + i)) return false;
+    }
+    return _data.codeUnitAt(entry + length) == 0x09;
+  }
+
+  /// [text] 從 [from] 起的 [length] 個碼元在字典裡時，傳回對應的字在 [_data]
+  /// 裡的位置；不在時是 -1。
+  int find(String text, int from, int length) {
+    var slot = _hash(text, from, length) & (_slots.length - 1);
+    while (_slots[slot] != 0) {
+      final entry = _slots[slot] - 1;
+      if (_matches(entry, text, from, length)) return entry + length + 1;
+      slot = (slot + 1) & (_slots.length - 1);
+    }
+    return -1;
+  }
+
+  /// [find] 找到的對應：有多個候選時取第一個空格之前的，行尾的空白不算。
+  String valueAt(int start) {
+    var end = start;
+    while (end < _data.length &&
+        _data.codeUnitAt(end) != 0x20 &&
+        _data.codeUnitAt(end) != 0x0A) {
+      end++;
+    }
+    final value = _data.substring(start, end);
+    if (end < _data.length && _data.codeUnitAt(end) == 0x20) {
+      final lineEnd = _data.indexOf('\n', end);
+      final rest = _data.substring(end, lineEnd < 0 ? null : lineEnd);
+      if (rest.trimRight().isNotEmpty) return value;
+    }
+    return value.trimRight();
   }
 }
