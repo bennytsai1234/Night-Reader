@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/book_detail/widgets/book_cover_ambience.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -93,5 +94,49 @@ void main() {
     expect(opacity(tester), 0);
     await load(tester);
     expect(find.byType(DefaultBookCover), findsOneWidget);
+  });
+
+  // 引擎不留模糊的結果：圖層裡還有模糊，就是每一格重新模糊一次。
+  testWidgets('模糊只做一次：畫面上只剩一張圖，換深淺或換封面才重做', (tester) async {
+    bool blurring() {
+      bool has(Layer? layer) =>
+          layer is ImageFilterLayer ||
+          (layer is ContainerLayer &&
+              (has(layer.firstChild) || has(layer.nextSibling))) ||
+          (layer is! ContainerLayer && layer != null && has(layer.nextSibling));
+      return has(tester.binding.renderViews.single.debugLayer);
+    }
+
+    /// 頂端正中那一點的顏色。
+    Future<List<int>> top() async => (await tester.runAsync(() async {
+      final layer =
+          tester.binding.renderViews.single.debugLayer! as OffsetLayer;
+      final image = await layer.toImage(const Rect.fromLTWH(400, 0, 1, 1));
+      final bytes = await image.toByteData();
+      image.dispose();
+      return bytes!.buffer.asUint8List().toList();
+    }))!;
+
+    Widget themed(Brightness brightness, File? file) => MaterialApp(
+      theme: ThemeData(brightness: brightness),
+      themeAnimationDuration: Duration.zero,
+      home: BookCoverAmbience(
+        bookName: '書',
+        bookUrl: 'b',
+        coverUrl: file == null ? null : 'local://${file.path}',
+      ),
+    );
+
+    await tester.pumpWidget(themed(Brightness.light, null));
+    expect(blurring(), isFalse);
+    final day = await top();
+    expect(day[3], greaterThan(0));
+    await tester.pumpWidget(themed(Brightness.dark, null));
+    final night = await top();
+    expect(night, isNot(day));
+    await tester.pumpWidget(themed(Brightness.dark, from));
+    await load(tester);
+    expect(blurring(), isFalse);
+    expect(await top(), isNot(night));
   });
 }
