@@ -40,6 +40,7 @@ Future<List<ReplaceRule>?> showReplaceRuleImportSheet(
 ) {
   final items = preview.items;
   final selected = [for (final item in items) item.selectedByDefault];
+  final rowCount = items.length + (preview.invalidCount > 0 ? 1 : 0);
   List<ReplaceRule> chosen() => [
     for (var i = 0; i < items.length; i++)
       if (selected[i]) items[i].rule,
@@ -62,30 +63,32 @@ Future<List<ReplaceRule>?> showReplaceRuleImportSheet(
                 ? null
                 : () => Navigator.pop(sheetContext, chosen()),
           ),
-          children: [
-            GroupedSection(
-              margin: EdgeInsets.zero,
-              topGap: AppSpacing.md,
-              children: [
-                for (var i = 0; i < items.length; i++)
-                  GroupedCheckRow(
-                    // 名稱與分組是規則的資料，照原文（ADR 0066）。
-                    translate: false,
-                    exclusive: false,
-                    title: _titleOf(items[i].rule),
-                    subtitle: sheetContext.ui(items[i].state.label),
-                    selected: selected[i],
-                    onTap: () => setState(() => selected[i] = !selected[i]),
-                  ),
-                if (preview.invalidCount > 0)
-                  GroupedRow(
-                    title: '格式不對的 ${preview.invalidCount} 個，不匯入',
-                    showChevron: false,
-                    maxTitleLines: 2,
-                  ),
-              ],
+          // 規則檔可能有幾百條，只建畫面附近的列。
+          scrollableContent: ListView.builder(
+            shrinkWrap: true,
+            padding: const EdgeInsets.only(bottom: AppGrouped.sectionGap),
+            itemCount: rowCount,
+            itemBuilder: (context, i) => GroupedSliceItem(
+              index: i,
+              count: rowCount,
+              child: i == items.length
+                  ? GroupedRow(
+                      title: '格式不對的 ${preview.invalidCount} 個，不匯入',
+                      showChevron: false,
+                      maxTitleLines: 2,
+                    )
+                  : GroupedCheckRow(
+                      // 名稱與分組是規則的資料，照原文（ADR 0066）。
+                      translate: false,
+                      exclusive: false,
+                      title: _titleOf(items[i].rule),
+                      subtitle: context.ui(items[i].state.label),
+                      selected: selected[i],
+                      onTap: () => setState(() => selected[i] = !selected[i]),
+                    ),
             ),
-          ],
+          ),
+          children: const [],
         );
       },
     ),
