@@ -117,9 +117,8 @@ void main() {
   testWidgets('只推入一頁、配色沒換：底下那頁不排補換，不多畫一幀', (tester) async {
     await pumpApp(tester);
     await push(tester, '乙');
-    await tester.pump(AppMotion.stillGap * 2);
-    expect(tester.binding.hasScheduledFrame, isFalse);
-    await tester.pump(const Duration(seconds: 1));
+    // 只讓時間過去、不畫幀：有人排了一幀就看得到。
+    await tester.binding.delayed(AppMotion.stillGap * 2);
     expect(tester.binding.hasScheduledFrame, isFalse);
   });
 
