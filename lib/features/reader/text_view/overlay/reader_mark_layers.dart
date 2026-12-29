@@ -133,9 +133,7 @@ final class ReaderMarkGeometry {
       // 缺了那幾段；每幀只算畫面上看得到的那一段，捲回來的段落照樣畫到。
       // 排齊的照記下的框，只畫畫面上的那幾行。
       final bottom = scroll + _viewportHeight();
-      //
-      // 底色連成一塊，邊和圓角照上下行決定，所以多取畫面外的幾行，捲到上下
-      // 緣時形狀不變。
+      // 相鄰行決定底色的邊界，所以上下多取幾行，捲到畫面邊緣時形狀才不會變。
       final margin = _viewportHeight() / 4;
       final complete = lines.complete;
       final boxes = complete
