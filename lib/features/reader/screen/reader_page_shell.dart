@@ -1339,7 +1339,10 @@ class _ReaderBatteryState extends State<_ReaderBattery> {
     super.initState();
     _subscription = ReaderDeviceChannel.battery.listen(
       (battery) {
-        if (mounted) setState(() => _battery = battery);
+        // 電壓、溫度變了系統也會報，顯示的內容沒變就不重畫。
+        if (mounted && battery != _battery) {
+          setState(() => _battery = battery);
+        }
       },
       // 非 Android 平台沒有原生端；維持佔位顯示，不影響閱讀。
       onError: (Object _) {},
