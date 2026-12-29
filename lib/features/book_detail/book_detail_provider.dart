@@ -441,8 +441,11 @@ class BookDetailProvider extends ChangeNotifier {
   CoverRef? get cover {
     if (UnifiedCovers.enabled.value && _book.isInBookshelf) return null;
     if (_searchCover case final borrowed?) return borrowed;
-    return switch (_book.getDisplayCover()) {
-      final url? when url.isNotEmpty => (url: url, origin: _book.origin),
+    return switch (_book.displayCover) {
+      (url: final url?, :final origin) when url.isNotEmpty => (
+        url: url,
+        origin: origin,
+      ),
       _ => null,
     };
   }
@@ -1463,10 +1466,10 @@ class BookDetailProvider extends ChangeNotifier {
   }) async {
     final url = next.customCoverUrl!;
     try {
-      if (displayed != null || (origin != null && origin != next.origin)) {
+      if (origin != null) {
         await _coverStorage.storeCustomCover(next, (
           url: url,
-          origin: origin ?? next.origin,
+          origin: origin,
         ), displayed: displayed);
       } else {
         await _coverStorage.ensureDisplayCoverStored(next);
@@ -1799,8 +1802,8 @@ class BookDetailProvider extends ChangeNotifier {
   /// 回去時同一本書的卡片沿用。[changed] 是讀者剛換過封面：恢復預設後沒有
   /// 封面也要說。
   void _announceCover({bool changed = false}) {
-    final own = _book.getDisplayCover() ?? '';
-    final cover = _searchCover ?? (url: own, origin: _book.origin);
+    final own = _book.displayCover;
+    final cover = _searchCover ?? (url: own.url ?? '', origin: own.origin);
     if (cover.url.isEmpty && !changed) return;
     AppEventBus().fire(
       AppEventBus.bookCover,

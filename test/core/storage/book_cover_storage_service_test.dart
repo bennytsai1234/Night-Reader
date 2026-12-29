@@ -27,6 +27,18 @@ void main() {
     );
   });
 
+  test('來自同步或還原的自訂圖沒有配對，畫面和播放控制都不能帶書源', () {
+    const url = 'https://sample.example/image.jpg';
+    book
+      ..coverUrl = old
+      ..customCoverUrl = url;
+    expect(book.displayCover, (url: url, origin: ''));
+    book.customCoverUrl = '@js:computed';
+    expect(book.displayCover, (url: old, origin: book.origin));
+    book.customCoverUrl = picked.uri.toString();
+    expect(book.displayCover, (url: old, origin: book.origin));
+  });
+
   test('來源沒變時，書源和自訂封面都會存到手機', () async {
     book.coverUrl = old;
     await covers.ensureDisplayCoverStored(book);

@@ -15,6 +15,7 @@ import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
+import 'package:night_reader/core/source_switch/source_switch_service.dart';
 import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/core/storage/source_cover_loader.dart';
 import 'package:night_reader/core/utils/app_event_bus.dart';
@@ -37,6 +38,16 @@ const CoverRef _other = (url: '$_c/other.png', origin: _c);
 /// 甲書源：詳情頁有沒有自己的封面照 [cover]。
 class _Source extends BookSourceService {
   String? cover;
+
+  @override
+  Future<String> getContent(
+    BookSource source,
+    Book book,
+    BookChapter chapter, {
+    String? nextChapterUrl,
+    int? pageConcurrency,
+    CancelToken? cancelToken,
+  }) async => '假書籍的測試正文。' * 30;
 
   @override
   Future<Book> getBookInfo(
@@ -71,6 +82,7 @@ void main() {
     provider.dispose();
   }
 
+  final pasted = (url: _own.url, origin: '');
   late Map<CoverRef, Uint8List> bytesOf;
   setUpAll(() async {
     bytesOf = {
@@ -90,7 +102,8 @@ void main() {
     SourceCoverLoader.clearSourcesForTest();
     dir = Directory.systemTemp.createTempSync('night_reader_borrowed_cover_');
     CachedNetworkImageProvider.defaultCacheManager = site = CoverSite(dir)
-      ..images.addAll(bytesOf);
+      ..images.addAll(bytesOf)
+      ..images[pasted] = bytesOf[_own]!;
     source = _Source()..cover = _own.url;
     // 要看得到書架上的書自己的封面。
     UnifiedCovers.enabled.value = false;
@@ -141,6 +154,11 @@ void main() {
       sourceDao: db.bookSourceDao,
       chapterContentDao: db.readerChapterContentDao,
       service: source,
+      sourceSwitchService: SourceSwitchService(
+        service: source,
+        sourceDao: db.bookSourceDao,
+        assetRetirer: BookCoverStorageService().handoffSourceSwitchAssets,
+      ),
       downloadService: IdleDownloads(),
     );
     opened.add(provider);
@@ -321,13 +339,71 @@ void main() {
     expect(await File(previous).readAsBytes(), bytesOf[_own]);
   });
 
+  for (final edit in [false, true]) {
+    test('手填另一個網站的網址不帶書源標頭，編輯資訊 $edit', () async {
+      final provider = await open(cover: _borrowed);
+      await storedFile();
+      final manual = (url: _other.url, origin: '');
+      site.images[manual] = bytesOf[_other]!;
+      site.asked.clear();
+      if (edit) provider.beginInfoEdit();
+      final result = edit
+          ? await provider.updateBookInfo('書名', '作者', '', manual.url)
+          : await provider.updateCover(manual.url);
+      expect(result.success, isTrue);
+      expect(site.asked, [manual]);
+      final chosen = await stored();
+      expect(chosen.customCoverUrl, manual.url);
+      expect(
+        await File(chosen.customCoverLocalPath!).readAsBytes(),
+        bytesOf[_other],
+      );
+    });
+  }
+
+  for (final chosen in [_own, _borrowed]) {
+    test('換源後仍顯示讀者選的圖，不拿新書源重抓舊網址（${chosen.origin}）', () async {
+      final detail = await open(cover: _borrowed);
+      await storedFile();
+      expect((await detail.setInBookshelf(true)).success, isTrue);
+      final bytes = bytesOf[chosen]!;
+      final result = await detail.updateCover(
+        chosen.url,
+        origin: chosen.origin,
+        displayed: bytes,
+      );
+      expect(result.success, isTrue);
+      site.asked.clear();
+      final candidate = SearchBook(
+        bookUrl: '$_c/book',
+        name: '書名',
+        author: '作者',
+        origin: _c,
+        originName: '丙',
+      );
+      final switched = await detail.changeSource(
+        candidate,
+        toc: SourceToc(
+          candidate.toBook(),
+          numberedChapters(candidate.bookUrl, 3),
+        ),
+      );
+      expect(switched.success, isTrue, reason: switched.message);
+      await waitUntil(() => detail.book.origin == _c);
+      final changed = (await db.bookDao.getByUrl(candidate.bookUrl))!;
+      await BookCoverStorageService().ensureDisplayCoverStored(changed);
+      expect(site.asked.where((image) => image.url == chosen.url), isEmpty);
+      expect(await File(changed.customCoverLocalPath!).readAsBytes(), bytes);
+    });
+  }
+
   test('同網址又傳回壞圖，貼網址也不會蓋掉手機上已存好的圖', () async {
     final provider = await open(cover: _borrowed);
     await storedFile();
     expect((await provider.updateCover(_own.url)).success, isTrue);
     final before = (await stored()).customCoverLocalPath!;
     // 保留圖片開頭和完整尺寸資訊，沒有後面的圖像內容。
-    site.images[_own] = Uint8List.sublistView(bytesOf[_own]!, 0, 33);
+    site.images[pasted] = Uint8List.sublistView(bytesOf[_own]!, 0, 33);
 
     final result = await provider.updateCover(_own.url);
     expect(result.success, isFalse);
@@ -390,7 +466,7 @@ void main() {
     await storedFile();
     expect((await provider.updateCover(_own.url)).success, isTrue);
     final previous = (await stored()).customCoverLocalPath!;
-    const invalid = (url: '$_a/broken.jpg', origin: _a);
+    const invalid = (url: '$_a/broken.jpg', origin: '');
     site.images[invalid] = loginPage;
     provider.beginInfoEdit();
     final result = await provider.updateBookInfo('書名', '作者', '', invalid.url);

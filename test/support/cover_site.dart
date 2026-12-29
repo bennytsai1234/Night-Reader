@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:file/file.dart' as fs;
 import 'package:file/local.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -24,6 +25,23 @@ class CoverSite extends Fake implements BaseCacheManager {
     header: '{"X-Source":"$origin"}',
     ruleSearch: SearchRule(coverUrl: 'img@src'),
   );
+
+  /// 自行貼上的網址沒有書源。與同址、需要書源標頭的圖分開記。
+  @override
+  Future<fs.File> getSingleFile(
+    String url, {
+    String? key,
+    Map<String, String>? headers,
+  }) async {
+    final cover = (url: url, origin: '');
+    asked.add(cover);
+    final bytes = images[cover];
+    if (bytes == null) throw const SocketException('一般圖片讀不到');
+    final file = const LocalFileSystem().file(
+      '${_dir.path}/plain-${images.keys.toList().indexOf(cover)}',
+    );
+    return file..writeAsBytesSync(bytes, flush: true);
+  }
 
   @override
   Future<FileInfo?> getFileFromCache(

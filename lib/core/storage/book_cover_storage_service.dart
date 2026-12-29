@@ -124,14 +124,20 @@ class BookCoverStorageService {
       book.customCoverLocalPath = null;
       return;
     }
-    // 網址就是存好的那個檔（[storeCustomCover]），不必再存一份。
+    // 自訂網路圖有副本就沿用，換源也不再重抓。讀者明確重選時會先清掉
+    // 新選擇上的路徑。相簿原檔可能換了內容，來源指向副本自己時才免讀。
+    final network = CoverFetcher.isNetworkCover(source);
     if (book.customCoverLocalPath case final stored?
-        when source == Uri.file(stored).toString() && !await _missing(stored)) {
+        when stored.isNotEmpty &&
+            (network || source == Uri.file(stored).toString()) &&
+            !await _missing(stored)) {
       return;
     }
+    if (network && book.customCoverLink != source) return;
+    // 手填的網址和沒有提供者紀錄的網路圖一律走一般圖片連線。
     final path = await _storeCover(book, (
       url: source,
-      origin: book.origin,
+      origin: network ? '' : book.origin,
     ), 'custom-cover-');
     // 下載期間讀者可能已在同一本書上換了封面或恢復預設。
     if (path != null &&

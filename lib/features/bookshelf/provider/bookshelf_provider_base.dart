@@ -195,16 +195,19 @@ class _ShelfCardBook extends ChangeNotifier implements ValueListenable<Book> {
   /// 書卡（網格與列表）上畫得到的東西：書名、作者、封面（換了書源、網址
   /// 沒變也是另一張）、是否在書架上
   /// （統一封面看它）、進度線。
-  static _CardFace _faceOf(Book book) => (
-    name: book.name,
-    author: book.author,
-    cover: coverPictureOf(book.getDisplayCover(), book.origin),
-    isInBookshelf: book.isInBookshelf,
-    type: book.type,
-    totalChapterNum: book.totalChapterNum,
-    chapterIndex: book.chapterIndex,
-    startedReading: book.hasStartedReading,
-  );
+  static _CardFace _faceOf(Book book) {
+    final cover = book.displayCover;
+    return (
+      name: book.name,
+      author: book.author,
+      cover: coverPictureOf(cover.url, cover.origin),
+      isInBookshelf: book.isInBookshelf,
+      type: book.type,
+      totalChapterNum: book.totalChapterNum,
+      chapterIndex: book.chapterIndex,
+      startedReading: book.hasStartedReading,
+    );
+  }
 }
 
 typedef _CardFace = ({
