@@ -17,6 +17,9 @@ import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/features/book_detail/book_detail_provider.dart';
 
+import '../../support/picture_bytes.dart';
+import '../comic_reader/comic_test_pages.dart' show tinyGif;
+
 class _Source extends BookSourceService {
   _Source(this.toc);
 
@@ -153,12 +156,39 @@ void main() {
     return _openProvider(db, book, chapters, downloads);
   }
 
+  for (final (width, height, frames) in [
+    (900, 1200, 2),
+    (4096, 2304, 2),
+    (8000, 5000, 1),
+  ]) {
+    test('詳情無法顯示的封面不取代舊圖，也不刪舊檔（$width × $height，$frames 幀）', () async {
+      final provider = await openDetail(_Downloads(), inShelf: true);
+      final dir = await AppStoragePaths.temporaryDir();
+      final old = await File('${dir.path}/old.png')
+          .writeAsBytes(await solidPng(5, 5));
+      expect((await provider.updateCover(old.uri.toString())).success, isTrue);
+      final path = provider.book.customCoverLocalPath!;
+      final photo = await File('${dir.path}/next.gif')
+          .writeAsBytes(tinyGif(width, height, frames: frames));
+      final result = await provider.updateCover(photo.uri.toString());
+      expect(result.success, isFalse);
+      expect(result.message, BookDetailProvider.coverUnavailable);
+      expect((await db.bookDao.getByUrl(bookUrl))!.customCoverLocalPath, path);
+      expect(provider.book.getDisplayCover(), 'local://$path');
+      expect(await File(path).readAsBytes(), await old.readAsBytes());
+      expect(await photo.exists(), isTrue);
+    });
+  }
+
   test('換封面與恢復預設都只清掉已經沒有書在用的自訂副本', () async {
     final provider = await openDetail(_Downloads(), inShelf: true);
     final dir = await AppStoragePaths.temporaryDir();
-    final first = await File('${dir.path}/one.jpg').writeAsBytes([1]);
-    final second = await File('${dir.path}/two.png').writeAsBytes([2]);
-    final third = await File('${dir.path}/three.png').writeAsBytes([3]);
+    final firstPng = await solidPng(1, 1);
+    final secondPng = await solidPng(2, 2);
+    final thirdPng = await solidPng(3, 3);
+    final first = await File('${dir.path}/one.jpg').writeAsBytes(firstPng);
+    final second = await File('${dir.path}/two.png').writeAsBytes(secondPng);
+    final third = await File('${dir.path}/three.png').writeAsBytes(thirdPng);
     Future<File> pick(File source) async {
       final result = await provider.updateCover(source.uri.toString());
       expect(result.success, isTrue, reason: result.message);
@@ -175,9 +205,9 @@ void main() {
     );
     final replaced = await pick(second);
     final last = await pick(third);
-    expect(await shared.readAsBytes(), [1]);
+    expect(await shared.readAsBytes(), firstPng);
     expect(await replaced.exists(), isFalse);
-    expect(await last.readAsBytes(), [3]);
+    expect(await last.readAsBytes(), thirdPng);
     expect((await provider.updateCover('')).success, isTrue);
     expect(await last.exists(), isFalse);
     final edited = await pick(second);
@@ -186,9 +216,9 @@ void main() {
       isTrue,
     );
     expect(await edited.exists(), isFalse);
-    expect(await first.readAsBytes(), [1]);
-    expect(await second.readAsBytes(), [2]);
-    expect(await third.readAsBytes(), [3]);
+    expect(await first.readAsBytes(), firstPng);
+    expect(await second.readAsBytes(), secondPng);
+    expect(await third.readAsBytes(), thirdPng);
   });
 
   group('清除已下載的正文', () => clearContentTests(() => db));

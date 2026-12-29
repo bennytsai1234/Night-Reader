@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/shared/widgets/book/book_cover_widget.dart';
-import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
+import 'package:night_reader/shared/widgets/book/cover_sized_image.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -51,8 +51,8 @@ class BookInfoHeader extends StatelessWidget {
     this.loading = false,
   });
 
-  static const double coverWidth = 108;
-  static const double coverHeight = 152;
+  static const double coverWidth = CoverSizedImage.detailWidth;
+  static const double coverHeight = CoverSizedImage.detailHeight;
   static const double _topGap = 0;
 
   /// 書名的上緣（從這一區頂端算起）；封面氛圍在這裡之前完全漸隱。
@@ -64,7 +64,7 @@ class BookInfoHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final coverUrl = UnifiedCovers.coverOf(book);
+    final cover = provider.cover;
     final scheme = Theme.of(context).colorScheme;
     final chrome = AppChrome.of(context);
     final author = context.zh(book.author).trim();
@@ -74,13 +74,12 @@ class BookInfoHeader extends StatelessWidget {
         const SizedBox(height: _topGap),
         GestureDetector(
           onLongPress: () {
-            if (coverUrl != null && coverUrl.isNotEmpty) {
-              showPhotoView(context, coverUrl, book.origin);
-            }
+            if (cover != null) showPhotoView(context, cover.url, cover.origin);
           },
           child: BookCoverWidget(
-            coverUrl: coverUrl,
-            origin: book.origin,
+            coverUrl: cover?.url,
+            origin: cover?.origin,
+            onFailed: provider.coverFailed,
             bookName: context.zh(book.name),
             bookUrl: book.bookUrl,
             kind: book.bookKind,
@@ -124,23 +123,24 @@ class BookInfoHeader extends StatelessWidget {
           ),
         ],
         const SizedBox(height: AppSpacing.xl),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: AppGrouped.margin),
-          child: SizedBox(
-            height: ActionTile.heightOf(context),
-            child: SkeletonSwitcher(
-              loading: loading,
-              skeleton: _actionRow([
-                for (var i = 0; i < 3; i++)
-                  SkeletonBox(
-                    height: ActionTile.heightOf(context),
-                    borderRadius: AppRadius.cardMd,
-                  ),
-              ]),
-              builder: (_) => _actionRow(_actionButtons()),
+        if (!provider.sharedLink)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppGrouped.margin),
+            child: SizedBox(
+              height: ActionTile.heightOf(context),
+              child: SkeletonSwitcher(
+                loading: loading,
+                skeleton: _actionRow([
+                  for (var i = 0; i < 3; i++)
+                    SkeletonBox(
+                      height: ActionTile.heightOf(context),
+                      borderRadius: AppRadius.cardMd,
+                    ),
+                ]),
+                builder: (_) => _actionRow(_actionButtons()),
+              ),
             ),
           ),
-        ),
       ],
     );
   }

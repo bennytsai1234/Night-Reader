@@ -11,6 +11,7 @@ import 'package:night_reader/core/ai_repair/ai_repair_log.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_secrets.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_step.dart';
+import 'package:night_reader/core/ai_repair/ai_service_wait.dart';
 import 'package:night_reader/core/ai_repair/ai_task_preference.dart';
 import 'package:night_reader/core/ai_replace_rule/ai_replace_rule_book.dart';
 import 'package:night_reader/core/ai_replace_rule/ai_replace_rule_matches.dart';
@@ -131,6 +132,7 @@ class AiShelfAdsSession extends ChangeNotifier {
     session
       ..tokens = read<int>('tokens')
       .._interrupted = json['interrupted'] == true
+      .._retryAt = same ? aiRetryAtFrom(json) : null
       .._narrowed = json['narrowed'] == true
       .._books = [
         for (final book in read<List<Object?>>('books'))
@@ -214,6 +216,10 @@ class AiShelfAdsSession extends ChangeNotifier {
 
   /// AI 服務中斷才停下的。
   bool get interrupted => _interrupted;
+
+  /// 服務中斷時要求等到什麼時候；沒有要求時是 null。
+  DateTime? get retryAt => _retryAt;
+  DateTime? _retryAt;
   bool _interrupted = false;
 
   /// 抽查的書；還沒挑好時是空的。
@@ -274,6 +280,7 @@ class AiShelfAdsSession extends ChangeNotifier {
     if (_phase != WorkPhase.ready) return;
     _phase = WorkPhase.running;
     _interrupted = false;
+    _retryAt = null;
     log.redact = (text) => redactAiRepairSecrets(text, _secrets);
     log.header(serviceLabel, prompt: aiShelfAdsPromptVersion);
     // 重開先讀這幾本書的登入值。讀取途中暫停仍有原存檔可接續。
@@ -413,6 +420,7 @@ class AiShelfAdsSession extends ChangeNotifier {
     if (end.serviceInterrupted && _lastSaved != null) {
       final progress = jsonDecode(_lastSaved!) as Map<String, Object?>
         ..['interrupted'] = true
+        ..[aiRetryAtKey] = end.retryAt?.millisecondsSinceEpoch
         ..['tokens'] = tokens;
       if (progress['loop'] case final Map<String, Object?> loop) {
         AgentCheckpoint.afterInterruption(loop, end.stats);
@@ -707,6 +715,9 @@ final class _AdsAgent extends AgentTask<List<Object?>> {
   final AiShelfAdsSample _sample;
   int _logged = 0;
 
+  /// 剛收到、還沒試套的清單。
+  AiMessage? _received;
+
   @override
   List<AiMessage> opening() => _opening;
 
@@ -743,6 +754,27 @@ final class _AdsAgent extends AgentTask<List<Object?>> {
   }
 
   @override
+  void resending(AgentRoundRecord record, Duration wait) {
+    if (record.usage case final usage?) {
+      s.tokens += usage.prompt + usage.completion;
+    }
+    s.log
+      ..both(agentRoundText(record))
+      ..both(agentResendText(wait))
+      ..full(record.error ?? '');
+    s._notify();
+  }
+
+  /// 等補送、試套規則時暫停或關掉夜讀，剛才那次的用量也算得到。收到的清單
+  /// 一起存，接著做時就地重播，不再算一次用量。
+  @override
+  void spent(AgentStats stats) {
+    final received = _received;
+    _received = null;
+    s._save(s._resume?..spend(stats), received: received);
+  }
+
+  @override
   void roundEnded(AgentRoundRecord record) {
     if (record.usage case final usage?) {
       s.tokens += usage.prompt + usage.completion;
@@ -753,7 +785,7 @@ final class _AdsAgent extends AgentTask<List<Object?>> {
       s.log.full(record.error ?? '沒有回覆');
     } else {
       if (reply.toolCalls.isNotEmpty) {
-        s._save(s._resume, received: AiMessage.reply(reply));
+        _received = AiMessage.reply(reply);
       }
       if (reply.reasoning.isNotEmpty) s.log.thinking(reply.reasoning);
       if (reply.content.trim().isNotEmpty) s.log.reply(reply.content);

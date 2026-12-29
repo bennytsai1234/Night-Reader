@@ -29,21 +29,32 @@ extension BookExtensions on BookBase {
 
   // --- 顯示輔助 ---
   String getRealAuthor() => BookHelp.formatBookAuthor(author);
-  String? getDisplayCover() {
-    if (customCoverLocalPath != null && customCoverLocalPath!.isNotEmpty) {
-      return 'local://$customCoverLocalPath';
+  String? getDisplayCover() => displayCover.url;
+
+  /// 不執行書源規則，只接受可直接顯示的網路網址。
+  String? get customCoverLink {
+    final url = customCoverUrl?.trim();
+    if (url == null || url.isEmpty) return null;
+    final uri = Uri.tryParse(url);
+    return uri != null &&
+            (uri.scheme == 'http' || uri.scheme == 'https') &&
+            uri.host.isNotEmpty
+        ? url
+        : null;
+  }
+
+  /// 跟著圖片一起取書源。自訂網址可能是讀者手填、同步過來、或換源前選的，
+  /// 沒有提供者紀錄時只當一般圖片，不能套用這本書現在的登入資訊（ADR 0089）。
+  ({String? url, String origin}) get displayCover {
+    if (customCoverLocalPath case final path? when path.isNotEmpty) {
+      return (url: 'local://$path', origin: origin);
     }
-    // 從相簿選的封面網址是選的那台手機的檔（`file://`）：只用上面存好的
-    // 那份。同步、還原到另一台時那台讀不到，改用書源的封面；網址照留，
-    // 同步時原樣送回，不蓋掉選的那台。
-    if (customCoverUrl case final url?
-        when url.isNotEmpty && !url.startsWith('file://')) {
-      return url;
+    // 相簿的檔案只在選圖那台可用。找不到副本就改畫書源封面，保留原值供同步。
+    if (customCoverLink case final url?) return (url: url, origin: '');
+    if (coverLocalPath case final path? when path.isNotEmpty) {
+      return (url: 'local://$path', origin: origin);
     }
-    if (coverLocalPath != null && coverLocalPath!.isNotEmpty) {
-      return 'local://$coverLocalPath';
-    }
-    return coverUrl;
+    return (url: coverUrl, origin: origin);
   }
 
   String? getDisplayIntro() =>

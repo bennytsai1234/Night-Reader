@@ -849,6 +849,7 @@ void main() {
       await _flush();
       run.pauseNow();
       expect(run.status.text, '正在暫停…');
+      run.batch.tokensUsed = 72; // 停下來的那一句花掉的，沒有新做完的書源。
       gate.complete();
       await run.batch.completion;
       await _flush();
@@ -860,6 +861,7 @@ void main() {
       expect(platform.calls.last, 'hide');
       final saved = jsonDecode(file.text!) as Map<String, Object?>;
       expect(saved['kind'], 'batch');
+      expect(saved['tokensUsed'], 72);
       expect(saved['urls'], ['https://s0.example', 'https://s1.example']);
       expect(runs.current, same(run), reason: '入口推回暫停的這一批');
 

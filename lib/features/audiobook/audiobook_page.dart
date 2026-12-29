@@ -769,15 +769,16 @@ class _BookHeader extends StatelessWidget {
               // 沒有封面或載不到時畫有聲書的預設封面；書名用畫面上顯示的
               // （繁簡轉換後），星星與音量條才和書架、書籍詳情的同一本一樣。
               child: switch (UnifiedCovers.coverOf(book)) {
-                final cover? when cover.trim().isNotEmpty => BookCoverWidget(
-                  coverUrl: cover,
-                  origin: book.origin,
-                  bookName: context.zh(book.name),
-                  bookUrl: book.bookUrl,
-                  kind: BookSourceKind.audio,
-                  width: coverWidth,
-                  height: coverHeight,
-                ),
+                (url: final url?, :final origin) when url.trim().isNotEmpty =>
+                  BookCoverWidget(
+                    coverUrl: url,
+                    origin: origin,
+                    bookName: context.zh(book.name),
+                    bookUrl: book.bookUrl,
+                    kind: BookSourceKind.audio,
+                    width: coverWidth,
+                    height: coverHeight,
+                  ),
                 _ => ClipRRect(
                   borderRadius: BorderRadius.circular(AppRadius.sm),
                   child: DefaultBookCover(

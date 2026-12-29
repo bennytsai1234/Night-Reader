@@ -19,6 +19,7 @@ import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/engine/web_book/book_list_entry.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
@@ -50,6 +51,12 @@ class _FakeBookDao extends Fake implements BookDao {
   final Completer<void> gate = Completer<void>();
 
   @override
+  Future<T> transaction<T>(
+    Future<T> Function() action, {
+    bool requireNew = false,
+  }) => action();
+
+  @override
   Future<Book?> getByUrl(String url) async {
     await gate.future;
     return book;
@@ -63,12 +70,6 @@ class _FakeBookDao extends Fake implements BookDao {
 
   @override
   Future<void> saveJoinedShelf(Book book) => saving.future;
-
-  @override
-  Future<T> transaction<T>(
-    Future<T> Function() action, {
-    bool requireNew = false,
-  }) => action();
 
   /// 編輯資訊存不存得進去；false 是書已在別處移出書架。
   bool onShelf = true;
@@ -476,6 +477,72 @@ void main() {
       expect(await expectHeldSkeleton(tester), 0);
       expect(find.text('目錄（共 40 章）'), findsOneWidget);
     });
+  });
+
+  testWidgets('預覽共用網址的另一本書，短書名和封面仍在正中，不能讀寫原書', (tester) async {
+    final result = BookListEntry.restored(
+      SearchBook(
+        bookUrl: bookUrl,
+        origin: 'https://s.example',
+        name: '夜',
+        author: '乙',
+      ),
+      missingLink: true,
+    );
+    await pumpDetail(
+      tester,
+      bookWith(),
+      home: BookDetailPage(
+        searchBook: AggregatedSearchBook(book: result, sources: const []),
+      ),
+    );
+    bookDao.gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('獨立連結'), findsOneWidget);
+    expect(capsule(tester).visible, isFalse);
+    expect(find.text('加入書架'), findsNothing);
+    final center =
+        tester.view.physicalSize.width / tester.view.devicePixelRatio / 2;
+    final header = find.byType(BookInfoHeader);
+    for (final item in [
+      find.byType(BookCoverWidget),
+      find.text('夜'),
+      find.text('乙'),
+    ]) {
+      expect(
+        tester.getCenter(find.descendant(of: header, matching: item)).dx,
+        closeTo(center, 0.5),
+      );
+    }
+  });
+
+  testWidgets('占用同一網址的書在書架上，從預覽打開它，返回不再經過預覽', (tester) async {
+    final result = BookListEntry.restored(
+      SearchBook(
+        bookUrl: bookUrl,
+        origin: 'https://s.example',
+        name: '夜',
+        author: '乙',
+      ),
+      missingLink: true,
+    );
+    await pumpDetail(
+      tester,
+      bookWith()..isInBookshelf = true,
+      home: BookDetailPage(
+        searchBook: AggregatedSearchBook(book: result, sources: const []),
+      ),
+    );
+    bookDao.gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('無法確認是不是書架上的'), findsOneWidget);
+
+    await tester.tap(find.text('打開'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('獨立連結'), findsNothing);
+    expect(capsule(tester).visible, isTrue);
+    expect(find.byType(BookDetailPage, skipOffstage: false), findsOneWidget);
   });
 
   testWidgets('從最新章退回早一章再回到詳情，頁首和目錄都跟著進度遮住章名', (tester) async {

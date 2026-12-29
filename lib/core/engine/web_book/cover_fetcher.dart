@@ -37,6 +37,26 @@ abstract final class CoverFetcher {
     return decoded;
   }
 
+  /// 書源交來的封面不一定已是網址，可能還要先算出網址。手機上的檔案
+  /// 與記憶體資源照舊直接讀，不當成書源規則。
+  static bool isNetworkCover(String url) {
+    if (url.startsWith('local://') ||
+        url.startsWith('memory://') ||
+        url.startsWith('file://')) {
+      return false;
+    }
+    final scheme = Uri.tryParse(url)?.scheme;
+    return scheme == 'http' || scheme == 'https' || _hasUrlScript(url);
+  }
+
+  static bool _hasUrlScript(String url) {
+    final lower = url.toLowerCase();
+    // AnalyzeUrl 的 _jsPattern 不分大小寫。
+    return lower.contains('@js:') ||
+        lower.contains('<js>') ||
+        url.contains('{{');
+  }
+
   /// 這個書源的封面要不要照書源抓：要跑書源程式（[needsScript]：封面解密、
   /// 網址帶 `{{}}`／`@js:`／`<js>`、標頭或網址選項是 JS）、書源有標頭、要
   /// 登入（Cookie）或網址帶選項時才要；其他的照一般圖片抓。Legado 每張封面
@@ -54,13 +74,7 @@ abstract final class CoverFetcher {
   /// AnalyzeUrl 會當成 JS 跑（`_decodeLooseObject`），也算要。
   static bool needsScript(BookSource source, String url) {
     if (source.coverDecodeJs?.trim().isNotEmpty ?? false) return true;
-    final lower = url.toLowerCase();
-    // AnalyzeUrl 的 _jsPattern 不分大小寫。
-    if (lower.contains('@js:') ||
-        lower.contains('<js>') ||
-        url.contains('{{')) {
-      return true;
-    }
+    if (_hasUrlScript(url)) return true;
     if (!_isPlainObject(source.header)) return true;
     final options = RegExp(r',\s*(\{.*)$', dotAll: true).firstMatch(url);
     return options != null && !_isPlainObject(options.group(1));
