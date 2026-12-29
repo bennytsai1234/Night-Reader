@@ -365,8 +365,11 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
       failed = failures.length;
       notifyListeners();
     }
+    // 照書源管理的先後，不照失敗的先後。
+    final failedUrls = {for (final f in failures) f.source.bookSourceUrl};
     return [
-      for (final failure in failures) enabled[failure.source.bookSourceUrl]!,
+      for (final source in enabled.values)
+        if (failedUrls.contains(source.bookSourceUrl)) source,
     ];
   }
 
@@ -404,7 +407,7 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
   Future<void> loadMore() async {
     if (_disposed || isSearching || key.isEmpty || !hasMorePages) return;
     final ticket = _ticket;
-    final sources = await _stillSearchable(_withMore.keys.toList());
+    final sources = await _stillSearchable(_withMore.keys.toSet());
     // 讀書源的時候開始了新的一次、重試、按了結束或放到背景：這次不搜。
     if (_disposed || ticket != _ticket || isSearching || !hasMorePages) return;
     if (sources.isEmpty) {
@@ -432,25 +435,19 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
     );
   }
 
-  /// [urls] 裡現在還搜得了的書源，照原本的順序；不行的不再往下搜。
-  Future<List<BookSource>> _stillSearchable(List<String> urls) async {
+  /// [urls] 裡現在還搜得了的書源，照書源管理的先後；不行的不再往下搜。
+  Future<List<BookSource>> _stillSearchable(Set<String> urls) async {
     final wanted = conditions!;
-    final enabled = {
+    final sources = [
       for (final source in await getIt<BookSourceDao>().getEnabled())
-        source.bookSourceUrl: source,
-    };
-    final sources = <BookSource>[];
-    for (final url in urls) {
-      final source = enabled[url];
-      if (source != null &&
-          (wanted.byKind
-              ? source.isSearchableFor(wanted.kind, includeAggregates: true)
-              : source.isSearchEnabledByRuntime)) {
-        sources.add(source);
-      } else {
-        _withMore.remove(url);
-      }
-    }
+        if (urls.contains(source.bookSourceUrl) &&
+            (wanted.byKind
+                ? source.isSearchableFor(wanted.kind, includeAggregates: true)
+                : source.isSearchEnabledByRuntime))
+          source,
+    ];
+    final kept = {for (final source in sources) source.bookSourceUrl};
+    urls.difference(kept).forEach(_withMore.remove);
     return sources;
   }
 

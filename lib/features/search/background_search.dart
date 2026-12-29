@@ -364,14 +364,13 @@ class BackgroundSearchRun extends RepairRun implements SearchRecorder {
       _resume = (remaining: null);
     } else {
       final done = {...search.searched.keys, ...search.failedNotes.keys};
-      final enabled = {
-        for (final source in await getIt<BookSourceDao>().getEnabled())
-          if (source.isSearchEnabledByRuntime) source.bookSourceUrl: source,
-      };
+      final left = search.sourceUrls.toSet().difference(done);
       _resume = (
         remaining: [
-          for (final url in search.sourceUrls)
-            if (!done.contains(url)) ?enabled[url],
+          for (final source in await getIt<BookSourceDao>().getEnabled())
+            if (source.isSearchEnabledByRuntime &&
+                left.contains(source.bookSourceUrl))
+              source,
         ],
       );
     }

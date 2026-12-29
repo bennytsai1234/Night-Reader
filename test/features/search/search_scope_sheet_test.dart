@@ -75,6 +75,35 @@ void main() {
     expect(find.text('範例文庫'), findsNothing);
   });
 
+  testWidgets('順序值相同的書源照讀到的先後列，和書源管理一樣', (tester) async {
+    tester.view.physicalSize = const Size(393, 8000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final dao = await openSourceTab(tester);
+    final names = [for (var i = 0; i < 80; i++) '書源$i'];
+    dao.load.complete([
+      for (final (i, name) in names.indexed)
+        BookSource(
+          bookSourceUrl: 'https://s$i.example',
+          bookSourceName: name,
+          customOrder: i ~/ 20,
+        ),
+    ]);
+    await tester.pumpAndSettle();
+
+    final rows = find.textContaining(RegExp(r'^書源\d+$'));
+    final top = {
+      for (final row in rows.evaluate())
+        (row.widget as Text).data!: tester.getTopLeft(
+          find.byWidget(row.widget),
+        ),
+    };
+    final shown = top.keys.toList()
+      ..sort((a, b) => top[a]!.dy.compareTo(top[b]!.dy));
+    expect(shown, hasLength(greaterThan(40)));
+    expect(shown, names.take(shown.length));
+  });
+
   Future<List<String>> showScope(WidgetTester tester) async {
     final dao = _HeldSourceDao();
     dao.load.complete([
