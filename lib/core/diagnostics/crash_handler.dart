@@ -152,8 +152,9 @@ class CrashHandler {
               .where((exit) => exit.timestamp > seen && exit.isReportable)
               .toList()
             ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
-      final previous = CrashTrail.previous;
       for (final exit in reportable) {
+        // 整份要遮過才拿得到：沒有要寫的就不讀。
+        final previous = CrashTrail.previous;
         final body = StringBuffer()
           ..writeln('=== 上次結束（系統記的） ===')
           ..writeln('（上面的版本是寫這份日誌時的，結束時可能是更早的版本）')

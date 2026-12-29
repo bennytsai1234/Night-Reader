@@ -266,7 +266,6 @@ class _StartupFailureApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final details = '$error\n\n$stackTrace';
     // 偏好設定可能也讀不到：照沒設定過時的外觀，接在純黑的啟動畫面後面，
     // 不要落回 Material 預設紫。
     return MaterialApp(
@@ -301,7 +300,7 @@ class _StartupFailureApp extends StatelessWidget {
               child: StartupFailurePanel(
                 title: '核心初始化失敗',
                 message: '核心服務沒有完成初始化，請重試或查看錯誤詳情。',
-                details: details,
+                details: StartupFailurePanel.detailsOf(error, stackTrace),
                 onRetry: () => unawaited(_retryCriticalStartup()),
               ),
             ),
