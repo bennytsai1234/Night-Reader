@@ -377,6 +377,27 @@ void main() {
     await closePage(tester);
   });
 
+  for (final (tab, row) in [('書籤', '燈下的字句'), ('統計', '夜雨聽書')]) {
+    testWidgets('在「$tab」連點同一列兩下只開一次', (tester) async {
+      await recordReading(tester);
+      await pumpPage(tester, [
+        mark(1, '夜雨聽書', excerpt: '燈下的字句'),
+      ], tab: tab == '統計' ? null : tab);
+      final books = GetIt.instance<BookDao>() as _HoldBookRead;
+      // 還在找書、還沒換頁：這時第二下照樣點得到。
+      books.allow = Completer<void>().future;
+      books.held = 0;
+
+      await tester.tap(find.text(row));
+      await settle(tester);
+      await tester.tap(find.text(row));
+      await settle(tester);
+
+      expect(books.held, 1);
+      await closePage(tester);
+    });
+  }
+
   testWidgets('the 標註 tab lists highlights per book in reading order', (
     tester,
   ) async {
