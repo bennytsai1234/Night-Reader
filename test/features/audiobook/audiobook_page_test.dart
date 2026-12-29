@@ -31,6 +31,7 @@ import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_section.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -266,6 +267,16 @@ void main() {
     await open(tester, book);
     expect(find.byType(CustomScrollView), findsOneWidget);
     expect(find.byTooltip('倍速'), findsNothing);
+    // 骨架每列只有一條分隔線，卡片的底整張畫一次：第一格要連書資訊一起建完。
+    final list = find.byType(SliverFixedExtentList);
+    int under(Finder what) =>
+        find.descendant(of: list, matching: what).evaluate().length;
+    final rows = under(find.byType(InsetSeparator)) + 1;
+    expect(rows, greaterThan(10));
+    expect(
+      under(find.byWidgetPredicate((_) => true)),
+      lessThanOrEqualTo(rows * 6),
+    );
     await tester.pump(const Duration(milliseconds: 8));
     expect(find.byTooltip('倍速'), findsOneWidget);
     await close(tester);

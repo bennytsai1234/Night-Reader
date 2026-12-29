@@ -577,12 +577,30 @@ class _AudiobookPageState extends State<AudiobookPage> {
           initialScrollOffset: _offsetFor(context, book, index, count),
         ),
         physics: const NeverScrollableScrollPhysics(),
-        rows: SliverFixedExtentList(
-          itemExtent: _rowExtentOf(context),
-          delegate: SliverChildBuilderDelegate(
-            (context, i) => _SkeletonSlice(index: i, count: count),
-            childCount: book.totalChapterNum.clamp(0, count),
-            addRepaintBoundaries: false,
+        // 卡片的底只畫一塊，每列只留分隔線：不包 `Material` 與圓角裁切，
+        // 打開的那一格和換頁途中呼吸的每一格才都來得及。
+        rows: SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: AppGrouped.margin),
+          sliver: DecoratedSliver(
+            decoration: BoxDecoration(
+              color: AppChrome.of(context).groupedSurface,
+              borderRadius: BorderRadius.circular(AppGrouped.radius),
+            ),
+            sliver: SliverFixedExtentList(
+              itemExtent: _rowExtentOf(context),
+              delegate: SliverChildBuilderDelegate(
+                (context, i) => i == 0
+                    ? const SizedBox.shrink()
+                    : const Align(
+                        alignment: Alignment.topCenter,
+                        child: InsetSeparator(indent: AppGrouped.rowPadding),
+                      ),
+                childCount: book.totalChapterNum.clamp(0, count),
+                addAutomaticKeepAlives: false,
+                addRepaintBoundaries: false,
+                addSemanticIndexes: false,
+              ),
+            ),
           ),
         ),
       ),
@@ -892,44 +910,6 @@ class _BookHeader extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-/// 骨架那份清單的一列：和分組卡片同樣的底色、圓角與分隔線，但不包
-/// `Material` 與圓角裁切——骨架在換頁途中呼吸，每一列各一層會讓每一幀
-/// 都超過上限。
-class _SkeletonSlice extends StatelessWidget {
-  const _SkeletonSlice({required this.index, required this.count});
-
-  final int index;
-  final int count;
-
-  @override
-  Widget build(BuildContext context) {
-    final chrome = AppChrome.of(context);
-    const corner = Radius.circular(AppGrouped.radius);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: AppGrouped.margin),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: chrome.groupedSurface,
-          borderRadius: BorderRadius.vertical(
-            top: index == 0 ? corner : Radius.zero,
-            bottom: index == count - 1 ? corner : Radius.zero,
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (index == 0)
-              const SizedBox(height: AppGlass.hairline)
-            else
-              const InsetSeparator(indent: AppGrouped.rowPadding),
-            const Expanded(child: SizedBox.shrink()),
-          ],
-        ),
       ),
     );
   }
