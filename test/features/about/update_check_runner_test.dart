@@ -189,6 +189,7 @@ void main() {
     now = now.add(const Duration(days: 6));
     await (await startAutomatic(tester, installer)).done;
     expect(find.text('發現新版 0.4.0'), findsNothing);
+    expect(service.checks, 1, reason: '不會跳視窗的這幾天，開 App 不必連線查');
 
     now = now.add(const Duration(days: 1));
     await startAutomatic(tester, installer);
