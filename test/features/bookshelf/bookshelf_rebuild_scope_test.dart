@@ -34,16 +34,20 @@ void main() {
     var cards = 0;
     var freshCards = 0;
     var headers = 0;
-    debugOnRebuildDirtyWidget = (element, builtOnce) {
+    // 已經在畫面上的元件自己記：回呼的第二個參數平常永遠是 false
+    // （debugPrintRebuildDirtyWidgets 開著才會變）。
+    final built = tester.allElements.toSet();
+    debugOnRebuildDirtyWidget = (element, _) {
       final widget = element.widget;
+      final again = !built.add(element);
       if (widget is BookshelfGridTile || widget is BookshelfListCard) {
-        if (builtOnce) {
+        if (again) {
           cards++;
         } else {
           freshCards++;
         }
       }
-      if (builtOnce && widget is GlassNavHeader) headers++;
+      if (again && widget is GlassNavHeader) headers++;
     };
     addTearDown(() => debugOnRebuildDirtyWidget = null);
     final counts = <_FrameBuilds>[];
