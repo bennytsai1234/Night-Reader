@@ -1363,15 +1363,38 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('篩選'));
-    await tester.pumpAndSettle();
+    await tester.pump();
     final sheet = find
-        .ancestor(of: find.text('篩選搜尋結果'), matching: find.byType(SafeArea))
+        .ancestor(
+          of: find.text('篩選搜尋結果', skipOffstage: false),
+          matching: find.byType(SafeArea, skipOffstage: false),
+        )
         .first;
     final rows = find.descendant(
       of: sheet,
       matching: find.byType(GroupedRow, skipOffstage: false),
       skipOffstage: false,
     );
+    // 第一格面板還在畫面外，書源列留到看得到的下一格。
+    final hidden = rows.evaluate().length;
+    await tester.pump(const Duration(milliseconds: 8));
+    final firstShown = rows.evaluate().length;
+    expect(firstShown, greaterThan(hidden + 3));
+    await tester.pumpAndSettle();
+    expect(rows.evaluate().length, firstShown);
+
+    // 改一個和書源無關的篩選，書源列不重建。
+    List<Widget> sourceRows() => [
+      for (final row in rows.evaluate())
+        if (row.widget case GroupedRow(:final title) && final widget)
+          if (title.startsWith('書源 ')) widget,
+    ];
+    final before = sourceRows();
+    provider.setOnlyInBookshelf(true);
+    await tester.pump();
+    provider.setOnlyInBookshelf(false);
+    await tester.pumpAndSettle();
+    expect(sourceRows(), before);
     expect(rows.evaluate().length, inInclusiveRange(3, 40));
 
     // 打到一半捲走再回來，字還在。

@@ -17,19 +17,8 @@ import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 import '../ai_find/ai_find_page.dart';
 import '../search_provider.dart';
+import 'hidden_first_frame.dart';
 import 'sliced_rows.dart';
-
-/// 頁面推入時紀錄清單建到哪。
-enum _HistoryEntrance {
-  /// 第一格，新頁還藏著：只建前幾列。
-  hidden,
-
-  /// 換頁中：建滿畫面，畫面外的列不建。
-  moving,
-
-  /// 播完或不是推入時掛上的：照一般清單，畫面外也先建幾列。
-  settled,
-}
 
 /// SearchHistoryView - 搜尋歷史顯示元件
 /// (對標 Legado SearchActivity 的輸入輔助區域 + HistoryKeyAdapter)
@@ -59,7 +48,8 @@ class SearchHistoryView extends StatefulWidget {
   State<SearchHistoryView> createState() => _SearchHistoryViewState();
 }
 
-class _SearchHistoryViewState extends State<SearchHistoryView> {
+class _SearchHistoryViewState extends State<SearchHistoryView>
+    with HiddenFirstFrame {
   /// 列首圖示寬度 20，文字從 16 + 20 + 14 開始。
   static const double _separatorIndent =
       AppGrouped.rowPadding + 20 + AppGrouped.iconGap;
@@ -73,40 +63,25 @@ class _SearchHistoryViewState extends State<SearchHistoryView> {
   Widget? _list;
   List<Object>? _drawn;
 
-  /// 推入的第一格新頁還藏著（Hero 量位置），只建這麼多列；露出來的下一格
-  /// 補滿畫面。整頁與整個畫面的紀錄擠在同一格，點下去會慢一拍才動。
+  /// 推入的第一格新頁還藏著，只建這麼多列（[HiddenFirstFrame]）。
   static const int _hiddenFrameRows = 6;
 
-  /// null 是還沒看過路由（第一次 [didChangeDependencies]）。
-  _HistoryEntrance? _entrance;
+  /// 進場播完（或不是推入時掛上的）才照一般清單先建畫面外的幾列；換頁途中
+  /// 只建滿畫面。null 是還沒看過路由。
+  bool? _settled;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_entrance != null) return;
+    if (_settled != null) return;
     final route = pageRouteOf(context);
-    final hidden = route?.offstage ?? false;
-    if (!hidden && (route?.animation?.isCompleted ?? true)) {
-      _entrance = _HistoryEntrance.settled;
-      return;
-    }
-    _entrance = hidden ? _HistoryEntrance.hidden : _HistoryEntrance.moving;
-    if (hidden) {
-      SchedulerBinding.instance.addPostFrameCallback((_) {
-        if (_entrance == _HistoryEntrance.hidden) {
-          _enter(_HistoryEntrance.moving);
-        }
-      });
-    }
+    _settled = !firstFrameHidden && (route?.animation?.isCompleted ?? true);
+    if (_settled!) return;
     TransitionSettled.entered(context).then((_) async {
       // 進場最後一格之後才建畫面外的列。
       await SchedulerBinding.instance.endOfFrame;
-      _enter(_HistoryEntrance.settled);
+      if (mounted) setState(() => _settled = true);
     });
-  }
-
-  void _enter(_HistoryEntrance entrance) {
-    if (mounted) setState(() => _entrance = entrance);
   }
 
   @override
@@ -121,7 +96,7 @@ class _SearchHistoryViewState extends State<SearchHistoryView> {
     final icon = AppChrome.of(context).sectionText;
     final accent = Theme.of(context).colorScheme.primary;
     final drawn = [
-      _entrance!,
+      (firstFrameHidden, _settled!),
       insets,
       icon,
       accent,
@@ -146,12 +121,8 @@ class _SearchHistoryViewState extends State<SearchHistoryView> {
     return _list = ListView(
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: insets,
-      scrollCacheExtent: _entrance == _HistoryEntrance.settled
-          ? null
-          : const ScrollCacheExtent.pixels(0),
-      children: _entrance == _HistoryEntrance.hidden
-          ? rows.take(_hiddenFrameRows).toList()
-          : rows,
+      scrollCacheExtent: _settled! ? null : const ScrollCacheExtent.pixels(0),
+      children: firstFrameHidden ? rows.take(_hiddenFrameRows).toList() : rows,
     );
   }
 

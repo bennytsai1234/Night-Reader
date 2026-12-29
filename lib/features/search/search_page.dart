@@ -42,7 +42,7 @@ import 'widgets/search_history_view.dart';
 import 'widgets/search_result_item.dart';
 import 'widgets/search_scope_sheet.dart';
 import 'widgets/search_suggestion_view.dart';
-import 'widgets/sliced_rows.dart';
+import 'widgets/search_filter_sheet.dart';
 
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 
@@ -914,7 +914,7 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
                   : Icons.filter_alt_outlined,
               selected: p.hasActiveResultFilters,
               blur: false,
-              onTap: () => _showResultFilterSheet(context),
+              onTap: () => showSearchFilterSheet(context),
             ),
             // 一直在，沒有篩選時灰掉（ADR 0059）。
             const SizedBox(width: AppSpacing.sm),
@@ -1025,127 +1025,6 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
             ),
           );
         },
-      ),
-    );
-  }
-
-  void _showResultFilterSheet(BuildContext context) {
-    final provider = context.read<SearchProvider>();
-
-    AppBottomSheet.showCustom<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      // 輸入框控制器由面板擁有，退場動畫結束後才釋放。
-      builder: (_) => TextControllersScope(
-        initialTexts: [provider.authorFilter, provider.blockedWords],
-        // 面板在另一條路由上，拿不到頁面的 provider；用會跟著通知重建的
-        // ChangeNotifierProvider.value 接過來，不是 Provider.value。
-        builder: (_, fields) => ChangeNotifierProvider.value(
-          value: provider,
-          child: Consumer<SearchProvider>(
-            builder: (context, p, _) {
-              final [authorController, blockedController] = fields;
-              final sources = p.availableSourceFilters;
-              final primary = Theme.of(context).colorScheme.primary;
-              return SafeArea(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxHeight: MediaQuery.sizeOf(context).height * 0.85,
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      SheetHeader(
-                        title: '篩選搜尋結果',
-                        trailing: PlainTextAction(
-                          label: '清除',
-                          onPressed: () {
-                            authorController.clear();
-                            p.clearResultFilters();
-                          },
-                        ),
-                      ),
-                      Flexible(
-                        // 搜過的書源可能上百個，只建畫面附近的列。
-                        child: ListView(
-                          shrinkWrap: true,
-                          padding: const EdgeInsets.only(bottom: AppSpacing.xl),
-                          children: slicedRowsOf([
-                            // 「只看有封面」「分類包含」拿掉了：封面
-                            // 是書源給不給的事，分類字樣各書源寫法不
-                            // 一（ADR 0030）。
-                            GroupedSection(
-                              topGap: AppSpacing.sm,
-                              children: [
-                                GroupedSwitchRow(
-                                  title: '只看已加入書架',
-                                  value: p.onlyInBookshelf,
-                                  onChanged: p.setOnlyInBookshelf,
-                                ),
-                                GroupedTextFieldRow(
-                                  label: '作者包含',
-                                  controller: authorController,
-                                  hintText: '不限',
-                                  onChanged: p.setAuthorFilter,
-                                ),
-                              ],
-                            ),
-                            // 屏蔽詞記在手機上、每次搜尋都套用，「清除」
-                            // 不清它：清的是這次搜尋的篩選。
-                            GroupedSection(
-                              children: [
-                                GroupedTextFieldRow(
-                                  label: '屏蔽詞',
-                                  controller: blockedController,
-                                  hintText: '不屏蔽',
-                                  onChanged: p.setBlockedWords,
-                                ),
-                              ],
-                            ),
-                            if (sources.isEmpty)
-                              const GroupedSection(
-                                children: [GroupedRow(title: '目前沒有可篩選的書源')],
-                              )
-                            else
-                              GroupedSection(
-                                sliced: true,
-                                children: [
-                                  for (final source in sources)
-                                    Semantics(
-                                      checked: p.sourceFilters.contains(source),
-                                      child: GroupedRow(
-                                        translateTitle: false,
-                                        title: source,
-                                        showChevron: false,
-                                        onTap: () =>
-                                            p.toggleSourceFilter(source),
-                                        trailing: SizedBox(
-                                          width: 22,
-                                          child:
-                                              p.sourceFilters.contains(source)
-                                              ? Icon(
-                                                  Icons.check_rounded,
-                                                  size: 22,
-                                                  color: primary,
-                                                )
-                                              : null,
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                          ]),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
       ),
     );
   }

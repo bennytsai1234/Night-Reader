@@ -1,7 +1,11 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/features/explore/explore_provider.dart';
+import 'package:night_reader/features/search/widgets/hidden_first_frame.dart';
+import 'package:night_reader/features/search/widgets/kept_rows.dart';
 import 'package:night_reader/features/source_manager/widgets/source_group_dialogs.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -30,23 +34,16 @@ class _ExploreSourceGroupsSheet extends StatefulWidget {
       _ExploreSourceGroupsSheetState();
 }
 
-/// 一列照著畫的內容：第幾列、共幾列、名稱、書源數、有沒有打勾、能不能編輯。
-typedef _RowContent = (int, int, String, int, bool, bool);
-
-class _ExploreSourceGroupsSheetState extends State<_ExploreSourceGroupsSheet> {
+class _ExploreSourceGroupsSheetState extends State<_ExploreSourceGroupsSheet>
+    with HiddenFirstFrame {
   ExploreProvider get provider => widget.provider;
 
-  /// 各列上次建好的元件。選分組時面板邊收起邊換打勾的位置，底下的書源清單
-  /// 也在同一格換掉；內容沒變的列給同一個元件，不跟著重建。
-  final Map<Key, (_RowContent, Widget)> _rows = {};
+  /// 滑入前看不到的那一格只建這麼多列（[HiddenFirstFrame]）。
+  static const int _hiddenFrameRows = 6;
 
-  Widget _row(Key key, _RowContent content, Widget Function() build) {
-    final last = _rows[key];
-    if (last != null && last.$1 == content) return last.$2;
-    final row = build();
-    _rows[key] = (content, row);
-    return row;
-  }
+  /// 選分組時面板邊收起邊換打勾的位置，底下的書源清單也在同一格換掉；內容
+  /// 沒變的列不跟著重建。
+  final KeptRows _rows = KeptRows();
 
   @override
   Widget build(BuildContext context) {
@@ -79,7 +76,9 @@ class _ExploreSourceGroupsSheetState extends State<_ExploreSourceGroupsSheet> {
             child: ListView.builder(
               shrinkWrap: true,
               padding: const EdgeInsets.only(bottom: AppGrouped.sectionGap),
-              itemCount: itemCount,
+              itemCount: firstFrameHidden
+                  ? math.min(itemCount, _hiddenFrameRows)
+                  : itemCount,
               findChildIndexCallback: DragReorder.indexFinder(
                 groupIds,
                 leading: 1,
@@ -110,7 +109,7 @@ class _ExploreSourceGroupsSheetState extends State<_ExploreSourceGroupsSheet> {
       final kindName = provider.kind.sourceLabel;
       final count = provider.totalSourceCount;
       final selected = selectedGroup == null;
-      return _row(
+      return _rows.of(
         key,
         (index, primaryCount, kindName, count, selected, false),
         () => GroupedSliceItem(
@@ -132,7 +131,7 @@ class _ExploreSourceGroupsSheetState extends State<_ExploreSourceGroupsSheet> {
       final key = ValueKey(id);
       final count = provider.groupCounts[group] ?? 0;
       final selected = selectedGroup == group;
-      return _row(
+      return _rows.of(
         key,
         (index, primaryCount, group, count, selected, canEdit),
         () => DragReorderItem(
@@ -166,7 +165,7 @@ class _ExploreSourceGroupsSheetState extends State<_ExploreSourceGroupsSheet> {
     final key = ValueKey('validation:$group');
     final count = provider.groupCounts[group] ?? 0;
     final selected = selectedGroup == group;
-    return _row(
+    return _rows.of(
       key,
       (validationIndex, validationGroups.length, group, count, selected, false),
       () => GroupedSliceItem(

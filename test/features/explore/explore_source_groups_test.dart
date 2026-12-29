@@ -544,6 +544,25 @@ void main() {
     expect(provider.orderedUserGroups, ['A', 'C', 'B']);
   });
 
+  testWidgets('打開分組面板的第一格還看不到，只建一部分的列', (tester) async {
+    await openPage(tester, [
+      for (var i = 0; i < 9; i++) source('s$i', '書源$i', group: '分組$i'),
+    ]);
+    final rows = find.byType(GroupedRow, skipOffstage: false);
+    await tester.tap(find.byTooltip('分組'));
+    await tester.pump();
+    final hidden = rows.evaluate().length;
+    expect(
+      tester.getTopLeft(find.text('書源分組', skipOffstage: false)).dy,
+      greaterThanOrEqualTo(600),
+    );
+    await tester.pump(const Duration(milliseconds: 8));
+    final shown = rows.evaluate().length;
+    expect(hidden, lessThan(shown));
+    await tester.pumpAndSettle();
+    expect(rows.evaluate().length, shown);
+  });
+
   testWidgets('選分組時面板邊收起邊換打勾，其他列不重建', (tester) async {
     final provider = await openPage(tester, [
       for (var i = 0; i < 6; i++) source('s$i', '書源$i', group: '分組$i'),
