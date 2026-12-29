@@ -200,6 +200,59 @@ void main() {
     confirm: confirm ?? (_) => throw StateError('不應要求確認'),
   );
 
+  test('送出當下存檔還沒好，這一筆已是處理中；重開才算中斷', () async {
+    final history = session.history;
+    final saving = history.begin('調整字號', '服務');
+    await Future<void>.value();
+    final pending = history.isRunning(0);
+    final turn = await saving;
+    expect(pending, isTrue);
+    expect(history.isRunning(turn.index), isTrue);
+
+    final reopened = AssistantHistory(file);
+    await reopened.load();
+    expect(reopened.isRunning(turn.index), isFalse);
+    expect(reopened.turns.single.answer, '上次操作中斷，請核對結果');
+  });
+
+  test('送出當下存檔失敗，不再顯示處理中', () async {
+    final history = AssistantHistory(File('${file.path}/missing/chat.json'));
+    await expectLater(
+      history.begin('調整字號', '服務'),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(history.isRunning(0), isFalse);
+    expect(history.turns, isEmpty);
+    expect(history.serviceStamp, isNull);
+    expect(history.messages, isEmpty);
+  });
+
+  test('切換服務後寫不進第一筆，保留舊服務與對話，下一次不送出先前失敗的要求', () async {
+    final history = session.history;
+    final original = await history.begin('上次的提問', '原來的服務');
+    await history.finish(original, const AssistantResult('上次的結果'));
+    final before = await file.readAsString();
+    final blocker = await Directory('${file.path}.tmp').create();
+    await expectLater(
+      history.begin('還沒有送出的新要求', '新服務'),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(history.turns.single.request, '上次的提問');
+    expect(history.serviceStamp, '原來的服務');
+    expect(history.isRunning(1), isFalse);
+    expect(
+      history.messages.map((m) => m.content),
+      isNot(contains('還沒有送出的新要求')),
+    );
+    expect(await file.readAsString(), before);
+    await blocker.delete();
+    final again = await history.begin('重新輸入的話', '新服務');
+    expect(again.index, 1);
+    final reopened = AssistantHistory(file);
+    await reopened.load();
+    expect(reopened.turns.map((item) => item.request), ['上次的提問', '重新輸入的話']);
+  });
+
   test('查目前字號，調大，復原後重開可接著問', () async {
     final ai = _Service([
       call('inspect', {'name': '正文字號'}),

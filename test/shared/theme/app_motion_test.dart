@@ -95,6 +95,17 @@ void main() {
       expect(AppMotion.viewSwitchOutCurve.transform(1), 1);
     });
 
+    test('由左而右寫出來的進度等速往前', () {
+      expect(AppMotion.sweepProgress.transform(0.3), closeTo(0.3, 1e-9));
+    });
+
+    test('同一處換一段字：舊的退完，新的才進來', () {
+      // 退場倒著播：剩 60% 時已經退完，這時新的剛要進。
+      expect(AppMotion.textSwapOutCurve.transform(0.6), 0);
+      expect(AppMotion.textSwapInCurve.transform(0.4), 0);
+      expect(AppMotion.textSwapInCurve.transform(1), 1);
+    });
+
     test('換排序前等玻璃選單收完再靜止：200 + 100 = 300ms', () {
       expect(AppMotion.viewSwitchWait, ms(300));
       expect(
@@ -187,6 +198,23 @@ void main() {
     test('選字選單展開 140ms，比選單短', () {
       expect(AppMotion.selectionMenuExpand, ms(140));
       expect(AppMotion.selectionMenuExpand, lessThan(AppMotion.menu));
+    });
+
+    test('加書籤 1000ms：等閱讀選單收完才開始，短線 400ms、亮 240ms、退 560ms', () {
+      expect(AppMotion.bookmarkArrive, ms(1000));
+      const all = AppMotion.bookmarkArrive;
+      double at(Curve curve, Duration time) =>
+          curve.transform(time.inMicroseconds / all.inMicroseconds);
+      const start = AppMotion.readerMenuOut;
+      expect(at(AppMotion.bookmarkGrowCurve, start), 0);
+      expect(at(AppMotion.bookmarkGlowInCurve, start), 0);
+      expect(
+        at(AppMotion.bookmarkGrowCurve, start + AppMotion.spring),
+        closeTo(1, 1e-9),
+      );
+      expect(at(AppMotion.bookmarkGlowInCurve, ms(440)), closeTo(1, 1e-9));
+      expect(at(AppMotion.bookmarkGlowOutCurve, ms(440)), closeTo(0, 1e-9));
+      expect(at(AppMotion.bookmarkGlowOutCurve, all), 1);
     });
 
     test('目錄面板收放基準 246ms', () {
