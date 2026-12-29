@@ -40,18 +40,29 @@ class ChapterDao extends DatabaseAccessor<AppDatabase> with _$ChapterDaoMixin {
     String bookUrl,
     void Function(List<BookChapter>) consume,
   ) => transaction(() async {
-    for (var start = 0; ; start += _readBatch) {
+    // 照上一批最後一章接著找，不從頭數：一萬章的目錄用 OFFSET 會重讀十幾遍。
+    BookChapter? last;
+    while (true) {
+      final after = last;
       final batch =
           await (select(chapters)
-                ..where((t) => t.bookUrl.equals(bookUrl))
+                ..where((t) {
+                  final inBook = t.bookUrl.equals(bookUrl);
+                  if (after == null) return inBook;
+                  return inBook &
+                      t.index.isBiggerOrEqualValue(after.index) &
+                      (t.index.isBiggerThanValue(after.index) |
+                          t.url.isBiggerThanValue(after.url));
+                })
                 ..orderBy([
                   (t) => OrderingTerm(expression: t.index),
                   (t) => OrderingTerm(expression: t.url),
                 ])
-                ..limit(_readBatch, offset: start))
+                ..limit(_readBatch))
               .get();
       if (batch.isNotEmpty) consume(batch);
       if (batch.length < _readBatch) return;
+      last = batch.last;
     }
   });
 
