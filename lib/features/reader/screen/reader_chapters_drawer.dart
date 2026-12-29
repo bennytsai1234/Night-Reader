@@ -350,7 +350,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
 
   /// Telegram 式平面列：固定高度（捲動定位依賴 [_tileExtent]），
   /// 目前章節以主色加粗並在右側打勾，付費還沒買的章節右側鎖頭，列間以
-  /// 髮絲線分隔。分卷是粗體的一列，點了收起或展開；卷內的章往右縮一個字。
+  /// 髮絲線分隔。分卷是粗體的一列，點了收起或展開；卷內的章名和卷名同一條左緣。
   Widget _buildChapterTile(BuildContext context, int row) {
     final scheme = Theme.of(context).colorScheme;
     final index = _rows[row];
@@ -379,24 +379,15 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
           : null;
       tile = GroupedRow(
         title: chapterTitle,
-        titleWidget: Padding(
-          padding: EdgeInsets.only(
-            left: _query.isEmpty && _volumes.volumeOf(index) >= 0
-                ? tocChapterIndent
-                : 0,
-          ),
-          child: DragOverflowText(
-            child: UiText(
-              chapterTitle,
-              translate: false,
-              maxLines: 1,
-              style: AppTextStyles.bodyBase.copyWith(
-                height: 1.3,
-                color: isCurrentChapter ? scheme.primary : scheme.onSurface,
-                fontWeight: isCurrentChapter
-                    ? FontWeight.w600
-                    : FontWeight.w400,
-              ),
+        titleWidget: DragOverflowText(
+          child: UiText(
+            chapterTitle,
+            translate: false,
+            maxLines: 1,
+            style: AppTextStyles.bodyBase.copyWith(
+              height: 1.3,
+              color: isCurrentChapter ? scheme.primary : scheme.onSurface,
+              fontWeight: isCurrentChapter ? FontWeight.w600 : FontWeight.w400,
             ),
           ),
         ),

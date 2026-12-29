@@ -335,7 +335,6 @@ class _ReaderReplaceRuleEditorSheetState
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             ReplaceEditForm(
-              margin: EdgeInsets.zero,
               nameCtrl: _nameCtrl,
               groupCtrl: _groupCtrl,
               timeoutCtrl: _timeoutCtrl,
@@ -343,7 +342,6 @@ class _ReaderReplaceRuleEditorSheetState
               replacementCtrl: _replacementCtrl,
             ),
             GroupedSection(
-              margin: EdgeInsets.zero,
               children: [
                 GroupedTextFieldRow(
                   controller: _scopeCtrl,
@@ -358,7 +356,6 @@ class _ReaderReplaceRuleEditorSheetState
               ],
             ),
             ReplaceEditOptions(
-              margin: EdgeInsets.zero,
               isEnabled: _isEnabled,
               isRegex: _isRegex,
               scopeTitle: _scopeTitle,
@@ -373,14 +370,12 @@ class _ReaderReplaceRuleEditorSheetState
                   setState(() => _scopeContent = value),
             ),
             ReplaceEditTestPanel(
-              margin: EdgeInsets.zero,
               testInputCtrl: _testInputCtrl,
               testResult: _testResult,
             ),
             // 頁首右邊只放「儲存」，複製、貼上放最下面（同書源編輯頁的
             // 「除錯書源」）。
             GroupedSection(
-              margin: EdgeInsets.zero,
               children: [
                 GroupedRow(
                   title: '複製規則',

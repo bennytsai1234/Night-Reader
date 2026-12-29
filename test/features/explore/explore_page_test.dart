@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,8 +15,10 @@ import 'package:night_reader/features/explore/widgets/lazy_legado_explore_kind_f
 import 'package:night_reader/features/source_login/source_login_page.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/lists/expandable_rows.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
@@ -171,6 +174,78 @@ void main() {
     await tester.pumpAndSettle();
     await expectRowBelowHeader('書源3');
     expect(find.text('分類0'), findsOneWidget);
+  });
+
+  testWidgets('展開分類：膠囊和書源名同一條左緣，途中書源名與箭頭不左右動', (tester) async {
+    tester.view.physicalSize = const Size(393, 852);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final provider = ExploreProvider(
+      sourceDao: _FakeSourceDao([
+        for (final name in ['Source A', '書源乙'])
+          BookSource(
+            bookSourceUrl: 'https://$name.example',
+            bookSourceName: name,
+            exploreUrl: 'https://s.example/explore',
+          ),
+      ]),
+      kindsLoader: (_, {source}) async => [
+        for (var i = 0; i < 12; i++)
+          ExploreKind(title: '分類$i', url: 'https://k$i.example'),
+      ],
+    );
+    addTearDown(provider.dispose);
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ExploreProvider>.value(
+        value: provider,
+        child: MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: const ExplorePage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final name = find.text('Source A');
+    final box = tester.getRect(name);
+    final chevron = tester.getRect(find.byType(ExpandChevron).first);
+    expect(chevron.right, 393 - AppGrouped.margin - AppGrouped.rowPadding);
+
+    void expectStill(String at) {
+      final now = tester.getRect(name);
+      expect((now.left, now.width), (box.left, box.width), reason: at);
+      final arrow = tester.getRect(find.byType(ExpandChevron).first);
+      expect((arrow.left, arrow.right), (chevron.left, chevron.right));
+      // 下一個書源一直在分類下面，不疊上來。
+      expect(
+        tester.getRect(find.text('書源乙')).top,
+        greaterThanOrEqualTo(now.bottom),
+        reason: at,
+      );
+    }
+
+    for (final opening in [true, false]) {
+      await tester.tap(name);
+      for (var i = 0; i < 24; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expectStill('${opening ? '展開' : '收起'}第 $i 格');
+      }
+      await tester.pumpAndSettle();
+      if (!opening) break;
+      final capsules = [
+        for (final element in find.byType(GlassCapsule).evaluate())
+          if ((element.widget as GlassCapsule).label.startsWith('分類'))
+            tester.getRect(find.byWidget(element.widget)),
+      ];
+      expect(capsules, hasLength(12));
+      expect(
+        capsules.map((r) => r.left).reduce(math.min),
+        moreOrLessEquals(box.left),
+      );
+      expect(
+        capsules.map((r) => r.right).reduce(math.max),
+        lessThanOrEqualTo(chevron.right + 0.01),
+      );
+    }
   });
 
   testWidgets('刪除書源後提示已刪除', (tester) async {

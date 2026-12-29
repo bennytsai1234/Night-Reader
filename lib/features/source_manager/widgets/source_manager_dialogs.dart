@@ -75,8 +75,6 @@ class SourceManagerDialogs {
             trailing: trailing,
             children: [
               GroupedSection(
-                margin: EdgeInsets.zero,
-                topGap: AppSpacing.md,
                 children: [
                   GroupedRow(
                     title: phase != null
@@ -107,7 +105,6 @@ class SourceManagerDialogs {
                 ],
               ),
               GroupedSection(
-                margin: EdgeInsets.zero,
                 children: [
                   SizedBox(
                     height: MediaQuery.sizeOf(sheetContext).height * 0.45,
@@ -277,8 +274,6 @@ class SourceManagerDialogs {
               ),
               children: [
                 GroupedSection(
-                  margin: EdgeInsets.zero,
-                  topGap: AppSpacing.md,
                   children: [
                     GroupedTextFieldRow(
                       label: '關鍵字',
@@ -297,7 +292,6 @@ class SourceManagerDialogs {
                   ],
                 ),
                 GroupedSection(
-                  margin: EdgeInsets.zero,
                   children: [
                     // 搜尋與發現至少留一個。
                     GroupedSwitchRow(
@@ -532,8 +526,8 @@ class _DebugKeyShortcuts extends StatelessWidget {
   }
 }
 
-/// 問要刪帶哪些標籤的書源：底部面板裡類別、校驗標記、自己的分組各一組，
-/// 每個標籤寫有幾個書源，預設都不勾；按頁首的「刪除 N 個」再確認一次。
+/// 問要刪帶哪些標籤的書源：底部面板的一張卡片裡依序是類別、校驗標記、自己的
+/// 分組，每個標籤寫有幾個書源，預設都不勾；按頁首的「刪除 N 個」再確認一次。
 /// 回傳確認的標籤和當時列入計數的網址，取消時是 null。
 Future<SourceTagDeletion?> pickSourceTagsToDelete(
   BuildContext context,
@@ -541,28 +535,14 @@ Future<SourceTagDeletion?> pickSourceTagsToDelete(
 ) {
   final tags = provider.sourceTagCounts;
   final checkTags = provider.checkResultTags.toSet();
-  final sections = <(String, List<({SourceTag tag, int count})>)>[
-    (
-      '類別',
-      [
-        for (final t in tags)
-          if (t.tag.kind != null) t,
-      ],
-    ),
-    (
-      '校驗標記',
-      [
-        for (final t in tags)
-          if (checkTags.contains(t.tag.group)) t,
-      ],
-    ),
-    (
-      '分組',
-      [
-        for (final t in tags)
-          if (t.tag.group != null && !checkTags.contains(t.tag.group)) t,
-      ],
-    ),
+  bool isCheck(SourceTag tag) => checkTags.contains(tag.group);
+  final rows = [
+    for (final t in tags)
+      if (t.tag.kind != null) t,
+    for (final t in tags)
+      if (isCheck(t.tag)) t,
+    for (final t in tags)
+      if (t.tag.group != null && !isCheck(t.tag)) t,
   ];
   final selected = <SourceTag>{};
   return AppBottomSheet.showCustom<SourceTagDeletion>(
@@ -594,35 +574,34 @@ Future<SourceTagDeletion?> pickSourceTagsToDelete(
             onPressed: count == 0 ? null : confirm,
           ),
           children: [
-            for (final (_, rows) in sections)
-              if (rows.isNotEmpty)
-                GroupedSection(
-                  margin: EdgeInsets.zero,
-                  children: [
-                    for (final row in rows)
-                      GroupedCheckRow(
-                        // 書源類型、校驗標記與數量是介面字，使用者的分組
-                        // 名稱照原文（ADR 0066）。
-                        title: switch (row.tag.kind) {
-                          final kind? => sheetContext.ui(
-                            '${kind.sourceLabel}：${row.count} 個',
-                          ),
-                          null when checkTags.contains(row.tag.group) =>
-                            sheetContext.ui('${row.tag.group}：${row.count} 個'),
-                          null =>
-                            '${row.tag.group}${sheetContext.ui('：${row.count} 個')}',
-                        },
-                        translate: false,
-                        exclusive: false,
-                        selected: selected.contains(row.tag),
-                        onTap: () => setState(
-                          () => selected.contains(row.tag)
-                              ? selected.remove(row.tag)
-                              : selected.add(row.tag),
+            if (rows.isNotEmpty)
+              GroupedSection(
+                children: [
+                  for (final row in rows)
+                    GroupedCheckRow(
+                      // 書源類型、校驗標記與數量是介面字，使用者的分組
+                      // 名稱照原文（ADR 0066）。
+                      title: switch (row.tag.kind) {
+                        final kind? => sheetContext.ui(
+                          '${kind.sourceLabel}：${row.count} 個',
                         ),
+                        null when isCheck(row.tag) => sheetContext.ui(
+                          '${row.tag.group}：${row.count} 個',
+                        ),
+                        null =>
+                          '${row.tag.group}${sheetContext.ui('：${row.count} 個')}',
+                      },
+                      translate: false,
+                      exclusive: false,
+                      selected: selected.contains(row.tag),
+                      onTap: () => setState(
+                        () => selected.contains(row.tag)
+                            ? selected.remove(row.tag)
+                            : selected.add(row.tag),
                       ),
-                  ],
-                ),
+                    ),
+                ],
+              ),
           ],
         );
       },

@@ -50,8 +50,14 @@ class GroupedSection extends StatelessWidget {
   /// 覆寫分隔線左縮排（列首不是 [GroupedIconTile] 寬度時使用）。
   final double? separatorIndent;
 
-  /// 覆寫卡片外距；預設左右 [AppGrouped.margin]。
+  /// 覆寫卡片外距；預設左右 [AppGrouped.margin]，外層已經留好左右外距的地方
+  /// （底部面板，[GroupedMarginScope]）是 0。
   final EdgeInsetsGeometry? margin;
+
+  /// 這一組實際的外距；骨架照同一個算。
+  EdgeInsetsGeometry marginOf(BuildContext context) =>
+      margin ??
+      (GroupedMarginScope.covers(context) ? EdgeInsets.zero : _defaultMargin);
 
   /// 組上方間距；清單第一組可傳較小值。
   final double topGap;
@@ -149,7 +155,7 @@ class GroupedSection extends StatelessWidget {
       }
       rows.add(children[i]);
     }
-    final effectiveMargin = margin ?? _defaultMargin;
+    final effectiveMargin = marginOf(context);
 
     return Padding(
       padding: EdgeInsets.only(top: topGap),
@@ -182,6 +188,18 @@ class GroupedSection extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 這底下的左右外距由外層留好了，[GroupedSection] 不再自己加一次：底部面板的
+/// 卡片才會和頁首的鈕切齊，不靠每一組各自記得給 0。
+class GroupedMarginScope extends InheritedWidget {
+  const GroupedMarginScope({super.key, required super.child});
+
+  static bool covers(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<GroupedMarginScope>() != null;
+
+  @override
+  bool updateShouldNotify(GroupedMarginScope oldWidget) => false;
 }
 
 /// 卡片最後一段正在拉開或收起（`ExpandableRows`）：排版後記下它現在多高，上面
@@ -394,6 +412,11 @@ class GroupedContent extends StatelessWidget {
       vertical: AppSpacing.md,
     ),
   });
+
+  /// 數值步進列自己有上下高度，只補左右。
+  static const EdgeInsets stepperPadding = EdgeInsets.symmetric(
+    horizontal: AppGrouped.rowPadding,
+  );
 
   final Widget child;
   final EdgeInsetsGeometry padding;

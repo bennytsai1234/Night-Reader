@@ -16,14 +16,10 @@ class ReplaceEditTestPanel extends StatelessWidget {
   /// 是空字串，寫「(無結果)」。
   final String? testResult;
 
-  /// 分組卡片外距；放在已有左右內距的面板內時傳 [EdgeInsets.zero]。
-  final EdgeInsetsGeometry? margin;
-
   const ReplaceEditTestPanel({
     super.key,
     required this.testInputCtrl,
     required this.testResult,
-    this.margin,
   });
 
   @override
@@ -40,7 +36,6 @@ class ReplaceEditTestPanel extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         GroupedSection(
-          margin: margin,
           children: [
             GroupedRow(title: '測試原文', showChevron: false),
             GroupedTextFieldRow(
@@ -54,7 +49,6 @@ class ReplaceEditTestPanel extends StatelessWidget {
           ],
         ),
         GroupedSection(
-          margin: margin,
           topGap: AppSpacing.lg,
           children: [
             GroupedContent(

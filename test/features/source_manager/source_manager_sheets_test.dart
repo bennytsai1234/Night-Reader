@@ -12,6 +12,7 @@ import 'package:night_reader/features/source_manager/widgets/import_preview_shee
 import 'package:night_reader/features/source_manager/widgets/source_manager_dialogs.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/opener.dart';
@@ -94,6 +95,8 @@ void main() {
     await open(tester, (context) async {
       picked = await pickSourceTagsToDelete(context, provider);
     });
+
+    expect(find.byType(GroupedSection), findsOneWidget, reason: '標籤在同一張卡片裡');
 
     // 還沒勾：頁首的「刪除」按不了。
     await tester.tap(find.text('刪除'));
