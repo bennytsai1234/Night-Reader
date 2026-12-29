@@ -4,6 +4,9 @@ import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_sheet.dart';
 import 'package:night_reader/features/reader/features/settings/reader_settings_controller.dart';
+import 'package:night_reader/features/reader/features/settings/reader_settings_sheets.dart';
+import 'package:night_reader/features/settings/theme_settings_provider.dart';
+import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/opener.dart';
@@ -125,11 +128,126 @@ void main() {
       final before = panelWidth(tester);
       expect(before, 1280 - settings.menuSideFor(1280)! * 2);
 
-      settings.setLineChars(40);
+      settings.setLineChars(24);
       await tester.pump();
       final after = panelWidth(tester);
-      expect(after, greaterThan(before));
+      expect(after, lessThan(before));
       expect(after, 1280 - settings.menuSideFor(1280)! * 2);
+    });
+
+    testWidgets('a wide text column stops the panel at 640, centred, without '
+        'a jump on the way', (tester) async {
+      final settings = await tester.runAsync(() => settingsWith(3));
+      addTearDown(settings!.dispose);
+      await openPanel(tester, settings);
+
+      final cell = settings.cellWidth!;
+      var last = panelWidth(tester);
+      expect(last, ReaderSettingsController.menuMinWidth);
+      // 從最少的字數一字一字加到放不下，正文欄到 640 以前面板切齊正文。
+      for (
+        var chars = 4;
+        chars <= settings.lineCapacityFor(1280) + 1;
+        chars++
+      ) {
+        settings.setLineChars(chars);
+        await tester.pump();
+        final panel = tester.getRect(find.byKey(const Key('panel')));
+        final text = 1280 - settings.paddingHorizontalFor(1280) * 2;
+        expect(
+          panel.width,
+          closeTo(text.clamp(ReaderSettingsController.menuMinWidth, 640), 0.01),
+          reason: '一行 $chars 字',
+        );
+        expect(panel.center.dx, closeTo(640, 0.01), reason: '一行 $chars 字');
+        expect(
+          panel.width - last,
+          inInclusiveRange(-0.01, cell + 0.01),
+          reason: '一行 $chars 字：一次最多寬一個字',
+        );
+        last = panel.width;
+      }
+      expect(last, 640);
+    });
+
+    testWidgets('panels that fix their width on opening stop at 640 too', (
+      tester,
+    ) async {
+      final wide = await tester.runAsync(() => settingsWith(60));
+      addTearDown(wide!.dispose);
+      late BoxConstraints constraints;
+      Future<void> read(Size size) async {
+        tester.view.physicalSize = size;
+        await tester.pumpWidget(
+          Builder(
+            key: UniqueKey(),
+            builder: (context) {
+              constraints = ReaderMenuSheet.constraintsFor(context, wide);
+              return const SizedBox();
+            },
+          ),
+        );
+      }
+
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await read(const Size(1280, 880));
+      expect(constraints.maxWidth, 640);
+      await read(const Size(390, 844));
+      expect(constraints.maxWidth, 390);
+      wide.setLineChars(20);
+      await read(const Size(1280, 880));
+      expect(constraints.maxWidth, 1280 - wide.menuSideFor(1280)! * 2);
+      expect(constraints.maxWidth, lessThan(640));
+    });
+
+    testWidgets('resizing or rotating with the typography panel open never '
+        'overflows', (tester) async {
+      final settings = await tester.runAsync(() => settingsWith(60));
+      addTearDown(settings!.dispose);
+      tester.view.physicalSize = const Size(1280, 880);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final theme = ThemeSettingsProvider();
+      addTearDown(theme.dispose);
+      await tester.pumpWidget(
+        ChangeNotifierProvider.value(
+          value: theme,
+          child: MaterialApp(
+            home: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => ReaderSettingsSheets.showInterfaceSettings(
+                  context,
+                  settings,
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      for (final size in const [
+        Size(1000, 880),
+        Size(700, 880),
+        Size(640, 880),
+        Size(500, 880),
+        Size(390, 880),
+        Size(320, 880),
+        Size(844, 390),
+        Size(880, 1280),
+        Size(1280, 880),
+      ]) {
+        tester.view.physicalSize = size;
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: '$size');
+        final panel = tester.getRect(find.byType(ReaderSheetScaffold));
+        expect(panel.width, lessThanOrEqualTo(640), reason: '$size');
+        expect(panel.left, greaterThanOrEqualTo(0), reason: '$size');
+        expect(panel.right, lessThanOrEqualTo(size.width), reason: '$size');
+        expect(panel.center.dx, closeTo(size.width / 2, 0.01), reason: '$size');
+      }
     });
 
     testWidgets('tapping beside a narrowed panel closes it', (tester) async {
