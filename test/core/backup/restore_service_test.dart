@@ -802,6 +802,74 @@ void main() {
     },
   );
 
+  test('讀過的地方寫到一半失敗時整份不還原；再還原一次，重複的章合在一起', () async {
+    final dao = ChapterTraceDao(db);
+    ChapterTrace trace(
+      String book,
+      (int, int) seen, {
+      String text = 't',
+      String author = '甲',
+      int updatedAt = 1,
+    }) => ChapterTrace(
+      bookName: book,
+      bookAuthor: author,
+      chapterUrl: 'https://a.test/1',
+      textId: text,
+      chapterTitle: '第一章',
+      chapterIndex: 0,
+      textLength: 100,
+      seen: TextRanges([seen]),
+      paragraphs: 'v$updatedAt',
+      updatedAt: updatedAt,
+    );
+    Future<List<ChapterTrace>> rows() async => [
+      for (final row in await dao.getAll())
+        if (row.bookName.startsWith('合併')) row,
+    ];
+    await dao.save([trace('合併一', (0, 5)), trace('合併二', (0, 5))]);
+    final zip = await writeZip('traces.zip', {
+      'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
+      'chapterTrace.json': jsonEncode([
+        trace('合併一', (10, 15), updatedAt: 5).toJson(),
+        trace('合併二', (20, 25)).toJson(),
+        trace('合併一', (30, 35), updatedAt: 2).toJson(),
+        trace('合併一', (50, 55), text: '別份').toJson(),
+        trace('合併一', (60, 65), author: '乙').toJson(),
+        <String, Object>{},
+        null,
+      ]),
+    });
+    await db.customStatement(
+      'CREATE TRIGGER blocked BEFORE INSERT ON chapter_traces '
+      "WHEN NEW.bookName = '合併二' "
+      "BEGIN SELECT RAISE(ABORT, 'blocked'); END",
+    );
+    final failed = await RestoreService().restoreFromZip(zip);
+    expect(failed.failedFiles, contains('chapterTrace.json'));
+    expect((await rows()).map((row) => row.seen.list), [
+      [(0, 5)],
+      [(0, 5)],
+    ]);
+    await db.customStatement('DROP TRIGGER blocked');
+
+    for (var time = 0; time < 2; time++) {
+      final result = await RestoreService().restoreFromZip(zip);
+      expect(result.failedFiles, isEmpty);
+      final all = await rows();
+      expect(all, hasLength(4));
+      final merged = all.singleWhere(
+        (row) =>
+            row.bookName == '合併一' && row.bookAuthor == '甲' && row.textId == 't',
+      );
+      expect(merged.seen.list, [(0, 5), (10, 15), (30, 35)]);
+      expect(merged.paragraphs, 'v5');
+      expect(all.singleWhere((row) => row.bookName == '合併二').seen.list, [
+        (0, 5),
+        (20, 25),
+      ]);
+    }
+  });
+
   test('highlights are restored with their color and style', () async {
     final zip = await writeZip('highlights.zip', {
       'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),

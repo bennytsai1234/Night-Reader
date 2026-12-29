@@ -723,6 +723,7 @@ class RestoreService {
     // 這次還原已經用掉的識別碼（`bookGroup.json` 用）：同一個備份裡重複的
     // 識別碼，後面那一列要換一個新的。
     final restoredGroupSyncIds = <String, int>{};
+    final traces = <ChapterTrace>[];
     for (var item in list) {
       if (item is Map<String, dynamic>) {
         importedAny = true;
@@ -801,7 +802,7 @@ class RestoreService {
             break;
           case 'chapterTrace.json':
             final trace = ChapterTrace.fromJson(item);
-            if (trace != null) await _chapterTraceDao.mergeAll([trace]);
+            if (trace != null) traces.add(trace);
             break;
           case 'aiFind.json':
             final find = AiFindRecord.fromJson(item);
@@ -836,6 +837,8 @@ class RestoreService {
         }
       }
     }
+    // 讀得多的書架有上萬章，一起合併才不用每章查一次。
+    if (traces.isNotEmpty) await _chapterTraceDao.mergeAll(traces);
     return importedAny;
   }
 

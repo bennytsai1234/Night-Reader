@@ -46,9 +46,9 @@ import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 /// 滑刪除，提示可「復原」。標註可以匯出。
 ///
 /// 點下去馬上推入（[open]），頁首與分段先畫出來，統計先是骨架；換頁動畫
-/// 播完才開始讀書籤、標註、每本書在這台的目錄與統計（ADR 0018），讀好照骨架
-/// 換場換上，排序照這台目錄的章（ADR 0029、0042）。之後資料表一變（閱讀器裡
-/// 新增、另一台同步過來）就跟著更新。
+/// 播完才開始讀書籤、標註與統計（ADR 0018），讀好照骨架換場換上。排序照這台
+/// 目錄的章（ADR 0029、0042）：第一次切到清單或按匯出才讀目錄，只看統計時
+/// 不讀。之後資料表一變（閱讀器裡新增、另一台同步過來）就跟著更新。
 class BookmarksPage extends StatefulWidget {
   const BookmarksPage({super.key});
 
@@ -144,10 +144,12 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
   void _select(_Tab tab) {
     _visited.add(tab);
     _tab.value = tab;
+    final watch = _watch;
+    if (tab != _Tab.stats && watch != null) unawaited(_update(watch));
     _statsVisible.value = tab == _Tab.stats;
   }
 
-  /// 進場動畫播完時完成；書籤、標註與目錄等它才讀（ADR 0018）。
+  /// 進場動畫播完時完成；書籤與標註等它才讀（ADR 0018）。
   Future<void>? _entrance;
 
   @override
@@ -222,6 +224,8 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
 
   /// 目錄只讀一輪。還在等任一份資料時，匯出也留著一起等。
   Future<void> _update(_MarksWatch watch) async {
+    // 統計只需要知道能不能匯出。用到清單或按了匯出再對目錄。
+    if (_visited.length == 1 && watch.export == _ExportPhase.idle) return;
     if (watch.reading || watch.waiting.isNotEmpty) return;
     watch.reading = true;
     try {
