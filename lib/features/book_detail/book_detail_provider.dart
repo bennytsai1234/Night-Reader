@@ -404,7 +404,6 @@ class BookDetailProvider extends ChangeNotifier {
           chapterDao: _chapterDao,
           contentDao: _chapterContentDao,
           downloadService: _downloadService,
-          coverStorage: _coverStorage,
         );
     final entry = searchBook.book;
     _book = entry is Book ? entry : _bookFromSearch(entry as SearchBook);
@@ -1601,7 +1600,6 @@ class BookDetailProvider extends ChangeNotifier {
         await _chapterContentDao?.getStoredContentBytes(
           origin: origin,
           bookUrl: _book.bookUrl,
-          displayableOnly: true,
         ) ??
         const <String, int>{};
     // 查的途中書源換了網址，正文已經改記新網址（[_followMove]）：照新的重算。

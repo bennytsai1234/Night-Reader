@@ -2100,6 +2100,69 @@ void main() {
       expect(book.name, '夜讀（再改）');
     });
 
+    test('下載期間書源工作重開，舊的一輪不能取用或結束新的一輪', () async {
+      await getIt<BookSourceDao>().upsert(source);
+      final url = '$baseUrl/book/resume';
+      final chapter = '$baseUrl/c/1';
+      await getIt<BookDao>().upsert(
+        Book(bookUrl: url, origin: baseUrl, name: '重試', isInBookshelf: true),
+      );
+      await getIt<ChapterDao>().insertChapters([
+        BookChapter(title: '第一章', url: chapter, bookUrl: url, index: 0),
+      ]);
+      Future<DownloadPlan> freshPlan() async {
+        // 兩輪都是各自那條工作重開後的第一本。即使同一本、同一章也要分得開。
+        await expectLater(
+          _exitSourceIsolate(url),
+          throwsA(isA<SourceWorkerExited>()),
+        );
+        return planDownloadInSourceIsolate(
+          DownloadTask(bookUrl: url, bookName: '重試'),
+        );
+      }
+
+      Future<DownloadChapterResult> fetch(String address, DownloadPlan plan) =>
+          downloadChapterInSourceIsolate(
+            bookUrl: address,
+            run: plan.run,
+            chapterUrl: chapter,
+            maxAttempts: 1,
+          );
+      final old = await freshPlan();
+      final current = await freshPlan();
+      try {
+        expect(old.missing.single.url, chapter);
+        expect(current.missing.single.url, chapter);
+        expect((await fetch(url, old)).success, isFalse);
+        await finishDownloadRunInSourceIsolate(url, old.run);
+        // 書址送到同一條，也不能靠另一輪的憑據接手或結束這本書。
+        final worker = await _isolateNameOn(url);
+        String? other;
+        for (var i = 0; i < 64; i++) {
+          final candidate = '$baseUrl/book/other/$i';
+          if (await _isolateNameOn(candidate) == worker) {
+            other = candidate;
+            break;
+          }
+        }
+        expect(other, isNotNull);
+        expect((await fetch(other!, current)).success, isFalse);
+        await finishDownloadRunInSourceIsolate(other, current.run);
+        final entry = await getIt<ReaderChapterContentDao>().getEntry(
+          contentKey: ReaderChapterContentDao.contentKey(
+            origin: baseUrl,
+            bookUrl: url,
+            chapterUrl: chapter,
+          ),
+        );
+        expect(entry, isNull);
+        expect((await fetch(url, current)).success, isTrue);
+      } finally {
+        await finishDownloadRunInSourceIsolate(url, current.run);
+      }
+      expect((await fetch(url, current)).success, isFalse);
+    });
+
     test('a download keeps what rules write on the book from one chapter to '
         'the next', () async {
       source.ruleContent!.content =

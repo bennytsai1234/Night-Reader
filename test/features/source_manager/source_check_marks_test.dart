@@ -23,8 +23,8 @@ class _RacingDao extends BookSourceDao {
   Future<void>? other;
 
   @override
-  Future<List<BookSource>> getAll() async {
-    final sources = await super.getAll();
+  Future<List<BookSource>> getByUrls(Iterable<String> urls) async {
+    final sources = await super.getByUrls(urls);
     final race = onRead;
     onRead = null;
     // 別處的寫入不在這裡的交易裡。
