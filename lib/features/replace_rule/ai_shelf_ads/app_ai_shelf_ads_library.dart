@@ -67,7 +67,7 @@ class AppAiShelfAdsLibrary implements AiShelfAdsLibrary {
       '''
     FROM reader_chapter_contents AS r
     JOIN chapters AS c ON c.bookUrl = r.bookUrl AND c.url = r.chapterUrl
-    WHERE r.status = ? AND ${ReaderChapterContentDao.hasText('r')}
+    WHERE r.status = ? AND ${ReaderChapterContentDao.hasText('r.content')}
       AND c.url != '' AND NOT c.isVolume AND (NOT c.isVip OR c.isPay)
   ''';
 

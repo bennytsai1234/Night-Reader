@@ -11,6 +11,7 @@ import 'package:night_reader/core/ai_repair/ai_repair_log.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_secrets.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_step.dart';
+import 'package:night_reader/core/ai_repair/ai_service_wait.dart';
 import 'package:night_reader/core/ai_repair/ai_task_preference.dart';
 import 'package:night_reader/core/ai_replace_rule/ai_replace_rule_book.dart';
 import 'package:night_reader/core/ai_replace_rule/ai_replace_rule_matches.dart';
@@ -131,6 +132,7 @@ class AiShelfAdsSession extends ChangeNotifier {
     session
       ..tokens = read<int>('tokens')
       .._interrupted = json['interrupted'] == true
+      .._retryAt = same ? aiRetryAtFrom(json) : null
       .._narrowed = json['narrowed'] == true
       .._books = [
         for (final book in read<List<Object?>>('books'))
@@ -214,6 +216,10 @@ class AiShelfAdsSession extends ChangeNotifier {
 
   /// AI 服務中斷才停下的。
   bool get interrupted => _interrupted;
+
+  /// 服務中斷時要求等到什麼時候；沒有要求時是 null。
+  DateTime? get retryAt => _retryAt;
+  DateTime? _retryAt;
   bool _interrupted = false;
 
   /// 抽查的書；還沒挑好時是空的。
@@ -274,6 +280,7 @@ class AiShelfAdsSession extends ChangeNotifier {
     if (_phase != WorkPhase.ready) return;
     _phase = WorkPhase.running;
     _interrupted = false;
+    _retryAt = null;
     log.redact = (text) => redactAiRepairSecrets(text, _secrets);
     log.header(serviceLabel, prompt: aiShelfAdsPromptVersion);
     // 重開先讀這幾本書的登入值。讀取途中暫停仍有原存檔可接續。
@@ -413,14 +420,13 @@ class AiShelfAdsSession extends ChangeNotifier {
     if (end.serviceInterrupted && _lastSaved != null) {
       final progress = jsonDecode(_lastSaved!) as Map<String, Object?>
         ..['interrupted'] = true
+        ..[aiRetryAtKey] = end.retryAt?.millisecondsSinceEpoch
         ..['tokens'] = tokens;
       if (progress['loop'] case final Map<String, Object?> loop) {
         AgentCheckpoint.afterInterruption(loop, end.stats);
       }
       onCheckpoint?.call(jsonEncode(progress));
       log.both('AI 服務中斷，已暫停：${end.reason}');
-      // 只顯示，不存：服務的原話可能含帳戶資訊。
-      asking.detail = end.reason.split('\n').first;
       _phase = WorkPhase.paused;
       _notify();
       return;

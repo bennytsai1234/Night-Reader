@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart' show ValueListenable, mapEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:night_reader/features/reader/screen/sync_hint.dart';
@@ -19,6 +19,7 @@ import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/features/about/external_url_launcher.dart';
 import 'package:night_reader/features/settings/appearance_settings_page.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
+import 'package:night_reader/shared/navigation/app_route_observer.dart';
 import 'package:night_reader/shared/navigation/status_bar.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/features/reader/text_view/core/progress_snapshot.dart';
@@ -85,7 +86,10 @@ class ReaderPage extends StatefulWidget {
 }
 
 class _ReaderPageState extends State<ReaderPage>
-    with TickerProviderStateMixin, SyncHint<ReaderPage, ReaderLocation>
+    with
+        TickerProviderStateMixin,
+        SyncHint<ReaderPage, ReaderLocation>,
+        RouteAware
     implements ReaderExitFlowDelegate {
   static const ReaderSessionFacade _sessionFacade = ReaderSessionFacade();
 
@@ -391,6 +395,8 @@ class _ReaderPageState extends State<ReaderPage>
 
   @override
   void dispose() {
+    _canShareMarks = null;
+    appRouteObserver.unsubscribe(this);
     dismissSyncHint();
     _visibleNotice?.close();
     _renamedBook.dispose();
@@ -658,7 +664,7 @@ class _ReaderPageState extends State<ReaderPage>
       ),
       onHighlightTap: _jumpToHighlightFromDrawer,
       onHighlightDelete: _coordinator.deleteHighlight,
-      onExport: (items) => unawaited(_exportMarks(items)),
+      onExport: (items) => unawaited(_exportMarks(items, chapters)),
     );
 
     // 閱讀頁框架的幾何只跟這些值走：字號、行距、亮度與朗讀狀態都各自往下
@@ -756,6 +762,7 @@ class _ReaderPageState extends State<ReaderPage>
         onMenuHidden: _menuPages.menusHidden,
         onChapterPanelChanged: (open) {
           _drawerOpen.value = open;
+          if (!open) _canShareMarks = null;
           if (open) menu.dismissControls();
         },
         onChapterPanelClosed: _handleDrawerClosed,
@@ -985,9 +992,61 @@ class _ReaderPageState extends State<ReaderPage>
       context,
       settings: _host.settings,
       builder: (_) => ReaderHighlightSheet(
-        highlight: highlight,
-        onChanged: (next) => unawaited(highlights.save(next)),
+        highlight: highlights.draftOf(id) ?? highlight,
+        onChanged: (next) => unawaited(_saveHighlight(highlights, next)),
         onDelete: _coordinator.deleteHighlight,
+      ),
+    );
+  }
+
+  Future<void> _saveHighlight(
+    ReaderHighlights highlights,
+    Highlight next, {
+    bool retry = false,
+  }) async {
+    try {
+      final saved = await highlights.update(next);
+      if (!mounted ||
+          _disposing ||
+          !identical(highlights, _host.highlights) ||
+          highlights.draftOf(next.id) != null) {
+        return;
+      }
+      if (!saved) {
+        _showNotice('標註已變更，未儲存這次編輯');
+      } else if (retry) {
+        _showNotice('已儲存標註');
+      }
+    } catch (error, stack) {
+      if (!mounted ||
+          _disposing ||
+          !identical(highlights, _host.highlights) ||
+          !identical(highlights.draftOf(next.id), next)) {
+        return;
+      }
+      _canShareMarks = null;
+      _offerNoteRetry(highlights, next, failureMessage('儲存標註', error, stack));
+    }
+  }
+
+  void _offerNoteRetry(
+    ReaderHighlights highlights,
+    Highlight draft,
+    String message,
+  ) {
+    _showNotice(
+      message,
+      action: (
+        label: '重試儲存',
+        onPressed: () {
+          if (!mounted ||
+              _disposing ||
+              !identical(highlights, _host.highlights) ||
+              !identical(highlights.draftOf(draft.id), draft)) {
+            return;
+          }
+          unawaited(_saveHighlight(highlights, draft, retry: true));
+        },
       ),
     );
   }
@@ -1012,9 +1071,14 @@ class _ReaderPageState extends State<ReaderPage>
     ]);
   }
 
-  void _deleteBookmark(Bookmark bookmark) {
+  Future<void> _deleteBookmark(Bookmark bookmark) async {
     final bookmarks = _host.bookmarks;
-    unawaited(bookmarks.remove(bookmark));
+    try {
+      await bookmarks.remove(bookmark);
+    } catch (error, stackTrace) {
+      _showNotice(failureMessage('刪除書籤', error, stackTrace));
+      return;
+    }
     _showUndo(
       ReaderUndoKind.deleteBookmark,
       '已刪除書籤',
@@ -1023,19 +1087,115 @@ class _ReaderPageState extends State<ReaderPage>
     );
   }
 
-  /// 匯出這本書的書籤與標註；失敗時說原因，不是沒有反應。
-  Future<void> _exportMarks(List<BookmarkHighlightExportItem> items) async {
-    try {
-      await shareBookmarksAndHighlights([
-        (
-          bookName: widget.book.name,
-          bookAuthor: widget.book.author,
-          items: items,
-        ),
-      ]);
-    } catch (error) {
-      _showNotice(failureMessage('匯出', error));
+  /// 書籤和標註兩個分頁共用一次匯出。離開又回來時，即使內容沒變也要重按。
+  bool Function()? _canShareMarks;
+
+  @override
+  void didPushNext() => _canShareMarks = null;
+
+  @override
+  void didPop() => _canShareMarks = null;
+
+  Future<void> _exportMarks(
+    List<BookmarkHighlightExportItem> Function() items,
+    List<BookChapter> chapters,
+  ) async {
+    if (!mounted ||
+        _disposing ||
+        !_drawerOpen.value ||
+        _canShareMarks?.call() == true) {
+      return;
     }
+    final route = pageRouteOf(context);
+    if (route == null || !route.isCurrent) return;
+    appRouteObserver.subscribe(this, route);
+
+    final book = widget.book;
+    final name = book.name;
+    final author = book.author;
+    final bookmarks = _host.bookmarks;
+    final highlights = _host.highlights;
+    final bookmarkRevision = bookmarks.revision;
+    final highlightRevision = highlights.revision;
+    Future<void>? pending() =>
+        bookmarks.pendingUpdate() ?? highlights.pendingUpdate();
+    final url = book.bookUrl;
+    final reversed = book.getReverseToc();
+    final revision = _host.runtime?.chapterRevision;
+    // 抓正文也可能直接補章名，目錄版本不會跟著換。
+    final titles = [for (final chapter in chapters) chapter.title];
+    bool canShare() {
+      if (!identical(_canShareMarks, canShare) ||
+          !route.isCurrent ||
+          widget.book.bookUrl != url ||
+          widget.book.name != name ||
+          widget.book.author != author ||
+          bookmarks.revision != bookmarkRevision ||
+          highlights.revision != highlightRevision ||
+          widget.book.getReverseToc() != reversed ||
+          _host.runtime?.chapterRevision != revision ||
+          chapters.length != titles.length) {
+        return false;
+      }
+      for (var i = 0; i < titles.length; i++) {
+        if (chapters[i].title != titles[i]) return false;
+      }
+      return true;
+    }
+
+    _canShareMarks = canShare;
+    try {
+      while (canShare()) {
+        final waiting = pending();
+        if (waiting == null) break;
+        await waiting;
+      }
+      if (!canShare()) return;
+      if (highlights.unsaved case final draft?) {
+        _offerNoteRetry(highlights, draft, '標註尚未儲存，這次沒有匯出');
+        return;
+      }
+      final before = bookmarks.value;
+      final notes = highlights.value;
+      final snapshot = (bookName: name, bookAuthor: author, items: items());
+      final changes = Listenable.merge([bookmarks, highlights]);
+      void marksChanged() {
+        if (!identical(_canShareMarks, canShare)) return;
+        if (!_sameMarks(before, bookmarks.value, (b) => b.toJson()) ||
+            !_sameMarks(notes, highlights.value, (h) => h.toJson())) {
+          _canShareMarks = null;
+        }
+      }
+
+      changes.addListener(marksChanged);
+      try {
+        await shareBookmarksAndHighlights(
+          [snapshot],
+          canShare: canShare,
+          pendingUpdate: pending,
+        );
+      } finally {
+        changes.removeListener(marksChanged);
+      }
+    } catch (error) {
+      if (canShare()) _showNotice(failureMessage('匯出', error));
+    } finally {
+      if (identical(_canShareMarks, canShare)) _canShareMarks = null;
+    }
+  }
+
+  // 其他書異動也會收到本書清單，只有內容真的變了才取消。
+  static bool _sameMarks<T>(
+    List<T> before,
+    List<T> now,
+    Map<String, dynamic> Function(T) fields,
+  ) {
+    if (identical(before, now)) return true;
+    if (before.length != now.length) return false;
+    for (var i = 0; i < before.length; i++) {
+      if (!mapEquals(fields(before[i]), fields(now[i]))) return false;
+    }
+    return true;
   }
 
   void _handleDrawerClosed() {

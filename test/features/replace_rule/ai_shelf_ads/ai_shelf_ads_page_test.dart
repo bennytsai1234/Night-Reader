@@ -452,6 +452,31 @@ void main() {
     await leave(tester);
   });
 
+  testWidgets('服務要求等很久：暫停的那一列寫出幾點可以再試，不顯示服務的原話', (tester) async {
+    await show(
+      tester,
+      () => pageOf(
+        starter(
+          (_, _) async => throw const AiServiceException(
+            '合成帳戶說明',
+            retryable: true,
+            retryAfter: Duration(hours: 1),
+          ),
+        ),
+        description: '去掉閒話區',
+      ),
+    );
+    await tester.tap(find.text('開始找'));
+    await settle(tester, () => shown('已暫停'));
+
+    expect(find.textContaining('後再試，到時再按'), findsOneWidget);
+    expect(find.textContaining('合成帳戶說明'), findsNothing);
+    expect(file.text, isNot(contains('合成帳戶說明')));
+    await tester.tap(find.text('結束'));
+    await settle(tester, () => shown('已結束'));
+    await leave(tester);
+  });
+
   testWidgets('沒有畫面 context 也能帶描述打開；手上有沒處理完的就回到那一次', (tester) async {
     await show(tester, () => const SizedBox(), open: false);
     final host = tester.state<NavigatorState>(find.byType(Navigator).first);

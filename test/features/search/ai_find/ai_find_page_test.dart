@@ -240,6 +240,67 @@ void main() {
     expect(find.text('偏好已完結'), findsNothing);
   });
 
+  testWidgets('服務要求等很久：暫停的那一列寫出幾點可以再試，不顯示服務的原話', (tester) async {
+    final file = _MemoryFile();
+    final log = logOf('穿越');
+    late AiFindRun run;
+    var asked = 0;
+    await show(
+      tester,
+      AiFindPage(
+        prefs: await prefs(),
+        startRun:
+            ({
+              required description,
+              required depth,
+              required count,
+              required avoid,
+              required preference,
+              required service,
+              required scope,
+            }) => run = AiFindRun(
+              AiFindSession(
+                description: description,
+                depth: depth,
+                serviceLabel: 'ai.example · m',
+                library: _Library(),
+                log: log,
+                ask: (_, _) async {
+                  if (asked++ == 0) return _call('search', {'keyword': '穿越'});
+                  throw const AiServiceException(
+                    '合成帳戶說明',
+                    retryable: true,
+                    retryAfter: Duration(hours: 1),
+                  );
+                },
+              ),
+              save: (_) async {},
+              progress: file,
+              work: BackgroundWork(platform: _Platform()),
+              reopen: (progress, log) async => AiFindSession.restore(
+                progress,
+                library: _Library(),
+                log: log,
+                ask: (_, _) async => throw StateError('不該再問'),
+              ),
+            ),
+      ),
+    );
+    await tester.enterText(find.byType(TextField), '穿越');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('開始找書'));
+    await tester.pump();
+    await settle(tester, () => run.canResume);
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('後再試，到時再按'), findsOneWidget);
+    expect(find.textContaining('合成帳戶說明'), findsNothing);
+    expect(file.text, isNot(contains('合成帳戶說明')));
+    expect(asked, 2, reason: '要等很久的不自動補送');
+    await tester.tap(find.text('結束'));
+    await settle(tester, () => run.isFinished);
+  });
+
   testWidgets('服務中斷繼續，交件後可補條件；換服務取消不送，確認才接著找，原報告保留', (tester) async {
     final settings = await prefs();
     await settings.setString(AiTaskPreference.find.key, '需要已完結');

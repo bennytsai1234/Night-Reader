@@ -219,15 +219,15 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
 
   /// 拖動一個任務。拖的途中佇列可能多了、少了任務：照服務當下的佇列換算要
   /// 移幾格。
-  void _reorder(DownloadService service, ReorderMove move) {
-    int indexIn(List<DownloadTask> tasks) =>
-        tasks.indexWhere((task) => task.bookUrl == move.id);
-    final arranged = move.applyTo(service.tasks, (task) => task.bookUrl);
-    service.moveTask(
-      move.id as String,
-      indexIn(arranged) - indexIn(service.tasks),
-    );
-  }
+  Future<void> _reorder(DownloadService service, ReorderMove move) => _save(
+    '調整下載順序',
+    () => service.arrangeTasks(
+      (tasks) => move.applyTo(tasks, (task) => task.bookUrl),
+    ),
+  );
+
+  void _moveTask(DownloadService service, DownloadTask task, int delta) =>
+      unawaited(_save('調整下載順序', () => service.moveTask(task.bookUrl, delta)));
 
   _QueueSummary _queueSummary(DownloadService service) {
     final tasks = service.tasks;
@@ -443,10 +443,10 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
   ) {
     switch (value) {
       case 'up':
-        service.moveTask(task.bookUrl, -1);
+        _moveTask(service, task, -1);
         break;
       case 'down':
-        service.moveTask(task.bookUrl, 1);
+        _moveTask(service, task, 1);
         break;
       case 'details':
         _showFailureDetails(context, task);

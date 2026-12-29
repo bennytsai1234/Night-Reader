@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui show Image;
 import 'dart:ui' show Rect;
 
 import 'package:night_reader/core/utils/illustration_markers.dart';
@@ -407,5 +409,165 @@ void main() {
         expect(images.peek(file.path, 60), isNull);
       });
     });
+  });
+
+  group('最後一個閱讀器關掉', () {
+    late Directory dir;
+    late IllustrationImages images;
+
+    setUp(() {
+      dir = Directory.systemTemp.createTempSync('illustration_release');
+      images = IllustrationImages()..hold();
+    });
+    tearDown(() {
+      images.clear();
+      dir.deleteSync(recursive: true);
+    });
+
+    Future<String> picture(String name) async {
+      final file = File('${dir.path}/$name.png');
+      await file.writeAsBytes(await solidPng(120, 80));
+      return file.path;
+    }
+
+    /// 讀一張圖，停在 [decoding] 說的那一步：還在查圖檔，或已經開始解碼。
+    /// 回傳讀圖的結果與放行查圖檔的動作。
+    Future<({Future<ui.Image?> loaded, void Function() answer})> start(
+      String path, {
+      required bool decoding,
+    }) async {
+      final stat = await FileStat.stat(path);
+      final answer = Completer<FileStat>();
+      final loaded = IOOverrides.runZoned(
+        () => images.load(path, 60),
+        stat: (_) => answer.future,
+      );
+      if (decoding) {
+        answer.complete(stat);
+        // 查完就接著開始解碼；解碼在引擎的執行緒上，這幾個微任務內不會好。
+        for (var i = 0; i < 5; i++) {
+          await Future<void>.microtask(() {});
+        }
+      }
+      return (
+        loaded: loaded,
+        answer: () {
+          if (!answer.isCompleted) answer.complete(stat);
+        },
+      );
+    }
+
+    test('還有別的閱讀器開著時留著，都關掉才放掉', () async {
+      final path = await picture('a');
+      images.hold();
+      final image = (await images.load(path, 60))!;
+      images.release();
+      expect(images.peek(path, 60), same(image));
+      images.release();
+      expect(images.peek(path, 60), isNull);
+      expect(image.debugDisposed, isTrue);
+      images.hold();
+    });
+
+    for (final decoding in [false, true]) {
+      final stage = decoding ? '解碼中' : '還在查圖檔';
+
+      test('$stage 關掉：讀完不留', () async {
+        final path = await picture('a');
+        final old = await start(path, decoding: decoding);
+        images.release();
+        old.answer();
+        expect(await old.loaded, isNull);
+        expect(images.peek(path, 60), isNull);
+      });
+
+      test('$stage 關掉又立刻開另一本：舊的不留，新書的圖正常', () async {
+        final path = await picture('a');
+        final next = await picture('b');
+        final old = await start(path, decoding: decoding);
+        images
+          ..release()
+          ..hold();
+        final image = await images.load(next, 60);
+        old.answer();
+        expect(await old.loaded, isNull);
+        expect(images.peek(path, 60), isNull);
+        expect(images.peek(next, 60), same(image));
+        expect(image!.debugDisposed, isFalse);
+      });
+
+      test('$stage 關掉又立刻開同一本：舊的不碰新讀的那張', () async {
+        final path = await picture('a');
+        final old = await start(path, decoding: decoding);
+        images
+          ..release()
+          ..hold();
+        final fresh = images.load(path, 60);
+        old.answer();
+        expect(await old.loaded, isNull);
+        final image = await fresh;
+        expect(image?.width, 60);
+        expect(image!.debugDisposed, isFalse);
+        expect(images.peek(path, 60), same(image));
+      });
+    }
+
+    for (final closes in [false, true]) {
+      test(closes ? '解碼途中圖檔換了、重讀時又關掉再開：重讀的不留' : '解碼途中圖檔換了：照新的檔再讀一次', () async {
+        final path = await picture('a');
+        final file = File(path);
+        final before = file.statSync();
+        final replacement = await solidPng(120, 60);
+
+        // 第一次查檔馬上回、開始解碼；解完發現換過檔，再查的那次先攔著。
+        var checks = 0;
+        final checkedAgain = Completer<void>();
+        final answer = Completer<FileStat>();
+        final old = IOOverrides.runZoned(
+          () => images.load(path, 60),
+          stat: (_) async {
+            checks++;
+            if (checks == 1) return before;
+            checkedAgain.complete();
+            return answer.future;
+          },
+        );
+        // 微任務之間解碼的結果進不來，換檔一定趕在解完之前。
+        Future<void> microtasks() async {
+          for (var i = 0; i < 10; i++) {
+            await Future<void>.microtask(() {});
+          }
+        }
+
+        await microtasks();
+        file
+          ..writeAsBytesSync(replacement)
+          ..setLastModifiedSync(
+            before.modified.add(const Duration(minutes: 1)),
+          );
+        final changed = file.statSync();
+        final fresh = IOOverrides.runZoned(
+          () => images.load(path, 60),
+          stat: (_) async => changed,
+        );
+        await microtasks();
+
+        await checkedAgain.future.timeout(const Duration(seconds: 10));
+        var current = await fresh;
+        expect(current?.height, 30);
+        if (closes) {
+          images
+            ..release()
+            ..hold();
+          expect(current!.debugDisposed, isTrue);
+          current = await images.load(path, 60);
+        }
+        answer.complete(changed);
+        expect(await old, closes ? isNull : same(current));
+        expect(checks, 2);
+        expect(current!.debugDisposed, isFalse);
+        expect(images.peek(path, 60), same(current));
+      });
+    }
   });
 }

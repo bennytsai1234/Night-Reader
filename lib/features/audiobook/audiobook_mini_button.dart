@@ -14,6 +14,7 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 
 import 'audiobook_player.dart';
+import 'playback_steps.dart';
 
 import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
@@ -270,23 +271,34 @@ class _MiniFace extends StatelessWidget {
             color: Colors.white,
           ),
         ),
-        ValueListenableBuilder<Duration>(
-          valueListenable: player.position,
-          builder: (context, at, _) {
-            final total = player.duration?.inMilliseconds ?? 0;
-            final progress = total <= 0
-                ? 0.0
-                : (at.inMilliseconds / total).clamp(0.0, 1.0);
-            return CustomPaint(
-              size: Size.square(AudiobookMiniButton.size - _ring * 2),
-              painter: _RingPainter(
-                progress: progress,
-                color: scheme.primary,
-                track: scheme.onSurface.withValues(alpha: 0.12),
-                width: _ring,
-              ),
-            );
-          },
+        // 總長也要聽：有些音檔開好才知道總長，停著時位置不會再回報。
+        ListenableBuilder(
+          listenable: player,
+          builder: (context, _) => PlaybackSteps(
+            position: player.position,
+            total: player.duration,
+            // 外圈一格一個實體像素。
+            steps:
+                (AudiobookMiniButton.size *
+                        math.pi *
+                        MediaQuery.devicePixelRatioOf(context))
+                    .ceil(),
+            builder: (context, at) {
+              final total = player.duration?.inMilliseconds ?? 0;
+              final progress = total <= 0
+                  ? 0.0
+                  : (at.inMilliseconds / total).clamp(0.0, 1.0);
+              return CustomPaint(
+                size: Size.square(AudiobookMiniButton.size - _ring * 2),
+                painter: _RingPainter(
+                  progress: progress,
+                  color: scheme.primary,
+                  track: scheme.onSurface.withValues(alpha: 0.12),
+                  width: _ring,
+                ),
+              );
+            },
+          ),
         ),
       ],
     );

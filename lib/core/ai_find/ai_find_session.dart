@@ -11,6 +11,7 @@ import 'package:night_reader/core/ai_repair/ai_repair_log.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_secrets.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_step.dart';
+import 'package:night_reader/core/ai_repair/ai_service_wait.dart';
 import 'package:night_reader/core/ai_repair/ai_task_preference.dart';
 import 'package:night_reader/core/models/search/ai_find_record.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -88,6 +89,10 @@ class AiFindSession extends ChangeNotifier {
   bool get serviceChanged => _serviceChanged;
   bool _interrupted = false;
   bool get interrupted => _interrupted;
+
+  /// 服務中斷時要求等到什麼時候；沒有要求時是 null。
+  DateTime? get retryAt => _retryAt;
+  DateTime? _retryAt;
   final String preference;
 
   /// 讀回暫停時存的 [progress]（每一輪開頭存的那份），還沒開始；[start] 從
@@ -153,6 +158,7 @@ class AiFindSession extends ChangeNotifier {
     session
       .._serviceChanged = !same
       .._interrupted = json['interrupted'] == true
+      .._retryAt = same ? aiRetryAtFrom(json) : null
       .._newTurn = json['newTurn'] == true
       ..tokens = read<int>('tokens')
       ..rounds.addAll([
@@ -397,6 +403,7 @@ class AiFindSession extends ChangeNotifier {
     final resume = _resume;
     _resume = null;
     _interrupted = false;
+    _retryAt = null;
     log.redact = (text) => _privacy.text(text);
     if (resume == null || _newTurn) {
       log
@@ -473,6 +480,8 @@ class AiFindSession extends ChangeNotifier {
       final progress = jsonDecode(saved) as Map<String, Object?>;
       _interrupted = true;
       progress['interrupted'] = true;
+      _retryAt = end.retryAt;
+      progress[aiRetryAtKey] = _retryAt?.millisecondsSinceEpoch;
       progress['tokens'] = tokens;
       final loop = progress['loop']! as Map<String, Object?>;
       AgentCheckpoint.afterInterruption(loop, end.stats);

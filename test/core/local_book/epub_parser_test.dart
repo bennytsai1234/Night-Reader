@@ -19,7 +19,9 @@ import 'package:night_reader/core/local_book/epub_parser.dart';
 import 'package:night_reader/core/local_book/txt_parser.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
+import 'package:night_reader/core/storage/book_asset_cleanup.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
+import 'package:night_reader/core/storage/book_storage_key.dart';
 import 'package:night_reader/core/storage/bounded_zip_archive.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
@@ -467,6 +469,123 @@ void main() {
     });
   });
 
+  group('插圖只有完整的才算數', () {
+    // 照 PNG 開頭、長度夠改一個位元組的合成圖。
+    final picture = Uint8List.fromList([
+      ..._png,
+      for (var i = 0; i < 200; i++) i,
+    ]);
+    Map<String, Object> book() => _simple(
+      {'one.xhtml': _xhtml('<p>前文</p><img src="art.png"/>')},
+      [('第一章', 'one.xhtml')],
+    )..['OEBPS/art.png'] = picture;
+    File imageOf(String folder) => File(
+      BookIllustrationStorage.pathFor(
+        p.join(dir.path, folder, BookIllustrationStorage.folderName),
+        'OEBPS/art.png',
+      ),
+    );
+
+    for (final (name, damaged) in [
+      ('只寫到一半的圖', picture.sublist(0, 3)),
+      ('一樣長但內容壞掉的圖', Uint8List.fromList([...picture]..last ^= 1)),
+      ('空的圖檔', Uint8List(0)),
+    ]) {
+      test('$name，再轉一次時補成完整的', () async {
+        final path = await write('art.epub', book());
+        imageOf('out')
+          ..createSync(recursive: true)
+          ..writeAsBytesSync(damaged);
+        await convert(path);
+        expect(imageOf('out').readAsBytesSync(), picture);
+      });
+    }
+
+    test('EPUB 裡的圖自己就壞了：字照樣轉好，壞圖不寫、也不蓋掉原本的圖', () async {
+      final path = await write(
+        'bad.epub',
+        book(),
+        patch: (bytes) =>
+            patchZipEntry(bytes, 'OEBPS/art.png', corruptCrc: true),
+      );
+      final (_, texts) = await convert(path);
+      expect(texts.single, contains('前文'));
+      expect(imageOf('out').existsSync(), isFalse);
+
+      imageOf('out').writeAsBytesSync([1, 2, 3]);
+      await convert(path);
+      expect(imageOf('out').readAsBytesSync(), [1, 2, 3]);
+    });
+
+    test('寫圖途中被關掉：留下的暫存清得掉，沒人用的書本資料夾也照樣回收', () async {
+      final gone = Book(bookUrl: 'gone', origin: 'local');
+      final assets = await AppStoragePaths.bookAssetDir(bookStorageKey(gone));
+      await assets.create(recursive: true);
+      final path = await write('art.epub', book());
+
+      // 轉檔時每一個寫過的檔名，都可能是被關掉時留下的那一個。
+      final seen = <String>{};
+      final watching = assets
+          .watch(recursive: false)
+          .listen(
+            (event) => seen.add(p.relative(event.path, from: assets.path)),
+          );
+      final images = Directory(
+        p.join(assets.path, BookIllustrationStorage.folderName),
+      )..createSync();
+      final watchingImages = images.watch().listen(
+        (event) => seen.add(p.relative(event.path, from: assets.path)),
+      );
+      await EpubParser.convert(path, p.join(assets.path, 'epub-text.txt'));
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await watching.cancel();
+      await watchingImages.cancel();
+      final target = p.join(
+        BookIllustrationStorage.folderName,
+        BookIllustrationStorage.fileNameFor('OEBPS/art.png'),
+      );
+      final leftovers = seen.difference({
+        'epub-text.txt',
+        'epub-chapters.json',
+        BookIllustrationStorage.folderName,
+        target,
+      });
+      // 正文、章節清單、插圖各先寫在別的名字，再換上。
+      expect(leftovers.where((name) => name.endsWith('.tmp')), hasLength(3));
+
+      await assets.delete(recursive: true);
+      for (final name in leftovers) {
+        final file = File(p.join(assets.path, name));
+        await file.create(recursive: true);
+      }
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final cleanup = BookAssetCleanup(db.bookDao);
+      final later = DateTime.now().add(const Duration(days: 2));
+      await cleanup.sweep(now: later);
+      await cleanup.sweep(now: later);
+      expect(await assets.exists(), isFalse);
+    }, skip: !Platform.isLinux);
+
+    test('八個工作同時轉同一本：圖都完整，不留暫存', () async {
+      final path = await write('art.epub', book());
+      final textPath = p.join(dir.path, 'out', 'epub-text.txt');
+      imageOf('out')
+        ..createSync(recursive: true)
+        ..writeAsBytesSync(picture.sublist(0, 3));
+      await Future.wait([
+        for (var i = 0; i < 8; i++) EpubParser.convert(path, textPath),
+      ]);
+      expect(imageOf('out').readAsBytesSync(), picture);
+      expect(
+        Directory(p.join(dir.path, 'out'))
+            .listSync(recursive: true)
+            .where((entry) => entry.path.endsWith('.tmp')),
+        isEmpty,
+      );
+    });
+  });
+
   test('封面那張圖不放進正文', () async {
     final (_, texts) = await convert(
       await write(
@@ -530,6 +649,35 @@ void main() {
     expect(
       (await db.chapterDao.getByBook(result.book.bookUrl)).last.end,
       result.chapters.last.end,
+    );
+  });
+
+  test('同一檔的錨點：不讀的標籤裡、終點在起點前、同名的錨點', () async {
+    final path = await write(
+      'anchors.epub',
+      _simple(
+        {
+          'one.xhtml': _xhtml(
+            '<div><p id="a">甲<b id="b">乙</b>丙</p></div>'
+            '<svg><g id="c"></g></svg><p>丁</p>'
+            '<svg><g id="d"></g></svg><p id="d">戊</p><p id="e">己</p>'
+            '<p id="a">庚</p>',
+          ),
+        },
+        [
+          ('一', 'one.xhtml#a'),
+          ('二', 'one.xhtml#b'),
+          ('三', 'one.xhtml#d'),
+          ('四', 'one.xhtml#a'),
+          ('五', 'one.xhtml#c'),
+          ('六', 'one.xhtml#e'),
+        ],
+      ),
+    );
+    final (info, texts) = await convert(path);
+    expect(
+      [for (final (i, c) in info.chapters.indexed) (c.title, texts[i])],
+      [('一', '甲'), ('二', '乙丙\n丁'), ('四', '甲乙丙\n丁\n戊\n己\n庚'), ('六', '己\n庚')],
     );
   });
 

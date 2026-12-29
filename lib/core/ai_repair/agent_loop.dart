@@ -510,7 +510,11 @@ final class AgentEnd {
     this.reason,
     this.stats, {
     this.serviceInterrupted = false,
+    this.retryAt,
   });
+
+  /// 服務要求等很久而停下時，最早可以再送的時間。
+  final DateTime? retryAt;
 
   /// 服務出錯而中斷，可以保留上一輪的進度。工具不收斂與使用者停止不算。
   final bool serviceInterrupted;
@@ -656,6 +660,10 @@ final class AiSendGate {
   Completer<void>? _open;
   DateTime? _heldUntil;
 
+  /// 服務要求等很久、還沒到時，最早可以送的時間；可以送時是 null。
+  DateTime? get heldUntil =>
+      _heldUntil?.isAfter(_now()) ?? false ? _heldUntil : null;
+
   /// 服務要求等很久、還沒到時，說明要等多久；可以送時是 null。
   String? get held {
     final left = _heldUntil?.difference(_now());
@@ -734,6 +742,7 @@ Future<AgentEnd> _run<C>(
           reason,
           stats,
           serviceInterrupted: why.serviceInterrupted,
+          retryAt: gate.heldUntil,
         );
       case _Retry(:final reason):
         stats.restarts.add(reason);
@@ -743,6 +752,7 @@ Future<AgentEnd> _run<C>(
             attempt == 1 ? '沒有結果：$reason' : '跑了 $attempt 次都沒有結果，最後一次：$reason',
             stats,
             serviceInterrupted: why.serviceInterrupted,
+            retryAt: gate.heldUntil,
           );
         }
         task.restart(attempt + 1, reason);

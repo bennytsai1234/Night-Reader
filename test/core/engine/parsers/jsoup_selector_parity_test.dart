@@ -1,10 +1,33 @@
+import 'dart:isolate';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:html/parser.dart' as html;
 import 'package:night_reader/core/engine/analyze_rule.dart';
+import 'package:night_reader/core/engine/parsers/css/analyze_by_css_support.dart';
 import 'package:night_reader/core/engine/web_book/chapter_list_parser.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 
 import '../../../test_helper.dart';
+
+const _links =
+    '<div><p>'
+    '<a href="/Book/1" class="連結" target="_BLANK" data-x="x:first-child">甲</a>'
+    '<a href="/2" target="_blank">乙</a>'
+    '<a href="/3" class="連結">丙</a>'
+    '</p></div>';
+
+void _selectLinks((SendPort, List<String>) args) {
+  final (port, selectors) = args;
+  final root = html.parse(_links).querySelector('div')!;
+  port.send({
+    for (final selector in selectors)
+      selector: selectWithSelfCompat(
+        root,
+        selector,
+      ).map((e) => e.text).toList(),
+  });
+}
 
 /// 預設規則與 CSS 選擇器照 Legado（`AnalyzeByJSoup`）與它用的 Jsoup 1.16.2。
 void main() {
@@ -142,6 +165,153 @@ void main() {
       rule('<div><base href="https://x.test/"><a href="b">b</a></div>')
           .getString('a@abs:href'),
       'https://x.test/b',
+    );
+  });
+
+  test('網址值裡的冒號、空白和逗號不影響同一個條件裡的大小寫與下一頁', () async {
+    const body =
+        '<div>'
+        '<a class="連結" target=" _BLANK " href="https://site.test/book/1">甲</a>'
+        '<a class="連結" target="_blank" href="https://site.test/book/2">乙</a>'
+        '<a class="連結" target="_blank" href="https://site.test/other/3">丙</a>'
+        '<a rel="NEXT" href="https://site.test/list/2">下一頁</a>'
+        '</div>';
+    final result = await ChapterListParser.parse(
+      source: BookSource.fromJson({
+        'bookSourceName': '目錄',
+        'bookSourceUrl': 'https://site.test',
+        'ruleToc': {
+          'chapterList':
+              '@css:a.連結[target=_blank][href^="https://site.test/book/"]',
+          'chapterName': 'text',
+          'chapterUrl': 'href',
+          'nextTocUrl':
+              '@css:a[rel=next][href^="https://site.test/list/"]@href',
+        },
+      }),
+      book: Book(bookUrl: 'https://site.test/toc', origin: 'https://site.test'),
+      body: body,
+      baseUrl: 'https://site.test/toc',
+    );
+    expect(result.chapters.map((c) => (c.title, c.url)), [
+      ('甲', 'https://site.test/book/1'),
+      ('乙', 'https://site.test/book/2'),
+    ]);
+    expect(result.nextUrls, ['https://site.test/list/2']);
+    final node = html
+        .parse('<a target="_BLANK" title="x: + a,b]c  d">甲</a>')
+        .querySelector('a')!;
+    expect(
+      elementMatchesSelectorCompat(
+        node,
+        'a[target=_blank][title="x: + a,b]c  d"]',
+      ),
+      isTrue,
+    );
+  });
+
+  test('章名裡的右括號不會提早結束條件，其他分組也照取', () async {
+    const main =
+        '<a target="_BLANK" href="/1">甲</a><a target="_blank" href="/2">乙</a>';
+    const appendix = '<a href="/3">3) 附錄</a>';
+    for (final filter in [
+      r'a:contains(3\) 附錄)',
+      r'a:containsWholeText(3\) 附錄)',
+      r'a:matchesWholeText(^\d+\)\s+)',
+    ]) {
+      for (final extra in [appendix, '']) {
+        expect(
+          await toc('<div>$main$extra</div>', {
+            'chapterList': '@css:a[target=_blank], $filter',
+            'chapterName': 'text',
+            'chapterUrl': 'href',
+          }),
+          [
+            '甲|https://site.test/1',
+            '乙|https://site.test/2',
+            if (extra.isNotEmpty) '3) 附錄|https://site.test/3',
+          ],
+          reason: filter,
+        );
+      }
+    }
+    expect(rule(three).getStringList('@css:a@text'), ['第一章', '第二章', '第三章']);
+  }, timeout: const Timeout(Duration(seconds: 5)));
+
+  test('原文條件可用在排除與分組，大小寫、連續空格和換行都算', () async {
+    const body =
+        '<div>'
+        '<a target="_BLANK" href="/1">甲</a><a target="_blank" href="/2">乙</a>'
+        '<a target="_blank" href="/ad">廣告</a><a href="/3">附錄</a>'
+        '</div>';
+    expect(
+      await toc(body, {
+        'chapterList': '@css:a[target=_blank]:not(:containsWholeText(廣告)), a:containsWholeText(附錄)',
+        'chapterName': 'text',
+        'chapterUrl': 'href',
+      }),
+      [
+        '甲|https://site.test/1',
+        '乙|https://site.test/2',
+        '附錄|https://site.test/3',
+      ],
+    );
+    final root = html
+        .parse('<div><a>X  <b>Y</b><br>Z</a><a>x Y<br>Z</a></div>')
+        .querySelector('div')!;
+    final first = root.children.first;
+    for (final query in [
+      'a:containsWholeText(X  Y\nZ)',
+      'a:containsWholeOwnText(X  \nZ)',
+      r'a:matchesWholeText(^X  Y\nZ$)',
+      r'a:matchesWholeOwnText(^X  \nZ$)',
+    ]) {
+      expect(selectWithSelfCompat(root, query), [first], reason: query);
+    }
+    expect(selectWithSelfCompat(root, 'a:containsWholeOwnText(Y)'), [
+      root.children.last,
+    ]);
+    expect(selectWithSelfCompat(root, 'a:containsWholeText(x  Y)'), isEmpty);
+    expect(selectWithSelfCompat(root, 'a:not(:containsWholeText())'), isEmpty);
+  });
+
+  test('屬性相等搭配中文類別、萬用符號與無效條件都能結束，接著仍能取目錄', () async {
+    const expected = {
+      'a.連結[target=_blank]': ['甲'],
+      '*[target=_blank]': ['甲', '乙'],
+      'p:has(a.連結[target=_blank])': ['甲乙丙'],
+      'a:not(.連結[target=_blank])': ['乙', '丙'],
+      'a[target=_blank]:first-child': ['甲'],
+      'a[data-x="x:first-child"]': ['甲'],
+      'a[target=_blank]:first': <String>[],
+      'a[target=_blank]:link': <String>[],
+      'a[target=_blank]:visited': <String>[],
+      'a[target=_blank]:hover': <String>[],
+      'a[target=_blank]:unknown': <String>[],
+      'a + a, a[target=_blank]:first': <String>[],
+      'a:not([target=_blank]:link)': <String>[],
+      'a[target=_blank][href]': ['甲', '乙'],
+      'a[href]': ['甲', '乙', '丙'],
+    };
+    // 同步查詢一旦又繞回原條件，同一條執行緒的計時器也不會響。
+    final port = ReceivePort();
+    final worker = await Isolate.spawn(_selectLinks, (
+      port.sendPort,
+      expected.keys.toList(),
+    ), onError: port.sendPort);
+    try {
+      expect(await port.first.timeout(const Duration(seconds: 5)), expected);
+    } finally {
+      worker.kill(priority: Isolate.immediate);
+      port.close();
+    }
+    expect(
+      await toc(_links, {
+        'chapterList': '@css:a.連結[target=_blank]',
+        'chapterName': 'text',
+        'chapterUrl': 'href',
+      }),
+      ['甲|https://site.test/Book/1'],
     );
   });
 
