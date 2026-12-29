@@ -80,7 +80,16 @@ class FakeAudioEngine implements AudioEngine {
     }
     lastHeaders = headers;
     position = start;
-    duration = const Duration(minutes: 20);
+    duration = openDuration;
+  }
+
+  /// 開好一集時就知道的總長；null 是還不知道，之後才用 [reportDuration] 回報。
+  Duration? openDuration = const Duration(minutes: 20);
+
+  /// 開好之後才知道總長。
+  void reportDuration(Duration value) {
+    duration = value;
+    _duration.add(value);
   }
 
   void _setPlaying(bool value) {
