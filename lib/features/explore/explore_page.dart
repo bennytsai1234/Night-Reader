@@ -673,6 +673,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
           },
           shouldRebuild: _exploreSourceSelectionChanged,
           builder: (context, selection, _) => _buildSourceItem(
+            context,
             provider,
             source,
             isExpanded: selection.isExpanded,
@@ -710,7 +711,9 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
     if (source != null) _showSourceMenu(rowContext, provider, source);
   }
 
+  /// [context] 是這一列自己的：列會沿用，換主題、換字級時要靠它自己重建。
   Widget _buildSourceItem(
+    BuildContext context,
     ExploreProvider provider,
     BookSource source, {
     required bool isExpanded,
@@ -772,6 +775,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
                             ),
                           )
                         : _buildKindTags(
+                            context,
                             source,
                             kinds: kinds,
                             revealProgress: motion?.progress,
@@ -790,6 +794,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
   /// 分類膠囊。展開時分類回來，展開完會露出的那一屏先建好、量好，才開始
   /// 播（[onReady]）：播的過程只畫已經建好的膠囊。
   Widget _buildKindTags(
+    BuildContext context,
     BookSource source, {
     required List<ExploreKind> kinds,
     required Animation<double>? revealProgress,
@@ -806,13 +811,13 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
       layoutKey: source.bookSourceUrl,
       tint: chrome.groupedBackground,
       errorColor: error,
-      measureLabelWidth: _measureKindLabelWidth,
-      onError: (kind) => _showKindError(context, kind),
+      measureLabelWidth: (label) => _measureKindLabelWidth(context, label),
+      onError: _showKindError,
       onOpen: (kind) => _navigateToExploreShow(source, kind),
     );
   }
 
-  double _measureKindLabelWidth(String label) {
+  double _measureKindLabelWidth(BuildContext context, String label) {
     final key = (
       label: label,
       textScaler: MediaQuery.textScalerOf(context),
@@ -838,7 +843,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
     return width;
   }
 
-  void _showKindError(BuildContext context, ExploreKind kind) {
+  void _showKindError(ExploreKind kind) {
     showAppAlert<void>(
       context: context,
       title: '分類載入錯誤',

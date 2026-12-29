@@ -13,6 +13,7 @@ import 'package:night_reader/features/explore/widgets/explore_skeletons.dart';
 import 'package:night_reader/features/explore/widgets/legado_explore_kind_flow.dart';
 import 'package:night_reader/features/explore/widgets/lazy_legado_explore_kind_flow.dart';
 import 'package:night_reader/features/source_login/source_login_page.dart';
+import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -246,6 +247,53 @@ void main() {
         lessThanOrEqualTo(chevron.right + 0.01),
       );
     }
+  });
+
+  testWidgets('展開中的書源換深色、放大字級時，分類膠囊照樣跟著換', (tester) async {
+    final provider = ExploreProvider(
+      sourceDao: _FakeSourceDao([
+        BookSource(
+          bookSourceUrl: 'https://a.example',
+          bookSourceName: '書源甲',
+          exploreUrl: 'https://s.example/explore',
+        ),
+      ]),
+      kindsLoader: (_, {source}) async => [
+        ExploreKind(title: '分類', url: 'https://k.example'),
+      ],
+    );
+    addTearDown(provider.dispose);
+    Future<void> pumpPage(Brightness brightness, double scale) async {
+      await tester.pumpWidget(
+        ChangeNotifierProvider<ExploreProvider>.value(
+          value: provider,
+          child: MaterialApp(
+            theme: buildAppTheme(AppStyle.paper, brightness),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: TextScaler.linear(scale)),
+              child: child!,
+            ),
+            home: const ExplorePage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await pumpPage(Brightness.light, 1);
+    await tester.tap(find.text('書源甲'));
+    await tester.pumpAndSettle();
+    final capsule = find.widgetWithText(GlassCapsule, '分類');
+    Color fill() => AppChrome.of(tester.element(capsule)).groupedBackground;
+    expect(tester.widget<GlassCapsule>(capsule).tint, fill());
+    final width = tester.getSize(capsule).width;
+
+    await pumpPage(Brightness.dark, 1);
+    expect(tester.widget<GlassCapsule>(capsule).tint, fill());
+
+    await pumpPage(Brightness.dark, 1.5);
+    expect(tester.getSize(capsule).width, greaterThan(width * 1.2));
   });
 
   testWidgets('刪除書源後提示已刪除', (tester) async {
