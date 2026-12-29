@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/playback/sleep_timer.dart';
@@ -109,6 +110,50 @@ void main() {
       await tester.tap(find.text('結束朗讀'));
       await tester.pump();
       expect(tts.stopped, 1, reason: '$phase');
+    }
+  });
+
+  testWidgets('範例的高亮跨兩行時正好是兩行高，沒有細縫也不重疊', (tester) async {
+    final tts = _FakeTts(ReaderTtsPhase.idle);
+    addTearDown(tts.dispose);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    addTearDown(tester.view.reset);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    for (final scale in [1.0, 1.3]) {
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      await pumpPanel(tester, tts);
+      final sample = find.byWidgetPredicate(
+        (widget) => '${widget.runtimeType}' == '_SentenceBehind',
+      );
+      Path? drawn;
+      expect(
+        sample,
+        paints..something((method, arguments) {
+          if (method != #drawPath) return false;
+          drawn = arguments.first as Path;
+          return true;
+        }),
+      );
+      // 排版會把行高進位到整數，和字級乘行距的數字差一點。
+      final text = tester.renderObject<RenderParagraph>(
+        find.descendant(of: sample, matching: find.byType(RichText)),
+      );
+      final lines = text
+          .getBoxesForSelection(
+            TextSelection(
+              baseOffset: 0,
+              extentOffset: text.text.toPlainText().length,
+            ),
+          )
+          .map((box) => box.top)
+          .toSet()
+          .length;
+      expect(
+        drawn!.getBounds().height,
+        closeTo(text.size.height / lines * 2, 0.1),
+        reason: '字級 $scale',
+      );
     }
   });
 

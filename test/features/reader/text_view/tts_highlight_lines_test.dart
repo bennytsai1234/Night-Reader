@@ -8,7 +8,7 @@ import 'package:night_reader/features/reader/features/tts/reader_tts_highlight.d
 import 'package:night_reader/features/reader/features/tts/reader_tts_segmenter.dart';
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
 import 'package:night_reader/features/reader/text_view/overlay/mark_edges.dart';
-import 'package:night_reader/features/reader/text_view/overlay/tts_highlight_layer.dart';
+import 'package:night_reader/features/reader/text_view/overlay/reader_mark_layers.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 
 import '../../../support/reader_interaction.dart';
@@ -38,9 +38,9 @@ void main() {
       ),
     );
     await reader.settle(tester);
-    final layer = tester.widget<TtsHighlightLayer>(
-      find.byType(TtsHighlightLayer),
-    );
+    final geometry = tester
+        .widget<ReaderMarkLayers>(find.byType(ReaderMarkLayers))
+        .geometry;
     final content = await reader.runtime.repository.loadContent(0);
     final display = content.displayText;
     ReaderTtsHighlight range(int start, int end) => ReaderTtsHighlight(
@@ -56,14 +56,13 @@ void main() {
       ))
         (
           text: segment.text,
-          lines: layer.linesOf([
+          lines: geometry.sentenceLines(
             range(segment.startCharOffset, segment.endCharOffset),
-          ]).single,
-          last: layer
-              .linesOf([
+          ),
+          last: geometry
+              .sentenceLines(
                 range(segment.endCharOffset - 1, segment.endCharOffset),
-              ])
-              .single
+              )
               .single,
         ),
     ];
@@ -100,7 +99,7 @@ void main() {
   testWidgets('英文在空格換行時，不把行尾看不見的空格算進去', (tester) async {
     final found = await linesOf(tester, ['${'ab cde ' * 40}end.']);
     final right =
-        tester.getRect(find.byType(TtsHighlightLayer)).width -
+        tester.getRect(find.byType(ReaderMarkLayers)).width -
         readerTestStyle.paddingRight;
     final lines = found.expand((s) => s.lines).toList();
     expect(lines.length, greaterThan(3));

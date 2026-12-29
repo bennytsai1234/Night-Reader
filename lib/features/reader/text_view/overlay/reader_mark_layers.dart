@@ -17,7 +17,7 @@ import 'package:night_reader/features/reader/text_view/reader_text_colors.dart';
 import 'bookmark_marks.dart';
 import 'highlight_marks.dart';
 import 'mark_shape.dart';
-import 'tts_highlight_layer.dart';
+import 'tts_highlight_overlay.dart';
 
 /// 書籤記號、標註與朗讀高亮在 viewport 上的行框。
 ///
@@ -58,11 +58,13 @@ final class ReaderMarkGeometry {
   >
   _highlightBoxes = {};
 
-  final Map<
-    ReaderTtsHighlight,
-    ({ChapterBlocks blocks, int revision, List<LineBox> boxes})
-  >
-  _sentenceBoxes = {};
+  ({
+    ReaderTtsHighlight sentence,
+    ChapterBlocks blocks,
+    int revision,
+    List<LineBox> boxes,
+  })?
+  _sentence;
 
   /// 書籤那一行在 viewport 上的行框；那一章還沒排好的不畫。
   List<LineBox> bookmarkLines(List<ReaderMark> marks) {
@@ -213,52 +215,38 @@ final class ReaderMarkGeometry {
     return found;
   }
 
-  /// 朗讀的每一句在 viewport 上的行框，照 [sentences] 的順序；還沒排好的是
-  /// 空的。換句途中舊句、新句每幀都要，各自記著，只扣掉捲動位置。
-  List<List<LineBox>> sentenceLines(List<ReaderTtsHighlight> sentences) {
+  /// 朗讀的那一句在 viewport 上的行框；還沒排好的是空的。
+  List<LineBox> sentenceLines(ReaderTtsHighlight sentence) {
     final scroll = _scrollOffset();
     final pipeline = _pipeline();
-    final revision = _documentIndex.revisionNumber;
-    _sentenceBoxes.removeWhere((sentence, _) => !sentences.contains(sentence));
-    return [
-      for (final sentence in sentences)
-        if (scroll == null)
-          const <LineBox>[]
-        else
-          [
-            for (final box in _sentenceLines(sentence, pipeline, revision))
-              _scrolled(box, scroll),
-          ],
-    ];
-  }
-
-  List<LineBox> _sentenceLines(
-    ReaderTtsHighlight sentence,
-    LayoutPipeline pipeline,
-    int revision,
-  ) {
     final blocks = pipeline.blocksOf(sentence.chapterIndex);
-    if (blocks == null) return const <LineBox>[];
-    final cached = _sentenceBoxes[sentence];
+    if (scroll == null || blocks == null) return const <LineBox>[];
+    final revision = _documentIndex.revisionNumber;
+    final cached = _sentence;
+    final List<LineBox> boxes;
     if (cached != null &&
+        cached.sentence == sentence &&
         identical(cached.blocks, blocks) &&
         cached.revision == revision) {
-      return cached.boxes;
-    }
-    final world = pipeline.geometry.lineBoxesChecked(
-      sentence.chapterIndex,
-      sentence.sentenceStart,
-      sentence.sentenceEnd,
-      fill: true,
-    );
-    if (world.complete) {
-      _sentenceBoxes[sentence] = (
-        blocks: blocks,
-        revision: revision,
-        boxes: world.boxes,
+      boxes = cached.boxes;
+    } else {
+      final world = pipeline.geometry.lineBoxesChecked(
+        sentence.chapterIndex,
+        sentence.sentenceStart,
+        sentence.sentenceEnd,
+        fill: true,
       );
+      boxes = world.boxes;
+      _sentence = world.complete
+          ? (
+              sentence: sentence,
+              blocks: blocks,
+              revision: revision,
+              boxes: boxes,
+            )
+          : null;
     }
-    return world.boxes;
+    return [for (final box in boxes) _scrolled(box, scroll)];
   }
 
   /// 標註在那一章正文裡的範圍：開頭照錨點找回（正文變了照前後原文），往
@@ -392,6 +380,7 @@ final class ReaderMarkLayers extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tts = ttsHighlight;
     return Stack(
       fit: StackFit.expand,
       clipBehavior: Clip.none,
@@ -435,19 +424,21 @@ final class ReaderMarkLayers extends StatelessWidget {
                     ),
             ),
           ),
-        Positioned.fill(
-          // 朗讀高亮只畫在正文可視區內，捲到邊緣的句子不會在邊距與頁尾區
-          // 留下沒有字的色帶。
-          child: ClipRect(
-            child: TtsHighlightLayer(
-              highlight: ttsHighlight,
-              linesOf: geometry.sentenceLines,
-              scroll: scroll,
-              color: ReaderTextColors.of(context)
-                  .highlightFill(highlightColor, highlightStrength),
+        if (tts != null && tts.isValid)
+          Positioned.fill(
+            // 朗讀高亮只畫在正文可視區內，捲到邊緣的句子不會在邊距與頁尾區
+            // 留下沒有字的色帶。
+            child: ClipRect(
+              child: ListenableBuilder(
+                listenable: scroll,
+                builder: (context, _) => TtsHighlightOverlay(
+                  sentence: geometry.sentenceLines(tts),
+                  color: ReaderTextColors.of(context)
+                      .highlightFill(highlightColor, highlightStrength),
+                ),
+              ),
             ),
           ),
-        ),
       ],
     );
   }

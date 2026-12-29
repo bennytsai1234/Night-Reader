@@ -71,20 +71,6 @@ void main() {
       expect((AppMotion.springCurve as AppSpringCurve).bounce, 0.12);
     });
 
-    test('朗讀高亮換句：和彈簧一樣長、不回彈，前緣先走、後緣晚到', () {
-      expect(AppMotion.sentenceFlow, AppMotion.spring);
-      for (var i = 0; i <= 100; i++) {
-        final t = i / 100;
-        final lead = AppMotion.sentenceFlowLead.transform(t);
-        final trail = AppMotion.sentenceFlowTrail.transform(t);
-        expect(lead, inInclusiveRange(0, 1));
-        expect(trail, inInclusiveRange(0, 1));
-        expect(lead, greaterThanOrEqualTo(trail));
-      }
-      expect(AppMotion.sentenceFlowLead.transform(0.8), 1);
-      expect(AppMotion.sentenceFlowTrail.transform(0.2), 0);
-    });
-
     test('書卡淡入比移位短，在移位的前段（250/400）完成', () {
       expect(AppMotion.fade, lessThan(AppMotion.spring));
       final fraction = 250 / 400;
