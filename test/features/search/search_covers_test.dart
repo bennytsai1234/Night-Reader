@@ -9,12 +9,14 @@ import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/storage/source_cover_loader.dart';
 import 'package:night_reader/core/utils/app_event_bus.dart';
+import 'package:night_reader/features/search/hidden_books.dart';
 import 'package:night_reader/features/search/search_covers.dart';
 import 'package:night_reader/features/search/search_model.dart';
 import 'package:night_reader/features/search/widgets/search_result_item.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/book/book_cover_widget.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/cover_site.dart';
 import '../../support/picture_bytes.dart';
@@ -213,6 +215,62 @@ void main() {
     expect(drawn(tester), isNull);
   });
 
+  testWidgets('同書源有兩筆，隱藏第一筆後只畫留下來的那筆封面', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    GetIt.instance.registerSingleton<SharedPreferences>(
+      await SharedPreferences.getInstance(),
+    );
+    final first = book(_a, chapter: 9, cover: ref(_a, 'first').url);
+    final second = book(_a, cover: ref(_a, 'second').url)
+      ..bookUrl = '$_a/other-book';
+    final covers = SearchCovers();
+    SearchBook regroup() =>
+        SearchModel.cardsOf([first, second], '書名', false).single;
+    site.images[first.cover!] = png;
+    site.images[second.cover!] = (await tester.runAsync(() => solidPng(3, 4)))!;
+    final before = regroup();
+    expect(before.covers, [first.cover, second.cover]);
+    expect(before.bookUrl, first.bookUrl);
+    await show(tester, covers, before);
+    expect(drawn(tester), first.cover);
+
+    expect(await HiddenBooks.current.hide(first), isNotNull);
+    final after = regroup();
+    expect(after.bookUrl, second.bookUrl);
+    expect(after.covers, [second.cover]);
+    await show(tester, covers, after);
+    await tester.pumpAndSettle();
+    expect(drawn(tester), second.cover);
+    expect(tester.widget<RawImage>(find.byType(RawImage)).image!.width, 3);
+  });
+
+  testWidgets('缺作者的書從詳情補圖，後來補上作者仍畫原圖', (tester) async {
+    final first = book(_a, chapter: 9, author: '');
+    final next = book(_b, cover: ref(_b).url);
+    final detail = ref(_a, 'detail');
+    site.images[detail] = png;
+    site.images[next.cover!] = (await tester.runAsync(() => solidPng(3, 4)))!;
+    final covers = SearchCovers();
+    final before = SearchModel.cardsOf([first], '書名', false).single;
+    covers.adopt(
+      searchResultIdentity(before),
+      BookCoverEvent(bookUrl: first.bookUrl, cover: detail.url, origin: _a),
+    );
+    await show(tester, covers, before);
+    expect(drawn(tester), detail);
+    expect(tester.widget<RawImage>(find.byType(RawImage)).image!.width, 2);
+
+    final after = SearchModel.cardsOf([first, next], '書名', false).single;
+    expect(after.bookUrl, first.bookUrl);
+    expect(after.origins, contains(_a));
+    expect(after.author, next.author);
+    await show(tester, covers, after);
+    await tester.pumpAndSettle();
+    expect(drawn(tester), detail);
+    expect(tester.widget<RawImage>(find.byType(RawImage)).image!.width, 2);
+    expect(site.asked.toSet(), {detail});
+  });
+
   group('選哪一張', () {
     late SearchCovers covers;
     final a = book(_a, chapter: 9);
@@ -222,6 +280,15 @@ void main() {
     setUp(() => covers = SearchCovers());
 
     void showFirst(SearchBook card) => covers.shown(card, covers.of(card)!);
+
+    test('同書源後來又有一筆給相同的圖，原本畫出來的那筆仍在就不換', () {
+      final also = book(_b, cover: ref(_b).url)..bookUrl = '$_b/other';
+      final newer = book(_c, chapter: 9, cover: ref(_c).url);
+      showFirst(SearchModel.cardsOf([b], '書名', false).single);
+      final after = SearchModel.cardsOf([b, also, newer], '書名', false).single;
+      expect(after.cover, ref(_c));
+      expect(covers.of(after), ref(_b));
+    });
 
     test('給圖的書源不在這張卡裡了，就不再用它的圖', () {
       final card = SearchBook.aggregate([a, b, c]);

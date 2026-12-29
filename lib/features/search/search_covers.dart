@@ -2,90 +2,151 @@ import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/utils/app_event_bus.dart';
 
-import 'search_model.dart' show searchResultIdentity;
+import 'search_model.dart';
 
-/// 一次搜尋裡每張卡用哪一張封面。
-///
-/// 同一本書常有好幾個書源給封面，代表來源又會隨搜尋更換；先顯示成功的那張
-/// 就固定下來，不跟著代表來源換。載不到的換下一個書源的，一張（網址加
-/// 書源）在同一次搜尋裡只試一次，全部載不到才畫預設封面。
-///
-/// 卡片照 [searchResultIdentity] 辨認。變了就通知，畫面上的列各自重畫封面。
+/// 搜尋圖要仍是該筆的候選。詳情圖不在候選裡，只要原始書仍在就可沿用。
+typedef _Source = ({SearchEntryId? book, CoverRef? candidate});
+
+/// 同一次搜尋先顯示成功的圖就固定下來。代表書、作者與分組都可能變，
+/// 所以記在給圖的原始結果上。失敗的圖照網址加書源去重，每輪只試一次。
 class SearchCovers extends ChangeNotifier {
-  /// 每張卡已經顯示成功的那張。
-  final Map<String, CoverRef> _pinned = {};
+  final _pinned = <_Source, CoverRef>{};
+  final _loading = <_Source, CoverRef>{};
+  final _failed = <CoverRef>{};
+  final _chosen = <SearchEntryId, CoverRef>{};
+  final _fromDetail = <SearchEntryId, CoverRef>{};
 
-  /// 每張卡正在載的那張：還沒結果前不換別張。
-  final Map<String, CoverRef> _loading = {};
+  // 直接交來的合併卡沒有逐筆結果，只能核對分組與提供者。搜尋引擎產生的
+  // 卡一律從原始結果取身分，不會因為同書源還有另一本就沿用舊圖。
+  final _reported = <String, SearchEntryId>{};
 
-  final Set<CoverRef> _shown = {};
-  final Set<CoverRef> _failed = {};
+  /// 搜尋每次重組都產生新卡。只為畫到的卡整理一次候選，重畫與載入回報
+  /// 沿用同一份對應；選圖、載入失敗與手動變更仍在每次顯示時判斷。
+  final _byCard = Expando<List<_Source>>();
 
-  /// 讀者在書籍詳情裡選的封面，優先於固定的那張。
-  final Map<String, CoverRef> _chosen = {};
+  List<_Source> _sources(SearchBook card) {
+    if (_byCard[card] case final sources?) return sources;
+    final members = searchResultMembers(card);
+    final candidates = card.covers.isEmpty ? [?card.cover] : card.covers;
+    if (members == null) {
+      return [
+        for (final cover in candidates)
+          if (card.origins.contains(cover.origin))
+            (book: null, candidate: cover),
+        (book: searchEntryId(card), candidate: null),
+        if (_reported[searchResultIdentity(card)] case final book?
+            when card.origins.contains(book.origin))
+          (book: book, candidate: null),
+      ];
+    }
 
-  /// 書籍詳情讀到的封面：搜尋結果沒有封面、或都載不到時才用。
-  final Map<String, CoverRef> _fromDetail = {};
+    // 同一張圖可能有幾筆都提供。保留每一筆，否則後到的會蓋掉先畫出的那筆。
+    final providers = <CoverRef, List<SearchEntryId>>{};
+    final details = <_Source>[];
+    for (final member in members) {
+      final book = searchEntryId(member);
+      if (member.cover case final cover? when cover.origin == book.origin) {
+        (providers[cover] ??= []).add(book);
+      }
+      details.add((book: book, candidate: null));
+    }
+    return _byCard[card] = [
+      for (final cover in candidates)
+        for (final book in providers[cover] ?? const <SearchEntryId>[])
+          (book: book, candidate: cover),
+      ...details,
+    ];
+  }
 
   /// [card] 現在要畫的封面；null 是預設封面。
   CoverRef? of(SearchBook card) {
-    final id = searchResultIdentity(card);
-    if (_chosen[id] case final chosen?) return chosen;
-    // 搜尋和詳情的圖一起挑。無論哪裡給的，只要畫出來過、來源仍在這張卡
-    // 就沿用。詳情可能又回報了剛存好的本機檔，不因此更換畫面上的圖。
-    final candidates = card.covers.isEmpty ? [?card.cover] : card.covers;
-    bool available(CoverRef cover) =>
-        card.origins.contains(cover.origin) && !_failed.contains(cover);
-    for (final kept in [_pinned[id], _loading[id]]) {
-      if (kept != null && available(kept)) return kept;
+    final sources = _sources(card);
+    for (final source in sources) {
+      if (_chosen[source.book] case final chosen?) return chosen;
     }
-    _pinned.remove(id);
-    _loading.remove(id);
-    // 卡片補上作者後身分會變：這張卡裡已經顯示過的那張接著用。
-    final detail = _fromDetail[id];
-    final next =
-        candidates
-            .where((c) => _shown.contains(c) && available(c))
-            .firstOrNull ??
-        candidates.where(available).firstOrNull ??
-        (detail != null && available(detail) ? detail : null);
-    if (next == null) return null;
-    return _loading[id] = next;
+    // 詳情也可能又回報剛存好的本機檔，不因此更換畫面上的圖。
+    for (final kept in [_pinned, _loading]) {
+      for (final source in sources) {
+        if (kept[source] case final cover?) return cover;
+      }
+    }
+    for (final source in sources) {
+      final next = source.candidate ?? _fromDetail[source.book];
+      if (next != null && !_failed.contains(next)) {
+        return _loading[source] = next;
+      }
+    }
+    return null;
   }
 
   /// [card] 的封面 [cover] 畫出來了。
   void shown(SearchBook card, CoverRef cover) {
-    final id = searchResultIdentity(card);
-    if (_loading[id] != cover) return;
-    _loading.remove(id);
-    _pinned[id] = cover;
-    _shown.add(cover);
+    for (final source in _sources(card)) {
+      if (_loading[source] != cover) continue;
+      _loading.remove(source);
+      _pinned[source] = cover;
+      return;
+    }
   }
 
   /// [cover] 載不到：用它的卡都換下一張。
   void failed(CoverRef cover) {
     if (!_failed.add(cover)) return;
-    bool same(String _, CoverRef value) => value == cover;
+    bool same(Object _, CoverRef value) => value == cover;
     _chosen.removeWhere(same);
     _pinned.removeWhere(same);
     _loading.removeWhere(same);
     _fromDetail.removeWhere(same);
-    _shown.remove(cover);
     notifyListeners();
   }
 
-  /// 身分是 [id] 的卡在書籍詳情裡的封面（[BookCoverEvent]）。
-  void adopt(String id, BookCoverEvent event) {
+  /// 隱藏前的自動選圖不能在放回後搶走已經畫出的另一張。
+  void forgetHidden(List<SearchBook> hidden) {
+    if (hidden.isEmpty) return;
+    final removed = hidden.map(searchEntryId).toSet();
+    _loading.removeWhere((source, _) => removed.contains(source.book));
+    _pinned.removeWhere((source, _) => removed.contains(source.book));
+    for (final book in removed) {
+      _fromDetail.remove(book);
+    }
+  }
+
+  /// 詳情回報的是點開時的原始書，沒有獨立連結時也能認回同一筆。
+  void adopt(
+    String id,
+    BookCoverEvent event, {
+    SearchEntryId? original,
+    SearchBook? card,
+  }) {
+    final book =
+        original ??
+        (
+          origin: event.origin,
+          identity: event.bookUrl.isEmpty ? id : event.bookUrl.trim(),
+        );
+    if (card == null) _reported[id] = book;
     final cover = event.cover.isEmpty
         ? null
         : (url: event.cover, origin: event.origin);
-    final before = (_chosen[id], _fromDetail[id]);
-    if (event.chosen && cover != null) {
-      _chosen[id] = cover;
-    } else {
-      if (event.changed || cover == null) _chosen.remove(id);
-      if (cover != null) _fromDetail[id] = cover;
+    final before = (_chosen[book], _fromDetail[book]);
+    // 換代表後重開詳情，手選或恢復預設都取代這張卡原本的選擇。
+    var cleared = false;
+    if (card != null &&
+        _chosen.isNotEmpty &&
+        (event.changed || event.chosen || cover == null)) {
+      for (final member in searchResultMembers(card) ?? [card]) {
+        final other = searchEntryId(member);
+        if (other != book && _chosen.remove(other) != null) cleared = true;
+      }
     }
-    if (before != (_chosen[id], _fromDetail[id])) notifyListeners();
+    if (event.chosen && cover != null) {
+      _chosen[book] = cover;
+    } else {
+      if (event.changed || cover == null) _chosen.remove(book);
+      if (cover != null) _fromDetail[book] = cover;
+    }
+    if (cleared || before != (_chosen[book], _fromDetail[book])) {
+      notifyListeners();
+    }
   }
 }
