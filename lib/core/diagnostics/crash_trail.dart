@@ -109,10 +109,11 @@ abstract final class CrashTrail {
   }
 
   /// [text] 的開頭 [_maxInput] 字，切在空白：不把一段網址切成認不出來的半段。
+  /// 空白離開頭太近時（一長串中間沒有空白）直接切，不然只剩開頭幾個字。
   static String _head(String text) {
     if (text.length <= _maxInput) return text;
     final space = text.lastIndexOf(RegExp(r'\s'), _maxInput);
-    return '${text.substring(0, space > 0 ? space : _maxInput)}…';
+    return '${text.substring(0, space > maxErrorLength ? space : _maxInput)}…';
   }
 
   /// 這次開啟到現在的整份紀錄：存進檔案、App 日誌顯示的。
@@ -268,11 +269,13 @@ abstract final class CrashTrail {
 
   /// 登入值的欄位名稱，網址參數、表單、JSON 與標頭都照它認。前一組可以接在
   /// 別的字後面（`refresh_token`、`X-Auth-Token`），後一組要整個一樣。
-  static const String _secretEnding =
-      r'token|passw(?:or)?d|pwd|secret|session_?id|signature|api_?key|'
-      r'credentials?|username|cookie|authorization';
+  static const String _credentialName =
+      r'token|passw(?:or)?d|pwd|secret|session_?id|signature|api[_-]?key|'
+      r'credentials?|cookie|authorization';
+  static const String _secretEnding = '$_credentialName|username';
   static const String _secretWhole =
-      'auth|sid|ticket|sign|account|phone|mobile|email';
+      'auth|sid|ticket|sign|account|pass|(?:tele)?phone|mobile|email|'
+      '帳號|账号|密碼|密码';
   static const String _secretName =
       '(?:[\\w.-]*(?:$_secretEnding)|$_secretWhole)';
 
@@ -312,7 +315,8 @@ abstract final class CrashTrail {
     caseSensitive: false,
   );
   static final RegExp _secretHeader = RegExp(
-    r'''((?:set-)?cookie|authorization)(\\*["']?\s*[:=]\s*\\*["']?)'''
+    r'''((?:set-)?cookie|authorization|\bx-[\w-]*(?:api[_-]?key|token|secret|auth))'''
+    r'''(\\*["']?\s*[:=]\s*\\*["']?)'''
     r'''(?:="[^"\n]*"|[^"'\n}])+''',
     caseSensitive: false,
   );
@@ -320,6 +324,19 @@ abstract final class CrashTrail {
     r'\b(Bearer|Basic)\s+(?=\S*[\d=])[\w.~+/=-]{8,}',
     caseSensitive: false,
   );
+
+  static final RegExp _credential = RegExp(
+    '(?:$_credentialName)\\\\*["\']?\\s*[=:]\\s*\\\\*["\']?[^\\s"\'&,}\\\\]',
+    caseSensitive: false,
+  );
+
+  /// [text] 裡有沒有帳密：給讀者自己打的字用，有就請他拿掉。帳號、手機這些
+  /// 欄位與書源網址後面的選項本來就會寫到，不算；[redact] 遮的比這裡多。
+  static bool hasCredential(String text) =>
+      _urlUserInfo.hasMatch(text) ||
+      _encodedUserInfo.hasMatch(text) ||
+      _authScheme.hasMatch(text) ||
+      _credential.hasMatch(text);
 
   /// 遮掉 [text] 裡網址的帳號密碼與書源網址選項、看起來像登入資料的欄位，
   /// 與 Cookie、Authorization 的值。崩潰日誌寫檔與讀出時也用它。
@@ -450,9 +467,9 @@ abstract final class CrashTrail {
   }
 
   /// Dart 送出請求前檢查標頭，把整個值寫進錯誤的說明（Cookie 或登入標頭裡
-  /// 有換行、中文這類字時）。
+  /// 有換行、中文這類字時）。太長被截短的沒有結尾的引號，遮到這一行為止。
   static final RegExp _headerValue = RegExp(
-    r'(Invalid HTTP header field (?:name|value): )"(?:[^"\\\n]|\\.)*"',
+    r'(Invalid HTTP header field (?:name|value): )"(?:[^"\\\n]|\\.)*"?',
   );
 
   static String _withoutHeaderValue(String text) =>

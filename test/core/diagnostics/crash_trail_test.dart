@@ -346,6 +346,73 @@ void main() {
   );
 
   test(
+    'a header value cut off before its closing quote is masked too',
+    () async {
+      const reason = 'FormatException: Invalid HTTP header field value:';
+      final cookie = 'SESS=${'合成值' * 300}';
+      // 舊版截到固定字數就存，結尾的引號不在了。
+      File('${directory.path}/${CrashTrail.fileName}').writeAsStringSync(
+        'session 1000\n--- 最近的日誌 ---\n'
+        '12:00:00 讀不到: $reason "${cookie.substring(0, 250)}…\n'
+        '12:00:01 接著的紀錄\n',
+      );
+      await CrashTrail.start(directory);
+      final stored = CrashTrail.previous!.text;
+      expect(stored, isNot(contains('SESS')));
+      expect(stored, contains('$reason ***'));
+      expect(stored, contains('12:00:01 接著的紀錄'));
+
+      // 這一版先截開頭再遮，很長的值一樣沒有結尾的引號。
+      AppLog.w('讀不到: $reason "${cookie * 6}" (at character 6)\n原文');
+      expect(CrashTrail.render(), contains('讀不到: $reason ***'));
+      expect(CrashTrail.render(), isNot(contains('SESS')));
+    },
+  );
+
+  test('keys written with a dash, in Chinese or as a header are masked', () {
+    for (final line in [
+      'GET https://a.test/x?api-key=合成值&page=2',
+      '書源訊息: {"X-Api-Key":"合成值"}',
+      '書源訊息: {"账号":"合成值","密码":"合成值"}',
+      '書源訊息: {"帳號":"合成值","密碼":"合成值"}',
+      '書源訊息: 密码=合成值',
+      '書源訊息: {"telephone":"合成值"}',
+      '書源訊息: user=a&pass=合成值',
+      'X-API-Key: 合成值',
+    ]) {
+      expect(CrashTrail.redact(line), isNot(contains('合成值')), reason: line);
+      expect(CrashTrail.redact(line), contains('***'), reason: line);
+    }
+  });
+
+  test('a long line without spaces keeps its beginning', () {
+    AppLog.w('書源回應: ${'字' * 5000}');
+    expect(CrashTrail.render(), contains('字' * 200));
+  });
+
+  test('a typed text has a login only when a value is there', () {
+    for (final text in [
+      '把 https://a.test/book, {"webView":true} 建成書源',
+      '幫我建立書源 https://a.test/,{"charset":"gbk"}',
+      '建立書源 https://a.test/search?account=abc&email=',
+      '建立替換規則 把 mobile=手機 換掉',
+      '找書 {account: 會計}',
+      '把 {sign: 1} 加到雷點',
+    ]) {
+      expect(CrashTrail.hasCredential(text), isFalse, reason: text);
+    }
+    for (final text in [
+      '代理用 socks5://user:合成密碼@a.test:1',
+      '建立書源 https://a.test/x?refresh_token=合成值',
+      '用 {"X-Auth-Token":"合成值"} 建立書源',
+      'https://a.test/,{"headers":{"Cookie":"SESS=合成值"}}',
+      '標頭是 Bearer abc123def456',
+    ]) {
+      expect(CrashTrail.hasCredential(text), isTrue, reason: text);
+    }
+  });
+
+  test(
     'what an older version stored is masked by the rules of today',
     () async {
       File('${directory.path}/${CrashTrail.fileName}').writeAsStringSync(
