@@ -188,6 +188,9 @@ void Function() watchSecrets(Set<String> sink) {
 
 final Set<Set<String>> _watching = Set.identity();
 
+/// 這個 isolate 上有沒有正在收秘密的工作（[watchSecrets]）。
+bool get watchingSecrets => _watching.isNotEmpty;
+
 /// `a=1; b=2` 每個 Cookie 的值。
 Iterable<String> cookieValuesOf(String cookie) sync* {
   for (final pair in cookie.split(';')) {

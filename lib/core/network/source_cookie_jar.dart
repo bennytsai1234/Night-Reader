@@ -3,6 +3,9 @@ import 'dart:io';
 
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/network/interceptors/lenient_cookie_manager.dart';
+import 'package:night_reader/core/network/secret_text.dart';
+import 'package:night_reader/core/utils/network_utils.dart';
 import 'package:path/path.dart' as p;
 import 'package:synchronized/synchronized.dart';
 
@@ -63,16 +66,28 @@ class SourceCookieJar extends PersistCookieJar {
     }
   }
 
-  /// [site] 這個網域與它的子網域存著的 Cookie 全部讀進記憶體
+  /// [sites] 這些網域與它們的子網域存著的 Cookie 全部讀進記憶體
   /// （[hostCookies]）：這次開 App 還沒連過的子網域也在內。有一個讀不到時
   /// 其他的照樣讀完，再丟出它的錯誤。
-  Future<void> loadSite(String site) async {
+  Future<void> loadSites(Set<String> sites) async {
     await _open();
     await Future.wait([
       for (final host in await _savedHosts())
-        if (host == site || host.endsWith('.$site'))
+        if (sites.any((site) => _inSite(host, site)))
           _load(Uri(scheme: 'https', host: host)),
     ]);
+  }
+
+  /// 有 AI 工作在收要遮的秘密時（[watchSecrets]），連到 [uri] 就把那個網站
+  /// 存著的全部記進去（ADR 0054）。讀不到只記下來，請求照樣送出。
+  Future<void> _noteSite(Uri uri) async {
+    final site = NetworkUtils.getSubDomain('$uri');
+    try {
+      await loadSites({site});
+    } catch (error) {
+      AppLog.w('有個網站的 Cookie 讀不完整，沒辦法全部遮掉：${error.runtimeType}');
+    }
+    noteSecrets(siteCookieValues(this, site));
   }
 
   /// 檔案裡存了哪些網站：`cookie_jar` 的清單，它沒有給別人讀。寫壞的清單在
@@ -86,6 +101,7 @@ class SourceCookieJar extends PersistCookieJar {
   @override
   Future<List<Cookie>> loadForRequest(Uri uri) async {
     await _load(uri);
+    if (watchingSecrets) await _noteSite(uri);
     return super.loadForRequest(uri);
   }
 
@@ -115,6 +131,23 @@ class SourceCookieJar extends PersistCookieJar {
   /// 讀完就好，讀不到也照樣往下刪。
   static Future<void> _settled(Future<void> loading) =>
       loading.then((_) {}, onError: (_) {});
+}
+
+bool _inSite(String host, String site) =>
+    host == site || host.endsWith('.$site');
+
+/// [jar] 的記憶體裡 [site] 這個網域與它的子網域，每個路徑的 Cookie 值。
+Iterable<String> siteCookieValues(DefaultCookieJar jar, String site) sync* {
+  for (final cookies in [jar.hostCookies, jar.domainCookies]) {
+    for (final MapEntry(key: domain, value: paths) in cookies.entries) {
+      if (!_inSite(domain, site)) continue;
+      for (final path in paths.values) {
+        for (final saved in path.values) {
+          yield cookieValueForRequest(saved.cookie);
+        }
+      }
+    }
+  }
 }
 
 /// Cookie 檔。同時搜尋幾百個書源時，每個網站都會重寫「存了哪些網站」那一份：
