@@ -21,6 +21,7 @@ import 'package:night_reader/features/reader/text_view/overlay/tts_highlight_ove
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 import 'package:night_reader/features/reader/text_view/text/text_preprocessor.dart';
 import 'package:night_reader/features/reader/text_view/view/cached_block_widget.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 
 import '../../../support/reader_interaction.dart';
 
@@ -589,8 +590,19 @@ void main() {
         marks.value = const [];
         highlights.value = const [];
         await tester.pump();
-        expect(drawn(tester).marks, isEmpty);
         expect(drawn(tester).highlights, isEmpty);
+        // 標註立即清掉，正文旁的短線從原來的長度縮回，播完就要拿掉。
+        final line = tester
+            .widget<BookmarkMarksOverlay>(find.byType(BookmarkMarksOverlay))
+            .growth[0]!;
+        expect(line.value, 1);
+        final half = AppMotion.menu ~/ 2;
+        await tester.pump(half);
+        expect(line.value, inExclusiveRange(0, 1));
+        await tester.pump(AppMotion.menu - half);
+        expect(line.value, 0);
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(drawn(tester).marks, isEmpty);
       }
       if (stops) {
         await read(null);
