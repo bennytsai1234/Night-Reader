@@ -864,6 +864,162 @@ void main() {
     );
     expect(inkTop(1), moreOrLessEquals(inkTop(0)));
   });
+
+  group('算得出放得下的短標題不先排字', () {
+    const labels = [
+      '外觀與主題',
+      '管理分組',
+      'Night Reader 2.0',
+      'WWWWWWWWWW@@@@',
+      '匯入 12 個，跳過 3 個',
+      '「夜讀」——設定…',
+      'カタカナとひらがな',
+      'ㄅㄆㄇ注音',
+      '第 1 章：一個有點長的章節名稱（上）',
+    ];
+
+    testWidgets('說放得下的，照實際排出來都沒超出', (tester) async {
+      await tester.runAsync(loadWeightFont);
+      var claimed = 0;
+      for (final label in labels) {
+        for (final font in [null, weightFont]) {
+          for (final spacing in [-1.0, 0.0, 2.0, 12.0]) {
+            for (final scale in [0.8, 1.0, 1.3, 2.0]) {
+              for (final weight in [FontWeight.w400, FontWeight.w700]) {
+                final span = TextSpan(
+                  text: label,
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontFamily: font,
+                    fontWeight: weight,
+                    letterSpacing: spacing,
+                  ),
+                );
+                final scaler = TextScaler.linear(scale);
+                final painter = TextPainter(
+                  text: span,
+                  textScaler: scaler,
+                  textDirection: TextDirection.ltr,
+                  maxLines: 1,
+                )..layout();
+                // 剛好放得下與差一點放不下的寬度都試，找出它開始說放得下的地方。
+                for (var width = 20.0; width < 1400; width += 7) {
+                  if (!surelyFitsOneLine(span, scaler, width)) continue;
+                  claimed++;
+                  expect(painter.width, lessThanOrEqualTo(width));
+                  break;
+                }
+                painter.dispose();
+              }
+            }
+          }
+        }
+      }
+      expect(claimed, greaterThan(400));
+    });
+
+    test('字數乘字級剛好到邊界才算放得下，字距照加、負的當 0', () {
+      bool fits(double width, {double? spacing, double? words}) =>
+          surelyFitsOneLine(
+            TextSpan(
+              text: '管理分組',
+              style: TextStyle(
+                fontSize: 10,
+                letterSpacing: spacing,
+                wordSpacing: words,
+              ),
+            ),
+            const TextScaler.linear(2),
+            width,
+          );
+      expect(fits(120), isTrue);
+      expect(fits(119.9), isFalse);
+      expect(fits(160, spacing: 10), isTrue);
+      expect(fits(159.9, spacing: 10), isFalse);
+      expect(fits(119.9, spacing: -5), isFalse);
+      expect(fits(1000, words: 1), isFalse);
+    });
+
+    test('不是單純常用字的一律先排', () {
+      bool fits(InlineSpan span) => surelyFitsOneLine(
+        span as TextSpan,
+        TextScaler.noScaling,
+        double.maxFinite,
+      );
+      const style = TextStyle(fontSize: 10);
+      for (final text in [
+        '換\n行',
+        '定\t位',
+        '表情😀',
+        'e\u0301',
+        'か\u3099',
+        '零\u200B寬',
+        '\u202E反向',
+        'مرحبا',
+        'שלום',
+        'ไทย',
+        '\uFDFD',
+      ]) {
+        expect(
+          fits(TextSpan(text: text, style: style)),
+          isFalse,
+          reason: text,
+        );
+      }
+      expect(
+        fits(
+          const TextSpan(
+            style: style,
+            children: [TextSpan(text: '混合')],
+          ),
+        ),
+        isFalse,
+      );
+      expect(fits(const TextSpan(text: '好', style: style)), isTrue);
+    });
+
+    testWidgets('短標題只排一次字，其他的照舊先量', (tester) async {
+      Future<int> scales(String label) async {
+        final scaler = _CountingScaler();
+        await tester.pumpWidget(
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: Center(
+              child: SizedBox(
+                key: UniqueKey(),
+                width: 300,
+                child: DragOverflowText(
+                  child: Text(label, maxLines: 1, textScaler: scaler),
+                ),
+              ),
+            ),
+          ),
+        );
+        expect(dragView, findsNothing);
+        return scaler.count;
+      }
+
+      final short = await scales('管理分組');
+      final emoji = await scales('管理分😀');
+      expect(short, lessThan(emoji));
+    });
+  });
+}
+
+/// 數字級換算幾次：每排一次字就要換算。
+class _CountingScaler extends TextScaler {
+  final calls = <double>[];
+
+  int get count => calls.length;
+
+  @override
+  double scale(double fontSize) {
+    calls.add(fontSize);
+    return fontSize;
+  }
+
+  @override
+  double get textScaleFactor => 1;
 }
 
 /// 測試用的字族：一般與粗體的字寬不同（Flutter SDK 內附的 Roboto）。
