@@ -1,12 +1,27 @@
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get_it/get_it.dart';
+import 'package:night_reader/core/database/app_database.dart';
+import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
+import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/features/search/search_model.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/chinese_dictionary.dart';
 
 /// 搜尋結果逐個書源併入時只重算有變動的書名；結果要和一次全部分組相同。
 void main() {
   setUpAll(loadChineseDictionary);
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    GetIt.instance.registerSingleton<BookSourceDao>(BookSourceDao(db));
+    addTearDown(() async {
+      await GetIt.instance.reset();
+      await db.close();
+    });
+  });
 
   SearchBook book(String origin, String name, String? author) => SearchBook(
     bookUrl: '$origin/$name',
@@ -46,6 +61,67 @@ void main() {
       atOnce.where((card) => card.name == '系統').map((card) => card.author),
       containsAll(['甲', '乙', null]),
     );
+  });
+
+  // 接著搜下一頁沿用分好組的結果：和整批重新分組的卡、來源與排序相同。
+  test('the next page joins the cards already grouped', () async {
+    final pages = {
+      'a': [
+        [book('a', '系統', null), book('a', '修仙系統', '甲')],
+        [book('a', '系統外傳', '甲'), book('a', '系統', null)],
+      ],
+      'b': [
+        [book('b', '系統', '甲'), book('b', '劍俠', null)],
+        [
+          // 同一個書源的另一本《系統》，網址不同。
+          SearchBook(
+            bookUrl: 'b/另一本系統',
+            name: '系統',
+            author: '乙',
+            origin: 'b',
+            originName: 'b',
+          ),
+          book('b', '修仙系统', '甲'),
+        ],
+      ],
+    };
+    final model = SearchModel(
+      callback: const _SilentCallback(),
+      persist: false,
+      loader: (source, key, {cancelToken, page = 1}) async =>
+          pages[source.bookSourceUrl]![page - 1],
+    );
+    final sources = [
+      for (final url in pages.keys)
+        BookSource(bookSourceUrl: url, bookSourceName: url),
+    ];
+    await model.searchSources(
+      key: 'night',
+      sources: sources,
+      precisionSearch: false,
+    );
+    expect(model.holdsResults, isTrue);
+    await model.searchSources(
+      key: 'night',
+      sources: sources,
+      precisionSearch: false,
+      initialResults: null,
+      pages: {for (final url in pages.keys) url: 2},
+    );
+
+    final atOnce = SearchModel.cardsOf(
+      [
+        for (final page in [0, 1])
+          for (final url in pages.keys) ...pages[url]![page],
+      ],
+      'night',
+      false,
+    );
+    expect(
+      model.searchBooksForTest.map(describe).toList(),
+      atOnce.map(describe).toList(),
+    );
+    expect(atOnce, hasLength(6));
   });
 
   // 同一個書源回的兩本書：網址只差路徑的大小寫（/book/A、/book/a）是兩本

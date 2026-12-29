@@ -223,6 +223,9 @@ class SearchModel {
   /// 寫法的搜尋裡同頁的書不同，判斷可能相反，照第一次的，不會又列又藏。
   final _judged = <(String, String)>{};
   final _hidden = <SearchBook>[];
+
+  /// 這次搜尋收到的書還在這裡，接著搜時能照用（[searchSources]）。
+  bool get holdsResults => _judged.isNotEmpty;
   List<SearchBook> get hidden => List.unmodifiable(_hidden);
   String _query = '';
 
@@ -326,11 +329,14 @@ class SearchModel {
   ///
   /// [pages] 是各書源（網址）這次搜第幾頁，沒列的搜第 1 頁（接著搜下一頁，
   /// 同 Legado `SearchModel.searchPage`）。
+  ///
+  /// [initialResults] 是 null 時接著同一次搜尋往下搜：分好組的結果還在這裡
+  /// （[holdsResults]），照用，不把上萬筆拆掉重新合併一次。
   Future<void> searchSources({
     required String key,
     required List<BookSource> sources,
     required bool precisionSearch,
-    List<SearchBook> initialResults = const [],
+    List<SearchBook>? initialResults = const [],
     Map<String, int> pages = const {},
   }) async {
     cancelSearch();
@@ -348,8 +354,12 @@ class SearchModel {
     }
     final cancelToken = CancelToken();
     _cancelToken = cancelToken;
-    clearNormalizedSearchText();
-    regroup(_expandInitialResults(initialResults), key, precisionSearch);
+    if (initialResults == null) {
+      _query = key;
+    } else {
+      clearNormalizedSearchText();
+      regroup(_expandInitialResults(initialResults), key, precisionSearch);
+    }
     _failedCount = 0;
     _completedCount = 0;
     _waitingSources.clear();
@@ -357,7 +367,7 @@ class SearchModel {
     callback.onSearchStart();
     // 先放進去的結果（重試、接著搜暫停的）先給頁面：剩下的書源都沒回書時
     // 也看得到。
-    if (initialResults.isNotEmpty) {
+    if (initialResults != null && initialResults.isNotEmpty) {
       callback.onSearchSuccess(List.from(_searchBooks));
     }
 

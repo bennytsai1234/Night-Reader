@@ -382,7 +382,6 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
     if (_disposed || ticket != _ticket || isSearching || sources.isEmpty) {
       return;
     }
-    final existing = _raw.toList();
     failures.clear();
     _failuresBefore = const [];
     _doneBefore = 0;
@@ -394,7 +393,7 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
         key: key,
         sources: sources,
         precisionSearch: conditions!.precision,
-        initialResults: existing,
+        initialResults: _model.holdsResults ? null : _raw.toList(),
       ),
     );
   }
@@ -429,8 +428,7 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
         key: key,
         sources: sources,
         precisionSearch: conditions!.precision,
-        // 同接著搜暫停的：帶各書源的原始書，不帶合併卡。
-        initialResults: _raw.toList(),
+        initialResults: _model.holdsResults ? null : _raw.toList(),
         pages: pages,
       ),
     );
@@ -493,7 +491,7 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
         key: key,
         sources: remaining,
         precisionSearch: conditions!.precision,
-        initialResults: _raw.toList(),
+        initialResults: _model.holdsResults ? null : _raw.toList(),
       ),
     );
   }
