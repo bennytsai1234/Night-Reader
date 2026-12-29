@@ -207,7 +207,7 @@ Map<String, V> _hideInMap<V>(Map<String, V> map, Set<String> secrets) => {
 };
 
 /// 重送的舊對話遮掉 [secrets]：當時還沒認出來、所以留著的也算。改到的地方
-/// 之後，Claude 的思考拿掉（[AiMessage.withoutClaudeThinking]）。
+/// 之後，Claude 的思考拿掉（[AiMessage.hiding]）。
 List<AiMessage> hideSecretsInMessages(
   List<AiMessage> messages,
   Set<String> secrets,
@@ -215,15 +215,9 @@ List<AiMessage> hideSecretsInMessages(
   var changed = false;
   final result = <AiMessage>[];
   for (final message in messages) {
-    final hidden = message.hiding(secrets);
-    if (changed) {
-      result.add(hidden.withoutClaudeThinking());
-    } else {
-      changed = !identical(hidden, message);
-      result.add(
-        changed ? hidden.withoutClaudeThinking(from: message) : message,
-      );
-    }
+    final hidden = message.hiding(secrets, dropThinking: changed);
+    if (!identical(hidden, message)) changed = true;
+    result.add(hidden);
   }
   return result;
 }
@@ -296,9 +290,8 @@ AiMessage agentMessageFromJson(Object? json) {
   throw const FormatException('對話的一句格式不對');
 }
 
-/// 一輪問 AI 的紀錄（寫進修復紀錄）。[usage] 是這輪的用量：回完的照服務
-/// 回報的；沒回完就斷了的是估的（[AiServiceException.usage]），[estimated]
-/// 是 true。
+/// 一輪問 AI 的紀錄（寫進修復紀錄）。[usage] 優先用服務實報，只有沒收到
+/// 實報而照字數估時 [estimated] 才是 true。
 typedef AgentRoundRecord = ({
   int sentMessages,
   int sentChars,
@@ -730,10 +723,12 @@ Future<_AttemptEnd> _attempt<C>(
       calls = _hideInMap(calls, learned);
       lastResult = _hideInMap(lastResult, learned);
     }
-    task.checkpoint(
+    final completed = round;
+    final completedTotal = stats.rounds;
+    void save() => task.checkpoint(
       AgentCheckpoint(
         attempt: attempt,
-        round: round,
+        round: completed,
         messages: List.unmodifiable(messages),
         noCommand: noCommand,
         badCommand: badCommand,
@@ -741,9 +736,10 @@ Future<_AttemptEnd> _attempt<C>(
         stalls: stalls,
         calls: Map.unmodifiable(calls),
         lastResult: Map.unmodifiable(lastResult),
-        stats: stats.toMap(),
+        stats: stats.toMap()..['rounds'] = completedTotal,
       ),
     );
+    save();
     round++;
     stats.rounds++;
     task.roundStarted(attempt, round, messages);
@@ -756,24 +752,44 @@ Future<_AttemptEnd> _attempt<C>(
           m.toolCalls.fold(0, (n, call) => n + call.arguments.length),
     );
     final watch = Stopwatch()..start();
-    void record({AiReply? reply, AiServiceException? failure, String? error}) {
+    void record({
+      AiReply? reply,
+      AiServiceException? failure,
+      AiUsage? cancelledUsage,
+      String? error,
+    }) {
       stats.model += watch.elapsed;
-      final usage = reply?.usage ?? failure?.usage;
+      final usage = reply?.usage ?? failure?.usage ?? cancelledUsage;
       if (usage != null) stats.add(usage);
       task.roundEnded((
         sentMessages: messages.length,
         sentChars: sentChars,
-        reply: reply,
+        reply: cancelToken.isCancelled ? null : reply,
         usage: usage,
-        estimated: failure != null && failure is! AiEmptyReply && usage != null,
+        estimated: usage != null && (failure?.estimated ?? false),
         elapsed: watch.elapsed,
-        error: error ?? failure?.message,
+        error: cancelToken.isCancelled ? '已停止' : error ?? failure?.message,
       ));
+    }
+
+    void rememberMismatch(AiServiceException error) {
+      if (error.usage != null) {
+        record(failure: error);
+        watch.reset();
+      }
+      // 接續時會重寫開場。把選項留在原來的回覆，不把這一輪當成已完成。
+      final i = messages.lastIndexWhere((m) => m.role == 'assistant');
+      if (i < 0) return;
+      messages[i] = messages[i].droppingMismatchedThinking;
+      save();
     }
 
     final AiReply reply;
     try {
-      reply = await ask(messages, cancelToken);
+      reply = await ask(
+        AiAgentMessages(messages, rememberMismatch),
+        cancelToken,
+      );
     } on AiStalled catch (error) {
       record(failure: error);
       if (cancelToken.isCancelled) return cancelled;
@@ -787,6 +803,7 @@ Future<_AttemptEnd> _attempt<C>(
       continue;
     } on AiRunaway catch (error) {
       record(failure: error, error: '${error.message}\n${error.tail}');
+      if (cancelToken.isCancelled) return cancelled;
       return _Retry(error.message);
     } on AiEmptyReply catch (error) {
       // 空白的回覆不放進對話，同一段對話再問一次。
@@ -810,10 +827,14 @@ Future<_AttemptEnd> _attempt<C>(
         serviceInterrupted: true,
       );
     } on DioException catch (error) {
-      record(error: '$error');
       if (cancelToken.isCancelled || CancelToken.isCancel(error)) {
+        record(
+          cancelledUsage: error is AiCallCancelled ? error.usage : null,
+          error: '已停止',
+        );
         return cancelled;
       }
+      record(error: '$error');
       return _Retry('連不上 AI 服務：${error.message}', serviceInterrupted: true);
     }
     record(reply: reply);
@@ -839,7 +860,8 @@ Future<_AttemptEnd> _attempt<C>(
       }
       continue;
     }
-    messages.add(AiMessage.reply(reply));
+    // 下一輪只會補遮新認出的值。這則回覆裡已知的值先遮好再存入對話。
+    messages.add(AiMessage.reply(reply).hiding(task.secrets));
 
     if (reply.toolCalls.isEmpty) {
       stats.noCommands++;

@@ -18,6 +18,9 @@ final class FakeClaude implements HttpClientAdapter {
 
   final List<Object> replies;
 
+  /// 因為思考對不上而拒收之後，下一次先回這個。
+  ResponseBody? afterMismatch;
+
   /// 收到的每一個請求，被拒的也算。
   final List<Map<String, Object?>> requests = [];
   final List<String> betas = [];
@@ -62,6 +65,10 @@ final class FakeClaude implements HttpClientAdapter {
       return raw;
     }
     if (_problem(body, betas.last) case final problem?) {
+      if (afterMismatch case final next?) {
+        replies.insert(0, next);
+        afterMismatch = null;
+      }
       return _answer(400, {
         'type': 'error',
         'error': {'type': 'invalid_request_error', 'message': problem},

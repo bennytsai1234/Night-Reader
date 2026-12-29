@@ -10,12 +10,13 @@ import '../../support/fake_claude.dart';
 
 /// 開場照 [preference]，叫工具照樣回，叫 `submit` 就做完；記下每次存檔。
 final class _Job extends AgentTask<String> {
-  _Job(this.preference, {this.learns});
+  _Job(this.preference, {this.learns, this.onSave});
 
   final String preference;
 
   /// 第一個工具做完才認出來的秘密。
   final String? learns;
+  final void Function()? onSave;
   final List<String> saved = [];
   @override
   final Set<String> secrets = {};
@@ -33,8 +34,10 @@ final class _Job extends AgentTask<String> {
   ];
 
   @override
-  void checkpoint(AgentCheckpoint state) =>
-      saved.add(jsonEncode(state.toJson()));
+  void checkpoint(AgentCheckpoint state) {
+    saved.add(jsonEncode(state.toJson()));
+    onSave?.call();
+  }
 
   @override
   void restart(int attempt, String why) {}
@@ -122,6 +125,63 @@ void main() {
     expect(claude.betas.last, contains('server-side-fallback-2026-07-01,'));
   });
 
+  test('思考被拒當下就記住，補送仍忙碌時重開第一封就能接著問', () async {
+    ResponseBody busy() => claudeError(529, 'overloaded_error', 'busy');
+    final claude = FakeClaude([claudeCall('a', 'look'), busy()]);
+    final first = _Job('短篇');
+    await run(claude, first);
+
+    claude
+      ..replies.add(claudeCall('b', 'submit'))
+      ..afterMismatch = busy();
+    final second = _Job('長篇');
+    final end = await run(claude, second, resume: first.lastSaved);
+    expect(end.serviceInterrupted, isTrue);
+    expect(claude.statuses, [200, 529, 400, 529]);
+    expect(claude.drops(3), isTrue);
+
+    final last = await run(claude, _Job('長篇'), resume: second.lastSaved);
+    expect(last.kind, AgentEndKind.completed);
+    expect(claude.statuses.skip(4), [200]);
+    expect(claude.drops(4), isTrue);
+    final before = AgentCheckpoint.fromJson(second.lastSaved);
+    expect(before.round, first.lastSaved['round']);
+    expect(
+      before.withoutServiceData().messages.any((m) => m.dropsThinking),
+      isFalse,
+    );
+  });
+
+  test('思考被拒當下就存，補送直接交件前已記住選項和拒收那次的用量', () async {
+    final claude = FakeClaude([
+      claudeCall('a', 'look'),
+      ResponseBody.fromString(
+        jsonEncode({
+          'error': {
+            'message': 'The block is bound to a different conversation.',
+          },
+          'usage': {'input_tokens': 17, 'output_tokens': 1},
+        }),
+        400,
+      ),
+      claudeCall('b', 'submit'),
+    ]);
+    final savedAt = <int>[];
+    final job = _Job('長篇', onSave: () => savedAt.add(claude.statuses.length));
+    final end = await run(claude, job);
+    expect(end.kind, AgentEndKind.completed);
+    expect(claude.statuses, [200, 400, 200]);
+    expect(savedAt, [0, 1, 2]);
+    final saved = AgentCheckpoint.fromJson(job.lastSaved);
+    expect(saved.messages.any((m) => m.dropsThinking), isTrue);
+    expect(saved.round, 1);
+    expect(saved.stats['rounds'], 1);
+    expect(saved.stats['prompt'], 27);
+    expect(saved.stats['completion'], 3);
+    expect(end.stats.prompt, 37);
+    expect(end.stats.completion, 5);
+  });
+
   test('重送後還是同一個錯就停，不一直重送', () async {
     const message =
         'messages.1: The block is bound to a different conversation.';
@@ -197,6 +257,170 @@ void main() {
     expect(jsonEncode(claude.requests.last), isNot(contains(secret)));
     expect(claude.blockTypes(3), isNot(contains('thinking')));
     expect(claude.drops(3), isFalse);
+  });
+
+  test('新回覆的思考含已知登入值，存檔與下一輪都不帶回原值', () async {
+    const secret = 'SYNTHETIC_LOGIN';
+    final claude = FakeClaude([
+      [
+        {'type': 'thinking', 'thinking': secret, 'signature': 'fake'},
+        ...claudeCall('a', 'look'),
+      ],
+      claudeCall('b', 'submit'),
+    ]);
+    final job = _Job('短篇')..secrets.add(secret);
+    expect((await run(claude, job)).kind, AgentEndKind.completed);
+    expect(job.saved.last, isNot(contains(secret)));
+    expect(jsonEncode(claude.requests[1]), isNot(contains(secret)));
+    expect(claude.statuses, [200, 200]);
+  });
+
+  test('秘密只在帶簽章的思考時，從那一段起拿掉，不改先前的簽章', () {
+    const secret = 'SYNTHETIC_LOGIN';
+    const kept = {'type': 'thinking', 'thinking': '已讀', 'signature': 'fake'};
+    const text = {'type': 'text', 'text': '繼續'};
+    final restored = hideSecretsInMessages(
+      const [
+        AiMessage(
+          'assistant',
+          '繼續',
+          responseItems: [
+            kept,
+            {'type': 'thinking', 'thinking': secret, 'signature': 'fake-2'},
+            {'type': 'redacted_thinking', 'data': 'fake-data'},
+            text,
+          ],
+        ),
+        AiMessage.user('再查'),
+        AiMessage(
+          'assistant',
+          '繼續',
+          reasoning: secret,
+          responseItems: [
+            {'type': 'thinking', 'thinking': secret, 'signature': 'fake-3'},
+            text,
+          ],
+        ),
+      ],
+      {secret},
+    );
+    expect(restored.first.responseItems, [kept, text]);
+    expect(restored.last.responseItems, [text]);
+    expect(restored.last.reasoning, hiddenSecret);
+    expect(
+      jsonEncode(restored.map(agentMessageToJson).toList()),
+      isNot(contains(secret)),
+    );
+    expect(
+      jsonEncode(AiChatClient.anthropicInput(restored).turns),
+      isNot(contains(secret)),
+    );
+  });
+
+  test('登入值和工具名稱、編號或參數名重疊，只遮參數值，回執仍配對', () {
+    const id = 'call_fakeabc';
+    const call = AiToolCall(
+      id: id,
+      name: 'search',
+      arguments: '{"search":["fakeabc"]}',
+    );
+    const block = {'type': 'tool_use', 'id': id, 'name': 'search'};
+    final data = hideSecretsInMessages(
+      const [
+        AiMessage(
+          'assistant',
+          '',
+          toolCalls: [call],
+          responseItems: [
+            {
+              ...block,
+              'input': {
+                'search': ['fakeabc'],
+              },
+            },
+          ],
+        ),
+        AiMessage.tool(id, '查到'),
+      ],
+      {'search', 'fakeabc', 'tool_use'},
+    );
+    final turns = AiChatClient.anthropicInput(data).turns;
+    expect(turns.first['content'], [
+      {
+        ...block,
+        'input': {
+          'search': [hiddenSecret],
+        },
+      },
+    ]);
+    expect(turns.last['content'], [
+      {'type': 'tool_result', 'tool_use_id': id, 'content': '查到'},
+    ]);
+    expect(
+      data.first.toolCalls.single.arguments,
+      '{"search":["$hiddenSecret"]}',
+    );
+  });
+
+  test('其他服務只遮可讀文字與參數值，原始指令和結果的編號一致', () {
+    const call = {
+      'type': 'function_call',
+      'name': 'search',
+      'call_id': 'call_fakeabc',
+    };
+    final data = hideSecretsInMessages(
+      const [
+        AiMessage(
+          'assistant',
+          'fakeabc',
+          responseItems: [
+            {
+              'type': 'message',
+              'content': [
+                {'type': 'output_text', 'text': 'fakeabc'},
+              ],
+            },
+            {...call, 'arguments': '{"search":"fakeabc"}'},
+          ],
+        ),
+        AiMessage.tool('call_fakeabc', '查到'),
+      ],
+      {'search', 'fakeabc', 'message'},
+    );
+    final input = AiChatClient.responsesInput(data);
+    expect(input.first, {
+      'type': 'message',
+      'content': [
+        {'type': 'output_text', 'text': hiddenSecret},
+      ],
+    });
+    expect(input[1], {...call, 'arguments': '{"search":"$hiddenSecret"}'});
+    expect(input.last['call_id'], input[1]['call_id']);
+  });
+
+  test('推理細節命中登入值時略過不能改寫的簽章段，保留其他簽章與密文', () {
+    const secret = 'SYNTHETIC_LOGIN';
+    const kept = {'type': 'reasoning.encrypted', 'data': 'fake-opaque'};
+    final safe = hideSecretsInMessages(
+      const [
+        AiMessage(
+          'assistant',
+          '回覆',
+          reasoningDetails: [
+            {'type': 'reasoning.text', 'text': secret, 'signature': 'fake-sig'},
+            {'type': 'reasoning.summary', 'summary': secret},
+            kept,
+          ],
+        ),
+      ],
+      {secret},
+    ).single;
+    expect(safe.reasoningDetails, [
+      {'type': 'reasoning.summary', 'summary': hiddenSecret},
+      kept,
+    ]);
+    expect(safe.reasoning, contains(hiddenSecret));
+    expect(jsonEncode(agentMessageToJson(safe)), isNot(contains(secret)));
   });
 
   test('改過對話時，別家服務的工具簽章、推理細節與原始回覆不動', () {
