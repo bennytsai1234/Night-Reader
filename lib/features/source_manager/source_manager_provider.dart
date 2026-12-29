@@ -464,15 +464,18 @@ class SourceManagerProvider with ChangeNotifier {
 
     final comparator = _buildComparator();
     if (groupByDomain) {
+      // 主機先各算一次：排序時每比一次就重拆網址的話，書源多時會頓一下。
+      final hosts = {
+        for (final source in list)
+          source.bookSourceUrl: getSourceHost(source.bookSourceUrl),
+      };
       mergeSort(
         list,
         compare: (a, b) {
-          final hostCompare = getSourceHost(a.bookSourceUrl)
-              .compareTo(getSourceHost(b.bookSourceUrl));
-          if (hostCompare != 0) {
-            return hostCompare;
-          }
-          return comparator(a, b);
+          final byHost = hosts[a.bookSourceUrl]!.compareTo(
+            hosts[b.bookSourceUrl]!,
+          );
+          return byHost != 0 ? byHost : comparator(a, b);
         },
       );
     } else {
