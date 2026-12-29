@@ -339,6 +339,29 @@ void main() {
     }
   });
 
+  test('連續空白回覆後重試，已回報的用量也會保留', () async {
+    String? saved;
+    final session = sessionOf(
+      (_, _) async => throw const AiEmptyReply(
+        usage: (prompt: 70, cached: 60, completion: 2, reasoning: 0),
+      ),
+    )..onCheckpoint = (text) => saved = text;
+    await session.start();
+    expect(session.phase, WorkPhase.paused);
+    final progress = jsonDecode(saved!) as Map<String, Object?>;
+    final loop = progress['loop']! as Map<String, Object?>;
+    expect(loop['stats'], containsPair('cached', 180));
+    var asked = 0;
+    final next = restore(saved!, (_, _) async {
+      if (++asked == 1) throw const AiEmptyReply();
+      return adsReply([adsNoticeRule]);
+    })..onCheckpoint = (text) => saved = text;
+    expect(next.tokens, 3 * 72);
+    await next.start();
+    expect(asked, 2);
+    expect(next.outcome, AiShelfAdsOutcome.found);
+  });
+
   test('服務中斷停成暫停，接著做還能再問；交出後只重新試套，不再問 AI', () async {
     String? saved;
     final session = sessionOf(

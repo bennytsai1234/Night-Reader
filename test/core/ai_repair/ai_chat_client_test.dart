@@ -282,6 +282,28 @@ void main() {
     ));
   });
 
+  test('空白回覆也保留服務回報的用量', () async {
+    final service = _Service(200, {
+      ..._okChat('  \n'),
+      'usage': {
+        'prompt_tokens': 70,
+        'completion_tokens': 2,
+        'prompt_cache_hit_tokens': 60,
+      },
+    });
+    await expectLater(
+      _client(service).complete([const AiMessage.user('找書')]),
+      throwsA(
+        isA<AiEmptyReply>().having((e) => e.usage, 'usage', (
+          prompt: 70,
+          cached: 60,
+          completion: 2,
+          reasoning: 0,
+        )),
+      ),
+    );
+  });
+
   test('a local service without a key sends no Authorization', () async {
     final service = _Service(200, _okChat('ok'));
 

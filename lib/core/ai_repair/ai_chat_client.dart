@@ -191,8 +191,7 @@ final class AiReply {
 
 /// AI 服務回了錯，或回的東西讀不懂；[message] 給使用者看。[retryable] 是
 /// 一時的狀況（連線中斷、HTTP 408／429／5xx），整件重跑可能就好。[usage]
-/// 是已經有輸出、還沒回完就斷了時估的用量（[_StreamReader.estimate]）：
-/// 服務照樣計費，卻來不及回報。
+/// 包含空白回覆時服務回報的用量，或中途斷線時的估計（[_StreamReader.estimate]）。
 class AiServiceException implements Exception {
   const AiServiceException(this.message, {this.retryable = false, this.usage});
 
@@ -206,7 +205,7 @@ class AiServiceException implements Exception {
 
 /// AI 服務好好回了，但內容是空的：模型偶爾會這樣，再問一次通常就好。
 class AiEmptyReply extends AiServiceException {
-  const AiEmptyReply() : super('AI 服務回了空的內容');
+  const AiEmptyReply({super.usage}) : super('AI 服務回了空的內容');
 }
 
 /// 卡住：[AiCallLimits.stall] 沒有任何資料，或到了總時限還沒有任何輸出。
@@ -534,7 +533,7 @@ class AiChatClient {
       final content = reader.content.toString();
       final toolCalls = reader.toolCalls;
       if (content.trim().isEmpty && toolCalls.isEmpty) {
-        throw const AiEmptyReply();
+        throw AiEmptyReply(usage: reader.usage);
       }
       return AiReply(
         content: content,
