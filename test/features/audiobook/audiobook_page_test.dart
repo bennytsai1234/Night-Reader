@@ -114,6 +114,30 @@ void main() {
 
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  /// 從別的頁推入，停在第一格。
+  Future<void> push(WidgetTester tester, Book book) async {
+    tester.view
+      ..physicalSize = const Size(1179, 2556)
+      ..devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    final navigator = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: navigator,
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: const SizedBox.expand(),
+      ),
+    );
+    unawaited(
+      navigator.currentState!.push<void>(
+        MaterialPageRoute(
+          builder: (_) => AudiobookPage(book: book, player: world.player),
+        ),
+      ),
+    );
+    await tester.pump();
+  }
+
   Future<void> open(
     WidgetTester tester,
     Book book, {
@@ -293,13 +317,26 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('打開時書資訊與骨架先建，底部控制列下一格才建', (tester) async {
+  testWidgets('打開時一格建一塊：頁首、書資訊與骨架、膠囊、播放鍵、圓鈕', (tester) async {
     final book = _book();
     world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
     await tester.runAsync(() => world.seed(book));
-    await open(tester, book);
-    expect(find.byType(CustomScrollView), findsOneWidget);
-    expect(find.byTooltip('倍速'), findsNothing);
+    await push(tester, book);
+    final pieces = [
+      find.byType(CustomScrollView, skipOffstage: false),
+      find.byType(Slider, skipOffstage: false),
+      find.byTooltip('下一集', skipOffstage: false),
+      find.byTooltip('倍速', skipOffstage: false),
+    ];
+    int shown() => pieces.where((p) => p.evaluate().isNotEmpty).length;
+    // 第一格頁面還在畫面外。
+    final header = find.byType(GlassNavHeader, skipOffstage: false);
+    expect(header, findsOneWidget);
+    expect(shown(), 0);
+    for (var i = 1; i <= pieces.length; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+      expect(shown(), i);
+    }
     // 骨架每列只有一條分隔線，卡片的底整張畫一次：第一格要連書資訊一起建完。
     final list = find.byType(SliverFixedExtentList);
     int under(Finder what) =>
@@ -310,8 +347,35 @@ void main() {
       under(find.byWidgetPredicate((_) => true)),
       lessThanOrEqualTo(rows * 6),
     );
-    await tester.pump(const Duration(milliseconds: 8));
-    expect(find.byTooltip('倍速'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('換頁播完、目錄到了都不重建控制列與沒變的播放鍵', (tester) async {
+    final book = _book();
+    world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
+    await tester.runAsync(() => world.seed(book));
+    await push(tester, book);
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    final built = <String>[];
+    debugOnRebuildDirtyWidget = (element, _) {
+      final widget = element.widget;
+      if (widget is IconButton) built.add('${widget.tooltip}');
+      if ('${widget.runtimeType}' == '_ControlDock') built.add('控制列');
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = null);
+    for (var i = 0; i < 300; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 1)),
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    debugOnRebuildDirtyWidget = null;
+    expect(find.text('第 1 集', skipOffstage: false), findsWidgets);
+    expect(built, isNot(contains('控制列')));
+    expect(built, isNot(contains('倒退 10 秒')));
+    expect(built, isNot(contains('快轉 10 秒')));
     await close(tester);
   });
 

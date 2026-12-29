@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:night_reader/features/source_login/remedy_or_retry.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
@@ -26,6 +27,7 @@ import 'package:night_reader/features/about/app_log_page.dart';
 import 'package:night_reader/features/reader/features/menu/reader_bottom_menu.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
 import 'package:night_reader/features/reader/features/settings/reader_orientation.dart';
+import 'package:night_reader/features/reader/screen/frame_pieces.dart';
 import 'package:night_reader/features/reader/screen/listen_select.dart';
 import 'package:night_reader/features/reader/screen/offline_retry.dart';
 import 'package:night_reader/features/reader/screen/reader_window_settings.dart';
@@ -90,7 +92,7 @@ class _AudiobookPageState extends State<AudiobookPage> {
       widget.player ?? AudiobookPlayer.instance;
 
   /// 已下載的集（[BookChapterFiles.baseNameFor]）；清單畫小勾。
-  Set<String> _downloaded = const {};
+  final ValueNotifier<Set<String>> _downloaded = ValueNotifier(const {});
 
   /// 這本書的下載做完時重讀已下載的集（清單畫小勾）。
   StreamSubscription<AppEvent>? _downloads;
@@ -101,12 +103,22 @@ class _AudiobookPageState extends State<AudiobookPage> {
 
   /// 換頁動畫播完了：這之後才開書、才把骨架換成清單（ADR 0037 等靜止
   /// 再放）。換頁途中建整份清單、播換場，每一幀都超過上限。
-  bool _entered = false;
+  final ValueNotifier<bool> _entered = ValueNotifier(false);
 
-  /// 書資訊與清單的骨架先建，底部的控制列下一格才建：整頁都擠在換頁的第一
-  /// 格會超過上限；那一格這一頁還沒露出來，看不出先後。系統關閉動畫時頁面
-  /// 直接到位，一次建好。
-  final ValueNotifier<bool> _dockReady = ValueNotifier(false);
+  /// 清單那一塊聽的全部（[_bodyInputs]）；換了只重建清單，不動控制列。
+  late final Listenable _bodyChanges = Listenable.merge([
+    _player,
+    _entered,
+    _downloaded,
+  ]);
+
+  /// 頁首先建，接著一格一塊：書資訊與清單的骨架、控制列的膠囊、播放鍵、上方
+  /// 圓鈕。整頁都擠在換頁的第一格會超過上限；那幾格這一頁還沒露出來，看不出
+  /// 先後。不是推入的（開 App 就在這一頁）或系統關閉動畫時一次建好。
+  final FramePieces _built = FramePieces(_ControlDock.lastPiece);
+
+  /// 底部控制列；自己聽播放器，頁面重建時不跟著重建。
+  late final Widget _dock = _ControlDock(player: _player, built: _built);
 
   /// 已經提示過的播放錯誤：同一次失敗只跳一次提示（重試又失敗會再跳）。
   String? _noticedError;
@@ -137,9 +149,6 @@ class _AudiobookPageState extends State<AudiobookPage> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _dockReady.value = true;
-    });
     // 進來之前就留著的失敗不再跳一次；按播放重試又失敗才跳。
     _noticedError = _playbackError;
     _seenFailure = _player.failure;
@@ -274,7 +283,7 @@ class _AudiobookPageState extends State<AudiobookPage> {
     if (!mounted) return;
     await TransitionSettled.entered(context);
     if (!mounted) return;
-    setState(() => _entered = true);
+    _entered.value = true;
     unawaited(
       _player.open(
         widget.book,
@@ -296,10 +305,16 @@ class _AudiobookPageState extends State<AudiobookPage> {
     _downloadedOrigin = book.origin;
     try {
       final files = await BookChapterFiles.downloaded(book);
-      if (mounted) setState(() => _downloaded = files.keys.toSet());
+      if (mounted) _downloaded.value = files.keys.toSet();
     } catch (_) {
       // 讀不到資料夾就當作都沒下載；播放時照樣從網路抓。
     }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _built.enter(context);
   }
 
   @override
@@ -307,7 +322,9 @@ class _AudiobookPageState extends State<AudiobookPage> {
     _player.removeListener(_onPlayerChanged);
     _lifecycle.dispose();
     _offline.dispose();
-    _dockReady.dispose();
+    _built.dispose();
+    _entered.dispose();
+    _downloaded.dispose();
     unawaited(_notices.cancel());
     unawaited(_suggestions.cancel());
     _suggestionNotice?.close();
@@ -349,33 +366,25 @@ class _AudiobookPageState extends State<AudiobookPage> {
         child: Stack(
           children: [
             Positioned.fill(
-              child: ListenSelect(
-                listenable: _player,
-                select: _bodyInputs,
-                builder: (context, _, _) => OfflineRetry(
-                  failures: _offline,
-                  place: _failedPlace,
-                  onRetry: () => unawaited(
-                    _player.retryFailed(resume: !_leftSinceFailure),
+              child: FramePiece(
+                index: 1,
+                built: _built,
+                child: ListenSelect(
+                  listenable: _bodyChanges,
+                  select: _bodyInputs,
+                  builder: (context, _, _) => OfflineRetry(
+                    failures: _offline,
+                    place: _failedPlace,
+                    onRetry: () => unawaited(
+                      _player.retryFailed(resume: !_leftSinceFailure),
+                    ),
+                    builder: (context, offline) =>
+                        _buildBody(context, _book, offline: offline),
                   ),
-                  builder: (context, offline) =>
-                      _buildBody(context, _book, offline: offline),
                 ),
               ),
             ),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: ValueListenableBuilder<bool>(
-                valueListenable: _dockReady,
-                builder: (context, ready, dock) =>
-                    ready || MediaQuery.disableAnimationsOf(context)
-                    ? dock!
-                    : const SizedBox.shrink(),
-                child: _ControlDock(player: _player),
-              ),
-            ),
+            Positioned(left: 0, right: 0, bottom: 0, child: _dock),
           ],
         ),
       ),
@@ -391,6 +400,8 @@ class _AudiobookPageState extends State<AudiobookPage> {
   Object _bodyInputs() {
     final book = _book;
     return (
+      _entered.value,
+      _downloaded.value,
       _player.isCurrent(widget.book),
       _player.chapters,
       _player.phase == AudiobookPhase.openFailed ? _player.error : null,
@@ -555,7 +566,7 @@ class _AudiobookPageState extends State<AudiobookPage> {
       );
     }
     return SkeletonSwitcher(
-      loading: chapters.isEmpty || !_entered,
+      loading: chapters.isEmpty || !_entered.value,
       backdrop: AppChrome.of(context).groupedBackground,
       // 骨架底下一格建一列，都建好才換場，不擠在同一格（ADR 0029）。
       waitForCovers: CoverWait.brief,
@@ -650,7 +661,7 @@ class _AudiobookPageState extends State<AudiobookPage> {
                         chapter: chapter,
                         state: state,
                         position: _player.position,
-                        downloaded: _downloaded.contains(
+                        downloaded: _downloaded.value.contains(
                           BookChapterFiles.baseNameFor(chapter),
                         ),
                         // 付費章節不放，只提示（ADR 0057）。
@@ -1041,7 +1052,7 @@ String formatPlayTime(Duration value) {
 /// 和閱讀選單同一套配色：清單的卡片和 App 的玻璃在淺色可以同色，用 App 的
 /// 玻璃會和底下的清單連成一片。
 class _ControlDock extends StatelessWidget {
-  const _ControlDock({required this.player});
+  const _ControlDock({required this.player, required this.built});
 
   /// 圓鈕、間距與膠囊的高度，清單底部讓出這麼多。
   static double heightOf(BuildContext context) =>
@@ -1061,7 +1072,15 @@ class _ControlDock extends StatelessWidget {
     return 148 + grown(AppTextStyles.uiMd) + grown(AppTextStyles.labelSm);
   }
 
+  /// 膠囊與進度條、播放鍵、上方圓鈕各是第幾塊；第一塊是上面的清單。
+  static const int _capsulePiece = 2;
+  static const int _controlsPiece = 3;
+  static const int lastPiece = 4;
+
   final AudiobookPlayer player;
+
+  /// 頁面建到第幾塊（[FramePiece]）。
+  final ValueListenable<int> built;
 
   @override
   Widget build(BuildContext context) {
@@ -1078,42 +1097,46 @@ class _ControlDock extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              ListenSelect(
-                listenable: player,
-                select: () => player.speed,
-                builder: (_, speed, _) => GlassIconButton(
-                  icon: Icons.speed_rounded,
-                  label: '${_speedText(speed)}×',
-                  tooltip: '倍速',
+          FramePiece(
+            index: lastPiece,
+            built: built,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                ListenSelect(
+                  listenable: player,
+                  select: () => player.speed,
+                  builder: (_, speed, _) => GlassIconButton(
+                    icon: Icons.speed_rounded,
+                    label: '${_speedText(speed)}×',
+                    tooltip: '倍速',
+                    tint: tint,
+                    color: menuStyle.foreground,
+                    onPressed: () => _showSpeed(context),
+                  ),
+                ),
+                SleepTimerButton(
+                  timer: player.sleepTimer,
+                  tooltip: '定時',
                   tint: tint,
                   color: menuStyle.foreground,
-                  onPressed: () => _showSpeed(context),
+                  accent: menuStyle.accent,
+                  accentMuted: menuStyle.accentMuted,
+                  onPressed: () => _showTimer(context),
                 ),
-              ),
-              SleepTimerButton(
-                timer: player.sleepTimer,
-                tooltip: '定時',
-                tint: tint,
-                color: menuStyle.foreground,
-                accent: menuStyle.accent,
-                accentMuted: menuStyle.accentMuted,
-                onPressed: () => _showTimer(context),
-              ),
-              ListenSelect(
-                listenable: player,
-                select: () => player.mode,
-                builder: (_, mode, _) => GlassIconButton(
-                  icon: _modeIcon(mode),
-                  tooltip: mode.label,
-                  tint: tint,
-                  color: menuStyle.foreground,
-                  onPressed: player.cycleMode,
+                ListenSelect(
+                  listenable: player,
+                  select: () => player.mode,
+                  builder: (_, mode, _) => GlassIconButton(
+                    icon: _modeIcon(mode),
+                    tooltip: mode.label,
+                    tint: tint,
+                    color: menuStyle.foreground,
+                    onPressed: player.cycleMode,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
           const SizedBox(height: AppSpacing.md),
           SizedBox(
@@ -1153,15 +1176,10 @@ class _ControlDock extends StatelessWidget {
                           _ProgressBar(player: player, total: total),
                     ),
                     const Spacer(),
-                    ListenSelect(
-                      listenable: player,
-                      select: () => (
-                        player.playing,
-                        player.loading,
-                        player.hasPrevious,
-                        player.hasNext,
-                      ),
-                      builder: (_, _, _) => _Controls(player: player),
+                    FramePiece(
+                      index: _controlsPiece,
+                      built: built,
+                      child: _Controls(player: player),
                     ),
                   ],
                 ),
@@ -1171,7 +1189,11 @@ class _ControlDock extends StatelessWidget {
         ],
       ),
     );
-    return DerivedTheme(derive: ReaderMenuStyle.menuThemeOf, child: dock);
+    return FramePiece(
+      index: _capsulePiece,
+      built: built,
+      child: DerivedTheme(derive: ReaderMenuStyle.menuThemeOf, child: dock),
+    );
   }
 
   static String _speedText(double speed) {
@@ -1384,7 +1406,8 @@ class _ProgressBarState extends State<_ProgressBar> {
   }
 }
 
-/// 上一集、倒退 10 秒、播放鍵（主色實心圓）、快轉 10 秒、下一集。
+/// 上一集、倒退 10 秒、播放鍵（主色實心圓）、快轉 10 秒、下一集；播放狀態變了
+/// 只重建那一顆。
 class _Controls extends StatelessWidget {
   const _Controls({required this.player});
 
@@ -1410,59 +1433,74 @@ class _Controls extends StatelessWidget {
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
         // 頭尾沒有上一集、下一集時灰掉（ADR 0059）。
-        button(
-          Icons.skip_previous_rounded,
-          '上一集',
-          player.hasPrevious ? () => unawaited(player.previous()) : null,
+        ListenSelect(
+          listenable: player,
+          select: () => player.hasPrevious,
+          builder: (_, enabled, _) => button(
+            Icons.skip_previous_rounded,
+            '上一集',
+            enabled ? () => unawaited(player.previous()) : null,
+          ),
         ),
         button(
           Icons.replay_10_rounded,
           '倒退 10 秒',
           () => unawaited(player.skipBy(-AudiobookPlayer.skipStep)),
         ),
-        Semantics(
-          button: true,
-          // 接著聽一律叫「繼續」，同朗讀與下載。
-          label: context.ui(player.playing ? '暫停' : '繼續'),
-          excludeSemantics: true,
-          // 排除子語意也排除了 PressScale 的點擊：讀屏的點擊接在這裡。
-          onTap: () => unawaited(player.toggle()),
-          child: PressScale(
-            onTap: () => unawaited(player.toggle()),
-            child: Container(
-              width: _playSize,
-              height: _playSize,
-              decoration: BoxDecoration(
-                color: scheme.primary,
-                shape: BoxShape.circle,
+        ListenSelect(
+          listenable: player,
+          select: () => (player.playing, player.loading),
+          builder: (context, value, _) {
+            final (playing, loading) = value;
+            return Semantics(
+              button: true,
+              // 接著聽一律叫「繼續」，同朗讀與下載。
+              label: context.ui(playing ? '暫停' : '繼續'),
+              excludeSemantics: true,
+              // 排除子語意也排除了 PressScale 的點擊：讀屏的點擊接在這裡。
+              onTap: () => unawaited(player.toggle()),
+              child: PressScale(
+                onTap: () => unawaited(player.toggle()),
+                child: Container(
+                  width: _playSize,
+                  height: _playSize,
+                  decoration: BoxDecoration(
+                    color: scheme.primary,
+                    shape: BoxShape.circle,
+                  ),
+                  child: loading
+                      ? Padding(
+                          padding: const EdgeInsets.all(15),
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.5,
+                            color: scheme.onPrimary,
+                          ),
+                        )
+                      : Icon(
+                          playing
+                              ? Icons.pause_rounded
+                              : Icons.play_arrow_rounded,
+                          size: 32,
+                          color: scheme.onPrimary,
+                        ),
+                ),
               ),
-              child: player.loading
-                  ? Padding(
-                      padding: const EdgeInsets.all(15),
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2.5,
-                        color: scheme.onPrimary,
-                      ),
-                    )
-                  : Icon(
-                      player.playing
-                          ? Icons.pause_rounded
-                          : Icons.play_arrow_rounded,
-                      size: 32,
-                      color: scheme.onPrimary,
-                    ),
-            ),
-          ),
+            );
+          },
         ),
         button(
           Icons.forward_10_rounded,
           '快轉 10 秒',
           () => unawaited(player.skipBy(AudiobookPlayer.skipStep)),
         ),
-        button(
-          Icons.skip_next_rounded,
-          '下一集',
-          player.hasNext ? () => unawaited(player.next()) : null,
+        ListenSelect(
+          listenable: player,
+          select: () => player.hasNext,
+          builder: (_, enabled, _) => button(
+            Icons.skip_next_rounded,
+            '下一集',
+            enabled ? () => unawaited(player.next()) : null,
+          ),
         ),
       ],
     );
