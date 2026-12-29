@@ -15,8 +15,10 @@ import 'package:night_reader/core/models/book/book_group.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_book_tiles.dart';
+import 'package:night_reader/shared/navigation/app_route_observer.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -123,6 +125,7 @@ void main() {
     });
     await tester.pumpWidget(
       MaterialApp(
+        navigatorObservers: [appRouteObserver],
         theme: buildAppTheme(AppStyle.paper, Brightness.light),
         home: ChangeNotifierProvider<BookshelfProvider>.value(
           value: provider,
@@ -348,6 +351,103 @@ void main() {
         expect(shelf().indexOf('u1'), greaterThan(8));
         expect(provider.sortMode, BookshelfSortMode.custom);
       });
+    });
+  }
+
+  Future<void> dragIntoCustomOrder(
+    WidgetTester tester, {
+    Future<void>? gate,
+  }) async {
+    await pumpShelf(tester);
+    dao.gate = gate;
+    await dragToReorder(
+      tester,
+      at(tester, 1),
+      at(tester, 4) + const Offset(0, 8),
+    );
+    await tester.pumpAndSettle();
+    expect(painted(tester), urls([2, 3, 4, 1, 5, 6]));
+    expect(find.text('復原'), gate == null ? findsOneWidget : findsNothing);
+  }
+
+  Future<void> moveThirdToFront(WidgetTester tester) async {
+    await dragToReorder(
+      tester,
+      at(tester, 3),
+      at(tester, 2) - const Offset(0, 8),
+    );
+    await tester.pumpAndSettle();
+    expect(painted(tester), urls([3, 2, 4, 1, 5, 6]));
+  }
+
+  testWidgets('第二次放下就收起第一次的復原，重開保留兩次移動', (tester) async {
+    await dragIntoCustomOrder(tester);
+    final gate = Completer<void>();
+    dao.gate = gate.future;
+    await moveThirdToFront(tester);
+    expect(find.text('復原'), findsNothing);
+    gate.complete();
+    await tester.pumpAndSettle();
+    final order = urls([3, 2, 4, 1, 5, 6]);
+    expect(painted(tester), order);
+    expect(find.text('已改成自訂排序'), findsNothing);
+    expect(find.text('復原'), findsNothing);
+    final reopened = open();
+    addTearDown(reopened.dispose);
+    await reopened.firstLoad;
+    expect(reopened.sortMode, BookshelfSortMode.custom);
+    expect(reopened.books.map((book) => book.bookUrl), order);
+  });
+
+  testWidgets('取消第二次拖動仍能復原第一次', (tester) async {
+    await dragIntoCustomOrder(tester);
+    final from = at(tester, 3);
+    final gesture = await pickUp(tester, from);
+    await moveFinger(tester, gesture, from, at(tester, 2));
+    await gesture.cancel();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('復原'));
+    await tester.pumpAndSettle();
+    expect(provider.sortMode, BookshelfSortMode.recentRead);
+    expect(painted(tester), urls([1, 2, 3, 4, 5, 6]));
+  });
+
+  testWidgets('再拖動不會收掉後來的其他提示', (tester) async {
+    await dragIntoCustomOrder(tester);
+    AppNotice.of(tester.element(find.byType(BookshelfPage))).show('已複製');
+    await tester.pumpAndSettle();
+    await moveThirdToFront(tester);
+    expect(find.text('已複製'), findsOneWidget);
+    expect(find.text('復原'), findsNothing);
+  });
+
+  testWidgets('已換回其他排序，不再顯示改成自訂排序的提示', (tester) async {
+    await dragIntoCustomOrder(tester);
+    await provider.setSortMode(BookshelfSortMode.recentRead);
+    await tester.pumpAndSettle();
+    expect(painted(tester), urls([1, 2, 3, 4, 5, 6]));
+    expect(find.text('復原'), findsNothing);
+  });
+
+  for (final saving in [false, true]) {
+    testWidgets('${saving ? '儲存中' : '提示出現後'}離開書架，下一頁和回來後都沒有舊的復原', (
+      tester,
+    ) async {
+      final gate = saving ? Completer<void>() : null;
+      await dragIntoCustomOrder(tester, gate: gate?.future);
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+      unawaited(
+        navigator.push(
+          MaterialPageRoute<void>(builder: (_) => const Scaffold()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('復原'), findsNothing);
+      navigator.pop();
+      await tester.pumpAndSettle();
+      gate?.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('復原'), findsNothing);
     });
   }
 

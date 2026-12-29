@@ -259,6 +259,7 @@ class _BookshelfPageState extends State<BookshelfPage>
 
   @override
   void dispose() {
+    _dismissSortNotice();
     appRouteObserver.unsubscribe(this);
     unawaited(_hasSourcesSub?.cancel());
     _motion.dispose();
@@ -1231,7 +1232,38 @@ class _BookshelfPageState extends State<BookshelfPage>
     );
   }
 
+  NoticeHandle? _sortNotice;
+  VoidCallback? _stopWatchingSort;
+
+  void _dismissSortNotice() {
+    _stopWatchingSort?.call();
+    _stopWatchingSort = null;
+    _sortNotice?.close();
+    _sortNotice = null;
+  }
+
+  /// 整頁蓋住書架時動畫停下，切到別的分頁時主頁會排除書架焦點。
+  /// 從放手就開始聽，避免存好時已經離開。暫時打開選單仍能復原。
+  void _watchSortChange(BookshelfProvider provider) {
+    final page = TickerMode.getValuesNotifier(context);
+    final tab = Focus.maybeOf(context, createDependency: false);
+    final arrangement = provider.arrangement;
+    final changes = Listenable.merge([page, tab, provider]);
+    void check() {
+      if (!page.value.enabled ||
+          tab?.descendantsAreFocusable == false ||
+          provider.arrangement != arrangement) {
+        _dismissSortNotice();
+      }
+    }
+
+    changes.addListener(check);
+    _stopWatchingSort = () => changes.removeListener(check);
+  }
+
   Future<void> _moveBook(BookshelfProvider provider, ReorderMove move) async {
+    // 放到新位置時上一次的復原就失效，不等這次寫完才收。
+    _dismissSortNotice();
     final notices = AppNotice.of(context);
     final before = provider.arrangement;
     final becomesCustom = before.sortMode != BookshelfSortMode.custom;
@@ -1239,16 +1271,18 @@ class _BookshelfPageState extends State<BookshelfPage>
     // moveBook 在第一個 await 之前就換好清單順序；書卡已經放在定位，採用新
     // 順序，不再播換位動畫。
     final moved = provider.moveBook(move);
+    if (becomesCustom) _watchSortChange(provider);
     _motion.accept([for (final book in provider.shownBooks) book.bookUrl]);
     try {
       await moved;
       if (!mounted ||
           !becomesCustom ||
+          _stopWatchingSort == null ||
           provider.sortMode != BookshelfSortMode.custom ||
           provider.arrangement.moves != before.moves + 1) {
         return;
       }
-      notices.show(
+      _sortNotice = notices.show(
         '已改成自訂排序',
         action: (
           label: '復原',
@@ -1264,6 +1298,8 @@ class _BookshelfPageState extends State<BookshelfPage>
     BookshelfProvider provider,
     ShelfArrangement before,
   ) async {
+    if (!mounted || _sortNotice == null) return;
+    _dismissSortNotice();
     final notices = AppNotice.of(context);
     try {
       await provider.restoreArrangement(before);
