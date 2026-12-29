@@ -334,8 +334,9 @@ class ProgressSync extends SyncKind {
   Future<SyncRecord> applyTo(Book book, SyncRecord remote) async =>
       (await _applyTo(book, remote))!;
 
-  /// [applyTo]；[unless] 在寫進資料庫之前才問（中間沒有 await），成立就不
-  /// 寫、傳回 null：背景同步讀目錄的途中書被打開了，不在閱讀器底下改位置。
+  /// [applyTo]；背景同步給 [unless]，寫進資料庫之前才問（中間沒有 await），
+  /// 成立就不寫、傳回 null：讀目錄的途中書被打開了，不在閱讀器底下改位置。這段
+  /// 時間讀過又關掉的也不寫：位置和比對時的 [book] 不同，下一輪再比。
   Future<SyncRecord?> _applyTo(
     Book book,
     SyncRecord remote, {
@@ -350,14 +351,26 @@ class ProgressSync extends SyncKind {
     final repeats =
         title.trim().isNotEmpty &&
         titles.where((each) => each == title).length > 1;
-    if (unless != null && unless()) return null;
-    await bookDao.applySyncedProgress(
-      book.bookUrl,
-      chapterIndex: index,
-      chapterTitle: title,
-      charOffset: position.charOffset,
-      time: remote.time,
-    );
+    final written = await bookDao.transaction(() async {
+      if (unless != null) {
+        final current = await bookDao.getByUrl(book.bookUrl);
+        final same =
+            current != null &&
+            current.chapterIndex == book.chapterIndex &&
+            current.charOffset == book.charOffset &&
+            current.progressTime == book.progressTime;
+        if (!same || unless()) return false;
+      }
+      await bookDao.applySyncedProgress(
+        book.bookUrl,
+        chapterIndex: index,
+        chapterTitle: title,
+        charOffset: position.charOffset,
+        time: remote.time,
+      );
+      return true;
+    });
+    if (!written) return null;
     return SyncRecord(
       time: remote.time,
       data: {

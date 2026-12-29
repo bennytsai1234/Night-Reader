@@ -88,6 +88,26 @@ void main() {
     expect((await cookiesOf(open(), 'a'))['sid'], 'new');
   });
 
+  for (final all in [false, true]) {
+    test('重開後第一次讀到一半就登出：舊的登入不會放回來，全部清除 $all', () async {
+      await open().saveFromResponse(site('a'), [Cookie('sid', 'signed-in')]);
+      for (final saving in [false, true]) {
+        final jar = open();
+        // 先開好罐子，下面兩件事才會交錯。
+        await jar.loadForRequest(site('other'));
+        await Future.wait([
+          saving
+              ? jar.saveFromResponse(site('a'), [Cookie('extra', '1')])
+              : jar.loadForRequest(site('a')),
+          all ? jar.deleteAll() : jar.delete(site('a'), true),
+        ]);
+        expect((await cookiesOf(jar, 'a'))['sid'], isNull);
+        expect((await cookiesOf(open(), 'a'))['sid'], isNull);
+        await open().saveFromResponse(site('a'), [Cookie('sid', 'signed-in')]);
+      }
+    });
+  }
+
   test('以前寫壞的檔：那個網站當成沒登入，請求照樣送得出去', () async {
     await open().saveFromResponse(site('a'), [Cookie('sid', 'signed-in')]);
     final file = directory

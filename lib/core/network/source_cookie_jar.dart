@@ -68,14 +68,23 @@ class SourceCookieJar extends PersistCookieJar {
   @override
   Future<void> delete(Uri uri, [bool withDomainSharedCookie = false]) async {
     await _open();
+    // 正在讀這個網站的檔：讀完才刪，不然晚到的舊登入會放回來。
+    if (_loading[uri.host] case final loading?) await _settled(loading);
     await super.delete(uri, withDomainSharedCookie);
   }
 
   @override
   Future<void> deleteAll() async {
     await _open();
+    if (_loading.isNotEmpty) {
+      await Future.wait([..._loading.values.map(_settled)]);
+    }
     await super.deleteAll();
   }
+
+  /// 讀完就好，讀不到也照樣往下刪。
+  static Future<void> _settled(Future<void> loading) =>
+      loading.then((_) {}, onError: (_) {});
 }
 
 /// Cookie 檔。同時搜尋幾百個書源時，每個網站都會重寫「存了哪些網站」那一份：

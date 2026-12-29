@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -11,15 +12,15 @@ import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/sync/progress_sync.dart';
 import 'package:night_reader/core/sync/sync_records.dart';
 
-/// 讀目錄時先呼叫 [onTitles]：用來在背景同步比對到一半時打開這本書。
+/// 讀目錄時先呼叫 [onTitles]：用來在背景同步比對到一半時打開或讀這本書。
 class _OpeningChapterDao extends ChapterDao {
   _OpeningChapterDao(super.db, this.onTitles);
 
-  final void Function() onTitles;
+  final FutureOr<void> Function() onTitles;
 
   @override
-  Future<List<String>> titlesByBook(String bookUrl) {
-    onTitles();
+  Future<List<String>> titlesByBook(String bookUrl) async {
+    await onTitles();
     return super.titlesByBook(bookUrl);
   }
 }
@@ -175,6 +176,41 @@ void main() {
     expect(await progress.apply({key: theirs}), isEmpty);
     final kept = (await bookDao.getByUrl(book.bookUrl))!;
     expect((kept.chapterIndex, kept.charOffset), (1, 10), reason: '不在閱讀器底下改');
+  });
+
+  test('a book read and closed while the cloud progress is being compared '
+      'keeps what was just read', () async {
+    final book = Book(
+      bookUrl: 'http://book.test',
+      origin: 'http://source.test',
+      name: '夜航',
+      author: '某人',
+      isInBookshelf: true,
+      chapterIndex: 1,
+      charOffset: 10,
+    );
+    await bookDao.upsert(book);
+    await chapterDao.insertChapters([
+      for (var i = 0; i < 6; i++)
+        BookChapter(url: 'c$i', title: '第$i章', bookUrl: book.bookUrl, index: i),
+    ]);
+    // 比對途中打開、讀到第 5 章又關掉：套用時已經沒開著。
+    final progress = ProgressSync(
+      bookDao: bookDao,
+      chapterDao: _OpeningChapterDao(
+        db,
+        () => bookDao.updateProgress(book.bookUrl, 5, '第5章', 46),
+      ),
+      isOpen: (_) => false,
+    );
+    final theirs = SyncRecord(
+      time: 9,
+      data: const {'chapterIndex': 3, 'charOffset': 50, 'chapterTitle': '第3章'},
+    );
+
+    expect(await progress.apply({ProgressSync.keyOf(book): theirs}), isEmpty);
+    final kept = (await bookDao.getByUrl(book.bookUrl))!;
+    expect((kept.chapterIndex, kept.charOffset), (5, 46), reason: '剛讀的留著');
   });
 
   String body(String marker) => '　　$marker${'正文內容。' * 60}\n';

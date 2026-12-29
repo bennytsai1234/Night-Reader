@@ -100,6 +100,18 @@ Future<int> _limitedRequestStart(BookSource source) => _onTestServer(
           .withLimit(() async => DateTime.now().millisecondsSinceEpoch),
 );
 
+/// 讓四個請求排隊等 `limited-kill.test` 的限流名額；給 [SourceWorker.run] 用。
+Future<void> _queueForLimit(CancelToken _) => Future.wait([
+  for (var i = 0; i < 4; i++)
+    ConcurrentRateLimiter(_killedQueueSource()).withLimit(() async {}),
+]);
+
+BookSource _killedQueueSource() => BookSource.fromJson({
+  'bookSourceUrl': 'https://limited-kill.test',
+  'bookSourceName': '限流',
+  'concurrentRate': '1000',
+});
+
 /// 在書源 isolate 裡讓六個請求排隊等 [source] 的限流名額再全部取消，回傳取消後
 /// 才來的那個請求等了幾毫秒。
 Future<int> _waitAfterCancelledQueue(BookSource source) =>
@@ -962,6 +974,28 @@ void main() {
     // 取消的六個若還佔著，要等六秒以上。
     expect(await _waitAfterCancelledQueue(source), lessThan(4000));
   });
+
+  test(
+    'requests queued by a stopped worker leave the rate limit queue',
+    () async {
+      final worker = await SourceWorker.spawn(
+        debugName: 'Queued',
+        withDictionaries: false,
+        database: Future.value(databaseIsolate),
+      );
+      final limiter = ConcurrentRateLimiter(_killedQueueSource());
+      await limiter.withLimit(() async {});
+      final stopped = expectLater(worker.run(_queueForLimit), throwsStateError);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      worker.kill(StateError('已停止'));
+      await stopped;
+
+      // 結束的四個若還佔著，要等四秒以上。
+      final watch = Stopwatch()..start();
+      await limiter.withLimit(() async {});
+      expect(watch.elapsedMilliseconds, lessThan(3000));
+    },
+  );
 
   group('WebView requests are served by the main isolate', () {
     tearDown(() => BackstageWebView.delegate = null);
