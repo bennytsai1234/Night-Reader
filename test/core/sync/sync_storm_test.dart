@@ -15,7 +15,6 @@ import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/core/storage/book_storage_service.dart';
 import 'package:night_reader/core/sync/bookmark_sync.dart';
 import 'package:night_reader/core/sync/bookshelf_sync.dart';
-import 'package:night_reader/core/sync/progress_sync.dart';
 import 'package:night_reader/core/sync/sync_base_storage.dart';
 import 'package:night_reader/core/sync/sync_merge.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
@@ -129,7 +128,7 @@ class _Phone {
       runner: runSyncWorkInline,
       // 和 App 一樣的順序：進度最先，書架之後再一次。
       kinds: (service) => [
-        _progress(service, bookDao),
+        service.progress,
         BookshelfSync(
           bookDao: bookDao,
           storage: storage,
@@ -137,17 +136,11 @@ class _Phone {
           download: (_) {},
           renames: BookRenames(prefs, namespace: name),
         ),
-        _progress(service, bookDao),
+        service.progress,
         BookmarkSync(dao: db.bookmarkDao),
       ],
     );
   }
-
-  ProgressSync _progress(SyncService service, BookDao bookDao) => ProgressSync(
-    bookDao: bookDao,
-    chapterDao: db.chapterDao,
-    isOpen: service.isBookOpen,
-  );
 
   final String name;
   final ShuffledDatabase shuffle;
@@ -341,6 +334,8 @@ Future<void> _storm(Random random, List<String> log) async {
   ];
   try {
     for (final phone in phones) {
+      // 開始數這台的改動：兩邊都沒變時略過比對，途中的改動不能因此漏掉。
+      await phone.sync.start();
       for (final title in _names) {
         if (random.nextBool()) {
           await phone.addBook(title);

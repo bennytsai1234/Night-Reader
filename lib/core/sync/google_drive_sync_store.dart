@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' show md5;
 import 'package:dio/dio.dart';
 
 import 'google_drive_auth.dart';
@@ -52,6 +53,10 @@ class GoogleDriveSyncStore implements SyncStore {
   /// 傳原檔時兩段內容之間多久沒有動靜就算逾時；測試換成短的。
   final Duration transferIdle;
 
+  /// 上次讀到或寫上去的 [dailySyncFileName] 與它的 MD5：雲端硬碟列檔時給的
+  /// MD5 一樣，就是同一份內容。不比版本：版本在查完到下載之間可能又變了。
+  ({String content, String md5})? _kept;
+
   final Dio _dio;
 
   /// 讀取遇到暫時性限流或伺服器錯誤時，額外嘗試的次數。
@@ -81,7 +86,9 @@ class GoogleDriveSyncStore implements SyncStore {
   /// 同名的檔：最早建的那個。兩台第一次同時寫入會各建一個，之後都讀寫
   /// 最早的那個；另一個裡的紀錄這台的上次同步紀錄看得出雲端沒有，下次再送。
   /// 雲端硬碟可能回一頁空的、附上下一頁，要翻到有檔或沒有下一頁才算沒有。
-  Future<({String id, String version, int? size})?> _find(String name) async {
+  Future<({String id, String version, int? size, String? md5})?> _find(
+    String name,
+  ) async {
     String? pageToken;
     do {
       final response = await _send(
@@ -91,7 +98,7 @@ class GoogleDriveSyncStore implements SyncStore {
           'spaces': 'appDataFolder',
           'q': "name = '${name.replaceAll("'", r"\'")}' and trashed = false",
           'orderBy': 'createdTime',
-          'fields': 'nextPageToken,files(id,version,size)',
+          'fields': 'nextPageToken,files(id,version,size,md5Checksum)',
           'pageToken': ?pageToken,
         },
       );
@@ -110,6 +117,10 @@ class GoogleDriveSyncStore implements SyncStore {
             final String size => int.tryParse(size),
             _ => null,
           },
+          md5: switch (first['md5Checksum']) {
+            final String md5 => md5.toLowerCase(),
+            _ => null,
+          },
         );
       }
       final next = json['nextPageToken'];
@@ -125,6 +136,11 @@ class GoogleDriveSyncStore implements SyncStore {
     if (file.size case final size? when size > maxDataFileBytes) {
       throw SyncStoreException.file(SyncLimits.dataFileTooLargeMessage);
     }
+    if (name == dailySyncFileName) {
+      if (_kept case final kept? when kept.md5 == file.md5) {
+        return SyncFile(kept.content, version: file.version);
+      }
+    }
     final response = await _sendStream(
       '$_api/${file.id}',
       'GET',
@@ -135,18 +151,20 @@ class GoogleDriveSyncStore implements SyncStore {
       return null;
     }
     await _ensureOkStream(response);
-    return SyncFile(
-      utf8.decode(
-        await readLimited(
-          response,
-          maxDataFileBytes,
-          SyncLimits.dataFileTooLargeMessage,
-          failure: _failure,
-        ),
-        allowMalformed: true,
-      ),
-      version: file.version,
+    final bytes = await readLimited(
+      response,
+      maxDataFileBytes,
+      SyncLimits.dataFileTooLargeMessage,
+      failure: _failure,
     );
+    final content = utf8.decode(bytes, allowMalformed: true);
+    _keep(name, content, bytes);
+    return SyncFile(content, version: file.version);
+  }
+
+  void _keep(String name, String content, List<int> bytes) {
+    if (name != dailySyncFileName) return;
+    _kept = (content: content, md5: md5.convert(bytes).toString());
   }
 
   @override
@@ -175,6 +193,7 @@ class GoogleDriveSyncStore implements SyncStore {
         data: bytes,
       );
       _ensureOk(response);
+      _keep(name, content, bytes);
       return;
     }
     const boundary = 'night_reader_sync_boundary';
@@ -203,6 +222,7 @@ class GoogleDriveSyncStore implements SyncStore {
       data: body.takeBytes(),
     );
     _ensureOk(response);
+    _keep(name, content, bytes);
   }
 
   @override

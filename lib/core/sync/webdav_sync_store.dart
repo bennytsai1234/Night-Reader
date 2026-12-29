@@ -40,6 +40,10 @@ class WebDavSyncStore implements SyncStore {
   /// 傳原檔時兩段內容之間多久沒有動靜就算逾時；測試換成短的。
   final Duration transferIdle;
 
+  /// 上次讀到或寫上去的 [dailySyncFileName]，與問「還是這一版嗎」要送的
+  /// （`If-None-Match`）。
+  ({SyncFile file, String unless})? _kept;
+
   final String _root;
   final String _auth;
   final Dio _dio;
@@ -66,10 +70,19 @@ class WebDavSyncStore implements SyncStore {
 
   @override
   Future<SyncFile?> read(String name) async {
-    final response = await _sendStream(_fileUrl(name), 'GET');
+    final kept = name == dailySyncFileName ? _kept : null;
+    final response = await _sendStream(
+      _fileUrl(name),
+      'GET',
+      headers: {'If-None-Match': ?kept?.unless},
+    );
     if (response.statusCode == 404) {
       stopTransfer(response, SyncTransferStop.skipped);
       return null;
+    }
+    if (kept != null && response.statusCode == HttpStatus.notModified) {
+      stopTransfer(response, SyncTransferStop.skipped);
+      return kept.file;
     }
     _ensureOkStream(response);
     final bytes = await readLimited(
@@ -78,10 +91,27 @@ class WebDavSyncStore implements SyncStore {
       SyncLimits.dataFileTooLargeMessage,
       failure: _failure,
     );
-    return SyncFile(
+    return _keep(
+      name,
       utf8.decode(bytes, allowMalformed: true),
-      version: _strongEtag(response.headers.value('etag')),
+      response.headers.value('etag'),
     );
+  }
+
+  /// [etag] 是伺服器給的原文。壓縮過的多了 `-gzip`（[_strongEtag]），有沒有
+  /// 加的兩種都問，哪一種寫法的伺服器都認得出沒變。
+  SyncFile _keep(String name, String content, String? etag) {
+    final file = SyncFile(content, version: _strongEtag(etag));
+    if (name == dailySyncFileName) {
+      _kept = switch (file.version) {
+        final version? => (
+          file: file,
+          unless: version == etag ? version : '$version, $etag',
+        ),
+        null => null,
+      };
+    }
+    return file;
   }
 
   @override
@@ -112,6 +142,9 @@ class WebDavSyncStore implements SyncStore {
     );
     if (response.statusCode == 412) throw const SyncConflict();
     _ensureOk(response);
+    // 伺服器照原樣存下才會在寫入的回應給 ETag（RFC 9110 9.3.4）；沒給就等
+    // 下次讀的時候再記。
+    _keep(name, content, response.headers.value('etag'));
   }
 
   @override

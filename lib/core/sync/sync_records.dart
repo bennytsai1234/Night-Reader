@@ -95,6 +95,16 @@ class SyncBaseEntry {
   final String remote;
   final int time;
 
+  @override
+  bool operator ==(Object other) =>
+      other is SyncBaseEntry &&
+      other.local == local &&
+      other.remote == remote &&
+      other.time == time;
+
+  @override
+  int get hashCode => Object.hash(local, remote, time);
+
   Map<String, Object?> toJson() => {'l': local, 'r': remote, 't': time};
 
   static SyncBaseEntry? fromJson(Object? json) {

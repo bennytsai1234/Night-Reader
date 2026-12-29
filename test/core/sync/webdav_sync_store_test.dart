@@ -256,6 +256,49 @@ void main() {
     expect((await store().read('progress.json'))!.content, '{"a":2}');
   });
 
+  for (final (etagOnPut, gzipEtags) in [
+    (false, false),
+    (true, false),
+    (true, true),
+  ]) {
+    test('閱讀進度沒變就不再下載；別台改過的照樣拿到新的'
+        '（寫入回版本 $etagOnPut、壓縮 $gzipEtags）', () async {
+      server
+        ..etagOnPut = etagOnPut
+        ..gzipEtags = gzipEtags;
+      final mine = store();
+      final other = store();
+      await mine.check();
+      await mine.write('progress.json', '{"a":1}', ifAbsent: true);
+      expect((await mine.read('progress.json'))!.content, '{"a":1}');
+      expect(server.sentBytes, etagOnPut ? 0 : 7);
+      server.sentBytes = 0;
+      expect((await mine.read('progress.json'))!.content, '{"a":1}');
+      expect(server.sentBytes, 0);
+
+      final seen = await other.read('progress.json');
+      await other.write('progress.json', '{"a":2}', ifVersion: seen!.version);
+      final changed = await mine.read('progress.json');
+      expect(changed!.content, '{"a":2}');
+      expect(changed.version, isNot(seen.version));
+
+      // 用手上那份的版本寫，被別台搶先時照樣看得出來、重讀拿到別台的。
+      await other.write('progress.json', '{"a":3}');
+      await expectLater(
+        mine.write('progress.json', '{"a":4}', ifVersion: changed.version),
+        throwsA(isA<SyncConflict>()),
+      );
+      expect((await mine.read('progress.json'))!.content, '{"a":3}');
+
+      // 其他種類的檔可能很大，不留在記憶體。
+      await mine.write('sources.json', '{}');
+      server.sentBytes = 0;
+      await mine.read('sources.json');
+      await mine.read('sources.json');
+      expect(server.sentBytes, 4);
+    });
+  }
+
   test(
     'a file over the data limit fails only this file, without reading it',
     () async {
