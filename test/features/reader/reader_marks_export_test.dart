@@ -243,7 +243,7 @@ void main() {
       await tester.drag(find.text('這本書的$tab'), const Offset(-400, 0));
       await rest(tester);
       expect(find.text('已刪除$tab'), findsNothing);
-      expect(find.textContaining('刪除${tab}失敗'), findsOneWidget);
+      expect(find.textContaining('刪除$tab失敗'), findsOneWidget);
       await tester.tap(find.byTooltip('匯出'));
       await rest(tester);
       expect(shares.single.text, both);
