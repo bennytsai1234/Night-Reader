@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:night_reader/core/database/dao/cache_dao.dart';
 import 'package:night_reader/core/di/get_it.dart';
 import 'package:night_reader/core/models/cache.dart';
+import 'package:night_reader/core/models/source/source_cache_keys.dart';
+import 'package:night_reader/core/network/secret_text.dart';
 import 'package:night_reader/core/utils/lru_map.dart';
 
 /// 記憶體快取估算一筆值佔多少位元組：文字照 UTF-16 算，位元組陣列照長度，
@@ -118,6 +120,9 @@ class CacheManager {
   }
 
   void _putMemory(String key, dynamic value, {int deadline = 0}) {
+    if (value is String && SourceCacheKeys.holdsLogin(key)) {
+      noteSecrets(savedSecretValues(value));
+    }
     _memoryCache[key] = value;
     if (deadline == 0) {
       _memoryDeadlines.remove(key);

@@ -12,6 +12,7 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/diagnostics/crash_trail.dart';
 import 'package:night_reader/core/network/local_network.dart';
+import 'package:night_reader/core/network/secret_text.dart';
 import 'package:night_reader/core/source_check/source_check_isolate.dart';
 
 import 'agent_loop.dart';
@@ -329,7 +330,7 @@ class AiRepairSession extends ChangeNotifier {
     CrashTrail.action('開始 AI 修復：${job.original.bookSourceName}');
     _notify();
     try {
-      await _repair(job);
+      await _noting(() => _repair(job));
     } catch (error, stack) {
       // 校驗、試抓或存檔丟出沒料到的錯：記成沒修好，做著的步驟標失敗，
       // 不讓畫面停在轉圈。
@@ -467,7 +468,7 @@ class AiRepairSession extends ChangeNotifier {
       log
         ..section('貼回的書源')
         ..both(text);
-      await _validate(job, candidate, '');
+      await _noting(() => _validate(job, candidate, ''));
     } catch (error, stack) {
       AppLog.e('AI 貼回書源出錯', error: error, stackTrace: stack);
       if (!_halting) {
@@ -892,8 +893,22 @@ class AiRepairSession extends ChangeNotifier {
   /// 與 [_guard] 裡在背景 worker 截的）。
   Set<String> _secretSet(AiRepairJob job) => {
     ...job._secrets,
+    ..._noted,
     ...aiRepairLiveCookieSecrets({job.original.getKey(), ?job.repairedUrl}),
   };
+
+  /// 修復途中寫入或讀到的登入值與 Cookie（[watchSecrets]）：寫了又馬上刪掉
+  /// 的，重讀時已經看不到（[_refreshSecrets]）。
+  final Set<String> _noted = {};
+
+  Future<void> _noting(Future<void> Function() work) async {
+    final stop = watchSecrets(_noted);
+    try {
+      await work();
+    } finally {
+      stop();
+    }
+  }
 
   /// 重讀這個書源的秘密，併進已知的：修復途中規則可能寫了新的 Cookie、登入
   /// 標頭或書源變數，舊的也照樣遮（ADR 0054）。AI 服務的金鑰也算。

@@ -28,6 +28,36 @@ void main() {
     );
   });
 
+  test('cookies limited to another path or subdomain of the site are secrets, '
+      'those of other sites are not', () async {
+    await NetworkService().init(ephemeral: true);
+    final jar = NetworkService().cookieJar;
+    Future<void> save(String url, Cookie cookie) =>
+        jar.saveFromResponse(Uri.parse(url), [cookie]);
+    await save(
+      'https://www.paths.example/member/1',
+      Cookie('sid', 'path-cookie-123')..path = '/member',
+    );
+    await save(
+      'https://m.paths.example/',
+      Cookie('sid', 'subdomain-cookie-123')..path = '/',
+    );
+    await save(
+      'https://otherpaths.example/',
+      Cookie('sid', 'other-site-cookie-123')..path = '/',
+    );
+
+    final secrets = await aiRepairSecretsOf(
+      BookSource(
+        bookSourceUrl: 'https://www.paths.example',
+        bookSourceName: '範例書站',
+      ),
+    );
+
+    expect(secrets, containsAll(['path-cookie-123', 'subdomain-cookie-123']));
+    expect(secrets, isNot(contains('other-site-cookie-123')));
+  });
+
   test('a lenient header with a custom token is a secret too', () async {
     await NetworkService().init(ephemeral: true);
     final secrets = await aiRepairSecretsOf(

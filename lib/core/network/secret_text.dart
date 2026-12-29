@@ -33,25 +33,77 @@ Set<String> secretForms(String secret) {
 }
 
 /// 書源標頭是 `@js:`／`<js>` 程式時算出的值裡、不是一般標頭（[isPlainHeader]）
-/// 的，記進 [collectHeaderSecrets] 給的那一份：AI 修復跑規則的工具交回結果
+/// 的，記進正在收的那幾份（[noteSecrets]）：AI 修復跑規則的工具交回結果
 /// 前遮掉（ADR 0054）。規則 JS 讀得到算出來的標頭（`source.getHeaderMap()`、
 /// `java.headerMap`），開場遮的秘密裡沒有這些值。太短的不記，理由同其他秘密。
-void noteHeaderSecrets(Map<String, String> headers) {
-  final sink = Zone.current[_headerSecretsKey] as Set<String>?;
-  if (sink == null) return;
-  for (final MapEntry(:key, :value) in headers.entries) {
-    final text = value.trim();
-    if (!isPlainHeader(key) && text.length >= 6) sink.add(text);
+void noteHeaderSecrets(Map<String, String> headers) => noteSecrets([
+  for (final MapEntry(:key, :value) in headers.entries)
+    if (!isPlainHeader(key)) value,
+]);
+
+/// 太短的值不遮：「1」「true」這類會把整份內容遮得看不懂，也不是秘密。
+const int minSecretLength = 6;
+
+/// 剛寫入或讀到的登入值與 Cookie：正在收的都記下（[collectSecrets]、
+/// [watchSecrets]），寫入後馬上刪掉、只在某個路徑有效的也不漏。只放在
+/// 記憶體，不寫進紀錄與存檔。網站刪 Cookie 時常把值設成 `deleted`，不算。
+void noteSecrets(Iterable<String> values) {
+  final noted = {
+    for (final value in values)
+      if (value.trim() case final text
+          when text.length >= minSecretLength && text != 'deleted')
+        text,
+  };
+  if (noted.isEmpty) return;
+  (Zone.current[_secretsKey] as Set<String>?)?.addAll(noted);
+  for (final sink in _watching) {
+    sink.addAll(noted);
+  }
+  onSecretsNoted?.call(noted);
+}
+
+/// 書源 isolate 與網路 isolate 設定後，那邊記下的也交給主 isolate 上正在收
+/// 的（[watchSecrets]），排在工作的結果前面。
+void Function(Set<String> values)? onSecretsNoted;
+
+/// 在 [body] 裡記下的秘密（[noteSecrets]）加進 [sink]：在 worker 裡截短的
+/// 地方用，還在同一個 isolate 就遮得到。
+Future<T> collectSecrets<T>(Set<String> sink, Future<T> Function() body) =>
+    runZoned(body, zoneValues: {_secretsKey: sink});
+
+final Object _secretsKey = Object();
+
+/// 主 isolate 上正在做的 AI 工作各自的清單：做的期間，每個 isolate 記下的
+/// 秘密都加進 [sink]。傳回的函式是停止收。
+void Function() watchSecrets(Set<String> sink) {
+  _watching.add(sink);
+  return () => _watching.remove(sink);
+}
+
+final Set<Set<String>> _watching = Set.identity();
+
+/// `a=1; b=2` 每個 Cookie 的值。
+Iterable<String> cookieValuesOf(String cookie) sync* {
+  for (final pair in cookie.split(';')) {
+    final at = pair.indexOf('=');
+    if (at > 0) yield pair.substring(at + 1);
   }
 }
 
-/// 在 [body] 裡算出的標頭秘密（[noteHeaderSecrets]）加進 [sink]。
-Future<T> collectHeaderSecrets<T>(
-  Set<String> sink,
-  Future<T> Function() body,
-) => runZoned(body, zoneValues: {_headerSecretsKey: sink});
-
-final Object _headerSecretsKey = Object();
+/// 登入資料、登入標頭或書源變數裡的值：整份，與 JSON 物件裡的每個值。
+Iterable<String> savedSecretValues(String text) sync* {
+  yield text;
+  if (!text.trimLeft().startsWith('{')) return;
+  try {
+    if (jsonDecode(text) case final Map<dynamic, dynamic> map) {
+      for (final value in map.values) {
+        if (value is String || value is num) yield '$value';
+      }
+    }
+  } on FormatException {
+    return;
+  }
+}
 
 /// 照原樣給 AI 看、寫進請求紀錄的標頭鍵：瀏覽器標識、來源網址、內容格式
 /// 這些不是秘密。其他的鍵只給名稱，值換成 [hiddenSecret]（ADR 0054）。

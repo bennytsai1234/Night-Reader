@@ -4,6 +4,7 @@ import 'package:night_reader/core/models/cookie.dart';
 import 'package:night_reader/core/utils/network_utils.dart';
 
 import 'cookie_header.dart';
+import 'secret_text.dart';
 
 /// CookieStore - Cookie 管理服務
 /// (原 Android help/http/CookieStore.kt)
@@ -35,6 +36,7 @@ class CookieStore {
     } else if (cookie == null) {
       _memoryCache.remove(domain);
     } else {
+      noteSecrets(cookieValuesOf(cookie));
       _memoryCache[domain] = cookie;
     }
   }
@@ -42,6 +44,7 @@ class CookieStore {
   /// 保存 Cookie
   Future<void> setCookie(String url, String? cookie) async {
     if (cookie == null || cookie.isEmpty) return;
+    noteSecrets(cookieValuesOf(cookie));
     final domain = NetworkUtils.getSubDomain(url);
     _writes++;
     _memoryCache[domain] = cookie;
@@ -66,6 +69,12 @@ class CookieStore {
 
   /// 獲取 Cookie
   Future<String> getCookie(String url) async {
+    final cookie = await _read(url);
+    noteSecrets(cookieValuesOf(cookie));
+    return cookie;
+  }
+
+  Future<String> _read(String url) async {
     final domain = NetworkUtils.getSubDomain(url);
 
     while (true) {

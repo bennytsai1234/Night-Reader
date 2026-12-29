@@ -73,7 +73,7 @@ final class RequestLog {
       keepPages = settings.keepPages,
       sentHeaders = settings.sentHeaders,
       live = settings.live,
-      secrets = settings.secrets,
+      secrets = {...settings.secrets},
       _returnsPages = settings.returnsPages;
 
   /// 網頁先精簡（[digestPage]）再取開頭，給 AI 看。
@@ -106,7 +106,7 @@ final class RequestLog {
   /// 紀錄給 AI 看，截在一段秘密中間時，留下的半段後面認不出來。每一行的
   /// 網址與送出的內容也遮。整頁原文（[pages]）不遮，規則解析要用。跟著
   /// [settingsFor] 帶到網路 isolate，只用在這份紀錄；之後才加進這一份的值
-  /// （[collectHeaderSecrets]）接著也遮。
+  /// （[collectSecrets]）接著也遮。
   final Set<String> secrets;
 
   /// 規則 JS 的請求在網路 isolate 照這份設定記。[forwardsDirectly]：網路

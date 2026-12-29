@@ -17,6 +17,7 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/core/chinese/chinese_utils.dart';
+import 'package:night_reader/core/network/secret_text.dart';
 import 'package:night_reader/core/utils/string_utils.dart';
 import 'package:pool/pool.dart';
 import 'package:uuid/uuid.dart';
@@ -353,6 +354,16 @@ class AiFindSession extends ChangeNotifier {
     if (_phase != WorkPhase.ready) return;
     _phase = WorkPhase.running;
     _notify();
+    // 書源的規則寫了又馬上刪掉的登入值與 Cookie，重讀時已經看不到。
+    final stopWatching = watchSecrets(_library.secrets);
+    try {
+      await _find();
+    } finally {
+      stopWatching();
+    }
+  }
+
+  Future<void> _find() async {
     final resume = _resume;
     _resume = null;
     _interrupted = false;

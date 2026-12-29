@@ -1005,6 +1005,37 @@ void main() {
     });
   });
 
+  test('a login header a rule writes and overwrites at once is hidden: '
+      'reading it again no longer finds it', () async {
+    const gone = 'gone-secret-123';
+    final logs = Directory.systemTemp.createTempSync('ai-repair-log');
+    addTearDown(() => logs.deleteSync(recursive: true));
+    final source = _source('https://login-gone.example');
+    addTearDown(source.removeLoginHeader);
+    final s = session(
+      [source],
+      replies: [
+        jsonEncode({'action': 'fetch', 'url': '/next'}),
+        jsonEncode({'action': 'give_up', 'why': 'site_broken', 'reason': '測試'}),
+      ],
+      logs: logs,
+      secrets: aiRepairSecretsOf,
+      fetchLines: (url) {
+        unawaited(source.putLoginHeader(jsonEncode({'X-Login': gone})));
+        unawaited(source.putLoginHeader(jsonEncode({'X-Login': 'other-1'})));
+        return ['$url 標頭：X-Login: $gone', '  ← $url 200：<p>下一頁</p>'];
+      },
+    );
+
+    await s.start();
+
+    expect(asked[1].last.content, isNot(contains(gone)));
+    expect(asked[1].last.content, contains('«已遮蔽»'));
+    final full = (await s.log.file())!.readAsStringSync();
+    expect(full, isNot(contains(gone)));
+    expect(s.log.summary, isNot(contains(gone)));
+  });
+
   test('an AI going in circles stops as not finished, not as unfixable, with '
       'the stats line for the evaluation table', () async {
     final logs = Directory.systemTemp.createTempSync('ai-repair-log');
