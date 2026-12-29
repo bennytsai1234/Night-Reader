@@ -333,8 +333,16 @@ class WebDavSyncStore implements SyncStore {
 
   /// 只用強 ETag 做寫入前的比對：弱 ETag（`W/` 開頭）在 If-Match 裡一律
   /// 不相符，帶了就永遠寫不進去。
+  ///
+  /// Apache 壓縮回應時在 ETag 後面加 `-gzip`（`"abc-gzip"`，舊版加在引號
+  /// 外面），寫入時卻只認原本的：照原樣帶回去，每次都被當成別台搶先寫了，
+  /// 重讀、重寫好幾次，最後不比版本硬寫。去掉才對得上。
   static String? _strongEtag(String? etag) {
     if (etag == null || etag.isEmpty || etag.startsWith('W/')) return null;
-    return etag;
+    final plain = etag.replaceFirst(RegExp(r'-gzip(?="?$)'), '');
+    // 不是引號包住的不合規定，送回去也比不了。
+    return plain.length > 2 && plain.startsWith('"') && plain.endsWith('"')
+        ? plain
+        : etag;
   }
 }
