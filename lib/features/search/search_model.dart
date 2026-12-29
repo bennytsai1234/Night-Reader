@@ -22,19 +22,23 @@ import 'models/search_scope.dart';
 
 import 'package:night_reader/core/constant/source_wait.dart';
 
-/// 一張搜尋合併卡的身分，與 [SearchModel] 分組用的鍵相同（類別前綴＋正規化
-/// 書名＋作者）。代表書會隨書源陸續回傳而更換，bookUrl 跟著變，這個值不變。
+/// 合卡時先按類別與正規化書名分，再分作者（ADR 0053）。
+typedef SearchCardKey = ({String name, String author});
+
+SearchCardKey searchCardKey(SearchBook book) => (
+  name: '${book.bookKind.keyPrefix}${normalizeSearchText(book.name)}',
+  author: normalizeSearchText(book.author),
+);
+
+String _identity(SearchCardKey key) => '${key.name}\u0000${key.author}';
+
+/// 一張搜尋合併卡的身分。代表書會隨書源陸續回傳而更換，bookUrl 跟著變，
+/// 這個值不變。
 ///
 /// 搜尋頁每次重建都會對每張卡問一次；合併卡建立時已把分組鍵記在
 /// [SearchBook.groupIdentity]，直接取用。
 String searchResultIdentity(SearchBook book) =>
-    book.groupIdentity ??
-    '${_nameKeyOf(book)}\u0000${normalizeSearchText(book.author)}';
-
-/// 合卡用的書名鍵：同名的小說、漫畫、有聲是不同的書，分成不同的卡
-/// （ADR 0053）。
-String _nameKeyOf(SearchBook book) =>
-    '${book.bookKind.keyPrefix}${normalizeSearchText(book.name)}';
+    book.groupIdentity ?? _identity(searchCardKey(book));
 
 /// 精準搜尋留哪些書：書名或作者含關鍵字（同 Legado `SearchModel`），比之前
 /// 先拿掉繁簡與空白的差別。
@@ -126,8 +130,7 @@ class _ResultGroups {
   }
 
   void add(SearchBook book) {
-    final nameKey = _nameKeyOf(book);
-    final authorKey = normalizeSearchText(book.author);
+    final (name: nameKey, author: authorKey) = searchCardKey(book);
     final group = _byName.putIfAbsent(nameKey, _NameGroup.new);
     if (authorKey.isEmpty) {
       group.authorless.add(book);
@@ -157,25 +160,31 @@ class _NameGroup {
   final List<SearchBook> authorless = [];
   List<SearchBook> cards = const [];
 
+  bool get _joinAuthorless => authorless.isNotEmpty && authored.length == 1;
+
+  /// 點開時還沒有作者，之後有了唯一作者，就跟著缺作者的來源併入那張卡。
+  /// 出現第二位作者時拆回原來的卡，不把兩位作者的書都算成點開過。
+  List<SearchBook> sourcesFor(String author) {
+    if (_joinAuthorless && (author.isEmpty || authored.containsKey(author))) {
+      return [...authored.values.first, ...authorless];
+    }
+    return author.isEmpty ? authorless : authored[author] ?? const [];
+  }
+
   void rebuildCards(String nameKey) {
     final result = <SearchBook>[];
-    void addCard(String authorKey, List<SearchBook> books) {
-      final card = SearchBook.aggregate(books);
+    void addCard(String authorKey) {
+      final card = SearchBook.aggregate(sourcesFor(authorKey));
       // 身分就是分組鍵，直接記上，搜尋頁不必再對每張卡重算一次（見
       // [searchResultIdentity]）。
-      card.groupIdentity = '$nameKey\u0000$authorKey';
+      card.groupIdentity = _identity((name: nameKey, author: authorKey));
       result.add(card);
     }
 
-    if (authored.length == 1) {
-      final only = authored.entries.first;
-      addCard(only.key, [...only.value, ...authorless]);
-    } else {
-      for (final entry in authored.entries) {
-        addCard(entry.key, entry.value);
-      }
-      if (authorless.isNotEmpty) addCard('', authorless);
+    for (final author in authored.keys) {
+      addCard(author);
     }
+    if (authorless.isNotEmpty && !_joinAuthorless) addCard('');
     cards = result;
   }
 }
@@ -227,6 +236,10 @@ class SearchModel {
   bool get holdsResults => _judged.isNotEmpty;
   List<SearchBook> get hidden => List.unmodifiable(_hidden);
   String _query = '';
+
+  /// 這張卡現在包含的逐源結果，已經去重並排除隱藏的書，不必重排整份清單。
+  Iterable<SearchBook> sourcesFor(SearchCardKey card) =>
+      _groups._byName[card.name]?.sourcesFor(card.author) ?? const [];
 
   /// 重新套用讀者的選擇時從逐源的書開始。先拿掉被藏的來源再合卡，
   /// 才不會把別的書源提供的同名書、封面與章節一起拿掉。
@@ -475,14 +488,15 @@ class SearchModel {
           ? books.where((b) => matchesPrecisionSearch(b, key)).toList()
           : books;
 
-      onSourceSearched?.call(source, filteredBooks);
-      onSourcePage?.call(source, books);
       if (filteredBooks.isNotEmpty) {
         // 合併結果：書源常常幾個一起回來，合併與通知頁面集中在一段時間內
         // 做一次（見 [_publishDelay]）。
         _appendRawBooks(filteredBooks);
         _schedulePublish(key, precisionSearch);
       }
+      // 補存點開過的書要看這批併入後的分組，不必等畫面重排。
+      onSourceSearched?.call(source, filteredBooks);
+      onSourcePage?.call(source, books);
     } catch (e) {
       final cancelled = e is DioException && e.type == DioExceptionType.cancel;
       if (cancelled || stale()) return;

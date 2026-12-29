@@ -7,7 +7,6 @@ import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/engine/web_book/book_list_entry.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
-import 'package:night_reader/core/source_switch/same_book.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/background_work/reading_fetches.dart';
@@ -154,6 +153,7 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
     _searched.addAll(other._searched);
     _failedNotes.addAll(other._failedNotes);
     _opened.addAll(other._opened);
+    _revised.addAll(other._revised);
     completed = other.completed;
     total = other.total;
     failed = other.failed;
@@ -299,6 +299,7 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
     _withMore.clear();
     _seenBySource.clear();
     _opened.clear();
+    _revised.clear();
     _pending.clear();
     _stoppedByReader = false;
     _phase = _Phase.saving;
@@ -537,23 +538,25 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
     ];
   }
 
-  /// 點開過的書名（正規化後）。它們在各書源搜到的存進搜尋快取，其他結果
-  /// 用不到，不寫。
-  final Set<String> _opened = {};
+  /// 點開過的合併卡。同名不同作者或類別的書，只有各自點開才存。
+  final Set<SearchCardKey> _opened = {};
 
   /// 搜尋頁點開 [card]。寫失敗、被別的搜尋頁清掉的，再點一次就補上。
   void rememberOpened(SearchBook card) {
-    final name = normalizeSearchText(card.name);
-    _opened.add(name);
-    unawaited(_storeMissing({name}));
+    if (_searched.isEmpty) return;
+    final group = searchCardKey(card);
+    _opened
+      ..remove(group)
+      ..add(group);
+    unawaited(_storeMissing({group}));
   }
 
   /// 同一次搜尋的補存依序做。上一批還沒寫完就又點開或有書源回來，合在
   /// 下一批一起核對，才不會兩批都讀到還沒存的舊資料。
-  final Set<String> _pending = {};
+  final Set<SearchCardKey> _pending = {};
   bool _writing = false;
 
-  Future<void> _storeMissing(Iterable<String> opened) async {
+  Future<void> _storeMissing(Iterable<SearchCardKey> opened) async {
     _pending.addAll(opened);
     if (_writing || _pending.isEmpty) return;
     _writing = true;
@@ -572,25 +575,50 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
   Map<String, dynamic> _storedFields(SearchBook book) =>
       book.toJson()..remove('respondTime');
 
+  /// 同一筆再出現在下一頁時，合卡和隱藏仍照第一次的判斷。只替已點開的
+  /// 來源保留有更新的暫存欄位，再點或補寫時才不會寫回舊資料。
+  final _revised = <SearchBook, SearchBook>{};
+
+  bool _rememberChange(SearchBook first, SearchBook next) {
+    if (first.origin != next.origin || first.bookUrl != next.bookUrl) {
+      return false;
+    }
+    final group = searchCardKey(first);
+    final cards = _opened.where((card) => card.name == group.name);
+    if (cards.isEmpty || searchCardKey(next) != group) return false;
+    final fields = _storedFields(next);
+    if (mapEquals(fields, _storedFields(_revised[first] ?? first))) {
+      return false;
+    }
+    if (!cards.any((card) => _model.sourcesFor(card).contains(first))) {
+      return false;
+    }
+    _revised[first] = SearchBook.fromJson(fields);
+    return true;
+  }
+
+  Iterable<SearchBook> _cacheBooks(SearchCardKey card) =>
+      _model.sourcesFor(card).map((book) => _revised[book] ?? book);
+
   /// 快取存不進去（空間滿）不影響搜尋與詳情。
-  Future<void> _store(Set<String> opened) async {
+  Future<void> _store(Set<SearchCardKey> opened) async {
     try {
       final ticket = _ticket;
-      // 翻頁與繁簡兩種寫法可能送回重複的書，只取已合併的結果。快取同一
-      // 網址只能存一筆，書源或內容換了仍要更新。
-      final wanted = <String, SearchBook>{};
-      for (final book in _raw) {
-        if (opened.contains(normalizeSearchText(book.name)) &&
-            !_choices.hides(book, query: key)) {
-          wanted.putIfAbsent(book.bookUrl, () => book);
-        }
-      }
-      if (wanted.isEmpty) return;
+      final names = {
+        for (final card in opened)
+          for (final book in _cacheBooks(card)) book.name,
+      };
+      if (names.isEmpty) return;
       final dao = getIt<SearchBookDao>();
-      final stored = await dao.getByNames({
-        for (final book in wanted.values) book.name,
-      });
+      final stored = await dao.getByNames(names);
       if (_disposed || ticket != _ticket) return;
+      // 等待時可能有來源被隱藏、補上作者或拆成別張卡，照現在的分組取。
+      // 同一網址只能存一筆，多張卡共用時以最後點開的為準。
+      final wanted = {
+        for (final card in _opened.where(opened.contains))
+          for (final book in _cacheBooks(card))
+            if (names.contains(book.name)) book.bookUrl: book,
+      };
       for (final old in stored) {
         final book = wanted[old.bookUrl];
         if (book != null &&
@@ -598,11 +626,7 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
           wanted.remove(old.bookUrl);
         }
       }
-      final books = [
-        for (final book in wanted.values)
-          if (!_choices.hides(book, query: key)) book,
-      ];
-      if (books.isNotEmpty) await dao.insertList(books);
+      if (wanted.isNotEmpty) await dao.insertList(wanted.values.toList());
     } catch (error) {
       AppLog.w('SearchRun: 點開的書沒放進搜尋快取：${loggableError(error)}');
     }
@@ -685,25 +709,36 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
 
   void _recordSearched(BookSource source, List<SearchBook> books) {
     final url = source.bookSourceUrl;
-    if (_phase == _Phase.loadingMore) {
+    var changed = books;
+    if (isLoadingMore) {
       final kept = _searched[url] ?? const <SearchBook>[];
-      final known = {for (final book in kept) BookListEntry.identity(book)};
-      _searched[url] = [
-        ...kept,
-        for (final book in books)
-          if (known.add(BookListEntry.identity(book))) book,
-      ];
+      // 同頁繁簡兩種寫法都回了這本時，照合卡用的第一筆。
+      final known = {
+        for (final book in kept.reversed) BookListEntry.identity(book): book,
+      };
+      final seen = <String>{};
+      final added = <SearchBook>[];
+      changed = [];
+      for (final book in books) {
+        final id = BookListEntry.identity(book);
+        if (!seen.add(id)) continue;
+        final first = known[id];
+        if (first == null) {
+          added.add(book);
+        } else if (_opened.isEmpty || !_rememberChange(first, book)) {
+          continue;
+        }
+        changed.add(book);
+      }
+      if (added.isNotEmpty) _searched[url] = [...kept, ...added];
     } else {
       _searched[url] = books;
     }
     _failedNotes.remove(url);
-    if (_opened.isNotEmpty) {
+    if (_opened.isNotEmpty && changed.isNotEmpty) {
+      final names = {for (final book in changed) searchCardKey(book).name};
       unawaited(
-        _storeMissing(
-          books
-              .map((book) => normalizeSearchText(book.name))
-              .where(_opened.contains),
-        ),
+        _storeMissing(_opened.where((card) => names.contains(card.name))),
       );
     }
     recorder?.sourceDone(url, books, null);
@@ -755,6 +790,13 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
 
   @override
   void onSearchFinish({required bool isEmpty}) {
+    // 這一輪可能沒有送回點開的書。仍補回上次沒寫成、或被其他搜尋頁清掉的。
+    if (_opened.isNotEmpty &&
+        (_phase == _Phase.retrying ||
+            _phase == _Phase.continuing ||
+            isLoadingMore)) {
+      unawaited(_storeMissing(_opened));
+    }
     _phase = _Phase.idle;
     notifyListeners();
   }

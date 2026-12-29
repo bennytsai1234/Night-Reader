@@ -31,8 +31,18 @@ class _Cache extends SearchBookDao {
   _Cache(super.db);
 
   final List<String> written = [];
+  int reads = 0;
   bool full = false;
+  Completer<void>? reading;
   Completer<void>? writing;
+
+  @override
+  Future<List<SearchBook>> getByNames(Iterable<String> names) async {
+    reads++;
+    final books = await super.getByNames(names);
+    if (reading case final gate?) await gate.future;
+    return books;
+  }
 
   @override
   Future<void> insertList(List<SearchBook> books) async {
@@ -92,10 +102,12 @@ void main() {
   late SearchProvider search;
   Completer<void>? late_;
   final requested = <(String, int)>[];
+  List<SearchBook> Function(String site, int page)? resultsFor;
 
   setUp(() async {
     late_ = null;
     requested.clear();
+    resultsFor = null;
     SharedPreferences.setMockInitialValues({});
     db = AppDatabase.forTesting(NativeDatabase.memory());
     cache = _Cache(db);
@@ -138,6 +150,7 @@ void main() {
       final site = source.bookSourceName;
       requested.add((site, page));
       if (site == '丙') await late_?.future;
+      if (resultsFor case final results?) return results(site, page);
       return [
         for (final (i, name) in [
           if (site == '乙') '长歌' else '長歌',
@@ -172,13 +185,29 @@ void main() {
     (book) => book.name == name || (name == '長歌' && book.name == '长歌'),
   );
 
+  SearchBook result(
+    String site, {
+    String? author = '作者',
+    int type = 0,
+    String? url,
+  }) => SearchBook(
+    name: '長歌',
+    author: author,
+    type: type,
+    origin: 'https://$site.test',
+    originName: site,
+    bookUrl: url ?? 'https://$site.test/0',
+  );
+
   /// 點開這張卡，等快取寫完；回傳這次寫了哪幾本。
-  Future<List<String>> tap(String name) async {
+  Future<List<String>> tapCard(SearchBook selected) async {
     cache.written.clear();
-    search.rememberOpenedCard(card(name));
+    search.rememberOpenedCard(selected);
     await pumpEventQueue();
     return cache.written.toList()..sort();
   }
+
+  Future<List<String>> tap(String name) => tapCard(card(name));
 
   Future<List<String>> stored() async => [
     for (final book in await cache.getByNames(['長歌', '长歌', '別的書']))
@@ -207,12 +236,14 @@ void main() {
       expect(await tap('長歌'), ['丙:長歌', '乙:长歌', '甲:長歌']);
       requested.clear();
       cache.written.clear();
+      cache.reads = 0;
       await search.loadMorePages();
       await pumpEventQueue();
       expect(requested, unorderedEquals([('甲', 2), ('乙', 2), ('丙', 2)]));
       expect(search.results, hasLength(2));
       expect(search.hasMorePages, isFalse);
       expect(cache.written, isEmpty);
+      expect(cache.reads, lessThanOrEqualTo(1), reason: '整頁都沒變，只需一次核對');
     });
 
     test('同一網址的暫存內容過時，再點只更新有變的來源', () async {
@@ -223,6 +254,22 @@ void main() {
       expect(await tap('長歌'), ['乙:长歌']);
       expect((await cache.getByNames(['长歌'])).single.intro, isNull);
       expect(await tap('長歌'), isEmpty);
+    });
+
+    test('下一頁同一筆的簡介有更新，只存該來源，再點也不寫回舊內容', () async {
+      resultsFor = (site, page) => [
+        result(site)..intro = site == '乙' && page == 2 ? '新簡介' : '原簡介',
+      ];
+      await search.search('夜');
+      expect(await tap('長歌'), hasLength(3));
+      cache.written.clear();
+      await search.loadMorePages();
+      await pumpEventQueue();
+      expect(cache.written, ['乙:長歌']);
+      expect(await tap('長歌'), isEmpty);
+      final books = await cache.getByNames(['長歌']);
+      expect(books.singleWhere((b) => b.originName == '乙').intro, '新簡介');
+      expect(search.hasMorePages, isFalse);
     });
 
     test('點開還沒寫完就又點了，接著搜也只寫一次', () async {
@@ -248,6 +295,121 @@ void main() {
       await search.loadMorePages();
       await pumpEventQueue();
       expect(cache.written..sort(), ['丙:長歌', '乙:长歌', '甲:長歌']);
+      expect(await stored(), cache.written);
+    });
+
+    test('同名不同作者或類別，只存點開那張卡的來源', () async {
+      resultsFor = (site, _) => [
+        switch (site) {
+          '乙' => result(site, author: '另一位'),
+          '丙' => result(site, type: 2),
+          _ => result(site),
+        },
+      ];
+      await search.search('夜');
+      expect(search.results, hasLength(3));
+      for (final site in ['甲', '乙', '丙']) {
+        final selected = search.results.singleWhere(
+          (b) => b.originName == site,
+        );
+        expect(await tapCard(selected), ['$site:長歌']);
+      }
+      expect(await stored(), hasLength(3));
+    });
+
+    test('同網址不同來源各有作者，改點另一張才換掉暫存的那一筆', () async {
+      resultsFor = (site, _) => [
+        if (site != '丙') result(site, author: site, url: 'https://book.test/1'),
+      ];
+      await search.search('夜');
+      for (final site in ['甲', '乙']) {
+        final selected = search.results.singleWhere((b) => b.author == site);
+        expect(await tapCard(selected), ['$site:長歌']);
+        expect(await stored(), ['$site:長歌']);
+        expect(await tapCard(selected), isEmpty);
+      }
+    });
+
+    test('放回第二位作者，缺作者的書拆出後不再跟著原卡補存', () async {
+      final other = result('丙', author: '另一位');
+      await HiddenBooks.current.hide(other);
+      resultsFor = (site, _) => [
+        switch (site) {
+          '甲' => result(site, author: null)..latestChapterTitle = '第10章',
+          '乙' => result(site),
+          _ => other,
+        },
+      ];
+      await search.search('夜');
+      expect(search.results.single.author, '作者');
+      expect(search.results.single.originName, '甲');
+      expect(await tap('長歌'), ['乙:長歌', '甲:長歌']);
+      await cache.clearAll();
+      cache.written.clear();
+      final gate = cache.reading = Completer<void>();
+      try {
+        search.rememberOpenedCard(card('長歌'));
+        await HiddenBooks.current.restore(other);
+      } finally {
+        gate.complete();
+      }
+      await pumpEventQueue();
+      expect(search.results, hasLength(3));
+      expect(cache.written, ['乙:長歌']);
+      cache.written.clear();
+      await HiddenBooks.current.hide(other);
+      await pumpEventQueue();
+      expect(cache.written, ['甲:長歌']);
+    });
+
+    test('點開時沒作者，重試補到唯一作者，下一頁的另一位不混入', () async {
+      var retry = false;
+      resultsFor = (site, page) {
+        if (site == '甲') return [result(site, author: '')];
+        if (site == '丙') return [];
+        if (!retry) throw StateError('稍後再試');
+        return [
+          if (page == 1)
+            result(site)
+          else
+            result(site, author: '另一位', url: 'https://乙.test/1'),
+        ];
+      };
+      await search.search('夜');
+      expect(search.failedSources, 1);
+      expect(await tap('長歌'), ['甲:長歌']);
+      retry = true;
+      cache.written.clear();
+      await search.retryFailedSources();
+      await pumpEventQueue();
+      expect(search.results.single.author, '作者');
+      expect(cache.written, ['乙:長歌']);
+      cache.written.clear();
+      await search.loadMorePages();
+      await pumpEventQueue();
+      expect(search.results, hasLength(3));
+      expect(cache.written, isEmpty);
+      expect(await stored(), ['乙:長歌', '甲:長歌']);
+    });
+
+    test('暫存被清掉，重試即使沒有新書也只補回點過的卡', () async {
+      var retry = false;
+      resultsFor = (site, _) {
+        if (site != '丙') return [result(site, author: site)];
+        if (!retry) throw StateError('稍後再試');
+        return [];
+      };
+      await search.search('夜');
+      expect(search.failedSources, 1);
+      final opened = search.results.singleWhere((b) => b.author == '甲');
+      expect(await tapCard(opened), ['甲:長歌']);
+      await cache.clearAll();
+      cache.written.clear();
+      retry = true;
+      await search.retryFailedSources();
+      await pumpEventQueue();
+      expect(search.failedSources, 0);
+      expect(cache.written, ['甲:長歌']);
       expect(await stored(), cache.written);
     });
 
