@@ -335,6 +335,19 @@ class AiEmptyReply extends AiServiceException {
   const AiEmptyReply({super.usage}) : super('AI 服務回了空的內容', estimated: false);
 }
 
+/// 已收到實報才停止，仍是取消，不是可以補送的連線錯誤。
+final class AiCallCancelled extends DioException {
+  AiCallCancelled(DioException cause, this.usage)
+    : super(
+        requestOptions: cause.requestOptions,
+        type: DioExceptionType.cancel,
+        message: '已停止',
+        stackTrace: cause.stackTrace,
+      );
+
+  final AiUsage usage;
+}
+
 /// 卡住：[AiCallLimits.stall] 沒有任何資料，或到了總時限還沒有任何輸出。
 /// 多半是服務端的事，同一段對話原封不動重送。
 class AiStalled extends AiServiceException {
@@ -539,6 +552,7 @@ class AiChatClient {
     CancelToken? cancelToken,
     AiCallLimits? limits,
   ) async {
+    if (cancelToken?.cancelError case final cancelled?) throw cancelled;
     final bounds = limits ?? AiAgentKnobs.call;
     final guard = CancelToken();
     unawaited(
@@ -705,6 +719,7 @@ class AiChatClient {
         );
       }
       if (!type.contains('event-stream')) reader.whole(_json(bytes));
+      if (cancelToken?.cancelError case final cancelled?) throw cancelled;
       if (reader.problem case final problem?) {
         throw AiServiceException(
           _withoutKey(problem.message, service.apiKey),
@@ -747,8 +762,13 @@ class AiChatClient {
         dropsThinking: _dropsThinking,
       );
     } on DioException catch (error) {
+      if (CancelToken.isCancel(error) && stopped == null) {
+        if (reader.usage case final reported?) {
+          throw AiCallCancelled(error, reported);
+        }
+        rethrow;
+      }
       if (stopped case final reason?) throw reason;
-      if (CancelToken.isCancel(error)) rethrow;
       throw AiServiceException('連不上 AI 服務（${uri.host}）', retryable: true);
     } finally {
       stall?.cancel();

@@ -749,18 +749,23 @@ Future<_AttemptEnd> _attempt<C>(
           m.toolCalls.fold(0, (n, call) => n + call.arguments.length),
     );
     final watch = Stopwatch()..start();
-    void record({AiReply? reply, AiServiceException? failure, String? error}) {
+    void record({
+      AiReply? reply,
+      AiServiceException? failure,
+      AiUsage? cancelledUsage,
+      String? error,
+    }) {
       stats.model += watch.elapsed;
-      final usage = reply?.usage ?? failure?.usage;
+      final usage = reply?.usage ?? failure?.usage ?? cancelledUsage;
       if (usage != null) stats.add(usage);
       task.roundEnded((
         sentMessages: messages.length,
         sentChars: sentChars,
-        reply: reply,
+        reply: cancelToken.isCancelled ? null : reply,
         usage: usage,
         estimated: usage != null && (failure?.estimated ?? false),
         elapsed: watch.elapsed,
-        error: error ?? failure?.message,
+        error: cancelToken.isCancelled ? '已停止' : error ?? failure?.message,
       ));
     }
 
@@ -780,6 +785,7 @@ Future<_AttemptEnd> _attempt<C>(
       continue;
     } on AiRunaway catch (error) {
       record(failure: error, error: '${error.message}\n${error.tail}');
+      if (cancelToken.isCancelled) return cancelled;
       return _Retry(error.message);
     } on AiEmptyReply catch (error) {
       // 空白的回覆不放進對話，同一段對話再問一次。
@@ -803,10 +809,14 @@ Future<_AttemptEnd> _attempt<C>(
         serviceInterrupted: true,
       );
     } on DioException catch (error) {
-      record(error: '$error');
       if (cancelToken.isCancelled || CancelToken.isCancel(error)) {
+        record(
+          cancelledUsage: error is AiCallCancelled ? error.usage : null,
+          error: '已停止',
+        );
         return cancelled;
       }
+      record(error: '$error');
       return _Retry('連不上 AI 服務：${error.message}', serviceInterrupted: true);
     }
     record(reply: reply);
