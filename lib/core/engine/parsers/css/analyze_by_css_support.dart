@@ -147,6 +147,10 @@ bool _hasUnknownPseudo(String selector) {
 
 bool _needsCompatSelector(String selector) {
   return selector.contains(':contains(') ||
+      selector.contains(':containsWholeText(') ||
+      selector.contains(':containsWholeOwnText(') ||
+      selector.contains(':matchesWholeText(') ||
+      selector.contains(':matchesWholeOwnText(') ||
       selector.contains(':containsOwn(') ||
       selector.contains(':containsData(') ||
       selector.contains(':matches(') ||
@@ -312,6 +316,13 @@ bool _matchesCompoundSelector(Element element, String compound) {
       return false;
     }
   }
+  if (parsed.wholeText.isNotEmpty &&
+      !parsed.wholeText.matches(jsoupWholeText(element)))
+    return false;
+  if (parsed.wholeOwnText.isNotEmpty &&
+      !parsed.wholeOwnText.matches(jsoupWholeText(element, ownOnly: true))) {
+    return false;
+  }
   if (parsed.containsDataValues.isNotEmpty) {
     final data = _elementData(element).toLowerCase();
     if (!parsed.containsDataValues.every(
@@ -372,20 +383,17 @@ bool? _matchesSimpleBaseSelectorDirectly(Element element, String selector) {
   final extracted = _extractExactAttributeSelectors(selector);
   final normalizedSelector = extracted.baseSelector;
 
-  if (normalizedSelector.contains(' ') ||
-      normalizedSelector.contains('>') ||
-      normalizedSelector.contains('+') ||
-      normalizedSelector.contains('~') ||
-      normalizedSelector.contains(':')) {
-    return null;
-  }
-
   final match = RegExp(r'^([a-zA-Z][\w-]*)?(#[\w-]+)?((?:\.[\w-]+)*)$')
       .firstMatch(normalizedSelector);
   if (match == null) {
-    if (extracted.attributeSelectors.isEmpty ||
-        normalizedSelector.contains(',')) {
-      return null;
+    if (extracted.attributeSelectors.isEmpty) return null;
+    // 只拆同一個元素的條件。屬性值裡的 https:、空格、加號或逗號
+    // 都是值的一部分，不能讓前面的等值條件退回區分大小寫的查詢。
+    final nesting = _SelectorNesting();
+    for (var i = 0; i < selector.length; i++) {
+      if (nesting.takes(selector, i) || !nesting.isTopLevel) continue;
+      if (':>+~,'.contains(selector[i]) || _isWhitespace(selector[i]))
+        return null;
     }
     // 中文類別、*、[href] 等剩下的條件另外比，屬性相等仍照 Jsoup
     // 忽略大小寫。只有確實拿掉了條件才繼續。
@@ -520,6 +528,8 @@ _ParsedCompoundSelector _parseCompoundSelector(String compound) {
   final containsValues = <String>[];
   final containsOwnValues = <String>[];
   final containsDataValues = <String>[];
+  final wholeText = <Pattern>[];
+  final wholeOwnText = <Pattern>[];
   final matchesPatterns = <RegExp>[];
   final matchesOwnPatterns = <RegExp>[];
   final hasSelectors = <String>[];
@@ -536,6 +546,10 @@ _ParsedCompoundSelector _parseCompoundSelector(String compound) {
       continue;
     }
     final pseudo =
+        _matchPseudo(compound, i, ':containsWholeText(') ??
+        _matchPseudo(compound, i, ':containsWholeOwnText(') ??
+        _matchPseudo(compound, i, ':matchesWholeText(') ??
+        _matchPseudo(compound, i, ':matchesWholeOwnText(') ??
         _matchPseudo(compound, i, ':containsOwn(') ??
         _matchPseudo(compound, i, ':containsData(') ??
         _matchPseudo(compound, i, ':contains(') ??
@@ -569,7 +583,24 @@ _ParsedCompoundSelector _parseCompoundSelector(String compound) {
       continue;
     }
 
-    if (pseudo.name == ':contains') {
+    if (pseudo.name.contains('Whole')) {
+      // Jsoup 的 whole 系列保留大小寫、空白和換行；字面值才拿掉跳脫。
+      if (pseudo.argument.isEmpty) {
+        base.write(compound.substring(i, pseudo.endIndex + 1));
+      } else {
+        final target = pseudo.name.endsWith('OwnText')
+            ? wholeOwnText
+            : wholeText;
+        target.add(
+          pseudo.name.startsWith(':matches')
+              ? javaRegExp(pseudo.argument)
+              : pseudo.argument.replaceAllMapped(
+                  RegExp(r'\\(.)', dotAll: true),
+                  (m) => m[1]!,
+                ),
+        );
+      }
+    } else if (pseudo.name == ':contains') {
       final value = _normalizeContainsNeedle(pseudo.argument);
       if (value.isNotEmpty) containsValues.add(value);
     } else if (pseudo.name == ':containsOwn') {
@@ -626,6 +657,8 @@ _ParsedCompoundSelector _parseCompoundSelector(String compound) {
     containsValues: containsValues,
     containsOwnValues: containsOwnValues,
     containsDataValues: containsDataValues,
+    wholeText: wholeText,
+    wholeOwnText: wholeOwnText,
     matchesPatterns: matchesPatterns,
     matchesOwnPatterns: matchesOwnPatterns,
     hasSelectors: hasSelectors,
@@ -662,6 +695,7 @@ int _findMatchingParen(String input, int openParenIndex) {
       }
       continue;
     }
+    if (_isEscaped(input, i)) continue;
     if (char == '"' || char == "'") {
       quote = char;
       continue;
@@ -795,30 +829,26 @@ _extractRegexAttributeSelectors(String selector) {
     attributeRegexes.add(_AttributeRegexSelector(name: name, pattern: pattern));
     return '';
   });
-  return (
-    baseSelector: normalized.replaceAll(RegExp(r'\s+'), ' ').trim(),
-    attributeRegexes: attributeRegexes,
-  );
+  return (baseSelector: normalized.trim(), attributeRegexes: attributeRegexes);
 }
 
 ({String baseSelector, List<_AttributeExactSelector> attributeSelectors})
 _extractExactAttributeSelectors(String selector) {
   final attributeSelectors = <_AttributeExactSelector>[];
-  final normalized = selector.replaceAllMapped(
-    RegExp(r'\[\s*([^\s~\^\$\*\|=\]]+)\s*=\s*([^\]]+)\]'),
-    (match) {
-      final name = match.group(1)!.trim().toLowerCase();
-      final rawValue = match.group(2)!.trim();
-      if (rawValue.isEmpty || _looksLikeRegexAttributeValue(rawValue)) {
-        return match.group(0)!;
-      }
-      final value = _unwrapCssAttributeValue(rawValue);
-      attributeSelectors.add(_AttributeExactSelector(name: name, value: value));
-      return '';
-    },
-  );
+  final normalized = _replaceAttributeBrackets(selector, (inner) {
+    final match = RegExp(r'^\s*([^\s~\^\$\*\|=\]]+)\s*=\s*([\s\S]+)$')
+        .firstMatch(inner);
+    if (match == null) return null;
+    final name = match.group(1)!.trim().toLowerCase();
+    final rawValue = match.group(2)!.trim();
+    if (rawValue.isEmpty || _looksLikeRegexAttributeValue(rawValue))
+      return null;
+    final value = _unwrapCssAttributeValue(rawValue);
+    attributeSelectors.add(_AttributeExactSelector(name: name, value: value));
+    return '';
+  });
   return (
-    baseSelector: normalized.replaceAll(RegExp(r'\s+'), ' ').trim(),
+    baseSelector: normalized.trim(),
     attributeSelectors: attributeSelectors,
   );
 }
@@ -829,6 +859,7 @@ String _replaceAttributeBrackets(
   String selector,
   String? Function(String inner) replace,
 ) {
+  if (!selector.contains('[')) return selector;
   final out = StringBuffer();
   var i = 0;
   while (i < selector.length) {
@@ -927,12 +958,18 @@ class _SelectorSegment {
   const _SelectorSegment({required this.compound, required this.combinator});
 }
 
+extension on List<Pattern> {
+  bool matches(String text) => every((pattern) => text.contains(pattern));
+}
+
 class _ParsedCompoundSelector {
   final String baseSelector;
   final List<_AttributeRegexSelector> attributeRegexes;
   final List<String> containsValues;
   final List<String> containsOwnValues;
   final List<String> containsDataValues;
+  final List<Pattern> wholeText;
+  final List<Pattern> wholeOwnText;
   final List<RegExp> matchesPatterns;
   final List<RegExp> matchesOwnPatterns;
   final List<String> hasSelectors;
@@ -945,6 +982,8 @@ class _ParsedCompoundSelector {
     required this.containsValues,
     required this.containsOwnValues,
     required this.containsDataValues,
+    required this.wholeText,
+    required this.wholeOwnText,
     required this.matchesPatterns,
     required this.matchesOwnPatterns,
     required this.hasSelectors,
