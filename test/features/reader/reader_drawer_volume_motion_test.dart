@@ -9,7 +9,7 @@ import 'package:night_reader/shared/widgets/book/toc_volume_row.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 
 const _perVolume = 1500;
-const _extent = 56.0;
+const _extent = 48.0;
 
 void main() {
   // 0 第一卷（1–1500）、1501 第二卷（1502–3001）、3002 第三卷（3003–3012）。

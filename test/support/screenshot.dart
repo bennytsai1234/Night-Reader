@@ -323,30 +323,56 @@ class _TempPathProvider extends PathProviderPlatform {
   Future<String?> getExternalStoragePath() async => _path;
 }
 
+/// 把整棵繪圖樹重畫一次，不推進時鐘、不排新的一格。
+void _repaint(WidgetTester tester) {
+  void visit(RenderObject object) {
+    object.markNeedsPaint();
+    object.visitChildren(visit);
+  }
+
+  for (final view in tester.binding.renderViews) {
+    visit(view);
+  }
+  tester.binding.rootPipelineOwner.flushPaint();
+}
+
 /// 把 [of] 所在的畫面（預設整個畫面，含對話框）存成 [dir]（預設
 /// [screenshotDir]）裡的 `<name>.png`，回傳檔案。
+///
+/// 陰影照手機上的樣子畫：元件測試預設把陰影畫成實心黑線（滑桿圓鈕、浮起的
+/// 工具列一圈黑框），只在拍的這一下換回真的陰影。
 Future<File> saveScreenshot(
   WidgetTester tester,
   String name, {
   Finder? of,
   Directory? dir,
 }) async {
-  var renderObject = tester.renderObject(of ?? find.byType(View).first);
-  while (!renderObject.isRepaintBoundary) {
-    renderObject = renderObject.parent!;
+  final shadowsOff = debugDisableShadows;
+  debugDisableShadows = false;
+  final File? saved;
+  try {
+    _repaint(tester);
+    var renderObject = tester.renderObject(of ?? find.byType(View).first);
+    while (!renderObject.isRepaintBoundary) {
+      renderObject = renderObject.parent!;
+    }
+    final layer = renderObject.debugLayer! as OffsetLayer;
+    final folder = dir ?? screenshotDir;
+    final file = File('${folder.path}${Platform.pathSeparator}$name.png');
+    saved = await tester.runAsync(() async {
+      final image = await layer.toImage(renderObject.paintBounds);
+      final bytes = await imageBytesAndDispose(
+        image,
+        format: ui.ImageByteFormat.png,
+      );
+      await folder.create(recursive: true);
+      return file.writeAsBytes(bytes);
+    });
+  } finally {
+    // 測試結束時會檢查這個值沒被改過。
+    debugDisableShadows = shadowsOff;
+    _repaint(tester);
   }
-  final layer = renderObject.debugLayer! as OffsetLayer;
-  final folder = dir ?? screenshotDir;
-  final file = File('${folder.path}${Platform.pathSeparator}$name.png');
-  final saved = await tester.runAsync(() async {
-    final image = await layer.toImage(renderObject.paintBounds);
-    final bytes = await imageBytesAndDispose(
-      image,
-      format: ui.ImageByteFormat.png,
-    );
-    await folder.create(recursive: true);
-    return file.writeAsBytes(bytes);
-  });
-  if (saved == null) throw StateError('截圖未寫入 ${file.path}');
+  if (saved == null) throw StateError('截圖未寫入 $name');
   return saved;
 }

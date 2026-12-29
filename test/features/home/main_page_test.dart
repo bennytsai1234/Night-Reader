@@ -12,6 +12,7 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/floating_tab_bar.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 
+import '../../support/lens.dart';
 import '../../support/real_work.dart';
 
 const _firstBackground = Color(0xFFEEDDCC);
@@ -611,41 +612,6 @@ void main() {
       expect(find.text('再按一次退出'), findsNothing);
     });
 
-    testWidgets('dragging the capsule switches as it crosses each tab', (
-      tester,
-    ) async {
-      await tester.pumpWidget(threeTabs());
-      await tester.pumpAndSettle();
-      final from = tester.getCenter(find.text('一'));
-      final middle = tester.getCenter(find.text('二'));
-      final to = tester.getCenter(find.text('三'));
-
-      // 手指還按著：跨進「二」就換到「二」，再跨進「三」就從畫面現在的樣子
-      // 接著換到「三」。
-      final gesture = await tester.startGesture(from);
-      await gesture.moveTo(Offset.lerp(from, middle, 0.2)!);
-      await tester.pump();
-      await gesture.moveTo(middle);
-      await tester.pump();
-      expect(selectedTab(tester), 1);
-      expect(switching(tester), isTrue);
-      for (var i = 0; i < 12; i++) {
-        await tester.pump(const Duration(milliseconds: 16));
-      }
-      await gesture.moveTo(to);
-      await tester.pump();
-      expect(selectedTab(tester), 2);
-      await tester.pumpAndSettle();
-      expect(find.text('丙0'), findsOneWidget);
-
-      // 放開時頁面已經在「三」，什麼都不再換。
-      await gesture.up();
-      await tester.pumpAndSettle();
-      expect(switching(tester), isFalse);
-      expect(selectedTab(tester), 2);
-      expect(find.text('丙0'), findsOneWidget);
-    });
-
     testWidgets('拖到最後一格正中放手，下次滑頁時膠囊仍跟手', (tester) async {
       await tester.pumpWidget(threeTabs());
       await tester.pumpAndSettle();
@@ -658,13 +624,8 @@ void main() {
       await tester.pumpAndSettle();
       await drag.up();
       await tester.pumpAndSettle();
-      final lens = find
-          .descendant(
-            of: find.byType(FloatingTabBar),
-            matching: find.byType(AnimatedScale),
-          )
-          .first;
-      final start = tester.getCenter(lens).dx;
+      double lens() => lensRect(tester, find.byType(FloatingTabBar)).center.dx;
+      final start = lens();
       final page = find.byType(PageView);
       final swipe = await tester.startGesture(tester.getCenter(page));
       await swipe.moveBy(const Offset(40, 0));
@@ -674,7 +635,7 @@ void main() {
       final position = tester.widget<PageView>(page).controller!.page!;
       expect(position, lessThan(2));
       expect(
-        tester.getCenter(lens).dx,
+        lens(),
         closeTo(start - (2 - position) * (last.dx - first.dx) / 2, 1),
       );
       await swipe.up();

@@ -39,7 +39,7 @@ void main() {
           element.findAncestorWidgetOfExactType<ReaderPageShell>() != null,
     );
 
-    /// 上方選單章節卡上的章名。
+    /// 上方選單書名底下的章名。
     Finder menuTitle(String text) => find.descendant(
       of: find.byType(ReaderTopMenu),
       matching: find.text(text),

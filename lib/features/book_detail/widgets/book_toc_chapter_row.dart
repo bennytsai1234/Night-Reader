@@ -1,7 +1,10 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/book/locked_chapter_icon.dart';
 import 'package:night_reader/shared/widgets/book/toc_volume_row.dart';
 import 'package:night_reader/shared/widgets/lists/expandable_rows.dart';
@@ -48,7 +51,6 @@ Widget bookTocRow(
   }
   return BookTocChapterRow(
     title: context.zh(provider.tocTitleAt(row)),
-    indented: provider.groupsVolumes && volumes.volumeOf(position) >= 0,
     isCurrent: chapter.index == provider.book.chapterIndex,
     isLocked: chapter.isLocked,
     onTap: onOpen == null ? null : () => onOpen(chapter),
@@ -61,7 +63,6 @@ class BookTocChapterRow extends StatelessWidget implements GroupedSkeletonItem {
   const BookTocChapterRow({
     super.key,
     required this.title,
-    required this.indented,
     required this.isCurrent,
     required this.isLocked,
     required this.onTap,
@@ -69,8 +70,6 @@ class BookTocChapterRow extends StatelessWidget implements GroupedSkeletonItem {
 
   final String title;
 
-  /// 卷內的章往右縮一個字（目錄照卷分組時）。
-  final bool indented;
   final bool isCurrent;
   final bool isLocked;
   final VoidCallback? onTap;
@@ -89,18 +88,15 @@ class BookTocChapterRow extends StatelessWidget implements GroupedSkeletonItem {
     return GroupedRow(
       title: title,
       translateTitle: false,
-      titleWidget: Padding(
-        padding: EdgeInsets.only(left: indented ? tocChapterIndent : 0),
-        child: DragOverflowText(
-          child: UiText(
-            title,
-            translate: false,
-            maxLines: 1,
-            style: AppTextStyles.bodyBase.copyWith(
-              height: 1.3,
-              color: isCurrent ? scheme.primary : scheme.onSurface,
-              fontWeight: isCurrent ? FontWeight.w600 : FontWeight.w400,
-            ),
+      titleWidget: DragOverflowText(
+        child: UiText(
+          title,
+          translate: false,
+          maxLines: 1,
+          style: AppTextStyles.bodyBase.copyWith(
+            height: 1.3,
+            color: isCurrent ? scheme.primary : scheme.onSurface,
+            fontWeight: isCurrent ? FontWeight.w600 : FontWeight.w400,
           ),
         ),
       ),
@@ -117,3 +113,14 @@ class BookTocChapterRow extends StatelessWidget implements GroupedSkeletonItem {
     );
   }
 }
+
+/// 目錄一列的高度（含下面的分隔線）：書籍詳情、閱讀器與借源面板的目錄都一樣，
+/// 分卷和章節也一樣。一般字級 48，字放大到放不下（[GroupedRow] 的上下內距加
+/// 一行章名）時跟著長高。閱讀器與借源面板的捲動定位用同一個值換算。
+double tocRowExtentOf(BuildContext context) => math.max(
+  48.0,
+  AppSpacing.md * 2 +
+      MediaQuery.textScalerOf(context).scale(AppTextStyles.bodyBase.fontSize!) *
+          1.3 +
+      2,
+);

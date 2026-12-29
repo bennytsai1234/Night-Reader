@@ -25,6 +25,7 @@ import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:night_reader/core/models/source/explore_kind.dart';
 import 'package:night_reader/features/search/search_page.dart';
+import 'package:night_reader/shared/widgets/lists/expandable_rows.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/features/source_manager/source_editor_page.dart';
 import 'package:night_reader/features/source_manager/source_manager_page.dart';
@@ -671,11 +672,13 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
                 : () => _startExpansionMotion(motion),
             child: isExpanded && !isLoadingKinds
                 ? Padding(
+                    // 左右和書源名、箭頭同一條線；上下同一般列的內距（上面
+                    // 那一段在書源列裡）。
                     padding: const EdgeInsets.fromLTRB(
                       AppGrouped.rowPadding,
                       0,
                       AppGrouped.rowPadding,
-                      AppSpacing.lg,
+                      AppSpacing.md,
                     ),
                     child: kinds.isEmpty
                         ? UiText(
@@ -1013,7 +1016,6 @@ class _SourceRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final chrome = AppChrome.of(context);
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: AppGrouped.rowMinHeight),
       child: Padding(
@@ -1032,7 +1034,6 @@ class _SourceRow extends StatelessWidget {
                   style: AppTextStyles.bodyBase.copyWith(
                     height: 1.3,
                     color: scheme.onSurface,
-                    fontWeight: expanded ? FontWeight.w600 : FontWeight.w400,
                   ),
                 ),
               ),
@@ -1046,16 +1047,7 @@ class _SourceRow extends StatelessWidget {
               ),
               const SizedBox(width: AppSpacing.sm),
             ],
-            AnimatedRotation(
-              turns: expanded ? 0.25 : 0,
-              duration: AppMotion.menu,
-              curve: AppMotion.menuCurve,
-              child: Icon(
-                Icons.chevron_right_rounded,
-                size: 22,
-                color: chrome.sectionText.withValues(alpha: 0.6),
-              ),
-            ),
+            ExpandChevron.expanded(expanded),
           ],
         ),
       ),

@@ -1364,8 +1364,6 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent>
               ),
               children: [
                 GroupedSection(
-                  margin: EdgeInsets.zero,
-                  topGap: AppSpacing.md,
                   children: [
                     GroupedTextFieldRow(
                       controller: ctrl,
@@ -1378,7 +1376,6 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent>
                 ),
                 if (p.userGroups.isNotEmpty)
                   GroupedSection(
-                    margin: EdgeInsets.zero,
                     children: [
                       for (final g in p.userGroups)
                         GroupedCheckRow(

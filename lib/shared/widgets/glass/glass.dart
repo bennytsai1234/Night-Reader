@@ -537,9 +537,13 @@ class PanelButtons extends InheritedWidget {
   static bool of(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<PanelButtons>() != null;
 
-  /// 面板上按鈕的底色：玻璃那一階，不透明。
-  static Color tintOf(BuildContext context) =>
-      AppChrome.of(context).glassTint.withValues(alpha: 1);
+  /// 面板上按鈕的底色：玻璃那一階，不透明。閱讀選單配色的玻璃就是面板底，
+  /// 改取面板裡卡片的顏色，鈕才看得出來。
+  static Color tintOf(BuildContext context) {
+    final chrome = AppChrome.of(context);
+    final glass = chrome.glassTint.withValues(alpha: 1);
+    return glass == chrome.groupedBackground ? chrome.groupedSurface : glass;
+  }
 
   @override
   bool updateShouldNotify(PanelButtons oldWidget) => false;

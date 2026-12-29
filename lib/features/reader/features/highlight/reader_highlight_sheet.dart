@@ -110,15 +110,9 @@ class _ReaderHighlightSheetState extends State<ReaderHighlightSheet> {
         GroupedSection(
           children: [
             for (final style in HighlightStyle.values)
-              GroupedRow(
+              GroupedCheckRow(
                 title: style.label,
-                showChevron: false,
-                trailing: style == _highlight.style
-                    ? Icon(
-                        Icons.check_rounded,
-                        color: Theme.of(context).colorScheme.primary,
-                      )
-                    : null,
+                selected: style == _highlight.style,
                 onTap: () => _update(_current.copyWith(style: style)),
               ),
           ],
