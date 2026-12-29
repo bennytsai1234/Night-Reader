@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
@@ -15,6 +16,7 @@ import 'package:night_reader/core/models/book/toc_search.dart';
 import 'package:night_reader/core/models/book/toc_volumes.dart';
 import 'package:night_reader/features/reader/text_view/overlay/highlight_marks.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
+import 'package:night_reader/features/reader/features/reader_marks.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -112,6 +114,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
 
   /// 正在看哪個分頁；每次打開都從目錄開始。
   final _tab = ValueNotifier(_DrawerTab.chapters);
+  final _visitedMarks = <_DrawerTab>{};
 
   /// 剛打開、下一次建畫面時重設（[ReaderChaptersDrawer.shown]）。等到建
   /// 畫面時才做，用的是打開那一刻換上的最新目錄。
@@ -515,7 +518,14 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
     selected: _tab.value,
     onChanged: (tab) {
       _tab.value = tab;
-      if (tab == _DrawerTab.chapters) _scheduleScrollToCurrentChapter();
+      if (tab == _DrawerTab.chapters) {
+        _scheduleScrollToCurrentChapter();
+      } else if (!_visitedMarks.add(tab)) {
+        final marks = tab == _DrawerTab.bookmarks
+            ? widget.bookmarks
+            : widget.highlights;
+        if (marks is ReaderMarks<Object>) unawaited(marks.retryRead());
+      }
     },
   );
 
@@ -759,6 +769,20 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
     return ValueListenableBuilder(
       valueListenable: marks,
       builder: (context, items, _) {
+        if (marks is ReaderMarks<T> && marks.readFailed) {
+          return AppStateView(
+            icon: Icons.error_outline_rounded,
+            title: identical(marks, widget.bookmarks) ? '讀取書籤失敗' : '讀取標註失敗',
+            tone: AppStateTone.error,
+            actions: [
+              AppStateAction(
+                label: '重試',
+                icon: Icons.refresh_rounded,
+                onPressed: marks.retryRead,
+              ),
+            ],
+          );
+        }
         if (items.isEmpty) return empty;
         final rows = placed(items)
           ..sort(

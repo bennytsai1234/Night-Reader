@@ -61,10 +61,12 @@ class _ChangingBookmarks extends BookmarkDao {
   _ChangingBookmarks(super.db);
   Completer<void>? hold;
   bool rejectDelete = false;
+  bool rejectRead = false;
 
   @override
   Stream<List<Bookmark>> watchByBook(String bookName, String bookAuthor) =>
       super.watchByBook(bookName, bookAuthor).asyncMap((items) async {
+        if (rejectRead) throw const FileSystemException();
         if (hold case final gate?) await gate.future;
         return items;
       });
@@ -80,10 +82,12 @@ class _ChangingHighlights extends HighlightDao {
   _ChangingHighlights(super.db);
   Completer<void>? hold;
   bool rejectDelete = false;
+  bool rejectRead = false;
 
   @override
   Stream<List<Highlight>> watchByBook(String bookName, String bookAuthor) =>
       super.watchByBook(bookName, bookAuthor).asyncMap((items) async {
+        if (rejectRead) throw const FileSystemException();
         if (hold case final gate?) await gate.future;
         return items;
       });
@@ -104,7 +108,12 @@ void main() {
       '> 這本書的標註\n\n這本書的備忘\n';
   final both = '$highlightText\n## ${kChapterTitles[2]}\n\n> 這本書的書籤\n';
 
-  void testExport(String name, WidgetTesterCallback run, {String tab = '書籤'}) {
+  void testExport(
+    String name,
+    WidgetTesterCallback run, {
+    String tab = '書籤',
+    bool failRead = false,
+  }) {
     testWidgets(name, (tester) async {
       setUpPhone(tester);
       await tester.runAsync(() async {
@@ -143,6 +152,15 @@ void main() {
             note: '這本書的備忘',
           ),
         ]);
+        if (failRead) {
+          if (tab == '書籤') {
+            await changedHighlights.deleteByIds([300]);
+            changedBookmarks.rejectRead = true;
+          } else {
+            await changedBookmarks.deleteByIds([100]);
+            changedHighlights.rejectRead = true;
+          }
+        }
       });
       shares.clear();
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -169,6 +187,29 @@ void main() {
         await tearDownApp(tester);
       }
     });
+  }
+
+  for (final tab in ['書籤', '標註']) {
+    testExport(
+      '只有$tab，第一次讀取失敗時原頁可重試，恢復後能匯出',
+      (tester) async {
+        expect(find.text('沒有$tab'), findsNothing);
+        expect(find.text('讀取$tab失敗'), findsOneWidget);
+        expect(find.byTooltip('匯出'), findsNothing);
+        await tester.tap(find.text('重試'));
+        await rest(tester);
+        expect(find.text('讀取$tab失敗'), findsOneWidget);
+        changedHighlights.rejectRead = changedBookmarks.rejectRead = false;
+        await tester.tap(find.text('重試'));
+        await rest(tester);
+        expect(find.text('這本書的$tab'), findsOneWidget);
+        await tester.tap(find.byTooltip('匯出'));
+        await rest(tester);
+        expect(shares.single.text, contains('這本書的$tab'));
+      },
+      tab: tab,
+      failRead: true,
+    );
   }
 
   testExport('書籤與標註共用一次匯出，連按或另一本書更新不重送也不漏送', (tester) async {
