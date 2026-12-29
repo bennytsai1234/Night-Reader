@@ -9,7 +9,6 @@ import '../../theme/app_text_styles.dart';
 import '../../theme/app_tokens.dart';
 import '../hit_slop.dart';
 import '../skeleton/grouped_list_skeleton.dart';
-import '../skeleton/skeleton_shapes.dart';
 import '../text/drag_overflow_text.dart';
 import '../text/ui_text.dart';
 import 'grouped_section.dart';
@@ -375,7 +374,7 @@ class _TrailingGlyph extends StatelessWidget implements GroupedSkeletonItem {
 
   double get width => size - inset;
 
-  /// 骨架和內容一樣只佔到字形的右緣。
+  /// 骨架和內容一樣：佔到字形的右緣，字形的方塊照樣畫滿。
   @override
   GroupedItemShape skeletonShape(
     BuildContext context, {
@@ -383,31 +382,23 @@ class _TrailingGlyph extends StatelessWidget implements GroupedSkeletonItem {
   }) => GroupedItemShape(
     size,
     width: this.width,
-    marks: [
-      SkeletonShape(
-        Rect.fromLTWH(0, 0, this.width, size),
-        radius: BorderRadius.circular(size / 4),
-      ),
-    ],
+    marks: groupedGlyphShape(size).marks,
   );
 
   @override
   Widget build(BuildContext context) => SizedBox(
     width: width,
     height: size,
-    // 伸出去的那一截只有空白，裁掉讓量測與骨架看到的也停在右緣。
-    child: ClipRect(
-      child: OverflowBox(
-        alignment: AlignmentDirectional.centerStart,
-        minWidth: size,
-        maxWidth: size,
-        child: Icon(
-          icon,
-          size: size,
-          color: muted
-              ? AppChrome.of(context).sectionText.withValues(alpha: 0.6)
-              : Theme.of(context).colorScheme.primary,
-        ),
+    child: OverflowBox(
+      alignment: AlignmentDirectional.centerStart,
+      minWidth: size,
+      maxWidth: size,
+      child: Icon(
+        icon,
+        size: size,
+        color: muted
+            ? AppChrome.of(context).sectionText.withValues(alpha: 0.6)
+            : Theme.of(context).colorScheme.primary,
       ),
     ),
   );
