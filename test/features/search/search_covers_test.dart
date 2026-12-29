@@ -21,6 +21,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/cover_site.dart';
 import '../../support/picture_bytes.dart';
+import '../../support/real_work.dart';
 import '../../support/settle_io.dart';
 import '../comic_reader/comic_test_pages.dart' show tinyGif;
 
@@ -89,7 +90,7 @@ void main() {
         ),
       ),
     );
-    await settleIo(tester);
+    await settleImages(tester);
   }
 
   CoverRef? drawn(WidgetTester tester) {
@@ -166,9 +167,11 @@ void main() {
     final ready = find.byWidgetPredicate(
       (widget) => widget is RawImage && widget.image != null,
     );
-    for (var i = 0; i < 40 && ready.evaluate().isEmpty; i++) {
-      await settleIo(tester, rounds: 1);
-    }
+    await pumpUntil(
+      tester,
+      () => ready.evaluate().isNotEmpty,
+      what: '第二張封面畫出來',
+    );
     await tester.pumpAndSettle();
     expect(ready, findsOneWidget);
     expect(find.byType(DefaultBookCover), findsNothing);

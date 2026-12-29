@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/sync/sync_store.dart';
 
+import '../../support/settle_io.dart';
+
 void main() {
   late Directory dir;
   late String path;
@@ -37,16 +39,25 @@ void main() {
     });
 
     test('一直有在送就不算逾時，送完後也不會再逾時', () async {
-      var idled = false;
-      final upload = SyncUploadFile(path, idle: idle).open(() => idled = true);
-      final received = await upload.stream.fold<int>(
-        0,
-        (sum, chunk) => sum + chunk.length,
-      );
-      await Future<void>.delayed(idle * 3);
+      // 倒數由測試接手、不看真的時間：讀檔多慢都不會變成逾時，只看有沒有
+      // 每收到一段就重新倒數。
+      final countdowns = HeldTimers(only: idle);
+      final upload = SyncUploadFile(path, idle: idle).open(() {});
+      var received = 0;
+      var chunks = 0;
+      await countdowns.run(() async {
+        await for (final chunk in upload.stream) {
+          received += chunk.length;
+          chunks++;
+          // 開始時一次，之後每收到一段再一次，舊的都停掉。
+          expect(countdowns.all.length, greaterThan(chunks));
+          expect(countdowns.active, [countdowns.all.last]);
+        }
+      });
 
       expect(received, 300000);
-      expect(idled, isFalse);
+      expect(chunks, greaterThan(1));
+      expect(countdowns.active, isEmpty, reason: '送完後不再逾時');
       await upload.close();
     });
   });

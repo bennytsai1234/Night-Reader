@@ -213,6 +213,15 @@ void main() {
     await settings.save((baseUrl: '', apiKey: '', model: '', effort: ''));
     await tester.enterText(find.byType(EditableText).last, '開書');
     await tester.pump();
+    // 對話紀錄從檔案讀好之前，送出是停用的。
+    await waitForChat(
+      tester,
+      () =>
+          tester
+              .widget<AssistantComposer>(find.byType(AssistantComposer))
+              .onSend !=
+          null,
+    );
     await tester.tap(find.byTooltip('送出'));
     await tester.pumpAndSettle();
     expect(find.byType(AiRepairSettingsPage), findsOneWidget);

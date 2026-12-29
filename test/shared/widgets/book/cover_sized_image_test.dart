@@ -39,16 +39,17 @@ void main() {
   });
   tearDown(() => dir.deleteSync(recursive: true));
 
-  Future<void> settleIo(WidgetTester tester) async {
-    for (var i = 0; i < 20; i++) {
-      await waitForRealWork(
+  bool drawn() => find
+      .byWidgetPredicate((widget) => widget is RawImage && widget.image != null)
+      .evaluate()
+      .isNotEmpty;
+
+  Future<void> settle(WidgetTester tester, {bool Function()? shown}) =>
+      settleImages(
         tester,
-        noPendingImages,
-        limit: const Duration(milliseconds: 50),
+        frame: const Duration(milliseconds: 50),
+        shown: shown,
       );
-      await tester.pump(const Duration(milliseconds: 50));
-    }
-  }
 
   Widget cover(String url) => Center(
     child: BookCoverWidget(
@@ -59,11 +60,15 @@ void main() {
     ),
   );
 
-  Future<void> show(WidgetTester tester, Widget child) async {
+  Future<void> show(
+    WidgetTester tester,
+    Widget child, {
+    bool Function()? shown,
+  }) async {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(MaterialApp(home: child));
-    await settleIo(tester);
+    await settle(tester, shown: shown);
   }
 
   (int, int) decoded(WidgetTester tester) {
@@ -192,7 +197,7 @@ void main() {
       );
       var ready = false;
       final settled = reveal.settle().then((_) => ready = true);
-      await settleIo(tester);
+      await settle(tester);
       expect(ready, isTrue);
       await settled;
       expect(find.byType(DefaultBookCover), findsOneWidget);
@@ -219,7 +224,7 @@ void main() {
     expect(find.byType(DefaultBookCover), findsOneWidget);
     expect(results, isEmpty, reason: '格子太小不能算這個來源成功或失敗');
     expect(tooLarge, [url]);
-    await show(tester, slot(150));
+    await show(tester, slot(150), shown: drawn);
     expect(results, [url]);
     expect(decoded(tester), (300, 420));
     expect(find.byType(DefaultBookCover), findsNothing);
@@ -245,7 +250,7 @@ void main() {
       File('${folder.path}/${base64Url.encode(utf8.encode(memory))}.bin')
           .writeAsBytesSync(square);
     });
-    await show(tester, cover(memory));
+    await show(tester, cover(memory), shown: drawn);
     expect(decoded(tester), (280, 280));
     await show(tester, cover(network));
     final (w, h) = decoded(tester);
@@ -304,7 +309,11 @@ void main() {
   }
 
   testWidgets('小張的動圖封面照樣顯示', (tester) async {
-    await show(tester, cover(write('a.gif', tinyGif(300, 420, frames: 2))));
+    await show(
+      tester,
+      cover(write('a.gif', tinyGif(300, 420, frames: 2))),
+      shown: drawn,
+    );
     expect(find.byType(DefaultBookCover), findsNothing);
     expect(tester.widget<RawImage>(find.byType(RawImage)).image, isNotNull);
     await tester.pumpWidget(const SizedBox());

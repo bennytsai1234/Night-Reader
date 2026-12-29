@@ -262,9 +262,11 @@ void main() {
       final picture = failed
           ? find.byType(DefaultBookCover)
           : find.byWidgetPredicate((w) => w is RawImage && w.image != null);
-      for (var i = 0; i < 40 && picture.evaluate().isEmpty; i++) {
-        await settleIo(tester, rounds: 1);
-      }
+      await pumpUntil(
+        tester,
+        () => picture.evaluate().isNotEmpty,
+        what: failed ? '失敗後的預設圖' : '候選封面畫出來',
+      );
       expect(picture, findsOneWidget);
     }
     await settleIo(tester);
@@ -287,8 +289,15 @@ void main() {
     for (final file in dir.listSync().whereType<File>()) {
       file.deleteSync();
     }
+    final before = detail.picked.length;
     await tester.tap(tile);
-    await settleIo(tester);
+    await pumpUntil(
+      tester,
+      () => failed
+          ? find.text('這張封面無法顯示，請換一張').evaluate().isNotEmpty
+          : detail.picked.length > before,
+      what: failed ? '封面無法顯示的說明' : '選好的封面存下',
+    );
     await tester.pumpAndSettle();
   }
 
@@ -345,9 +354,7 @@ void main() {
     site.waitToRemove = release.future;
     try {
       await showSheet(tester, detail);
-      for (var i = 0; i < 40 && site.removed.isEmpty; i++) {
-        await settleIo(tester, rounds: 1);
-      }
+      await pumpUntil(tester, () => site.removed.isNotEmpty, what: '壞掉的快取移除');
       expect(site.removed, [
         SourceCoverLoader.sourceKey(cover.origin, cover.url),
       ]);

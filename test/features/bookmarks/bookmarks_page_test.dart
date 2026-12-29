@@ -31,6 +31,7 @@ import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
 import '../../support/opener.dart';
+import '../../support/settle_io.dart';
 
 /// 清單已備妥，先不回覆匯出檔要放在哪裡。
 class _DelayedTemporaryPath extends PathProviderPlatform {
@@ -878,10 +879,15 @@ void main() {
     addTearDown(() => AppLog.delegate = null);
 
     await tester.tap(find.byTooltip('匯出書籤與標註'));
-    await settle(tester);
+    final notice = find.text('匯出失敗：讀寫檔案失敗');
+    await pumpUntil(
+      tester,
+      () => notice.evaluate().isNotEmpty,
+      what: '匯出失敗的提示',
+    );
 
     expect(tester.takeException(), isNull);
-    expect(find.text('匯出失敗：讀寫檔案失敗'), findsOneWidget);
+    expect(notice, findsOneWidget);
     expect(logged, [startsWith('匯出失敗')]);
     await closePage(tester);
   });
@@ -965,10 +971,21 @@ void main() {
             .onPressed !=
         null;
 
+    /// 等第 [count] 份交給分享選單，再把畫面推完，多交的也會出現。匯出真的會
+    /// 寫檔，寫多久看磁碟，不照固定時間等。
+    Future<void> untilShared(WidgetTester tester, [int count = 1]) async {
+      await pumpUntil(
+        tester,
+        () => shared.length >= count,
+        what: '第 $count 份匯出交給分享選單',
+      );
+      await settle(tester);
+    }
+
     /// 只按一次，直接檢查交給分享選單的那一份檔案。
     Future<String> exported(WidgetTester tester) async {
       await tester.tap(find.byTooltip('匯出書籤與標註'));
-      await settle(tester);
+      await untilShared(tester);
       return shared.single;
     }
 
@@ -1153,7 +1170,7 @@ void main() {
       await settle(tester);
       final premature = shared.isNotEmpty;
       hold.complete();
-      await settle(tester);
+      await untilShared(tester);
       expect(premature, isFalse);
       expect(inOrder(tester, '夜航末', '夜航首'), isTrue);
       expect(
@@ -1172,7 +1189,7 @@ void main() {
       await settle(tester);
       final premature = shared.isNotEmpty;
       hold.complete();
-      await settle(tester);
+      await untilShared(tester);
       expect(premature, isFalse);
       expect(enabled, isTrue);
       expect(shared.single, contains('> 孤帆末'));
@@ -1195,7 +1212,7 @@ void main() {
       await settle(tester);
       final premature = shared.isNotEmpty;
       hold.complete();
-      await settle(tester);
+      await untilShared(tester);
       expect(premature, isFalse);
       expect(shared.single, contains('> 孤帆新句'));
       expect(shared.single, isNot(contains('> 夜航首\n')));
@@ -1232,7 +1249,7 @@ void main() {
       await settle(tester);
       expect(shared, isEmpty);
       retry.complete();
-      await settle(tester);
+      await untilShared(tester);
       expect(find.text('夜航首'), findsNothing);
       expect(find.text('夜航末'), findsOneWidget);
       expect(shared.single, isNot(contains('> 夜航首\n')));
@@ -1290,7 +1307,7 @@ void main() {
         await settle(tester);
         expect(shared, isEmpty);
         check.complete();
-        await settle(tester);
+        await untilShared(tester);
         expect(shared.single, contains('> 夜航首\n'));
         expect(shared.single, contains('> 夜航末句\n'));
         expect(shared.single, isNot(contains('無書籤')));
@@ -1307,7 +1324,7 @@ void main() {
       );
       await settle(tester);
       await tester.tap(find.byTooltip('匯出書籤與標註'));
-      await settle(tester);
+      await untilShared(tester, 2);
       expect(files, hasLength(2));
       expect(files.first.path, endsWith('/夜航_書籤與標註.md'));
       expect(files.last.path, endsWith('/夜航_書籤與標註.md'));
@@ -1374,7 +1391,7 @@ void main() {
       await settle(tester);
       expect(shared, isEmpty);
       second();
-      await settle(tester);
+      await untilShared(tester);
       expect(shared.single, contains('> 夜航首'));
       await closePage(tester);
     });
@@ -1435,7 +1452,7 @@ void main() {
       expect(find.text('夜航首'), findsNothing, reason: '還沒對好目錄先不畫');
       expect(shared, isEmpty);
       hold.complete();
-      await settle(tester);
+      await untilShared(tester);
       expect(inOrder(tester, '夜航末', '夜航首'), isTrue);
       expect(
         chapterDao.titleReads,
@@ -1460,7 +1477,7 @@ void main() {
       await settle(tester);
       expect(shared, isEmpty);
       hold.complete();
-      await settle(tester);
+      await untilShared(tester);
       expect(shared.single, stringContainsInOrder(['> 夜航末', '> 夜航首']));
       await tester.tap(find.text('書籤'));
       await settle(tester);
@@ -1487,7 +1504,7 @@ void main() {
       );
       await settle(tester);
       hold.complete();
-      await settle(tester);
+      await untilShared(tester);
       expect(find.text('夜航首'), findsNothing);
       expect(find.text('夜航末'), findsOneWidget);
       await tester.tap(find.text('標註'));
