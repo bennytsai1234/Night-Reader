@@ -300,8 +300,9 @@ class AppAiShelfAdsLibrary implements AiShelfAdsLibrary {
         if (chapter == null || !chapterIsDownloadable(chapter)) continue;
         if (picked.isReference) {
           if (identity(chapter.url) != item.url ||
-              identity(chapter.title) != item.title)
+              identity(chapter.title) != item.title) {
             continue;
+          }
           matched[i] = (
             url: chapter.url,
             index: chapter.index,
