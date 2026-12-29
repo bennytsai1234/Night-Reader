@@ -167,6 +167,33 @@ void main() {
       expect(find.text('風格'), findsOneWidget);
       expect(find.byType(GroupedListSkeleton), findsNothing, reason: '換好就拿掉');
     });
+
+    testWidgets('進場途中頁面重建、換了列的內容，不重算骨架的字；換上的是最新內容', (tester) async {
+      final tick = ValueNotifier(0);
+      addTearDown(tick.dispose);
+      var measured = 0;
+      await open(
+        tester,
+        page: ValueListenableBuilder(
+          valueListenable: tick,
+          builder: (_, value, _) => Scaffold(
+            body: GroupedListView(
+              children: [_Measured('第 $value 版', () => measured++)],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      final first = measured;
+      expect(first, greaterThan(0));
+      for (var i = 0; i < 60; i++) {
+        if (i.isEven) tick.value++;
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await tester.pumpAndSettle();
+      expect(measured, first);
+      expect(find.text('第 ${tick.value} 版'), findsOneWidget);
+    });
   });
 
   group('換場後先建畫面外的列', () {
@@ -452,4 +479,23 @@ void main() {
       expect(padded.single, isA<Padding>());
     });
   });
+}
+
+class _Measured extends StatelessWidget implements GroupedSkeletonItem {
+  const _Measured(this.text, this.onMeasure);
+
+  final String text;
+  final VoidCallback onMeasure;
+
+  @override
+  GroupedItemShape skeletonShape(
+    BuildContext context, {
+    required double width,
+  }) {
+    onMeasure();
+    return const GroupedItemShape(44);
+  }
+
+  @override
+  Widget build(BuildContext context) => SizedBox(height: 44, child: Text(text));
 }

@@ -262,30 +262,41 @@ class _GroupedEntranceState extends State<_GroupedEntrance> {
 
   /// 上一次算好的樣子，以及算的時候的寬度、字級與項目。
   List<GroupedItemShape>? _cached;
-  (double, double, double, List<Widget>)? _cachedFor;
+  ({double width, double bottom, double scale, List<Widget> items, bool ready})?
+  _cachedFor;
 
   /// 每一項的樣子（[GroupedItemShape.of]）。骨架還在時，寬度、高度、字級或
-  /// 項目變了才重算；換成內容後只有項目數變了（例如多出測試結果）才補算，
-  /// 鍵盤升降、面板重建都不再重排骨架的字。面板的高度就是骨架的高度，
-  /// 每一項照它本身算，第一次打開就是換上內容後的高度。撐滿畫面的頁面只算
+  /// 項目數變了才重算；換成內容後只有項目數變了（例如多出測試結果）才補算，
+  /// 鍵盤升降、頁面重建都不再重排骨架的字：骨架照第一次的樣子畫
+  /// （[_entranceShapes]），之後的高度只給還沒建的列佔位。面板的高度就是
+  /// 骨架的高度，項目換了就重算，每一項照它本身算，第一次打開就是換上內容
+  /// 後的高度。撐滿畫面的頁面只算
   /// 到畫面底（[bottom]，從清單頂端算起）：再下面的骨架畫不到，那些項目也
   /// 不排隊等，和第一個畫面一起建，高度記 0。
   List<GroupedItemShape> _shapes(double width, double top, double bottom) {
     final items = widget.items;
     final scale = MediaQuery.textScalerOf(context).scale(100);
     final cached = _cached;
+    final fill = widget.fit != StackFit.loose;
     if (cached != null) {
-      final (cachedWidth, cachedBottom, cachedScale, cachedItems) = _cachedFor!;
+      final last = _cachedFor!;
+      final sameCount = cached.length == items.length;
       final same = _stage == _EntranceStage.revealed
-          ? cached.length == items.length
-          : cachedWidth == width &&
-                cachedBottom == bottom &&
-                cachedScale == scale &&
-                identical(cachedItems, items);
+          ? sameCount
+          : last.width == width &&
+                last.bottom == bottom &&
+                last.scale == scale &&
+                (identical(last.items, items) ||
+                    fill && sameCount && last.ready == widget.ready);
       if (same) return cached;
     }
-    _cachedFor = (width, bottom, scale, items);
-    final fill = widget.fit != StackFit.loose;
+    _cachedFor = (
+      width: width,
+      bottom: bottom,
+      scale: scale,
+      items: items,
+      ready: widget.ready,
+    );
     final shapes = <GroupedItemShape>[];
     var y = top;
     for (final item in items) {
