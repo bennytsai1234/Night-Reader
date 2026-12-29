@@ -151,6 +151,100 @@ void main() {
     ),
   );
 
+  testWidgets('分頁停穩在畫面上才算看得到：換頁、滑動、被蓋住與背景都不算', (tester) async {
+    final seen = <String>[];
+    void Function(BuildContext, bool) report(String name) =>
+        (_, inView) => seen.add('$name${inView ? '看得到' : '看不到'}');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: MainPage(
+          destinations: [
+            const MainDestination(
+              icon: Icons.book_outlined,
+              label: '一',
+              page: _ListPage('甲', _firstBackground),
+            ),
+            MainDestination(
+              icon: Icons.explore_outlined,
+              label: '二',
+              page: const _ListPage('乙', _secondBackground),
+              // 預先建的那一幀不算看得到。
+              prebuild: (_) async {},
+              onInView: report('二'),
+            ),
+          ],
+        ),
+      ),
+    );
+    // 等「二」預先建好、畫過一幀。
+    final second = find.text('乙0', skipOffstage: false);
+    for (var i = 0; i < 60 && second.evaluate().isEmpty; i++) {
+      await finishSnapshots(tester);
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await tester.pumpAndSettle();
+    expect(second, findsOneWidget);
+    expect(seen, isEmpty);
+
+    await tester.tap(find.text('二'));
+    await tester.pump();
+    expect(switching(tester), isTrue);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(seen, isEmpty, reason: '換頁還在播');
+    await tester.pumpAndSettle();
+    expect(seen, ['二看得到']);
+
+    // 滑出一點又放回來。
+    seen.clear();
+    final finger = await tester.startGesture(
+      tester.getCenter(find.byType(PageView)),
+    );
+    await finger.moveBy(const Offset(60, 0));
+    await finger.moveBy(const Offset(60, 0));
+    await tester.pump();
+    expect(seen, ['二看不到']);
+    await finger.up();
+    await tester.pumpAndSettle();
+    expect(seen, ['二看不到', '二看得到']);
+
+    // 蓋上一頁，返回的轉場播完才算。
+    seen.clear();
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    unawaited(
+      navigator.push(MaterialPageRoute<void>(builder: (_) => const Scaffold())),
+    );
+    await tester.pumpAndSettle();
+    expect(seen, ['二看不到']);
+    navigator.pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(seen, ['二看不到'], reason: '返回的轉場還在播');
+    await tester.pumpAndSettle();
+    expect(seen, ['二看不到', '二看得到']);
+
+    // 被別的 App 分走焦點還看得到，進到背景才不算。
+    seen.clear();
+    final binding = tester.binding;
+    addTearDown(
+      () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+    );
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    expect(seen, isEmpty);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    expect(seen, ['二看不到']);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    expect(seen, ['二看不到', '二看得到']);
+
+    seen.clear();
+    await tester.tap(find.text('一'));
+    await tester.pumpAndSettle();
+    expect(seen, ['二看不到']);
+  });
+
   testWidgets('返回書架後隱藏分頁不再收字，開書再返回也不叫出鍵盤', (tester) async {
     final focus = FocusNode();
     addTearDown(focus.dispose);

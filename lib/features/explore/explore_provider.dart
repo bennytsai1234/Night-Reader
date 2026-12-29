@@ -277,6 +277,7 @@ class ExploreProvider extends ChangeNotifier {
         _sourceLoadError = null;
         _reloadFromSnapshot(sources);
         if (!_firstSources.isCompleted) _firstSources.complete();
+        _followSources();
       },
       onError: (Object error, StackTrace stackTrace) {
         AppLog.e('載入發現書源失敗', error: error, stackTrace: stackTrace);
@@ -284,8 +285,30 @@ class ExploreProvider extends ChangeNotifier {
         _sourceLoadError = '發現書源載入失敗';
         notifyListeners();
         if (!_firstSources.isCompleted) _firstSources.complete();
+        _followSources();
       },
     );
+  }
+
+  /// 發現頁現在停穩在畫面上、App 也在前景；首頁照實回報
+  /// （`MainDestination.onInView`），要不要跟著讀由 [_followSources] 決定。
+  set inView(bool value) {
+    if (_inView == value) return;
+    _inView = value;
+    _followSources();
+  }
+
+  bool _inView = false;
+
+  /// 校驗每寫一批結果，整份發現書源就重讀、重排一次。校驗中而且沒人看著時
+  /// 先不跟，看得到或校驗停下（不論怎麼停的）時接回，[_sourceSubscription]
+  /// 那時自己重讀一次最新的。第一次一定讀完：首頁等著它建好發現頁。
+  void _followSources() {
+    final subscription = _sourceSubscription;
+    if (subscription == null) return;
+    final wait = _checking && !_inView && _firstSources.isCompleted;
+    if (wait == subscription.isPaused) return;
+    wait ? subscription.pause() : subscription.resume();
   }
 
   Future<void> _loadSources() async {
@@ -318,9 +341,10 @@ class ExploreProvider extends ChangeNotifier {
         ? null
         : _cacheKeyForSource(expandedSource);
     final previousKind = kind;
-    _discoverable =
-        sources.where((source) => source.canParticipateInDiscovery).toList()
-          ..sort((a, b) => a.customOrder.compareTo(b.customOrder));
+    // 資料庫已經照手動順序排好（順序值相同的也固定），和書源管理一致。
+    _discoverable = sources
+        .where((source) => source.canParticipateInDiscovery)
+        .toList();
     final kindCounts = <BookSourceKind, int>{};
     for (final source in _discoverable) {
       final kind = source.sourceKind;
@@ -644,6 +668,7 @@ class ExploreProvider extends ChangeNotifier {
     final checking = _checkService?.isChecking ?? false;
     if (_checking == checking) return;
     _checking = checking;
+    _followSources();
     notifyListeners();
   }
 
