@@ -395,12 +395,12 @@ class BookshelfExchangeService {
       if (added) writtenSources++;
     }
     // 正文只寫存好的，而且這台那一章還沒有存好的正文時才寫：舊版匯出的檔
-    // 帶著抓失敗的紀錄，不拿它換掉這台已經下載好的。
+    // 帶著抓失敗的紀錄，不拿它換掉這台已經下載好的。只有空白的也不算正文。
     var contents = 0;
     final contentDao = _contentDao;
     if (contentDao != null) {
       for (final content in fileContents) {
-        if (!content.isReady) continue;
+        if (!content.isReady || !content.hasDisplayContent) continue;
         if (await contentDao.fillContent(
           contentKey: content.contentKey,
           origin: content.origin,

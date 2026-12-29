@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -5,7 +6,7 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:drift/drift.dart'
-    show ApplyInterceptor, QueryExecutor, QueryInterceptor;
+    show ApplyInterceptor, QueryExecutor, QueryInterceptor, TransactionExecutor;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
@@ -23,6 +24,8 @@ import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/cookie_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
+import 'package:night_reader/core/models/book/reader_chapter_content.dart';
+import 'package:night_reader/core/models/download_task.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/core/storage/book_toc_reverser.dart';
 import 'package:night_reader/features/reader/features/bookmark/reader_bookmarks.dart';
@@ -40,6 +43,7 @@ import 'package:night_reader/core/models/reading/text_ranges.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
+import 'package:night_reader/core/storage/book_storage_service.dart';
 import 'package:night_reader/core/storage/bounded_zip_archive.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/backup/restore_service.dart';
@@ -76,6 +80,34 @@ class _AfterSourceInsert extends QueryInterceptor {
   }
 }
 
+/// 正文剛還原好、下一個檔還沒開始讀時執行一次 [run]。
+class _AfterContentCommit extends QueryInterceptor {
+  Future<void> Function()? run;
+  bool _wrote = false;
+
+  @override
+  Future<int> runInsert(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) {
+    if (run != null && statement.contains('INTO "reader_chapter_contents"')) {
+      _wrote = true;
+    }
+    return executor.runInsert(statement, args);
+  }
+
+  @override
+  Future<void> commitTransaction(TransactionExecutor inner) async {
+    await super.commitTransaction(inner);
+    if (!_wrote) return;
+    _wrote = false;
+    final callback = run;
+    run = null;
+    await callback?.call();
+  }
+}
+
 /// 備份檔裡一章下載好的正文；沒給 [bookUrl] 時是 `[origin]/b`。
 Map<String, Object> _downloaded(
   String origin,
@@ -100,6 +132,7 @@ Map<String, Object> _downloaded(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final afterSourceInsert = _AfterSourceInsert();
+  final afterContentCommit = _AfterContentCommit();
   late AppDatabase db;
   late Directory tempDir;
 
@@ -108,7 +141,9 @@ void main() {
     final getIt = GetIt.instance;
     await getIt.reset();
     db = AppDatabase.forTesting(
-      NativeDatabase.memory().interceptWith(afterSourceInsert),
+      NativeDatabase.memory()
+          .interceptWith(afterSourceInsert)
+          .interceptWith(afterContentCommit),
     );
     getIt
       ..registerSingleton<AppDatabase>(db)
@@ -1921,5 +1956,175 @@ void main() {
       (await ReplaceRuleDao(db).getAll()).map((rule) => rule.id),
       isNot(contains(ruleId)),
     );
+  });
+
+  // 舊備份的檔不一定照書、正文、下載任務的順序排。
+  test('正文先還原、書還沒寫進來時開 App 的清理才跑：正文、任務與書都留著', () async {
+    final books = BookDao(db);
+    final contents = ReaderChapterContentDao(db);
+    final downloads = DownloadDao(db);
+    Future<Map<String, Object?>> restore(
+      String url, {
+      required bool sweep,
+    }) async {
+      const origin = 'https://order.example';
+      final content = _downloaded(origin, '讀得到的正文', bookUrl: url);
+      final zip = await writeZip('order-$sweep.zip', {
+        'manifest.json': jsonEncode({'schemaVersion': 24}),
+        'downloadTask.json': jsonEncode([
+          DownloadTask(
+            bookUrl: url,
+            bookName: '順序',
+            status: DownloadTask.statusPaused,
+            startChapterUrl: 'c1',
+            endChapterUrl: 'c9',
+          ).toJson(),
+        ]),
+        'readerChapterContent.json': jsonEncode([content]),
+        'bookshelf.json': jsonEncode([
+          {
+            'bookUrl': url,
+            'origin': origin,
+            'name': '順序$sweep',
+            'isInBookshelf': 1,
+          },
+        ]),
+      });
+      addTearDown(() async {
+        await contents.deleteByBook(origin, url);
+        await downloads.deleteByUrl(url);
+        await books.deleteByUrl(url);
+      });
+      Future<void>? sweeping;
+      if (sweep) {
+        // 和開 App 時一樣，讀書與清理都從還原外面開始，不能沿用
+        // 剛提交的交易或還原自己持有的清理鎖。
+        afterContentCommit.run = Zone.current.bindCallback(() async {
+          expect(await books.getByUrl(url), isNull);
+          final running = BookStorageService().discardUnshelvedBooks();
+          sweeping = running;
+          await Future.any([
+            running,
+            Future<void>.delayed(const Duration(milliseconds: 500)),
+          ]);
+        });
+      }
+      final result = await RestoreService().restoreFromZip(zip);
+      expect(result.failedFiles, isEmpty);
+      expect(afterContentCommit.run, isNull);
+      await sweeping;
+      final tasks = (await downloads.getAll()).where(
+        (task) => task.bookUrl == url,
+      );
+      return {
+        'onShelf': (await books.getByUrl(url))?.isInBookshelf,
+        'content': await contents.getContent(
+          contentKey: content['contentKey']! as String,
+        ),
+        'tasks': [
+          for (final task in tasks)
+            (task.status, task.startChapterUrl, task.endChapterUrl),
+        ],
+      };
+    }
+
+    final alone = await restore('https://order.example/1', sweep: false);
+    expect(alone, {
+      'onShelf': true,
+      'content': '讀得到的正文',
+      'tasks': [(DownloadTask.statusPaused, 'c1', 'c9')],
+    });
+    expect(await restore('https://order.example/2', sweep: true), alone);
+  });
+
+  test('清理已經在跑時，還原等它做完才開始寫；還原失敗後清理照樣能跑', () async {
+    const url = 'https://wait.example/b';
+    final zip = await writeZip('wait.zip', {
+      'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
+      'bookshelf.json': jsonEncode([
+        {'bookUrl': url, 'origin': 's', 'name': '等', 'isInBookshelf': 1},
+      ]),
+    });
+    addTearDown(() => BookDao(db).deleteByUrl(url));
+    final cleaning = Completer<void>();
+    final first = BookStorageService.withoutCleanup(() => cleaning.future);
+    final restoring = RestoreService().restoreFromZip(zip);
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(await BookDao(db).getByUrl(url), isNull);
+    cleaning.complete();
+    await first;
+    expect((await restoring).restoredAny, isTrue);
+    expect(await BookDao(db).getByUrl(url), isNotNull);
+
+    final second = Completer<void>();
+    final hold = BookStorageService.withoutCleanup(() => second.future);
+    final failing = expectLater(
+      RestoreService().restoreFromZip(zip),
+      throwsA(isA<FileSystemException>()),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    await zip.delete();
+    second.complete();
+    await hold;
+    await failing;
+    await BookStorageService().discardUnshelvedBooks().timeout(
+      const Duration(seconds: 5),
+    );
+    expect(await BookDao(db).getByUrl(url), isNotNull);
+  });
+
+  test('舊備份裡讀不了的章不蓋掉這台讀得到的，這台沒有時照樣記下失敗', () async {
+    const origin = 'https://unread.example';
+    const url = '$origin/b';
+    final contents = ReaderChapterContentDao(db);
+    await BookDao(db).upsert(
+      Book(bookUrl: url, origin: origin, name: '讀不了', isInBookshelf: true),
+    );
+    addTearDown(() async {
+      await contents.deleteByBook(origin, url);
+      await BookDao(db).deleteByUrl(url);
+    });
+    final unread = [
+      ('blank', 1, ' \n'),
+      ('failed-blank', 2, ' \n'),
+      ('pending', 0, '半章'),
+      ('failed', 2, '下載失敗'),
+    ];
+    for (final (chapter, _, _) in unread) {
+      await contents.upsertEntry(
+        ReaderChapterContentEntry.fromJson(
+          _downloaded(origin, '這台的正文', chapterUrl: chapter),
+        ),
+      );
+    }
+    final zip = await writeZip('unread.zip', {
+      'manifest.json': jsonEncode({'schemaVersion': 14}),
+      'readerChapterContent.json': jsonEncode([
+        for (final (chapter, status, text) in [
+          ...unread,
+          ('only-there', 2, '下載失敗'),
+        ])
+          {
+            ..._downloaded(origin, text, chapterUrl: chapter),
+            'status': status,
+            'failureMessage': status == 2 ? text : null,
+          },
+        _downloaded(origin, '備份的正文', chapterUrl: 'good'),
+      ]),
+    });
+
+    final result = await RestoreService().restoreFromZip(zip);
+
+    expect(result.failedFiles, isEmpty);
+    final entries = {
+      for (final entry in await contents.getEntriesByBookUrls([url]))
+        entry.chapterUrl: (entry.status, entry.content),
+    };
+    const ready = ReaderChapterContentStatus.ready;
+    expect(entries, {
+      for (final (chapter, _, _) in unread) chapter: (ready, '這台的正文'),
+      'only-there': (ReaderChapterContentStatus.failed, '下載失敗'),
+      'good': (ready, '備份的正文'),
+    });
   });
 }

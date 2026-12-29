@@ -28,10 +28,13 @@ final _book = Book(
 );
 
 /// 一個只有一集的有聲書播放器（假的播放引擎與記憶體資料庫）。
-Future<(AudiobookPlayer, AppDatabase)> _player(WidgetTester tester) async {
+Future<(AudiobookPlayer, AppDatabase)> _player(
+  WidgetTester tester, {
+  FakeAudioEngine? audio,
+}) async {
   SharedPreferences.setMockInitialValues({});
   final db = AppDatabase.forTesting(NativeDatabase.memory());
-  final engine = FakeAudioEngine();
+  final engine = audio ?? FakeAudioEngine();
   late AudiobookPlayer player;
   await tester.runAsync(() async {
     await BookSourceDao(db).upsert(
@@ -178,6 +181,52 @@ void main() {
     expect(player.book, isNull);
     expect(button, findsNothing);
 
+    await tester.pumpWidget(const SizedBox());
+    await tester.runAsync(db.close);
+  });
+
+  // 有些音檔開好才知道總長。停著時播放位置不會再回報，外圈要自己跟上。
+  testWidgets('the ring shows the progress once the length of a paused '
+      'episode is known', (tester) async {
+    final engine = FakeAudioEngine()..openDuration = null;
+    final (player, db) = await _player(tester, audio: engine);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: Scaffold(body: AudiobookMiniButton(player: player)),
+      ),
+    );
+    await tester.runAsync(() async {
+      await player.open(_book);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    });
+    await tester.pumpAndSettle();
+    engine.advance(const Duration(milliseconds: 1200));
+    await tester.runAsync(player.pause);
+    await tester.pumpAndSettle();
+    final ring = find
+        .descendant(
+          of: find.byType(AudiobookMiniButton),
+          matching: find.byWidgetPredicate(
+            (w) => w is CustomPaint && w.painter != null,
+          ),
+        )
+        .last;
+    expect(ring, paintsExactlyCountTimes(#drawArc, 1), reason: '只有底圈');
+
+    engine.reportDuration(const Duration(milliseconds: 2400));
+    await tester.pump();
+    expect(
+      ring,
+      paints
+        ..arc()
+        ..arc(sweepAngle: pi),
+    );
+
+    await tester.runAsync(() async {
+      await player.stop();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
     await tester.pumpWidget(const SizedBox());
     await tester.runAsync(db.close);
   });
