@@ -4,12 +4,10 @@ import 'package:cookie_jar/cookie_jar.dart' show DefaultCookieJar;
 
 import '../models/source/base_source.dart';
 import '../models/source/book_source.dart';
-import '../models/source/lenient_json.dart';
 import '../network/cookie_store.dart';
 import '../network/interceptors/lenient_cookie_manager.dart';
 import '../network/network_service.dart';
 import '../network/secret_text.dart';
-import '../network/source_proxy.dart';
 import '../diagnostics/app_log_service.dart';
 import '../utils/network_utils.dart';
 
@@ -35,11 +33,11 @@ Future<Set<String>> aiRepairSecretsOf(BookSource source) async {
     try {
       await work();
     } catch (error) {
-      AppLog.e('AI 修書源讀不到書源的$what: $error', error: error);
+      AppLog.e('AI 修書源讀不到書源的$what（${error.runtimeType}）');
     }
   }
 
-  addAll(_sensitiveHeaderValues(source.header));
+  addAll(source.sensitiveHeaderValues);
   await read('登入資料', () async {
     final info = await source.getLoginInfo();
     addAll([?info, ...?(await source.getLoginInfoMap())?.values]);
@@ -134,32 +132,6 @@ Iterable<String> _siteCookieValues(DefaultCookieJar jar, String site) sync* {
           yield cookieValueForRequest(saved.cookie);
         }
       }
-    }
-  }
-}
-
-/// 書源標頭（JSON 物件，寬鬆寫法也算）裡不給 AI 看的值：一般標頭以外的
-/// 每個值、Cookie 的每個值與代理的帳號密碼。動態標頭與讀不懂的整段也算。
-Iterable<String> _sensitiveHeaderValues(String? header) sync* {
-  if (header == null || header.trim().isEmpty) return;
-  final Object? decoded;
-  try {
-    decoded = decodeLenientJson(header);
-  } on FormatException {
-    yield header.trim();
-    return;
-  }
-  if (decoded is! Map) {
-    yield header.trim();
-    return;
-  }
-  for (final MapEntry(:key, :value) in decoded.entries) {
-    final name = '$key'.toLowerCase();
-    final text = value == null ? '' : '$value';
-    if (name == 'proxy') {
-      yield* SourceProxy.secretsOf(text);
-    } else if (!isPlainHeader(name)) {
-      yield* headerSecretValues(name, text);
     }
   }
 }

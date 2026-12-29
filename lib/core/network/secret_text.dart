@@ -173,6 +173,10 @@ void Function(Set<String> values)? onSecretsNoted;
 Future<T> collectSecrets<T>(Set<String> sink, Future<T> Function() body) =>
     runZoned(body, zoneValues: {_secretsKey: sink});
 
+/// 只遮這一次 [collectSecrets] 收到的值，讓同一份校驗在各處節錄前都能先遮。
+String hideCollectedSecrets(String text) =>
+    hideSecrets(text, Zone.current[_secretsKey] as Set<String>? ?? const {});
+
 final Object _secretsKey = Object();
 
 /// 主 isolate 上正在做的 AI 工作各自的清單：做的期間，每個 isolate 記下的

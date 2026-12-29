@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
@@ -12,7 +13,11 @@ import 'package:night_reader/core/ai_repair/ai_repair_session.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_apply.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_step.dart';
 import 'package:night_reader/core/ai_repair/source_probe.dart';
+import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/core/network/interceptors/lenient_cookie_manager.dart';
+import 'package:night_reader/core/network/request_log.dart';
+import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/source_check/source_check_isolate.dart';
 import 'package:night_reader/core/source_check/source_checker.dart';
 
@@ -136,6 +141,38 @@ final _submitTested = jsonEncode({
   'patch': <String, dynamic>{},
   'note': '正文在 div.txt',
 });
+
+/// 沒有開啟 Cookie 儲存，網站在同一頁又印出剛發的值。
+class _EchoCheckService extends BookSourceService {
+  _EchoCheckService(this.prefix);
+  final String prefix;
+  static const value = 'FAKECHECK-test-value';
+
+  @override
+  Future<List<SearchBook>> searchBooks(
+    BookSource source,
+    String key, {
+    int page = 1,
+    bool Function(String, String)? filter,
+    bool Function(int)? shouldBreak,
+    CancelToken? cancelToken,
+  }) async {
+    final response = Response<String>(
+      requestOptions: RequestOptions(
+        path: '${source.bookSourceUrl}/',
+        extra: LenientCookieManager.sourceExtra(false),
+      ),
+      statusCode: 200,
+      data: '$prefix$value',
+      headers: Headers.fromMap({
+        'set-cookie': ['sid=$value; Path=/'],
+      }),
+    );
+    await LenientCookieManager(CookieJar()).saveCookies(response);
+    recordResponse(response);
+    return [];
+  }
+}
 
 void main() {
   late AiRepairBackups backups;
@@ -1004,6 +1041,48 @@ void main() {
       expect(s.log.summary, isNot(contains(fresh)));
     });
   });
+
+  for (final padding in [0, 151]) {
+    test('整批沿用校驗時，回應第 ${padding + 1} 字起的短暫 Cookie 已遮掉', () async {
+      final original = _source('https://site.example');
+      final result = await SourceChecker(
+        source: BookSource.fromJson(original.toJson()),
+        config: const IsolateCheckConfig(
+          keyword: '測試',
+          timeoutSeconds: 3,
+          checkSearch: true,
+          checkDiscovery: false,
+          checkInfo: false,
+          checkCategory: false,
+          checkContent: false,
+        ),
+        service: _EchoCheckService('x' * padding),
+        networkCheck: () async => true,
+      ).run();
+      final logs = Directory.systemTemp.createTempSync('prior-check');
+      addTearDown(() => logs.deleteSync(recursive: true));
+      final s = session(
+        [original],
+        logs: logs,
+        replies: [_command('test'), _submitTested],
+        priorCheck: (result: result),
+        secrets: (_) async => padding == 0 ? {} : {_EchoCheckService.value},
+      );
+      addTearDown(s.dispose);
+      await s.start();
+      final full = await (await s.log.file())!.readAsString();
+      final texts = [
+        result.diagnostics.single,
+        asked.first.last.content,
+        s.log.summary,
+        full,
+      ];
+      expect(texts, everyElement(isNot(contains('FAKECHECK'))));
+      expect(texts, everyElement(contains(aiRepairRedacted)));
+      expect(jsonEncode(result.toMap()), isNot(contains('FAKECHECK')));
+      expect(s.log.summary, contains('沿用整批修復剛才的校驗'));
+    });
+  }
 
   test('a login header a rule writes and overwrites at once is hidden: '
       'reading it again no longer finds it', () async {
