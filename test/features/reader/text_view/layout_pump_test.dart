@@ -11,6 +11,7 @@ import 'dart:math';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/reader/text_view/pump/budget_governor.dart';
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
@@ -91,6 +92,91 @@ void main() {
       held.release();
       expect(cache.contains(key(0), epoch), isFalse);
       cache.dispose();
+    });
+
+    group('一次丟掉很多段', () {
+      BlockKey key(int block) => BlockKey(chapterIndex: 0, blockIndex: block);
+
+      // 前面的測試收掉的快取可能還在等幀，先全部放掉。
+      setUp(TestWidgetsFlutterBinding.instance.handleMemoryPressure);
+
+      (ParagraphCache, List<ui.Paragraph>) filled() {
+        final cache = ParagraphCache();
+        final paragraphs = [for (var i = 0; i < 40; i++) _paragraph('第$i段')];
+        for (final (i, paragraph) in paragraphs.indexed) {
+          cache.put(key(i), LayoutEpoch.initial, paragraph);
+        }
+        return (cache, paragraphs);
+      }
+
+      int released(List<ui.Paragraph> paragraphs) =>
+          paragraphs.where((paragraph) => paragraph.debugDisposed).length;
+
+      Future<void> frame(WidgetTester tester) {
+        tester.binding.scheduleFrame();
+        return tester.pump();
+      }
+
+      for (final (name, discard) in <(String, void Function(ParagraphCache))>[
+        ('收掉快取', (cache) => cache.dispose()),
+        ('整章作廢', (cache) => cache.invalidateChapter(0)),
+      ]) {
+        testWidgets('$name的那一幀不釋放，之後每幀放幾段直到放完', (tester) async {
+          final (cache, paragraphs) = filled();
+          discard(cache);
+          expect(released(paragraphs), 0);
+          for (var before = 0; before < paragraphs.length;) {
+            await frame(tester);
+            expect(released(paragraphs) - before, inInclusiveRange(1, 8));
+            before = released(paragraphs);
+          }
+          cache.dispose();
+        });
+      }
+
+      testWidgets('還沒放完就再開書，新的段落照常能用，新舊合起來不會更多', (tester) async {
+        final (cache, old) = filled();
+        cache.dispose();
+        final next = ParagraphCache();
+        final fresh = [for (var i = 0; i < 40; i++) _paragraph('新的第$i段')];
+        for (final (i, paragraph) in fresh.indexed) {
+          next.put(key(i), LayoutEpoch.initial, paragraph);
+          expect(old.length - released(old) + i + 1, old.length);
+        }
+        await frame(tester);
+        expect(released(fresh), 0);
+        next.dispose();
+        while (released(fresh) < fresh.length) {
+          await frame(tester);
+        }
+      });
+
+      testWidgets('系統記憶體不足就全部放完', (tester) async {
+        final (cache, paragraphs) = filled();
+        cache.dispose();
+        expect(released(paragraphs), 0);
+        tester.binding.handleMemoryPressure();
+        expect(released(paragraphs), paragraphs.length);
+      });
+
+      testWidgets('退到背景就全部放完，在背景收掉的也不留著', (tester) async {
+        addTearDown(
+          () => tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          ),
+        );
+        final (cache, paragraphs) = filled();
+        cache.dispose();
+        expect(released(paragraphs), 0);
+        tester.binding
+          ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+          ..handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        expect(released(paragraphs), paragraphs.length);
+
+        final (later, others) = filled();
+        later.dispose();
+        expect(released(others), others.length);
+      });
     });
 
     test('live consumer survives LRU eviction until its lease is released', () {
