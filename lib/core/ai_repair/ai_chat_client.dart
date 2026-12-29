@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:io' show IOException;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show listEquals;
@@ -701,6 +702,9 @@ class AiChatClient {
         decoder.close();
       } on FormatException {
         reader.malformed();
+      } on IOException {
+        // 串流也可能直接收到系統的斷線錯誤。已報上限時仍照上限收尾。
+        if (!reader.pendingServiceLimit) rethrow;
       } on DioException catch (error) {
         if (stopped == null && CancelToken.isCancel(error)) rethrow;
         // 以已收到的結尾或錯誤為準。沒有這兩種訊號才是半途斷線。
@@ -740,6 +744,7 @@ class AiChatClient {
       }
       if (!type.contains('event-stream')) reader.whole(_json(bytes));
       if (cancelToken?.cancelError case final cancelled?) throw cancelled;
+      if (reader.pendingServiceLimit) throw reader.serviceLimitError;
       if (reader.problem case final problem?) {
         throw AiServiceException(
           _withoutKey(problem.message, service.apiKey),
@@ -1226,7 +1231,7 @@ final class _Call {
 enum _StreamEnd { reading, finishReason, done }
 
 /// 讀 `text/event-stream`：每行 `data: {...}`，`[DONE]` 結束。邊讀邊數輸出
-/// 的字與重複的句子，失控時記下原因（[runaway]），呼叫的地方停掉連線。
+/// 的字與重複的句子，本機判定失控（[runaway]）就立刻停掉連線。
 /// [wire] 是 `responses` 與 Claude `messages` 時讀它們的事件（每筆資料帶
 /// `type`），否則是 `chat/completions` 的片段。
 final class _StreamReader implements Sink<String> {
@@ -1282,16 +1287,36 @@ final class _StreamReader implements Sink<String> {
   /// Claude 的用量分在開始與結束兩個事件裡，接起來。
   final Map<dynamic, dynamic> _anthropicUsage = {};
   AiRunaway? runaway;
+
+  /// 服務報上限時這輪就失敗。還沒收到結尾的串流只收尾和用量，
+  /// 等到收完、逾時或斷線才決定是否要估算。
+  bool pendingServiceLimit = false;
+
+  void _serviceLimit() {
+    if (done) {
+      runaway ??= serviceLimitError;
+    } else {
+      pendingServiceLimit = true;
+    }
+  }
+
+  AiRunaway get serviceLimitError => AiRunaway(
+    'AI 回覆碰到服務的單次輸出上限',
+    tail: tail,
+    usage: estimate,
+    estimated: estimated,
+  );
+
   String _pending = '';
   String _sentence = '';
   final Set<String> _seen = {};
   int _repeats = 0;
 
-  /// 回覆收完了：整份回應，或串流的結束。`responses` 是結束事件（完成、沒
+  /// 已知結束原因或收到結尾標記。`responses` 是結束事件（完成、沒
   /// 完成或失敗），Claude 是 `message_stop`，`chat/completions` 是結束原因
   /// （`finish_reason`）或 `[DONE]`：相容服務有的只給其中一個。
   _StreamEnd _end = _StreamEnd.reading;
-  bool get ended => _end != _StreamEnd.reading;
+  bool get ended => pendingServiceLimit || _end != _StreamEnd.reading;
   bool get done => _end == _StreamEnd.done;
 
   /// 以最後要送回的區塊核對呼叫。備援模型已放棄的工具不在這裡。
@@ -1403,6 +1428,11 @@ final class _StreamReader implements Sink<String> {
     }
     if (json is! Map) return malformed();
     readUsage(json);
+    if (wire == AiWire.messages && json['type'] == 'message_stop') {
+      _end = _StreamEnd.done;
+      return;
+    }
+    if (pendingServiceLimit) return;
     switch (wire) {
       case AiWire.chat:
         _chunk(json);
@@ -1490,12 +1520,7 @@ final class _StreamReader implements Sink<String> {
       case 'stop' || 'tool_calls' || 'function_call':
         if (!done) _end = _StreamEnd.finishReason;
       case 'length':
-        runaway ??= AiRunaway(
-          'AI 回覆碰到服務的單次輸出上限',
-          tail: tail,
-          usage: estimate,
-          estimated: estimated,
-        );
+        _serviceLimit();
       case 'content_filter':
         _reject('AI 服務擋下了這次回覆');
       default:
@@ -1700,12 +1725,7 @@ final class _StreamReader implements Sink<String> {
     }
     if (response['incomplete_details'] case {'reason': final reason}) {
       if (reason == 'max_output_tokens') {
-        runaway ??= AiRunaway(
-          'AI 回覆碰到服務的單次輸出上限',
-          tail: tail,
-          usage: estimate,
-          estimated: estimated,
-        );
+        _serviceLimit();
       } else {
         _reject('AI 回覆沒有完成（$reason）');
       }
@@ -1766,8 +1786,6 @@ final class _StreamReader implements Sink<String> {
         if (json['delta'] case final Map<dynamic, dynamic> delta) {
           _claudeStop(delta);
         }
-      case 'message_stop':
-        _end = _StreamEnd.done;
       case 'error':
         _failed(json['error'] ?? json);
     }
@@ -1847,12 +1865,7 @@ final class _StreamReader implements Sink<String> {
       case null || 'end_turn' || 'tool_use' || 'stop_sequence':
         break;
       case 'max_tokens':
-        runaway ??= AiRunaway(
-          'AI 回覆碰到服務的單次輸出上限',
-          tail: tail,
-          usage: estimate,
-          estimated: estimated,
-        );
+        _serviceLimit();
       case 'refusal':
         final category = switch (json['stop_details']) {
           {'category': final String category} => '（$category）',
