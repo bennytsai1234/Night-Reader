@@ -17,6 +17,7 @@ import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
+import 'package:night_reader/features/book_detail/widgets/book_toc_chapter_row.dart';
 import 'package:night_reader/features/reader/features/menu/reader_tap_action.dart';
 import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
@@ -195,7 +196,10 @@ void main() {
       await rest(tester);
 
       // 捲到跳過去的那一章，點它。
-      list.controller!.jumpTo((_jumpTarget - 4) * 56.0);
+      final rowExtent = tocRowExtentOf(
+        tester.element(find.byType(ReaderChaptersDrawer)),
+      );
+      list.controller!.jumpTo((_jumpTarget - 4) * rowExtent);
       await settle(tester, const Duration(milliseconds: 300));
       final target = find.text('第$_jumpTarget章 書頁之間（$_jumpTarget）');
       expect(target, findsOneWidget, reason: '$round 目錄裡找不到目標章');

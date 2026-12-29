@@ -15,6 +15,7 @@ import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/core/models/book/toc_search.dart';
 import 'package:night_reader/core/models/book/toc_volumes.dart';
+import 'package:night_reader/features/book_detail/widgets/book_toc_chapter_row.dart';
 import 'package:night_reader/features/reader/text_view/overlay/highlight_marks.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
 import 'package:night_reader/features/reader/features/reader_marks.dart';
@@ -107,10 +108,8 @@ class ReaderChaptersDrawer extends StatefulWidget {
 
 class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
     with TickerProviderStateMixin {
-  /// 列高：1 倍字級時固定 56，字級放大到放不下（GroupedRow 上下內距 20
-  /// 加一行 15×1.3 的標題）時跟著長高。捲動定位用同一個值。
-  double get _tileExtent =>
-      math.max(56.0, 20 + MediaQuery.textScalerOf(context).scale(15) * 1.3 + 2);
+  /// 列高，和書籍詳情的目錄一樣；捲動定位用同一個值。
+  double get _tileExtent => tocRowExtentOf(context);
 
   final ScrollController _scrollController = ScrollController();
   final super_list.ListController _listController = super_list.ListController();

@@ -74,7 +74,7 @@ void main() {
                 crossAxisCount: 3,
                 mainAxisExtent: BookshelfGridTile.heightFor(cellWidth, scaler),
                 crossAxisSpacing: 14,
-                mainAxisSpacing: 10,
+                mainAxisSpacing: BookshelfGridTile.rowGap,
               ),
               itemCount: 3,
               itemBuilder: (_, i) => BookshelfGridTile(

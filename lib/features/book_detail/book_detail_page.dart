@@ -800,14 +800,20 @@ class _BookDetailPageState extends State<BookDetailPage>
             tail: below != null && row + below == count - 1
                 ? _volumeMotion.tailOf(position)
                 : null,
-            child: bookTocRow(
-              ctx,
-              provider,
-              row,
-              volumeMotion: _volumeMotion,
-              onOpen: (chapter) => _openChapter(context, provider, chapter),
-              onToggleVolume: (title, position) =>
-                  _toggleVolume(title, provider, position),
+            child: ConstrainedBox(
+              // 和閱讀器的目錄同一個列高（扣掉另外畫的分隔線）。
+              constraints: BoxConstraints(
+                minHeight: tocRowExtentOf(ctx) - AppGlass.hairline,
+              ),
+              child: bookTocRow(
+                ctx,
+                provider,
+                row,
+                volumeMotion: _volumeMotion,
+                onOpen: (chapter) => _openChapter(context, provider, chapter),
+                onToggleVolume: (title, position) =>
+                    _toggleVolume(title, provider, position),
+              ),
             ),
           ),
         );

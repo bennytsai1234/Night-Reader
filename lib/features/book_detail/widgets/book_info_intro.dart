@@ -36,7 +36,6 @@ class BookSourceIssue extends StatelessWidget implements GroupedSkeletonItem {
 
   @override
   Widget build(BuildContext context) => GroupedSection(
-    topGap: AppSpacing.xl,
     children: [
       GroupedRow(
         title: message,
