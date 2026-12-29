@@ -1,0 +1,104 @@
+import 'dart:io';
+
+import 'package:cookie_jar/cookie_jar.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/network/source_cookie_jar.dart';
+
+/// 書源的 Cookie 檔：重開 App 後，登入的網站照樣是登入的。
+void main() {
+  late Directory directory;
+
+  setUp(() async {
+    directory = await Directory.systemTemp.createTemp('nr-source-cookies');
+    addTearDown(() => directory.delete(recursive: true));
+  });
+
+  /// 每開一次就像重開一次 App：記憶體是空的，只剩檔案。
+  SourceCookieJar open() => SourceCookieJar(directory.path);
+
+  Uri site(String name) => Uri.parse('https://$name.example/');
+
+  Future<Map<String, String>> cookiesOf(CookieJar jar, String name) async => {
+    for (final cookie in await jar.loadForRequest(site(name)))
+      cookie.name: cookie.value,
+  };
+
+  test('很多網站同時回 Cookie（搜尋）：重開後每個網站的都還在', () async {
+    // 原本的寫法不是每次都壞，多跑幾輪。
+    for (var round = 0; round < 40; round++) {
+      final jar = open();
+      await jar.deleteAll();
+      await jar.saveFromResponse(site('login'), [Cookie('sid', 'signed-in')]);
+      await Future.wait([
+        for (var i = 0; i < 100; i++)
+          jar.saveFromResponse(site('s$i'), [Cookie('visit', '$i')]),
+      ]);
+
+      final reopened = open();
+      expect(await cookiesOf(reopened, 'login'), {
+        'sid': 'signed-in',
+      }, reason: '第 $round 輪');
+      for (var i = 0; i < 100; i++) {
+        expect(await cookiesOf(reopened, 's$i'), {
+          'visit': '$i',
+        }, reason: '第 $round 輪');
+      }
+    }
+  });
+
+  test('重開後還沒讀過這個網站就收到它的 Cookie（轉址過去）：先前的登入留著', () async {
+    await open().saveFromResponse(site('a'), [Cookie('sid', 'signed-in')]);
+
+    await open().saveFromResponse(site('a'), [Cookie('last', '1')]);
+
+    expect(await cookiesOf(open(), 'a'), {'sid': 'signed-in', 'last': '1'});
+  });
+
+  test('重開後第一次用就同時收到好幾個回應：每個 Cookie 都存到', () async {
+    await open().saveFromResponse(site('a'), [Cookie('sid', 'signed-in')]);
+    final jar = open();
+
+    await Future.wait([
+      for (var i = 0; i < 8; i++)
+        jar.saveFromResponse(site('a'), [Cookie('c$i', '$i')]),
+      for (var i = 0; i < 8; i++)
+        jar.saveFromResponse(site('b$i'), [Cookie('visit', '$i')]),
+    ]);
+
+    final saved = {'sid': 'signed-in', for (var i = 0; i < 8; i++) 'c$i': '$i'};
+    expect(await cookiesOf(jar, 'a'), saved);
+    final reopened = open();
+    expect(await cookiesOf(reopened, 'a'), saved);
+    for (var i = 0; i < 8; i++) {
+      expect(await cookiesOf(reopened, 'b$i'), {'visit': '$i'});
+    }
+  });
+
+  test('登出緊接著重新登入：留下的是新的', () async {
+    final jar = open();
+    await jar.saveFromResponse(site('a'), [Cookie('old', '1')]);
+
+    await Future.wait([
+      jar.saveFromResponse(site('a'), [Cookie('old', '2')]),
+      jar.delete(site('a'), true),
+      jar.saveFromResponse(site('a'), [Cookie('sid', 'new')]),
+    ]);
+
+    expect(await cookiesOf(open(), 'a'), await cookiesOf(jar, 'a'));
+    expect((await cookiesOf(open(), 'a'))['sid'], 'new');
+  });
+
+  test('以前寫壞的檔：那個網站當成沒登入，請求照樣送得出去', () async {
+    await open().saveFromResponse(site('a'), [Cookie('sid', 'signed-in')]);
+    final file = directory
+        .listSync(recursive: true)
+        .whereType<File>()
+        .singleWhere((file) => file.path.endsWith('a.example'));
+    file.writeAsStringSync('${file.readAsStringSync()}"]');
+
+    final jar = open();
+    expect(await cookiesOf(jar, 'a'), isEmpty);
+    await jar.saveFromResponse(site('a'), [Cookie('sid', 'again')]);
+    expect(await cookiesOf(open(), 'a'), {'sid': 'again'});
+  });
+}
