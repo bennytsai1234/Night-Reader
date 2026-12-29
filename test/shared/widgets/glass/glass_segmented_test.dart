@@ -6,6 +6,8 @@ import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
 
+import '../../../support/haptics.dart';
+import '../../../support/lens.dart';
 import '../../../support/tap_reach.dart';
 
 void main() {
@@ -103,6 +105,66 @@ void main() {
     await tester.dragFrom(start, const Offset(100, 0));
     await tester.pumpAndSettle();
     expect(changes, isEmpty);
+  });
+
+  testWidgets('按住選取塊浮起、跟著手指走，放手滑到定位，和點過去的樣子相同', (tester) async {
+    final changes = await pump(tester);
+    Rect thumb() => lensRect(tester, find.byType(GlassSegmented<int>));
+    final track = tester.getRect(find.byType(GlassSegmented<int>));
+    final rest = thumb();
+    await tester.tap(find.text('繁轉簡'));
+    await tester.pumpAndSettle();
+    final tapped = thumb();
+    await tester.tap(find.text('不轉換'));
+    await tester.pumpAndSettle();
+    expect(thumb(), rest);
+    changes.clear();
+
+    final haptics = recordHaptics(tester);
+    final start = tester.getCenter(find.text('不轉換'));
+    final step = (tester.getCenter(find.text('繁轉簡')) - start) / 24;
+    final finger = await tester.startGesture(start);
+    await tester.pump(const Duration(milliseconds: 120));
+    var before = rest.center.dx;
+    for (var i = 1; i <= 24; i++) {
+      await finger.moveTo(
+        start + step * i.toDouble(),
+        timeStamp: Duration(milliseconds: 16 * i),
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+      final now = thumb();
+      expect(now.center.dx - before, inInclusiveRange(-1, 40));
+      expect(now.left, greaterThanOrEqualTo(track.left + 0.99));
+      expect(now.right, lessThanOrEqualTo(track.right - 0.99));
+      expect(now.height, lessThanOrEqualTo(34.01));
+      before = now.center.dx;
+    }
+    expect(thumb().height, greaterThan(rest.height + 0.5));
+    expect(changes, isEmpty, reason: '放手才算選了');
+    await finger.up(timeStamp: const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(changes, [2]);
+    expect(haptics, hasLength(1));
+    expect(thumb(), tapped);
+  });
+
+  testWidgets('系統關閉動畫時選取塊直接到位、不浮起', (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await pump(tester);
+    Rect thumb() => lensRect(tester, find.byType(GlassSegmented<int>));
+    final rest = thumb();
+    final finger = await tester.startGesture(
+      tester.getCenter(find.text('不轉換')),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(thumb(), rest);
+    await finger.up();
+    await tester.tap(find.text('簡轉繁'));
+    await tester.pump();
+    expect(thumb().center.dx, closeTo(400, 0.01));
+    expect(thumb().size, within(distance: 1e-6, from: rest.size));
   });
 
   testWidgets('選取值不在分段中時不選取任何分段，點擊仍可選取', (tester) async {

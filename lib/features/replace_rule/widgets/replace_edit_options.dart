@@ -12,7 +12,6 @@ GroupedSection replaceEditOptionsSection({
   required ValueChanged<bool> onTitleChanged,
   required ValueChanged<bool> onContentChanged,
 }) => GroupedSection(
-  margin: EdgeInsets.zero,
   children: [
     GroupedSwitchRow(
       title: '啟用規則',

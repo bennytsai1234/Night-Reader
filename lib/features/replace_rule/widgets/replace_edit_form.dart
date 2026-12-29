@@ -17,7 +17,6 @@ List<GroupedSection> replaceEditFormSections(
   final mono = _monospaceFieldStyle(context);
   return [
     GroupedSection(
-      margin: EdgeInsets.zero,
       topGap: 0,
       children: [
         GroupedTextFieldRow(controller: nameCtrl, label: '規則名稱 *'),
@@ -30,14 +29,12 @@ List<GroupedSection> replaceEditFormSections(
       ],
     ),
     GroupedSection(
-      margin: EdgeInsets.zero,
       children: [
         GroupedRow(title: '替換正則內容 *', showChevron: false),
         GroupedTextFieldRow(controller: patternCtrl, maxLines: 3, style: mono),
       ],
     ),
     GroupedSection(
-      margin: EdgeInsets.zero,
       children: [
         GroupedRow(title: '替換為內容', showChevron: false),
         GroupedTextFieldRow(

@@ -86,6 +86,7 @@ class SourceManagerMenus {
       label: '倒序排列',
       icon: Icons.swap_vert_rounded,
       checked: provider.sortDesc,
+      toggle: true,
     ),
     const GlassMenuDivider(),
     for (var i = 0; i < _sortModes.length; i++)
@@ -101,6 +102,7 @@ class SourceManagerMenus {
       label: '按域名分組',
       icon: Icons.dns_outlined,
       checked: provider.groupByDomain,
+      toggle: true,
     ),
   ];
 

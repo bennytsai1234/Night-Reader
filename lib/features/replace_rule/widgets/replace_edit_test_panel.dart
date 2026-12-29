@@ -20,7 +20,6 @@ List<GroupedSection> replaceEditTestSections(
   required String? testResult,
 }) => [
   GroupedSection(
-    margin: EdgeInsets.zero,
     children: [
       GroupedRow(title: '測試原文', showChevron: false),
       GroupedTextFieldRow(
@@ -34,7 +33,6 @@ List<GroupedSection> replaceEditTestSections(
     ],
   ),
   GroupedSection(
-    margin: EdgeInsets.zero,
     topGap: AppSpacing.lg,
     children: [
       GroupedContent(

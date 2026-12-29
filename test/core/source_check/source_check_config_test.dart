@@ -15,6 +15,19 @@ void main() {
       checkCategory: true,
       checkContent: true,
     );
+    expect(config.sourceTimeoutDuration, const Duration(seconds: 180));
+  });
+
+  test('只校驗搜尋時，也等得完改搜發現頁的書與一次逾時重試', () {
+    const config = SourceCheckConfig(
+      keyword: '我的',
+      timeoutSeconds: 20,
+      checkSearch: true,
+      checkDiscovery: false,
+      checkInfo: false,
+      checkCategory: false,
+      checkContent: false,
+    );
     expect(config.sourceTimeoutDuration, const Duration(seconds: 100));
   });
 
@@ -30,6 +43,6 @@ void main() {
       checkCategory: true,
       checkContent: true,
     );
-    expect(config.sourceTimeoutDuration, const Duration(seconds: 126));
+    expect(config.sourceTimeoutDuration, const Duration(seconds: 210));
   });
 }

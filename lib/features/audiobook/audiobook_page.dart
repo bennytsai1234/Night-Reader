@@ -1195,16 +1195,23 @@ class _ControlDock extends StatelessWidget {
           builder: (context, _) => AppBottomSheet(
             title: '倍速',
             children: [
-              NumberStepperRow(
-                label: '倍速',
-                value: player.speed,
-                min: AudiobookPlayer.minSpeed,
-                max: AudiobookPlayer.maxSpeed,
-                step: 0.25,
-                fractionDigits: 2,
-                trimZeroFraction: true,
-                unit: '倍',
-                onChanged: (value) => unawaited(player.setSpeed(value)),
+              GroupedSection(
+                children: [
+                  GroupedContent(
+                    padding: GroupedContent.stepperPadding,
+                    child: NumberStepperRow(
+                      label: '倍速',
+                      value: player.speed,
+                      min: AudiobookPlayer.minSpeed,
+                      max: AudiobookPlayer.maxSpeed,
+                      step: 0.25,
+                      fractionDigits: 2,
+                      trimZeroFraction: true,
+                      unit: '倍',
+                      onChanged: (value) => unawaited(player.setSpeed(value)),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -1219,7 +1226,7 @@ class _ControlDock extends StatelessWidget {
         context: context,
         builder: (_) => AppBottomSheet(
           title: '定時',
-          children: [SleepTimerSection(timer: player.sleepTimer)],
+          children: [SleepTimerSection.card(player.sleepTimer)],
         ),
       ),
     );

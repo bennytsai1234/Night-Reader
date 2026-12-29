@@ -7,6 +7,8 @@ import 'package:night_reader/features/reader/features/settings/reader_highlight_
 import 'package:night_reader/features/reader/features/settings/reader_settings_controller.dart';
 import 'package:night_reader/features/reader/features/tts/reader_tts_phase.dart';
 import 'package:night_reader/features/reader/features/tts/reader_tts_sheet.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/number_stepper_row.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -220,5 +222,52 @@ void main() {
     await tester.tapAt(gray.centerRight + const Offset(6.9, 0));
     await tester.pump();
     expect(settings.highlightColor, ReaderHighlightColor.gray);
+  });
+
+  testWidgets('每張卡的內容左右和卡片內距切齊，定時卡上下留白一樣', (tester) async {
+    final tts = _FakeTts(ReaderTtsPhase.idle);
+    addTearDown(tts.dispose);
+    await pumpPanel(tester, tts);
+
+    Rect cardOf(Finder inside) => tester.getRect(
+      find
+          .descendant(
+            of: find.ancestor(
+              of: inside,
+              matching: find.byType(GroupedSection),
+            ),
+            matching: find.byType(ClipRRect),
+          )
+          .first,
+    );
+    const inset = AppGrouped.rowPadding;
+
+    final tracks = find.byWidgetPredicate((w) => w is GlassSegmented);
+    final presets = tester.getRect(tracks.first);
+    final custom = tester.getRect(tracks.last);
+    final timer = cardOf(tracks.first);
+    expect(presets.left - timer.left, inset);
+    expect(timer.right - presets.right, inset);
+    expect(custom.left - timer.left, inset);
+    expect(timer.bottom - custom.bottom, presets.top - timer.top);
+
+    final slider = find.byType(Slider);
+    final highlight = cardOf(slider);
+    expect(tester.getRect(find.text('深淺')).left - highlight.left, inset);
+    expect(highlight.right - tester.getRect(slider).right, inset);
+    // 軌道從 Slider 的內距畫起；右邊沒有內距，右端就在內容右緣。
+    expect(tester.widget<Slider>(slider).padding!.horizontal, AppSpacing.xl);
+    expect(
+      tester.widget<Slider>(slider).padding!.resolve(TextDirection.ltr).left,
+      AppSpacing.xl,
+    );
+    expect(
+      highlight.right - tester.getRect(find.bySemanticsLabel('灰')).right,
+      inset,
+    );
+    expect(
+      tester.getRect(find.bySemanticsLabel('跟隨主題')).left - highlight.left,
+      inset,
+    );
   });
 }

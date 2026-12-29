@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/network/secret_text.dart';
 import 'package:night_reader/core/network/source_cookie_jar.dart';
 
 /// 書源的 Cookie 檔：重開 App 後，登入的網站照樣是登入的。
@@ -121,4 +122,75 @@ void main() {
     await jar.saveFromResponse(site('a'), [Cookie('sid', 'again')]);
     expect(await cookiesOf(open(), 'a'), {'sid': 'again'});
   });
+
+  test('重開後從檔案讀回來的 Cookie，一條一條看得到（遮登入資料、比對登入都這樣讀）', () async {
+    await open().saveFromResponse(site('a'), [Cookie('sid', 'signed-in')]);
+
+    final jar = open();
+    await jar.loadForRequest(site('a'));
+
+    expect(
+      [
+        for (final byName in jar.hostCookies['a.example']!.values)
+          for (final saved in byName.values) saved.cookie.value,
+      ],
+      ['signed-in'],
+    );
+  });
+
+  test('AI 工作時連到一個網站：同網站其他子網域存著的也記進要遮的', () async {
+    for (final (host, value) in [
+      ('m.a.example', 'mobile-login'),
+      ('www.a.example', 'desktop-login'),
+      ('b.example', 'other-login'),
+    ]) {
+      await open().saveFromResponse(Uri.parse('https://$host/'), [
+        Cookie('sid', value),
+      ]);
+    }
+    final noted = <String>{};
+    final jar = open();
+    await jar.loadForRequest(Uri.parse('https://b.example/'));
+    final stop = watchSecrets(noted);
+    addTearDown(stop);
+
+    await jar.loadForRequest(Uri.parse('https://m.a.example/page'));
+
+    expect(noted, {'mobile-login', 'desktop-login'});
+  });
+
+  test('讀進整個網站：還沒用過的子網域也讀進來，別的網站不動', () async {
+    Future<void> save(String host) => open().saveFromResponse(
+      Uri.parse('https://$host/'),
+      [Cookie('sid', 'signed-in')],
+    );
+    await save('a.example');
+    await save('m.a.example');
+    await save('ba.example');
+
+    final jar = open();
+    await jar.loadSites({'a.example'});
+
+    expect(jar.hostCookies.keys, unorderedEquals(['a.example', 'm.a.example']));
+  });
+
+  test('一個子網域的檔一時讀不到：其他的照樣讀進來，錯誤交給呼叫端', () async {
+    for (final host in ['bad.a.example', 'm.a.example']) {
+      await open().saveFromResponse(Uri.parse('https://$host/'), [
+        Cookie('sid', 'signed-in'),
+      ]);
+    }
+    final file = directory
+        .listSync(recursive: true)
+        .whereType<File>()
+        .singleWhere((file) => file.path.endsWith('bad.a.example'));
+    await Process.run('chmod', ['000', file.path]);
+    final jar = open();
+
+    await expectLater(
+      jar.loadSites({'a.example'}),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(jar.hostCookies.keys, ['m.a.example']);
+  }, skip: Platform.isWindows ? 'Windows 沒有 chmod' : false);
 }

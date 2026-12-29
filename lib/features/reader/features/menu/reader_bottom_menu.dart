@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
@@ -7,6 +9,7 @@ import 'package:night_reader/features/reader/text_view/core/progress_snapshot.da
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/sleep_timer_section.dart';
 
 import 'reader_menu_entrance.dart';
@@ -98,6 +101,15 @@ class ReaderBottomMenu extends StatelessWidget {
   /// 膠囊內容離上緣的距離。
   static const double _panelTopPadding = AppSpacing.md;
 
+  /// 膠囊的內距：上緣到拖動條圓鈕、圖示標籤到下緣看起來一樣寬。漫畫閱讀器
+  /// 的下方選單也用它。
+  static const EdgeInsets panelPadding = EdgeInsets.fromLTRB(
+    AppSpacing.sm,
+    _panelTopPadding,
+    AppSpacing.sm,
+    AppSpacing.md,
+  );
+
   /// 拖動條圓鈕的半徑（直徑 26）。
   static const double _thumbRadius = 13;
 
@@ -177,18 +189,13 @@ class ReaderBottomMenu extends StatelessWidget {
                 child: Stack(
                   children: [
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(
-                        AppSpacing.sm,
-                        _panelTopPadding,
-                        AppSpacing.sm,
-                        AppSpacing.sm,
-                      ),
+                      padding: panelPadding,
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           _buildChapterSlider(context, menuStyle),
                           const SizedBox(height: AppSpacing.xs),
-                          _buildMainActions(menuStyle),
+                          _buildMainActions(context, menuStyle),
                         ],
                       ),
                     ),
@@ -382,7 +389,7 @@ class ReaderBottomMenu extends StatelessWidget {
         ),
         // 字級沿用 TextButton 預設的 labelLarge（主題裡就是 uiSm），自己帶
         // textStyle 會蓋掉主題的字族。
-        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+        padding: _jumpPadding,
         minimumSize: const Size(AppGlass.buttonSize, AppGlass.buttonSize),
         shape: const StadiumBorder(),
       ),
@@ -434,34 +441,69 @@ class ReaderBottomMenu extends StatelessWidget {
   }
 
   /// 膠囊內的主功能：圖示加小字標籤，按下微縮而不鋪水波紋。
-  Widget _buildMainActions(ReaderMenuStyle menuStyle) {
-    return Row(
-      children: [
-        _menuIcon(
-          Icons.format_list_bulleted_rounded,
-          '目錄',
-          onOpenDrawer,
-          menuStyle,
-        ),
-        _menuIcon(Icons.record_voice_over_outlined, '朗讀', onTts, menuStyle),
-        _menuIcon(Icons.format_paint_outlined, '排版', onInterface, menuStyle),
-        _menuIcon(Icons.tune_rounded, '進階', onAdvanced, menuStyle),
-      ],
+  ///
+  /// 頭尾兩個對齊拖動條兩側「上一章」「下一章」的中線，中間兩個等距；可點
+  /// 的範圍各到相鄰兩個的正中間，沒有點不到的空隙。
+  Widget _buildMainActions(BuildContext context, ReaderMenuStyle menuStyle) {
+    final actions = [
+      (Icons.format_list_bulleted_rounded, '目錄', onOpenDrawer),
+      (Icons.record_voice_over_outlined, '朗讀', onTts),
+      (Icons.format_paint_outlined, '排版', onInterface),
+      (Icons.tune_rounded, '進階', onAdvanced),
+    ];
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // 字放大到按鈕比四等份還寬時照四等份排。
+        final width = math.min(
+          _jumpButtonWidthOf(context),
+          constraints.maxWidth / actions.length,
+        );
+        final gap =
+            (constraints.maxWidth - width * actions.length) /
+            (actions.length - 1);
+        return Row(
+          children: [
+            for (final (i, (icon, label, onTap)) in actions.indexed)
+              Expanded(
+                // 兩端只有一側有鄰居，各少半個間隔。
+                flex: _isEnd(i, actions.length)
+                    ? ((width + gap / 2) * 100).round()
+                    : ((width + gap) * 100).round(),
+                child: ReaderMenuIcon(
+                  icon: icon,
+                  label: label,
+                  onTap: onTap,
+                  menuStyle: menuStyle,
+                  inset: EdgeInsets.only(
+                    left: i == 0 ? 0 : gap / 2,
+                    right: i == actions.length - 1 ? 0 : gap / 2,
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 
-  Widget _menuIcon(
-    IconData icon,
-    String label,
-    VoidCallback onTap,
-    ReaderMenuStyle menuStyle,
-  ) => Expanded(
-    child: ReaderMenuIcon(
-      icon: icon,
-      label: label,
-      onTap: onTap,
-      menuStyle: menuStyle,
-    ),
+  static bool _isEnd(int index, int count) => index == 0 || index == count - 1;
+
+  /// 「上一章」「下一章」按鈕的內距；字級沿用 [TextButton] 預設的 labelLarge。
+  static const EdgeInsets _jumpPadding = EdgeInsets.symmetric(
+    horizontal: AppSpacing.md,
+  );
+
+  /// 「上一章」「下一章」按鈕的寬度（兩顆字數一樣）。
+  static double _jumpButtonWidthOf(BuildContext context) => math.max(
+    AppGlass.buttonSize,
+    GroupedItemShape.textSize(
+          context,
+          context.ui('上一章'),
+          style: Theme.of(context).textTheme.labelLarge!,
+          maxWidth: double.infinity,
+          maxLines: 1,
+        ).width +
+        _jumpPadding.horizontal,
   );
 }
 
@@ -473,12 +515,16 @@ class ReaderMenuIcon extends StatelessWidget {
     required this.label,
     required this.onTap,
     required this.menuStyle,
+    this.inset = EdgeInsets.zero,
   });
 
   final IconData icon;
   final String label;
   final VoidCallback onTap;
   final ReaderMenuStyle menuStyle;
+
+  /// 圖示與標籤在可點範圍裡讓開多少。
+  final EdgeInsets inset;
 
   @override
   Widget build(BuildContext context) {
@@ -491,7 +537,7 @@ class ReaderMenuIcon extends StatelessWidget {
       child: PressScale(
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+          padding: inset + const EdgeInsets.symmetric(vertical: AppSpacing.sm),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [

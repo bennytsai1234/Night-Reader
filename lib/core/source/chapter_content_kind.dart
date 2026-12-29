@@ -1,12 +1,32 @@
+import '../constant/app_pattern.dart';
 import '../models/book/book.dart';
 import '../models/source/book_source.dart';
 import '../utils/illustration_markers.dart';
 
-/// 這章正文對 [kind] 這類書算不算抓到了：小說要讀得到字，漫畫要有圖，有聲
-/// 要有網址。書源校驗與換源都照它。
+/// 漫畫正文裡依序的圖片網址：`<img src>`，以及整行只有一個網址的行（有些
+/// 漫畫源的正文規則直接回傳一串網址，不一定有副檔名）。漫畫閱讀器、下載與
+/// 書源校驗都照它，看得到圖的章不會被校驗判成沒有圖。
+List<String> comicImageUrls(String content) {
+  final urls = <String>[];
+  for (final line in content.split('\n')) {
+    final tags = IllustrationMarkers.sourcesOf(line);
+    if (tags.isNotEmpty) {
+      urls.addAll(tags);
+      continue;
+    }
+    final bare = line.replaceAll(AppPattern.imgPattern, '').trim();
+    if (_bareUrl.hasMatch(bare)) urls.add(bare);
+  }
+  return urls;
+}
+
+final RegExp _bareUrl = RegExp(r'^https?://\S+$');
+
+/// 這章正文對 [kind] 這類書算不算抓到了：小說要讀得到字，漫畫要有圖
+/// （[comicImageUrls]），有聲要有網址。書源校驗與換源都照它。
 bool chapterContentUsable(BookSourceKind kind, String content) =>
     switch (kind) {
-      BookSourceKind.comic => ChapterContentShape.of(content).images > 0,
+      BookSourceKind.comic => comicImageUrls(content).isNotEmpty,
       BookSourceKind.audio => ChapterContentShape.of(content).urls > 0,
       _ => chapterTextReadable(content),
     };

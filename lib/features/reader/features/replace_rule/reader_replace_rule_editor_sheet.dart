@@ -342,7 +342,6 @@ class _ReaderReplaceRuleEditorSheetState
           replacementCtrl: _replacementCtrl,
         ),
         GroupedSection(
-          margin: EdgeInsets.zero,
           children: [
             GroupedTextFieldRow(
               controller: _scopeCtrl,
@@ -377,7 +376,6 @@ class _ReaderReplaceRuleEditorSheetState
         // 頁首右邊只放「儲存」，複製、貼上放最下面（同書源編輯頁的
         // 「除錯書源」）。
         GroupedSection(
-          margin: EdgeInsets.zero,
           children: [
             GroupedRow(
               title: '複製規則',

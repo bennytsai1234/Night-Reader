@@ -15,6 +15,7 @@ import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/core/models/book/toc_search.dart';
 import 'package:night_reader/core/models/book/toc_volumes.dart';
+import 'package:night_reader/features/book_detail/widgets/book_toc_chapter_row.dart';
 import 'package:night_reader/features/reader/text_view/overlay/highlight_marks.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
 import 'package:night_reader/features/reader/features/reader_marks.dart';
@@ -119,10 +120,8 @@ class ReaderChaptersDrawer extends StatefulWidget {
 
 class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
     with TickerProviderStateMixin {
-  /// 列高：1 倍字級時固定 56，字級放大到放不下（GroupedRow 上下內距 20
-  /// 加一行 15×1.3 的標題）時跟著長高。捲動定位用同一個值。
-  double get _tileExtent =>
-      math.max(56.0, 20 + MediaQuery.textScalerOf(context).scale(15) * 1.3 + 2);
+  /// 列高，和書籍詳情的目錄一樣；捲動定位用同一個值。
+  double get _tileExtent => tocRowExtentOf(context);
 
   final ScrollController _scrollController = ScrollController();
   final super_list.ListController _listController = super_list.ListController();
@@ -401,7 +400,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
 
   /// Telegram 式平面列：固定高度（捲動定位依賴 [_tileExtent]），
   /// 目前章節以主色加粗並在右側打勾，付費還沒買的章節右側鎖頭，列間以
-  /// 髮絲線分隔。分卷是粗體的一列，點了收起或展開；卷內的章往右縮一個字。
+  /// 髮絲線分隔。分卷是粗體的一列，點了收起或展開；卷內的章名和卷名同一條左緣。
   Widget _buildChapterTile(BuildContext context, int row) {
     final scheme = Theme.of(context).colorScheme;
     final index = _rows[row];
@@ -430,24 +429,15 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
           : null;
       tile = GroupedRow(
         title: chapterTitle,
-        titleWidget: Padding(
-          padding: EdgeInsets.only(
-            left: _query.isEmpty && _volumes.volumeOf(index) >= 0
-                ? tocChapterIndent
-                : 0,
-          ),
-          child: DragOverflowText(
-            child: UiText(
-              chapterTitle,
-              translate: false,
-              maxLines: 1,
-              style: AppTextStyles.bodyBase.copyWith(
-                height: 1.3,
-                color: isCurrentChapter ? scheme.primary : scheme.onSurface,
-                fontWeight: isCurrentChapter
-                    ? FontWeight.w600
-                    : FontWeight.w400,
-              ),
+        titleWidget: DragOverflowText(
+          child: UiText(
+            chapterTitle,
+            translate: false,
+            maxLines: 1,
+            style: AppTextStyles.bodyBase.copyWith(
+              height: 1.3,
+              color: isCurrentChapter ? scheme.primary : scheme.onSurface,
+              fontWeight: isCurrentChapter ? FontWeight.w600 : FontWeight.w400,
             ),
           ),
         ),
