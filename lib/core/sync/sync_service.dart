@@ -318,6 +318,9 @@ class SyncService {
   /// 同一本書還有一筆沒放掉就算開著。
   final Set<OpenBookHold> _openBooks = {};
 
+  /// 登記過幾次開書：看得出一輪同步的途中有沒有書被打開過。
+  int _opened = 0;
+
   /// 退到背景時自己存好進度再送的閱讀器與播放器（[uploadsOnHide]）。
   final Set<Object> _hideUploaders = {};
 
@@ -352,11 +355,13 @@ class SyncService {
     };
   }
 
-  ProgressSync get _progress => ProgressSync(
+  /// 閱讀進度這一種：日常同步與全面同步用的同一份設定。
+  ProgressSync get progress => ProgressSync(
     bookDao: _bookDao ?? getIt<BookDao>(),
     chapterDao: _chapterDao ?? getIt<ChapterDao>(),
     isOpen: isBookOpen,
     run: _runner,
+    repeatedTitles: _repeatedTitles,
   );
 
   /// 「同步本地書」用的，綁著目前設定的同步空間；沒設定時是 null。取同步
@@ -388,11 +393,11 @@ class SyncService {
   /// 找得到書源；書先加進書架，進度才套用得上，所以書架之後再同步一次進度
   /// （只在中間有套用改動時，[_syncOnce]）。
   static List<SyncKind> _defaultKinds(SyncService service) => [
-    service._progress,
+    service.progress,
     SourceSync(),
     ReplaceRuleSync(),
     BookshelfSync(isOpen: service.isBookOpen),
-    service._progress,
+    service.progress,
     ShelfGroupSync(isOpen: service.isBookOpen),
     BookmarkSync(),
     HighlightSync(),
@@ -462,7 +467,7 @@ class SyncService {
     final owner = (await _bases.readJson(_ownerFile))['space'];
     if (owner == identity) return false;
     _generation++;
-    _settled.clear();
+    _forgetSettled();
     await _bases.clear();
     await _bases.writeJson(_ownerFile, {'space': identity});
     await _settings.forgetLastSync();
@@ -540,7 +545,7 @@ class SyncService {
     final wasGoogle = await _lock.synchronized(() async {
       final wasGoogle = await _settings.space() == SyncSpace.googleDrive;
       _generation++;
-      _settled.clear();
+      _forgetSettled();
       await _settings.disable();
       await _bases.clear();
       _cachedStore = null;
@@ -563,6 +568,7 @@ class SyncService {
   OpenBookHold openBook(Book book) {
     final hold = OpenBookHold(ProgressSync.keyOf(book), _openBooks.remove);
     _openBooks.add(hold);
+    _opened++;
     return hold;
   }
 
@@ -720,36 +726,62 @@ class SyncService {
 
   final List<StreamSubscription<void>> _edits = [];
 
-  /// 這台改了幾次，鍵是 [SyncKind.name]；只數書源、替換規則、書籤與標註
-  /// （[_watchEdits]）。
+  /// 這台改了幾次，鍵是 [SyncKind.name]；只數閱讀進度、書源、替換規則、
+  /// 書籤與標註（[_watchEdits]）。
   final Map<String, int> _localEdits = {};
 
   /// 上次同步時兩邊都沒變的種類：當時雲端檔的版本與這台改了幾次。之後兩邊
   /// 都還一樣，就不讀出整份來比（書源可能有幾百個），只問一次雲端檔的版本。
   final Map<String, ({String version, int edits})> _settled = {};
 
-  /// 數書源、替換規則、書籤與標註改了幾次，給 [_settled] 判斷這台有沒有
-  /// 改過；改了不自動同步，等下次全面同步。同步自己套用雲端的改動也算，
-  /// 下次全面同步會整份比一次。
+  /// 上次同步進度後兩邊都不用再改：當時雲端那份的內容與這台改了幾次。之後
+  /// 兩邊都還一樣就不必再比；比一次要讀出整個書架。切換 App 就會同步一次，
+  /// 多半什麼都沒變。直接比內容，不靠版本。
+  ({String content, int edits})? _settledProgress;
+
+  /// 上次解開的雲端進度。內容一樣就不再解一次。
+  ({String content, Map<String, SyncRecord> records})? _decodedProgress;
+
+  void _forgetSettled() {
+    _settled.clear();
+    _settledProgress = null;
+  }
+
+  /// 開始聽資料庫的變動（[_watchEdits]）才有；沒聽就每次都問。
+  RepeatedTitles? _repeatedTitles;
+
+  /// 數閱讀進度（書與目錄）、書源、替換規則、書籤與標註改了幾次，給
+  /// [_settled]、[_settledProgress] 判斷這台有沒有改過；改了不自動同步。
+  /// 同步自己套用雲端的改動也算，下次會整份比一次。
   void _watchEdits() {
     if (_edits.isNotEmpty) return;
     final db =
         _database ??
         (getIt.isRegistered<AppDatabase>() ? getIt<AppDatabase>() : null);
     if (db == null) return;
-    for (final (table, kind) in <(TableInfo, String)>[
-      (db.bookSources, SourceSync.kind),
-      (db.replaceRules, ReplaceRuleSync.kind),
-      (db.bookmarks, BookmarkSync.kind),
-      (db.highlights, HighlightSync.kind),
+    for (final (tables, kind) in <(List<TableInfo>, String)>[
+      ([db.books, db.chapters], ProgressSync.kind),
+      ([db.bookSources], SourceSync.kind),
+      ([db.replaceRules], ReplaceRuleSync.kind),
+      ([db.bookmarks], BookmarkSync.kind),
+      ([db.highlights], HighlightSync.kind),
     ]) {
       _localEdits[kind] = 0;
       _edits.add(
         db
-            .tableUpdates(TableUpdateQuery.onTable(table))
+            .tableUpdates(TableUpdateQuery.onAllTables(tables))
             .listen((_) => _localEdits.update(kind, (count) => count + 1)),
       );
     }
+    final repeated = _repeatedTitles = RepeatedTitles();
+    _edits.add(
+      db.tableUpdates().listen(
+        (updates) => repeated.databaseChanged(
+          updates,
+          chapters: db.chapters.actualTableName,
+        ),
+      ),
+    );
   }
 
   /// 同步一輪：[run] 這一輪是全面同步時全部種類，否則只有閱讀進度。傳回
@@ -893,15 +925,29 @@ class SyncService {
       }
     }
     _settled.remove(kind.name);
+    final isProgress = kind is ProgressSync;
+    final opened = _opened;
+    final noneOpen = _openBooks.isEmpty;
     final fingerprint = kind.fingerprint;
     for (var attempt = 1; ; attempt++) {
       // 讀寫同步空間、讀這台的資料、套用在主執行緒；解 JSON、算指紋、比對
       // 與編碼在背景 isolate（ADR 0046）。
       final file = await store.read(kind.fileName);
+      if (isProgress) {
+        if (_settledProgress case final last?
+            when last.content == file?.content &&
+                last.edits == _localEdits[kind.name]) {
+          return false;
+        }
+        _settledProgress = null;
+      }
       final remote = file == null
           ? <String, SyncRecord>{}
+          : isProgress
+          ? await _decodeProgress(file.content)
           : await decodeSyncFileOn(_runner, file.content, kind.prune);
       final base = await _bases.read(kind.name);
+      final lastBase = Map.of(base);
       final now = _clock().millisecondsSinceEpoch;
       SyncMergeInput inputFor(Map<String, SyncRecord> local) => SyncMergeInput(
         remote: remote,
@@ -974,13 +1020,43 @@ class SyncService {
           );
         }
       }
-      await _bases.write(kind.name, nextBase);
+      // 沒變就不寫：日常同步多半什麼都沒變，不必每次都重寫、等它落到磁碟。
+      if (!mapEquals(lastBase, nextBase)) {
+        await _bases.write(kind.name, nextBase);
+      }
+      if (isProgress) {
+        // 還有開著的書等著接雲端的進度時不能算：關掉之後要再比一次。雲端有、
+        // 這台書架上沒有的不影響，加進書架就算這台改過。
+        final waitsForOpenBook =
+            (!noneOpen || opened != _opened) &&
+            plan.incoming.values.any((incoming) => incoming.mine != null);
+        if ((plan.upload ?? file?.content, edits)
+            case (final content?, final edits?)
+            when !appliedAny && !waitsForOpenBook) {
+          _settledProgress = (content: content, edits: edits);
+        }
+        return appliedAny;
+      }
       if ((file?.version, edits) case (final version?, final edits?)
           when !changesRemote && toApply.isEmpty) {
         _settled[kind.name] = (version: version, edits: edits);
       }
       return appliedAny;
     }
+  }
+
+  /// 解開雲端的進度檔（[ProgressSync]）；和上次的內容一樣就用上次解開的。
+  Future<Map<String, SyncRecord>> _decodeProgress(String content) async {
+    if (_decodedProgress case final last? when last.content == content) {
+      return last.records;
+    }
+    final records = await decodeSyncFileOn(
+      _runner,
+      content,
+      keepEverySyncRecord,
+    );
+    _decodedProgress = (content: content, records: records);
+    return records;
   }
 
   static String? _printOf(SyncFingerprint fingerprint, SyncRecord? record) =>
@@ -1002,9 +1078,9 @@ class SyncService {
       final book = await bookDao.getByUrl(bookUrl);
       if (book == null) return null;
       final key = ProgressSync.keyOf(book);
-      final file = await store.read(_progress.fileName);
+      final file = await store.read(progress.fileName);
       if (file == null) return null;
-      final theirs = SyncDocument.decode(file.content).records[key];
+      final theirs = (await _decodeProgress(file.content))[key];
       // 上次同步的紀錄是另一個同步空間的：當成從沒同步過，由下次同步作廢
       // 它（[_claimBases]）。
       final owned =
@@ -1061,8 +1137,8 @@ class SyncService {
           if (current == null) return null;
           // 點書當下就抓的，到開書時這台可能已經被背景那輪推到更後面：
           // 寫入前照這台現在的位置再比一次，不在後面就不蓋。
-          if (!await _progress.isAheadOn(current, theirs)) return null;
-          return _progress.applyTo(current, theirs);
+          if (!await progress.isAheadOn(current, theirs)) return null;
+          return progress.applyTo(current, theirs);
         },
       );
     } catch (error, stackTrace) {

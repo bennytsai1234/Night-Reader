@@ -30,6 +30,16 @@ class _FakeWebDav implements HttpClientAdapter {
   /// 每次 PUT 帶的 Content-Length。
   final List<Object?> putLengths = [];
 
+  /// 壓縮過的回應在 ETag 後面加 `-gzip`（Apache 的 mod_deflate），寫入時只認
+  /// 沒加的那個。
+  bool gzipEtags = false;
+
+  /// PUT 的回應帶不帶新的 ETag。
+  bool etagOnPut = false;
+
+  /// GET 送出的內容有幾個位元組。
+  int sentBytes = 0;
+
   /// 每次請求帶的 receiveTimeout。
   final List<Duration?> receiveTimeouts = [];
 
@@ -60,11 +70,15 @@ class _FakeWebDav implements HttpClientAdapter {
       case 'GET' || 'HEAD':
         final file = files[path];
         if (file == null) return _status(404);
+        final known = '${options.headers['If-None-Match'] ?? ''}'.split(', ');
+        if (known.contains('"${file.$2}"')) return _status(304);
+        final gzipped = gzipEtags && options.method == 'GET';
+        if (options.method == 'GET') sentBytes += file.$1.length;
         return ResponseBody.fromBytes(
           options.method == 'HEAD' ? Uint8List(0) : file.$1,
           200,
           headers: {
-            'etag': ['"${file.$2}"'],
+            'etag': [gzipped ? '"${file.$2}-gzip"' : '"${file.$2}"'],
             if (declaredLengths[path] case final length?)
               'content-length': ['$length'],
           },
@@ -89,8 +103,15 @@ class _FakeWebDav implements HttpClientAdapter {
         await for (final chunk in requestStream!) {
           body.addAll(chunk);
         }
-        files[path] = (Uint8List.fromList(body), (current?.$2 ?? 0) + 1);
-        return _status(current == null ? 201 : 204);
+        final version = (current?.$2 ?? 0) + 1;
+        files[path] = (Uint8List.fromList(body), version);
+        return ResponseBody.fromBytes(
+          Uint8List(0),
+          current == null ? 201 : 204,
+          headers: {
+            if (etagOnPut) 'etag': ['"$version"'],
+          },
+        );
       case 'DELETE':
         return _status(files.remove(path) == null ? 404 : 204);
     }
@@ -220,6 +241,66 @@ void main() {
       expect(file.version, '"1"');
     },
   );
+
+  // Apache 壓縮回應時改了 ETag，寫入時只認原本的。
+  test('伺服器壓縮回應時改了版本的寫法：讀到之後照樣一次就寫得進去', () async {
+    server.gzipEtags = true;
+    await store().check();
+    await store().write('progress.json', '{"a":1}', ifAbsent: true);
+
+    final file = await store().read('progress.json');
+    await store().write('progress.json', '{"a":2}', ifVersion: file!.version);
+
+    // 別台搶先寫的照樣擋得下來。
+    await expectLater(
+      store().write('progress.json', '{"a":3}', ifVersion: file.version),
+      throwsA(isA<SyncConflict>()),
+    );
+    expect((await store().read('progress.json'))!.content, '{"a":2}');
+  });
+
+  for (final (etagOnPut, gzipEtags) in [
+    (false, false),
+    (true, false),
+    (true, true),
+  ]) {
+    test('閱讀進度沒變就不再下載；別台改過的照樣拿到新的'
+        '（寫入回版本 $etagOnPut、壓縮 $gzipEtags）', () async {
+      server
+        ..etagOnPut = etagOnPut
+        ..gzipEtags = gzipEtags;
+      final mine = store();
+      final other = store();
+      await mine.check();
+      await mine.write('progress.json', '{"a":1}', ifAbsent: true);
+      expect((await mine.read('progress.json'))!.content, '{"a":1}');
+      expect(server.sentBytes, etagOnPut ? 0 : 7);
+      server.sentBytes = 0;
+      expect((await mine.read('progress.json'))!.content, '{"a":1}');
+      expect(server.sentBytes, 0);
+
+      final seen = await other.read('progress.json');
+      await other.write('progress.json', '{"a":2}', ifVersion: seen!.version);
+      final changed = await mine.read('progress.json');
+      expect(changed!.content, '{"a":2}');
+      expect(changed.version, isNot(seen.version));
+
+      // 用手上那份的版本寫，被別台搶先時照樣看得出來、重讀拿到別台的。
+      await other.write('progress.json', '{"a":3}');
+      await expectLater(
+        mine.write('progress.json', '{"a":4}', ifVersion: changed.version),
+        throwsA(isA<SyncConflict>()),
+      );
+      expect((await mine.read('progress.json'))!.content, '{"a":3}');
+
+      // 其他種類的檔可能很大，不留在記憶體。
+      await mine.write('sources.json', '{}');
+      server.sentBytes = 0;
+      await mine.read('sources.json');
+      await mine.read('sources.json');
+      expect(server.sentBytes, 4);
+    });
+  }
 
   test(
     'a file over the data limit fails only this file, without reading it',

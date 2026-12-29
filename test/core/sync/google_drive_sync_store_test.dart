@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' show md5;
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/sync/google_drive_auth.dart';
@@ -48,6 +49,9 @@ class _FakeDrive implements HttpClientAdapter {
   (int, Map<String, Object?>)? failure;
   int failureResponsesRemaining = -1;
   int downloadAttempts = 0;
+
+  /// 列檔時回報內容的 MD5。
+  bool reportsMd5 = false;
 
   /// 列檔時先回一頁空的、附上下一頁（雲端硬碟會這樣回）。
   bool emptyFirstPage = false;
@@ -150,6 +154,10 @@ class _FakeDrive implements HttpClientAdapter {
                 'id': entry.key,
                 'version': '${entry.value.version}',
                 'size': ?sizes[entry.key],
+                if (reportsMd5)
+                  'md5Checksum': md5
+                      .convert(utf8.encode(entry.value.content))
+                      .toString(),
               },
         ],
       });
@@ -315,6 +323,33 @@ void main() {
     File(target).deleteSync();
     return bytes;
   }
+
+  test('閱讀進度沒變就不再下載；別台改過的照樣拿到新的', () async {
+    drive.reportsMd5 = true;
+    final mine = store();
+    final other = store();
+    await mine.write('progress.json', '{"中文":1}', ifAbsent: true);
+    expect((await mine.read('progress.json'))!.content, '{"中文":1}');
+    expect(drive.downloadAttempts, 0, reason: '剛寫上去的那份還在手上');
+
+    final seen = await other.read('progress.json');
+    expect((await other.read('progress.json'))!.version, seen!.version);
+    expect(drive.downloadAttempts, 1);
+
+    await other.write('progress.json', '{"中文":2}', ifVersion: seen.version);
+    final changed = await mine.read('progress.json');
+    expect(changed!.content, '{"中文":2}');
+    expect(drive.downloadAttempts, 2);
+    await mine.write('progress.json', '{"中文":3}', ifVersion: changed.version);
+    expect((await other.read('progress.json'))!.content, '{"中文":3}');
+
+    // 其他種類的檔可能很大，不留在記憶體。
+    await mine.write('sources.json', '{}', ifAbsent: true);
+    drive.downloadAttempts = 0;
+    await mine.read('sources.json');
+    await mine.read('sources.json');
+    expect(drive.downloadAttempts, 2);
+  });
 
   test(
     'files round-trip in the hidden app folder with their version',

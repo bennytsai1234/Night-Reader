@@ -12,6 +12,11 @@ class SyncFile {
   final String? version;
 }
 
+/// 日常同步反覆讀寫的那一份：閱讀進度（`ProgressSync`，ADR 0046）。同步空間
+/// 把上次讀到或寫上去的內容留在記憶體，雲端沒變就不再整份下載。其他種類只在
+/// 全面同步時讀，可能有幾十 MB，不留。
+const String dailySyncFileName = 'progress.json';
+
 /// 同步空間：放同步資料的地方（Google 雲端硬碟或 WebDAV，ADR 0039）。只負責
 /// 讀寫檔案，怎麼合併和放在哪裡無關。
 abstract interface class SyncStore {

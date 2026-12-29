@@ -9,6 +9,7 @@ import 'package:night_reader/core/network/interceptors/app_interceptor.dart';
 import 'package:night_reader/core/network/interceptors/cloudflare_interceptor.dart';
 import 'package:night_reader/core/network/interceptors/lenient_cookie_manager.dart';
 import 'package:night_reader/core/network/local_network.dart';
+import 'package:night_reader/core/network/source_cookie_jar.dart';
 import 'package:night_reader/core/network/source_proxy.dart';
 import 'package:night_reader/core/utils/network_utils.dart';
 
@@ -55,7 +56,7 @@ class NetworkService {
       final dir = Directory(cookiePath);
       if (!await dir.exists()) await dir.create(recursive: true);
 
-      _cookieJar = PersistCookieJar(storage: FileStorage(cookiePath));
+      _cookieJar = SourceCookieJar(cookiePath);
     }
 
     _dio = Dio(

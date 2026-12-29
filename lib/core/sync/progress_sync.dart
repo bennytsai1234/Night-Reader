@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show TableUpdate, UpdateKind;
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
@@ -21,9 +22,13 @@ class ProgressSync extends SyncKind {
     bool Function(String key)? isOpen,
     this._run = runLocalBookWorkInBackground,
     this._chaptersCurrent,
+    this._repeatedTitles,
   }) : _isOpen = isOpen ?? _never;
 
   static const String kind = 'progress';
+
+  /// 給了的話，目錄沒換過的書不重問章名重不重複。
+  final RepeatedTitles? _repeatedTitles;
 
   final BookDao bookDao;
   final ChapterDao chapterDao;
@@ -83,12 +88,15 @@ class ProgressSync extends SyncKind {
       for (final MapEntry(:key, value: book) in books.entries)
         key: await _positionOn(book, chapterDao),
     };
-    // 章名重不重複每次都照現在的目錄問，不沿用上次同步的：目錄更新後才多出
-    // 同名的章時，位置沒動也要記，另一台才到得了對的那一章。
-    final repeated = await chapterDao.booksWithRepeatedTitle({
+    // 章名重不重複照現在的目錄，不沿用上次同步記的：目錄更新後才多出同名的
+    // 章時，位置沒動也要記，另一台才到得了對的那一章。
+    final titles = {
       for (final MapEntry(:key, value: book) in books.entries)
         book.bookUrl: ?_titleToCheck(records[key]!),
-    });
+    };
+    final repeated = _repeatedTitles == null
+        ? await chapterDao.booksWithRepeatedTitle(titles)
+        : await _repeatedTitles.among(titles, chapterDao);
     return {
       for (final MapEntry(:key, value: record) in records.entries)
         key: repeated.contains(books[key]!.bookUrl)
@@ -326,8 +334,9 @@ class ProgressSync extends SyncKind {
   Future<SyncRecord> applyTo(Book book, SyncRecord remote) async =>
       (await _applyTo(book, remote))!;
 
-  /// [applyTo]；[unless] 在寫進資料庫之前才問（中間沒有 await），成立就不
-  /// 寫、傳回 null：背景同步讀目錄的途中書被打開了，不在閱讀器底下改位置。
+  /// [applyTo]；背景同步給 [unless]，寫進資料庫之前才問（中間沒有 await），
+  /// 成立就不寫、傳回 null：讀目錄的途中書被打開了，不在閱讀器底下改位置。這段
+  /// 時間讀過又關掉的也不寫：位置和比對時的 [book] 不同，下一輪再比。
   Future<SyncRecord?> _applyTo(
     Book book,
     SyncRecord remote, {
@@ -342,14 +351,26 @@ class ProgressSync extends SyncKind {
     final repeats =
         title.trim().isNotEmpty &&
         titles.where((each) => each == title).length > 1;
-    if (unless != null && unless()) return null;
-    await bookDao.applySyncedProgress(
-      book.bookUrl,
-      chapterIndex: index,
-      chapterTitle: title,
-      charOffset: position.charOffset,
-      time: remote.time,
-    );
+    final written = await bookDao.transaction(() async {
+      if (unless != null) {
+        final current = await bookDao.getByUrl(book.bookUrl);
+        final same =
+            current != null &&
+            current.chapterIndex == book.chapterIndex &&
+            current.charOffset == book.charOffset &&
+            current.progressTime == book.progressTime;
+        if (!same || unless()) return false;
+      }
+      await bookDao.applySyncedProgress(
+        book.bookUrl,
+        chapterIndex: index,
+        chapterTitle: title,
+        charOffset: position.charOffset,
+        time: remote.time,
+      );
+      return true;
+    });
+    if (!written) return null;
     return SyncRecord(
       time: remote.time,
       data: {
@@ -361,6 +382,62 @@ class ProgressSync extends SyncKind {
         if (repeats) 'titleRepeats': true,
       },
     );
+  }
+}
+
+/// 書架上每本書「讀到的章名在目錄裡重不重複」，問過就記著：問一次要把那
+/// 本書的目錄整份讀過，上千本書每次同步都問，要讀上百 MB。目錄換過或補正過
+/// 章名的書（[ChapterDao.changedTitleBooks]）、換了章的書才重問。
+class RepeatedTitles {
+  /// 網址 → 問的章名與答案。
+  Map<String, ({String title, bool repeats})> _known = {};
+
+  /// 目錄變過幾次；問的途中又變了，答案就不記。
+  int _changes = 0;
+
+  /// 資料庫有變動（`AppDatabase.tableUpdates`）。
+  void databaseChanged(Set<TableUpdate> updates, {required String chapters}) {
+    final books = ChapterDao.changedTitleBooks(updates).toSet();
+    if (books.isEmpty) {
+      // 整批清掉不在書架上的目錄時沒有逐本通知，不知道是哪幾本。
+      final removed = updates.any(
+        (update) =>
+            update.table == chapters && update.kind == UpdateKind.delete,
+      );
+      if (!removed) return;
+      _known = {};
+    }
+    _changes++;
+    books.forEach(_known.remove);
+  }
+
+  /// [titles]（書的網址 → 讀到的章名）裡章名重複的書，同
+  /// [ChapterDao.booksWithRepeatedTitle]。
+  Future<Set<String>> among(
+    Map<String, String> titles,
+    ChapterDao chapterDao,
+  ) async {
+    final changes = _changes;
+    final known = {
+      for (final MapEntry(key: url, value: title) in titles.entries)
+        if (_known[url] case final answer? when answer.title == title)
+          url: answer,
+    };
+    final asked = {
+      for (final MapEntry(key: url, value: title) in titles.entries)
+        if (!known.containsKey(url)) url: title,
+    };
+    if (asked.isNotEmpty) {
+      final repeated = await chapterDao.booksWithRepeatedTitle(asked);
+      for (final MapEntry(key: url, value: title) in asked.entries) {
+        known[url] = (title: title, repeats: repeated.contains(url));
+      }
+    }
+    if (changes == _changes) _known = known;
+    return {
+      for (final MapEntry(key: url, value: answer) in known.entries)
+        if (answer.repeats) url,
+    };
   }
 }
 

@@ -686,6 +686,10 @@ final class SourceWorker {
       ConcurrentRateLimiter.release(_rateTickets.remove(ticket));
     }
     _tickets.clear();
+    // 還在排隊的沒有人要了，不再佔後面的名額。
+    for (final waiting in _rateWaits.values.toList()) {
+      waiting.cancel();
+    }
     _blocked?.cancel();
     _running.clear();
     // 停在原生的等待裡時 isolate 結束不了；關掉信箱叫醒它。
