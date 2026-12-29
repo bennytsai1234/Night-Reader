@@ -311,6 +311,9 @@ class _NoLibrary implements AiFindLibrary {
   @override
   Set<String> get secrets => const {};
 
+  @override
+  Future<void> learnSecrets(Iterable<String> origins) async => _paused();
+
   static Never _paused() => throw StateError('暫停中的找書不抓書源');
 
   @override

@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/ai_repair/agent_loop.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
+import 'package:night_reader/core/network/secret_text.dart';
 
 /// 假任務：AI 呼叫 `tool:x` 是工具 x、`submit:ok` 交出通過、`submit:bad`
 /// 交出被退、`bad` 讀不懂；回的話沒有呼叫工具是沒有指令（[_reply]）。
@@ -76,6 +77,30 @@ final class _Leaky extends _Task {
 
   @override
   String redact(String text) => text.replaceAll('sk-secret', '***');
+}
+
+/// 做到一半才認出秘密的假任務：跑過 `tool:learn` 之後才知道 [late]。
+final class _LateSecret extends _Saving {
+  _LateSecret(this.late, {Set<String>? known}) : secrets = {...?known};
+
+  final String late;
+  @override
+  final Set<String> secrets;
+
+  @override
+  List<AiMessage> opening() => [
+    const AiMessage.system('規則'),
+    AiMessage.user('這一件 $late'),
+  ];
+
+  @override
+  String redact(String text) => hideSecrets(text, secrets);
+
+  @override
+  Future<AgentResult> execute(String command) async {
+    if (command == 'tool:learn') secrets.add(late);
+    return super.execute(command);
+  }
 }
 
 /// 記下每一輪紀錄的假任務。
@@ -310,6 +335,69 @@ void main() {
     expect(sent, isNot(contains('sk-secret')));
     expect(sent, contains('***'));
     expect(seen.last.last.role, 'tool');
+  });
+
+  test('做到一半才認出的秘密，先前的對話下一輪送出前也遮掉', () async {
+    const secret = 'late-secret-fake';
+    final task = _LateSecret(secret);
+    final sent = <String>[];
+    var asked = 0;
+    await runAgent(
+      task,
+      ask: (messages, _) async {
+        sent.add(jsonEncode([for (final m in messages) m.toJson()]));
+        return _reply(switch (++asked) {
+          1 => 'tool:look',
+          2 => 'tool:learn',
+          _ => 'submit:ok',
+        });
+      },
+      cancelToken: CancelToken(),
+    );
+    expect(sent[1], contains(secret));
+    expect(sent[2], isNot(contains(secret)));
+    expect(sent[2], contains(hiddenSecret));
+    expect(task.saved.last, isNot(contains(secret)));
+  });
+
+  test('接續存檔裡留著的秘密，重送前遮掉，AI 自己寫過的也算', () async {
+    const secret = 'late-secret-fake';
+    final first = _LateSecret(secret);
+    var asked = 0;
+    await runAgent(
+      first,
+      ask: (_, _) async => switch (++asked) {
+        1 => const AiReply(
+          content: '看到 $secret',
+          reasoning: '想過 $secret',
+          toolCalls: [
+            AiToolCall(
+              id: 'call_0',
+              name: 'tool:look',
+              arguments: '{"text":"$secret"}',
+            ),
+          ],
+        ),
+        _ => _reply('submit:ok'),
+      },
+      cancelToken: CancelToken(),
+    );
+    expect(first.saved.last, contains(secret));
+
+    String? sent;
+    await runAgent(
+      _LateSecret(secret, known: {secret}),
+      ask: (messages, _) async {
+        sent = jsonEncode([for (final m in messages) m.toJson()]);
+        return _reply('submit:ok');
+      },
+      cancelToken: CancelToken(),
+      resume: AgentCheckpoint.fromJson(
+        jsonDecode(first.saved.last) as Map<String, Object?>,
+      ),
+    );
+    expect(sent, contains('call_0'));
+    expect(sent, isNot(contains(secret)));
   });
 
   test('the thinking goes back in the conversation as it was', () async {

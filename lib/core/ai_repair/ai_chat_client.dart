@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:uuid/uuid.dart';
 
+import '../network/secret_text.dart';
 import 'ai_repair_secrets.dart';
 import 'ai_repair_settings.dart';
 
@@ -69,6 +71,51 @@ final class AiMessage {
     toolCallId: toolCallId,
     reasoning: reasoning,
   );
+
+  /// 遮掉 [secrets] 的這一句；沒有出現的原樣傳回。服務原樣收回的思考資料
+  /// （加密的思考、簽章、[reasoningDetails]）不動。
+  AiMessage hiding(Set<String> secrets) {
+    String hide(String text) => hideSecrets(text, secrets);
+    Object? hideIn(Object? value) => switch (value) {
+      final String text => hide(text),
+      final List<Object?> list => [for (final item in list) hideIn(item)],
+      final Map<Object?, Object?> map => <String, Object?>{
+        for (final MapEntry(:key, :value) in map.entries) '$key': hideIn(value),
+      },
+      _ => value,
+    };
+    final hidden = AiMessage(
+      role,
+      hide(content),
+      toolCalls: [
+        for (final call in toolCalls)
+          AiToolCall(
+            id: call.id,
+            name: call.name,
+            arguments: hide(call.arguments),
+            extra: call.extra,
+          ),
+      ],
+      toolCallId: toolCallId,
+      reasoning: hide(reasoning),
+      reasoningDetails: reasoningDetails,
+      responseItems: [
+        for (final item in responseItems)
+          if (item case {
+            'type': 'thinking' || 'redacted_thinking' || 'reasoning',
+          })
+            item
+          else
+            hideIn(item),
+      ],
+    );
+    return hidden.content == content &&
+            hidden.reasoning == reasoning &&
+            listEquals(hidden.toolCalls, toolCalls) &&
+            jsonEncode(hidden.responseItems) == jsonEncode(responseItems)
+        ? this
+        : hidden;
+  }
 
   /// 送給服務的樣子（OpenAI 的 `chat/completions`）。思考放在
   /// `reasoning_content`（DeepSeek 的欄位，OpenRouter、OpenCode Go 也認）。

@@ -39,6 +39,13 @@ class _Library implements AiFindLibrary {
   final List<String> calls = [];
   @override
   final Set<String> secrets = {};
+
+  /// 存在手機裡、還沒讀進 [secrets] 的秘密，照書源。
+  final Map<String, String> storedSecrets = {};
+  @override
+  Future<void> learnSecrets(Iterable<String> origins) async =>
+      secrets.addAll([for (final url in origins) ?storedSecrets[url]]);
+
   Completer<void>? searchGate;
   String? detailIntro;
   String? chapterText;
@@ -108,9 +115,21 @@ class _Library implements AiFindLibrary {
   /// 發現頁有幾個分類（測一次給太多字時截短）。
   int exploreCategoryCount = 2;
 
+  /// 給了時用在發現頁的第一個書源名、第一個分類名與第一本的作者。
+  String? exploreSourceName;
+  String? exploreCategory;
+  String? exploreAuthor;
+
+  /// 條目的開頭（沒給時是固定的一段）。
+  String? workIntro;
+
   @override
   Future<List<AiFindExploreSource>> exploreSources() async => [
-    (url: 'https://a.test', name: 'A 站', kind: BookSourceKind.novel),
+    (
+      url: 'https://a.test',
+      name: exploreSourceName ?? 'A 站',
+      kind: BookSourceKind.novel,
+    ),
   ];
 
   @override
@@ -120,7 +139,7 @@ class _Library implements AiFindLibrary {
   ) async => [
     for (var i = 0; i < exploreCategoryCount; i++)
       switch (i) {
-        0 => '月票榜',
+        0 => exploreCategory ?? '月票榜',
         1 => '完結',
         _ => '分類$i',
       },
@@ -132,7 +151,7 @@ class _Library implements AiFindLibrary {
     int category,
     int page,
     CancelToken cancelToken,
-  ) async => [_book('獵影人'), _book('排行新書')];
+  ) async => [_book('獵影人', author: exploreAuthor ?? '作者'), _book('排行新書')];
 
   @override
   Future<AiFindWorkNames?> workNames(
@@ -143,7 +162,7 @@ class _Library implements AiFindLibrary {
           title: '鐵鋸人',
           names: {'台灣': '鐵鋸人', '中國大陸': '钢锯人'},
           aliases: ['鋼鋸人', 'Chainsaw Man'],
-          intro: '《鐵鋸人》是由日本漫畫家藤本樹所創作的黑暗奇幻少年漫畫。',
+          intro: workIntro ?? '《鐵鋸人》是由日本漫畫家藤本樹所創作的黑暗奇幻少年漫畫。',
           others: ['鐵鋸人角色列表'],
         )
       : null;
@@ -951,6 +970,87 @@ void main() {
     final shelf = ai.toolResults(2).single;
     expect(shelf, isNot(contains('token-abc')));
     expect(shelf, contains(aiRepairRedacted));
+  });
+
+  // 每一種會截短的內容都試：秘密從截短處前面開始、跨過截短處。送出的、畫面
+  // 摘要與完整紀錄都不能留下前半段。
+  group('秘密跨過截短處時，前半段也不留下', () {
+    const secret = 'HALFLEAK-example-fake-1234';
+    // 摘要只留每則結果的開頭 400 字，換成那個位置再試一次。
+    for (final at in [390, 2990, 3990]) {
+      for (final (what, tool, args, put) in [
+        (
+          '詳情的簡介',
+          'detail',
+          {'book': 'b1'},
+          (_Library l, String text) => l.detailIntro = text,
+        ),
+        (
+          '發現頁的書源',
+          'explore',
+          <String, Object?>{},
+          (_Library l, String text) => l.exploreSourceName = text,
+        ),
+        (
+          '發現頁的分類',
+          'explore',
+          {'source': 's1'},
+          (_Library l, String text) => l.exploreCategory = text,
+        ),
+        (
+          '發現頁的書',
+          'explore',
+          {'source': 's1', 'category': 0},
+          (_Library l, String text) => l.exploreAuthor = text,
+        ),
+        (
+          '書架',
+          'shelf',
+          <String, Object?>{},
+          (_Library l, String text) => l.shelfBook = _book('夜行', author: text),
+        ),
+      ]) {
+        // 結果前面的標題長短不一：往前錯開幾個字，總有一次跨在正中間。
+        test('$what，第 $at 字附近', () async {
+          for (var shift = 0; shift < 80; shift += 10) {
+            final library = _Library({
+              '穿越': [_book('獵影人')],
+            })..secrets.add(secret);
+            put(library, '${'字' * (at - shift)}$secret${'尾' * 1500}');
+            final ai = _Ai([
+              _calls([
+                ('search', {'keyword': '穿越'}),
+              ]),
+              _calls([(tool, args)]),
+            ]);
+            final find = session(library, ai);
+            await find.start();
+            expect(ai.seen.length, greaterThan(2));
+            for (final (where, text) in [
+              ('送出', ai.toolResults(3).single),
+              ('摘要', find.log.summary),
+              ('紀錄', await (await find.log.file())!.readAsString()),
+            ]) {
+              expect(text, isNot(contains('HALF')), reason: '$where $shift');
+            }
+          }
+        });
+      }
+    }
+
+    test('作品別名的條目開頭', () async {
+      final library = _Library({})
+        ..secrets.add(secret)
+        ..workIntro = '${'字' * 290}$secret${'尾' * 100}';
+      final ai = _Ai([
+        _calls([
+          ('names', {'name': '鐵鋸人'}),
+        ]),
+      ]);
+      await session(library, ai).start();
+      expect(ai.toolResults(2).single, contains(aiRepairRedacted));
+      expect(ai.toolResults(2).single, isNot(contains('HALF')));
+    });
   });
 
   test('deep: reading only the last chapter of a longer novel is not '
@@ -1832,6 +1932,69 @@ void main() {
         jsonEncode(next.record!.toJson()),
         isNot(contains(find.conversationId)),
       );
+    });
+
+    test('找書途中才認出的秘密，暫停檔與補充條件帶走的舊對話都遮掉', () async {
+      const secret = 'late-secret-fake';
+      final shelf = library()..searchGate = Completer<void>();
+      final saved = <String>[];
+      final first = session(
+        shelf..shelfBook = _book('夜行', author: secret),
+        _Ai([
+          _calls([('shelf', {})]),
+          script().first,
+        ]),
+      )..onCheckpoint = saved.add;
+      final running = first.start();
+      while (!shelf.calls.contains('search 穿越 novel')) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      shelf.secrets.add(secret);
+      first.pause();
+      await running;
+      expect(first.isPaused, isTrue);
+      final loop = (jsonDecode(saved.last) as Map)['loop'];
+      expect(jsonEncode(loop), contains('夜行'));
+      expect(jsonEncode(loop), isNot(contains(secret)));
+
+      final late = library()..shelfBook = _book('夜行', author: secret);
+      final done = session(
+        late,
+        _Ai([
+          _calls([('shelf', {})]),
+          _calls([
+            ('submit', {'books': [], 'summary': '沒有'}),
+          ]),
+        ]),
+      );
+      await done.start();
+      late.secrets.add(secret);
+      final followUp = jsonDecode(done.followUpProgress('再找')) as Map;
+      expect(jsonEncode(followUp['loop']), contains('夜行'));
+      expect(jsonEncode(followUp['loop']), isNot(contains(secret)));
+    });
+
+    test('接著做時先讀回查過的書源的秘密，舊對話重送前就遮得到', () async {
+      const secret = 'late-secret-fake';
+      final saved = <String>[];
+      final find = session(
+        library()..shelfBook = _book('夜行', author: secret),
+        _Ai([
+          _calls([('shelf', {})]),
+        ]),
+      )..onCheckpoint = saved.add;
+      await find.start();
+      final ai = _Ai([]);
+      final next = AiFindSession.restore(
+        saved[1],
+        library: library()..storedSecrets['https://a.test'] = secret,
+        ask: ai.call,
+        log: find.log,
+      );
+      sessions.add(next);
+      await next.start();
+      expect(sent(ai.seen.single), contains('夜行'));
+      expect(sent(ai.seen.single), isNot(contains(secret)));
     });
 
     test('新找書各有標籤，換路徑或模型清掉舊標籤與服務資料，舊存檔仍可讀', () async {

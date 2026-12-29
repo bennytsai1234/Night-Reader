@@ -281,7 +281,10 @@ class AiFindSession extends ChangeNotifier {
       'loop': AgentCheckpoint(
         attempt: 1,
         round: 0,
-        messages: [..._accepted!, AiMessage.user(turn)],
+        messages: [
+          ...hideSecretsInMessages(_accepted!, _library.secrets),
+          AiMessage.user(turn),
+        ],
         noCommand: 0,
         badCommand: 0,
         rejections: 0,
@@ -374,7 +377,10 @@ class AiFindSession extends ChangeNotifier {
         ..both('從第 $nextRound 輪接著問（$serviceLabel）');
     }
     final agent = _FindAgent(this);
-    if (resume != null) agent.restore(_agentState ?? const {}, resume);
+    if (resume != null) {
+      agent.restore(_agentState ?? const {}, resume);
+      await _library.learnSecrets(agent.origins);
+    }
     _agentState = null;
     final AgentEnd end;
     try {
@@ -403,10 +409,9 @@ class AiFindSession extends ChangeNotifier {
       _interrupted = true;
       progress['interrupted'] = true;
       progress['tokens'] = tokens;
-      AgentCheckpoint.afterInterruption(
-        progress['loop']! as Map<String, Object?>,
-        end.stats,
-      );
+      final loop = progress['loop']! as Map<String, Object?>;
+      AgentCheckpoint.afterInterruption(loop, end.stats);
+      AgentCheckpoint.hideSecretsIn(loop, _library.secrets);
       onCheckpoint?.call(jsonEncode(progress));
       _phase = WorkPhase.paused;
       log
@@ -419,6 +424,16 @@ class AiFindSession extends ChangeNotifier {
     if (end.kind == AgentEndKind.cancelled && _phase == WorkPhase.pausing) {
       // 暫停：結果不寫；接著做的是最後存的那一輪開頭，另開一段接著寫同
       // 一個檔，這一段的紀錄放回一般的修剪。
+      if (saved != null) {
+        final progress = jsonDecode(saved) as Map<String, Object?>;
+        AgentCheckpoint.hideSecretsIn(
+          progress['loop']! as Map<String, Object?>,
+          _library.secrets,
+        );
+        // 開頭已經存過，遮到東西才再存。
+        final text = jsonEncode(progress);
+        if (text != saved) onCheckpoint?.call(text);
+      }
       _phase = WorkPhase.paused;
       log
         ..section('暫停')
@@ -636,6 +651,14 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
 
   @override
   String redact(String text) => redactAiRepairSecrets(text, _library.secrets);
+
+  @override
+  Set<String> get secrets => _library.secrets;
+
+  /// 查過的書各自的書源。
+  Set<String> get origins => {
+    for (final found in _books.values) ...found.book.origins,
+  };
 
   /// 每一輪開頭存下工具的狀態：書的編號（對話裡用編號指書）、看過詳情與
   /// 正文沒有、發現頁的書源（編號照順序）。搜過的結果不存：書多，接著做時
@@ -1031,12 +1054,12 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
       return text.isEmpty ? '' : '$label：$text\n';
     }
 
-    final rawIntro = aiFindPlainText(
-      book.customIntro ?? book.intro ?? found.book.intro ?? '',
+    final intro = _clip(
+      aiFindPlainText(
+        redact(book.customIntro ?? book.intro ?? found.book.intro ?? ''),
+      ),
+      aiFindDetailIntroLength,
     );
-    final intro = rawIntro.length <= aiFindDetailIntroLength
-        ? rawIntro
-        : '${rawIntro.substring(0, aiFindDetailIntroLength)}…';
     final text =
         '# ${found.id} 的詳情\n'
         '書名：${book.name.isEmpty ? found.book.name : book.name}\n'
@@ -1173,8 +1196,7 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
       '# 「${command.name}」在中文維基百科：條目《${found.title}》',
       for (final MapEntry(:key, :value) in found.names.entries) '$key：$value',
       if (found.aliases.isNotEmpty) '別名（轉到這個條目的名稱）：${found.aliases.join('、')}',
-      if (intro.isNotEmpty)
-        '開頭：${intro.length <= _wikiIntroLength ? intro : '${intro.substring(0, _wikiIntroLength)}…'}',
+      if (intro.isNotEmpty) '開頭：${_clip(intro, _wikiIntroLength)}',
       if (found.others.isNotEmpty)
         '同一個詞搜到的其他條目：${found.others.join('、')}（不是要找的作品時，用條目名再查一次）',
     ].join('\n');
@@ -1425,15 +1447,11 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
     ].join('｜');
   }
 
-  /// 書卡上簡介的開頭：清成一行純文字，最多 [_introLength] 字。先遮秘密再截：
-  /// 秘密截在中間的話，殘段比對不到。
+  /// 書卡上簡介的開頭：清成一行純文字，最多 [_introLength] 字。
   String? _introHead(String? intro) {
     final text = aiFindPlainText(redact(intro ?? ''))
         .replaceAll(RegExp(r'\s+'), ' ');
-    if (text.isEmpty) return null;
-    return text.length <= _introLength
-        ? text
-        : '${text.substring(0, _introLength)}…';
+    return text.isEmpty ? null : _clip(text, _introLength);
   }
 
   /// 書卡上的簡介給幾字：夠看出故事是什麼，不用每本都點詳情（使用者
@@ -1454,14 +1472,18 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
     return '${(seconds / 3600).toStringAsFixed(1)} 小時';
   }
 
-  static String _head(String text) =>
-      text.length <= 400 ? text : '${text.substring(0, 400)}…';
+  /// 截短一律經過這裡：先遮秘密再截，截在秘密中間時，留下的半段認不出來。
+  String _clip(String text, int max, [String more = '…']) {
+    final shown = redact(text);
+    return shown.length <= max ? shown : '${shown.substring(0, max)}$more';
+  }
+
+  String _head(String text) => _clip(text, 400);
 
   /// 一次工具輸出最多給 [max] 字：一個書源回一大段，不能一次把整次找書的
   /// 讀取額度吃光。
-  static String _clipText(String text, int max) => text.length <= max
-      ? text
-      : '${text.substring(0, max)}…\n（只給前 $max 字，其他沒放進來）';
+  String _clipText(String text, int max) =>
+      _clip(text, max, '…\n（只給前 $max 字，其他沒放進來）');
 
   /// 這一輪在做的事寫進頁面的副標：同一輪的幾個呼叫用「；」接起來。
   ///

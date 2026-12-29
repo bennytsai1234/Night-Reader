@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:intl/intl.dart';
 
+import '../network/secret_text.dart';
 import 'ai_chat_client.dart';
 
 /// 和任務無關的 AI 迴圈（`agent-harness` 技能「做迴圈」）：程式把一件事交給
@@ -30,6 +31,10 @@ abstract class AgentTask<C> {
   /// 接進對話前遮掉秘密（金鑰、Cookie、登入資料）：開場與每一句事實都經過
   /// 這裡，新加的工具不用自己遮（`agent-harness` 技能：遮蔽放在共用的出口）。
   String redact(String text) => text;
+
+  /// 現在知道的秘密（[redact] 遮的那些）。問到一半或接著做時多出來的，迴圈
+  /// 在下一次送出前把先前的對話也遮掉。
+  Set<String> get secrets => const {};
 
   /// 整件重跑前把工具的狀態清掉（抓過的頁、改到一半的書源）。[attempt] 是
   /// 接著要跑的第幾次，[why] 是上一次為什麼沒跑完。
@@ -126,6 +131,21 @@ final class AgentCheckpoint {
     stats: stats,
   );
 
+  /// 存下的迴圈狀態 [loop]（[toJson] 的樣子）裡的對話遮掉 [secrets]：存的
+  /// 那一刻之後才認出來的秘密，不跟著存檔送出去。
+  static void hideSecretsIn(Map<String, Object?> loop, Set<String> secrets) {
+    loop['messages'] = [
+      for (final message in hideSecretsInMessages([
+        for (final item in loop['messages']! as List<Object?>)
+          agentMessageFromJson(item),
+      ], secrets))
+        agentMessageToJson(message),
+    ];
+    for (final key in const ['calls', 'lastResult']) {
+      loop[key] = _hideInMap(loop[key]! as Map<String, Object?>, secrets);
+    }
+  }
+
   Map<String, Object?> toJson() => {
     'attempt': attempt,
     'round': round,
@@ -177,6 +197,20 @@ final class AgentCheckpoint {
     );
   }
 }
+
+/// 記著的工具參數（鍵）與上次結果（值）遮掉 [secrets]。
+Map<String, V> _hideInMap<V>(Map<String, V> map, Set<String> secrets) => {
+  for (final MapEntry(:key, :value) in map.entries)
+    hideSecrets(key, secrets): value is String
+        ? hideSecrets(value, secrets) as V
+        : value,
+};
+
+/// 重送的舊對話遮掉 [secrets]：當時還沒認出來、所以留著的也算。
+List<AiMessage> hideSecretsInMessages(
+  List<AiMessage> messages,
+  Set<String> secrets,
+) => [for (final message in messages) message.hiding(secrets)];
 
 /// 存檔用的一句對話：和送給服務的樣子（[AiMessage.toJson]）分開，原樣存
 /// 每個欄位（送出時空白的內容會變成 null，讀回來就不一樣了）。
@@ -630,7 +664,7 @@ Future<_AttemptEnd> _attempt<C>(
   AgentCheckpoint? resume,
   void Function(List<AiMessage> messages)? onAccepted,
 ) async {
-  final messages = resume != null
+  var messages = resume != null
       ? [...resume.messages]
       : [
           for (final message in task.opening())
@@ -644,8 +678,10 @@ Future<_AttemptEnd> _attempt<C>(
   var badCommand = resume?.badCommand ?? 0;
   var rejections = resume?.rejections ?? 0;
   var stalls = resume?.stalls ?? 0;
-  final calls = <String, int>{...?resume?.calls};
-  final lastResult = <String, String>{...?resume?.lastResult};
+  var calls = <String, int>{...?resume?.calls};
+  var lastResult = <String, String>{...?resume?.lastResult};
+  // 先前的對話已經遮過哪些秘密。讀回來的對話是上一次遮的，全部重看一次。
+  final hidden = resume != null ? <String>{} : {...task.secrets};
   const cancelled = _Finished(AgentEndKind.cancelled, '已停止');
 
   /// 這輪的狀態，附在結果後面：快用完時剩幾輪。
@@ -668,6 +704,13 @@ Future<_AttemptEnd> _attempt<C>(
     if (cancelToken.isCancelled) return cancelled;
     if (round >= AiAgentKnobs.maxRounds) {
       return _Retry('用完 ${AiAgentKnobs.maxRounds} 輪還沒交出');
+    }
+    final learned = task.secrets.difference(hidden);
+    if (learned.isNotEmpty) {
+      hidden.addAll(learned);
+      messages = hideSecretsInMessages(messages, learned);
+      calls = _hideInMap(calls, learned);
+      lastResult = _hideInMap(lastResult, learned);
     }
     task.checkpoint(
       AgentCheckpoint(
@@ -880,11 +923,13 @@ Future<_AttemptEnd> _attempt<C>(
                 if (++rejections >= AiAgentKnobs.rejectionLimit) {
                   return _Retry('交出連續被退 $rejections 次');
                 }
-                answer('$reason${_repeated(count, lastResult, key, reason)}');
+                answer(
+                  '$reason${_repeated(count, lastResult, key, task.redact(reason))}',
+                );
               case AgentToolResult(:final text, :final same):
                 badCommand = 0;
                 answer(
-                  '$text${_repeated(count, lastResult, key, same ?? text)}',
+                  '$text${_repeated(count, lastResult, key, task.redact(same ?? text))}',
                 );
             }
         }

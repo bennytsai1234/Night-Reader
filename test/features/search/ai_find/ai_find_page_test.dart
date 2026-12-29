@@ -46,6 +46,9 @@ class _Library implements AiFindLibrary {
   final Set<String> secrets = {};
 
   @override
+  Future<void> learnSecrets(Iterable<String> origins) async {}
+
+  @override
   Future<AiFindSearchResult> search(
     String keyword,
     BookSourceKind kind,

@@ -692,6 +692,9 @@ final class _AdsAgent extends AgentTask<List<Object?>> {
   String redact(String text) => redactAiRepairSecrets(text, s._secrets);
 
   @override
+  Set<String> get secrets => s._secrets;
+
+  @override
   void restart(int attempt, String why) => _logged = 0;
 
   @override

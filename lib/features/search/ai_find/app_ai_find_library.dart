@@ -130,10 +130,7 @@ class AppAiFindLibrary implements AiFindLibrary {
     // 搜尋結果的欄位可能帶著書源的登入資料或 Cookie（書源把它們回顯在書名、
     // 簡介裡）：送給 AI 之前，結果裡每個書源的秘密都要先收進遮蔽清單
     // （程式審查：原本只有看詳情、讀章節的書源才收）。
-    await Future.wait([
-      for (final origin in {for (final book in books) ...book.origins})
-        _source(origin).then<void>((_) {}, onError: (Object _) {}),
-    ]);
+    await learnSecrets({for (final book in books) ...book.origins});
     await _refreshSecrets();
     return (
       books: books,
@@ -629,6 +626,12 @@ class AppAiFindLibrary implements AiFindLibrary {
       await _refreshSecrets();
     }
   }
+
+  @override
+  Future<void> learnSecrets(Iterable<String> origins) => Future.wait([
+    for (final origin in origins)
+      _source(origin).then<void>((_) {}, onError: (Object _) {}),
+  ]);
 
   /// 重讀讀過的書源的秘密，併進 [secrets]：書源的規則跑的時候可能寫了新的
   /// 登入資料、Cookie 或變數，工具的結果接著就送給 AI、寫進紀錄。舊的照樣遮。
