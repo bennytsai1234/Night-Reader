@@ -384,9 +384,7 @@ abstract class BaseSource {
 
     if (hasLoginHeader) {
       headerMap.addAll(
-        decodeLoginHeader(
-          CacheManager().getFromMemory(loginHeaderCacheKey)?.toString(),
-        ),
+        decodeLoginHeader(CacheManager().getMemoryText(loginHeaderCacheKey)),
       );
     }
     return headerMap;

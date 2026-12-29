@@ -46,7 +46,13 @@ Future<Set<String>> aiRepairSecretsOf(BookSource source) async {
   });
   await read('登入標頭', () async {
     final raw = await source.getLoginHeader();
-    addAll([?raw, ...BaseSource.decodeLoginHeader(raw).values]);
+    addAll([
+      ?raw,
+      for (final MapEntry(:key, :value) in BaseSource.decodeLoginHeader(
+        raw,
+      ).entries)
+        ...headerSecretValues(key, value),
+    ]);
   });
   await read('Cookie', () async {
     addAll(cookieValuesOf(await CookieStore().getCookie(source.getKey())));
@@ -164,17 +170,10 @@ Iterable<String> _sensitiveHeaderValues(String? header) sync* {
   for (final MapEntry(:key, :value) in decoded.entries) {
     final name = '$key'.toLowerCase();
     final text = value == null ? '' : '$value';
-    if (name == 'cookie') {
-      yield text;
-      yield* cookieValuesOf(text);
-    } else if (name == 'authorization' || name == 'proxy-authorization') {
-      yield text;
-      final parts = text.split(' ');
-      if (parts.length == 2) yield parts.last;
-    } else if (name == 'proxy') {
+    if (name == 'proxy') {
       yield* SourceProxy.secretsOf(text);
     } else if (!isPlainHeader(name)) {
-      yield text;
+      yield* headerSecretValues(name, text);
     }
   }
 }

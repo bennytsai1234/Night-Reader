@@ -38,8 +38,20 @@ Set<String> secretForms(String secret) {
 /// `java.headerMap`），開場遮的秘密裡沒有這些值。太短的不記，理由同其他秘密。
 void noteHeaderSecrets(Map<String, String> headers) => noteSecrets([
   for (final MapEntry(:key, :value) in headers.entries)
-    if (!isPlainHeader(key)) value,
+    if (!isPlainHeader(key)) ...headerSecretValues(key, value),
 ]);
+
+/// 標頭可能整行出現，也可能只回顯其中一個 Cookie 或認證值。
+Iterable<String> headerSecretValues(String name, String value) sync* {
+  yield value;
+  switch (name.toLowerCase()) {
+    case 'cookie':
+      yield* cookieValuesOf(value);
+    case 'authorization' || 'proxy-authorization':
+      final parts = value.split(' ');
+      if (parts.length == 2) yield parts.last;
+  }
+}
 
 /// 太短的值不遮：「1」「true」這類會把整份內容遮得看不懂，也不是秘密。
 const int minSecretLength = 6;
@@ -48,6 +60,8 @@ const int minSecretLength = 6;
 /// [watchSecrets]），寫入後馬上刪掉、只在某個路徑有效的也不漏。只放在
 /// 記憶體，不寫進紀錄與存檔。網站刪 Cookie 時常把值設成 `deleted`，不算。
 void noteSecrets(Iterable<String> values) {
+  final sink = Zone.current[_secretsKey] as Set<String>?;
+  if (sink == null && _watching.isEmpty && onSecretsNoted == null) return;
   final noted = {
     for (final value in values)
       if (value.trim() case final text
@@ -55,9 +69,9 @@ void noteSecrets(Iterable<String> values) {
         text,
   };
   if (noted.isEmpty) return;
-  (Zone.current[_secretsKey] as Set<String>?)?.addAll(noted);
-  for (final sink in _watching) {
-    sink.addAll(noted);
+  sink?.addAll(noted);
+  for (final watcher in _watching) {
+    watcher.addAll(noted);
   }
   onSecretsNoted?.call(noted);
 }
@@ -96,8 +110,10 @@ Iterable<String> savedSecretValues(String text) sync* {
   if (!text.trimLeft().startsWith('{')) return;
   try {
     if (jsonDecode(text) case final Map<dynamic, dynamic> map) {
-      for (final value in map.values) {
-        if (value is String || value is num) yield '$value';
+      for (final MapEntry(:key, :value) in map.entries) {
+        if (value is String || value is num) {
+          yield* headerSecretValues('$key', '$value');
+        }
       }
     }
   } on FormatException {

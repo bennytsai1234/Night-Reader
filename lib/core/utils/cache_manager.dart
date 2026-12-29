@@ -100,12 +100,17 @@ class CacheManager {
     onMemoryWrite?.call(key, value, 0);
   }
 
-  dynamic getFromMemory(String key) => _memoryCache[key];
+  dynamic getFromMemory(String key) {
+    final value = _memoryCache[key];
+    // 工作開始前就有的登入資料，規則讀完可能馬上刪掉，等結果回來再找就晚了。
+    _noteLogin(key, value);
+    return value;
+  }
 
   /// 記憶體裡還沒過期的文字；沒有時是 null，要連資料庫一起找用 [get]。
   String? getMemoryText(String key) {
     if (_isMemoryExpired(key)) return null;
-    final value = _memoryCache[key];
+    final value = getFromMemory(key);
     return value is String ? value : null;
   }
 
@@ -119,10 +124,14 @@ class CacheManager {
     _memoryCache.remove(key);
   }
 
-  void _putMemory(String key, dynamic value, {int deadline = 0}) {
+  void _noteLogin(String key, Object? value) {
     if (value is String && SourceCacheKeys.holdsLogin(key)) {
       noteSecrets(savedSecretValues(value));
     }
+  }
+
+  void _putMemory(String key, dynamic value, {int deadline = 0}) {
+    _noteLogin(key, value);
     _memoryCache[key] = value;
     if (deadline == 0) {
       _memoryDeadlines.remove(key);

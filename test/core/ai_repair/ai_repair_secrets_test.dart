@@ -4,8 +4,21 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_secrets.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/network/network_service.dart';
+import 'package:night_reader/core/network/secret_text.dart';
 
 void main() {
+  test('規則算出的標頭，Cookie 要分開遮，保留一般標頭', () async {
+    final values = <String>{};
+    await collectSecrets(values, () async {
+      noteHeaderSecrets({
+        'cOOkie': 'a=fake-first; b=fake-second==',
+        'User-Agent': 'ordinary-browser',
+      });
+    });
+    expect(values, containsAll(['fake-first', 'fake-second==']));
+    expect(values, isNot(contains('ordinary-browser')));
+  });
+
   test('cookies the site set in the network cookie jar are secrets too: a '
       'page that prints them back does not hand them to the AI', () async {
     await NetworkService().init(ephemeral: true);
