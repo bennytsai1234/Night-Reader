@@ -71,6 +71,8 @@ void main() {
         await tester.pump(const Duration(milliseconds: 20));
       }
       expect(label, findsOneWidget);
+      // 上一個狀態淡掉。
+      await tester.pump(const Duration(milliseconds: 300));
     }
 
     await settings.changeMineWord('背叛');
@@ -83,6 +85,14 @@ void main() {
     await waitFor('第 1 章');
     expect(find.text('可能踩雷'), findsOneWidget);
     expect(find.text('已掃描 1 / ${chapters.length} 章'), findsOneWidget);
+    final title = tester.getRect(find.text('可能踩雷'));
+    final count = tester.getRect(find.text('已掃描 1 / ${chapters.length} 章'));
+    final numbers = tester.getRect(find.text('第 1 章'));
+    expect(title.top, count.top);
+    expect(title.right, lessThan(count.left));
+    expect(numbers.top, greaterThan(count.bottom));
+    expect(numbers.left, title.left);
+    expect(numbers.right, count.right);
     expect(find.textContaining('背叛'), findsNothing);
     await tester.tap(find.text('第 1 章'));
     await tester.pump();
@@ -159,6 +169,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 20));
     }
     expect(find.text('第 1 章'), findsOneWidget);
+    // 「正在掃雷」淡掉。
+    await tester.pump(const Duration(milliseconds: 300));
 
     // 下載中每隔不到一秒寫一章：舊結果不能等到整本寫完才換。
     final other = book.copyWith(bookUrl: 'https://other.test/book');
