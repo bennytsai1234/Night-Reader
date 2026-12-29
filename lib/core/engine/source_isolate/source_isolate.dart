@@ -46,9 +46,10 @@ abstract final class SourceIsolate {
   static bool enabled = false;
 
   /// 書源 isolate 的條數。規則 JS 等網路時整條停住，一條的話一個書源在等，
-  /// 其他書源全部排隊；搜尋一次上百個書源，等的時間會疊起來。每條約多
-  /// 8MB（幾乎都是繁簡字典）。手機多半八核，畫面、繪製、資料庫、網路
-  /// （[SourceIo]）各佔一條，留四條給書源。
+  /// 其他書源全部排隊；搜尋一次上百個書源，等的時間會疊起來。繁簡字典
+  /// 到那一條第一次要轉換時才解析，不在開 App 時各佔一份
+  /// （[ChineseUtils.deferDictionaryData]）。手機多半八核，畫面、繪製、資料庫、
+  /// 網路（[SourceIo]）各佔一條，留四條給書源。
   static const int workerCount = 4;
 
   static List<Future<SourceWorker?>>? _workers;
@@ -1170,7 +1171,7 @@ Future<void> _initialize(_Initialize init, IsolateChannel channel) async {
   }
   final dictionaries = init.dictionaries;
   if (dictionaries != null) {
-    ChineseUtils.initializeFromDictionaryData(dictionaries);
+    ChineseUtils.deferDictionaryData(dictionaries);
   }
 
   final databaseFile = init.databaseFile;
