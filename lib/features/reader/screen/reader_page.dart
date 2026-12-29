@@ -255,8 +255,8 @@ class _ReaderPageState extends State<ReaderPage>
   );
   bool _entranceWatched = false;
 
-  /// 換頁的第一格只建閱讀頁自己與控制器，正文的紙與頁首頁尾下一格才建：
-  /// 擠在同一格會超過上限，那一格這一頁還沒露出來（[FramePieces.enter]）。
+  /// 建閱讀頁自己與控制器的那一格先不建畫面，正文的紙與頁首頁尾下一格才
+  /// 建：擠在同一格會超過上限，那時這一頁還沒露出來（[FramePieces.enter]）。
   final FramePieces _built = FramePieces(1);
 
   /// 只拿來計骨架淡入的時長（頁首頁尾骨架與照紀錄畫的正文骨架都是

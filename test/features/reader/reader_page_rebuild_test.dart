@@ -7,6 +7,7 @@ import 'package:night_reader/features/reader/features/menu/reader_top_menu.dart'
 import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
 import 'package:night_reader/features/reader/screen/reader_page.dart';
 import 'package:night_reader/features/reader/screen/reader_page_shell.dart';
+import 'package:night_reader/features/reader/session/reader_read_time_scope.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
@@ -69,7 +70,7 @@ void main() {
     await rest(tester);
   }
 
-  testWidgets('打開書的第一格只建閱讀頁自己，紙與頁首頁尾下一格才建', (tester) async {
+  testWidgets('打開書一格做一件：換頁、建閱讀頁自己、紙與頁首頁尾', (tester) async {
     setUpPhone(tester);
     await tester.runAsync(() async {
       await setUpApp();
@@ -79,9 +80,12 @@ void main() {
     await tester.tap(find.text('夜雨聽書').first);
     int shown(Type type) =>
         find.byType(type, skipOffstage: false).evaluate().length;
-    for (var i = 0; i < 60 && shown(ReaderPage) == 0; i++) {
+    for (var i = 0; i < 60 && shown(ReaderReadTimeScope) == 0; i++) {
       await tester.pump(const Duration(milliseconds: 8));
     }
+    expect(shown(ReaderReadTimeScope), 1);
+    expect(shown(ReaderPage), 0);
+    await tester.pump(const Duration(milliseconds: 8));
     expect(shown(ReaderPage), 1);
     expect(shown(ReaderPageShell), 0);
     await tester.pump(const Duration(milliseconds: 8));
