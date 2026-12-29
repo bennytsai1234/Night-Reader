@@ -24,16 +24,13 @@ import 'package:night_reader/features/search/models/search_scope.dart';
 import 'package:night_reader/features/search/widgets/search_result_item.dart';
 import 'package:night_reader/features/source_manager/ai_repair/ai_repair_settings_page.dart';
 import 'package:night_reader/features/source_manager/ai_repair/ai_task_preference_row.dart';
+import 'package:night_reader/features/source_manager/ai_repair/ai_run_steps.dart';
 import 'package:night_reader/features/source_manager/ai_repair/repair_runs.dart';
 import 'package:night_reader/features/source_manager/ai_repair/source_repair_page.dart'
-    show
-        aiInfoIcon,
-        aiRepairStepIcon,
-        aiRunMenuItems,
-        aiStepsHistory,
-        repairRunControls;
+    show aiInfoIcon, aiRunMenuItems, aiStepsHistory, repairRunControls;
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/fade_switch.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/book/book_kind_mark.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
@@ -517,15 +514,33 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
             ),
         ],
       ),
-      body: GroupedListView(
-        children: [
-          if (record != null)
-            ..._report(context, record, finished: widget.record == null)
-          else if (session != null)
-            ..._running(context, _run!, session)
-          else
-            ..._draft(context),
-        ],
+      body: SwapSwitcher(
+        value: record == null && session == null,
+        inCurve: AppMotion.stageSwapInCurve,
+        outCurve: AppMotion.stageSwapOutCurve,
+        child: widget.record != null
+            // 看過去的紀錄不會換場，照一般的清單排。
+            ? GroupedListView(
+                children: [
+                  _reportHead(widget.record!),
+                  ..._report(context, widget.record!, finished: false),
+                ],
+              )
+            : record != null
+            ? AiRunList(
+                stage: true,
+                fixed: [_reportHead(record)],
+                sections: _report(context, record, finished: true),
+              )
+            : session != null
+            ? AiRunList(
+                stage: false,
+                fixed: [
+                  _head(session.description, '深度：${session.depth.label}'),
+                ],
+                sections: _running(context, _run!, session),
+              )
+            : GroupedListView(children: _draft(context)),
       ),
     );
   }
@@ -603,9 +618,29 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
     ),
   ];
 
-  /// 進行中與暫停中：第一張卡片是描述、
-  /// 現在在做的事（暫停中是「已暫停」）與用量，問過的輪收在「經過」；最後一張
-  /// 卡片兩列，做著時「暫停｜結束」，暫停中「繼續｜結束」。
+  /// 最上面那張卡片：使用者自己寫的描述照原文（ADR 0066），做完時原地換副標。
+  static GroupedSection _head(String description, String about) =>
+      GroupedSection(
+        children: [
+          GroupedRow(
+            translateTitle: false,
+            title: description,
+            subtitle: about,
+            showChevron: false,
+            maxTitleLines: 3,
+          ),
+        ],
+      );
+
+  static GroupedSection _reportHead(AiFindRecord record) => _head(
+    record.description,
+    '深度：${AiFindDepth.fromName(record.depth).label} · '
+    '${aiFindTokens(record.tokens)}',
+  );
+
+  /// 進行中與暫停中：描述下面一張是現在在做的事（暫停中是「已暫停」）與
+  /// 用量，問過的輪收在「經過」；最後一張卡片兩列，做著時「暫停｜結束」，
+  /// 暫停中「繼續｜結束」。
   List<Widget> _running(
     BuildContext context,
     AiFindRun run,
@@ -622,15 +657,6 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
     return [
       GroupedSection(
         children: [
-          GroupedRow(
-            leading: aiInfoIcon(context, Icons.auto_awesome_outlined),
-            // 使用者自己寫的描述照原文（ADR 0066）。
-            translateTitle: false,
-            title: session.description,
-            subtitle: '深度：${session.depth.label}',
-            showChevron: false,
-            maxTitleLines: 3,
-          ),
           if (run.isPaused)
             GroupedRow(
               leading: aiInfoIcon(context, Icons.pause_circle_rounded),
@@ -640,15 +666,15 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
               showChevron: false,
             )
           else
-            GroupedRow(
-              leading: aiRepairStepIcon(
-                context,
-                failed ? AiRepairStepState.failed : AiRepairStepState.running,
+            AiRunSteps([
+              (
+                state: failed
+                    ? AiRepairStepState.failed
+                    : AiRepairStepState.running,
+                title: session.now,
+                detail: null,
               ),
-              title: session.now,
-              maxTitleLines: 3,
-              showChevron: false,
-            ),
+            ]),
           GroupedRow(
             leading: aiInfoIcon(context, Icons.data_usage_rounded),
             title: 'AI 用量',
@@ -658,7 +684,7 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
           ?_sentToRow(leading: aiInfoIcon(context, Icons.send_rounded)),
         ],
       ),
-      ?history,
+      AiRunList.history(context, history),
       GroupedSection(
         children: repairRunControls(run, onResume: () => _resume(run)),
       ),
@@ -671,22 +697,10 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
     AiFindRecord record, {
     required bool finished,
   }) {
-    final depth = AiFindDepth.fromName(record.depth);
     final bodyStyle = AppTextStyles.bodySm.copyWith(
       color: Theme.of(context).colorScheme.onSurface,
     );
     return [
-      GroupedSection(
-        children: [
-          GroupedRow(
-            translateTitle: false,
-            title: record.description,
-            subtitle: '深度：${depth.label} · ${aiFindTokens(record.tokens)}',
-            showChevron: false,
-            maxTitleLines: 3,
-          ),
-        ],
-      ),
       if (record.outcome != AiFindOutcome.found)
         GroupedSection(
           children: [

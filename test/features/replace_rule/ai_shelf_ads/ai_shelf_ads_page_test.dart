@@ -27,6 +27,8 @@ import 'package:night_reader/features/replace_rule/ai_shelf_ads/app_ai_shelf_ads
 import 'package:night_reader/features/source_manager/ai_repair/ai_repair_settings_page.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/lists/press_ink.dart';
+import 'package:night_reader/shared/widgets/lists/selection_circle.dart';
 
 import 'package:provider/provider.dart';
 
@@ -232,22 +234,75 @@ void main() {
     expect(asked, hasLength(2));
 
     // 可能誤刪的不先勾；做完也不會自己存。
-    final boxes = tester.widgetList<Checkbox>(find.byType(Checkbox));
-    expect(boxes.map((box) => box.value), [true, true, false]);
+    final boxes = tester.widgetList<SelectionCircle>(
+      find.byType(SelectionCircle),
+    );
+    expect(boxes.map((box) => box.selected), [true, true, false]);
     expect(find.text('2 本 · 3 章 · 3 處'), findsOneWidget);
     expect(find.text('可能誤刪正文'), findsOneWidget);
     expect(await rules(tester), isEmpty);
+
+    // 每條下面列一句會刪的字：一行、收在箭頭左邊；像正文的先列它。
+    for (final text in [adsNotice, adsPromo, adsProse]) {
+      final line = find.text(text);
+      expect(line, findsOneWidget);
+      expect(
+        tester.getSize(line).height,
+        lessThan(tester.getSize(find.text('2 本 · 3 章 · 3 處')).height * 1.5),
+      );
+      final row = find.ancestor(of: line, matching: find.byType(Row)).first;
+      expect(
+        tester.getRect(line).right,
+        lessThanOrEqualTo(
+          tester
+              .getRect(
+                find.descendant(
+                  of: row,
+                  matching: find.byIcon(Icons.chevron_right_rounded),
+                ),
+              )
+              .left,
+        ),
+      );
+    }
+
+    // 圓勾那一欄整格按得到，念得出是哪一條、勾了沒。
+    final semantics = tester.ensureSemantics();
+    final check = find.bySemanticsLabel('選取規則「移除閒話區」');
+    expect(tester.getSize(check).width, greaterThanOrEqualTo(44));
+    expect(tester.getSize(check).height, greaterThanOrEqualTo(44));
+    expect(
+      tester.getSemantics(check),
+      isSemantics(
+        label: '選取規則「移除閒話區」',
+        hasCheckedState: true,
+        isChecked: true,
+        hasTapAction: true,
+      ),
+    );
+    // 名稱、會刪的字與範圍合成一次念完。
+    expect(
+      find.bySemanticsLabel(RegExp('會刪掉「${RegExp.escape(adsProse)}」')),
+      findsOneWidget,
+    );
+    semantics.dispose();
 
     await tester.tap(find.text('移除閒話區'));
     await tester.pumpAndSettle();
     expect(find.byType(AiReplaceRuleSuggestionView), findsOneWidget);
     expect(find.text('已試套 4 章'), findsOneWidget);
     expect(find.textContaining('《夜雨聽書》第 1 章'), findsOneWidget);
-    expect(find.textContaining(adsNotice, findRichText: true), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(AiReplaceRuleSuggestionView),
+        matching: find.textContaining(adsNotice, findRichText: true),
+      ),
+      findsOneWidget,
+    );
     await tester.tap(find.text('返回'));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byType(Checkbox).at(1));
+    await tester.tap(find.byType(SelectionCircle).at(1));
     await tester.pump();
     await tester.tap(find.text('儲存 1 條'));
     await settle(tester, () => shown('已新增 1 條替換規則'));
@@ -261,6 +316,49 @@ void main() {
     await tester.tap(find.text('復原'));
     await settle(tester, () => shown('已復原'));
     expect(await rules(tester), isEmpty);
+    await leave(tester);
+  });
+
+  testWidgets('關閉動畫後預覽直接切到下一筆，翻閱按鈕有名稱也按得到', (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final semantics = tester.ensureSemantics();
+    await show(
+      tester,
+      () => pageOf(starter((_, _) async => adsReply([adsNoticeRule]))),
+    );
+    await tester.tap(find.text('開始找'));
+    await settle(tester, () => shown('套用範圍'));
+    await tester.tap(find.text('移除閒話區'));
+    await tester.pumpAndSettle();
+    final preview = find.byType(AiReplaceRuleSuggestionView);
+    Finder excerpt(String text) => find.descendant(
+      of: preview,
+      matching: find.textContaining(text, findRichText: true),
+    );
+    expect(excerpt(adsNotice), findsOneWidget);
+    final next = find.ancestor(
+      of: find.byTooltip('下一筆'),
+      matching: find.byType(IconButton),
+    );
+    final size = tester.getSize(next);
+    expect(size.width, greaterThanOrEqualTo(44));
+    expect(size.height, greaterThanOrEqualTo(44));
+    expect(
+      tester.getSemantics(next),
+      isSemantics(tooltip: '下一筆', isButton: true, hasTapAction: true),
+    );
+    // 輕點圖示外圍也翻得到，驗到的是按鈕的可按區，不只圖示大小。
+    await tester.tapAt(tester.getCenter(next) + const Offset(21, 0));
+    await tester.pump();
+    await tester.pump();
+    expect(excerpt(adsNotice), findsNothing);
+    expect(excerpt(adsMoreNotice), findsOneWidget);
+    final at = tester.getRect(excerpt(adsMoreNotice));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(excerpt(adsMoreNotice)), at);
+    semantics.dispose();
     await leave(tester);
   });
 
@@ -283,7 +381,7 @@ void main() {
       await tester.tap(row);
       await tester.pump();
     }
-    expect(find.text('自己選 · 12／12'), findsOneWidget);
+    expect(find.text('12 / 12 本'), findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.text('12 本'), findsOneWidget);
@@ -382,6 +480,20 @@ void main() {
     expect(work.isBusy, isTrue);
     expect(run.runningStatus.title, aiShelfAdsTitle);
     expect(find.text(aiShelfAdsDefaultDescription), findsOneWidget);
+    final semantics = tester.ensureSemantics();
+    await tester.pump();
+    final pause = find.ancestor(
+      of: find.text('暫停'),
+      matching: find.byType(PressInk),
+    );
+    final size = tester.getSize(pause);
+    expect(size.height, greaterThanOrEqualTo(44));
+    expect(size.width, greaterThanOrEqualTo(44));
+    expect(
+      tester.getSemantics(pause),
+      isSemantics(label: '暫停', hasTapAction: true),
+    );
+    semantics.dispose();
     await tester.tap(find.text('暫停'));
     await settle(tester, () => run.canResume);
     expect(find.text('已暫停'), findsOneWidget);
@@ -400,7 +512,7 @@ void main() {
     await settle(tester, () => shown('看 3 本書的片段'));
     await tester.tap(find.text('結束'));
     await settle(tester, () => shown('已結束'));
-    expect(find.byType(Checkbox), findsNothing);
+    expect(find.byType(SelectionCircle), findsNothing);
     expect(await rules(tester), isEmpty);
     expect(file.closed, isTrue);
     await leave(tester);

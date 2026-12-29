@@ -29,6 +29,7 @@ import 'package:night_reader/features/search/ai_find/ai_find_page.dart';
 import 'package:night_reader/features/search/ai_find/ai_find_run.dart';
 import 'package:night_reader/features/search/models/search_scope.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -572,6 +573,7 @@ void main() {
 
   testWidgets('while it runs, the page shows what the AI is doing now and '
       'keeps the earlier rounds folded under 經過', (tester) async {
+    final first = Completer<AiReply>();
     final hold = Completer<AiReply>();
     var asked = 0;
     late AiFindRun run;
@@ -593,9 +595,7 @@ void main() {
                 description: description,
                 depth: depth,
                 library: _Library(),
-                ask: (_, _) async => ++asked == 1
-                    ? _call('search', {'keyword': '穿越'})
-                    : hold.future,
+                ask: (_, _) async => ++asked == 1 ? first.future : hold.future,
                 log: logOf(description),
               ),
               save: (_) async {},
@@ -607,6 +607,17 @@ void main() {
     await tester.enterText(find.byType(TextField), '穿越');
     await tester.pumpAndSettle();
     await tester.tap(find.text('開始找書'));
+    await settle(tester, () => asked == 1);
+    await tester.pump(const Duration(seconds: 1));
+    double pauseTop() => tester.getTopLeft(find.text('暫停')).dy;
+    final start = pauseTop();
+    first.complete(_call('search', {'keyword': '穿越'}));
+    await settle(tester, () => find.text('經過').evaluate().isNotEmpty);
+    expect(pauseTop(), start, reason: '第一筆經過不能讓暫停直接跳到下一列');
+    await tester.pump(AppMotion.sheetIn ~/ 2);
+    final midway = pauseTop();
+    await tester.pump(AppMotion.sheetIn);
+    expect(midway, inExclusiveRange(start, pauseTop()));
     await settle(tester, () => asked >= 2);
     await tester.pump();
 

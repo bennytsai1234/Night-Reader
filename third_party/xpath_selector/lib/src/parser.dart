@@ -243,6 +243,7 @@ List<String?> parseAttr({
 
   if (selectorList.isNotEmpty) {
     final lastSelector = selectorList.last;
+    late final selected = elements.toSet();
     for (final element in elements) {
       if (lastSelector.attr != null) {
         // @attr
@@ -256,9 +257,7 @@ List<String?> parseAttr({
         // the element's own text nodes; `//text()` every text node inside,
         // in document order.
         if (lastSelector.selectorType == SelectorType.descendant) {
-          if (elements.any((e) => e != element && _isAncestor(e, element))) {
-            continue;
-          }
+          if (_hasAncestorIn(selected, element)) continue;
           result.addAll(_descendantTextNodes(element));
         } else {
           result.addAll(ownTextNodes(element));
@@ -280,9 +279,9 @@ List<String?> parseAttr({
   return result;
 }
 
-bool _isAncestor(XPathNode ancestor, XPathNode node) {
+bool _hasAncestorIn(Set<XPathNode> nodes, XPathNode node) {
   for (var p = node.parent; p != null; p = p.parent) {
-    if (p == ancestor) return true;
+    if (nodes.contains(p)) return true;
   }
   return false;
 }

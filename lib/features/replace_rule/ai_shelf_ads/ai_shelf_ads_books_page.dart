@@ -53,9 +53,13 @@ class _AiShelfAdsBooksPageState extends State<AiShelfAdsBooksPage> {
             ],
           ),
           GroupedSection(
-            header: '自己選 · ${_selected.length}／$aiShelfAdsMaxBooks',
             sliced: true,
             children: [
+              GroupedRow(
+                title: '自己選',
+                heading: true,
+                value: '${_selected.length} / $aiShelfAdsMaxBooks 本',
+              ),
               for (final book in widget.books)
                 GroupedCheckRow(
                   title: context.zh(book.name),
