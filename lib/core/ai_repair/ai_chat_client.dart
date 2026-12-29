@@ -681,14 +681,17 @@ class AiChatClient {
       final status = response.statusCode ?? 0;
       final body = response.data!;
       final type = response.headers.value(Headers.contentTypeHeader) ?? '';
+      final badStatus = status < 200 || status >= 300;
+      final streamed = !badStatus && type.contains('event-stream');
       Duration? firstData;
       final bytes = <int>[];
       final decoder = utf8.decoder.startChunkedConversion(reader);
+      DioExceptionType? disconnect;
       try {
         await for (final chunk in body.stream) {
           firstData ??= watch.elapsed;
           armStall();
-          if (status < 200 || status >= 300 || !type.contains('event-stream')) {
+          if (!streamed) {
             bytes.addAll(chunk);
             if (bytes.length > maxResponseBytes) {
               throw const AiServiceException('AI 回的內容太長');
@@ -703,30 +706,29 @@ class AiChatClient {
       } on FormatException {
         reader.malformed();
       } on IOException {
-        // 串流也可能直接收到系統的斷線錯誤。已報上限時仍照上限收尾。
-        if (!reader.pendingServiceLimit) rethrow;
+        // 連線套件也可能原樣轉交系統的斷線錯誤。和提早關閉一樣，
+        // 讓下面先處理停止、已收到的結尾和服務錯誤。
+        disconnect = DioExceptionType.connectionError;
       } on DioException catch (error) {
         if (stopped == null && CancelToken.isCancel(error)) rethrow;
-        // 以已收到的結尾或錯誤為準。沒有這兩種訊號才是半途斷線。
-        if (reader.problem == null && !reader.ended) {
-          throw stopped ??
-              AiServiceException(
-                'AI 服務的連線中斷了',
-                retryable: error.type != DioExceptionType.badCertificate,
-                usage: reader.estimate,
-                estimated: reader.estimated,
-              );
-        }
+        disconnect = error.type;
       }
       if (stopped case final reason?
           when reader.problem == null && !reader.ended) {
         throw reason;
       }
-      if (status < 200 || status >= 300) {
-        final data = _json(bytes);
+      final data = streamed ? null : _json(bytes);
+      if (badStatus) {
         reader.readUsage(data);
+      } else if (!streamed && (disconnect == null || data != null)) {
+        // 非串流的尾端斷線時，讀得懂的用量、錯誤與輸出上限仍有效。
+        reader.whole(data);
+      }
+      if (cancelToken?.cancelError case final cancelled?) throw cancelled;
+      final canRetry = disconnect != DioExceptionType.badCertificate;
+      if (badStatus) {
         final failure = _failure(status, data, service.apiKey);
-        if (wire == AiWire.messages && status == 400) {
+        if (disconnect == null && wire == AiWire.messages && status == 400) {
           // 官方說這個錯只能認這句話，其他的字會改。
           if (data case {'error': {'message': final String message}}
               when message.contains(
@@ -737,13 +739,11 @@ class AiChatClient {
         }
         throw AiServiceException(
           failure,
-          retryable: _retryable(data, status: status),
+          retryable: canRetry && _retryable(data, status: status),
           usage: reader.usage,
           estimated: false,
         );
       }
-      if (!type.contains('event-stream')) reader.whole(_json(bytes));
-      if (cancelToken?.cancelError case final cancelled?) throw cancelled;
       if (reader.pendingServiceLimit) throw reader.serviceLimitError;
       if (reader.problem case final problem?) {
         throw AiServiceException(
@@ -753,17 +753,16 @@ class AiChatClient {
           estimated: reader.estimated,
         );
       }
-      // 沒收到結束就斷的，工具呼叫與要送回的項目都可能不完整，同連線中斷
-      // （程式審查）。
-      if (!reader.ended) {
+      if (reader.runaway case final reason?) throw reason;
+      // 串流能用正式結尾確認收完。整份回覆要等傳輸成功，才可交出工具。
+      if (!reader.ended || !streamed && disconnect != null) {
         throw AiServiceException(
           'AI 服務的連線中斷了',
-          retryable: true,
+          retryable: canRetry,
           usage: reader.estimate,
           estimated: reader.estimated,
         );
       }
-      if (reader.runaway case final reason?) throw reason;
       if (reader.hasIncompleteCall) {
         throw AiServiceException(
           'AI 服務的工具呼叫沒有收完整',

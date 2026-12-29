@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -18,6 +19,8 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/core/chinese/chinese_utils.dart';
+
+import '../../support/fake_claude.dart';
 
 SearchBook _book(String name, {String author = '作者', int type = 0}) =>
     SearchBook(
@@ -1850,6 +1853,80 @@ void main() {
         expect(next.stats!.cached, 60);
       });
     }
+
+    test('系統斷線保留最後實報，重開後從同一輪繼續，不重查書源', () async {
+      const privateText = 'fake-login-in-connection-error';
+      Stream<Uint8List> interrupted() async* {
+        yield utf8.encode(
+          'data: {"type":"message_start","message":{"usage":{"input_tokens":17,'
+          '"cache_read_input_tokens":80,"output_tokens":1}}}\n\n'
+          'data: {"type":"message_delta","usage":{"output_tokens":7}}\n\n',
+        );
+        throw const SocketException(privateText);
+      }
+
+      final service = FakeClaude([
+        claudeCall('a', 'search', {'keyword': '穿越'}),
+        ResponseBody(
+          interrupted(),
+          200,
+          headers: {
+            Headers.contentTypeHeader: ['text/event-stream'],
+          },
+        ),
+        claudeCall('b', 'submit', {
+          'books': [
+            {'book': 'b1', 'reason': '符合條件'},
+          ],
+          'summary': '找到一本',
+        }),
+      ]);
+      AgentAsk ask(AiChatClient client) =>
+          (messages, token) =>
+              client.complete(messages, tools: aiFindTools, cancelToken: token);
+      final saved = <String>[];
+      final books = library();
+      final find = session(
+        books,
+        _Ai([]),
+        depth: AiFindDepth.quick,
+        ask: ask(service.client()),
+      )..onCheckpoint = saved.add;
+      await find.start();
+      expect(service.requests, hasLength(2));
+      expect(find.isPaused, isTrue);
+      expect(find.interrupted, isTrue);
+      expect(find.record, isNull);
+      expect(find.tokens, 12 + 97 + 7);
+      expect(books.calls, hasLength(1));
+      expect(saved, everyElement(isNot(contains(privateText))));
+      expect(find.log.summary, isNot(contains(privateText)));
+
+      final reopened = library();
+      final next = AiFindSession.restore(
+        saved.last,
+        library: reopened,
+        ask: ask(service.client()),
+        log: find.log,
+      );
+      sessions.add(next);
+      expect(next.nextRound, 2);
+      expect(next.tokens, find.tokens);
+      expect(next.conversationId, find.conversationId);
+      await next.start();
+      expect(service.requests, hasLength(3));
+      expect(service.requests.last, service.requests[1]);
+      expect(reopened.calls, isEmpty);
+      expect(next.outcome, AiFindOutcome.found);
+      expect(next.picks.single.book.name, books.results['穿越']!.first.name);
+      expect(next.tokens, 12 + 97 + 7 + 12);
+      expect(next.stats!.cached, 80);
+      expect(next.stats!.toolCalls, 2);
+      expect(
+        await (await next.log.file())!.readAsString(),
+        isNot(contains(privateText)),
+      );
+    });
 
     for (final empty in [false, true]) {
       test('中斷前只回文字的次數繼續計算（空白回覆=$empty）', () async {
