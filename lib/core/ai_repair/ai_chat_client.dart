@@ -238,7 +238,7 @@ final class AiReply {
 
 /// AI 服務回了錯，或回的東西讀不懂；[message] 給使用者看。[retryable] 是
 /// 一時的狀況（連線中斷、HTTP 408／429／5xx），整件重跑可能就好。[usage]
-/// 包含空白回覆時服務回報的用量，或中途斷線時的估計（[_StreamReader.estimate]）。
+/// 是出錯前服務回報的用量，沒回報過時是照字數的估計（[_StreamReader.estimate]）。
 class AiServiceException implements Exception {
   const AiServiceException(this.message, {this.retryable = false, this.usage});
 
@@ -475,7 +475,10 @@ class AiChatClient {
                 tail: reader.tail,
                 usage: reader.estimate,
               )
-            : AiStalled('AI 服務 ${bounds.total.inSeconds} 秒都沒有回覆'),
+            : AiStalled(
+                'AI 服務 ${bounds.total.inSeconds} 秒都沒有回覆',
+                usage: reader.estimate,
+              ),
       );
     });
     armStall();
@@ -562,10 +565,11 @@ class AiChatClient {
         throw AiServiceException(
           'AI 服務出錯：${_withoutKey(message, service.apiKey)}',
           retryable: true,
+          usage: reader.estimate,
         );
       }
       if (reader.declined case final message?) {
-        throw AiServiceException(message);
+        throw AiServiceException(message, usage: reader.estimate);
       }
       // 沒收到結束就斷的，工具呼叫與要送回的項目都可能不完整，同連線中斷
       // （程式審查）。

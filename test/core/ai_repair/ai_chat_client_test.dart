@@ -553,6 +553,30 @@ void main() {
       },
     );
 
+    test('the usage a service reported before an error is kept', () async {
+      await expectLater(
+        _client(
+          _Stream([
+            _event({
+              'choices': <Object>[],
+              'usage': {'prompt_tokens': 50, 'completion_tokens': 3},
+            }),
+            _event({
+              'error': {'message': 'busy'},
+            }),
+          ]),
+        ).complete([const AiMessage.user('hi')], limits: limits),
+        throwsA(
+          isA<AiServiceException>().having((e) => e.usage, 'usage', (
+            prompt: 50,
+            cached: 0,
+            completion: 3,
+            reasoning: 0,
+          )),
+        ),
+      );
+    });
+
     // 連線半路斷掉、服務沒說這則回完了：前半段的指令可能不完整，不執行。
     test('a stream that closes without an ending is a dropped connection, '
         'even with a complete call', () async {
@@ -1710,6 +1734,54 @@ void main() {
               .having((e) => e.retryable, 'retryable', isTrue),
         ),
       );
+    });
+
+    test('the usage reported before an error or a refusal is kept', () async {
+      final start = event({
+        'type': 'message_start',
+        'message': {
+          'usage': {
+            'input_tokens': 17,
+            'cache_read_input_tokens': 80,
+            'output_tokens': 1,
+          },
+        },
+      });
+      for (final (name, end) in [
+        (
+          'error',
+          [
+            event({
+              'type': 'error',
+              'error': {'type': 'overloaded_error', 'message': 'busy'},
+            }),
+          ],
+        ),
+        (
+          'refusal',
+          [
+            event({
+              'type': 'message_delta',
+              'delta': {'stop_reason': 'refusal'},
+            }),
+            event({'type': 'message_stop'}),
+          ],
+        ),
+      ]) {
+        await expectLater(
+          claude(_Stream([start, ...end]))
+              .complete([const AiMessage.user('hi')]),
+          throwsA(
+            isA<AiServiceException>().having((e) => e.usage, 'usage', (
+              prompt: 97,
+              cached: 80,
+              completion: 1,
+              reasoning: 0,
+            )),
+          ),
+          reason: name,
+        );
+      }
     });
 
     test('the model menu asks Anthropic with its own key header', () async {
