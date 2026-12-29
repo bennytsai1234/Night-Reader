@@ -69,7 +69,15 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
   /// 叫「全部」，不限分組不能用字串表示。
   String? selectedGroup;
   bool isSearching = false;
-  String status = '正在初始化...';
+  String get status => statusText.value;
+  set status(String value) => statusText.value = value;
+
+  /// [status] 單獨聽：幾百個書源多半沒有這本書，每搜完一個只有這行字變，
+  /// 不為它重建整個面板。
+  final ValueNotifier<String> statusText = ValueNotifier('正在初始化...');
+
+  /// 上次通知之後 [allResults] 變過。
+  bool _resultsChanged = false;
 
   /// 預設不校驗作者（同 Legado `AppConfig.changeSourceCheckAuthor` 預設關）；
   /// 打開後搜到的作者「含」這本書的作者就列。
@@ -379,6 +387,7 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
     _disposed = true;
     _activeSearchId++;
     _cancelActiveSearch();
+    statusText.dispose();
     super.dispose();
   }
 
@@ -429,6 +438,10 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
       _isSameBook(result.name, result.author, checkAuthor: false);
 
   void _replaceSourceResults(String sourceUrl, List<SearchBook> results) {
+    if (results.isEmpty &&
+        !allResults.any((result) => result.origin == sourceUrl)) {
+      return;
+    }
     allResults = [
       for (final result in allResults)
         if (result.origin != sourceUrl) result,
@@ -442,6 +455,7 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
       for (final result in results) _resultKey(result): result,
     };
     allResults = _sortResults(merged.values.toList());
+    _resultsChanged = true;
     _rebuildFilteredResults();
   }
 
@@ -520,7 +534,7 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
 
   void _updateSearchingStatus(int completedSources, int totalSources) {
     status = _searchingText(completedSources, totalSources);
-    _notifySafely();
+    if (_resultsChanged) _notifySafely();
   }
 
   void _cancelActiveSearch() {
@@ -591,6 +605,7 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
 
   void _notifySafely() {
     if (!_disposed) {
+      _resultsChanged = false;
       notifyListeners();
     }
   }

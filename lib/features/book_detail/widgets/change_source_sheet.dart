@@ -323,8 +323,13 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
           ),
           _statusRow(
             _isSwitchingSource
-                ? (widget.borrow == null ? '正在切換來源…' : '正在載入目錄…')
-                : notice?.message ?? provider.status,
+                ? UiText(widget.borrow == null ? '正在切換來源…' : '正在載入目錄…')
+                : notice != null
+                ? UiText(notice.message)
+                : ValueListenableBuilder(
+                    valueListenable: provider.statusText,
+                    builder: (_, text, _) => UiText(text),
+                  ),
             trailing: _isSwitchingSource
                 ? null
                 : _noticeAction(notice) ??
@@ -555,7 +560,7 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
   /// 夾在目前來源卡與清單中間的那一行：狀態與來源數是資料，用粗字（ADR
   /// 0076），上下一樣。列尾的動作字（[_noticeAction]）上下補到 44 時超出
   /// 這一行的那一截由整行接，[HitSlop] 收不到上層範圍外的點擊。
-  Widget _statusRow(String text, {Widget? trailing}) => Padding(
+  Widget _statusRow(Widget text, {Widget? trailing}) => Padding(
     padding: const EdgeInsets.fromLTRB(
       AppGrouped.margin + AppGrouped.rowPadding,
       AppGrouped.sectionGap,
@@ -573,7 +578,7 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
         minSize: const Size(0, AppGlass.buttonSize),
         child: Row(
           children: [
-            Expanded(child: UiText(text)),
+            Expanded(child: text),
             ?trailing,
           ],
         ),
@@ -652,7 +657,7 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
             ),
           ),
           _statusRow(
-            borrowing ? '正在借這一章…' : notice?.message ?? '',
+            UiText(borrowing ? '正在借這一章…' : notice?.message ?? ''),
             trailing: borrowing ? null : _noticeAction(notice),
           ),
           Expanded(
