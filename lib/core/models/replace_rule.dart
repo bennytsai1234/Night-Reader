@@ -1,4 +1,5 @@
 import '../utils/java_regexp.dart';
+import '../utils/rule_pattern.dart';
 import 'json_read.dart';
 
 /// ReplaceRule - 替換淨化規則模型
@@ -101,6 +102,7 @@ class ReplaceRule {
     if (pattern.isEmpty) return content;
     try {
       if (isRegex) {
+        if (ruleCannotMatch(pattern, content)) return content;
         final reg = javaRegExp(pattern);
         if (replacement.startsWith('@js:')) {
           if (runJs == null) return content;
