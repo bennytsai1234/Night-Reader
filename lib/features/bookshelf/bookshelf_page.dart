@@ -1257,6 +1257,7 @@ class _BookshelfPageState extends State<BookshelfPage>
     void check() {
       if (!page.value.enabled ||
           tab?.descendantsAreFocusable == false ||
+          !provider.canRestoreBookOrder ||
           provider.arrangement != arrangement) {
         _dismissSortNotice();
       }
@@ -1283,6 +1284,7 @@ class _BookshelfPageState extends State<BookshelfPage>
       if (!mounted ||
           !becomesCustom ||
           _stopWatchingSort == null ||
+          !provider.canRestoreBookOrder ||
           provider.sortMode != BookshelfSortMode.custom ||
           provider.arrangement.moves != before.moves + 1) {
         return;

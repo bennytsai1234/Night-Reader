@@ -283,7 +283,9 @@ class BookshelfProvider extends BookshelfProviderBase
       }
       rememberShelf(books);
       loadErrorMessage = null;
+      final undoExpired = invalidateStaleUndo(books);
       listChanged =
+          undoExpired ||
           hadError ||
           showsLoading ||
           !_sameOrder(previous, books) ||

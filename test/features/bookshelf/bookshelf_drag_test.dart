@@ -12,6 +12,7 @@ import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_group.dart';
+import 'package:night_reader/core/utils/app_event_bus.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_book_tiles.dart';
@@ -378,6 +379,41 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(painted(tester), urls([3, 2, 4, 1, 5, 6]));
+  }
+
+  for (final change in ['章數', '同址換源', '換源改址', '序號']) {
+    testWidgets('背景更新$change，只有仍有效的復原留在畫面上', (tester) async {
+      await dragIntoCustomOrder(tester);
+      final edited = dao.shelf[4];
+      if (change == '章數') {
+        edited.totalChapterNum++;
+      } else if (change == '序號') {
+        edited.order = 10;
+      } else {
+        final url = change == '同址換源' ? 'u5' : 'u9';
+        dao.shelf[4] = edited.copyWith(bookUrl: url, origin: '新來源');
+        AppEventBus().fire(
+          AppEventBus.bookSwitched,
+          data: BookSwitchedEvent(fromBookUrl: 'u5', toBookUrl: url),
+        );
+      }
+      AppEventBus().fire(AppEventBus.upBookshelf);
+      await tester.pumpAndSettle();
+      await provider.loaded;
+      await tester.pumpAndSettle();
+      final undo = find.text('復原');
+      if (change == '章數') {
+        await tester.tap(undo);
+        await tester.pumpAndSettle();
+        expect(provider.sortMode, BookshelfSortMode.recentRead);
+        expect(painted(tester), urls([1, 2, 3, 4, 5, 6]));
+        expect(provider.books[4].totalChapterNum, edited.totalChapterNum);
+      } else {
+        expect(undo, findsNothing);
+        expect(find.text('已改成自訂排序'), findsNothing);
+        expect(provider.sortMode, BookshelfSortMode.custom);
+      }
+    });
   }
 
   testWidgets('第二次放下就收起第一次的復原，重開保留兩次移動', (tester) async {

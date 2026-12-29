@@ -448,6 +448,29 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
   int _moves = 0;
   _SavedMove? _undo;
 
+  /// 寫入期間復原提示仍在等候，待書單交回後才決定能否顯示。
+  bool get canRestoreBookOrder => orderPending || _undo != null;
+
+  bool _canRestore(_SavedMove undo, List<Book> latest) {
+    if (latest.length != undo.ids.length) return false;
+    for (final book in latest) {
+      final at = book.order;
+      if (at < 0 || at >= undo.ids.length || undo.ids[at] != bookDragId(book)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// 書單或序號被改過就收起復原。真正寫回時仍在交易內再確認一次。
+  @protected
+  bool invalidateStaleUndo(List<Book> latest) {
+    final undo = _undo;
+    if (undo == null || orderPending || _canRestore(undo, latest)) return false;
+    _undo = null;
+    return true;
+  }
+
   /// 只記是哪一次移動，能復原的序號要等交易內讀到當下的清單才知道。
   ShelfArrangement get arrangement => (sortMode: sortMode, moves: _moves);
 
@@ -540,15 +563,7 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
         if (before.moves + 1 != _moves || undo == null) return;
         final restored = await bookDao.transaction(() async {
           final latest = await bookDao.getShelfOrder();
-          if (latest.length != undo.ids.length) return false;
-          for (final book in latest) {
-            final at = book.order;
-            if (at < 0 ||
-                at >= undo.ids.length ||
-                undo.ids[at] != bookDragId(book)) {
-              return false;
-            }
-          }
+          if (!_canRestore(undo, latest)) return false;
           await bookDao.updateOrders(undo.restore);
           return true;
         });
