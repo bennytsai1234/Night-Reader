@@ -38,6 +38,7 @@ import 'package:night_reader/features/reader/features/brightness/reader_brightne
 import 'package:night_reader/features/reader/features/brightness/reader_brightness_bar.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_sheet.dart';
 import 'package:night_reader/features/reader/features/menu/reader_bottom_menu.dart';
+import 'package:night_reader/features/reader/screen/frame_pieces.dart';
 import 'package:night_reader/features/reader/screen/listen_select.dart';
 import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
 import 'package:night_reader/features/reader/screen/reader_side_panel.dart';
@@ -254,6 +255,10 @@ class _ReaderPageState extends State<ReaderPage>
   );
   bool _entranceWatched = false;
 
+  /// 換頁的第一格只建閱讀頁自己與控制器，正文的紙與頁首頁尾下一格才建：
+  /// 擠在同一格會超過上限，那一格這一頁還沒露出來（[FramePieces.enter]）。
+  final FramePieces _built = FramePieces(1);
+
   /// 只拿來計骨架淡入的時長（頁首頁尾骨架與照紀錄畫的正文骨架都是
   /// [AppMotion.fade]）：開書時和這一頁的第一幀同時開始，從目錄跳章時和
   /// 蓋紙同時開始。
@@ -310,6 +315,7 @@ class _ReaderPageState extends State<ReaderPage>
     super.didChangeDependencies();
     _viewportWidth = MediaQuery.sizeOf(context).width;
     _syncMenuInset();
+    _built.enter(context);
     if (_entranceWatched) return;
     _entranceWatched = true;
     unawaited(_awaitEntrance());
@@ -414,6 +420,7 @@ class _ReaderPageState extends State<ReaderPage>
     _info.dispose();
     _menuStatus.dispose();
     _menuInset.dispose();
+    _built.dispose();
     _lifecycle.dispose();
     _titleRevision.dispose();
     _host.menu.controlsVisible.removeListener(_dismissSyncHintOnMenu);
@@ -672,7 +679,7 @@ class _ReaderPageState extends State<ReaderPage>
 
     // 閱讀頁框架的幾何只跟這些值走：字號、行距、亮度與朗讀狀態都各自往下
     // 聽，不重建選單與頁首頁尾。
-    Widget tree = ListenSelect<_ShellInputs>(
+    final shell = ListenSelect<_ShellInputs>(
       listenable: settings,
       select: () => (
         hideStatusBar: settings.hideStatusBar,
@@ -772,12 +779,12 @@ class _ReaderPageState extends State<ReaderPage>
       ),
     );
 
-    tree = ReaderBookMap(
+    Widget tree = ReaderBookMap(
       controller: _bookMap,
       host: _host,
       canOpen: () => !_chapterPanel.isOnScreen,
       showNotice: _showNotice,
-      child: tree,
+      child: FramePiece(index: 1, built: _built, child: shell),
     );
     // 頁首頁尾的骨架和正文的紙同一口呼吸。
     tree = SharedSkeletonBreathScope(breath: _skeletonBreath, child: tree);

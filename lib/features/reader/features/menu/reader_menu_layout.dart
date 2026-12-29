@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/features/reader/features/brightness/reader_brightness_bar.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_entrance.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
+import 'package:night_reader/features/reader/screen/frame_pieces.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
 
@@ -25,7 +26,7 @@ class ReaderMenuLayout extends StatelessWidget {
   /// 上選單、下選單、下選單上方那排圓鈕、亮度條共四塊（[built]）。
   static const int pieces = 4;
 
-  /// 下選單上方那排圓鈕是第幾塊；由下選單自己包 [ReaderMenuPiece]。
+  /// 下選單上方那排圓鈕是第幾塊；由下選單自己包 [FramePiece]。
   static const int buttonsPiece = 3;
 
   final ValueListenable<bool> controlsVisible;
@@ -38,7 +39,7 @@ class ReaderMenuLayout extends StatelessWidget {
   /// 亮度條離畫面左邊多遠。
   final double brightnessSide;
 
-  /// 已經建到第幾塊（[ReaderMenuPiece]）；null 時一起建。
+  /// 已經建到第幾塊（[FramePiece]）；null 時一起建。
   final ValueListenable<int>? built;
 
   @override
@@ -47,16 +48,16 @@ class ReaderMenuLayout extends StatelessWidget {
     children: [
       LayoutId(
         id: _MenuSlot.top,
-        child: ReaderMenuPiece(index: 1, built: built, child: top),
+        child: FramePiece(index: 1, built: built, child: top),
       ),
       LayoutId(
         id: _MenuSlot.bottom,
-        child: ReaderMenuPiece(index: 2, built: built, child: bottom),
+        child: FramePiece(index: 2, built: built, child: bottom),
       ),
       if (brightness case final control?)
         LayoutId(
           id: _MenuSlot.brightness,
-          child: ReaderMenuPiece(
+          child: FramePiece(
             index: pieces,
             built: built,
             child: ReaderMenuEntrance(
@@ -74,33 +75,6 @@ class ReaderMenuLayout extends StatelessWidget {
         ),
     ],
   );
-}
-
-/// 選單的第 [index] 塊：[built] 數到它才建 [child]，沒輪到的先不建；別塊
-/// 輪到時不重建它。[built] 為 null 時直接建。
-class ReaderMenuPiece extends StatelessWidget {
-  const ReaderMenuPiece({
-    super.key,
-    required this.index,
-    required this.built,
-    required this.child,
-  });
-
-  final int index;
-  final ValueListenable<int>? built;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final built = this.built;
-    if (built == null) return child;
-    return ValueListenableBuilder<int>(
-      valueListenable: built,
-      builder: (_, count, child) =>
-          count >= index ? child! : const SizedBox.shrink(),
-      child: child,
-    );
-  }
 }
 
 enum _MenuSlot { top, bottom, brightness }

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/playback/sleep_timer.dart';
+import 'package:night_reader/features/reader/screen/frame_pieces.dart';
 import 'package:night_reader/features/reader/text_view/core/progress_snapshot.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
@@ -176,7 +177,7 @@ class ReaderBottomMenu extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              ReaderMenuPiece(
+              FramePiece(
                 index: ReaderMenuLayout.buttonsPiece,
                 built: built,
                 child: _buildFloatingButtons(context, menuStyle),

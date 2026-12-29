@@ -6,6 +6,7 @@ import 'package:night_reader/features/reader/features/menu/reader_bottom_menu.da
 import 'package:night_reader/features/reader/features/menu/reader_top_menu.dart';
 import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
 import 'package:night_reader/features/reader/screen/reader_page.dart';
+import 'package:night_reader/features/reader/screen/reader_page_shell.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
@@ -67,6 +68,26 @@ void main() {
     await openReader(tester);
     await rest(tester);
   }
+
+  testWidgets('打開書的第一格只建閱讀頁自己，紙與頁首頁尾下一格才建', (tester) async {
+    setUpPhone(tester);
+    await tester.runAsync(() async {
+      await setUpApp();
+      await seedLibrary();
+    });
+    await pumpApp(tester);
+    await tester.tap(find.text('夜雨聽書').first);
+    int shown(Type type) =>
+        find.byType(type, skipOffstage: false).evaluate().length;
+    for (var i = 0; i < 60 && shown(ReaderPage) == 0; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    expect(shown(ReaderPage), 1);
+    expect(shown(ReaderPageShell), 0);
+    await tester.pump(const Duration(milliseconds: 8));
+    expect(shown(ReaderPageShell), 1);
+    await tearDownApp(tester);
+  });
 
   testWidgets('選單點「下一章」不重建上下選單、章節按鈕與進度條', (tester) async {
     await openAppAndReader(tester);

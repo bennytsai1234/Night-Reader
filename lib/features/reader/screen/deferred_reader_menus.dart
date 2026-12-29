@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/widgets.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_layout.dart';
+import 'package:night_reader/features/reader/screen/frame_pieces.dart';
 
 /// 上下選單與亮度條等 [ready] 才建，一格建一塊，不擠在同一格；還沒建好就叫出選單（[controlsVisible]
 /// 變成開著）時當下建。選單的滑入照建好時的開關起步，所以交給選單的開關
@@ -37,7 +38,7 @@ class _DeferredReaderMenusState extends State<DeferredReaderMenus> {
   late final ValueNotifier<bool> _visible = ValueNotifier(false);
 
   /// 建到第幾塊；0 是還沒開始建。
-  final ValueNotifier<int> _built = ValueNotifier(0);
+  final FramePieces _built = FramePieces(ReaderMenuLayout.pieces);
 
   /// 當下建的選單還等著下一幀才打開。
   bool _opening = false;
@@ -49,7 +50,7 @@ class _DeferredReaderMenusState extends State<DeferredReaderMenus> {
     widget.controlsVisible.addListener(_onChanged);
     if (widget.ready.value) {
       // 一開始就能建：全部一起建。
-      _built.value = ReaderMenuLayout.pieces;
+      _built.finish();
       _visible.value = widget.controlsVisible.value;
     } else {
       _sync();
@@ -90,27 +91,16 @@ class _DeferredReaderMenusState extends State<DeferredReaderMenus> {
     if (!started && !visible) {
       if (!widget.ready.value) return false;
       _built.value = 1;
-      _buildNextPiece();
+      _built.start();
       return true;
     }
-    if (visible && _built.value < ReaderMenuLayout.pieces) {
-      _built.value = ReaderMenuLayout.pieces;
+    if (visible && !_built.done) {
+      _built.finish();
       _openNextFrame();
       return !started;
     }
     if (!_opening) _visible.value = visible;
     return false;
-  }
-
-  /// 這一格畫完再建下一塊。
-  void _buildNextPiece() {
-    WidgetsBinding.instance
-      ..addPostFrameCallback((_) {
-        if (!mounted || _built.value >= ReaderMenuLayout.pieces) return;
-        _built.value++;
-        _buildNextPiece();
-      })
-      ..ensureVisualUpdate();
   }
 
   /// 選單在這一幀收著建好，下一幀才照開關打開、開始滑入。
