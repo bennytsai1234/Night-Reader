@@ -139,9 +139,31 @@ void main() {
       () => openedOrFailed(world.player),
       limit: const Duration(milliseconds: 300),
     );
-    for (var i = 0; i < 20; i++) {
+    // 骨架底下一格建一列，都建好才換場。
+    for (var i = 0; i < 60; i++) {
       await tester.pump(const Duration(milliseconds: 50));
     }
+  }
+
+  /// [action] 之後半秒內重建了幾次集數列與書資訊。
+  Future<Map<String, int>> rebuildsAfter(
+    WidgetTester tester,
+    Future<void> Function() action,
+  ) async {
+    final counts = {'_EpisodeRow': 0, '_BookHeader': 0};
+    debugOnRebuildDirtyWidget = (element, _) {
+      final name = '${element.widget.runtimeType}';
+      if (counts.containsKey(name)) counts[name] = counts[name]! + 1;
+    };
+    try {
+      await action();
+      for (var i = 0; i < 30; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+    } finally {
+      debugOnRebuildDirtyWidget = null;
+    }
+    return counts;
   }
 
   Future<void> close(WidgetTester tester) => world.cleanup.close(tester);
@@ -189,6 +211,77 @@ void main() {
 
     await settle(tester);
     expect(find.text('第 1 集'), findsWidgets);
+    await close(tester);
+  });
+
+  testWidgets('按鍵與開關面板只重建看得出變化的列，不連整頁一起重排', (tester) async {
+    final book = _book(chapterIndex: 2);
+    world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
+    await tester.runAsync(() => world.seed(book));
+    await open(tester, book);
+    await settle(tester);
+    expect(find.text('第 3 集'), findsWidgets);
+
+    Matcher rows(int most) => isA<Map<String, int>>()
+        .having((c) => c['_EpisodeRow'], '集數列', lessThanOrEqualTo(most))
+        .having((c) => c['_BookHeader'], '書資訊', 0);
+
+    expect(
+      await rebuildsAfter(tester, () => tester.tap(find.byTooltip('倍速'))),
+      rows(0),
+      reason: '打開面板',
+    );
+    expect(
+      await rebuildsAfter(tester, () => tester.tapAt(const Offset(200, 100))),
+      rows(0),
+      reason: '關掉面板',
+    );
+    expect(
+      await rebuildsAfter(
+        tester,
+        () => tester.tap(find.byTooltip(world.player.mode.label)),
+      ),
+      rows(0),
+      reason: '換播放模式',
+    );
+    // 換集：原本那列與新的那列，各自最多跟著載入、出聲變兩次。
+    final next = await rebuildsAfter(
+      tester,
+      () => tester.tap(find.byTooltip('下一集')),
+    );
+    expect(next, rows(4), reason: '下一集');
+    expect(next['_EpisodeRow'], greaterThanOrEqualTo(2));
+    expect(
+      await rebuildsAfter(tester, () async => world.player.toggle()),
+      rows(1),
+      reason: '暫停或繼續',
+    );
+    await close(tester);
+  });
+
+  testWidgets('骨架換成清單前一格只建一列', (tester) async {
+    final book = _book();
+    world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
+    await tester.runAsync(() => world.seed(book));
+    await open(tester, book);
+    var built = 0;
+    var most = 0;
+    debugOnRebuildDirtyWidget = (element, _) {
+      if ('${element.widget.runtimeType}' == '_EpisodeRow') built++;
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = null);
+    final first = find.text('第 1 集', skipOffstage: false);
+    for (var i = 0; i < 300; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 1)),
+      );
+      built = 0;
+      await tester.pump(const Duration(milliseconds: 16));
+      if (built > most) most = built;
+    }
+    debugOnRebuildDirtyWidget = null;
+    expect(first, findsWidgets);
+    expect(most, 1);
     await close(tester);
   });
 

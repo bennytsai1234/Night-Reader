@@ -26,6 +26,7 @@ import 'package:night_reader/features/about/app_log_page.dart';
 import 'package:night_reader/features/reader/features/menu/reader_bottom_menu.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
 import 'package:night_reader/features/reader/features/settings/reader_orientation.dart';
+import 'package:night_reader/features/reader/screen/listen_select.dart';
 import 'package:night_reader/features/reader/screen/offline_retry.dart';
 import 'package:night_reader/features/reader/screen/reader_window_settings.dart';
 import 'package:night_reader/features/source_login/source_failure_remedy.dart';
@@ -42,6 +43,7 @@ import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/glass/header_scroll_fade.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/number_stepper_row.dart';
+import 'package:night_reader/shared/widgets/skeleton/cover_reveal.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/sleep_timer_section.dart';
 import 'package:night_reader/shared/widgets/book/toc_volume_row.dart';
@@ -310,49 +312,79 @@ class _AudiobookPageState extends State<AudiobookPage> {
   @override
   Widget build(BuildContext context) {
     final chrome = AppChrome.of(context);
-    return ListenableBuilder(
+    // 播放器每換一次狀態就通知；每一塊只在自己顯示的值變了才重建，按一顆鍵
+    // 不連整份集數清單一起重排（ADR 0029 做法 3）。
+    return ListenSelect(
       listenable: _player,
-      builder: (context, _) {
-        final book = _player.isCurrent(widget.book)
-            ? _player.book!
-            : widget.book;
-        return ReaderWindowSettings(
-          keepScreenOn: _player.keepAwake,
-          backlight: null,
-          dim: 0,
-          orientation: ReaderOrientation.system,
-          child: Scaffold(
-            extendBodyBehindAppBar: true,
-            backgroundColor: chrome.groupedBackground,
-            appBar: GlassNavHeader(
-              translateTitle: false,
-              title: context.zh(book.name),
-              actions: [_buildMoreButton(context)],
-            ),
-            body: Stack(
-              children: [
-                Positioned.fill(
-                  child: OfflineRetry(
-                    failures: _offline,
-                    place: _failedPlace,
-                    onRetry: () => unawaited(
-                      _player.retryFailed(resume: !_leftSinceFailure),
-                    ),
-                    builder: (context, offline) =>
-                        _buildBody(context, book, offline: offline),
-                  ),
-                ),
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  child: _ControlDock(player: _player),
-                ),
-              ],
-            ),
+      select: () => _player.keepAwake,
+      builder: (context, keepAwake, child) => ReaderWindowSettings(
+        keepScreenOn: keepAwake,
+        backlight: null,
+        dim: 0,
+        orientation: ReaderOrientation.system,
+        child: child!,
+      ),
+      child: ListenSelect(
+        listenable: _player,
+        select: () => _book.name,
+        builder: (context, name, child) => Scaffold(
+          extendBodyBehindAppBar: true,
+          backgroundColor: chrome.groupedBackground,
+          appBar: GlassNavHeader(
+            translateTitle: false,
+            title: context.zh(name),
+            actions: [_buildMoreButton(context)],
           ),
-        );
-      },
+          body: child,
+        ),
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: ListenSelect(
+                listenable: _player,
+                select: _bodyInputs,
+                builder: (context, _, _) => OfflineRetry(
+                  failures: _offline,
+                  place: _failedPlace,
+                  onRetry: () => unawaited(
+                    _player.retryFailed(resume: !_leftSinceFailure),
+                  ),
+                  builder: (context, offline) =>
+                      _buildBody(context, _book, offline: offline),
+                ),
+              ),
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: _ControlDock(player: _player),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 畫面上的這本書：播放器已經換到它時是播放器手上的那一份。
+  Book get _book =>
+      _player.isCurrent(widget.book) ? _player.book! : widget.book;
+
+  /// 清單與失敗畫面用到的值；播到哪一集、播著沒有由每一列自己看。書是同一個
+  /// 物件、內容直接改，所以比欄位。
+  Object _bodyInputs() {
+    final book = _book;
+    return (
+      _player.isCurrent(widget.book),
+      _player.chapters,
+      _player.phase == AudiobookPhase.openFailed ? _player.error : null,
+      _failedPlace,
+      _player.source,
+      book.name,
+      book.getRealAuthor(),
+      UnifiedCovers.coverOf(book),
+      book.originName,
+      book.totalChapterNum,
     );
   }
 
@@ -506,6 +538,8 @@ class _AudiobookPageState extends State<AudiobookPage> {
     return SkeletonSwitcher(
       loading: chapters.isEmpty || !_entered,
       backdrop: AppChrome.of(context).groupedBackground,
+      // 骨架底下一格建一列，都建好才換場，不擠在同一格（ADR 0029）。
+      waitForCovers: CoverWait.brief,
       skeleton: _buildSkeleton(context, book),
       builder: (context) => _buildList(context, book, chapters),
     );
@@ -561,28 +595,36 @@ class _AudiobookPageState extends State<AudiobookPage> {
         itemExtent: _rowExtentOf(context),
         delegate: SliverChildBuilderDelegate((context, i) {
           final chapter = chapters[i];
-          return _sliceOf(
-            context,
-            i,
-            chapters.length,
-            chapter.isVolume
-                ? TocVolumeRow(
-                    title: context.zh(chapter.title),
-                    count: _volumeSize(chapters, i),
-                    unit: '集',
-                  )
-                : _EpisodeRow(
-                    chapter: chapter,
-                    state: _stateOf(i),
-                    position: _player.position,
-                    downloaded: _downloaded.contains(
-                      BookChapterFiles.baseNameFor(chapter),
+          return CoverRevealSlot(
+            child: _sliceOf(
+              context,
+              i,
+              chapters.length,
+              chapter.isVolume
+                  ? TocVolumeRow(
+                      title: context.zh(chapter.title),
+                      count: _volumeSize(chapters, i),
+                      unit: '集',
+                    )
+                  : ListenSelect(
+                      listenable: _player,
+                      select: () => _stateOf(i),
+                      builder: (context, state, _) => _EpisodeRow(
+                        chapter: chapter,
+                        state: state,
+                        position: _player.position,
+                        downloaded: _downloaded.contains(
+                          BookChapterFiles.baseNameFor(chapter),
+                        ),
+                        // 付費章節不放，只提示（ADR 0057）。
+                        onTap: chapter.isLocked
+                            ? () =>
+                                  AppNotice.of(context)
+                                      .show(lockedChapterNotice)
+                            : () => unawaited(_player.playChapter(i)),
+                      ),
                     ),
-                    // 付費章節不放，只提示（ADR 0057）。
-                    onTap: chapter.isLocked
-                        ? () => AppNotice.of(context).show(lockedChapterNotice)
-                        : () => unawaited(_player.playChapter(i)),
-                  ),
+            ),
           );
         }, childCount: chapters.length),
       ),
@@ -1040,13 +1082,17 @@ class _ControlDock extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              GlassIconButton(
-                icon: Icons.speed_rounded,
-                label: '${_speedText(player.speed)}×',
-                tooltip: '倍速',
-                tint: tint,
-                color: menuStyle.foreground,
-                onPressed: () => _showSpeed(context),
+              ListenSelect(
+                listenable: player,
+                select: () => player.speed,
+                builder: (_, speed, _) => GlassIconButton(
+                  icon: Icons.speed_rounded,
+                  label: '${_speedText(speed)}×',
+                  tooltip: '倍速',
+                  tint: tint,
+                  color: menuStyle.foreground,
+                  onPressed: () => _showSpeed(context),
+                ),
               ),
               SleepTimerButton(
                 timer: player.sleepTimer,
@@ -1057,12 +1103,16 @@ class _ControlDock extends StatelessWidget {
                 accentMuted: menuStyle.accentMuted,
                 onPressed: () => _showTimer(context),
               ),
-              GlassIconButton(
-                icon: _modeIcon(player.mode),
-                tooltip: player.mode.label,
-                tint: tint,
-                color: menuStyle.foreground,
-                onPressed: player.cycleMode,
+              ListenSelect(
+                listenable: player,
+                select: () => player.mode,
+                builder: (_, mode, _) => GlassIconButton(
+                  icon: _modeIcon(mode),
+                  tooltip: mode.label,
+                  tint: tint,
+                  color: menuStyle.foreground,
+                  onPressed: player.cycleMode,
+                ),
               ),
             ],
           ),
@@ -1082,20 +1132,38 @@ class _ControlDock extends StatelessWidget {
                 ),
                 child: Column(
                   children: [
-                    DragOverflowText(
-                      child: UiText(
-                        context.zh(player.chapter?.title ?? ''),
-                        translate: false,
-                        maxLines: 1,
-                        style: AppTextStyles.uiMd.copyWith(
-                          color: menuStyle.foreground,
-                          fontWeight: FontWeight.w600,
+                    ListenSelect(
+                      listenable: player,
+                      select: () => player.chapter?.title ?? '',
+                      builder: (context, title, _) => DragOverflowText(
+                        child: UiText(
+                          context.zh(title),
+                          translate: false,
+                          maxLines: 1,
+                          style: AppTextStyles.uiMd.copyWith(
+                            color: menuStyle.foreground,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
                     ),
-                    _ProgressBar(player: player),
+                    ListenSelect(
+                      listenable: player,
+                      select: () => player.duration,
+                      builder: (_, total, _) =>
+                          _ProgressBar(player: player, total: total),
+                    ),
                     const Spacer(),
-                    _Controls(player: player),
+                    ListenSelect(
+                      listenable: player,
+                      select: () => (
+                        player.playing,
+                        player.loading,
+                        player.hasPrevious,
+                        player.hasNext,
+                      ),
+                      builder: (_, _, _) => _Controls(player: player),
+                    ),
                   ],
                 ),
               ),
@@ -1166,9 +1234,12 @@ class _ControlDock extends StatelessWidget {
 /// 讀屏念的百分比、讀屏與鍵盤往前往後跳的起點都是滑桿手上的位置，所以開著
 /// 讀屏或進度條拿著鍵盤焦點時，每次回報都交給滑桿。
 class _ProgressBar extends StatefulWidget {
-  const _ProgressBar({required this.player});
+  const _ProgressBar({required this.player, required this.total});
 
   final AudiobookPlayer player;
+
+  /// 這一集多長；換了才重建。
+  final Duration? total;
 
   @override
   State<_ProgressBar> createState() => _ProgressBarState();
@@ -1239,7 +1310,7 @@ class _ProgressBarState extends State<_ProgressBar> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final total = player.duration;
+    final total = widget.total;
     final timeStyle = AppTextStyles.labelSm.copyWith(
       color: scheme.onSurfaceVariant,
       fontFeatures: const [FontFeature.tabularFigures()],
