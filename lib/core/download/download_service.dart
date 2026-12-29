@@ -268,10 +268,7 @@ class DownloadService extends DownloadBase
     task.status = DownloadTask.statusPaused;
     update();
     try {
-      await downloadDao.updateProgress(
-        bookUrl,
-        status: DownloadTask.statusPaused,
-      );
+      await saveProgress(task, status: DownloadTask.statusPaused);
     } catch (_) {
       if (tasks.contains(task) && task.isPaused) {
         task.status =

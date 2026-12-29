@@ -403,6 +403,46 @@ Future<Set<String>> downloadedComicChapterUrls(
   };
 }
 
+/// 一輪下載存自己的進度：抓完一章才排一次寫入，隔 [_interval] 內的章節併成
+/// 一筆，不必每章寫一次。畫面看記憶體裡的數字，改狀態時另外當場一起寫
+/// （[DownloadBase.saveProgress]），所以晚寫的只有正常下載途中的這幾秒。
+class _RunProgress {
+  _RunProgress(this._save);
+
+  static const Duration _interval = Duration(seconds: 2);
+
+  final Future<void> Function() _save;
+  Timer? _timer;
+  Future<void>? _writing;
+
+  /// 第一次寫不進去的錯誤。
+  Object? error;
+
+  void changed() => _timer ??= Timer(_interval, _write);
+
+  Future<void> _write() {
+    _timer = null;
+    return _writing = _save().catchError((Object error) {
+      this.error ??= error;
+    });
+  }
+
+  /// 撤掉還沒送出的那一筆，傳回有沒有：改由狀態那一筆一起寫時用。
+  bool cancel() {
+    final pending = _timer != null;
+    _timer?.cancel();
+    _timer = null;
+    return pending;
+  }
+
+  /// 這一輪結束：還沒送出的馬上寫，等正在寫的寫完。
+  Future<void> finish() async {
+    final pending = cancel();
+    await _writing;
+    if (pending) await _write();
+  }
+}
+
 /// DownloadService 的任務執行邏輯擴展
 mixin DownloadExecutor on DownloadBase, DownloadScheduler {
   @override
@@ -417,6 +457,11 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
 
     var stoppedEarly = false;
     int? run;
+    // 刪掉、換源、還原或斷線停下的這一輪不再寫，也不會寫到之後同網址的新任務。
+    final progress = _RunProgress(() async {
+      if (cancelToken.isCancelled || !tasks.contains(task)) return;
+      await saveProgress(task);
+    });
     try {
       // 寫不進去（儲存空間滿、資料庫出錯）也要走下面的失敗收尾與 finally，
       // 不然這一輪的名額放不掉，移出書架會一直等。
@@ -457,7 +502,6 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
       update();
       var poolCount = 0;
       var consecutiveFailures = 0;
-      Object? progressError;
       // 有一章結束時叫醒等名額或等收尾的地方。
       Completer<void>? chapterEnded;
       void endChapter() {
@@ -486,7 +530,7 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
           break;
         }
 
-        if (progressError != null) break;
+        if (progress.error != null) break;
         poolCount++;
         unawaited(() async {
           // 每章不論怎麼結束都只放掉一次名額：名額提早歸零的話，退役會在
@@ -527,18 +571,7 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
             }
             task.currentChapterIndex = chapter.index;
             task.lastUpdateTime = DateTime.now().millisecondsSinceEpoch;
-            try {
-              await downloadDao.updateProgress(
-                task.bookUrl,
-                currentChapterIndex: chapter.index,
-                successCount: task.successCount,
-                errorCount: task.errorCount,
-                failureOf: result.success ? null : task,
-              );
-            } catch (error) {
-              // 先等在途章節收尾，再交給整輪的失敗處理。
-              progressError ??= error;
-            }
+            progress.changed();
             update();
           } finally {
             endChapter();
@@ -553,12 +586,14 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
       // 被停下的一輪（最後一批章節已送出、迴圈照常走完時也一樣）不結算：
       // 狀態留給停下它的那一方（退役刪掉任務、書源改網址放行後排回去）。
       if (!stoppedEarly && !cancelToken.isCancelled && task.isDownloading) {
-        if (progressError case final error?) throw error;
+        progress.cancel();
+        // 寫不進去時，等在途章節收尾了才交給整輪的失敗處理。
+        if (progress.error case final error?) throw error;
         task.status = task.errorCount > 0
             ? DownloadTask.statusFailed
             : DownloadTask.statusCompleted;
         task.lastUpdateTime = DateTime.now().millisecondsSinceEpoch;
-        await downloadDao.updateProgress(task.bookUrl, status: task.status);
+        await saveProgress(task, status: task.status);
         AppEventBus().fire(AppEventBus.upBookshelf, data: task.bookUrl);
       }
     } catch (e, stack) {
@@ -583,12 +618,8 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
         task.status = DownloadTask.statusFailed;
         task.lastUpdateTime = DateTime.now().millisecondsSinceEpoch;
         try {
-          await downloadDao.updateProgress(
-            task.bookUrl,
-            status: DownloadTask.statusFailed,
-            errorCount: task.errorCount,
-            failureOf: task,
-          );
+          progress.cancel();
+          await saveProgress(task, status: DownloadTask.statusFailed);
         } catch (writeError) {
           // 同一個寫入問題：記憶體裡已標失敗，收尾照走。
           AppLog.w('下載失敗狀態寫不進資料庫: $writeError');
@@ -603,8 +634,11 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
           task.isDownloading &&
           !isTaskRetiring(task.bookUrl) &&
           tasks.contains(task)) {
+        progress.cancel();
         await requeueStoppedRun(task);
       }
+      // 按了暫停之後才收尾的章節也存好，這一輪才算結束。
+      await progress.finish();
       // 已經開抓的章節在開始時就拿到了書與章節，放掉不影響它們跑完。
       if (run != null) {
         unawaited(

@@ -49,6 +49,18 @@ abstract class DownloadBase extends ChangeNotifier {
   final Map<String, Completer<void>> _taskIdleSignals =
       <String, Completer<void>>{};
 
+  /// 把 [task] 當下的進度寫進資料庫，連同 [status]：改狀態時一起寫，重開 App
+  /// 看到的章數和按下那一刻一樣，不會停在上一次存的。
+  Future<void> saveProgress(DownloadTask task, {int? status}) =>
+      downloadDao.updateProgress(
+        task.bookUrl,
+        status: status,
+        currentChapterIndex: task.currentChapterIndex,
+        successCount: task.successCount,
+        errorCount: task.errorCount,
+        failureOf: task,
+      );
+
   /// 每本書正在跑的那一輪下載的取消訊號：退役時取消，已經送出的請求與
   /// 還沒開始的重試跟著停下，移出書架與換源不必等它們自己結束。
   final Map<String, CancelToken> _runCancelTokens = <String, CancelToken>{};

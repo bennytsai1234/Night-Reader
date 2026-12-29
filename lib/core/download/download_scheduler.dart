@@ -107,7 +107,7 @@ mixin DownloadScheduler on DownloadBase {
   Future<void> requeueStoppedRun(DownloadTask task) async {
     task.status = DownloadTask.statusWaiting;
     try {
-      await downloadDao.updateProgress(task.bookUrl, status: task.status);
+      await saveProgress(task, status: task.status);
     } catch (error) {
       // 磁碟上仍是下載中，重開時也會恢復成排隊。
       AppLog.w('下載停下時無法記下排隊狀態: $error');
@@ -129,6 +129,13 @@ mixin DownloadScheduler on DownloadBase {
     isPaused = !isPaused;
     _wakeScheduler();
     update();
+    if (isPaused) {
+      for (final task in tasks.where((task) => task.isDownloading)) {
+        saveProgress(task).catchError((Object error) {
+          AppLog.w('暫停全部時沒存到下載進度: $error');
+        });
+      }
+    }
     // 暫停中排程不開新任務、沒有在跑的就收掉（[startDownloads]），繼續時
     // 叫它起來。
     if (!isPaused) unawaited(startDownloads());
