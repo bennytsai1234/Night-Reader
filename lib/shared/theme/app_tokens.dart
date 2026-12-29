@@ -253,6 +253,9 @@ class AppMotion {
   /// 骨架長出與換成內容共用。右緣晚整段 [skeletonReveal] 的三成開始。
   static const double skeletonSweepLag = 0.3;
 
+  /// 由左而右寫出來的進度等速往前，快慢由每一格自己的 [fadeCurve] 給。
+  static const Curve sweepProgress = Interval(0, 1);
+
   /// 骨架載入的呼吸脈動：一次由深到淺（往返一輪 [skeletonBreathCycle]）。比
   /// [fade] 慢六倍以上，讀起來是安靜的等待，不像閃爍。
   static const Duration skeletonPulse = Duration(milliseconds: 800);
@@ -355,6 +358,10 @@ class AppMotion {
     1 - _viewSwitchHold,
     curve: fadeCurve,
   );
+
+  /// 同一個位置換一段文字：舊的先退完，新的才進來，兩段字不疊在一起看不清。
+  static const Curve textSwapInCurve = Interval(0.4, 1, curve: fadeCurve);
+  static const Curve textSwapOutCurve = Interval(0.6, 1, curve: fadeCurve);
 
   /// 從玻璃選單選了換排序之後，等選單收完（[glassMenuExit]）再靜止 [stillGap]，
   /// 才開始換內容；重的工作在這段靜止裡做完，接著的 [viewSwitchFade] 才不被

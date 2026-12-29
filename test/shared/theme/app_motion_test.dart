@@ -95,6 +95,17 @@ void main() {
       expect(AppMotion.viewSwitchOutCurve.transform(1), 1);
     });
 
+    test('由左而右寫出來的進度等速往前', () {
+      expect(AppMotion.sweepProgress.transform(0.3), closeTo(0.3, 1e-9));
+    });
+
+    test('同一處換一段字：舊的退完，新的才進來', () {
+      // 退場倒著播：剩 60% 時已經退完，這時新的剛要進。
+      expect(AppMotion.textSwapOutCurve.transform(0.6), 0);
+      expect(AppMotion.textSwapInCurve.transform(0.4), 0);
+      expect(AppMotion.textSwapInCurve.transform(1), 1);
+    });
+
     test('換排序前等玻璃選單收完再靜止：200 + 100 = 300ms', () {
       expect(AppMotion.viewSwitchWait, ms(300));
       expect(
