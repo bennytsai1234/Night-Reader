@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/search/widgets/search_text_warmup.dart';
@@ -8,10 +10,12 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 void main() {
   Future<bool Function()> start(WidgetTester tester) async {
     var done = false;
-    SearchTextWarmup.run(
-      finds: ['找一本慢慢讀的書'],
-      keywords: [for (var i = 0; i < 50; i++) '關鍵字$i'],
-    ).then((_) => done = true);
+    unawaited(
+      SearchTextWarmup.run(
+        finds: ['找一本慢慢讀的書'],
+        keywords: [for (var i = 0; i < 50; i++) '關鍵字$i'],
+      ).then((_) => done = true),
+    );
     await tester.idle();
     return () => done;
   }
