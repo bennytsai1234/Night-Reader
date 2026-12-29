@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/semantics.dart';
 
+import '../../navigation/app_page_transition.dart';
 import '../../theme/app_haptics.dart';
 import '../../theme/app_text_styles.dart';
 import '../../theme/app_tokens.dart';
@@ -229,6 +230,8 @@ class _SwipeActionsState extends State<SwipeActions>
   /// 按在列以外的地方：展開著就收合。拖動中與已經觸發動作的不理。
   void _closeOnOutsideTap() {
     if (_dragging || _fired || _offset.value == 0) return;
+    // 按的是蓋在上面的提示框、面板：這一列照舊開著。
+    if (!(pageRouteOf(context)?.isCurrent ?? true)) return;
     _close();
   }
 
@@ -392,7 +395,7 @@ class _SwipeActionsState extends State<SwipeActions>
         );
         // 展開時按在列以外的任何地方（清單空白、頁首、別的列）就收合；
         // 按下那一刻就收，那一下點擊照樣送到被點的東西。
-        row = TapRegion(onTapOutside: (_) => _closeOnOutsideTap(), child: row);
+        row = _OutsideTapRegion(onTapOutside: _closeOnOutsideTap, child: row);
         // 無障礙：不靠滑動也能從列的自訂動作選單執行。停用時也包同一層
         // Semantics，只是不給動作：開關 [enabled] 時樹的形狀不變，列裡的
         // 元件（例如書源列進出選取時的勾選圈與列尾）才不會被整個重建、
@@ -411,6 +414,27 @@ class _SwipeActionsState extends State<SwipeActions>
       },
     );
   }
+}
+
+/// 同 [TapRegion]，只是不依賴路由狀態：它每次有提示框、面板打開或關掉都會
+/// 重建，清單的每一列（連看不到的分頁）都跟著，和開關的動畫擠在同一幀。
+/// 是不是最上層改在按下時才問。
+class _OutsideTapRegion extends SingleChildRenderObjectWidget {
+  const _OutsideTapRegion({required this.onTapOutside, required super.child});
+
+  final VoidCallback onTapOutside;
+
+  @override
+  RenderTapRegion createRenderObject(BuildContext context) => RenderTapRegion(
+    registry: TapRegionRegistry.maybeOf(context),
+    onTapOutside: (_) => onTapOutside(),
+  );
+
+  @override
+  void updateRenderObject(BuildContext context, RenderTapRegion renderObject) =>
+      renderObject
+        ..registry = TapRegionRegistry.maybeOf(context)
+        ..onTapOutside = (_) => onTapOutside();
 }
 
 /// 列的水平拖動：越過裝置觸控門檻、而且橫向位移大於直向時才接下手勢

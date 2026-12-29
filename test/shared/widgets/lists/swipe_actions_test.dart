@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/lists/swipe_actions.dart';
 
 void main() {
@@ -101,6 +104,7 @@ void main() {
     Future<void> pumpPage(WidgetTester tester) async {
       await tester.pumpWidget(
         MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
           home: Scaffold(
             appBar: AppBar(
               title: const Text('標題'),
@@ -166,6 +170,36 @@ void main() {
       await tester.tapAt(const Offset(400, 500));
       await tester.pumpAndSettle();
       expect(log, isEmpty);
+    });
+
+    testWidgets('提示框打開、關掉都不重建底下的列，按提示框也不收回', (tester) async {
+      await pumpPage(tester);
+      await swipe(tester, 'row0', -120);
+
+      var rebuilt = 0;
+      debugOnRebuildDirtyWidget = (element, builtOnce) {
+        if (element.findAncestorWidgetOfExactType<SwipeActions>() != null) {
+          rebuilt++;
+        }
+      };
+      addTearDown(() => debugOnRebuildDirtyWidget = null);
+      final page = tester.element(find.byType(Scaffold));
+      unawaited(
+        showDialog<void>(
+          context: page,
+          builder: (_) => const Center(child: Text('提示框')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('提示框'));
+      await tester.pumpAndSettle();
+      Navigator.of(page).pop();
+      await tester.pumpAndSettle();
+      debugOnRebuildDirtyWidget = null;
+
+      expect(find.text('提示框'), findsNothing);
+      expect(rebuilt, 0);
+      expect(find.text('刪除'), findsOneWidget);
     });
 
     testWidgets('不在 SwipeActionsGroup 裡的列一樣點旁邊收回', (tester) async {
