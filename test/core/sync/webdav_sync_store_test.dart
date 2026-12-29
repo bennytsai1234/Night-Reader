@@ -143,6 +143,9 @@ class _StreamingServer implements HttpClientAdapter {
 
   final int? declaredLength;
   final List<Uint8List> chunks;
+
+  /// 開始收內容時完成。
+  final started = Completer<void>();
   bool canceled = false;
 
   @override
@@ -151,7 +154,7 @@ class _StreamingServer implements HttpClientAdapter {
     Stream<Uint8List>? requestStream,
     Future<void>? cancelFuture,
   ) async {
-    final controller = StreamController<Uint8List>();
+    final controller = StreamController<Uint8List>(onListen: started.complete);
     unawaited(
       cancelFuture?.then((_) {
         canceled = true;
@@ -352,7 +355,8 @@ void main() {
       tooLarge: '太大了',
       cancel: cancel.future,
     );
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+    // 開始收內容才取消；提早結束就直接看下面的結果，不會一直等。
+    await Future.any([streamServer.started.future, download]);
     cancel.complete();
 
     await expectLater(download, throwsA(isA<SyncCancelled>()));

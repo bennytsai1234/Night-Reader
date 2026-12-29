@@ -64,6 +64,9 @@ class _FakeDrive implements HttpClientAdapter {
   List<Uint8List> streamingChunks = const [];
   bool streamingCanceled = false;
 
+  /// 開始收串流回傳的內容時完成。
+  final streamingStarted = Completer<void>();
+
   /// 開好、還沒送檔的上傳工作：更新的是哪個檔（新建時是 null）、檔名。
   final Map<String, ({String? id, String name})> sessions = {};
 
@@ -162,7 +165,11 @@ class _FakeDrive implements HttpClientAdapter {
         return _json(status, body);
       }
       if (file.name == streamingName) {
-        final controller = StreamController<Uint8List>();
+        final controller = StreamController<Uint8List>(
+          onListen: () {
+            if (!streamingStarted.isCompleted) streamingStarted.complete();
+          },
+        );
         unawaited(
           cancelFuture?.then((_) {
             streamingCanceled = true;
@@ -436,7 +443,8 @@ void main() {
       tooLarge: '太大了',
       cancel: cancel.future,
     );
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+    // 開始收內容才取消；提早結束就直接看下面的結果，不會一直等。
+    await Future.any([drive.streamingStarted.future, download]);
     cancel.complete();
 
     await expectLater(download, throwsA(isA<SyncCancelled>()));

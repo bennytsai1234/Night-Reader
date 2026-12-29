@@ -36,21 +36,16 @@ class _FakeAdapter implements HttpClientAdapter {
   void close({bool force = false}) {}
 }
 
-/// 回應先停住，[open] 之後才送出內容，模擬下載進行中。
+/// 先送第一個位元組就停住，[open] 之後才送完，模擬下載進行中。每個接上這份
+/// 下載的人都會收到這一點進度，測試靠它知道誰已經接上（[_Joined]）。
 class _GatedAdapter implements HttpClientAdapter {
   _GatedAdapter(this.bytes);
 
   final List<int> bytes;
   final _gate = Completer<void>();
-  final _requestWaiters = <int, Completer<void>>{};
   int requests = 0;
 
   void open() => _gate.complete();
-
-  /// 等到第 [count] 個請求送出。
-  Future<void> untilRequests(int count) => count <= requests
-      ? Future.value()
-      : (_requestWaiters[count] ??= Completer<void>()).future;
 
   @override
   Future<ResponseBody> fetch(
@@ -59,15 +54,16 @@ class _GatedAdapter implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     requests++;
-    _requestWaiters.remove(requests)?.complete();
     late final StreamController<Uint8List> controller;
     controller = StreamController<Uint8List>(
-      onListen: () => _gate.future.then((_) async {
+      onListen: () async {
+        controller.add(Uint8List.fromList(bytes.sublist(0, 1)));
+        await _gate.future;
         // 已被取消的請求不再送內容。
         if (!controller.hasListener) return;
-        controller.add(Uint8List.fromList(bytes));
+        controller.add(Uint8List.fromList(bytes.sublist(1)));
         await controller.close();
-      }),
+      },
     );
     return ResponseBody(
       controller.stream,
@@ -80,6 +76,40 @@ class _GatedAdapter implements HttpClientAdapter {
 
   @override
   void close({bool force = false}) {}
+}
+
+/// 一個等同一份下載的人。下載前要先查好幾次檔案，誰先查完不一定；接上之後
+/// 才收得到進度，這時請求已送出、半成品也已經在磁碟上。
+class _Joined {
+  _Joined(
+    AppUpdateInstaller installer,
+    UpdateInfo info, {
+    CancelToken? cancelToken,
+  }) {
+    apk = installer.download(
+      info,
+      cancelToken: cancelToken,
+      onProgress: (received, _) {
+        progress.add(received);
+        if (!_joined.isCompleted) _joined.complete();
+      },
+    );
+    // 沒接上就結束（例如下載失敗）時，等的人拿到原本的錯誤，不會一直等。
+    apk.then(
+      (_) {
+        if (!_joined.isCompleted) _joined.complete();
+      },
+      onError: (Object error, StackTrace stack) {
+        if (!_joined.isCompleted) _joined.completeError(error, stack);
+      },
+    );
+  }
+
+  late final Future<File> apk;
+  final progress = <int>[];
+  final _joined = Completer<void>();
+
+  Future<void> get joined => _joined.future;
 }
 
 UpdateInfo _info({String tag = 'v0.4.0', int size = 4}) => UpdateInfo(
@@ -332,62 +362,63 @@ void main() {
     });
 
     test('is joined instead of downloaded again', () async {
-      final progress = <int>[];
-      final first = installer.download(_info());
+      final first = _Joined(installer, _info());
       // 另一個 installer（例如更新視窗自己建立的）接上同一份下載。
-      final second = AppUpdateInstaller(
-        dio: Dio()..httpClientAdapter = gated,
-        directoryLoader: () async => updates,
-      ).download(_info(), onProgress: (received, _) => progress.add(received));
-      await gated.untilRequests(1);
+      final second = _Joined(
+        AppUpdateInstaller(
+          dio: Dio()..httpClientAdapter = gated,
+          directoryLoader: () async => updates,
+        ),
+        _info(),
+      );
+      await Future.wait([first.joined, second.joined]);
       gated.open();
 
-      final apks = await Future.wait([first, second]);
+      final apks = await Future.wait([first.apk, second.apk]);
       expect(apks.map((apk) => apk.path).toSet(), hasLength(1));
       expect(await apks.first.readAsBytes(), [1, 2, 3, 4]);
       expect(gated.requests, 1);
-      expect(progress.last, 4);
+      expect(second.progress.last, 4);
     });
 
     test('keeps running when one waiter cancels', () async {
       final cancelToken = CancelToken();
-      final cancelled = installer.download(_info(), cancelToken: cancelToken);
-      final kept = installer.download(_info());
-      await gated.untilRequests(1);
+      final cancelled = _Joined(installer, _info(), cancelToken: cancelToken);
+      final kept = _Joined(installer, _info());
+      // 兩個都接上才取消：先取消的話下載已經沒人等，另一個會照設計重新下載。
+      await Future.wait([cancelled.joined, kept.joined]);
       cancelToken.cancel();
       await expectLater(
-        cancelled,
+        cancelled.apk,
         throwsA(
           isA<DioException>().having(CancelToken.isCancel, 'isCancel', true),
         ),
       );
       gated.open();
 
-      expect(await (await kept).readAsBytes(), [1, 2, 3, 4]);
+      expect(await (await kept.apk).readAsBytes(), [1, 2, 3, 4]);
       expect(gated.requests, 1);
     });
 
     test('stops when its only waiter cancels', () async {
       final cancelToken = CancelToken();
-      final cancelled = installer.download(_info(), cancelToken: cancelToken);
-      await gated.untilRequests(1);
+      final cancelled = _Joined(installer, _info(), cancelToken: cancelToken);
+      await cancelled.joined;
       cancelToken.cancel();
-      await expectLater(cancelled, throwsA(isA<DioException>()));
+      await expectLater(cancelled.apk, throwsA(isA<DioException>()));
 
       // 取消後再按更新會重新下載，而不是接上已取消的那份。
-      final retried = installer.download(_info());
-      await gated.untilRequests(2);
+      final retried = _Joined(installer, _info());
+      await retried.joined;
       gated.open();
 
-      expect(await (await retried).readAsBytes(), [1, 2, 3, 4]);
+      expect(await (await retried.apk).readAsBytes(), [1, 2, 3, 4]);
       expect(gated.requests, 2);
     });
 
     test('is left alone by clearDownloads', () async {
-      final running = installer.download(_info());
-      await gated.untilRequests(1);
-      // 讓 Dio 拿到回應、建立 .part。
-      await pumpEventQueue();
+      final running = _Joined(installer, _info());
+      await running.joined;
       final partial = File(
         p.join(updates.path, 'night-reader-v0.4.0.apk.part'),
       );
@@ -401,31 +432,33 @@ void main() {
       expect(await partial.exists(), isTrue);
       gated.open();
 
-      expect(await (await running).readAsBytes(), [1, 2, 3, 4]);
+      expect(await (await running.apk).readAsBytes(), [1, 2, 3, 4]);
     });
 
     test(
       'of another version is stopped before its files are removed',
       () async {
         // 例如背景在抓正式版時，使用者切到測試版按了立即更新。
-        final stable = installer.download(_info(tag: 'v0.4.0'));
-        await gated.untilRequests(1);
-        await pumpEventQueue();
+        final stable = _Joined(installer, _info(tag: 'v0.4.0'));
+        await stable.joined;
 
-        final beta = AppUpdateInstaller(
-          dio: Dio()..httpClientAdapter = gated,
-          directoryLoader: () async => updates,
-        ).download(_info(tag: 'v0.5.0-beta.1'));
+        final beta = _Joined(
+          AppUpdateInstaller(
+            dio: Dio()..httpClientAdapter = gated,
+            directoryLoader: () async => updates,
+          ),
+          _info(tag: 'v0.5.0-beta.1'),
+        );
         await expectLater(
-          stable,
+          stable.apk,
           throwsA(
             isA<DioException>().having(CancelToken.isCancel, 'isCancel', true),
           ),
         );
-        await gated.untilRequests(2);
+        await beta.joined;
         gated.open();
 
-        expect(await (await beta).readAsBytes(), [1, 2, 3, 4]);
+        expect(await (await beta.apk).readAsBytes(), [1, 2, 3, 4]);
         expect(updates.listSync().map((e) => p.basename(e.path)), [
           'night-reader-v0.5.0-beta.1.apk',
         ]);
