@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -542,6 +544,105 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('編輯「C」'), findsOneWidget);
     expect(provider.orderedUserGroups, ['A', 'C', 'B']);
+  });
+
+  testWidgets('被整頁蓋住時書源變了先不重建，返回的第一格就是新的清單', (tester) async {
+    final provider = await openPage(tester, [
+      for (var i = 0; i < 5; i++) source('s$i', '書源$i'),
+    ]);
+    Finder row(int i) => find.text('書源$i', skipOffstage: false);
+    final kept = tester.widget(
+      find.ancestor(of: row(3), matching: find.byType(GroupedSliceItem)),
+    );
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    unawaited(
+      navigator.push(
+        MaterialPageRoute<void>(
+          builder: (_) => const Scaffold(body: Text('蓋住')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.runAsync(
+      () => dao.updateEnabledExploreByUrl('https://s1.example', false),
+    );
+    await settle(tester);
+    // 資料已經是新的，藏著的畫面還沒換。
+    expect(provider.sources, hasLength(4));
+    expect(row(1), findsOneWidget);
+
+    navigator.pop();
+    await tester.pump();
+    expect(find.text('書源1', skipOffstage: false), findsNothing);
+    expect(row(0), findsOneWidget);
+    // 留下來的列沿用同一個元件。
+    expect(
+      tester.widget(
+        find.ancestor(of: row(3), matching: find.byType(GroupedSliceItem)),
+      ),
+      same(kept),
+    );
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('停用不影響發現頁列哪些書源時，清單不重建，選單照最新的資料', (tester) async {
+    final provider = await openPage(tester, [
+      for (var i = 0; i < 5; i++) source('s$i', '書源$i'),
+    ]);
+    final before = provider.sources;
+    final list = tester.widget(find.bySubtype<ListView>());
+    await tester.runAsync(
+      () => dao.updateEnabledByUrl('https://s1.example', false),
+    );
+    await settle(tester);
+    expect(provider.sources, isNot(same(before)));
+    expect(provider.sources[1].enabled, isFalse);
+    expect(tester.widget(find.bySubtype<ListView>()), same(list));
+  });
+
+  testWidgets('往右拖返回剛露出來時就是新的清單', (tester) async {
+    await openPage(tester, [for (var i = 0; i < 5; i++) source('s$i', '書源$i')]);
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    unawaited(
+      navigator.push(
+        MaterialPageRoute<void>(
+          builder: (_) => const Scaffold(body: Text('蓋住')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.runAsync(
+      () => dao.updateEnabledExploreByUrl('https://s1.example', false),
+    );
+    await settle(tester);
+    expect(find.text('書源1', skipOffstage: false), findsOneWidget);
+
+    final gesture = await tester.startGesture(const Offset(5, 300));
+    await gesture.moveBy(const Offset(40, 0));
+    await tester.pump();
+    await gesture.moveBy(const Offset(40, 0));
+    await tester.pump();
+    expect(find.text('書源0'), findsOneWidget);
+    expect(find.text('書源1', skipOffstage: false), findsNothing);
+    await gesture.up();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('對話框蓋著時看得到底下，書源變了馬上換', (tester) async {
+    await openPage(tester, [for (var i = 0; i < 5; i++) source('s$i', '書源$i')]);
+    unawaited(
+      showDialog<void>(
+        context: tester.element(find.text('書源0')),
+        builder: (_) => const AlertDialog(content: Text('對話框')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.runAsync(
+      () => dao.updateEnabledExploreByUrl('https://s1.example', false),
+    );
+    await settle(tester);
+    expect(find.text('書源1', skipOffstage: false), findsNothing);
   });
 
   testWidgets('換回全部的那一格只建看得到的書源，畫面外的下一格才建', (tester) async {

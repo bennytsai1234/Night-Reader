@@ -152,6 +152,12 @@ class ExploreProvider extends ChangeNotifier {
   String? _savedGroupRecord;
   String? get selectedGroup => _selectedGroup;
   int get expandedIndex => _expandedIndex;
+
+  /// 展開的是哪一個書源；沒有展開時是 null。
+  String? get expandedSourceUrl =>
+      _expandedIndex >= 0 && _expandedIndex < _filteredSources.length
+      ? _filteredSources[_expandedIndex].bookSourceUrl
+      : null;
   List<ExploreKind> get expandedKinds => _expandedKinds;
   bool get isLoadingKinds => _isLoadingKinds;
   bool get isLoadingSources => _isLoadingSources;
