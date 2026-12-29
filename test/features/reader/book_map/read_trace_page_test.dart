@@ -134,7 +134,6 @@ void main() {
     await settle(tester, const Duration(seconds: 4));
     expect(await written(), isFalse);
     await host.tts!.stop();
-    await settle(tester, const Duration(milliseconds: 500));
     expect(await written(), isTrue);
     // 在背景不畫畫面，頁面拆不掉。
     [

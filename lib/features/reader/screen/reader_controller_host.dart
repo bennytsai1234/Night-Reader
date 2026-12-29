@@ -308,6 +308,7 @@ class ReaderControllerHost {
       runtime: nextRuntime,
       followsReading: () => settings.ttsFollow,
       onSentenceFinished: traceRecorder.heard,
+      waitForHeard: () => readTrace.pendingWrites,
     )..addListener(_onTtsChanged);
     final nextAutoPage = ReaderAutoPageController(
       runtime: nextRuntime,

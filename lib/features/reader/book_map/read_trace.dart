@@ -310,6 +310,9 @@ class ReadTrace extends ChangeNotifier {
     }
   }
 
+  /// 等已經排好的比對和寫入都結束。寫不成的仍保留，下一次再寫。
+  Future<void> get pendingWrites => _writing;
+
   /// 把記下的寫進資料庫。寫不成的留著，下一次再寫。
   Future<void> flush() => _writing = _writing.then((_) => _flush());
 

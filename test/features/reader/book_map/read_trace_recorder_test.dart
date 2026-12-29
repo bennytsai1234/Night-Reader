@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -181,6 +182,37 @@ void main() {
     expect(dao.saves, hasLength(2));
   });
 
+  for (final event in ['停止', '回前景']) {
+    check('背景朗讀$event，等未完成的寫入及最後一句都結束', (tester, dao, trace, recorder) async {
+      hide();
+      await tester.pump();
+      dao.gate = Completer<void>();
+      recorder.heard(content, sentences[0]);
+      await tester.pump(const Duration(seconds: 30));
+      expect(dao.saves, hasLength(1));
+      recorder.heard(content, sentences[1]);
+      if (event == '停止') {
+        recorder.saveHeard();
+      } else {
+        show();
+      }
+      var finished = false;
+      final waiting = trace.pendingWrites.then((_) => finished = true);
+      await tester.pump();
+      expect(finished, isFalse);
+      expect(dao.saves, hasLength(1));
+      dao.gate!.complete();
+      await tester.pump();
+      await waiting;
+      expect(dao.saves, hasLength(2));
+      final last = sentences[1];
+      expect(
+        dao.last.single.heard.covers(last.startCharOffset, last.endCharOffset),
+        isTrue,
+      );
+    });
+  }
+
   check('在背景還沒寫就換源：先寫完才搬', (tester, dao, trace, recorder) async {
     hide();
     recorder.heard(content, sentences[0]);
@@ -196,6 +228,7 @@ class _Saves extends ChapterTraceDao {
 
   final DateTime Function() now;
   final saves = <DateTime>[];
+  Completer<void>? gate;
   List<ChapterTrace> last = const [];
 
   @override
@@ -209,5 +242,6 @@ class _Saves extends ChapterTraceDao {
     if (changed.isEmpty) return;
     saves.add(now());
     last = changed.toList();
+    await gate?.future;
   }
 }
