@@ -22,6 +22,7 @@ import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/features/reader/session/reader_open_target.dart';
 import 'package:night_reader/features/search/search_page.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
+import 'package:night_reader/shared/navigation/app_route_observer.dart';
 import 'package:night_reader/shared/navigation/book_open_route.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
@@ -87,6 +88,13 @@ class _MarksWatch {
   bool reading = false;
   bool outdated = true;
   _ExportPhase export = _ExportPhase.idle;
+  int exportId = 0;
+
+  // 取消後立刻可以再按。舊的檔案即使晚到，也不能接手或結束新的匯出。
+  void cancelExport() {
+    exportId++;
+    export = _ExportPhase.idle;
+  }
 
   void stop() {
     tocs.close();
@@ -107,7 +115,7 @@ typedef _Entry = ({
   int charOffset,
 });
 
-class _BookmarksPageState extends State<BookmarksPage> {
+class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
   _MarksWatch? _watch;
   _Marks _shown = (items: const [], highlights: const [], tocs: const {});
   _MarksPhase _marks = _MarksPhase.loading;
@@ -132,9 +140,18 @@ class _BookmarksPageState extends State<BookmarksPage> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_entrance != null) return;
+    final route = pageRouteOf(context);
+    if (route != null) appRouteObserver.subscribe(this, route);
     _entrance = TransitionSettled.entered(context);
     unawaited(_loadMarks());
   }
+
+  // 即使回到這頁時檔案還沒準備好，離開前按的那一次也不再分享。
+  @override
+  void didPushNext() => _watch?.cancelExport();
+
+  @override
+  void didPop() => _watch?.cancelExport();
 
   Future<void> _loadMarks() async {
     await _entrance;
@@ -212,6 +229,8 @@ class _BookmarksPageState extends State<BookmarksPage> {
         if (watch.outdated) continue;
         final marks = (items: items, highlights: highlights, tocs: tocs);
         if (_marks == _MarksPhase.loaded && _shown == marks) continue;
+        // 等目錄的匯出跟著新清單走，已經開始寫的檔案則是舊清單。
+        if (watch.export == _ExportPhase.sharing) watch.cancelExport();
         setState(() {
           _shown = marks;
           _marks = _MarksPhase.loaded;
@@ -224,18 +243,28 @@ class _BookmarksPageState extends State<BookmarksPage> {
     } finally {
       watch.reading = false;
     }
-    if (watch.export == _ExportPhase.waiting) {
-      // 按下返回後，退場動畫期間頁面還在，不能再叫出分享選單。
-      if (!mounted || pageRouteOf(context)?.isActive == false) return;
-      watch.export = _ExportPhase.sharing;
-      try {
-        await _shareMarks(_shown);
-      } catch (error) {
-        final message = failureMessage('匯出', error);
-        if (mounted) AppNotice.of(context).show(message);
-      } finally {
-        watch.export = _ExportPhase.idle;
-      }
+    if (!mounted || watch.export != _ExportPhase.waiting) return;
+    final route = pageRouteOf(context);
+    final request = watch.exportId;
+    bool canShare() =>
+        _watch == watch &&
+        watch.exportId == request &&
+        !watch.outdated &&
+        !watch.reading &&
+        route?.isCurrent != false;
+
+    watch.export = _ExportPhase.sharing;
+    try {
+      if (!canShare()) return;
+      await shareBookmarksAndHighlights(
+        _exportBooks(_shown),
+        canShare: canShare,
+      );
+    } catch (error) {
+      final message = failureMessage('匯出', error);
+      if (mounted && canShare()) AppNotice.of(context).show(message);
+    } finally {
+      if (watch.exportId == request) watch.export = _ExportPhase.idle;
     }
   }
 
@@ -248,7 +277,8 @@ class _BookmarksPageState extends State<BookmarksPage> {
       _marks = _MarksPhase.failed;
       _marksError = error;
     });
-    if (watch.export == _ExportPhase.waiting) {
+    if (watch.export != _ExportPhase.idle &&
+        pageRouteOf(context)?.isCurrent != false) {
       AppNotice.of(context).show('匯出失敗：${userErrorReason(error)}');
     }
   }
@@ -261,6 +291,7 @@ class _BookmarksPageState extends State<BookmarksPage> {
 
   @override
   void dispose() {
+    appRouteObserver.unsubscribe(this);
     _watch?.stop();
     _watch = null;
     _tab.dispose();
@@ -409,7 +440,7 @@ class _BookmarksPageState extends State<BookmarksPage> {
   }
 
   /// 所有書的書籤與標註匯出成一個檔：一本書一組，最近留過的書在上。
-  Future<void> _shareMarks(_Marks shown) async {
+  List<BookmarkHighlightExportBook> _exportBooks(_Marks shown) {
     final bookmarks = <String, List<Bookmark>>{};
     final highlights = <String, List<Highlight>>{};
     for (final bookmark in shown.items) {
@@ -433,14 +464,14 @@ class _BookmarksPageState extends State<BookmarksPage> {
 
     final keys = {...bookmarks.keys, ...highlights.keys}.toList()
       ..sort((a, b) => latest(b).compareTo(latest(a)));
-    await shareBookmarksAndHighlights([
+    return [
       for (final key in keys)
         _exportBook(
           shown.tocs[key]!,
           bookmarks[key] ?? const [],
           highlights[key] ?? const [],
         ),
-    ]);
+    ];
   }
 
   BookmarkHighlightExportBook _exportBook(
