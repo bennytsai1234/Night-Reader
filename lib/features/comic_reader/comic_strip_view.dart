@@ -3,7 +3,12 @@ import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollCacheExtent;
+import 'package:flutter/rendering.dart'
+    show
+        ItemExtentBuilder,
+        RenderSliverVariedExtentList,
+        ScrollCacheExtent,
+        SliverConstraints;
 import 'package:flutter/scheduler.dart';
 import 'package:night_reader/core/input/native_touch.dart';
 import 'package:night_reader/features/reader/features/auto_page/reader_auto_page_controller.dart';
@@ -993,19 +998,17 @@ class _ComicStripViewState extends State<ComicStripView>
       // 圖本身由 [_demandImages] 在更遠的地方就先解碼好。
       scrollCacheExtent: const ScrollCacheExtent.viewport(1),
       slivers: [
-        SliverVariedExtentList(
-          itemExtentBuilder: (index, _) =>
-              index < before.length ? _extentOf(before[index]) : null,
+        _MeasuredSliverList(
+          offsets: _beforeEnds,
           delegate: SliverChildBuilderDelegate(
             (context, index) => _buildItem(before[index]),
             childCount: before.length,
             findChildIndexCallback: (key) => _indexByKey(before, key),
           ),
         ),
-        SliverVariedExtentList(
+        _MeasuredSliverList(
           key: _centerKey,
-          itemExtentBuilder: (index, _) =>
-              index < after.length ? _extentOf(after[index]) : null,
+          offsets: _afterTops,
           delegate: SliverChildBuilderDelegate(
             (context, index) => _buildItem(after[index]),
             childCount: after.length,
@@ -1089,25 +1092,89 @@ class _ComicStripViewState extends State<ComicStripView>
         );
     }
   }
+}
 
-  /// 由小到大的 [values] 裡有幾個比 [target] 小（[orEqual] 時一樣大的也算）。
-  static int _countBelow(
-    List<double> values,
-    double target, {
-    bool orEqual = false,
-  }) {
-    var lo = 0;
-    var hi = values.length;
-    while (lo < hi) {
-      final mid = (lo + hi) >> 1;
-      if (values[mid] < target || (orEqual && values[mid] == target)) {
-        lo = mid + 1;
-      } else {
-        hi = mid;
-      }
+/// 由小到大的 [values] 裡有幾個比 [target] 小（[orEqual] 時一樣大的也算）。
+int _countBelow(List<double> values, double target, {bool orEqual = false}) {
+  var lo = 0;
+  var hi = values.length;
+  while (lo < hi) {
+    final mid = (lo + hi) >> 1;
+    if (values[mid] < target || (orEqual && values[mid] == target)) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
     }
-    return lo;
   }
+  return lo;
+}
+
+/// 每一塊的高度已經量好、累計好的清單。[SliverVariedExtentList] 每次排版都從
+/// 第一塊往下加，連續讀很多話時越後面越慢；這裡直接查累計表。
+class _MeasuredSliverList extends SliverMultiBoxAdaptorWidget {
+  const _MeasuredSliverList({
+    super.key,
+    required this.offsets,
+    required super.delegate,
+  });
+
+  /// 第 i 塊從 offsets[i] 開始，最後一個是總高。
+  final List<double> offsets;
+
+  @override
+  _RenderMeasuredSliverList createRenderObject(BuildContext context) =>
+      _RenderMeasuredSliverList(
+        childManager: context as SliverMultiBoxAdaptorElement,
+        offsets: offsets,
+      );
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderMeasuredSliverList renderObject,
+  ) => renderObject.offsets = offsets;
+}
+
+class _RenderMeasuredSliverList extends RenderSliverVariedExtentList {
+  _RenderMeasuredSliverList({
+    required super.childManager,
+    required this._offsets,
+  }) : super(itemExtentBuilder: (_, _) => null);
+
+  List<double> _offsets;
+  set offsets(List<double> value) {
+    if (identical(value, _offsets)) return;
+    _offsets = value;
+    markNeedsLayout();
+  }
+
+  int get _count => _offsets.length - 1;
+
+  @override
+  ItemExtentBuilder get itemExtentBuilder =>
+      (index, _) =>
+          index < _count ? _offsets[index + 1] - _offsets[index] : null;
+
+  @override
+  double indexToLayoutOffset(double itemExtent, int index) =>
+      _offsets[math.min(index, _count)];
+
+  @override
+  int getMinChildIndexForScrollOffset(double scrollOffset, double itemExtent) =>
+      _indexAt(scrollOffset);
+
+  @override
+  int getMaxChildIndexForScrollOffset(double scrollOffset, double itemExtent) =>
+      _indexAt(scrollOffset);
+
+  int _indexAt(double scrollOffset) => (_countBelow(_offsets, scrollOffset) - 1)
+      .clamp(0, math.max(0, _count - 1));
+
+  @override
+  double computeMaxScrollOffset(
+    SliverConstraints constraints,
+    double itemExtent,
+  ) => _offsets.last;
 }
 
 /// 條漫的捲動物理：清單本身不收拖動（手勢由 [ComicStripView] 處理後交給
