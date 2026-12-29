@@ -506,8 +506,9 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
     final withPage =
         (result.infoHtml ?? '').isNotEmpty || (result.tocHtml ?? '').isNotEmpty;
     final earlier = _loadingTocs[key];
-    if (earlier != null && (earlier.withPage || !withPage))
+    if (earlier != null && (earlier.withPage || !withPage)) {
       return earlier.ready;
+    }
 
     Future<bool> load() async {
       // 先試了僅有網址的暫存，後到的搜尋回覆才附上完整頁面。第一次
