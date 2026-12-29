@@ -18,7 +18,8 @@ typedef _Sample = ({Duration at, List<ReaderVisibleText> text});
 /// 畫面動過或露出來時才開始計時，每 [_interval] 看一次畫面上有哪些字；連續
 /// [dwell] 都在畫面上的才算看過，所以快速甩過與預先排好的都不算。都記好、
 /// 畫面也沒再動就停下。選單、目錄或地圖蓋著、朗讀中，或閱讀時間沒有在計
-/// （[watch]）時不看。寫資料庫等畫面停住一陣子才做。
+/// （[watch]）時不看。寫資料庫等畫面停住一陣子才做；在背景朗讀時沒有畫面，改成
+/// 每 [_heardSaveEvery] 寫一次。
 class ReadTraceRecorder {
   ReadTraceRecorder({
     required this._trace,
@@ -27,12 +28,20 @@ class ReadTraceRecorder {
     required this._runtime,
     required this._isBlocked,
   }) {
-    // 退到背景後可能不會再回來：手上的先寫進去。
+    final state = WidgetsBinding.instance.lifecycleState;
+    _hidden =
+        state == AppLifecycleState.hidden || state == AppLifecycleState.paused;
     _lifecycle = AppLifecycleListener(
       onHide: () {
+        _hidden = true;
+        // 退到背景後可能不會再回來：手上的先寫進去。
         _countReading(false);
         unawaited(_returnPlace.flush());
         unawaited(_trace.flush());
+      },
+      onShow: () {
+        _hidden = false;
+        saveHeard();
       },
     );
   }
@@ -40,6 +49,10 @@ class ReadTraceRecorder {
   static const Duration dwell = Duration(milliseconds: 800);
   static const Duration _interval = Duration(milliseconds: 200);
   static const Duration _saveAfter = Duration(seconds: 2);
+
+  /// 在背景連續朗讀時多久寫一次：每句都寫，整晚下來要寫幾千次；被系統收掉
+  /// 時最多少這一段。
+  static const Duration _heardSaveEvery = Duration(seconds: 30);
 
   final ReadTrace _trace;
   final ReaderReturnPlace _returnPlace;
@@ -52,6 +65,14 @@ class ReadTraceRecorder {
 
   Timer? _ticking;
   Timer? _saving;
+
+  /// App 在背景或螢幕關著。
+  bool _hidden = false;
+
+  /// 在背景聽完的句子等著寫。正文跟著朗讀捲動、畫面蓋上或露出來都不改它的
+  /// 時間。
+  Timer? _savingHeard;
+  bool _heardSinceSave = false;
 
   /// 開始看之後過了多久，照計時走了幾次算。
   Duration _elapsed = Duration.zero;
@@ -193,7 +214,26 @@ class ReadTraceRecorder {
       sentence.endCharOffset,
       heard: true,
     );
-    _saveSoon();
+    if (!_hidden) return _saveSoon();
+    _heardSinceSave = true;
+    _savingHeard ??= Timer.periodic(_heardSaveEvery, (_) {
+      if (!_heardSinceSave) return _stopSavingHeard();
+      _heardSinceSave = false;
+      unawaited(_trace.flush());
+    });
+  }
+
+  /// 朗讀停下、App 回到前景：在背景聽完還沒寫的馬上寫。
+  void saveHeard() {
+    if (_savingHeard == null) return;
+    _stopSavingHeard();
+    unawaited(_trace.flush());
+  }
+
+  void _stopSavingHeard() {
+    _savingHeard?.cancel();
+    _savingHeard = null;
+    _heardSinceSave = false;
   }
 
   /// 不再看畫面，過一會兒把記下的寫進去。
@@ -281,6 +321,7 @@ class ReadTraceRecorder {
     _disposed = true;
     _ticking?.cancel();
     _saving?.cancel();
+    _stopSavingHeard();
     _lifecycle.dispose();
   }
 }
