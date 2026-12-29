@@ -154,6 +154,9 @@ class WebViewCloudflareSolver implements CloudflareSolver {
         for (final c in attached.value)
           if (!identical(c, controller)) c,
       ];
+      // 拿掉畫面不會停掉網頁：換成空白頁，它的計時器與連線才停（同
+      // BackstageWebView）。
+      controller.loadHtmlString('<html></html>').ignore();
     }
   }
 
