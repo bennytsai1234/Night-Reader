@@ -101,6 +101,7 @@ class ReaderTtsController extends ChangeNotifier
     SystemPlayback? playback,
     bool Function()? followsReading,
     this._onSentenceFinished,
+    this._waitForHeard,
     @visibleForTesting DateTime Function()? now,
   }) : _tts = tts ?? ReaderSystemTtsEngine(),
        _ownsTtsEngine = tts == null,
@@ -135,6 +136,9 @@ class ReaderTtsController extends ChangeNotifier
   /// 一句念完了（讀過的地圖記成聽過，ADR 0105）；念到一半停下不算。
   final void Function(ReaderContent content, ReaderTtsSegment segment)?
   _onSentenceFinished;
+
+  /// 通知朗讀已停止後，等閱讀頁存好剛聽完的地方。
+  final Future<void> Function()? _waitForHeard;
 
   /// 看不到畫面的這段期間最後記下的進度（念到的那一句）；回到畫面時清掉。
   ReaderLocation? _savedWhileUnseen;
@@ -449,7 +453,8 @@ class ReaderTtsController extends ChangeNotifier
   Future<void> stop() async {
     _state = const _Idle();
     notifyListeners();
-    await _tts.stop();
+    final wait = _waitForHeard;
+    await Future.wait([_tts.stop(), if (wait != null) wait()]);
   }
 
   @override

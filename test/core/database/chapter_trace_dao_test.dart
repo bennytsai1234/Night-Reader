@@ -1,6 +1,7 @@
 import 'dart:io';
 
-import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:drift/drift.dart'
+    show ApplyInterceptor, QueryExecutor, QueryInterceptor, driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/app_database.dart';
@@ -320,4 +321,126 @@ void main() {
     await db.bookDao.deleteByUrl(book.bookUrl);
     expect((await db.chapterTraceDao.getAll()).single.seen.list, [(0, 10)]);
   });
+
+  group('一次合併很多章', () {
+    late _Reads reads;
+    setUp(() {
+      reads = _Reads();
+      db = AppDatabase.forTesting(NativeDatabase.memory().interceptWith(reads));
+      addTearDown(db.close);
+    });
+
+    ChapterTrace at(int book, int chapter, (int, int) seen) => trace(
+      book: '書$book',
+      url: 'https://a.test/$book/$chapter',
+      text: 't$chapter',
+      seen: [seen],
+    );
+
+    test('20 本各 400 章，查詢跟著書數走；兩邊讀過的都在', () async {
+      final dao = db.chapterTraceDao;
+      List<ChapterTrace> all((int, int) seen) => [
+        for (var chapter = 0; chapter < 400; chapter++)
+          for (var book = 0; book < 20; book++) at(book, chapter, seen),
+      ];
+      await dao.mergeAll(all((0, 10)));
+      reads.reset();
+      await dao.mergeAll(all((20, 30)));
+      expect(reads.queries, 20);
+      final rows = await dao.getAll();
+      expect(rows, hasLength(8000));
+      expect(
+        rows.every((row) => row.seen == TextRanges([(0, 10), (20, 30)])),
+        isTrue,
+      );
+    });
+
+    test('手機上整本都讀過時，還原一章只取回那一章', () async {
+      final dao = db.chapterTraceDao;
+      await dao.save([
+        for (var chapter = 0; chapter < 3200; chapter++)
+          at(0, chapter, (0, 10)),
+        // 同一章換過正文的另一筆。
+        trace(book: '書0', url: 'https://a.test/0/7', text: '別份'),
+      ]);
+      reads.reset();
+      await dao.mergeAll([at(0, 7, (20, 30)), at(0, 7, (40, 50))]);
+      expect(reads.queries, 1);
+      expect(reads.rows, 1);
+      final merged = (await dao.getAll()).singleWhere(
+        (row) => row.textId == 't7',
+      );
+      expect(merged.seen.list, [(0, 10), (20, 30), (40, 50)]);
+    });
+
+    test('新書名底下沒有紀錄時直接改名，不把整本讀出來', () async {
+      final dao = db.chapterTraceDao;
+      await dao.save([
+        for (var chapter = 0; chapter < 500; chapter++) at(0, chapter, (0, 10)),
+      ]);
+      await dao.setReturnPlace(place('書0', '某人'));
+      reads.reset();
+      await dao.renameBook(
+        fromName: '書0',
+        fromAuthor: '某人',
+        toName: '新名',
+        toAuthor: '某人',
+      );
+      expect(reads.rows, lessThan(5));
+      expect(await dao.getByBook('新名', '某人'), hasLength(500));
+      expect(await dao.getByBook('書0', '某人'), isEmpty);
+      expect(await dao.returnPlaceOf('書0', '某人'), isNull);
+      expect(await dao.returnPlaceOf('新名', '某人'), isNotNull);
+    });
+  });
+
+  test('改到已經有紀錄的書名，途中失敗就兩邊都照舊；成了合成一筆、留那邊的原處', () async {
+    open();
+    final dao = db.chapterTraceDao;
+    await dao.save([
+      trace(book: '舊名', seen: [(0, 5)]),
+      trace(book: '新名', seen: [(10, 15)]),
+    ]);
+    await dao.setReturnPlace(place('舊名', '某人', offset: 2));
+    await dao.setReturnPlace(place('新名', '某人', offset: 12));
+    Future<void> rename() => dao.renameBook(
+      fromName: '舊名',
+      fromAuthor: '某人',
+      toName: '新名',
+      toAuthor: '某人',
+    );
+    await db.customStatement(
+      'CREATE TRIGGER blocked BEFORE DELETE ON chapter_traces '
+      "BEGIN SELECT RAISE(ABORT, 'blocked'); END",
+    );
+    await expectLater(rename(), throwsA(anything));
+    expect((await dao.getByBook('舊名', '某人')).single.seen.list, [(0, 5)]);
+    expect((await dao.getByBook('新名', '某人')).single.seen.list, [(10, 15)]);
+    expect((await dao.returnPlaceOf('舊名', '某人'))?.charOffset, 2);
+    await db.customStatement('DROP TRIGGER blocked');
+    await rename();
+    expect((await dao.getAll()).single.seen.list, [(0, 5), (10, 15)]);
+    expect(await dao.returnPlaceOf('舊名', '某人'), isNull);
+    expect((await dao.returnPlaceOf('新名', '某人'))?.charOffset, 12);
+  });
+}
+
+/// 數查了幾次、取回幾列。
+class _Reads extends QueryInterceptor {
+  int queries = 0;
+  int rows = 0;
+
+  void reset() => queries = rows = 0;
+
+  @override
+  Future<List<Map<String, Object?>>> runSelect(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) async {
+    final found = await executor.runSelect(statement, args);
+    queries++;
+    rows += found.length;
+    return found;
+  }
 }

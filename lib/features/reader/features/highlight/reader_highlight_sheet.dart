@@ -61,7 +61,8 @@ class _ReaderHighlightSheetState extends State<ReaderHighlightSheet> {
     widget.onChanged(next);
   }
 
-  /// 備忘改了才存，不是每打一個字存一次。
+  /// 只在備忘改了才交給閱讀頁。同一次切到背景又收面板不重送，
+  /// 閱讀頁會保留草稿直到書庫確認成功。
   void _saveNote() {
     if (_deleted) return;
     final current = _current;

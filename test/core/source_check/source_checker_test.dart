@@ -15,6 +15,7 @@ import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/network/cloudflare.dart';
 import 'package:night_reader/core/network/request_log.dart';
+import 'package:night_reader/core/network/secret_text.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/source_check/source_check_isolate.dart';
 import 'package:night_reader/core/source_check/source_checker.dart';
@@ -172,6 +173,79 @@ Future<(SourceCheckIsolateResult, BookSource)> _check(
 
 void main() {
   setupTestDI();
+  test('書源原有的 Cookie 在回應開頭遮掉，原書源設定不變', () async {
+    const value = 'fake-saved-login';
+    const header = '{"Cookie":"a=fake-other; sid=$value"}';
+    final source = _source()..header = header;
+    final (result, checked) = await _check(
+      _FakeBookSourceService(
+        search: () async {
+          recordRenderedPage(source.bookSourceUrl, '${'a' * 151}$value');
+          return [];
+        },
+      ),
+      source: source,
+    );
+    expect(result.diagnostics.single, contains(hiddenSecret));
+    expect(result.diagnostics.single, isNot(contains('fake-')));
+    expect(checked.header, header);
+  });
+
+  test('單次校驗的起始值和臨時值都在錯誤、程式與註解截短前遮掉', () async {
+    const start = 'fake-original-login';
+    const fresh = 'fake-temporary-login';
+    final result = await SourceChecker(
+      source: _source(),
+      config: _searchOnly,
+      secrets: const {start},
+      service: _FakeBookSourceService(
+        search: () async {
+          noteSecrets([fresh]);
+          throw RuleJsException(
+            '${'e' * 205}$fresh $start',
+            code: '${'x' * 2986}$start $fresh',
+          );
+        },
+      ),
+    ).run();
+    final stored = BookSource.fromJson(result.updatedSourceJson);
+    expect(stored.runtimeHealth.category, SourceHealthCategory.searchBroken);
+    for (final text in [
+      result.message,
+      stored.errorComment!,
+      result.logs.join(),
+      result.diagnostics.single,
+    ]) {
+      expect(text, isNot(contains('fake-')));
+      expect(text, contains(hiddenSecret));
+    }
+    expect(result.diagnostics.single, contains('實際執行的 JS:'));
+  });
+
+  test('章名和正文裡的登入值先遮再節錄，照原文判斷章節重複', () async {
+    const secret = 'fake-temporary-login';
+    final (result, checked) = await _check(
+      _FakeBookSourceService(
+        chapters: (_) async {
+          noteSecrets([secret]);
+          return [
+            for (var i = 1; i <= 12; i++)
+              BookChapter(
+                url: 'https://site.example/c/$i',
+                title: '${'篇' * 30}$secret $i',
+                index: i - 1,
+              ),
+          ];
+        },
+        content: (_) async => '${'文' * 22}$secret$_readable',
+      ),
+    );
+    expect(checked.runtimeHealth.category, SourceHealthCategory.contentBroken);
+    expect(result.message, contains('同一段文字'));
+    expect(result.message, contains(hiddenSecret));
+    expect(result.toMap().toString(), isNot(contains('fake-')));
+  });
+
   test('a source that searches, opens and reads is healthy', () async {
     final (result, checked) = await _check(_FakeBookSourceService());
 

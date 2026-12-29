@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/ai_find/ai_find_library.dart';
 import 'package:night_reader/core/ai_find/ai_find_prompt.dart';
+import 'package:night_reader/core/ai_find/ai_find_scope.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_secrets.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
@@ -19,6 +20,7 @@ import 'package:night_reader/core/models/source/explore_kind.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/network/network_service.dart';
 import 'package:night_reader/core/source/source_interaction.dart';
+import 'package:night_reader/core/source_switch/same_book.dart';
 import 'package:night_reader/features/search/models/search_scope.dart';
 import 'package:night_reader/features/search/search_model.dart';
 
@@ -28,16 +30,17 @@ import 'package:night_reader/features/search/search_model.dart';
 /// 不動進度與閱讀時間：這本書還不在書架上。
 ///
 /// 書源要使用者操作（網頁驗證、驗證碼）時照 ADR 0038 立刻失敗，訊息照實回。
-class AppAiFindLibrary implements AiFindLibrary {
+class AppAiFindLibrary implements AiFindLibrary, AiFindScopeGuard {
   AppAiFindLibrary({
-    required this._scope,
+    required SearchScope scope,
     BookSourceService? service,
     this._searchLoader,
     @visibleForTesting this._onSearchSettled,
     this.searchLimit = aiFindSearchLimit,
     Dio? wikipedia,
     @visibleForTesting this._secretsOf = aiRepairSecretsOf,
-  }) : _service = service ?? BookSourceService(),
+  }) : _scope = _FindScope(scope),
+       _service = service ?? BookSourceService(),
        _wikipedia = wikipedia ?? NetworkService().appDio;
 
   /// 查作品別名用的連線：夜讀自己對外的那一條（照常驗憑證、不帶書源的 Cookie）。
@@ -47,7 +50,13 @@ class AppAiFindLibrary implements AiFindLibrary {
   final Duration searchLimit;
 
   /// 開始找書時搜尋頁的範圍；找書中途改範圍不影響這次。
-  final SearchScope _scope;
+  final _FindScope _scope;
+
+  @override
+  Future<bool> acceptsScope(String saved) async =>
+      saved == _scope.toString() &&
+      (_scope.isAll || (await _scope.getBookSources()).isNotEmpty);
+
   final BookSourceService _service;
   final SearchBookLoader? _searchLoader;
 
@@ -61,11 +70,12 @@ class AppAiFindLibrary implements AiFindLibrary {
   @override
   final Set<String> secrets = {};
 
-  /// 詳情抓過的書（照書的網址）：讀章節要它的目錄網址。
-  final Map<String, Book> _infos = {};
+  /// 讀章節要用詳情的目錄網址。不同書源、或同一個書址的另一本書，不能借用
+  /// 資料（[_bookKey]）。
+  final Map<_BookKey, Book> _infos = {};
 
-  /// 抓過的目錄（照書的網址），不含分卷標題。
-  final Map<String, List<BookChapter>> _tocs = {};
+  /// 同一書源同一本書的目錄，不含分卷標題。
+  final Map<_BookKey, List<BookChapter>> _tocs = {};
 
   /// 每個發現書源的分類（有網址的那幾個，照順序）。
   final Map<String, List<ExploreKind>> _kinds = {};
@@ -77,6 +87,9 @@ class AppAiFindLibrary implements AiFindLibrary {
     CancelToken cancelToken,
   ) async {
     final collector = _SearchCollector();
+    // 這次實際收到關鍵字的書源，與輪到時已經不該問的。
+    final sent = <String, BookSource>{};
+    final skipped = <String>{};
     Future<void>? responseWrite;
     final model = SearchModel(
       onResponseWrite: _onSearchSettled == null
@@ -86,7 +99,7 @@ class AppAiFindLibrary implements AiFindLibrary {
               responseWrite = write;
             },
       callback: collector,
-      loader: _searchLoader,
+      loader: _askIfStillAllowed(kind, sent, skipped),
       persist: false,
     );
     cancelToken.whenCancel.then((_) => model.cancelSearch()).ignore();
@@ -132,16 +145,46 @@ class AppAiFindLibrary implements AiFindLibrary {
     // （程式審查：原本只有看詳情、讀章節的書源才收）。
     await Future.wait([
       for (final origin in {for (final book in books) ...book.origins})
-        _source(origin).then<void>((_) {}, onError: (Object _) {}),
+        if (sent[origin] case final source?)
+          _rememberSent(source)
+        else
+          learnSecrets([origin]),
     ]);
     await _refreshSecrets();
     return (
       books: books,
       tiers: [for (final book in books) searchRelevanceRank(book, keyword)],
-      sources: collector.total,
+      sources: collector.total - skipped.difference(sent.keys.toSet()).length,
       failed: collector.failed,
       pending: pending,
     );
+  }
+
+  /// 搜尋一次取好名單，名額滿時後面的書源要排隊。排隊時讀者可能把書源刪掉、
+  /// 停用、移出分組或改了類別，所以每種寫法真的送出前，都照當下的書源再核對
+  /// 一次。不該問的當成取消：不送關鍵字，也不算出錯或回應得快。
+  SearchBookLoader _askIfStillAllowed(
+    BookSourceKind kind,
+    Map<String, BookSource> sent,
+    Set<String> skipped,
+  ) {
+    final ask = _searchLoader ?? _service.searchBooks;
+    return (source, keyword, {cancelToken, page = 1}) async {
+      final url = source.bookSourceUrl;
+      final current = await getIt<BookSourceDao>().getByUrl(url);
+      if (cancelToken != null) _throwIfCancelled(cancelToken);
+      if (current == null ||
+          !_scope.includes(current, _Lookup.search) ||
+          !current.isSearchableFor(kind, includeAggregates: true)) {
+        skipped.add(url);
+        throw DioException.requestCancelled(
+          requestOptions: RequestOptions(),
+          reason: '書源已經不在這次的搜尋範圍',
+        );
+      }
+      sent[url] = current;
+      return ask(current, keyword, cancelToken: cancelToken, page: page);
+    };
   }
 
   /// 詳情照卡片的來源抓；簡介或字數是空的、或抓不到時，到有這本的其他書源
@@ -160,6 +203,8 @@ class AppAiFindLibrary implements AiFindLibrary {
         } on DioException catch (error) {
           if (CancelToken.isCancel(error)) rethrow;
           failure = error;
+        } on AiFindUnreadable catch (error) {
+          failure = error;
         } on AppException catch (error) {
           failure = error;
         }
@@ -169,7 +214,7 @@ class AppAiFindLibrary implements AiFindLibrary {
         ].take(2);
         for (final origin in others) {
           try {
-            final source = await _source(origin);
+            final source = await _forRequest(origin, lookup: _Lookup.search);
             if (cancelToken.isCancelled) break;
             final candidate = (await _service.preciseSearch(
               source,
@@ -180,7 +225,7 @@ class AppAiFindLibrary implements AiFindLibrary {
             if (cancelToken.isCancelled) break;
             if (candidate == null) continue;
             final info = await _service.getBookInfo(
-              source,
+              await _forRequest(origin, lookup: _Lookup.search),
               candidate.toBook(),
               cancelToken: cancelToken,
             );
@@ -227,11 +272,10 @@ class AppAiFindLibrary implements AiFindLibrary {
     int number,
     CancelToken cancelToken,
   ) => _describeFailure(cancelToken, () async {
-    final source = await _source(book.origin);
     final info = await _info(book, cancelToken);
-    final toc = _tocs[book.bookUrl] ??= [
+    final toc = _tocs[_bookKey(book)] ??= [
       for (final chapter in await _service.getChapterList(
-        source,
+        await _forRequest(book.origin, card: book),
         info,
         cancelToken: cancelToken,
       ))
@@ -246,7 +290,7 @@ class AppAiFindLibrary implements AiFindLibrary {
     // 付費、還沒買的章節不抓（ADR 0057）。
     if (chapter.isLocked) throw const AiFindUnreadable(lockedChapterNotice);
     final raw = await _service.getContent(
-      source,
+      await _forRequest(book.origin, card: book),
       info,
       chapter,
       nextChapterUrl: index < toc.length ? toc[index].url : null,
@@ -395,15 +439,36 @@ class AppAiFindLibrary implements AiFindLibrary {
             for (final source in await _scope.getBookSources())
               source.bookSourceUrl,
           };
-    return [
-      for (final source in await getIt<BookSourceDao>().getDiscoveryPart())
+    final dao = getIt<BookSourceDao>();
+    final eligible = [
+      for (final source in await dao.getDiscoveryPart())
         if (source.canParticipateInDiscovery &&
             (inScope == null || inScope.contains(source.bookSourceUrl)))
-          (
-            url: source.bookSourceUrl,
-            name: source.bookSourceName,
-            kind: source.sourceKind,
-          ),
+          source.bookSourceUrl,
+    ];
+    // 列出發現頁時還沒有書卡，名稱也可能含登入值。清單只帶部分欄位，
+    // 分批讀完整的書源來收齊要遮的值，不把整份規則留到每次工具呼叫都重讀。
+    final sources = <AiFindExploreSource>[];
+    Future<AiFindExploreSource?> read(String url) async {
+      final source = await dao.getByUrl(url);
+      if (source == null || !_scope.includes(source, _Lookup.discovery)) {
+        return null;
+      }
+      secrets.addAll(await _secretsOf(source));
+      return (url: url, name: source.bookSourceName, kind: source.sourceKind);
+    }
+
+    for (var i = 0; i < eligible.length; i += aiFindMaxParallelTools) {
+      final batch = eligible.skip(i).take(aiFindMaxParallelTools);
+      sources.addAll((await Future.wait(batch.map(read))).nonNulls);
+    }
+    return [
+      for (final source in sources)
+        (
+          url: source.url,
+          name: redactAiRepairSecrets(source.name, secrets),
+          kind: source.kind,
+        ),
     ];
   }
 
@@ -424,7 +489,7 @@ class AppAiFindLibrary implements AiFindLibrary {
     CancelToken cancelToken,
   ) => _describeFailure(cancelToken, () async {
     final kinds = await _exploreKinds(source, cancelToken);
-    final full = await _source(source.url);
+    final full = await _forRequest(source.url, lookup: _Lookup.discovery);
     final books = await _service.exploreBooks(
       full,
       kinds[category].url!,
@@ -446,7 +511,10 @@ class AppAiFindLibrary implements AiFindLibrary {
       seconds[record.bookName] =
           (seconds[record.bookName] ?? 0) + record.readTime;
     }
-    final byRecord = {for (final book in books) book.recordName: book};
+    final byRecord = <String, List<Book>>{};
+    for (final book in books) {
+      (byRecord[book.recordName] ??= []).add(book);
+    }
     // 送出前先載入這些書的書源：分類與簡介是書源給的，可能帶著它的登入資料
     // 或 Cookie，秘密要先收進遮蔽清單（程式審查）。書源已經刪掉的書不給
     // 編號，只當口味看：點開推薦會落在不在了的書源上（ADR 0069）。
@@ -470,17 +538,17 @@ class AppAiFindLibrary implements AiFindLibrary {
           hasSource: alive.contains(book.origin),
         );
     final entries = <AiFindShelfEntry>[];
-    final named = <String>{};
     for (final book in books) {
       if (!book.isInBookshelf) continue;
-      named.add(book.recordName);
       entries.add(entry(book, seconds[book.recordName] ?? 0, onShelf: true));
     }
     // 讀過、已經移出書架的：資料庫還留著這本書時帶上作者與類別，沒有時照
     // 紀錄名稱還原書名與類別。
     for (final MapEntry(key: record, value: read) in seconds.entries) {
-      if (named.contains(record) || read <= 0) continue;
-      final book = byRecord[record];
+      if (read <= 0) continue;
+      final sameName = byRecord[record] ?? const [];
+      if (sameName.any((book) => book.isInBookshelf)) continue;
+      final book = _recordedBook(sameName);
       final split = BookSourceKind.splitRecordName(record);
       entries.add(
         book != null
@@ -549,24 +617,25 @@ class AppAiFindLibrary implements AiFindLibrary {
   }
 
   Future<Book> _info(SearchBook book, CancelToken cancelToken) async {
-    final cached = _infos[book.bookUrl];
+    final source = await _forRequest(book.origin, card: book);
+    final key = _bookKey(book);
+    final cached = _infos[key];
     if (cached != null) return cached;
-    final source = await _source(book.origin);
     final info = await _service.getBookInfo(
       source,
       book.toBook(),
       cancelToken: cancelToken,
     );
-    return _infos[book.bookUrl] = info;
+    return _infos[key] = info;
   }
 
   Future<List<ExploreKind>> _exploreKinds(
     AiFindExploreSource source,
     CancelToken cancelToken,
   ) async {
+    final full = await _forRequest(source.url, lookup: _Lookup.discovery);
     final cached = _kinds[source.url];
     if (cached != null) return cached;
-    final full = await _source(source.url);
     final kinds = await _service.exploreKinds(
       full.exploreUrl,
       source: full,
@@ -585,13 +654,75 @@ class AppAiFindLibrary implements AiFindLibrary {
     ];
   }
 
+  /// 閱讀紀錄只記書名與類別。[sameName] 是資料庫裡同名同類的書：有一本在書架
+  /// 上時，紀錄算它的，其他同名的不算讀過；都不在時取最後加入的那本。
+  static Book? _recordedBook(List<Book> sameName) =>
+      sameName.any((book) => book.isInBookshelf) ? null : sameName.lastOrNull;
+
+  /// [card] 是不是讀者自己的書：書架上的，或移出書架但有閱讀紀錄的（同
+  /// [shelf] 會給編號的那些）。每次照本機資料核對書址、書源、書名、作者與
+  /// 類別，不看書號是怎麼來的，存檔裡的舊書卡也不能只憑同名就算。
+  Future<bool> _isReadersBook(SearchBook card) async {
+    if (card.bookUrl.isEmpty) return false;
+    final dao = getIt<BookDao>();
+    final book = await dao.getByUrl(card.bookUrl);
+    if (book == null || book.isLocal || book.origin != card.origin) {
+      return false;
+    }
+    // 書架的書有時沒寫作者，找書途中會照同一個書址補上。
+    final author = normalizeSearchText(book.author);
+    final cardAuthor = normalizeSearchText(card.author);
+    if (book.bookKind != card.bookKind ||
+        normalizeSearchText(book.name) != normalizeSearchText(card.name) ||
+        (author.isNotEmpty && cardAuthor.isNotEmpty && author != cardAuthor)) {
+      return false;
+    }
+    if (book.isInBookshelf) return true;
+    final record = book.recordName;
+    final recorded = _recordedBook(await dao.getByRecordName(record));
+    if (recorded?.bookUrl != book.bookUrl) return false;
+    return (await getIt<ReadRecordDao>().getAll()).any(
+      (entry) => entry.bookName == record && entry.readTime > 0,
+    );
+  }
+
+  /// 舊書卡、補充條件和記憶體裡的書源都不能代替目前的查詢權限。
+  /// 等遮蔽資料備妥後，在每次搜尋、抓詳情、目錄和正文之前核對這一站。
+  ///
+  /// 「現在能不能讀」和「在不在搜尋範圍」分開看：不能讀的站一律不連。範圍外的
+  /// 站只在 [card] 是讀者自己的書時，讓它看那一本；搜尋開關與分組只管搜尋。
+  Future<BookSource> _forRequest(
+    String url, {
+    _Lookup lookup = _Lookup.read,
+    SearchBook? card,
+  }) async {
+    await _source(url);
+    final dao = getIt<BookSourceDao>();
+    var current = await dao.getByUrl(url);
+    var allowed = current != null && _scope.includes(current, lookup);
+    if (!allowed && card != null && card.origin == url) {
+      allowed = await _isReadersBook(card);
+      // 核對書的這段時間書源可能又變了，照最新的判斷。
+      current = await dao.getByUrl(url);
+    }
+    if (current == null) throw const AiFindUnreadable(_sourceGone);
+    if (!current.isReadingEnabledByRuntime) {
+      throw const AiFindUnreadable('這個書源目前不能閱讀');
+    }
+    if (!allowed) throw const AiFindUnreadable(AiFindScope.message);
+    // 工具結束時也要收進這一版書源規則裡的秘密。
+    _sources[url] = Future.value(current);
+    return current;
+  }
+
+  static const String _sourceGone = '書源已經不在了';
+
   /// 書源 [url]，連它的秘密都讀好才交出：同一輪幾個工具一起跑時，後到的
   /// 也等秘密讀好，結果才不會在秘密還沒收進來前就接進對話。
   Future<BookSource> _source(String url) async {
     final pending = _sources[url] ??= () async {
       final loaded = await getIt<BookSourceDao>().getByUrl(url);
-      if (loaded != null) secrets.addAll(await _secretsOf(loaded));
-      return loaded;
+      return loaded == null ? null : _withSecrets(loaded);
     }();
     final BookSource? source;
     try {
@@ -601,8 +732,24 @@ class AppAiFindLibrary implements AiFindLibrary {
       if (identical(_sources[url], pending)) _sources.remove(url)?.ignore();
       rethrow;
     }
-    if (source == null) throw const AiFindUnreadable('書源已經不在了');
+    if (source == null) throw const AiFindUnreadable(_sourceGone);
     return source;
+  }
+
+  Future<BookSource> _withSecrets(BookSource source) async {
+    secrets.addAll(await _secretsOf(source));
+    return source;
+  }
+
+  /// 搜尋用的是輪到時那一版書源，改記它；它的秘密讀好才交出結果。
+  Future<void> _rememberSent(BookSource source) async {
+    final url = source.bookSourceUrl;
+    final pending = _sources[url] = _withSecrets(source);
+    try {
+      await pending;
+    } catch (_) {
+      if (identical(_sources[url], pending)) _sources.remove(url)?.ignore();
+    }
   }
 
   /// 抓取的錯誤換成一句照實回給 AI 的話（[AiFindUnreadable]）；按了停止的
@@ -629,6 +776,12 @@ class AppAiFindLibrary implements AiFindLibrary {
       await _refreshSecrets();
     }
   }
+
+  @override
+  Future<void> learnSecrets(Iterable<String> origins) => Future.wait([
+    for (final origin in origins)
+      _source(origin).then<void>((_) {}, onError: (Object _) {}),
+  ]);
 
   /// 重讀讀過的書源的秘密，併進 [secrets]：書源的規則跑的時候可能寫了新的
   /// 登入資料、Cookie 或變數，工具的結果接著就送給 AI、寫進紀錄。舊的照樣遮。
@@ -699,5 +852,91 @@ class _SearchCollector implements SearchModelCallback {
     this.total = total;
     this.failed = failed;
     this.completed = completed;
+  }
+}
+
+enum _Lookup { read, search, discovery }
+
+typedef _BookKey = (
+  String origin,
+  String url,
+  BookSourceKind kind,
+  String name,
+  String author,
+);
+
+/// 有些書源的書共用同一個書址，只有書名不同；聚合源同一個書址還可能是不同
+/// 類別。
+_BookKey _bookKey(SearchBook book) =>
+    (book.origin, book.bookUrl, book.bookKind, book.name, book.author ?? '');
+
+/// 搜尋頁遇到範圍消失會改成全部。找書會在背景自己接著查，必須保留原選擇，
+/// 不改動搜尋頁偏好，也不讓缺少的分組換成其他書源。
+class _FindScope extends SearchScope {
+  _FindScope(SearchScope selected)
+    : super(AiFindScope.save(selected.toString())) {
+    final raw = selected.toString();
+    if (!AiFindScope.isReference(raw) && selected.isSource) {
+      _url = raw.substring(raw.indexOf('::') + 2);
+    }
+  }
+
+  String? _url;
+
+  /// 單站允許讀者明確指定停用的來源。全部書源時，只有發現的來源也能
+  /// 查該站的書。補查書名仍遵守搜尋開關，分組只用現在還在組內的站。
+  /// 不論選了什麼範圍，現在不能閱讀的站都不算。
+  bool includes(BookSource source, _Lookup lookup) {
+    if (!source.isReadingEnabledByRuntime ||
+        (lookup == _Lookup.discovery && !source.canParticipateInDiscovery)) {
+      return false;
+    }
+    if (isAll) {
+      return source.isSearchEnabledByRuntime ||
+          (lookup != _Lookup.search && source.canParticipateInDiscovery);
+    }
+    final key = toString();
+    if (AiFindScope.isSingle(key)) {
+      return AiFindScope.source(source.bookSourceUrl) == key;
+    }
+    if (!source.isSearchEnabledByRuntime) return false;
+    final selected = key.split(',').toSet();
+    return splitSourceGroups(source.bookSourceGroup)
+        .any((name) => selected.contains(AiFindScope.group(name)));
+  }
+
+  @override
+  Future<List<BookSource>> getBookSources() async {
+    if (isAll) return super.getBookSources();
+    final key = toString();
+    if (key == AiFindScope.unavailable) return const [];
+    final dao = getIt<BookSourceDao>();
+    if (AiFindScope.isSingle(key)) {
+      _url ??= (await dao.getAllPart())
+          .where((s) => AiFindScope.source(s.bookSourceUrl) == key)
+          .singleOrNull
+          ?.bookSourceUrl;
+      final url = _url;
+      if (url == null) return const [];
+      final source = await dao.getByUrl(url);
+      return [if (source != null && source.isOpenableSource) source];
+    }
+    // 用搜尋頁排好的書源清單，一個分組名稱只核對一次。
+    final requested = key.split(',').toSet();
+    final remaining = {...requested};
+    final groups = <String, String>{};
+    final result = <BookSource>[];
+    for (final source in await SearchScope().getBookSources()) {
+      var include = false;
+      for (final name in splitSourceGroups(source.bookSourceGroup)) {
+        final id = groups[name] ??= AiFindScope.group(name);
+        if (requested.contains(id)) {
+          remaining.remove(id);
+          include = true;
+        }
+      }
+      if (include) result.add(source);
+    }
+    return remaining.isEmpty ? result : const [];
   }
 }

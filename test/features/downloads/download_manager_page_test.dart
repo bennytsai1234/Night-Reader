@@ -126,6 +126,8 @@ void main() {
           ),
       ]);
       await tester.runAsync(() async {
+        final db = getIt<AppDatabase>();
+        await db.customStatement('DELETE FROM download_tasks');
         for (final task in service.tasks) {
           await getIt<DownloadDao>().upsert(task);
         }
@@ -196,12 +198,8 @@ void main() {
         expect(find.textContaining('調整下載順序失敗'), findsOneWidget);
         expect(names(service), ['任務1', '任務2', '任務3']);
         expect(rowOf(tester, '任務3').dy, moreOrLessEquals(before.dy));
-        // 資料庫裡還有前面的測試留下的任務，只比這三個。
         final stored = await tester.runAsync(getIt<DownloadDao>().getAll);
-        expect([
-          for (final task in stored!)
-            if (names(service).contains(task.bookName)) task.bookName,
-        ], names(service));
+        expect([for (final task in stored!) task.bookName], names(service));
 
         await tester.runAsync(
           () => db.customStatement('PRAGMA query_only = OFF'),

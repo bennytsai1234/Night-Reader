@@ -66,6 +66,24 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
     )..where((t) => t.bookSourceUrl.equals(url))).getSingleOrNull();
   }
 
+  /// [urls] 的完整書源，照給的先後；不在了的不列。
+  Future<List<BookSource>> getByUrls(Iterable<String> urls) async {
+    final wanted = urls.toList(growable: false);
+    final found = <String, BookSource>{};
+    // 網址一次最多給這麼多個：全部塞進同一句的話會超過 SQLite 的參數上限。
+    const size = 500;
+    for (var start = 0; start < wanted.length; start += size) {
+      final part = wanted.skip(start).take(size);
+      final rows = await (select(
+        bookSources,
+      )..where((t) => t.bookSourceUrl.isIn(part))).get();
+      for (final source in rows) {
+        found[source.bookSourceUrl] = source;
+      }
+    }
+    return [for (final url in wanted) ?found[url]];
+  }
+
   /// 存書源。校驗、手動、同步、匯入都經過這裡（和 [upsertAll]），類型改了
   /// 用它的書就跟著換類別（[_followKinds]）。
   Future<void> upsert(BookSource source) => transaction(() async {
@@ -256,11 +274,6 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
     await (delete(bookSources)..where((t) => t.bookSourceUrl.isIn(urls))).go();
   }
 
-  Future<void> updateCustomOrderByUrl(String url, int customOrder) {
-    return (update(bookSources)..where((t) => t.bookSourceUrl.equals(url)))
-        .write(BookSourcesCompanion(customOrder: Value(customOrder)));
-  }
-
   Future<void> updateEnabledByUrl(String url, bool enabled) {
     return (update(bookSources)..where((t) => t.bookSourceUrl.equals(url)))
         .write(BookSourcesCompanion(enabled: Value(enabled)));
@@ -367,6 +380,22 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
         await _numberInOrder(arranged, before);
         return true;
       });
+
+  /// 發現頁的置頂：排到發現頁看得到的書源最前面，其他書源的順序值不動。照
+  /// 資料庫當下的清單算（和 [reorder] 同一個手動順序，也在同一筆交易裡）：
+  /// 長按選單開著時清單可能還沒跟上同步。已經在最前面、被刪掉或不再列在
+  /// 發現頁的不動，傳回有沒有動。
+  Future<bool> moveToDiscoveryTop(String url) => transaction(() async {
+    final shown = (await getDiscoveryPart())
+        .where((source) => source.canParticipateInDiscovery)
+        .toList(growable: false);
+    if (!shown.any((source) => source.bookSourceUrl == url)) return false;
+    final first = shown.first;
+    if (first.bookSourceUrl == url) return false;
+    await (update(bookSources)..where((t) => t.bookSourceUrl.equals(url)))
+        .write(BookSourcesCompanion(customOrder: Value(first.customOrder - 1)));
+    return true;
+  });
 
   /// 每個書源現在的順序值，照手動順序列出。
   Future<Map<String, int>> _storedOrders() async => {
@@ -486,15 +515,15 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
     });
   }
 
-  Future<void> removeGroupLabel(String name) async {
+  Future<void> removeGroupLabel(String name) => transaction(() async {
     final changes = <(String, String?)>[];
-    for (final s in await getAll()) {
+    for (final s in await getAllPart()) {
       final groups = splitSourceGroups(s.bookSourceGroup);
       if (!groups.remove(name)) continue;
       changes.add((s.bookSourceUrl, groups.isEmpty ? null : groups.join(',')));
     }
     await _writeGroupChanges(changes);
-  }
+  });
 
   /// 順序值重複或離譜時照目前的先後改成連號。讀與寫在同一筆交易裡：開 App
   /// 時同步也在跑，剛同步進來的順序不會被讀到的舊順序蓋掉。

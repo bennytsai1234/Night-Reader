@@ -116,7 +116,7 @@ class CrashHandler {
     final body = StringBuffer()
       ..writeln('=== Error Info ===')
       ..writeln('Crash Time: ${DateFormat('yyyy-MM-dd HH:mm:ss').format(now)}')
-      ..writeln('Error: $error');
+      ..writeln('Error: ${CrashTrail.withoutWrittenValues(error)}');
     if (stack != null) {
       body
         ..writeln('\n=== StackTrace ===')
@@ -245,8 +245,12 @@ class CrashHandler {
   static String _readAll(String path) {
     final buffer = StringBuffer();
     for (final file in _logsNewestFirst(Directory(path))) {
-      // 這一版之前寫的沒遮過。
-      buffer.writeln(CrashTrail.redact(file.readAsStringSync()));
+      // 以前的版本寫的沒遮過。
+      buffer.writeln(
+        CrashTrail.redact(
+          CrashTrail.withoutStoredValues(file.readAsStringSync()),
+        ),
+      );
     }
     return buffer.toString().trimRight();
   }

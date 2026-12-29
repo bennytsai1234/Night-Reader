@@ -152,10 +152,14 @@ class AppAiShelfAdsLibrary implements AiShelfAdsLibrary {
     final shelf = (await this.shelf()).books;
     _check(cancelToken);
     final wanted = bookUrls.toSet();
+    final keyed = wanted.any(AiShelfAdsBook.isKey);
     final picked = <AiShelfAdsBook>[];
     for (final book in _acrossSources([
       for (final book in shelf)
-        if (wanted.isEmpty || wanted.contains(book.bookUrl)) book,
+        if (wanted.isEmpty ||
+            wanted.contains(book.bookUrl) ||
+            (keyed && wanted.contains(AiShelfAdsBook.keyOf(book.bookUrl))))
+          book,
     ])) {
       _check(cancelToken);
       if (picked.length >= aiShelfAdsMaxBooks) break;
@@ -193,6 +197,19 @@ class AppAiShelfAdsLibrary implements AiShelfAdsLibrary {
     }
   }
 
+  /// 只在接續時查這台裝置上的網址。保留抽樣的原順序，沒有了不拿別本遞補。
+  Future<Map<String, String>> _shelfUrls() async {
+    final rows = await _books
+        .customSelect('SELECT bookUrl FROM books WHERE isInBookshelf')
+        .get();
+    return {
+      for (final row in rows)
+        AiShelfAdsBook.keyOf(row.read<String>('bookUrl')): row.read<String>(
+          'bookUrl',
+        ),
+    };
+  }
+
   @override
   Future<AiShelfAdsSample> read(
     List<AiShelfAdsBook> books,
@@ -206,6 +223,11 @@ class AppAiShelfAdsLibrary implements AiShelfAdsLibrary {
     final chapters = <AiShelfAdsChapter>[];
     final secrets = <String>{};
     final seenSources = <String>{};
+    final sourceNames = <String, String>{};
+    final resolved = [...books];
+    final urls = books.any((book) => book.isReference)
+        ? await _shelfUrls()
+        : const <String, String>{};
     var skippedJsRules = false;
     var length = 0;
     // 編號照挑好的順序，讀不到的也佔一號：接著做時同一章還是同一號。
@@ -213,20 +235,40 @@ class AppAiShelfAdsLibrary implements AiShelfAdsLibrary {
     for (final (at, picked) in books.indexed) {
       _check(cancelToken);
       if (clock.elapsed > timeLimit || length >= textLimit) break;
-      final book = await _books.getByUrl(picked.bookUrl);
+      final url = picked.isReference ? urls[picked.bookUrl] : picked.bookUrl;
+      final book = url == null ? null : await _books.getByUrl(url);
+      String identity(String text) =>
+          picked.isReference ? AiShelfAdsBook.keyOf(text) : text;
       _check(cancelToken);
       if (book == null ||
           !book.isInBookshelf ||
           book.bookKind != BookSourceKind.novel ||
-          book.origin != picked.origin ||
-          book.name != picked.name ||
+          identity(book.origin) != picked.origin ||
+          identity(book.name) != picked.name ||
+          book.isLocal != picked.isLocal ||
           !book.getUseReplaceRule()) {
         number += picked.chapters.length;
         continue;
       }
       if (!book.isLocal && seenSources.add(book.origin)) {
         final source = await _sources.getByUrl(book.origin);
-        if (source != null) secrets.addAll(await aiRepairSecretsOf(source));
+        if (source != null) {
+          sourceNames[book.origin] = source.bookSourceName;
+          secrets.addAll(await aiRepairSecretsOf(source));
+        }
+      }
+      final matched = [...picked.chapters];
+      if (picked.isReference) {
+        resolved[at] = AiShelfAdsBook(
+          bookUrl: book.bookUrl,
+          origin: book.origin,
+          name: book.name,
+          sourceName: book.isLocal
+              ? '本地書'
+              : sourceNames[book.origin] ?? book.originName,
+          isLocal: book.isLocal,
+          chapters: matched,
+        );
       }
       final enabled = await _rules.getEnabledForBook(book.name, book.origin);
       // 只走本機讀取：替換用的 JavaScript 可能發請求（同選字找規則）。
@@ -235,13 +277,38 @@ class AppAiShelfAdsLibrary implements AiShelfAdsLibrary {
           if (!rule.isRegex || !rule.replacement.startsWith('@js:')) rule,
       ];
       skippedJsRules |= rules.length != enabled.length;
-      for (final item in picked.chapters) {
+      Map<String, String>? moved;
+      for (final (i, item) in picked.chapters.indexed) {
         number++;
         onProgress?.call(number, total);
         _check(cancelToken);
         if (clock.elapsed > timeLimit || length >= textLimit) break;
-        final chapter = await _chapters.getByUrl(book.bookUrl, item.url);
+        var chapter = picked.isReference
+            ? await _chapters.getChapter(book.bookUrl, item.index)
+            : await _chapters.getByUrl(book.bookUrl, item.url);
+        if (picked.isReference &&
+            (chapter == null || identity(chapter.url) != item.url)) {
+          // 目錄反轉或插入了前章，章號可能改變。只有這時才查整本的網址。
+          moved ??= {
+            for (final url in await _chapters.urlsByBook(book.bookUrl))
+              identity(url): url,
+          };
+          final url = moved[item.url];
+          if (url == null) continue;
+          chapter = await _chapters.getByUrl(book.bookUrl, url);
+        }
         if (chapter == null || !chapterIsDownloadable(chapter)) continue;
+        if (picked.isReference) {
+          if (identity(chapter.url) != item.url ||
+              identity(chapter.title) != item.title) {
+            continue;
+          }
+          matched[i] = (
+            url: chapter.url,
+            index: chapter.index,
+            title: chapter.title,
+          );
+        }
         final remaining = textLimit - length;
         // 未分章的本地書可能是一整本。多取一字辨認超長章，不截一半試套。
         final raw = await _contents.contentPrefix(
@@ -272,14 +339,14 @@ class AppAiShelfAdsLibrary implements AiShelfAdsLibrary {
         chapters.add((
           number: number,
           book: at,
-          index: item.index,
-          title: item.title,
+          index: matched[i].index,
+          title: matched[i].title,
           text: stage.text,
         ));
       }
     }
     return AiShelfAdsSample(
-      books: books,
+      books: resolved,
       chapters: chapters,
       secrets: secrets,
       skippedJsRules: skippedJsRules,

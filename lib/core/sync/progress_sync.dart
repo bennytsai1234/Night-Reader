@@ -77,20 +77,41 @@ class ProgressSync extends SyncKind {
   static String nameKeyOf(Book book) => '${book.recordName}\t${book.author}';
 
   @override
-  Future<Map<String, SyncRecord>> local() async => {
-    for (final entry in (await shelfBooks()).entries)
-      entry.key: await recordOn(entry.value, chapterDao),
-  };
+  Future<Map<String, SyncRecord>> local() async {
+    final books = await shelfBooks();
+    final records = {
+      for (final MapEntry(:key, value: book) in books.entries)
+        key: await _positionOn(book, chapterDao),
+    };
+    // 章名重不重複每次都照現在的目錄問，不沿用上次同步的：目錄更新後才多出
+    // 同名的章時，位置沒動也要記，另一台才到得了對的那一章。
+    final repeated = await chapterDao.booksWithRepeatedTitle({
+      for (final MapEntry(:key, value: book) in books.entries)
+        book.bookUrl: ?_titleToCheck(records[key]!),
+    });
+    return {
+      for (final MapEntry(:key, value: record) in records.entries)
+        key: repeated.contains(books[key]!.bookUrl)
+            ? _withRepeatedTitle(record)
+            : record,
+    };
+  }
 
   /// [recordOf] 的這台版本：讀這本書的目錄，補上本地漫畫那一話的章指紋與
   /// 章名是否重複（[markRepeatedTitle]）。
-  static Future<SyncRecord> recordOn(Book book, ChapterDao chapterDao) async {
+  static Future<SyncRecord> recordOn(Book book, ChapterDao chapterDao) async =>
+      markRepeatedTitle(
+        await _positionOn(book, chapterDao),
+        book.bookUrl,
+        chapterDao,
+      );
+
+  static Future<SyncRecord> _positionOn(
+    Book book,
+    ChapterDao chapterDao,
+  ) async {
     final ids = await chapterIdsOf(book, chapterDao) ?? const <String>[];
-    return markRepeatedTitle(
-      recordOf(book, chapterId: chapterIdOf(book, ids)),
-      book.bookUrl,
-      chapterDao,
-    );
+    return recordOf(book, chapterId: chapterIdOf(book, ids));
   }
 
   /// 讀到的章名在這本書（[bookUrl]）的目錄裡不只一章時，[record] 記下
@@ -102,19 +123,23 @@ class ProgressSync extends SyncKind {
     String bookUrl,
     ChapterDao chapterDao,
   ) async {
-    final title = record.data['chapterTitle'];
-    if (record.deleted ||
-        record.data['titleRepeats'] == true ||
-        title is! String ||
-        title.trim().isEmpty ||
-        !await chapterDao.titleRepeats(bookUrl, title)) {
-      return record;
-    }
-    return SyncRecord(
-      time: record.time,
-      data: {...record.data, 'titleRepeats': true},
-    );
+    final title = _titleToCheck(record);
+    return title != null && await chapterDao.titleRepeats(bookUrl, title)
+        ? _withRepeatedTitle(record)
+        : record;
   }
+
+  /// 要查目錄裡有沒有同名章的章名；不用查的是 null。
+  static String? _titleToCheck(SyncRecord record) {
+    if (record.deleted || record.data['titleRepeats'] == true) return null;
+    final title = record.data['chapterTitle'];
+    return title is String && title.trim().isNotEmpty ? title : null;
+  }
+
+  static SyncRecord _withRepeatedTitle(SyncRecord record) => SyncRecord(
+    time: record.time,
+    data: {...record.data, 'titleRepeats': true},
+  );
 
   /// 本地漫畫讀到的那一話的章指紋：兩台的章名、排序可以不同，同一話的
   /// 指紋一樣（ADR 0052）。[ids] 是這本的 [chapterIdsOf]；其他書是 null。
