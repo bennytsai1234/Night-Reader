@@ -40,6 +40,18 @@ void main() {
     expect(await dao.hasReadyContent(contentKey: '${blanks.length}'), isTrue);
   });
 
+  test('已下載清單不把長的正文讀出來，也不漏掉前後帶空白的長正文', () async {
+    await save(0, '${' ' * 4000}字');
+    await save(1, '字${'\n' * 4000}');
+    // 比一頁還長的空白只可能是舊版留下的：清單不讀它，打開那章照樣重抓。
+    await save(2, ' ' * 4000);
+    expect(
+      await dao.getStoredChapterUrls(origin: 's', bookUrl: 'b'),
+      containsAll(['c0', 'c1']),
+    );
+    expect(await dao.hasReadyContent(contentKey: '2'), isFalse);
+  });
+
   test('補抓到的正文換掉存著的空白，不換掉有字的', () async {
     Future<bool> fill(int i) => dao.fillContent(
       contentKey: '$i',

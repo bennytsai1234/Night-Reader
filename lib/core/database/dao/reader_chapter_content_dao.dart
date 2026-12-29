@@ -205,6 +205,10 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
   /// 已下載好正文的章節網址。用網址而不是章節序號：目錄中間插入章節時
   /// 序號會位移，網址（也是 [contentKey] 的一部分）不會。空的、只有空白的不算
   /// 已下載（[hasReadyContent]），書架自動下載才會補抓。
+  ///
+  /// 長度從標頭就讀得到，短的才讀出來看是不是空白（三千位元組以內和標頭在
+  /// 同一頁，不多讀檔）。抓下來與匯入時都擋掉只有空白的，更長的空白只可能是
+  /// 舊版留下的，打開那一章時照樣重抓。
   Future<Set<String>> getStoredChapterUrls({
     required String origin,
     required String bookUrl,
@@ -216,7 +220,8 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
           WHERE origin = ?
             AND bookUrl = ?
             AND status = ?
-            AND trim(content, ?) != ''
+            AND octet_length(content) > 0
+            AND (octet_length(content) > 3000 OR trim(content, ?) != '')
           ''',
       variables: [
         Variable.withString(origin),
