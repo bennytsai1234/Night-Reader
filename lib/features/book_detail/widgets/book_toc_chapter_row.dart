@@ -114,12 +114,12 @@ class BookTocChapterRow extends StatelessWidget implements GroupedSkeletonItem {
   }
 }
 
-/// 目錄一列的高度（含下面的分隔線）：書籍詳情、閱讀器與借源面板的目錄都一樣，
-/// 分卷和章節也一樣。一般字級 48，字放大到放不下（[GroupedRow] 的上下內距加
-/// 一行章名）時跟著長高。閱讀器與借源面板的捲動定位用同一個值換算。
+/// 目錄一列的高度（單行列加下面的分隔線）：書籍詳情、閱讀器與借源面板的目錄
+/// 都一樣，分卷和章節也一樣。字放大到放不下（[GroupedRow] 的上下內距加一行
+/// 章名）時跟著長高。閱讀器與借源面板的捲動定位用同一個值換算。
 double tocRowExtentOf(BuildContext context) => math.max(
-  48.0,
-  AppSpacing.md * 2 +
+  AppGrouped.rowMinHeight + AppGlass.hairline,
+  AppGrouped.rowInset * 2 +
       MediaQuery.textScalerOf(context).scale(AppTextStyles.bodyBase.fontSize!) *
           1.3 +
       2,

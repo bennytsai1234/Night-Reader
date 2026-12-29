@@ -12,6 +12,7 @@ import '../hit_slop.dart';
 import '../skeleton/grouped_list_skeleton.dart';
 import '../skeleton/skeleton.dart';
 import '../text/ui_text.dart';
+import 'grouped_row.dart';
 
 /// 分組卡片內的單行輸入列（Telegram ItemListSingleLineInputItem）。
 class GroupedTextFieldRow extends StatelessWidget
@@ -109,7 +110,7 @@ class GroupedTextFieldRow extends StatelessWidget
       _single ? _lineHeight(context) : field.height,
     );
     final label = layout.label;
-    final box = math.max(layout.box, field.height + AppSpacing.md * 2);
+    final box = math.max(layout.box, field.height + _boxInset(context) * 2);
     return GroupedItemShape(
       math.max(layout.height, layout.boxTop + box),
       marks: [
@@ -152,7 +153,7 @@ class GroupedTextFieldRow extends StatelessWidget
       final suffix? => groupedInputSuffixExtent(suffix),
       null => 0.0,
     };
-    final box = math.max(fieldHeight + AppSpacing.md * 2, suffixHeight);
+    final box = math.max(fieldHeight + _boxInset(context) * 2, suffixHeight);
     final labelHeight = label?.height ?? 0;
     if (!_single) {
       return _RowLayout(
@@ -183,6 +184,15 @@ class GroupedTextFieldRow extends StatelessWidget
   /// 只有一行的輸入框：標籤與字置中在列裡，列被右側按鈕撐高時也對著按鈕。
   bool get _single => _maxLines == 1;
 
+  /// 輸入框的上下內距。會跟著字長高的框，內距補到只有一行字時剛好是一列高：
+  /// 那一行在正中間，長到第二行時也留在原位。
+  double _boxInset(BuildContext context) => _single || minLines != 1
+      ? AppSpacing.md
+      : math.max(
+          AppSpacing.md,
+          (AppGrouped.rowMinHeight - _lineHeight(context)) / 2,
+        );
+
   TextStyle _textStyle(BuildContext context) => groupedInputStyle(
     context,
     style ??
@@ -207,7 +217,7 @@ class GroupedTextFieldRow extends StatelessWidget
       focusedErrorBorder: InputBorder.none,
       errorText: UiLanguageText.convertNullable(context, errorText),
       errorMaxLines: 3,
-      contentPadding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
+      contentPadding: EdgeInsets.symmetric(vertical: _boxInset(context)),
       hintText: UiLanguageText.convertNullable(context, hintText),
       // 字放大到一行放不下時換行，框跟著長高。
       hintMaxLines: hintLines,
@@ -217,8 +227,8 @@ class GroupedTextFieldRow extends StatelessWidget
       ),
       suffixIcon: suffix,
       suffixIconConstraints: const BoxConstraints(
-        minWidth: AppGrouped.rowMinHeight,
-        minHeight: AppGrouped.rowMinHeight,
+        minWidth: AppGlass.buttonSize,
+        minHeight: AppGlass.buttonSize,
       ),
     );
     final effectiveStyle = _textStyle(context);
@@ -259,7 +269,7 @@ class GroupedTextFieldRow extends StatelessWidget
                   ),
                 ),
               ),
-            // 輸入框比一列矮（40），上下補到整列 44 都點得到。
+            // 輸入框比一列矮（40），上下補到整列都點得到。
             Expanded(
               child: ConstrainedBox(
                 constraints: BoxConstraints(minHeight: layout.height),
@@ -390,10 +400,10 @@ GroupedItemShape groupedTextFieldShape(
 }
 
 /// 輸入框右側的 [suffix]（[InputDecoration.suffixIcon]）佔的見方：至少
-/// [AppGrouped.rowMinHeight]，圖示按鈕照它的點擊範圍。輸入框至少有這麼高。
+/// [AppGlass.buttonSize]，圖示按鈕照它的點擊範圍。輸入框至少有這麼高。
 double groupedInputSuffixExtent(Widget suffix) => switch (suffix) {
   PasswordRevealButton() => PasswordRevealButton.extent,
-  _ => AppGrouped.rowMinHeight,
+  _ => AppGlass.buttonSize,
 };
 
 /// 輸入框右側的 [suffix] 在高 [height] 的輸入框裡的骨架：置中在它佔的那
@@ -414,8 +424,10 @@ GroupedItemShape groupedInputSuffixShape(
   );
 }
 
-/// 密碼框右側顯示／隱藏密碼的眼睛鈕，放在 [InputDecoration.suffixIcon]。
-class PasswordRevealButton extends StatelessWidget {
+/// 密碼框右側顯示／隱藏密碼的眼睛鈕，放在 [InputDecoration.suffixIcon]。眼睛
+/// 靠右，和其他列的值、箭頭同一條右緣；點擊範圍往左補。
+class PasswordRevealButton extends StatelessWidget
+    implements GroupedSkeletonItem {
   const PasswordRevealButton({
     super.key,
     required this.revealed,
@@ -431,18 +443,41 @@ class PasswordRevealButton extends StatelessWidget {
   /// 點擊範圍（[IconButton] 的最小可點範圍），也是它在輸入框裡佔的見方。
   static const double extent = kMinInteractiveDimension;
 
+  static TrailingGlyph _glyph(Widget child) =>
+      TrailingGlyph(size: iconSize, drawnTo: 23, child: child);
+
+  @override
+  GroupedItemShape skeletonShape(
+    BuildContext context, {
+    required double width,
+  }) {
+    final glyph = _glyph(const SizedBox.shrink());
+    return GroupedItemShape(
+      extent,
+      width: extent,
+      marks: glyph
+          .skeletonShape(context, width: width)
+          .marksAt(Offset(extent - glyph.width, (extent - iconSize) / 2)),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => PressScaleButton(
     builder: (_, states) => IconButton(
       statesController: states,
       style: PressScaleButton.style,
+      constraints: const BoxConstraints.tightFor(width: extent, height: extent),
+      padding: EdgeInsets.zero,
+      alignment: AlignmentDirectional.centerEnd,
 
       tooltip: UiLanguageText.convert(context, revealed ? '隱藏密碼' : '顯示密碼'),
       onPressed: onPressed,
-      icon: Icon(
-        revealed ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-        size: iconSize,
-        color: AppChrome.of(context).sectionText,
+      icon: _glyph(
+        Icon(
+          revealed ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+          size: iconSize,
+          color: AppChrome.of(context).sectionText,
+        ),
       ),
     ),
   );

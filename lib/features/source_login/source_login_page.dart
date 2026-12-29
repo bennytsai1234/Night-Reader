@@ -741,10 +741,18 @@ class _SourceLoginPageState extends State<SourceLoginPage>
           ? Column(
               children: [
                 Expanded(
-                  child: AppStateView(
-                    icon: Icons.error_outline_rounded,
-                    title: broken,
-                    tone: AppStateTone.error,
+                  // 下面還有動作卡片，頁首要自己讓出。
+                  child: Builder(
+                    builder: (context) => Padding(
+                      padding: EdgeInsets.only(
+                        top: MediaQuery.paddingOf(context).top,
+                      ),
+                      child: AppStateView(
+                        icon: Icons.error_outline_rounded,
+                        title: broken,
+                        tone: AppStateTone.error,
+                      ),
+                    ),
                   ),
                 ),
                 SafeArea(top: false, child: _actions(websiteUrl)),

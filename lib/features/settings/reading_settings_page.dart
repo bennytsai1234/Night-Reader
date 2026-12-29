@@ -33,11 +33,10 @@ class _ReadingSettingsPageState extends State<ReadingSettingsPage> {
   late final StreamSubscription<String> _saveFailures;
 
   /// 列數固定的各組，只建一次：別組多一列、少一列時沿用同一份，不跟著重建
-  /// （ADR 0037）。帶步進、分段的幾張卡片把控制元件包在各組自己的外框裡，
-  /// 清單認不出來：指明帶控制元件，整張卡的列一樣高。
-  late final _typography = _groups.typography().withControls();
+  /// （ADR 0037）。
+  late final _typography = _groups.typography();
   late final _fixedMiddle = [
-    _groups.pageTurn().withControls(),
+    _groups.pageTurn(),
     _groups.autoPage(),
     _groups.chineseConvert(),
     _groups.illustrations(),
@@ -54,7 +53,7 @@ class _ReadingSettingsPageState extends State<ReadingSettingsPage> {
     ),
     _groups.clickActions(),
   ];
-  late final _fixedEnd = [_groups.tts(), _groups.screen().withControls()];
+  late final _fixedEnd = [_groups.tts(), _groups.screen()];
 
   @override
   void initState() {
@@ -91,7 +90,7 @@ class _ReadingSettingsPageState extends State<ReadingSettingsPage> {
         builder: (context, _, _) => GroupedListView(
           children: [
             _typography,
-            for (final section in _groups.pageLayout()) section.withControls(),
+            ..._groups.pageLayout(),
             ..._fixedMiddle,
             if (ReaderDeviceChannel.supportsVolumeKeys) _groups.volumeKey(),
             ..._fixedEnd,

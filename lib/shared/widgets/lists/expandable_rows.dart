@@ -6,6 +6,7 @@ import 'package:super_sliver_list/super_sliver_list.dart' show ListController;
 
 import '../../theme/app_tokens.dart';
 import '../skeleton/grouped_list_skeleton.dart';
+import 'grouped_row.dart';
 import 'grouped_section.dart';
 
 /// 一段列正在拉開或收起。
@@ -486,7 +487,10 @@ class ExpandChevron extends StatelessWidget implements GroupedSkeletonItem {
 
   const ExpandChevron.expanded(this._expanded, {super.key}) : turn = null;
 
-  static const double size = 22;
+  static const double size = GroupedRow.chevronSize;
+
+  /// 字形往右畫到哪裡（[TrailingGlyph.new]）；朝上朝下左右對稱，右緣一樣。
+  static const double drawnTo = 17.6;
 
   final Animation<double>? turn;
   final bool _expanded;
@@ -495,7 +499,11 @@ class ExpandChevron extends StatelessWidget implements GroupedSkeletonItem {
   GroupedItemShape skeletonShape(
     BuildContext context, {
     required double width,
-  }) => groupedGlyphShape(size);
+  }) => const TrailingGlyph(
+    size: size,
+    drawnTo: drawnTo,
+    child: SizedBox.shrink(),
+  ).skeletonShape(context, width: width);
 
   @override
   Widget build(BuildContext context) {
@@ -504,7 +512,7 @@ class ExpandChevron extends StatelessWidget implements GroupedSkeletonItem {
       size: size,
       color: Theme.of(context).colorScheme.onSurfaceVariant,
     );
-    return switch (turn) {
+    final turning = switch (turn) {
       final turn? => RotationTransition(
         turns: turn.drive(Tween(begin: 0, end: 0.5)),
         child: icon,
@@ -516,5 +524,6 @@ class ExpandChevron extends StatelessWidget implements GroupedSkeletonItem {
         child: icon,
       ),
     };
+    return TrailingGlyph(size: size, drawnTo: drawnTo, child: turning);
   }
 }

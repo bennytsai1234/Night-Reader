@@ -189,11 +189,7 @@ class _RuleRow extends StatelessWidget
                 ],
               ),
             ),
-            Icon(
-              Icons.chevron_right_rounded,
-              size: GroupedRow.chevronSize,
-              color: chrome.sectionText.withValues(alpha: 0.6),
-            ),
+            GroupedRow.chevron,
           ],
         ),
       ),
@@ -205,7 +201,7 @@ class _RuleRow extends StatelessWidget
     BuildContext context, {
     required double width,
   }) {
-    const right = AppGrouped.rowPadding + GroupedRow.chevronSize;
+    final right = AppGrouped.rowPadding + GroupedRow.chevron.width;
     final textWidth = width - _checkColumn - right - AppSpacing.sm;
     final small = AppTextStyles.bodySm.copyWith(height: 1.3);
     final lines = [
@@ -399,6 +395,14 @@ class _AiReplaceRuleSuggestionViewState
     );
   }
 
+  static const double _pagerIcon = 24;
+
+  /// 翻筆的鈕（48 見方、圖示置中）貼著卡片右邊：圖示往外移到字形右緣離卡片邊
+  /// [AppGrouped.rowPadding]（字形在 24 格裡畫到 15.6）。
+  static const double _pagerShift =
+      (kMinInteractiveDimension - AppGrouped.rowPadding) -
+      ((kMinInteractiveDimension + _pagerIcon) / 2 - (24 - 15.6));
+
   Widget _sampleHeader(AiReplaceRuleRemovedText item) {
     final named = widget.chapterLabel?.call(item.firstChapter);
     final chapter =
@@ -417,8 +421,15 @@ class _AiReplaceRuleSuggestionViewState
           statesController: states,
           style: PressScaleButton.style,
           tooltip: context.ui(step < 0 ? '上一筆' : '下一筆'),
-          icon: Icon(
-            step < 0 ? Icons.chevron_left_rounded : Icons.chevron_right_rounded,
+          // 右邊那顆的字形右緣和其他列切齊，左邊那顆退開一樣多。
+          icon: Transform.translate(
+            offset: Offset(step * _pagerShift, 0),
+            child: Icon(
+              step < 0
+                  ? Icons.chevron_left_rounded
+                  : Icons.chevron_right_rounded,
+              size: _pagerIcon,
+            ),
           ),
           onPressed: next < 0 || next >= _samples.length
               ? null
@@ -428,10 +439,7 @@ class _AiReplaceRuleSuggestionViewState
     }
 
     return GroupedContent(
-      padding: const EdgeInsets.only(
-        left: AppGrouped.rowPadding,
-        right: AppSpacing.xs,
-      ),
+      padding: const EdgeInsets.only(left: AppGrouped.rowPadding),
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: AppGrouped.rowMinHeight),
         child: Row(
