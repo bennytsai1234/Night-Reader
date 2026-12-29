@@ -7,6 +7,7 @@ import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/core/storage/resource_service.dart';
 import 'package:night_reader/core/storage/source_cover_loader.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/book/cover_sized_image.dart';
 import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
 import 'package:night_reader/shared/widgets/book/source_cover_image.dart';
 import 'package:night_reader/shared/widgets/skeleton/cover_reveal.dart';
@@ -431,6 +432,8 @@ class _CoverImageState extends State<_CoverImage> {
 
     final cacheWidth = decodeSize(width, constraints.maxWidth);
     final cacheHeight = decodeSize(height, constraints.maxHeight);
+    ImageProvider sized(ImageProvider image) =>
+        CoverSizedImage.slot(image, width: cacheWidth, height: cacheHeight);
 
     if (source.startsWith('memory://')) {
       return FutureBuilder<Uint8List?>(
@@ -445,13 +448,11 @@ class _CoverImageState extends State<_CoverImage> {
             }
             return _buildFailedCover(context);
           }
-          return Image.memory(
-            bytes,
+          return Image(
+            image: sized(MemoryImage(bytes)),
             fit: BoxFit.cover,
             width: width,
             height: height,
-            cacheWidth: cacheWidth,
-            cacheHeight: cacheHeight,
             frameBuilder: (context, child, frame, sync) =>
                 _fadeInFrame(context, child, frame, sync),
             errorBuilder: (context, error, stackTrace) =>
@@ -465,13 +466,11 @@ class _CoverImageState extends State<_CoverImage> {
       final file = source.startsWith('local://')
           ? File(source.replaceFirst('local://', ''))
           : File(Uri.parse(source).toFilePath());
-      return Image.file(
-        file,
+      return Image(
+        image: sized(FileImage(file)),
         fit: BoxFit.cover,
         width: width,
         height: height,
-        cacheWidth: cacheWidth,
-        cacheHeight: cacheHeight,
         frameBuilder: (context, child, frame, sync) =>
             _fadeInFrame(context, child, frame, sync),
         errorBuilder: (context, error, stackTrace) =>
@@ -482,9 +481,7 @@ class _CoverImageState extends State<_CoverImage> {
     // 與檔案、記憶體封面走同一條淡入（[_fadeInFrame]）；磁碟快取照舊由
     // CachedNetworkImageProvider 負責。
     return Image(
-      image: ResizeImage.resizeIfNeeded(
-        cacheWidth,
-        cacheHeight,
+      image: sized(
         origin == null
             ? CachedNetworkImageProvider(source)
             : SourceCoverImage(source, origin),

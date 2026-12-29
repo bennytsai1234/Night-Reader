@@ -5,6 +5,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:night_reader/shared/widgets/book/source_cover_image.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
+import 'package:night_reader/shared/widgets/book/cover_sized_image.dart';
 import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 
@@ -76,7 +77,7 @@ class BookCoverAmbience extends StatelessWidget {
     } else {
       return null;
     }
-    return ResizeImage(provider, width: _decodeWidth);
+    return CoverSizedImage(provider, width: _decodeWidth);
   }
 
   /// 預設封面照詳情頁封面的比例畫，再跟封面圖一樣放大裁切鋪滿。
