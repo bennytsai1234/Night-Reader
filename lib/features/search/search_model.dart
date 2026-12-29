@@ -406,7 +406,11 @@ class SearchModel {
     }
     final write = getIt<BookSourceDao>().updateRespondTimes(respondTimes);
     onResponseWrite?.call(write);
-    unawaited(write);
+    unawaited(
+      write.catchError((Object error) {
+        AppLog.w('書源回應時間沒存下來: ${loggableError(error)}');
+      }),
+    );
   }
 
   /// 上次搜尋回得快的書源先送，結果早點出現；還沒量過的照使用者排的
@@ -472,7 +476,12 @@ class SearchModel {
             .where((b) => !choices.hides(b, query: key))
             .toList();
         if (visible.isNotEmpty) {
-          await getIt<SearchBookDao>().insertList(visible);
+          // 快取存不進去（空間滿）不是書源的錯，搜到的照樣列。
+          try {
+            await getIt<SearchBookDao>().insertList(visible);
+          } catch (error) {
+            AppLog.w('搜尋結果沒存進快取: ${loggableError(error)}');
+          }
         }
         if (stale()) return;
       }

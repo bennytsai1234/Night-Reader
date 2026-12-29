@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
-import 'package:drift/drift.dart' show DriftWrappedException;
+import 'package:drift/drift.dart'
+    show CouldNotRollBackException, DriftWrappedException;
 import 'package:drift/native.dart' show SqliteException;
 import 'package:drift/isolate.dart' show DriftRemoteException;
 import 'package:flutter/services.dart' show PlatformException;
@@ -13,7 +14,8 @@ import 'package:night_reader/core/diagnostics/app_log_service.dart';
 ///
 /// 呼叫端自己已經寫過日誌時改用 [userErrorReason]，免得同一個錯誤記兩次。
 String failureMessage(String action, Object error, [StackTrace? stackTrace]) {
-  AppLog.e('$action失敗: $error', error: error, stackTrace: stackTrace);
+  final logged = loggableError(error);
+  AppLog.e('$action失敗: $logged', error: logged, stackTrace: stackTrace);
   return '$action失敗：${userErrorReason(error)}';
 }
 
@@ -23,7 +25,40 @@ bool isStorageFailure(Object error) =>
     error is FileSystemException ||
     error is SqliteException ||
     error is DriftWrappedException ||
-    error is DriftRemoteException;
+    error is DriftRemoteException ||
+    error is CouldNotRollBackException;
+
+/// 資料庫寫不進去，因為手機空間滿了。資料本身不對、讀不出來、唯讀、結構損壞
+/// 這類不算。
+bool isStorageFull(Object error) => _writeRefused.contains(_sqliteCode(error));
+
+/// SQLITE_FULL，與寫檔、同步、配置共用記憶體失敗的 SQLITE_IOERR。
+const Set<int> _writeRefused = {13, 778, 1034, 1290, 1546, 4618, 4874};
+
+/// 寫進日誌的錯誤。資料庫的錯誤原文帶著整句 SQL 與全部參數（整本書的簡介、
+/// 變數），只留錯誤代碼與說明；其他照原樣。
+Object loggableError(Object error) => switch (_sqliteError(error)) {
+  null => error,
+  final text => text.split('\n').first,
+};
+
+int? _sqliteCode(Object error) => switch (_sqliteError(error)) {
+  null => null,
+  final text => int.parse(_sqlitePrefix.firstMatch(text)!.group(1)!),
+};
+
+/// 書庫在另一個 isolate 時，原本的錯誤可能只剩它的文字。
+String? _sqliteError(Object error) => switch (error) {
+  DriftWrappedException(:final cause?) => _sqliteError(cause),
+  DriftRemoteException(:final remoteCause) => _sqliteError(remoteCause),
+  // 空間滿時 SQLite 自己就撤回整筆，Drift 再撤回一次會失敗；看原本的原因。
+  CouldNotRollBackException(:final cause) => _sqliteError(cause),
+  SqliteException() ||
+  String() when _sqlitePrefix.hasMatch('$error') => '$error',
+  _ => null,
+};
+
+final RegExp _sqlitePrefix = RegExp(r'^SqliteException\((\d+)\)');
 
 /// 給使用者看的一句錯誤原因。
 ///
@@ -40,6 +75,7 @@ String userErrorReason(Object error) {
     TimeoutException() => '連線逾時',
     FormatException() => '資料格式不對',
     FileSystemException() => '讀寫檔案失敗',
+    _ when isStorageFull(error) => '存不進手機，可能是空間不足',
     _ when isStorageFailure(error) => '資料庫存取失敗',
     PlatformException() => '系統功能呼叫失敗',
     _ => _chineseMessage(error) ?? '發生未預期的錯誤',
