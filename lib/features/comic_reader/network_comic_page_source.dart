@@ -84,9 +84,7 @@ class NetworkComicPageSource implements ComicPageSource {
     _urls[chapterIndex] = urls;
     // 已經抓到的圖記得寬高，一開始就是正確高度。
     final dir = (await ComicChapterDownload.partialDirFor(book, chapter)).path;
-    final sizes = await Isolate.run(
-      () => ComicChapterDownload.sizesIn(dir, urls.length),
-    );
+    final sizes = await _sizesIn(dir, urls.length);
     return [
       for (var i = 0; i < urls.length; i++)
         ComicPage(
@@ -96,6 +94,13 @@ class NetworkComicPageSource implements ComicPageSource {
         ),
     ];
   }
+
+  /// 在背景 isolate 讀寬高。自成一個函式：寫在 [pagesOf] 裡的話，送過去的
+  /// 函式會連同一個範圍的 [CancelToken] 一起帶，送不出去，整話打不開。
+  static Future<List<({int width, int height})?>> _sizesIn(
+    String dir,
+    int count,
+  ) => Isolate.run(() => ComicChapterDownload.sizesIn(dir, count));
 
   @override
   Future<Uint8List> bytesOf(

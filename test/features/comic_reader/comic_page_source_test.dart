@@ -159,6 +159,35 @@ void main() {
     expect(await pages.bytesOf(0, page), good, reason: '重抓的存回暫存資料夾');
   });
 
+  test('閱讀器開書時帶著取消用的 token，還沒下載的一話照樣列得出來', () async {
+    AppStoragePaths.useRoots((
+      documents: temp.path,
+      support: temp.path,
+      temporary: temp.path,
+    ));
+    final book = Book(
+      bookUrl: 'https://comic.test/b',
+      name: '長夜',
+      origin: 'https://comic.test',
+    );
+    final pages = NetworkComicPageSource(
+      book: book,
+      source: BookSource(bookSourceUrl: book.origin, bookSourceName: '漫畫'),
+      chapters: [
+        BookChapter(
+          url: 'https://comic.test/c1',
+          title: '第1話',
+          bookUrl: book.bookUrl,
+        ),
+      ],
+      service: _Site(stripedPng(4, 6, 0x112233, 0x445566)),
+    );
+
+    final listed = await pages.pagesOf(0, cancelToken: CancelToken());
+
+    expect(listed.map((page) => page.name), ['https://comic.test/1.png']);
+  });
+
   test('正文裡沒有圖：當成網站沒給內容，不是檔案壞了', () async {
     final book = Book(bookUrl: 'https://comic.test/b', name: '長夜');
     final pages = NetworkComicPageSource(

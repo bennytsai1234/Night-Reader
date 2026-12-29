@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_backups.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_session.dart';
+import 'package:night_reader/core/ai_repair/repair_verdict.dart';
 import 'package:night_reader/core/ai_repair/site_check.dart';
 import 'package:night_reader/core/ai_repair/source_probe.dart';
 import 'package:night_reader/core/ai_repair/source_repair_batch.dart';
@@ -33,10 +34,17 @@ BookSource _source({String url = 'https://site.example', String? content}) =>
 /// 一個網站：[searchFails]、[exploreFails] 說第幾次校驗（從 1 起）的那一段
 /// 沒有回應；正文規則是 `class.txt@text` 才抓得到。
 class _Site extends BookSourceService {
-  _Site({this.searchFails = const {}, this.exploreFails = const {}});
+  _Site({
+    this.searchFails = const {},
+    this.exploreFails = const {},
+    this.comic = false,
+  });
 
   final Set<int> searchFails;
   final Set<int> exploreFails;
+
+  /// 正文是漫畫，圖床一直沒有回應。
+  final bool comic;
 
   /// 發現頁沒回應時的錯誤。
   Object failure = TimeoutException('太慢');
@@ -56,6 +64,7 @@ class _Site extends BookSourceService {
         checkContent: true,
       ),
       service: this,
+      fetchImage: (_, _, _, {cancelToken}) => throw failure,
     ).run();
   }
 
@@ -124,7 +133,12 @@ class _Site extends BookSourceService {
     String? nextChapterUrl,
     int? pageConcurrency,
     CancelToken? cancelToken,
-  }) async => source.ruleContent?.content == 'class.txt@text'
+  }) async => comic
+      ? [
+          for (var i = 0; i < 4; i++)
+            '<img src="https://img.example/${chapter.index}/$i.jpg">',
+        ].join('\n')
+      : source.ruleContent?.content == 'class.txt@text'
       ? '這是一段足夠長的正文內容，用來確認校驗會把它當成可以閱讀的章節。'
       : '';
 }
@@ -242,6 +256,19 @@ void main() {
       expect(s.job.giveUpWhy, 'site_unstable');
       expect(s.job.confirmedUnfixable, isTrue);
     }
+  });
+
+  test('漫畫搜尋得到、圖片一直連不上：是閱讀壞了，不算只有發現頁', () async {
+    final result = await _Site(
+      comic: true,
+      exploreFails: {1},
+    ).check(_source()..bookSourceType = 2);
+    expect(result!.logs.join('\n'), contains('測試搜尋圖片'));
+    expect(
+      BookSource.fromJson(result.updatedSourceJson).runtimeHealth.category,
+      SourceHealthCategory.upstreamUnstable,
+    );
+    expect(discoveryOnlyVerdict(result).discoveryDown, isFalse);
   });
 
   test('AI 把只有發現頁的問題說成網站不穩定：先問它一次', () async {

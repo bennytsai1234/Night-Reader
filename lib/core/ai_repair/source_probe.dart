@@ -508,10 +508,9 @@ String _withoutExcerpt(String line) {
 /// 漫畫、有聲的正文抓到多少，照書源校驗判斷的類別（[chapterKindShownBy]）：
 /// 「54 張圖」「3 個音訊網址」；小說是 null（照字數寫）。
 String? contentAmountText(BookSource source, Book book, String content) {
-  final shape = ChapterContentShape.of(content);
   return switch (chapterKindShownBy(source, book, content)) {
-    BookSourceKind.comic => '${shape.images} 張圖',
-    BookSourceKind.audio => '${shape.urls} 個音訊網址',
+    BookSourceKind.comic => '${comicImageUrls(content).length} 張圖',
+    BookSourceKind.audio => '${ChapterContentShape.of(content).urls} 個音訊網址',
     _ => null,
   };
 }

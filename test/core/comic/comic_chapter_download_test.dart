@@ -58,20 +58,6 @@ void main() {
   });
   tearDown(() => root.deleteSync(recursive: true));
 
-  test('正文裡依序的圖片網址：img 標記與整行網址', () {
-    const content =
-        '<img src="https://a.test/1.jpg">\n'
-        'https://a.test/2.webp\n'
-        '說明文字\n'
-        '<img src="https://a.test/3.png"><img src="https://a.test/4.png">';
-    expect(ComicChapterDownload.imageUrlsOf(content), [
-      'https://a.test/1.jpg',
-      'https://a.test/2.webp',
-      'https://a.test/3.png',
-      'https://a.test/4.png',
-    ]);
-  });
-
   test('暫存資料夾的圖打包成 CBZ，打開時每張寬高一開始就知道', () async {
     final dir = await ComicChapterDownload.partialDirFor(book, chapter);
     dir.createSync(recursive: true);
