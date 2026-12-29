@@ -180,7 +180,8 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
       }
       last = contentKey;
     }
-    if (keys.isEmpty) return (entries: const [], next: next);
+    if (keys.isEmpty)
+      return (entries: const <ReaderChapterContentEntry>[], next: next);
     final rows = await (select(
       readerChapterContents,
     )..where((t) => t.contentKey.isIn(keys))).get();
