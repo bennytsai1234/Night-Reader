@@ -140,13 +140,15 @@ class NumberStepperRow extends StatefulWidget implements GroupedSkeletonItem {
         _capsuleWidthFor(context, displayTextOf(snap(sample, min, max, step))),
       );
     }
-    // 照實際的字量：字距也算，少一點點標題就變成一行一個字。
-    final labelMin = GroupedItemShape.textSize(
-      context,
-      '標題',
-      style: _labelStyle,
-      maxWidth: double.infinity,
-    ).width.ceilToDouble();
+    // 照實際的字量：字距也算，少一點點標題就變成一行一個字。另外和「－」隔開。
+    final labelMin =
+        GroupedItemShape.textSize(
+          context,
+          '標題',
+          style: _labelStyle,
+          maxWidth: double.infinity,
+        ).width.ceilToDouble() +
+        AppSpacing.xs;
     final most = width - 2 * _kStepperTapTarget - labelMin;
     return math.min(result, math.max(_kValueMinWidth, most));
   }
