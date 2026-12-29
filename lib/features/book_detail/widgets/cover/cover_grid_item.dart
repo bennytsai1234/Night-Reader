@@ -84,9 +84,11 @@ class _CoverGridItemState extends State<CoverGridItem> {
       height: double.infinity,
       borderRadius: AppRadius.cardSm,
       onShown: (_) {
+        _failed = false;
         if (file != null) _displayed = _remember(file);
       },
       onFailed: (_) => _failed = true,
+      onTooLarge: (_) => _failed = true,
     );
   }
 

@@ -15,10 +15,12 @@ import 'package:night_reader/features/search/widgets/search_result_item.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/book/book_cover_widget.dart';
+import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
 
 import '../../support/cover_site.dart';
 import '../../support/picture_bytes.dart';
 import '../../support/settle_io.dart';
+import '../comic_reader/comic_test_pages.dart' show tinyGif;
 
 const _a = 'https://a.example';
 const _b = 'https://b.example';
@@ -149,6 +151,32 @@ void main() {
     covers.failed(ref(_c));
     await tester.pump();
     expect(drawn(tester), isNull);
+  });
+
+  testWidgets('動圖放不進搜尋列，這一列改試下一個來源', (tester) async {
+    site.images[ref(_a)] = tinyGif(900, 1200, frames: 2);
+    site.images[ref(_b)] = png;
+    final covers = SearchCovers();
+    final a = book(_a, chapter: 9, cover: ref(_a).url);
+    final b = book(_b, cover: ref(_b).url);
+    await show(tester, covers, SearchBook.aggregate([a, b]));
+    // 第一張解碼後才開始抓第二張。先等第二張真的畫出來，再等交叉淡化結束。
+    final ready = find.byWidgetPredicate(
+      (widget) => widget is RawImage && widget.image != null,
+    );
+    for (var i = 0; i < 40 && ready.evaluate().isEmpty; i++) {
+      await settleIo(tester, rounds: 1);
+    }
+    await tester.pumpAndSettle();
+    expect(ready, findsOneWidget);
+    expect(find.byType(DefaultBookCover), findsNothing);
+    expect(drawn(tester), ref(_b));
+    expect(site.asked, [ref(_a), ref(_b)]);
+    expect(
+      covers.of(SearchBook.aggregate([a])),
+      ref(_a),
+      reason: '換到其他尺寸仍能顯示，不能把這張圖記成壞圖',
+    );
   });
 
   testWidgets('兩個書源共用同一個網址時是兩張，前一個載不到換另一個書源抓', (tester) async {

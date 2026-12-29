@@ -40,6 +40,9 @@ class BookCoverWidget extends StatefulWidget {
   final ValueChanged<CoverRef>? onShown;
   final ValueChanged<CoverRef>? onFailed;
 
+  /// 只在目前的格子放不下，換到大圖時依舊可以顯示。
+  final ValueChanged<CoverRef>? onTooLarge;
+
   const BookCoverWidget({
     super.key,
     this.coverUrl,
@@ -53,6 +56,7 @@ class BookCoverWidget extends StatefulWidget {
     this.borderRadius,
     this.onShown,
     this.onFailed,
+    this.onTooLarge,
   });
 
   /// 載入失敗的封面：清單每次重建都會重新建立圖片，不記下來會一直重抓。
@@ -158,8 +162,8 @@ class _BookCoverWidgetState extends State<BookCoverWidget>
     if (target.opacity > 0 || _drawable.contains(next)) _start();
   }
 
-  /// 已經通知過 [BookCoverWidget.onShown] 或 [BookCoverWidget.onFailed] 的那張。
-  CoverPicture? _reported;
+  /// 同圖換到較大或較小的格子，結果也可能改變。
+  (CoverPicture, _CoverResult)? _reported;
 
   /// 這張封面有結果了：要換成的那張通知用它的頁面。
   void _arrived(CoverPicture picture, _CoverResult result) {
@@ -167,15 +171,20 @@ class _BookCoverWidgetState extends State<BookCoverWidget>
     if (result != _CoverResult.placeholder &&
         url != null &&
         picture == _target &&
-        picture != _reported) {
-      _reported = picture;
+        (picture, result) != _reported) {
+      final report = _reported = (picture, result);
       final cover = (url: url, origin: widget.origin ?? '');
-      final notify = result == _CoverResult.failed
-          ? widget.onFailed
-          : widget.onShown;
+      final notify = switch (result) {
+        _CoverResult.failed => widget.onFailed,
+        _CoverResult.tooLarge => widget.onTooLarge,
+        _CoverResult.shown => widget.onShown,
+        _CoverResult.placeholder => null,
+      };
       // 正在建這一幀，接到通知的多半要重建。
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && picture == _target) notify?.call(cover);
+        if (mounted && picture == _target && report == _reported) {
+          notify?.call(cover);
+        }
       });
     }
     _ready(picture);
@@ -323,7 +332,7 @@ class _LayerOpacity extends Animation<double>
 }
 
 /// 預設封面能結束換場，卻不能把小格子放不下的圖當成成功或失敗。
-enum _CoverResult { shown, failed, placeholder }
+enum _CoverResult { shown, failed, tooLarge, placeholder }
 
 /// 一張封面圖：網路、檔案、記憶體或預設封面。
 class _CoverImage extends StatefulWidget {
@@ -581,7 +590,7 @@ class _CoverImageState extends State<_CoverImage> {
     _unregister();
     // 小格子放不下的動圖，詳情頁的大格子仍可再試。
     if (error is CoverSlotTooSmall) {
-      _drawn(_CoverResult.placeholder);
+      _drawn(_CoverResult.tooLarge);
     } else {
       _failed.add(widget.picture);
       _drawn(_CoverResult.failed);

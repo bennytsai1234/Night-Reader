@@ -28,6 +28,7 @@ import '../../support/cover_site.dart';
 import '../../support/opener.dart';
 import '../../support/picture_bytes.dart';
 import '../../support/settle_io.dart';
+import '../comic_reader/comic_test_pages.dart' show tinyGif;
 
 const _source = 'https://cover.example';
 
@@ -239,6 +240,19 @@ void main() {
     await choose(tester, detail, '恢復預設');
     expect(detail.picked, [('$_source/cover.jpg', _source), ('', null)]);
     expect(detail.pickedImage, isNull);
+  });
+
+  testWidgets('候選動圖放不進格子，點擊有提示且可繼續選圖', (tester) async {
+    tester.view.physicalSize = const Size(1179, 2556);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    final detail = _Detail();
+    addTearDown(detail.dispose);
+    site.images[cover] = tinyGif(900, 1200, frames: 2);
+    await choose(tester, detail, '封面站', failed: true);
+    expect(detail.picked, isEmpty);
+    expect(find.text(BookDetailProvider.coverUnavailable), findsOneWidget);
+    expect(find.byType(ChangeCoverSheet), findsOneWidget);
   });
 
   testWidgets('候選載入失敗，點預設圖只說明原因，不套用也不關面板', (tester) async {

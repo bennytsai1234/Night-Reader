@@ -28,14 +28,19 @@ class SearchCovers extends ChangeNotifier {
   final Map<String, CoverRef> _fromDetail = {};
 
   /// [card] 現在要畫的封面；null 是預設封面。
-  CoverRef? of(SearchBook card) {
+  /// [tooLarge] 由這一列記錄，不影響其他格子或下次用不同尺寸顯示。
+  CoverRef? of(SearchBook card, {Set<CoverRef> tooLarge = const {}}) {
     final id = searchResultIdentity(card);
-    if (_chosen[id] case final chosen?) return chosen;
+    if (_chosen[id] case final chosen? when !tooLarge.contains(chosen)) {
+      return chosen;
+    }
     // 搜尋和詳情的圖一起挑。無論哪裡給的，只要畫出來過、來源仍在這張卡
     // 就沿用。詳情可能又回報了剛存好的本機檔，不因此更換畫面上的圖。
     final candidates = card.covers.isEmpty ? [?card.cover] : card.covers;
     bool available(CoverRef cover) =>
-        card.origins.contains(cover.origin) && !_failed.contains(cover);
+        card.origins.contains(cover.origin) &&
+        !_failed.contains(cover) &&
+        !tooLarge.contains(cover);
     for (final kept in [_pinned[id], _loading[id]]) {
       if (kept != null && available(kept)) return kept;
     }

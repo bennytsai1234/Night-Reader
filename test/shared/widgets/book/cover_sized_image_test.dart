@@ -203,12 +203,14 @@ void main() {
   testWidgets('小格子擋下的動圖換到剛好放得下的格子照樣顯示', (tester) async {
     final url = write('fit.gif', tinyGif(300, 420, frames: 2));
     final results = <String>[];
+    final tooLarge = <String>[];
     Widget slot(double side) => Center(
       child: BookCoverWidget(
         bookName: '書',
         coverUrl: url,
         onShown: (cover) => results.add(cover.url),
         onFailed: (_) => results.add('失敗'),
+        onTooLarge: (cover) => tooLarge.add(cover.url),
         width: side,
         height: side * 1.4,
       ),
@@ -216,6 +218,7 @@ void main() {
     await show(tester, slot(50));
     expect(find.byType(DefaultBookCover), findsOneWidget);
     expect(results, isEmpty, reason: '格子太小不能算這個來源成功或失敗');
+    expect(tooLarge, [url]);
     await show(tester, slot(150));
     expect(results, [url]);
     expect(decoded(tester), (300, 420));

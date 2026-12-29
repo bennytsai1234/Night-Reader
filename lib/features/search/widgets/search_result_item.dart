@@ -60,11 +60,25 @@ class _SearchResultItemState extends State<SearchResultItem> {
   late final _content = ValueNotifier(_visibleContent());
   late final _sourceCount = ValueNotifier(widget.result.sources.length);
 
+  Set<CoverRef>? _tooLarge;
+  double? _ratio;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final ratio = MediaQuery.devicePixelRatioOf(context);
+    if (_ratio != ratio && _tooLarge != null) {
+      _tooLarge = null;
+      _coverChanged();
+    }
+    _ratio = ratio;
+  }
+
   /// 現在畫的封面；點進書籍詳情帶的也是它。
   CoverRef? get _cover {
     final SearchBook book = widget.result.book;
     return switch (widget.covers) {
-      final covers? => covers.of(book),
+      final covers? => covers.of(book, tooLarge: _tooLarge ?? const {}),
       null => book.cover,
     };
   }
@@ -95,6 +109,7 @@ class _SearchResultItemState extends State<SearchResultItem> {
   void didUpdateWidget(SearchResultItem oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.covers, widget.covers)) {
+      _tooLarge = null;
       oldWidget.covers?.removeListener(_coverChanged);
       widget.covers?.addListener(_coverChanged);
     }
@@ -184,6 +199,11 @@ class _SearchResultItemState extends State<SearchResultItem> {
               onShown: (cover) =>
                   widget.covers?.shown(widget.result.book, cover),
               onFailed: (cover) => widget.covers?.failed(cover),
+              onTooLarge: (cover) {
+                if (widget.covers != null && (_tooLarge ??= {}).add(cover)) {
+                  _coverChanged();
+                }
+              },
               bookName: context.zh(book.name),
               kind: book.bookKind,
               author: context.zh(book.author ?? ''),
