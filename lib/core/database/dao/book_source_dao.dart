@@ -367,28 +367,34 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
   /// 蓋掉；只改位置變了的，中途失敗一筆都不改。傳回有沒有動。
   Future<bool> reorder(List<String> Function(List<String> urls) arrange) =>
       transaction(() async {
-        final stored = await customSelect(
-          'SELECT bookSourceUrl, customOrder FROM book_sources $_orderClause',
-          readsFrom: {bookSources},
-        ).get();
-        final before = {
-          for (final row in stored)
-            row.read<String>('bookSourceUrl'): row.read<int>('customOrder'),
-        };
+        final before = await _storedOrders();
         final urls = before.keys.toList(growable: false);
         final arranged = arrange(urls);
         if (listEquals(arranged, urls)) return false;
-        await batch((updates) {
-          for (final (index, url) in arranged.indexed) {
-            if (before[url] == index) continue;
-            updates.update(
-              bookSources,
-              BookSourcesCompanion(customOrder: Value(index)),
-              where: (source) => source.bookSourceUrl.equals(url),
-            );
-          }
-        });
+        await _numberInOrder(arranged, before);
         return true;
+      });
+
+  /// 每個書源現在的順序值，照手動順序列出。
+  Future<Map<String, int>> _storedOrders() async => {
+    for (final row in await customSelect(
+      'SELECT bookSourceUrl, customOrder FROM book_sources $_orderClause',
+      readsFrom: {bookSources},
+    ).get())
+      row.read<String>('bookSourceUrl'): row.read<int>('customOrder'),
+  };
+
+  /// 照 [urls] 的先後從 0 編號，只寫和 [before] 不同的。
+  Future<void> _numberInOrder(Iterable<String> urls, Map<String, int> before) =>
+      batch((updates) {
+        for (final (index, url) in urls.indexed) {
+          if (before[url] == index) continue;
+          updates.update(
+            bookSources,
+            BookSourcesCompanion(customOrder: Value(index)),
+            where: (source) => source.bookSourceUrl.equals(url),
+          );
+        }
       });
 
   /// 手動順序：順序值相同的照加入的先後，每次讀都一樣。
@@ -497,49 +503,13 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
     await _writeGroupChanges(changes);
   });
 
-  Future<void> adjustSortNumbers() async {
-    final stats = await customSelect(
-      '''
-          SELECT
-            COUNT(*) AS sourceCount,
-            COUNT(DISTINCT customOrder) AS distinctOrderCount,
-            MIN(customOrder) AS minOrder,
-            MAX(customOrder) AS maxOrder
-          FROM book_sources
-          ''',
-      readsFrom: {bookSources},
-    ).getSingle();
-    final sourceCount = stats.read<int>('sourceCount');
-    if (sourceCount == 0) return;
-
-    final distinctOrderCount = stats.read<int>('distinctOrderCount');
-    final minOrder = stats.read<int?>('minOrder') ?? 0;
-    final maxOrder = stats.read<int?>('maxOrder') ?? 0;
+  /// 順序值重複或離譜時照目前的先後改成連號。讀與寫在同一筆交易裡：開 App
+  /// 時同步也在跑，剛同步進來的順序不會被讀到的舊順序蓋掉。
+  Future<void> adjustSortNumbers() => transaction(() async {
+    final before = await _storedOrders();
     final needsAdjustment =
-        distinctOrderCount != sourceCount ||
-        minOrder < -99999 ||
-        maxOrder > 99999;
-    if (!needsAdjustment) return;
-
-    final rows = await customSelect(
-      '''
-          SELECT bookSourceUrl, customOrder
-          FROM book_sources
-          $_orderClause
-          ''',
-      readsFrom: {bookSources},
-    ).get();
-    await batch((b) {
-      for (var i = 0; i < rows.length; i++) {
-        final row = rows[i];
-        if (row.read<int>('customOrder') == i) continue;
-        b.update(
-          bookSources,
-          BookSourcesCompanion(customOrder: Value(i)),
-          where: (t) =>
-              t.bookSourceUrl.equals(row.read<String>('bookSourceUrl')),
-        );
-      }
-    });
-  }
+        before.values.toSet().length != before.length ||
+        before.values.any((order) => order < -99999 || order > 99999);
+    if (needsAdjustment) await _numberInOrder(before.keys, before);
+  });
 }

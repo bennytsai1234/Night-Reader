@@ -210,8 +210,13 @@ class SourceImportService {
   /// 匯入書源，接著把重複書源併成一個（ADR 0062）。
   Future<SourceImportCount> importSources(List<BookSource> sources) async {
     if (sources.isEmpty) return (imported: 0, merged: 0);
-    final preparedSources = await _prepareImportSources(sources);
-    await _dao.upsertAll(preparedSources);
+    // 順序和寫入在同一筆交易裡：中間拖動或同步改的順序不會被讀到的舊順序
+    // 蓋回去。
+    final preparedSources = await _dao.transaction(() async {
+      final prepared = await _prepareImportSources(sources);
+      await _dao.upsertAll(prepared);
+      return prepared;
+    });
     final merged = await mergeDuplicateSources();
     return (imported: preparedSources.length, merged: merged);
   }
