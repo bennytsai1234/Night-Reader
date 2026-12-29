@@ -259,6 +259,22 @@ void main() {
     expect(claude.drops(3), isFalse);
   });
 
+  test('新回覆的思考含已知登入值，存檔與下一輪都不帶回原值', () async {
+    const secret = 'SYNTHETIC_LOGIN';
+    final claude = FakeClaude([
+      [
+        {'type': 'thinking', 'thinking': secret, 'signature': 'fake'},
+        ...claudeCall('a', 'look'),
+      ],
+      claudeCall('b', 'submit'),
+    ]);
+    final job = _Job('短篇')..secrets.add(secret);
+    expect((await run(claude, job)).kind, AgentEndKind.completed);
+    expect(job.saved.last, isNot(contains(secret)));
+    expect(jsonEncode(claude.requests[1]), isNot(contains(secret)));
+    expect(claude.statuses, [200, 200]);
+  });
+
   test('秘密只在帶簽章的思考時，從那一段起拿掉，不改先前的簽章', () {
     const secret = 'SYNTHETIC_LOGIN';
     const kept = {'type': 'thinking', 'thinking': '已讀', 'signature': 'fake'};

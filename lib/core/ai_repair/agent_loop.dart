@@ -860,7 +860,8 @@ Future<_AttemptEnd> _attempt<C>(
       }
       continue;
     }
-    messages.add(AiMessage.reply(reply));
+    // 下一輪只會補遮新認出的值。這則回覆裡已知的值先遮好再存入對話。
+    messages.add(AiMessage.reply(reply).hiding(task.secrets));
 
     if (reply.toolCalls.isEmpty) {
       stats.noCommands++;
