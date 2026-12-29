@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/services.dart';
+import 'package:night_reader/core/diagnostics/crash_trail.dart';
 import 'package:night_reader/features/about/crash_log_page.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
@@ -18,6 +19,11 @@ class StartupFailurePanel extends StatelessWidget {
     this.title = '啟動失敗',
     this.message = '初始化沒有完成，請重試或查看錯誤詳情。',
   });
+
+  /// 錯誤詳情的文字，會被複製出去：同崩潰日誌，不帶登入資料與當時要寫的
+  /// 內容。
+  static String detailsOf(Object error, StackTrace stack) =>
+      '${CrashTrail.shareable('$error')}\n\n${CrashTrail.redact('$stack')}';
 
   final String title;
   final String message;
