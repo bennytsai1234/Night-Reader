@@ -154,33 +154,47 @@ class BookAssetCleanup {
         if (live.uses(dir)) {
           await _oldCovers(dir, live, cutoff);
         } else if (await _abandoned(dir, cutoff)) {
-          // 掃描期間可能正好把同一本加回來。重新查完再改名，整份刪除放在
-          // 交易之外，避免大量漫畫檔案擋住書架與進度寫入。
-          final trash = await _books.transaction(() async {
-            if ((await BookAssetReferences.read(_books)).uses(dir) ||
-                !await _managed(dir) ||
-                !(await dir.stat()).modified.isBefore(cutoff) ||
-                _busy) {
-              return null;
-            }
-            final base = Directory(
-              p.join(
-                (await AppStoragePaths.temporaryDir()).path,
-                TempFiles.retiredAssets,
-              ),
-            );
-            if (await FileSystemEntity.isLink(base.path)) return null;
-            await base.create(recursive: true);
-            final retired = await base.createTemp();
-            await dir.rename(p.join(retired.path, p.basename(dir.path)));
-            return retired;
-          });
-          await trash?.delete(recursive: true);
+          await discardUnused(dir, ready: () => !_busy, olderThan: cutoff);
         }
       } on FileSystemException catch (error, stack) {
         AppLog.e('回收過期書籍附件失敗', error: error, stackTrace: stack);
       }
     }
+  }
+
+  /// 刪掉沒有書、封面或分組在用的 [dir]。查的時候同一本可能正好加回書架，
+  /// 所以在同一筆交易裡重新查完就把整份改名搬走，之後只刪搬走的那份：之後
+  /// 才加回來的書寫的是新的資料夾。整份刪除放在交易之外，避免大量漫畫檔案
+  /// 擋住書架與進度寫入；刪到一半被關掉的由 [TempFiles] 收。
+  ///
+  /// 準備暫存位置、查書與封面時仍可能有人開書。最後同步問 [ready]，
+  /// 中間不再等其他工作就送出搬移。過期清理也要重看 [olderThan]。
+  Future<void> discardUnused(
+    Directory dir, {
+    required bool Function() ready,
+    DateTime? olderThan,
+  }) async {
+    if (!await _managed(dir)) return;
+    final base = Directory(
+      p.join(
+        (await AppStoragePaths.temporaryDir()).path,
+        TempFiles.retiredAssets,
+      ),
+    );
+    if (await FileSystemEntity.isLink(base.path)) return;
+    await base.create(recursive: true);
+    final retired = await base.createTemp();
+    await _books.transaction(() async {
+      if ((await BookAssetReferences.read(_books)).uses(dir) ||
+          !await _managed(dir) ||
+          (olderThan != null &&
+              !(await dir.stat()).modified.isBefore(olderThan)) ||
+          !ready()) {
+        return;
+      }
+      await dir.rename(p.join(retired.path, p.basename(dir.path)));
+    });
+    await retired.delete(recursive: true);
   }
 
   Future<void> _discardInterruptedWrites(Directory dir, DateTime cutoff) async {
