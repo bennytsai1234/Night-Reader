@@ -19,7 +19,11 @@ class ReaderMenuLayout extends StatelessWidget {
     required this.bottom,
     this.brightness,
     required this.brightnessSide,
+    this.built,
   });
+
+  /// 上選單、下選單、亮度條共三塊（[built]）。
+  static const int pieces = 3;
 
   final ValueListenable<bool> controlsVisible;
   final Widget top;
@@ -31,24 +35,43 @@ class ReaderMenuLayout extends StatelessWidget {
   /// 亮度條離畫面左邊多遠。
   final double brightnessSide;
 
+  /// 已經建到第幾塊（照 [top]、[bottom]、[brightness] 的順序），沒輪到的先
+  /// 不建；null 時三塊一起建。
+  final ValueListenable<int>? built;
+
+  /// 第 [index] 塊輪到了才建；別塊輪到時不重建它。
+  Widget _piece(int index, Widget child) {
+    final built = this.built;
+    if (built == null) return child;
+    return ValueListenableBuilder<int>(
+      valueListenable: built,
+      builder: (_, count, child) =>
+          count >= index ? child! : const SizedBox.shrink(),
+      child: child,
+    );
+  }
+
   @override
   Widget build(BuildContext context) => CustomMultiChildLayout(
     delegate: _MenuLayoutDelegate(brightnessSide: brightnessSide),
     children: [
-      LayoutId(id: _MenuSlot.top, child: top),
-      LayoutId(id: _MenuSlot.bottom, child: bottom),
+      LayoutId(id: _MenuSlot.top, child: _piece(1, top)),
+      LayoutId(id: _MenuSlot.bottom, child: _piece(2, bottom)),
       if (brightness case final control?)
         LayoutId(
           id: _MenuSlot.brightness,
-          child: ReaderMenuEntrance(
-            visible: controlsVisible,
-            edge: AxisDirection.left,
-            // 滑出畫面的距離照它離左邊多遠。
-            gap: brightnessSide,
-            delay: AppMotion.readerMenuStagger,
-            child: DerivedTheme(
-              derive: ReaderMenuStyle.menuThemeOf,
-              child: control,
+          child: _piece(
+            3,
+            ReaderMenuEntrance(
+              visible: controlsVisible,
+              edge: AxisDirection.left,
+              // 滑出畫面的距離照它離左邊多遠。
+              gap: brightnessSide,
+              delay: AppMotion.readerMenuStagger,
+              child: DerivedTheme(
+                derive: ReaderMenuStyle.menuThemeOf,
+                child: control,
+              ),
             ),
           ),
         ),

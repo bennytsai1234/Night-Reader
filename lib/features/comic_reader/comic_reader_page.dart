@@ -155,7 +155,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
   /// 換話與掀紙前不為它重建選單與目錄。
   final ValueNotifier<bool> _stripCovered = ValueNotifier(true);
 
-  /// 上下選單與亮度條建好了沒：開書時條漫先建，下一幀才建它們
+  /// 上下選單與亮度條建好了沒：開書時條漫先建，接著一幀建一塊
   /// （[DeferredReaderMenus]）。
   final ValueNotifier<bool> _menusReady = ValueNotifier(false);
 
@@ -382,7 +382,9 @@ class _ComicReaderPageState extends State<ComicReaderPage>
       await WidgetsBinding.instance.endOfFrame;
       if (!mounted) return;
       _menusReady.value = true;
-      await WidgetsBinding.instance.endOfFrame;
+      for (var i = 0; i < ReaderMenuLayout.pieces; i++) {
+        await WidgetsBinding.instance.endOfFrame;
+      }
       if (mounted && _screenWaiter != null) _veil.resumeBreath();
     } catch (error) {
       if (!mounted) return;
@@ -1345,7 +1347,8 @@ class _ComicReaderPageState extends State<ComicReaderPage>
               ready: _menusReady,
               controlsVisible: _menu.controlsVisible,
               onHidden: _departure.menusHidden,
-              builder: (controlsVisible) => ReaderMenuLayout(
+              builder: (controlsVisible, built) => ReaderMenuLayout(
+                built: built,
                 controlsVisible: controlsVisible,
                 // 上下選單離邊 [AppGrouped.margin]，亮度條和它們的左緣對齊。
                 brightnessSide: AppGrouped.margin,

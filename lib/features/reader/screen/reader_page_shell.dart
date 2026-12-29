@@ -540,8 +540,8 @@ class ReaderPageShell extends StatelessWidget {
                       child: DeferredReaderMenus(
                         ready: menusReady,
                         controlsVisible: controlsVisible,
-                        builder: (controlsVisible) =>
-                            _buildMenus(controlsVisible, layout),
+                        builder: (controlsVisible, built) =>
+                            _buildMenus(controlsVisible, built, layout),
                         onHidden: onMenuHidden,
                       ),
                     ),
@@ -598,9 +598,10 @@ class ReaderPageShell extends StatelessWidget {
       : null;
 
   /// 上下選單與亮度條；[controlsVisible] 是它們自己聽的開關
-  /// （[DeferredReaderMenus]）。
+  /// （[DeferredReaderMenus]），[built] 是建到第幾塊。
   Widget _buildMenus(
     ValueListenable<bool> controlsVisible,
+    ValueListenable<int> built,
     ReaderPageChromeLayout layout,
   ) {
     return ValueListenableBuilder<double>(
@@ -611,6 +612,7 @@ class ReaderPageShell extends StatelessWidget {
         // 到正文。
         final brightnessSide = math.min(inset, AppGrouped.margin);
         return ReaderMenuLayout(
+          built: built,
           controlsVisible: controlsVisible,
           brightnessSide: brightnessSide,
           top: ReaderTopMenu(
