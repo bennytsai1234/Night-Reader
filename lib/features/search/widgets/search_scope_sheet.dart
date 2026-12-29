@@ -18,6 +18,7 @@ import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart'
 import 'package:night_reader/shared/widgets/skeleton/skeleton_switcher.dart';
 
 import '../models/search_scope.dart';
+import 'close_sheet_then.dart';
 
 import 'package:night_reader/shared/widgets/lists/hidden_first_frame.dart';
 import 'package:night_reader/shared/widgets/lists/kept_rows.dart';
@@ -202,8 +203,7 @@ class _SearchScopeSheetState extends State<SearchScopeSheet>
       leading: GlassTextButton(
         label: '全部書源',
         onPressed: () {
-          widget.onScopeChanged(SearchScope());
-          Navigator.pop(context);
+          _apply(SearchScope());
         },
       ),
       trailing: GlassTextButton(
@@ -439,8 +439,12 @@ class _SearchScopeSheetState extends State<SearchScopeSheet>
           ? SearchScope.fromSource(_selectedSource!)
           : SearchScope();
     }
-    widget.onScopeChanged(newScope);
-    Navigator.pop(context);
+    _apply(newScope);
+  }
+
+  void _apply(SearchScope scope) {
+    final changed = widget.onScopeChanged;
+    closeSheetThen(context, () => changed(scope));
   }
 }
 

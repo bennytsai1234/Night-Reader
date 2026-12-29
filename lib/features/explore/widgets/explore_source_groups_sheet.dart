@@ -5,7 +5,9 @@ import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/features/explore/explore_provider.dart';
 import 'package:night_reader/shared/widgets/lists/hidden_first_frame.dart';
+import 'package:night_reader/features/search/widgets/close_sheet_then.dart';
 import 'package:night_reader/shared/widgets/lists/kept_rows.dart';
+import 'package:night_reader/shared/widgets/lists/later_row.dart';
 import 'package:night_reader/features/source_manager/widgets/source_group_dialogs.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -141,13 +143,18 @@ class _ExploreSourceGroupsSheetState extends State<_ExploreSourceGroupsSheet>
           child: GroupedSliceItem(
             index: index,
             count: primaryCount,
-            child: _UserGroupRow(
-              group: group,
-              count: count,
-              selected: selected,
-              canEdit: canEdit,
-              onTap: () => _selectGroup(context, group),
-              onEdit: () => _editGroup(context, group),
+            // 外層要留著拖動排序認得的樣子，只把列的內容分幾格建。
+            child: LaterRow(
+              batch: openingRows,
+              height: AppGrouped.rowMinHeight,
+              child: _UserGroupRow(
+                group: group,
+                count: count,
+                selected: selected,
+                canEdit: canEdit,
+                onTap: () => _selectGroup(context, group),
+                onEdit: () => _editGroup(context, group),
+              ),
             ),
           ),
         ),
@@ -172,11 +179,15 @@ class _ExploreSourceGroupsSheetState extends State<_ExploreSourceGroupsSheet>
         key: key,
         index: validationIndex,
         count: validationGroups.length,
-        child: _ValidationGroupRow(
-          group: group,
-          count: count,
-          selected: selected,
-          onTap: () => _selectGroup(context, group),
+        child: LaterRow(
+          batch: openingRows,
+          height: AppGrouped.rowMinHeight,
+          child: _ValidationGroupRow(
+            group: group,
+            count: count,
+            selected: selected,
+            onTap: () => _selectGroup(context, group),
+          ),
         ),
       ),
     );
@@ -225,8 +236,8 @@ class _ExploreSourceGroupsSheetState extends State<_ExploreSourceGroupsSheet>
   }
 
   void _selectGroup(BuildContext context, String? group) {
-    provider.setGroupFilter(group);
-    Navigator.pop(context);
+    final provider = this.provider;
+    closeSheetThen(context, () => provider.setGroupFilter(group));
   }
 }
 

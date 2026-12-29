@@ -680,8 +680,14 @@ void main() {
       tester.getTopLeft(find.text('書源分組', skipOffstage: false)).dy,
       greaterThanOrEqualTo(600),
     );
-    await tester.pump(const Duration(milliseconds: 8));
-    final shown = rows.evaluate().length;
+    // 看得到之後一格補三列。
+    var shown = hidden;
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+      final now = rows.evaluate().length;
+      expect(now - shown, lessThanOrEqualTo(3));
+      shown = now;
+    }
     expect(hidden, lessThan(shown));
     await tester.pumpAndSettle();
     expect(rows.evaluate().length, shown);
@@ -698,6 +704,9 @@ void main() {
 
     await tester.tap(find.text('分組2'));
     await tester.pump();
+    // 面板先開始收，底下的清單下一格才換，不擠在同一格。
+    expect(provider.selectedGroup, isNull);
+    await tester.pump(const Duration(milliseconds: 8));
     expect(provider.selectedGroup, '分組2');
     // 打勾換到這一列。
     expect(
