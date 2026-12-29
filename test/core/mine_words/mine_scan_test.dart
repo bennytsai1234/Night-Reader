@@ -1,11 +1,15 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/app_database.dart';
+import 'package:night_reader/core/local_book/epub_parser.dart';
+import 'package:night_reader/core/local_book/local_book_formats.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/core/mine_words/mine_scan.dart';
+import 'package:night_reader/core/mine_words/mine_words.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/book/toc_volumes.dart';
@@ -206,6 +210,189 @@ void main() {
     await db.chapterDao.insertChapters([part(6, 12)]);
     final second = MineScan(db, seen: first.seen);
     expect((await second.run(local, ['失憶']))!.chapters, isEmpty);
+  });
+
+  for (final ext in ['txt', 'epub']) {
+    group('重開本地 $ext', () {
+      late Book local;
+      late File text;
+      setUp(() async {
+        // 前面的測試也在同一個暫存資料夾留了各自那本書的。
+        final temp = await AppStoragePaths.temporaryDir();
+        final cached = Directory('${temp.path}/mine_words');
+        if (await cached.exists()) await cached.delete(recursive: true);
+        final dir = await AppStoragePaths.localBooksDir(ensureExists: true);
+        final file = await File('${dir.path}/again.$ext').create();
+        local = Book(
+          bookUrl: 'local://${file.path}',
+          charset: 'utf-8',
+          fileFingerprint: 'a' * 64,
+        );
+        text = ext == 'txt'
+            ? file
+            : File(await LocalBookService.epubTextPath(local));
+        await text.create(recursive: true);
+        await text.writeAsString('失憶尋人');
+        if (ext == 'epub') {
+          writeChapterRanges(
+            EpubParser.chaptersPathFor(text.path),
+            EpubParser.textVersion,
+            [(title: '一', start: 0, end: 6, isVolume: false)],
+          );
+        }
+        await db.chapterDao.insertChapters([
+          BookChapter(bookUrl: local.bookUrl, url: 'a', start: 0, end: 6),
+        ]);
+      });
+
+      Future<String> scan({
+        List<String> words = const ['失憶'],
+        Book? book,
+        Duration settled = Duration.zero,
+      }) async {
+        final result = await MineScan(
+          db,
+          settled: settled,
+        ).run(book ?? local, words);
+        return result!.chapters;
+      }
+
+      Future<File> cache() async =>
+          Directory('${(await AppStoragePaths.temporaryDir()).path}/mine_words')
+              .listSync()
+              .whereType<File>()
+              .single;
+
+      /// 把存著的結果全換成 [value]：結果跟著變就是沿用了存著的。
+      Future<void> tamper(Object? value) async {
+        final file = await cache();
+        final stored = jsonDecode(await file.readAsString()) as Map;
+        await file.writeAsString(
+          jsonEncode({
+            ...stored,
+            'results': {for (final key in stored['results'].keys) key: value},
+          }),
+        );
+      }
+
+      test('檔案沒換過就沿用上次的結果，不重讀', () async {
+        expect(await scan(), '1');
+        await tamper(false);
+        expect(await scan(), isEmpty);
+        expect(await scan(words: ['失憶', '失憶 ']), isEmpty);
+        expect(await scan(words: ['尋人', '失憶']), '1');
+      });
+
+      test('大小、時間、指紋都沒變，字換了就照新的', () async {
+        expect(await scan(), '1');
+        final modified = await text.lastModified();
+        await text.writeAsString('尋人失憶');
+        await text.setLastModified(modified);
+        expect(await text.lastModified(), modified);
+        expect(await scan(), isEmpty);
+        expect(await scan(words: ['尋人']), '1');
+      });
+
+      test('檔案剛動過、沒有指紋、範圍或編碼換過，都重新讀', () async {
+        expect(await scan(), '1');
+        await tamper(false);
+        expect(await scan(settled: const Duration(hours: 1)), '1');
+        expect(await scan(), '1');
+        await tamper(false);
+        expect(await scan(book: local.copyWith(charset: 'gbk')), isNot('1'));
+        expect(await scan(), '1');
+        await tamper(false);
+        final unknown = Book(bookUrl: local.bookUrl, charset: 'utf-8');
+        expect(await scan(book: unknown), '1');
+        expect(await scan(), '1');
+        await tamper(true);
+        await db.chapterDao.insertChapters([
+          BookChapter(bookUrl: local.bookUrl, url: 'a', start: 6, end: 12),
+        ]);
+        expect(await scan(), isEmpty);
+        if (ext == 'epub') {
+          expect(await scan(words: ['尋人']), '1');
+          await tamper(false);
+          await File(EpubParser.chaptersPathFor(text.path)).delete();
+          expect(await scan(words: ['尋人']), '1');
+        }
+      });
+
+      test('存著的結果型別不對、寫法或字典換過、檔案壞掉，都重新比對', () async {
+        for (final broken in ['true', 1, <Object>[], <String, Object>{}]) {
+          expect(await scan(), '1');
+          await tamper(broken);
+          expect(await scan(), '1', reason: '$broken');
+        }
+        final file = await cache();
+        for (final stored in [
+          '[]',
+          '{"words":1,"results":[]}',
+          (await file.readAsString()).replaceFirst(
+            RegExp('"words":"[0-9a-f]+"'),
+            '"words":"old"',
+          ),
+        ]) {
+          await file.writeAsString(stored);
+          expect(await scan(), '1', reason: stored);
+        }
+      });
+    });
+  }
+
+  test('掃到一半換了檔，不把新舊兩份的章拼在一起', () async {
+    const count = 600;
+    final dir = await AppStoragePaths.localBooksDir(ensureExists: true);
+    final file = File('${dir.path}/swap.txt');
+    final local = Book(
+      bookUrl: 'local://${file.path}',
+      charset: 'utf-8',
+      fileFingerprint: 'a' * 64,
+    );
+    String body(int hit) =>
+        [for (var i = 0; i < count; i++) i == hit ? '失憶' : '尋人'].join();
+    await file.writeAsString(body(0));
+    await db.chapterDao.insertChapters([
+      for (var i = 0; i < count; i++)
+        BookChapter(
+          bookUrl: local.bookUrl,
+          index: i,
+          url: '$i',
+          start: i * 6,
+          end: i * 6 + 6,
+        ),
+    ]);
+    final random = Random(3);
+    for (var round = 0; round < 8; round++) {
+      final last = round.isOdd ? 0 : count - 1;
+      final next = File('${file.path}.next');
+      await next.writeAsString(body(last), flush: true);
+      final scan = MineScan(db).run(local, ['失憶']);
+      await Future<void>.delayed(
+        Duration(milliseconds: 40 + random.nextInt(200)),
+      );
+      await next.rename(file.path);
+      // 換在掃完之後時是舊的那一份，但不會兩章都有或都沒有。
+      expect((await scan)!.chapters, isIn(['1', '$count']));
+    }
+  });
+
+  test('一次比全部的雷點，和逐詞找的結果一樣', () {
+    final random = Random(5);
+    const letters = ['一', '二', 'a', ' ', '𠮶', '三'];
+    String text(int most) => [
+      for (var i = random.nextInt(most) + 1; i > 0; i--)
+        letters[random.nextInt(letters.length)],
+    ].join();
+    for (var i = 0; i < 20000; i++) {
+      final terms = {for (var k = random.nextInt(5) + 1; k > 0; k--) text(4)};
+      final body = text(12);
+      expect(
+        MineWords.matcher(terms)(body),
+        terms.any(body.contains),
+        reason: '$terms ⟶ $body',
+      );
+    }
   });
 
   test('沒有雷點、漫畫、有聲書不掃描，取消不回傳結果', () async {
