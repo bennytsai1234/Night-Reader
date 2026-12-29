@@ -22,8 +22,12 @@ class BookAssetCleanup {
 
   final BookDao _books;
   static final _key = RegExp(r'^[a-f0-9]{40}$');
-  static final _cover = RegExp(
-    r'^(custom-)?cover-(embedded-|picked-)?[a-f0-9]{40}\.(png|jpe?g|gif|webp)$',
+  static const _coverName =
+      r'(custom-)?cover-(embedded-|picked-)?[a-f0-9]{40}\.(png|jpe?g|gif|webp)';
+  static final _cover = RegExp('^$_coverName\$');
+  static final _writingCover = RegExp(
+    '^$_coverName'
+    r'\.[0-9]+\.[0-9]+\.tmp$',
   );
 
   // 轉檔與索引先寫在成品旁，直到整份完成才改名。關閉程序後這些唯一檔名
@@ -95,16 +99,37 @@ class BookAssetCleanup {
   /// 封面修改寫進資料庫之後才呼叫。新圖還沒存好、相簿原圖、別本或分組
   /// 共用的圖、搬家失敗仍在用的舊圖都保留。
   Future<void> replacedCover(Book previous, Book current) async {
-    final path = previous.customCoverLocalPath;
-    if (path == null ||
-        path == current.customCoverLocalPath ||
-        !_custom(p.basename(path))) {
-      return;
+    final custom = previous.customCoverLocalPath;
+    if (custom != null &&
+        custom != current.customCoverLocalPath &&
+        _custom(p.basename(custom))) {
+      await _removeUnusedCover(
+        previous,
+        custom,
+        current.customCoverLocalPath,
+        restored: (current.customCoverUrl ?? '').isEmpty,
+      );
     }
+    // 同網址換圖也會換檔名。只回收這次確實換下的書源圖，不掃預設封面。
+    final path = previous.coverLocalPath;
+    if (path != null && path != current.coverLocalPath) {
+      final name = p.basename(path);
+      if (name.startsWith('cover-') &&
+          !name.startsWith('cover-embedded-') &&
+          _cover.hasMatch(name)) {
+        await _removeUnusedCover(previous, path, current.coverLocalPath);
+      }
+    }
+  }
+
+  Future<void> _removeUnusedCover(
+    Book previous,
+    String path,
+    String? next, {
+    bool restored = false,
+  }) async {
     try {
-      final next = current.customCoverLocalPath;
-      if ((current.customCoverUrl ?? '').isNotEmpty &&
-          (next == null || !await File(next).exists())) {
+      if (!restored && (next == null || !await File(next).exists())) {
         return;
       }
       final directory = await AppStoragePaths.bookAssetDir(
@@ -188,7 +213,10 @@ class BookAssetCleanup {
       if (!await _directory(folder)) continue;
       await for (final file in folder.list(followLinks: false)) {
         if (_busy) return;
-        if (file is! File || !_conversion.hasMatch(p.basename(file.path))) {
+        if (file is! File) continue;
+        final name = p.basename(file.path);
+        if (!_conversion.hasMatch(name) &&
+            (folder != dir || !_writingCover.hasMatch(name))) {
           continue;
         }
         if ((await file.stat()).modified.isBefore(cutoff) && !_busy) {

@@ -17,6 +17,8 @@ import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/features/book_detail/book_detail_provider.dart';
 
+import '../../support/picture_bytes.dart';
+
 class _Source extends BookSourceService {
   _Source(this.toc);
 
@@ -156,9 +158,12 @@ void main() {
   test('換封面與恢復預設都只清掉已經沒有書在用的自訂副本', () async {
     final provider = await openDetail(_Downloads(), inShelf: true);
     final dir = await AppStoragePaths.temporaryDir();
-    final first = await File('${dir.path}/one.jpg').writeAsBytes([1]);
-    final second = await File('${dir.path}/two.png').writeAsBytes([2]);
-    final third = await File('${dir.path}/three.png').writeAsBytes([3]);
+    final firstPng = await solidPng(1, 1);
+    final secondPng = await solidPng(2, 2);
+    final thirdPng = await solidPng(3, 3);
+    final first = await File('${dir.path}/one.jpg').writeAsBytes(firstPng);
+    final second = await File('${dir.path}/two.png').writeAsBytes(secondPng);
+    final third = await File('${dir.path}/three.png').writeAsBytes(thirdPng);
     Future<File> pick(File source) async {
       final result = await provider.updateCover(source.uri.toString());
       expect(result.success, isTrue, reason: result.message);
@@ -175,9 +180,9 @@ void main() {
     );
     final replaced = await pick(second);
     final last = await pick(third);
-    expect(await shared.readAsBytes(), [1]);
+    expect(await shared.readAsBytes(), firstPng);
     expect(await replaced.exists(), isFalse);
-    expect(await last.readAsBytes(), [3]);
+    expect(await last.readAsBytes(), thirdPng);
     expect((await provider.updateCover('')).success, isTrue);
     expect(await last.exists(), isFalse);
     final edited = await pick(second);
@@ -186,9 +191,9 @@ void main() {
       isTrue,
     );
     expect(await edited.exists(), isFalse);
-    expect(await first.readAsBytes(), [1]);
-    expect(await second.readAsBytes(), [2]);
-    expect(await third.readAsBytes(), [3]);
+    expect(await first.readAsBytes(), firstPng);
+    expect(await second.readAsBytes(), secondPng);
+    expect(await third.readAsBytes(), thirdPng);
   });
 
   group('清除已下載的正文', () => clearContentTests(() => db));

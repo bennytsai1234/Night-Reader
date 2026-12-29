@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/popups/discard_changes_scope.dart';
@@ -22,20 +23,26 @@ import 'widgets/cover/cover_manual_input.dart';
 /// 套用一張封面：套用中忽略其他點選；成功時關閉面板（面板已不是最上層就
 /// 不 pop，避免把詳情頁也關掉），失敗時顯示原因。面板裡三種來源共用；
 /// [origin] 是給這張封面的書源（自己貼網址、從相簿選的沒有）。
-Future<void> applyCoverFromSheet(
+Future<bool> applyCoverFromSheet(
   BuildContext context,
   String url, {
   String? origin,
+  Future<Uint8List?>? displayed,
 }) async {
+  final detail = context.read<BookDetailProvider>();
   final outcome = await context.read<ChangeCoverProvider>().runApplying(
-    () => context.read<BookDetailProvider>().updateCover(url, origin: origin),
+    () async =>
+        detail.updateCover(url, origin: origin, displayed: await displayed),
   );
-  if (outcome == null || !context.mounted) return;
-  if (outcome.success) {
-    if (ModalRoute.of(context)?.isCurrent ?? false) Navigator.pop(context);
-    return;
+  if (outcome == null) return false;
+  if (context.mounted) {
+    if (outcome.success) {
+      if (ModalRoute.of(context)?.isCurrent ?? false) Navigator.pop(context);
+    } else {
+      AppNotice.of(context).show(outcome.message);
+    }
   }
-  AppNotice.of(context).show(outcome.message);
+  return outcome.success;
 }
 
 class ChangeCoverSheet extends StatelessWidget {
@@ -107,8 +114,9 @@ class _ChangeCoverSheetState extends State<_ChangeCoverSheetBody> {
       final image = await _picker.pickImage(source: ImageSource.gallery);
       if (image == null || !mounted) return;
       final detail = context.read<BookDetailProvider>();
-      await applyCoverFromSheet(context, Uri.file(image.path).toString());
-      await BookAssetCleanup.releasePickerCopy(image.path, detail.book);
+      if (await applyCoverFromSheet(context, Uri.file(image.path).toString())) {
+        await BookAssetCleanup.releasePickerCopy(image.path, detail.book);
+      }
     } catch (e) {
       if (mounted) {
         AppNotice.of(context).show(failureMessage('選取圖片', e));
@@ -193,8 +201,10 @@ class _ChangeCoverSheetState extends State<_ChangeCoverSheetBody> {
             mainAxisSpacing: 16,
           ),
           itemCount: provider.covers.length,
-          itemBuilder: (context, index) =>
-              CoverGridItem(result: provider.covers[index]),
+          itemBuilder: (context, index) => CoverGridItem(
+            key: ObjectKey(provider.covers[index]),
+            result: provider.covers[index],
+          ),
         );
       },
     );

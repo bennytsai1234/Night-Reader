@@ -1,8 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/search/search_book.dart' show CoverRef;
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
@@ -48,32 +50,35 @@ class BookCoverStorageService {
   static bool isPicked(String? path) =>
       path != null && p.basename(path).startsWith(pickedPrefix);
 
-  /// 照 [cover] 自己的書源抓圖，存成 [book] 的封面檔，傳回路徑；抓不到或
-  /// 存不進去是 null。由呼叫端核對過還是這本書再記上去。
-  Future<String?> storePickedCover(Book book, CoverRef cover) =>
-      _storeFrom(book, cover, pickedPrefix);
+  /// 優先用已顯示的原圖。讀不到或圖片無法顯示時不存。
+  /// 由呼叫端核對過還是這本書才記上路徑。
+  Future<String?> storePickedCover(
+    Book book,
+    CoverRef cover, {
+    Uint8List? displayed,
+  }) => _storeCover(book, cover, pickedPrefix, displayed: displayed);
 
-  /// 同 [storePickedCover]，存成讀者選的封面：和從相簿選的一樣，網址記的是
-  /// 存好的那個檔。傳回有沒有存成。
-  Future<bool> storeCustomCover(Book book, CoverRef cover) async {
-    final path = await _storeFrom(book, cover, 'custom-cover-');
+  /// 手動選別的書源的封面，和從相簿選的一樣，網址記的是存好的那個檔。
+  /// 本書自己的圖仍記原網址。
+  Future<bool> storeCustomCover(
+    Book book,
+    CoverRef cover, {
+    Uint8List? displayed,
+  }) async {
+    final path = await _storeCover(
+      book,
+      cover,
+      'custom-cover-',
+      displayed: displayed,
+    );
     if (path == null) return false;
     book
-      ..customCoverUrl = Uri.file(path).toString()
+      ..customCoverUrl = cover.origin == book.origin
+          ? cover.url
+          : Uri.file(path).toString()
       ..customCoverLocalPath = path;
     return true;
   }
-
-  Future<String?> _storeFrom(Book book, CoverRef cover, String prefix) =>
-      _storing(book, () async {
-        final bytes = await SourceCoverLoader.load(cover.url, cover.origin);
-        // 兩個書源共用同一個網址時圖可能不同，檔名連書源一起算。
-        final key = utf8.encode('${cover.origin}\u0000${cover.url}');
-        return (
-          '$prefix${sha1.convert(key)}${_extensionForSource(cover.url)}',
-          bytes,
-        );
-      });
 
   Future<void> ensureBookCoverStored(Book book) async {
     if (isPicked(book.coverLocalPath)) {
@@ -83,11 +88,10 @@ class BookCoverStorageService {
     }
     final source = book.coverUrl?.trim();
     if (source == null || source.isEmpty) return;
-    final path = await _storeCoverSource(
-      book: book,
-      source: source,
-      prefix: 'cover',
-    );
+    final path = await _storeCover(book, (
+      url: source,
+      origin: book.origin,
+    ), 'cover-');
     if (path != null && path.isNotEmpty && book.coverUrl?.trim() == source) {
       book.coverLocalPath = path;
     }
@@ -124,11 +128,10 @@ class BookCoverStorageService {
         when source == Uri.file(stored).toString() && !await _missing(stored)) {
       return;
     }
-    final path = await _storeCoverSource(
-      book: book,
-      source: source,
-      prefix: 'custom-cover',
-    );
+    final path = await _storeCover(book, (
+      url: source,
+      origin: book.origin,
+    ), 'custom-cover-');
     // 下載期間讀者可能已在同一本書上換了封面或恢復預設。
     if (path != null &&
         path.isNotEmpty &&
@@ -267,52 +270,82 @@ class BookCoverStorageService {
 
   static String bookStorageKey(Book book) => assets.bookStorageKey(book);
 
-  Future<String?> _storeCoverSource({
-    required Book book,
-    required String source,
-    required String prefix,
-  }) => _storing(book, () async {
-    final sourceHash = sha1.convert(utf8.encode(source)).toString();
-    return (
-      '$prefix-$sourceHash${_extensionForSource(source)}',
-      await _readCoverBytes(source, book),
-    );
-  });
-
-  /// [read] 讀到的檔名與內容寫進 [book] 的資料夾，傳回路徑；讀不到、讀的
-  /// 途中資料夾收掉了、或寫不進去是 null。
-  Future<String?> _storing(
+  /// 登入頁、殘缺的圖片也可能有正確的副檔名或檔頭，解出第一幀才存。
+  /// 用一個像素驗證，存檔仍用原始內容。別的書源只拿到它自己的圖片網址。
+  Future<String?> _storeCover(
     Book book,
-    Future<(String, Uint8List?)> Function() read,
-  ) async {
+    CoverRef cover,
+    String prefix, {
+    Uint8List? displayed,
+  }) async {
+    final key = bookStorageKey(book);
+    final retired = _retired[key];
+    final Uint8List? bytes;
     try {
-      final key = bookStorageKey(book);
-      final retired = _retired[key];
-      final (name, bytes) = await read();
-      if (bytes == null || bytes.isEmpty) return null;
-      if (_retired[key] != retired) return null;
-      return await _writeCover(book, name, bytes);
-    } catch (e, stack) {
-      AppLog.e('保存本地封面失敗: $e', error: e, stackTrace: stack);
+      bytes =
+          displayed ??
+          (cover.origin == book.origin
+              ? await _readCoverBytes(cover.url, book)
+              : await SourceCoverLoader.load(cover.url, cover.origin));
+      if (bytes == null || bytes.isEmpty || _retired[key] != retired) {
+        return null;
+      }
+      final codec = await ui.instantiateImageCodec(
+        bytes,
+        targetWidth: 1,
+        targetHeight: 1,
+      );
+      try {
+        (await codec.getNextFrame()).image.dispose();
+      } finally {
+        codec.dispose();
+      }
+    } catch (error, stack) {
+      AppLog.e('封面無法讀取或顯示（${error.runtimeType}）', stackTrace: stack);
       return null;
     }
+    if (_retired[key] != retired || bookStorageKey(book) != key) return null;
+    // 同網址可能換圖。書庫還沒接受新選擇前，不碰仍在使用的舊圖。
+    final id = sha1.convert(
+      utf8.encode(
+        '${cover.origin}\u0000${cover.url}\u0000${sha1.convert(bytes)}',
+      ),
+    );
+    return _writeCover(
+      book,
+      '$prefix$id${_extensionForSource(cover.url)}',
+      bytes,
+    );
   }
 
   Future<String> _writeCover(
     Book book,
     String fileName,
-    List<int> bytes,
+    Uint8List bytes,
   ) async {
     final dir = await AppStoragePaths.bookAssetDir(
       bookStorageKey(book),
       ensureExists: true,
     );
     final file = File(p.join(dir.path, fileName));
-    if (await file.exists() && await file.length() == bytes.length) {
+    if (await file.exists() &&
+        await file.length() == bytes.length &&
+        listEquals(await file.readAsBytes(), bytes)) {
       return file.path;
     }
-    await file.writeAsBytes(bytes, flush: true);
-    return file.path;
+    final temp = File(
+      '${file.path}.${DateTime.now().microsecondsSinceEpoch}.'
+      '${identityHashCode(bytes)}.tmp',
+    );
+    await temp.create(exclusive: true);
+    try {
+      await temp.writeAsBytes(bytes, flush: true);
+      await temp.rename(file.path);
+      return file.path;
+    } catch (_) {
+      if (await temp.exists()) await temp.delete();
+      rethrow;
+    }
   }
 
   Future<Uint8List?> _readCoverBytes(String source, Book book) async {

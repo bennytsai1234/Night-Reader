@@ -1,3 +1,7 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,7 +10,7 @@ import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/search_book_dao.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
-import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/core/storage/source_cover_loader.dart';
 import 'package:night_reader/core/platform/app_permission_service.dart';
 import 'package:night_reader/features/book_detail/book_detail_provider.dart';
 import 'package:night_reader/features/book_detail/change_cover_sheet.dart';
@@ -14,12 +18,16 @@ import 'package:night_reader/features/book_detail/widgets/cover/cover_grid_item.
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/book/book_cover_widget.dart';
+import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/chinese_dictionary.dart';
+import '../../support/cover_site.dart';
 import '../../support/opener.dart';
+import '../../support/picture_bytes.dart';
+import '../../support/settle_io.dart';
 
 const _source = 'https://cover.example';
 
@@ -45,12 +53,15 @@ class _DeniedGateway implements AppPermissionGateway {
 /// 記下換成哪張封面、是哪個書源給的。
 class _Detail extends ChangeNotifier implements BookDetailProvider {
   final picked = <(String, String?)>[];
+  Uint8List? pickedImage;
 
   @override
   Future<BookDetailOperationResult> updateCover(
     String url, {
     String? origin,
+    Uint8List? displayed,
   }) async {
+    pickedImage = displayed;
     picked.add((url, origin));
     return BookDetailOperationResult.success('封面已更新');
   }
@@ -72,7 +83,15 @@ Future<void> coversLoaded(WidgetTester tester) async {
 void main() {
   late AppDatabase db;
 
-  setUpAll(loadChineseDictionary);
+  const cover = (url: '$_source/cover.jpg', origin: _source);
+  late Directory dir;
+  late CoverSite site;
+  late Uint8List png;
+
+  setUpAll(() async {
+    loadChineseDictionary();
+    png = await solidPng(3, 4);
+  });
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
@@ -82,9 +101,15 @@ void main() {
     GetIt.instance
       ..registerSingleton<BookSourceDao>(sourceDao)
       ..registerSingleton<SearchBookDao>(SearchBookDao(db));
-    await sourceDao.upsert(
-      BookSource(bookSourceUrl: _source, bookSourceName: '封面站'),
-    );
+    await sourceDao.upsert(CoverSite.source(_source)..bookSourceName = '封面站');
+    BookCoverWidget.forgetFailedCovers();
+    SourceCoverLoader.clearSourcesForTest();
+    imageCache
+      ..clear()
+      ..clearLiveImages();
+    dir = Directory.systemTemp.createTempSync('nr_cover_preview_');
+    CachedNetworkImageProvider.defaultCacheManager = site = CoverSite(dir)
+      ..images[cover] = png;
     await SearchBookDao(db).upsert(
       SearchBook(
         bookUrl: '$_source/book',
@@ -98,6 +123,7 @@ void main() {
   });
 
   tearDown(() async {
+    dir.deleteSync(recursive: true);
     await db.close();
     await GetIt.instance.reset();
   });
@@ -161,35 +187,70 @@ void main() {
     expect(gateway.settingsOpened, 1);
   });
 
-  testWidgets('選封面時連給它的書源一起交出去，恢復預設沒有書源', (tester) async {
-    final detail = _Detail();
-    addTearDown(detail.dispose);
-    // 選好面板就關掉，每選一次重開一次。
-    for (final label in ['封面站', '恢復預設']) {
-      await tester.pumpWidget(const SizedBox());
-      await tester.pumpWidget(
-        ChangeNotifierProvider<BookDetailProvider>.value(
-          value: detail,
-          child: MaterialApp(
-            theme: buildAppTheme(AppStyle.paper, Brightness.light),
-            home: const Scaffold(
-              body: ChangeCoverSheet(bookName: '甲書', author: '乙作者'),
-            ),
+  Future<void> choose(
+    WidgetTester tester,
+    _Detail detail,
+    String label, {
+    bool failed = false,
+  }) async {
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(
+      ChangeNotifierProvider<BookDetailProvider>.value(
+        value: detail,
+        child: MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: const Scaffold(
+            body: ChangeCoverSheet(bookName: '甲書', author: '乙作者'),
           ),
         ),
-      );
-      await coversLoaded(tester);
-      await tester.pump();
-      await tester.tap(
-        find.ancestor(
-          of: find.text(label),
-          matching: find.byType(CoverGridItem),
-        ),
-      );
-      await tester.pumpAndSettle();
+      ),
+    );
+    await coversLoaded(tester);
+    if (label != '恢復預設') {
+      // 要等到圖或失敗後的預設圖真的出現，不能在還是載入骨架時點。
+      final picture = failed
+          ? find.byType(DefaultBookCover)
+          : find.byWidgetPredicate((w) => w is RawImage && w.image != null);
+      for (var i = 0; i < 40 && picture.evaluate().isEmpty; i++) {
+        await settleIo(tester, rounds: 1);
+      }
+      expect(picture, findsOneWidget);
     }
+    await settleIo(tester);
+    await tester.pumpAndSettle();
+    // 顯示後來源離線、磁碟快取被清掉，仍要能存下剛才選的那一張。
+    site.images.clear();
+    for (final file in dir.listSync().whereType<File>()) {
+      file.deleteSync();
+    }
+    await tester.tap(
+      find.ancestor(of: find.text(label), matching: find.byType(CoverGridItem)),
+    );
+    await settleIo(tester);
+    await tester.pumpAndSettle();
+  }
 
+  testWidgets('選封面沿用已顯示的原圖和書源，恢復預設沒有書源', (tester) async {
+    final detail = _Detail();
+    addTearDown(detail.dispose);
+    await choose(tester, detail, '封面站');
+    expect(detail.pickedImage, png);
+    expect(site.asked, [cover]);
+    await choose(tester, detail, '恢復預設');
     expect(detail.picked, [('$_source/cover.jpg', _source), ('', null)]);
+    expect(detail.pickedImage, isNull);
+  });
+
+  testWidgets('候選載入失敗，點預設圖只說明原因，不套用也不關面板', (tester) async {
+    final detail = _Detail();
+    addTearDown(detail.dispose);
+    site.images[cover] = Uint8List.fromList('<html>sign in</html>'.codeUnits);
+    await choose(tester, detail, '封面站', failed: true);
+    expect(detail.picked, isEmpty);
+    expect(find.byType(ChangeCoverSheet), findsOneWidget);
+    expect(find.text('這張封面無法顯示，請換一張'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
   });
 
   // 整區載入用骨架、不放置中轉圈；封面載入中鋪骨架底色、到了淡入

@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -13,6 +15,7 @@ import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
+import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/core/storage/source_cover_loader.dart';
 import 'package:night_reader/core/utils/app_event_bus.dart';
 import 'package:night_reader/features/book_detail/book_detail_provider.dart';
@@ -20,6 +23,7 @@ import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
 
 import '../../support/book_detail_fakes.dart';
 import '../../support/cover_site.dart';
+import '../../support/picture_bytes.dart';
 import '../../support/settle_io.dart';
 
 const _a = 'https://a.example';
@@ -67,11 +71,14 @@ void main() {
     provider.dispose();
   }
 
-  final bytesOf = {
-    _own: Uint8List.fromList([1]),
-    _borrowed: Uint8List.fromList([2, 2]),
-    _other: Uint8List.fromList([3, 3, 3]),
-  };
+  late Map<CoverRef, Uint8List> bytesOf;
+  setUpAll(() async {
+    bytesOf = {
+      _own: await solidPng(2, 2),
+      _borrowed: await solidPng(3, 3),
+      _other: await solidPng(4, 4),
+    };
+  });
 
   setUp(() async {
     await GetIt.instance.reset();
@@ -116,11 +123,15 @@ void main() {
     ),
   ]);
 
-  Future<BookDetailProvider> open({CoverRef? cover}) async {
+  Future<BookDetailProvider> open({
+    CoverRef? cover,
+    BookCoverStorageService? storage,
+  }) async {
     final provider = BookDetailProvider(
       AggregatedSearchBook(book: card(), sources: const []),
       entrance: Future<void>.value(),
       cover: cover,
+      coverStorage: storage,
       bookDao: db.bookDao,
       chapterDao: db.chapterDao,
       sourceDao: db.bookSourceDao,
@@ -243,6 +254,167 @@ void main() {
     expect(events.last.chosen, isFalse);
   });
 
+  final loginPage = Uint8List.fromList(
+    utf8.encode('<html>sign in to see this cover</html>'),
+  );
+
+  test('換封面已有顯示過的原圖，離線也能存下並保留原本的網址', () async {
+    final provider = await open(cover: _borrowed);
+    await storedFile();
+    site.images.clear();
+    final result = await provider.updateCover(
+      _own.url,
+      origin: _own.origin,
+      displayed: bytesOf[_own],
+    );
+
+    expect(result.success, isTrue);
+    final chosen = await stored();
+    expect(chosen.customCoverUrl, _own.url);
+    expect(
+      await File(chosen.customCoverLocalPath!).readAsBytes(),
+      bytesOf[_own],
+    );
+    expect(site.asked, isNot(contains(_own)));
+  });
+
+  test('換封面拿到登入頁，保留原本的自訂圖和書庫紀錄', () async {
+    final provider = await open(cover: _borrowed);
+    await storedFile();
+    expect(
+      (await provider.updateCover(_own.url, origin: _own.origin)).success,
+      isTrue,
+    );
+    final previous = (await stored()).customCoverLocalPath!;
+    site.images[_other] = loginPage;
+    final result = await provider.updateCover(
+      _other.url,
+      origin: _other.origin,
+    );
+
+    expect(result.success, isFalse);
+    expect(result.message, contains('封面'));
+    expect((await stored()).customCoverLocalPath, previous);
+    expect(provider.cover?.url, 'local://$previous');
+    expect(await File(previous).readAsBytes(), bytesOf[_own]);
+  });
+
+  test('同網址又傳回壞圖，貼網址也不會蓋掉手機上已存好的圖', () async {
+    final provider = await open(cover: _borrowed);
+    await storedFile();
+    expect((await provider.updateCover(_own.url)).success, isTrue);
+    final before = (await stored()).customCoverLocalPath!;
+    // 保留圖片開頭和完整尺寸資訊，沒有後面的圖像內容。
+    site.images[_own] = Uint8List.sublistView(bytesOf[_own]!, 0, 33);
+
+    final result = await provider.updateCover(_own.url);
+    expect(result.success, isFalse);
+    expect(result.message, contains('封面'));
+    expect((await stored()).customCoverLocalPath, before);
+    expect(await File(before).readAsBytes(), bytesOf[_own]);
+  });
+
+  test('同網址換新圖，書庫拒絕寫入時舊檔仍是原圖', () async {
+    final provider = await open(cover: _borrowed);
+    await storedFile();
+    expect(
+      (await provider.updateCover(_other.url, origin: _other.origin)).success,
+      isTrue,
+    );
+    final original = (await stored()).customCoverLocalPath!;
+    site.images[_other] = await solidPng(20, 16);
+    await db.customStatement('''
+      CREATE TRIGGER reject_cover BEFORE UPDATE OF customCoverUrl ON books
+      BEGIN SELECT RAISE(ABORT, 'no space'); END
+    ''');
+
+    final result = await provider.updateCover(
+      _other.url,
+      origin: _other.origin,
+    );
+    expect(result.success, isFalse);
+    expect(result.message, contains('失敗'));
+    expect(provider.cover?.url, 'local://$original');
+    expect((await stored()).customCoverLocalPath, original);
+    expect(await File(original).readAsBytes(), bytesOf[_other]);
+  });
+
+  test('相簿圖片存不進手機，保留原封面和相簿圖片', () async {
+    final provider = await open(cover: _borrowed);
+    final previous = await storedFile();
+    final photo = await File('${dir.path}/photo.png')
+        .writeAsBytes(bytesOf[_own]!);
+    final files = IOOverrides.current ?? _Files();
+    final result = await IOOverrides.runZoned(
+      () => provider.updateCover(photo.uri.toString()),
+      createFile: (path) {
+        if (path.startsWith(previous.parent.path)) {
+          throw const FileSystemException('no space');
+        }
+        return files.createFile(path);
+      },
+    );
+
+    expect(result.success, isFalse);
+    expect(result.message, contains('存'));
+    expect((await stored()).customCoverUrl ?? '', isEmpty);
+    expect(provider.cover, _borrowed);
+    expect(await previous.readAsBytes(), bytesOf[_borrowed]);
+    expect(await photo.readAsBytes(), bytesOf[_own]);
+  });
+
+  test('編輯資訊填了無法顯示的封面，也不會換掉原本的自訂圖', () async {
+    final provider = await open(cover: _borrowed);
+    await storedFile();
+    expect((await provider.updateCover(_own.url)).success, isTrue);
+    final previous = (await stored()).customCoverLocalPath!;
+    const invalid = (url: '$_a/broken.jpg', origin: _a);
+    site.images[invalid] = loginPage;
+    provider.beginInfoEdit();
+    final result = await provider.updateBookInfo('書名', '作者', '', invalid.url);
+
+    expect(result.success, isFalse);
+    expect(result.message, contains('封面'));
+    final book = await stored();
+    expect(book.customCoverUrl, _own.url);
+    expect(book.customCoverLocalPath, previous);
+    expect(await File(previous).readAsBytes(), bytesOf[_own]);
+  });
+
+  test('自動補圖也要能顯示才存，同一來源同一網址的舊檔仍能讀', () async {
+    final provider = await open(cover: _borrowed);
+    final previous = await storedFile();
+    site.images[_borrowed] = loginPage;
+
+    final storage = BookCoverStorageService();
+    final requests = site.asked.length;
+    final reused = await storage.storePickedCover(
+      provider.book,
+      _borrowed,
+      displayed: bytesOf[_borrowed],
+    );
+    expect(reused, previous.path);
+    expect(site.asked, hasLength(requests));
+    final path = await storage.storePickedCover(provider.book, _borrowed);
+    expect(path, isNull);
+    expect((await stored()).coverLocalPath, previous.path);
+    expect(await previous.readAsBytes(), bytesOf[_borrowed]);
+  });
+
+  test('自動補圖期間書被移出後原址重加，不把舊圖指給新書', () async {
+    final storage = _HeldCover();
+    final provider = await open(cover: _borrowed, storage: storage);
+    await storage.ready.future;
+    final book = await stored();
+    await db.bookDao.deleteByUrl(_bookUrl);
+    await db.bookDao.upsert(book.copyWith(name: '新書'));
+    storage.resume.complete();
+    await pumpEventQueue();
+
+    expect((await stored()).coverLocalPath, isNull);
+    expect(provider.book.coverLocalPath, isNull);
+  });
+
   test('選的封面讀不到時說失敗，原本的封面不動', () async {
     site.images.remove(_other);
     final provider = await open(cover: _borrowed);
@@ -256,4 +428,25 @@ void main() {
     expect(provider.cover, _borrowed);
     expect((await stored()).customCoverUrl ?? '', isEmpty);
   });
+}
+
+final class _Files extends IOOverrides {}
+
+/// 圖片已經下載，等候書庫寫入。
+class _HeldCover extends Fake implements BookCoverStorageService {
+  final ready = Completer<void>();
+  final resume = Completer<void>();
+
+  @override
+  Future<String?> storePickedCover(
+    Book book,
+    CoverRef cover, {
+    Uint8List? displayed,
+  }) async {
+    final path = await BookCoverStorageService().storePickedCover(book, cover);
+    expect(path, isNotNull);
+    ready.complete();
+    await resume.future;
+    return path;
+  }
 }
