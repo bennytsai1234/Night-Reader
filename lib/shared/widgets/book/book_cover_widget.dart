@@ -455,8 +455,7 @@ class _CoverImageState extends State<_CoverImage> {
             height: height,
             frameBuilder: (context, child, frame, sync) =>
                 _fadeInFrame(context, child, frame, sync),
-            errorBuilder: (context, error, stackTrace) =>
-                _buildFailedCover(context),
+            errorBuilder: _buildFailedCover,
           );
         },
       );
@@ -473,8 +472,7 @@ class _CoverImageState extends State<_CoverImage> {
         height: height,
         frameBuilder: (context, child, frame, sync) =>
             _fadeInFrame(context, child, frame, sync),
-        errorBuilder: (context, error, stackTrace) =>
-            _buildFailedCover(context),
+        errorBuilder: _buildFailedCover,
       );
     }
 
@@ -491,7 +489,7 @@ class _CoverImageState extends State<_CoverImage> {
       height: height,
       frameBuilder: (context, child, frame, sync) =>
           _fadeInFrame(context, child, frame, sync, network: true),
-      errorBuilder: (context, error, stackTrace) => _buildFailedCover(context),
+      errorBuilder: _buildFailedCover,
     );
   }
 
@@ -543,10 +541,15 @@ class _CoverImageState extends State<_CoverImage> {
 
   /// 載不到的封面記下來、不再讓一次淡入等它，改畫預設封面：鋪在載入底上
   /// 以 [AppMotion.fade] 淡入，不在載入底上一幀冒出來。
-  Widget _buildFailedCover(BuildContext context) {
+  Widget _buildFailedCover(
+    BuildContext context, [
+    Object? error,
+    StackTrace? stack,
+  ]) {
     final reveal = CoverRevealScope.waitingOf(context);
     _unregister();
-    _failed.add(widget.picture);
+    // 小格子放不下的動圖，詳情頁的大格子仍可再試。
+    if (error is! CoverSlotTooSmall) _failed.add(widget.picture);
     _drawn();
     return _FadeInOnce(
       key: _fallbackKey,

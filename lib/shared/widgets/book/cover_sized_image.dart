@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/painting.dart';
+import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/shared/widgets/reader_image_decoder.dart';
 
 /// 封面在圖片快取裡的鍵：原圖，與要蓋滿的寬高、像素上限。
@@ -12,6 +13,11 @@ typedef CoverSizedKey = ({
   int? height,
   int? maxPixels,
 });
+
+/// 動圖超過這一格的預算，換到較大的格子仍可能顯示。
+final class CoverSlotTooSmall extends ResourceLimitException {
+  CoverSlotTooSmall() : super('動圖超過封面格子的像素上限');
+}
 
 /// 封面照畫的大小縮小解碼，維持原圖比例：縮到剛好蓋滿 [width]×[height]，超出
 /// 的由 [BoxFit.cover] 置中裁掉（同 Legado 的 `centerCrop`）；只給一邊時照那
@@ -61,6 +67,7 @@ class CoverSizedImage extends ImageProvider<CoverSizedKey> {
     ImageDecoderCallback decode,
   ) {
     final stream = image.loadImage(key.image, (buffer, {getTargetSize}) async {
+      late bool overBudget;
       final decoder = await ReaderImageDecoder.open(
         buffer,
         decode: (buffer, {getTargetSize}) => decode(
@@ -68,10 +75,17 @@ class CoverSizedImage extends ImageProvider<CoverSizedKey> {
           getTargetSize: (width, height) {
             // 先讓它檢查原圖尺寸（太大時丟例外），縮成多大由這裡決定。
             getTargetSize!(width, height);
+            final limit = key.maxPixels;
+            overBudget = limit != null && width * height > limit;
             return _targetSize(key, width, height);
           },
         ),
       );
+      // 多格圖片會忽略縮圖尺寸。讀第一格之前就要照原圖判斷。
+      if (overBudget && decoder.codec.frameCount > 1) {
+        decoder.codec.dispose();
+        throw CoverSlotTooSmall();
+      }
       return decoder.codec;
     });
     // 同 [ResizeImage]：失敗時清掉這個鍵，下次顯示重新載入。
@@ -98,7 +112,17 @@ class CoverSizedImage extends ImageProvider<CoverSizedKey> {
       1,
       scale == cover ? (length * scale).round() : (length * scale).floor(),
     );
-    return ui.TargetImageSize(width: side(w), height: side(h));
+    var width = side(w), height = side(h);
+    // 極細的圖把短邊補成 1 後，面積可能又超標。
+    final limit = key.maxPixels;
+    if (limit != null && width * height > limit) {
+      if (width > height) {
+        width = limit ~/ height;
+      } else {
+        height = limit ~/ width;
+      }
+    }
+    return ui.TargetImageSize(width: width, height: height);
   }
 
   @override
