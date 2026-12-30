@@ -1,0 +1,127 @@
+// 換配色時被蓋住的主頁：靜止後一格只換一張書卡、一列書源（ADR 0037 策略一），
+// 換到一半露出來的那一格，整頁都已經是新的。
+
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
+import 'package:night_reader/features/bookshelf/widgets/bookshelf_book_tiles.dart';
+import 'package:night_reader/features/explore/explore_page.dart';
+import 'package:night_reader/features/settings/settings_provider.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_section.dart';
+import 'package:provider/provider.dart';
+
+import '../../support/app_harness.dart';
+import '../../support/navigation_budget.dart';
+
+const _frame = Duration(milliseconds: 8);
+
+void main() {
+  /// 主頁上蓋著整頁的「上層」；傳回換深淺色用的設定。
+  Future<SettingsProvider> cover(WidgetTester tester) async {
+    setUpPhone(tester);
+    await tester.runAsync(() async {
+      await setUpApp(
+        prefs: const {'bookshelf_is_grid': true, 'themeMode': 'light'},
+      );
+      await seedLibrary(withContent: false);
+      await seedSiteSource();
+    });
+    await pumpApp(tester);
+    await settle(tester, const Duration(seconds: 3));
+    final home = tester.element(find.byType(BookshelfPage));
+    final settings = home.read<SettingsProvider>()
+      ..setThemeMode(ThemeMode.light);
+    await settle(tester, const Duration(seconds: 2));
+    unawaited(
+      Navigator.of(home).push(
+        MaterialPageRoute<void>(
+          builder: (_) => const Scaffold(body: Text('上層')),
+        ),
+      ),
+    );
+    await settle(tester, const Duration(seconds: 2));
+    return settings;
+  }
+
+  Finder cards() => find.byType(BookshelfGridTile, skipOffstage: false);
+  Finder sources() => find.descendant(
+    of: find.byType(ExplorePage, skipOffstage: false),
+    matching: find.byType(GroupedSliceItem, skipOffstage: false),
+    skipOffstage: false,
+  );
+  // 不用 [Theme.of]：那會讓量的那一塊自己聽起主題，多重建一次。
+  Iterable<Brightness> looks(Finder pieces) => pieces.evaluate().map(
+    (piece) => piece
+        .findAncestorWidgetOfExactType<Theme>()!
+        .data
+        .colorScheme
+        .brightness,
+  );
+  int done(Brightness look) => [
+    ...looks(cards()),
+    ...looks(sources()),
+  ].where((each) => each == look).length;
+
+  testWidgets('一格只換一塊，最後全部換好', (tester) async {
+    final settings = await cover(tester);
+    final all = cards().evaluate().length + sources().evaluate().length;
+    expect(cards().evaluate().length, greaterThan(3));
+    expect(sources(), findsWidgets);
+
+    settings.setThemeMode(ThemeMode.dark);
+    var before = 0;
+    for (var i = 0; i < 200; i++) {
+      await tester.pump(_frame);
+      final now = done(Brightness.dark);
+      expect(now - before, inInclusiveRange(0, i == 0 ? 0 : 1));
+      before = now;
+    }
+    expect(before, all);
+    expect(looks(cards()), everyElement(Brightness.dark));
+    expect(looks(sources()), everyElement(Brightness.dark));
+    await _close(tester);
+  });
+
+  for (final some in [0, 1, 3]) {
+    testWidgets('換到一半（補了 $some 塊）就返回：露出來的每一格都是新的', (tester) async {
+      final settings = await cover(tester);
+      settings.setThemeMode(ThemeMode.dark);
+      await tester.pump(_frame);
+      for (var i = 0; done(Brightness.dark) < some && i < 200; i++) {
+        await tester.pump(_frame);
+      }
+      expect(done(Brightness.dark), some);
+      expect(looks(cards()), contains(Brightness.light), reason: '還沒換完');
+      Navigator.of(tester.element(find.text('上層'))).pop();
+      for (var i = 0; i < 80; i++) {
+        await tester.pump(_frame);
+        expect(looks(cards()), everyElement(Brightness.dark), reason: '第 $i 格');
+      }
+      await _close(tester);
+    });
+  }
+
+  testWidgets('換到一半又換回去：最後都是原來的', (tester) async {
+    final settings = await cover(tester);
+    settings.setThemeMode(ThemeMode.dark);
+    for (var i = 0; done(Brightness.dark) < 3 && i < 200; i++) {
+      await tester.pump(_frame);
+    }
+    expect(done(Brightness.dark), 3);
+    settings.setThemeMode(ThemeMode.light);
+    for (var i = 0; i < 200; i++) {
+      await tester.pump(_frame);
+    }
+    expect(looks(cards()), everyElement(Brightness.light));
+    expect(looks(sources()), everyElement(Brightness.light));
+    await _close(tester);
+  });
+}
+
+Future<void> _close(WidgetTester tester) async {
+  await tester.pumpWidget(const SizedBox.shrink());
+  await settle(tester, const Duration(seconds: 3));
+  await tester.pump(const Duration(minutes: 1));
+}
