@@ -17,7 +17,6 @@ import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import '../ai_find/ai_find_page.dart';
 import '../search_provider.dart';
 
-import 'package:night_reader/shared/widgets/lists/hidden_first_frame.dart';
 import 'package:night_reader/shared/widgets/lists/offscreen_rows.dart';
 
 import 'sliced_rows.dart';
@@ -55,8 +54,7 @@ class SearchHistoryView extends StatefulWidget {
   State<SearchHistoryView> createState() => _SearchHistoryViewState();
 }
 
-class _SearchHistoryViewState extends State<SearchHistoryView>
-    with HiddenFirstFrame {
+class _SearchHistoryViewState extends State<SearchHistoryView> {
   /// 列首圖示寬度 20，文字從 16 + 20 + 14 開始。
   static const double _separatorIndent =
       AppGrouped.rowPadding + 20 + AppGrouped.iconGap;
@@ -70,8 +68,13 @@ class _SearchHistoryViewState extends State<SearchHistoryView>
   Widget? _list;
   List<Object>? _drawn;
 
-  /// 推入的第一格新頁還藏著，只建這麼多列（[HiddenFirstFrame]）。
-  static const int _hiddenFrameRows = 6;
+  /// 推入的頭兩格新頁還看不到（第一格在 offstage 給 Hero 量位置，第二格停在
+  /// 換頁動畫的起點），各只建到這麼多列；第三格開始露出來，補滿整個畫面。
+  /// 第一格還要建頁首，所以列最少。
+  static const List<int> _hiddenFrameRows = [1, 9];
+
+  /// 看不到的頭兩格走到第幾格；看得到了是 null。
+  int? _hiddenFrame;
 
   /// 換頁途中只建滿畫面，畫面外的列等進場最後一格之後才建。
   final OffscreenRows _offscreen = OffscreenRows();
@@ -82,14 +85,31 @@ class _SearchHistoryViewState extends State<SearchHistoryView>
     super.didChangeDependencies();
     if (_entranceSeen) return;
     _entranceSeen = true;
-    if (!firstFrameHidden &&
-        (pageRouteOf(context)?.animation?.isCompleted ?? true)) {
+    final route = pageRouteOf(context);
+    if (route != null && route.offstage) {
+      _hiddenFrame = 0;
+      _awaitNextFrame(route);
+    } else if (route?.animation?.isCompleted ?? true) {
       return;
     }
     _offscreen.holdUntil(
       TransitionSettled.entered(context)
           .then((_) => SchedulerBinding.instance.endOfFrame),
     );
+  }
+
+  void _awaitNextFrame(ModalRoute<Object?> route) {
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final next = _hiddenFrame! + 1;
+      // 系統關閉動畫、或第一格久到換頁時間已經走完：下一格就整頁露出來。
+      final shown =
+          next == _hiddenFrameRows.length ||
+          MediaQuery.disableAnimationsOf(context) ||
+          !route.offstage && route.animation!.isCompleted;
+      setState(() => _hiddenFrame = shown ? null : next);
+      if (!shown) _awaitNextFrame(route);
+    });
   }
 
   @override
@@ -111,8 +131,9 @@ class _SearchHistoryViewState extends State<SearchHistoryView>
         ReadableWidth.insetOf(context);
     final icon = AppChrome.of(context).sectionText;
     final accent = Theme.of(context).colorScheme.primary;
+    final hiddenFrame = _hiddenFrame;
     final drawn = [
-      firstFrameHidden,
+      hiddenFrame ?? _hiddenFrameRows.length,
       insets,
       icon,
       accent,
@@ -137,7 +158,9 @@ class _SearchHistoryViewState extends State<SearchHistoryView>
       offscreen: _offscreen,
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: insets,
-      children: firstFrameHidden ? rows.take(_hiddenFrameRows).toList() : rows,
+      children: hiddenFrame == null
+          ? rows
+          : rows.take(_hiddenFrameRows[hiddenFrame]).toList(),
     );
   }
 
