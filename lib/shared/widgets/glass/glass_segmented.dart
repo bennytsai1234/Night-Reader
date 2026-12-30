@@ -50,6 +50,16 @@ class GlassSegmented<T> extends StatefulWidget implements GroupedSkeletonItem {
     AppTextStyles.lineHeightOf(context, AppTextStyles.uiSm) + _kThumbInset * 2,
   );
 
+  /// 每一段的字在 [width] 寬的軌道裡都排得完（選中那段的粗體也算）。
+  static bool fits<T>(
+    BuildContext context,
+    List<GlassSegment<T>> segments, {
+    required double width,
+    required bool dense,
+  }) =>
+      _widestSegment(context, segments, (_) => true, dense: dense) <=
+      (width - _kThumbInset * 2) / segments.length;
+
   /// 另一列單獨一格時，連軌道內距一起算，讓選取塊對齊這一列的第一格。
   static double singleTrackWidth(double width, int count) =>
       (width - _kThumbInset * 2) / count + _kThumbInset * 2;
@@ -318,7 +328,7 @@ class _GlassSegmentedState<T> extends State<GlassSegmented<T>>
     final selectedIndex = _selectedIndex;
     final emphasized = _dragCell ?? selectedIndex;
 
-    Widget row = Row(
+    Widget rowOf({required bool dense, double? shrinkFrom}) => Row(
       children: [
         for (var i = 0; i < widget.segments.length; i++)
           Expanded(
@@ -326,7 +336,8 @@ class _GlassSegmentedState<T> extends State<GlassSegmented<T>>
               segment: widget.segments[i],
               selected: i == selectedIndex,
               emphasized: i == emphasized,
-              dense: widget.dense,
+              dense: dense,
+              shrinkFrom: shrinkFrom,
               color: widget.segments[i].enabled
                   ? scheme.onSurface
                   : context.disabledForeground,
@@ -335,7 +346,26 @@ class _GlassSegmentedState<T> extends State<GlassSegmented<T>>
           ),
       ],
     );
-    if (!widget.expand) {
+    final Widget row;
+    if (widget.expand) {
+      row = LayoutBuilder(
+        builder: (context, box) {
+          final segments = widget.segments;
+          final room = box.maxWidth / segments.length;
+          double widest({required bool dense}) =>
+              _widestSegment(context, segments, (_) => true, dense: dense);
+          // 字放大到放不下時先收左右留白，還放不下才整排一起縮，每一段的字都
+          // 看得完、一樣大。
+          final dense = widget.dense || widest(dense: false) > room;
+          final padding = _SegmentLabel._padding(dense: dense) * 2;
+          final text = widest(dense: dense) - padding;
+          return rowOf(
+            dense: dense,
+            shrinkFrom: text <= room - padding ? null : text,
+          );
+        },
+      );
+    } else {
       // 非撐滿模式的段寬照文字原寬計算，避免 IntrinsicWidth 向
       // DragOverflowText 的 LayoutBuilder 要求無法提供的 intrinsic 尺寸。
       final widest = _widestSegment(
@@ -345,7 +375,7 @@ class _GlassSegmentedState<T> extends State<GlassSegmented<T>>
         dense: widget.dense,
       );
       final naturalWidth = widest * widget.segments.length;
-      final content = row;
+      final content = rowOf(dense: widget.dense);
       row = LayoutBuilder(
         builder: (context, constraints) => SizedBox(
           width: constraints.hasBoundedWidth
@@ -430,6 +460,7 @@ class _SegmentLabel extends StatelessWidget {
     required this.selected,
     required this.emphasized,
     required this.dense,
+    this.shrinkFrom,
     required this.color,
     required this.onTap,
   });
@@ -438,6 +469,10 @@ class _SegmentLabel extends StatelessWidget {
   final bool selected;
   final bool emphasized;
   final bool dense;
+
+  /// 整排最寬的標籤（不含留白）放不下時的寬度：每一段都從這個寬度縮到放得
+  /// 下，縮出來的字一樣大。null 是放得下。
+  final double? shrinkFrom;
   final Color color;
   final VoidCallback onTap;
 
@@ -479,6 +514,16 @@ class _SegmentLabel extends StatelessWidget {
       ),
     );
     final icon = segment.icon;
+    final label = icon == null
+        ? text
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: _iconSize, color: color),
+              const SizedBox(width: AppSpacing.xs),
+              Flexible(child: text),
+            ],
+          );
     return Semantics(
       button: true,
       enabled: segment.enabled,
@@ -488,16 +533,16 @@ class _SegmentLabel extends StatelessWidget {
       child: Padding(
         padding: EdgeInsets.symmetric(horizontal: _padding(dense: dense)),
         child: Center(
-          child: icon == null
-              ? text
-              : Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(icon, size: _iconSize, color: color),
-                    const SizedBox(width: AppSpacing.xs),
-                    Flexible(child: text),
-                  ],
-                ),
+          child: switch (shrinkFrom) {
+            null => label,
+            final width => FittedBox(
+              fit: BoxFit.scaleDown,
+              child: SizedBox(
+                width: width,
+                child: Center(heightFactor: 1, child: label),
+              ),
+            ),
+          },
         ),
       ),
     );

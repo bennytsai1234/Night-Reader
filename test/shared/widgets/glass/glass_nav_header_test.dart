@@ -35,6 +35,68 @@ void main() {
     );
   });
 
+  testWidgets('字放大後標題放不下時整句縮小，縮到一般字級還放不下才可拖，不碰兩側的鈕', (tester) async {
+    Future<Rect> pump(String title, double width, double scale) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: MediaQuery(
+            data: MediaQueryData(
+              size: Size(width, 640),
+              textScaler: TextScaler.linear(scale),
+            ),
+            child: Scaffold(
+              body: Align(
+                alignment: Alignment.topCenter,
+                child: SizedBox(
+                  width: width,
+                  child: GlassNavHeader(
+                    title: title,
+                    leading: GlassIconButton(
+                      icon: Icons.arrow_back,
+                      onPressed: () {},
+                    ),
+                    actions: [
+                      GlassIconButton(icon: Icons.more_horiz, onPressed: () {}),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      return tester.getRect(find.byType(NavHeaderTitle));
+    }
+
+    // 兩倍字級、寬 320：六個字縮小後整句看得到，和右邊的鈕留著間隔。
+    const queue = '背景下載佇列';
+    final header = await pump(queue, 320, 2);
+    final shown = tester.getRect(find.text(queue));
+    final button = tester.getRect(find.byType(GlassIconButton).last);
+    expect(find.byType(SingleChildScrollView), findsNothing);
+    expect(shown.right, lessThanOrEqualTo(button.left - AppSpacing.md));
+    expect(shown.width, lessThanOrEqualTo(header.width + 0.01));
+    expect(shown.height, greaterThan(18), reason: '不小於一般字級');
+    expect(shown.center.dy, closeTo(button.center.dy, 0.5));
+
+    // 縮到一般字級還放不下的長書名照舊可拖、不縮小。
+    const book = '關於長安城外那一夜大雨的漫長紀事';
+    await pump(book, 320, 2);
+    expect(find.byType(SingleChildScrollView), findsOneWidget);
+
+    // 一般字級不縮，放不下照舊可拖。
+    await pump(book, 320, 1);
+    expect(find.byType(SingleChildScrollView), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(NavHeaderTitle),
+        matching: find.byType(FittedBox),
+      ),
+      findsNothing,
+    );
+  });
+
   testWidgets('a header with nothing in its toolbar keeps only the status '
       'bar and the fade', (tester) async {
     await tester.pumpWidget(
