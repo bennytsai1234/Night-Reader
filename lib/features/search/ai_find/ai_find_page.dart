@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
@@ -202,7 +203,7 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
   AiFindSession? _finishedHere;
 
   /// 結果一次冒出好幾本：做完時淡入，按「看過沒推薦」時從上往下拉開。
-  final RowBatch _arriving = RowBatch(first: 2, perFrame: 2);
+  final RowBatch _arriving = RowBatch(first: 1, perFrame: 1);
   final RowBatch _expanding = RowBatch(first: 5, perFrame: 2);
 
   @override
@@ -528,7 +529,7 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
     if (_entered && session != null && record == null) {
       _finishedHere = session;
     } else if (_finishedHere != null) {
-      if (identical(_finishedHere, session)) _arriving.begin();
+      if (identical(_finishedHere, session)) _arrive();
       _finishedHere = null;
     }
     return Scaffold(
@@ -748,6 +749,28 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
     ];
   }
 
+  /// 做完的結果淡入：頭幾格還全透明，一格建一本；手機忙、看得到了還沒輪到的，
+  /// 在畫面上的當下建完。
+  void _arrive() {
+    final scheduler = SchedulerBinding.instance;
+    final start = scheduler.currentFrameTimeStamp;
+    _arriving.begin();
+    void tick(Duration now) {
+      if (!mounted) return;
+      final at = (now - start).inMicroseconds / AppMotion.fade.inMicroseconds;
+      if (AppMotion.stageSwapInCurve.transform(math.min(at, 1)) == 0) {
+        scheduler.scheduleFrameCallback(tick);
+        return;
+      }
+      _arriving.showExposed(
+        top: (row) => row.localToGlobal(Offset.zero).dy,
+        shown: MediaQuery.sizeOf(context).height,
+      );
+    }
+
+    scheduler.scheduleFrameCallback(tick);
+  }
+
   /// 拉開「看過沒推薦」的動畫；停著時不是這一個。
   Animation<double>? _passedReveal;
 
@@ -846,11 +869,24 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
         if (record.summary.trim().isNotEmpty)
           GroupedSection(
             children: [
-              GroupedContent(
-                child: UiText(
-                  context.zh(record.summary),
-                  translate: false,
-                  style: bodyStyle,
+              LaterRow(
+                batch: _arriving,
+                height: _roughTextHeight(
+                  context,
+                  record.summary,
+                  bodyStyle,
+                  width:
+                      MediaQuery.sizeOf(context).width -
+                      ReadableWidth.insetOf(context).horizontal -
+                      AppGrouped.margin * 2 -
+                      AppGrouped.rowPadding * 2,
+                ),
+                child: GroupedContent(
+                  child: UiText(
+                    context.zh(record.summary),
+                    translate: false,
+                    style: bodyStyle,
+                  ),
                 ),
               ),
             ],
@@ -875,6 +911,17 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
         ),
     ];
   }
+}
+
+/// 一段字大約多高：照字數估，不排字。
+double _roughTextHeight(
+  BuildContext context,
+  String text,
+  TextStyle style, {
+  required double width,
+}) {
+  final size = MediaQuery.textScalerOf(context).scale(style.fontSize!);
+  return (text.length * size / width).ceil() * size * style.height!;
 }
 
 /// 推薦或排除的一本：封面、書名、「作者 · 字數 · 分類」與理由（不截斷）；
@@ -946,9 +993,7 @@ class _AiFindPickRow extends StatelessWidget implements GroupedSkeletonItem {
         AppSpacing.lg;
     var height = 0.0;
     for (final (gap, text, style) in _lines(context, zh: (text) => text)) {
-      final size = MediaQuery.textScalerOf(context).scale(style.fontSize!);
-      height +=
-          gap + (text.length * size / width).ceil() * size * style.height!;
+      height += gap + _roughTextHeight(context, text, style, width: width);
     }
     return math.max(height, ExploreBookItem.coverHeight) + _padding.vertical;
   }

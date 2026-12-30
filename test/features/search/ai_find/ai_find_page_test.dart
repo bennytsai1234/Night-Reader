@@ -106,6 +106,26 @@ class _Library implements AiFindLibrary {
   Future<List<AiFindShelfEntry>> shelf() async => const [];
 }
 
+/// 搜到 [names] 這幾本。
+class _ManyBooks extends _Library {
+  _ManyBooks(this.names);
+
+  final List<String> names;
+
+  @override
+  Future<AiFindSearchResult> search(
+    String keyword,
+    BookSourceKind kind,
+    CancelToken cancelToken,
+  ) async => (
+    books: [for (final name in names) _book(name)..author = '作者${name[0]}'],
+    tiers: [for (final _ in names) 1],
+    sources: 2,
+    failed: 0,
+    pending: 0,
+  );
+}
+
 AiReply _call(String name, Map<String, Object?> args) => AiReply(
   content: '',
   toolCalls: [AiToolCall(id: 'c', name: name, arguments: jsonEncode(args))],
@@ -1026,6 +1046,92 @@ void main() {
       }
       expect(seen, everyElement(0), reason: '每格露出但沒內容的高度');
       await tester.pumpAndSettle();
+    });
+  }
+
+  for (final interval in [8, 16, 33, 50, 120]) {
+    testWidgets('找完時推薦的書一格建一本，每格隔 $interval 毫秒時淡入後看得到的都已建好', (tester) async {
+      tester.view
+        ..physicalSize = const Size(393, 900)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final names = [for (var i = 0; i < 10; i++) '${'甲乙丙丁戊己庚辛壬癸'[i]}山錄'];
+      final submitted = Completer<AiReply>();
+      var asked = 0;
+      late AiFindRun run;
+      await show(
+        tester,
+        AiFindPage(
+          prefs: await prefs(),
+          startRun:
+              ({
+                required description,
+                required depth,
+                required count,
+                required avoid,
+                required preference,
+                required service,
+                required scope,
+              }) => run = AiFindRun(
+                AiFindSession(
+                  description: description,
+                  depth: AiFindDepth.quick,
+                  count: names.length,
+                  library: _ManyBooks(names),
+                  ask: (_, _) async => ++asked == 1
+                      ? _call('search', {'keyword': '山'})
+                      : submitted.future,
+                  log: logOf(description),
+                ),
+                save: (_) async {},
+                progress: _MemoryFile(),
+                work: BackgroundWork(platform: _Platform()),
+              ),
+        ),
+      );
+      await tester.enterText(find.byType(TextField), '穿越');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('開始找書'));
+      await settle(tester, () => asked == 2);
+      await tester.pump(const Duration(seconds: 1));
+
+      submitted.complete(
+        _call('submit', {
+          'books': [
+            for (var i = 1; i <= names.length; i++)
+              {'book': 'b$i', 'reason': '題材相符，讀起來也合。'},
+          ],
+          'summary': '這幾本都合。',
+        }),
+      );
+      final books = find.textContaining('山錄', skipOffstage: false);
+      final seen = <double>[];
+      var built = 0;
+      for (var i = 0; i < 30; i++) {
+        await tester.pump(Duration(milliseconds: interval));
+        final now = books.evaluate().length;
+        if (interval == 8) expect(now - built, lessThanOrEqualTo(1));
+        built = now;
+        if (now == 0) continue;
+        // 舊的退場、新的淡入：還全透明的不算露出來。
+        final fade = tester
+            .widgetList<FadeTransition>(
+              find.ancestor(
+                of: books.first,
+                matching: find.byType(FadeTransition),
+              ),
+            )
+            .map((fade) => fade.opacity.value)
+            .reduce(math.min);
+        seen.add(fade == 0 ? 0 : _blank(tester, 900));
+      }
+      expect(run.isFinished, isTrue);
+      expect(built, names.length);
+      expect(seen, everyElement(0), reason: '每格看得到但沒內容的高度');
+      await tester.pumpWidget(const SizedBox.shrink());
+      var written = false;
+      unawaited(run.session.log.file().then((_) => written = true));
+      await settle(tester, () => written);
     });
   }
 
