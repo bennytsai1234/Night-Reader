@@ -25,6 +25,7 @@ import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
+import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
@@ -738,26 +739,7 @@ class _SourceLoginPageState extends State<SourceLoginPage>
         ],
       ),
       body: broken != null
-          ? Column(
-              children: [
-                Expanded(
-                  // 下面還有動作卡片，頁首要自己讓出。
-                  child: Builder(
-                    builder: (context) => Padding(
-                      padding: EdgeInsets.only(
-                        top: MediaQuery.paddingOf(context).top,
-                      ),
-                      child: AppStateView(
-                        icon: Icons.error_outline_rounded,
-                        title: broken,
-                        tone: AppStateTone.error,
-                      ),
-                    ),
-                  ),
-                ),
-                SafeArea(top: false, child: _actions(websiteUrl)),
-              ],
-            )
+          ? _BrokenForm(reason: broken, actions: _actions(websiteUrl))
           : SkeletonSwitcher(
               loading: rows == null,
               backdrop: chrome.groupedBackground,
@@ -769,4 +751,60 @@ class _SourceLoginPageState extends State<SourceLoginPage>
             ),
     );
   }
+}
+
+/// 表單讀不出來：提示在上面剩下的地方置中，動作卡片在底部。橫拿、字放大到
+/// 剩下的高度放不下提示時，提示留住自己的高度，和卡片一起捲。
+class _BrokenForm extends StatelessWidget {
+  const _BrokenForm({required this.reason, required this.actions});
+
+  final String reason;
+  final Widget actions;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      // 頁首要自己讓出，下面還有動作卡片。
+      final header = MediaQuery.paddingOf(context).top;
+      final notice = AppStateView(
+        icon: Icons.error_outline_rounded,
+        title: reason,
+        tone: AppStateTone.error,
+      );
+      final card = SafeArea(top: false, child: actions);
+      final noticeHeight = notice.heightFor(context, box.maxWidth);
+      final cardHeight = GroupedItemShape.of(
+        actions,
+        context: context,
+        width: box.maxWidth,
+      ).height;
+      final room =
+          box.maxHeight -
+          header -
+          cardHeight -
+          MediaQuery.paddingOf(context).bottom;
+      if (room >= noticeHeight) {
+        return Column(
+          children: [
+            Expanded(
+              child: Padding(
+                padding: EdgeInsets.only(top: header),
+                child: notice,
+              ),
+            ),
+            card,
+          ],
+        );
+      }
+      return SingleChildScrollView(
+        padding: EdgeInsets.only(top: header),
+        child: Column(
+          children: [
+            SizedBox(height: noticeHeight, child: notice),
+            card,
+          ],
+        ),
+      );
+    },
+  );
 }

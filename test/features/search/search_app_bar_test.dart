@@ -365,8 +365,11 @@ void main() {
         final reason = '寬 $width、字級 $scale';
         await pumpSearch(tester, width: width, textScale: scale);
         expect(find.text('小說').hitTestable(), findsOneWidget, reason: reason);
-        final field = tester.widget<TextField>(find.byType(TextField));
-        final hint = find.text(field.decoration!.hintText!);
+        // 「搜尋書名或作者」或放不下時的「書名或作者」。
+        final hint = find.descendant(
+          of: find.byType(TextField),
+          matching: find.textContaining('書名或作者'),
+        );
         expect(
           tester.getRect(hint).right,
           lessThanOrEqualTo(capsuleRect(tester).left),

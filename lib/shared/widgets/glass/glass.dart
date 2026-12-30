@@ -1549,7 +1549,8 @@ class _HeaderRowLayout extends MultiChildLayoutDelegate {
   bool shouldRelayout(_HeaderRowLayout oldDelegate) => false;
 }
 
-/// 頁首置中的小標題（18／w600）。
+/// 頁首置中的小標題（18／w600）。系統字級放大後放不下時，縮到不小於一般字級
+/// 就放得下的整句縮小（「已選 12 本」看得到數字），否則照原本的大小淡出、可拖。
 ///
 /// [visible] 為 false 時透明且讀屏略過，切換時以 [AppMotion.fade] 淡入淡出：
 /// 頁面頂端已經有書名（書籍詳情的封面區）時先藏起來，那一區捲進頁首底下
@@ -1574,6 +1575,16 @@ class NavHeaderTitle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final style =
+        AppTextStyles.fitLine(
+          context,
+          AppTextStyles.titleSm,
+          height: AppGlass.buttonSize,
+        ).copyWith(
+          fontWeight: FontWeight.w600,
+          color: color ?? Theme.of(context).colorScheme.onSurface,
+        );
+    final text = UiText(title, translate: translate, maxLines: 1, style: style);
     return ExcludeSemantics(
       excluding: !visible,
       child: Semantics(
@@ -1582,24 +1593,27 @@ class NavHeaderTitle extends StatelessWidget {
           opacity: visible ? 1 : 0,
           duration: AppMotion.fade,
           curve: AppMotion.fadeCurve,
-          child: DragOverflowText(
-            child: UiText(
-              title,
-              translate: translate,
-              maxLines: 1,
-              style:
-                  AppTextStyles.fitLine(
-                    context,
-                    AppTextStyles.titleSm,
-                    height: AppGlass.buttonSize,
-                  ).copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: color ?? Theme.of(context).colorScheme.onSurface,
-                  ),
-            ),
+          child: LayoutBuilder(
+            builder: (context, box) => _shrinks(context, style, box.maxWidth)
+                ? FittedBox(fit: BoxFit.scaleDown, child: text)
+                : DragOverflowText(child: text),
           ),
         ),
       ),
     );
+  }
+
+  /// 照 [style] 放不進 [room]，縮到一般字級的大小就放得下。
+  bool _shrinks(BuildContext context, TextStyle style, double room) {
+    final scaler = MediaQuery.textScalerOf(context);
+    final smallest =
+        AppTextStyles.titleSm.fontSize! / scaler.scale(style.fontSize!);
+    if (smallest >= 1) return false;
+    final width = barLabelWidth(
+      context,
+      translate ? UiLanguageText.convert(context, title) : title,
+      style,
+    );
+    return width > room && width * smallest <= room;
   }
 }
