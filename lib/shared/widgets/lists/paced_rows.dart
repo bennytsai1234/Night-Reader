@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/later_row.dart';
 import 'package:night_reader/shared/widgets/loading_spinner.dart';
@@ -82,36 +83,56 @@ class RowPace {
   bool _done = false;
 
   /// 清單的項目，[width] 是清單的寬度：一組裡的每一列各自排隊。
-  List<Widget> items(BuildContext context, List<Widget> items, double width) =>
-      _batch == null
-      ? items
-      : [
-          for (final item in items)
-            if (item is GroupedSection && item.children.any(_measurable))
-              item.withRows([
-                for (final child in item.children)
-                  row(
-                    context,
-                    child,
-                    width - item.marginOf(context).horizontal,
-                  ),
-              ])
-            else
-              item,
-        ];
+  ///
+  /// 清單最高只到 [maxHeight] 時給它：前面的列加起來已經超過，後面的一定在
+  /// 下緣以外，先佔一列的高度，不排它的字。
+  List<Widget> items(
+    BuildContext context,
+    List<Widget> items,
+    double width, {
+    double maxHeight = double.infinity,
+  }) {
+    if (_batch == null) return items;
+    var room = maxHeight;
+    Widget paced(Widget child, double width) {
+      if (!_measurable(child)) return child;
+      final height = _done
+          ? 0.0
+          : room > 0
+          ? _heightOf(context, child, width)
+          : AppGrouped.rowMinHeight;
+      room -= height;
+      return _later(child, height);
+    }
+
+    return [
+      for (final item in items)
+        if (item is GroupedSection && item.children.any(_measurable))
+          item.withRows([
+            for (final child in item.children)
+              paced(child, width - item.marginOf(context).horizontal),
+          ])
+        else
+          item,
+    ];
+  }
 
   /// 一列，[width] 是卡片的寬度。只有高度算得準的列（[_measurable]）排隊，
   /// 其他的照舊馬上建。
-  Widget row(BuildContext context, Widget row, double width) {
-    final batch = _batch;
-    if (batch == null || !_measurable(row)) return row;
+  Widget row(BuildContext context, Widget row, double width) =>
+      _batch == null || !_measurable(row)
+      ? row
+      : _later(row, _done ? 0 : _heightOf(context, row, width));
+
+  static double _heightOf(BuildContext context, Widget row, double width) =>
+      GroupedItemShape.of(row, context: context, width: width).height;
+
+  Widget _later(Widget row, double height) {
     if (!_done) _queued++;
     return LaterRow(
       key: row.key == null ? null : ValueKey<Key>(row.key!),
-      batch: batch,
-      height: _done
-          ? 0
-          : GroupedItemShape.of(row, context: context, width: width).height,
+      batch: _batch!,
+      height: height,
       child: row,
     );
   }

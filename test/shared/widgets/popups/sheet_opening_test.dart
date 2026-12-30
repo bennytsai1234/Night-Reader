@@ -4,8 +4,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/lists/paced_rows.dart';
 import 'package:night_reader/shared/widgets/loading_spinner.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
+import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 
 /// 底部面板打開的頭幾格：列分幾格建，滑入的軌跡和一次建完時一樣
 /// （ADR 0037 策略一）。
@@ -164,6 +166,24 @@ void main() {
       expect(counts[i] - counts[i - 1], lessThanOrEqualTo(3));
     }
     expect(counts.last, 61);
+  });
+
+  testWidgets('內容比上限高：第一格不量面板下緣以外的列有多高，面板一樣高', (tester) async {
+    final measured = <int>{};
+    await open(tester, [
+      GroupedSection(
+        children: [
+          for (var i = 0; i < 60; i++)
+            _MeasuredRow(onMeasure: () => measured.add(i)),
+        ],
+      ),
+    ], frames: 1);
+    expect(measured, isNotEmpty);
+    // 每列 100 高，面板最高 720。
+    expect(measured.reduce((a, b) => a > b ? a : b), lessThanOrEqualTo(8));
+    expect(tester.getSize(sheet).height, closeTo(800 * 0.9, 0.01));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(sheet).height, closeTo(800 * 0.9, 0.01));
   });
 
   testWidgets('系統關閉動畫時第一格就是完整的', (tester) async {
@@ -395,4 +415,23 @@ void main() {
       everyElement(isTrue),
     );
   });
+}
+
+/// 一百高的列，記下有沒有被量過高度。
+class _MeasuredRow extends StatelessWidget implements PaceableRow {
+  const _MeasuredRow({required this.onMeasure});
+
+  final VoidCallback onMeasure;
+
+  @override
+  GroupedItemShape skeletonShape(
+    BuildContext context, {
+    required double width,
+  }) {
+    onMeasure();
+    return const GroupedItemShape(100);
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox(height: 100);
 }
