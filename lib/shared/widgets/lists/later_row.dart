@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
+import 'package:night_reader/shared/widgets/painted_ahead.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 
 /// 同一格要冒出很多列時，分幾格建：[begin] 之後那一格新建的列照建出來的先後
@@ -13,7 +14,8 @@ import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart'
 ///
 /// 晚建的列照格數補，露出它們的動畫卻照時間走：手機忙時兩格隔 30～50 毫秒，
 /// 補到之前就滑進來了。從上往下露出的內容（面板、選單）在動畫每一格叫
-/// [showExposed]，這一格會露到的當下建完，露不到的才照格數慢慢建。
+/// [showExposed]，這一格會露到的當下建完，露不到的才照格數慢慢建。整塊淡入的
+/// 內容包一層 [RowsReadyWhenSeen]。
 class RowBatch {
   RowBatch({required this.first, required this.perFrame, this.withinFrames});
 
@@ -86,6 +88,72 @@ class RowBatch {
       if (top(box) < shown) row._show();
     }
   }
+}
+
+/// 照 [fade] 淡入的一塊，裡面的列照 [rows] 分幾格建。淡化照時間走，手機忙、每格
+/// 隔得久時還沒補完就看得見了：開始看得見的那一格，畫面上放得下的當下建完，
+/// 畫面外的照格數慢慢建。補得完時什麼都不做，每格的工作不變。
+///
+/// [fade] 給正在淡入的這一塊自己的進度；淡出的那一塊不補。
+class RowsReadyWhenSeen extends StatefulWidget {
+  const RowsReadyWhenSeen({
+    super.key,
+    required this.fade,
+    required this.rows,
+    this.unseen = PaintedAhead.unseen,
+    required this.child,
+  });
+
+  final Animation<double> fade;
+  final RowBatch rows;
+
+  /// 不透明度到這裡為止都當成還看不到。淡入前面沒有一段靜止的內容，第一格就
+  /// 露出一點點，給大一點才不會全部擠在那一格建。
+  final double unseen;
+  final Widget child;
+
+  @override
+  State<RowsReadyWhenSeen> createState() => _RowsReadyWhenSeenState();
+}
+
+class _RowsReadyWhenSeenState extends State<RowsReadyWhenSeen> {
+  @override
+  void initState() {
+    super.initState();
+    widget.fade.addListener(_look);
+  }
+
+  @override
+  void didUpdateWidget(RowsReadyWhenSeen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.fade == widget.fade) return;
+    oldWidget.fade.removeListener(_look);
+    widget.fade.addListener(_look);
+  }
+
+  @override
+  void dispose() {
+    widget.fade.removeListener(_look);
+    super.dispose();
+  }
+
+  void _look() {
+    final fade = widget.fade;
+    if (widget.rows._waiting.isEmpty ||
+        fade.value <= widget.unseen ||
+        !fade.isForwardOrCompleted) {
+      return;
+    }
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return;
+    widget.rows.showExposed(
+      top: (row) => row.localToGlobal(Offset.zero).dy,
+      shown: box.localToGlobal(Offset(0, box.size.height)).dy,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 /// 照 [batch] 排隊建的一列：還沒輪到時先佔 [height] 高。
