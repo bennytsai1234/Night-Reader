@@ -60,8 +60,12 @@ class ListSwap extends StatefulWidget {
 
 /// 一份清單。[reveal] 給一幀一列地排隊；一開始就在畫面上的那份沒有。
 class _Layer {
-  _Layer(this.view, {this.reveal, this.from = 0})
-    : controller = _LayerController(from);
+  _Layer(this.view, {this.reveal, this.from = 0, double rowExtent = 0})
+    : controller = _LayerController(from),
+      rowExtent = ListRowExtent(
+        value: rowExtent,
+        rough: reveal != null && from == 0,
+      );
 
   /// 看法與順序。
   (Object, Object?) view;
@@ -70,8 +74,14 @@ class _Layer {
   /// 從哪裡開始排。
   final double from;
   final _LayerController controller;
+  final ListRowExtent rowExtent;
   final Key key = UniqueKey();
   late Widget child;
+
+  void dispose() {
+    controller.dispose();
+    rowExtent.dispose();
+  }
 }
 
 /// 還沒有清單時的看法，和哪一種都不一樣。
@@ -419,9 +429,6 @@ class _ListSwapState extends State<ListSwap> {
 
   ScrollController? _primary;
 
-  /// 前後幾份共用：新的那份還沒排過，照原本的列高推算從哪一列開始。
-  final ListRowExtent _rowExtent = ListRowExtent();
-
   (Object, Object?) get _view => (widget.view, widget.order);
 
   @override
@@ -478,7 +485,8 @@ class _ListSwapState extends State<ListSwap> {
   void _follow() {
     final next = _next;
     final travelled = _position?.travelled;
-    if (next == null || travelled == null) return;
+    if (next == null || travelled == null || travelled == _followed) return;
+    if (next.from == 0) next.rowExtent.measure();
     _positionOf(next)?.follow(travelled - _followed);
     _followed = travelled;
   }
@@ -520,7 +528,14 @@ class _ListSwapState extends State<ListSwap> {
       within: _shown.view.$1 is _Blank ? null : ListSwap.longestWait,
       since: since,
     );
-    final next = _next = _build(_Layer(_view, reveal: reveal, from: from));
+    final next = _next = _build(
+      _Layer(
+        _view,
+        reveal: reveal,
+        from: from,
+        rowExtent: _shown.rowExtent.value,
+      ),
+    );
     unawaited(
       reveal.settle().whenComplete(() {
         // 等到下一格、慣性先走完這一格才換，接過去的速度中間不停一格。
@@ -570,7 +585,7 @@ class _ListSwapState extends State<ListSwap> {
     );
     final reveal = layer.reveal;
     layer.child = ListRowExtentScope(
-      rowExtent: _rowExtent,
+      rowExtent: layer.rowExtent,
       child: _Paced(
         paced: reveal != null,
         child: reveal == null
@@ -587,15 +602,13 @@ class _ListSwapState extends State<ListSwap> {
     layer.controller
       ..primary = null
       ..removeListener(_follow);
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => layer.controller.dispose(),
-    );
+    WidgetsBinding.instance.addPostFrameCallback((_) => layer.dispose());
   }
 
   @override
   void dispose() {
     for (final layer in [_shown, ?_next, ..._held]) {
-      layer.controller.dispose();
+      layer.dispose();
     }
     super.dispose();
   }
@@ -644,16 +657,24 @@ class ListSwapSlot extends StatelessWidget {
     required this.child,
   });
 
-  /// 還沒輪到、也不知道平均多高時佔位（[CoverRevealSlot.placeholderBuilder]）。
+  /// 還沒輪到、高度要準時佔位（[CoverRevealSlot.placeholderBuilder]）。
   final WidgetBuilder placeholderBuilder;
   final Widget child;
 
-  /// 換看法時的佔位，高度照原本那一份的平均：這一份還在底下，每一列都建好才
-  /// 換上，照字排出真正的高度，第一格要把整個畫面的列都排過一遍。不是換看法、
-  /// 或還沒排過時是 null，要照真正的高度佔。
-  static Widget? roughPlaceholder(BuildContext context) {
-    final height = ListRowExtent.maybeOf(context)?.value ?? 0;
-    return height > 0 ? SizedBox(height: height) : null;
+  /// 還沒輪到的列的佔位。換看法時能不能照原本那一份的平均列高佔，看
+  /// [ListRowExtent.rough]：這一份還在底下，每一列都建好才換上，照字排出真正的
+  /// 高度，第一格要把整個畫面的列都排過一遍。其餘照 [exact] 佔真正的高度。
+  static Widget placeholder(BuildContext context, WidgetBuilder exact) {
+    final rowExtent = ListRowExtent.maybeOf(context);
+    if (rowExtent == null || !rowExtent.rough || rowExtent.value <= 0) {
+      return exact(context);
+    }
+    final height = rowExtent.value;
+    return ListenableBuilder(
+      listenable: rowExtent,
+      builder: (context, _) =>
+          rowExtent.rough ? SizedBox(height: height) : exact(context),
+    );
   }
 
   @override
@@ -662,8 +683,7 @@ class ListSwapSlot extends StatelessWidget {
         context.dependOnInheritedWidgetOfExactType<_Paced>()?.paced ?? false;
     if (!paced) return child;
     return CoverRevealSlot(
-      placeholderBuilder: (context) =>
-          roughPlaceholder(context) ?? placeholderBuilder(context),
+      placeholderBuilder: (context) => placeholder(context, placeholderBuilder),
       child: child,
     );
   }
