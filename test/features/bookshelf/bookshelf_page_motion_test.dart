@@ -827,7 +827,7 @@ void main() {
 
             Future<void> checkFrame(int i) async {
               final checked = await check();
-              if (spoken) expect(checked, greaterThan(0), reason: '第 $i 格');
+              if (spoken) expect(checked, greaterThan(2), reason: '第 $i 格');
             }
 
             for (var i = 0; spoken && await check() == 0; i++) {
@@ -846,7 +846,7 @@ void main() {
             for (var i = 0; i < 24; i++) {
               await checkFrame(i);
             }
-            expect(await check(), greaterThan(0));
+            expect(await check(), greaterThan(2));
             await tester.pumpAndSettle();
             semantics.dispose();
           });
