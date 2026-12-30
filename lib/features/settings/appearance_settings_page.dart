@@ -306,7 +306,8 @@ Future<void> _pickAccent(
   );
 }
 
-/// 風格卡：每個風格一張直式小書頁，全部排成一排，顯示各風格在
+/// 風格卡：每個風格一張直式小書頁，全部排成一排（字放大到名稱排不下時兩排），
+/// 顯示各風格在
 /// [brightness] 下的樣子（深色含純黑）。淺色、深色各一排，一頁放得下兩排
 /// 與下面的對比、強調色、深淺與玻璃效果。
 class _StyleGrid extends StatelessWidget implements GroupedSkeletonItem {
@@ -326,7 +327,26 @@ class _StyleGrid extends StatelessWidget implements GroupedSkeletonItem {
   final bool pureBlack;
   final ValueChanged<AppStyle> onSelected;
 
-  static final int columns = AppStyle.values.length;
+  /// 一般是一排；字放大到有一張的名稱排不下時換成兩排，名稱看得完整。
+  static int _columnsFor(BuildContext context, double width) {
+    final count = AppStyle.values.length;
+    final widest = AppStyle.values
+        .map(
+          (style) => GroupedItemShape.textSize(
+            context,
+            style.label,
+            style: _StyleCard.labelStyle(selected: true),
+            maxWidth: double.infinity,
+            maxLines: 1,
+          ).width,
+        )
+        .reduce(math.max);
+    return widest <= _cardWidth(width, count) ? count : (count / 2).ceil();
+  }
+
+  static double _cardWidth(double width, int columns) =>
+      (width - _columnGap * (columns - 1)) / columns;
+
   static const double _columnGap = AppSpacing.md;
   static const double _rowGap = AppSpacing.lg;
 
@@ -336,7 +356,8 @@ class _StyleGrid extends StatelessWidget implements GroupedSkeletonItem {
     BuildContext context, {
     required double width,
   }) {
-    final cardWidth = (width - _columnGap * (columns - 1)) / columns;
+    final columns = _columnsFor(context, width);
+    final cardWidth = _cardWidth(width, columns);
     final pageHeight = cardWidth / _StyleCard.aspectRatio;
     final marks = <SkeletonShape>[];
     var top = 0.0;
@@ -382,8 +403,10 @@ class _StyleGrid extends StatelessWidget implements GroupedSkeletonItem {
       inflate: const EdgeInsets.symmetric(horizontal: _columnGap / 2),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final width =
-              (constraints.maxWidth - _columnGap * (columns - 1)) / columns;
+          final width = _cardWidth(
+            constraints.maxWidth,
+            _columnsFor(context, constraints.maxWidth),
+          );
           // 窄手機一張卡不到 44 寬：左右各往間隔與卡片內距補一點，補到 44。
           final slop = EdgeInsets.symmetric(
             horizontal: math.min(
