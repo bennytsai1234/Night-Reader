@@ -160,6 +160,13 @@ void main() {
     );
   }
 
+  /// TalkBack 這類真的在用的讀屏開著或關掉。
+  void screenReader(WidgetTester tester, {required bool on}) {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        FakeAccessibilityFeatures(accessibleNavigation: on);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+  }
+
   /// 讓播放器讀完資料庫，再把骨架換場播完。
   Future<void> settle(WidgetTester tester) async {
     await waitForRealWork(
@@ -1095,6 +1102,7 @@ void main() {
       final book = _book();
       world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
       await tester.runAsync(() => world.seed(book));
+      screenReader(tester, on: true);
       await open(tester, book);
       await settle(tester);
       final bar = find.semantics.byFlag(SemanticsFlag.isSlider);
@@ -1152,6 +1160,10 @@ void main() {
       await tester.pump();
     }
 
+    // 自動點擊、隨選朗讀這類服務開著：系統要讀屏資料，但沒有人照它調進度。
+    final services = tester.ensureSemantics();
+    await tester.pump();
+
     // 一分鐘回報 120 次，時間文字只換 60 次。
     var rebuilt = 0;
     var last = tester.widget<Slider>(slider);
@@ -1168,23 +1180,20 @@ void main() {
     await playTo(174000);
     await playTo(174500);
     expect(shown(), 174000);
-    final reader = tester.ensureSemantics();
+    screenReader(tester, on: true);
     await tester.pump();
     expect(shown(), 174500);
     await playTo(174750);
     expect(shown(), 174750);
 
-    reader.dispose();
+    screenReader(tester, on: false);
     await tester.pump();
     await playTo(175000);
     await playTo(175500);
     expect(shown(), 175000);
 
-    // 關掉頁面之後再開關讀屏，不再叫到已經收掉的進度條。
+    services.dispose();
     await close(tester);
-    tester.ensureSemantics().dispose();
-    await tester.pump();
-    expect(tester.takeException(), isNull);
   }, semanticsEnabled: false);
 
   testWidgets('while the progress bar has keyboard focus, the arrow keys '

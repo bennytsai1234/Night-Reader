@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/features/source_login/remedy_or_retry.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
-import 'package:flutter/semantics.dart' show SemanticsBinding;
 import 'package:flutter/services.dart';
 import 'package:night_reader/core/utils/app_event_bus.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
@@ -1263,7 +1262,8 @@ class _ControlDock extends StatelessWidget {
 /// 回去，放開才跳過去（同漫畫的進度條）。
 ///
 /// 讀屏念的百分比、讀屏與鍵盤往前往後跳的起點都是滑桿手上的位置，所以開著
-/// 讀屏或進度條拿著鍵盤焦點時，每次回報都交給滑桿。
+/// TalkBack 這類讀屏、或進度條拿著鍵盤焦點時，每次回報都交給滑桿。自動點擊、
+/// 隨選朗讀也會讓系統要讀屏資料，但不照它調進度，照樣只在看得出差別時重建。
 class _ProgressBar extends StatefulWidget {
   const _ProgressBar({required this.player, required this.total});
 
@@ -1287,10 +1287,7 @@ class _ProgressBarState extends State<_ProgressBar> {
   (int, int)? _dragIn;
 
   final FocusNode _focus = FocusNode(debugLabel: '有聲書進度條');
-  late bool _operable = _operableNow;
-
-  bool get _operableNow =>
-      SemanticsBinding.instance.semanticsEnabled || _focus.hasFocus;
+  late bool _focused = _focus.hasFocus;
 
   AudiobookPlayer get player => widget.player;
 
@@ -1301,8 +1298,7 @@ class _ProgressBarState extends State<_ProgressBar> {
   void initState() {
     super.initState();
     player.addListener(_dropStaleDrag);
-    SemanticsBinding.instance.addSemanticsEnabledListener(_syncOperable);
-    _focus.addListener(_syncOperable);
+    _focus.addListener(_syncFocused);
   }
 
   @override
@@ -1318,13 +1314,12 @@ class _ProgressBarState extends State<_ProgressBar> {
   @override
   void dispose() {
     player.removeListener(_dropStaleDrag);
-    SemanticsBinding.instance.removeSemanticsEnabledListener(_syncOperable);
     _focus.dispose();
     super.dispose();
   }
 
-  void _syncOperable() {
-    if (_operable != _operableNow) setState(() => _operable = _operableNow);
+  void _syncFocused() {
+    if (_focused != _focus.hasFocus) setState(() => _focused = _focus.hasFocus);
   }
 
   /// 播放器一換集、重載就查，不等下一幀：同一幀裡重載完，總長又和原來一樣。
@@ -1353,7 +1348,7 @@ class _ProgressBarState extends State<_ProgressBar> {
       // 進度條約 330 點寬，一格不到一點。
       steps: 400,
       seconds: true,
-      everyReport: _operable,
+      everyReport: _focused || MediaQuery.accessibleNavigationOf(context),
       builder: (context, played) {
         final max = total?.inMilliseconds ?? 0;
         final scrubbing = _scrubbing;
