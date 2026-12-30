@@ -45,8 +45,12 @@ class CoverReveal {
   Completer<void>? _drained;
   bool _waiting = true;
 
-  /// 排隊等著建的塊。
-  final Queue<VoidCallback> _steps = Queue();
+  /// 排隊等著建的塊，照排進來的順序；還沒輪到就不再需要的（捲遠了被清單回收）
+  /// 直接拿掉，不佔一幀。
+  final LinkedHashMap<Object, VoidCallback> _steps = LinkedHashMap();
+
+  /// 已經登記在這一幀畫完時放行。
+  bool _granting = false;
 
   /// 排進來、還沒真的建好的塊數，包括已經放行、下一幀才建的。
   int _unbuilt = 0;
@@ -68,15 +72,16 @@ class CoverReveal {
     _drained = null;
   }
 
-  /// 排一塊內容等著建，輪到時呼叫 [build]（之後那一幀才真的建）；建好或
-  /// 不再需要時由那一塊呼叫 [_slotDone]。
-  void _queueBuild(VoidCallback build) {
+  /// 排 [slot] 這一塊等著建，輪到時呼叫 [build]（之後那一幀才真的建）；建好
+  /// 或不再需要時由它呼叫 [_slotDone]。
+  void _queueBuild(Object slot, VoidCallback build) {
     _unbuilt++;
-    _steps.add(build);
-    if (_steps.length == 1) _grantNext();
+    _steps[slot] = build;
+    _grantNext();
   }
 
-  void _slotDone() {
+  void _slotDone(Object slot) {
+    _steps.remove(slot);
     if (_unbuilt == 0) return;
     _unbuilt--;
     if (_unbuilt > 0) return;
@@ -87,9 +92,13 @@ class CoverReveal {
   /// 每一幀畫完放行一塊：一塊書卡在電腦的 debug 模式約 3ms，一幀一塊放得
   /// 下；整頁一起建要 40ms 以上（`test/frame_budget/`）。
   void _grantNext() {
+    if (_granting) return;
+    _granting = true;
     SchedulerBinding.instance.addPostFrameCallback((_) {
-      if (_steps.isEmpty) return;
-      _steps.removeFirst()();
+      _granting = false;
+      final slot = _steps.keys.firstOrNull;
+      if (slot == null) return;
+      _steps.remove(slot)!();
       if (_steps.isNotEmpty) _grantNext();
     });
     SchedulerBinding.instance.ensureVisualUpdate();
@@ -189,7 +198,7 @@ class _CoverRevealSlotState extends State<CoverRevealSlot> {
       return;
     }
     _queuedOn = reveal;
-    reveal._queueBuild(() {
+    reveal._queueBuild(this, () {
       if (mounted && identical(_queuedOn, reveal)) {
         setState(() => _granted = true);
       }
@@ -200,7 +209,7 @@ class _CoverRevealSlotState extends State<CoverRevealSlot> {
   void _release() {
     final reveal = _queuedOn;
     _queuedOn = null;
-    reveal?._slotDone();
+    reveal?._slotDone(this);
   }
 
   @override

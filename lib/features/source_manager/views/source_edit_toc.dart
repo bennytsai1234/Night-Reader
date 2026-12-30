@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 
+import '../widgets/rule_field_list.dart';
 import '../widgets/rule_text_field.dart';
 
 class SourceEditToc extends StatelessWidget {
@@ -10,7 +11,7 @@ class SourceEditToc extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GroupedListView(
+    return RuleFieldList(
       children: [
         GroupedSection(
           children: [

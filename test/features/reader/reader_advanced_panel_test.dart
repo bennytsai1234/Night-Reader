@@ -76,16 +76,23 @@ void main() {
     await tearDownApp(tester);
   });
 
-  testWidgets('打開第一格就看得到換源，不先畫骨架，滑入途中高度不變', (tester) async {
+  testWidgets('打開第一格就有換源，不先畫骨架，露出來的列都在，滑入途中高度不變', (tester) async {
     await openMenu(tester);
     await tester.tap(find.text('進階'));
     await tester.pump();
     Finder inSheet(Finder matching) =>
         find.descendant(of: sheet, matching: matching);
     expect(inSheet(find.text('換源')), findsOneWidget);
-    expect(inSheet(find.text('全域系統設定')), findsOneWidget);
     final first = tester.getSize(sheet);
+    final screen =
+        tester.view.physicalSize.height / tester.view.devicePixelRatio;
+    // 第一格整個面板還在畫面下緣之外，最後一列隨後才建；離露出來還有半個面板
+    // 高時就要在。
+    expect(tester.getRect(sheet).top, greaterThanOrEqualTo(screen));
     for (var i = 0; i < 40; i++) {
+      if (tester.getRect(sheet).top < screen - first.height / 2) {
+        expect(inSheet(find.text('全域系統設定')), findsOneWidget);
+      }
       expect(inSheet(find.byType(SkeletonShapes)), findsNothing);
       expect(tester.getSize(sheet), first, reason: '第 $i 格');
       await tester.pump(const Duration(milliseconds: 16));

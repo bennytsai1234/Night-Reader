@@ -191,6 +191,34 @@ void main() {
     expect(above.bottom, lessThanOrEqualTo(370));
   });
 
+  testWidgets('預覽只有字、沒有自己包底：照頁面的預設樣式，不是紅字黃底線', (tester) async {
+    final theme = buildAppTheme(AppStyle.paper, Brightness.light);
+    await pumpOpener(
+      tester,
+      (context) => showContextPreviewMenu<String>(
+        context: context,
+        sourceRect: const Rect.fromLTWH(40, 200, 100, 140),
+        preview: const Text('預覽的字'),
+        entries: const [GlassMenuItem(value: '刪除', label: '刪除')],
+      ),
+      label: '長按',
+      theme: theme,
+    );
+    await tester.tap(find.text('長按'));
+    await tester.pumpAndSettle();
+    final style = tester
+        .widget<RichText>(
+          find.descendant(
+            of: find.text('預覽的字'),
+            matching: find.byType(RichText),
+          ),
+        )
+        .text
+        .style!;
+    expect(style.color, theme.textTheme.bodyMedium!.color);
+    expect(style.decoration, isNot(TextDecoration.underline));
+  });
+
   testWidgets('the lifted preview shadow grows and shrinks with the lift', (
     tester,
   ) async {

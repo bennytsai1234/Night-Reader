@@ -1,0 +1,278 @@
+import 'package:drift/native.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:get_it/get_it.dart';
+import 'package:night_reader/core/database/app_database.dart';
+import 'package:night_reader/core/database/dao/book_dao.dart';
+import 'package:night_reader/core/database/dao/book_source_dao.dart';
+import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/core/source_check/check_source_service.dart';
+import 'package:night_reader/features/source_manager/source_manager_page.dart';
+import 'package:night_reader/features/source_manager/source_manager_provider.dart';
+import 'package:night_reader/features/source_manager/widgets/source_item_tile.dart';
+import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/lists/selection_circle.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../support/settle_io.dart';
+
+/// 書源管理換排序、篩選、搜尋與進出多選時，每一幀做多少事（ADR 0037）。
+void main() {
+  late AppDatabase db;
+
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    await GetIt.instance.reset();
+    GetIt.instance.registerSingleton<SharedPreferences>(
+      await SharedPreferences.getInstance(),
+    );
+    db = AppDatabase.forTesting(NativeDatabase.memory());
+    GetIt.instance.registerSingleton<BookSourceDao>(BookSourceDao(db));
+    GetIt.instance.registerLazySingleton<BookDao>(() => BookDao(db));
+    GetIt.instance.registerLazySingleton<CheckSourceService>(
+      CheckSourceService.new,
+    );
+  });
+
+  tearDown(() async {
+    await db.close();
+    await GetIt.instance.reset();
+  });
+
+  String name(int i) => '書源${i.toString().padLeft(2, '0')}';
+
+  Future<SourceManagerProvider> pumpPage(
+    WidgetTester tester, {
+    int count = 40,
+  }) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      for (var i = 0; i < count; i++) {
+        await GetIt.instance<BookSourceDao>().upsert(
+          BookSource(
+            bookSourceUrl: 'https://s$i.example',
+            bookSourceName: name(i),
+            searchUrl: '/s?q={{key}}',
+            customOrder: i,
+          ),
+        );
+      }
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.dark),
+        home: const SourceManagerPage(),
+      ),
+    );
+    await settleIo(tester);
+    await tester.pumpAndSettle();
+    return Provider.of<SourceManagerProvider>(
+      tester.element(find.text(name(0))),
+      listen: false,
+    );
+  }
+
+  /// 做 [change]，一幀一幀推到停下，傳回每一幀重建了幾列書源的內容。
+  Future<List<int>> rowsPerFrame(
+    WidgetTester tester,
+    VoidCallback change, {
+    void Function()? onFrame,
+  }) async {
+    final frames = <int>[];
+    var rows = 0;
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget is SourceRowContent) rows++;
+    };
+    try {
+      change();
+      do {
+        rows = 0;
+        await tester.pump(const Duration(milliseconds: 8));
+        frames.add(rows);
+        onFrame?.call();
+      } while (tester.binding.hasScheduledFrame && frames.length < 200);
+    } finally {
+      debugOnRebuildDirtyWidget = null;
+    }
+    return frames;
+  }
+
+  Finder onScreen(String text) => find.text(text).hitTestable();
+
+  testWidgets('換排序、篩選、搜尋時一幀最多建一列，建好前畫面留著原本的清單', (tester) async {
+    final provider = await pumpPage(tester);
+    Future<void> check(
+      VoidCallback change, {
+      required String before,
+      required String after,
+    }) async {
+      expect(onScreen(before), findsOneWidget);
+      final shown = <bool>[];
+      final rows = await rowsPerFrame(
+        tester,
+        change,
+        onFrame: () {
+          final old = onScreen(before).evaluate().isNotEmpty;
+          final now = onScreen(after).evaluate().isNotEmpty;
+          expect(old || now, isTrue, reason: '中間沒有空白的一幀');
+          shown.add(now);
+        },
+      );
+      expect(rows.reduce((a, b) => a > b ? a : b), lessThanOrEqualTo(1));
+      expect(rows.where((n) => n > 0), isNotEmpty);
+      expect(shown.last, isTrue);
+      // 換過去就不再換回來。
+      expect(shown.skipWhile((now) => !now), everyElement(isTrue));
+    }
+
+    await check(provider.toggleSortDesc, before: name(0), after: name(39));
+    await check(
+      () => provider.setSearchQuery('s1'),
+      before: name(39),
+      after: name(19),
+    );
+    expect(find.text(name(39)), findsNothing);
+    await check(
+      () => provider.setSearchQuery(''),
+      before: name(19),
+      after: name(39),
+    );
+  });
+
+  testWidgets('建到一半又改搜尋字，只換成最後要看的；捲到的位置照舊', (tester) async {
+    final provider = await pumpPage(tester);
+    await tester.drag(find.text(name(3)), const Offset(0, -500));
+    await tester.pumpAndSettle();
+    double offset() => tester
+        .state<ScrollableState>(
+          find
+              .ancestor(
+                of: find.byType(SourceItemTile).hitTestable().first,
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        )
+        .position
+        .pixels;
+    final scrolled = offset();
+    expect(scrolled, greaterThan(300));
+
+    provider.toggleSortDesc();
+    await tester.pumpAndSettle();
+    expect(offset(), scrolled);
+
+    provider.setSearchQuery('s1');
+    await tester.pump(const Duration(milliseconds: 8));
+    await tester.pump(const Duration(milliseconds: 8));
+    provider.setSearchQuery('s20');
+    await tester.pumpAndSettle();
+    expect(find.byType(SourceItemTile), findsOneWidget);
+    expect(onScreen(name(20)), findsOneWidget);
+
+    // 看法沒變時照舊馬上更新。
+    provider.setSearchQuery('');
+    await tester.pumpAndSettle();
+    expect(find.byType(SourceItemTile), findsWidgets);
+  });
+
+  testWidgets('進出多選時列裡的字不重建、不重排，只往右平移', (tester) async {
+    final provider = await pumpPage(tester);
+    final url = find.text('https://s3.example');
+    final rest = tester.getRect(url);
+    final sizes = <Size>{};
+    final lefts = <double>[];
+    void record() {
+      final rect = tester.getRect(url);
+      sizes.add(rect.size);
+      lefts.add(rect.left);
+    }
+
+    final enter = await rowsPerFrame(
+      tester,
+      () => provider.toggleSelect('https://s0.example'),
+      onFrame: record,
+    );
+    expect(enter, everyElement(0));
+    expect(sizes, {rest.size});
+    expect(lefts.last - rest.left, closeTo(SelectionCircle.size + 14, 0.5));
+    for (var i = 1; i < lefts.length; i++) {
+      expect((lefts[i] - lefts[i - 1]).abs(), lessThan(8));
+    }
+
+    lefts.clear();
+    final leave = await rowsPerFrame(
+      tester,
+      provider.clearSelection,
+      onFrame: record,
+    );
+    expect(leave, everyElement(0));
+    expect(sizes, {rest.size});
+    expect(tester.getRect(url), rest);
+
+    // 全選只換底色與勾選圈。
+    expect(await rowsPerFrame(tester, provider.selectAll), everyElement(0));
+    expect(
+      tester
+          .widgetList<SelectionCircle>(find.byType(SelectionCircle))
+          .map((circle) => circle.selected),
+      everyElement(isTrue),
+    );
+  });
+
+  testWidgets('清單停住後分幾格先拆好網址的主機，按域名分組時不必一次拆完', (tester) async {
+    final provider = await pumpPage(tester);
+    // 只在畫面靜止時做，要自己往前推。
+    final warmed = <int>{provider.warmedHosts};
+    for (var i = 0; i < 60; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      warmed.add(provider.warmedHosts);
+    }
+    expect(warmed.last, 40);
+    expect(warmed.length, greaterThan(2), reason: '不是一次拆完');
+  });
+
+  testWidgets('捲到深處換排序、搜尋：下一幀就是新的，位置照舊；變少時停在新的底', (tester) async {
+    final provider = await pumpPage(tester, count: 300);
+    ScrollPosition position() => tester
+        .state<ScrollableState>(
+          find
+              .ancestor(
+                of: find.byType(SourceItemTile).hitTestable().first,
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        )
+        .position;
+    position().jumpTo(10000);
+    await tester.pumpAndSettle();
+    List<String> shown() => [
+      for (final tile in tester.widgetList<SourceItemTile>(
+        find.byType(SourceItemTile).hitTestable(),
+      ))
+        tile.source.bookSourceName,
+    ];
+    final before = shown();
+
+    provider.toggleSortDesc();
+    await tester.pump();
+    final after = shown();
+    expect(after, isNot(before));
+    expect(position().pixels, 10000);
+    await tester.pumpAndSettle();
+    expect(shown(), after, reason: '之後不再換');
+
+    provider.setSearchQuery('書源29');
+    final offsets = <double>{};
+    for (var i = 0; i < 30; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      offsets.add(position().pixels);
+    }
+    expect(offsets, {position().maxScrollExtent});
+    expect(shown(), isNotEmpty);
+    expect(shown(), everyElement(startsWith('書源29')));
+  });
+}

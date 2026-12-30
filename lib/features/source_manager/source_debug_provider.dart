@@ -14,6 +14,7 @@ class SourceDebugProvider extends ChangeNotifier {
 
   final List<DebugLog> _logs = [];
   List<DebugLog> get logs => List<DebugLog>.unmodifiable(_logs);
+  bool get hasLogs => _logs.isNotEmpty;
 
   /// 複製出去的整份日誌：已知的登入值與 Cookie 遮掉，畫面上的照原樣。
   String get shareText => hideSecrets(_logs.join('\n'), _secrets);

@@ -1,9 +1,9 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
-import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/source_check/check_source_service.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
@@ -19,10 +19,44 @@ import 'package:night_reader/shared/layout/readable_width.dart';
 
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
+import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/loading_spinner.dart';
 
-/// 編輯模式左側勾選圈佔用的寬度（圈 22 + 間距）。
-const double _kCheckSlotWidth = 22 + AppGrouped.iconGap;
+/// 編輯模式左側勾選圈佔用的寬度（圈 + 間距），文字也往右平移這麼多。
+const double _kCheckSlotWidth = SelectionCircle.size + AppGrouped.iconGap;
+
+/// 列尾固定留的寬度：間距加上編輯模式的排序把手（比開關寬）。
+const double _kTrailingWidth = AppSpacing.md + AppGlass.buttonSize;
+
+/// 書源列的字能用的寬度，[width] 是整列的寬。平常與編輯模式都用同一個（取
+/// 兩者中窄的那個），進出編輯模式時字只平移、不重排，「…」不跳、標籤不換行
+/// （ADR 0037「書源管理進出多選」）；骨架也照它排。
+double sourceRowTextWidth(double width) => math.max(
+  0,
+  width - AppGrouped.rowPadding * 2 - _kCheckSlotWidth - _kTrailingWidth,
+);
+
+/// 書源清單在不在編輯（多選）模式。列裡只有會跟著變的幾塊讀它，進出編輯
+/// 模式時清單與列裡的字都不重建。沒有這一層（長按預覽）就是平常的樣子。
+class SourceEditingScope extends InheritedWidget {
+  const SourceEditingScope({
+    super.key,
+    required this.editing,
+    required super.child,
+  });
+
+  final bool editing;
+
+  static bool of(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<SourceEditingScope>()
+          ?.editing ??
+      false;
+
+  @override
+  bool updateShouldNotify(SourceEditingScope oldWidget) =>
+      editing != oldWidget.editing;
+}
 
 /// 書源列和載入骨架共用同一套功能標籤，數量及「停發」寬度不可猜。
 /// [enabledExplore] 不給時看書源自己；列上用窄的 Selector 傳它，只換標籤。
@@ -73,8 +107,6 @@ class SourceItemTile extends StatelessWidget {
   /// 這一列的書源；列裡的內容由 [content] 畫。
   final BookSource source;
 
-  /// 是否處於批次選取（編輯）模式。
-  final bool editing;
   final VoidCallback onTap;
 
   /// 長按：傳回列在螢幕上的範圍與預覽用的列外觀。
@@ -105,7 +137,6 @@ class SourceItemTile extends StatelessWidget {
   const SourceItemTile({
     super.key,
     required this.source,
-    required this.editing,
     required this.onTap,
     required this.onLongPress,
     required this.onEdit,
@@ -142,6 +173,7 @@ class SourceItemTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final chrome = AppChrome.of(context);
+    final editing = SourceEditingScope.of(context);
 
     final row = Builder(
       builder: (rowContext) {
@@ -250,9 +282,9 @@ class SourceItemTile extends StatelessWidget {
   }
 }
 
-/// 列尾：平常是啟用開關，編輯模式是排序把手；換模式時交叉淡換、列裡的字
-/// 跟著讓位（[TrailingSwap]）。頁面用窄的 [Selector] 只挑列尾要跟著變的
-/// 值建它，批次作業鎖住、開關的值變了只重建這一塊（ADR 0037 策略二）。
+/// 列尾：平常是啟用開關，編輯模式是排序把手；換模式時在固定的寬度裡交叉
+/// 淡換，列裡的字不必讓位。頁面用窄的 [Selector] 只挑列尾要跟著變的值建它，
+/// 批次作業鎖住、開關的值變了只重建這一塊（ADR 0037 策略二）。
 class SourceRowTrailing extends StatelessWidget {
   const SourceRowTrailing({super.key, required this.editing, this.child});
 
@@ -261,16 +293,208 @@ class SourceRowTrailing extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return TrailingSwap(
+    // 整個固定寬度都在裡面，開關左右補到 44 的點擊範圍才收得到。
+    final shown = SizedBox(
+      key: ValueKey(editing),
+      width: _kTrailingWidth,
       child: child == null
-          ? const SizedBox.shrink()
-          : Padding(
-              key: ValueKey(editing),
-              padding: const EdgeInsets.only(left: AppSpacing.md),
+          ? null
+          : Align(
+              alignment: Alignment.centerRight,
+              heightFactor: 1,
               child: child,
             ),
     );
+    // 開關、把手比一列矮：上下補到 44 的點擊範圍。
+    return HitSlop.toMinSize(
+      const Size(0, AppGlass.buttonSize),
+      child: MediaQuery.disableAnimationsOf(context)
+          ? shown
+          : AnimatedSwitcher(
+              duration: AppMotion.fade,
+              switchInCurve: AppMotion.fadeCurve,
+              switchOutCurve: AppMotion.fadeCurve,
+              layoutBuilder: _layout,
+              child: shown,
+            ),
+    );
   }
+
+  /// 大小只取新的那個；淡出中的靠右疊在上面，不撐大版面。
+  static Widget _layout(Widget? current, List<Widget> previous) => Stack(
+    alignment: Alignment.centerRight,
+    clipBehavior: Clip.none,
+    children: [
+      for (final child in previous) Positioned(right: 0, child: child),
+      ?current,
+    ],
+  );
+}
+
+/// 一列進出編輯模式的位移：0 是平常，1 是勾選圈滑進來、字讓到右邊。每一列
+/// 自己播，播的時候只動繪製的位置。
+class _EditMotion extends StatefulWidget {
+  const _EditMotion({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_EditMotion> createState() => _EditMotionState();
+}
+
+class _EditMotionState extends State<_EditMotion>
+    with SingleTickerProviderStateMixin {
+  AnimationController? _controller;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final to = SourceEditingScope.of(context) ? 1.0 : 0.0;
+    final controller = _controller;
+    if (controller == null) {
+      // 彈簧會越過終點，值不能夾在 0 與 1 之間。
+      _controller = AnimationController.unbounded(vsync: this, value: to);
+    } else if (_to != to) {
+      if (MediaQuery.disableAnimationsOf(context)) {
+        controller.value = to;
+      } else {
+        controller.animateTo(
+          to,
+          duration: AppMotion.spring,
+          curve: AppMotion.springCurve,
+        );
+      }
+    }
+    _to = to;
+  }
+
+  double _to = 0;
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      _EditMotionScope(position: _controller!, child: widget.child);
+}
+
+class _EditMotionScope extends InheritedWidget {
+  const _EditMotionScope({required this.position, required super.child});
+
+  final Animation<double> position;
+
+  @override
+  bool updateShouldNotify(_EditMotionScope oldWidget) =>
+      position != oldWidget.position;
+}
+
+/// 跟著 [_EditMotion] 左右平移：平常在 [from]，編輯模式在 [to]。
+class _EditShift extends SingleChildRenderObjectWidget {
+  const _EditShift({this.from = 0, this.to = 0, required super.child});
+
+  final double from;
+  final double to;
+
+  static Animation<double> _positionOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_EditMotionScope>()!.position;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderEditShift(
+    from,
+    to,
+    _positionOf(context),
+    MediaQuery.devicePixelRatioOf(context),
+  );
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderEditShift renderObject) {
+    renderObject
+      ..position = _positionOf(context)
+      ..devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
+  }
+}
+
+/// 位移直接聽動畫，每一幀只重畫：不重建、不重排。讀屏的框等停下來才更新，
+/// 不必每一幀重算畫面上每一列的位置（手機速度下一幀要多花 7 到 11 毫秒）。
+class _RenderEditShift extends RenderProxyBox {
+  _RenderEditShift(this.from, this.to, this._position, this._devicePixelRatio);
+
+  final double from;
+  final double to;
+
+  Animation<double> _position;
+  set position(Animation<double> value) {
+    if (value == _position) return;
+    if (attached) _unlisten();
+    _position = value;
+    if (attached) _listen();
+    markNeedsPaint();
+  }
+
+  double _devicePixelRatio;
+  set devicePixelRatio(double value) {
+    if (value == _devicePixelRatio) return;
+    _devicePixelRatio = value;
+    markNeedsPaint();
+  }
+
+  void _listen() => _position
+    ..addListener(markNeedsPaint)
+    ..addStatusListener(_onStatus);
+
+  void _unlisten() => _position
+    ..removeListener(markNeedsPaint)
+    ..removeStatusListener(_onStatus);
+
+  void _onStatus(AnimationStatus status) {
+    if (!status.isAnimating) markNeedsSemanticsUpdate();
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _listen();
+  }
+
+  @override
+  void detach() {
+    _unlisten();
+    super.detach();
+  }
+
+  /// 對齊到整數個實體像素：字落在像素裡的位置和靜止時一樣，繪製不必補建。
+  Offset get _shift {
+    final raw = from + (to - from) * _position.value;
+    return Offset(
+      (raw * _devicePixelRatio).roundToDouble() / _devicePixelRatio,
+      0,
+    );
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) =>
+      super.paint(context, offset + _shift);
+
+  /// 位移後的位置可能在自己的範圍外，點擊直接交給子層。
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) =>
+      hitTestChildren(result, position: position);
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      result.addWithPaintOffset(
+        offset: _shift,
+        position: position,
+        hitTest: (result, position) =>
+            super.hitTestChildren(result, position: position),
+      );
+
+  @override
+  void applyPaintTransform(RenderBox child, Matrix4 transform) =>
+      transform.translateByDouble(_shift.dx, 0, 0, 1);
 }
 
 /// 列尾的啟用開關。名字給讀屏念，值與能不能按由呼叫端決定。
@@ -296,6 +520,11 @@ class SourceEnabledSwitch extends StatelessWidget {
   }
 }
 
+/// 選起來沒有變了只重建給 [builder] 的那一小塊（[SourceRowContent.selection]）。
+typedef SourceSelectionBuilder = Widget Function(
+  Widget Function(bool selected) builder,
+);
+
 /// 列裡的內容：勾選圈、名稱、網址、標籤、校驗進度與列尾。頁面照這一列
 /// 會變的欄位建它，開關的值與批次作業的鎖不列在裡面（ADR 0037 策略二）。
 class SourceRowContent extends StatelessWidget {
@@ -303,8 +532,7 @@ class SourceRowContent extends StatelessWidget {
     super.key,
     required this.source,
     required this.checkService,
-    required this.isSelected,
-    required this.editing,
+    this.selection = _unselected,
     required this.showSeparator,
     required this.exploreDot,
     required this.tags,
@@ -313,9 +541,14 @@ class SourceRowContent extends StatelessWidget {
 
   final BookSource source;
   final CheckSourceService checkService;
-  final bool isSelected;
-  final bool editing;
+
+  /// 選起來沒有只換底色與勾選圈：頁面給聽這一筆的窄 Selector，照它的值叫
+  /// 裡面的 builder；全選時列裡的字不重建。長按預覽不給，一律沒選。
+  final SourceSelectionBuilder selection;
   final bool showSeparator;
+
+  static Widget _unselected(Widget Function(bool selected) builder) =>
+      builder(false);
 
   /// 名稱後面表示「發現」有沒有啟用的圓點；沒有發現規則時是空的。
   final Widget exploreDot;
@@ -328,7 +561,6 @@ class SourceRowContent extends StatelessWidget {
   Widget build(BuildContext context) {
     final chrome = AppChrome.of(context);
     final scheme = Theme.of(context).colorScheme;
-    final textStart = AppGrouped.rowPadding + (editing ? _kCheckSlotWidth : 0);
 
     final content = Padding(
       padding: const EdgeInsets.symmetric(
@@ -338,84 +570,75 @@ class SourceRowContent extends StatelessWidget {
       child: TrailingSwap.rowEnd(
         child: Row(
           children: [
-            // 編輯模式的勾選圈從左側滑入。
-            // 彈簧收回時會越過寬度 0；AnimatedSize 在排版時照約束定出尺寸，
-            // 越過的部分自然停在 0，展開那側的回彈照舊。AnimatedSize 只在
-            // 自己比子元件小時裁切，收合時子元件寬 0、勾選圈從 OverflowBox
-            // 溢出，所以裁切由外層 ClipRect 照槽目前的寬度負責。
-            ClipRect(
-              child: AnimatedSize(
-                duration: AppMotion.spring,
-                curve: AppMotion.springCurve,
-                alignment: Alignment.centerLeft,
-                child: SizedBox(
-                  width: editing ? _kCheckSlotWidth : 0,
-                  child: OverflowBox(
-                    // 列表列的高度不設上限，預設的 max 會把高度撐成無限大。
-                    fit: OverflowBoxFit.deferToChild,
-                    alignment: Alignment.centerLeft,
-                    minWidth: _kCheckSlotWidth,
-                    maxWidth: _kCheckSlotWidth,
-                    child: SelectionCircle(selected: isSelected),
-                  ),
-                ),
-              ),
-            ),
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
+              child: _EditShift(
+                to: _kCheckSlotWidth,
+                child: Padding(
+                  // 編輯模式時字往右平移的那一段（[sourceRowTextWidth]）。
+                  padding: const EdgeInsets.only(right: _kCheckSlotWidth),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Flexible(
-                        child: DragOverflowText(
-                          child: UiText(
-                            source.bookSourceName,
-                            translate: false,
-                            style: AppTextStyles.bodyBase.copyWith(
-                              height: 1.3,
-                              fontWeight: FontWeight.w500,
-                              color: scheme.onSurface,
+                      Row(
+                        children: [
+                          Flexible(
+                            child: DragOverflowText(
+                              child: UiText(
+                                source.bookSourceName,
+                                translate: false,
+                                style: AppTextStyles.bodyBase.copyWith(
+                                  height: 1.3,
+                                  fontWeight: FontWeight.w500,
+                                  color: scheme.onSurface,
+                                ),
+                                maxLines: 1,
+                              ),
                             ),
-                            maxLines: 1,
                           ),
+                          if (sourceGroupLabel(source) case final group?)
+                            Padding(
+                              padding: const EdgeInsets.only(
+                                left: AppSpacing.sm,
+                              ),
+                              child: _GroupCapsule(group),
+                            ),
+                          exploreDot,
+                          if (source.runtimeHealth.category !=
+                              SourceHealthCategory.healthy)
+                            Padding(
+                              padding: const EdgeInsets.only(
+                                left: AppSpacing.sm,
+                              ),
+                              child: _buildStatusTag(
+                                context,
+                                source.runtimeHealth,
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      DragOverflowText(
+                        child: UiText(
+                          source.bookSourceUrl,
+                          translate: false,
+                          style: AppTextStyles.bodySm.copyWith(
+                            height: 1.3,
+                            color: chrome.sectionText,
+                          ),
+                          maxLines: 1,
                         ),
                       ),
-                      if (sourceGroupLabel(source) case final group?)
-                        Padding(
-                          padding: const EdgeInsets.only(left: AppSpacing.sm),
-                          child: _GroupCapsule(group),
-                        ),
-                      exploreDot,
-                      if (source.runtimeHealth.category !=
-                          SourceHealthCategory.healthy)
-                        Padding(
-                          padding: const EdgeInsets.only(left: AppSpacing.sm),
-                          child: _buildStatusTag(context, source.runtimeHealth),
-                        ),
+                      const SizedBox(height: AppSpacing.xs),
+                      tags,
+                      _SourceCheckLine(
+                        checkService: checkService,
+                        sourceUrl: source.bookSourceUrl,
+                        errorLine: _errorLine,
+                      ),
                     ],
                   ),
-                  const SizedBox(height: 2),
-                  DragOverflowText(
-                    child: UiText(
-                      source.bookSourceUrl,
-                      translate: false,
-                      style: AppTextStyles.bodySm.copyWith(
-                        height: 1.3,
-                        color: chrome.sectionText,
-                      ),
-                      maxLines: 1,
-                    ),
-                  ),
-                  const SizedBox(height: AppSpacing.xs),
-                  tags,
-                  _SourceCheckLine(
-                    checkService: checkService,
-                    sourceUrl: source.bookSourceUrl,
-                    errorLine: _errorLine,
-                  ),
-                ],
+                ),
               ),
             ),
             trailing,
@@ -424,26 +647,41 @@ class SourceRowContent extends StatelessWidget {
       ),
     );
 
-    return Semantics(
-      selected: editing ? isSelected : null,
+    final row = Stack(
+      children: [
+        content,
+        // 勾選圈從卡片左緣外滑進來，平常整個在卡片外、由卡片的裁切擋住。
+        Positioned(
+          left: 0,
+          top: 0,
+          bottom: 0,
+          child: _EditShift(
+            from: -SelectionCircle.size,
+            to: AppGrouped.rowPadding,
+            child: selection((selected) => SelectionCircle(selected: selected)),
+          ),
+        ),
+      ],
+    );
+
+    return _EditMotion(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          ColoredBox(
-            color: isSelected && editing
-                ? scheme.primary.withValues(alpha: 0.06)
-                : Colors.transparent,
-            child: content,
+          selection(
+            (selected) => _SelectedTint(selected: selected, child: row),
           ),
+          // 分隔線整條平移，右邊多出來的由卡片的裁切擋住。
           if (showSeparator)
-            AnimatedPadding(
-              duration: AppMotion.spring,
-              curve: AppMotion.springCurve,
-              padding: EdgeInsetsDirectional.only(start: textStart),
-              child: Container(
-                height: AppGlass.hairline,
-                color: chrome.separator,
+            _EditShift(
+              to: _kCheckSlotWidth,
+              child: Padding(
+                padding: const EdgeInsets.only(left: AppGrouped.rowPadding),
+                child: Container(
+                  height: AppGlass.hairline,
+                  color: chrome.separator,
+                ),
               ),
             ),
         ],
@@ -478,6 +716,28 @@ class SourceRowContent extends StatelessWidget {
   }
 
   String? get _errorLine => sourceErrorLine(source);
+}
+
+/// 編輯模式選起來的列：底色染一點主色，讀屏念「已選取」。
+class _SelectedTint extends StatelessWidget {
+  const _SelectedTint({required this.selected, required this.child});
+
+  final bool selected;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final editing = SourceEditingScope.of(context);
+    return Semantics(
+      selected: editing ? selected : null,
+      child: ColoredBox(
+        color: selected && editing
+            ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.06)
+            : Colors.transparent,
+        child: child,
+      ),
+    );
+  }
 }
 
 /// 名稱後面表示「發現」有沒有啟用的圓點；沒有發現規則時頁面給空的。

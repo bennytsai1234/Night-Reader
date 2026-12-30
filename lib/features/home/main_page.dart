@@ -33,6 +33,7 @@ import 'package:night_reader/shared/navigation/open_book_routes.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/theme/theme_when_shown.dart';
 import 'package:night_reader/shared/widgets/glass/floating_tab_bar.dart';
 import 'package:night_reader/shared/widgets/glass/lens_motion.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
@@ -170,7 +171,6 @@ class _SwitchLayer extends StatelessWidget {
   const _SwitchLayer({
     required this.scene,
     required this.boundaryKey,
-    required this.transition,
     required this.animation,
     required this.follow,
     required this.incomingBackground,
@@ -181,7 +181,6 @@ class _SwitchLayer extends StatelessWidget {
   /// 從這裡拍下換到一半的樣子。
   final GlobalKey boundaryKey;
   final _SwitchScene scene;
-  final AppPageTransition transition;
   final Animation<double> animation;
   final bool follow;
   final Color incomingBackground;
@@ -200,7 +199,7 @@ class _SwitchLayer extends StatelessWidget {
           key: boundaryKey,
           child: AppTransitionSwitch(
             trip: scene.trip,
-            transition: transition,
+            transition: AppPageTransition.current.value,
             animation: animation,
             forward: scene.forward,
             outgoing: outgoing == null
@@ -442,6 +441,9 @@ class _MainPageState extends State<MainPage>
             if (scroll != null) {
               page = PrimaryScrollController(controller: scroll, child: page);
             }
+            // 換配色時沒露出來的分頁晚一點換；整個主頁被蓋住時，各分頁分開
+            // 幾幀補換。
+            page = ThemeWhenShown(child: page);
             if (_destinations[index].prebuild != null) {
               page = _TicksWhenShown(
                 controller: _pageController,
@@ -480,7 +482,6 @@ class _MainPageState extends State<MainPage>
               builder: (context, selected, child) => _SwitchLayer(
                 scene: _scene,
                 boundaryKey: _switchKey,
-                transition: AppPageTransition.of(context),
                 animation: _switch,
                 follow: _follow != _Follow.none,
                 incomingBackground: _destinations[selected].backgroundOf(
@@ -729,7 +730,7 @@ class _MainPageState extends State<MainPage>
     final index = _currentIndex;
     final firstVisit = !_visited.contains(index);
     _switch
-      ..duration = AppPageTransition.of(context).duration
+      ..duration = AppPageTransition.current.value.duration
       ..value = 0;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _scene.trip != trip || _scene.outgoing == null) return;

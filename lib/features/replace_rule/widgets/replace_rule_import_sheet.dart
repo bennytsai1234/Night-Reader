@@ -6,6 +6,7 @@ import 'package:night_reader/features/replace_rule/replace_rule_exchange.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/lists/paced_rows.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
@@ -64,28 +65,38 @@ Future<List<ReplaceRule>?> showReplaceRuleImportSheet(
                 : () => Navigator.pop(sheetContext, chosen()),
           ),
           // 規則檔可能有幾百條，只建畫面附近的列。
-          scrollableContent: ListView.builder(
-            shrinkWrap: true,
-            padding: const EdgeInsets.only(bottom: AppGrouped.sectionGap),
-            itemCount: rowCount,
-            itemBuilder: (context, i) => GroupedSliceItem(
-              index: i,
-              count: rowCount,
-              child: i == items.length
-                  ? GroupedRow(
-                      title: '格式不對的 ${preview.invalidCount} 個，不匯入',
-                      showChevron: false,
-                      maxTitleLines: 2,
-                    )
-                  : GroupedCheckRow(
-                      // 名稱與分組是規則的資料，照原文（ADR 0066）。
-                      translate: false,
-                      exclusive: false,
-                      title: _titleOf(items[i].rule),
-                      subtitle: context.ui(items[i].state.label),
-                      selected: selected[i],
-                      onTap: () => setState(() => selected[i] = !selected[i]),
-                    ),
+          scrollableContent: PacedRows(
+            unseen: AppBottomSheet.isOpening,
+            builder: (context, pace) => LayoutBuilder(
+              builder: (context, constraints) => ListView.builder(
+                shrinkWrap: true,
+                padding: const EdgeInsets.only(bottom: AppGrouped.sectionGap),
+                itemCount: rowCount,
+                itemBuilder: (context, i) => GroupedSliceItem(
+                  index: i,
+                  count: rowCount,
+                  child: pace.row(
+                    context,
+                    i == items.length
+                        ? GroupedRow(
+                            title: '格式不對的 ${preview.invalidCount} 個，不匯入',
+                            showChevron: false,
+                            maxTitleLines: 2,
+                          )
+                        : GroupedCheckRow(
+                            // 名稱與分組是規則的資料，照原文（ADR 0066）。
+                            translate: false,
+                            exclusive: false,
+                            title: _titleOf(items[i].rule),
+                            subtitle: context.ui(items[i].state.label),
+                            selected: selected[i],
+                            onTap: () =>
+                                setState(() => selected[i] = !selected[i]),
+                          ),
+                    constraints.maxWidth - AppGrouped.margin * 2,
+                  ),
+                ),
+              ),
             ),
           ),
           children: const [],
