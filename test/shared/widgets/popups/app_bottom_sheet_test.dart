@@ -4,9 +4,11 @@ import 'package:night_reader/features/reader/features/menu/reader_bottom_menu.da
 import 'package:night_reader/features/reader/features/menu/reader_menu_controller.dart';
 import 'package:night_reader/features/reader/features/menu/reader_top_menu.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 
 import '../../../support/opener.dart';
 
@@ -51,6 +53,55 @@ void main() {
       tester.getRect(find.byKey(const ValueKey(11))).bottom,
       lessThanOrEqualTo(800 - 320),
     );
+  });
+
+  testWidgets('字放到最大時，面板標題縮到放得下、不被切掉；平常大小不變', (tester) async {
+    tester.view
+      ..physicalSize = const Size(320, 568)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    for (final title in const ['定時', '名稱很長、一行放不下的面板標題']) {
+      for (final scale in const [1.0, 2.0, 2.4, 3.0]) {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        final reason = '「$title」字級 $scale';
+        await tester.pumpWidget(const SizedBox());
+        await pumpOpener(
+          tester,
+          (context) => AppBottomSheet.show<void>(
+            context: context,
+            title: title,
+            children: const [SizedBox(height: 40)],
+          ),
+          label: '開啟',
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        );
+        await tester.tap(find.text('開啟'));
+        await tester.pumpAndSettle();
+        final toolbar = tester.getRect(find.byType(NavigationToolbar));
+        final text = find.descendant(
+          of: find.byType(SheetHeader),
+          matching: find.byType(DragOverflowText),
+        );
+        final line = AppTextStyles.titleSm.fontSize! * scale * 1.3;
+        // 文字自己的高度沒有被壓扁，畫出來的整個在頁首裡。
+        expect(
+          tester.renderObject<RenderBox>(text).size.height,
+          greaterThanOrEqualTo(line.floorToDouble()),
+          reason: '$reason被切掉',
+        );
+        final shown = tester.getRect(text);
+        expect(shown.top, greaterThanOrEqualTo(toolbar.top), reason: reason);
+        expect(shown.bottom, lessThanOrEqualTo(toolbar.bottom), reason: reason);
+        if (scale <= 2.4) {
+          expect(
+            shown.height,
+            closeTo(tester.renderObject<RenderBox>(text).size.height, 0.01),
+            reason: '$reason不該縮小',
+          );
+        }
+      }
+    }
   });
 
   testWidgets('a long source name does not squeeze out the chapter title', (

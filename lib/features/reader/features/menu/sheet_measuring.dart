@@ -7,6 +7,7 @@ import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
+import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
 /// 面板的骨架要量過每一段字才知道多高，全部擠在哪一格，那一格都太重。這裡
 /// 由上往下一列一列量，每一格量到上限就停；量過的字 [GroupedItemShape] 記著，
@@ -166,10 +167,14 @@ class _SheetMeasuringState extends State<SheetMeasuring> {
                 AppGrouped.sectionGap,
                 (height, shape) => height + shape.height,
               ),
-              child: GroupedListSkeleton(
-                shapes: shapes,
-                top: 0,
-                cardFill: chrome.groupedSurface,
+              // 和量完換上的內容的骨架同一口氣（[SharedSkeletonBreath]），
+              // 換手時明暗不跳。
+              child: Skeleton(
+                child: GroupedListSkeleton(
+                  shapes: shapes,
+                  top: 0,
+                  cardFill: chrome.groupedSurface,
+                ),
               ),
             ),
           ),

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/reader/features/menu/sheet_measuring.dart';
@@ -107,7 +109,8 @@ void removeAnimations(WidgetTester tester) {
 
 /// 剛點下去打開閱讀器面板 [label]，還沒畫下一格時呼叫。露出來的第一格滑入就
 /// 播完了（系統開「移除動畫」、或 [gap] 毫秒比滑入還久）時，那一格照樣只畫
-/// 骨架、一列都還沒建，內容之後在骨架底下建好才換上；不能一格建完整個面板。
+/// 骨架、一列都還沒建，內容之後在骨架底下一格一格建好才換上；不能一格建完
+/// 整個面板。
 Future<void> expectSkeletonAfterSlide(
   WidgetTester tester,
   String label, {
@@ -131,7 +134,33 @@ Future<void> expectSkeletonAfterSlide(
   }
   expect(built(), isTrue, reason: '$reason，一直沒有內容');
   expect(skeleton, findsOneWidget, reason: '$reason，內容不是在骨架底下建的');
-  await waitForSheetContent(tester);
+  final rows = find.descendant(
+    of: find.byType(BottomSheet),
+    matching: find.byWidgetPredicate(
+      (widget) =>
+          widget is GroupedRow ||
+          widget is GroupedContent ||
+          widget is GroupedCheckRow ||
+          widget is GroupedSwitchRow ||
+          widget is GroupedTextFieldRow,
+      skipOffstage: false,
+    ),
+    skipOffstage: false,
+  );
+  final counts = [0, rows.evaluate().length];
+  for (var i = 0; i < 100 && skeleton.evaluate().isNotEmpty; i++) {
+    await tester.pump(const Duration(milliseconds: 16));
+    counts.add(rows.evaluate().length);
+  }
+  expect(skeleton, findsNothing, reason: '$reason，骨架一直沒換完');
+  final most = [
+    for (var i = 1; i < counts.length; i++) counts[i] - counts[i - 1],
+  ].reduce(math.max);
+  expect(
+    most,
+    lessThan(counts.last / 2),
+    reason: '$reason，列沒有分格建：各格建好的列數 $counts',
+  );
 }
 
 /// 等打開的面板換完骨架：格與格隔得久時，滑到位後內容還在骨架底下一列列建。
