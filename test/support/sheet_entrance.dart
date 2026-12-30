@@ -77,6 +77,9 @@ Future<({double height, int measuring})> expectCoveredEntrance(
     }
   }
   expect(heights, hasLength(1), reason: '$label 每格 $gap 毫秒時高度變了');
+  if (partial.isNotEmpty) {
+    expect(whole, isNotNull, reason: '$label 每格 $gap 毫秒，滑到位了字還沒量完');
+  }
   // 面板停在小數的位置上時，減回來會差一點點。
   bool near(Rect a, Rect b) =>
       (a.topLeft - b.topLeft).distance < 0.5 &&
