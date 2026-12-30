@@ -320,6 +320,48 @@ void main() {
     });
   }
 
+  for (final (name, change) in [
+    (
+      '轉向',
+      (WidgetTester tester) => tester.view.physicalSize = const Size(872, 392),
+    ),
+    (
+      '放大字級',
+      (WidgetTester tester) =>
+          tester.platformDispatcher.textScaleFactorTestValue = 1.6,
+    ),
+  ]) {
+    for (final toGrid in [false, true]) {
+      testWidgets('換成${toGrid ? '網格' : '列表'}途中$name：淡出、淡入的書卡都放得下', (
+        tester,
+      ) async {
+        tester.view
+          ..physicalSize = const Size(392, 872)
+          ..devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearAllTestValues);
+        reshelve(manyBooks());
+        provider.setGridView(!toGrid);
+        await pumpShelf(tester);
+
+        provider.setGridView(toGrid);
+        await tester.pump();
+        await tester.pump(AppMotion.stillGap + AppMotion.fade ~/ 3);
+        expect(find.byType(GridView), findsOneWidget);
+        expect(find.byType(ListView), findsOneWidget);
+        change(tester);
+        // 放不下時排版會報錯，測試跟著失敗。
+        for (var i = 0; i < 4; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(tester.takeException(), isNull, reason: '第 $i 格');
+        }
+        expect(find.byType(GridView), findsOneWidget);
+        expect(find.byType(ListView), findsOneWidget);
+        await tester.pumpAndSettle();
+      });
+    }
+  }
+
   for (final grid in [true, false]) {
     /// 做 [action]，新的排法一出現後，[moving] 隔幾幀才開始移到新位置。
     Future<int> framesUntilMoving(

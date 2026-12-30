@@ -948,7 +948,17 @@ class _BookshelfPageState extends State<BookshelfPage>
             child: CoverRevealSlot(
               placeholder: const SizedBox.expand(),
               child: grid
-                  ? _buildGridView(provider, books, insets.top, bottom)
+                  // 自己一層：淡出中的那一份不跟著整頁重建，途中轉向或放大
+                  // 字級時由它自己重算格高，書卡才放得下。
+                  ? Builder(
+                      builder: (context) => _buildGridView(
+                        context,
+                        provider,
+                        books,
+                        insets.top,
+                        bottom,
+                      ),
+                    )
                   : _buildListView(provider, books, insets.top, bottom),
             ),
           ),
@@ -1499,6 +1509,7 @@ class _BookshelfPageState extends State<BookshelfPage>
   );
 
   Widget _buildGridView(
+    BuildContext context,
     BookshelfProvider provider,
     List<Book> books,
     double topInset,
