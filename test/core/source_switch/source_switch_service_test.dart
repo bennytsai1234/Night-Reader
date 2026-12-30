@@ -272,14 +272,20 @@ class _EnabledBookSourceDao extends Fake implements BookSourceDao {
   final List<BookSource> sources;
 
   @override
-  Future<List<BookSource>> getEnabled() async {
+  Future<List<BookSource>> readEnabled({
+    required bool Function(BookSource source) wanted,
+    bool Function()? stopped,
+  }) async {
     // 和正式書源管理一樣，同一順位保留加入的先後。
     final ordered = sources.indexed.toList()
       ..sort((a, b) {
         final byOrder = a.$2.customOrder.compareTo(b.$2.customOrder);
         return byOrder == 0 ? a.$1.compareTo(b.$1) : byOrder;
       });
-    return [for (final (_, source) in ordered) source];
+    return [
+      for (final (_, source) in ordered)
+        if (source.enabled && wanted(source)) source,
+    ];
   }
 
   @override
