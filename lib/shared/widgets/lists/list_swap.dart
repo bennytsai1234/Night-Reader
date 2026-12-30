@@ -183,8 +183,13 @@ class _LayerPosition extends ScrollPositionWithSingleContext
 
   @override
   void jumpTo(double value) {
-    // 已經在那裡就不會重新排版，不能留著等下一次。
-    jumped = value != pixels;
+    // 落在最上面，或超過一個畫面遠，才和原本的畫面不相連；讀屏把鄰列移進畫面、
+    // 拖到邊緣自動捲這種只挪一點的照平常捲，看到的列不換掉。已經在那裡就不會
+    // 重新排版，不能留著等下一次。
+    jumped =
+        value != pixels &&
+        (value <= minScrollExtent ||
+            (value - pixels).abs() > viewportDimension);
     super.jumpTo(value);
   }
 
@@ -327,6 +332,8 @@ class _ListSwapState extends State<ListSwap> {
     final (view, order) = latest.view;
     if (view == widget.view &&
         (order == widget.order || _next == null && _offset > 0)) {
+      // 沒換看法，資料自己變短（整理、刪除、同步進來的）也一樣不能留白。
+      if (identical(latest, _shown)) _stopAtEnd();
       _build(latest..view = _view);
     } else {
       _prepare();
@@ -352,11 +359,16 @@ class _ListSwapState extends State<ListSwap> {
   void _update() {
     _retire(_next);
     _next = null;
+    _stopAtEnd();
+    _build(_shown..view = _view);
+  }
+
+  /// 接著要直接更新畫面上這一份：變短了就停在新的底。
+  void _stopAtEnd() {
     final controller = _shown.controller;
     if (controller.hasClients) {
       (controller.position as _LayerPosition).stopAtEnd();
     }
-    _build(_shown..view = _view);
   }
 
   /// 在底下排好現在的看法，排好就換上。

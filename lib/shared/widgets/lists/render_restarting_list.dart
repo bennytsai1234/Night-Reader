@@ -314,8 +314,10 @@ abstract class RenderRestartingList extends RenderSliverList {
       final data = _data(row);
       if (data.layoutOffset case final offset?) data.layoutOffset = offset - at;
     }
-    // 跳過來的停在指定的位置，只挪列。
-    if (jumped) return false;
+    // 跳過來的停在指定的位置，只挪列。已經在最上面的不能再往回捲：位置沒變就不會
+    // 重排，照樣要求的話每一趟都是同一個要求，最後整個清單空白。
+    final atTop = constraints.scrollOffset < precisionErrorTolerance;
+    if (jumped || atTop && at > 0) return false;
     _lastOffset = constraints.scrollOffset - at;
     geometry = SliverGeometry(scrollOffsetCorrection: -at);
     return true;
