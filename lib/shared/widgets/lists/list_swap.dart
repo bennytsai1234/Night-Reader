@@ -11,6 +11,10 @@ import 'package:night_reader/shared/widgets/skeleton/painted_when.dart';
 /// 每一列自己包 [CoverRevealSlot]；清單進場時已經另外排隊的，包 [ListSwapSlot]。
 /// [view] 沒變（開關一筆、刪除、拖動排序）時照舊直接更新畫面上這一份。
 /// 新的那份還沒建好又換了看法，建到一半的作廢，只建最後要看的。
+///
+/// 只有停在頂端時這樣換。捲下去之後直接更新畫面上這一份：底下那份要從第一列
+/// 一路排到捲到的地方，捲得越深換得越慢；結果變少時位置也要在同一幀停到新的
+/// 底，不往回滑一段。
 class ListSwap extends StatefulWidget {
   const ListSwap({
     super.key,
@@ -30,7 +34,7 @@ class ListSwap extends StatefulWidget {
   /// 底下排好的那一份換上了。
   final VoidCallback? onSwapped;
 
-  /// 照現在的清單建。捲動用給的 controller：新的那份從畫面上捲到的位置開始。
+  /// 照現在的清單建，捲動用給的 controller。
   final Widget Function(BuildContext context, ScrollController controller)
   builder;
 
@@ -40,12 +44,11 @@ class ListSwap extends StatefulWidget {
 
 /// 一份清單。[reveal] 給一幀一列地排隊；一開始就在畫面上的那份沒有。
 class _Layer {
-  _Layer(this.view, {double offset = 0, this.reveal})
-    : controller = _LayerController(initialScrollOffset: offset);
+  _Layer(this.view, {this.reveal});
 
-  final Object view;
+  Object view;
   final CoverReveal? reveal;
-  final _LayerController controller;
+  final _LayerController controller = _LayerController();
   final Key key = UniqueKey();
   late Widget child;
 }
@@ -58,8 +61,6 @@ class _Blank {
 /// 一份清單自己的捲動。畫面上的那份同時掛在頁面的 [PrimaryScrollController]，
 /// iOS 點狀態列照樣捲回頂端。
 class _LayerController extends ScrollController {
-  _LayerController({super.initialScrollOffset});
-
   ScrollController? _primary;
 
   /// 換到 [value] 底下；null 是不掛。
@@ -119,25 +120,37 @@ class _ListSwapState extends State<ListSwap> {
       _build(latest);
       return;
     }
-    _prepare();
+    if (_scrolled) {
+      _update();
+    } else {
+      _prepare();
+    }
+  }
+
+  /// 畫面上那份離開頂端了。
+  bool get _scrolled {
+    final controller = _shown.controller;
+    return controller.hasClients && controller.offset > 0;
+  }
+
+  /// 不另外排，畫面上這一份直接換成現在的看法。
+  void _update() {
+    _retire(_next);
+    _next = null;
+    _build(_shown..view = widget.view);
   }
 
   /// 在底下排好現在的看法，排好就換上。
   void _prepare() {
     _retire(_next);
-    final controller = _shown.controller;
     final reveal = CoverReveal(CoverWait.brief);
-    final next = _next = _build(
-      _Layer(
-        widget.view,
-        offset: controller.hasClients ? controller.offset : 0,
-        reveal: reveal,
-      ),
-    );
+    final next = _next = _build(_Layer(widget.view, reveal: reveal));
     unawaited(
       reveal.settle().whenComplete(() {
         if (!mounted || !identical(_next, next)) return;
         setState(() {
+          // 排的時候捲下去了：留在捲到的地方，直接更新。
+          if (_scrolled) return _update();
           _retire(_shown);
           _shown = next..controller.primary = _primary;
           _next = null;

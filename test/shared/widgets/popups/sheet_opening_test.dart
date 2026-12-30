@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
@@ -45,13 +46,21 @@ void main() {
     ),
   ];
 
+  /// 同樣的內容，每一列包一層：高度算不準的列不排隊，第一格就一次建完。
+  List<Widget> whole(List<Widget> items) => [
+    for (final section in items.cast<GroupedSection>())
+      section.withRows([
+        for (final row in section.children) SizedBox(child: row),
+      ]),
+  ];
+
   /// 打開面板，每一格交給 [onFrame]，直到停下。
   Future<void> open(
     WidgetTester tester,
     List<Widget> children, {
     void Function(int frame)? onFrame,
     Duration frame = const Duration(microseconds: 16667),
-    bool screenReader = false,
+    bool services = false,
     bool still = false,
     double keyboard = 0,
     int frames = 40,
@@ -65,7 +74,7 @@ void main() {
         theme: buildAppTheme(AppStyle.paper, Brightness.light),
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context).copyWith(
-            accessibleNavigation: screenReader,
+            accessibleNavigation: services,
             disableAnimations: still,
             viewInsets: EdgeInsets.only(bottom: keyboard),
           ),
@@ -102,26 +111,29 @@ void main() {
 
   for (final (name, count) in [('比上限矮', 6), ('比上限高', 60)]) {
     testWidgets('內容$name：滑入每一格的上緣都和一次建完時一樣', (tester) async {
-      Future<List<Rect>> path({required bool screenReader}) async {
+      Future<List<Rect>> path(List<Widget> children) async {
         final rects = <Rect>[];
         await open(
           tester,
-          sections(count),
-          screenReader: screenReader,
+          children,
           frame: const Duration(microseconds: 8333),
           onFrame: (_) => rects.add(tester.getRect(sheet)),
         );
         return rects;
       }
 
-      final whole = await path(screenReader: true);
-      final paced = await path(screenReader: false);
-      expect(whole.first.top, greaterThanOrEqualTo(screen.height));
-      expect(whole.last.bottom, closeTo(screen.height, 0.01));
-      if (count > 10) expect(whole.last.height, closeTo(800 * 0.9, 0.01));
+      final reference = await path(whole(sections(count)));
+      final paced = await path(sections(count));
+      expect(reference.first.top, greaterThanOrEqualTo(screen.height));
+      expect(reference.last.bottom, closeTo(screen.height, 0.01));
+      if (count > 10) expect(reference.last.height, closeTo(800 * 0.9, 0.01));
       for (final (i, rect) in paced.indexed) {
-        expect(rect.top, closeTo(whole[i].top, 0.01), reason: '第 $i 格');
-        expect(rect.height, closeTo(whole[i].height, 0.01), reason: '第 $i 格');
+        expect(rect.top, closeTo(reference[i].top, 0.01), reason: '第 $i 格');
+        expect(
+          rect.height,
+          closeTo(reference[i].height, 0.01),
+          reason: '第 $i 格',
+        );
       }
     });
   }
@@ -154,11 +166,46 @@ void main() {
     expect(counts.last, 61);
   });
 
-  testWidgets('讀屏開著、系統關閉動畫時第一格就是完整的', (tester) async {
-    await open(tester, sections(20), screenReader: true, frames: 1);
-    expect(built(tester), 21);
+  testWidgets('系統關閉動畫時第一格就是完整的', (tester) async {
     await open(tester, sections(20), still: true, frames: 1);
     expect(built(tester), 21);
+  });
+
+  // Android 上任何無障礙服務讀過一次畫面，引擎就把 `accessibleNavigation` 開著
+  // （AccessibilityBridge.java:804），不限讀屏：自動點擊、隨選朗讀的手機也是。
+  testWidgets('讀屏與其他無障礙服務開著：第一格照樣只建前幾列，最後讀屏拿得到每一列', (tester) async {
+    final semantics = tester.ensureSemantics();
+    expect(SemanticsBinding.instance.semanticsEnabled, isTrue);
+    await open(tester, sections(20), services: true, frames: 1);
+    expect(built(tester), 4);
+    for (var i = 0; i < 40; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(built(tester), 21);
+    final seen = <int>{};
+    void read() {
+      for (var i = 0; i < 20; i++) {
+        final row = find.semantics.byLabel(RegExp('列$i(?![0-9])'));
+        if (row.evaluate().isNotEmpty) seen.add(i);
+      }
+    }
+
+    read();
+    final position = tester
+        .state<ScrollableState>(
+          find.descendant(of: sheet, matching: find.byType(Scrollable)).last,
+        )
+        .position;
+    for (var i = 0; i < 10 && position.extentAfter > 0; i++) {
+      tester.semantics.scrollUp();
+      for (var f = 0; f < 40; f++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      read();
+    }
+    expect(position.extentAfter, 0);
+    expect(seen, hasLength(20));
+    semantics.dispose();
   });
 
   testWidgets('輸入框第一格就在、拿得到焦點，內容讓開鍵盤', (tester) async {

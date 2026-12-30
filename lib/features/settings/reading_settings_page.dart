@@ -33,8 +33,7 @@ class _ReadingSettingsPageState extends State<ReadingSettingsPage> {
   late final StreamSubscription<String> _saveFailures;
 
   /// 列數固定的各組，只建一次：別組多一列、少一列時沿用同一份，不跟著重建
-  /// （ADR 0037）。帶步進、分段的幾張卡片把控制元件包在各組自己的外框裡，
-  /// 清單認不出來：指明帶控制元件，整張卡的列一樣高。
+  /// （ADR 0037）。
   late final _typography = _groups.typography();
   late final _fixedMiddle = [
     _groups.pageTurn(),

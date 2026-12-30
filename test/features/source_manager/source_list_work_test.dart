@@ -43,12 +43,15 @@ void main() {
 
   String name(int i) => '書源${i.toString().padLeft(2, '0')}';
 
-  Future<SourceManagerProvider> pumpPage(WidgetTester tester) async {
+  Future<SourceManagerProvider> pumpPage(
+    WidgetTester tester, {
+    int count = 40,
+  }) async {
     tester.view.physicalSize = const Size(400, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.runAsync(() async {
-      for (var i = 0; i < 40; i++) {
+      for (var i = 0; i < count; i++) {
         await GetIt.instance<BookSourceDao>().upsert(
           BookSource(
             bookSourceUrl: 'https://s$i.example',
@@ -230,5 +233,46 @@ void main() {
     }
     expect(warmed.last, 40);
     expect(warmed.length, greaterThan(2), reason: '不是一次拆完');
+  });
+
+  testWidgets('捲到深處換排序、搜尋：下一幀就是新的，位置照舊；變少時停在新的底', (tester) async {
+    final provider = await pumpPage(tester, count: 300);
+    ScrollPosition position() => tester
+        .state<ScrollableState>(
+          find
+              .ancestor(
+                of: find.byType(SourceItemTile).hitTestable().first,
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        )
+        .position;
+    position().jumpTo(10000);
+    await tester.pumpAndSettle();
+    List<String> shown() => [
+      for (final tile in tester.widgetList<SourceItemTile>(
+        find.byType(SourceItemTile).hitTestable(),
+      ))
+        tile.source.bookSourceName,
+    ];
+    final before = shown();
+
+    provider.toggleSortDesc();
+    await tester.pump();
+    final after = shown();
+    expect(after, isNot(before));
+    expect(position().pixels, 10000);
+    await tester.pumpAndSettle();
+    expect(shown(), after, reason: '之後不再換');
+
+    provider.setSearchQuery('書源29');
+    final offsets = <double>{};
+    for (var i = 0; i < 30; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      offsets.add(position().pixels);
+    }
+    expect(offsets, {position().maxScrollExtent});
+    expect(shown(), isNotEmpty);
+    expect(shown(), everyElement(startsWith('書源29')));
   });
 }

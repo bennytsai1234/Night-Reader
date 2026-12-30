@@ -723,7 +723,8 @@ enum _DeferredStage {
 }
 
 /// 先建好的一列：[height] 不是 null 時只佔這麼高、不畫，[child] 照自己的高度
-/// 排好等著；排版在這裡隔開，建一列不會讓整份清單跟著排。
+/// 排好等著；排版在這裡隔開，建一列不會讓整份清單跟著排。讀屏從這時起就拿得到
+/// 這一列。
 class _HeldRow extends SingleChildRenderObjectWidget {
   const _HeldRow({required this.height, required super.child});
 
@@ -785,11 +786,6 @@ class _RenderHeldRow extends RenderProxyBox {
   @override
   bool hitTest(BoxHitTestResult result, {required Offset position}) =>
       _held == null && super.hitTest(result, position: position);
-
-  @override
-  void visitChildrenForSemantics(RenderObjectVisitor visitor) {
-    if (_held == null) super.visitChildrenForSemantics(visitor);
-  }
 }
 
 /// 整組在畫面外的列，換場播完後趁畫面靜止一格建一列（[StillWork]，ADR 0037
@@ -798,6 +794,12 @@ class _RenderHeldRow extends RenderProxyBox {
 ///
 /// 建好的列先只佔原本的高度，全部建好才在同一格換成自己的高度，途中捲軸的
 /// 長度與位置都不動；那一格每一列都排好版了，只剩把高度加起來。
+///
+/// 開著讀屏照樣分格，不看 `accessibleNavigation`、也不看 `semanticsEnabled`：
+/// Android 上任何無障礙服務（自動點擊、隨選朗讀、密碼管理）讀過一次畫面，引擎就
+/// 把前者開著（AccessibilityBridge.java:804，`createAccessibilityNodeInfo`），
+/// 直到觸控探索的狀態改變；看它的話這些手機整套不分格。讀屏往下走到還沒建的列
+/// 會先捲動清單，和手指捲一樣當場建，畫面上有停不下來的動畫時也拿得到。
 ///
 /// 換場前清單在畫面上下多建三個畫面的項目（[_PrebuildCacheExtent]），建好的
 /// 留著（[_KeepAlive]），一般的設定頁整頁建好就一直留著，捲過去、捲回來都不再

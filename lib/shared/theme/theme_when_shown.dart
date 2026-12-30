@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart' show CupertinoTheme, CupertinoThemeData;
 import 'package:flutter/material.dart';
 
 import '../navigation/still_work.dart';
+import 'app_tokens.dart';
 
 /// 換配色時，看不見的頁面先留著舊配色，等畫面靜止再一頁一幀補換。
 ///
@@ -11,7 +12,9 @@ import '../navigation/still_work.dart';
 /// 看不看得見只問 [TickerMode]：被不透明頁面完全蓋住的頁，Overlay 會關掉它；
 /// 沒露出來的分頁由主頁關掉。頁面只要要露出來（返回、右滑返回剛開始、切分頁、
 /// 左右滑動分頁），它在同一幀打開，這裡也在同一幀、畫出來之前換上現在的配色，
-/// 所以不會有一幀看到舊的。補換只是提早做，沒輪到也不會錯。
+/// 所以不會有一幀看到舊的。補換只是提早做，沒輪到時也是同一幀換上；差在沒指定
+/// 顏色的字會從舊色漸變過來（[Material] 的預設字色），所以上層頁有一直在播的
+/// 動畫時也只等 [AppMotion.latencySettle]。
 class ThemeWhenShown extends StatefulWidget {
   const ThemeWhenShown({super.key, required this.child});
 
@@ -47,7 +50,28 @@ class _ThemeWhenShownState extends State<ThemeWhenShown> {
   /// 輪到這一頁補換（[StillWork]）。
   bool _due = false;
 
-  void _catchUp() => setState(() => _due = true);
+  void _catchUp() {
+    setState(() => _due = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.visitChildElements(_finishTextFade);
+    });
+  }
+
+  /// [Material] 的預設字色換了會漸變，看不見的頁面動畫停著、要等露出來才算：
+  /// 返回的第一幀會是舊色。趁看不見先停到新色。
+  static void _finishTextFade(Element element) {
+    if (element
+        case StatefulElement(
+          widget: AnimatedDefaultTextStyle(),
+          state: ImplicitlyAnimatedWidgetState(
+            animation: CurvedAnimation(parent: final AnimationController fade),
+          ),
+        )
+        when fade.isAnimating) {
+      fade.value = fade.upperBound;
+    }
+    element.visitChildren(_finishTextFade);
+  }
 
   @override
   void dispose() {
@@ -71,7 +95,7 @@ class _ThemeWhenShownState extends State<ThemeWhenShown> {
       _child = widget.child;
       StillWork.instance.remove(_catchUp);
     } else {
-      StillWork.instance.add(_catchUp);
+      StillWork.instance.add(_catchUp, atMost: AppMotion.latencySettle);
     }
     _due = false;
     return _Outside(

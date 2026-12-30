@@ -5,6 +5,7 @@ import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
+import 'package:night_reader/core/sync/replace_rule_sync.dart';
 import 'package:night_reader/features/reader/features/replace_rule/reader_replace_rule_page.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
@@ -32,9 +33,9 @@ void main() {
     await GetIt.instance.reset();
   });
 
-  Future<void> openPage(WidgetTester tester) async {
+  Future<void> openPage(WidgetTester tester, {int count = 40}) async {
     await tester.runAsync(() async {
-      for (var i = 0; i < 40; i++) {
+      for (var i = 0; i < count; i++) {
         await dao.upsert(
           ReplaceRule(id: i + 1, name: '規則$i號', pattern: 'p$i', order: i),
         );
@@ -168,5 +169,84 @@ void main() {
     await tester.pumpAndSettle();
     expect(rule(0), findsOneWidget);
     expect(find.text('找不到符合條件的規則'), findsNothing);
+  });
+
+  ScrollPosition position(WidgetTester tester) =>
+      PrimaryScrollController.of(tester.element(find.byType(Scrollable).first))
+          .position;
+
+  testWidgets('捲到深處換搜尋字：下一幀就是新的，停在新的底', (tester) async {
+    await openPage(tester, count: 300);
+    position(tester).jumpTo(12000);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '規則1');
+    await tester.pump();
+    // 符合的有 111 條，比捲到的位置短。
+    final offsets = <double>{};
+    for (var i = 0; i < 30; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      offsets.add(position(tester).pixels);
+    }
+    expect(rule(199), findsOneWidget);
+    expect(rule(299), findsNothing);
+    expect(offsets, {position(tester).maxScrollExtent});
+  });
+
+  testWidgets('已經在最上面的再置頂：順序沒變，接著刪除馬上換', (tester) async {
+    await openPage(tester);
+    Future<void> menu(int i, String action) async {
+      await tester.longPress(rule(i));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(action));
+      await settleIo(tester);
+      await tester.pumpAndSettle();
+    }
+
+    await menu(0, '置頂');
+    await tester.runAsync(() => dao.deleteById(3));
+    ReplaceRuleSync.applied.value++;
+    var frames = 0;
+    while (rule(2).evaluate().isNotEmpty && frames < 40) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+      // 讀到的那一幀就要換上：底下另外排的話這裡會兩份都在。
+      await tester.pump(const Duration(milliseconds: 8));
+      frames++;
+      expect(
+        find.text('規則5號', skipOffstage: false).evaluate().length,
+        1,
+        reason: '第 $frames 幀在底下重排',
+      );
+    }
+    expect(rule(2), findsNothing);
+  });
+
+  testWidgets('搜尋中刪掉唯一一條，之後同步進來不符合的：說找不到，不說還沒有', (tester) async {
+    await openPage(tester, count: 1);
+    await tester.enterText(find.byType(TextField), '規則0');
+    await settleIo(tester);
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => dao.deleteById(1));
+    ReplaceRuleSync.applied.value++;
+    await settleIo(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('還沒有替換規則').hitTestable(), findsOneWidget);
+
+    await tester.runAsync(
+      () => dao.upsert(ReplaceRule(id: 9, name: '別的', pattern: 'x')),
+    );
+    ReplaceRuleSync.applied.value++;
+    await settleIo(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('找不到符合條件的規則').hitTestable(), findsOneWidget);
+    expect(find.text('還沒有替換規則'), findsNothing);
+
+    // 又刪光：換回「還沒有」。
+    await tester.runAsync(() => dao.deleteById(9));
+    ReplaceRuleSync.applied.value++;
+    await settleIo(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('還沒有替換規則').hitTestable(), findsOneWidget);
   });
 }
