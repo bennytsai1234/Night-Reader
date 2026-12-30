@@ -495,4 +495,49 @@ void main() {
       await tester.pumpAndSettle();
     }
   });
+
+  testWidgets('捲到深處換看法：還沒輪到的列照平均的高度佔位，不必先排出真正的高度', (tester) async {
+    final view = ValueNotifier(0);
+    addTearDown(view.dispose);
+    late ScrollController controller;
+    var measured = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ValueListenableBuilder(
+            valueListenable: view,
+            builder: (context, name, _) => DragReorder(
+              ids: range(0, 300),
+              onReorder: (_) {},
+              child: ListSwap(
+                view: name,
+                builder: (_, scroll) => CustomScrollView(
+                  controller: (controller = scroll),
+                  slivers: [
+                    DragReorderSliverList.builder(
+                      itemCount: 300,
+                      itemBuilder: (context, i) => ListSwapSlot(
+                        placeholderBuilder: (_) {
+                          measured++;
+                          return SizedBox(height: mixed(i));
+                        },
+                        child: SizedBox(height: mixed(i), child: Text('$name')),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    controller.jumpTo(5000);
+    await tester.pumpAndSettle();
+    view.value = 1;
+    await tester.pumpAndSettle();
+    expect(find.text('1').hitTestable(), findsWidgets);
+    expect(controller.offset, moreOrLessEquals(5000, epsilon: 150));
+    expect(measured, 0);
+  });
 }

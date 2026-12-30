@@ -471,16 +471,27 @@ class ListSwapSlot extends StatelessWidget {
     required this.child,
   });
 
-  /// 還沒輪到時佔位（[CoverRevealSlot.placeholderBuilder]）。
+  /// 還沒輪到、也不知道平均多高時佔位（[CoverRevealSlot.placeholderBuilder]）。
   final WidgetBuilder placeholderBuilder;
   final Widget child;
+
+  /// 換看法時的佔位，高度照原本那一份的平均：這一份還在底下，每一列都建好才
+  /// 換上，照字排出真正的高度，第一格要把整個畫面的列都排過一遍。不是換看法、
+  /// 或還沒排過時是 null，要照真正的高度佔。
+  static Widget? roughPlaceholder(BuildContext context) {
+    final height = ListRowExtent.maybeOf(context)?.value ?? 0;
+    return height > 0 ? SizedBox(height: height) : null;
+  }
 
   @override
   Widget build(BuildContext context) {
     final paced =
         context.dependOnInheritedWidgetOfExactType<_Paced>()?.paced ?? false;
-    return paced
-        ? CoverRevealSlot(placeholderBuilder: placeholderBuilder, child: child)
-        : child;
+    if (!paced) return child;
+    return CoverRevealSlot(
+      placeholderBuilder: (context) =>
+          roughPlaceholder(context) ?? placeholderBuilder(context),
+      child: child,
+    );
   }
 }
