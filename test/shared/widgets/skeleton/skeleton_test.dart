@@ -258,6 +258,63 @@ void main() {
     });
   });
 
+  testWidgets('底下沒有形狀的骨架不空跑，形狀出現才開始呼吸，拿掉又停', (tester) async {
+    Future<void> pump(Widget child) =>
+        tester.pumpWidget(MaterialApp(home: Skeleton(child: child)));
+    await pump(const Text('內容都好了'));
+    await tester.pumpAndSettle();
+    expect(tester.hasRunningAnimations, isFalse);
+    await pump(const SkeletonBox(width: 40, height: 20));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.hasRunningAnimations, isTrue);
+    await pump(const Text('內容都好了'));
+    await tester.pump();
+    expect(tester.hasRunningAnimations, isFalse);
+  });
+
+  testWidgets('重建時唯一的形狀換成新的一塊，呼吸接著走，和沒換過的一樣深', (tester) async {
+    Widget app(int round) => MaterialApp(
+      home: Column(
+        children: [
+          Skeleton(
+            child: SkeletonBox(key: ValueKey(round), width: 40, height: 20),
+          ),
+          const Skeleton(child: SkeletonBox(width: 40, height: 20)),
+        ],
+      ),
+    );
+    List<double> depths() => [
+      for (final box in find.byType(SkeletonBox).evaluate())
+        Skeleton.phaseOf(box)!.depthAt(0, SkeletonBreath.gentleSweep),
+    ];
+    await tester.pumpWidget(app(0));
+    for (var round = 1; round < 40; round++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pumpWidget(
+        app(round),
+        duration: const Duration(milliseconds: 16),
+      );
+      final [replaced, kept] = depths();
+      expect(replaced, closeTo(kept, 1e-9), reason: '第 $round 次重建');
+    }
+    expect(depths().first, lessThan(1), reason: '確實在呼吸');
+  });
+
+  testWidgets('骨架拆掉後形狀才放手，不出錯', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Skeleton(child: SkeletonBox(width: 40, height: 20)),
+      ),
+    );
+    final phase = Skeleton.phaseOf(tester.element(find.byType(SkeletonBox)))!;
+    void listener() {}
+    phase.addListener(listener);
+    await tester.pumpWidget(const SizedBox.shrink());
+    phase.removeListener(listener);
+    expect(tester.takeException(), isNull);
+    expect(tester.hasRunningAnimations, isFalse);
+  });
+
   testWidgets('a plain skeleton breathes at once, already part way across', (
     tester,
   ) async {

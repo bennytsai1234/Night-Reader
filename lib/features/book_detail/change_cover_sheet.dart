@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:night_reader/shared/widgets/popups/discard_changes_scope.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
@@ -9,10 +10,15 @@ import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:provider/provider.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:night_reader/core/platform/app_permission_service.dart';
+import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/storage/book_asset_cleanup.dart';
+import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/lists/hidden_first_frame.dart';
+import 'package:night_reader/shared/widgets/lists/later_row.dart';
+import 'package:night_reader/shared/widgets/skeleton/painted_when.dart';
 
 import 'change_cover_provider.dart';
 import 'book_detail_provider.dart';
@@ -45,7 +51,7 @@ Future<bool> applyCoverFromSheet(
   return outcome.success;
 }
 
-class ChangeCoverSheet extends StatelessWidget {
+class ChangeCoverSheet extends StatefulWidget {
   final String bookName;
   final String author;
   final AppPermissionService? permissionService;
@@ -57,17 +63,31 @@ class ChangeCoverSheet extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    // 每次開面板一個新的 provider：不會帶著上一本書的封面或還在跑的搜尋。
-    return ChangeNotifierProvider(
-      create: (_) => ChangeCoverProvider()..init(bookName, author),
-      child: _ChangeCoverSheetBody(
-        bookName: bookName,
-        author: author,
-        permissionService: permissionService,
-      ),
-    );
+  State<ChangeCoverSheet> createState() => _ChangeCoverSheetState();
+}
+
+class _ChangeCoverSheetState extends State<ChangeCoverSheet> {
+  /// 這塊面板的滑入動畫，播完才讀存過的封面、開始搜尋。
+  Future<void>? _entrance;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _entrance ??= TransitionSettled.enteredAndDrawn(context);
   }
+
+  // 每次開面板一個新的 provider：不會帶著上一本書的封面或還在跑的搜尋。
+  @override
+  Widget build(BuildContext context) => ChangeNotifierProvider(
+    create: (_) =>
+        ChangeCoverProvider(entrance: _entrance)
+          ..init(widget.bookName, widget.author),
+    child: _ChangeCoverSheetBody(
+      bookName: widget.bookName,
+      author: widget.author,
+      permissionService: widget.permissionService,
+    ),
+  );
 }
 
 class _ChangeCoverSheetBody extends StatefulWidget {
@@ -80,10 +100,11 @@ class _ChangeCoverSheetBody extends StatefulWidget {
     this.permissionService,
   });
   @override
-  State<_ChangeCoverSheetBody> createState() => _ChangeCoverSheetState();
+  State<_ChangeCoverSheetBody> createState() => _ChangeCoverSheetBodyState();
 }
 
-class _ChangeCoverSheetState extends State<_ChangeCoverSheetBody> {
+class _ChangeCoverSheetBodyState extends State<_ChangeCoverSheetBody>
+    with HiddenFirstFrame {
   final TextEditingController _urlController = TextEditingController();
   final ImagePicker _picker = ImagePicker();
   late final AppPermissionService _permissionService =
@@ -147,11 +168,14 @@ class _ChangeCoverSheetState extends State<_ChangeCoverSheetBody> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               CoverHeader(bookName: widget.bookName, author: widget.author),
-              Expanded(child: _buildCoverGrid()),
-              CoverManualInput(
-                urlController: _urlController,
-                onPickImage: _pickImage,
-              ),
+              // 面板還在畫面外的那一格先建頁首，其餘下一格補（ADR 0037 策略一）。
+              if (!firstFrameHidden) ...[
+                Expanded(child: _buildCoverGrid()),
+                CoverManualInput(
+                  urlController: _urlController,
+                  onPickImage: _pickImage,
+                ),
+              ],
             ],
           ),
         ),
@@ -159,12 +183,46 @@ class _ChangeCoverSheetState extends State<_ChangeCoverSheetBody> {
     );
   }
 
+  /// 每張封面的那一格；同一張一直沿用，新封面排進來時其他的不重建。
+  final _tiles = Expando<Widget>();
+
+  /// 存過的封面一次讀到很多張時，分幾幀建，建完才一起露出來（ADR 0037
+  /// 策略一）。
+  final _newTiles = RowBatch(first: 3, perFrame: 3);
+
+  /// 正在建的那一批能不能畫了；一張張搜到的馬上畫。
+  ValueNotifier<bool> _painted = ValueNotifier(true);
+  int _count = 1;
+
+  void _addTiles(int count) {
+    final added = count - _count;
+    _count = count;
+    if (added <= _newTiles.first || !_painted.value) return;
+    final painted = _painted = ValueNotifier(false);
+    unawaited(_paintTogether(painted));
+  }
+
+  Future<void> _paintTogether(ValueNotifier<bool> painted) async {
+    for (var left = await _newTiles.begin(); left > 0; left--) {
+      await SchedulerBinding.instance.endOfFrame;
+    }
+    painted.value = true;
+  }
+
   Widget _buildCoverGrid() {
-    return Consumer<ChangeCoverProvider>(
-      builder: (context, provider, child) {
+    return Selector<
+      ChangeCoverProvider,
+      ({List<AggregatedSearchBook> covers, int count, bool searching})
+    >(
+      // 找到的封面加進同一份清單，另外看張數。每搜完一個書源都會通知，沒有
+      // 新封面就不必重建。
+      selector: (_, p) =>
+          (covers: p.covers, count: p.covers.length, searching: p.isSearching),
+      builder: (context, shown, _) {
+        final covers = shown.covers;
         // 讀存過的封面時照樣畫格子：第一格「恢復預設」一開始就在，讀到的
         // 封面接著排上去，各自淡入（頁首寫「正在載入封面…」）。
-        if (provider.covers.isEmpty && !provider.isSearching) {
+        if (shown.count == 0 && !shown.searching) {
           return Center(
             child: UiText(
               '未找到相關封面',
@@ -174,6 +232,7 @@ class _ChangeCoverSheetState extends State<_ChangeCoverSheetBody> {
             ),
           );
         }
+        _addTiles(shown.count);
         return GridView.builder(
           padding: const EdgeInsets.fromLTRB(
             AppGrouped.margin,
@@ -187,10 +246,18 @@ class _ChangeCoverSheetState extends State<_ChangeCoverSheetBody> {
             crossAxisSpacing: 12,
             mainAxisSpacing: 16,
           ),
-          itemCount: provider.covers.length,
-          itemBuilder: (context, index) => CoverGridItem(
-            key: ObjectKey(provider.covers[index]),
-            result: provider.covers[index],
+          itemCount: shown.count,
+          itemBuilder: (_, index) => _tiles[covers[index]] ??= LaterRow(
+            key: ObjectKey(covers[index]),
+            batch: _newTiles,
+            // 格子的大小由清單給。
+            height: 0,
+            child: ValueListenableBuilder(
+              valueListenable: _painted,
+              builder: (_, painted, child) =>
+                  PaintedWhen(shown: painted, child: child),
+              child: CoverGridItem(result: covers[index]),
+            ),
           ),
         );
       },

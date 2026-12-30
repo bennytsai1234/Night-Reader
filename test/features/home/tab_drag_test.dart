@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/home/main_page.dart';
+import 'package:night_reader/features/home/tab_pages.dart';
 import 'package:night_reader/features/home/tab_scrub.dart';
 import 'package:night_reader/shared/navigation/app_transition_switch.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
@@ -100,7 +101,7 @@ void main() {
     find.descendant(of: bar, matching: find.byType(GlassSurface)).first,
   );
   double page(WidgetTester tester) =>
-      tester.widget<PageView>(find.byType(PageView)).controller!.page!;
+      tester.widget<TabPages>(find.byType(TabPages)).controller.page!;
   int selected(WidgetTester tester) =>
       tester.widget<FloatingTabBar>(bar).currentIndex;
   bool switching(WidgetTester tester) =>

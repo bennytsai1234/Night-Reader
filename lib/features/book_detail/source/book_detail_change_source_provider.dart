@@ -24,8 +24,11 @@ import 'package:night_reader/features/search/search_run.dart'
     show SearchRun, searchProgressText;
 
 class BookDetailChangeSourceProvider extends ChangeNotifier {
+  /// [entrance] 是面板的滑入動畫；播完才讀書源、開始搜尋（ADR 0018）。沒有
+  /// 面板時不給。
   BookDetailChangeSourceProvider(
     this.book, {
+    this._entrance,
     BookSourceService? service,
     BookSourceDao? sourceDao,
     SearchBookDao? searchBookDao,
@@ -43,6 +46,9 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
       unawaited(startSearch());
     }
   }
+
+  /// 面板的滑入動畫；播完才讀書源、開始搜尋（ADR 0018）。
+  final Future<void>? _entrance;
 
   static const int _maxConcurrentSearches = 6;
 
@@ -91,6 +97,8 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
   final Set<CancelToken> _activeSearchTokens = <CancelToken>{};
 
   Future<void> loadGroups() async {
+    if (_entrance != null) await _entrance;
+    if (_disposed) return;
     final sources = await _sourceDao.getEnabledPart();
     if (_disposed) return;
 
@@ -237,29 +245,32 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
               _notifySafely();
             }(),
       ];
-      final searchTasks = enabledSources.map((source) async {
+      Future<List<SearchBook>> searchSource(BookSource source) async {
+        final shouldCheckAuthor = checkAuthor && book.author.trim().isNotEmpty;
+        final stopwatch = Stopwatch()..start();
+        final results = await _searchNames(
+          source,
+          names,
+          changeSourceFilter(
+            book.name,
+            book.author,
+            checkAuthor: shouldCheckAuthor,
+          ),
+        );
+        final elapsed = stopwatch.elapsedMilliseconds;
+        return [
+          for (final result in results)
+            if (_listable(result)) result..respondTime = elapsed,
+        ];
+      }
+
+      Future<void> listSource(
+        BookSource source,
+        Future<List<SearchBook>> searching,
+      ) async {
         try {
-          final matching = await searchPool.withResource(() async {
-            if (!_isSearchActive(searchId)) return null;
-            final shouldCheckAuthor =
-                checkAuthor && book.author.trim().isNotEmpty;
-            final stopwatch = Stopwatch()..start();
-            final results = await _searchNames(
-              source,
-              names,
-              changeSourceFilter(
-                book.name,
-                book.author,
-                checkAuthor: shouldCheckAuthor,
-              ),
-            );
-            final elapsed = stopwatch.elapsedMilliseconds;
-            return [
-              for (final result in results)
-                if (_listable(result)) result..respondTime = elapsed,
-            ];
-          });
-          if (matching == null || !_isSearchActive(searchId)) return;
+          final matching = await searching;
+          if (!_isSearchActive(searchId)) return;
           final loaded = await Future.wait([
             for (final result in matching)
               _loadToc(result, source, searchId, tocPool),
@@ -284,9 +295,17 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
             _updateSearchingStatus(completedSources, enabledSources.length);
           }
         }
-      }).toList();
+      }
 
-      await Future.wait([...cachedTasks, ...searchTasks]);
+      // 輪到了才排下一個：啟用的書源有好幾百個，一次全排進去會佔住一格。
+      final listing = <Future<void>>[];
+      await searchPool.forEach(enabledSources, (source) async {
+        if (!_isSearchActive(searchId)) return;
+        final searching = searchSource(source);
+        listing.add(listSource(source, searching));
+        await searching.then<void>((_) {}, onError: (_) {});
+      }).drain<void>();
+      await Future.wait([...cachedTasks, ...listing]);
       if (!_isSearchActive(searchId)) return;
 
       isSearching = false;
@@ -412,6 +431,8 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
       !_disposed && searchId == _activeSearchId;
 
   Future<List<BookSource>> _loadEnabledSources(int searchId) async {
+    if (_entrance != null) await _entrance;
+    if (!_isSearchActive(searchId)) return const [];
     final group = selectedGroup;
     final sources = await _sourceDao.readEnabled(
       wanted: (source) =>

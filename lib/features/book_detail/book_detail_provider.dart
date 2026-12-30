@@ -1139,6 +1139,12 @@ class BookDetailProvider extends ChangeNotifier {
   List<int> _displayPositions = const [];
   int displayPositionAt(int row) => _displayPositions[row];
 
+  /// [displayPositionAt] 的反查；沒列出來的是 null。
+  int? displayRowOf(int position) {
+    final row = _displayPositions.indexOf(position);
+    return row < 0 ? null : row;
+  }
+
   /// 目錄的清單換了才會變的序號：過濾、排序、收放卷或換了目錄才加一，
   /// 只有閱讀進度變時不動（目錄的列不重建，只有目前這章的標記自己換）。
   int get tocRevision => _tocRevision;

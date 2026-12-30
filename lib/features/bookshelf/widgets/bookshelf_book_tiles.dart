@@ -347,9 +347,6 @@ class BookshelfListCard extends StatelessWidget {
             2,
       );
 
-  /// 編輯模式時勾選圓圈佔用的寬度（含與封面的間距）。
-  static const double _checkSlot = BookshelfCheckMark.size + AppSpacing.md;
-
   final Book book;
   final bool selecting;
   final bool selected;
@@ -365,7 +362,6 @@ class BookshelfListCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final chrome = AppChrome.of(context);
-    final slot = selecting ? _checkSlot : 0.0;
     final name = bookshelfTitleText(context, book.name);
     final author = context.zh(book.author).trim();
 
@@ -407,32 +403,13 @@ class BookshelfListCard extends StatelessWidget {
       padding: padding,
       child: Row(
         children: [
-          // 圓圈的濃淡由此刻讓出的寬度決定：寬度不到圓圈本身（22）時完全
-          // 透明，讓滿（34）時不透明，不會被邊緣削一半像在滑動。進場途中
-          // 退出也從當下的寬度接著收，不另跑一條淡入淡出。
-          AnimatedContainer(
-            duration: _motion(context, AppMotion.menu),
-            curve: AppMotion.menuCurve,
-            width: slot,
+          SizedBox(
             height: BookshelfCheckMark.size,
-            child: ClipRect(
-              child: LayoutBuilder(
-                builder: (context, constraints) => OverflowBox(
-                  alignment: Alignment.centerLeft,
-                  minWidth: _checkSlot,
-                  maxWidth: _checkSlot,
-                  child: Opacity(
-                    opacity:
-                        ((constraints.maxWidth - BookshelfCheckMark.size) /
-                                (_checkSlot - BookshelfCheckMark.size))
-                            .clamp(0.0, 1.0),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: BookshelfCheckMark(selected: selected),
-                    ),
-                  ),
-                ),
-              ),
+            child: _CheckSlot(
+              open: selecting,
+              duration: _motion(context, AppMotion.menu),
+              curve: AppMotion.menuCurve,
+              child: BookshelfCheckMark(selected: selected),
             ),
           ),
           cover,
@@ -522,6 +499,71 @@ class BookshelfListCard extends StatelessWidget {
     );
     return _landOnMotionChange(context, card);
   }
+}
+
+/// 列表書卡編輯模式時讓給勾選圓圈的位置，從 0 滑開到 [_width]。每一幀只換
+/// 露出的寬度與濃淡，圓圈不重建：進出編輯模式時整個畫面的書卡一起動
+/// （ADR 0037 策略二）。
+class _CheckSlot extends ImplicitlyAnimatedWidget {
+  const _CheckSlot({
+    required this.open,
+    required super.duration,
+    required super.curve,
+    required this.child,
+  });
+
+  final bool open;
+  final Widget child;
+
+  /// 圓圈加上與封面的間距。
+  static const double _width = BookshelfCheckMark.size + AppSpacing.md;
+
+  @override
+  ImplicitlyAnimatedWidgetState<_CheckSlot> createState() => _CheckSlotState();
+}
+
+class _CheckSlotState extends ImplicitlyAnimatedWidgetState<_CheckSlot> {
+  Tween<double>? _open;
+  late Animation<double> _shown;
+  late Animation<double> _opacity;
+
+  @override
+  void forEachTween(TweenVisitor<dynamic> visitor) {
+    _open = visitor(
+      _open,
+      widget.open ? 1.0 : 0.0,
+      (value) => Tween<double>(begin: value as double),
+    ) as Tween<double>?;
+  }
+
+  @override
+  void didUpdateTweens() {
+    _shown = _open!.animate(animation);
+    // 圓圈的濃淡由此刻讓出的寬度決定：寬度不到圓圈本身時完全透明，讓滿時
+    // 不透明，不會被邊緣削一半像在滑動。進場途中退出也從當下的寬度接著收，
+    // 不另跑一條淡入淡出。
+    _opacity = _shown.drive(
+      Animatable.fromCallback((shown) {
+        const width = _CheckSlot._width;
+        const size = BookshelfCheckMark.size;
+        return ((shown * width - size) / (width - size)).clamp(0.0, 1.0);
+      }),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => SizeTransition(
+    axis: Axis.horizontal,
+    alignment: Alignment.centerLeft,
+    sizeFactor: _shown,
+    child: SizedBox(
+      width: _CheckSlot._width,
+      child: FadeTransition(
+        opacity: _opacity,
+        child: Align(alignment: Alignment.centerLeft, child: widget.child),
+      ),
+    ),
+  );
 }
 
 /// 列表書卡選取的淡主色底：只換這一層的透明度，卡片內容不跟著重畫
