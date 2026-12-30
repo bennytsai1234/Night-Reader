@@ -405,15 +405,24 @@ class SheetHeader extends StatelessWidget {
                     ),
               middle: Semantics(
                 header: true,
-                child: DragOverflowText(
-                  child: UiText(
-                    title,
-                    translate: translateTitle,
-                    maxLines: 1,
-                    textAlign: TextAlign.center,
-                    style: AppTextStyles.titleSm.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: Theme.of(context).colorScheme.onSurface,
+                // 字大到比頁首高時縮到放得下；太長的照樣左右拖著看。
+                child: LayoutBuilder(
+                  builder: (context, box) => FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: box.maxWidth),
+                      child: DragOverflowText(
+                        child: UiText(
+                          title,
+                          translate: translateTitle,
+                          maxLines: 1,
+                          textAlign: TextAlign.center,
+                          style: AppTextStyles.titleSm.copyWith(
+                            fontWeight: FontWeight.w600,
+                            color: Theme.of(context).colorScheme.onSurface,
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
