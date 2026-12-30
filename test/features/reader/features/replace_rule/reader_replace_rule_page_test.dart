@@ -103,6 +103,8 @@ void main() {
     await tester.tap(find.text('置頂'));
     await settleIo(tester);
     expect(await namesInOrder(tester), ['去空白', '去廣告', '修標點']);
+    // 等各列滑到定位。
+    await tester.pumpAndSettle();
 
     await tester.longPress(find.text('去廣告'));
     await tester.pumpAndSettle();
