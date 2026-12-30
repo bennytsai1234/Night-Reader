@@ -8,7 +8,6 @@ import '../../models/source/book_source.dart';
 import '../../diagnostics/app_log_service.dart';
 import '../tables/app_tables.dart';
 import '../app_database.dart';
-import '../sliced_upsert.dart';
 import 'book_dao.dart';
 import 'reader_chapter_content_dao.dart';
 import 'search_book_dao.dart';
@@ -124,17 +123,15 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
     await _followKinds([source]);
   });
 
-  Future<void> upsertAll(List<BookSource> sources) async {
-    final write = await prepareUpserts(
-      bookSources,
-      sources,
-      (source) => BookSourceToInsertable(source).toInsertable(),
+  Future<void> upsertAll(List<BookSource> sources) => transaction(() async {
+    await batch(
+      (b) => b.insertAllOnConflictUpdate(
+        bookSources,
+        sources.map((e) => BookSourceToInsertable(e).toInsertable()).toList(),
+      ),
     );
-    await transaction(() async {
-      await write();
-      await _followKinds(sources);
-    });
-  }
+    await _followKinds(sources);
+  });
 
   /// 每本書跟著它的書源現在的類型：還原備份時書與書源分開寫進來，寫的
   /// 先後照 ZIP 裡的檔案順序，兩邊都寫完再對一次。
