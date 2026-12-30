@@ -241,6 +241,67 @@ void main() {
     });
   }
 
+  // 手機忙時一甩，按下和拖落在同一格，中間沒有別的一格讓清單先回到定位。
+  for (final (name, chapter, colour) in [
+    ('什麼都沒變', false, false),
+    ('換了章', true, false),
+    ('換了配色', false, true),
+    ('換了章與配色', true, true),
+  ]) {
+    testWidgets('捲過目錄收起、$name後從左緣一甩：第一格就在目前這章，下一格不動', (tester) async {
+      await pump(tester);
+      final list = find
+          .descendant(
+            of: find.byType(ChapterScrollbar),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      var at = 100;
+      // 換了之後隔多久才甩，毫秒；null 是同一格。
+      for (final wait in [null, 0, 8, 56, 250, 1000]) {
+        panel.open();
+        await tester.pumpAndSettle();
+        while (!panel.settled.value) {
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        await tester.drag(find.text('章$at'), const Offset(0, -900));
+        await tester.pumpAndSettle();
+        expect(shown('章$at'), findsNothing, reason: '捲走了');
+        panel.close();
+        await tester.pumpAndSettle();
+
+        if (chapter) current.value = at = at == 100 ? 200 : 100;
+        if (colour) {
+          theme.value = theme.value.brightness == Brightness.light
+              ? ThemeData.dark()
+              : ThemeData.light();
+        }
+        if (wait != null) {
+          await tester.pump();
+          await tester.pump(Duration(milliseconds: wait));
+        }
+        final finger = await tester.startGesture(const Offset(5, 400));
+        await finger.moveBy(const Offset(60, 0));
+        await finger.moveBy(const Offset(60, 0));
+        await tester.pump(const Duration(milliseconds: 8));
+        expect(
+          left(tester),
+          greaterThan(-tester.getSize(find.byType(Drawer)).width),
+        );
+        expect(shown('章$at'), findsOneWidget, reason: '隔 $wait 毫秒');
+        expect(blanks(tester), isEmpty, reason: '隔 $wait 毫秒');
+        final first = tester.state<ScrollableState>(list).position.pixels;
+        await finger.moveBy(const Offset(60, 0));
+        await tester.pump(const Duration(milliseconds: 8));
+        expect(tester.state<ScrollableState>(list).position.pixels, first);
+        await finger.up();
+        await tester.pumpAndSettle();
+        panel.close();
+        await tester.pumpAndSettle();
+      }
+    });
+  }
+
   testWidgets('只點一下左緣沒有拖：放開後不再建列', (tester) async {
     await pump(tester);
     final finger = await tester.startGesture(const Offset(5, 400));
