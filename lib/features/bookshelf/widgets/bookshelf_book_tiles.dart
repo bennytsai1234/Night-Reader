@@ -518,9 +518,11 @@ class _CheckSlotState extends ImplicitlyAnimatedWidgetState<_CheckSlot> {
     // 不透明，不會被邊緣削一半像在滑動。進場途中退出也從當下的寬度接著收，
     // 不另跑一條淡入淡出。
     _opacity = _shown.drive(
-      CurveTween(
-        curve: const Interval(BookshelfCheckMark.size / _CheckSlot._width, 1),
-      ),
+      Animatable.fromCallback((shown) {
+        const width = _CheckSlot._width;
+        const size = BookshelfCheckMark.size;
+        return ((shown * width - size) / (width - size)).clamp(0.0, 1.0);
+      }),
     );
   }
 
