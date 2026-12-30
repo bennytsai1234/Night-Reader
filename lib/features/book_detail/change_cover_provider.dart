@@ -152,7 +152,10 @@ class ChangeCoverProvider extends ChangeNotifier {
       await _addStoredCovers(names, author);
       if (!current()) return;
 
-      final enabledSources = await _sourceDao.getEnabled();
+      final enabledSources = await _sourceDao.readEnabled(
+        wanted: (_) => true,
+        stopped: () => !current(),
+      );
       if (!current()) return;
       final coverSources = enabledSources
           .where(
@@ -238,7 +241,7 @@ class ChangeCoverProvider extends ChangeNotifier {
     ];
     if (candidates.current.isNotEmpty) {
       final orders = {
-        for (final source in await _sourceDao.getEnabled())
+        for (final source in await _sourceDao.getEnabledPart())
           source.bookSourceUrl: source.customOrder,
       };
       stored.removeWhere((book) => !orders.containsKey(book.origin));

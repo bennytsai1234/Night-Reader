@@ -10,7 +10,6 @@ import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/context_ext.dart';
 import 'package:night_reader/shared/widgets/hit_slop.dart';
-import 'package:night_reader/shared/widgets/lists/grouped_section.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
@@ -27,15 +26,14 @@ import 'package:night_reader/core/chinese/ui_language.dart';
 /// 所有輸出值都會對齊 `min + n * step` 的格點並限制在 `[min, max]` 內，
 /// 呼叫端不會收到拖動條那種任意小數。
 ///
-/// 本身不帶左右內距、高度是帶控制元件的列（48）；放進分組卡片時以
+/// 本身不帶左右內距、高度是一般單行列（48）；放進分組卡片時以
 /// `GroupedContent` 提供列內距。看得到的步進鈕與數值膠囊高 32，「＋」的右緣
 /// 就是這一列的右緣；點擊範圍上下左右都補到 44（左右超出的部分要卡片的內距
 /// 接得住）。
 ///
 /// 數值膠囊的寬度照 [min]–[max] 裡最寬的字定，加減時不左右晃；一般字級下每
 /// 一列都是 64，幾列上下對齊。
-class NumberStepperRow extends StatefulWidget
-    implements GroupedControlRow, GroupedSkeletonItem {
+class NumberStepperRow extends StatefulWidget implements GroupedSkeletonItem {
   const NumberStepperRow({
     super.key,
     required this.label,
@@ -550,9 +548,8 @@ const double _kStepperControlHeight = 32;
 /// 步進鈕與數值膠囊的點擊範圍。
 const double _kStepperTapTarget = AppGlass.buttonSize;
 
-/// 列的上下內距：加上 44 高的點擊範圍是帶控制元件的列高 48。
-const double _kRowPadding =
-    (AppGrouped.controlRowHeight - _kStepperTapTarget) / 2;
+/// 列的上下內距：加上 44 高的點擊範圍是單行列高 48。
+const double _kRowPadding = (AppGrouped.rowMinHeight - _kStepperTapTarget) / 2;
 
 /// 標題另外的上下留白：字放大、換行時不貼著分隔線。
 const double _kLabelPadding = AppSpacing.xs;

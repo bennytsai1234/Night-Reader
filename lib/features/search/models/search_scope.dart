@@ -74,19 +74,19 @@ class SearchScope {
     save();
   }
 
-  /// 照書源管理的先後（[BookSourceDao.getEnabled]）；範圍只從裡面篩，不再重排。
-  static Future<List<BookSource>> _searchable(BookSourceDao dao) async => [
-    for (final source in await dao.getEnabled())
-      if (source.isSearchEnabledByRuntime) source,
-  ];
-
-  /// 取得搜尋範圍內的書源列表 (對標 getBookSourceParts)
-  Future<List<BookSource>> getBookSources() async {
+  /// 取得搜尋範圍內的書源列表 (對標 getBookSourceParts)。[stopped] 是這次搜尋
+  /// 不要了：停止讀取，交回空的，範圍不變（[BookSourceDao.readEnabled]）。
+  Future<List<BookSource>> getBookSources({bool Function()? stopped}) async {
     final dao = getIt<BookSourceDao>();
+    // 照書源管理的先後；範圍只從裡面篩，不再重排。
+    Future<List<BookSource>> searchable() => dao.readEnabled(
+      wanted: (source) => source.isSearchEnabledByRuntime,
+      stopped: stopped,
+    );
 
     if (_scope.isEmpty) {
       // 全部啟用書源
-      return _searchable(dao);
+      return searchable();
     }
 
     if (_scope.contains('::')) {
@@ -99,12 +99,13 @@ class SearchScope {
         return [source];
       }
       _scope = '';
-      return _searchable(dao);
+      return searchable();
     }
 
     // 分組模式
     final groups = _scope.split(',').where((s) => s.isNotEmpty).toList();
-    final allEnabled = await _searchable(dao);
+    final allEnabled = await searchable();
+    if (stopped?.call() ?? false) return const [];
     final found = <String>{};
     final result = <BookSource>[];
     for (final source in allEnabled) {

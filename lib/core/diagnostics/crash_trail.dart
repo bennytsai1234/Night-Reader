@@ -279,10 +279,12 @@ abstract final class CrashTrail {
   static const String _secretName =
       '(?:[\\w.-]*(?:$_secretEnding)|$_secretWhole)';
 
-  /// 有沒有任何一格可能是登入值。
+  /// 有沒有任何一格可能是登入值。先找名稱後面的那個符號再往回比名稱：從
+  /// 名稱找起的話，每個字都要把整串名稱試一遍，檢查更新一批失敗時會卡住畫面。
   static final RegExp _secretWord = RegExp(
-    '(?:$_secretEnding|$_secretWhole)[=\\s:"\'\\\\]',
+    '[=\\s:"\'\\\\](?<=(?:$_secretEnding|$_secretWhole).)',
     caseSensitive: false,
+    dotAll: true,
   );
 
   /// 代理寫成 `主機:埠@帳號@密碼`，或密碼裡有 `@`：分不出哪一段是主機，
@@ -341,10 +343,13 @@ abstract final class CrashTrail {
   /// 遮掉 [text] 裡網址的帳號密碼與書源網址選項、看起來像登入資料的欄位，
   /// 與 Cookie、Authorization 的值。崩潰日誌寫檔與讀出時也用它。
   static String redact(String text) {
-    var out = _withoutUrlOptions(text)
-        .replaceAllMapped(_manyAts, (m) => '${m[1]}***')
-        .replaceAllMapped(_urlUserInfo, (m) => '${m[1]}***@')
-        .replaceAllMapped(_authScheme, (m) => '${m[1]} ***');
+    var out = _withoutUrlOptions(text);
+    if (out.contains('@')) {
+      out = out
+          .replaceAllMapped(_manyAts, (m) => '${m[1]}***')
+          .replaceAllMapped(_urlUserInfo, (m) => '${m[1]}***@');
+    }
+    out = out.replaceAllMapped(_authScheme, (m) => '${m[1]} ***');
     if (out.contains('%')) {
       out = out
           .replaceAllMapped(_encodedUserInfo, (m) => '${m[1]}***%40')
@@ -515,9 +520,13 @@ abstract final class CrashTrail {
         !trimmed.startsWith('--- ');
   });
 
+  static final DateFormat _time = DateFormat('HH:mm:ss');
+  static final DateFormat _fullTime = DateFormat('yyyy-MM-dd HH:mm:ss');
+
   static String _format(int ms, {bool full = false}) =>
-      DateFormat(full ? 'yyyy-MM-dd HH:mm:ss' : 'HH:mm:ss')
-          .format(DateTime.fromMillisecondsSinceEpoch(ms));
+      (full ? _fullTime : _time).format(
+        DateTime.fromMillisecondsSinceEpoch(ms),
+      );
 
   /// 寫完正在寫的那一次（測試用）。
   @visibleForTesting

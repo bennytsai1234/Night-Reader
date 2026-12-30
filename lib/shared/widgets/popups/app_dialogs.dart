@@ -473,9 +473,7 @@ class AppAlert<T> extends StatelessWidget {
               }
             : null,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            minHeight: AppGrouped.rowMinHeight + AppSpacing.xs,
-          ),
+          constraints: const BoxConstraints(minHeight: AppGrouped.rowMinHeight),
           child: Padding(
             padding: const EdgeInsets.symmetric(
               horizontal: _labelPadding,

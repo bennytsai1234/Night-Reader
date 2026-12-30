@@ -14,6 +14,7 @@ import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
@@ -254,6 +255,34 @@ void main() {
       await tester.pumpAndSettle();
       expect(names(service).indexOf('任務1'), greaterThan(12));
     });
+  });
+
+  testWidgets('沒有任務時，空狀態停在頁首下緣到底部的同一個比例', (tester) async {
+    setUpScreenshot(tester);
+    tester.view.padding = FakeViewPadding(
+      top: 59 * tester.view.devicePixelRatio,
+      bottom: 34 * tester.view.devicePixelRatio,
+    );
+    addTearDown(tester.view.reset);
+    final service = await loadService(tester);
+    service.tasks.clear();
+    service.update();
+    await pumpDownloadManager(tester, service);
+    await tester.pumpAndSettle();
+    final state = find.byType(AppStateView);
+    final context = tester.element(state);
+    final inset = MediaQuery.paddingOf(context);
+    final area = inset.deflateRect(Offset.zero & MediaQuery.sizeOf(context));
+    expect(inset.top, greaterThan(59 + AppGlass.buttonSize));
+    expect(
+      tester
+          .getRect(
+            find.descendant(of: state, matching: find.byType(Column)).first,
+          )
+          .center
+          .dy,
+      closeTo(area.top + area.height * AppStateView.centerAt, 0.5),
+    );
   });
 
   testWidgets('清除已完成只移除完成紀錄，說明下載內容保留', (tester) async {

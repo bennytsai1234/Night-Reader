@@ -29,22 +29,36 @@ class _Sources extends Fake implements BookSourceDao {
   _Sources([this.count = 0]);
 
   final int count;
+
+  /// 完整的書源讀了幾次；分組只看不含規則的那幾欄。
   int reads = 0;
+  int partReads = 0;
 
   @override
-  Future<List<BookSource>> getEnabled() async {
-    reads++;
-    return [
-      for (var i = 0; i < count; i++)
-        BookSource(
-          bookSourceUrl: 'https://s$i.example',
-          bookSourceName: 's$i',
-          bookSourceGroup: '分組',
-          searchUrl: '/search?q={{key}}',
-          ruleSearch: SearchRule(coverUrl: 'img@src'),
-        ),
-    ];
+  Future<List<BookSource>> getEnabledPart() async {
+    partReads++;
+    return _all;
   }
+
+  @override
+  Future<List<BookSource>> readEnabled({
+    required bool Function(BookSource source) wanted,
+    bool Function()? stopped,
+  }) async {
+    reads++;
+    return _all.where(wanted).toList();
+  }
+
+  List<BookSource> get _all => [
+    for (var i = 0; i < count; i++)
+      BookSource(
+        bookSourceUrl: 'https://s$i.example',
+        bookSourceName: 's$i',
+        bookSourceGroup: '分組',
+        searchUrl: '/search?q={{key}}',
+        ruleSearch: SearchRule(coverUrl: 'img@src'),
+      ),
+  ];
 }
 
 class _SearchCache extends Fake implements SearchBookDao {
@@ -140,7 +154,11 @@ void main() {
         await tester.pump(const Duration(milliseconds: 16));
       }
       expect(tester.hasRunningAnimations, isTrue);
-      expect(sources.reads + cache.reads, 0, reason: '還在滑入');
+      expect(
+        sources.reads + sources.partReads + cache.reads,
+        0,
+        reason: '還在滑入',
+      );
     }
 
     testWidgets('$name：滑入播完才讀書源，只讀一次', (tester) async {
@@ -155,7 +173,7 @@ void main() {
       await openHalfway(tester);
       tester.state<NavigatorState>(find.byType(Navigator)).pop();
       await tester.pumpAndSettle();
-      expect(sources.reads + cache.reads, 0);
+      expect(sources.reads + sources.partReads + cache.reads, 0);
       expect(tester.takeException(), isNull);
     });
   }

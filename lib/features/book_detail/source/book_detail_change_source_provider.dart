@@ -42,19 +42,13 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
       // 一建立就算搜尋中：startSearch 要先等資料庫查詢才會標記，這段空檔
       // 不能讓面板閃出沒有來源的樣子。
       isSearching = true;
-      final sources = _readSources();
-      unawaited(loadGroups(sources));
-      unawaited(startSearch(sources));
+      unawaited(loadGroups());
+      unawaited(startSearch());
     }
   }
 
+  /// 面板的滑入動畫；播完才讀書源、開始搜尋（ADR 0018）。
   final Future<void>? _entrance;
-
-  /// 啟用的書源，等面板滑入播完才讀。
-  Future<List<BookSource>> _readSources() async {
-    if (_entrance != null) await _entrance;
-    return _disposed ? const [] : await _sourceDao.getEnabled();
-  }
 
   static const int _maxConcurrentSearches = 6;
 
@@ -102,9 +96,10 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
   bool _disposed = false;
   final Set<CancelToken> _activeSearchTokens = <CancelToken>{};
 
-  /// [enabled] 是剛讀好的書源；沒給就讀一次。
-  Future<void> loadGroups([Future<List<BookSource>>? enabled]) async {
-    final sources = await (enabled ?? _readSources());
+  Future<void> loadGroups() async {
+    if (_entrance != null) await _entrance;
+    if (_disposed) return;
+    final sources = await _sourceDao.getEnabledPart();
     if (_disposed) return;
 
     final counts = <String, int>{};
@@ -147,12 +142,11 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
   }
 
   /// 照目前的分組與校驗作者搜一輪；這次面板抓過目錄的書直接列，不重抓。
-  /// [enabled] 同 [loadGroups]。
-  Future<void> startSearch([Future<List<BookSource>>? enabled]) async {
+  Future<void> startSearch() async {
     _cancelActiveSearch();
     final searchId = ++_activeSearchId;
     try {
-      await _search(searchId, enabled ?? _readSources());
+      await _search(searchId);
     } catch (e) {
       // 任何一步出錯（含讀書源、讀搜尋快取）：收掉搜尋中，寫出原因。
       if (!_isSearchActive(searchId)) return;
@@ -162,8 +156,8 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> _search(int searchId, Future<List<BookSource>> enabled) async {
-    final enabledSources = _searchable(await enabled);
+  Future<void> _search(int searchId) async {
+    final enabledSources = await _loadEnabledSources(searchId);
     if (!_isSearchActive(searchId)) return;
     final shelf = await _readShelf();
     if (!_isSearchActive(searchId)) return;
@@ -436,16 +430,22 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
   bool _isSearchActive(int searchId) =>
       !_disposed && searchId == _activeSearchId;
 
-  /// [enabled] 裡這一輪要搜的：找得到這類書、不是現在的書源、在選的分組裡。
-  List<BookSource> _searchable(List<BookSource> enabled) {
+  Future<List<BookSource>> _loadEnabledSources(int searchId) async {
+    if (_entrance != null) await _entrance;
+    if (!_isSearchActive(searchId)) return const [];
     final group = selectedGroup;
+    final sources = await _sourceDao.readEnabled(
+      wanted: (source) =>
+          source.isSearchEnabledByRuntime &&
+          source.bookSourceUrl != book.origin &&
+          (group == null ||
+              splitSourceGroups(source.bookSourceGroup ?? '').contains(group)),
+      stopped: () => !_isSearchActive(searchId),
+    );
+    // 是不是聚合源要看規則，讀回來才篩得準。
     return [
-      for (final source in enabled)
-        if (source.isSearchableFor(book.bookKind, includeAggregates: true) &&
-            source.bookSourceUrl != book.origin &&
-            (group == null ||
-                splitSourceGroups(source.bookSourceGroup ?? '')
-                    .contains(group)))
+      for (final source in sources)
+        if (source.isSearchableFor(book.bookKind, includeAggregates: true))
           source,
     ];
   }

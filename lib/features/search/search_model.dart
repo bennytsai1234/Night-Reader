@@ -377,7 +377,9 @@ class SearchModel {
     cancelSearch();
     final generation = _generation;
     final asked = scope.toString();
-    final scoped = await scope.getBookSources();
+    final scoped = await scope.getBookSources(
+      stopped: () => generation != _generation,
+    );
     if (generation == _generation && scope.toString() != asked) {
       onScopeNarrowed?.call(scope.toString());
     }
