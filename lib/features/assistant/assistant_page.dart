@@ -150,7 +150,9 @@ class _AssistantPageState extends State<AssistantPage>
 
   Future<void> _clear() async {
     if (_busy) return;
-    setState(() => _busy = true);
+    _busy = true;
+    // 確認框自己就要建滿一格，被它蓋住的這一頁晚一格再換成不能按的樣子。
+    WidgetsBinding.instance.addPostFrameCallback((_) => _redraw());
     try {
       if (!await _confirm(
         const AssistantImpact(

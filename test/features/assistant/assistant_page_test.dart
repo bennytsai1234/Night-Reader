@@ -227,6 +227,35 @@ void main() {
     expect(find.byType(AiRepairSettingsPage), findsOneWidget);
   });
 
+  testWidgets('按清除對話時，確認框出來的那一格不重建整段對話', (tester) async {
+    final session = await openChat(tester, theme, PageService());
+    await submit(tester, session, '把正文字號改成 20');
+    var rebuilt = 0;
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget is AssistantConversation) rebuilt++;
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = null);
+    final button = find.byTooltip('清除對話');
+    await tester.tap(button);
+    await tester.pump();
+    final inFirstFrame = rebuilt;
+    await tester.pump(const Duration(milliseconds: 8));
+    debugOnRebuildDirtyWidget = null;
+    expect(find.textContaining('無法復原'), findsWidgets);
+    expect(inFirstFrame, 0);
+    // 下一格就換成不能按的樣子。
+    expect(rebuilt, 1);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('無法復原'), findsWidgets);
+    // 等「已套用」的提示收掉。
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('送出後可以按提示復原，清除對話需確認', (tester) async {
     final session = await openChat(tester, theme, PageService());
     await submit(tester, session, '把正文字號改成 20');
