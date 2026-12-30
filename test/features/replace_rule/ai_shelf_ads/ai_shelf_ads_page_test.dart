@@ -35,6 +35,7 @@ import 'package:provider/provider.dart';
 import '../../../support/ai_shelf_ads_fakes.dart';
 import '../../../support/app_harness.dart' hide settle;
 import '../../../support/screen.dart';
+import '../../../support/result_fade.dart';
 
 const _service = '{"baseUrl":"https://ai.example/v1","apiKey":"k","model":"m"}';
 
@@ -318,6 +319,35 @@ void main() {
     await tester.tap(find.text('復原'));
     await settle(tester, () => shown('已復原'));
     expect(await rules(tester), isEmpty);
+    await leave(tester);
+  });
+
+  testWidgets('找完廣告換成結果：淡入照舊，看得到了才念得到、按得到', (tester) async {
+    final semantics = tester.ensureSemantics();
+    final reply = Completer<AiReply>();
+    var asked = 0;
+    await show(
+      tester,
+      () => pageOf(
+        starter((_, _) async {
+          asked++;
+          return reply.future;
+        }),
+        description: '去掉閒話區',
+      ),
+    );
+    await tester.tap(find.text('開始找'));
+    await settle(tester, () => asked > 0);
+    await tester.pump(const Duration(seconds: 1));
+    reply.complete(adsReply([adsNoticeRule, adsPromoRule]));
+    for (var i = 0; i < 400 && find.text('套用範圍').evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+      await tester.pump();
+    }
+    await expectResultFadesIn(tester, result: '套用範圍', old: '結束');
+    semantics.dispose();
     await leave(tester);
   });
 
