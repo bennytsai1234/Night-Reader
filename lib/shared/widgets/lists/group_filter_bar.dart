@@ -145,8 +145,11 @@ class _GroupFilterBarState<T> extends State<GroupFilterBar<T>> {
     for (final (index, group) in widget.groups.indexed) {
       if (used >= room) return index;
       used += GlassCapsule.horizontalPadding * 2 + AppSpacing.sm;
-      for (final rune in group.label.runes) {
-        used += em * (rune >= 0x2e80 ? 0.9 : 0.25);
+      for (final char in group.label.characters) {
+        final rune = char.runes.first;
+        // 半形片假名與半形韓文字母和英數一樣窄。
+        final wide = rune >= 0x2e80 && (rune < 0xff61 || rune > 0xffdc);
+        used += em * (wide ? 0.9 : 0.25);
       }
     }
     return widget.groups.length;

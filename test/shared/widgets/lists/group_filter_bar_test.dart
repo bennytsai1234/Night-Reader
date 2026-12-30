@@ -213,6 +213,7 @@ void main() {
       String? selected,
       bool busy = false,
       bool touchFirst = false,
+      List<String>? groups,
     }) async {
       await tester.binding.setSurfaceSize(const Size(360, 640));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -255,7 +256,7 @@ void main() {
         );
         await tester.pump(const Duration(seconds: 1));
       }
-      shown.value = (groups: names, selected: selected);
+      shown.value = (groups: groups ?? names, selected: selected);
       await tester.pump();
     }
 
@@ -395,6 +396,21 @@ void main() {
     testWidgets('分組還沒讀到就碰過這一列，讀到時照樣只建看得到的', (tester) async {
       await openThenLoad(tester, touchFirst: true);
       expectOnlyVisible(tester);
+    });
+
+    testWidgets('半形片假名與組合表情照看起來的寬度估，不會少建右緣那一顆', (tester) async {
+      Future<int> builtWith(String unit) async {
+        await openThenLoad(
+          tester,
+          groups: [for (var i = 0; i < count; i++) '${unit * 4}${i + 10}'],
+        );
+        final chips = find.byType(GlassCapsule).evaluate().length;
+        await tester.pumpWidget(const SizedBox.shrink());
+        return chips;
+      }
+
+      expect(await builtWith('ｶ'), await builtWith('a'));
+      expect(await builtWith('👨‍👩‍👧'), await builtWith('家'));
     });
 
     testWidgets('補到一半就關掉不出錯', (tester) async {
