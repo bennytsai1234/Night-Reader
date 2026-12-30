@@ -424,8 +424,11 @@ void main() {
       final change = await pumpCard(tester);
       change(['i1', 'i0', 'i2', 'i3', 'i4']);
       await tester.pump();
+      // 第二格才開始走。
+      await tester.pump();
       await tester.pump(const Duration(milliseconds: 80));
       final before = {for (final id in all) id: top(tester, id)};
+      expect(before['i0'], inExclusiveRange(1, 79), reason: '滑到一半');
       change(['i1', 'i2', 'i0', 'i3', 'i4']);
       await tester.pump();
       for (final id in all) {
@@ -438,6 +441,8 @@ void main() {
     testWidgets('快滑到定位時按得到，按到的是手指下的那一列', (tester) async {
       final change = await pumpCard(tester);
       change(['i1', 'i2', 'i3', 'i4']);
+      await tester.pump();
+      // 第二格才開始走。
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 160));
       // 按在畫出來的那一列上緣：排版的位置在它上面一點。
