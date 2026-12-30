@@ -203,7 +203,8 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
   AiFindSession? _finishedHere;
 
   /// 結果一次冒出好幾本：做完時淡入，按「看過沒推薦」時從上往下拉開。
-  final RowBatch _arriving = RowBatch(first: 0, perFrame: 1);
+  /// 換成結果的下一格才第一次畫外框，第一本再晚一格（-1）：不和它擠同一格。
+  final RowBatch _arriving = RowBatch(first: -1, perFrame: 1);
   final RowBatch _expanding = RowBatch(first: 5, perFrame: 2);
 
   @override

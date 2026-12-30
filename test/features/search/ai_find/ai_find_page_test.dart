@@ -692,7 +692,7 @@ void main() {
     await tester.pump();
     await settle(tester, () => run.isFinished);
     // 下一格才換成結果，之後一格建一段：書、再來是說明，這時都還看不到。
-    for (var i = 0; i < 3; i++) {
+    for (var i = 0; i < 4; i++) {
       await tester.pump();
     }
 
@@ -1260,8 +1260,13 @@ void main() {
     expect(find.text('補充條件', skipOffstage: false), findsNothing);
     await tester.pump(const Duration(milliseconds: 8));
     expect(find.text('補充條件', skipOffstage: false), findsOneWidget);
+    final books = <int>[];
+    for (var i = 0; i < 7; i++) {
+      books.add(foundBooks.evaluate().length);
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    expect(books, [0, 0, 1, 2, 3, 4, 5], reason: '外框先畫，之後一格一本');
     await tester.pumpAndSettle();
-    expect(foundBooks.evaluate().length, 5);
     await closeFind(tester, run);
   });
 
