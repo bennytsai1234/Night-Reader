@@ -374,15 +374,20 @@ class _FloatingTabBarState extends State<FloatingTabBar>
     _moveLens(index);
   }
 
-  /// 膠囊離開頁面或手指，改去 [index]；系統關閉動畫時直接到、不浮起。
+  /// 膠囊離開頁面或手指，改去 [index]：按著時浮起，放手後快到了才落下。系統
+  /// 關閉動畫時直接到、不浮起。
   void _moveLens(int index, {double? velocity}) {
     if (_isStill) {
       _lens.place(index.toDouble());
       return;
     }
-    _lens
-      ..lifted = _touch != null
-      ..moveTo(index.toDouble(), velocity: velocity);
+    if (_touch != null) {
+      _lens
+        ..lifted = true
+        ..moveTo(index.toDouble(), velocity: velocity);
+    } else {
+      _lens.landAt(index.toDouble(), velocity: velocity);
+    }
     _wake();
   }
 
@@ -445,6 +450,7 @@ class _FloatingTabBarState extends State<FloatingTabBar>
     } else if (touch.strayed) {
       _letGo();
     } else {
+      if (touch.index != widget.currentIndex) AppHaptics.select();
       _choose(touch.index);
       widget.onTap(touch.index);
     }
@@ -469,7 +475,7 @@ class _FloatingTabBarState extends State<FloatingTabBar>
     }
   }
 
-  /// 放手：膠囊落下、滑到 [index]。主頁重建之後照它給的狀態走。
+  /// 放手：膠囊滑到 [index] 落下。主頁重建之後照它給的狀態走。
   void _choose(int index, {double? velocity}) {
     _hold?.cancel();
     _touch = null;
