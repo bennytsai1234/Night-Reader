@@ -120,6 +120,89 @@ void main() {
 
   tearDown(() => getIt.unregister<SharedPreferences>());
 
+  group('展開中的書源換到清單的別的位置', () {
+    BookSource source(int i, {String? group}) => BookSource(
+      bookSourceUrl: 'https://s$i.example',
+      bookSourceName: '書源$i',
+      bookSourceGroup: group,
+      exploreUrl: 'https://s$i.example/explore',
+      customOrder: i,
+    );
+    late StreamController<List<BookSource>> updates;
+    late ExploreProvider provider;
+
+    Future<void> open(WidgetTester tester, List<BookSource> sources) async {
+      updates = StreamController<List<BookSource>>();
+      addTearDown(updates.close);
+      provider = ExploreProvider(
+        sourceDao: _FakeSourceDao.stream(updates.stream),
+        kindsLoader: (_, {source}) async => [
+          for (var i = 0; i < 300; i++)
+            ExploreKind(title: '分類$i', url: 'https://k$i.example'),
+        ],
+      );
+      addTearDown(provider.dispose);
+      updates.add(sources);
+      await tester.pumpWidget(
+        ChangeNotifierProvider<ExploreProvider>.value(
+          value: provider,
+          child: MaterialApp(
+            theme: buildAppTheme(AppStyle.paper, Brightness.light),
+            home: const ExplorePage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('離開分組、清單退回「全部」：分類照樣畫好', (tester) async {
+      await open(tester, [
+        for (var i = 0; i < 30; i++) source(i, group: i == 3 ? '甲' : null),
+      ]);
+      provider.setGroupFilter('甲');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('書源3'));
+      await tester.pumpAndSettle();
+      expect(find.text('分類0'), findsOneWidget);
+
+      updates.add([for (var i = 0; i < 30; i++) source(i)]);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(provider.selectedGroup, isNull);
+      expect(find.text('書源0').hitTestable(), findsOneWidget);
+      expect(find.text('書源3').hitTestable(), findsOneWidget);
+      expect(find.text('分類0').hitTestable(), findsOneWidget);
+    });
+
+    testWidgets('正捲在分類後段時被排到最後：看得到的地方不留空白', (tester) async {
+      await open(tester, [for (var i = 0; i < 30; i++) source(i)]);
+      await tester.tap(find.text('書源3'));
+      await tester.pumpAndSettle();
+      final list = Scrollable.of(tester.element(find.text('分類0'))).position;
+      while (list.pixels < 2200) {
+        list.jumpTo(list.pixels + 200);
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+
+      updates.add([
+        for (var i = 0; i < 30; i++)
+          if (i != 3) source(i),
+        source(3),
+      ]);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final kinds = find.textContaining(RegExp(r'^分類\d+$')).hitTestable();
+      final rows = [
+        for (final kind in kinds.evaluate())
+          tester.getCenter(find.byWidget(kind.widget)).dy,
+      ]..sort();
+      expect(rows, isNotEmpty);
+      expect(rows.first, lessThan(150));
+      expect(rows.last, greaterThan(550));
+    });
+  });
+
   testWidgets('expanding the next source without collapsing keeps it in view', (
     tester,
   ) async {
