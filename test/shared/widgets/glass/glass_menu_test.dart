@@ -229,8 +229,8 @@ void main() {
     await tester.tap(find.text('開'));
     var built = 0;
     final previous = debugOnRebuildDirtyWidget;
-    debugOnRebuildDirtyWidget = (element, again) {
-      if (!again && element.widget is LaterRow) built++;
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget is LaterRow) built++;
     };
     await tester.pump();
     debugOnRebuildDirtyWidget = previous;
