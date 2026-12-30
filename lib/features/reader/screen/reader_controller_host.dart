@@ -27,6 +27,7 @@ import 'package:night_reader/features/reader/session/reader_progress_controller.
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/viewport/reader_viewport_controller.dart';
 import 'package:night_reader/features/replace_rule/replace_rule_deadline.dart';
+import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 
 /// 排版設定送出的一筆：送出時用的 Runtime 與版面。
@@ -231,12 +232,40 @@ class ReaderControllerHost {
     _syncAutoPagePause();
   }
 
+  /// 正在開著的面板與接著做的事有幾件（[holdAutoPageDuring]）；面板裡可以
+  /// 再開一層，也可能還沒收完又開下一個，全部結束才放開。
+  int _autoPageHolds = 0;
+
+  /// 做 [work]（打開面板到關掉，連同選了之後接著做的事）的期間自動捲動保持
+  /// 暫停，做完、取消或失敗都放開。那時還有別頁蓋著 [context] 這個閱讀器，
+  /// 就等它移走、正文露出來才放開。和 [holdAutoPageWhileAway] 不同，途中選單
+  /// 開過又關上也照樣停著。
+  Future<T> holdAutoPageDuring<T>(
+    BuildContext context,
+    Future<T> Function() work,
+  ) async {
+    _autoPageHolds += 1;
+    _syncAutoPagePause();
+    try {
+      return await work();
+    } finally {
+      unawaited(_dropAutoPageHold(context));
+    }
+  }
+
+  Future<void> _dropAutoPageHold(BuildContext context) async {
+    if (context.mounted) await TransitionSettled.uncovered(context);
+    _autoPageHolds -= 1;
+    if (_isMounted()) _syncAutoPagePause();
+  }
+
   /// 目錄從開始拖出到完全收起前，正文維持在同一處。
   final ValueListenable<bool>? _chapterPanelShown;
 
   void _syncAutoPagePause() => autoPage?.setPaused(
     menu.controlsVisible.value ||
         _awayOverMenu ||
+        _autoPageHolds > 0 ||
         (_chapterPanelShown?.value ?? false),
   );
 
