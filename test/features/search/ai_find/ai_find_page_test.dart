@@ -280,7 +280,7 @@ void main() {
               work: BackgroundWork(platform: _Platform()),
               reopen: (progress, log) async => AiFindSession.restore(
                 progress,
-                library: _Library(),
+                library: (_) => _Library(),
                 log: log,
                 ask: (_, _) async => throw StateError('不該再問'),
               ),
@@ -354,7 +354,7 @@ void main() {
                 work: work,
                 reopen: (progress, log) async => AiFindSession.restore(
                   progress,
-                  library: _Library(),
+                  library: (_) => _Library(),
                   log: log ?? newLog('補充'),
                   serviceLabel: changed ? 'new.example · m' : 'ai.example · m',
                   ask: (messages, _) async {
@@ -1167,7 +1167,7 @@ void main() {
               reopen: (progress, log) async {
                 final next = AiFindSession.restore(
                   progress,
-                  library: _Library(),
+                  library: (_) => _Library(),
                   ask: (_, _) async =>
                       _call('submit', {'books': [], 'summary': '沒找到想要的'}),
                   log: log,

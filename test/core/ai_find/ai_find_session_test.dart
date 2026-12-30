@@ -1306,7 +1306,7 @@ void main() {
     ]);
     final next = AiFindSession.restore(
       followUp,
-      library: _Library({
+      library: (_) => _Library({
         '重搜': [_book('獵影人')..intro = null],
       }),
       ask: nextAi.call,
@@ -1357,7 +1357,7 @@ void main() {
     ]);
     final next = AiFindSession.restore(
       progress,
-      library: _Library({
+      library: (_) => _Library({
         '武俠': [_book('書三')],
       }),
       ask: nextAi.call,
@@ -1647,7 +1647,7 @@ void main() {
 
         final resumed = AiFindSession.restore(
           saved[1],
-          library: library,
+          library: (_) => library,
           ask: _Ai([
             _calls([
               ('submit', {'books': [], 'summary': '交'}),
@@ -1688,7 +1688,7 @@ void main() {
       ]);
       final resumed = AiFindSession.restore(
         jsonEncode({...json, 'agent': agent}),
-        library: _Library({}),
+        library: (_) => _Library({}),
         ask: next.call,
         log: AiRepairLog.find(
           description: '爽文、穿越',
@@ -1779,7 +1779,7 @@ void main() {
           final next = _Ai(script().sublist(k));
           final resumed = AiFindSession.restore(
             progress,
-            library: library(),
+            library: (_) => library(),
             ask: next.call,
             log: AiRepairLog.find(
               description: '爽文、穿越',
@@ -1851,7 +1851,7 @@ void main() {
 
       final resumed = AiFindSession.restore(
         saved.last,
-        library: covered(),
+        library: (_) => covered(),
         ask: _Ai(replies().sublist(1)).call,
         log: AiRepairLog.find(description: '穿越', directory: () async => logs),
       );
@@ -1867,7 +1867,7 @@ void main() {
       candidate['detail'] = {'coverUrl': cover.url};
       final legacy = AiFindSession.restore(
         jsonEncode(old),
-        library: covered(),
+        library: (_) => covered(),
         ask: _Ai(replies().sublist(1)).call,
         log: AiRepairLog.find(description: '穿越', directory: () async => logs),
       );
@@ -1946,7 +1946,7 @@ void main() {
         final ai = _Ai([script().last]);
         final next = AiFindSession.restore(
           saved.last,
-          library: library(),
+          library: (_) => library(),
           ask: ai.call,
           log: find.log,
         );
@@ -2020,7 +2020,7 @@ void main() {
       final reopened = library();
       final next = AiFindSession.restore(
         saved.last,
-        library: reopened,
+        library: (_) => reopened,
         ask: ask(service.client()),
         log: find.log,
       );
@@ -2064,7 +2064,7 @@ void main() {
         var retried = 0;
         final next = AiFindSession.restore(
           saved.last,
-          library: library(),
+          library: (_) => library(),
           ask: (_, _) async {
             retried++;
             return text;
@@ -2104,7 +2104,7 @@ void main() {
       var asked = 0;
       final next = AiFindSession.restore(
         saved.last,
-        library: library(),
+        library: (_) => library(),
         ask: (messages, _) async {
           expect(sent(messages), seen.last);
           if (++asked == 1) throw const AiEmptyReply();
@@ -2192,7 +2192,7 @@ void main() {
           expect((loop['stats'] as Map)['cached'], 60);
           final next = AiFindSession.restore(
             saved.last,
-            library: library(),
+            library: (_) => library(),
             ask: _Ai([script().last]).call,
             log: find.log,
           );
@@ -2217,7 +2217,7 @@ void main() {
       var asked = 0;
       final next = AiFindSession.restore(
         saved.last,
-        library: library(),
+        library: (_) => library(),
         ask: (_, _) async => ++asked == 1
             ? throw const AiStalled('沒有回應')
             : _calls([
@@ -2277,7 +2277,7 @@ void main() {
       ]);
       final next = AiFindSession.restore(
         progress,
-        library: library(),
+        library: (_) => library(),
         ask: after.call,
         log: AiRepairLog.find(description: '補充', directory: () async => logs),
       );
@@ -2371,7 +2371,7 @@ void main() {
       final ai = _Ai([]);
       final next = AiFindSession.restore(
         saved[1],
-        library: library()..storedSecrets['https://a.test'] = secret,
+        library: (_) => library()..storedSecrets['https://a.test'] = secret,
         ask: ai.call,
         log: find.log,
       );
@@ -2425,7 +2425,7 @@ void main() {
         final ai = _Ai([]);
         final next = AiFindSession.restore(
           data,
-          library: library(),
+          library: (_) => library(),
           service: (baseUrl: url, model: model, effort: '', apiKey: ''),
           serviceLabel: 'ai.example · $model',
           ask: ai.call,
@@ -2449,7 +2449,7 @@ void main() {
       final resumed = AiFindSession.restore(
         jsonEncode(old),
         service: service,
-        library: library(),
+        library: (_) => library(),
         ask: _Ai([]).call,
         log: original.log,
       );
@@ -2496,7 +2496,7 @@ void main() {
         final next = _Ai([]);
         final resumed = AiFindSession.restore(
           saved[1],
-          library: library(),
+          library: (_) => library(),
           ask: next.call,
           serviceLabel: label,
           log: AiRepairLog.find(
@@ -2568,7 +2568,7 @@ void main() {
 
       final next = AiFindSession.restore(
         saved,
-        library: _Library({}),
+        library: (_) => _Library({}),
         ask: (_, _) async => throw const AiServiceException(
           '額度用完',
           usage: (prompt: 10, cached: 0, completion: 1, reasoning: 0),
@@ -2625,7 +2625,7 @@ void main() {
       await find.start();
       final paused = AiFindSession.restore(
         saved[2],
-        library: library(),
+        library: (_) => library(),
         ask: _Ai(const []).call,
         log: AiRepairLog.find(
           description: '爽文、穿越',
@@ -2653,7 +2653,7 @@ void main() {
       expect(
         () => AiFindSession.restore(
           progress,
-          library: library(),
+          library: (_) => library(),
           ask: _Ai(const []).call,
         ),
         throwsFormatException,

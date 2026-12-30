@@ -96,15 +96,17 @@ class AiFindSession extends ChangeNotifier {
   final String preference;
 
   /// 讀回暫停時存的 [progress]（每一輪開頭存的那份），還沒開始；[start] 從
-  /// 存的那一輪接著問（背景工作接著做，ADR 0058）。[log] 是同一次開 App 裡
+  /// 存的那一輪接著問（背景工作接著做，ADR 0058）。[library] 收到存檔裡的
+  /// 搜尋範圍。[serviceLabel] 沒給是照存檔的（只顯示、不接著做）。整份存檔很
+  /// 長，只解析這一次。[log] 是同一次開 App 裡
   /// 暫停前的紀錄；App 重開後沒有，接著寫同一個檔。格式不對時丟
   /// [FormatException]。
   factory AiFindSession.restore(
     String progress, {
-    required AiFindLibrary library,
+    required AiFindLibrary Function(String scope) library,
     AgentAsk? ask,
     AiService? service,
-    String serviceLabel = '',
+    String? serviceLabel,
     AiRepairLog? log,
   }) {
     final json = switch (jsonDecode(progress)) {
@@ -118,8 +120,11 @@ class AiFindSession extends ChangeNotifier {
       _ => throw FormatException('找書的存檔少了 $key'),
     };
     final description = read<String>('description');
+    final scope = _savedScope(json['version'], read<String>('scope'));
+    final savedLabel = json['serviceLabel'];
+    final label = serviceLabel ?? (savedLabel is String ? savedLabel : '');
     final same = service == null
-        ? json['serviceLabel'] == serviceLabel
+        ? savedLabel == label
         : json['serviceStamp'] == _stamp(service);
     final tag = json['conversationId'];
     final session = AiFindSession(
@@ -142,10 +147,10 @@ class AiFindSession extends ChangeNotifier {
         final List<Object?> items => items.whereType<String>().toList(),
         _ => const [],
       },
-      library: library,
+      library: library(scope),
       ask: ask,
-      serviceLabel: serviceLabel,
-      scope: _savedScope(json['version'], read<String>('scope')),
+      serviceLabel: label,
+      scope: scope,
       log:
           log ??
           AiRepairLog.find(
@@ -176,21 +181,6 @@ class AiFindSession extends ChangeNotifier {
     return session;
   }
 
-  /// 存檔裡的搜尋範圍；讀不出來是 null。
-  static String? scopeOf(String progress) {
-    try {
-      if (jsonDecode(progress) case {
-        'version': final int version,
-        'scope': final String scope,
-      }) {
-        return _savedScope(version, scope);
-      }
-    } on FormatException {
-      return null;
-    }
-    return null;
-  }
-
   static String _savedScope(Object? version, String scope) {
     if (version == 1) return AiFindScope.save(scope);
     if (version == aiFindProgressVersion &&
@@ -198,21 +188,6 @@ class AiFindSession extends ChangeNotifier {
       return scope;
     }
     return AiFindScope.unavailable;
-  }
-
-  /// 存檔裡的「主機名 · 模型」；讀不出來是 null。
-  static String? serviceLabelOf(String progress) =>
-      _field(progress, 'serviceLabel');
-
-  static String? _field(String progress, String key) {
-    try {
-      final json = jsonDecode(progress);
-      return json is Map<String, Object?> && json[key] is String
-          ? json[key]! as String
-          : null;
-    } on FormatException {
-      return null;
-    }
   }
 
   /// 存檔裡看得出來的那幾項（描述、深度、開始的時刻），接不下去時用來
@@ -286,7 +261,8 @@ class AiFindSession extends ChangeNotifier {
   AgentCheckpoint? _resume;
 
   /// 最近一次存的內容與文字；內容裡的對話、工具狀態是存的當下另外抄的一份。
-  ({Map<String, Object?> data, String text})? _lastSaved;
+  /// `secrets` 是那時遮掉的登入值。
+  ({Map<String, Object?> data, String text, Set<String> secrets})? _lastSaved;
   bool _newTurn = false;
   List<AiMessage>? _accepted;
 
@@ -301,9 +277,10 @@ class AiFindSession extends ChangeNotifier {
   /// 存 [data] 並記著這份內容，之後補用量、暫停時直接改它再存，不必從文字
   /// 解析回來。
   void _save(Map<String, Object?> data) {
-    final masked = _privacy.progress(data);
+    final secrets = _secrets;
+    final masked = AiFindPrivacy(secrets).progress(data);
     final text = jsonEncode(masked);
-    _lastSaved = (data: masked, text: text);
+    _lastSaved = (data: masked, text: text, secrets: {...secrets});
     onCheckpoint?.call(text);
   }
 
@@ -508,8 +485,8 @@ class AiFindSession extends ChangeNotifier {
     if (end.kind == AgentEndKind.cancelled && _phase == WorkPhase.pausing) {
       // 暫停：結果不寫；接著做的是最後存的那一輪開頭，另開一段接著寫同
       // 一個檔，這一段的紀錄放回一般的修剪。
-      if (saved != null) {
-        // 開頭已經存過，遮到東西才再存。
+      if (saved != null && !setEquals(saved.secrets, _secrets)) {
+        // 開頭已經存過；之後才知道的登入值遮到東西才再存。
         final text = _progress(saved.data);
         if (text != saved.text) onCheckpoint?.call(text);
       }

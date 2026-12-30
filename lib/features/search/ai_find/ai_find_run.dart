@@ -97,16 +97,12 @@ class AiFindRun extends RepairRun {
     if (service == null) return null;
     return AiFindSession.restore(
       progress,
-      library: AppAiFindLibrary(scope: SearchScope(_scopeOf(progress))),
+      library: (scope) => AppAiFindLibrary(scope: SearchScope(scope)),
       service: service,
       serviceLabel: aiFindServiceLabel(service),
       log: log,
     );
   }
-
-  static String _scopeOf(String progress) =>
-      AiFindSession.scopeOf(progress) ??
-      (throw const FormatException('找不到搜尋範圍'));
 
   void _adopt(AiFindSession session) {
     _session = session
@@ -299,9 +295,8 @@ String aiFindServiceLabel(AiService service) =>
 AiFindSession _display(String progress, AiRepairLog? log) =>
     AiFindSession.restore(
       progress,
-      library: const _NoLibrary(),
+      library: (_) => const _NoLibrary(),
       ask: _noAsk,
-      serviceLabel: AiFindSession.serviceLabelOf(progress) ?? '',
       log: log,
     );
 
