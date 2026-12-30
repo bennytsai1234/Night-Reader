@@ -1,20 +1,28 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
-/// 一次已經拖動清單的觸控。短暫缺少座標時，只推進這個清單，
-/// 不合成手指事件，也不變更翻頁、面板和返回手勢看到的速度。
+/// 一次拖動。拖的是哪一個清單、先走了多遠、還差手指多少都記在這裡，跟著這根
+/// 手指走，和清單包了幾層物理、途中換成哪一份清單無關。
+///
+/// 短暫缺少座標時，只推進這個清單，不合成手指事件，也不變更翻頁、面板和返回
+/// 手勢看到的速度。
 final class TouchGlide {
   /// 最多先走多遠（邏輯像素）。猜錯時文字只多走這一小段。
-  static const double _limit = 4.5;
+  static const double _limit = 3.5;
 
-  /// 走到上限前，每秒至少還留多少可走（邏輯像素）。快滑時一下就會碰到上限，
-  /// 留一點慢慢走，等放開的這段時間文字不會整個停住。
-  static const double _creep = 60;
+  /// 走到上限前，每秒至少還留多少可走（邏輯像素）。不在前兩格就用完，等放開的
+  /// 這段時間文字不會整個停住。
+  static const double _creep = 85;
 
   ScrollPositionWithSingleContext? _owner;
   BuildContext? _context;
+
+  /// 手勢由哪一個清單接著。途中換了一份時和 [_context] 不同。
+  BuildContext? _home;
+  bool _applying = false;
   Simulation? _curve;
 
   /// 沿曲線先走了多遠，不含清單自己補的位置。
@@ -38,15 +46,26 @@ final class TouchGlide {
     _finished = false;
   }
 
-  double drag(ScrollMetrics metrics, double delta) {
-    if (metrics is! ScrollPositionWithSingleContext ||
-        metrics.axis != Axis.vertical ||
+  /// 手指讓 [position] 走一步。[apply] 照清單自己的物理算出要走多少，裡面可能
+  /// 又包著幾層同樣的物理，只有最外面這一次還先走的距離。
+  double drag(ScrollPosition position, double Function() apply) {
+    if (_applying) return apply();
+    _applying = true;
+    final double delta;
+    try {
+      delta = apply();
+    } finally {
+      _applying = false;
+    }
+    if (position is! ScrollPositionWithSingleContext ||
+        position.axis != Axis.vertical ||
         delta == 0) {
       return delta;
     }
-    if (metrics != _owner) {
-      _owner = metrics;
-      _context = metrics.context.storageContext;
+    if (position != _owner) {
+      _owner = position;
+      final context = position.context.storageContext;
+      if (context != _context) _context = _home = context;
       _credit = 0;
       received();
     }
@@ -57,6 +76,20 @@ final class TouchGlide {
     _credit -= paid;
     return delta + paid;
   }
+
+  /// 拖到一半，畫面上的 [from] 換成 [to]，同一根手指接著拖。先走的照算。
+  void handOver(ScrollPosition from, ScrollPositionWithSingleContext to) {
+    final context = from.context.storageContext;
+    if (_context != null && _context != context) return;
+    _home ??= context;
+    _context = to.context.storageContext;
+    // 還沒拖動清單的手指（包括按著別處的）不能推它。
+    if (_owner != null) _owner = to;
+  }
+
+  /// 接著手勢的清單 [context] 放手時，實際要滑的是哪一個。
+  BuildContext heldBy(BuildContext context) =>
+      context == _home ? _context! : context;
 
   bool get started => _curve != null;
 
@@ -69,7 +102,7 @@ final class TouchGlide {
   /// 沒有下一筆座標時，只借用捲動中的自由滑行曲線。碰到邊界就停。
   ///
   /// [elapsed] 是最後的移動走完多久，超過 [window] 才放手就不再滑行。
-  bool advance(int elapsed, int window, Offset Function() speed) {
+  bool advance(int elapsed, int window, VelocityEstimate? Function() speed) {
     final owner = _owner;
     if (owner == null || _finished) return false;
     final context = _context!;
@@ -86,11 +119,19 @@ final class TouchGlide {
       if (_credit != 0) return false;
       final box = context.findRenderObject();
       if (box is! RenderBox || !box.attached) return false;
-      final local = box.globalToLocal(speed()) - box.globalToLocal(Offset.zero);
+      final estimate = speed();
       final physics = owner.physics;
-      if (local.dy.abs() < physics.minFlingVelocity) return false;
+      if (estimate == null) return false;
+      double along(Offset global) =>
+          (box.globalToLocal(global) - box.globalToLocal(Offset.zero)).dy;
+      final speedAlong = along(estimate.pixelsPerSecond);
+      // 現在放開也不算甩的慢拖，不先走。
+      if (speedAlong.abs() <= physics.minFlingVelocity ||
+          along(estimate.offset).abs() <= physics.minFlingDistance) {
+        return false;
+      }
       final velocity =
-          (owner.axisDirection == AxisDirection.up ? local.dy : -local.dy)
+          (owner.axisDirection == AxisDirection.up ? speedAlong : -speedAlong)
               .clamp(-physics.maxFlingVelocity, physics.maxFlingVelocity);
       final curve = physics.createBallisticSimulation(owner, velocity);
       if (curve is! ClampingScrollSimulation &&

@@ -38,6 +38,13 @@ mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
     }
   }
 
+  /// 見 [TouchGlide.handOver]。
+  void _handOver(ScrollPosition from, ScrollPositionWithSingleContext to) {
+    for (final track in _tracks.values) {
+      track.glide.handOver(from, to);
+    }
+  }
+
   /// 把一格開始畫的時刻換成觸控用的時鐘，單位是微秒。
   @protected
   int touchTime(int start) => start;
@@ -287,7 +294,8 @@ final class TouchRelease {
   ({Duration lead, double advanced, bool stop})? takeFling(
     BuildContext context,
   ) {
-    if (context != scrollable) return null;
+    final held = scrollable;
+    if (held == null || context != (_glide?.heldBy(held) ?? held)) return null;
     scrollable = null;
     return (
       lead: _lead,
@@ -328,6 +336,15 @@ final class TouchTrack {
   static TouchGlide? get dragging {
     final binding = GestureBinding.instance;
     return binding is NativeTouchBinding ? binding._dragging : null;
+  }
+
+  /// 正在拖 [from] 的手指改拖 [to]，見 [TouchGlide.handOver]。
+  static void handOver(
+    ScrollPosition from,
+    ScrollPositionWithSingleContext to,
+  ) {
+    final binding = GestureBinding.instance;
+    if (binding is NativeTouchBinding) binding._handOver(from, to);
   }
 
   /// 手指離開按下的地方最遠多少。
@@ -425,23 +442,50 @@ final class TouchTrack {
     );
   }
 
+  /// 到最後一筆為止，手指連續移動了幾次，最多數到三。起步前重送的位置不算，
+  /// 和整段收到幾筆無關；最後一筆沒動就是停住了，一次也不算。
+  int get _moves {
+    var moves = 0;
+    for (var i = _recent.length - 1; i > 0 && moves < 3; i--) {
+      final (from, a) = _recent[i - 1];
+      final (to, b) = _recent[i];
+      if (a == b) break;
+      moves++;
+      if (to - from > _sampleBreak) break;
+    }
+    return moves;
+  }
+
   bool get canFling {
-    // 只有一兩筆移動，無法判斷是否連續，仍保留正常 60 Hz 短甩。
-    final limit = _recent.length < 5 || _recent.last.$1 != _movedAt
-        ? 17000
-        : _sampleBreak;
+    // 只移動一次看不出是不是連續移動，仍保留正常 60 Hz 短甩。
+    final limit = _moves < 2 ? 17000 : _sampleBreak;
     return rest.first is PointerUpEvent &&
         _time(rest.first) - _movedAt <= limit;
   }
 
-  /// 手指仍在連續移動，但下一筆觸控沒有出現。用原始觸控估速，
-  /// 不把先走的路算成手指的新座標。
-  bool advance(int frame) {
-    if (_recent.length < 5 ||
-        _recent.last.$1 != _movedAt ||
-        sinceMove(frame) > _sampleBreak) {
-      return false;
+  /// 手指正在慢下來：最後 20 毫秒的速度不到再前面 30 毫秒的七成。慢慢收尾時
+  /// 系統常晚二三十毫秒才說手指離開；等速移動卻突然沒有回報，多半是真的按住了。
+  bool get _easing {
+    final end = _recent.last.$1;
+    if (_recent.first.$1 > end - 50000) return false;
+    double at(int time) {
+      final next = _recent.indexWhere((p) => p.$1 >= time);
+      final (to, b) = _recent[next];
+      if (to == time) return b.dy;
+      final (from, a) = _recent[next - 1];
+      return a.dy + (b.dy - a.dy) * (time - from) / (to - from);
     }
+
+    final middle = at(end - 20000);
+    final late = (_recent.last.$2.dy - middle) / 20;
+    final early = (middle - at(end - 50000)) / 30;
+    return late * early > 0 && late.abs() < early.abs() * .7;
+  }
+
+  /// 手指慢慢收尾，下一筆觸控卻沒有出現：多半已經離開，只是還沒收到放開。
+  /// 用原始觸控估速，不把先走的路算成手指的新座標。
+  bool advance(int frame) {
+    if (_moves < 3 || sinceMove(frame) > _sampleBreak || !_easing) return false;
     final end = _recent.length - 1;
     if (_lateAt != null && _lateAt! >= _recent[end - 3].$1) return false;
     final direction = (_recent.last.$2.dy - _recent[end - 1].$2.dy).sign;
@@ -449,9 +493,7 @@ final class TouchTrack {
     for (var i = end; i > end - 3; i--) {
       final gap = _recent[i].$1 - _recent[i - 1].$1;
       final dy = _recent[i].$2.dy - _recent[i - 1].$2.dy;
-      if (gap <= 0 ||
-          gap > _sampleBreak ||
-          dy * direction * 1000000 < 40 * gap) {
+      if (gap > _sampleBreak || dy * direction * 1000000 < 40 * gap) {
         return false;
       }
       intervals.add(gap);
@@ -459,10 +501,12 @@ final class TouchTrack {
     intervals.sort();
     if (frame - _movedAt < intervals[1] * 1.5) return true;
     return glide.advance(sinceMove(frame), _sampleBreak - _latency, () {
-      final velocity = TouchRelease._(pointer, Duration.zero, _recent)
-          .estimate(VelocityTracker.withKind(PointerDeviceKind.touch))
-          .pixelsPerSecond;
-      return velocity.dy.sign == direction ? velocity : Offset.zero;
+      final estimate = TouchRelease._(
+        pointer,
+        Duration.zero,
+        _recent,
+      ).estimate(VelocityTracker.withKind(PointerDeviceKind.touch));
+      return estimate.pixelsPerSecond.dy.sign == direction ? estimate : null;
     });
   }
 

@@ -71,10 +71,10 @@ class _ReleaseVelocityTracker extends VelocityTracker {
 mixin ReleaseFling on ScrollPhysics {
   @override
   double applyPhysicsToUserOffset(ScrollMetrics position, double offset) {
-    final delta = super.applyPhysicsToUserOffset(position, offset);
-    // 閱讀器的物理可能還包著全 App 的預設物理，只有最外層處理一次。
-    if (position is! ScrollPosition || position.physics != this) return delta;
-    return TouchTrack.dragging?.drag(position, delta) ?? delta;
+    double apply() => super.applyPhysicsToUserOffset(position, offset);
+    final drag = TouchTrack.dragging;
+    if (drag == null || position is! ScrollPosition) return apply();
+    return drag.drag(position, apply);
   }
 
   @override

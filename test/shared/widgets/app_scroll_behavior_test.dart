@@ -127,8 +127,29 @@ double _shortest(List<double> path) {
   return shortest;
 }
 
+/// 放手前後最慢的一格，是前後五格裡較慢那一側的幾成。
+double _dip(List<double> path) {
+  final steps = [for (var i = 1; i < path.length; i++) path[i] - path[i - 1]];
+  var least = 1.0;
+  for (var i = 22; i < 32; i++) {
+    final side = math.min(
+      steps.sublist(i - 5, i).reduce(math.max),
+      steps.sublist(i + 1, i + 6).reduce(math.max),
+    );
+    least = math.min(least, steps[i] / side);
+  }
+  return least;
+}
+
+/// 穩穩滑一段再慢慢收尾，每一步是全速的幾成。真人晚二三十毫秒才放開的都這樣。
+const _easing = <double>[
+  ...[1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+  ...[.85, .7, .55, .45, .37, .3, .25],
+];
+
 void main() {
   _Binding();
+  final eased = _easing.reduce((a, b) => a + b);
 
   Future<ScrollController> open(
     WidgetTester tester, {
@@ -298,26 +319,113 @@ void main() {
     });
   }
 
-  testWidgets('觸控回報中斷時文字接著走，放手沿同一路徑滑完', (tester) async {
+  testWidgets('慢慢收尾時放開通知晚到，文字接著走，一樣滑到原本的終點', (tester) async {
+    final steps = [for (final share in _easing) 5 * share];
     for (final phase in [0, 4, 7]) {
-      final steps = [...List.filled(17, 4.0), ...List.filled(7, 1.5)];
       final direct = await slide(tester, steps, phase: phase);
-      expect(direct.last, greaterThan(80));
+      expect(direct.last, greaterThan(5 * eased + 5));
       for (final gap in [12000, 16000, 23000, 30000, 38000]) {
         final path = await slide(tester, steps, phase: phase, still: gap);
+        final at = '相位 $phase，放手 $gap';
+        expect(path.last, closeTo(direct.last, .1), reason: at);
+        expect(_dip(path), greaterThan(.5), reason: at);
+        // 只會少走，不會跑到原本的路徑前面。
         for (var i = 23; i < path.length; i++) {
-          expect(
-            path[i],
-            closeTo(direct[i], .15),
-            reason: '相位 $phase，放手 $gap，第 $i 格',
-          );
+          expect(path[i], lessThan(direct[i] + .15), reason: '$at，第 $i 格');
         }
       }
     }
   });
 
+  // 書架、搜尋結果、分組清單和底部面板都是這樣：沒有自己的控制器，清單外面會
+  // 多包一層物理。
+  final plain = <String, Widget Function()>{
+    '一般清單': () =>
+        ListView.builder(itemExtent: 50, itemBuilder: (_, i) => Text('$i')),
+    '網格': () => GridView.builder(
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 3,
+        mainAxisExtent: 50,
+      ),
+      itemBuilder: (_, i) => Text('$i'),
+    ),
+    '底部面板': () => Builder(
+      builder: (context) => TextButton(
+        onPressed: () => showModalBottomSheet<void>(
+          context: context,
+          isScrollControlled: true,
+          builder: (_) => ListView.builder(
+            itemExtent: 50,
+            itemBuilder: (_, i) => Text('$i'),
+          ),
+        ),
+        child: const Text('打開'),
+      ),
+    ),
+  };
+  for (final MapEntry(key: name, value: build) in plain.entries) {
+    testWidgets('沒有自己的控制器也一樣，先走過再接回手指或放開都不停格：$name', (tester) async {
+      tester.view.display.refreshRate = 120;
+      addTearDown(tester.view.display.reset);
+      Future<List<double>> run({
+        int still = 0,
+        bool resume = false,
+        int pause = 0,
+        int phase = 0,
+      }) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            key: UniqueKey(),
+            scrollBehavior: const AppScrollBehavior(),
+            home: Material(child: build()),
+          ),
+        );
+        if (name == '底部面板') {
+          await tester.tap(find.text('打開'));
+          await tester.pumpAndSettle();
+        }
+        final list = tester
+            .state<ScrollableState>(find.byType(Scrollable).last)
+            .position;
+        expect(list.physics, isA<AlwaysScrollableScrollPhysics>());
+        list.jumpTo(2000);
+        await tester.pump();
+        return _drag(
+          tester,
+          () => list.pixels,
+          step: const Offset(0, -6),
+          // 接回手指時照收尾的速度再走一段。
+          moves: resume ? 40 : 24,
+          distances: [..._easing, ...List.filled(16, .25)],
+          phase: phase,
+          still: still,
+          pauseAt: pause > 0 ? 24 : 0,
+          pause: pause,
+        );
+      }
+
+      for (final phase in [0, 4, 7]) {
+        final direct = await run(phase: phase);
+        for (final still in [16000, 24000, 38000]) {
+          final path = await run(phase: phase, still: still);
+          final at = '相位 $phase，晚 ${still ~/ 1000} 毫秒放開';
+          expect(path.last, closeTo(direct.last, .1), reason: at);
+          expect(_dip(path), greaterThan(.45), reason: at);
+        }
+        // 晚一點才有下一筆，手指還在：先走的要還給手指，不能多算。
+        final whole = await run(phase: phase, resume: true);
+        final path = await run(phase: phase, resume: true, pause: 17000);
+        final at = '相位 $phase，接回手指';
+        expect(path.last, closeTo(whole.last, .1), reason: at);
+        for (var i = 13; i < 40; i++) {
+          expect(path[i] - path[i - 1], greaterThan(.25), reason: '$at，第 $i 格');
+        }
+      }
+    });
+  }
+
   testWidgets('放手在一格的不同時刻，不會因為先畫到預走上限就沒了慣性', (tester) async {
-    final steps = List.filled(24, 4.0);
+    final steps = [for (final share in _easing) 6 * share];
     final direct = await slide(tester, steps);
     for (var phase = 0; phase < 8; phase++) {
       final path = await slide(tester, steps, phase: phase, still: 20000);
@@ -325,14 +433,19 @@ void main() {
     }
   });
 
-  testWidgets('穩定滑動後放開通知晚到，文字照原本的慣性滑完，不停住也不跳', (tester) async {
+  testWidgets('穩定滑動後放開通知晚到，文字照原本的慣性滑完，不跳也不倒退', (tester) async {
     final delays = heavyTests
         ? [for (var ms = 8; ms <= 40; ms += 2) ms]
         : const [8, 22, 30, 38, 40];
     final phases = heavyTests ? const [0, 2, 4, 6] : const [0, 5];
     final problems = <String>[];
     for (final hz in [60, 90, 120, 240]) {
-      for (final speed in [480, 1440]) {
+      for (final (speed, ease) in [
+        (480, false),
+        (1440, false),
+        (480, true),
+        (1440, true),
+      ]) {
         for (final phase in phases) {
           Future<List<double>> run(int still) async {
             final list = await open(
@@ -345,6 +458,11 @@ void main() {
               interval: (1000000 / hz).round(),
               moves: hz ~/ 5,
               step: Offset(0, -speed / hz),
+              distances: [
+                // 要收尾的，最後 58 毫秒慢到四分之一。
+                for (var i = 1; i <= hz ~/ 5; i++)
+                  ease ? 1 - .75 * math.max(0, (i / hz - .142) / .058) : 1,
+              ],
               phase: phase,
               still: still,
             );
@@ -358,7 +476,8 @@ void main() {
           for (final ms in delays) {
             final path = await run(ms * 1000);
             final moved = steps(path);
-            final at = '$hz Hz，每秒 $speed，相位 $phase，晚 $ms 毫秒';
+            final at =
+                '$hz Hz，每秒 $speed${ease ? '，收尾' : ''}，相位 $phase，晚 $ms 毫秒';
             final off = path.last - direct.last;
             if (off.abs() > .1) {
               problems.add('總距離差 ${off.toStringAsFixed(1)}：$at');
@@ -366,10 +485,15 @@ void main() {
             if (moved.reduce(math.max) > longest + .1) {
               problems.add('跳步 ${moved.reduce(math.max)}：$at');
             }
-            // 每秒 60 次時，下一筆本來就隔兩格才到，確認中斷前會停一格。
-            final still = moved.where((step) => step.abs() < .001).length;
-            if (still > (hz == 60 ? 1 : 0) ||
-                moved.any((step) => step < (step.abs() < .001 ? 0 : .25))) {
+            // 慢慢收尾的不停格，只有每秒 60 次時，下一筆本來就隔兩格才到，
+            // 確認中斷前會停一格。等速時突然沒有回報，分不出是不是按住了，
+            // 和手機上的 Chrome 一樣先停著，最多四格。
+            final still = [
+              for (final (i, step) in moved.indexed)
+                if (step < .25 && steps(direct)[i] > .5) i,
+            ].length;
+            if (still > (ease ? (hz == 60 ? 1 : 0) : 4) ||
+                moved.any((step) => step < -.001)) {
               problems.add('停格或倒滑 ${moved.reduce(math.min)}：$at');
             }
           }
@@ -379,20 +503,45 @@ void main() {
     expect(problems, isEmpty, reason: problems.join('\n'));
   }, timeout: const Timeout(Duration(minutes: 10)));
 
-  testWidgets('突然按住不再移動，最多多走一小段就停，取消也不重啟', (tester) async {
-    for (final cancel in [true, false]) {
-      final list = await open(tester);
-      final path = await _drag(
-        tester,
-        () => list.offset,
-        moves: 24,
-        step: const Offset(0, -4),
-        still: 250000,
-        cancel: cancel,
-      );
-      expect(path.last - 2096, inInclusiveRange(0.1, 4.51));
-      expect(path[30], closeTo(path.last, .01));
-      expectForward(path);
+  testWidgets('等速拖動突然按住，一點也不多走，放開或取消也不滑', (tester) async {
+    for (final step in [2.0, 4.0, 12.0]) {
+      for (final cancel in [true, false]) {
+        final list = await open(tester);
+        final path = await _drag(
+          tester,
+          () => list.offset,
+          moves: 24,
+          step: Offset(0, -step),
+          still: 250000,
+          cancel: cancel,
+        );
+        expect(path.last - 2000, closeTo(24 * step, .01));
+        expectForward(path);
+      }
+    }
+  });
+
+  testWidgets('慢慢收尾才按住，最多多走一小段就停，取消也不重啟', (tester) async {
+    for (final (step, most) in [(4.0, 3.51), (12.0, 3.51), (1.0, .01)]) {
+      for (final cancel in [true, false]) {
+        final list = await open(tester);
+        final path = await _drag(
+          tester,
+          () => list.offset,
+          moves: 24,
+          step: Offset(0, -step),
+          distances: _easing,
+          still: 250000,
+          cancel: cancel,
+        );
+        // 太慢的現在放開也不算甩，不先走。
+        expect(
+          path.last - 2000 - step * eased,
+          inInclusiveRange(step > 1 ? .1 : -.01, most),
+        );
+        expect(path[30], closeTo(path.last, .01));
+        expectForward(path);
+      }
     }
   });
 
@@ -404,11 +553,12 @@ void main() {
       () => list.offset,
       moves: 24,
       step: const Offset(0, -4),
+      distances: _easing,
       still: 18000,
       cancel: true,
       beforeRelease: () => atCancel = list.offset,
     );
-    expect(atCancel, greaterThan(2096));
+    expect(atCancel, greaterThan(2000 + 4 * eased));
     expect(path.last, closeTo(atCancel, .01));
   });
 
@@ -420,7 +570,8 @@ void main() {
         tester,
         () => list.offset * -sign,
         moves: 24,
-        step: Offset(0, 4 * sign),
+        step: Offset(0, 8 * sign),
+        distances: _easing,
         still: 30000,
         beforeRelease: () {
           left = list.offset * -sign;
@@ -429,9 +580,9 @@ void main() {
             ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
         },
       );
-      expect(left - 2000 * -sign, greaterThan(96));
+      expect(left - 2000 * -sign, greaterThan(8 * eased));
       expectForward(path);
-      expect(path.last, greaterThan(left + 30));
+      expect(path.last, greaterThan(left + 10));
     }
   });
 
@@ -445,7 +596,8 @@ void main() {
             tester,
             () => list.offset,
             moves: 24,
-            step: const Offset(0, -4),
+            step: const Offset(0, -6),
+            distances: _easing,
             still: still,
             meanwhile: (15000, () => list.position.correctBy(shift)),
           );
@@ -468,7 +620,8 @@ void main() {
           tester,
           () => position.pixels,
           moves: 24,
-          step: const Offset(0, -4),
+          step: const Offset(0, -6),
+          distances: _easing,
           still: still,
           // 圖變高時條漫就是這樣補位。
           meanwhile: (15000, () => (position as dynamic).shiftBy(300.0)),
@@ -528,7 +681,8 @@ void main() {
           },
           from: const Offset(200, 200),
           moves: 24,
-          step: const Offset(0, 4),
+          step: const Offset(0, 6),
+          distances: _easing,
           still: still,
         );
         // 先走的那兩格真的修正過位置。
@@ -554,6 +708,7 @@ void main() {
           () => list.offset,
           moves: 48,
           step: const Offset(0, -4),
+          distances: [..._easing, ...List.filled(24, 1)],
           pauseAt: 24,
           pause: 100000,
           cancel: true,
@@ -578,6 +733,7 @@ void main() {
         () => list.offset,
         moves: 12,
         step: const Offset(0, -20),
+        distances: const [1, 1, 1, 1, 1, 1, 1, 1, .8, .65, .5, .4],
         still: still,
         coast: settle ? 40 : 8,
         settle: settle,
@@ -609,6 +765,7 @@ void main() {
       () => list.offset,
       moves: 24,
       step: const Offset(0, 4),
+      distances: _easing,
       from: const Offset(200, 100),
       still: 100000,
       repeat: repeat,
@@ -629,14 +786,15 @@ void main() {
       () => list.offset,
       moves: 96,
       step: const Offset(0, -4),
+      distances: [..._easing, ...List.filled(72, 1)],
       pauseAt: 24,
       pause: 500000,
       cancel: true,
     );
     expectForward(path);
-    expect(path[32] - 2096, inInclusiveRange(.1, 4.51));
+    expect(path[32] - 2000 - 4 * eased, inInclusiveRange(.1, 3.51));
     expect(path[80], closeTo(path[32], .01));
-    expect(path.last, closeTo(2384, .01));
+    expect(path.last, closeTo(2000 + 4 * (eased + 72), .01));
   });
 
   testWidgets('漏畫數格或觸控成批晚到，不能把空檔當成手指離開', (tester) async {
@@ -647,13 +805,14 @@ void main() {
         () => list.offset,
         moves: 24,
         step: const Offset(0, -4),
+        distances: _easing,
         still: 100000,
         cancel: true,
         skipAt: late ? -1 : 24,
         batch: late ? _touch * 20 : 0,
       );
       expectForward(path);
-      expect(path.last, closeTo(2096, .01));
+      expect(path.last, closeTo(2000 + 4 * eased, .01));
     }
   });
 
@@ -701,6 +860,34 @@ void main() {
       }
       expect(ends.first, greaterThan(100));
       expect(ends.last, closeTo(ends.first, .1));
+    });
+  }
+
+  // 按著等一下才甩，等待時系統有沒有重送原地的位置，看各家手機。
+  for (final moves in [2, 3]) {
+    testWidgets('按著等一下再短甩，晚一點放開也有慣性，移動 $moves 次', (tester) async {
+      for (final resent in [false, true]) {
+        final ends = <double>[];
+        for (final still in [0, 18000, 24000, 30000]) {
+          final list = await open(tester);
+          final path = await _drag(
+            tester,
+            () => list.offset,
+            interval: 16667,
+            // 前五次停在原地。
+            moves: resent ? 5 + moves : moves,
+            distances: resent
+                ? [for (var i = 0; i < 5 + moves; i++) i < 5 ? 0 : 1]
+                : null,
+            pause: resent ? 0 : 83333,
+            step: const Offset(0, -20),
+            still: still,
+          );
+          ends.add(path.last - 2000);
+        }
+        expect(ends.first, greaterThan(20 * moves + 30));
+        expect(ends, everyElement(closeTo(ends.first, .1)));
+      }
     });
   }
 
