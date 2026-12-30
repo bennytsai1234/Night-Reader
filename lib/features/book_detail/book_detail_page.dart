@@ -191,8 +191,9 @@ class _BookDetailPageState extends State<BookDetailPage>
   /// 目錄換倒序、搜尋時整份列都換掉，畫面外的晚一格建。
   final _offscreen = OffscreenRows();
 
-  /// 資料到了，目錄第一批列（連同畫面外預留的）在骨架底下分幾格補。
-  final _firstTocRows = RowBatch(first: 2, perFrame: 3);
+  /// 資料到了，目錄第一批列（連同畫面外預留的）在骨架底下分幾格補。補完才
+  /// 換場，所以最多三格：平板一次有二十幾列，一格就多補幾列，不讓換場更晚。
+  final _firstTocRows = RowBatch(first: 2, perFrame: 3, withinFrames: 3);
 
   BookDetailProvider? _tocOf;
   ({int revision, bool reversed, bool searching})? _shownToc;

@@ -310,13 +310,13 @@ void main() {
       }
       expect(textIn(tocHeader, skeleton: false), findsOneWidget);
       // 內容在骨架底下一幀建一段，目錄組標題之後還有目錄清單那一段，清單的列
-      // 再分幾幀補完。
+      // 再分幾幀補完，最多三幀。
       await tester.pump();
       int count(Type type) =>
           find.byType(type, skipOffstage: false).evaluate().length;
       for (
         var frame = 0;
-        frame < 20 && count(BookTocChapterRow) < count(LaterRow);
+        frame < 3 && count(BookTocChapterRow) < count(LaterRow);
         frame++
       ) {
         await tester.pump();
