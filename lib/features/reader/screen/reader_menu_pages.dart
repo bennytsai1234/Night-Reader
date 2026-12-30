@@ -79,8 +79,13 @@ final class ReaderMenuPages {
   /// 兩下會疊兩個面板。面板推上去之後點擊就落在面板上。
   bool _lookingUpAdvanced = false;
 
+  /// 打開「進階」。從打開到選的事做完，自動捲動都停著。
   Future<void> showAdvanced() async {
     if (_lookingUpAdvanced) return;
+    await _host.holdAutoPageDuring(_context(), _showAdvanced);
+  }
+
+  Future<void> _showAdvanced() async {
     final isLocal = _book.isLocal;
     _lookingUpAdvanced = true;
     final BookSource? loginSource;
@@ -92,8 +97,6 @@ final class ReaderMenuPages {
     if (!_mounted()) return;
     final menu = _host.menu;
     final fromMenu = menu.controlsVisible.value;
-    // 面板開著時選單收起來，自動捲動照樣停著，做完選的事才接著捲。
-    _host.holdAutoPageWhileAway();
     final action = await openReaderMenuPanel(
       _context(),
       open: () => ReaderMenuSheet.showActions<_ReaderAdvancedAction>(
@@ -182,11 +185,9 @@ final class ReaderMenuPages {
       ),
       hideMenu: menu.dismissControls,
       // 從書架直接打開「進階」時選單沒開過，關掉就回到正文。
-      showMenu: fromMenu ? menu.showControls : _host.releaseAutoPage,
+      showMenu: fromMenu ? menu.showControls : () {},
     );
     if (!_mounted() || action == null) return;
-    // 要推一整頁的由推頁那一段接手（[_departMenu]）。
-    if (!action.opensPage) _host.releaseAutoPage();
     switch (action) {
       case _ReaderAdvancedAction.readingPreferences:
         await openReadingPreferences();
@@ -227,7 +228,9 @@ final class ReaderMenuPages {
         if (!_mounted()) return;
         if (restored != null) {
           await TransitionSettled.uncovered(_context());
-          if (!_mounted() || pageRouteOf(_context())?.isCurrent != true) {
+          if (!_mounted()) return;
+          if (pageRouteOf(_context())?.isCurrent != true) {
+            _host.releaseAutoPage();
             return;
           }
           _retire();
@@ -532,8 +535,12 @@ final class ReaderMenuPages {
       TransitionSettled.uncovered(_context()).then((_) {
         if (!_mounted()) return;
         beforeMenu?.call();
-        if (!(pageRouteOf(_context())?.isCurrent ?? false)) return;
-        _host.menu.showControls();
+        if (pageRouteOf(_context())?.isCurrent ?? false) {
+          _host.menu.showControls();
+        } else {
+          // 選單不滑回來，由它解除的暫停在這裡放開。
+          _host.releaseAutoPage();
+        }
       }),
     );
   }
@@ -597,13 +604,16 @@ final class ReaderMenuPages {
     );
   }
 
-  /// 從選單開面板，見 [openReaderMenuPanel]。
+  /// 從選單開面板，見 [openReaderMenuPanel]；開著時自動捲動停在原處。
   void openPanel(Future<void> Function() open) => unawaited(
-    openReaderMenuPanel<void>(
+    _host.holdAutoPageDuring(
       _context(),
-      open: open,
-      hideMenu: _host.menu.dismissControls,
-      showMenu: _host.menu.showControls,
+      () => openReaderMenuPanel<void>(
+        _context(),
+        open: open,
+        hideMenu: _host.menu.dismissControls,
+        showMenu: _host.menu.showControls,
+      ),
     ),
   );
 
@@ -648,14 +658,9 @@ enum _ReaderAdvancedAction {
   reSegment,
   reverseToc,
   charset,
-  login(opensPage: true),
-  bookMap(opensPage: true),
-  bookDetail(opensPage: true),
-  readingPreferences(opensPage: true),
-  globalSettings(opensPage: true);
-
-  const _ReaderAdvancedAction({this.opensPage = false});
-
-  /// 蓋住整個閱讀器的那幾項；其他的在閱讀器裡做完。
-  final bool opensPage;
+  login,
+  bookMap,
+  bookDetail,
+  readingPreferences,
+  globalSettings,
 }
