@@ -1326,8 +1326,8 @@ void main() {
       await tester.tap(find.byTooltip('匯出書籤與標註'));
       await untilShared(tester, 2);
       expect(files, hasLength(2));
-      expect(files.first.path, endsWith('/夜航_書籤與標註.md'));
-      expect(files.last.path, endsWith('/夜航_書籤與標註.md'));
+      expect(files.first.uri.pathSegments.last, '夜航_書籤與標註.md');
+      expect(files.last.uri.pathSegments.last, '夜航_書籤與標註.md');
       expect(files.first.parent.path, isNot(files.last.parent.path));
       expect(files.first.readAsStringSync(), first);
       expect(files.last.readAsStringSync(), contains('> 更新後'));

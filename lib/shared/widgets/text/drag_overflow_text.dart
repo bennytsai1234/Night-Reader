@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:night_reader/core/input/native_touch.dart';
 
 import '../../theme/app_tokens.dart';
 import '../skeleton/skeleton_text.dart';
@@ -477,15 +478,24 @@ class _DragLineState extends State<_DragLine> {
       _cancel();
       return;
     }
+    final velocity = TouchRelease.velocityOr(details.velocity)
+        .pixelsPerSecond
+        .dx;
     final drag = _pagerDrag;
     if (_handedOff && drag != null) {
-      if (_pagerAlive) drag.end(details);
+      if (_pagerAlive) {
+        drag.end(
+          DragEndDetails(
+            velocity: Velocity(pixelsPerSecond: Offset(velocity, 0)),
+            primaryVelocity: velocity,
+          ),
+        );
+      }
       _endHandoff();
       return;
     }
     _endHandoff();
     if (!_controller.hasClients) return;
-    final velocity = details.primaryVelocity ?? 0;
     if (velocity.abs() < kMinFlingVelocity) return;
     final position = _controller.position;
     _controller.animateTo(

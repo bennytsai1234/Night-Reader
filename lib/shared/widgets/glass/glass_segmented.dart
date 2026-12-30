@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:night_reader/core/input/native_touch.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
 import '../../theme/app_chrome.dart';
@@ -294,7 +295,7 @@ class _GlassSegmentedState<T> extends State<GlassSegmented<T>>
   void _onDragEnd(DragEndDetails details) {
     if (_drag == null) return;
     final segment = _segmentWidth();
-    final speed = details.velocity.pixelsPerSecond.dx;
+    final speed = TouchRelease.velocityOr(details.velocity).pixelsPerSecond.dx;
     final velocity = segment > 0 ? (_mirrored ? -speed : speed) / segment : 0.0;
     final target = LensMotion.landing(
       _lens.target,
