@@ -462,6 +462,65 @@ void main() {
       await tester.pumpAndSettle();
     });
 
+    testWidgets('兩列交錯時按重疊的地方，不會按到被蓋住的那一列', (tester) async {
+      final change = await pumpCard(tester);
+      change(['i1', 'i0', 'i2', 'i3', 'i4']);
+      await tester.pump();
+      await tester.pump();
+      for (var step = 0; step < 6; step++) {
+        await tester.pump(const Duration(milliseconds: 40));
+        for (final y in [20.0, 55.0, 75.0, 110.0]) {
+          final hits = tester.hitTestOnBinding(Offset(20, y)).path;
+          for (final id in ['i0', 'i1']) {
+            if (tester.getTopLeft(find.text(id)).dy ==
+                (id == 'i0' ? 80.4 : 0)) {
+              continue;
+            }
+            expect(
+              hits.map((entry) => entry.target),
+              isNot(contains(tester.renderObject(find.text(id)))),
+              reason: '第 $step 步 y=$y：$id 還在滑',
+            );
+          }
+        }
+      }
+      await tester.pumpAndSettle();
+      final hits = tester.hitTestOnBinding(const Offset(20, 55)).path;
+      expect(
+        hits.map((entry) => entry.target),
+        contains(tester.renderObject(find.text('i1'))),
+      );
+    });
+
+    testWidgets('捲到底一次少很多列：從上面補進來的列跟著滑，各列不重疊', (tester) async {
+      final long = [for (var i = 0; i < 60; i++) 'n$i'];
+      final change = await pumpCard(tester, height: 300, from: long);
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -9000));
+      await tester.pumpAndSettle();
+      final next = [...long.take(44), 'n58', 'n59'];
+      final before = top(tester, 'n59');
+      change(next);
+      await tester.pump();
+      expect(top(tester, 'n59'), moreOrLessEquals(before, epsilon: 0.01));
+      for (var step = 0; step < 8; step++) {
+        double? last;
+        for (final id in next) {
+          if (find.text(id).evaluate().isEmpty) continue;
+          final at = top(tester, id);
+          if (last != null) {
+            expect(
+              at,
+              greaterThanOrEqualTo(last + 60.4 - 0.01),
+              reason: '第 $step 步：$id 蓋到上一列',
+            );
+          }
+          last = at;
+        }
+        await tester.pump(const Duration(milliseconds: 40));
+      }
+      await tester.pumpAndSettle();
+    });
+
     testWidgets('捲到底時少一列：上面的列從原本的位置往下補滿，不跳', (tester) async {
       final change = await pumpCard(tester, height: 200);
       await tester.drag(find.byType(CustomScrollView), const Offset(0, -500));

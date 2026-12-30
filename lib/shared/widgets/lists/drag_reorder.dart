@@ -654,8 +654,17 @@ class _DragReorderState extends State<DragReorder>
     final area = context.findRenderObject();
     final placed = _placed();
     if (placed.isEmpty) return;
-    // 原本還沒建的列是從下面補上來的，跟著前一列一起動。
+    // 原本還沒建的列跟著前一列一起動；開頭就沒建過的是清單變短、從上面補進
+    // 來的，跟著第一個量得到的一起動。換位置時開頭那幾列本來就不動。
     var shift = Offset.zero;
+    if (_crossed == null) {
+      for (final item in placed) {
+        if (before.origins[item.id] case final from?) {
+          shift = Offset(0, from.dy - item._originIn(area).dy);
+          break;
+        }
+      }
+    }
     for (final item in placed) {
       final from = before.origins[item.id];
       if (from != null) {
@@ -887,10 +896,12 @@ class _DragReorderState extends State<DragReorder>
     // 上一次放下的還沒寫完（看得到的順序還沒存好）時不接著拿。
     if (!mounted || _writing != null || !item._placed) return null;
     if (!_indexes.containsKey(item.id)) return null;
+    // 還在滑時用把手拿起：從畫面上看到的位置浮起來。
+    final at = item._origin + _shiftOf(item.id);
     _reset();
     _lifted = _Lifted(
       item: item,
-      rect: item._origin & item.size,
+      rect: at & item.size,
       pointer: position,
       begin: _now,
       free: widget.grid != null,
@@ -1416,14 +1427,19 @@ class _RenderItem extends RenderProxyBox {
   }
 
   /// 拖的途中別的手指點不到項目（清單照樣能捲）；放下後還在滑的也先不接：
-  /// 清單照排版位置分派點擊，畫在別格的收不到自己的點擊。不是拖的那種滑動，
-  /// 手指按在自己畫出來的範圍裡就接，接著刪下一列時不會按了沒反應。
+  /// 清單照排版位置分派點擊，畫在別格的收不到自己的點擊。少了幾列的滑動
+  /// 各列不重疊，畫出來的位置和自己的格子重疊的那一段照樣接，接著刪下一列時
+  /// 不會按了沒反應；換位置時兩列交錯，看到的和格子裡的不是同一列，不接。
   @override
   bool hitTest(BoxHitTestResult result, {required Offset position}) {
     if (_area._dragging || _isLifted) return false;
     final shift = _area._active ? _area._shiftOf(id) : Offset.zero;
     if (shift == Offset.zero) return super.hitTest(result, position: position);
-    if (_area._lifted != null || _area._move != null) return false;
+    if (_area._lifted != null ||
+        _area._move != null ||
+        _area._crossed != null) {
+      return false;
+    }
     return result.addWithPaintOffset(
       offset: shift,
       position: position,
