@@ -41,6 +41,7 @@ import 'pipeline/layout_disk_cache.dart';
 import 'pipeline/layout_pipeline.dart';
 import 'progress/progress_calculator.dart';
 import 'pump/budget_governor.dart';
+import 'pump/scroll_boost.dart';
 import '../use_cases/coordinators/reader_chapter_navigation_resolver.dart';
 import 'text/chapter_text_window.dart';
 import 'text/text_preprocessor.dart';
@@ -474,6 +475,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
   void dispose() {
     _invalidateMotion();
     _lifecycle.dispose();
+    ScrollBoost.instance.rest();
     widget.controlsVisible?.removeListener(_onControlsVisibleChanged);
     _unregisterRuntime(widget.runtime);
     _detachController(widget.viewportController);
@@ -975,6 +977,10 @@ class _ReaderTextViewState extends State<ReaderTextView>
       if (_finger != _FingerScroll.none) {
         final drag = notification.dragDetails?.primaryDelta;
         _requestForMotion(drag == null ? notification.scrollDelta ?? 0 : -drag);
+        ScrollBoost.instance.moved(
+          flinging: _finger == _FingerScroll.flinging,
+          frame: ui.PlatformDispatcher.instance.frameData.frameNumber,
+        );
       }
       _scheduleMotionCapture();
     } else if (notification is OverscrollNotification &&
@@ -1085,6 +1091,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
   void _handleFrameTimings(List<ui.FrameTiming> timings) {
     if (!mounted || timings.isEmpty) return;
     _governor.recordFrameTimings(timings);
+    ScrollBoost.instance.recordFrameTimings(timings);
   }
 
   void _onViewportGeometryChanged() {
