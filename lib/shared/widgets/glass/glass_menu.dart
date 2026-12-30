@@ -136,7 +136,9 @@ Future<T?> showContextPreviewMenu<T>({
     _GlassMenuRoute<T>(
       anchor: sourceRect,
       entries: entries,
-      preview: preview,
+      // 選單從頁面外面打開，拿不到頁面給文字的預設樣式；沒有自己包一層的
+      // 預覽，字會變成紅字黃底線。
+      preview: Material(type: MaterialType.transparency, child: preview),
       previewRadius: previewRadius,
       origin: origin,
     ),

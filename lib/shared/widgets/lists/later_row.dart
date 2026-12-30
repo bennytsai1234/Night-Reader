@@ -24,8 +24,16 @@ class RowBatch {
   late int _pace = perFrame;
 
   /// 下一次畫的那一格（正在建的話就是這一格）是一整批新的列。那一格畫完時
-  /// 回報：還要幾格，最後一列才建好。
+  /// 回報：還要幾格，最後一列才建好。系統關閉動畫時內容立刻就看得到，照舊
+  /// 一次建完。
   Future<int> begin() {
+    if (SchedulerBinding
+        .instance
+        .platformDispatcher
+        .accessibilityFeatures
+        .disableAnimations) {
+      return Future.value(0);
+    }
     _built = 0;
     _pace = perFrame;
     final generation = ++_generation;

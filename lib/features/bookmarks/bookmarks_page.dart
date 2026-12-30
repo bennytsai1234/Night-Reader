@@ -143,6 +143,10 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
 
   /// 建好的分頁：點過的，加上趁畫面停著先建的另一份清單。
   final _built = ValueNotifier(const {_Tab.stats});
+
+  /// 露出過內容（清單或「沒有…」）的分頁：之後清單再出現（刪掉最後一筆又復原）
+  /// 直接畫，不先留白。
+  final _listed = <_Tab>{};
   final _statsVisible = ValueNotifier(true);
   late final _statsPage = ReadingStatsView(visible: _statsVisible);
 
@@ -767,14 +771,19 @@ class _BookmarksPageState extends State<BookmarksPage> with RouteAware {
     required _MarkContent<T> rowOf,
     double separatorIndent = AppGrouped.rowPadding,
   }) {
-    if (items.isEmpty) return _empty(context, empty.$1, empty.$2);
+    if (items.isEmpty) {
+      _listed.add(tab);
+      return _empty(context, empty.$1, empty.$2);
+    }
     return SwipeActionsGroup(
       key: ValueKey(tab),
       child: ListSwap(
         view: tab,
-        fromBlank: true,
-        onSwapped: () =>
-            _built.value = {..._built.value, _Tab.bookmarks, _Tab.highlights},
+        fromBlank: !_listed.contains(tab),
+        onSwapped: () {
+          _listed.add(tab);
+          _built.value = {..._built.value, _Tab.bookmarks, _Tab.highlights};
+        },
         builder: (context, controller) => GroupedListView(
           controller: controller,
           children: [

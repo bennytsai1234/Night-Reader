@@ -10,6 +10,7 @@ import '../theme/app_tokens.dart';
 ///
 /// 手指按著、有動畫在播（捲動、換頁）就讓路，停了再等 [AppMotion.stillGap]
 /// 接著做。只提早做，不保證輪得到：畫面要用到的當下，自己直接做完並 [remove]。
+/// 畫面上有一直在播的動畫時，只有訂了最長等待的工作（[add] 的 `atMost`）會做。
 /// 不為了等而多畫一幀。
 class StillWork {
   StillWork._();
@@ -21,6 +22,12 @@ class StillWork {
 
   /// 其中不必先等 [AppMotion.stillGap] 的；一讓路就都要等。
   final Set<VoidCallback> _settled = {};
+
+  /// 訂了最長等待的工作，最多等動畫多久。
+  final Map<VoidCallback, Duration> _limits = {};
+
+  /// [_limits] 裡的工作從哪一幀開始等動畫；手指按下就重算。
+  final Map<VoidCallback, Duration> _waitingSince = {};
 
   /// 正在做一件；它接著排的下一段不算新的打擾。
   bool _running = false;
@@ -45,8 +52,12 @@ class StillWork {
   ///
   /// [settled]：呼叫端知道這一刻畫面已經停住（例如換場剛播完），不先等
   /// [AppMotion.stillGap]。平常要等：動畫可能下一幀才開始。
-  void add(VoidCallback job, {bool settled = false}) {
+  ///
+  /// [atMost]：動畫播了這麼久還沒停就不再等，一樣一幀做一件，手指按著時照樣
+  /// 讓路。畫面上有一直在播的動畫（轉圈、呼吸的骨架）時才輪得到。
+  void add(VoidCallback job, {bool settled = false, Duration? atMost}) {
     _jobs.add(job);
+    if (atMost != null) _limits[job] = atMost;
     if (settled) {
       _settled.add(job);
     } else if (!_running) {
@@ -67,8 +78,15 @@ class StillWork {
   }
 
   void remove(VoidCallback job) {
+    if (_take(job) && _jobs.isEmpty) _rest();
+  }
+
+  /// 從隊伍拿掉；本來就沒在排時是 false。
+  bool _take(VoidCallback job) {
     _settled.remove(job);
-    if (_jobs.remove(job) && _jobs.isEmpty) _rest();
+    _limits.remove(job);
+    _waitingSince.remove(job);
+    return _jobs.remove(job);
   }
 
   void _rest() {
@@ -96,6 +114,7 @@ class StillWork {
         return;
     }
     _disturbed();
+    _waitingSince.clear();
     if (_touching.isEmpty) _waitStill();
   }
 
@@ -114,22 +133,32 @@ class StillWork {
     });
   }
 
+  /// 等動畫等到期的第一件；[now] 是這一幀的時間。
+  VoidCallback? _overdue(Duration now) {
+    for (final MapEntry(key: job, value: limit) in _limits.entries) {
+      if (now - (_waitingSince[job] ??= now) >= limit) return job;
+    }
+    return null;
+  }
+
   void _advance() {
     if (_jobs.isEmpty || _touching.isNotEmpty) return;
     final scheduler = SchedulerBinding.instance;
     final moving = scheduler.transientCallbackCount > 0;
     if (moving) _disturbed();
-    if (moving || scheduler.hasScheduledFrame) {
-      _afterFrame();
-      return;
-    }
-    final job = _rested ? _jobs.first : _settled.firstOrNull;
+    final busy = moving || scheduler.hasScheduledFrame;
+    final job = moving
+        ? _overdue(scheduler.currentSystemFrameTimeStamp)
+        : busy
+        ? null
+        : _rested
+        ? _jobs.first
+        : _settled.firstOrNull;
     if (job == null) {
-      _waitStill();
+      busy ? _afterFrame() : _waitStill();
       return;
     }
-    _jobs.remove(job);
-    _settled.remove(job);
+    _take(job);
     _running = true;
     job();
     _running = false;

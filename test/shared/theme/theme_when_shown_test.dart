@@ -217,6 +217,78 @@ void main() {
     expect(await watch(tester, Colors.amber), {'甲', '乙'});
   });
 
+  // 0 是按返回，其他是右滑時每幀移幾點。
+  for (final step in [0, 12, 60]) {
+    testWidgets('上層頁有一直在播的動畫：到期補換，返回第一幀沒指定顏色的字就是新色（每幀 $step 點）', (
+      tester,
+    ) async {
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      ThemeData theme(Brightness brightness, Color text) => ThemeData(
+        brightness: brightness,
+        textTheme: TextTheme(bodyMedium: TextStyle(color: text)),
+        pageTransitionsTheme: const PageTransitionsTheme(
+          builders: {TargetPlatform.android: AppPageTransitionsBuilder()},
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigator,
+          themeAnimationStyle: AnimationStyle.noAnimation,
+          theme: theme(Brightness.light, Colors.red),
+          darkTheme: theme(Brightness.dark, Colors.amber),
+          home: const Scaffold(body: Text('甲')),
+        ),
+      );
+      navigator.currentState!.push(
+        MaterialPageRoute<void>(
+          builder: (_) => const Scaffold(body: CircularProgressIndicator()),
+        ),
+      );
+      for (var i = 0; i < 60; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      Color? text({bool offstage = false}) => tester
+          .widget<RichText>(
+            find.descendant(
+              of: find.text('甲', skipOffstage: !offstage),
+              matching: find.byType(RichText, skipOffstage: !offstage),
+              skipOffstage: !offstage,
+            ),
+          )
+          .text
+          .style
+          ?.color;
+      expect(text(offstage: true), Colors.red);
+
+      tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+      await tester.pump();
+      for (var i = 0; i < 45; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      void check(int frame) =>
+          expect(text(), Colors.amber, reason: '返回後第 $frame 幀');
+
+      if (step > 0) {
+        final finger = await tester.startGesture(const Offset(2, 300));
+        for (var i = 0; i < 240 ~/ step; i++) {
+          await finger.moveBy(Offset(step.toDouble(), 0));
+          await tester.pump(const Duration(milliseconds: 16));
+          check(i);
+        }
+        await finger.up();
+      } else {
+        navigator.currentState!.pop();
+      }
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(
+          i == 0 ? Duration.zero : const Duration(milliseconds: 16),
+        );
+        check(i);
+      }
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+    });
+  }
+
   testWidgets('手指按著或動畫在播時讓路，停了再補', (tester) async {
     await pumpApp(tester);
     await push(tester, '乙');
@@ -232,11 +304,11 @@ void main() {
 
     final spin = AnimationController(
       vsync: tester,
-      duration: const Duration(seconds: 1),
+      duration: AppMotion.latencySettle,
     );
     addTearDown(spin.dispose);
     spin.forward();
-    for (var i = 0; i < 60; i++) {
+    for (var i = 0; i < AppMotion.latencySettle.inMilliseconds ~/ 16; i++) {
       await tester.pump(const Duration(milliseconds: 16));
       expect(builds['甲'], isNull, reason: '動畫在播');
     }
