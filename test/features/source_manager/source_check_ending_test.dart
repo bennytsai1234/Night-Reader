@@ -155,7 +155,9 @@ void main() {
       SourceCheckPlan([for (var i = 0; i < 3; i++) _source(i).bookSourceUrl]),
       file: _MemoryFile(),
     ).run();
-    // 按下去就開始拉開，不等校驗服務合併過的通知（快一秒）。
+    // 按下去就開始拉開，不等校驗服務合併過的通知（快一秒）。通知先送到，
+    // 畫面本來靜止時下一格才排得到。
+    await tester.idle();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 16));
     await tester.pump(const Duration(milliseconds: 16));
