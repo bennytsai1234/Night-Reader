@@ -1,4 +1,4 @@
-import 'dart:ui' show ClipOp;
+import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter/rendering.dart' show PipelineOwner;
@@ -208,30 +208,60 @@ final class RenderCachedBlock extends RenderBox {
     final band = fade != null && !fade.isCompleted
         ? fade.bandOf(_blockKey)?.shift(offset)
         : null;
-    final tint = entry.bakedColor != _textColor;
-    if (tint) {
+    if (entry.matches(_textColor)) {
+      _paintText(canvas, entry.paragraph, paragraphOffset, band);
+    } else {
+      // emoji 有自己的顏色，不染，照原樣另外畫。
+      final emoji = entry.emoji?.shift(paragraphOffset);
+      canvas.save();
+      if (emoji != null) {
+        final others = Path.combine(
+          PathOperation.difference,
+          Path()..addRect(offset & size),
+          emoji,
+        );
+        canvas.clipPath(others, doAntiAlias: false);
+      }
       canvas.saveLayer(
         offset & size,
         Paint()..colorFilter = ColorFilter.mode(_textColor, BlendMode.srcIn),
       );
+      _paintText(canvas, entry.paragraph, paragraphOffset, band);
+      canvas.restore();
+      canvas.restore();
+      if (emoji != null) {
+        canvas.save();
+        canvas.clipPath(emoji, doAntiAlias: false);
+        _paintText(canvas, entry.paragraph, paragraphOffset, band);
+        canvas.restore();
+      }
     }
+    canvas.restore();
+  }
+
+  /// 畫整段字；[band] 那一行照 [_lineFade] 淡入。
+  void _paintText(
+    Canvas canvas,
+    ui.Paragraph paragraph,
+    Offset paragraphOffset,
+    Rect? band,
+  ) {
     if (band != null) {
       // 其他行仍直接畫。整段一起進透明圖層再合成，沒淡的行也會有取整色差。
       canvas.save();
-      canvas.clipRect(band, clipOp: ClipOp.difference, doAntiAlias: false);
-      canvas.drawParagraph(entry.paragraph, paragraphOffset);
+      canvas.clipRect(band, clipOp: ui.ClipOp.difference, doAntiAlias: false);
+      canvas.drawParagraph(paragraph, paragraphOffset);
       canvas.restore();
       canvas.clipRect(band, doAntiAlias: false);
       canvas.saveLayer(
         band,
         Paint()
-          ..color = const Color(0xFF000000).withValues(alpha: fade!.opacity),
+          ..color = const Color(0xFF000000)
+              .withValues(alpha: _lineFade!.opacity),
       );
     }
-    canvas.drawParagraph(entry.paragraph, paragraphOffset);
+    canvas.drawParagraph(paragraph, paragraphOffset);
     if (band != null) canvas.restore();
-    if (tint) canvas.restore();
-    canvas.restore();
   }
 
   /// 插圖塊畫圖，照原色（ADR 0050）。圖在交給排版前已解碼好；被擠出

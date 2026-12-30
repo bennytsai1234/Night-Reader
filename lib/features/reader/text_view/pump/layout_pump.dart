@@ -386,6 +386,7 @@ final class LayoutPump {
       task.epoch,
       paragraph,
       bakedColor: task.textColor,
+      emojiBoxes: (paragraph) => _emojiBoxes(task, paragraph),
     );
     for (var i = 0; i < keys.length; i += 1) {
       metricsList[i] = _measurementStore.put(
@@ -414,7 +415,6 @@ final class LayoutPump {
     required LayoutEpoch epoch,
     required IllustrationPaint? paint,
     required double height,
-    required ui.Color textColor,
   }) {
     if (_disposed ||
         epoch != _namespace.epoch ||
@@ -429,7 +429,7 @@ final class LayoutPump {
       const [0.0],
       epoch,
       paragraph,
-      bakedColor: textColor,
+      bakedColor: null,
       illustration: paint,
     );
     final metrics = _measurementStore.put(
@@ -668,7 +668,29 @@ final class LayoutPump {
       ..layout(ui.ParagraphConstraints(width: task.contentWidth));
   }
 
-  String _indentFor(LayoutTask task) {
+  static List<ui.Rect> _emojiBoxes(LayoutTask task, ui.Paragraph paragraph) {
+    final runs = emojiRuns(task.combinedText);
+    if (runs.isEmpty) return const [];
+    final textMap = ParagraphTextMap.forBlocks(
+      task.groupBlocks,
+      indentLength: _indentFor(task).length,
+    );
+    return [
+      for (final run in runs)
+        if (textMap.paragraphRangeForSourceRange(run.start, run.end) case (
+          :final start,
+          :final end,
+        ))
+          for (final box in paragraph.getBoxesForRange(
+            start,
+            end,
+            boxHeightStyle: ui.BoxHeightStyle.max,
+          ))
+            box.toRect(),
+    ];
+  }
+
+  static String _indentFor(LayoutTask task) {
     return task.indentChars <= 0 ? '' : '　' * task.indentChars.clamp(0, 8);
   }
 }

@@ -354,7 +354,7 @@ final class LayoutPipeline {
     final color = _textColor();
     return _documentIndex.window(top, bottom).outside(null).any((key) {
       final entry = _viewportLeases[key]?.entry;
-      return entry != null && entry.bakedColor != color;
+      return entry != null && !entry.matches(color);
     });
   }
 
@@ -469,20 +469,20 @@ final class LayoutPipeline {
       final fresh =
           drawable &&
           group.every(
-            (block) => _viewportLeases[block.key]!.entry!.bakedColor == color,
+            (block) => _viewportLeases[block.key]!.entry!.matches(color),
           );
       if (!fresh) revisit.add(key);
+      final seen =
+          visible != null && group.any((block) => visible.contains(block.key));
       final due =
           !drawable ||
           switch (recolor) {
             RecolorScope.none => false,
-            RecolorScope.visible =>
-              visible == null ||
-                  group.any((block) => visible.contains(block.key)),
+            RecolorScope.visible => visible == null || seen,
             RecolorScope.all => true,
           };
       if (!fresh && due) {
-        _submitGroupTask(blocks, group, anchor: anchor);
+        _submitGroupTask(blocks, group, anchor: anchor, seen: seen);
       } else {
         for (final block in group) {
           if (_documentIndex.metricsFor(block.key) == null) {
@@ -873,6 +873,7 @@ final class LayoutPipeline {
     ChapterBlocks blocks,
     List<ChapterBlock> group, {
     bool anchor = false,
+    bool seen = false,
   }) {
     final head = group.first;
     if (head.illustration != null) {
@@ -897,7 +898,7 @@ final class LayoutPipeline {
         contentWidth: spec.textLayoutFrame.width,
         cellWidth: spec.cellWidth,
         textColor: _textColor(),
-        priority: _priorityFor(headKey, anchor: anchor),
+        priority: _priorityFor(headKey, anchor: anchor, seen: seen),
         indentChars: indentCharsFor(head, spec),
         trailingSpacing: _trailingSpacingFor(blocks, last, spec),
         readerOwnedLinePlan: true,
@@ -929,7 +930,6 @@ final class LayoutPipeline {
       gap: readerIllustrationGap(spec.style),
       trailingSpacing: trailingSpacing,
     );
-    final textColor = _textColor();
     final work = () async {
       final image = await _illustrationImages.load(
         illustration.path,
@@ -944,7 +944,6 @@ final class LayoutPipeline {
             ? null
             : IllustrationPaint(path: illustration.path, box: box),
         height: image == null ? trailingSpacing : box.blockHeight,
-        textColor: textColor,
       );
     }();
     _illustrationsInFlight[block.key] = work;
@@ -958,8 +957,13 @@ final class LayoutPipeline {
     return views.isEmpty ? 1.0 : views.first.devicePixelRatio;
   }
 
-  LayoutTaskPriority _priorityFor(BlockKey key, {required bool anchor}) {
+  LayoutTaskPriority _priorityFor(
+    BlockKey key, {
+    required bool anchor,
+    required bool seen,
+  }) {
     if (anchor) return LayoutTaskPriority.anchor;
+    if (seen) return LayoutTaskPriority.visible;
     if (_blocksInFlight[key.chapterIndex]?.prefix != null) {
       return LayoutTaskPriority.visible;
     }

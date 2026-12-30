@@ -10,12 +10,14 @@ import 'package:night_reader/features/reader/screen/reader_page_shell.dart';
 import 'package:night_reader/features/reader/session/reader_read_time_scope.dart';
 import 'package:night_reader/features/reader/text_view/pump/layout_pump.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
+import 'package:night_reader/features/reader/text_view/view/cached_block_widget.dart';
 import 'package:night_reader/shared/theme/theme_cover.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 
 import '../../support/app_harness.dart';
 import '../../support/navigation_budget.dart';
+import '../../support/reader_interaction.dart' show useFixedLayoutCost;
 
 void main() {
   /// 做 [action]，先推一格讓按下的回饋畫完，再推兩格，數每一種元件
@@ -103,9 +105,36 @@ void main() {
         )
         .position;
 
-    // 換過去、換回來各一次：上一次的結果不能讓下一次變成沒事做。
+    /// 看得到、還是舊字色的段落有幾塊。
+    int staleOnScreen() {
+      final screen = tester.getRect(find.byType(ReaderTextView));
+      var count = 0;
+      for (final element in find.byType(CachedBlockWidget).evaluate()) {
+        final block = element.widget as CachedBlockWidget;
+        final box = element.renderObject! as RenderBox;
+        final rect = box.localToGlobal(Offset.zero) & box.size;
+        if (!rect.overlaps(screen)) continue;
+        final entry = block.paragraphCache.acquireEntry(
+          block.blockKey,
+          block.epoch,
+        );
+        if (!entry!.matches(block.textColor)) count++;
+      }
+      return count;
+    }
+
+    // 捲到章節中間：畫面前後都有同一章看不到的段落。
+    for (var i = 0; i < 4; i++) {
+      final at = position();
+      at.jumpTo(at.pixels + at.viewportDimension / 2);
+      await rest(tester);
+    }
+
+    // 換過去、換回來各一次：先是快的手機，多留的幾格排得完看得到的；再是
+    // 慢的，一格只排得完一塊。
     await showReaderMenu(tester);
-    for (var round = 0; round < 2; round++) {
+    for (final fast in [true, false]) {
+      useFixedLayoutCost(fast ? 1 : 3000);
       final toDark = find.byTooltip('切換深色模式');
       final button = toDark.evaluate().isNotEmpty
           ? toDark
@@ -138,7 +167,9 @@ void main() {
       expect(layouts[ThemeCoverStage.changing], 0, reason: '換色的那幾格');
       expect(layouts[ThemeCoverStage.lingering], greaterThan(0));
       expect(layouts[ThemeCoverStage.revealing], 0, reason: '圓暈開的每一格');
-      // 一格排幾段看電腦快慢，排到沒有新的為止。
+      final stale = staleOnScreen();
+      expect(stale, fast ? 0 : greaterThan(0));
+      // 圓暈完：看得到的先補，再排看不到的，排到沒有新的為止。
       var remaining = 0;
       var idle = 0;
       while (idle < 5) {
@@ -146,9 +177,11 @@ void main() {
           () => tester.pump(const Duration(milliseconds: 8)),
         );
         remaining += count;
+        // 暈開途中正文動過半點，邊上可能多一塊。
+        if (remaining > stale) expect(staleOnScreen(), 0);
         idle = count == 0 ? idle + 1 : 0;
       }
-      expect(remaining, greaterThan(0), reason: '看不到的等圓暈完才排');
+      expect(remaining, greaterThan(stale), reason: '看不到的等圓暈完才排');
       expect(work.visiblePending, isFalse);
     }
     await tearDownApp(tester);
