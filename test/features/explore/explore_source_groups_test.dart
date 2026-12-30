@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:async';
 
 import 'package:drift/native.dart';
@@ -12,6 +13,7 @@ import 'package:night_reader/core/source_check/check_source_service.dart';
 import 'package:night_reader/features/explore/explore_page.dart';
 import 'package:night_reader/features/explore/explore_provider.dart';
 import 'package:night_reader/features/source_manager/widgets/source_group_dialogs.dart';
+import 'package:night_reader/shared/widgets/lists/later_row.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
@@ -30,6 +32,25 @@ import '../../support/drag_reorder.dart';
 class _BusyCheck extends CheckSourceService {
   @override
   bool get isChecking => true;
+}
+
+/// 還沒建好（[LaterRow] 還在佔位）、上緣卻已經露在 [bottom] 之上的列，露出
+/// 多高。
+double _blank(WidgetTester tester, double bottom) {
+  var blank = 0.0;
+  for (final row in find.byType(LaterRow, skipOffstage: false).evaluate()) {
+    Widget? child;
+    row.visitChildElements((element) => child = element.widget);
+    if (child is! SizedBox) continue;
+    final box = row.renderObject! as RenderBox;
+    if (!box.hasSize) continue;
+    final top = box.localToGlobal(Offset.zero).dy;
+    blank += (math.min(bottom, top + box.size.height) - math.max(0, top)).clamp(
+      0,
+      double.infinity,
+    );
+  }
+  return blank;
 }
 
 void main() {
@@ -843,6 +864,36 @@ void main() {
     await tester.pumpAndSettle();
     expect(names.evaluate().length, settled);
   });
+
+  for (final interval in [8, 16, 33, 50, 120]) {
+    testWidgets('換分組時面板往下收，每格隔 $interval 毫秒時露出來的書源列都已建好', (tester) async {
+      tester.view
+        ..physicalSize = const Size(393, 1200)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await openPage(tester, [
+        for (var i = 0; i < 60; i++)
+          source('s$i', '書源$i', group: '分組${i % 16}'),
+      ]);
+      await openGroupSheet(tester);
+      await tester.tap(find.text('分組2'));
+      await tester.pumpAndSettle();
+      await openGroupSheet(tester);
+      await tester.tap(find.text('全部・小說源'));
+      await tester.pump();
+      final sheet = find.byType(AppBottomSheet, skipOffstage: false);
+      final seen = <double>[];
+      while (sheet.evaluate().isNotEmpty) {
+        await tester.pump(Duration(milliseconds: interval));
+        final top = sheet.evaluate().isEmpty
+            ? 1200.0
+            : tester.getTopLeft(sheet).dy;
+        seen.add(_blank(tester, top));
+      }
+      expect(seen, everyElement(0), reason: '每格露出但沒內容的高度');
+      await tester.pumpAndSettle();
+    });
+  }
 
   testWidgets('dragging groups updates the saved order', (tester) async {
     final provider = await openPage(tester, [

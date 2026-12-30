@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/shared/widgets/lists/later_row.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
@@ -178,6 +180,25 @@ Future<void> settle(WidgetTester tester, bool Function() done) async {
     );
   }
   expect(done(), isTrue);
+}
+
+/// 還沒建好（[LaterRow] 還在佔位）、上緣卻已經露在 [bottom] 之上的列，露出
+/// 多高。
+double _blank(WidgetTester tester, double bottom) {
+  var blank = 0.0;
+  for (final row in find.byType(LaterRow, skipOffstage: false).evaluate()) {
+    Widget? child;
+    row.visitChildElements((element) => child = element.widget);
+    if (child is! SizedBox) continue;
+    final box = row.renderObject! as RenderBox;
+    if (!box.hasSize) continue;
+    final top = box.localToGlobal(Offset.zero).dy;
+    blank += (math.min(bottom, top + box.size.height) - math.max(0, top)).clamp(
+      0,
+      double.infinity,
+    );
+  }
+  return blank;
 }
 
 void main() {
@@ -968,6 +989,45 @@ void main() {
     await tester.pumpAndSettle();
     expect(books.evaluate().length, 30);
   });
+
+  for (final interval in [8, 16, 33, 50, 120]) {
+    testWidgets('拉開「看過沒推薦」，每格隔 $interval 毫秒時露出來的書都已建好', (tester) async {
+      tester.view
+        ..physicalSize = const Size(393, 1200)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await show(
+        tester,
+        AiFindPage(
+          prefs: await prefs(),
+          record: AiFindRecord(
+            id: 'x',
+            description: '修仙',
+            depth: 'normal',
+            createdAt: 0,
+            outcome: AiFindOutcome.found,
+            passed: [
+              for (var i = 0; i < 30; i++) (book: _book('書$i'), reason: '不合'),
+            ],
+          ),
+        ),
+      );
+      await tester.tap(find.text('看過沒推薦'));
+      await tester.pump();
+      final card = find.ancestor(
+        of: find.text('看過沒推薦'),
+        matching: find.byType(GroupedSection),
+      );
+      final seen = <double>[];
+      for (var at = 0; at < 600; at += interval) {
+        await tester.pump(Duration(milliseconds: interval));
+        final bottom = tester.getBottomLeft(card).dy;
+        seen.add(_blank(tester, math.min(1200, bottom)));
+      }
+      expect(seen, everyElement(0), reason: '每格露出但沒內容的高度');
+      await tester.pumpAndSettle();
+    });
+  }
 
   testWidgets('在這一頁找完後，上面推入別頁時報告不重建', (tester) async {
     late AiFindRun run;

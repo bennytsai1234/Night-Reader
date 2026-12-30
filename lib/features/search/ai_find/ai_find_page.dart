@@ -748,6 +748,31 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
     ];
   }
 
+  /// 拉開「看過沒推薦」的動畫；停著時不是這一個。
+  Animation<double>? _passedReveal;
+
+  void _togglePassed() {
+    _expanding.begin();
+    _expansion.toggle(context, 'passed');
+    final reveal = _expansion.turnOf('passed');
+    if (identical(reveal, _passedReveal)) return;
+    _passedReveal = reveal
+      ..addListener(() {
+        final screen = MediaQuery.sizeOf(context).height;
+        // 列停在原位、下緣往下拉開：手機忙、一格拉開一大段時，那一段裡在畫面
+        // 上的書當下建完。
+        _expanding.showExposed(
+          top: (row) {
+            if (row.localToGlobal(Offset.zero).dy >= screen) return 1;
+            final rows = row.parent! as RenderBox;
+            return row.localToGlobal(Offset.zero, ancestor: rows).dy /
+                rows.size.height;
+          },
+          shown: reveal.value,
+        );
+      });
+  }
+
   Widget _pickRow(
     AiFindPick pick, {
     required Object id,
@@ -804,10 +829,7 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
                 value: '${record.passed.length} 本',
                 trailing: ExpandChevron(turn: _expansion.turnOf('passed')),
                 showChevron: false,
-                onTap: () {
-                  _expanding.begin();
-                  _expansion.toggle(context, 'passed');
-                },
+                onTap: _togglePassed,
               ),
               ..._expansion.rowsOf(
                 context,
