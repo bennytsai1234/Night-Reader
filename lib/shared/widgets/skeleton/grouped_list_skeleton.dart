@@ -129,15 +129,46 @@ class GroupedItemShape {
     required double maxWidth,
     int? maxLines,
   }) {
-    final shape = GroupedItemShape.text(
+    // 只要大小：不找每一行的筆畫範圍，少掉三成的時間。
+    final shape = _paragraph(
       context,
-      text,
-      style: style,
+      skeletonTextSpan(context, text: text, style: style),
       width: maxWidth,
       maxLines: maxLines,
+      marked: false,
     );
     return Size(shape.width!, shape.height);
   }
+
+  /// 執行 [measure]，新排的字到 [paragraphs] 段就停（null 是不限）：清單裡剩下的列先記 0。
+  /// 排過的都記著，下一格再量一次就從停下的地方接著排。
+  static ({T value, bool complete, int measured}) measureSome<T>(
+    int? paragraphs,
+    T Function() measure,
+  ) {
+    final shapes = _ParagraphShapes.instance;
+    final before = shapes.laidOut;
+    shapes.room = paragraphs;
+    try {
+      final value = measure();
+      return (
+        value: value,
+        complete: !shapes.isFull,
+        measured: shapes.laidOut - before,
+      );
+    } finally {
+      shapes.room = null;
+    }
+  }
+
+  /// [measureSome] 的段數用完了。
+  static bool get isFull => _ParagraphShapes.instance.isFull;
+
+  @visibleForTesting
+  static int get paragraphsLaidOut => _ParagraphShapes.instance.laidOut;
+
+  @visibleForTesting
+  static void forgetParagraphs() => _ParagraphShapes.instance._shapes.clear();
 
   /// [root] 是 [Text] 交給 [RenderParagraph] 的那一層（已合併預設字樣）。
   static GroupedItemShape _paragraph(
@@ -149,6 +180,7 @@ class GroupedItemShape {
     StrutStyle? strutStyle,
     bool fill = false,
     bool ellipsized = false,
+    bool marked = true,
   }) {
     final defaults = DefaultTextStyle.of(context);
     final scaler = MediaQuery.textScalerOf(context);
@@ -169,9 +201,13 @@ class GroupedItemShape {
       locale,
     );
     final shapes = _ParagraphShapes.instance;
-    if (shapes.get(key) case final shape?) return shape;
+    // 量過每一行的也有大小。
+    if (shapes.get((key, true)) case final shape?) return shape;
+    if (!marked) {
+      if (shapes.get((key, false)) case final shape?) return shape;
+    }
     return shapes.put(
-      key,
+      (key, marked),
       _layoutParagraph(
         root,
         maxWidth: maxWidth,
@@ -184,6 +220,7 @@ class GroupedItemShape {
         direction: direction,
         textHeightBehavior: defaults.textHeightBehavior,
         locale: locale,
+        marked: marked,
       ),
     );
   }
@@ -200,6 +237,7 @@ class GroupedItemShape {
     required TextDirection direction,
     required TextHeightBehavior? textHeightBehavior,
     required Locale? locale,
+    required bool marked,
   }) {
     final painter =
         TextPainter(
@@ -224,13 +262,15 @@ class GroupedItemShape {
     final shape = GroupedItemShape(
       painter.height,
       width: shownWidth,
-      marks: List.unmodifiable(
-        _lineMarks(
-          painter,
-          scaler.scale(root.style?.fontSize ?? 14),
-          maxWidth: dragged ? maxWidth : null,
-        ),
-      ),
+      marks: marked
+          ? List.unmodifiable(
+              _lineMarks(
+                painter,
+                scaler.scale(root.style?.fontSize ?? 14),
+                maxWidth: dragged ? maxWidth : null,
+              ),
+            )
+          : const [],
     );
     painter.dispose();
     return shape;
@@ -393,7 +433,7 @@ class GroupedItemShape {
     final rowHeights = <double>[];
     for (final (index, child) in section.children.indexed) {
       // 畫面底以下的列骨架畫不到，也不排隊等（和組一起建），不必算。
-      if (top >= until) {
+      if (top >= until || isFull) {
         rowHeights.add(0);
         continue;
       }
@@ -581,6 +621,13 @@ class _ParagraphShapes {
 
   static const int _capacity = 256;
 
+  /// 還能新排幾段（[GroupedItemShape.measureSome]）；null 是不限。
+  int? room;
+  bool get isFull => (room ?? 1) <= 0;
+
+  /// 一共排過幾段。
+  int laidOut = 0;
+
   final Map<Object, GroupedItemShape> _shapes = {};
 
   GroupedItemShape? get(Object key) {
@@ -590,6 +637,9 @@ class _ParagraphShapes {
   }
 
   GroupedItemShape put(Object key, GroupedItemShape shape) {
+    laidOut++;
+    final left = room;
+    if (left != null) room = left - 1;
     _shapes[key] = shape;
     if (_shapes.length > _capacity) _shapes.remove(_shapes.keys.first);
     return shape;
