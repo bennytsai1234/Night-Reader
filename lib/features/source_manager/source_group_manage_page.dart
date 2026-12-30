@@ -144,6 +144,8 @@ class SourceGroupManagePage extends StatelessWidget {
       ],
     );
     if (action == null || !context.mounted) return;
+    // 選單開著時分組可能被別處拿掉（例如同步），沒有東西可做。
+    if (!provider.userGroups.contains(group)) return;
     switch (action) {
       case 'share':
         _shareGroup(context, provider, group);
@@ -221,7 +223,7 @@ class SourceGroupManagePage extends StatelessWidget {
       message: '書源不會刪除，只拿掉這個分組。',
       confirmLabel: '刪除',
     );
-    if (!confirmed) return;
+    if (!confirmed || !provider.userGroups.contains(name)) return;
     try {
       await provider.deleteGroup(name);
       // 確認框開著時清單被別的工作占住（例如開始校驗）就不會刪，不能說刪了。
