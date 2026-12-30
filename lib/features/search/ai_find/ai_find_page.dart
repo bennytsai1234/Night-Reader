@@ -553,38 +553,43 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
             ),
         ],
       ),
-      body: SwapSwitcher(
-        value: record == null && session == null,
-        inCurve: AppMotion.stageSwapInCurve,
-        outCurve: AppMotion.stageSwapOutCurve,
-        child: widget.record != null
-            // 看過去的紀錄不會換場，照一般的清單排。
-            ? GroupedListView(
-                children: [
-                  _reportHead(widget.record!),
-                  ..._report(context, widget.record!, finished: false),
-                ],
-              )
-            : record != null
-            ? AiRunList(
-                stage: true,
-                fixed: [_reportHead(record)],
-                sections: _report(context, record, finished: true),
-              )
-            : session != null
-            ? AiRunList(
-                stage: false,
-                fixed: [
-                  _rows.of(
-                    'head',
-                    (session.description, session.depth),
-                    () =>
-                        _head(session.description, '深度：${session.depth.label}'),
-                  ),
-                ],
-                sections: _running(context, _run!, session),
-              )
-            : GroupedListView(children: _draft(context)),
+      body: NotificationListener<ScrollUpdateNotification>(
+        onNotification: _onScroll,
+        child: SwapSwitcher(
+          value: record == null && session == null,
+          inCurve: AppMotion.stageSwapInCurve,
+          outCurve: AppMotion.stageSwapOutCurve,
+          child: widget.record != null
+              // 看過去的紀錄不會換場，照一般的清單排。
+              ? GroupedListView(
+                  children: [
+                    _reportHead(widget.record!),
+                    ..._report(context, widget.record!, finished: false),
+                  ],
+                )
+              : record != null
+              ? AiRunList(
+                  stage: true,
+                  fixed: [_reportHead(record)],
+                  sections: _report(context, record, finished: true),
+                )
+              : session != null
+              ? AiRunList(
+                  stage: false,
+                  fixed: [
+                    _rows.of(
+                      'head',
+                      (session.description, session.depth),
+                      () => _head(
+                        session.description,
+                        '深度：${session.depth.label}',
+                      ),
+                    ),
+                  ],
+                  sections: _running(context, _run!, session),
+                )
+              : GroupedListView(children: _draft(context)),
+        ),
       ),
     );
   }
@@ -749,26 +754,61 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
     ];
   }
 
-  /// 做完的結果淡入：頭幾格還全透明，一格建一本；手機忙、看得到了還沒輪到的，
-  /// 在畫面上的當下建完。
+  /// 做完的結果淡入：頭幾格還全透明，一格建一本。看得到之後到都建好之前，在
+  /// 畫面上的當下建完：手機忙、馬上往下捲，或前面的書比估的矮、後面的往上移。
   void _arrive() {
     final scheduler = SchedulerBinding.instance;
     final start = scheduler.currentFrameTimeStamp;
-    _arriving.begin();
+    _arrivalSeen = false;
+    var arrived = false;
+    unawaited(
+      _arriving.begin().then((frames) async {
+        for (var i = 0; i < frames && mounted; i++) {
+          await scheduler.endOfFrame;
+        }
+        arrived = true;
+      }),
+    );
     void tick(Duration now) {
       if (!mounted) return;
       final at = (now - start).inMicroseconds / AppMotion.fade.inMicroseconds;
-      if (AppMotion.stageSwapInCurve.transform(math.min(at, 1)) == 0) {
-        scheduler.scheduleFrameCallback(tick);
-        return;
+      if (arrived ||
+          AppMotion.stageSwapInCurve.transform(math.min(at, 1)) > 0) {
+        _arrivalSeen = true;
+        _showArrived();
       }
-      _arriving.showExposed(
-        top: (row) => row.localToGlobal(Offset.zero).dy,
-        shown: MediaQuery.sizeOf(context).height,
-      );
+      if (!arrived) scheduler.scheduleFrameCallback(tick);
     }
 
     scheduler.scheduleFrameCallback(tick);
+  }
+
+  /// 結果淡入到看得到了。
+  bool _arrivalSeen = true;
+
+  void _showArrived() {
+    if (!_arrivalSeen) return;
+    _arriving.showExposed(top: _topOnScreen, shown: _screenBottom);
+  }
+
+  /// 這一格捲了多遠：捲動已經算好、列還沒重排，位置停在上一格。
+  double _scrolled = 0;
+
+  double _topOnScreen(RenderBox row) =>
+      row.localToGlobal(Offset.zero).dy - _scrolled;
+
+  double get _screenBottom => MediaQuery.sizeOf(context).height;
+
+  /// 還沒建完就捲清單：捲進來的書這一格就看得到。
+  bool _onScroll(ScrollUpdateNotification notification) {
+    if (notification.metrics.axis != Axis.vertical) return false;
+    if (_scrolled == 0) {
+      SchedulerBinding.instance.addPostFrameCallback((_) => _scrolled = 0);
+    }
+    _scrolled += notification.scrollDelta ?? 0;
+    _showArrived();
+    _showPassed();
+    return false;
   }
 
   /// 拉開「看過沒推薦」的動畫；停著時不是這一個。
@@ -779,21 +819,24 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
     _expansion.toggle(context, 'passed');
     final reveal = _expansion.turnOf('passed');
     if (identical(reveal, _passedReveal)) return;
-    _passedReveal = reveal
-      ..addListener(() {
-        final screen = MediaQuery.sizeOf(context).height;
-        // 列停在原位、下緣往下拉開：手機忙、一格拉開一大段時，那一段裡在畫面
-        // 上的書當下建完。
-        _expanding.showExposed(
-          top: (row) {
-            if (row.localToGlobal(Offset.zero).dy >= screen) return 1;
-            final rows = row.parent! as RenderBox;
-            return row.localToGlobal(Offset.zero, ancestor: rows).dy /
-                rows.size.height;
-          },
-          shown: reveal.value,
-        );
-      });
+    _passedReveal = reveal..addListener(_showPassed);
+  }
+
+  /// 列停在原位、下緣往下拉開：手機忙、一格拉開一大段時，那一段裡在畫面上的
+  /// 書當下建完。
+  void _showPassed() {
+    final reveal = _passedReveal;
+    if (reveal == null) return;
+    _expanding.showExposed(
+      top: (row) {
+        if (_topOnScreen(row) >= _screenBottom) return double.infinity;
+        final rows = row.parent! as RenderBox;
+        return row.localToGlobal(Offset.zero, ancestor: rows).dy /
+            rows.size.height;
+      },
+      // 拉到底了：畫面上的都看得到。
+      shown: reveal.isCompleted ? double.infinity : reveal.value,
+    );
   }
 
   Widget _pickRow(
