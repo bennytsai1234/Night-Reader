@@ -22,6 +22,7 @@ import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart'
 import 'package:night_reader/features/reader/screen/reader_page_shell.dart';
 import 'package:night_reader/features/reader/screen/reader_side_panel.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
@@ -220,6 +221,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('取不到正文'), findsOneWidget);
     final at = tester.getRect(find.byTooltip('返回').hitTestable());
+    // 原因的中心在頁首下緣（含淡出）到底部之間，和其他頁同一個比例。
+    final state = find.byType(AppStateView);
+    final top = at.bottom + AppGlass.headerFadeHeight;
+    final bottom = tester.getRect(find.byType(ReaderFailureLayer)).bottom;
+    expect(
+      tester
+          .getRect(
+            find.descendant(of: state, matching: find.byType(Column)).first,
+          )
+          .center
+          .dy,
+      closeTo(top + (bottom - top) * AppStateView.centerAt, 0.5),
+    );
     await tester.tap(find.byTooltip('返回').hitTestable());
     expect(exitIntents, 1);
     expect(systemBacks, 0);

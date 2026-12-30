@@ -506,7 +506,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
                   padding: const EdgeInsets.fromLTRB(
                     AppGrouped.margin,
                     AppSpacing.lg,
-                    AppGrouped.margin,
+                    AppGrouped.margin - _iconInset,
                     AppSpacing.md,
                   ),
                   child: _buildTabs(theme),
@@ -616,11 +616,17 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
       _segments().skeletonShape(context, width: 0).width! +
       AppGlass.buttonSize +
       _actionSize +
-      AppGrouped.margin * 2;
+      AppGrouped.margin * 2 -
+      _iconInset;
 
   /// 緊湊的 [IconButton] 佔 40 見方。點擊範圍左右各補一半差額到 44。
   static const double _actionSize = 40;
   static const double _iconSlop = (AppGlass.buttonSize - _actionSize) / 2;
+
+  /// 圖示（20，同列尾的勾）在鈕框裡的內距。這一排往右多排這麼多，看得到的
+  /// 圖示才和下面各列的勾右緣切齊。
+  static const double _iconSize = 20;
+  static const double _iconInset = (_actionSize - _iconSize) / 2;
 
   /// 右上的圖示鈕：看得到的大小與位置不變，四邊各補到 44 的點擊範圍。右邊
   /// 那一截在這一排外面，由整列接（[_buildTabs]）；左邊緊貼著字時由這裡接，
@@ -665,7 +671,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
         tooltip: context.ui('搜尋目錄'),
         icon: Icon(
           Icons.search_rounded,
-          size: 20,
+          size: _iconSize,
           color: searching ? theme.colorScheme.primary : null,
         ),
         onPressed: _openSearch,
@@ -690,7 +696,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
           if (widget.onExport case final onExport?)
             _iconAction(
               tooltip: context.ui('匯出'),
-              icon: const Icon(Icons.ios_share_rounded, size: 20),
+              icon: const Icon(Icons.ios_share_rounded, size: _iconSize),
               onPressed: () => onExport(_exportItems),
             ),
         ]);
