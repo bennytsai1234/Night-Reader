@@ -404,6 +404,8 @@ class _ReadingStatsViewState extends State<ReadingStatsView>
 
   Widget _period(BuildContext context, String label, int count) {
     return Semantics(
+      // 上面那一組收完時列數變了：按著的還是同一列。
+      key: ValueKey(label),
       expanded: _expansion.isOpen(label),
       child: GroupedRow(
         title: label,
