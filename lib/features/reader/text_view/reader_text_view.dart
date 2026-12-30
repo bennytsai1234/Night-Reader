@@ -545,8 +545,8 @@ class _ReaderTextViewState extends State<ReaderTextView>
       _stage = const _Shown();
       _veil.reveal(reveal);
       _syncPumpState();
-      // 開始掀紙就可以長按選字，正文的拖動等紙掀完。
-      _scheduleRebuild();
+      // 這裡不重建：掀紙的第一幀只淡紙。能不能長按選字按下時才看，正文的
+      // 拖動等紙掀完。
     }());
   }
 
@@ -1785,14 +1785,18 @@ class _ReaderTextViewState extends State<ReaderTextView>
               child: GestureDetector(
                 // 不能選字時長按只提示原因（朗讀、自動翻頁）；閱讀選單開著
                 // 與紙蓋著時不提示。
-                onLongPressStart: controlsVisible || _veilHoldsText
+                onLongPressStart: controlsVisible
                     ? null
                     : widget.textSelectionEnabled
-                    ? (details) =>
-                          unawaited(_touch.handleLongPressStart(details))
+                    ? (details) {
+                        if (_veilHoldsText) return;
+                        unawaited(_touch.handleLongPressStart(details));
+                      }
                     : widget.onSelectionBlocked == null
                     ? null
-                    : (_) => widget.onSelectionBlocked!(),
+                    : (_) {
+                        if (!_veilHoldsText) widget.onSelectionBlocked!();
+                      },
                 child: child,
               ),
             ),
