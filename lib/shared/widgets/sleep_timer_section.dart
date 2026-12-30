@@ -50,6 +50,15 @@ class SleepTimerSection extends StatelessWidget implements GroupedSkeletonItem {
     AppGlass.buttonSize - GlassSegmented.trackHeightOf(context),
   );
 
+  /// 第一排往上補的點擊範圍。一排放得下時，往下只到「自訂」那一列的內距
+  /// （再下去被那一列的控件蓋住），不足 44 的由上面補。
+  static double _topSlopOf(BuildContext context) => math.max(
+    0,
+    AppGlass.buttonSize -
+        GlassSegmented.trackHeightOf(context) -
+        NumberStepperRow.insetOf(AppGlass.buttonSize),
+  );
+
   /// 分兩排時，第二排和「自訂」那一列之間另外留的空：那一列的加減鈕往上占到
   /// 列的內距，第二排往下補的點擊範圍才不會被它蓋掉。
   static double _minutesGapOf(BuildContext context) => math.max(
@@ -155,7 +164,7 @@ class SleepTimerSection extends StatelessWidget implements GroupedSkeletonItem {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: timer,
     builder: (context, _) => HitSlop(
-      inflate: const EdgeInsets.only(top: 4),
+      inflate: EdgeInsets.only(top: _topSlopOf(context)),
       child: LayoutBuilder(
         builder: (context, box) {
           final runs = _runs(context, box.maxWidth);

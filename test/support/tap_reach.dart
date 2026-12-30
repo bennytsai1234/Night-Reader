@@ -31,14 +31,47 @@ RenderObject? tapListenerAt(WidgetTester tester, Offset position) => tester
     .where(_takesTap)
     .firstOrNull;
 
-bool _takesTap(RenderPointerListener listener) {
+/// 分頁列自己的辨識器：手指一碰到整條就接手，照位置判斷點到哪個分頁
+/// （`floating_tab_bar.dart`）。改了名字，分頁列的按鈕會被量成太小。
+const _tabBarRecognizer = '_LensTouchRecognizer';
+
+bool _takesTap(RenderPointerListener listener) => _recognizers(
+  listener,
+).any((type) => type == TapGestureRecognizer || '$type' == _tabBarRecognizer);
+
+/// [listener] 照手指位置決定點到哪一個（分頁列）：它自己的框之外一定點不到
+/// 裡面的按鈕。
+bool tapDispatchesByPosition(RenderObject? listener) =>
+    listener is RenderPointerListener &&
+    _recognizers(listener).any((type) => '$type' == _tabBarRecognizer);
+
+Iterable<Type> _recognizers(RenderPointerListener listener) {
   final creator = listener.debugCreator;
-  if (creator is! DebugCreator) return false;
+  if (creator is! DebugCreator) return const [];
   return creator.element
           .findAncestorWidgetOfExactType<RawGestureDetector>()
           ?.gestures
-          .containsKey(TapGestureRecognizer) ??
-      false;
+          .keys ??
+      const [];
+}
+
+/// 點 [position] 時，接到的是不是浮在 [target] 那片直向捲動內容上面的東西
+/// （浮動按鈕、分頁列）：不在捲動範圍裡、也不是包著它的外層。整片捲不動時
+/// [target] 躲不開，不算。
+bool tapFloatsOver(WidgetTester tester, Offset position, Element target) {
+  final scroll = Scrollable.maybeOf(target, axis: Axis.vertical)?.position;
+  if (scroll == null || scroll.maxScrollExtent <= scroll.minScrollExtent) {
+    return false;
+  }
+  final viewport = RenderAbstractViewport.maybeOf(target.renderObject);
+  final hit = tester
+      .hitTestOnBinding(position)
+      .path
+      .map((entry) => entry.target)
+      .whereType<RenderObject>()
+      .firstOrNull;
+  if (viewport == null || hit == null) return false;
+  return !_inside(hit, viewport) && !_inside(viewport, hit);
 }
 
 bool _inside(RenderObject node, RenderObject root) {
