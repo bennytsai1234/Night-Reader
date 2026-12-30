@@ -1238,6 +1238,7 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
       books = [for (final i in kept) books[i]];
       tiers = [for (final i in kept) tiers[i]];
     }
+    if (_shelving != null) await _shelfRegistered();
     _say('$label，找到 ${books.length} 本', replacing: '$label…');
     final text = _bookPage(
       heading,
@@ -1458,6 +1459,7 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
       command.page,
       _cancel,
     );
+    if (_shelving != null) await _shelfRegistered();
     final ids = [for (final book in books) _register(book).id];
     final text = _clipText(
       ids.isEmpty
@@ -1497,6 +1499,18 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
   /// 維基百科條目開頭給幾字：夠看出是不是那部作品、有沒有寫其他譯名。
   static const int _wikiIntroLength = 300;
 
+  /// 正在一段一段登記書架上的書。
+  Completer<void>? _shelving;
+
+  /// 書架登記到一半時，別的工具找到的書等它登記完再登記。同一本由先登記的
+  /// 決定書源：插隊的話，推薦點開的就不是書架上那本。
+  Future<void> _shelfRegistered() async {
+    while (_shelving != null) {
+      await _shelving!.future;
+    }
+    _checkCancelled();
+  }
+
   Future<AgentResult> _shelf() async {
     _say('看書架與閱讀紀錄');
     final entries = await _library.shelf();
@@ -1522,15 +1536,26 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
       return parts.join('｜');
     }
 
-    final slice = _Slice();
     final shelf = <String>[];
     final records = <String>[];
-    for (final (lines, onShelf) in [(shelf, true), (records, false)]) {
-      for (final e in entries) {
-        if (e.onShelf != onShelf) continue;
-        if (slice.isOver) await slice.next();
-        lines.add(line(e));
+    if (_shelving != null) await _shelfRegistered();
+    final registering = _shelving = Completer<void>();
+    try {
+      final slice = _Slice();
+      for (final (lines, onShelf) in [(shelf, true), (records, false)]) {
+        for (final e in entries) {
+          if (e.onShelf != onShelf) continue;
+          if (slice.isOver) {
+            await slice.next();
+            _checkCancelled();
+          }
+          lines.add(line(e));
+        }
       }
+    } finally {
+      // 做完、停下或出錯都放行。
+      _shelving = null;
+      registering.complete();
     }
     final text = _clipText(
       [
