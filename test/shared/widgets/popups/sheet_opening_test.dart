@@ -69,9 +69,10 @@ void main() {
     bool still = false,
     double keyboard = 0,
     int frames = 40,
+    double? width,
     Widget? scrollable,
   }) async {
-    tester.view.physicalSize = screen;
+    tester.view.physicalSize = Size(width ?? screen.width, screen.height);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
@@ -430,6 +431,34 @@ void main() {
           .any((field) => field.focusNode.hasFocus),
       isTrue,
     );
+  });
+
+  testWidgets('多行輸入框剛好排滿一行時，面板第一格就一樣高', (tester) async {
+    final text = TextEditingController();
+    addTearDown(text.dispose);
+    List<Widget> form() => [
+      GroupedSection(
+        children: [
+          GroupedTextFieldRow(controller: text, minLines: 1, maxLines: 8),
+        ],
+      ),
+    ];
+    Future<double> firstHeight(List<Widget> children, double width) async {
+      await open(tester, children, frames: 1, width: width);
+      return tester.getRect(sheet).height;
+    }
+
+    // 各種手機寬度；行尾剩下的空間不到游標寬時，最後一個字換到下一行。
+    for (var width = 393.0; width < 409; width++) {
+      for (var i = 20; i <= 25; i++) {
+        text.text = '字' * i;
+        expect(
+          await firstHeight(form(), width),
+          closeTo(await firstHeight(whole(form()), width), 0.01),
+          reason: '寬 $width、$i 個字',
+        );
+      }
+    }
   });
 
   testWidgets('滑入途中點剛露出來的輸入框：點得到，面板照舊滑到底、其他列補上時不會丟掉焦點；'
