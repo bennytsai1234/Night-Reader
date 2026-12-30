@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/widgets/lists/expandable_rows.dart';
 import 'package:night_reader/shared/widgets/lists/later_row.dart';
@@ -19,7 +19,6 @@ import 'package:night_reader/core/ai_find/ai_find_prompt.dart';
 import 'package:night_reader/core/ai_find/ai_find_privacy.dart';
 import 'package:night_reader/core/ai_find/ai_find_session.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
-import 'package:night_reader/core/ai_repair/ai_repair_log.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/core/ai_repair/ai_task_preference.dart';
 import 'package:night_reader/core/models/search/ai_find_record.dart';
@@ -36,6 +35,7 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../support/ai_logs.dart';
 import '../../../support/text_layout.dart' show loadMixedWidthFont;
 
 SearchBook _book(String name) => SearchBook(
@@ -157,6 +157,15 @@ String _mixedReason(int i) => switch (i % 3) {
 String _englishReason(int times) =>
     'It fits what you asked for and reads well. ' * times;
 
+/// 整段中文，剛好 [length] 個字。
+String _chineseReason(int length) {
+  const text = '主角從漁村出發，一路往南尋找失散的家人，節奏舒緩但每一章都有新的線索。';
+  return (text * (length ~/ text.length + 1)).substring(0, length);
+}
+
+/// 最後兩個各由好幾個碼組成，看起來都是一個字。
+String _emojiReason(int times) => '😀🎉📚👍🏽👨‍👩‍👧' * times * 3;
+
 /// 存在記憶體裡的暫停存檔（元件測試的假時間裡不碰真的檔案）。
 class _MemoryFile extends PausedWorkFile {
   _MemoryFile([this.text]) : super('ai_find');
@@ -255,17 +264,9 @@ double _blank(WidgetTester tester, double bottom) {
 void main() {
   setUp(() => AiAgentKnobs.debugResendDelay = Duration.zero);
   tearDown(() => AiAgentKnobs.debugResendDelay = null);
-  late Directory logs;
+  late AiLogs logs;
 
-  setUp(() {
-    logs = Directory.systemTemp.createTempSync('ai-find-page');
-  });
-  AiRepairLog logOf(String description) =>
-      AiRepairLog.find(description: description, directory: () async => logs);
-
-  tearDown(() async {
-    logs.deleteSync(recursive: true);
-  });
+  setUp(() => logs = useAiLogs());
 
   Future<SharedPreferences> prefs({bool service = true}) async {
     SharedPreferences.setMockInitialValues({
@@ -315,7 +316,7 @@ void main() {
 
   testWidgets('服務要求等很久：暫停的那一列寫出幾點可以再試，不顯示服務的原話', (tester) async {
     final file = _MemoryFile();
-    final log = logOf('穿越');
+    final log = logs.find('穿越');
     late AiFindRun run;
     var asked = 0;
     await show(
@@ -372,6 +373,7 @@ void main() {
     expect(asked, 2, reason: '要等很久的不自動補送');
     await tester.tap(find.text('結束'));
     await settle(tester, () => run.isFinished);
+    await logs.leave(tester);
   });
 
   testWidgets('服務中斷繼續，交件後可補條件；換服務取消不送，確認才接著找，原報告保留', (tester) async {
@@ -380,13 +382,6 @@ void main() {
     final saved = <AiFindRecord>[];
     final file = _MemoryFile();
     final work = BackgroundWork(platform: _Platform());
-    final logs = <AiRepairLog>[];
-    AiRepairLog newLog(String title) {
-      final log = logOf(title);
-      logs.add(log);
-      return log;
-    }
-
     final sent = <List<AiMessage>>[];
     late AiFindRun run;
     var changed = false;
@@ -412,7 +407,7 @@ void main() {
                   preference: preference,
                   serviceLabel: 'ai.example · m',
                   library: _Library(),
-                  log: newLog(description),
+                  log: logs.find(description),
                   ask: (messages, _) async {
                     sent.add([...messages]);
                     if (sent.length == 1) {
@@ -427,7 +422,7 @@ void main() {
                 reopen: (progress, log) async => AiFindSession.restore(
                   progress,
                   library: (_) => _Library(),
-                  log: log ?? newLog('補充'),
+                  log: log ?? logs.find('補充'),
                   serviceLabel: changed ? 'new.example · m' : 'ai.example · m',
                   ask: (messages, _) async {
                     sent.add([...messages]);
@@ -495,13 +490,7 @@ void main() {
     expect(saved.first.rounds, 2);
     expect(find.text('再次找完'), findsOneWidget);
     expect(work.isBusy, isFalse);
-    await tester.pumpWidget(const SizedBox.shrink());
-    var written = false;
-    unawaited(
-      Future.wait([for (final log in logs) log.file()])
-          .then((_) => written = true),
-    );
-    await settle(tester, () => written);
+    await logs.leave(tester);
   });
 
   testWidgets('寫了描述、選了深度就退出：回來還在，開始找書送出後才清掉', (tester) async {
@@ -553,7 +542,7 @@ void main() {
                 library: _Library(),
                 ask: (_, _) async =>
                     _call('submit', {'books': <Object>[], 'summary': '沒有'}),
-                log: logOf(description),
+                log: logs.find(description),
               ),
               save: (_) async {},
               progress: _MemoryFile(),
@@ -574,6 +563,7 @@ void main() {
     expect(settings.getString(aiFindDescriptionKey), isNull);
     expect(settings.getString(aiFindDepthKey), 'deep');
     await tester.pumpWidget(const SizedBox.shrink());
+    await logs.leave(tester);
   });
 
   testWidgets('starting from a page that searches one source uses that '
@@ -603,7 +593,7 @@ void main() {
                 library: _Library(),
                 ask: (_, _) async =>
                     _call('submit', {'books': <Object>[], 'summary': '沒有'}),
-                log: logOf(description),
+                log: logs.find(description),
               );
               return AiFindRun(
                 session,
@@ -620,6 +610,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(started, '甲::https://a.example');
+    await logs.leave(tester);
   });
 
   testWidgets('typing a wish and starting runs the find with the chosen '
@@ -663,7 +654,7 @@ void main() {
                 library: _Library(),
                 ask: (_, _) async => replies.removeAt(0),
                 serviceLabel: 'ai.example · m',
-                log: logOf(description),
+                log: logs.find(description),
               );
               return run = AiFindRun(
                 session,
@@ -688,9 +679,10 @@ void main() {
     await tester.pump();
     await tester.pump();
     await settle(tester, () => run.isFinished);
-    // 換成結果後一格建一段：書、再來是說明，這時都還看不到。
-    await tester.pump();
-    await tester.pump();
+    // 下一格才換成結果，之後一格建一段：書、再來是說明，這時都還看不到。
+    for (var i = 0; i < 4; i++) {
+      await tester.pump();
+    }
 
     expect(started, (description: '爽文、穿越', depth: AiFindDepth.deep));
     expect(settings.getString(aiFindDepthKey), 'deep', reason: '下次停在深入');
@@ -704,10 +696,7 @@ void main() {
     final record = saved.single;
     expect(record.id, session.id);
     expect(record.picks.single.book.name, '獵影人');
-    await tester.pumpWidget(const SizedBox.shrink());
-    var written = false;
-    unawaited(session.log.file().then((_) => written = true));
-    await settle(tester, () => written);
+    await logs.leave(tester);
   });
 
   testWidgets('while it runs, the page shows what the AI is doing now and '
@@ -735,7 +724,7 @@ void main() {
                 depth: depth,
                 library: _Library(),
                 ask: (_, _) async => ++asked == 1 ? first.future : hold.future,
-                log: logOf(description),
+                log: logs.find(description),
               ),
               save: (_) async {},
               progress: _MemoryFile(),
@@ -774,10 +763,7 @@ void main() {
     run.session.stop();
     hold.complete(_call('submit', {'books': [], 'summary': ''}));
     await settle(tester, () => run.isFinished);
-    await tester.pumpWidget(const SizedBox.shrink());
-    var written = false;
-    unawaited(run.session.log.file().then((_) => written = true));
-    await settle(tester, () => written);
+    await logs.leave(tester);
   });
 
   testWidgets('under the depth switch, a row opens a panel saying how far '
@@ -842,7 +828,7 @@ void main() {
                   avoid: avoid,
                   library: _Library(),
                   ask: (_, _) async => replies.removeAt(0),
-                  log: logOf(description),
+                  log: logs.find(description),
                 ),
                 save: (_) async {},
                 progress: _MemoryFile(),
@@ -916,6 +902,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     // 點別處收起的「復原」還在合併時窗裡，等它到期。
     await tester.pump(AppNotice.duration);
+    await logs.leave(tester);
   });
 
   // 從這一頁進 AI 服務設定改了服務，返回時「送到」就是新的（頁面一關上
@@ -1083,15 +1070,17 @@ void main() {
   }
 
   /// 找完、交出 [count] 本的那一刻；理由長短不一，有的整段英文。[again] 是
-  /// 補充條件送出後 AI 的回覆。
+  /// 補充條件送出後 AI 的回覆。[saved] 是存成過去的找書要等多久。
   Future<AiFindRun> finishFind(
     WidgetTester tester,
     int count, {
     String Function(int i) reason = _mixedReason,
     Completer<AiReply>? again,
+    Future<void>? saved,
+    double height = 900,
   }) async {
     tester.view
-      ..physicalSize = const Size(393, 900)
+      ..physicalSize = Size(393, height)
       ..devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final names = [
@@ -1120,7 +1109,7 @@ void main() {
                   : (progress, log) async => AiFindSession.restore(
                       progress,
                       library: (_) => _ManyBooks(names),
-                      log: log ?? logOf('補充'),
+                      log: log ?? logs.find('補充'),
                       ask: (_, _) => again.future,
                     ),
               AiFindSession(
@@ -1131,9 +1120,9 @@ void main() {
                 ask: (_, _) async => ++asked == 1
                     ? _call('search', {'keyword': '山'})
                     : submitted.future,
-                log: logOf(description),
+                log: logs.find(description),
               ),
-              save: (_) async {},
+              save: (_) => saved ?? Future.value(),
               progress: _MemoryFile(),
               work: BackgroundWork(platform: _Platform()),
             ),
@@ -1163,13 +1152,6 @@ void main() {
         .map((fade) => fade.opacity.value)
         .reduce(math.min);
     return opacity <= 1 / 255 ? 0 : opacity;
-  }
-
-  Future<void> closeFind(WidgetTester tester, AiFindRun run) async {
-    await tester.pumpWidget(const SizedBox.shrink());
-    var written = false;
-    unawaited(run.session.log.file().then((_) => written = true));
-    await settle(tester, () => written);
   }
 
   for (final (name, count, scroll) in <(String, int, _Scroll?)>[
@@ -1233,15 +1215,96 @@ void main() {
         if (scroll != null) expect(position.pixels, greaterThan(300));
         expect(seen, everyElement(0), reason: '每格隔 $interval 毫秒，看得到但沒內容的高度');
         await tester.pumpAndSettle();
-        await closeFind(tester, run);
+        await logs.leave(tester);
       }
     });
   }
 
+  testWidgets('後面的書一本本補上時，前面畫好的不跟著重畫', (tester) async {
+    await finishFind(tester, 5);
+    while (foundBooks.evaluate().isEmpty) {
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    final first = tester.renderObject(foundBooks.first);
+    var painted = 0;
+    debugOnProfilePaint = (object) {
+      if (identical(object, first)) painted++;
+    };
+    addTearDown(() => debugOnProfilePaint = null);
+    while (foundBooks.evaluate().length < 5) {
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    debugOnProfilePaint = null;
+    expect(painted, 0);
+    await tester.pumpAndSettle();
+    await logs.leave(tester);
+  });
+
+  testWidgets('找完那一格照原樣畫、不重建，下一格才換成結果', (tester) async {
+    final run = await finishFind(tester, 5);
+    final built = <String>[];
+    final previous = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (element, _) =>
+        built.add('${element.widget.runtimeType}');
+    addTearDown(() => debugOnRebuildDirtyWidget = previous);
+    while (run.session.outcome == null) {
+      built.clear();
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    debugOnRebuildDirtyWidget = previous;
+    expect(built, contains('AiFindPage'));
+    expect(built, isNot(contains('AiRunList')));
+    expect(find.text('補充條件', skipOffstage: false), findsNothing);
+    await tester.pump(const Duration(milliseconds: 8));
+    expect(find.text('補充條件', skipOffstage: false), findsOneWidget);
+    final books = <int>[];
+    for (var i = 0; i < 7; i++) {
+      books.add(foundBooks.evaluate().length);
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    expect(books, [0, 0, 1, 2, 3, 4, 5], reason: '外框先畫，之後一格一本');
+    await tester.pumpAndSettle();
+    await logs.leave(tester);
+  });
+
+  testWidgets('結果淡入途中收尾才做完：整頁不重建，「補充條件」跟著變成能按', (tester) async {
+    final saved = Completer<void>();
+    final run = await finishFind(tester, 5, saved: saved.future);
+    while (foundBooks.evaluate().isEmpty) {
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    bool followUp() => tester
+        .widget<GroupedRow>(
+          find.ancestor(
+            of: find.text('補充條件', skipOffstage: false),
+            matching: find.byType(GroupedRow, skipOffstage: false),
+          ),
+        )
+        .enabled;
+    expect(run.isFinished, isFalse);
+    expect(followUp(), isFalse);
+    var pages = 0;
+    final previous = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget is AiFindPage) pages++;
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = previous);
+    saved.complete();
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    debugOnRebuildDirtyWidget = previous;
+    expect(run.isFinished, isTrue);
+    expect(followUp(), isTrue);
+    expect(pages, 0);
+    await tester.pumpAndSettle();
+    await logs.leave(tester);
+  });
+
   testWidgets('結果淡入到一半按「補充條件」或離開頁面，不出錯，回來時都建好', (tester) async {
     for (final leave in [false, true]) {
       // 離開時後面的書還沒建完。
-      final run = await finishFind(tester, leave ? 30 : 5);
+      await finishFind(tester, leave ? 30 : 5);
       while (arrivedOpacity(tester) == 0) {
         await tester.pump(const Duration(milliseconds: 8));
       }
@@ -1272,7 +1335,7 @@ void main() {
       for (var i = 0; i < 5; i++) {
         await tester.pump(const Duration(milliseconds: 8));
       }
-      await closeFind(tester, run);
+      await logs.leave(tester);
     }
   });
 
@@ -1316,7 +1379,7 @@ void main() {
     expect(foundBooks.evaluate().length, 5);
     expect(_blank(tester, 10000), 0);
     expect(find.textContaining('補充：找短篇'), findsOneWidget);
-    await closeFind(tester, run);
+    await logs.leave(tester);
   });
 
   // 拉開途中每一格都會補露出來的；播完之後、後面的還沒建完就捲過去，只剩捲動
@@ -1419,7 +1482,7 @@ void main() {
                 library: _Library(),
                 ask: (_, _) async =>
                     _call('submit', {'books': [], 'summary': '沒找到想要的'}),
-                log: logOf(description),
+                log: logs.find(description),
               ),
               save: (_) async {},
               progress: _MemoryFile(),
@@ -1446,6 +1509,7 @@ void main() {
     expect(rebuilt.whereType<AiFindPage>(), isEmpty);
     expect(rebuilt.whereType<GroupedSection>(), isEmpty);
     debugOnRebuildDirtyWidget = previous;
+    await logs.leave(tester);
   });
 
   testWidgets('a report with no picks still lists the books it saw but did not '
@@ -1625,7 +1689,7 @@ void main() {
                 ask: (_, token) async => ++asked == 1
                     ? _call('search', {'keyword': '穿越'})
                     : _untilCancelled(token),
-                log: logOf(description),
+                log: logs.find(description),
               ),
               save: (record) async => saved.add(record),
               progress: file,
@@ -1684,10 +1748,7 @@ void main() {
     expect(saved.single.rounds, 2);
     expect(saved.single.outcome, AiFindOutcome.found);
     expect(file.closed, isTrue, reason: '結束的不會再活回來');
-    await tester.pumpWidget(const SizedBox.shrink());
-    var written = false;
-    unawaited(run.session.log.file().then((_) => written = true));
-    await settle(tester, () => written);
+    await logs.leave(tester);
   });
 
   test('暫停的存檔還在寫時按結束：照結束收尾，不會變回已暫停', () async {
@@ -1702,7 +1763,7 @@ void main() {
         ask: (_, token) async => ++asked == 1
             ? _call('search', {'keyword': '穿越'})
             : _untilCancelled(token),
-        log: logOf('穿越'),
+        log: logs.find('穿越'),
       ),
       save: (record) async => saved.add(record),
       progress: file,
@@ -1724,7 +1785,6 @@ void main() {
     expect(run.isFinished, isTrue);
     expect(saved.single.outcome, AiFindOutcome.stopped);
     expect(file.closed, isTrue);
-    await run.session.log.file();
     run
       ..disposeWork()
       ..dispose();
@@ -1740,10 +1800,9 @@ void main() {
         ask: (messages, _) async => messages.any((m) => m.role == 'assistant')
             ? _call('submit', {'books': [], 'summary': ''})
             : _call('search', {'keyword': '穿越'}),
-        log: AiRepairLog.find(description: '穿越', directory: () async => logs),
+        log: logs.find('穿越'),
       )..onCheckpoint = ((progress) => saves.add(progress.text));
       await session.start();
-      await session.log.file();
       session.dispose();
       return saves.firstWhere(
         (text) => ((jsonDecode(text) as Map)['loop'] as Map)['round'] == 1,
@@ -1800,24 +1859,55 @@ void main() {
     });
   });
 
-  // 字型載入後同一個檔案之後的測試都會用到，放在最後。
-  testWidgets('理由整段英文時，淡入後看得到的書都已建好', (tester) async {
-    await loadMixedWidthFont();
-    for (final interval in [8, 16, 33, 50, 120]) {
-      final run = await finishFind(
-        tester,
-        10,
-        reason: (i) => _englishReason(2 + i % 4 * 2),
-      );
-      final seen = <double>[];
-      for (var i = 0; i < 60; i++) {
-        await tester.pump(Duration(milliseconds: interval));
-        seen.add(arrivedOpacity(tester) == 0 ? 0 : _blank(tester, 900));
+  // 測試預設字型的漢字剛好一個字寬；換上的測試字型沒收這些字，畫成半個字寬，
+  // 就像介面字型選了窄的。字型載入後同一個檔案之後的測試都會用到，放在最後。
+  for (final narrow in [false, true]) {
+    testWidgets('理由整段中文時，淡入後看得到的書都已建好${narrow ? '（字窄）' : ''}', (tester) async {
+      if (narrow) await loadMixedWidthFont();
+      for (final length in [40, 110, 200]) {
+        for (final interval in [33, 50, 120]) {
+          await finishFind(
+            tester,
+            10,
+            reason: (i) => _chineseReason(length + i % 4 * 7),
+            height: 852,
+          );
+          final seen = <double>[];
+          for (var i = 0; i < 40; i++) {
+            await tester.pump(Duration(milliseconds: interval));
+            seen.add(arrivedOpacity(tester) == 0 ? 0 : _blank(tester, 852));
+          }
+          expect(foundBooks.evaluate().length, 10);
+          expect(
+            seen,
+            everyElement(0),
+            reason: '$length 個字、每格隔 $interval 毫秒，看得到但沒內容的高度',
+          );
+          await tester.pumpAndSettle();
+          await logs.leave(tester);
+        }
       }
-      expect(foundBooks.evaluate().length, 10);
-      expect(seen, everyElement(0), reason: '每格隔 $interval 毫秒，看得到但沒內容的高度');
-      await tester.pumpAndSettle();
-      await closeFind(tester, run);
-    }
-  });
+    });
+  }
+
+  for (final (name, reason) in [
+    ('英文', _englishReason),
+    ('表情符號', _emojiReason),
+  ]) {
+    testWidgets('理由整段$name時，淡入後看得到的書都已建好', (tester) async {
+      await loadMixedWidthFont();
+      for (final interval in [8, 16, 33, 50, 120]) {
+        await finishFind(tester, 10, reason: (i) => reason(2 + i % 4 * 2));
+        final seen = <double>[];
+        for (var i = 0; i < 60; i++) {
+          await tester.pump(Duration(milliseconds: interval));
+          seen.add(arrivedOpacity(tester) == 0 ? 0 : _blank(tester, 900));
+        }
+        expect(foundBooks.evaluate().length, 10);
+        expect(seen, everyElement(0), reason: '每格隔 $interval 毫秒，看得到但沒內容的高度');
+        await tester.pumpAndSettle();
+        await logs.leave(tester);
+      }
+    });
+  }
 }

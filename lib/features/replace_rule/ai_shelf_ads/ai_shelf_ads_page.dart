@@ -441,6 +441,8 @@ class _AiShelfAdsPageState extends State<AiShelfAdsPage> {
                   ? GroupedListView(children: _draft())
                   : AiRunList(
                       stage: run.isFinished,
+                      // 換場那幾格步驟還在變高變粗，先畫結果會更慢。
+                      paintAhead: false,
                       fixed: [
                         GroupedSection(children: [_descriptionRow(session)]),
                       ],

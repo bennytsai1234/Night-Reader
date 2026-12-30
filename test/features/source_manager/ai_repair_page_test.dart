@@ -24,6 +24,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/fake_ai.dart';
 import '../../support/opener.dart';
+import '../../support/result_fade.dart';
 
 SourceCheckIsolateResult _checked(BookSource source) {
   final healthy = source.ruleContent?.content == 'class.txt@text';
@@ -127,6 +128,45 @@ void main() {
     await tester.tap(find.text('經過'));
     await tester.pump();
     expect(find.text('AI 改了正文，交出'), findsNWidgets(2));
+  });
+
+  testWidgets('修好後換成結果：淡入照舊，看得到了才念得到、按得到', (tester) async {
+    final semantics = tester.ensureSemantics();
+    final reply = Completer<AiReply>();
+    await pumpPage(
+      tester,
+      AiRepairSession(
+        source: BookSource(
+          bookSourceUrl: 'https://site.example',
+          bookSourceName: '範例書閣',
+          ruleContent: ContentRule(content: 'id.old@text'),
+        ),
+        service: testAiService,
+        check: (source, _) async => _checked(source),
+        probe: (_, _, {start}) async => _probe,
+        ask: (_, _) => reply.future,
+        apply: (_, _) async {},
+        secrets: (_) async => const {},
+        backups: AiRepairBackups(),
+      ),
+    );
+    await _settle(tester);
+    reply.complete(
+      fakeAiReply(
+        jsonEncode({
+          'action': 'submit',
+          'patch': {
+            'ruleContent': {'content': 'class.txt@text'},
+          },
+          'note': '正文在 div.txt',
+        }),
+      ),
+    );
+    for (var i = 0; i < 50 && find.text('修好了').evaluate().isEmpty; i++) {
+      await tester.pump();
+    }
+    await expectResultFadesIn(tester, result: '修好了', old: '結束');
+    semantics.dispose();
   });
 
   testWidgets('a hand-in the check turns back sends the AI back to work: '

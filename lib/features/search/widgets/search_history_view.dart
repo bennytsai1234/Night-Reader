@@ -111,8 +111,41 @@ class _SearchHistoryViewState extends State<SearchHistoryView> {
     });
   }
 
+  /// 被別頁整個蓋住時多了一筆（AI 找書做完）：那一頁正在換成結果，看不到的
+  /// 這一頁等它播完再換上。一開始往回就馬上換上。
+  Timer? _catchUp;
+  Animation<double>? _cover;
+
+  bool _waitWhileCovered() {
+    if (_catchUp != null) return true;
+    final cover = pageRouteOf(context)?.secondaryAnimation;
+    if (cover == null || !cover.isCompleted) return false;
+    _cover = cover..addStatusListener(_onCover);
+    _catchUp = Timer(AppMotion.fade * 2, _showLatest);
+    return true;
+  }
+
+  void _onCover(AnimationStatus status) => _showLatest();
+
+  void _showLatest() {
+    _stopWaiting();
+    _behind = true;
+    setState(() {});
+  }
+
+  /// 等過了：這一次建照最新的。
+  bool _behind = false;
+
+  void _stopWaiting() {
+    _catchUp?.cancel();
+    _catchUp = null;
+    _cover?.removeStatusListener(_onCover);
+    _cover = null;
+  }
+
   @override
   void dispose() {
+    _stopWaiting();
     _offscreen.dispose();
     super.dispose();
   }
@@ -141,6 +174,15 @@ class _SearchHistoryViewState extends State<SearchHistoryView> {
     ];
     final list = _list;
     if (list != null && widget.leading.isEmpty && listEquals(drawn, _drawn)) {
+      return list;
+    }
+    final behind = _behind;
+    _behind = false;
+    if (list != null &&
+        widget.leading.isEmpty &&
+        _drawn != null &&
+        !behind &&
+        _waitWhileCovered()) {
       return list;
     }
     // 進場換階段時內容沒變：沿用同一批列，建好的不重建。

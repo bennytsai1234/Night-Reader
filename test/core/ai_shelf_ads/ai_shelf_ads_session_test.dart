@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,27 +12,18 @@ import 'package:night_reader/core/ai_shelf_ads/ai_shelf_ads_prompt.dart';
 import 'package:night_reader/core/ai_shelf_ads/ai_shelf_ads_session.dart';
 import 'package:night_reader/core/background_work/work_phase.dart';
 
+import '../../support/ai_logs.dart';
 import '../../support/ai_shelf_ads_fakes.dart';
 import '../../support/fake_claude.dart';
 
 void main() {
   setUp(() => AiAgentKnobs.debugResendDelay = Duration.zero);
   tearDown(() => AiAgentKnobs.debugResendDelay = null);
-  late Directory logs;
-  final sessions = <AiShelfAdsSession>[];
+  late AiLogs logs;
 
-  setUp(() => logs = Directory.systemTemp.createTempSync('ai-shelf-ads'));
-  tearDown(() async {
-    for (final session in sessions) {
-      session.dispose();
-      await session.log.file();
-    }
-    sessions.clear();
-    logs.deleteSync(recursive: true);
-  });
+  setUp(() => logs = useAiLogs());
 
-  AiRepairLog newLog() =>
-      AiRepairLog.shelfAds(description: '測試', directory: () async => logs);
+  AiRepairLog newLog() => logs.shelfAds('測試');
 
   AiShelfAdsSession sessionOf(
     Future<AiReply> Function(List<AiMessage> messages, CancelToken token) ask, {
@@ -50,7 +40,7 @@ void main() {
       service: service,
       log: newLog(),
     );
-    sessions.add(session);
+    addTearDown(session.dispose);
     return session;
   }
 
@@ -69,7 +59,7 @@ void main() {
       service: service,
       log: newLog(),
     );
-    sessions.add(session);
+    addTearDown(session.dispose);
     return session;
   }
 
@@ -101,7 +91,7 @@ void main() {
       },
       log: newLog(),
     )..onCheckpoint = saves.add;
-    sessions.add(session);
+    addTearDown(session.dispose);
     await session.start();
     expect(session.phase, WorkPhase.paused);
     expect(saves.length, greaterThanOrEqualTo(3));

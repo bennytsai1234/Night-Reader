@@ -8,13 +8,14 @@ import 'package:night_reader/core/ai_repair/repair_batch_export.dart';
 import 'package:night_reader/core/ai_repair/source_repair_batch.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 
+import '../../support/ai_logs.dart';
 import '../../support/fake_ai.dart';
 
 void main() {
+  late AiLogs logs;
   late Directory directory;
 
-  setUp(() => directory = Directory.systemTemp.createTempSync('repair-export'));
-  tearDown(() => directory.deleteSync(recursive: true));
+  setUp(() => directory = (logs = useAiLogs()).directory);
 
   test('one ZIP holds every source of the batch with its result, and the full '
       'log of each AI repair', () async {
@@ -35,7 +36,7 @@ void main() {
         service: testAiService,
         logDirectory: () async => directory,
       );
-    repaired.session!.log
+    logs.track(repaired.session!.log)
       ..header('AI：ai.example · m')
       ..section('校驗原本的書源')
       ..both('正文失效：正文為空');

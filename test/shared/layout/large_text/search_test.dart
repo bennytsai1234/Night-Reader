@@ -10,7 +10,6 @@ import 'package:night_reader/core/ai_find/ai_find_library.dart';
 import 'package:night_reader/core/ai_find/ai_find_prompt.dart';
 import 'package:night_reader/core/ai_find/ai_find_session.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
-import 'package:night_reader/core/ai_repair/ai_repair_log.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/core/background_work/background_work.dart';
 import 'package:night_reader/core/background_work/paused_work_file.dart';
@@ -31,6 +30,7 @@ import 'package:night_reader/features/search/search_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../support/ai_logs.dart';
 import '../../../support/app_harness.dart';
 import '../../../support/large_text.dart';
 
@@ -151,7 +151,7 @@ class _MemoryFile extends PausedWorkFile {
 }
 
 /// 搜過一輪，正在等 AI 想下一步。
-AiFindRun _running() {
+AiFindRun _running(AiLogs logs) {
   var asked = 0;
   return AiFindRun(
     AiFindSession(
@@ -181,10 +181,7 @@ AiFindRun _running() {
         );
       },
       serviceLabel: 'api.ai.example · large-model-2026-preview',
-      log: AiRepairLog.find(
-        description: _wish,
-        directory: () async => Directory.systemTemp.createTempSync('nr-find'),
-      ),
+      log: logs.find(_wish),
     ),
     save: (_) async {},
     progress: _MemoryFile(),
@@ -240,6 +237,7 @@ void main() {
   setUpAll(loadLargeTextFonts);
 
   testWidgets('搜尋、AI 找書與發現在最大字級下看得完、按得到', (tester) async {
+    final logs = useAiLogs();
     final runs = <AiFindRun>[];
     await checkLargeText(
       tester,
@@ -292,7 +290,7 @@ void main() {
         'find_depth': page(() => AiFindPage(), then: ['深度的差別']),
         'find_count': page(() => AiFindPage(), then: ['本數']),
         'find_running': (tester) async {
-          final run = _running();
+          final run = _running(logs);
           runs.add(run);
           run.start();
           await page(() => AiFindPage(run: run), then: ['經過'])(tester);
@@ -337,5 +335,6 @@ void main() {
       run.stop();
     }
     await settle(tester, const Duration(seconds: 1));
+    await logs.leave(tester);
   });
 }
