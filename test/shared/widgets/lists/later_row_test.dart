@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/widgets/lists/later_row.dart';
@@ -23,7 +25,7 @@ void main() {
     await tester.pumpWidget(list(1));
     expect(shown(), ['列0']);
 
-    batch.begin();
+    unawaited(batch.begin());
     await tester.pumpWidget(list(8));
     expect(shown(), ['列0', '列1', '列2']);
     expect(tester.getTopLeft(find.byType(LaterRow).last).dy, 140);

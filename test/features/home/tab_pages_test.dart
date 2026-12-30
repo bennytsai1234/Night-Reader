@@ -242,6 +242,27 @@ void main() {
     expect(logs[0].paints, greaterThan(paints));
   });
 
+  for (final visited in [false, true]) {
+    testWidgets('手指拉出${visited ? '去過' : '沒去過'}的分頁，第一個拖動幀就看得到內容', (
+      tester,
+    ) async {
+      await open(tester);
+      if (visited) {
+        await goTo(tester, 2);
+        await goTo(tester, 1);
+      }
+      final gesture = await tester.startGesture(const Offset(400, 300));
+      await gesture.moveBy(const Offset(-20, 0));
+      await tester.pump();
+      await gesture.moveBy(const Offset(-20, 0));
+      await tester.pump();
+      expect(tester.getTopLeft(find.text('乙第0版')).dx, lessThan(800));
+      expect(logs[1].paints, 1);
+      await gesture.up();
+      await play(tester);
+    });
+  }
+
   testWidgets('手指左右滑可以換到隔壁，拖到一半兩頁都看得見', (tester) async {
     await open(tester);
     final drag = await tester.startGesture(

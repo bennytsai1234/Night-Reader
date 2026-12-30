@@ -25,6 +25,7 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
+import 'package:night_reader/shared/widgets/lists/later_row.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -291,6 +292,60 @@ void main() {
     await tester.pump();
     expect(cards<BookshelfGridTile>(), before);
   });
+
+  for (final (grid, group) in [(true, 1), (true, 2), (false, 1), (false, 2)]) {
+    testWidgets('${grid ? '網格' : '列表'}捲到深處選${group == 1 ? '一半' : '很少'}書的分組：'
+        '幾幀內到齊，位置和一次建完一樣', (tester) async {
+      tester.view
+        ..physicalSize = const Size(400, 850)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      reshelve([
+        for (var i = 0; i < 400; i++)
+          Book(
+            bookUrl: 'm$i',
+            origin: 'o',
+            name: '書$i',
+            durChapterTime: 1000 - i,
+            group: i % 20 == 0 ? 2 : i % 2,
+          )..isInBookshelf = true,
+      ]);
+      provider.setGridView(grid);
+      await pumpShelf(tester);
+      provider.groups = [
+        BookGroup(groupId: 1, groupName: '一半'),
+        BookGroup(groupId: 2, groupName: '很少'),
+      ];
+      ScrollPosition position() => tester
+          .stateList<ScrollableState>(find.byType(Scrollable))
+          .map((scrollable) => scrollable.position)
+          .lastWhere((position) => position.axis == Axis.vertical);
+      position().jumpTo(10500);
+      await tester.pumpAndSettle();
+
+      provider.setGroupFilter(group);
+      final before = position().maxScrollExtent;
+      await tester.pump();
+      // 不在這一組的先淡出，淡完才換上。
+      while (position().maxScrollExtent == before) {
+        await tester.pump(const Duration(microseconds: 8333));
+      }
+      final extent = position().maxScrollExtent;
+      expect(position().pixels, extent < 10500 ? extent : 10500);
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(microseconds: 8333));
+      }
+      for (final slot in find.byType(LaterRow).evaluate()) {
+        final card = find.descendant(
+          of: find.byWidget(slot.widget),
+          matching: find.byType(BookshelfMotionItem),
+        );
+        expect(card, findsOneWidget, reason: '五幀內都建好');
+      }
+      await tester.pumpAndSettle();
+      expect(position().pixels, extent < 10500 ? extent : 10500);
+    });
+  }
 
   testWidgets('移出的書先淡出，淡完其他書卡才移過去補位', (tester) async {
     await pumpShelf(tester);

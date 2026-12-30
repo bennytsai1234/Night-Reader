@@ -41,9 +41,15 @@ void main() {
     expect(await labelLeft(on: false), await labelLeft(on: true));
   });
 
-  for (final scale in [1.0, 1.3, 2.0]) {
+  // 60Hz 與每格都慢一倍的手機。
+  for (final (scale, frame) in const [
+    (1.0, Duration(microseconds: 16667)),
+    (1.3, Duration(microseconds: 16667)),
+    (2.0, Duration(microseconds: 16667)),
+    (1.0, Duration(microseconds: 33333)),
+  ]) {
     testWidgets('選單打開：第一格只建前三項，之後一格最多三項，露出來的都建好了；'
-        '選單的大小從頭到尾不變（字級 $scale）', (tester) async {
+        '選單的大小從頭到尾不變（字級 $scale、一格 ${frame.inMilliseconds} 毫秒）', (tester) async {
       tester.platformDispatcher.textScaleFactorTestValue = scale;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       await pumpOpener(
@@ -73,9 +79,7 @@ void main() {
       final counts = <int>[];
       final sizes = <Size>[];
       for (var i = 0; i < 40; i++) {
-        await tester.pump(
-          i == 0 ? Duration.zero : const Duration(microseconds: 16667),
-        );
+        await tester.pump(i == 0 ? Duration.zero : frame);
         counts.add(item.evaluate().length);
         sizes.add(tester.getSize(list));
         // 展開的裁切框裡，每一段高度都有建好的項目或分隔。
