@@ -480,6 +480,12 @@ void main() {
         if (index == 0) expect(chosen.left, closeTo(16, 0.5));
         if (index == choices.length - 1) {
           expect(chosen.right, closeTo(width - 16, 0.5));
+        } else if (swatch(choices.first).left < 16 - 0.5) {
+          expect(
+            swatch(choices[index + 1]).center.dx,
+            closeTo(width - 16, 0.5),
+            reason: '$width 寬、${style.label}：後面那格露出一半',
+          );
         }
       }
     }

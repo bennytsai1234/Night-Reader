@@ -68,4 +68,45 @@ void main() {
       });
     }
   }
+
+  testWidgets('停用的動作鈕載入中就一樣淡，載好不會再變淡一次', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: Scaffold(
+          body: Row(
+            children: [
+              for (final enabled in [true, false]) ...[
+                Expanded(
+                  child: ActionTileSkeleton(label: '換源', enabled: enabled),
+                ),
+                Expanded(
+                  child: ActionTile(
+                    icon: Icons.swap_horiz_rounded,
+                    label: '換源',
+                    onTap: enabled ? () {} : null,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+
+    List<double> dims(Finder tiles) => [
+      for (final tile in tiles.evaluate())
+        tester
+            .widgetList<Opacity>(
+              find.descendant(
+                of: find.byElementPredicate((element) => element == tile),
+                matching: find.byType(Opacity),
+              ),
+            )
+            .fold(1, (value, dim) => value * dim.opacity),
+    ];
+    final skeletons = dims(find.byType(ActionTileSkeleton));
+    expect(skeletons, [1, lessThan(1)]);
+    expect(skeletons, dims(find.byType(ActionTile)));
+  });
 }

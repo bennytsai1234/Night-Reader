@@ -131,17 +131,22 @@ class AppStateAction {
 }
 
 /// [ActionTile] 載入中的樣子：同一塊卡片底，圖示與字的位置各畫一塊，換上
-/// 真正的動作時底色與大小都不變。
+/// 真正的動作時底色與大小都不變；[enabled] 是 false 時和停用的動作一樣淡。
 class ActionTileSkeleton extends StatelessWidget {
-  const ActionTileSkeleton({super.key, required this.label});
+  const ActionTileSkeleton({
+    super.key,
+    required this.label,
+    this.enabled = true,
+  });
 
   final String label;
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
     final card = AppChrome.of(context).groupedSurface;
     final height = ActionTile.heightOf(context);
-    return LayoutBuilder(
+    final skeleton = LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
         const inset = ActionTile._labelInset;
@@ -171,6 +176,7 @@ class ActionTileSkeleton extends StatelessWidget {
         );
       },
     );
+    return enabled ? skeleton : DisabledDim(child: skeleton);
   }
 }
 

@@ -141,7 +141,10 @@ class BookInfoHeader extends StatelessWidget {
                 loading: loading,
                 skeleton: _actionRow([
                   for (final button in _actionButtons())
-                    ActionTileSkeleton(label: button.label),
+                    ActionTileSkeleton(
+                      label: button.label,
+                      enabled: button.onTap != null,
+                    ),
                 ]),
                 builder: (_) => _actionRow(_actionButtons()),
               ),
