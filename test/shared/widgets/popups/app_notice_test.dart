@@ -1918,6 +1918,45 @@ void main() {
       });
     }
 
+    testWidgets('帶著提示返回：離開的頁還蓋滿畫面的那一格，提示照樣看得到', (tester) async {
+      final top = await stackTwo(tester);
+      notify(top);
+      await tester.pumpAndSettle();
+      final at = rectOf(painted().single);
+      final leaving = ModalRoute.of(top)! as PageRoute;
+      Navigator.pop(top);
+      await tester.pump();
+      expect(leaving.animation!.value, 1);
+      expect(painted().map(ModalRoute.of), [
+        leaving,
+      ], reason: '畫在蓋滿畫面的那一頁上才看得到');
+      expectOne(at, '返回第 0 格');
+      await tester.pump(step);
+      expect(painted().map(ModalRoute.of), isNot(contains(leaving)));
+      expectOne(at, '返回第 1 格');
+      await tester.pumpAndSettle();
+      expect(painted(), hasLength(1));
+      await tester.tapAt(button());
+      expect(acted, 1);
+    });
+
+    testWidgets('提示被提示框藏起來時底下整頁拿掉：提示不露出來', (tester) async {
+      final top = await stackTwo(tester);
+      notify(top);
+      await tester.pumpAndSettle();
+      final leaving = ModalRoute.of(top)!;
+      unawaited(
+        showDialog<void>(context: top, builder: (_) => const SizedBox.shrink()),
+      );
+      await tester.pumpAndSettle();
+      expect(painted(), isEmpty);
+      Navigator.of(top).removeRoute(leaving);
+      await tester.pump();
+      expect(painted(), isEmpty);
+      await tester.pumpAndSettle();
+      expect(painted(), isEmpty);
+    });
+
     for (final wait in [0, 1, 2, 20]) {
       testWidgets('疊著幾頁時跳提示，$wait 格後返回：每一格都只看到一份，回來後按鈕點得到', (tester) async {
         final top = await stackTwo(tester);
@@ -1928,8 +1967,7 @@ void main() {
         }
         final check = expectRising(rectOf(painted().single));
         Navigator.pop(top);
-        await tester.pump(step);
-        for (var i = 1; i < 40; i++) {
+        for (var i = 0; i < 40; i++) {
           await tester.pump(step);
           check('返回第 $i 格');
         }

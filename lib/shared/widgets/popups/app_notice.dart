@@ -1202,8 +1202,9 @@ class _NoticeFramePaint extends SingleChildRenderObjectWidget {
 /// - 整頁換整頁時 Flutter 讓提示飛到下一頁（SnackBar 的 Hero），飛的那一份
 ///   不屬於任何路由，照畫但接不到點擊，點它也不算點別處。
 /// - 面板收起時，面板上那一份照畫到路由拆掉，疊在頁面那一份上面（位置對齊）；
-///   點擊穿過收起中的面板交給頁面那一份，交回不空一幀。其他正在關掉的路由
-///   上的不畫。
+///   點擊穿過收起中的面板交給頁面那一份，交回不空一幀。整頁返回的
+///   第一幀，離開的那一頁還蓋滿畫面，改由它那一份畫。其他正在關掉的路由上的
+///   不畫。
 /// - 最上層是提示框、選單這類沒有提示的彈出層時，提示暫藏，計時停下；關掉
 ///   後再出現，重給完整時間（[AppNotice._tick]）。
 ///
@@ -1269,7 +1270,11 @@ class _RenderNoticeFrame extends RenderProxyBox {
   bool get hittable => _front && !_flying;
 
   /// 畫出來的那幾份。
-  bool get shown => _front || _handingBack || _standIn;
+  bool get shown =>
+      (_front && !notice._frames.any((frame) => frame._leavingCover)) ||
+      _handingBack ||
+      _leavingCover ||
+      _standIn;
 
   // 面板收起途中，面板上那一份疊在接手的頁面那一份上面。
   bool get _handingBack =>
@@ -1277,6 +1282,23 @@ class _RenderNoticeFrame extends RenderProxyBox {
       _gone &&
       _layer != null &&
       notice._frames.any((frame) => frame.hittable);
+
+  // 整頁返回的第一幀，離開的那一頁還蓋滿畫面，接手的那一份被它蓋住，由離開
+  // 的這一份照畫；下一幀起 Hero 接手，這一份隨之拿掉。
+  bool get _leavingCover {
+    final route = _route;
+    return attached &&
+        _gone &&
+        _layer == null &&
+        route is PageRoute &&
+        route.animation?.value == 1 &&
+        notice._frames.any(
+          (frame) =>
+              frame.hittable &&
+              frame._layer == null &&
+              frame._route is PageRoute,
+        );
+  }
 
   // 換頁的第一幀，最上層那一份還沒露出來：推入的新頁在 offstage 給 Hero
   // 量位置，返回時底下那一頁還被離開的那一頁蓋著。這一幀由還看得到的那一份
