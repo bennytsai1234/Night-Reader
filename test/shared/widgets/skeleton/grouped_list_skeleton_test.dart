@@ -1,5 +1,7 @@
 // 分組清單的進場骨架（ADR 0029）：每一項照元件本身算，第一次進一頁、換了
 // 字級，骨架就和換上的內容一樣。
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
@@ -106,7 +108,49 @@ Future<List<String>> _mismatches(WidgetTester tester) async {
   );
 }
 
+/// 數這段字排了幾次（每量一次排一次）。
+// ignore: must_be_immutable
+class _CountingSpan extends TextSpan {
+  _CountingSpan({super.text});
+
+  int shaped = 0;
+
+  @override
+  void build(
+    ui.ParagraphBuilder builder, {
+    TextScaler textScaler = TextScaler.noScaling,
+    List<PlaceholderDimensions>? dimensions,
+  }) {
+    shaped++;
+    super.build(builder, textScaler: textScaler, dimensions: dimensions);
+  }
+}
+
 void main() {
+  testWidgets('換配色只變顏色：量過的字沿用，字級變了才重量', (tester) async {
+    final span = _CountingSpan(text: '換配色時不必重量的一段字');
+    Future<void> pump(Color color, double size) => tester.pumpWidget(
+      MaterialApp(
+        home: DefaultTextStyle(
+          style: TextStyle(color: color, fontSize: size),
+          child: Builder(
+            builder: (context) => SizedBox(
+              height: GroupedItemShape.rich(context, span, width: 100).height,
+            ),
+          ),
+        ),
+      ),
+    );
+    await pump(Colors.red, 16);
+    expect(span.shaped, 1);
+    final height = tester.getSize(find.byType(SizedBox).first).height;
+    await pump(Colors.blue, 16);
+    expect(span.shaped, 1);
+    expect(tester.getSize(find.byType(SizedBox).first).height, height);
+    await pump(Colors.blue, 24);
+    expect(span.shaped, 2);
+  });
+
   for (final scale in [1.0, 1.6]) {
     testWidgets('第一次進去的骨架就和換上的內容一樣（字級 $scale 倍）', (tester) async {
       await _push(

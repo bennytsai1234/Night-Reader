@@ -9,6 +9,7 @@ import '../../layout/readable_width.dart';
 import '../../navigation/app_page_transition.dart';
 import '../../navigation/still_work.dart';
 import '../../navigation/transition_settled.dart';
+import '../../theme/theme_when_shown.dart';
 import '../../theme/app_chrome.dart';
 import '../../theme/app_tokens.dart';
 import '../glass/glass.dart';
@@ -224,6 +225,10 @@ enum _EntranceStage {
 
 bool _isSliced(Widget item) => item is GroupedSection && item.sliced;
 
+/// 換配色的蓋圖蓋著時，一格換幾列、最多分幾格：圓等全部換完才開始暈開，
+/// 分太多格會慢一拍才動。
+const int _themeBatchRows = 4;
+
 class _GroupedEntranceState extends State<_GroupedEntrance> {
   /// 第一次 [didChangeDependencies] 定下；走過骨架這條路的之後一直走它
   /// （換掉會讓內容重建）。
@@ -407,6 +412,9 @@ class _GroupedEntranceState extends State<_GroupedEntrance> {
         final visible = <double>[];
         // 每一項的第一列是整份清單的第幾列，先建好的列數照它設上限。
         final firstRow = <int>[];
+        // 換配色時每一項第幾批換：一批湊到 [_themeBatchRows] 列。
+        final batches = <int>[];
+        var batchRows = 0;
         var height = padding.top;
         var rows = 0;
         for (final (i, shape) in shapes.indexed) {
@@ -414,7 +422,15 @@ class _GroupedEntranceState extends State<_GroupedEntrance> {
           height += shape.height;
           firstRow.add(rows);
           final item = widget.items[i];
-          rows += item is GroupedSection ? item.children.length : 1;
+          final count = item is GroupedSection ? item.children.length : 1;
+          rows += count;
+          batchRows += count;
+          final batch = batches.lastOrNull ?? 1;
+          final full = batchRows > count && batchRows > _themeBatchRows;
+          if (full) batchRows = count;
+          batches.add(
+            math.min(batch + (full ? 1 : 0), ThemeWhenShown.pageBatches),
+          );
         }
         _prebuild.screens = fill && widget.items.any(_isSliced)
             ? _Prebuild.slicedScreens
@@ -469,6 +485,7 @@ class _GroupedEntranceState extends State<_GroupedEntrance> {
                       _GroupedListSlot(
                         key: _slotKey(item),
                         index: i,
+                        batch: batches[i],
                         shape: shapes[i],
                         visible: visible[i],
                         // 面板一次排好整個內容，沒有畫面外才建這回事。
@@ -580,6 +597,7 @@ class _GroupedListSlot extends StatelessWidget {
   const _GroupedListSlot({
     super.key,
     required this.index,
+    required this.batch,
     required this.shape,
     required this.visible,
     required this.prebuildRows,
@@ -588,6 +606,9 @@ class _GroupedListSlot extends StatelessWidget {
   });
 
   final int index;
+
+  /// 換配色的蓋圖蓋著時，第幾批換（[ThemeWhenShown.batch]）。
+  final int batch;
 
   /// 頁面的清單：換場前掛上的項目捲出畫面也留著（[_KeepAlive]）。
   final bool keepAlive;
@@ -604,7 +625,8 @@ class _GroupedListSlot extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final slot = _slot();
-    return keepAlive ? _KeepAlive(child: slot) : slot;
+    if (!keepAlive) return slot;
+    return _KeepAlive(child: ThemeWhenShown.batch(batch, child: slot));
   }
 
   Widget _slot() {

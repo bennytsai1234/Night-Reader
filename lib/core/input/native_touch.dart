@@ -87,8 +87,8 @@ mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
       // 處理的途中可能又送出別根手指的放開，做完還原成外面那一次。
       final outer = _release;
       _release = event is PointerCancelEvent
-          ? TouchRelease._(event.pointer, Duration.zero, canceled: true)
-          : TouchRelease._(event.pointer, lead);
+          ? TouchRelease._(event.pointer, Duration.zero, const [])
+          : TouchRelease._(event.pointer, lead, track.touchesAtRelease);
       try {
         super.handlePointerEvent(event);
       } finally {
@@ -140,7 +140,7 @@ mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
 
 /// 正在處理的一次放開或取消。只在交給 App 的那段期間有，處理完就沒有了。
 final class TouchRelease {
-  TouchRelease._(this.pointer, this._lead, {this.canceled = false});
+  TouchRelease._(this.pointer, this._lead, this._touches);
 
   static TouchRelease? get current {
     final binding = GestureBinding.instance;
@@ -149,12 +149,92 @@ final class TouchRelease {
 
   final int pointer;
 
-  /// 系統收走了這次觸控，例如拉下通知列、返回手勢接手。不是讀者甩出去的。
-  final bool canceled;
+  /// 系統送來的最後幾筆觸控，沒有平滑過。停住才放開，或系統收走了這次觸控
+  /// （拉下通知列、返回手勢接手）時是空的：不是讀者甩出去的。
+  final List<(int, Offset)> _touches;
   Duration _lead;
 
   /// 接手這根手指的清單。同一次放開可能讓別的清單也動起來，只補這一個。
   BuildContext? scrollable;
+
+  /// 放手的速度看最後這一小段，單位是微秒。再長會把減速前的速度算進來，再短
+  /// 只剩兩三筆，手指的微抖會變成速度。
+  static const int _recentSpan = 24000;
+
+  /// 手指還在加速時，平台估的速度最多取到最後這一小段的幾倍。
+  static const double _pushLimit = 1.5;
+
+  /// 手指離開時的速度，照系統送來的觸控算，不照給畫面用的平滑位置：平滑會把
+  /// 還在移動的手指看成停了，或往回走。
+  ///
+  /// 以最後 24 毫秒的走向為準。甩得快的人放手前還在加速，[platform]（還沒有
+  /// 資料的平台估速）看得出來，所以同方向、比較快時採用它。平台的估法是拿
+  /// 整段 0.1 秒的曲線往後推，減速時會推成停住或反向，這時不採用。
+  VelocityEstimate estimate(VelocityTracker platform) {
+    const still = VelocityEstimate(
+      pixelsPerSecond: Offset.zero,
+      confidence: 1,
+      duration: Duration.zero,
+      offset: Offset.zero,
+    );
+    if (_touches.length < 2) return still;
+    for (final (time, position) in _touches) {
+      platform.addPosition(Duration(microseconds: time), position);
+    }
+    final whole = platform.getVelocityEstimate();
+    if (whole == null) return still;
+    final recent = _recentSpeed();
+    double axis(double recent, double platform) {
+      final most = recent * _pushLimit;
+      return platform.clamp(math.min(recent, most), math.max(recent, most));
+    }
+
+    return VelocityEstimate(
+      pixelsPerSecond: Offset(
+        axis(recent.dx, whole.pixelsPerSecond.dx),
+        axis(recent.dy, whole.pixelsPerSecond.dy),
+      ),
+      confidence: whole.confidence,
+      duration: whole.duration,
+      offset: whole.offset,
+    );
+  }
+
+  /// 最後這一小段連成的直線，每秒走多少。觸控送得慢時至少看兩筆。
+  Offset _recentSpeed() {
+    final end = _touches.last.$1;
+    var first = _touches.length - 2;
+    if (end - _touches[first].$1 > TouchTrack._stillLimit) return Offset.zero;
+    while (first > 0 && end - _touches[first - 1].$1 <= _recentSpan) {
+      first--;
+    }
+    final points = _touches.sublist(first);
+    var middle = 0.0;
+    for (final (time, _) in points) {
+      middle += (time - end) / points.length;
+    }
+    var along = Offset.zero;
+    var spread = 0.0;
+    for (final (time, position) in points) {
+      final from = time - end - middle;
+      along += (position - points.last.$2) * from;
+      spread += from * from;
+    }
+    return along / spread * Duration.microsecondsPerSecond.toDouble();
+  }
+
+  /// 手勢自己估了 [estimated]，換成手指真正的速度。給不經過捲動清單的手勢用；
+  /// 不是觸控放開時照原本的。快慢的界線和 Flutter 的甩動一樣。
+  static Velocity velocityOr(Velocity estimated) {
+    final release = current;
+    if (release == null) return estimated;
+    final speed = release
+        .estimate(VelocityTracker.withKind(PointerDeviceKind.touch))
+        .pixelsPerSecond;
+    if (speed.distance < kMinFlingVelocity) return Velocity.zero;
+    return Velocity(pixelsPerSecond: speed)
+        .clampMagnitude(0, kMaxFlingVelocity);
+  }
 
   /// 手指最後一次移動到這一格過了多久。只給 [scrollable]，而且只給一次。
   Duration takeLead(BuildContext context) {
@@ -182,8 +262,9 @@ final class TouchTrack {
   /// 觸控比畫面新這麼多，就是兩邊的時鐘對不起來，直接用最新的位置。
   static const int _clockLimit = 100000;
 
-  /// 手指停著這麼久才放開，就是先停下來了。
-  static const int _stillLimit = 20000;
+  /// 這麼久沒有新的觸控才放開，就是先停下來了，和 Flutter、Android 的界線
+  /// 相同。還在移動的手指離開時，螢幕也可能晚兩三次才確認，不能算停住。
+  static const int _stillLimit = 40000;
 
   /// 三筆算出的位置和前後兩筆之間差這麼多（邏輯像素），是手指在變速或轉向，
   /// 不是抖動。
@@ -200,7 +281,7 @@ final class TouchTrack {
 
   final List<(int, Offset)> _path;
 
-  /// 最近五筆觸控，已經走過的也留著。
+  /// 最近二十筆觸控，已經走過的也留著。和平台估速最多用到的筆數一樣。
   final List<(int, Offset)> _recent;
   PointerMoveEvent? _latest;
 
@@ -229,7 +310,7 @@ final class TouchTrack {
       _recent.last = _path.last;
     } else {
       _recent.add(_path.last);
-      if (_recent.length > 5) _recent.removeAt(0);
+      if (_recent.length > 20) _recent.removeAt(0);
     }
     _latest = event;
     reach = math.max(reach, (event.position - _start).distance);
@@ -280,10 +361,14 @@ final class TouchTrack {
     );
   }
 
+  /// 放手的速度要看的觸控，停住才放開時是空的。
+  List<(int, Offset)> get touchesAtRelease =>
+      _time(rest.first) - _recent.last.$1 > _stillLimit ? const [] : _recent;
+
   /// 手指最後一次移動，到在 [frame] 開始畫的這一格該畫的時刻，過了多久。
   /// 停住才放開的不算。
   int sinceMove(int frame) {
-    if (_time(rest.first) - _movedAt >= _stillLimit) return 0;
+    if (_time(rest.first) - _movedAt > _stillLimit) return 0;
     return math.max(0, frame - _latency - _movedAt);
   }
 

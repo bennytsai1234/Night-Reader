@@ -18,17 +18,19 @@ class AppScrollBehavior extends MaterialScrollBehavior {
   @override
   GestureVelocityTrackerBuilder velocityTrackerBuilder(BuildContext context) {
     final build = super.velocityTrackerBuilder(context);
-    return (event) => _ReleaseVelocityTracker(event, build(event), context);
+    return (event) => _ReleaseVelocityTracker(event, build, context);
   }
 }
 
-/// 照原本的方式估計速度；手指離開時記下是哪一個清單接手，被取消的沒有速度。
+/// 手指離開時記下是哪一個清單接手，速度照 [TouchRelease.estimate]。不是觸控
+/// 放開的，照平台原本的方式估計。
 class _ReleaseVelocityTracker extends VelocityTracker {
-  _ReleaseVelocityTracker(PointerEvent event, this._tracker, this._scrollable)
-    : _pointer = event.pointer,
-      super.withKind(event.kind);
+  _ReleaseVelocityTracker(this._down, this._build, this._scrollable)
+    : _tracker = _build(_down),
+      super.withKind(_down.kind);
 
-  final int _pointer;
+  final PointerEvent _down;
+  final GestureVelocityTrackerBuilder _build;
   final VelocityTracker _tracker;
   final BuildContext _scrollable;
 
@@ -39,11 +41,25 @@ class _ReleaseVelocityTracker extends VelocityTracker {
   @override
   VelocityEstimate? getVelocityEstimate() {
     final release = TouchRelease.current;
-    if (release != null && release.pointer == _pointer) {
-      release.scrollable = _scrollable;
-      if (release.canceled) return null;
+    if (release == null || release.pointer != _down.pointer) {
+      return _tracker.getVelocityEstimate();
     }
-    return _tracker.getVelocityEstimate();
+    release.scrollable = _scrollable;
+    return _local(release.estimate(_build(_down)));
+  }
+
+  /// 觸控是整個畫面的座標，清單可能放在縮放或旋轉過的畫面裡。
+  VelocityEstimate _local(VelocityEstimate estimate) {
+    final box = _scrollable.findRenderObject();
+    if (box is! RenderBox || !box.attached) return estimate;
+    final origin = box.globalToLocal(Offset.zero);
+    Offset local(Offset global) => box.globalToLocal(global) - origin;
+    return VelocityEstimate(
+      pixelsPerSecond: local(estimate.pixelsPerSecond),
+      confidence: estimate.confidence,
+      duration: estimate.duration,
+      offset: local(estimate.offset),
+    );
   }
 }
 

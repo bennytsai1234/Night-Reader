@@ -94,7 +94,13 @@ String _whole(
   return jsonEncode({
     ...privacy.head(head),
     'loop': json,
-    'agent': privacy.agent(agent),
+    'agent': {
+      ...privacy.agent(agent),
+      'books': [
+        for (final book in agent['books']! as List<Object?>)
+          privacy.candidate(book! as Map<String, Object?>),
+      ],
+    },
   });
 }
 
@@ -201,6 +207,69 @@ void main() {
     final resumed = save(first.encoder!, [...masked, extra]);
     expect(block.reads, 0);
     expect(resumed.text, next.text);
+  });
+
+  test('沒變過的書不再處理，變過的那一本才重編', () {
+    final book = _Watched({
+      'id': 'b1',
+      'book': {'bookUrl': 'https://a.test/1', 'name': '書一'},
+    });
+    Map<String, Object?> agent(bool tried) => {
+      'books': [
+        book,
+        {
+          'id': 'b2',
+          'book': {'bookUrl': 'https://a.test/2', 'name': '書二 金鑰-甲'},
+          'detailTried': tried,
+        },
+      ],
+      'readChars': tried ? 9 : 0,
+    };
+    final encoder = AiFindProgressEncoder();
+    AiFindProgress save(Map<String, Object?> agent) => encoder.encode(
+      head: _head(),
+      loop: _loop(_talk()),
+      agent: agent,
+      secrets: {'金鑰-甲'},
+    );
+
+    final first = save(agent(false));
+    expect(book.reads, greaterThan(0));
+    book.reads = 0;
+    final changed = agent(true);
+    final next = save(changed);
+    expect(book.reads, 0);
+    expect(next.text, _whole(_head(), _loop(_talk()), changed, {'金鑰-甲'}));
+
+    // 接著做時拿到的是遮過的那幾本。
+    final masked = first.data['agent']! as Map<String, Object?>;
+    book.reads = 0;
+    expect(save({...masked}).text, first.text);
+    expect(book.reads, 0);
+  });
+
+  test('先編好的書存檔時直接用；之後才知道的登入值照樣遮掉', () {
+    final book = _Watched({
+      'id': 'b1',
+      'book': {'bookUrl': 'https://a.test/1', 'name': '書一 金鑰-甲'},
+    });
+    final agent = <String, Object?>{
+      'books': [book],
+      'readChars': 0,
+    };
+    final encoder = AiFindProgressEncoder()..prepare(book, {'金鑰-乙'});
+    AiFindProgress save(Set<String> secrets) => encoder.encode(
+      head: _head(),
+      loop: _loop(_talk()),
+      agent: agent,
+      secrets: secrets,
+    );
+    expect(book.reads, greaterThan(0));
+    book.reads = 0;
+    final first = save({'金鑰-乙'});
+    expect(book.reads, 0);
+    expect(first.text, _whole(_head(), _loop(_talk()), agent, {'金鑰-乙'}));
+    expect(save({'金鑰-乙', '金鑰-甲'}).text, isNot(contains('書一 金鑰-甲')));
   });
 
   test('讀不出來的進度丟格式錯誤', () {

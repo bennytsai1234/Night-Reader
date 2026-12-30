@@ -356,12 +356,6 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final hide =
-        context.watch<SettingsProvider?>()?.hideUnreadChapterTitles ?? false;
-    if (_hideUnread != hide) {
-      _hideUnread = hide;
-      if (_query.isNotEmpty) _rows = _rowsFor();
-    }
     _scheduleScrollToCurrentChapter();
   }
 
@@ -551,6 +545,14 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
 
   @override
   Widget build(BuildContext context) {
+    // 只聽這一項：聽整份設定的話，切換日夜也會叫醒收著的目錄。
+    final hide = context.select<SettingsProvider?, bool>(
+      (settings) => settings?.hideUnreadChapterTitles ?? false,
+    );
+    if (_hideUnread != hide) {
+      _hideUnread = hide;
+      if (_query.isNotEmpty) _rows = _rowsFor();
+    }
     if (_resetPending) _resetForOpening();
     // 目錄屬於閱讀選單區域，配色取選單配色。
     final theme = ReaderMenuStyle.of(context).toSheetTheme(Theme.of(context));

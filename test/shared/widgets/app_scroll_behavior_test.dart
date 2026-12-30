@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -40,6 +41,7 @@ Future<List<double>> _drag(
   Offset step = const Offset(0, -8),
   Offset from = const Offset(200, 500),
   int moves = 30,
+  List<double>? distances,
   bool cancel = false,
   VoidCallback? beforeRelease,
   void Function(int pointer)? release,
@@ -60,7 +62,7 @@ Future<List<double>> _drag(
   at(0, (t) => binding.handlePointerEvent(finger.down(from, timeStamp: t)));
   for (var i = 1; i <= moves; i++) {
     at(i * _touch, (t) {
-      where += step;
+      where += step * (distances == null ? 1.0 : distances[i - 1]);
       binding.handlePointerEvent(finger.move(where, timeStamp: t));
     });
   }
@@ -164,10 +166,11 @@ void main() {
       await waitForRealWork(
         tester,
         comicImagesSettled,
-        limit: const Duration(milliseconds: 30),
+        limit: const Duration(seconds: 5),
       );
       await tester.pump(const Duration(milliseconds: 300));
     }
+    expect(comicImagesSettled(), isTrue, reason: '滑動前圖片應已準備好');
     return tester.state<ScrollableState>(find.byType(Scrollable)).position;
   }
 
@@ -210,6 +213,224 @@ void main() {
       repeat: repeat,
     );
   }
+
+  // 短滑先快後慢，最後每秒仍走 120。拿整段曲線往後推，會推成停住或反向。
+  const slowing = <double>[30, 26, 21, 16, 11, 7, 4, 2, 1, 1, 1, 1, 1];
+  final slowed = slowing.reduce((a, b) => a + b);
+
+  /// 照 [distances] 往 [sign] 的方向滑，回傳逐格捲了多少，往手指的方向為正。
+  Future<List<double>> slide(
+    WidgetTester tester,
+    List<double> distances, {
+    double sign = -1,
+    int phase = 0,
+    int still = 1000,
+    bool repeat = false,
+  }) async {
+    final list = await open(tester, physics: const ReaderScrollPhysics());
+    final path = await _drag(
+      tester,
+      () => list.offset,
+      from: const Offset(200, 300),
+      moves: distances.length,
+      distances: distances,
+      step: Offset(0, sign),
+      phase: phase,
+      still: still,
+      repeat: repeat,
+    );
+    return [for (final offset in path) (offset - 2000) * -sign];
+  }
+
+  void expectForward(List<double> path, {String? reason}) {
+    for (var i = 1; i < path.length; i++) {
+      expect(
+        path[i] - path[i - 1],
+        greaterThanOrEqualTo(-.001),
+        reason: '第 $i 幀倒滑 $reason',
+      );
+    }
+  }
+
+  for (final (label, sign) in [('向上', -1.0), ('向下', 1.0)]) {
+    testWidgets('減速但還在移動時放開，接著往同一邊滑：$label', (tester) async {
+      final ends = <double>[];
+      for (var phase = 0; phase < 8; phase++) {
+        // 螢幕有時晚兩三次才確認手指離開，這段時間沒有新的觸控。
+        for (final still in [0, 1000, 20000, 30000]) {
+          final path = await slide(
+            tester,
+            slowing,
+            sign: sign,
+            phase: phase,
+            still: still,
+          );
+          expectForward(path, reason: '相位 $phase，停 $still');
+          ends.add(path.last);
+        }
+      }
+      // 同一個動作，和放手落在一格的哪個時刻無關。
+      expect(ends.first, greaterThan(slowed + 1));
+      expect(ends, everyElement(closeTo(ends.first, .1)));
+    });
+  }
+
+  testWidgets('停住才放開，留在原處', (tester) async {
+    for (var phase = 0; phase < 8; phase += 2) {
+      for (final (label, distances, still, repeat) in [
+        ('不再送觸控', slowing, 50000, false),
+        ('重複送同一個位置', slowing, 34000, true),
+        (
+          '越走越慢到停',
+          const <double>[30, 20, 9, 3, 1, .3, .1, .1, .1],
+          1000,
+          false,
+        ),
+        ('快速拖動後停住', List.filled(30, 8.0), 50000, false),
+      ]) {
+        final path = await slide(
+          tester,
+          distances,
+          phase: phase,
+          still: still,
+          repeat: repeat,
+        );
+        expectForward(path, reason: label);
+        final finger = distances.reduce((a, b) => a + b);
+        expect(path.last, lessThan(finger + .001), reason: '$label，相位 $phase');
+        // 畫面走完手指的路之後沒有再動。
+        final done = distances.length + still ~/ _touch + 4;
+        expect(
+          path.last,
+          closeTo(path[done], .001),
+          reason: '$label，相位 $phase',
+        );
+      }
+    }
+  });
+
+  group('放手的速度', () {
+    /// 每 8 毫秒走 [steps] 的一步，回傳放開時的速度。
+    Future<Offset> release(
+      WidgetTester tester,
+      List<Offset> steps, {
+      bool cancel = false,
+      PointerDeviceKind kind = PointerDeviceKind.touch,
+      Velocity estimated = Velocity.zero,
+    }) async {
+      Offset? speed;
+      void read(PointerEvent _) =>
+          speed = TouchRelease.velocityOr(estimated).pixelsPerSecond;
+      await tester.pumpWidget(
+        Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerUp: read,
+          onPointerCancel: read,
+        ),
+      );
+      final finger = TestPointer(tester.nextPointer, kind);
+      final binding = tester.binding;
+      var at = const Offset(300, 300);
+      binding.handlePointerEvent(finger.down(at));
+      for (var i = 0; i < steps.length; i++) {
+        at += steps[i];
+        binding.handlePointerEvent(
+          finger.move(at, timeStamp: Duration(milliseconds: 8 * (i + 1))),
+        );
+      }
+      final end = Duration(milliseconds: 8 * steps.length + 1);
+      binding.handlePointerEvent(
+        cancel ? finger.cancel(timeStamp: end) : finger.up(timeStamp: end),
+      );
+      await tester.pump(_frame);
+      await tester.pump(_frame * 4);
+      return speed!;
+    }
+
+    testWidgets('兩軸分開算，減速的不反向，等速的不變', (tester) async {
+      for (final sign in [-1.0, 1.0]) {
+        final speed = await release(tester, [
+          for (final dx in slowing) Offset(sign * dx, 4),
+        ]);
+        expect(speed.dx * sign, closeTo(125, 1));
+        expect(speed.dy, closeTo(500, 1));
+        // 途中或最後微微偏回一點，不能因此整段倒滑。
+        for (final i in [8, slowing.length - 1]) {
+          final wobble = [...slowing]..[i] = -.1;
+          final speed = await release(tester, [
+            for (final dx in wobble) Offset(sign * dx, 4),
+          ]);
+          expect(speed.dx * sign, greaterThan(0));
+        }
+      }
+    });
+
+    testWidgets('最後真的往回拉，就往回滑', (tester) async {
+      final speed = await release(tester, [
+        for (final dx in [20, 20, 20, 20, 20, 20, 20, 10, 3, -4, -12, -20])
+          Offset(dx.toDouble(), 0),
+      ]);
+      expect(speed.dx, lessThan(-1000));
+    });
+
+    testWidgets('還在加速時放開，保留甩出去的力道，但不超過一半', (tester) async {
+      Future<double> push(List<double> steps) async =>
+          (await release(tester, [for (final dx in steps) Offset(dx, 0)])).dx;
+      final speeding = await push([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+      expect(speeding, greaterThan(1400));
+      expect(speeding, lessThan(1700));
+      final jerk = await push([1, 1, 1, 1, 1, 1, 1, 1, 1, 6, 9, 12]);
+      expect(jerk, greaterThan(1100));
+      expect(jerk, lessThan(1125 * 1.5 + 1));
+    });
+
+    testWidgets('系統收走時沒有速度，不是觸控時照原本的', (tester) async {
+      const other = Velocity(pixelsPerSecond: Offset(700, 0));
+      final steps = List.filled(12, const Offset(8, 0));
+      expect(
+        await release(tester, steps, cancel: true, estimated: other),
+        Offset.zero,
+      );
+      expect(
+        await release(
+          tester,
+          steps,
+          kind: PointerDeviceKind.stylus,
+          estimated: other,
+        ),
+        other.pixelsPerSecond,
+      );
+    });
+  });
+
+  testWidgets('放在縮放過的畫面裡，照縮放後的距離滑', (tester) async {
+    Future<double> run(ScrollBehavior behavior) async {
+      tester.view.display.refreshRate = 120;
+      addTearDown(tester.view.display.reset);
+      final list = ScrollController(initialScrollOffset: 2000);
+      addTearDown(list.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          key: UniqueKey(),
+          scrollBehavior: behavior,
+          home: Transform.scale(
+            scale: 2,
+            child: ListView.builder(
+              controller: list,
+              itemExtent: 50,
+              itemBuilder: (_, i) => Text('$i'),
+            ),
+          ),
+        ),
+      );
+      return (await _drag(tester, () => list.offset)).last;
+    }
+
+    expect(
+      await run(const AppScrollBehavior()),
+      closeTo(await run(const MaterialScrollBehavior()), .01),
+    );
+  });
 
   group('放手接著滑，不停一格', () {
     for (final (name, physics) in [
@@ -261,6 +482,20 @@ void main() {
         expect(_shortest(path), greaterThan(.8), reason: '相位 $phase');
       }
     });
+  });
+
+  testWidgets('條漫減速但還在移動時放開，接著往同一邊滑', (tester) async {
+    final position = await openComic(tester);
+    final start = position.pixels;
+    final path = await _drag(
+      tester,
+      () => position.pixels,
+      moves: slowing.length,
+      distances: slowing,
+      step: const Offset(0, -1),
+    );
+    expectForward(path);
+    expect(path.last - start, greaterThan(slowed - kTouchSlop + 1));
   });
 
   group('觸控被系統收走，停在原地', () {
@@ -338,26 +573,6 @@ void main() {
       expect(path.last, closeTo(plain.last, .01));
     }
   }, variant: TargetPlatformVariant.mobile());
-
-  testWidgets('停住才放開的，和原本一樣', (tester) async {
-    for (final repeat in [false, true]) {
-      for (final still in [20000, 40000, 80000]) {
-        for (var phase = 0; phase < 8; phase += 2) {
-          Future<List<double>> run(ScrollBehavior behavior) => fling(
-            tester,
-            behavior: behavior,
-            phase: phase,
-            still: still,
-            repeat: repeat,
-          );
-          expect(
-            await run(const AppScrollBehavior()),
-            await run(const MaterialScrollBehavior()),
-          );
-        }
-      }
-    }
-  });
 
   testWidgets('放慢動畫時一樣接得上，不跳一大步', (tester) async {
     addTearDown(() => timeDilation = 1);
