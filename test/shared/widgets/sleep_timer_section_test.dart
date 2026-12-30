@@ -144,9 +144,24 @@ void main() {
     final track = tester.getRect(options);
     expect(track.height, GlassSegmented.trackHeight);
 
-    final far = reach(tester, track, options, max: 12);
-    expect(far.top, closeTo(4, 0.5));
-    expect(far.bottom, closeTo(4, 0.5), reason: '往下到自訂列之前也接得住');
+    // 往下只到「自訂」那一列的控件為止，不足的往上補；每一段都量，只量中間
+    // 會漏掉正下方有控件的那幾段。
+    for (final option in SleepTimerOption.values) {
+      if (option == SleepTimerOption.custom) continue;
+      final label = tester.getRect(find.text(option.label));
+      final column = Rect.fromLTRB(
+        label.left,
+        track.top,
+        label.right,
+        track.bottom,
+      );
+      final far = reach(tester, column, options, max: 12);
+      expect(
+        column.height + far.top + far.bottom,
+        greaterThanOrEqualTo(43.5),
+        reason: '「${option.label}」$far',
+      );
+    }
   });
 
   testWidgets('輸入原值或加減會選用自訂，取消不改，播放中的兩邊共用倒數', (tester) async {

@@ -595,17 +595,26 @@ class _Collector {
     if (!tapReachesObject(tester, rect.center, object)) return null;
     // 分頁列這類由外層照位置判斷點到誰的，看是不是同一個手勢偵測接到。
     final listener = tapListenerAt(tester, rect.center);
-    // 從中心往兩邊各走多遠還點得到；出了看得到的範圍當作點得到。
+    final byPosition = tapDispatchesByPosition(listener);
+    // 從中心往兩邊各走多遠還點得到；出了看得到的範圍當作點得到（分頁列的框
+    // 外面是真的點不到，不算）。
     // 走得夠細，按鈕落在半個像素上時才不會少算到不足 44。
     const pace = 0.25;
+    final want = Rect.fromCenter(
+      center: rect.center,
+      width: math.max(rect.width, minTapTarget),
+      height: minTapTarget,
+    );
     double along(Offset step) {
       var far = 0.0;
       while (far < minTapTarget) {
         final at = rect.center + step * (far + pace);
-        if (clip.contains(at) &&
+        if ((byPosition || clip.contains(at)) &&
             !tapReachesObject(tester, at, object) &&
             (listener == null || tapListenerAt(tester, at) != listener)) {
-          break;
+          // 浮在捲動內容上面、捲一下就讓開的東西不算擋：量它底下的內容。
+          final under = tapPathUnderFloating(tester, at, target.owner, want);
+          if (under == null || !tapPathReaches(under, object, listener)) break;
         }
         far += pace;
       }
@@ -620,7 +629,10 @@ class _Collector {
         least;
     final enough =
         (rect.width >= least ||
-            along(const Offset(-1, 0)) + along(const Offset(1, 0)) >= least) &&
+            // 分頁列左右走過去是隔壁分頁，接的是同一個偵測：寬度只看自己的框。
+            !byPosition &&
+                along(const Offset(-1, 0)) + along(const Offset(1, 0)) >=
+                    least) &&
         (rect.height >= tall ||
             along(const Offset(0, -1)) + along(const Offset(0, 1)) >= tall);
     if (enough) return null;
