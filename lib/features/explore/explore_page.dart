@@ -18,6 +18,7 @@ import 'package:night_reader/shared/layout/readable_width.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/theme/theme_when_shown.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/book/book_kind_mark.dart';
@@ -730,29 +731,31 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
         key: ValueKey(url),
         batch: _covered,
         height: AppGrouped.rowMinHeight,
-        child: GroupedSliceItem(
-          // 切片只看是不是第一列、最後一列。
-          index: first ? 0 : 1,
-          count: (first ? 1 : 2) + (last ? 0 : 1),
-          child: Selector<ExploreProvider, _ExploreSourceSelection>(
-            selector: (_, provider) {
-              final isExpanded = provider.expandedSourceUrl == url;
-              return (
-                isExpanded: isExpanded,
-                isLoadingKinds: isExpanded && provider.isLoadingKinds,
-                kinds: isExpanded
-                    ? provider.expandedKinds
-                    : const <ExploreKind>[],
-              );
-            },
-            shouldRebuild: _exploreSourceSelectionChanged,
-            builder: (context, selection, _) => _buildSourceItem(
-              context,
-              provider,
-              source,
-              isExpanded: selection.isExpanded,
-              isLoadingKinds: selection.isLoadingKinds,
-              kinds: selection.kinds,
+        child: ThemeWhenShown(
+          child: GroupedSliceItem(
+            // 切片只看是不是第一列、最後一列。
+            index: first ? 0 : 1,
+            count: (first ? 1 : 2) + (last ? 0 : 1),
+            child: Selector<ExploreProvider, _ExploreSourceSelection>(
+              selector: (_, provider) {
+                final isExpanded = provider.expandedSourceUrl == url;
+                return (
+                  isExpanded: isExpanded,
+                  isLoadingKinds: isExpanded && provider.isLoadingKinds,
+                  kinds: isExpanded
+                      ? provider.expandedKinds
+                      : const <ExploreKind>[],
+                );
+              },
+              shouldRebuild: _exploreSourceSelectionChanged,
+              builder: (context, selection, _) => _buildSourceItem(
+                context,
+                provider,
+                source,
+                isExpanded: selection.isExpanded,
+                isLoadingKinds: selection.isLoadingKinds,
+                kinds: selection.kinds,
+              ),
             ),
           ),
         ),

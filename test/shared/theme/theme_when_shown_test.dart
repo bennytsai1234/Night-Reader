@@ -671,6 +671,123 @@ void main() {
     });
   });
 
+  for (final batched in [false, true]) {
+    group('一頁裡各包一層的部分${batched ? "（分批的卡片）" : ""}', () {
+      const parts = 6;
+
+      Widget part(int i, Widget child) => batched
+          ? ThemeWhenShown.batch(
+              1 + i % ThemeWhenShown.pageBatches,
+              child: child,
+            )
+          : ThemeWhenShown(child: child);
+
+      /// 骨幹與六塊各記重建次數；[note] 是這一頁現在的內容。
+      Widget pieces(ValueNotifier<String> note) => Scaffold(
+        body: ValueListenableBuilder(
+          valueListenable: note,
+          builder: (context, note, _) {
+            builds['骨幹'] = (builds['骨幹'] ?? 0) + 1;
+            final color = Theme.of(context).primaryColor;
+            return Column(
+              children: [
+                Text('骨幹', style: TextStyle(color: color)),
+                for (var i = 0; i < parts; i++)
+                  part(
+                    i,
+                    Builder(
+                      builder: (context) {
+                        builds['$i'] = (builds['$i'] ?? 0) + 1;
+                        return Text(
+                          '$i$note',
+                          style: TextStyle(
+                            color: Theme.of(context).primaryColor,
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+      );
+
+      Future<ValueNotifier<String>> covered(WidgetTester tester) async {
+        final note = ValueNotifier('');
+        addTearDown(note.dispose);
+        await pumpApp(tester, home: pieces(note));
+        await push(tester, '乙');
+        builds.clear();
+        return note;
+      }
+
+      /// 補換 [frames] 幀：骨幹一幀，再等一次靜止，之後一幀一塊。
+      Future<void> catchUp(WidgetTester tester, int frames) async {
+        builds.clear();
+        for (var i = 0; i < frames; i++) {
+          await tester.pump(
+            i < 2 ? AppMotion.stillGap : const Duration(milliseconds: 8),
+          );
+        }
+        expect(builds, hasLength(frames.clamp(0, parts + 1)));
+      }
+
+      int total() => builds.values.fold(0, (a, b) => a + b);
+
+      testWidgets('一幀換一塊，每塊只換一次，換完就停', (tester) async {
+        await covered(tester);
+        seed.value = Colors.green;
+        await tester.pump();
+        expect(builds, {'乙': 1});
+        for (var i = 0; i < 40; i++) {
+          final before = total();
+          await tester.pump(const Duration(milliseconds: 8));
+          expect(total() - before, lessThanOrEqualTo(1), reason: '第 $i 幀');
+        }
+        expect(builds, {
+          '乙': 1,
+          '骨幹': 1,
+          for (var i = 0; i < parts; i++) '$i': 1,
+        });
+        expect(tester.binding.hasScheduledFrame, isFalse, reason: '補完就停');
+      });
+
+      for (var frames = 0; frames <= parts + 1; frames++) {
+        testWidgets('補了 $frames 幀就返回：露出來的每一幀都是新的，內容也是新的', (tester) async {
+          final note = await covered(tester);
+          seed.value = Colors.green;
+          await tester.pump();
+          note.value = '改';
+          await tester.pump();
+          await catchUp(tester, frames);
+          navigator.currentState!.pop();
+          expect(await watch(tester, Colors.green), {
+            '乙',
+            '骨幹',
+            for (var i = 0; i < parts; i++) '$i改',
+          });
+        });
+      }
+
+      testWidgets('換到一半又換：每一塊都停在最後的配色', (tester) async {
+        await covered(tester);
+        seed.value = Colors.green;
+        await tester.pump();
+        await catchUp(tester, 3);
+        seed.value = Colors.blue;
+        await tester.pump();
+        for (var i = 0; i < 60; i++) {
+          await tester.pump(const Duration(milliseconds: 8));
+        }
+        builds.clear();
+        navigator.currentState!.pop();
+        await watch(tester, Colors.blue);
+        expect(builds, isEmpty, reason: '返回時已經全換好');
+      });
+    });
+  }
+
   testWidgets('手指按著或動畫在播時讓路，停了再補', (tester) async {
     await pumpApp(tester);
     await push(tester, '乙');
