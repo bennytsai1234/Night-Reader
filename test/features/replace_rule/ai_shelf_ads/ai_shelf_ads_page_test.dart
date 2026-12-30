@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -25,6 +26,7 @@ import 'package:night_reader/features/replace_rule/ai_shelf_ads/ai_shelf_ads_sav
 import 'package:night_reader/features/replace_rule/ai_shelf_ads/app_ai_shelf_ads_library.dart';
 import 'package:night_reader/features/source_manager/ai_repair/ai_repair_settings_page.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/shared/widgets/lists/selection_circle.dart';
@@ -35,7 +37,6 @@ import '../../../support/ai_logs.dart';
 import '../../../support/ai_shelf_ads_fakes.dart';
 import '../../../support/app_harness.dart' hide settle;
 import '../../../support/screen.dart';
-import '../../../support/result_fade.dart';
 
 const _service = '{"baseUrl":"https://ai.example/v1","apiKey":"k","model":"m"}';
 
@@ -306,8 +307,7 @@ void main() {
     await leave(tester);
   });
 
-  testWidgets('找完廣告換成結果：淡入照舊，看得到了才念得到、按得到', (tester) async {
-    final semantics = tester.ensureSemantics();
+  testWidgets('找完廣告換成結果：照原樣淡入，還看不到的那幾格不先畫結果', (tester) async {
     final reply = Completer<AiReply>();
     var asked = 0;
     await show(
@@ -330,8 +330,24 @@ void main() {
       );
       await tester.pump();
     }
-    await expectResultFadesIn(tester, result: '套用範圍', old: '結束');
-    semantics.dispose();
+    final shown = find.text('套用範圍');
+    const frame = Duration(milliseconds: 8);
+    var hidden = 0;
+    for (var at = Duration.zero; at < AppMotion.fade + frame; at += frame) {
+      if (at > Duration.zero) await tester.pump(frame);
+      final fade = tester.widget<FadeTransition>(
+        find.ancestor(of: shown, matching: find.byType(FadeTransition)).first,
+      );
+      final planned = AppMotion.stageSwapInCurve.transform(
+        math.min(1, at.inMicroseconds / AppMotion.fade.inMicroseconds),
+      );
+      expect(fade.opacity.value, moreOrLessEquals(planned), reason: '$at');
+      if (planned > 0) continue;
+      hidden++;
+      // 還沒畫過：這幾格步驟還在變高變粗，再加上結果會更慢。
+      expect(tester.renderObject(shown).debugNeedsPaint, isTrue);
+    }
+    expect(hidden, greaterThan(2));
     await leave(tester);
   });
 

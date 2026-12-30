@@ -322,6 +322,7 @@ class AiRunList extends StatefulWidget {
     required this.stage,
     required this.fixed,
     required this.sections,
+    this.paintAhead = true,
   });
 
   /// 第一筆紀錄出現時把底下的卡片往下推，原本的操作仍能按。
@@ -345,6 +346,9 @@ class AiRunList extends StatefulWidget {
   final List<Widget> fixed;
   final List<Widget> sections;
 
+  /// 結果還看不到的那幾格就先把字畫好。那幾格本來就忙的頁面關掉，不再加工作。
+  final bool paintAhead;
+
   @override
   State<AiRunList> createState() => _AiRunListState();
 }
@@ -367,32 +371,37 @@ class _AiRunListState extends State<AiRunList> {
   }
 
   @override
-  Widget build(BuildContext context) => GroupedListView(
-    children: [
-      ...widget.fixed,
-      if (_entered!)
-        _Stage(
-          // 整批修復的結果陸續列出時，底下的操作仍接續同一塊。
-          key: const ValueKey('stage'),
-          sections: widget.sections,
-          child: SwapSwitcher(
-            value: widget.stage,
-            inCurve: const _PaintedAhead(AppMotion.stageSwapInCurve),
-            outCurve: AppMotion.stageSwapOutCurve,
-            alignment: Alignment.topCenter,
-            stretch: true,
-            child: _InertUntilSeen(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: widget.sections,
-              ),
+  Widget build(BuildContext context) {
+    final column = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: widget.sections,
+    );
+    return GroupedListView(
+      children: [
+        ...widget.fixed,
+        if (_entered!)
+          _Stage(
+            // 整批修復的結果陸續列出時，底下的操作仍接續同一塊。
+            key: const ValueKey('stage'),
+            sections: widget.sections,
+            child: SwapSwitcher(
+              value: widget.stage,
+              inCurve: widget.paintAhead
+                  ? const _PaintedAhead(AppMotion.stageSwapInCurve)
+                  : AppMotion.stageSwapInCurve,
+              outCurve: AppMotion.stageSwapOutCurve,
+              alignment: Alignment.topCenter,
+              stretch: true,
+              child: widget.paintAhead
+                  ? _InertUntilSeen(child: column)
+                  : column,
             ),
-          ),
-        )
-      else
-        ...widget.sections,
-    ],
-  );
+          )
+        else
+          ...widget.sections,
+      ],
+    );
+  }
 }
 
 /// 照 [curve] 淡入，還全透明的那幾格改成看不出來的一點點（[unseen]）：全透明的
