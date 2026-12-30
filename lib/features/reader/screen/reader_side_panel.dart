@@ -25,8 +25,8 @@ class ReaderSidePanelController {
 
   final ValueNotifier<bool> _preparing = ValueNotifier(false);
 
-  /// 要求打開後、還在左邊外面準備：面板的內容可以分好幾格建。手指按在左緣
-  /// 或拉著時是 false，面板隨時會跟著手指露出來，內容要當下建好。
+  /// 還在左邊外面準備（要求打開之後，或手指按在左緣還沒拉動）：面板的內容可以
+  /// 分好幾格建。手指一拉動就是 false，面板這一格就會露出來，內容要當下建好。
   ValueListenable<bool> get preparing => _preparing;
 
   Future<void>? _content;
@@ -188,7 +188,7 @@ class _ReaderSidePanelState extends State<ReaderSidePanel>
       if (!identical(_phase, next)) return false;
     }
     _shown.value = next.shown;
-    widget.controller._preparing.value = _phase is _Preparing;
+    _syncPreparing();
     _syncSettled();
     if (next is _Hidden && before.opened) widget.onClosed?.call();
     return identical(_phase, next);
@@ -265,6 +265,13 @@ class _ReaderSidePanelState extends State<ReaderSidePanel>
     if (_go(const _Open()) && !_position.isCompleted) _position.fling();
   }
 
+  void _syncPreparing() =>
+      widget.controller._preparing.value = switch (_phase) {
+        _Preparing() || _AtEdge() => true,
+        _Dragging() => _position.isDismissed,
+        _Hidden() || _Open() || _Closing() => false,
+      };
+
   void _syncSettled() => widget.controller._settled.value =
       _phase is _Open && _position.isCompleted;
 
@@ -296,6 +303,7 @@ class _ReaderSidePanelState extends State<ReaderSidePanel>
   void _handleDragUpdate(DragUpdateDetails details) {
     if (_phase is! _Dragging) return;
     _position.value += details.primaryDelta! / _width;
+    _syncPreparing();
   }
 
   void _handleDragEnd(DragEndDetails details) {

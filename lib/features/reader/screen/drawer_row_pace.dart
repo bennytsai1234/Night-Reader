@@ -8,13 +8,14 @@ import 'package:flutter/widgets.dart';
 /// （ADR 0037 策略一、二、四）。整頁的目錄和看不到的書籤、標註擠在同一格建，
 /// 點下去會頓一下。
 ///
-/// 1. 面板還在左邊外面時，先建目錄看得到的那幾列，一格 [visiblePerFrame]
-///    列；都好了 [ready] 完成，面板才滑出來。
+/// 1. 面板還在左邊外面時（點了打開，或手指按在左緣還沒拖），先建目錄看得到的
+///    那幾列，一格 [visiblePerFrame] 列；都好了 [ready] 完成，面板才滑出來。
 /// 2. 面板滑到位、停著（[rest]）時，建目錄看不到的列，再掛上一份份書籤、標註清單
 ///    （[marks]）、建它們的列，一格一列。滑出途中不建。
 ///
 /// [ready] 之後才捲到的目錄列照平常直接建，不分格：拖捲動條時每一格都換一批，
-/// 分格會整路空白。面板跟著手指出來時也不分格（[showNow]）。
+/// 分格會整路空白。面板一跟著手指出來，還沒建的看得到的列當下補完
+/// （[showNow]）。
 class DrawerRowPace {
   DrawerRowPace({required this.visibleRows, required this._markLists}) {
     _schedule();
@@ -70,6 +71,13 @@ class DrawerRowPace {
     _buildAll(_waiting.toList());
   }
 
+  /// 面板收走了：沒建的不再建，下次打開換一個新的。
+  void stop() {
+    _done = true;
+    _warming.value = false;
+    if (!_ready.isCompleted) _ready.complete();
+  }
+
   void _buildAll(Iterable<_PacedDrawerRowState> rows) {
     for (final row in rows) {
       _waiting.remove(row);
@@ -90,7 +98,7 @@ class DrawerRowPace {
     ];
   }
 
-  /// 這次打開作廢（又打開一次，或面板拆掉）：沒建的不再建。
+  /// 換成新的一次打開，或面板拆掉。
   void dispose() {
     _done = true;
     _waiting.clear();
@@ -114,15 +122,7 @@ class DrawerRowPace {
     // 滑出之後還看得到沒建的，是剛捲到的。
     var count = _ready.isCompleted ? next.length : visiblePerFrame;
     if (next.isEmpty) {
-      // 剛捲到目前這章時，那裡的列下一格才掛上。
-      if (!_ready.isCompleted) {
-        if (_awaitingLayout) {
-          _awaitingLayout = false;
-          _schedule();
-          return;
-        }
-        _ready.complete();
-      }
+      if (!_ready.isCompleted) _ready.complete();
       if (!_resting) return;
       next = _waiting.toList();
       count = 1;
@@ -138,7 +138,6 @@ class DrawerRowPace {
         return;
       }
     }
-    _awaitingLayout = false;
     next.sort(
       (a, b) => a.widget.list != b.widget.list
           ? a.widget.list.compareTo(b.widget.list)
@@ -147,9 +146,6 @@ class DrawerRowPace {
     _buildAll(next.take(count));
     _schedule();
   }
-
-  /// 第一格排好後才捲到目前這章，再下一格那裡的列才掛上。
-  bool _awaitingLayout = true;
 }
 
 /// 目錄面板裡的一列：輪到才建 [builder]，之前留 [extent] 高的空白。

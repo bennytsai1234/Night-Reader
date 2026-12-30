@@ -7,10 +7,13 @@ import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/core/sync/replace_rule_sync.dart';
 import 'package:night_reader/features/reader/features/replace_rule/reader_replace_rule_page.dart';
+import 'package:night_reader/features/reader/features/replace_rule/reader_replace_rule_select_bar.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/glass/bar_text_button.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_row.dart';
 import 'package:night_reader/shared/widgets/lists/selection_circle.dart';
+import 'package:night_reader/shared/widgets/lists/swipe_actions.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 
 import '../../../../support/screen.dart';
@@ -132,6 +135,34 @@ void main() {
     );
     expect(find.text('完成'), findsNothing);
     expect(find.byType(GroupedSwitch), findsWidgets);
+  });
+
+  testWidgets('進多選那一格：列的底不重建，工具列的按鈕下一格才建', (tester) async {
+    await openPage(tester);
+    await tester.longPress(rule(2));
+    await tester.pumpAndSettle();
+    var surfaces = 0;
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget is Material &&
+          element.findAncestorWidgetOfExactType<SwipeActions>() != null) {
+        surfaces++;
+      }
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = null);
+    await tester.tap(find.text('選取'));
+    var frames = 0;
+    while (find.text('完成').evaluate().isEmpty && frames++ < 40) {
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    debugOnRebuildDirtyWidget = null;
+    expect(surfaces, 0);
+    final buttons = find.descendant(
+      of: find.byType(ReaderReplaceRuleSelectBar),
+      matching: find.byType(BarTextButton),
+    );
+    expect(buttons, findsNothing);
+    await tester.pump(const Duration(milliseconds: 8));
+    expect(buttons, findsNWidgets(3));
   });
 
   testWidgets('搜尋、置頂時一幀最多建一列，建好前留著原本的清單', (tester) async {
