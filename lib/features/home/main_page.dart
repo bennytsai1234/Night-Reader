@@ -664,7 +664,7 @@ class _MainPageState extends State<MainPage>
     if (_lens != null) return;
     if (_prebuilding != null && index == _scene.outgoingIndex) {
       // 蓋著的就是這一頁：取消剛點的分頁，畫完留在原處。
-      _exitNotice?.close();
+      if (index != _currentIndex) _exitNotice?.close();
       _selection.value = index;
       return;
     }

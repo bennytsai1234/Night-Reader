@@ -1267,6 +1267,22 @@ void main() {
       expect(find.text('甲0'), findsOneWidget);
     });
 
+    testWidgets('停在書架按返回鍵出現提示後，正蓋著畫時再按，提示還在', (tester) async {
+      final ready = Completer<void>();
+      await tester.pumpWidget(prebuilt((_) => ready.future));
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('再按一次退出'), findsOneWidget);
+      ready.complete();
+      await pumpToPrebuild(tester);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('再按一次退出'), findsOneWidget);
+      await tester.pumpAndSettle(const Duration(seconds: 1));
+    });
+
     testWidgets('關閉動畫時，正蓋著畫也不滑，拿掉圖就在點的分頁上', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
