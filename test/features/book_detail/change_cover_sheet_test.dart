@@ -18,11 +18,13 @@ import 'package:night_reader/core/platform/app_permission_service.dart';
 import 'package:night_reader/features/book_detail/book_detail_provider.dart';
 import 'package:night_reader/features/book_detail/change_cover_sheet.dart';
 import 'package:night_reader/features/book_detail/widgets/cover/cover_grid_item.dart';
+import 'package:night_reader/features/book_detail/widgets/cover/cover_manual_input.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/book/book_cover_widget.dart';
 import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
+import 'package:night_reader/shared/widgets/skeleton/painted_when.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -273,6 +275,96 @@ void main() {
     debugOnRebuildDirtyWidget = null;
     expect(detail.picked, [('', null)]);
     expect(rebuilt, 0);
+    await settleIo(tester);
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('面板還在畫面外的那一格只建頁首，露出來時整塊都在', (tester) async {
+    await pumpOpener(
+      tester,
+      (context) => AppBottomSheet.showCustom<void>(
+        context: context,
+        isScrollControlled: true,
+        builder: (_) => const ChangeCoverSheet(bookName: '甲書', author: '乙作者'),
+      ),
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pump();
+    final sheet = find.byType(ChangeCoverSheet);
+    final bottom = tester.getBottomLeft(find.byType(Navigator).first).dy;
+    expect(tester.getTopLeft(sheet).dy, greaterThanOrEqualTo(bottom));
+    expect(find.text('更換封面'), findsOneWidget);
+    expect(find.byType(CoverManualInput), findsNothing);
+    final size = tester.getSize(sheet);
+
+    await tester.pump();
+    expect(find.byType(CoverManualInput), findsOneWidget);
+    expect(find.byType(CoverGridItem), findsOneWidget);
+    expect(tester.getSize(sheet), size);
+    await coversLoaded(tester);
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('一次讀到很多張存過的封面：分幾幀建，建完才一起露出來', (tester) async {
+    tester.view
+      ..physicalSize = const Size(400, 850)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (var i = 0; i < 11; i++) {
+      final origin = 'https://cover$i.example';
+      await BookSourceDao(db).upsert(CoverSite.source(origin));
+      await SearchBookDao(db).upsert(
+        SearchBook(
+          bookUrl: '$origin/book',
+          name: '甲書',
+          author: '乙作者',
+          coverUrl: '$origin/cover.jpg',
+          origin: origin,
+          originName: '封面站$i',
+        ),
+      );
+    }
+    final detail = _Detail();
+    addTearDown(detail.dispose);
+    await tester.pumpWidget(
+      ChangeNotifierProvider<BookDetailProvider>.value(
+        value: detail,
+        child: MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: const Scaffold(
+            body: ChangeCoverSheet(bookName: '甲書', author: '乙作者'),
+          ),
+        ),
+      ),
+    );
+    int built() => find.byType(CoverGridItem).evaluate().length;
+    int painted() => find
+        .ancestor(
+          of: find.byType(CoverGridItem),
+          matching: find.byType(PaintedWhen),
+        )
+        .evaluate()
+        .where((tile) => (tile.widget as PaintedWhen).shown)
+        .length;
+    expect((built(), painted()), (1, 1));
+
+    final counts = [(built(), painted())];
+    await tester.runAsync(() async {
+      while (find.text('正在載入封面…').evaluate().isNotEmpty ||
+          counts.last.$1 > counts.last.$2) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        await tester.pump(const Duration(milliseconds: 16));
+        counts.add((built(), painted()));
+      }
+    });
+    final (whole, shown) = counts.last;
+    expect(whole, greaterThan(6), reason: '畫面放得下的一次建完要建好幾張');
+    expect(shown, whole);
+    expect(counts.map((count) => count.$2).toSet(), {1, whole});
+    for (var i = 1; i < counts.length; i++) {
+      expect(counts[i].$1 - counts[i - 1].$1, lessThanOrEqualTo(3));
+    }
     await settleIo(tester);
     await tester.pumpAndSettle();
   });

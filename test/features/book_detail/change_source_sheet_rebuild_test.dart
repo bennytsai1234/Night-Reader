@@ -21,6 +21,7 @@ import 'package:night_reader/shared/widgets/lists/group_filter_bar.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 
+import '../../support/opener.dart';
 import 'change_source_sites.dart';
 
 /// 每個書源等 [gate] 打開才回。
@@ -70,6 +71,35 @@ void main() {
     'https://c.example',
   ];
 
+  /// 三個書源、照 [entrance] 等滑入播完的那一份。
+  Future<BookDetailChangeSourceProvider> openSources(
+    WidgetTester tester,
+    _GatedSites sites,
+    Future<void> entrance,
+  ) async => (await tester.runAsync(() async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final sourceDao = BookSourceDao(db);
+    for (final (i, url) in sources.indexed) {
+      await sourceDao.upsert(
+        BookSource(
+          bookSourceUrl: url,
+          bookSourceName: url,
+          bookSourceGroup: '分組$i',
+          customOrder: i,
+        ),
+      );
+    }
+    return BookDetailChangeSourceProvider(
+      book,
+      entrance: entrance,
+      service: sites,
+      sourceDao: sourceDao,
+      searchBookDao: SearchBookDao(db),
+      bookDao: BookDao(db),
+    );
+  }))!;
+
   testWidgets('分組讀到、搜尋開始、書源一個個找到書時，沒變的部分不重建', (tester) async {
     tester.view
       ..physicalSize = const Size(400, 1000)
@@ -77,29 +107,7 @@ void main() {
     addTearDown(tester.view.reset);
     final sites = _GatedSites();
     final entrance = Completer<void>();
-    final provider = (await tester.runAsync(() async {
-      final db = AppDatabase.forTesting(NativeDatabase.memory());
-      addTearDown(db.close);
-      final sourceDao = BookSourceDao(db);
-      for (final (i, url) in sources.indexed) {
-        await sourceDao.upsert(
-          BookSource(
-            bookSourceUrl: url,
-            bookSourceName: url,
-            bookSourceGroup: '分組$i',
-            customOrder: i,
-          ),
-        );
-      }
-      return BookDetailChangeSourceProvider(
-        book,
-        entrance: entrance.future,
-        service: sites,
-        sourceDao: sourceDao,
-        searchBookDao: SearchBookDao(db),
-        bookDao: BookDao(db),
-      );
-    }))!;
+    final provider = await openSources(tester, sites, entrance.future);
     ChangeSourceSheet.createProvider = (_) => provider;
     addTearDown(() => ChangeSourceSheet.createProvider = null);
     final picked = <String>[];
@@ -196,5 +204,43 @@ void main() {
       await tester.pump();
     }
     expect(picked, sources);
+  });
+
+  testWidgets('面板還在畫面外的那一格只建頁首，露出來時整塊都在', (tester) async {
+    final provider = await openSources(
+      tester,
+      _GatedSites(),
+      Completer<void>().future,
+    );
+    ChangeSourceSheet.createProvider = (_) => provider;
+    addTearDown(() => ChangeSourceSheet.createProvider = null);
+    await pumpOpener(
+      tester,
+      (context) => AppBottomSheet.showCustom<void>(
+        context: context,
+        isScrollControlled: true,
+        builder: (_) => ChangeSourceSheet(
+          book: book,
+          onSelectSource: (_, _) async => (success: false, message: ''),
+        ),
+      ),
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pump();
+    final sheet = find.byType(ChangeSourceSheet);
+    final bottom = tester.getBottomLeft(find.byType(Navigator).first).dy;
+    expect(tester.getTopLeft(sheet).dy, greaterThanOrEqualTo(bottom));
+    expect(find.byType(SheetHeader), findsOneWidget);
+    expect(find.byType(SearchField), findsNothing);
+    expect(find.byType(BookDetailChangeSourceItem), findsNothing);
+    final size = tester.getSize(sheet);
+
+    await tester.pump();
+    expect(find.byType(SearchField), findsOneWidget);
+    expect(find.byType(BookDetailChangeSourceItem), findsOneWidget);
+    expect(tester.getSize(sheet), size);
+    // 還沒開始搜尋，進度條一直在轉。
+    await tester.pump(const Duration(seconds: 1));
   });
 }

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:night_reader/shared/widgets/popups/discard_changes_scope.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
@@ -15,6 +16,9 @@ import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/lists/hidden_first_frame.dart';
+import 'package:night_reader/shared/widgets/lists/later_row.dart';
+import 'package:night_reader/shared/widgets/skeleton/painted_when.dart';
 
 import 'change_cover_provider.dart';
 import 'book_detail_provider.dart';
@@ -99,7 +103,8 @@ class _ChangeCoverSheetBody extends StatefulWidget {
   State<_ChangeCoverSheetBody> createState() => _ChangeCoverSheetBodyState();
 }
 
-class _ChangeCoverSheetBodyState extends State<_ChangeCoverSheetBody> {
+class _ChangeCoverSheetBodyState extends State<_ChangeCoverSheetBody>
+    with HiddenFirstFrame {
   final TextEditingController _urlController = TextEditingController();
   final ImagePicker _picker = ImagePicker();
   late final AppPermissionService _permissionService =
@@ -163,11 +168,14 @@ class _ChangeCoverSheetBodyState extends State<_ChangeCoverSheetBody> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               CoverHeader(bookName: widget.bookName, author: widget.author),
-              Expanded(child: _buildCoverGrid()),
-              CoverManualInput(
-                urlController: _urlController,
-                onPickImage: _pickImage,
-              ),
+              // 面板還在畫面外的那一格先建頁首，其餘下一格補（ADR 0037 策略一）。
+              if (!firstFrameHidden) ...[
+                Expanded(child: _buildCoverGrid()),
+                CoverManualInput(
+                  urlController: _urlController,
+                  onPickImage: _pickImage,
+                ),
+              ],
             ],
           ),
         ),
@@ -177,6 +185,29 @@ class _ChangeCoverSheetBodyState extends State<_ChangeCoverSheetBody> {
 
   /// 每張封面的那一格；同一張一直沿用，新封面排進來時其他的不重建。
   final _tiles = Expando<Widget>();
+
+  /// 存過的封面一次讀到很多張時，分幾幀建，建完才一起露出來（ADR 0037
+  /// 策略一）。
+  final _newTiles = RowBatch(first: 3, perFrame: 3);
+
+  /// 正在建的那一批能不能畫了；一張張搜到的馬上畫。
+  ValueNotifier<bool> _painted = ValueNotifier(true);
+  int _count = 1;
+
+  void _addTiles(int count) {
+    final added = count - _count;
+    _count = count;
+    if (added <= _newTiles.first || !_painted.value) return;
+    final painted = _painted = ValueNotifier(false);
+    unawaited(_paintTogether(painted));
+  }
+
+  Future<void> _paintTogether(ValueNotifier<bool> painted) async {
+    for (var left = await _newTiles.begin(); left > 0; left--) {
+      await SchedulerBinding.instance.endOfFrame;
+    }
+    painted.value = true;
+  }
 
   Widget _buildCoverGrid() {
     return Selector<
@@ -201,6 +232,7 @@ class _ChangeCoverSheetBodyState extends State<_ChangeCoverSheetBody> {
             ),
           );
         }
+        _addTiles(shown.count);
         return GridView.builder(
           padding: const EdgeInsets.fromLTRB(
             AppGrouped.margin,
@@ -215,9 +247,17 @@ class _ChangeCoverSheetBodyState extends State<_ChangeCoverSheetBody> {
             mainAxisSpacing: 16,
           ),
           itemCount: shown.count,
-          itemBuilder: (_, index) => _tiles[covers[index]] ??= CoverGridItem(
+          itemBuilder: (_, index) => _tiles[covers[index]] ??= LaterRow(
             key: ObjectKey(covers[index]),
-            result: covers[index],
+            batch: _newTiles,
+            // 格子的大小由清單給。
+            height: 0,
+            child: ValueListenableBuilder(
+              valueListenable: _painted,
+              builder: (_, painted, child) =>
+                  PaintedWhen(shown: painted, child: child),
+              child: CoverGridItem(result: covers[index]),
+            ),
           ),
         );
       },
