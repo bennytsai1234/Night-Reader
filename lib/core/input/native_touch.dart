@@ -169,16 +169,15 @@ mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
     super.handleBeginFrame(rawTimeStamp);
   }
 
-  /// 放手那一格要走多久。已開始滑行就走一格，中間沒畫的不補。未開始時最多補一格。
+  /// 放手那一格要走多久，最多一格。中間沒畫的不補：文字已經停住幾格，再一次補走
+  /// 就是跳一大步。
   Duration _leadOf(TouchTrack track, int start, Duration frame, int period) {
     final last = _lastFrame;
     if (last == null || frame <= last) return Duration.zero;
-    final passed = (frame - last).inMicroseconds;
     return Duration(
-      microseconds: math.min(
-        passed,
-        track.glide.started ? period : track.sinceMove(start),
-      ),
+      microseconds: track.glide.started
+          ? period
+          : math.min(period, track.sinceMove(start)),
     );
   }
 }
