@@ -42,18 +42,28 @@ class ThemeWhenShown extends StatefulWidget {
   static BuildContext outsideOf(BuildContext context) =>
       context.getInheritedWidgetOfExactType<_Outside>()?.context ?? context;
 
+  /// [context] 所在的這一塊還留著舊配色，等著輪到。自己聽設定、又只拿來畫顏色的
+  /// 內容（風格卡上的強調色）等這裡變回 false 再換，才不會全擠在點下去的那一格。
+  static bool waitingOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_Outside>()?.waiting ?? false;
+
   @override
   State<ThemeWhenShown> createState() => _ThemeWhenShownState();
 }
 
-/// 記住最外面那一層 [ThemeWhenShown] 的位置。
+/// 記住最外面那一層 [ThemeWhenShown] 的位置，與最近的那一層是不是還留著舊配色。
 class _Outside extends InheritedWidget {
-  const _Outside({required this.context, required super.child});
+  const _Outside({
+    required this.context,
+    required this.waiting,
+    required super.child,
+  });
 
   final BuildContext context;
+  final bool waiting;
 
   @override
-  bool updateShouldNotify(_Outside oldWidget) => false;
+  bool updateShouldNotify(_Outside oldWidget) => waiting != oldWidget.waiting;
 }
 
 class _ThemeWhenShownState extends State<ThemeWhenShown> {
@@ -164,10 +174,12 @@ class _ThemeWhenShownState extends State<ThemeWhenShown> {
     final cover = batch == null ? null : ThemeCoverScope.of(context);
     final covered = batch == null && !TickerMode.valuesOf(context).enabled;
     // 都沒變時內容照常更新：推入一頁也會換掉底下那頁的外殼，不必為它補一幀。
-    if (_theme == null ||
-        _due ||
-        (_theme == theme && _chinese == chinese) ||
-        !(batch == null ? covered : (cover?.holds(batch) ?? false))) {
+    final waiting =
+        _theme != null &&
+        !_due &&
+        (_theme != theme || _chinese != chinese) &&
+        (batch == null ? covered : (cover?.holds(batch) ?? false));
+    if (!waiting) {
       if (_wasCovered && _theme != null && _theme != theme) _finishFades();
       _theme = theme;
       _chinese = chinese;
@@ -185,6 +197,7 @@ class _ThemeWhenShownState extends State<ThemeWhenShown> {
     final look = _chinese;
     return _Outside(
       context: ThemeWhenShown.outsideOf(context),
+      waiting: waiting,
       child: CupertinoTheme(
         data: _cupertino,
         child: DefaultSelectionStyle(
