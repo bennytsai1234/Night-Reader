@@ -146,9 +146,10 @@ void main() {
     AppStyle style = AppStyle.paper,
     Brightness brightness = Brightness.light,
     bool play = true,
+    Size size = const Size(393, 852),
   }) async {
     tester.view
-      ..physicalSize = const Size(1179, 2556)
+      ..physicalSize = size * 3
       ..devicePixelRatio = 3;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
@@ -589,11 +590,19 @@ void main() {
       final book = _book(chapterIndex: 39)..name = '長夜將盡' * 14;
       world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
       await tester.runAsync(() => world.seed(book));
-      await open(tester, book);
-      tester.view
-        ..physicalSize = size
-        ..devicePixelRatio = 1;
-      await tester.pump();
+      await open(tester, book, size: size);
+      final (left, right) = (side, size.width - side);
+      // 清單還沒換上：骨架的卡片也收在內容欄裡，和換上的清單同一個左右緣。
+      final skeletonRows = find.descendant(
+        of: find.byType(DecoratedSliver),
+        matching: find.byType(InsetSeparator),
+      );
+      expect(skeletonRows, findsWidgets);
+      expect(find.byType(GroupedSliceItem), findsNothing);
+      for (var i = 0; i < skeletonRows.evaluate().length; i++) {
+        final rect = tester.getRect(skeletonRows.at(i));
+        expect((rect.left, rect.right), (left, right), reason: '骨架');
+      }
       await settle(tester);
 
       final position = tester
@@ -602,7 +611,6 @@ void main() {
       position.jumpTo(0);
       await tester.pump();
       await tester.pump();
-      final (left, right) = (side, size.width - side);
       final cover = tester.getRect(find.byType(AspectRatio).first);
       expect(cover.left, left);
       final row = tester.getRect(
