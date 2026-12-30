@@ -257,6 +257,12 @@ void main() {
       final slow = estimate([for (final dx in slowing) sign * dx]);
       expect(slow.pixelsPerSecond.dx, 0);
       expect(slow.pixelsPerSecond.dy, closeTo(480, 1));
+      // 減速途中或末端只偏回不到一個實體像素，不能因此整段倒滑。
+      for (final i in [8, slowing.length - 1]) {
+        final tiny = [...slowing]..[i] = -.1;
+        final wobble = estimate([for (final dx in tiny) sign * dx]);
+        expect(wobble.pixelsPerSecond.dx, 0);
+      }
       // 整段還是向前，最後確實往回拉。
       final turn = estimate([
         for (final dx in [20, 20, 20, 20, 20, 20, 20, 10, 3, -4, -12, -20])

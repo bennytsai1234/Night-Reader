@@ -18,39 +18,42 @@ class AppScrollBehavior extends MaterialScrollBehavior {
   @override
   GestureVelocityTrackerBuilder velocityTrackerBuilder(BuildContext context) {
     final build = super.velocityTrackerBuilder(context);
-    return (event) => _ReleaseVelocityTracker(event, build(event), context);
+    final pixel = 1 / View.of(context).devicePixelRatio;
+    return (event) =>
+        _ReleaseVelocityTracker(event, build(event), context, pixel);
   }
 }
 
 /// 照原本的方式估計速度；手指離開時記下是哪一個清單接手，被取消的沒有速度。
 class _ReleaseVelocityTracker extends VelocityTracker {
-  _ReleaseVelocityTracker(PointerEvent event, this._tracker, this._scrollable)
-    : _pointer = event.pointer,
+  _ReleaseVelocityTracker(
+    PointerEvent event,
+    this._tracker,
+    this._scrollable,
+    this._pixel,
+  ) : _pointer = event.pointer,
       super.withKind(event.kind);
 
   final int _pointer;
   final VelocityTracker _tracker;
   final BuildContext _scrollable;
 
-  // 只記各方向最近一步的起點，沿用平台實際採用的估速時段。
-  // 看整段淨位移會擋住放手前真的往回甩，看最後一步則會誤判停住的手指。
-  Offset? _last;
-  Duration? _time;
-  Duration? _left, _right, _up, _down;
+  final double _pixel;
+
+  // 保留平台估速最多用到的 20 筆。重用原本就收到的時間和位置，
+  // 拖動途中不配置新的樣本，也不為了判斷方向重新估速。
+  static const _capacity = 20;
+  final _times = List<Duration?>.filled(_capacity, null);
+  final _positions = List<Offset>.filled(_capacity, Offset.zero);
+  int _next = 0;
 
   @override
   void addPosition(Duration time, Offset position) {
     _tracker.addPosition(time, position);
     if (kind != PointerDeviceKind.touch) return;
-    final last = _last;
-    if (last != null) {
-      if (position.dx < last.dx) _left = _time;
-      if (position.dx > last.dx) _right = _time;
-      if (position.dy < last.dy) _up = _time;
-      if (position.dy > last.dy) _down = _time;
-    }
-    _last = position;
-    _time = time;
+    _times[_next] = time;
+    _positions[_next] = position;
+    _next = (_next + 1) % _capacity;
   }
 
   @override
@@ -61,31 +64,31 @@ class _ReleaseVelocityTracker extends VelocityTracker {
       if (release.canceled) return null;
     }
     final estimate = _tracker.getVelocityEstimate();
-    final time = _time;
-    if (estimate == null ||
-        time == null ||
-        estimate.duration <= Duration.zero) {
-      return estimate;
-    }
-
-    // 單向減速時，擬合曲線末端可能反彎。只取消這段時間完全沒走過的
-    // 反向慣性，保留另一軸、真實反向、邊界回彈與翻頁吸附。
-    final start = time - estimate.duration;
-    double checked(
-      double speed,
-      double travel,
-      Duration? negative,
-      Duration? positive,
-    ) {
-      if (speed * travel >= 0) return speed;
-      final lastStep = speed < 0 ? negative : positive;
-      return lastStep != null && lastStep >= start ? speed : 0;
-    }
-
+    if (estimate == null || estimate.duration <= Duration.zero) return estimate;
+    final last = (_next - 1) % _capacity;
+    final time = _times[last];
+    if (time == null) return estimate;
     final speed = estimate.pixelsPerSecond;
-    final dx = checked(speed.dx, estimate.offset.dx, _left, _right);
-    final dy = checked(speed.dy, estimate.offset.dy, _up, _down);
-    if (dx == speed.dx && dy == speed.dy) return estimate;
+    var checkX = speed.dx * estimate.offset.dx < 0;
+    var checkY = speed.dy * estimate.offset.dy < 0;
+    if (!checkX && !checkY) return estimate;
+
+    // 單向減速時，估速曲線末端可能反彎。只在速度和位移相反的軸，
+    // 確認放手位置確實從這段軌跡往回移了超過一個實體像素。
+    // 逐筆很小的回拉也能累計，減速途中短暫偏一下不算。
+    final start = time - estimate.duration;
+    final end = _positions[last];
+    for (var i = 1; i < _capacity; i++) {
+      final index = (last - i) % _capacity;
+      final at = _times[index];
+      if (at == null || at < start) break;
+      final point = _positions[index];
+      if ((end.dx - point.dx) * speed.dx.sign > _pixel) checkX = false;
+      if ((end.dy - point.dy) * speed.dy.sign > _pixel) checkY = false;
+      if (!checkX && !checkY) return estimate;
+    }
+    final dx = checkX ? 0.0 : speed.dx;
+    final dy = checkY ? 0.0 : speed.dy;
     return VelocityEstimate(
       pixelsPerSecond: Offset(dx, dy),
       confidence: estimate.confidence,
