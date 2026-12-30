@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show precisionErrorTolerance;
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:night_reader/shared/widgets/lists/render_restarting_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/cover_reveal.dart';
 import 'package:night_reader/shared/widgets/skeleton/painted_when.dart';
@@ -18,7 +19,8 @@ import 'package:night_reader/shared/widgets/skeleton/painted_when.dart';
 /// 不會一直留著。
 ///
 /// 捲下去之後，新的那份從原本捲到的地方開始排（[ListRowExtent]），結果變少就
-/// 排在新的底；換上的那一幀就停在那裡，不往回滑一段。
+/// 排在新的底；換上的那一幀就停在那裡，不往回滑一段。備著的時候清單還有慣性，
+/// 新的那份跟著一起捲，換上後接著滑完。
 class ListSwap extends StatefulWidget {
   const ListSwap({
     super.key,
@@ -63,7 +65,7 @@ class _Layer {
   (Object, Object?) view;
   final CoverReveal? reveal;
 
-  /// 從哪裡開始排；換上之前畫面上那份又捲走了就用不上。
+  /// 從哪裡開始排。
   final double from;
   final _LayerController controller;
   final Key key = UniqueKey();
@@ -211,16 +213,44 @@ class _LayerPosition extends ScrollPositionWithSingleContext
     return activity.done;
   }
 
+  /// 清單校正位置時數字變了多少，畫面沒有動。
+  double _corrected = 0;
+
+  /// 畫面真的捲過的距離，拉過頭的不算。
+  double get travelled => math.max(0.0, pixels) - _corrected;
+
+  /// 正照慣性滑：沒有手指按著，也不是程式在捲，沒有捲過頭。
+  bool get coasting => activity is BallisticScrollActivity && !outOfRange;
+
+  /// 在底下備著，畫面上那份捲了 [delta]，跟著捲。
+  void follow(double delta) {
+    if (_atEnd || delta == 0) return;
+    final target = math.max(0.0, pixels + delta);
+    if (hasContentDimensions) {
+      forcePixels(target);
+    } else {
+      correctPixels(target);
+    }
+  }
+
+  /// 接著 [other] 的慣性繼續滑；已經停在底的不動。
+  void carryOn(_LayerPosition other) {
+    final speed = other.activity?.velocity ?? 0;
+    if (!_atEnd && speed != 0) goBallistic(speed);
+  }
+
   @override
   void correctBy(double correction) {
     // 跳過去的和原本的畫面不相連，停在指定的位置就好；一格跨過最上面時停在
     // 最上面，不當成捲過頭。
     if (jumped) return super.correctBy(0);
+    final before = pixels;
     final target = math.max(math.min(pixels, 0.0), pixels + correction);
     if (activity case final _Driven driven) {
       if (!driven.shift(pixels, target)) return super.correctBy(0);
     }
     super.correctBy(target - pixels);
+    _corrected += pixels - before;
   }
 
   @override
@@ -311,6 +341,7 @@ class _ListSwapState extends State<ListSwap> {
     } else {
       _shown = _build(_Layer(_view))..controller.preparing = false;
     }
+    _shown.controller.addListener(_follow);
   }
 
   @override
@@ -339,10 +370,23 @@ class _ListSwapState extends State<ListSwap> {
     return controller.hasClients ? controller.offset : 0;
   }
 
-  bool get _scrolling {
-    final controller = _shown.controller;
-    return controller.hasClients &&
-        controller.position.isScrollingNotifier.value;
+  _LayerPosition? get _position => _positionOf(_shown);
+
+  static _LayerPosition? _positionOf(_Layer layer) {
+    final controller = layer.controller;
+    return controller.hasClients ? controller.position as _LayerPosition : null;
+  }
+
+  /// 底下備著的那份跟著捲到這裡（[_LayerPosition.travelled]）。
+  double _followed = 0;
+
+  /// 畫面上那份捲動時，底下備著的跟著捲：換上的那一刻就在它捲到的地方。
+  void _follow() {
+    final next = _next;
+    final travelled = _position?.travelled;
+    if (next == null || travelled == null) return;
+    _positionOf(next)?.follow(travelled - _followed);
+    _followed = travelled;
   }
 
   /// 按著清單的手指有幾根。
@@ -352,10 +396,7 @@ class _ListSwapState extends State<ListSwap> {
   void _update() {
     _retire(_next);
     _next = null;
-    final controller = _shown.controller;
-    if (controller.hasClients) {
-      (controller.position as _LayerPosition).stopAtEnd();
-    }
+    _position?.stopAtEnd();
     _build(_shown..view = _view);
   }
 
@@ -364,6 +405,7 @@ class _ListSwapState extends State<ListSwap> {
     final since = _next?.reveal?.since;
     _retire(_next);
     final from = math.max(0.0, _offset);
+    _followed = _position?.travelled ?? 0;
     final reveal = CoverReveal(
       CoverWait.brief,
       perFrame: from > 0 ? 2 : 1,
@@ -374,23 +416,34 @@ class _ListSwapState extends State<ListSwap> {
     final next = _next = _build(_Layer(_view, reveal: reveal, from: from));
     unawaited(
       reveal.settle().whenComplete(() {
-        if (!mounted || !identical(_next, next)) return;
-        setState(() {
-          // 排的時候捲走了，或手指還在畫面上、還有慣性：換掉整份會斷掉手勢，
-          // 留在捲到的地方直接更新。
-          if (_touches > 0 || _scrolling || math.max(0.0, _offset) != from) {
-            return _update();
-          }
-          _retire(_shown);
-          _shown = next;
-          next.controller
-            ..preparing = false
-            ..primary = _primary;
-          _next = null;
+        // 等到下一格、慣性先走完這一格才換，接過去的速度中間不停一格。
+        SchedulerBinding.instance.scheduleFrameCallback((_) {
+          if (mounted && identical(_next, next)) _swapTo(next);
         });
-        widget.onSwapped?.call();
       }),
     );
+  }
+
+  void _swapTo(_Layer next) {
+    final position = _position;
+    setState(() {
+      // 手指還按著，或程式正在捲：換掉整份會斷掉，留在捲到的地方直接更新。
+      if (_touches > 0 ||
+          position != null &&
+              position.isScrollingNotifier.value &&
+              !position.coasting) {
+        return _update();
+      }
+      _retire(_shown);
+      _shown = next;
+      next.controller
+        ..preparing = false
+        ..primary = _primary
+        ..addListener(_follow);
+      _next = null;
+      if (position != null) _positionOf(next)?.carryOn(position);
+    });
+    widget.onSwapped?.call();
   }
 
   _Layer _build(_Layer layer) {
@@ -414,7 +467,9 @@ class _ListSwapState extends State<ListSwap> {
   /// 清單從畫面上拿掉之後才放掉它的 controller。
   void _retire(_Layer? layer) {
     if (layer == null) return;
-    layer.controller.primary = null;
+    layer.controller
+      ..primary = null
+      ..removeListener(_follow);
     WidgetsBinding.instance.addPostFrameCallback(
       (_) => layer.controller.dispose(),
     );

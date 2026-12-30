@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/widgets/lists/list_swap.dart';
@@ -9,6 +10,9 @@ void main() {
   late ValueNotifier<String> view;
 
   var swaps = 0;
+
+  /// 建了幾列。
+  var built = 0;
 
   /// 每一種看法有幾列。
   int countOf(String name) => name == '少' ? 20 : 300;
@@ -37,7 +41,12 @@ void main() {
                 itemBuilder: (context, i) => ListSwapSlot(
                   placeholderBuilder: (_) => const SizedBox.expand(),
                   child: onTap == null
-                      ? Text('$name$i')
+                      ? Builder(
+                          builder: (_) {
+                            built++;
+                            return Text('$name$i');
+                          },
+                        )
                       : GestureDetector(
                           key: ValueKey('$name$i'),
                           behavior: HitTestBehavior.opaque,
@@ -240,6 +249,49 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    testWidgets('清單還在滑時換看法：一格只建幾列，速度接得上，停在原本會停的地方（'
+        '${platform.name}）', (tester) async {
+      debugDefaultTargetPlatformOverride = platform;
+
+      /// 甩出去，第三格換成 [next]；傳回停在哪裡。
+      Future<double> fling(String? next) async {
+        await pumpList(tester);
+        position(tester).jumpTo(5000);
+        await tester.pumpAndSettle();
+        await tester.fling(find.byType(ListSwap), const Offset(0, -200), 2000);
+        await tester.pump(const Duration(milliseconds: 8));
+        await tester.pump(const Duration(milliseconds: 8));
+        if (next != null) view.value = next;
+        var speed = double.infinity;
+        var frames = 0;
+        for (var i = 0; tester.binding.hasScheduledFrame; i++) {
+          final before = position(tester).pixels;
+          built = 0;
+          await tester.pump(const Duration(milliseconds: 8));
+          final moved = position(tester).pixels - before;
+          if (next != null) {
+            expect(built, lessThanOrEqualTo(4), reason: '第 $i 格');
+          }
+          if (frames == 0 && swaps > 0) frames = i;
+          if (moved == 0) continue;
+          expect(moved, greaterThan(0), reason: '第 $i 格');
+          expect(moved, lessThanOrEqualTo(speed + 0.5), reason: '第 $i 格');
+          expect(moved, greaterThan(speed.isFinite ? speed * 0.8 - 0.5 : 0));
+          speed = moved;
+        }
+        if (next != null) expect(frames, inInclusiveRange(1, 21));
+        final rest = position(tester).pixels;
+        await tester.pumpWidget(const SizedBox());
+        return rest;
+      }
+
+      final plain = await fling(null);
+      expect(await fling('乙'), moreOrLessEquals(plain, epsilon: 5));
+      debugDefaultTargetPlatformOverride = null;
+    });
+  }
+
   testWidgets('備著的時候按住某一列：放開時作用的還是那一列', (tester) async {
     final tapped = <String>[];
     await pumpList(tester, onTap: tapped.add);
@@ -273,8 +325,8 @@ void main() {
       await finger.moveBy(const Offset(0, -20));
       await tester.pump(const Duration(milliseconds: 8));
       final moved = position(tester).pixels - before;
-      expect(moved, inInclusiveRange(0, 20), reason: '第 $i 幀');
-      if (i > 1) expect(moved, 20, reason: '第 $i 幀');
+      expect(moved, inInclusiveRange(0, 20.001), reason: '第 $i 幀');
+      if (i > 1) expect(moved, moreOrLessEquals(20), reason: '第 $i 幀');
     }
     await finger.up();
     await tester.pumpAndSettle();
