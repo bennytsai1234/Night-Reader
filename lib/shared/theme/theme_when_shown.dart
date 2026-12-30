@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart' show CupertinoTheme, CupertinoThemeData;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
 
@@ -85,8 +86,33 @@ class _ThemeWhenShownState extends State<ThemeWhenShown> {
 
   void _catchUp() => setState(() => _due = true);
 
-  /// 上一次建的時候這一頁看不看得見。
+  /// 還留著舊的配色，等著換。
+  bool _waiting = false;
+
+  /// 這一頁看不看得見。蓋住和露出是每次換頁都有的事：手上沒有還沒換的，就只
+  /// 記下來，不重建（每張書卡都包一層，一起重建會擠在換頁那一幀）。
+  ValueListenable<TickerModeData>? _tickers;
+  bool get _covered => !_tickers!.value.enabled;
+
+  /// 上一幀這一頁看不看得見。
   bool _wasCovered = false;
+
+  void _onCoveredChanged() {
+    if (_waiting) return setState(() {});
+    // 同一幀裡也換了配色的話，還要知道原本是蓋住的（[_finishFades]）。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _wasCovered = _covered;
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final tickers = TickerMode.getValuesNotifier(context);
+    if (tickers == _tickers) return;
+    _tickers?.removeListener(_onCoveredChanged);
+    _tickers = tickers..addListener(_onCoveredChanged);
+  }
 
   /// 這一幀剛換上，畫完會停掉整層的漸變（[_finishFades]）。
   bool _finishing = false;
@@ -173,6 +199,7 @@ class _ThemeWhenShownState extends State<ThemeWhenShown> {
 
   @override
   void dispose() {
+    _tickers?.removeListener(_onCoveredChanged);
     StillWork.instance.remove(_catchUp);
     super.dispose();
   }
@@ -189,7 +216,7 @@ class _ThemeWhenShownState extends State<ThemeWhenShown> {
     final batch = widget.batch;
     // 每次都問，換到別的蓋圖、或又放行一批時才會重建。
     final cover = batch == null ? null : ThemeCoverScope.of(context);
-    final covered = !TickerMode.valuesOf(context).enabled;
+    final covered = _covered;
     // 都沒變時內容照常更新：推入一頁也會換掉底下那頁的外殼，不必為它補一幀。
     final waiting =
         _theme != null &&
@@ -216,6 +243,7 @@ class _ThemeWhenShownState extends State<ThemeWhenShown> {
       StillWork.instance.add(_catchUp, atMost: AppMotion.latencySettle);
     }
     _due = false;
+    _waiting = waiting;
     _wasCovered = covered;
     final look = _chinese;
     return _Outside(

@@ -2,6 +2,7 @@
 // 換到一半露出來的那一格，整頁都已經是新的。
 
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +10,7 @@ import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_book_tiles.dart';
 import 'package:night_reader/features/explore/explore_page.dart';
 import 'package:night_reader/features/settings/settings_provider.dart';
+import 'package:night_reader/shared/theme/theme_when_shown.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_section.dart';
 import 'package:provider/provider.dart';
 
@@ -19,12 +21,13 @@ const _frame = Duration(milliseconds: 8);
 
 void main() {
   /// 主頁上蓋著整頁的「上層」；傳回換深淺色用的設定。
-  Future<SettingsProvider> cover(WidgetTester tester) async {
+  Future<SettingsProvider> cover(
+    WidgetTester tester, {
+    bool grid = true,
+  }) async {
     setUpPhone(tester);
     await tester.runAsync(() async {
-      await setUpApp(
-        prefs: const {'bookshelf_is_grid': true, 'themeMode': 'light'},
-      );
+      await setUpApp(prefs: {'bookshelf_is_grid': grid, 'themeMode': 'light'});
       await seedLibrary(withContent: false);
       await seedSiteSource();
     });
@@ -83,6 +86,58 @@ void main() {
     expect(looks(sources()), everyElement(Brightness.dark));
     await _close(tester);
   });
+
+  for (final grid in [true, false]) {
+    testWidgets('沒換配色（${grid ? "網格" : "列表"}）：蓋住與露出都不重建書卡的外層', (tester) async {
+      await cover(tester, grid: grid);
+      final top = tester.element(find.text('上層'));
+      Navigator.of(top).pop();
+      await settle(tester, const Duration(seconds: 2));
+
+      // 頁面最外面那一層跟著換頁動畫每格都重建，不算；只數頁面裡各包一層的。
+      var rebuilt = 0;
+      final pieces = <String>[];
+      addTearDown(() => debugOnRebuildDirtyWidget = null);
+      Future<int> most(int frames) async {
+        var most = 0;
+        for (var i = 0; i < frames; i++) {
+          final before = rebuilt;
+          await tester.pump(_frame);
+          most = max(most, rebuilt - before);
+        }
+        return most;
+      }
+
+      debugOnRebuildDirtyWidget = (element, _) {
+        rebuilt++;
+        if (element.widget case ThemeWhenShown(:final child)
+            when element.findAncestorWidgetOfExactType<BookshelfPage>() !=
+                    null ||
+                element.findAncestorWidgetOfExactType<ExplorePage>() != null) {
+          pieces.add('$child');
+        }
+      };
+      final home = tester.element(find.byType(BookshelfPage));
+      unawaited(
+        Navigator.of(home).push(
+          MaterialPageRoute<void>(
+            builder: (_) => const Scaffold(body: Text('上層')),
+          ),
+        ),
+      );
+      // 第一格建整個新頁，之後才蓋住。
+      await tester.pump(_frame);
+      final covering = await most(120);
+      expect(covering, greaterThan(0), reason: '量測有接上');
+      expect(pieces, isEmpty, reason: '蓋住');
+      Navigator.of(tester.element(find.text('上層'))).pop();
+      final revealing = await most(1);
+      expect(revealing, greaterThan(0));
+      expect(pieces, isEmpty, reason: '露出');
+      debugOnRebuildDirtyWidget = null;
+      await _close(tester);
+    });
+  }
 
   for (final some in [0, 1, 3]) {
     testWidgets('換到一半（補了 $some 塊）就返回：露出來的每一格都是新的', (tester) async {
