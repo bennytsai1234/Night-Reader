@@ -65,7 +65,7 @@ List<RenderObject>? tapPathUnderFloating(
   Rect want,
 ) {
   final scrollable = Scrollable.maybeOf(target, axis: Axis.vertical);
-  if (scrollable == null) return null;
+  if (scrollable == null || !_userCanScroll(scrollable.position)) return null;
   // [target] 往上到這個捲動元件之間最外面的那個，才是它自己的範圍；橫向清單
   // 放在裡面時，裡面那一層不是。
   final outer = scrollable.context.findRenderObject();
@@ -74,7 +74,7 @@ List<RenderObject>? tapPathUnderFloating(
     if (at is RenderBox && at is RenderAbstractViewport) viewport = at;
     at = at.parent;
   }
-  if (viewport == null) return null;
+  if (viewport == null || _pinned(target.renderObject, viewport)) return null;
 
   bool floats(Offset at) {
     final hit = tester
@@ -127,6 +127,25 @@ List<RenderObject>? tapPathUnderFloating(
     for (final entry in result.path)
       if (entry.target case final RenderObject hit) hit,
   ];
+}
+
+bool _userCanScroll(ScrollPosition position) {
+  for (ScrollPhysics? at = position.physics; at != null; at = at.parent) {
+    if (at is NeverScrollableScrollPhysics) return false;
+  }
+  return position.physics.shouldAcceptUserOffset(position);
+}
+
+/// [node] 是不是在釘住不跟著捲的那一段裡（固定頁首）：這種段落會回報自己佔掉
+/// 多少捲動區域。分不出來時當作釘住，照樣報。
+bool _pinned(RenderObject? node, RenderObject viewport) {
+  for (var at = node; at != null && at != viewport; at = at.parent) {
+    if (at is RenderSliver &&
+        (at.geometry?.maxScrollObstructionExtent ?? 0) > 0) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /// [path] 裡有沒有 [root] 或它底下的東西，或最先接到點擊的就是 [listener]。

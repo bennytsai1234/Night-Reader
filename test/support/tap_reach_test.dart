@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/widgets/glass/floating_tab_bar.dart';
+import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
 import 'package:night_reader/shared/widgets/hit_slop.dart';
 
 import 'layout_dump.dart';
@@ -44,6 +45,7 @@ Widget _covered({
   bool inRow = false,
   Rect cover = const Rect.fromLTWH(0, 263, 360, 50),
   Rect? another,
+  ScrollPhysics? physics,
 }) {
   final button = HitSlop(
     inflate: slop,
@@ -81,6 +83,7 @@ Widget _covered({
         children: [
           ListView(
             padding: EdgeInsets.zero,
+            physics: physics,
             children: [
               const SizedBox(height: 300),
               Stack(
@@ -277,6 +280,7 @@ void main() {
       ('沒有補點擊範圍', _covered(slop: EdgeInsets.zero)),
       ('只往下補，實際 40', _covered(slop: const EdgeInsets.only(bottom: 6))),
       ('清單捲不動', _covered(scrolls: false)),
+      ('清單不讓使用者捲', _covered(physics: const NeverScrollableScrollPhysics())),
       ('清單內容自己蓋住', _covered(floating: false)),
       ('橫向清單裡，被直向清單內容蓋住', _covered(floating: false, inRow: true)),
       ('從上到下的側邊條，捲不開', _covered(cover: const Rect.fromLTWH(0, 0, 176, 640))),
@@ -340,6 +344,100 @@ void main() {
     scroll.position.jumpTo(scroll.position.maxScrollExtent);
     await tester.pumpAndSettle();
     expect(await _small(tester), hasLength(1));
+  });
+
+  testWidgets('釘在上面、不跟著捲的頁首裡的按鈕被蓋住照樣報', (tester) async {
+    _phone(tester);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Stack(
+            children: [
+              CustomScrollView(
+                slivers: [
+                  PinnedHeaderSliver(
+                    child: SizedBox(
+                      height: 100,
+                      child: Center(
+                        child: HitSlop.toMinSize(
+                          const Size.square(44),
+                          child: Semantics(
+                            container: true,
+                            button: true,
+                            label: '頁首按鈕',
+                            onTap: () {},
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              excludeFromSemantics: true,
+                              onTap: () {},
+                              child: const SizedBox.square(dimension: 34),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SliverToBoxAdapter(child: SizedBox(height: 2000)),
+                ],
+              ),
+              Positioned(
+                left: 0,
+                right: 0,
+                // 蓋到按鈕下緣往上 8。
+                top: 59,
+                height: 40,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  excludeFromSemantics: true,
+                  onTap: () {},
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    final scroll = tester.state<ScrollableState>(find.byType(Scrollable));
+    scroll.position.jumpTo(200);
+    await tester.pumpAndSettle();
+    expect(await _small(tester), hasLength(1));
+  });
+
+  testWidgets('共用一個偵測的分段，左右走到隔壁段不算自己的', (tester) async {
+    _phone(tester);
+    final picked = <int>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 256,
+              height: 44,
+              child: Center(
+                // 上下補到 44，只剩左右不夠。
+                child: HitSlop(
+                  inflate: const EdgeInsets.symmetric(vertical: 6),
+                  child: GlassSegmented<int>(
+                    segments: [
+                      for (var i = 0; i < 6; i++) GlassSegment(i, '第$i'),
+                    ],
+                    selected: 0,
+                    onChanged: picked.add,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    // 每段 42 寬：六段都報；中心往右 21.75 點到的是下一段。
+    expect(await _small(tester), hasLength(6));
+    await tester.tapAt(
+      tester.getCenter(find.text('第2')) + const Offset(21.75, 0),
+    );
+    expect(picked, [3]);
   });
 
   testWidgets('分頁列太窄的分頁照樣報', (tester) async {
