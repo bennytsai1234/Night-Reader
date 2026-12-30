@@ -735,9 +735,20 @@ void main() {
     });
     provider().removeListener(count);
     expect(notified, 1);
+    rebuilt = 0;
     await tester.pump();
-    debugOnRebuildDirtyWidget = previous;
     expect(find.text('剛找完的書'), findsOneWidget);
+    // 找書頁蓋在上面時常這樣多一筆：只建新的那一列，和不再是第一列的那一列。
+    expect(rebuilt, 2);
+    rebuilt = 0;
+    await tester.runAsync(
+      () => provider().deletePastFind(pastFind('剛找完的書', day: 20)),
+    );
+    await tester.pump();
+    expect(find.text('剛找完的書'), findsNothing);
+    // 刪掉後補回第一列，畫面底下多露一列。
+    expect(rebuilt, lessThanOrEqualTo(2));
+    debugOnRebuildDirtyWidget = previous;
 
     await tester.scrollUntilVisible(
       find.text('清除搜尋紀錄'),

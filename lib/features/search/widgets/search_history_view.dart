@@ -17,9 +17,8 @@ import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import '../ai_find/ai_find_page.dart';
 import '../search_provider.dart';
 
+import 'package:night_reader/shared/widgets/lists/kept_rows.dart';
 import 'package:night_reader/shared/widgets/lists/offscreen_rows.dart';
-
-import 'sliced_rows.dart';
 
 /// SearchHistoryView - 搜尋歷史顯示元件
 /// (對標 Legado SearchActivity 的輸入輔助區域 + HistoryKeyAdapter)
@@ -166,70 +165,91 @@ class _SearchHistoryViewState extends State<SearchHistoryView> {
 
   List<Widget> _rows = const [];
 
+  /// 找書在背景做完、刪掉一筆時只差一列：其他列照自己的 key 移位，內容和在
+  /// 卡片裡的頭尾都沒變的不重建。
+  final KeptRows _kept = KeptRows();
+
   /// 紀錄可能上百筆：一列一項，清單只建畫面附近的列。
-  List<Widget> _buildRows({required Color icon, required Color accent}) =>
-      slicedRowsOf(
-        GroupedListView.itemsOf([
-          ...widget.leading,
-          if (provider.pastFinds.isNotEmpty)
-            GroupedSection(
-              sliced: true,
-              separatorIndent: _separatorIndent,
-              children: [
-                for (final find in provider.pastFinds)
-                  GroupedRow(
-                    title: find.description,
-                    translateTitle: false,
-                    maxTitleLines: 1,
-                    leading: Icon(
-                      Icons.auto_awesome_outlined,
-                      size: 20,
-                      color: icon,
-                    ),
-                    // 同一筆在列的字沒變時不重建，報告照 id 拿最新讀到的。
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => AiFindPage(
-                          record: provider.pastFindById(find.id) ?? find,
-                        ),
-                      ),
-                    ),
-                    onLongPress: () => _confirmDeleteFind(context, find),
+  List<Widget> _buildRows({required Color icon, required Color accent}) {
+    final look = (icon, accent);
+    return [
+      for (final item in GroupedListView.itemsOf(
+        _sections(icon: icon, accent: accent),
+      ))
+        if (item is GroupedSection && item.sliced)
+          ...switch (item.slices()) {
+            (:final lead, :final rows) => [
+              ?lead,
+              for (final (i, row) in rows.indexed)
+                _kept.of(row.key!, (
+                  look,
+                  i == 0,
+                  i == rows.length - 1,
+                ), () => row),
+            ],
+          }
+        else
+          item,
+    ];
+  }
+
+  List<Widget> _sections({required Color icon, required Color accent}) => [
+    ...widget.leading,
+    if (provider.pastFinds.isNotEmpty)
+      GroupedSection(
+        key: const ValueKey('finds'),
+        sliced: true,
+        separatorIndent: _separatorIndent,
+        children: [
+          for (final find in provider.pastFinds)
+            GroupedRow(
+              key: ValueKey((find.id, find.description)),
+              title: find.description,
+              translateTitle: false,
+              maxTitleLines: 1,
+              leading: Icon(Icons.auto_awesome_outlined, size: 20, color: icon),
+              // 同一筆在列的字沒變時不重建，報告照 id 拿最新讀到的。
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => AiFindPage(
+                    record: provider.pastFindById(find.id) ?? find,
                   ),
-              ],
-            ),
-          if (provider.historyKeywords.isNotEmpty)
-            GroupedSection(
-              sliced: true,
-              separatorIndent: _separatorIndent,
-              children: [
-                for (final keyword in provider.historyKeywords)
-                  GroupedRow(
-                    translateTitle: false,
-                    title: keyword.word,
-                    leading: Icon(Icons.history_rounded, size: 20, color: icon),
-                    showChevron: false,
-                    onTap: () {
-                      widget.controller.text = keyword.word;
-                      widget.onSearch(keyword.word);
-                    },
-                    onLongPress: () => _deleteKeyword(context, keyword),
-                  ),
-                GroupedRow(
-                  leading: Icon(
-                    Icons.delete_sweep_outlined,
-                    size: 20,
-                    color: accent,
-                  ),
-                  title: '清除搜尋紀錄',
-                  accent: true,
-                  showChevron: false,
-                  onTap: () => _confirmClearHistory(context),
                 ),
-              ],
+              ),
+              onLongPress: () => _confirmDeleteFind(context, find),
             ),
-        ]),
-      );
+        ],
+      ),
+    if (provider.historyKeywords.isNotEmpty)
+      GroupedSection(
+        key: const ValueKey('keywords'),
+        sliced: true,
+        separatorIndent: _separatorIndent,
+        children: [
+          for (final keyword in provider.historyKeywords)
+            GroupedRow(
+              key: ValueKey(keyword.word),
+              translateTitle: false,
+              title: keyword.word,
+              leading: Icon(Icons.history_rounded, size: 20, color: icon),
+              showChevron: false,
+              onTap: () {
+                widget.controller.text = keyword.word;
+                widget.onSearch(keyword.word);
+              },
+              onLongPress: () => _deleteKeyword(context, keyword),
+            ),
+          GroupedRow(
+            key: const ValueKey(#clear),
+            leading: Icon(Icons.delete_sweep_outlined, size: 20, color: accent),
+            title: '清除搜尋紀錄',
+            accent: true,
+            showChevron: false,
+            onTap: () => _confirmClearHistory(context),
+          ),
+        ],
+      ),
+  ];
 
   /// 長按一筆：直接刪，提示可「復原」（連使用次數與時間一起放回）。
   void _deleteKeyword(BuildContext context, SearchKeyword row) {
