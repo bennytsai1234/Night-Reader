@@ -26,9 +26,17 @@ abstract final class ShelfLook {
   static Map<String, int> _order = const {};
   static int _total = 0;
 
+  /// 書架上的位置變了就通知。書架頁在 build 裡設定順序，聽的人只能重畫、不能
+  /// 重建（[DefaultBookCover]）。
+  static Listenable get orderChanges => _orderChanges;
+  static final ValueNotifier<int> _orderChanges = ValueNotifier<int>(0);
+
   static void setShelfOrder(List<String> shown) {
-    _order = {for (var i = 0; i < shown.length; i++) shown[i]: i};
+    final order = {for (var i = 0; i < shown.length; i++) shown[i]: i};
+    if (_total == shown.length && mapEquals(order, _order)) return;
+    _order = order;
     _total = shown.length;
+    _orderChanges.value++;
   }
 
   /// 書換了書源、網址跟著換了（[BookSwitchedEvent]）：書架被蓋著時要露出來

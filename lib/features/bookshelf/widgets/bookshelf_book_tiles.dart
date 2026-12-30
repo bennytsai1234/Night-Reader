@@ -73,6 +73,17 @@ class _SteadyPartState extends State<_SteadyPart> {
   Widget build(BuildContext context) => _child ??= widget.builder(context);
 }
 
+/// 書卡的封面照哪些值畫（[_SteadyPart.look]）。同一個 [book] 的內容可能原地
+/// 改掉，所以列出實際畫到的值；書架上的位置由 [DefaultBookCover] 自己跟。
+Object _coverLook(Book book, String name) => (
+  book,
+  name,
+  book.bookUrl,
+  book.bookKind,
+  book.author,
+  UnifiedCovers.coverOf(book),
+);
+
 /// 書卡上顯示的書名：書名裡的換行當空白，照欄寬換行，放不下時收在「…」。
 /// 匯入的書名可能帶換行，照原樣排時換行後的字被丟掉卻沒有「…」。骨架照同一份
 /// 書名畫。
@@ -403,7 +414,7 @@ class BookshelfListCard extends StatelessWidget {
     // 封面另外排一塊：一幀建一塊時（[CoverReveal.paced]）書卡的字和封面
     // 分在不同幀建。
     Widget cover = _SteadyPart(
-      look: (book, name),
+      look: _coverLook(book, name),
       builder: (_) => CoverRevealSlot(
         placeholder: const SizedBox(width: coverWidth, height: coverHeight),
         child: ValueListenableBuilder<bool>(
@@ -457,7 +468,7 @@ class BookshelfListCard extends StatelessWidget {
             // 和書卡外框、封面分在不同幀建。卡片高度由封面撐，
             // 還沒建時不佔高度也不會跳。
             child: _SteadyPart(
-              look: (book, name, author),
+              look: (book, name, author, bookshelfReadProgress(book)),
               builder: (context) => CoverRevealSlot(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -911,7 +922,7 @@ class BookshelfGridTile extends StatelessWidget {
                       // 縮放只改這一層的位置，封面自己一塊：選取每一格縮小時
                       // 不重畫封面（ADR 0037 策略二）。
                       child: _SteadyPart(
-                        look: (book, name),
+                        look: _coverLook(book, name),
                         builder: (_) => RepaintBoundary(
                           // 封面另外排一塊：一幀建一塊時（[CoverReveal.paced]）
                           // 書卡的字和封面分在不同幀建。
@@ -974,7 +985,7 @@ class BookshelfGridTile extends StatelessWidget {
               // 和書卡外框、封面分在不同幀建。還沒建時照樣佔住
               // 同樣的高度。
               _SteadyPart(
-                look: (book, name),
+                look: (book, name, bookshelfReadProgress(book)),
                 builder: (context) => CoverRevealSlot(
                   placeholder: SizedBox(
                     height:
