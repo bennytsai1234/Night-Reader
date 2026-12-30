@@ -42,6 +42,10 @@ Future<List<double>> _drag(
   Offset from = const Offset(200, 500),
   int moves = 30,
   int interval = _touch,
+  int pauseAt = 0,
+  int pause = 0,
+  int batch = 0,
+  int skipAt = -1,
   List<double>? distances,
   bool cancel = false,
   VoidCallback? beforeRelease,
@@ -54,7 +58,11 @@ Future<List<double>> _drag(
   // 觸控晚 3 毫秒送到。
   void at(int us, void Function(Duration stamp) send) => timers.add(
     Timer(
-      Duration(microseconds: us + 3000),
+      Duration(
+        microseconds: batch > 0 && us >= batch && us < batch + 42000
+            ? batch + 45000
+            : us + 3000,
+      ),
       () => send(Duration(microseconds: start + us)),
     ),
   );
@@ -62,17 +70,17 @@ Future<List<double>> _drag(
   binding.handlePointerEvent(finger.addPointer(location: from));
   at(0, (t) => binding.handlePointerEvent(finger.down(from, timeStamp: t)));
   for (var i = 1; i <= moves; i++) {
-    at(i * interval, (t) {
+    at(i * interval + (i > pauseAt ? pause : 0), (t) {
       where += step * (distances == null ? 1.0 : distances[i - 1]);
       binding.handlePointerEvent(finger.move(where, timeStamp: t));
     });
   }
   for (var us = interval; repeat && us < still; us += interval) {
-    at(moves * interval + us, (t) {
+    at(moves * interval + pause + us, (t) {
       binding.handlePointerEvent(finger.move(where, timeStamp: t));
     });
   }
-  at(moves * interval + still, (t) {
+  at(moves * interval + pause + still, (t) {
     if (release != null) return release(finger.pointer);
     beforeRelease?.call();
     binding
@@ -83,8 +91,8 @@ Future<List<double>> _drag(
   });
   final path = <double>[];
   await tester.pump(Duration(microseconds: _touch * phase ~/ 8));
-  for (var i = 0; i < moves * interval ~/ _touch + 40; i++) {
-    await tester.pump(_frame);
+  for (var i = 0; i < (moves * interval + pause) ~/ _touch + 40; i++) {
+    await tester.pump(i == skipAt ? _frame * 4 : _frame);
     path.add(offset());
   }
   // 一次過完剩下的慣性。
@@ -276,44 +284,121 @@ void main() {
     });
   }
 
-  testWidgets('放手前短暫停住，慣性隨停留縮短，不會突然再滑出去', (tester) async {
-    for (var phase = 0; phase < 8; phase++) {
-      final ends = <double>[];
-      for (final delay in [
-        8000,
-        for (var ms = 12; ms <= 18; ms++) ms * 1000,
-        20000,
-        30000,
-        40000,
-        41000,
-      ]) {
-        final path = await slide(
-          tester,
-          List.filled(24, 4.0),
-          phase: phase,
-          still: delay,
-        );
-        ends.add(path.last);
-        final firstStop = path.indexWhere((y) => y >= 96 - .001);
-        expect(firstStop, isNonNegative);
-        for (var i = firstStop + 1; i < path.length; i++) {
-          if ((path[i] - path[i - 1]).abs() < .001) {
-            expect(
-              path.last,
-              closeTo(path[i], .01),
-              reason: '停留 $delay，相位 $phase，第 $i 格',
-            );
-            break;
-          }
+  testWidgets('觸控回報中斷時文字接著走，放手沿同一路徑滑完', (tester) async {
+    for (final phase in [0, 4, 7]) {
+      final steps = [...List.filled(17, 4.0), ...List.filled(7, 1.5)];
+      final direct = await slide(tester, steps, phase: phase);
+      expect(direct.last, greaterThan(80));
+      for (final gap in [12000, 16000, 23000, 30000, 38000]) {
+        final path = await slide(tester, steps, phase: phase, still: gap);
+        for (var i = 23; i < path.length; i++) {
+          expect(
+            path[i],
+            closeTo(direct[i], .15),
+            reason: '相位 $phase，放手 $gap，第 $i 格',
+          );
         }
       }
-      expect(ends[0], greaterThan(140));
-      expect(ends[1], closeTo(ends[0], .01));
-      for (var i = 2; i <= 5; i++) {
-        expect(ends[i], lessThan(ends[i - 1]));
-      }
-      expect(ends[6], lessThanOrEqualTo(ends[5]));
-      expect(ends.skip(7), everyElement(closeTo(96, .01)));
+    }
+  });
+
+  testWidgets('放手在一格的不同時刻，不會因為先畫到預走上限就沒了慣性', (tester) async {
+    final steps = List.filled(24, 4.0);
+    final direct = await slide(tester, steps);
+    for (var phase = 0; phase < 8; phase++) {
+      final path = await slide(tester, steps, phase: phase, still: 20000);
+      expect(path.last, closeTo(direct.last, .1), reason: '相位 $phase');
+    }
+  });
+
+  testWidgets('突然按住不再移動，最多多走一小段就停，取消也不重啟', (tester) async {
+    for (final cancel in [true, false]) {
+      final list = await open(tester);
+      final path = await _drag(
+        tester,
+        () => list.offset,
+        moves: 24,
+        step: const Offset(0, -4),
+        still: 250000,
+        cancel: cancel,
+      );
+      expect(path.last - 2096, inInclusiveRange(0.1, 4.51));
+      expect(path[30], closeTo(path.last, .01));
+      expectForward(path);
+    }
+  });
+
+  testWidgets('已經先走時取消觸控，停在取消當下的位置', (tester) async {
+    final list = await open(tester);
+    late double atCancel;
+    final path = await _drag(
+      tester,
+      () => list.offset,
+      moves: 24,
+      step: const Offset(0, -4),
+      still: 18000,
+      cancel: true,
+      beforeRelease: () => atCancel = list.offset,
+    );
+    expect(atCancel, greaterThan(2096));
+    expect(path.last, closeTo(atCancel, .01));
+  });
+
+  testWidgets('先走碰到邊界就停，不把清單拉出範圍', (tester) async {
+    final list = await open(
+      tester,
+      physics: const ReleaseFlingPhysics(parent: BouncingScrollPhysics()),
+    );
+    Future<List<double>> drag({required bool repeat}) => _drag(
+      tester,
+      () => list.offset,
+      moves: 24,
+      step: const Offset(0, 4),
+      from: const Offset(200, 100),
+      still: 100000,
+      repeat: repeat,
+    );
+    // 回彈清單起步會吃掉一小段距離。先量手指實際拖了多遠，再預留一個像素。
+    final start = list.offset;
+    final control = await drag(repeat: true);
+    list.jumpTo(start - control.last + 1);
+    final path = await drag(repeat: false);
+    expect(path, everyElement(greaterThanOrEqualTo(-.001)));
+    expect(path.last, closeTo(0, .001));
+  });
+
+  testWidgets('按住半秒再拖，從原來的位置接手，不回跳也不累積偏移', (tester) async {
+    final list = await open(tester, physics: const ReaderScrollPhysics());
+    final path = await _drag(
+      tester,
+      () => list.offset,
+      moves: 96,
+      step: const Offset(0, -4),
+      pauseAt: 24,
+      pause: 500000,
+      cancel: true,
+    );
+    expectForward(path);
+    expect(path[32] - 2096, inInclusiveRange(.1, 4.51));
+    expect(path[80], closeTo(path[32], .01));
+    expect(path.last, closeTo(2384, .01));
+  });
+
+  testWidgets('漏畫數格或觸控成批晚到，不能把空檔當成手指離開', (tester) async {
+    for (final late in [true, false]) {
+      final list = await open(tester, physics: const ReaderScrollPhysics());
+      final path = await _drag(
+        tester,
+        () => list.offset,
+        moves: 24,
+        step: const Offset(0, -4),
+        still: 100000,
+        cancel: true,
+        skipAt: late ? -1 : 24,
+        batch: late ? _touch * 20 : 0,
+      );
+      expectForward(path);
+      expect(path.last, closeTo(2096, .01));
     }
   });
 
@@ -400,8 +485,7 @@ void main() {
     for (var phase = 0; phase < 8; phase += 2) {
       for (final (label, distances, still, repeat) in [
         ('不再送觸控', slowing, 50000, false),
-        ('已走完才放手', slowing, 23000, false),
-        ('快速拖動後短暫按停', List.filled(24, 8.0), 30000, false),
+        ('緩慢停住後放手', [...slowing, .1, .1, .1], 23000, false),
         ('短暫按停並重送座標', List.filled(24, 8.0), 30000, true),
         ('重複送同一個位置', slowing, 34000, true),
         (
@@ -421,7 +505,12 @@ void main() {
         );
         expectForward(path, reason: label);
         final finger = distances.reduce((a, b) => a + b);
-        expect(path.last, lessThan(finger + .001), reason: '$label，相位 $phase');
+        final limit = repeat || distances.last < 1 ? 0 : 4.5;
+        expect(
+          path.last,
+          lessThan(finger + limit + .001),
+          reason: '$label，相位 $phase',
+        );
         // 畫面走完手指的路之後沒有再動。
         final done = distances.length + still ~/ _touch + 4;
         expect(

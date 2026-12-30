@@ -66,8 +66,16 @@ class _ReleaseVelocityTracker extends VelocityTracker {
 /// 放手後的慣性從手指最後移動的那一刻算起。
 ///
 /// 慣性在畫這一格的當下才開始，時間從零起算：這一格只剩手指最後的一小截，
-/// 看起來像停了一下。把已經過去的時間補回去，放手前已經停下的部分則從慣性扣掉。
+/// 看起來像停了一下。把已經過去的時間補回去，已經開始滑行的沿用同一條曲線。
 mixin ReleaseFling on ScrollPhysics {
+  @override
+  double applyPhysicsToUserOffset(ScrollMetrics position, double offset) {
+    final delta = super.applyPhysicsToUserOffset(position, offset);
+    // 閱讀器的物理可能還包著全 App 的預設物理，只有最外層處理一次。
+    if (position is! ScrollPosition || position.physics != this) return delta;
+    return TouchTrack.dragging?.drag(position, delta) ?? delta;
+  }
+
   @override
   Simulation? createBallisticSimulation(
     ScrollMetrics position,
@@ -84,11 +92,10 @@ mixin ReleaseFling on ScrollPhysics {
       position.context.storageContext,
     );
     if (fling == null) return simulation;
-    // 超出邊界要回彈。範圍內的自由滑行才依放手前的停留縮短。
-    final motion = fling.strength < 1 && !position.outOfRange
-        ? super.createBallisticSimulation(position, velocity * fling.strength)
-        : simulation;
-    if (motion == null || fling.lead == Duration.zero) return motion;
+    if (position.outOfRange) return simulation;
+    if (fling.stop) return super.createBallisticSimulation(position, 0);
+    final motion = fling.curve ?? simulation!;
+    if (fling.lead == Duration.zero) return motion;
     return _StartedSimulation(
       motion,
       fling.lead.inMicroseconds / Duration.microsecondsPerSecond / timeDilation,

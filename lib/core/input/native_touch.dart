@@ -5,11 +5,12 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
+import 'package:night_reader/core/input/touch_glide.dart';
 
 /// 每一格開始時，決定手指現在在哪裡：取開始畫之前 12 毫秒的位置。
 ///
-/// 鬆緊由使用者依手感選定。只在收到的座標之間取，不往前猜，文字只走手指
-/// 真的到過的地方。每次參考最近三筆觸控，手指的微抖與觸控時間的誤差不會
+/// 鬆緊由使用者依手感選定。觸控只在收到的座標之間取。連續移動時突然缺少回報，
+/// 由已在捲動的清單短暫接手。每次參考最近三筆觸控，手指的微抖與時間的誤差不會
 /// 直接變成文字的抖動。Flutter 內建的重採樣固定往回取 38 毫秒，起步、反向與停下
 /// 都晚一大段。這裡收到的是系統一有就送來的觸控，在畫這一格之前才取。
 ///
@@ -21,8 +22,21 @@ mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
 
   /// 上一格的時刻。剛開始畫、或從背景回來的第一格沒有。
   Duration? _lastFrame;
+  int? _lastTouchFrame;
 
   TouchRelease? _release;
+  TouchGlide? _dragging;
+
+  // 只把實際收到移動的清單和這根手指配對。
+  void _sendMove(TouchTrack track, PointerMoveEvent event) {
+    final outer = _dragging;
+    _dragging = track.glide;
+    try {
+      super.handlePointerEvent(event);
+    } finally {
+      _dragging = outer;
+    }
+  }
 
   /// 把一格開始畫的時刻換成觸控用的時鐘，單位是微秒。
   @protected
@@ -43,19 +57,19 @@ mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
         }
         _tracks[event.pointer] = TouchTrack(event);
       case PointerMoveEvent() when track != null:
-        track.add(event);
+        track.add(event, previousFrame: _lastTouchFrame);
         if (framesEnabled && track.hasLater) {
           scheduleFrame();
         } else if (track.finish() case final move?) {
           // 手指停著，或畫面沒在更新（例如 App 在背景），不必等下一格。
-          super.handlePointerEvent(move);
+          _sendMove(track, move);
         }
         return;
       case PointerUpEvent() || PointerCancelEvent() when track != null:
         track.rest.add(event);
         if (framesEnabled &&
             track.reach > _slop &&
-            (track.hasLater || track._coast > 0)) {
+            (track.hasLater || track.canFling)) {
           scheduleFrame();
         } else {
           _end(track);
@@ -80,7 +94,7 @@ mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
   /// 走到最後的位置，送出放開與之後的事件。[lead] 見 [TouchRelease.takeFling]。
   void _end(TouchTrack track, {Duration lead = Duration.zero}) {
     _tracks.remove(track.pointer);
-    if (track.finish() case final move?) super.handlePointerEvent(move);
+    if (track.finish() case final move?) _sendMove(track, move);
     for (final event in track.rest) {
       if (event is! PointerUpEvent && event is! PointerCancelEvent) {
         super.handlePointerEvent(event);
@@ -89,7 +103,7 @@ mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
       // 處理的途中可能又送出別根手指的放開，做完還原成外面那一次。
       final outer = _release;
       _release = event is PointerCancelEvent
-          ? TouchRelease._(event.pointer, Duration.zero, const [], 0)
+          ? TouchRelease._(event.pointer, Duration.zero, const [])
           : track.release(lead);
       try {
         super.handlePointerEvent(event);
@@ -101,7 +115,13 @@ mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
 
   @override
   void handleAppLifecycleStateChanged(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) _lastFrame = null;
+    if (state != AppLifecycleState.resumed) {
+      _lastFrame = null;
+      _lastTouchFrame = null;
+      for (final track in _tracks.values) {
+        track.glide.stop();
+      }
+    }
     super.handleAppLifecycleStateChanged(state);
   }
 
@@ -113,14 +133,27 @@ mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
       final start = touchTime(
         rawTimeStamp.inMicroseconds - 1000000 ~/ (rate > 0 ? rate : 60),
       );
+      _lastTouchFrame = start;
       var waiting = false;
       for (final track in _tracks.values.toList(growable: false)) {
         final event = track.sample(start);
-        if (event != null) super.handlePointerEvent(event);
+        if (event != null) _sendMove(track, event);
         if (track.hasLater) {
           waiting = true;
         } else if (track.ended) {
           _end(track, lead: _leadOf(track, start, rawTimeStamp));
+        } else if (track.glide.active) {
+          final last = _lastFrame;
+          // 已收到的觸控先走完。剛回前景、事件被鎖住、漏畫一格時不往前猜。
+          if (locked ||
+              _tracks.length != 1 ||
+              last == null ||
+              (rawTimeStamp - last).inMicroseconds >
+                  1500000 / (rate > 0 ? rate : 60)) {
+            track.glide.stop();
+          } else if (track.advance(start)) {
+            waiting = true;
+          }
         }
       }
       if (waiting) {
@@ -131,18 +164,25 @@ mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
     super.handleBeginFrame(rawTimeStamp);
   }
 
-  /// 不超過這一格與上一格的間隔，時鐘對不起來時也不會跳一大步。
+  /// 已開始滑行要從原本的起點算時間。未開始時最多補一格。
   Duration _leadOf(TouchTrack track, int start, Duration frame) {
     final last = _lastFrame;
     if (last == null || frame <= last) return Duration.zero;
     final lead = Duration(microseconds: track.sinceMove(start));
+    if (track.glide.started) return lead;
     return lead < frame - last ? lead : frame - last;
   }
 }
 
 /// 正在處理的一次放開或取消。只在交給 App 的那段期間有，處理完就沒有了。
 final class TouchRelease {
-  TouchRelease._(this.pointer, this._lead, this._touches, this._strength);
+  TouchRelease._(
+    this.pointer,
+    this._lead,
+    this._touches, [
+    this._glide,
+    this._stop = false,
+  ]);
 
   static TouchRelease? get current {
     final binding = GestureBinding.instance;
@@ -154,7 +194,8 @@ final class TouchRelease {
   /// 系統送來的最後幾筆觸控，沒有平滑過。停住才放開，或系統收走了這次觸控
   /// （拉下通知列、返回手勢接手）時是空的：不是讀者甩出去的。
   final List<(int, Offset)> _touches;
-  final double _strength;
+  final TouchGlide? _glide;
+  final bool _stop;
   final Duration _lead;
 
   /// 接手這根手指的清單。同一次放開可能讓別的清單也動起來，只補這一個。
@@ -240,10 +281,12 @@ final class TouchRelease {
   }
 
   /// 只有這次拖動的清單能接手一次。吸附翻頁等手勢照原本的速度判斷。
-  ({Duration lead, double strength})? takeFling(BuildContext context) {
+  ({Duration lead, Simulation? curve, bool stop})? takeFling(
+    BuildContext context,
+  ) {
     if (context != scrollable) return null;
     scrollable = null;
-    return (lead: _lead, strength: _strength);
+    return (lead: _lead, curve: _glide?.curveFor(context), stop: _stop);
   }
 }
 
@@ -273,6 +316,12 @@ final class TouchTrack {
 
   final int pointer;
   final Offset _start;
+  final glide = TouchGlide();
+
+  static TouchGlide? get dragging {
+    final binding = GestureBinding.instance;
+    return binding is NativeTouchBinding ? binding._dragging : null;
+  }
 
   /// 手指離開按下的地方最遠多少。
   double reach = 0;
@@ -298,8 +347,15 @@ final class TouchTrack {
   /// 還沒走到最新的位置，下一格要接著走。
   bool get hasLater => _path.last.$2 != _sent;
 
-  void add(PointerMoveEvent event) {
+  int? _lateAt;
+
+  void add(PointerMoveEvent event, {int? previousFrame}) {
+    glide.received();
     final time = _time(event);
+    // 一批晚到的觸控即使已經全數送進來，也不能拿它的尾端猜放手。
+    if (previousFrame != null && previousFrame - time > _latency) {
+      _lateAt = time;
+    }
     if (event.position != _path.last.$2) _movedAt = time;
     if (time <= _path.last.$1) {
       // 系統只給整毫秒，同一毫秒的兩筆留後面那筆。
@@ -362,38 +418,53 @@ final class TouchTrack {
     );
   }
 
-  /// 放開後清單還剩多少慣性。至少留給畫面走完最後一段的時間，
-  /// 觸控較疏時也容許一個正常的取樣間隔。之後用半段取樣延遲收完，
-  /// 避免文字已經停住又重新出發。不看螢幕幀數或電腦花了多久。
-  late final double _coast = _remainingFling();
+  bool get canFling {
+    // 只有一兩筆移動，無法判斷是否連續，仍保留正常 60 Hz 短甩。
+    final limit = _recent.length < 5 || _recent.last.$1 != _movedAt
+        ? 17000
+        : _sampleBreak;
+    return rest.first is PointerUpEvent &&
+        _time(rest.first) - _movedAt <= limit &&
+        !glide.reachedLimit(sinceMove(_time(rest.first)));
+  }
 
-  double _remainingFling() {
-    if (rest.first is! PointerUpEvent) return 0;
-    final gap = _time(rest.first) - _movedAt;
-    if (gap <= _latency) return 1;
-    // 最近五個間隔的中位數，單筆空缺不會被當成取樣變慢。
-    final intervals = [
-      for (var i = math.max(1, _recent.length - 5); i < _recent.length; i++)
-        _recent[i].$1 - _recent[i - 1].$1,
-    ]..sort();
-    final interval = switch (intervals) {
-      [] => 0,
-      // 短甩只有按下到移動這一段，也要保留一個 60 Hz 的間隔。
-      // 再長可能包含起步前的等待，不能把它全當成正常取樣時間。
-      [final only] => math.min(only, 17000),
-      _ => intervals[(intervals.length - 1) ~/ 2],
-    };
-    final quiet = gap - math.max(_latency, interval);
-    if (quiet <= 0) return 1;
-    if (quiet >= _latency ~/ 2) return 0;
-    final t = quiet / (_latency / 2);
-    return 1 - t * t * (3 - 2 * t);
+  /// 手指仍在連續移動，但下一筆觸控沒有出現。用原始觸控估速，
+  /// 不把先走的路算成手指的新座標。
+  bool advance(int frame) {
+    if (_recent.length < 5 ||
+        _recent.last.$1 != _movedAt ||
+        sinceMove(frame) > _sampleBreak) {
+      return false;
+    }
+    final end = _recent.length - 1;
+    if (_lateAt != null && _lateAt! >= _recent[end - 3].$1) return false;
+    final direction = (_recent.last.$2.dy - _recent[end - 1].$2.dy).sign;
+    final intervals = <int>[];
+    for (var i = end; i > end - 3; i--) {
+      final gap = _recent[i].$1 - _recent[i - 1].$1;
+      final dy = _recent[i].$2.dy - _recent[i - 1].$2.dy;
+      if (gap <= 0 ||
+          gap > _sampleBreak ||
+          dy * direction * 1000000 < 40 * gap) {
+        return false;
+      }
+      intervals.add(gap);
+    }
+    intervals.sort();
+    if (frame - _movedAt < intervals[1] * 1.5) return true;
+    return glide.advance(sinceMove(frame), () {
+      final velocity = TouchRelease._(pointer, Duration.zero, _recent)
+          .estimate(VelocityTracker.withKind(PointerDeviceKind.touch))
+          .pixelsPerSecond;
+      return velocity.dy.sign == direction ? velocity : Offset.zero;
+    });
   }
 
   TouchRelease release(Duration lead) {
-    final stopped = _time(rest.first) - _recent.last.$1 > _sampleBreak;
-    if (stopped) return TouchRelease._(pointer, Duration.zero, const [], 0);
-    return TouchRelease._(pointer, lead, _recent, _coast);
+    if (_time(rest.first) - _recent.last.$1 > _sampleBreak) {
+      return TouchRelease._(pointer, Duration.zero, const []);
+    }
+    return TouchRelease._(pointer, lead, _recent, glide, !canFling);
   }
 
   /// 扣掉顯示取樣的時間，最後的移動已經走完多久。
