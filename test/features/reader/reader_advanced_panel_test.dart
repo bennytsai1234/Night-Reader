@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/book_detail/book_detail_page.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/lists/later_row.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
 import '../../support/app_harness.dart';
@@ -76,29 +77,52 @@ void main() {
     await tearDownApp(tester);
   });
 
-  testWidgets('打開第一格就有換源，不先畫骨架，露出來的列都在，滑入途中高度不變', (tester) async {
-    await openMenu(tester);
-    await tester.tap(find.text('進階'));
-    await tester.pump();
-    Finder inSheet(Finder matching) =>
-        find.descendant(of: sheet, matching: matching);
-    expect(inSheet(find.text('換源')), findsOneWidget);
-    final first = tester.getSize(sheet);
-    final screen =
-        tester.view.physicalSize.height / tester.view.devicePixelRatio;
-    // 第一格整個面板還在畫面下緣之外，最後一列隨後才建；離露出來還有半個面板
-    // 高時就要在。
-    expect(tester.getRect(sheet).top, greaterThanOrEqualTo(screen));
-    for (var i = 0; i < 40; i++) {
-      if (tester.getRect(sheet).top < screen - first.height / 2) {
-        expect(inSheet(find.text('全域系統設定')), findsOneWidget);
+  for (final gap in [8, 16, 33, 50, 80]) {
+    testWidgets('打開進階：不先畫骨架，滑入途中高度不變，每 $gap 毫秒畫一格時露出來的列都有內容', (tester) async {
+      await openMenu(tester);
+      await tester.tap(find.text('進階'));
+      await tester.pump();
+      Finder inSheet(Finder matching) =>
+          find.descendant(of: sheet, matching: matching);
+      final first = tester.getSize(sheet);
+      final screen =
+          tester.view.physicalSize.height / tester.view.devicePixelRatio;
+      // 第一格整個面板還在畫面下緣之外，列隨後才建。
+      expect(tester.getRect(sheet).top, greaterThanOrEqualTo(screen));
+      final rows = inSheet(find.byType(LaterRow, skipOffstage: false));
+      final count = rows.evaluate().length;
+      expect(count, greaterThan(6), reason: '面板裡的列都要驗到');
+      var shown = 0;
+      for (var t = 0; t < 640; t += gap) {
+        shown = 0;
+        for (final row in rows.evaluate()) {
+          final box = row.renderObject! as RenderBox;
+          if (box.localToGlobal(Offset.zero).dy >= screen) continue;
+          shown++;
+          Widget? content;
+          row.visitChildren((child) => content = child.widget);
+          expect(
+            content,
+            isNot(isA<SizedBox>()),
+            reason: '$t 毫秒時第 $shown 列露出來了，還只佔著高度',
+          );
+        }
+        // 跟得上時，離露出來還有半個面板高最後一列就在；一格隔得久時一次滑出
+        // 一大段，改看上面那條：露出來就在。
+        if (gap <= 16 &&
+            tester.getRect(sheet).top < screen - first.height / 2) {
+          expect(inSheet(find.text('全域系統設定')), findsOneWidget);
+        }
+        expect(inSheet(find.byType(SkeletonShapes)), findsNothing);
+        expect(tester.getSize(sheet), first, reason: '$t 毫秒');
+        await tester.pump(Duration(milliseconds: gap));
       }
-      expect(inSheet(find.byType(SkeletonShapes)), findsNothing);
-      expect(tester.getSize(sheet), first, reason: '第 $i 格');
-      await tester.pump(const Duration(milliseconds: 16));
-    }
-    await tearDownApp(tester);
-  });
+      expect(shown, count, reason: '最後每一列都露出來驗過');
+      expect(inSheet(find.text('換源')), findsOneWidget);
+      expect(inSheet(find.text('全域系統設定')), findsOneWidget);
+      await tearDownApp(tester);
+    });
+  }
 
   testWidgets('關閉鈕、返回、點遮罩、往下拉都關得掉，選單跟著回來', (tester) async {
     await openMenu(tester);

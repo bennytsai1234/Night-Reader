@@ -131,7 +131,7 @@ void main() {
     return applied;
   }
 
-  testWidgets('打開的第一格還看不到，只建一部分的分組；滑入途中讀到書源，分組列不重建', (tester) async {
+  testWidgets('打開的第一格還看不到，一列都不建；滑入途中讀到書源，分組列不重建', (tester) async {
     final dao = _HeldSourceDao();
     getIt.registerSingleton<BookSourceDao>(dao);
     addTearDown(() => getIt.unregister<BookSourceDao>());
@@ -149,9 +149,9 @@ void main() {
     final rows = find.byType(GroupedRow, skipOffstage: false);
     await tester.tap(find.text('開'));
     await tester.pump();
-    final hidden = rows.evaluate().length;
+    expect(rows, findsNothing);
     // 看得到之後一格補三列，不把一整頁的列擠在同一格。
-    var built = hidden;
+    var built = 0;
     for (var i = 0; i < 8; i++) {
       await tester.pump(const Duration(milliseconds: 8));
       final now = rows.evaluate().length;
@@ -159,7 +159,7 @@ void main() {
       built = now;
     }
     final before = [for (final row in rows.evaluate()) row.widget];
-    expect(before.length, greaterThan(hidden + 6));
+    expect(before.length, greaterThan(10));
 
     dao.load.complete([]);
     await tester.pump(const Duration(milliseconds: 8));

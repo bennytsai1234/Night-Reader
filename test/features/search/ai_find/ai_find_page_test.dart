@@ -1223,10 +1223,19 @@ void main() {
     await tester.pump();
     expect(find.text('暫停'), findsOneWidget);
     expect(find.text('結束'), findsOneWidget);
+    GroupedRow rowOf(String text) => tester.widget(
+      find.ancestor(of: find.text(text), matching: find.byType(GroupedRow)),
+    );
+    final unchanged = {
+      for (final text in ['穿越', 'AI 用量']) text: rowOf(text),
+    };
 
     await tester.tap(find.text('暫停'));
     await settle(tester, () => run.isPaused);
     await tester.pump();
+    unchanged.forEach(
+      (text, row) => expect(rowOf(text), same(row), reason: '「$text」沒變，不重建'),
+    );
 
     expect(work.isBusy, isFalse, reason: '暫停空出背景工作的位置、收掉通知');
     expect(find.text('已暫停'), findsOneWidget);

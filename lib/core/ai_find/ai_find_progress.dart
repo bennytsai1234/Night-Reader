@@ -36,13 +36,14 @@ class AiFindProgress {
 
 /// 把一次找書每一輪開頭的樣子編成 [AiFindProgress]。
 ///
-/// 對話一輪比一輪長，前面的幾句卻不會再變：遮過、編好的文字留著，下一次只處理
-/// 新的那幾句。登入值的清單變了就整份重來。編出來的和整份一次遮、一次編的
-/// 一字不差。
+/// 對話一輪比一輪長，前面的幾句卻不會再變，查過的書也多半和上一輪一樣：遮過、
+/// 編好的文字留著，下一次只處理新的那幾句與變過的書。登入值的清單變了就整份
+/// 重來。編出來的和整份一次遮、一次編的一字不差。
 class AiFindProgressEncoder {
   AiFindPrivacy _privacy = AiFindPrivacy(const {});
   Map<AiMessage, _EncodedMessage> _messages = Map.identity();
   Map<String, String> _results = {};
+  Map<Object?, _EncodedBook> _books = Map.identity();
   ({Map<String, Object?> source, Map<String, Object?> data, _Encoded text})?
   _agent;
 
@@ -54,20 +55,10 @@ class AiFindProgressEncoder {
     required Map<String, Object?> agent,
     required Set<String> secrets,
   }) {
-    if (!_privacy.hides(secrets)) {
-      _privacy = AiFindPrivacy({...secrets});
-      _messages = Map.identity();
-      _results = {};
-      _agent = null;
-    }
+    _hide(secrets);
     var tools = _agent;
     if (tools == null || !identical(tools.source, agent)) {
-      final masked = _privacy.agent(agent);
-      _agent = tools = (
-        source: agent,
-        data: masked,
-        text: _Encoded([jsonEncode(masked)]),
-      );
+      _agent = tools = _encodeAgent(agent);
     }
     final data = _privacy.head(head);
     final messages = _encodeMessages(loop.messages);
@@ -88,14 +79,9 @@ class AiFindProgressEncoder {
       ...data,
       'loop': {
         ...maskedLoop.toJson(),
-        'messages': _Encoded([
-          '[',
-          for (final (i, message) in messages.indexed) ...[
-            if (i > 0) ',',
-            message.text,
-          ],
-          ']',
-        ]),
+        'messages': _Encoded(
+          _joined([for (final message in messages) message.text]),
+        ),
         'lastResult': _encodeResults(lastResult),
       },
       'agent': tools.text,
@@ -138,6 +124,64 @@ class AiFindProgressEncoder {
     return result;
   }
 
+  /// 書照給的那一份認：同一份就是沒變。
+  ({Map<String, Object?> source, Map<String, Object?> data, _Encoded text})
+  _encodeAgent(Map<String, Object?> agent) {
+    final data = _privacy.agent(agent);
+    final kept = Map<Object?, _EncodedBook>.identity();
+    final books = <_EncodedBook>[];
+    if (data['books'] case final List<Object?> list) {
+      for (final item in list.whereType<Map<String, Object?>>()) {
+        final encoded = _books[item] ?? _encodeBook(item);
+        // 接著做時讀回來的是遮過的這一份。
+        kept[item] = kept[encoded.masked] = encoded;
+        books.add(encoded);
+      }
+    }
+    _books = kept;
+    final parts = <String>[];
+    _write(parts, {
+      ...data,
+      if (data.containsKey('books'))
+        'books': _Encoded(_joined([for (final book in books) book.text])),
+    });
+    return (
+      source: agent,
+      data: {
+        ...data,
+        if (data.containsKey('books'))
+          'books': [for (final book in books) book.masked],
+      },
+      text: _Encoded(parts),
+    );
+  }
+
+  static List<String> _joined(List<String> items) => [
+    '[',
+    for (final (i, item) in items.indexed) ...[if (i > 0) ',', item],
+    ']',
+  ];
+
+  /// 先編好 [item] 這一本，之後 [encode] 直接用。
+  void prepare(Map<String, Object?> item, Set<String> secrets) {
+    _hide(secrets);
+    _books[item] ??= _encodeBook(item);
+  }
+
+  void _hide(Set<String> secrets) {
+    if (_privacy.hides(secrets)) return;
+    _privacy = AiFindPrivacy({...secrets});
+    _messages = Map.identity();
+    _results = {};
+    _books = Map.identity();
+    _agent = null;
+  }
+
+  _EncodedBook _encodeBook(Map<String, Object?> item) {
+    final masked = _privacy.candidate(item);
+    return (masked: masked, text: jsonEncode(masked));
+  }
+
   Map<String, Object?> _encodeResults(Map<String, String> results) {
     final kept = <String, String>{};
     final encoded = <String, Object?>{
@@ -167,6 +211,7 @@ class AiFindProgressEncoder {
   }
 }
 
+typedef _EncodedBook = ({Map<String, Object?> masked, String text});
 typedef _EncodedMessage = ({bool dropThinking, AiMessage masked, String text});
 
 /// 已經編好的一段 JSON，照原樣接進去。

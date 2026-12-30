@@ -62,8 +62,6 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet> {
     // 面板在另一條路由上，拿不到頁面的 provider，自己聽它的通知。
     scrollableContent: PacedRows(
       unseen: AppBottomSheet.isOpening,
-      // 上面兩組輸入框一定先建，書源列少建一點。
-      first: 1,
       builder: (context, pace) => LayoutBuilder(
         builder: (context, constraints) => ListenableBuilder(
           listenable: _provider,

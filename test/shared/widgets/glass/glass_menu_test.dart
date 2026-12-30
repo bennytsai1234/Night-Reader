@@ -42,13 +42,15 @@ void main() {
     expect(await labelLeft(on: false), await labelLeft(on: true));
   });
 
-  // 60Hz 與每格都慢一倍的手機。
+  // 60Hz、每格都慢一倍的手機，與忙到一格隔 50、120 毫秒時。
   for (final (scale, frame, count) in const [
     (1.0, Duration(microseconds: 16667), 10),
     (1.3, Duration(microseconds: 16667), 10),
     (2.0, Duration(microseconds: 16667), 10),
     (1.0, Duration(microseconds: 33333), 10),
     (1.0, Duration(microseconds: 33333), 30),
+    (1.0, Duration(milliseconds: 50), 60),
+    (1.0, Duration(milliseconds: 120), 60),
   ]) {
     testWidgets('選單打開：第一格只建前三項，其餘兩格內補完，露出來的都建好了；'
         '選單的大小從頭到尾不變（$count 項、字級 $scale、一格 '
@@ -211,6 +213,32 @@ void main() {
     await tester.scrollUntilVisible(find.text('模型119'), 300);
     await tester.pump();
     expect(find.text('模型119').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('項目多到一定要捲的選單，打開那一格不建那一側放不下的項目', (tester) async {
+    await pumpOpener(
+      tester,
+      (context) => showGlassMenu<int>(
+        context: context,
+        anchor: const Rect.fromLTWH(20, 250, 40, 40),
+        entries: [
+          for (var i = 0; i < 120; i++) GlassMenuItem(value: i, label: '模型$i'),
+        ],
+      ),
+      label: '開',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
+    );
+    await tester.tap(find.text('開'));
+    var built = 0;
+    final previous = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget is LaterRow) built++;
+    };
+    await tester.pump();
+    debugOnRebuildDirtyWidget = previous;
+    final rows = find.byType(LaterRow, skipOffstage: false).evaluate().length;
+    expect(rows, greaterThan(3));
+    expect(built, rows, reason: '建了又丟掉的項目');
   });
 
   testWidgets('a toggle reads as a checkbox and a plain action as a button', (
