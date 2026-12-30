@@ -165,8 +165,11 @@ class BackstageWebView {
     unawaited(WebViewNative.refreshUserAgent());
     await controller.setBackgroundColor(const Color(0x00000000));
 
-    if (headerMap != null && headerMap!.containsKey('User-Agent')) {
-      await controller.setUserAgent(headerMap!['User-Agent']);
+    // 標頭名稱不分大小寫，同不開網頁的請求：書源寫了標識，兩邊送的才一樣。
+    for (final MapEntry(:key, :value) in (headerMap ?? const {}).entries) {
+      if (key.toLowerCase() == 'user-agent') {
+        await controller.setUserAgent(value);
+      }
     }
 
     await blockLocalFiles(controller);
