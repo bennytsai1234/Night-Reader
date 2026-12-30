@@ -66,7 +66,9 @@ class StillWork {
     if (!_active) {
       _active = true;
       GestureBinding.instance.pointerRouter.addGlobalRoute(_onPointer);
-    } else if (_running || !settled) {
+    } else if (_running || !settled || _watching) {
+      // 下一次輪到已經排好（[_watching]），照順序等它：這一格剛做完的事可能登記了
+      // 只叫一次的回呼，搶著看會當成有動畫在播，又要重等一段靜止。
       return;
     }
     switch (SchedulerBinding.instance.schedulerPhase) {

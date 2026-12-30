@@ -13,7 +13,6 @@ import 'package:night_reader/core/ai_find/ai_find_progress.dart';
 import 'package:night_reader/core/ai_find/ai_find_session.dart';
 import 'package:night_reader/core/ai_repair/agent_loop.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
-import 'package:night_reader/core/ai_repair/ai_repair_log.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_secrets.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_step.dart';
 import 'package:night_reader/core/models/search/ai_find_record.dart';
@@ -22,6 +21,7 @@ import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/core/chinese/chinese_utils.dart';
 
+import '../../support/ai_logs.dart';
 import '../../support/fake_claude.dart';
 
 SearchBook _book(String name, {String author = '作者', int type = 0}) =>
@@ -379,19 +379,10 @@ void Function(AiFindProgress) _eachRound(List<String> saved) {
 }
 
 void main() {
-  late Directory logs;
-  final sessions = <AiFindSession>[];
+  late AiLogs logs;
   setUp(() => AiAgentKnobs.debugResendDelay = Duration.zero);
   tearDown(() => AiAgentKnobs.debugResendDelay = null);
-  setUp(() => logs = Directory.systemTemp.createTempSync('ai-find-log'));
-  tearDown(() async {
-    // 紀錄一面做一面寫：等寫完再刪資料夾。
-    for (final find in sessions) {
-      await find.log.file();
-    }
-    sessions.clear();
-    logs.deleteSync(recursive: true);
-  });
+  setUp(() => logs = useAiLogs());
 
   AiFindSession session(
     _Library library,
@@ -408,9 +399,8 @@ void main() {
       avoid: avoid,
       library: library,
       ask: ask ?? ai.call,
-      log: AiRepairLog.find(description: '爽文、穿越', directory: () async => logs),
+      log: logs.find('爽文、穿越'),
     );
-    sessions.add(find);
     return find;
   }
 
@@ -1424,7 +1414,6 @@ void main() {
       ask: nextAi.call,
       log: find.log,
     );
-    sessions.add(next);
     await next.start();
     expect(nextAi.toolResults(2).single, contains('b1｜'));
     expect(nextAi.toolResults(2).single, contains(aiRepairRedacted));
@@ -1464,7 +1453,6 @@ void main() {
       ask: _Ai(const []).call,
       log: find.log,
     )..onCheckpoint = again.add;
-    sessions.add(next);
     await next.start();
     for (final (i, book) in books(saved.last).indexed) {
       expect(books(again.last)[i], same(book));
@@ -1637,7 +1625,6 @@ void main() {
       ask: nextAi.call,
       log: find.log,
     );
-    sessions.add(next);
     await next.start();
     expect(nextAi.toolResults(2).single, contains('b3｜'));
   });
@@ -1927,12 +1914,8 @@ void main() {
               ('submit', {'books': [], 'summary': '交'}),
             ]),
           ]).call,
-          log: AiRepairLog.find(
-            description: '爽文、穿越',
-            directory: () async => logs,
-          ),
+          log: logs.find('爽文、穿越'),
         );
-        sessions.add(resumed);
         await resumed.start();
         expect(resumed.readChars, afterSearch);
         expect(resumed.outcome, AiFindOutcome.found);
@@ -1964,12 +1947,8 @@ void main() {
         AiFindProgress.parse(jsonEncode({...json, 'agent': agent})),
         library: (_) => _Library({}),
         ask: next.call,
-        log: AiRepairLog.find(
-          description: '爽文、穿越',
-          directory: () async => logs,
-        ),
+        log: logs.find('爽文、穿越'),
       );
-      sessions.add(resumed);
       await resumed.start();
 
       expect(resumed.outcome, AiFindOutcome.found);
@@ -2055,12 +2034,8 @@ void main() {
             AiFindProgress.parse(progress),
             library: (_) => library(),
             ask: next.call,
-            log: AiRepairLog.find(
-              description: '爽文、穿越',
-              directory: () async => logs,
-            ),
+            log: logs.find('爽文、穿越'),
           );
-          sessions.add(resumed);
           final again = <String>[];
           resumed.onCheckpoint = ((progress) => again.add(progress.text));
           expect(resumed.rounds, hasLength(k));
@@ -2127,9 +2102,8 @@ void main() {
         AiFindProgress.parse(saved.last),
         library: (_) => covered(),
         ask: _Ai(replies().sublist(1)).call,
-        log: AiRepairLog.find(description: '穿越', directory: () async => logs),
+        log: logs.find('穿越'),
       );
-      sessions.add(resumed);
       await resumed.start();
       expect(resumed.picks.single.book.cover, cover);
 
@@ -2143,9 +2117,8 @@ void main() {
         AiFindProgress.parse(jsonEncode(old)),
         library: (_) => covered(),
         ask: _Ai(replies().sublist(1)).call,
-        log: AiRepairLog.find(description: '穿越', directory: () async => logs),
+        log: logs.find('穿越'),
       );
-      sessions.add(legacy);
       await legacy.start();
       expect(legacy.picks.single.book.cover, isNull);
       expect(legacy.picks.single.book.toBook().coverUrl, isNull);
@@ -2167,9 +2140,8 @@ void main() {
           effort: '',
         ),
         ask: ai.call,
-        log: AiRepairLog.find(description: '穿越', directory: () async => logs),
+        log: logs.find('穿越'),
       )..onCheckpoint = ((progress) => saved.add(progress.text));
-      sessions.add(find);
       await find.start();
       final followUp = find.followUpProgress('只留第二本').text;
       for (final text in [
@@ -2209,9 +2181,8 @@ void main() {
               usage: (prompt: 70, cached: 60, completion: 2, reasoning: 1),
             );
           },
-          log: AiRepairLog.find(description: '穿越', directory: () async => logs),
+          log: logs.find('穿越'),
         )..onCheckpoint = ((progress) => saved.add(progress.text));
-        sessions.add(find);
         await find.start();
         expect(find.isPaused, isTrue);
         expect(find.record, isNull);
@@ -2224,7 +2195,6 @@ void main() {
           ask: ai.call,
           log: find.log,
         );
-        sessions.add(next);
         expect(next.interrupted, isTrue);
         expect(next.conversationId, find.conversationId);
         expect(next.id, find.id);
@@ -2298,7 +2268,6 @@ void main() {
         ask: ask(service.client()),
         log: find.log,
       );
-      sessions.add(next);
       expect(next.nextRound, 2);
       expect(next.tokens, find.tokens);
       expect(next.conversationId, find.conversationId);
@@ -2345,7 +2314,6 @@ void main() {
           },
           log: find.log,
         )..onCheckpoint = ((progress) => saved.add(progress.text));
-        sessions.add(next);
         await next.start();
         expect(retried, 1);
         expect(next.interrupted, isFalse);
@@ -2386,7 +2354,6 @@ void main() {
         },
         log: find.log,
       )..onCheckpoint = ((progress) => saved.add(progress.text));
-      sessions.add(next);
       expect(next.conversationId, find.conversationId);
       expect(next.id, find.id);
       expect(next.tokens, 1100 + 3 * 72);
@@ -2470,7 +2437,6 @@ void main() {
             ask: _Ai([script().last]).call,
             log: find.log,
           );
-          sessions.add(next);
           expect(next.tokens, 1172);
           expect(next.rounds, hasLength(1));
           await next.start();
@@ -2499,7 +2465,6 @@ void main() {
               ]),
         log: find.log,
       )..onCheckpoint = ((progress) => saved.add(progress.text));
-      sessions.add(next);
       await next.start();
       expect(next.isPaused, isFalse);
       expect(next.outcome, AiFindOutcome.found);
@@ -2553,9 +2518,8 @@ void main() {
         AiFindProgress.parse(progress),
         library: (_) => library(),
         ask: after.call,
-        log: AiRepairLog.find(description: '補充', directory: () async => logs),
+        log: logs.find('補充'),
       );
-      sessions.add(next);
       expect(next.conversationId, find.conversationId);
       expect(next.id, isNot(find.id));
       expect(next.description, endsWith('補充：只留第二本'));
@@ -2649,7 +2613,6 @@ void main() {
         ask: ai.call,
         log: find.log,
       );
-      sessions.add(next);
       await next.start();
       expect(sent(ai.seen.single), contains('夜行'));
       expect(sent(ai.seen.single), isNot(contains(secret)));
@@ -2681,9 +2644,8 @@ void main() {
           ],
           usage: null,
         ),
-        log: AiRepairLog.find(description: '原本', directory: () async => logs),
+        log: logs.find('原本'),
       );
-      sessions.add(original);
       await original.start();
       final data = original.followUpProgress('再找').text;
       expect(data, isNot(contains(service.baseUrl)));
@@ -2703,9 +2665,8 @@ void main() {
           service: (baseUrl: url, model: model, effort: '', apiKey: ''),
           serviceLabel: 'ai.example · $model',
           ask: ai.call,
-          log: AiRepairLog.find(description: '接續', directory: () async => logs),
+          log: logs.find('接續'),
         );
-        sessions.add(next);
         expect(next.serviceChanged, changed);
         expect(next.conversationId == original.conversationId, !changed);
         await next.start();
@@ -2773,12 +2734,8 @@ void main() {
           library: (_) => library(),
           ask: next.call,
           serviceLabel: label,
-          log: AiRepairLog.find(
-            description: '爽文、穿越',
-            directory: () async => logs,
-          ),
+          log: logs.find('爽文、穿越'),
         );
-        sessions.add(resumed);
         await resumed.start();
         return next.seen.first.firstWhere((m) => m.role == 'assistant');
       }
@@ -2849,7 +2806,6 @@ void main() {
         ),
         log: find.log,
       )..onCheckpoint = ((progress) => saved = progress.text);
-      sessions.add(next);
       await next.start();
       final again = jsonDecode(saved) as Map;
       expect(again['tokens'], 83);
@@ -2901,12 +2857,8 @@ void main() {
         AiFindProgress.parse(saved[2]),
         library: (_) => library(),
         ask: _Ai(const []).call,
-        log: AiRepairLog.find(
-          description: '爽文、穿越',
-          directory: () async => logs,
-        ),
+        log: logs.find('爽文、穿越'),
       );
-      sessions.add(paused);
       paused.stop();
       expect(paused.outcome, AiFindOutcome.stopped);
       expect(paused.record!.failure, '已結束');

@@ -3,16 +3,20 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_log.dart';
 
+import '../../support/ai_logs.dart';
+
 void main() {
+  late AiLogs logs;
   late Directory directory;
 
-  setUp(() => directory = Directory.systemTemp.createTempSync('ai-repair-log'));
-  tearDown(() => directory.deleteSync(recursive: true));
+  setUp(() => directory = (logs = useAiLogs()).directory);
 
-  AiRepairLog log() => AiRepairLog(
-    sourceName: '范例小说网',
-    sourceUrl: 'https://www.demo-zhizhu.test',
-    directory: () async => directory,
+  AiRepairLog log() => logs.track(
+    AiRepairLog(
+      sourceName: '范例小说网',
+      sourceUrl: 'https://www.demo-zhizhu.test',
+      directory: () async => directory,
+    ),
   );
 
   test('finishing a log prunes the folder again, keeping this one', () async {

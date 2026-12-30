@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
@@ -10,7 +9,6 @@ import 'package:night_reader/core/ai_find/ai_find_prompt.dart';
 import 'package:night_reader/core/ai_find/ai_find_progress.dart';
 import 'package:night_reader/core/ai_find/ai_find_session.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
-import 'package:night_reader/core/ai_repair/ai_repair_log.dart';
 import 'package:night_reader/core/constant/source_type.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/di/injection.dart';
@@ -26,6 +24,7 @@ import 'package:night_reader/features/search/models/search_scope.dart';
 import 'package:night_reader/features/search/search_model.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../support/ai_logs.dart';
 import '../../../support/pending_searches.dart';
 
 const _old = 'https://old.example';
@@ -112,7 +111,7 @@ class _Site extends BookSourceService {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late AppDatabase db;
-  late Directory logs;
+  late AiLogs logs;
   late PendingSearches searches;
   late _Site site;
 
@@ -125,7 +124,7 @@ void main() {
     getIt.registerSingleton<SharedPreferences>(
       await SharedPreferences.getInstance(),
     );
-    logs = Directory.systemTemp.createTempSync('ai-find-access');
+    logs = useAiLogs();
     searches = PendingSearches();
     site = _Site();
   });
@@ -134,7 +133,6 @@ void main() {
     await searches.wait();
     await db.close();
     await getIt.reset();
-    logs.deleteSync(recursive: true);
   });
 
   SearchBook card(
@@ -158,15 +156,6 @@ void main() {
         searchLoader: loader,
         onSearchSettled: searches.track,
       );
-
-  AiRepairLog log() =>
-      AiRepairLog.find(description: '合成測試', directory: () async => logs);
-
-  /// 紀錄寫完才讓測試收掉暫存資料夾。
-  void closeLater(AiFindSession session) => addTearDown(() async {
-    session.dispose();
-    await session.log.file();
-  });
 
   final changes = <String, Future<void> Function(BookSource)?>{
     '沒有變動': null,
@@ -274,7 +263,7 @@ void main() {
           ?books[keyword],
         ],
       ),
-      log: log(),
+      log: logs.find('合成測試'),
       ask: (messages, _) async {
         seen.add(messages.last.content);
         return switch (++asked) {
@@ -284,7 +273,7 @@ void main() {
         };
       },
     );
-    closeLater(session);
+    addTearDown(session.dispose);
     await session.start();
     expect(seen[1], allOf(contains('b1｜夏天'), contains('簡介：短')));
     expect(seen[2], allOf(contains('b2｜冬天'), isNot(contains('b1'))));
@@ -340,12 +329,12 @@ void main() {
         scope: scopeOf(mode).toString(),
         library: library(scopeOf(mode)),
         depth: AiFindDepth.quick,
-        log: log(),
+        log: logs.find('合成測試'),
         ask: (_, _) async => ++asked == 1
             ? _call('shelf')
             : throw const AiServiceException('合成中斷'),
       )..onCheckpoint = ((progress) => saved.add(progress.text));
-      closeLater(first);
+      addTearDown(first.dispose);
       await first.start();
       expect(first.isPaused, isTrue);
       await between?.call();
@@ -354,7 +343,7 @@ void main() {
       final again = AiFindSession.restore(
         AiFindProgress.parse(saved.last),
         library: (scope) => library(SearchScope(scope)),
-        log: log(),
+        log: logs.find('合成測試'),
         ask: (messages, _) async {
           if (round > 0) results.add(messages.last.content);
           return switch (++round) {
@@ -364,7 +353,7 @@ void main() {
           };
         },
       );
-      closeLater(again);
+      addTearDown(again.dispose);
       await again.start();
       expect(again.outcome, isNotNull);
       return results;

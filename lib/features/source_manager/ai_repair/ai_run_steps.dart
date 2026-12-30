@@ -1,4 +1,7 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_step.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
@@ -321,6 +324,7 @@ class AiRunList extends StatefulWidget {
     required this.stage,
     required this.fixed,
     required this.sections,
+    this.paintAhead = true,
   });
 
   /// 第一筆紀錄出現時把底下的卡片往下推，原本的操作仍能按。
@@ -344,6 +348,9 @@ class AiRunList extends StatefulWidget {
   final List<Widget> fixed;
   final List<Widget> sections;
 
+  /// 結果還看不到的那幾格就先把字畫好。那幾格本來就忙的頁面關掉，不再加工作。
+  final bool paintAhead;
+
   @override
   State<AiRunList> createState() => _AiRunListState();
 }
@@ -366,30 +373,99 @@ class _AiRunListState extends State<AiRunList> {
   }
 
   @override
-  Widget build(BuildContext context) => GroupedListView(
-    children: [
-      ...widget.fixed,
-      if (_entered!)
-        _Stage(
-          // 整批修復的結果陸續列出時，底下的操作仍接續同一塊。
-          key: const ValueKey('stage'),
-          sections: widget.sections,
-          child: SwapSwitcher(
-            value: widget.stage,
-            inCurve: AppMotion.stageSwapInCurve,
-            outCurve: AppMotion.stageSwapOutCurve,
-            alignment: Alignment.topCenter,
-            stretch: true,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: widget.sections,
+  Widget build(BuildContext context) {
+    final column = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: widget.sections,
+    );
+    return GroupedListView(
+      children: [
+        ...widget.fixed,
+        if (_entered!)
+          _Stage(
+            // 整批修復的結果陸續列出時，底下的操作仍接續同一塊。
+            key: const ValueKey('stage'),
+            sections: widget.sections,
+            child: SwapSwitcher(
+              value: widget.stage,
+              inCurve: widget.paintAhead
+                  ? const _PaintedAhead(AppMotion.stageSwapInCurve)
+                  : AppMotion.stageSwapInCurve,
+              outCurve: AppMotion.stageSwapOutCurve,
+              alignment: Alignment.topCenter,
+              stretch: true,
+              child: widget.paintAhead
+                  ? _InertUntilSeen(child: column)
+                  : column,
             ),
-          ),
-        )
-      else
-        ...widget.sections,
-    ],
-  );
+          )
+        else
+          ...widget.sections,
+      ],
+    );
+  }
+}
+
+/// 照 [curve] 淡入，還全透明的那幾格改成看不出來的一點點（[unseen]）：全透明的
+/// 內容不會畫，字第一次畫要的時間就全擠在開始看得到的那一格。
+class _PaintedAhead extends Curve {
+  const _PaintedAhead(this.curve);
+
+  /// 到這個不透明度為止都當成還看不到。
+  static const double unseen = 1 / 255;
+
+  final Curve curve;
+
+  @override
+  double transformInternal(double t) => math.max(unseen, curve.transform(t));
+}
+
+/// 淡入到看得見之前（[_PaintedAhead.unseen]），讀屏念不到、也按不到 [child]。
+class _InertUntilSeen extends SingleChildRenderObjectWidget {
+  const _InertUntilSeen({required super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderInertUntilSeen();
+}
+
+class _RenderInertUntilSeen extends RenderProxyBox {
+  Animation<double>? _fade;
+  bool _seen = true;
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    RenderObject? above = parent;
+    while (above != null && above is! RenderAnimatedOpacity) {
+      above = above.parent;
+    }
+    _fade = (above as RenderAnimatedOpacity?)?.opacity?..addListener(_look);
+    _look();
+  }
+
+  @override
+  void detach() {
+    _fade?.removeListener(_look);
+    _fade = null;
+    super.detach();
+  }
+
+  void _look() {
+    final seen = (_fade?.value ?? 1) > _PaintedAhead.unseen;
+    if (seen == _seen) return;
+    _seen = seen;
+    markNeedsSemanticsUpdate();
+  }
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) =>
+      _seen && super.hitTest(result, position: position);
+
+  @override
+  void visitChildrenForSemantics(RenderObjectVisitor visitor) {
+    if (_seen) super.visitChildrenForSemantics(visitor);
+  }
 }
 
 /// 會換場的那幾張卡片收成的一塊。清單換好內容後項目數變了還會再問一次

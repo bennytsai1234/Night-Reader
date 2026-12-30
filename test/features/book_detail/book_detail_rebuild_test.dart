@@ -586,9 +586,13 @@ void main() {
         final page = find.byType(BookDetailPage, skipOffstage: false);
         await tester.tap(find.text('開詳情'));
         await tester.pump();
-        for (var frame = 1; frame < 8; frame++) {
+        // 縮放前 90 毫秒新頁全透明，要走到看得到為止才有檢查到。
+        var checked = 0;
+        for (var frame = 1; checked < 7; frame++) {
+          expect(frame, lessThan(100), reason: '新頁一直沒露出來');
           await tester.pump(Duration(milliseconds: gap));
           if (!_shown(tester, page)) continue;
+          checked++;
           expect(
             find.descendant(of: page, matching: find.byType(GlassNavHeader)),
             findsOneWidget,

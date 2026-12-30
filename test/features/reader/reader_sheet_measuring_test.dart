@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_sheet.dart';
 import 'package:night_reader/features/reader/features/menu/sheet_measuring.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
@@ -65,46 +66,52 @@ void main() {
     });
   }
 
-  // 量字那幾格的骨架換成內容自己的骨架時，深淺接得上：一輪呼吸 1.6 秒，相鄰
-  // 兩格本來就只差一點點。右邊的呼吸比左邊晚，兩邊都看。
-  testWidgets('量字那幾格的骨架也在呼吸，換手時顏色不跳', (tester) async {
-    useSheetClock(const Duration(milliseconds: 2));
+  // 一輪呼吸 1.6 秒，右邊的呼吸比左邊晚，兩邊都看。一格最多量一列，卡得越久、
+  // 量字停得越久：不只看相鄰兩格，每一格都要和從頭沒斷過的一口氣一樣。
+  testWidgets('量字的骨架換成內容的骨架時接著同一口呼吸，量多久顏色都不跳', (tester) async {
+    useSheetClock(const Duration(milliseconds: 4));
     await pumpLongSheet(tester);
     final skeleton = find.descendant(
       of: find.byType(BottomSheet),
       matching: find.byType(SkeletonShapes),
     );
-    for (final gap in kSheetFrameGaps) {
+    final width = tester.view.physicalSize.width / tester.view.devicePixelRatio;
+    for (final gap in const [...kSheetFrameGaps, 120, 300]) {
       await tester.tap(find.text('open'));
       await tester.pump();
-      List<int>? last;
+      List<int>? deepest;
       var measured = 0;
-      for (var elapsed = gap; elapsed <= 250; elapsed += gap) {
+      var after = 0;
+      for (var elapsed = 0; after < 4; elapsed += gap) {
         await tester.pump(Duration(milliseconds: gap));
-        final reason = '每格 $gap 毫秒，$elapsed 毫秒時';
+        final reason = '每格 $gap 毫秒，骨架出現後 $elapsed 毫秒';
         expect(skeleton, findsOneWidget, reason: reason);
-        final measuring = find.byType(SheetMeasuring).evaluate().isNotEmpty;
-        if (measuring) measured++;
-        expect(
-          Skeleton.phaseOf(tester.element(skeleton)),
-          isNotNull,
-          reason: '$reason骨架沒在呼吸',
-        );
+        find.byType(SheetMeasuring).evaluate().isEmpty ? after++ : measured++;
         // 第一列最左的字與最右的箭頭。
         final marks = skeletonLayoutOf(tester, skeleton).marks;
         final row = marks.where((mark) => mark.top < marks.first.bottom);
-        final colors = [
-          for (final mark in [row.first, row.last])
-            skeletonRed(mark.center.dx.floor(), mark.center.dy.floor()),
+        final points = [row.first.center, row.last.center];
+        double depth(Offset point, int elapsed) => Skeleton.breathAt(
+          elapsed / AppMotion.skeletonBreathCycle.inMilliseconds,
+          (point.dx.floor() + 0.5) / width,
+          SkeletonBreath.gentleSweep,
+        );
+        int red(Offset point) =>
+            255 - skeletonRed(point.dx.floor(), point.dy.floor());
+        // 最深時多深，從骨架出現的那一格換算。
+        deepest ??= [
+          for (final point in points) (red(point) / depth(point, 0)).round(),
         ];
-        if (last != null) {
-          for (final (i, color) in colors.indexed) {
-            expect(color, closeTo(last[i], 3), reason: '$reason顏色跳了');
-          }
+        for (final (i, point) in points.indexed) {
+          expect(
+            red(point),
+            closeTo(deepest[i] * depth(point, elapsed), 2),
+            reason: '$reason${i == 0 ? '左' : '右'}邊的顏色跳了',
+          );
         }
-        last = colors;
       }
-      expect(measured, greaterThan(0), reason: '每格 $gap 毫秒時沒有量字的骨架');
+      expect(measured, greaterThan(3), reason: '每格 $gap 毫秒時量字沒有停好幾格');
+      await waitForSheetContent(tester);
       await tester.pumpAndSettle();
       await tester.tapAt(const Offset(200, 5));
       await tester.pumpAndSettle();

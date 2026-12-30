@@ -11,6 +11,8 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 
+import '../../support/result_fade.dart';
+
 const _done = AiRepairStepState.done;
 const _running = AiRepairStepState.running;
 const _waiting = AiRepairStepState.waiting;
@@ -165,6 +167,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('試套規則'), findsNothing);
     expect(shownOf('套用範圍'), 1);
+  });
+
+  testWidgets('做完換成結果：還看不到時就先畫好，淡入的樣子與時長照舊，看得到了才念得到、按得到', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await show(tester, steps: steps([_done, _done, _running]));
+    await tester.pump(const Duration(seconds: 1));
+    await show(tester, steps: const [], finished: true);
+    await expectResultFadesIn(tester, result: '套用範圍', old: '試套規則');
+    semantics.dispose();
   });
 
   testWidgets('做完時上面多出一張卡片，底下照樣淡換', (tester) async {

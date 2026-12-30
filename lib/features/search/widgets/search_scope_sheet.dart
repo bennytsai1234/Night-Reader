@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
@@ -303,7 +304,7 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
     _ScopeMode mode,
     Widget Function(Widget Function(Widget row) paced) builder,
   ) => PacedRows(
-    unseen: (context) => mode != _mode || AppBottomSheet.isOpening(context),
+    unseen: (context) => mode != _mode || isBeforeFirstShown(context),
     first: 3,
     builder: (context, pace) => LayoutBuilder(
       builder: (context, constraints) => builder(

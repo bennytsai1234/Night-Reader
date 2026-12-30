@@ -767,6 +767,49 @@ void main() {
     expect(find.text('清除所有搜尋紀錄？'), findsOneWidget);
   });
 
+  testWidgets('被別頁蓋著時多一筆找書：等那一頁換完結果才更新，往回時馬上是最新的', (tester) async {
+    await tester.runAsync(() async {
+      final finds = GetIt.instance<AiFindDao>();
+      await finds.upsert(pastFind('想看很刺激的'));
+      await finds.getNewestFirst();
+    });
+    final provider = await pushSearch(tester);
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => provider().ready);
+    await tester.pumpAndSettle();
+    final search = provider();
+    Finder row(String text) => find.text(text, skipOffstage: false);
+    Future<void> addWhileCovered(String text, int day) async {
+      unawaited(
+        Navigator.of(tester.element(find.byType(SearchHistoryView)))
+            .push(MaterialPageRoute<void>(builder: (_) => const Scaffold())),
+      );
+      await tester.pumpAndSettle();
+      await tester.runAsync(() async {
+        await GetIt.instance<AiFindDao>().upsert(pastFind(text, day: day));
+        await search.loadPastFinds();
+      });
+      await tester.pump();
+      await tester.pump(AppMotion.fade);
+      expect(row(text), findsNothing, reason: '上面那一頁還在淡入');
+    }
+
+    await addWhileCovered('放著等的', 20);
+    await tester.pump(AppMotion.fade);
+    await tester.pump();
+    expect(row('放著等的'), findsOneWidget, reason: '不等往回也會換上');
+    Navigator.of(tester.element(find.byType(Scaffold).last)).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('放著等的'), findsOneWidget);
+
+    await addWhileCovered('馬上往回的', 21);
+    Navigator.of(tester.element(find.byType(Scaffold).last)).pop();
+    await tester.pump();
+    expect(row('馬上往回的'), findsOneWidget, reason: '露出來的第一格就有');
+    await tester.pumpAndSettle();
+    expect(find.text('馬上往回的'), findsOneWidget);
+  });
+
   testWidgets('頁首跟著搜尋狀態變的只有搜尋框，左右兩顆鈕不重建', (tester) async {
     final provider = await searchPage(tester);
     final rebuilt = <Element>[];

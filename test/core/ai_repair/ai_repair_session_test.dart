@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
@@ -23,6 +22,7 @@ import 'package:night_reader/core/source_check/source_check_isolate.dart';
 import 'package:night_reader/core/source_check/source_checker.dart';
 import 'package:night_reader/core/utils/cache_manager.dart';
 
+import '../../support/ai_logs.dart';
 import '../../support/fake_ai.dart';
 
 const _service = (
@@ -204,15 +204,15 @@ void main() {
     SourceCheckIsolateResult? Function(BookSource source)? check,
     List<String>? checked,
     AiRepairPriorCheck? priorCheck,
-    Directory? logs,
+    AiLogs? logs,
     SourceProbeReport Function(BookSource source)? probe,
     String Function(String url)? fetchStatus,
     List<String> Function(String url)? fetchLines,
   }) {
     var next = 0;
     var timeoutsLeft = checkTimeouts;
-    return AiRepairSession(
-      logDirectory: logs == null ? null : () async => logs,
+    final session = AiRepairSession(
+      logDirectory: logs == null ? null : () async => logs.directory,
       priorCheck: priorCheck,
       source: sources.single,
       service: clipboard ? null : _service,
@@ -265,6 +265,8 @@ void main() {
       copy: (text) async => copied?.add(text),
       backups: backups,
     );
+    logs?.track(session.log);
+    return session;
   }
 
   test('舊校驗只剩登入值前半段，開場與剪貼簿仍保留失效分類和新校驗', () async {
@@ -320,8 +322,7 @@ void main() {
   test('貼回書源帶有新的 Cookie，校驗照用但摘要和完整紀錄都先遮', () async {
     const url = 'https://paste.example';
     const secret = 'fake-pasted-session';
-    final logs = Directory.systemTemp.createTempSync('pasted-source');
-    addTearDown(() => logs.deleteSync(recursive: true));
+    final logs = useAiLogs();
     final s = session(
       [_source(url)],
       replies: const [],
@@ -805,8 +806,7 @@ void main() {
     'the full log holds every message sent to the AI word for word, each '
     'once, and the raw pages; the summary holds each round in short',
     () async {
-      final logs = Directory.systemTemp.createTempSync('ai-repair-log');
-      addTearDown(() => logs.deleteSync(recursive: true));
+      final logs = useAiLogs();
       const raw =
           '<html><head><script>location="https://ads.example"</script>'
           '</head><body><div class="txt">正文</div></body></html>';
@@ -843,8 +843,9 @@ void main() {
         apply: (source, _) async => applied.add(source),
         secrets: (_) async => const {},
         backups: backups,
-        logDirectory: () async => logs,
+        logDirectory: () async => logs.directory,
       );
+      logs.track(s.log);
 
       await s.start();
 
@@ -1103,8 +1104,7 @@ void main() {
     test(
       'in the opening message and the log after the opening fetch',
       () async {
-        final logs = Directory.systemTemp.createTempSync('ai-repair-log');
-        addTearDown(() => logs.deleteSync(recursive: true));
+        final logs = useAiLogs();
         final source = _source('https://login-open.example');
         addTearDown(source.removeLoginHeader);
         final s = session(
@@ -1137,8 +1137,7 @@ void main() {
     );
 
     test('in the log while a tool runs', () async {
-      final logs = Directory.systemTemp.createTempSync('ai-repair-log');
-      addTearDown(() => logs.deleteSync(recursive: true));
+      final logs = useAiLogs();
       final source = _source('https://login-tool.example');
       addTearDown(source.removeLoginHeader);
       final s = session(
@@ -1181,8 +1180,7 @@ void main() {
         service: _EchoCheckService('x' * padding),
         networkCheck: () async => true,
       ).run();
-      final logs = Directory.systemTemp.createTempSync('prior-check');
-      addTearDown(() => logs.deleteSync(recursive: true));
+      final logs = useAiLogs();
       final s = session(
         [original],
         logs: logs,
@@ -1209,8 +1207,7 @@ void main() {
   test('a login header a rule writes and overwrites at once is hidden: '
       'reading it again no longer finds it', () async {
     const gone = 'gone-secret-123';
-    final logs = Directory.systemTemp.createTempSync('ai-repair-log');
-    addTearDown(() => logs.deleteSync(recursive: true));
+    final logs = useAiLogs();
     final source = _source('https://login-gone.example');
     addTearDown(source.removeLoginHeader);
     final s = session(
@@ -1239,8 +1236,7 @@ void main() {
 
   test('an AI going in circles stops as not finished, not as unfixable, with '
       'the stats line for the evaluation table', () async {
-    final logs = Directory.systemTemp.createTempSync('ai-repair-log');
-    addTearDown(() => logs.deleteSync(recursive: true));
+    final logs = useAiLogs();
     final look = jsonEncode({'action': 'fetch', 'url': '/s', 'note': '再看看'});
     final s = session(
       [_source('https://site.example')],
@@ -1621,11 +1617,10 @@ void main() {
       requests: ['  → https://site.example/s?q=x&token=$secret'],
     );
     final copied = <String>[];
-    final logs = Directory.systemTemp.createTempSync('ai-repair-log');
-    addTearDown(() => logs.deleteSync(recursive: true));
+    final logs = useAiLogs();
     for (final clipboard in [false, true]) {
       final s = AiRepairSession(
-        logDirectory: () async => logs,
+        logDirectory: () async => logs.directory,
         source: leaky,
         service: clipboard ? null : _service,
         check: (source, _) async => _checked(source),
@@ -1641,6 +1636,7 @@ void main() {
         secrets: (_) async => {secret},
         backups: backups,
       );
+      logs.track(s.log);
       await s.start();
       expect(s.log.summary, contains('token=«已遮蔽»'));
       expect(s.log.summary, isNot(contains(secret)));
