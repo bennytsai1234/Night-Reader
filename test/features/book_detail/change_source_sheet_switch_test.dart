@@ -27,7 +27,14 @@ import '../../support/opener.dart';
 /// 換源清單一打開就搜尋；這裡不給結果，讀書源一直等著，清單留在搜尋中。
 class _PendingSourceDao extends Fake implements BookSourceDao {
   @override
-  Future<List<BookSource>> getEnabled() => Completer<List<BookSource>>().future;
+  Future<List<BookSource>> getEnabledPart() =>
+      Completer<List<BookSource>>().future;
+
+  @override
+  Future<List<BookSource>> readEnabled({
+    required bool Function(BookSource source) wanted,
+    bool Function()? stopped,
+  }) => Completer<List<BookSource>>().future;
 }
 
 class _FakeSearchBookDao extends Fake implements SearchBookDao {}
