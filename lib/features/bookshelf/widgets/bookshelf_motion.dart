@@ -57,8 +57,9 @@ class BookshelfLayoutMotion {
   /// 開始一輪動畫、換檢視或換排序的那一格，新露出來的書卡分幾格建
   /// （[LaterRow]，ADR 0037 策略一）。一張都不能在動畫途中才冒出來：換檢視、
   /// 換排序時趕在 [AppMotion.stillGap]（60Hz 是六格）內建完，淡化在那之後才
-  /// 開始；這裡的動畫則停在起點，建完才起步（[_start]）。
-  final RowBatch newCards = RowBatch(first: 3, perFrame: 3, withinFrames: 5);
+  /// 開始；這裡的動畫則停在起點，建完才起步（[_start]）。按下去那一格還要排
+  /// 整頁的外框，只建一張。
+  final RowBatch newCards = RowBatch(first: 1, perFrame: 3, withinFrames: 5);
 
   final AnimationController _controller;
   final AnimationController _exit;

@@ -222,7 +222,7 @@ void main() {
       expect(before, whole, reason: '開始淡化時都在了');
       for (final (i, count) in counts.indexed) {
         final added = count - (i == 0 ? 0 : counts[i - 1]);
-        expect(added, lessThanOrEqualTo(3), reason: '第 $i 幀');
+        expect(added, lessThanOrEqualTo(i == 0 ? 1 : 3), reason: '第 $i 幀');
       }
     });
   }
