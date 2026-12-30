@@ -8,9 +8,12 @@ import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart'
 
 /// 說明的字趁頁面靜止先量好，打開面板那一幀不必再排（ADR 0037 策略一）。
 void main() {
-  final items = [for (var i = 0; i < 12; i++) '第$i件事，${'說明常常不只一行，' * 6}'];
+  List<String> help(int count) => [
+    for (var i = 0; i < count; i++) '第$i件事，${'說明常常不只一行，' * 6}',
+  ];
+  final items = help(12);
 
-  Widget app({double scale = 1}) => MaterialApp(
+  Widget app({double scale = 1, List<String>? lines}) => MaterialApp(
     theme: buildAppTheme(AppStyle.paper, Brightness.light),
     // 包在換頁外面：面板和頁面同一個字級。
     builder: (context, child) => MediaQuery(
@@ -25,7 +28,7 @@ void main() {
             children: [
               GroupedHelpRow(
                 title: '會送出什麼',
-                sections: [(heading: '一直都有', items: items)],
+                sections: [(heading: '一直都有', items: lines ?? items)],
               ),
             ],
           ),
@@ -80,6 +83,25 @@ void main() {
       expect(find.text(items.first), findsOneWidget);
     });
   }
+
+  for (final count in [200, 250]) {
+    testWidgets('說明有 $count 段也量得完，量完就不再排下一幀', (tester) async {
+      useScreen(tester, const Size(400, 800));
+      await tester.pumpWidget(app(lines: help(count)));
+      final start = GroupedItemShape.paragraphsLaidOut;
+      await rest(tester, frames: count ~/ 4 + 8);
+      expect(GroupedItemShape.paragraphsLaidOut - start, count);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    });
+  }
+
+  testWidgets('說明多到記不住時，靜止的頁面不會一直排下一幀', (tester) async {
+    useScreen(tester, const Size(400, 800));
+    await tester.pumpWidget(app(lines: help(300)));
+    await rest(tester, frames: 90);
+    expect(tester.binding.hasScheduledFrame, isFalse);
+    expect(await rest(tester), everyElement(0));
+  });
 
   testWidgets('字放大了就照新的字級重量', (tester) async {
     useScreen(tester, const Size(400, 800));

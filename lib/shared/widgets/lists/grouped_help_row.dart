@@ -80,21 +80,35 @@ class _GroupedHelpRowState extends State<GroupedHelpRow> {
         }
       }
     }).complete;
-    if (!done) StillWork.instance.add(_measureAhead);
+    if (!done && _frames++ < _maxFrames) StillWork.instance.add(_measureAhead);
   }
 
   static const int _paragraphsPerFrame = 4;
 
+  /// 排過幾次。說明比記得住的多時，前面量過的會被擠掉，怎麼量都量不完：
+  /// 照列數該量完了就停，不讓靜止的頁面一直排下一幀。
+  int _frames = 0;
+
+  int get _maxFrames {
+    final items = widget.sections.fold(0, (sum, it) => sum + it.items.length);
+    return items ~/ _paragraphsPerFrame + 4;
+  }
+
+  void _start() {
+    _frames = 0;
+    StillWork.instance.add(_measureAhead);
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    StillWork.instance.add(_measureAhead);
+    _start();
   }
 
   @override
   void didUpdateWidget(GroupedHelpRow oldWidget) {
     super.didUpdateWidget(oldWidget);
-    StillWork.instance.add(_measureAhead);
+    _start();
   }
 
   @override
