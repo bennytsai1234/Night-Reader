@@ -567,8 +567,9 @@ class _AudiobookPageState extends State<AudiobookPage> {
     return SkeletonSwitcher(
       loading: chapters.isEmpty || !_entered.value,
       backdrop: AppChrome.of(context).groupedBackground,
-      // 骨架底下一格建一列，都建好才換場，不擠在同一格（ADR 0029）。
+      // 骨架底下一格建幾列，都建好才換場，不擠在同一格（ADR 0029）。
       waitForCovers: CoverWait.brief,
+      slotsPerFrame: _rowsPerFrame,
       skeleton: _buildSkeleton(context, book),
       builder: (context) => _buildList(context, book, chapters),
     );
@@ -677,6 +678,10 @@ class _AudiobookPageState extends State<AudiobookPage> {
       ),
     );
   }
+
+  /// 骨架底下一格建幾列：一列很輕，三列還在一格之內；一次一列的話，骨架要多
+  /// 停兩百多毫秒才換成清單。
+  static const int _rowsPerFrame = 3;
 
   /// 每列一樣高（含上方的分隔線），清單排好前就算得出正在播的那集在哪裡。
   static double _rowExtentOf(BuildContext context) =>
