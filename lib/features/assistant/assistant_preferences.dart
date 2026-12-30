@@ -535,6 +535,7 @@ const assistantUnavailablePreferences = {
   PreferKey.webViewUserAgentSites: '系統瀏覽器資料',
   PreferKey.autoReadSpeed: '舊版自動翻頁速度',
   PreferKey.orphanedBooksSwitched: '換源完成標記',
+  PreferKey.scrollBoost: '捲動加速在這台比較的結果',
   PreferKey.downloadsPausedAll: '下載佇列的執行狀態',
   PreferKey.checkSource: '書源校驗須在原頁選取範圍',
   PreferKey.checkSourceKeyword: '書源校驗的搜尋內容',

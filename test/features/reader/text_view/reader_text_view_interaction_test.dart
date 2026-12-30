@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -12,6 +13,7 @@ import 'package:night_reader/features/reader/features/auto_page/reader_auto_page
 import 'package:night_reader/features/reader/features/tts/reader_tts_highlight.dart';
 import 'package:night_reader/features/reader/text_view/core/progress_snapshot.dart';
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
+import 'package:night_reader/features/reader/text_view/pump/scroll_boost.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 import 'package:night_reader/features/reader/text_view/overlay/loading_veil.dart';
 import 'package:night_reader/features/reader/text_view/overlay/reader_skeleton_page.dart';
@@ -34,6 +36,24 @@ import '../../../support/reader_interaction.dart';
 /// 同一章的選取在章內的範圍。
 extension on ReaderTextSelection {
   ChapterTextRange get range => ChapterTextRange(start.offset, end.offset);
+}
+
+/// 只記下閱讀器什麼時候說正文在動、停了、交來每一幀的耗時。
+class _BoostCalls extends Fake implements ScrollBoost {
+  final List<bool> moves = <bool>[];
+  int rests = 0;
+  int timings = 0;
+
+  @override
+  void moved({required bool flinging, required int frame}) =>
+      moves.add(flinging);
+
+  @override
+  void rest() => rests++;
+
+  @override
+  void recordFrameTimings(List<ui.FrameTiming> timings) =>
+      this.timings += timings.length;
 }
 
 void main() {
@@ -255,6 +275,47 @@ void main() {
         reason: '畫面上還是舊字級排的行，紀錄的版面也是舊的',
       );
     });
+  });
+
+  testWidgets('手指推動正文才要求維持處理器速度，離開閱讀器就放掉', (tester) async {
+    final calls = _BoostCalls();
+    final before = ScrollBoost.instance;
+    ScrollBoost.instance = calls;
+    addTearDown(() => ScrollBoost.instance = before);
+    await pumpReader(tester);
+    await settle(tester);
+    scrollPosition(tester).jumpTo(300);
+    await tester.pump();
+    expect(calls.moves, isEmpty, reason: '不是手指推的');
+
+    await tester.fling(
+      find.byType(ReaderTextView),
+      const Offset(0, -300),
+      2000,
+    );
+    expect(calls.moves, isNotEmpty);
+    expect(calls.moves, everyElement(isFalse), reason: '還按著');
+    calls.moves.clear();
+    await tester.pump(const Duration(milliseconds: 16));
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(calls.moves, isNotEmpty);
+    expect(calls.moves, everyElement(isTrue), reason: '放手後的慣性');
+
+    tester.binding.platformDispatcher.onReportTimings!([
+      ui.FrameTiming(
+        vsyncStart: 0,
+        buildStart: 0,
+        buildFinish: 1,
+        rasterStart: 1,
+        rasterFinish: 2,
+        rasterFinishWallTime: 2,
+      ),
+    ]);
+    expect(calls.timings, 1);
+    await settle(tester);
+
+    await tester.pumpWidget(const SizedBox());
+    expect(calls.rests, 1);
   });
 
   testWidgets('tapping to stop a fling only stops it', (tester) async {
