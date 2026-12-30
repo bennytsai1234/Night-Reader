@@ -496,8 +496,10 @@ class SourceManagerProvider with ChangeNotifier {
   /// 等它併完再讀。
   Future<int>? _merging;
 
-  /// 併完過幾次：讀清單時用來看讀的期間有沒有合併跑完。
-  int _mergesDone = 0;
+  /// 資料庫改過、但不另外重讀清單的次數：合併（[_merge]）與直接改畫面上這一份的
+  /// （[_editedInPlace]）。讀清單時用來看讀的期間有沒有變；其他改書源的動作改完
+  /// 都會重讀，更早的那次讀取自己作廢。
+  int _writesDone = 0;
 
   /// 這次合併優先留下的書源（[endEditing] 剛存過的那一個）：使用者剛改的
   /// 規則不會被同網站的重複書源併掉。清單裡沒有重複書源了就清掉；合併被
@@ -508,7 +510,7 @@ class SourceManagerProvider with ChangeNotifier {
       _merging = _mergeDuplicates(sources, preferredUrl: _preferredKeeperUrl)
           .whenComplete(() {
             _merging = null;
-            _mergesDone++;
+            _writesDone++;
           });
 
   /// 最新一次讀清單收尾時的序號；和 [_loadGeneration] 不同就是最新一次還在讀。
@@ -854,11 +856,22 @@ class SourceManagerProvider with ChangeNotifier {
     }
   }
 
-  /// 讀出整份書源。幾百個時光是轉成物件就佔掉大半幀，先讓畫面更新再往下做。
-  Future<List<BookSource>> _readSources() async {
-    final sources = await _dao.getAllPart();
-    await letFrameIn(sources.length);
-    return sources;
+  /// 讀出整份書源。幾百個時光是轉成物件就佔掉大半幀，先讓畫面更新再往下做；
+  /// 這段空檔使用者可以改書源。
+  ///
+  /// 讀的期間有合併在跑、或有人改完書源，讀到的可能是改之前的清單：等合併完再
+  /// 重讀，直到讀的期間沒有變。[stale] 成立（有更新的一次在讀）時傳回 null。
+  /// 合併出錯由開始併的那一次記。
+  Future<List<BookSource>?> _readSettled(bool Function() stale) async {
+    while (true) {
+      final seen = _writesDone;
+      final sources = await _dao.getAllPart();
+      await letFrameIn(sources.length);
+      if (stale()) return null;
+      if (_merging == null && _writesDone == seen) return sources;
+      await _merging?.then<void>((_) {}, onError: (Object _) {});
+      if (stale()) return null;
+    }
   }
 
   Future<void> loadSources({bool showLoading = true}) async {
@@ -870,18 +883,9 @@ class SourceManagerProvider with ChangeNotifier {
     }
     bool stale() => _disposed || generation != _loadGeneration;
     try {
-      var mergesSeen = _mergesDone;
-      var loadedSources = await _readSources();
-      if (stale()) return;
-      // 讀的期間有合併在跑或跑完了：讀到的可能是併之前的清單，等它併完
-      // 重讀，直到讀的期間沒有合併。合併出錯由開始併的那一次記。
-      while (_merging != null || _mergesDone != mergesSeen) {
-        await _merging?.then<void>((_) {}, onError: (Object _) {});
-        if (stale()) return;
-        mergesSeen = _mergesDone;
-        loadedSources = await _readSources();
-        if (stale()) return;
-      }
+      final settled = await _readSettled(stale);
+      if (settled == null) return;
+      var loadedSources = settled;
       // 重複書源每次讀清單都併（ADR 0062），書源管理自己在改書源時除外
       // （[_canMerge]）；校驗、修復這類批次工作在跑時由
       // [mergeDuplicateSources] 擋下，等它們做完重讀時再併。
@@ -902,8 +906,9 @@ class SourceManagerProvider with ChangeNotifier {
         }
         if (generation != _loadGeneration) return;
         if (merged > 0) {
-          loadedSources = await _readSources();
-          if (_disposed || generation != _loadGeneration) return;
+          final settled = await _readSettled(stale);
+          if (settled == null) return;
+          loadedSources = settled;
         }
       }
       _sources = loadedSources;
@@ -1202,7 +1207,7 @@ class SourceManagerProvider with ChangeNotifier {
       final currentIndex = _sources.indexWhere((s) => s.bookSourceUrl == url);
       if (currentIndex >= 0) {
         write(_sources[currentIndex], next);
-        _refreshVisibleSources(affectsVisibility: affectsVisibility());
+        _editedInPlace(affectsVisibility: affectsVisibility());
       }
     } finally {
       _endSourceMutation(url);
@@ -1258,7 +1263,7 @@ class SourceManagerProvider with ChangeNotifier {
       for (final source in _sources) {
         if (selected.contains(source.bookSourceUrl)) write(source);
       }
-      _refreshVisibleSources(affectsVisibility: affectsVisibility());
+      _editedInPlace(affectsVisibility: affectsVisibility());
     } finally {
       _endBatchOperation();
     }
@@ -1623,7 +1628,10 @@ class SourceManagerProvider with ChangeNotifier {
   /// 一列改了只通知那一列（[notifyListeners]）：清單快取只在篩選結果真的
   /// 跟著變時才失效重算（例如「已啟用」「已停用」）。「全部」篩選下停用
   /// 一筆不動清單，那一列自己聽 `enabled` 重建。
-  void _refreshVisibleSources({bool affectsVisibility = false}) {
+  /// 資料庫存好了，畫面上這一份也直接改好、不重讀：還在路上的重讀讀到的可能是
+  /// 改之前的，記一筆讓它再讀一次（[_readSettled]）。
+  void _editedInPlace({bool affectsVisibility = false}) {
+    _writesDone++;
     if (affectsVisibility) _markVisibleSourcesDirty();
     notifyListeners();
   }
