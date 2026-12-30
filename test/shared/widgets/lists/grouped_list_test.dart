@@ -421,6 +421,93 @@ void main() {
       expect(builtRows(), sections * rowsPerSection);
     });
 
+    for (final gap in [8, 16, 33, 50]) {
+      testWidgets('內容在骨架底下建時插進幾列，一顯示就捲：不留白（每格 $gap 毫秒）', (tester) async {
+        final frame = Duration(milliseconds: gap);
+        // 上面那一組排滿畫面，下面那一組整組在畫面外，換場播完才建。
+        const above = 14;
+        final rows = ValueNotifier([for (var i = 0; i < 50; i++) '第$i筆']);
+        addTearDown(rows.dispose);
+        await open(
+          tester,
+          page: Scaffold(
+            body: ValueListenableBuilder(
+              valueListenable: rows,
+              builder: (_, titles, _) => GroupedListView(
+                children: [
+                  for (final (key, part) in [
+                    ('上', titles.take(above)),
+                    ('下', titles.skip(above)),
+                  ])
+                    GroupedSection(
+                      key: ValueKey(key),
+                      sliced: true,
+                      children: [
+                        for (final title in part)
+                          GroupedRow(key: ValueKey(title), title: title),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+          ),
+        );
+        bool skeleton() => find
+            .byType(GroupedListSkeleton, skipOffstage: false)
+            .evaluate()
+            .isNotEmpty;
+        Finder row(String title) =>
+            find.text(title, findRichText: true, skipOffstage: false);
+        for (var i = 0; i < 300 && row('第0筆').evaluate().isEmpty; i++) {
+          await tester.pump(frame);
+        }
+        expect(skeleton(), isTrue, reason: '骨架還在上面');
+        // 照掛上的順序，插在下面那一組前頭的這幾列排在最後面。
+        rows.value = [
+          for (final (i, title) in rows.value.indexed) ...[
+            title,
+            if (i >= above && i < above + 4) '插進$i筆',
+          ],
+        ];
+        for (var i = 0; i < 300 && skeleton(); i++) {
+          await tester.pump(frame);
+        }
+        expect(skeleton(), isFalse);
+
+        bool painted(String title) {
+          final element = row(title).evaluate().firstOrNull;
+          if (element == null) return false;
+          RenderObject child = element.renderObject!;
+          for (var up = child.parent; up != null; child = up, up = up.parent) {
+            if (!up.paintsChild(child)) return false;
+          }
+          return true;
+        }
+
+        final view = tester.getRect(find.byType(ListView));
+        final gesture = await tester.startGesture(view.center);
+        for (var i = 0; i < 20; i++) {
+          await gesture.moveBy(const Offset(0, -30));
+          await tester.pump(frame);
+          final shown = [
+            for (final (at, title) in rows.value.indexed)
+              if (painted(title) && tester.getRect(row(title)).overlaps(view))
+                at,
+          ];
+          expect(shown, [
+            for (var at = shown.first; at <= shown.last; at++) at,
+          ], reason: '第 $i 格中間缺列');
+          expect(
+            tester.getRect(row(rows.value[shown.last])).bottom,
+            greaterThan(view.bottom - 90),
+            reason: '第 $i 格底下留白',
+          );
+        }
+        await gesture.up();
+        await tester.pumpAndSettle();
+      });
+    }
+
     testWidgets('還沒建完就跳到最下面：看著的列不動，上方的列照樣建完', (tester) async {
       await open(tester, page: page());
       await reveal(tester);

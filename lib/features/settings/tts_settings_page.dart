@@ -209,7 +209,9 @@ class _ChoicePage extends StatelessWidget {
       appBar: GlassNavHeader(title: title),
       body: GroupedListView(
         children: [
+          // 系統的聲音可能有幾百個。
           GroupedSection(
+            sliced: true,
             children: [
               for (final option in options)
                 GroupedCheckRow(

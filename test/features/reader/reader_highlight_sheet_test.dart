@@ -5,7 +5,7 @@ import 'package:night_reader/features/reader/features/highlight/reader_highlight
 
 import '../../support/tap_reach.dart';
 import '../../support/opener.dart';
-import '../../support/sheet_without_motion.dart';
+import '../../support/sheet_entrance.dart';
 
 void main() {
   final highlight = Highlight(
@@ -17,6 +17,7 @@ void main() {
 
   Future<({List<Highlight> saved, List<Highlight> deleted})> pumpSheet(
     WidgetTester tester, {
+    int? gap,
     int? stillGap,
   }) async {
     final saved = <Highlight>[];
@@ -34,11 +35,20 @@ void main() {
       ),
     );
     await tester.tap(find.text('open'));
+    if (gap != null) await expectCoveredEntrance(tester, '標註', gap: gap);
     if (stillGap != null) {
-      await expectSkeletonWithoutMotion(tester, '標註', gap: stillGap);
+      await expectSkeletonAfterSlide(tester, '標註', gap: stillGap);
     }
     await tester.pumpAndSettle();
     return (saved: saved, deleted: deleted);
+  }
+
+  for (final gap in kSheetFrameGaps) {
+    testWidgets('每格隔 $gap 毫秒時，標註面板露出來的每一格都有骨架或內容', (tester) async {
+      useSheetClock(Duration.zero);
+      await pumpSheet(tester, gap: gap);
+      expect(find.text('燈下的字句'), findsOneWidget);
+    });
   }
 
   for (final gap in const [16, 50, 300]) {

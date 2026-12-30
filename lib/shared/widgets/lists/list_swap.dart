@@ -463,6 +463,8 @@ class _ListSwapState extends State<ListSwap> {
   @override
   void didUpdateWidget(ListSwap oldWidget) {
     super.didUpdateWidget(oldWidget);
+    // 還沒掛上的，掛的時候才照那時的清單建。
+    if (_later != _Later.none) return;
     final latest = _next ?? _shown;
     final (view, order) = latest.view;
     if (view == widget.view &&
@@ -470,8 +472,13 @@ class _ListSwapState extends State<ListSwap> {
       // 沒換看法，資料自己變短（整理、刪除、同步進來的）也一樣不能留白。
       if (identical(latest, _shown)) _position?.stopAtEnd();
       _build(latest..view = _view);
-    } else {
+    } else if (_next != null ||
+        _shown.view.$1 is _Blank ||
+        (_position?.isScrollingNotifier.value ?? false)) {
+      // 清單還在動：接下來每一格都要建露出來的列，延後只會多擠一份進去。
       _prepare();
+    } else {
+      _prepareLater();
     }
   }
 
@@ -533,9 +540,29 @@ class _ListSwapState extends State<ListSwap> {
     _build(_shown..view = _view);
   }
 
+  _Later _later = _Later.none;
+
+  /// 換看法的這一格頁面自己也要重建（篩選、頁首、清除鈕），底下那份下一格建畫面時
+  /// 才掛：那時這一格捲到哪裡已經算好。最久等多久還是從這一格算起。已經在備的
+  /// （一直打字）馬上重排，不再往後延。
+  void _prepareLater() {
+    _later = _Later.waiting;
+    final since = SchedulerBinding.instance.currentFrameTimeStamp;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _later != _Later.waiting) return;
+      setState(() => _later = _Later.due);
+      _since = since;
+    });
+  }
+
+  /// 哪一格換的看法（[_prepareLater]）。
+  Duration? _since;
+
   /// 在底下排好現在的看法，排好就換上。
   void _prepare() {
-    final since = _next?.reveal?.since;
+    final since = _next?.reveal?.since ?? _since;
+    _later = _Later.none;
+    _since = null;
     _retire(_next);
     final from = math.max(0.0, _offset);
     _followed = _position?.travelled ?? 0;
@@ -640,29 +667,35 @@ class _ListSwapState extends State<ListSwap> {
   }
 
   @override
-  Widget build(BuildContext context) => Listener(
-    onPointerDown: (_) => _touches++,
-    onPointerUp: (_) => _lift(),
-    onPointerCancel: (_) => _lift(),
-    child: Stack(
-      fit: StackFit.expand,
-      children: [
-        for (final layer in [?_next, ..._held, _shown])
-          _TouchedWhen(
-            key: layer.key,
-            touched: () => identical(layer, _touchable),
-            child: ExcludeSemantics(
-              excluding: !identical(layer, _shown),
-              child: PaintedWhen(
-                shown: identical(layer, _shown),
-                child: layer.child,
+  Widget build(BuildContext context) {
+    if (_later == _Later.due) _prepare();
+    return Listener(
+      onPointerDown: (_) => _touches++,
+      onPointerUp: (_) => _lift(),
+      onPointerCancel: (_) => _lift(),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          for (final layer in [?_next, ..._held, _shown])
+            _TouchedWhen(
+              key: layer.key,
+              touched: () => identical(layer, _touchable),
+              child: ExcludeSemantics(
+                excluding: !identical(layer, _shown),
+                child: PaintedWhen(
+                  shown: identical(layer, _shown),
+                  child: layer.child,
+                ),
               ),
             ),
-          ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
 }
+
+/// 底下那份什麼時候掛（`_prepareLater`）。
+enum _Later { none, waiting, due }
 
 /// 手指碰到的那一刻才問 [touched]，接不接這根手指。
 class _TouchedWhen extends SingleChildRenderObjectWidget {

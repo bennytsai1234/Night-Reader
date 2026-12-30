@@ -140,6 +140,47 @@ class GroupedItemShape {
     return Size(shape.width!, shape.height);
   }
 
+  /// 正在 [sizesOnly] 裡。
+  static bool get onlySizes => _onlySizes;
+  static bool _onlySizes = false;
+
+  /// [measure] 裡只要大小：字照樣排，不逐行找筆畫的範圍（[marks] 是空的）。替晚建
+  /// 的列佔位、列自己擺字時用；[measure] 要當場算完。
+  static T sizesOnly<T>(T Function() measure) {
+    final outer = _onlySizes;
+    _onlySizes = true;
+    try {
+      return measure();
+    } finally {
+      _onlySizes = outer;
+    }
+  }
+
+  /// 輸入框裡的 [text] 多高：每一行一樣高，照輸入框的方式只看 [style]，不併
+  /// 預設字樣。量過的記著，同字級的框共用。
+  static double strutHeight(
+    BuildContext context,
+    String text, {
+    required TextStyle style,
+    double width = double.infinity,
+  }) {
+    final root = _withoutColor(TextSpan(text: text, style: style));
+    final scaler = MediaQuery.textScalerOf(context);
+    final direction = Directionality.of(context);
+    final key = ('strut', root, width, scaler, direction);
+    final shapes = _ParagraphShapes.instance;
+    if (shapes.get(key) case final shape?) return shape.height;
+    final painter = TextPainter(
+      text: root,
+      strutStyle: StrutStyle.fromTextStyle(style, forceStrutHeight: true),
+      textScaler: scaler,
+      textDirection: direction,
+    )..layout(maxWidth: width);
+    final height = painter.height;
+    painter.dispose();
+    return shapes.put(key, GroupedItemShape(height)).height;
+  }
+
   /// 執行 [measure]，新排的字到 [paragraphs] 段就停（null 是不限）：清單裡剩下的列先記 0。
   /// 排過的都記著，下一格再量一次就從停下的地方接著排。
   static ({T value, bool complete, int measured}) measureSome<T>(
@@ -201,13 +242,14 @@ class GroupedItemShape {
       locale,
     );
     final shapes = _ParagraphShapes.instance;
+    final marks = marked && !_onlySizes;
     // 量過每一行的也有大小。
     if (shapes.get((key, true)) case final shape?) return shape;
-    if (!marked) {
+    if (!marks) {
       if (shapes.get((key, false)) case final shape?) return shape;
     }
     return shapes.put(
-      (key, marked),
+      (key, marks),
       _layoutParagraph(
         root,
         maxWidth: maxWidth,
@@ -220,7 +262,7 @@ class GroupedItemShape {
         direction: direction,
         textHeightBehavior: defaults.textHeightBehavior,
         locale: locale,
-        marked: marked,
+        marked: marks,
       ),
     );
   }

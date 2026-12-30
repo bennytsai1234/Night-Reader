@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
+import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -30,6 +31,9 @@ class AppBottomSheet extends StatelessWidget {
   /// 滑入時內容先畫骨架，滑到位才在骨架底下逐列建立、再換成內容
   /// （[GroupedSheetContent]，ADR 0029）。骨架照分組卡片的樣子畫，只放
   /// 分組卡片的面板才開。
+  ///
+  /// 剛打開時先用 [scrollableContent] 頂著、之後才換成 [children] 的，換上時
+  /// 滑入已經播完也照樣先畫骨架；面板開著途中才掛上的整個面板直接畫內容。
   final bool skeletonEntrance;
 
   /// 自訂左側的取消或返回，取代預設關閉鈕。
@@ -68,18 +72,34 @@ class AppBottomSheet extends StatelessWidget {
     AppGrouped.sectionGap,
   );
 
+  /// 沒給寬度限制時面板最寬多少（Material 3 的預設），置中。
+  static const double _defaultMaxWidth = 640;
+
+  /// 從 [context] 打開的面板裡，卡片會有多寬：還沒打開就先量內容時用。只是
+  /// 先量，和實際不同時打開那一刻照實際的寬度重量。
+  static double contentWidthOf(BuildContext context) {
+    final sheet =
+        SheetWidth._of(context) ??
+        const BoxConstraints(maxWidth: _defaultMaxWidth);
+    return sheet.constrainWidth(MediaQuery.sizeOf(context).width) -
+        MediaQuery.paddingOf(context).horizontal -
+        _contentPadding.horizontal;
+  }
+
   @override
   Widget build(BuildContext context) {
     final chrome = AppChrome.of(context);
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     final maxHeight =
         (MediaQuery.sizeOf(context).height - keyboard) * maxHeightFactor;
-    final body = _buildBody(chrome, maxHeight);
+    final body = _WhenOpened(
+      builder: (context, opening) => _buildBody(chrome, maxHeight, opening),
+    );
     if (dirty == null) return body;
     return DiscardChangesScope(dirty: dirty!, blocked: saving, child: body);
   }
 
-  Widget _buildBody(AppChrome chrome, double maxHeight) {
+  Widget _buildBody(AppChrome chrome, double maxHeight, bool opening) {
     return SafeArea(
       top: false,
       child: ConstrainedBox(
@@ -111,6 +131,7 @@ class AppBottomSheet extends StatelessWidget {
                           ? GroupedSheetContent(
                               padding: _contentPadding,
                               background: chrome.groupedBackground,
+                              entrance: opening,
                               children: children,
                             )
                           : PacedRows(
@@ -407,4 +428,21 @@ class SheetHeader extends StatelessWidget {
       ],
     );
   }
+}
+
+/// 記住掛上時面板是不是正要滑入（[isBeforeFirstShown]）。
+class _WhenOpened extends StatefulWidget {
+  const _WhenOpened({required this.builder});
+
+  final Widget Function(BuildContext context, bool opening) builder;
+
+  @override
+  State<_WhenOpened> createState() => _WhenOpenedState();
+}
+
+class _WhenOpenedState extends State<_WhenOpened> {
+  late final bool _opening = isBeforeFirstShown(context);
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _opening);
 }

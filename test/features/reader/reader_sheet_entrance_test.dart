@@ -30,7 +30,7 @@ import '../../support/navigation_budget.dart';
 import '../../support/skeleton_match.dart';
 import '../../support/screenshot.dart';
 import '../../support/sheet_edges.dart';
-import '../../support/sheet_without_motion.dart';
+import '../../support/sheet_entrance.dart';
 
 /// 閱讀器內容重的三個面板（外觀與排版、朗讀、替換規則）滑入時先只畫骨架，滑到位
 /// 才在骨架底下逐列建立內容（ADR 0029）。骨架照真的內容的高度畫：從露出來的
@@ -46,6 +46,8 @@ void main() {
     of: sheet,
     matching: find.byType(SkeletonShapes),
   );
+
+  setUp(() => useSheetClock(Duration.zero));
 
   /// 這本書目前讀到的第三章，第一段換成很長的一段：替換規則的即時測試框
   /// 會填進這一段，超過三行。
@@ -272,42 +274,59 @@ void main() {
   testWidgets('格距拉長時，三種面板露出來的每一格都有骨架或內容', (tester) async {
     await openReaderOn(tester);
     for (final label in ['排版', '朗讀', '替換規則']) {
-      for (final gap in const [8, 16, 33, 50]) {
+      for (final gap in kSheetFrameGaps) {
         await tester.tap(
           label == '替換規則' ? find.byTooltip(label) : find.text(label),
         );
-        await tester.pump();
-        expect(
-          tester.getRect(sheet).top,
-          moreOrLessEquals(screen.height),
-          reason: '$label 點下去那一格就露出來了',
-        );
-        final heights = <double>{};
-        for (var elapsed = 0; elapsed < 600; elapsed += gap) {
-          await tester.pump(Duration(milliseconds: gap));
-          final body = find.descendant(
-            of: sheet,
-            matching: find.byType(GroupedSheetContent),
-          );
-          expect(
-            body,
-            findsOneWidget,
-            reason: '$label 每格 $gap 毫秒，${elapsed + gap} 毫秒時露出空白',
-          );
-          // 骨架或內容一路鋪到面板底，底下沒有空著的一段。
-          expect(
-            tester.getRect(body).bottom,
-            moreOrLessEquals(tester.getRect(sheet).bottom, epsilon: 0.5),
-          );
-          heights.add(tester.getSize(sheet).height);
-        }
-        expect(heights, hasLength(1), reason: '$label 每格 $gap 毫秒時高度變了');
+        await expectCoveredEntrance(tester, label, gap: gap);
         await settle(tester, const Duration(milliseconds: 400));
         await closePanel(tester);
       }
     }
     await finish(tester);
   });
+
+  // 每量一列花多久由測試給，不跟著機器快慢變。慢手機一格量不完時，露得到的列
+  // 仍然當格量完，高度也在露出來的第一格就定下來；只有內容比面板高、還露不到
+  // 的列才留給後面幾格。
+  for (final (size, spread) in const [
+    (screen, false),
+    (Size(393, 640), true),
+  ]) {
+    testWidgets('量字再慢，露出來的每一格都沒有空卡片、面板高度不變'
+        '（畫面高 ${size.height.toInt()}）', (tester) async {
+      await openReaderOn(tester, size: size);
+      for (final label in ['排版', '朗讀', '替換規則']) {
+        final heights = <double>{};
+        for (final perRow in const [0, 1, 2]) {
+          useSheetClock(Duration(milliseconds: perRow));
+          for (final gap in kSheetFrameGaps) {
+            await tester.tap(
+              label == '替換規則' ? find.byTooltip(label) : find.text(label),
+            );
+            final entrance = await expectCoveredEntrance(
+              tester,
+              '$label 一列 $perRow 毫秒',
+              gap: gap,
+            );
+            heights.add(entrance.height);
+            final reason = '$label 一列 $perRow 毫秒、每格 $gap 毫秒';
+            if (perRow == 0) {
+              expect(entrance.measuring, 0, reason: reason);
+            } else if (!spread) {
+              expect(entrance.measuring, 1, reason: reason);
+            } else if (label == '排版' && perRow == 2 && gap == 8) {
+              expect(entrance.measuring, greaterThan(1), reason: reason);
+            }
+            await settle(tester, const Duration(milliseconds: 400));
+            await closePanel(tester);
+          }
+        }
+        expect(heights, hasLength(1), reason: '$label 的高度跟著量字快慢變');
+      }
+      await finish(tester);
+    });
+  }
 
   testWidgets('系統開「移除動畫」時，三種面板露出來的第一格只畫骨架', (tester) async {
     await openReaderOn(tester);
@@ -317,7 +336,7 @@ void main() {
         await tester.tap(
           label == '替換規則' ? find.byTooltip(label) : find.text(label),
         );
-        await expectSkeletonWithoutMotion(tester, label, gap: gap);
+        await expectSkeletonAfterSlide(tester, label, gap: gap);
         await closePanel(tester);
       }
     }

@@ -11,6 +11,7 @@ import 'package:night_reader/features/source_manager/ai_repair/repair_runs.dart'
 import 'package:night_reader/features/source_manager/ai_repair/source_repair_page.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/fake_ai.dart';
@@ -76,6 +77,65 @@ void main() {
     expect(deleted, [_s('甲').bookSourceUrl]);
     expect(batch.goneLeft.single.source.bookSourceName, '乙');
   });
+
+  for (final (outcome, name) in [
+    (RepairOutcome.siteGone, '網站不在了'),
+    (RepairOutcome.notFixed, '沒修好'),
+  ]) {
+    testWidgets('按著刪除鈕時$name的又多一個，放開照樣有反應', (tester) async {
+      final unstable = outcome == RepairOutcome.notFixed;
+      final batch = _batch([('甲', outcome), ('乙', null), ('丙', null)])
+        ..stage = RepairStage.repairing;
+      if (unstable) {
+        for (final item in batch.items) {
+          item.source.bookSourceGroup = unstableSourceGroupTag;
+        }
+      }
+      await _pump(tester, batch);
+      await tester.pump(const Duration(seconds: 1));
+      final finger = await tester.startGesture(
+        tester.getCenter(find.text('刪除這 1 個')),
+      );
+      await tester.pump(const Duration(milliseconds: 150));
+      batch.items[1].outcome = outcome;
+      batch.stop();
+      await tester.pump();
+      expect(find.text('刪除這 2 個'), findsOneWidget);
+      await finger.up();
+      await tester.pumpAndSettle();
+      expect(find.text('刪除 2 個書源？'), findsOneWidget);
+    });
+
+    testWidgets('$name的又多一個，組標題和「已刪除幾個」還是原本那一列', (tester) async {
+      final batch = _batch([
+        ('甲', outcome),
+        ('乙', outcome),
+        ('丙', null),
+        ('丁', null),
+      ])..stage = RepairStage.repairing;
+      if (outcome == RepairOutcome.notFixed) {
+        for (final item in batch.items) {
+          item.source.bookSourceGroup = unstableSourceGroupTag;
+        }
+      }
+      batch.items.first.deleted = true;
+      await _pump(tester, batch);
+      await tester.pump(const Duration(seconds: 1));
+      Element rowOf(String text) => tester.element(
+        find.ancestor(
+          of: find.textContaining(text),
+          matching: find.byType(GroupedRow),
+        ),
+      );
+      final heading = rowOf(' · 1');
+      final deleted = rowOf('已刪除 1 個');
+      batch.items[2].outcome = outcome;
+      batch.stop();
+      await tester.pump();
+      expect(rowOf(' · 2'), same(heading));
+      expect(rowOf('已刪除 1 個'), same(deleted));
+    });
+  }
 
   testWidgets('刪除失敗保留原項目並可再試', (tester) async {
     var attempts = 0;
@@ -178,6 +238,51 @@ void main() {
     expect(find.text('重新校驗就沒問題了'), findsOneWidget);
     expect(find.text('沒問題 1 個'), findsOneWidget, reason: '不修 0 個不寫');
     expect(find.text('完成'), findsOneWidget);
+  });
+
+  testWidgets('修好上百個時，進場換上內容的每一幀只建幾列', (tester) async {
+    tester.view
+      ..physicalSize = const Size(400, 850)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final batch = _batch([
+      for (var i = 0; i < 100; i++) ('書源$i', RepairOutcome.aiFixed),
+    ])..stage = RepairStage.done;
+    final navigator = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: navigator,
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: const Scaffold(),
+      ),
+    );
+    var rows = 0;
+    final previous = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget is GroupedRow) rows++;
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = previous);
+    navigator.currentState!.push(
+      MaterialPageRoute<void>(
+        builder: (_) => SourceRepairPage(
+          run: BatchRepairRun(
+            batch,
+            title: '修復異常書源',
+            work: BackgroundWork(platform: null),
+          ),
+          autoStart: false,
+        ),
+      ),
+    );
+    final perFrame = <int>[];
+    for (var i = 0; i < 180; i++) {
+      rows = 0;
+      await tester.pump(const Duration(milliseconds: 16));
+      perFrame.add(rows);
+    }
+    debugOnRebuildDirtyWidget = previous;
+    expect(find.text('書源0'), findsOneWidget);
+    expect(perFrame, everyElement(lessThanOrEqualTo(3)), reason: '$perFrame');
   });
 
   testWidgets('an unexpected error is visible', (tester) async {
