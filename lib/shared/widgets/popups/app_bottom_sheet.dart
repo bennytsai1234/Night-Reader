@@ -68,6 +68,20 @@ class AppBottomSheet extends StatelessWidget {
     AppGrouped.sectionGap,
   );
 
+  /// 沒給寬度限制時面板最寬多少（Material 3 的預設），置中。
+  static const double _defaultMaxWidth = 640;
+
+  /// 從 [context] 打開的面板裡，卡片會有多寬：還沒打開就先量內容時用。只是
+  /// 先量，和實際不同時打開那一刻照實際的寬度重量。
+  static double contentWidthOf(BuildContext context) {
+    final sheet =
+        SheetWidth._of(context) ??
+        const BoxConstraints(maxWidth: _defaultMaxWidth);
+    return sheet.constrainWidth(MediaQuery.sizeOf(context).width) -
+        MediaQuery.paddingOf(context).horizontal -
+        _contentPadding.horizontal;
+  }
+
   @override
   Widget build(BuildContext context) {
     final chrome = AppChrome.of(context);
