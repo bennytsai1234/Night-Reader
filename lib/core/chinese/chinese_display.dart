@@ -60,7 +60,7 @@ abstract final class ChineseDisplay {
   /// 目前的模式下，書籍資訊能不能照轉換後的樣子顯示：不轉換、字典已載入，
   /// 或字典載入失敗（顯示原文）。登記字典載入完成時重建。
   static bool readyOf(BuildContext context) {
-    context.dependOnInheritedWidgetOfExactType<ChineseDisplayScope>();
+    ChineseDisplayLook.of(context);
     return mode.value == 0 || ChineseUtils.isInitialized || _dictionaryFailed;
   }
 
@@ -97,15 +97,61 @@ final class ChineseDisplayMode extends ValueNotifier<int> {
 
 /// 讓畫面在轉換模式變更時自動重建；掛在 MaterialApp.builder 之下，
 /// 所有頁面都在其範圍內。
-class ChineseDisplayScope extends InheritedNotifier<ValueNotifier<int>> {
-  ChineseDisplayScope({super.key, required super.child})
-    : super(notifier: ChineseDisplay.mode);
+class ChineseDisplayScope extends StatefulWidget {
+  const ChineseDisplayScope({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<ChineseDisplayScope> createState() => _ChineseDisplayScopeState();
+}
+
+class _ChineseDisplayScopeState extends State<ChineseDisplayScope> {
+  Object _look = Object();
+
+  void _changed() => setState(() => _look = Object());
+
+  @override
+  void initState() {
+    super.initState();
+    ChineseDisplay.mode.addListener(_changed);
+  }
+
+  @override
+  void dispose() {
+    ChineseDisplay.mode.removeListener(_changed);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      ChineseDisplayLook(look: _look, child: widget.child);
+}
+
+/// 底下的書籍資訊照哪一次的繁簡顯示：[look] 換了就重建。看不見的頁面在自己
+/// 外面再放一層、留著舊的，之後才補換（`ThemeWhenShown`）。
+class ChineseDisplayLook extends InheritedWidget {
+  const ChineseDisplayLook({
+    super.key,
+    required this.look,
+    required super.child,
+  });
+
+  final Object look;
+
+  /// 現在的 [look]，並登記換了時重建；沒有掛 [ChineseDisplayScope] 時是 null。
+  static Object? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<ChineseDisplayLook>()?.look;
+
+  @override
+  bool updateShouldNotify(ChineseDisplayLook oldWidget) =>
+      look != oldWidget.look;
 }
 
 extension ChineseDisplayContext on BuildContext {
   /// 以目前的繁簡轉換模式顯示書籍資訊文字，並登記模式變更時重建。
   String zh(String text) {
-    dependOnInheritedWidgetOfExactType<ChineseDisplayScope>();
+    ChineseDisplayLook.of(this);
     return ChineseDisplay.convert(text);
   }
 }

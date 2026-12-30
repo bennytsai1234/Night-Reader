@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
 import 'app_tokens.dart';
+import 'theme_cover.dart';
 
 /// 切換深淺或風格時的墨暈轉場：新配色從觸發點像墨水一樣暈開，取代瞬間換色。
 ///
@@ -65,7 +66,7 @@ const double _kFeather = 36;
 
 class _ThemeRevealScopeState extends State<ThemeRevealScope>
     with SingleTickerProviderStateMixin
-    implements ThemeReveal {
+    implements ThemeReveal, ThemeCover {
   final GlobalKey _boundaryKey = GlobalKey();
   late final AnimationController _controller =
       AnimationController(vsync: this, duration: AppMotion.themeReveal)
@@ -80,6 +81,21 @@ class _ThemeRevealScopeState extends State<ThemeRevealScope>
   /// 舊畫面的擷取圖；不為 null 時代表轉場進行中。
   ui.Image? _snapshot;
   Offset _origin = Offset.zero;
+
+  /// 蓋圖整張蓋著時，已經放行到第幾批（[ThemeCover]）；圓開始暈開後與平常是
+  /// null，誰都不留舊配色。
+  int? _released;
+
+  /// 這一格還留著舊配色的批次。
+  final Set<int> _waiting = {};
+
+  @override
+  bool holds(int batch) {
+    final released = _released;
+    if (released == null || batch <= released) return false;
+    _waiting.add(batch);
+    return true;
+  }
 
   /// 最近一次按下的位置（螢幕座標）；呼叫端沒給圓心時用它。
   Offset? _lastPointerDown;
@@ -149,15 +165,27 @@ class _ThemeRevealScopeState extends State<ThemeRevealScope>
         local.dx.clamp(0, size.width),
         local.dy.clamp(0, size.height),
       );
+      _released = 0;
+      _waiting.clear();
     });
-    // 換色會讓整個 App 重建，這一幀可能很久；圓從這一幀畫完才開始計時，
-    // 不然一開始就跳一段（ADR 0018）。這一幀蓋圖整張蓋著，看起來沒動。
+    // 換色會讓整個 App 重建，這一幀可能很久；圓從換完的那一幀畫完才開始
+    // 計時，不然一開始就跳一段（ADR 0018）。這幾幀蓋圖整張蓋著，看起來沒動。
     _controller.value = 0;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && identical(_snapshot, snapshot)) {
-        unawaited(_controller.forward(from: 0));
-      }
-    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _release(snapshot!));
+  }
+
+  /// 上一批換完畫好了：還有在等的就放行下一批，都換完了圓才開始暈開。
+  void _release(ui.Image snapshot) {
+    if (!mounted || !identical(_snapshot, snapshot)) return;
+    if (_waiting.isEmpty) {
+      _released = null;
+      unawaited(_controller.forward(from: 0));
+      return;
+    }
+    final next = _waiting.reduce(math.min);
+    _waiting.clear();
+    setState(() => _released = next);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _release(snapshot));
   }
 
   void _clear() {
@@ -188,7 +216,11 @@ class _ThemeRevealScopeState extends State<ThemeRevealScope>
         child: Stack(
           fit: StackFit.passthrough,
           children: [
-            widget.child,
+            ThemeCoverScope(
+              cover: this,
+              released: _released,
+              child: widget.child,
+            ),
             if (snapshot != null)
               Positioned.fill(
                 // 轉場中照常操作：點擊穿過蓋圖落在底下的新畫面。

@@ -12,6 +12,10 @@ class OffscreenRows extends ChangeNotifier {
   int _generation = 0;
   bool _disposed = false;
 
+  /// 現在給清單的預留範圍；null 是 Flutter 預設。
+  ScrollCacheExtent? get extent =>
+      _held ? const ScrollCacheExtent.pixels(0) : null;
+
   /// 清單接下來這一格換掉整批內容：畫面外的列留到下一格。
   void holdForThisFrame() => holdUntil(SchedulerBinding.instance.endOfFrame);
 
@@ -73,9 +77,7 @@ class OffscreenRowsListView extends ListView {
       offset: offset,
       slivers: slivers,
       clipBehavior: clipBehavior,
-      scrollCacheExtent: offscreen._held
-          ? const ScrollCacheExtent.pixels(0)
-          : null,
+      scrollCacheExtent: offscreen.extent,
     ),
   );
 }

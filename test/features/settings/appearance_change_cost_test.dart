@@ -12,6 +12,7 @@ import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/widgets/glass/floating_tab_bar.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_row.dart';
+import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:provider/provider.dart';
 
 import '../../support/app_harness.dart';
@@ -151,6 +152,58 @@ void main() {
     expect(next[GroupedRow], 0);
     expect(later[GroupedRow], 0);
 
+    await tearDownApp(tester);
+  });
+
+  testWidgets('從選單換強調色：第一格只換骨幹，選單、卡片、被蓋住的頁面都還沒輪到', (tester) async {
+    setUpPhone(tester);
+    await tester.runAsync(() async {
+      await setUpApp();
+      await seedLibrary(withContent: false);
+      await seedSiteSource();
+    });
+    await pumpApp(tester);
+    unawaited(
+      Navigator.of(tester.element(find.byType(BookshelfPage))).push(
+        MaterialPageRoute<void>(builder: (_) => const AppearanceSettingsPage()),
+      ),
+    );
+    await settle(tester);
+    await tester.tap(find.text('強調色'));
+    await settle(tester);
+
+    /// 這一格重建了幾段選單裡的字、幾段介面文字、幾塊玻璃。
+    Future<({int menu, int texts, int glass})> frame() async {
+      var (menu, texts, glass) = (0, 0, 0);
+      debugOnRebuildDirtyWidget = (element, _) {
+        if (element.widget is BackdropFilter) glass++;
+        if (element.widget is! UiText) return;
+        texts++;
+        element.visitAncestorElements((ancestor) {
+          final inMenu = '${ancestor.widget.runtimeType}' == '_MenuList';
+          if (inMenu) menu++;
+          return !inMenu;
+        });
+      };
+      try {
+        await tester.pump(const Duration(milliseconds: 8));
+      } finally {
+        debugOnRebuildDirtyWidget = null;
+      }
+      return (menu: menu, texts: texts, glass: glass);
+    }
+
+    await tester.tap(find.text('朱紅'));
+    final first = await frame();
+    expect(first.menu, 0);
+    expect(first.glass, lessThanOrEqualTo(2), reason: '這一頁自己的頁首');
+    // 只有這一頁的標題。
+    expect(first.texts, lessThanOrEqualTo(2));
+    // 卡片分三格、選單再一格；都換完圓才開始暈開。
+    final later = [for (var i = 0; i < 4; i++) await frame()];
+    expect(later.map((f) => f.menu).toList(), [0, 0, 0, greaterThan(0)]);
+    expect(later.map((f) => f.texts), everyElement(lessThan(40)));
+    await settle(tester);
     await tearDownApp(tester);
   });
 

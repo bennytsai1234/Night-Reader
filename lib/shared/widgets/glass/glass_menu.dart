@@ -12,6 +12,7 @@ import '../../theme/app_chrome.dart';
 import '../../theme/app_haptics.dart';
 import '../../theme/app_text_styles.dart';
 import '../../theme/app_tokens.dart';
+import '../../theme/theme_when_shown.dart';
 import 'glass.dart';
 import '../popups/popup_routes.dart';
 
@@ -282,7 +283,13 @@ class _GlassMenuRoute<T> extends PopupRoute<T> {
     Animation<double> secondaryAnimation,
   ) {
     final overlay = _GlassMenuOverlay<T>(route: this, animation: animation);
-    return capturedThemes.wrap(_origin.wrap(overlay));
+    // 選單裡選了配色：收起的途中被舊畫面蓋著，換色排在頁面之後，不和頁面擠在
+    // 同一格。
+    return capturedThemes.wrap(
+      _origin.wrap(
+        ThemeWhenShown.batch(ThemeWhenShown.pageBatches + 1, child: overlay),
+      ),
+    );
   }
 }
 
@@ -299,6 +306,7 @@ class _MenuPlacement extends SingleChildRenderObjectWidget {
     required this.below,
     required this.opensBelow,
     required this.keepClear,
+    required this.atLeast,
     required super.child,
   });
 
@@ -316,6 +324,9 @@ class _MenuPlacement extends SingleChildRenderObjectWidget {
 
   /// 錨點是長按浮起的預覽：放得進螢幕也不蓋上去，放不下就捲。
   final bool keepClear;
+
+  /// 選單至少這麼高（每一項都照最矮的算）。
+  final double atLeast;
 
   @override
   _RenderMenuPlacement createRenderObject(BuildContext context) =>
@@ -371,9 +382,10 @@ class _RenderMenuPlacement extends RenderShiftedBox {
     _side = side;
     _screen = screen;
     // 上次就得捲的先只照那一側排：捲動時每一幀都會重排，先撐到整個螢幕高再
-    // 縮回來，可捲的範圍跟著來回跳，放手後的慣性會被打斷。
+    // 縮回來，可捲的範圍跟著來回跳，放手後的慣性會被打斷。項目多到照最矮的
+    // 算都放不進螢幕，也只排一次：不建那一側放不下的項目。
     double? height;
-    if (spec.keepClear || _scrolls) {
+    if (spec.keepClear || _scrolls || spec.atLeast >= screen) {
       height = fit(side).height;
       _scrolls = height >= side;
     }
@@ -462,7 +474,7 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
         type: MaterialType.transparency,
         child: _MenuList(
           // 往上開的選單從最後一項露出來，不分格建。
-          paced: menuBelow,
+          reveal: menuBelow ? curved : null,
           rows: _buildEntries(context, chrome, menuWidth),
         ),
       ),
@@ -545,6 +557,7 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
                 : anchor.bottom + AppSpacing.sm,
             opensBelow: menuBelow,
             keepClear: hasPreview,
+            atLeast: menuHeight,
             // 從靠錨點的那個角展開，不淡（ADR 0022）：選單是玻璃，淡入時模糊
             // 到最後一幀才突然糊上去。選單一開始就是最終大小，只有圓角的
             // 裁切框由小長大，字不縮放，不必每一幀重建字的貼圖。
@@ -824,9 +837,10 @@ typedef _MenuRow = ({double? height, Widget child});
 /// 才跳出來：前三項先建，其餘由上往下兩格內補完（[RowBatch]，一格至少三項；
 /// 一格 33 毫秒的慢手機開長選單，展開到之前也補得完）；長選單畫面外預留的也留到下一格。選單的大小第一格就定下。
 class _MenuList extends StatefulWidget {
-  const _MenuList({required this.paced, required this.rows});
+  const _MenuList({required this.reveal, required this.rows});
 
-  final bool paced;
+  /// 由上往下露出的進度；null 是往上開，不分格建。
+  final Animation<double>? reveal;
   final List<_MenuRow> rows;
 
   @override
@@ -850,9 +864,28 @@ class _MenuListState extends State<_MenuList> {
     super.didChangeDependencies();
     if (_batch != null) return;
     final batch = _batch = RowBatch(first: 3, perFrame: 3, withinFrames: 2);
-    if (widget.paced && !MediaQuery.disableAnimationsOf(context)) {
-      batch.begin();
-    }
+    final reveal = widget.reveal;
+    if (reveal == null || MediaQuery.disableAnimationsOf(context)) return;
+    _reveal = reveal..addListener(_showExposed);
+    batch.begin();
+  }
+
+  Animation<double>? _reveal;
+
+  /// 這一格會露到的項目當下建完，不等排到（[RowBatch.showExposed]）。
+  void _showExposed() {
+    final list = context.findRenderObject();
+    if (list is! RenderBox || !list.hasSize) return;
+    _batch!.showExposed(
+      top: (row) => row.localToGlobal(Offset.zero, ancestor: list).dy,
+      shown: list.size.height * _reveal!.value,
+    );
+  }
+
+  @override
+  void dispose() {
+    _reveal?.removeListener(_showExposed);
+    super.dispose();
   }
 
   @override

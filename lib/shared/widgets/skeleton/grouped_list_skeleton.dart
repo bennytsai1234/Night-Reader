@@ -156,7 +156,7 @@ class GroupedItemShape {
     final direction = Directionality.of(context);
     final locale = Localizations.maybeLocaleOf(context);
     final key = (
-      root,
+      _withoutColor(root),
       maxWidth,
       maxLines,
       textAlign,
@@ -185,6 +185,17 @@ class GroupedItemShape {
         textHeightBehavior: defaults.textHeightBehavior,
         locale: locale,
       ),
+    );
+  }
+
+  /// 顏色不影響排版：換配色時沿用量過的，不必整頁重量一次。
+  static TextSpan _withoutColor(TextSpan root) {
+    final style = root.style;
+    if (style == null || style.foreground != null) return root;
+    return TextSpan(
+      text: root.text,
+      children: root.children,
+      style: style.copyWith(color: const Color(0xFF000000)),
     );
   }
 
