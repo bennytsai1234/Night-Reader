@@ -192,6 +192,36 @@ void main() {
     expect(offsets, {position(tester).maxScrollExtent});
   });
 
+  testWidgets('已經在最上面的再置頂：順序沒變，接著刪除馬上換', (tester) async {
+    await openPage(tester);
+    Future<void> menu(int i, String action) async {
+      await tester.longPress(rule(i));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(action));
+      await settleIo(tester);
+      await tester.pumpAndSettle();
+    }
+
+    await menu(0, '置頂');
+    await tester.runAsync(() => dao.deleteById(3));
+    ReplaceRuleSync.applied.value++;
+    var frames = 0;
+    while (rule(2).evaluate().isNotEmpty && frames < 40) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+      // 讀到的那一幀就要換上：底下另外排的話這裡會兩份都在。
+      await tester.pump(const Duration(milliseconds: 8));
+      frames++;
+      expect(
+        find.text('規則5號', skipOffstage: false).evaluate().length,
+        1,
+        reason: '第 $frames 幀在底下重排',
+      );
+    }
+    expect(rule(2), findsNothing);
+  });
+
   testWidgets('搜尋中刪掉唯一一條，之後同步進來不符合的：說找不到，不說還沒有', (tester) async {
     await openPage(tester, count: 1);
     await tester.enterText(find.byType(TextField), '規則0');
