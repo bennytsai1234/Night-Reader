@@ -1961,8 +1961,7 @@ void main() {
     }
   }
 
-  testWidgets('掀紙的每一幀都不重建正文，一開始掀就可以長按選字', (tester) async {
-    segmentWordsWith(tester, (_) async => null);
+  testWidgets('掀紙的每一幀都不重建任何元件', (tester) async {
     await pumpReader(
       tester,
       waitForOpen: false,
@@ -1973,7 +1972,6 @@ void main() {
     final veil = tester
         .widget<LoadingVeil>(find.byType(LoadingVeil))
         .controller;
-    final press = await tester.startGesture(spokenWord(tester));
     final rebuilt = <String>[];
     debugOnRebuildDirtyWidget = (element, _) {
       if (veil.isRevealing) rebuilt.add('${element.widget.runtimeType}');
@@ -1987,9 +1985,21 @@ void main() {
     debugOnRebuildDirtyWidget = null;
     expect(frames, greaterThan(3));
     expect(rebuilt, isEmpty);
-    await tester.pump(held);
+    await settle(tester);
+  });
+
+  testWidgets('一開始掀紙就可以長按選字', (tester) async {
+    segmentWordsWith(tester, (_) async => null);
+    await pumpReader(
+      tester,
+      waitForOpen: false,
+      textSelectionEnabled: true,
+      ttsHighlight: firstWord,
+    );
+    await pumpReaderUntilRevealing(tester);
+    expect(find.byType(LoadingVeil), findsOneWidget, reason: '還在掀');
+    await longPressWord(tester);
     expect(selectionLayer(tester).selection.selection, isNotNull);
-    await press.up(timeStamp: held * 2);
     await settle(tester);
   });
 
