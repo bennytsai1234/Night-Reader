@@ -676,6 +676,10 @@ class AiRepairSession extends ChangeNotifier {
     final numbered = withPageIds(_pages, probe);
     _finish(fetchStep, request.url);
     _logProbe('${AiRepairLog.seconds(watch)}：${request.url}', probe);
+    if (userAgentFact(job.original, probe) case final fact?) {
+      job._checkResult = '$siteText\n\n${_redact(job, fact)}';
+      log.both(fact);
+    }
     if (usesClipboard) {
       _fail(job, '還沒設定 AI 服務');
       return;
