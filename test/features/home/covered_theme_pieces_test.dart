@@ -3,8 +3,11 @@
 
 import 'dart:async';
 import 'dart:math';
+import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_book_tiles.dart';
@@ -138,6 +141,57 @@ void main() {
       await _close(tester);
     });
   }
+
+  /// 這一刻整個畫面的像素。
+  Future<Uint8List> pixels(WidgetTester tester) async {
+    final view = tester.binding.renderViews.single;
+    final layer = view.debugLayer! as OffsetLayer;
+    return (await tester.runAsync(() async {
+      final image = await layer.toImage(view.paintBounds);
+      final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      image.dispose();
+      return data!.buffer.asUint8List();
+    }))!;
+  }
+
+  testWidgets('全部換好後返回：書卡已經先畫好，露出來那一格不重畫，和重畫的一樣', (tester) async {
+    final settings = await cover(tester);
+    settings.setThemeMode(ThemeMode.dark);
+    for (var i = 0; i < 250; i++) {
+      await tester.pump(_frame);
+    }
+    expect(looks(cards()), everyElement(Brightness.dark));
+    final inCards = <RenderObject>{};
+    void collect(RenderObject node) {
+      inCards.add(node);
+      node.visitChildren(collect);
+    }
+
+    for (final card in cards().evaluate()) {
+      collect(card.renderObject!);
+    }
+    final painted = <RenderObject>[];
+    debugOnProfilePaint = (node) {
+      if (inCards.contains(node)) painted.add(node);
+    };
+    addTearDown(() => debugOnProfilePaint = null);
+    Navigator.of(tester.element(find.text('上層'))).pop();
+    await tester.pump(_frame);
+    debugOnProfilePaint = null;
+    expect(painted, isEmpty);
+
+    await settle(tester, const Duration(seconds: 2));
+    final ahead = await pixels(tester);
+    void repaint(RenderObject node) {
+      node.markNeedsPaint();
+      node.visitChildren(repaint);
+    }
+
+    tester.binding.renderViews.single.visitChildren(repaint);
+    await tester.pump();
+    expect(listEquals(await pixels(tester), ahead), isTrue);
+    await _close(tester);
+  });
 
   for (final some in [0, 1, 3]) {
     testWidgets('換到一半（補了 $some 塊）就返回：露出來的每一格都是新的', (tester) async {

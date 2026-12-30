@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart' show CupertinoTheme, CupertinoThemeData;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
 
 import '../navigation/still_work.dart';
@@ -21,7 +22,8 @@ import 'theme_cover.dart';
 ///
 /// 頁面裡重的部分（書卡、清單的列）各自再包一層：輪到這一頁時只換骨幹，還看
 /// 不見的裡層留著舊的、自己排隊，一幀換一塊。露出來時還沒輪到的每一層都在同一
-/// 幀換上。
+/// 幀換上。換好的裡層也先畫好：看不見的頁面不會畫，不先畫的話，新顏色要等露
+/// 出來那一幀整頁一起畫。
 ///
 /// 看得見的頁面裡也用得到（[batch]）：換配色的蓋圖整張蓋著時，一頁分幾批換，
 /// 一格一批（[ThemeCover]）。這時看不看得見只問蓋圖：圓等每一批都換完才開始
@@ -93,6 +95,37 @@ class _ThemeWhenShownState extends State<ThemeWhenShown> {
   /// 記下來，不重建（每張書卡都包一層，一起重建會擠在換頁那一幀）。
   ValueListenable<TickerModeData>? _tickers;
   bool get _covered => !_tickers!.value.enabled;
+
+  /// 裡層（書卡、清單的一列）自己的圖層；最外層，和別塊共用圖層的是 null：先畫
+  /// 它等於每換一塊就把整張重畫一次。
+  RenderObject? get _ownLayer {
+    final page = context
+        .findAncestorStateOfType<_ThemeWhenShownState>()
+        ?.context
+        .findRenderObject();
+    if (page == null) return null;
+    var piece = context.findRenderObject();
+    while (piece != null && piece != page && !piece.isRepaintBoundary) {
+      piece = piece.parent;
+    }
+    return piece == page ? null : piece;
+  }
+
+  /// 這一塊在看不見時換好了：排隊先畫好，露出來那一幀直接拿來用。
+  void _queuePaint(Duration _) {
+    if (mounted && _ownLayer != null) {
+      StillWork.instance.add(_paintAhead, settled: true);
+    }
+  }
+
+  void _paintAhead() {
+    // 還有東西等著排版時不能畫；已經露出來的由那一幀自己畫。
+    if (SchedulerBinding.instance.hasScheduledFrame || !_covered) return;
+    final layer = _ownLayer;
+    if (layer == null) return;
+    layer.markNeedsPaint();
+    PaintingContext.repaintCompositedChild(layer, debugAlsoPaintedParent: true);
+  }
 
   /// 上一幀這一頁看不看得見。
   bool _wasCovered = false;
@@ -200,7 +233,9 @@ class _ThemeWhenShownState extends State<ThemeWhenShown> {
   @override
   void dispose() {
     _tickers?.removeListener(_onCoveredChanged);
-    StillWork.instance.remove(_catchUp);
+    StillWork.instance
+      ..remove(_catchUp)
+      ..remove(_paintAhead);
     super.dispose();
   }
 
@@ -230,6 +265,9 @@ class _ThemeWhenShownState extends State<ThemeWhenShown> {
           !_finishedOutside) {
         _finishing = true;
         _finishFades();
+      }
+      if (covered && _theme != null && _theme != theme) {
+        WidgetsBinding.instance.addPostFrameCallback(_queuePaint);
       }
       _theme = theme;
       _chinese = chinese;
