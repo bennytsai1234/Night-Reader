@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
@@ -59,8 +60,9 @@ class _PacedRowsState extends State<PacedRows> {
   Element? _sheet;
   Animation<double>? _slide;
 
-  /// 正在左右滑的分頁（[PacedRows.tabEdge]）。
+  /// 正在左右滑的分頁（[PacedRows.tabEdge]），與這一頁是其中的第幾頁。
   ScrollPosition? _tabs;
+  int _tab = 0;
 
   /// 這一格捲了多遠：捲動已經算好、列還沒重排，位置停在上一格。
   double _scrolled = 0;
@@ -105,14 +107,28 @@ class _PacedRowsState extends State<PacedRows> {
     );
   }
 
-  /// 分頁露出的寬度過了 [PacedRows.tabEdge]。
+  /// 這一頁露出的寬度過了 [PacedRows.tabEdge]。照這一頁離目前捲到的位置多遠算：
+  /// 一格隔得久時，頁面一出現就快到、或已經到定位。
   bool get _tabShown {
     final tabs = _tabs;
     if (tabs == null || !tabs.hasPixels || !tabs.hasViewportDimension) {
       return false;
     }
-    final part = tabs.pixels % tabs.viewportDimension;
-    return math.min(part, tabs.viewportDimension - part) > widget.tabEdge!;
+    final width = tabs.viewportDimension;
+    return width - (tabs.pixels - _tab * width).abs() > widget.tabEdge!;
+  }
+
+  int _tabIndex() {
+    var index = 0;
+    context.visitAncestorElements((element) {
+      final place = element is RenderObjectElement
+          ? element.renderObject.parentData
+          : null;
+      if (place is! SliverMultiBoxAdaptorParentData) return true;
+      index = place.index!;
+      return false;
+    });
+    return index;
   }
 
   void _showTab() {
@@ -141,6 +157,7 @@ class _PacedRowsState extends State<PacedRows> {
     }
     if (widget.tabEdge != null) {
       _tabs = Scrollable.maybeOf(context, axis: Axis.horizontal)?.position;
+      if (_tabs != null) _tab = _tabIndex();
       if (_tabShown) {
         _tabs = null;
         _pace = RowPace._(null);

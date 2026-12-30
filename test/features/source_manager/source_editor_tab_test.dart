@@ -67,7 +67,7 @@ void main() {
     expect(find.text('詳情網址規則'), findsOneWidget);
   });
 
-  for (final ms in [8, 16, 33, 50, 120]) {
+  for (final ms in [8, 16, 33, 50, 120, 200, 250, 300, 350]) {
     testWidgets('切到搜尋，一格隔 $ms 毫秒：露出來的地方輸入框都在', (tester) async {
       await openEditor(tester);
       await tester.tap(find.text('搜尋'));
