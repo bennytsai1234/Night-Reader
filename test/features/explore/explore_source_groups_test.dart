@@ -865,8 +865,13 @@ void main() {
     expect(names.evaluate().length, settled);
   });
 
-  for (final interval in [8, 16, 33, 50, 120]) {
-    testWidgets('換分組時面板往下收，每格隔 $interval 毫秒時露出來的書源列都已建好', (tester) async {
+  for (final (interval, dragged) in [
+    for (final interval in [8, 16, 33, 50, 120])
+      for (final dragged in [0.0, 60.0, 150.0]) (interval, dragged),
+  ]) {
+    testWidgets('換分組時面板往下收（先往下拖 $dragged 又彈回），每格隔 $interval 毫秒時露出來的書源列都已建好', (
+      tester,
+    ) async {
       tester.view
         ..physicalSize = const Size(393, 1200)
         ..devicePixelRatio = 1;
@@ -879,9 +884,24 @@ void main() {
       await tester.tap(find.text('分組2'));
       await tester.pumpAndSettle();
       await openGroupSheet(tester);
+      final sheet = find.byType(AppBottomSheet, skipOffstage: false);
+      if (dragged > 0) {
+        final open = tester.getTopLeft(sheet).dy;
+        final finger = await tester.startGesture(
+          tester.getCenter(find.text('書源分組')),
+        );
+        for (var i = 0; i < 10; i++) {
+          await finger.moveBy(Offset(0, dragged / 10));
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        expect(tester.getTopLeft(sheet).dy, greaterThan(open));
+        await tester.pump(const Duration(milliseconds: 300));
+        await finger.up();
+        await tester.pumpAndSettle();
+        expect(tester.getTopLeft(sheet).dy, open);
+      }
       await tester.tap(find.text('全部・小說源'));
       await tester.pump();
-      final sheet = find.byType(AppBottomSheet, skipOffstage: false);
       final seen = <double>[];
       while (sheet.evaluate().isNotEmpty) {
         await tester.pump(Duration(milliseconds: interval));
@@ -894,6 +914,33 @@ void main() {
       await tester.pumpAndSettle();
     });
   }
+
+  testWidgets('換分組、面板收到一半就返回或離開頁面，清單照樣補齊、不出錯', (tester) async {
+    for (final leave in [false, true]) {
+      await openPage(tester, [
+        for (var i = 0; i < 60; i++)
+          source('s$i', '書源$i', group: '分組${i % 16}'),
+      ]);
+      await openGroupSheet(tester);
+      await tester.tap(find.text('分組2'));
+      await tester.pumpAndSettle();
+      await openGroupSheet(tester);
+      await tester.tap(find.text('全部・小說源'));
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      if (leave) {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(seconds: 1));
+        continue;
+      }
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(AppBottomSheet), findsNothing);
+      expect(_blank(tester, 10000), 0);
+      expect(find.text('書源0'), findsOneWidget);
+    }
+  });
 
   testWidgets('dragging groups updates the saved order', (tester) async {
     final provider = await openPage(tester, [

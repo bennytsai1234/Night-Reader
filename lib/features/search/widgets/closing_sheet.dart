@@ -13,17 +13,7 @@ void closeSheetThen(
   BuildContext context,
   void Function(ClosingSheet sheet) apply,
 ) {
-  late final RenderBox box;
-  context.visitAncestorElements((element) {
-    if (element.widget is! BottomSheet) return true;
-    box = element.findRenderObject()! as RenderBox;
-    return false;
-  });
-  final sheet = ClosingSheet._(
-    ModalRoute.of(context)!.animation!,
-    height: box.size.height,
-    screen: MediaQuery.sizeOf(context).height,
-  );
+  final sheet = ClosingSheet._of(context);
   Navigator.pop(context);
   SchedulerBinding.instance.endOfFrame.then((_) => apply(sheet));
 }
@@ -32,18 +22,45 @@ void closeSheetThen(
 class ClosingSheet {
   ClosingSheet._(
     this.animation, {
+    required this._position,
     required this._height,
     required this._screen,
   });
 
+  factory ClosingSheet._of(BuildContext context) {
+    final animation = ModalRoute.of(context)!.animation!;
+    // 手指拖過的面板，收起來走的曲線和沒拖過的不同，由面板自己換；直接讀它
+    // 照著擺位置的那一個。
+    Animation<double>? position;
+    RenderBox? box;
+    context.visitAncestorElements((element) {
+      if (box == null) {
+        if (element.widget is BottomSheet) {
+          box = element.findRenderObject()! as RenderBox;
+        }
+        return true;
+      }
+      if (element.widget case AnimatedBuilder(
+        :final Animation<double> animation,
+      )) {
+        position = animation;
+      }
+      return position == null;
+    });
+    return ClosingSheet._(
+      animation,
+      position: position ?? animation,
+      height: box!.size.height,
+      screen: MediaQuery.sizeOf(context).height,
+    );
+  }
+
   /// 推動它的動畫；在它的通知裡讀 [top]，就是這一格要畫的位置。
   final Animation<double> animation;
+  final Animation<double> _position;
   final double _height;
   final double _screen;
 
   /// 上緣在畫面的哪個高度；圓角外露出來的那一塊也算露出來了。
-  double get top =>
-      _screen -
-      _height * AppMotion.sheetCurve.transform(animation.value) +
-      AppRadius.xl;
+  double get top => _screen - _height * _position.value + AppRadius.xl;
 }
