@@ -147,6 +147,13 @@ void main() {
     pushNewPage();
     await tester.pump();
     await tester.pump();
+    // 還整頁在畫面外：不畫，讀屏也沒有框，和起點全透明的換頁動畫一樣。
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(
+      tester.getRect(find.byType(Scaffold).last).left,
+      tester.view.physicalSize.width / 2.625,
+    );
+    expect(find.semantics.byLabel('新頁'), findsNothing);
     Rect globalSemanticsRect(Finder finder) {
       final node = tester.getSemantics(finder);
       var rect = node.rect;
@@ -412,6 +419,34 @@ void main() {
       expect(find.text('新頁'), findsNothing);
       expect(find.text('主頁'), findsOneWidget);
     });
+  }
+
+  for (final transition in AppPageTransition.values) {
+    for (final late in [8, 100]) {
+      testWidgets('${transition.name}: the page is still invisible on the '
+          'second frame, even when it comes ${late}ms later', (tester) async {
+        await pumpApp(tester, transition);
+        pushNewPage();
+        await tester.pump();
+        await tester.pump(Duration(milliseconds: late));
+        // 第二幀還停在起點：頁面分兩幀準備（HiddenFirstFrame）靠的是這一點。
+        double opacity() => tester
+            .widgetList<Opacity>(
+              find.ancestor(
+                of: find.byType(Scaffold).last,
+                matching: find.bySubtype<Opacity>(),
+              ),
+            )
+            .fold(1, (all, box) => all * box.opacity);
+        expect(opacity(), 0);
+        await tester.pump(
+          Duration(milliseconds: transition.duration.inMilliseconds ~/ 2),
+        );
+        expect(opacity(), greaterThan(0));
+        await tester.pumpAndSettle();
+        expect(opacity(), 1);
+      });
+    }
   }
 
   testWidgets('a slow first frame does not make the page jump', (tester) async {

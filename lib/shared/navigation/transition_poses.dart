@@ -58,9 +58,12 @@ class TopPose {
     this.frame,
   });
 
-  /// Telegram iOS 平移：新頁從右滑入、左緣陰影、轉場中帶螢幕圓角。
+  /// Telegram iOS 平移：新頁從右滑入、左緣陰影、轉場中帶螢幕圓角。還整頁在
+  /// 畫面外時不畫：推入的前兩格最忙，整頁第一次繪製留到看得到的那一格，和
+  /// 建頁面分開。
   factory TopPose.slide(double shown) => TopPose(
     fractionalOffset: Offset(1 - shown, 0),
+    opacity: shown > 0 ? 1 : 0,
     shadow: 0.9 * shown,
     radius: shown < 1 ? ScreenCorner.radius : 0,
   );

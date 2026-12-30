@@ -54,6 +54,7 @@ import 'package:night_reader/features/search/search_page.dart';
 import 'package:night_reader/features/source_manager/source_manager_page.dart';
 import 'package:night_reader/core/platform/app_file_selection_service.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/theme/theme_when_shown.dart';
 import 'package:night_reader/shared/widgets/skeleton/launch_entrance.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
 
@@ -1468,7 +1469,9 @@ class _BookshelfPageState extends State<BookshelfPage>
       height: height,
       child: CoverRevealSlot(
         placeholder: SizedBox(height: height),
-        child: _draggableBook(provider, shown, card, grid: false),
+        child: ThemeWhenShown(
+          child: _draggableBook(provider, shown, card, grid: false),
+        ),
       ),
     );
   }
@@ -1596,7 +1599,9 @@ class _BookshelfPageState extends State<BookshelfPage>
       // 格子的大小由清單給。
       height: 0,
       child: CoverRevealSlot(
-        child: _draggableBook(provider, shown, card, grid: true),
+        child: ThemeWhenShown(
+          child: _draggableBook(provider, shown, card, grid: true),
+        ),
       ),
     );
   }

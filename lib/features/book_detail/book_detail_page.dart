@@ -816,8 +816,12 @@ class _BookDetailPageState extends State<BookDetailPage>
               ),
               childCount: chapters.length,
               findChildIndexCallback: (key) {
-                final id = (key as ValueKey<int>).value;
-                if (provider.groupsVolumes) return provider.displayRowOf(id);
+                final (:grouped, :id) =
+                    (key as ValueKey<({bool grouped, int id})>).value;
+                // 換了排法，上一種的編號對不上：第幾章當成第幾列，會把舊的列
+                // 搬到很後面，多建出中間那些列。
+                if (grouped != provider.groupsVolumes) return null;
+                if (grouped) return provider.displayRowOf(id);
                 return id < chapters.length ? id : null;
               },
             ),
@@ -830,8 +834,12 @@ class _BookDetailPageState extends State<BookDetailPage>
   /// 清單拿什麼認目錄的第 [row] 列。照卷排時認章節：收放卷後底下的列只是換了
   /// 位置，整列搬過去。其他時候認第幾列：換倒序、搜尋時看得到的每一列都換成
   /// 別章，留著那一列只換字，不必整列拆掉重做。
-  static int _tocRowId(BookDetailProvider provider, int row) =>
-      provider.groupsVolumes ? provider.displayPositionAt(row) : row;
+  static ({bool grouped, int id}) _tocRowId(
+    BookDetailProvider provider,
+    int row,
+  ) => provider.groupsVolumes
+      ? (grouped: true, id: provider.displayPositionAt(row))
+      : (grouped: false, id: row);
 
   /// 目錄這次建出來的列與上次的，照章節的位置記。分卷展開、收完時底下的列只是
   /// 換了位置，樣子沒變的沿用原來那一個：清單整列搬過去，不重建（ADR 0037）。
@@ -1005,8 +1013,9 @@ class _BookDetailPageState extends State<BookDetailPage>
     return PreferredSize(
       // Selector 不是 PreferredSizeWidget：高度照玻璃頁首自己的算法。
       preferredSize: const GlassNavHeader().preferredSize,
-      // 點下去那一格要建整頁，頁首晚一格，那時頁面才露出來（ADR 0037 策略一）。
-      child: AfterHiddenFrame(
+      // 點下去那一格要建整頁的骨幹，下一格建資訊與簡介；頁首等到頁面露出來的
+      // 那一格（ADR 0037 策略一）。
+      child: AfterHiddenFrame.untilShown(
         // 先佔滿頁首的高度，內容不必在露出來那一格往下移、再排一次。
         placeholder: const SizedBox.expand(),
         child: Selector<BookDetailProvider, _NavHeaderShape>(

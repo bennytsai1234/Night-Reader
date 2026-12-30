@@ -10,9 +10,12 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/features/book_detail/book_detail_page.dart';
 import 'package:night_reader/features/book_detail/book_detail_provider.dart';
+import 'package:night_reader/features/book_detail/widgets/book_detail_skeleton.dart';
 import 'package:night_reader/features/book_detail/widgets/book_info_header.dart';
 import 'package:night_reader/features/book_detail/widgets/book_info_intro.dart';
 import 'package:night_reader/features/book_detail/widgets/book_toc_chapter_row.dart';
+import 'package:night_reader/shared/navigation/app_page_transition.dart';
+import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
@@ -52,6 +55,25 @@ class _StoredChapterDao extends Fake implements ChapterDao {
       List<BookChapter>.of(_chapters);
 }
 
+/// [page] 這一幀畫不畫得出來：在 offstage，或換頁動畫讓它全透明就不行。
+bool _shown(WidgetTester tester, Finder page) =>
+    !tester
+        .widgetList<Offstage>(
+          find.ancestor(
+            of: page,
+            matching: find.byType(Offstage, skipOffstage: false),
+          ),
+        )
+        .any((box) => box.offstage) &&
+    !tester
+        .widgetList<Opacity>(
+          find.ancestor(
+            of: page,
+            matching: find.bySubtype<Opacity>(skipOffstage: false),
+          ),
+        )
+        .any((box) => box.opacity == 0);
+
 void main() {
   const bookUrl = 'https://s.example/book/1';
   const chapterCount = 40;
@@ -74,8 +96,9 @@ void main() {
   /// 備好資料，從 [home] 那一頁開始。
   Future<void> pumpApp(
     WidgetTester tester,
-    Widget Function(Book book) home,
-  ) async {
+    Widget Function(Book book) home, {
+    int? volumeEvery,
+  }) async {
     tester.view.physicalSize = const Size(1080, 2340);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
@@ -89,6 +112,7 @@ void main() {
             title: '第${i + 1}章',
             bookUrl: bookUrl,
             index: i,
+            isVolume: volumeEvery != null && i % volumeEvery == 0,
           ),
       ]),
     );
@@ -103,8 +127,15 @@ void main() {
   }
 
   /// 開詳情、等載入完成，回傳這一頁的 Provider。
-  Future<BookDetailProvider> pumpDetail(WidgetTester tester) async {
-    await pumpApp(tester, (book) => BookDetailPage(book: book));
+  Future<BookDetailProvider> pumpDetail(
+    WidgetTester tester, {
+    int? volumeEvery,
+  }) async {
+    await pumpApp(
+      tester,
+      (book) => BookDetailPage(book: book),
+      volumeEvery: volumeEvery,
+    );
     return Provider.of<BookDetailProvider>(
       tester.element(find.byType(BookInfoHeader)),
       listen: false,
@@ -218,6 +249,46 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('分卷的目錄換倒序、搜尋、清除：不照舊編號多建又丟掉', (tester) async {
+    final provider = await pumpDetail(tester, volumeEvery: 8);
+    expect(provider.groupsVolumes, isTrue);
+    // 收起前面的卷：同一列在兩種排法裡的編號才會錯開。
+    provider
+      ..toggleVolume(0)
+      ..toggleVolume(8);
+    await tester.pumpAndSettle();
+    tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position
+        .jumpTo(600);
+    await tester.pumpAndSettle();
+    final rebuilt = recordRebuilds();
+    // [most]：清單估高本來就會多試的幾列也算在內，改前改後都一樣。
+    // 拿舊編號去找新列時，會照錯的位置再多建一輪（換倒序是 33 列）。
+    Future<void> change(
+      String what,
+      VoidCallback act, {
+      required int most,
+      int wait = 0,
+    }) async {
+      rebuilt.clear();
+      act();
+      await tester.pump(Duration(milliseconds: wait));
+      expect(
+        rebuilt.whereType<BookTocChapterRow>().length,
+        inInclusiveRange(6, most),
+        reason: what,
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await change('換倒序', provider.toggleSort, most: 21);
+    await change('改回正序', provider.toggleSort, most: 21);
+    await change('搜尋', () => provider.setSearchQuery('章'), most: 20, wait: 350);
+    await change('清除搜尋', provider.clearTocSearch, most: 18);
+    debugOnRebuildDirtyWidget = null;
+  });
+
   testWidgets('目錄換倒序、搜尋：換內容那一幀只建看得到的列，下一幀補齊', (tester) async {
     final provider = await pumpDetail(tester);
     tester
@@ -256,7 +327,102 @@ void main() {
     await tester.pumpAndSettle(const Duration(milliseconds: 350));
   });
 
-  testWidgets('打開詳情：頁首晚一幀建，頁面露出來的第一幀就在', (tester) async {
+  for (final transition in AppPageTransition.values) {
+    testWidgets('打開詳情（${transition.label}）：看不到的兩幀分著建，露出來的第一幀就齊了', (
+      tester,
+    ) async {
+      AppPageTransition.current.value = transition;
+      addTearDown(
+        () => AppPageTransition.current.value = AppPageTransition.slide,
+      );
+      await pumpApp(
+        tester,
+        (book) => Builder(
+          builder: (context) => TextButton(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => BookDetailPage(book: book),
+              ),
+            ),
+            child: const Text('開詳情'),
+          ),
+        ),
+      );
+      final page = find.byType(BookDetailPage, skipOffstage: false);
+      bool shown() => _shown(tester, page);
+      int count(Type part, {Finder? inside}) => find
+          .descendant(
+            of: inside ?? page,
+            matching: find.byType(part, skipOffstage: false),
+            skipOffstage: false,
+          )
+          .evaluate()
+          .length;
+      List<int> built() => [
+        count(BookInfoHeader),
+        // 頁首按鈕自己的骨架不算。
+        count(
+          SkeletonShapes,
+          inside: find.byType(BookDetailSkeleton, skipOffstage: false),
+        ),
+        count(GlassNavHeader),
+      ];
+      await tester.tap(find.text('開詳情'));
+      await tester.pump();
+      expect(shown(), isFalse);
+      expect(built(), [1, 0, 0]);
+      await tester.pump(const Duration(milliseconds: 8));
+      expect(shown(), isFalse, reason: '換頁動畫還停在起點');
+      expect(built(), [1, greaterThan(0), 0]);
+      final shapes = built()[1];
+      // 起點之後的第一幀；縮放前三成時間全透明，照樣已經齊了。
+      await tester.pump(const Duration(milliseconds: 8));
+      expect(shown(), transition != AppPageTransition.zoom);
+      expect(built(), [1, shapes, 1]);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(shown(), isTrue);
+      await tester.pumpAndSettle(const Duration(milliseconds: 350));
+    });
+
+    for (final gap in [8, 40, 160, 300, 600]) {
+      testWidgets('打開詳情（${transition.label}），一格隔 $gap 毫秒：露出來時頁首都在', (
+        tester,
+      ) async {
+        AppPageTransition.current.value = transition;
+        addTearDown(
+          () => AppPageTransition.current.value = AppPageTransition.slide,
+        );
+        await pumpApp(
+          tester,
+          (book) => Builder(
+            builder: (context) => TextButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => BookDetailPage(book: book),
+                ),
+              ),
+              child: const Text('開詳情'),
+            ),
+          ),
+        );
+        final page = find.byType(BookDetailPage, skipOffstage: false);
+        await tester.tap(find.text('開詳情'));
+        await tester.pump();
+        for (var frame = 1; frame < 8; frame++) {
+          await tester.pump(Duration(milliseconds: gap));
+          if (!_shown(tester, page)) continue;
+          expect(
+            find.descendant(of: page, matching: find.byType(GlassNavHeader)),
+            findsOneWidget,
+            reason: '第 $frame 格',
+          );
+        }
+        await tester.pumpAndSettle(const Duration(milliseconds: 350));
+      });
+    }
+  }
+
+  testWidgets('打開詳情：頁首最後建，內容不跟著移動', (tester) async {
     await pumpApp(
       tester,
       (book) => Builder(
@@ -304,6 +470,8 @@ void main() {
 
     await tester.pump();
     expect(hidden(), isFalse);
+    expect(title(), reserved, reason: '頁首的位置一開始就留好，內容不跟著移動');
+    await tester.pump();
     expect(bar, findsOneWidget);
     expect(title(), reserved, reason: '頁首的位置一開始就留好，內容不跟著移動');
     await tester.pumpAndSettle();
