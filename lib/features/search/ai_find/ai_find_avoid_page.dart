@@ -12,6 +12,8 @@ import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:night_reader/shared/widgets/lists/kept_rows.dart';
+
 /// AI 找書「不想看的」清單：一項一列，
 /// 點了修改、往左滑刪除（提示可「復原」），最後一列「新增」。改了就存，
 /// 跟著設定同步。
@@ -27,6 +29,7 @@ class AiFindAvoidPage extends StatefulWidget {
 class _AiFindAvoidPageState extends State<AiFindAvoidPage> {
   late List<String> _items = AiFindAvoid.read(widget.prefs);
   final UndoNotice _undoNotice = UndoNotice();
+  final KeptRows _rows = KeptRows();
 
   Future<void> _save(List<String> items) async {
     setState(() => _items = items);
@@ -81,6 +84,24 @@ class _AiFindAvoidPageState extends State<AiFindAvoidPage> {
     await _save([...others.take(index), ...added, ...others.skip(index)]);
   }
 
+  /// 沿用的列不跟著順序重建：回呼照項目現在的位置找，不記是第幾項。
+  Widget _swipeRow(String item) => SwipeActions(
+    key: ValueKey(item),
+    trailing: [
+      SwipeAction(
+        label: '刪除',
+        icon: Icons.delete_outline_rounded,
+        color: AppTint.rust.color,
+        destructive: true,
+        onPressed: () => unawaited(_remove(_items.indexOf(item))),
+      ),
+    ],
+    child: _ItemRow(
+      title: item,
+      onTap: () => unawaited(_edit(index: _items.indexOf(item))),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) => Scaffold(
     extendBodyBehindAppBar: true,
@@ -89,24 +110,11 @@ class _AiFindAvoidPageState extends State<AiFindAvoidPage> {
       child: GroupedListView(
         children: [
           GroupedSection(
+            // 用久了可能幾十項：只建畫面附近的列，刪一項時其他列照舊。
+            sliced: true,
             children: [
-              for (final (index, item) in _items.indexed)
-                SwipeActions(
-                  key: ValueKey(item),
-                  trailing: [
-                    SwipeAction(
-                      label: '刪除',
-                      icon: Icons.delete_outline_rounded,
-                      color: AppTint.rust.color,
-                      destructive: true,
-                      onPressed: () => unawaited(_remove(index)),
-                    ),
-                  ],
-                  child: _ItemRow(
-                    title: item,
-                    onTap: () => unawaited(_edit(index: index)),
-                  ),
-                ),
+              for (final item in _items)
+                _rows.of(item, item, () => _swipeRow(item)),
               GroupedRow(
                 title: '新增',
                 accent: true,

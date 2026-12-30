@@ -20,13 +20,20 @@ class RowBatch {
   final int? withinFrames;
 
   int? _built;
+  late int _first = first;
   int _generation = 0;
   late int _pace = perFrame;
 
   /// 下一次畫的那一格（正在建的話就是這一格）是一整批新的列。那一格畫完時
   /// 回報：還要幾格，最後一列才建好。系統關閉動畫時內容立刻就看得到，照舊
   /// 一次建完。
-  Future<int> begin() {
+  ///
+  /// 不看 `accessibleNavigation`：Android 上任何無障礙服務（自動點擊、隨選
+  /// 朗讀）讀過一次畫面，它就一直是真的，不代表有人在用讀屏。
+  ///
+  /// [first] 是這一批前幾列馬上建，沒給就照平常的：看得到幾列每次不同時
+  /// （上面還蓋著面板）由呼叫的地方算。
+  Future<int> begin({int? first}) {
     if (SchedulerBinding
         .instance
         .platformDispatcher
@@ -35,11 +42,12 @@ class RowBatch {
       return Future.value(0);
     }
     _built = 0;
+    _first = first ?? this.first;
     _pace = perFrame;
     final generation = ++_generation;
     return SchedulerBinding.instance.endOfFrame.then((_) {
       if (generation != _generation) return 0;
-      final later = _built! - first;
+      final later = _built! - _first;
       _built = null;
       if (later <= 0) return 0;
       final frames = withinFrames;
@@ -53,7 +61,7 @@ class RowBatch {
     final built = _built;
     if (built == null) return null;
     _built = built + 1;
-    return built < first ? null : built - first;
+    return built < _first ? null : built - _first;
   }
 
   /// 晚建的第 [index] 列要等幾格；這一批有幾列在第一格畫完才知道。

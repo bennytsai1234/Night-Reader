@@ -9,16 +9,28 @@ import 'package:night_reader/shared/widgets/book/book_kind_mark.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
+import 'package:provider/provider.dart';
 
 import '../search_provider.dart';
 
 /// 搜尋條件選單裡，類別以外的兩項。
 enum _SearchOption { scope, precise }
 
+/// 搜尋框看得到的狀態；只有這些值變了才重建，搜尋進度與結果批次不會順便
+/// 更新它。各類別的書源數打開選單時才讀。
+typedef _FieldState = ({
+  BookSourceKind kind,
+  String scope,
+  bool precision,
+  bool unfinished,
+});
+
 /// 搜尋頁首，一行：返回、搜尋框、✦（AI 找書，ADR 0060）。
 ///
 /// 要搜哪一類書、搜尋範圍與精準搜尋收在搜尋框右端的一顆小膠囊裡。搜尋由鍵盤的
 /// 搜尋鍵送出；搜尋中，清除鈕的位置換成「結束」。
+///
+/// 跟著 [provider] 變的只有搜尋框（[_FieldState]），左右兩顆鈕不重建。
 class SearchAppBar extends StatelessWidget implements PreferredSizeWidget {
   final TextEditingController controller;
   final FocusNode focusNode;
@@ -42,6 +54,13 @@ class SearchAppBar extends StatelessWidget implements PreferredSizeWidget {
   @override
   Size get preferredSize => const GlassNavHeader().preferredSize;
 
+  static _FieldState _fieldStateOf(SearchProvider provider) => (
+    kind: provider.kind,
+    scope: provider.searchScope.toString(),
+    precision: provider.precisionSearch,
+    unfinished: provider.stage.unfinished,
+  );
+
   @override
   Widget build(BuildContext context) {
     return GlassNavHeader(
@@ -51,21 +70,24 @@ class SearchAppBar extends StatelessWidget implements PreferredSizeWidget {
         tooltip: '返回',
         onPressed: onBack,
       ),
-      search: SearchField(
-        controller: controller,
-        focusNode: focusNode,
-        hintText: '搜尋書名或作者',
-        // 窄手機上讓位給寫著類別的小膠囊，沒打字時膠囊才不會只剩圖示。
-        shortHintText: '書名或作者',
-        onSubmitted: onSearch,
-        // 放到背景後暫停中的也還沒搜完：照樣是「結束」（ADR 0070）。
-        onStop: provider.stage.unfinished ? provider.stopSearch : null,
-        capsule: SearchFieldCapsule(
-          widthOf: (context) => _FilterCapsule.widthOf(context, provider),
-          builder: (context, {required compact}) => _FilterCapsule(
-            provider: provider,
-            onScopePressed: onScopePressed,
-            compact: compact,
+      search: Selector<SearchProvider, _FieldState>(
+        selector: (_, provider) => _fieldStateOf(provider),
+        builder: (context, _, _) => SearchField(
+          controller: controller,
+          focusNode: focusNode,
+          hintText: '搜尋書名或作者',
+          // 窄手機上讓位給寫著類別的小膠囊，沒打字時膠囊才不會只剩圖示。
+          shortHintText: '書名或作者',
+          onSubmitted: onSearch,
+          // 放到背景後暫停中的也還沒搜完：照樣是「結束」（ADR 0070）。
+          onStop: provider.stage.unfinished ? provider.stopSearch : null,
+          capsule: SearchFieldCapsule(
+            widthOf: (context) => _FilterCapsule.widthOf(context, provider),
+            builder: (context, {required compact}) => _FilterCapsule(
+              provider: provider,
+              onScopePressed: onScopePressed,
+              compact: compact,
+            ),
           ),
         ),
       ),

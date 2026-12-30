@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
@@ -15,6 +17,10 @@ import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart'
 import 'package:night_reader/shared/widgets/skeleton/skeleton_switcher.dart';
 
 import '../models/search_scope.dart';
+import 'close_sheet_then.dart';
+
+import 'package:night_reader/shared/widgets/lists/kept_rows.dart';
+import 'package:night_reader/shared/widgets/lists/paced_rows.dart';
 
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
@@ -81,12 +87,46 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
   bool _sourcesLoading = true;
   Object? _sourcesLoadError;
 
+  /// 滑入途中讀到書源、勾一列都會重建面板；內容沒變的列不跟著重建。
+  KeptRows _groupRows = KeptRows();
+  KeptRows _sourceRows = KeptRows();
+
+  /// 沒選的那一頁先在底下建好，切過去只換畫面。面板靜止這麼久才建，不和
+  /// 滑入、選項滑動擠在同一格。
+  static const Duration _restBeforeSpare = Duration(milliseconds: 400);
+  Timer? _spareTimer;
+  bool _spareReady = false;
+
+  void _scheduleSpare() {
+    _spareTimer?.cancel();
+    _spareTimer = Timer(_restBeforeSpare, () {
+      if (!_sourcesLoading) setState(() => _spareReady = true);
+    });
+  }
+
+  void _setMode(_ScopeMode mode) {
+    if (mode == _mode) return;
+    // 離開的那一頁拿掉，再切回來從頂端開始，靜止後重新備好。
+    setState(() {
+      switch (_mode) {
+        case _ScopeMode.groups:
+          _groupRows = KeptRows();
+        case _ScopeMode.source:
+          _sourceRows = KeptRows();
+      }
+      _mode = mode;
+      _spareReady = false;
+    });
+    _scheduleSpare();
+  }
+
   @override
   void initState() {
     super.initState();
     _mode = widget.currentScope.isSource
         ? _ScopeMode.source
         : _ScopeMode.groups;
+    _scheduleSpare();
     _loadSources();
   }
 
@@ -99,7 +139,8 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
     }
     try {
       final dao = getIt<BookSourceDao>();
-      final sources = (await dao.getAll())
+      // 這裡只用到名稱、網址與能不能搜，不必把每個書源的規則整份讀出來。
+      final sources = (await dao.getAllPart())
           .where((source) => source.isSearchEnabledByRuntime)
           .toList();
       if (!mounted) return;
@@ -121,7 +162,11 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
       _allSources = [];
       _filteredSources = [];
     } finally {
-      if (mounted) setState(() => _sourcesLoading = false);
+      if (mounted) {
+        _sourceRows = KeptRows();
+        setState(() => _sourcesLoading = false);
+        _scheduleSpare();
+      }
     }
   }
 
@@ -140,6 +185,7 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
 
   @override
   void dispose() {
+    _spareTimer?.cancel();
     _searchController.dispose();
     super.dispose();
   }
@@ -155,8 +201,7 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
       leading: GlassTextButton(
         label: '全部書源',
         onPressed: () {
-          widget.onScopeChanged(SearchScope());
-          Navigator.pop(context);
+          _apply(SearchScope());
         },
       ),
       trailing: GlassTextButton(
@@ -187,16 +232,17 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
                       GlassSegment(_ScopeMode.source, '書源'),
                     ],
                     selected: _mode,
-                    onChanged: (mode) => setState(() => _mode = mode),
+                    onChanged: _setMode,
                   ),
                 ),
               ),
               Expanded(
-                child: KeyedSubtree(
-                  key: ValueKey(_mode),
-                  child: _mode == _ScopeMode.groups
-                      ? _buildGroupTab()
-                      : _buildSourceTab(),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    for (final mode in _ScopeMode.values)
+                      if (mode == _mode || _spareReady) _buildTab(mode),
+                  ],
                 ),
               ),
             ],
@@ -220,6 +266,24 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
     );
   }
 
+  Widget _buildTab(_ScopeMode mode) {
+    final shown = mode == _mode;
+    return Offstage(
+      key: ValueKey(mode),
+      offstage: !shown,
+      child: TickerMode(
+        enabled: shown,
+        child: ExcludeFocus(
+          excluding: !shown,
+          child: switch (mode) {
+            _ScopeMode.groups => _buildGroupTab(),
+            _ScopeMode.source => _buildSourceTab(),
+          },
+        ),
+      ),
+    );
+  }
+
   Widget _emptyHint(String text) {
     return Center(
       child: UiText(
@@ -233,48 +297,60 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
 
   static const _listPadding = EdgeInsets.only(bottom: AppGrouped.sectionGap);
 
+  /// 一頁的清單：面板滑入前、或還藏著先備好時（[mode] 不是選中的那一頁），列分
+  /// 幾格建。
+  Widget _pacedList(
+    _ScopeMode mode,
+    Widget Function(Widget Function(Widget row) paced) builder,
+  ) => PacedRows(
+    unseen: (context) => mode != _mode || AppBottomSheet.isOpening(context),
+    first: 3,
+    builder: (context, pace) => LayoutBuilder(
+      builder: (context, constraints) => builder(
+        (row) => pace.row(
+          context,
+          row,
+          constraints.maxWidth - AppGrouped.margin * 2,
+        ),
+      ),
+    ),
+  );
+
   Widget _buildGroupTab() {
     if (widget.groups.isEmpty) {
       return _emptyHint('沒有分組');
     }
 
-    final primary = Theme.of(context).colorScheme.primary;
     final count = widget.groups.length;
-    return ListView.builder(
-      padding: _listPadding,
-      itemCount: count,
-      itemBuilder: (context, index) {
-        final group = widget.groups[index];
-        final isSelected = _selectedGroups.contains(group);
-        // 分組可複選：打勾表示納入，不套用互斥語意的 GroupedCheckRow。
-        return GroupedSliceItem(
-          index: index,
-          count: count,
-          child: Semantics(
-            checked: isSelected,
-            child: GroupedRow(
-              translateTitle: false,
-              title: group,
-              showChevron: false,
-              onTap: () {
-                setState(() {
-                  if (isSelected) {
-                    _selectedGroups.remove(group);
-                  } else {
-                    _selectedGroups.add(group);
-                  }
-                });
-              },
-              trailing: SizedBox(
-                width: 22,
-                child: isSelected
-                    ? Icon(Icons.check_rounded, size: 22, color: primary)
-                    : null,
+    return _pacedList(
+      _ScopeMode.groups,
+      (paced) => ListView.builder(
+        padding: _listPadding,
+        itemCount: count,
+        itemBuilder: (context, index) {
+          final group = widget.groups[index];
+          final isSelected = _selectedGroups.contains(group);
+          return _groupRows.of(
+            group,
+            (index, count, isSelected),
+            () => GroupedSliceItem(
+              index: index,
+              count: count,
+              child: paced(
+                _GroupChoiceRow(
+                  group: group,
+                  selected: isSelected,
+                  onTap: () => setState(() {
+                    if (!_selectedGroups.remove(group)) {
+                      _selectedGroups.add(group);
+                    }
+                  }),
+                ),
               ),
             ),
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
 
@@ -328,24 +404,35 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
     if (count == 0) {
       return _emptyHint(_allSources.isEmpty ? '目前沒有可搜尋的書源' : '找不到符合條件的書源');
     }
-    return ListView.builder(
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      padding: _listPadding,
-      itemCount: count,
-      itemBuilder: (context, index) {
-        final source = _filteredSources[index];
-        return GroupedSliceItem(
-          index: index,
-          count: count,
-          child: GroupedCheckRow(
-            translate: false,
-            title: source.bookSourceName,
-            subtitle: source.bookSourceUrl,
-            selected: _selectedSource?.bookSourceUrl == source.bookSourceUrl,
-            onTap: () => setState(() => _selectedSource = source),
-          ),
-        );
-      },
+    return _pacedList(
+      _ScopeMode.source,
+      (paced) => ListView.builder(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        padding: _listPadding,
+        itemCount: count,
+        itemBuilder: (context, index) {
+          final source = _filteredSources[index];
+          final selected =
+              _selectedSource?.bookSourceUrl == source.bookSourceUrl;
+          return _sourceRows.of(
+            source.bookSourceUrl,
+            (index, count, selected),
+            () => GroupedSliceItem(
+              index: index,
+              count: count,
+              child: paced(
+                GroupedCheckRow(
+                  translate: false,
+                  title: source.bookSourceName,
+                  subtitle: source.bookSourceUrl,
+                  selected: selected,
+                  onTap: () => setState(() => _selectedSource = source),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -360,9 +447,54 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
           ? SearchScope.fromSource(_selectedSource!)
           : SearchScope();
     }
-    widget.onScopeChanged(newScope);
-    Navigator.pop(context);
+    _apply(newScope);
   }
+
+  void _apply(SearchScope scope) {
+    final changed = widget.onScopeChanged;
+    closeSheetThen(context, (_) => changed(scope));
+  }
+}
+
+/// 「分組」分頁的一列。可複選：打勾表示納入，不套用互斥語意的
+/// [GroupedCheckRow]。
+class _GroupChoiceRow extends StatelessWidget implements PaceableRow {
+  const _GroupChoiceRow({
+    required this.group,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String group;
+  final bool selected;
+  final VoidCallback onTap;
+
+  GroupedRow _row(BuildContext context) => GroupedRow(
+    translateTitle: false,
+    title: group,
+    showChevron: false,
+    onTap: onTap,
+    trailing: SizedBox(
+      width: 22,
+      child: selected
+          ? Icon(
+              Icons.check_rounded,
+              size: 22,
+              color: Theme.of(context).colorScheme.primary,
+            )
+          : null,
+    ),
+  );
+
+  @override
+  GroupedItemShape skeletonShape(
+    BuildContext context, {
+    required double width,
+  }) => _row(context).skeletonShape(context, width: width);
+
+  @override
+  Widget build(BuildContext context) =>
+      Semantics(checked: selected, child: _row(context));
 }
 
 /// 「書源」分頁讀書源時的骨架：和換上的清單同一張卡片、同樣的列（名稱與

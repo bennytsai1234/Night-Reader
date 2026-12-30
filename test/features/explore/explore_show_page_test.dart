@@ -16,9 +16,11 @@ import 'package:night_reader/features/explore/widgets/explore_book_item.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/book/toc_volume_row.dart';
+import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/skeleton/cover_reveal.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
+import 'package:night_reader/shared/widgets/skeleton/painted_when.dart';
 import 'package:provider/provider.dart';
 import 'package:night_reader/features/search/hidden_books.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -152,6 +154,61 @@ void main() {
     await tester.pump(AppNotice.duration);
   });
 
+  testWidgets('隱藏一本後，下面的書沿用原本那一列，只是往上補', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    if (getIt.isRegistered<HiddenBooks>()) {
+      await getIt.unregister<HiddenBooks>();
+    }
+    getIt.registerSingleton<SharedPreferences>(
+      await SharedPreferences.getInstance(),
+    );
+    addTearDown(() async {
+      await getIt.unregister<HiddenBooks>();
+      await getIt.unregister<SharedPreferences>();
+    });
+    await pumpCategory(
+      tester,
+      (source, url, {page, cancelToken}) async =>
+          page == 1 ? [for (var i = 0; i < 30; i++) listed(i)] : [],
+      extras: (source, book, {cancelToken}) async =>
+          (coverUrl: '', wordCount: ''),
+    );
+    await tester.pumpAndSettle();
+    State row(int i) => tester.state(
+      find.ancestor(
+        of: find.text('書$i'),
+        matching: find.byType(CoverRevealSlot),
+      ),
+    );
+    Widget card(int i) => tester.widget(
+      find.ancestor(
+        of: find.text('書$i'),
+        matching: find.byType(ExploreBookItem),
+      ),
+    );
+    final before = [for (var i = 1; i < 6; i++) row(i)];
+    final cards = [for (var i = 1; i < 6; i++) card(i)];
+    final top = tester.getTopLeft(find.text('書0'));
+    await tester.longPress(find.text('書0'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('隱藏'));
+    await tester.pumpAndSettle();
+    expect(find.text('書0'), findsNothing);
+    expect([for (var i = 1; i < 6; i++) row(i)], before);
+    // 書沒變，那一列的內容也不必重建。
+    expect([for (var i = 1; i < 6; i++) card(i)], cards);
+    expect(tester.getTopLeft(find.text('書1')), top);
+
+    // 放回時原本的列也不重建。
+    await tester.tap(find.text('復原'));
+    await tester.pumpAndSettle();
+    await tester.pump();
+    expect(tester.getTopLeft(find.text('書0')), top);
+    expect([for (var i = 1; i < 6; i++) row(i)], before);
+    expect([for (var i = 1; i < 6; i++) card(i)], cards);
+    await tester.pump(AppNotice.duration);
+  });
+
   testWidgets('重新整理回來同一本書時沿用原本那一列，封面不重新淡入', (tester) async {
     await pumpCategory(
       tester,
@@ -183,6 +240,45 @@ void main() {
   int skeletonMarks(WidgetTester tester) =>
       find.byType(SkeletonBox).evaluate().length +
       find.byType(SkeletonShapes).evaluate().length;
+
+  testWidgets('書名折兩行、比佔位高的列：從看得到的第一格起，每一列的位置都不動', (tester) async {
+    final gate = Completer<void>();
+    await pumpCategory(
+      tester,
+      (source, url, {page, cancelToken}) async {
+        await gate.future;
+        return page == 1
+            ? [
+                for (var i = 0; i < 30; i++)
+                  listed(i)..name = '書$i・${'很長的書名' * 6}',
+              ]
+            : [];
+      },
+      extras: (source, book, {cancelToken}) async =>
+          (coverUrl: '', wordCount: ''),
+    );
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    final names = find.textContaining(RegExp(r'^書\d+・'));
+    gate.complete();
+    final placed = <String, double>{};
+    var hiddenFrames = 0;
+    for (var i = 0; i < 90; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      for (final row in names.evaluate()) {
+        if (!row.findAncestorWidgetOfExactType<PaintedWhen>()!.shown) {
+          hiddenFrames++;
+          continue;
+        }
+        final name = (row.widget as Text).data!;
+        final top = tester.getTopLeft(find.byWidget(row.widget)).dy;
+        expect(top, placed[name] ??= top, reason: '第 $i 格 $name');
+      }
+    }
+    expect(hiddenFrames, greaterThan(0), reason: '列是在還看不到時分幾格建的');
+    expect(placed.length, greaterThan(4));
+  });
 
   testWidgets('還不知道有哪些書：載入中留白，書到了直接換成書單', (tester) async {
     final gate = await pumpGated(tester, 30);
@@ -309,10 +405,17 @@ void main() {
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
     final maxBefore = position.maxScrollExtent;
     final before = tester.getTopLeft(row(29));
+    final header = find.byType(GlassNavHeader).evaluate().single;
+    final headerWidget = header.widget;
+    final slots = find.byType(CoverRevealSlot).evaluate().toList();
+    final slotWidgets = [for (final slot in slots) slot.widget];
     // 下一頁沒有新書：到底了，轉圈列換成同高的空白，捲動範圍不變。
     secondPage.complete(const []);
     await tester.pump();
     await tester.pump();
+    // 頁首與已經在畫面上的書都沒變，不跟著重建。
+    expect(header.widget, same(headerWidget));
+    expect([for (final slot in slots) slot.widget], slotWidgets);
     expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(position.maxScrollExtent, maxBefore);
     expect(tester.getTopLeft(row(29)), before);

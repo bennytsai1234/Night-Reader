@@ -392,10 +392,20 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
     return sources;
   }
 
+  /// 按了重試、還在讀書源的有幾次。這段時間還不算搜尋中，捲到底的下一頁要讓
+  /// 給它（[loadMore]）：下一頁先開始的話，讀好時已經在搜尋，重試就不見了。
+  int _preparingRetries = 0;
+
   Future<void> retryFailed() async {
     if (key.isEmpty || failures.isEmpty || isSearching) return;
     final ticket = _ticket;
-    final sources = await retryableSources();
+    final List<BookSource> sources;
+    _preparingRetries++;
+    try {
+      sources = await retryableSources();
+    } finally {
+      _preparingRetries--;
+    }
     // 讀書源的時候開始了新的一次或另一次重試，這次就不重試。
     if (_disposed || ticket != _ticket || isSearching || sources.isEmpty) {
       return;
@@ -417,17 +427,20 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
   }
 
   /// 結果捲到底：上一頁搜到新書的書源接著搜下一頁，搜到的書接在結果裡。
-  /// 搜尋中、沒有下一頁（[hasMorePages]）時不做。
+  /// 搜尋中、正要重試、沒有下一頁（[hasMorePages]）時不做。
   ///
   /// 送出前照網址讀現在的書源（同重試與接著搜暫停的）：這段時間改過規則的
   /// 照新的，停用、刪掉或換了類別的不再送，已經搜到的書留著。只看上一頁搜
   /// 過的，新加入的書源不從第 2 頁插進來。
   Future<void> loadMore() async {
-    if (_disposed || isSearching || key.isEmpty || !hasMorePages) return;
+    if (_disposed || isSearching || _preparingRetries > 0) return;
+    if (key.isEmpty || !hasMorePages) return;
     final ticket = _ticket;
     final sources = await _stillSearchable(_withMore);
     // 讀書源的時候開始了新的一次、重試、按了結束或放到背景：這次不搜。
     if (_disposed || ticket != _ticket || isSearching || !hasMorePages) return;
+    // 讀的時候按了重試：重試先做。
+    if (_preparingRetries > 0) return;
     final pages = {
       for (final source in sources)
         source.bookSourceUrl: (_pages[source.bookSourceUrl] ?? 1) + 1,

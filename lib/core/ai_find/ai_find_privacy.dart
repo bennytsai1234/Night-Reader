@@ -2,15 +2,28 @@ import '../ai_repair/agent_loop.dart';
 import '../ai_repair/ai_repair_secrets.dart';
 import '../models/search/ai_find_record.dart';
 import '../models/search/search_book.dart';
+import '../network/secret_text.dart';
 
 /// 找書暫停、補條件與歷史共用。登入值可能在一輪工具執行完才知道，
 /// 寫出時要用當下的清單再遮一次，不能改到書庫給的原書或原對話。
 class AiFindPrivacy {
-  const AiFindPrivacy(this._secrets);
+  AiFindPrivacy(this._secrets);
 
   final Set<String> _secrets;
 
-  String text(String value) => redactAiRepairSecrets(value, _secrets);
+  /// 每個秘密在文字裡可能長的樣子。一份存檔有幾千段字，每段重算一次會佔住
+  /// 主執行緒。
+  late final Set<String> _forms = {
+    for (final secret in _secrets) ...secretForms(secret),
+  }..remove('');
+
+  String text(String value) =>
+      _mayHold(value) ? redactAiRepairSecrets(value, _secrets) : value;
+
+  /// 一定不含秘密的（幾乎每一段）不必走整套遮蔽。網址跳脫的大小寫可能和
+  /// [_forms] 不同，有百分號的照走。
+  bool _mayHold(String value) =>
+      _forms.any((form) => value.contains(form.contains('%') ? '%' : form));
 
   /// 網址和變數要原樣才能交給書源。不能保留的略去，不能用遮過的網址
   /// 抓書或用另一個書源代替。書和主書源對不起來就只保留原來的編號。

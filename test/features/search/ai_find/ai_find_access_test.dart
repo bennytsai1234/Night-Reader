@@ -352,7 +352,7 @@ void main() {
       var round = 0;
       final again = AiFindSession.restore(
         saved.last,
-        library: library(SearchScope(AiFindSession.scopeOf(saved.last)!)),
+        library: (scope) => library(SearchScope(scope)),
         log: log(),
         ask: (messages, _) async {
           if (round > 0) results.add(messages.last.content);

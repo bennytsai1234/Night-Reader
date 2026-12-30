@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -16,6 +18,7 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
+import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:provider/provider.dart';
@@ -565,6 +568,238 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('編輯「C」'), findsOneWidget);
     expect(provider.orderedUserGroups, ['A', 'C', 'B']);
+  });
+
+  testWidgets('被整頁蓋住時書源變了先不重建，返回的第一格就是新的清單', (tester) async {
+    final provider = await openPage(tester, [
+      for (var i = 0; i < 5; i++) source('s$i', '書源$i'),
+    ]);
+    Finder row(int i) => find.text('書源$i', skipOffstage: false);
+    final kept = tester.widget(
+      find.ancestor(of: row(3), matching: find.byType(GroupedSliceItem)),
+    );
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    unawaited(
+      navigator.push(
+        MaterialPageRoute<void>(
+          builder: (_) => const Scaffold(body: Text('蓋住')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.runAsync(
+      () => dao.updateEnabledExploreByUrl('https://s1.example', false),
+    );
+    await settle(tester);
+    // 資料已經是新的，藏著的畫面還沒換。
+    expect(provider.sources, hasLength(4));
+    expect(row(1), findsOneWidget);
+
+    navigator.pop();
+    await tester.pump();
+    expect(find.text('書源1', skipOffstage: false), findsNothing);
+    expect(row(0), findsOneWidget);
+    // 留下來的列沿用同一個元件。
+    expect(
+      tester.widget(
+        find.ancestor(of: row(3), matching: find.byType(GroupedSliceItem)),
+      ),
+      same(kept),
+    );
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('停用不影響發現頁列哪些書源時，清單不重建，選單照最新的資料', (tester) async {
+    final provider = await openPage(tester, [
+      for (var i = 0; i < 5; i++) source('s$i', '書源$i'),
+    ]);
+    final before = provider.sources;
+    final list = tester.widget(find.bySubtype<ListView>());
+    await tester.runAsync(
+      () => dao.updateEnabledByUrl('https://s1.example', false),
+    );
+    await settle(tester);
+    expect(provider.sources, isNot(same(before)));
+    expect(provider.sources[1].enabled, isFalse);
+    expect(tester.widget(find.bySubtype<ListView>()), same(list));
+  });
+
+  testWidgets('往右拖返回剛露出來時就是新的清單', (tester) async {
+    await openPage(tester, [for (var i = 0; i < 5; i++) source('s$i', '書源$i')]);
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    unawaited(
+      navigator.push(
+        MaterialPageRoute<void>(
+          builder: (_) => const Scaffold(body: Text('蓋住')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.runAsync(
+      () => dao.updateEnabledExploreByUrl('https://s1.example', false),
+    );
+    await settle(tester);
+    expect(find.text('書源1', skipOffstage: false), findsOneWidget);
+
+    final gesture = await tester.startGesture(const Offset(5, 300));
+    await gesture.moveBy(const Offset(40, 0));
+    await tester.pump();
+    await gesture.moveBy(const Offset(40, 0));
+    await tester.pump();
+    expect(find.text('書源0'), findsOneWidget);
+    expect(find.text('書源1', skipOffstage: false), findsNothing);
+    await gesture.up();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('對話框蓋著時看得到底下，書源變了馬上換', (tester) async {
+    await openPage(tester, [for (var i = 0; i < 5; i++) source('s$i', '書源$i')]);
+    unawaited(
+      showDialog<void>(
+        context: tester.element(find.text('書源0')),
+        builder: (_) => const AlertDialog(content: Text('對話框')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.runAsync(
+      () => dao.updateEnabledExploreByUrl('https://s1.example', false),
+    );
+    await settle(tester);
+    expect(find.text('書源1', skipOffstage: false), findsNothing);
+  });
+
+  testWidgets('換回全部的那一格只建看得到的書源，畫面外的下一格才建', (tester) async {
+    final provider = await openPage(tester, [
+      for (var i = 0; i < 40; i++)
+        source('s$i', '書源$i', group: i == 0 ? '分組' : null),
+    ]);
+    final rows = find.byType(GroupedSliceItem, skipOffstage: false);
+    final settled = rows.evaluate().length;
+    provider.setGroupFilter('分組');
+    await tester.pumpAndSettle();
+    expect(rows, findsOneWidget);
+
+    provider.setGroupFilter(null);
+    await tester.pump();
+    final shown = rows.evaluate().length;
+    expect(shown, lessThan(settled));
+    expect(
+      tester.getBottomLeft(rows.at(shown - 1)).dy,
+      greaterThanOrEqualTo(600),
+    );
+    await tester.pump(const Duration(milliseconds: 8));
+    expect(rows.evaluate().length, settled);
+  });
+
+  testWidgets('打開分組面板的第一格還看不到，只建一部分的列', (tester) async {
+    await openPage(tester, [
+      for (var i = 0; i < 9; i++) source('s$i', '書源$i', group: '分組$i'),
+    ]);
+    final rows = find.byType(GroupedRow, skipOffstage: false);
+    await tester.tap(find.byTooltip('分組'));
+    await tester.pump();
+    final hidden = rows.evaluate().length;
+    // 還沒建的列先佔真正的高度：面板一開始就是最後的高度。
+    final sheet = find.byType(AppBottomSheet, skipOffstage: false);
+    final height = tester.getSize(sheet).height;
+    expect(
+      tester.getTopLeft(find.text('書源分組', skipOffstage: false)).dy,
+      greaterThanOrEqualTo(600),
+    );
+    // 看得到之後一格補三列。
+    var shown = hidden;
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+      final now = rows.evaluate().length;
+      expect(now - shown, lessThanOrEqualTo(3));
+      shown = now;
+    }
+    expect(hidden, lessThan(shown));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(sheet).height, height);
+    expect(rows.evaluate().length, shown);
+  });
+
+  testWidgets('選分組時面板邊收起邊換打勾，其他列不重建', (tester) async {
+    final provider = await openPage(tester, [
+      for (var i = 0; i < 6; i++) source('s$i', '書源$i', group: '分組$i'),
+    ]);
+    await openGroupSheet(tester);
+    Finder row(String title) =>
+        find.widgetWithText(GroupedRow, title, skipOffstage: false);
+    final before = {for (var i = 0; i < 6; i++) i: tester.widget(row('分組$i'))};
+
+    await tester.tap(find.text('分組2'));
+    await tester.pump();
+    // 面板先開始收，底下的清單下一格才換，不擠在同一格。
+    expect(find.text('書源1', skipOffstage: false), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 8));
+    expect(provider.selectedGroup, '分組2');
+    expect(find.text('書源1', skipOffstage: false), findsNothing);
+    // 打勾換到這一列。
+    expect(
+      find.descendant(
+        of: row('分組2'),
+        matching: find.byIcon(Icons.check_rounded),
+      ),
+      findsOneWidget,
+    );
+    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+    for (final i in [0, 1, 3, 4, 5]) {
+      expect(tester.widget(row('分組$i')), same(before[i]), reason: '分組$i');
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('書源分組'), findsNothing);
+  });
+
+  testWidgets('選「全部」還原清單：面板蓋著的列晚點建，露出來的每一格都已經建好', (tester) async {
+    await openPage(tester, [
+      for (var i = 0; i < 40; i++)
+        source('s$i', '書源$i', group: i < 5 ? '分組$i' : null),
+    ]);
+    final rows = find.byType(GroupedSliceItem, skipOffstage: false);
+    final names = find.textContaining(RegExp(r'^書源\d+$'), skipOffstage: false);
+    final settled = names.evaluate().length;
+    final onScreen = [
+      for (var i = 0; i < settled; i++)
+        if (tester.getTopLeft(names.at(i)).dy < 600) i,
+    ].length;
+    await openGroupSheet(tester);
+    await tester.tap(find.text('分組2'));
+    await tester.pumpAndSettle();
+    expect(names, findsOneWidget);
+
+    await openGroupSheet(tester);
+    await tester.tap(find.text('全部・小說源'));
+    await tester.pump();
+    final sheet = find.byType(AppBottomSheet, skipOffstage: false);
+    final rowHeight = tester.getSize(rows.first).height;
+    var before = names.evaluate().length;
+    for (var frame = 0; frame < 60; frame++) {
+      await tester.pump(const Duration(milliseconds: 8));
+      final built = names.evaluate().length;
+      if (frame == 0) {
+        expect(built, greaterThan(before));
+        expect(built, lessThan(onScreen - 3), reason: '面板蓋著的先不建');
+      } else {
+        // 蓋著的一格 4 列；最後畫面外預先建的 6 列照舊在同一格。
+        expect(
+          built - before,
+          lessThanOrEqualTo(built > onScreen ? 6 : 4),
+          reason: '第 $frame 格',
+        );
+      }
+      before = built;
+      // 面板上緣以上看得到的列都在。
+      final top = sheet.evaluate().isEmpty
+          ? 600.0
+          : tester.getTopLeft(sheet).dy.clamp(0.0, 600.0);
+      final last = tester.getTopLeft(names.at(built - 1)).dy;
+      expect(last + rowHeight, greaterThanOrEqualTo(top), reason: '第 $frame 格');
+    }
+    await tester.pumpAndSettle();
+    expect(names.evaluate().length, settled);
   });
 
   testWidgets('dragging groups updates the saved order', (tester) async {
