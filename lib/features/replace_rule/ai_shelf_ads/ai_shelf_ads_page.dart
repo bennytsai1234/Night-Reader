@@ -135,12 +135,12 @@ class _AiShelfAdsPageState extends State<AiShelfAdsPage> {
   /// 頁面看著這一次；推入動畫播完才開始（ADR 0018）。
   void _attach(AiShelfAdsRun run) {
     run
-      ..attach()
+      ..attach(this)
       ..addListener(_redraw);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _run != run) return;
       final route = pageRouteOf(context);
-      run.route = route;
+      run.showOn(this, route);
       final animation = route?.animation;
       if (animation == null || animation.isCompleted) {
         run.start();
@@ -159,7 +159,7 @@ class _AiShelfAdsPageState extends State<AiShelfAdsPage> {
   void _release() {
     _run
       ?..removeListener(_redraw)
-      ..detach();
+      ..detach(this);
     _run = null;
   }
 

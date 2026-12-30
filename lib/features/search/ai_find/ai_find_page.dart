@@ -310,12 +310,12 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
   /// 每一輪的進度、暫停與結束都由這一次通知。
   void _attach(AiFindRun run) {
     run
-      ..attach()
+      ..attach(this)
       ..addListener(_workChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final route = pageRouteOf(context);
-      run.route = route;
+      run.showOn(this, route);
       final animation = route?.animation;
       if (animation == null || animation.isCompleted) {
         run.start();
@@ -340,7 +340,7 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
     if (run != null) {
       run
         ..removeListener(_workChanged)
-        ..detach();
+        ..detach(this);
     }
     super.dispose();
   }
@@ -975,18 +975,28 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
       if (finished)
         GroupedSection(
           children: [
-            if (_run case final run? when run.session.canFollowUp)
-              _FollowUpRow(
+            if (_run case final run?) ...[
+              if (run.session.canFollowUp)
+                _SettledRow(
+                  run: run,
+                  row: () => GroupedRow(
+                    title: '補充條件',
+                    enabled:
+                        !_starting && run.isFinished && backgroundWorkIdle(),
+                    onTap: () => unawaited(_followUp(run)),
+                  ),
+                ),
+              _SettledRow(
                 run: run,
-                enabled: !_starting,
-                onTap: () => unawaited(_followUp(run)),
+                row: () => GroupedRow(
+                  title: '完成',
+                  accent: true,
+                  showChevron: false,
+                  enabled: run.isFinished,
+                  onTap: () => Navigator.of(context).maybePop(),
+                ),
               ),
-            GroupedRow(
-              title: '完成',
-              accent: true,
-              showChevron: false,
-              onTap: () => Navigator.of(context).maybePop(),
-            ),
+            ],
           ],
         ),
     ];
@@ -1022,24 +1032,13 @@ double _roughTextHeight(
 /// 漢字以外的字最少當幾個字寬。
 const double _narrowEm = 0.4;
 
-/// 「補充條件」：收尾完、背景工作的位置空著才能按，自己跟著換。
-class _FollowUpRow extends StatelessWidget
+/// 結果底下的動作：收尾（存成過去的找書）完才能按，自己跟著換。
+class _SettledRow extends StatelessWidget
     implements GroupedRowLike, GroupedSkeletonItem {
-  const _FollowUpRow({
-    required this.run,
-    required this.enabled,
-    required this.onTap,
-  });
+  const _SettledRow({required this.run, required this.row});
 
   final AiFindRun run;
-  final bool enabled;
-  final VoidCallback onTap;
-
-  GroupedRow get _row => GroupedRow(
-    title: '補充條件',
-    enabled: enabled && run.isFinished && backgroundWorkIdle(),
-    onTap: onTap,
-  );
+  final GroupedRow Function() row;
 
   @override
   bool get hasLeading => false;
@@ -1048,12 +1047,12 @@ class _FollowUpRow extends StatelessWidget
   GroupedItemShape skeletonShape(
     BuildContext context, {
     required double width,
-  }) => _row.skeletonShape(context, width: width);
+  }) => row().skeletonShape(context, width: width);
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([run, BackgroundWork.instance]),
-    builder: (_, _) => _row,
+    builder: (_, _) => row(),
   );
 }
 

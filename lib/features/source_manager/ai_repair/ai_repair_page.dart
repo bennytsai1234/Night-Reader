@@ -167,12 +167,12 @@ class _AiRepairPageState extends State<AiRepairPage>
   void initState() {
     super.initState();
     final run = widget.run;
-    run?.attach();
+    run?.attach(this);
     if (!widget.owned && run == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final route = ModalRoute.of(context);
-      run?.route = route;
+      run?.showOn(this, route);
       // 推入動畫播完再開始：校驗與試抓開 worker，不和轉場疊在一起（ADR 0018）。
       final animation = route?.animation;
       if (animation == null || animation.isCompleted) {
@@ -211,7 +211,7 @@ class _AiRepairPageState extends State<AiRepairPage>
   void dispose() {
     _paste.dispose();
     _expansion.dispose();
-    widget.run?.detach();
+    widget.run?.detach(this);
     if (widget.owned && widget.run == null) _session.dispose();
     super.dispose();
   }
@@ -284,11 +284,16 @@ class _AiRepairPageState extends State<AiRepairPage>
     }
   }
 
+  /// 整件工作停好了：修復做完後還要存標記，存完結論才定，那之前不放結果與
+  /// 「完成」。
+  static bool _settled(SingleRepairRun? run) =>
+      run == null || !(run.isRunning || run.isPaused);
+
   /// 最後一張卡片：背景跑的修復做著時「暫停｜結束」，暫停中「繼續｜結束」
   /// （使用者 2026-11-15 在 AI 找書的候選圖上選的甲，修書源照同一套）；剪貼簿
   /// 的修復只有「結束」；做完是「完成」。
   List<Widget> _controls(SingleRepairRun? run) {
-    if (_session.isFinished && !(run?.isPaused ?? false)) {
+    if (_session.isFinished && _settled(run)) {
       return [
         GroupedRow(
           title: '完成',
@@ -320,6 +325,7 @@ class _AiRepairPageState extends State<AiRepairPage>
       listenable: _session,
       builder: (context, _) {
         final job = _session.job;
+        final outcome = _settled(run) ? job.outcome : null;
         final showStages = !_clipboard || job.steps.isNotEmpty;
         final history = aiStepsHistory(
           context,
@@ -365,7 +371,7 @@ class _AiRepairPageState extends State<AiRepairPage>
               ],
             ),
             body: AiRunList(
-              stage: job.outcome != null,
+              stage: outcome != null,
               fixed: [
                 if (showStages)
                   GroupedSection(
@@ -417,8 +423,7 @@ class _AiRepairPageState extends State<AiRepairPage>
                         ),
                       ],
                     ),
-                  if (job.outcome case final outcome?)
-                    _result(context, job, outcome),
+                  if (outcome != null) _result(context, job, outcome),
                 ],
                 GroupedSection(children: _controls(run)),
               ],
