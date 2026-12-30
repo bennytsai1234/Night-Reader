@@ -104,12 +104,14 @@ class SourceListSkeleton extends StatelessWidget {
       MediaQuery.sizeOf(context).width,
       ReadableWidth.maxWidth,
     );
-    return _sourceRowShape(
-      context,
-      width - AppGrouped.margin * 2,
-      source: SourceRowLook.of(source),
-      progress: progress,
-    ).height;
+    return GroupedItemShape.sizesOnly(
+      () => _sourceRowShape(
+        context,
+        width - AppGrouped.margin * 2,
+        source: SourceRowLook.of(source),
+        progress: progress,
+      ).height,
+    );
   }
 
   static double _tagHeightOf(BuildContext context) =>

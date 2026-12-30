@@ -970,7 +970,9 @@ class _RuleRow extends StatelessWidget implements GroupedSkeletonItem {
   Widget build(BuildContext context) => ListSwapSlot(
     placeholderBuilder: (context) => LayoutBuilder(
       builder: (context, constraints) => SizedBox(
-        height: skeletonShape(context, width: constraints.maxWidth).height,
+        height: GroupedItemShape.sizesOnly(
+          () => skeletonShape(context, width: constraints.maxWidth).height,
+        ),
       ),
     ),
     // 進出多選只換長按與滑動，列本身不跟著重建。

@@ -226,6 +226,37 @@ void main() {
     expect(find.text('1 本'), findsOneWidget);
   });
 
+  testWidgets('上一組收到一半時按著下一組，放開照樣展開', (tester) async {
+    final now = DateTime(2026, 12, 27, 12);
+    await tester.runAsync(() async {
+      final dao = ReadRecordDao(db);
+      for (final (name, day) in [
+        ('去年的書', DateTime(2025, 6, 1, 12)),
+        ('前年的書', DateTime(2024, 6, 1, 12)),
+      ]) {
+        await dao.recordReadActivity(
+          bookName: name,
+          startedAt: day,
+          stoppedAt: day.add(const Duration(minutes: 5)),
+        );
+      }
+    });
+    await pumpPage(tester, now: () => now);
+    expect(find.text('去年的書'), findsOneWidget);
+    expect(find.text('前年的書'), findsNothing);
+    final titles = find.text('1 本');
+    expect(titles, findsNWidgets(2));
+    await tester.tap(titles.first);
+    await tester.pump(const Duration(milliseconds: 32));
+    final finger = await tester.startGesture(tester.getCenter(titles.last));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(find.text('去年的書'), findsNothing);
+    await finger.up();
+    await tester.pumpAndSettle();
+    expect(find.text('前年的書'), findsOneWidget);
+  });
+
   testWidgets('別台重讀會把同一本移回最近，總計與已展開群組都保留', (tester) async {
     final now = DateTime.now();
     final dao = ReadRecordDao(db);

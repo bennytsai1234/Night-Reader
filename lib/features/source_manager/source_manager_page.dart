@@ -5,6 +5,8 @@ import 'package:night_reader/core/background_work/work_phase.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/storage/import_text_file.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
+import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:night_reader/shared/theme/app_haptics.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
@@ -41,6 +43,7 @@ import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
 import 'package:night_reader/shared/widgets/lists/expandable_rows.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
+import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/lists/list_swap.dart';
 import 'package:night_reader/shared/widgets/lists/swipe_actions.dart';
@@ -170,6 +173,65 @@ typedef _SourceRowShape = ({
   bool hasTocRule,
   bool hasContentRule,
 });
+
+/// 骨架底下的資料到了，先分幾幀把列的高度量好，再換上內容：整個畫面的列一次
+/// 量完再建，那一幀會超時（同 [GroupedListView] 的進場）。骨架照上次記下的列
+/// 畫過時高度都記著，當場就換。
+class _MeasuredFirst extends StatefulWidget {
+  const _MeasuredFirst({
+    required this.loading,
+    required this.measure,
+    required this.builder,
+  });
+
+  final bool loading;
+
+  /// 量列的高度；[GroupedItemShape.isFull] 時停下，下一幀接著量。
+  final void Function(BuildContext context) measure;
+  final Widget Function(BuildContext context, bool loading) builder;
+
+  @override
+  State<_MeasuredFirst> createState() => _MeasuredFirstState();
+}
+
+class _MeasuredFirstState extends State<_MeasuredFirst> {
+  /// 一幀最多量幾段字；量不到 [_few] 段的那一幀接著換上內容。
+  static const int _perFrame = 16;
+  static const int _few = 4;
+
+  /// 最多等幾幀。一個畫面的字比記得住的多時（極高的螢幕），前面量過的會被
+  /// 擠掉，怎麼量都量不完；到了就直接換上內容。
+  static const int _maxFrames = 16;
+  int _frames = 0;
+
+  /// 載入中的那一份；量的時候照樣留著，骨架不照剛到的資料變樣子
+  /// （同 [SkeletonSwitcher]）。沒有的話不必等。
+  Widget? _loading;
+
+  bool _measured(BuildContext context) {
+    if (_frames++ == _maxFrames) return true;
+    final (value: _, :complete, :measured) = GroupedItemShape.measureSome(
+      _perFrame,
+      () => widget.measure(context),
+    );
+    if (complete && measured <= _few) return true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() {});
+    });
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.loading) {
+      _frames = 0;
+      return _loading = widget.builder(context, true);
+    }
+    if (_loading case final loading? when !_measured(context)) return loading;
+    _loading = null;
+    return widget.builder(context, false);
+  }
+}
 
 /// 匯入中：清單的列元件不跟著頁面重建，能不能按各自讀這裡。
 class _ImportingScope extends InheritedWidget {
@@ -725,31 +787,54 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent>
   ) {
     // 只有還沒有任何資料時才畫骨架；之後的重新載入保留清單與捲動位置。
     // 只畫上次記下的那幾列；沒有紀錄、上次沒有書源時不畫列，空著等內容。
-    return SkeletonSwitcher(
+    return _MeasuredFirst(
       loading: shape.loading && shape.totalCount == 0,
-      waitForCovers: CoverWait.brief,
-      backdrop: AppChrome.of(context).groupedBackground,
-      skeleton: shape.expectsSources
-          ? _insetBy(
-              (padding) => SourceListSkeleton(
-                padding:
-                    EdgeInsets.only(
-                      top: padding.top,
-                      bottom: padding.bottom + AppGrouped.sectionGap,
-                    ) +
-                    ReadableWidth.insetOf(context),
-                count: shape.lastSourceCount,
-                rows: shape.lastRows,
-                progressOf: p.checkService.progressOf,
-              ),
-            )
-          : const SizedBox.shrink(),
-      builder: (context) => ListSwap(
-        view: p.listView,
-        builder: (context, controller) =>
-            _buildLoadedContent(context, p, shape, controller),
+      measure: (context) => _measureRows(context, p, shape),
+      builder: (context, loading) => SkeletonSwitcher(
+        loading: loading,
+        waitForCovers: CoverWait.brief,
+        backdrop: AppChrome.of(context).groupedBackground,
+        skeleton: shape.expectsSources
+            ? _insetBy(
+                (padding) => SourceListSkeleton(
+                  padding:
+                      EdgeInsets.only(
+                        top: padding.top,
+                        bottom: padding.bottom + AppGrouped.sectionGap,
+                      ) +
+                      ReadableWidth.insetOf(context),
+                  count: shape.lastSourceCount,
+                  rows: shape.lastRows,
+                  progressOf: p.checkService.progressOf,
+                ),
+              )
+            : const SizedBox.shrink(),
+        builder: (context) => ListSwap(
+          view: p.listView,
+          builder: (context, controller) =>
+              _buildLoadedContent(context, p, shape, controller),
+        ),
       ),
     );
+  }
+
+  /// 剛換上清單時會排到的那幾列，高度先量好記著（列還沒輪到建時照它佔位）。
+  void _measureRows(
+    BuildContext context,
+    SourceManagerProvider p,
+    _ListShape shape,
+  ) {
+    var room =
+        MediaQuery.sizeOf(context).height +
+        RenderAbstractViewport.defaultCacheExtent;
+    for (final source in shape.sources) {
+      if (room <= 0 || GroupedItemShape.isFull) return;
+      room -= SourceListSkeleton.rowHeightFor(
+        context,
+        source,
+        progress: p.checkService.progressOf(source.bookSourceUrl),
+      );
+    }
   }
 
   /// 頁首高度會動（校驗狀態列拉開），讓出的高度各自聽：清單的列不跟著重建。

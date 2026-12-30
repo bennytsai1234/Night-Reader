@@ -206,6 +206,68 @@ void main() {
     await tearDownApp(tester);
   });
 
+  testWidgets('淺色下切「深色用純黑」、換強調色：兩排風格卡的紙色、字色與摺角跟著設定', (tester) async {
+    setUpPhone(tester);
+    await tester.runAsync(() async {
+      await setUpApp();
+      await seedLibrary(withContent: false);
+    });
+    await pumpApp(tester);
+    final home = tester.element(find.byType(BookshelfPage));
+    home.read<SettingsProvider>().setThemeMode(ThemeMode.light);
+    await settle(tester);
+    unawaited(
+      Navigator.of(home).push(
+        MaterialPageRoute<void>(builder: (_) => const AppearanceSettingsPage()),
+      ),
+    );
+    await settle(tester);
+    final theme = home.read<ThemeSettingsProvider>();
+
+    /// 每張卡畫出來的（紙色、字色、摺角），先淺色一排、再深色一排。
+    List<(Color, Color, Color)> painted() => [
+      for (final paint in tester.widgetList<CustomPaint>(
+        find.descendant(
+          of: find.byType(AppearanceSettingsPage),
+          matching: find.byType(CustomPaint),
+        ),
+      ))
+        if (paint.painter case final dynamic painter
+            when '${painter.runtimeType}' == '_FoldedPagePainter')
+          (painter.paper as Color, painter.ink as Color, painter.fold as Color),
+    ];
+    List<(Color, Color, Color)> chosen() => [
+      for (final brightness in [Brightness.light, Brightness.dark])
+        for (final style in AppStyle.values)
+          if (style.paletteFor(
+                brightness,
+                theme.accent,
+                pureBlack: theme.pureBlack,
+              )
+              case final palette)
+            (palette.readerBackground, palette.readerText, palette.primary),
+    ];
+
+    expect(painted(), chosen());
+    for (final (name, change) in [
+      ('開純黑', () => theme.setPureBlack(!theme.pureBlack)),
+      (
+        '換強調色',
+        () => theme.setAccent(
+          AppAccent.values.firstWhere((accent) => accent != theme.accent),
+        ),
+      ),
+      ('關純黑', () => theme.setPureBlack(!theme.pureBlack)),
+    ]) {
+      final before = painted();
+      change();
+      await settle(tester);
+      expect(painted(), chosen(), reason: name);
+      expect(painted(), isNot(before), reason: name);
+    }
+    await tearDownApp(tester);
+  });
+
   testWidgets('從選單換強調色：第一格只換骨幹，選單、卡片、被蓋住的頁面都還沒輪到', (tester) async {
     setUpPhone(tester);
     await tester.runAsync(() async {

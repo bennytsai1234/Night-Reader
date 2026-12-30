@@ -898,7 +898,7 @@ class _Prebuild {
   int rowsFor(double viewport) =>
       ((screens + 1) * viewport / AppGrouped.rowMinHeight).ceil();
 
-  /// 還沒照自己的高度顯示的列，由上到下。
+  /// 還沒照自己的高度顯示的列，照掛上的順序。
   final Set<_EntranceSlotState> _rows = {};
 
   /// 第一列的上緣離清單內容的頂端多遠。
@@ -982,8 +982,8 @@ class _Prebuild {
     for (final row in _rows) {
       final extent = row._extent;
       if (extent == null) continue;
-      if (extent.top >= to) break;
-      if (extent.bottom > from) near.add(row);
+      // 後來才插進來的列排在 [_rows] 的最後面，不一定在畫面下方。
+      if (extent.top < to && extent.bottom > from) near.add(row);
     }
     for (final row in near) {
       row._advance(_DeferredStage.shown);
