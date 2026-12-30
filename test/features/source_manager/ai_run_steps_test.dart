@@ -2,6 +2,7 @@
 // 修書源與建立書源共用。
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_step.dart';
 import 'package:night_reader/features/source_manager/ai_repair/ai_run_steps.dart';
@@ -76,6 +77,50 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(find.bySemanticsLabel(RegExp('^失敗[^]*AI 找廣告')), findsOneWidget);
     semantics.dispose();
+  });
+
+  testWidgets('換步驟時字的粗細只停在固定幾種，不會每一格都要系統重找字型', (tester) async {
+    await show(tester, steps: steps([_running, _waiting]));
+    await tester.pump(const Duration(seconds: 1));
+    await show(tester, steps: steps([_done, _running]));
+    final weights = {'讀已存的章節': <int>[], 'AI 找廣告': <int>[]};
+    // 系統挑字型在 400、500 之上各換一次，到 600 才自己加粗：換過去的時間點要
+    // 和逐格漸變一樣。
+    (bool, bool, bool) look(int weight) =>
+        (weight > 400, weight > 500, weight >= 600);
+    for (var i = 0; i < 40; i++) {
+      for (final MapEntry(key: title, value: seen) in weights.entries) {
+        final text = tester.renderObject<RenderParagraph>(
+          find.descendant(
+            of: find.text(title),
+            matching: find.byType(RichText),
+          ),
+        );
+        final weight = text.text.style!.fontWeight!.value;
+        if (seen.lastOrNull != weight) seen.add(weight);
+        final planned = tester
+            .widget<DefaultTextStyle>(
+              find
+                  .descendant(
+                    of: find
+                        .ancestor(
+                          of: find.text(title),
+                          matching: find.byType(AnimatedDefaultTextStyle),
+                        )
+                        .first,
+                    matching: find.byType(DefaultTextStyle),
+                  )
+                  .first,
+            )
+            .style
+            .fontWeight!
+            .value;
+        expect(look(weight), look(planned), reason: '第 $i 格，漸變到 $planned');
+      }
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    expect(weights['讀已存的章節'], [600, 550, 500, 400]);
+    expect(weights['AI 找廣告'], [400, 500, 550, 600]);
   });
 
   testWidgets('多了細節時，下一步從原位往下讓開', (tester) async {
