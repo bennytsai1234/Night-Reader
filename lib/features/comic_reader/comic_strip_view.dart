@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
@@ -90,7 +91,7 @@ class ComicStripView extends StatefulWidget {
     this.webUrlOpener,
     this.remedyFor,
     this.pageTint,
-    this.covered = false,
+    this.covered = const AlwaysStoppedAnimation(false),
     this.onScreenReady,
   });
 
@@ -128,8 +129,9 @@ class ComicStripView extends StatefulWidget {
   final Color? pageTint;
 
   /// 閱讀器的紙整張蓋在條漫上（開書、跳章等圖）：到的圖不淡入、直接畫，
-  /// 骨架不呼吸，紙底下看不到的東西不每幀重畫。
-  final bool covered;
+  /// 骨架不呼吸，紙底下看不到的東西不每幀重畫。變了只開關呼吸，不重建
+  /// 條漫。
+  final ValueListenable<bool> covered;
 
   /// 畫面上的圖都讀完了（解碼好或載不到），或錨點那一話整話載不下來：
   /// 閱讀器照它掀紙。內容變了、圖到了、高度變了之後的那一幀畫完時檢查，
@@ -982,8 +984,10 @@ class _ComicStripViewState extends State<ComicStripView>
             onScaleUpdate: _onScaleUpdate,
             onScaleEnd: _onScaleEnd,
             // 紙蓋著時骨架不呼吸：看不到的東西不每幀重畫。
-            child: TickerMode(
-              enabled: !widget.covered,
+            child: ValueListenableBuilder<bool>(
+              valueListenable: widget.covered,
+              builder: (context, covered, child) =>
+                  TickerMode(enabled: !covered, child: child!),
               child: ClipRect(child: _buildTransformed()),
             ),
           ),
@@ -1073,7 +1077,7 @@ class _ComicStripViewState extends State<ComicStripView>
           onOpenWeb: url == null || opener == null ? null : () => opener(url),
           remedyFor: widget.remedyFor,
           tint: widget.pageTint,
-          fades: !widget.covered,
+          covered: widget.covered,
         );
       case ComicTransitionItem():
         final pending = _model.pendingChapterOf(item);

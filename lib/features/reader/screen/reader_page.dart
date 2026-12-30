@@ -38,6 +38,8 @@ import 'package:night_reader/features/reader/features/brightness/reader_brightne
 import 'package:night_reader/features/reader/features/brightness/reader_brightness_bar.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_sheet.dart';
 import 'package:night_reader/features/reader/features/menu/reader_bottom_menu.dart';
+import 'package:night_reader/features/reader/screen/frame_pieces.dart';
+import 'package:night_reader/features/reader/screen/listen_select.dart';
 import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
 import 'package:night_reader/features/reader/screen/reader_side_panel.dart';
 import 'package:night_reader/features/reader/screen/reader_volume_keys.dart';
@@ -253,6 +255,10 @@ class _ReaderPageState extends State<ReaderPage>
   );
   bool _entranceWatched = false;
 
+  /// 建閱讀頁自己與控制器的那一格先不建畫面，正文的紙與頁首頁尾下一格才
+  /// 建：擠在同一格會超過上限，那時這一頁還沒露出來（[FramePieces.enter]）。
+  final FramePieces _built = FramePieces(1);
+
   /// 只拿來計骨架淡入的時長（頁首頁尾骨架與照紀錄畫的正文骨架都是
   /// [AppMotion.fade]）：開書時和這一頁的第一幀同時開始，從目錄跳章時和
   /// 蓋紙同時開始。
@@ -309,6 +315,7 @@ class _ReaderPageState extends State<ReaderPage>
     super.didChangeDependencies();
     _viewportWidth = MediaQuery.sizeOf(context).width;
     _syncMenuInset();
+    _built.enter(context);
     if (_entranceWatched) return;
     _entranceWatched = true;
     unawaited(_awaitEntrance());
@@ -413,6 +420,7 @@ class _ReaderPageState extends State<ReaderPage>
     _info.dispose();
     _menuStatus.dispose();
     _menuInset.dispose();
+    _built.dispose();
     _lifecycle.dispose();
     _titleRevision.dispose();
     _host.menu.controlsVisible.removeListener(_dismissSyncHintOnMenu);
@@ -615,7 +623,7 @@ class _ReaderPageState extends State<ReaderPage>
 
     // 正文自己的設定：只有排版的值變了才重建；朗讀、自動翻頁與標註各自
     // 往下聽，換章與捲動不重建正文。
-    final content = _Select<ReaderStylePreferences>(
+    final content = ListenSelect<ReaderStylePreferences>(
       listenable: settings,
       select: () => settings.readStyleFor(
         mediaPadding,
@@ -623,7 +631,7 @@ class _ReaderPageState extends State<ReaderPage>
         topInfoReservedExternally: true,
         bottomInfoReservedExternally: true,
       ),
-      builder: (context, style, _) => _Select<_ContentSignals>(
+      builder: (context, style, _) => ListenSelect<_ContentSignals>(
         listenable: Listenable.merge([settings, _host.tts, _host.autoPage]),
         select: () => (
           highlightColor: settings.highlightColor.resolve(palette),
@@ -643,6 +651,9 @@ class _ReaderPageState extends State<ReaderPage>
 
     final chapterPanel = ReaderChaptersDrawer(
       shown: _chapterPanel.shown,
+      settled: _chapterPanel.settled,
+      preparing: _chapterPanel.preparing,
+      onPreparing: _chapterPanel.waitFor,
       chapters: chapters,
       currentChapter: navigation.current,
       titleFor: _chapterInfo.chapterTitleAt,
@@ -669,7 +680,7 @@ class _ReaderPageState extends State<ReaderPage>
 
     // 閱讀頁框架的幾何只跟這些值走：字號、行距、亮度與朗讀狀態都各自往下
     // 聽，不重建選單與頁首頁尾。
-    Widget tree = _Select<_ShellInputs>(
+    final shell = ListenSelect<_ShellInputs>(
       listenable: settings,
       select: () => (
         hideStatusBar: settings.hideStatusBar,
@@ -769,16 +780,16 @@ class _ReaderPageState extends State<ReaderPage>
       ),
     );
 
-    tree = ReaderBookMap(
+    Widget tree = ReaderBookMap(
       controller: _bookMap,
       host: _host,
       canOpen: () => !_chapterPanel.isOnScreen,
       showNotice: _showNotice,
-      child: tree,
+      child: FramePiece(index: 1, built: _built, child: shell),
     );
     // 頁首頁尾的骨架和正文的紙同一口呼吸。
     tree = SharedSkeletonBreathScope(breath: _skeletonBreath, child: tree);
-    tree = _Select<_VolumeKeyState>(
+    tree = ListenSelect<_VolumeKeyState>(
       listenable: Listenable.merge([settings, _menuStatus]),
       select: () => (
         enabled: settings.volumeKeyPage && !(_menuStatus.value.ttsPlaying),
@@ -794,7 +805,7 @@ class _ReaderPageState extends State<ReaderPage>
       ),
       child: tree,
     );
-    tree = _Select<_WindowSettingsState>(
+    tree = ListenSelect<_WindowSettingsState>(
       listenable: settings,
       select: () => (
         keepScreenOn: settings.keepScreenOn,
@@ -819,7 +830,7 @@ class _ReaderPageState extends State<ReaderPage>
       child: tree,
     );
 
-    return _Select<(bool, bool)>(
+    return ListenSelect<(bool, bool)>(
       listenable: settings,
       select: () => (settings.hideStatusBar, settings.hideNavigationBar),
       builder: (context, bars, child) => StatusBarHidden(
@@ -1348,67 +1359,6 @@ class _NoChapterYet implements ValueListenable<int> {
   void removeListener(VoidCallback listener) {}
 }
 
-/// 監聽 [listenable]，只有 [select] 選到的值變了才重建。
-///
-/// 和 provider 的 `Selector` 同一個作法，用在沒有 provider 的控制器上：
-/// 字號、亮度、朗讀這類小訊號各自只讓用到它的那一塊重建（ADR 0029 做法 3）。
-class _Select<T> extends StatefulWidget {
-  const _Select({
-    required this.listenable,
-    required this.select,
-    required this.builder,
-    this.child,
-  });
-
-  final Listenable listenable;
-  final T Function() select;
-  final Widget Function(BuildContext context, T value, Widget? child) builder;
-
-  /// 不隨 [listenable] 重建的固定子樹。
-  final Widget? child;
-
-  @override
-  State<_Select<T>> createState() => _SelectState<T>();
-}
-
-class _SelectState<T> extends State<_Select<T>> {
-  late T _value = widget.select();
-
-  @override
-  void initState() {
-    super.initState();
-    widget.listenable.addListener(_sync);
-  }
-
-  @override
-  void didUpdateWidget(_Select<T> oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.listenable != widget.listenable) {
-      oldWidget.listenable.removeListener(_sync);
-      widget.listenable.addListener(_sync);
-    }
-    // 父層重建時選到的值可能跟著換（例如畫面寬度）；下一次 build 會用到。
-    _value = widget.select();
-  }
-
-  @override
-  void dispose() {
-    widget.listenable.removeListener(_sync);
-    super.dispose();
-  }
-
-  void _sync() {
-    if (!mounted) return;
-    final value = widget.select();
-    if (value == _value) return;
-    setState(() => _value = value);
-  }
-
-  @override
-  Widget build(BuildContext context) =>
-      widget.builder(context, _value, widget.child);
-}
-
 /// 閱讀頁框架的幾何：只有這些值變了才重建框架與選單的外框。
 typedef _ShellInputs = ({
   bool hideStatusBar,
@@ -1454,7 +1404,7 @@ class _ReaderBrightnessBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return _Select<(bool, double)>(
+    return ListenSelect<(bool, double)>(
       listenable: settings,
       select: () => (settings.brightnessAuto, settings.brightness),
       builder: (context, state, _) => ReaderBrightnessBar(
