@@ -10,6 +10,7 @@ import '../fade_switch.dart';
 import '../glass/glass.dart';
 import '../hit_slop.dart';
 import '../skeleton/grouped_list_skeleton.dart';
+import '../text/ui_text.dart';
 
 /// 搜尋框右端的小膠囊（搜尋頁的類別與範圍）。
 class SearchFieldCapsule {
@@ -75,7 +76,8 @@ class SearchField extends StatelessWidget {
         maxLines: 1,
       ).width;
 
-  /// 提示字縮到這個比例還放不下，就換成 [shortHintText]。
+  /// 提示字縮到這個比例還放不下，就換成 [shortHintText]。系統字級放得再大，
+  /// 提示字最小也是一般字級的這個比例，再放不下就收在「…」。
   static const double _hintMinScale = 0.75;
 
   /// 提示字只有一行、不能拖：字放大到放不下 [width] 時縮到剛好放得下。
@@ -93,8 +95,34 @@ class SearchField extends StatelessWidget {
       text = _hintOf(context, shortHintText!);
       needed = _widthOf(context, text, style);
     }
-    if (needed <= room) return (text, style);
-    return (text, style.copyWith(fontSize: style.fontSize! * room / needed));
+    var fitted = style;
+    // 字距不跟著字級縮，只照比例算會差一點點、最後一個字變成「…」：量了再縮。
+    for (var i = 0; i < 4 && needed > room; i++) {
+      fitted = fitted.copyWith(fontSize: fitted.fontSize! * room / needed);
+      needed = _widthOf(context, text, fitted);
+    }
+    final smallest =
+        _textStyle.fontSize! *
+        _hintMinScale /
+        MediaQuery.textScalerOf(context).scale(1);
+    if (fitted.fontSize! < math.min(smallest, style.fontSize!)) {
+      fitted = fitted.copyWith(fontSize: smallest);
+    }
+    return (text, fitted);
+  }
+
+  /// 縮小的提示字和輸入的字對齊的是基線，字小的看起來偏低：往上移這麼多，
+  /// 字墨才和放大鏡、輸入的字同一個中心。不到 1 看不出來，不移。
+  static double _hintRise(
+    BuildContext context,
+    TextStyle style,
+    TextStyle hintStyle,
+  ) {
+    final rise =
+        MediaQuery.textScalerOf(context).scale(style.fontSize!) *
+        (1 - hintStyle.fontSize! / style.fontSize!) *
+        RenderInkCentered.inkCenter;
+    return rise < 1 ? 0 : rise;
   }
 
   String _hintOf(BuildContext context, String hint) =>
@@ -174,6 +202,10 @@ class SearchField extends StatelessWidget {
                 box.maxWidth,
               );
               final line = AppTextStyles.lineHeightOf(context, textStyle);
+              final rise = _hintRise(context, textStyle, hintStyle);
+              final hintLook = hintStyle.copyWith(
+                color: muted.withValues(alpha: 0.8),
+              );
               return _RewindOnBlur(
                 builder: (scroll) => TextField(
                   scrollController: scroll,
@@ -205,10 +237,20 @@ class SearchField extends StatelessWidget {
                       ),
                     ),
                     prefixIconConstraints: const BoxConstraints(),
-                    hintText: hint,
-                    hintStyle: hintStyle.copyWith(
-                      color: muted.withValues(alpha: 0.8),
-                    ),
+                    hintText: rise == 0 ? hint : null,
+                    hintStyle: hintLook,
+                    hint: rise == 0
+                        ? null
+                        : Transform.translate(
+                            offset: Offset(0, -rise),
+                            child: Text(
+                              hint,
+                              style: Theme.of(context).textTheme.bodyLarge!
+                                  .merge(hintLook),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
                   ),
                 ),
               );

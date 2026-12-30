@@ -125,7 +125,7 @@ class RenderInkCentered extends RenderShiftedBox {
   RenderInkCentered() : super(null);
 
   /// 方塊字與數字的字墨中心在基線上方幾個字高。
-  static const double _inkCenter = 0.38;
+  static const double inkCenter = 0.38;
 
   @override
   Size computeDryLayout(BoxConstraints constraints) =>
@@ -154,7 +154,7 @@ class RenderInkCentered extends RenderShiftedBox {
     final fontSize = paragraph.textScaler.scale(
       paragraph.text.style?.fontSize ?? 14,
     );
-    return baseline - (line.top + line.bottom) / 2 - _inkCenter * fontSize;
+    return baseline - (line.top + line.bottom) / 2 - inkCenter * fontSize;
   }
 
   /// 第一個量得到字框的完整字（字素）：表情符號與組合字由好幾個碼元組成，

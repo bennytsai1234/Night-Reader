@@ -4,17 +4,19 @@ import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart'
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
 /// 一排圓形色票、底下寫名稱的骨架：每一格寬 [columns]，色票與名稱在格裡
-/// 置中，格與格之間隔 [gap]。一排會左右捲動時給看得到的寬 [viewport]：
-/// 整個在外面的不畫，切在邊上的裁在邊上，和實際內容一樣。
+/// 置中，格與格之間隔 [gap]。一排會左右捲動時給看得到的寬 [viewport] 與一開始
+/// 捲到的位置 [scrolled]：整個在外面的不畫，切在邊上的裁在邊上，和實際內容
+/// 一樣。
 GroupedItemShape swatchRowShape({
   required List<GroupedItemShape> labels,
   required List<double> columns,
   required double gap,
   required double swatchSize,
   double viewport = double.infinity,
+  double scrolled = 0,
 }) {
   final marks = <SkeletonShape>[];
-  var left = 0.0;
+  var left = -scrolled;
   for (var i = 0; i < labels.length; i++) {
     final column = columns[i];
     marks.add(
@@ -43,9 +45,9 @@ GroupedItemShape swatchRowShape({
     height,
     marks: [
       for (final mark in marks)
-        if (mark.rect.right <= viewport)
+        if (mark.rect.left >= 0 && mark.rect.right <= viewport)
           mark
-        else if (mark.rect.left < viewport)
+        else if (mark.rect.right > 0 && mark.rect.left < viewport)
           SkeletonShape(
             mark.rect,
             radius: mark.radius,

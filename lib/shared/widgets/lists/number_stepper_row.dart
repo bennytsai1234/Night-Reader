@@ -111,8 +111,9 @@ class NumberStepperRow extends StatefulWidget implements GroupedSkeletonItem {
 
   /// 放在 [width] 寬裡的數值膠囊寬。有對齊需求的列（[valueWidthSample]）保留
   /// 那段字的寬度，窄螢幕仍留兩個觸控寬給列首。其他列的基本寬 64 跟著系統
-  /// 字級放大，再照範圍兩端的字撐開，同一列加減時寬度不變；最寬到兩顆鈕之外
-  /// 還留兩個字給標題。兩種列放不下的字都縮小。
+  /// 字級放大，不看自己的字與標題，同一張卡片的每一列才一樣寬；範圍兩端的字
+  /// 更寬時才撐開，同一列加減時寬度不變。最寬到兩顆鈕之外還留兩個字給標題。
+  /// 兩種列放不下的字都縮小。
   double _valueWidth(BuildContext context, double width) {
     final available = math.max(
       _kValueMinWidth,
@@ -123,11 +124,15 @@ class NumberStepperRow extends StatefulWidget implements GroupedSkeletonItem {
       return math.max(_kValueMinWidth, math.min(ideal, available));
     }
     final fontSize = _valueStyle.fontSize!;
-    final scaled =
-        MediaQuery.textScalerOf(context).scale(fontSize) /
-        fontSize *
-        _kValueMinWidth;
-    var result = math.max(_kValueMinWidth, math.min(scaled, available));
+    final scale = MediaQuery.textScalerOf(context).scale(fontSize) / fontSize;
+    // 窄的時候留給標題多一點，仍放得下一般字級裝得進 64 的那些字：只有字跟著
+    // 放大，左右內距不變。
+    final snug =
+        (_kValueMinWidth - _kValuePadding * 2) * scale + _kValuePadding * 2;
+    var result = math.max(
+      math.max(_kValueMinWidth, snug),
+      math.min(_kValueMinWidth * scale, available),
+    );
     // 兩端各退一步：小數只在非整數時寫出來的（18.5），最寬的字不在兩端。
     for (final sample in [min, math.min(max, min + step), max - step, max]) {
       result = math.max(
@@ -135,8 +140,15 @@ class NumberStepperRow extends StatefulWidget implements GroupedSkeletonItem {
         _capsuleWidthFor(context, displayTextOf(snap(sample, min, max, step))),
       );
     }
+    // 照實際的字量：字距也算，少一點點標題就變成一行一個字。另外和「－」隔開。
     final labelMin =
-        MediaQuery.textScalerOf(context).scale(_labelStyle.fontSize!) * 2;
+        GroupedItemShape.textSize(
+          context,
+          '標題',
+          style: _labelStyle,
+          maxWidth: double.infinity,
+        ).width.ceilToDouble() +
+        AppSpacing.xs;
     final most = width - 2 * _kStepperTapTarget - labelMin;
     return math.min(result, math.max(_kValueMinWidth, most));
   }
