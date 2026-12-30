@@ -350,6 +350,46 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('補行補到一半長按一行：第一次就選到字，放開跳出選單', (tester) async {
+    final provider = await open(tester);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    provider.write(300);
+    await frames(tester, 20);
+    expect(find.byType(SelectableText), findsNothing);
+    final box = tester.getRect(find.byType(ListView));
+    final row = find
+        .byWidgetPredicate(
+          (w) =>
+              w is Text && (w.textSpan?.toPlainText().contains('行') ?? false),
+        )
+        .evaluate()
+        .map((row) => tester.getRect(find.byWidget(row.widget)))
+        .firstWhere((row) => box.contains(row.topLeft));
+    final finger = await tester.startGesture(
+      row.centerLeft + const Offset(12, 0),
+    );
+    await frames(tester, 40);
+    await tester.pump(const Duration(milliseconds: 500));
+    final chosen = tester
+        .stateList<EditableTextState>(find.byType(EditableText))
+        .where((text) => !text.textEditingValue.selection.isCollapsed);
+    expect(chosen, hasLength(1));
+    // 選的是手指底下那一行，畫面沒有被帶走。
+    final text = chosen.single.renderEditable;
+    expect(
+      (text.localToGlobal(Offset.zero) & text.size).contains(
+        row.centerLeft + const Offset(12, 0),
+      ),
+      isTrue,
+    );
+    await finger.up();
+    await frames(tester, 5);
+    expect(find.byType(AdaptiveTextSelectionToolbar), findsOneWidget);
+    provider.finish();
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('正在捲到最新一行時按住就停在那裡；點一下放手後接著到底', (tester) async {
     final provider = await open(tester);
     await tester.pump(const Duration(seconds: 1));

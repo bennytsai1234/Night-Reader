@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/scheduler.dart';
@@ -225,6 +226,7 @@ class _DebugConsoleState extends State<_DebugConsole> {
   void dispose() {
     widget.provider.removeListener(_changed);
     _controller.dispose();
+    _plain.dispose();
     super.dispose();
   }
 
@@ -409,6 +411,9 @@ class _PlainLines {
   static const int _perFrame = 2;
 
   final Set<_LogLineState> _lines = {};
+
+  /// 正建著的每一行，含已經可以選取的。
+  final Set<_LogLineState> _shown = {};
   bool _held = false;
   bool _scheduled = false;
 
@@ -432,6 +437,69 @@ class _PlainLines {
     });
     SchedulerBinding.instance.ensureVisualUpdate();
   }
+
+  /// 手指按下時還是一般文字，按著的時候才換成可以選取的；換上的文字收不到已經
+  /// 按下的手指，這一次長按由這裡接手，選字、拖著多選與放開後的選單和
+  /// [SelectableText] 一樣。按下的那一格清單可能正好再往上推一批，所以選的是長按
+  /// 成立時手指底下的那一行。
+  late final LongPressGestureRecognizer _press =
+      LongPressGestureRecognizer(
+          debugOwner: this,
+          supportedDevices: {PointerDeviceKind.touch},
+        )
+        ..onLongPressStart = _selectAt
+        ..onLongPressMoveUpdate = _selectTo
+        ..onLongPressEnd = _selected
+        ..onLongPressCancel = _hideMagnifier;
+
+  EditableTextState? _pressed;
+
+  EditableTextState? _under(Offset position) {
+    for (final line in _shown) {
+      final text = line._editable;
+      if (text == null) continue;
+      final box = text.renderEditable;
+      if (box.size.contains(box.globalToLocal(position))) return text;
+    }
+    return null;
+  }
+
+  void _selectAt(LongPressStartDetails details) {
+    final text = _pressed = _under(details.globalPosition);
+    if (text == null) return;
+    text.renderEditable.selectWordsInRange(
+      from: details.globalPosition,
+      cause: SelectionChangedCause.longPress,
+    );
+    unawaited(Feedback.forLongPress(text.context));
+    text.showMagnifier(details.globalPosition);
+  }
+
+  void _selectTo(LongPressMoveUpdateDetails details) {
+    final text = _pressed;
+    if (text == null || !text.mounted) return;
+    text.renderEditable.selectWordsInRange(
+      from: details.globalPosition - details.offsetFromOrigin,
+      to: details.globalPosition,
+      cause: SelectionChangedCause.longPress,
+    );
+    text.showMagnifier(details.globalPosition);
+  }
+
+  void _selected(LongPressEndDetails details) {
+    final text = _hideMagnifier();
+    text?.showToolbar();
+  }
+
+  EditableTextState? _hideMagnifier() {
+    final text = _pressed;
+    _pressed = null;
+    if (text == null || !text.mounted) return null;
+    text.hideMagnifier();
+    return text;
+  }
+
+  void dispose() => _press.dispose();
 }
 
 /// 一行日誌：時間加內容，依步驟上色。
@@ -451,11 +519,13 @@ class _LogLineState extends State<_LogLine> {
   @override
   void initState() {
     super.initState();
+    widget.plain._shown.add(this);
     if (!_selectable) widget.plain._lines.add(this);
   }
 
   @override
   void dispose() {
+    widget.plain._shown.remove(this);
     widget.plain._lines.remove(this);
     super.dispose();
   }
@@ -464,6 +534,14 @@ class _LogLineState extends State<_LogLine> {
     widget.plain._lines.remove(this);
     setState(() => _selectable = true);
   }
+
+  final GlobalKey _text = GlobalKey();
+
+  EditableTextState? get _editable => switch (_text.currentState) {
+    final TextSelectionGestureDetectorBuilderDelegate text =>
+      text.editableTextKey.currentState,
+    _ => null,
+  };
 
   /// 可以選取的文字右邊固定留給游標的寬度：1 加上游標寬 2。
   static const double _caret = 3;
@@ -495,20 +573,23 @@ class _LogLineState extends State<_LogLine> {
         ),
       ],
     );
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: _selectable
-          ? SelectableText.rich(text)
-          // 換行與行高和可以選取的一樣，換過去時字不動。
-          : Padding(
-              padding: const EdgeInsets.only(right: _caret),
-              child: Text.rich(
-                text,
-                strutStyle: const StrutStyle().inheritFromTextStyle(
-                  DefaultTextStyle.of(context).style,
+    return Listener(
+      onPointerDown: _selectable ? null : widget.plain._press.addPointer,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: _selectable
+            ? SelectableText.rich(text, key: _text)
+            // 換行與行高和可以選取的一樣，換過去時字不動。
+            : Padding(
+                padding: const EdgeInsets.only(right: _caret),
+                child: Text.rich(
+                  text,
+                  strutStyle: const StrutStyle().inheritFromTextStyle(
+                    DefaultTextStyle.of(context).style,
+                  ),
                 ),
               ),
-            ),
+      ),
     );
   }
 }
