@@ -150,7 +150,9 @@ class _AssistantPageState extends State<AssistantPage>
 
   Future<void> _clear() async {
     if (_busy) return;
-    setState(() => _busy = true);
+    _busy = true;
+    // 確認框自己就要建滿一格，被它蓋住的這一頁晚一格再換成不能按的樣子。
+    WidgetsBinding.instance.addPostFrameCallback((_) => _redraw());
     try {
       if (!await _confirm(
         const AssistantImpact(
@@ -323,8 +325,13 @@ class _AssistantPageState extends State<AssistantPage>
     return null;
   }
 
+  /// 頁面在 [Material] 外面，繼承到的是最外層提醒漏放 [Material] 用的錯誤字樣
+  /// （另一套字型）。先疊上內文字樣，[_layout] 量的一行才和列裡畫的一樣高。
   @override
-  Widget build(BuildContext context) => LayoutBuilder(builder: _layout);
+  Widget build(BuildContext context) => DefaultTextStyle(
+    style: Theme.of(context).textTheme.bodyMedium!,
+    child: LayoutBuilder(builder: _layout),
+  );
 
   Widget _layout(BuildContext context, BoxConstraints constraints) {
     final turns = _history?.turns ?? const <AssistantTurn>[];

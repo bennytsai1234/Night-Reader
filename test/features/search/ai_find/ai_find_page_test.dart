@@ -1304,7 +1304,7 @@ void main() {
             ? _call('submit', {'books': [], 'summary': ''})
             : _call('search', {'keyword': '穿越'}),
         log: AiRepairLog.find(description: '穿越', directory: () async => logs),
-      )..onCheckpoint = saves.add;
+      )..onCheckpoint = ((progress) => saves.add(progress.text));
       await session.start();
       await session.log.file();
       session.dispose();

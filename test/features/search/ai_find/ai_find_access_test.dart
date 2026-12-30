@@ -7,6 +7,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/ai_find/ai_find_library.dart';
 import 'package:night_reader/core/ai_find/ai_find_prompt.dart';
+import 'package:night_reader/core/ai_find/ai_find_progress.dart';
 import 'package:night_reader/core/ai_find/ai_find_session.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_log.dart';
@@ -343,7 +344,7 @@ void main() {
         ask: (_, _) async => ++asked == 1
             ? _call('shelf')
             : throw const AiServiceException('合成中斷'),
-      )..onCheckpoint = saved.add;
+      )..onCheckpoint = ((progress) => saved.add(progress.text));
       closeLater(first);
       await first.start();
       expect(first.isPaused, isTrue);
@@ -351,7 +352,7 @@ void main() {
       final results = <String>[];
       var round = 0;
       final again = AiFindSession.restore(
-        saved.last,
+        AiFindProgress.parse(saved.last),
         library: (scope) => library(SearchScope(scope)),
         log: log(),
         ask: (messages, _) async {

@@ -692,33 +692,75 @@ void main() {
     expect(rows.evaluate().length, settled);
   });
 
-  testWidgets('打開分組面板的第一格還看不到，只建一部分的列', (tester) async {
+  for (final interval in [8, 16, 33, 50]) {
+    testWidgets('打開分組面板：外框先建、列分幾格建，每格隔 $interval 毫秒時露出來的都已建好', (tester) async {
+      tester.view
+        ..physicalSize = const Size(393, 852)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await openPage(tester, [
+        for (var i = 0; i < 60; i++) source('s$i', '書源$i', group: '分組$i'),
+      ]);
+      final sheet = find.byType(AppBottomSheet, skipOffstage: false);
+      final slices = find.descendant(
+        of: sheet,
+        matching: find.byType(GroupedSliceItem, skipOffstage: false),
+      );
+      final rows = find.descendant(
+        of: sheet,
+        matching: find.byType(GroupedRow, skipOffstage: false),
+      );
+      await tester.tap(find.byTooltip('分組'));
+      await tester.pump();
+      // 第一格整個在畫面下緣之外，只留每一列真正的高度。
+      expect(tester.getTopLeft(sheet).dy, greaterThanOrEqualTo(852));
+      expect(rows, findsNothing);
+      final height = tester.getSize(sheet).height;
+
+      var shown = 0;
+      while (tester.getBottomLeft(sheet).dy > 852) {
+        await tester.pump(Duration(milliseconds: interval));
+        final now = rows.evaluate().length;
+        // 手機照常跟得上時，一格最多三列。
+        if (interval == 8) expect(now - shown, lessThanOrEqualTo(3));
+        shown = now;
+        for (final slice in slices.evaluate()) {
+          final box = slice.renderObject! as RenderBox;
+          if (box.localToGlobal(Offset.zero).dy >= 852) continue;
+          expect(
+            find.descendant(
+              of: find.byElementPredicate((e) => identical(e, slice)),
+              matching: find.byType(GroupedRow, skipOffstage: false),
+            ),
+            findsOneWidget,
+          );
+        }
+      }
+      await tester.pumpAndSettle();
+      expect(tester.getSize(sheet).height, height);
+      expect(rows.evaluate(), hasLength(slices.evaluate().length));
+    });
+  }
+
+  testWidgets('系統關閉動畫時，分組面板的列一打開就到齊', (tester) async {
     await openPage(tester, [
       for (var i = 0; i < 9; i++) source('s$i', '書源$i', group: '分組$i'),
     ]);
-    final rows = find.byType(GroupedRow, skipOffstage: false);
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pump();
     await tester.tap(find.byTooltip('分組'));
     await tester.pump();
-    final hidden = rows.evaluate().length;
-    // 還沒建的列先佔真正的高度：面板一開始就是最後的高度。
     final sheet = find.byType(AppBottomSheet, skipOffstage: false);
-    final height = tester.getSize(sheet).height;
     expect(
-      tester.getTopLeft(find.text('書源分組', skipOffstage: false)).dy,
-      greaterThanOrEqualTo(600),
+      find.descendant(
+        of: sheet,
+        matching: find.byType(GroupedRow, skipOffstage: false),
+      ),
+      findsNWidgets(10),
     );
-    // 看得到之後一格補三列。
-    var shown = hidden;
-    for (var i = 0; i < 6; i++) {
-      await tester.pump(const Duration(milliseconds: 8));
-      final now = rows.evaluate().length;
-      expect(now - shown, lessThanOrEqualTo(3));
-      shown = now;
-    }
-    expect(hidden, lessThan(shown));
     await tester.pumpAndSettle();
-    expect(tester.getSize(sheet).height, height);
-    expect(rows.evaluate().length, shown);
   });
 
   testWidgets('選分組時面板邊收起邊換打勾，其他列不重建', (tester) async {
