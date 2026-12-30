@@ -28,6 +28,7 @@ import 'package:night_reader/shared/widgets/book/book_cover_widget.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
 import 'package:night_reader/shared/widgets/lists/later_row.dart';
+import 'package:night_reader/shared/widgets/painted_ahead.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -318,6 +319,89 @@ void main() {
       expect(spoken, findsAtLeast(1));
       semantics.dispose();
     });
+  }
+
+  // 淡入照時間走，書卡照格數分批建：每一格隔得久時，看得見了還沒補齊。
+  for (final (name, from, change) in [
+    ('換成列表', true, (BookshelfProvider p) => p.setGridView(false)),
+    ('換成網格', false, (BookshelfProvider p) => p.setGridView(true)),
+    (
+      '列表換排序',
+      false,
+      (BookshelfProvider p) =>
+          unawaited(p.setSortMode(BookshelfSortMode.bookName)),
+    ),
+    (
+      '網格換排序',
+      true,
+      (BookshelfProvider p) =>
+          unawaited(p.setSortMode(BookshelfSortMode.bookName)),
+    ),
+  ]) {
+    for (final gap in [8, 16, 33, 50, 85, 120, 200]) {
+      testWidgets('$name，每格 $gap 毫秒：看得見時該有的書卡都已畫好', (tester) async {
+        tester.view
+          ..physicalSize = const Size(392, 872)
+          ..devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        reshelve(manyBooks());
+        provider.setGridView(from);
+        await pumpShelf(tester);
+
+        // 還在淡出的那一份照順序在前面，正在淡入的是最後一份。
+        final lists = find.byWidgetPredicate(
+          (it) => it is GridView || it is ListView,
+        );
+        Finder fresh() => lists.last;
+        double opacity() => tester
+            .widget<FadeTransition>(
+              find
+                  .ancestor(of: fresh(), matching: find.byType(FadeTransition))
+                  .first,
+            )
+            .opacity
+            .value;
+        // 畫面上露得到、畫過的書卡。
+        Set<String> shown() => {
+          for (final item
+              in find
+                  .descendant(
+                    of: fresh(),
+                    matching: find.byType(BookshelfMotionItem),
+                  )
+                  .evaluate())
+            if (item.renderObject case final RenderBox box
+                when box.localToGlobal(Offset.zero).dy < 872 &&
+                    (box as RenderObjectWithChildMixin<RenderBox>)
+                            .child!
+                            .debugLayer
+                            ?.attached ==
+                        true)
+              (item.widget as BookshelfMotionItem).id,
+        };
+
+        change(provider);
+        await tester.pump();
+        final frames = <(double, Set<String>)>[];
+        for (var at = 0; at < 700; at += gap) {
+          await tester.pump(Duration(milliseconds: gap));
+          // 換排序要先存好，下一格才開始換。
+          if (frames.isEmpty && lists.evaluate().length < 2) continue;
+          frames.add((opacity(), shown()));
+        }
+        await tester.pumpAndSettle();
+        final all = shown();
+        expect(all.length, greaterThan(6));
+        for (final (i, (value, ids)) in frames.indexed) {
+          if (value <= PaintedAhead.unseen) continue;
+          expect(
+            all.difference(ids),
+            isEmpty,
+            reason: '第 $i 格已露出 ${(value * 100).round()}%',
+          );
+        }
+      });
+    }
   }
 
   for (final (name, change) in [

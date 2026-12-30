@@ -12,6 +12,7 @@ import 'package:night_reader/features/reader/book_map/read_trace_recorder.dart';
 import 'package:night_reader/features/reader/book_map/reader_return_place.dart';
 import 'package:night_reader/features/reader/screen/dependencies/reader_dependencies.dart';
 import 'package:night_reader/features/reader/screen/latest_only_scheduler.dart';
+import 'package:night_reader/features/reader/features/auto_page/auto_page_hold.dart';
 import 'package:night_reader/features/reader/features/auto_page/reader_auto_page_controller.dart';
 import 'package:night_reader/features/reader/features/bookmark/reader_bookmarks.dart';
 import 'package:night_reader/features/reader/features/highlight/reader_highlights.dart';
@@ -231,12 +232,22 @@ class ReaderControllerHost {
     _syncAutoPagePause();
   }
 
+  late final AutoPageHold _panelHold = AutoPageHold(_syncAutoPagePause);
+
+  /// 打開面板到接著做的事都結束，自動捲動保持暫停（[AutoPageHold.during]）。
+  /// 和 [holdAutoPageWhileAway] 不同，途中選單開過又關上也照樣停著。
+  Future<T> holdAutoPageDuring<T>(
+    BuildContext context,
+    Future<T> Function() work,
+  ) => _panelHold.during(context, work);
+
   /// 目錄從開始拖出到完全收起前，正文維持在同一處。
   final ValueListenable<bool>? _chapterPanelShown;
 
   void _syncAutoPagePause() => autoPage?.setPaused(
     menu.controlsVisible.value ||
         _awayOverMenu ||
+        _panelHold.active ||
         (_chapterPanelShown?.value ?? false),
   );
 

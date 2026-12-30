@@ -940,6 +940,44 @@ void main() {
     expect(find.text('完成'), findsNothing);
   });
 
+  testWidgets('進出多選那一格先不動列尾，下一格每一列一起換', (tester) async {
+    await pumpPage(tester);
+    await tester.pumpAndSettle();
+    final handle = find.byIcon(Icons.drag_handle_rounded);
+    await tester.longPress(find.text('書源0'));
+    await tester.pumpAndSettle();
+    expect(handle, findsNothing);
+
+    await tester.tap(find.text('選取'));
+    await tester.pump();
+    expect(find.text('完成'), findsOneWidget);
+    expect(handle, findsNothing);
+    await tester.pump();
+    expect(handle, findsNWidgets(3));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('完成'));
+    await tester.pump();
+    expect(find.byType(SourceEnabledSwitch), findsNothing);
+    await tester.pump();
+    expect(find.byType(SourceEnabledSwitch), findsNWidgets(3));
+    await tester.pumpAndSettle();
+    expect(handle, findsNothing);
+  });
+
+  testWidgets('系統關閉動畫時列尾和頁首同一格換好', (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await pumpPage(tester);
+    await tester.longPress(find.text('書源0'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('選取'));
+    await tester.pump();
+    expect(find.text('完成'), findsOneWidget);
+    expect(find.byIcon(Icons.drag_handle_rounded), findsNWidgets(3));
+  });
+
   testWidgets('多選途中可以換關鍵字接著勾，先前勾的還在', (tester) async {
     await pumpPage(tester);
     final provider = Provider.of<SourceManagerProvider>(

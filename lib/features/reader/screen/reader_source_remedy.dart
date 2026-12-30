@@ -250,6 +250,11 @@ final class ReaderSourceRemedy {
     await runtime.reloadContentPreservingLocation();
   }
 
+  /// 按了提示旁的動作：打開的面板或登入、驗證頁一路做完為止，自動捲動停在
+  /// 原處。
+  void _runAction(Future<void> Function() work) =>
+      unawaited(_host.holdAutoPageDuring(_context(), work));
+
   /// 某一章取不到的提示旁沒有登入、驗證可給時的動作：能借這一章就是別的
   /// 書源借這一章（ADR 0080）；不能借（付費章節、沒有正文可借）而且不是本地
   /// 書就是「換源」，換到取不到的那一章；本地書沒有換源（ADR 0059）。不是
@@ -260,7 +265,7 @@ final class ReaderSourceRemedy {
     if (_canBorrow(runtime, chapterIndex)) {
       return (
         label: '借源',
-        onPressed: () => unawaited(_borrowFailed(chapterIndex)),
+        onPressed: () => _runAction(() => _borrowFailed(chapterIndex)),
       );
     }
     if (_book.isLocal) return null;
@@ -269,7 +274,7 @@ final class ReaderSourceRemedy {
     return (
       label: '換源',
       onPressed: () =>
-          unawaited(_changeSource.show(chapterIndex: chapterIndex)),
+          _runAction(() => _changeSource.show(chapterIndex: chapterIndex)),
     );
   }
 
@@ -291,7 +296,7 @@ final class ReaderSourceRemedy {
         action: (
           label: '前往驗證',
           onPressed: () =>
-              unawaited(_verify(request, failedChapter: chapterIndex)),
+              _runAction(() => _verify(request, failedChapter: chapterIndex)),
         ),
       );
       return;
@@ -310,8 +315,9 @@ final class ReaderSourceRemedy {
               ? null
               : (
                   label: '登入',
-                  onPressed: () =>
-                      unawaited(login(source, failedChapter: chapterIndex)),
+                  onPressed: () => _runAction(
+                    () => login(source, failedChapter: chapterIndex),
+                  ),
                 ),
         );
       }),

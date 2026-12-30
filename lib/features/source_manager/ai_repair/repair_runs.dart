@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/background_work/work_phase.dart';
 import 'package:night_reader/core/ai_repair/ai_create_prompt.dart';
+import 'package:night_reader/core/ai_repair/ai_repair_apply.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_prompt.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_session.dart';
 import 'package:night_reader/core/ai_repair/source_repair_batch.dart';
@@ -780,8 +781,13 @@ class SingleRepairRun extends RepairRun {
           'site_unstable',
           aiDiscoveryUnstable,
         }.contains(_session.job.giveUpWhy)) {
-      await _markUnfixable(_session.job.original, _session.job.giveUpWhy);
-      _sourceEdits++;
+      try {
+        await _markUnfixable(_session.job.original, _session.job.giveUpWhy);
+        _sourceEdits++;
+      } on AiRepairConflict catch (conflict) {
+        // 換過規則的書源沒標：頁面說這次的結論不算，不留舊規則的。
+        _session.job.explanation = conflict.message;
+      }
     }
     await _file.close();
     return WorkPhase.finished;

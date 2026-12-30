@@ -491,6 +491,19 @@ String siteMovedUrl(String original, String? proposed) {
 bool rulesChanged(BookSource before, BookSource after) =>
     changedParts(before, after).isNotEmpty;
 
+/// 校驗或 AI 看的是 [checked] 那一版，書源現在的 [current] 換過規則或類型了沒
+/// （匯入、同步或編輯）：換過的，舊規則的結果不能寫進新版。名稱、分組與說明
+/// 是使用者自己的，只改它們不算換版；登入資料、Cookie 與書源變數不在書源裡。
+bool rulesReplaced(BookSource checked, BookSource current) {
+  BookSource rulesOnly(BookSource source) =>
+      BookSource.fromJson(source.toJson())
+        ..bookSourceName = ''
+        ..bookSourceGroup = null
+        ..bookSourceComment = null
+        ..variableComment = null;
+  return rulesChanged(rulesOnly(checked), rulesOnly(current));
+}
+
 /// AI 改了哪幾類規則，例如「正文、目錄」；沒改是空字串。
 String changedParts(BookSource before, BookSource after) {
   final a = _flatten(sourceForAi(before));

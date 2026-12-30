@@ -1123,6 +1123,7 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
               // 留在原本的位置。
               key: ValueKey(key),
               motion: _motion,
+              rows: _arriving,
               animate: () =>
                   _arrivingResultKeys.contains(key) || _fadeUnseenRows,
               child: Column(
@@ -1314,6 +1315,16 @@ class _ResultMoves {
       row.rememberPosition();
     }
   }
+
+  /// [point]（螢幕座標）上是不是正畫著一張換位中的書卡。
+  bool movingRowAt(Offset point) => _rows.any(
+    (row) =>
+        row._moving &&
+        MatrixUtils.transformRect(
+          row.getTransformTo(null),
+          Offset(0, row._paintShift) & row.size,
+        ).contains(point),
+  );
 }
 
 class _ResultMoveBox extends SingleChildRenderObjectWidget {
@@ -1434,20 +1445,22 @@ class _RenderResultMove extends RenderProxyBox {
 
   double get _paintShift => enabled ? _shift : 0.0;
 
-  // 點擊與讀屏的位置跟著畫的位置走，滑動途中點到的就是看到的那一列。
+  bool get _moving => _paintShift.abs() >= 0.5;
+
+  // 讀屏的框跟著畫的位置走。
   @override
   void applyPaintTransform(RenderBox child, Matrix4 transform) {
     transform.translateByDouble(0, _paintShift, 0, 1);
   }
 
+  /// 換位中的書卡不接點擊與長按（同書架換位）：清單依版面位置分派點擊，
+  /// 畫在別格的書卡收不到自己的點擊，點它反而打開排在那一格的另一本。沒動
+  /// 的書卡上面正有別本經過時也一樣。清單照樣能捲；讀屏走語意動作，不經過
+  /// 這裡。
   @override
-  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
-    return result.addWithPaintOffset(
-      offset: Offset(0, _paintShift),
-      position: position,
-      hitTest: (result, position) =>
-          super.hitTestChildren(result, position: position),
-    );
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    if (_moving || moves.movingRowAt(localToGlobal(position))) return false;
+    return super.hitTest(result, position: position);
   }
 }
 
@@ -1492,11 +1505,15 @@ class _ResultEntrance extends StatefulWidget {
   const _ResultEntrance({
     super.key,
     required this.motion,
+    required this.rows,
     required this.animate,
     required this.child,
   });
 
   final _ResultMotion motion;
+
+  /// 同一批淡入的書卡。
+  final RowBatch rows;
 
   /// 這一列第一次建出來時問一次。
   final bool Function() animate;
@@ -1510,6 +1527,11 @@ class _ResultEntranceState extends State<_ResultEntrance>
     with SingleTickerProviderStateMixin {
   AnimationController? _controller;
   late final Animation<double> _opacity;
+
+  /// 淡入從第一格就開始，前面沒有靜止的一段：每格 33 毫秒時，書卡還沒補完的
+  /// 那一格是 3.5%。比它大，每格 33 毫秒以內都照格數補；每格 50 毫秒（8.2%）起
+  /// 當場補齊。
+  static const double _unseen = 0.05;
 
   @override
   void initState() {
@@ -1552,7 +1574,42 @@ class _ResultEntranceState extends State<_ResultEntrance>
 
   @override
   Widget build(BuildContext context) {
-    if (_controller == null) return widget.child;
-    return FadeTransition(opacity: _opacity, child: widget.child);
+    final controller = _controller;
+    if (controller == null) return widget.child;
+    return _EntranceHitGate(
+      entrance: controller,
+      child: FadeTransition(
+        opacity: _opacity,
+        child: RowsReadyWhenSeen(
+          fade: _opacity,
+          rows: widget.rows,
+          unseen: _unseen,
+          child: widget.child,
+        ),
+      ),
+    );
   }
+}
+
+/// 淡入完之前不接點擊與長按：新書卡還沒顯示出來時，讀者看到、要點的是原本
+/// 在這一格、正滑開的那一本。
+class _EntranceHitGate extends SingleChildRenderObjectWidget {
+  const _EntranceHitGate({required this.entrance, required super.child});
+
+  /// 同一列一直是同一個（State 擁有）。
+  final AnimationController entrance;
+
+  @override
+  _RenderEntranceHitGate createRenderObject(BuildContext context) =>
+      _RenderEntranceHitGate(entrance);
+}
+
+class _RenderEntranceHitGate extends RenderProxyBox {
+  _RenderEntranceHitGate(this.entrance);
+
+  final AnimationController entrance;
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) =>
+      entrance.isCompleted && super.hitTest(result, position: position);
 }

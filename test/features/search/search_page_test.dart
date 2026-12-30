@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/lists/later_row.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:flutter/rendering.dart';
@@ -904,6 +905,137 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
+
+  // 淡入照時間走、書卡照格數補：手機忙時每格隔得久，還沒補到就看得見了。
+  final arrivals = <String, (int, void Function(SearchProvider))>{
+    '第一批結果': (
+      0,
+      (provider) =>
+          provider.onSearchSuccess([for (var i = 0; i < 40; i++) book('書$i')]),
+    ),
+    '換排序': (
+      40,
+      (provider) => provider.updateSortMode(SearchResultSortMode.name),
+    ),
+    '整批倒序': (
+      40,
+      (provider) =>
+          provider.onSearchSuccess([for (var i = 39; i >= 0; i--) book('書$i')]),
+    ),
+    '上面插進一批': (
+      12,
+      (provider) => provider.onSearchSuccess([
+        for (var i = 100; i < 120; i++) book('書$i'),
+        for (var i = 0; i < 12; i++) book('書$i'),
+      ]),
+    ),
+  };
+  for (final MapEntry(key: name, value: (before, arrive)) in arrivals.entries) {
+    for (final gap in [8, 16, 33, 50, 85, 120, 200]) {
+      testWidgets('$name，每格 $gap 毫秒：看得見時該有的書卡都已畫好', (tester) async {
+        tester.view
+          ..physicalSize = const Size(392, 872)
+          ..devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final provider = await searchPage(tester);
+        provider.onSearchStart();
+        await tester.pump();
+        if (before > 0) {
+          provider.onSearchSuccess([
+            for (var i = 0; i < before; i++) book('書$i'),
+          ]);
+          await tester.pumpAndSettle();
+        }
+        final cards = find.byType(SearchResultItem, skipOffstage: false);
+        final known = Set<Element>.identity()..addAll(cards.evaluate());
+        final rows = find.byType(LaterRow);
+
+        /// 畫面上還空著的書卡，各自露出多少。
+        List<double> missing() => [
+          for (final row in rows.evaluate())
+            if ((row.renderObject! as RenderBox).localToGlobal(Offset.zero).dy <
+                    872 &&
+                find
+                    .descendant(
+                      of: find.byElementPredicate((e) => identical(e, row)),
+                      matching: find.byType(SearchResultItem),
+                    )
+                    .evaluate()
+                    .isEmpty)
+              row
+                  .findAncestorWidgetOfExactType<FadeTransition>()!
+                  .opacity
+                  .value,
+        ];
+
+        arrive(provider);
+        await tester.pump();
+        expect(missing(), isNotEmpty, reason: '第一格分批建');
+        final built = <int>[];
+        for (var at = 0; at < 600; at += gap) {
+          built.add(cards.evaluate().where(known.add).length);
+          expect(missing(), everyElement(lessThan(0.05)), reason: '第 $at 毫秒');
+          await tester.pump(Duration(milliseconds: gap));
+        }
+        if (gap <= 33) {
+          // 照格數補：每格正好三張，最後一格是剩下的。
+          final paced = built.takeWhile((count) => count > 0).toList();
+          expect(paced.length, greaterThan(2), reason: '$built');
+          expect(paced.take(paced.length - 1), everyElement(3));
+          expect(paced.last, lessThanOrEqualTo(3));
+          expect(built.skip(paced.length), everyElement(0));
+        }
+        expect(missing(), isEmpty);
+        provider.onSearchFinish(isEmpty: false);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
+  for (final gap in [16, 50, 120]) {
+    testWidgets('每格 $gap 毫秒：書卡還在補時又到一批、拖動清單，都補得齊；還在補時離開也沒事', (tester) async {
+      tester.view
+        ..physicalSize = const Size(392, 872)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final provider = await searchPage(tester);
+      final rows = find.byType(LaterRow, skipOffstage: false);
+      final cards = find.byType(SearchResultItem, skipOffstage: false);
+      List<SearchBook> batch(int from) => [
+        for (var i = from; i < from + 20; i++) book('書$i'),
+      ];
+      provider.onSearchStart();
+      await tester.pump();
+      provider.onSearchSuccess(batch(0));
+      await tester.pump();
+      expect(cards.evaluate().length, lessThan(rows.evaluate().length));
+      provider.onSearchSuccess([...batch(20), ...batch(0)]);
+      await tester.pump(Duration(milliseconds: gap));
+      final finger = await tester.startGesture(const Offset(196, 600));
+      for (var i = 0; i < 4; i++) {
+        await finger.moveBy(const Offset(0, -60));
+        await tester.pump(Duration(milliseconds: gap));
+      }
+      await finger.up();
+      await tester.pumpAndSettle();
+      expect(cards.evaluate().length, rows.evaluate().length);
+      provider.onSearchFinish(isEmpty: false);
+      await tester.pumpAndSettle();
+
+      await tester.pumpWidget(const SizedBox());
+      final next = await searchPage(tester);
+      next.onSearchStart();
+      await tester.pump();
+      next.onSearchSuccess(batch(0));
+      await tester.pump();
+      expect(cards.evaluate().length, lessThan(rows.evaluate().length));
+      next.onSearchFinish(isEmpty: false);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(Duration(milliseconds: gap));
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('捲得很深時換排序、換篩選：位置照舊，看得到的書卡幾格內就到齊', (tester) async {
     final provider = await searchPage(tester);
