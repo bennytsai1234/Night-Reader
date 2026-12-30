@@ -15,8 +15,9 @@ class RuleFieldList extends StatelessWidget {
   Widget build(BuildContext context) => PacedRows(
     // 編輯頁本身還在推入時由清單自己的進場處理。
     unseen: (context) => ModalRoute.of(context)?.animation?.isCompleted ?? true,
-    first: 2,
-    perFrame: 4,
+    // 第一格要搭整個分頁，頁面也還沒露出來，一列都不建。
+    first: 0,
+    perFrame: 3,
     // 過了卡片外距與內距就看得到輸入框。
     tabEdge: AppGrouped.margin + AppGrouped.rowPadding,
     builder: (context, pace) => LayoutBuilder(

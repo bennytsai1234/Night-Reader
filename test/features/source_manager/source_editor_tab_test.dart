@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/features/source_manager/source_editor_page.dart';
+import 'package:night_reader/features/source_manager/widgets/rule_field_list.dart';
 import 'package:night_reader/features/source_manager/widgets/rule_text_field.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -39,25 +40,27 @@ void main() {
   }
 
   final fields = find.byType(RuleTextField, skipOffstage: false);
-  final list = find.ancestor(
-    of: find.byType(RuleTextField, skipOffstage: false).first,
+  final page = find.byType(RuleFieldList, skipOffstage: false);
+  final list = find.descendant(
+    of: page,
     matching: find.byType(Scrollable, skipOffstage: false),
+    skipOffstage: false,
   );
   double extent(WidgetTester tester) =>
       tester.state<ScrollableState>(list.first).position.maxScrollExtent;
 
-  testWidgets('切到搜尋：第一格只建兩個輸入框，一格最多四個，三格建完，清單高度不變', (tester) async {
+  testWidgets('切到搜尋：第一格不建輸入框，一格最多三個，四格建完，清單高度不變', (tester) async {
     await openEditor(tester);
     await tester.tap(find.text('搜尋'));
     final counts = <int>[];
     final extents = <double>[];
     for (var i = 0; i < 30; i++) {
       await tester.pump(const Duration(microseconds: 8333));
-      if (fields.evaluate().isEmpty) continue;
+      if (page.evaluate().isEmpty) continue;
       counts.add(fields.evaluate().length);
       extents.add(extent(tester));
     }
-    expect(counts.take(3), [2, 6, 9]);
+    expect(counts.take(4), [0, 3, 6, 9]);
     expect(extents.toSet(), hasLength(1));
     await tester.pumpAndSettle();
     expect(find.text('搜尋網址'), findsOneWidget);
@@ -71,7 +74,7 @@ void main() {
       await tester.pump();
       for (var i = 0; i < 40; i++) {
         await tester.pump(Duration(milliseconds: ms));
-        if (fields.evaluate().isEmpty) continue;
+        if (page.evaluate().isEmpty) continue;
         // 還沒建的只佔高度；露出來的寬度過了卡片外距與內距就看得到輸入框。
         final edge = tester.getTopLeft(list.first).dx;
         if (edge + AppGrouped.margin + AppGrouped.rowPadding >= 393) {
