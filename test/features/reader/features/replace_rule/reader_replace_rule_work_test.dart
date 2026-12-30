@@ -287,6 +287,25 @@ void main() {
     }
   }
 
+  testWidgets('捲到深處按著一條時換了結果：那一條還在，長按照樣開選單', (tester) async {
+    await openPage(tester, count: 300);
+    position(tester).jumpTo(12000);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '規則');
+    await settleIo(tester);
+    position(tester).jumpTo(12000);
+    await tester.pumpAndSettle();
+    final pressed = find.textContaining(RegExp(r'^規則\d+號')).hitTestable().at(2);
+    final finger = await tester.startGesture(tester.getCenter(pressed));
+    await tester.enterText(find.byType(TextField), '規');
+    for (var i = 0; i < 80; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    await finger.up();
+    await tester.pumpAndSettle();
+    expect(find.text('置頂'), findsOneWidget);
+  });
+
   for (final pushed in [false, true]) {
     testWidgets('捲到深處換搜尋字${pushed ? '（推入的頁面）' : ''}：只建附近的列', (tester) async {
       await openPage(tester, count: 300);

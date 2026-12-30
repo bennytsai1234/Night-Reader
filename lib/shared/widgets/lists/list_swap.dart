@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show precisionErrorTolerance;
+import 'package:flutter/gestures.dart' show Drag;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:night_reader/shared/widgets/lists/render_restarting_list.dart';
@@ -19,8 +20,8 @@ import 'package:night_reader/shared/widgets/skeleton/painted_when.dart';
 /// 不會一直留著。
 ///
 /// 捲下去之後，新的那份從原本捲到的地方開始排（[ListRowExtent]），結果變少就
-/// 排在新的底；換上的那一幀就停在那裡，不往回滑一段。備著的時候清單還有慣性，
-/// 新的那份跟著一起捲，換上後接著滑完。
+/// 排在新的底；換上的那一幀就停在那裡，不往回滑一段。備著的時候清單還有慣性
+/// 或手指正在拖，新的那份跟著一起捲，換上後接著滑完、接著跟手指走。
 class ListSwap extends StatefulWidget {
   const ListSwap({
     super.key,
@@ -233,10 +234,53 @@ class _LayerPosition extends ScrollPositionWithSingleContext
     }
   }
 
-  /// 接著 [other] 的慣性繼續滑；已經停在底的不動。
+  /// 手指正在拖，沒有捲過頭。
+  bool get dragged =>
+      activity is DragScrollActivity && _drag != null && !outOfRange;
+
+  /// 正在拖這份清單的手勢。
+  ScrollDragController? _drag;
+
+  /// [_drag] 是從別份接過來的：手勢由那一份的 [Scrollable] 接著，結束時由這裡
+  /// 收掉。
+  bool _dragTaken = false;
+
+  /// 接著 [other] 的動作：慣性繼續滑，已經停在底的不動；手指正在拖的話換成拖
+  /// 這一份，手勢不中斷、放開的速度照算。
   void carryOn(_LayerPosition other) {
+    if (other.dragged) {
+      final drag = other._drag!..updateDelegate(this);
+      other._drag = null;
+      beginActivity(_TakenDrag(this, drag));
+      _drag = drag;
+      _dragTaken = true;
+      return;
+    }
     final speed = other.activity?.velocity ?? 0;
     if (!_atEnd && speed != 0) goBallistic(speed);
+  }
+
+  @override
+  Drag drag(DragStartDetails details, VoidCallback dragCancelCallback) =>
+      _drag = super.drag(details, dragCancelCallback) as ScrollDragController;
+
+  @override
+  void beginActivity(ScrollActivity? newActivity) {
+    super.beginActivity(newActivity);
+    if (newActivity != null) _endDrag();
+  }
+
+  void _endDrag() {
+    final drag = _drag;
+    _drag = null;
+    if (_dragTaken) drag?.dispose();
+    _dragTaken = false;
+  }
+
+  @override
+  void dispose() {
+    _endDrag();
+    super.dispose();
   }
 
   @override
@@ -271,6 +315,35 @@ class _LayerPosition extends ScrollPositionWithSingleContext
       return false;
     }
     return super.applyContentDimensions(minScrollExtent, maxScrollExtent);
+  }
+}
+
+/// 從別份清單接過來、拖到一半的手勢（[_LayerPosition.carryOn]）。
+class _TakenDrag extends DragScrollActivity {
+  _TakenDrag(super.delegate, super.controller) : _from = controller.lastDetails;
+
+  /// 接手時手指在哪裡；[DragScrollActivity] 只認剛開始拖的。
+  final Object? _from;
+
+  @override
+  void dispatchScrollStartNotification(
+    ScrollMetrics metrics,
+    BuildContext? context,
+  ) {
+    ScrollStartNotification(
+      metrics: metrics,
+      context: context,
+      dragDetails: switch (_from) {
+        final DragStartDetails start => start,
+        final DragUpdateDetails update => DragStartDetails(
+          sourceTimeStamp: update.sourceTimeStamp,
+          globalPosition: update.globalPosition,
+          localPosition: update.localPosition,
+          kind: update.kind,
+        ),
+        _ => null,
+      },
+    ).dispatch(context);
   }
 }
 
@@ -324,6 +397,9 @@ class _ListSwapState extends State<ListSwap> {
 
   /// 正在底下建的那一份。
   _Layer? _next;
+
+  /// 換掉了、手指還按在上面的：拖動的手勢由它們接，手指離開才拿掉。
+  final List<_Layer> _held = [];
 
   ScrollController? _primary;
 
@@ -392,6 +468,19 @@ class _ListSwapState extends State<ListSwap> {
   /// 按著清單的手指有幾根。
   int _touches = 0;
 
+  void _lift() {
+    if (--_touches > 0 || _held.isEmpty) return;
+    // 這一次放開還要傳給拖動的手勢，傳完才拿掉。
+    scheduleMicrotask(() {
+      if (!mounted || _touches > 0) return;
+      setState(() {
+        _held
+          ..forEach(_retire)
+          ..clear();
+      });
+    });
+  }
+
   /// 不另外排，畫面上這一份直接換成現在的看法。
   void _update() {
     _retire(_next);
@@ -427,14 +516,24 @@ class _ListSwapState extends State<ListSwap> {
   void _swapTo(_Layer next) {
     final position = _position;
     setState(() {
-      // 手指還按著，或程式正在捲：換掉整份會斷掉，留在捲到的地方直接更新。
-      if (_touches > 0 ||
-          position != null &&
-              position.isScrollingNotifier.value &&
-              !position.coasting) {
+      // 手指按著還沒拖（可能正要長按、滑開那一列），或程式正在捲：換掉整份會
+      // 斷掉，留在捲到的地方直接更新。
+      final dragged = _touches > 0 && (position?.dragged ?? false);
+      if (!dragged &&
+          (_touches > 0 ||
+              position != null &&
+                  position.isScrollingNotifier.value &&
+                  !position.coasting)) {
         return _update();
       }
-      _retire(_shown);
+      if (dragged) {
+        _shown.controller
+          ..primary = null
+          ..removeListener(_follow);
+        _held.add(_shown);
+      } else {
+        _retire(_shown);
+      }
       _shown = next;
       next.controller
         ..preparing = false
@@ -477,20 +576,21 @@ class _ListSwapState extends State<ListSwap> {
 
   @override
   void dispose() {
-    _shown.controller.dispose();
-    _next?.controller.dispose();
+    for (final layer in [_shown, ?_next, ..._held]) {
+      layer.controller.dispose();
+    }
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) => Listener(
     onPointerDown: (_) => _touches++,
-    onPointerUp: (_) => _touches--,
-    onPointerCancel: (_) => _touches--,
+    onPointerUp: (_) => _lift(),
+    onPointerCancel: (_) => _lift(),
     child: Stack(
       fit: StackFit.expand,
       children: [
-        for (final layer in [?_next, _shown])
+        for (final layer in [?_next, ..._held, _shown])
           IgnorePointer(
             key: layer.key,
             ignoring: !identical(layer, _shown),
