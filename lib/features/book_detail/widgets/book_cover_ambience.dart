@@ -1,9 +1,10 @@
 import 'dart:io';
-import 'dart:ui' show ImageFilter;
+import 'dart:ui' as ui;
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:night_reader/shared/widgets/book/source_cover_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/shared/widgets/book/cover_sized_image.dart';
 import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
@@ -15,9 +16,8 @@ import 'book_info_header.dart';
 /// 往下漸隱成全透明，露出底下分組清單的底色。封面圖有就用圖；沒有封面、
 /// 圖載不到或統一封面時，用詳情頁畫的同一張預設封面（[DefaultBookCover]）。
 ///
-/// 模糊只做一次：圖以很小的尺寸解碼，[ImageFiltered] 包在
-/// [RepaintBoundary] 裡，捲動時只移動圖層，不重畫。強度壓在 [_strength]，
-/// 而且呼叫端讓它在書名之前就完全漸隱成底色：書名與作者畫在純底色上，
+/// 模糊只做一次，存成一張圖（[_BlurredOnce]），進場與捲動時每一格只貼圖。
+/// 強度壓在 [_strength]，而且呼叫端讓它在書名之前就完全漸隱成底色：書名與作者畫在純底色上，
 /// 對比與沒有氛圍時相同（主要文字 7:1、次要 4.5:1）。
 class BookCoverAmbience extends StatelessWidget {
   const BookCoverAmbience({
@@ -96,7 +96,7 @@ class BookCoverAmbience extends StatelessWidget {
     final image = source == null || source.isEmpty
         ? null
         : _imageOf(source, origin);
-    if (image == null) return _defaultCover();
+    if (image == null) return _BlurredOnce(child: _defaultCover());
     return Image(
       // 同一本書改用存好的副本時保留原圖，換書時不能沿用上一本的背景。
       key: ValueKey(bookUrl?.isNotEmpty == true ? bookUrl : (bookName, kind)),
@@ -104,47 +104,121 @@ class BookCoverAmbience extends StatelessWidget {
       fit: BoxFit.cover,
       gaplessPlayback: true,
       // 讀不到圖時詳情頁封面畫預設封面，氛圍也跟著用它。
-      errorBuilder: (context, error, stackTrace) => _defaultCover(),
-      frameBuilder: (context, child, frame, synchronous) =>
-          _AmbienceFrame(ready: frame != null, child: child),
+      errorBuilder: (context, error, stackTrace) =>
+          _BlurredOnce(child: _defaultCover()),
+      frameBuilder: (context, child, frame, synchronous) => _AmbienceFrame(
+        ready: frame != null,
+        child: _BlurredOnce(child: child),
+      ),
     );
   }
 
   @override
-  Widget build(BuildContext context) {
-    return IgnorePointer(
-      child: ExcludeSemantics(
-        child: RepaintBoundary(
-          child: ClipRect(
-            child: Stack(
-              fit: StackFit.expand,
-              clipBehavior: Clip.none,
-              children: [
-                // 圖往上、左右各多鋪 [_fadeLength]，那幾邊的模糊不會淡掉；下緣
-                // 提早 [_fadeLength] 結束，模糊自己往下淡成全透明。這一區的
-                // 邊界因此沒有任何顏色：往下拉回彈時整頁會被縮放取樣，邊界若是
-                // 一層實色蓋在模糊圖上，那一列會透出模糊圖，在書名上方畫出一條線。
-                Positioned(
-                  left: -_fadeLength,
-                  top: -_fadeLength,
-                  right: -_fadeLength,
-                  bottom: _fadeLength,
-                  child: ImageFiltered(
-                    imageFilter: ImageFilter.blur(
-                      sigmaX: _blurSigma,
-                      sigmaY: _blurSigma,
-                      tileMode: TileMode.decal,
-                    ),
-                    // 只透出 [_strength]，其餘是底下頁面的底色。
-                    child: Opacity(opacity: _strength, child: _cover()),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+  Widget build(BuildContext context) =>
+      IgnorePointer(child: ExcludeSemantics(child: _cover()));
+}
+
+/// 把 [child] 大幅模糊、壓淡後存成一張圖來畫；[child] 重畫或大小變了才重做。
+///
+/// 引擎不會留住模糊的結果：直接放 [ImageFiltered] 的話，頁面進場與捲動時每一格
+/// 都要重新模糊一次。
+///
+/// [child] 往上、左右各多鋪 [BookCoverAmbience._fadeLength]，那幾邊的模糊不會
+/// 淡掉；下緣提早同樣的距離結束，模糊自己往下淡成全透明。這一區的邊界因此沒有
+/// 任何顏色：往下拉回彈時整頁會被縮放取樣，邊界若是一層實色蓋在模糊圖上，那一列
+/// 會透出模糊圖，在書名上方畫出一條線。
+class _BlurredOnce extends SingleChildRenderObjectWidget {
+  const _BlurredOnce({required Widget super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderBlurredOnce(MediaQuery.devicePixelRatioOf(context));
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderBlurredOnce renderObject,
+  ) => renderObject.pixelRatio = MediaQuery.devicePixelRatioOf(context);
+}
+
+class _RenderBlurredOnce extends RenderBox
+    with RenderObjectWithChildMixin<RenderBox> {
+  _RenderBlurredOnce(this._pixelRatio);
+
+  double _pixelRatio;
+  set pixelRatio(double value) {
+    if (value == _pixelRatio) return;
+    _pixelRatio = value;
+    markNeedsPaint();
+  }
+
+  ui.Image? _image;
+
+  // [paint] 只在 [child] 重畫或大小變了時執行，位置變了不會。
+  @override
+  bool get isRepaintBoundary => true;
+
+  @override
+  bool get sizedByParent => true;
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) => constraints.biggest;
+
+  @override
+  void performLayout() => child?.layout(
+    BoxConstraints.tightFor(
+      width: size.width + BookCoverAmbience._fadeLength * 2,
+      height: size.height,
+    ),
+  );
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    _image?.dispose();
+    _image = null;
+    if (child == null || size.isEmpty) return;
+    final image = _image = _blur(child!);
+    context.canvas.drawImageRect(
+      image,
+      Offset.zero & Size(image.width.toDouble(), image.height.toDouble()),
+      offset & size,
+      Paint()..filterQuality = FilterQuality.low,
     );
+  }
+
+  ui.Image _blur(RenderBox child) {
+    final area = Offset.zero & size;
+    final strength = OpacityLayer(
+      alpha: ui.Color.getAlphaFromOpacity(BookCoverAmbience._strength),
+    );
+    final blur = ImageFilterLayer(
+      imageFilter: ui.ImageFilter.blur(
+        sigmaX: BookCoverAmbience._blurSigma,
+        sigmaY: BookCoverAmbience._blurSigma,
+        tileMode: TileMode.decal,
+      ),
+    )..append(strength);
+    final root = OffsetLayer()..append(blur);
+    PaintingContext(strength, area.inflate(BookCoverAmbience._fadeLength))
+      ..paintChild(
+        child,
+        const Offset(
+          -BookCoverAmbience._fadeLength,
+          -BookCoverAmbience._fadeLength,
+        ),
+      )
+      // 和 [SnapshotWidget] 同一個做法。
+      // ignore: invalid_use_of_protected_member
+      ..stopRecordingIfNeeded();
+    final image = root.toImageSync(area, pixelRatio: _pixelRatio);
+    root.dispose();
+    return image;
+  }
+
+  @override
+  void dispose() {
+    _image?.dispose();
+    super.dispose();
   }
 }
 

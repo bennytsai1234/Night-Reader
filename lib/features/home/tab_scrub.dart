@@ -10,7 +10,7 @@ import 'package:night_reader/shared/widgets/glass/lens_motion.dart';
 /// 時頁面可能離膠囊很遠，從當下的位置用彈簧補上，不跳。放手後 [settle] 帶著
 /// 當下的速度滑到選定的分頁，和膠囊用同一條彈簧，一起停妥。
 ///
-/// 是 [PageView] 的一段捲動：這段期間頁面算在捲動中。頁面被手指或別的捲動接走
+/// 是分頁（[ScrollPosition]）的一段捲動：這段期間頁面算在捲動中。頁面被手指或別的捲動接走
 /// 時通知 [onInterrupted]。
 class TabScrub extends ScrollActivity {
   TabScrub(

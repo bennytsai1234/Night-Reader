@@ -14,6 +14,7 @@ import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
+import 'package:night_reader/shared/widgets/skeleton/skeleton_shapes.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
 
 import 'book_info_header.dart';
@@ -142,11 +143,26 @@ class BookInfoDetails extends StatelessWidget implements GroupedSkeletonItem {
   }
 }
 
-/// 簡介分組。
+/// 簡介分組。一段一段排：骨架可以先排前幾段、其餘分幾幀補，資料到了換上
+/// 內容時每一段都已經排過（一整篇當一段字排的話，長簡介要一口氣排完）。
+/// 讀屏照舊當成一段唸。
 class BookInfoIntro extends StatelessWidget implements GroupedSkeletonItem {
-  final Book book;
+  BookInfoIntro({Key? key, required Book book})
+    : this.lines(linesOf(book), key: key);
 
-  const BookInfoIntro({super.key, required this.book});
+  /// 只排 [lines] 這幾段（[linesOf] 的前幾段）。
+  const BookInfoIntro.lines(this.lines, {super.key});
+
+  final List<String> lines;
+
+  /// 簡介的每一段，沒有簡介時是空的。使用者改過的（customIntro）優先，書源
+  /// 更新不會蓋掉。
+  static List<String> linesOf(Book book) {
+    final intro = book.getShownIntro();
+    return intro.isEmpty ? const [] : intro.split('\n');
+  }
+
+  static final TextStyle _style = AppTextStyles.bodyBase.copyWith(height: 1.6);
 
   @override
   GroupedItemShape skeletonShape(
@@ -155,24 +171,57 @@ class BookInfoIntro extends StatelessWidget implements GroupedSkeletonItem {
   }) => GroupedItemShape.of(build(context), context: context, width: width);
 
   @override
-  Widget build(BuildContext context) {
-    // 使用者改過的簡介（customIntro）優先，書源更新不會蓋掉。
-    final intro = book.getShownIntro();
-    return GroupedSection(
-      children: [
-        GroupedContent(
-          child: UiText(
-            intro.isEmpty
-                ? UiLanguageText.convert(context, '沒有簡介')
-                : context.zh(intro),
-            translate: false,
-            style: AppTextStyles.bodyBase.copyWith(
-              height: 1.6,
-              color: Theme.of(context).colorScheme.onSurface,
-            ),
+  Widget build(BuildContext context) => GroupedSection(
+    children: [
+      GroupedContent(
+        child: _Paragraphs(
+          lines.isEmpty
+              ? [UiLanguageText.convert(context, '沒有簡介')]
+              : [for (final line in lines) context.zh(line)],
+          style: _style.copyWith(
+            color: Theme.of(context).colorScheme.onSurface,
           ),
         ),
-      ],
-    );
+      ),
+    ],
+  );
+}
+
+class _Paragraphs extends StatelessWidget implements GroupedSkeletonItem {
+  const _Paragraphs(this.lines, {required this.style});
+
+  final List<String> lines;
+  final TextStyle style;
+
+  @override
+  GroupedItemShape skeletonShape(
+    BuildContext context, {
+    required double width,
+  }) {
+    var height = 0.0;
+    final marks = <SkeletonShape>[];
+    for (final line in lines) {
+      final shape = GroupedItemShape.text(
+        context,
+        line,
+        style: style,
+        width: width,
+        fill: true,
+        ellipsized: true,
+      );
+      marks.addAll(shape.marksAt(Offset(0, height)));
+      height += shape.height;
+    }
+    return GroupedItemShape(height, marks: marks);
   }
+
+  @override
+  Widget build(BuildContext context) => MergeSemantics(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final line in lines) UiText(line, translate: false, style: style),
+      ],
+    ),
+  );
 }

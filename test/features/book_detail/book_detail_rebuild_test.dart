@@ -71,8 +71,11 @@ void main() {
     totalChapterNum: chapterCount,
   )..isInBookshelf = true;
 
-  /// 開詳情、等載入完成，回傳這一頁的 Provider。
-  Future<BookDetailProvider> pumpDetail(WidgetTester tester) async {
+  /// 備好資料，從 [home] 那一頁開始。
+  Future<void> pumpApp(
+    WidgetTester tester,
+    Widget Function(Book book) home,
+  ) async {
     tester.view.physicalSize = const Size(1080, 2340);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
@@ -93,10 +96,15 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: BookDetailPage(book: bookDao.stored),
+        home: home(bookDao.stored),
       ),
     );
     await tester.pumpAndSettle();
+  }
+
+  /// 開詳情、等載入完成，回傳這一頁的 Provider。
+  Future<BookDetailProvider> pumpDetail(WidgetTester tester) async {
+    await pumpApp(tester, (book) => BookDetailPage(book: book));
     return Provider.of<BookDetailProvider>(
       tester.element(find.byType(BookInfoHeader)),
       listen: false,
@@ -175,5 +183,88 @@ void main() {
 
     provider.clearTocSearch();
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('打開詳情：頁首晚一幀建，頁面露出來的第一幀就在', (tester) async {
+    await pumpApp(
+      tester,
+      (book) => Builder(
+        builder: (context) => TextButton(
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => BookDetailPage(book: book)),
+          ),
+          child: const Text('開詳情'),
+        ),
+      ),
+    );
+    await tester.tap(find.text('開詳情'));
+    await tester.pump();
+    final page = find.byType(BookDetailPage, skipOffstage: false);
+    final bar = find.descendant(
+      of: page,
+      matching: find.byType(GlassNavHeader, skipOffstage: false),
+      skipOffstage: false,
+    );
+    // 這一幀整頁還沒畫出來。
+    bool hidden() => tester
+        .widgetList<Offstage>(
+          find.ancestor(
+            of: page,
+            matching: find.byType(Offstage, skipOffstage: false),
+          ),
+        )
+        .any((box) => box.offstage);
+    expect(hidden(), isTrue);
+    expect(find.byType(BookInfoHeader, skipOffstage: false), findsOneWidget);
+    expect(bar, findsNothing);
+    // 在頁面裡的位置：不算換頁動畫的移動。
+    Rect title() {
+      final box = tester.renderObject<RenderBox>(
+        find.byType(BookInfoHeader, skipOffstage: false),
+      );
+      return box.localToGlobal(
+            Offset.zero,
+            ancestor: tester.renderObject(page),
+          ) &
+          box.size;
+    }
+
+    final reserved = title();
+
+    await tester.pump();
+    expect(hidden(), isFalse);
+    expect(bar, findsOneWidget);
+    expect(title(), reserved, reason: '頁首的位置一開始就留好，內容不跟著移動');
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('目錄搜不到結果、清除之後，點章節照樣帶著章節回閱讀器', (tester) async {
+    String? opened;
+    await pumpApp(
+      tester,
+      (book) => Builder(
+        builder: (context) => TextButton(
+          onPressed: () async => opened = await Navigator.of(context).push(
+            MaterialPageRoute<String>(
+              builder: (_) => BookDetailPage(book: book, fromReader: true),
+            ),
+          ),
+          child: const Text('開詳情'),
+        ),
+      ),
+    );
+    await tester.tap(find.text('開詳情'));
+    await tester.pumpAndSettle();
+    Provider.of<BookDetailProvider>(
+      tester.element(find.byType(BookInfoHeader)),
+      listen: false,
+    ).setSearchQuery('沒有這一章');
+    await tester.pumpAndSettle(const Duration(milliseconds: 350));
+    await tester.tap(find.text('清除搜尋'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('第2章'));
+    await tester.pumpAndSettle();
+    expect(opened, '$bookUrl/1');
   });
 }
