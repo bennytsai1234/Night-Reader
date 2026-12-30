@@ -43,14 +43,19 @@ void main() {
   });
 
   // 60Hz 與每格都慢一倍的手機。
-  for (final (scale, frame) in const [
-    (1.0, Duration(microseconds: 16667)),
-    (1.3, Duration(microseconds: 16667)),
-    (2.0, Duration(microseconds: 16667)),
-    (1.0, Duration(microseconds: 33333)),
+  for (final (scale, frame, count) in const [
+    (1.0, Duration(microseconds: 16667), 10),
+    (1.3, Duration(microseconds: 16667), 10),
+    (2.0, Duration(microseconds: 16667), 10),
+    (1.0, Duration(microseconds: 33333), 10),
+    (1.0, Duration(microseconds: 33333), 30),
   ]) {
-    testWidgets('選單打開：第一格只建前三項，之後一格最多三項，露出來的都建好了；'
-        '選單的大小從頭到尾不變（字級 $scale、一格 ${frame.inMilliseconds} 毫秒）', (tester) async {
+    testWidgets('選單打開：第一格只建前三項，其餘兩格內補完，露出來的都建好了；'
+        '選單的大小從頭到尾不變（$count 項、字級 $scale、一格 '
+        '${frame.inMilliseconds} 毫秒）', (tester) async {
+      tester.view.physicalSize = const Size(400, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
       tester.platformDispatcher.textScaleFactorTestValue = scale;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       await pumpOpener(
@@ -69,6 +74,8 @@ void main() {
               ),
             ],
             const GlassMenuItem(value: 9, label: '長長的項目名稱會折成兩行才放得下'),
+            for (var i = 10; i < count; i++)
+              GlassMenuItem(value: i, label: '項目$i'),
           ],
         ),
         label: '開',
@@ -111,7 +118,8 @@ void main() {
       expect(sizes.toSet(), hasLength(1));
       if (scale == 1) {
         expect(counts.first, 3);
-        expect(counts[1], 6);
+        if (count == 10) expect(counts[1], 7);
+        expect(counts[2], counts.last);
       }
       expect(counts[4], counts.last);
       expect(tester.takeException(), isNull);

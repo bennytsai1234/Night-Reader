@@ -819,8 +819,8 @@ class _MenuRevealClipper extends CustomClipper<RRect> {
 typedef _MenuRow = ({double? height, Widget child});
 
 /// 選單的項目。打開的第一格還沒展開、什麼都看不到，工作全擠在那裡會慢一拍
-/// 才跳出來：前三項先建，其餘每格由上往下補三項（[RowBatch]，展開到之前
-/// 就補完）；長選單畫面外預留的也留到下一格。選單的大小第一格就定下。
+/// 才跳出來：前三項先建，其餘由上往下兩格內補完（[RowBatch]，一格至少三項；
+/// 一格 33 毫秒的慢手機開長選單，展開到之前也補得完）；長選單畫面外預留的也留到下一格。選單的大小第一格就定下。
 class _MenuList extends StatefulWidget {
   const _MenuList({required this.paced, required this.rows});
 
@@ -847,7 +847,7 @@ class _MenuListState extends State<_MenuList> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_batch != null) return;
-    final batch = _batch = RowBatch(first: 3, perFrame: 3);
+    final batch = _batch = RowBatch(first: 3, perFrame: 3, withinFrames: 2);
     if (widget.paced && !MediaQuery.disableAnimationsOf(context)) {
       batch.begin();
     }
