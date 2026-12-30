@@ -231,6 +231,27 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('開頭的列還留著沒拆時，把看得到的列置頂：交錯滑過去，不出錯', (tester) async {
+    heightOf = (id) => [56.0, 68.0, 80.0, 92.0, 104.0][Random(id).nextInt(5)];
+    for (final by in [200.0, 330.0, 460.0, 700.0]) {
+      await pumpList(tester, all, keepFirst: true);
+      await tester.dragFrom(const Offset(400, 300), Offset(0, -by));
+      await tester.pumpAndSettle();
+      final visible = shown(tester).entries
+          .where((row) => row.value > -40 && row.value < 600)
+          .map((row) => row.key);
+      for (final id in visible.toList()) {
+        ids.value = [id, ...all.where((other) => other != id)];
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: '捲 $by，置頂 $id');
+        ids.value = all;
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: '捲 $by，放回 $id');
+      }
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
   for (final (tall, heights) in [('高矮相間', mixed), ('一段矮一段高', inRuns)]) {
     for (final depth in [150.0, 300.0, 400.0, 900.0, 2500.0, 9000.0]) {
       testWidgets('捲到 ${depth.toInt()} 一次刪到不滿一個畫面（$tall）：'

@@ -1591,13 +1591,17 @@ class _RenderItem extends RenderProxyBox {
     int first,
     int last,
   ) {
+    // 正被移出畫面的列還會再畫一次，這時已經量不到位置（不是有限的數字）。
+    final home = _origin.dy;
+    if (!home.isFinite) return;
     var base = Offset.zero & size;
     var leads = true;
     for (final item in _area._placed()) {
       final at = _area._indexes[item.id]!;
       if (at < first || at > last) continue;
       if (at < index) leads = false;
-      final top = item._origin.dy - _origin.dy;
+      final top = item._origin.dy - home;
+      if (!top.isFinite) continue;
       base = base.expandToInclude(
         Rect.fromLTWH(0, top, size.width, item.size.height),
       );
