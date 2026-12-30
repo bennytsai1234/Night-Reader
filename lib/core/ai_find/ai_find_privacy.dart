@@ -94,7 +94,9 @@ class AiFindPrivacy {
     ];
   }
 
-  Map<String, Object?> _candidate(Map<String, Object?> item) {
+  /// 工具狀態裡的一本書。
+  Map<String, Object?> candidate(Map<String, Object?> item) {
+    if (_secrets.isEmpty) return item;
     final reserved = {'id': item['id']};
     if (item['book'] case final Map<String, Object?> book) {
       final card = _card(book);
@@ -121,16 +123,12 @@ class AiFindPrivacy {
     return reserved;
   }
 
-  /// 發現頁也是按序編號，拿掉網址後留在原位，避免後面的書源遞補。
+  /// 書以外的工具狀態（書逐本遮，[candidate]）。發現頁也是按序編號，拿掉網址
+  /// 後留在原位，避免後面的書源遞補。
   Map<String, Object?> agent(Map<String, Object?> data) => _secrets.isEmpty
       ? data
       : {
           ...data,
-          if (data['books'] case final List<Object?> books)
-            'books': [
-              for (final item in books.whereType<Map<String, Object?>>())
-                _candidate(item),
-            ],
           if (data['exploreSources'] case final List<Object?> sources)
             'exploreSources': [
               for (final item in sources.whereType<Map<String, Object?>>())

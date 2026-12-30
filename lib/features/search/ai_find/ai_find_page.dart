@@ -34,6 +34,7 @@ import 'package:night_reader/features/source_manager/ai_repair/source_repair_pag
 import 'package:night_reader/shared/layout/readable_width.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
+import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/fade_switch.dart';
@@ -190,6 +191,9 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
 
   /// 書列的內容做完就不變：進度、背景工作的位置換了時不跟著重建。
   final KeptRows _pickRows = KeptRows();
+
+  /// 進行中與暫停中的卡片：每問一輪、按暫停時，字沒變的列不跟著重建。
+  final KeptRows _rows = KeptRows();
 
   /// 進場播完了。
   bool _entered = false;
@@ -570,7 +574,12 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
             ? AiRunList(
                 stage: false,
                 fixed: [
-                  _head(session.description, '深度：${session.depth.label}'),
+                  _rows.of(
+                    'head',
+                    (session.description, session.depth),
+                    () =>
+                        _head(session.description, '深度：${session.depth.label}'),
+                  ),
                 ],
                 sections: _running(context, _run!, session),
               )
@@ -689,6 +698,7 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
     final failed =
         !run.isPaused && rounds.lastOrNull?.state == AiRepairStepState.failed;
     final history = aiStepsHistory(context, steps: past, expansion: _expansion);
+    final iconColor = AppChrome.of(context).sectionText;
     return [
       GroupedSection(
         children: [
@@ -712,13 +722,23 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
                 detail: null,
               ),
             ]),
-          GroupedRow(
-            leading: aiInfoIcon(context, Icons.data_usage_rounded),
-            title: 'AI 用量',
-            value: aiFindTokens(session.tokens),
-            showChevron: false,
+          _rows.of(
+            'tokens',
+            (session.tokens, iconColor),
+            () => GroupedRow(
+              leading: aiInfoIcon(context, Icons.data_usage_rounded),
+              title: 'AI 用量',
+              value: aiFindTokens(session.tokens),
+              showChevron: false,
+            ),
           ),
-          ?_sentToRow(leading: aiInfoIcon(context, Icons.send_rounded)),
+          if (_sentTo case final label?)
+            _rows.of(
+              'sentTo',
+              (label, iconColor),
+              () =>
+                  _sentToRow(leading: aiInfoIcon(context, Icons.send_rounded))!,
+            ),
         ],
       ),
       AiRunList.history(context, history),
@@ -851,14 +871,19 @@ class _AiFindPickRow extends StatelessWidget implements GroupedSkeletonItem {
     AppSpacing.md,
   );
 
-  /// 封面右邊那一欄的三段字：每段上面空多少、字與字樣。
-  List<(double, String, TextStyle)> _lines(BuildContext context) {
+  /// 封面右邊那一欄的三段字：每段上面空多少、字與字樣。[zh] 換成介面的
+  /// 繁簡，預設是 `context.zh`。
+  List<(double, String, TextStyle)> _lines(
+    BuildContext context, {
+    String Function(String text)? zh,
+  }) {
+    zh ??= context.zh;
     final book = pick.book;
     final scheme = Theme.of(context).colorScheme;
     return [
       (
         0,
-        context.zh(book.name),
+        zh(book.name),
         AppTextStyles.bodyBase.copyWith(
           height: 1.3,
           color: scheme.onSurface,
@@ -868,8 +893,8 @@ class _AiFindPickRow extends StatelessWidget implements GroupedSkeletonItem {
       (
         2,
         formatSearchResultMetadata(
-          author: context.zh(book.author ?? ''),
-          kind: context.zh(book.kind ?? ''),
+          author: zh(book.author ?? ''),
+          kind: zh(book.kind ?? ''),
           wordCount: book.wordCount,
           ui: context.ui,
         ),
@@ -880,13 +905,15 @@ class _AiFindPickRow extends StatelessWidget implements GroupedSkeletonItem {
       ),
       (
         AppSpacing.xs,
-        context.zh(pick.reason),
+        zh(pick.reason),
         AppTextStyles.bodySm.copyWith(height: 1.45, color: scheme.onSurface),
       ),
     ];
   }
 
   /// 這一列大約多高：理由照字數估，不排字。還沒建時佔位用（[LaterRow]）。
+  ///
+  /// 找完的那一格會一次估完所有推薦的書：繁簡換了字數也差不多，不先換。
   double roughHeight(BuildContext context) {
     final width =
         MediaQuery.sizeOf(context).width -
@@ -896,7 +923,7 @@ class _AiFindPickRow extends StatelessWidget implements GroupedSkeletonItem {
         ExploreBookItem.coverWidth -
         AppSpacing.lg;
     var height = 0.0;
-    for (final (gap, text, style) in _lines(context)) {
+    for (final (gap, text, style) in _lines(context, zh: (text) => text)) {
       final size = MediaQuery.textScalerOf(context).scale(style.fontSize!);
       height +=
           gap + (text.length * size / width).ceil() * size * style.height!;
