@@ -936,7 +936,7 @@ class _BookshelfPageState extends State<BookshelfPage>
         // 版面是內容，只交叉淡化、不縮放（ADR 0022）。
         transitionBuilder: (child, animation) => FadeTransition(
           opacity: animation,
-          child: InertUntilSeen(child: child),
+          child: InertUntilSeen(fade: animation, child: child),
         ),
         child: KeyedSubtree(
           key: ValueKey((grid, sort)),
