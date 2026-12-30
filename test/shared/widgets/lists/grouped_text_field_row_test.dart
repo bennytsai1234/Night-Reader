@@ -210,4 +210,35 @@ void main() {
       reason: '多行框的欄位名放在上面單獨一列',
     );
   });
+
+  for (final scale in [1.0, 1.15, 1.3, 2.0]) {
+    testWidgets('多行輸入框剛好排滿一行時，骨架和內容一樣高：字級 $scale', (tester) async {
+      final text = TextEditingController();
+      addTearDown(text.dispose);
+      // 各種手機寬度；行尾剩下的空間不到游標寬時，最後一個字換到下一行。
+      for (var width = 384.0; width <= 412; width++) {
+        await pumpRow(
+          tester,
+          SizedBox(
+            width: width,
+            child: GroupedTextFieldRow(
+              controller: text,
+              minLines: 1,
+              maxLines: 8,
+            ),
+          ),
+          textScale: scale,
+        );
+        for (var i = 8; i <= 56; i++) {
+          text.text = '字' * i;
+          await tester.pump();
+          expect(
+            skeletonOf(tester).height,
+            moreOrLessEquals(rowRect(tester).height, epsilon: 0.5),
+            reason: '寬 $width、$i 個字',
+          );
+        }
+      }
+    });
+  }
 }

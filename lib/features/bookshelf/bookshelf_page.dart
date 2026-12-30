@@ -294,8 +294,13 @@ class _BookshelfPageState extends State<BookshelfPage>
     super.dispose();
   }
 
+  /// 進編輯模式那一格整頁的書卡都要換成選取的樣子；底部工具列那一格還在
+  /// 畫面外，下一格開始滑進來時才建。
+  final _toolbarLater = RowBatch(first: 0, perFrame: 1);
+
   /// 編輯中由底部工具列取代浮動分頁列，主頁同時鎖住左右換頁。
   void _enterEditMode([Book? first]) {
+    unawaited(_toolbarLater.begin());
     setState(() {
       _isMultiSelect = true;
       if (first != null) _selectedUrls.add(first.bookUrl);
@@ -430,7 +435,12 @@ class _BookshelfPageState extends State<BookshelfPage>
                     // 跟分頁列一樣從畫面外滑上來，不淡（ADR 0022）。
                     transitionBuilder: GlassSlide.fromBottom(slot.bottom),
                     child: _isMultiSelect
-                        ? _buildEditToolbar(provider)
+                        ? LaterRow(
+                            key: const ValueKey('bookshelf-edit-toolbar'),
+                            batch: _toolbarLater,
+                            height: BookshelfEditToolbar.height,
+                            child: _buildEditToolbar(provider),
+                          )
                         : const SizedBox.shrink(),
                   ),
                 ),
@@ -927,11 +937,15 @@ class _BookshelfPageState extends State<BookshelfPage>
           key: ValueKey((grid, sort)),
           // 清單本身另外排一塊：一幀建一塊時（[CoverReveal.paced]），外層與
           // 清單（捲動、每一格的位置）分在不同幀建，之後才一張張建書卡。
-          child: CoverRevealSlot(
-            placeholder: const SizedBox.expand(),
-            child: grid
-                ? _buildGridView(provider, books, insets.top, bottom)
-                : _buildListView(provider, books, insets.top, bottom),
+          child: ShelfOrderScope(
+            // 淡出中的那一份留著換掉之前的順序。
+            order: ShelfLook.order,
+            child: CoverRevealSlot(
+              placeholder: const SizedBox.expand(),
+              child: grid
+                  ? _buildGridView(provider, books, insets.top, bottom)
+                  : _buildListView(provider, books, insets.top, bottom),
+            ),
           ),
         ),
       ),
@@ -941,7 +955,6 @@ class _BookshelfPageState extends State<BookshelfPage>
   Widget _buildEditToolbar(BookshelfProvider provider) {
     // 批次檢查的進度只重建工具列，不通知整頁與清單（ADR 0037 策略二）。
     return Selector<BookshelfProvider, int>(
-      key: const ValueKey('bookshelf-edit-toolbar'),
       selector: (_, provider) => provider.updatingCount,
       builder: (context, _, _) {
         final enabled = _selectedUrls.isNotEmpty && _batchAction == null;

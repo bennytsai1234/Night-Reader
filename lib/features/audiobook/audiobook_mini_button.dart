@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:night_reader/core/input/native_touch.dart';
 import 'package:night_reader/shared/widgets/glass/floating_tab_bar.dart';
 import 'package:night_reader/shared/widgets/glass/tab_bar_look.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -133,7 +134,9 @@ class _AudiobookMiniButtonState extends State<AudiobookMiniButton>
   }
 
   void _onVerticalDragEnd(DragEndDetails details) {
-    final velocity = details.primaryVelocity ?? 0;
+    final velocity = TouchRelease.velocityOr(details.velocity)
+        .pixelsPerSecond
+        .dy;
     final book = _player.book;
     if (book == null) return;
     if (velocity < -200) {

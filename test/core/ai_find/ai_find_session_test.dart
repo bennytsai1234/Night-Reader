@@ -217,6 +217,116 @@ class _Library implements AiFindLibrary {
   ];
 }
 
+/// 書架上有幾千本：整理要花好幾段。[target] 時最後一本是「目標書」，整理到
+/// 一半時發現頁或搜尋從別的書源拿回同一本。
+class _BigShelf extends _Library {
+  _BigShelf({this.target = false}) : super({});
+
+  final bool target;
+
+  /// 整理到一半時做什麼。
+  void Function()? midway;
+  final Completer<void> _started = Completer<void>();
+
+  static SearchBook _target(String site) => SearchBook(
+    bookUrl: 'https://$site.test/target',
+    name: '目標書',
+    author: '作者',
+    origin: 'https://$site.test',
+    originName: site,
+  );
+
+  Future<List<SearchBook>> _other() async {
+    await _started.future;
+    calls.add('途中');
+    midway?.call();
+    return [_target('other')];
+  }
+
+  @override
+  Future<AiFindSearchResult> search(
+    String keyword,
+    BookSourceKind kind,
+    CancelToken cancelToken,
+  ) async =>
+      (books: await _other(), tiers: [0], sources: 1, failed: 0, pending: 0);
+
+  @override
+  Future<List<SearchBook>> exploreBooks(
+    AiFindExploreSource source,
+    int category,
+    int page,
+    CancelToken cancelToken,
+  ) => _other();
+
+  @override
+  Future<List<AiFindShelfEntry>> shelf() async {
+    // 交回去、登記了第一段之後才輪到計時器。
+    Timer.run(_started.complete);
+    return [
+      for (var i = 0; i < 3000; i++) _entry(_book('書$i')),
+      if (target) _entry(_target('shelf')),
+    ];
+  }
+
+  static AiFindShelfEntry _entry(SearchBook book) => (
+    name: book.name,
+    author: '作者',
+    kind: BookSourceKind.novel,
+    onShelf: true,
+    local: false,
+    readSeconds: 0,
+    chapter: null,
+    chapterIndex: null,
+    chapterTotal: null,
+    category: null,
+    intro: null,
+    book: book,
+  );
+}
+
+/// 發現頁一次拿回六千本：存檔要分段編好。編到一半時查別名的都出錯結束，讓出
+/// 位子給讀章節，它也出錯。
+class _BigExplore extends _Library {
+  _BigExplore()
+    : super({
+        '穿越': [_book('獵影人')],
+      });
+
+  final Completer<void> _started = Completer<void>();
+
+  @override
+  Future<List<SearchBook>> exploreBooks(
+    AiFindExploreSource source,
+    int category,
+    int page,
+    CancelToken cancelToken,
+  ) async {
+    // 交回去、編好第一段之後才輪到計時器。
+    Timer.run(_started.complete);
+    return [for (var i = 0; i < 6000; i++) _book('書$i')];
+  }
+
+  @override
+  Future<AiFindWorkNames?> workNames(
+    String name,
+    CancelToken cancelToken,
+  ) async {
+    await _started.future;
+    throw StateError('查別名出錯');
+  }
+
+  @override
+  Future<AiFindChapter> chapter(
+    SearchBook book,
+    int number,
+    CancelToken cancelToken,
+  ) async {
+    calls.add('chapter ${book.name} $number');
+    throw StateError('讀章節出錯');
+  }
+}
+
 /// 一次呼叫好幾個工具的回覆：`(名稱, 參數)`。
 AiReply _calls(List<(String, Map<String, Object?>)> calls) => AiReply(
   content: '',
@@ -1319,6 +1429,168 @@ void main() {
     expect(nextAi.toolResults(2).single, contains('b1｜'));
     expect(nextAi.toolResults(2).single, contains(aiRepairRedacted));
     expect(nextAi.toolResults(2).single, isNot(contains(secret)));
+  });
+
+  // 每一輪都存檔，查過的書會到上百本：沒變的給同一份，才不用每輪重編。
+  test('存檔時沒變過的書給同一份，讀過簡介的那本才換新的；接著做也一樣', () async {
+    final library = _Library({
+      '穿越': [_book('獵影人'), _book('守夜人')],
+    });
+    final ai = _Ai([
+      _calls([
+        ('search', {'keyword': '穿越'}),
+      ]),
+      _calls([
+        ('detail', {'book': 'b1'}),
+      ]),
+      _calls([
+        ('search', {'keyword': '沒有這種書'}),
+      ]),
+    ]);
+    List<Object?> books(AiFindProgress progress) =>
+        (progress.data['agent']! as Map)['books'] as List<Object?>;
+    final saved = <AiFindProgress>[];
+    final find = session(library, ai, depth: AiFindDepth.quick)
+      ..onCheckpoint = saved.add;
+    await find.start();
+    final found = saved.firstWhere((progress) => books(progress).length == 2);
+    expect(books(saved.last).first, isNot(same(books(found).first)));
+    expect(books(saved.last).last, same(books(found).last));
+
+    final again = <AiFindProgress>[];
+    final next = AiFindSession.restore(
+      saved.last,
+      library: (_) => library,
+      ask: _Ai(const []).call,
+      log: find.log,
+    )..onCheckpoint = again.add;
+    sessions.add(next);
+    await next.start();
+    for (final (i, book) in books(saved.last).indexed) {
+      expect(books(again.last)[i], same(book));
+    }
+  });
+
+  // 書架一段一段登記；同一本由先登記的決定書源，別的工具不能插隊。
+  for (final tool in ['explore', 'search']) {
+    test('整理書架的途中 $tool 找到同一本，推薦的仍是書架上那本', () async {
+      final library = _BigShelf(target: true);
+      final asked = <List<AiMessage>>[];
+      final find = session(
+        library,
+        _Ai(const []),
+        depth: AiFindDepth.quick,
+        ask: (messages, _) async {
+          asked.add([...messages]);
+          if (asked.length == 1) {
+            return _calls([
+              ('shelf', {}),
+              if (tool == 'explore')
+                ('explore', {'source': 's1', 'category': 0})
+              else
+                ('search', {'keyword': '目標書'}),
+            ]);
+          }
+          final id = RegExp(r'(b\d+)｜目標書')
+              .firstMatch(messages.last.content)!
+              .group(1);
+          return _calls([
+            (
+              'submit',
+              {
+                'books': [
+                  {'book': id, 'reason': '合'},
+                ],
+                'summary': '說明',
+              },
+            ),
+          ]);
+        },
+      );
+      await find.start();
+      expect(library.calls, contains('途中'));
+      expect(find.picks.single.book.origin, 'https://shelf.test');
+    });
+  }
+
+  test('整理書架的途中按暫停或結束，等著登記的工具不會卡住', () async {
+    for (final stop in [false, true]) {
+      final library = _BigShelf(target: true);
+      late final AiFindSession find;
+      library.midway = () => stop ? find.stop() : find.pause();
+      find = session(
+        library,
+        _Ai([
+          _calls([
+            ('shelf', {}),
+            ('explore', {'source': 's1', 'category': 0}),
+          ]),
+        ]),
+        depth: AiFindDepth.quick,
+      )..onCheckpoint = (_) {};
+      await find.start().timeout(const Duration(seconds: 10));
+      expect(library.calls, contains('途中'));
+      expect(find.phase, stop ? WorkPhase.finished : WorkPhase.paused);
+    }
+  });
+
+  test('存檔分段整理到一半，讀章節開始又出錯結束，之後每份存檔都記得讀過', () async {
+    final library = _BigExplore();
+    final ai = _Ai([
+      _calls([
+        ('search', {'keyword': '穿越'}),
+      ]),
+      _calls([
+        ('names', {'name': '甲'}),
+        ('explore', {'source': 's1', 'category': 0}),
+        ('names', {'name': '乙'}),
+        ('names', {'name': '丙'}),
+        ('read', {'book': 'b1', 'chapter': 1}),
+      ]),
+    ]);
+    final read = <bool>[];
+    final find = session(library, ai, depth: AiFindDepth.quick)
+      ..onCheckpoint = (progress) {
+        final agent = (jsonDecode(progress.text) as Map)['agent'] as Map;
+        final books = agent['books'] as List;
+        if (books.length > 1) {
+          read.add((books.first as Map)['readTried'] as bool);
+        }
+      };
+    await find.start();
+    expect(library.calls, contains('chapter 獵影人 1'));
+    expect(read, isNotEmpty);
+    expect(read, everyElement(isTrue));
+  });
+
+  test('書很多、存檔要分段整理時，交出推薦後馬上按暫停，結果照樣留著', () async {
+    final library = _BigShelf();
+    final ai = _Ai([
+      _calls([('shelf', {})]),
+      _calls([
+        (
+          'submit',
+          {
+            'books': [
+              {'book': 'b1', 'reason': '合'},
+            ],
+            'summary': '說明',
+          },
+        ),
+      ]),
+    ]);
+    final find = session(library, ai, depth: AiFindDepth.quick)
+      ..onCheckpoint = (_) {};
+    var pressed = false;
+    find.addListener(() {
+      if (pressed || !find.now.startsWith('交出')) return;
+      pressed = true;
+      Timer.run(find.pause);
+    });
+    await find.start();
+    expect(pressed, isTrue);
+    expect(find.outcome, AiFindOutcome.found);
+    expect(find.picks.single.book.name, '書0');
   });
 
   test('先看有沒有可能含登入值再遮，結果和每段都走整套一樣', () {

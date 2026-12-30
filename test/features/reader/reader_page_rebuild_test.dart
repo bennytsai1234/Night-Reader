@@ -18,15 +18,25 @@ import '../../support/navigation_budget.dart';
 void main() {
   /// 做 [action]，先推一格讓按下的回饋畫完，再推兩格，數每一種元件
   /// 被重建幾次；按下那一刻自己的回彈不算（那不是整頁重建）。
+  /// 給了 [within] 就只數它自己與裡面的。
   Future<Map<Type, int>> countRebuilds(
     WidgetTester tester,
-    Future<void> Function() action,
-  ) async {
+    Future<void> Function() action, {
+    Type? within,
+  }) async {
     final rebuilds = <Type, int>{};
     final previous = debugOnRebuildDirtyWidget;
     debugOnRebuildDirtyWidget = (element, builtOnce) {
       previous?.call(element, builtOnce);
       final type = element.widget.runtimeType;
+      if (within != null && type != within) {
+        var inside = false;
+        element.visitAncestorElements((ancestor) {
+          inside = ancestor.widget.runtimeType == within;
+          return !inside;
+        });
+        if (!inside) return;
+      }
       rebuilds[type] = (rebuilds[type] ?? 0) + 1;
     };
     try {
@@ -158,7 +168,7 @@ void main() {
     await tearDownApp(tester);
   });
 
-  testWidgets('日夜切換只在換色那一格重建，收著的目錄不跟著墨暈每格重做', (tester) async {
+  testWidgets('日夜切換只在換色那一格重建，收著的目錄連那一格也不重做', (tester) async {
     await openAppAndReader(tester);
     // 看過一次目錄，收起後它留在畫面外。
     await showReaderMenu(tester);
@@ -175,10 +185,24 @@ void main() {
     final toDark = find.byTooltip('切換深色模式');
     final toLight = find.byTooltip('切換淺色模式');
     final wasLight = toDark.evaluate().isNotEmpty;
+    // 換色那一格也算：看得到的選單會換色，收著的目錄與它的列不會。
+    final inDrawer = <Widget>[];
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget is ReaderChaptersDrawer ||
+          element.widget is GroupedRow &&
+              element.findAncestorWidgetOfExactType<ReaderChaptersDrawer>() !=
+                  null) {
+        inDrawer.add(element.widget);
+      }
+    };
     final rebuilds = await countRebuilds(
       tester,
       () => tester.tap(wasLight ? toDark : toLight),
+      // 頁首的時間也是 DragOverflowText，剛好跨整分就會多算一次。
+      within: ReaderChaptersDrawer,
     );
+    debugOnRebuildDirtyWidget = null;
+    expect(inDrawer, isEmpty);
     expect(wasLight ? toLight : toDark, findsOneWidget);
     for (final type in [ReaderChaptersDrawer, DragOverflowText, GroupedRow]) {
       expect(rebuilds[type] ?? 0, 0, reason: '不重建 $type');

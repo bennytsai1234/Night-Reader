@@ -25,6 +25,7 @@ import '../../support/drag_reorder.dart';
 import '../../support/haptics.dart';
 import '../../test_helper.dart';
 import '../../support/alert_action.dart';
+import '../../support/cover_colors.dart';
 import '../../support/shelf_fakes.dart';
 
 /// 書架分組：自己建分組、把書分進去，書架照分組切換（同 Legado 的位元
@@ -825,6 +826,69 @@ void main() {
     expect(provider.books.map((b) => b.name), ['丙']);
     expect(find.text('已從書架移出 1 本書'), findsOneWidget);
   });
+
+  testWidgets('換分組後，預設封面照這一組裡的位置換顏色', (tester) async {
+    await setUpShelf([
+      for (final (i, name) in ['甲', '乙', '丙', '丁', '戊'].indexed)
+        book(name, group: i.isOdd ? 1 : 0),
+    ]);
+    await groupDao.upsert(BookGroup(groupId: 1, groupName: '待讀'));
+    await provider.loadBooks();
+    await pumpShelf(tester);
+    for (final (group, count) in [(1, 2), (0, 5)]) {
+      provider.setGroupFilter(group);
+      await tester.pumpAndSettle();
+      expect(provider.shownBooks, hasLength(count));
+      await expectFreshCoverColors(tester, provider, reason: '分組 $group');
+    }
+  });
+
+  for (final grid in [true, false]) {
+    for (final batch in [true, false]) {
+      testWidgets('移出${batch ? '一批' : '一本'}後，留下的預設封面照新的位置換顏色：'
+          '${grid ? '網格' : '列表'}', (tester) async {
+        tester.view.physicalSize = const Size(1200, 2700);
+        addTearDown(tester.view.reset);
+        await setUpShelf([
+          for (final name in ['甲', '乙', '丙', '丁', '戊', '己']) book(name),
+        ]);
+        provider.setGridView(grid);
+        await pumpShelf(tester);
+        final before = await coverColors(tester);
+        final gone = provider.shownBooks.take(batch ? 3 : 1).toList();
+        await tester.longPress(find.text(gone.first.name).first);
+        await tester.pumpAndSettle();
+        if (batch) {
+          await tap(tester, '選取');
+          for (final book in gone.skip(1)) {
+            await tap(tester, book.name);
+          }
+        }
+        await tap(tester, '移出書架');
+        await tester.tap(find.text('移出'));
+        await tester.pump();
+        for (
+          var i = 0;
+          i < 20 && provider.books.length > 6 - gone.length;
+          i++
+        ) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 40)),
+          );
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        await tester.pump(const Duration(milliseconds: 350));
+        await tester.pump(const Duration(milliseconds: 350));
+        if (find.text('完成').evaluate().isNotEmpty) await tap(tester, '完成');
+        await tester.pumpAndSettle();
+        final after = await coverColors(tester);
+        expect(after, hasLength(6 - gone.length));
+        final first = provider.shownBooks.first.bookUrl;
+        expect(after[first], isNot(before[first]));
+        await expectFreshCoverColors(tester, provider);
+      });
+    }
+  }
 
   testWidgets('多選加入分組：只加入勾的組，原本待的分組留著', (tester) async {
     await setUpShelf([book('甲', group: 1), book('乙', group: 2), book('丙')]);

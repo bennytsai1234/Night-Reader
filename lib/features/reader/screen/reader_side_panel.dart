@@ -4,9 +4,12 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:night_reader/core/input/native_touch.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/theme/theme_when_shown.dart';
 import 'package:night_reader/shared/widgets/pixel_translation.dart';
+import 'package:night_reader/shared/widgets/text/steady_text_style.dart';
 
 /// 開關 [ReaderSidePanel] 的遙控器，由閱讀頁建立與釋放。
 class ReaderSidePanelController {
@@ -57,11 +60,11 @@ class ReaderSidePanelController {
 /// 速度都照 Flutter 的 Scaffold 抽屜。
 ///
 /// 和 Scaffold 抽屜不同的是面板一直掛著：第一次要用時才建，之後收著時留在
-/// 元件樹裡、不畫，也不跟著閱讀頁重建（沿用上一次的 [panel]，主題換了照樣
-/// 跟著變）。打開時先在畫面靜止的那一幀把面板更新好，那一幀很重時再停
-/// [AppMotion.stillGap]，滑出的每一幀只平移面板、改暗幕的濃淡（ADR 0037
-/// 策略一、二）。手指按在左緣時就先準備，往右拖時面板已經建好，只跟著手指
-/// 走（策略四）。
+/// 元件樹裡、不畫，也不跟著閱讀頁重建（沿用上一次的 [panel]）；換配色時等畫面
+/// 靜止才補換，還沒補就打開的話，打開那一幀換上（[ThemeWhenShown]）。打開時先
+/// 在畫面靜止的那一幀把面板更新好，那一幀很重時再停 [AppMotion.stillGap]，
+/// 滑出的每一幀只平移面板、改暗幕的濃淡（ADR 0037 策略一、二）。手指按在左緣時
+/// 就先準備，往右拖時面板已經建好，只跟著手指走（策略四）。
 class ReaderSidePanel extends StatefulWidget {
   const ReaderSidePanel({
     super.key,
@@ -315,7 +318,9 @@ class _ReaderSidePanelState extends State<ReaderSidePanel>
       _go(const _Hidden());
       return;
     }
-    final velocity = details.velocity.pixelsPerSecond.dx;
+    final velocity = TouchRelease.velocityOr(details.velocity)
+        .pixelsPerSecond
+        .dx;
     if (velocity.abs() >= _minFlingVelocity) {
       final visualVelocity = velocity / _width;
       final next = visualVelocity > 0
@@ -437,7 +442,11 @@ class _ReaderSidePanelState extends State<ReaderSidePanel>
             ),
             child: FocusScope(
               node: _focusScope,
-              child: RepaintBoundary(key: _panelKey, child: panel),
+              child: RepaintBoundary(
+                key: _panelKey,
+                // 面板量字寬時也讀外面的預設字樣，和配色一起留著。
+                child: ThemeWhenShown(child: SteadyTextStyle(child: panel)),
+              ),
             ),
           ),
         ),
