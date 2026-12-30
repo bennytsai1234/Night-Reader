@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -11,6 +12,7 @@ import 'package:night_reader/features/reader/text_view/view/reader_scroll_view.d
 import 'package:night_reader/shared/widgets/app_scroll_behavior.dart';
 
 import '../../features/comic_reader/comic_test_pages.dart';
+import '../../support/heavy.dart';
 import '../../support/real_work.dart';
 
 /// 引擎給的是這一格預計顯示的時刻，比開始畫的時刻晚一格。
@@ -310,6 +312,60 @@ void main() {
       expect(path.last, closeTo(direct.last, .1), reason: '相位 $phase');
     }
   });
+
+  testWidgets('穩定滑動後放開通知晚到，文字照原本的慣性滑完，不停住也不跳', (tester) async {
+    final delays = heavyTests
+        ? [for (var ms = 8; ms <= 40; ms += 2) ms]
+        : const [8, 22, 30, 38, 40];
+    final phases = heavyTests ? const [0, 2, 4, 6] : const [0, 5];
+    final problems = <String>[];
+    for (final hz in [60, 90, 120, 240]) {
+      for (final speed in [480, 1440]) {
+        for (final phase in phases) {
+          Future<List<double>> run(int still) async {
+            final list = await open(
+              tester,
+              physics: const ReaderScrollPhysics(),
+            );
+            return _drag(
+              tester,
+              () => list.offset,
+              interval: (1000000 / hz).round(),
+              moves: hz ~/ 5,
+              step: Offset(0, -speed / hz),
+              phase: phase,
+              still: still,
+            );
+          }
+
+          List<double> steps(List<double> path) => [
+            for (var i = 13; i < 40; i++) path[i] - path[i - 1],
+          ];
+          final direct = await run(0);
+          final longest = steps(direct).reduce(math.max);
+          for (final ms in delays) {
+            final path = await run(ms * 1000);
+            final moved = steps(path);
+            final at = '$hz Hz，每秒 $speed，相位 $phase，晚 $ms 毫秒';
+            final off = path.last - direct.last;
+            if (off.abs() > .1) {
+              problems.add('總距離差 ${off.toStringAsFixed(1)}：$at');
+            }
+            if (moved.reduce(math.max) > longest + .1) {
+              problems.add('跳步 ${moved.reduce(math.max)}：$at');
+            }
+            // 每秒 60 次時，下一筆本來就隔兩格才到，確認中斷前會停一格。
+            final still = moved.where((step) => step.abs() < .001).length;
+            if (still > (hz == 60 ? 1 : 0) ||
+                moved.any((step) => step < (step.abs() < .001 ? 0 : .25))) {
+              problems.add('停格或倒滑 ${moved.reduce(math.min)}：$at');
+            }
+          }
+        }
+      }
+    }
+    expect(problems, isEmpty, reason: problems.join('\n'));
+  }, timeout: const Timeout(Duration(minutes: 10)));
 
   testWidgets('突然按住不再移動，最多多走一小段就停，取消也不重啟', (tester) async {
     for (final cancel in [true, false]) {

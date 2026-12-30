@@ -6,11 +6,22 @@ import 'package:flutter/widgets.dart';
 /// 一次已經拖動清單的觸控。短暫缺少座標時，只推進這個清單，
 /// 不合成手指事件，也不變更翻頁、面板和返回手勢看到的速度。
 final class TouchGlide {
+  /// 最多先走多遠（邏輯像素）。猜錯時文字只多走這一小段。
   static const double _limit = 4.5;
+
+  /// 走到上限前，每秒至少還留多少可走（邏輯像素）。快滑時一下就會碰到上限，
+  /// 留一點慢慢走，等放開的這段時間文字不會整個停住。
+  static const double _creep = 60;
+
   ScrollPositionWithSingleContext? _owner;
   BuildContext? _context;
   Simulation? _curve;
   double _advanced = 0;
+
+  /// 已經走到曲線上的哪個時刻，和上一格看到的時間，單位是微秒。先走受限時
+  /// 前者比較慢，放手後從這裡接著走，不補跳也不重走。
+  double _at = 0;
+  int _seen = 0;
   bool _finished = false;
 
   /// 前一段走在手指前面的距離。新座標到時分幾格還給手指，不反向修正。
@@ -19,6 +30,8 @@ final class TouchGlide {
   void received() {
     _curve = null;
     _advanced = 0;
+    _at = 0;
+    _seen = 0;
     _finished = false;
   }
 
@@ -43,13 +56,9 @@ final class TouchGlide {
   }
 
   bool get started => _curve != null;
-  // 放手本身的時間可能早於上一格送達。是否已走到上限只看觸控時間。
-  bool reachedLimit(int elapsed) {
-    final curve = _curve;
-    if (curve == null) return false;
-    final t = elapsed / Duration.microsecondsPerSecond / timeDilation;
-    return (curve.x(t) - curve.x(0)).abs() >= _limit;
-  }
+
+  /// 放手那一格經過 [frame] 微秒，要從曲線的哪個時刻接下去。
+  int resumeAt(int frame) => _at.round() + frame;
 
   bool get active => _owner != null && !_finished;
 
@@ -58,7 +67,9 @@ final class TouchGlide {
   }
 
   /// 沒有下一筆座標時，只借用捲動中的自由滑行曲線。碰到邊界就停。
-  bool advance(int elapsed, Offset Function() speed) {
+  ///
+  /// [elapsed] 是最後的移動走完多久，超過 [window] 才放手就不再滑行。
+  bool advance(int elapsed, int window, Offset Function() speed) {
     final owner = _owner;
     if (owner == null || _finished) return false;
     final context = _context!;
@@ -89,21 +100,43 @@ final class TouchGlide {
       _curve = curve;
     }
     final curve = _curve!;
-    final time = elapsed / Duration.microsecondsPerSecond / timeDilation;
-    final travel = curve.x(time) - curve.x(0);
-    final next = travel.clamp(-_limit, _limit);
+    double travel(double at) =>
+        curve.x(at / Duration.microsecondsPerSecond / timeDilation) -
+        curve.x(0);
+    final left = math.max(0, window - elapsed);
+    final most = _limit - _creep * left / Duration.microsecondsPerSecond;
+    var at = _at + math.max(0, elapsed - _seen);
+    _seen = math.max(_seen, elapsed);
+    if (travel(at).abs() > most) {
+      // 照上限倒推走到曲線的哪裡。曲線只往一個方向走，對半找就好。
+      var low = _at;
+      for (var i = 0; i < 20; i++) {
+        final middle = (low + at) / 2;
+        if (travel(middle).abs() > most) {
+          at = middle;
+        } else {
+          low = middle;
+        }
+      }
+      at = low;
+    }
+    _at = at;
+    final next = travel(at);
     final delta = next - _advanced;
     final before = owner.pixels;
     final target = (before + delta).clamp(
       owner.minScrollExtent,
       owner.maxScrollExtent,
     );
-    if (target != before && delta.sign == travel.sign) {
+    if (target != before && delta.sign == next.sign) {
       owner.applyUserOffset(before - target);
       _credit += owner.pixels - before;
       _advanced = next;
     }
-    _finished = travel.abs() >= _limit || curve.isDone(time) || owner.atEdge;
+    _finished =
+        (left == 0 && next.abs() > _limit - .001) ||
+        curve.isDone(at / Duration.microsecondsPerSecond / timeDilation) ||
+        owner.atEdge;
     return !_finished;
   }
 

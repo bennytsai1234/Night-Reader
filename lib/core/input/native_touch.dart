@@ -130,9 +130,8 @@ mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
     if (rawTimeStamp != null && _tracks.isNotEmpty) {
       // 引擎給的是這一格預計顯示的時刻，比開始畫的時刻晚一個週期。
       final rate = platformDispatcher.implicitView?.display.refreshRate ?? 0;
-      final start = touchTime(
-        rawTimeStamp.inMicroseconds - 1000000 ~/ (rate > 0 ? rate : 60),
-      );
+      final period = 1000000 ~/ (rate > 0 ? rate : 60);
+      final start = touchTime(rawTimeStamp.inMicroseconds - period);
       _lastTouchFrame = start;
       var waiting = false;
       for (final track in _tracks.values.toList(growable: false)) {
@@ -141,15 +140,14 @@ mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
         if (track.hasLater) {
           waiting = true;
         } else if (track.ended) {
-          _end(track, lead: _leadOf(track, start, rawTimeStamp));
+          _end(track, lead: _leadOf(track, start, rawTimeStamp, period));
         } else if (track.glide.active) {
           final last = _lastFrame;
           // 已收到的觸控先走完。剛回前景、事件被鎖住、漏畫一格時不往前猜。
           if (locked ||
               _tracks.length != 1 ||
               last == null ||
-              (rawTimeStamp - last).inMicroseconds >
-                  1500000 / (rate > 0 ? rate : 60)) {
+              (rawTimeStamp - last).inMicroseconds > period * 1.5) {
             track.glide.stop();
           } else if (track.advance(start)) {
             waiting = true;
@@ -164,13 +162,17 @@ mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
     super.handleBeginFrame(rawTimeStamp);
   }
 
-  /// 已開始滑行要從原本的起點算時間。未開始時最多補一格。
-  Duration _leadOf(TouchTrack track, int start, Duration frame) {
+  /// 已開始滑行就從走到的地方再走一格，中間沒畫的不補。未開始時最多補一格。
+  Duration _leadOf(TouchTrack track, int start, Duration frame, int period) {
     final last = _lastFrame;
     if (last == null || frame <= last) return Duration.zero;
-    final lead = Duration(microseconds: track.sinceMove(start));
-    if (track.glide.started) return lead;
-    return lead < frame - last ? lead : frame - last;
+    final passed = (frame - last).inMicroseconds;
+    if (track.glide.started) {
+      return Duration(
+        microseconds: track.glide.resumeAt(math.min(passed, period)),
+      );
+    }
+    return Duration(microseconds: math.min(track.sinceMove(start), passed));
   }
 }
 
@@ -424,8 +426,7 @@ final class TouchTrack {
         ? 17000
         : _sampleBreak;
     return rest.first is PointerUpEvent &&
-        _time(rest.first) - _movedAt <= limit &&
-        !glide.reachedLimit(sinceMove(_time(rest.first)));
+        _time(rest.first) - _movedAt <= limit;
   }
 
   /// 手指仍在連續移動，但下一筆觸控沒有出現。用原始觸控估速，
@@ -452,7 +453,7 @@ final class TouchTrack {
     }
     intervals.sort();
     if (frame - _movedAt < intervals[1] * 1.5) return true;
-    return glide.advance(sinceMove(frame), () {
+    return glide.advance(sinceMove(frame), _sampleBreak - _latency, () {
       final velocity = TouchRelease._(pointer, Duration.zero, _recent)
           .estimate(VelocityTracker.withKind(PointerDeviceKind.touch))
           .pixelsPerSecond;
