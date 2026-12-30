@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
+import 'package:night_reader/features/reader/features/menu/first_half_measured.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
 import 'package:night_reader/features/reader/features/settings/reader_settings_controller.dart';
 import 'package:night_reader/shared/layout/readable_width.dart';
@@ -142,8 +143,9 @@ class ReaderMenuSheet {
 /// 閱讀器設定面板的版面：和 App 其他底部面板同一個（[AppBottomSheet]），
 /// 內容重的滑入時先畫骨架；配色取自 [ReaderMenuSheet] 套上的選單主題。
 ///
-/// 畫骨架的面板還在畫面外的那一格只建頁首：骨架要先把每一段字量過才知道多高，
-/// 和建整個面板擠在點下去的那一格，會慢一拍才滑出來（ADR 0037 策略一）。
+/// 畫骨架的面板還在畫面外的那一格只建頁首、先量一半的字（[FirstHalfMeasured]），
+/// 露出來的那一格才畫骨架：全擠在點下去的那一格，會慢一拍才滑出來
+/// （ADR 0037 策略一）。
 class ReaderSheetScaffold extends StatefulWidget {
   const ReaderSheetScaffold({
     super.key,
@@ -174,7 +176,7 @@ class _ReaderSheetScaffoldState extends State<ReaderSheetScaffold>
     maxHeightFactor: widget.maxHeightFactor,
     skeletonEntrance: widget.skeletonEntrance,
     scrollableContent: widget.skeletonEntrance && firstFrameHidden
-        ? const SizedBox.shrink()
+        ? FirstHalfMeasured(children: widget.children)
         : null,
     children: widget.children,
   );
