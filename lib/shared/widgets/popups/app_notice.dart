@@ -106,7 +106,7 @@ final class AppNotice {
     _current = notice;
     final progress = notice is ProgressNotice;
     final controller = _host.showSnackBar(
-      SnackBar(
+      _NoticeBar(
         padding: EdgeInsets.zero,
         // 底色由 [_NoticeFrame] 照提示浮在哪一層上畫，圓角照長條的外形裁。
         backgroundColor: Colors.transparent,
@@ -114,9 +114,11 @@ final class AppNotice {
         content: Builder(
           builder: (context) {
             // 收起時先退場，closed 要到動畫結束才通知；退場中就不算看得到。
-            final animation = context
-                .findAncestorWidgetOfExactType<SnackBar>()
-                ?.animation;
+            final bar = context.findAncestorWidgetOfExactType<SnackBar>();
+            final animation = switch (bar?.animation) {
+              _InPlace(:final parent) => parent,
+              final other => other,
+            };
             notice._animation = animation;
             if (animation != null) {
               notice._listen(animation);
@@ -771,6 +773,62 @@ class _RenderNoticeLayer extends RenderProxyBox {
     );
     return onNotice && super.hitTest(result, position: position);
   }
+}
+
+/// SnackBar 內建的淡入擠在整段的 40% 到 60%，曲線又陡，畫面上是一幀跳到
+/// 不透明。這裡讓它從頭就在原位、不透明，淡入淡出由內容外面的 [_NoticeFade]
+/// 照 [AppMotion.fadeCurve] 走完整段。
+class _NoticeBar extends SnackBar {
+  const _NoticeBar({
+    required super.content,
+    super.padding,
+    super.backgroundColor,
+    super.clipBehavior,
+    super.persist,
+    super.dismissDirection,
+  });
+
+  // 換頁時 Hero 只把 SnackBar 裡面那一段搬到浮層重建，往上找不到 SnackBar，
+  // 所以動畫直接交給內容，飛的那一份才會跟著淡。
+  @override
+  SnackBar withAnimation(Animation<double> newAnimation, {Key? fallbackKey}) =>
+      SnackBar(
+        key: key ?? fallbackKey,
+        padding: padding,
+        backgroundColor: backgroundColor,
+        clipBehavior: clipBehavior,
+        persist: persist,
+        dismissDirection: dismissDirection,
+        animation: _InPlace(newAnimation),
+        content: _NoticeFade(animation: newAnimation, child: content),
+      );
+}
+
+/// 提示的淡入淡出。無障礙導覽時照 SnackBar 直接出現、不淡入。
+class _NoticeFade extends StatelessWidget {
+  const _NoticeFade({required this.animation, required this.child});
+
+  final Animation<double> animation;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => FadeTransition(
+    opacity: MediaQuery.accessibleNavigationOf(context)
+        ? kAlwaysCompleteAnimation
+        : animation.drive(CurveTween(curve: AppMotion.fadeCurve)),
+    child: child,
+  );
+}
+
+/// 進度一直是走完的樣子，狀態照 [parent]。
+class _InPlace extends Animation<double> with AnimationWithParentMixin<double> {
+  _InPlace(this.parent);
+
+  @override
+  final Animation<double> parent;
+
+  @override
+  double get value => 1;
 }
 
 /// 提示長條的底色與字色，照它浮在哪一層上（[NoticeSurface]）。

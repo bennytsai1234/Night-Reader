@@ -518,6 +518,69 @@ void main() {
       }
     });
 
+    testWidgets('橫拿或字放大到放不下時，讀不出表單的提示看得到標題，和動作一起捲', (tester) async {
+      setupTestDI();
+      final broken = BookSource.fromJson({
+        ...source.toJson(),
+        'loginUi': '[{name: "帳號", type: ',
+      });
+      await tester.runAsync(() => dao.upsert(broken));
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearAllTestValues);
+      for (final (size, scale, scrolls) in [
+        (const Size(390, 844), 1.0, false),
+        (const Size(800, 400), 1.0, true),
+        (const Size(320, 640), 2.0, true),
+        (const Size(640, 320), 2.0, true),
+      ]) {
+        final reason = '$size、字級 $scale';
+        const notch = FakeViewPadding(top: 47, bottom: 34);
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = size
+          ..padding = notch
+          ..viewPadding = notch;
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        await openLogin(tester, login: broken, until: find.text('登入表單讀不出來'));
+
+        final header = tester.getRect(find.byType(GlassNavHeader)).bottom;
+        final title = tester.getRect(find.text('登入表單讀不出來'));
+        final icon = tester.getRect(find.byIcon(Icons.error_outline_rounded));
+        expect(icon.top, greaterThanOrEqualTo(header), reason: reason);
+        expect(title.top, greaterThan(icon.bottom), reason: reason);
+        expect(
+          title.bottom,
+          lessThanOrEqualTo(size.height - notch.bottom),
+          reason: '$reason：一打開就看得到整個標題',
+        );
+        final card = find.byType(GroupedSection);
+        expect(
+          tester.getRect(card).top,
+          greaterThanOrEqualTo(title.bottom),
+          reason: '$reason：卡片不蓋住標題',
+        );
+        if (!scrolls) {
+          expect(tester.getRect(card).bottom, size.height - notch.bottom);
+        }
+        // 捲到底時最後一個動作在系統區上面，按得到。
+        await tester.drag(
+          find.byIcon(Icons.error_outline_rounded),
+          const Offset(0, -1000),
+        );
+        await tester.pumpAndSettle();
+        final last = tester.getRect(find.widgetWithText(GroupedRow, '清除登入資料'));
+        expect(
+          last.bottom,
+          lessThanOrEqualTo(size.height - notch.bottom + 0.01),
+          reason: reason,
+        );
+        expect(find.text('清除登入資料').hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull, reason: reason);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+      }
+    });
+
     testWidgets('is greyed out when the source URL is a name', (tester) async {
       setupTestDI();
       final named = BookSource.fromJson({

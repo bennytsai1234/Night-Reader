@@ -78,6 +78,9 @@ class _Slot {
   final ModalRoute<Object?>? route;
   final snapshots = <_Snapshot>[];
 
+  /// 骨架畫的底色塊（卡片、按鈕的底），和 [content] 同一個座標。
+  List<Rect> cards = const [];
+
   /// 換上來的內容，相對內容層左上角（和骨架層疊在同一個位置）。
   List<HandoffMark>? content;
 
@@ -166,6 +169,9 @@ class SkeletonHandoffWatch {
       final bars = [
         for (final bar in _barsUnder(tester, element)) bar.shift(-origin),
       ];
+      slot.cards = [
+        for (final card in _cardsUnder(tester, element)) card.shift(-origin),
+      ];
       final last = slot.snapshots.isEmpty ? null : slot.snapshots.last;
       if (last != null && _sameBars(last.bars, bars)) {
         last.lastFrame = _frame;
@@ -208,7 +214,9 @@ class SkeletonHandoffWatch {
       final screen = _screenOf(tester);
       slot
         ..content = [
-          for (final mark in _marksUnder(tester, content))
+          for (final mark in _marksUnder(tester, content, [
+            for (final card in slot.cards) card.shift(origin),
+          ]))
             if (mark.rect.overlaps(screen))
               HandoffMark(mark.rect.shift(-origin), mark.text),
         ]
@@ -504,6 +512,18 @@ List<Rect> _barsUnder(WidgetTester tester, Element layer) {
   return bars;
 }
 
+/// 骨架層畫的底色塊。
+List<Rect> _cardsUnder(WidgetTester tester, Element layer) => [
+  for (final shapes
+      in find
+          .descendant(
+            of: _exactly(layer),
+            matching: find.byType(SkeletonShapes),
+          )
+          .evaluate())
+    ...skeletonLayoutOf(tester, _exactly(shapes)).cards,
+];
+
 /// 整個螢幕（邏輯座標）。
 Rect _screenOf(WidgetTester tester) {
   final view = tester.view;
@@ -511,8 +531,13 @@ Rect _screenOf(WidgetTester tester) {
 }
 
 /// 內容層裡看得到的每一塊（同 [contentLayoutOf]），字的那幾塊標上是哪段字。
-List<HandoffMark> _marksUnder(WidgetTester tester, Element layer) {
-  final rects = contentLayoutOf(tester, _exactly(layer)).marks;
+/// [cards] 是骨架畫的底色塊。
+List<HandoffMark> _marksUnder(
+  WidgetTester tester,
+  Element layer,
+  List<Rect> cards,
+) {
+  final rects = contentLayoutOf(tester, _exactly(layer), cards: cards).marks;
   final paragraphs = <(Rect, String)>[];
   void collect(RenderObject object) {
     if (object is RenderParagraph && object.hasSize) {

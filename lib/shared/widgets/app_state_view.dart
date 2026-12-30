@@ -5,6 +5,7 @@ import 'package:night_reader/shared/widgets/action_tiles.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 
 export 'package:night_reader/shared/widgets/action_tiles.dart'
     show AppStateAction;
@@ -51,6 +52,32 @@ class AppStateView extends StatelessWidget {
     );
   }
 
+  /// 沒有說明與按鈕時，放在 [width] 寬裡看得完整塊要多高；和其他內容一起捲
+  /// 的頁用它留位置。
+  double heightFor(BuildContext context, double width) {
+    assert(description == null && actions.isEmpty, '只量圖示與標題');
+    const inset = AppSpacing.xxl * 2;
+    return inset +
+        _iconSize +
+        AppSpacing.lg +
+        GroupedItemShape.textSize(
+          context,
+          title,
+          style: _titleStyle(context),
+          maxWidth: math.min(width - inset, ActionTileRow.maxWidth),
+        ).height.ceilToDouble();
+  }
+
+  static const double _iconSize = 40;
+
+  static TextStyle _titleStyle(BuildContext context) {
+    final theme = Theme.of(context);
+    return theme.textTheme.titleMedium!.copyWith(
+      color: theme.colorScheme.onSurface,
+      fontWeight: FontWeight.w600,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -88,15 +115,9 @@ class AppStateView extends StatelessWidget {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(icon, size: 40, color: accent),
+                      Icon(icon, size: _iconSize, color: accent),
                       const SizedBox(height: AppSpacing.lg),
-                      _BalancedText(
-                        title,
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          color: scheme.onSurface,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
+                      _BalancedText(title, style: _titleStyle(context)),
                       if (descriptionText != null &&
                           descriptionText.isNotEmpty) ...[
                         const SizedBox(height: AppSpacing.sm),

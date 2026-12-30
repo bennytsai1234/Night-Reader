@@ -295,4 +295,58 @@ void main() {
     await tester.pumpAndSettle();
     expect(changes, [1]);
   });
+
+  testWidgets('撐滿的分段放不下時整排一起縮，每一段的字都看得完、一樣大', (tester) async {
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    const plain = [
+      GlassSegment(0, '不轉換'),
+      GlassSegment(1, '轉繁體'),
+      GlassSegment(2, '簡'),
+    ];
+    for (final (width, scale, shrinks) in [
+      (300.0, 1.0, false),
+      (256.0, 2.0, true),
+      (200.0, 2.0, true),
+    ]) {
+      final reason = '寬 $width、字級 $scale';
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: width,
+                child: GlassSegmented<int>(
+                  segments: plain,
+                  selected: 0,
+                  onChanged: (_) {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final heights = <double>{};
+      for (final (index, segment) in plain.indexed) {
+        final text = find.text(segment.label);
+        final box = tester.renderObject<RenderBox>(text);
+        final shown = tester.getRect(text);
+        final cell = (width - 4) / plain.length;
+        final left =
+            tester.getRect(find.byType(GlassSegmented<int>)).left +
+            2 +
+            cell * index;
+        expect(
+          box.size.width,
+          greaterThanOrEqualTo(box.getMaxIntrinsicWidth(double.infinity) - 0.5),
+          reason: '「${segment.label}」$reason',
+        );
+        expect(shown.left, greaterThanOrEqualTo(left), reason: reason);
+        expect(shown.right, lessThanOrEqualTo(left + cell), reason: reason);
+        heights.add((shown.height / box.size.height * 100).roundToDouble());
+      }
+      expect(heights, hasLength(1), reason: '每一段縮一樣多，$reason');
+      expect(heights.single < 100, shrinks, reason: reason);
+    }
+  });
 }

@@ -121,40 +121,50 @@ void main() {
     expect(prefs.getString(PreferKey.language), 'system');
   });
 
-  testWidgets('窄螢幕加大字級時，風格名稱維持單行且可左右拖動', (tester) async {
-    tester.platformDispatcher.textScaleFactorTestValue = 2;
-    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-    await pumpPage(tester, size: const Size(320, 640));
-    expect(AppStyle.kraft.label, '牛皮');
-    for (final style in AppStyle.values) {
-      for (final element in find.text(style.label).evaluate()) {
-        final label = element.renderObject! as RenderParagraph;
-        expect(label.text.toPlainText(), style.label);
-        expect(label.didExceedMaxLines, isFalse, reason: style.label);
+  // 一排放不下時換成兩排，每個名稱都看得完整。
+  for (final (width, scale, runs) in [
+    (390.0, 1.0, 1),
+    (320.0, 1.0, 1),
+    (390.0, 2.0, 2),
+    (360.0, 1.6, 1),
+    (320.0, 1.6, 2),
+    (320.0, 2.0, 2),
+  ]) {
+    testWidgets('寬 $width、字級 $scale 時風格名稱排成 $runs 排，都看得完整', (tester) async {
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      await pumpPage(tester, size: Size(width, 1400));
+      final labels = [
+        for (final style in AppStyle.values)
+          tester.getRect(find.text(style.label).first),
+      ];
+      for (final style in AppStyle.values) {
+        final label = tester.renderObject<RenderParagraph>(
+          find.descendant(
+            of: find.text(style.label).first,
+            matching: find.byType(RichText),
+            matchRoot: true,
+          ),
+        );
+        expect(label.didExceedMaxLines, isFalse);
+        expect(
+          label.getMaxIntrinsicWidth(double.infinity),
+          lessThanOrEqualTo(label.size.width + 0.01),
+          reason: style.label,
+        );
       }
-    }
-
-    final horizontalView = find.ancestor(
-      of: find.text(AppStyle.kraft.label).last,
-      matching: find.byWidgetPredicate(
-        (widget) =>
-            widget is SingleChildScrollView &&
-            widget.scrollDirection == Axis.horizontal,
-      ),
-    );
-    expect(horizontalView, findsOneWidget);
-    final scrollable = find.descendant(
-      of: horizontalView,
-      matching: find.byType(Scrollable),
-    );
-    final position = tester.state<ScrollableState>(scrollable).position;
-    expect(position.maxScrollExtent, greaterThan(0));
-
-    await tester.drag(horizontalView, const Offset(-40, 0));
-    await tester.pumpAndSettle();
-    expect(position.pixels, greaterThan(0));
-    expect(themeSettings.darkStyle, ThemeSettingsProvider.defaultDarkStyle);
-  });
+      expect(labels.map((rect) => rect.top.round()).toSet(), hasLength(runs));
+      // 兩排的欄對齊，後一排的名稱在前一排正下方。
+      final columns = labels.length ~/ runs;
+      for (var i = columns; i < labels.length; i++) {
+        expect(
+          labels[i].center.dx,
+          moreOrLessEquals(labels[i - columns].center.dx, epsilon: 0.01),
+        );
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('上面那排只改淺色的風格，下面那排只改深色的風格', (tester) async {
     await pumpPage(tester);
