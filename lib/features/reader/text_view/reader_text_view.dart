@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/theme/theme_cover.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
 import 'package:night_reader/features/reader/features/settings/reader_highlight_style.dart';
@@ -168,7 +169,8 @@ class ReaderTextView extends StatefulWidget {
 }
 
 class _ReaderTextViewState extends State<ReaderTextView>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin
+    implements RecolorWork {
   final GlobalKey _centerKey = GlobalKey(debugLabel: 'text-view-center-sliver');
   final MeasurementStore _measurementStore = MeasurementStore();
   final DocumentIndex _documentIndex = DocumentIndex(
@@ -367,7 +369,44 @@ class _ReaderTextViewState extends State<ReaderTextView>
     _veil.reduceMotion = reduceMotion;
     if (reduceMotion) _lineFade.cancel();
     _veil.skeletonReveal = SkeletonReveal.of(context);
+    final cover = ThemeCoverScope.peek(context);
+    if (!identical(cover, _themeCover)) {
+      _themeCover?.detach(this);
+      _themeCover = cover?..attach(this);
+      onThemeCover(cover?.stage ?? ThemeCoverStage.idle);
+    }
     _setPixelRatio(MediaQuery.devicePixelRatioOf(context));
+  }
+
+  /// 換配色的蓋圖：換色與暈開的那幾格正文不重排。
+  ThemeCover? _themeCover;
+
+  RecolorScope _recolorScope = RecolorScope.all;
+
+  @override
+  bool get visiblePending {
+    if (!_textLaidOut || widget.runtime.pendingLocation != null) return false;
+    final offset = _effectiveScrollOffset();
+    return offset != null &&
+        _pipeline.recolorPending(offset, offset + _viewportSize.height);
+  }
+
+  @override
+  void onThemeCover(ThemeCoverStage stage) {
+    switch (stage) {
+      case ThemeCoverStage.changing || ThemeCoverStage.revealing:
+        _recolorScope = RecolorScope.none;
+        _pipeline.suspendRecolor();
+      case ThemeCoverStage.lingering:
+        _recolorScope = RecolorScope.visible;
+        _reconcileVisibleWindow();
+      case ThemeCoverStage.idle:
+        // 看得到、還靠染色的排在前面。
+        _recolorScope = RecolorScope.visible;
+        _reconcileVisibleWindow();
+        _recolorScope = RecolorScope.all;
+        _reconcileVisibleWindow();
+    }
   }
 
   /// 和整頁對齊實體像素（ReaderPixelAlignment）用同一個倍率。倍率換了
@@ -474,6 +513,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
   @override
   void dispose() {
     _invalidateMotion();
+    _themeCover?.detach(this);
     _lifecycle.dispose();
     ScrollBoost.instance.rest();
     widget.controlsVisible?.removeListener(_onControlsVisibleChanged);
@@ -636,6 +676,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
       paragraphCacheCapacity: widget.paragraphCacheCapacity,
       chapterCount: () => widget.runtime.chapterCount,
       textColor: () => widget.textColor,
+      recolorScope: () => _recolorScope,
       onProgress: () =>
           (_requestRestoreWindow ?? _reconcileVisibleWindow).call(),
     );

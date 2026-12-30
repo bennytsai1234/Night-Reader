@@ -110,6 +110,18 @@ void main() {
     expect(find.text('第0列'), findsNothing);
   });
 
+  testWidgets('拉開的第一格看不到任何一列：只建一半，下一格補完才露出來', (tester) async {
+    await open(tester, count: 12);
+    final closed = below(tester);
+    await tester.tap(find.text('一段'));
+    await tester.pump();
+    expect(below(tester), closed);
+    expect(find.textContaining('第', skipOffstage: false), findsNWidgets(6));
+    await tester.pump(const Duration(milliseconds: 8));
+    expect(find.textContaining('第', skipOffstage: false), findsNWidgets(12));
+    expect(below(tester), greaterThan(closed));
+  });
+
   testWidgets('展開到一半又收起：從現在的高度走回去，不跳', (tester) async {
     await open(tester);
     final closed = below(tester);
@@ -131,6 +143,8 @@ void main() {
   testWidgets('上千列只先放滿一個畫面，拉到底才接上其餘', (tester) async {
     await open(tester, count: 1200);
     await tester.tap(find.text('一段'));
+    // 第一格只建一半，下一格才開始露出來。
+    await tester.pump();
     await tester.pump();
     final head = RowMotion.headRows(tester.element(find.byType(_Page)));
     expect(find.byType(GroupedRow), findsNWidgets(head + 1));

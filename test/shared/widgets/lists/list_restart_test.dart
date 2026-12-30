@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
 import 'package:night_reader/shared/widgets/lists/list_swap.dart';
 
+import '../../../support/painted_rows.dart';
+
 /// 捲到深處換掉整份清單：只建看得到的那幾列，不從第一列一路建下來。
 void main() {
   late ValueNotifier<List<int>> ids;
@@ -724,6 +726,193 @@ void main() {
       }
       await tester.pumpAndSettle();
     }
+  });
+
+  testWidgets('捲到深處換看法：還沒輪到的列照平均的高度佔位，不必先排出真正的高度', (tester) async {
+    final view = ValueNotifier(0);
+    addTearDown(view.dispose);
+    late ScrollController controller;
+    var measured = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ValueListenableBuilder(
+            valueListenable: view,
+            builder: (context, name, _) => DragReorder(
+              ids: range(0, 300),
+              onReorder: (_) {},
+              child: ListSwap(
+                view: name,
+                builder: (_, scroll) => CustomScrollView(
+                  controller: (controller = scroll),
+                  slivers: [
+                    DragReorderSliverList.builder(
+                      itemCount: 300,
+                      itemBuilder: (context, i) => ListSwapSlot(
+                        placeholderBuilder: (_) {
+                          measured++;
+                          return SizedBox(height: mixed(i));
+                        },
+                        child: SizedBox(height: mixed(i), child: Text('$name')),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    controller.jumpTo(5000);
+    await tester.pumpAndSettle();
+    view.value = 1;
+    await tester.pumpAndSettle();
+    expect(find.text('1').hitTestable(), findsWidgets);
+    expect(controller.offset, moreOrLessEquals(5000, epsilon: 150));
+    expect(measured, 0);
+  });
+
+  /// 每四列有一列高的清單換成反過來的一份，記下途中每一格每一列離「從第一列照
+  /// 真正的高度排下來」差多少。[scroll] 是換之前捲到哪裡；[during] 在備著的時候
+  /// 每一格呼叫一次。
+  Future<void> reverse(
+    WidgetTester tester, {
+    required int count,
+    required double scroll,
+    Future<void> Function(TestGesture finger)? during,
+  }) async {
+    double heightOf(int id) => id % 4 == 0 ? 104 : 64;
+    final view = ValueNotifier(false);
+    addTearDown(view.dispose);
+    late ScrollController controller;
+    await tester.pumpWidget(
+      MaterialApp(
+        scrollBehavior: const MaterialScrollBehavior().copyWith(
+          overscroll: false,
+        ),
+        home: Scaffold(
+          body: ValueListenableBuilder(
+            valueListenable: view,
+            builder: (context, reversed, _) {
+              final list = reversed
+                  ? range(0, count).reversed.toList()
+                  : range(0, count);
+              return DragReorder(
+                ids: list,
+                onReorder: (_) {},
+                child: ListSwap(
+                  view: reversed,
+                  builder: (_, scroll) => CustomScrollView(
+                    controller: (controller = scroll),
+                    slivers: [
+                      DragReorderSliverList.builder(
+                        itemCount: count,
+                        itemBuilder: (context, i) => ListSwapSlot(
+                          key: ValueKey(list[i]),
+                          placeholderBuilder: (_) =>
+                              SizedBox(height: heightOf(list[i])),
+                          child: SizedBox(
+                            height: heightOf(list[i]),
+                            child: Align(
+                              alignment: Alignment.topLeft,
+                              child: Text('${reversed ? '反' : '正'}${list[i]}'),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    controller.jumpTo(scroll);
+    await tester.pumpAndSettle();
+    Map<int, double> rows() => {
+      for (final row in paintedRows(tester, find.byType(Text)))
+        if ((row.widget as Text).data! case final text when text[0] == '反')
+          int.parse(text.substring(1)): (row.renderObject! as RenderBox)
+              .localToGlobal(Offset.zero)
+              .dy,
+    };
+
+    final finger = await tester.startGesture(const Offset(400, 300));
+    if (during == null) await finger.up();
+    view.value = true;
+    // 先開始備著，才往下拖。
+    if (during != null) await tester.pump();
+    for (var i = 0; i < 40 && rows().isEmpty; i++) {
+      await during?.call(finger);
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    if (during != null) await finger.up();
+    await tester.pumpAndSettle();
+
+    final position = PrimaryScrollController.of(
+      tester.element(find.byType(ListSwap)),
+    ).position;
+    if (during == null) expect(position.pixels, scroll, reason: '換上時停在原處');
+    void inPlace() {
+      final now = rows();
+      expect(now, isNotEmpty);
+      for (final MapEntry(key: id, value: at) in now.entries) {
+        var above = 0.0;
+        for (var other = count - 1; other > id; other--) {
+          above += heightOf(other);
+        }
+        expect(
+          at + position.pixels,
+          moreOrLessEquals(above, epsilon: 0.01),
+          reason: '捲到 ${position.pixels}，列 $id',
+        );
+      }
+    }
+
+    inPlace();
+    // 往回拖到最上面，每一格手指走多少列就走多少。
+    final back = await tester.startGesture(const Offset(400, 100));
+    await back.moveBy(const Offset(0, 20));
+    await tester.pump(const Duration(milliseconds: 8));
+    while (position.pixels > 20) {
+      final before = rows();
+      await back.moveBy(const Offset(0, 10));
+      await tester.pump(const Duration(milliseconds: 8));
+      for (final MapEntry(key: id, value: at) in rows().entries) {
+        if (before[id] case final was?) {
+          expect(at - was, moreOrLessEquals(10, epsilon: 0.01));
+        }
+      }
+      inPlace();
+    }
+    await back.up();
+    await tester.pumpAndSettle();
+  }
+
+  for (final (count, scroll) in [
+    (300, 100.0),
+    (300, 400.0),
+    (300, 500.0),
+    (20, 700.0),
+  ]) {
+    testWidgets('$count 列、高度不一致的清單捲到 ${scroll.toInt()} 整份反過來：'
+        '位置和從第一列排下來一樣，往回拖不頓', (tester) async {
+      await reverse(tester, count: count, scroll: scroll);
+    });
+  }
+
+  testWidgets('停在最上面時整份反過來，備著的時候往下拖：位置照樣準，往回拖不頓', (tester) async {
+    await reverse(
+      tester,
+      count: 300,
+      scroll: 0,
+      // 手機忙時一格就捲過好幾列，還沒輪到的列直接捲出去。
+      during: (finger) => finger.moveBy(const Offset(0, -240)),
+    );
   });
 }
 
