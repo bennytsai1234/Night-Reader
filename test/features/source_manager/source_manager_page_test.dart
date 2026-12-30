@@ -19,6 +19,7 @@ import 'package:night_reader/features/source_login/source_login_page.dart';
 import 'package:night_reader/features/source_manager/source_editor_page.dart';
 import 'package:night_reader/features/source_manager/source_manager_page.dart';
 import 'package:night_reader/features/source_manager/source_manager_provider.dart';
+import 'package:night_reader/features/source_manager/widgets/import_preview_sheet.dart';
 import 'package:night_reader/features/source_manager/widgets/select_action_bar.dart';
 import 'package:night_reader/features/source_manager/widgets/source_check_status_bar.dart';
 import 'package:night_reader/features/source_manager/widgets/source_item_tile.dart';
@@ -1639,6 +1640,29 @@ void main() {
       });
       expect(find.text('書源0'), findsNothing);
       expect(find.text('別台改名'), findsOneWidget);
+    });
+
+    testWidgets('開著時從外面的連結匯入書源，清單馬上看得到', (tester) async {
+      await pumpPage(tester, sources: 0);
+      expect(find.text('外面來的'), findsNothing);
+
+      final context = tester.element(find.byType(SourceManagerPage));
+      final done = importSourcesWithPreview(
+        context,
+        '[{"bookSourceUrl":"https://outside.example",'
+        '"bookSourceName":"外面來的","bookSourceType":0,'
+        '"searchUrl":"/s?q={{key}}"}]',
+      );
+      await settleIo(tester);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('匯入 1 個'));
+      await settleIo(tester);
+      await tester.pumpAndSettle();
+      await settleIo(tester);
+      await tester.pumpAndSettle();
+      await done;
+
+      expect(find.text('外面來的'), findsOneWidget);
     });
 
     testWidgets('沒有實際改到這台的書源時不通知', (tester) async {

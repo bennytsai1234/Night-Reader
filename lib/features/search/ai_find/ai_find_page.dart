@@ -956,7 +956,8 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
   }
 }
 
-/// 一段字大約多高：照字數估，不排字。
+/// 一段字大約多高：照字數估，不排字。估高了，建好後變矮，下面還沒建的列會往上
+/// 露出來，所以寧可估矮：英文字母、數字與空格（[_narrowEm]）比漢字窄得多。
 double _roughTextHeight(
   BuildContext context,
   String text,
@@ -964,8 +965,15 @@ double _roughTextHeight(
   required double width,
 }) {
   final size = MediaQuery.textScalerOf(context).scale(style.fontSize!);
-  return (text.length * size / width).ceil() * size * style.height!;
+  var ems = 0.0;
+  for (final unit in text.codeUnits) {
+    ems += unit < 0x2E80 ? _narrowEm : 1;
+  }
+  return (ems * size / width).ceil() * size * style.height!;
 }
+
+/// 漢字以外的字最少當幾個字寬。
+const double _narrowEm = 0.4;
 
 /// 推薦或排除的一本：封面、書名、「作者 · 字數 · 分類」與理由（不截斷）；
 /// 點了照找到它的書源進書籍詳情。從「過去的找書」推入時，骨架照同樣的三段
