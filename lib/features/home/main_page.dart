@@ -614,7 +614,7 @@ class _MainPageState extends State<MainPage>
   /// （[_drawAhead]）再滑，整頁建起來的那一格不落在滑動裡。
   void _slideToSelected() {
     if (_scrub == null) {
-      final ahead = _undrawnOnTheWay();
+      final ahead = _undrawnOnTheWay(_pagePosition().round());
       final boundary = _pagesKey.currentContext?.findRenderObject();
       if (ahead != null &&
           boundary is RenderRepaintBoundary &&
@@ -628,7 +628,12 @@ class _MainPageState extends State<MainPage>
         return;
       }
     }
-    final scrub = _scrub ?? _startScrub();
+    _glide();
+  }
+
+  void _glide() {
+    final still = MediaQuery.disableAnimationsOf(context);
+    final scrub = still ? null : _scrub ?? _startScrub();
     if (scrub == null) {
       _jumpToTab(_currentIndex);
     } else {
@@ -636,9 +641,8 @@ class _MainPageState extends State<MainPage>
     }
   }
 
-  /// 頁面滑到選取的分頁，途中（含終點）第一個還沒畫過的分頁。
-  int? _undrawnOnTheWay() {
-    final from = _pagePosition().round();
+  /// 從 [from] 滑到選取的分頁，途中（含終點）第一個還沒畫過的分頁。
+  int? _undrawnOnTheWay(int from) {
     final step = (_currentIndex - from).sign;
     for (var index = from; index != _currentIndex;) {
       index += step;
@@ -658,8 +662,10 @@ class _MainPageState extends State<MainPage>
   /// 還在滑時，從當下的樣子換過去。
   void _switchTo(int index) {
     if (_lens != null) return;
-    if (_prebuilding != null) {
-      _slideTo(index);
+    if (_prebuilding != null && index == _scene.outgoingIndex) {
+      // 蓋著的就是這一頁：取消剛點的分頁，畫完留在原處。
+      _exitNotice?.close();
+      _selection.value = index;
       return;
     }
     if (index != _currentIndex) _exitNotice?.close();
@@ -1025,8 +1031,8 @@ class _MainPageState extends State<MainPage>
   /// 點了別的分頁，換回來後才滑過去（[_slideToSelected]）；那時路上還沒畫過
   /// 的分頁也趁蓋著一起畫好，再停 [AppMotion.stillGap] 等字的貼圖。
   void _drawAhead(int index, ui.Image cover) {
-    final from = _pagePosition().round();
-    final pixels = _pageController.position.pixels;
+    final page = _pagePosition();
+    final from = page.round();
     _switch.value = 0;
     _tabBarDirect.value = true;
     _scene
@@ -1038,39 +1044,47 @@ class _MainPageState extends State<MainPage>
         forward: index > from,
       )
       ..hold(true);
-    _drawUnderCover(index, pixels);
+    _drawUnderCover(index, page);
   }
 
-  void _drawUnderCover(int index, double pixels) {
+  void _drawUnderCover(int index, double page) {
     _prebuilding = index;
     final trip = _scene.trip;
     _pageController.jumpToPage(index);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _prebuilding != index || _scene.trip != trip) return;
       _visited.add(index);
-      if (_currentIndex == _scene.outgoingIndex) {
-        _uncover(pixels);
-        return;
-      }
-      for (var i = 0; i < _destinations.length; i++) {
-        final (near, far) = (_scene.outgoingIndex, _currentIndex);
-        final onTheWay = (i - near) * (i - far) <= 0;
-        if (onTheWay && !_visited.contains(i)) {
-          _drawUnderCover(i, pixels);
-          return;
-        }
-      }
-      _holdTimer = Timer(AppMotion.stillGap, () => _uncover(pixels));
+      _drawRest(page);
     });
   }
 
-  /// 拿掉 [_drawAhead] 蓋著的圖、頁面放回原處；這段期間點了別的分頁就滑過去。
-  /// 島被按住時 [_endSwitch] 已經讓頁面接上手指。
-  void _uncover(double pixels) {
-    _pageController.position.jumpTo(pixels);
+  /// 蓋著的這張圖底下，接著畫要滑過去的路上還沒畫過的分頁；都好了才拿掉圖。
+  /// 停著等時又點了別的分頁也回到這裡，不重拍：頁面這時停在別的分頁上，拍到的
+  /// 不是螢幕上的樣子。
+  void _drawRest(double page, {bool rested = false}) {
+    final from = _scene.outgoingIndex;
+    if (_currentIndex == from || MediaQuery.disableAnimationsOf(context)) {
+      _uncover(page);
+    } else if (_undrawnOnTheWay(from) case final next?) {
+      _drawUnderCover(next, page);
+    } else if (rested) {
+      _uncover(page);
+    } else {
+      _holdTimer = Timer(
+        AppMotion.stillGap,
+        () => _drawRest(page, rested: true),
+      );
+    }
+  }
+
+  /// 拿掉 [_drawAhead] 蓋著的圖、頁面放回 [page]；這段期間點了別的分頁就滑
+  /// 過去。島被按住時 [_endSwitch] 已經讓頁面接上手指。
+  void _uncover(double page) {
+    final position = _pageController.position;
+    position.jumpTo(page * position.viewportDimension);
     _prebuilding = null;
     _endSwitch();
-    if (_lens == null && _pagePosition() != _currentIndex) _slideToSelected();
+    if (_lens == null && _pagePosition() != _currentIndex) _glide();
   }
 
   /// 換頁中改去 [index]。還停在起點準備時，螢幕上仍是舊頁的快照，只換掉
@@ -1229,6 +1243,8 @@ class _MainPageState extends State<MainPage>
         _tabBarHidden.value ||
         _scene.outgoing != null ||
         _lens != null ||
+        // 頁面還在滑向剛點的分頁：不跟手，放開後照返回鍵。
+        _scrub != null ||
         // 用 pageRouteOf 不用 ModalRoute.isCurrentOf：後者會讓主頁從第一次
         // 返回手勢起依賴路由狀態，之後每次推入、返回都整頁重建（ADR 0018）。
         !(pageRouteOf(context)?.isCurrent ?? true)) {

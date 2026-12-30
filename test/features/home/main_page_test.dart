@@ -835,6 +835,23 @@ void main() {
       expect(find.text('丙0'), findsNothing);
     });
 
+    testWidgets('頁面還在滑向剛點的分頁時不接手勢，剛點的分頁不會丟掉', (tester) async {
+      await openThirdTab(tester);
+      await tester.tap(find.text('二'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(sliding(tester), isTrue);
+      await send(tester, 'startBackGesture', event(0, 0));
+      await send(tester, 'updateBackGestureProgress', event(60, 0.3));
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(switching(tester), isFalse);
+      expect(selectedTab(tester), 1);
+      await send(tester, 'cancelBackGesture');
+      await tester.pumpAndSettle();
+      expect(selectedTab(tester), 1);
+      expect(pageOf(tester), 1);
+    });
+
     testWidgets('a cancelled gesture stays on the tab where it was', (
       tester,
     ) async {
@@ -1178,6 +1195,96 @@ void main() {
       expect(find.text('丙0'), findsOneWidget);
       expect(selectedTab(tester), 2);
       expect(pageOf(tester), 2);
+    });
+
+    RawImage coverImage(WidgetTester tester) =>
+        tester.widget<RawImage>(find.byType(RawImage));
+
+    testWidgets('停著等時再點另一個沒畫過的分頁：一直蓋著同一張圖，畫好才滑', (tester) async {
+      await tester.pumpWidget(threeTabs());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('二'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 40));
+      final image = coverImage(tester).image;
+      final trip = transition(tester).trip;
+      await tester.tap(find.text('三'));
+      var covered = 0;
+      while (switching(tester)) {
+        expect(coverImage(tester).image, same(image));
+        expect(transition(tester).trip, trip);
+        expect(left(tester), 0);
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(covered++, lessThan(30));
+      }
+      expect(pageOf(tester), lessThan(0.1), reason: '從「一」開始滑');
+      await tester.pumpAndSettle();
+      expect(pageOf(tester), 2);
+      expect(selectedTab(tester), 2);
+    });
+
+    testWidgets('蓋著時畫面變寬，拿掉圖後仍從原本的分頁開始滑', (tester) async {
+      tester.view
+        ..physicalSize = const Size(400, 800)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(threeTabs());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('二'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('三'));
+      await tester.pump();
+      expect(switching(tester), isTrue);
+      tester.view.physicalSize = const Size(800, 400);
+      while (switching(tester)) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      for (var i = 0; i < 60; i++) {
+        expect(pageOf(tester), inInclusiveRange(1, 2));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(pageOf(tester), 2);
+    });
+
+    testWidgets('蓋著時按返回鍵：從原本的分頁播換頁動畫回書架', (tester) async {
+      await tester.pumpWidget(threeTabs());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('二'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('三'));
+      await tester.pump();
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(selectedTab(tester), 0);
+      expect(pageOf(tester), 0);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(switching(tester), isTrue);
+      expect(left(tester), greaterThan(0));
+      await tester.pumpAndSettle();
+      expect(switching(tester), isFalse);
+      expect(find.text('甲0'), findsOneWidget);
+    });
+
+    testWidgets('關閉動畫時，正蓋著畫也不滑，拿掉圖就在點的分頁上', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: true),
+            child: child!,
+          ),
+          home: (prebuilt((_) async {}) as MaterialApp).home,
+        ),
+      );
+      await pumpToPrebuild(tester);
+      await tester.tap(find.text('三'));
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        if (!switching(tester)) expect(pageOf(tester), 2);
+      }
+      expect(switching(tester), isFalse);
+      expect(selectedTab(tester), 2);
     });
 
     testWidgets('正蓋著畫時點了又點回原本的分頁，畫面留在原處', (tester) async {
