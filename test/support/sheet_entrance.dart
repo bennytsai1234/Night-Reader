@@ -77,16 +77,19 @@ Future<({double height, int measuring})> expectCoveredEntrance(
     }
   }
   expect(heights, hasLength(1), reason: '$label 每格 $gap 毫秒時高度變了');
+  // 面板停在小數的位置上時，減回來會差一點點。
+  bool near(Rect a, Rect b) =>
+      (a.topLeft - b.topLeft).distance < 0.5 &&
+      (a.bottomRight - b.bottomRight).distance < 0.5;
   for (final (i, frame) in partial.indexed) {
-    List<Rect> seen(List<Rect> marks) => [
+    List<Rect> missing(List<Rect> marks, {required List<Rect> from}) => [
       for (final mark in marks)
-        if (mark.top < frame.shown) mark,
+        if (mark.top < frame.shown && !from.any((other) => near(mark, other)))
+          mark,
     ];
-    expect(
-      seen(frame.marks),
-      seen(whole!),
-      reason: '$label 每格 $gap 毫秒，露出來的第 ${i + 1} 格有空的卡片',
-    );
+    final reason = '$label 每格 $gap 毫秒，露出來的第 ${i + 1} 格';
+    expect(missing(whole!, from: frame.marks), isEmpty, reason: '$reason有空的卡片');
+    expect(missing(frame.marks, from: whole), isEmpty, reason: '$reason多畫了別的');
   }
   return (height: heights.single, measuring: partial.length);
 }
