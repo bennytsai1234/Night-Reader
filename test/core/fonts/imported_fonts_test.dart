@@ -192,8 +192,8 @@ void main() {
     );
     await expectLater(rejecting.importFont(sample.path), throwsStateError);
     expect(rejecting.imported, isEmpty);
-    expect(dir.listSync(recursive: true).whereType<File>().map((f) => f.path), [
-      picked.path,
+    expect(dir.listSync(recursive: true).whereType<File>().map((f) => f.uri), [
+      picked.uri,
     ]);
   });
 
