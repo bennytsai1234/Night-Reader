@@ -8,7 +8,8 @@ import 'package:night_reader/shared/navigation/app_page_transition.dart';
 ///
 /// 頁面其實有兩格看不到：下一格換頁動畫還停在起點（整頁在畫面外或全透明，
 /// `_Trip`）。補齊的東西多時，一部分再等一格（[untilShown]），看得到的那一格
-/// 才建。系統關閉動畫時頁面下一格就在畫面上，只等一格。
+/// 才建。系統關閉動畫時頁面下一格就在畫面上，只等一格；第一格卡得比整段動畫
+/// 還久，下一格就已經播完時也是。
 ///
 /// 不是剛打開時掛上的（頁面已經在畫面上）一律當作看得到。
 mixin HiddenFirstFrame<T extends StatefulWidget> on State<T> {
@@ -35,14 +36,34 @@ mixin HiddenFirstFrame<T extends StatefulWidget> on State<T> {
   }
 
   void _wait(int frames) => SchedulerBinding.instance.addPostFrameCallback((_) {
-    if (!mounted) return;
-    if (frames == 1) {
-      setState(() => _hidden = false);
-    } else {
-      SchedulerBinding.instance.ensureVisualUpdate();
-      _wait(frames - 1);
-    }
+    if (!mounted || !firstFrameHidden) return;
+    if (frames == 1) return _show();
+    // 換頁動畫這一格就播完的話，會在建之前通知。
+    _route = pageRouteOf(context);
+    _route?.animation?.addStatusListener(_onRouteStatus);
+    SchedulerBinding.instance.ensureVisualUpdate();
+    _wait(frames - 1);
   });
+
+  /// 正在等它的換頁動畫。
+  ModalRoute<Object?>? _route;
+
+  void _onRouteStatus(AnimationStatus status) {
+    // 在 offstage 時路由的動畫暫時是「已播完」。
+    if (status.isCompleted && !_route!.offstage) _show();
+  }
+
+  void _show() {
+    _route?.animation?.removeStatusListener(_onRouteStatus);
+    _route = null;
+    setState(() => _hidden = false);
+  }
+
+  @override
+  void dispose() {
+    _route?.animation?.removeStatusListener(_onRouteStatus);
+    super.dispose();
+  }
 }
 
 /// 剛打開的頁面、面板裡的一塊：還看不到的第一格先不建，下一格才建

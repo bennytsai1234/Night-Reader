@@ -55,6 +55,25 @@ class _StoredChapterDao extends Fake implements ChapterDao {
       List<BookChapter>.of(_chapters);
 }
 
+/// [page] 這一幀畫不畫得出來：在 offstage，或換頁動畫讓它全透明就不行。
+bool _shown(WidgetTester tester, Finder page) =>
+    !tester
+        .widgetList<Offstage>(
+          find.ancestor(
+            of: page,
+            matching: find.byType(Offstage, skipOffstage: false),
+          ),
+        )
+        .any((box) => box.offstage) &&
+    !tester
+        .widgetList<Opacity>(
+          find.ancestor(
+            of: page,
+            matching: find.bySubtype<Opacity>(skipOffstage: false),
+          ),
+        )
+        .any((box) => box.opacity == 0);
+
 void main() {
   const bookUrl = 'https://s.example/book/1';
   const chapterCount = 40;
@@ -330,24 +349,7 @@ void main() {
         ),
       );
       final page = find.byType(BookDetailPage, skipOffstage: false);
-      // 頁面這一幀畫不畫得出來：在 offstage，或換頁動畫讓它全透明。
-      bool shown() =>
-          !tester
-              .widgetList<Offstage>(
-                find.ancestor(
-                  of: page,
-                  matching: find.byType(Offstage, skipOffstage: false),
-                ),
-              )
-              .any((box) => box.offstage) &&
-          !tester
-              .widgetList<Opacity>(
-                find.ancestor(
-                  of: page,
-                  matching: find.bySubtype<Opacity>(skipOffstage: false),
-                ),
-              )
-              .any((box) => box.opacity == 0);
+      bool shown() => _shown(tester, page);
       int count(Type part, {Finder? inside}) => find
           .descendant(
             of: inside ?? page,
@@ -381,6 +383,43 @@ void main() {
       expect(shown(), isTrue);
       await tester.pumpAndSettle(const Duration(milliseconds: 350));
     });
+
+    for (final gap in [8, 40, 160, 300, 600]) {
+      testWidgets('打開詳情（${transition.label}），一格隔 $gap 毫秒：露出來時頁首都在', (
+        tester,
+      ) async {
+        AppPageTransition.current.value = transition;
+        addTearDown(
+          () => AppPageTransition.current.value = AppPageTransition.slide,
+        );
+        await pumpApp(
+          tester,
+          (book) => Builder(
+            builder: (context) => TextButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => BookDetailPage(book: book),
+                ),
+              ),
+              child: const Text('開詳情'),
+            ),
+          ),
+        );
+        final page = find.byType(BookDetailPage, skipOffstage: false);
+        await tester.tap(find.text('開詳情'));
+        await tester.pump();
+        for (var frame = 1; frame < 8; frame++) {
+          await tester.pump(Duration(milliseconds: gap));
+          if (!_shown(tester, page)) continue;
+          expect(
+            find.descendant(of: page, matching: find.byType(GlassNavHeader)),
+            findsOneWidget,
+            reason: '第 $frame 格',
+          );
+        }
+        await tester.pumpAndSettle(const Duration(milliseconds: 350));
+      });
+    }
   }
 
   testWidgets('打開詳情：頁首最後建，內容不跟著移動', (tester) async {
