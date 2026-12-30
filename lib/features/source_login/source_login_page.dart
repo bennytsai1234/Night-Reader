@@ -79,13 +79,11 @@ Future<bool> openSourceLogin(
     if (form == null && !_looksLikeScript(loginUrl)) {
       attempted = true;
       await navigator.push<String>(
-        MaterialPageRoute(
-          builder: (_) => SourceBrowserPage(
-            sourceUrl: source.bookSourceUrl,
-            url: NetworkUtils.getAbsoluteURL(source.bookSourceUrl, loginUrl),
-            title: loginTitle,
-            headers: source.getHeaderMapSync(),
-          ),
+        SourceBrowserPage.route(
+          sourceUrl: source.bookSourceUrl,
+          url: NetworkUtils.getAbsoluteURL(source.bookSourceUrl, loginUrl),
+          title: loginTitle,
+          headers: source.getHeaderMapSync(),
         ),
       );
     } else {
@@ -460,13 +458,11 @@ class _SourceLoginPageState extends State<SourceLoginPage>
     if (_busy || _website != null) return;
     _attempted = true;
     _website = Navigator.of(context).pushReplacement<String, void>(
-      MaterialPageRoute(
-        builder: (_) => SourceBrowserPage(
-          sourceUrl: widget.source.bookSourceUrl,
-          url: url,
-          title: '${context.ui('登入')} · ${widget.source.bookSourceName}',
-          headers: widget.source.getHeaderMapSync(),
-        ),
+      SourceBrowserPage.route(
+        sourceUrl: widget.source.bookSourceUrl,
+        url: url,
+        title: '${context.ui('登入')} · ${widget.source.bookSourceName}',
+        headers: widget.source.getHeaderMapSync(),
       ),
     );
   }
@@ -547,15 +543,13 @@ class _SourceLoginPageState extends State<SourceLoginPage>
   Future<String?> browse(SourceBrowseRequest request) async {
     if (!mounted) return null;
     return Navigator.of(context).push<String>(
-      MaterialPageRoute(
-        builder: (_) => SourceBrowserPage(
-          sourceUrl: widget.source.bookSourceUrl,
-          url: request.url,
-          title: request.title.isEmpty
-              ? widget.source.bookSourceName
-              : request.title,
-          headers: request.headers,
-        ),
+      SourceBrowserPage.route(
+        sourceUrl: widget.source.bookSourceUrl,
+        url: request.url,
+        title: request.title.isEmpty
+            ? widget.source.bookSourceName
+            : request.title,
+        headers: request.headers,
       ),
     );
   }

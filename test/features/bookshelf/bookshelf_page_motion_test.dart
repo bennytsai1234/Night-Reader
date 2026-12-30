@@ -248,6 +248,120 @@ void main() {
     });
   }
 
+  for (final toGrid in [false, true]) {
+    testWidgets('換成${toGrid ? '網格' : '列表'}：看得到的新書卡在靜止那段分幾幀先畫好，'
+        '不全擠在開始淡入那一幀', (tester) async {
+      tester.view
+        ..physicalSize = const Size(392, 872)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      reshelve(manyBooks());
+      provider.setGridView(!toGrid);
+      await pumpShelf(tester);
+
+      final list = toGrid ? find.byType(GridView) : find.byType(ListView);
+      // 新的那一份裡，畫過的書卡（各自一個繪製層）。
+      int painted() => [
+        for (final item
+            in find
+                .descendant(
+                  of: list,
+                  matching: find.byType(BookshelfMotionItem),
+                )
+                .evaluate())
+          if (tester
+                  .renderObject(
+                    find
+                        .descendant(
+                          of: find.byWidget(item.widget),
+                          matching: find.byType(RepaintBoundary),
+                        )
+                        .first,
+                  )
+                  .debugLayer
+                  ?.attached ??
+              false)
+            item,
+      ].length;
+      double opacity() => tester
+          .widget<FadeTransition>(
+            find
+                .ancestor(of: list, matching: find.byType(FadeTransition))
+                .first,
+          )
+          .opacity
+          .value;
+
+      final semantics = tester.ensureSemantics();
+      final spoken = find.semantics.byLabel(RegExp('書0'));
+      expect(spoken, findsAtLeast(1));
+      provider.setGridView(toGrid);
+      await tester.pump();
+      const frame = Duration(microseconds: 16667);
+      final counts = [painted()];
+      for (var at = frame; at < AppMotion.stillGap; at += frame) {
+        await tester.pump(frame);
+        expect(opacity(), 1 / 255, reason: '還在靜止，不能看得出來');
+        expect(spoken, findsNothing, reason: '看不到的讀屏也念不到');
+        counts.add(painted());
+      }
+      for (final (i, count) in counts.indexed.skip(1)) {
+        expect(
+          count - counts[i - 1],
+          lessThanOrEqualTo(5),
+          reason: '第 $i 幀：$counts',
+        );
+      }
+      await tester.pumpAndSettle();
+      expect(counts.last, painted(), reason: '開始淡入時都畫過了：$counts');
+      expect(counts.last, greaterThan(4));
+      expect(spoken, findsAtLeast(1));
+      semantics.dispose();
+    });
+  }
+
+  for (final (name, change) in [
+    (
+      '轉向',
+      (WidgetTester tester) => tester.view.physicalSize = const Size(872, 392),
+    ),
+    (
+      '放大字級',
+      (WidgetTester tester) =>
+          tester.platformDispatcher.textScaleFactorTestValue = 1.6,
+    ),
+  ]) {
+    for (final toGrid in [false, true]) {
+      testWidgets('換成${toGrid ? '網格' : '列表'}途中$name：淡出、淡入的書卡都放得下', (
+        tester,
+      ) async {
+        tester.view
+          ..physicalSize = const Size(392, 872)
+          ..devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearAllTestValues);
+        reshelve(manyBooks());
+        provider.setGridView(!toGrid);
+        await pumpShelf(tester);
+
+        provider.setGridView(toGrid);
+        await tester.pump();
+        await tester.pump(AppMotion.stillGap + AppMotion.fade ~/ 3);
+        expect(find.byType(GridView), findsOneWidget);
+        expect(find.byType(ListView), findsOneWidget);
+        change(tester);
+        // 放不下時排版會報錯，測試跟著失敗。
+        for (var i = 0; i < 4; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(tester.takeException(), isNull, reason: '第 $i 格');
+        }
+        expect(find.byType(GridView), findsOneWidget);
+        expect(find.byType(ListView), findsOneWidget);
+        await tester.pumpAndSettle();
+      });
+    }
+  }
+
   for (final grid in [true, false]) {
     /// 做 [action]，新的排法一出現後，[moving] 隔幾幀才開始移到新位置。
     Future<int> framesUntilMoving(
@@ -670,10 +784,20 @@ void main() {
     }
 
     for (final grid in [false, true]) {
-      for (final leaving in [false, true]) {
+      // 進入選取時選單正在收合，書架要等它收完讀屏才念得到，那時滑開也快播完：
+      // 滑開途中就捲的抓例外，念得到才捲的逐格比框。離開選取沒有選單，兩樣一起。
+      for (final (leaving, spoken) in [
+        (false, false),
+        (false, true),
+        (true, true),
+      ]) {
         for (final how in ['100', '600', '-100', '手指']) {
           testWidgets('${grid ? '網格' : '列表'}'
-              '${leaving ? '離開' : '進入'}選取，捲 $how', (tester) async {
+              '${leaving
+                  ? '離開選取'
+                  : spoken
+                  ? '進入選取，讀屏念得到後'
+                  : '進入選取，滑開途中'}捲 $how', (tester) async {
             tester.view
               ..physicalSize = const Size(392, 872)
               ..devicePixelRatio = 1;
@@ -743,21 +867,28 @@ void main() {
               return checked;
             }
 
+            Future<void> checkFrame(int i) async {
+              final checked = await check();
+              if (spoken) expect(checked, greaterThan(2), reason: '第 $i 格');
+            }
+
+            for (var i = 0; spoken && await check() == 0; i++) {
+              expect(i, lessThan(20), reason: '讀屏一直念不到書架');
+            }
             if (how == '手指') {
               final finger = await tester.startGesture(const Offset(200, 600));
               for (var i = 0; i < 8; i++) {
                 await finger.moveBy(const Offset(0, -40));
-                await check();
+                await checkFrame(i);
               }
               await finger.up();
             } else {
               position.jumpTo(position.pixels + double.parse(how));
             }
-            var checked = 0;
             for (var i = 0; i < 24; i++) {
-              checked = await check();
+              await checkFrame(i);
             }
-            expect(checked, greaterThan(2));
+            expect(await check(), greaterThan(2));
             await tester.pumpAndSettle();
             semantics.dispose();
           });

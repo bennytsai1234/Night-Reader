@@ -449,6 +449,59 @@ void main() {
     }
   }
 
+  testWidgets('正要打開的頁面與面板只有第一格算看不到', (tester) async {
+    await pumpApp(tester, AppPageTransition.slide);
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+
+    /// 每一格新掛上一塊，記下那一格的判斷。
+    Future<List<bool>> open(void Function(Widget body) show) async {
+      final seen = <bool>[];
+      late StateSetter rebuild;
+      show(
+        StatefulBuilder(
+          builder: (_, setState) {
+            rebuild = setState;
+            return Builder(
+              key: UniqueKey(),
+              builder: (context) {
+                seen.add(isBeforeFirstShown(context));
+                return const SizedBox(height: 200);
+              },
+            );
+          },
+        ),
+      );
+      await tester.pump();
+      for (var i = 0; i < 2; i++) {
+        rebuild(() {});
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await tester.pumpAndSettle();
+      rebuild(() {});
+      await tester.pump();
+      return seen;
+    }
+
+    final page = await open(
+      (body) => unawaited(
+        navigator.push(MaterialPageRoute<void>(builder: (_) => body)),
+      ),
+    );
+    expect(page.first, isTrue);
+    expect(page.skip(1), everyElement(isFalse));
+
+    final sheet = await open(
+      (body) => unawaited(
+        showModalBottomSheet<void>(
+          context: navigator.context,
+          builder: (_) => body,
+        ),
+      ),
+    );
+    expect(sheet.first, isTrue);
+    expect(sheet.last, isFalse);
+  });
+
   testWidgets('a slow first frame does not make the page jump', (tester) async {
     await pumpApp(tester, AppPageTransition.slide);
     pushNewPage();

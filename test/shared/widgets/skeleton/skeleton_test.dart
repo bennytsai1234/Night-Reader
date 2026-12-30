@@ -101,6 +101,56 @@ void main() {
     },
   );
 
+  testWidgets('an immediate shared breath goes while anyone uses it, carries '
+      'over a handoff, and starts over once nobody does', (tester) async {
+    const breathKind = SkeletonBreath.gentleSweep;
+    final breath = SharedSkeletonBreath.immediate(vsync: tester);
+    addTearDown(breath.dispose);
+    Widget app(Key? key) => MaterialApp(
+      home: SharedSkeletonBreathScope(
+        breath: breath,
+        child: key == null
+            ? const SizedBox()
+            : Skeleton(
+                key: key,
+                child: const SizedBox(
+                  width: 100,
+                  height: 20,
+                  child: SkeletonBox(),
+                ),
+              ),
+      ),
+    );
+    double depth(int ms) => Skeleton.breathAt(
+      ms / AppMotion.skeletonBreathCycle.inMilliseconds,
+      0.3,
+      breathKind,
+    );
+    await tester.pumpWidget(app(null));
+    expect(tester.hasRunningAnimations, isFalse, reason: '還沒人用');
+
+    await tester.pumpWidget(app(const ValueKey('前')));
+    expect(breath.depthAt(0.3, breathKind), closeTo(depth(0), 1e-3));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpWidget(app(const ValueKey('後')));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(
+      breath.depthAt(0.3, breathKind),
+      closeTo(depth(700), 1e-3),
+      reason: '換了一塊骨架，接著同一口氣',
+    );
+
+    await tester.pumpWidget(app(null));
+    expect(tester.hasRunningAnimations, isFalse, reason: '沒人用就停');
+    await tester.pumpWidget(app(const ValueKey('再')));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(
+      breath.depthAt(0.3, breathKind),
+      closeTo(depth(200), 1e-3),
+      reason: '從頭起',
+    );
+  });
+
   testWidgets('a hidden skeleton does not keep a shared breath going', (
     tester,
   ) async {

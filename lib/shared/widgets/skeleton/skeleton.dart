@@ -281,9 +281,18 @@ class _RenderSkeletonAnchor extends RenderProxyBox {
 /// 就回到一開始的樣子。
 class SharedSkeletonBreath {
   SharedSkeletonBreath({required TickerProvider vsync})
-    : _clock = _BreathClock(vsync, shared: true).._stage = const _Waiting();
+    : _clock = _BreathClock(vsync, shared: true).._stage = const _Waiting(),
+      _immediate = false;
+
+  /// 有人在用就呼吸，不等 [begin]，起法和各自計時的 [Skeleton] 一樣；都放掉
+  /// 後下一個從頭起。給前後接手的幾塊骨架用：後一塊接著同一口氣，換手時明暗
+  /// 不跳。
+  SharedSkeletonBreath.immediate({required TickerProvider vsync})
+    : _clock = _BreathClock(vsync, shared: true),
+      _immediate = true;
 
   final _BreathClock _clock;
+  final bool _immediate;
 
   /// 呼吸的深淺變了（每一幀，或開始、收住、回到最深）時通知。
   Listenable get listenable => _clock;
@@ -311,7 +320,11 @@ class SharedSkeletonBreath {
     // 拆掉後才放掉的（使用它的骨架比它晚拆）：已經沒有要通知的人。
     if (_users == 0 && !_disposed) {
       _requests += 1;
-      _clock.reset();
+      if (_immediate) {
+        _clock.allowed = false;
+      } else {
+        _clock.reset();
+      }
     }
   }
 

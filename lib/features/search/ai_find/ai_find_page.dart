@@ -203,7 +203,8 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
   AiFindSession? _finishedHere;
 
   /// 結果一次冒出好幾本：做完時淡入，按「看過沒推薦」時從上往下拉開。
-  final RowBatch _arriving = RowBatch(first: 1, perFrame: 1);
+  /// 換成結果的下一格才第一次畫外框，第一本再晚一格（-1）：不和它擠同一格。
+  final RowBatch _arriving = RowBatch(first: -1, perFrame: 1);
   final RowBatch _expanding = RowBatch(first: 5, perFrame: 2);
 
   @override
@@ -222,7 +223,7 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
     _description
       ..addListener(_redraw)
       ..addListener(_saveDescription);
-    BackgroundWork.instance.addListener(_redraw);
+    BackgroundWork.instance.addListener(_workChanged);
     final run = _run;
     if (run != null) {
       _attach(run);
@@ -262,6 +263,35 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
     if (mounted) setState(() {});
   }
 
+  /// 這一頁正顯示著的報告。
+  AiFindRecord? _shownRecord;
+
+  /// 上一次建好的整頁，與等著下一格換上的報告（[_holdReport]）。
+  Widget? _page;
+  AiFindRecord? _nextReport;
+
+  /// 剛找完、還在這一頁看著：這一格前面接著交件的收尾，再整頁換成結果會太久。
+  /// 這一格照原樣畫，下一格才換上。
+  bool _holdReport(AiFindRecord? record) {
+    if (record == null ||
+        widget.record != null ||
+        _page == null ||
+        identical(record, _shownRecord) ||
+        identical(record, _nextReport)) {
+      return false;
+    }
+    _nextReport = record;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _redraw());
+    return true;
+  }
+
+  /// 報告做完就不再變。背景工作收尾、位置空出來時只有「補充條件」跟著換
+  /// （[_FollowUpRow]），整頁不在結果淡入的第二格又重建一次。
+  void _workChanged() {
+    final record = _run?.session.record;
+    if (record == null || !identical(record, _shownRecord)) _redraw();
+  }
+
   /// 描述打一個字存一次：退出再進來還在；清空就是沒有。
   void _saveDescription() {
     if (!_draftLoaded || widget.initialDescription != null) return;
@@ -281,7 +311,7 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
   void _attach(AiFindRun run) {
     run
       ..attach()
-      ..addListener(_redraw);
+      ..addListener(_workChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final route = pageRouteOf(context);
@@ -305,11 +335,11 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
   void dispose() {
     _description.dispose();
     _expansion.dispose();
-    BackgroundWork.instance.removeListener(_redraw);
+    BackgroundWork.instance.removeListener(_workChanged);
     final run = _run;
     if (run != null) {
       run
-        ..removeListener(_redraw)
+        ..removeListener(_workChanged)
         ..detach();
     }
     super.dispose();
@@ -526,13 +556,16 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
   Widget build(BuildContext context) {
     final session = _run?.session;
     final record = widget.record ?? session?.record;
+    if (_holdReport(record)) return _page!;
+    _nextReport = null;
+    _shownRecord = record;
     if (_entered && session != null && record == null) {
       _finishedHere = session;
     } else if (_finishedHere != null) {
       if (identical(_finishedHere, session)) _arrive();
       _finishedHere = null;
     }
-    return Scaffold(
+    return _page = Scaffold(
       extendBodyBehindAppBar: true,
       appBar: GlassNavHeader(
         title: 'AI 找書',
@@ -844,7 +877,11 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
     required Object id,
     required RowBatch batch,
   }) {
-    final row = _AiFindPickRow(pick: pick, bookPage: widget.bookPage);
+    final row = _AiFindPickRow(
+      pick: pick,
+      bookPage: widget.bookPage,
+      ownLayer: identical(batch, _arriving),
+    );
     return _pickRows.of(
       id,
       (pick, widget.bookPage),
@@ -939,9 +976,9 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
         GroupedSection(
           children: [
             if (_run case final run? when run.session.canFollowUp)
-              GroupedRow(
-                title: '補充條件',
-                enabled: run.isFinished && !_starting && backgroundWorkIdle(),
+              _FollowUpRow(
+                run: run,
+                enabled: !_starting,
                 onTap: () => unawaited(_followUp(run)),
               ),
             GroupedRow(
@@ -956,33 +993,85 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
   }
 }
 
-/// 一段字大約多高：照字數估，不排字。估高了，建好後變矮，下面還沒建的列會往上
-/// 露出來，所以寧可估矮：英文字母、數字與空格（[_narrowEm]）比漢字窄得多。
+/// 一段字大約多高：量一個漢字實際多寬、一行多高（量過的記著），其餘照字數估，
+/// 不排整段。估高了，建好後變矮，下面還沒建的列會往上露出來，所以寧可估矮：
+/// 介面字型的漢字可能不到一個字寬，英文字母、數字與空格（[_narrowEm]）又窄得多。
 double _roughTextHeight(
   BuildContext context,
   String text,
   TextStyle style, {
   required double width,
 }) {
-  final size = MediaQuery.textScalerOf(context).scale(style.fontSize!);
-  var ems = 0.0;
-  for (final unit in text.codeUnits) {
-    ems += unit < 0x2E80 ? _narrowEm : 1;
+  final Size(width: wide, height: line) = GroupedItemShape.textSize(
+    context,
+    '漢',
+    // 這裡還在頁面外面：畫出來時套的字型在這個字樣裡。
+    style: Theme.of(context).textTheme.bodyMedium!.merge(style),
+    maxWidth: double.infinity,
+  );
+  final narrow =
+      MediaQuery.textScalerOf(context).scale(style.fontSize!) * _narrowEm;
+  var length = 0.0;
+  // 照看到的一個字算：一個表情符號由好幾個碼組成，逐碼算會多好幾個字寬。
+  for (final char in text.characters) {
+    length += char.codeUnitAt(0) < 0x2E80 ? narrow : wide;
   }
-  return (ems * size / width).ceil() * size * style.height!;
+  return (length / width).ceil() * line;
 }
 
 /// 漢字以外的字最少當幾個字寬。
 const double _narrowEm = 0.4;
 
+/// 「補充條件」：收尾完、背景工作的位置空著才能按，自己跟著換。
+class _FollowUpRow extends StatelessWidget
+    implements GroupedRowLike, GroupedSkeletonItem {
+  const _FollowUpRow({
+    required this.run,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  final AiFindRun run;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  GroupedRow get _row => GroupedRow(
+    title: '補充條件',
+    enabled: enabled && run.isFinished && backgroundWorkIdle(),
+    onTap: onTap,
+  );
+
+  @override
+  bool get hasLeading => false;
+
+  @override
+  GroupedItemShape skeletonShape(
+    BuildContext context, {
+    required double width,
+  }) => _row.skeletonShape(context, width: width);
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([run, BackgroundWork.instance]),
+    builder: (_, _) => _row,
+  );
+}
+
 /// 推薦或排除的一本：封面、書名、「作者 · 字數 · 分類」與理由（不截斷）；
 /// 點了照找到它的書源進書籍詳情。從「過去的找書」推入時，骨架照同樣的三段
 /// 字與封面算（[skeletonShape]，ADR 0029）。
 class _AiFindPickRow extends StatelessWidget implements GroupedSkeletonItem {
-  const _AiFindPickRow({required this.pick, required this.bookPage});
+  const _AiFindPickRow({
+    required this.pick,
+    required this.bookPage,
+    required this.ownLayer,
+  });
 
   final AiFindPick pick;
   final Widget Function(AggregatedSearchBook book) bookPage;
+
+  /// 自己一層：一格多一本時，前面畫好的不跟著重畫。
+  final bool ownLayer;
 
   static const EdgeInsets _padding = EdgeInsets.fromLTRB(
     AppGrouped.margin,
@@ -1087,7 +1176,7 @@ class _AiFindPickRow extends StatelessWidget implements GroupedSkeletonItem {
   @override
   Widget build(BuildContext context) {
     final book = pick.book;
-    return PressInk(
+    final row = PressInk(
       onTap: () {
         if (book.bookUrl.isEmpty || book.origin.isEmpty) {
           AppNotice.of(context).show('這本書的連結已無法使用，請重新搜尋書名');
@@ -1141,5 +1230,6 @@ class _AiFindPickRow extends StatelessWidget implements GroupedSkeletonItem {
         ),
       ),
     );
+    return ownLayer ? RepaintBoundary(child: row) : row;
   }
 }

@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/later_row.dart';
@@ -28,14 +29,15 @@ import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart'
 class PacedRows extends StatefulWidget {
   const PacedRows({
     super.key,
-    required this.unseen,
+    this.unseen = isBeforeFirstShown,
     required this.builder,
     this.first = 4,
     this.perFrame = 3,
     this.tabEdge,
   });
 
-  /// 掛上的這一格，內容是不是還看不到；不是的話整份一次建完。
+  /// 掛上的這一格，內容是不是還看不到；不是的話整份一次建完。平常只有正要打開的
+  /// 那一格看不到。
   final bool Function(BuildContext context) unseen;
 
   /// 不在滑入的底部面板裡時第一格建的列數，與之後每格補的列數：要趕在畫面把

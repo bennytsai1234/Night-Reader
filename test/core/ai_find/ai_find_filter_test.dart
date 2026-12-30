@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,11 +7,11 @@ import 'package:night_reader/core/ai_find/ai_find_library.dart';
 import 'package:night_reader/core/ai_find/ai_find_prompt.dart';
 import 'package:night_reader/core/ai_find/ai_find_session.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
-import 'package:night_reader/core/ai_repair/ai_repair_log.dart';
 import 'package:night_reader/core/background_work/work_phase.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 
+import '../../support/ai_logs.dart';
 import '../../support/chinese_dictionary.dart';
 
 const _count = 4000;
@@ -91,12 +90,11 @@ AiReply _calls(List<(String, Map<String, Object?>)> calls) => AiReply(
 void main() {
   setUpAll(loadChineseDictionary);
 
-  late Directory logs;
+  late AiLogs logs;
   setUp(() {
-    logs = Directory.systemTemp.createTempSync('ai-find-filter');
+    logs = useAiLogs();
     _Card.reads = 0;
   });
-  tearDown(() => logs.deleteSync(recursive: true));
 
   AiFindSession session(_Library library, Future<AiReply> Function(int) reply) {
     var round = 0;
@@ -104,7 +102,7 @@ void main() {
       description: '燈下',
       depth: AiFindDepth.normal,
       library: library,
-      log: AiRepairLog.find(description: '測試', directory: () async => logs),
+      log: logs.find('測試'),
       ask: (messages, _) {
         _lastResults = [
           for (final message in messages)
@@ -113,10 +111,7 @@ void main() {
         return reply(++round);
       },
     );
-    addTearDown(() async {
-      session.dispose();
-      await session.log.file();
-    });
+    addTearDown(session.dispose);
     return session;
   }
 

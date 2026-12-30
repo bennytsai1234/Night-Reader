@@ -167,8 +167,8 @@ class _SheetMeasuringState extends State<SheetMeasuring> {
                 AppGrouped.sectionGap,
                 (height, shape) => height + shape.height,
               ),
-              // 量完換上的內容也在 [Skeleton] 底下畫：這裡不一起呼吸，骨架
-              // 會先停在最深、下一格突然變淺。
+              // 和量完換上的內容的骨架同一口氣（[SharedSkeletonBreath]），
+              // 換手時明暗不跳。
               child: Skeleton(
                 child: GroupedListSkeleton(
                   shapes: shapes,
