@@ -201,49 +201,53 @@ class GlassMorph extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final duration = MediaQuery.disableAnimationsOf(context)
-        ? Duration.zero
-        : AppMotion.fade;
+    const duration = AppMotion.fade;
+    final content = switch (child) {
+      final child? => _GlassMorphContent(
+        key: ValueKey(_identityOf(child)),
+        child: child,
+      ),
+      null => const SizedBox.shrink(key: ValueKey(GlassMorph)),
+    };
     return GlassSurface(
       borderRadius: AppRadius.pillShape,
       tint: tint,
       blur: blur,
-      child: AnimatedSize(
-        duration: duration,
-        curve: AppMotion.fadeCurve,
-        alignment: alignment,
-        child: AnimatedSwitcher(
-          duration: duration,
-          switchInCurve: AppMotion.fadeCurve,
-          switchOutCurve: AppMotion.fadeCurve,
-          // 大小只照新按鈕：舊的縮成 0×0 的錨點、從 [alignment] 溢出畫，外面的
-          // AnimatedSize 一開始淡換就往新寬度走，不會等舊的淡完才縮。淡出
-          // 中的舊按鈕不接點擊、不給讀屏念。
-          layoutBuilder: (current, previous) => Stack(
-            alignment: alignment,
-            clipBehavior: Clip.none,
-            children: [
-              for (final child in previous)
-                SizedBox.shrink(
-                  child: OverflowBox(
-                    alignment: alignment,
-                    maxWidth: double.infinity,
-                    maxHeight: double.infinity,
-                    child: IgnorePointer(child: ExcludeSemantics(child: child)),
-                  ),
+      // 關閉動畫時直接換：[AnimatedSize] 的時間是零時，排版途中就要求再排一次。
+      child: MediaQuery.disableAnimationsOf(context)
+          ? content
+          : AnimatedSize(
+              duration: duration,
+              curve: AppMotion.fadeCurve,
+              alignment: alignment,
+              child: AnimatedSwitcher(
+                duration: duration,
+                switchInCurve: AppMotion.fadeCurve,
+                switchOutCurve: AppMotion.fadeCurve,
+                // 大小只照新按鈕：舊的縮成 0×0 的錨點、從 [alignment] 溢出畫，外面的
+                // AnimatedSize 一開始淡換就往新寬度走，不會等舊的淡完才縮。淡出
+                // 中的舊按鈕不接點擊、不給讀屏念。
+                layoutBuilder: (current, previous) => Stack(
+                  alignment: alignment,
+                  clipBehavior: Clip.none,
+                  children: [
+                    for (final child in previous)
+                      SizedBox.shrink(
+                        child: OverflowBox(
+                          alignment: alignment,
+                          maxWidth: double.infinity,
+                          maxHeight: double.infinity,
+                          child: IgnorePointer(
+                            child: ExcludeSemantics(child: child),
+                          ),
+                        ),
+                      ),
+                    ?current,
+                  ],
                 ),
-              ?current,
-            ],
-          ),
-          child: switch (child) {
-            final child? => _GlassMorphContent(
-              key: ValueKey(_identityOf(child)),
-              child: child,
+                child: content,
+              ),
             ),
-            null => const SizedBox.shrink(key: ValueKey(GlassMorph)),
-          },
-        ),
-      ),
     );
   }
 }

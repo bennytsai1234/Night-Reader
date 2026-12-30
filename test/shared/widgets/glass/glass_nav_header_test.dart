@@ -146,6 +146,31 @@ void main() {
     expect(contentTop - button.bottom, AppGlass.headerGap);
   });
 
+  testWidgets('系統關閉動畫時，頁首的按鈕直接換成新的寬度', (tester) async {
+    GlassNavHeader header(String? label) => GlassNavHeader(
+      title: '書源管理',
+      morph: true,
+      automaticallyImplyLeading: false,
+      leading: label == null
+          ? null
+          : GlassTextButton(label: label, onPressed: () {}),
+    );
+    Widget still(GlassNavHeader header) =>
+        page(header, disableAnimations: true);
+    Size leading() => tester.getSize(find.byType(GlassMorph).first);
+
+    await tester.pumpWidget(still(header(null)));
+    expect(leading(), Size.zero);
+    await tester.pumpWidget(still(header('全選')));
+    final short = leading();
+    expect(short.height, 44);
+    await tester.pumpWidget(still(header('取消全選')));
+    expect(leading().width, greaterThan(short.width));
+    await tester.pumpWidget(still(header(null)));
+    expect(leading(), Size.zero);
+    expect(tester.binding.hasScheduledFrame, isFalse);
+  });
+
   testWidgets('a morphing slot without a button grows its glass from a point', (
     tester,
   ) async {
