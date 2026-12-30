@@ -294,6 +294,46 @@ void main() {
     await close(tester);
   });
 
+  // 卡片晚一格才建：高度先佔好，手機忙、格與格隔得久時也不露出空的面板。
+  for (final still in [false, true]) {
+    testWidgets('定時面板點下去那一格不建卡片，露出來的每一格都有、高度不變'
+        '${still ? '（移除動畫）' : ''}', (tester) async {
+      if (still) {
+        tester.platformDispatcher.accessibilityFeaturesTestValue =
+            const FakeAccessibilityFeatures(disableAnimations: true);
+        addTearDown(
+          tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+        );
+      }
+      final book = _book();
+      world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
+      await tester.runAsync(() => world.seed(book));
+      await open(tester, book);
+      await settle(tester);
+      final sheet = find.byType(BottomSheet);
+      final card = find.byType(SleepTimerSection);
+      final bottom =
+          tester.view.physicalSize.height / tester.view.devicePixelRatio;
+      for (final gap in const [8, 16, 33, 50]) {
+        await tester.tap(find.byTooltip('定時'));
+        await tester.pump();
+        expect(tester.getRect(sheet).top, moreOrLessEquals(bottom));
+        if (!still) expect(card, findsNothing, reason: '點下去那一格就建了卡片');
+        final height = tester.getSize(sheet).height;
+        for (var elapsed = gap; elapsed <= 400; elapsed += gap) {
+          await tester.pump(Duration(milliseconds: gap));
+          final reason = '每格 $gap 毫秒，$elapsed 毫秒時';
+          expect(card, findsOneWidget, reason: '$reason卡片是空的');
+          expect(tester.getSize(sheet).height, height, reason: '$reason高度變了');
+        }
+        await tester.tapAt(const Offset(200, 60));
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(sheet, findsNothing);
+      }
+    });
+  }
+
   testWidgets('書源在打開頁面之後才讀到或換了內容，「更多」照現在的書源開放登入', (tester) async {
     final book = _book();
     world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
