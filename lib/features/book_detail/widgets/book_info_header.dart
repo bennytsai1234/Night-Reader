@@ -140,11 +140,8 @@ class BookInfoHeader extends StatelessWidget {
               child: SkeletonSwitcher(
                 loading: loading,
                 skeleton: _actionRow([
-                  for (var i = 0; i < 3; i++)
-                    SkeletonBox(
-                      height: ActionTile.heightOf(context),
-                      borderRadius: AppRadius.cardMd,
-                    ),
+                  for (final button in _actionButtons())
+                    ActionTileSkeleton(label: button.label),
                 ]),
                 builder: (_) => _actionRow(_actionButtons()),
               ),
@@ -163,7 +160,7 @@ class BookInfoHeader extends StatelessWidget {
     ],
   );
 
-  List<Widget> _actionButtons() => [
+  List<ActionTile> _actionButtons() => [
     ActionTile(
       icon: provider.isInBookshelf
           ? Icons.library_add_check_rounded

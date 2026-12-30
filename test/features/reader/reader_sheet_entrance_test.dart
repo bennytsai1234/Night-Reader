@@ -11,14 +11,18 @@ import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_sheet.dart';
 import 'package:night_reader/features/reader/features/replace_rule/reader_replace_rule_page.dart';
+import 'package:night_reader/features/reader/reader_page.dart';
+import 'package:night_reader/features/settings/theme_settings_provider.dart';
 import 'package:night_reader/core/playback/sleep_timer.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
+import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/number_stepper_row.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
+import 'package:provider/provider.dart';
 
 import '../../support/app_harness.dart';
 import '../../support/glass_motion.dart';
@@ -166,6 +170,18 @@ void main() {
     await tearDownApp(tester);
     await tester.runAsync(() => getIt<AppDatabase>().close());
   }
+
+  testWidgets('選中的正文風格排在後面時，骨架和內容從同一個位置排起', (tester) async {
+    await openReaderOn(tester, brightness: Brightness.dark);
+    tester
+        .element(find.byType(ReaderPage))
+        .read<ThemeSettingsProvider>()
+        .setTextStyle(Brightness.dark, NightTextStyle.midnight);
+    await rest(tester);
+    await expectSteadyEntrance(tester, '排版');
+    await closePanel(tester);
+    await finish(tester);
+  });
 
   for (final brightness in [Brightness.dark, Brightness.light]) {
     testWidgets('三種面板滑入第一幀只畫骨架，換成內容前後高度不變（$brightness）', (tester) async {

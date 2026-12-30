@@ -6,6 +6,8 @@ import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
+import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_text.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
@@ -126,6 +128,50 @@ class AppStateAction {
   final String label;
   final IconData icon;
   final VoidCallback? onPressed;
+}
+
+/// [ActionTile] 載入中的樣子：同一塊卡片底，圖示與字的位置各畫一塊，換上
+/// 真正的動作時底色與大小都不變。
+class ActionTileSkeleton extends StatelessWidget {
+  const ActionTileSkeleton({super.key, required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final card = AppChrome.of(context).groupedSurface;
+    final height = ActionTile.heightOf(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        const inset = ActionTile._labelInset;
+        final icon = groupedGlyphShape(ActionTile._iconSize).centeredIn(width);
+        final text = GroupedItemShape.text(
+          context,
+          context.ui(label),
+          style: ActionTile._labelStyle,
+          width: width - inset * 2,
+          maxLines: 1,
+        ).centeredIn(width);
+        final top =
+            (height - icon.height - ActionTile._labelGap - text.height) / 2;
+        return SkeletonShapes(
+          height: height,
+          shapes: (_) => [
+            SkeletonShape(
+              Offset.zero & Size(width, height),
+              radius: AppRadius.cardMd,
+              fill: card,
+            ),
+            ...icon.marksAt(Offset(0, top)),
+            ...text.marksAt(
+              Offset(0, top + icon.height + ActionTile._labelGap),
+            ),
+          ],
+        );
+      },
+    );
+  }
 }
 
 /// 等寬的一排動作方塊，置中。每一塊是三等分的寬度，所以一塊、兩塊、三塊的

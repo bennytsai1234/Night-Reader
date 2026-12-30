@@ -432,6 +432,59 @@ void main() {
     );
   });
 
+  testWidgets('打開面板時選中的正文風格整格看得到，排在後面的先捲過去', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final themeSettings = ThemeSettingsProvider();
+    final settings = ReaderSettingsController();
+    addTearDown(settings.dispose);
+    final choices = ReaderTextStyle.choicesFor(Brightness.dark);
+
+    for (final width in [320.0, 390.0, 430.0]) {
+      tester.view.physicalSize = Size(width, 1000);
+      for (final (index, style) in choices.indexed) {
+        themeSettings.setTextStyle(Brightness.dark, style);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpWidget(
+          ChangeNotifierProvider.value(
+            value: themeSettings,
+            child: MaterialApp(
+              theme: buildAppTheme(AppStyle.plain, Brightness.dark),
+              home: interfaceOpener(settings),
+            ),
+          ),
+        );
+        await tester.tap(find.text('開啟'));
+        await tester.pumpAndSettle();
+
+        Rect swatch(ReaderTextStyle style) => tester.getRect(
+          find
+              .ancestor(
+                of: find.text(style.label),
+                matching: find.byType(PressScale),
+              )
+              .first,
+        );
+        final chosen = swatch(style);
+        // 面板左右各內縮 16。
+        expect(
+          chosen.left,
+          greaterThanOrEqualTo(16 - 0.5),
+          reason: '$width 寬、${style.label}',
+        );
+        expect(
+          chosen.right,
+          lessThanOrEqualTo(width - 16 + 0.5),
+          reason: '$width 寬、${style.label}',
+        );
+        if (index == 0) expect(chosen.left, closeTo(16, 0.5));
+        if (index == choices.length - 1) {
+          expect(chosen.right, closeTo(width - 16, 0.5));
+        }
+      }
+    }
+  });
+
   testWidgets('點正跟著介面風格的那個色票，也記下正文，之後換介面風格正文不跟著換', (tester) async {
     final themeSettings = ThemeSettingsProvider();
     final settings = ReaderSettingsController();

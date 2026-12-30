@@ -34,6 +34,7 @@ import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
+import 'package:night_reader/shared/widgets/action_tiles.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_text.dart';
@@ -235,7 +236,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('某作者'), findsOneWidget);
-      expect(find.byType(SkeletonBox), findsWidgets);
+      expect(find.byType(ActionTileSkeleton), findsNWidgets(3));
       expect(find.byType(CircularProgressIndicator), findsNothing);
       // 書架狀態還不確定，動作按鈕與閱讀鈕都還沒出現。
       expect(find.text('已在書架'), findsNothing);
@@ -244,7 +245,7 @@ void main() {
       bookDao.gate.complete();
       await tester.pumpAndSettle();
 
-      expect(find.byType(SkeletonBox), findsNothing);
+      expect(find.byType(ActionTileSkeleton), findsNothing);
       expect(find.text('已在書架'), findsOneWidget);
       expect(find.text('目錄（共 40 章）'), findsOneWidget);
       expect(capsule(tester).visible, isTrue);
@@ -327,7 +328,7 @@ void main() {
       expect(skeletonLayer(tester).presence.value, inExclusiveRange(0, 1));
 
       await tester.pumpAndSettle();
-      expect(find.byType(SkeletonBox), findsNothing);
+      expect(find.byType(SkeletonShapes), findsNothing);
       expect(textIn(tocHeader, skeleton: false), findsOneWidget);
     });
 
