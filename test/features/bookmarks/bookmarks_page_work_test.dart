@@ -44,10 +44,10 @@ void main() {
     await GetIt.instance.reset();
   });
 
-  Future<void> openPage(WidgetTester tester) async {
+  Future<void> openPage(WidgetTester tester, {int count = 60}) async {
     await tester.runAsync(() async {
       await GetIt.instance<BookmarkDao>().upsertAll([
-        for (var i = 0; i < 60; i++)
+        for (var i = 0; i < count; i++)
           Bookmark(
             id: i + 1,
             bookName: '夜雨聽書',
@@ -57,7 +57,7 @@ void main() {
           ),
       ]);
       await GetIt.instance<HighlightDao>().upsertAll([
-        for (var i = 0; i < 60; i++)
+        for (var i = 0; i < count; i++)
           Highlight(
             id: i + 1,
             bookName: '夜雨聽書',
@@ -165,4 +165,32 @@ void main() {
     expect(find.text('改過的章名'), findsOneWidget);
     await closePage(tester);
   });
+
+  for (final (tab, item) in [('書籤', '書籤0號'), ('標註', '標註0號')]) {
+    testWidgets('刪掉最後一筆$tab再復原：清單直接回來，中間沒有空白', (tester) async {
+      await openPage(tester, count: 1);
+      await tester.tap(find.text(tab));
+      await settleIo(tester);
+      await tester.pumpAndSettle();
+      await rowsPerFrame(
+        tester,
+        () => tester.drag(find.text(item), const Offset(-900, 0)),
+      );
+      expect(find.text('沒有$tab').hitTestable(), findsOneWidget);
+
+      await tester.tap(find.text('復原'));
+      for (var i = 0; i < 60; i++) {
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump(const Duration(milliseconds: 8));
+        expect(
+          find.text(item).hitTestable().evaluate().length +
+              find.text('沒有$tab').hitTestable().evaluate().length,
+          1,
+          reason: '第 $i 格是空白的',
+        );
+      }
+      expect(find.text(item).hitTestable(), findsOneWidget);
+      await closePage(tester);
+    });
+  }
 }
