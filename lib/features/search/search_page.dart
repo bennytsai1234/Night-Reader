@@ -1123,6 +1123,7 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
               // 留在原本的位置。
               key: ValueKey(key),
               motion: _motion,
+              rows: _arriving,
               animate: () =>
                   _arrivingResultKeys.contains(key) || _fadeUnseenRows,
               child: Column(
@@ -1504,11 +1505,15 @@ class _ResultEntrance extends StatefulWidget {
   const _ResultEntrance({
     super.key,
     required this.motion,
+    required this.rows,
     required this.animate,
     required this.child,
   });
 
   final _ResultMotion motion;
+
+  /// 同一批淡入的書卡。
+  final RowBatch rows;
 
   /// 這一列第一次建出來時問一次。
   final bool Function() animate;
@@ -1522,6 +1527,11 @@ class _ResultEntranceState extends State<_ResultEntrance>
     with SingleTickerProviderStateMixin {
   AnimationController? _controller;
   late final Animation<double> _opacity;
+
+  /// 淡入從第一格就開始，前面沒有靜止的一段：每格 33 毫秒時，書卡還沒補完的
+  /// 那一格是 3.5%。比它大，每格 33 毫秒以內都照格數補；每格 50 毫秒（8.2%）起
+  /// 當場補齊。
+  static const double _unseen = 0.05;
 
   @override
   void initState() {
@@ -1568,7 +1578,15 @@ class _ResultEntranceState extends State<_ResultEntrance>
     if (controller == null) return widget.child;
     return _EntranceHitGate(
       entrance: controller,
-      child: FadeTransition(opacity: _opacity, child: widget.child),
+      child: FadeTransition(
+        opacity: _opacity,
+        child: RowsReadyWhenSeen(
+          fade: _opacity,
+          rows: widget.rows,
+          unseen: _unseen,
+          child: widget.child,
+        ),
+      ),
     );
   }
 }

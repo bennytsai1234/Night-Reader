@@ -219,4 +219,47 @@ void main() {
     expect(built(), 2, reason: '淡出的那一塊照格數');
     await tester.pumpAndSettle();
   });
+
+  testWidgets('清單逐列淡入：看得見的那一格補齊畫面上的，先備在畫面外的照格數', (tester) async {
+    tester.view
+      ..physicalSize = const Size(400, 100)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final batch = RowBatch(first: 1, perFrame: 1);
+    final fade = AnimationController(
+      vsync: tester,
+      duration: const Duration(milliseconds: 100),
+    );
+    addTearDown(fade.dispose);
+    int built() => find.byType(Text, skipOffstage: false).evaluate().length;
+
+    unawaited(fade.forward());
+    unawaited(batch.begin());
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ListView(
+          children: [
+            for (var i = 0; i < 10; i++)
+              RowsReadyWhenSeen(
+                fade: fade,
+                rows: batch,
+                unseen: 0.3,
+                child: LaterRow(
+                  batch: batch,
+                  height: 20,
+                  child: SizedBox(height: 20, child: Text('列$i')),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+    expect(built(), 1);
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(built(), 2, reason: '還看不到，照格數');
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(built(), 5, reason: '畫面放得下的五列都在，下面的不搶著建');
+    await tester.pumpAndSettle();
+    expect(built(), 10);
+  });
 }

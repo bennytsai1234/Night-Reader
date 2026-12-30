@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:night_reader/shared/widgets/painted_ahead.dart';
@@ -94,7 +95,8 @@ class RowBatch {
 /// 隔得久時還沒補完就看得見了：開始看得見的那一格，畫面上放得下的當下建完，
 /// 畫面外的照格數慢慢建。補得完時什麼都不做，每格的工作不變。
 ///
-/// [fade] 給正在淡入的這一塊自己的進度；淡出的那一塊不補。
+/// [fade] 給正在淡入的這一塊自己的進度；淡出的那一塊不補。清單的每一列各自
+/// 淡入時逐列包。
 class RowsReadyWhenSeen extends StatefulWidget {
   const RowsReadyWhenSeen({
     super.key,
@@ -146,9 +148,19 @@ class _RowsReadyWhenSeenState extends State<RowsReadyWhenSeen> {
     }
     final box = context.findRenderObject();
     if (box is! RenderBox || !box.hasSize) return;
+    var top = double.negativeInfinity;
+    var bottom = box.localToGlobal(Offset(0, box.size.height)).dy;
+    // 包的是清單裡的一列時，清單先備在畫面外的列還露不出來。
+    if (RenderAbstractViewport.maybeOf(box) case final RenderBox list) {
+      top = list.localToGlobal(Offset.zero).dy;
+      bottom = math.min(bottom, top + list.size.height);
+    }
     widget.rows.showExposed(
-      top: (row) => row.localToGlobal(Offset.zero).dy,
-      shown: box.localToGlobal(Offset(0, box.size.height)).dy,
+      top: (row) {
+        final at = row.localToGlobal(Offset.zero).dy;
+        return at + row.size.height > top ? at : double.infinity;
+      },
+      shown: bottom,
     );
   }
 
