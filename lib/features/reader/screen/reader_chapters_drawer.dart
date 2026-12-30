@@ -604,7 +604,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
                       AppGrouped.margin - _iconInset,
                       AppSpacing.md,
                     ),
-                    child: _buildTabs(theme),
+                    child: _buildHeader(theme),
                   ),
                 ),
                 Container(height: AppGlass.hairline, color: chrome.separator),
@@ -616,6 +616,21 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
       ),
     );
   }
+
+  /// 輪到頁首才建（[DrawerRowPace.header]）；之前先留一樣高的位置，底下的
+  /// 清單不會跳。
+  Widget _buildHeader(ThemeData theme) => switch (_pace) {
+    null => _buildTabs(theme),
+    final pace => ValueListenableBuilder(
+      valueListenable: pace.header,
+      builder: (context, ready, _) =>
+          ready ? _buildTabs(theme) : SizedBox(height: _tabsHeight(context)),
+    ),
+  };
+
+  /// 頁首那一列多高：字放大後分段比圖示鈕高。
+  static double _tabsHeight(BuildContext context) =>
+      math.max(_actionSize, GlassSegmented.trackHeightOf(context));
 
   /// 每個分頁都留著：切回目錄時捲動位置不變。書籤與標註分格建的時候墊在
   /// 目錄底下跟著畫，字先畫過一次，切過去那一格不必整頁從頭畫。
@@ -690,12 +705,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
             child: ConstrainedBox(
               // 字放大後分段比圖示鈕高，這一格跟著一樣高，圖示鈕上下才有地方
               // 補點擊範圍。
-              constraints: BoxConstraints(
-                minHeight: math.max(
-                  _actionSize,
-                  GlassSegmented.trackHeightOf(context),
-                ),
-              ),
+              constraints: BoxConstraints(minHeight: _tabsHeight(context)),
               child: Align(
                 alignment: Alignment.centerRight,
                 // 每次打開換一份：圖示鈕自己會把顏色漸變過去，收著時換了配色

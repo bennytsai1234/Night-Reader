@@ -153,6 +153,9 @@ void main() {
     ];
   }
 
+  /// 目錄頂端那一列（右上的搜尋鈕）。
+  final header = find.byIcon(Icons.search_rounded, skipOffstage: false);
+
   /// 手指從左緣把面板拖出來，逐格看：露出來的每一格目錄都是滿的、停在第
   /// [at] 章，書籤與標註等面板停穩才掛上。
   Future<void> dragOut(WidgetTester tester, {required int at}) async {
@@ -160,9 +163,14 @@ void main() {
     // 按著還沒拖的這幾格，面板整個在左邊外面：列一格最多建兩列，一開始就是目前
     // 這章附近的，不先建別處的又捲走。
     var before = 0;
+    Rect? list;
     for (var i = 0; i < 3; i++) {
       await tester.pump(const Duration(milliseconds: 8));
       expect(left(tester), -tester.getSize(find.byType(Drawer)).width);
+      // 頁首不和面板的外框擠在按下的那一格，先留一樣高的位置。
+      expect(header, i == 0 ? findsNothing : findsOneWidget, reason: '第 $i 格');
+      final area = tester.getRect(find.byType(ChapterScrollbar));
+      expect(area, list ??= area, reason: '頁首建好時清單不動');
       final built = [
         for (final row in rows.evaluate())
           int.parse((row.widget as GroupedRow).title.substring(1)),
@@ -222,6 +230,7 @@ void main() {
           greaterThan(-tester.getSize(find.byType(Drawer)).width),
         );
         expect(blanks(tester), isEmpty);
+        expect(header, findsOneWidget);
         expect(shown('章$at'), findsOneWidget);
         await finger.moveBy(const Offset(250, 0));
         await finger.up();
