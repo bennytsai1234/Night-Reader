@@ -129,14 +129,17 @@ class CloudflareInterceptor extends Interceptor {
       policy: SourceNetPolicy.of(request),
       userAgent: written,
     );
-    if (result.outcome != ClearanceOutcome.passed) {
-      await _forgetOwnClearance(request);
-    }
     switch (result.outcome) {
       case ClearanceOutcome.needsHuman:
+        await _forgetOwnClearance(request);
         handler.next(_wrap(err, HumanVerificationRequiredException()));
         return;
       case ClearanceOutcome.failed:
+        await _forgetOwnClearance(request);
+        handler.next(_wrap(err, ChallengeNotPassedException()));
+        return;
+      case ClearanceOutcome.rejected:
+        // 可能只有這一頁不收，通行 Cookie 其他頁還用得上（[_expireClearance]）。
         handler.next(_wrap(err, ChallengeNotPassedException()));
         return;
       case ClearanceOutcome.passed:

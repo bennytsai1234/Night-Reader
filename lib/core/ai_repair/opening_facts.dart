@@ -31,8 +31,8 @@ String? userAgentFact(BookSource source, SourceProbeReport probe) {
         ?.host;
     const mobile = '{"User-Agent":"${AppInterceptor.mobileUserAgent}"}';
     return written
-        ? '$host 要瀏覽器檢查，書源寫的 User-Agent 通不過，這些網頁是用手機瀏覽器的'
-              '標識（手機版）抓到的。讀書時也一樣'
+        ? '$host 要瀏覽器檢查，書源寫的 User-Agent 不能用來通過，這些網頁是用手機'
+              '瀏覽器的標識（手機版）抓到的。讀書時也一樣'
         : '$host 的網頁是用手機瀏覽器的標識（手機版）抓到的，書源沒寫 User-Agent。'
               '沒寫時，還沒通過瀏覽器檢查的手機送的是電腦版標識，網站可能回另一種網頁；'
               'header 寫 $mobile 就一直是手機版';

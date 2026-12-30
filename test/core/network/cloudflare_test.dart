@@ -21,6 +21,11 @@ import '../../test_helper.dart';
 
 const _webViewUserAgent = 'NightReaderTestWebView/1.0';
 
+/// 書源寫的標識：兩種手機瀏覽器的、電腦版。
+const _mobileA = 'Mozilla/5.0 (Linux; Android 16; K) Written/A Mobile';
+const _mobileB = 'mozilla/5.0 (iPhone; CPU iPhone OS 18_0) Written/B';
+const _desktop = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Written/1';
+
 /// 網站發給 [userAgent] 的通行 Cookie，只對這個標識有效。
 String _clearanceFor(String? userAgent) => 'for-${userAgent.hashCode}';
 
@@ -52,7 +57,8 @@ class _FakeSolver implements CloudflareSolver {
         userAgent: used,
       ),
       ClearanceOutcome.needsHuman => const ClearanceResult.needsHuman(),
-      ClearanceOutcome.failed => const ClearanceResult.failed(),
+      ClearanceOutcome.failed ||
+      ClearanceOutcome.rejected => const ClearanceResult.failed(),
     };
   }
 }
@@ -259,7 +265,7 @@ void main() {
       site,
       policy: SourceNetPolicy.anyNetwork,
     );
-    expect(rejected.outcome, ClearanceOutcome.failed);
+    expect(rejected.outcome, ClearanceOutcome.rejected);
     expect(solver.calls, 2);
   });
 
@@ -294,43 +300,91 @@ void main() {
       expect(sent(), List.filled(3, _webViewUserAgent));
     });
 
-    for (final (name, written) in [
-      ('電腦版', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Written/1'),
-      ('手機版', 'Mozilla/5.0 (Linux; Android 16; K) Written/1 Mobile'),
-    ]) {
-      test('寫了$name標識的書源通過檢查前後都一樣', () async {
+    test('寫了手機瀏覽器標識的書源通過檢查前後都一樣', () async {
+      for (final written in [_mobileA, _mobileB]) {
+        solver.userAgents.clear();
+        seen.clear();
         expect(await get('/protected/1', userAgent: written), '<p>正文</p>');
         expect(await get('/protected/2', userAgent: written), '<p>正文</p>');
         await get('/open', userAgent: written);
 
         expect(solver.userAgents, [written], reason: '用書源的標識通過檢查');
         expect(sent(), List.filled(4, written));
+      }
+    });
+
+    // 手機的瀏覽器裝成別種通不過，先試只是白等半分鐘，搜尋等不到那麼久。
+    for (final written in [_desktop, 'okhttp/4.12.0', 'Dalvik/2.1 (Android)']) {
+      test('寫 $written 的書源直接用手機瀏覽器的通過，之後一直送它', () async {
+        expect(await get('/protected/1', userAgent: written), '<p>正文</p>');
+        expect(solver.userAgents, [null], reason: '只開一次瀏覽器');
+        seen.clear();
+
+        await get('/protected/2', userAgent: written);
+        await NetworkService().cookieJar.deleteAll();
+        await get('/open', userAgent: written);
+        expect(sent(), List.filled(2, _webViewUserAgent));
+        expect(solver.calls, 1);
       });
     }
 
+    test('沒寫的與寫電腦版的書源同時搜尋，共用一次檢查', () async {
+      final pages = await Future.wait([
+        get('/protected/1'),
+        get('/protected/2', userAgent: _desktop),
+        get('/protected/3', userAgent: 'okhttp/4.12.0'),
+      ]);
+      expect(pages, everyElement('<p>正文</p>'));
+      expect(solver.userAgents, [null]);
+    });
+
+    test('共用的檢查通不過，十分鐘內誰都不再開瀏覽器', () async {
+      solver.outcome = ClearanceOutcome.failed;
+      for (final userAgent in [_desktop, null, 'okhttp/4.12.0', _desktop]) {
+        await expectLater(
+          get('/protected/1', userAgent: userAgent),
+          throwsA(isA<DioException>()),
+        );
+      }
+      expect(solver.calls, 1);
+    });
+
+    test('寫手機版的通不過後，和沒寫的共用同一次檢查', () async {
+      solver.rejected.add(_mobileA);
+      final first = get('/protected/1', userAgent: _mobileA);
+      while (solver.calls < 2) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(
+        await Future.wait([first, get('/protected/2')]),
+        everyElement('<p>正文</p>'),
+      );
+      expect(solver.userAgents, [_mobileA, null]);
+    });
+
     test('書源寫的標識通不過時改用手機瀏覽器的，之後不再換來換去', () async {
-      solver.rejected.add('A');
-      expect(await get('/protected/1', userAgent: 'A'), '<p>正文</p>');
-      expect(solver.userAgents, ['A', null]);
+      solver.rejected.add(_mobileA);
+      expect(await get('/protected/1', userAgent: _mobileA), '<p>正文</p>');
+      expect(solver.userAgents, [_mobileA, null]);
       seen.clear();
 
-      await get('/protected/2', userAgent: 'A');
+      await get('/protected/2', userAgent: _mobileA);
       await NetworkService().cookieJar.deleteAll();
-      await get('/open', userAgent: 'A');
-      await get('/protected/3', userAgent: 'A');
+      await get('/open', userAgent: _mobileA);
+      await get('/protected/3', userAgent: _mobileA);
       expect(sent().toSet(), {_webViewUserAgent});
-      expect(solver.userAgents, ['A', null, null], reason: '不再拿通不過的試');
+      expect(solver.userAgents, [_mobileA, null, null], reason: '不再拿通不過的試');
     });
 
     // 搜尋與校驗只等一個書源 20 秒，兩種標識都試過要更久：這次來不及用上，
     // 下次要接得下去，不能每次都從通不過的試起。
     test('檢查途中請求被取消，下次不再拿通不過的標識試', () async {
-      solver.rejected.add('A');
+      solver.rejected.add(_mobileA);
       final cancel = CancelToken();
       final cancelled = NetworkService().dio.get<String>(
         '$baseUrl/protected/1',
         cancelToken: cancel,
-        options: Options(headers: {'User-Agent': 'A'}),
+        options: Options(headers: {'User-Agent': _mobileA}),
       );
       unawaited(expectLater(cancelled, throwsA(isA<DioException>())));
       while (solver.calls < 2) {
@@ -341,56 +395,74 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 150));
       expect(WebViewUserAgent.sites, isEmpty);
 
-      expect(await get('/protected/2', userAgent: 'A'), '<p>正文</p>');
-      expect(solver.userAgents, ['A', null, null]);
+      expect(await get('/protected/2', userAgent: _mobileA), '<p>正文</p>');
+      expect(solver.userAgents, [_mobileA, null, null]);
     });
 
     // 瀏覽器過得了、夜讀的請求還是被擋：不是這個網站要手機瀏覽器的標識，
     // 恢復正常後照原本的送。
     test('通過了檢查、重送還是被擋的網站不記住', () async {
-      solver.rejected.add('A');
-      for (final userAgent in ['A', null]) {
+      solver.rejected.add(_mobileA);
+      for (final userAgent in [_mobileA, _desktop, null]) {
+        CloudflareClearance.reset();
+        await NetworkService().cookieJar.deleteAll();
+        solver.userAgents.clear();
+        seen.clear();
         await expectLater(
           get('/always-challenged', userAgent: userAgent),
           throwsA(isA<DioException>()),
         );
-        expect(seen.last.$1, _webViewUserAgent, reason: '重送用通過檢查的標識');
-      }
-      expect(WebViewUserAgent.sites, isEmpty);
-      seen.clear();
-      await get('/open', userAgent: 'A');
-      expect(sent(), ['A']);
+        expect(solver.userAgents.last, isNull);
+        expect(sent(), hasLength(2));
+        expect(sent().last, _webViewUserAgent, reason: '重送用通過檢查的標識');
+        expect(WebViewUserAgent.sites, isEmpty);
 
-      final saved = await NetworkService().cookieJar.loadForRequest(
-        Uri.parse(baseUrl),
-      );
-      expect(
-        [
-          for (final cookie in saved)
-            if (cookie.name.startsWith('cf_clearance')) cookie.maxAge,
-        ],
-        [600, 600],
-        reason: '沒用的通行 Cookie 不一直留著',
-      );
+        final saved = await NetworkService().cookieJar.loadForRequest(
+          Uri.parse(baseUrl),
+        );
+        expect(
+          [
+            for (final cookie in saved)
+              if (cookie.name.startsWith('cf_clearance')) cookie.maxAge,
+          ],
+          [600, 600],
+          reason: '沒用的通行 Cookie 不一直留著',
+        );
+      }
+      seen.clear();
+      await get('/open', userAgent: _mobileA);
+      expect(sent(), [_mobileA]);
     });
 
     test('通過過的網站有一頁一直被擋，其他頁照樣用通行 Cookie', () async {
-      expect(await get('/protected/1'), '<p>正文</p>');
-      await expectLater(
-        get('/always-challenged'),
-        throwsA(isA<DioException>()),
-      );
-      expect(await get('/protected/2'), '<p>正文</p>');
-      expect(WebViewUserAgent.sites, hasLength(1));
+      for (final userAgent in [null, _desktop, _mobileA]) {
+        CloudflareClearance.reset();
+        WebViewUserAgent.resetSites();
+        await NetworkService().cookieJar.deleteAll();
+        solver.calls = 0;
+        expect(await get('/protected/1', userAgent: userAgent), '<p>正文</p>');
+        for (var i = 0; i < 2; i++) {
+          await expectLater(
+            get('/always-challenged', userAgent: userAgent),
+            throwsA(isA<DioException>()),
+          );
+        }
+        expect(await get('/protected/2', userAgent: userAgent), '<p>正文</p>');
+        expect(solver.calls, 2, reason: '第一頁一次，被擋的那一頁一次');
+        expect(
+          WebViewUserAgent.sites,
+          hasLength(userAgent == _mobileA ? 0 : 1),
+        );
+      }
     });
 
     test('同網站的書源標識不同，通行 Cookie 各用各的', () async {
       for (var i = 0; i < 3; i++) {
-        for (final userAgent in ['A', null, 'B']) {
+        for (final userAgent in [_mobileA, null, _mobileB]) {
           expect(await get('/protected/$i', userAgent: userAgent), '<p>正文</p>');
         }
       }
-      expect(solver.userAgents, ['A', null, 'B'], reason: '各檢查一次就好');
+      expect(solver.userAgents, [_mobileA, null, _mobileB], reason: '各檢查一次就好');
       expect(
         [for (final (_, cookie) in seen) cookie],
         everyElement(isNot(contains('cf_clearance.'))),
@@ -402,14 +474,14 @@ void main() {
       solver.outcome = ClearanceOutcome.failed;
       for (var i = 0; i < 2; i++) {
         await expectLater(
-          get('/protected/$i', userAgent: 'A'),
+          get('/protected/$i', userAgent: _mobileA),
           throwsA(isA<DioException>()),
         );
       }
-      expect(solver.userAgents, ['A', null]);
+      expect(solver.userAgents, [_mobileA, null]);
 
       solver.outcome = ClearanceOutcome.passed;
-      expect(await get('/protected/1', userAgent: 'B'), '<p>正文</p>');
+      expect(await get('/protected/1', userAgent: _mobileB), '<p>正文</p>');
     });
 
     test('舊版存下的通行 Cookie 還有效就照用，失效了自己換新', () async {
@@ -546,13 +618,13 @@ void main() {
     });
 
     test('標識換成手機瀏覽器的，書源 isolate 與主 isolate 一樣', () async {
-      solver.rejected.add('A');
-      final task = _fetchTask('$baseUrl/protected/1', userAgent: 'A');
+      solver.rejected.add(_mobileA);
+      final task = _fetchTask('$baseUrl/protected/1', userAgent: _mobileA);
       expect(await worker.run(task), '<p>正文</p>');
       seen.clear();
       await NetworkService().cookieJar.deleteAll();
 
-      final open = _fetchTask('$baseUrl/open', userAgent: 'A');
+      final open = _fetchTask('$baseUrl/open', userAgent: _mobileA);
       await worker.run(open);
       await open(CancelToken());
       expect(

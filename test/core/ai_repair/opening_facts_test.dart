@@ -171,7 +171,7 @@ void main() {
         ),
         sentAs(browser),
       );
-      expect(fact, contains('書源寫的 User-Agent 通不過'));
+      expect(fact, contains('書源寫的 User-Agent 不能用來通過'));
       expect(fact, isNot(contains('書源沒寫')));
     });
 

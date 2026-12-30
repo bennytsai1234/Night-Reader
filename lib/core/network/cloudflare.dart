@@ -77,6 +77,8 @@ final class ClearanceResult {
 
   const ClearanceResult.failed() : this._(ClearanceOutcome.failed);
 
+  const ClearanceResult.rejected() : this._(ClearanceOutcome.rejected);
+
   final ClearanceOutcome outcome;
 
   /// 瀏覽器拿到的這個網站的 Cookie（`a=1; b=2`），含網頁程式讀不到的
@@ -95,6 +97,10 @@ enum ClearanceOutcome {
 
   /// 沒有 WebView、載不到，或時間到了還沒通過。
   failed,
+
+  /// 瀏覽器不久前通過了，網站還是擋下夜讀帶著通行 Cookie 的請求
+  /// （[CloudflareClearance.markRejected]）。
+  rejected,
 }
 
 /// 用真的瀏覽器通過 Cloudflare 檢查，只在主 isolate 做。[policy] 是發出
@@ -108,18 +114,18 @@ abstract interface class CloudflareSolver {
   );
 }
 
-/// 一次檢查是替誰做的：網站、書源能不能連區域網路、書源寫的瀏覽器標識
-/// （沒寫是 null）。
+/// 一次檢查：網站、書源能不能連區域網路、用哪個標識開瀏覽器（手機瀏覽器自己的
+/// 是 null）。
 typedef _Check = (String host, SourceNetPolicy policy, String? userAgent);
 
 /// 請瀏覽器通過 [uri] 所在網站的 Cloudflare 檢查。同一個網站同時只做一
 /// 次，一起等的請求共用結果；通不過的網站記下來，一段時間內直接回報，不
 /// 讓每一個請求都再開一次瀏覽器等上半分鐘。
 ///
-/// 通行 Cookie 只對通過檢查的標識有效。書源寫了標識的先用它；沒寫的、或寫的
-/// 通不過的，用手機瀏覽器自己的，網站接受了就一直送它（[markAccepted]）。
-/// 預設的電腦版標識不拿來試：瀏覽器的其他特徵仍是手機，網站的檢查不放行
-/// （2026-12-30 在模擬器上實測）。
+/// 通行 Cookie 只對通過檢查的標識有效。書源寫了手機瀏覽器標識的先用它；其他的
+/// （沒寫、寫電腦版或程式庫名稱、寫的通不過）用手機瀏覽器自己的，網站接受了就
+/// 一直送它（[markAccepted]）。電腦版標識不拿來試：瀏覽器的其他特徵仍是手機，
+/// 網站的檢查不放行（2026-12-30 在模擬器上實測），白等半分鐘，搜尋早就逾時。
 abstract final class CloudflareClearance {
   /// 主 isolate 的瀏覽器（App 啟動時設定）；測試換成假的。
   static CloudflareSolver? solver;
@@ -149,14 +155,38 @@ abstract final class CloudflareClearance {
   static final Map<_Check, Future<ClearanceResult>> _inFlight = {};
   static final Map<_Check, (DateTime, ClearanceResult)> _recentFailures = {};
 
-  /// 書源寫的標識通不過的時間：[failureMemory] 內直接用手機瀏覽器自己的。兩種
-  /// 都試過要一分鐘，搜尋與校驗等不到那時就取消了；不記的話，下次又從通不過
-  /// 的試起，一直等不到結果。
+  /// 書源寫的手機瀏覽器標識通不過的時間：[failureMemory] 內直接用手機瀏覽器
+  /// 自己的。兩種都試過要一分鐘，搜尋與校驗等不到那時就取消了；不記的話，下次
+  /// 又從通不過的試起，一直等不到結果。
   static final Map<_Check, DateTime> _writtenFailures = {};
 
+  static final RegExp _mobileBrowser = RegExp(
+    r'^mozilla/.*\b(android|iphone|ipad|ipod|mobile)\b',
+    caseSensitive: false,
+  );
+
+  /// 書源寫的標識是 [written]（沒寫是 null）時，現在會做的是哪一次檢查。
+  static _Check _checkFor(
+    String host,
+    SourceNetPolicy policy,
+    String? written,
+  ) {
+    final shared = (host, policy, null);
+    if (written == null ||
+        !_mobileBrowser.hasMatch(written) ||
+        WebViewUserAgent.usedFor(host, written)) {
+      return shared;
+    }
+    final own = (host, policy, written);
+    final failedAt = _writtenFailures[own];
+    final failed =
+        failedAt != null && DateTime.now().difference(failedAt) < failureMemory;
+    return failed ? shared : own;
+  }
+
   /// [policy] 是發出請求的書源的（[SourceNetPolicy]），[userAgent] 是書源寫的
-  /// 標識，沒寫是 null；同一個網站准與不准連區域網路、標識不同的請求各開
-  /// 各的瀏覽器，不共用結果。
+  /// 標識，沒寫是 null；同一個網站准與不准連區域網路、開瀏覽器用的標識不同的
+  /// 請求各開各的瀏覽器，不共用結果。
   static Future<ClearanceResult> clear(
     Uri uri, {
     SourceNetPolicy policy = SourceNetPolicy.publicOnly,
@@ -166,7 +196,7 @@ abstract final class CloudflareClearance {
     if (delegate != null) return delegate(uri, policy, userAgent);
     final solver = CloudflareClearance.solver;
     if (solver == null) return Future.value(const ClearanceResult.failed());
-    final key = (uri.host, policy, userAgent);
+    final key = _checkFor(uri.host, policy, userAgent);
     final failure = _recentFailures[key];
     if (failure != null) {
       if (DateTime.now().difference(failure.$1) < failureMemory) {
@@ -182,33 +212,27 @@ abstract final class CloudflareClearance {
     Uri uri,
     _Check key,
   ) async {
-    final (host, policy, written) = key;
+    final (_, policy, userAgent) = key;
+    ClearanceResult result;
     try {
-      final failedAt = _writtenFailures[key];
-      if (written != null &&
-          written.isNotEmpty &&
-          !WebViewUserAgent.usedFor(host, written) &&
-          (failedAt == null ||
-              DateTime.now().difference(failedAt) >= failureMemory)) {
-        final result = await solver.solve(uri, policy, written);
-        if (result.outcome == ClearanceOutcome.passed) return result;
-        _writtenFailures[key] = DateTime.now();
-      }
-      final result = await solver.solve(uri, policy, null);
-      if (result.outcome == ClearanceOutcome.passed) {
+      result = await solver.solve(uri, policy, userAgent);
+    } catch (_) {
+      result = const ClearanceResult.failed();
+    }
+    // 移除的就是這一次自己，不能等它。
+    _inFlight.remove(key)?.ignore();
+    final passed = result.outcome == ClearanceOutcome.passed;
+    if (userAgent == null) {
+      if (passed) {
         WebViewUserAgent.value = result.userAgent;
       } else {
         _recentFailures[key] = (DateTime.now(), result);
       }
-      return result;
-    } catch (_) {
-      const result = ClearanceResult.failed();
-      _recentFailures[key] = (DateTime.now(), result);
-      return result;
-    } finally {
-      // 移除的就是這一次自己，不能等它。
-      _inFlight.remove(key)?.ignore();
+    } else if (!passed) {
+      _writtenFailures[key] = DateTime.now();
+      return clear(uri, policy: policy, userAgent: userAgent);
     }
+    return result;
   }
 
   /// 瀏覽器通過了，帶著通行 Cookie 重送卻還是被擋（網站不接受夜讀的請求）：
@@ -220,9 +244,9 @@ abstract final class CloudflareClearance {
   ) async {
     final delegate = rejectedDelegate;
     if (delegate != null) return delegate(uri, policy, userAgent);
-    _recentFailures[(uri.host, policy, userAgent)] = (
+    _recentFailures[_checkFor(uri.host, policy, userAgent)] = (
       DateTime.now(),
-      const ClearanceResult.failed(),
+      const ClearanceResult.rejected(),
     );
   }
 
