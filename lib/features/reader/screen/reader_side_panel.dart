@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
+import 'package:night_reader/shared/navigation/still_work.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/theme_when_shown.dart';
 import 'package:night_reader/shared/widgets/pixel_translation.dart';
@@ -59,9 +60,9 @@ class ReaderSidePanelController {
 /// 速度都照 Flutter 的 Scaffold 抽屜。
 ///
 /// 和 Scaffold 抽屜不同的是面板一直掛著：第一次要用時才建，之後收著時留在
-/// 元件樹裡、不畫，也不跟著閱讀頁重建（沿用上一次的 [panel]）；換配色時等畫面
-/// 靜止才補換，還沒補就打開的話，打開那一幀換上（[ThemeWhenShown]）。打開時先
-/// 在畫面靜止的那一幀把面板更新好，那一幀很重時再停 [AppMotion.stillGap]，
+/// 元件樹裡、不畫，也不跟著閱讀頁重建（沿用上一次的 [panel]）。收著時換了配色，
+/// 等畫面靜止就把面板拆掉，下次打開照第一次那樣分格建；整份目錄重換一次顏色
+/// 會佔掉好幾幀，而面板每次打開本來就從頭來。打開時先在畫面靜止的那一幀把面板更新好，那一幀很重時再停 [AppMotion.stillGap]，
 /// 滑出的每一幀只平移面板、改暗幕的濃淡（ADR 0037 策略一、二）。手指按在左緣時
 /// 就先準備，往右拖時面板已經建好，只跟著手指走（策略四）。
 class ReaderSidePanel extends StatefulWidget {
@@ -122,8 +123,21 @@ class _ReaderSidePanelState extends State<ReaderSidePanel>
   int _closings = 0;
   int _touchClosings = 0;
 
-  /// 收著時沿用的面板元件；第一次準備時才有，之後一直掛著。
+  /// 收著時沿用的面板元件；第一次準備時才有，之後掛到換配色為止。
   Widget? _panel;
+
+  /// 掛著的面板用的配色；和現在的不同就不再沿用（[_isStale]）。
+  ThemeData? _panelTheme;
+
+  /// 面板掛上過幾次：配色過時的那一份不更新，換一份新的。
+  int _mounts = 0;
+
+  /// 上一次建畫面時面板在不在畫面上。
+  bool _wasShown = false;
+
+  /// 收著時換了配色：這一份不再打開。
+  bool _isStale(BuildContext context) =>
+      _panel != null && !_phase.shown && _panelTheme != Theme.of(context);
 
   ValueNotifier<bool> get _shown => widget.controller._shown;
 
@@ -133,6 +147,19 @@ class _ReaderSidePanelState extends State<ReaderSidePanel>
     widget.controller._state = this;
     // 收著時面板裡不能取得焦點；打開中才能（[_go]）。
     _focusScope.descendantsAreFocusable = false;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 排在面板自己補換配色（[ThemeWhenShown]）的前面，拆掉就不必補了。
+    if (_isStale(context)) {
+      StillWork.instance.add(_drop, atMost: AppMotion.latencySettle);
+    }
+  }
+
+  void _drop() {
+    if (_isStale(context)) setState(() => _panel = null);
   }
 
   @override
@@ -148,6 +175,7 @@ class _ReaderSidePanelState extends State<ReaderSidePanel>
 
   @override
   void dispose() {
+    StillWork.instance.remove(_drop);
     if (_phase case _Preparing(:final hold)) hold?.cancel();
     if (widget.controller._state == this) widget.controller._state = null;
     _position.dispose();
@@ -353,7 +381,13 @@ class _ReaderSidePanelState extends State<ReaderSidePanel>
   @override
   Widget build(BuildContext context) {
     final phase = _phase;
-    if (phase.shown) _panel = widget.panel;
+    if (phase.shown) {
+      final theme = Theme.of(context);
+      if (!_wasShown && _panelTheme != theme) _mounts++;
+      _panelTheme = theme;
+      _panel = widget.panel;
+    }
+    _wasShown = phase.shown;
     final panel = _panel;
     final scrim = ReaderMenuStyle.of(context).scrim;
     final edge = _edgeDragWidth + MediaQuery.paddingOf(context).left;
@@ -442,7 +476,10 @@ class _ReaderSidePanelState extends State<ReaderSidePanel>
               child: RepaintBoundary(
                 key: _panelKey,
                 // 面板量字寬時也讀外面的預設字樣，和配色一起留著。
-                child: ThemeWhenShown(child: SteadyTextStyle(child: panel)),
+                child: ThemeWhenShown(
+                  key: ValueKey(_mounts),
+                  child: SteadyTextStyle(child: panel),
+                ),
               ),
             ),
           ),

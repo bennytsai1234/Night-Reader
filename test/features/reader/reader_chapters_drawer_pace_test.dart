@@ -601,15 +601,24 @@ void main() {
     panel.close();
     await tester.pumpAndSettle();
 
-    // 畫面靜止之後自己補換。
+    // 還沒打開、畫面靜止了：不把整份重換一次顏色，拆掉，下次照第一次那樣
+    // 一格建一兩列。
+    rebuilt = 0;
     theme.value = ThemeData.light();
     await tester.pump();
     expect(seen(), Brightness.dark);
     await tester.pumpAndSettle(AppMotion.stillGap);
     await tester.pump(AppMotion.stillGap);
     await tester.pump();
-    expect(seen(), Brightness.light);
+    expect(rebuilt, 0);
+    expect(
+      find.byType(ReaderChaptersDrawer, skipOffstage: false),
+      findsNothing,
+    );
     debugOnRebuildDirtyWidget = null;
+    current.value = 200;
+    await dragOut(tester, at: 200);
+    expect(seen(), Brightness.light);
   });
 
   /// 兩張 393 寬的畫面哪一塊不一樣；都一樣是 null。
