@@ -63,11 +63,12 @@ class ReaderMenuSheet {
           listenable: settings,
           builder: (context, _) {
             final theme = ReaderMenuStyle.cardsMenuThemeOf(Theme.of(context));
+            final width = widthFor(context, settings);
             return Align(
               alignment: Alignment.bottomCenter,
               heightFactor: 1,
               child: SizedBox(
-                width: widthFor(context, settings),
+                width: width,
                 child: GestureDetector(
                   // 面板裡空白的地方不算點到外面。
                   behavior: HitTestBehavior.opaque,
@@ -82,7 +83,10 @@ class ReaderMenuSheet {
                       clipBehavior: Clip.antiAlias,
                       child: DefaultTextStyle.merge(
                         style: TextStyle(color: theme.colorScheme.onSurface),
-                        child: Builder(builder: builder),
+                        child: SheetWidth(
+                          maxWidth: width,
+                          child: Builder(builder: builder),
+                        ),
                       ),
                     ),
                   ),

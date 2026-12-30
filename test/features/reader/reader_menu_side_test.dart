@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
@@ -6,6 +8,7 @@ import 'package:night_reader/features/reader/features/menu/reader_menu_sheet.dar
 import 'package:night_reader/features/reader/features/settings/reader_settings_controller.dart';
 import 'package:night_reader/features/reader/features/settings/reader_settings_sheets.dart';
 import 'package:night_reader/features/settings/theme_settings_provider.dart';
+import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -168,6 +171,75 @@ void main() {
         last = panel.width;
       }
       expect(last, 640);
+    });
+
+    testWidgets('a panel opened from another panel is as wide as that one', (
+      tester,
+    ) async {
+      final settings = await tester.runAsync(() => settingsWith(24));
+      addTearDown(settings!.dispose);
+      tester.view.physicalSize = const Size(1280, 880);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final text = 1280 - settings.menuSideFor(1280)! * 2;
+      expect(text, lessThan(640));
+
+      late BuildContext inside;
+      Widget panel(String name) => Builder(
+        builder: (context) {
+          inside = context;
+          return SizedBox(key: Key(name), height: 120, width: double.infinity);
+        },
+      );
+      Rect rect(String name) => tester.getRect(find.byKey(Key(name)));
+      Future<void> openInside(String name) async {
+        unawaited(
+          AppBottomSheet.showCustom<void>(
+            context: inside,
+            builder: (_) => panel(name),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      inside = await pumpHost(tester);
+      await openInside('from a page');
+      expect(rect('from a page').width, 640);
+      tester.state<NavigatorState>(find.byType(Navigator)).pop();
+      await tester.pumpAndSettle();
+
+      // 寬度跟著設定變的面板、打開時就定下寬度的面板，都往裡傳。
+      for (final fixed in [false, true]) {
+        await pumpOpener(
+          tester,
+          (context) => fixed
+              ? AppBottomSheet.showCustom<void>(
+                  context: context,
+                  constraints: ReaderMenuSheet.constraintsFor(
+                    context,
+                    settings,
+                  ),
+                  builder: (_) => panel('first'),
+                )
+              : ReaderMenuSheet.show<void>(
+                  context,
+                  settings: settings,
+                  builder: (_) => panel('first'),
+                ),
+        );
+        await tester.tap(find.text('open'));
+        await tester.pumpAndSettle();
+        expect(rect('first').width, closeTo(text, 0.01));
+        for (final name in ['second', 'third']) {
+          await openInside(name);
+          expect(rect(name).left, closeTo(rect('first').left, 0.01));
+          expect(rect(name).right, closeTo(rect('first').right, 0.01));
+        }
+        for (var i = 0; i < 3; i++) {
+          tester.state<NavigatorState>(find.byType(Navigator)).pop();
+          await tester.pumpAndSettle();
+        }
+      }
     });
 
     testWidgets('panels that fix their width on opening stop at 640 too', (
