@@ -7,6 +7,17 @@ import 'app_style.dart';
 import 'app_text_styles.dart';
 import 'app_tokens.dart';
 
+final _schemes = <(Color, Brightness), ColorScheme>{};
+
+/// 從主色推的整組配色，算過的沿用：換一項外觀設定時淺色、深色兩份主題都重建，
+/// 多半只有一份的主色變了，推一組要幾百次色彩空間換算。主色只來自固定的風格與
+/// 強調色，種類有限。
+ColorScheme _schemeOf(Color primary, Brightness brightness) =>
+    _schemes[(primary, brightness)] ??= ColorScheme.fromSeed(
+      seedColor: primary,
+      brightness: brightness,
+    );
+
 /// [style] 是這個深淺用的介面風格；[textStyle] 是正文（紙與字）另選的風格，
 /// null 是跟介面風格（[StylePalette.withText]）。[pureBlack] 只影響深色
 /// （「深色用純黑」）；[contrast] 是層次對比（[StylePalette.withContrast]）。
@@ -17,7 +28,6 @@ ThemeData buildAppTheme(
   AppContrast contrast = AppContrast.standard,
   GlassStrength glassStrength = GlassStrength.unspecified,
   AppAccent accent = AppAccent.theme,
-  AppPageTransition pageTransition = AppPageTransition.slide,
   bool pureBlack = false,
   String? fontFamily,
 }) {
@@ -29,10 +39,7 @@ ThemeData buildAppTheme(
   }
   colors = colors.withContrast(contrast.factor);
   final scheme =
-      _withSurfaceRoles(
-        ColorScheme.fromSeed(seedColor: colors.primary, brightness: brightness),
-        colors,
-      ).copyWith(
+      _withSurfaceRoles(_schemeOf(colors.primary, brightness), colors).copyWith(
         primary: colors.primary,
         onPrimary: colors.onPrimary,
         onPrimaryContainer: colors.text,
@@ -93,10 +100,10 @@ ThemeData buildAppTheme(
     hoverColor: Colors.transparent,
     // 全 App 換頁用使用者選的轉場（含開書），支援左緣右滑與 Android 預測
     // 返回；閱讀器關掉右滑返回（見 BookOpenRoute）。
-    pageTransitionsTheme: PageTransitionsTheme(
+    pageTransitionsTheme: const PageTransitionsTheme(
       builders: {
-        TargetPlatform.android: AppPageTransitionsBuilder(pageTransition),
-        TargetPlatform.iOS: AppPageTransitionsBuilder(pageTransition),
+        TargetPlatform.android: AppPageTransitionsBuilder(),
+        TargetPlatform.iOS: AppPageTransitionsBuilder(),
       },
     ),
     snackBarTheme: SnackBarThemeData(

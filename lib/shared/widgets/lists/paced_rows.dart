@@ -1,0 +1,145 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/lists/later_row.dart';
+import 'package:night_reader/shared/widgets/loading_spinner.dart';
+import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
+
+/// 整份內容剛掛上、還看不到時，把列分幾格建（ADR 0037 策略一）：這一格只建
+/// 前幾列，其餘的先佔真正的高度（[GroupedItemShape]，和骨架同一份算法），之後
+/// 每格由上往下補幾列。高度第一格就定下，捲動範圍與滑入的軌跡和一次建完時
+/// 一樣。底部面板（[AppBottomSheet]）與書源編輯的分頁共用。
+///
+/// 系統關閉動畫時第一格就到定位，整份一次建完。開著讀屏照樣分格：Android 上
+/// 任何無障礙服務（自動點擊、隨選朗讀、密碼管理）讀過一次畫面，引擎就把
+/// `accessibleNavigation` 開著（AccessibilityBridge.java:804，
+/// `createAccessibilityNodeInfo`），看它的話這些手機整套不分格；列幾格內就
+/// 補齊，讀屏拿得到每一列。
+class PacedRows extends StatefulWidget {
+  const PacedRows({
+    super.key,
+    required this.unseen,
+    required this.builder,
+    this.first = 4,
+    this.perFrame = 3,
+  });
+
+  /// 掛上的這一格，內容是不是還看不到；不是的話整份一次建完。
+  final bool Function(BuildContext context) unseen;
+
+  /// 第一格建的列數，與之後每格補的列數：要趕在畫面把它露出來之前。
+  final int first;
+  final int perFrame;
+
+  final Widget Function(BuildContext context, RowPace pace) builder;
+
+  @override
+  State<PacedRows> createState() => _PacedRowsState();
+}
+
+class _PacedRowsState extends State<PacedRows> {
+  RowPace? _pace;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_pace != null) return;
+    if (MediaQuery.disableAnimationsOf(context) || !widget.unseen(context)) {
+      _pace = RowPace._(null);
+      return;
+    }
+    final batch = RowBatch(first: widget.first, perFrame: widget.perFrame)
+      ..begin();
+    final pace = _pace = RowPace._(batch);
+    unawaited(_finish(pace));
+  }
+
+  Future<void> _finish(RowPace pace) async {
+    await SchedulerBinding.instance.endOfFrame;
+    for (var i = pace._queued ~/ widget.perFrame; i >= 0 && mounted; i--) {
+      await SchedulerBinding.instance.endOfFrame;
+    }
+    pace._done = true;
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _pace!);
+}
+
+/// [PacedRows] 這一次的隊伍。
+class RowPace {
+  RowPace._(this._batch);
+
+  /// 一次建完時是 null。
+  final RowBatch? _batch;
+
+  /// 排進隊伍的列數。
+  int _queued = 0;
+
+  /// 都建好了：不必再算佔位的高度。
+  bool _done = false;
+
+  /// 清單的項目，[width] 是清單的寬度：一組裡的每一列各自排隊。
+  List<Widget> items(BuildContext context, List<Widget> items, double width) =>
+      _batch == null
+      ? items
+      : [
+          for (final item in items)
+            if (item is GroupedSection && item.children.any(_measurable))
+              item.withRows([
+                for (final child in item.children)
+                  row(
+                    context,
+                    child,
+                    width - item.marginOf(context).horizontal,
+                  ),
+              ])
+            else
+              item,
+        ];
+
+  /// 一列，[width] 是卡片的寬度。只有高度算得準的列（[_measurable]）排隊，
+  /// 其他的照舊馬上建。
+  Widget row(BuildContext context, Widget row, double width) {
+    final batch = _batch;
+    if (batch == null || !_measurable(row)) return row;
+    if (!_done) _queued++;
+    return LaterRow(
+      key: row.key == null ? null : ValueKey<Key>(row.key!),
+      batch: batch,
+      height: _done
+          ? 0
+          : GroupedItemShape.of(row, context: context, width: width).height,
+      child: row,
+    );
+  }
+
+  /// 高度和實際畫出來一樣的列：一般的列、開關與勾選（列首與右側是認得的
+  /// 小元件），和標明自己可以晚建的列。
+  static bool _measurable(Widget row) => switch (row) {
+    PaceableRow() => true,
+    GroupedRow(
+      titleWidget: null,
+      titleMark: null,
+      :final leading,
+      :final trailing,
+    ) =>
+      _isPart(leading) && _isPart(trailing),
+    GroupedSwitchRow(:final leading) ||
+    GroupedCheckRow(:final leading) => _isPart(leading),
+    _ => false,
+  };
+
+  static bool _isPart(Widget? part) =>
+      part == null ||
+      part is Icon ||
+      part is GroupedIconTile ||
+      part is GroupedSwitch ||
+      part is LoadingSpinner;
+}
+
+/// 高度算得準、也不急著第一格就在的列（不會一打開就要焦點），[PacedRows]
+/// 可以晚幾格建。
+abstract interface class PaceableRow implements GroupedSkeletonItem {}

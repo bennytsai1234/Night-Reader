@@ -14,8 +14,6 @@ import '../../../support/glass_motion.dart';
 // 最後一幀就是靜止時的樣子（ADR 0022）。
 
 void main() {
-  // 同一份主題：每次重建都算一份新的話，MaterialApp 會把兩份當成不同
-  // （`AppPageTransitionsBuilder` 沒有 `==`）而播主題漸變。
   final theme = buildAppTheme(AppStyle.paper, Brightness.light);
   Widget app(Widget home) => MaterialApp(theme: theme, home: home);
 

@@ -85,6 +85,61 @@ void main() {
     expect(settled, isTrue);
   });
 
+  Widget slots(Iterable<int> ids) => Column(
+    children: [
+      for (final i in ids)
+        CoverRevealSlot(
+          key: ValueKey(i),
+          placeholder: const SizedBox(height: 10),
+          child: SizedBox(height: 10, child: Text('書$i')),
+        ),
+    ],
+  );
+
+  int built() => find.textContaining('書').evaluate().length;
+
+  testWidgets('排著還沒輪到就被回收的不佔一幀，後面的接著一幀一塊', (tester) async {
+    final reveal = CoverReveal(CoverWait.onDevice);
+    await pumpUnder(tester, reveal, slots([for (var i = 0; i < 20; i++) i]));
+    var settled = false;
+    unawaited(reveal.settle().then((_) => settled = true));
+    await pumpUnder(tester, reveal, slots([for (var i = 10; i < 20; i++) i]));
+    var frames = 0;
+    while (built() < 10 && frames < 20) {
+      final before = built();
+      await tester.pump();
+      frames++;
+      expect(built() - before, lessThanOrEqualTo(1));
+    }
+    expect(frames, lessThanOrEqualTo(11));
+    await tester.pump();
+    expect(settled, isTrue);
+  });
+
+  testWidgets('全部在輪到前拿掉：等待照樣結束；之後再排的照樣一幀一塊', (tester) async {
+    final empty = CoverReveal(CoverWait.onDevice);
+    await pumpUnder(tester, empty, slots([1, 2, 3]));
+    var settled = false;
+    unawaited(empty.settle().then((_) => settled = true));
+    await pumpUnder(tester, empty, slots(const []));
+    await tester.pump();
+    await tester.pump();
+    expect(settled, isTrue);
+
+    final reveal = CoverReveal(CoverWait.onDevice);
+    await pumpUnder(tester, reveal, slots([1, 2, 3]));
+    await pumpUnder(tester, reveal, slots(const []));
+    for (var i = 0; i < 3; i++) {
+      await tester.pump();
+    }
+    await pumpUnder(tester, reveal, slots([4, 5, 6]));
+    expect(built(), 0);
+    for (var i = 1; i <= 3; i++) {
+      await tester.pump();
+      expect(built(), i);
+    }
+  });
+
   testWidgets('an unpaced reveal builds every slot, nested ones too, in the '
       'first frame, and still waits for their covers', (tester) async {
     // 開 App 的書架在骨架收住呼吸、畫面靜止後才準備：一次建好，不分幀。

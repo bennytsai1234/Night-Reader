@@ -1,10 +1,16 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:flutter/scheduler.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
@@ -21,10 +27,15 @@ class SourceDebugPage extends StatefulWidget {
   final BookSource source;
   final String debugKey;
 
+  /// 測試換成不真的跑書源的；不給就照 [source] 與 [debugKey] 自己建。
+  @visibleForTesting
+  final SourceDebugProvider? provider;
+
   const SourceDebugPage({
     super.key,
     required this.source,
     required this.debugKey,
+    @visibleForTesting this.provider,
   });
 
   @override
@@ -32,18 +43,21 @@ class SourceDebugPage extends StatefulWidget {
 }
 
 class _SourceDebugPageState extends State<SourceDebugPage> {
-  final ScrollController _scrollController = ScrollController();
-  int _followedLogCount = 0;
+  late final _provider =
+      widget.provider ?? SourceDebugProvider(widget.source, widget.debugKey);
 
-  void _scrollToBottom() {
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_start());
+  }
+
+  /// 換頁播完才開始：日誌一行行進來，每一行都要排版（ADR 0018）。
+  Future<void> _start() async {
+    await SchedulerBinding.instance.endOfFrame;
     if (!mounted) return;
-    if (_scrollController.hasClients) {
-      _scrollController.animateTo(
-        _scrollController.position.maxScrollExtent,
-        duration: AppMotion.scroll,
-        curve: AppMotion.scrollCurve,
-      );
-    }
+    await TransitionSettled.entered(context);
+    if (mounted) await _provider.startDebug();
   }
 
   Future<void> _copyFullLog(String fullLog) async {
@@ -57,184 +71,355 @@ class _SourceDebugPageState extends State<SourceDebugPage> {
     }
   }
 
+  static bool _busy(SourceDebugProvider p) => p.isRunning || !p.isFinished;
+
   @override
   Widget build(BuildContext context) {
-    return ChangeNotifierProvider(
-      create: (_) {
-        final provider = SourceDebugProvider(widget.source, widget.debugKey);
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          provider.startDebug();
-        });
-        return provider;
-      },
-      child: Consumer<SourceDebugProvider>(
-        builder: (context, provider, child) {
-          // 只在有新日誌、而且使用者原本就停在底部附近（不到約兩行）時才跟到
-          // 最底；往上捲著看前面的日誌時不打斷。
-          final logs = provider.logs;
-          final grew = logs.length > _followedLogCount;
-          _followedLogCount = logs.length;
-          final atBottom =
-              !_scrollController.hasClients ||
-              _scrollController.position.extentAfter < 48;
-          if (grew && atBottom) {
-            WidgetsBinding.instance.addPostFrameCallback(
-              (_) => _scrollToBottom(),
-            );
-          }
-
-          final busy = provider.isRunning || !provider.isFinished;
-          return Scaffold(
-            appBar: GlassNavHeader(
-              // 除錯日誌照整個畫面寬，長網址少換行。
-              readable: false,
-              title: '${context.ui('除錯：')}${widget.source.bookSourceName}',
-              translateTitle: false,
-              // 頁首右邊只有一顆，動作都收進「更多」；除錯中由頁首下緣的進度線表示。
-              actions: [
-                GlassMenuButton<_DebugAction>(
-                  // 兩項都不能按時整顆停用（ADR 0059）。
-                  enabled: logs.isNotEmpty || !busy,
-                  entriesBuilder: (_) => [
-                    GlassMenuItem(
-                      value: _DebugAction.copy,
-                      label: '複製完整日誌',
-                      icon: Icons.copy_rounded,
-                      enabled: provider.logs.isNotEmpty,
-                    ),
-                    GlassMenuItem(
-                      value: _DebugAction.restart,
-                      label: '重新除錯',
-                      icon: Icons.refresh_rounded,
-                      enabled: !busy,
-                    ),
-                  ],
-                  onSelected: (action) => switch (action) {
-                    _DebugAction.copy => _copyFullLog(provider.shareText),
-                    _DebugAction.restart => provider.startDebug(),
-                  },
-                ),
-              ],
-            ),
-            body: Stack(
-              children: [
-                Positioned.fill(
-                  child: SafeArea(
-                    top: false,
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(
-                        AppGrouped.margin,
-                        AppSpacing.xs,
-                        AppGrouped.margin,
-                        AppGrouped.margin,
-                      ),
-                      child: _DebugConsole(
-                        logs: logs,
-                        isFinished: provider.isFinished,
-                        controller: _scrollController,
-                      ),
-                    ),
+    return ChangeNotifierProvider.value(
+      value: _provider,
+      child: Scaffold(
+        appBar: GlassNavHeader(
+          // 除錯日誌照整個畫面寬，長網址少換行。
+          readable: false,
+          title: '${context.ui('除錯：')}${widget.source.bookSourceName}',
+          translateTitle: false,
+          // 頁首右邊只有一顆，動作都收進「更多」；除錯中由頁首下緣的進度線表示。
+          actions: [
+            // 兩項都不能按時整顆停用（ADR 0059）。
+            Selector<SourceDebugProvider, bool>(
+              selector: (_, p) => p.hasLogs || !_busy(p),
+              builder: (_, enabled, _) => GlassMenuButton<_DebugAction>(
+                enabled: enabled,
+                entriesBuilder: (_) => [
+                  GlassMenuItem(
+                    value: _DebugAction.copy,
+                    label: '複製完整日誌',
+                    icon: Icons.copy_rounded,
+                    enabled: _provider.hasLogs,
                   ),
-                ),
-                // 除錯中頁首下緣一條載入進度線，同登入用的瀏覽器頁。
-                if (busy)
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    top: 0,
-                    child: Semantics(
-                      label: context.ui('除錯中'),
-                      liveRegion: true,
-                      child: LinearProgressIndicator(
-                        minHeight: 2,
-                        color: Theme.of(context).colorScheme.primary,
-                        backgroundColor: Colors.transparent,
-                      ),
-                    ),
+                  GlassMenuItem(
+                    value: _DebugAction.restart,
+                    label: '重新除錯',
+                    icon: Icons.refresh_rounded,
+                    enabled: !_busy(_provider),
                   ),
-              ],
+                ],
+                onSelected: (action) => switch (action) {
+                  _DebugAction.copy => _copyFullLog(_provider.shareText),
+                  _DebugAction.restart => _provider.startDebug(),
+                },
+              ),
             ),
-          );
-        },
+          ],
+        ),
+        body: Stack(
+          children: [
+            Positioned.fill(
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppGrouped.margin,
+                    AppSpacing.xs,
+                    AppGrouped.margin,
+                    AppGrouped.margin,
+                  ),
+                  child: _DebugConsole(_provider),
+                ),
+              ),
+            ),
+            // 除錯中頁首下緣一條載入進度線，同登入用的瀏覽器頁。
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              child: Selector<SourceDebugProvider, bool>(
+                selector: (_, p) => _busy(p),
+                builder: (context, busy, _) => busy
+                    ? Semantics(
+                        label: context.ui('除錯中'),
+                        liveRegion: true,
+                        child: LinearProgressIndicator(
+                          minHeight: 2,
+                          color: Theme.of(context).colorScheme.primary,
+                          backgroundColor: Colors.transparent,
+                        ),
+                      )
+                    : const SizedBox.shrink(),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 
   @override
   void dispose() {
-    _scrollController.dispose();
+    _provider.dispose();
     super.dispose();
   }
 }
 
 /// 除錯日誌主控台：固定夜墨底的圓角卡片，等寬字，依步驟上色。
-class _DebugConsole extends StatelessWidget {
-  const _DebugConsole({
-    required this.logs,
-    required this.isFinished,
-    required this.controller,
-  });
+class _DebugConsole extends StatefulWidget {
+  const _DebugConsole(this.provider);
 
-  final List<DebugLog> logs;
-  final bool isFinished;
-  final ScrollController controller;
+  final SourceDebugProvider provider;
+
+  @override
+  State<_DebugConsole> createState() => _DebugConsoleState();
+}
+
+class _DebugConsoleState extends State<_DebugConsole> {
+  /// 一口氣進來很多行時一幀補一批：平常一批一行，落後太多就多補幾行，
+  /// 這麼多幀內補完。
+  static const int _catchUpFrames = 60;
+
+  final ScrollController _controller = ScrollController();
+
+  /// 現在這一輪的日誌；[_lines] 是已經放上來的行。行的內容不會變，
+  /// 留著同一份，多一行時前面的不重建。
+  List<DebugLog> _logs = const [];
+  final List<_LogLine> _lines = [];
+  bool _finished = false;
+  bool _waiting = false;
+
+  /// 這一次補行，一批幾行。補到一半又進來更多只會加快，不會越補越慢。
+  int _batch = 1;
+
+  /// 新的一行進來時跟到最底。只有讀者自己捲才會改：停在底部附近（不到約
+  /// 兩行）就跟，往上捲著看前面的日誌時不打斷。補行時不看位置：一口氣進來
+  /// 很多行，還沒跟上的那幾格離底部本來就遠。
+  bool _follow = true;
+
+  /// 讀者正在捲（手指拖著，或放手後還在滑）。
+  bool _reading = false;
+
+  /// 按在日誌上的手指，還沒移動也算：這時自動捲動會取消手勢，之後怎麼拖都
+  /// 沒反應，想按住停下來看也停不住。
+  final Set<int> _fingers = {};
+
+  /// 讀者碰著畫面時有新的行沒跟到：放手停下後補到最底。
+  bool _owed = false;
+
+  /// 現在可以自動捲到底：要跟，而且讀者沒碰著畫面。
+  bool get _free =>
+      mounted &&
+      _follow &&
+      !_reading &&
+      _fingers.isEmpty &&
+      _controller.hasClients;
+
+  @override
+  void initState() {
+    super.initState();
+    _read();
+    widget.provider.addListener(_changed);
+  }
+
+  @override
+  void dispose() {
+    widget.provider.removeListener(_changed);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _read() {
+    _logs = widget.provider.logs;
+    _finished = widget.provider.isFinished;
+    // 重新除錯整份清掉重來：同一行換了內容就是新的一輪。
+    if (_lines.isNotEmpty &&
+        (_logs.isEmpty || !identical(_lines.first.log, _logs.first))) {
+      _lines.clear();
+      _follow = true;
+      _owed = false;
+    }
+  }
+
+  void _changed() {
+    final wasEmpty = _logs.isEmpty;
+    final wasFinished = _finished;
+    final shown = _lines.length;
+    _read();
+    // 整份清掉重來，或一行都沒有時換說明文字。
+    if (_lines.length != shown || (_logs.isEmpty && wasFinished != _finished)) {
+      setState(() {});
+    }
+    if (_lines.length < _logs.length && !_waiting) {
+      _waiting = true;
+      if (wasEmpty) {
+        _more();
+      } else {
+        _nextFrame();
+      }
+    }
+  }
+
+  void _nextFrame() {
+    SchedulerBinding.instance.addPostFrameCallback((_) => _more());
+    SchedulerBinding.instance.ensureVisualUpdate();
+  }
+
+  /// 多放一批，畫好後跟到最底，同一幀再排下一批：一幀一批。
+  void _more() {
+    if (!mounted) return;
+    final behind = _logs.length - _lines.length;
+    if (behind <= 0) {
+      _waiting = false;
+      _batch = 1;
+      return;
+    }
+    _batch = math.max(_batch, (behind / _catchUpFrames).ceil());
+    final next = _logs.skip(_lines.length).take(_batch);
+    setState(() => _lines.addAll([for (final log in next) _LogLine(log)]));
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_free) {
+        // 一批接一批地補時直接停在最底；每幀重開一次捲動動畫會越落越後面。
+        _toEnd(animated: behind == 1);
+      } else if (_follow) {
+        _owed = true;
+      }
+      _more();
+    });
+  }
+
+  void _toEnd({required bool animated}) {
+    _owed = false;
+    final position = _controller.position;
+    // 差超過一個畫面就不播：一路捲過去要把中間每一行都排一次。
+    if (!animated || position.extentAfter > position.viewportDimension) {
+      _controller.jumpTo(position.maxScrollExtent);
+      SchedulerBinding.instance.addPostFrameCallback((_) => _reachEnd());
+      return;
+    }
+    unawaited(
+      _controller
+          .animateTo(
+            position.maxScrollExtent,
+            duration: AppMotion.scroll,
+            curve: AppMotion.scrollCurve,
+          )
+          .whenComplete(_reachEnd),
+    );
+  }
+
+  /// 沒看過的行高度是估的，捲到了才知道真正的底：還差一點就補上。動畫是被
+  /// 手指按停的話留在原處，放手再補。
+  void _reachEnd() {
+    if (!mounted || !_controller.hasClients) return;
+    final position = _controller.position;
+    if (position.extentAfter <= 0) return;
+    if (!_free) {
+      if (_follow) _owed = true;
+    } else if (!position.isScrollingNotifier.value) {
+      _toEnd(animated: false);
+    }
+  }
+
+  /// 讀者放手、慣性也停了：碰著的時候沒跟到的補到最底。等這一幀畫完再看，
+  /// 放手接著滑的這時已經在捲。
+  void _resume() {
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (_owed && _free && _controller.position.extentAfter > 0) {
+        _toEnd(animated: true);
+      }
+    });
+    SchedulerBinding.instance.ensureVisualUpdate();
+  }
+
+  void _lift(PointerEvent event) {
+    _fingers.remove(event.pointer);
+    if (_owed && _fingers.isEmpty) _resume();
+  }
+
+  bool _onScroll(ScrollNotification notification) {
+    if (notification.depth != 0) return false;
+    switch (notification) {
+      case UserScrollNotification(:final direction):
+        _reading = direction != ScrollDirection.idle;
+        if (!_reading && _owed) _resume();
+      case ScrollUpdateNotification(:final metrics) when _reading:
+        _follow = metrics.extentAfter < _nearEnd;
+        if (!_follow) _owed = false;
+      case _:
+    }
+    return false;
+  }
+
+  static const double _nearEnd = 48;
 
   @override
   Widget build(BuildContext context) {
     return ClipRRect(
       borderRadius: AppGrouped.cardRadius,
-      child: ColoredBox(
-        color: AppPalette.ink700,
-        child: SizedBox.expand(
-          child: logs.isEmpty
-              ? Center(
-                  child: UiText(
-                    isFinished ? '沒有除錯日誌' : '準備除錯…',
-                    style: AppTextStyles.bodySm.copyWith(
-                      color: AppPalette.ink100,
+      child: Listener(
+        onPointerDown: (event) => _fingers.add(event.pointer),
+        onPointerUp: _lift,
+        onPointerCancel: _lift,
+        child: ColoredBox(
+          color: AppPalette.ink700,
+          child: SizedBox.expand(
+            child: _logs.isEmpty
+                ? Center(
+                    child: UiText(
+                      _finished ? '沒有除錯日誌' : '準備除錯…',
+                      style: AppTextStyles.bodySm.copyWith(
+                        color: AppPalette.ink100,
+                      ),
+                    ),
+                  )
+                : NotificationListener<ScrollNotification>(
+                    onNotification: _onScroll,
+                    child: ListView.builder(
+                      controller: _controller,
+                      padding: const EdgeInsets.all(AppSpacing.md),
+                      itemCount: _lines.length,
+                      itemBuilder: (context, index) => _lines[index],
                     ),
                   ),
-                )
-              : ListView.builder(
-                  controller: controller,
-                  padding: const EdgeInsets.all(AppSpacing.md),
-                  itemCount: logs.length,
-                  itemBuilder: (context, index) {
-                    final log = logs[index];
-                    var textColor = AppPalette.ink50;
-                    if (log.state == -1) {
-                      textColor = AppPalette.rustDark;
-                    } else if (log.state == 1000) {
-                      textColor = AppPalette.mossDark;
-                    } else if (log.state >= 10 && log.state <= 40) {
-                      textColor = AppPalette.azuriteDark;
-                    }
+          ),
+        ),
+      ),
+    );
+  }
+}
 
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 2),
-                      child: SelectableText.rich(
-                        TextSpan(
-                          children: [
-                            TextSpan(
-                              text: '${log.formattedTime} ',
-                              style: AppTextStyles.labelXs.copyWith(
-                                color: AppPalette.ink200,
-                                fontFamily: 'monospace',
-                              ),
-                            ),
-                            TextSpan(
-                              text: log.message,
-                              style: AppTextStyles.labelSm.copyWith(
-                                color: textColor,
-                                fontFamily: 'monospace',
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                ),
+/// 一行日誌：時間加內容，依步驟上色。
+class _LogLine extends StatelessWidget {
+  const _LogLine(this.log);
+
+  final DebugLog log;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = switch (log.state) {
+      -1 => AppPalette.rustDark,
+      1000 => AppPalette.mossDark,
+      >= 10 && <= 40 => AppPalette.azuriteDark,
+      _ => AppPalette.ink50,
+    };
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: SelectableText.rich(
+        TextSpan(
+          children: [
+            TextSpan(
+              text: '${log.formattedTime} ',
+              style: AppTextStyles.labelXs.copyWith(
+                color: AppPalette.ink200,
+                fontFamily: 'monospace',
+              ),
+            ),
+            TextSpan(
+              text: log.message,
+              style: AppTextStyles.labelSm.copyWith(
+                color: color,
+                fontFamily: 'monospace',
+              ),
+            ),
+          ],
         ),
       ),
     );
