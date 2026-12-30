@@ -29,6 +29,9 @@ import 'package:night_reader/core/chinese/ui_language.dart';
 /// 與閱讀選單的配色；正文另選時在閱讀器的「外觀與排版」選。
 /// 載入骨架的深淺、呼吸與換場不給選，固定用 `SkeletonLook`、
 /// `SkeletonReveal` 的預設。
+///
+/// 換配色時卡片分幾格才換（`ThemeWhenShown.batch`），點下去就換配色的那幾列
+/// 自己聽選了什麼：剛點、剛拖的那一個當格就是新的值，晚幾格的只有顏色。
 class AppearanceSettingsPage extends StatelessWidget {
   const AppearanceSettingsPage({super.key});
 
@@ -52,22 +55,25 @@ class AppearanceSettingsPage extends StatelessWidget {
           ),
           GroupedSection(
             children: [
-              GroupedLabeledRow(
-                label: '對比',
-                child: GlassSegmented<AppContrast>(
-                  expand: false,
-                  segments: [
-                    for (final contrast in AppContrast.values)
-                      GlassSegment(contrast, contrast.label),
-                  ],
-                  selected: themeSettings.contrast,
-                  // 和風格、純黑一樣，新配色從點擊處暈開；暈開中點回目前那一段
-                  // 就取消記下的那一次。
-                  onChanged: (contrast) => ThemeRevealScope.of(context)
-                      .run(change: () => themeSettings.setContrast(contrast)),
-                  onReselected: (contrast) =>
-                      ThemeRevealScope.of(context)
-                          .run(current: true, change: () {}),
+              Selector<ThemeSettingsProvider, AppContrast>(
+                selector: (_, settings) => settings.contrast,
+                builder: (_, contrast, _) => GroupedLabeledRow(
+                  label: '對比',
+                  child: GlassSegmented<AppContrast>(
+                    expand: false,
+                    segments: [
+                      for (final contrast in AppContrast.values)
+                        GlassSegment(contrast, contrast.label),
+                    ],
+                    selected: contrast,
+                    // 和風格、純黑一樣，新配色從點擊處暈開；暈開中點回目前那一段
+                    // 就取消記下的那一次。
+                    onChanged: (contrast) => ThemeRevealScope.of(context)
+                        .run(change: () => themeSettings.setContrast(contrast)),
+                    onReselected: (contrast) =>
+                        ThemeRevealScope.of(context)
+                            .run(current: true, change: () {}),
+                  ),
                 ),
               ),
               Builder(
@@ -87,34 +93,40 @@ class AppearanceSettingsPage extends StatelessWidget {
                   onTap: () => _pickAccent(rowContext, themeSettings),
                 ),
               ),
-              GroupedLabeledRow(
-                label: '深淺',
-                child: GlassSegmented<ThemeMode>(
-                  expand: false,
-                  segments: const [
-                    GlassSegment(ThemeMode.system, '系統'),
-                    GlassSegment(ThemeMode.light, '淺色'),
-                    GlassSegment(ThemeMode.dark, '深色'),
-                  ],
-                  selected: appSettings.themeMode,
-                  onChanged: (mode) =>
-                      ThemeRevealScope.of(context)
-                          .run(change: () => appSettings.setThemeMode(mode)),
-                  onReselected: (mode) =>
-                      ThemeRevealScope.of(context)
-                          .run(current: true, change: () {}),
+              Selector<SettingsProvider, ThemeMode>(
+                selector: (_, settings) => settings.themeMode,
+                builder: (_, mode, _) => GroupedLabeledRow(
+                  label: '深淺',
+                  child: GlassSegmented<ThemeMode>(
+                    expand: false,
+                    segments: const [
+                      GlassSegment(ThemeMode.system, '系統'),
+                      GlassSegment(ThemeMode.light, '淺色'),
+                      GlassSegment(ThemeMode.dark, '深色'),
+                    ],
+                    selected: mode,
+                    onChanged: (mode) =>
+                        ThemeRevealScope.of(context)
+                            .run(change: () => appSettings.setThemeMode(mode)),
+                    onReselected: (mode) =>
+                        ThemeRevealScope.of(context)
+                            .run(current: true, change: () {}),
+                  ),
                 ),
               ),
-              GroupedLabeledRow(
-                label: '玻璃效果',
-                child: GlassSegmented<GlassStrength>(
-                  expand: false,
-                  segments: [
-                    for (final strength in GlassStrength.values)
-                      GlassSegment(strength, strength.label),
-                  ],
-                  selected: themeSettings.glassStrength,
-                  onChanged: themeSettings.setGlassStrength,
+              Selector<ThemeSettingsProvider, GlassStrength>(
+                selector: (_, settings) => settings.glassStrength,
+                builder: (_, strength, _) => GroupedLabeledRow(
+                  label: '玻璃效果',
+                  child: GlassSegmented<GlassStrength>(
+                    expand: false,
+                    segments: [
+                      for (final strength in GlassStrength.values)
+                        GlassSegment(strength, strength.label),
+                    ],
+                    selected: strength,
+                    onChanged: themeSettings.setGlassStrength,
+                  ),
                 ),
               ),
             ],
@@ -224,12 +236,16 @@ GroupedContent _styleGrid(
     AppSpacing.lg,
     AppSpacing.md,
   ),
-  child: _StyleGrid(
-    brightness: brightness,
-    selected: themeSettings.styleFor(brightness),
-    accent: themeSettings.accent,
-    pureBlack: themeSettings.pureBlack,
-    onSelected: (style) => _setStyle(context, themeSettings, brightness, style),
+  child: Selector<ThemeSettingsProvider, AppStyle>(
+    selector: (_, settings) => settings.styleFor(brightness),
+    builder: (_, selected, _) => _StyleGrid(
+      brightness: brightness,
+      selected: selected,
+      accent: themeSettings.accent,
+      pureBlack: themeSettings.pureBlack,
+      onSelected: (style) =>
+          _setStyle(context, themeSettings, brightness, style),
+    ),
   ),
 );
 
@@ -237,18 +253,21 @@ GroupedContent _styleGrid(
 Widget _pureBlackRow(
   BuildContext context,
   ThemeSettingsProvider themeSettings,
-) => GroupedSwitchRow(
-  title: '深色用純黑',
-  value: themeSettings.pureBlack,
-  onChanged: (value) {
-    if (Theme.of(context).brightness != Brightness.dark) {
-      ThemeRevealScope.of(context).discardPending();
-      themeSettings.setPureBlack(value);
-      return;
-    }
-    ThemeRevealScope.of(context)
-        .run(change: () => themeSettings.setPureBlack(value));
-  },
+) => Selector<ThemeSettingsProvider, bool>(
+  selector: (_, settings) => settings.pureBlack,
+  builder: (_, pureBlack, _) => GroupedSwitchRow(
+    title: '深色用純黑',
+    value: pureBlack,
+    onChanged: (value) {
+      if (Theme.of(context).brightness != Brightness.dark) {
+        ThemeRevealScope.of(context).discardPending();
+        themeSettings.setPureBlack(value);
+        return;
+      }
+      ThemeRevealScope.of(context)
+          .run(change: () => themeSettings.setPureBlack(value));
+    },
+  ),
 );
 
 /// 從一組選項挑一個：在那一列旁邊開出選單，目前的打勾。
