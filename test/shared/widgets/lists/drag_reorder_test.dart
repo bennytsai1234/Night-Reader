@@ -497,7 +497,7 @@ void main() {
       final change = await pumpCard(tester, height: 300, from: long);
       await tester.drag(find.byType(CustomScrollView), const Offset(0, -9000));
       await tester.pumpAndSettle();
-      final next = [...long.take(44), 'n58', 'n59'];
+      final next = [...long.take(52), 'n58', 'n59'];
       final before = top(tester, 'n59');
       change(next);
       await tester.pump();

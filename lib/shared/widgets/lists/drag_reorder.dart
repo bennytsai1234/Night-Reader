@@ -1435,11 +1435,8 @@ class _RenderItem extends RenderProxyBox {
     if (_area._dragging || _isLifted) return false;
     final shift = _area._active ? _area._shiftOf(id) : Offset.zero;
     if (shift == Offset.zero) return super.hitTest(result, position: position);
-    if (_area._lifted != null ||
-        _area._move != null ||
-        _area._crossed != null) {
-      return false;
-    }
+    // [_picked] 還在：拖的、放下後的，或沒寫成正滑回原位。
+    if (_area._picked != null || _area._crossed != null) return false;
     return result.addWithPaintOffset(
       offset: shift,
       position: position,
