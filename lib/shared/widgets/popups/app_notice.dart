@@ -133,7 +133,7 @@ final class AppNotice {
               notice._listen(animation);
               WidgetsBinding.instance.addPostFrameCallback((_) {
                 if (_current != notice || !context.mounted) return;
-                // 被整頁蓋住的那一頁也有一份，不排版、量不到高度。
+                // 剛被整頁蓋住的那一頁不排版，量不到高度。
                 final box = context.findRenderObject();
                 if (box is! RenderBox || !box.hasSize) return;
                 presence.value = (
@@ -469,6 +469,23 @@ class NoticeHandle {
   // 同一則提示排在每個登記的 Scaffold 上（頁面、底部面板上的那一層），由
   // [_RenderNoticeFrame] 決定哪幾份畫出來、哪一份接得到點擊。
   final _frames = <_RenderNoticeFrame>{};
+
+  /// 被整頁蓋住、還沒建提示的那幾頁（[_CoverableSnackBar]），由下到上。
+  final _covered = <_CoverableSnackBarState>[];
+  bool _filling = false;
+
+  /// 蓋住的頁從下一格起一格補一份，最上面的先：右滑返回一開始，底下那一頁就要
+  /// 有一份，提示才會停在原處（Hero），不跟著頁面滑走。
+  void _fillCovered() {
+    if (_filling) return;
+    _filling = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _filling = false;
+      if (_covered.isEmpty) return;
+      _covered.last._build();
+      if (_covered.isNotEmpty) _fillCovered();
+    });
+  }
 
   /// 有一份畫在最上層、點得到。
   bool get _onScreen => _frames.any((frame) => frame.hittable);
@@ -900,8 +917,9 @@ class _NoticeBar extends SnackBar {
   @override
   SnackBar withAnimation(Animation<double> newAnimation, {Key? fallbackKey}) {
     notice._room = _NoticeValue(newAnimation, (v) => notice._poseAt(v).room);
-    return SnackBar(
+    return _CoverableSnackBar(
       key: key ?? fallbackKey,
+      notice: notice,
       padding: padding,
       backgroundColor: backgroundColor,
       clipBehavior: clipBehavior,
@@ -915,6 +933,72 @@ class _NoticeBar extends SnackBar {
       ),
     );
   }
+}
+
+/// 每一頁的 [Scaffold] 都會收到同一則提示。被整頁蓋住的那幾頁看不到，不和看得
+/// 到的那一份擠在同一格建，之後一格補一份（[NoticeHandle._fillCovered]）；還沒
+/// 補到就露出來時，露出來的那一格建。
+class _CoverableSnackBar extends SnackBar {
+  const _CoverableSnackBar({
+    super.key,
+    required this.notice,
+    required super.content,
+    super.padding,
+    super.backgroundColor,
+    super.clipBehavior,
+    super.persist,
+    super.dismissDirection,
+    super.animation,
+  });
+
+  final NoticeHandle notice;
+
+  @override
+  State<SnackBar> createState() => _CoverableSnackBarState();
+}
+
+class _CoverableSnackBarState extends State<SnackBar> {
+  Widget? _bar;
+
+  NoticeHandle get _notice => (widget as _CoverableSnackBar).notice;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_bar != null) return;
+    // 被不透明的路由蓋住的那一層停了計時，和 [_NoticeFrame] 看的是同一件事。
+    if (TickerMode.valuesOf(context).enabled) {
+      _fill();
+    } else if (!_notice._covered.contains(this)) {
+      _notice
+        .._covered.add(this)
+        .._fillCovered();
+    }
+  }
+
+  void _build() => setState(_fill);
+
+  void _fill() {
+    _notice._covered.remove(this);
+    _bar = SnackBar(
+      padding: widget.padding,
+      backgroundColor: widget.backgroundColor,
+      clipBehavior: widget.clipBehavior,
+      persist: widget.persist,
+      dismissDirection: widget.dismissDirection,
+      animation: widget.animation,
+      content: widget.content,
+    );
+  }
+
+  @override
+  void dispose() {
+    _notice._covered.remove(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _bar ?? const SizedBox.shrink();
 }
 
 /// 長條的進退場：從下方不遠處浮到定位並淡入，收起時微微沉下去淡出。畫面上

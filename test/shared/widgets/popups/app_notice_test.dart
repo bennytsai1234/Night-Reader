@@ -1831,6 +1831,212 @@ void main() {
       });
     }
 
+    // 提示還在往上浮時換頁：左右與大小不變，只會往上、不會跳回低處。
+    void Function(String when) expectRising(Rect from) {
+      var last = from;
+      return (when) {
+        final copies = painted();
+        expect(copies, isNotEmpty, reason: '$when：沒有提示');
+        final now = rectOf(copies.first);
+        expect(now.left, closeTo(from.left, 0.5), reason: when);
+        expect(now.width, closeTo(from.width, 0.5), reason: when);
+        expect(now.top, lessThan(last.top + 0.5), reason: when);
+        expectOne(now, when);
+        last = now;
+      };
+    }
+
+    // 主頁上再疊兩頁，回傳最上面那一頁。
+    Future<BuildContext> stackTwo(WidgetTester tester) async {
+      tester_ = tester;
+      await host(tester);
+      var top = context;
+      for (var i = 0; i < 2; i++) {
+        unawaited(
+          Navigator.of(top).push(
+            MaterialPageRoute<void>(
+              builder: (_) => Scaffold(
+                body: Builder(
+                  builder: (c) {
+                    top = c;
+                    return const SizedBox.expand();
+                  },
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+      return top;
+    }
+
+    testWidgets('疊著幾頁時跳提示：那一格只建看得到的一份，蓋住的頁之後一格補一份', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final top = await stackTwo(tester);
+      final bars = find.byType(SnackBar, skipOffstage: false);
+      notify(top);
+      for (final count in [1, 2, 3, 3]) {
+        await tester.pump(step);
+        expect(bars, findsNWidgets(count));
+        expect(painted(), hasLength(1));
+      }
+      await tester.pumpAndSettle();
+      expect(find.semantics.byLabel('套用替換規則失敗'), findsOne);
+      await tester.tapAt(button());
+      await tester.pumpAndSettle();
+      expect(acted, 1);
+      expect(bars, findsNothing);
+      semantics.dispose();
+    });
+
+    for (final wait in [1, 30]) {
+      testWidgets('疊著幾頁時連續跳提示，相隔 $wait 格：長條接著動只換字，蓋住的頁照樣一格補一份', (tester) async {
+        final semantics = tester.ensureSemantics();
+        final top = await stackTwo(tester);
+        final bars = find.byType(SnackBar, skipOffstage: false);
+        notify(top);
+        await tester.pump();
+        for (var i = 0; i < wait; i++) {
+          await tester.pump(step);
+        }
+        final check = expectRising(rectOf(painted().single));
+        AppNotice.of(top).show('已更新');
+        for (var i = 0; i < 40; i++) {
+          await tester.pump(step);
+          check('換字第 $i 格');
+          expect(painted(), hasLength(1));
+          expect(bars, findsNWidgets(i < 2 ? i + 1 : 3), reason: '第 $i 格');
+        }
+        await tester.pumpAndSettle();
+        expect(find.text('套用替換規則失敗', skipOffstage: false), findsNothing);
+        expect(find.semantics.byLabel('已更新'), findsOne);
+        Navigator.pop(top);
+        await tester.pumpAndSettle();
+        expect(painted(), hasLength(1));
+        semantics.dispose();
+      });
+    }
+
+    for (final wait in [0, 1, 2, 20]) {
+      testWidgets('疊著幾頁時跳提示，$wait 格後返回：每一格都只看到一份，回來後按鈕點得到', (tester) async {
+        final top = await stackTwo(tester);
+        notify(top);
+        await tester.pump();
+        for (var i = 0; i < wait; i++) {
+          await tester.pump(step);
+        }
+        final check = expectRising(rectOf(painted().single));
+        Navigator.pop(top);
+        await tester.pump(step);
+        for (var i = 1; i < 40; i++) {
+          await tester.pump(step);
+          check('返回第 $i 格');
+        }
+        await tester.pumpAndSettle();
+        expect(painted(), hasLength(1));
+        await tester.tapAt(button());
+        await tester.pumpAndSettle();
+        expect(acted, 1);
+      });
+    }
+
+    testWidgets('面板上再推整頁、跳提示後馬上返回面板：每一格都看得到提示', (tester) async {
+      tester_ = tester;
+      await host(tester);
+      openSheet();
+      await tester.pumpAndSettle();
+      late BuildContext page;
+      unawaited(
+        Navigator.of(sheet).push(
+          MaterialPageRoute<void>(
+            builder: (c) {
+              page = c;
+              return const Scaffold(body: SizedBox.expand());
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      notify(page);
+      await tester.pump();
+      Navigator.pop(page);
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(step);
+        expect(painted(), isNotEmpty, reason: '返回第 $i 格');
+      }
+      await tester.pumpAndSettle();
+      expect(painted(), hasLength(1));
+      await tester.tapAt(button());
+      expect(acted, 1);
+    });
+
+    testWidgets('疊著幾頁時跳提示，右滑返回：提示停在原處，不跟著頁面滑走', (tester) async {
+      final top = await stackTwo(tester);
+      notify(top);
+      await tester.pump();
+      await tester.pump(step);
+      await tester.pump(step);
+      final check = expectRising(rectOf(painted().single));
+      final finger = await tester.startGesture(const Offset(5, 300));
+      for (var i = 0; i < 20; i++) {
+        await finger.moveBy(const Offset(15, 0));
+        await tester.pump(step);
+        check('右滑第 $i 格');
+      }
+      expect(Navigator.of(top).userGestureInProgress, isTrue);
+      await finger.up();
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(step);
+        check('放開第 $i 格');
+      }
+      expect(top.mounted, isFalse);
+    });
+
+    testWidgets('提示顯示中左右換分頁：提示停在原處，只有一份', (tester) async {
+      tester_ = tester;
+      final pages = PageController();
+      addTearDown(pages.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: PageView(
+              controller: pages,
+              children: [
+                for (var i = 0; i < 3; i++)
+                  Scaffold(
+                    body: Builder(
+                      builder: (c) {
+                        if (i == 0) context = c;
+                        return const SizedBox.expand();
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+      notify(context);
+      await tester.pump();
+      await tester.pump(step);
+      final check = expectRising(rectOf(painted().single));
+      unawaited(
+        pages.animateToPage(
+          2,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.linear,
+        ),
+      );
+      for (var i = 0; i < 25; i++) {
+        await tester.pump(step);
+        expect(painted(), hasLength(1), reason: '換分頁第 $i 格');
+        check('換分頁第 $i 格');
+      }
+      expect(pages.page, 2);
+      await tester.pumpAndSettle();
+    });
+
     testWidgets('整頁換整頁途中點飛行中的提示，不算點別處', (tester) async {
       tester_ = tester;
       await host(tester);
