@@ -60,6 +60,16 @@ class ComicStripController {
 
   VoidCallback? onAutoScrollStopped;
 
+  bool _autoScrollPaused = false;
+
+  /// 自動捲動先停在原處，放開後照原速接著捲；不算停下，不呼叫
+  /// [onAutoScrollStopped]。暫停期間不要求新的幀。
+  void setAutoScrollPaused(bool paused) {
+    if (_autoScrollPaused == paused) return;
+    _autoScrollPaused = paused;
+    _state?._syncAutoScroll();
+  }
+
   /// 下一幀畫完後再看一次畫面上的圖是不是都讀完了，讀完就呼叫
   /// [ComicStripView.onScreenReady]（開書、跳章等著掀紙時用）。
   void checkScreenReady() => _state?._scheduleReadyCheck();
@@ -192,6 +202,9 @@ class _ComicStripViewState extends State<ComicStripView>
   AnimationController? _zoomAnimation;
   AnimationController? _panAnimation;
   Ticker? _autoScroll;
+
+  /// 正在自動捲動，包含暫停中（[ComicStripController.setAutoScrollPaused]）。
+  bool _autoScrolling = false;
   double _autoScrollSpeed = 0;
   Duration _autoScrollLast = Duration.zero;
   ComicLocation? _lastLocation;
@@ -714,7 +727,7 @@ class _ComicStripViewState extends State<ComicStripView>
       _tapStoppedScroll = true;
       if (_drag == null) _scroll.comicPosition.goIdle();
     }
-    if (_autoScroll?.isActive ?? false) {
+    if (_autoScrolling) {
       _tapStoppedScroll = true;
       _stopAutoScroll();
     }
@@ -904,11 +917,19 @@ class _ComicStripViewState extends State<ComicStripView>
       return;
     }
     _autoScrollSpeed = screensPerSecond;
-    final ticker = _autoScroll ??= createTicker(_onAutoScrollTick);
-    if (!ticker.isActive) {
-      _autoScrollLast = Duration.zero;
-      ticker.start();
+    _autoScrolling = true;
+    _syncAutoScroll();
+  }
+
+  void _syncAutoScroll() {
+    if (!_autoScrolling || (widget.controller?._autoScrollPaused ?? false)) {
+      _autoScroll?.stop();
+      return;
     }
+    final ticker = _autoScroll ??= createTicker(_onAutoScrollTick);
+    if (ticker.isActive) return;
+    _autoScrollLast = Duration.zero;
+    ticker.start();
   }
 
   void _onAutoScrollTick(Duration elapsed) {
@@ -936,9 +957,9 @@ class _ComicStripViewState extends State<ComicStripView>
   }
 
   void _stopAutoScroll() {
-    final ticker = _autoScroll;
-    if (ticker == null || !ticker.isActive) return;
-    ticker.stop();
+    if (!_autoScrolling) return;
+    _autoScrolling = false;
+    _syncAutoScroll();
     widget.controller?.onAutoScrollStopped?.call();
   }
 

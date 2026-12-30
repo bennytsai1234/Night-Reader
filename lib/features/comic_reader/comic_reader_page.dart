@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/features/reader/features/auto_page/auto_page_hold.dart';
 import 'package:night_reader/features/reader/screen/sync_hint.dart';
 import 'package:night_reader/features/reader/features/menu/reader_failure_layer.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
@@ -134,6 +135,17 @@ class _ComicReaderPageState extends State<ComicReaderPage>
   final ReaderSidePanelController _chapterPanel = ReaderSidePanelController();
   final ComicStripController _strip = ComicStripController();
 
+  /// 「更多」與裡面選的事做完之前，條漫停在原處；漫畫偏好不算，邊調速度
+  /// 邊看。
+  late final AutoPageHold _panelHold = AutoPageHold(_syncAutoScrollPause);
+
+  /// 選單、目錄或面板蓋著時自動捲動暫停（同文字閱讀器）。
+  void _syncAutoScrollPause() => _strip.setAutoScrollPaused(
+    _menu.controlsVisible.value ||
+        _chapterPanel.shown.value ||
+        _panelHold.active,
+  );
+
   /// 開書、跳章與換內容時蓋在條漫上的紙，和文字閱讀器同一套
   /// ：骨架長完停在最深，
   /// 畫面上的圖讀完才收住呼吸、照骨架換場掀開。
@@ -241,7 +253,9 @@ class _ComicReaderPageState extends State<ComicReaderPage>
           .listen((event) => _followMove(event.data as SourceMovedEvent));
     }
     _strip.onAutoScrollStopped = () => _autoScrolling.value = false;
+    _chapterPanel.shown.addListener(_syncAutoScrollPause);
     _menu.controlsVisible.addListener(() {
+      _syncAutoScrollPause();
       if (_menu.controlsVisible.value) dismissSyncHint();
       final behind = _menuBehind;
       if (_menu.controlsVisible.value && behind != null) {
@@ -775,7 +789,9 @@ class _ComicReaderPageState extends State<ComicReaderPage>
   );
 
   /// 「更多」：和文字閱讀器的「進階」同一種面板。
-  Future<void> _showMore() async {
+  Future<void> _showMore() => _panelHold.during(context, _pickMore);
+
+  Future<void> _pickMore() async {
     final action = await openReaderMenuPanel(
       context,
       open: () => ReaderMenuSheet.showActions<_MoreAction>(
