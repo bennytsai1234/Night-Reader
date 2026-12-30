@@ -532,6 +532,36 @@ void main() {
     expect(built, greaterThan(10));
   });
 
+  testWidgets('換看法的那一格只更新頁面，新的清單下一格才掛', (tester) async {
+    await pumpList(tester);
+    final lists = find.byType(Scrollable, skipOffstage: false);
+    expect(lists, findsOneWidget);
+    view.value = '乙';
+    await tester.pump(const Duration(milliseconds: 8));
+    expect(lists, findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 8));
+    expect(lists, findsNWidgets(2));
+    // 已經在備的又換了一次：馬上重排，不再往後延。
+    view.value = '丙';
+    await tester.pump(const Duration(milliseconds: 8));
+    expect(lists, findsNWidgets(2));
+    await tester.pumpAndSettle();
+    expect(find.text('丙0').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('清單還在滑時換看法，那一格就開始備，不延後', (tester) async {
+    await pumpList(tester);
+    final lists = find.byType(Scrollable, skipOffstage: false);
+    await tester.fling(lists, const Offset(0, -300), 3000);
+    await tester.pump(const Duration(milliseconds: 8));
+    await tester.pump(const Duration(milliseconds: 8));
+    view.value = '乙';
+    await tester.pump(const Duration(milliseconds: 8));
+    expect(lists, findsNWidgets(2));
+    await tester.pumpAndSettle();
+    expect(lists, findsOneWidget);
+  });
+
   testWidgets('fromBlank：第一份也一幀一列，排好前留白', (tester) async {
     await pumpList(tester, fromBlank: true);
     var built = 0;
