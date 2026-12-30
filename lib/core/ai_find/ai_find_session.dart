@@ -67,8 +67,18 @@ class AiFindSession extends ChangeNotifier {
        conversationId = conversationId ?? const Uuid().v4(),
        _serviceStamp = service == null ? null : _stamp(service),
        startedAt = startedAt ?? DateTime.now() {
-    _ask = ask ?? askService(service!, conversationId: this.conversationId);
+    _ask =
+        ask ??
+        _apart(askService(service!, conversationId: this.conversationId));
   }
+
+  /// 存檔、寫紀錄、組請求與讀回覆都要一小段時間，接在一起會佔住畫面。
+  static AgentAsk _apart(AgentAsk send) => (messages, cancelToken) async {
+    await _yield();
+    final reply = await send(messages, cancelToken);
+    await _yield();
+    return reply;
+  };
 
   // 標籤只連起同一段對話。端點、模型或思考設定有變就換掉，
   // 服務專用資料也不沿用。存檔不放服務網址或金鑰。
@@ -691,6 +701,22 @@ typedef _Saved = ({
   Set<String> secrets,
 });
 
+/// 讓出主執行緒：等著畫的那一格先畫。
+Future<void> _yield() => Future<void>.delayed(Duration.zero);
+
+/// 整理上百本書時，每做滿 [_limit] 讓出一次主執行緒。
+class _Slice {
+  static const _limit = Duration(milliseconds: 2);
+  final Stopwatch _spent = Stopwatch()..start();
+
+  bool get isOver => _spent.elapsed >= _limit;
+
+  Future<void> next() async {
+    await _yield();
+    _spent.reset();
+  }
+}
+
 /// 工具找到的一本書與 AI 查過它什麼。
 class _Found {
   _Found(this.id, this.book);
@@ -702,6 +728,50 @@ class _Found {
 
   /// 讀過（或試過讀）最後一章：深入時看是不是太監。
   bool lastTried = false;
+
+  /// 上次存的樣子（[toSaved]），或讀回來的那一份。
+  Map<String, Object?>? saved;
+
+  /// 存進進度的樣子。和上次一樣時給同一份，存檔就沿用編好的文字
+  /// （[AiFindProgressEncoder]），不重編每一本。
+  Map<String, Object?> toSaved() {
+    final now = {
+      'id': id,
+      'book': book.toJson(),
+      if (book.cover case final cover?) 'cover': [cover.url, cover.origin],
+      'origins': [
+        for (final (i, origin) in book.origins.indexed)
+          [origin, book.sourceLabels[i]],
+      ],
+      'detailTried': detailTried,
+      'readTried': readTried,
+      'lastTried': lastTried,
+      if (detail case final detail?)
+        'detail': {
+          'coverUrl': detail.coverUrl,
+          'origin': detail.origin,
+          'intro': detail.intro,
+          'wordCount': detail.wordCount,
+          'kind': detail.kind,
+        },
+    };
+    final last = saved;
+    if (last != null && _same(last, now)) return last;
+    return saved = now;
+  }
+
+  static bool _same(Object? a, Object? b) => switch ((a, b)) {
+    (final Map<Object?, Object?> a, final Map<Object?, Object?> b) =>
+      a.length == b.length &&
+          a.entries.every(
+            (entry) =>
+                b.containsKey(entry.key) && _same(entry.value, b[entry.key]),
+          ),
+    (final List<Object?> a, final List<Object?> b) =>
+      a.length == b.length &&
+          a.indexed.every((entry) => _same(entry.$2, b[entry.$1])),
+    _ => a == b,
+  };
 }
 
 /// 找書這件事（[AgentTask]）：開場是描述與深度，指令是 [AiFindCommand]，
@@ -770,30 +840,7 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
 
   Map<String, Object?> snapshot() => {
     if (_bookNumber != _books.length) 'bookNumber': _bookNumber,
-    'books': [
-      for (final found in _books.values)
-        {
-          'id': found.id,
-          'book': found.book.toJson(),
-          if (found.book.cover case final cover?)
-            'cover': [cover.url, cover.origin],
-          'origins': [
-            for (final (i, origin) in found.book.origins.indexed)
-              [origin, found.book.sourceLabels[i]],
-          ],
-          'detailTried': found.detailTried,
-          'readTried': found.readTried,
-          'lastTried': found.lastTried,
-          if (found.detail case final detail?)
-            'detail': {
-              'coverUrl': detail.coverUrl,
-              'origin': detail.origin,
-              'intro': detail.intro,
-              'wordCount': detail.wordCount,
-              'kind': detail.kind,
-            },
-        },
-    ],
+    'books': [for (final found in _books.values) found.toSaved()],
     if (_exploreSources case final sources?)
       'exploreSources': [
         for (final source in sources)
@@ -820,10 +867,12 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
     };
     // 含登入值的書址不能存下來，但舊對話的書號不能重新配給另一本。
     if (json['bookNumber'] case final int number) _bookNumber = number;
+    final slice = _Slice();
     for (final item in switch (json['books']) {
       final List<Object?> list => list,
       _ => const <Object?>[],
     }) {
+      if (slice.isOver) await slice.next();
       if (item case {'id': final String id} when id.startsWith('b')) {
         final number = int.tryParse(id.substring(1)) ?? 0;
         if (number > _bookNumber) _bookNumber = number;
@@ -848,7 +897,8 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
         final found = _Found(id, book)
           ..detailTried = item['detailTried'] == true
           ..readTried = item['readTried'] == true
-          ..lastTried = item['lastTried'] == true;
+          ..lastTried = item['lastTried'] == true
+          ..saved = item as Map<String, Object?>;
         if (item['detail'] case final Map<String, Object?> detail) {
           String? text(String key) => switch (detail[key]) {
             final String value => value,
@@ -1419,14 +1469,16 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
       return parts.join('｜');
     }
 
-    final shelf = [
-      for (final e in entries)
-        if (e.onShelf) line(e),
-    ];
-    final records = [
-      for (final e in entries)
-        if (!e.onShelf) line(e),
-    ];
+    final slice = _Slice();
+    final shelf = <String>[];
+    final records = <String>[];
+    for (final (lines, onShelf) in [(shelf, true), (records, false)]) {
+      for (final e in entries) {
+        if (e.onShelf != onShelf) continue;
+        if (slice.isOver) await slice.next();
+        lines.add(line(e));
+      }
+    }
     final text = _clipText(
       [
         '# 書架（${shelf.length} 本）',

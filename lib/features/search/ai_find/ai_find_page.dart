@@ -34,6 +34,7 @@ import 'package:night_reader/features/source_manager/ai_repair/source_repair_pag
 import 'package:night_reader/shared/layout/readable_width.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
+import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/fade_switch.dart';
@@ -190,6 +191,9 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
 
   /// 書列的內容做完就不變：進度、背景工作的位置換了時不跟著重建。
   final KeptRows _pickRows = KeptRows();
+
+  /// 進行中與暫停中的卡片：每問一輪、按暫停時，字沒變的列不跟著重建。
+  final KeptRows _rows = KeptRows();
 
   /// 進場播完了。
   bool _entered = false;
@@ -570,7 +574,12 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
             ? AiRunList(
                 stage: false,
                 fixed: [
-                  _head(session.description, '深度：${session.depth.label}'),
+                  _rows.of(
+                    'head',
+                    (session.description, session.depth),
+                    () =>
+                        _head(session.description, '深度：${session.depth.label}'),
+                  ),
                 ],
                 sections: _running(context, _run!, session),
               )
@@ -689,6 +698,7 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
     final failed =
         !run.isPaused && rounds.lastOrNull?.state == AiRepairStepState.failed;
     final history = aiStepsHistory(context, steps: past, expansion: _expansion);
+    final iconColor = AppChrome.of(context).sectionText;
     return [
       GroupedSection(
         children: [
@@ -712,13 +722,23 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
                 detail: null,
               ),
             ]),
-          GroupedRow(
-            leading: aiInfoIcon(context, Icons.data_usage_rounded),
-            title: 'AI 用量',
-            value: aiFindTokens(session.tokens),
-            showChevron: false,
+          _rows.of(
+            'tokens',
+            (session.tokens, iconColor),
+            () => GroupedRow(
+              leading: aiInfoIcon(context, Icons.data_usage_rounded),
+              title: 'AI 用量',
+              value: aiFindTokens(session.tokens),
+              showChevron: false,
+            ),
           ),
-          ?_sentToRow(leading: aiInfoIcon(context, Icons.send_rounded)),
+          if (_sentTo case final label?)
+            _rows.of(
+              'sentTo',
+              (label, iconColor),
+              () =>
+                  _sentToRow(leading: aiInfoIcon(context, Icons.send_rounded))!,
+            ),
         ],
       ),
       AiRunList.history(context, history),

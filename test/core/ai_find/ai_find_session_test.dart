@@ -1321,6 +1321,46 @@ void main() {
     expect(nextAi.toolResults(2).single, isNot(contains(secret)));
   });
 
+  // 每一輪都存檔，查過的書會到上百本：沒變的給同一份，才不用每輪重編。
+  test('存檔時沒變過的書給同一份，讀過簡介的那本才換新的；接著做也一樣', () async {
+    final library = _Library({
+      '穿越': [_book('獵影人'), _book('守夜人')],
+    });
+    final ai = _Ai([
+      _calls([
+        ('search', {'keyword': '穿越'}),
+      ]),
+      _calls([
+        ('detail', {'book': 'b1'}),
+      ]),
+      _calls([
+        ('search', {'keyword': '沒有這種書'}),
+      ]),
+    ]);
+    List<Object?> books(AiFindProgress progress) =>
+        (progress.data['agent']! as Map)['books'] as List<Object?>;
+    final saved = <AiFindProgress>[];
+    final find = session(library, ai, depth: AiFindDepth.quick)
+      ..onCheckpoint = saved.add;
+    await find.start();
+    final found = saved.firstWhere((progress) => books(progress).length == 2);
+    expect(books(saved.last).first, isNot(same(books(found).first)));
+    expect(books(saved.last).last, same(books(found).last));
+
+    final again = <AiFindProgress>[];
+    final next = AiFindSession.restore(
+      saved.last,
+      library: (_) => library,
+      ask: _Ai(const []).call,
+      log: find.log,
+    )..onCheckpoint = again.add;
+    sessions.add(next);
+    await next.start();
+    for (final (i, book) in books(saved.last).indexed) {
+      expect(books(again.last)[i], same(book));
+    }
+  });
+
   test('先看有沒有可能含登入值再遮，結果和每段都走整套一樣', () {
     const secrets = {'a+b/祕 密"x', '短碼1234', 'k%2Fy'};
     final privacy = AiFindPrivacy(secrets);
