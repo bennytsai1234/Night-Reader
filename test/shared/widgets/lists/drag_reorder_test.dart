@@ -435,6 +435,22 @@ void main() {
       expect(top(tester, 'i1'), 0);
     });
 
+    testWidgets('快滑到定位時按得到，按到的是手指下的那一列', (tester) async {
+      final change = await pumpCard(tester);
+      change(['i1', 'i2', 'i3', 'i4']);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 160));
+      // 按在畫出來的那一列上緣：排版的位置在它上面一點。
+      expect(top(tester, 'i2'), inExclusiveRange(80.4 + 2, 80.4 + 50));
+      final at = tester.getTopLeft(find.text('i2')) + const Offset(20, 5);
+      final hits = tester
+          .hitTestOnBinding(at)
+          .path
+          .map((entry) => entry.target);
+      expect(hits, contains(tester.renderObject(find.text('i2'))));
+      await tester.pumpAndSettle();
+    });
+
     testWidgets('捲到底時少一列：往下補滿的那段也接得上，不跳', (tester) async {
       final change = await pumpCard(tester, height: 200);
       await tester.drag(find.byType(CustomScrollView), const Offset(0, -500));

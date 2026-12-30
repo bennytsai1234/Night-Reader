@@ -1412,12 +1412,19 @@ class _RenderItem extends RenderProxyBox {
   }
 
   /// 拖的途中別的手指點不到項目（清單照樣能捲）；放下後還在滑的也先不接：
-  /// 清單照排版位置分派點擊，畫在別格的收不到自己的點擊。
+  /// 清單照排版位置分派點擊，畫在別格的收不到自己的點擊。不是拖的那種滑動，
+  /// 手指按在自己畫出來的範圍裡就接，接著刪下一列時不會按了沒反應。
   @override
   bool hitTest(BoxHitTestResult result, {required Offset position}) {
     if (_area._dragging || _isLifted) return false;
-    if (_area._active && _area._shiftOf(id) != Offset.zero) return false;
-    return super.hitTest(result, position: position);
+    final shift = _area._active ? _area._shiftOf(id) : Offset.zero;
+    if (shift == Offset.zero) return super.hitTest(result, position: position);
+    if (_area._lifted != null || _area._move != null) return false;
+    return result.addWithPaintOffset(
+      offset: shift,
+      position: position,
+      hitTest: (result, position) => super.hitTest(result, position: position),
+    );
   }
 
   @override
