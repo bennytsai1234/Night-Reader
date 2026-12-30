@@ -104,9 +104,21 @@ class GlassSurface extends StatelessWidget {
 }
 
 /// 按鈕、膠囊上的一行字自然排版多寬。
+///
+/// 字都畫在 [Material] 裡，疊在內文字樣上。[context] 是頁面自己的時還在
+/// [Material] 外面，那裡的預設字樣是 [MaterialApp] 提醒漏放 [Material] 用的
+/// 錯誤字樣（另一套字型）：量出來和畫的不一樣寬，還多找一次字型，所以改疊
+/// 內文字樣。
 double barLabelWidth(BuildContext context, String label, TextStyle style) {
+  final inMaterial = context.findAncestorWidgetOfExactType<Material>() != null;
   final painter = TextPainter(
-    text: skeletonTextSpan(context, text: label, style: style),
+    text: skeletonTextSpan(
+      context,
+      text: label,
+      style: inMaterial
+          ? style
+          : Theme.of(context).textTheme.bodyMedium!.merge(style),
+    ),
     textDirection: Directionality.of(context),
     textScaler: MediaQuery.textScalerOf(context),
     locale: Localizations.maybeLocaleOf(context),
