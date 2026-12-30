@@ -247,13 +247,10 @@ void main() {
       const sepia = ui.Color(0xFF5B4636);
 
       cache.put(key, epoch, _paragraph('a'), bakedColor: black);
-      expect(cache.containsFresh(key, epoch, black), isTrue);
-      expect(cache.containsFresh(key, epoch, sepia), isFalse);
       expect(cache.acquireEntry(key, epoch)?.bakedColor, black);
 
       // 換色重建後條目被替換、烘色更新。
       cache.put(key, epoch, _paragraph('a'), bakedColor: sepia);
-      expect(cache.containsFresh(key, epoch, sepia), isTrue);
       expect(cache.acquireEntry(key, epoch)?.bakedColor, sepia);
       cache.dispose();
     });
@@ -356,11 +353,11 @@ void main() {
           ..submit(task(green));
         expect(pump.queueDepth, 1);
         expect(await pump.pumpPending(), 1);
-        expect(cache.containsFresh(key, namespace.epoch, green), true);
+        expect(cache.acquireEntry(key, namespace.epoch)?.bakedColor, green);
         pump.submit(task(black));
         await tester.pump(const Duration(milliseconds: 16));
         expect(pump.queueDepth, 0);
-        expect(cache.containsFresh(key, namespace.epoch, black), true);
+        expect(cache.acquireEntry(key, namespace.epoch)?.bakedColor, black);
         pump.submit(task(green));
         pump.invalidateChapter(0);
         expect(pump.queueDepth, 0);
@@ -430,12 +427,8 @@ void main() {
       expect(store.get(namespace, key), isNotNull);
       expect(cache.contains(key, LayoutEpoch.initial), isTrue);
       expect(
-        cache.containsFresh(
-          key,
-          LayoutEpoch.initial,
-          const ui.Color(0xFFEEEEEE),
-        ),
-        isTrue,
+        cache.acquireEntry(key, LayoutEpoch.initial)?.bakedColor,
+        const ui.Color(0xFFEEEEEE),
         reason: 'pump 必須把 LayoutTask.textColor 烘進快取條目',
       );
       final metrics = store.get(namespace, key)!;

@@ -228,9 +228,6 @@ final class ParagraphCache {
   bool contains(BlockKey key, LayoutEpoch epoch) =>
       acquireEntry(key, epoch) != null;
 
-  bool containsFresh(BlockKey key, LayoutEpoch epoch, ui.Color color) =>
-      acquireEntry(key, epoch)?.bakedColor == color;
-
   /// Semantic invalidation, not eviction. Consumers must stop drawing content
   /// whose identity was explicitly revoked by the document owner.
   void invalidateChapter(int chapterIndex) {

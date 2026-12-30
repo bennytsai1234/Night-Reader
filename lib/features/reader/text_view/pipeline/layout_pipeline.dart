@@ -35,6 +35,10 @@ enum MaterializationWait {
   cancelled,
 }
 
+/// 已經排好、只差照新字色重排的段落，現在可以排哪些。還沒重排的畫的時候先
+/// 染成新字色（[RenderCachedBlock]），晚一點排畫面上看不出來。
+enum RecolorScope { none, visible, all }
+
 /// 一個排版世代的排版管線：取得章節正文、切成 block 並排出換行計畫，
 /// 視窗需要的 block 交給 [LayoutPump] 量測、畫成段落，量好的交給
 /// admission 依序放進文件索引。
@@ -68,6 +72,7 @@ final class LayoutPipeline {
     required int paragraphCacheCapacity,
     required this._chapterCount,
     required this._textColor,
+    required this._recolorScope,
     required this._onProgress,
   }) : _readLayoutSpec = layoutSpec,
        _generationSpec = layoutSpec() {
@@ -112,6 +117,7 @@ final class LayoutPipeline {
   final LayoutDiskCache? _diskCache;
   final int Function() _chapterCount;
   final Color Function() _textColor;
+  final RecolorScope Function() _recolorScope;
 
   /// 有 block 量好、或有章節排好時呼叫，讓呼叫端重新對齊視窗需求。
   final VoidCallback _onProgress;
@@ -333,8 +339,27 @@ final class LayoutPipeline {
       first = math.min(first, math.max(0, _admission.previousChapter));
     }
     _setDemandRange(first, last);
-    _requestWindow(keys, bottom, needBackward: needBackward);
+    _requestWindow(
+      keys,
+      bottom,
+      needBackward: needBackward,
+      visible: _recolorScope() == RecolorScope.visible
+          ? _documentIndex.window(offset, offset + viewportHeight)
+          : null,
+    );
   }
+
+  /// [top, bottom] 裡還有段落是舊字色排的，畫的時候靠染色。
+  bool recolorPending(double top, double bottom) {
+    final color = _textColor();
+    return _documentIndex.window(top, bottom).outside(null).any((key) {
+      final entry = _viewportLeases[key]?.entry;
+      return entry != null && entry.bakedColor != color;
+    });
+  }
+
+  /// 換字色的重排先停下，等 [_recolorScope] 放寬後再 [reconcile]。
+  void suspendRecolor() => _pump.clearRecolors();
 
   ScrollDemand _scrollDemand(double first, double last, double step) {
     final forward = step > 0;
@@ -375,8 +400,10 @@ final class LayoutPipeline {
     double bottom, {
     required bool needBackward,
     BlockKey? anchorKey,
+    DocumentWindow? visible,
   }) {
     final color = _textColor();
+    final recolor = _recolorScope();
     final previous = _window;
     final stable = previous != null && previous.isCurrent;
     final shared = stable && color == _windowColor ? previous : null;
@@ -434,13 +461,27 @@ final class LayoutPipeline {
         retain(block.key);
         if (group.length > 1) revisit.add(block.key);
       }
-      final ready = group.every(
+      final drawable = group.every(
         (block) =>
             _measurementStore.get(_namespace, block.key) != null &&
-            _viewportLeases[block.key]!.entry?.bakedColor == color,
+            _viewportLeases[block.key]!.entry != null,
       );
-      if (!ready) {
-        revisit.add(key);
+      final fresh =
+          drawable &&
+          group.every(
+            (block) => _viewportLeases[block.key]!.entry!.bakedColor == color,
+          );
+      if (!fresh) revisit.add(key);
+      final due =
+          !drawable ||
+          switch (recolor) {
+            RecolorScope.none => false,
+            RecolorScope.visible =>
+              visible == null ||
+                  group.any((block) => visible.contains(block.key)),
+            RecolorScope.all => true,
+          };
+      if (!fresh && due) {
         _submitGroupTask(blocks, group, anchor: anchor);
       } else {
         for (final block in group) {
@@ -613,7 +654,8 @@ final class LayoutPipeline {
     try {
       for (final block in targets) {
         leases.add(_paragraphCache.retain(block.key, _epoch));
-        if (!_paragraphCache.containsFresh(block.key, _epoch, _textColor())) {
+        // 只拿來算位置，字色不影響。
+        if (!_paragraphCache.contains(block.key, _epoch)) {
           final group = blocks.groupContaining(block.key);
           if (groups.add(group.first.key)) {
             _submitGroupTask(blocks, group, anchor: true);
@@ -622,8 +664,7 @@ final class LayoutPipeline {
       }
       while (isCurrent() &&
           !targets.every(
-            (block) =>
-                _paragraphCache.containsFresh(block.key, _epoch, _textColor()),
+            (block) => _paragraphCache.contains(block.key, _epoch),
           )) {
         final wait = await waitForProgress(isCurrent);
         switch (wait) {

@@ -54,6 +54,10 @@ final class ScrollDemand {
 
 /// I4: this is the only contract allowed to build and lay out [ui.Paragraph].
 final class LayoutPump {
+  /// 測試用：這個程式累計排了幾段。
+  @visibleForTesting
+  static int debugLayoutCount = 0;
+
   static const double _minBlockHeight = 1e-6;
   static const ReaderParagraphLayout _paragraphLayout = ReaderParagraphLayout();
   static const VisualLineLayoutEngine _lineLayoutEngine =
@@ -133,6 +137,14 @@ final class LayoutPump {
   /// Valid chapter preparation can be reused; no screen-side pending ledger
   /// needs a discard callback to roll it back.
   void clearPendingLayouts() => _removeWhere((work) => work is _LayoutWork);
+
+  /// 已經畫得出來、只是要換字色的段落先不排。定位命令要的照排。
+  void clearRecolors() => _removeWhere(
+    (work) =>
+        work is _LayoutWork &&
+        work.priority != LayoutTaskPriority.anchor.index &&
+        _paragraphCache.contains(work.task.block.key, _namespace.epoch),
+  );
 
   /// 快捲離開的視窗不再排段落。定位命令有獨立的持有者與生命週期。
   void retainViewportLayouts(bool Function(BlockKey key) retained) {
@@ -343,6 +355,7 @@ final class LayoutPump {
   }
 
   void _layoutTask(LayoutTask task) {
+    debugLayoutCount += 1;
     final started = _frameWork.lap();
     final paragraph = _buildParagraphFor(task);
     final groupBlocks = task.groupBlocks;
