@@ -244,40 +244,9 @@ void main() {
       expect(find.text('已在書架'), findsNothing);
       expect(capsule(tester).visible, isFalse);
 
-      // 目錄旁三顆小圓鈕：和真正的圓鈕同一個底、同一個圓，中間一塊圖示。
-      final tocButtons = find.byWidgetPredicate(
-        (widget) =>
-            widget is SkeletonShapes &&
-            widget.height == BookInfoTocBar.buttonSize,
-        skipOffstage: false,
-      );
-      expect(tocButtons, findsNWidgets(3));
-      final spots = [
-        for (var i = 0; i < 3; i++) tester.getRect(tocButtons.at(i)),
-      ];
-      final tint = AppChrome.of(tester.element(tocButtons.first)).glassTint;
-      for (final shapes in tester.widgetList<SkeletonShapes>(tocButtons)) {
-        final [base, icon] = shapes.shapes(spots.first.size);
-        expect(base.fill, tint);
-        expect(base.rect, Offset.zero & spots.first.size);
-        expect(icon.fill, isNull);
-        expect(icon.rect.center, base.rect.center);
-      }
-
       bookDao.gate.complete();
       await tester.pumpAndSettle();
 
-      final buttons = find.descendant(
-        of: find.byType(BookInfoTocBar, skipOffstage: false),
-        matching: find.byType(GlassIconButton, skipOffstage: false),
-        skipOffstage: false,
-      );
-      expect(buttons, findsNWidgets(3));
-      for (var i = 0; i < 3; i++) {
-        final button = tester.getRect(buttons.at(i));
-        expect(button.size, spots[i].size);
-        expect(button.left, closeTo(spots[i].left, 0.01));
-      }
       expect(find.byType(ActionTileSkeleton), findsNothing);
       expect(find.text('已在書架'), findsOneWidget);
       expect(find.text('目錄（共 40 章）'), findsOneWidget);
@@ -363,6 +332,46 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(SkeletonShapes), findsNothing);
       expect(textIn(tocHeader, skeleton: false), findsOneWidget);
+    });
+
+    testWidgets('the small buttons beside the contents title keep their base', (
+      tester,
+    ) async {
+      await pumpDetail(tester, detailedBook());
+      // 目錄旁三顆小圓鈕：和真正的圓鈕同一個底、同一個圓，中間一塊圖示。
+      final tocButtons = find.byWidgetPredicate(
+        (widget) =>
+            widget is SkeletonShapes &&
+            widget.height == BookInfoTocBar.buttonSize,
+        skipOffstage: false,
+      );
+      expect(tocButtons, findsNWidgets(3));
+      final spots = [
+        for (var i = 0; i < 3; i++) tester.getRect(tocButtons.at(i)),
+      ];
+      final tint = AppChrome.of(tester.element(tocButtons.first)).glassTint;
+      for (final shapes in tester.widgetList<SkeletonShapes>(tocButtons)) {
+        final [base, icon] = shapes.shapes(spots.first.size);
+        expect(base.fill, tint);
+        expect(base.rect, Offset.zero & spots.first.size);
+        expect(icon.fill, isNull);
+        expect(icon.rect.center, base.rect.center);
+      }
+
+      bookDao.gate.complete();
+      await tester.pumpAndSettle();
+
+      final buttons = find.descendant(
+        of: find.byType(BookInfoTocBar, skipOffstage: false),
+        matching: find.byType(GlassIconButton, skipOffstage: false),
+        skipOffstage: false,
+      );
+      expect(buttons, findsNWidgets(3));
+      for (var i = 0; i < 3; i++) {
+        final button = tester.getRect(buttons.at(i));
+        expect(button.size, spots[i].size);
+        expect(button.left, closeTo(spots[i].left, 0.01));
+      }
     });
 
     testWidgets('when the data differs the skeleton keeps its shape until '
