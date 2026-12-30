@@ -17,6 +17,7 @@ import '../../theme/app_chrome.dart';
 import '../../theme/app_text_styles.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/context_ext.dart';
+import '../fade_layers.dart';
 import '../fade_switch.dart';
 import '../hit_slop.dart';
 import '../skeleton/launch_entrance.dart';
@@ -231,10 +232,7 @@ class GlassMorph extends StatelessWidget {
                 layoutBuilder: (current, previous) => Stack(
                   alignment: alignment,
                   clipBehavior: Clip.none,
-                  children: [
-                    for (final child in previous) _layer(child, gone: true),
-                    if (current != null) _layer(current, gone: false),
-                  ],
+                  children: fadeLayers(current, previous, place: _layer),
                 ),
                 child: content,
               ),
@@ -242,10 +240,8 @@ class GlassMorph extends StatelessWidget {
     );
   }
 
-  /// 新舊包同一種外層、用同一個 key：開始淡出的那一格沿用原本那顆按鈕，
-  /// 不重建一顆。
-  Widget _layer(Widget child, {required bool gone}) => SizedBox(
-    key: child.key,
+  Widget _layer(Key? key, Widget child, {required bool gone}) => SizedBox(
+    key: key,
     width: gone ? 0 : null,
     height: gone ? 0 : null,
     child: OverflowBox(
@@ -253,10 +249,7 @@ class GlassMorph extends StatelessWidget {
       maxWidth: gone ? double.infinity : null,
       maxHeight: gone ? double.infinity : null,
       fit: OverflowBoxFit.deferToChild,
-      child: IgnorePointer(
-        ignoring: gone,
-        child: ExcludeSemantics(excluding: gone, child: child),
-      ),
+      child: child,
     ),
   );
 }

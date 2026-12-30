@@ -312,7 +312,7 @@ class SourceRowTrailing extends StatelessWidget {
               duration: AppMotion.fade,
               switchInCurve: AppMotion.fadeCurve,
               switchOutCurve: AppMotion.fadeCurve,
-              layoutBuilder: TrailingSwap.fadeLayers,
+              layoutBuilder: TrailingSwap.layers,
               child: shown,
             ),
     );

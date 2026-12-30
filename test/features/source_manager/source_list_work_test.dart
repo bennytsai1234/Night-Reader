@@ -248,6 +248,25 @@ void main() {
     }
   });
 
+  testWidgets('很快地進出多選好幾次：每一格都正常，最後開關都在', (tester) async {
+    final provider = await pumpPage(tester);
+    final switches = find.byType(GroupedSwitch).evaluate().length;
+    for (var i = 0; i < 4; i++) {
+      if (i.isEven) {
+        provider.toggleSelect('https://s0.example');
+      } else {
+        provider.clearSelection();
+      }
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(tester.takeException(), isNull);
+    }
+    await tester.pumpAndSettle();
+    expect(find.byType(GroupedSwitch), findsNWidgets(switches));
+    expect(find.byType(DragReorderHandle), findsNothing);
+  });
+
   testWidgets('清單停住後分幾格先拆好網址的主機，按域名分組時不必一次拆完', (tester) async {
     final provider = await pumpPage(tester);
     // 只在畫面靜止時做，要自己往前推。
