@@ -24,13 +24,15 @@ import java.io.IOException
  * 不佔畫面的時間。
  */
 object ScrollBoost {
+    /** 整個程序一個：引擎或 Activity 重建會再 [install] 一次。 */
+    private var booster: Booster? = null
+
     fun install(context: Context, messenger: BinaryMessenger) {
-        val booster = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            context.applicationContext.getSystemService(PerformanceHintManager::class.java)
-                ?.let(::Booster)
-        } else {
-            null
+        if (booster == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            booster = context.applicationContext
+                .getSystemService(PerformanceHintManager::class.java)?.let(::Booster)
         }
+        val booster = booster
         MethodChannel(messenger, "night_reader/scroll_boost").setMethodCallHandler { call, result ->
             when (call.method) {
                 "supported" -> if (booster == null) result.success(false) else booster.supported(result)
@@ -100,11 +102,14 @@ object ScrollBoost {
             session = null
         }
 
-        /** 畫面用的兩條執行緒：主執行緒與引擎的繪製執行緒。 */
+        /**
+         * 畫面用的執行緒：主執行緒與引擎的繪製執行緒（`1.raster`，引擎在同一個
+         * 程序裡重建過就是 `2.raster`）。
+         */
         private fun threads(): IntArray {
             val raster = File("/proc/self/task").listFiles().orEmpty().filter {
                 try {
-                    File(it, "comm").readText().trim() == "1.raster"
+                    File(it, "comm").readText().trim().endsWith(".raster")
                 } catch (_: IOException) {
                     false
                 }

@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:night_reader/core/app_update/app_version.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -25,8 +26,9 @@ abstract interface class ScrollBoostPlatform {
 /// 手機在放手約 0.3 秒後降低處理器頻率，畫面還在滑，同樣的工作要花兩倍時間。
 /// 系統收不收、收了是變快還是變慢各機型不同（照實回報耗時的做法在一台手機上
 /// 反而降速，ADR 0037），所以先自己比：捲動輪流有要求和沒要求，滑行中的每一幀
-/// 確實變快才留著，否則不再要求。結果記在這台手機，系統更新後重新比。
-final class ScrollBoost {
+/// 確實變快才留著，否則不再要求。結果記在這台手機；比的當時可能剛好過熱或
+/// 開著省電，所以系統或夜讀更新後重新比。
+class ScrollBoost {
   ScrollBoost({
     required this._platform,
     required this._preferences,
@@ -34,10 +36,13 @@ final class ScrollBoost {
     Duration Function()? now,
   }) : _now = now ?? _stopwatch();
 
-  static final ScrollBoost instance = ScrollBoost(
+  /// 測試換成假的。
+  static ScrollBoost instance = ScrollBoost(
     platform: !kIsWeb && Platform.isAndroid ? _ChannelPlatform() : null,
     preferences: SharedPreferences.getInstance,
-    system: Platform.operatingSystemVersion,
+    system: () async =>
+        '${(await AppVersion.current()).buildNumber} '
+        '${Platform.operatingSystemVersion}',
   );
 
   /// 停下多久就放掉。連續甩動之間的空檔比這短，不必每一下重新要求。
@@ -55,7 +60,9 @@ final class ScrollBoost {
 
   final ScrollBoostPlatform? _platform;
   final Future<SharedPreferences> Function() _preferences;
-  final String _system;
+
+  /// 現在的夜讀與系統版本。
+  final Future<String> Function() _system;
   final Duration Function() _now;
 
   /// true 每次捲動都要求，false 不再要求，null 還在比。
@@ -162,14 +169,15 @@ final class ScrollBoost {
       return;
     }
     final saved = (await _preferences()).getString(PreferKey.scrollBoost);
-    if (saved == '1 $_system') _verdict = true;
-    if (saved == '0 $_system') _verdict = false;
+    final system = await _system();
+    if (saved == '1 $system') _verdict = true;
+    if (saved == '0 $system') _verdict = false;
     _ready = true;
   }
 
   Future<void> _save(bool better) async => (await _preferences()).setString(
     PreferKey.scrollBoost,
-    '${better ? 1 : 0} $_system',
+    '${better ? 1 : 0} ${await _system()}',
   );
 
   static Duration Function() _stopwatch() {
