@@ -51,18 +51,19 @@ void main() {
         final marks = [
           for (final mark in skeleton.marks) mark.shift(fromSkeleton),
         ];
-        final content = contentLayoutOf(tester, find.byType(ActionTile)).marks;
-        for (final mark in marks) {
-          expect(
-            content.any(
-              (rect) =>
-                  (rect.topLeft - mark.topLeft).distance < 0.5 &&
-                  (rect.bottomRight - mark.bottomRight).distance < 0.5,
-            ),
-            isTrue,
-            reason: '$mark 對不到內容 $content',
-          );
-        }
+        final content = contentLayoutOf(
+          tester,
+          find.byType(ActionTile),
+          cards: [tile],
+        ).marks;
+        expect(
+          skeletonMismatches(
+            SkeletonLayout(marks: marks, cards: const []),
+            SkeletonLayout(marks: content, cards: const []),
+            visible: tile,
+          ),
+          isEmpty,
+        );
         expect(marks, hasLength(2));
       });
     }

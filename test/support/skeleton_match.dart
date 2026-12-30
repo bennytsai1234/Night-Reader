@@ -47,8 +47,14 @@ SkeletonLayout skeletonLayoutOf(WidgetTester tester, Finder skeleton) {
 /// 高度在這以內的色塊是一條線（例如書卡 2 高的進度線）。
 const double _thinLine = 4;
 
-/// [content] 底下排好的畫面量出來的形狀。
-SkeletonLayout contentLayoutOf(WidgetTester tester, Finder content) {
+/// [content] 底下排好的畫面量出來的形狀。骨架畫成一塊底、裡面另畫圖示與字的
+/// 按鈕（動作鈕、目錄的圓鈕）在 [cards] 給它的範圍，這裡也往裡面量，不當成
+/// 一整塊。
+SkeletonLayout contentLayoutOf(
+  WidgetTester tester,
+  Finder content, {
+  List<Rect> cards = const [],
+}) {
   final root = tester.renderObject(content);
   final width = root is RenderBox
       ? root.size.width
@@ -97,6 +103,10 @@ SkeletonLayout contentLayoutOf(WidgetTester tester, Finder content) {
         marks.add(rect);
         return;
       }
+      if (cards.any((card) => _near(card, rect))) {
+        object.visitChildren(collect);
+        return;
+      }
       switch (object) {
         case RenderParagraph():
           for (final line in _lines(object)) {
@@ -142,7 +152,7 @@ SkeletonLayout contentLayoutOf(WidgetTester tester, Finder content) {
   }
 
   root.visitChildren(collect);
-  final cards = [
+  final contentCards = [
     for (final element
         in find
             .descendant(of: content, matching: find.byType(GroupedSection))
@@ -158,7 +168,7 @@ SkeletonLayout contentLayoutOf(WidgetTester tester, Finder content) {
         tester.getRect(find.byWidget(clip.widget)),
     ..._slicedCards(tester, content),
   ];
-  return SkeletonLayout(marks: marks, cards: cards);
+  return SkeletonLayout(marks: marks, cards: contentCards);
 }
 
 /// 一列一項的組（[GroupedSection.sliced]）沒有整張卡片的元件：從第一段到
