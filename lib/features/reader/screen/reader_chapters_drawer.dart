@@ -707,16 +707,11 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
               constraints: BoxConstraints(minHeight: _tabsHeight(context)),
               child: Align(
                 alignment: Alignment.centerRight,
-                // 每次打開換一份：圖示鈕自己會把顏色漸變過去，收著時換了配色
-                // 的話，露出來的前幾格還是舊色。
-                child: KeyedSubtree(
-                  key: ValueKey(('actions', _opening)),
-                  child: switch (_tab.value) {
-                    _DrawerTab.chapters => _buildChapterActions(theme),
-                    _DrawerTab.bookmarks ||
-                    _DrawerTab.highlights => _buildMarksActions(theme),
-                  },
-                ),
+                child: switch (_tab.value) {
+                  _DrawerTab.chapters => _buildChapterActions(theme),
+                  _DrawerTab.bookmarks ||
+                  _DrawerTab.highlights => _buildMarksActions(theme),
+                },
               ),
             ),
           ),
@@ -1094,7 +1089,6 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
       );
     }
     return ChapterScrollbar(
-      opening: _opening,
       itemCount: _rows.length,
       position: _scrollPosition,
       onJumpTo: _jumpToChapterRow,

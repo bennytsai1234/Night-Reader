@@ -155,6 +155,57 @@ void main() {
     await tearDownApp(tester);
   });
 
+  testWidgets('改不影響目前畫面的一項，只重建那一列', (tester) async {
+    setUpPhone(tester);
+    await tester.runAsync(() async {
+      await setUpApp();
+      await seedLibrary(withContent: false);
+    });
+    await pumpApp(tester);
+    final home = tester.element(find.byType(BookshelfPage));
+    home.read<SettingsProvider>().setThemeMode(ThemeMode.light);
+    await settle(tester);
+    unawaited(
+      Navigator.of(home).push(
+        MaterialPageRoute<void>(builder: (_) => const AppearanceSettingsPage()),
+      ),
+    );
+    await settle(tester);
+    final theme = home.read<ThemeSettingsProvider>();
+    for (final (name, change, rows) in [
+      (
+        '深色用的風格',
+        () => theme.setStyle(
+          Brightness.dark,
+          AppStyle.values.firstWhere((s) => s != theme.darkStyle),
+        ),
+        0,
+      ),
+      ('深色用純黑', () => theme.setPureBlack(!theme.pureBlack), 1),
+      (
+        '換頁動畫',
+        () => theme.setPageTransition(
+          AppPageTransition.values.firstWhere((t) => t != theme.pageTransition),
+        ),
+        1,
+      ),
+    ]) {
+      final built = <String>{};
+      debugOnRebuildDirtyWidget = (element, _) {
+        if (element.widget case GroupedRow(:final title)) built.add(title);
+      };
+      try {
+        change();
+        await tester.pump(const Duration(milliseconds: 8));
+      } finally {
+        debugOnRebuildDirtyWidget = null;
+      }
+      expect(built.length, lessThanOrEqualTo(rows), reason: '$name：$built');
+      await settle(tester);
+    }
+    await tearDownApp(tester);
+  });
+
   testWidgets('從選單換強調色：第一格只換骨幹，選單、卡片、被蓋住的頁面都還沒輪到', (tester) async {
     setUpPhone(tester);
     await tester.runAsync(() async {

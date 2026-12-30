@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:night_reader/core/fonts/app_font.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/features/settings/settings_provider.dart';
 import 'package:night_reader/features/settings/theme_settings_provider.dart';
@@ -20,6 +21,7 @@ import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/theme/theme_reveal_scope.dart';
+import 'package:night_reader/shared/theme/theme_when_shown.dart';
 import 'package:provider/provider.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
@@ -30,15 +32,16 @@ import 'package:night_reader/core/chinese/ui_language.dart';
 /// 載入骨架的深淺、呼吸與換場不給選，固定用 `SkeletonLook`、
 /// `SkeletonReveal` 的預設。
 ///
-/// 換配色時卡片分幾格才換（`ThemeWhenShown.batch`），點下去就換配色的那幾列
-/// 自己聽選了什麼：剛點、剛拖的那一個當格就是新的值，晚幾格的只有顏色。
+/// 每一列自己聽選了什麼，改一項只重建那一列。換配色時卡片分幾格才換
+/// （`ThemeWhenShown.batch`），剛點、剛拖的那一個當格就是新的值，晚幾格的只有
+/// 顏色。
 class AppearanceSettingsPage extends StatelessWidget {
   const AppearanceSettingsPage({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final themeSettings = context.watch<ThemeSettingsProvider>();
-    final appSettings = context.watch<SettingsProvider>();
+    final themeSettings = context.read<ThemeSettingsProvider>();
+    final appSettings = context.read<SettingsProvider>();
     return Scaffold(
       extendBodyBehindAppBar: true,
       appBar: const GlassNavHeader(title: '外觀與主題'),
@@ -76,10 +79,13 @@ class AppearanceSettingsPage extends StatelessWidget {
                   ),
                 ),
               ),
-              Builder(
-                builder: (rowContext) => GroupedRow(
+              Selector<ThemeSettingsProvider, _Shown<AppAccent>>(
+                selector: (context, settings) =>
+                    _shown(context, settings.accent),
+                shouldRebuild: _turnedTo,
+                builder: (rowContext, accent, _) => GroupedRow(
                   title: '強調色',
-                  value: themeSettings.accent.label,
+                  value: accent.value.label,
                   trailing: SizedBox.square(
                     dimension: 18,
                     child: DecoratedBox(
@@ -133,11 +139,12 @@ class AppearanceSettingsPage extends StatelessWidget {
           ),
           GroupedSection(
             children: [
-              Builder(
-                builder: (rowContext) {
-                  final selected = appSettings.locale == null
+              Selector<SettingsProvider, Locale?>(
+                selector: (_, settings) => settings.locale,
+                builder: (rowContext, locale, _) {
+                  final selected = locale == null
                       ? 'system'
-                      : appSettings.locale?.countryCode == 'CN'
+                      : locale.countryCode == 'CN'
                       ? 'zh_CN'
                       : 'zh_TW';
                   const labels = {
@@ -163,39 +170,44 @@ class AppearanceSettingsPage extends StatelessWidget {
           ),
           GroupedSection(
             children: [
-              Builder(
-                builder: (rowContext) => GroupedRow(
+              Selector<ThemeSettingsProvider, AppPageTransition>(
+                selector: (_, settings) => settings.pageTransition,
+                builder: (rowContext, transition, _) => GroupedRow(
                   title: '換頁動畫',
-                  value: themeSettings.pageTransition.label,
+                  value: transition.label,
                   showChevron: false,
                   onTap: () => _pickOption(
                     rowContext,
                     AppPageTransition.values,
                     label: (transition) => transition.label,
-                    selected: themeSettings.pageTransition,
+                    selected: transition,
                     onPicked: themeSettings.setPageTransition,
                   ),
                 ),
               ),
-              Builder(
-                builder: (rowContext) => GroupedRow(
+              Selector<ThemeSettingsProvider, TabBarLook>(
+                selector: (_, settings) => settings.tabBarLook,
+                builder: (rowContext, look, _) => GroupedRow(
                   title: '分頁列',
-                  value: themeSettings.tabBarLook.label,
+                  value: look.label,
                   showChevron: false,
                   onTap: () => _pickOption(
                     rowContext,
                     TabBarLook.values,
                     label: (look) => look.label,
-                    selected: themeSettings.tabBarLook,
+                    selected: look,
                     onPicked: themeSettings.setTabBarLook,
                   ),
                 ),
               ),
-              AppFontPickerRow(
-                title: 'App 字型',
-                inUse: themeSettings.fontInUse,
-                value: themeSettings.uiFont,
-                onChanged: themeSettings.setUiFont,
+              Selector<ThemeSettingsProvider, AppFont>(
+                selector: (_, settings) => settings.uiFont,
+                builder: (_, font, _) => AppFontPickerRow(
+                  title: 'App 字型',
+                  inUse: themeSettings.fontInUse,
+                  value: font,
+                  onChanged: themeSettings.setUiFont,
+                ),
               ),
             ],
           ),
@@ -225,6 +237,16 @@ void _setStyle(
   );
 }
 
+/// 只拿來上色、或不是剛點的那一個控件的值：跟著所在卡片輪到的那一格才換，不擠在
+/// 點下去的那一格。
+typedef _Shown<T> = ({T value, bool waiting});
+
+_Shown<T> _shown<T>(BuildContext context, T value) =>
+    (value: value, waiting: ThemeWhenShown.waitingOf(context));
+
+bool _turnedTo<T>(_Shown<T> before, _Shown<T> now) =>
+    !now.waiting && before.value != now.value;
+
 GroupedContent _styleGrid(
   BuildContext context,
   ThemeSettingsProvider themeSettings,
@@ -236,13 +258,14 @@ GroupedContent _styleGrid(
     AppSpacing.lg,
     AppSpacing.md,
   ),
-  child: Selector<ThemeSettingsProvider, AppStyle>(
-    selector: (_, settings) => settings.styleFor(brightness),
-    builder: (_, selected, _) => _StyleGrid(
+  child: Selector<ThemeSettingsProvider, _Shown<(AppAccent, bool)>>(
+    selector: (context, settings) =>
+        _shown(context, (settings.accent, settings.pureBlack)),
+    shouldRebuild: _turnedTo,
+    builder: (_, look, _) => _StyleGrid(
       brightness: brightness,
-      selected: selected,
-      accent: themeSettings.accent,
-      pureBlack: themeSettings.pureBlack,
+      accent: look.value.$1,
+      pureBlack: look.value.$2,
       onSelected: (style) =>
           _setStyle(context, themeSettings, brightness, style),
     ),
@@ -332,14 +355,12 @@ Future<void> _pickAccent(
 class _StyleGrid extends StatelessWidget implements GroupedSkeletonItem {
   const _StyleGrid({
     required this.brightness,
-    required this.selected,
     required this.accent,
     required this.pureBlack,
     required this.onSelected,
   });
 
   final Brightness brightness;
-  final AppStyle selected;
 
   /// 摺角的主色照目前的強調色畫，選下去看到的就是那個樣子。
   final AppAccent accent;
@@ -378,6 +399,7 @@ class _StyleGrid extends StatelessWidget implements GroupedSkeletonItem {
     final columns = _columnsFor(context, width);
     final cardWidth = _cardWidth(width, columns);
     final pageHeight = cardWidth / _StyleCard.aspectRatio;
+    final selected = context.read<ThemeSettingsProvider>().styleFor(brightness);
     final marks = <SkeletonShape>[];
     var top = 0.0;
     var runHeight = 0.0;
@@ -442,15 +464,20 @@ class _StyleGrid extends StatelessWidget implements GroupedSkeletonItem {
                   inflate: slop,
                   child: SizedBox(
                     width: width,
-                    child: _StyleCard(
-                      style: style,
-                      palette: style.paletteFor(
-                        brightness,
-                        accent,
-                        pureBlack: pureBlack,
+                    // 換風格只重建原本選的與剛選的兩張。
+                    child: Selector<ThemeSettingsProvider, bool>(
+                      selector: (_, settings) =>
+                          settings.styleFor(brightness) == style,
+                      builder: (_, selected, _) => _StyleCard(
+                        style: style,
+                        palette: style.paletteFor(
+                          brightness,
+                          accent,
+                          pureBlack: pureBlack,
+                        ),
+                        selected: selected,
+                        onTap: () => onSelected(style),
                       ),
-                      selected: style == selected,
-                      onTap: () => onSelected(style),
                     ),
                   ),
                 ),

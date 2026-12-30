@@ -17,7 +17,7 @@ import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart'
 import 'package:night_reader/shared/widgets/skeleton/skeleton_switcher.dart';
 
 import '../models/search_scope.dart';
-import 'close_sheet_then.dart';
+import 'closing_sheet.dart';
 
 import 'package:night_reader/shared/widgets/lists/kept_rows.dart';
 import 'package:night_reader/shared/widgets/lists/paced_rows.dart';
