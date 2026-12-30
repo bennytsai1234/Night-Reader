@@ -62,27 +62,45 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  for (final (name, features) in const [
-    ('系統關閉動畫', FakeAccessibilityFeatures(disableAnimations: true)),
-    ('讀屏操作', FakeAccessibilityFeatures(accessibleNavigation: true)),
-  ]) {
-    testWidgets('$name時一次建完，不讓空位一格一格補滿', (tester) async {
-      tester.platformDispatcher.accessibilityFeaturesTestValue = features;
-      addTearDown(
-        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
-      );
-      final batch = RowBatch(first: 2, perFrame: 3)..begin();
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Column(
-            children: [
-              for (var i = 0; i < 8; i++)
-                LaterRow(batch: batch, height: 20, child: Text('列$i')),
-            ],
-          ),
+  testWidgets('系統關閉動畫時一次建完，不讓空位一格一格補滿', (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final batch = RowBatch(first: 2, perFrame: 3)..begin();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Column(
+          children: [
+            for (var i = 0; i < 8; i++)
+              LaterRow(batch: batch, height: 20, child: Text('列$i')),
+          ],
         ),
-      );
-      expect(find.byType(Text), findsNWidgets(8));
-    });
-  }
+      ),
+    );
+    expect(find.byType(Text), findsNWidgets(8));
+  });
+
+  testWidgets('手機開著無障礙服務時照樣分幾格建，建完每一列讀屏都拿得到', (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(accessibleNavigation: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final semantics = tester.ensureSemantics();
+    final batch = RowBatch(first: 2, perFrame: 3)..begin();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Column(
+          children: [
+            for (var i = 0; i < 8; i++)
+              LaterRow(batch: batch, height: 20, child: Text('列$i')),
+          ],
+        ),
+      ),
+    );
+    expect(find.byType(Text), findsNWidgets(2));
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 8; i++) {
+      expect(find.semantics.byLabel('列$i'), findsOne, reason: '列$i');
+    }
+    semantics.dispose();
+  });
 }
