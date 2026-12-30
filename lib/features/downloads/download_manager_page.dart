@@ -193,6 +193,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                 look: const DragReorderLook.slices(
                   separatorIndent: AppGrouped.rowPadding,
                 ),
+                slidesChanges: true,
                 child: GroupedListView(
                   children: [
                     _buildQueueSummary(),

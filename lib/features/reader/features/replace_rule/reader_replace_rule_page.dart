@@ -588,6 +588,8 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
                     look: DragReorderLook.slices(
                       separatorIndent: separatorIndent,
                     ),
+                    // 搜尋時整份換掉，不滑。
+                    slidesChanges: _searchQuery.isEmpty,
                     child: GroupedListView(
                       controller: controller,
                       ready: !_loading,
