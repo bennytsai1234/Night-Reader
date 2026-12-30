@@ -8,6 +8,7 @@ import '../../theme/app_tokens.dart';
 import '../skeleton/grouped_list_skeleton.dart';
 import 'grouped_row.dart';
 import 'grouped_section.dart';
+import 'later_row.dart';
 
 /// 一段列正在拉開或收起。
 class _Motion {
@@ -252,7 +253,7 @@ class ExpandableRows<K> {
   void dispose() => _motion.dispose();
 }
 
-class _ExpandingRows extends StatelessWidget
+class _ExpandingRows extends StatefulWidget
     implements GroupedTailRow, GroupedSkeletonItem {
   const _ExpandingRows({
     super.key,
@@ -282,25 +283,51 @@ class _ExpandingRows extends StatelessWidget
   );
 
   @override
-  Widget build(BuildContext context) => _TailHeight(
-    tail: tail,
-    child: SizeTransition(
-      sizeFactor: size ?? kAlwaysCompleteAnimation,
-      alignment: AlignmentDirectional.topStart,
-      child: RepaintBoundary(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final row in children) ...[
-              InsetSeparator(indent: separatorIndent),
-              row,
+  State<_ExpandingRows> createState() => _ExpandingRowsState();
+}
+
+class _ExpandingRowsState extends State<_ExpandingRows> {
+  /// 拉開的第一格高度是 0，看不到任何一列：先建一半，其餘的下一格補完，那一格
+  /// 才開始露出來。自己排隊晚點建的列（[LaterRow]）第一格就全部掛上，它們照露出
+  /// 多少決定建到哪一列，少掛一半會算錯而露出空白。
+  late bool _all =
+      widget.size?.value != 0 || widget.children.any((row) => row is LaterRow);
+
+  @override
+  void initState() {
+    super.initState();
+    if (_all) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() => _all = true);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final children = widget.children;
+    return _TailHeight(
+      tail: widget.tail,
+      child: SizeTransition(
+        sizeFactor: widget.size ?? kAlwaysCompleteAnimation,
+        alignment: AlignmentDirectional.topStart,
+        child: RepaintBoundary(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final row
+                  in _all
+                      ? children
+                      : children.take((children.length / 2).ceil())) ...[
+                InsetSeparator(indent: widget.separatorIndent),
+                row,
+              ],
             ],
-          ],
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 /// 每次排完把高度記進 [GroupedTail]。

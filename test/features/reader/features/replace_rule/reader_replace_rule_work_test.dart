@@ -9,6 +9,7 @@ import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/core/sync/replace_rule_sync.dart';
 import 'package:night_reader/features/reader/features/replace_rule/reader_replace_rule_page.dart';
+import 'package:night_reader/features/replace_rule/widgets/replace_rule_import_sheet.dart';
 import 'package:night_reader/features/reader/features/replace_rule/reader_replace_rule_select_bar.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
@@ -169,6 +170,26 @@ void main() {
     expect(buttons, findsNWidgets(3));
   });
 
+  testWidgets('進多選的第一格：正要淡出的開關是原本那一個，不重建一份', (tester) async {
+    await openPage(tester);
+    await tester.longPress(rule(2));
+    await tester.pumpAndSettle();
+    Set<Element> switches() => find
+        .descendant(
+          of: find.byType(ReaderReplaceRulePage),
+          matching: find.byType(GroupedSwitch),
+        )
+        .evaluate()
+        .toSet();
+    final before = switches();
+    expect(before, isNotEmpty);
+    await tester.tap(find.text('選取'));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+      expect(switches().difference(before), isEmpty, reason: '第 $i 格');
+    }
+  });
+
   testWidgets('搜尋、置頂時一幀最多建一列，建好前留著原本的清單', (tester) async {
     await openPage(tester);
     final search = await rowsPerFrame(
@@ -287,6 +308,25 @@ void main() {
     }
   }
 
+  testWidgets('捲到深處按著一條時換了結果：那一條還在，長按照樣開選單', (tester) async {
+    await openPage(tester, count: 300);
+    position(tester).jumpTo(12000);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '規則');
+    await settleIo(tester);
+    position(tester).jumpTo(12000);
+    await tester.pumpAndSettle();
+    final pressed = find.textContaining(RegExp(r'^規則\d+號')).hitTestable().at(2);
+    final finger = await tester.startGesture(tester.getCenter(pressed));
+    await tester.enterText(find.byType(TextField), '規');
+    for (var i = 0; i < 80; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    await finger.up();
+    await tester.pumpAndSettle();
+    expect(find.text('置頂'), findsOneWidget);
+  });
+
   for (final pushed in [false, true]) {
     testWidgets('捲到深處換搜尋字${pushed ? '（推入的頁面）' : ''}：只建附近的列', (tester) async {
       await openPage(tester, count: 300);
@@ -346,6 +386,25 @@ void main() {
       );
     }
     expect(rule(2), findsNothing);
+  });
+
+  testWidgets('開著時從外面的連結匯入規則，清單馬上看得到', (tester) async {
+    await openPage(tester, count: 1);
+    final done = importReplaceRulesWithPreview(
+      tester.element(find.byType(ReaderReplaceRulePage)),
+      '[{"id":1700000000006,"name":"外面來的","pattern":"乙","isEnabled":true}]',
+      dao: dao,
+    );
+    await settleIo(tester);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('匯入 1 個'));
+    for (var i = 0; i < 2; i++) {
+      await settleIo(tester);
+      await tester.pumpAndSettle();
+    }
+    await done;
+
+    expect(find.text('外面來的'), findsOneWidget);
   });
 
   testWidgets('搜尋中刪掉唯一一條，之後同步進來不符合的：說找不到，不說還沒有', (tester) async {

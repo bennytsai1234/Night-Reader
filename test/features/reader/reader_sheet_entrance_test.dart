@@ -30,10 +30,12 @@ import '../../support/navigation_budget.dart';
 import '../../support/skeleton_match.dart';
 import '../../support/screenshot.dart';
 import '../../support/sheet_edges.dart';
+import '../../support/sheet_without_motion.dart';
 
 /// 閱讀器內容重的三個面板（外觀與排版、朗讀、替換規則）滑入時先只畫骨架，滑到位
-/// 才在骨架底下逐列建立內容（ADR 0029）。骨架照真的內容的高度畫：從滑入
-/// 第一幀到換成內容，面板的高度一格都不變。
+/// 才在骨架底下逐列建立內容（ADR 0029）。骨架照真的內容的高度畫：從露出來的
+/// 第一幀到換成內容，面板的高度一格都不變。點下去的那一幀面板整個在畫面外，
+/// 只建頁首。
 ///
 /// 畫面比手機高（393×1200），三個面板都放得下、不會頂到最大高度，高度
 /// 不對時面板真的會長高或縮短。
@@ -91,9 +93,9 @@ void main() {
     await waitForText(tester);
   }
 
-  /// 打開 [label] 面板：第一幀只有骨架、沒有最重的元件；之後每一幀的面板
-  /// 高度都和第一幀一樣，直到骨架換完再多半秒；換完後內容沒有頂到面板的
-  /// 最大高度（不必捲動）。
+  /// 打開 [label] 面板：點下去那一幀整個在畫面外、還沒有骨架；露出來的第一幀
+  /// 就有骨架、沒有最重的元件；之後每一幀的面板高度都和這一幀一樣，直到骨架
+  /// 換完再多半秒；換完後內容沒有頂到面板的最大高度（不必捲動）。
   Future<void> expectSteadyEntrance(WidgetTester tester, String label) async {
     // 各面板裡最重的元件：步進列、定時的分段控制、即時測試的輸入框。
     final heavy = switch (label) {
@@ -105,8 +107,17 @@ void main() {
       label == '替換規則' ? find.byTooltip(label) : find.text(label),
     );
     await tester.pump();
-    expect(heavy, findsNothing, reason: '$label 滑入第一幀就建了內容');
-    expect(skeleton, findsOneWidget, reason: '$label 滑入第一幀沒有骨架');
+    final bottom =
+        tester.view.physicalSize.height / tester.view.devicePixelRatio;
+    expect(
+      tester.getRect(sheet).top,
+      moreOrLessEquals(bottom),
+      reason: '$label 點下去那一幀就露出來了',
+    );
+    expect(skeleton, findsNothing, reason: '$label 看不到的那一幀就量了骨架');
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(heavy, findsNothing, reason: '$label 露出來的第一幀就建了內容');
+    expect(skeleton, findsOneWidget, reason: '$label 露出來的第一幀沒有骨架');
     final first = tester.getSize(sheet);
 
     var frames = 0;
@@ -255,6 +266,63 @@ void main() {
       await finish(tester);
     });
   }
+
+  // 看不到的那一格只建頁首；手機忙、格與格隔得久時，下一格一次就滑上來一大截，
+  // 露出來的當下整個面板都要已經有骨架或內容，不露空白。
+  testWidgets('格距拉長時，三種面板露出來的每一格都有骨架或內容', (tester) async {
+    await openReaderOn(tester);
+    for (final label in ['排版', '朗讀', '替換規則']) {
+      for (final gap in const [8, 16, 33, 50]) {
+        await tester.tap(
+          label == '替換規則' ? find.byTooltip(label) : find.text(label),
+        );
+        await tester.pump();
+        expect(
+          tester.getRect(sheet).top,
+          moreOrLessEquals(screen.height),
+          reason: '$label 點下去那一格就露出來了',
+        );
+        final heights = <double>{};
+        for (var elapsed = 0; elapsed < 600; elapsed += gap) {
+          await tester.pump(Duration(milliseconds: gap));
+          final body = find.descendant(
+            of: sheet,
+            matching: find.byType(GroupedSheetContent),
+          );
+          expect(
+            body,
+            findsOneWidget,
+            reason: '$label 每格 $gap 毫秒，${elapsed + gap} 毫秒時露出空白',
+          );
+          // 骨架或內容一路鋪到面板底，底下沒有空著的一段。
+          expect(
+            tester.getRect(body).bottom,
+            moreOrLessEquals(tester.getRect(sheet).bottom, epsilon: 0.5),
+          );
+          heights.add(tester.getSize(sheet).height);
+        }
+        expect(heights, hasLength(1), reason: '$label 每格 $gap 毫秒時高度變了');
+        await settle(tester, const Duration(milliseconds: 400));
+        await closePanel(tester);
+      }
+    }
+    await finish(tester);
+  });
+
+  testWidgets('系統開「移除動畫」時，三種面板露出來的第一格只畫骨架', (tester) async {
+    await openReaderOn(tester);
+    removeAnimations(tester);
+    for (final label in ['排版', '朗讀', '替換規則']) {
+      for (final gap in const [16, 50, 300]) {
+        await tester.tap(
+          label == '替換規則' ? find.byTooltip(label) : find.text(label),
+        );
+        await expectSkeletonWithoutMotion(tester, label, gap: gap);
+        await closePanel(tester);
+      }
+    }
+    await finish(tester);
+  });
 
   // 放大字級時標題會換行（2 倍時「本書套用替換規則」排成兩行），步進列與
   // 組標題也跟著變高；骨架照字與可用寬度真的排。

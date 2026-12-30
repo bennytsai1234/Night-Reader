@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
+import 'package:night_reader/core/sync/replace_rule_sync.dart';
 import 'package:night_reader/features/replace_rule/replace_rule_exchange.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
@@ -11,8 +12,8 @@ import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 /// 匯入替換規則都走這一段：解析 [json]、開匯入預覽、匯入勾的、從底部提示
-/// 結果（同書源的 `importSourcesWithPreview`）。解析或寫入出錯照樣丟出，由
-/// 呼叫的地方提示。
+/// 結果（同書源的 `importSourcesWithPreview`），寫完通知開著的規則頁重讀。
+/// 解析或寫入出錯照樣丟出，由呼叫的地方提示。
 Future<void> importReplaceRulesWithPreview(
   BuildContext context,
   String json, {
@@ -28,6 +29,7 @@ Future<void> importReplaceRulesWithPreview(
   final chosen = await showReplaceRuleImportSheet(context, preview);
   if (chosen == null || chosen.isEmpty) return;
   final count = await importReplaceRules(chosen, dao);
+  ReplaceRuleSync.applied.value++;
   notices.show('已匯入 $count 個替換規則');
 }
 

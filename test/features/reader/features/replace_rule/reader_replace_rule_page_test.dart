@@ -407,6 +407,23 @@ void main() {
     expect(find.byType(ReaderReplaceRuleSelectBar), findsNothing);
   });
 
+  testWidgets('系統關閉動畫時進出多選：直接換好，不出錯', (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await addRules(tester);
+    await openPage(tester);
+    await settleIo(tester);
+    await tester.longPress(find.text('去廣告'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('選取'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ReaderReplaceRuleSelectBar), findsOneWidget);
+    await tester.tap(find.text('完成'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ReaderReplaceRuleSelectBar), findsNothing);
+  });
+
   testWidgets('多選後一起停用選中的規則', (tester) async {
     await addRules(tester);
     await openPage(tester);

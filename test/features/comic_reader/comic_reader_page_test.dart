@@ -37,6 +37,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/reader_menu.dart';
 import '../../support/real_work.dart';
+import '../../support/sheet_without_motion.dart';
 import 'comic_test_pages.dart';
 import '../../support/volume_keys.dart';
 
@@ -849,6 +850,22 @@ void main() {
     await tester.tapAt(const Offset(200, 20));
     await settle(tester);
     expect(readerMenuAt(1), isTrue, reason: '面板關掉後選單回來');
+  });
+
+  testWidgets('系統開「移除動畫」時，漫畫偏好露出來的第一格只畫骨架', (tester) async {
+    removeAnimations(tester);
+    await open(tester);
+    for (final gap in const [16, 50, 300]) {
+      await tester.tapAt(const Offset(200, 400));
+      await settle(tester);
+      await tester.tap(find.text('漫畫偏好').hitTestable());
+      await expectSkeletonWithoutMotion(tester, '漫畫偏好', gap: gap);
+      // 關掉面板，再收起選單，下一輪從頭打開。
+      await tester.tapAt(const Offset(200, 20));
+      await settle(tester);
+      await tester.tapAt(const Offset(200, 400));
+      await settle(tester);
+    }
   });
 
   testWidgets('漫畫偏好的九格和閱讀偏好是同一個值', (tester) async {

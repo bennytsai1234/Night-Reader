@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
@@ -31,6 +32,7 @@ class PacedRows extends StatefulWidget {
     required this.builder,
     this.first = 4,
     this.perFrame = 3,
+    this.tabEdge,
   });
 
   /// 掛上的這一格，內容是不是還看不到；不是的話整份一次建完。
@@ -40,6 +42,10 @@ class PacedRows extends StatefulWidget {
   /// 它露出來之前。
   final int first;
   final int perFrame;
+
+  /// 內容在左右滑的分頁裡時給：頁面露出這麼寬就看得到列，還沒建的在那一格一次
+  /// 建完。
+  final double? tabEdge;
 
   final Widget Function(BuildContext context, RowPace pace) builder;
 
@@ -53,6 +59,10 @@ class _PacedRowsState extends State<PacedRows> {
   /// 正在滑入的底部面板，與推動它的動畫。
   Element? _sheet;
   Animation<double>? _slide;
+
+  /// 正在左右滑的分頁（[PacedRows.tabEdge]），與這一頁是其中的第幾頁。
+  ScrollPosition? _tabs;
+  int _tab = 0;
 
   /// 這一格捲了多遠：捲動已經算好、列還沒重排，位置停在上一格。
   double _scrolled = 0;
@@ -74,6 +84,8 @@ class _PacedRowsState extends State<PacedRows> {
     _slide?.removeListener(_showExposed);
     _slide = null;
     _sheet = null;
+    _tabs?.removeListener(_showTab);
+    _tabs = null;
   }
 
   @override
@@ -95,6 +107,34 @@ class _PacedRowsState extends State<PacedRows> {
     );
   }
 
+  /// 這一頁露出的寬度過了 [PacedRows.tabEdge]。照這一頁離目前捲到的位置多遠算：
+  /// 一格隔得久時，頁面一出現就快到、或已經到定位。
+  bool get _tabShown {
+    final tabs = _tabs;
+    if (tabs == null || !tabs.hasPixels || !tabs.hasViewportDimension) {
+      return false;
+    }
+    final width = tabs.viewportDimension;
+    return width - (tabs.pixels - _tab * width).abs() > widget.tabEdge!;
+  }
+
+  int _tabIndex() {
+    var index = 0;
+    context.visitAncestorElements((element) {
+      final place = element is RenderObjectElement
+          ? element.renderObject.parentData
+          : null;
+      if (place is! SliverMultiBoxAdaptorParentData) return true;
+      index = place.index!;
+      return false;
+    });
+    return index;
+  }
+
+  void _showTab() {
+    if (_tabShown) _pace!._batch!.showExposed(top: (_) => 0, shown: 1);
+  }
+
   /// 正在滑入的底部面板；不在裡面、或已經到定位時沒有。
   void _watchSheet() => context.visitAncestorElements((element) {
     final widget = element.widget;
@@ -114,6 +154,16 @@ class _PacedRowsState extends State<PacedRows> {
     if (MediaQuery.disableAnimationsOf(context) || !widget.unseen(context)) {
       _pace = RowPace._(null);
       return;
+    }
+    if (widget.tabEdge != null) {
+      _tabs = Scrollable.maybeOf(context, axis: Axis.horizontal)?.position;
+      if (_tabs != null) _tab = _tabIndex();
+      if (_tabShown) {
+        _tabs = null;
+        _pace = RowPace._(null);
+        return;
+      }
+      _tabs?.addListener(_showTab);
     }
     _watchSheet();
     final batch = RowBatch(

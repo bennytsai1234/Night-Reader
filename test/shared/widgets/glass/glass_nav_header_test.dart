@@ -146,6 +146,95 @@ void main() {
     expect(contentTop - button.bottom, AppGlass.headerGap);
   });
 
+  testWidgets('頁首換按鈕時，正要淡出的是原本那顆，不重建一顆', (tester) async {
+    GlassNavHeader header(String label) => GlassNavHeader(
+      title: '書源管理',
+      morph: true,
+      automaticallyImplyLeading: false,
+      leading: GlassTextButton(label: label, onPressed: () {}),
+    );
+    Element button(String label) =>
+        tester.element(find.widgetWithText(GlassTextButton, label));
+    await tester.pumpWidget(page(header('全選')));
+    await tester.pumpAndSettle();
+    final old = button('全選');
+    await tester.pumpWidget(page(header('取消全選')));
+    expect(button('全選'), same(old));
+    await tester.pumpAndSettle();
+    expect(find.text('全選'), findsNothing);
+  });
+
+  testWidgets('頁首的按鈕淡換到一半又連著換回來，每一格都正常，最後只剩要的那顆', (tester) async {
+    GlassNavHeader header(String label) => GlassNavHeader(
+      title: '書源管理',
+      morph: true,
+      automaticallyImplyLeading: false,
+      leading: GlassTextButton(label: label, onPressed: () {}),
+    );
+    await tester.pumpWidget(page(header('全選')));
+    await tester.pumpAndSettle();
+    for (final label in ['取消全選', '全選', '取消全選', '全選']) {
+      await tester.pumpWidget(page(header(label)));
+      expect(tester.takeException(), isNull);
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(tester.takeException(), isNull);
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('全選'), findsOneWidget);
+    expect(find.text('取消全選'), findsNothing);
+  });
+
+  testWidgets('手指按著頁首的按鈕時換成別顆：放開不會按到換掉的那顆，再按是新的', (tester) async {
+    final pressed = <String>[];
+    GlassNavHeader header(String label) => GlassNavHeader(
+      title: '書源管理',
+      morph: true,
+      automaticallyImplyLeading: false,
+      leading: GlassTextButton(
+        label: label,
+        onPressed: () => pressed.add(label),
+      ),
+    );
+    await tester.pumpWidget(page(header('全選')));
+    await tester.pumpAndSettle();
+    final at = tester.getCenter(find.text('全選'));
+    final finger = await tester.startGesture(at);
+    await tester.pump(const Duration(milliseconds: 150));
+    await tester.pumpWidget(page(header('取消全選')));
+    await tester.pump(const Duration(milliseconds: 40));
+    await finger.up();
+    await tester.pump();
+    expect(pressed, isEmpty);
+    await tester.tapAt(at);
+    await tester.pumpAndSettle();
+    expect(pressed, ['取消全選']);
+  });
+
+  testWidgets('系統關閉動畫時，頁首的按鈕直接換成新的寬度', (tester) async {
+    GlassNavHeader header(String? label) => GlassNavHeader(
+      title: '書源管理',
+      morph: true,
+      automaticallyImplyLeading: false,
+      leading: label == null
+          ? null
+          : GlassTextButton(label: label, onPressed: () {}),
+    );
+    Widget still(GlassNavHeader header) =>
+        page(header, disableAnimations: true);
+    Size leading() => tester.getSize(find.byType(GlassMorph).first);
+
+    await tester.pumpWidget(still(header(null)));
+    expect(leading(), Size.zero);
+    await tester.pumpWidget(still(header('全選')));
+    final short = leading();
+    expect(short.height, 44);
+    await tester.pumpWidget(still(header('取消全選')));
+    expect(leading().width, greaterThan(short.width));
+    await tester.pumpWidget(still(header(null)));
+    expect(leading(), Size.zero);
+    expect(tester.binding.hasScheduledFrame, isFalse);
+  });
+
   testWidgets('a morphing slot without a button grows its glass from a point', (
     tester,
   ) async {
