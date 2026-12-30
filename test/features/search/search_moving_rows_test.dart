@@ -264,10 +264,15 @@ void main() {
             )
             .opacity
             .value;
+        // 先看完整個畫面再點：每點一次多畫一格，沒補完的會跟著補上。
+        if (fade > 0.05) {
+          for (final name in after.split('')) {
+            expect(find.text('$name書'), findsOneWidget, reason: '第 $at 毫秒');
+          }
+        }
         for (final name in after.split('')) {
           final text = find.text('$name書').hitTestable(at: Alignment.center);
           final drawn = find.text('$name書');
-          if (fade > 0.05) expect(drawn, findsOneWidget, reason: '第 $at 毫秒');
           if (drawn.evaluate().isEmpty) continue;
           final position = drawnAt(tester, '$name書');
           final reachable = text.evaluate().isNotEmpty;
