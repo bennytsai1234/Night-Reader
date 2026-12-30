@@ -16,6 +16,7 @@ import '../../theme/app_chrome.dart';
 import '../../theme/app_text_styles.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/context_ext.dart';
+import '../fade_switch.dart';
 import '../hit_slop.dart';
 import '../skeleton/launch_entrance.dart';
 import '../skeleton/skeleton_text.dart';
@@ -102,6 +103,22 @@ class GlassSurface extends StatelessWidget {
   }
 }
 
+/// 按鈕、膠囊上的一行字自然排版多寬。
+double barLabelWidth(BuildContext context, String label, TextStyle style) {
+  final painter = TextPainter(
+    text: skeletonTextSpan(context, text: label, style: style),
+    textDirection: Directionality.of(context),
+    textScaler: MediaQuery.textScalerOf(context),
+    locale: Localizations.maybeLocaleOf(context),
+  );
+  try {
+    painter.layout();
+    return painter.width;
+  } finally {
+    painter.dispose();
+  }
+}
+
 /// 讓底下最近的一塊 [GlassSurface] 隨 [animation]（0→1）淡入淡出：色調、
 /// 亮邊與模糊強度一起變，內容跟著淡，最後一幀就是靜止的玻璃
 /// （ADR 0022）。用在原地出現、不從畫面外滑進來的玻璃（提示框）。
@@ -132,14 +149,28 @@ class GlassReveal extends InheritedWidget {
 /// `GlassMenuButton`）：它自己的那塊玻璃交給這裡共用，只畫內容。換成不同
 /// 的按鈕（種類、圖示或文字不同）時交叉淡換，玻璃的寬度在同一段時間裡
 /// 連續變到新按鈕的寬度；圓鈕就是最窄的膠囊，兩者共用同一塊膠囊形玻璃。
-/// 不要放非玻璃的元件：它背後也會多出一塊玻璃。
+/// 不要放非玻璃的元件：它背後也會多出一塊玻璃。其他玻璃元件（[GlassCapsule]）
+/// 照 `key` 認是不是換了一顆。
 ///
 /// [child] 為 null 時這個位置沒有按鈕：玻璃縮成一個點。換成有按鈕時玻璃從
 /// 那個點長大，拿掉時縮回去，不淡（ADR 0022）。
 class GlassMorph extends StatelessWidget {
-  const GlassMorph({super.key, required this.child});
+  const GlassMorph({
+    super.key,
+    required this.child,
+    this.tint,
+    this.blur = true,
+    this.alignment = Alignment.center,
+  });
 
   final Widget? child;
+
+  /// 共用的那塊玻璃的底色與取樣，同 [GlassSurface]。
+  final Color? tint;
+  final bool blur;
+
+  /// 變寬變窄時不動的那一邊。
+  final Alignment alignment;
 
   /// 判斷是不是換了一顆按鈕：同種類但圖示或文字不同也算。
   static Object _identityOf(Widget child) => switch (child) {
@@ -163,23 +194,27 @@ class GlassMorph extends StatelessWidget {
         : AppMotion.fade;
     return GlassSurface(
       borderRadius: AppRadius.pillShape,
+      tint: tint,
+      blur: blur,
       child: AnimatedSize(
         duration: duration,
         curve: AppMotion.fadeCurve,
+        alignment: alignment,
         child: AnimatedSwitcher(
           duration: duration,
           switchInCurve: AppMotion.fadeCurve,
           switchOutCurve: AppMotion.fadeCurve,
-          // 大小只照新按鈕：舊的縮成 0×0 的錨點、從中央溢出畫，外面的
+          // 大小只照新按鈕：舊的縮成 0×0 的錨點、從 [alignment] 溢出畫，外面的
           // AnimatedSize 一開始淡換就往新寬度走，不會等舊的淡完才縮。淡出
           // 中的舊按鈕不接點擊、不給讀屏念。
           layoutBuilder: (current, previous) => Stack(
-            alignment: Alignment.center,
+            alignment: alignment,
             clipBehavior: Clip.none,
             children: [
               for (final child in previous)
                 SizedBox.shrink(
                   child: OverflowBox(
+                    alignment: alignment,
                     maxWidth: double.infinity,
                     maxHeight: double.infinity,
                     child: IgnorePointer(child: ExcludeSemantics(child: child)),
@@ -643,6 +678,18 @@ class GlassTextButton extends StatelessWidget {
   /// 見 [GlassIconButton.blur]。
   final bool blur;
 
+  static TextStyle _styleOf({required bool strong}) => AppTextStyles.uiMd
+      .copyWith(fontWeight: strong ? FontWeight.w600 : FontWeight.w500);
+
+  /// 頁首裡寫 [label] 時多寬。
+  static double _widthOf(
+    BuildContext context,
+    String label, {
+    bool emphasized = false,
+  }) =>
+      barLabelWidth(context, label, _styleOf(strong: emphasized)) +
+      AppSpacing.lg * 2;
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -677,11 +724,8 @@ class GlassTextButton extends StatelessWidget {
                   heightFactor: inPanel ? 1 : null,
                   child: UiText(
                     label,
-                    style: AppTextStyles.uiMd.copyWith(
+                    style: _styleOf(strong: emphasized || destructive).copyWith(
                       color: context.actionColor(color, enabled: enabled),
-                      fontWeight: emphasized || destructive
-                          ? FontWeight.w600
-                          : FontWeight.w500,
                     ),
                   ),
                 ),
@@ -802,7 +846,8 @@ class GlassCapsule extends StatelessWidget {
     this.tooltip,
     this.count,
     this.translate = true,
-  });
+    this.iconOnly = false,
+  }) : assert(!iconOnly || icon != null);
 
   static const double height = 34.0;
 
@@ -838,24 +883,9 @@ class GlassCapsule extends StatelessWidget {
     BuildContext context,
     String label, {
     bool selected = false,
-  }) {
-    final painter = TextPainter(
-      text: skeletonTextSpan(
-        context,
-        text: label,
-        style: _labelStyle(selected: selected),
-      ),
-      textDirection: Directionality.of(context),
-      textScaler: MediaQuery.textScalerOf(context),
-      locale: Localizations.maybeLocaleOf(context),
-    );
-    try {
-      painter.layout();
-      return painter.width + horizontalPadding * 2;
-    } finally {
-      painter.dispose();
-    }
-  }
+  }) =>
+      barLabelWidth(context, label, _labelStyle(selected: selected)) +
+      horizontalPadding * 2;
 
   /// 整顆膠囊不被壓縮時的寬度，連同左右的圖示。
   static double widthOf(
@@ -915,6 +945,9 @@ class GlassCapsule extends StatelessWidget {
   /// 轉換（ADR 0066）。
   final bool translate;
 
+  /// 放不下字時收成一顆圓的，只留 [icon]；[label] 照樣給讀屏。
+  final bool iconOnly;
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -938,56 +971,61 @@ class GlassCapsule extends StatelessWidget {
                     : 1,
               )
             : tint,
-        child: Padding(
-          padding: contentRise == 0
-              ? const EdgeInsets.symmetric(
-                  horizontal: horizontalPadding,
-                  vertical: verticalPadding,
-                )
-              : EdgeInsets.fromLTRB(
-                  horizontalPadding,
-                  verticalPadding - contentRise,
-                  horizontalPadding,
-                  verticalPadding + contentRise,
-                ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              if (icon != null) ...[
-                Icon(icon, size: _iconSize, color: color),
-                const SizedBox(width: _iconGap),
-              ],
-              Flexible(
-                child: DragOverflowText(
-                  // 名稱放不下時膠囊收到最後一個完整的字，裁切邊不切在半個字上。
-                  wholeGlyphEdge: true,
-                  child: UiText(
-                    label,
-                    translate: translate,
-                    maxLines: maxLines,
-                    textAlign: TextAlign.center,
-                    style: style,
-                  ),
+        child: iconOnly
+            ? SizedBox.square(
+                dimension: height,
+                child: Icon(icon, size: 18, color: color),
+              )
+            : Padding(
+                padding: contentRise == 0
+                    ? const EdgeInsets.symmetric(
+                        horizontal: horizontalPadding,
+                        vertical: verticalPadding,
+                      )
+                    : EdgeInsets.fromLTRB(
+                        horizontalPadding,
+                        verticalPadding - contentRise,
+                        horizontalPadding,
+                        verticalPadding + contentRise,
+                      ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    if (icon != null) ...[
+                      Icon(icon, size: _iconSize, color: color),
+                      const SizedBox(width: _iconGap),
+                    ],
+                    Flexible(
+                      child: DragOverflowText(
+                        // 名稱放不下時膠囊收到最後一個完整的字，裁切邊不切在半個字上。
+                        wholeGlyphEdge: true,
+                        child: UiText(
+                          label,
+                          translate: translate,
+                          maxLines: maxLines,
+                          textAlign: TextAlign.center,
+                          style: style,
+                        ),
+                      ),
+                    ),
+                    if (count != null) ...[
+                      const SizedBox(width: AppSpacing.xs),
+                      UiText(
+                        '$count',
+                        style: AppTextStyles.uiXs.copyWith(
+                          color: color.withValues(alpha: color.a * 0.6),
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                    if (trailingIcon != null) ...[
+                      const SizedBox(width: _trailingIconGap),
+                      Icon(trailingIcon, size: _trailingIconSize, color: color),
+                    ],
+                  ],
                 ),
               ),
-              if (count != null) ...[
-                const SizedBox(width: AppSpacing.xs),
-                UiText(
-                  '$count',
-                  style: AppTextStyles.uiXs.copyWith(
-                    color: color.withValues(alpha: color.a * 0.6),
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ],
-              if (trailingIcon != null) ...[
-                const SizedBox(width: _trailingIconGap),
-                Icon(trailingIcon, size: _trailingIconSize, color: color),
-              ],
-            ],
-          ),
-        ),
       ),
     );
     capsule = Semantics(
@@ -995,7 +1033,10 @@ class GlassCapsule extends StatelessWidget {
       button: true,
       enabled: enabled,
       selected: selected,
-      label: UiLanguageText.convertNullable(context, tooltip),
+      label: UiLanguageText.convertNullable(
+        context,
+        tooltip ?? (iconOnly ? label : null),
+      ),
       child: PressScale(scale: 0.95, onTap: onTap, child: capsule),
     );
     if (tooltip == null) return capsule;
@@ -1115,11 +1156,13 @@ class GlassNavHeader extends StatelessWidget implements PreferredSizeWidget {
     super.key,
     this.title,
     this.titleWidget,
+    this.search,
     this.leading,
     this.actions = const [],
     this.automaticallyImplyLeading = true,
     this.bottom,
     this.bottomHeight = 0,
+    this.bottomReveal = 1,
     this.bottomHitSlop,
     this.backgroundColor,
     this.foregroundColor,
@@ -1127,7 +1170,65 @@ class GlassNavHeader extends StatelessWidget implements PreferredSizeWidget {
     this.morph = false,
     this.readable = true,
     this.translateTitle = true,
-  });
+  }) : assert(search == null || (title == null && titleWidget == null));
+
+  /// 有固定搜尋框的頁面進了多選：搜尋框是同一個、留在原位，可以邊勾邊換
+  /// 關鍵字；兩側換成「全選」與「完成」，選了幾個寫在底部工具列
+  /// （`SelectionCount`）。平常那一種頁首也要設 [morph]。
+  ///
+  /// 窄螢幕、字放大到搜尋框剩不到幾個字時，兩側收成圖示。照最長的字算，
+  /// 「全選」「全不選」互換時不會跟著變。
+  factory GlassNavHeader.selecting(
+    BuildContext context, {
+    required Widget search,
+    required bool allSelected,
+    required VoidCallback? onSelectAll,
+    required VoidCallback onDone,
+    Widget? bottom,
+    double bottomHeight = 0,
+    double bottomReveal = 1,
+  }) {
+    final size = MediaQuery.sizeOf(context);
+    final room =
+        size.width -
+        (ReadableWidth.headerInsetOf(size) + _HeaderRowLayout._gap) * 2 -
+        GlassTextButton._widthOf(context, '全不選') -
+        GlassTextButton._widthOf(context, '完成', emphasized: true);
+    // 放大鏡、清除鈕和四個字。
+    final compact =
+        room <
+        AppGlass.buttonSize * 2 +
+            MediaQuery.textScalerOf(context)
+                    .scale(AppTextStyles.bodyBase.fontSize!) *
+                4;
+    final selectAll = allSelected ? '全不選' : '全選';
+    return GlassNavHeader(
+      morph: true,
+      search: search,
+      leading: compact
+          ? GlassIconButton(
+              icon: allSelected
+                  ? Icons.remove_done_rounded
+                  : Icons.done_all_rounded,
+              tooltip: selectAll,
+              onPressed: onSelectAll,
+            )
+          : GlassTextButton(label: selectAll, onPressed: onSelectAll),
+      actions: [
+        compact
+            ? GlassIconButton(
+                icon: Icons.check_rounded,
+                tooltip: '完成',
+                color: Theme.of(context).colorScheme.primary,
+                onPressed: onDone,
+              )
+            : GlassTextButton(label: '完成', emphasized: true, onPressed: onDone),
+      ],
+      bottom: bottom,
+      bottomHeight: bottomHeight,
+      bottomReveal: bottomReveal,
+    );
+  }
 
   /// [title] 是書名、發現分類這類資料時給 false，不跟介面語言轉換（ADR 0066）。
   final bool translateTitle;
@@ -1147,6 +1248,12 @@ class GlassNavHeader extends StatelessWidget implements PreferredSizeWidget {
   final String? title;
   final Widget? titleWidget;
 
+  /// 這一頁固定的搜尋框（`SearchField`，不用玻璃底），放在標題的位置：頁首只有
+  /// 一行，左鈕、搜尋框、右鈕。高度（[AppGlass.buttonSize]，和兩側的圓鈕一樣
+  /// 高）與兩側的間距由頁首給，每一頁都一樣。進出多選時也一直在
+  /// （[GlassNavHeader.selecting]）。
+  final Widget? search;
+
   /// 覆寫左側按鈕；為 null 且可返回時自動放返回鈕。
   final Widget? leading;
   final List<Widget> actions;
@@ -1155,6 +1262,10 @@ class GlassNavHeader extends StatelessWidget implements PreferredSizeWidget {
   /// 標題列下方附加的內容（例如分段控制、搜尋框、橫向分頁）。
   final Widget? bottom;
   final double bottomHeight;
+
+  /// 附加列拉開了多少（0 到 1）：附加列停在原位，頁首的下緣往下拉開，0 時
+  /// 不佔位置。進出場的那幾格由放頁首的頁面照動畫給。
+  final double bottomReveal;
 
   /// 附加列可點的範圍往外多出多少。不給時，比 44 矮的附加列上下各補到 44；
   /// 附加列由好幾列疊成、最後一列比 44 矮時（書源管理的校驗狀態列）給它。
@@ -1168,6 +1279,7 @@ class GlassNavHeader extends StatelessWidget implements PreferredSizeWidget {
   bool get _hasToolbar =>
       title != null ||
       titleWidget != null ||
+      search != null ||
       leading != null ||
       actions.isNotEmpty ||
       automaticallyImplyLeading;
@@ -1175,9 +1287,10 @@ class GlassNavHeader extends StatelessWidget implements PreferredSizeWidget {
   double get _toolbarHeight => _hasToolbar ? AppGlass.headerToolbarHeight : 0;
 
   /// 附加列連同它和圓鈕列之間的那一段 [AppGlass.headerGap]（上下一樣）。
-  double get _bottomExtent => bottomHeight == 0
-      ? 0
-      : (_hasToolbar ? AppGlass.headerGap : 0) + bottomHeight;
+  double get _bottomExtent => (_bottomGap + bottomHeight) * bottomReveal;
+
+  double get _bottomGap =>
+      _hasToolbar && bottomHeight > 0 ? AppGlass.headerGap : 0;
 
   /// 頁首從狀態列的字下面量起（[AppGlass.statusBarSlack]），比狀態列下緣
   /// 高出的那段由 [Scaffold] 給的狀態列高度扣掉。
@@ -1254,15 +1367,13 @@ class GlassNavHeader extends StatelessWidget implements PreferredSizeWidget {
                 color: fg,
                 translate: translateTitle,
               ));
-    if (morph && middle != null) {
-      final duration = MediaQuery.disableAnimationsOf(context)
-          ? Duration.zero
-          : AppMotion.fade;
-      middle = AnimatedSwitcher(
-        duration: duration,
-        switchInCurve: AppMotion.fadeCurve,
-        switchOutCurve: AppMotion.fadeCurve,
-        child: middle,
+    final field = search == null
+        ? null
+        : SizedBox.expand(child: LaunchSkeleton(child: search!));
+    if (morph && search == null) {
+      middle = SwapSwitcher(
+        value: title ?? titleWidget?.key,
+        child: middle ?? const SizedBox.shrink(),
       );
     }
 
@@ -1305,26 +1416,34 @@ class GlassNavHeader extends StatelessWidget implements PreferredSizeWidget {
                           : AppGlass.headerGap - bottomSlop,
                     ),
                   ),
-                  child: NavigationToolbar(
-                    middleSpacing: AppSpacing.md,
-                    leading: !hasLeading
-                        ? null
-                        : Padding(
+                  child: CustomMultiChildLayout(
+                    delegate: _HeaderRowLayout(),
+                    children: [
+                      if (hasLeading)
+                        LayoutId(
+                          id: _HeaderSlot.leading,
+                          child: Padding(
                             padding: EdgeInsets.only(left: buttonInset),
                             child: IconTheme.merge(
                               data: IconThemeData(color: fg),
                               child: slot(effectiveLeading),
                             ),
                           ),
-                    middle: middle == null
-                        ? null
-                        : LaunchSkeleton.text(
+                        ),
+                      if (middle != null)
+                        LayoutId(
+                          id: _HeaderSlot.title,
+                          child: LaunchSkeleton.text(
                             textStyle: AppTextStyles.titleSm,
                             child: middle,
                           ),
-                    trailing: trailing.isEmpty
-                        ? null
-                        : Padding(
+                        ),
+                      if (field != null)
+                        LayoutId(id: _HeaderSlot.search, child: field),
+                      if (trailing.isNotEmpty)
+                        LayoutId(
+                          id: _HeaderSlot.trailing,
+                          child: Padding(
                             padding: EdgeInsets.only(right: buttonInset),
                             child: IconTheme.merge(
                               data: IconThemeData(color: fg),
@@ -1340,19 +1459,30 @@ class GlassNavHeader extends StatelessWidget implements PreferredSizeWidget {
                               ),
                             ),
                           ),
+                        ),
+                    ],
                   ),
                 ),
               ),
-            if (bottom != null)
+            if (bottom != null && _bottomExtent > _bottomGap)
               Positioned(
-                top: topPadding + _toolbarHeight + _bottomExtent - bottomHeight,
+                top: topPadding + _toolbarHeight + _bottomGap,
                 left: contentSide,
                 right: contentSide,
-                height: bottomHeight,
+                height: _bottomExtent - _bottomGap,
                 child: HitSlop(
                   inflate: bottomHitSlop ?? EdgeInsets.zero,
                   minSize: const Size(0, AppGlass.buttonSize),
-                  child: bottom!,
+                  // 拉開途中附加列照完整的高度排、停在原位，只露出上面那一截。
+                  child: ClipRect(
+                    clipBehavior: bottomReveal < 1 ? Clip.hardEdge : Clip.none,
+                    child: OverflowBox(
+                      alignment: Alignment.topCenter,
+                      minHeight: bottomHeight,
+                      maxHeight: bottomHeight,
+                      child: bottom!,
+                    ),
+                  ),
                 ),
               ),
           ],
@@ -1360,6 +1490,63 @@ class GlassNavHeader extends StatelessWidget implements PreferredSizeWidget {
       ),
     );
   }
+}
+
+enum _HeaderSlot { leading, title, search, trailing }
+
+/// 頁首那一行：標題置中在整個頁首（兩側的鈕太寬時讓開），搜尋框填滿兩側的鈕
+/// 之間，兩側的玻璃變寬變窄時跟著讓。
+class _HeaderRowLayout extends MultiChildLayoutDelegate {
+  /// 兩側的鈕和中間的標題、搜尋框之間。
+  static const double _gap = AppSpacing.md;
+
+  @override
+  void performLayout(Size size) {
+    final loose = BoxConstraints.loose(size);
+    double place(_HeaderSlot id, double Function(Size child) left) {
+      if (!hasChild(id)) return 0;
+      final child = layoutChild(id, loose);
+      positionChild(id, Offset(left(child), (size.height - child.height) / 2));
+      return child.width;
+    }
+
+    final leading = place(_HeaderSlot.leading, (_) => 0);
+    final trailing = place(
+      _HeaderSlot.trailing,
+      (child) => size.width - child.width,
+    );
+    final start = leading + _gap;
+    final room = math.max(0.0, size.width - start - trailing - _gap);
+    if (hasChild(_HeaderSlot.title)) {
+      final title = layoutChild(
+        _HeaderSlot.title,
+        BoxConstraints(maxWidth: room, maxHeight: size.height),
+      );
+      positionChild(
+        _HeaderSlot.title,
+        Offset(
+          math.max(
+            start,
+            math.min(
+              (size.width - title.width) / 2,
+              start + room - title.width,
+            ),
+          ),
+          (size.height - title.height) / 2,
+        ),
+      );
+    }
+    if (hasChild(_HeaderSlot.search)) {
+      layoutChild(
+        _HeaderSlot.search,
+        BoxConstraints.tight(Size(room, size.height)),
+      );
+      positionChild(_HeaderSlot.search, Offset(start, 0));
+    }
+  }
+
+  @override
+  bool shouldRelayout(_HeaderRowLayout oldDelegate) => false;
 }
 
 /// 頁首置中的小標題（18／w600）。

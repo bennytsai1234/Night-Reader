@@ -147,7 +147,7 @@ void main() {
           await _rulePage()(tester);
           await tapOn(tester, '錯字', hold: true);
           await tapOn(tester, '選取');
-          await tapOn(tester, '匯出');
+          await tapOn(tester, '更多批次操作');
         },
         'rules_edit': _rulePage(['錯字']),
         'rules_import': popup(

@@ -119,7 +119,7 @@ void main() {
       everyElement(0),
     );
     expect(circles().where((on) => on), hasLength(2));
-    expect(find.text('已選 2 項'), findsOneWidget);
+    expect(find.text('2/40'), findsOneWidget);
     expect(
       await rowsPerFrame(tester, () => tester.tap(find.text('全選'))),
       everyElement(0),
@@ -129,7 +129,7 @@ void main() {
       await rowsPerFrame(tester, () => tester.tap(find.text('完成'))),
       everyElement(0),
     );
-    expect(find.text('替換規則'), findsOneWidget);
+    expect(find.text('完成'), findsNothing);
     expect(find.byType(GroupedSwitch), findsWidgets);
   });
 

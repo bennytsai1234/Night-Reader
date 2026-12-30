@@ -18,8 +18,10 @@ import 'package:night_reader/features/replace_rule/ai_shelf_ads/ai_shelf_ads_pag
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/glass/bar_text_button.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../support/drag_reorder.dart';
@@ -58,6 +60,22 @@ void main() {
     );
   }
 
+  void expectCountFits(WidgetTester tester, String label, String reason) {
+    final text = find.descendant(
+      of: find.text(label),
+      matching: find.byType(RichText),
+      matchRoot: true,
+    );
+    expect(text, findsOneWidget, reason: reason);
+    expect(
+      tester
+          .renderObject<RenderParagraph>(text)
+          .getMaxIntrinsicWidth(double.infinity),
+      lessThanOrEqualTo(tester.getSize(find.byType(SelectionCount)).width),
+      reason: reason,
+    );
+  }
+
   Future<List<String>> namesInOrder(WidgetTester tester) async {
     final rules = (await tester.runAsync(dao.getAll))!;
     return [for (final rule in rules) rule.name];
@@ -93,8 +111,8 @@ void main() {
     expect(await namesInOrder(tester), ['去空白', '修標點', '去廣告']);
   });
 
-  group('頁首的「AI 找廣告」', () {
-    testWidgets('有長按提示與無障礙名稱，打開開始頁；別頁存進來、復原的規則清單跟著換', (tester) async {
+  group('頁首', () {
+    testWidgets('「更多」裡的「AI 找廣告」打開開始頁；別頁存進來、復原的規則清單跟著換', (tester) async {
       SharedPreferences.setMockInitialValues({});
       final semantics = tester.ensureSemantics();
       await addRules(tester);
@@ -109,14 +127,16 @@ void main() {
       });
       await openPage(tester);
       await settleIo(tester);
-      final button = find.byTooltip('AI 找廣告');
-      expect(button, findsOneWidget);
-      expect(find.bySemanticsLabel('AI 找廣告'), findsOneWidget);
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pumpAndSettle();
+      final button = find.text('AI 找廣告');
+      expect(find.bySemanticsLabel('AI 找廣告'), findsWidgets);
       expect(
-        tester.getCenter(button).dx,
-        lessThan(tester.getCenter(find.byIcon(Icons.add_rounded)).dx),
+        tester.getCenter(button).dy,
+        greaterThan(tester.getCenter(find.text('新增規則')).dy),
       );
       await tester.tap(button);
+      await tester.pumpAndSettle();
       for (var i = 0; i < 10; i++) {
         await settleIo(tester);
         await tester.pump(const Duration(milliseconds: 100));
@@ -138,37 +158,18 @@ void main() {
       semantics.dispose();
     });
 
-    testWidgets('320 寬、最大字級時標題照樣完整', (tester) async {
+    testWidgets('只有一行：返回、搜尋框、更多；320 寬、最大字級時不溢出', (tester) async {
       await addRules(tester);
       tester.platformDispatcher.textScaleFactorTestValue = 2;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       await openPage(tester, screen: const Size(960, 2400));
       await settleIo(tester);
-      final title = find.descendant(
-        of: find.byType(GlassNavHeader),
-        matching: find.text('替換規則'),
-      );
-      expect(title, findsWidgets);
-      for (final element in title.evaluate()) {
-        final text = element.renderObject! as RenderBox;
-        final paragraph = find
-            .descendant(
-              of: find.byElementPredicate((e) => e == element),
-              matching: find.byType(RichText),
-              matchRoot: true,
-            )
-            .evaluate()
-            .map((e) => e.renderObject)
-            .whereType<RenderParagraph>()
-            .first;
-        expect(paragraph.didExceedMaxLines, isFalse);
-        final rect = text.localToGlobal(Offset.zero) & text.size;
-        for (final action in ['AI 找廣告', '新增規則']) {
-          final button = tester.getRect(find.byTooltip(action));
-          expect(rect.overlaps(button), isFalse, reason: action);
-          expect(button.right, lessThanOrEqualTo(320));
-        }
-      }
+      final field = tester.getRect(find.byType(SearchField));
+      final more = tester.getRect(find.byTooltip('更多'));
+      expect(field.height, more.height);
+      expect(field.top, more.top);
+      expect(more.left - field.right, AppSpacing.md);
+      expect(more.right, 320 - AppGrouped.margin);
       expect(tester.takeException(), isNull);
     });
   });
@@ -414,11 +415,11 @@ void main() {
     final vibrations = recordHaptics(tester);
     await tester.tap(find.text('選取'));
     await tester.pumpAndSettle();
-    expect(find.text('已選 1 項'), findsOneWidget);
+    expect(find.text('1/3'), findsOneWidget);
 
     await tester.tap(find.text('去空白'));
     await settleIo(tester);
-    expect(find.text('已選 2 項'), findsOneWidget);
+    expect(find.text('2/3'), findsOneWidget);
     expect(vibrations, List.filled(2, 'HapticFeedbackType.selectionClick'));
     expect(find.text('編輯規則'), findsNothing);
 
@@ -433,8 +434,108 @@ void main() {
 
     await tester.tap(find.text('完成'));
     await tester.pumpAndSettle();
-    expect(find.text('已選 2 項'), findsNothing);
-    expect(find.text('替換規則'), findsOneWidget);
+    expect(find.byType(ReaderReplaceRuleSelectBar), findsNothing);
+    expect(find.byType(SearchField), findsOneWidget);
+  });
+
+  testWidgets('多選途中可以換關鍵字接著勾，先前勾的還在', (tester) async {
+    await addRules(tester);
+    await openPage(tester);
+    await settleIo(tester);
+    await tester.longPress(find.text('去廣告'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('選取'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), '標點');
+    await tester.pumpAndSettle();
+    expect(find.text('去廣告'), findsNothing);
+    expect(find.text('0/1，另選 1 個'), findsOneWidget);
+    await tester.tap(find.text('全選'));
+    await tester.pumpAndSettle();
+    expect(find.text('1/1，另選 1 個'), findsOneWidget);
+
+    // 「全不選」只取消看得到的，被搜尋藏起來的留著。
+    await tester.tap(find.text('全不選'));
+    await tester.pumpAndSettle();
+    expect(find.text('0/1，另選 1 個'), findsOneWidget);
+    await tester.tap(find.text('全選'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('清除'));
+    await tester.pumpAndSettle();
+    expect(find.text('2/3'), findsOneWidget);
+    await tester.tap(find.text('停用'));
+    await settleIo(tester);
+    final rules = (await tester.runAsync(dao.getAll))!;
+    expect(
+      {for (final rule in rules) rule.name: rule.isEnabled},
+      {'去廣告': false, '修標點': false, '去空白': true},
+    );
+  });
+
+  testWidgets('字放大、螢幕窄時，多選的頁首與工具列都放得下', (tester) async {
+    await addRules(tester);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    for (final (width, scale) in [
+      (360.0, 1.0),
+      (320.0, 1.0),
+      (360.0, 1.5),
+      (320.0, 2.0),
+    ]) {
+      final reason = '寬 $width、字級 $scale';
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      await openPage(tester, screen: Size(width * 3, 2400));
+      await settleIo(tester);
+      await tester.longPress(find.text('去廣告'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('選取'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '去空白');
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: reason);
+
+      final text = tester.getRect(find.byType(EditableText));
+      expect(text.width, greaterThanOrEqualTo(15 * scale * 3), reason: reason);
+      // 另外還選了幾個要看得全；字放大後動作都收了還不夠寬，才用拖的。
+      if (scale == 1) expectCountFits(tester, '0/1，另選 1 個', reason);
+      final buttons = find.byType(GlassMorph);
+      for (final button in [buttons.first, buttons.last]) {
+        expect(tester.getSize(button).height, AppGlass.buttonSize);
+        expect(
+          tester.getSize(button).width,
+          greaterThanOrEqualTo(AppGlass.buttonSize),
+        );
+      }
+      await tester.tap(find.byIcon(Icons.more_horiz_rounded));
+      await tester.pumpAndSettle();
+      expect(find.text('匯出選中'), findsOneWidget, reason: reason);
+      // 啟用、停用不是在工具列上，就是在選單裡。
+      expect(
+        find.text('停用').evaluate().length + find.text('停用選中').evaluate().length,
+        1,
+        reason: reason,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    }
+  });
+
+  testWidgets('沒有藏起來的勾選時，360 寬的工具列直接看得到啟用、停用', (tester) async {
+    await addRules(tester);
+    await openPage(tester);
+    await settleIo(tester);
+    await tester.longPress(find.text('去廣告'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('選取'));
+    await tester.pumpAndSettle();
+    expectCountFits(tester, '1/3', '全部看得到');
+    expect(find.text('啟用'), findsOneWidget);
+    expect(find.text('停用'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), '找不到的字');
+    await tester.pumpAndSettle();
+    expectCountFits(tester, '已選 1 個（目前篩選無項目）', '篩選後沒有項目');
   });
 
   testWidgets('刪除一條規則後提示已刪除', (tester) async {
@@ -475,12 +576,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(await namesInOrder(tester), ['去空白']);
-    expect(find.text('已選 2 項'), findsNothing);
-    expect(find.text('選取規則'), findsOneWidget);
+    expect(find.text('0/1'), findsOneWidget);
 
     await tester.tap(find.text('完成'));
     await tester.pumpAndSettle();
-    expect(find.text('替換規則'), findsOneWidget);
+    expect(find.byType(SearchField), findsOneWidget);
   });
   testWidgets('多選後匯出選中的規則：照套用順序複製成 Legado 讀得懂的 JSON', (tester) async {
     final clipboard = useClipboard(tester);
@@ -495,7 +595,7 @@ void main() {
     await tester.tap(find.text('去廣告'));
     await settleIo(tester);
 
-    await tester.tap(find.text('匯出'));
+    await tester.tap(find.byIcon(Icons.more_horiz_rounded));
     await tester.pumpAndSettle();
     expect(find.text('分享選中'), findsOneWidget);
     await tester.tap(find.text('匯出選中'));
