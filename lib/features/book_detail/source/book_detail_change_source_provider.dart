@@ -91,7 +91,7 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
   final Set<CancelToken> _activeSearchTokens = <CancelToken>{};
 
   Future<void> loadGroups() async {
-    final sources = await _sourceDao.getEnabled();
+    final sources = await _sourceDao.getEnabledPart();
     if (_disposed) return;
 
     final counts = <String, int>{};
@@ -149,7 +149,7 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
   }
 
   Future<void> _search(int searchId) async {
-    final enabledSources = await _loadEnabledSources();
+    final enabledSources = await _loadEnabledSources(searchId);
     if (!_isSearchActive(searchId)) return;
     final shelf = await _readShelf();
     if (!_isSearchActive(searchId)) return;
@@ -411,23 +411,22 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
   bool _isSearchActive(int searchId) =>
       !_disposed && searchId == _activeSearchId;
 
-  Future<List<BookSource>> _loadEnabledSources() async {
-    var enabledSources = (await _sourceDao.getEnabled())
-        .where(
-          (source) =>
-              source.isSearchableFor(book.bookKind, includeAggregates: true) &&
-              source.bookSourceUrl != book.origin,
-        )
-        .toList();
+  Future<List<BookSource>> _loadEnabledSources(int searchId) async {
     final group = selectedGroup;
-    if (group == null) return enabledSources;
-    enabledSources = enabledSources
-        .where(
-          (source) =>
-              splitSourceGroups(source.bookSourceGroup ?? '').contains(group),
-        )
-        .toList();
-    return enabledSources;
+    final sources = await _sourceDao.readEnabled(
+      wanted: (source) =>
+          source.isSearchEnabledByRuntime &&
+          source.bookSourceUrl != book.origin &&
+          (group == null ||
+              splitSourceGroups(source.bookSourceGroup ?? '').contains(group)),
+      stopped: () => !_isSearchActive(searchId),
+    );
+    // 是不是聚合源要看規則，讀回來才篩得準。
+    return [
+      for (final source in sources)
+        if (source.isSearchableFor(book.bookKind, includeAggregates: true))
+          source,
+    ];
   }
 
   /// [result] 這個書源的同一本書（照詳情抓完後的網址）已經在書架上：換源

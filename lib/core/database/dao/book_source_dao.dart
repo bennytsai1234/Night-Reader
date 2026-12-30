@@ -1,5 +1,5 @@
 import 'package:drift/drift.dart';
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
 
 import '../../utils/app_event_bus.dart';
 import '../../exception/app_exception.dart';
@@ -36,11 +36,11 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
   }
 
   Future<List<BookSource>> getDiscoveryPart() {
-    return _partQuery(discoveryOnly: true).map(_readPartSource).get();
+    return _discoveryQuery().map(_readPartSource).get();
   }
 
   Stream<List<BookSource>> watchDiscoveryPart() {
-    return _partQuery(discoveryOnly: true).map(_readPartSource).watch();
+    return _discoveryQuery().map(_readPartSource).watch();
   }
 
   /// 有沒有任何書源；只查一列，不把整份書源讀出來。書架與發現頁的空狀態
@@ -52,12 +52,43 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
     return query.watch().map((rows) => rows.isNotEmpty);
   }
 
-  /// 啟用的書源，先後同 [getAll]。
-  Future<List<BookSource>> getEnabled() {
-    return (select(bookSources)
-          ..where((t) => t.enabled.equals(true))
-          ..orderBy(_manualOrder))
-        .get();
+  /// 啟用的書源，不含規則，先後同 [getAll]。只要分組、數量、名稱、順序或網址
+  /// 時用它；要拿去搜尋的用 [readEnabled]。
+  Future<List<BookSource>> getEnabledPart() {
+    return _partQuery(where: 'WHERE enabled = 1').map(_readPartSource).get();
+  }
+
+  /// [readEnabled] 一次讀幾個完整書源。
+  @visibleForTesting
+  static const int fullReadSize = 24;
+
+  /// 啟用而且 [wanted] 要的完整書源，先後同 [getAll]。
+  ///
+  /// 完整的書源帶著整份規則，幾百個一次讀回來會讓畫面停住好幾格：先讀不含
+  /// 規則的那幾欄（[getEnabledPart]）挑出要哪些，再每 [fullReadSize] 個讀一
+  /// 批，批與批之間畫面照樣動。讀的途中被停用、刪掉或改過的以讀到的為準。
+  ///
+  /// [wanted] 對不含規則的與完整的各問一次，只憑不含規則的那幾欄就要答得
+  /// 準；要看規則才知道的（有沒有封面規則、是不是聚合源）讀回來再篩。
+  ///
+  /// 每讀一批前問 [stopped]：頁面關了、取消了或換了新的一次就不再讀，交回
+  /// 空的。呼叫的地方拿到之後照樣要核對自己還算不算數，不能把空的當成沒有
+  /// 書源。
+  Future<List<BookSource>> readEnabled({
+    required bool Function(BookSource source) wanted,
+    bool Function()? stopped,
+  }) async {
+    final urls = [
+      for (final part in await getEnabledPart())
+        if (wanted(part)) part.bookSourceUrl,
+    ];
+    final sources = <BookSource>[];
+    for (var start = 0; start < urls.length; start += fullReadSize) {
+      if (stopped?.call() ?? false) return const [];
+      final batch = await getByUrls(urls.skip(start).take(fullReadSize));
+      sources.addAll(batch.where((source) => source.enabled && wanted(source)));
+    }
+    return sources;
   }
 
   Future<BookSource?> getByUrl(String url) {
@@ -422,7 +453,20 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
   /// 手動順序：順序值相同的照加入的先後，每次讀都一樣。
   static const String _orderClause = 'ORDER BY customOrder ASC, rowid ASC';
 
-  Selectable<QueryRow> _partQuery({bool discoveryOnly = false}) {
+  /// 只先篩開關與發現網址；哪幾類能進發現由
+  /// [BookSourceLogic.canParticipateInDiscovery] 判斷。
+  Selectable<QueryRow> _discoveryQuery() => _partQuery(
+    where: '''
+      WHERE enabledExplore = 1
+        AND COALESCE(TRIM(exploreUrl), '') <> ?
+      ''',
+    variables: const [Variable<String>('')],
+  );
+
+  Selectable<QueryRow> _partQuery({
+    String where = '',
+    List<Variable> variables = const [],
+  }) {
     return customSelect(
       '''
       SELECT
@@ -445,20 +489,13 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
         exploreUrl,
         searchUrl
       FROM book_sources
-      ${discoveryOnly ? _discoveryWhereClause : ''}
+      $where
       $_orderClause
       ''',
-      variables: discoveryOnly ? const [Variable<String>('')] : const [],
+      variables: variables,
       readsFrom: {bookSources},
     );
   }
-
-  /// 只先篩開關與發現網址；哪幾類能進發現由
-  /// [BookSourceLogic.canParticipateInDiscovery] 判斷。
-  static const String _discoveryWhereClause = '''
-      WHERE enabledExplore = 1
-        AND COALESCE(TRIM(exploreUrl), '') <> ?
-      ''';
 
   BookSource _readPartSource(QueryRow row) {
     return BookSource(

@@ -116,17 +116,19 @@ class BookLinkService {
       final book = await tryOn(named);
       if (book != null) return book;
     }
-    final enabled = (await _sourceDao.getEnabled())
-      ..sort((a, b) => a.customOrder.compareTo(b.customOrder));
-    for (final source in enabled) {
-      if (source.bookSourceUrl != baseUrl) continue;
-      final book = await tryOn(source);
-      if (book != null) return book;
-    }
-    for (final source in enabled) {
-      if (!_matchesPattern(source.bookUrlPattern, url)) continue;
-      final book = await tryOn(source);
-      if (book != null) return book;
+    // 整份規則輪到要試的那個書源才讀；這段時間停用或刪掉的不試。
+    final enabled = await _sourceDao.getEnabledPart();
+    for (final matches in <bool Function(BookSource)>[
+      (source) => source.bookSourceUrl == baseUrl,
+      (source) => _matchesPattern(source.bookUrlPattern, url),
+    ]) {
+      for (final part in enabled) {
+        if (tried.contains(part.bookSourceUrl) || !matches(part)) continue;
+        final source = await _sourceDao.getByUrl(part.bookSourceUrl);
+        if (source == null || !source.enabled || !matches(source)) continue;
+        final book = await tryOn(source);
+        if (book != null) return book;
+      }
     }
     if (blocked case final denied?) throw BookLinkException(denied.message);
     throw BookLinkException('找不到符合這個網址的書源');
