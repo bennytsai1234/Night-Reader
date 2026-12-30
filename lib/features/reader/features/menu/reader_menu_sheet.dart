@@ -146,6 +146,9 @@ class ReaderMenuSheet {
 /// 畫骨架的面板還在畫面外的那一格只建頁首、先量一半的字（[FirstHalfMeasured]），
 /// 露出來的那一格才畫骨架：全擠在點下去的那一格，會慢一拍才滑出來
 /// （ADR 0037 策略一）。
+///
+/// 系統開「移除動畫」時照舊當下就畫骨架：滑入只剩十幾毫秒，晚一格才掛上的
+/// 骨架會當作已經滑到位，整個面板的內容一格建完（[GroupedSheetContent]）。
 class ReaderSheetScaffold extends StatefulWidget {
   const ReaderSheetScaffold({
     super.key,
@@ -175,7 +178,10 @@ class _ReaderSheetScaffoldState extends State<ReaderSheetScaffold>
     title: widget.title,
     maxHeightFactor: widget.maxHeightFactor,
     skeletonEntrance: widget.skeletonEntrance,
-    scrollableContent: widget.skeletonEntrance && firstFrameHidden
+    scrollableContent:
+        widget.skeletonEntrance &&
+            firstFrameHidden &&
+            !MediaQuery.disableAnimationsOf(context)
         ? FirstHalfMeasured(children: widget.children)
         : null,
     children: widget.children,
