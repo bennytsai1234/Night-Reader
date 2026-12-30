@@ -148,6 +148,23 @@ class RenderInkCentered extends RenderShiftedBox {
     // 基線要問直接的子節點（版面進行中只能問自己的子節點），裡面包了幾層都一樣。
     final baseline = child.getDistanceToBaseline(TextBaseline.alphabetic);
     if (paragraph == null || baseline == null) return 0;
+    // 欄寬一格一格在變時（進出多選、列尾收合），第一行的框沒變就不重新量字。
+    final line = (
+      paragraph.text,
+      paragraph.textScaler,
+      baseline,
+      paragraph.textSize.height,
+    );
+    if (line == _measured) return _measuredShift;
+    _measured = line;
+    return _measuredShift = _measureShift(paragraph, baseline);
+  }
+
+  /// 上次量的那一行：字、字級縮放、基線與整段的高；都一樣時第一行的框也一樣。
+  (InlineSpan, TextScaler, double, double)? _measured;
+  double _measuredShift = 0;
+
+  double _measureShift(RenderParagraph paragraph, double baseline) {
     final boxes = _firstGlyphBoxes(paragraph);
     if (boxes.isEmpty) return 0;
     final line = boxes.first;
