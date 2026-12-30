@@ -2,6 +2,7 @@
 // 進度條不跟著整頁重畫（ADR 0037 策略二）。
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/features/reader/features/brightness/reader_brightness_bar.dart';
 import 'package:night_reader/features/reader/features/menu/reader_bottom_menu.dart';
 import 'package:night_reader/features/reader/features/menu/reader_top_menu.dart';
 import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
@@ -201,6 +202,10 @@ void main() {
       // 頁首的時間也是 DragOverflowText，剛好跨整分就會多算一次。
       within: ReaderChaptersDrawer,
     );
+    // 選單趁舊畫面蓋著，一格換一塊（ReaderMenuLayout）。
+    for (var frame = 0; frame < 3; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
     debugOnRebuildDirtyWidget = null;
     expect(inDrawer, isEmpty);
     expect(wasLight ? toLight : toDark, findsOneWidget);
@@ -208,6 +213,51 @@ void main() {
       expect(rebuilds[type] ?? 0, 0, reason: '不重建 $type');
     }
     await rest(tester);
+    await tearDownApp(tester);
+  });
+
+  testWidgets('日夜切換：第一格只換頁面，選單之後一格換一批，都換好圓才暈開', (tester) async {
+    await openAppAndReader(tester);
+    await showReaderMenu(tester);
+    // 每一塊第幾格才換。
+    final pieces = {
+      find.byType(ReaderTopMenu): 1,
+      find.byType(ReaderBottomMenu): 2,
+      find.byType(ReaderBrightnessBar): 3,
+      find.byTooltip('開始自動翻頁'): 3,
+    };
+    Brightness of(Finder piece) => Theme.of(tester.element(piece)).brightness;
+    final readerPage = find.byType(ReaderPage);
+    final page = of(readerPage);
+    final before = of(pieces.keys.first);
+    final after = before == Brightness.dark
+        ? Brightness.light
+        : Brightness.dark;
+    // 蓋圖上的圓有多大：還沒開始暈開時是 0。
+    final reveal = find.byWidgetPredicate(
+      (widget) =>
+          widget is CustomPaint &&
+          '${widget.painter.runtimeType}' == '_InkRevealPainter',
+    );
+
+    await tester.tap(
+      find.byTooltip(page == Brightness.dark ? '切換淺色模式' : '切換深色模式'),
+    );
+    for (var frame = 0; frame <= 3; frame++) {
+      await tester.pump(const Duration(milliseconds: 8));
+      expect(of(readerPage), isNot(page), reason: '第 $frame 格');
+      for (final MapEntry(key: piece, value: at) in pieces.entries) {
+        expect(
+          of(piece),
+          frame < at ? before : after,
+          reason: '第 $frame 格的 $piece',
+        );
+      }
+      expect(reveal, findsOneWidget, reason: '第 $frame 格舊畫面還蓋著');
+    }
+    await rest(tester);
+    expect(reveal, findsNothing);
+    expect(pieces.keys.map(of).toSet(), {after});
     await tearDownApp(tester);
   });
 

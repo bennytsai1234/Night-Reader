@@ -82,6 +82,16 @@ abstract class ReaderMarks<T> extends ValueNotifier<List<T>> {
     return _retry();
   }
 
+  /// 切到過這份清單的分頁。記在這裡：目錄面板收著時可能拆掉重建。
+  bool _visited = false;
+
+  /// 切到這份清單的分頁：第一次照目前的樣子，讀不到時由讀者按重試；之後再切
+  /// 來就自己再讀一次。
+  void visit() {
+    if (_visited) unawaited(retryRead());
+    _visited = true;
+  }
+
   /// 分頁與匯出共用一次重試。畫面讀不到時保留重試按鈕；匯出仍要收到錯誤，
   /// 不能拿上一次的資料繼續分享。
   Future<void> retryRead() async {
