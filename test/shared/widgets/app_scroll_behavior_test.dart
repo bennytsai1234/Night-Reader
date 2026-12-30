@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart' show VelocityEstimate;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -40,6 +41,7 @@ Future<List<double>> _drag(
   Offset step = const Offset(0, -8),
   Offset from = const Offset(200, 500),
   int moves = 30,
+  List<double>? distances,
   bool cancel = false,
   VoidCallback? beforeRelease,
   void Function(int pointer)? release,
@@ -60,7 +62,7 @@ Future<List<double>> _drag(
   at(0, (t) => binding.handlePointerEvent(finger.down(from, timeStamp: t)));
   for (var i = 1; i <= moves; i++) {
     at(i * _touch, (t) {
-      where += step;
+      where += step * (distances == null ? 1.0 : distances[i - 1]);
       binding.handlePointerEvent(finger.move(where, timeStamp: t));
     });
   }
@@ -164,10 +166,11 @@ void main() {
       await waitForRealWork(
         tester,
         comicImagesSettled,
-        limit: const Duration(milliseconds: 30),
+        limit: const Duration(seconds: 5),
       );
       await tester.pump(const Duration(milliseconds: 300));
     }
+    expect(comicImagesSettled(), isTrue, reason: '滑動前圖片應已準備好');
     return tester.state<ScrollableState>(find.byType(Scrollable)).position;
   }
 
@@ -210,6 +213,59 @@ void main() {
       repeat: repeat,
     );
   }
+
+  // 短滑先快後慢，最後幾筆仍然同向。二次曲線的末端卻可能估出反向速度。
+  const slowing = <double>[30, 26, 21, 16, 11, 7, 4, 2, 1, 1, 1, 1, 1];
+  for (final (label, sign) in [('向上', -1.0), ('向下', 1.0)]) {
+    testWidgets('單向減速後放開不倒滑：$label', (tester) async {
+      final list = await open(tester, physics: const ReaderScrollPhysics());
+      final path = await _drag(
+        tester,
+        () => list.offset,
+        from: const Offset(200, 300),
+        moves: slowing.length,
+        distances: slowing,
+        step: Offset(0, sign),
+      );
+      expect(path.any((v) => (v - path.first) * -sign > 40), isTrue);
+      for (var i = 1; i < path.length; i++) {
+        expect(
+          (path[i] - path[i - 1]) * -sign,
+          greaterThanOrEqualTo(-.001),
+          reason: '第 $i 幀倒滑',
+        );
+      }
+    });
+  }
+
+  testWidgets('水平減速不倒滑，垂直等速不受影響，真的反向仍可甩出', (tester) async {
+    await open(tester);
+    final context = tester.element(find.byType(Scrollable));
+    final build = const AppScrollBehavior().velocityTrackerBuilder(context);
+    VelocityEstimate estimate(List<double> steps) {
+      final tracker = build(const PointerDownEvent());
+      var x = 0.0;
+      tracker.addPosition(Duration.zero, Offset.zero);
+      for (var i = 0; i < steps.length; i++) {
+        x += steps[i];
+        tracker.addPosition(_frame * (i + 1), Offset(x, (i + 1) * 4.0));
+      }
+      return tracker.getVelocityEstimate()!;
+    }
+
+    for (final sign in [-1.0, 1.0]) {
+      final slow = estimate([for (final dx in slowing) sign * dx]);
+      expect(slow.pixelsPerSecond.dx, 0);
+      expect(slow.pixelsPerSecond.dy, closeTo(480, 1));
+      // 整段還是向前，最後確實往回拉。
+      final turn = estimate([
+        for (final dx in [20, 20, 20, 20, 20, 20, 20, 10, 3, -4, -12, -20])
+          sign * dx,
+      ]);
+      expect(turn.offset.dx * sign, greaterThan(0));
+      expect(turn.pixelsPerSecond.dx * sign, lessThan(-100));
+    }
+  });
 
   group('放手接著滑，不停一格', () {
     for (final (name, physics) in [
@@ -339,7 +395,7 @@ void main() {
     }
   }, variant: TargetPlatformVariant.mobile());
 
-  testWidgets('停住才放開的，和原本一樣', (tester) async {
+  testWidgets('停住才放開，維持原本軌跡但不倒滑', (tester) async {
     for (final repeat in [false, true]) {
       for (final still in [20000, 40000, 80000]) {
         for (var phase = 0; phase < 8; phase += 2) {
@@ -350,10 +406,19 @@ void main() {
             still: still,
             repeat: repeat,
           );
-          expect(
-            await run(const AppScrollBehavior()),
-            await run(const MaterialScrollBehavior()),
-          );
+          final path = await run(const AppScrollBehavior());
+          final plain = await run(const MaterialScrollBehavior());
+          // 單向拖動後原生的估速有時會讓清單倒退。停在最遠點，
+          // 其餘的每一幀仍要相同。
+          var furthest = plain.first;
+          for (var i = 0; i < plain.length; i++) {
+            if (plain[i] > furthest) furthest = plain[i];
+            expect(
+              path[i],
+              furthest,
+              reason: '第 $i 幀，停 $still，重送 $repeat，相位 $phase',
+            );
+          }
         }
       }
     }
