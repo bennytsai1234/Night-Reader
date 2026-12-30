@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/core/sync/source_sync.dart';
 import 'package:night_reader/features/source_manager/source_manager_provider.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
@@ -33,7 +34,8 @@ class ImportPreviewResult {
 /// 匯入書源都走這一段：解析 [json]、開匯入預覽、匯入選的、從底部提示結果。
 /// 書源管理的網址、本地檔、剪貼簿，與從外部打開的檔案、連結共用（同 Legado
 /// 都開 ImportBookSourceDialog）。[importer] 給了就用它寫入（書源管理寫完要
-/// 重讀清單）。解析或寫入出錯照樣丟出，由呼叫的地方提示。
+/// 重讀清單）；沒給是從外面匯入，寫完通知開著的書源管理重讀。解析或寫入出錯
+/// 照樣丟出，由呼叫的地方提示。
 Future<void> importSourcesWithPreview(
   BuildContext context,
   String json, {
@@ -56,6 +58,7 @@ Future<void> importSourcesWithPreview(
   final count = sources.isEmpty
       ? (imported: 0, merged: 0)
       : await (importer ?? importService.importSources)(sources);
+  if (importer == null && sources.isNotEmpty) SourceSync.applied.value++;
   // 清單換新的那一幀先畫完再提示，兩件事不擠在同一幀（ADR 0037 策略一）。
   if (sources.isNotEmpty) await WidgetsBinding.instance.endOfFrame;
   final unsupported = sources

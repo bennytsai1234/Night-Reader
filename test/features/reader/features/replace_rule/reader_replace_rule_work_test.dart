@@ -9,6 +9,7 @@ import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/core/sync/replace_rule_sync.dart';
 import 'package:night_reader/features/reader/features/replace_rule/reader_replace_rule_page.dart';
+import 'package:night_reader/features/replace_rule/widgets/replace_rule_import_sheet.dart';
 import 'package:night_reader/features/reader/features/replace_rule/reader_replace_rule_select_bar.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
@@ -385,6 +386,25 @@ void main() {
       );
     }
     expect(rule(2), findsNothing);
+  });
+
+  testWidgets('開著時從外面的連結匯入規則，清單馬上看得到', (tester) async {
+    await openPage(tester, count: 1);
+    final done = importReplaceRulesWithPreview(
+      tester.element(find.byType(ReaderReplaceRulePage)),
+      '[{"id":1700000000006,"name":"外面來的","pattern":"乙","isEnabled":true}]',
+      dao: dao,
+    );
+    await settleIo(tester);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('匯入 1 個'));
+    for (var i = 0; i < 2; i++) {
+      await settleIo(tester);
+      await tester.pumpAndSettle();
+    }
+    await done;
+
+    expect(find.text('外面來的'), findsOneWidget);
   });
 
   testWidgets('搜尋中刪掉唯一一條，之後同步進來不符合的：說找不到，不說還沒有', (tester) async {
