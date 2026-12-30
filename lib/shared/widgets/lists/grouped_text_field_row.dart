@@ -320,6 +320,10 @@ TextStyle groupedInputStyle(BuildContext context, TextStyle style) {
       .merge(style);
 }
 
+/// 多行輸入框替游標在行尾留的寬度：[TextField] 預設的游標寬 2，加上
+/// [RenderEditable] 留的 1。
+const double _caretMargin = 3;
+
 /// 輸入框裡字的那一塊（不含輸入框的內距）。行數固定（最少與最多一樣）的
 /// 框只看行數，每一行撐滿一條：字可能之後才填進來；行數會變的框照現在的
 /// 字 [text] 排，畫框裡會顯示的字（沒字時是提示字 [hint]）。[style] 是
@@ -337,12 +341,14 @@ GroupedItemShape groupedTextFieldShape(
 }) {
   final scaler = MediaQuery.textScalerOf(context);
   final fixed = maxLines != null && (minLines ?? 1) == maxLines;
+  // 會換行的框，字排在扣掉游標之後的寬度裡；提示字不扣。
+  final textWidth = math.max(0.0, maxLines == 1 ? width : width - _caretMargin);
   final painter = TextPainter(
     text: TextSpan(text: fixed ? '' : text, style: style),
     strutStyle: StrutStyle.fromTextStyle(style, forceStrutHeight: true),
     textScaler: scaler,
     textDirection: Directionality.of(context),
-  )..layout(maxWidth: math.max(0, width));
+  )..layout(maxWidth: textWidth);
   final line = painter.preferredLineHeight;
   final fontSize = scaler.scale(
     style.fontSize ?? AppTextStyles.bodyBase.fontSize!,
@@ -370,7 +376,7 @@ GroupedItemShape groupedTextFieldShape(
       context,
       text,
       style: style,
-      width: width,
+      width: textWidth,
       maxLines: maxLines,
       strutStyle: StrutStyle.fromTextStyle(style, forceStrutHeight: true),
       ellipsized: true,

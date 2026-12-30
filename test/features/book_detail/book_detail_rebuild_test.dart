@@ -185,6 +185,44 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('目錄換倒序、搜尋：換內容那一幀只建看得到的列，下一幀補齊', (tester) async {
+    final provider = await pumpDetail(tester);
+    tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position
+        .jumpTo(600);
+    await tester.pumpAndSettle();
+    final height = tester.view.physicalSize.height / 3;
+    List<double> tops() => [
+      for (final row
+          in find.byType(BookTocChapterRow, skipOffstage: false).evaluate())
+        tester.getTopLeft(find.byWidget(row.widget, skipOffstage: false)).dy,
+    ];
+    int hidden() => tops().where((top) => top >= height || top <= -100).length;
+    int shown() => tops().where((top) => top < height && top > 0).length;
+    expect(hidden(), greaterThan(2));
+    final before = shown();
+
+    provider.toggleSort();
+    await tester.pump();
+    expect(hidden(), 0);
+    expect(shown(), before, reason: '看得到的列同一幀全換好');
+    expect(tester.binding.hasScheduledFrame, isTrue);
+    await tester.pump();
+    expect(hidden(), greaterThan(2));
+
+    provider.setSearchQuery('章');
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    provider.setSearchQuery('第');
+    provider.toggleSort();
+    await tester.pump();
+    expect(hidden(), 0);
+    await tester.pump();
+    expect(hidden(), greaterThan(2));
+    await tester.pumpAndSettle(const Duration(milliseconds: 350));
+  });
+
   testWidgets('打開詳情：頁首晚一幀建，頁面露出來的第一幀就在', (tester) async {
     await pumpApp(
       tester,

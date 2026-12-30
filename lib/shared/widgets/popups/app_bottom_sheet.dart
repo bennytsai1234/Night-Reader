@@ -126,6 +126,7 @@ class AppBottomSheet extends StatelessWidget {
                                       context,
                                       GroupedListView.itemsOf(children),
                                       constraints.maxWidth,
+                                      maxHeight: maxHeight,
                                     ),
                                   ),
                                 ),

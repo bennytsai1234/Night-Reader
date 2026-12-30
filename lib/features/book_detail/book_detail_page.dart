@@ -30,6 +30,7 @@ import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/widgets/lists/hidden_first_frame.dart';
 import 'package:night_reader/shared/widgets/lists/expandable_rows.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/lists/offscreen_rows.dart';
 import 'package:night_reader/features/source_manager/source_editor_page.dart';
 import 'package:night_reader/features/source_manager/source_debug_page.dart';
 import 'package:night_reader/features/source_login/source_login_page.dart';
@@ -186,6 +187,31 @@ class _BookDetailPageState extends State<BookDetailPage>
   /// 目錄清單本身：捲軸照它排好的列讀位置。
   final GlobalKey _tocListKey = GlobalKey();
 
+  /// 目錄換倒序、搜尋時整份列都換掉，畫面外的晚一格建。
+  final _offscreen = OffscreenRows();
+
+  BookDetailProvider? _tocOf;
+  ({int revision, bool reversed, bool searching})? _shownToc;
+
+  void _onTocChanged() {
+    final toc = _tocShape(_tocOf!);
+    final before = _shownToc!;
+    if (toc.revision == before.revision) return;
+    _shownToc = toc;
+    // 收放卷的列要滑到畫面外，不能不建。
+    if (toc.reversed != before.reversed || toc.searching || before.searching) {
+      _offscreen.holdForThisFrame();
+    }
+  }
+
+  static ({int revision, bool reversed, bool searching}) _tocShape(
+    BookDetailProvider provider,
+  ) => (
+    revision: provider.tocRevision,
+    reversed: provider.isReversed,
+    searching: provider.hasActiveTocSearch,
+  );
+
   /// 匯出全書的進度（0–1）；null 表示沒有在匯出。只有選單那一項看它，
   /// 不通知整頁（ADR 0018）。
   final ValueNotifier<double?> _exportProgress = ValueNotifier(null);
@@ -250,6 +276,7 @@ class _BookDetailPageState extends State<BookDetailPage>
     _locateCover.dispose();
     _volumeMotion.dispose();
     _chapterListController.dispose();
+    _offscreen.dispose();
     _scrollController.dispose();
     super.dispose();
   }
@@ -268,13 +295,17 @@ class _BookDetailPageState extends State<BookDetailPage>
   @override
   Widget build(BuildContext context) {
     return ChangeNotifierProxyProvider<SettingsProvider?, BookDetailProvider>(
-      create: (_) => BookDetailProvider(
-        widget.searchBook ??
-            AggregatedSearchBook(book: widget.book!, sources: []),
-        entrance: _entrance!,
-        cover: widget.cover,
-        cancelVolumeMotion: _volumeMotion.clear,
-      ),
+      create: (_) {
+        final provider = BookDetailProvider(
+          widget.searchBook ??
+              AggregatedSearchBook(book: widget.book!, sources: []),
+          entrance: _entrance!,
+          cover: widget.cover,
+          cancelVolumeMotion: _volumeMotion.clear,
+        );
+        _shownToc = _tocShape(provider);
+        return (_tocOf = provider)..addListener(_onTocChanged);
+      },
       update: (_, settings, provider) => provider!
         ..setHideUnreadChapterTitles(
           settings?.hideUnreadChapterTitles ?? false,
@@ -448,6 +479,25 @@ class _BookDetailPageState extends State<BookDetailPage>
   /// 骨架；資料到了照骨架換場（[SliverSkeletonSwitcher]）換成內容。
   Widget _buildContent(BuildContext context) {
     final padding = MediaQuery.paddingOf(context);
+    final slivers = [
+      SliverPadding(
+        padding: ReadableWidth.insetOf(context),
+        sliver: SliverMainAxisGroup(
+          slivers: [
+            _buildDetailHeader(context),
+            // 載入中骨架照這一輪開始時手上存著的書排，只畫有依據的部分；
+            // 資料到了在骨架底下排好內容，照骨架換場換過去，骨架不變形。
+            _buildSkeletonSwitcher(context),
+            // 底部讓出浮動閱讀鈕（已含在 padding.bottom 裡）。
+            SliverPadding(
+              padding: EdgeInsets.only(
+                bottom: padding.bottom + AppGrouped.sectionGap,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ];
     return Selector<BookDetailProvider, int>(
       selector: (_, provider) => provider.filteredChapters.length,
       builder: (context, chapterCount, child) {
@@ -464,27 +514,14 @@ class _BookDetailPageState extends State<BookDetailPage>
           child: child!,
         );
       },
-      child: CustomScrollView(
-        controller: _scrollController,
-        slivers: [
-          SliverPadding(
-            padding: ReadableWidth.insetOf(context),
-            sliver: SliverMainAxisGroup(
-              slivers: [
-                _buildDetailHeader(context),
-                // 載入中骨架照這一輪開始時手上存著的書排，只畫有依據的部分；
-                // 資料到了在骨架底下排好內容，照骨架換場換過去，骨架不變形。
-                _buildSkeletonSwitcher(context),
-                // 底部讓出浮動閱讀鈕（已含在 padding.bottom 裡）。
-                SliverPadding(
-                  padding: EdgeInsets.only(
-                    bottom: padding.bottom + AppGrouped.sectionGap,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
+      child: ListenableBuilder(
+        listenable: _offscreen,
+        // [slivers] 是同一份，換預留範圍時內容不重建。
+        builder: (_, _) => CustomScrollView(
+          controller: _scrollController,
+          scrollCacheExtent: _offscreen.extent,
+          slivers: slivers,
+        ),
       ),
     );
   }

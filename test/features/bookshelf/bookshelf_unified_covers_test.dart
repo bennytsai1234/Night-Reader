@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
@@ -9,9 +10,11 @@ import 'package:night_reader/core/sync/settings_sync.dart';
 import 'package:night_reader/shared/widgets/book/book_cover_widget.dart';
 import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
+import 'package:night_reader/features/bookshelf/widgets/bookshelf_book_tiles.dart';
 import 'package:night_reader/shared/shelf_look.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/cover_colors.dart';
 import '../../support/shelf_fakes.dart';
 
 class _FakeBookSourceDao extends Fake implements BookSourceDao {}
@@ -151,4 +154,96 @@ void main() {
     expect(tiles, unorderedEquals(['a', 'b']));
     expect({ShelfLook.positionOf('a'), ShelfLook.positionOf('b')}, {0.0, 1.0});
   });
+
+  for (final grid in [true, false]) {
+    testWidgets('順序變了，預設封面馬上照新的位置換顏色：${grid ? '網格' : '列表'}', (tester) async {
+      tester.view.physicalSize = const Size(1200, 2700);
+      addTearDown(tester.view.reset);
+      Book shelved(String name, int read) => Book(
+        bookUrl: name,
+        origin: 'o',
+        name: name,
+        durChapterTime: read,
+        isInBookshelf: true,
+      );
+      final shelf = [
+        shelved('甲', 4),
+        shelved('乙', 3),
+        shelved('丙', 2),
+        shelved('丁', 1),
+      ];
+      await setUpShelf({'bookshelf_is_grid': grid}, shelf: shelf);
+      await pumpShelf(tester);
+
+      Future<void> check(String action) async {
+        await tester.pumpAndSettle();
+        await expectFreshCoverColors(tester, provider, reason: action);
+      }
+
+      // 剛讀過的書移到最前面。
+      final dao = GetIt.instance<BookDao>() as ShelfBookDao;
+      dao.shelf[3] = shelved('丁', 9);
+      await provider.loadBooks();
+      expect(provider.shownBooks.first.name, '丁');
+      await check('移到最前面');
+
+      dao.shelf.add(shelved('戊', 10));
+      await provider.loadBooks();
+      expect(provider.shownBooks, hasLength(5));
+      await check('加入新書');
+
+      await provider.setSortMode(BookshelfSortMode.bookName);
+      await check('換排序');
+    });
+
+    testWidgets('同一本書的內容原地改掉，書卡重建時照新的畫：${grid ? '網格' : '列表'}', (tester) async {
+      await setUpShelf({});
+      final book = Book(
+        bookUrl: 'u',
+        origin: 'o',
+        name: '甲',
+        coverUrl: cover,
+        chapterIndex: 1,
+        durChapterTime: 1,
+        totalChapterNum: 10,
+      );
+      Future<void> pumpCard() => tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 200,
+                height: 400,
+                child: grid
+                    ? BookshelfGridTile(book: book)
+                    : BookshelfListCard(book: book),
+              ),
+            ),
+          ),
+        ),
+      );
+      double progress() => tester
+          .widget<FractionallySizedBox>(
+            find.descendant(
+              of: find.byType(BookshelfProgressLine),
+              matching: find.byType(FractionallySizedBox),
+            ),
+          )
+          .widthFactor!;
+      await pumpCard();
+      expect(progress(), 0.2);
+
+      const newCover = 'https://s.example/new.jpg';
+      book
+        ..chapterIndex = 4
+        ..coverUrl = newCover;
+      await pumpCard();
+      expect(progress(), 0.5);
+      expect(tileCover(tester), newCover);
+
+      book.totalChapterNum = 5;
+      await pumpCard();
+      expect(progress(), 1);
+    });
+  }
 }

@@ -141,7 +141,7 @@ void main() {
             .height,
       );
     }
-    expect(counts.first, 4);
+    expect(counts.first, 0);
     for (var i = 1; i < counts.length; i++) {
       expect(counts[i] - counts[i - 1], lessThanOrEqualTo(3));
     }
