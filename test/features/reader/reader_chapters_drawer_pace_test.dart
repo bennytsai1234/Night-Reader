@@ -791,6 +791,85 @@ void main() {
     }
   }
 
+  testWidgets('收著時換配色、目錄拆掉後再打開：和沒換過的一模一樣，建的格數和第一次打開一樣', (tester) async {
+    final screen = GlobalKey();
+    Future<Uint8List> shot() async {
+      final boundary =
+          screen.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+      return (await tester.runAsync(() async {
+        final image = await boundary.toImage();
+        final bytes = await image.toByteData();
+        image.dispose();
+        return bytes!.buffer.asUint8List();
+      }))!;
+    }
+
+    /// 打開，數看得到的列幾格建完；滑出多快還看電腦當下忙不忙，不能數。
+    Future<int> framesToBuild() async {
+      panel.open();
+      var count = 0;
+      do {
+        await tester.pump(const Duration(milliseconds: 8));
+        expect(++count, lessThan(100), reason: '一直沒建完');
+        if (blanks(tester).isNotEmpty) {
+          expect(
+            left(tester),
+            -tester.getSize(find.byType(Drawer)).width,
+            reason: '還沒建完就露出來',
+          );
+        }
+      } while (blanks(tester).isNotEmpty);
+      return count;
+    }
+
+    /// 搜尋過、切到書籤捲走後收起，[recolour] 時換成淺色；再打開，交回目錄與
+    /// 書籤兩頁的畫面。
+    Future<List<Uint8List>> reopened({required bool recolour}) async {
+      await tester.pumpWidget(const SizedBox());
+      await pump(tester, screen: screen);
+      if (recolour) theme.value = ThemeData.dark();
+      final first = await framesToBuild();
+      await openFully(tester);
+      await tester.tap(find.byIcon(Icons.search_rounded));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(EditableText), '章29');
+      await tester.pumpAndSettle();
+      Navigator.of(tester.element(find.byType(EditableText))).pop();
+      await tester.pumpAndSettle();
+      expect(shown('章100'), findsNothing, reason: '正在搜尋');
+      await tester.tap(find.text('書籤'));
+      await tester.pumpAndSettle();
+      await tester.drag(find.text('書籤2'), const Offset(0, -500));
+      await tester.pumpAndSettle();
+      panel.close();
+      await tester.pumpAndSettle();
+      current.value = 200;
+      if (recolour) theme.value = ThemeData.light();
+      await tester.pump();
+      await tester.pumpAndSettle(AppMotion.stillGap);
+      await tester.pump(AppMotion.stillGap);
+      await tester.pump();
+      expect(
+        find.byType(ReaderChaptersDrawer, skipOffstage: false),
+        recolour ? findsNothing : findsOneWidget,
+      );
+      final again = await framesToBuild();
+      if (recolour) expect(again, first);
+      await openFully(tester);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      final toc = await shot();
+      await tester.tap(find.text('書籤'));
+      await tester.pumpAndSettle();
+      return [toc, await shot()];
+    }
+
+    final actual = await reopened(recolour: true);
+    final expected = await reopened(recolour: false);
+    expect(differing(actual[0], expected[0]), isNull, reason: '目錄');
+    expect(differing(actual[1], expected[1]), isNull, reason: '書籤');
+  });
+
   testWidgets('拖曳鈕按住時重新整理目錄：顏色與拖動都不中斷', (tester) async {
     await pump(tester);
     await openFully(tester);

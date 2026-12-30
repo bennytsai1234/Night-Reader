@@ -141,7 +141,6 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
 
   /// 正在看哪個分頁；每次打開都從目錄開始。
   final _tab = ValueNotifier(_DrawerTab.chapters);
-  final _visitedMarks = <_DrawerTab>{};
 
   /// 剛打開、下一次建畫面時重設（[ReaderChaptersDrawer.shown]）。等到建
   /// 畫面時才做，用的是打開那一刻換上的最新目錄。
@@ -744,12 +743,10 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
         return;
       }
       _pace?.finish();
-      if (!_visitedMarks.add(tab)) {
-        final marks = tab == _DrawerTab.bookmarks
-            ? widget.bookmarks
-            : widget.highlights;
-        if (marks is ReaderMarks<Object>) unawaited(marks.retryRead());
-      }
+      final marks = tab == _DrawerTab.bookmarks
+          ? widget.bookmarks
+          : widget.highlights;
+      if (marks is ReaderMarks<Object>) marks.visit();
     },
   );
 
