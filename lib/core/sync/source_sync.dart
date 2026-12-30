@@ -52,8 +52,9 @@ class SourceSync extends SyncKind {
 
   static const String kind = 'sources';
 
-  /// 套用了另一台的書源（新增、修改、刪除）時加一：把書源清單讀進記憶體的
-  /// 頁面（書源管理）聽它重讀。沒有實際改到這台的書源時不加。
+  /// 套用了另一台的書源（新增、修改、刪除），或從外面的連結、檔案匯入書源時
+  /// 加一：把書源清單讀進記憶體的頁面（書源管理）聽它重讀。沒有實際改到這台
+  /// 的書源時不加。
   static final ValueNotifier<int> applied = ValueNotifier(0);
 
   @override

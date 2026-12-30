@@ -21,8 +21,9 @@ class ReplaceRuleSync extends SyncKind {
 
   static const String kind = 'replace_rules';
 
-  /// 這台的替換規則因同步而變了（套用了另一台的規則，或規則換了編號）時
-  /// 加一：把規則清單讀進記憶體的頁面（閱讀器的替換規則頁）聽它重讀。
+  /// 這台的替換規則因同步而變了（套用了另一台的規則，或規則換了編號），或從
+  /// 外面的連結、檔案匯入規則時加一：把規則清單讀進記憶體的頁面（閱讀器的替換
+  /// 規則頁）聽它重讀。
   static final ValueNotifier<int> applied = ValueNotifier(0);
 
   @override
