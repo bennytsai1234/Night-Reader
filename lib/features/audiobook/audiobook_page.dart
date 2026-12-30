@@ -1261,9 +1261,10 @@ class _ControlDock extends StatelessWidget {
 /// （[PlaybackSteps]）。拖動時畫拖到的位置（[_scrubbing]），不跟著播放位置跳
 /// 回去，放開才跳過去（同漫畫的進度條）。
 ///
-/// 讀屏念的百分比、讀屏與鍵盤往前往後跳的起點都是滑桿手上的位置，所以開著
-/// TalkBack 這類讀屏、或進度條拿著鍵盤焦點時，每次回報都交給滑桿。自動點擊、
-/// 隨選朗讀也會讓系統要讀屏資料，但不照它調進度，照樣只在看得出差別時重建。
+/// 不看有沒有開讀屏：Android 上任何無障礙服務（自動點擊、隨選朗讀）讀過一次
+/// 畫面，系統給的讀屏狀態就一直是開著的，照它重建等於每次回報都重畫。讀屏念的
+/// 百分比和畫面上的時間一起更新；讀屏、開關控制與鍵盤往前往後跳，則從播放器
+/// 當下的位置算（[_landing]）。
 class _ProgressBar extends StatefulWidget {
   const _ProgressBar({required this.player, required this.total});
 
@@ -1285,6 +1286,13 @@ class _ProgressBarState extends State<_ProgressBar> {
   /// （[_dropStaleDrag]）：進度條跟著播放位置，手指再移動、放開都不算，下一次
   /// 按下才重新記。
   (int, int)? _dragIn;
+
+  /// 手指（或滑鼠）正按在進度條上。
+  bool _touching = false;
+
+  /// 這一次調整的落點要加多少（毫秒）：手指拖到哪就是哪，是 0；讀屏與鍵盤是從
+  /// 滑桿手上的位置加減一步，補上它比播放器慢了多少。
+  double _behind = 0;
 
   final FocusNode _focus = FocusNode(debugLabel: '有聲書進度條');
   late bool _focused = _focus.hasFocus;
@@ -1333,6 +1341,15 @@ class _ProgressBarState extends State<_ProgressBar> {
     _scrubbing = null;
   }
 
+  void _startChange(double shown) {
+    _dragIn = _playingIn;
+    _behind = _touching ? 0 : player.position.value.inMilliseconds - shown;
+  }
+
+  /// 滑桿報的位置 [ms] 實際落在哪；滑桿已經到頭或到尾時就是頭尾。
+  double _landing(double ms, int max) =>
+      ms <= 0 || ms >= max ? ms : (ms + _behind).clamp(0, max).toDouble();
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -1348,7 +1365,7 @@ class _ProgressBarState extends State<_ProgressBar> {
       // 進度條約 330 點寬，一格不到一點。
       steps: 400,
       seconds: true,
-      everyReport: _focused || MediaQuery.accessibleNavigationOf(context),
+      everyReport: _focused,
       builder: (context, played) {
         final max = total?.inMilliseconds ?? 0;
         final scrubbing = _scrubbing;
@@ -1364,24 +1381,30 @@ class _ProgressBarState extends State<_ProgressBar> {
               data: sliderTheme,
               child: SizedBox(
                 height: 28,
-                child: Slider(
-                  focusNode: _focus,
-                  value: value,
-                  max: max <= 0 ? 1 : max.toDouble(),
-                  // 讀屏與鍵盤每調一次也照這三步走。
-                  onChangeStart: (_) => _dragIn = _playingIn,
-                  onChanged: max <= 0
-                      ? null
-                      : (ms) {
-                          if (_dragIn != _playingIn) return;
-                          setState(() => _scrubbing = ms);
-                        },
-                  onChangeEnd: (ms) {
-                    final moved = _scrubbing != null && _dragIn == _playingIn;
-                    setState(_endDrag);
-                    if (!moved) return;
-                    unawaited(player.seek(Duration(milliseconds: ms.round())));
-                  },
+                child: Listener(
+                  onPointerDown: (_) => _touching = true,
+                  onPointerUp: (_) => _touching = false,
+                  onPointerCancel: (_) => _touching = false,
+                  child: Slider(
+                    focusNode: _focus,
+                    value: value,
+                    max: max <= 0 ? 1 : max.toDouble(),
+                    // 讀屏與鍵盤每調一次也照這三步走。
+                    onChangeStart: _startChange,
+                    onChanged: max <= 0
+                        ? null
+                        : (ms) {
+                            if (_dragIn != _playingIn) return;
+                            setState(() => _scrubbing = _landing(ms, max));
+                          },
+                    onChangeEnd: (ms) {
+                      final moved = _scrubbing != null && _dragIn == _playingIn;
+                      setState(_endDrag);
+                      if (!moved) return;
+                      final to = _landing(ms, max).round();
+                      unawaited(player.seek(Duration(milliseconds: to)));
+                    },
+                  ),
                 ),
               ),
             ),

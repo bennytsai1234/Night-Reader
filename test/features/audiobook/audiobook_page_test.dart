@@ -160,10 +160,10 @@ void main() {
     );
   }
 
-  /// TalkBack 這類真的在用的讀屏開著或關掉。
-  void screenReader(WidgetTester tester, {required bool on}) {
+  /// 系統說讀屏開著。TalkBack 會這樣報，自動點擊、隨選朗讀讀過一次畫面也會。
+  void screenReader(WidgetTester tester) {
     tester.platformDispatcher.accessibilityFeaturesTestValue =
-        FakeAccessibilityFeatures(accessibleNavigation: on);
+        const FakeAccessibilityFeatures(accessibleNavigation: true);
     addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
   }
 
@@ -1087,7 +1087,8 @@ void main() {
   });
 
   // 20 分鐘一集時，這些位置（毫秒）前後半秒內百分比會進位。滑桿手上的位置
-  // 晚半秒，讀屏就少念一個百分點，往前往後跳的落點也早半秒。
+  // 可能晚半秒：讀屏念的百分比要和畫面上的時間一致，往前往後跳要從播放器當下
+  // 的位置算。
   const roundingEdges = [
     173500, 174000, 174500, 175000, //
     341500, 342000, 342500, 343000,
@@ -1102,7 +1103,7 @@ void main() {
       final book = _book();
       world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
       await tester.runAsync(() => world.seed(book));
-      screenReader(tester, on: true);
+      screenReader(tester);
       await open(tester, book);
       await settle(tester);
       final bar = find.semantics.byFlag(SemanticsFlag.isSlider);
@@ -1124,7 +1125,7 @@ void main() {
         await playTo();
         expect(
           bar.evaluate().single.value,
-          '${(at / 1200000 * 100).round()}%',
+          '${(at ~/ 1000 * 1000 / 1200000 * 100).round()}%',
           reason: '$at',
         );
         tester.semantics.increase(bar);
@@ -1138,6 +1139,20 @@ void main() {
         await expectStored(tester, book, at - step);
       }
 
+      // 離頭尾不到一步，就停在頭尾。
+      for (final (at, action, to) in [
+        (30500, tester.semantics.decrease, 0),
+        (1190500, tester.semantics.increase, 1200000),
+      ]) {
+        for (final ms in [at - 500, at]) {
+          world.engine.advance(Duration(milliseconds: ms));
+          await tester.pump();
+        }
+        action(bar);
+        await tester.pump();
+        expect(world.engine.position.inMilliseconds, to);
+      }
+
       await close(tester);
     },
     variant: const TargetPlatformVariant({
@@ -1146,23 +1161,19 @@ void main() {
     }),
   );
 
-  testWidgets('the progress bar only follows visible progress, and catches up '
-      'the moment a screen reader is turned on', (tester) async {
+  testWidgets('the progress bar only follows visible progress, even while the '
+      'system reports a screen reader', (tester) async {
     final book = _book();
     world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
     await tester.runAsync(() => world.seed(book));
+    screenReader(tester);
     await open(tester, book);
     await settle(tester);
     final slider = find.byType(Slider);
-    double shown() => tester.widget<Slider>(slider).value;
     Future<void> playTo(int ms) async {
       world.engine.advance(Duration(milliseconds: ms));
       await tester.pump();
     }
-
-    // 自動點擊、隨選朗讀這類服務開著：系統要讀屏資料，但沒有人照它調進度。
-    final services = tester.ensureSemantics();
-    await tester.pump();
 
     // 一分鐘回報 120 次，時間文字只換 60 次。
     var rebuilt = 0;
@@ -1177,24 +1188,15 @@ void main() {
     }
     expect(rebuilt, lessThanOrEqualTo(61));
 
+    // 手指點哪就跳到哪，不加上滑桿比播放器慢的那一點。
     await playTo(174000);
     await playTo(174500);
-    expect(shown(), 174000);
-    screenReader(tester, on: true);
+    expect(tester.widget<Slider>(slider).value, 174000);
+    await tester.tap(slider);
     await tester.pump();
-    expect(shown(), 174500);
-    await playTo(174750);
-    expect(shown(), 174750);
-
-    screenReader(tester, on: false);
-    await tester.pump();
-    await playTo(175000);
-    await playTo(175500);
-    expect(shown(), 175000);
-
-    services.dispose();
+    expect(world.engine.position.inMilliseconds, 600000);
     await close(tester);
-  }, semanticsEnabled: false);
+  });
 
   testWidgets('while the progress bar has keyboard focus, the arrow keys '
       'move from the exact playing position', (tester) async {
