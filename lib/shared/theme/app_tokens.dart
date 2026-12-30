@@ -394,6 +394,24 @@ class AppMotion {
     curve: fadeCurve,
   );
 
+  // 底部提示（ADR 0099）：進場走 [spring]，收起走 [fade]。
+
+  /// 從定位下方多遠浮上來。看得出從下面來，又碰不到書架的分頁列。
+  static const double noticeRise = 14;
+
+  /// 收起時沉下去多遠。
+  static const double noticeSink = 6;
+
+  /// 淡入比浮上來早四分之一結束，最後一小段只剩位置在收尾。
+  static const Curve noticeFadeInCurve = Interval(
+    0,
+    0.75,
+    curve: AppCurves.easeOut,
+  );
+
+  /// 換下一則時長條不動、只換字，在 [spring] 的前 [fade] 內換完。
+  static final Curve noticeTextCurve = cardShiftFadeCurve;
+
   /// 書架網格與列表互換、換排序：先停 [stillGap] 讓新清單在靜止的畫面上建好，
   /// 再淡 [fade]，總長是兩者相加（ADR 0037 策略一）。
   static final Duration viewSwitchFade = fade + stillGap;

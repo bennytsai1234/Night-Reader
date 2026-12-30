@@ -994,6 +994,28 @@ void main() {
       });
     }
 
+    testWidgets('提示換成下一則時，對話讓出的位置不縮回再撐開', (tester) async {
+      final session = await openChat(tester, theme, PageService());
+      await submit(tester, session, '調整字號');
+      await tester.pump(AppNotice.duration * 2);
+      await tester.pumpAndSettle();
+      final text = find.textContaining('正文字號').first;
+      final rest = tester.getRect(text).bottom;
+      final notices = AppNotice.of(tester.element(text));
+      notices.show('第一則');
+      await tester.pumpAndSettle();
+      final lifted = tester.getRect(text).bottom;
+      expect(lifted, lessThan(rest));
+      notices.show('第二則');
+      for (var i = 0; i < 60; i++) {
+        await tester.pump(const Duration(microseconds: 8333));
+        expect(tester.getRect(text).bottom, lifted, reason: '$i');
+      }
+      await tester.pump(AppNotice.duration);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(text).bottom, rest);
+    });
+
     testWidgets('回看最早一筆時橫向開關鍵盤，輸入框換排不推走舊訊息', (tester) async {
       await review(tester);
       tester.view

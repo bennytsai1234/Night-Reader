@@ -430,6 +430,24 @@ void main() {
       return file.path;
     }
 
+    /// 和 App 存圖一樣，寫好另一個檔再換上。引擎讀圖時把圖檔對映進記憶體，就地
+    /// 覆寫會先把檔案截短：Linux 上整個測試程序直接被系統中止，沒有錯誤訊息。
+    /// Windows 在對映放開前不讓換，等一下再試。
+    void swapPicture(File file, List<int> bytes, {required DateTime modified}) {
+      final next = File('${file.path}.part')
+        ..writeAsBytesSync(bytes)
+        ..setLastModifiedSync(modified);
+      for (var tries = 0; ; tries++) {
+        try {
+          next.renameSync(file.path);
+          return;
+        } on FileSystemException {
+          if (!Platform.isWindows || tries == 200) rethrow;
+          sleep(const Duration(milliseconds: 5));
+        }
+      }
+    }
+
     /// 讀一張圖，停在 [decoding] 說的那一步：還在查圖檔，或已經開始解碼。
     /// 回傳讀圖的結果與放行查圖檔的動作。
     Future<({Future<ui.Image?> loaded, void Function() answer})> start(
@@ -540,11 +558,11 @@ void main() {
         }
 
         await microtasks();
-        file
-          ..writeAsBytesSync(replacement)
-          ..setLastModifiedSync(
-            before.modified.add(const Duration(minutes: 1)),
-          );
+        swapPicture(
+          file,
+          replacement,
+          modified: before.modified.add(const Duration(minutes: 1)),
+        );
         final changed = file.statSync();
         final fresh = IOOverrides.runZoned(
           () => images.load(path, 60),

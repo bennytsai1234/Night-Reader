@@ -43,6 +43,7 @@ void main() {
     notices.show('第三條');
     old.close();
     await tester.pump();
+    await tester.pump(AppMotion.fade);
     expect(find.text('第一條'), findsNothing);
     expect(find.text('第二條'), findsNothing);
     expect(find.text('第三條'), findsOneWidget);
@@ -52,46 +53,290 @@ void main() {
     expect(bar, findsNothing);
   });
 
-  testWidgets('提示一路平均淡入、淡出，不會一幀跳到不透明', (tester) async {
-    await open(tester);
-    double shown() => tester
-        .widgetList<FadeTransition>(
-          find.ancestor(
-            of: find.text('已加入書架'),
-            matching: find.byType(FadeTransition),
+  group('進退場', () {
+    const frame = Duration(microseconds: 8333);
+
+    /// [message] 那一份現在多濃、上緣在哪。底下被蓋過的舊內容不算。
+    ({double opacity, double top}) look(WidgetTester tester, String message) {
+      final text = find.text(message);
+      return (
+        opacity: tester
+            .widgetList<FadeTransition>(
+              find.ancestor(
+                of: text,
+                matching: find.descendant(
+                  of: bar,
+                  matching: find.byType(FadeTransition),
+                ),
+              ),
+            )
+            .fold(1, (value, fade) => value * fade.opacity.value),
+        top: tester.getTopLeft(text).dy,
+      );
+    }
+
+    /// 長條本身（不管裡面是哪一則字）：最外面那一層淡入淡出與裁圓角的上緣。
+    ({double opacity, double top}) strip(WidgetTester tester) {
+      final clip = find.descendant(of: bar, matching: find.byType(ClipRRect));
+      return (
+        opacity: tester
+            .widget<FadeTransition>(
+              find
+                  .ancestor(
+                    of: clip.first,
+                    matching: find.byType(FadeTransition),
+                  )
+                  .first,
+            )
+            .opacity
+            .value,
+        top: tester.getTopLeft(clip.first).dy,
+      );
+    }
+
+    /// 逐格記下長條的樣子，直到 [done] 或提示拿掉。
+    Future<List<({double opacity, double top})>> film(
+      WidgetTester tester, {
+      bool Function()? done,
+    }) async {
+      final frames = <({double opacity, double top})>[];
+      while (frames.length < 80 && bar.evaluate().isNotEmpty) {
+        frames.add(strip(tester));
+        if (done?.call() ?? false) break;
+        await tester.pump(frame);
+      }
+      return frames;
+    }
+
+    void expectSmooth(List<({double opacity, double top})> frames) {
+      for (var i = 1; i < frames.length; i++) {
+        final (a, b) = (frames[i - 1], frames[i]);
+        expect((b.opacity - a.opacity).abs(), lessThan(0.1), reason: '$i');
+        expect((b.top - a.top).abs(), lessThan(1.5), reason: '$i');
+      }
+    }
+
+    testWidgets('從下方不遠處浮到定位，收起時微微沉下去，每一格都接得上', (tester) async {
+      await open(tester);
+      final notice = notices.show('已加入書架');
+      await tester.pump();
+      final entering = await film(
+        tester,
+        done: () => notices.presence.value?.animation.isCompleted ?? false,
+      );
+      final rest = strip(tester).top;
+      expect(entering.length, greaterThan(40));
+      expect(entering.first.opacity, 0);
+      expect(entering.first.top, closeTo(rest + AppMotion.noticeRise, 0.01));
+      expect(entering.last.opacity, 1);
+      expectSmooth(entering);
+
+      notice.close();
+      await tester.pump();
+      final leaving = await film(tester);
+      expect(leaving.length, greaterThan(25));
+      expect(leaving.last.opacity, lessThan(0.1));
+      expect(
+        leaving.last.top,
+        inInclusiveRange(rest + 5, rest + AppMotion.noticeSink),
+      );
+      expectSmooth(leaving);
+      expect(bar, findsNothing);
+    });
+
+    testWidgets('換下一則時長條留在原位不變淡，只有字換過去', (tester) async {
+      await open(tester);
+      notices.show('第一則', action: (label: '復原', onPressed: () {}));
+      await tester.pumpAndSettle();
+      final before = strip(tester);
+      notices.show('第二則', action: (label: '復原', onPressed: () {}));
+      await tester.pump();
+
+      expect(find.text('第一則'), findsOneWidget);
+      expect(find.text('第一則').hitTestable(), findsNothing);
+      expect(look(tester, '第二則').opacity, 0);
+      var last = 0.0;
+      while (find.text('第一則').evaluate().isNotEmpty) {
+        // 舊的整份墊在底下，新的帶底色蓋上去：兩則一樣的字不會變淡再變濃。
+        expect(look(tester, '第一則').opacity, 1);
+        final text = look(tester, '第二則').opacity;
+        expect(text - last, inInclusiveRange(0, 0.1));
+        last = text;
+        expect(strip(tester), before);
+        await tester.pump(frame);
+      }
+      expect(last, greaterThan(0.9));
+      expect(look(tester, '第二則').opacity, 1);
+      await tester.pumpAndSettle();
+      expect(strip(tester), before);
+    });
+
+    testWidgets('換字途中，新的蓋過一半才按得到，不會看著舊的字按到新的動作', (tester) async {
+      await open(tester);
+      final pressed = <String>[];
+      notices.show('第一則', action: (label: '重試', onPressed: () {}));
+      await tester.pumpAndSettle();
+      final button = tester.getCenter(find.text('重試'));
+      notices.show(
+        '第二則',
+        action: (label: '套用', onPressed: () => pressed.add('套用')),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(look(tester, '第二則').opacity, lessThan(0.5));
+      await tester.tapAt(button);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(pressed, isEmpty);
+      expect(look(tester, '第二則').opacity, greaterThan(0.5));
+      await tester.tapAt(button);
+      await tester.pumpAndSettle();
+      expect(pressed, ['套用']);
+    });
+
+    testWidgets('進場途中與收起途中換下一則，都從當下的樣子接著浮上來', (tester) async {
+      for (final leaving in [false, true]) {
+        await open(tester);
+        final old = notices.show('第一則');
+        await tester.pump();
+        if (leaving) {
+          await tester.pumpAndSettle();
+          old.close();
+          await tester.pump();
+        }
+        await tester.pump(const Duration(milliseconds: 120));
+        final before = strip(tester);
+        expect(before.opacity, inExclusiveRange(0.1, 0.9));
+        final next = notices.show('第二則');
+        await tester.pump();
+        final frames = await film(
+          tester,
+          done: () => notices.presence.value?.animation.isCompleted ?? false,
+        );
+        expect(frames.first.opacity, closeTo(before.opacity, 0.001));
+        expect(frames.first.top, closeTo(before.top, 0.001));
+        expect(frames.last.opacity, 1);
+        expectSmooth(frames);
+        next.close();
+        await tester.pumpAndSettle();
+      }
+    });
+
+    testWidgets('同一格連發兩則，仍接著畫面上那一則換字', (tester) async {
+      await open(tester);
+      notices.show('第一則');
+      await tester.pumpAndSettle();
+      final before = strip(tester);
+      notices.show('第二則');
+      notices.show('第三則');
+      await tester.pump();
+      expect(strip(tester), before);
+      expect(find.text('第一則'), findsOneWidget);
+      expect(find.text('第二則'), findsNothing);
+      await tester.pumpAndSettle();
+      expect(find.text('第一則'), findsNothing);
+      expect(look(tester, '第三則').opacity, 1);
+    });
+
+    testWidgets('進場或換字途中收起，從當下的樣子退場，不倒回舊的字', (tester) async {
+      await open(tester);
+      final first = notices.show('第一則');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+      final half = strip(tester);
+      first.close();
+      await tester.pump();
+      final leaving = await film(tester);
+      expect(leaving.first.opacity, closeTo(half.opacity, 0.001));
+      expect(leaving.first.top, closeTo(half.top, 0.001));
+      expect(leaving.last.top, greaterThan(half.top));
+      expect(leaving.last.opacity, lessThan(0.2));
+
+      notices.show('第二則');
+      await tester.pumpAndSettle();
+      final third = notices.show('第三則');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 160));
+      final text = tester
+          .widget<FadeTransition>(
+            find
+                .ancestor(
+                  of: find.text('第三則'),
+                  matching: find.byType(FadeTransition),
+                )
+                .first,
+          )
+          .opacity
+          .value;
+      third.close();
+      while (bar.evaluate().isNotEmpty) {
+        final now = tester
+            .widget<FadeTransition>(
+              find
+                  .ancestor(
+                    of: find.text('第三則'),
+                    matching: find.byType(FadeTransition),
+                  )
+                  .first,
+            )
+            .opacity
+            .value;
+        expect(now, greaterThanOrEqualTo(text));
+        await tester.pump(frame);
+      }
+    });
+
+    testWidgets('浮動時只重畫提示，底下的頁面不跟著重畫', (tester) async {
+      var painted = 0;
+      late BuildContext inside;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CustomPaint(
+              painter: _CountingPainter(() => painted++),
+              child: Builder(
+                builder: (c) {
+                  inside = c;
+                  return const SizedBox.expand();
+                },
+              ),
+            ),
           ),
-        )
-        .fold(1, (value, fade) => value * fade.opacity.value);
-    Future<List<double>> film(double end) async {
-      final values = <double>[];
-      while (values.length < 60 && bar.evaluate().isNotEmpty) {
-        values.add(shown());
-        if (values.last == end && values.length > 1) break;
-        await tester.pump(const Duration(microseconds: 8333));
+        ),
+      );
+      AppNotice.of(inside).show('已加入書架');
+      await tester.pump();
+      await tester.pump(frame);
+      final before = painted;
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(frame);
       }
-      return values;
-    }
+      expect(painted, before);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+    });
 
-    void expectSmooth(List<double> values) {
-      // 250 毫秒、每秒 120 幀約 30 幀；最陡的地方一幀也走不到一成。
-      expect(values.length, greaterThan(25));
-      for (var i = 1; i < values.length; i++) {
-        expect((values[i] - values[i - 1]).abs(), lessThan(0.1), reason: '$i');
-      }
-    }
-
-    final notice = notices.show('已加入書架');
-    await tester.pump();
-    final entering = await film(1);
-    expect(entering.first, 0);
-    expect(entering.last, 1);
-    expectSmooth(entering);
-
-    notice.close();
-    await tester.pump();
-    final leaving = await film(0);
-    expect(leaving.last, lessThan(0.1));
-    expectSmooth(leaving);
+    testWidgets('無障礙導覽時直接在定位出現，換下一則也直接換好', (tester) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(accessibleNavigation: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      await open(tester);
+      notices.show('第一則');
+      await tester.pump();
+      final first = strip(tester);
+      expect(first.opacity, 1);
+      notices.show('第二則');
+      await tester.pump();
+      expect(strip(tester), first);
+      expect(find.text('第一則'), findsNothing);
+      expect(look(tester, '第二則').opacity, 1);
+      await tester.pumpAndSettle();
+      expect(strip(tester), first);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+    });
   });
 
   testWidgets('收起途中換頁，飛到下一頁的那一份跟著一起淡出', (tester) async {
@@ -1683,4 +1928,16 @@ void main() {
       expect(acted, 1);
     });
   });
+}
+
+class _CountingPainter extends CustomPainter {
+  _CountingPainter(this.onPaint);
+
+  final VoidCallback onPaint;
+
+  @override
+  void paint(Canvas canvas, Size size) => onPaint();
+
+  @override
+  bool shouldRepaint(_CountingPainter oldDelegate) => false;
 }
