@@ -85,10 +85,15 @@ void main() {
     await GetIt.instance.reset();
   });
 
+  /// 橫拿時系統狀態列照樣佔掉最上面這一截。
+  const statusBar = 24.0;
+
   void screen(WidgetTester tester, Size size) {
     tester.view
       ..physicalSize = size
-      ..devicePixelRatio = 1;
+      ..devicePixelRatio = 1
+      ..padding = const FakeViewPadding(top: statusBar)
+      ..viewPadding = const FakeViewPadding(top: statusBar);
     addTearDown(tester.view.reset);
   }
 
@@ -204,7 +209,7 @@ void main() {
   bool visible(WidgetTester tester, Finder finder, double bottom) {
     if (finder.evaluate().isEmpty) return false;
     final rect = tester.getRect(finder);
-    return rect.top >= 0 &&
+    return rect.top >= statusBar &&
         rect.bottom <= bottom &&
         finder.hitTestable(at: Alignment.center).evaluate().isNotEmpty;
   }
@@ -278,6 +283,22 @@ void main() {
     await openSourceSheet(tester);
     await scrollTo(tester, lastSource, 390);
     expect(visible(tester, find.byType(TextField), 390), isTrue);
+  });
+
+  testWidgets('換封面：小手機直拿叫出鍵盤時版面照舊', (tester) async {
+    screen(tester, const Size(360, 640));
+    await openCoverSheet(tester);
+    await keyboard(tester, 300);
+    expect(tester.takeException(), isNull);
+    // 面板佔鍵盤上方的八成，頁首固定在清單外。
+    expect(tester.getSize(find.byType(ChangeCoverSheet)).height, 272);
+    expect(
+      find.ancestor(
+        of: find.text('更換封面'),
+        matching: find.byType(CustomScrollView),
+      ),
+      findsNothing,
+    );
   });
 
   for (final (name, open, title, last) in [

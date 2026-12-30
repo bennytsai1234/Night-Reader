@@ -149,11 +149,13 @@ class _ChangeCoverSheetBodyState extends State<_ChangeCoverSheetBody>
   @override
   Widget build(BuildContext context) {
     final chrome = AppChrome.of(context);
-    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
-    final available = MediaQuery.sizeOf(context).height - keyboard;
-    final compact = available * 0.8 < AppBottomSheet.compactHeight;
-    // 矮的面板叫出鍵盤時，鍵盤上方全部用上。
-    final height = compact && keyboard > 0 ? available : available * 0.8;
+    final media = MediaQuery.of(context);
+    final keyboard = media.viewInsets.bottom;
+    final compact = AppBottomSheet.isCompact(media);
+    // 放不下時叫出鍵盤，鍵盤上方全部用上。
+    final height = compact && keyboard > 0
+        ? AppBottomSheet.compactMaxHeight(context)
+        : (media.size.height - keyboard) * 0.8;
     final header = CoverHeader(
       bookName: widget.bookName,
       author: widget.author,

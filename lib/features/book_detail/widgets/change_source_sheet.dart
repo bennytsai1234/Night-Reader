@@ -309,13 +309,15 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent>
   ) {
     final chrome = AppChrome.of(context);
     final media = MediaQuery.of(context);
-    final height = media.size.height * 0.75;
-    final compact =
-        math.min(height, media.size.height - media.viewInsets.bottom) <
-        AppBottomSheet.compactHeight;
+    final compact = AppBottomSheet.isCompact(media);
     final header = _buildHeader(provider);
     return Container(
-      height: height,
+      height: compact
+          ? math.min(
+              media.size.height * 0.75,
+              AppBottomSheet.compactMaxHeight(context),
+            )
+          : media.size.height * 0.75,
       decoration: BoxDecoration(
         color: chrome.groupedBackground,
         borderRadius: AppRadius.topSheetXl,
