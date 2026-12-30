@@ -301,9 +301,14 @@ void main() {
     await tester.pumpWidget(
       simplifiedApp(
         Scaffold(
-          body: ReplaceEditTestPanel(
-            testInputCtrl: input,
-            testResult: '燈下讀過的話',
+          body: Builder(
+            builder: (context) => Column(
+              children: replaceEditTestSections(
+                context,
+                testInputCtrl: input,
+                testResult: '燈下讀過的話',
+              ),
+            ),
           ),
         ),
       ),

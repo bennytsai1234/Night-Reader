@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 // ignore: implementation_imports
 import 'package:file_picker/src/platform/file_picker_platform_interface.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
@@ -12,16 +13,19 @@ import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/book/book_group.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/core/chinese/chinese_utils.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
+import 'package:night_reader/features/bookshelf/widgets/bookshelf_motion.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_book_tiles.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
+import 'package:night_reader/shared/widgets/lists/later_row.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -174,6 +178,175 @@ void main() {
     expect(find.widgetWithText(BookshelfListCard, '甲'), findsWidgets);
   });
 
+  /// 畫出來的書卡（還沒輪到的只佔位），不管是不是全透明。
+  int cards<T extends Widget>() =>
+      find.byType(T, skipOffstage: false).evaluate().length;
+
+  List<Book> manyBooks() => [
+    for (var i = 0; i < 40; i++)
+      Book(
+        bookUrl: 'm$i',
+        origin: 'o',
+        name: '書$i',
+        durChapterTime: 100 - i,
+        group: i < 20 ? 0 : 1,
+      )..isInBookshelf = true,
+  ];
+
+  for (final toGrid in [false, true]) {
+    testWidgets('換成${toGrid ? '網格' : '列表'}：新的書卡分幾幀建，開始淡化前就都在', (tester) async {
+      reshelve(manyBooks());
+      provider.setGridView(!toGrid);
+      await pumpShelf(tester);
+      provider.setGridView(!toGrid);
+      await tester.pumpAndSettle();
+      final built = toGrid
+          ? cards<BookshelfGridTile>
+          : cards<BookshelfListCard>;
+      expect(built(), 0);
+
+      provider.setGridView(toGrid);
+      await tester.pump();
+      final counts = [built()];
+      // 照 60Hz 的手機算：淡化前靜止的那一段有幾幀。
+      const frame = Duration(microseconds: 16667);
+      for (var at = frame; at < AppMotion.stillGap; at += frame) {
+        await tester.pump(frame);
+        counts.add(built());
+      }
+      final before = counts.last;
+      await tester.pumpAndSettle();
+      final whole = built();
+      expect(whole, greaterThan(3), reason: '一次建完要建好幾張');
+      expect(before, whole, reason: '開始淡化時都在了');
+      for (final (i, count) in counts.indexed) {
+        final added = count - (i == 0 ? 0 : counts[i - 1]);
+        expect(added, lessThanOrEqualTo(3), reason: '第 $i 幀');
+      }
+    });
+  }
+
+  testWidgets('選分組：新露出來的書卡分幾幀建，從全透明淡入；關閉動畫時一次建完', (tester) async {
+    reshelve(manyBooks());
+    await pumpShelf(tester);
+    provider.groups = [BookGroup(groupId: 1, groupName: '睡前讀')];
+    final before = cards<BookshelfGridTile>();
+    expect(before, greaterThan(3));
+
+    provider.setGroupFilter(1);
+    await tester.pump();
+    int fresh() => [
+      for (var i = 20; i < 40; i++)
+        if (find
+            .widgetWithText(BookshelfGridTile, '書$i', skipOffstage: false)
+            .evaluate()
+            .isNotEmpty)
+          i,
+    ].length;
+    // 這一幀畫出來的新書卡各是多濃；全透明的不畫。
+    Set<int> alphas() {
+      final shown = <int>{};
+      for (final card in find.byType(BookshelfMotionItem).evaluate()) {
+        final item = card.widget as BookshelfMotionItem;
+        if (int.parse(item.id.substring(1)) < 20) continue;
+        final box = card.renderObject! as RenderProxyBox;
+        if (box.child!.debugLayer?.attached != true) continue;
+        final layer = box.debugLayer;
+        shown.add(layer is OpacityLayer ? layer.alpha! : 255);
+      }
+      return shown;
+    }
+
+    // 不在這一組的先淡出，淡完才換上。
+    final counts = [fresh()];
+    final faded = <int>{};
+    final seen = <int>{};
+    while (tester.binding.hasScheduledFrame) {
+      // 每幀都慢的手機。
+      await tester.pump(const Duration(milliseconds: 33));
+      counts.add(fresh());
+      final shown = alphas();
+      if (shown.isEmpty) continue;
+      faded.addAll(shown);
+      seen.add(counts.last);
+    }
+    expect(faded, hasLength(greaterThan(3)));
+    expect(faded, contains(255));
+    expect(seen, {counts.last}, reason: '看得到的時候全都建好了，不是一波波冒出來');
+    final first = counts.indexWhere((count) => count > 0);
+    expect(first, greaterThan(0));
+    expect(counts[first + 5], counts.last, reason: '幾幀內就補齊');
+    expect(counts.last, fresh());
+    expect(fresh(), greaterThan(3));
+    for (final (i, count) in counts.indexed) {
+      final added = count - (i == 0 ? 0 : counts[i - 1]);
+      expect(added, lessThanOrEqualTo(3), reason: '第 $i 幀');
+    }
+    expect(slotOf(tester, '書20').dx, lessThan(slotOf(tester, '書21').dx));
+
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pumpAndSettle();
+    provider.setGroupFilter(null);
+    await tester.pump();
+    expect(cards<BookshelfGridTile>(), before);
+  });
+
+  for (final (grid, group) in [(true, 1), (true, 2), (false, 1), (false, 2)]) {
+    testWidgets('${grid ? '網格' : '列表'}捲到深處選${group == 1 ? '一半' : '很少'}書的分組：'
+        '幾幀內到齊，位置和一次建完一樣', (tester) async {
+      tester.view
+        ..physicalSize = const Size(400, 850)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      reshelve([
+        for (var i = 0; i < 400; i++)
+          Book(
+            bookUrl: 'm$i',
+            origin: 'o',
+            name: '書$i',
+            durChapterTime: 1000 - i,
+            group: i % 20 == 0 ? 2 : i % 2,
+          )..isInBookshelf = true,
+      ]);
+      provider.setGridView(grid);
+      await pumpShelf(tester);
+      provider.groups = [
+        BookGroup(groupId: 1, groupName: '一半'),
+        BookGroup(groupId: 2, groupName: '很少'),
+      ];
+      ScrollPosition position() => tester
+          .stateList<ScrollableState>(find.byType(Scrollable))
+          .map((scrollable) => scrollable.position)
+          .lastWhere((position) => position.axis == Axis.vertical);
+      position().jumpTo(10500);
+      await tester.pumpAndSettle();
+
+      provider.setGroupFilter(group);
+      final before = position().maxScrollExtent;
+      await tester.pump();
+      // 不在這一組的先淡出，淡完才換上。
+      while (position().maxScrollExtent == before) {
+        await tester.pump(const Duration(microseconds: 8333));
+      }
+      final extent = position().maxScrollExtent;
+      expect(position().pixels, extent < 10500 ? extent : 10500);
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(microseconds: 8333));
+      }
+      for (final slot in find.byType(LaterRow).evaluate()) {
+        final card = find.descendant(
+          of: find.byWidget(slot.widget),
+          matching: find.byType(BookshelfMotionItem),
+        );
+        expect(card, findsOneWidget, reason: '五幀內都建好');
+      }
+      await tester.pumpAndSettle();
+      expect(position().pixels, extent < 10500 ? extent : 10500);
+    });
+  }
+
   testWidgets('移出的書先淡出，淡完其他書卡才移過去補位', (tester) async {
     await pumpShelf(tester);
     final slots = [
@@ -198,6 +371,76 @@ void main() {
 
     await tester.pumpAndSettle();
     expect(slotOf(tester, '丙'), slots[1]);
+  });
+
+  /// 做 [action] 並推到停下，回傳途中重建了哪幾本已經在畫面上的書卡。
+  Future<List<String>> rebuiltCards(
+    WidgetTester tester,
+    Future<void> Function() action,
+  ) async {
+    final rebuilt = <String>[];
+    final built = tester.allElements.toSet();
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (built.add(element)) return;
+      if (element.widget case BookshelfGridTile(:final book)) {
+        rebuilt.add(book.name);
+      } else if (element.widget case BookshelfListCard(:final book)) {
+        rebuilt.add(book.name);
+      }
+    };
+    try {
+      await action();
+      await tester.pumpAndSettle();
+    } finally {
+      debugOnRebuildDirtyWidget = null;
+    }
+    return rebuilt;
+  }
+
+  for (final grid in [true, false]) {
+    testWidgets('${grid ? '網格' : '列表'}移出一本，留下來的書卡從淡出到補位都不重建', (tester) async {
+      await pumpShelf(tester);
+      provider.setGridView(grid);
+      await tester.pumpAndSettle();
+
+      final rebuilt = await rebuiltCards(tester, () async {
+        bookDao.shelf.removeWhere((book) => book.name == '乙');
+        await provider.loadBooks();
+      });
+      expect(find.text('乙'), findsNothing);
+      // 移出的那本一離開書架就不再聽書架的更新，按下那一格重建一次。
+      expect(rebuilt, ['乙']);
+    });
+  }
+
+  testWidgets('多選勾一本只重建那一本的書卡', (tester) async {
+    await pumpShelf(tester);
+    await enterSelect(tester);
+    await tester.pumpAndSettle();
+
+    final tile = find.widgetWithText(BookshelfGridTile, '乙');
+    final rebuilt = await rebuiltCards(tester, () => tester.tap(tile));
+    expect(tester.widget<BookshelfGridTile>(tile).selected, isTrue);
+    expect(rebuilt, ['乙']);
+  });
+
+  testWidgets('移出又加回來的書，之後改名書卡照樣跟著變', (tester) async {
+    await pumpShelf(tester);
+    Future<void> reload(void Function() change) async {
+      change();
+      await provider.loadBooks();
+      await tester.pumpAndSettle();
+    }
+
+    Book second(String name) =>
+        Book(bookUrl: 'u2', origin: 'o', name: name, durChapterTime: 2)
+          ..isInBookshelf = true;
+
+    await reload(() => bookDao.shelf.removeAt(1));
+    await reload(() => bookDao.shelf.insert(1, second('乙')));
+    expect(find.widgetWithText(BookshelfGridTile, '乙'), findsOneWidget);
+    await reload(() => bookDao.shelf[1] = second('乙新名'));
+    expect(find.widgetWithText(BookshelfGridTile, '乙新名'), findsOneWidget);
   });
 
   testWidgets('進出多選時標題淡換、頁首按鈕的玻璃留著只改寬度', (tester) async {

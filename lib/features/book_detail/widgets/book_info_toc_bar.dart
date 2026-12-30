@@ -24,6 +24,9 @@ class BookInfoTocBar extends StatelessWidget {
   /// 組標題右側小圓鈕的直徑；載入骨架照它畫佔位。
   static const double buttonSize = 34;
 
+  /// 圓鈕裡的圖示。
+  static const double iconSize = 18;
+
   /// 圓鈕之間的距離。
   static const double buttonGap = AppGlass.buttonSize - buttonSize;
 
@@ -56,7 +59,7 @@ class BookInfoTocBar extends StatelessWidget {
             icon: icon,
             tooltip: tooltip,
             size: buttonSize,
-            iconSize: 18,
+            iconSize: iconSize,
             color: color,
             onPressed: onPressed,
             // 組標題在頁面底色上、跟著目錄淡入：模糊不會有差別，只會在淡入的

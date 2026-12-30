@@ -21,6 +21,7 @@ import 'package:night_reader/features/about/update_check_runner.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/features/explore/explore_page.dart';
 import 'package:night_reader/features/explore/explore_provider.dart';
+import 'package:night_reader/features/home/tab_pages.dart';
 import 'package:night_reader/features/home/tab_scrub.dart';
 import 'package:night_reader/features/search/search_page.dart';
 import 'package:night_reader/features/settings/settings_page.dart';
@@ -33,6 +34,7 @@ import 'package:night_reader/shared/navigation/open_book_routes.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/theme/theme_when_shown.dart';
 import 'package:night_reader/shared/widgets/glass/floating_tab_bar.dart';
 import 'package:night_reader/shared/widgets/glass/lens_motion.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
@@ -170,7 +172,6 @@ class _SwitchLayer extends StatelessWidget {
   const _SwitchLayer({
     required this.scene,
     required this.boundaryKey,
-    required this.transition,
     required this.animation,
     required this.follow,
     required this.incomingBackground,
@@ -181,7 +182,6 @@ class _SwitchLayer extends StatelessWidget {
   /// 從這裡拍下換到一半的樣子。
   final GlobalKey boundaryKey;
   final _SwitchScene scene;
-  final AppPageTransition transition;
   final Animation<double> animation;
   final bool follow;
   final Color incomingBackground;
@@ -200,7 +200,7 @@ class _SwitchLayer extends StatelessWidget {
           key: boundaryKey,
           child: AppTransitionSwitch(
             trip: scene.trip,
-            transition: transition,
+            transition: AppPageTransition.current.value,
             animation: animation,
             forward: scene.forward,
             outgoing: outgoing == null
@@ -259,14 +259,14 @@ class _MainPageState extends State<MainPage>
 
   late final PageController _pageController = PageController(
     initialPage: _currentIndex,
-    // 進出整頁編輯換捲動物理時 [PageView] 會換一個新的位置，跟著它換。
+    // 進出整頁編輯換捲動物理時 [TabPages] 會換一個新的位置，跟著它換。
     onAttach: (position) =>
         position.isScrollingNotifier.addListener(_onStillChanged),
     onDetach: (position) =>
         position.isScrollingNotifier.removeListener(_onStillChanged),
   );
 
-  /// 分頁的 [PageView]；從這裡拍下換頁前的畫面。
+  /// 分頁的 [TabPages]；從這裡拍下換頁前的畫面。
   final GlobalKey _pagesKey = GlobalKey();
 
   /// 換頁的進度；換頁中 [_SwitchScene.outgoing] 是換頁前畫面的快照。跟著
@@ -424,7 +424,7 @@ class _MainPageState extends State<MainPage>
       // 分頁列收起時鎖住左右換頁；只重建這一塊，整頁不跟著重建。
       child: ValueListenableBuilder<bool>(
         valueListenable: _tabBarHidden,
-        builder: (context, hidden, _) => PageView(
+        builder: (context, hidden, _) => TabPages(
           controller: _pageController,
           physics: hidden ? const NeverScrollableScrollPhysics() : null,
           onPageChanged: (idx) {
@@ -442,22 +442,15 @@ class _MainPageState extends State<MainPage>
             if (scroll != null) {
               page = PrimaryScrollController(controller: scroll, child: page);
             }
-            if (_destinations[index].prebuild != null) {
-              page = _TicksWhenShown(
-                controller: _pageController,
-                index: index,
-                fallbackIndex: () => _currentIndex,
-                child: page,
-              );
-            }
+            // 換配色時沒露出來的分頁晚一點換；整個主頁被蓋住時，各分頁分開
+            // 幾幀補換。
+            page = ThemeWhenShown(child: page);
             // 分頁保留內容，但離開後不能再接收輸入或在返回主頁時取回焦點。
-            return _KeepAliveWrapper(
-              child: ValueListenableBuilder<int>(
-                valueListenable: _selection,
-                child: page,
-                builder: (_, selected, child) =>
-                    ExcludeFocus(excluding: index != selected, child: child!),
-              ),
+            return ValueListenableBuilder<int>(
+              valueListenable: _selection,
+              child: page,
+              builder: (_, selected, child) =>
+                  ExcludeFocus(excluding: index != selected, child: child!),
             );
           }),
         ),
@@ -480,7 +473,6 @@ class _MainPageState extends State<MainPage>
               builder: (context, selected, child) => _SwitchLayer(
                 scene: _scene,
                 boundaryKey: _switchKey,
-                transition: AppPageTransition.of(context),
                 animation: _switch,
                 follow: _follow != _Follow.none,
                 incomingBackground: _destinations[selected].backgroundOf(
@@ -729,7 +721,7 @@ class _MainPageState extends State<MainPage>
     final index = _currentIndex;
     final firstVisit = !_visited.contains(index);
     _switch
-      ..duration = AppPageTransition.of(context).duration
+      ..duration = AppPageTransition.current.value.duration
       ..value = 0;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _scene.trip != trip || _scene.outgoing == null) return;
@@ -1414,53 +1406,4 @@ class _WhenRouteCurrentState extends State<_WhenRouteCurrent> {
 
   @override
   Widget build(BuildContext context) => widget.child;
-}
-
-/// 分頁不在畫面上時停住它的動畫（骨架呼吸之類），不在看不見的地方重畫；
-/// 手指滑動換頁時只要露出一點就照常動。只重建 [TickerMode] 這一層。
-class _TicksWhenShown extends StatelessWidget {
-  const _TicksWhenShown({
-    required this.controller,
-    required this.index,
-    required this.fallbackIndex,
-    required this.child,
-  });
-
-  final PageController controller;
-  final int index;
-
-  /// 頁面還沒排版、量不到位置時的分頁。
-  final int Function() fallbackIndex;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: controller,
-    child: child,
-    builder: (context, child) {
-      final page =
-          controller.hasClients && controller.position.hasContentDimensions
-          ? controller.page ?? fallbackIndex().toDouble()
-          : fallbackIndex().toDouble();
-      return TickerMode(enabled: (page - index).abs() < 1, child: child!);
-    },
-  );
-}
-
-class _KeepAliveWrapper extends StatefulWidget {
-  const _KeepAliveWrapper({required this.child});
-  final Widget child;
-  @override
-  State<_KeepAliveWrapper> createState() => _KeepAliveWrapperState();
-}
-
-class _KeepAliveWrapperState extends State<_KeepAliveWrapper>
-    with AutomaticKeepAliveClientMixin {
-  @override
-  bool get wantKeepAlive => true;
-  @override
-  Widget build(BuildContext context) {
-    super.build(context);
-    return widget.child;
-  }
 }

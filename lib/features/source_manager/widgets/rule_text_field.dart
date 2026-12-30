@@ -10,12 +10,13 @@ import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/lists/paced_rows.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
 /// 書源規則輸入列（Telegram ItemListMultilineInputItem 的紙墨版）：放在
 /// [GroupedSection] 內，上方小字標籤與小幫手按鈕，下方等寬字輸入框。
-class RuleTextField extends StatelessWidget implements GroupedSkeletonItem {
+class RuleTextField extends StatelessWidget implements PaceableRow {
   final TextEditingController controller;
   final String label;
   final String hint;

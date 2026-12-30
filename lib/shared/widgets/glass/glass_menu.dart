@@ -4,6 +4,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:night_reader/shared/widgets/app_scroll_behavior.dart';
+import 'package:night_reader/shared/widgets/lists/later_row.dart';
 import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
@@ -135,7 +136,9 @@ Future<T?> showContextPreviewMenu<T>({
     _GlassMenuRoute<T>(
       anchor: sourceRect,
       entries: entries,
-      preview: preview,
+      // 選單從頁面外面打開，拿不到頁面給文字的預設樣式；沒有自己包一層的
+      // 預覽，字會變成紅字黃底線。
+      preview: Material(type: MaterialType.transparency, child: preview),
       previewRadius: previewRadius,
       origin: origin,
     ),
@@ -457,11 +460,10 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
       tint: chrome.popupTint(0.9),
       child: Material(
         type: MaterialType.transparency,
-        child: ListView(
-          padding: EdgeInsets.zero,
-          shrinkWrap: true,
-          physics: const ReleaseFlingPhysics(parent: ClampingScrollPhysics()),
-          children: _buildEntries(context, chrome),
+        child: _MenuList(
+          // 往上開的選單從最後一項露出來，不分格建。
+          paced: menuBelow,
+          rows: _buildEntries(context, chrome, menuWidth),
         ),
       ),
     );
@@ -595,32 +597,64 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
     return height;
   }
 
-  List<Widget> _buildEntries(BuildContext context, AppChrome chrome) {
+  /// 這一項的高度；字放大後可能折成更多行、算不準時是 null。
+  double? _heightOf(
+    GlassMenuItem<T> entry,
+    TextScaler scaler,
+    double menuWidth,
+  ) {
+    double lineOf(TextStyle style) => scaler.scale(style.fontSize!) * 1.25;
+    // 扣掉勾號與右側圖示；一個字寧可算寬一點。
+    final room =
+        menuWidth -
+        AppGrouped.rowPadding * 2 -
+        (AppSpacing.sm + 18) -
+        (AppSpacing.md + 20);
+    final glyph = scaler.scale(AppTextStyles.bodyBase.fontSize!) * 1.5;
+    final lines = entry.label.length * glyph <= room ? 1 : 2;
+    final subtitle = entry.subtitle == null
+        ? 0.0
+        : lineOf(AppTextStyles.bodySm);
+    final height = entry.subtitle == null
+        ? AppGlass.menuRowHeight
+        : AppGrouped.rowTallMinHeight;
+    final text = lineOf(AppTextStyles.bodyBase) * lines + subtitle;
+    return text <= height ? height : null;
+  }
+
+  List<_MenuRow> _buildEntries(
+    BuildContext context,
+    AppChrome chrome,
+    double menuWidth,
+  ) {
+    final scaler = MediaQuery.textScalerOf(context);
     final scheme = Theme.of(context).colorScheme;
     final danger = Theme.of(context).brightness == Brightness.dark
         ? AppPalette.rustDark
         : AppPalette.rust;
-    final widgets = <Widget>[];
+    final rows = <_MenuRow>[];
     GlassMenuEntry<T>? previous;
     for (final entry in route.entries) {
       switch (entry) {
         case GlassMenuDivider<T>():
-          widgets.add(
-            Container(
+          rows.add((
+            height: null,
+            child: Container(
               height: AppSpacing.sm,
               color: chrome.popupSeparator.withValues(
                 alpha: chrome.popupSeparator.a * 0.5,
               ),
             ),
-          );
+          ));
         case GlassMenuItem<T>():
           if (previous is GlassMenuItem<T>) {
-            widgets.add(
-              Container(
+            rows.add((
+              height: null,
+              child: Container(
                 height: AppGlass.hairline,
                 color: chrome.popupSeparator,
               ),
-            );
+            ));
           }
           // 不能用的項目一律中性灰，危險色不留（[AppDisabled]）。
           final color = entry.destructive && entry.enabled
@@ -649,10 +683,11 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
                   ],
                 )
               : label;
-          widgets.add(
+          rows.add((
+            height: _heightOf(entry, scaler, menuWidth),
             // 讀屏要知道哪一項已勾選（單選群組或獨立的開關）、哪一項停用；
             // 畫面上只靠勾號與透明度表示。沒有勾號的一般動作照按鈕念。
-            Semantics(
+            child: Semantics(
               button: true,
               enabled: entry.enabled,
               checked: entry.checked,
@@ -729,12 +764,23 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
                 ),
               ),
             ),
-          );
-          if (entry.shortcuts case final shortcuts?) widgets.add(shortcuts);
+          ));
+          if (entry.shortcuts case final shortcuts?) {
+            // 捷徑列平常就是這麼高，字放大到撐高時馬上建。
+            final line =
+                scaler.scale(AppTextStyles.bodyBase.fontSize!) * 1.25 +
+                AppSpacing.sm;
+            rows.add((
+              height: line <= AppGlass.menuShortcutHeight
+                  ? AppGlass.menuShortcutHeight
+                  : null,
+              child: shortcuts,
+            ));
+          }
       }
       previous = entry;
     }
-    return widgets;
+    return rows;
   }
 }
 
@@ -769,4 +815,57 @@ class _MenuRevealClipper extends CustomClipper<RRect> {
       old.progress != progress ||
       old.alignment != alignment ||
       old.radius != radius;
+}
+
+/// 選單的一列；[height] 是打開時還沒輪到、先佔的高度，null 是馬上建。
+typedef _MenuRow = ({double? height, Widget child});
+
+/// 選單的項目。打開的第一格還沒展開、什麼都看不到，工作全擠在那裡會慢一拍
+/// 才跳出來：前三項先建，其餘由上往下兩格內補完（[RowBatch]，一格至少三項；
+/// 一格 33 毫秒的慢手機開長選單，展開到之前也補得完）；長選單畫面外預留的也留到下一格。選單的大小第一格就定下。
+class _MenuList extends StatefulWidget {
+  const _MenuList({required this.paced, required this.rows});
+
+  final bool paced;
+  final List<_MenuRow> rows;
+
+  @override
+  State<_MenuList> createState() => _MenuListState();
+}
+
+class _MenuListState extends State<_MenuList> {
+  bool _opened = false;
+  RowBatch? _batch;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() => _opened = true);
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_batch != null) return;
+    final batch = _batch = RowBatch(first: 3, perFrame: 3, withinFrames: 2);
+    if (widget.paced && !MediaQuery.disableAnimationsOf(context)) {
+      batch.begin();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ListView(
+    padding: EdgeInsets.zero,
+    shrinkWrap: true,
+    physics: const ReleaseFlingPhysics(parent: ClampingScrollPhysics()),
+    scrollCacheExtent: _opened ? null : const ScrollCacheExtent.pixels(0),
+    children: [
+      for (final (:height, :child) in widget.rows)
+        height == null
+            ? child
+            : LaterRow(batch: _batch!, height: height, child: child),
+    ],
+  );
 }

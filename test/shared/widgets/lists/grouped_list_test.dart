@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/chinese/chinese_utils.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
@@ -8,6 +9,7 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/loading_spinner.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 
 import '../../../support/opener.dart';
@@ -167,6 +169,33 @@ void main() {
       expect(find.text('風格'), findsOneWidget);
       expect(find.byType(GroupedListSkeleton), findsNothing, reason: '換好就拿掉');
     });
+
+    testWidgets('進場途中頁面重建、換了列的內容，不重算骨架的字；換上的是最新內容', (tester) async {
+      final tick = ValueNotifier(0);
+      addTearDown(tick.dispose);
+      var measured = 0;
+      await open(
+        tester,
+        page: ValueListenableBuilder(
+          valueListenable: tick,
+          builder: (_, value, _) => Scaffold(
+            body: GroupedListView(
+              children: [_Measured('第 $value 版', () => measured++)],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      final first = measured;
+      expect(first, greaterThan(0));
+      for (var i = 0; i < 60; i++) {
+        if (i.isEven) tick.value++;
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await tester.pumpAndSettle();
+      expect(measured, first);
+      expect(find.text('第 ${tick.value} 版'), findsOneWidget);
+    });
   });
 
   group('換場後先建畫面外的列', () {
@@ -208,16 +237,30 @@ void main() {
       expect(skeleton(), isFalse);
     }
 
-    testWidgets('換場播完的下一格一次建好畫面外的列，之後捲到底再捲回來不再建列、也不拆掉', (tester) async {
+    ScrollPosition position(WidgetTester tester) =>
+        tester.state<ScrollableState>(find.byType(Scrollable).last).position;
+
+    testWidgets('換場播完後一格最多建一列，捲軸長度不動；都建好後捲動不再建列、也不拆掉', (tester) async {
       await open(tester, page: page());
       await reveal(tester);
+      var built = builtRows();
       expect(
-        builtRows(),
+        built,
         lessThan(sections * rowsPerSection),
         reason: '整組在畫面外的列換場不等它們',
       );
-      await tester.pump(const Duration(milliseconds: 16));
-      expect(builtRows(), sections * rowsPerSection, reason: '換場播完的下一格都建好');
+      final length = position(tester).maxScrollExtent;
+      // 開頭可能先讓一格給還在排的畫面，之後一格一列、不停下來。
+      final frames = sections * rowsPerSection - built + 2;
+      for (var i = 0; i < frames; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(builtRows() - built, lessThanOrEqualTo(1), reason: '一格最多一列');
+        built = builtRows();
+        expect(position(tester).maxScrollExtent, length);
+        expect(position(tester).pixels, 0);
+      }
+      expect(built, sections * rowsPerSection, reason: '逐格建完');
+      await tester.pumpAndSettle();
 
       // 手指捲到底再捲回來，每一格都沒有新建或拆掉的列。
       final gesture = await tester.startGesture(const Offset(400, 500));
@@ -231,11 +274,186 @@ void main() {
       expect(builtRows(), sections * rowsPerSection);
     });
 
+    // Android 上任何無障礙服務讀過一次畫面，引擎就把 `accessibleNavigation` 開著
+    // （AccessibilityBridge.java:804），不限讀屏：自動點擊、隨選朗讀的手機也是。
+    group('讀屏與其他無障礙服務開著', () {
+      final names = [
+        for (var s = 0; s < sections; s++)
+          for (var r = 0; r < rowsPerSection; r++) title(s, r),
+      ];
+
+      Set<String> readable() => {
+        for (final name in names)
+          if (find.semantics.byLabel(RegExp(name)).evaluate().isNotEmpty) name,
+      };
+
+      /// 照讀屏的方式一段一段往下捲到底，沿途拿得到的列。
+      Future<Set<String>> readThrough(WidgetTester tester) async {
+        final seen = readable();
+        for (var i = 0; i < 20 && position(tester).extentAfter > 0; i++) {
+          tester.semantics.scrollUp();
+          for (var f = 0; f < 40; f++) {
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+          seen.addAll(readable());
+        }
+        expect(position(tester).extentAfter, 0);
+        return seen;
+      }
+
+      Future<void> openWithServices(WidgetTester tester, Widget page) async {
+        tester.platformDispatcher.accessibilityFeaturesTestValue =
+            const FakeAccessibilityFeatures(accessibleNavigation: true);
+        addTearDown(
+          tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+        );
+        await open(tester, page: page);
+        await reveal(tester);
+        expect(SemanticsBinding.instance.semanticsEnabled, isTrue);
+        expect(
+          MediaQuery.accessibleNavigationOf(
+            tester.element(find.byType(GroupedListView)),
+          ),
+          isTrue,
+        );
+      }
+
+      testWidgets('照樣一格最多建一列，建好的列讀屏馬上拿得到，最後每一列都在', (tester) async {
+        final semantics = tester.ensureSemantics();
+        await openWithServices(tester, page());
+        var built = builtRows();
+        expect(built, lessThan(names.length));
+        final frames = names.length - built + 2;
+        for (var i = 0; i < frames; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(builtRows() - built, lessThanOrEqualTo(1));
+          built = builtRows();
+          if (built < names.length) {
+            expect(readable(), hasLength(built), reason: '第 $i 格');
+          }
+        }
+        expect(built, names.length);
+        await tester.pumpAndSettle();
+        expect(await readThrough(tester), names.toSet());
+        semantics.dispose();
+      });
+
+      testWidgets('畫面上的動畫停不下來，先建的一直輪不到：往下捲照樣拿得到每一列', (tester) async {
+        final semantics = tester.ensureSemantics();
+        await openWithServices(
+          tester,
+          page(
+            extra: const [
+              GroupedRow(title: '檢查中', trailing: LoadingSpinner(size: 22)),
+            ],
+          ),
+        );
+        for (var i = 0; i < 60; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        expect(builtRows(), lessThan(names.length), reason: '還有沒建的列');
+        expect(await readThrough(tester), names.toSet());
+        semantics.dispose();
+      });
+    });
+
+    Finder row(int index) => find.text(
+      title(index ~/ rowsPerSection, index % rowsPerSection),
+      findRichText: true,
+      skipOffstage: false,
+    );
+
+    /// 這一列在畫面裡而且真的畫出來了。
+    bool painted(WidgetTester tester, int index) {
+      final element = row(index).evaluate().firstOrNull;
+      if (element == null) return false;
+      RenderObject child = element.renderObject!;
+      if (!child.attached) return false;
+      for (var up = child.parent; up != null; child = up, up = up.parent) {
+        if (!up.paintsChild(child)) return false;
+      }
+      return tester
+          .getRect(find.byType(ListView))
+          .overlaps(tester.getRect(row(index)));
+    }
+
+    testWidgets('還沒建完就按住往下捲：讓路，露出來的列當場就有；放手停了再接著建', (tester) async {
+      await open(tester, page: page());
+      await reveal(tester);
+      await tester.pump(const Duration(milliseconds: 16));
+      final gesture = await tester.startGesture(const Offset(400, 500));
+      await tester.pump(const Duration(milliseconds: 16));
+      final held = builtRows();
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(builtRows(), held, reason: '手指按著不建');
+
+      var before = position(tester).pixels;
+      for (var i = 0; i < 40; i++) {
+        final rows = builtRows();
+        await gesture.moveBy(const Offset(0, -30));
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(builtRows() - rows, lessThanOrEqualTo(2), reason: '第 $i 格');
+        final now = position(tester).pixels;
+        expect(now - before, lessThanOrEqualTo(30.01), reason: '位置不跳');
+        before = now;
+        // 畫面裡沒有只佔位的列：看得到的列連著，一直排到畫面底。
+        final shown = [
+          for (var row = 0; row < sections * rowsPerSection; row++)
+            if (painted(tester, row)) row,
+        ];
+        expect(shown, isNotEmpty);
+        expect(shown.last - shown.first, shown.length - 1, reason: '中間缺列');
+        if (shown.last < sections * rowsPerSection - 1) {
+          final bottom = tester.getRect(find.byType(ListView)).bottom;
+          expect(
+            tester.getRect(row(shown.last)).bottom,
+            greaterThan(bottom - 90),
+            reason: '第 $i 格底下留白',
+          );
+        }
+      }
+      await gesture.up();
+      await tester.pumpAndSettle();
+      await tester.pump(AppMotion.stillGap);
+      await tester.pumpAndSettle();
+      expect(builtRows(), sections * rowsPerSection);
+    });
+
+    testWidgets('還沒建完就跳到最下面：看著的列不動，上方的列照樣建完', (tester) async {
+      await open(tester, page: page());
+      await reveal(tester);
+      position(tester).jumpTo(position(tester).maxScrollExtent);
+      await tester.pump();
+      final last = find.text(
+        title(sections - 1, rowsPerSection - 1),
+        findRichText: true,
+      );
+      expect(last.hitTestable(), findsOneWidget);
+      final y = tester.getTopLeft(last).dy;
+      for (var i = 0; i < 80; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(tester.getTopLeft(last).dy, closeTo(y, 0.5), reason: '第 $i 格');
+      }
+      expect(builtRows(), sections * rowsPerSection);
+    });
+
+    testWidgets('建到一半離開頁面，不留計時器也不出錯', (tester) async {
+      await open(tester, page: page());
+      await reveal(tester);
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    });
+
     testWidgets('換場後清單高度變了（鍵盤升降），建好的列不拆掉重建', (tester) async {
       addTearDown(tester.view.reset);
       await open(tester, page: page());
       await reveal(tester);
-      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pumpAndSettle();
       final before = [
         for (var s = 0; s < 2; s++)
           for (var r = 0; r < rowsPerSection; r++)
@@ -346,4 +564,23 @@ void main() {
       expect(padded.single, isA<Padding>());
     });
   });
+}
+
+class _Measured extends StatelessWidget implements GroupedSkeletonItem {
+  const _Measured(this.text, this.onMeasure);
+
+  final String text;
+  final VoidCallback onMeasure;
+
+  @override
+  GroupedItemShape skeletonShape(
+    BuildContext context, {
+    required double width,
+  }) {
+    onMeasure();
+    return const GroupedItemShape(44);
+  }
+
+  @override
+  Widget build(BuildContext context) => SizedBox(height: 44, child: Text(text));
 }

@@ -106,9 +106,6 @@ class ThemeSettingsProvider extends ChangeNotifier {
     glassStrength = GlassStrength.fromStorage(
       _prefs.getString(PreferKey.glassStrength),
     );
-    pageTransition = AppPageTransition.fromStorage(
-      _prefs.getString(PreferKey.pageTransition),
-    );
     FontLibrary.instance.setAppFont(
       AppFont.fromStorage(_prefs.getString(PreferKey.uiFont)),
     );
@@ -120,6 +117,7 @@ class ThemeSettingsProvider extends ChangeNotifier {
   void _reload() {
     _load();
     TabBarLook.restore(_prefs);
+    AppPageTransition.restore(_prefs);
     _shownUiFontFamily = uiFontFamily;
     notifyListeners();
   }
@@ -188,8 +186,9 @@ class ThemeSettingsProvider extends ChangeNotifier {
   /// 浮動列、選單等玻璃材質的強度；App 介面與閱讀選單共用。
   late GlassStrength glassStrength;
 
-  /// 全 App 換頁共用的轉場。
-  late AppPageTransition pageTransition;
+  /// 全 App 換頁共用的轉場；開 App 時在第一幀前讀
+  /// （[AppPageTransition.restore]）。
+  AppPageTransition get pageTransition => AppPageTransition.current.value;
 
   /// 主頁分頁列與搜尋鈕的樣子；開 App 時在第一幀前讀（[TabBarLook.restore]）。
   TabBarLook get tabBarLook => TabBarLook.current.value;
@@ -308,7 +307,7 @@ class ThemeSettingsProvider extends ChangeNotifier {
 
   void setPageTransition(AppPageTransition value) {
     if (pageTransition == value) return;
-    pageTransition = value;
+    AppPageTransition.current.value = value;
     _prefs.setString(PreferKey.pageTransition, value.name);
     notifyListeners();
   }

@@ -37,7 +37,9 @@ class BackupService {
   /// 只屬於這台手機的設定：不寫進備份，還原時也不套用（舊的備份可能帶著）。
   /// 這台在同步裡的名字與從別台還原進來的閱讀時間、下載佇列的「暫停全部」、
   /// 找過沒有書源的書、「離開時」（另一台不一定有指紋，ADR 0083）、聽有聲書的
-  /// 代號、捲動時維持處理器速度在這台有沒有用，與同步空間的種類、帳密（別人分享的備份一還原就送到對方的伺服器）。
+  /// 代號、捲動時維持處理器速度在這台有沒有用、手機內建瀏覽器的標識（每台不同）
+  /// 與用它通過檢查的網站（這台通過的，另一台不算），與同步空間的種類、帳密
+  /// （別人分享的備份一還原就送到對方的伺服器）。
   static final Set<String> deviceOnlyKeys = {
     SyncSettings.deviceIdKey,
     RestoredStats.prefKey,
@@ -50,6 +52,8 @@ class BackupService {
     PreferKey.appLockMode,
     PreferKey.audiobookListener,
     PreferKey.scrollBoost,
+    PreferKey.webViewUserAgent,
+    PreferKey.webViewUserAgentSites,
   };
 
   /// 「沒有值」本身就是一個選擇的設定：備份明寫 null，還原時照著清掉這台

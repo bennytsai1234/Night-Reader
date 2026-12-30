@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/home/main_page.dart';
+import 'package:night_reader/features/home/tab_pages.dart';
 import 'package:night_reader/shared/navigation/app_transition_switch.dart';
 import 'package:night_reader/shared/navigation/open_book_routes.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
@@ -105,7 +106,7 @@ void main() {
 
     // 拖到一半：顏色在兩頁之間。
     final gesture = await tester.startGesture(
-      tester.getCenter(find.byType(PageView)),
+      tester.getCenter(find.byType(TabPages)),
     );
     await gesture.moveBy(const Offset(-100, 0));
     await gesture.moveBy(const Offset(-100, 0));
@@ -203,7 +204,7 @@ void main() {
     // 滑出一點又放回來。
     seen.clear();
     final finger = await tester.startGesture(
-      tester.getCenter(find.byType(PageView)),
+      tester.getCenter(find.byType(TabPages)),
     );
     await finger.moveBy(const Offset(60, 0));
     await finger.moveBy(const Offset(60, 0));
@@ -229,7 +230,7 @@ void main() {
     expect(seen, ['二看不到', '二看得到']);
 
     // 面板自己收起，整個拿掉了才算；收起途中又開一個，要等後面那個也拿掉。
-    final here = tester.element(find.byType(PageView));
+    final here = tester.element(find.byType(TabPages));
     void open(String name) => unawaited(
       AppBottomSheet.showCustom<void>(
         context: here,
@@ -626,13 +627,13 @@ void main() {
       await tester.pumpAndSettle();
       double lens() => lensRect(tester, find.byType(FloatingTabBar)).center.dx;
       final start = lens();
-      final page = find.byType(PageView);
+      final page = find.byType(TabPages);
       final swipe = await tester.startGesture(tester.getCenter(page));
       await swipe.moveBy(const Offset(40, 0));
       await tester.pump();
       await swipe.moveBy(const Offset(160, 0));
       await tester.pump();
-      final position = tester.widget<PageView>(page).controller!.page!;
+      final position = tester.widget<TabPages>(page).controller.page!;
       expect(position, lessThan(2));
       expect(
         lens(),
@@ -977,7 +978,7 @@ void main() {
     await tester.pumpAndSettle();
 
     Future<void> swipePage(double dx) async {
-      await tester.fling(find.byType(PageView), Offset(dx, 0), 2000);
+      await tester.fling(find.byType(TabPages), Offset(dx, 0), 2000);
       await tester.pumpAndSettle();
     }
 
@@ -1031,7 +1032,7 @@ void main() {
     ).enabled;
 
     double? page(WidgetTester tester) =>
-        tester.widget<PageView>(find.byType(PageView)).controller!.page;
+        tester.widget<TabPages>(find.byType(TabPages)).controller.page;
 
     /// 推到頁面剛借去「二」、那一幀還沒畫的時候。蓋上去的圖照一般的畫法
     /// 拍，要真的等一下才拿得到。
@@ -1125,6 +1126,24 @@ void main() {
       expect(left(tester), 0);
       await tester.pumpAndSettle();
       expect(find.text('乙0'), findsOneWidget);
+    });
+
+    testWidgets('a tap on the tab while it is being built goes there at once', (
+      tester,
+    ) async {
+      await tester.pumpWidget(prebuilt((_) async {}));
+      await pumpToPrebuild(tester);
+
+      await tester.tap(find.text('二'));
+      await tester.pump();
+      expect(selectedTab(tester), 1, reason: '膠囊當下就換過去');
+      expect(transition(tester).held, isTrue);
+      expect(left(tester), 0);
+      await tester.pumpAndSettle();
+      expect(switching(tester), isFalse);
+      expect(find.text('乙0'), findsOneWidget);
+      expect(find.text('甲0'), findsNothing);
+      expect(selectedTab(tester), 1);
     });
 
     testWidgets('waits while another page covers the tabs, without drawing, '
@@ -1384,7 +1403,7 @@ void main() {
       editing.value = false;
       await tester.pump();
       final gesture = await tester.startGesture(
-        tester.getCenter(find.byType(PageView)),
+        tester.getCenter(find.byType(TabPages)),
       );
       await gesture.moveBy(const Offset(60, 0));
       await gesture.moveBy(const Offset(60, 0));

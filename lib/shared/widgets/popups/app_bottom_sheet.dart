@@ -9,6 +9,7 @@ import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/lists/paced_rows.dart';
 import 'package:night_reader/shared/widgets/popups/discard_changes_scope.dart';
 import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
@@ -112,12 +113,22 @@ class AppBottomSheet extends StatelessWidget {
                               background: chrome.groupedBackground,
                               children: children,
                             )
-                          : SingleChildScrollView(
-                              padding: _contentPadding,
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: GroupedListView.itemsOf(children),
+                          : PacedRows(
+                              unseen: isOpening,
+                              builder: (context, pace) => SingleChildScrollView(
+                                padding: _contentPadding,
+                                child: LayoutBuilder(
+                                  builder: (context, constraints) => Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: pace.items(
+                                      context,
+                                      GroupedListView.itemsOf(children),
+                                      constraints.maxWidth,
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
                     ),
@@ -128,6 +139,14 @@ class AppBottomSheet extends StatelessWidget {
       ),
     );
   }
+
+  /// 面板正要滑入的第一格：整個還在畫面下緣之外。
+  static bool isOpening(BuildContext context) =>
+      context
+          .findAncestorWidgetOfExactType<BottomSheet>()
+          ?.animationController
+          ?.value ==
+      0;
 
   /// 靜態便捷方法：顯示標準底欄
   static Future<T?> show<T>({
@@ -152,6 +171,9 @@ class AppBottomSheet extends StatelessWidget {
   ///
   /// [noticeTheme]：面板自己算一層主題（閱讀選單配色）時給，浮在面板上的
   /// 底部提示照它的底色分層；不給時照打開處那一層。
+  ///
+  /// 沒給 [constraints] 時，從另一張面板裡打開的沿用那一張的寬度
+  /// （[SheetWidth]），不會疊出一張比底下寬的；從頁面打開的照預設。
   static Future<T?> showCustom<T>({
     required BuildContext context,
     required WidgetBuilder builder,
@@ -172,6 +194,7 @@ class AppBottomSheet extends StatelessWidget {
     // 外殼不畫底色：外殼的顏色在打開時就定住，底色由裡面的 Material 照
     // 當下的主題畫。
     final paintsSurface = backgroundColor == null;
+    final limits = constraints ?? SheetWidth._of(context);
     return pushAppSheet<T>(
       origin: origin,
       builder: (context) {
@@ -180,10 +203,13 @@ class AppBottomSheet extends StatelessWidget {
         if (paintsSurface) {
           sheet = _SheetSurface(raised: raised, child: sheet);
         }
+        if (limits != null && limits.hasBoundedWidth) {
+          sheet = SheetWidth(maxWidth: limits.maxWidth, child: sheet);
+        }
         return origin.wrap(sheet);
       },
       // 不給時照 Material 3 預設：最寬 640、置中。
-      constraints: constraints,
+      constraints: limits,
       barrierColor: barrierColor,
       noticeTheme: noticeTheme,
       // 讀螢幕軟體念遮罩的名字；不給時是 Material 的英文「Scrim」。
@@ -199,6 +225,22 @@ class AppBottomSheet extends StatelessWidget {
       clipBehavior: clipBehavior ?? Clip.antiAlias,
     );
   }
+}
+
+/// 這張面板限制的寬度，裡面再打開的面板照它（[AppBottomSheet.showCustom]）。
+class SheetWidth extends InheritedWidget {
+  const SheetWidth({super.key, required this.maxWidth, required super.child});
+
+  final double maxWidth;
+
+  static BoxConstraints? _of(BuildContext context) {
+    final sheet = context.getInheritedWidgetOfExactType<SheetWidth>();
+    return sheet == null ? null : BoxConstraints(maxWidth: sheet.maxWidth);
+  }
+
+  @override
+  bool updateShouldNotify(SheetWidth oldWidget) =>
+      maxWidth != oldWidget.maxWidth;
 }
 
 /// 底部面板的底色（分組清單底色），照當下的主題畫。

@@ -4,8 +4,8 @@
 @Tags(['frame_budget'])
 library;
 
-import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/features/home/tab_pages.dart';
 import 'package:night_reader/shared/widgets/glass/floating_tab_bar.dart';
 
 import '../support/app_harness.dart';
@@ -76,7 +76,7 @@ void main() {
 
     // 每格送一次移動，一路拖過中間的分頁不放手，量到放手後停妥。
     double page() =>
-        tester.widget<PageView>(find.byType(PageView)).controller!.page!;
+        tester.widget<TabPages>(find.byType(TabPages)).controller.page!;
     Future<void> dragAlong(List<String> labels) async {
       await rest(tester);
       final stops = [for (final label in labels) tester.getCenter(tab(label))];

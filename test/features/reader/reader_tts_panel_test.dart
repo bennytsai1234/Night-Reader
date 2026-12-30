@@ -10,6 +10,7 @@ import 'package:night_reader/features/reader/features/tts/reader_tts_sheet.dart'
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/lists/number_stepper_row.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/tap_reach.dart';
@@ -21,6 +22,11 @@ class _FakeTts extends ChangeNotifier implements ReaderTtsSheetController {
   ReaderTtsPhase phase;
 
   int stopped = 0;
+
+  void become(ReaderTtsPhase next) {
+    phase = next;
+    notifyListeners();
+  }
 
   @override
   late final SleepTimer sleepTimer = SleepTimer(onExpired: () {});
@@ -114,6 +120,37 @@ void main() {
       await tester.pump();
       expect(tts.stopped, 1, reason: '$phase');
     }
+  });
+
+  testWidgets('按下朗讀只重建播放與結束兩列，念下一句什麼都不重建', (tester) async {
+    final tts = _FakeTts(ReaderTtsPhase.idle);
+    addTearDown(tts.dispose);
+    await pumpPanel(tester, tts);
+
+    Future<List<String>> rebuilt(void Function() change) async {
+      final rows = <String>[];
+      debugOnRebuildDirtyWidget = (element, _) {
+        final widget = element.widget;
+        if (widget is GroupedRow) rows.add(widget.title);
+        if (widget is NumberStepperRow || widget is Slider) {
+          rows.add('${widget.runtimeType}');
+        }
+      };
+      try {
+        change();
+        await tester.pump();
+      } finally {
+        debugOnRebuildDirtyWidget = null;
+      }
+      return rows;
+    }
+
+    expect(
+      await rebuilt(() => tts.become(ReaderTtsPhase.reading)),
+      unorderedEquals(['暫停朗讀', '結束朗讀']),
+    );
+    expect(await rebuilt(() => tts.become(ReaderTtsPhase.reading)), isEmpty);
+    expect(await rebuilt(() => tts.become(ReaderTtsPhase.paused)), ['繼續朗讀']);
   });
 
   testWidgets('範例的高亮跨兩行時正好是兩行高，沒有細縫也不重疊', (tester) async {

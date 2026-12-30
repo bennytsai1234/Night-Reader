@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/features/reader/features/brightness/reader_brightness_bar.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_entrance.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
+import 'package:night_reader/features/reader/screen/frame_pieces.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
 
@@ -19,7 +20,14 @@ class ReaderMenuLayout extends StatelessWidget {
     required this.bottom,
     this.brightness,
     required this.brightnessSide,
+    this.built,
   });
+
+  /// 上選單、下選單、下選單上方那排圓鈕、亮度條共四塊（[built]）。
+  static const int pieces = 4;
+
+  /// 下選單上方那排圓鈕是第幾塊；由下選單自己包 [FramePiece]。
+  static const int buttonsPiece = 3;
 
   final ValueListenable<bool> controlsVisible;
   final Widget top;
@@ -31,24 +39,37 @@ class ReaderMenuLayout extends StatelessWidget {
   /// 亮度條離畫面左邊多遠。
   final double brightnessSide;
 
+  /// 已經建到第幾塊（[FramePiece]）；null 時一起建。
+  final ValueListenable<int>? built;
+
   @override
   Widget build(BuildContext context) => CustomMultiChildLayout(
     delegate: _MenuLayoutDelegate(brightnessSide: brightnessSide),
     children: [
-      LayoutId(id: _MenuSlot.top, child: top),
-      LayoutId(id: _MenuSlot.bottom, child: bottom),
+      LayoutId(
+        id: _MenuSlot.top,
+        child: FramePiece(index: 1, built: built, child: top),
+      ),
+      LayoutId(
+        id: _MenuSlot.bottom,
+        child: FramePiece(index: 2, built: built, child: bottom),
+      ),
       if (brightness case final control?)
         LayoutId(
           id: _MenuSlot.brightness,
-          child: ReaderMenuEntrance(
-            visible: controlsVisible,
-            edge: AxisDirection.left,
-            // 滑出畫面的距離照它離左邊多遠。
-            gap: brightnessSide,
-            delay: AppMotion.readerMenuStagger,
-            child: DerivedTheme(
-              derive: ReaderMenuStyle.menuThemeOf,
-              child: control,
+          child: FramePiece(
+            index: pieces,
+            built: built,
+            child: ReaderMenuEntrance(
+              visible: controlsVisible,
+              edge: AxisDirection.left,
+              // 滑出畫面的距離照它離左邊多遠。
+              gap: brightnessSide,
+              delay: AppMotion.readerMenuStagger,
+              child: DerivedTheme(
+                derive: ReaderMenuStyle.menuThemeOf,
+                child: control,
+              ),
             ),
           ),
         ),

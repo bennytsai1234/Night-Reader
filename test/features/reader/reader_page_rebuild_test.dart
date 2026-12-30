@@ -6,7 +6,11 @@ import 'package:night_reader/features/reader/features/menu/reader_bottom_menu.da
 import 'package:night_reader/features/reader/features/menu/reader_top_menu.dart';
 import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
 import 'package:night_reader/features/reader/screen/reader_page.dart';
+import 'package:night_reader/features/reader/screen/reader_page_shell.dart';
+import 'package:night_reader/features/reader/session/reader_read_time_scope.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 
 import '../../support/app_harness.dart';
 import '../../support/navigation_budget.dart';
@@ -65,6 +69,29 @@ void main() {
     await openReader(tester);
     await rest(tester);
   }
+
+  testWidgets('打開書一格做一件：換頁、建閱讀頁自己、紙與頁首頁尾', (tester) async {
+    setUpPhone(tester);
+    await tester.runAsync(() async {
+      await setUpApp();
+      await seedLibrary();
+    });
+    await pumpApp(tester);
+    await tester.tap(find.text('夜雨聽書').first);
+    int shown(Type type) =>
+        find.byType(type, skipOffstage: false).evaluate().length;
+    for (var i = 0; i < 60 && shown(ReaderReadTimeScope) == 0; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    expect(shown(ReaderReadTimeScope), 1);
+    expect(shown(ReaderPage), 0);
+    await tester.pump(const Duration(milliseconds: 8));
+    expect(shown(ReaderPage), 1);
+    expect(shown(ReaderPageShell), 0);
+    await tester.pump(const Duration(milliseconds: 8));
+    expect(shown(ReaderPageShell), 1);
+    await tearDownApp(tester);
+  });
 
   testWidgets('選單點「下一章」不重建上下選單、章節按鈕與進度條', (tester) async {
     await openAppAndReader(tester);
@@ -128,6 +155,35 @@ void main() {
     final rebuilds = await countRebuilds(tester, () => tester.tap(chapter));
     expectJumpStarted(tester);
     expectMenusUntouched(rebuilds, '目錄跳章');
+    await tearDownApp(tester);
+  });
+
+  testWidgets('日夜切換只在換色那一格重建，收著的目錄不跟著墨暈每格重做', (tester) async {
+    await openAppAndReader(tester);
+    // 看過一次目錄，收起後它留在畫面外。
+    await showReaderMenu(tester);
+    await tester.tap(find.text('目錄'));
+    await rest(tester);
+    await tester.binding.handlePopRoute();
+    await rest(tester);
+    await showReaderMenu(tester);
+    expect(
+      find.byType(ReaderChaptersDrawer, skipOffstage: false),
+      findsOneWidget,
+    );
+
+    final toDark = find.byTooltip('切換深色模式');
+    final toLight = find.byTooltip('切換淺色模式');
+    final wasLight = toDark.evaluate().isNotEmpty;
+    final rebuilds = await countRebuilds(
+      tester,
+      () => tester.tap(wasLight ? toDark : toLight),
+    );
+    expect(wasLight ? toLight : toDark, findsOneWidget);
+    for (final type in [ReaderChaptersDrawer, DragOverflowText, GroupedRow]) {
+      expect(rebuilds[type] ?? 0, 0, reason: '不重建 $type');
+    }
+    await rest(tester);
     await tearDownApp(tester);
   });
 

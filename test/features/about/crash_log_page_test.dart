@@ -176,6 +176,7 @@ void main() {
         ),
       ),
     );
+    await tester.pumpAndSettle();
     // 片尾的換行不畫成多出來的一行。
     expect(find.byType(RichText), findsNWidgets(3));
     expect(
@@ -216,5 +217,56 @@ void main() {
     expect(find.text('現成的日誌'), findsNothing, reason: '換頁還在播');
     await tester.pumpAndSettle();
     expect(find.text('現成的日誌'), findsOneWidget);
+  });
+
+  testWidgets('讀好的日誌淡入時分幾格排字，不擠在同一格；淡入的頭幾格就都在', (tester) async {
+    final text = [
+      for (var i = 0; i < 400; i++) '2026-12-01 21:00:$i 書源回應逾時，稍後再試 #$i\n',
+    ].join();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: CrashLogPage(readLogs: () async => CrashHandler.logChunks(text)),
+      ),
+    );
+    final perFrame = <int>[];
+    var seen = <Element>{};
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+      final view = find.byType(LogTextView);
+      if (view.evaluate().isEmpty) continue;
+      final texts = find
+          .descendant(of: view, matching: find.byType(RichText))
+          .evaluate()
+          .toSet();
+      perFrame.add(
+        texts
+            .difference(seen)
+            .map((e) => (e.widget as RichText).text.toPlainText().length)
+            .fold(0, (a, b) => a + b),
+      );
+      seen = texts;
+    }
+    // 一格一段（約 800 字）。
+    expect(
+      perFrame,
+      everyElement(lessThanOrEqualTo(CrashHandler.displayChunkChars)),
+    );
+    // 五格內補齊，那時還幾乎全透明。
+    expect(perFrame.skip(5), everyElement(0));
+    expect(seen.length, greaterThan(1));
+    // 整個畫面都有字。
+    expect(
+      find
+          .descendant(
+            of: find.byType(LogTextView),
+            matching: find.byType(RichText),
+          )
+          .evaluate()
+          .map((e) => (e.renderObject! as RenderBox))
+          .map((box) => box.localToGlobal(Offset(0, box.size.height)).dy)
+          .reduce((a, b) => a > b ? a : b),
+      greaterThanOrEqualTo(600),
+    );
   });
 }

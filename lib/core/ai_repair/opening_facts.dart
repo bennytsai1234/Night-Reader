@@ -1,6 +1,10 @@
+import 'dart:convert';
+
 import 'package:html/parser.dart' as html_parser;
 import 'package:night_reader/core/engine/js/encode/charsets.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/core/network/cloudflare.dart';
+import 'package:night_reader/core/network/interceptors/app_interceptor.dart';
 import 'package:night_reader/core/utils/network_utils.dart';
 
 import 'source_probe.dart';
@@ -10,7 +14,40 @@ import 'source_probe.dart';
 List<String> openingFacts(BookSource source, SourceProbeReport probe) => [
   ?searchCharsetFact(source, probe),
   ?otherDomainsFact(source, probe),
+  ?userAgentFact(source, probe),
 ];
+
+/// 開場的網頁不是照書源的瀏覽器標識抓的時的那一句：網站要瀏覽器檢查，夜讀改送
+/// 手機瀏覽器自己的標識（`WebViewUserAgent.usedFor`）。沒寫標識的書源在別的
+/// 手機、還沒檢查過時送的是電腦版標識，AI 照手機版網頁寫的規則就對不上：曾有
+/// 書源因此修了四次。照預設或書源寫的標識抓的是 null。
+String? userAgentFact(BookSource source, SourceProbeReport probe) {
+  final written = _userAgentName.hasMatch(jsonEncode(source.toJson()));
+  for (final line in probe.requests) {
+    if (line.trimLeft().startsWith('←')) continue;
+    final sent = _sentUserAgent.firstMatch(line)?.group(1);
+    if (sent == null || sent != WebViewUserAgent.value) continue;
+    final host = Uri.tryParse(_requestUrl.firstMatch(line)?.group(0) ?? '')
+        ?.host;
+    const mobile = '{"User-Agent":"${AppInterceptor.mobileUserAgent}"}';
+    return written
+        ? '$host 要瀏覽器檢查，書源寫的 User-Agent 不能用來通過，這些網頁是用手機'
+              '瀏覽器的標識（手機版）抓到的。讀書時也一樣'
+        : '$host 的網頁是用手機瀏覽器的標識（手機版）抓到的，書源沒寫 User-Agent。'
+              '沒寫時，還沒通過瀏覽器檢查的手機送的是電腦版標識，網站可能回另一種網頁；'
+              'header 寫 $mobile 就一直是手機版';
+  }
+  return null;
+}
+
+final RegExp _userAgentName = RegExp('user-agent', caseSensitive: false);
+
+/// 請求紀錄裡送出的標識（標頭以「；」隔開）與網址。
+final RegExp _sentUserAgent = RegExp(
+  'User-Agent: ([^；]+)',
+  caseSensitive: false,
+);
+final RegExp _requestUrl = RegExp(r'https?://\S+');
 
 /// 搜尋送關鍵字的編碼和網站搜尋頁宣告的不同時的那一句；相同、讀不出來或
 /// 沒有搜尋時是 null。2026-11-13 一個書源：書源用 GBK 送，網站改成 UTF-8

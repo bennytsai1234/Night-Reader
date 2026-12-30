@@ -116,15 +116,40 @@ void main() {
 
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  /// 從別的頁推入，停在第一格。
+  Future<void> push(WidgetTester tester, Book book) async {
+    tester.view
+      ..physicalSize = const Size(1179, 2556)
+      ..devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    final navigator = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: navigator,
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: const SizedBox.expand(),
+      ),
+    );
+    unawaited(
+      navigator.currentState!.push<void>(
+        MaterialPageRoute(
+          builder: (_) => AudiobookPage(book: book, player: world.player),
+        ),
+      ),
+    );
+    await tester.pump();
+  }
+
   Future<void> open(
     WidgetTester tester,
     Book book, {
     AppStyle style = AppStyle.paper,
     Brightness brightness = Brightness.light,
     bool play = true,
+    Size size = const Size(393, 852),
   }) async {
     tester.view
-      ..physicalSize = const Size(1179, 2556)
+      ..physicalSize = size * 3
       ..devicePixelRatio = 3;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
@@ -135,6 +160,13 @@ void main() {
     );
   }
 
+  /// 系統說讀屏開著。TalkBack 會這樣報，自動點擊、隨選朗讀讀過一次畫面也會。
+  void screenReader(WidgetTester tester) {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(accessibleNavigation: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+  }
+
   /// 讓播放器讀完資料庫，再把骨架換場播完。
   Future<void> settle(WidgetTester tester) async {
     await waitForRealWork(
@@ -142,9 +174,31 @@ void main() {
       () => openedOrFailed(world.player),
       limit: const Duration(milliseconds: 300),
     );
-    for (var i = 0; i < 20; i++) {
+    // 骨架底下一格建一列，都建好才換場。
+    for (var i = 0; i < 60; i++) {
       await tester.pump(const Duration(milliseconds: 50));
     }
+  }
+
+  /// [action] 之後半秒內重建了幾次集數列與書資訊。
+  Future<Map<String, int>> rebuildsAfter(
+    WidgetTester tester,
+    Future<void> Function() action,
+  ) async {
+    final counts = {'_EpisodeRow': 0, '_BookHeader': 0};
+    debugOnRebuildDirtyWidget = (element, _) {
+      final name = '${element.widget.runtimeType}';
+      if (counts.containsKey(name)) counts[name] = counts[name]! + 1;
+    };
+    try {
+      await action();
+      for (var i = 0; i < 30; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+    } finally {
+      debugOnRebuildDirtyWidget = null;
+    }
+    return counts;
   }
 
   Future<void> close(WidgetTester tester) => world.cleanup.close(tester);
@@ -192,6 +246,172 @@ void main() {
 
     await settle(tester);
     expect(find.text('第 1 集'), findsWidgets);
+    await close(tester);
+  });
+
+  testWidgets('按鍵與開關面板只重建看得出變化的列，不連整頁一起重排', (tester) async {
+    final book = _book(chapterIndex: 2);
+    world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
+    await tester.runAsync(() => world.seed(book));
+    await open(tester, book);
+    await settle(tester);
+    expect(find.text('第 3 集'), findsWidgets);
+
+    Matcher rows(int most) => isA<Map<String, int>>()
+        .having((c) => c['_EpisodeRow'], '集數列', lessThanOrEqualTo(most))
+        .having((c) => c['_BookHeader'], '書資訊', 0);
+
+    expect(
+      await rebuildsAfter(tester, () => tester.tap(find.byTooltip('倍速'))),
+      rows(0),
+      reason: '打開面板',
+    );
+    expect(
+      await rebuildsAfter(tester, () => tester.tapAt(const Offset(200, 100))),
+      rows(0),
+      reason: '關掉面板',
+    );
+    expect(
+      await rebuildsAfter(
+        tester,
+        () => tester.tap(find.byTooltip(world.player.mode.label)),
+      ),
+      rows(0),
+      reason: '換播放模式',
+    );
+    // 換集：原本那列與新的那列，各自最多跟著載入、出聲變兩次。
+    final next = await rebuildsAfter(
+      tester,
+      () => tester.tap(find.byTooltip('下一集')),
+    );
+    expect(next, rows(4), reason: '下一集');
+    expect(next['_EpisodeRow'], greaterThanOrEqualTo(2));
+    expect(
+      await rebuildsAfter(tester, () async => world.player.toggle()),
+      rows(1),
+      reason: '暫停或繼續',
+    );
+    await close(tester);
+  });
+
+  testWidgets('書源在打開頁面之後才讀到或換了內容，「更多」照現在的書源開放登入', (tester) async {
+    final book = _book();
+    world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
+    await tester.runAsync(() => world.seed(book));
+    await open(tester, book);
+    await settle(tester);
+
+    Future<List<bool>> enabled() async {
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pumpAndSettle();
+      final states = [
+        for (final label in ['登入', '編輯書源'])
+          tester
+              .getSemantics(find.text(label))
+              .flagsCollection
+              .isEnabled
+              .toBoolOrNull()!,
+      ];
+      await tester.tapAt(const Offset(20, 400));
+      await tester.pumpAndSettle();
+      return states;
+    }
+
+    expect(await enabled(), [false, true]);
+    await tester.runAsync(() async {
+      await world.addSource(loginUrl: '$_sourceUrl/login');
+      await world.player.reloadBookOrigin();
+    });
+    await tester.pump();
+    expect(await enabled(), [true, true]);
+    await close(tester);
+  });
+
+  testWidgets('打開時一格建一塊：頁首、書資訊與骨架、膠囊、播放鍵、圓鈕', (tester) async {
+    final book = _book();
+    world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
+    await tester.runAsync(() => world.seed(book));
+    await push(tester, book);
+    final pieces = [
+      find.byType(CustomScrollView, skipOffstage: false),
+      find.byType(Slider, skipOffstage: false),
+      find.byTooltip('下一集', skipOffstage: false),
+      find.byTooltip('倍速', skipOffstage: false),
+    ];
+    int shown() => pieces.where((p) => p.evaluate().isNotEmpty).length;
+    // 第一格頁面還在畫面外。
+    final header = find.byType(GlassNavHeader, skipOffstage: false);
+    expect(header, findsOneWidget);
+    expect(shown(), 0);
+    for (var i = 1; i <= pieces.length; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+      expect(shown(), i);
+    }
+    // 骨架每列只有一條分隔線，卡片的底整張畫一次：第一格要連書資訊一起建完。
+    final list = find.byType(SliverFixedExtentList);
+    int under(Finder what) =>
+        find.descendant(of: list, matching: what).evaluate().length;
+    final rows = under(find.byType(InsetSeparator)) + 1;
+    expect(rows, greaterThan(10));
+    expect(
+      under(find.byWidgetPredicate((_) => true)),
+      lessThanOrEqualTo(rows * 6),
+    );
+    await close(tester);
+  });
+
+  testWidgets('換頁播完、目錄到了都不重建控制列與沒變的播放鍵', (tester) async {
+    final book = _book();
+    world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
+    await tester.runAsync(() => world.seed(book));
+    await push(tester, book);
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    final built = <String>[];
+    debugOnRebuildDirtyWidget = (element, _) {
+      final widget = element.widget;
+      if (widget is IconButton) built.add('${widget.tooltip}');
+      if ('${widget.runtimeType}' == '_ControlDock') built.add('控制列');
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = null);
+    for (var i = 0; i < 300; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 1)),
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    debugOnRebuildDirtyWidget = null;
+    expect(find.text('第 1 集', skipOffstage: false), findsWidgets);
+    expect(built, isNot(contains('控制列')));
+    expect(built, isNot(contains('倒退 10 秒')));
+    expect(built, isNot(contains('快轉 10 秒')));
+    await close(tester);
+  });
+
+  testWidgets('骨架換成清單前一格只建一列', (tester) async {
+    final book = _book();
+    world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
+    await tester.runAsync(() => world.seed(book));
+    await open(tester, book);
+    var built = 0;
+    var most = 0;
+    debugOnRebuildDirtyWidget = (element, _) {
+      if ('${element.widget.runtimeType}' == '_EpisodeRow') built++;
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = null);
+    final first = find.text('第 1 集', skipOffstage: false);
+    for (var i = 0; i < 300; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 1)),
+      );
+      built = 0;
+      await tester.pump(const Duration(milliseconds: 16));
+      if (built > most) most = built;
+    }
+    debugOnRebuildDirtyWidget = null;
+    expect(first, findsWidgets);
+    expect(most, 1);
     await close(tester);
   });
 
@@ -377,11 +597,19 @@ void main() {
       final book = _book(chapterIndex: 39)..name = '長夜將盡' * 14;
       world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
       await tester.runAsync(() => world.seed(book));
-      await open(tester, book);
-      tester.view
-        ..physicalSize = size
-        ..devicePixelRatio = 1;
-      await tester.pump();
+      await open(tester, book, size: size);
+      final (left, right) = (side, size.width - side);
+      // 清單還沒換上：骨架的卡片也收在內容欄裡，和換上的清單同一個左右緣。
+      final skeletonRows = find.descendant(
+        of: find.byType(DecoratedSliver),
+        matching: find.byType(InsetSeparator),
+      );
+      expect(skeletonRows, findsWidgets);
+      expect(find.byType(GroupedSliceItem), findsNothing);
+      for (var i = 0; i < skeletonRows.evaluate().length; i++) {
+        final rect = tester.getRect(skeletonRows.at(i));
+        expect((rect.left, rect.right), (left, right), reason: '骨架');
+      }
       await settle(tester);
 
       final position = tester
@@ -390,7 +618,6 @@ void main() {
       position.jumpTo(0);
       await tester.pump();
       await tester.pump();
-      final (left, right) = (side, size.width - side);
       final cover = tester.getRect(find.byType(AspectRatio).first);
       expect(cover.left, left);
       final row = tester.getRect(
@@ -860,7 +1087,8 @@ void main() {
   });
 
   // 20 分鐘一集時，這些位置（毫秒）前後半秒內百分比會進位。滑桿手上的位置
-  // 晚半秒，讀屏就少念一個百分點，往前往後跳的落點也早半秒。
+  // 可能晚半秒：讀屏念的百分比要和畫面上的時間一致，往前往後跳要從播放器當下
+  // 的位置算。
   const roundingEdges = [
     173500, 174000, 174500, 175000, //
     341500, 342000, 342500, 343000,
@@ -875,6 +1103,7 @@ void main() {
       final book = _book();
       world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
       await tester.runAsync(() => world.seed(book));
+      screenReader(tester);
       await open(tester, book);
       await settle(tester);
       final bar = find.semantics.byFlag(SemanticsFlag.isSlider);
@@ -896,7 +1125,7 @@ void main() {
         await playTo();
         expect(
           bar.evaluate().single.value,
-          '${(at / 1200000 * 100).round()}%',
+          '${(at ~/ 1000 * 1000 / 1200000 * 100).round()}%',
           reason: '$at',
         );
         tester.semantics.increase(bar);
@@ -910,6 +1139,20 @@ void main() {
         await expectStored(tester, book, at - step);
       }
 
+      // 離頭尾不到一步，就停在頭尾。
+      for (final (at, action, to) in [
+        (30500, tester.semantics.decrease, 0),
+        (1190500, tester.semantics.increase, 1200000),
+      ]) {
+        for (final ms in [at - 500, at]) {
+          world.engine.advance(Duration(milliseconds: ms));
+          await tester.pump();
+        }
+        action(bar);
+        await tester.pump();
+        expect(world.engine.position.inMilliseconds, to);
+      }
+
       await close(tester);
     },
     variant: const TargetPlatformVariant({
@@ -918,15 +1161,15 @@ void main() {
     }),
   );
 
-  testWidgets('the progress bar only follows visible progress, and catches up '
-      'the moment a screen reader is turned on', (tester) async {
+  testWidgets('the progress bar only follows visible progress, even while the '
+      'system reports a screen reader', (tester) async {
     final book = _book();
     world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
     await tester.runAsync(() => world.seed(book));
+    screenReader(tester);
     await open(tester, book);
     await settle(tester);
     final slider = find.byType(Slider);
-    double shown() => tester.widget<Slider>(slider).value;
     Future<void> playTo(int ms) async {
       world.engine.advance(Duration(milliseconds: ms));
       await tester.pump();
@@ -945,27 +1188,15 @@ void main() {
     }
     expect(rebuilt, lessThanOrEqualTo(61));
 
+    // 手指點哪就跳到哪，不加上滑桿比播放器慢的那一點。
     await playTo(174000);
     await playTo(174500);
-    expect(shown(), 174000);
-    final reader = tester.ensureSemantics();
+    expect(tester.widget<Slider>(slider).value, 174000);
+    await tester.tap(slider);
     await tester.pump();
-    expect(shown(), 174500);
-    await playTo(174750);
-    expect(shown(), 174750);
-
-    reader.dispose();
-    await tester.pump();
-    await playTo(175000);
-    await playTo(175500);
-    expect(shown(), 175000);
-
-    // 關掉頁面之後再開關讀屏，不再叫到已經收掉的進度條。
+    expect(world.engine.position.inMilliseconds, 600000);
     await close(tester);
-    tester.ensureSemantics().dispose();
-    await tester.pump();
-    expect(tester.takeException(), isNull);
-  }, semanticsEnabled: false);
+  });
 
   testWidgets('while the progress bar has keyboard focus, the arrow keys '
       'move from the exact playing position', (tester) async {

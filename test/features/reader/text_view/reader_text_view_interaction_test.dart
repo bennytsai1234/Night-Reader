@@ -2022,6 +2022,73 @@ void main() {
     }
   }
 
+  testWidgets('掀紙的每一幀都不重建任何元件', (tester) async {
+    await pumpReader(
+      tester,
+      waitForOpen: false,
+      textSelectionEnabled: true,
+      ttsHighlight: firstWord,
+    );
+    await pumpReaderUntilRevealing(tester);
+    final veil = tester
+        .widget<LoadingVeil>(find.byType(LoadingVeil))
+        .controller;
+    final rebuilt = <String>[];
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (veil.isRevealing) rebuilt.add('${element.widget.runtimeType}');
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = null);
+    var frames = 0;
+    while (veil.isRevealing && frames < 200) {
+      await tester.pump(const Duration(milliseconds: 8));
+      frames++;
+    }
+    debugOnRebuildDirtyWidget = null;
+    expect(frames, greaterThan(3));
+    expect(rebuilt, isEmpty);
+    await settle(tester);
+  });
+
+  testWidgets('一開始掀紙就可以長按選字', (tester) async {
+    segmentWordsWith(tester, (_) async => null);
+    await pumpReader(
+      tester,
+      waitForOpen: false,
+      textSelectionEnabled: true,
+      ttsHighlight: firstWord,
+    );
+    await pumpReaderUntilRevealing(tester);
+    expect(find.byType(LoadingVeil), findsOneWidget, reason: '還在掀');
+    await longPressWord(tester);
+    expect(selectionLayer(tester).selection.selection, isNotNull);
+    await settle(tester);
+  });
+
+  testWidgets('紙還蓋著時長按不選字', (tester) async {
+    segmentWordsWith(tester, (_) async => null);
+    await pumpReader(
+      tester,
+      waitForOpen: false,
+      textSelectionEnabled: true,
+      ttsHighlight: firstWord,
+    );
+    final text = find.byType(ReaderTextSelectionLayer);
+    for (var i = 0; i < 2000 && text.evaluate().isEmpty; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    final veil = tester
+        .widget<LoadingVeil>(find.byType(LoadingVeil))
+        .controller;
+    final service = selectionLayer(tester).selection;
+    final press = await tester.startGesture(tester.getCenter(text));
+    expect(veil.isCovered, isTrue);
+    // 時間一次跳過長按門檻，這時還沒畫下一幀，紙還沒開始掀。
+    await tester.pump(held);
+    expect(service.selection, isNull);
+    await press.up(timeStamp: held);
+    await settle(tester);
+  });
+
   testWidgets('a selection drags into the next paragraphs and scrolls past '
       'the bottom edge', (tester) async {
     // 原生斷詞不在，長按只選一個字。

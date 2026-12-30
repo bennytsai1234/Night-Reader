@@ -1,6 +1,8 @@
 import 'dart:collection';
 import 'dart:ui' as ui;
 
+import 'package:flutter/widgets.dart';
+
 import '../core/text_view_types.dart';
 import '../illustration/illustration_images.dart';
 
@@ -24,6 +26,64 @@ final class _SharedParagraph {
     references -= 1;
     if (references == 0) paragraph.dispose();
   }
+}
+
+/// 一次丟掉的整批段落，每幀最多釋放 [_perFrame] 段（ADR 0037 策略四）。
+///
+/// 收掉快取的那一幀常是返回動畫的最後一幀，一次釋放整份會讓那一幀停住。只跟著
+/// 本來就有的幀做，不另外要求畫面更新；沒有幀的時候由退到背景、系統記憶體不足
+/// 或下一份快取放進新段落（[makeRoom]）接手，不會一直留著。
+final class _DiscardedParagraphs with WidgetsBindingObserver {
+  _DiscardedParagraphs._();
+
+  static final _DiscardedParagraphs instance = _DiscardedParagraphs._();
+  static const int _perFrame = 8;
+
+  final Queue<_SharedParagraph> _waiting = Queue<_SharedParagraph>();
+  bool _following = false;
+
+  void add(Iterable<_SharedParagraph> paragraphs) {
+    _waiting.addAll(paragraphs);
+    if (_waiting.isEmpty) return;
+    final binding = WidgetsBinding.instance;
+    if (_hidden(binding.lifecycleState)) return _release(_waiting.length);
+    if (_following) return;
+    _following = true;
+    binding.addObserver(this);
+    _releaseAfterFrame();
+  }
+
+  /// 新放進 [count] 段就先放掉一樣多，新舊兩份快取合起來不會比原本多。
+  void makeRoom(int count) => _release(count);
+
+  void _releaseAfterFrame() =>
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _release(_perFrame);
+        if (_waiting.isNotEmpty) return _releaseAfterFrame();
+        _following = false;
+        WidgetsBinding.instance.removeObserver(this);
+      }, debugLabel: 'ParagraphCache.releaseDiscarded');
+
+  void _release(int count) {
+    for (var i = 0; i < count && _waiting.isNotEmpty; i += 1) {
+      _waiting.removeFirst().release();
+    }
+  }
+
+  static bool _hidden(AppLifecycleState? state) => switch (state) {
+    AppLifecycleState.hidden ||
+    AppLifecycleState.paused ||
+    AppLifecycleState.detached => true,
+    AppLifecycleState.resumed || AppLifecycleState.inactive || null => false,
+  };
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_hidden(state)) _release(_waiting.length);
+  }
+
+  @override
+  void didHaveMemoryPressure() => _release(_waiting.length);
 }
 
 final class ParagraphEntry {
@@ -139,6 +199,7 @@ final class ParagraphCache {
       return;
     }
     assert(keys.isNotEmpty && keys.length == localTops.length);
+    _DiscardedParagraphs.instance.makeRoom(keys.length);
     final shared = _SharedParagraph(paragraph, keys.length);
     for (var i = 0; i < keys.length; i += 1) {
       final cacheKey = _ParagraphCacheKey(keys[i], epoch);
@@ -176,22 +237,24 @@ final class ParagraphCache {
     final keys = {..._entries.keys, ..._consumers.keys}
         .where((key) => key.blockKey.chapterIndex == chapterIndex)
         .toList(growable: false);
+    final discarded = <_SharedParagraph>[];
     for (final key in keys) {
       for (final consumer in List<ParagraphLease>.of(
         _consumers[key] ?? const <ParagraphLease>{},
       )) {
         consumer._replace(null);
       }
-      _entries.remove(key)?._shared.release();
+      if (_entries.remove(key) case final entry?) discarded.add(entry._shared);
     }
+    _DiscardedParagraphs.instance.add(discarded);
   }
 
   void dispose() {
     if (_disposed) return;
     _disposed = true;
-    for (final entry in _entries.values) {
-      entry._shared.release();
-    }
+    _DiscardedParagraphs.instance.add(
+      _entries.values.map((entry) => entry._shared),
+    );
     _entries.clear();
     // A render object can detach on the next Flutter frame. Its lease, not
     // cache disposal timing, owns the final native Paragraph reference.

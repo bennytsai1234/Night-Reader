@@ -39,6 +39,7 @@ import 'shared/theme/app_style.dart';
 import 'shared/theme/app_tokens.dart';
 import 'shared/theme/custom_app_theme.dart';
 import 'shared/navigation/transition_origin.dart';
+import 'shared/navigation/app_page_transition.dart';
 import 'shared/navigation/app_route_observer.dart';
 import 'shared/navigation/open_book_routes.dart';
 import 'shared/navigation/status_bar.dart';
@@ -193,8 +194,9 @@ Future<void> _startApp() async {
     _restoreWebViewUserAgent(getIt<SharedPreferences>());
     // 開 App 的骨架照上次量的標點位置畫長條。
     PunctuationInk.restore(getIt<SharedPreferences>());
-    // 分頁列與書架列表的樣子：第一幀就照它們畫。
+    // 分頁列、換頁動畫與書架列表的樣子：第一幀就照它們畫。
     TabBarLook.restore(getIt<SharedPreferences>());
+    AppPageTransition.restore(getIt<SharedPreferences>());
     ShelfLook.restore(getIt<SharedPreferences>());
     // 在 App 的導覽之前註冊：鎖住時返回鍵先問到這裡（ADR 0083）。
     AppLock.instance.start(getIt<SharedPreferences>());
@@ -380,12 +382,18 @@ Future<bool> _canRecordOpening() async {
   return false;
 }
 
-/// 用上次存下的手機瀏覽器標識，之後讀到新的就存起來（[WebViewUserAgent]）。
+/// 用上次存下的手機瀏覽器標識與要送它的網站，之後有新的就存起來
+/// （[WebViewUserAgent]）。
 /// 開 App 時不讀新的：讀一次要載入整個瀏覽器元件。
 void _restoreWebViewUserAgent(SharedPreferences prefs) {
   WebViewUserAgent.value = prefs.getString(PreferKey.webViewUserAgent);
   WebViewUserAgent.onStore = (userAgent) =>
       unawaited(prefs.setString(PreferKey.webViewUserAgent, userAgent));
+  WebViewUserAgent.restoreSites(
+    prefs.getStringList(PreferKey.webViewUserAgentSites) ?? const [],
+  );
+  WebViewUserAgent.onStoreSites = (sites) =>
+      unawaited(prefs.setStringList(PreferKey.webViewUserAgentSites, sites));
 }
 
 /// 刪掉書架以外的書留下的資料（剛開 App，還沒有詳情或閱讀器開著），再刪
@@ -448,20 +456,46 @@ Future<void> _cleanupLegacyCustomFontArtifacts() async {
   }
 }
 
+/// 算主題用到的外觀設定（[buildAppTheme] 的參數）；有一項變了才重建
+/// App 根部。
+typedef _AppThemeShape = ({
+  AppStyle lightStyle,
+  ReaderTextStyle? lightTextStyle,
+  AppStyle darkStyle,
+  ReaderTextStyle? darkTextStyle,
+  AppContrast contrast,
+  GlassStrength glassStrength,
+  AppAccent accent,
+  bool pureBlack,
+  String? uiFontFamily,
+});
+
 class NightReaderApp extends StatelessWidget {
   const NightReaderApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     // 一般設定只有深淺與語言影響 App 根部；更新與替換規則等通知不必重建
-    // 整個 MaterialApp。外觀的每一項都用在主題，仍整體監聽（ADR 0029）。
+    // 整個 MaterialApp。外觀也只聽算主題用到的那幾項：換頁動畫、分頁列的樣子
+    // 不在主題裡（ADR 0029）。
     final (themeMode, locale) = context
         .select<SettingsProvider, (ThemeMode, Locale?)>(
           (settings) => (settings.themeMode, settings.locale),
         );
     // 動畫播放中不讓舊生區的記憶體回收開始（ADR 0036）。
     return AnimationLatency(
-      child: Consumer<ThemeSettingsProvider>(
+      child: Selector<ThemeSettingsProvider, _AppThemeShape>(
+        selector: (_, settings) => (
+          lightStyle: settings.lightStyle,
+          lightTextStyle: settings.lightTextStyle,
+          darkStyle: settings.darkStyle,
+          darkTextStyle: settings.darkTextStyle,
+          contrast: settings.contrast,
+          glassStrength: settings.glassStrength,
+          accent: settings.accent,
+          pureBlack: settings.pureBlack,
+          uiFontFamily: settings.uiFontFamily,
+        ),
         builder: (context, themeSettings, child) {
           return MaterialApp(
             title: kAppDisplayName,
@@ -486,7 +520,6 @@ class NightReaderApp extends StatelessWidget {
               contrast: themeSettings.contrast,
               glassStrength: themeSettings.glassStrength,
               accent: themeSettings.accent,
-              pageTransition: themeSettings.pageTransition,
               fontFamily: themeSettings.uiFontFamily,
             ),
             darkTheme: buildAppTheme(
@@ -496,7 +529,6 @@ class NightReaderApp extends StatelessWidget {
               contrast: themeSettings.contrast,
               glassStrength: themeSettings.glassStrength,
               accent: themeSettings.accent,
-              pageTransition: themeSettings.pageTransition,
               pureBlack: themeSettings.pureBlack,
               fontFamily: themeSettings.uiFontFamily,
             ),
