@@ -32,8 +32,9 @@ import '../../support/screenshot.dart';
 import '../../support/sheet_edges.dart';
 
 /// 閱讀器內容重的三個面板（外觀與排版、朗讀、替換規則）滑入時先只畫骨架，滑到位
-/// 才在骨架底下逐列建立內容（ADR 0029）。骨架照真的內容的高度畫：從滑入
-/// 第一幀到換成內容，面板的高度一格都不變。
+/// 才在骨架底下逐列建立內容（ADR 0029）。骨架照真的內容的高度畫：從露出來的
+/// 第一幀到換成內容，面板的高度一格都不變。點下去的那一幀面板整個在畫面外，
+/// 只建頁首。
 ///
 /// 畫面比手機高（393×1200），三個面板都放得下、不會頂到最大高度，高度
 /// 不對時面板真的會長高或縮短。
@@ -91,9 +92,9 @@ void main() {
     await waitForText(tester);
   }
 
-  /// 打開 [label] 面板：第一幀只有骨架、沒有最重的元件；之後每一幀的面板
-  /// 高度都和第一幀一樣，直到骨架換完再多半秒；換完後內容沒有頂到面板的
-  /// 最大高度（不必捲動）。
+  /// 打開 [label] 面板：點下去那一幀整個在畫面外、還沒有骨架；露出來的第一幀
+  /// 就有骨架、沒有最重的元件；之後每一幀的面板高度都和這一幀一樣，直到骨架
+  /// 換完再多半秒；換完後內容沒有頂到面板的最大高度（不必捲動）。
   Future<void> expectSteadyEntrance(WidgetTester tester, String label) async {
     // 各面板裡最重的元件：步進列、定時的分段控制、即時測試的輸入框。
     final heavy = switch (label) {
@@ -105,8 +106,17 @@ void main() {
       label == '替換規則' ? find.byTooltip(label) : find.text(label),
     );
     await tester.pump();
-    expect(heavy, findsNothing, reason: '$label 滑入第一幀就建了內容');
-    expect(skeleton, findsOneWidget, reason: '$label 滑入第一幀沒有骨架');
+    final bottom =
+        tester.view.physicalSize.height / tester.view.devicePixelRatio;
+    expect(
+      tester.getRect(sheet).top,
+      moreOrLessEquals(bottom),
+      reason: '$label 點下去那一幀就露出來了',
+    );
+    expect(skeleton, findsNothing, reason: '$label 看不到的那一幀就量了骨架');
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(heavy, findsNothing, reason: '$label 露出來的第一幀就建了內容');
+    expect(skeleton, findsOneWidget, reason: '$label 露出來的第一幀沒有骨架');
     final first = tester.getSize(sheet);
 
     var frames = 0;

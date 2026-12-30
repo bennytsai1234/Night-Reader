@@ -19,6 +19,7 @@ import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/lists/hidden_first_frame.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 
@@ -64,7 +65,8 @@ class ReaderReplaceRuleSheet extends StatefulWidget {
   State<ReaderReplaceRuleSheet> createState() => _ReaderReplaceRuleSheetState();
 }
 
-class _ReaderReplaceRuleSheetState extends State<ReaderReplaceRuleSheet> {
+class _ReaderReplaceRuleSheetState extends State<ReaderReplaceRuleSheet>
+    with HiddenFirstFrame {
   late bool _useReplaceRule;
   late bool _reSegment;
 
@@ -253,6 +255,9 @@ class _ReaderReplaceRuleSheetState extends State<ReaderReplaceRuleSheet> {
     return AppBottomSheet(
       title: '替換規則',
       skeletonEntrance: true,
+      // 還在畫面外的那一格只建頁首，和 ReaderSheetScaffold 一樣
+      // （ADR 0037 策略一）。
+      scrollableContent: firstFrameHidden ? const SizedBox.shrink() : null,
       children: [
         GroupedSection(
           children: [
