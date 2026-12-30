@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
 import '../../theme/app_tokens.dart';
-
+import '../lists/later_row.dart';
 import 'skeleton.dart';
 import 'skeleton_reveal.dart';
 
@@ -22,17 +22,25 @@ import 'skeleton_reveal.dart';
 /// 還是骨架的長度，全部建好後就是內容的。
 /// [builder] 只在載入完成後才呼叫；載入完成後再回到載入中時直接換回呼叫端
 /// 當時給的骨架。
+///
+/// 最後那個 sliver 是一份清單時，看得到的列加上畫面外預留的列會全擠在它那一
+/// 幀：清單的列包 [LaterRow]，把同一個 [RowBatch] 交給 [rows]，列也分幾幀在
+/// 骨架底下補，補完才換場。
 class SliverSkeletonSwitcher extends StatefulWidget {
   const SliverSkeletonSwitcher({
     super.key,
     required this.loading,
     required this.skeleton,
     required this.builder,
+    this.rows,
   });
 
   final bool loading;
   final Widget skeleton;
   final List<Widget> Function(BuildContext context) builder;
+
+  /// 最後一個 sliver 的列照這個排隊建；沒給就跟著那個 sliver 一次建完。
+  final RowBatch? rows;
 
   @override
   State<SliverSkeletonSwitcher> createState() => _SliverSkeletonSwitcherState();
@@ -58,6 +66,12 @@ class _SliverSkeletonSwitcherState extends State<SliverSkeletonSwitcher>
   /// 這一輪載入完成的序號；重新載入或換下一輪時，排好的下一步作廢。
   int _round = 0;
 
+  /// 最後一個 sliver 建好後，還要幾幀它的列才補完。
+  Future<int>? _rowsLeft;
+
+  /// 列已經排過隊的那一輪：等列補完時內容又重建，不重新排。
+  int? _rowsRound;
+
   /// 骨架在清單裡的位置與高度，建內容期間撐住捲動範圍（[_SliverHold]）。
   final _SkeletonExtent _extent = _SkeletonExtent();
 
@@ -75,6 +89,7 @@ class _SliverSkeletonSwitcherState extends State<SliverSkeletonSwitcher>
     if (widget.loading == oldWidget.loading) return;
     _controller.value = 0;
     final round = ++_round;
+    _rowsLeft = null;
     if (widget.loading) {
       _built = null;
       _held = null;
@@ -105,14 +120,28 @@ class _SliverSkeletonSwitcherState extends State<SliverSkeletonSwitcher>
         _buildNext(round);
         return;
       }
-      final reveal = SkeletonReveal.of(context);
-      setState(() {
-        _built = null;
-        _sweep = reveal.sweeps;
-      });
-      _controller.duration = reveal.duration;
-      unawaited(_controller.forward());
+      final rowsLeft = _rowsLeft;
+      if (rowsLeft == null) return _reveal();
+      _rowsLeft = null;
+      unawaited(_revealAfterRows(rowsLeft, round));
     });
+  }
+
+  Future<void> _revealAfterRows(Future<int> rowsLeft, int round) async {
+    for (var left = await rowsLeft; left > 0; left--) {
+      await WidgetsBinding.instance.endOfFrame;
+    }
+    if (mounted && round == _round && !widget.loading) _reveal();
+  }
+
+  void _reveal() {
+    final reveal = SkeletonReveal.of(context);
+    setState(() {
+      _built = null;
+      _sweep = reveal.sweeps;
+    });
+    _controller.duration = reveal.duration;
+    unawaited(_controller.forward());
   }
 
   @override
@@ -150,6 +179,10 @@ class _SliverSkeletonSwitcherState extends State<SliverSkeletonSwitcher>
     _builtContent = Builder(
       builder: (context) {
         final slivers = _slivers ??= widget.builder(context);
+        if (count == slivers.length && _rowsRound != _round) {
+          _rowsRound = _round;
+          _rowsLeft = widget.rows?.begin();
+        }
         return SliverMainAxisGroup(
           slivers: count == null || count >= slivers.length
               ? slivers

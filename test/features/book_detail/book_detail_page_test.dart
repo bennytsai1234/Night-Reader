@@ -31,10 +31,12 @@ import 'package:night_reader/features/book_detail/widgets/book_cover_ambience.da
 import 'package:night_reader/features/book_detail/widgets/book_info_header.dart';
 import 'package:night_reader/features/book_detail/widgets/book_info_toc_bar.dart';
 import 'package:night_reader/features/book_detail/widgets/book_read_capsule.dart';
+import 'package:night_reader/features/book_detail/widgets/book_toc_chapter_row.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/lists/later_row.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/action_tiles.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
@@ -307,8 +309,19 @@ void main() {
         await tester.pump();
       }
       expect(textIn(tocHeader, skeleton: false), findsOneWidget);
-      // 內容在骨架底下一幀建一段，目錄組標題之後還有目錄清單那一段。
+      // 內容在骨架底下一幀建一段，目錄組標題之後還有目錄清單那一段，清單的列
+      // 再分幾幀補完。
       await tester.pump();
+      int count(Type type) =>
+          find.byType(type, skipOffstage: false).evaluate().length;
+      for (
+        var frame = 0;
+        frame < 20 && count(BookTocChapterRow) < count(LaterRow);
+        frame++
+      ) {
+        await tester.pump();
+      }
+      expect(count(BookTocChapterRow), count(LaterRow));
     }
 
     testWidgets('the content is laid out under the skeleton before it shows', (
