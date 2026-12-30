@@ -438,8 +438,8 @@ void main() {
     expect(runs.current, same(run), reason: '還沒看過結果');
 
     run
-      ..attach()
-      ..detach();
+      ..attach('頁面')
+      ..detach('頁面');
     await _flush();
     expect(runs.current, isNull);
   });
@@ -467,8 +467,8 @@ void main() {
 
       // 回到結果頁再關掉，下一件工作才可以開始。
       first
-        ..attach()
-        ..detach();
+        ..attach('頁面')
+        ..detach('頁面');
       await _flush();
       expect(runs.current, isNull);
 
@@ -498,8 +498,8 @@ void main() {
     await first.batch.completion;
     await _flush();
     first
-      ..attach()
-      ..detach();
+      ..attach('頁面')
+      ..detach('頁面');
     await _flush();
     expect(runs.current, isNull);
     runs.dispose();

@@ -102,8 +102,9 @@ enum _RunStage {
 }
 
 /// 一件背景工作的頁面那一半：頁面關了照跑，入口再按推回同一件（ADR 0058）。
-/// 做完、而且有頁面開著看過結果之後，最後一頁關掉才算結束。開 App 時讀回的
-/// 可以是暫停中（[paused]）或做完還沒看過（[finished]，放到背景的搜尋）。
+/// 做完、而且有頁面開著看過結果之後，最後一頁關掉才算結束；做完的那一刻正在
+/// 離開的頁面不算看過。開 App 時讀回的可以是暫停中（[paused]）或做完還沒看過
+/// （[finished]，放到背景的搜尋）。
 ///
 /// 能暫停的（[canPause]）：按暫停、從最近使用滑掉或被系統收掉都停在做完的
 /// 那一步，位置空出來；按繼續（[resume]）從那裡接著做，按結束（[end]）收尾、
@@ -144,7 +145,9 @@ abstract class RepairRun extends ChangeNotifier implements BackgroundJob {
 
   /// 做完之後有頁面開著看過結果（和做完同時成立，不是階段）。
   bool _seen = false;
-  int _pages = 0;
+
+  /// 開著這一件的頁面，與各自的路由（[showOn]）。
+  final Map<Object, Route<void>?> _pages = {};
   Route<void>? _topRoute;
 
   /// 頁面與通知讀的階段：做著時照工作本身，其他時候照頁面那層記的。工作本身已經停好、
@@ -179,16 +182,20 @@ abstract class RepairRun extends ChangeNotifier implements BackgroundJob {
   /// 正在跑（含按了暫停或結束、還沒停好）。
   bool get isRunning => _stage == _RunStage.working;
 
+  /// 開始了、整件還沒做完：在跑、暫停中，或還在收尾（存標記、刪存檔）。
+  /// 頁面這時不放「完成」。
+  bool get isUnderway => isRunning || isPaused;
+
   /// 暫停中按了繼續、正在讀回存檔，或按了結束、正在收尾。
   bool get isSettling =>
       _stage == _RunStage.resuming || _stage == _RunStage.endingPaused;
 
   /// 開著這一件的頁面數。
   @protected
-  int get openPages => _pages;
+  int get openPages => _pages.length;
 
   /// 做完而且看過了：入口可以收掉它、下次重開一件。
-  bool get isDone => isFinished && _seen && _pages == 0;
+  bool get isDone => isFinished && _seen && _pages.isEmpty;
 
   /// 頁面的「繼續」能不能按：暫停中，而且沒有別的背景工作在跑。
   bool get canResume => _stage == _RunStage.paused && !_work.isBusy;
@@ -251,7 +258,7 @@ abstract class RepairRun extends ChangeNotifier implements BackgroundJob {
   /// 佔著位置、沒有頁面開著卻還沒開始：使用者按了開始，照樣在背景跑（同開始後
   /// 返回）。
   void _startIfLeft() {
-    if (_pages == 0 &&
+    if (_pages.isEmpty &&
         _stage == _RunStage.notStarted &&
         identical(_work.current, this)) {
       start();
@@ -278,7 +285,7 @@ abstract class RepairRun extends ChangeNotifier implements BackgroundJob {
   /// 工作開始就保留原本的結果。下一輪完成前還沒有人看過新結果。
   @protected
   bool startFollowUp(void Function() adopt) {
-    if (!isFinished || _pages == 0 || !_reserve()) return false;
+    if (!isFinished || _pages.isEmpty || !_reserve()) return false;
     _seen = false;
     adopt();
     _launch();
@@ -312,7 +319,31 @@ abstract class RepairRun extends ChangeNotifier implements BackgroundJob {
 
   void _finish() {
     _stage = _RunStage.finished;
-    if (_pages > 0) _seen = true;
+    [..._pages.keys].forEach(_seeOn);
+  }
+
+  /// 做完的那一刻 [page] 還留著，就算看過結果。正在離開的（按了完成、返回，
+  /// 退場動畫還在播）看不到最後的結果，不算；正被返回手勢拖著的，等放手後
+  /// 留下來才算。
+  void _seeOn(Object page) {
+    final route = _pages[page];
+    if (route != null && !route.isActive) return;
+    final navigator = route?.navigator;
+    if (route == null ||
+        navigator == null ||
+        !route.isCurrent ||
+        !navigator.userGestureInProgress) {
+      _seen = true;
+      return;
+    }
+    final gesture = navigator.userGestureInProgressNotifier;
+    void released() {
+      if (gesture.value) return;
+      gesture.removeListener(released);
+      if (isFinished && identical(_pages[page], route)) _seeOn(page);
+    }
+
+    gesture.addListener(released);
   }
 
   /// 頁面的「繼續」：位置空著才接著做。
@@ -374,19 +405,23 @@ abstract class RepairRun extends ChangeNotifier implements BackgroundJob {
     if (isRunning && workPhase.active) _work.update(this, status);
   }
 
-  /// 頁面打開與關掉時呼叫，算有沒有人看著。
-  void attach() {
-    _pages++;
+  /// [page] 打開與關掉（[detach]）時呼叫，算有沒有人看著。
+  void attach(Object page) {
+    _pages[page] = null;
     if (isFinished) _seen = true;
   }
 
-  /// 最上面那一頁的路由：點通知時它已經在最上面就不再推一頁。
-  set route(Route<void>? route) => _topRoute = route;
+  /// [page] 畫在哪個路由：點通知時它已經在最上面就不再推一頁，做完時照它看
+  /// 這一頁是不是正在離開。
+  void showOn(Object page, Route<void>? route) {
+    if (_pages.containsKey(page)) _pages[page] = route;
+    _topRoute = route;
+  }
 
-  void detach() {
-    _pages--;
-    if (_pages > 0) return;
-    _topRoute = null;
+  void detach(Object page) {
+    _pages.remove(page);
+    _topRoute = _pages.values.lastOrNull;
+    if (_pages.isNotEmpty) return;
     // 推入動畫播完前就返回：頁面還在拆，拆完再開始；開始前又打開了頁面的，由
     // 那一頁開始。
     if (_stage == _RunStage.notStarted) {

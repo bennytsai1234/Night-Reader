@@ -566,6 +566,56 @@ void main() {
     await logs.leave(tester);
   });
 
+  testWidgets('the result can be closed only once it is kept', (tester) async {
+    final saving = Completer<void>();
+    late AiFindRun run;
+    await show(
+      tester,
+      AiFindPage(
+        prefs: await prefs(),
+        startRun:
+            ({
+              required description,
+              required depth,
+              required count,
+              required avoid,
+              required preference,
+              required service,
+              required scope,
+            }) => run = AiFindRun(
+              AiFindSession(
+                description: description,
+                depth: depth,
+                library: _Library(),
+                ask: (_, _) async =>
+                    _call('submit', {'books': <Object>[], 'summary': '沒有'}),
+                log: logs.find(description),
+              ),
+              save: (_) => saving.future,
+              progress: _MemoryFile(),
+              work: BackgroundWork(platform: _Platform()),
+            ),
+      ),
+    );
+    await tester.enterText(find.byType(TextField), '穿越');
+    await tester.pump();
+    await tester.tap(find.text('開始找書'));
+    await settle(tester, () => find.text('完成').evaluate().isNotEmpty);
+    await tester.pumpAndSettle();
+    GroupedRow done() => tester.widget<GroupedRow>(
+      find.ancestor(of: find.text('完成'), matching: find.byType(GroupedRow)),
+    );
+    expect(run.isFinished, isFalse);
+    expect(done().enabled, isFalse);
+
+    saving.complete();
+    await tester.pumpAndSettle();
+    expect(run.isFinished, isTrue);
+    expect(done().enabled, isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await logs.leave(tester);
+  });
+
   testWidgets('starting from a page that searches one source uses that '
       'source, not the saved scope', (tester) async {
     final settings = await prefs();
@@ -1831,8 +1881,8 @@ void main() {
       expect(saved.single.rounds, 1);
       expect(file.closed, isTrue);
       run
-        ..attach()
-        ..detach();
+        ..attach('頁面')
+        ..detach('頁面');
       await pumpEventQueue();
       expect(aiFindRuns.current, isNull);
     });
