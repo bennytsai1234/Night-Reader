@@ -283,14 +283,38 @@ class SourceItemTile extends StatelessWidget {
 /// 列尾：平常是啟用開關，編輯模式是排序把手；換模式時在固定的寬度裡交叉
 /// 淡換，列裡的字不必讓位。頁面用窄的 [Selector] 只挑列尾要跟著變的值建它，
 /// 批次作業鎖住、開關的值變了只重建這一塊（ADR 0037 策略二）。
-class SourceRowTrailing extends StatelessWidget {
+///
+/// 換模式的那一格整頁都在換，畫面上每一列的列尾晚一格才換：那一格淡換還沒
+/// 開始，看起來一樣。系統關閉動畫時馬上換。
+class SourceRowTrailing extends StatefulWidget {
   const SourceRowTrailing({super.key, required this.editing, this.child});
 
   final bool editing;
   final Widget? child;
 
   @override
+  State<SourceRowTrailing> createState() => _SourceRowTrailingState();
+}
+
+class _SourceRowTrailingState extends State<SourceRowTrailing> {
+  late SourceRowTrailing _shown = widget;
+
+  @override
+  void didUpdateWidget(SourceRowTrailing oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_shown.editing == widget.editing ||
+        MediaQuery.disableAnimationsOf(context)) {
+      _shown = widget;
+    } else if (oldWidget.editing != widget.editing) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() => _shown = widget);
+      });
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final SourceRowTrailing(:editing, :child) = _shown;
     // 整個固定寬度都在裡面，開關左右補到 44 的點擊範圍才收得到。
     final shown = SizedBox(
       key: ValueKey(editing),
