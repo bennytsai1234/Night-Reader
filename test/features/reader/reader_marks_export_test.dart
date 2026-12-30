@@ -232,7 +232,7 @@ void main() {
     first.release();
     await untilShared(tester);
     expect(shares.single.title, '夜雨聽書 書籤與標註');
-    expect(shares.single.file.path, endsWith('/夜雨聽書_書籤與標註.md'));
+    expect(shares.single.file.uri.pathSegments.last, '夜雨聽書_書籤與標註.md');
     expect(shares.single.text, both);
   });
 
