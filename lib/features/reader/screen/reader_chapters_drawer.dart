@@ -60,6 +60,7 @@ class ReaderChaptersDrawer extends StatefulWidget {
     this.onExport,
     this.shown,
     this.settled,
+    this.preparing,
     this.onPreparing,
     this.listenable,
   });
@@ -109,6 +110,11 @@ class ReaderChaptersDrawer extends StatefulWidget {
   /// 面板全開、停著（`ReaderSidePanelController.settled`）：看不到的列與
   /// 書籤、標註清單這時才建。沒給時目錄建好就接著建。
   final ValueListenable<bool>? settled;
+
+  /// 面板還在左邊外面準備（`ReaderSidePanelController.preparing`）：只有這時
+  /// 目錄的列才分格建。手指從左緣拖出來，或準備途中改用拖的，看得到的列
+  /// 當下一次建完。沒給時一律分格。
+  final ValueListenable<bool>? preparing;
 
   /// 剛打開、開始分格建目錄的列（[DrawerRowPace]），看得到的都建好時完成；
   /// 面板等它才滑出來。
@@ -205,6 +211,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
     widget.currentChapter.addListener(_handleCurrentChapterChanged);
     widget.shown?.addListener(_handleShown);
     widget.settled?.addListener(_handleSettled);
+    widget.preparing?.addListener(_handlePreparing);
     if (widget.shown?.value ?? false) _startPace();
   }
 
@@ -220,6 +227,11 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
 
   void _handleSettled() => _pace?.rest(widget.settled?.value ?? _isShown);
 
+  /// 沒在準備、面板卻在畫面上：正跟著手指出來，不能再等。
+  void _handlePreparing() {
+    if (_isShown && !(widget.preparing?.value ?? true)) _pace?.showNow();
+  }
+
   void _startPace() {
     _pace?.dispose();
     final pace = _pace = DrawerRowPace(
@@ -227,6 +239,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
       markLists: _tabs.length - 1,
     );
     widget.onPreparing?.call(pace.ready);
+    _handlePreparing();
     _handleSettled();
   }
 
@@ -382,6 +395,10 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
       oldWidget.settled?.removeListener(_handleSettled);
       widget.settled?.addListener(_handleSettled);
     }
+    if (oldWidget.preparing != widget.preparing) {
+      oldWidget.preparing?.removeListener(_handlePreparing);
+      widget.preparing?.addListener(_handlePreparing);
+    }
     _scheduleScrollToCurrentChapter();
   }
 
@@ -391,6 +408,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
     widget.currentChapter.removeListener(_handleCurrentChapterChanged);
     widget.shown?.removeListener(_handleShown);
     widget.settled?.removeListener(_handleSettled);
+    widget.preparing?.removeListener(_handlePreparing);
     _pace?.dispose();
     _tab.dispose();
     _volumeMotion.dispose();
@@ -594,7 +612,12 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
                       color: under && page == _DrawerTab.chapters
                           ? theme.colorScheme.surface
                           : Colors.transparent,
-                      child: pages[page.index],
+                      // 列按下的高亮畫在最近的 [Material] 上：底色蓋住了
+                      // 抽屜那一塊，要在底色裡面另給一塊。
+                      child: Material(
+                        type: MaterialType.transparency,
+                        child: SteadyTextStyle(child: pages[page.index]),
+                      ),
                     ),
                   ),
                 ),

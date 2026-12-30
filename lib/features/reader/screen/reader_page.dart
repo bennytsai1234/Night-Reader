@@ -652,6 +652,7 @@ class _ReaderPageState extends State<ReaderPage>
     final chapterPanel = ReaderChaptersDrawer(
       shown: _chapterPanel.shown,
       settled: _chapterPanel.settled,
+      preparing: _chapterPanel.preparing,
       onPreparing: _chapterPanel.waitFor,
       chapters: chapters,
       currentChapter: navigation.current,

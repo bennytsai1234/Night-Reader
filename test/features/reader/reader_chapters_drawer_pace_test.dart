@@ -1,4 +1,7 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
@@ -28,7 +31,7 @@ void main() {
   );
   Finder shown(String text) => find.text(text);
 
-  Future<void> pump(WidgetTester tester) async {
+  Future<void> pump(WidgetTester tester, {Key? screen}) async {
     useScreen(tester, const Size(393 * 3, 852 * 3), 3);
     panel = ReaderSidePanelController();
     current = ValueNotifier(100);
@@ -49,11 +52,13 @@ void main() {
     ];
     await tester.pumpWidget(
       MaterialApp(
+        builder: (_, child) => RepaintBoundary(key: screen, child: child),
         home: ReaderSidePanel(
           controller: panel,
           panel: ReaderChaptersDrawer(
             shown: panel.shown,
             settled: panel.settled,
+            preparing: panel.preparing,
             onPreparing: panel.waitFor,
             chapters: chapters,
             currentChapter: current,
@@ -114,6 +119,138 @@ void main() {
     expect(moving, isTrue);
     expect(left(tester), 0);
   }
+
+  /// 畫面上那幾列目錄裡，還空著的是第幾章。
+  List<int> blanks(WidgetTester tester) {
+    final height = tester.getSize(find.byType(ReaderSidePanel)).height;
+    final onScreen = [
+      for (final element
+          in find
+              .byWidgetPredicate(
+                (widget) => widget is PacedDrawerRow && widget.list == 0,
+              )
+              .evaluate())
+        if (tester.getRect(find.byWidget(element.widget)) case final rect
+            when rect.bottom > 0 && rect.top < height)
+          (element.widget as PacedDrawerRow).index,
+    ];
+    expect(onScreen.length, greaterThan(10));
+    return [
+      for (final row in onScreen)
+        if (shown('章$row').evaluate().isEmpty) row,
+    ];
+  }
+
+  /// 手指從左緣把面板拖出來，逐格看：露出來的每一格目錄都是滿的、停在第
+  /// [at] 章，書籤與標註等面板停穩才掛上。
+  Future<void> dragOut(WidgetTester tester, {required int at}) async {
+    final finger = await tester.startGesture(const Offset(5, 400));
+    // 按著還沒拖的這幾格，面板還在左邊外面。
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+      expect(blanks(tester), isEmpty, reason: '按下後第 $i 格');
+    }
+    var out = 0;
+    for (var i = 0; i < 30; i++) {
+      await finger.moveBy(const Offset(10, 0));
+      await tester.pump(const Duration(milliseconds: 8));
+      if (left(tester) <= -tester.getSize(find.byType(Drawer)).width) continue;
+      out++;
+      expect(blanks(tester), isEmpty, reason: '拖出來的第 $out 格');
+      expect(shown('章$at'), findsOneWidget);
+      expect(mounted, findsNothing, reason: '還在拖就掛上書籤或標註');
+    }
+    expect(out, greaterThan(10));
+    await finger.up();
+    await tester.pump();
+    while (!panel.settled.value) {
+      expect(mounted, findsNothing, reason: '還在滑就掛上書籤或標註');
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('書籤0', skipOffstage: false), findsOneWidget);
+    expect(find.text('標註0', skipOffstage: false), findsOneWidget);
+  }
+
+  testWidgets('從左緣拖出來：每一格看得到的列都在，第二次也不清回空白', (tester) async {
+    await pump(tester);
+    await dragOut(tester, at: 100);
+    panel.close();
+    await tester.pumpAndSettle();
+    current.value = 200;
+    await dragOut(tester, at: 200);
+  });
+
+  testWidgets('點了目錄還在準備就開始拖：看得到的列當下補完', (tester) async {
+    await pump(tester);
+    panel.open();
+    // 捲到目前這章後才建了幾列。
+    for (var i = 0; shown('章100').evaluate().isEmpty; i++) {
+      expect(i, lessThan(50));
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    expect(blanks(tester), isNotEmpty);
+    expect(panel.preparing.value, isTrue);
+    final finger = await tester.startGesture(const Offset(5, 400));
+    await finger.moveBy(const Offset(30, 0));
+    await finger.moveBy(const Offset(30, 0));
+    await tester.pump(const Duration(milliseconds: 8));
+    expect(
+      left(tester),
+      greaterThan(-tester.getSize(find.byType(Drawer)).width),
+    );
+    expect(blanks(tester), isEmpty);
+    expect(mounted, findsNothing);
+    await finger.moveBy(const Offset(250, 0));
+    await finger.up();
+    await tester.pumpAndSettle();
+    expect(left(tester), 0);
+    expect(find.text('標註0', skipOffstage: false), findsOneWidget);
+  });
+
+  testWidgets('書籤與標註墊在底下準備時按住一章：看得到按下的高亮', (tester) async {
+    final screen = GlobalKey();
+    await pump(tester, screen: screen);
+    panel.open();
+    // 書籤已經墊在目錄底下跟著畫。
+    for (var i = 0; find.text('書籤0').evaluate().isEmpty; i++) {
+      expect(i, lessThan(400));
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    final row = tester.getRect(
+      find.ancestor(of: find.text('章100'), matching: find.byType(GroupedRow)),
+    );
+    // 列尾的空白處，沒有字也沒有圖示。
+    final spot = Offset(row.right - 60, row.center.dy);
+    Future<Color> colorAt() async {
+      final boundary =
+          screen.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+      return (await tester.runAsync(() async {
+        final image = await boundary.toImage();
+        final bytes = (await image.toByteData(
+          format: ui.ImageByteFormat.rawRgba,
+        ))!;
+        final at = (spot.dy.round() * image.width + spot.dx.round()) * 4;
+        image.dispose();
+        return Color.fromARGB(
+          bytes.getUint8(at + 3),
+          bytes.getUint8(at),
+          bytes.getUint8(at + 1),
+          bytes.getUint8(at + 2),
+        );
+      }))!;
+    }
+
+    final before = await colorAt();
+    final finger = await tester.startGesture(spot);
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text('書籤0'), findsOneWidget, reason: '還墊在底下');
+    expect(await colorAt(), isNot(before));
+    await finger.cancel();
+    await tester.pumpAndSettle();
+  });
 
   testWidgets('看得到的一格最多建兩列、都建好才滑出；書籤與標註停下後一格建一列', (tester) async {
     await pump(tester);

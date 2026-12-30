@@ -14,7 +14,7 @@ import 'package:flutter/widgets.dart';
 ///    （[marks]）、建它們的列，一格一列。滑出途中不建。
 ///
 /// [ready] 之後才捲到的目錄列照平常直接建，不分格：拖捲動條時每一格都換一批，
-/// 分格會整路空白。
+/// 分格會整路空白。面板跟著手指出來時也不分格（[showNow]）。
 class DrawerRowPace {
   DrawerRowPace({required this.visibleRows, required this._markLists}) {
     _schedule();
@@ -52,6 +52,14 @@ class DrawerRowPace {
     if (still) _schedule();
   }
 
+  /// 面板跟著手指露出來了，等不到分格：目錄看得到的列現在一次建完。看不到
+  /// 的列、書籤與標註照樣等面板停穩（[rest]）。
+  void showNow() {
+    if (_ready.isCompleted) return;
+    _ready.complete();
+    _buildAll(_visibleWaiting());
+  }
+
   /// 不再分格：還沒建的下一格一次建完（還沒輪到就點了書籤或標註）。
   void finish() {
     if (_done) return;
@@ -59,10 +67,27 @@ class DrawerRowPace {
     _marks.value = _markLists;
     _warming.value = false;
     if (!_ready.isCompleted) _ready.complete();
-    for (final row in _waiting.toList()) {
+    _buildAll(_waiting.toList());
+  }
+
+  void _buildAll(Iterable<_PacedDrawerRowState> rows) {
+    for (final row in rows) {
+      _waiting.remove(row);
       row._build();
     }
-    _waiting.clear();
+  }
+
+  /// 目錄看得到、還沒建的列。
+  List<_PacedDrawerRowState> _visibleWaiting() {
+    final window = visibleRows();
+    if (window == null) return [];
+    return [
+      for (final row in _waiting)
+        if (row.widget.list == 0 &&
+            row.widget.index >= window.first &&
+            row.widget.index <= window.last)
+          row,
+    ];
   }
 
   /// 這次打開作廢（又打開一次，或面板拆掉）：沒建的不再建。
@@ -85,13 +110,7 @@ class DrawerRowPace {
   void _next(Duration _) {
     _scheduled = false;
     if (_done) return;
-    final window = visibleRows();
-    bool visible(_PacedDrawerRowState row) =>
-        window != null &&
-        row.widget.list == 0 &&
-        row.widget.index >= window.first &&
-        row.widget.index <= window.last;
-    var next = _waiting.where(visible).toList();
+    var next = _visibleWaiting();
     // 滑出之後還看得到沒建的，是剛捲到的。
     var count = _ready.isCompleted ? next.length : visiblePerFrame;
     if (next.isEmpty) {
@@ -125,10 +144,7 @@ class DrawerRowPace {
           ? a.widget.list.compareTo(b.widget.list)
           : a.widget.index.compareTo(b.widget.index),
     );
-    for (final row in next.take(count)) {
-      _waiting.remove(row);
-      row._build();
-    }
+    _buildAll(next.take(count));
     _schedule();
   }
 

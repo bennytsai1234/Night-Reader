@@ -23,11 +23,17 @@ class ReaderSidePanelController {
   /// 面板全開、停著：滑出的動畫播完為 true，一開始拖或收起就是 false。
   ValueListenable<bool> get settled => _settled;
 
-  Future<void>? _preparing;
+  final ValueNotifier<bool> _preparing = ValueNotifier(false);
+
+  /// 要求打開後、還在左邊外面準備：面板的內容可以分好幾格建。手指按在左緣
+  /// 或拉著時是 false，面板隨時會跟著手指露出來，內容要當下建好。
+  ValueListenable<bool> get preparing => _preparing;
+
+  Future<void>? _content;
 
   /// 面板的內容要分好幾格才建得好（`DrawerRowPace`）：這次打開等 [ready]
-  /// 才滑出來。手指從左緣拉出來時不等。
-  void waitFor(Future<void> ready) => _preparing = ready;
+  /// 才滑出來。
+  void waitFor(Future<void> ready) => _content = ready;
 
   /// 打開中：從要求打開到開始收起為止（同 Scaffold 抽屜的 isDrawerOpen）。
   bool get isOpen => _state?._phase.open ?? false;
@@ -43,6 +49,7 @@ class ReaderSidePanelController {
   void dispose() {
     _shown.dispose();
     _settled.dispose();
+    _preparing.dispose();
   }
 }
 
@@ -181,6 +188,7 @@ class _ReaderSidePanelState extends State<ReaderSidePanel>
       if (!identical(_phase, next)) return false;
     }
     _shown.value = next.shown;
+    widget.controller._preparing.value = _phase is _Preparing;
     _syncSettled();
     if (next is _Hidden && before.opened) widget.onClosed?.call();
     return identical(_phase, next);
@@ -209,8 +217,8 @@ class _ReaderSidePanelState extends State<ReaderSidePanel>
       SchedulerBinding.instance.endOfFrame.then((_) async {
         final heavy = started.elapsed > _heavyFrame;
         started.reset();
-        final content = widget.controller._preparing;
-        widget.controller._preparing = null;
+        final content = widget.controller._content;
+        widget.controller._content = null;
         if (content != null) await content;
         if (!mounted || _phase != preparing) return;
         final gap = AppMotion.stillGap - started.elapsed;
