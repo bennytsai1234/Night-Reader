@@ -415,5 +415,33 @@ void main() {
         expect(batch.goneLeft, isEmpty);
       },
     );
+
+    test(
+      'a dead site whose mark could not be saved is not reported as done',
+      () async {
+        final batch = SourceRepairBatch(
+          sources: [_source()..lastCheckTime = 0],
+          service: testAiService,
+          recheck: (urls, _, _) async => [
+            for (final url in urls)
+              SourceCheckEntry(
+                sourceUrl: url,
+                sourceName: '甲',
+                stage: 'search',
+                message: '搜尋失敗',
+                health: searchRuleBrokenHealth,
+              ),
+          ],
+          checkSite: (_) async => const SiteCheck(SiteVerdict.gone, '網域查不到'),
+          markGone: (_, _) async => throw StateError('資料庫寫不進去'),
+          session: (_, _) => throw StateError('這裡不送 AI'),
+        );
+        addTearDown(batch.dispose);
+        await batch.start();
+
+        expect(batch.items.single.outcome, RepairOutcome.notTried);
+        expect(batch.goneLeft, isEmpty);
+      },
+    );
   });
 }

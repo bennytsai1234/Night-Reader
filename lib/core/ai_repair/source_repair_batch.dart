@@ -869,6 +869,7 @@ class SourceRepairBatch extends ChangeNotifier {
   }
 
   /// 寫好標記才定案；這段時間書源換過規則，標記沒寫，這個結論也不算。
+  /// 寫入出錯時不定案，由 [_pool] 記下錯誤。
   Future<void> _finishMarked(
     RepairItem item,
     RepairOutcome outcome,
@@ -880,10 +881,6 @@ class SourceRepairBatch extends ChangeNotifier {
     } on AiRepairConflict catch (conflict) {
       _finish(item, RepairOutcome.notTried, conflict.message);
       return;
-    } catch (_) {
-      // 標記沒寫成：結論照算，這一組由 [_pool] 記下錯誤。
-      _finish(item, outcome, detail);
-      rethrow;
     }
     _finish(item, outcome, detail);
   }
