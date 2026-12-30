@@ -285,6 +285,48 @@ class _BigShelf extends _Library {
   );
 }
 
+/// 發現頁一次拿回六千本：存檔要分段編好。編到一半時查別名的都出錯結束，讓出
+/// 位子給讀章節，它也出錯。
+class _BigExplore extends _Library {
+  _BigExplore()
+    : super({
+        '穿越': [_book('獵影人')],
+      });
+
+  final Completer<void> _started = Completer<void>();
+
+  @override
+  Future<List<SearchBook>> exploreBooks(
+    AiFindExploreSource source,
+    int category,
+    int page,
+    CancelToken cancelToken,
+  ) async {
+    // 交回去、編好第一段之後才輪到計時器。
+    Timer.run(_started.complete);
+    return [for (var i = 0; i < 6000; i++) _book('書$i')];
+  }
+
+  @override
+  Future<AiFindWorkNames?> workNames(
+    String name,
+    CancelToken cancelToken,
+  ) async {
+    await _started.future;
+    throw StateError('查別名出錯');
+  }
+
+  @override
+  Future<AiFindChapter> chapter(
+    SearchBook book,
+    int number,
+    CancelToken cancelToken,
+  ) async {
+    calls.add('chapter ${book.name} $number');
+    throw StateError('讀章節出錯');
+  }
+}
+
 /// 一次呼叫好幾個工具的回覆：`(名稱, 參數)`。
 AiReply _calls(List<(String, Map<String, Object?>)> calls) => AiReply(
   content: '',
@@ -1490,6 +1532,35 @@ void main() {
       expect(library.calls, contains('途中'));
       expect(find.phase, stop ? WorkPhase.finished : WorkPhase.paused);
     }
+  });
+
+  test('存檔分段整理到一半，讀章節開始又出錯結束，之後每份存檔都記得讀過', () async {
+    final library = _BigExplore();
+    final ai = _Ai([
+      _calls([
+        ('search', {'keyword': '穿越'}),
+      ]),
+      _calls([
+        ('names', {'name': '甲'}),
+        ('explore', {'source': 's1', 'category': 0}),
+        ('names', {'name': '乙'}),
+        ('names', {'name': '丙'}),
+        ('read', {'book': 'b1', 'chapter': 1}),
+      ]),
+    ]);
+    final read = <bool>[];
+    final find = session(library, ai, depth: AiFindDepth.quick)
+      ..onCheckpoint = (progress) {
+        final agent = (jsonDecode(progress.text) as Map)['agent'] as Map;
+        final books = agent['books'] as List;
+        if (books.length > 1) {
+          read.add((books.first as Map)['readTried'] as bool);
+        }
+      };
+    await find.start();
+    expect(library.calls, contains('chapter 獵影人 1'));
+    expect(read, isNotEmpty);
+    expect(read, everyElement(isTrue));
   });
 
   test('書很多、存檔要分段整理時，交出推薦後馬上按暫停，結果照樣留著', () async {

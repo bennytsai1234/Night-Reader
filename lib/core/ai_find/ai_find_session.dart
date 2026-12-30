@@ -872,20 +872,27 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
   /// 正在跑的工具有幾個。
   int _working = 0;
 
+  /// 有幾個工具出錯結束：它動過的書沒有自己編好（[_prepareSave]）。
+  int _failures = 0;
+
   /// 每本書的 [_Found.saved] 都是最新的，存檔不必再逐本比對。
   bool _prepared = false;
 
   /// 存檔要在一輪開頭一次做完，分不了段；一次搜到幾百本時，逐本編好就要好幾
   /// 格。所以工具做完先分段編好。別的工具還在跑時它可能再改書，由最後做完的
-  /// 那個來算數。
+  /// 那個來算數；分段途中有工具出錯結束，它動過的書可能已經編過，重來一遍。
   Future<void> _prepareSave() async {
     final secrets = {...s._secrets};
     final slice = _Slice();
-    for (final found in [..._books.values]) {
-      if (slice.isOver) await slice.next();
-      final saved = found.toSaved();
-      if (s.onCheckpoint != null) s._encoder.prepare(saved, secrets);
-    }
+    int failures;
+    do {
+      failures = _failures;
+      for (final found in [..._books.values]) {
+        if (slice.isOver) await slice.next();
+        final saved = found.toSaved();
+        if (s.onCheckpoint != null) s._encoder.prepare(saved, secrets);
+      }
+    } while (_working <= 1 && failures != _failures);
     _prepared = _working <= 1;
   }
 
@@ -1143,6 +1150,7 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
         await _prepareSave();
       }
     } catch (error) {
+      _failures++;
       if (_cancel.isCancelled) return const AgentToolResult('已停止');
       final message = error is DioException
           ? (error.message ?? '$error')
