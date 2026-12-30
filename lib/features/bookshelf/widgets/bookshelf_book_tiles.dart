@@ -448,71 +448,69 @@ class BookshelfListCard extends StatelessWidget {
       ],
     );
 
-    final content = _HeldSize(
-      child: Padding(
-        padding: padding,
-        child: Row(
-          children: [
-            SizedBox(
-              height: BookshelfCheckMark.size,
-              child: _CheckSlot(
-                open: selecting,
-                duration: _motion(context, AppMotion.menu),
-                curve: AppMotion.menuCurve,
-                child: BookshelfCheckMark(selected: selected),
-              ),
+    final content = Padding(
+      padding: padding,
+      child: Row(
+        children: [
+          SizedBox(
+            height: BookshelfCheckMark.size,
+            child: _CheckSlot(
+              open: selecting,
+              duration: _motion(context, AppMotion.menu),
+              curve: AppMotion.menuCurve,
+              child: BookshelfCheckMark(selected: selected),
             ),
-            cover,
-            const SizedBox(width: textGap),
-            Expanded(
-              // 書名、作者與進度線另外排一塊：一幀建一塊時（[CoverReveal.paced]）
-              // 和書卡外框、封面分在不同幀建。卡片高度由封面撐，
-              // 還沒建時不佔高度也不會跳。
-              child: _SteadyPart(
-                look: (book, name, author, bookshelfReadProgress(book)),
-                builder: (context) => CoverRevealSlot(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // 書架的書名放不下時收在「…」，不像其他過長文字可以拖
-                      //
-                      Padding(
-                        padding: author.isEmpty
-                            ? loneTitlePadding(context)
-                            : EdgeInsets.zero,
+          ),
+          cover,
+          const SizedBox(width: textGap),
+          Expanded(
+            // 書名、作者與進度線另外排一塊：一幀建一塊時（[CoverReveal.paced]）
+            // 和書卡外框、封面分在不同幀建。卡片高度由封面撐，
+            // 還沒建時不佔高度也不會跳。
+            child: _SteadyPart(
+              look: (book, name, author, bookshelfReadProgress(book)),
+              builder: (context) => CoverRevealSlot(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // 書架的書名放不下時收在「…」，不像其他過長文字可以拖
+                    //
+                    Padding(
+                      padding: author.isEmpty
+                          ? loneTitlePadding(context)
+                          : EdgeInsets.zero,
+                      child: UiText(
+                        name,
+                        translate: false,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: titleStyle.copyWith(
+                          color: Theme.of(context).colorScheme.onSurface,
+                        ),
+                      ),
+                    ),
+                    if (author.isNotEmpty) ...[
+                      const SizedBox(height: authorGap),
+                      DragOverflowText(
                         child: UiText(
-                          name,
+                          author,
                           translate: false,
                           maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: titleStyle.copyWith(
-                            color: Theme.of(context).colorScheme.onSurface,
+                          style: authorStyle.copyWith(
+                            color: AppChrome.of(context).sectionText,
                           ),
                         ),
                       ),
-                      if (author.isNotEmpty) ...[
-                        const SizedBox(height: authorGap),
-                        DragOverflowText(
-                          child: UiText(
-                            author,
-                            translate: false,
-                            maxLines: 1,
-                            style: authorStyle.copyWith(
-                              color: AppChrome.of(context).sectionText,
-                            ),
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: AppSpacing.md),
-                      BookshelfProgressLine(book: book),
                     ],
-                  ),
+                    const SizedBox(height: AppSpacing.md),
+                    BookshelfProgressLine(book: book),
+                  ],
                 ),
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
 
@@ -586,16 +584,6 @@ class _CheckSlotState extends ImplicitlyAnimatedWidgetState<_CheckSlot> {
   late Animation<double> _opacity;
 
   @override
-  void initState() {
-    super.initState();
-    controller.addStatusListener(_holdCard);
-  }
-
-  void _holdCard(AnimationStatus status) =>
-      context.findAncestorRenderObjectOfType<_RenderHeldSize>()?.held =
-          status.isAnimating;
-
-  @override
   void forEachTween(TweenVisitor<dynamic> visitor) {
     _open = visitor(
       _open,
@@ -632,36 +620,6 @@ class _CheckSlotState extends ImplicitlyAnimatedWidgetState<_CheckSlot> {
       ),
     ),
   );
-}
-
-/// 列表書卡的內容：勾選圈滑開的期間（[held]）大小不會變，照原來的大小固定住，
-/// 每一幀只重排卡片裡的封面與字，不連外框、整份清單一起重排（ADR 0037 策略二）。
-class _HeldSize extends SingleChildRenderObjectWidget {
-  const _HeldSize({required super.child});
-
-  @override
-  _RenderHeldSize createRenderObject(BuildContext context) => _RenderHeldSize();
-}
-
-class _RenderHeldSize extends RenderProxyBox {
-  bool _held = false;
-  set held(bool value) {
-    if (value == _held) return;
-    _held = value;
-    markNeedsLayout();
-  }
-
-  BoxConstraints? _room;
-
-  @override
-  void performLayout() {
-    if (_held && constraints == _room) {
-      child!.layout(BoxConstraints.tight(size));
-      return;
-    }
-    _room = constraints;
-    super.performLayout();
-  }
 }
 
 /// 列表書卡選取的淡主色底：只換這一層的透明度，卡片內容不跟著重畫
