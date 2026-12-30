@@ -166,7 +166,11 @@ class RenderInkCentered extends RenderShiftedBox {
 
   double _measureShift(RenderParagraph paragraph, double baseline) {
     final boxes = _firstGlyphBoxes(paragraph);
-    if (boxes.isEmpty) return 0;
+    if (boxes.isEmpty) {
+      // 窄到一個字都放不下時量不到，寬了再量。
+      _measured = null;
+      return 0;
+    }
     final line = boxes.first;
     final fontSize = paragraph.textScaler.scale(
       paragraph.text.style?.fontSize ?? 14,

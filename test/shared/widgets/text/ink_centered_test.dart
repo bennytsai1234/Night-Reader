@@ -114,6 +114,46 @@ void main() {
     expect(paragraph.measured, 3);
   });
 
+  testWidgets('窄到一個字都放不下的單行字，變寬後和一開始就這麼寬的一樣高', (tester) async {
+    final width = ValueNotifier<double>(300);
+    addTearDown(width.dispose);
+    Future<double> widened(double from) async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      width.value = from;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topLeft,
+              child: ValueListenableBuilder(
+                valueListenable: width,
+                builder: (context, value, _) => SizedBox(
+                  width: value,
+                  child: const UiText(
+                    '日常用字',
+                    key: ValueKey('ui'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 17, height: 1.3),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      width.value = 300;
+      await tester.pump();
+      return shift(tester, 'ui');
+    }
+
+    final whole = await widened(300);
+    expect(whole, isNot(0));
+    for (final narrow in [0.0, 6.0, 20.0]) {
+      expect(await widened(narrow), whole, reason: '從 $narrow 寬拉開');
+    }
+  });
+
   testWidgets('基線跟著位移，同一排文字照基線對齊時字墨仍在同一條線', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
