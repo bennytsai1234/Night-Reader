@@ -2,6 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:night_reader/core/input/native_touch.dart';
+import 'package:night_reader/core/input/touch_glide.dart';
 
 /// 全 App 的捲動方式：照平台預設，放手那一格接著滑，不先停一格；觸控被系統
 /// 收走時停在原地，不當成甩出去。
@@ -66,7 +67,7 @@ class _ReleaseVelocityTracker extends VelocityTracker {
 /// 放手後的慣性從手指最後移動的那一刻算起。
 ///
 /// 慣性在畫這一格的當下才開始，時間從零起算：這一格只剩手指最後的一小截，
-/// 看起來像停了一下。把已經過去的時間補回去，已經開始滑行的沿用同一條曲線。
+/// 看起來像停了一下。把已經過去的時間補回去，放手前先走過的不再滑一次。
 mixin ReleaseFling on ScrollPhysics {
   @override
   double applyPhysicsToUserOffset(ScrollMetrics position, double offset) {
@@ -84,8 +85,9 @@ mixin ReleaseFling on ScrollPhysics {
     final simulation = super.createBallisticSimulation(position, velocity);
     if (velocity == 0 || position is! ScrollPosition) return simulation;
     // 翻頁的吸附有自己的節奏，只補慣性。
-    if (simulation is! ClampingScrollSimulation &&
-        simulation is! BouncingScrollSimulation) {
+    if (simulation == null ||
+        simulation is! ClampingScrollSimulation &&
+            simulation is! BouncingScrollSimulation) {
       return simulation;
     }
     final fling = TouchRelease.current?.takeFling(
@@ -94,12 +96,22 @@ mixin ReleaseFling on ScrollPhysics {
     if (fling == null) return simulation;
     if (position.outOfRange) return simulation;
     if (fling.stop) return super.createBallisticSimulation(position, 0);
-    final motion = fling.curve ?? simulation!;
-    if (fling.lead == Duration.zero) return motion;
-    return _StartedSimulation(
-      motion,
-      fling.lead.inMicroseconds / Duration.microsecondsPerSecond / timeDilation,
-    );
+    final lead =
+        fling.lead.inMicroseconds /
+        Duration.microsecondsPerSecond /
+        timeDilation;
+    if (fling.advanced != 0 && fling.advanced.sign == velocity.sign) {
+      // 用現在的位置和速度重建，才帶得到途中補過的位置和連滑累積的速度。
+      // 起點退回先走之前，從走到這裡的那一刻接下去，總共滑的距離不變。
+      final at = TouchGlide.timeAt(simulation, fling.advanced.abs(), to: .1);
+      final start = position.pixels - (simulation.x(at) - simulation.x(0));
+      final from = position.copyWith(pixels: start);
+      if (!from.outOfRange) {
+        final motion = super.createBallisticSimulation(from, velocity);
+        if (motion != null) return _StartedSimulation(motion, at + lead);
+      }
+    }
+    return lead == 0 ? simulation : _StartedSimulation(simulation, lead);
   }
 }
 

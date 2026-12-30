@@ -16,11 +16,14 @@ final class TouchGlide {
   ScrollPositionWithSingleContext? _owner;
   BuildContext? _context;
   Simulation? _curve;
+
+  /// 沿曲線先走了多遠，不含清單自己補的位置。
   double _advanced = 0;
 
-  /// 已經走到曲線上的哪個時刻，和上一格看到的時間，單位是微秒。先走受限時
-  /// 前者比較慢，放手後從這裡接著走，不補跳也不重走。
+  /// 已經走到曲線上的第幾秒。先走受限時比實際經過的時間少。
   double _at = 0;
+
+  /// 上一格看到的時間，單位是微秒。
   int _seen = 0;
   bool _finished = false;
 
@@ -56,9 +59,6 @@ final class TouchGlide {
   }
 
   bool get started => _curve != null;
-
-  /// 已經走到曲線的哪個時刻，放手從這裡接下去。還沒先走是零。
-  Duration get reached => Duration(microseconds: _at.round());
 
   bool get active => _owner != null && !_finished;
 
@@ -100,28 +100,16 @@ final class TouchGlide {
       _curve = curve;
     }
     final curve = _curve!;
-    double travel(double at) =>
-        curve.x(at / Duration.microsecondsPerSecond / timeDilation) -
-        curve.x(0);
     final left = math.max(0, window - elapsed);
-    final most = _limit - _creep * left / Duration.microsecondsPerSecond;
-    var at = _at + math.max(0, elapsed - _seen);
-    _seen = math.max(_seen, elapsed);
-    if (travel(at).abs() > most) {
-      // 照上限倒推走到曲線的哪裡。曲線只往一個方向走，對半找就好。
-      var low = _at;
-      for (var i = 0; i < 20; i++) {
-        final middle = (low + at) / 2;
-        if (travel(middle).abs() > most) {
-          at = middle;
-        } else {
-          low = middle;
-        }
-      }
-      at = low;
-    }
-    _at = at;
-    final next = travel(at);
+    final passed = math.max(0, elapsed - _seen);
+    _seen += passed;
+    _at = timeAt(
+      curve,
+      _limit - _creep * left / Duration.microsecondsPerSecond,
+      from: _at,
+      to: _at + passed / Duration.microsecondsPerSecond / timeDilation,
+    );
+    final next = curve.x(_at) - curve.x(0);
     final delta = next - _advanced;
     final before = owner.pixels;
     final target = (before + delta).clamp(
@@ -130,17 +118,38 @@ final class TouchGlide {
     );
     if (target != before && delta.sign == next.sign) {
       owner.applyUserOffset(before - target);
-      _credit += owner.pixels - before;
+      _credit += target - before;
       _advanced = next;
     }
     _finished =
         (left == 0 && next.abs() > _limit - .001) ||
-        curve.isDone(at / Duration.microsecondsPerSecond / timeDilation) ||
+        curve.isDone(_at) ||
         owner.atEdge;
     return !_finished;
   }
 
-  /// 放手沿原曲線接續，不從已預走的位置再滑一次。
-  Simulation? curveFor(BuildContext context) =>
-      _context == context ? _curve : null;
+  /// [context] 這個清單沿曲線先走了多遠。放手從這裡接下去，不再滑一次。
+  double advancedIn(BuildContext context) =>
+      _context == context ? _advanced : 0;
+
+  /// [curve] 走了 [distance] 遠是在 [from] 到 [to] 之間的第幾秒，走不到就是
+  /// [to]。曲線只往一個方向走，對半找就好。
+  static double timeAt(
+    Simulation curve,
+    double distance, {
+    required double to,
+    double from = 0,
+  }) {
+    bool within(double time) => (curve.x(time) - curve.x(0)).abs() <= distance;
+    if (within(to)) return to;
+    for (var i = 0; i < 20; i++) {
+      final middle = (from + to) / 2;
+      if (within(middle)) {
+        from = middle;
+      } else {
+        to = middle;
+      }
+    }
+    return from;
+  }
 }

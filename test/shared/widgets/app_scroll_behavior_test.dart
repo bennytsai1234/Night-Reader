@@ -10,6 +10,7 @@ import 'package:night_reader/features/comic_reader/comic_strip_model.dart';
 import 'package:night_reader/features/comic_reader/comic_strip_view.dart';
 import 'package:night_reader/features/reader/text_view/view/reader_scroll_view.dart';
 import 'package:night_reader/shared/widgets/app_scroll_behavior.dart';
+import 'package:super_sliver_list/super_sliver_list.dart';
 
 import '../../features/comic_reader/comic_test_pages.dart';
 import '../../support/heavy.dart';
@@ -33,7 +34,9 @@ const _touch = 8333;
 ///
 /// 觸控在螢幕的一格裡從哪個時刻開始，每次拖動都不一樣：[phase] 是把一格分成
 /// 八份的第幾份。[still] 是停住多久才離開（微秒），[repeat] 是停住時系統照樣
-/// 重複送同一個位置。[release] 代替放開。
+/// 重複送同一個位置。[release] 代替放開。[meanwhile] 是最後一次移動（有 [pause]
+/// 時是停下前那一次）之後幾微秒做一件事。[coast] 是手指走完後再看幾格，不
+/// [settle] 就停在那裡，留著慣性。
 Future<List<double>> _drag(
   WidgetTester tester,
   double Function() offset, {
@@ -52,6 +55,9 @@ Future<List<double>> _drag(
   bool cancel = false,
   VoidCallback? beforeRelease,
   void Function(int pointer)? release,
+  (int, VoidCallback)? meanwhile,
+  int coast = 40,
+  bool settle = true,
 }) async {
   final binding = tester.binding;
   final finger = TestPointer(tester.nextPointer);
@@ -91,12 +97,16 @@ Future<List<double>> _drag(
       )
       ..handlePointerEvent(finger.removePointer(timeStamp: t));
   });
+  if (meanwhile case (final us, final action)) {
+    at((pause > 0 ? pauseAt : moves) * interval + us, (_) => action());
+  }
   final path = <double>[];
   await tester.pump(Duration(microseconds: _touch * phase ~/ 8));
-  for (var i = 0; i < (moves * interval + pause) ~/ _touch + 40; i++) {
+  for (var i = 0; i < (moves * interval + pause) ~/ _touch + coast; i++) {
     await tester.pump(i == skipAt ? _frame * 4 : _frame);
     path.add(offset());
   }
+  if (!settle) return path;
   // 一次過完剩下的慣性。
   await tester.pump(const Duration(seconds: 5));
   await tester.pump(_frame);
@@ -124,6 +134,7 @@ void main() {
     WidgetTester tester, {
     ScrollBehavior behavior = const AppScrollBehavior(),
     ScrollPhysics? physics,
+    bool reverse = false,
   }) async {
     tester.view.display.refreshRate = 120;
     addTearDown(tester.view.display.reset);
@@ -136,6 +147,7 @@ void main() {
           key: UniqueKey(),
           controller: controller,
           physics: physics,
+          reverse: reverse,
           itemExtent: 50,
           itemBuilder: (_, i) => Text('$i'),
         ),
@@ -422,6 +434,171 @@ void main() {
       expect(path.last, greaterThan(left + 30));
     }
   });
+
+  // 上面的圖載完、列高和估的不同時，清單會自己改捲動位置，畫面上不動。
+  group('先走之後清單自己補了位置，放手後補的那段還在', () {
+    for (final reverse in [false, true]) {
+      testWidgets(reverse ? '反向清單' : '一般清單', (tester) async {
+        Future<double> run(int still, double shift) async {
+          final list = await open(tester, reverse: reverse);
+          final path = await _drag(
+            tester,
+            () => list.offset,
+            moves: 24,
+            step: const Offset(0, -4),
+            still: still,
+            meanwhile: (15000, () => list.position.correctBy(shift)),
+          );
+          return path.last - 2000;
+        }
+
+        final direct = await run(1000, 0);
+        for (final still in [20000, 30000, 40000]) {
+          expect(await run(still, 300), closeTo(direct + 300, .1));
+          expect(await run(still, -300), closeTo(direct - 300, .1));
+        }
+      });
+    }
+
+    testWidgets('條漫上面的圖載完', (tester) async {
+      Future<double> run(int still) async {
+        final position = await openComic(tester);
+        final start = position.pixels;
+        final path = await _drag(
+          tester,
+          () => position.pixels,
+          moves: 24,
+          step: const Offset(0, -4),
+          still: still,
+          // 圖變高時條漫就是這樣補位。
+          meanwhile: (15000, () => (position as dynamic).shiftBy(300.0)),
+        );
+        return path.last - start;
+      }
+
+      final direct = await run(1000);
+      expect(direct, greaterThan(400));
+      for (final still in [20000, 30000]) {
+        expect(await run(still), closeTo(direct, .1), reason: '晚 $still');
+      }
+    });
+
+    testWidgets('列高和估的不同，往回滑時邊排邊修正', (tester) async {
+      tester.view.display.refreshRate = 120;
+      addTearDown(tester.view.display.reset);
+      double heightOf(int i) => 40 + (i * 37 % 61).toDouble();
+      Future<(double, bool)> run(int row, int still) async {
+        final list = ScrollController();
+        final rows = ListController();
+        addTearDown(list.dispose);
+        addTearDown(rows.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            scrollBehavior: const AppScrollBehavior(),
+            home: SuperListView.builder(
+              key: UniqueKey(),
+              controller: list,
+              listController: rows,
+              extentEstimation: (_, _) => 120,
+              itemCount: 600,
+              itemBuilder: (_, i) =>
+                  SizedBox(height: heightOf(i), child: Text('$i')),
+            ),
+          ),
+        );
+        rows.jumpToItem(index: row, scrollController: list, alignment: 0);
+        await tester.pump();
+        await tester.pump();
+        // 畫面最上面是第幾列的哪裡，不受估的高度影響。
+        double top() {
+          final (first, _) = rows.visibleRange!;
+          var above = 0.0;
+          for (var i = 0; i < first; i++) {
+            above += heightOf(i);
+          }
+          return above - tester.getTopLeft(find.text('$first')).dy;
+        }
+
+        final corrected = <double>[];
+        final path = await _drag(
+          tester,
+          () {
+            corrected.add(top() - list.offset);
+            return top();
+          },
+          from: const Offset(200, 200),
+          moves: 24,
+          step: const Offset(0, 4),
+          still: still,
+        );
+        // 先走與放手前後那幾格真的修正過位置。
+        return (path.last, (corrected[27] - corrected[24]).abs() > 1);
+      }
+
+      var tried = 0;
+      for (var row = 300; row < 312; row++) {
+        final (direct, _) = await run(row, 1000);
+        for (final still in [20000, 30000]) {
+          final (end, corrected) = await run(row, still);
+          if (corrected) tried++;
+          expect(end, closeTo(direct, .5), reason: '第 $row 列，晚 $still');
+        }
+      }
+      expect(tried, greaterThan(0), reason: '沒有一次在先走時修正位置');
+    });
+
+    testWidgets('接回手指途中補的也還在', (tester) async {
+      Future<double> run(double shift) async {
+        final list = await open(tester);
+        final path = await _drag(
+          tester,
+          () => list.offset,
+          moves: 48,
+          step: const Offset(0, -4),
+          pauseAt: 24,
+          pause: 100000,
+          cancel: true,
+          // 停頓後第二次移動，正在還先走的距離。
+          meanwhile: (118000, () => list.position.correctBy(shift)),
+        );
+        return path.last - 2000;
+      }
+
+      expect(await run(300), closeTo(await run(0) + 300, .01));
+    });
+  });
+
+  testWidgets('慣性還沒停又快滑，晚放手也照樣累積速度', (tester) async {
+    Future<double> run(int still) async {
+      final list = await open(
+        tester,
+        physics: const ReleaseFlingPhysics(parent: BouncingScrollPhysics()),
+      );
+      Future<List<double>> flick(int still, {required bool settle}) => _drag(
+        tester,
+        () => list.offset,
+        moves: 12,
+        step: const Offset(0, -20),
+        still: still,
+        coast: settle ? 40 : 8,
+        settle: settle,
+      );
+      final start = (await flick(1000, settle: false)).last;
+      final path = await flick(still, settle: true);
+      for (var i = 13; i < 40; i++) {
+        final step = path[i] - path[i - 1];
+        expect(step, greaterThan(0), reason: '晚 $still，第 $i 格停住');
+        // 一格最多走累積後的速度，不會補跳。
+        expect(step, lessThan(60), reason: '晚 $still，第 $i 格跳步');
+      }
+      return path.last - start;
+    }
+
+    final direct = await run(1000);
+    for (final still in [14000, 20000, 30000, 40000]) {
+      expect(await run(still), closeTo(direct, 1), reason: '晚 $still');
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets('先走碰到邊界就停，不把清單拉出範圍', (tester) async {
     final list = await open(

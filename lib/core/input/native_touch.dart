@@ -283,12 +283,17 @@ final class TouchRelease {
   }
 
   /// 只有這次拖動的清單能接手一次。吸附翻頁等手勢照原本的速度判斷。
-  ({Duration lead, Simulation? curve, bool stop})? takeFling(
+  /// `lead` 是放手那一格要走多久，`advanced` 是放手前沿慣性先走了多遠。
+  ({Duration lead, double advanced, bool stop})? takeFling(
     BuildContext context,
   ) {
     if (context != scrollable) return null;
     scrollable = null;
-    return (lead: _lead, curve: _glide?.curveFor(context), stop: _stop);
+    return (
+      lead: _lead,
+      advanced: _glide?.advancedIn(context) ?? 0,
+      stop: _stop,
+    );
   }
 }
 
@@ -465,13 +470,7 @@ final class TouchTrack {
     if (_time(rest.first) - _recent.last.$1 > _sampleBreak) {
       return TouchRelease._(pointer, Duration.zero, const []);
     }
-    return TouchRelease._(
-      pointer,
-      lead + glide.reached,
-      _recent,
-      glide,
-      !canFling,
-    );
+    return TouchRelease._(pointer, lead, _recent, glide, !canFling);
   }
 
   /// 扣掉顯示取樣的時間，最後的移動已經走完多久。
