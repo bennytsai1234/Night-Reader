@@ -51,6 +51,7 @@ class _ExploreSourceGroupsSheet extends StatelessWidget {
             enabled: provider.canManageGroups,
             // 上面還有固定的「全部」，能拖的列不會是卡片的第一列。
             look: const DragReorderLook.slices(roundTop: false),
+            slidesChanges: true,
             onReorder: (move) =>
                 provider.reorderUserGroups(move.applyTo(userGroups, _groupId)),
             child: ListView.builder(

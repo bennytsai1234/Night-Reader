@@ -506,6 +506,8 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
                 holdToDrag: !_editing,
                 onReorder: _reorder,
                 look: DragReorderLook.slices(separatorIndent: _separatorIndent),
+                // 搜尋時整份換掉，不滑。
+                slidesChanges: _searchQuery.isEmpty,
                 child: GroupedListView(
                   ready: !_loading,
                   loadingLabel: '正在載入替換規則',

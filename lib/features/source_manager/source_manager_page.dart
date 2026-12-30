@@ -848,6 +848,8 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent>
           enabled: canReorder,
           holdToDrag: !editing,
           look: const DragReorderLook.slices(),
+          // 篩選、搜尋與其他排序時整份換掉，不滑。
+          slidesChanges: canReorder,
           onReorder: (move) =>
               _runAction(() => p.reorderSource(move), actionName: '調整書源排序'),
           child: CustomScrollView(

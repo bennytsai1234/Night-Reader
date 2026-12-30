@@ -254,6 +254,214 @@ void main() {
     });
   }
 
+  // 不是拖的（選單的上移、刪除、清除已完成）：從原本的位置滑過去，途中卡片
+  // 不斷開，頭尾的圓角也一直在。
+  group('清單自己換了', () {
+    const page = Color(0xFFFF0000);
+    double heightOf(String id) => id == 'i1' ? 80.4 : 60.4;
+    const all = ['i0', 'i1', 'i2', 'i3', 'i4'];
+
+    Future<void Function(List<String> ids)> pumpCard(
+      WidgetTester tester, {
+      bool slides = true,
+      bool still = false,
+      double height = 600,
+    }) async {
+      tester.view.physicalSize = Size(400, height);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      var ids = all;
+      late StateSetter change;
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: still),
+            child: child!,
+          ),
+          home: RepaintBoundary(
+            key: const ValueKey('page'),
+            child: ColoredBox(
+              color: page,
+              child: StatefulBuilder(
+                builder: (context, setState) {
+                  change = setState;
+                  return DragReorder(
+                    ids: ids,
+                    look: const DragReorderLook.slices(inset: EdgeInsets.zero),
+                    slidesChanges: slides,
+                    onReorder: (_) {},
+                    child: CustomScrollView(
+                      slivers: [
+                        DragReorderSliverList.builder(
+                          itemCount: ids.length,
+                          findChildIndexCallback: DragReorder.indexFinder(ids),
+                          itemBuilder: (context, index) => DragReorderItem(
+                            key: ValueKey(ids[index]),
+                            id: ids[index],
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.vertical(
+                                top: index == 0
+                                    ? AppGrouped.cardRadius.topLeft
+                                    : Radius.zero,
+                                bottom: index == ids.length - 1
+                                    ? AppGrouped.cardRadius.bottomLeft
+                                    : Radius.zero,
+                              ),
+                              child: ColoredBox(
+                                color: AppChrome.of(context).groupedSurface,
+                                child: SizedBox(
+                                  height: heightOf(ids[index]),
+                                  width: double.infinity,
+                                  child: Text(ids[index]),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      return (next) => change(() => ids = next);
+    }
+
+    double top(WidgetTester tester, String id) =>
+        tester.getTopLeft(find.text(id)).dy;
+
+    /// 卡片從頭到尾沒有斷開、四個角是圓的；傳回卡片的下緣。
+    Future<int> expectCard(WidgetTester tester, String step) async {
+      final boundary = tester.renderObject<RenderRepaintBoundary>(
+        find.byKey(const ValueKey('page')),
+      );
+      final pixels = await tester.runAsync(() async {
+        final image = await boundary.toImage();
+        final bytes = await image.toByteData();
+        image.dispose();
+        return bytes!;
+      });
+      bool isPage(int x, int y) =>
+          pixels!.getUint8((y * 400 + x) * 4 + 1) < 100;
+      var end = 0;
+      while (end < 600 && !isPage(200, end)) {
+        end++;
+      }
+      for (var y = end; y < 600; y++) {
+        expect(isPage(200, y), isTrue, reason: '$step：卡片在第 $end 排斷開');
+      }
+      for (final x in [0, 399]) {
+        expect(isPage(x, 0), isTrue, reason: '$step：上緣的角');
+        expect(isPage(x, end - 2), isTrue, reason: '$step：下緣的角');
+      }
+      return end;
+    }
+
+    for (final (name, next) in [
+      ('相鄰兩列對調', ['i1', 'i0', 'i2', 'i3', 'i4']),
+      ('移到最前', ['i4', 'i0', 'i1', 'i2', 'i3']),
+      ('移到最後', ['i1', 'i2', 'i3', 'i4', 'i0']),
+    ]) {
+      testWidgets('$name：從原本的位置滑過去', (tester) async {
+        final change = await pumpCard(tester);
+        final before = {for (final id in all) id: top(tester, id)};
+        final whole = await expectCard(tester, '換之前');
+        change(next);
+        await tester.pump();
+        for (final id in all) {
+          expect(top(tester, id), moreOrLessEquals(before[id]!), reason: id);
+        }
+        for (var step = 0; step < 8; step++) {
+          expect(await expectCard(tester, '第 $step 步'), whole);
+          await tester.pump(const Duration(milliseconds: 40));
+        }
+        await tester.pumpAndSettle();
+        var at = 0.0;
+        for (final id in next) {
+          expect(top(tester, id), moreOrLessEquals(at, epsilon: 0.01));
+          at += heightOf(id);
+        }
+        expect(await expectCard(tester, '換好'), whole);
+      });
+    }
+
+    for (final (name, gone) in [
+      ('頭一列', ['i0']),
+      ('中間兩列', ['i1', 'i2']),
+      ('最後兩列', ['i3', 'i4']),
+      ('頭尾和中間', ['i0', 'i2', 'i4']),
+    ]) {
+      testWidgets('少了$name：留下的滑過去，卡片跟著收上來', (tester) async {
+        final change = await pumpCard(tester);
+        final next = [
+          for (final id in all)
+            if (!gone.contains(id)) id,
+        ];
+        final before = {for (final id in next) id: top(tester, id)};
+        var end = await expectCard(tester, '換之前');
+        change(next);
+        await tester.pump();
+        for (final id in next) {
+          expect(top(tester, id), moreOrLessEquals(before[id]!), reason: id);
+        }
+        expect(await expectCard(tester, '第一格'), closeTo(end, 1));
+        for (var step = 0; step < 8; step++) {
+          await tester.pump(const Duration(milliseconds: 40));
+          final now = await expectCard(tester, '第 $step 步');
+          expect(now, lessThanOrEqualTo(end + 1));
+          end = now;
+        }
+        await tester.pumpAndSettle();
+        final rest = next.fold(0.0, (sum, id) => sum + heightOf(id));
+        expect(await expectCard(tester, '換好'), closeTo(rest, 1));
+      });
+    }
+
+    testWidgets('滑到一半又換，從當下的位置接著滑', (tester) async {
+      final change = await pumpCard(tester);
+      change(['i1', 'i0', 'i2', 'i3', 'i4']);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      final before = {for (final id in all) id: top(tester, id)};
+      change(['i1', 'i2', 'i0', 'i3', 'i4']);
+      await tester.pump();
+      for (final id in all) {
+        expect(top(tester, id), moreOrLessEquals(before[id]!, epsilon: 0.01));
+      }
+      await tester.pumpAndSettle();
+      expect(top(tester, 'i1'), 0);
+    });
+
+    testWidgets('捲到底時少一列：往下補滿的那段也接得上，不跳', (tester) async {
+      final change = await pumpCard(tester, height: 200);
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -500));
+      await tester.pumpAndSettle();
+      final before = top(tester, 'i4');
+      change(['i0', 'i1', 'i2', 'i4']);
+      await tester.pump();
+      expect(top(tester, 'i4'), moreOrLessEquals(before, epsilon: 0.01));
+      await tester.pumpAndSettle();
+      expect(top(tester, 'i4'), moreOrLessEquals(200 - 60.4, epsilon: 0.01));
+    });
+
+    for (final (name, slides, still, next) in [
+      ('系統關閉動畫', true, true, ['i1', 'i0', 'i2', 'i3', 'i4']),
+      ('頁面自己播', false, false, ['i1', 'i0', 'i2', 'i3', 'i4']),
+      ('一次換好幾項', true, false, ['i4', 'i3', 'i2', 'i1', 'i0']),
+    ]) {
+      testWidgets('$name時直接到位', (tester) async {
+        final change = await pumpCard(tester, slides: slides, still: still);
+        change(next);
+        await tester.pump();
+        expect(top(tester, next.first), 0);
+        expect(tester.hasRunningAnimations, isFalse);
+      });
+    }
+  });
+
   // 放下後換好了、還沒寫完，重讀又帶回舊的順序：照放下後的位置畫的那一列
   // 不能蓋掉它跨過的列。
   for (final (from, to) in [(3, 0), (0, 3)]) {
