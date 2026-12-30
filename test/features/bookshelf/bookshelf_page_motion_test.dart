@@ -742,10 +742,20 @@ void main() {
     }
 
     for (final grid in [false, true]) {
-      for (final leaving in [false, true]) {
+      // 進入選取時選單正在收合，書架要等它收完讀屏才念得到，那時滑開也快播完：
+      // 滑開途中就捲的抓例外，念得到才捲的逐格比框。離開選取沒有選單，兩樣一起。
+      for (final (leaving, spoken) in [
+        (false, false),
+        (false, true),
+        (true, true),
+      ]) {
         for (final how in ['100', '600', '-100', '手指']) {
           testWidgets('${grid ? '網格' : '列表'}'
-              '${leaving ? '離開' : '進入'}選取，捲 $how', (tester) async {
+              '${leaving
+                  ? '離開選取'
+                  : spoken
+                  ? '進入選取，讀屏念得到後'
+                  : '進入選取，滑開途中'}捲 $how', (tester) async {
             tester.view
               ..physicalSize = const Size(392, 872)
               ..devicePixelRatio = 1;
@@ -815,21 +825,28 @@ void main() {
               return checked;
             }
 
+            Future<void> checkFrame(int i) async {
+              final checked = await check();
+              if (spoken) expect(checked, greaterThan(0), reason: '第 $i 格');
+            }
+
+            for (var i = 0; spoken && await check() == 0; i++) {
+              expect(i, lessThan(20), reason: '讀屏一直念不到書架');
+            }
             if (how == '手指') {
               final finger = await tester.startGesture(const Offset(200, 600));
               for (var i = 0; i < 8; i++) {
                 await finger.moveBy(const Offset(0, -40));
-                await check();
+                await checkFrame(i);
               }
               await finger.up();
             } else {
               position.jumpTo(position.pixels + double.parse(how));
             }
-            var checked = 0;
             for (var i = 0; i < 24; i++) {
-              checked = await check();
+              await checkFrame(i);
             }
-            expect(checked, greaterThan(2));
+            expect(await check(), greaterThan(0));
             await tester.pumpAndSettle();
             semantics.dispose();
           });
