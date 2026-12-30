@@ -18,15 +18,25 @@ import '../../support/navigation_budget.dart';
 void main() {
   /// 做 [action]，先推一格讓按下的回饋畫完，再推兩格，數每一種元件
   /// 被重建幾次；按下那一刻自己的回彈不算（那不是整頁重建）。
+  /// 給了 [within] 就只數它自己與裡面的。
   Future<Map<Type, int>> countRebuilds(
     WidgetTester tester,
-    Future<void> Function() action,
-  ) async {
+    Future<void> Function() action, {
+    Type? within,
+  }) async {
     final rebuilds = <Type, int>{};
     final previous = debugOnRebuildDirtyWidget;
     debugOnRebuildDirtyWidget = (element, builtOnce) {
       previous?.call(element, builtOnce);
       final type = element.widget.runtimeType;
+      if (within != null && type != within) {
+        var inside = false;
+        element.visitAncestorElements((ancestor) {
+          inside = ancestor.widget.runtimeType == within;
+          return !inside;
+        });
+        if (!inside) return;
+      }
       rebuilds[type] = (rebuilds[type] ?? 0) + 1;
     };
     try {
@@ -178,6 +188,8 @@ void main() {
     final rebuilds = await countRebuilds(
       tester,
       () => tester.tap(wasLight ? toDark : toLight),
+      // 頁首的時間也是 DragOverflowText，剛好跨整分就會多算一次。
+      within: ReaderChaptersDrawer,
     );
     expect(wasLight ? toLight : toDark, findsOneWidget);
     for (final type in [ReaderChaptersDrawer, DragOverflowText, GroupedRow]) {

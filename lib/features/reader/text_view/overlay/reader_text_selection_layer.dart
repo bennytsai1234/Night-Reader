@@ -962,6 +962,19 @@ class _SelectionToolbarWithMoreState extends State<_SelectionToolbarWithMore> {
       child: content,
     );
 
+    final sized = switch (_closedWidth) {
+      final width? => ConstrainedBox(
+        constraints: BoxConstraints(minWidth: width),
+        child: Align(
+          alignment: AlignmentDirectional.centerEnd,
+          widthFactor: 1,
+          heightFactor: 1,
+          child: toolbar,
+        ),
+      ),
+      null => toolbar,
+    };
+
     return Padding(
       padding: EdgeInsets.fromLTRB(
         _screenPadding,
@@ -975,24 +988,14 @@ class _SelectionToolbarWithMoreState extends State<_SelectionToolbarWithMore> {
           anchorBelow: below - local,
           fitsAbove: fitsAbove,
         ),
-        child: AnimatedSize(
-          duration: MediaQuery.disableAnimationsOf(context)
-              ? Duration.zero
-              : AppMotion.selectionMenuExpand,
-          curve: AppMotion.menuCurve,
-          child: switch (_closedWidth) {
-            final width? => ConstrainedBox(
-              constraints: BoxConstraints(minWidth: width),
-              child: Align(
-                alignment: AlignmentDirectional.centerEnd,
-                widthFactor: 1,
-                heightFactor: 1,
-                child: toolbar,
+        // 關閉動畫時直接換：[AnimatedSize] 的時間是零時，排版途中就要求再排一次。
+        child: MediaQuery.disableAnimationsOf(context)
+            ? sized
+            : AnimatedSize(
+                duration: AppMotion.selectionMenuExpand,
+                curve: AppMotion.menuCurve,
+                child: sized,
               ),
-            ),
-            null => toolbar,
-          },
-        ),
       ),
     );
   }
