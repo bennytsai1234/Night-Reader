@@ -9,6 +9,7 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/loading_spinner.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 
 import '../../../support/opener.dart';
@@ -273,37 +274,87 @@ void main() {
       expect(builtRows(), sections * rowsPerSection);
     });
 
-    testWidgets('讀屏開著：換場播完整份就在，不分格建', (tester) async {
-      tester.platformDispatcher.accessibilityFeaturesTestValue =
-          const FakeAccessibilityFeatures(accessibleNavigation: true);
-      addTearDown(
-        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
-      );
-      await open(tester, page: page());
-      await reveal(tester);
-      expect(builtRows(), sections * rowsPerSection);
-      await tester.pumpAndSettle();
-      for (var s = 0; s < 2; s++) {
-        expect(find.bySemanticsLabel(title(s, 0)), findsOneWidget);
-      }
-    });
+    // Android 上任何無障礙服務讀過一次畫面，引擎就把 `accessibleNavigation` 開著
+    // （AccessibilityBridge.java:804），不限讀屏：自動點擊、隨選朗讀的手機也是。
+    group('讀屏與其他無障礙服務開著', () {
+      final names = [
+        for (var s = 0; s < sections; s++)
+          for (var r = 0; r < rowsPerSection; r++) title(s, r),
+      ];
 
-    testWidgets('只有讀屏資料開著（自動點擊、隨選朗讀）：照樣一格最多建一列', (tester) async {
-      final semantics = tester.ensureSemantics();
-      expect(SemanticsBinding.instance.semanticsEnabled, isTrue);
-      await open(tester, page: page());
-      await reveal(tester);
-      var built = builtRows();
-      expect(built, lessThan(sections * rowsPerSection));
-      final frames = sections * rowsPerSection - built + 2;
-      for (var i = 0; i < frames; i++) {
-        await tester.pump(const Duration(milliseconds: 16));
-        expect(builtRows() - built, lessThanOrEqualTo(1));
-        built = builtRows();
+      Set<String> readable() => {
+        for (final name in names)
+          if (find.semantics.byLabel(RegExp(name)).evaluate().isNotEmpty) name,
+      };
+
+      /// 照讀屏的方式一段一段往下捲到底，沿途拿得到的列。
+      Future<Set<String>> readThrough(WidgetTester tester) async {
+        final seen = readable();
+        for (var i = 0; i < 20 && position(tester).extentAfter > 0; i++) {
+          tester.semantics.scrollUp();
+          for (var f = 0; f < 40; f++) {
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+          seen.addAll(readable());
+        }
+        expect(position(tester).extentAfter, 0);
+        return seen;
       }
-      expect(built, sections * rowsPerSection);
-      await tester.pumpAndSettle();
-      semantics.dispose();
+
+      Future<void> openWithServices(WidgetTester tester, Widget page) async {
+        tester.platformDispatcher.accessibilityFeaturesTestValue =
+            const FakeAccessibilityFeatures(accessibleNavigation: true);
+        addTearDown(
+          tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+        );
+        await open(tester, page: page);
+        await reveal(tester);
+        expect(SemanticsBinding.instance.semanticsEnabled, isTrue);
+        expect(
+          MediaQuery.accessibleNavigationOf(
+            tester.element(find.byType(GroupedListView)),
+          ),
+          isTrue,
+        );
+      }
+
+      testWidgets('照樣一格最多建一列，建好的列讀屏馬上拿得到，最後每一列都在', (tester) async {
+        final semantics = tester.ensureSemantics();
+        await openWithServices(tester, page());
+        var built = builtRows();
+        expect(built, lessThan(names.length));
+        final frames = names.length - built + 2;
+        for (var i = 0; i < frames; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(builtRows() - built, lessThanOrEqualTo(1));
+          built = builtRows();
+          if (built < names.length) {
+            expect(readable(), hasLength(built), reason: '第 $i 格');
+          }
+        }
+        expect(built, names.length);
+        await tester.pumpAndSettle();
+        expect(await readThrough(tester), names.toSet());
+        semantics.dispose();
+      });
+
+      testWidgets('畫面上的動畫停不下來，先建的一直輪不到：往下捲照樣拿得到每一列', (tester) async {
+        final semantics = tester.ensureSemantics();
+        await openWithServices(
+          tester,
+          page(
+            extra: const [
+              GroupedRow(title: '檢查中', trailing: LoadingSpinner(size: 22)),
+            ],
+          ),
+        );
+        for (var i = 0; i < 60; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        expect(builtRows(), lessThan(names.length), reason: '還有沒建的列');
+        expect(await readThrough(tester), names.toSet());
+        semantics.dispose();
+      });
     });
 
     Finder row(int index) => find.text(
