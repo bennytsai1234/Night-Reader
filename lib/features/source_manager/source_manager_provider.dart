@@ -930,6 +930,10 @@ class SourceManagerProvider with ChangeNotifier {
       // 順序，不是現在篩選過的清單。
       _rememberRows(allSources);
       unawaited(_refreshAiRepaired(loadedSources));
+      // 篩選與排序先算好（[sources] 會留著），畫面更新過再發布，清單換新的那一
+      // 幀只剩建列。
+      sources;
+      await letFrameIn(loadedSources.length);
     } catch (error) {
       if (!_disposed && generation == _loadGeneration) {
         _loadError = error;
