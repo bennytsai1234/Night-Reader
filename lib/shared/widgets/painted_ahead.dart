@@ -19,39 +19,55 @@ class PaintedAhead extends Curve {
 }
 
 /// 淡入到看得見之前（[PaintedAhead.unseen]），讀屏念不到、也按不到 [child]。
-/// 放在 [FadeTransition] 裡面。
 class InertUntilSeen extends SingleChildRenderObjectWidget {
-  const InertUntilSeen({super.key, required super.child});
+  const InertUntilSeen({super.key, required this.fade, required super.child});
+
+  /// 外面那層淡化現在用的不透明度，和它的 `opacity` 給同一個。
+  final Animation<double> fade;
 
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      _RenderInertUntilSeen();
+      _RenderInertUntilSeen(fade);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    // ignore: library_private_types_in_public_api
+    _RenderInertUntilSeen renderObject,
+  ) => renderObject.fade = fade;
 }
 
 class _RenderInertUntilSeen extends RenderProxyBox {
-  Animation<double>? _fade;
+  _RenderInertUntilSeen(this._fade);
+
+  Animation<double> _fade;
   bool _seen = true;
+
+  set fade(Animation<double> value) {
+    if (value == _fade) return;
+    if (attached) {
+      _fade.removeListener(_look);
+      value.addListener(_look);
+    }
+    _fade = value;
+    if (attached) _look();
+  }
 
   @override
   void attach(PipelineOwner owner) {
     super.attach(owner);
-    RenderObject? above = parent;
-    while (above != null && above is! RenderAnimatedOpacity) {
-      above = above.parent;
-    }
-    _fade = (above as RenderAnimatedOpacity?)?.opacity?..addListener(_look);
+    _fade.addListener(_look);
     _look();
   }
 
   @override
   void detach() {
-    _fade?.removeListener(_look);
-    _fade = null;
+    _fade.removeListener(_look);
     super.detach();
   }
 
   void _look() {
-    final seen = (_fade?.value ?? 1) > PaintedAhead.unseen;
+    final seen = _fade.value > PaintedAhead.unseen;
     if (seen == _seen) return;
     _seen = seen;
     markNeedsSemanticsUpdate();
