@@ -13,8 +13,6 @@ import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 
-import '../../support/screenshot.dart';
-
 const _screen = Size(400, 850);
 const _shot = ValueKey('shot');
 
@@ -40,8 +38,6 @@ class _Page extends StatelessWidget {
 }
 
 void main() {
-  setUpAll(loadScreenshotFonts);
-
   Future<void> show(WidgetTester tester, Widget Function(Color) build) =>
       tester.pumpWidget(
         MaterialApp(
@@ -144,6 +140,12 @@ void main() {
     }))!;
     await show(tester, (_) => const _Page());
     final page = (await pixels()).buffer.asUint8List();
+    // 縮到一半和靜止時不同：比的是畫得出東西的頁面，不是空白。
+    await show(
+      tester,
+      (_) => top(AppPageTransition.zoom, 0.1).wrap(const _Page(), _screen),
+    );
+    expect((await pixels()).buffer.asUint8List(), isNot(equals(page)));
     for (final transition in AppPageTransition.values) {
       await show(
         tester,
@@ -278,6 +280,7 @@ void main() {
         await tester.pump();
         expect(filtersAround(tester, '新頁'), 1);
         final held = await pixels();
+        expect(held, isNot(equals(before)), reason: '拖著時頁面真的在動');
         // 手指停著不動，畫面也不動。
         for (var i = 0; i < 5; i++) {
           await tester.pump(const Duration(milliseconds: 100));
