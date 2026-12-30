@@ -71,6 +71,16 @@ void main() {
       expect((AppMotion.springCurve as AppSpringCurve).bounce, 0.12);
     });
 
+    test('底部提示從下方 14 浮上來、收起沉 6；淡入比浮動先完、換字在 250ms 內', () {
+      expect(AppMotion.noticeRise, 14);
+      expect(AppMotion.noticeSink, 6);
+      expect(AppMotion.noticeFadeInCurve.transform(0.75), 1);
+      final swapped =
+          AppMotion.fade.inMicroseconds / AppMotion.spring.inMicroseconds;
+      expect(AppMotion.noticeTextCurve.transform(swapped), 1);
+      expect(AppMotion.noticeTextCurve.transform(swapped - 0.05), lessThan(1));
+    });
+
     test('選取膠囊的彈簧和 springCurve 同一條，形變照 Telegram', () {
       expect(AppMotion.lensOmega, closeTo(22.5, 1e-9));
       expect(AppMotion.lensDamping, closeTo(0.88, 1e-9));

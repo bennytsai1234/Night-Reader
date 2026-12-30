@@ -67,8 +67,18 @@ class AiFindSession extends ChangeNotifier {
        conversationId = conversationId ?? const Uuid().v4(),
        _serviceStamp = service == null ? null : _stamp(service),
        startedAt = startedAt ?? DateTime.now() {
-    _ask = ask ?? askService(service!, conversationId: this.conversationId);
+    _ask =
+        ask ??
+        _apart(askService(service!, conversationId: this.conversationId));
   }
+
+  /// 存檔、寫紀錄、組請求與讀回覆都要一小段時間，接在一起會佔住畫面。
+  static AgentAsk _apart(AgentAsk send) => (messages, cancelToken) async {
+    await _yield();
+    final reply = await send(messages, cancelToken);
+    await _yield();
+    return reply;
+  };
 
   // 標籤只連起同一段對話。端點、模型或思考設定有變就換掉，
   // 服務專用資料也不沿用。存檔不放服務網址或金鑰。
@@ -691,6 +701,22 @@ typedef _Saved = ({
   Set<String> secrets,
 });
 
+/// 讓出主執行緒：等著畫的那一格先畫。
+Future<void> _yield() => Future<void>.delayed(Duration.zero);
+
+/// 整理上百本書時，每做滿 [_limit] 讓出一次主執行緒。
+class _Slice {
+  static const _limit = Duration(milliseconds: 2);
+  final Stopwatch _spent = Stopwatch()..start();
+
+  bool get isOver => _spent.elapsed >= _limit;
+
+  Future<void> next() async {
+    await _yield();
+    _spent.reset();
+  }
+}
+
 /// 工具找到的一本書與 AI 查過它什麼。
 class _Found {
   _Found(this.id, this.book);
@@ -702,6 +728,59 @@ class _Found {
 
   /// 讀過（或試過讀）最後一章：深入時看是不是太監。
   bool lastTried = false;
+
+  /// 上次存的樣子（[toSaved]），或讀回來的那一份。
+  Map<String, Object?>? saved;
+
+  /// 存進進度的樣子。和上次一樣時給同一份，存檔就沿用編好的文字
+  /// （[AiFindProgressEncoder]），不重編每一本。
+  Map<String, Object?> toSaved() {
+    final now = {
+      'id': id,
+      'book': book.toJson(),
+      if (book.cover case final cover?) 'cover': [cover.url, cover.origin],
+      'origins': [
+        for (final (i, origin) in book.origins.indexed)
+          [origin, book.sourceLabels[i]],
+      ],
+      'detailTried': detailTried,
+      'readTried': readTried,
+      'lastTried': lastTried,
+      if (detail case final detail?)
+        'detail': {
+          'coverUrl': detail.coverUrl,
+          'origin': detail.origin,
+          'intro': detail.intro,
+          'wordCount': detail.wordCount,
+          'kind': detail.kind,
+        },
+    };
+    final last = saved;
+    if (last != null && _same(last, now)) return last;
+    return saved = now;
+  }
+
+  /// 編出來的文字一樣：每一欄的值與先後都相同。
+  static bool _same(Object? a, Object? b) {
+    if (a is Map<Object?, Object?> && b is Map<Object?, Object?>) {
+      if (a.length != b.length) return false;
+      final other = b.entries.iterator;
+      for (final MapEntry(:key, :value) in a.entries) {
+        other.moveNext();
+        final MapEntry(key: otherKey, value: otherValue) = other.current;
+        if (key != otherKey || !_same(value, otherValue)) return false;
+      }
+      return true;
+    }
+    if (a is List<Object?> && b is List<Object?>) {
+      if (a.length != b.length) return false;
+      for (final (i, value) in a.indexed) {
+        if (!_same(value, b[i])) return false;
+      }
+      return true;
+    }
+    return a == b;
+  }
 }
 
 /// 找書這件事（[AgentTask]）：開場是描述與深度，指令是 [AiFindCommand]，
@@ -772,27 +851,10 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
     if (_bookNumber != _books.length) 'bookNumber': _bookNumber,
     'books': [
       for (final found in _books.values)
-        {
-          'id': found.id,
-          'book': found.book.toJson(),
-          if (found.book.cover case final cover?)
-            'cover': [cover.url, cover.origin],
-          'origins': [
-            for (final (i, origin) in found.book.origins.indexed)
-              [origin, found.book.sourceLabels[i]],
-          ],
-          'detailTried': found.detailTried,
-          'readTried': found.readTried,
-          'lastTried': found.lastTried,
-          if (found.detail case final detail?)
-            'detail': {
-              'coverUrl': detail.coverUrl,
-              'origin': detail.origin,
-              'intro': detail.intro,
-              'wordCount': detail.wordCount,
-              'kind': detail.kind,
-            },
-        },
+        if (found.saved case final saved? when _prepared)
+          saved
+        else
+          found.toSaved(),
     ],
     if (_exploreSources case final sources?)
       'exploreSources': [
@@ -807,6 +869,33 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
     'readChars': s.readChars,
   };
 
+  /// 正在跑的工具有幾個。
+  int _working = 0;
+
+  /// 有幾個工具出錯結束：它動過的書沒有自己編好（[_prepareSave]）。
+  int _failures = 0;
+
+  /// 每本書的 [_Found.saved] 都是最新的，存檔不必再逐本比對。
+  bool _prepared = false;
+
+  /// 存檔要在一輪開頭一次做完，分不了段；一次搜到幾百本時，逐本編好就要好幾
+  /// 格。所以工具做完先分段編好。別的工具還在跑時它可能再改書，由最後做完的
+  /// 那個來算數；分段途中有工具出錯結束，它動過的書可能已經編過，重來一遍。
+  Future<void> _prepareSave() async {
+    final secrets = {...s._secrets};
+    final slice = _Slice();
+    int failures;
+    do {
+      failures = _failures;
+      for (final found in [..._books.values]) {
+        if (slice.isOver) await slice.next();
+        final saved = found.toSaved();
+        if (s.onCheckpoint != null) s._encoder.prepare(saved, secrets);
+      }
+    } while (_working <= 1 && failures != _failures);
+    _prepared = _working <= 1;
+  }
+
   /// 讀回 [checkpoint] 存的工具狀態；[resume] 的對話已經寫進紀錄。
   Future<void> restore(
     Map<String, Object?> json,
@@ -820,10 +909,12 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
     };
     // 含登入值的書址不能存下來，但舊對話的書號不能重新配給另一本。
     if (json['bookNumber'] case final int number) _bookNumber = number;
+    final slice = _Slice();
     for (final item in switch (json['books']) {
       final List<Object?> list => list,
       _ => const <Object?>[],
     }) {
+      if (slice.isOver) await slice.next();
       if (item case {'id': final String id} when id.startsWith('b')) {
         final number = int.tryParse(id.substring(1)) ?? 0;
         if (number > _bookNumber) _bookNumber = number;
@@ -848,7 +939,8 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
         final found = _Found(id, book)
           ..detailTried = item['detailTried'] == true
           ..readTried = item['readTried'] == true
-          ..lastTried = item['lastTried'] == true;
+          ..lastTried = item['lastTried'] == true
+          ..saved = item as Map<String, Object?>;
         if (item['detail'] case final Map<String, Object?> detail) {
           String? text(String key) => switch (detail[key]) {
             final String value => value,
@@ -884,6 +976,7 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
         for (final saved in sources) _restoreSource(saved, available),
       ];
     }
+    await _prepareSave();
   }
 
   AiFindExploreSource _restoreSource(
@@ -1030,8 +1123,15 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
     if (command is! AiFindSubmit && s.readChars >= aiFindReadBudget) {
       return const AgentToolResult(aiFindReadBudgetSpent);
     }
+    _prepared = false;
+    _working++;
     final AgentResult result;
     try {
+      // 交出和收尾之間不能讓出：那時按暫停，交出的結果會被當成沒做完。
+      if (command is AiFindSubmit) {
+        await _prepareSave();
+        if (_cancel.isCancelled) return const AgentToolResult('已停止');
+      }
       result = switch (command) {
         AiFindSearch() => await _search(command),
         AiFindDetail() => await _detail(command),
@@ -1041,13 +1141,24 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
         AiFindShelf() => await _shelf(),
         AiFindSubmit() => _submit(command),
       };
+      if (command is AiFindSubmit) {
+        // 交出時書卡會補上詳情。
+        for (final pick in [...command.books, ...command.passed]) {
+          _books[pick.book]?.toSaved();
+        }
+      } else {
+        await _prepareSave();
+      }
     } catch (error) {
+      _failures++;
       if (_cancel.isCancelled) return const AgentToolResult('已停止');
       final message = error is DioException
           ? (error.message ?? '$error')
           : '$error';
       s.log.both('工具出錯：$message');
       return _metered(AgentToolResult('# 出錯：$message'));
+    } finally {
+      _working--;
     }
     // 停止或暫停後才回來的不算數：不扣讀取額度，接著做時重問這一輪。
     if (_cancel.isCancelled) return const AgentToolResult('已停止');
@@ -1135,6 +1246,7 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
       books = [for (final i in kept) books[i]];
       tiers = [for (final i in kept) tiers[i]];
     }
+    if (_shelving != null) await _shelfRegistered();
     _say('$label，找到 ${books.length} 本', replacing: '$label…');
     final text = _bookPage(
       heading,
@@ -1355,6 +1467,7 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
       command.page,
       _cancel,
     );
+    if (_shelving != null) await _shelfRegistered();
     final ids = [for (final book in books) _register(book).id];
     final text = _clipText(
       ids.isEmpty
@@ -1394,6 +1507,18 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
   /// 維基百科條目開頭給幾字：夠看出是不是那部作品、有沒有寫其他譯名。
   static const int _wikiIntroLength = 300;
 
+  /// 正在一段一段登記書架上的書。
+  Completer<void>? _shelving;
+
+  /// 書架登記到一半時，別的工具找到的書等它登記完再登記。同一本由先登記的
+  /// 決定書源：插隊的話，推薦點開的就不是書架上那本。
+  Future<void> _shelfRegistered() async {
+    while (_shelving != null) {
+      await _shelving!.future;
+    }
+    _checkCancelled();
+  }
+
   Future<AgentResult> _shelf() async {
     _say('看書架與閱讀紀錄');
     final entries = await _library.shelf();
@@ -1419,14 +1544,27 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
       return parts.join('｜');
     }
 
-    final shelf = [
-      for (final e in entries)
-        if (e.onShelf) line(e),
-    ];
-    final records = [
-      for (final e in entries)
-        if (!e.onShelf) line(e),
-    ];
+    final shelf = <String>[];
+    final records = <String>[];
+    if (_shelving != null) await _shelfRegistered();
+    final registering = _shelving = Completer<void>();
+    try {
+      final slice = _Slice();
+      for (final (lines, onShelf) in [(shelf, true), (records, false)]) {
+        for (final e in entries) {
+          if (e.onShelf != onShelf) continue;
+          if (slice.isOver) {
+            await slice.next();
+            _checkCancelled();
+          }
+          lines.add(line(e));
+        }
+      }
+    } finally {
+      // 做完、停下或出錯都放行。
+      _shelving = null;
+      registering.complete();
+    }
     final text = _clipText(
       [
         '# 書架（${shelf.length} 本）',
