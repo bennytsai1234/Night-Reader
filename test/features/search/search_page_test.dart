@@ -649,7 +649,7 @@ void main() {
         while (!shown()) {
           await tester.pump(const Duration(milliseconds: 8));
           final now = built();
-          expect(now - before, lessThanOrEqualTo(8));
+          expect(now - before, lessThanOrEqualTo(6));
           before = now;
           hidden.add(shown());
           // 縮放前三成時間都是全透明。

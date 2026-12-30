@@ -69,8 +69,8 @@ class _SearchHistoryViewState extends State<SearchHistoryView> {
 
   /// 推入的頭兩格新頁還看不到（第一格在 offstage 給 Hero 量位置，第二格停在
   /// 換頁動畫的起點），各只建到這麼多列；第三格開始露出來，補滿整個畫面。
-  /// 第一格還要建頁首，所以列最少。
-  static const List<int> _hiddenFrameRows = [1, 9];
+  /// 第一格還要建頁首，所以列最少；第二、三格各補一半，才不會有一格特別重。
+  static const List<int> _hiddenFrameRows = [1, 7];
 
   /// 看不到的頭兩格走到第幾格；看得到了是 null。
   int? _hiddenFrame;

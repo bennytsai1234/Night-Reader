@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/features/explore/explore_provider.dart';
-import 'package:night_reader/features/search/widgets/close_sheet_then.dart';
+import 'package:night_reader/features/search/widgets/closing_sheet.dart';
 import 'package:night_reader/shared/widgets/lists/kept_rows.dart';
 import 'package:night_reader/shared/widgets/lists/paced_rows.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
@@ -15,12 +15,11 @@ import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
-/// 選了分組後面板開始收，再叫 [onSelected]：分組（全部是 null）與面板上緣在
-/// 畫面的哪個高度。
+/// 選了分組後面板開始收，再叫 [onSelected]：分組（全部是 null）與正在收的面板。
 Future<void> showExploreSourceGroupsSheet(
   BuildContext context,
   ExploreProvider provider, {
-  required void Function(String? group, double sheetTop) onSelected,
+  required void Function(String? group, ClosingSheet sheet) onSelected,
 }) => AppBottomSheet.showCustom<void>(
   context: context,
   isScrollControlled: true,
@@ -31,7 +30,7 @@ class _ExploreSourceGroupsSheet extends StatefulWidget {
   const _ExploreSourceGroupsSheet(this.provider, this.onSelected);
 
   final ExploreProvider provider;
-  final void Function(String? group, double sheetTop) onSelected;
+  final void Function(String? group, ClosingSheet sheet) onSelected;
 
   @override
   State<_ExploreSourceGroupsSheet> createState() =>
@@ -242,7 +241,7 @@ class _ExploreSourceGroupsSheetState extends State<_ExploreSourceGroupsSheet> {
 
   void _selectGroup(BuildContext context, String? group) {
     final onSelected = widget.onSelected;
-    closeSheetThen(context, (sheetTop) => onSelected(group, sheetTop));
+    closeSheetThen(context, (sheet) => onSelected(group, sheet));
   }
 }
 

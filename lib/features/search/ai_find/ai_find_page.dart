@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
@@ -202,7 +203,7 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
   AiFindSession? _finishedHere;
 
   /// 結果一次冒出好幾本：做完時淡入，按「看過沒推薦」時從上往下拉開。
-  final RowBatch _arriving = RowBatch(first: 2, perFrame: 2);
+  final RowBatch _arriving = RowBatch(first: 1, perFrame: 1);
   final RowBatch _expanding = RowBatch(first: 5, perFrame: 2);
 
   @override
@@ -528,7 +529,7 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
     if (_entered && session != null && record == null) {
       _finishedHere = session;
     } else if (_finishedHere != null) {
-      if (identical(_finishedHere, session)) _arriving.begin();
+      if (identical(_finishedHere, session)) _arrive();
       _finishedHere = null;
     }
     return Scaffold(
@@ -552,38 +553,43 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
             ),
         ],
       ),
-      body: SwapSwitcher(
-        value: record == null && session == null,
-        inCurve: AppMotion.stageSwapInCurve,
-        outCurve: AppMotion.stageSwapOutCurve,
-        child: widget.record != null
-            // 看過去的紀錄不會換場，照一般的清單排。
-            ? GroupedListView(
-                children: [
-                  _reportHead(widget.record!),
-                  ..._report(context, widget.record!, finished: false),
-                ],
-              )
-            : record != null
-            ? AiRunList(
-                stage: true,
-                fixed: [_reportHead(record)],
-                sections: _report(context, record, finished: true),
-              )
-            : session != null
-            ? AiRunList(
-                stage: false,
-                fixed: [
-                  _rows.of(
-                    'head',
-                    (session.description, session.depth),
-                    () =>
-                        _head(session.description, '深度：${session.depth.label}'),
-                  ),
-                ],
-                sections: _running(context, _run!, session),
-              )
-            : GroupedListView(children: _draft(context)),
+      body: NotificationListener<ScrollUpdateNotification>(
+        onNotification: _onScroll,
+        child: SwapSwitcher(
+          value: record == null && session == null,
+          inCurve: AppMotion.stageSwapInCurve,
+          outCurve: AppMotion.stageSwapOutCurve,
+          child: widget.record != null
+              // 看過去的紀錄不會換場，照一般的清單排。
+              ? GroupedListView(
+                  children: [
+                    _reportHead(widget.record!),
+                    ..._report(context, widget.record!, finished: false),
+                  ],
+                )
+              : record != null
+              ? AiRunList(
+                  stage: true,
+                  fixed: [_reportHead(record)],
+                  sections: _report(context, record, finished: true),
+                )
+              : session != null
+              ? AiRunList(
+                  stage: false,
+                  fixed: [
+                    _rows.of(
+                      'head',
+                      (session.description, session.depth),
+                      () => _head(
+                        session.description,
+                        '深度：${session.depth.label}',
+                      ),
+                    ),
+                  ],
+                  sections: _running(context, _run!, session),
+                )
+              : GroupedListView(children: _draft(context)),
+        ),
       ),
     );
   }
@@ -748,6 +754,91 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
     ];
   }
 
+  /// 做完的結果淡入：頭幾格還全透明，一格建一本。看得到之後到都建好之前，在
+  /// 畫面上的當下建完：手機忙、馬上往下捲，或前面的書比估的矮、後面的往上移。
+  void _arrive() {
+    final scheduler = SchedulerBinding.instance;
+    final start = scheduler.currentFrameTimeStamp;
+    _arrivalSeen = false;
+    var arrived = false;
+    unawaited(
+      _arriving.begin().then((frames) async {
+        for (var i = 0; i < frames && mounted; i++) {
+          await scheduler.endOfFrame;
+        }
+        arrived = true;
+      }),
+    );
+    void tick(Duration now) {
+      if (!mounted) return;
+      final at = (now - start).inMicroseconds / AppMotion.fade.inMicroseconds;
+      if (arrived ||
+          AppMotion.stageSwapInCurve.transform(math.min(at, 1)) > 0) {
+        _arrivalSeen = true;
+        _showArrived();
+      }
+      if (!arrived) scheduler.scheduleFrameCallback(tick);
+    }
+
+    scheduler.scheduleFrameCallback(tick);
+  }
+
+  /// 結果淡入到看得到了。
+  bool _arrivalSeen = true;
+
+  void _showArrived() {
+    if (!_arrivalSeen) return;
+    _arriving.showExposed(top: _topOnScreen, shown: _screenBottom);
+  }
+
+  /// 這一格捲了多遠：捲動已經算好、列還沒重排，位置停在上一格。
+  double _scrolled = 0;
+
+  double _topOnScreen(RenderBox row) =>
+      row.localToGlobal(Offset.zero).dy - _scrolled;
+
+  double get _screenBottom => MediaQuery.sizeOf(context).height;
+
+  /// 還沒建完就捲清單：捲進來的書這一格就看得到。
+  bool _onScroll(ScrollUpdateNotification notification) {
+    if (notification.metrics.axis != Axis.vertical) return false;
+    if (_scrolled == 0) {
+      SchedulerBinding.instance.addPostFrameCallback((_) => _scrolled = 0);
+    }
+    _scrolled += notification.scrollDelta ?? 0;
+    _showArrived();
+    _showPassed();
+    return false;
+  }
+
+  /// 拉開「看過沒推薦」的動畫；停著時不是這一個。
+  Animation<double>? _passedReveal;
+
+  void _togglePassed() {
+    _expanding.begin();
+    _expansion.toggle(context, 'passed');
+    final reveal = _expansion.turnOf('passed');
+    if (identical(reveal, _passedReveal)) return;
+    _passedReveal = reveal..addListener(_showPassed);
+  }
+
+  /// 列停在原位、下緣往下拉開：手機忙、一格拉開一大段時，那一段裡在畫面上的
+  /// 書當下建完。
+  void _showPassed() {
+    final reveal = _passedReveal;
+    if (reveal == null) return;
+    _expanding.showExposed(
+      top: (row) {
+        if (_topOnScreen(row) >= _screenBottom) return double.infinity;
+        final rows = row.parent! as RenderBox;
+        return row.localToGlobal(Offset.zero, ancestor: rows).dy /
+            rows.size.height;
+      },
+      // 拉到底了：畫面上的都看得到。
+      shown: reveal.isCompleted ? double.infinity : reveal.value,
+    );
+  }
+
   Widget _pickRow(
     AiFindPick pick, {
     required Object id,
@@ -804,10 +895,7 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
                 value: '${record.passed.length} 本',
                 trailing: ExpandChevron(turn: _expansion.turnOf('passed')),
                 showChevron: false,
-                onTap: () {
-                  _expanding.begin();
-                  _expansion.toggle(context, 'passed');
-                },
+                onTap: _togglePassed,
               ),
               ..._expansion.rowsOf(
                 context,
@@ -824,11 +912,24 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
         if (record.summary.trim().isNotEmpty)
           GroupedSection(
             children: [
-              GroupedContent(
-                child: UiText(
-                  context.zh(record.summary),
-                  translate: false,
-                  style: bodyStyle,
+              LaterRow(
+                batch: _arriving,
+                height: _roughTextHeight(
+                  context,
+                  record.summary,
+                  bodyStyle,
+                  width:
+                      MediaQuery.sizeOf(context).width -
+                      ReadableWidth.insetOf(context).horizontal -
+                      AppGrouped.margin * 2 -
+                      AppGrouped.rowPadding * 2,
+                ),
+                child: GroupedContent(
+                  child: UiText(
+                    context.zh(record.summary),
+                    translate: false,
+                    style: bodyStyle,
+                  ),
                 ),
               ),
             ],
@@ -853,6 +954,17 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
         ),
     ];
   }
+}
+
+/// 一段字大約多高：照字數估，不排字。
+double _roughTextHeight(
+  BuildContext context,
+  String text,
+  TextStyle style, {
+  required double width,
+}) {
+  final size = MediaQuery.textScalerOf(context).scale(style.fontSize!);
+  return (text.length * size / width).ceil() * size * style.height!;
 }
 
 /// 推薦或排除的一本：封面、書名、「作者 · 字數 · 分類」與理由（不截斷）；
@@ -924,9 +1036,7 @@ class _AiFindPickRow extends StatelessWidget implements GroupedSkeletonItem {
         AppSpacing.lg;
     var height = 0.0;
     for (final (gap, text, style) in _lines(context, zh: (text) => text)) {
-      final size = MediaQuery.textScalerOf(context).scale(style.fontSize!);
-      height +=
-          gap + (text.length * size / width).ceil() * size * style.height!;
+      height += gap + _roughTextHeight(context, text, style, width: width);
     }
     return math.max(height, ExploreBookItem.coverHeight) + _padding.vertical;
   }
