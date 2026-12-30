@@ -4,6 +4,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:night_reader/core/ai_repair/ai_repair_prompt.dart'
+    show rulesReplaced;
 import 'package:night_reader/core/background_work/work_phase.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
@@ -97,7 +99,8 @@ class SourceCheckEntry {
   }
 }
 
-/// 一個書源校驗完了（沒被停下打斷）：[entry] 是結果，書源不在了是 null。
+/// 一個書源校驗完了（沒被停下打斷）：[entry] 是結果，書源不在了或途中換過規則
+/// 是 null。
 typedef SourceCheckFinished = void Function(
   String sourceUrl,
   SourceCheckEntry? entry,
@@ -491,10 +494,16 @@ class CheckSourceService extends ChangeNotifier {
   final Map<String, SourceCheckIsolateHandle> _activeTasks =
       <String, SourceCheckIsolateHandle>{};
 
-  /// 等著寫進資料庫的校驗結果：校驗後的書源，與校驗有沒有改寫類型
-  /// （[withCheckMarks]）。
-  final Map<String, ({BookSource checked, bool typeChanged})>
+  /// 等著寫進資料庫的校驗結果：開始校驗時的書源、校驗後的書源，與校驗有沒有
+  /// 改寫類型（[withCheckMarks]）。
+  final Map<
+    String,
+    ({BookSource started, BookSource checked, bool typeChanged})
+  >
   _pendingStatusWrites = {};
+
+  /// 寫回時書源已經換過規則或刪掉了的：這次的結果不算，不進報告。
+  final Set<String> _discarded = {};
 
   /// 結果還沒寫進資料庫的書源：排著的（[_pendingStatusWrites]）加上正在寫的。
   final Set<String> _unwrittenUrls = {};
@@ -699,6 +708,7 @@ class CheckSourceService extends ChangeNotifier {
     _pendingStatusWrites.clear();
     _unwrittenUrls.clear();
     _unreported.clear();
+    _discarded.clear();
     _onFinished = onFinished;
     // 清除上次校驗殘留的 JS 靜態快取，避免大量 jsLib / TTF 字型佔用記憶體。
     JsEngine.clearCaches();
@@ -713,16 +723,29 @@ class CheckSourceService extends ChangeNotifier {
 
     final results = <String, SourceCheckEntry>{};
     Future<void> checkRound(List<String> urls, {required bool again}) async {
+      // 正在校驗的書源開始時的樣子：結果是那一版規則的。
+      final started = <String, BookSource>{};
       final entries = await _SourceCheckExecutionPool(
         workerCount: again ? _recheckConcurrency : _sourceCheckConcurrency,
-        checkSource: (url) => _checkSingleSourceWithBudget(
-          url,
-          config,
-          onResult,
-          spawn,
-          again: again,
-        ),
-        recordFailure: _recordUnexpectedSourceFailure,
+        checkSource: (url) async {
+          final source = await _sourceDao.getByUrl(url);
+          if (source == null || _shouldIgnoreSourceUpdate(url)) return null;
+          started[url] = source;
+          final entry = await _checkSingleSourceWithBudget(
+            source,
+            config,
+            onResult,
+            spawn,
+            again: again,
+          );
+          started.remove(url);
+          return entry;
+        },
+        recordFailure: (url, error) async {
+          final source = started.remove(url) ?? await _sourceDao.getByUrl(url);
+          if (source == null) return null;
+          return _recordUnexpectedSourceFailure(source, error);
+        },
         shouldContinue: () => isChecking,
         onFinished: (url, entry) {
           if (!again && _awaitingRecheck.contains(url)) {
@@ -776,7 +799,8 @@ class CheckSourceService extends ChangeNotifier {
     _phase = _CheckPhase.idle;
     _lastReport = SourceCheckReport([
       ...earlier,
-      for (final url in normalizedUrls) ?results[url],
+      for (final url in normalizedUrls)
+        if (!_discarded.contains(url)) ?results[url],
     ], plannedCount: stopped ? _totalCount : null);
     _statusMsg = _lastReport.summary;
     _appendLog('校驗完成：${_lastReport.summary}');
@@ -787,15 +811,13 @@ class CheckSourceService extends ChangeNotifier {
   }
 
   Future<SourceCheckEntry?> _checkSingleSourceWithBudget(
-    String url,
+    BookSource source,
     SourceCheckConfig config,
     SourceCheckResultListener? onResult,
     SourceCheckSpawner spawn, {
     required bool again,
   }) async {
-    final source = await _sourceDao.getByUrl(url);
-    if (source == null || _shouldIgnoreSourceUpdate(url)) return null;
-
+    final url = source.bookSourceUrl;
     _statusMsg = '${again ? '正在重新校驗' : '正在校驗'}: ${source.bookSourceName}';
     _setSourceProgress(
       source,
@@ -814,7 +836,7 @@ class CheckSourceService extends ChangeNotifier {
       );
     } catch (e, stack) {
       AppLog.e('書源校驗 Isolate 啟動失敗（${e.runtimeType}）', stackTrace: stack);
-      return _recordUnexpectedSourceFailure(url, e);
+      return _recordUnexpectedSourceFailure(source, e);
     }
 
     if (_shouldIgnoreSourceUpdate(url)) {
@@ -829,7 +851,7 @@ class CheckSourceService extends ChangeNotifier {
         result = await handle.result;
       } catch (e) {
         // 錯誤在發生的地方記過了（[spawnSourceCheck]）。
-        return await _recordUnexpectedSourceFailure(url, e);
+        return await _recordUnexpectedSourceFailure(source, e);
       }
       if (!again &&
           isChecking &&
@@ -840,7 +862,7 @@ class CheckSourceService extends ChangeNotifier {
         return null;
       }
       final entry = result == null
-          ? await _recordSourceTimeout(url, config)
+          ? await _recordSourceTimeout(source, config)
           : await _applyIsolateResult(url, result, started: source);
       if (entry != null) onResult?.call(url, result);
       return entry;
@@ -884,8 +906,10 @@ class CheckSourceService extends ChangeNotifier {
       ..lastCheckTime = DateTime.now().millisecondsSinceEpoch;
     await _queueStatusWrite(
       source,
+      started: started,
       typeChanged: source.bookSourceType != started.bookSourceType,
     );
+    if (_discarded.contains(url)) return null;
     // AI 已確認網站不穩定的結論要保留到使用者清除校驗標記。
     // 校驗本次偶爾成功，不會將「無法修復、可移除」改寫成健康。
     final confirmedUnstable = source.hasGroupTag(unstableSourceGroupTag);
@@ -919,13 +943,12 @@ class CheckSourceService extends ChangeNotifier {
   }
 
   Future<SourceCheckEntry?> _recordSourceTimeout(
-    String url,
+    BookSource started,
     SourceCheckConfig config,
   ) async {
     if (_isDisposed || !isChecking) return null;
-    _timedOutSourceUrls.add(url);
-    final source = await _sourceDao.getByUrl(url);
-    if (source == null) return null;
+    _timedOutSourceUrls.add(started.bookSourceUrl);
+    final source = BookSource.fromJson(started.toJson());
 
     final message =
         '整體校驗超時 (${config.sourceTimeoutDuration.inSeconds}s)，已停止此書源後續步驟';
@@ -939,7 +962,14 @@ class CheckSourceService extends ChangeNotifier {
       quarantined: true,
     );
 
-    await _persistStatus(source, health, message, force: true);
+    await _persistStatus(
+      source,
+      health,
+      message,
+      started: started,
+      force: true,
+    );
+    if (_discarded.contains(source.bookSourceUrl)) return null;
     _setSourceProgress(
       source,
       message,
@@ -960,12 +990,11 @@ class CheckSourceService extends ChangeNotifier {
   }
 
   Future<SourceCheckEntry?> _recordUnexpectedSourceFailure(
-    String url,
+    BookSource started,
     Object error,
   ) async {
-    if (_shouldIgnoreSourceUpdate(url)) return null;
-    final source = await _sourceDao.getByUrl(url);
-    if (source == null || _shouldIgnoreSourceUpdate(url)) return null;
+    if (_shouldIgnoreSourceUpdate(started.bookSourceUrl)) return null;
+    final source = BookSource.fromJson(started.toJson());
 
     // 工作沒回來，拿不到當時的登入值，例外原文不能安全地寫進註記。
     final message = error is SourceCheckBroken ? '校驗環境出錯' : '校驗失敗';
@@ -973,7 +1002,8 @@ class CheckSourceService extends ChangeNotifier {
     // 或交給 AI 修（ADR 0081）。
     final health = upstreamHealth(quarantineSourceGroupTag);
 
-    await _persistStatus(source, health, message);
+    await _persistStatus(source, health, message, started: started);
+    if (_discarded.contains(source.bookSourceUrl)) return null;
     _setSourceProgress(source, message, isFinal: true, hasIssue: true);
     return _logResult(
       SourceCheckEntry(
@@ -991,6 +1021,7 @@ class CheckSourceService extends ChangeNotifier {
     BookSource source,
     SourceRuntimeHealth health,
     String message, {
+    required BookSource started,
     Iterable<SourceRuntimeHealth> extraHealths = const <SourceRuntimeHealth>[],
     bool force = false,
   }) async {
@@ -1010,11 +1041,12 @@ class CheckSourceService extends ChangeNotifier {
     if (message.trim().isNotEmpty) {
       source.addErrorComment(message.trim());
     }
-    await _queueStatusWrite(source);
+    await _queueStatusWrite(source, started: started);
   }
 
   Future<void> _queueStatusWrite(
     BookSource source, {
+    required BookSource started,
     bool typeChanged = false,
   }) async {
     // 「網站不穩定」由 AI 根據多次請求證據判定；單次重新校驗不能推翻。
@@ -1031,6 +1063,7 @@ class CheckSourceService extends ChangeNotifier {
     }
     _unwrittenUrls.add(source.bookSourceUrl);
     _pendingStatusWrites[source.bookSourceUrl] = (
+      started: started,
       checked: source,
       typeChanged: typeChanged,
     );
@@ -1047,7 +1080,8 @@ class CheckSourceService extends ChangeNotifier {
         if (!_unwrittenUrls.contains(url)) url,
     ];
     for (final url in written) {
-      _onFinished?.call(url, _unreported.remove(url));
+      final entry = _unreported.remove(url);
+      _onFinished?.call(url, _discarded.contains(url) ? null : entry);
     }
   }
 
@@ -1056,13 +1090,18 @@ class CheckSourceService extends ChangeNotifier {
     final writes = Map.of(_pendingStatusWrites);
     _pendingStatusWrites.clear();
     // 校驗帶回來的是開始時那一份書源：這段時間別處（發現頁、書籍詳情的書源
-    // 編輯器、同步）改了或刪了它，照現在的那一份只寫校驗管的欄位，刪掉的
-    // 不寫回來。讀與寫在同一個交易裡。
+    // 編輯器、同步、匯入）改了或刪了它，照現在的那一份只寫校驗管的欄位；規則
+    // 換過的，舊規則的結果不寫進新版（[rulesReplaced]），刪掉的不寫回來。讀、
+    // 核對與寫在同一個交易裡。
+    final discarded = <String>[];
     await _sourceDao.transaction(() async {
       final merged = <BookSource>[];
       for (final write in writes.values) {
         final current = await _sourceDao.getByUrl(write.checked.bookSourceUrl);
-        if (current == null) continue;
+        if (current == null || rulesReplaced(write.started, current)) {
+          discarded.add(write.checked.bookSourceUrl);
+          continue;
+        }
         merged.add(
           withCheckMarks(
             current,
@@ -1073,6 +1112,14 @@ class CheckSourceService extends ChangeNotifier {
       }
       if (merged.isNotEmpty) await _sourceDao.upsertAll(merged);
     });
+    for (final url in discarded) {
+      _discarded.add(url);
+      _sourceProgress.remove(url);
+      _addLog(
+        '  ↷ [${writes[url]!.checked.bookSourceName}] '
+        '校驗途中書源換過規則或刪掉了，這次的結果不算',
+      );
+    }
     _unwrittenUrls.removeAll(writes.keys);
     _reportFinished();
   }
