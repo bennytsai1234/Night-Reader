@@ -9,6 +9,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/database/dao/book_source_dao.dart';
+import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_book_tiles.dart';
 import 'package:night_reader/features/explore/explore_page.dart';
@@ -27,12 +30,21 @@ void main() {
   Future<SettingsProvider> cover(
     WidgetTester tester, {
     bool grid = true,
+    int moreSources = 0,
   }) async {
     setUpPhone(tester);
     await tester.runAsync(() async {
       await setUpApp(prefs: {'bookshelf_is_grid': grid, 'themeMode': 'light'});
       await seedLibrary(withContent: false);
       await seedSiteSource();
+      await getIt<BookSourceDao>().upsertAll([
+        for (var i = 0; i < moreSources; i++)
+          BookSource(
+            bookSourceUrl: 'https://more$i.example',
+            bookSourceName: '範例書源$i',
+            exploreUrl: '分類::/list',
+          ),
+      ]);
     });
     await pumpApp(tester);
     await settle(tester, const Duration(seconds: 3));
@@ -87,6 +99,33 @@ void main() {
     expect(before, all);
     expect(looks(cards()), everyElement(Brightness.dark));
     expect(looks(sources()), everyElement(Brightness.dark));
+    await _close(tester);
+  });
+
+  testWidgets('開始換之後每一格都換到一塊，書卡與書源各自連續換完', (tester) async {
+    final settings = await cover(tester, moreSources: 8);
+    settings.setThemeMode(ThemeMode.dark);
+    // 各在第幾格換到。
+    final at = (cards: <int>[], sources: <int>[]);
+    int dark(Finder pieces) =>
+        looks(pieces).where((look) => look == Brightness.dark).length;
+    for (var i = 0; i < 200; i++) {
+      await tester.pump(_frame);
+      if (dark(cards()) > at.cards.length) at.cards.add(i);
+      if (dark(sources()) > at.sources.length) at.sources.add(i);
+    }
+    for (final (pieces, swapped) in [
+      (cards(), at.cards),
+      (sources(), at.sources),
+    ]) {
+      expect(swapped, hasLength(pieces.evaluate().length));
+      expect(swapped.length, greaterThan(3));
+      expect(
+        swapped.last - swapped.first,
+        swapped.length - 1,
+        reason: '中間停過：$swapped',
+      );
+    }
     await _close(tester);
   });
 
