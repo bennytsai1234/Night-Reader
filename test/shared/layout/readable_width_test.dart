@@ -197,12 +197,17 @@ void main() {
     Rect button(WidgetTester tester, int index) =>
         tester.getRect(find.byType(GlassMorph).at(index));
 
-    for (final size in const [Size(834, 1112), Size(880, 1280)]) {
+    for (final size in const [
+      Size(744, 1133),
+      Size(834, 1112),
+      Size(880, 1280),
+    ]) {
       testWidgets('lines up with the cards on a portrait tablet at $size', (
         tester,
       ) async {
         useSize(tester, size);
-        for (final selecting in [false, true]) {
+        // 小平板的留白放得下圓鈕，放不下多選的字鈕，那時搜尋框讓位。
+        for (final selecting in [false, if (size.width > 800) true]) {
           await tester.pumpWidget(app(selecting: selecting));
           await tester.pumpAndSettle();
           final card = tester.getRect(find.byKey(row));
@@ -215,7 +220,7 @@ void main() {
     testWidgets('gives way to select buttons wider than the margin, through '
         'the whole transition', (tester) async {
       useSize(tester, const Size(834, 1112));
-      const gap = AppSpacing.md;
+      const gap = AppSpacing.sm;
       await tester.pumpWidget(app(selecting: false, scale: 1.8));
       await tester.pumpAndSettle();
       final card = tester.getRect(find.byKey(row));

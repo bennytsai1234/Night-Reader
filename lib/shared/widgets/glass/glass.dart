@@ -1422,6 +1422,10 @@ class GlassNavHeader extends StatelessWidget implements PreferredSizeWidget {
                       searchInset: readable
                           ? ReadableWidth.cardInsetOf(context).left
                           : 0,
+                      searchGap:
+                          readable && ReadableWidth.headerInMarginOf(context)
+                          ? AppSpacing.sm
+                          : _HeaderRowLayout._gap,
                     ),
                     children: [
                       if (hasLeading)
@@ -1502,11 +1506,15 @@ enum _HeaderSlot { leading, title, search, trailing }
 /// 頁首那一行：標題置中在整個頁首（兩側的鈕太寬時讓開），搜尋框填滿兩側的鈕
 /// 之間，但不超出底下的卡片；兩側的玻璃變寬變窄時跟著讓。
 class _HeaderRowLayout extends MultiChildLayoutDelegate {
-  _HeaderRowLayout({required this.searchInset});
+  _HeaderRowLayout({required this.searchInset, required this.searchGap});
 
   /// 底下的卡片離頁首兩端多遠：平板直拿時兩側的鈕放在卡片外面的留白裡，
   /// 搜尋框只到這裡，和卡片左右切齊。
   final double searchInset;
+
+  /// 搜尋框和兩側的鈕至少隔多少。平板直拿時隔 sm：小平板的留白剛好放得下
+  /// 圓鈕，隔 md 會比卡片窄一點點，看起來像沒對齊。
+  final double searchGap;
 
   /// 兩側的鈕和中間的標題、搜尋框之間。
   static const double _gap = AppSpacing.md;
@@ -1548,8 +1556,8 @@ class _HeaderRowLayout extends MultiChildLayoutDelegate {
       );
     }
     if (hasChild(_HeaderSlot.search)) {
-      final left = math.max(start, searchInset);
-      final right = math.min(start + room, size.width - searchInset);
+      final left = math.max(leading + searchGap, searchInset);
+      final right = size.width - math.max(trailing + searchGap, searchInset);
       layoutChild(
         _HeaderSlot.search,
         BoxConstraints.tight(Size(math.max(0.0, right - left), size.height)),
@@ -1560,7 +1568,8 @@ class _HeaderRowLayout extends MultiChildLayoutDelegate {
 
   @override
   bool shouldRelayout(_HeaderRowLayout oldDelegate) =>
-      oldDelegate.searchInset != searchInset;
+      oldDelegate.searchInset != searchInset ||
+      oldDelegate.searchGap != searchGap;
 }
 
 /// 頁首置中的小標題（18／w600）。系統字級放大後放不下時，縮到不小於一般字級

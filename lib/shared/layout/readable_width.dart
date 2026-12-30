@@ -27,6 +27,12 @@ abstract final class ReadableWidth {
     horizontal: sideOf(MediaQuery.sizeOf(context).width) + AppGrouped.margin,
   );
 
+  /// 頁首兩側的鈕是不是放在內容欄外面的留白裡：平板直拿。
+  static bool headerInMarginOf(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    return size.width < size.height && sideOf(size.width) > 0;
+  }
+
   /// 頁首按鈕外緣離螢幕邊的距離（畫面大小 [size]）。橫拿和卡片左右切齊；
   /// 直拿兩側留白窄，按鈕置中在留白裡，留白放不下時（手機）照卡片外距。
   static double headerInsetOf(Size size) {
