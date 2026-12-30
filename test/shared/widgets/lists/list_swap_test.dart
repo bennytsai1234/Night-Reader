@@ -452,6 +452,28 @@ void main() {
     expect(find.textContaining('甲', skipOffstage: false), findsNothing);
   });
 
+  testWidgets('持續拖著、每一格都有新的列進來：時間到了照樣換上', (tester) async {
+    const step = Duration(milliseconds: 8);
+    await pumpList(tester);
+    final finger = await tester.startGesture(const Offset(400, 500));
+    for (var i = 0; i < 5; i++) {
+      await finger.moveBy(const Offset(0, -10));
+      await tester.pump(step);
+    }
+    view.value = '乙';
+    var waited = Duration.zero;
+    // 一格捲過兩列，比一格建的多。
+    while (swaps == 0 && waited < ListSwap.longestWait * 3) {
+      await finger.moveBy(const Offset(0, -100));
+      await tester.pump(step);
+      waited += step;
+    }
+    expect(waited, lessThanOrEqualTo(ListSwap.longestWait + step * 4));
+    expect(shownView(tester), '乙');
+    await finger.up();
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('備著的時候按住某一列：放開時作用的還是那一列', (tester) async {
     final tapped = <String>[];
     await pumpList(tester, onTap: tapped.add);
