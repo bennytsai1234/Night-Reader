@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
@@ -15,6 +13,7 @@ import 'package:night_reader/features/replace_rule/ai_shelf_ads/app_ai_shelf_ads
 import 'package:night_reader/features/replace_rule/replace_rule_exchange.dart';
 import 'package:night_reader/features/replace_rule/widgets/replace_rule_import_sheet.dart';
 
+import '../../../support/ai_logs.dart';
 import '../../../support/ai_shelf_ads_fakes.dart';
 import '../../../support/app_harness.dart';
 import '../../../support/large_text.dart';
@@ -82,19 +81,16 @@ OpenScreen _adsRun(
   bool finished = true,
   List<String> then = const [],
 }) => (tester) async {
-  final logs = Directory.systemTemp.createTempSync('large-text-ads');
+  final logs = useAiLogs();
   final run = (await tester.runAsync(
     () => startAdsRun(
       (_, token) => ask(token),
-      logs: logs,
+      logs: logs.directory,
       until: finished ? null : (run) => run.session.asking.detail != null,
     ),
   ))!;
-  addTearDown(() async {
-    run.stop();
-    await run.session.log.file();
-    logs.deleteSync(recursive: true);
-  });
+  logs.track(run.session.log);
+  addTearDown(run.stop);
   await page(() => AiShelfAdsPage(run: run), then: then)(tester);
 };
 

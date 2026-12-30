@@ -10,7 +10,6 @@ import 'package:night_reader/core/ai_find/ai_find_prompt.dart';
 import 'package:night_reader/core/ai_find/ai_find_progress.dart';
 import 'package:night_reader/core/ai_find/ai_find_session.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
-import 'package:night_reader/core/ai_repair/ai_repair_log.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
@@ -25,6 +24,7 @@ import 'package:night_reader/features/search/ai_find/app_ai_find_library.dart';
 import 'package:night_reader/features/search/models/search_scope.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../support/ai_logs.dart';
 import '../../../support/pending_searches.dart';
 import '../../../test_helper.dart';
 
@@ -74,12 +74,12 @@ class _CheckingLibrary extends AppAiFindLibrary {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  late Directory logs;
+  late AiLogs logs;
   late AppDatabase db;
   late BookSource other;
 
   setUp(() async {
-    logs = Directory.systemTemp.createTempSync('ai-find-secrets');
+    logs = useAiLogs();
     SharedPreferences.setMockInitialValues({});
     await getIt.reset();
     db = AppDatabase.forTesting(NativeDatabase.memory());
@@ -100,7 +100,6 @@ void main() {
     await NetworkService().cookieJar.deleteAll();
     await db.close();
     await getIt.reset();
-    logs.deleteSync(recursive: true);
   });
 
   /// 找一次：先搜尋，再看甲站那本的詳情（或搜尋 [secondSearch]）。交回 AI
@@ -139,10 +138,7 @@ void main() {
       },
       service: _Details(intro),
     );
-    final log = AiRepairLog.find(
-      description: '測試',
-      directory: () async => logs,
-    );
+    final log = logs.find('測試');
     var round = 0;
     var received = '';
     final session = AiFindSession(
@@ -188,7 +184,7 @@ void main() {
       depth: AiFindDepth.quick,
       scope: scope.toString(),
       library: library,
-      log: AiRepairLog.find(description: '燈下', directory: () async => logs),
+      log: logs.find('燈下'),
       ask: (_, _) async {
         requests++;
         return _calls('submit', {'books': <Object>[], 'summary': '完成'});
@@ -206,7 +202,7 @@ void main() {
     final resumed = AiFindSession.restore(
       AiFindProgress.parse(saved.single),
       library: (scope) => AppAiFindLibrary(scope: SearchScope(scope)),
-      log: AiRepairLog.find(description: '燈下', directory: () async => logs),
+      log: logs.find('燈下'),
       ask: (_, _) async {
         requests++;
         return _calls('submit', {'books': <Object>[], 'summary': '完成'});
@@ -217,8 +213,6 @@ void main() {
     expect(resumed.canFollowUp, isTrue);
     session.dispose();
     resumed.dispose();
-    await session.log.file();
-    await resumed.log.file();
   });
 
   test('還沒搜過書就列出發現頁，名稱、暫停和接續都不帶登入值，來源消失時不遞補', () async {
@@ -236,13 +230,11 @@ void main() {
     ]);
     await CookieStore().setCookie(address, 'sid=$_value');
     final saved = <String>[], sent = <String>[];
-    AiRepairLog log() =>
-        AiRepairLog.find(description: '燈下', directory: () async => logs);
     final first = AiFindSession(
       description: '燈下',
       depth: AiFindDepth.quick,
       library: AppAiFindLibrary(scope: SearchScope()),
-      log: log(),
+      log: logs.find('燈下'),
       ask: (messages, _) async {
         sent.add(messages.last.content);
         if (sent.length == 1) return _calls('explore', {});
@@ -259,7 +251,7 @@ void main() {
     final resumed = AiFindSession.restore(
       AiFindProgress.parse(saved.last),
       library: (_) => AppAiFindLibrary(scope: SearchScope()),
-      log: log(),
+      log: logs.find('燈下'),
       ask: (messages, _) async {
         sent.add(messages.last.content);
         if (sent.length == 3) return _calls('explore', {'source': 's1'});
@@ -314,15 +306,13 @@ void main() {
           ];
         },
       );
-      AiRepairLog log() =>
-          AiRepairLog.find(description: '燈下', directory: () async => logs);
       var round = 0;
       final first = AiFindSession(
         description: '燈下',
         depth: AiFindDepth.quick,
         scope: original.toString(),
         library: library(original),
-        log: log(),
+        log: logs.find('燈下'),
         ask: (_, _) async {
           if (++round == 1) return _calls('search', {'keyword': '燈下'});
           throw const AiServiceException('測試中斷');
@@ -344,7 +334,7 @@ void main() {
         final run = AiFindSession.restore(
           AiFindProgress.parse(progress),
           library: (scope) => library(SearchScope(scope)),
-          log: log(),
+          log: logs.find('燈下'),
           ask: (_, _) async {
             if (++round == 1) return _calls('search', {'keyword': '燈下'});
             return _calls('submit', {'books': <Object>[], 'summary': '完成'});

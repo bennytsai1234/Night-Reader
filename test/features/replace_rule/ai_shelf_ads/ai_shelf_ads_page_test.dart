@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -32,6 +31,7 @@ import 'package:night_reader/shared/widgets/lists/selection_circle.dart';
 
 import 'package:provider/provider.dart';
 
+import '../../../support/ai_logs.dart';
 import '../../../support/ai_shelf_ads_fakes.dart';
 import '../../../support/app_harness.dart' hide settle;
 import '../../../support/screen.dart';
@@ -44,17 +44,15 @@ typedef _Ask = Future<AiReply> Function(List<AiMessage>, CancelToken);
 void main() {
   setUp(() => AiAgentKnobs.debugResendDelay = Duration.zero);
   tearDown(() => AiAgentKnobs.debugResendDelay = null);
-  late Directory logs;
+  late AiLogs logs;
   late BackgroundWork work;
   late MemoryPausedFile file;
   late AiShelfAdsRun run;
-  final opened = <AiRepairLog>[];
 
   setUp(() {
-    logs = Directory.systemTemp.createTempSync('ai-shelf-ads-page');
+    logs = useAiLogs();
     work = BackgroundWork(platform: QuietWorkPlatform());
     file = MemoryPausedFile();
-    opened.clear();
     // 上一個測試失敗時沒收掉的那一次，不帶到這一個。
     if (aiShelfAdsRuns.current case final AiShelfAdsRun left) {
       left
@@ -62,16 +60,8 @@ void main() {
         ..settle();
     }
   });
-  tearDown(() => logs.deleteSync(recursive: true));
 
-  AiRepairLog newLog() {
-    final log = AiRepairLog.shelfAds(
-      description: '測試',
-      directory: () async => logs,
-    );
-    opened.add(log);
-    return log;
-  }
+  AiRepairLog newLog() => logs.shelfAds('測試');
 
   /// 輪流給真的時間（資料庫、isolate、寫紀錄）與假的時間（動畫、計時器）。
   Future<void> settle(WidgetTester tester, bool Function() done) async {
@@ -195,13 +185,7 @@ void main() {
       left.settle();
     }
     await tester.pump(const Duration(minutes: 1));
-    var written = false;
-    unawaited(
-      Future.wait([for (final log in opened) log.file()])
-          .then((_) => written = true),
-    );
-    await settle(tester, () => written);
-    opened.clear();
+    await logs.leave(tester);
   }
 
   testWidgets('帶入描述、按開始、看會刪掉的字、勾選、儲存、復原', (tester) async {
@@ -858,7 +842,6 @@ void main() {
       expect(result.ids, isEmpty);
       expect(await dao.getAll(), isEmpty);
       session.dispose();
-      await session.log.file();
     }
   });
 }
