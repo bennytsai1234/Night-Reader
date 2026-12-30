@@ -27,6 +27,7 @@ import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:night_reader/core/models/source/explore_kind.dart';
 import 'package:night_reader/features/search/search_page.dart';
+import 'package:night_reader/features/search/widgets/closing_sheet.dart';
 import 'package:night_reader/shared/widgets/lists/expandable_rows.dart';
 import 'package:night_reader/shared/widgets/lists/kept_rows.dart';
 import 'package:night_reader/shared/widgets/lists/later_row.dart';
@@ -393,19 +394,45 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
     }
   }
 
-  /// 從分組面板選了 [group]：面板才剛開始收，上緣 [sheetTop] 以下的列還看
-  /// 不到，不和看得到的擠在同一格建；之後從上面開始一格補幾列，比面板收得快。
-  /// 畫面外的列最後才建。
-  void _selectGroup(String? group, double sheetTop) {
+  /// 從分組面板選了 [group]：[sheet] 才剛開始收，它蓋著的列還看不到，不和看
+  /// 得到的擠在同一格建；之後從上面開始一格補幾列。手機忙、面板一格收下去一大
+  /// 段時，那一段裡的當下補完。畫面外的列最後才建。
+  void _selectGroup(String? group, ClosingSheet sheet) {
     if (!mounted) return;
-    const row = AppGrouped.rowMinHeight;
-    final bottom = MediaQuery.sizeOf(context).height;
-    // 多建兩列：下一格面板往下移了一點，上緣的圓角也露出一塊。
-    final uncovered = ((sheetTop - _bodyPadding.top) / row).ceil() + 2;
-    final covered = (bottom / row).ceil() - uncovered;
-    _covered.begin(first: uncovered);
+    int uncovered() =>
+        ((sheet.top - _bodyPadding.top) / AppGrouped.rowMinHeight).ceil();
+    final rows = (MediaQuery.sizeOf(context).height / AppGrouped.rowMinHeight)
+        .ceil();
+    var replaced = false;
+    void uncover() {
+      if (!mounted) return;
+      if (replaced) {
+        _covered.showExposed(
+          top: (row) => row.localToGlobal(Offset.zero).dy,
+          shown: sheet.top,
+        );
+        return;
+      }
+      // 這一格才換清單：看得到幾列照面板這一格收到哪裡算。
+      replaced = true;
+      _covered.begin(first: uncovered());
+    }
+
+    void stop(AnimationStatus status) {
+      if (status.isAnimating) return;
+      sheet.animation
+        ..removeListener(uncover)
+        ..removeStatusListener(stop);
+    }
+
+    sheet.animation
+      ..addListener(uncover)
+      ..addStatusListener(stop);
+    _covered.begin(first: uncovered());
     _provider!.setGroupFilter(group);
-    _offscreen.holdUntil(_frames(covered ~/ _covered.perFrame + 2));
+    _offscreen.holdUntil(
+      _frames((rows - uncovered()) ~/ _covered.perFrame + 2),
+    );
   }
 
   static Future<void> _frames(int count) async {
