@@ -266,6 +266,48 @@ void main() {
     });
   }
 
+  // 看不到的那一格只建頁首；手機忙、格與格隔得久時，下一格一次就滑上來一大截，
+  // 露出來的當下整個面板都要已經有骨架或內容，不露空白。
+  testWidgets('格距拉長時，三種面板露出來的每一格都有骨架或內容', (tester) async {
+    await openReaderOn(tester);
+    for (final label in ['排版', '朗讀', '替換規則']) {
+      for (final gap in const [8, 16, 33, 50]) {
+        await tester.tap(
+          label == '替換規則' ? find.byTooltip(label) : find.text(label),
+        );
+        await tester.pump();
+        expect(
+          tester.getRect(sheet).top,
+          moreOrLessEquals(screen.height),
+          reason: '$label 點下去那一格就露出來了',
+        );
+        final heights = <double>{};
+        for (var elapsed = 0; elapsed < 600; elapsed += gap) {
+          await tester.pump(Duration(milliseconds: gap));
+          final body = find.descendant(
+            of: sheet,
+            matching: find.byType(GroupedSheetContent),
+          );
+          expect(
+            body,
+            findsOneWidget,
+            reason: '$label 每格 $gap 毫秒，${elapsed + gap} 毫秒時露出空白',
+          );
+          // 骨架或內容一路鋪到面板底，底下沒有空著的一段。
+          expect(
+            tester.getRect(body).bottom,
+            moreOrLessEquals(tester.getRect(sheet).bottom, epsilon: 0.5),
+          );
+          heights.add(tester.getSize(sheet).height);
+        }
+        expect(heights, hasLength(1), reason: '$label 每格 $gap 毫秒時高度變了');
+        await settle(tester, const Duration(milliseconds: 400));
+        await closePanel(tester);
+      }
+    }
+    await finish(tester);
+  });
+
   // 放大字級時標題會換行（2 倍時「本書套用替換規則」排成兩行），步進列與
   // 組標題也跟著變高；骨架照字與可用寬度真的排。
   for (final scale in [1.3, 2.0]) {
