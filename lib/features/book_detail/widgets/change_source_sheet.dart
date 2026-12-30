@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -270,6 +271,9 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent>
 
   _Notice? _notice;
 
+  /// 篩選框在固定位置與清單裡之間搬動時帶著輸入焦點。
+  final _filterKey = GlobalKey();
+
   @override
   void dispose() {
     _borrowing?.cancel();
@@ -304,8 +308,16 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent>
     _Notice? notice,
   ) {
     final chrome = AppChrome.of(context);
+    final media = MediaQuery.of(context);
+    final compact = AppBottomSheet.isCompact(media);
+    final header = _buildHeader(provider);
     return Container(
-      height: MediaQuery.of(context).size.height * 0.75,
+      height: compact
+          ? math.min(
+              media.size.height * 0.75,
+              AppBottomSheet.compactMaxHeight(context),
+            )
+          : media.size.height * 0.75,
       decoration: BoxDecoration(
         color: chrome.groupedBackground,
         borderRadius: AppRadius.topSheetXl,
@@ -314,66 +326,60 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _buildHeader(provider),
+          // 矮的面板（手機橫拿）把頁首到狀態列放進清單，和結果一起捲。
+          if (!compact || firstFrameHidden) header,
           // 面板還在畫面外的那一格先建頁首，其餘下一格補（ADR 0037 策略一）。
           if (!firstFrameHidden) ...[
-            BookDetailChangeSourceFilterBar(
-              provider: provider,
-              filterController: _filterController,
-            ),
-            // 進度條畫在篩選框與卡片之間的間隔裡。
-            SizedBox(
-              height: AppGrouped.sectionGap,
-              child: Align(
-                alignment: Alignment.topCenter,
-                child: Selector<BookDetailChangeSourceProvider, bool>(
-                  selector: (_, p) => p.isSearching || _isSwitchingSource,
-                  builder: (_, busy, _) => busy
-                      ? const LinearProgressIndicator(minHeight: 2)
-                      : const SizedBox.shrink(),
-                ),
+            if (!compact) ...[
+              BookDetailChangeSourceFilterBar(
+                provider: provider,
+                filterController: _filterController,
+                fieldKey: _filterKey,
               ),
-            ),
-            // 目前的書源固定在清單上方：一打開就看得到現在讀的是哪一個，
-            // 不用在清單裡找；它不參加搜尋，所以不會出現在下面的清單裡。
-            GroupedSliceItem(
-              index: 0,
-              count: 1,
-              child: BookDetailChangeSourceItem(
-                searchBook: widget.originalBook.toSearchBook(),
-                chapterCount: widget.originalBook.totalChapterNum > 0
-                    ? widget.originalBook.totalChapterNum
-                    : null,
-                isCurrent: true,
-              ),
-            ),
-            _statusRow(
-              _isSwitchingSource
-                  ? UiText(widget.borrow == null ? '正在切換來源…' : '正在載入目錄…')
-                  : notice != null
-                  ? UiText(notice.message)
-                  : ValueListenableBuilder(
-                      valueListenable: provider.statusText,
-                      builder: (_, text, _) => UiText(text),
-                    ),
-              trailing: _isSwitchingSource
-                  ? null
-                  : _noticeAction(notice) ??
-                        Selector<BookDetailChangeSourceProvider, int>(
-                          selector: (_, p) => p.filteredResults.length,
-                          builder: (_, count, _) => count > 0
-                              ? UiText('共 $count 個來源')
-                              : const SizedBox.shrink(),
-                        ),
-            ),
+              // 進度條畫在篩選框與卡片之間的間隔裡。
+              _progressGap(),
+              _currentSource(),
+              _currentStatus(provider, notice),
+            ],
             Expanded(
-              child: IgnorePointer(
-                ignoring: _isSwitchingSource,
-                // 整份清單一起灰掉，換完或沒換成就恢復。
-                child: DisabledDim(
-                  disabled: _isSwitchingSource,
-                  child: _buildResults(provider),
-                ),
+              child: CustomScrollView(
+                slivers: [
+                  if (compact) ...[
+                    SliverToBoxAdapter(child: header),
+                    SliverToBoxAdapter(
+                      child: BookDetailChangeSourceGroupBar(provider: provider),
+                    ),
+                    // 篩選框停在最上面，結果捲上去也看得到；上下留的空白讓
+                    // 它點得到的範圍有 44 高。
+                    PinnedHeaderSliver(
+                      child: ColoredBox(
+                        color: chrome.groupedBackground,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            const SizedBox(height: AppSpacing.sm),
+                            BookDetailChangeSourceFilterField(
+                              key: _filterKey,
+                              provider: provider,
+                              controller: _filterController,
+                            ),
+                            _progressGap(),
+                          ],
+                        ),
+                      ),
+                    ),
+                    SliverToBoxAdapter(child: _currentSource()),
+                    SliverToBoxAdapter(child: _currentStatus(provider, notice)),
+                  ],
+                  SliverIgnorePointer(
+                    ignoring: _isSwitchingSource,
+                    // 整份清單一起灰掉，換完或沒換成就恢復。
+                    sliver: DisabledDim.sliver(
+                      disabled: _isSwitchingSource,
+                      sliver: _buildResults(provider),
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
@@ -381,6 +387,56 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent>
       ),
     );
   }
+
+  Widget _progressGap() => SizedBox(
+    height: AppGrouped.sectionGap,
+    child: Align(
+      alignment: Alignment.topCenter,
+      child: Selector<BookDetailChangeSourceProvider, bool>(
+        selector: (_, p) => p.isSearching || _isSwitchingSource,
+        builder: (_, busy, _) => busy
+            ? const LinearProgressIndicator(minHeight: 2)
+            : const SizedBox.shrink(),
+      ),
+    ),
+  );
+
+  /// 目前的書源固定在清單上方：一打開就看得到現在讀的是哪一個，不用在清單裡
+  /// 找；它不參加搜尋，所以不會出現在下面的清單裡。
+  Widget _currentSource() => GroupedSliceItem(
+    index: 0,
+    count: 1,
+    child: BookDetailChangeSourceItem(
+      searchBook: widget.originalBook.toSearchBook(),
+      chapterCount: widget.originalBook.totalChapterNum > 0
+          ? widget.originalBook.totalChapterNum
+          : null,
+      isCurrent: true,
+    ),
+  );
+
+  Widget _currentStatus(
+    BookDetailChangeSourceProvider provider,
+    _Notice? notice,
+  ) => _statusRow(
+    _isSwitchingSource
+        ? UiText(widget.borrow == null ? '正在切換來源…' : '正在載入目錄…')
+        : notice != null
+        ? UiText(notice.message)
+        : ValueListenableBuilder(
+            valueListenable: provider.statusText,
+            builder: (_, text, _) => UiText(text),
+          ),
+    trailing: _isSwitchingSource
+        ? null
+        : _noticeAction(notice) ??
+              Selector<BookDetailChangeSourceProvider, int>(
+                selector: (_, p) => p.filteredResults.length,
+                builder: (_, count, _) => count > 0
+                    ? UiText('共 $count 個來源')
+                    : const SizedBox.shrink(),
+              ),
+  );
 
   Widget _buildResults(BookDetailChangeSourceProvider provider) =>
       Selector<
@@ -399,33 +455,38 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent>
           // 一個來源都沒找到時，上面那一行狀態已經寫了原因（沒找到、或書源都
           // 失敗），這裡不再寫一次；找到了但被篩選擋掉才提示。
           if (sources.isEmpty && !shown.searching) {
-            return Center(
-              child: shown.none
-                  ? null
-                  : UiText(
-                      '沒有符合篩選的來源',
-                      style: AppTextStyles.bodyBase.copyWith(
-                        color: AppChrome.of(context).sectionText,
+            return SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(
+                child: shown.none
+                    ? null
+                    : UiText(
+                        '沒有符合篩選的來源',
+                        style: AppTextStyles.bodyBase.copyWith(
+                          color: AppChrome.of(context).sectionText,
+                        ),
                       ),
-                    ),
+              ),
             );
           }
           _oldRows = _rows;
           _rows = Map.identity();
-          return ListView.builder(
+          return SliverPadding(
             padding: EdgeInsets.only(
               bottom:
                   MediaQuery.paddingOf(context).bottom + AppGrouped.sectionGap,
             ),
-            itemCount: sources.length,
-            // 快的書源會插到前面：換了位置的列照書找回來（[_rows]）。
-            findChildIndexCallback: (key) {
-              final index = sources.indexWhere(
-                (result) => identical(result, (key as ObjectKey).value),
-              );
-              return index < 0 ? null : index;
-            },
-            itemBuilder: (_, i) => _sourceRow(provider, sources, i),
+            sliver: SliverList.builder(
+              itemCount: sources.length,
+              // 快的書源會插到前面：換了位置的列照書找回來（[_rows]）。
+              findChildIndexCallback: (key) {
+                final index = sources.indexWhere(
+                  (result) => identical(result, (key as ObjectKey).value),
+                );
+                return index < 0 ? null : index;
+              },
+              itemBuilder: (_, i) => _sourceRow(provider, sources, i),
+            ),
           );
         },
       );

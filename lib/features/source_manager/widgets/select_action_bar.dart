@@ -111,7 +111,7 @@ class SelectActionBar extends StatelessWidget {
                 builder: (buttonContext) => GlassMenuButton<String>(
                   enabled: actionsEnabled,
                   tooltip: isBusy ? '操作進行中' : '更多批次操作',
-                  entriesBuilder: (_) => _entries(selectCount),
+                  entriesBuilder: (_) => _entries(visibleSelectedCount),
                   onSelected: (value) => _onMenuSelected(buttonContext, value),
                   child: SizedBox.square(
                     dimension: AppGlass.buttonSize,
@@ -131,8 +131,9 @@ class SelectActionBar extends StatelessWidget {
   }
 
   /// 第一層：會展開的四項右邊是「›」（同書源管理「更多」）；連續選取、
-  /// 置頂、置底直接做。連續選取要選了兩個以上才有範圍。
-  static List<GlassMenuEntry<String>> _entries(int selectCount) => [
+  /// 置頂、置底直接做。連續選取補的是目前清單裡勾選的頭尾之間，清單裡要有
+  /// 兩個以上才有範圍。
+  static List<GlassMenuEntry<String>> _entries(int visibleSelectedCount) => [
     const GlassMenuItem(value: 'menu_toggle', label: '啟用與停用', submenu: true),
     const GlassMenuItem(value: 'menu_group', label: '分組', submenu: true),
     const GlassMenuDivider(),
@@ -140,7 +141,7 @@ class SelectActionBar extends StatelessWidget {
       value: 'select_interval',
       icon: Icons.select_all,
       label: '連續選取',
-      enabled: selectCount >= 2,
+      enabled: visibleSelectedCount >= 2,
     ),
     const GlassMenuItem(
       value: 'top',

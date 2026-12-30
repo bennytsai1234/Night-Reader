@@ -107,11 +107,11 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
   @override
   void initState() {
     super.initState();
-    _run.attach();
+    _run.attach(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final route = ModalRoute.of(context);
-      _run.route = route;
+      _run.showOn(this, route);
       if (!widget.autoStart) return;
       // 推入動畫播完再開始：校驗開 worker，不和轉場疊在一起（ADR 0018）。
       final animation = route?.animation;
@@ -131,7 +131,7 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
 
   @override
   void dispose() {
-    _run.detach();
+    _run.detach(this);
     super.dispose();
   }
 
@@ -156,10 +156,13 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
     await _run.resume();
   }
 
+  /// 做完，收尾（刪存檔）也好了：才放「完成」。
+  bool get _settled => _batch.isFinished && !_run.isUnderway;
+
   /// 最後一張卡片：做著時「暫停｜結束」，暫停中「繼續｜結束」（使用者
   /// 2026-11-15 在 AI 找書的候選圖上選的甲，修書源照同一套），做完是「完成」。
   List<Widget> _controls() {
-    if (_batch.isFinished) {
+    if (_settled) {
       return [
         GroupedRow(
           title: '完成',
@@ -223,7 +226,7 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
             ],
           ),
           body: AiRunList(
-            stage: _batch.isFinished,
+            stage: _settled,
             fixed: [
               GroupedSection(
                 children: [
@@ -347,6 +350,7 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
     final notFixed = of(const {RepairOutcome.notFixed})
         .where((item) => !unstable.contains(item))
         .toList();
+    final notSaved = of(const {RepairOutcome.notSaved});
     final skipped = of(const {RepairOutcome.skipped});
     final unfixable = of(const {RepairOutcome.aiUnfixable})
         .where((item) => !unstable.contains(item))
@@ -492,6 +496,19 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
               heading: true,
             ),
             for (final item in notFixed) _itemRow(item),
+          ],
+        ),
+      if (notSaved.isNotEmpty)
+        GroupedSection(
+          key: const ValueKey('notSaved'),
+          sliced: true,
+          children: [
+            GroupedRow(
+              key: _headingKey,
+              title: '沒存成功 · ${notSaved.length}',
+              heading: true,
+            ),
+            for (final item in notSaved) _itemRow(item),
           ],
         ),
       if (skipped.isNotEmpty)

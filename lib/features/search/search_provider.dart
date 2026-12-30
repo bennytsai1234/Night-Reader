@@ -961,10 +961,10 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
     _watching = watching;
     if (watching) {
       background
-        ..route = _route
-        ..attach();
+        ..attach(this)
+        ..showOn(this, _route);
     } else {
-      background.detach();
+      background.detach(this);
     }
   }
 
@@ -989,7 +989,7 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
   Route<void>? _route;
   set route(Route<void>? route) {
     _route = route;
-    _background?.route = route;
+    _background?.showOn(this, route);
   }
 
   void moveToBackground() {
@@ -1061,7 +1061,7 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
 
   void _adopt(BackgroundSearchRun background, {bool attach = true}) {
     _background = background
-      ..route = _route
+      ..showOn(this, _route)
       ..addListener(_backgroundChanged);
     _attachment = attach ? _Attachment.watching : _Attachment.holding;
     _syncViewer();
@@ -1074,8 +1074,8 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
     _watching = false;
     _attachment = _Attachment.none;
     if (background.isDisposed) return;
-    background.route = null;
-    if (watching) background.detach();
+    background.showOn(this, null);
+    if (watching) background.detach(this);
   }
 
   /// 接回或放到背景之後開始了別的搜尋：背景那次結束、不留，換成 [next]

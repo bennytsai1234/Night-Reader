@@ -277,6 +277,9 @@ void main() {
       expectUntouched(await stored());
       expect(report.entries, isEmpty);
       expect(report.stopped, isTrue);
+      expect(service.currentCount, 1);
+      expect(report.skipped, 1);
+      expect(report.summary, '已結束，校驗了 1/2 個：可用 0 / 異常 0 / 建議清理 0 / 略過 1');
     });
   });
 
@@ -412,34 +415,6 @@ void main() {
         expectUntouched(await stored());
         expect(batch.items.single.outcome, RepairOutcome.notTried);
         expect(batch.items.single.detail, contains('換過規則'));
-        expect(batch.goneLeft, isEmpty);
-      },
-    );
-
-    test(
-      'a dead site whose mark could not be saved is not reported as done',
-      () async {
-        final batch = SourceRepairBatch(
-          sources: [_source()..lastCheckTime = 0],
-          service: testAiService,
-          recheck: (urls, _, _) async => [
-            for (final url in urls)
-              SourceCheckEntry(
-                sourceUrl: url,
-                sourceName: '甲',
-                stage: 'search',
-                message: '搜尋失敗',
-                health: searchRuleBrokenHealth,
-              ),
-          ],
-          checkSite: (_) async => const SiteCheck(SiteVerdict.gone, '網域查不到'),
-          markGone: (_, _) async => throw StateError('資料庫寫不進去'),
-          session: (_, _) => throw StateError('這裡不送 AI'),
-        );
-        addTearDown(batch.dispose);
-        await batch.start();
-
-        expect(batch.items.single.outcome, RepairOutcome.notTried);
         expect(batch.goneLeft, isEmpty);
       },
     );

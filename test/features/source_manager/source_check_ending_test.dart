@@ -326,8 +326,8 @@ void main() {
       // 看過結果、頁面關了才收得掉。
       addTearDown(() async {
         run
-          ..attach()
-          ..detach();
+          ..attach('頁面')
+          ..detach('頁面');
         await Future<void>.delayed(Duration.zero);
       });
       return (run, sites);

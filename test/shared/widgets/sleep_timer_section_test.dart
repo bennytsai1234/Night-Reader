@@ -144,9 +144,24 @@ void main() {
     final track = tester.getRect(options);
     expect(track.height, GlassSegmented.trackHeight);
 
-    final far = reach(tester, track, options, max: 12);
-    expect(far.top, closeTo(4, 0.5));
-    expect(far.bottom, closeTo(4, 0.5), reason: '往下到自訂列之前也接得住');
+    // 往下只到「自訂」那一列的控件為止，不足的往上補；每一段都量，只量中間
+    // 會漏掉正下方有控件的那幾段。
+    for (final option in SleepTimerOption.values) {
+      if (option == SleepTimerOption.custom) continue;
+      final label = tester.getRect(find.text(option.label));
+      final column = Rect.fromLTRB(
+        label.left,
+        track.top,
+        label.right,
+        track.bottom,
+      );
+      final far = reach(tester, column, options, max: 12);
+      expect(
+        column.height + far.top + far.bottom,
+        greaterThanOrEqualTo(43.5),
+        reason: '「${option.label}」$far',
+      );
+    }
   });
 
   testWidgets('輸入原值或加減會選用自訂，取消不改，播放中的兩邊共用倒數', (tester) async {
@@ -236,7 +251,10 @@ void main() {
     ];
     for (final (width, scale, runs) in [
       (326.0, 1.0, 1),
-      (256.0, 1.0, 1),
+      // 一排六段時每段要有 44：軌道內縮共 4，268 是最窄的一排寬度。
+      (268.0, 1.0, 1),
+      (267.0, 1.0, 2),
+      (256.0, 1.0, 2),
       (326.0, 2.0, 2),
       (256.0, 1.6, 2),
       (256.0, 2.0, 2),
@@ -313,6 +331,50 @@ void main() {
         ),
         reason: '骨架，$reason',
       );
+    }
+  });
+
+  testWidgets('窄螢幕上按選項中心左右 21.75，選到的還是它', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final timer = SleepTimer(onExpired: () {});
+    addTearDown(timer.dispose);
+    addTearDown(tester.view.reset);
+    tester.view.devicePixelRatio = 1;
+    for (final screen in [320.0, 360.0]) {
+      tester.view.physicalSize = Size(screen, 720);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Padding(
+              // 面板的左右邊距。
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: SleepTimerSection.card(timer),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      for (final option in SleepTimerOption.values) {
+        if (option == SleepTimerOption.custom) continue;
+        for (final dx in [-21.75, 21.75]) {
+          await timer.choose(
+            option == SleepTimerOption.off
+                ? SleepTimerOption.minutes15
+                : SleepTimerOption.off,
+          );
+          await tester.pumpAndSettle();
+          await tester.tapAt(
+            tester.getCenter(find.text(option.label)) + Offset(dx, 0),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            timer.option,
+            option,
+            reason: '寬 $screen「${option.label}」偏 $dx',
+          );
+        }
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
     }
   });
 
