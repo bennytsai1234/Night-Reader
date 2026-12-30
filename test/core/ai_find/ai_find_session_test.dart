@@ -217,6 +217,30 @@ class _Library implements AiFindLibrary {
   ];
 }
 
+/// 書架上有幾千本：整理要花好幾段。
+class _BigShelf extends _Library {
+  _BigShelf() : super({});
+
+  @override
+  Future<List<AiFindShelfEntry>> shelf() async => [
+    for (var i = 0; i < 3000; i++)
+      (
+        name: '書$i',
+        author: '作者',
+        kind: BookSourceKind.novel,
+        onShelf: true,
+        local: false,
+        readSeconds: 0,
+        chapter: null,
+        chapterIndex: null,
+        chapterTotal: null,
+        category: null,
+        intro: null,
+        book: _book('書$i'),
+      ),
+  ];
+}
+
 /// 一次呼叫好幾個工具的回覆：`(名稱, 參數)`。
 AiReply _calls(List<(String, Map<String, Object?>)> calls) => AiReply(
   content: '',
@@ -1359,6 +1383,36 @@ void main() {
     for (final (i, book) in books(saved.last).indexed) {
       expect(books(again.last)[i], same(book));
     }
+  });
+
+  test('書很多、存檔要分段整理時，交出推薦後馬上按暫停，結果照樣留著', () async {
+    final library = _BigShelf();
+    final ai = _Ai([
+      _calls([('shelf', {})]),
+      _calls([
+        (
+          'submit',
+          {
+            'books': [
+              {'book': 'b1', 'reason': '合'},
+            ],
+            'summary': '說明',
+          },
+        ),
+      ]),
+    ]);
+    final find = session(library, ai, depth: AiFindDepth.quick)
+      ..onCheckpoint = (_) {};
+    var pressed = false;
+    find.addListener(() {
+      if (pressed || !find.now.startsWith('交出')) return;
+      pressed = true;
+      Timer.run(find.pause);
+    });
+    await find.start();
+    expect(pressed, isTrue);
+    expect(find.outcome, AiFindOutcome.found);
+    expect(find.picks.single.book.name, '書0');
   });
 
   test('先看有沒有可能含登入值再遮，結果和每段都走整套一樣', () {

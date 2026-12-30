@@ -760,18 +760,27 @@ class _Found {
     return saved = now;
   }
 
-  static bool _same(Object? a, Object? b) => switch ((a, b)) {
-    (final Map<Object?, Object?> a, final Map<Object?, Object?> b) =>
-      a.length == b.length &&
-          a.entries.every(
-            (entry) =>
-                b.containsKey(entry.key) && _same(entry.value, b[entry.key]),
-          ),
-    (final List<Object?> a, final List<Object?> b) =>
-      a.length == b.length &&
-          a.indexed.every((entry) => _same(entry.$2, b[entry.$1])),
-    _ => a == b,
-  };
+  /// 編出來的文字一樣：每一欄的值與先後都相同。
+  static bool _same(Object? a, Object? b) {
+    if (a is Map<Object?, Object?> && b is Map<Object?, Object?>) {
+      if (a.length != b.length) return false;
+      final other = b.entries.iterator;
+      for (final MapEntry(:key, :value) in a.entries) {
+        other.moveNext();
+        final MapEntry(key: otherKey, value: otherValue) = other.current;
+        if (key != otherKey || !_same(value, otherValue)) return false;
+      }
+      return true;
+    }
+    if (a is List<Object?> && b is List<Object?>) {
+      if (a.length != b.length) return false;
+      for (final (i, value) in a.indexed) {
+        if (!_same(value, b[i])) return false;
+      }
+      return true;
+    }
+    return a == b;
+  }
 }
 
 /// 找書這件事（[AgentTask]）：開場是描述與深度，指令是 [AiFindCommand]，
@@ -1111,6 +1120,11 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
     _working++;
     final AgentResult result;
     try {
+      // 交出和收尾之間不能讓出：那時按暫停，交出的結果會被當成沒做完。
+      if (command is AiFindSubmit) {
+        await _prepareSave();
+        if (_cancel.isCancelled) return const AgentToolResult('已停止');
+      }
       result = switch (command) {
         AiFindSearch() => await _search(command),
         AiFindDetail() => await _detail(command),
@@ -1120,7 +1134,14 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
         AiFindShelf() => await _shelf(),
         AiFindSubmit() => _submit(command),
       };
-      await _prepareSave();
+      if (command is AiFindSubmit) {
+        // 交出時書卡會補上詳情。
+        for (final pick in [...command.books, ...command.passed]) {
+          _books[pick.book]?.toSaved();
+        }
+      } else {
+        await _prepareSave();
+      }
     } catch (error) {
       if (_cancel.isCancelled) return const AgentToolResult('已停止');
       final message = error is DioException
