@@ -77,7 +77,8 @@ void main() {
     tester.platformDispatcher.accessibilityFeaturesTestValue =
         const FakeAccessibilityFeatures(disableAnimations: true);
     addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
-    final batch = RowBatch(first: 2, perFrame: 3)..begin();
+    final batch = RowBatch(first: 2, perFrame: 3);
+    unawaited(batch.begin());
     await tester.pumpWidget(
       MaterialApp(
         home: Column(
