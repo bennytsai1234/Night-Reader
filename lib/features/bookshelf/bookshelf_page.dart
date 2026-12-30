@@ -936,7 +936,12 @@ class _BookshelfPageState extends State<BookshelfPage>
         // 版面是內容，只交叉淡化、不縮放（ADR 0022）。
         transitionBuilder: (child, animation) => FadeTransition(
           opacity: animation,
-          child: InertUntilSeen(fade: animation, child: child),
+          // 手機忙、每格隔得久時，書卡照格數還沒補完就看得見了。
+          child: RowsReadyWhenSeen(
+            fade: animation,
+            rows: _motion.newCards,
+            child: InertUntilSeen(fade: animation, child: child),
+          ),
         ),
         child: KeyedSubtree(
           key: ValueKey((grid, sort)),
