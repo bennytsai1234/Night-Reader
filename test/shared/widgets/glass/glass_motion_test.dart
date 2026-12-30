@@ -255,11 +255,15 @@ void main() {
     );
     await tester.tap(find.text('開'));
     await tester.pump();
-    // 選單本身一直是最終大小、字不縮放，露出來的範圍由裁切框決定。
+    // 選單本身一直是最終大小、字不縮放，露出來的範圍由裁切框決定。第一格還沒
+    // 建項目，裁切框從選單找。
     const box = Size(200, 100);
     Rect revealed() => tester
         .widgetList<ClipRRect>(
-          find.ancestor(of: find.text('項目'), matching: find.byType(ClipRRect)),
+          find.ancestor(
+            of: find.byType(ListView),
+            matching: find.byType(ClipRRect),
+          ),
         )
         .firstWhere((clip) => clip.clipper != null)
         .clipper!
@@ -357,8 +361,16 @@ void main() {
     );
     await tester.tap(find.text('開'));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 30));
-    // 最後一列還沒露出來：讀屏也摸不到。
+    await tester.pump(const Duration(milliseconds: 6));
+    // 最後一列還沒建，也還沒露出來：讀屏摸不到。
+    expect(find.text('項目5'), findsNothing);
+    expect(find.semantics.byLabel('項目5'), findsNothing);
+
+    for (var frame = 0; frame < 3; frame++) {
+      await tester.pump(const Duration(milliseconds: 6));
+    }
+    // 建好了，還在露出來的範圍以外：照樣摸不到。
+    expect(find.text('項目5'), findsOneWidget);
     expect(tester.getSemantics(find.text('項目5')), isSemantics(isHidden: true));
 
     await tester.pumpAndSettle();

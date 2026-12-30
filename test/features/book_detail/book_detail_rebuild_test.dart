@@ -1,6 +1,8 @@
 // 書籍詳情在資料更新時只重建畫面上真的跟著變的那一塊（ADR 0037）：從閱讀
 // 器回來只有目前這章與底部膠囊會換，目錄搜尋只換目錄，頁首與簡介不動。
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
@@ -18,6 +20,8 @@ import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/lists/later_row.dart';
+import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:provider/provider.dart';
 
@@ -46,13 +50,25 @@ class _StoredBookDao extends Fake implements BookDao {
 
 /// 每次都回一份新的清單：資料庫重讀本來就會換 List 實例，內容一樣。
 class _StoredChapterDao extends Fake implements ChapterDao {
-  _StoredChapterDao(this._chapters);
+  _StoredChapterDao(this._chapters, {this.fetched});
 
   final List<BookChapter> _chapters;
 
+  /// 給了就是手機裡還沒有目錄：第一次讀是空的，第二次等它完成才有。
+  final Completer<void>? fetched;
+  bool _asked = false;
+
   @override
-  Future<List<BookChapter>> getByBook(String bookUrl) async =>
-      List<BookChapter>.of(_chapters);
+  Future<List<BookChapter>> getByBook(String bookUrl) async {
+    if (fetched case final fetched?) {
+      if (!_asked) {
+        _asked = true;
+        return [];
+      }
+      await fetched.future;
+    }
+    return List<BookChapter>.of(_chapters);
+  }
 }
 
 /// [page] 這一幀畫不畫得出來：在 offstage，或換頁動畫讓它全透明就不行。
@@ -79,8 +95,9 @@ void main() {
   const chapterCount = 40;
 
   late _StoredBookDao bookDao;
+  late _StoredChapterDao chapterDao;
 
-  Book bookWith() => Book(
+  Book bookWith({bool inShelf = true}) => Book(
     bookUrl: bookUrl,
     origin: 'https://s.example',
     originName: '測試書源',
@@ -91,31 +108,31 @@ void main() {
     charOffset: 10,
     durChapterTime: 1,
     totalChapterNum: chapterCount,
-  )..isInBookshelf = true;
+  )..isInBookshelf = inShelf;
 
   /// 備好資料，從 [home] 那一頁開始。
   Future<void> pumpApp(
     WidgetTester tester,
     Widget Function(Book book) home, {
     int? volumeEvery,
+    bool inShelf = true,
   }) async {
     tester.view.physicalSize = const Size(1080, 2340);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
-    bookDao = _StoredBookDao(bookWith());
+    bookDao = _StoredBookDao(bookWith(inShelf: inShelf));
     replaceSingleton<BookDao>(bookDao);
-    replaceSingleton<ChapterDao>(
-      _StoredChapterDao([
-        for (var i = 0; i < chapterCount; i++)
-          BookChapter(
-            url: '$bookUrl/$i',
-            title: '第${i + 1}章',
-            bookUrl: bookUrl,
-            index: i,
-            isVolume: volumeEvery != null && i % volumeEvery == 0,
-          ),
-      ]),
-    );
+    chapterDao = _StoredChapterDao([
+      for (var i = 0; i < chapterCount; i++)
+        BookChapter(
+          url: '$bookUrl/$i',
+          title: '第${i + 1}章',
+          bookUrl: bookUrl,
+          index: i,
+          isVolume: volumeEvery != null && i % volumeEvery == 0,
+        ),
+    ], fetched: inShelf ? null : Completer<void>());
+    replaceSingleton<ChapterDao>(chapterDao);
     replaceSingleton<BookSourceDao>(SingleSourceDao(null));
     await tester.pumpWidget(
       MaterialApp(
@@ -325,6 +342,167 @@ void main() {
     await tester.pump();
     expect(hidden(), greaterThan(2));
     await tester.pumpAndSettle(const Duration(milliseconds: 350));
+  });
+
+  group('資料到了：目錄第一批列在骨架底下分幾格補，補完才開始換場', () {
+    const frame = Duration(milliseconds: 8);
+    final rows = find.byType(BookTocChapterRow, skipOffstage: false);
+    final waiting = find.byType(LaterRow, skipOffstage: false);
+
+    /// 頁首以下那一段開始換場了沒；頁首的動作鈕另有自己的骨架，不看。
+    bool revealing(WidgetTester tester) {
+      final layers = tester.widgetList<SkeletonRevealLayer>(
+        find.descendant(
+          of: find.byType(SliverSkeletonSwitcher, skipOffstage: false),
+          matching: find.byType(SkeletonRevealLayer, skipOffstage: false),
+          skipOffstage: false,
+        ),
+      );
+      return rows.evaluate().isNotEmpty &&
+          (layers.isEmpty || layers.any((layer) => layer.presence.value < 1));
+    }
+
+    Future<void> open(
+      WidgetTester tester, {
+      Size size = const Size(360, 780),
+      double textScale = 1,
+      bool inShelf = true,
+    }) async {
+      await pumpApp(
+        tester,
+        (book) => Builder(
+          builder: (context) => TextButton(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => MediaQuery.withClampedTextScaling(
+                  minScaleFactor: textScale,
+                  maxScaleFactor: textScale,
+                  child: BookDetailPage(book: book),
+                ),
+              ),
+            ),
+            child: const Text('開詳情'),
+          ),
+        ),
+        inShelf: inShelf,
+      );
+      tester.view.physicalSize = size * 3;
+      await tester.pump();
+      await tester.tap(find.text('開詳情'));
+    }
+
+    /// 走到第一批列冒出來的那一幀。
+    Future<void> untilRows(WidgetTester tester) async {
+      for (var i = 0; i < 200 && rows.evaluate().isEmpty; i++) {
+        await tester.pump(frame);
+      }
+      expect(rows, findsWidgets);
+      expect(revealing(tester), isFalse);
+    }
+
+    /// 走到開始換場：回傳每一幀各補幾列。
+    Future<List<int>> untilRevealing(WidgetTester tester) async {
+      final perFrame = [rows.evaluate().length];
+      for (var i = 0; i < 60 && !revealing(tester); i++) {
+        final before = rows.evaluate().length;
+        await tester.pump(frame);
+        perFrame.add(rows.evaluate().length - before);
+      }
+      expect(revealing(tester), isTrue, reason: '一直沒換場：$perFrame');
+      expect(
+        rows.evaluate().length,
+        waiting.evaluate().length,
+        reason: '開始淡入時列要齊：$perFrame',
+      );
+      return perFrame;
+    }
+
+    /// 比一次建完晚幾幀換場：一次建完時，列冒出來的下一幀動畫起步（還在
+    /// 起點），再下一幀開始看得到，共三幀。
+    int late(List<int> perFrame) => perFrame.length - 3;
+
+    for (final (size, textScale, atMost) in const [
+      (Size(360, 780), 0.85, 3),
+      (Size(360, 780), 1.0, 3),
+      (Size(800, 1280), 1.0, 7),
+      (Size(1024, 1366), 1.0, 7),
+    ]) {
+      testWidgets('${size.width.toInt()}×${size.height.toInt()} '
+          '字級 $textScale：最多晚三幀', (tester) async {
+        await open(tester, size: size, textScale: textScale);
+        await untilRows(tester);
+        final perFrame = await untilRevealing(tester);
+        await tester.pumpAndSettle();
+        expect(late(perFrame), inInclusiveRange(1, 3), reason: '$perFrame');
+        expect(perFrame.first, 2);
+        expect(
+          perFrame.every((count) => count <= atMost),
+          isTrue,
+          reason: '$perFrame',
+        );
+      });
+    }
+
+    testWidgets('不在書架、目錄晚到：照樣補齊才換場', (tester) async {
+      await open(tester, inShelf: false);
+      for (var i = 0; i < 100; i++) {
+        await tester.pump(frame);
+      }
+      expect(rows, findsNothing, reason: '目錄還沒到');
+      expect(revealing(tester), isFalse);
+
+      chapterDao.fetched!.complete();
+      await untilRows(tester);
+      final perFrame = await untilRevealing(tester);
+      expect(late(perFrame), inInclusiveRange(1, 3), reason: '$perFrame');
+      await tester.pumpAndSettle();
+      expect(rows.evaluate().length, waiting.evaluate().length);
+    });
+
+    for (final fling in [false, true]) {
+      testWidgets('列還沒補齊就往下${fling ? '甩' : '拖'}：不露出空白', (tester) async {
+        await open(tester);
+        await untilRows(tester);
+        final list = find.byType(CustomScrollView).last;
+        final gesture = await tester.startGesture(tester.getCenter(list));
+        for (var i = 0; i < 60; i++) {
+          if (i < 12) {
+            await gesture.moveBy(
+              Offset(0, fling ? -60 : -30),
+              timeStamp: frame * i,
+            );
+          }
+          if (i == 12) await gesture.up(timeStamp: frame * i);
+          await tester.pump(frame);
+          if (!revealing(tester)) continue;
+          expect(
+            rows.evaluate().length,
+            waiting.evaluate().length,
+            reason: '第 $i 幀看得到還沒建的列',
+          );
+        }
+        await tester.pumpAndSettle();
+        expect(detailPosition(tester).pixels, greaterThan(0));
+        expect(find.byType(BookTocChapterRow), findsWidgets);
+        expect(rows.evaluate().length, waiting.evaluate().length);
+      });
+    }
+
+    testWidgets('讀屏開著：換場後念得到目錄', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await open(tester, size: const Size(800, 1280));
+      await untilRows(tester);
+      await untilRevealing(tester);
+      await tester.pumpAndSettle();
+      for (final title in ['第1章', '第2章', '第5章']) {
+        expect(
+          find.semantics.byLabel(RegExp('^$title')),
+          findsAtLeast(1),
+          reason: title,
+        );
+      }
+      semantics.dispose();
+    });
   });
 
   for (final transition in AppPageTransition.values) {
