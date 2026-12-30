@@ -376,7 +376,11 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
           key: const ValueKey('working'),
           sliced: true,
           children: [
-            GroupedRow(title: '正在修 · ${working.length}', heading: true),
+            GroupedRow(
+              key: _headingKey,
+              title: '正在修 · ${working.length}',
+              heading: true,
+            ),
             for (final item in working)
               GroupedRow(
                 key: _keyOf(item),
@@ -394,7 +398,11 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
           key: const ValueKey('fixed'),
           sliced: true,
           children: [
-            GroupedRow(title: '修好了 · ${fixed.length}', heading: true),
+            GroupedRow(
+              key: _headingKey,
+              title: '修好了 · ${fixed.length}',
+              heading: true,
+            ),
             for (final item in fixed) _itemRow(item),
           ],
         ),
@@ -410,6 +418,7 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
           sliced: true,
           children: [
             GroupedRow(
+              key: _headingKey,
               title: '網站不在了 · ${goneLeft.length}',
               heading: true,
               subtitle: '已標「網站失效」',
@@ -418,6 +427,7 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
             for (final item in goneLeft) _itemRow(item),
             if (gone.length > goneLeft.length)
               GroupedRow(
+                key: _deletedKey,
                 title: '已刪除 ${gone.length - goneLeft.length} 個',
                 showChevron: false,
               ),
@@ -447,6 +457,7 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
           sliced: true,
           children: [
             GroupedRow(
+              key: _headingKey,
               title: '網站不穩定 · ${unstableLeft.length}',
               heading: true,
               subtitle: '已判定無法修復，列為可移除',
@@ -455,6 +466,7 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
             for (final item in unstableLeft) _itemRow(item),
             if (unstable.length > unstableLeft.length)
               GroupedRow(
+                key: _deletedKey,
                 title: '已刪除 ${unstable.length - unstableLeft.length} 個',
                 showChevron: false,
               ),
@@ -474,7 +486,11 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
           key: const ValueKey('notFixed'),
           sliced: true,
           children: [
-            GroupedRow(title: '沒修好 · ${notFixed.length}', heading: true),
+            GroupedRow(
+              key: _headingKey,
+              title: '沒修好 · ${notFixed.length}',
+              heading: true,
+            ),
             for (final item in notFixed) _itemRow(item),
           ],
         ),
@@ -483,7 +499,7 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
           key: const ValueKey('skipped'),
           sliced: true,
           children: [
-            GroupedRow(title: '不用修', heading: true),
+            GroupedRow(key: _headingKey, title: '不用修', heading: true),
             for (final item in skipped) _nameRow(item),
           ],
         ),
@@ -492,7 +508,7 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
           key: const ValueKey('unfixable'),
           sliced: true,
           children: [
-            GroupedRow(title: 'AI 之前修不好', heading: true),
+            GroupedRow(key: _headingKey, title: 'AI 之前修不好', heading: true),
             for (final item in unfixable) _nameRow(item),
           ],
         ),
@@ -515,6 +531,10 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
 
   /// 「刪除這幾個」跟在列後面：按著的時候上面多一列，還是同一顆。
   static const Key _deleteKey = ValueKey(#delete);
+
+  /// 組標題與「已刪除幾個」也一樣：上面多一列時，讀屏停著的還是同一列。
+  static const Key _headingKey = ValueKey(#heading);
+  static const Key _deletedKey = ValueKey(#deleted);
 
   /// 只列名稱，點了看原因。
   Widget _nameRow(RepairItem item) => GroupedRow(

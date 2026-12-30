@@ -105,6 +105,36 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('刪除 2 個書源？'), findsOneWidget);
     });
+
+    testWidgets('$name的又多一個，組標題和「已刪除幾個」還是原本那一列', (tester) async {
+      final batch = _batch([
+        ('甲', outcome),
+        ('乙', outcome),
+        ('丙', null),
+        ('丁', null),
+      ])..stage = RepairStage.repairing;
+      if (outcome == RepairOutcome.notFixed) {
+        for (final item in batch.items) {
+          item.source.bookSourceGroup = unstableSourceGroupTag;
+        }
+      }
+      batch.items.first.deleted = true;
+      await _pump(tester, batch);
+      await tester.pump(const Duration(seconds: 1));
+      Element rowOf(String text) => tester.element(
+        find.ancestor(
+          of: find.textContaining(text),
+          matching: find.byType(GroupedRow),
+        ),
+      );
+      final heading = rowOf(' · 1');
+      final deleted = rowOf('已刪除 1 個');
+      batch.items[2].outcome = outcome;
+      batch.stop();
+      await tester.pump();
+      expect(rowOf(' · 2'), same(heading));
+      expect(rowOf('已刪除 1 個'), same(deleted));
+    });
   }
 
   testWidgets('刪除失敗保留原項目並可再試', (tester) async {
