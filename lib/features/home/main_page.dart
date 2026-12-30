@@ -428,6 +428,10 @@ class _MainPageState extends State<MainPage>
           controller: _pageController,
           physics: hidden ? const NeverScrollableScrollPhysics() : null,
           onPageChanged: (idx) {
+            // 滑著經過或滑到的分頁都畫過了。
+            if (_prebuilding == null && _scene.outgoing == null) {
+              _visited.add(idx);
+            }
             // 預先建分頁時頁面借去那一頁一幀，目前的分頁沒有換；拖著切換時
             // 放手才算選了分頁。
             if (_prebuilding != null || _scrub != null) return;
@@ -556,7 +560,7 @@ class _MainPageState extends State<MainPage>
                 _lastTapTime = DateTime.now();
                 return;
               }
-              _switchTo(index);
+              _slideTo(index);
             },
             onDrag: _onTabDrag,
             onDrop: _onTabDrop,
@@ -587,9 +591,64 @@ class _MainPageState extends State<MainPage>
     AppLock.instance.whenOpen(),
   ]);
 
-  /// 點分頁（或返回鍵回書架）換頁：不滑過中間的分頁，直接換過去，播
-  /// 「外觀與主題 → 換頁動畫」選的那一種；往右邊的分頁像開新頁，往左像
-  /// 返回。手指左右滑動照舊跟手。
+  /// 點分頁：頁面和按住島拖過去時一樣，像底片一路滑到 [index]（[TabScrub]），
+  /// 和膠囊一起停妥。滑到一半點別的分頁，帶著當下的速度改過去。
+  ///
+  /// 換頁動畫還在播（返回鍵、返回手勢）時照 [_switchTo] 接手。
+  void _slideTo(int index) {
+    if (_prebuilding == null &&
+        (_scene.outgoing != null ||
+            _follow != _Follow.none ||
+            MediaQuery.disableAnimationsOf(context))) {
+      _switchTo(index);
+      return;
+    }
+    if (_lens != null) return;
+    if (index != _currentIndex) _exitNotice?.close();
+    _selection.value = index;
+    // 正蓋著圖畫還沒畫過的分頁：畫完就往這裡滑（[_uncover]）。
+    if (_prebuilding == null) _slideToSelected();
+  }
+
+  /// 頁面滑到選取的分頁。路上有還沒畫過的分頁時，先蓋著目前的畫面把它們畫好
+  /// （[_drawAhead]）再滑，整頁建起來的那一格不落在滑動裡。
+  void _slideToSelected() {
+    if (_scrub == null) {
+      final ahead = _undrawnOnTheWay();
+      final boundary = _pagesKey.currentContext?.findRenderObject();
+      if (ahead != null &&
+          boundary is RenderRepaintBoundary &&
+          boundary.hasSize) {
+        _drawAhead(
+          ahead,
+          boundary.toImageSync(
+            pixelRatio: MediaQuery.devicePixelRatioOf(context),
+          ),
+        );
+        return;
+      }
+    }
+    final scrub = _scrub ?? _startScrub();
+    if (scrub == null) {
+      _jumpToTab(_currentIndex);
+    } else {
+      scrub.glideTo(_currentIndex);
+    }
+  }
+
+  /// 頁面滑到選取的分頁，途中（含終點）第一個還沒畫過的分頁。
+  int? _undrawnOnTheWay() {
+    final from = _pagePosition().round();
+    final step = (_currentIndex - from).sign;
+    for (var index = from; index != _currentIndex;) {
+      index += step;
+      if (!_visited.contains(index)) return index;
+    }
+    return null;
+  }
+
+  /// 在其他分頁按返回鍵回書架：和一般頁面返回一樣，播「外觀與主題 → 換頁
+  /// 動畫」選的那一種，不滑過中間的分頁。點分頁見 [_slideTo]。
   ///
   /// 換頁中又點了別的分頁時，從畫面現在的樣子接著換過去（[_retarget]），
   /// 不等這段播完、也不跳到這段的終點。跟著返回手勢時照舊記下最後要去的
@@ -599,6 +658,10 @@ class _MainPageState extends State<MainPage>
   /// 還在滑時，從當下的樣子換過去。
   void _switchTo(int index) {
     if (_lens != null) return;
+    if (_prebuilding != null) {
+      _slideTo(index);
+      return;
+    }
     if (index != _currentIndex) _exitNotice?.close();
     if (_follow != _Follow.none) {
       _queuedIndex = index == _currentIndex ? null : index;
@@ -655,7 +718,7 @@ class _MainPageState extends State<MainPage>
         _jumpToTab(index);
       } else if (_scene.outgoing != null) {
         // 換頁還沒播完就放手：照點分頁接著換過去。
-        _switchTo(index);
+        _slideTo(index);
       }
       return;
     }
@@ -681,7 +744,6 @@ class _MainPageState extends State<MainPage>
       onSettled: () {
         final settled = _currentIndex;
         _scrub = null;
-        _visited.add(settled);
         _tabBarDirect.value = false;
         _pageController.jumpToPage(settled);
       },
@@ -838,7 +900,7 @@ class _MainPageState extends State<MainPage>
   ///
   /// 途中畫面不靜止了就再等（[_prebuildWhenStill]）：不用 [Priority.idle] 的
   /// 閒置工作，書架上有動畫時會一直輪不到（ADR 0029）。這一幀裡點了別的
-  /// 分頁，就照一般換頁接著換過去（[_retarget]），這次預先建作廢。
+  /// 分頁，畫完就滑過去（[_uncover]）。
   void _prebuildNow(int index, {bool retake = false}) {
     if (!mounted) return;
     final boundary = _pagesKey.currentContext?.findRenderObject();
@@ -959,10 +1021,13 @@ class _MainPageState extends State<MainPage>
     if (index != null) _destinations[index].onInView?.call(context, true);
   }
 
-  /// 蓋上 [cover]（目前分頁的樣子），頁面借去 [index] 畫一幀再換回來。
+  /// 蓋上 [cover]（頁面現在的樣子），頁面借去 [index] 畫一幀再換回來。途中
+  /// 點了別的分頁，換回來後才滑過去（[_slideToSelected]）；那時路上還沒畫過
+  /// 的分頁也趁蓋著一起畫好，再停 [AppMotion.stillGap] 等字的貼圖。
   void _drawAhead(int index, ui.Image cover) {
-    final from = _currentIndex;
-    _prebuilding = index;
+    final from = _pagePosition().round();
+    final pixels = _pageController.position.pixels;
+    _switch.value = 0;
     _tabBarDirect.value = true;
     _scene
       ..start(
@@ -973,15 +1038,39 @@ class _MainPageState extends State<MainPage>
         forward: index > from,
       )
       ..hold(true);
+    _drawUnderCover(index, pixels);
+  }
+
+  void _drawUnderCover(int index, double pixels) {
+    _prebuilding = index;
     final trip = _scene.trip;
     _pageController.jumpToPage(index);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _prebuilding != index || _scene.trip != trip) return;
       _visited.add(index);
-      _pageController.jumpToPage(from);
-      _prebuilding = null;
-      _endSwitch();
+      if (_currentIndex == _scene.outgoingIndex) {
+        _uncover(pixels);
+        return;
+      }
+      for (var i = 0; i < _destinations.length; i++) {
+        final (near, far) = (_scene.outgoingIndex, _currentIndex);
+        final onTheWay = (i - near) * (i - far) <= 0;
+        if (onTheWay && !_visited.contains(i)) {
+          _drawUnderCover(i, pixels);
+          return;
+        }
+      }
+      _holdTimer = Timer(AppMotion.stillGap, () => _uncover(pixels));
     });
+  }
+
+  /// 拿掉 [_drawAhead] 蓋著的圖、頁面放回原處；這段期間點了別的分頁就滑過去。
+  /// 島被按住時 [_endSwitch] 已經讓頁面接上手指。
+  void _uncover(double pixels) {
+    _pageController.position.jumpTo(pixels);
+    _prebuilding = null;
+    _endSwitch();
+    if (_lens == null && _pagePosition() != _currentIndex) _slideToSelected();
   }
 
   /// 換頁中改去 [index]。還停在起點準備時，螢幕上仍是舊頁的快照，只換掉
@@ -1068,7 +1157,7 @@ class _MainPageState extends State<MainPage>
       final next = _queuedIndex;
       _queuedIndex = null;
       if (!mounted || next == null || next == _currentIndex) return;
-      _switchTo(next);
+      _slideTo(next);
     });
   }
 

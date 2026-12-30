@@ -74,10 +74,16 @@ void main() {
   int selectedTab(WidgetTester tester) =>
       tester.widget<FloatingTabBar>(find.byType(FloatingTabBar)).currentIndex;
 
-  /// 一幀一幀播到換頁收掉快照的那一幀。
+  double pageOf(WidgetTester tester) =>
+      tester.widget<TabPages>(find.byType(TabPages)).controller.page!;
+
+  /// 頁面還在滑向選取的分頁。
+  bool sliding(WidgetTester tester) => pageOf(tester) != selectedTab(tester);
+
+  /// 一幀一幀播到頁面剛停妥（或換頁收掉快照）的那一幀。
   Future<void> finishSwitch(WidgetTester tester) async {
     var frames = 0;
-    while (switching(tester)) {
+    while (switching(tester) || sliding(tester)) {
       await tester.pump(const Duration(milliseconds: 16));
       frames++;
       expect(frames, lessThan(200));
@@ -195,8 +201,8 @@ void main() {
 
     await tester.tap(find.text('二'));
     await tester.pump();
-    expect(switching(tester), isTrue);
     await tester.pump(const Duration(milliseconds: 100));
+    expect(sliding(tester), isTrue);
     expect(seen, isEmpty, reason: '換頁還在播');
     await tester.pumpAndSettle();
     expect(seen, ['二看得到']);
@@ -358,18 +364,40 @@ void main() {
   });
 
   group('tapping a tab', () {
-    testWidgets('plays the chosen transition without passing the middle tab', (
-      tester,
-    ) async {
+    testWidgets('頁面和按住拖過去一樣，一路滑過中間的分頁，不播換頁動畫', (tester) async {
       await tester.pumpWidget(threeTabs());
       await tester.pumpAndSettle();
-
       await tester.tap(find.text('三'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('一'));
+      var before = 2.0;
+      var middle = false;
+      for (var i = 0; i < 90; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(selectedTab(tester), 0);
+        expect(switching(tester), isFalse);
+        expect(pageOf(tester), lessThanOrEqualTo(before));
+        before = pageOf(tester);
+        middle |= find.text('乙0').evaluate().isNotEmpty;
+      }
+      expect(middle, isTrue);
+      expect(before, 0);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    });
+
+    testWidgets('返回鍵回書架照播選定的換頁動畫，不經過中間的分頁', (tester) async {
+      await tester.pumpWidget(threeTabs());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('三'));
+      await tester.pumpAndSettle();
+
+      await tester.binding.handlePopRoute();
       await tester.pump();
-      // 換頁前的畫面是快照，新分頁已經到位；中間的分頁沒有出現。
+      // 換頁前的畫面是快照，書架已經到位；中間的分頁沒有出現。
       expect(switching(tester), isTrue);
       expect(find.byType(RawImage), findsOneWidget);
-      expect(find.text('丙0'), findsOneWidget);
+      expect(find.text('甲0'), findsOneWidget);
       expect(find.text('乙0'), findsNothing);
 
       await tester.pump(const Duration(milliseconds: 200));
@@ -378,7 +406,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(switching(tester), isFalse);
       expect(find.byType(RawImage), findsNothing);
-      expect(find.text('丙0'), findsOneWidget);
+      expect(find.text('甲0'), findsOneWidget);
     });
 
     testWidgets('keeps each tab where it was scrolled', (tester) async {
@@ -433,6 +461,15 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('一'));
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(sliding(tester), isTrue);
+      await tester.pumpAndSettle();
+
+      // 返回鍵播換頁動畫的那一趟也一樣。
+      await tester.tap(find.text('二'));
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pump();
       expect(switching(tester), isTrue);
       await tester.pumpAndSettle();
 
@@ -452,6 +489,8 @@ void main() {
       await tester.pumpWidget(threeTabs());
       await tester.pumpAndSettle();
       await tester.tap(find.text('三'));
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
       await tester.pump();
 
       final previous = debugOnRebuildDirtyWidget;
@@ -481,40 +520,56 @@ void main() {
       expect(rebuilt, lessThan(30));
     });
 
-    testWidgets('the capsule moves at once; the page rests only the first '
-        'time a tab is shown', (tester) async {
+    testWidgets('膠囊點下去就走；路上有沒畫過的分頁才先蓋著畫好再滑', (tester) async {
       await tester.pumpWidget(threeTabs());
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('三'));
-      // 第一幀很重（拍快照、排新分頁）；第一次來到「三」時再停
-      // [AppMotion.stillGap]，換頁前的畫面停在原處，膠囊不等、已經往「三」。
-      await tester.pump();
-      expect(selectedTab(tester), 2);
+      // 「二」「三」都沒畫過：蓋著「一」各畫一幀，再停 [AppMotion.stillGap]
+      // 才滑；螢幕上一直是「一」，膠囊不等、已經往「三」。
+      for (final name in ['乙', '丙']) {
+        await tester.pump();
+        expect(selectedTab(tester), 2);
+        expect(left(tester), 0);
+        // 原樣畫在快照底下：字先上過螢幕。
+        expect(tester.getRect(find.text('${name}0')).left, 0);
+      }
       await tester.pump(AppMotion.stillGap - const Duration(milliseconds: 10));
       expect(left(tester), 0);
-      // 新分頁原樣畫在舊頁快照底下：字先上過螢幕。
-      expect(tester.getRect(find.text('丙0')).left, greaterThanOrEqualTo(0));
-      expect(
-        tester.getRect(find.text('丙0')).right,
-        lessThanOrEqualTo(tester.getSize(find.byType(MainPage)).width),
-      );
       await tester.pump(const Duration(milliseconds: 10));
-      await tester.pump(const Duration(milliseconds: 16));
-      expect(left(tester), lessThan(0));
-      expect(left(tester), greaterThan(-120));
-      await tester.pumpAndSettle();
       expect(switching(tester), isFalse);
+      expect(pageOf(tester), lessThan(0.1), reason: '從「一」開始滑');
+      await tester.pump(const Duration(milliseconds: 32));
+      expect(pageOf(tester), inExclusiveRange(0, 1));
+      await tester.pumpAndSettle();
+      expect(pageOf(tester), 2);
 
-      // 回到畫過的「一」：畫完第一幀就開始換，不再停。
+      // 都畫過了：點下去馬上滑，不蓋圖也不停。
       await tester.tap(find.text('一'));
       await tester.pump();
       expect(selectedTab(tester), 0);
-      await tester.pump(const Duration(milliseconds: 16));
-      await tester.pump(const Duration(milliseconds: 16));
-      expect(left(tester), greaterThan(0));
-      await tester.pumpAndSettle();
       expect(switching(tester), isFalse);
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(pageOf(tester), lessThan(2));
+      await tester.pumpAndSettle();
+      expect(pageOf(tester), 0);
+    });
+
+    testWidgets('滑著經過或用手指滑到的分頁也算畫過', (tester) async {
+      await tester.pumpWidget(threeTabs());
+      await tester.pumpAndSettle();
+      for (var i = 0; i < 2; i++) {
+        await tester.fling(find.byType(TabPages), const Offset(-600, 0), 2000);
+        await tester.pumpAndSettle();
+      }
+      expect(selectedTab(tester), 2);
+      await tester.tap(find.text('一'));
+      await tester.pump();
+      expect(switching(tester), isFalse);
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(sliding(tester), isTrue);
+      await tester.pumpAndSettle();
+      expect(pageOf(tester), 0);
     });
 
     testWidgets('a tap during a switch carries on from where the screen is', (
@@ -524,24 +579,23 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('三'));
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
       await tester.pump();
-      await tester.pump(AppMotion.stillGap);
+      await tester.pump(const Duration(milliseconds: 16));
       await tester.pump(const Duration(milliseconds: 60));
       final trip = transition(tester).trip as int;
-      expect(left(tester), lessThan(0));
+      expect(left(tester), greaterThan(0));
 
       // 播到一半點「二」：換到一半的畫面拍成新一趟的舊頁，整張蓋著、從原處
-      // 接著換到「二」，不等這段播完、不跳到「三」；膠囊馬上往「二」。
+      // 接著換到「二」，不等這段播完、不跳到「一」；膠囊馬上往「二」。
       await tester.tap(find.text('二'));
       await tester.pump();
       expect(transition(tester).trip, trip + 1);
       expect(transition(tester).held, isTrue);
       expect(left(tester), 0);
       expect(selectedTab(tester), 1);
-      // 第一次到「二」：和一般換頁一樣先停 [AppMotion.stillGap]。
-      await tester.pump(AppMotion.stillGap - const Duration(milliseconds: 10));
-      expect(left(tester), 0);
-      await tester.pump(const Duration(milliseconds: 10));
+      await tester.pump(const Duration(milliseconds: 16));
       await tester.pump(const Duration(milliseconds: 16));
       expect(left(tester), isNot(0));
 
@@ -685,7 +739,8 @@ void main() {
 
       await tester.tap(find.text('一'));
       await tester.pump();
-      expect(switching(tester), isTrue);
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(sliding(tester), isTrue);
       await tester.pumpAndSettle();
       expect(find.text('甲0'), findsOneWidget);
       expect(selectedTab(tester), 0);
@@ -1067,13 +1122,13 @@ void main() {
       expect(ticking(tester), isFalse);
       await tester.pumpAndSettle();
 
-      // 第一次切到「二」和畫過的分頁一樣：畫完第一幀就開始，不停
+      // 第一次切到「二」和畫過的分頁一樣：馬上開始滑，不停
       // [AppMotion.stillGap]。
       await tester.tap(find.text('二'));
       await tester.pump();
+      expect(switching(tester), isFalse);
       await tester.pump(const Duration(milliseconds: 16));
-      await tester.pump(const Duration(milliseconds: 16));
-      expect(left(tester), isNot(0));
+      expect(sliding(tester), isTrue);
       expect(ticking(tester), isTrue);
       await tester.pumpAndSettle();
       expect(switching(tester), isFalse);
@@ -1109,23 +1164,49 @@ void main() {
       await tester.pumpWidget(prebuilt((_) async {}));
       await pumpToPrebuild(tester);
 
+      // 「二」畫完接著畫「三」，都還蓋著「一」，畫好才一起滑過去。
       await tester.tap(find.text('三'));
-      await tester.pump();
-      expect(transition(tester).held, isTrue);
-      expect(selectedTab(tester), 2);
-      expect(find.text('丙0'), findsOneWidget);
+      for (final name in ['乙', '丙']) {
+        await tester.pump();
+        expect(transition(tester).held, isTrue);
+        expect(left(tester), 0);
+        expect(selectedTab(tester), 2);
+        expect(find.text('${name}0'), findsOneWidget);
+      }
       await tester.pumpAndSettle();
       expect(switching(tester), isFalse);
       expect(find.text('丙0'), findsOneWidget);
       expect(selectedTab(tester), 2);
+      expect(pageOf(tester), 2);
+    });
 
-      // 「二」那一幀還沒畫完就換走了，不算畫過：第一次切過去照樣先停。
-      await tester.tap(find.text('二'));
+    testWidgets('正蓋著畫時點了又點回原本的分頁，畫面留在原處', (tester) async {
+      await tester.pumpWidget(prebuilt((_) async {}));
+      await pumpToPrebuild(tester);
+      await tester.tap(find.text('三'));
       await tester.pump();
-      await tester.pump(AppMotion.stillGap - const Duration(milliseconds: 10));
-      expect(left(tester), 0);
+      await tester.tap(find.text('一'));
       await tester.pumpAndSettle();
-      expect(find.text('乙0'), findsOneWidget);
+      expect(switching(tester), isFalse);
+      expect(selectedTab(tester), 0);
+      expect(pageOf(tester), 0);
+      expect(find.text('甲0'), findsOneWidget);
+    });
+
+    testWidgets('正蓋著畫時就按住島拖過去，拿掉圖之後接上手指', (tester) async {
+      await tester.pumpWidget(prebuilt((_) async {}));
+      await pumpToPrebuild(tester);
+      final finger = await tester.startGesture(
+        tester.getCenter(find.text('一')),
+      );
+      await finger.moveBy(const Offset(30, 0));
+      await finger.moveTo(tester.getCenter(find.text('二')));
+      await tester.pumpAndSettle();
+      expect(switching(tester), isFalse);
+      expect(pageOf(tester), 1);
+      await finger.up();
+      await tester.pumpAndSettle();
+      expect(selectedTab(tester), 1);
     });
 
     testWidgets('a tap on the tab while it is being built goes there at once', (
@@ -1192,21 +1273,39 @@ void main() {
     testWidgets('building it while on a tab that scrolls to top when left '
         'keeps that tab where it was', (tester) async {
       final ready = Completer<void>();
-      await tester.pumpWidget(prebuilt((_) => ready.future));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: MainPage(
+            destinations: [
+              const MainDestination(
+                icon: Icons.person_outline,
+                label: '一',
+                page: _ListPage('甲', _firstBackground),
+                scrollsToTopWhenLeft: true,
+              ),
+              MainDestination(
+                icon: Icons.explore_outlined,
+                label: '二',
+                page: const _ListPage('乙', _secondBackground),
+                prebuild: (_) => ready.future,
+              ),
+            ],
+          ),
+        ),
+      );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('三'));
+      await tester.drag(find.text('甲3'), const Offset(0, -600));
       await tester.pumpAndSettle();
-      await tester.drag(find.text('丙3'), const Offset(0, -600));
-      await tester.pumpAndSettle();
-      expect(find.text('丙0'), findsNothing);
+      expect(find.text('甲0'), findsNothing);
 
       ready.complete();
       await pumpToPrebuild(tester);
       await tester.pump();
       await tester.pumpAndSettle();
-      expect(selectedTab(tester), 2);
+      expect(selectedTab(tester), 0);
       expect(find.text('乙0', skipOffstage: false), findsOneWidget);
-      expect(find.text('丙0'), findsNothing, reason: '「三」沒有被捲回頂端');
+      expect(find.text('甲0'), findsNothing, reason: '「一」沒有被捲回頂端');
     });
 
     const step = Duration(milliseconds: 10);
@@ -1417,24 +1516,48 @@ void main() {
 
     testWidgets('waits for a switch between other tabs to end', (tester) async {
       final ready = Completer<void>();
-      await tester.pumpWidget(prebuilt((_) => ready.future));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: MainPage(
+            destinations: [
+              for (final (label, name) in const [('一', '甲'), ('二', '乙')])
+                MainDestination(
+                  icon: Icons.book_outlined,
+                  label: label,
+                  page: _ListPage(name, _firstBackground),
+                ),
+              MainDestination(
+                icon: Icons.person_outline,
+                label: '三',
+                page: const _ListPage('丙', _secondBackground),
+                prebuild: (_) => ready.future,
+              ),
+            ],
+          ),
+        ),
+      );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('三'));
+      await tester.tap(find.text('二'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('一'));
+      await tester.pump();
       await tester.pump(const Duration(milliseconds: 16));
+      expect(sliding(tester), isTrue);
       ready.complete();
       await pass(
         tester,
         const Duration(seconds: 3),
         until: () {
-          final done = !switching(tester);
-          if (!done) expect(built('乙0'), isFalse);
+          final done = !sliding(tester);
+          if (!done) expect(built('丙0'), isFalse);
           return done;
         },
       );
       await pass(tester, const Duration(milliseconds: 800));
-      expect(built('乙0'), isTrue);
-      expect(find.text('丙0'), findsOneWidget);
-      expect(selectedTab(tester), 2);
+      expect(built('丙0'), isTrue);
+      expect(find.text('甲0'), findsOneWidget);
+      expect(selectedTab(tester), 0);
     });
 
     testWidgets('an animation that never ends on the shown tab does not hold '

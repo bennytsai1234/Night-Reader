@@ -170,12 +170,76 @@ void main() {
     expect(page(tester), 0, reason: '還沒放開，頁面不動');
     await finger.up();
     await steps(tester, 2);
-    expect(switching(tester), isTrue, reason: '照舊播選定的換頁動畫');
     expect(selected(tester), 2);
     await steps(tester, 60);
-    expectSmooth(page: 3);
+    expect(page(tester), 2);
     expect(lens(tester).size, within(distance: 1e-6, from: rest.size));
     expect(find.text('丙0'), findsOneWidget);
+  });
+
+  testWidgets('點一下和按住是同一套動作：膠囊浮著滑過去才落下，頁面一路跟著、走得一樣快', (tester) async {
+    await pump(tester);
+    // 先去過每一頁，兩種都從畫過的分頁出發。
+    for (final label in ['三', '一']) {
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+    final rest = lens(tester);
+
+    /// 頁面從起步到走完九成五花了幾格。
+    int travel() {
+      final start = seen.indexWhere((at) => at.page > 0.001);
+      return seen.indexWhere((at) => at.page > 1.9) - start;
+    }
+
+    final held = await tester.startGesture(tab(tester, '三'));
+    await steps(tester, 60);
+    await held.up();
+    await steps(tester, 40);
+    expectSmooth();
+    final heldTravel = travel();
+    await tester.tap(find.text('一'));
+    await tester.pumpAndSettle();
+    seen.clear();
+
+    final haptics = recordHaptics(tester);
+    await tester.tapAt(tab(tester, '三'));
+    var highest = 0.0;
+    for (var i = 0; i < 90; i++) {
+      await step(tester);
+      expect(switching(tester), isFalse);
+      final now = lens(tester);
+      if (tab(tester, '三').dx - now.center.dx > rest.width / 2) {
+        highest = math.max(highest, now.height);
+      }
+      if (i > 0) {
+        expect(seen[i].page, greaterThanOrEqualTo(seen[i - 1].page));
+      }
+    }
+    expect(highest, greaterThan(rest.height + 2), reason: '還在路上時浮著');
+    expect(haptics, hasLength(1));
+    expectSmooth();
+    expect(travel(), closeTo(heldTravel, 1));
+    expect(page(tester), 2);
+    expect(lens(tester).size, within(distance: 1e-6, from: rest.size));
+    expect(tester.binding.hasScheduledFrame, isFalse);
+  });
+
+  testWidgets('滑到一半點別的分頁：從當下的位置與速度轉回去，不跳', (tester) async {
+    await pump(tester);
+    for (final label in ['三', '一']) {
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+    await tester.tapAt(tab(tester, '三'));
+    await steps(tester, 6);
+    expect(page(tester), inExclusiveRange(0.2, 1.8));
+    await tester.tapAt(tab(tester, '一'));
+    await steps(tester, 90);
+    expect(selected(tester), 0);
+    expect(page(tester), 0);
+    expectSmooth(lens: 40, page: 0.12);
+    expect(tester.binding.hasScheduledFrame, isFalse);
   });
 
   testWidgets('按住不動 0.2 秒頁面就滑過去，不播換頁動畫', (tester) async {
@@ -339,36 +403,41 @@ void main() {
   testWidgets('換頁動畫播到一半按住：膠囊馬上跟手，頁面播完才接上', (tester) async {
     await pump(tester);
     await tester.tap(find.text('三'));
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
     await steps(tester, 14);
     expect(switching(tester), isTrue);
     final (first, last) = (tab(tester, '一'), tab(tester, '三'));
     seen.clear();
-    final finger = await tester.startGesture(last);
-    await glide(tester, finger, last, first, frames: 12);
+    final finger = await tester.startGesture(first);
+    await glide(tester, finger, first, last, frames: 12);
     expect(switching(tester), isTrue);
-    expect(page(tester), 2, reason: '這段還沒播完');
-    expect(lens(tester).center.dx, lessThan(tab(tester, '二').dx));
+    expect(page(tester), 0, reason: '這段還沒播完');
+    expect(lens(tester).center.dx, greaterThan(tab(tester, '二').dx));
     await steps(tester, 70);
     expect(switching(tester), isFalse);
-    expect(page(tester), 0);
+    expect(page(tester), 2);
     await finger.up(timeStamp: _frame * seen.length);
     await steps(tester, 40);
-    expect(selected(tester), 0);
+    expect(selected(tester), 2);
     expectSmooth();
   });
 
   testWidgets('換頁還沒播完就拖完放手：從畫面當下接著換過去', (tester) async {
     await pump(tester);
     await tester.tap(find.text('三'));
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
     await steps(tester, 12);
     final (first, last) = (tab(tester, '一'), tab(tester, '三'));
-    final finger = await tester.startGesture(last);
-    await glide(tester, finger, last, first, frames: 8);
+    final finger = await tester.startGesture(first);
+    await glide(tester, finger, first, last, frames: 8);
+    expect(switching(tester), isTrue);
     await finger.up(timeStamp: _frame * seen.length);
     await tester.pumpAndSettle();
     expect(switching(tester), isFalse);
-    expect(selected(tester), 0);
-    expect(find.text('甲0'), findsOneWidget);
+    expect(selected(tester), 2);
+    expect(find.text('丙0'), findsOneWidget);
   });
 
   testWidgets('放手後頁面還在滑：手指可以直接接走，分頁照頁面停的地方算', (tester) async {

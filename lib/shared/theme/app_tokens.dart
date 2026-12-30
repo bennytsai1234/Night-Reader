@@ -364,6 +364,9 @@ class AppMotion {
   static const double lensLift = 3;
   static const double lensSmallLift = 1;
 
+  /// 放手或點了別格，膠囊一路浮著滑過去，離終點剩幾分之一格時開始落下。
+  static const double lensTouchdown = 0.25;
+
   /// 浮起的膠囊底下，圖示與字最多放大多少。
   static const double lensMagnify = 0.1;
 
