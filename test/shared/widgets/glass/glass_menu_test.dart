@@ -170,6 +170,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.getBottomLeft(list).dy, bottom, reason: '選單的大小不變');
     await tester.scrollUntilVisible(find.text('模型119'), 300);
+    await tester.pump();
     expect(find.text('模型119').hitTestable(), findsOneWidget);
   });
 
