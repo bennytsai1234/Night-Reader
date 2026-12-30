@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/theme_when_shown.dart';
@@ -288,6 +289,75 @@ void main() {
       expect(find.byType(CircularProgressIndicator), findsNothing);
     });
   }
+
+  group('換書名的繁簡', () {
+    setUp(() {
+      ChineseDisplay.mode.value = 0;
+      addTearDown(() => ChineseDisplay.mode.value = 0);
+    });
+
+    /// 寫著目前繁簡模式的一頁。
+    Widget titles(String name) => Scaffold(
+      body: Builder(
+        builder: (context) {
+          builds[name] = (builds[name] ?? 0) + 1;
+          return Text(context.zh('$name ${ChineseDisplay.mode.value}'));
+        },
+      ),
+    );
+
+    Future<void> pumpTitles(WidgetTester tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigator,
+          theme: ThemeData(
+            pageTransitionsTheme: const PageTransitionsTheme(
+              builders: {TargetPlatform.android: AppPageTransitionsBuilder()},
+            ),
+          ),
+          builder: (context, child) => ChineseDisplayScope(child: child!),
+          home: titles('甲'),
+        ),
+      );
+      navigator.currentState!.push(
+        MaterialPageRoute<void>(builder: (_) => titles('乙')),
+      );
+      await tester.pumpAndSettle();
+      builds.clear();
+    }
+
+    List<String> visible(WidgetTester tester) => [
+      for (final text in tester.widgetList<Text>(find.byType(Text))) text.data!,
+    ];
+
+    testWidgets('點下去那一幀只換看得見的頁面，靜止後補換', (tester) async {
+      await pumpTitles(tester);
+      ChineseDisplay.mode.value = 2;
+      await tester.pump();
+      expect(builds, {'乙': 1});
+      expect(visible(tester), ['乙 2']);
+
+      await tester.pump(AppMotion.stillGap * 2);
+      await tester.pumpAndSettle();
+      expect(builds, {'甲': 1, '乙': 1});
+      expect(tester.binding.hasScheduledFrame, isFalse, reason: '補完就停');
+    });
+
+    testWidgets('還沒補換就返回：露出來的每一幀都已經換好', (tester) async {
+      await pumpTitles(tester);
+      ChineseDisplay.mode.value = 2;
+      await tester.pump();
+      expect(builds['甲'], isNull);
+
+      navigator.currentState!.pop();
+      final seen = <String>{};
+      for (var i = 0; i < 100; i++) {
+        await tester.pump(const Duration(milliseconds: 8));
+        seen.addAll(visible(tester));
+      }
+      expect(seen, {'甲 2', '乙 2'});
+    });
+  });
 
   testWidgets('手指按著或動畫在播時讓路，停了再補', (tester) async {
     await pumpApp(tester);
