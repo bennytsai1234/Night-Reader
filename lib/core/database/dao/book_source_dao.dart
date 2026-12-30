@@ -124,14 +124,17 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
     await _followKinds([source]);
   });
 
-  Future<void> upsertAll(List<BookSource> sources) => transaction(() async {
-    await upsertInSlices(
+  Future<void> upsertAll(List<BookSource> sources) async {
+    final write = await prepareUpserts(
       bookSources,
       sources,
       (source) => BookSourceToInsertable(source).toInsertable(),
     );
-    await _followKinds(sources);
-  });
+    await transaction(() async {
+      await batch(write);
+      await _followKinds(sources);
+    });
+  }
 
   /// 每本書跟著它的書源現在的類型：還原備份時書與書源分開寫進來，寫的
   /// 先後照 ZIP 裡的檔案順序，兩邊都寫完再對一次。

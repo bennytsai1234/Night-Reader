@@ -1,34 +1,53 @@
 import 'package:drift/drift.dart'
-    show ApplyInterceptor, BatchedStatements, QueryExecutor, QueryInterceptor;
+    show
+        ApplyInterceptor,
+        BatchedStatements,
+        QueryExecutor,
+        QueryInterceptor,
+        TransactionExecutor;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
+import 'package:night_reader/core/database/dao/bookmark_dao.dart';
+import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
+import 'package:night_reader/core/models/reading/bookmark.dart';
+import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 
-/// 記下每一段寫幾筆；寫到第 [failAt] 段時出錯。
-class _Slices extends QueryInterceptor {
-  final sizes = <int>[];
-  int? failAt;
+/// 記下開了幾次交易、分幾次寫；[broken] 時寫進去之後才出錯。
+class _Writes extends QueryInterceptor {
+  var transactions = 0;
+  var batches = 0;
+  var broken = false;
 
   @override
-  Future<void> runBatched(QueryExecutor executor, BatchedStatements batched) {
-    if (sizes.length == failAt) throw StateError('寫不進去');
-    sizes.add(batched.arguments.length);
-    return super.runBatched(executor, batched);
+  TransactionExecutor beginTransaction(QueryExecutor parent) {
+    transactions++;
+    return super.beginTransaction(parent);
+  }
+
+  @override
+  Future<void> runBatched(
+    QueryExecutor executor,
+    BatchedStatements statements,
+  ) async {
+    batches++;
+    await super.runBatched(executor, statements);
+    if (broken) throw StateError('寫不進去');
   }
 }
 
-/// 匯入幾百筆時分段寫：一段的指令不會多到佔掉好幾幀（ADR 0037），而且照舊
-/// 全部成功才算數。
+/// 匯入、同步幾百筆時分段組指令，一段不會多到佔掉好幾幀（ADR 0037）；組好才開
+/// 交易，一次寫完，全部成功才算數。交易開著時另一條連線不能寫。
 void main() {
-  late _Slices slices;
+  late _Writes writes;
   late AppDatabase db;
   late BookSourceDao dao;
 
   setUp(() {
-    slices = _Slices();
-    db = AppDatabase.forTesting(NativeDatabase.memory().interceptWith(slices));
+    writes = _Writes();
+    db = AppDatabase.forTesting(NativeDatabase.memory().interceptWith(writes));
     dao = BookSourceDao(db);
   });
 
@@ -43,26 +62,76 @@ void main() {
       ),
   ];
 
-  test('三百個書源分段寫，一個不少、先後不變', () async {
-    await dao.upsertAll(sources(300));
+  for (final MapEntry(key: name, value: save)
+      in <String, Future<void> Function(AppDatabase db)>{
+        '書源': (db) => BookSourceDao(db).upsertAll(sources(300)),
+        '規則': (db) => ReplaceRuleDao(db).upsertAll([
+          for (var i = 1; i <= 300; i++)
+            ReplaceRule(id: i, name: '規則 $i', pattern: '字$i'),
+        ]),
+        '還沒編號的規則': (db) => ReplaceRuleDao(db).upsertAll([
+          for (var i = 1; i <= 300; i++)
+            ReplaceRule(name: '規則 $i', pattern: '字$i'),
+        ]),
+        '書籤': (db) => BookmarkDao(db).upsertAll([
+          for (var i = 1; i <= 300; i++) Bookmark(id: i, bookName: '書 $i'),
+        ]),
+      }.entries) {
+    test('存三百筆$name：組的時候畫面能更新、不占住寫入，組好才一次寫', () async {
+      await db.customSelect('SELECT 1').get();
+      writes
+        ..transactions = 0
+        ..batches = 0;
+      var done = false;
+      final saving = save(db).whenComplete(() => done = true);
+      var turns = 0;
+      while (writes.transactions == 0 && !done) {
+        turns++;
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(turns, greaterThanOrEqualTo(300 ~/ 32));
+      await saving;
+      expect(writes.batches, 1);
+    });
+  }
 
-    expect(slices.sizes, everyElement(lessThanOrEqualTo(32)));
+  test('三百個書源一個不少、先後不變', () async {
+    await dao.upsertAll(sources(300));
     expect(
       [for (final source in await dao.getAllPart()) source.bookSourceUrl],
       [for (final source in sources(300)) source.bookSourceUrl],
     );
   });
 
-  test('寫到一半出錯，前面寫過的也不留', () async {
-    await dao.upsertAll(sources(40, name: '原本'));
-    slices
-      ..sizes.clear()
-      ..failAt = 3;
+  test('新規則還在組的時候別處存了同號的一條：兩邊都留著', () async {
+    final rules = ReplaceRuleDao(db);
+    final incoming = [
+      for (var i = 0; i < 300; i++) ReplaceRule(name: '新 $i', pattern: '字$i'),
+    ];
+    final saving = rules.upsertAll(incoming);
+    while (incoming.last.id == 0) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    final other = ReplaceRule(
+      id: incoming[150].id,
+      name: '別處存的',
+      pattern: '別處',
+    );
+    await rules.upsert(other);
+    await saving;
+    final kept = await rules.getAll();
+    expect(kept, hasLength(301));
+    expect(kept.singleWhere((r) => r.id == other.id).name, '別處存的');
+  });
 
+  test('寫的時候出錯，寫過的也不留', () async {
+    await dao.upsertAll(sources(40, name: '原本'));
+    writes.broken = true;
     await expectLater(
       dao.upsertAll(sources(300, name: '新的')),
       throwsA(anything),
     );
+    writes.broken = false;
 
     final kept = await dao.getAllPart();
     expect(kept, hasLength(40));
