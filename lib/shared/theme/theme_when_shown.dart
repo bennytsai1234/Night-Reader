@@ -24,7 +24,9 @@ import 'theme_cover.dart';
 class ThemeWhenShown extends StatefulWidget {
   const ThemeWhenShown({super.key, required this.child}) : batch = null;
 
-  /// 頁面裡的一塊，蓋圖蓋著時第 [batch] 批（從 1 起）才換。
+  /// 頁面裡的一塊，蓋圖蓋著時第 [batch] 批（從 1 起）才換。等的時候外面傳進來
+  /// 的內容也是舊的，所以按了就換配色的控件要自己聽它的值（Selector），不能
+  /// 靠頁面傳：剛拖完的選取塊會彈回舊的那一段，緊接著的下一次點擊也會照舊值算。
   const ThemeWhenShown.batch(int this.batch, {super.key, required this.child});
 
   /// 頁面自己最多分幾批；浮在頁面上的（選單）排在後面一批。
