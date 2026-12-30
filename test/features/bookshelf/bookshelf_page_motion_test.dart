@@ -248,6 +248,78 @@ void main() {
     });
   }
 
+  for (final toGrid in [false, true]) {
+    testWidgets('換成${toGrid ? '網格' : '列表'}：看得到的新書卡在靜止那段分幾幀先畫好，'
+        '不全擠在開始淡入那一幀', (tester) async {
+      tester.view
+        ..physicalSize = const Size(392, 872)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      reshelve(manyBooks());
+      provider.setGridView(!toGrid);
+      await pumpShelf(tester);
+
+      final list = toGrid ? find.byType(GridView) : find.byType(ListView);
+      // 新的那一份裡，畫過的書卡（各自一個繪製層）。
+      int painted() => [
+        for (final item
+            in find
+                .descendant(
+                  of: list,
+                  matching: find.byType(BookshelfMotionItem),
+                )
+                .evaluate())
+          if (tester
+                  .renderObject(
+                    find
+                        .descendant(
+                          of: find.byWidget(item.widget),
+                          matching: find.byType(RepaintBoundary),
+                        )
+                        .first,
+                  )
+                  .debugLayer
+                  ?.attached ??
+              false)
+            item,
+      ].length;
+      double opacity() => tester
+          .widget<FadeTransition>(
+            find
+                .ancestor(of: list, matching: find.byType(FadeTransition))
+                .first,
+          )
+          .opacity
+          .value;
+
+      final semantics = tester.ensureSemantics();
+      final spoken = find.semantics.byLabel(RegExp('書0'));
+      expect(spoken, findsAtLeast(1));
+      provider.setGridView(toGrid);
+      await tester.pump();
+      const frame = Duration(microseconds: 16667);
+      final counts = [painted()];
+      for (var at = frame; at < AppMotion.stillGap; at += frame) {
+        await tester.pump(frame);
+        expect(opacity(), 1 / 255, reason: '還在靜止，不能看得出來');
+        expect(spoken, findsNothing, reason: '看不到的讀屏也念不到');
+        counts.add(painted());
+      }
+      for (final (i, count) in counts.indexed.skip(1)) {
+        expect(
+          count - counts[i - 1],
+          lessThanOrEqualTo(5),
+          reason: '第 $i 幀：$counts',
+        );
+      }
+      await tester.pumpAndSettle();
+      expect(counts.last, painted(), reason: '開始淡入時都畫過了：$counts');
+      expect(counts.last, greaterThan(4));
+      expect(spoken, findsAtLeast(1));
+      semantics.dispose();
+    });
+  }
+
   for (final grid in [true, false]) {
     /// 做 [action]，新的排法一出現後，[moving] 隔幾幀才開始移到新位置。
     Future<int> framesUntilMoving(
