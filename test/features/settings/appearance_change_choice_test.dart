@@ -2,11 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/features/settings/appearance_settings_page.dart';
 import 'package:night_reader/features/settings/settings_provider.dart';
 import 'package:night_reader/features/settings/theme_settings_provider.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/theme/theme_cover.dart';
 import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_row.dart';
 import 'package:provider/provider.dart';
@@ -21,13 +23,18 @@ void main() {
   Future<void> open(WidgetTester tester, ThemeMode mode) async {
     setUpPhone(tester);
     await tester.runAsync(() async {
-      await setUpApp(prefs: {'theme_mode': mode.name});
+      // 「樸素」的深色本來就是純黑，換了開關配色也不變。
+      await setUpApp(
+        prefs: {
+          PreferKey.themeMode: mode.name,
+          PreferKey.darkStyle: AppStyle.paper.name,
+        },
+      );
       await seedLibrary(withContent: false);
     });
     await pumpApp(tester);
     final home = tester.element(find.byType(BookshelfPage));
-    home.read<SettingsProvider>().setThemeMode(mode);
-    await settle(tester);
+    expect(home.read<SettingsProvider>().themeMode, mode);
     unawaited(
       Navigator.of(home).push(
         MaterialPageRoute<void>(builder: (_) => const AppearanceSettingsPage()),
@@ -38,6 +45,15 @@ void main() {
 
   T read<T>(WidgetTester tester) =>
       tester.element(find.byType(AppearanceSettingsPage)).read<T>();
+
+  /// 蓋圖正蓋著，卡片在分格換配色。
+  void expectChanging(WidgetTester tester) => expect(
+    tester
+        .widgetList<ThemeCoverScope>(find.byType(ThemeCoverScope))
+        .any((scope) => scope.released != null),
+    isTrue,
+    reason: '真的換了配色',
+  );
 
   /// 選取塊現在停在第幾段（可為小數）。
   double thumbAt(WidgetTester tester, Finder control) {
@@ -121,6 +137,7 @@ void main() {
       await tester.tap(row);
       for (var i = 0; i < frames; i++) {
         await tester.pump(const Duration(milliseconds: 16));
+        if (i == 0) expectChanging(tester);
       }
       expect(theme.pureBlack, !before);
       expect(tester.widget<GroupedSwitchRow>(row).value, !before);
@@ -138,6 +155,7 @@ void main() {
     final row = find.widgetWithText(GroupedSwitchRow, '深色用純黑');
     tester.widget<GroupedSwitchRow>(row).onChanged!(!before);
     await tester.pump(const Duration(milliseconds: 8));
+    expectChanging(tester);
     expect(tester.widget<GroupedSwitchRow>(row).value, !before);
     await settle(tester, const Duration(seconds: 2));
     await tearDownApp(tester);
