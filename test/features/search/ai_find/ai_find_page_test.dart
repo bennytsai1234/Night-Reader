@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/widgets/lists/expandable_rows.dart';
 import 'package:night_reader/shared/widgets/lists/later_row.dart';
@@ -155,6 +156,12 @@ String _mixedReason(int i) => switch (i % 3) {
 
 String _englishReason(int times) =>
     'It fits what you asked for and reads well. ' * times;
+
+/// 整段中文，剛好 [length] 個字。
+String _chineseReason(int length) {
+  const text = '主角從漁村出發，一路往南尋找失散的家人，節奏舒緩但每一章都有新的線索。';
+  return (text * (length ~/ text.length + 1)).substring(0, length);
+}
 
 /// 最後兩個各由好幾個碼組成，看起來都是一個字。
 String _emojiReason(int times) => '😀🎉📚👍🏽👨‍👩‍👧' * times * 3;
@@ -1070,9 +1077,10 @@ void main() {
     String Function(int i) reason = _mixedReason,
     Completer<AiReply>? again,
     Future<void>? saved,
+    double height = 900,
   }) async {
     tester.view
-      ..physicalSize = const Size(393, 900)
+      ..physicalSize = Size(393, height)
       ..devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final names = [
@@ -1211,6 +1219,26 @@ void main() {
       }
     });
   }
+
+  testWidgets('後面的書一本本補上時，前面畫好的不跟著重畫', (tester) async {
+    await finishFind(tester, 5);
+    while (foundBooks.evaluate().isEmpty) {
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    final first = tester.renderObject(foundBooks.first);
+    var painted = 0;
+    debugOnProfilePaint = (object) {
+      if (identical(object, first)) painted++;
+    };
+    addTearDown(() => debugOnProfilePaint = null);
+    while (foundBooks.evaluate().length < 5) {
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    debugOnProfilePaint = null;
+    expect(painted, 0);
+    await tester.pumpAndSettle();
+    await logs.leave(tester);
+  });
 
   testWidgets('找完那一格照原樣畫、不重建，下一格才換成結果', (tester) async {
     final run = await finishFind(tester, 5);
@@ -1831,7 +1859,37 @@ void main() {
     });
   });
 
-  // 字型載入後同一個檔案之後的測試都會用到，放在最後。
+  // 測試預設字型的漢字剛好一個字寬；換上的測試字型沒收這些字，畫成半個字寬，
+  // 就像介面字型選了窄的。字型載入後同一個檔案之後的測試都會用到，放在最後。
+  for (final narrow in [false, true]) {
+    testWidgets('理由整段中文時，淡入後看得到的書都已建好${narrow ? '（字窄）' : ''}', (tester) async {
+      if (narrow) await loadMixedWidthFont();
+      for (final length in [40, 110, 200]) {
+        for (final interval in [33, 50, 120]) {
+          await finishFind(
+            tester,
+            10,
+            reason: (i) => _chineseReason(length + i % 4 * 7),
+            height: 852,
+          );
+          final seen = <double>[];
+          for (var i = 0; i < 40; i++) {
+            await tester.pump(Duration(milliseconds: interval));
+            seen.add(arrivedOpacity(tester) == 0 ? 0 : _blank(tester, 852));
+          }
+          expect(foundBooks.evaluate().length, 10);
+          expect(
+            seen,
+            everyElement(0),
+            reason: '$length 個字、每格隔 $interval 毫秒，看得到但沒內容的高度',
+          );
+          await tester.pumpAndSettle();
+          await logs.leave(tester);
+        }
+      }
+    });
+  }
+
   for (final (name, reason) in [
     ('英文', _englishReason),
     ('表情符號', _emojiReason),

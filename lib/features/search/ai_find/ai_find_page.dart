@@ -993,21 +993,30 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
   }
 }
 
-/// 一段字大約多高：照字數估，不排字。估高了，建好後變矮，下面還沒建的列會往上
-/// 露出來，所以寧可估矮：英文字母、數字與空格（[_narrowEm]）比漢字窄得多。
+/// 一段字大約多高：量一個漢字實際多寬、一行多高（量過的記著），其餘照字數估，
+/// 不排整段。估高了，建好後變矮，下面還沒建的列會往上露出來，所以寧可估矮：
+/// 介面字型的漢字可能不到一個字寬，英文字母、數字與空格（[_narrowEm]）又窄得多。
 double _roughTextHeight(
   BuildContext context,
   String text,
   TextStyle style, {
   required double width,
 }) {
-  final size = MediaQuery.textScalerOf(context).scale(style.fontSize!);
-  var ems = 0.0;
+  final Size(width: wide, height: line) = GroupedItemShape.textSize(
+    context,
+    '漢',
+    // 這裡還在頁面外面：畫出來時套的字型在這個字樣裡。
+    style: Theme.of(context).textTheme.bodyMedium!.merge(style),
+    maxWidth: double.infinity,
+  );
+  final narrow =
+      MediaQuery.textScalerOf(context).scale(style.fontSize!) * _narrowEm;
+  var length = 0.0;
   // 照看到的一個字算：一個表情符號由好幾個碼組成，逐碼算會多好幾個字寬。
   for (final char in text.characters) {
-    ems += char.codeUnitAt(0) < 0x2E80 ? _narrowEm : 1;
+    length += char.codeUnitAt(0) < 0x2E80 ? narrow : wide;
   }
-  return (ems * size / width).ceil() * size * style.height!;
+  return (length / width).ceil() * line;
 }
 
 /// 漢字以外的字最少當幾個字寬。
