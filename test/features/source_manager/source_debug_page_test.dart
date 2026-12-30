@@ -36,6 +36,17 @@ void main() {
     return provider;
   }
 
+  ScrollPosition position(WidgetTester tester) => tester
+      .state<ScrollableState>(
+        find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      )
+      .position;
+
   testWidgets('換頁播完才開始除錯，播放中寫著準備除錯', (tester) async {
     final provider = await open(tester);
     await tester.pump(const Duration(milliseconds: 100));
@@ -80,16 +91,60 @@ void main() {
     expect(find.textContaining('第 29 行').hitTestable(), findsOneWidget);
   });
 
-  ScrollPosition position(WidgetTester tester) => tester
-      .state<ScrollableState>(
-        find
-            .descendant(
-              of: find.byType(ListView),
-              matching: find.byType(Scrollable),
-            )
-            .first,
-      )
-      .position;
+  testWidgets('一口氣補很多行時先畫一般的字，補完換成可以選取的，畫面一點都沒動', (tester) async {
+    final provider = await open(tester);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    provider.write(
+      300,
+      note: '：取得內容 <div class="list"><a href="/book/1">夜雨聽書</a></div>，再往下找章節清單',
+    );
+    provider.finish();
+    final selectable = find.byType(SelectableText);
+    Finder last() => find.textContaining('第 299 行', findRichText: true);
+    // 第一行一進來就畫，還沒開始趕。
+    await tester.pump(const Duration(milliseconds: 8));
+    var frames = 0;
+    while (last().evaluate().isEmpty && frames++ < 90) {
+      await tester.pump(const Duration(milliseconds: 8));
+      if (frames > 3) expect(selectable, findsNothing);
+    }
+    expect(frames, lessThanOrEqualTo(62), reason: '補完的時間沒有變長');
+    await tester.pump(const Duration(milliseconds: 8));
+    // 還沒開始換，或才換了兩行。
+    expect(selectable.evaluate().length, lessThanOrEqualTo(4));
+    Map<String, Rect> lines() => {
+      for (final element in find.byType(RichText).evaluate())
+        if ((element.widget as RichText).text.toPlainText() case final text
+            when text.contains('行：'))
+          text: tester.getRect(find.byWidget(element.widget)),
+    };
+    final list = find.byType(ListView);
+    final box = find
+        .ancestor(of: list, matching: find.byType(RepaintBoundary))
+        .first;
+    final image = await tester.runAsync(
+      () => captureImage(tester.element(box)),
+    );
+    final offset = position(tester).pixels;
+    final before = lines();
+    expect(before, isNotEmpty);
+    await tester.pumpAndSettle();
+
+    expect(lines(), isEmpty, reason: '全部換成可以選取的');
+    expect(selectable, findsWidgets);
+    expect(position(tester).pixels, offset);
+    for (final MapEntry(:key, :value) in before.entries) {
+      final line = find.byWidgetPredicate(
+        (widget) =>
+            widget is SelectableText && widget.textSpan!.toPlainText() == key,
+      );
+      expect(tester.getRect(line).topLeft, value.topLeft);
+      expect(tester.getRect(line).height, value.height);
+    }
+    await expectLater(box, matchesReferenceImage(image!));
+    image.dispose();
+  });
 
   testWidgets('一次進來 300 行：每一格都停在最底，最後停在最後一行', (tester) async {
     final provider = await open(tester);
@@ -326,9 +381,9 @@ class _FakeDebug extends SourceDebugProvider {
   @override
   Future<void> startDebug() async => starts++;
 
-  void write(int count) {
+  void write(int count, {String note = ''}) {
     for (var i = 0; i < count; i++) {
-      _logs.add(DebugLog(1, '第 ${_logs.length} 行', DateTime(2026)));
+      _logs.add(DebugLog(1, '第 ${_logs.length} 行$note', DateTime(2026)));
       notifyListeners();
     }
   }

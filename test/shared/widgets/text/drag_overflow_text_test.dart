@@ -10,6 +10,24 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
+/// 數這段字排了幾次（每量一次排一次）。
+// ignore: must_be_immutable
+class _CountingSpan extends TextSpan {
+  _CountingSpan({super.text});
+
+  int shaped = 0;
+
+  @override
+  void build(
+    ui.ParagraphBuilder builder, {
+    TextScaler textScaler = TextScaler.noScaling,
+    List<PlaceholderDimensions>? dimensions,
+  }) {
+    shaped++;
+    super.build(builder, textScaler: textScaler, dimensions: dimensions);
+  }
+}
+
 void main() {
   /// 放不下、可以左右拖的那一層。
   final dragView = find.descendant(
@@ -39,6 +57,53 @@ void main() {
       ),
     );
   }
+
+  testWidgets('欄寬一格一格在變：排得下一行就不重新量，放不下才改成可拖', (tester) async {
+    final width = ValueNotifier<double>(300);
+    final scale = ValueNotifier<double>(1);
+    addTearDown(width.dispose);
+    addTearDown(scale.dispose);
+    final span = _CountingSpan(text: '甲 → 乙');
+    final text = DragOverflowText(
+      child: Text.rich(span, maxLines: 2, style: const TextStyle(fontSize: 20)),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.topLeft,
+            child: ListenableBuilder(
+              listenable: Listenable.merge([width, scale]),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(textScaler: TextScaler.linear(scale.value)),
+                child: SizedBox(width: width.value, child: child),
+              ),
+              child: text,
+            ),
+          ),
+        ),
+      ),
+    );
+    span.shaped = 0;
+    for (var w = 299.0; w > 150; w -= 7) {
+      width.value = w;
+      await tester.pump();
+    }
+    expect(span.shaped, 0);
+    final height = tester.getSize(find.byType(RichText)).height;
+    width.value = 20;
+    await tester.pump();
+    expect(dragView, findsOneWidget);
+    width.value = 200;
+    await tester.pump();
+    expect(dragView, findsNothing);
+    expect(tester.getSize(find.byType(RichText)).height, height);
+    // 字變大就重新量，原本放得下的欄寬不一定還放得下。
+    scale.value = 10;
+    await tester.pump();
+    expect(dragView, findsOneWidget);
+  });
 
   /// 在 `PageView` 的一頁放一條放不下的長文字；回傳分頁、那一行與捲動位置。
   Future<(PageController, Finder, ScrollPosition)> pumpPagedLine(
