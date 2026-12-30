@@ -14,6 +14,7 @@ import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_book_tiles.dart';
 import 'package:night_reader/shared/shelf_look.dart';
+import 'package:night_reader/shared/widgets/painted_ahead.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/cover_colors.dart';
@@ -189,8 +190,12 @@ void main() {
       final colors = await coverColors(tester, within: old);
       expect(colors, before, reason: '淡出的第 $leaving 格');
       leaving++;
-      final shown = await coverColors(tester, within: fresh);
-      if (shown.isNotEmpty) arriving.add(shown);
+      // 看不出來的那幾格先分批畫（[PaintedAhead]），露出來才算。
+      final fade = tester.widget<FadeTransition>(
+        find.ancestor(of: fresh, matching: find.byType(FadeTransition)).first,
+      );
+      if (fade.opacity.value <= PaintedAhead.unseen) continue;
+      arriving.add(await coverColors(tester, within: fresh));
     }
     expect(leaving, greaterThan(5));
     expect(arriving, isNotEmpty);

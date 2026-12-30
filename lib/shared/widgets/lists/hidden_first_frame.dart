@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
 
-/// 剛打開的頁面、底部面板第一格還看不到：頁面在 offstage 給 Hero 量位置，
-/// 面板整個在畫面下緣之外。這一格只建一部分內容（[firstFrameHidden]），看得到
-/// 的下一格補齊；全部擠在第一格，點下去會慢一拍才動。
+/// 剛打開的頁面、底部面板第一格還看不到（[isBeforeFirstShown]）。這一格只建一
+/// 部分內容（[firstFrameHidden]），看得到的下一格補齊；全部擠在第一格，點下去會
+/// 慢一拍才動。
 ///
 /// 頁面其實有兩格看不到：下一格換頁動畫還停在起點（整頁在畫面外或全透明，
 /// `_Trip`）。補齊的東西多時，一部分再等一格（[untilShown]），看得到的那一格
@@ -15,7 +15,7 @@ import 'package:night_reader/shared/navigation/app_page_transition.dart';
 mixin HiddenFirstFrame<T extends StatefulWidget> on State<T> {
   bool? _hidden;
 
-  /// 等到看得到的那一格才補齊；平常下一格就補。
+  /// 等到看得到的那一格才補齊（只給頁面用）；平常下一格就補。
   bool get untilShown => false;
 
   /// 這一格讀者還看不到，內容可以先建一部分。
@@ -25,13 +25,9 @@ mixin HiddenFirstFrame<T extends StatefulWidget> on State<T> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_hidden != null) return;
-    final sheet = context.findAncestorWidgetOfExactType<BottomSheet>();
-    _hidden = sheet == null
-        ? pageRouteOf(context)?.offstage ?? false
-        : sheet.animationController?.value == 0;
+    _hidden = isBeforeFirstShown(context);
     if (!firstFrameHidden) return;
-    final again =
-        untilShown && sheet == null && !MediaQuery.disableAnimationsOf(context);
+    final again = untilShown && !MediaQuery.disableAnimationsOf(context);
     _wait(again ? 2 : 1);
   }
 

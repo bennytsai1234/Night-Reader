@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
+import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -134,7 +135,6 @@ class AppBottomSheet extends StatelessWidget {
                               children: children,
                             )
                           : PacedRows(
-                              unseen: isOpening,
                               builder: (context, pace) => SingleChildScrollView(
                                 padding: _contentPadding,
                                 child: LayoutBuilder(
@@ -160,14 +160,6 @@ class AppBottomSheet extends StatelessWidget {
       ),
     );
   }
-
-  /// 面板正要滑入的第一格：整個還在畫面下緣之外。
-  static bool isOpening(BuildContext context) =>
-      context
-          .findAncestorWidgetOfExactType<BottomSheet>()
-          ?.animationController
-          ?.value ==
-      0;
 
   /// 靜態便捷方法：顯示標準底欄
   static Future<T?> show<T>({
@@ -447,7 +439,7 @@ class SheetHeader extends StatelessWidget {
   }
 }
 
-/// 記住掛上時面板是不是正要滑入（[AppBottomSheet.isOpening]）。
+/// 記住掛上時面板是不是正要滑入（[isBeforeFirstShown]）。
 class _WhenOpened extends StatefulWidget {
   const _WhenOpened({required this.builder});
 
@@ -458,7 +450,7 @@ class _WhenOpened extends StatefulWidget {
 }
 
 class _WhenOpenedState extends State<_WhenOpened> {
-  late final bool _opening = AppBottomSheet.isOpening(context);
+  late final bool _opening = isBeforeFirstShown(context);
 
   @override
   Widget build(BuildContext context) => widget.builder(context, _opening);

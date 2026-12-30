@@ -68,7 +68,6 @@ Future<List<ReplaceRule>?> showReplaceRuleImportSheet(
           ),
           // 規則檔可能有幾百條，只建畫面附近的列。
           scrollableContent: PacedRows(
-            unseen: AppBottomSheet.isOpening,
             builder: (context, pace) => LayoutBuilder(
               builder: (context, constraints) => ListView.builder(
                 shrinkWrap: true,

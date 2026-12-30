@@ -251,7 +251,6 @@ void main() {
                 ],
           scrollable: lazy
               ? PacedRows(
-                  unseen: AppBottomSheet.isOpening,
                   builder: (context, pace) => ListView.builder(
                     shrinkWrap: true,
                     itemCount: 60,

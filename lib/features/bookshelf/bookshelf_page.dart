@@ -14,6 +14,7 @@ import 'package:path/path.dart' as p;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/theme/app_haptics.dart';
+import 'package:night_reader/shared/widgets/painted_ahead.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:provider/provider.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
@@ -901,10 +902,11 @@ class _BookshelfPageState extends State<BookshelfPage>
       child: AnimatedSwitcher(
         // 新清單先在畫面上建好、靜止一段，再照原本的時長交叉淡化：建整份
         // 清單的重工作落在畫面不動的那幾幀，動畫中不再重建（ADR 0037
-        // 策略一）。前面那段靜止時新清單的透明度還是 0，兩邊都等這段過了
-        // 才淡（`AppMotion.viewSwitchFade`）。
+        // 策略一）。前面那段靜止時新清單還看不出來，建好幾張書卡就先畫幾張
+        // （[PaintedAhead]），字形不全擠在開始看得到的那一格做；兩邊都等這段
+        // 過了才淡（`AppMotion.viewSwitchFade`）。
         duration: animate ? AppMotion.viewSwitchFade : Duration.zero,
-        switchInCurve: AppMotion.viewSwitchInCurve,
+        switchInCurve: PaintedAhead(AppMotion.viewSwitchInCurve),
         switchOutCurve: AppMotion.viewSwitchOutCurve,
         // 淡出中的舊版面不該再接點擊或被讀屏念到。每一份都包同一層、用
         // 自己的 key：換成淡出中的那一份時只改開關，整份清單不因為換了
@@ -932,8 +934,10 @@ class _BookshelfPageState extends State<BookshelfPage>
           );
         },
         // 版面是內容，只交叉淡化、不縮放（ADR 0022）。
-        transitionBuilder: (child, animation) =>
-            FadeTransition(opacity: animation, child: child),
+        transitionBuilder: (child, animation) => FadeTransition(
+          opacity: animation,
+          child: InertUntilSeen(child: child),
+        ),
         child: KeyedSubtree(
           key: ValueKey((grid, sort)),
           // 清單本身另外排一塊：一幀建一塊時（[CoverReveal.paced]），外層與
