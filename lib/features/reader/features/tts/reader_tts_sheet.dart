@@ -7,6 +7,7 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/features/reader/features/reader_color_dot.dart';
 import 'package:night_reader/features/reader/features/tts/tts_settings_notice.dart';
+import 'package:night_reader/features/reader/screen/listen_select.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/playback/tts_service.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_sheet.dart';
@@ -47,78 +48,124 @@ class ReaderTtsPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: Listenable.merge(<Listenable>[tts, settings]),
-      builder: (context, _) {
-        return ReaderSheetScaffold(
-          title: '朗讀',
+    return ReaderSheetScaffold(
+      title: '朗讀',
+      children: [
+        // 分組卡片，和閱讀器其他面板一致（DESIGN 不再使用 ListTile）。
+        GroupedSection(
           children: [
-            // 分組卡片，和閱讀器其他面板一致（DESIGN 不再使用 ListTile）。
-            GroupedSection(
-              children: [
-                GroupedRow(
-                  leading: GroupedIconTile(
-                    tts.phase == ReaderTtsPhase.reading
-                        ? Icons.pause_rounded
-                        : Icons.play_arrow_rounded,
-                    tint: AppTint.azurite,
-                  ),
-                  title: switch (tts.phase) {
-                    ReaderTtsPhase.idle => '開始朗讀',
-                    ReaderTtsPhase.reading => '暫停朗讀',
-                    ReaderTtsPhase.paused => '繼續朗讀',
-                  },
-                  showChevron: false,
-                  onTap: () => unawaited(tts.toggle()),
+            _LiveRow(
+              listenable: tts,
+              select: () => tts.phase,
+              hasLeading: true,
+              row: (phase) => GroupedRow(
+                leading: GroupedIconTile(
+                  phase == ReaderTtsPhase.reading
+                      ? Icons.pause_rounded
+                      : Icons.play_arrow_rounded,
+                  tint: AppTint.azurite,
                 ),
-                GroupedRow(
-                  leading: const GroupedIconTile(
-                    Icons.stop_rounded,
-                    tint: AppTint.rust,
-                  ),
-                  title: '結束朗讀',
-                  showChevron: false,
-                  enabled: tts.phase != ReaderTtsPhase.idle,
-                  onTap: () => unawaited(tts.stop()),
-                ),
-              ],
+                title: switch (phase) {
+                  ReaderTtsPhase.idle => '開始朗讀',
+                  ReaderTtsPhase.reading => '暫停朗讀',
+                  ReaderTtsPhase.paused => '繼續朗讀',
+                },
+                showChevron: false,
+                onTap: () => unawaited(tts.toggle()),
+              ),
             ),
-            SleepTimerSection.card(tts.sleepTimer),
-            GroupedSection(
-              children: [
-                GroupedContent(
-                  padding: GroupedContent.stepperPadding,
-                  child: NumberStepperRow(
-                    label: '語速',
-                    valueWidthSample: SleepTimerSection.valueWidthSample,
-                    value: tts.rate,
-                    min: TTSService.minRate,
-                    max: TTSService.maxRate,
-                    step: TTSService.rateStep,
-                    fractionDigits: 1,
-                    unit: '倍',
-                    onChanged: (value) =>
-                        reportTtsSaveFailure(context, tts.setRate(value)),
-                  ),
+            _LiveRow(
+              listenable: tts,
+              select: () => tts.phase != ReaderTtsPhase.idle,
+              hasLeading: true,
+              row: (enabled) => GroupedRow(
+                leading: const GroupedIconTile(
+                  Icons.stop_rounded,
+                  tint: AppTint.rust,
                 ),
-                // 音調是挑聲音時才調的，和引擎、音色一起放在「我的 → 朗讀與
-                // 語音」；朗讀中的面板只留語速（ADR 0030）。
-              ],
-            ),
-            GroupedSection(
-              children: [
-                GroupedContent(
-                  // 最後一列「深淺」比字高很多，自己就留了底下的空白。
-                  padding: const EdgeInsets.only(top: AppSpacing.md),
-                  child: _HighlightSection(settings: settings),
-                ),
-              ],
+                title: '結束朗讀',
+                showChevron: false,
+                enabled: enabled,
+                onTap: () => unawaited(tts.stop()),
+              ),
             ),
           ],
-        );
-      },
+        ),
+        SleepTimerSection.card(tts.sleepTimer),
+        GroupedSection(
+          children: [
+            _LiveRow(
+              listenable: tts,
+              select: () => tts.rate,
+              row: (rate) => GroupedContent(
+                padding: GroupedContent.stepperPadding,
+                child: NumberStepperRow(
+                  label: '語速',
+                  valueWidthSample: SleepTimerSection.valueWidthSample,
+                  value: rate,
+                  min: TTSService.minRate,
+                  max: TTSService.maxRate,
+                  step: TTSService.rateStep,
+                  fractionDigits: 1,
+                  unit: '倍',
+                  onChanged: (value) =>
+                      reportTtsSaveFailure(context, tts.setRate(value)),
+                ),
+              ),
+            ),
+            // 音調是挑聲音時才調的，和引擎、音色一起放在「我的 → 朗讀與
+            // 語音」；朗讀中的面板只留語速（ADR 0030）。
+          ],
+        ),
+        GroupedSection(
+          children: [
+            _LiveRow(
+              listenable: settings,
+              select: () =>
+                  (settings.highlightColor, settings.highlightStrength),
+              row: (_) => GroupedContent(
+                // 最後一列「深淺」比字高很多，自己就留了底下的空白。
+                padding: const EdgeInsets.only(top: AppSpacing.md),
+                child: _HighlightSection(settings: settings),
+              ),
+            ),
+          ],
+        ),
+      ],
     );
   }
+}
+
+/// 自己聽控制器的一列：選到的值變了才重建這一列。朗讀每念一句都會通知，
+/// 整個面板跟著重建的話，按下去和換句那一格都要重排所有的列。
+class _LiveRow<T> extends StatelessWidget
+    implements GroupedRowLike, GroupedSkeletonItem {
+  const _LiveRow({
+    required this.listenable,
+    required this.select,
+    required this.row,
+    this.hasLeading = false,
+  });
+
+  final Listenable listenable;
+  final T Function() select;
+  final Widget Function(T value) row;
+
+  @override
+  final bool hasLeading;
+
+  @override
+  GroupedItemShape skeletonShape(
+    BuildContext context, {
+    required double width,
+  }) => GroupedItemShape.of(row(select()), context: context, width: width);
+
+  @override
+  Widget build(BuildContext context) => ListenSelect<T>(
+    listenable: listenable,
+    select: select,
+    builder: (_, value, _) => row(value),
+  );
 }
 
 /// 高亮預覽、色票與深淺。拖動深淺時只更新面板內的暫存值與預覽，放開才

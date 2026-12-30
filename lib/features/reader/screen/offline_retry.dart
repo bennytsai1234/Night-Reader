@@ -57,8 +57,6 @@ class _OfflineRetryState extends State<OfflineRetry> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // 上面的頁面或面板收起時也會重來一次（[_ready] 問的路由）。
-    _routeCurrent = ModalRoute.of(context)?.isCurrent ?? true;
     _screen = Offset.zero & MediaQuery.sizeOf(context);
     final position = Scrollable.maybeOf(context)?.position;
     if (!identical(position, _position)) {
@@ -158,9 +156,40 @@ class _OfflineRetryState extends State<OfflineRetry> {
     ).overlaps(_screen);
   }
 
+  void _onRouteCurrent(bool current) {
+    _routeCurrent = current;
+    _checkAfterFrame();
+  }
+
   @override
-  Widget build(BuildContext context) => widget.builder(
-    context,
-    widget.failures?.isOffline(widget.place) ?? false,
+  Widget build(BuildContext context) => _RouteWatch(
+    onChanged: _onRouteCurrent,
+    child: widget.builder(
+      context,
+      widget.failures?.isOffline(widget.place) ?? false,
+    ),
   );
+}
+
+/// 上面蓋上或收起別的頁面、面板時通知 [onChanged]。只有這一層跟著重建，
+/// [child] 不動：開關面板的動畫不必連底下整頁一起重排。
+class _RouteWatch extends StatefulWidget {
+  const _RouteWatch({required this.onChanged, required this.child});
+
+  final ValueChanged<bool> onChanged;
+  final Widget child;
+
+  @override
+  State<_RouteWatch> createState() => _RouteWatchState();
+}
+
+class _RouteWatchState extends State<_RouteWatch> {
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    widget.onChanged(ModalRoute.of(context)?.isCurrent ?? true);
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

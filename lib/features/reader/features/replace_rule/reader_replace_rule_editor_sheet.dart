@@ -330,66 +330,64 @@ class _ReaderReplaceRuleEditorSheetState
               : _save,
         ),
       ),
+      // 欄位多：滑入時先畫骨架，滑到位才逐列建（ADR 0029）。
+      skeletonEntrance: true,
       children: [
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        ...replaceEditFormSections(
+          context,
+          nameCtrl: _nameCtrl,
+          groupCtrl: _groupCtrl,
+          timeoutCtrl: _timeoutCtrl,
+          patternCtrl: _patternCtrl,
+          replacementCtrl: _replacementCtrl,
+        ),
+        GroupedSection(
           children: [
-            ReplaceEditForm(
-              nameCtrl: _nameCtrl,
-              groupCtrl: _groupCtrl,
-              timeoutCtrl: _timeoutCtrl,
-              patternCtrl: _patternCtrl,
-              replacementCtrl: _replacementCtrl,
+            GroupedTextFieldRow(
+              controller: _scopeCtrl,
+              label: '作用範圍',
+              hintText: '書名/書源URL',
             ),
-            GroupedSection(
-              children: [
-                GroupedTextFieldRow(
-                  controller: _scopeCtrl,
-                  label: '作用範圍',
-                  hintText: '書名/書源URL',
-                ),
-                GroupedTextFieldRow(
-                  controller: _excludeScopeCtrl,
-                  label: '排除範圍',
-                  hintText: '書名/書源URL',
-                ),
-              ],
+            GroupedTextFieldRow(
+              controller: _excludeScopeCtrl,
+              label: '排除範圍',
+              hintText: '書名/書源URL',
             ),
-            ReplaceEditOptions(
-              isEnabled: _isEnabled,
-              isRegex: _isRegex,
-              scopeTitle: _scopeTitle,
-              scopeContent: _scopeContent,
-              onEnabledChanged: (value) => setState(() => _isEnabled = value),
-              onRegexChanged: (value) {
-                setState(() => _isRegex = value);
-                _runTest();
-              },
-              onTitleChanged: (value) => setState(() => _scopeTitle = value),
-              onContentChanged: (value) =>
-                  setState(() => _scopeContent = value),
+          ],
+        ),
+        replaceEditOptionsSection(
+          isEnabled: _isEnabled,
+          isRegex: _isRegex,
+          scopeTitle: _scopeTitle,
+          scopeContent: _scopeContent,
+          onEnabledChanged: (value) => setState(() => _isEnabled = value),
+          onRegexChanged: (value) {
+            setState(() => _isRegex = value);
+            _runTest();
+          },
+          onTitleChanged: (value) => setState(() => _scopeTitle = value),
+          onContentChanged: (value) => setState(() => _scopeContent = value),
+        ),
+        ...replaceEditTestSections(
+          context,
+          testInputCtrl: _testInputCtrl,
+          testResult: _testResult,
+        ),
+        // 頁首右邊只放「儲存」，複製、貼上放最下面（同書源編輯頁的
+        // 「除錯書源」）。
+        GroupedSection(
+          children: [
+            GroupedRow(
+              title: '複製規則',
+              accent: true,
+              showChevron: false,
+              onTap: _copyRule,
             ),
-            ReplaceEditTestPanel(
-              testInputCtrl: _testInputCtrl,
-              testResult: _testResult,
-            ),
-            // 頁首右邊只放「儲存」，複製、貼上放最下面（同書源編輯頁的
-            // 「除錯書源」）。
-            GroupedSection(
-              children: [
-                GroupedRow(
-                  title: '複製規則',
-                  accent: true,
-                  showChevron: false,
-                  onTap: _copyRule,
-                ),
-                GroupedRow(
-                  title: '貼上規則',
-                  accent: true,
-                  showChevron: false,
-                  onTap: _pasteRule,
-                ),
-              ],
+            GroupedRow(
+              title: '貼上規則',
+              accent: true,
+              showChevron: false,
+              onTap: _pasteRule,
             ),
           ],
         ),

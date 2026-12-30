@@ -10,6 +10,7 @@ import 'package:night_reader/core/sync/sync_records.dart';
 import 'package:night_reader/features/reader/features/replace_rule/reader_replace_rule_page.dart';
 import 'package:night_reader/features/reader/features/replace_rule/reader_replace_rule_editor_sheet.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_row.dart';
+import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_text.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
@@ -92,12 +93,15 @@ void main() {
     ) {
       await tester.pump(const Duration(milliseconds: 20));
     }
-    // 面板一打開就在另一個 isolate 試跑，跑完前結果區是呼吸中的骨架。
-    for (
-      var i = 0;
-      i < 200 && find.byType(SkeletonText).evaluate().isNotEmpty;
-      i++
-    ) {
+    // 面板滑到位、內容建完前是整張的骨架；一打開就在另一個 isolate 試跑，
+    // 跑完前結果區也是呼吸中的骨架。
+    final pending = find.descendant(
+      of: find.byType(ReaderReplaceRuleEditorSheet),
+      matching: find.byWidgetPredicate(
+        (widget) => widget is SkeletonShapes || widget is SkeletonText,
+      ),
+    );
+    for (var i = 0; i < 200 && pending.evaluate().isNotEmpty; i++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 20)),
       );
