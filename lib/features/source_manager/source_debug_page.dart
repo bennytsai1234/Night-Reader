@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/scheduler.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
@@ -182,6 +183,14 @@ class _DebugConsoleState extends State<_DebugConsole> {
   bool _finished = false;
   bool _waiting = false;
 
+  /// 新的一行進來時跟到最底。只有讀者自己捲才會改：停在底部附近（不到約
+  /// 兩行）就跟，往上捲著看前面的日誌時不打斷。補行時不看位置：一口氣進來
+  /// 很多行，還沒跟上的那幾格離底部本來就遠。
+  bool _follow = true;
+
+  /// 讀者正在捲（手指拖著，或放手後還在滑）。
+  bool _reading = false;
+
   @override
   void initState() {
     super.initState();
@@ -203,6 +212,7 @@ class _DebugConsoleState extends State<_DebugConsole> {
     if (_lines.isNotEmpty &&
         (_logs.isEmpty || !identical(_lines.first.log, _logs.first))) {
       _lines.clear();
+      _follow = true;
     }
   }
 
@@ -230,8 +240,7 @@ class _DebugConsoleState extends State<_DebugConsole> {
     SchedulerBinding.instance.ensureVisualUpdate();
   }
 
-  /// 多放一行。只在使用者原本就停在底部附近（不到約兩行）時才跟到最底；
-  /// 往上捲著看前面的日誌時不打斷。
+  /// 多放一行，跟到最底。
   void _more() {
     if (!mounted) return;
     final behind = _logs.length - _lines.length;
@@ -239,23 +248,14 @@ class _DebugConsoleState extends State<_DebugConsole> {
       _waiting = false;
       return;
     }
-    final atBottom =
-        !_controller.hasClients || _controller.position.extentAfter < 48;
     final next = _logs
         .skip(_lines.length)
         .take((behind / _catchUpFrames).ceil());
     setState(() => _lines.addAll([for (final log in next) _LogLine(log)]));
     SchedulerBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      if (atBottom && _controller.hasClients) {
-        unawaited(
-          _controller.animateTo(
-            _controller.position.maxScrollExtent,
-            duration: AppMotion.scroll,
-            curve: AppMotion.scrollCurve,
-          ),
-        );
-      }
+      // 一格一行地補時直接停在最底；每格重開一次捲動動畫會越落越後面。
+      if (_follow && !_reading) _toEnd(animated: behind == 1);
       if (_lines.length < _logs.length) {
         _nextFrame();
       } else {
@@ -263,6 +263,58 @@ class _DebugConsoleState extends State<_DebugConsole> {
       }
     });
   }
+
+  void _toEnd({required bool animated}) {
+    if (!_controller.hasClients) return;
+    final position = _controller.position;
+    if (!animated) {
+      _controller.jumpTo(position.maxScrollExtent);
+      return;
+    }
+    unawaited(
+      _controller
+          .animateTo(
+            position.maxScrollExtent,
+            duration: AppMotion.scroll,
+            curve: AppMotion.scrollCurve,
+          )
+          .whenComplete(() {
+            // 沒看過的行高度是估的，捲到了才知道真正的底。
+            if (!mounted || !_follow || _reading || !_controller.hasClients) {
+              return;
+            }
+            final position = _controller.position;
+            if (!position.isScrollingNotifier.value &&
+                position.extentAfter > 0) {
+              _controller.jumpTo(position.maxScrollExtent);
+            }
+          }),
+    );
+  }
+
+  bool _onScroll(ScrollNotification notification) {
+    if (notification.depth != 0) return false;
+    switch (notification) {
+      case UserScrollNotification(:final direction):
+        _reading = direction != ScrollDirection.idle;
+        // 捲的時候又進來幾行：停下時還要跟就補到最底。
+        if (!_reading && _follow && _behindEnd) {
+          SchedulerBinding.instance.addPostFrameCallback((_) {
+            if (mounted && _follow && !_reading) _toEnd(animated: true);
+          });
+          SchedulerBinding.instance.ensureVisualUpdate();
+        }
+      case ScrollUpdateNotification(:final metrics) when _reading:
+        _follow = metrics.extentAfter < _nearEnd;
+      case _:
+    }
+    return false;
+  }
+
+  static const double _nearEnd = 48;
+
+  bool get _behindEnd =>
+      _controller.hasClients && _controller.position.extentAfter >= _nearEnd;
 
   @override
   Widget build(BuildContext context) {
@@ -280,11 +332,14 @@ class _DebugConsoleState extends State<_DebugConsole> {
                     ),
                   ),
                 )
-              : ListView.builder(
-                  controller: _controller,
-                  padding: const EdgeInsets.all(AppSpacing.md),
-                  itemCount: _lines.length,
-                  itemBuilder: (context, index) => _lines[index],
+              : NotificationListener<ScrollNotification>(
+                  onNotification: _onScroll,
+                  child: ListView.builder(
+                    controller: _controller,
+                    padding: const EdgeInsets.all(AppSpacing.md),
+                    itemCount: _lines.length,
+                    itemBuilder: (context, index) => _lines[index],
+                  ),
                 ),
         ),
       ),

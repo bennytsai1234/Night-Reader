@@ -79,6 +79,74 @@ void main() {
     expect(find.textContaining('第 29 行').hitTestable(), findsOneWidget);
   });
 
+  ScrollPosition position(WidgetTester tester) => tester
+      .state<ScrollableState>(
+        find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      )
+      .position;
+
+  testWidgets('一次進來 300 行：每一格都停在最底，最後停在最後一行', (tester) async {
+    final provider = await open(tester);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    provider.write(300);
+    for (var i = 0; i < 90; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+      if (find.byType(ListView).evaluate().isEmpty) continue;
+      // 剛補上的那幾行下一格才跟到。
+      expect(position(tester).extentAfter, lessThan(200), reason: '第 $i 格');
+    }
+    provider.finish();
+    await tester.pumpAndSettle();
+    expect(position(tester).extentAfter, 0);
+    expect(find.textContaining('第 299 行').hitTestable(), findsOneWidget);
+  });
+
+  /// 還在除錯時進度線一直在動，不能等停下。
+  Future<void> run(WidgetTester tester) async {
+    for (var i = 0; i < 120; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+  }
+
+  testWidgets('補行補到一半往上捲就停止跟隨，捲回底部又接著跟', (tester) async {
+    final provider = await open(tester);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    provider.write(300);
+    for (var i = 0; i < 30; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    final finger = await tester.startGesture(
+      tester.getCenter(find.byType(ListView)),
+    );
+    for (var i = 0; i < 10; i++) {
+      await finger.moveBy(const Offset(0, 30));
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    await finger.up();
+    await run(tester);
+    expect(position(tester).extentAfter, greaterThan(200));
+    final held = position(tester).pixels;
+    provider.write(5);
+    await run(tester);
+    expect(position(tester).pixels, held, reason: '看著前面的不打斷');
+
+    await tester.drag(find.byType(ListView), const Offset(0, -9000));
+    await run(tester);
+    provider.write(5);
+    await run(tester);
+    expect(position(tester).extentAfter, 0);
+    provider.finish();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('第 309 行').hitTestable(), findsOneWidget);
+  });
+
   testWidgets('往上捲著看時不拉回底部；重新除錯只留新的', (tester) async {
     final provider = await open(tester);
     await tester.pump(const Duration(seconds: 1));
