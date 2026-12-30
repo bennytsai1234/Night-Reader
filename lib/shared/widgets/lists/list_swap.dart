@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/lists/render_restarting_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/cover_reveal.dart';
 import 'package:night_reader/shared/widgets/skeleton/painted_when.dart';
 
@@ -10,15 +12,17 @@ import 'package:night_reader/shared/widgets/skeleton/painted_when.dart';
 ///
 /// 每一列自己包 [CoverRevealSlot]；清單進場時已經另外排隊的，包 [ListSwapSlot]。
 /// [view] 沒變（開關一筆、刪除、拖動排序）時照舊直接更新畫面上這一份。
-/// 新的那份還沒建好又換了看法，建到一半的作廢，只建最後要看的。
+/// 新的那份還沒建好又換了看法，建到一半的作廢，只建最後要看的。最久備
+/// [longestWait]，到了剩下的一次建完；一直打字時從第一次換看法算起，舊的清單
+/// 不會一直留著。
 ///
-/// 只有停在頂端時這樣換。捲下去之後直接更新畫面上這一份：底下那份要從第一列
-/// 一路排到捲到的地方，捲得越深換得越慢；結果變少時位置也要在同一幀停到新的
-/// 底，不往回滑一段。
+/// 捲下去之後，新的那份從原本捲到的地方開始排（[ListRowExtent]），結果變少就
+/// 排在新的底；換上的那一幀就停在那裡，不往回滑一段。
 class ListSwap extends StatefulWidget {
   const ListSwap({
     super.key,
     required this.view,
+    this.order,
     this.fromBlank = false,
     this.onSwapped,
     required this.builder,
@@ -26,6 +30,10 @@ class ListSwap extends StatefulWidget {
 
   /// 現在是哪一種看法；照值比較。
   final Object view;
+
+  /// 同一種看法裡的順序（選單的置頂、置底）；照值比較。停在頂端時和換看法
+  /// 一樣先排好再換；捲下去之後直接更新，其他列滑到新位置。
+  final Object? order;
 
   /// 第一份也先在底下排好：畫面動著時才掛上的清單（第一次切到的分頁）給
   /// true，排好前留白。平常第一份直接建，進場的排隊由頁面自己管。
@@ -38,17 +46,25 @@ class ListSwap extends StatefulWidget {
   final Widget Function(BuildContext context, ScrollController controller)
   builder;
 
+  /// 換看法後最久備多久；到了下一幀補完、再下一幀換上。
+  static const Duration longestWait = Duration(milliseconds: 150);
+
   @override
   State<ListSwap> createState() => _ListSwapState();
 }
 
 /// 一份清單。[reveal] 給一幀一列地排隊；一開始就在畫面上的那份沒有。
 class _Layer {
-  _Layer(this.view, {this.reveal});
+  _Layer(this.view, {this.reveal, this.from = 0})
+    : controller = _LayerController(from);
 
-  Object view;
+  /// 看法與順序。
+  (Object, Object?) view;
   final CoverReveal? reveal;
-  final _LayerController controller = _LayerController();
+
+  /// 從哪裡開始排；換上之前畫面上那份又捲走了就用不上。
+  final double from;
+  final _LayerController controller;
   final Key key = UniqueKey();
   late Widget child;
 }
@@ -61,6 +77,11 @@ class _Blank {
 /// 一份清單自己的捲動。畫面上的那份同時掛在頁面的 [PrimaryScrollController]，
 /// iOS 點狀態列照樣捲回頂端。
 class _LayerController extends ScrollController {
+  _LayerController(double from) : super(initialScrollOffset: from);
+
+  /// 還在底下備著。
+  bool preparing = true;
+
   ScrollController? _primary;
 
   /// 換到 [value] 底下；null 是不掛。
@@ -72,6 +93,21 @@ class _LayerController extends ScrollController {
     }
     _primary = value;
   }
+
+  @override
+  ScrollPosition createScrollPosition(
+    ScrollPhysics physics,
+    ScrollContext context,
+    ScrollPosition? oldPosition,
+  ) => _LayerPosition(
+    physics: physics,
+    context: context,
+    initialPixels: initialScrollOffset,
+    keepScrollOffset: keepScrollOffset,
+    oldPosition: oldPosition,
+    debugLabel: debugLabel,
+    controller: this,
+  );
 
   @override
   void attach(ScrollPosition position) {
@@ -86,6 +122,35 @@ class _LayerController extends ScrollController {
   }
 }
 
+/// 在底下備著時超過底就直接停在底，列一一建好、總長變了也跟著貼住底。平常的
+/// 捲動會當成捲過頭，再慢慢彈回來。
+class _LayerPosition extends ScrollPositionWithSingleContext {
+  _LayerPosition({
+    required super.physics,
+    required super.context,
+    super.initialPixels,
+    super.keepScrollOffset,
+    super.oldPosition,
+    super.debugLabel,
+    required this.controller,
+  });
+
+  final _LayerController controller;
+  bool _atEnd = false;
+
+  @override
+  bool applyContentDimensions(double minScrollExtent, double maxScrollExtent) {
+    if (controller.preparing) {
+      _atEnd = _atEnd || pixels > maxScrollExtent;
+      if (_atEnd && pixels != maxScrollExtent) {
+        correctPixels(math.max(minScrollExtent, maxScrollExtent));
+        return false;
+      }
+    }
+    return super.applyContentDimensions(minScrollExtent, maxScrollExtent);
+  }
+}
+
 class _ListSwapState extends State<ListSwap> {
   late _Layer _shown;
 
@@ -94,14 +159,19 @@ class _ListSwapState extends State<ListSwap> {
 
   ScrollController? _primary;
 
+  /// 前後幾份共用：新的那份還沒排過，照原本的列高推算從哪一列開始。
+  final ListRowExtent _rowExtent = ListRowExtent();
+
+  (Object, Object?) get _view => (widget.view, widget.order);
+
   @override
   void initState() {
     super.initState();
     if (widget.fromBlank) {
-      _shown = _Layer(const _Blank())..child = const SizedBox.shrink();
+      _shown = _Layer((const _Blank(), null))..child = const SizedBox.shrink();
       _prepare();
     } else {
-      _shown = _build(_Layer(widget.view));
+      _shown = _build(_Layer(_view))..controller.preparing = false;
     }
   }
 
@@ -116,43 +186,64 @@ class _ListSwapState extends State<ListSwap> {
   void didUpdateWidget(ListSwap oldWidget) {
     super.didUpdateWidget(oldWidget);
     final latest = _next ?? _shown;
-    if (latest.view == widget.view) {
-      _build(latest);
-      return;
-    }
-    if (_scrolled) {
-      _update();
+    final (view, order) = latest.view;
+    if (view == widget.view &&
+        (order == widget.order || _next == null && _offset > 0)) {
+      _build(latest..view = _view);
     } else {
       _prepare();
     }
   }
 
-  /// 畫面上那份離開頂端了。
-  bool get _scrolled {
+  /// 畫面上那份捲到哪裡。
+  double get _offset {
     final controller = _shown.controller;
-    return controller.hasClients && controller.offset > 0;
+    return controller.hasClients ? controller.offset : 0;
   }
+
+  bool get _scrolling {
+    final controller = _shown.controller;
+    return controller.hasClients &&
+        controller.position.isScrollingNotifier.value;
+  }
+
+  /// 按著清單的手指有幾根。
+  int _touches = 0;
 
   /// 不另外排，畫面上這一份直接換成現在的看法。
   void _update() {
     _retire(_next);
     _next = null;
-    _build(_shown..view = widget.view);
+    _build(_shown..view = _view);
   }
 
   /// 在底下排好現在的看法，排好就換上。
   void _prepare() {
+    final since = _next?.reveal?.since;
     _retire(_next);
-    final reveal = CoverReveal(CoverWait.brief);
-    final next = _next = _build(_Layer(widget.view, reveal: reveal));
+    final from = math.max(0.0, _offset);
+    final reveal = CoverReveal(
+      CoverWait.brief,
+      perFrame: from > 0 ? 2 : 1,
+      // 第一份留白，沒有舊的可以看，照一幀一列建完。
+      within: _shown.view.$1 is _Blank ? null : ListSwap.longestWait,
+      since: since,
+    );
+    final next = _next = _build(_Layer(_view, reveal: reveal, from: from));
     unawaited(
       reveal.settle().whenComplete(() {
         if (!mounted || !identical(_next, next)) return;
         setState(() {
-          // 排的時候捲下去了：留在捲到的地方，直接更新。
-          if (_scrolled) return _update();
+          // 排的時候捲走了，或手指還在畫面上、還有慣性：換掉整份會斷掉手勢，
+          // 留在捲到的地方直接更新。
+          if (_touches > 0 || _scrolling || math.max(0.0, _offset) != from) {
+            return _update();
+          }
           _retire(_shown);
-          _shown = next..controller.primary = _primary;
+          _shown = next;
+          next.controller
+            ..preparing = false
+            ..primary = _primary;
           _next = null;
         });
         widget.onSwapped?.call();
@@ -166,11 +257,14 @@ class _ListSwapState extends State<ListSwap> {
       builder: (context) => builder(context, layer.controller),
     );
     final reveal = layer.reveal;
-    layer.child = _Paced(
-      paced: reveal != null,
-      child: reveal == null
-          ? content
-          : CoverRevealScope(reveal: reveal, child: content),
+    layer.child = ListRowExtentScope(
+      rowExtent: _rowExtent,
+      child: _Paced(
+        paced: reveal != null,
+        child: reveal == null
+            ? content
+            : CoverRevealScope(reveal: reveal, child: content),
+      ),
     );
     return layer;
   }
@@ -192,22 +286,27 @@ class _ListSwapState extends State<ListSwap> {
   }
 
   @override
-  Widget build(BuildContext context) => Stack(
-    fit: StackFit.expand,
-    children: [
-      for (final layer in [?_next, _shown])
-        IgnorePointer(
-          key: layer.key,
-          ignoring: !identical(layer, _shown),
-          child: ExcludeSemantics(
-            excluding: !identical(layer, _shown),
-            child: PaintedWhen(
-              shown: identical(layer, _shown),
-              child: layer.child,
+  Widget build(BuildContext context) => Listener(
+    onPointerDown: (_) => _touches++,
+    onPointerUp: (_) => _touches--,
+    onPointerCancel: (_) => _touches--,
+    child: Stack(
+      fit: StackFit.expand,
+      children: [
+        for (final layer in [?_next, _shown])
+          IgnorePointer(
+            key: layer.key,
+            ignoring: !identical(layer, _shown),
+            child: ExcludeSemantics(
+              excluding: !identical(layer, _shown),
+              child: PaintedWhen(
+                shown: identical(layer, _shown),
+                child: layer.child,
+              ),
             ),
           ),
-        ),
-    ],
+      ],
+    ),
   );
 }
 

@@ -14,6 +14,7 @@ import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/bar_text_button.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_row.dart';
+import 'package:night_reader/shared/widgets/lists/list_swap.dart';
 import 'package:night_reader/shared/widgets/lists/selection_circle.dart';
 import 'package:night_reader/shared/widgets/lists/swipe_actions.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
@@ -208,21 +209,26 @@ void main() {
       PrimaryScrollController.of(tester.element(find.byType(Scrollable).first))
           .position;
 
-  testWidgets('捲到深處換搜尋字：下一幀就是新的，停在新的底', (tester) async {
+  testWidgets('捲到深處換搜尋字：很快換上，那一幀就停在新的底', (tester) async {
     await openPage(tester, count: 300);
     position(tester).jumpTo(12000);
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '規則1');
     await tester.pump();
     // 符合的有 111 條，比捲到的位置短。
-    final offsets = <double>{};
+    final offsets = <double>[];
+    var waited = 0;
     for (var i = 0; i < 30; i++) {
       await tester.pump(const Duration(milliseconds: 16));
-      offsets.add(position(tester).pixels);
+      final at = position(tester).pixels;
+      if (offsets.lastOrNull != at) offsets.add(at);
+      if (rule(199).evaluate().isEmpty) waited += 16;
     }
+    expect(waited, lessThanOrEqualTo(ListSwap.longestWait.inMilliseconds + 48));
     expect(rule(199), findsOneWidget);
     expect(rule(299), findsNothing);
-    expect(offsets, {position(tester).maxScrollExtent});
+    // 途中只有原本的位置與新的底，不往回滑。
+    expect(offsets, [12000, position(tester).maxScrollExtent]);
   });
 
   for (final pushed in [false, true]) {
@@ -251,7 +257,7 @@ void main() {
           tester,
           () => tester.enterText(find.byType(TextField), word),
         );
-        expect(rows, everyElement(lessThan(20)), reason: '搜尋「$word」');
+        expect(rows, everyElement(lessThanOrEqualTo(2)), reason: '搜尋「$word」');
       }
     });
   }

@@ -235,9 +235,10 @@ class DragReorderSliverList extends SliverList {
   }) : super.builder();
 
   @override
-  RenderSliverList createRenderObject(BuildContext context) =>
-      _RenderDragList(childManager: context as SliverMultiBoxAdaptorElement)
-        ..paintBuffer = _ItemBox._areaOf(context)._paintBuffer;
+  RenderSliverList createRenderObject(BuildContext context) => _RenderDragList(
+    childManager: context as SliverMultiBoxAdaptorElement,
+    rowExtent: ListRowExtent.of(context),
+  )..paintBuffer = _ItemBox._areaOf(context)._paintBuffer;
 
   @override
   void updateRenderObject(BuildContext context, RenderSliverList renderObject) {
@@ -248,7 +249,7 @@ class DragReorderSliverList extends SliverList {
 }
 
 class _RenderDragList extends RenderRestartingList {
-  _RenderDragList({required super.childManager});
+  _RenderDragList({required super.childManager, required super.rowExtent});
 
   ValueListenable<bool>? _paintBuffer;
   set paintBuffer(ValueListenable<bool> value) {

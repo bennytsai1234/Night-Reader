@@ -2,6 +2,35 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
+
+/// 清單的列平均多高，新的一份還沒排過時照它推算從哪一列開始（`ListSwap`
+/// 前後兩份共用）；還沒排過是 0。
+class ListRowExtent {
+  double value = 0;
+
+  /// 外面共用的那一份；沒有就自己一份。
+  static ListRowExtent of(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<ListRowExtentScope>()
+          ?.rowExtent ??
+      ListRowExtent();
+}
+
+/// 把 [rowExtent] 交給底下的清單。
+class ListRowExtentScope extends InheritedWidget {
+  const ListRowExtentScope({
+    super.key,
+    required this.rowExtent,
+    required super.child,
+  });
+
+  final ListRowExtent rowExtent;
+
+  @override
+  bool updateShouldNotify(ListRowExtentScope oldWidget) =>
+      !identical(rowExtent, oldWidget.rowExtent);
+}
 
 /// 逐列建的清單，捲在深處時換掉整份（搜尋、篩選、排序），從畫面附近的列開始排。
 ///
@@ -11,13 +40,15 @@ import 'package:flutter/rendering.dart';
 /// - 結果變少、捲到的地方超過新的底：畫面上的列都沒了，要從頭數到底在哪裡。
 /// - 第一列一直留著（進場時先建好的列），從它開始接，畫面附近的列反而沒用上。
 ///
+/// 還沒排過就要從深處開始的新清單（[ListRowExtent]）也一樣。
+///
 /// 前者照畫面上的平均列高推算，後者照原本的位置。推算的和真正的位置有差，捲回
 /// 最上面時補（[_settleTop]）：捲動的數字變，畫面上的列不動。
 abstract class RenderRestartingList extends RenderSliverList {
-  RenderRestartingList({required super.childManager});
+  RenderRestartingList({required super.childManager, required this.rowExtent});
 
-  /// 畫面上那幾列平均多高；還沒排過是 0。
-  double _rowExtent = 0;
+  final ListRowExtent rowExtent;
+  double get _rowExtent => rowExtent.value;
 
   /// 上次排版時捲到哪裡。換清單的同時另外指定了位置（捲到某一列）就照原本的
   /// 排，那個位置要準。
@@ -35,9 +66,9 @@ abstract class RenderRestartingList extends RenderSliverList {
   void performLayout() {
     final changed = _childrenChanged;
     _childrenChanged = false;
-    if (changed &&
+    final fresh = firstChild == null && constraints.scrollOffset > 0;
+    if ((fresh || changed && constraints.scrollOffset == _lastOffset) &&
         _rowExtent > 0 &&
-        constraints.scrollOffset == _lastOffset &&
         !_continueNearby() &&
         _restart()) {
       return;
@@ -122,7 +153,7 @@ abstract class RenderRestartingList extends RenderSliverList {
     _lastOffset = constraints.scrollOffset;
     final (first, last) = (firstChild, lastChild);
     if (first == null || last == null || geometry!.paintExtent <= 0) return;
-    _rowExtent =
+    rowExtent.value =
         (childScrollOffset(last)! +
             paintExtentOf(last) -
             childScrollOffset(first)!) /
