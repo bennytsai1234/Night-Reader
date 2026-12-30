@@ -358,7 +358,8 @@ class ReaderSettingsController extends ChangeNotifier {
 
   /// 閱讀選單與面板左右對齊的位置（畫面寬 [viewportWidth]）：正文欄照
   /// 每行字數收窄時，上下選單與面板的左右緣對齊正文的左右邊，但不窄過
-  /// [menuMinWidth]；沒收窄（手機直拿）時是 null，上下選單的位置照
+  /// [menuMinWidth]，面板也不寬過其他底部面板（`ReaderMenuSheet.widthFor`）；
+  /// 沒收窄（手機直拿）時是 null，上下選單的位置照
   /// [menuInsetFor]、面板照預設寬度。
   double? menuSideFor(double viewportWidth) {
     final side = math.min(
