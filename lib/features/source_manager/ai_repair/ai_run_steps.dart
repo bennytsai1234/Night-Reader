@@ -257,7 +257,9 @@ class _StepText extends StatelessWidget {
           fontWeight: running ? FontWeight.w600 : FontWeight.w400,
         ),
       ),
-      child: DragOverflowText(child: UiText(step.title, maxLines: 3)),
+      child: _WholeWeight(
+        child: DragOverflowText(child: UiText(step.title, maxLines: 3)),
+      ),
     );
     final about = detail == null || detail.isEmpty
         ? const SizedBox.shrink()
@@ -419,4 +421,22 @@ class _Stage extends StatelessWidget implements GroupedSkeletonItem {
 
   @override
   Widget build(BuildContext context) => child;
+}
+
+/// 粗細漸變途中只用整百的粗細（600、500、400）。漸變每一格給一個新的數字
+/// （587、563……），系統每次都要重新找一次字型，第一次換時每一格多好幾毫秒。
+/// 往上取：系統挑字型也是這樣挑，只有幾種粗細的字型畫出來和原本一樣。
+class _WholeWeight extends StatelessWidget {
+  const _WholeWeight({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final weight = DefaultTextStyle.of(context).style.fontWeight?.value ?? 400;
+    return DefaultTextStyle.merge(
+      style: TextStyle(fontWeight: FontWeight((weight / 100).ceil() * 100)),
+      child: child,
+    );
+  }
 }
