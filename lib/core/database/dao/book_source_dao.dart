@@ -131,7 +131,7 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
       (source) => BookSourceToInsertable(source).toInsertable(),
     );
     await transaction(() async {
-      await batch(write);
+      await write();
       await _followKinds(sources);
     });
   }

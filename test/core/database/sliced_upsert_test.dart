@@ -11,6 +11,7 @@ import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
+import 'package:night_reader/core/database/sliced_upsert.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
@@ -20,6 +21,9 @@ class _Writes extends QueryInterceptor {
   var transactions = 0;
   var batches = 0;
   var broken = false;
+
+  /// 寫第幾批時出錯。
+  int? brokenAt;
 
   @override
   TransactionExecutor beginTransaction(QueryExecutor parent) {
@@ -34,7 +38,7 @@ class _Writes extends QueryInterceptor {
   ) async {
     batches++;
     await super.runBatched(executor, statements);
-    if (broken) throw StateError('寫不進去');
+    if (broken || batches == brokenAt) throw StateError('寫不進去');
   }
 }
 
@@ -94,6 +98,60 @@ void main() {
       expect(writes.batches, 1);
     });
   }
+
+  test('兩千個書源：分批交給資料庫，同一筆交易，中間畫面能更新', () async {
+    await db.customSelect('SELECT 1').get();
+    writes
+      ..transactions = 0
+      ..batches = 0;
+    final seen = <int>{};
+    var done = false;
+    final saving = dao.upsertAll(sources(2000)).whenComplete(() => done = true);
+    while (!done) {
+      await Future<void>.delayed(Duration.zero);
+      seen.add(writes.batches);
+    }
+    await saving;
+    expect(writes.transactions, 1);
+    expect(writes.batches, (2000 / SlicedUpsert.handOverSize).ceil());
+    expect(seen.length, greaterThan(2), reason: '一批一批交，中間畫面輪得到');
+    expect(
+      [for (final source in await dao.getAllPart()) source.bookSourceUrl],
+      [for (final source in sources(2000)) source.bookSourceUrl],
+    );
+  });
+
+  test('分批寫到一半出錯：前面幾批也收回，錯誤只丟一次', () async {
+    await dao.upsertAll(sources(40, name: '原本'));
+    writes
+      ..batches = 0
+      ..brokenAt = 2;
+    await expectLater(
+      dao.upsertAll(sources(2000, name: '新的')),
+      throwsA(anything),
+    );
+    writes.brokenAt = null;
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    final kept = await dao.getAllPart();
+    expect(kept, hasLength(40));
+    expect(kept.map((s) => s.bookSourceName), everyElement(startsWith('原本')));
+  });
+
+  test('同一筆出現兩次、落在不同批：後面的算數', () async {
+    await dao.upsertAll([
+      ...sources(SlicedUpsert.handOverSize + 10, name: '前'),
+      ...sources(1, name: '後'),
+    ]);
+    final all = await dao.getAllPart();
+    expect(all, hasLength(SlicedUpsert.handOverSize + 10));
+    expect(
+      all
+          .singleWhere((s) => s.bookSourceUrl == 'https://s0.example')
+          .bookSourceName,
+      '後 0',
+    );
+  });
 
   test('三百個書源一個不少、先後不變', () async {
     await dao.upsertAll(sources(300));

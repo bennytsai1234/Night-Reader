@@ -59,7 +59,7 @@ class ReplaceRuleDao extends DatabaseAccessor<AppDatabase>
     await _assignIds(rules);
     final write = await prepareUpserts(replaceRules, rules, _toInsertable);
     await transaction(() async {
-      if (!await _anyExists(fresh)) return batch(write);
+      if (!await _anyExists(fresh)) return write();
       // 組的時候別處剛好存了同號的新規則：重配編號，不蓋掉它。
       for (final rule in fresh) {
         rule.id = 0;
