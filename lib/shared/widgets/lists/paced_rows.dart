@@ -246,7 +246,9 @@ class RowPace {
       : _later(row, _done ? 0 : _heightOf(context, row, width));
 
   static double _heightOf(BuildContext context, Widget row, double width) =>
-      GroupedItemShape.of(row, context: context, width: width).height;
+      GroupedItemShape.sizesOnly(
+        () => GroupedItemShape.of(row, context: context, width: width).height,
+      );
 
   Widget _later(Widget row, double height) {
     if (!_done) _queued++;

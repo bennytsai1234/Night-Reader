@@ -70,13 +70,8 @@ class GroupedTextFieldRow extends StatelessWidget
     height: 1.3,
   );
 
-  double _lineHeight(BuildContext context) => groupedTextFieldShape(
-    context,
-    style: _textStyle(context),
-    width: 0,
-    text: '',
-    maxLines: 1,
-  ).height;
+  double _lineHeight(BuildContext context) =>
+      GroupedItemShape.strutHeight(context, ' ', style: _textStyle(context));
 
   int? _hintLines(BuildContext context) =>
       _single ? AppTextStyles.hintLines(context, 6) : null;
@@ -250,7 +245,9 @@ class GroupedTextFieldRow extends StatelessWidget
       decoration: decoration,
     );
     // 單行框裡字的高度只看行高，不用等量到寬度（對話框會先問最小寬度）。
-    final layout = _layout(context, _lineHeight(context));
+    final layout = GroupedItemShape.sizesOnly(
+      () => _layout(context, _lineHeight(context)),
+    );
     return ConstrainedBox(
       constraints: BoxConstraints(minHeight: layout.height),
       child: Padding(
@@ -343,20 +340,26 @@ GroupedItemShape groupedTextFieldShape(
   final fixed = maxLines != null && (minLines ?? 1) == maxLines;
   // 會換行的框，字排在扣掉游標之後的寬度裡；提示字不扣。
   final textWidth = math.max(0.0, maxLines == 1 ? width : width - _caretMargin);
-  final painter = TextPainter(
-    text: TextSpan(text: fixed ? '' : text, style: style),
-    strutStyle: StrutStyle.fromTextStyle(style, forceStrutHeight: true),
-    textScaler: scaler,
-    textDirection: Directionality.of(context),
-  )..layout(maxWidth: textWidth);
-  final line = painter.preferredLineHeight;
+  final line = GroupedItemShape.strutHeight(context, ' ', style: style);
   final fontSize = scaler.scale(
     style.fontSize ?? AppTextStyles.bodyBase.fontSize!,
   );
-  final lower = line * (minLines ?? maxLines ?? 1);
-  final upper = maxLines == null ? double.infinity : line * maxLines;
-  final height = fixed ? line * maxLines : painter.height.clamp(lower, upper);
-  painter.dispose();
+  // 只有會隨字長高的框才要排字，其他的照行數算。
+  final height = maxLines != null && (minLines ?? maxLines) == maxLines
+      ? line * maxLines
+      : GroupedItemShape.strutHeight(
+          context,
+          text,
+          style: style,
+          width: textWidth,
+        ).clamp(
+          line * (minLines ?? 1),
+          maxLines == null ? double.infinity : line * maxLines,
+        );
+  // 有字時高度只看字，框裡畫的字不必再排一次。
+  if (text.isNotEmpty && GroupedItemShape.onlySizes) {
+    return GroupedItemShape(height);
+  }
   if (fixed && minLines != null) {
     // 指定了固定行數的框，字之後才填進來：每一行撐滿一條。
     return GroupedItemShape(
