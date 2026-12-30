@@ -133,7 +133,7 @@ final class AppNotice {
               notice._listen(animation);
               WidgetsBinding.instance.addPostFrameCallback((_) {
                 if (_current != notice || !context.mounted) return;
-                // 被整頁蓋住的那一頁也有一份，不排版、量不到高度。
+                // 剛被整頁蓋住的那一頁不排版，量不到高度。
                 final box = context.findRenderObject();
                 if (box is! RenderBox || !box.hasSize) return;
                 presence.value = (
@@ -469,6 +469,23 @@ class NoticeHandle {
   // 同一則提示排在每個登記的 Scaffold 上（頁面、底部面板上的那一層），由
   // [_RenderNoticeFrame] 決定哪幾份畫出來、哪一份接得到點擊。
   final _frames = <_RenderNoticeFrame>{};
+
+  /// 被整頁蓋住、還沒建提示的那幾頁（[_CoverableSnackBar]），由下到上。
+  final _covered = <_CoverableSnackBarState>[];
+  bool _filling = false;
+
+  /// 蓋住的頁從下一格起一格補一份，最上面的先：右滑返回一開始，底下那一頁就要
+  /// 有一份，提示才會停在原處（Hero），不跟著頁面滑走。
+  void _fillCovered() {
+    if (_filling) return;
+    _filling = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _filling = false;
+      if (_covered.isEmpty) return;
+      _covered.last._build();
+      if (_covered.isNotEmpty) _fillCovered();
+    });
+  }
 
   /// 有一份畫在最上層、點得到。
   bool get _onScreen => _frames.any((frame) => frame.hittable);
@@ -900,8 +917,9 @@ class _NoticeBar extends SnackBar {
   @override
   SnackBar withAnimation(Animation<double> newAnimation, {Key? fallbackKey}) {
     notice._room = _NoticeValue(newAnimation, (v) => notice._poseAt(v).room);
-    return SnackBar(
+    return _CoverableSnackBar(
       key: key ?? fallbackKey,
+      notice: notice,
       padding: padding,
       backgroundColor: backgroundColor,
       clipBehavior: clipBehavior,
@@ -915,6 +933,72 @@ class _NoticeBar extends SnackBar {
       ),
     );
   }
+}
+
+/// 每一頁的 [Scaffold] 都會收到同一則提示。被整頁蓋住的那幾頁看不到，不和看得
+/// 到的那一份擠在同一格建，之後一格補一份（[NoticeHandle._fillCovered]）；還沒
+/// 補到就露出來時，露出來的那一格建。
+class _CoverableSnackBar extends SnackBar {
+  const _CoverableSnackBar({
+    super.key,
+    required this.notice,
+    required super.content,
+    super.padding,
+    super.backgroundColor,
+    super.clipBehavior,
+    super.persist,
+    super.dismissDirection,
+    super.animation,
+  });
+
+  final NoticeHandle notice;
+
+  @override
+  State<SnackBar> createState() => _CoverableSnackBarState();
+}
+
+class _CoverableSnackBarState extends State<SnackBar> {
+  Widget? _bar;
+
+  NoticeHandle get _notice => (widget as _CoverableSnackBar).notice;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_bar != null) return;
+    // 被不透明的路由蓋住的那一層停了計時，和 [_NoticeFrame] 看的是同一件事。
+    if (TickerMode.valuesOf(context).enabled) {
+      _fill();
+    } else if (!_notice._covered.contains(this)) {
+      _notice
+        .._covered.add(this)
+        .._fillCovered();
+    }
+  }
+
+  void _build() => setState(_fill);
+
+  void _fill() {
+    _notice._covered.remove(this);
+    _bar = SnackBar(
+      padding: widget.padding,
+      backgroundColor: widget.backgroundColor,
+      clipBehavior: widget.clipBehavior,
+      persist: widget.persist,
+      dismissDirection: widget.dismissDirection,
+      animation: widget.animation,
+      content: widget.content,
+    );
+  }
+
+  @override
+  void dispose() {
+    _notice._covered.remove(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _bar ?? const SizedBox.shrink();
 }
 
 /// 長條的進退場：從下方不遠處浮到定位並淡入，收起時微微沉下去淡出。畫面上
@@ -1118,8 +1202,9 @@ class _NoticeFramePaint extends SingleChildRenderObjectWidget {
 /// - 整頁換整頁時 Flutter 讓提示飛到下一頁（SnackBar 的 Hero），飛的那一份
 ///   不屬於任何路由，照畫但接不到點擊，點它也不算點別處。
 /// - 面板收起時，面板上那一份照畫到路由拆掉，疊在頁面那一份上面（位置對齊）；
-///   點擊穿過收起中的面板交給頁面那一份，交回不空一幀。其他正在關掉的路由
-///   上的不畫。
+///   點擊穿過收起中的面板交給頁面那一份，交回不空一幀。整頁返回的
+///   第一幀，離開的那一頁還蓋滿畫面，改由它那一份畫。其他正在關掉的路由上的
+///   不畫。
 /// - 最上層是提示框、選單這類沒有提示的彈出層時，提示暫藏，計時停下；關掉
 ///   後再出現，重給完整時間（[AppNotice._tick]）。
 ///
@@ -1185,7 +1270,11 @@ class _RenderNoticeFrame extends RenderProxyBox {
   bool get hittable => _front && !_flying;
 
   /// 畫出來的那幾份。
-  bool get shown => _front || _handingBack || _standIn;
+  bool get shown =>
+      (_front && !notice._frames.any((frame) => frame._leavingCover)) ||
+      _handingBack ||
+      _leavingCover ||
+      _standIn;
 
   // 面板收起途中，面板上那一份疊在接手的頁面那一份上面。
   bool get _handingBack =>
@@ -1193,6 +1282,23 @@ class _RenderNoticeFrame extends RenderProxyBox {
       _gone &&
       _layer != null &&
       notice._frames.any((frame) => frame.hittable);
+
+  // 整頁返回的第一幀，離開的那一頁還蓋滿畫面，接手的那一份被它蓋住，由離開
+  // 的這一份照畫；下一幀起 Hero 接手，這一份隨之拿掉。
+  bool get _leavingCover {
+    final route = _route;
+    return attached &&
+        _gone &&
+        _layer == null &&
+        route is PageRoute &&
+        route.animation?.value == 1 &&
+        notice._frames.any(
+          (frame) =>
+              frame.hittable &&
+              frame._layer == null &&
+              frame._route is PageRoute,
+        );
+  }
 
   // 換頁的第一幀，最上層那一份還沒露出來：推入的新頁在 offstage 給 Hero
   // 量位置，返回時底下那一頁還被離開的那一頁蓋著。這一幀由還看得到的那一份

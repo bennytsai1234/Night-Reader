@@ -810,17 +810,28 @@ class _BookDetailPageState extends State<BookDetailPage>
             key: _tocListKey,
             listController: _chapterListController,
             delegate: SliverChildBuilderDelegate(
-              (ctx, i) => _tocSlice(ctx, provider, i),
+              (ctx, i) => KeyedSubtree(
+                key: ValueKey(_tocRowId(provider, i)),
+                child: _tocSlice(ctx, provider, i),
+              ),
               childCount: chapters.length,
-              // 換了位置的列照章節找回來（[_tocSlices]）。
-              findChildIndexCallback: (key) =>
-                  provider.displayRowOf((key as ValueKey<int>).value),
+              findChildIndexCallback: (key) {
+                final id = (key as ValueKey<int>).value;
+                if (provider.groupsVolumes) return provider.displayRowOf(id);
+                return id < chapters.length ? id : null;
+              },
             ),
           ),
         );
       },
     );
   }
+
+  /// 清單拿什麼認目錄的第 [row] 列。照卷排時認章節：收放卷後底下的列只是換了
+  /// 位置，整列搬過去。其他時候認第幾列：換倒序、搜尋時看得到的每一列都換成
+  /// 別章，留著那一列只換字，不必整列拆掉重做。
+  static int _tocRowId(BookDetailProvider provider, int row) =>
+      provider.groupsVolumes ? provider.displayPositionAt(row) : row;
 
   /// 目錄這次建出來的列與上次的，照章節的位置記。分卷展開、收完時底下的列只是
   /// 換了位置，樣子沒變的沿用原來那一個：清單整列搬過去，不重建（ADR 0037）。
@@ -869,7 +880,6 @@ class _BookDetailPageState extends State<BookDetailPage>
       BookDetailProvider,
       ({bool current, String? hidden, bool collapsed, int? moving})
     >(
-      key: ValueKey(position),
       selector: (_, p) => (
         current: p.book.chapterIndex == chapter.index,
         hidden: p.hiddenTocTitle(position),
