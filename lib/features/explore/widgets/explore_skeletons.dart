@@ -2,8 +2,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
-import 'package:night_reader/core/chinese/chinese_display.dart';
-import 'package:night_reader/shared/layout/readable_width.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/lists/expandable_rows.dart';
@@ -114,61 +112,16 @@ class ExploreSourceListSkeleton extends StatelessWidget {
   }
 }
 
-/// 發現分類書單一列的高度：書列在骨架底下排隊建立時佔的位置。和
-/// [ExploreBookItem] 同一個橫向空間、字級與條件：書名最多兩行，作者等資料
-/// 固定一行，最新章節存在時才多一行；列高於封面時跟著長高。
-double exploreBookRowHeight(
-  BuildContext context,
-  SearchBook book, {
-  bool isInBookshelf = false,
-}) {
-  final titleStyle = AppTextStyles.bodyBase.copyWith(
-    height: 1.3,
-    fontWeight: FontWeight.w600,
-  );
-  final metaStyle = AppTextStyles.bodySm.copyWith(height: 1.35);
-  var width =
-      math.min(MediaQuery.sizeOf(context).width, ReadableWidth.maxWidth) -
-      AppGrouped.margin * 2 -
-      ExploreBookItem.coverWidth -
-      AppSpacing.lg;
-  if (isInBookshelf) {
-    // 書名右邊的「書架」膠囊：同樣的字級與水平內距。
-    final label = GroupedItemShape.text(
-      context,
-      '書架',
-      style: AppTextStyles.labelXs.copyWith(
-        height: 1.3,
-        fontWeight: FontWeight.w600,
-      ),
-      width: double.infinity,
-      maxLines: 1,
-    );
-    width -= AppSpacing.sm + label.width! + AppSpacing.sm * 2;
-  }
-  final title = GroupedItemShape.text(
-    context,
-    context.zh(book.name),
-    style: titleStyle,
-    width: width,
-    maxLines: 2,
-  );
-  final metaHeight =
-      MediaQuery.textScalerOf(context).scale(metaStyle.fontSize!) *
-      metaStyle.height!;
-  var textHeight = title.height + 2 + metaHeight;
-  if (book.latestChapterTitle case final chapter? when chapter.isNotEmpty) {
-    textHeight +=
-        2 +
-        GroupedItemShape.text(
-          context,
-          '最新：${context.zh(chapter)}',
-          style: metaStyle,
-          width: width,
-          maxLines: 1,
-        ).height;
-  }
-  return math.max(ExploreBookItem.coverHeight, textHeight) + AppSpacing.md * 2;
+/// 發現分類書單一列的高度：書列排隊建立時佔的位置，看不到。和 [ExploreBookItem]
+/// 同樣的字級與條件，書名照一行算：量每一本要折成幾行會讓書單到的那一格
+/// 太重，折兩行的那幾本建好時自己撐高。
+double exploreBookRowHeight(BuildContext context, SearchBook book) {
+  final scaler = MediaQuery.textScalerOf(context);
+  final title = scaler.scale(AppTextStyles.bodyBase.fontSize!) * 1.3;
+  final line = scaler.scale(AppTextStyles.bodySm.fontSize!) * 1.35;
+  final hasLatest = book.latestChapterTitle?.isNotEmpty ?? false;
+  final text = title + (2 + line) * (hasLatest ? 2 : 1);
+  return math.max(ExploreBookItem.coverHeight, text) + AppSpacing.md * 2;
 }
 
 /// 從頂端內距排到畫面底緣要幾列。底部內距只是捲到底時多留的空白，真正的

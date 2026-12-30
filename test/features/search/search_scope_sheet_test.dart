@@ -23,7 +23,7 @@ class _HeldSourceDao extends Fake implements BookSourceDao {
   final Completer<List<BookSource>> load = Completer();
 
   @override
-  Future<List<BookSource>> getAll() => load.future;
+  Future<List<BookSource>> getAllPart() => load.future;
 }
 
 void main() {
@@ -130,6 +130,102 @@ void main() {
     await tester.pumpAndSettle();
     return applied;
   }
+
+  testWidgets('打開的第一格還看不到，只建一部分的分組；滑入途中讀到書源，分組列不重建', (tester) async {
+    final dao = _HeldSourceDao();
+    getIt.registerSingleton<BookSourceDao>(dao);
+    addTearDown(() => getIt.unregister<BookSourceDao>());
+    await pumpOpener(
+      tester,
+      (context) => SearchScopeSheet.show(
+        context,
+        currentScope: SearchScope(),
+        groups: [for (var i = 0; i < 30; i++) '分組$i'],
+        onScopeChanged: (_) {},
+      ),
+      label: '開',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
+    );
+    final rows = find.byType(GroupedRow, skipOffstage: false);
+    await tester.tap(find.text('開'));
+    await tester.pump();
+    final hidden = rows.evaluate().length;
+    // 看得到之後一格補三列，不把一整頁的列擠在同一格。
+    var built = hidden;
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+      final now = rows.evaluate().length;
+      expect(now - built, lessThanOrEqualTo(3));
+      built = now;
+    }
+    final before = [for (final row in rows.evaluate()) row.widget];
+    expect(before.length, greaterThan(hidden + 6));
+
+    dao.load.complete([]);
+    await tester.pump(const Duration(milliseconds: 8));
+    expect([for (final row in rows.evaluate()) row.widget], before);
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('面板靜止後先備好另一頁，切過去不必再建；切回來從頂端開始', (tester) async {
+    final dao = _HeldSourceDao();
+    dao.load.complete([
+      for (var i = 0; i < 40; i++)
+        BookSource(
+          bookSourceUrl: 'https://s$i.example',
+          bookSourceName: '書源$i',
+        ),
+    ]);
+    getIt.registerSingleton<BookSourceDao>(dao);
+    addTearDown(() => getIt.unregister<BookSourceDao>());
+    await pumpOpener(
+      tester,
+      (context) => SearchScopeSheet.show(
+        context,
+        currentScope: SearchScope(),
+        groups: [for (var i = 0; i < 30; i++) '分組$i'],
+        onScopeChanged: (_) {},
+      ),
+      label: '開',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
+    );
+    await tester.tap(find.text('開'));
+    final sources = find.byType(GroupedCheckRow, skipOffstage: false);
+    for (var i = 0; i < 40; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    expect(sources, findsNothing);
+    await tester.pump(const Duration(milliseconds: 400));
+    // 備著的那一頁也是一格三列。
+    var built = sources.evaluate().length;
+    expect(built, lessThanOrEqualTo(3));
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+      final now = sources.evaluate().length;
+      expect(now - built, lessThanOrEqualTo(3));
+      built = now;
+    }
+    final prepared = sources.evaluate().toList();
+    expect(prepared.length, greaterThan(6));
+    // 備著的那一頁看不到、點不到，讀螢幕軟體也不念。
+    expect(find.text('書源0'), findsNothing);
+    expect(find.bySemanticsLabel(RegExp('書源0')), findsNothing);
+
+    await tester.tap(find.text('書源'));
+    await tester.pump();
+    expect(find.text('書源0').hitTestable(), findsOneWidget);
+    expect(sources.evaluate().toList(), prepared);
+    expect(find.text('分組0', skipOffstage: false), findsNothing);
+
+    await tester.fling(find.text('書源0'), const Offset(0, -300), 2000);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('分組'));
+    await tester.pumpAndSettle();
+    expect(find.text('分組0').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('書源'));
+    await tester.pumpAndSettle();
+    expect(find.text('書源0').hitTestable(), findsOneWidget);
+  });
 
   testWidgets('分組有改就問，取消後保留選取，改回原樣點外面直接離開', (tester) async {
     final applied = await showScope(tester);

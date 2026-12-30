@@ -26,6 +26,7 @@ import 'models/search_scope.dart';
 import 'search_covers.dart';
 import 'search_model.dart';
 import 'search_run.dart';
+import 'widgets/search_text_warmup.dart';
 
 enum SearchResultSortMode {
   relevance,
@@ -492,13 +493,14 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
     return finds;
   }
 
-  /// 從找書頁回來、刪了一筆之後重讀。
+  /// 從找書頁回來、刪了一筆之後重讀；列和畫著的一樣就不重建。
   Future<void> loadPastFinds() async {
     if (_disposed) return;
     final finds = await _readPastFinds();
     if (finds == null) return;
+    final changed = !_sameFindRows(finds, _pastFinds);
     _pastFinds = finds;
-    notifyListeners();
+    if (changed) notifyListeners();
   }
 
   /// 最近一次讀到的那一筆：列的字沒變時不重建，點列時照 id 拿最新的報告。
@@ -1137,6 +1139,19 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
       if (finds.latestNewestFirst == null) await finds.getNewestFirst();
       final dao = getIt<SearchKeywordDao>();
       if (dao.latestByTime == null) await dao.getByTime();
+      unawaited(
+        SearchTextWarmup.run(
+          finds: [
+            for (final find
+                in finds.latestNewestFirst ?? const <AiFindRecord>[])
+              find.description,
+          ],
+          keywords: [
+            for (final row in dao.latestByTime ?? const <SearchKeyword>[])
+              row.word,
+          ],
+        ),
+      );
     } catch (error, stackTrace) {
       AppLog.e('預先讀搜尋紀錄失敗: $error', error: error, stackTrace: stackTrace);
     }

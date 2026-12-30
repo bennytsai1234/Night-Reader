@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -24,12 +25,14 @@ import 'package:night_reader/features/book_detail/book_detail_page.dart';
 import 'package:night_reader/features/search/search_page.dart';
 import 'package:night_reader/features/search/search_provider.dart';
 import 'package:night_reader/features/search/widgets/search_app_bar.dart';
+import 'package:night_reader/features/search/widgets/search_history_view.dart';
 import 'package:night_reader/features/search/widgets/search_suggestion_view.dart';
 import 'package:night_reader/features/search/widgets/search_result_item.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:provider/provider.dart';
@@ -65,6 +68,11 @@ class _PushedRouteObserver extends NavigatorObserver {
     pushed = route;
   }
 }
+
+/// [element] 是搜尋頁首或它裡面的元件。
+bool inAppBar(Element element) =>
+    element.widget is SearchAppBar ||
+    element.findAncestorWidgetOfExactType<SearchAppBar>() != null;
 
 void main() {
   late AppDatabase db;
@@ -230,11 +238,11 @@ void main() {
     fail('資料層沒有重讀過去的找書');
   }
 
-  AiFindRecord pastFind(String description) => AiFindRecord(
+  AiFindRecord pastFind(String description, {int day = 19}) => AiFindRecord(
     id: description,
     description: description,
     depth: 'normal',
-    createdAt: DateTime(2026, 11, 19).millisecondsSinceEpoch,
+    createdAt: DateTime(2026, 11, day).millisecondsSinceEpoch,
     outcome: AiFindOutcome.found,
   );
 
@@ -466,10 +474,16 @@ void main() {
       expect(fadingIn(tester, '書0'), isTrue);
 
       final rebuilt = <Widget>[];
+      final header = <Widget>[];
       final previous = debugOnRebuildDirtyWidget;
-      debugOnRebuildDirtyWidget = (element, builtOnce) {
-        // 只看已經存在的元件重建；新加入的列第一次建不算。
-        if (builtOnce) rebuilt.add(element.widget);
+      // 只看已經存在的元件重建；新加入的列第一次建不算。
+      final built = tester.allElements.toSet();
+      debugOnRebuildDirtyWidget = (element, _) {
+        if (built.add(element)) return;
+        // Selector 每次通知都會重新比對一次，值沒變時底下不重建。
+        if (element.widget is Selector0) return;
+        rebuilt.add(element.widget);
+        if (inAppBar(element)) header.add(element.widget);
       };
       addTearDown(() => debugOnRebuildDirtyWidget = previous);
 
@@ -477,7 +491,7 @@ void main() {
       for (var i = 0; i < 5; i++) {
         await tester.pump(const Duration(milliseconds: 16));
       }
-      expect(rebuilt.whereType<SearchAppBar>(), isEmpty, reason: '淡入途中不重建頁首');
+      expect(header, isEmpty, reason: '淡入途中不重建頁首');
       expect(
         rebuilt.whereType<SearchResultItem>(),
         isEmpty,
@@ -571,6 +585,133 @@ void main() {
     expect(find.text('2/2'), findsOneWidget);
   });
 
+  testWidgets('推入時紀錄分兩格建好，看得到的第一格就補滿畫面，畫面外的列等進場播完', (tester) async {
+    await tester.runAsync(() async {
+      final keywords = GetIt.instance<SearchKeywordDao>();
+      for (var i = 0; i < 40; i++) {
+        await keywords.saveKeyword('紀錄$i');
+      }
+      await SearchProvider.prefetchHistory();
+    });
+    final page = find.byType(SearchHistoryView, skipOffstage: false);
+    int built() => find
+        .descendant(
+          of: page,
+          matching: find.byType(GroupedRow, skipOffstage: false),
+          skipOffstage: false,
+        )
+        .evaluate()
+        .length;
+    double lowest() => tester
+        .renderObjectList<RenderBox>(
+          find.descendant(of: page, matching: find.byType(GroupedRow)),
+        )
+        .map((row) => row.localToGlobal(Offset(0, row.size.height)).dy)
+        .reduce((a, b) => a > b ? a : b);
+    await pushSearch(tester);
+
+    // 第一格新頁還藏著（Hero 量位置），只建頁面與前幾列。
+    await tester.pump();
+    final hidden = built();
+    // 露出來的第一格，畫面上的列都到齊。
+    await tester.pump(const Duration(milliseconds: 16));
+    final shown = built();
+    expect(hidden, lessThan(shown));
+    expect(lowest(), greaterThanOrEqualTo(600));
+
+    // 換頁途中不多建；播完才建畫面外的列。
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(built(), shown);
+    await tester.pumpAndSettle();
+    expect(built(), greaterThan(shown));
+  });
+
+  testWidgets('紀錄很多時只建畫面附近的列，紀錄沒變時通知不重建，捲到底仍是完整的卡片', (tester) async {
+    await tester.runAsync(() async {
+      final keywords = GetIt.instance<SearchKeywordDao>();
+      for (var i = 0; i < 50; i++) {
+        await keywords.saveKeyword('關鍵字 $i');
+      }
+      final finds = GetIt.instance<AiFindDao>();
+      for (var i = 0; i < 60; i++) {
+        await finds.upsert(pastFind('想看的書 $i'));
+      }
+      await finds.getNewestFirst();
+      await keywords.getByTime();
+    });
+    final provider = await pushSearch(tester);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    final rows = find.byType(GroupedRow, skipOffstage: false);
+    expect(rows, findsAtLeastNWidgets(5));
+    expect(rows.evaluate().length, lessThan(40));
+
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => provider().ready);
+    await tester.pump();
+    var rebuilt = 0;
+    final previous = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget is GroupedRow) rebuilt++;
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = previous);
+    // 紀錄沒變的通知（書源數、書架讀好、從找書頁回來重讀），列都不重建。
+    provider().setOnlyInBookshelf(true);
+    await tester.pump();
+    expect(rebuilt, 0);
+    var notified = 0;
+    void count() => notified++;
+    provider().addListener(count);
+    await tester.runAsync(() => provider().loadPastFinds());
+    expect(notified, 0);
+    await tester.runAsync(() async {
+      await GetIt.instance<AiFindDao>().upsert(pastFind('剛找完的書', day: 20));
+      await provider().loadPastFinds();
+    });
+    provider().removeListener(count);
+    expect(notified, 1);
+    await tester.pump();
+    debugOnRebuildDirtyWidget = previous;
+    expect(find.text('剛找完的書'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.text('清除搜尋紀錄'),
+      600,
+      maxScrolls: 100,
+      scrollable: find
+          .descendant(
+            of: find.byType(SearchHistoryView),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('清除搜尋紀錄'));
+    await tester.pumpAndSettle();
+    expect(find.text('清除所有搜尋紀錄？'), findsOneWidget);
+  });
+
+  testWidgets('頁首跟著搜尋狀態變的只有搜尋框，左右兩顆鈕不重建', (tester) async {
+    final provider = await searchPage(tester);
+    final rebuilt = <Element>[];
+    final previous = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (inAppBar(element)) rebuilt.add(element);
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = previous);
+
+    provider.onSearchStart();
+    await tester.pump();
+    expect(find.byTooltip('結束搜尋'), findsOneWidget);
+    final widgets = rebuilt.map((e) => e.widget);
+    expect(widgets.whereType<SearchField>(), isNotEmpty);
+    expect(widgets.whereType<GlassNavHeader>(), isEmpty);
+    expect(widgets.whereType<GlassIconButton>(), isEmpty);
+    debugOnRebuildDirtyWidget = previous;
+    provider.onSearchFinish(isEmpty: true);
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('只有搜尋進度改變時，結果卡與頁首不跟著重建', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -587,8 +728,12 @@ void main() {
     provider.onSearchSuccess([book('已經顯示的書')]);
     await tester.pumpAndSettle();
     final rebuilt = <Widget>[];
+    final header = <Widget>[];
     final previous = debugOnRebuildDirtyWidget;
-    debugOnRebuildDirtyWidget = (element, _) => rebuilt.add(element.widget);
+    debugOnRebuildDirtyWidget = (element, _) {
+      rebuilt.add(element.widget);
+      if (inAppBar(element)) header.add(element.widget);
+    };
     addTearDown(() => debugOnRebuildDirtyWidget = previous);
 
     provider.onSearchProgress(
@@ -602,10 +747,147 @@ void main() {
 
     expect(find.text('正在搜尋 1/60'), findsOneWidget);
     expect(rebuilt.whereType<SearchResultItem>(), isEmpty);
-    expect(rebuilt.whereType<SearchAppBar>(), isEmpty);
+    expect(header, isEmpty);
     debugOnRebuildDirtyWidget = previous;
     provider.onSearchFinish(isEmpty: false);
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('一批結果進來時一格只建三張書卡，位置一開始就是最後的位置', (tester) async {
+    final provider = await searchPage(tester);
+    provider.onSearchStart();
+    await tester.pump();
+    final cards = find.byType(SearchResultItem, skipOffstage: false);
+    provider.onSearchSuccess([for (var i = 0; i < 40; i++) book('書$i')]);
+    var built = 0;
+    double? second;
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+      final now = cards.evaluate().length;
+      expect(now - built, lessThanOrEqualTo(3));
+      built = now;
+      if (i == 0) second = tester.getTopLeft(find.text('書1')).dy;
+    }
+    expect(built, greaterThan(6));
+    final placed = {
+      for (var i = 0; i < 5; i++) i: tester.getTopLeft(find.text('書$i')).dy,
+    };
+    expect(placed[1], second);
+    // 佔位和真的書卡一樣高。
+    expect(
+      tester.getSize(cards.first).height,
+      moreOrLessEquals(
+        SearchResultItem.heightOf(tester.element(cards.first)),
+        epsilon: 0.5,
+      ),
+    );
+    provider.onSearchFinish(isEmpty: false);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('捲得很深時換排序、換篩選：位置照舊，看得到的書卡幾格內就到齊', (tester) async {
+    final provider = await searchPage(tester);
+    provider.onSearchStart();
+    provider.onSearchSuccess([
+      for (var i = 0; i < 300; i++) book('書${(i * 7919) % 1000}號$i'),
+    ]);
+    provider.onSearchFinish(isEmpty: false);
+    await tester.pumpAndSettle();
+    final cards = find.byType(SearchResultItem);
+    // 用手捲過，順序固定住。
+    await tester.drag(find.byType(ListView).last, const Offset(0, -200));
+    await tester.pumpAndSettle();
+    final position = Scrollable.of(tester.element(cards.first)).position;
+    while (position.pixels < 12000) {
+      position.jumpTo(position.pixels + 600);
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    final deep = position.pixels;
+    final screenful = cards.evaluate().length;
+
+    // 新的列還在淡入，分幾格建；前面捲過的幾百本不排進隊伍。
+    provider.updateSortMode(SearchResultSortMode.name);
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(i == 0 ? null : const Duration(milliseconds: 8));
+      expect(position.pixels, deep);
+    }
+    expect(cards.evaluate().length, greaterThanOrEqualTo(screenful - 1));
+    await tester.pumpAndSettle();
+    expect(position.pixels, deep);
+
+    // 結果變少：同一格就停在底部，書卡都在，之後不再移動。
+    await tester.drag(find.byType(ListView).last, const Offset(0, -50));
+    await tester.pumpAndSettle();
+    provider.setAuthorFilter('沒有這個人');
+    await tester.pumpAndSettle();
+    expect(cards, findsNothing);
+    provider.clearResultFilters();
+    await tester.pump();
+    expect(cards, findsWidgets, reason: '由空變有，當格就有書卡');
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('又到一批結果時，畫面上沒變的書卡不重建', (tester) async {
+    final provider = await searchPage(tester);
+    provider.onSearchStart();
+    final shown = [book('甲書'), book('乙書')];
+    provider.onSearchSuccess(shown);
+    await tester.pumpAndSettle();
+    List<Widget> cards() => [
+      for (final card in find.byType(SearchResultItem).evaluate()) card.widget,
+    ];
+    final before = cards();
+    provider.onSearchSuccess([...shown, book('丙書')]);
+    await tester.pumpAndSettle();
+    expect(cards().take(2), before);
+    expect(cards(), hasLength(3));
+    provider.onSearchFinish(isEmpty: false);
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('換深色、放大字級後，沿用的書卡跟著換色、變高', (tester) async {
+    Widget app(Brightness brightness, double scale) => MaterialApp(
+      theme: buildAppTheme(AppStyle.paper, brightness),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(scale)),
+        child: child!,
+      ),
+      home: const SearchPage(),
+    );
+    await tester.pumpWidget(app(Brightness.light, 1));
+    await tester.pumpAndSettle();
+    final provider = Provider.of<SearchProvider>(
+      tester.element(find.byType(SearchAppBar)),
+      listen: false,
+    );
+    provider.onSearchStart();
+    provider.onSearchSuccess([book('甲書'), book('乙書')]);
+    provider.onSearchFinish(isEmpty: false);
+    await tester.pumpAndSettle();
+    Color? color() => tester
+        .widget<RichText>(
+          find.descendant(of: find.text('甲書'), matching: find.byType(RichText)),
+        )
+        .text
+        .style!
+        .color;
+    double height() =>
+        tester.getSize(find.byType(SearchResultItem).first).height;
+    final light = color();
+    final small = height();
+
+    await tester.pumpWidget(app(Brightness.dark, 1));
+    await tester.pumpAndSettle();
+    expect(color(), isNot(light));
+
+    await tester.pumpWidget(app(Brightness.dark, 2));
+    await tester.pumpAndSettle();
+    expect(height(), greaterThan(small));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('送出搜尋後收起輸入焦點不會再重建整頁', (tester) async {
@@ -1240,6 +1522,101 @@ void main() {
     await tester.pumpAndSettle();
     expect(provider.sourceFilters, contains('甲源'));
     expect(check(), findsOneWidget);
+  });
+
+  testWidgets('書源很多時篩選面板只建畫面附近的書源，最後一個捲到就能勾', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: const SearchPage(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final provider = Provider.of<SearchProvider>(
+      tester.element(find.byType(SearchAppBar)),
+      listen: false,
+    );
+    String label(int i) => '書源 ${'$i'.padLeft(3, '0')}';
+    provider.onSearchStart();
+    provider.onSearchSuccess([
+      for (var i = 0; i < 200; i++)
+        SearchBook(
+          bookUrl: 'https://b.example/$i',
+          name: '書 $i',
+          author: '作者 $i',
+          origin: 'https://s$i.example',
+          originName: label(i),
+        ),
+    ]);
+    provider.onSearchFinish(isEmpty: false);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('篩選'));
+    await tester.pump();
+    final sheet = find
+        .ancestor(
+          of: find.text('篩選搜尋結果', skipOffstage: false),
+          matching: find.byType(SafeArea, skipOffstage: false),
+        )
+        .first;
+    final rows = find.descendant(
+      of: sheet,
+      matching: find.byType(GroupedRow, skipOffstage: false),
+      skipOffstage: false,
+    );
+    // 第一格面板還在畫面外，書源列從看得到的下一格起一格補三列。
+    final hidden = rows.evaluate().length;
+    var built = hidden;
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+      final now = rows.evaluate().length;
+      expect(now - built, lessThanOrEqualTo(3));
+      built = now;
+    }
+    expect(built, greaterThan(hidden + 6));
+    await tester.pumpAndSettle();
+    expect(rows.evaluate().length, built);
+
+    // 改一個和書源無關的篩選，書源列不重建。
+    List<Widget> sourceRows() => [
+      for (final row in rows.evaluate())
+        if (row.widget case GroupedRow(:final title) && final widget)
+          if (title.startsWith('書源 ')) widget,
+    ];
+    final before = sourceRows();
+    provider.setOnlyInBookshelf(true);
+    await tester.pump();
+    provider.setOnlyInBookshelf(false);
+    await tester.pumpAndSettle();
+    expect(sourceRows(), before);
+    expect(rows.evaluate().length, inInclusiveRange(3, 40));
+
+    // 打到一半捲走再回來，字還在。
+    final author = find.descendant(of: sheet, matching: find.byType(TextField));
+    await tester.enterText(author.first, '作者');
+    await tester.pumpAndSettle();
+    final list = find
+        .descendant(of: sheet, matching: find.byType(Scrollable))
+        .first;
+    await tester.scrollUntilVisible(
+      find.descendant(of: sheet, matching: find.text(label(199))),
+      600,
+      maxScrolls: 100,
+      scrollable: list,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(of: sheet, matching: find.text(label(199))),
+    );
+    await tester.pumpAndSettle();
+    expect(provider.sourceFilters, {label(199)});
+    tester.state<ScrollableState>(list).position.jumpTo(0);
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: sheet, matching: find.text('作者')),
+      findsOneWidget,
+    );
+    expect(provider.authorFilter, '作者');
   });
 
   testWidgets('relevance order names each tier above its first book', (

@@ -270,6 +270,8 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(PreferKey.appLockMode, 'onLeave');
     await prefs.setBool(PreferKey.appCoverOnLeave, true);
+    await prefs.setString(PreferKey.webViewUserAgent, 'ThisPhone/1');
+    await prefs.setStringList(PreferKey.webViewUserAgentSites, ['a.example']);
     await prefs.setString('sync.space', 'webdav');
     await prefs.setString('sync.webdav.url', 'https://dav.example/dav');
     await prefs.setString('sync.webdav.user', 'me');
@@ -324,6 +326,8 @@ void main() {
     expect(config, containsPair(PreferKey.readerUse24HourClock, null));
     expect(config.keys, isNot(contains(PreferKey.appLockMode)));
     expect(config.keys, isNot(contains(PreferKey.appCoverOnLeave)));
+    expect(config.keys, isNot(contains(PreferKey.webViewUserAgent)));
+    expect(config.keys, isNot(contains(PreferKey.webViewUserAgentSites)));
     for (final key in SyncSettings.spaceKeys) {
       expect(config.keys, isNot(contains(key)), reason: key);
     }

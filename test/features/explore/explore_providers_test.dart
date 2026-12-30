@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:drift/drift.dart' show Variable;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
@@ -105,6 +106,70 @@ void main() {
     await provider.toggleExpand(0);
     expect(calls, 2);
     expect(provider.expandedKinds.single.title, '玄幻');
+  });
+
+  test('只有書源的回應時間變了，發現頁不重建；書源本身改了照樣跟上', () async {
+    final provider = ExploreProvider(sourceDao: dao);
+    addTearDown(provider.dispose);
+    await provider.firstSources;
+    await idle();
+    var notified = 0;
+    provider.addListener(() => notified++);
+
+    // 每搜完一次書就會寫回各書源的回應時間。
+    await dao.updateRespondTimes({'https://s.example': 321});
+    await idle();
+    expect(notified, 0);
+
+    await dao.upsert(
+      BookSource(
+        bookSourceUrl: 'https://s.example',
+        bookSourceName: '改過的書源',
+        exploreUrl: 'https://s.example/explore',
+      ),
+    );
+    await idle();
+    expect(notified, 1);
+    expect(provider.sources.single.bookSourceName, '改過的書源');
+  });
+
+  test('書源除了回應時間，哪一欄改了發現頁都跟上', () async {
+    final provider = ExploreProvider(sourceDao: dao);
+    addTearDown(provider.dispose);
+    await provider.firstSources;
+    await idle();
+    var notified = 0;
+    provider.addListener(() => notified++);
+
+    const changes = <String, Object>{
+      'bookSourceName': '新名字',
+      'bookSourceType': 2,
+      'bookSourceGroup': '甲',
+      'bookSourceComment': '說明',
+      'loginUrl': 'https://s.example/login',
+      'bookUrlPattern': 'book',
+      'customOrder': 7,
+      'weight': 7,
+      'enabled': 0,
+      'enabledCookieJar': 0,
+      'lastUpdateTime': 7,
+      'lastCheckTime': 7,
+      'concurrentRate': '1/1000',
+      'searchUrl': '/search',
+      'exploreUrl': '/other',
+      'enabledExplore': 0,
+    };
+    for (final MapEntry(key: column, :value) in changes.entries) {
+      notified = 0;
+      await db.customUpdate(
+        'UPDATE book_sources SET $column = ?',
+        variables: [Variable(value)],
+        updates: {db.bookSources},
+      );
+      await idle();
+      expect(notified, greaterThan(0), reason: column);
+    }
+    expect(provider.sources, isEmpty);
   });
 
   test('search and group filters intersect and preserve each other', () async {

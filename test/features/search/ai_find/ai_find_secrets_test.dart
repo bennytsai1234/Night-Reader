@@ -204,9 +204,7 @@ void main() {
     expect(saved.single, isNot(contains(_other)));
     final resumed = AiFindSession.restore(
       saved.single,
-      library: AppAiFindLibrary(
-        scope: SearchScope(AiFindSession.scopeOf(saved.single)!),
-      ),
+      library: (scope) => AppAiFindLibrary(scope: SearchScope(scope)),
       log: AiRepairLog.find(description: '燈下', directory: () async => logs),
       ask: (_, _) async {
         requests++;
@@ -259,7 +257,7 @@ void main() {
     await db.bookSourceDao.deleteByUrl(address);
     final resumed = AiFindSession.restore(
       saved.last,
-      library: AppAiFindLibrary(scope: SearchScope()),
+      library: (_) => AppAiFindLibrary(scope: SearchScope()),
       log: log(),
       ask: (messages, _) async {
         sent.add(messages.last.content);
@@ -344,7 +342,7 @@ void main() {
         hits.clear();
         final run = AiFindSession.restore(
           progress,
-          library: library(SearchScope(AiFindSession.scopeOf(progress)!)),
+          library: (scope) => library(SearchScope(scope)),
           log: log(),
           ask: (_, _) async {
             if (++round == 1) return _calls('search', {'keyword': '燈下'});

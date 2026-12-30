@@ -45,7 +45,8 @@ void main() {
         )
         .first;
     double slot() => tester.getSize(above(ClipRect)).width;
-    double opacity() => tester.widget<Opacity>(above(Opacity)).opacity;
+    double opacity() =>
+        tester.widget<FadeTransition>(above(FadeTransition)).opacity.value;
 
     await tester.pumpWidget(host(selecting: false));
     await tester.pumpWidget(host(selecting: true));
@@ -64,6 +65,25 @@ void main() {
       last = width;
     }
     expect(slot(), 0);
+  });
+
+  testWidgets('讓出圓圈的位置時，途中每一幀不重建圓圈，只換寬度與濃淡', (tester) async {
+    await tester.pumpWidget(host(selecting: false));
+    await tester.pumpWidget(host(selecting: true));
+    final marks = <int>[];
+    var marksBuilt = 0;
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget is BookshelfCheckMark) marksBuilt++;
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = null);
+    while (tester.hasRunningAnimations) {
+      marksBuilt = 0;
+      await tester.pump(const Duration(milliseconds: 8));
+      marks.add(marksBuilt);
+    }
+    debugOnRebuildDirtyWidget = null;
+    expect(marks.length, greaterThan(10));
+    expect(marks.toSet(), {0});
   });
 
   testWidgets('the tick and the card tint change together with the fill', (

@@ -37,11 +37,16 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/features/source_manager/source_manager_page.dart';
 
 import 'ai_find/ai_find_page.dart';
+
+import 'package:night_reader/shared/widgets/lists/kept_rows.dart';
+import 'package:night_reader/shared/widgets/lists/later_row.dart';
+
 import 'widgets/search_app_bar.dart';
 import 'widgets/search_history_view.dart';
 import 'widgets/search_result_item.dart';
 import 'widgets/search_scope_sheet.dart';
 import 'widgets/search_suggestion_view.dart';
+import 'widgets/search_filter_sheet.dart';
 
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 
@@ -111,17 +116,6 @@ class SearchView extends StatefulWidget {
   @override
   State<SearchView> createState() => _SearchViewState();
 }
-
-/// 搜尋頁首看得到的狀態；只有這些值變了才重建，搜尋進度與結果批次不會
-/// 順便更新頁首。
-typedef _TopBarState = ({
-  BookSourceKind kind,
-  List<BookSourceKind> kinds,
-  Map<BookSourceKind, int> kindCounts,
-  String scope,
-  bool precision,
-  bool unfinished,
-});
 
 /// 結果清單上方那幾個面板看得到的狀態。與結果無關的變動（例如書源失敗數）
 /// 不必連同每一列一起重建，但面板要換成新的那一個。
@@ -198,28 +192,14 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
   /// 改成淡入，不在一幀內冒出來。順序固定後新建的列是捲進來的，不播。
   bool _fadeUnseenRows = false;
 
+  /// 沒變的結果列不跟著清單重建；新的一次搜尋清空。
+  KeptRows _rows = KeptRows();
+
+  /// 一批新的結果淡入時分幾格建：頭幾格還全透明。
+  final RowBatch _arriving = RowBatch(first: 3, perFrame: 3);
+
   /// 畫面上的結果列；結果有變時先記下位置，重排後各自從舊位置滑過去。
   final _ResultMoves _moves = _ResultMoves();
-
-  static _TopBarState _topBarStateOf(SearchProvider provider) {
-    final scope = provider.searchScope;
-    return (
-      kind: provider.kind,
-      kinds: provider.kinds,
-      kindCounts: provider.kindCounts,
-      scope: scope.toString(),
-      precision: provider.precisionSearch,
-      unfinished: provider.stage.unfinished,
-    );
-  }
-
-  static bool _sameTopBar(_TopBarState before, _TopBarState after) =>
-      before.kind == after.kind &&
-      listEquals(before.kinds, after.kinds) &&
-      mapEquals(before.kindCounts, after.kindCounts) &&
-      before.scope == after.scope &&
-      before.precision == after.precision &&
-      before.unfinished == after.unfinished;
 
   /// 面板最後一次照畫面上的結果畫出的狀態。結果還在排隊時面板也停在這裡，
   /// 工具列的數量不先於結果更新。
@@ -317,11 +297,15 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
   void _trackArrivals() {
     // 新一輪搜尋開始時會先清空結果。不看「是否搜尋中」：最後一批結果可能和
     // 搜尋完成在同一幀到，那一批也要淡入。
-    if (_shownResults.isEmpty) _knownResultKeys.clear();
+    if (_shownResults.isEmpty) {
+      _knownResultKeys.clear();
+      _rows = KeptRows();
+    }
     final animate = _arrivalsPrimed;
     _arrivalsPrimed = true;
     _fadeUnseenRows = animate && !_provider.resultOrderHeld;
     _moves.rememberPositions();
+    if (_fadeUnseenRows) _arriving.begin();
     var arrived = false;
     for (final book in _shownResults) {
       final key = _resultKey(book);
@@ -439,9 +423,9 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
     );
   }
 
-  /// 頁首只建一份：結果批次換上時頁面會重建，但頁首只跟著 [_TopBarState]
-  /// 變。
-  late final _appBarSlot = _SearchAppBarSlot(
+  /// 頁首只建一份：結果批次換上時頁面會重建，頁首裡只有搜尋框自己跟著變。
+  late final _appBar = SearchAppBar(
+    provider: _provider,
     controller: _controller,
     focusNode: _inputFocus,
     onSearch: _onSearch,
@@ -473,7 +457,7 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
     return Scaffold(
       extendBodyBehindAppBar: true,
       backgroundColor: AppChrome.of(context).groupedBackground,
-      appBar: _appBarSlot,
+      appBar: _appBar,
       // 內距要從 Scaffold 內取得：延伸到頁首下方時 top 才包含頁首高度。
       body: Builder(
         builder: (bodyContext) {
@@ -911,7 +895,7 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
                   : Icons.filter_alt_outlined,
               selected: p.hasActiveResultFilters,
               blur: false,
-              onTap: () => _showResultFilterSheet(context),
+              onTap: () => showSearchFilterSheet(context),
             ),
             // 一直在，沒有篩選時灰掉（ADR 0059）。
             const SizedBox(width: AppSpacing.sm),
@@ -1004,90 +988,6 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
     );
   }
 
-  void _showResultFilterSheet(BuildContext context) {
-    final provider = context.read<SearchProvider>();
-
-    AppBottomSheet.showCustom<void>(
-      context: context,
-      isScrollControlled: true,
-      // 輸入框控制器由面板擁有，退場動畫結束後才釋放。
-      builder: (_) => TextControllersScope(
-        initialTexts: [provider.authorFilter, provider.blockedWords],
-        // 面板在另一條路由上，拿不到頁面的 provider；用會跟著通知重建的
-        // ChangeNotifierProvider.value 接過來，不是 Provider.value。
-        builder: (_, fields) => ChangeNotifierProvider.value(
-          value: provider,
-          child: Consumer<SearchProvider>(
-            builder: (context, p, _) {
-              final [authorController, blockedController] = fields;
-              final sources = p.availableSourceFilters;
-              return AppBottomSheet(
-                title: '篩選搜尋結果',
-                trailing: GlassTextButton(
-                  label: '清除',
-                  onPressed: () {
-                    authorController.clear();
-                    p.clearResultFilters();
-                  },
-                ),
-                children: [
-                  // 「只看有封面」「分類包含」拿掉了：封面是書源給不給的事，
-                  // 分類字樣各書源寫法不一（ADR 0030）。
-                  GroupedSection(
-                    children: [
-                      GroupedSwitchRow(
-                        title: '只看已加入書架',
-                        value: p.onlyInBookshelf,
-                        onChanged: p.setOnlyInBookshelf,
-                      ),
-                      GroupedTextFieldRow(
-                        label: '作者包含',
-                        controller: authorController,
-                        hintText: '不限',
-                        onChanged: p.setAuthorFilter,
-                      ),
-                    ],
-                  ),
-                  // 屏蔽詞記在手機上、每次搜尋都套用，「清除」不清它：清的是
-                  // 這次搜尋的篩選。
-                  GroupedSection(
-                    children: [
-                      GroupedTextFieldRow(
-                        label: '屏蔽詞',
-                        controller: blockedController,
-                        hintText: '不屏蔽',
-                        onChanged: p.setBlockedWords,
-                      ),
-                    ],
-                  ),
-                  if (sources.isEmpty)
-                    const GroupedSection(
-                      children: [
-                        GroupedRow(title: '目前沒有可篩選的書源', showChevron: false),
-                      ],
-                    )
-                  else
-                    GroupedSection(
-                      children: [
-                        for (final source in sources)
-                          GroupedCheckRow(
-                            translate: false,
-                            exclusive: false,
-                            title: source,
-                            selected: p.sourceFilters.contains(source),
-                            onTap: () => p.toggleSourceFilter(source),
-                          ),
-                      ],
-                    ),
-                ],
-              );
-            },
-          ),
-        ),
-      ),
-    );
-  }
-
   void _showTextDialog(
     BuildContext context, {
     required String title,
@@ -1134,6 +1034,7 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
       _ResultPanels(buildPanels: _buildPanels, select: _panelStateHeld),
     ];
     final padding = _bodyPadding;
+    final rowHeight = SearchResultItem.heightOf(context);
     // 重排時同一本書的列（連同它的狀態與畫面上的位置）跟著書走，才能從
     // 原本的位置滑到新位置。
     final indexByKey = <String, int>{
@@ -1206,78 +1107,55 @@ class _SearchViewState extends State<SearchView> with TickerProviderStateMixin {
           final startsTier =
               tier != null &&
               (index == 0 || tier != p.relevanceTierOf(results[index - 1]));
-          return _ResultEntrance(
-            // 以書名＋作者當 key，「展開來源」等列內狀態才會跟著那本書，不會
-            // 留在原本的位置。
-            key: ValueKey(key),
-            motion: _motion,
-            animate: _arrivingResultKeys.contains(key) || _fadeUnseenRows,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (startsTier)
-                  _RelevanceTierHeader(tier: tier, first: index == 0)
-                else if (index > 0)
-                  const InsetSeparator(indent: ExploreBookItem.textIndent),
-                // 只有書卡滑動；段名與分隔線屬於清單的位置，照新版面。
-                _ResultMove(
-                  key: const ValueKey('book'),
-                  moves: _moves,
-                  motion: _motion,
-                  child: SearchResultItem(
-                    result: _aggregated(book),
-                    covers: p.covers,
-                    onOpen: (cover) => p.rememberOpenedCard(book, shown: cover),
-                    onLongPress: (rect) => _showBookMenu(book, rect),
-                    isInBookshelf: p.isInBookshelf(book),
+          final inShelf = p.isInBookshelf(book);
+          return _rows.of(
+            key,
+            (
+              identityHashCode(book),
+              book.origins.length,
+              startsTier ? tier : null,
+              index == 0,
+              inShelf,
+              rowHeight,
+            ),
+            () => _ResultEntrance(
+              // 以書名＋作者當 key，「展開來源」等列內狀態才會跟著那本書，不會
+              // 留在原本的位置。
+              key: ValueKey(key),
+              motion: _motion,
+              animate: () =>
+                  _arrivingResultKeys.contains(key) || _fadeUnseenRows,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (startsTier)
+                    _RelevanceTierHeader(tier: tier, first: index == 0)
+                  else if (index > 0)
+                    const InsetSeparator(indent: ExploreBookItem.textIndent),
+                  LaterRow(
+                    key: const ValueKey('book'),
+                    batch: _arriving,
+                    height: rowHeight,
+                    // 只有書卡滑動；段名與分隔線屬於清單的位置，照新版面。
+                    child: _ResultMove(
+                      moves: _moves,
+                      motion: _motion,
+                      child: SearchResultItem(
+                        result: _aggregated(book),
+                        covers: p.covers,
+                        onOpen: (cover) =>
+                            p.rememberOpenedCard(book, shown: cover),
+                        onLongPress: (rect) => _showBookMenu(book, rect),
+                        isInBookshelf: inShelf,
+                      ),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           );
         },
-      ),
-    );
-  }
-}
-
-/// 結果頁首只跟著 [_TopBarState] 重建；搜尋進度與結果批次的通知不會更新它。
-class _SearchAppBarSlot extends StatelessWidget implements PreferredSizeWidget {
-  const _SearchAppBarSlot({
-    required this.controller,
-    required this.focusNode,
-    required this.onSearch,
-    required this.onScopePressed,
-    required this.onBack,
-    required this.onAiFind,
-  });
-
-  final TextEditingController controller;
-  final FocusNode focusNode;
-  final ValueChanged<String> onSearch;
-  final VoidCallback onScopePressed;
-  final VoidCallback onBack;
-  final VoidCallback onAiFind;
-
-  @override
-  Size get preferredSize => const GlassNavHeader().preferredSize;
-
-  @override
-  Widget build(BuildContext context) {
-    final provider = context.read<SearchProvider>();
-    return Selector<SearchProvider, _TopBarState>(
-      selector: (_, provider) => _SearchViewState._topBarStateOf(provider),
-      shouldRebuild: (before, after) =>
-          !_SearchViewState._sameTopBar(before, after),
-      builder: (context, _, _) => SearchAppBar(
-        controller: controller,
-        focusNode: focusNode,
-        provider: provider,
-        onSearch: onSearch,
-        onScopePressed: onScopePressed,
-        onBack: onBack,
-        onAiFind: onAiFind,
       ),
     );
   }
@@ -1378,7 +1256,6 @@ class _FadeSwap extends StatelessWidget {
 /// 哪裡無關。只是畫的位置平移，不改版面。
 class _ResultMove extends StatefulWidget {
   const _ResultMove({
-    super.key,
     required this.moves,
     required this.motion,
     required this.child,
@@ -1620,7 +1497,9 @@ class _ResultEntrance extends StatefulWidget {
   });
 
   final _ResultMotion motion;
-  final bool animate;
+
+  /// 這一列第一次建出來時問一次。
+  final bool Function() animate;
   final Widget child;
 
   @override
@@ -1635,7 +1514,7 @@ class _ResultEntranceState extends State<_ResultEntrance>
   @override
   void initState() {
     super.initState();
-    if (!widget.animate) return;
+    if (!widget.animate()) return;
     final controller = AnimationController(
       vsync: this,
       duration: AppMotion.fade,

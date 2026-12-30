@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_book_tiles.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 
 import '../../support/app_harness.dart';
@@ -15,6 +16,9 @@ import '../../support/shelf_fakes.dart';
 /// 一幀裡重建的書卡與頁首數；[freshCards] 是第一次換上畫面的新書卡
 /// （換排序後的新清單整份都是新的元素）。[cards] 只算已經建過的重建。
 typedef _FrameBuilds = ({int cards, int freshCards, int headers});
+
+/// 逐幀推時一幀的長度。
+const _frame = Duration(milliseconds: 16);
 
 void main() {
   /// 點選單上的字；選單在最上層，取最後一個。
@@ -34,16 +38,20 @@ void main() {
     var cards = 0;
     var freshCards = 0;
     var headers = 0;
-    debugOnRebuildDirtyWidget = (element, builtOnce) {
+    // 已經在畫面上的元件自己記：回呼的第二個參數平常永遠是 false
+    // （debugPrintRebuildDirtyWidgets 開著才會變）。
+    final built = tester.allElements.toSet();
+    debugOnRebuildDirtyWidget = (element, _) {
       final widget = element.widget;
+      final again = !built.add(element);
       if (widget is BookshelfGridTile || widget is BookshelfListCard) {
-        if (builtOnce) {
+        if (again) {
           cards++;
         } else {
           freshCards++;
         }
       }
-      if (builtOnce && widget is GlassNavHeader) headers++;
+      if (again && widget is GlassNavHeader) headers++;
     };
     addTearDown(() => debugOnRebuildDirtyWidget = null);
     final counts = <_FrameBuilds>[];
@@ -54,7 +62,7 @@ void main() {
         freshCards = 0;
         headers = 0;
         await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-        await tester.pump(const Duration(milliseconds: 16));
+        await tester.pump(_frame);
         counts.add((cards: cards, freshCards: freshCards, headers: headers));
       }
     } finally {
@@ -137,12 +145,17 @@ void main() {
     final first = frames.indexWhere(
       (frame) => frame.cards + frame.freshCards > 0,
     );
-    expect(first, isNot(-1), reason: '新順序的清單要在交叉淡化開始的那一幀建好');
-    for (var i = first + 1; i < frames.length; i++) {
+    expect(first, isNot(-1), reason: '新順序的清單要在畫面靜止時建好');
+    // 新清單全透明的那一段（[AppMotion.stillGap]）：分幾幀建，一幀最多三張、
+    // 每張只建一次；淡化一開始就不再建。
+    final fading =
+        first + AppMotion.stillGap.inMicroseconds ~/ _frame.inMicroseconds;
+    for (final (i, frame) in frames.indexed.skip(first)) {
+      expect(frame.cards, 0, reason: '第 $i 幀不重建已經建好的書卡');
       expect(
-        frames[i].cards + frames[i].freshCards,
-        0,
-        reason: '第 $i 幀不再重建清單：交叉淡化開始時清單已經是新的',
+        frame.freshCards,
+        i < fading ? lessThanOrEqualTo(3) : 0,
+        reason: '第 $i 幀：淡化從第 $fading 幀開始，那時清單已經是新的',
       );
     }
     await closeBookshelf(tester);

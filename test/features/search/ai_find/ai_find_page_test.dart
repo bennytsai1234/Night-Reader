@@ -280,7 +280,7 @@ void main() {
               work: BackgroundWork(platform: _Platform()),
               reopen: (progress, log) async => AiFindSession.restore(
                 progress,
-                library: _Library(),
+                library: (_) => _Library(),
                 log: log,
                 ask: (_, _) async => throw StateError('不該再問'),
               ),
@@ -354,7 +354,7 @@ void main() {
                 work: work,
                 reopen: (progress, log) async => AiFindSession.restore(
                   progress,
-                  library: _Library(),
+                  library: (_) => _Library(),
                   log: log ?? newLog('補充'),
                   serviceLabel: changed ? 'new.example · m' : 'ai.example · m',
                   ask: (messages, _) async {
@@ -937,6 +937,89 @@ void main() {
     expect(find.text('沒有結果：用完 36 輪還沒交出'), findsOneWidget);
   });
 
+  testWidgets('拉開「看過沒推薦」時先建前幾本、之後一格兩本', (tester) async {
+    await show(
+      tester,
+      AiFindPage(
+        prefs: await prefs(),
+        record: AiFindRecord(
+          id: 'x',
+          description: '修仙',
+          depth: 'normal',
+          createdAt: 0,
+          outcome: AiFindOutcome.found,
+          passed: [
+            for (var i = 0; i < 30; i++) (book: _book('書$i'), reason: '不合'),
+          ],
+        ),
+      ),
+    );
+    final books = find.textContaining(RegExp(r'^書\d+$'), skipOffstage: false);
+    await tester.tap(find.text('看過沒推薦'));
+    await tester.pump();
+    var built = books.evaluate().length;
+    expect(built, 5);
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+      final now = books.evaluate().length;
+      expect(now - built, lessThanOrEqualTo(2));
+      built = now;
+    }
+    await tester.pumpAndSettle();
+    expect(books.evaluate().length, 30);
+  });
+
+  testWidgets('在這一頁找完後，上面推入別頁時報告不重建', (tester) async {
+    late AiFindRun run;
+    await show(
+      tester,
+      AiFindPage(
+        prefs: await prefs(),
+        startRun:
+            ({
+              required description,
+              required depth,
+              required count,
+              required avoid,
+              required preference,
+              required service,
+              required scope,
+            }) => run = AiFindRun(
+              AiFindSession(
+                description: description,
+                depth: depth,
+                library: _Library(),
+                ask: (_, _) async =>
+                    _call('submit', {'books': [], 'summary': '沒找到想要的'}),
+                log: logOf(description),
+              ),
+              save: (_) async {},
+              progress: _MemoryFile(),
+              work: BackgroundWork(platform: _Platform()),
+            ),
+      ),
+    );
+    await tester.enterText(find.byType(TextField), '穿越');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('開始找書'));
+    await settle(tester, () => run.isFinished);
+    await tester.pumpAndSettle();
+    expect(find.text('沒找到想要的'), findsOneWidget);
+
+    final rebuilt = <Widget>[];
+    final previous = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (element, _) => rebuilt.add(element.widget);
+    addTearDown(() => debugOnRebuildDirtyWidget = previous);
+    unawaited(
+      Navigator.of(tester.element(find.byType(AiFindPage)))
+          .push(MaterialPageRoute<void>(builder: (_) => const Scaffold())),
+    );
+    await tester.pumpAndSettle();
+    expect(rebuilt.whereType<AiFindPage>(), isEmpty);
+    expect(rebuilt.whereType<GroupedSection>(), isEmpty);
+    debugOnRebuildDirtyWidget = previous;
+  });
+
   testWidgets('a report with no picks still lists the books it saw but did not '
       'recommend; collapsed by default, expands and opens details', (
     tester,
@@ -1122,7 +1205,7 @@ void main() {
               reopen: (progress, log) async {
                 final next = AiFindSession.restore(
                   progress,
-                  library: _Library(),
+                  library: (_) => _Library(),
                   ask: (_, _) async =>
                       _call('submit', {'books': [], 'summary': '沒找到想要的'}),
                   log: log,

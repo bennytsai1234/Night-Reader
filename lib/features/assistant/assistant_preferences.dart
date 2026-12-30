@@ -532,6 +532,7 @@ const assistantUnavailablePreferences = {
   PreferKey.audiobookListener: '收聽識別碼',
   PreferKey.threadCount: '搜尋內部參數',
   PreferKey.webViewUserAgent: '系統瀏覽器資料',
+  PreferKey.webViewUserAgentSites: '系統瀏覽器資料',
   PreferKey.autoReadSpeed: '舊版自動翻頁速度',
   PreferKey.orphanedBooksSwitched: '換源完成標記',
   PreferKey.downloadsPausedAll: '下載佇列的執行狀態',

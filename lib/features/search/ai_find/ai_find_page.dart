@@ -22,6 +22,8 @@ import 'package:night_reader/shared/widgets/book/book_cover_widget.dart';
 import 'package:night_reader/features/book_detail/book_detail_page.dart';
 import 'package:night_reader/features/explore/widgets/explore_book_item.dart';
 import 'package:night_reader/features/search/models/search_scope.dart';
+import 'package:night_reader/shared/widgets/lists/kept_rows.dart';
+import 'package:night_reader/shared/widgets/lists/later_row.dart';
 import 'package:night_reader/features/search/widgets/search_result_item.dart';
 import 'package:night_reader/features/source_manager/ai_repair/ai_repair_settings_page.dart';
 import 'package:night_reader/features/source_manager/ai_repair/ai_task_preference_row.dart';
@@ -29,6 +31,9 @@ import 'package:night_reader/features/source_manager/ai_repair/ai_run_steps.dart
 import 'package:night_reader/features/source_manager/ai_repair/repair_runs.dart';
 import 'package:night_reader/features/source_manager/ai_repair/source_repair_page.dart'
     show aiInfoIcon, aiRunMenuItems, aiStepsHistory, repairRunControls;
+import 'package:night_reader/shared/layout/readable_width.dart';
+import 'package:night_reader/shared/navigation/app_page_transition.dart';
+import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/fade_switch.dart';
@@ -183,6 +188,28 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
     },
   );
 
+  /// 書列的內容做完就不變：進度、背景工作的位置換了時不跟著重建。
+  final KeptRows _pickRows = KeptRows();
+
+  /// 進場播完了。
+  bool _entered = false;
+
+  /// 進場播完之後才在這一頁看著做完的那一次：結果淡入的頭幾格還全透明。
+  AiFindSession? _finishedHere;
+
+  /// 結果一次冒出好幾本：做完時淡入，按「看過沒推薦」時從上往下拉開。
+  final RowBatch _arriving = RowBatch(first: 2, perFrame: 2);
+  final RowBatch _expanding = RowBatch(first: 5, perFrame: 2);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_entering != null) return;
+    _entering = TransitionSettled.entered(context).then((_) => _entered = true);
+  }
+
+  Future<void>? _entering;
+
   @override
   void initState() {
     super.initState();
@@ -252,7 +279,7 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
       ..addListener(_redraw);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final route = ModalRoute.of(context);
+      final route = pageRouteOf(context);
       run.route = route;
       final animation = route?.animation;
       if (animation == null || animation.isCompleted) {
@@ -494,6 +521,12 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
   Widget build(BuildContext context) {
     final session = _run?.session;
     final record = widget.record ?? session?.record;
+    if (_entered && session != null && record == null) {
+      _finishedHere = session;
+    } else if (_finishedHere != null) {
+      if (identical(_finishedHere, session)) _arriving.begin();
+      _finishedHere = null;
+    }
     return Scaffold(
       extendBodyBehindAppBar: true,
       appBar: GlassNavHeader(
@@ -695,6 +728,20 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
     ];
   }
 
+  Widget _pickRow(
+    AiFindPick pick, {
+    required Object id,
+    required RowBatch batch,
+  }) {
+    final row = _AiFindPickRow(pick: pick, bookPage: widget.bookPage);
+    return _pickRows.of(
+      id,
+      (pick, widget.bookPage),
+      () =>
+          LaterRow(batch: batch, height: row.roughHeight(context), child: row),
+    );
+  }
+
   /// 做完的那一次（[finished]，最後一張是「完成」）或過去的一次。
   List<Widget> _report(
     BuildContext context,
@@ -725,8 +772,8 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
           GroupedSection(
             children: [
               GroupedRow(title: '推薦 · ${record.picks.length}', heading: true),
-              for (final pick in record.picks)
-                _AiFindPickRow(pick: pick, bookPage: widget.bookPage),
+              for (final (i, pick) in record.picks.indexed)
+                _pickRow(pick, id: ('pick', i), batch: _arriving),
             ],
           ),
         if (record.passed.isNotEmpty)
@@ -737,15 +784,19 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
                 value: '${record.passed.length} 本',
                 trailing: ExpandChevron(turn: _expansion.turnOf('passed')),
                 showChevron: false,
-                onTap: () => _expansion.toggle(context, 'passed'),
+                onTap: () {
+                  _expanding.begin();
+                  _expansion.toggle(context, 'passed');
+                },
               ),
               ..._expansion.rowsOf(
                 context,
                 'passed',
                 count: record.passed.length,
-                row: (i) => _AiFindPickRow(
-                  pick: record.passed[i],
-                  bookPage: widget.bookPage,
+                row: (i) => _pickRow(
+                  record.passed[i],
+                  id: ('passed', i),
+                  batch: _expanding,
                 ),
               ),
             ],
@@ -833,6 +884,24 @@ class _AiFindPickRow extends StatelessWidget implements GroupedSkeletonItem {
         AppTextStyles.bodySm.copyWith(height: 1.45, color: scheme.onSurface),
       ),
     ];
+  }
+
+  /// 這一列大約多高：理由照字數估，不排字。還沒建時佔位用（[LaterRow]）。
+  double roughHeight(BuildContext context) {
+    final width =
+        MediaQuery.sizeOf(context).width -
+        ReadableWidth.insetOf(context).horizontal -
+        AppGrouped.margin * 2 -
+        _padding.horizontal -
+        ExploreBookItem.coverWidth -
+        AppSpacing.lg;
+    var height = 0.0;
+    for (final (gap, text, style) in _lines(context)) {
+      final size = MediaQuery.textScalerOf(context).scale(style.fontSize!);
+      height +=
+          gap + (text.length * size / width).ceil() * size * style.height!;
+    }
+    return math.max(height, ExploreBookItem.coverHeight) + _padding.vertical;
   }
 
   @override

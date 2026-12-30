@@ -106,6 +106,29 @@ void main() {
     expect(result?['body'], '<html>內容</html>');
   });
 
+  // 標頭名稱不分大小寫，同不開網頁的請求；沒寫就用手機瀏覽器自己的（ADR
+  // 0072）。
+  testWidgets('the page is opened with the identity the source writes', (
+    tester,
+  ) async {
+    const url = 'https://site.test/';
+    for (final (headers, expected) in [
+      (null, <String>[]),
+      ({'user-agent': 'Written/1'}, ['Written/1']),
+    ]) {
+      webView.userAgents.clear();
+      final page = BackstageWebView(
+        url: url,
+        headerMap: headers,
+      ).getStrResponse();
+      await tester.pump();
+      webView.pageFinished(url);
+      await tester.pump(const Duration(milliseconds: 1100));
+      await page;
+      expect(webView.userAgents, expected);
+    }
+  });
+
   // R7：sourceRegex 等網頁真的載入、整段符合的資源網址（Legado
   // onLoadResource）；WebView 套件收不到這個事件，改讀 Resource Timing。
   testWidgets('a resource the page loads later is waited for, and the source '
@@ -252,7 +275,11 @@ void main() {
       ClearanceResult? atHome;
       unawaited(
         solver
-            .solve(Uri.parse('http://10.0.0.1/'), SourceNetPolicy.publicOnly)
+            .solve(
+              Uri.parse('http://10.0.0.1/'),
+              SourceNetPolicy.publicOnly,
+              'A',
+            )
             .then((r) => atHome = r),
       );
       await tester.pump();
@@ -262,11 +289,16 @@ void main() {
       ClearanceResult? redirected;
       unawaited(
         solver
-            .solve(Uri.parse('https://site.test/'), SourceNetPolicy.publicOnly)
+            .solve(
+              Uri.parse('https://site.test/'),
+              SourceNetPolicy.publicOnly,
+              'A',
+            )
             .then((r) => redirected = r),
       );
       await tester.pump();
       expect(webView.loaded, ['https://site.test/']);
+      expect(webView.userAgents, ['A'], reason: '用請求送的標識通過檢查');
       expect(
         await webView.navigate('http://home.test/'),
         NavigationDecision.prevent,
@@ -360,6 +392,9 @@ class _RecordingWebView extends WebViewPlatform {
   /// 網頁開過的網址（`loadRequest`）。
   final List<String> loaded = [];
 
+  /// 開網頁前設的瀏覽器標識。
+  final List<String?> userAgents = [];
+
   /// 直接給內容開的網頁（`loadHtmlString`）。
   final List<String> html = [];
   Completer<void>? pendingLoad;
@@ -402,7 +437,8 @@ class _Controller extends PlatformWebViewController {
   Future<void> setBackgroundColor(Color color) async {}
 
   @override
-  Future<void> setUserAgent(String? userAgent) async {}
+  Future<void> setUserAgent(String? userAgent) async =>
+      _web.userAgents.add(userAgent);
 
   @override
   Future<void> setPlatformNavigationDelegate(

@@ -136,11 +136,99 @@ void main() {
     final raw = jsonDecode(record.picksJson) as List<dynamic>;
     expect((raw[1] as Map).containsKey('book'), isFalse);
     expect((raw[1] as Map)['passed'], isA<Map>());
-    expect(AiFindRecord.picksFrom(record.picksJson).map((p) => p.book.name), [
-      '推薦',
-    ], reason: '舊版的讀法只認 book 鍵，不會把排除的書當成推薦');
-    expect(AiFindRecord.passedFrom(record.picksJson).map((p) => p.book.name), [
-      '排除',
+  });
+
+  /// 資料表直接讀出的那一筆，書單還沒有人看過。
+  AiFindRecord unread(String picksJson) => AiFindRecord.row(
+    id: 'x',
+    description: '修仙',
+    depth: 'normal',
+    createdAt: 1,
+    outcome: AiFindOutcome.found,
+    failure: '',
+    summary: '說明',
+    picksJson: picksJson,
+    rounds: 3,
+    tokens: 4,
+  );
+
+  test('讀清單時不解析書單，第一次看報告才解析一次', () async {
+    await dao.upsert(
+      AiFindRecord(
+        id: 'a',
+        description: '想看的書',
+        depth: 'normal',
+        createdAt: 1,
+        outcome: AiFindOutcome.found,
+        picks: [
+          (
+            book: SearchBook(name: '書', bookUrl: 'u', origin: 'o'),
+            reason: '好看',
+          ),
+        ],
+      ),
+    );
+    final row = (await dao.getNewestFirst()).single;
+    expect(row.description, '想看的書');
+    expect(row.booksRead, isFalse);
+
+    expect(row.picks.single.book.name, '書');
+    expect(row.booksRead, isTrue);
+    expect(row.passed, isEmpty);
+    expect(identical(row.picks, row.picks), isTrue);
+  });
+
+  test('書單壞掉或是舊格式時，看報告只略過讀不懂的，不丟例外', () {
+    for (final broken in [
+      '',
+      '不是 JSON',
+      '{"book":1}',
+      'null',
+      '[1,"a",null]',
+    ]) {
+      final record = unread(broken);
+      expect(record.picks, isEmpty, reason: broken);
+      expect(record.passed, isEmpty, reason: broken);
+      expect(record.picksJson, '[]', reason: broken);
+    }
+    final record = unread(
+      jsonEncode([
+        {
+          'book': {'name': '沒有理由', 'bookUrl': 'u', 'origin': 'o'},
+        },
+        {
+          'book': {'name': 7, 'bookUrl': 'u', 'origin': 'o'},
+          'reason': '書名不是字',
+        },
+        {
+          'book': {'name': '好的', 'bookUrl': 'u', 'origin': 'o'},
+          'reason': '看得懂',
+        },
+      ]),
+    );
+    expect(record.picks.single.book.name, '好的');
+  });
+
+  test('沒看過的紀錄寫出的內容，和看過的一模一樣', () {
+    // 舊版存的書卡欄位較少，寫出時補齊成現在的樣子。
+    final stored = jsonEncode([
+      {
+        'book': {'name': '推薦', 'bookUrl': 'u1', 'origin': 'o', 'coverUrl': 'c'},
+        'reason': '好看',
+      },
+      {
+        'passed': {'name': '排除', 'bookUrl': 'u2', 'origin': 'o'},
+        'reason': '太慢',
+      },
     ]);
+    final read = unread(stored);
+    expect((read.picks.length, read.passed.length), (1, 1));
+
+    expect(unread(stored).picksJson, read.picksJson);
+    expect(jsonEncode(unread(stored).toJson()), jsonEncode(read.toJson()));
+    expect(
+      jsonEncode(AiFindRecord.fromJson(unread(stored).toJson()).toJson()),
+      jsonEncode(read.toJson()),
+    );
   });
 }

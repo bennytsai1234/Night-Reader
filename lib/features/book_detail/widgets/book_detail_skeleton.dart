@@ -1,10 +1,15 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/features/settings/settings_provider.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/lists/hidden_first_frame.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_text.dart';
@@ -35,7 +40,6 @@ class BookDetailSkeleton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final total = book.totalChapterNum;
-    final intro = book.getShownIntro();
     final hasMines =
         book.bookKind == BookSourceKind.novel &&
         context.select<SettingsProvider?, bool>(
@@ -47,17 +51,19 @@ class BookDetailSkeleton extends StatelessWidget {
         children: [
           // 書源狀態的小膠囊要等資料才知道寫什麼，留白；書源名稱排在它左邊，
           // 位置跟著它的寬度，也留白（本地書沒有膠囊，照畫）。
-          _Shaped(
-            BookInfoDetails(
-              book: book.isLocal ? book : book.copyWith(originName: ''),
-              statusChip: const SizedBox.shrink(),
-              mineScan: hasMines ? MineScanRow.scanning() : null,
+          AfterHiddenFrame(
+            child: _Shaped(
+              BookInfoDetails(
+                book: book.isLocal ? book : book.copyWith(originName: ''),
+                statusChip: const SizedBox.shrink(),
+                mineScan: hasMines ? MineScanRow.scanning() : null,
+              ),
             ),
           ),
-          if (intro.isNotEmpty) ...[
-            _Shaped(BookInfoIntro(book: book)),
-            if (total > 0) _tocBar('目錄（共 $total 章）'),
-          ],
+          _IntroSkeleton(
+            book: book,
+            tocBar: total > 0 ? _tocBar('目錄（共 $total 章）') : null,
+          ),
         ],
       ),
     );
@@ -120,6 +126,86 @@ class _TocButton extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// 簡介與它下面的目錄標題列。頁面剛推進來、還沒露出來的那一幀只排前幾段，
+/// 其餘每幀補幾段（ADR 0037 策略一）：長簡介第一次排字要好幾毫秒，全擠在
+/// 第一幀會讓點下去慢一拍才動。系統關閉動畫時一次排完。
+class _IntroSkeleton extends StatefulWidget {
+  const _IntroSkeleton({required this.book, required this.tocBar});
+
+  final Book book;
+  final Widget? tocBar;
+
+  @override
+  State<_IntroSkeleton> createState() => _IntroSkeletonState();
+}
+
+class _IntroSkeletonState extends State<_IntroSkeleton> with HiddenFirstFrame {
+  /// 一幀最多排這麼多字，至少一段。
+  static const int _perFrame = 150;
+
+  late List<String> _lines = BookInfoIntro.linesOf(widget.book);
+
+  /// 排好幾段；還沒決定要不要分幀時是 null。
+  int? _ready;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_ready != null) return;
+    if (!firstFrameHidden || MediaQuery.disableAnimationsOf(context)) {
+      _ready = _lines.length;
+      return;
+    }
+    _ready = _after(0);
+    unawaited(_grow());
+  }
+
+  @override
+  void didUpdateWidget(_IntroSkeleton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (identical(widget.book, oldWidget.book)) return;
+    final lines = BookInfoIntro.linesOf(widget.book);
+    // 讀到同一本書較新的一份，簡介通常沒變：照原本的進度繼續補。
+    if (listEquals(lines, _lines)) return;
+    _lines = lines;
+    _ready = lines.length;
+  }
+
+  Future<void> _grow() async {
+    while (_ready! < _lines.length) {
+      await SchedulerBinding.instance.endOfFrame;
+      if (!mounted) return;
+      if (_ready! >= _lines.length) return;
+      setState(() => _ready = _after(_ready!));
+    }
+  }
+
+  /// 已經排好 [ready] 段，下一幀排到第幾段。
+  int _after(int ready) {
+    var end = ready;
+    var length = 0;
+    while (end < _lines.length &&
+        (end == ready || length + _lines[end].length <= _perFrame)) {
+      length += _lines[end++].length;
+    }
+    return end;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_lines.isEmpty) return const SizedBox.shrink();
+    final ready = _ready!;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _Shaped(BookInfoIntro.lines(_lines.sublist(0, ready))),
+        // 位置跟著整篇簡介的高度，排完才放。
+        if (ready == _lines.length) ?widget.tocBar,
+      ],
     );
   }
 }

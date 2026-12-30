@@ -1,12 +1,15 @@
 import 'dart:ui' show CheckedState;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
+import 'package:night_reader/shared/widgets/lists/later_row.dart';
+import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 
 import '../../../support/opener.dart';
 
@@ -37,6 +40,177 @@ void main() {
     }
 
     expect(await labelLeft(on: false), await labelLeft(on: true));
+  });
+
+  // 60Hz 與每格都慢一倍的手機。
+  for (final (scale, frame, count) in const [
+    (1.0, Duration(microseconds: 16667), 10),
+    (1.3, Duration(microseconds: 16667), 10),
+    (2.0, Duration(microseconds: 16667), 10),
+    (1.0, Duration(microseconds: 33333), 10),
+    (1.0, Duration(microseconds: 33333), 30),
+  ]) {
+    testWidgets('選單打開：第一格只建前三項，其餘兩格內補完，露出來的都建好了；'
+        '選單的大小從頭到尾不變（$count 項、字級 $scale、一格 '
+        '${frame.inMilliseconds} 毫秒）', (tester) async {
+      tester.view.physicalSize = const Size(400, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await pumpOpener(
+        tester,
+        (context) => showGlassMenu<int>(
+          context: context,
+          anchor: const Rect.fromLTWH(20, 20, 40, 40),
+          entries: [
+            for (var i = 0; i < 9; i++) ...[
+              if (i == 4) const GlassMenuDivider(),
+              GlassMenuItem(
+                value: i,
+                label: '項目$i',
+                subtitle: i == 5 ? '說明' : null,
+                icon: i.isEven ? Icons.info_outline : null,
+              ),
+            ],
+            const GlassMenuItem(value: 9, label: '長長的項目名稱會折成兩行才放得下'),
+            for (var i = 10; i < count; i++)
+              GlassMenuItem(value: i, label: '項目$i'),
+          ],
+        ),
+        label: '開',
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+      );
+      await tester.tap(find.text('開'));
+      final list = find.byType(ListView);
+      final item = find.textContaining('項目', skipOffstage: false);
+      final counts = <int>[];
+      final sizes = <Size>[];
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(i == 0 ? Duration.zero : frame);
+        counts.add(item.evaluate().length);
+        sizes.add(tester.getSize(list));
+        // 展開的裁切框裡，每一段高度都有建好的項目或分隔。
+        final clip = tester.renderObject<RenderClipRRect>(
+          find.ancestor(of: list, matching: find.byType(ClipRRect)).last,
+        );
+        final open = clip.clipper!.getApproximateClipRect(clip.size).bottom;
+        final waiting = find.descendant(
+          of: list,
+          matching: find.byType(LaterRow, skipOffstage: false),
+          skipOffstage: false,
+        );
+        for (final row in waiting.evaluate()) {
+          final built = find
+              .descendant(
+                of: find.byWidget(row.widget, skipOffstage: false),
+                matching: find.byType(PressInk, skipOffstage: false),
+                skipOffstage: false,
+              )
+              .evaluate()
+              .isNotEmpty;
+          if (built) continue;
+          final box = row.renderObject! as RenderBox;
+          final top = box.localToGlobal(Offset.zero, ancestor: clip).dy;
+          expect(top, greaterThanOrEqualTo(open), reason: '第 $i 格露出空列');
+        }
+      }
+      expect(sizes.toSet(), hasLength(1));
+      if (scale == 1) {
+        expect(counts.first, 3);
+        if (count == 10) expect(counts[1], 7);
+        expect(counts[2], counts.last);
+      }
+      expect(counts[4], counts.last);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('關閉動畫時選單一次建完', (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await pumpOpener(
+      tester,
+      (context) => showGlassMenu<int>(
+        context: context,
+        anchor: const Rect.fromLTWH(20, 20, 40, 40),
+        entries: [
+          for (var i = 0; i < 9; i++) GlassMenuItem(value: i, label: '項目$i'),
+        ],
+      ),
+      label: '開',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
+    );
+    await tester.tap(find.text('開'));
+    await tester.pump();
+    expect(find.textContaining('項目', skipOffstage: false), findsNWidgets(9));
+  });
+
+  // Android 上任何無障礙服務讀過一次畫面，accessibleNavigation 就一直是真。
+  testWidgets('開著無障礙服務時選單照樣分格建，建完讀屏拿得到每一項', (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(accessibleNavigation: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final semantics = tester.ensureSemantics();
+    await pumpOpener(
+      tester,
+      (context) => showGlassMenu<int>(
+        context: context,
+        anchor: const Rect.fromLTWH(20, 20, 40, 40),
+        entries: [
+          for (var i = 0; i < 9; i++) GlassMenuItem(value: i, label: '項目$i'),
+        ],
+      ),
+      label: '開',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
+    );
+    await tester.tap(find.text('開'));
+    await tester.pump();
+    final item = find.textContaining('項目', skipOffstage: false);
+    expect(item, findsNWidgets(3));
+    await tester.pump();
+    expect(item, findsNWidgets(6));
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 9; i++) {
+      expect(find.semantics.byLabel('項目$i'), findsOne);
+    }
+    semantics.dispose();
+  });
+
+  testWidgets('長選單打開的第一格只建看得到的項目，下一格補上畫面外預留的', (tester) async {
+    await pumpOpener(
+      tester,
+      (context) => showGlassMenu<int>(
+        context: context,
+        anchor: const Rect.fromLTWH(20, 20, 40, 40),
+        entries: [
+          for (var i = 0; i < 120; i++) GlassMenuItem(value: i, label: '模型$i'),
+        ],
+      ),
+      label: '開',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
+    );
+    await tester.tap(find.text('開'));
+    await tester.pump();
+    final list = find.byType(ListView);
+    List<double> tops() => [
+      for (final row
+          in find.textContaining('模型', skipOffstage: false).evaluate())
+        (row.renderObject! as RenderBox).localToGlobal(Offset.zero).dy,
+    ];
+    final bottom = tester.getBottomLeft(list).dy;
+    final first = tops();
+    expect(first, isNotEmpty);
+    expect(first.every((top) => top < bottom), isTrue);
+    await tester.pump();
+    expect(tops().any((top) => top >= bottom), isTrue);
+
+    await tester.pumpAndSettle();
+    expect(tester.getBottomLeft(list).dy, bottom, reason: '選單的大小不變');
+    await tester.scrollUntilVisible(find.text('模型119'), 300);
+    await tester.pump();
+    expect(find.text('模型119').hitTestable(), findsOneWidget);
   });
 
   testWidgets('a toggle reads as a checkbox and a plain action as a button', (

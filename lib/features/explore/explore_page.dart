@@ -1,7 +1,9 @@
 import 'dart:collection';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
@@ -26,6 +28,9 @@ import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:night_reader/core/models/source/explore_kind.dart';
 import 'package:night_reader/features/search/search_page.dart';
 import 'package:night_reader/shared/widgets/lists/expandable_rows.dart';
+import 'package:night_reader/shared/widgets/lists/kept_rows.dart';
+import 'package:night_reader/shared/widgets/lists/later_row.dart';
+import 'package:night_reader/shared/widgets/lists/offscreen_rows.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/features/source_manager/source_editor_page.dart';
 import 'package:night_reader/features/source_manager/source_manager_page.dart';
@@ -38,6 +43,7 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
 import 'widgets/explore_skeletons.dart';
 import 'widgets/explore_source_groups_sheet.dart';
+import 'widgets/held_while_hidden.dart';
 import 'widgets/lazy_legado_explore_kind_flow.dart';
 
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
@@ -74,17 +80,20 @@ typedef _ExploreKindWidthKey = ({
   double? wordSpacing,
 });
 
-typedef _ExplorePageSelection = ({
+/// 頁首看得到的狀態；清單換了書源、頁首沒變時不重建。
+typedef _HeaderState = ({
+  bool enabled,
+  String? selectedGroup,
+  BookSourceKind kind,
+  List<BookSourceKind> kinds,
+});
+
+/// 清單區看得到的狀態。
+typedef _ListState = ({
   bool isLoadingSources,
   String? sourceLoadError,
   int? skeletonSourceCount,
   List<BookSource> sources,
-  List<String> groups,
-  Map<String, int> groupCounts,
-  Map<BookSourceKind, int> kindCounts,
-  BookSourceKind kind,
-  int totalSourceCount,
-  int allGroupCount,
   String searchQuery,
   String? selectedGroup,
 });
@@ -95,22 +104,57 @@ typedef _ExploreSourceSelection = ({
   List<ExploreKind> kinds,
 });
 
-bool _explorePageSelectionChanged(
-  _ExplorePageSelection previous,
-  _ExplorePageSelection next,
-) =>
-    previous.isLoadingSources != next.isLoadingSources ||
-    previous.sourceLoadError != next.sourceLoadError ||
-    previous.skeletonSourceCount != next.skeletonSourceCount ||
-    !identical(previous.sources, next.sources) ||
-    !identical(previous.groups, next.groups) ||
-    !identical(previous.groupCounts, next.groupCounts) ||
-    !identical(previous.kindCounts, next.kindCounts) ||
-    previous.kind != next.kind ||
-    previous.totalSourceCount != next.totalSourceCount ||
-    previous.allGroupCount != next.allGroupCount ||
-    previous.searchQuery != next.searchQuery ||
-    previous.selectedGroup != next.selectedGroup;
+_HeaderState _headerStateOf(ExploreProvider provider) => (
+  enabled:
+      provider.sourceLoadError == null &&
+      provider.totalSourceCount > 0 &&
+      !provider.isLoadingSources,
+  selectedGroup: provider.selectedGroup,
+  kind: provider.kind,
+  kinds: provider.sourceLoadError == null ? provider.kinds : const [],
+);
+
+bool _headerChanged(_HeaderState before, _HeaderState after) =>
+    before.enabled != after.enabled ||
+    before.selectedGroup != after.selectedGroup ||
+    before.kind != after.kind ||
+    !listEquals(before.kinds, after.kinds);
+
+_ListState _listStateOf(ExploreProvider provider) => (
+  isLoadingSources: provider.isLoadingSources,
+  sourceLoadError: provider.sourceLoadError,
+  skeletonSourceCount: provider.skeletonSourceCount,
+  sources: provider.sources,
+  searchQuery: provider.searchQuery,
+  selectedGroup: provider.selectedGroup,
+);
+
+/// 列的樣子只看是哪些書源、叫什麼名字；其餘欄位（啟用、分組、登入網址）用到時
+/// 才照最新的讀，變了不重建清單。
+bool _sameRows(List<BookSource> before, List<BookSource> after) {
+  if (identical(before, after)) return true;
+  if (before.length != after.length) return false;
+  for (final (i, source) in before.indexed) {
+    if (source.bookSourceUrl != after[i].bookSourceUrl ||
+        source.bookSourceName != after[i].bookSourceName) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool _listChanged(_ListState before, _ListState after) =>
+    before.isLoadingSources != after.isLoadingSources ||
+    before.sourceLoadError != after.sourceLoadError ||
+    before.skeletonSourceCount != after.skeletonSourceCount ||
+    !_sameRows(before.sources, after.sources) ||
+    before.searchQuery != after.searchQuery ||
+    before.selectedGroup != after.selectedGroup;
+
+/// 看不見時書源變了可以先記著。讀取中的骨架要換成內容時照常換：等露出來才
+/// 換，讀者會看到一次骨架換場。
+bool _canHoldList(_ListState before, _ListState after) =>
+    before.isLoadingSources == after.isLoadingSources;
 
 bool _exploreSourceSelectionChanged(
   _ExploreSourceSelection previous,
@@ -234,6 +278,14 @@ class _SourceScrollController extends ScrollController {
 class _ExplorePageContentState extends State<_ExplorePageContent>
     with TickerProviderStateMixin {
   final _scrollController = _SourceScrollController();
+
+  /// 換分組、換類型時整份清單換掉，畫面外的書源晚一格建。
+  final _offscreen = OffscreenRows();
+
+  /// 從分組面板換分組時，面板蓋著的書源列。
+  final RowBatch _covered = RowBatch(first: 0, perFrame: 4);
+
+  final KeptRows _rows = KeptRows();
   final _searchController = TextEditingController();
 
   /// 沒有發現書源時用到：連一個書源都沒有時改成帶去匯入。
@@ -314,7 +366,10 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
     _shownKind = kind;
     _shownSearchQuery = _provider!.searchQuery;
     _shownGroup = _provider!.selectedGroup;
-    if (kindChanged || filtersChanged) _cancelExpansionMotion();
+    if (kindChanged || filtersChanged) {
+      _cancelExpansionMotion();
+      _offscreen.holdForThisFrame();
+    }
     if (kindChanged || _searchController.text.trim() != _shownSearchQuery) {
       _searchController.text = _shownSearchQuery!;
     }
@@ -331,6 +386,27 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
     }
   }
 
+  /// 從分組面板選了 [group]：面板才剛開始收，上緣 [sheetTop] 以下的列還看
+  /// 不到，不和看得到的擠在同一格建；之後從上面開始一格補幾列，比面板收得快。
+  /// 畫面外的列最後才建。
+  void _selectGroup(String? group, double sheetTop) {
+    if (!mounted) return;
+    const row = AppGrouped.rowMinHeight;
+    final bottom = MediaQuery.sizeOf(context).height;
+    // 多建兩列：下一格面板往下移了一點，上緣的圓角也露出一塊。
+    final uncovered = ((sheetTop - _bodyPadding.top) / row).ceil() + 2;
+    final covered = (bottom / row).ceil() - uncovered;
+    _covered.begin(first: uncovered);
+    _provider!.setGroupFilter(group);
+    _offscreen.holdUntil(_frames(covered ~/ _covered.perFrame + 2));
+  }
+
+  static Future<void> _frames(int count) async {
+    for (var i = 0; i < count; i++) {
+      await SchedulerBinding.instance.endOfFrame;
+    }
+  }
+
   @override
   void dispose() {
     _provider?.removeListener(_onFilterChanged);
@@ -341,92 +417,91 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
     }
     _retiringMotions.clear();
     _scrollController.dispose();
+    _offscreen.dispose();
     _searchController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Selector<ExploreProvider, _ExplorePageSelection>(
-      selector: (_, provider) => (
-        isLoadingSources: provider.isLoadingSources,
-        sourceLoadError: provider.sourceLoadError,
-        skeletonSourceCount: provider.skeletonSourceCount,
-        sources: provider.sources,
-        groups: provider.groups,
-        groupCounts: provider.groupCounts,
-        kindCounts: provider.kindCounts,
-        kind: provider.kind,
-        totalSourceCount: provider.totalSourceCount,
-        allGroupCount: provider.allGroupCount,
-        searchQuery: provider.searchQuery,
-        selectedGroup: provider.selectedGroup,
+    final provider = context.read<ExploreProvider>();
+    return Scaffold(
+      extendBodyBehindAppBar: true,
+      backgroundColor: AppChrome.of(context).groupedBackground,
+      appBar: PreferredSize(
+        preferredSize: const GlassNavHeader().preferredSize,
+        child: HeldWhileHidden<_HeaderState>(
+          listenable: provider,
+          select: () => _headerStateOf(provider),
+          changed: _headerChanged,
+          builder: (context, state) => _buildHeader(context, provider, state),
+        ),
       ),
-      shouldRebuild: _explorePageSelectionChanged,
-      builder: (context, selection, _) {
-        final provider = context.read<ExploreProvider>();
-        // 內距要從 Scaffold 內取得：延伸到頁首下方時 top 才包含頁首高度。
-        final body = Builder(
-          builder: (bodyContext) {
-            _bodyPadding = MediaQuery.paddingOf(bodyContext);
-            return SkeletonSwitcher(
-              loading: provider.isLoadingSources,
+      // 內距要從 Scaffold 內取得：延伸到頁首下方時 top 才包含頁首高度。
+      body: Builder(
+        builder: (bodyContext) {
+          _bodyPadding = MediaQuery.paddingOf(bodyContext);
+          return HeldWhileHidden<_ListState>(
+            listenable: provider,
+            select: () => _listStateOf(provider),
+            changed: _listChanged,
+            canHold: _canHoldList,
+            builder: (_, state) => SkeletonSwitcher(
+              loading: state.isLoadingSources,
               skeleton: ExploreSourceListSkeleton(
                 padding: _listPadding,
-                count: provider.skeletonSourceCount,
+                count: state.skeletonSourceCount,
                 // 重新讀取時手上已有的書源；第一次讀取時是空的。
                 names: [
-                  for (final source in provider.sources) source.bookSourceName,
+                  for (final source in state.sources) source.bookSourceName,
                 ],
               ),
-              builder: (_) => _buildSourceList(provider),
-            );
-          },
-        );
-
-        return Scaffold(
-          extendBodyBehindAppBar: true,
-          backgroundColor: AppChrome.of(context).groupedBackground,
-          appBar: _buildHeader(provider),
-          body: body,
-        );
-      },
+              builder: (_) => _buildSourceList(provider, state),
+            ),
+          );
+        },
+      ),
     );
   }
 
   /// 頁首一行：分組、搜尋框、類型。底部的島已經寫著在哪一頁，不另外放標題。
-  GlassNavHeader _buildHeader(ExploreProvider provider) {
-    final hasGroupSources =
-        provider.sourceLoadError == null && provider.totalSourceCount > 0;
-    final kinds = provider.sourceLoadError == null
-        ? provider.kinds
-        : const <BookSourceKind>[];
-    final group = provider.selectedGroup;
+  Widget _buildHeader(
+    BuildContext context,
+    ExploreProvider provider,
+    _HeaderState state,
+  ) {
+    final (:enabled, :selectedGroup, :kind, :kinds) = state;
     return GlassNavHeader(
       backgroundColor: AppChrome.of(context).groupedBackground,
       leading: GlassIconButton(
         icon: Icons.filter_list_rounded,
         tooltip: '分組',
         // 選了分組：清單只列這一組，用強調色標出來。
-        color: group == null ? null : Theme.of(context).colorScheme.primary,
-        onPressed: hasGroupSources && !provider.isLoadingSources
-            ? () => showExploreSourceGroupsSheet(context, provider)
+        color: selectedGroup == null
+            ? null
+            : Theme.of(context).colorScheme.primary,
+        onPressed: enabled
+            ? () => showExploreSourceGroupsSheet(
+                context,
+                provider,
+                onSelected: _selectGroup,
+              )
             : null,
       ),
       actions: [
         GlassMenuButton<BookSourceKind>(
-          icon: BookKindMark.switchIconOf(provider.kind),
+          icon: BookKindMark.switchIconOf(kind),
           tooltip: '書源類型',
           // 三類都沒有發現書源（或讀取失敗）時整顆停用（ADR 0059）。
           enabled: kinds.isNotEmpty,
           entriesBuilder: (_) => [
-            for (final kind in ExploreProvider.switchableKinds)
+            for (final each in ExploreProvider.switchableKinds)
               GlassMenuItem(
-                value: kind,
-                label: '${kind.sourceLabel}　${provider.kindCounts[kind] ?? 0}',
-                icon: BookKindMark.switchIconOf(kind),
-                checked: kind == provider.kind,
-                enabled: kinds.contains(kind),
+                value: each,
+                label: '${each.sourceLabel}　${provider.kindCounts[each] ?? 0}',
+                icon: BookKindMark.switchIconOf(each),
+                checked: each == provider.kind,
+                enabled: kinds.contains(each),
               ),
           ],
           onSelected: provider.setKind,
@@ -435,12 +510,12 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
       search: SearchField(
         controller: _searchController,
         // 分組名稱照原文，前後的字照介面語言（ADR 0066）。
-        hintText: group == null
+        hintText: selectedGroup == null
             ? context.ui('搜尋書源')
-            : "${context.ui('在')}「$group」${context.ui('搜尋')}",
+            : "${context.ui('在')}「$selectedGroup」${context.ui('搜尋')}",
         shortHintText: context.ui('搜尋書源'),
         translateHint: false,
-        enabled: hasGroupSources && !provider.isLoadingSources,
+        enabled: enabled,
         onChanged: provider.setSearchQuery,
       ),
     );
@@ -463,13 +538,13 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
       ) +
       ReadableWidth.insetOf(context);
 
-  Widget _buildSourceList(ExploreProvider provider) {
-    if (provider.sourceLoadError != null) {
+  Widget _buildSourceList(ExploreProvider provider, _ListState state) {
+    if (state.sourceLoadError != null) {
       return _padState(
         AppStateView(
           icon: Icons.error_outline_rounded,
           title: '發現書源載入失敗',
-          description: provider.sourceLoadError!,
+          description: state.sourceLoadError!,
           tone: AppStateTone.error,
           actions: [
             AppStateAction(
@@ -482,9 +557,9 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
       );
     }
 
-    if (provider.isEmpty &&
-        provider.searchQuery.isEmpty &&
-        provider.selectedGroup == null) {
+    if (state.sources.isEmpty &&
+        state.searchQuery.isEmpty &&
+        state.selectedGroup == null) {
       return _padState(
         StreamBuilder<bool>(
           stream: _hasSources,
@@ -519,7 +594,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
         ),
       );
     }
-    return _buildFilteredSourceList(provider);
+    return _buildFilteredSourceList(provider, state);
   }
 
   /// 有書源、但沒有一個支援發現。
@@ -545,8 +620,8 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
     );
   }
 
-  Widget _buildFilteredSourceList(ExploreProvider provider) {
-    if (provider.isEmpty) {
+  Widget _buildFilteredSourceList(ExploreProvider provider, _ListState state) {
+    if (state.sources.isEmpty) {
       return _padState(
         AppStateView(
           icon: Icons.search_off,
@@ -572,57 +647,109 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
       );
     }
 
-    final count = provider.sources.length;
+    final sources = state.sources;
     return NotificationListener<ScrollNotification>(
       onNotification: _onScrollNotification,
-      child: ListView.builder(
+      child: OffscreenRowsListView.builder(
+        offscreen: _offscreen,
         controller: _scrollController,
         padding: _listPadding,
-        itemCount: count,
+        itemCount: sources.length,
         findChildIndexCallback: (key) {
           if (key is! ValueKey<String>) return null;
-          final index = provider.sources.indexWhere(
+          final index = sources.indexWhere(
             (source) => source.bookSourceUrl == key.value,
           );
           return index < 0 ? null : index;
         },
-        itemBuilder: (context, index) {
-          final source = provider.sources[index];
-          return GroupedSliceItem(
-            key: ValueKey(source.bookSourceUrl),
-            index: index,
-            count: count,
-            child: Selector<ExploreProvider, _ExploreSourceSelection>(
-              selector: (_, provider) {
-                final isExpanded = provider.expandedIndex == index;
-                return (
-                  isExpanded: isExpanded,
-                  isLoadingKinds: isExpanded && provider.isLoadingKinds,
-                  kinds: isExpanded
-                      ? provider.expandedKinds
-                      : const <ExploreKind>[],
-                );
-              },
-              shouldRebuild: _exploreSourceSelectionChanged,
-              builder: (context, selection, _) => _buildSourceItem(
-                provider,
-                source,
-                index,
-                isExpanded: selection.isExpanded,
-                isLoadingKinds: selection.isLoadingKinds,
-                kinds: selection.kinds,
-              ),
-            ),
-          );
-        },
+        itemBuilder: (context, index) => _buildSourceSlice(
+          provider,
+          sources[index],
+          first: index == 0,
+          last: index == sources.length - 1,
+        ),
       ),
     );
   }
 
-  Widget _buildSourceItem(
+  /// 停用、匯入或換分組時，留下來的書源只要名稱和卡片的圓角沒變就沿用同一
+  /// 個元件；展開與載入由裡面的 [Selector] 自己跟。
+  Widget _buildSourceSlice(
     ExploreProvider provider,
-    BookSource source,
-    int index, {
+    BookSource source, {
+    required bool first,
+    required bool last,
+  }) {
+    final url = source.bookSourceUrl;
+    final name = source.bookSourceName;
+    return _rows.of(
+      url,
+      (name, first, last),
+      () => LaterRow(
+        key: ValueKey(url),
+        batch: _covered,
+        height: AppGrouped.rowMinHeight,
+        child: GroupedSliceItem(
+          // 切片只看是不是第一列、最後一列。
+          index: first ? 0 : 1,
+          count: (first ? 1 : 2) + (last ? 0 : 1),
+          child: Selector<ExploreProvider, _ExploreSourceSelection>(
+            selector: (_, provider) {
+              final isExpanded = provider.expandedSourceUrl == url;
+              return (
+                isExpanded: isExpanded,
+                isLoadingKinds: isExpanded && provider.isLoadingKinds,
+                kinds: isExpanded
+                    ? provider.expandedKinds
+                    : const <ExploreKind>[],
+              );
+            },
+            shouldRebuild: _exploreSourceSelectionChanged,
+            builder: (context, selection, _) => _buildSourceItem(
+              context,
+              provider,
+              source,
+              isExpanded: selection.isExpanded,
+              isLoadingKinds: selection.isLoadingKinds,
+              kinds: selection.kinds,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _toggleSource(ExploreProvider provider, String url, bool isExpanded) {
+    final index = provider.sources.indexWhere(
+      (source) => source.bookSourceUrl == url,
+    );
+    if (index < 0) return;
+    if (!isExpanded) {
+      _collapseExpandedAbove(provider, index);
+      _beginExpansionMotion(url);
+    } else {
+      _cancelExpansionMotion();
+    }
+    provider.toggleExpand(index);
+  }
+
+  /// 列沿用到現在，選單照這個書源最新的資料（有沒有登入網址、發現規則）。
+  void _openSourceMenu(
+    BuildContext rowContext,
+    ExploreProvider provider,
+    String url,
+  ) {
+    final source = provider.sources
+        .where((source) => source.bookSourceUrl == url)
+        .firstOrNull;
+    if (source != null) _showSourceMenu(rowContext, provider, source);
+  }
+
+  /// [context] 是這一列自己的：列會沿用，換主題、換字級時要靠它自己重建。
+  Widget _buildSourceItem(
+    BuildContext context,
+    ExploreProvider provider,
+    BookSource source, {
     required bool isExpanded,
     required bool isLoadingKinds,
     required List<ExploreKind> kinds,
@@ -642,16 +769,10 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
             expanded: isExpanded,
             child: PressInk(
               key: _itemKeys.putIfAbsent(source.bookSourceUrl, GlobalKey.new),
-              onTap: () {
-                if (!isExpanded) {
-                  _collapseExpandedAbove(provider, index);
-                  _beginExpansionMotion(source.bookSourceUrl);
-                } else {
-                  _cancelExpansionMotion();
-                }
-                provider.toggleExpand(index);
-              },
-              onLongPress: () => _showSourceMenu(rowContext, provider, source),
+              onTap: () =>
+                  _toggleSource(provider, source.bookSourceUrl, isExpanded),
+              onLongPress: () =>
+                  _openSourceMenu(rowContext, provider, source.bookSourceUrl),
               child: _SourceRow(
                 name: source.bookSourceName,
                 expanded: isExpanded,
@@ -688,6 +809,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
                             ),
                           )
                         : _buildKindTags(
+                            context,
                             source,
                             kinds: kinds,
                             revealProgress: motion?.progress,
@@ -706,6 +828,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
   /// 分類膠囊。展開時分類回來，展開完會露出的那一屏先建好、量好，才開始
   /// 播（[onReady]）：播的過程只畫已經建好的膠囊。
   Widget _buildKindTags(
+    BuildContext context,
     BookSource source, {
     required List<ExploreKind> kinds,
     required Animation<double>? revealProgress,
@@ -722,13 +845,13 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
       layoutKey: source.bookSourceUrl,
       tint: chrome.groupedBackground,
       errorColor: error,
-      measureLabelWidth: _measureKindLabelWidth,
-      onError: (kind) => _showKindError(context, kind),
+      measureLabelWidth: (label) => _measureKindLabelWidth(context, label),
+      onError: _showKindError,
       onOpen: (kind) => _navigateToExploreShow(source, kind),
     );
   }
 
-  double _measureKindLabelWidth(String label) {
+  double _measureKindLabelWidth(BuildContext context, String label) {
     final key = (
       label: label,
       textScaler: MediaQuery.textScalerOf(context),
@@ -754,7 +877,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
     return width;
   }
 
-  void _showKindError(BuildContext context, ExploreKind kind) {
+  void _showKindError(ExploreKind kind) {
     showAppAlert<void>(
       context: context,
       title: '分類載入錯誤',

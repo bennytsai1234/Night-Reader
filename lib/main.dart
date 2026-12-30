@@ -382,12 +382,18 @@ Future<bool> _canRecordOpening() async {
   return false;
 }
 
-/// 用上次存下的手機瀏覽器標識，之後讀到新的就存起來（[WebViewUserAgent]）。
+/// 用上次存下的手機瀏覽器標識與要送它的網站，之後有新的就存起來
+/// （[WebViewUserAgent]）。
 /// 開 App 時不讀新的：讀一次要載入整個瀏覽器元件。
 void _restoreWebViewUserAgent(SharedPreferences prefs) {
   WebViewUserAgent.value = prefs.getString(PreferKey.webViewUserAgent);
   WebViewUserAgent.onStore = (userAgent) =>
       unawaited(prefs.setString(PreferKey.webViewUserAgent, userAgent));
+  WebViewUserAgent.restoreSites(
+    prefs.getStringList(PreferKey.webViewUserAgentSites) ?? const [],
+  );
+  WebViewUserAgent.onStoreSites = (sites) =>
+      unawaited(prefs.setStringList(PreferKey.webViewUserAgentSites, sites));
 }
 
 /// 刪掉書架以外的書留下的資料（剛開 App，還沒有詳情或閱讀器開著），再刪

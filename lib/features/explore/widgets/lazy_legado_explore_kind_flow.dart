@@ -2,7 +2,8 @@ import 'dart:collection';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show RenderAbstractViewport;
+import 'package:flutter/rendering.dart'
+    show RenderAbstractViewport, SliverMultiBoxAdaptorParentData;
 import 'package:night_reader/core/models/source/explore_kind.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
@@ -217,6 +218,9 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
         final viewportRange = _visibleRange(context);
         _ensureGeometryForViewport(context, width, viewportRange);
         final extentHeight = _extentHeightForReveal;
+        final flow = _flowKey.currentContext?.findRenderObject();
+        // 位置還沒排好，先照一整屏建；排好後再照真的看得到的範圍補。
+        if (flow != null && !_placedInList(flow)) _scheduleMoreRowsCheck();
         _updateWindow(_widgetRange(viewportRange, extentHeight));
         _scheduleRowsHeightCheck();
 
@@ -519,7 +523,8 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
         !position.hasViewportDimension ||
         position.viewportDimension <= 0 ||
         flow is! RenderBox ||
-        viewport == null) {
+        viewport == null ||
+        !_placedInList(flow)) {
       return (start: 0, end: MediaQuery.sizeOf(context).height);
     }
 
@@ -530,6 +535,19 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
       start: math.max(0, localStart).toDouble(),
       end: math.max(0, localEnd).toDouble(),
     );
+  }
+
+  /// 這個書源在清單裡的位置排好了沒：書源換位置（離開分組、重新排序）的
+  /// 那一格，分類區在清單量到它的新位置之前就要建。
+  static bool _placedInList(RenderObject flow) {
+    for (RenderObject? at = flow; at != null; at = at.parent) {
+      if (at.parentData case SliverMultiBoxAdaptorParentData(
+        :final layoutOffset,
+      )) {
+        return layoutOffset != null;
+      }
+    }
+    return true;
   }
 
   void _ensureRowsThrough(

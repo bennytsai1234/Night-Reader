@@ -16,10 +16,20 @@ Future<void> _open(
   void Function(BuildContext context) open, {
   Brightness brightness = Brightness.light,
   double textScale = 1,
+  double? letterSpacing,
 }) async {
+  final theme = buildAppTheme(AppStyle.kraft, brightness);
   await tester.pumpWidget(
     MaterialApp(
-      theme: buildAppTheme(AppStyle.kraft, brightness),
+      theme: letterSpacing == null
+          ? theme
+          : theme.copyWith(
+              textTheme: theme.textTheme.copyWith(
+                bodyMedium: theme.textTheme.bodyMedium!.copyWith(
+                  letterSpacing: letterSpacing,
+                ),
+              ),
+            ),
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(context)
             .copyWith(textScaler: TextScaler.linear(textScale)),
@@ -112,6 +122,30 @@ void main() {
     );
     expect(_fontSizes(tester), {17.0, 15.0});
     expect(find.text('無法復原'), findsOneWidget);
+  });
+
+  testWidgets('按鈕橫排或直排照畫面上那套字樣量，不照最外層的預設字樣', (tester) async {
+    // 七個字原本排得進半框，加上主題的字距就排不下，要改成上下排。
+    for (final (spacing, inRow) in [(null, true), (5.0, false)]) {
+      await _open(
+        tester,
+        (context) => showAppConfirm(
+          context: context,
+          title: '標題',
+          cancelLabel: '先不要現在做它',
+          confirmLabel: '馬上重新整理它',
+        ),
+        letterSpacing: spacing,
+      );
+      expect(
+        tester.getCenter(find.text('先不要現在做它')).dy ==
+            tester.getCenter(find.text('馬上重新整理它')).dy,
+        inRow,
+        reason: '字距 $spacing',
+      );
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
   });
 
   testWidgets('兩顆按鈕同色同粗：左取消、右動作，刪除也不換色', (tester) async {
