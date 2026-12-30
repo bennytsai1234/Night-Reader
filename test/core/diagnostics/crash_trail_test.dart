@@ -263,6 +263,8 @@ void main() {
         '{"$name":"hidden9"}',
         "{'$name' : 'hidden9'}",
         '{$name: hidden9}',
+        '{$name : hidden9}',
+        '{$name\n: hidden9}',
         r'{\"'
             '$name'
             r'\":\"hidden9\"}',
