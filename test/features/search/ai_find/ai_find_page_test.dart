@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/shared/widgets/lists/expandable_rows.dart';
 import 'package:night_reader/shared/widgets/lists/later_row.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
@@ -34,6 +35,8 @@ import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../../support/text_layout.dart' show loadMixedWidthFont;
 
 SearchBook _book(String name) => SearchBook(
   bookUrl: 'https://a.test/$name',
@@ -137,6 +140,23 @@ AiReply _call(String name, Map<String, Object?> args) => AiReply(
   firstData: Duration.zero,
 );
 
+/// 交出頭 [count] 本。
+AiReply _submit(int count, String Function(int i) reason) => _call('submit', {
+  'books': [
+    for (var i = 1; i <= count; i++) {'book': 'b$i', 'reason': reason(i)},
+  ],
+  'summary': '這幾本都合。',
+});
+
+String _mixedReason(int i) => switch (i % 3) {
+  0 => '題材相符，讀起來也合。' * 8,
+  1 => '題材相符。',
+  _ => _englishReason(4),
+};
+
+String _englishReason(int times) =>
+    'It fits what you asked for and reads well. ' * times;
+
 /// 存在記憶體裡的暫停存檔（元件測試的假時間裡不碰真的檔案）。
 class _MemoryFile extends PausedWorkFile {
   _MemoryFile([this.text]) : super('ai_find');
@@ -205,16 +225,24 @@ Future<void> settle(WidgetTester tester, bool Function() done) async {
   expect(done(), isTrue);
 }
 
-/// 還沒建好（[LaterRow] 還在佔位）、上緣卻已經露在 [bottom] 之上的列，露出
-/// 多高。
+/// 還沒建好的列：[LaterRow] 還在佔位。
+List<RenderBox> _unbuilt() => [
+  for (final row in find.byType(LaterRow, skipOffstage: false).evaluate())
+    if (row.renderObject case final RenderBox box
+        when box.hasSize && _isHolder(row))
+      box,
+];
+
+bool _isHolder(Element row) {
+  Widget? child;
+  row.visitChildElements((element) => child = element.widget);
+  return child is SizedBox;
+}
+
+/// 還沒建好、上緣卻已經露在 [bottom] 之上的列，露出多高。
 double _blank(WidgetTester tester, double bottom) {
   var blank = 0.0;
-  for (final row in find.byType(LaterRow, skipOffstage: false).evaluate()) {
-    Widget? child;
-    row.visitChildElements((element) => child = element.widget);
-    if (child is! SizedBox) continue;
-    final box = row.renderObject! as RenderBox;
-    if (!box.hasSize) continue;
+  for (final box in _unbuilt()) {
     final top = box.localToGlobal(Offset.zero).dy;
     blank += (math.min(bottom, top + box.size.height) - math.max(0, top)).clamp(
       0,
@@ -660,6 +688,8 @@ void main() {
     await tester.pump();
     await tester.pump();
     await settle(tester, () => run.isFinished);
+    // 換成結果後一格建一段：書、再來是說明，這時都還看不到。
+    await tester.pump();
     await tester.pump();
 
     expect(started, (description: '爽文、穿越', depth: AiFindDepth.deep));
@@ -1052,8 +1082,14 @@ void main() {
     });
   }
 
-  /// 找完、交出 [count] 本的那一刻；理由長短不一，有的整段英文。
-  Future<AiFindRun> finishFind(WidgetTester tester, int count) async {
+  /// 找完、交出 [count] 本的那一刻；理由長短不一，有的整段英文。[again] 是
+  /// 補充條件送出後 AI 的回覆。
+  Future<AiFindRun> finishFind(
+    WidgetTester tester,
+    int count, {
+    String Function(int i) reason = _mixedReason,
+    Completer<AiReply>? again,
+  }) async {
     tester.view
       ..physicalSize = const Size(393, 900)
       ..devicePixelRatio = 1;
@@ -1079,6 +1115,14 @@ void main() {
               required service,
               required scope,
             }) => run = AiFindRun(
+              reopen: again == null
+                  ? null
+                  : (progress, log) async => AiFindSession.restore(
+                      progress,
+                      library: (_) => _ManyBooks(names),
+                      log: log ?? logOf('補充'),
+                      ask: (_, _) => again.future,
+                    ),
               AiFindSession(
                 description: description,
                 depth: AiFindDepth.quick,
@@ -1100,39 +1144,26 @@ void main() {
     await tester.tap(find.text('開始找書'));
     await settle(tester, () => asked == 2);
     await tester.pump(const Duration(seconds: 1));
-    submitted.complete(
-      _call('submit', {
-        'books': [
-          for (var i = 1; i <= names.length; i++)
-            {
-              'book': 'b$i',
-              'reason': switch (i % 3) {
-                0 => '題材相符，讀起來也合。' * 8,
-                1 => '題材相符。',
-                _ => 'It fits what you asked for and reads well. ' * 4,
-              },
-            },
-        ],
-        'summary': '這幾本都合。',
-      }),
-    );
+    submitted.complete(_submit(count, reason));
     return run;
   }
 
   final foundBooks = find.textContaining('山錄', skipOffstage: false);
 
-  /// 結果淡入到多不透明；還沒換上時是 0。
-  double arrivedOpacity(WidgetTester tester) => foundBooks.evaluate().isEmpty
-      ? 0
-      : tester
-            .widgetList<FadeTransition>(
-              find.ancestor(
-                of: foundBooks.first,
-                matching: find.byType(FadeTransition),
-              ),
-            )
-            .map((fade) => fade.opacity.value)
-            .reduce(math.min);
+  /// 結果淡入到多不透明；還沒換上，或先畫好、還看不出來（255 分之 1）時是 0。
+  double arrivedOpacity(WidgetTester tester) {
+    if (foundBooks.evaluate().isEmpty) return 0;
+    final opacity = tester
+        .widgetList<FadeTransition>(
+          find.ancestor(
+            of: foundBooks.first,
+            matching: find.byType(FadeTransition),
+          ),
+        )
+        .map((fade) => fade.opacity.value)
+        .reduce(math.min);
+    return opacity <= 1 / 255 ? 0 : opacity;
+  }
 
   Future<void> closeFind(WidgetTester tester, AiFindRun run) async {
     await tester.pumpWidget(const SizedBox.shrink());
@@ -1174,13 +1205,14 @@ void main() {
                 position.jumpTo(600);
               case _Scroll.end when moves++ < 40:
                 position.jumpTo(position.maxScrollExtent);
-              case _Scroll.flick when moves < 6:
-                finger ??= await tester.startGesture(const Offset(200, 700));
+              case _Scroll.flick when moves < 3:
+                finger ??= await tester.startGesture(const Offset(200, 850));
                 await finger.moveBy(
-                  const Offset(0, -80),
+                  // 一格捲過好幾本：放手後照慣性捲時，一格建一本跟不上。
+                  const Offset(0, -400),
                   timeStamp: Duration(milliseconds: interval * ++moves),
                 );
-                if (moves == 6) {
+                if (moves == 3) {
                   await finger.up(
                     timeStamp: Duration(milliseconds: interval * moves),
                   );
@@ -1208,7 +1240,8 @@ void main() {
 
   testWidgets('結果淡入到一半按「補充條件」或離開頁面，不出錯，回來時都建好', (tester) async {
     for (final leave in [false, true]) {
-      final run = await finishFind(tester, 5);
+      // 離開時後面的書還沒建完。
+      final run = await finishFind(tester, leave ? 30 : 5);
       while (arrivedOpacity(tester) == 0) {
         await tester.pump(const Duration(milliseconds: 8));
       }
@@ -1234,56 +1267,135 @@ void main() {
         expect(foundBooks.evaluate().length, 5);
         expect(_blank(tester, 10000), 0);
       }
+      // 離開後淡入還沒走完，往下走幾格不能再碰已經拆掉的頁面。
+      await tester.pumpWidget(const SizedBox.shrink());
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 8));
+      }
       await closeFind(tester, run);
     }
   });
 
-  testWidgets('拉開「看過沒推薦」後馬上往下捲，露出來的書都已建好', (tester) async {
-    for (final interval in [8, 16, 33, 50, 120]) {
-      tester.view
-        ..physicalSize = const Size(393, 900)
-        ..devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      await show(
-        tester,
-        AiFindPage(
-          prefs: await prefs(),
-          record: AiFindRecord(
-            id: 'x',
-            description: '修仙',
-            depth: 'normal',
-            createdAt: 0,
-            outcome: AiFindOutcome.found,
-            passed: [
-              for (var i = 0; i < 30; i++)
-                (book: _book('書$i'), reason: '不合' * (i % 4 * 20 + 1)),
-            ],
-          ),
-        ),
-      );
-      final position = tester
-          .state<ScrollableState>(find.byType(Scrollable).first)
-          .position;
-      await tester.tap(find.text('看過沒推薦'));
-      final seen = <double>[];
-      final card = find.ancestor(
-        of: find.text('看過沒推薦', skipOffstage: false),
-        matching: find.byType(GroupedSection, skipOffstage: false),
-      );
-      for (var i = 0; i < 60; i++) {
-        await tester.pump(Duration(milliseconds: interval));
-        final bottom = tester.getBottomLeft(card).dy;
-        seen.add(_blank(tester, math.min(900, bottom)));
-        position.jumpTo(
-          math.min(position.pixels + 300, position.maxScrollExtent),
-        );
-      }
-      expect(position.pixels, greaterThan(400));
-      expect(seen, everyElement(0), reason: '每格隔 $interval 毫秒');
-      await tester.pumpAndSettle();
-      await tester.pumpWidget(const SizedBox.shrink());
+  testWidgets('結果淡入到一半真的送出補充條件：照常接著找，新的結果都建好', (tester) async {
+    final again = Completer<AiReply>();
+    final run = await finishFind(tester, 5, again: again);
+    while (arrivedOpacity(tester) == 0) {
+      await tester.pump(const Duration(milliseconds: 8));
     }
+    final position = tester
+        .state<ScrollableState>(
+          find
+              .descendant(
+                of: find.byType(AiFindPage),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        )
+        .position;
+    position.jumpTo(position.maxScrollExtent);
+    await tester.pump(const Duration(milliseconds: 8));
+    await tester.tap(find.text('補充條件'));
+    await tester.pump(const Duration(milliseconds: 8));
+    await tester.enterText(find.byType(TextField).last, '找短篇');
+    await tester.pump(const Duration(milliseconds: 8));
+    expect(arrivedOpacity(tester), lessThan(1), reason: '還在淡入');
+    await tester.tap(find.text('接著找'));
+    for (var i = 0; i < 10 && run.isFinished; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    expect(run.isFinished, isFalse, reason: '補充條件送出了');
+    expect(arrivedOpacity(tester), lessThan(1), reason: '送出時仍在淡入');
+    await settle(tester, () => foundBooks.evaluate().isEmpty);
+    again.complete(_submit(5, _mixedReason));
+    await settle(tester, () => run.isFinished);
+    for (var i = 0; i < 60; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+      if (arrivedOpacity(tester) > 0) expect(_blank(tester, 900), 0);
+    }
+    await tester.pumpAndSettle();
+    expect(foundBooks.evaluate().length, 5);
+    expect(_blank(tester, 10000), 0);
+    expect(find.textContaining('補充：找短篇'), findsOneWidget);
+    await closeFind(tester, run);
   });
+
+  // 拉開途中每一格都會補露出來的；播完之後、後面的還沒建完就捲過去，只剩捲動
+  // 那一刻能補，手機忙、一格隔得久時才碰得到。
+  for (final (name, opened) in [
+    ('拉開途中一路往下捲', false),
+    ('拉開播完就捲到還沒建好的那幾本', true),
+  ]) {
+    testWidgets('「看過沒推薦」$name，露出來的書都已建好', (tester) async {
+      var hurried = 0;
+      for (final interval in [8, 16, 33, 50, 120]) {
+        tester.view
+          ..physicalSize = const Size(393, 900)
+          ..devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await show(
+          tester,
+          AiFindPage(
+            prefs: await prefs(),
+            record: AiFindRecord(
+              id: 'x',
+              description: '修仙',
+              depth: 'normal',
+              createdAt: 0,
+              outcome: AiFindOutcome.found,
+              passed: [
+                for (var i = 0; i < 60; i++)
+                  (book: _book('書$i'), reason: '不合' * (i % 4 * 20 + 1)),
+              ],
+            ),
+          ),
+        );
+        final position = tester
+            .state<ScrollableState>(find.byType(Scrollable).first)
+            .position;
+        await tester.tap(find.text('看過沒推薦'));
+        final seen = <double>[];
+        final card = find.ancestor(
+          of: find.text('看過沒推薦', skipOffstage: false),
+          matching: find.byType(GroupedSection, skipOffstage: false),
+        );
+        // 播完後箭頭換成另一個不動的值，每次重新讀。
+        bool revealed() =>
+            tester
+                .widget<ExpandChevron>(
+                  find.byType(ExpandChevron, skipOffstage: false),
+                )
+                .turn!
+                .value >=
+            1;
+        final frames = 40 + AppMotion.sheetIn.inMilliseconds ~/ interval;
+        for (var i = 0; i < frames; i++) {
+          await tester.pump(Duration(milliseconds: interval));
+          final bottom = tester.getBottomLeft(card).dy;
+          seen.add(_blank(tester, math.min(900, bottom)));
+          if (!opened) {
+            position.jumpTo(
+              math.min(position.pixels + 300, position.maxScrollExtent),
+            );
+          } else if (revealed() && position.pixels == 0) {
+            final waiting = _unbuilt();
+            if (waiting.isEmpty) continue;
+            hurried++;
+            position.jumpTo(waiting.first.localToGlobal(Offset.zero).dy - 100);
+          }
+        }
+        if (opened) {
+          position.jumpTo(position.maxScrollExtent);
+          await tester.pump();
+          seen.add(_blank(tester, 900));
+        }
+        expect(position.pixels, greaterThan(400));
+        expect(seen, everyElement(0), reason: '每格隔 $interval 毫秒');
+        await tester.pumpAndSettle();
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+      if (opened) expect(hurried, greaterThan(0), reason: '捲的時候後面還沒建完');
+    });
+  }
 
   testWidgets('在這一頁找完後，上面推入別頁時報告不重建', (tester) async {
     late AiFindRun run;
@@ -1686,5 +1798,26 @@ void main() {
       expect(saved.single.description, '舊的');
       expect(file.closed, isTrue);
     });
+  });
+
+  // 字型載入後同一個檔案之後的測試都會用到，放在最後。
+  testWidgets('理由整段英文時，淡入後看得到的書都已建好', (tester) async {
+    await loadMixedWidthFont();
+    for (final interval in [8, 16, 33, 50, 120]) {
+      final run = await finishFind(
+        tester,
+        10,
+        reason: (i) => _englishReason(2 + i % 4 * 2),
+      );
+      final seen = <double>[];
+      for (var i = 0; i < 60; i++) {
+        await tester.pump(Duration(milliseconds: interval));
+        seen.add(arrivedOpacity(tester) == 0 ? 0 : _blank(tester, 900));
+      }
+      expect(foundBooks.evaluate().length, 10);
+      expect(seen, everyElement(0), reason: '每格隔 $interval 毫秒，看得到但沒內容的高度');
+      await tester.pumpAndSettle();
+      await closeFind(tester, run);
+    }
   });
 }
