@@ -811,16 +811,16 @@ class _BookDetailPageState extends State<BookDetailPage>
     final kept = _tocSlices[position] ?? _oldTocSlices[position];
     final slice = kept != null && kept.$1 == look
         ? kept.$2
-        : _drawTocSlice(context, provider, look, position);
+        : _drawTocSlice(provider, look, position);
     _tocSlices[position] = (look, slice);
     return slice;
   }
 
   /// 短卷開始收起時列數與順序都沒變，卷名和卷內各章也要接上動作。只看這一列的
   /// 變化，逐幀的高度和圓角交給 [RowMotion]。這一列會跟著章節換位置，在第幾列
-  /// 畫的時候才問。
+  /// 畫的時候才問；沿用時整份清單可能已經換過一份（沒有結果的搜尋清掉後），
+  /// 點擊一律從這一列自己的位置出發。
   Widget _drawTocSlice(
-    BuildContext context,
     BookDetailProvider provider,
     _TocSliceLook look,
     int position,
@@ -866,7 +866,7 @@ class _BookDetailPageState extends State<BookDetailPage>
                 provider,
                 row,
                 volumeMotion: _volumeMotion,
-                onOpen: (chapter) => _openChapter(context, provider, chapter),
+                onOpen: (chapter) => _openChapter(ctx, provider, chapter),
                 onToggleVolume: (title, position) =>
                     _toggleVolume(title, provider, position),
               ),

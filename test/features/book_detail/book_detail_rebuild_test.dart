@@ -71,8 +71,11 @@ void main() {
     totalChapterNum: chapterCount,
   )..isInBookshelf = true;
 
-  /// 開詳情、等載入完成，回傳這一頁的 Provider。
-  Future<BookDetailProvider> pumpDetail(WidgetTester tester) async {
+  /// 備好資料，從 [home] 那一頁開始。
+  Future<void> pumpApp(
+    WidgetTester tester,
+    Widget Function(Book book) home,
+  ) async {
     tester.view.physicalSize = const Size(1080, 2340);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
@@ -93,10 +96,15 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: BookDetailPage(book: bookDao.stored),
+        home: home(bookDao.stored),
       ),
     );
     await tester.pumpAndSettle();
+  }
+
+  /// 開詳情、等載入完成，回傳這一頁的 Provider。
+  Future<BookDetailProvider> pumpDetail(WidgetTester tester) async {
+    await pumpApp(tester, (book) => BookDetailPage(book: book));
     return Provider.of<BookDetailProvider>(
       tester.element(find.byType(BookInfoHeader)),
       listen: false,
@@ -175,5 +183,35 @@ void main() {
 
     provider.clearTocSearch();
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('目錄搜不到結果、清除之後，點章節照樣帶著章節回閱讀器', (tester) async {
+    String? opened;
+    await pumpApp(
+      tester,
+      (book) => Builder(
+        builder: (context) => TextButton(
+          onPressed: () async => opened = await Navigator.of(context).push(
+            MaterialPageRoute<String>(
+              builder: (_) => BookDetailPage(book: book, fromReader: true),
+            ),
+          ),
+          child: const Text('開詳情'),
+        ),
+      ),
+    );
+    await tester.tap(find.text('開詳情'));
+    await tester.pumpAndSettle();
+    Provider.of<BookDetailProvider>(
+      tester.element(find.byType(BookInfoHeader)),
+      listen: false,
+    ).setSearchQuery('沒有這一章');
+    await tester.pumpAndSettle(const Duration(milliseconds: 350));
+    await tester.tap(find.text('清除搜尋'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('第2章'));
+    await tester.pumpAndSettle();
+    expect(opened, '$bookUrl/1');
   });
 }
