@@ -2,10 +2,12 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
+import 'package:night_reader/features/reader/features/menu/first_half_measured.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
 import 'package:night_reader/features/reader/features/settings/reader_settings_controller.dart';
 import 'package:night_reader/shared/layout/readable_width.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/lists/hidden_first_frame.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 
@@ -140,7 +142,14 @@ class ReaderMenuSheet {
 
 /// 閱讀器設定面板的版面：和 App 其他底部面板同一個（[AppBottomSheet]），
 /// 內容重的滑入時先畫骨架；配色取自 [ReaderMenuSheet] 套上的選單主題。
-class ReaderSheetScaffold extends StatelessWidget {
+///
+/// 畫骨架的面板還在畫面外的那一格只建頁首、先量一半的字（[FirstHalfMeasured]），
+/// 露出來的那一格才畫骨架：全擠在點下去的那一格，會慢一拍才滑出來
+/// （ADR 0037 策略一）。
+///
+/// 系統開「移除動畫」時照舊當下就畫骨架：滑入只剩十幾毫秒，晚一格才掛上的
+/// 骨架會當作已經滑到位，整個面板的內容一格建完（[GroupedSheetContent]）。
+class ReaderSheetScaffold extends StatefulWidget {
   const ReaderSheetScaffold({
     super.key,
     required this.title,
@@ -159,10 +168,22 @@ class ReaderSheetScaffold extends StatelessWidget {
   final bool skeletonEntrance;
 
   @override
+  State<ReaderSheetScaffold> createState() => _ReaderSheetScaffoldState();
+}
+
+class _ReaderSheetScaffoldState extends State<ReaderSheetScaffold>
+    with HiddenFirstFrame {
+  @override
   Widget build(BuildContext context) => AppBottomSheet(
-    title: title,
-    maxHeightFactor: maxHeightFactor,
-    skeletonEntrance: skeletonEntrance,
-    children: children,
+    title: widget.title,
+    maxHeightFactor: widget.maxHeightFactor,
+    skeletonEntrance: widget.skeletonEntrance,
+    scrollableContent:
+        widget.skeletonEntrance &&
+            firstFrameHidden &&
+            !MediaQuery.disableAnimationsOf(context)
+        ? FirstHalfMeasured(children: widget.children)
+        : null,
+    children: widget.children,
   );
 }

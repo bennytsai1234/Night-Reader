@@ -697,7 +697,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
       minSize: const Size(0, AppGlass.buttonSize),
       child: Row(
         children: [
-          _segments(dense: _tabsNeed(context) > _maxWidthOf(context)),
+          _fittedSegments(context),
           // 右側在分段之後剩下的寬度裡靠右。
           Expanded(
             // 書籤和標註都空白時沒有匯出鈕，保留搜尋鈕的高度，分段才不會跳。
@@ -720,11 +720,25 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
     );
   }
 
-  GlassSegmented<_DrawerTab> _segments({bool dense = false}) => GlassSegmented(
+  /// 面板加寬到頂還放不下時分段先收緊左右留白；連圖示鈕的位置都不夠時，分段
+  /// 只佔剩下的寬度、字整排一起縮（[GlassSegmented.expand]）。
+  Widget _fittedSegments(BuildContext context) {
+    if (_tabsNeed(context) <= _maxWidthOf(context)) return _segments();
+    final dense = _segments(dense: true);
+    final room =
+        _widthOf(context) - AppGrouped.margin * 2 + _iconInset - _actionSize;
+    if (dense.skeletonShape(context, width: 0).width! <= room) return dense;
+    return SizedBox(width: room, child: _segments(expand: true));
+  }
+
+  GlassSegmented<_DrawerTab> _segments({
+    bool dense = false,
+    bool expand = false,
+  }) => GlassSegmented(
     // 每次打開換一份：選取塊直接停在目錄，不從上次的分頁滑回來、和面板滑出
     // 疊在一起。同一次打開裡切分頁照常滑過去。
     key: ValueKey(('tabs', _opening)),
-    expand: false,
+    expand: expand,
     dense: dense,
     segments: [
       for (final tab in _tabs)
@@ -749,8 +763,8 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
   static const double _width = 304;
   static const double _minOutside = 56;
 
-  /// 字放大到上面那一列放不下時面板跟著加寬，加到頂還放不下時分段收緊左右
-  /// 留白。
+  /// 字放大到上面那一列放不下時面板跟著加寬；加到頂還放不下時見
+  /// [_fittedSegments]。
   double _widthOf(BuildContext context) =>
       math.max(_width, math.min(_tabsNeed(context), _maxWidthOf(context)));
 
