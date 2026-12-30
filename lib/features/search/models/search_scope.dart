@@ -74,42 +74,19 @@ class SearchScope {
     save();
   }
 
-  /// 一次讀幾個完整書源。
-  static const int _readSize = 24;
-
-  /// 照書源管理的先後（[BookSourceDao.getAllPart]）；範圍只從裡面篩，不再重排。
-  static Future<List<BookSource>> _searchable(BookSourceDao dao) =>
-      readFull(dao, wanted: (part) => part.isSearchEnabledByRuntime);
-
-  /// 照書源管理的先後讀出 [wanted] 的完整書源。
-  ///
-  /// 完整的書源帶著整份規則，幾百個一次解析會讓畫面停住好幾格（按下搜尋時
-  /// 正在收鍵盤、換成結果）：先讀不含規則的那幾欄挑出要哪些，再分批讀。
-  static Future<List<BookSource>> readFull(
-    BookSourceDao dao, {
-    required bool Function(BookSource part) wanted,
-  }) async {
-    final urls = [
-      for (final part in await dao.getAllPart())
-        if (wanted(part)) part.bookSourceUrl,
-    ];
-    return [
-      for (var start = 0; start < urls.length; start += _readSize)
-        // 讀的途中被改掉的（停用、標了失效）以讀到的為準。
-        for (final source in await dao.getByUrls(
-          urls.skip(start).take(_readSize),
-        ))
-          if (wanted(source)) source,
-    ];
-  }
-
-  /// 取得搜尋範圍內的書源列表 (對標 getBookSourceParts)
-  Future<List<BookSource>> getBookSources() async {
+  /// 取得搜尋範圍內的書源列表 (對標 getBookSourceParts)。[stopped] 是這次搜尋
+  /// 不要了：停止讀取，交回空的，範圍不變（[BookSourceDao.readEnabled]）。
+  Future<List<BookSource>> getBookSources({bool Function()? stopped}) async {
     final dao = getIt<BookSourceDao>();
+    // 照書源管理的先後；範圍只從裡面篩，不再重排。
+    Future<List<BookSource>> searchable() => dao.readEnabled(
+      wanted: (source) => source.isSearchEnabledByRuntime,
+      stopped: stopped,
+    );
 
     if (_scope.isEmpty) {
       // 全部啟用書源
-      return _searchable(dao);
+      return searchable();
     }
 
     if (_scope.contains('::')) {
@@ -122,12 +99,13 @@ class SearchScope {
         return [source];
       }
       _scope = '';
-      return _searchable(dao);
+      return searchable();
     }
 
     // 分組模式
     final groups = _scope.split(',').where((s) => s.isNotEmpty).toList();
-    final allEnabled = await _searchable(dao);
+    final allEnabled = await searchable();
+    if (stopped?.call() ?? false) return const [];
     final found = <String>{};
     final result = <BookSource>[];
     for (final source in allEnabled) {

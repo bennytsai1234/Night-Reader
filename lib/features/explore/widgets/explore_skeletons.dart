@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/lists/expandable_rows.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
@@ -39,7 +40,7 @@ class ExploreSourceListSkeleton extends StatelessWidget {
         1.3;
     final rowHeight = math.max(
       AppGrouped.rowMinHeight,
-      math.max(line, 22) + AppSpacing.md * 2,
+      math.max(line, ExpandChevron.size) + AppSpacing.md * 2,
     );
     return ExcludeSemantics(
       child: LayoutBuilder(
@@ -89,11 +90,15 @@ class ExploreSourceListSkeleton extends StatelessWidget {
                             // 名稱那一行的高度，字留白。
                             : SizedBox(height: line),
                       ),
-                      // 真正的發現書源列右側永遠有一個 22×22 展開箭頭。
-                      const SkeletonBox(
-                        width: 22,
-                        height: 22,
-                        borderRadius: BorderRadius.all(Radius.circular(5.5)),
+                      // 真正的發現書源列右側永遠有一個展開箭頭。
+                      const TrailingGlyph(
+                        size: ExpandChevron.size,
+                        drawnTo: ExpandChevron.drawnTo,
+                        child: SkeletonBox(
+                          width: ExpandChevron.size,
+                          height: ExpandChevron.size,
+                          borderRadius: BorderRadius.all(Radius.circular(5.5)),
+                        ),
                       ),
                     ],
                   ),

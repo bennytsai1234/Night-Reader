@@ -190,4 +190,35 @@ void main() {
     timer.sync(active: false, running: false);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('「自訂」和步進鈕、分鐘數一樣高、上下切齊，點擊範圍仍是 44', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final timer = SleepTimer(onExpired: () {});
+    addTearDown(timer.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(width: 329, child: SleepTimerSection(timer: timer)),
+          ),
+        ),
+      ),
+    );
+    final custom = find.byType(GlassSegmented<bool>);
+    final pill = tester.getRect(custom);
+    // 步進鈕看得到的圓。
+    final step = tester.getRect(
+      find
+          .ancestor(
+            of: find.byIcon(Icons.add_rounded),
+            matching: find.byType(DecoratedBox),
+          )
+          .first,
+    );
+    expect(pill.height, step.height);
+    expect(pill.top, step.top);
+    final far = reach(tester, pill, custom, max: 12);
+    expect(far.top, closeTo(6, 0.5));
+    expect(far.bottom, closeTo(6, 0.5));
+  });
 }

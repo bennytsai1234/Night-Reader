@@ -43,7 +43,8 @@ class ReaderFailureLayer extends StatelessWidget {
         // 讀屏先念左上角的返回，再念原因與動作。
         Positioned(top: top, left: horizontalInset, child: back),
         Positioned.fill(
-          top: top + AppGlass.buttonSize,
+          // 同其他頁：頁首下緣含淡出那一段（[AppGlass.headerBottomOf]）。
+          top: top + AppGlass.buttonSize + AppGlass.headerFadeHeight,
           bottom: MediaQuery.paddingOf(context).bottom,
           child: DerivedTheme(
             derive: ReaderMenuStyle.paperThemeOf,

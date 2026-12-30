@@ -175,41 +175,49 @@ class _ResultView extends StatelessWidget {
     final chrome = AppChrome.of(context);
     final base = AppTextStyles.bodyBase.copyWith(height: 1.3);
     return GroupedContent(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // 字放大到一行放不下時，章數換到下一行。
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            spacing: AppSpacing.md,
-            children: [
-              UiText(
-                result.chapters.isEmpty ? '未發現雷點' : '可能踩雷',
-                style: base.copyWith(
-                  color: Theme.of(context).colorScheme.onSurface,
-                ),
-              ),
-              if (result.scanned < result.total)
+      child: ConstrainedBox(
+        // 沒有章號時和旁邊的單行列一樣高。
+        constraints: const BoxConstraints(
+          minHeight: AppGrouped.rowMinHeight - AppSpacing.md * 2,
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // 字放大到一行放不下時，章數換到下一行。
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              spacing: AppSpacing.md,
+              children: [
                 UiText(
-                  '已掃描 ${result.scanned} / ${result.total} 章',
-                  style: base.copyWith(color: chrome.sectionText),
+                  result.chapters.isEmpty ? '未發現雷點' : '可能踩雷',
+                  style: base.copyWith(
+                    color: Theme.of(context).colorScheme.onSurface,
+                  ),
                 ),
-            ],
-          ),
-          if (result.chapters.isNotEmpty) ...[
-            const SizedBox(height: AppSpacing.xs),
-            DragOverflowText(
-              child: UiText(
-                '第 ${result.chapters} 章',
-                maxLines: 4,
-                style: AppTextStyles.bodySm.copyWith(
-                  height: 1.3,
-                  color: chrome.sectionText,
+                if (result.scanned < result.total)
+                  UiText(
+                    '已掃描 ${result.scanned} / ${result.total} 章',
+                    style: base.copyWith(color: chrome.sectionText),
+                  ),
+              ],
+            ),
+            if (result.chapters.isNotEmpty) ...[
+              const SizedBox(height: AppSpacing.xs),
+              DragOverflowText(
+                child: UiText(
+                  '第 ${result.chapters} 章',
+                  maxLines: 4,
+                  style: AppTextStyles.bodySm.copyWith(
+                    height: 1.3,
+                    color: chrome.sectionText,
+                  ),
                 ),
               ),
-            ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }

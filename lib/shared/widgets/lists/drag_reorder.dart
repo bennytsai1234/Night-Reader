@@ -786,7 +786,7 @@ class _DragReorderState extends State<DragReorder>
   static const double _scrollVelocity = 50;
 
   /// 手指離看得到的邊緣多近開始捲。
-  static const double _scrollEdge = AppGrouped.rowMinHeight;
+  static const double _scrollEdge = AppGlass.buttonSize;
 
   void _dragged(Offset delta) {
     final lifted = _lifted!;

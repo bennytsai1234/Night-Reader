@@ -73,7 +73,7 @@ class AiRunSteps extends StatelessWidget
 const double _icon = 22;
 const _stepPadding = EdgeInsets.symmetric(
   horizontal: AppGrouped.rowPadding,
-  vertical: AppSpacing.md,
+  vertical: AppGrouped.rowInset,
 );
 
 class _LinedStep extends StatelessWidget {
