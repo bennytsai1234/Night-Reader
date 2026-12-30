@@ -1002,8 +1002,9 @@ double _roughTextHeight(
 }) {
   final size = MediaQuery.textScalerOf(context).scale(style.fontSize!);
   var ems = 0.0;
-  for (final unit in text.codeUnits) {
-    ems += unit < 0x2E80 ? _narrowEm : 1;
+  // 照看到的一個字算：一個表情符號由好幾個碼組成，逐碼算會多好幾個字寬。
+  for (final char in text.characters) {
+    ems += char.codeUnitAt(0) < 0x2E80 ? _narrowEm : 1;
   }
   return (ems * size / width).ceil() * size * style.height!;
 }

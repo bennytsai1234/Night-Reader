@@ -157,6 +157,9 @@ String _mixedReason(int i) => switch (i % 3) {
 String _englishReason(int times) =>
     'It fits what you asked for and reads well. ' * times;
 
+/// 最後兩個各由好幾個碼組成，看起來都是一個字。
+String _emojiReason(int times) => '😀🎉📚👍🏽👨‍👩‍👧' * times * 3;
+
 /// 存在記憶體裡的暫停存檔（元件測試的假時間裡不碰真的檔案）。
 class _MemoryFile extends PausedWorkFile {
   _MemoryFile([this.text]) : super('ai_find');
@@ -1859,23 +1862,28 @@ void main() {
   });
 
   // 字型載入後同一個檔案之後的測試都會用到，放在最後。
-  testWidgets('理由整段英文時，淡入後看得到的書都已建好', (tester) async {
-    await loadMixedWidthFont();
-    for (final interval in [8, 16, 33, 50, 120]) {
-      final run = await finishFind(
-        tester,
-        10,
-        reason: (i) => _englishReason(2 + i % 4 * 2),
-      );
-      final seen = <double>[];
-      for (var i = 0; i < 60; i++) {
-        await tester.pump(Duration(milliseconds: interval));
-        seen.add(arrivedOpacity(tester) == 0 ? 0 : _blank(tester, 900));
+  for (final (name, reason) in [
+    ('英文', _englishReason),
+    ('表情符號', _emojiReason),
+  ]) {
+    testWidgets('理由整段$name時，淡入後看得到的書都已建好', (tester) async {
+      await loadMixedWidthFont();
+      for (final interval in [8, 16, 33, 50, 120]) {
+        final run = await finishFind(
+          tester,
+          10,
+          reason: (i) => reason(2 + i % 4 * 2),
+        );
+        final seen = <double>[];
+        for (var i = 0; i < 60; i++) {
+          await tester.pump(Duration(milliseconds: interval));
+          seen.add(arrivedOpacity(tester) == 0 ? 0 : _blank(tester, 900));
+        }
+        expect(foundBooks.evaluate().length, 10);
+        expect(seen, everyElement(0), reason: '每格隔 $interval 毫秒，看得到但沒內容的高度');
+        await tester.pumpAndSettle();
+        await closeFind(tester, run);
       }
-      expect(foundBooks.evaluate().length, 10);
-      expect(seen, everyElement(0), reason: '每格隔 $interval 毫秒，看得到但沒內容的高度');
-      await tester.pumpAndSettle();
-      await closeFind(tester, run);
-    }
-  });
+    });
+  }
 }
