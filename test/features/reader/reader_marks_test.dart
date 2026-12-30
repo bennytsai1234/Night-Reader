@@ -35,6 +35,27 @@ void main() {
     await results.close();
   });
 
+  test('切到分頁時：第一次不自己重讀，再切來才重讀；讀到了就不再讀', () async {
+    var reads = 0;
+    final marks = _Marks(
+      const Stream.empty(),
+      () => ++reads == 1 ? Stream.error(StateError('讀不到')) : Stream.value([1]),
+    );
+    addTearDown(marks.dispose);
+    await pumpEventQueue();
+    expect(marks.readFailed, isTrue);
+    marks.visit();
+    await pumpEventQueue();
+    expect(reads, 1);
+    marks.visit();
+    await pumpEventQueue();
+    expect(marks.value, [1]);
+    expect(reads, 2);
+    marks.visit();
+    await pumpEventQueue();
+    expect(reads, 2);
+  });
+
   test('原頁重試與匯出同時讀只查一次，確認空白才能顯示沒有資料', () async {
     final results = StreamController<List<int>>(sync: true);
     final retry = Completer<List<int>>();

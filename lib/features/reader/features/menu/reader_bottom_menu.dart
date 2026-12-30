@@ -180,7 +180,10 @@ class ReaderBottomMenu extends StatelessWidget {
               FramePiece(
                 index: ReaderMenuLayout.buttonsPiece,
                 built: built,
-                child: _buildFloatingButtons(context, menuStyle),
+                child: ReaderMenuLayout.recoloured(
+                  ReaderMenuLayout.lastBatch,
+                  _buildFloatingButtons(context, menuStyle),
+                ),
               ),
               const SizedBox(height: AppSpacing.md),
               GlassSurface(
