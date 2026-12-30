@@ -61,9 +61,13 @@ class GlassSegmented<T> extends StatefulWidget implements GroupedSkeletonItem {
       _widestSegment(context, segments, (_) => true, dense: dense) <=
       (width - _kThumbInset * 2) / segments.length;
 
+  /// [width] 寬的軌道分 [count] 段時，一段多寬。
+  static double segmentWidth(double width, int count) =>
+      (width - _kThumbInset * 2) / count;
+
   /// 另一列單獨一格時，連軌道內距一起算，讓選取塊對齊這一列的第一格。
   static double singleTrackWidth(double width, int count) =>
-      (width - _kThumbInset * 2) / count + _kThumbInset * 2;
+      segmentWidth(width, count) + _kThumbInset * 2;
 
   /// 骨架整條軌道畫一塊膠囊：撐滿時和 [width] 一樣寬；不撐滿時和 build
   /// 一樣，每段照最寬的標籤（含左右留白）等寬。

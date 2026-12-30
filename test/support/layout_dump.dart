@@ -596,6 +596,17 @@ class _Collector {
     // 分頁列這類由外層照位置判斷點到誰的，看是不是同一個手勢偵測接到。
     final listener = tapListenerAt(tester, rect.center);
     final byPosition = tapDispatchesByPosition(listener);
+    // 好幾個目標共用的偵測（分段控件、分頁列）照手指位置決定點到誰：左右走到
+    // 隔壁那一段也是它接到，寬度只認自己這一段。
+    final shared =
+        byPosition ||
+        (listener != null &&
+            _targets.any(
+              (other) =>
+                  other.owner != target.owner &&
+                  !other.rect.overlaps(rect.deflate(1)) &&
+                  tapListenerAt(tester, other.rect.center) == listener,
+            ));
     // 從中心往兩邊各走多遠還點得到；出了看得到的範圍當作點得到（分頁列的框
     // 外面是真的點不到，不算）。
     // 走得夠細，按鈕落在半個像素上時才不會少算到不足 44。
@@ -606,15 +617,16 @@ class _Collector {
       height: minTapTarget,
     );
     double along(Offset step) {
+      final outer = shared && step.dy == 0 ? null : listener;
       var far = 0.0;
       while (far < minTapTarget) {
         final at = rect.center + step * (far + pace);
         if ((byPosition || clip.contains(at)) &&
             !tapReachesObject(tester, at, object) &&
-            (listener == null || tapListenerAt(tester, at) != listener)) {
+            (outer == null || tapListenerAt(tester, at) != outer)) {
           // 浮在捲動內容上面、捲一下就讓開的東西不算擋：量它底下的內容。
           final under = tapPathUnderFloating(tester, at, target.owner, want);
-          if (under == null || !tapPathReaches(under, object, listener)) break;
+          if (under == null || !tapPathReaches(under, object, outer)) break;
         }
         far += pace;
       }
@@ -629,10 +641,7 @@ class _Collector {
         least;
     final enough =
         (rect.width >= least ||
-            // 分頁列左右走過去是隔壁分頁，接的是同一個偵測：寬度只看自己的框。
-            !byPosition &&
-                along(const Offset(-1, 0)) + along(const Offset(1, 0)) >=
-                    least) &&
+            along(const Offset(-1, 0)) + along(const Offset(1, 0)) >= least) &&
         (rect.height >= tall ||
             along(const Offset(0, -1)) + along(const Offset(0, 1)) >= tall);
     if (enough) return null;

@@ -66,11 +66,15 @@ class SleepTimerSection extends StatelessWidget implements GroupedSkeletonItem {
     _runGapOf(context) / 2 - NumberStepperRow.insetOf(AppGlass.buttonSize),
   );
 
-  /// 字放大到一排放不下時分成兩排，每一段一樣寬。
+  /// 一排放不下（字放大），或一段窄到按不準（不足 44）時分成兩排，每一段
+  /// 一樣寬。
   static List<List<GlassSegment<SleepTimerOption>>> _runs(
     BuildContext context,
     double width,
-  ) => GlassSegmented.fits(context, _presets, width: width, dense: true)
+  ) =>
+      GlassSegmented.fits(context, _presets, width: width, dense: true) &&
+          GlassSegmented.segmentWidth(width, _presets.length) >=
+              AppGlass.buttonSize
       ? [_presets]
       : [
           _presets.sublist(0, _presets.length ~/ 2),
