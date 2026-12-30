@@ -241,4 +241,100 @@ void main() {
       }
     });
   }
+
+  testWidgets('多行輸入框的提示字換行時，骨架和內容一樣高，字條對著每一行', (tester) async {
+    final hint = '想去掉什麼，例如：網站自己加的廣告、網址與求票的話';
+    for (final scale in [1.0, 1.3, 2.0]) {
+      for (final (minLines, maxLines) in [(1, 5), (3, 6), (null, 3)]) {
+        for (final text in ['', '短']) {
+          await pumpRow(
+            tester,
+            SizedBox(
+              width: 288,
+              child: GroupedTextFieldRow(
+                controller: TextEditingController(text: text),
+                hintText: hint,
+                minLines: minLines,
+                maxLines: maxLines,
+              ),
+            ),
+            textScale: scale,
+          );
+          final shape = skeletonOf(tester);
+          final reason = '字級 $scale、$minLines～$maxLines 行、「$text」';
+          expect(
+            shape.height,
+            moreOrLessEquals(rowRect(tester).height, epsilon: 0.5),
+            reason: reason,
+          );
+          if (text.isNotEmpty) continue;
+          final shown = local(tester, find.text(hint));
+          final marks = [for (final mark in shape.marks) mark.rect];
+          expect(marks.length, greaterThan(1), reason: reason);
+          final line = shown.height / marks.length;
+          for (final (i, mark) in marks.indexed) {
+            expect(
+              mark.center.dy,
+              moreOrLessEquals(shown.top + line * (i + 0.5), epsilon: 1),
+              reason: '$reason 第 ${i + 1} 行',
+            );
+          }
+        }
+      }
+    }
+  });
+
+  testWidgets('同字級的輸入框共用量過的行高；行數不固定的才照字算', (tester) async {
+    final scaler = _CountingScaler();
+    late BuildContext context;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: MediaQueryData(textScaler: scaler),
+          child: Builder(
+            builder: (inner) {
+              context = inner;
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      ),
+    );
+    const style = TextStyle(fontSize: 17, height: 1.3);
+    double height(String text, {int? maxLines, int? minLines}) =>
+        groupedTextFieldShape(
+          context,
+          style: style,
+          width: 100,
+          text: text,
+          maxLines: maxLines,
+          minLines: minLines,
+        ).height;
+
+    final line = height('', maxLines: 1);
+    scaler.asked.clear();
+    // 換算一次字號算條的粗細，除此之外不再排字。
+    expect(height('', maxLines: 1), line);
+    expect(height('', maxLines: 4, minLines: 4), closeTo(line * 4, 0.01));
+    expect(scaler.asked, hasLength(2));
+
+    final long = '字' * 60;
+    expect(height(long, maxLines: 1), line);
+    expect(height(long, maxLines: 3, minLines: 1), closeTo(line * 3, 0.01));
+    expect(height(long), greaterThan(line * 3));
+    expect(height('字', maxLines: 6, minLines: 2), closeTo(line * 2, 0.01));
+  });
+}
+
+class _CountingScaler extends TextScaler {
+  final List<double> asked = [];
+
+  @override
+  double scale(double fontSize) {
+    asked.add(fontSize);
+    return fontSize;
+  }
+
+  @override
+  double get textScaleFactor => 1;
 }

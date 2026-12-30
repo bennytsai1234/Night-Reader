@@ -32,6 +32,8 @@ import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:night_reader/shared/widgets/lists/selection_circle.dart';
+import 'package:night_reader/shared/widgets/skeleton/cover_reveal.dart';
+import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:provider/provider.dart';
@@ -647,6 +649,82 @@ void main() {
       isTrue,
       reason: '每一幀建立的書源列數：$perFrame',
     );
+  });
+
+  testWidgets('沒有上次的紀錄時，列的高度分幾幀量好才換上清單', (tester) async {
+    await tester.runAsync(
+      () => gatedDao.upsertAll([
+        for (var i = 0; i < 40; i++)
+          BookSource(
+            bookSourceUrl: 'https://long-address-$i.example',
+            bookSourceName: '名稱各不相同的書源$i',
+            bookSourceGroup: '分組$i',
+            searchUrl: '/s?q={{key}}',
+            customOrder: i,
+          ),
+      ]),
+    );
+    final gate = gatedDao.gate = Completer<void>();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.dark),
+        home: const SourceManagerPage(),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byType(CoverRevealSlot), findsNothing);
+    GroupedItemShape.forgetParagraphs();
+    gate.complete();
+
+    final laid = <int>[];
+    for (var i = 0; i < 60; i++) {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      final before = GroupedItemShape.paragraphsLaidOut;
+      await tester.pump(const Duration(milliseconds: 8));
+      laid.add(GroupedItemShape.paragraphsLaidOut - before);
+      if (find.byType(CoverRevealSlot).evaluate().isNotEmpty) break;
+    }
+    expect(find.byType(CoverRevealSlot), findsWidgets);
+    expect(laid.where((count) => count > 0).length, greaterThan(1));
+    // 換上清單的那一幀，佔位用的都是量過的。
+    expect(laid.last, lessThanOrEqualTo(4), reason: '$laid');
+    expect(laid, everyElement(lessThanOrEqualTo(20)), reason: '$laid');
+    await tester.pumpAndSettle();
+    expect(find.text('名稱各不相同的書源0'), findsOneWidget);
+  });
+
+  testWidgets('一個畫面的字多到記不住時，不會一直停在載入中', (tester) async {
+    tester.view.physicalSize = const Size(400, 16000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(
+      () => gatedDao.upsertAll([
+        for (var i = 0; i < 300; i++)
+          BookSource(
+            bookSourceUrl: 'https://long-address-$i.example',
+            bookSourceName: '名稱各不相同的書源$i',
+            bookSourceGroup: '分組$i',
+            searchUrl: '/s?q={{key}}',
+            customOrder: i,
+          ),
+      ]),
+    );
+    final gate = gatedDao.gate = Completer<void>();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.dark),
+        home: const SourceManagerPage(),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    GroupedItemShape.forgetParagraphs();
+    gate.complete();
+    for (var i = 0; i < 60; i++) {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump(const Duration(milliseconds: 8));
+      if (find.byType(CoverRevealSlot).evaluate().isNotEmpty) break;
+    }
+    expect(find.byType(CoverRevealSlot), findsWidgets);
   });
 
   testWidgets('停用一筆書源時，第 0 幀之後只重建那一列的開關', (tester) async {

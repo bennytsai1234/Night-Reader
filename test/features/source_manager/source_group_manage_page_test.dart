@@ -175,4 +175,109 @@ void main() {
     expect(provider.userGroups, isEmpty);
     expect(find.text('已刪除分組'), findsOneWidget);
   });
+
+  for (final (layer, open) in [('選單', false), ('確認框', true)]) {
+    testWidgets('$layer開著時分組被別處拿掉：按刪除不做事，也不說刪了', (tester) async {
+      await tester.runAsync(
+        () => dao.upsert(
+          BookSource(
+            bookSourceUrl: 'https://s0.example',
+            bookSourceName: '書源0',
+            bookSourceGroup: '精選',
+          ),
+        ),
+      );
+      final provider = await openPage(tester);
+      await tester.tap(find.text('精選'));
+      await tester.pumpAndSettle();
+      if (open) {
+        await tester.tap(find.text('刪除分組'));
+        await tester.pumpAndSettle();
+      }
+      await tester.runAsync(() async {
+        await dao.updateGroupMembershipByUrls(
+          group: '精選',
+          removeUrls: {'https://s0.example'},
+        );
+        await provider.loadSources();
+      });
+      await tester.pump();
+      expect(provider.userGroups, isEmpty);
+
+      await tester.tap(open ? find.text('刪除').last : find.text('刪除分組'));
+      await settle(tester);
+      expect(find.text('刪除分組「精選」？'), findsNothing);
+      expect(find.text('已刪除分組'), findsNothing);
+    });
+  }
+
+  for (final (keyboard, swipe) in [
+    (300.0, false),
+    (480.0, false),
+    (600.0, false),
+    (600.0, true),
+  ]) {
+    testWidgets('改最底下那個分組的名字（${swipe ? '左滑' : '選單'}），鍵盤高 $keyboard 把那一列'
+        '擠出畫面照樣改得成', (tester) async {
+      tester.view
+        ..physicalSize = const Size(400, 850)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.runAsync(() async {
+        for (var i = 0; i < 80; i++) {
+          await dao.upsert(
+            BookSource(
+              bookSourceUrl: 'https://s$i.example',
+              bookSourceName: '書源$i',
+              bookSourceGroup: '分組$i',
+              customOrder: i,
+            ),
+          );
+        }
+      });
+      final provider = await openPage(tester);
+      await tester.drag(find.byType(ListView), const Offset(0, -600));
+      await tester.pumpAndSettle();
+      final low = provider.groups
+          .where(
+            (group) => find.text(group).hitTestable().evaluate().isNotEmpty,
+          )
+          .reduce(
+            (a, b) =>
+                tester.getCenter(find.text(a)).dy >
+                    tester.getCenter(find.text(b)).dy
+                ? a
+                : b,
+          );
+      expect(tester.getCenter(find.text(low)).dy, greaterThan(780));
+
+      if (swipe) {
+        await tester.drag(find.text(low), const Offset(-200, 0));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('重新命名').hitTestable());
+      } else {
+        await tester.tap(find.text(low));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('重新命名分組'));
+      }
+      await tester.pump();
+      tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+      await tester.pumpAndSettle();
+      if (keyboard > 300) {
+        expect(
+          find.text(low, skipOffstage: false),
+          findsOneWidget,
+          reason: '那一列收掉了，只剩輸入框裡的',
+        );
+      }
+      await tester.enterText(find.byType(TextField), '新名字');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      tester.view.resetViewInsets();
+      await settle(tester);
+
+      expect(provider.groups, contains('新名字'));
+      expect(provider.groups, isNot(contains(low)));
+    });
+  }
 }

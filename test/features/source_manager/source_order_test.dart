@@ -93,6 +93,24 @@ void main() {
 
   Future<List<int>> stored() async => _ids(await dao.getAllPart());
 
+  test('書源很多時，清單先算好，讓畫面更新過再發布', () async {
+    final provider = SourceManagerProvider(entrance: Future<void>.value());
+    addTearDown(provider.dispose);
+    await waitUntil(() => !provider.isLoading);
+    await store([for (var i = 0; i < 150; i++) _source(i)]);
+
+    var published = false;
+    var waiting = false;
+    provider.addListener(() => published |= provider.sources.length == 150);
+    final loading = provider.loadSources();
+    while (!published) {
+      await Future<void>.delayed(Duration.zero);
+      waiting |= !published && provider.sources.length == 150;
+    }
+    await loading;
+    expect(waiting, isTrue, reason: '算好和換上清單之間，畫面輪不到');
+  });
+
   test('另一台剛改了順序、畫面還沒重讀時拖動，照最新的順序換算', () async {
     await store([for (var i = 0; i < 5; i++) _source(i)]);
     final uncovered = Completer<void>();

@@ -70,13 +70,8 @@ class GroupedTextFieldRow extends StatelessWidget
     height: 1.3,
   );
 
-  double _lineHeight(BuildContext context) => groupedTextFieldShape(
-    context,
-    style: _textStyle(context),
-    width: 0,
-    text: '',
-    maxLines: 1,
-  ).height;
+  double _lineHeight(BuildContext context) =>
+      GroupedItemShape.strutHeight(context, ' ', style: _textStyle(context));
 
   int? _hintLines(BuildContext context) =>
       _single ? AppTextStyles.hintLines(context, 6) : null;
@@ -250,7 +245,9 @@ class GroupedTextFieldRow extends StatelessWidget
       decoration: decoration,
     );
     // 單行框裡字的高度只看行高，不用等量到寬度（對話框會先問最小寬度）。
-    final layout = _layout(context, _lineHeight(context));
+    final layout = GroupedItemShape.sizesOnly(
+      () => _layout(context, _lineHeight(context)),
+    );
     return ConstrainedBox(
       constraints: BoxConstraints(minHeight: layout.height),
       child: Padding(
@@ -343,20 +340,42 @@ GroupedItemShape groupedTextFieldShape(
   final fixed = maxLines != null && (minLines ?? 1) == maxLines;
   // 會換行的框，字排在扣掉游標之後的寬度裡；提示字不扣。
   final textWidth = math.max(0.0, maxLines == 1 ? width : width - _caretMargin);
-  final painter = TextPainter(
-    text: TextSpan(text: fixed ? '' : text, style: style),
-    strutStyle: StrutStyle.fromTextStyle(style, forceStrutHeight: true),
-    textScaler: scaler,
-    textDirection: Directionality.of(context),
-  )..layout(maxWidth: textWidth);
-  final line = painter.preferredLineHeight;
+  final line = GroupedItemShape.strutHeight(context, ' ', style: style);
   final fontSize = scaler.scale(
     style.fontSize ?? AppTextStyles.bodyBase.fontSize!,
   );
-  final lower = line * (minLines ?? maxLines ?? 1);
-  final upper = maxLines == null ? double.infinity : line * maxLines;
-  final height = fixed ? line * maxLines : painter.height.clamp(lower, upper);
-  painter.dispose();
+  GroupedItemShape hintShape(String hint) => GroupedItemShape.text(
+    context,
+    hint,
+    style: style.merge(hintStyle),
+    width: width,
+    maxLines: hintMaxLines ?? maxLines,
+    ellipsized: true,
+  );
+  // 只有會隨字長高的框才要排字，其他的照行數算。
+  final double height;
+  if (maxLines != null && (minLines ?? maxLines) == maxLines) {
+    height = line * maxLines;
+  } else {
+    final typed =
+        GroupedItemShape.strutHeight(
+          context,
+          text,
+          style: style,
+          width: textWidth,
+        ).clamp(
+          line * (minLines ?? 1),
+          maxLines == null ? double.infinity : line * maxLines,
+        );
+    // 會長高的框，換了行的提示字也撐高它，填了字以後照樣占著。
+    height = hint == null || hint.isEmpty
+        ? typed
+        : math.max(typed, hintShape(hint).height);
+  }
+  // 有字時高度只看字，框裡畫的字不必再排一次。
+  if (text.isNotEmpty && GroupedItemShape.onlySizes) {
+    return GroupedItemShape(height);
+  }
   if (fixed && minLines != null) {
     // 指定了固定行數的框，字之後才填進來：每一行撐滿一條。
     return GroupedItemShape(
@@ -382,14 +401,15 @@ GroupedItemShape groupedTextFieldShape(
       ellipsized: true,
     ),
     (_, final hint?) when hint.isNotEmpty => () {
-      final shape = GroupedItemShape.text(
-        context,
-        hint,
-        style: style.merge(hintStyle),
-        width: width,
-        maxLines: hintMaxLines ?? maxLines,
-        ellipsized: true,
-      );
+      final shape = hintShape(hint);
+      if (maxLines != 1) {
+        // 多行框的提示字從第一行往下排，第一行對齊輸入的第一行。
+        final hintLine = shape.height / math.max(1, shape.marks.length);
+        return GroupedItemShape(
+          height,
+          marks: shape.marksAt(Offset(0, (line - hintLine) / 2)),
+        );
+      }
       // 換了行的提示字比輸入的那一行高，把框撐高。
       final tall = hintMaxLines == null ? line : math.max(line, shape.height);
       return GroupedItemShape(

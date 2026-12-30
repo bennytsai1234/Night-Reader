@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:night_reader/shared/widgets/app_scroll_behavior.dart';
 import 'package:night_reader/shared/widgets/lists/later_row.dart';
 import 'package:night_reader/shared/widgets/lists/press_ink.dart';
@@ -473,8 +475,8 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
       child: Material(
         type: MaterialType.transparency,
         child: _MenuList(
-          // 往上開的選單從最後一項露出來，不分格建。
-          reveal: menuBelow ? curved : null,
+          reveal: curved,
+          fromTop: menuBelow,
           rows: _buildEntries(context, chrome, menuWidth),
         ),
       ),
@@ -834,13 +836,19 @@ class _MenuRevealClipper extends CustomClipper<RRect> {
 typedef _MenuRow = ({double? height, Widget child});
 
 /// 選單的項目。打開的第一格還沒展開、什麼都看不到，工作全擠在那裡會慢一拍
-/// 才跳出來：前三項先建，其餘由上往下兩格內補完（[RowBatch]，一格至少三項；
-/// 一格 33 毫秒的慢手機開長選單，展開到之前也補得完）；長選單畫面外預留的也留到下一格。選單的大小第一格就定下。
+/// 才跳出來：這一格只佔位置，之後三格內補完（[RowBatch]，一格至少三項），展開
+/// 到的當下建完；長選單畫面外預留的等看得到的都補完才建。選單的大小第一格就
+/// 定下。
 class _MenuList extends StatefulWidget {
-  const _MenuList({required this.reveal, required this.rows});
+  const _MenuList({
+    required this.reveal,
+    required this.fromTop,
+    required this.rows,
+  });
 
-  /// 由上往下露出的進度；null 是往上開，不分格建。
-  final Animation<double>? reveal;
+  /// 露出的進度，[fromTop] 時由上往下，不然由下往上。
+  final Animation<double> reveal;
+  final bool fromTop;
   final List<_MenuRow> rows;
 
   @override
@@ -848,26 +856,30 @@ class _MenuList extends StatefulWidget {
 }
 
 class _MenuListState extends State<_MenuList> {
+  /// 看得到的都建好了，可以建畫面外預留的。
   bool _opened = false;
   RowBatch? _batch;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) setState(() => _opened = true);
-    });
-  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_batch != null) return;
-    final batch = _batch = RowBatch(first: 3, perFrame: 3, withinFrames: 2);
-    final reveal = widget.reveal;
-    if (reveal == null || MediaQuery.disableAnimationsOf(context)) return;
-    _reveal = reveal..addListener(_showExposed);
-    batch.begin();
+    final batch = _batch = RowBatch(first: 0, perFrame: 3, withinFrames: 3);
+    // 系統關閉動畫時第一格就看得到，一次建完。
+    if (MediaQuery.disableAnimationsOf(context)) {
+      unawaited(_openAfter(Future.value(0)));
+      return;
+    }
+    _reveal = widget.reveal..addListener(_showExposed);
+    unawaited(_openAfter(batch.begin()));
+  }
+
+  Future<void> _openAfter(Future<int> built) async {
+    await SchedulerBinding.instance.endOfFrame;
+    for (var left = await built; left > 0; left--) {
+      await SchedulerBinding.instance.endOfFrame;
+    }
+    if (mounted) setState(() => _opened = true);
   }
 
   Animation<double>? _reveal;
@@ -876,9 +888,13 @@ class _MenuListState extends State<_MenuList> {
   void _showExposed() {
     final list = context.findRenderObject();
     if (list is! RenderBox || !list.hasSize) return;
+    final height = list.size.height;
     _batch!.showExposed(
-      top: (row) => row.localToGlobal(Offset.zero, ancestor: list).dy,
-      shown: list.size.height * _reveal!.value,
+      top: (row) {
+        final top = row.localToGlobal(Offset.zero, ancestor: list).dy;
+        return widget.fromTop ? top : height - top - row.size.height;
+      },
+      shown: height * _reveal!.value,
     );
   }
 

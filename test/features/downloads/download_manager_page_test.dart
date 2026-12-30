@@ -110,6 +110,62 @@ void main() {
     service.tasks.clear();
   });
 
+  testWidgets('任務換順序時每一列都不重建，選單照新的位置', (tester) async {
+    setUpScreenshot(tester);
+    final service = await loadService(tester);
+    service.isDownloading = true;
+    service.tasks.addAll([
+      for (var i = 1; i <= 6; i++)
+        DownloadTask(
+          bookUrl: 'https://books.example/$i',
+          bookName: '換位的書$i',
+          totalCount: 100,
+          status: DownloadTask.statusWaiting,
+        ),
+    ]);
+    addTearDown(() {
+      service.tasks.clear();
+      service.isDownloading = false;
+    });
+    service.update();
+    await pumpDownloadManager(tester, service);
+    await tester.pumpAndSettle();
+    final rebuilt = <String?>[];
+    final previous = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget case final Text text) rebuilt.add(text.data);
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = previous);
+
+    service.tasks.insert(0, service.tasks.removeAt(1));
+    service.update();
+    await tester.pumpAndSettle();
+    debugOnRebuildDirtyWidget = previous;
+    expect(
+      tester.getTopLeft(find.text('換位的書2')).dy,
+      lessThan(tester.getTopLeft(find.text('換位的書1')).dy),
+    );
+    expect(rebuilt.where((text) => text?.startsWith('換位的書') ?? false), isEmpty);
+
+    // 換到最上面的不能再上移：點了選單還在。
+    await (await pickUp(tester, tester.getCenter(find.text('換位的書2')))).up();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('上移'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(find.text('上移'), findsOneWidget);
+    expect(service.tasks.first.bookName, '換位的書2');
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    // 被擠到第二個的可以。
+    await (await pickUp(tester, tester.getCenter(find.text('換位的書1')))).up();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('上移'));
+    await settleIo(tester);
+    await tester.pumpAndSettle();
+    expect(service.tasks.first.bookName, '換位的書1');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   group('長按直接拖著排', () {
     /// 佇列裡有任務一、任務二……，打開佇列頁。
     Future<DownloadService> open(WidgetTester tester, int count) async {
