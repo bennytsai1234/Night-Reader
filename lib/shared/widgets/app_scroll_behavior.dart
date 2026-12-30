@@ -66,7 +66,7 @@ class _ReleaseVelocityTracker extends VelocityTracker {
 /// 放手後的慣性從手指最後移動的那一刻算起。
 ///
 /// 慣性在畫這一格的當下才開始，時間從零起算：這一格只剩手指最後的一小截，
-/// 看起來像停了一下。把已經過去的時間補回去，速度、距離與終點都不變。
+/// 看起來像停了一下。把已經過去的時間補回去，放手前已經停下的部分則從慣性扣掉。
 mixin ReleaseFling on ScrollPhysics {
   @override
   Simulation? createBallisticSimulation(
@@ -80,13 +80,18 @@ mixin ReleaseFling on ScrollPhysics {
         simulation is! BouncingScrollSimulation) {
       return simulation;
     }
-    final lead =
-        TouchRelease.current?.takeLead(position.context.storageContext) ??
-        Duration.zero;
-    if (lead == Duration.zero) return simulation;
+    final fling = TouchRelease.current?.takeFling(
+      position.context.storageContext,
+    );
+    if (fling == null) return simulation;
+    // 超出邊界要回彈。範圍內的自由滑行才依放手前的停留縮短。
+    final motion = fling.strength < 1 && !position.outOfRange
+        ? super.createBallisticSimulation(position, velocity * fling.strength)
+        : simulation;
+    if (motion == null || fling.lead == Duration.zero) return motion;
     return _StartedSimulation(
-      simulation!,
-      lead.inMicroseconds / Duration.microsecondsPerSecond / timeDilation,
+      motion,
+      fling.lead.inMicroseconds / Duration.microsecondsPerSecond / timeDilation,
     );
   }
 }

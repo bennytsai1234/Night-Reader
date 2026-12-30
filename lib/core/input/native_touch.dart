@@ -53,7 +53,9 @@ mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
         return;
       case PointerUpEvent() || PointerCancelEvent() when track != null:
         track.rest.add(event);
-        if (framesEnabled && track.hasLater && track.reach > _slop) {
+        if (framesEnabled &&
+            track.reach > _slop &&
+            (track.hasLater || track._coast > 0)) {
           scheduleFrame();
         } else {
           _end(track);
@@ -75,7 +77,7 @@ mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
     return DeviceGestureSettings.fromView(view).touchSlop ?? kTouchSlop;
   }
 
-  /// 走到最後的位置，送出放開與之後的事件。[lead] 見 [TouchRelease.takeLead]。
+  /// 走到最後的位置，送出放開與之後的事件。[lead] 見 [TouchRelease.takeFling]。
   void _end(TouchTrack track, {Duration lead = Duration.zero}) {
     _tracks.remove(track.pointer);
     if (track.finish() case final move?) super.handlePointerEvent(move);
@@ -87,8 +89,8 @@ mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
       // 處理的途中可能又送出別根手指的放開，做完還原成外面那一次。
       final outer = _release;
       _release = event is PointerCancelEvent
-          ? TouchRelease._(event.pointer, Duration.zero, const [])
-          : TouchRelease._(event.pointer, lead, track.touchesAtRelease);
+          ? TouchRelease._(event.pointer, Duration.zero, const [], 0)
+          : track.release(lead);
       try {
         super.handlePointerEvent(event);
       } finally {
@@ -140,7 +142,7 @@ mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
 
 /// 正在處理的一次放開或取消。只在交給 App 的那段期間有，處理完就沒有了。
 final class TouchRelease {
-  TouchRelease._(this.pointer, this._lead, this._touches);
+  TouchRelease._(this.pointer, this._lead, this._touches, this._strength);
 
   static TouchRelease? get current {
     final binding = GestureBinding.instance;
@@ -152,7 +154,8 @@ final class TouchRelease {
   /// 系統送來的最後幾筆觸控，沒有平滑過。停住才放開，或系統收走了這次觸控
   /// （拉下通知列、返回手勢接手）時是空的：不是讀者甩出去的。
   final List<(int, Offset)> _touches;
-  Duration _lead;
+  final double _strength;
+  final Duration _lead;
 
   /// 接手這根手指的清單。同一次放開可能讓別的清單也動起來，只補這一個。
   BuildContext? scrollable;
@@ -204,7 +207,7 @@ final class TouchRelease {
   Offset _recentSpeed() {
     final end = _touches.last.$1;
     var first = _touches.length - 2;
-    if (end - _touches[first].$1 > TouchTrack._stillLimit) return Offset.zero;
+    if (end - _touches[first].$1 > TouchTrack._sampleBreak) return Offset.zero;
     while (first > 0 && end - _touches[first - 1].$1 <= _recentSpan) {
       first--;
     }
@@ -236,12 +239,11 @@ final class TouchRelease {
         .clampMagnitude(0, kMaxFlingVelocity);
   }
 
-  /// 手指最後一次移動到這一格過了多久。只給 [scrollable]，而且只給一次。
-  Duration takeLead(BuildContext context) {
-    if (context != scrollable) return Duration.zero;
-    final lead = _lead;
-    _lead = Duration.zero;
-    return lead;
+  /// 只有這次拖動的清單能接手一次。吸附翻頁等手勢照原本的速度判斷。
+  ({Duration lead, double strength})? takeFling(BuildContext context) {
+    if (context != scrollable) return null;
+    scrollable = null;
+    return (lead: _lead, strength: _strength);
   }
 }
 
@@ -262,9 +264,8 @@ final class TouchTrack {
   /// 觸控比畫面新這麼多，就是兩邊的時鐘對不起來，直接用最新的位置。
   static const int _clockLimit = 100000;
 
-  /// 這麼久沒有新的觸控才放開，就是先停下來了，和 Flutter、Android 的界線
-  /// 相同。還在移動的手指離開時，螢幕也可能晚兩三次才確認，不能算停住。
-  static const int _stillLimit = 40000;
+  /// 兩筆觸控間隔過大，不用它們估速。和 Flutter 的連續取樣界線相同。
+  static const int _sampleBreak = 40000;
 
   /// 三筆算出的位置和前後兩筆之間差這麼多（邏輯像素），是手指在變速或轉向，
   /// 不是抖動。
@@ -361,16 +362,38 @@ final class TouchTrack {
     );
   }
 
-  /// 放手的速度要看的觸控，停住才放開時是空的。
-  List<(int, Offset)> get touchesAtRelease =>
-      _time(rest.first) - _recent.last.$1 > _stillLimit ? const [] : _recent;
+  /// 放開後清單還剩多少慣性。至少留給畫面走完最後一段的時間，
+  /// 觸控較疏時也容許一個正常的取樣間隔。之後用半段取樣延遲收完，
+  /// 避免文字已經停住又重新出發。不看螢幕幀數或電腦花了多久。
+  late final double _coast = _remainingFling();
 
-  /// 手指最後一次移動，到在 [frame] 開始畫的這一格該畫的時刻，過了多久。
-  /// 停住才放開的不算。
-  int sinceMove(int frame) {
-    if (_time(rest.first) - _movedAt > _stillLimit) return 0;
-    return math.max(0, frame - _latency - _movedAt);
+  double _remainingFling() {
+    if (rest.first is! PointerUpEvent) return 0;
+    final gap = _time(rest.first) - _movedAt;
+    if (gap <= _latency) return 1;
+    // 最近五個間隔的中位數，單筆空缺不會被當成取樣變慢。
+    final intervals = [
+      for (var i = math.max(1, _recent.length - 5); i < _recent.length; i++)
+        _recent[i].$1 - _recent[i - 1].$1,
+    ]..sort();
+    final interval = intervals.length < 2
+        ? 0
+        : intervals[(intervals.length - 1) ~/ 2];
+    final quiet = gap - math.max(_latency, interval);
+    if (quiet <= 0) return 1;
+    if (quiet >= _latency ~/ 2) return 0;
+    final t = quiet / (_latency / 2);
+    return 1 - t * t * (3 - 2 * t);
   }
+
+  TouchRelease release(Duration lead) {
+    final stopped = _time(rest.first) - _recent.last.$1 > _sampleBreak;
+    if (stopped) return TouchRelease._(pointer, Duration.zero, const [], 0);
+    return TouchRelease._(pointer, lead, _recent, _coast);
+  }
+
+  /// 扣掉顯示取樣的時間，最後的移動已經走完多久。
+  int sinceMove(int time) => math.max(0, time - _latency - _movedAt);
 
   /// 直接走到最後的位置。
   PointerMoveEvent? finish() {

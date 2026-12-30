@@ -41,6 +41,7 @@ Future<List<double>> _drag(
   Offset step = const Offset(0, -8),
   Offset from = const Offset(200, 500),
   int moves = 30,
+  int interval = _touch,
   List<double>? distances,
   bool cancel = false,
   VoidCallback? beforeRelease,
@@ -61,17 +62,17 @@ Future<List<double>> _drag(
   binding.handlePointerEvent(finger.addPointer(location: from));
   at(0, (t) => binding.handlePointerEvent(finger.down(from, timeStamp: t)));
   for (var i = 1; i <= moves; i++) {
-    at(i * _touch, (t) {
+    at(i * interval, (t) {
       where += step * (distances == null ? 1.0 : distances[i - 1]);
       binding.handlePointerEvent(finger.move(where, timeStamp: t));
     });
   }
-  for (var us = _touch; repeat && us < still; us += _touch) {
-    at(moves * _touch + us, (t) {
+  for (var us = interval; repeat && us < still; us += interval) {
+    at(moves * interval + us, (t) {
       binding.handlePointerEvent(finger.move(where, timeStamp: t));
     });
   }
-  at(moves * _touch + still, (t) {
+  at(moves * interval + still, (t) {
     if (release != null) return release(finger.pointer);
     beforeRelease?.call();
     binding
@@ -82,7 +83,7 @@ Future<List<double>> _drag(
   });
   final path = <double>[];
   await tester.pump(Duration(microseconds: _touch * phase ~/ 8));
-  for (var i = 0; i < moves + 40; i++) {
+  for (var i = 0; i < moves * interval ~/ _touch + 40; i++) {
     await tester.pump(_frame);
     path.add(offset());
   }
@@ -256,8 +257,8 @@ void main() {
     testWidgets('減速但還在移動時放開，接著往同一邊滑：$label', (tester) async {
       final ends = <double>[];
       for (var phase = 0; phase < 8; phase++) {
-        // 螢幕有時晚兩三次才確認手指離開，這段時間沒有新的觸控。
-        for (final still in [0, 1000, 20000, 30000]) {
+        // 畫面還在走完最後一段時放手，保留原速。
+        for (final still in [0, 1000, 8000, 12000]) {
           final path = await slide(
             tester,
             slowing,
@@ -275,10 +276,118 @@ void main() {
     });
   }
 
+  testWidgets('放手前短暫停住，慣性隨停留縮短，不會突然再滑出去', (tester) async {
+    for (var phase = 0; phase < 8; phase++) {
+      final ends = <double>[];
+      for (final delay in [
+        8000,
+        for (var ms = 12; ms <= 18; ms++) ms * 1000,
+        20000,
+        30000,
+        40000,
+        41000,
+      ]) {
+        final path = await slide(
+          tester,
+          List.filled(24, 4.0),
+          phase: phase,
+          still: delay,
+        );
+        ends.add(path.last);
+        final firstStop = path.indexWhere((y) => y >= 96 - .001);
+        expect(firstStop, isNonNegative);
+        for (var i = firstStop + 1; i < path.length; i++) {
+          if ((path[i] - path[i - 1]).abs() < .001) {
+            expect(
+              path.last,
+              closeTo(path[i], .01),
+              reason: '停留 $delay，相位 $phase，第 $i 格',
+            );
+            break;
+          }
+        }
+      }
+      expect(ends[0], greaterThan(140));
+      expect(ends[1], closeTo(ends[0], .01));
+      for (var i = 2; i <= 5; i++) {
+        expect(ends[i], lessThan(ends[i - 1]));
+      }
+      expect(ends[6], lessThanOrEqualTo(ends[5]));
+      expect(ends.skip(7), everyElement(closeTo(96, .01)));
+    }
+  });
+
+  testWidgets('觸控較疏時，正常間隔內放手仍保留慣性', (tester) async {
+    for (final hz in [60, 90, 120, 240]) {
+      final interval = (1000000 / hz).round();
+      for (final speed in [480, 1440]) {
+        final ends = <double>[];
+        for (final delay in [0, interval ~/ 2, interval]) {
+          final list = await open(tester);
+          final path = await _drag(
+            tester,
+            () => list.offset,
+            interval: interval,
+            moves: hz ~/ 5,
+            step: Offset(0, -speed / hz),
+            still: delay,
+          );
+          ends.add(path.last - 2000);
+        }
+        expect(ends.first, greaterThan(speed / 5 + 30));
+        expect(
+          ends,
+          everyElement(closeTo(ends.first, .1)),
+          reason: '$hz Hz，每秒 $speed',
+        );
+      }
+    }
+  });
+
+  testWidgets('間隔較長的短甩也有慣性', (tester) async {
+    final ends = <double>[];
+    for (final delay in [0, 16667]) {
+      final list = await open(tester);
+      final path = await _drag(
+        tester,
+        () => list.offset,
+        interval: 16667,
+        moves: 2,
+        step: const Offset(0, -40),
+        still: delay,
+      );
+      ends.add(path.last - 2000);
+    }
+    expect(ends.first, greaterThan(100));
+    expect(ends.last, closeTo(ends.first, .1));
+  });
+
+  testWidgets('輕甩翻頁不受清單減速影響，按停後放開不換頁', (tester) async {
+    for (final delay in [1000, 16000, 30000, 40000, 41000]) {
+      for (final repeat in [false, true]) {
+        final pg = await openPages(tester);
+        await _drag(
+          tester,
+          () => pg.offset,
+          from: const Offset(500, 300),
+          step: const Offset(-4, 0),
+          moves: 24,
+          still: delay,
+          repeat: repeat,
+        );
+        final flip = delay <= 16000 || (!repeat && delay <= 40000);
+        expect(pg.page, flip ? 3 : 2, reason: '停留 $delay，重送 $repeat');
+      }
+    }
+  });
+
   testWidgets('停住才放開，留在原處', (tester) async {
     for (var phase = 0; phase < 8; phase += 2) {
       for (final (label, distances, still, repeat) in [
         ('不再送觸控', slowing, 50000, false),
+        ('已走完才放手', slowing, 23000, false),
+        ('快速拖動後短暫按停', List.filled(24, 8.0), 30000, false),
+        ('短暫按停並重送座標', List.filled(24, 8.0), 30000, true),
         ('重複送同一個位置', slowing, 34000, true),
         (
           '越走越慢到停',
