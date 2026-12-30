@@ -11,7 +11,7 @@ import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_sheet.dart';
 import 'package:night_reader/features/reader/features/replace_rule/reader_replace_rule_page.dart';
-import 'package:night_reader/features/reader/reader_page.dart';
+import 'package:night_reader/features/reader/screen/reader_page.dart';
 import 'package:night_reader/features/settings/theme_settings_provider.dart';
 import 'package:night_reader/core/playback/sleep_timer.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
