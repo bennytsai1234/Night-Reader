@@ -15,6 +15,8 @@ import 'package:night_reader/features/book_detail/widgets/book_info_intro.dart';
 import 'package:night_reader/features/book_detail/widgets/book_toc_chapter_row.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
+import 'package:night_reader/shared/widgets/skeleton/sliver_skeleton_switcher.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:provider/provider.dart';
 
@@ -254,6 +256,46 @@ void main() {
     await tester.pump();
     expect(hidden(), greaterThan(2));
     await tester.pumpAndSettle(const Duration(milliseconds: 350));
+  });
+
+  testWidgets('資料到了：目錄第一批列在骨架底下分幾格補，補完才開始換場', (tester) async {
+    await pumpApp(
+      tester,
+      (book) => Builder(
+        builder: (context) => TextButton(
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => BookDetailPage(book: book)),
+          ),
+          child: const Text('開詳情'),
+        ),
+      ),
+    );
+    await tester.tap(find.text('開詳情'));
+    final rows = find.byType(BookTocChapterRow, skipOffstage: false);
+    final perFrame = <int>[];
+    int? atReveal;
+    for (var frame = 0, before = 0; frame < 200; frame++) {
+      await tester.pump(const Duration(milliseconds: 8));
+      final count = rows.evaluate().length;
+      perFrame.add(count - before);
+      before = count;
+      final layers = tester.widgetList<SkeletonRevealLayer>(
+        // 頁首的動作鈕另有自己的骨架，只看頁首以下那一段。
+        find.descendant(
+          of: find.byType(SliverSkeletonSwitcher, skipOffstage: false),
+          matching: find.byType(SkeletonRevealLayer, skipOffstage: false),
+          skipOffstage: false,
+        ),
+      );
+      if (count > 0 && layers.any((layer) => layer.presence.value < 1)) {
+        atReveal ??= count;
+      }
+    }
+    await tester.pumpAndSettle();
+    final built = perFrame.where((count) => count > 0).toList();
+    expect(built.length, greaterThan(1), reason: '有分格：$perFrame');
+    expect(built.every((count) => count <= 3), isTrue, reason: '$built');
+    expect(atReveal, rows.evaluate().length, reason: '開始淡入時列已經齊了');
   });
 
   testWidgets('打開詳情：頁首晚一幀建，頁面露出來的第一幀就在', (tester) async {
