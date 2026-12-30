@@ -217,15 +217,24 @@ void main() {
     expect(hidden(), isTrue);
     expect(find.byType(BookInfoHeader, skipOffstage: false), findsOneWidget);
     expect(bar, findsNothing);
-    final title = tester.getRect(
-      find.byType(BookInfoHeader, skipOffstage: false),
-    );
+    // 在頁面裡的位置：不算換頁動畫的移動。
+    Rect title() {
+      final box = tester.renderObject<RenderBox>(
+        find.byType(BookInfoHeader, skipOffstage: false),
+      );
+      return box.localToGlobal(
+            Offset.zero,
+            ancestor: tester.renderObject(page),
+          ) &
+          box.size;
+    }
+
+    final reserved = title();
 
     await tester.pump();
     expect(hidden(), isFalse);
     expect(bar, findsOneWidget);
-    // 頁首的位置一開始就留好，內容不跟著移動（換頁動畫這時還在起點）。
-    expect(tester.getSize(find.byType(BookInfoHeader)), title.size);
+    expect(title(), reserved, reason: '頁首的位置一開始就留好，內容不跟著移動');
     await tester.pumpAndSettle();
   });
 

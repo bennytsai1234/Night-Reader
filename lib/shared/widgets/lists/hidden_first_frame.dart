@@ -39,8 +39,14 @@ mixin HiddenFirstFrame<T extends StatefulWidget> on State<T> {
 /// 剛打開的頁面、面板裡的一塊：還看不到的第一格先不建，下一格才建
 /// （[HiddenFirstFrame]）。只換這一塊，頁面其他部分不跟著重建。
 class AfterHiddenFrame extends StatefulWidget {
-  const AfterHiddenFrame({super.key, required this.child});
+  const AfterHiddenFrame({
+    super.key,
+    this.placeholder = const SizedBox.shrink(),
+    required this.child,
+  });
 
+  /// 還沒建時佔的位置；[child] 出來時旁邊的東西會跟著移的話給它。
+  final Widget placeholder;
   final Widget child;
 
   @override
@@ -51,5 +57,5 @@ class _AfterHiddenFrameState extends State<AfterHiddenFrame>
     with HiddenFirstFrame {
   @override
   Widget build(BuildContext context) =>
-      firstFrameHidden ? const SizedBox.shrink() : widget.child;
+      firstFrameHidden ? widget.placeholder : widget.child;
 }

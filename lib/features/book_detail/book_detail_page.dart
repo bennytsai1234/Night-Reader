@@ -960,6 +960,8 @@ class _BookDetailPageState extends State<BookDetailPage>
       preferredSize: const GlassNavHeader().preferredSize,
       // 點下去那一格要建整頁，頁首晚一格，那時頁面才露出來（ADR 0037 策略一）。
       child: AfterHiddenFrame(
+        // 先佔滿頁首的高度，內容不必在露出來那一格往下移、再排一次。
+        placeholder: const SizedBox.expand(),
         child: Selector<BookDetailProvider, _NavHeaderShape>(
           selector: (_, provider) => (
             failed: provider.worldState == BookDetailWorldState.unavailable,
