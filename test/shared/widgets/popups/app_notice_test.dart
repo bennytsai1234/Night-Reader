@@ -94,6 +94,43 @@ void main() {
     expectSmooth(leaving);
   });
 
+  testWidgets('收起途中換頁，飛到下一頁的那一份跟著一起淡出', (tester) async {
+    await open(tester);
+    final notice = notices.show('已加入書架');
+    await tester.pumpAndSettle();
+    final animation = notices.presence.value!.animation;
+
+    notice.close();
+    unawaited(
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => const Scaffold(body: SizedBox.expand()),
+        ),
+      ),
+    );
+    await tester.pump();
+    final text = find.text('已加入書架', skipOffstage: false);
+    var flying = 0;
+    for (var i = 0; i < 30 && animation.value > 0; i++) {
+      await tester.pump(const Duration(microseconds: 8333));
+      final expected = AppMotion.fadeCurve.transform(animation.value);
+      for (final copy in text.evaluate()) {
+        if (copy.findAncestorWidgetOfExactType<SnackBar>() == null) flying++;
+        var shown = 1.0;
+        copy.visitAncestorElements((element) {
+          if (element.widget case final FadeTransition fade) {
+            shown *= fade.opacity.value;
+          }
+          return true;
+        });
+        expect(shown, lessThanOrEqualTo(expected + 0.001), reason: '$i');
+      }
+    }
+    expect(flying, greaterThan(10));
+    await tester.pumpAndSettle();
+    expect(text, findsNothing);
+  });
+
   testWidgets('下面那頁還沒畫過時顯示提示，不去量它那一份', (tester) async {
     Widget page(_) => Builder(
       builder: (c) {
