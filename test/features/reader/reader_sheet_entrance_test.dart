@@ -30,6 +30,7 @@ import '../../support/navigation_budget.dart';
 import '../../support/skeleton_match.dart';
 import '../../support/screenshot.dart';
 import '../../support/sheet_edges.dart';
+import '../../support/sheet_entrance.dart';
 
 /// 閱讀器內容重的三個面板（外觀與排版、朗讀、替換規則）滑入時先只畫骨架，滑到位
 /// 才在骨架底下逐列建立內容（ADR 0029）。骨架照真的內容的高度畫：從露出來的
@@ -271,36 +272,11 @@ void main() {
   testWidgets('格距拉長時，三種面板露出來的每一格都有骨架或內容', (tester) async {
     await openReaderOn(tester);
     for (final label in ['排版', '朗讀', '替換規則']) {
-      for (final gap in const [8, 16, 33, 50]) {
+      for (final gap in kSheetFrameGaps) {
         await tester.tap(
           label == '替換規則' ? find.byTooltip(label) : find.text(label),
         );
-        await tester.pump();
-        expect(
-          tester.getRect(sheet).top,
-          moreOrLessEquals(screen.height),
-          reason: '$label 點下去那一格就露出來了',
-        );
-        final heights = <double>{};
-        for (var elapsed = 0; elapsed < 600; elapsed += gap) {
-          await tester.pump(Duration(milliseconds: gap));
-          final body = find.descendant(
-            of: sheet,
-            matching: find.byType(GroupedSheetContent),
-          );
-          expect(
-            body,
-            findsOneWidget,
-            reason: '$label 每格 $gap 毫秒，${elapsed + gap} 毫秒時露出空白',
-          );
-          // 骨架或內容一路鋪到面板底，底下沒有空著的一段。
-          expect(
-            tester.getRect(body).bottom,
-            moreOrLessEquals(tester.getRect(sheet).bottom, epsilon: 0.5),
-          );
-          heights.add(tester.getSize(sheet).height);
-        }
-        expect(heights, hasLength(1), reason: '$label 每格 $gap 毫秒時高度變了');
+        await expectCoveredEntrance(tester, label, gap: gap);
         await settle(tester, const Duration(milliseconds: 400));
         await closePanel(tester);
       }
