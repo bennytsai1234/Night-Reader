@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:night_reader/core/input/native_touch.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/pixel_translation.dart';
@@ -315,7 +316,9 @@ class _ReaderSidePanelState extends State<ReaderSidePanel>
       _go(const _Hidden());
       return;
     }
-    final velocity = details.velocity.pixelsPerSecond.dx;
+    final velocity = TouchRelease.velocityOr(details.velocity)
+        .pixelsPerSecond
+        .dx;
     if (velocity.abs() >= _minFlingVelocity) {
       final visualVelocity = velocity / _width;
       final next = visualVelocity > 0

@@ -7,6 +7,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
+import 'package:night_reader/core/input/native_touch.dart';
 import 'package:night_reader/shared/navigation/back_swipe.dart';
 import 'package:night_reader/shared/navigation/transition_origin.dart';
 import 'package:night_reader/shared/navigation/transition_poses.dart';
@@ -290,7 +291,9 @@ class _AppTransitionState extends State<_AppTransition>
 
   void _onDragEnd(DragEndDetails details) {
     if (_swipe is! _Dragging) return;
-    final velocity = details.velocity.pixelsPerSecond.dx;
+    final velocity = TouchRelease.velocityOr(details.velocity)
+        .pixelsPerSecond
+        .dx;
     final dismissed = 1 - _progress;
     if (BackSwipe.goesBack(dismissed: dismissed, velocity: velocity)) {
       _completeWith(velocity);

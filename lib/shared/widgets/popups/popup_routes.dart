@@ -1,5 +1,6 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:night_reader/core/input/native_touch.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
@@ -318,7 +319,7 @@ class _SheetDragRelayState extends State<_SheetDragRelay> {
           _tracker?.addPosition(event.timeStamp, event.position),
       onPointerUp: (event) {
         _tracker?.addPosition(event.timeStamp, event.position);
-        _end(_tracker?.getVelocity() ?? Velocity.zero);
+        _end(TouchRelease.velocityOr(_tracker?.getVelocity() ?? Velocity.zero));
       },
       onPointerCancel: (_) => _end(Velocity.zero),
       child: NotificationListener<ScrollNotification>(
@@ -337,7 +338,7 @@ class _SheetDragRelayState extends State<_SheetDragRelay> {
                     _update(details.primaryDelta ?? 0);
                   };
                   instance.onEnd = (details) {
-                    _end(details.velocity);
+                    _end(TouchRelease.velocityOr(details.velocity));
                   };
                   instance.onCancel = () {
                     _end(Velocity.zero);

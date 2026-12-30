@@ -7,6 +7,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:night_reader/core/input/native_touch.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
@@ -824,7 +825,10 @@ class _ReaderBookMapState extends State<ReaderBookMap>
     } else {
       _zooming
           ? _glide(_focalVelocity, rate)
-          : _glide(details.velocity.pixelsPerSecond, 0);
+          : _glide(
+              TouchRelease.velocityOr(details.velocity).pixelsPerSecond,
+              0,
+            );
     }
   }
 

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:night_reader/core/input/native_touch.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/reader_image_decoder.dart';
@@ -59,7 +60,8 @@ class _ZoomableImageViewerState extends State<ZoomableImageViewer> {
   }
 
   void _onDragEnd(DragEndDetails details, double height) {
-    final fling = (details.primaryVelocity ?? 0) > 800;
+    final fling =
+        TouchRelease.velocityOr(details.velocity).pixelsPerSecond.dy > 800;
     if (_drag > height * _dismissFraction || fling) {
       Navigator.of(context).maybePop();
       return;
