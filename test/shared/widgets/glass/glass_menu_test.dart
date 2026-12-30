@@ -42,13 +42,15 @@ void main() {
     expect(await labelLeft(on: false), await labelLeft(on: true));
   });
 
-  // 60Hz 與每格都慢一倍的手機。
+  // 60Hz、每格都慢一倍的手機，與忙到一格隔 50、120 毫秒時。
   for (final (scale, frame, count) in const [
     (1.0, Duration(microseconds: 16667), 10),
     (1.3, Duration(microseconds: 16667), 10),
     (2.0, Duration(microseconds: 16667), 10),
     (1.0, Duration(microseconds: 33333), 10),
     (1.0, Duration(microseconds: 33333), 30),
+    (1.0, Duration(milliseconds: 50), 60),
+    (1.0, Duration(milliseconds: 120), 60),
   ]) {
     testWidgets('選單打開：第一格只建前三項，其餘兩格內補完，露出來的都建好了；'
         '選單的大小從頭到尾不變（$count 項、字級 $scale、一格 '

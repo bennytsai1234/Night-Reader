@@ -10,6 +10,10 @@ import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart'
 ///
 /// 只在新的列一定還看不到時叫 [begin]：正在淡入、還全透明，在拉開的那一段
 /// 下緣以下，或整塊藏著先備好。平常捲進來的列照舊馬上建。
+///
+/// 晚建的列照格數補，露出它們的動畫卻照時間走：手機忙時兩格隔 30～50 毫秒，
+/// 補到之前就滑進來了。從上往下露出的內容（面板、選單）在動畫每一格叫
+/// [showExposed]，這一格會露到的當下建完，露不到的才照格數慢慢建。
 class RowBatch {
   RowBatch({required this.first, required this.perFrame, this.withinFrames});
 
@@ -66,6 +70,22 @@ class RowBatch {
 
   /// 晚建的第 [index] 列要等幾格；這一批有幾列在第一格畫完才知道。
   int _framesFor(int index) => index ~/ _pace + 1;
+
+  /// 還沒輪到的列。
+  final Set<_LaterRowState> _waiting = {};
+
+  /// 露到 [shown] 為止：上緣（[top]，照上一格排好的位置）在這之上的列不等了，
+  /// 現在就建。在畫面更新前（動畫的通知裡）叫。
+  void showExposed({
+    required double Function(RenderBox row) top,
+    required double shown,
+  }) {
+    for (final row in _waiting.toList()) {
+      final box = row.context.findRenderObject();
+      if (box is! RenderBox || !box.attached || !box.hasSize) continue;
+      if (top(box) < shown) row._show();
+    }
+  }
 }
 
 /// 照 [batch] 排隊建的一列：還沒輪到時先佔 [height] 高。
@@ -100,19 +120,31 @@ class _LaterRowState extends State<LaterRow> {
     final index = widget.batch._take();
     if (index == null) return;
     _ready = false;
+    widget.batch._waiting.add(this);
     _wait(index);
+  }
+
+  @override
+  void dispose() {
+    widget.batch._waiting.remove(this);
+    super.dispose();
+  }
+
+  void _show() {
+    widget.batch._waiting.remove(this);
+    setState(() => _ready = true);
   }
 
   Future<void> _wait(int index) async {
     await SchedulerBinding.instance.endOfFrame;
-    if (!mounted) return;
+    if (!mounted || _ready) return;
     final frames = widget.batch._framesFor(index);
     for (var i = 1; i < frames; i++) {
-      if (!mounted) return;
+      if (!mounted || _ready) return;
       await SchedulerBinding.instance.endOfFrame;
     }
-    if (!mounted) return;
-    setState(() => _ready = true);
+    if (!mounted || _ready) return;
+    _show();
   }
 
   @override

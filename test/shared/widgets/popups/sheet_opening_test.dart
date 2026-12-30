@@ -1,9 +1,12 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/lists/later_row.dart';
 import 'package:night_reader/shared/widgets/lists/paced_rows.dart';
 import 'package:night_reader/shared/widgets/loading_spinner.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
@@ -66,6 +69,7 @@ void main() {
     bool still = false,
     double keyboard = 0,
     int frames = 40,
+    Widget? scrollable,
   }) async {
     tester.view.physicalSize = screen;
     tester.view.devicePixelRatio = 1;
@@ -84,10 +88,14 @@ void main() {
         ),
         home: Builder(
           builder: (context) => TextButton(
-            onPressed: () => AppBottomSheet.show<void>(
+            onPressed: () => AppBottomSheet.showCustom<void>(
               context: context,
-              title: '面板',
-              children: children,
+              isScrollControlled: true,
+              builder: (_) => AppBottomSheet(
+                title: '面板',
+                scrollableContent: scrollable,
+                children: children,
+              ),
             ),
             child: const Text('打開'),
           ),
@@ -110,6 +118,28 @@ void main() {
       )
       .evaluate()
       .length;
+
+  /// 還只佔著高度、沒有內容的列。
+  Iterable<Rect> emptyRows(WidgetTester tester) => find
+      .descendant(
+        of: find.byType(LaterRow, skipOffstage: false),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is SizedBox && widget.child == null,
+          skipOffstage: false,
+        ),
+        skipOffstage: false,
+      )
+      .evaluate()
+      .where((element) {
+        var direct = false;
+        element.visitAncestorElements((parent) {
+          direct = parent.widget is LaterRow;
+          return false;
+        });
+        return direct;
+      })
+      .map((element) => element.renderObject! as RenderBox)
+      .map((box) => box.localToGlobal(Offset.zero) & box.size);
 
   for (final (name, count) in [('比上限矮', 6), ('比上限高', 60)]) {
     testWidgets('內容$name：滑入每一格的上緣都和一次建完時一樣', (tester) async {
@@ -140,13 +170,14 @@ void main() {
     });
   }
 
-  testWidgets('第一格只建前幾列，之後一格最多三列；露出來的地方沒有空著的列', (tester) async {
+  testWidgets('第一格一列都不建，之後一格最多三列；露出來的地方沒有空著的列', (tester) async {
     final counts = <int>[];
     await open(
       tester,
       sections(60),
       onFrame: (i) {
         counts.add(built(tester));
+        if (i == 0) return;
         // 面板露出來的部分：從頁首下面到畫面底，每一段都有列。
         final rows = find
             .descendant(of: sheet, matching: find.byType(GroupedRow))
@@ -161,12 +192,99 @@ void main() {
         expect(bottom, greaterThanOrEqualTo(screen.height), reason: '第 $i 格');
       },
     );
-    expect(counts.first, 4);
+    expect(counts.first, 0);
     for (var i = 1; i < counts.length; i++) {
       expect(counts[i] - counts[i - 1], lessThanOrEqualTo(3));
     }
     expect(counts.last, 61);
   });
+
+  for (final gap in [8, 16, 33, 50, 120]) {
+    testWidgets('手機忙、每 $gap 毫秒才畫一格：面板露出來的地方沒有空著的列，最後全部建好', (tester) async {
+      final texts = [for (var i = 0; i < 60; i++) TextEditingController()];
+      addTearDown(() {
+        for (final text in texts) {
+          text.dispose();
+        }
+      });
+      for (final row in <Widget Function(int)>[
+        (i) => GroupedRow(title: '列$i'),
+        (i) => GroupedTextFieldRow(label: '欄位$i', controller: texts[i]),
+        (i) => GroupedRow(title: '列$i${'很長的說明' * 12}'),
+      ]) {
+        await open(
+          tester,
+          [
+            GroupedSection(children: [for (var i = 0; i < 60; i++) row(i)]),
+          ],
+          frame: Duration(milliseconds: gap),
+          frames: 600 ~/ gap,
+          onFrame: (i) => expect(
+            emptyRows(tester).where((rect) => rect.top < screen.height),
+            isEmpty,
+            reason: '第 $i 格',
+          ),
+        );
+        expect(tester.getRect(sheet).bottom, closeTo(screen.height, 0.01));
+        await tester.pumpAndSettle();
+        expect(emptyRows(tester), isEmpty);
+      }
+    });
+  }
+
+  for (final lazy in [false, true]) {
+    testWidgets('面板還在滑入就很快地捲清單：捲進來的列都建好了（${lazy ? '捲到才掛上' : '一次全掛上'}的清單）', (
+      tester,
+    ) async {
+      for (final gap in [8, 16, 33, 50]) {
+        await open(
+          tester,
+          lazy
+              ? const []
+              : [
+                  GroupedSection(
+                    children: [
+                      for (var i = 0; i < 60; i++) GroupedRow(title: '列$i'),
+                    ],
+                  ),
+                ],
+          scrollable: lazy
+              ? PacedRows(
+                  unseen: AppBottomSheet.isOpening,
+                  builder: (context, pace) => ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: 60,
+                    itemBuilder: (context, i) =>
+                        pace.row(context, GroupedRow(title: '列$i'), 360),
+                  ),
+                )
+              : null,
+          frames: 3,
+          frame: Duration(milliseconds: gap),
+        );
+        final position = tester
+            .state<ScrollableState>(
+              find
+                  .descendant(of: sheet, matching: find.byType(Scrollable))
+                  .last,
+            )
+            .position;
+        for (var t = 0; t < 300; t += gap) {
+          position.jumpTo(math.min(position.pixels + 90, 1200));
+          await tester.pump(Duration(milliseconds: gap));
+          final area = tester.getRect(sheet);
+          expect(
+            emptyRows(tester)
+                .where((r) => r.bottom > area.top && r.top < screen.height),
+            isEmpty,
+            reason: '每格 $gap 毫秒，$t 毫秒',
+          );
+        }
+        await tester.pumpAndSettle();
+        expect(emptyRows(tester), isEmpty);
+      }
+    });
+  }
 
   testWidgets('內容比上限高：第一格不量面板下緣以外的列有多高，面板一樣高', (tester) async {
     final measured = <int>{};
@@ -193,11 +311,11 @@ void main() {
 
   // Android 上任何無障礙服務讀過一次畫面，引擎就把 `accessibleNavigation` 開著
   // （AccessibilityBridge.java:804），不限讀屏：自動點擊、隨選朗讀的手機也是。
-  testWidgets('讀屏與其他無障礙服務開著：第一格照樣只建前幾列，最後讀屏拿得到每一列', (tester) async {
+  testWidgets('讀屏與其他無障礙服務開著：第一格照樣先不建，最後讀屏拿得到每一列', (tester) async {
     final semantics = tester.ensureSemantics();
     expect(SemanticsBinding.instance.semanticsEnabled, isTrue);
     await open(tester, sections(20), services: true, frames: 1);
-    expect(built(tester), 4);
+    expect(built(tester), 0);
     for (var i = 0; i < 40; i++) {
       await tester.pump(const Duration(milliseconds: 16));
     }
@@ -250,7 +368,7 @@ void main() {
     );
   });
 
-  testWidgets('填寫表單的面板：第一格只建前四個輸入框，滑入的軌跡不變；'
+  testWidgets('填寫表單的面板：第一格一個輸入框都不建，滑入的軌跡不變；'
       '一打開就要焦點的照舊第一格就在', (tester) async {
     final texts = [
       for (var i = 0; i < 8; i++)
@@ -298,8 +416,8 @@ void main() {
     final (reference, all) = await path(whole(form()));
     final (paced, counts) = await path(form());
     expect(all.first, 8);
-    expect(counts.first, 4);
-    expect(counts[2], 8);
+    expect(counts.first, 0);
+    expect(counts[3], 8);
     for (final (i, rect) in paced.indexed) {
       expect(rect.top, closeTo(reference[i].top, 0.01), reason: '第 $i 格');
       expect(rect.height, closeTo(reference[i].height, 0.01), reason: '第 $i 格');
@@ -314,8 +432,8 @@ void main() {
     );
   });
 
-  testWidgets('滑入途中點還沒建出來的輸入框：面板照舊滑到底，建好後點它照常聚焦、打得進字；'
-      '先建好的輸入框在其他列補上時不會丟掉焦點', (tester) async {
+  testWidgets('滑入途中點剛露出來的輸入框：點得到，面板照舊滑到底、其他列補上時不會丟掉焦點；'
+      '之後點晚建的那一個照常聚焦、打得進字', (tester) async {
     final texts = [for (var i = 0; i < 12; i++) TextEditingController()];
     addTearDown(() {
       for (final text in texts) {
@@ -336,21 +454,16 @@ void main() {
       skipOffstage: false,
     );
 
-    // 手機慢到一格就滑進一大段，才看得到還沒建的位置。
     await open(
       tester,
       form,
-      frame: const Duration(milliseconds: 150),
-      frames: 2,
+      frame: const Duration(milliseconds: 50),
+      frames: 3,
     );
-    expect(fields, findsNWidgets(7));
-    final step = tester.getCenter(field(1)) - tester.getCenter(field(0));
-    final missing = tester.getCenter(field(6)) + step;
-    expect(missing.dy, lessThan(screen.height), reason: '要點得到才算數');
-    await tester.tapAt(missing);
+    final shown = fields.evaluate().length;
+    expect(shown, inExclusiveRange(0, 12), reason: '還有沒建的才算數');
+    expect(tester.getCenter(field(0)).dy, lessThan(screen.height));
     await tester.tapAt(tester.getCenter(field(0)));
-    await tester.pump(const Duration(milliseconds: 8));
-    expect(fields, findsNWidgets(10));
     await tester.pumpAndSettle();
     expect(sheet, findsOneWidget);
     expect(fields, findsNWidgets(12));

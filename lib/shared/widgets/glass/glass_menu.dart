@@ -467,7 +467,7 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
         type: MaterialType.transparency,
         child: _MenuList(
           // 往上開的選單從最後一項露出來，不分格建。
-          paced: menuBelow,
+          reveal: menuBelow ? curved : null,
           rows: _buildEntries(context, chrome, menuWidth),
         ),
       ),
@@ -830,9 +830,10 @@ typedef _MenuRow = ({double? height, Widget child});
 /// 才跳出來：前三項先建，其餘由上往下兩格內補完（[RowBatch]，一格至少三項；
 /// 一格 33 毫秒的慢手機開長選單，展開到之前也補得完）；長選單畫面外預留的也留到下一格。選單的大小第一格就定下。
 class _MenuList extends StatefulWidget {
-  const _MenuList({required this.paced, required this.rows});
+  const _MenuList({required this.reveal, required this.rows});
 
-  final bool paced;
+  /// 由上往下露出的進度；null 是往上開，不分格建。
+  final Animation<double>? reveal;
   final List<_MenuRow> rows;
 
   @override
@@ -856,9 +857,28 @@ class _MenuListState extends State<_MenuList> {
     super.didChangeDependencies();
     if (_batch != null) return;
     final batch = _batch = RowBatch(first: 3, perFrame: 3, withinFrames: 2);
-    if (widget.paced && !MediaQuery.disableAnimationsOf(context)) {
-      batch.begin();
-    }
+    final reveal = widget.reveal;
+    if (reveal == null || MediaQuery.disableAnimationsOf(context)) return;
+    _reveal = reveal..addListener(_showExposed);
+    batch.begin();
+  }
+
+  Animation<double>? _reveal;
+
+  /// 這一格會露到的項目當下建完，不等排到（[RowBatch.showExposed]）。
+  void _showExposed() {
+    final list = context.findRenderObject();
+    if (list is! RenderBox || !list.hasSize) return;
+    _batch!.showExposed(
+      top: (row) => row.localToGlobal(Offset.zero, ancestor: list).dy,
+      shown: list.size.height * _reveal!.value,
+    );
+  }
+
+  @override
+  void dispose() {
+    _reveal?.removeListener(_showExposed);
+    super.dispose();
   }
 
   @override
