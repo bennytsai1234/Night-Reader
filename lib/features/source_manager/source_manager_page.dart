@@ -199,11 +199,17 @@ class _MeasuredFirstState extends State<_MeasuredFirst> {
   static const int _perFrame = 16;
   static const int _few = 4;
 
+  /// 最多等幾幀。一個畫面的字比記得住的多時（極高的螢幕），前面量過的會被
+  /// 擠掉，怎麼量都量不完；到了就直接換上內容。
+  static const int _maxFrames = 16;
+  int _frames = 0;
+
   /// 載入中的那一份；量的時候照樣留著，骨架不照剛到的資料變樣子
   /// （同 [SkeletonSwitcher]）。沒有的話不必等。
   Widget? _loading;
 
   bool _measured(BuildContext context) {
+    if (_frames++ == _maxFrames) return true;
     final (value: _, :complete, :measured) = GroupedItemShape.measureSome(
       _perFrame,
       () => widget.measure(context),
@@ -217,7 +223,10 @@ class _MeasuredFirstState extends State<_MeasuredFirst> {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.loading) return _loading = widget.builder(context, true);
+    if (widget.loading) {
+      _frames = 0;
+      return _loading = widget.builder(context, true);
+    }
     if (_loading case final loading? when !_measured(context)) return loading;
     _loading = null;
     return widget.builder(context, false);

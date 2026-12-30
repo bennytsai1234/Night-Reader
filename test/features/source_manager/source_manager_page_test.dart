@@ -692,6 +692,40 @@ void main() {
     expect(find.text('名稱各不相同的書源0'), findsOneWidget);
   });
 
+  testWidgets('一個畫面的字多到記不住時，不會一直停在載入中', (tester) async {
+    tester.view.physicalSize = const Size(400, 16000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(
+      () => gatedDao.upsertAll([
+        for (var i = 0; i < 300; i++)
+          BookSource(
+            bookSourceUrl: 'https://long-address-$i.example',
+            bookSourceName: '名稱各不相同的書源$i',
+            bookSourceGroup: '分組$i',
+            searchUrl: '/s?q={{key}}',
+            customOrder: i,
+          ),
+      ]),
+    );
+    final gate = gatedDao.gate = Completer<void>();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.dark),
+        home: const SourceManagerPage(),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    GroupedItemShape.forgetParagraphs();
+    gate.complete();
+    for (var i = 0; i < 60; i++) {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump(const Duration(milliseconds: 8));
+      if (find.byType(CoverRevealSlot).evaluate().isNotEmpty) break;
+    }
+    expect(find.byType(CoverRevealSlot), findsWidgets);
+  });
+
   testWidgets('停用一筆書源時，第 0 幀之後只重建那一列的開關', (tester) async {
     await pumpPage(tester);
     await tester.pumpAndSettle();
