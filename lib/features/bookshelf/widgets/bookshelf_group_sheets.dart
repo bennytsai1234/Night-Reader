@@ -64,6 +64,7 @@ class _ShelfGroupsSheet extends StatelessWidget {
           look: const DragReorderLook.section(
             separatorIndent: AppGrouped.separatorIndentWithIcon,
           ),
+          slidesChanges: true,
           child: AppBottomSheet(
             title: '書架分組',
             children: [

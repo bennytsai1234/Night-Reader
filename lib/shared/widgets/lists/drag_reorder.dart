@@ -160,6 +160,9 @@ class DragReorderLook {
 ///
 /// 拖的途中 [ids] 換了（背景同步、檢查更新），照鄰居重新對位；拖著的那一項
 /// 不見了，或畫面大小、欄數變了、App 切到背景，就放回去不算數。
+///
+/// 不是拖的也一樣滑過去（[slidesChanges]）：選單與讀屏把一項移到別處、少了
+/// 幾項時，留在畫面上的從原本的位置滑到新位置。
 class DragReorder extends StatefulWidget {
   const DragReorder({
     super.key,
@@ -169,6 +172,7 @@ class DragReorder extends StatefulWidget {
     this.holdToDrag = true,
     this.grid,
     this.look = const DragReorderLook.card(),
+    this.slidesChanges = false,
     required this.child,
   });
 
@@ -186,6 +190,11 @@ class DragReorder extends StatefulWidget {
   /// 網格的排法；null 是由上而下一項一列，每列高度可以不同。
   final DragReorderGrid? grid;
   final DragReorderLook look;
+
+  /// 不是拖的，[ids] 裡一項換了位置、或少了幾項時，其他項滑到新位置；一次
+  /// 換好幾項、多了新的項目時直接到位。只給由上而下、拼成一張卡片的清單。
+  /// 頁面自己播換位動畫（書架），或這份清單正照篩選、分組顯示時給 false。
+  final bool slidesChanges;
   final Widget child;
 
   static bool hasSlices(BuildContext context) =>
@@ -441,6 +450,17 @@ class _DragReorderState extends State<DragReorder>
   /// 由上而下的清單裡，拿走 [_move] 那一項會空出多高。
   double _extent = 0;
 
+  /// 清單自己換了、還沒排版：每一項換之前畫在哪裡（這個元件的座標），以及
+  /// 卡片的下緣（少了幾列時才有；最後幾列還沒建時是建好的最後一列）。排好版第一次畫時換成 [_slides]。
+  ({Map<Object, Offset> origins, double? end})? _before;
+
+  /// 不是拖的，一項換到別格時跨過的範圍：從第幾格到第幾格。滑到定位之前這幾
+  /// 列會交錯，底下先鋪一整塊卡片底色。
+  (int, int)? _crossed;
+
+  /// [_slides] 裡卡片下緣的那一筆：最後幾列不見了，卡片跟著收上來。
+  static final Object _cardEnd = Object();
+
   /// 最近拿起來的是哪一項。
   Object? _picked;
 
@@ -457,7 +477,8 @@ class _DragReorderState extends State<DragReorder>
   bool get _dragging => _lifted != null && _lifted!.drop == null;
 
   /// 有項目不在原位、或有一項浮著。
-  bool get _active => _lifted != null || _move != null || _slides.isNotEmpty;
+  bool get _active =>
+      _lifted != null || _move != null || _before != null || _slides.isNotEmpty;
 
   bool get _still => MediaQuery.maybeDisableAnimationsOf(context) ?? false;
 
@@ -499,7 +520,7 @@ class _DragReorderState extends State<DragReorder>
     if (oldWidget.grid != widget.grid) _abandon();
     if (_dragging && _holds(oldWidget) && !_holds(widget)) _cancel();
     final reordered = !listEquals(oldWidget.ids, widget.ids);
-    if (reordered) _idsChanged(oldWidget.ids);
+    if (reordered) _idsChanged(oldWidget);
     if (reordered || oldWidget.look != widget.look) _repaintItems();
     if (reordered || oldWidget.enabled != widget.enabled) {
       for (final item in _items) {
@@ -527,10 +548,11 @@ class _DragReorderState extends State<DragReorder>
   /// 完之前又讀回舊的），排版位置挪動多少、讓位的距離就差多少：每一項把還沒
   /// 滑完的那一段接著滑完，畫面上看不出換過。畫出來的順序也變了就對不上，直
   /// 接到位。
-  void _idsChanged(List<Object> before) {
-    if (!_active) {
-      _indexes = _indexesOf(widget.ids);
-      return;
+  void _idsChanged(DragReorder oldWidget) {
+    final before = oldWidget.ids;
+    if (_lifted == null && _move == null) {
+      final slides = !_still && oldWidget.slidesChanges && widget.slidesChanges;
+      return _settle(before, slides: slides);
     }
     List<Object> shown(List<Object> ids) =>
         _move?.applyTo(ids, (id) => id) ?? ids;
@@ -550,6 +572,123 @@ class _DragReorderState extends State<DragReorder>
       }
     }
     if (_slides.isNotEmpty) _run();
+  }
+
+  /// 不是拖的換了清單。這時還沒重新排版：先記下每一項畫在哪裡，排好版再看
+  /// 各差多少（[_measure]）。直接量前後的位置，每列高度不同、清單變短而捲動
+  /// 位置跟著改時也對得上。
+  void _settle(List<Object> before, {required bool slides}) {
+    final crossed = slides ? _movedOne(before, widget.ids) : null;
+    // 分組的面板少了一列時整張跟著變矮，裡面的列不另外滑。
+    final fewer =
+        slides && widget.look._slices && _onlyFewer(before, widget.ids);
+    final area = context.findRenderObject();
+    ({Map<Object, Offset> origins, double? end})? places;
+    if (crossed != null || fewer) {
+      final placed = _placed();
+      places = (
+        origins: {
+          for (final item in placed)
+            item.id: item._originIn(area) + _shiftOf(item.id),
+        },
+        end: fewer && placed.isNotEmpty
+            ? placed.last._originIn(area).dy +
+                  placed.last.size.height +
+                  (_slides[_cardEnd]?.at(_now).dy ?? 0)
+            : null,
+      );
+    }
+    _indexes = _indexesOf(widget.ids);
+    _slides.clear();
+    _picked = null;
+    _crossed = crossed;
+    _before = places;
+    if (places == null) return;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _measure();
+      if (_slides.isEmpty) _crossed = null;
+      _paintBuffer.value = _active;
+      _run();
+    });
+  }
+
+  /// [before] 只有一項換到別格就是 [after] 時，跨過的範圍；不是就是 null。
+  static (int, int)? _movedOne(List<Object> before, List<Object> after) {
+    if (before.length != after.length) return null;
+    var first = 0;
+    while (first < before.length && before[first] == after[first]) {
+      first++;
+    }
+    if (first == before.length) return null;
+    var last = before.length - 1;
+    while (before[last] == after[last]) {
+      last--;
+    }
+    bool same(int from, int to) => listEquals(
+      before.sublist(from, from + last - first),
+      after.sublist(to, to + last - first),
+    );
+    // 往下移：中間的都往前一格；往上移：都往後一格。
+    final down = before[first] == after[last] && same(first + 1, first);
+    final up = before[last] == after[first] && same(first, first + 1);
+    return down || up ? (first, last) : null;
+  }
+
+  /// [after] 是 [before] 拿掉幾項，留下的順序不變。
+  static bool _onlyFewer(List<Object> before, List<Object> after) {
+    if (after.isEmpty || after.length >= before.length) return false;
+    var at = 0;
+    for (final id in before) {
+      if (at < after.length && after[at] == id) at++;
+    }
+    return at == after.length;
+  }
+
+  /// 排好版了：每一項從換之前畫的位置滑到新位置。
+  void _measure() {
+    final before = _before;
+    if (before == null) return;
+    _before = null;
+    final area = context.findRenderObject();
+    final placed = _placed();
+    if (placed.isEmpty) return;
+    // 原本還沒建的列跟著前一列一起動；開頭就沒建過的是清單變短、從上面補進
+    // 來的，跟著第一個量得到的一起動。換位置時開頭那幾列本來就不動。
+    var shift = Offset.zero;
+    if (_crossed == null) {
+      for (final item in placed) {
+        if (before.origins[item.id] case final from?) {
+          shift = Offset(0, from.dy - item._originIn(area).dy);
+          break;
+        }
+      }
+    }
+    for (final item in placed) {
+      final from = before.origins[item.id];
+      if (from != null) {
+        shift = Offset(0, from.dy - item._originIn(area).dy);
+      }
+      if (shift.dy.abs() >= 0.5) {
+        _slides[item.id] = _Slide(shift, Offset.zero, _now);
+      }
+    }
+    // 清單變短、整份往下補滿時，第一列上面的內容已經到位，往下滑會蓋住它；
+    // 第一列的上緣在畫面外時上面沒有東西，照樣滑。
+    final first = placed.first;
+    if (_indexes[first.id] == 0 &&
+        _shiftOf(first.id).dy < 0 &&
+        first._originIn(area).dy > 0) {
+      _slides.clear();
+      return;
+    }
+    final last = placed.last;
+    if (before.end case final end? when last.id == widget.ids.last) {
+      final gone = end - last._originIn(area).dy - last.size.height;
+      if (gone >= 0.5) {
+        _slides[_cardEnd] = _Slide(Offset(0, gone), Offset.zero, _now);
+      }
+    }
   }
 
   /// 把 [_move] 換算成目前清單裡的格數。
@@ -756,10 +895,12 @@ class _DragReorderState extends State<DragReorder>
     // 上一次放下的還沒寫完（看得到的順序還沒存好）時不接著拿。
     if (!mounted || _writing != null || !item._placed) return null;
     if (!_indexes.containsKey(item.id)) return null;
+    // 還在滑時用把手拿起：從畫面上看到的位置浮起來。
+    final at = item._origin + _shiftOf(item.id);
     _reset();
     _lifted = _Lifted(
       item: item,
-      rect: item._origin & item.size,
+      rect: at & item.size,
       pointer: position,
       begin: _now,
       free: widget.grid != null,
@@ -904,7 +1045,8 @@ class _DragReorderState extends State<DragReorder>
 
   /// 讀屏的「往上移」「移到最前」這些動作。
   void _moveBySemantics(Object id, int Function(int index) target) {
-    if (_active || !_indexes.containsKey(id)) return;
+    // 上一次移動還在滑時照樣接，從當下的位置接著滑。
+    if (_lifted != null || _move != null || !_indexes.containsKey(id)) return;
     final from = _indexes[id]!;
     final to = target(from).clamp(0, widget.ids.length - 1);
     if (from == to) return;
@@ -934,6 +1076,7 @@ class _DragReorderState extends State<DragReorder>
         if (all || _slides.containsKey(item.id)) item.markNeedsPaint();
       }
       _slides.removeWhere((_, slide) => _now - slide.begin >= AppMotion.spring);
+      if (_slides.isEmpty) _crossed = null;
     }
     final lifted = _lifted;
     if (lifted != null) {
@@ -968,6 +1111,8 @@ class _DragReorderState extends State<DragReorder>
     _move = null;
     _writing = null;
     _from = _to = 0;
+    _before = null;
+    _crossed = null;
     _slides.clear();
     if (_ticker.isActive) _ticker.stop();
     _hidePortal();
@@ -1270,6 +1415,9 @@ class _RenderItem extends RenderProxyBox {
 
   Offset get _origin => localToGlobal(Offset.zero);
 
+  Offset _originIn(RenderObject? ancestor) =>
+      localToGlobal(Offset.zero, ancestor: ancestor);
+
   bool get _isLifted => _area._lifted?.id == id;
 
   @override
@@ -1278,12 +1426,21 @@ class _RenderItem extends RenderProxyBox {
   }
 
   /// 拖的途中別的手指點不到項目（清單照樣能捲）；放下後還在滑的也先不接：
-  /// 清單照排版位置分派點擊，畫在別格的收不到自己的點擊。
+  /// 清單照排版位置分派點擊，畫在別格的收不到自己的點擊。少了幾列的滑動
+  /// 各列不重疊，畫出來的位置和自己的格子重疊的那一段照樣接，接著刪下一列時
+  /// 不會按了沒反應；換位置時兩列交錯，看到的和格子裡的不是同一列，不接。
   @override
   bool hitTest(BoxHitTestResult result, {required Offset position}) {
     if (_area._dragging || _isLifted) return false;
-    if (_area._active && _area._shiftOf(id) != Offset.zero) return false;
-    return super.hitTest(result, position: position);
+    final shift = _area._active ? _area._shiftOf(id) : Offset.zero;
+    if (shift == Offset.zero) return super.hitTest(result, position: position);
+    // [_picked] 還在：拖的、放下後的，或沒寫成正滑回原位。
+    if (_area._picked != null || _area._crossed != null) return false;
+    return result.addWithPaintOffset(
+      offset: shift,
+      position: position,
+      hitTest: (result, position) => super.hitTest(result, position: position),
+    );
   }
 
   @override
@@ -1305,6 +1462,7 @@ class _RenderItem extends RenderProxyBox {
   void paint(PaintingContext context, Offset offset) {
     final child = this.child;
     if (child == null) return;
+    _area._measure();
     final look = _area.widget.look;
     final index = _area._indexes[id];
     if (!_area._active || index == null) {
@@ -1325,6 +1483,11 @@ class _RenderItem extends RenderProxyBox {
     }
     final at = offset + _area._shiftOf(id);
     final slot = _area._slotOf(index);
+    if (_area._crossed case (final first, final last)
+        when index >= first && index <= last) {
+      _paintCrossing(context, offset, look, index, first, last);
+      return;
+    }
     _paintSeparator(context, at, look, first: slot == 0);
     if (!look._slices) {
       context.paintChild(child, at);
@@ -1373,7 +1536,12 @@ class _RenderItem extends RenderProxyBox {
     final bottom = shift + size.height;
     final cardTop = index - 1 == lifted ? -_area._extent : 0.0;
     final cardBottom =
-        size.height + (index + 1 == lifted ? _area._extent : 0.0);
+        size.height +
+        (index + 1 == lifted ? _area._extent : 0.0) +
+        (after >= ids.length
+            ? _area._slides[_DragReorderState._cardEnd]?.at(_area._now).dy ??
+                  0.0
+            : 0.0);
     void fill(double from, double to, {Radius? above, Radius? below}) {
       final rect = look.inset.deflateRect(
         Rect.fromLTRB(0, from, size.width, to),
@@ -1408,6 +1576,58 @@ class _RenderItem extends RenderProxyBox {
     // 前後各多蓋一點，兩列停在半個像素上時接縫也不透。
     final next = cardBottom + _area._shiftOf(ids[after]).dy;
     if (next > bottom - 1) fill(bottom - 1, next + 1);
+  }
+
+  /// 一項換到別格，和跨過的那幾列（[first] 到 [last]）交錯滑過去：整段由最前
+  /// 面那一列先鋪一塊卡片底色，每一列都裁在這一段裡，頭尾的圓角不變。
+  void _paintCrossing(
+    PaintingContext context,
+    Offset offset,
+    DragReorderLook look,
+    int index,
+    int first,
+    int last,
+  ) {
+    var base = Offset.zero & size;
+    var leads = true;
+    for (final item in _area._placed()) {
+      final at = _area._indexes[item.id]!;
+      if (at < first || at > last) continue;
+      if (at < index) leads = false;
+      final top = item._origin.dy - _origin.dy;
+      base = base.expandToInclude(
+        Rect.fromLTWH(0, top, size.width, item.size.height),
+      );
+    }
+    final radius = look.radius;
+    final top = look._slices && look._roundTop && first == 0;
+    final bottom =
+        look._slices &&
+        look._roundBottom &&
+        last == _area.widget.ids.length - 1;
+    final card = RRect.fromRectAndCorners(
+      look._slices ? look.inset.deflateRect(base) : base,
+      topLeft: top ? radius.topLeft : Radius.zero,
+      topRight: top ? radius.topRight : Radius.zero,
+      bottomLeft: bottom ? radius.bottomLeft : Radius.zero,
+      bottomRight: bottom ? radius.bottomRight : Radius.zero,
+    );
+    final surface = Paint()..color = chrome.groupedSurface;
+    if (leads) context.canvas.drawRRect(card.shift(offset), surface);
+    _clip.layer = context.pushClipRRect(
+      needsCompositing,
+      offset,
+      card.outerRect,
+      card,
+      (context, offset) {
+        final at = offset + _area._shiftOf(id);
+        // 列本身透明時（底色是整組卡片畫的）墊一塊，交錯的字才不會疊在一起。
+        if (!look._slices) context.canvas.drawRect(at & size, surface);
+        _paintSeparator(context, at, look, first: index == 0);
+        context.paintChild(child!, at);
+      },
+      oldLayer: _clip.layer,
+    );
   }
 
   /// 列自己照原本的位置帶著圓角：讓位後不在頭尾的補滿，換到頭尾的裁圓。
