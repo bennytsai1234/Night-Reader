@@ -339,8 +339,7 @@ void main() {
     double top(WidgetTester tester, String id) =>
         tester.getTopLeft(find.text(id)).dy;
 
-    /// 卡片從頭到尾沒有斷開、四個角是圓的；傳回卡片的下緣。
-    Future<int> expectCard(WidgetTester tester, String step) async {
+    Future<bool Function(int x, int y)> pageAt(WidgetTester tester) async {
       final boundary = tester.renderObject<RenderRepaintBoundary>(
         find.byKey(const ValueKey('page')),
       );
@@ -350,8 +349,25 @@ void main() {
         image.dispose();
         return bytes!;
       });
-      bool isPage(int x, int y) =>
-          pixels!.getUint8((y * 400 + x) * 4 + 1) < 100;
+      return (x, y) => pixels!.getUint8((y * 400 + x) * 4 + 1) < 100;
+    }
+
+    /// 卡片從頭連續畫到第幾排，不看圓角（下緣可能在畫面外）。
+    Future<int> expectFilled(WidgetTester tester) async {
+      final isPage = await pageAt(tester);
+      var end = 0;
+      while (end < 600 && !isPage(200, end)) {
+        end++;
+      }
+      for (var y = end; y < 600; y++) {
+        expect(isPage(200, y), isTrue, reason: '卡片在第 $end 排斷開');
+      }
+      return end;
+    }
+
+    /// 卡片從頭到尾沒有斷開、四個角是圓的；傳回卡片的下緣。
+    Future<int> expectCard(WidgetTester tester, String step) async {
+      final isPage = await pageAt(tester);
       var end = 0;
       while (end < 600 && !isPage(200, end)) {
         end++;
@@ -460,6 +476,24 @@ void main() {
           .map((entry) => entry.target);
       expect(hits, contains(tester.renderObject(find.text('i2'))));
       await tester.pumpAndSettle();
+    });
+
+    testWidgets('最後很多列一次不見，尾端原本在畫面外：卡片下緣從畫面外收上來', (tester) async {
+      final long = [for (var i = 0; i < 40; i++) 'n$i'];
+      final change = await pumpCard(tester, from: long);
+      expect(await expectFilled(tester), 600);
+      change(long.take(5).toList());
+      await tester.pump();
+      expect(await expectFilled(tester), 600, reason: '第一格還沒收');
+      var end = 600;
+      for (var step = 0; step < 12; step++) {
+        await tester.pump(const Duration(milliseconds: 40));
+        final now = await expectFilled(tester);
+        expect(now, lessThanOrEqualTo(end + 1), reason: '第 $step 步');
+        end = now;
+      }
+      await tester.pumpAndSettle();
+      expect(await expectFilled(tester), closeTo(60.4 * 5, 1));
     });
 
     testWidgets('兩列交錯時按重疊的地方，不會按到被蓋住的那一列', (tester) async {

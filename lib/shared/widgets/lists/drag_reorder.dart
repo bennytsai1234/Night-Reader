@@ -451,7 +451,7 @@ class _DragReorderState extends State<DragReorder>
   double _extent = 0;
 
   /// 清單自己換了、還沒排版：每一項換之前畫在哪裡（這個元件的座標），以及
-  /// 卡片的下緣（看不到最後一列時是 null）。排好版第一次畫時換成 [_slides]。
+  /// 卡片的下緣（少了幾列時才有；最後幾列還沒建時是建好的最後一列）。排好版第一次畫時換成 [_slides]。
   ({Map<Object, Offset> origins, double? end})? _before;
 
   /// 不是拖的，一項換到別格時跨過的範圍：從第幾格到第幾格。滑到定位之前這幾
@@ -585,19 +585,18 @@ class _DragReorderState extends State<DragReorder>
     final area = context.findRenderObject();
     ({Map<Object, Offset> origins, double? end})? places;
     if (crossed != null || fewer) {
-      double? end;
-      final origins = <Object, Offset>{};
-      for (final item in _placed()) {
-        final at = item._originIn(area) + _shiftOf(item.id);
-        origins[item.id] = at;
-        if (item.id == before.last) {
-          end =
-              item._originIn(area).dy +
-              item.size.height +
-              (_slides[_cardEnd]?.at(_now).dy ?? 0);
-        }
-      }
-      places = (origins: origins, end: end);
+      final placed = _placed();
+      places = (
+        origins: {
+          for (final item in placed)
+            item.id: item._originIn(area) + _shiftOf(item.id),
+        },
+        end: fewer && placed.isNotEmpty
+            ? placed.last._originIn(area).dy +
+                  placed.last.size.height +
+                  (_slides[_cardEnd]?.at(_now).dy ?? 0)
+            : null,
+      );
     }
     _indexes = _indexesOf(widget.ids);
     _slides.clear();
