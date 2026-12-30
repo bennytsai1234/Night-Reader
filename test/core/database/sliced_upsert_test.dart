@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart'
     show
         ApplyInterceptor,
@@ -119,6 +121,21 @@ void main() {
       [for (final source in await dao.getAllPart()) source.bookSourceUrl],
       [for (final source in sources(2000)) source.bookSourceUrl],
     );
+  });
+
+  test('一批就寫得完的馬上寫，不等下一輪', () async {
+    var waits = 0;
+    await runZoned(
+      () => dao.upsertAll(sources(SlicedUpsert.sliceSize)),
+      zoneSpecification: ZoneSpecification(
+        createTimer: (self, parent, zone, duration, run) {
+          waits++;
+          return parent.createTimer(zone, duration, run);
+        },
+      ),
+    );
+    expect(waits, 0);
+    expect(writes.batches, 1);
   });
 
   test('分批寫到一半出錯：前面幾批也收回，錯誤只丟一次', () async {

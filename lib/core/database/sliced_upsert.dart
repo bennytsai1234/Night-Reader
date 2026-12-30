@@ -55,6 +55,8 @@ extension SlicedUpsert on DatabaseConnectionUser {
     return () async {
       Future<AsyncError?>? before;
       for (var start = 0; start < rows.length; start += handOverSize) {
+        // 和上一批之間讓畫面先更新；只有一批時馬上寫，不多等一輪。
+        if (start > 0) await Future<void>.delayed(Duration.zero);
         final sent = handOver(start);
         if (await before case final failed?) {
           // 交出去的那一批也等它結束，才讓交易收回。
@@ -62,8 +64,6 @@ extension SlicedUpsert on DatabaseConnectionUser {
           Error.throwWithStackTrace(failed.error, failed.stackTrace);
         }
         before = sent;
-        // 讓畫面先更新。
-        await Future<void>.delayed(Duration.zero);
       }
       if (await before case final failed?) {
         Error.throwWithStackTrace(failed.error, failed.stackTrace);
