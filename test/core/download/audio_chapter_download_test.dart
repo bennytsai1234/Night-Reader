@@ -10,6 +10,8 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/download/audio_chapter_download.dart';
+import 'package:night_reader/core/engine/web_book/audio_url_resolver.dart';
+import 'package:night_reader/core/network/interceptors/app_interceptor.dart';
 import 'package:night_reader/core/storage/book_chapter_files.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:path/path.dart' as p;
@@ -25,21 +27,45 @@ class _Adapter implements HttpClientAdapter {
   final List<int> body;
   final String type;
 
+  /// 送出的標頭。
+  Map<String, dynamic>? sent;
+
   @override
   Future<ResponseBody> fetch(
     RequestOptions options,
     Stream<Uint8List>? requestStream,
     Future<void>? cancelFuture,
-  ) async => ResponseBody.fromBytes(
-    body,
-    200,
-    headers: {
-      Headers.contentTypeHeader: [type],
-    },
-  );
+  ) async {
+    sent = options.headers;
+    return ResponseBody.fromBytes(
+      body,
+      200,
+      headers: {
+        Headers.contentTypeHeader: [type],
+      },
+    );
+  }
 
   @override
   void close({bool force = false}) {}
+}
+
+/// 音訊請求帶著 [userAgent]。
+class _WithUserAgent extends FakeAudioSourceService {
+  _WithUserAgent(this.userAgent);
+
+  final String userAgent;
+
+  @override
+  Future<AudioRequest> getAudioRequest(
+    BookSource source,
+    Book book,
+    BookChapter chapter, {
+    CancelToken? cancelToken,
+  }) async => AudioRequest(
+    url: 'https://audio.test/ep1.mp3',
+    headers: {'User-Agent': userAgent, 'Referer': 'https://audio.test/'},
+  );
 }
 
 /// 每個請求先送一段就停住，等測試接著送。
@@ -122,6 +148,27 @@ void main() {
       final file = await download([0x49, 0x44, 0x33, 1, 2, 3], 'audio/mpeg');
       expect(p.extension(file.path), '.mp3');
       expect(await BookChapterFiles.fileFor(book, chapter), isNotNull);
+    });
+
+    // 播放器要的標頭一定帶標識；書源沒寫時那是夜讀補的，下載時交給共用連線
+    // 決定，才和同一個書源的其他請求一樣。
+    test('夜讀補的瀏覽器標識不當成書源寫的', () async {
+      for (final (userAgent, expected) in [
+        (AppInterceptor.desktopUserAgent, null),
+        ('Written/1', 'Written/1'),
+      ]) {
+        final adapter = _Adapter([0x49, 0x44, 0x33], 'audio/mpeg');
+        final file = await AudioChapterDownload.download(
+          source,
+          book,
+          chapter,
+          service: _WithUserAgent(userAgent),
+          dio: Dio()..httpClientAdapter = adapter,
+        );
+        expect(adapter.sent!['User-Agent'], expected);
+        expect(adapter.sent!['Referer'], 'https://audio.test/');
+        await file.delete();
+      }
     });
 
     test('a stream playlist or a web page is refused and nothing is left '

@@ -322,6 +322,45 @@ void main() {
       expect(solver.userAgents, ['A', null, null], reason: '不再拿通不過的試');
     });
 
+    // 瀏覽器過得了、夜讀的請求還是被擋：不是這個網站要手機瀏覽器的標識，
+    // 恢復正常後照原本的送。
+    test('通過了檢查、重送還是被擋的網站不記住', () async {
+      solver.rejected.add('A');
+      for (final userAgent in ['A', null]) {
+        await expectLater(
+          get('/always-challenged', userAgent: userAgent),
+          throwsA(isA<DioException>()),
+        );
+        expect(seen.last.$1, _webViewUserAgent, reason: '重送用通過檢查的標識');
+      }
+      expect(WebViewUserAgent.sites, isEmpty);
+      seen.clear();
+      await get('/open', userAgent: 'A');
+      expect(sent(), ['A']);
+
+      final saved = await NetworkService().cookieJar.loadForRequest(
+        Uri.parse(baseUrl),
+      );
+      expect(
+        [
+          for (final cookie in saved)
+            if (cookie.name.startsWith('cf_clearance')) cookie.maxAge,
+        ],
+        [600, 600],
+        reason: '沒用的通行 Cookie 不一直留著',
+      );
+    });
+
+    test('通過過的網站有一頁一直被擋，其他頁照樣用通行 Cookie', () async {
+      expect(await get('/protected/1'), '<p>正文</p>');
+      await expectLater(
+        get('/always-challenged'),
+        throwsA(isA<DioException>()),
+      );
+      expect(await get('/protected/2'), '<p>正文</p>');
+      expect(WebViewUserAgent.sites, hasLength(1));
+    });
+
     test('同網站的書源標識不同，通行 Cookie 各用各的', () async {
       for (var i = 0; i < 3; i++) {
         for (final userAgent in ['A', null, 'B']) {

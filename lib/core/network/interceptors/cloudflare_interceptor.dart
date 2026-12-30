@@ -31,6 +31,10 @@ class CloudflareInterceptor extends Interceptor {
   /// 送出的是檢查通過時存下的通行 Cookie（[_ownClearanceName]）。
   static const String _ownClearanceKey = '_cloudflareOwnClearance';
 
+  /// 剛用手機瀏覽器自己的標識通過檢查、正在重送的網站：還沒記住
+  /// （[CloudflareClearance.markAccepted]），這一次照樣送它。
+  static const String _browserHostKey = '_cloudflareBrowserHost';
+
   static const String _clearanceName = 'cf_clearance';
 
   @override
@@ -40,7 +44,10 @@ class CloudflareInterceptor extends Interceptor {
     final written =
         options.extra.putIfAbsent(_writtenKey, () => sent) as String?;
     final browser = WebViewUserAgent.value;
-    final asBrowser = WebViewUserAgent.usedFor(options.uri.host, written);
+    final host = options.uri.host;
+    final asBrowser =
+        options.extra[_browserHostKey] == host ||
+        WebViewUserAgent.usedFor(host, written);
     final own = _useOwnClearance(
       headers,
       _ownClearanceName(asBrowser ? null : written),
@@ -92,6 +99,7 @@ class CloudflareInterceptor extends Interceptor {
         if (err.requestOptions.extra[_retriedKey] == true) {
           // 通過了檢查，重送還是被擋：通行 Cookie 沒被網站接受。記下來，
           // 下一章不必再開瀏覽器等一次。
+          await _expireClearance(err.requestOptions);
           await CloudflareClearance.markRejected(
             err.requestOptions.uri,
             SourceNetPolicy.of(err.requestOptions),
@@ -165,12 +173,25 @@ class CloudflareInterceptor extends Interceptor {
     }
     if (userAgent != null) _setHeader(headers, 'User-Agent', userAgent);
     final retry = request.copyWith(
-      extra: {...request.extra, _retriedKey: true},
+      extra: {
+        ...request.extra,
+        _retriedKey: true,
+        if (!byWritten) _browserHostKey: request.uri.host,
+      },
       headers: headers,
     );
+    Future<void> accepted() async {
+      if (byWritten) return;
+      await CloudflareClearance.markAccepted(request.uri, written);
+    }
+
     try {
-      handler.resolve(await _dio.fetch<dynamic>(retry));
+      final response = await _dio.fetch<dynamic>(retry);
+      await accepted();
+      handler.resolve(response);
     } on DioException catch (retryError) {
+      // 404 這類是網站自己的回應；被擋的已經換成別種錯誤（[_wrap]）。
+      if (retryError.type == DioExceptionType.badResponse) await accepted();
       handler.next(retryError);
     }
   }
@@ -192,6 +213,27 @@ class CloudflareInterceptor extends Interceptor {
     await _cookieJarSave(request.uri, [
       _siteCookie(_ownClearanceName(asBrowser ? null : written), '')
         ..maxAge = 0,
+    ]);
+  }
+
+  /// 剛用手機瀏覽器自己的標識拿到的通行 Cookie，網站沒接受：只留到下次再試
+  /// 檢查（[CloudflareClearance.failureMemory]）。沒寫標識的書源帶著它就改送
+  /// 手機瀏覽器的標識，一直留著的話，網站恢復正常後還是拿到手機版網頁。之前
+  /// 接受過的網站照舊：可能只有這一頁不收，其他頁還用得上。
+  Future<void> _expireClearance(RequestOptions request) async {
+    final host = request.uri.host;
+    final value = _cookieIn(request.headers, _clearanceName);
+    if (value == null ||
+        request.extra[_browserHostKey] != host ||
+        WebViewUserAgent.usedFor(host, request.extra[_writtenKey] as String?) ||
+        !SourceNetPolicy.of(request)
+            .sendsCredentialsTo(request.uri.toString())) {
+      return;
+    }
+    await _cookieJarSave(request.uri, [
+      for (final name in [_ownClearanceName(null), _clearanceName])
+        _siteCookie(name, value)
+          ..maxAge = CloudflareClearance.failureMemory.inSeconds,
     ]);
   }
 

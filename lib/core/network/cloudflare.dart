@@ -117,9 +117,9 @@ typedef _Check = (String host, SourceNetPolicy policy, String? userAgent);
 /// 讓每一個請求都再開一次瀏覽器等上半分鐘。
 ///
 /// 通行 Cookie 只對通過檢查的標識有效。書源寫了標識的先用它；沒寫的、或寫的
-/// 通不過的，用手機瀏覽器自己的，這個網站之後一直送它
-/// （[WebViewUserAgent.usedFor]）。預設的電腦版標識不拿來試：瀏覽器的其他
-/// 特徵仍是手機，網站的檢查不放行（2026-12-30 在模擬器上實測）。
+/// 通不過的，用手機瀏覽器自己的，網站接受了就一直送它（[markAccepted]）。
+/// 預設的電腦版標識不拿來試：瀏覽器的其他特徵仍是手機，網站的檢查不放行
+/// （2026-12-30 在模擬器上實測）。
 abstract final class CloudflareClearance {
   /// 主 isolate 的瀏覽器（App 啟動時設定）；測試換成假的。
   static CloudflareSolver? solver;
@@ -143,6 +143,8 @@ abstract final class CloudflareClearance {
   /// 會對同一個網站連發好幾十個請求；十分鐘內網站的判定通常不會變，過了
   /// 再給它一次機會。
   static const Duration failureMemory = Duration(minutes: 10);
+
+  static Future<void> Function(Uri uri, String? userAgent)? acceptedDelegate;
 
   static final Map<_Check, Future<ClearanceResult>> _inFlight = {};
   static final Map<_Check, (DateTime, ClearanceResult)> _recentFailures = {};
@@ -186,7 +188,6 @@ abstract final class CloudflareClearance {
       final result = await solver.solve(uri, policy, null);
       if (result.outcome == ClearanceOutcome.passed) {
         WebViewUserAgent.value = result.userAgent;
-        WebViewUserAgent.useFor(host, written);
       } else {
         _recentFailures[key] = (DateTime.now(), result);
       }
@@ -214,6 +215,16 @@ abstract final class CloudflareClearance {
       DateTime.now(),
       const ClearanceResult.failed(),
     );
+  }
+
+  /// 用手機瀏覽器自己的標識通過檢查，重送也沒再被擋：這個網站之後一直送它
+  /// （[WebViewUserAgent.usedFor]）。瀏覽器通過了還不算：網站一時加嚴、照樣擋
+  /// 下夜讀的話，記下來只會讓書源一直拿到手機版網頁。
+  static Future<void> markAccepted(Uri uri, String? userAgent) async {
+    if (WebViewUserAgent.usedFor(uri.host, userAgent)) return;
+    final delegate = acceptedDelegate;
+    if (delegate != null) return delegate(uri, userAgent);
+    WebViewUserAgent.useFor(uri.host, userAgent);
   }
 
   /// 測試用：忘掉進行中與記下的結果。
@@ -261,12 +272,12 @@ abstract final class WebViewUserAgent {
   static void restoreSites(Iterable<String> sites) => _sites.addAll(sites);
 
   /// 寫 [written] 這個標識（沒寫是 null）的書源，連 [host] 時是不是改送手機
-  /// 瀏覽器的標識：用它通過過檢查。有的網站只是偶爾檢查，不記著的話，檢查
-  /// 前後會送不同的標識，網站一下回電腦版、一下回手機版網頁。
+  /// 瀏覽器的標識：用它通過過檢查，網站也接受了。有的網站只是偶爾檢查，不記
+  /// 著的話，檢查前後會送不同的標識，網站一下回電腦版、一下回手機版網頁。
   static bool usedFor(String host, String? written) =>
       _sites.contains(_site(host, written));
 
-  /// 見 [usedFor]；只在主 isolate 呼叫。
+  /// 見 [usedFor]；只在主 isolate 由 [CloudflareClearance.markAccepted] 呼叫。
   static void useFor(String host, String? written) {
     final site = _site(host, written);
     if (!_sites.add(site)) return;

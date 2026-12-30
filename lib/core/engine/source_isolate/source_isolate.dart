@@ -830,6 +830,9 @@ final class SourceWorker {
       case _ClearanceRejected(:final uri, :final policy, :final userAgent):
         await CloudflareClearance.markRejected(uri, policy, userAgent);
         return null;
+      case _ClearanceAccepted(:final uri, :final userAgent):
+        await CloudflareClearance.markAccepted(uri, userAgent);
+        return null;
       case final SourceInteractionRequest interaction:
         return SourceInteraction.serve(interaction);
       case _CookieJarLoad(:final uri):
@@ -1176,6 +1179,8 @@ Future<void> _initialize(_Initialize init, IsolateChannel channel) async {
           as ClearanceResult;
   CloudflareClearance.rejectedDelegate = (uri, policy, userAgent) =>
       channel.request(_ClearanceRejected(uri, policy, userAgent));
+  CloudflareClearance.acceptedDelegate = (uri, userAgent) =>
+      channel.request(_ClearanceAccepted(uri, userAgent));
   // 登入頁的書源要使用者操作：書源 isolate 停住，網路 isolate 把請求轉給
   // 主 isolate 的登入頁；訊息不用等，書源 isolate 直接送過去。
   SourceInteraction.delegate = channel.request;
@@ -1486,6 +1491,13 @@ final class _ClearanceRejected {
 
   final Uri uri;
   final SourceNetPolicy policy;
+  final String? userAgent;
+}
+
+final class _ClearanceAccepted {
+  const _ClearanceAccepted(this.uri, this.userAgent);
+
+  final Uri uri;
   final String? userAgent;
 }
 

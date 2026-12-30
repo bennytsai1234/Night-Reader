@@ -8,6 +8,8 @@ import '../models/source/book_source.dart';
 import '../models/book/book_chapter.dart';
 import '../storage/book_chapter_files.dart';
 import '../source/book_source_service.dart';
+import '../engine/web_book/audio_url_resolver.dart';
+import '../network/interceptors/app_interceptor.dart';
 import '../network/local_network.dart';
 import '../network/network_service.dart';
 import '../network/response_limits.dart';
@@ -76,7 +78,7 @@ abstract final class AudioChapterDownload {
         request.url,
         temp.path,
         options: Options(
-          headers: request.headers,
+          headers: _withoutFilledUserAgent(request),
           extra: {
             ...SourceNetPolicy.forSourceUrl(source.bookSourceUrl).toExtra(),
             // 邊收邊寫，不整份留在記憶體；超過上限只讓這一集失敗（#693）。
@@ -100,6 +102,19 @@ abstract final class AudioChapterDownload {
     } finally {
       if (await temp.exists()) await temp.delete();
     }
+  }
+
+  /// [request] 的標頭是給播放器用的，書源沒寫瀏覽器標識時夜讀補了預設的
+  /// （`AnalyzeUrl.playbackRequest`）。補的拿掉，由共用的網路設定決定：通過瀏覽器
+  /// 檢查的網站要送手機瀏覽器的，和同一個書源的其他請求一樣。
+  static Map<String, String> _withoutFilledUserAgent(AudioRequest request) {
+    final filled = AppInterceptor.defaultUserAgentFor(
+      Uri.tryParse(request.url) ?? Uri(),
+    );
+    return {
+      for (final MapEntry(:key, :value) in request.headers.entries)
+        if (key.toLowerCase() != 'user-agent' || value != filled) key: value,
+    };
   }
 
   /// 抓到的是音訊檔才存：m3u8 這類串流只是一份清單（分段另外抓），存下來
