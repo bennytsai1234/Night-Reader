@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:drift/native.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
@@ -15,11 +17,14 @@ import 'package:night_reader/features/source_manager/source_manager_provider.dar
 import 'package:night_reader/features/source_manager/widgets/source_item_tile.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_row.dart';
+import 'package:night_reader/shared/widgets/lists/list_swap.dart';
 import 'package:night_reader/shared/widgets/lists/selection_circle.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/painted_rows.dart';
 import '../../support/settle_io.dart';
 
 /// 書源管理換排序、篩選、搜尋與進出多選時，每一幀做多少事（ADR 0037）。
@@ -239,7 +244,7 @@ void main() {
     expect(warmed.length, greaterThan(2), reason: '不是一次拆完');
   });
 
-  testWidgets('捲到深處換排序、搜尋：下一幀就是新的，位置照舊；變少時停在新的底', (tester) async {
+  testWidgets('捲到深處換排序、搜尋：很快換上，位置照舊；變少時那一幀就停在新的底', (tester) async {
     final provider = await pumpPage(tester, count: 300);
     ScrollPosition position() => tester
         .state<ScrollableState>(
@@ -263,6 +268,14 @@ void main() {
 
     provider.toggleSortDesc();
     await tester.pump();
+    var waited = Duration.zero;
+    const step = Duration(milliseconds: 16);
+    while (listEquals(shown(), before)) {
+      expect(position().pixels, 10000);
+      await tester.pump(step);
+      waited += step;
+    }
+    expect(waited, lessThanOrEqualTo(ListSwap.longestWait + step * 3));
     final after = shown();
     expect(after, isNot(before));
     expect(position().pixels, 10000);
@@ -270,14 +283,195 @@ void main() {
     expect(shown(), after, reason: '之後不再換');
 
     provider.setSearchQuery('書源29');
-    final offsets = <double>{};
+    final offsets = <double>[];
     for (var i = 0; i < 30; i++) {
-      await tester.pump(const Duration(milliseconds: 16));
-      offsets.add(position().pixels);
+      await tester.pump(step);
+      final at = position().pixels;
+      expect(shown(), isNotEmpty);
+      if (offsets.lastOrNull != at) offsets.add(at);
     }
-    expect(offsets, {position().maxScrollExtent});
+    // 途中只有原本的位置與新的底，不往回滑。
+    expect(offsets, [10000, position().maxScrollExtent]);
     expect(shown(), isNotEmpty);
     expect(shown(), everyElement(startsWith('書源29')));
+  });
+
+  for (final coasting in [false, true]) {
+    for (final ms in [8, 16, 33, 50]) {
+      testWidgets('捲到深處搜尋、結果變短，備著時${coasting ? '還在滑' : '手指拖著'}'
+          '（一格 $ms 毫秒）：每一格都有書源，手指照樣拖得動', (tester) async {
+        final provider = await pumpPage(tester, count: 300);
+        final tiles = find.byType(SourceItemTile);
+        List<Element> shown() => paintedRows(tester, tiles);
+        ScrollPosition position() => tester
+            .state<ScrollableState>(
+              find
+                  .ancestor(
+                    of: find.byWidget(shown().first.widget),
+                    matching: find.byType(Scrollable),
+                  )
+                  .first,
+            )
+            .position;
+        for (final word in ['書源2', '書源29']) {
+          provider.setSearchQuery('');
+          await tester.pumpAndSettle();
+          position().jumpTo(10000);
+          await tester.pumpAndSettle();
+          final finger = await tester.startGesture(const Offset(200, 600));
+          var time = Duration.zero;
+          Future<void> move(double by) async {
+            time += Duration(milliseconds: ms);
+            await finger.moveBy(Offset(0, by), timeStamp: time);
+            await tester.pump(Duration(milliseconds: ms));
+          }
+
+          if (coasting) {
+            for (var i = 0; i < 6; i++) {
+              time += const Duration(milliseconds: 8);
+              await finger.moveBy(const Offset(0, -16), timeStamp: time);
+              await tester.pump(const Duration(milliseconds: 8));
+            }
+            await finger.up(timeStamp: time);
+            await tester.pump(Duration(milliseconds: ms));
+            expect(position().isScrollingNotifier.value, isTrue);
+          }
+          provider.setSearchQuery(word);
+          for (var i = 0; i < 40; i++) {
+            if (coasting) {
+              await tester.pump(Duration(milliseconds: ms));
+            } else {
+              await move(-15);
+            }
+            expect(shown(), isNotEmpty, reason: '「$word」第 $i 格');
+          }
+          expect(
+            shown().map(
+              (row) => (row.widget as SourceItemTile).source.bookSourceName,
+            ),
+            everyElement(startsWith(word)),
+          );
+          if (!coasting) {
+            final from = position().pixels;
+            await move(20);
+            expect(from - position().pixels, moreOrLessEquals(20));
+            await finger.up(timeStamp: time);
+          }
+          await tester.pumpAndSettle();
+          expect(position().outOfRange, isFalse);
+          expect(shown(), isNotEmpty);
+        }
+      });
+    }
+  }
+
+  for (final depth in [300.0, 900.0, 2500.0]) {
+    testWidgets('捲到 ${depth.toInt()} 一次刪到剩幾個：不空白，換上的那一格就停好', (tester) async {
+      for (final left in [
+        [0, 1, 2, 3, 4],
+        [35, 36, 37, 38, 39, 100],
+        [115, 116, 117, 118, 119],
+        [7, 67],
+      ]) {
+        final provider = await pumpPage(tester, count: 120);
+        final position = tester
+            .state<ScrollableState>(
+              find.descendant(
+                of: find.byType(ListSwap),
+                matching: find.byType(Scrollable),
+              ),
+            )
+            .position;
+        position.jumpTo(depth);
+        await tester.pumpAndSettle();
+        for (var i = 0; i < 120; i++) {
+          if (!left.contains(i)) provider.toggleSelect('https://s$i.example');
+        }
+        await tester.pumpAndSettle();
+        unawaited(provider.deleteSelected());
+        for (var i = 0; provider.totalSourceCount > left.length; i++) {
+          expect(i, lessThan(200));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 1)),
+          );
+          if (provider.totalSourceCount == left.length) break;
+          await tester.pump(const Duration(milliseconds: 8));
+        }
+        for (var i = 0; i < 60; i++) {
+          await tester.pump(const Duration(milliseconds: 8));
+          expect(tester.takeException(), isNull);
+          expect(
+            position.pixels,
+            lessThanOrEqualTo(position.maxScrollExtent),
+            reason: '第 $i 格',
+          );
+          expect(
+            tester
+                .renderObject<RenderSliver>(find.byType(DragReorderSliverList))
+                .geometry!
+                .paintExtent,
+            greaterThan(0),
+            reason: '第 $i 格',
+          );
+        }
+        await settleIo(tester);
+        await tester.pumpAndSettle();
+        for (final i in left) {
+          expect(onScreen(name(i)), findsOneWidget);
+        }
+        await tester.pumpWidget(const SizedBox());
+        for (final i in left) {
+          await tester.runAsync(
+            () => GetIt.instance<BookSourceDao>().deleteByUrl(
+              'https://s$i.example',
+            ),
+          );
+        }
+      }
+    });
+  }
+
+  testWidgets('新的清單還在備的時候按開關：作用的是看到的那一列', (tester) async {
+    final provider = await pumpPage(tester, count: 300);
+    final list = find.byType(CustomScrollView).hitTestable();
+    tester
+        .state<ScrollableState>(
+          find.ancestor(
+            of: find.byType(SourceItemTile).hitTestable().first,
+            matching: find.byType(Scrollable),
+          ),
+        )
+        .position
+        .jumpTo(10000);
+    await tester.pumpAndSettle();
+    expect(list, findsOneWidget);
+    final switches = find.byType(GroupedSwitch).hitTestable();
+    final seen = tester
+        .widgetList<SourceItemTile>(find.byType(SourceItemTile).hitTestable())
+        .toList()[2]
+        .source;
+    provider.toggleSortDesc();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 8));
+    expect(onScreen(seen.bookSourceName), findsOneWidget, reason: '還沒換上');
+    await tester.tap(
+      find.descendant(
+        of: find.ancestor(
+          of: onScreen(seen.bookSourceName),
+          matching: find.byType(SourceItemTile),
+        ),
+        matching: switches,
+      ),
+    );
+    await settleIo(tester);
+    await tester.pumpAndSettle();
+    expect(
+      [
+        for (final source in provider.allSources)
+          if (!source.enabled) source.bookSourceUrl,
+      ],
+      [seen.bookSourceUrl],
+    );
   });
 
   testWidgets('重讀清單時只重建真的變了的那一列，之後按下去改的是新讀到的', (tester) async {

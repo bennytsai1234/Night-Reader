@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/widgets/lists/list_swap.dart';
 
+import '../../../support/painted_rows.dart';
+
 /// 清單換看法時先在底下排好再換上（ADR 0037 策略一）。
 void main() {
   late ValueNotifier<String> view;
@@ -11,7 +13,11 @@ void main() {
   /// 每一種看法有幾列。
   int countOf(String name) => name == '少' ? 20 : 300;
 
-  Future<void> pumpList(WidgetTester tester, {bool fromBlank = false}) async {
+  Future<void> pumpList(
+    WidgetTester tester, {
+    bool fromBlank = false,
+    ValueChanged<String>? onTap,
+  }) async {
     swaps = 0;
     view = ValueNotifier('甲');
     addTearDown(view.dispose);
@@ -30,7 +36,14 @@ void main() {
                 itemCount: countOf(name),
                 itemBuilder: (context, i) => ListSwapSlot(
                   placeholderBuilder: (_) => const SizedBox.expand(),
-                  child: Text('$name$i'),
+                  child: onTap == null
+                      ? Text('$name$i')
+                      : GestureDetector(
+                          key: ValueKey('$name$i'),
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => onTap('$name$i'),
+                          child: Text('$name$i'),
+                        ),
                 ),
               ),
             ),
@@ -70,31 +83,183 @@ void main() {
       PrimaryScrollController.of(tester.element(find.byType(ListSwap)))
           .position;
 
-  testWidgets('捲到深處換看法：下一幀就是新的，位置照舊', (tester) async {
-    await pumpList(tester);
-    position(tester).jumpTo(10000);
-    await tester.pumpAndSettle();
-    expect(find.text('甲205').hitTestable(), findsOneWidget);
-    view.value = '乙';
-    await tester.pump();
-    expect(find.text('乙205').hitTestable(), findsOneWidget);
-    expect(find.textContaining('甲', skipOffstage: false), findsNothing);
-    expect(position(tester).pixels, 10000);
-  });
+  /// 畫面上看得到的是哪一種看法；中間不能是空的，也不能兩份都在。
+  String shownView(WidgetTester tester) {
+    final names = {
+      for (final element in paintedRows(tester, find.byType(Text)))
+        (element.widget as Text).data!.replaceAll(RegExp(r'\d+$'), ''),
+    };
+    expect(names, hasLength(1), reason: '畫面上只有一份清單');
+    return names.single;
+  }
 
-  testWidgets('捲下去後結果變少：同一幀停到新的底，不往回滑', (tester) async {
+  /// 畫面上那份捲到哪裡，照看得到的列算。
+  double shownOffset(WidgetTester tester) {
+    final row = find.byType(Text).hitTestable().evaluate().first;
+    final i = int.parse(
+      RegExp(r'\d+$').firstMatch((row.widget as Text).data!)![0]!,
+    );
+    final box = row.renderObject! as RenderBox;
+    return i * 50 - box.localToGlobal(Offset.zero).dy;
+  }
+
+  // 一幀多久：120Hz、60Hz，與手機忙的時候。
+  for (final ms in [8, 16, 33, 50]) {
+    final step = Duration(milliseconds: ms);
+    for (final (where, from) in [('頂端', 0.0), ('深處', 10000.0)]) {
+      testWidgets('在$where換看法（一幀 $ms 毫秒）：備好就換上，位置照舊', (tester) async {
+        await pumpList(tester);
+        position(tester).jumpTo(from);
+        await tester.pumpAndSettle();
+        final row = from ~/ 50 + 5;
+        expect(find.text('甲$row').hitTestable(), findsOneWidget);
+        view.value = '乙';
+        await tester.pump();
+        var waited = Duration.zero;
+        while (shownView(tester) == '甲') {
+          expect(shownOffset(tester), from);
+          await tester.pump(step);
+          waited += step;
+        }
+        expect(waited, lessThanOrEqualTo(ListSwap.longestWait + step * 3));
+        for (var i = 0; i < 10; i++) {
+          expect(shownView(tester), '乙');
+          expect(find.text('乙$row').hitTestable(), findsOneWidget);
+          expect(find.textContaining('甲', skipOffstage: false), findsNothing);
+          expect(shownOffset(tester), from);
+          await tester.pump(step);
+        }
+      });
+
+      testWidgets('在$where一直打字（一幀 $ms 毫秒）：舊的清單不會一直留著', (tester) async {
+        await pumpList(tester);
+        position(tester).jumpTo(from);
+        await tester.pumpAndSettle();
+        var last = '甲';
+        var stale = Duration.zero;
+        var updates = 0;
+        for (var key = 0; key < 10; key++) {
+          view.value = '第${String.fromCharCode(97 + key)}字';
+          for (var spent = Duration.zero; spent.inMilliseconds < 80;) {
+            await tester.pump(step);
+            spent += step;
+            stale += step;
+            final now = shownView(tester);
+            if (now == last) continue;
+            last = now;
+            stale = Duration.zero;
+            updates++;
+            expect(shownOffset(tester), from);
+          }
+          expect(
+            stale,
+            lessThanOrEqualTo(
+              ListSwap.longestWait +
+                  const Duration(milliseconds: 80) +
+                  step * 3,
+            ),
+          );
+        }
+        expect(updates, greaterThanOrEqualTo(3));
+        await tester.pumpAndSettle();
+        expect(shownView(tester), '第j字');
+      });
+    }
+  }
+
+  testWidgets('捲下去後結果變少：換上的那一幀就停在新的底，不往回滑', (tester) async {
     await pumpList(tester);
     position(tester).jumpTo(10000);
     await tester.pumpAndSettle();
     view.value = '少';
-    final offsets = <double>{};
+    final offsets = <double>[];
     for (var i = 0; i < 40; i++) {
       await tester.pump(const Duration(milliseconds: 16));
-      if (find.textContaining('少').evaluate().isEmpty) continue;
-      offsets.add(position(tester).pixels);
+      final at = shownOffset(tester);
+      expect(at, shownView(tester) == '甲' ? 10000 : 20 * 50 - 600);
+      if (offsets.lastOrNull != at) offsets.add(at);
     }
-    expect(offsets, {position(tester).maxScrollExtent});
-    expect(position(tester).maxScrollExtent, 20 * 50 - 600);
+    // 途中只有原本的位置與新的底。
+    expect(offsets, [10000, position(tester).maxScrollExtent]);
+  });
+
+  testWidgets('備著的時候手指在捲、甩出去還有慣性：換上那一幀不頓、不停下', (tester) async {
+    await pumpList(tester);
+    position(tester).jumpTo(5000);
+    await tester.pumpAndSettle();
+    final finger = await tester.startGesture(const Offset(400, 500));
+    await finger.moveBy(const Offset(0, -30));
+    await tester.pump(const Duration(milliseconds: 8));
+    view.value = '乙';
+    for (var i = 0; i < 30; i++) {
+      final before = position(tester).pixels;
+      await finger.moveBy(
+        const Offset(0, -20),
+        timeStamp: Duration(milliseconds: 8 * i),
+      );
+      await tester.pump(const Duration(milliseconds: 8));
+      expect(position(tester).pixels - before, 20, reason: '第 $i 幀');
+    }
+    expect(find.textContaining('乙'), findsWidgets);
+    expect(find.textContaining('甲'), findsNothing);
+    await finger.up(timeStamp: const Duration(milliseconds: 240));
+    view.value = '丙';
+    var speed = double.infinity;
+    for (var i = 0; i < 40; i++) {
+      final before = position(tester).pixels;
+      await tester.pump(const Duration(milliseconds: 8));
+      final moved = position(tester).pixels - before;
+      if (i == 0) continue;
+      expect(moved, greaterThan(0), reason: '第 $i 幀還在滑');
+      expect(moved, lessThanOrEqualTo(speed + 0.5), reason: '第 $i 幀');
+      speed = moved;
+    }
+    expect(find.textContaining('丙'), findsWidgets);
+    expect(find.textContaining('乙'), findsNothing);
+  });
+
+  testWidgets('按住不動時換看法：直接更新畫面上這一份，接著照樣拖得動', (tester) async {
+    // 列可以點：按住時清單還沒算是在捲，只有手指按著看得出來。
+    await pumpList(tester, onTap: (_) {});
+    position(tester).jumpTo(5000);
+    await tester.pumpAndSettle();
+    final shown = position(tester);
+    final finger = await tester.startGesture(const Offset(400, 500));
+    expect(shown.isScrollingNotifier.value, isFalse);
+    view.value = '乙';
+    for (var i = 0; i < 30; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    expect(shownView(tester), '乙');
+    expect(position(tester), same(shown), reason: '整份換掉的話手勢就斷了');
+    await finger.moveBy(const Offset(0, -30));
+    await finger.moveBy(const Offset(0, -40));
+    await tester.pump(const Duration(milliseconds: 8));
+    expect(position(tester).pixels, greaterThan(5000));
+    await finger.up();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('備著的時候按住某一列：放開時作用的還是那一列', (tester) async {
+    final tapped = <String>[];
+    await pumpList(tester, onTap: tapped.add);
+    position(tester).jumpTo(5000);
+    await tester.pumpAndSettle();
+    view.value = '乙';
+    await tester.pump();
+    await tester.tap(find.text('甲105'));
+    expect(tapped, ['甲105'], reason: '看到的是舊的，按到的就是舊的那一列');
+    final finger = await tester.startGesture(
+      tester.getCenter(find.text('甲105')),
+    );
+    for (var i = 0; i < 30; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    await finger.up();
+    await tester.pumpAndSettle();
+    // 按著的時候清單換了：原本那一列已經不在，不能算到新的那一列頭上。
+    expect(tapped, ['甲105']);
+    expect(shownView(tester), '乙');
   });
 
   testWidgets('頂端換到一半就往下捲：手指照舊捲得動，換上後位置不跳回頂端', (tester) async {

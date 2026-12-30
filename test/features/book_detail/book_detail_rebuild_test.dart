@@ -185,6 +185,39 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('目錄換倒序、搜尋：看得到的列留著，只換成別章的字', (tester) async {
+    final provider = await pumpDetail(tester);
+    tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position
+        .jumpTo(600);
+    await tester.pumpAndSettle();
+    final rows = find.byType(BookTocChapterRow);
+    List<Element> elements() => rows.evaluate().toList();
+    List<String> titles() => [
+      for (final row in tester.widgetList<BookTocChapterRow>(rows)) row.title,
+    ];
+    final before = elements();
+    final forward = titles();
+
+    provider.toggleSort();
+    await tester.pump();
+    expect(elements(), containsAll(before.where((row) => row.mounted)));
+    expect(before.every((row) => row.mounted), isTrue);
+    final count = forward.length;
+    int number(String title) => int.parse(title.replaceAll(RegExp(r'\D'), ''));
+    expect(titles().take(count).map(number), [
+      for (final title in forward) chapterCount + 1 - number(title),
+    ]);
+
+    // 每一章都含「章」：列數不變，看得到的列一樣留著。
+    provider.setSearchQuery('章');
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump();
+    expect(before.every((row) => row.mounted), isTrue);
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('目錄換倒序、搜尋：換內容那一幀只建看得到的列，下一幀補齊', (tester) async {
     final provider = await pumpDetail(tester);
     tester

@@ -12,6 +12,7 @@ import '../../theme/app_chrome.dart';
 import '../../theme/app_haptics.dart';
 import '../../theme/app_text_styles.dart';
 import '../../theme/app_tokens.dart';
+import '../../theme/theme_when_shown.dart';
 import 'glass.dart';
 import '../popups/popup_routes.dart';
 
@@ -282,7 +283,13 @@ class _GlassMenuRoute<T> extends PopupRoute<T> {
     Animation<double> secondaryAnimation,
   ) {
     final overlay = _GlassMenuOverlay<T>(route: this, animation: animation);
-    return capturedThemes.wrap(_origin.wrap(overlay));
+    // 選單裡選了配色：收起的途中被舊畫面蓋著，換色排在頁面之後，不和頁面擠在
+    // 同一格。
+    return capturedThemes.wrap(
+      _origin.wrap(
+        ThemeWhenShown.batch(ThemeWhenShown.pageBatches + 1, child: overlay),
+      ),
+    );
   }
 }
 

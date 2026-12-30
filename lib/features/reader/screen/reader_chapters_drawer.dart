@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/scheduler.dart';
 import 'package:provider/provider.dart';
 import 'package:super_sliver_list/super_sliver_list.dart' as super_list;
@@ -140,7 +141,6 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
 
   /// 正在看哪個分頁；每次打開都從目錄開始。
   final _tab = ValueNotifier(_DrawerTab.chapters);
-  final _visitedMarks = <_DrawerTab>{};
 
   /// 剛打開、下一次建畫面時重設（[ReaderChaptersDrawer.shown]）。等到建
   /// 畫面時才做，用的是打開那一刻換上的最新目錄。
@@ -269,6 +269,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
     _resetVolumes();
     _lastScrolledChapterIndex = -1;
     _landPending = true;
+    _scrollController.layOut();
     _scheduleScrollToCurrentChapter();
     _startPace();
   }
@@ -602,7 +603,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
                       AppGrouped.margin - _iconInset,
                       AppSpacing.md,
                     ),
-                    child: _buildTabs(theme),
+                    child: _buildHeader(theme),
                   ),
                 ),
                 Container(height: AppGlass.hairline, color: chrome.separator),
@@ -614,6 +615,21 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
       ),
     );
   }
+
+  /// 輪到頁首才建（[DrawerRowPace.header]）；之前先留一樣高的位置，底下的
+  /// 清單不會跳。
+  Widget _buildHeader(ThemeData theme) => switch (_pace) {
+    null => _buildTabs(theme),
+    final pace => ValueListenableBuilder(
+      valueListenable: pace.header,
+      builder: (context, ready, _) =>
+          ready ? _buildTabs(theme) : SizedBox(height: _tabsHeight(context)),
+    ),
+  };
+
+  /// 頁首那一列多高：字放大後分段比圖示鈕高。
+  static double _tabsHeight(BuildContext context) =>
+      math.max(_actionSize, GlassSegmented.trackHeightOf(context));
 
   /// 每個分頁都留著：切回目錄時捲動位置不變。書籤與標註分格建的時候墊在
   /// 目錄底下跟著畫，字先畫過一次，切過去那一格不必整頁從頭畫。
@@ -688,24 +704,14 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
             child: ConstrainedBox(
               // 字放大後分段比圖示鈕高，這一格跟著一樣高，圖示鈕上下才有地方
               // 補點擊範圍。
-              constraints: BoxConstraints(
-                minHeight: math.max(
-                  _actionSize,
-                  GlassSegmented.trackHeightOf(context),
-                ),
-              ),
+              constraints: BoxConstraints(minHeight: _tabsHeight(context)),
               child: Align(
                 alignment: Alignment.centerRight,
-                // 每次打開換一份：圖示鈕自己會把顏色漸變過去，收著時換了配色
-                // 的話，露出來的前幾格還是舊色。
-                child: KeyedSubtree(
-                  key: ValueKey(('actions', _opening)),
-                  child: switch (_tab.value) {
-                    _DrawerTab.chapters => _buildChapterActions(theme),
-                    _DrawerTab.bookmarks ||
-                    _DrawerTab.highlights => _buildMarksActions(theme),
-                  },
-                ),
+                child: switch (_tab.value) {
+                  _DrawerTab.chapters => _buildChapterActions(theme),
+                  _DrawerTab.bookmarks ||
+                  _DrawerTab.highlights => _buildMarksActions(theme),
+                },
               ),
             ),
           ),
@@ -732,12 +738,10 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
         return;
       }
       _pace?.finish();
-      if (!_visitedMarks.add(tab)) {
-        final marks = tab == _DrawerTab.bookmarks
-            ? widget.bookmarks
-            : widget.highlights;
-        if (marks is ReaderMarks<Object>) unawaited(marks.retryRead());
-      }
+      final marks = tab == _DrawerTab.bookmarks
+          ? widget.bookmarks
+          : widget.highlights;
+      if (marks is ReaderMarks<Object>) marks.visit();
     },
   );
 
@@ -1085,7 +1089,6 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
       );
     }
     return ChapterScrollbar(
-      opening: _opening,
       itemCount: _rows.length,
       position: _scrollPosition,
       onJumpTo: _jumpToChapterRow,
@@ -1118,6 +1121,19 @@ class _TocScrollController extends ScrollController {
 
   /// 知道清單多高時問一次；null 是停在原處。
   final double? Function(double viewport) landing;
+
+  /// 叫已經掛著的清單這一格一定重排、來問 [landing]：打開時內容都沒變的話，
+  /// 清單不會自己重排，第一格會停在上次的位置。
+  void layOut() {
+    void visit(RenderObject object) => object is RenderAbstractViewport
+        ? object.markNeedsLayout()
+        : object.visitChildren(visit);
+    for (final position in positions) {
+      position.context.notificationContext?.findRenderObject()?.visitChildren(
+        visit,
+      );
+    }
+  }
 
   @override
   ScrollPosition createScrollPosition(

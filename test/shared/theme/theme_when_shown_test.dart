@@ -1,9 +1,12 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/theme_when_shown.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_row.dart';
 
 /// 換配色時看不見的頁面晚一點補換：露出來的每一幀都已經是新配色。
 void main() {
@@ -113,6 +116,52 @@ void main() {
     navigator.currentState!.pop();
     expect(await watch(tester, Colors.green), {'乙', '丙'});
     expect(builds['乙'], 1, reason: '返回時已經換好');
+  });
+
+  testWidgets('蓋住的頁裡每一段字也不重建：選字的顏色跟著留住，露出來才換', (tester) async {
+    await tester.pumpWidget(
+      ValueListenableBuilder(
+        valueListenable: seed,
+        builder: (context, color, _) => MaterialApp(
+          navigatorKey: navigator,
+          themeAnimationStyle: AnimationStyle.noAnimation,
+          theme: ThemeData(
+            colorScheme: ColorScheme.fromSeed(seedColor: color),
+            pageTransitionsTheme: const PageTransitionsTheme(
+              builders: {TargetPlatform.android: AppPageTransitionsBuilder()},
+            ),
+          ),
+          home: const Scaffold(body: Text('甲')),
+        ),
+      ),
+    );
+    navigator.currentState!.push(
+      MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('乙'))),
+    );
+    await tester.pumpAndSettle();
+
+    final rebuilt = <String?>[];
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget case final Text text) rebuilt.add(text.data);
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = null);
+    seed.value = Colors.green;
+    await tester.pump();
+    debugOnRebuildDirtyWidget = null;
+    expect(rebuilt, ['乙']);
+
+    navigator.currentState!.pop();
+    await tester.pump(const Duration(milliseconds: 8));
+    final context = tester.element(find.text('甲', skipOffstage: false));
+    expect(
+      DefaultSelectionStyle.of(context).cursorColor,
+      Theme.of(context).colorScheme.primary,
+    );
+    expect(
+      Theme.of(context).colorScheme.primary,
+      ColorScheme.fromSeed(seedColor: Colors.green).primary,
+    );
+    await tester.pumpAndSettle();
   });
 
   testWidgets('只推入一頁、配色沒換：底下那頁不排補換，不多畫一幀', (tester) async {
@@ -287,6 +336,269 @@ void main() {
         check(i);
       }
       expect(find.byType(CircularProgressIndicator), findsNothing);
+    });
+  }
+
+  testWidgets('換配色後返回：圖示鈕、開關、進度條不從舊色漸變過來，看得見的頁照舊漸變', (tester) async {
+    ThemeData theme(Brightness brightness) => ThemeData(
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: Colors.teal,
+        brightness: brightness,
+      ),
+    );
+    final mode = ValueNotifier(ThemeMode.light);
+    addTearDown(mode.dispose);
+    final boundary = GlobalKey();
+    Widget body() => Scaffold(
+      body: Builder(
+        builder: (context) {
+          final scheme = Theme.of(context).colorScheme;
+          return Column(
+            children: [
+              const Text('沒指定顏色的字'),
+              IconButton(onPressed: () {}, icon: const Icon(Icons.search)),
+              IconButton.filled(onPressed: () {}, icon: const Icon(Icons.add)),
+              FilledButton(onPressed: () {}, child: const Text('按鈕')),
+              Switch(value: true, onChanged: (_) {}),
+              GroupedSwitch(value: true, onChanged: (_) {}),
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 300),
+                width: 80,
+                height: 20,
+                color: scheme.primary,
+              ),
+              // 外層漸變完，裡面的才跟著換色。
+              AnimatedDefaultTextStyle(
+                duration: const Duration(milliseconds: 300),
+                style: TextStyle(color: scheme.secondary),
+                child: Builder(
+                  builder: (context) => AnimatedContainer(
+                    duration: const Duration(milliseconds: 300),
+                    width: 80,
+                    height: 20,
+                    color: DefaultTextStyle.of(context).style.color,
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    await tester.pumpWidget(
+      ValueListenableBuilder(
+        valueListenable: mode,
+        builder: (context, value, _) => RepaintBoundary(
+          key: boundary,
+          child: MaterialApp(
+            navigatorKey: navigator,
+            debugShowCheckedModeBanner: false,
+            themeAnimationStyle: AnimationStyle.noAnimation,
+            theme: theme(Brightness.light),
+            darkTheme: theme(Brightness.dark),
+            themeMode: value,
+            home: ThemeWhenShown(child: body()),
+          ),
+        ),
+      ),
+    );
+    Future<Uint8List> shot() async => (await tester.runAsync(() async {
+      final image =
+          (boundary.currentContext!.findRenderObject()!
+                  as RenderRepaintBoundary)
+              .toImageSync();
+      final bytes = await image.toByteData();
+      image.dispose();
+      return bytes!.buffer.asUint8List();
+    }))!;
+
+    // 看得見時照舊漸變。
+    mode.value = ThemeMode.dark;
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 8));
+    final fading = await shot();
+    await tester.pumpAndSettle();
+    expect(listEquals(fading, await shot()), isFalse);
+
+    /// 直接蓋上、直接拿掉，返回的第一格就是整頁。蓋著時換成 [to]，[wait] 之後
+    /// 返回；過了 [frames] 格要和停下來時一模一樣。
+    Future<void> comeBack(
+      ThemeMode to,
+      Future<void> Function() wait, {
+      required int frames,
+    }) async {
+      navigator.currentState!.push(
+        PageRouteBuilder<void>(
+          transitionDuration: Duration.zero,
+          reverseTransitionDuration: Duration.zero,
+          pageBuilder: (_, _, _) => const Scaffold(body: Text('乙')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      mode.value = to;
+      await wait();
+      navigator.currentState!.pop();
+      for (var i = 0; i < frames; i++) {
+        await tester.pump(const Duration(milliseconds: 8));
+      }
+      final shown = await shot();
+      await tester.pumpAndSettle();
+      expect(find.text('乙'), findsNothing);
+      expect(listEquals(shown, await shot()), isTrue, reason: '$to');
+    }
+
+    // 補換完才返回：露出來的第一格就是新色。
+    await comeBack(ThemeMode.light, () async {
+      await tester.pump();
+      // 上層那頁自己的字也在漸變，停下來才輪到補換。
+      await tester.pumpAndSettle();
+      await tester.pump(AppMotion.stillGap * 2);
+      await tester.pumpAndSettle();
+    }, frames: 1);
+    // 還沒補換就返回、換配色同一格就返回：返回那一格才換上，那一格真的頁面還
+    // 整個被蓋著；外層與裡層各停一次，第三格起就是新色。
+    await comeBack(ThemeMode.dark, tester.pump, frames: 3);
+    await comeBack(ThemeMode.light, () async {}, frames: 3);
+  });
+
+  for (final (moment, late) in [('同一格', false), ('下一格', true)]) {
+    testWidgets('換配色後返回，露出來$moment改了資料：大小、位置、淡入照樣慢慢變，顏色已經是新的', (tester) async {
+      final mode = ValueNotifier(ThemeMode.light);
+      final big = ValueNotifier(false);
+      addTearDown(mode.dispose);
+      addTearDown(big.dispose);
+      const duration = Duration(milliseconds: 200);
+      final box = GlobalKey();
+      final plain = GlobalKey();
+      final grown = GlobalKey();
+      final fade = GlobalKey();
+      final inner = GlobalKey();
+      final body = Scaffold(
+        body: ValueListenableBuilder(
+          valueListenable: big,
+          builder: (context, big, _) {
+            final color = Theme.of(context).colorScheme.primary;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                AnimatedContainer(
+                  key: box,
+                  duration: duration,
+                  width: big ? 200 : 80,
+                  height: 20,
+                  color: color,
+                ),
+                AnimatedContainer(
+                  key: plain,
+                  duration: duration,
+                  width: big ? 200 : 80,
+                  height: 20,
+                ),
+                TweenAnimationBuilder(
+                  tween: Tween<double>(end: big ? 200 : 80),
+                  duration: duration,
+                  builder: (_, width, _) =>
+                      SizedBox(key: grown, width: width, height: 20),
+                ),
+                AnimatedOpacity(
+                  key: fade,
+                  opacity: big ? 1 : 0,
+                  duration: duration,
+                  child: const SizedBox(width: 20, height: 20),
+                ),
+                AnimatedPadding(
+                  padding: EdgeInsets.only(left: big ? 60 : 0),
+                  duration: duration,
+                  child: SizedBox(key: inner, width: 20, height: 20),
+                ),
+              ],
+            );
+          },
+        ),
+      );
+      await tester.pumpWidget(
+        ValueListenableBuilder(
+          valueListenable: mode,
+          builder: (context, value, _) => MaterialApp(
+            navigatorKey: navigator,
+            themeAnimationStyle: AnimationStyle.noAnimation,
+            theme: ThemeData(colorSchemeSeed: Colors.teal),
+            darkTheme: ThemeData(
+              colorSchemeSeed: Colors.teal,
+              brightness: Brightness.dark,
+            ),
+            themeMode: value,
+            home: ThemeWhenShown(child: body),
+          ),
+        ),
+      );
+
+      Color? colorOf(GlobalKey key) =>
+          (tester
+                      .widget<DecoratedBox>(
+                        find.descendant(
+                          of: find.byKey(key),
+                          matching: find.byType(DecoratedBox),
+                        ),
+                      )
+                      .decoration
+                  as BoxDecoration)
+              .color;
+
+      /// 蓋上、（[change] 時）換配色、返回並改資料，每一格各在哪裡。
+      Future<(List<List<double>>, List<Color?>)> comeBack({
+        required bool change,
+      }) async {
+        big.value = false;
+        await tester.pumpAndSettle();
+        navigator.currentState!.push(
+          PageRouteBuilder<void>(
+            transitionDuration: Duration.zero,
+            reverseTransitionDuration: Duration.zero,
+            pageBuilder: (_, _, _) => const Scaffold(body: Text('乙')),
+          ),
+        );
+        await tester.pumpAndSettle();
+        if (change) {
+          mode.value = mode.value == ThemeMode.light
+              ? ThemeMode.dark
+              : ThemeMode.light;
+        }
+        await tester.pump();
+        navigator.currentState!.pop();
+        if (late) await tester.pump(const Duration(milliseconds: 8));
+        big.value = true;
+        final steps = <List<double>>[];
+        final colors = <Color?>[];
+        for (var i = 0; i < 40; i++) {
+          await tester.pump(const Duration(milliseconds: 8));
+          steps.add([
+            for (final key in [box, plain, grown])
+              tester.getSize(find.byKey(key)).width,
+            tester
+                .renderObject<RenderAnimatedOpacity>(
+                  find.descendant(
+                    of: find.byKey(fade),
+                    matching: find.byType(FadeTransition),
+                  ),
+                )
+                .opacity
+                .value,
+            tester.getTopLeft(find.byKey(inner)).dx,
+          ]);
+          colors.add(colorOf(box));
+        }
+        await tester.pumpAndSettle();
+        return (steps, [...colors, colorOf(box)]);
+      }
+
+      final (usual, old) = await comeBack(change: false);
+      expect(usual[5].first, inExclusiveRange(80, 200));
+      final (steps, colors) = await comeBack(change: true);
+      expect(steps, usual);
+      // 外層與裡層各停一次，第三格起就是新色。
+      expect(colors.skip(2).map((c) => c!.toARGB32()).toSet(), hasLength(1));
+      expect(colors.last, isNot(old.last));
     });
   }
 

@@ -513,7 +513,8 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
   Widget _buildRuleContent() {
     final visible = _visibleRules;
     return ListSwap(
-      view: (_searchQuery, _arrangement),
+      view: _searchQuery,
+      order: _arrangement,
       builder: (context, controller) =>
           _buildRuleList(context, visible, controller),
     );

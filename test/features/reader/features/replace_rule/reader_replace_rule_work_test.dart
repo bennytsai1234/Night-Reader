@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,10 +14,12 @@ import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/bar_text_button.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_row.dart';
+import 'package:night_reader/shared/widgets/lists/list_swap.dart';
 import 'package:night_reader/shared/widgets/lists/selection_circle.dart';
 import 'package:night_reader/shared/widgets/lists/swipe_actions.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 
+import '../../../../support/painted_rows.dart';
 import '../../../../support/screen.dart';
 import '../../../../support/settle_io.dart';
 
@@ -206,22 +210,113 @@ void main() {
       PrimaryScrollController.of(tester.element(find.byType(Scrollable).first))
           .position;
 
-  testWidgets('捲到深處換搜尋字：下一幀就是新的，停在新的底', (tester) async {
+  testWidgets('捲到深處換搜尋字：很快換上，那一幀就停在新的底', (tester) async {
     await openPage(tester, count: 300);
     position(tester).jumpTo(12000);
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '規則1');
     await tester.pump();
     // 符合的有 111 條，比捲到的位置短。
-    final offsets = <double>{};
+    final offsets = <double>[];
+    var waited = 0;
     for (var i = 0; i < 30; i++) {
       await tester.pump(const Duration(milliseconds: 16));
-      offsets.add(position(tester).pixels);
+      final at = position(tester).pixels;
+      if (offsets.lastOrNull != at) offsets.add(at);
+      if (rule(199).evaluate().isEmpty) waited += 16;
     }
+    expect(waited, lessThanOrEqualTo(ListSwap.longestWait.inMilliseconds + 48));
     expect(rule(199), findsOneWidget);
     expect(rule(299), findsNothing);
-    expect(offsets, {position(tester).maxScrollExtent});
+    // 途中只有原本的位置與新的底，不往回滑。
+    expect(offsets, [12000, position(tester).maxScrollExtent]);
   });
+
+  for (final coasting in [false, true]) {
+    for (final ms in [8, 16, 33, 50]) {
+      testWidgets('捲到深處搜尋、結果變短，備著時${coasting ? '還在滑' : '手指拖著'}'
+          '（一格 $ms 毫秒）：每一格都有規則，手指照樣拖得動', (tester) async {
+        await openPage(tester, count: 300);
+        position(tester).jumpTo(12000);
+        await tester.pumpAndSettle();
+        // 先打開鍵盤，下面換字時清單的高度不變。
+        await tester.enterText(find.byType(TextField), '規則');
+        await settleIo(tester);
+        position(tester).jumpTo(12000);
+        await tester.pumpAndSettle();
+        List<Element> shown() =>
+            paintedRows(tester, find.textContaining(RegExp(r'^規則\d+號')));
+        final finger = await tester.startGesture(const Offset(200, 600));
+        var time = Duration.zero;
+        Future<void> move(double by) async {
+          time += Duration(milliseconds: ms);
+          await finger.moveBy(Offset(0, by), timeStamp: time);
+          await tester.pump(Duration(milliseconds: ms));
+        }
+
+        if (coasting) {
+          for (var i = 0; i < 6; i++) {
+            time += const Duration(milliseconds: 8);
+            await finger.moveBy(const Offset(0, -16), timeStamp: time);
+            await tester.pump(const Duration(milliseconds: 8));
+          }
+          await finger.up(timeStamp: time);
+          await tester.pump(Duration(milliseconds: ms));
+          expect(position(tester).isScrollingNotifier.value, isTrue);
+        }
+        await tester.enterText(find.byType(TextField), '規則1');
+        for (var i = 0; i < 40; i++) {
+          if (coasting) {
+            await tester.pump(Duration(milliseconds: ms));
+          } else {
+            await move(-15);
+          }
+          expect(shown(), isNotEmpty, reason: '第 $i 格');
+        }
+        expect(rule(299), findsNothing);
+        if (!coasting) {
+          final from = position(tester).pixels;
+          await move(20);
+          expect(from - position(tester).pixels, moreOrLessEquals(20));
+          await finger.up(timeStamp: time);
+        }
+        await tester.pumpAndSettle();
+        expect(position(tester).outOfRange, isFalse);
+        expect(shown(), isNotEmpty);
+      });
+    }
+  }
+
+  for (final pushed in [false, true]) {
+    testWidgets('捲到深處換搜尋字${pushed ? '（推入的頁面）' : ''}：只建附近的列', (tester) async {
+      await openPage(tester, count: 300);
+      if (pushed) {
+        // 推入的頁面進場時先建好的第一列會一直留著。
+        unawaited(
+          tester
+              .state<NavigatorState>(find.byType(Navigator).first)
+              .push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const ReaderReplaceRulePage(),
+                ),
+              ),
+        );
+        for (var i = 0; i < 100; i++) {
+          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+          await tester.pump(const Duration(milliseconds: 8));
+        }
+      }
+      position(tester).jumpTo(12000);
+      await settleIo(tester);
+      for (final word in ['規則1', '規則2', '']) {
+        final rows = await rowsPerFrame(
+          tester,
+          () => tester.enterText(find.byType(TextField), word),
+        );
+        expect(rows, everyElement(lessThanOrEqualTo(2)), reason: '搜尋「$word」');
+      }
+    });
+  }
 
   testWidgets('已經在最上面的再置頂：順序沒變，接著刪除馬上換', (tester) async {
     await openPage(tester);
