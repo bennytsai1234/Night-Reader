@@ -7,26 +7,30 @@ import 'package:night_reader/core/ai_find/ai_find_progress.dart';
 import 'package:night_reader/core/ai_repair/agent_loop.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 
-/// 記得被看過幾次的一份服務資料：編過的對話又被拿出來處理時會增加。
-class _Watched extends ListBase<Object?> {
-  _Watched(this._items);
-  final List<Object?> _items;
+/// 記得被看過幾次的一個內容區塊：編過的對話又被拿出來處理時會增加。區塊裡
+/// 沒有登入值時，遮過的那一句留著同一個區塊，接著做時也數得到。
+class _Watched extends MapBase<String, Object?> {
+  _Watched(this._block);
+  final Map<String, Object?> _block;
   int reads = 0;
 
   @override
-  int get length => _items.length;
+  Iterable<String> get keys => _block.keys;
 
   @override
-  set length(int value) => throw UnsupportedError('只讀');
-
-  @override
-  Object? operator [](int index) {
+  Object? operator [](Object? key) {
     reads++;
-    return _items[index];
+    return _block[key];
   }
 
   @override
-  void operator []=(int index, Object? value) => throw UnsupportedError('只讀');
+  void operator []=(String key, Object? value) => throw UnsupportedError('只讀');
+
+  @override
+  Object? remove(Object? key) => throw UnsupportedError('只讀');
+
+  @override
+  void clear() => throw UnsupportedError('只讀');
 }
 
 AgentCheckpoint _loop(List<AiMessage> messages, {String result = '沒有結果'}) =>
@@ -163,10 +167,8 @@ void main() {
   });
 
   test('存過的舊對話不再處理：下一輪、補用量與接著做的那一次都只編新的', () {
-    final items = _Watched([
-      {'type': 'text', 'text': '先搜尋'},
-    ]);
-    final talk = _talk(items: items);
+    final block = _Watched({'type': 'text', 'text': '先搜尋'});
+    final talk = _talk(items: [block]);
     final encoder = AiFindProgressEncoder();
     final agent = _tools();
     const secrets = {'金鑰-甲', '金鑰-乙'};
@@ -179,22 +181,25 @@ void main() {
         );
 
     final first = save(encoder, talk);
-    expect(items.reads, greaterThan(0));
-    items.reads = 0;
+    expect(block.reads, greaterThan(0));
+    block.reads = 0;
     save(encoder, talk);
     const extra = AiMessage.user('換一種');
     final next = save(encoder, [...talk, extra]);
-    expect(items.reads, 0);
+    expect(block.reads, 0);
     expect(
       next.text,
       _whole(_head(tokens: 5), _loop([...talk, extra]), agent, secrets),
     );
 
     // 接著做時拿到的是遮過的那幾句。
-    items.reads = 0;
+    block.reads = 0;
     final masked = first.loop.messages;
+    final reply = masked[2];
+    expect(reply, isNot(same(talk[2])), reason: '這一句遮過');
+    expect(reply.responseItems.single, same(block));
     final resumed = save(first.encoder!, [...masked, extra]);
-    expect(items.reads, 0);
+    expect(block.reads, 0);
     expect(resumed.text, next.text);
   });
 
