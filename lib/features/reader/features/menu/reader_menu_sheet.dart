@@ -170,8 +170,10 @@ class ReaderSheetScaffold extends StatefulWidget {
 
 class _ReaderSheetScaffoldState extends State<ReaderSheetScaffold>
     with HiddenFirstFrame {
-  /// 骨架要的字都量過了；不是剛打開時掛上的不必先量。
-  late bool _measured = !firstFrameHidden;
+  /// 骨架要的字都量過了；不是剛打開時掛上的不必先量。系統開「移除動畫」時也
+  /// 當下就畫骨架：晚掛上的骨架會當作已經滑到位，一格建完整個內容。
+  late bool _measured =
+      !firstFrameHidden || MediaQuery.disableAnimationsOf(context);
 
   @override
   Widget build(BuildContext context) => AppBottomSheet(

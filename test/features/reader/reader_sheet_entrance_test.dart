@@ -31,6 +31,7 @@ import '../../support/skeleton_match.dart';
 import '../../support/screenshot.dart';
 import '../../support/sheet_edges.dart';
 import '../../support/sheet_entrance.dart';
+import '../../support/sheet_without_motion.dart';
 
 /// 閱讀器內容重的三個面板（外觀與排版、朗讀、替換規則）滑入時先只畫骨架，滑到位
 /// 才在骨架底下逐列建立內容（ADR 0029）。骨架照真的內容的高度畫：從露出來的
@@ -327,6 +328,21 @@ void main() {
       await finish(tester);
     });
   }
+
+  testWidgets('系統開「移除動畫」時，三種面板露出來的第一格只畫骨架', (tester) async {
+    await openReaderOn(tester);
+    removeAnimations(tester);
+    for (final label in ['排版', '朗讀', '替換規則']) {
+      for (final gap in const [16, 50, 300]) {
+        await tester.tap(
+          label == '替換規則' ? find.byTooltip(label) : find.text(label),
+        );
+        await expectSkeletonWithoutMotion(tester, label, gap: gap);
+        await closePanel(tester);
+      }
+    }
+    await finish(tester);
+  });
 
   // 放大字級時標題會換行（2 倍時「本書套用替換規則」排成兩行），步進列與
   // 組標題也跟著變高；骨架照字與可用寬度真的排。
