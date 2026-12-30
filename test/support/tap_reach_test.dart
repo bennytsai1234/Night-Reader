@@ -43,6 +43,7 @@ Widget _covered({
   bool scrolls = true,
   bool inRow = false,
   Rect cover = const Rect.fromLTWH(0, 263, 360, 50),
+  Rect? another,
 }) {
   final button = HitSlop(
     inflate: slop,
@@ -100,6 +101,7 @@ Widget _covered({
             ],
           ),
           if (floating) Positioned.fromRect(rect: cover, child: bar),
+          if (another != null) Positioned.fromRect(rect: another, child: bar),
         ],
       ),
     ),
@@ -200,6 +202,73 @@ void main() {
     _phone(tester);
     await tester.pumpWidget(_covered());
     expect(await _small(tester), isEmpty);
+  });
+
+  testWidgets('捲離一條又落到另一條底下時，再往前捲得開就不報', (tester) async {
+    _phone(tester);
+    await tester.pumpWidget(
+      _covered(another: const Rect.fromLTWH(0, 200, 360, 50)),
+    );
+    expect(await _small(tester), isEmpty);
+  });
+
+  testWidgets('捲離一條浮動列又落到另一條底下、哪裡都露不全的照樣報', (tester) async {
+    _phone(tester);
+    Widget bar() => GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      excludeFromSemantics: true,
+      onTap: () {},
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Stack(
+            children: [
+              ListView(
+                padding: EdgeInsets.zero,
+                children: [
+                  const SizedBox(height: 1000),
+                  SizedBox(
+                    height: 44,
+                    child: Center(
+                      child: HitSlop.toMinSize(
+                        const Size.square(44),
+                        child: Semantics(
+                          container: true,
+                          button: true,
+                          label: '夾在中間',
+                          onTap: () {},
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            excludeFromSemantics: true,
+                            onTap: () {},
+                            child: const SizedBox.square(dimension: 34),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  // 捲到底時按鈕那一列在 516 到 560。
+                  const SizedBox(height: 80),
+                ],
+              ),
+              Positioned(left: 0, right: 0, top: 547, height: 43, child: bar()),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                height: 40,
+                child: bar(),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    final scroll = tester.state<ScrollableState>(find.byType(Scrollable));
+    scroll.position.jumpTo(scroll.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(await _small(tester), hasLength(1));
   });
 
   testWidgets('被蓋住一角但自己就不足 44、捲不開或被清單內容搶走的照樣報', (tester) async {

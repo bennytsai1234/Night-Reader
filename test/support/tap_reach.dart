@@ -91,28 +91,36 @@ List<RenderObject>? tapPathUnderFloating(
     viewport.getTransformTo(null),
     Offset.zero & viewport.size,
   );
-  // 沿著 [position] 上下找出擋住的那一段。
-  double edge(double step) {
-    var at = position;
-    while (view.contains(at) && floats(at)) {
-      at += Offset(0, step);
-    }
-    return at.dy;
-  }
-
-  final (top, bottom) = (edge(-1), edge(1));
   final scroll = scrollable.position;
   var downRoom = scroll.pixels - scroll.minScrollExtent;
   var upRoom = scroll.maxScrollExtent - scroll.pixels;
   if (scrollable.axisDirection == AxisDirection.up) {
     (downRoom, upRoom) = (upRoom, downRoom);
   }
-  final down = bottom - want.top;
-  final up = want.bottom - top;
-  final clears =
-      (down <= downRoom && want.bottom + down <= view.bottom) ||
-      (up <= upRoom && want.top - up >= view.top);
-  if (!clears) return null;
+
+  // 內容往 [way] 捲（1 是往下），找不找得到 [want] 整段都沒被蓋的位置：落點
+  // 又在另一條浮動列底下時接著往同一邊找，直到捲不動或出了範圍。
+  bool clears(double way, double room) {
+    var shift = 0.0;
+    while (shift <= room) {
+      final at = want.shift(Offset(0, way * shift));
+      if (way > 0 ? at.bottom > view.bottom : at.top < view.top) return false;
+      double? blocked;
+      for (var y = at.top + 0.5; y < at.bottom; y += 1) {
+        if (!floats(Offset(position.dx, y))) continue;
+        blocked = y;
+        // 往上捲要躲最上面的那一點，往下捲躲最下面的。
+        if (way < 0) break;
+      }
+      if (blocked == null) {
+        return at.top >= view.top && at.bottom <= view.bottom;
+      }
+      shift = 0.5 + (way > 0 ? blocked - want.top : want.bottom - blocked);
+    }
+    return false;
+  }
+
+  if (!clears(1, downRoom) && !clears(-1, upRoom)) return null;
   final result = BoxHitTestResult();
   viewport.hitTest(result, position: viewport.globalToLocal(position));
   return [
