@@ -364,6 +364,7 @@ final class LayoutPump {
         );
       }
     }
+    _loadGlyphs(paragraph);
     final splitYs = _groupSplitYs(task, paragraph);
     final metricsList = _metricsFromSplitYs(task, paragraph, splitYs);
     final keys = <BlockKey>[for (final block in groupBlocks) block.key];
@@ -391,6 +392,15 @@ final class LayoutPump {
         BlockReady(key: keys[i], epoch: task.epoch, metrics: metricsList[i]),
       );
     }
+  }
+
+  /// 引擎第一次畫某個字級的字才去讀字形，比再畫一次貴幾十倍；留給正文
+  /// 出現的那一幀，整頁的新字會擠在一起超時。排好就先畫一次再丟掉，讀字形
+  /// 的時間分散到各幀，算進排版的預算與成本估算。
+  static void _loadGlyphs(ui.Paragraph paragraph) {
+    final recorder = ui.PictureRecorder();
+    ui.Canvas(recorder).drawParagraph(paragraph, ui.Offset.zero);
+    recorder.endRecording().dispose();
   }
 
   /// 插圖塊（ADR 0050）：不排字，高 [height]，留一個空段落佔住段落快取的
