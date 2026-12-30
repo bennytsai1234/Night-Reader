@@ -14,6 +14,7 @@ import 'package:night_reader/core/source/source_dedupe.dart';
 import 'package:night_reader/core/source_check/check_source_service.dart';
 import 'package:night_reader/features/source_manager/ai_repair/repair_runs.dart';
 import 'package:night_reader/features/source_manager/source_manager_provider.dart';
+import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/background_jobs.dart';
@@ -29,6 +30,9 @@ class _GatedDao extends BookSourceDao {
   /// 卡住開關一個書源的那次寫入。
   Completer<void>? updating;
   var hold = false;
+
+  /// 每次讀完時叫。
+  void Function()? onRead;
   final held = <Completer<void>>[];
 
   @override
@@ -46,6 +50,7 @@ class _GatedDao extends BookSourceDao {
       held.add(release);
       await release.future;
     }
+    onRead?.call();
     return rows;
   }
 }
@@ -177,6 +182,73 @@ void main() {
     expect(provider.isMutationBusy, isFalse);
     expect(provider.totalSourceCount, 4);
   });
+
+  test('幾百個書源讀完，先讓畫面更新一次再比對重複', () async {
+    await dao.upsertAll([
+      for (var i = 0; i < 300; i++) _source('https://s$i.example', order: i),
+    ]);
+    final provider = await loaded();
+    var frames = 0;
+    dao.onRead = () => Timer.run(() => frames++);
+
+    await provider.loadSources(showLoading: false);
+    expect(frames, 1);
+
+    await mergeDuplicateSources(idle: () => true);
+    expect(frames, 2);
+  });
+
+  // 背景重讀（同步套用、校驗完成、修復頁返回）讀好、還沒換上的空檔裡改書源：換上
+  // 去的不能是改之前的清單。
+  for (final MapEntry(key: name, value: change)
+      in <String, Future<void> Function(SourceManagerProvider)>{
+        '單筆啟用': (list) => list.toggleEnabled(list.allSources[1]),
+        '單筆發現': (list) => list.toggleEnabledExplore(list.allSources[1]),
+        '批次停用': (list) => list.batchSetEnabled(false),
+        '批次停用發現': (list) => list.batchSetEnabledExplore(false),
+        '刪除一個': (list) => list.deleteSource(list.allSources[1]),
+        '批次刪除': (list) => list.deleteSelected(),
+        '加進分組': (list) =>
+            list.selectionAddToGroups({'https://b.example'}, '精選'),
+        '改分組名': (list) => list.renameGroup('舊組', '新組'),
+        '刪分組': (list) => list.deleteGroup('舊組'),
+        '移到最後': (list) => list.moveToBottom('https://a.example'),
+        '拖動排序': (list) => list.reorderSource(
+          const ReorderMove('https://c.example', next: 'https://a.example'),
+        ),
+        '匯入': (list) => list.importSources([_source('https://new.example')]),
+      }.entries) {
+    test('重讀的空檔裡改書源（$name）：畫面和資料庫一樣', () async {
+      await dao.upsert(
+        _source('https://d.example', order: 3)..bookSourceGroup = '舊組',
+      );
+      final provider = await loaded();
+      provider.toggleSelect('https://b.example');
+      Future<List<Object?>> look(List<BookSource> sources) async => [
+        for (final source in sources)
+          (
+            source.bookSourceUrl,
+            source.enabled,
+            source.enabledExplore,
+            source.bookSourceGroup ?? '',
+          ),
+      ];
+      final before = await look(await dao.getAllPart());
+
+      dao.hold = true;
+      final reading = provider.loadSources(showLoading: false);
+      await waitUntil(() => dao.held.length == 1);
+      dao.hold = false;
+      await change(provider);
+      dao.held.single.complete();
+      await reading;
+
+      final stored = await look(await dao.getAllPart());
+      expect(stored, isNot(before), reason: '真的改了');
+      expect(await look(provider.allSources), stored);
+      expect(provider.isMutationBusy, isFalse);
+    });
+  }
 
   test('first open with duplicates stays loading until the merged list '
       'is out', () async {

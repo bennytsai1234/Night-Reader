@@ -5,6 +5,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
+import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart';
@@ -16,6 +17,7 @@ import '../../theme/app_chrome.dart';
 import '../../theme/app_text_styles.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/context_ext.dart';
+import '../fade_layers.dart';
 import '../fade_switch.dart';
 import '../hit_slop.dart';
 import '../skeleton/launch_entrance.dart';
@@ -201,51 +203,55 @@ class GlassMorph extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final duration = MediaQuery.disableAnimationsOf(context)
-        ? Duration.zero
-        : AppMotion.fade;
+    const duration = AppMotion.fade;
+    final content = switch (child) {
+      final child? => _GlassMorphContent(
+        key: ValueKey(_identityOf(child)),
+        child: child,
+      ),
+      null => const SizedBox.shrink(key: ValueKey(GlassMorph)),
+    };
     return GlassSurface(
       borderRadius: AppRadius.pillShape,
       tint: tint,
       blur: blur,
-      child: AnimatedSize(
-        duration: duration,
-        curve: AppMotion.fadeCurve,
-        alignment: alignment,
-        child: AnimatedSwitcher(
-          duration: duration,
-          switchInCurve: AppMotion.fadeCurve,
-          switchOutCurve: AppMotion.fadeCurve,
-          // 大小只照新按鈕：舊的縮成 0×0 的錨點、從 [alignment] 溢出畫，外面的
-          // AnimatedSize 一開始淡換就往新寬度走，不會等舊的淡完才縮。淡出
-          // 中的舊按鈕不接點擊、不給讀屏念。
-          layoutBuilder: (current, previous) => Stack(
-            alignment: alignment,
-            clipBehavior: Clip.none,
-            children: [
-              for (final child in previous)
-                SizedBox.shrink(
-                  child: OverflowBox(
-                    alignment: alignment,
-                    maxWidth: double.infinity,
-                    maxHeight: double.infinity,
-                    child: IgnorePointer(child: ExcludeSemantics(child: child)),
-                  ),
+      // 關閉動畫時直接換：[AnimatedSize] 的時間是零時，排版途中就要求再排一次。
+      child: MediaQuery.disableAnimationsOf(context)
+          ? content
+          : AnimatedSize(
+              duration: duration,
+              curve: AppMotion.fadeCurve,
+              alignment: alignment,
+              child: AnimatedSwitcher(
+                duration: duration,
+                switchInCurve: AppMotion.fadeCurve,
+                switchOutCurve: AppMotion.fadeCurve,
+                // 大小只照新按鈕：舊的縮成 0×0 的錨點、從 [alignment] 溢出畫，外面的
+                // AnimatedSize 一開始淡換就往新寬度走，不會等舊的淡完才縮。淡出
+                // 中的舊按鈕不接點擊、不給讀屏念。
+                layoutBuilder: (current, previous) => Stack(
+                  alignment: alignment,
+                  clipBehavior: Clip.none,
+                  children: fadeLayers(current, previous, place: _layer),
                 ),
-              ?current,
-            ],
-          ),
-          child: switch (child) {
-            final child? => _GlassMorphContent(
-              key: ValueKey(_identityOf(child)),
-              child: child,
+                child: content,
+              ),
             ),
-            null => const SizedBox.shrink(key: ValueKey(GlassMorph)),
-          },
-        ),
-      ),
     );
   }
+
+  Widget _layer(Key? key, Widget child, {required bool gone}) => SizedBox(
+    key: key,
+    width: gone ? 0 : null,
+    height: gone ? 0 : null,
+    child: OverflowBox(
+      alignment: alignment,
+      maxWidth: gone ? double.infinity : null,
+      maxHeight: gone ? double.infinity : null,
+      fit: OverflowBoxFit.deferToChild,
+      child: child,
+    ),
+  );
 }
 
 /// 標出 [GlassMorph] 的內容：底下最近的一塊 [GlassSurface] 不畫自己的玻璃。

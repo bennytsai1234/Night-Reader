@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/widgets/lists/list_swap.dart';
@@ -9,6 +10,9 @@ void main() {
   late ValueNotifier<String> view;
 
   var swaps = 0;
+
+  /// 建了幾列。
+  var built = 0;
 
   /// 每一種看法有幾列。
   int countOf(String name) => name == '少' ? 20 : 300;
@@ -37,7 +41,12 @@ void main() {
                 itemBuilder: (context, i) => ListSwapSlot(
                   placeholderBuilder: (_) => const SizedBox.expand(),
                   child: onTap == null
-                      ? Text('$name$i')
+                      ? Builder(
+                          builder: (_) {
+                            built++;
+                            return Text('$name$i');
+                          },
+                        )
                       : GestureDetector(
                           key: ValueKey('$name$i'),
                           behavior: HitTestBehavior.opaque,
@@ -200,8 +209,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 8));
       expect(position(tester).pixels - before, 20, reason: '第 $i 幀');
     }
-    expect(find.textContaining('乙'), findsWidgets);
-    expect(find.textContaining('甲'), findsNothing);
+    expect(shownView(tester), '乙');
     await finger.up(timeStamp: const Duration(milliseconds: 240));
     view.value = '丙';
     var speed = double.infinity;
@@ -240,6 +248,232 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    testWidgets('清單還在滑時換看法：一格只建幾列，速度接得上，停在原本會停的地方（'
+        '${platform.name}）', (tester) async {
+      debugDefaultTargetPlatformOverride = platform;
+
+      /// 甩出去，第三格換成 [next]；傳回停在哪裡。
+      Future<double> fling(String? next) async {
+        await pumpList(tester);
+        position(tester).jumpTo(5000);
+        await tester.pumpAndSettle();
+        await tester.fling(find.byType(ListSwap), const Offset(0, -200), 2000);
+        await tester.pump(const Duration(milliseconds: 8));
+        await tester.pump(const Duration(milliseconds: 8));
+        if (next != null) view.value = next;
+        var speed = double.infinity;
+        var frames = 0;
+        for (var i = 0; tester.binding.hasScheduledFrame; i++) {
+          final before = position(tester).pixels;
+          built = 0;
+          await tester.pump(const Duration(milliseconds: 8));
+          final moved = position(tester).pixels - before;
+          if (next != null) {
+            expect(built, lessThanOrEqualTo(4), reason: '第 $i 格');
+          }
+          if (frames == 0 && swaps > 0) frames = i;
+          if (moved == 0) continue;
+          expect(moved, greaterThan(0), reason: '第 $i 格');
+          expect(moved, lessThanOrEqualTo(speed + 0.5), reason: '第 $i 格');
+          expect(moved, greaterThan(speed.isFinite ? speed * 0.8 - 0.5 : 0));
+          speed = moved;
+        }
+        if (next != null) expect(frames, inInclusiveRange(1, 21));
+        final rest = position(tester).pixels;
+        await tester.pumpWidget(const SizedBox());
+        return rest;
+      }
+
+      final plain = await fling(null);
+      expect(await fling('乙'), moreOrLessEquals(plain, epsilon: 5));
+      debugDefaultTargetPlatformOverride = null;
+    });
+  }
+
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    testWidgets('手指正在拖時換看法：一格只建幾列，換上後同一根手指接著拖，放開照樣甩得出去（'
+        '${platform.name}）', (tester) async {
+      debugDefaultTargetPlatformOverride = platform;
+
+      /// 每格拖 10 點，途中依序換成 [names]，拖完放開；傳回停在哪裡。
+      Future<double> drag(List<String> names) async {
+        await pumpList(tester);
+        position(tester).jumpTo(5000);
+        await tester.pumpAndSettle();
+        final finger = await tester.startGesture(const Offset(400, 500));
+        var time = Duration.zero;
+        for (var i = 0; i < 80; i++) {
+          final before = position(tester).pixels;
+          if (i >= 5 && i % 35 == 5 && names.length > i ~/ 35) {
+            view.value = names[i ~/ 35];
+          }
+          built = 0;
+          time += const Duration(milliseconds: 8);
+          await finger.moveBy(const Offset(0, -10), timeStamp: time);
+          await tester.pump(const Duration(milliseconds: 8));
+          if (i > 5) {
+            expect(
+              position(tester).pixels - before,
+              moreOrLessEquals(10, epsilon: 0.01),
+              reason: '第 $i 格',
+            );
+          }
+          if (names.isNotEmpty) {
+            expect(built, lessThanOrEqualTo(4), reason: '第 $i 格');
+          }
+        }
+        expect(swaps, names.length);
+        if (names.isNotEmpty) expect(shownView(tester), names.last);
+        final released = position(tester).pixels;
+        await finger.up(timeStamp: time);
+        await tester.pumpAndSettle();
+        final rest = position(tester).pixels;
+        expect(rest, greaterThan(released + 100));
+        if (names.isNotEmpty) {
+          expect(
+            find.textContaining('甲', skipOffstage: false),
+            findsNothing,
+            reason: '手指離開後舊的那份就拿掉',
+          );
+          expect(find.byType(ListView, skipOffstage: false), findsOneWidget);
+        }
+        // 之後照常拖得動。
+        await tester.drag(find.byType(ListSwap), const Offset(0, 100));
+        await tester.pumpAndSettle();
+        expect(position(tester).pixels, lessThan(rest));
+        await tester.pumpWidget(const SizedBox());
+        return rest;
+      }
+
+      final plain = await drag([]);
+      expect(await drag(['乙']), moreOrLessEquals(plain, epsilon: 1));
+      expect(await drag(['乙', '丙']), moreOrLessEquals(plain, epsilon: 1));
+      debugDefaultTargetPlatformOverride = null;
+    });
+  }
+
+  /// 第二根手指做什麼，[i] 是它碰到畫面後第幾格；傳回兩根手指各走多少。
+  final seconds = <String, (double, double) Function(int i)>{
+    '碰一下就放開': (_) => (-10, 0),
+    '一起拖': (_) => (-10, -6),
+    '原本的手指先放開，停一會再接著拖': (i) => (i < 4 ? -10 : 0, i < 10 ? 0 : -8),
+  };
+  for (final MapEntry(key: what, value: moves) in seconds.entries) {
+    testWidgets('拖到一半換了清單，第二根手指$what：每一格和沒換清單一樣', (tester) async {
+      /// 第 6 格換看法、第 [touch] 格第二根手指碰到畫面。
+      Future<List<double>> drag(int touch, {required bool swap}) async {
+        await pumpList(tester);
+        position(tester).jumpTo(5000);
+        await tester.pumpAndSettle();
+        final path = <double>[];
+        var time = Duration.zero;
+        final first = await tester.startGesture(const Offset(400, 500));
+        TestGesture? second;
+        var lifted = false;
+        for (var i = 0; i < 60; i++) {
+          if (i == 6 && swap) view.value = '乙';
+          time += const Duration(milliseconds: 8);
+          if (i == touch) {
+            second = await tester.createGesture();
+            await second.down(const Offset(200, 300), timeStamp: time);
+          }
+          final since = i - touch;
+          final (one, two) = since < 0 ? (-10.0, 0.0) : moves(since);
+          if (one != 0) {
+            await first.moveBy(Offset(0, one), timeStamp: time);
+          } else if (!lifted) {
+            lifted = true;
+            await first.up(timeStamp: time);
+          }
+          if (since > 0 && two != 0) {
+            await second!.moveBy(Offset(0, two), timeStamp: time);
+          }
+          if (since == 3 && what.startsWith('碰')) {
+            await second!.up(timeStamp: time);
+            second = null;
+          }
+          await tester.pump(const Duration(milliseconds: 8));
+          path.add(position(tester).pixels);
+        }
+        if (swap) {
+          expect(swaps, 1);
+          expect(shownView(tester), '乙');
+        }
+        await second?.up(timeStamp: time);
+        if (!lifted) await first.up(timeStamp: time);
+        await tester.pumpAndSettle();
+        path.add(position(tester).pixels);
+        // 都放開之後碰到的是新的這一份。
+        await tester.drag(find.byType(ListSwap), const Offset(0, 100));
+        await tester.pumpAndSettle();
+        expect(position(tester).pixels, lessThan(path.last));
+        await tester.pumpWidget(const SizedBox());
+        return path;
+      }
+
+      // 換看法之前、備著的時候、換上前後、換好之後。
+      for (final touch in [4, 8, 12, 16, 20, 30]) {
+        final plain = await drag(touch, swap: false);
+        final swapped = await drag(touch, swap: true);
+        for (final (i, at) in plain.indexed) {
+          expect(
+            swapped[i],
+            moreOrLessEquals(at, epsilon: i == 60 ? 1 : .01),
+            reason: '第 $touch 格碰到，第 $i 格',
+          );
+        }
+      }
+    }, variant: TargetPlatformVariant.mobile());
+  }
+
+  testWidgets('手指正在拖時換成短很多的：停在新的底，往回拖馬上跟著動', (tester) async {
+    await pumpList(tester);
+    position(tester).jumpTo(5000);
+    await tester.pumpAndSettle();
+    final finger = await tester.startGesture(const Offset(400, 300));
+    for (var i = 0; i < 5; i++) {
+      await finger.moveBy(const Offset(0, -10));
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    view.value = '少';
+    for (var i = 0; i < 30; i++) {
+      await finger.moveBy(const Offset(0, -3));
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    expect(shownView(tester), '少');
+    final end = position(tester).maxScrollExtent;
+    expect(position(tester).pixels, end);
+    await finger.moveBy(const Offset(0, 30));
+    await tester.pump(const Duration(milliseconds: 8));
+    expect(position(tester).pixels, end - 30);
+    await finger.up();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('甲', skipOffstage: false), findsNothing);
+  });
+
+  testWidgets('持續拖著、每一格都有新的列進來：時間到了照樣換上', (tester) async {
+    const step = Duration(milliseconds: 8);
+    await pumpList(tester);
+    final finger = await tester.startGesture(const Offset(400, 500));
+    for (var i = 0; i < 5; i++) {
+      await finger.moveBy(const Offset(0, -10));
+      await tester.pump(step);
+    }
+    view.value = '乙';
+    var waited = Duration.zero;
+    // 一格捲過兩列，比一格建的多。
+    while (swaps == 0 && waited < ListSwap.longestWait * 3) {
+      await finger.moveBy(const Offset(0, -100));
+      await tester.pump(step);
+      waited += step;
+    }
+    expect(waited, lessThanOrEqualTo(ListSwap.longestWait + step * 4));
+    expect(shownView(tester), '乙');
+    await finger.up();
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('備著的時候按住某一列：放開時作用的還是那一列', (tester) async {
     final tapped = <String>[];
     await pumpList(tester, onTap: tapped.add);
@@ -273,8 +507,8 @@ void main() {
       await finger.moveBy(const Offset(0, -20));
       await tester.pump(const Duration(milliseconds: 8));
       final moved = position(tester).pixels - before;
-      expect(moved, inInclusiveRange(0, 20), reason: '第 $i 幀');
-      if (i > 1) expect(moved, 20, reason: '第 $i 幀');
+      expect(moved, inInclusiveRange(0, 20.001), reason: '第 $i 幀');
+      if (i > 1) expect(moved, moreOrLessEquals(20), reason: '第 $i 幀');
     }
     await finger.up();
     await tester.pumpAndSettle();

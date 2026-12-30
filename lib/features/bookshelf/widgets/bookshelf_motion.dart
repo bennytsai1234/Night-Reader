@@ -57,7 +57,7 @@ class BookshelfLayoutMotion {
   /// 開始一輪動畫、換檢視或換排序的那一格，新露出來的書卡分幾格建
   /// （[LaterRow]，ADR 0037 策略一）。一張都不能在動畫途中才冒出來：換檢視、
   /// 換排序時趕在 [AppMotion.stillGap]（60Hz 是六格）內建完，淡化在那之後才
-  /// 開始；這裡的動畫則停在起點，建完才起步（[_start]）。
+  /// 開始；這裡的動畫則停在起點，建完才起步（[_start]）：露出三張以內不必等。
   final RowBatch newCards = RowBatch(first: 3, perFrame: 3, withinFrames: 5);
 
   final AnimationController _controller;
@@ -184,7 +184,9 @@ class BookshelfLayoutMotion {
       // 不讓新檢視的書卡從舊檢視的位置飛過來。
       _dropLeaving();
       _stop();
-      if (animate && previousGrid != null) unawaited(newCards.begin());
+      // 按下去那一格還要排整頁的外框，只建一張；其餘五格內建完，手機上看得到
+      // 十幾本時一格四張。
+      if (animate && previousGrid != null) unawaited(newCards.begin(first: 1));
       return urls;
     }
     // 淡出中的書又出現在資料裡（例如很快又加回書架）：不再淡出，從當下的

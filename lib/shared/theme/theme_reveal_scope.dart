@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 
 import 'app_tokens.dart';
 import 'theme_cover.dart';
@@ -97,6 +98,34 @@ class _ThemeRevealScopeState extends State<ThemeRevealScope>
     return true;
   }
 
+  final Set<RecolorWork> _works = {};
+
+  ThemeCoverStage _stage = ThemeCoverStage.idle;
+
+  /// 換色的第一格與最近一格的時間；還沒畫第一格是 null。
+  Duration? _firstFrame;
+  Duration? _lastFrame;
+
+  /// 都換完之後已經多留了幾格。
+  int _lingered = 0;
+
+  @override
+  ThemeCoverStage get stage => _stage;
+
+  @override
+  void attach(RecolorWork work) => _works.add(work);
+
+  @override
+  void detach(RecolorWork work) => _works.remove(work);
+
+  void _enter(ThemeCoverStage stage) {
+    if (_stage == stage) return;
+    _stage = stage;
+    for (final work in _works.toList(growable: false)) {
+      work.onThemeCover(stage);
+    }
+  }
+
   /// 最近一次按下的位置（螢幕座標）；呼叫端沒給圓心時用它。
   Offset? _lastPointerDown;
 
@@ -168,23 +197,42 @@ class _ThemeRevealScopeState extends State<ThemeRevealScope>
       _released = 0;
       _waiting.clear();
     });
+    _firstFrame = _lastFrame = null;
+    _lingered = 0;
+    _enter(ThemeCoverStage.changing);
     // 換色會讓整個 App 重建，這一幀可能很久；圓從換完的那一幀畫完才開始
     // 計時，不然一開始就跳一段（ADR 0018）。這幾幀蓋圖整張蓋著，看起來沒動。
     _controller.value = 0;
     WidgetsBinding.instance.addPostFrameCallback((_) => _release(snapshot!));
   }
 
-  /// 上一批換完畫好了：還有在等的就放行下一批，都換完了圓才開始暈開。
+  /// 上一批換完畫好了：還有在等的就放行下一批，都換完了再替看得到的重工作
+  /// 多留幾格，圓才開始暈開。整段以 [AppMotion.themeCoverAtMost] 封頂：快到了
+  /// 就把剩下的一次放行、不再多留，圓開始時看到的仍然都是新顏色。
   void _release(ui.Image snapshot) {
     if (!mounted || !identical(_snapshot, snapshot)) return;
-    if (_waiting.isEmpty) {
+    final now = SchedulerBinding.instance.currentSystemFrameTimeStamp;
+    final elapsed = now - (_firstFrame ??= now);
+    // 下一格要多久，照剛過的這一格估；第一格還沒得估。
+    final gap = now - (_lastFrame ?? now);
+    _lastFrame = now;
+    if (_waiting.isNotEmpty) {
+      final last = elapsed + gap * 2 >= AppMotion.themeCoverAtMost;
+      final next = _waiting.reduce(last ? math.max : math.min);
+      _waiting.clear();
+      setState(() => _released = next);
+    } else if (_lingered < AppMotion.themeCoverLinger &&
+        elapsed + gap < AppMotion.themeCoverAtMost &&
+        _works.any((work) => work.visiblePending)) {
+      _lingered += 1;
+      _enter(ThemeCoverStage.lingering);
+      SchedulerBinding.instance.scheduleFrame();
+    } else {
       _released = null;
+      _enter(ThemeCoverStage.revealing);
       unawaited(_controller.forward(from: 0));
       return;
     }
-    final next = _waiting.reduce(math.min);
-    _waiting.clear();
-    setState(() => _released = next);
     WidgetsBinding.instance.addPostFrameCallback((_) => _release(snapshot));
   }
 
@@ -192,6 +240,7 @@ class _ThemeRevealScopeState extends State<ThemeRevealScope>
     final snapshot = _snapshot;
     if (snapshot == null) return;
     setState(() => _snapshot = null);
+    _enter(ThemeCoverStage.idle);
     // 等這一幀不再畫這張圖後再釋放。
     WidgetsBinding.instance.addPostFrameCallback((_) => snapshot.dispose());
     // 暈開中記下的那一次：這段的最後一幀畫完之後才拍下一張、換色，和播完

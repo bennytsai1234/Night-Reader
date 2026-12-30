@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 // ignore: implementation_imports
 import 'package:file_picker/src/platform/file_picker_platform_interface.dart';
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -194,8 +195,23 @@ void main() {
       )..isInBookshelf = true,
   ];
 
-  for (final toGrid in [false, true]) {
-    testWidgets('換成${toGrid ? '網格' : '列表'}：新的書卡分幾幀建，開始淡化前就都在', (tester) async {
+  for (final (toGrid, size) in [
+    for (final toGrid in [false, true])
+      for (final size in const [
+        Size(800, 600),
+        // 手機：一頁看得到的書多，一格要建到四張才趕得上。
+        Size(360, 800),
+        Size(392, 872),
+        Size(412, 915),
+      ])
+        (toGrid, size),
+  ]) {
+    testWidgets('換成${toGrid ? '網格' : '列表'}（${size.width.toInt()}'
+        '×${size.height.toInt()}）：新的書卡分幾幀建，開始淡化前就都在', (tester) async {
+      tester.view
+        ..physicalSize = size
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
       reshelve(manyBooks());
       provider.setGridView(!toGrid);
       await pumpShelf(tester);
@@ -222,8 +238,120 @@ void main() {
       expect(before, whole, reason: '開始淡化時都在了');
       for (final (i, count) in counts.indexed) {
         final added = count - (i == 0 ? 0 : counts[i - 1]);
-        expect(added, lessThanOrEqualTo(3), reason: '第 $i 幀');
+        final most = i == 0
+            ? 1
+            : size.width < 600
+            ? 4
+            : 3;
+        expect(added, lessThanOrEqualTo(most), reason: '第 $i 幀：$counts');
       }
+    });
+  }
+
+  for (final grid in [true, false]) {
+    /// 做 [action]，新的排法一出現後，[moving] 隔幾幀才開始移到新位置。
+    Future<int> framesUntilMoving(
+      WidgetTester tester,
+      String moving,
+      FutureOr<void> Function() action,
+    ) async {
+      const frame = Duration(microseconds: 16667);
+      Set<Key?> slots() => {
+        for (final row in find.byType(LaterRow).evaluate()) row.widget.key,
+      };
+      Offset place() => tester.getTopLeft(
+        find
+            .widgetWithText(
+              grid ? BookshelfGridTile : BookshelfListCard,
+              moving,
+            )
+            .first,
+      );
+      final before = slots();
+      final from = place();
+      await action();
+      await tester.pump();
+      for (var i = 0; setEquals(slots(), before); i++) {
+        expect(i, lessThan(60), reason: '新的排法一直沒出現');
+        await tester.pump(frame);
+      }
+      var frames = 0;
+      while (place() == from) {
+        expect(frames, lessThan(60), reason: '一直沒起步');
+        await tester.pump(frame);
+        frames++;
+      }
+      await tester.pumpAndSettle();
+      return frames;
+    }
+
+    /// 露出一張新書卡時當格就起步；[run] 露出兩、三張時也要一樣快。
+    Future<void> expectSameStart(
+      WidgetTester tester,
+      Future<int> Function(int fresh) run,
+    ) async {
+      final one = await run(1);
+      for (final fresh in [2, 3]) {
+        // 上一輪的頁面還記著上一個書架。
+        await tester.pumpWidget(const SizedBox.shrink());
+        expect(await run(fresh), one, reason: '露出 $fresh 張');
+      }
+    }
+
+    Book shelfBook(int i, {int group = 0}) => Book(
+      bookUrl: 'm$i',
+      origin: 'o',
+      name: '書$i',
+      durChapterTime: 1000 - i,
+      group: group,
+    )..isInBookshelf = true;
+
+    final view = grid ? '網格' : '列表';
+
+    testWidgets('$view換分組露出兩、三張新書卡，和露出一張一樣快起步', (tester) async {
+      await expectSameStart(tester, (fresh) async {
+        reshelve([
+          for (var i = 0; i < 200; i++)
+            shelfBook(
+              i,
+              group: const {1, 3}.contains(i) || i >= 200 - fresh ? 1 : 0,
+            ),
+        ]);
+        provider.setGridView(grid);
+        await pumpShelf(tester);
+        provider.groups = [BookGroup(groupId: 1, groupName: '睡前讀')];
+        return framesUntilMoving(
+          tester,
+          '書3',
+          () => provider.setGroupFilter(1),
+        );
+      });
+    });
+
+    testWidgets('$view加進兩、三本書，和加一本一樣快起步', (tester) async {
+      await expectSameStart(tester, (fresh) async {
+        reshelve([for (var i = 10; i < 13; i++) shelfBook(i)]);
+        provider.setGridView(grid);
+        await pumpShelf(tester);
+        return framesUntilMoving(tester, '書11', () {
+          bookDao.shelf.insertAll(0, [
+            for (var i = 0; i < fresh; i++) shelfBook(i),
+          ]);
+          return provider.loadBooks();
+        });
+      });
+    });
+
+    testWidgets('$view移出兩、三本後補位，和移出一本一樣快起步', (tester) async {
+      await expectSameStart(tester, (fresh) async {
+        reshelve([for (var i = 0; i < 200; i++) shelfBook(i)]);
+        provider.setGridView(grid);
+        await pumpShelf(tester);
+        return framesUntilMoving(tester, '書4', () {
+          bookDao.shelf.removeRange(0, fresh);
+          return provider.loadBooks();
+        });
+      });
     });
   }
 

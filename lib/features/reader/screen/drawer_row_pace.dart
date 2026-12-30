@@ -29,6 +29,7 @@ class DrawerRowPace {
   final int _markLists;
   final Set<_PacedDrawerRowState> _waiting = {};
   final Completer<void> _ready = Completer();
+  final ValueNotifier<bool> _header = ValueNotifier(false);
   final ValueNotifier<int> _marks = ValueNotifier(0);
   final ValueNotifier<bool> _warming = ValueNotifier(false);
   bool _resting = false;
@@ -37,6 +38,9 @@ class DrawerRowPace {
 
   /// 目錄看得到的列都建好了，或這次打開作廢。
   Future<void> get ready => _ready.future;
+
+  /// 可以建頁首了：和最先的幾列同一格，不和整個面板的外框擠在按下的那一格。
+  ValueListenable<bool> get header => _header;
 
   /// 可以掛上幾份書籤、標註清單，照分頁的順序。
   ValueListenable<int> get marks => _marks;
@@ -58,6 +62,7 @@ class DrawerRowPace {
   void showNow() {
     if (_ready.isCompleted) return;
     _ready.complete();
+    _header.value = true;
     _buildAll(_visibleWaiting());
   }
 
@@ -65,6 +70,7 @@ class DrawerRowPace {
   void finish() {
     if (_done) return;
     _done = true;
+    _header.value = true;
     _marks.value = _markLists;
     _warming.value = false;
     if (!_ready.isCompleted) _ready.complete();
@@ -103,6 +109,7 @@ class DrawerRowPace {
     _done = true;
     _waiting.clear();
     if (!_ready.isCompleted) _ready.complete();
+    _header.dispose();
     _marks.dispose();
     _warming.dispose();
   }
@@ -118,6 +125,7 @@ class DrawerRowPace {
   void _next(Duration _) {
     _scheduled = false;
     if (_done) return;
+    _header.value = true;
     var next = _visibleWaiting();
     // 滑出之後還看得到沒建的，是剛捲到的。
     var count = _ready.isCompleted ? next.length : visiblePerFrame;

@@ -278,7 +278,55 @@ class _GroupedEntranceState extends State<_GroupedEntrance> {
   /// 後的高度。撐滿畫面的頁面只算
   /// 到畫面底（[bottom]，從清單頂端算起）：再下面的骨架畫不到，那些項目也
   /// 不排隊等，和第一個畫面一起建，高度記 0。
-  List<GroupedItemShape> _shapes(double width, double top, double bottom) {
+  ///
+  /// 看不到骨架時分幾幀量（[_paragraphsPerFrame]），沒量完是 null，骨架照舊：
+  /// 推入的第一幀新頁還沒畫出來，第二幀停在起點、每一種換頁都看不到它，第三幀
+  /// 開始動時已經量完；進場後資料才到的，量完的下一幀才開始建內容。
+  List<GroupedItemShape>? _shapes(double width, double top, double bottom) {
+    final split = switch (_stage!) {
+      _EntranceStage.entering =>
+        _measuredFrames > 0 ||
+            _cached == null &&
+                (_blank || (pageRouteOf(context)?.offstage ?? false)),
+      _EntranceStage.entered => widget.ready && !_building,
+      _ => false,
+    };
+    if (!split || widget.fit == StackFit.loose) {
+      return _measure(width, top, bottom);
+    }
+    final (:value, :complete, :measured) = GroupedItemShape.measureSome(
+      _paragraphsPerFrame.elementAtOrNull(_measuredFrames),
+      () => _measure(width, top, bottom),
+    );
+    _measuredFrames = complete ? 0 : _measuredFrames + 1;
+    if (!complete) _cached = null;
+    if (complete &&
+        (_stage == _EntranceStage.entering || measured <= _fewParagraphs)) {
+      return value;
+    }
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() {});
+    });
+    return null;
+  }
+
+  /// 第一、二幀最多量幾段字，第三幀量完：第一幀還要建頁面本身。字最多的一頁
+  /// （閱讀偏好）約 60 段。
+  static const List<int> _paragraphsPerFrame = [16, 24];
+
+  /// 已經量了幾幀、還沒量完。
+  int _measuredFrames = 0;
+
+  /// 掛上時資料還沒到，骨架一直留白。
+  bool get _blank => _entranceShapes?.isEmpty ?? false;
+
+  /// 量這麼少段字，同一幀還能接著建內容。
+  static const int _fewParagraphs = 4;
+
+  /// 開始在骨架底下建內容了。
+  bool _building = false;
+
+  List<GroupedItemShape> _measure(double width, double top, double bottom) {
     final items = widget.items;
     final scale = MediaQuery.textScalerOf(context).scale(100);
     final cached = _cached;
@@ -305,7 +353,7 @@ class _GroupedEntranceState extends State<_GroupedEntrance> {
     final shapes = <GroupedItemShape>[];
     var y = top;
     for (final item in items) {
-      if (fill && y >= bottom) {
+      if (fill && (y >= bottom || GroupedItemShape.isFull)) {
         shapes.add(const GroupedItemShape(0));
         continue;
       }
@@ -349,11 +397,17 @@ class _GroupedEntranceState extends State<_GroupedEntrance> {
     final entrance = LayoutBuilder(
       builder: (context, constraints) {
         final padding = widget.padding;
-        final shapes = _shapes(
+        final measured = _shapes(
           constraints.maxWidth - padding.horizontal,
           padding.top,
           constraints.maxHeight,
         );
+        final shapes = measured ?? const <GroupedItemShape>[];
+        final loading =
+            stage == _EntranceStage.entering ||
+            !widget.ready ||
+            measured == null;
+        if (!loading) _building = true;
         // 只有實際視窗裡的列排隊；面板不能借用整個螢幕的高度。
         final visible = <double>[];
         // 每一項的第一列是整份清單的第幾列，先建好的列數照它設上限。
@@ -386,7 +440,9 @@ class _GroupedEntranceState extends State<_GroupedEntrance> {
         Widget skeleton = Padding(
           padding: EdgeInsets.only(left: padding.left, right: padding.right),
           child: GroupedListSkeleton(
-            shapes: _entranceShapes ??= shapes,
+            shapes: measured == null
+                ? _entranceShapes ?? const []
+                : _entranceShapes ??= shapes,
             top: padding.top,
             cardFill: chrome.groupedSurface,
           ),
@@ -402,7 +458,7 @@ class _GroupedEntranceState extends State<_GroupedEntrance> {
               onNotification: _prebuild.onNotification,
               child: SkeletonSwitcher(
                 fit: widget.fit,
-                loading: stage == _EntranceStage.entering || !widget.ready,
+                loading: loading,
                 waitForCovers: CoverWait.brief,
                 backdrop: background,
                 // 不重建：換成內容的這一格已經畫好，骨架的樣子下次才用得到。

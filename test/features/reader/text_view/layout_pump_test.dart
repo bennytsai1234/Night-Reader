@@ -11,7 +11,8 @@ import 'dart:math';
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:flutter/widgets.dart' show AppLifecycleState;
+import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/reader/text_view/pump/budget_governor.dart';
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
@@ -19,6 +20,7 @@ import 'package:night_reader/features/reader/text_view/measure/measurement_store
 import 'package:night_reader/features/reader/text_view/paragraph/paragraph_cache.dart';
 import 'package:night_reader/features/reader/text_view/pump/layout_pump.dart';
 import 'package:night_reader/features/reader/text_view/overlay/selection_service.dart';
+import 'package:night_reader/features/reader/text_view/view/cached_block_widget.dart';
 
 import '../../../support/text_layout.dart';
 
@@ -206,7 +208,13 @@ void main() {
         const second = BlockKey(chapterIndex: 0, blockIndex: 1);
         final a = cache.retain(first, epoch);
         final b = cache.retain(second, epoch);
-        cache.putGroup([first, second], [0, 20], epoch, _paragraph('group'));
+        cache.putGroup(
+          [first, second],
+          [0, 20],
+          epoch,
+          _paragraph('group'),
+          bakedColor: const ui.Color(0xFF000000),
+        );
         expect(cache.length, 1);
         expect(a.entry!.paragraph, same(b.entry!.paragraph));
         expect(b.entry!.localTop, 20);
@@ -247,13 +255,10 @@ void main() {
       const sepia = ui.Color(0xFF5B4636);
 
       cache.put(key, epoch, _paragraph('a'), bakedColor: black);
-      expect(cache.containsFresh(key, epoch, black), isTrue);
-      expect(cache.containsFresh(key, epoch, sepia), isFalse);
       expect(cache.acquireEntry(key, epoch)?.bakedColor, black);
 
       // 換色重建後條目被替換、烘色更新。
       cache.put(key, epoch, _paragraph('a'), bakedColor: sepia);
-      expect(cache.containsFresh(key, epoch, sepia), isTrue);
       expect(cache.acquireEntry(key, epoch)?.bakedColor, sepia);
       cache.dispose();
     });
@@ -299,9 +304,13 @@ void main() {
         epoch: ns.epoch,
         paint: null,
         height: height,
-        textColor: task.textColor,
       );
       image(50);
+      expect(
+        cache.acquireEntry(key, ns.epoch)!.matches(const ui.Color(0xFF123456)),
+        isTrue,
+        reason: '插圖沒有字，換字色不用重做',
+      );
       final replaced = ready.last.metrics;
       expect(replaced.height, 50);
       expect(replaced.lineCount, 0);
@@ -312,6 +321,106 @@ void main() {
       image(60);
       expect(store.get(ns, key)!.height, 60);
       expect(ready.last.metrics, same(store.get(ns, key)));
+    });
+
+    testWidgets('舊字色的段落先染成新字色，emoji 照自己的顏色畫', (tester) async {
+      const green = ui.Color(0xFF00FF00);
+      const red = ui.Color(0xFFFF0000);
+      const key = BlockKey(chapterIndex: 0, blockIndex: 0);
+      final cache = ParagraphCache();
+      final store = MeasurementStore();
+      final ns = MeasurementNamespace(
+        epoch: LayoutEpoch.initial,
+        fingerprint: _fingerprint(),
+      );
+      final pump = LayoutPump(
+        paragraphCache: cache,
+        measurementStore: store,
+        namespace: ns,
+      );
+      addTearDown(() {
+        pump.dispose();
+        cache.dispose();
+      });
+      const text = '一二😀三';
+      pump.submit(
+        LayoutTask(
+          block: const ChapterBlock(
+            key: key,
+            text: text,
+            charRange: ChapterTextRange(0, text.length),
+            sourceParagraphIndex: 0,
+            // 換行也占一個位置，emoji 的位置要跟著移。
+            visualLineBreakOffsets: [1],
+          ),
+          epoch: ns.epoch,
+          fingerprint: ns.fingerprint,
+          textStyle: const BlockTextStyle(
+            fontSize: 20,
+            lineHeight: 1.5,
+            letterSpacing: 0,
+          ),
+          contentWidth: 200,
+          indentChars: 2,
+          textColor: green,
+          readerOwnedLinePlan: true,
+        ),
+      );
+      await pump.pumpPending();
+      final paragraph = cache.acquireEntry(key, ns.epoch)!.paragraph;
+      final boundary = GlobalKey();
+      await tester.pumpWidget(
+        Align(
+          alignment: Alignment.topLeft,
+          child: RepaintBoundary(
+            key: boundary,
+            child: SizedBox(
+              width: 200,
+              height: paragraph.height,
+              child: CachedBlockWidget(
+                blockKey: key,
+                epoch: ns.epoch,
+                namespace: ns,
+                measurementStore: store,
+                paragraphCache: cache,
+                textColor: red,
+              ),
+            ),
+          ),
+        ),
+      );
+      final render =
+          boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+      final image = await tester.runAsync(() => render.toImage());
+      final bytes = (await tester.runAsync(() => image!.toByteData()))!;
+
+      /// 這個字畫了哪些顏色（不含邊緣半透明的點）。
+      Set<ui.Color> at(int start, int end) {
+        final box = paragraph.getBoxesForRange(start, end).single.toRect();
+        final colors = <ui.Color>{};
+        for (var y = box.top.ceil(); y < box.bottom.floor(); y++) {
+          for (var x = box.left.ceil(); x < box.right.floor(); x++) {
+            final i = (y * image!.width + x) * 4;
+            if (bytes.getUint8(i + 3) != 255) continue;
+            colors.add(
+              ui.Color.fromARGB(
+                255,
+                bytes.getUint8(i),
+                bytes.getUint8(i + 1),
+                bytes.getUint8(i + 2),
+              ),
+            );
+          }
+        }
+        return colors;
+      }
+
+      // 縮排 2 格、「一」、換行、「二」、emoji（兩個位置）、「三」。
+      expect(at(2, 3), {red});
+      expect(at(4, 5), {red});
+      expect(at(5, 7), {green}, reason: '測試字型的 emoji 用排版時的顏色畫');
+      expect(at(7, 8), {red});
+      image!.dispose();
     });
 
     testWidgets(
@@ -356,11 +465,11 @@ void main() {
           ..submit(task(green));
         expect(pump.queueDepth, 1);
         expect(await pump.pumpPending(), 1);
-        expect(cache.containsFresh(key, namespace.epoch, green), true);
+        expect(cache.acquireEntry(key, namespace.epoch)?.bakedColor, green);
         pump.submit(task(black));
         await tester.pump(const Duration(milliseconds: 16));
         expect(pump.queueDepth, 0);
-        expect(cache.containsFresh(key, namespace.epoch, black), true);
+        expect(cache.acquireEntry(key, namespace.epoch)?.bakedColor, black);
         pump.submit(task(green));
         pump.invalidateChapter(0);
         expect(pump.queueDepth, 0);
@@ -430,12 +539,8 @@ void main() {
       expect(store.get(namespace, key), isNotNull);
       expect(cache.contains(key, LayoutEpoch.initial), isTrue);
       expect(
-        cache.containsFresh(
-          key,
-          LayoutEpoch.initial,
-          const ui.Color(0xFFEEEEEE),
-        ),
-        isTrue,
+        cache.acquireEntry(key, LayoutEpoch.initial)?.bakedColor,
+        const ui.Color(0xFFEEEEEE),
         reason: 'pump 必須把 LayoutTask.textColor 烘進快取條目',
       );
       final metrics = store.get(namespace, key)!;

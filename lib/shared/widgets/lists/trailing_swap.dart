@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../theme/app_tokens.dart';
+import '../fade_layers.dart';
 import '../hit_slop.dart';
 import 'grouped_row.dart';
 
@@ -29,7 +30,7 @@ class TrailingSwap extends StatelessWidget {
             duration: AppMotion.fade,
             switchInCurve: AppMotion.fadeCurve,
             switchOutCurve: AppMotion.fadeCurve,
-            layoutBuilder: _layout,
+            layoutBuilder: layers,
             child: child,
           ),
         ),
@@ -57,18 +58,18 @@ class TrailingSwap extends StatelessWidget {
     child: child,
   );
 
-  /// 大小只取新的那個，寬度由外層 [AnimatedSize] 從舊寬度接續；淡出中的
+  /// 大小只取新的那個（寬度變了由外層 [AnimatedSize] 從舊寬度接續）；淡出中的
   /// 靠右對齊疊在上面，不撐大版面。
-  static Widget _layout(Widget? current, List<Widget> previous) {
-    return Stack(
-      alignment: Alignment.centerRight,
-      clipBehavior: Clip.none,
-      children: [
-        for (final child in previous) Positioned(right: 0, child: child),
-        ?current,
-      ],
-    );
-  }
+  static Widget layers(Widget? current, List<Widget> previous) => Stack(
+    alignment: Alignment.centerRight,
+    clipBehavior: Clip.none,
+    children: fadeLayers(
+      current,
+      previous,
+      place: (key, child, {required gone}) =>
+          Positioned(key: key, right: gone ? 0 : null, child: child),
+    ),
+  );
 }
 
 class _HorizontalClipper extends CustomClipper<Rect> {

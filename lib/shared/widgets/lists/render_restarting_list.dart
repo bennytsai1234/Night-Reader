@@ -4,10 +4,24 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
-/// 清單的列平均多高，新的一份還沒排過時照它推算從哪一列開始（`ListSwap`
-/// 前後兩份共用）；還沒排過是 0。
-class ListRowExtent {
-  double value = 0;
+/// 清單的列平均多高，新的一份還沒排過時照它推算從哪一列開始（`ListSwap` 換看法
+/// 時從舊的那份抄過去）；還沒排過是 0。
+class ListRowExtent extends ChangeNotifier {
+  ListRowExtent({this.value = 0, this.rough = false});
+
+  double value;
+
+  /// 還沒輪到的列可以照 [value] 佔位，不必照字排出真正的高度：列的位置本來就是
+  /// 推算的，或停在最上面、上面沒有別的列。從第一列往下排到畫面的位置要準，
+  /// 不能這樣佔——還沒換成真的高度就捲出去的列，差的會留在位置裡，往回捲頓一下。
+  bool rough;
+
+  /// 清單要捲了，照平均佔的改成真正的高度。
+  void measure() {
+    if (!rough) return;
+    rough = false;
+    notifyListeners();
+  }
 
   /// 外面共用的那一份；不在 [ListRowExtentScope] 底下是 null。
   static ListRowExtent? maybeOf(BuildContext context) => context
@@ -241,6 +255,7 @@ abstract class RenderRestartingList extends RenderSliverList {
   }
 
   void _guess() {
+    rowExtent?.rough = true;
     _guessed = _unsettled = true;
     _seenExtent = 0;
     _seenRows = 0;

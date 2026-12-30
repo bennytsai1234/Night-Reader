@@ -163,6 +163,45 @@ void main() {
     expect(find.textContaining('第 299 行').hitTestable(), findsOneWidget);
   });
 
+  for (final ms in [8, 16, 33, 50, 120]) {
+    testWidgets('一格 $ms 毫秒：補行途中畫面上每一格都沒有露空', (tester) async {
+      final provider = await open(tester);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      provider.write(300, note: '：往下找章節清單，換行的長度也要試到所以多寫幾個字');
+      final blank = <double>[];
+      for (var i = 0; i < 160; i++) {
+        await tester.pump(Duration(milliseconds: ms));
+        final list = find.byType(ListView);
+        if (list.evaluate().isEmpty) continue;
+        final view = tester.getRect(list).deflate(12);
+        final lines = [
+          for (final type in [RichText, EditableText])
+            for (final element
+                in find
+                    .descendant(of: list, matching: find.byType(type))
+                    .evaluate())
+              tester.getRect(find.byWidget(element.widget)),
+        ];
+        // 還沒滿一個畫面時，下面本來就還沒有日誌。
+        if (position(tester).maxScrollExtent == 0 || lines.isEmpty) continue;
+        lines.sort((a, b) => a.top.compareTo(b.top));
+        var end = view.top;
+        var hole = 0.0;
+        for (final line in lines) {
+          if (line.top - end > 6) hole += line.top - end;
+          if (line.bottom > end) end = line.bottom;
+        }
+        if (view.bottom - end > 6) hole += view.bottom - end;
+        blank.add(hole);
+      }
+      expect(blank.length, greaterThan(100));
+      expect(blank, everyElement(0));
+      provider.finish();
+      await tester.pumpAndSettle();
+    });
+  }
+
   /// 還在除錯時進度線一直在動，不能等停下。
   Future<void> run(WidgetTester tester) async {
     for (var i = 0; i < 120; i++) {
@@ -278,6 +317,78 @@ void main() {
       expect(position(tester).pixels, last);
     });
   }
+
+  testWidgets('補行補到一半按住：看得到的行先換成可以選取的，不等補完', (tester) async {
+    final provider = await open(tester);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    provider.write(300);
+    await frames(tester, 20);
+    final list = find.byType(ListView);
+    expect(find.byType(SelectableText), findsNothing);
+    final finger = await tester.startGesture(tester.getCenter(list));
+    final box = tester.getRect(list);
+    int shown(Finder rows) => rows
+        .evaluate()
+        .map((row) => tester.getRect(find.byWidget(row.widget)).center)
+        .where(box.contains)
+        .length;
+    final plain = find.descendant(
+      of: list,
+      matching: find.byWidgetPredicate(
+        (w) => w is Text && (w.textSpan?.toPlainText().contains('行') ?? false),
+      ),
+    );
+    final count = shown(plain);
+    expect(count, greaterThan(5));
+    await frames(tester, count);
+    expect(lines(tester), lessThan(300), reason: '還在補');
+    expect(shown(plain), 0);
+    expect(shown(find.byType(SelectableText)), greaterThanOrEqualTo(count - 1));
+    await finger.up();
+    provider.finish();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('補行補到一半長按一行：第一次就選到字，放開跳出選單', (tester) async {
+    final provider = await open(tester);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    provider.write(300);
+    await frames(tester, 20);
+    expect(find.byType(SelectableText), findsNothing);
+    final box = tester.getRect(find.byType(ListView));
+    final row = find
+        .byWidgetPredicate(
+          (w) =>
+              w is Text && (w.textSpan?.toPlainText().contains('行') ?? false),
+        )
+        .evaluate()
+        .map((row) => tester.getRect(find.byWidget(row.widget)))
+        .firstWhere((row) => box.contains(row.topLeft));
+    final finger = await tester.startGesture(
+      row.centerLeft + const Offset(12, 0),
+    );
+    await frames(tester, 40);
+    await tester.pump(const Duration(milliseconds: 500));
+    final chosen = tester
+        .stateList<EditableTextState>(find.byType(EditableText))
+        .where((text) => !text.textEditingValue.selection.isCollapsed);
+    expect(chosen, hasLength(1));
+    // 選的是手指底下那一行，畫面沒有被帶走。
+    final text = chosen.single.renderEditable;
+    expect(
+      (text.localToGlobal(Offset.zero) & text.size).contains(
+        row.centerLeft + const Offset(12, 0),
+      ),
+      isTrue,
+    );
+    await finger.up();
+    await frames(tester, 5);
+    expect(find.byType(AdaptiveTextSelectionToolbar), findsOneWidget);
+    provider.finish();
+    await tester.pumpAndSettle();
+  });
 
   testWidgets('正在捲到最新一行時按住就停在那裡；點一下放手後接著到底', (tester) async {
     final provider = await open(tester);

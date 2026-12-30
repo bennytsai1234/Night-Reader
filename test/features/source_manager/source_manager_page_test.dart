@@ -19,6 +19,7 @@ import 'package:night_reader/features/source_login/source_login_page.dart';
 import 'package:night_reader/features/source_manager/source_editor_page.dart';
 import 'package:night_reader/features/source_manager/source_manager_page.dart';
 import 'package:night_reader/features/source_manager/source_manager_provider.dart';
+import 'package:night_reader/features/source_manager/widgets/import_preview_sheet.dart';
 import 'package:night_reader/features/source_manager/widgets/select_action_bar.dart';
 import 'package:night_reader/features/source_manager/widgets/source_check_status_bar.dart';
 import 'package:night_reader/features/source_manager/widgets/source_item_tile.dart';
@@ -846,6 +847,21 @@ void main() {
     expect(tester.getRect(buttons.last).left - field.right, AppSpacing.md);
   });
 
+  testWidgets('系統關閉動畫時進出多選：直接換好，不出錯', (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await pumpPage(tester);
+    await tester.longPress(find.text('書源0'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('選取'));
+    await tester.pumpAndSettle();
+    expect(find.text('完成'), findsOneWidget);
+    await tester.tap(find.text('完成'));
+    await tester.pumpAndSettle();
+    expect(find.text('完成'), findsNothing);
+  });
+
   testWidgets('多選途中可以換關鍵字接著勾，先前勾的還在', (tester) async {
     await pumpPage(tester);
     final provider = Provider.of<SourceManagerProvider>(
@@ -1546,6 +1562,29 @@ void main() {
       });
       expect(find.text('書源0'), findsNothing);
       expect(find.text('別台改名'), findsOneWidget);
+    });
+
+    testWidgets('開著時從外面的連結匯入書源，清單馬上看得到', (tester) async {
+      await pumpPage(tester, sources: 0);
+      expect(find.text('外面來的'), findsNothing);
+
+      final context = tester.element(find.byType(SourceManagerPage));
+      final done = importSourcesWithPreview(
+        context,
+        '[{"bookSourceUrl":"https://outside.example",'
+        '"bookSourceName":"外面來的","bookSourceType":0,'
+        '"searchUrl":"/s?q={{key}}"}]',
+      );
+      await settleIo(tester);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('匯入 1 個'));
+      await settleIo(tester);
+      await tester.pumpAndSettle();
+      await settleIo(tester);
+      await tester.pumpAndSettle();
+      await done;
+
+      expect(find.text('外面來的'), findsOneWidget);
     });
 
     testWidgets('沒有實際改到這台的書源時不通知', (tester) async {

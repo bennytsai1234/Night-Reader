@@ -61,10 +61,10 @@ void main() {
       );
       await tester.pump();
     }
-    // 換上內容是淡入：第一格才開始走，再一格播完，下一格舊的轉圈才收掉。
-    await tester.pump(AppMotion.fade);
-    await tester.pump(AppMotion.fade);
-    await tester.pump();
+    // 內容先在底下備好才淡入，播完舊的轉圈才收掉。
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(AppMotion.fade);
+    }
     expect(find.byType(CircularProgressIndicator), findsNothing);
   }
 
@@ -219,54 +219,75 @@ void main() {
     expect(find.text('現成的日誌'), findsOneWidget);
   });
 
-  testWidgets('讀好的日誌淡入時分幾格排字，不擠在同一格；淡入的頭幾格就都在', (tester) async {
-    final text = [
-      for (var i = 0; i < 400; i++) '2026-12-01 21:00:$i 書源回應逾時，稍後再試 #$i\n',
-    ].join();
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: CrashLogPage(readLogs: () async => CrashHandler.logChunks(text)),
-      ),
-    );
-    final perFrame = <int>[];
-    var seen = <Element>{};
-    for (var i = 0; i < 12; i++) {
-      await tester.pump(const Duration(milliseconds: 8));
-      final view = find.byType(LogTextView);
-      if (view.evaluate().isEmpty) continue;
-      final texts = find
-          .descendant(of: view, matching: find.byType(RichText))
-          .evaluate()
-          .toSet();
-      perFrame.add(
-        texts
-            .difference(seen)
-            .map((e) => (e.widget as RichText).text.toPlainText().length)
-            .fold(0, (a, b) => a + b),
+  for (final ms in [8, 16, 33, 50, 120]) {
+    testWidgets('一格 $ms 毫秒：讀好的日誌分幾格排字，露出來時整個畫面都有字', (tester) async {
+      // 一個畫面要好幾段才蓋得滿。
+      tester.view
+        ..physicalSize = const Size(1000, 2400)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final text = [
+        for (var i = 0; i < 400; i++) '2026-12-01 21:00:$i 書源回應逾時，稍後再試 #$i\n',
+      ].join();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: CrashLogPage(
+            readLogs: () async => CrashHandler.logChunks(text),
+          ),
+        ),
       );
-      seen = texts;
-    }
-    // 一格一段（約 800 字）。
-    expect(
-      perFrame,
-      everyElement(lessThanOrEqualTo(CrashHandler.displayChunkChars)),
-    );
-    // 五格內補齊，那時還幾乎全透明。
-    expect(perFrame.skip(5), everyElement(0));
-    expect(seen.length, greaterThan(1));
-    // 整個畫面都有字。
-    expect(
-      find
-          .descendant(
-            of: find.byType(LogTextView),
-            matching: find.byType(RichText),
-          )
-          .evaluate()
-          .map((e) => (e.renderObject! as RenderBox))
-          .map((box) => box.localToGlobal(Offset(0, box.size.height)).dy)
-          .reduce((a, b) => a > b ? a : b),
-      greaterThanOrEqualTo(600),
-    );
-  });
+      final perFrame = <int>[];
+      final blank = <double>[];
+      var seen = <Element>{};
+      for (var spent = 0; spent < 600; spent += ms) {
+        await tester.pump(Duration(milliseconds: ms));
+        final view = find.byType(LogTextView);
+        if (view.evaluate().isEmpty) continue;
+        final texts = find
+            .descendant(of: view, matching: find.byType(RichText))
+            .evaluate()
+            .toSet();
+        perFrame.add(
+          texts
+              .difference(seen)
+              .map((e) => (e.widget as RichText).text.toPlainText().length)
+              .fold(0, (a, b) => a + b),
+        );
+        seen = texts;
+        final shown = tester
+            .widget<FadeTransition>(
+              find
+                  .ancestor(of: view, matching: find.byType(FadeTransition))
+                  .first,
+            )
+            .opacity
+            .value;
+        if (shown == 0) continue;
+        // 露出來的這一格，畫面裡有幾點高沒有字。
+        final filled = [
+          for (final element in texts)
+            if (element.renderObject! case final RenderBox box)
+              box.localToGlobal(Offset.zero) & box.size,
+        ].map((r) => r.intersect(const Rect.fromLTRB(0, 0, 1000, 2400)).height);
+        final top = seen
+            .map((e) => (e.renderObject! as RenderBox))
+            .map((box) => box.localToGlobal(Offset.zero).dy)
+            .reduce((a, b) => a < b ? a : b);
+        blank.add(
+          2400 - top - filled.where((h) => h > 0).fold(0, (a, b) => a + b),
+        );
+      }
+      expect(blank, isNotEmpty);
+      expect(blank, everyElement(closeTo(0, 0.5)), reason: '露出但沒有字的高度');
+      // 一格一段（約 800 字）；手機忙到超過上限時，剩下的一次補完。
+      if (ms == 8) {
+        expect(
+          perFrame,
+          everyElement(lessThanOrEqualTo(CrashHandler.displayChunkChars)),
+        );
+      }
+      expect(seen.length, greaterThan(3));
+    });
+  }
 }
