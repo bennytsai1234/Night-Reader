@@ -5,6 +5,7 @@ import 'package:night_reader/features/reader/features/highlight/reader_highlight
 
 import '../../support/tap_reach.dart';
 import '../../support/opener.dart';
+import '../../support/sheet_without_motion.dart';
 
 void main() {
   final highlight = Highlight(
@@ -15,8 +16,9 @@ void main() {
   );
 
   Future<({List<Highlight> saved, List<Highlight> deleted})> pumpSheet(
-    WidgetTester tester,
-  ) async {
+    WidgetTester tester, {
+    int? stillGap,
+  }) async {
     final saved = <Highlight>[];
     final deleted = <Highlight>[];
     await pumpOpener(
@@ -32,8 +34,19 @@ void main() {
       ),
     );
     await tester.tap(find.text('open'));
+    if (stillGap != null) {
+      await expectSkeletonWithoutMotion(tester, '標註', gap: stillGap);
+    }
     await tester.pumpAndSettle();
     return (saved: saved, deleted: deleted);
+  }
+
+  for (final gap in const [16, 50, 300]) {
+    testWidgets('移除動畫、每格隔 $gap 毫秒時，標註面板露出來的第一格只畫骨架', (tester) async {
+      removeAnimations(tester);
+      await pumpSheet(tester, stillGap: gap);
+      expect(find.text('燈下的字句'), findsOneWidget);
+    });
   }
 
   testWidgets('picking a color or style saves right away; the note is saved '
