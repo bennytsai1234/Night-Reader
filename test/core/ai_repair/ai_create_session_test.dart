@@ -8,6 +8,7 @@ import 'package:night_reader/core/ai_repair/ai_repair_step.dart';
 import 'package:night_reader/core/ai_repair/site_check.dart';
 import 'package:night_reader/core/ai_repair/source_probe.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/core/network/cloudflare.dart';
 import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/secret_text.dart';
 import 'package:night_reader/core/source_check/source_check_isolate.dart';
@@ -67,6 +68,7 @@ void main() {
     SiteCheck Function()? siteResult,
     String sampleTitle = '',
     SourceCheckIsolateResult Function(BookSource source)? check,
+    String userAgent = 't',
   }) {
     var next = 0;
     return AiRepairSession(
@@ -87,7 +89,10 @@ void main() {
         trials.add(SourceNetPolicy.current?.trial);
         fetched.add(url);
         return (
-          lines: ['$url 標頭：User-Agent: t', '  ← $url 200：<form action="/s">'],
+          lines: [
+            '$url 標頭：User-Agent: $userAgent',
+            '  ← $url 200：<form action="/s">',
+          ],
           pages: [(line: '  ← $url 200：<form action="/s">', body: '<form>')],
         );
       },
@@ -153,6 +158,18 @@ void main() {
         aiCreateVerifyStage,
       ]),
     );
+  });
+
+  test('貼的那一頁是用手機瀏覽器的標識抓的時，開場寫出來；照預設抓的不寫', () async {
+    const browser = 'Mozilla/5.0 (Linux; Android 16; Phone) Mobile';
+    WebViewUserAgent.value = browser;
+
+    await session(replies: [_submit], userAgent: browser).start();
+    await session(replies: [_submit]).start();
+
+    const fact = 'site.example 的網頁是用手機瀏覽器的標識（手機版）抓到的';
+    expect(asked.first[1].content, contains(fact));
+    expect(asked.last[1].content, isNot(contains(fact)));
   });
 
   // 檢查網站、抓貼的那一頁與校驗都照試跑的規則（ADR 0054）：允許的網站是
