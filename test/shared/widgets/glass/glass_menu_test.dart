@@ -139,6 +139,37 @@ void main() {
     expect(find.textContaining('項目', skipOffstage: false), findsNWidgets(9));
   });
 
+  // Android 上任何無障礙服務讀過一次畫面，accessibleNavigation 就一直是真。
+  testWidgets('開著無障礙服務時選單照樣分格建，建完讀屏拿得到每一項', (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(accessibleNavigation: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final semantics = tester.ensureSemantics();
+    await pumpOpener(
+      tester,
+      (context) => showGlassMenu<int>(
+        context: context,
+        anchor: const Rect.fromLTWH(20, 20, 40, 40),
+        entries: [
+          for (var i = 0; i < 9; i++) GlassMenuItem(value: i, label: '項目$i'),
+        ],
+      ),
+      label: '開',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
+    );
+    await tester.tap(find.text('開'));
+    await tester.pump();
+    final item = find.textContaining('項目', skipOffstage: false);
+    expect(item, findsNWidgets(3));
+    await tester.pump();
+    expect(item, findsNWidgets(6));
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 9; i++) {
+      expect(find.semantics.byLabel('項目$i'), findsOne);
+    }
+    semantics.dispose();
+  });
+
   testWidgets('長選單打開的第一格只建看得到的項目，下一格補上畫面外預留的', (tester) async {
     await pumpOpener(
       tester,

@@ -109,7 +109,7 @@ class BookDetailSkeleton extends StatelessWidget {
 
 /// 簡介與它下面的目錄標題列。頁面剛推進來、還沒露出來的那一幀只排前幾段，
 /// 其餘每幀補幾段（ADR 0037 策略一）：長簡介第一次排字要好幾毫秒，全擠在
-/// 第一幀會讓點下去慢一拍才動。系統關閉動畫或讀屏開著時一次排完。
+/// 第一幀會讓點下去慢一拍才動。系統關閉動畫時一次排完。
 class _IntroSkeleton extends StatefulWidget {
   const _IntroSkeleton({required this.book, required this.tocBar});
 
@@ -133,9 +133,7 @@ class _IntroSkeletonState extends State<_IntroSkeleton> with HiddenFirstFrame {
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_ready != null) return;
-    if (!firstFrameHidden ||
-        MediaQuery.disableAnimationsOf(context) ||
-        MediaQuery.accessibleNavigationOf(context)) {
+    if (!firstFrameHidden || MediaQuery.disableAnimationsOf(context)) {
       _ready = _lines.length;
       return;
     }

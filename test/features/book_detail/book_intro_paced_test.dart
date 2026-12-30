@@ -25,11 +25,17 @@ void main() {
     totalChapterNum: 80,
   );
 
-  Widget app(Widget home, {Key? key, bool still = false}) => MaterialApp(
+  Widget app(
+    Widget home, {
+    Key? key,
+    bool still = false,
+    bool accessible = false,
+  }) => MaterialApp(
     key: key,
     theme: buildAppTheme(AppStyle.paper, Brightness.light),
     builder: (context, child) => MediaQuery(
-      data: MediaQuery.of(context).copyWith(disableAnimations: still),
+      data: MediaQuery.of(context)
+          .copyWith(disableAnimations: still, accessibleNavigation: accessible),
       child: child!,
     ),
     home: home,
@@ -83,6 +89,7 @@ void main() {
     WidgetTester tester,
     Book book, {
     bool still = false,
+    bool accessible = false,
   }) async {
     await tester.pumpWidget(
       app(
@@ -102,6 +109,7 @@ void main() {
           ),
         ),
         still: still,
+        accessible: accessible,
       ),
     );
     await tester.tap(find.text('打開'));
@@ -138,6 +146,10 @@ void main() {
       expect(paced[i].$1 - paced[i - 1].$1, inInclusiveRange(0, total ~/ 2));
     }
     expect(paced[5], whole.first);
+
+    // Android 上任何無障礙服務讀過一次畫面，accessibleNavigation 就一直是真。
+    final accessible = await push(tester, book(lines), accessible: true);
+    expect(accessible, paced, reason: '開著無障礙服務時一樣分幾幀');
   });
 
   testWidgets('短簡介第一幀就排完，沒有簡介就不排', (tester) async {

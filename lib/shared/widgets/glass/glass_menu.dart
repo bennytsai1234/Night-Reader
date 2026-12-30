@@ -848,9 +848,7 @@ class _MenuListState extends State<_MenuList> {
     super.didChangeDependencies();
     if (_batch != null) return;
     final batch = _batch = RowBatch(first: 3, perFrame: 3);
-    if (widget.paced &&
-        !MediaQuery.disableAnimationsOf(context) &&
-        !MediaQuery.accessibleNavigationOf(context)) {
+    if (widget.paced && !MediaQuery.disableAnimationsOf(context)) {
       batch.begin();
     }
   }
