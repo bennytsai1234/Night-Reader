@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -25,6 +26,7 @@ import 'package:night_reader/features/book_detail/change_cover_provider.dart';
 import 'package:night_reader/features/book_detail/source/book_detail_change_source_provider.dart';
 import 'package:night_reader/features/search/models/search_scope.dart';
 import 'package:night_reader/features/search/search_model.dart';
+import 'package:night_reader/features/search/search_run.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/chinese_dictionary.dart';
@@ -341,5 +343,157 @@ void main() {
         expect(asked.toString(), scope);
       });
     }
+  });
+
+  group('搜完之後', () {
+    late List<(String, int)> sent;
+    late SearchRun run;
+    var disposed = false;
+
+    /// 下一頁的網站回得慢：放行才回。
+    Completer<void>? nextPage;
+
+    Future<List<SearchBook>> answer(
+      BookSource source,
+      String key, {
+      CancelToken? cancelToken,
+      int page = 1,
+    }) async {
+      final url = source.bookSourceUrl;
+      sent.add((url, page));
+      if (page > 1) await nextPage?.future;
+      // 單號的書源搜不到，雙號的每一頁都有一本新書。
+      if (source.customOrder.isOdd) throw const FormatException('網站壞了');
+      return [
+        SearchBook(
+          bookUrl: '$url/$page',
+          name: '夜雨$page',
+          origin: url,
+          originName: source.bookSourceName,
+        ),
+      ];
+    }
+
+    const SearchConditions conditions = (
+      scope: '',
+      precision: false,
+      kind: BookSourceKind.novel,
+      byKind: true,
+    );
+
+    void close() {
+      if (disposed) return;
+      disposed = true;
+      run.dispose();
+    }
+
+    /// 搜完一次：單號 30 個失敗可以重試，雙號 30 個還有下一頁。
+    setUp(() async {
+      sent = [];
+      disposed = false;
+      nextPage = null;
+      run = SearchRun(loader: answer);
+      addTearDown(close);
+      await run.start(run.begin('夜雨', conditions));
+      expect(run.failures, hasLength(30));
+      expect(run.hasMorePages, isTrue);
+      sent.clear();
+      reads.fullReads.clear();
+    });
+
+    final odd = {for (var i = 1; i < count; i += 2) (_url(i), 1)};
+    final next = {for (var i = 0; i < count; i += 2) (_url(i), 2)};
+
+    test('重試與下一頁都分批讀', () async {
+      await run.retryFailed();
+      expect(sent.toSet(), odd);
+      expectBatched();
+      sent.clear();
+      await run.loadMore();
+      expect(sent.toSet(), next);
+      expectBatched();
+    });
+
+    for (final (label, work) in <(String, Future<void> Function())>[
+      ('重試', () => run.retryFailed()),
+      ('下一頁', () => run.loadMore()),
+    ]) {
+      test('$label讀到一半開始新的搜尋：不再讀、不送出', () async {
+        reads.beforeFullRead = (nth) async {
+          if (nth == 2) run.begin('別本', conditions);
+        };
+        await work();
+        expect(reads.fullReads, [24, 6]);
+        expect(sent, isEmpty);
+        expect(run.key, '別本');
+        expect(run.isSearching, isTrue);
+      });
+
+      test('$label讀到一半關掉：不再讀、不送出', () async {
+        reads.beforeFullRead = (nth) async {
+          if (nth == 1) close();
+        };
+        await work();
+        expect(reads.fullReads, [24]);
+        expect(sent, isEmpty);
+      });
+    }
+
+    test('接著搜暫停的，讀到一半關掉：不再讀', () async {
+      close();
+      disposed = false;
+      run = SearchRun.restored(
+        loader: answer,
+        key: '夜雨',
+        conditions: conditions,
+        sourceUrls: everySource.toList(),
+        searched: {_url(0): const []},
+        failed: const {},
+      );
+      expect(await run.remainingSources(), hasLength(count - 1));
+      expect(reads.fullReads, [24, 24, 11]);
+      reads.fullReads.clear();
+      reads.beforeFullRead = (nth) async {
+        if (nth == 2) close();
+      };
+      expect(await run.remainingSources(), isEmpty);
+      expect(reads.fullReads, [24, 24]);
+    });
+
+    test('按了重試馬上捲到底，下一頁先讀完：重試照樣送出', () async {
+      final slow = Completer<void>();
+      nextPage = Completer<void>();
+      reads.beforeFullRead = (nth) async {
+        if (nth == 1) await slow.future;
+      };
+      final retry = run.retryFailed();
+      await pumpEventQueue();
+      final more = run.loadMore();
+      await pumpEventQueue();
+      slow.complete();
+      await pumpEventQueue();
+      nextPage!.complete();
+      await Future.wait([retry, more]);
+      expect(sent.toSet(), containsAll(odd));
+    });
+
+    test('捲到底還在讀時按了重試，下一頁先讀完：重試照樣送出', () async {
+      final slow = [Completer<void>(), Completer<void>()];
+      nextPage = Completer<void>();
+      reads.beforeFullRead = (nth) async {
+        if (nth <= 2) await slow[nth - 1].future;
+      };
+      final more = run.loadMore();
+      await pumpEventQueue();
+      final retry = run.retryFailed();
+      await pumpEventQueue();
+      slow[0].complete();
+      await pumpEventQueue();
+      slow[1].complete();
+      await pumpEventQueue();
+      nextPage!.complete();
+      await Future.wait([retry, more]);
+      expect(sent.toSet(), containsAll(odd));
+    });
   });
 }
