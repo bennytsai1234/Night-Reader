@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/app_scroll_behavior.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
+import '../../navigation/still_work.dart';
 import '../../theme/app_chrome.dart';
 import '../../theme/app_text_styles.dart';
 import '../../theme/app_tokens.dart';
@@ -32,6 +33,10 @@ class GroupFilterOption<T> {
 /// 最右的格狀鈕打開面板一次列出所有分組。
 ///
 /// 為受控元件：點擊已選取的分組不會回報。
+///
+/// 分組很多時先建放得下的幾顆，其餘在畫面靜止時一格一顆接在右邊
+/// （[_LaterChip]，ADR 0037 策略一）；手指碰到這一列、或選了別的分組，還沒
+/// 建的當下補齊。
 class GroupFilterBar<T> extends StatefulWidget {
   const GroupFilterBar({
     super.key,
@@ -56,6 +61,9 @@ class GroupFilterBar<T> extends StatefulWidget {
 class _GroupFilterBarState<T> extends State<GroupFilterBar<T>> {
   final Map<T, GlobalKey> _chipKeys = <T, GlobalKey>{};
 
+  /// 還沒輪到的膠囊也現在就建。
+  final ValueNotifier<bool> _all = ValueNotifier(false);
+
   /// 最右的鈕左右一共要補多少。
   static const double _pickerSlop = AppGlass.buttonSize - GlassCapsule.height;
 
@@ -66,13 +74,26 @@ class _GroupFilterBarState<T> extends State<GroupFilterBar<T>> {
   }
 
   @override
+  void dispose() {
+    _all.dispose();
+    super.dispose();
+  }
+
+  @override
   void didUpdateWidget(GroupFilterBar<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.selected != widget.selected) _revealSelected(animate: true);
   }
 
-  /// 選到捲動區裡的分組時（包括從面板選的），把它捲進可視範圍。
+  /// 分組還沒讀到時不算：讀到的那一格照樣只建放得下的。
+  void _buildAll() {
+    if (widget.groups.isNotEmpty) _all.value = true;
+  }
+
+  /// 選到捲動區裡的分組時（包括從面板選的），把它捲進可視範圍：它與左邊的
+  /// 每一顆都要在，才知道捲到哪裡。
   void _revealSelected({required bool animate}) {
+    if (widget.selected != widget.all.value) _buildAll();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final chipContext = _chipKeys[widget.selected]?.currentContext;
       if (!mounted || chipContext == null) return;
@@ -115,6 +136,22 @@ class _GroupFilterBarState<T> extends State<GroupFilterBar<T>> {
     );
   }
 
+  /// 寬 [room] 的捲動區看得到的是前幾顆：每一顆的寬度往少的算，寧可多建一兩
+  /// 顆，不必先排一次字。
+  int _visibleChips(BuildContext context, double room) {
+    final em = MediaQuery.textScalerOf(context)
+        .scale(AppTextStyles.uiSm.fontSize!);
+    var used = 0.0;
+    for (final (index, group) in widget.groups.indexed) {
+      if (used >= room) return index;
+      used += GlassCapsule.horizontalPadding * 2 + AppSpacing.sm;
+      for (final rune in group.label.runes) {
+        used += em * (rune >= 0x2e80 ? 0.9 : 0.25);
+      }
+    }
+    return widget.groups.length;
+  }
+
   @override
   Widget build(BuildContext context) {
     final values = widget.groups.map((group) => group.value).toSet();
@@ -134,27 +171,51 @@ class _GroupFilterBarState<T> extends State<GroupFilterBar<T>> {
             _chip(widget.all),
             const SizedBox(width: AppSpacing.sm),
             Expanded(
-              // 一次建立所有膠囊，不隨捲動才建：選到遠處的分組時（包括從
-              // 「全部分組」面板選的），_revealSelected 要靠每一顆的
-              // GlobalKey.currentContext 才找得到目標。這是拿建立成本換任意
-              // 位置都能可靠定位；分組很多時整列建立的工作量跟著增加，需要
-              // 時再改成支援按索引定位的捲動方式。
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                physics: const ReleaseFlingPhysics(
-                  parent: BouncingScrollPhysics(),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    for (final (index, group) in widget.groups.indexed) ...[
-                      if (index > 0) const SizedBox(width: AppSpacing.sm),
-                      _chip(
-                        group,
-                        key: _chipKeys.putIfAbsent(group.value, GlobalKey.new),
-                      ),
-                    ],
-                  ],
+              // 手指一碰到、或用滾輪與讀屏捲動，後面的就要在。
+              child: NotificationListener<ScrollUpdateNotification>(
+                onNotification: (_) {
+                  _buildAll();
+                  return false;
+                },
+                child: Listener(
+                  onPointerDown: (_) => _buildAll(),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final visible = _visibleChips(
+                        context,
+                        constraints.maxWidth,
+                      );
+                      return SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        physics: const ReleaseFlingPhysics(
+                          parent: BouncingScrollPhysics(),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (final (index, group) in widget.groups.indexed)
+                              _LaterChip(
+                                key: ValueKey(group.value),
+                                now: index < visible,
+                                all: _all,
+                                child: Padding(
+                                  padding: EdgeInsets.only(
+                                    left: index > 0 ? AppSpacing.sm : 0,
+                                  ),
+                                  child: _chip(
+                                    group,
+                                    key: _chipKeys.putIfAbsent(
+                                      group.value,
+                                      GlobalKey.new,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
                 ),
               ),
             ),
@@ -175,6 +236,66 @@ class _GroupFilterBarState<T> extends State<GroupFilterBar<T>> {
       ),
     );
   }
+}
+
+/// 一顆可以晚一點才建的膠囊：[now] 或 [all] 時馬上建，不然等畫面靜止時輪到它，
+/// 之前不佔位置。面板上一直有動畫（搜尋的進度）時也只等
+/// [AppMotion.latencySettle]。建了就一直在。
+class _LaterChip extends StatefulWidget {
+  const _LaterChip({
+    super.key,
+    required this.now,
+    required this.all,
+    required this.child,
+  });
+
+  final bool now;
+  final ValueNotifier<bool> all;
+  final Widget child;
+
+  @override
+  State<_LaterChip> createState() => _LaterChipState();
+}
+
+class _LaterChipState extends State<_LaterChip> {
+  bool _ready = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _ready = widget.now || widget.all.value;
+    if (_ready) return;
+    widget.all.addListener(_show);
+    StillWork.instance.add(_show, atMost: AppMotion.latencySettle);
+  }
+
+  @override
+  void didUpdateWidget(_LaterChip oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_ready || !widget.now) return;
+    _stopWaiting();
+    _ready = true;
+  }
+
+  @override
+  void dispose() {
+    _stopWaiting();
+    super.dispose();
+  }
+
+  void _stopWaiting() {
+    widget.all.removeListener(_show);
+    StillWork.instance.remove(_show);
+  }
+
+  void _show() {
+    _stopWaiting();
+    if (mounted) setState(() => _ready = true);
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      _ready ? widget.child : const SizedBox.shrink();
 }
 
 /// 面板的選取結果；包一層才分得出「選了值為 null 的全部」與「直接關閉」。
