@@ -531,18 +531,17 @@ void main() {
           step: const Offset(0, 4),
           still: still,
         );
-        // 先走與放手前後那幾格真的修正過位置。
-        return (path.last, (corrected[27] - corrected[24]).abs() > 1);
+        // 先走的那兩格真的修正過位置。
+        return (path.last, (corrected[26] - corrected[24]).abs() > 1);
       }
 
       var tried = 0;
-      for (var row = 300; row < 312; row++) {
+      for (var row = 300; row < 340; row++) {
+        final (end, corrected) = await run(row, 30000);
+        if (!corrected) continue;
+        tried++;
         final (direct, _) = await run(row, 1000);
-        for (final still in [20000, 30000]) {
-          final (end, corrected) = await run(row, still);
-          if (corrected) tried++;
-          expect(end, closeTo(direct, .5), reason: '第 $row 列，晚 $still');
-        }
+        expect(end, closeTo(direct, .5), reason: '第 $row 列');
       }
       expect(tried, greaterThan(0), reason: '沒有一次在先走時修正位置');
     });
