@@ -8,6 +8,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/semantics.dart';
+import 'package:night_reader/core/input/native_touch.dart';
 
 import '../../navigation/app_page_transition.dart';
 import '../../theme/app_haptics.dart';
@@ -279,7 +280,9 @@ class _SwipeActionsState extends State<SwipeActions>
       return;
     }
     // 速度換算成「往展開方向」為正。
-    final velocity = details.velocity.pixelsPerSecond.dx * offset.sign;
+    final velocity =
+        TouchRelease.velocityOr(details.velocity).pixelsPerSecond.dx *
+        offset.sign;
     final reveal = _revealWidth(actions);
     final open =
         velocity > _kFlingVelocity ||
