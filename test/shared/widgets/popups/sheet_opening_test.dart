@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
@@ -159,6 +160,18 @@ void main() {
     expect(built(tester), 21);
     await open(tester, sections(20), still: true, frames: 1);
     expect(built(tester), 21);
+  });
+
+  testWidgets('只有讀屏資料開著（自動點擊、隨選朗讀）：第一格照樣只建前幾列', (tester) async {
+    final semantics = tester.ensureSemantics();
+    expect(SemanticsBinding.instance.semanticsEnabled, isTrue);
+    await open(tester, sections(20), frames: 1);
+    expect(built(tester), lessThan(21));
+    for (var i = 0; i < 40; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(built(tester), 21);
+    semantics.dispose();
   });
 
   testWidgets('輸入框第一格就在、拿得到焦點，內容讓開鍵盤', (tester) async {

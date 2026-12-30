@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/chinese/chinese_utils.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
@@ -270,6 +271,39 @@ void main() {
       await gesture.up();
       await tester.pumpAndSettle();
       expect(builtRows(), sections * rowsPerSection);
+    });
+
+    testWidgets('讀屏開著：換場播完整份就在，不分格建', (tester) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(accessibleNavigation: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      await open(tester, page: page());
+      await reveal(tester);
+      expect(builtRows(), sections * rowsPerSection);
+      await tester.pumpAndSettle();
+      for (var s = 0; s < 2; s++) {
+        expect(find.bySemanticsLabel(title(s, 0)), findsOneWidget);
+      }
+    });
+
+    testWidgets('只有讀屏資料開著（自動點擊、隨選朗讀）：照樣一格最多建一列', (tester) async {
+      final semantics = tester.ensureSemantics();
+      expect(SemanticsBinding.instance.semanticsEnabled, isTrue);
+      await open(tester, page: page());
+      await reveal(tester);
+      var built = builtRows();
+      expect(built, lessThan(sections * rowsPerSection));
+      final frames = sections * rowsPerSection - built + 2;
+      for (var i = 0; i < frames; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(builtRows() - built, lessThanOrEqualTo(1));
+        built = builtRows();
+      }
+      expect(built, sections * rowsPerSection);
+      await tester.pumpAndSettle();
+      semantics.dispose();
     });
 
     Finder row(int index) => find.text(

@@ -365,7 +365,12 @@ class _GroupedEntranceState extends State<_GroupedEntrance> {
         _prebuild.screens = fill && widget.items.any(_isSliced)
             ? _Prebuild.slicedScreens
             : _Prebuild.sectionScreens;
-        final prebuildRows = _prebuild.rowsFor(constraints.maxHeight);
+        // 先建好的列在全部建完前不進讀屏的內容，開著讀屏時不分格建。只能看
+        // [MediaQuery.accessibleNavigationOf]：手機開著自動點擊、隨選朗讀這類
+        // 服務時讀屏資料（`semanticsEnabled`）一直開著，看它的話等於沒分格。
+        final prebuildRows = MediaQuery.accessibleNavigationOf(context)
+            ? 0
+            : _prebuild.rowsFor(constraints.maxHeight);
         height += padding.bottom;
         Widget skeleton = Padding(
           padding: EdgeInsets.only(left: padding.left, right: padding.right),
