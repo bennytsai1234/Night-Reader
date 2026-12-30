@@ -182,6 +182,10 @@ abstract class RepairRun extends ChangeNotifier implements BackgroundJob {
   /// 正在跑（含按了暫停或結束、還沒停好）。
   bool get isRunning => _stage == _RunStage.working;
 
+  /// 開始了、整件還沒做完：在跑、暫停中，或還在收尾（存標記、刪存檔）。
+  /// 頁面這時不放「完成」。
+  bool get isUnderway => isRunning || isPaused;
+
   /// 暫停中按了繼續、正在讀回存檔，或按了結束、正在收尾。
   bool get isSettling =>
       _stage == _RunStage.resuming || _stage == _RunStage.endingPaused;

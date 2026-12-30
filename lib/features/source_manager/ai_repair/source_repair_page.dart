@@ -157,7 +157,7 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
   }
 
   /// 做完，收尾（刪存檔）也好了：才放「完成」。
-  bool get _settled => _batch.isFinished && !_run.isRunning;
+  bool get _settled => _batch.isFinished && !_run.isUnderway;
 
   /// 最後一張卡片：做著時「暫停｜結束」，暫停中「繼續｜結束」（使用者
   /// 2026-11-15 在 AI 找書的候選圖上選的甲，修書源照同一套），做完是「完成」。

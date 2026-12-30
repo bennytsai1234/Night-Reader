@@ -286,8 +286,7 @@ class _AiRepairPageState extends State<AiRepairPage>
 
   /// 整件工作停好了：修復做完後還要存標記，存完結論才定，那之前不放結果與
   /// 「完成」。
-  static bool _settled(SingleRepairRun? run) =>
-      run == null || !(run.isRunning || run.isPaused);
+  static bool _settled(SingleRepairRun? run) => !(run?.isUnderway ?? false);
 
   /// 最後一張卡片：背景跑的修復做著時「暫停｜結束」，暫停中「繼續｜結束」
   /// （使用者 2026-11-15 在 AI 找書的候選圖上選的甲，修書源照同一套）；剪貼簿

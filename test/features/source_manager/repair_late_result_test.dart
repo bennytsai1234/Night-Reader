@@ -267,4 +267,43 @@ void main() {
     await _settle(tester);
     await seeAndClose(tester);
   });
+
+  testWidgets('a paused batch that is ended says done only after its save is '
+      'gone, and is let go once closed', (tester) async {
+    wrapUp = Completer<void>();
+    final checking = Completer<void>();
+    final run = BatchRepairRun(
+      SourceRepairBatch(
+        sources: [_source()],
+        service: testAiService,
+        recheck: (_, _, _) async {
+          await checking.future;
+          return const [];
+        },
+      ),
+      title: abnormalRepairTitle,
+      progress: _File(wrapUp),
+      work: work,
+      navigator: () => null,
+    );
+    expect(runs.adopt(run), isTrue);
+    await open(tester, run);
+    // 停在重新校驗時按暫停：這個書源還沒有結果。
+    await tester.tap(find.text('暫停'));
+    checking.complete();
+    await _settle(tester);
+    expect(find.text('繼續'), findsOneWidget);
+
+    await tester.tap(find.text('結束'));
+    await _settle(tester);
+    expect(run.batch.isFinished, isTrue);
+    expect(run.isFinished, isFalse, reason: '存檔還沒刪完');
+    expect(find.text('完成'), findsNothing);
+    expect(find.text('正在結束…'), findsOneWidget);
+
+    wrapUp.complete();
+    await _settle(tester);
+    await seeAndClose(tester);
+    expect(runs.canStartNew, isTrue);
+  });
 }
