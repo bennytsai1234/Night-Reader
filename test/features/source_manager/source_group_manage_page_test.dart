@@ -175,4 +175,55 @@ void main() {
     expect(provider.userGroups, isEmpty);
     expect(find.text('已刪除分組'), findsOneWidget);
   });
+
+  for (final keyboard in [300.0, 480.0, 600.0]) {
+    testWidgets('改最底下那個分組的名字，鍵盤高 $keyboard 把那一列擠出畫面照樣改得成', (tester) async {
+      tester.view
+        ..physicalSize = const Size(400, 850)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.runAsync(() async {
+        for (var i = 0; i < 80; i++) {
+          await dao.upsert(
+            BookSource(
+              bookSourceUrl: 'https://s$i.example',
+              bookSourceName: '書源$i',
+              bookSourceGroup: '分組$i',
+              customOrder: i,
+            ),
+          );
+        }
+      });
+      final provider = await openPage(tester);
+      await tester.drag(find.byType(ListView), const Offset(0, -600));
+      await tester.pumpAndSettle();
+      final low = provider.groups
+          .where(
+            (group) => find.text(group).hitTestable().evaluate().isNotEmpty,
+          )
+          .reduce(
+            (a, b) =>
+                tester.getCenter(find.text(a)).dy >
+                    tester.getCenter(find.text(b)).dy
+                ? a
+                : b,
+          );
+      expect(tester.getCenter(find.text(low)).dy, greaterThan(780));
+
+      await tester.tap(find.text(low));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('重新命名分組'));
+      await tester.pump();
+      tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '新名字');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      tester.view.resetViewInsets();
+      await settle(tester);
+
+      expect(provider.groups, contains('新名字'));
+      expect(provider.groups, isNot(contains(low)));
+    });
+  }
 }

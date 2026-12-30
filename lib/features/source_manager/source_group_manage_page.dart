@@ -98,8 +98,8 @@ class SourceGroupManagePage extends StatelessWidget {
                         child: _GroupRow(
                           group: group,
                           enabled: mutationEnabled,
-                          onMenu: (rowContext) =>
-                              _showGroupMenu(rowContext, provider, group),
+                          onMenu: (row) =>
+                              _showGroupMenu(context, row, provider, group),
                         ),
                       ),
                   ],
@@ -112,14 +112,17 @@ class SourceGroupManagePage extends StatelessWidget {
     );
   }
 
+  /// [context] 是整頁的：選單從 [row] 那一列長出來，選完要接著做的事不能靠
+  /// 那一列，鍵盤把清單縮短時它可能已經收掉了。
   Future<void> _showGroupMenu(
-    BuildContext rowContext,
+    BuildContext context,
+    BuildContext row,
     SourceManagerProvider provider,
     String group,
   ) async {
     final action = await showGlassMenu<String>(
-      context: rowContext,
-      anchor: globalRectOf(rowContext),
+      context: context,
+      anchor: globalRectOf(row),
       entries: const [
         GlassMenuItem(
           value: 'share',
@@ -140,14 +143,14 @@ class SourceGroupManagePage extends StatelessWidget {
         ),
       ],
     );
-    if (action == null || !rowContext.mounted) return;
+    if (action == null || !context.mounted) return;
     switch (action) {
       case 'share':
-        _shareGroup(rowContext, provider, group);
+        _shareGroup(context, provider, group);
       case 'rename':
-        await _showEditDialog(rowContext, oldName: group);
+        await _showEditDialog(context, oldName: group);
       case 'delete':
-        await _confirmDelete(rowContext, provider, group);
+        await _confirmDelete(context, provider, group);
     }
   }
 
@@ -211,7 +214,6 @@ class SourceGroupManagePage extends StatelessWidget {
     SourceManagerProvider provider,
     String name,
   ) async {
-    // 從選單進來時 [context] 是這一列的，刪掉後就不在了，先取好提示。
     final notices = AppNotice.of(context);
     final confirmed = await showAppConfirm(
       context: context,
