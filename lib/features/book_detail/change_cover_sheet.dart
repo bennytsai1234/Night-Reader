@@ -18,6 +18,7 @@ import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/lists/hidden_first_frame.dart';
 import 'package:night_reader/shared/widgets/lists/later_row.dart';
+import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/skeleton/painted_when.dart';
 
 import 'change_cover_provider.dart';
@@ -148,7 +149,17 @@ class _ChangeCoverSheetBodyState extends State<_ChangeCoverSheetBody>
   @override
   Widget build(BuildContext context) {
     final chrome = AppChrome.of(context);
-    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final media = MediaQuery.of(context);
+    final keyboard = media.viewInsets.bottom;
+    final compact = AppBottomSheet.isCompact(media);
+    // 放不下時叫出鍵盤，鍵盤上方全部用上。
+    final height = compact && keyboard > 0
+        ? AppBottomSheet.compactMaxHeight(context)
+        : (media.size.height - keyboard) * 0.8;
+    final header = CoverHeader(
+      bookName: widget.bookName,
+      author: widget.author,
+    );
     return ValueListenableBuilder(
       valueListenable: _urlController,
       builder: (context, value, child) => DiscardChangesScope(
@@ -157,7 +168,7 @@ class _ChangeCoverSheetBodyState extends State<_ChangeCoverSheetBody>
         child: child!,
       ),
       child: Container(
-        height: (MediaQuery.sizeOf(context).height - keyboard) * 0.8,
+        height: height,
         decoration: BoxDecoration(
           color: chrome.groupedBackground,
           borderRadius: AppRadius.topSheetXl,
@@ -167,10 +178,11 @@ class _ChangeCoverSheetBodyState extends State<_ChangeCoverSheetBody>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              CoverHeader(bookName: widget.bookName, author: widget.author),
+              // 矮的面板把頁首放進清單，和封面一起捲。
+              if (!compact || firstFrameHidden) header,
               // 面板還在畫面外的那一格先建頁首，其餘下一格補（ADR 0037 策略一）。
               if (!firstFrameHidden) ...[
-                Expanded(child: _buildCoverGrid()),
+                Expanded(child: _buildCovers(compact ? header : null)),
                 CoverManualInput(
                   urlController: _urlController,
                   onPickImage: _pickImage,
@@ -209,6 +221,14 @@ class _ChangeCoverSheetBodyState extends State<_ChangeCoverSheetBody>
     painted.value = true;
   }
 
+  /// 封面格子；[header] 不是 null 時接在它下面一起捲。
+  Widget _buildCovers(Widget? header) => CustomScrollView(
+    slivers: [
+      if (header != null) SliverToBoxAdapter(child: header),
+      _buildCoverGrid(),
+    ],
+  );
+
   Widget _buildCoverGrid() {
     return Selector<
       ChangeCoverProvider,
@@ -223,40 +243,45 @@ class _ChangeCoverSheetBodyState extends State<_ChangeCoverSheetBody>
         // 讀存過的封面時照樣畫格子：第一格「恢復預設」一開始就在，讀到的
         // 封面接著排上去，各自淡入（頁首寫「正在載入封面…」）。
         if (shown.count == 0 && !shown.searching) {
-          return Center(
-            child: UiText(
-              '未找到相關封面',
-              style: AppTextStyles.bodyBase.copyWith(
-                color: AppChrome.of(context).sectionText,
+          return SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(
+              child: UiText(
+                '未找到相關封面',
+                style: AppTextStyles.bodyBase.copyWith(
+                  color: AppChrome.of(context).sectionText,
+                ),
               ),
             ),
           );
         }
         _addTiles(shown.count);
-        return GridView.builder(
+        return SliverPadding(
           padding: const EdgeInsets.fromLTRB(
             AppGrouped.margin,
             AppSpacing.lg,
             AppGrouped.margin,
             AppSpacing.sm,
           ),
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 3,
-            childAspectRatio: 0.65,
-            crossAxisSpacing: 12,
-            mainAxisSpacing: 16,
-          ),
-          itemCount: shown.count,
-          itemBuilder: (_, index) => _tiles[covers[index]] ??= LaterRow(
-            key: ObjectKey(covers[index]),
-            batch: _newTiles,
-            // 格子的大小由清單給。
-            height: 0,
-            child: ValueListenableBuilder(
-              valueListenable: _painted,
-              builder: (_, painted, child) =>
-                  PaintedWhen(shown: painted, child: child),
-              child: CoverGridItem(result: covers[index]),
+          sliver: SliverGrid.builder(
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 3,
+              childAspectRatio: 0.65,
+              crossAxisSpacing: 12,
+              mainAxisSpacing: 16,
+            ),
+            itemCount: shown.count,
+            itemBuilder: (_, index) => _tiles[covers[index]] ??= LaterRow(
+              key: ObjectKey(covers[index]),
+              batch: _newTiles,
+              // 格子的大小由清單給。
+              height: 0,
+              child: ValueListenableBuilder(
+                valueListenable: _painted,
+                builder: (_, painted, child) =>
+                    PaintedWhen(shown: painted, child: child),
+                child: CoverGridItem(result: covers[index]),
+              ),
             ),
           ),
         );
