@@ -63,10 +63,10 @@ class _GatedSourceDao extends BookSourceDao {
   final gate = Completer<void>();
 
   @override
-  Future<List<BookSource>> getEnabled() async {
+  Future<List<BookSource>> getEnabledPart() async {
     if (!reading.isCompleted) reading.complete();
     await gate.future;
-    return super.getEnabled();
+    return super.getEnabledPart();
   }
 }
 

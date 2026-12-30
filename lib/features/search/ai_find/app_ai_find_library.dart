@@ -905,8 +905,8 @@ class _FindScope extends SearchScope {
   }
 
   @override
-  Future<List<BookSource>> getBookSources() async {
-    if (isAll) return super.getBookSources();
+  Future<List<BookSource>> getBookSources({bool Function()? stopped}) async {
+    if (isAll) return super.getBookSources(stopped: stopped);
     final key = toString();
     if (key == AiFindScope.unavailable) return const [];
     final dao = getIt<BookSourceDao>();
@@ -925,7 +925,7 @@ class _FindScope extends SearchScope {
     final remaining = {...requested};
     final groups = <String, String>{};
     final result = <BookSource>[];
-    for (final source in await SearchScope().getBookSources()) {
+    for (final source in await SearchScope().getBookSources(stopped: stopped)) {
       var include = false;
       for (final name in splitSourceGroups(source.bookSourceGroup)) {
         final id = groups[name] ??= AiFindScope.group(name);

@@ -474,12 +474,17 @@ class BookshelfExchangeService {
     if (todo.isEmpty) {
       return (added: added, alreadyOnShelf: alreadyOnShelf, notFound: notFound);
     }
-    final sources = (await _sourceDao.getEnabled()).where(_searchable).toList()
-      ..sort((a, b) {
-        final byOrder = a.customOrder.compareTo(b.customOrder);
-        if (byOrder != 0) return byOrder;
-        return a.bookSourceUrl.compareTo(b.bookSourceUrl);
-      });
+    final sources =
+        [
+          ...await _sourceDao.readEnabled(
+            wanted: _searchable,
+            stopped: () => cancelToken?.isCancelled ?? false,
+          ),
+        ]..sort((a, b) {
+          final byOrder = a.customOrder.compareTo(b.customOrder);
+          if (byOrder != 0) return byOrder;
+          return a.bookSourceUrl.compareTo(b.bookSourceUrl);
+        });
     onProgress?.call(0, todo.length);
     for (final (i, entry) in todo.indexed) {
       if (cancelToken?.isCancelled ?? false) break;
