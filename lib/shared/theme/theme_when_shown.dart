@@ -77,8 +77,9 @@ class _ThemeWhenShownState extends State<ThemeWhenShown> {
   /// 自己漸變的元件（[Material] 的預設字色、圖示鈕、開關…）換了顏色才開始漸變：
   /// 看不見時補換，動畫停著、要等露出來才走；還沒補就露出來、換了配色同一格就
   /// 打開，也是從舊色走起。
-  /// 補換完直接停到新色。外層停好之後裡面的才跟著換色、開始漸變，所以下一幀
-  /// 再找一次。
+  /// 補換完直接停到新色；同一個元件一起在變的大小、位置照樣慢慢變，露出來那一格
+  /// 剛好改了資料時，該播的動畫都還在。外層停好之後裡面的才跟著換色、開始漸變，
+  /// 所以下一幀再找一次。
   void _finishFades([int passes = 3]) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -87,14 +88,17 @@ class _ThemeWhenShownState extends State<ThemeWhenShown> {
         // 補換之前就播到一半的不是在換色，照樣留著。
         if (element
             case StatefulElement(
-              state: ImplicitlyAnimatedWidgetState(
-                animation: CurvedAnimation(
-                  parent: final AnimationController fade,
-                ),
-              ),
+              state: final ImplicitlyAnimatedWidgetState state &&
+                  ImplicitlyAnimatedWidgetState(
+                    animation: CurvedAnimation(
+                      parent: final AnimationController fade,
+                    ),
+                  ),
             )
-            when fade.isAnimating && fade.value == fade.lowerBound) {
-          fade.value = fade.upperBound;
+            when fade.isAnimating &&
+                fade.value == fade.lowerBound &&
+                _finishColors(state)) {
+          element.markNeedsBuild();
           found = true;
         }
         element.visitChildren(visit);
@@ -104,6 +108,41 @@ class _ThemeWhenShownState extends State<ThemeWhenShown> {
       if (found && passes > 1) _finishFades(passes - 1);
     });
   }
+
+  /// 把 [state] 只換顏色的那幾段停到新色；有這種的才傳回 true。
+  static bool _finishColors(ImplicitlyAnimatedWidgetState state) {
+    var found = false;
+    // 只有這裡問得到它在漸變哪些東西；原樣傳回去就什麼都沒改。
+    // ignore: invalid_use_of_protected_member
+    state.forEachTween((tween, _, _) {
+      if (tween != null && tween.begin != tween.end && _onlyColors(tween)) {
+        tween.begin = tween.end;
+        found = true;
+      }
+      return tween;
+    });
+    return found;
+  }
+
+  static bool _onlyColors(Tween<dynamic> tween) => switch (tween) {
+    Tween<Color?>(end: _?) || ThemeDataTween(end: _?) => true,
+    TextStyleTween(:final begin?, :final end?) =>
+      begin.compareTo(end) != RenderComparison.layout,
+    ShapeBorderTween(
+      begin: final OutlinedBorder begin,
+      end: final OutlinedBorder end,
+    ) =>
+      begin.dimensions == end.dimensions &&
+          begin.copyWith(side: end.side) == end,
+    DecorationTween(
+      begin: final BoxDecoration begin,
+      end: final BoxDecoration end,
+    ) =>
+      begin.padding == end.padding &&
+          begin.borderRadius == end.borderRadius &&
+          begin.shape == end.shape,
+    _ => false,
+  };
 
   @override
   void dispose() {

@@ -461,6 +461,147 @@ void main() {
     await comeBack(ThemeMode.light, () async {}, frames: 3);
   });
 
+  for (final (moment, late) in [('同一格', false), ('下一格', true)]) {
+    testWidgets('換配色後返回，露出來$moment改了資料：大小、位置、淡入照樣慢慢變，顏色已經是新的', (tester) async {
+      final mode = ValueNotifier(ThemeMode.light);
+      final big = ValueNotifier(false);
+      addTearDown(mode.dispose);
+      addTearDown(big.dispose);
+      const duration = Duration(milliseconds: 200);
+      final box = GlobalKey();
+      final plain = GlobalKey();
+      final grown = GlobalKey();
+      final fade = GlobalKey();
+      final inner = GlobalKey();
+      final body = Scaffold(
+        body: ValueListenableBuilder(
+          valueListenable: big,
+          builder: (context, big, _) {
+            final color = Theme.of(context).colorScheme.primary;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                AnimatedContainer(
+                  key: box,
+                  duration: duration,
+                  width: big ? 200 : 80,
+                  height: 20,
+                  color: color,
+                ),
+                AnimatedContainer(
+                  key: plain,
+                  duration: duration,
+                  width: big ? 200 : 80,
+                  height: 20,
+                ),
+                TweenAnimationBuilder(
+                  tween: Tween<double>(end: big ? 200 : 80),
+                  duration: duration,
+                  builder: (_, width, _) =>
+                      SizedBox(key: grown, width: width, height: 20),
+                ),
+                AnimatedOpacity(
+                  key: fade,
+                  opacity: big ? 1 : 0,
+                  duration: duration,
+                  child: const SizedBox(width: 20, height: 20),
+                ),
+                AnimatedPadding(
+                  padding: EdgeInsets.only(left: big ? 60 : 0),
+                  duration: duration,
+                  child: SizedBox(key: inner, width: 20, height: 20),
+                ),
+              ],
+            );
+          },
+        ),
+      );
+      await tester.pumpWidget(
+        ValueListenableBuilder(
+          valueListenable: mode,
+          builder: (context, value, _) => MaterialApp(
+            navigatorKey: navigator,
+            themeAnimationStyle: AnimationStyle.noAnimation,
+            theme: ThemeData(colorSchemeSeed: Colors.teal),
+            darkTheme: ThemeData(
+              colorSchemeSeed: Colors.teal,
+              brightness: Brightness.dark,
+            ),
+            themeMode: value,
+            home: ThemeWhenShown(child: body),
+          ),
+        ),
+      );
+
+      Color? colorOf(GlobalKey key) =>
+          (tester
+                      .widget<DecoratedBox>(
+                        find.descendant(
+                          of: find.byKey(key),
+                          matching: find.byType(DecoratedBox),
+                        ),
+                      )
+                      .decoration
+                  as BoxDecoration)
+              .color;
+
+      /// 蓋上、（[change] 時）換配色、返回並改資料，每一格各在哪裡。
+      Future<(List<List<double>>, List<Color?>)> comeBack({
+        required bool change,
+      }) async {
+        big.value = false;
+        await tester.pumpAndSettle();
+        navigator.currentState!.push(
+          PageRouteBuilder<void>(
+            transitionDuration: Duration.zero,
+            reverseTransitionDuration: Duration.zero,
+            pageBuilder: (_, _, _) => const Scaffold(body: Text('乙')),
+          ),
+        );
+        await tester.pumpAndSettle();
+        if (change) {
+          mode.value = mode.value == ThemeMode.light
+              ? ThemeMode.dark
+              : ThemeMode.light;
+        }
+        await tester.pump();
+        navigator.currentState!.pop();
+        if (late) await tester.pump(const Duration(milliseconds: 8));
+        big.value = true;
+        final steps = <List<double>>[];
+        final colors = <Color?>[];
+        for (var i = 0; i < 40; i++) {
+          await tester.pump(const Duration(milliseconds: 8));
+          steps.add([
+            for (final key in [box, plain, grown])
+              tester.getSize(find.byKey(key)).width,
+            tester
+                .renderObject<RenderAnimatedOpacity>(
+                  find.descendant(
+                    of: find.byKey(fade),
+                    matching: find.byType(FadeTransition),
+                  ),
+                )
+                .opacity
+                .value,
+            tester.getTopLeft(find.byKey(inner)).dx,
+          ]);
+          colors.add(colorOf(box));
+        }
+        await tester.pumpAndSettle();
+        return (steps, [...colors, colorOf(box)]);
+      }
+
+      final (usual, old) = await comeBack(change: false);
+      expect(usual[5].first, inExclusiveRange(80, 200));
+      final (steps, colors) = await comeBack(change: true);
+      expect(steps, usual);
+      // 外層與裡層各停一次，第三格起就是新色。
+      expect(colors.skip(2).map((c) => c!.toARGB32()).toSet(), hasLength(1));
+      expect(colors.last, isNot(old.last));
+    });
+  }
+
   group('換書名的繁簡', () {
     setUp(() {
       ChineseDisplay.mode.value = 0;
