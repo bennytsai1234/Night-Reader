@@ -53,20 +53,17 @@ class ReaderMenuLayout extends StatelessWidget {
     children: [
       LayoutId(
         id: _MenuSlot.top,
-        child: _recoloured(1, FramePiece(index: 1, built: built, child: top)),
+        child: recoloured(1, FramePiece(index: 1, built: built, child: top)),
       ),
       LayoutId(
         id: _MenuSlot.bottom,
-        child: _recoloured(
-          3,
-          FramePiece(index: 2, built: built, child: bottom),
-        ),
+        child: recoloured(2, FramePiece(index: 2, built: built, child: bottom)),
       ),
       if (brightness case final control?)
         LayoutId(
           id: _MenuSlot.brightness,
-          child: _recoloured(
-            2,
+          child: recoloured(
+            lastBatch,
             FramePiece(
               index: pieces,
               built: built,
@@ -87,9 +84,13 @@ class ReaderMenuLayout extends StatelessWidget {
     ],
   );
 
+  /// 換配色時最後一批：亮度條，和下選單上方那排圓鈕（由下選單自己包
+  /// [recoloured]）。兩塊都輕，下選單剩下的膠囊自己佔一格。
+  static const int lastBatch = 3;
+
   /// 換配色時第 [batch] 批才換的一塊；沒指定顏色的字照外面的預設字樣，也要
   /// 跟著這一塊一起換。
-  static Widget _recoloured(int batch, Widget piece) =>
+  static Widget recoloured(int batch, Widget piece) =>
       ThemeWhenShown.batch(batch, child: SteadyTextStyle(child: piece));
 }
 

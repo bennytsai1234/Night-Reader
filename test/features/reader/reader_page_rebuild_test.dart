@@ -216,19 +216,23 @@ void main() {
     await tearDownApp(tester);
   });
 
-  testWidgets('日夜切換：第一格只換頁面，上選單、亮度條、下選單之後一格換一塊，都換好圓才暈開', (tester) async {
+  testWidgets('日夜切換：第一格只換頁面，選單之後一格換一批，都換好圓才暈開', (tester) async {
     await openAppAndReader(tester);
     await showReaderMenu(tester);
-    final pieces = [ReaderTopMenu, ReaderBrightnessBar, ReaderBottomMenu];
-    Brightness of(Type type) =>
-        Theme.of(tester.element(find.byType(type))).brightness;
-    final page = of(ReaderPage);
-    final before = [for (final type in pieces) of(type)];
-    final after = [
-      for (final _ in pieces)
-        before.first == Brightness.dark ? Brightness.light : Brightness.dark,
-    ];
-    expect(before.toSet(), hasLength(1));
+    // 每一塊第幾格才換。
+    final pieces = {
+      find.byType(ReaderTopMenu): 1,
+      find.byType(ReaderBottomMenu): 2,
+      find.byType(ReaderBrightnessBar): 3,
+      find.byTooltip('開始自動翻頁'): 3,
+    };
+    Brightness of(Finder piece) => Theme.of(tester.element(piece)).brightness;
+    final readerPage = find.byType(ReaderPage);
+    final page = of(readerPage);
+    final before = of(pieces.keys.first);
+    final after = before == Brightness.dark
+        ? Brightness.light
+        : Brightness.dark;
     // 蓋圖上的圓有多大：還沒開始暈開時是 0。
     final reveal = find.byWidgetPredicate(
       (widget) =>
@@ -239,19 +243,21 @@ void main() {
     await tester.tap(
       find.byTooltip(page == Brightness.dark ? '切換淺色模式' : '切換深色模式'),
     );
-    for (var frame = 0; frame <= pieces.length; frame++) {
+    for (var frame = 0; frame <= 3; frame++) {
       await tester.pump(const Duration(milliseconds: 8));
-      expect(of(ReaderPage), isNot(page), reason: '第 $frame 格');
-      expect(
-        [for (final type in pieces) of(type)],
-        [...after.take(frame), ...before.skip(frame)],
-        reason: '第 $frame 格',
-      );
+      expect(of(readerPage), isNot(page), reason: '第 $frame 格');
+      for (final MapEntry(key: piece, value: at) in pieces.entries) {
+        expect(
+          of(piece),
+          frame < at ? before : after,
+          reason: '第 $frame 格的 $piece',
+        );
+      }
       expect(reveal, findsOneWidget, reason: '第 $frame 格舊畫面還蓋著');
     }
     await rest(tester);
     expect(reveal, findsNothing);
-    expect([for (final type in pieces) of(type)], after);
+    expect(pieces.keys.map(of).toSet(), {after});
     await tearDownApp(tester);
   });
 
