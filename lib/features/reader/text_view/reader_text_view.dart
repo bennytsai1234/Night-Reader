@@ -232,6 +232,13 @@ class _ReaderTextViewState extends State<ReaderTextView>
   /// 正文照目前的排版排好了（等掀紙或在畫面上）。
   bool get _textLaidOut => _stage is! _LayingOut;
 
+  /// 畫面上建了正文（可能還在紙底下）；排版中、等掀紙但還沒建時只畫紙。
+  bool get _buildsText => switch (_stage) {
+    _LayingOut() => false,
+    _AwaitingReveal(:final buildsText) => buildsText,
+    _Shown() => true,
+  };
+
   /// 手指對正文做什麼；正文回到排版中時一律是沒有。
   _FingerScroll _finger = _FingerScroll.none;
 
@@ -545,8 +552,8 @@ class _ReaderTextViewState extends State<ReaderTextView>
       _stage = const _Shown();
       _veil.reveal(reveal);
       _syncPumpState();
-      // 開始掀紙就可以長按選字，正文的拖動等紙掀完。
-      _scheduleRebuild();
+      // 這裡不重建：掀紙的第一幀只淡紙。能不能長按選字按下時才看，正文的
+      // 拖動等紙掀完。
     }());
   }
 
@@ -1120,10 +1127,11 @@ class _ReaderTextViewState extends State<ReaderTextView>
     // 蓋紙的操作結束了（取不到正文、被取代後接手的操作又失敗），或沒有
     // 操作時內容換代：沒有人接手時掀紙或重新還原。
     _releasePaper();
-    // 畫面只看生命週期、版面與世代：開書開始時狀態都沒變，不必白重建一次。
+    // 畫面只看版面與世代；生命週期只有載入中那張紙在看。定位完成時正文已經
+    // 建好、紙正要掀，不重建。開書開始時狀態都沒變，也不必白重建一次。
     if (layoutChanged ||
         contentChanged ||
-        state.lifecycle != _builtLifecycle ||
+        (!_buildsText && state.lifecycle != _builtLifecycle) ||
         state.layoutSpec != _builtLayoutSpec) {
       _scheduleRebuild();
     }
@@ -1333,7 +1341,6 @@ class _ReaderTextViewState extends State<ReaderTextView>
     if (!ok || !current()) return false;
     _lastReportedLocation = location;
     _restoredLocation = location;
-    _scheduleRebuild();
     return true;
   }
 
@@ -1693,7 +1700,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
         _builtLifecycle = state.lifecycle;
         _builtLayoutSpec = state.layoutSpec;
         // 排版中、等掀紙但正文還沒建：只畫紙。
-        if (_stage case _LayingOut() || _AwaitingReveal(buildsText: false)) {
+        if (!_buildsText) {
           return _buildLoading(state);
         }
         final controller = _scrollController ??= ReaderScrollController(
@@ -1785,14 +1792,18 @@ class _ReaderTextViewState extends State<ReaderTextView>
               child: GestureDetector(
                 // 不能選字時長按只提示原因（朗讀、自動翻頁）；閱讀選單開著
                 // 與紙蓋著時不提示。
-                onLongPressStart: controlsVisible || _veilHoldsText
+                onLongPressStart: controlsVisible
                     ? null
                     : widget.textSelectionEnabled
-                    ? (details) =>
-                          unawaited(_touch.handleLongPressStart(details))
+                    ? (details) {
+                        if (_veilHoldsText) return;
+                        unawaited(_touch.handleLongPressStart(details));
+                      }
                     : widget.onSelectionBlocked == null
                     ? null
-                    : (_) => widget.onSelectionBlocked!(),
+                    : (_) {
+                        if (!_veilHoldsText) widget.onSelectionBlocked!();
+                      },
                 child: child,
               ),
             ),
