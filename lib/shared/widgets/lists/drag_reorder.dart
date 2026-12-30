@@ -12,6 +12,7 @@ import '../../theme/app_haptics.dart';
 import '../../theme/app_tokens.dart';
 import '../skeleton/grouped_list_skeleton.dart';
 import 'grouped_section.dart';
+import 'render_restarting_list.dart';
 
 /// 放下時的結果：[id] 這一項移到 [next] 前面；後面沒有東西時 [next] 是
 /// null，接在 [previous] 後面。
@@ -234,19 +235,21 @@ class DragReorderSliverList extends SliverList {
   }) : super.builder();
 
   @override
-  RenderSliverList createRenderObject(BuildContext context) =>
-      _RenderDragList(childManager: context as SliverMultiBoxAdaptorElement)
-        ..paintBuffer = _ItemBox._areaOf(context)._paintBuffer;
+  RenderSliverList createRenderObject(BuildContext context) => _RenderDragList(
+    childManager: context as SliverMultiBoxAdaptorElement,
+    rowExtent: ListRowExtent.maybeOf(context),
+  )..paintBuffer = _ItemBox._areaOf(context)._paintBuffer;
 
   @override
   void updateRenderObject(BuildContext context, RenderSliverList renderObject) {
-    (renderObject as _RenderDragList).paintBuffer = _ItemBox._areaOf(context)
-        ._paintBuffer;
+    (renderObject as _RenderDragList)
+      ..paintBuffer = _ItemBox._areaOf(context)._paintBuffer
+      ..childrenChanged();
   }
 }
 
-class _RenderDragList extends RenderSliverList {
-  _RenderDragList({required super.childManager});
+class _RenderDragList extends RenderRestartingList {
+  _RenderDragList({required super.childManager, required super.rowExtent});
 
   ValueListenable<bool>? _paintBuffer;
   set paintBuffer(ValueListenable<bool> value) {
@@ -1588,13 +1591,17 @@ class _RenderItem extends RenderProxyBox {
     int first,
     int last,
   ) {
+    // 正被移出畫面的列還會再畫一次，這時已經量不到位置（不是有限的數字）。
+    final home = _origin.dy;
+    if (!home.isFinite) return;
     var base = Offset.zero & size;
     var leads = true;
     for (final item in _area._placed()) {
       final at = _area._indexes[item.id]!;
       if (at < first || at > last) continue;
       if (at < index) leads = false;
-      final top = item._origin.dy - _origin.dy;
+      final top = item._origin.dy - home;
+      if (!top.isFinite) continue;
       base = base.expandToInclude(
         Rect.fromLTWH(0, top, size.width, item.size.height),
       );
