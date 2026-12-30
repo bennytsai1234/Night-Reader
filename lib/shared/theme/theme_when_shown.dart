@@ -4,6 +4,7 @@ import 'package:night_reader/core/chinese/chinese_display.dart';
 
 import '../navigation/still_work.dart';
 import 'app_tokens.dart';
+import 'theme_cover.dart';
 
 /// 換配色或書名的繁簡時，看不見的頁面先留著舊的，等畫面靜止再一頁一幀補換。
 ///
@@ -13,13 +14,26 @@ import 'app_tokens.dart';
 /// 看不看得見只問 [TickerMode]：被不透明頁面完全蓋住的頁，Overlay 會關掉它；
 /// 沒露出來的分頁由主頁關掉。頁面只要要露出來（返回、右滑返回剛開始、切分頁、
 /// 左右滑動分頁），它在同一幀打開，這裡也在同一幀、畫出來之前換上現在的樣子，
-/// 所以不會有一幀看到舊的。補換只是提早做，沒輪到時也是同一幀換上；差在沒指定
-/// 顏色的字會從舊色漸變過來（[Material] 的預設字色），所以上層頁有一直在播的
-/// 動畫時也只等 [AppMotion.latencySettle]。
+/// 所以不會有一幀看到舊的。補換只是提早做，沒輪到時也是同一幀換上；差在自己
+/// 漸變的元件（沒指定顏色的字、圖示鈕、開關）會從舊色漸變過來，所以上層頁有一直
+/// 在播的動畫時也只等 [AppMotion.latencySettle]。
+///
+/// 看得見的頁面裡也用得到（[batch]）：換配色的蓋圖整張蓋著時，一頁分幾批換，
+/// 一格一批（[ThemeCover]）。這時看不看得見只問蓋圖：圓等每一批都換完才開始
+/// 暈開，沒有蓋圖就馬上換。
 class ThemeWhenShown extends StatefulWidget {
-  const ThemeWhenShown({super.key, required this.child});
+  const ThemeWhenShown({super.key, required this.child}) : batch = null;
+
+  /// 頁面裡的一塊，蓋圖蓋著時第 [batch] 批（從 1 起）才換。等的時候外面傳進來
+  /// 的內容也是舊的，所以按了就換配色的控件要自己聽它的值（Selector），不能
+  /// 靠頁面傳：剛拖完的選取塊會彈回舊的那一段，緊接著的下一次點擊也會照舊值算。
+  const ThemeWhenShown.batch(int this.batch, {super.key, required this.child});
+
+  /// 頁面自己最多分幾批；浮在頁面上的（選單）排在後面一批。
+  static const int pageBatches = 3;
 
   final Widget child;
+  final int? batch;
 
   /// [context] 所在頁面留著配色的那幾層的外面；沒有就是 [context] 自己。
   ///
@@ -28,24 +42,35 @@ class ThemeWhenShown extends StatefulWidget {
   static BuildContext outsideOf(BuildContext context) =>
       context.getInheritedWidgetOfExactType<_Outside>()?.context ?? context;
 
+  /// [context] 所在的這一塊還留著舊配色，等著輪到。自己聽設定、又只拿來畫顏色的
+  /// 內容（風格卡上的強調色）等這裡變回 false 再換，才不會全擠在點下去的那一格。
+  static bool waitingOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_Outside>()?.waiting ?? false;
+
   @override
   State<ThemeWhenShown> createState() => _ThemeWhenShownState();
 }
 
-/// 記住最外面那一層 [ThemeWhenShown] 的位置。
+/// 記住最外面那一層 [ThemeWhenShown] 的位置，與最近的那一層是不是還留著舊配色。
 class _Outside extends InheritedWidget {
-  const _Outside({required this.context, required super.child});
+  const _Outside({
+    required this.context,
+    required this.waiting,
+    required super.child,
+  });
 
   final BuildContext context;
+  final bool waiting;
 
   @override
-  bool updateShouldNotify(_Outside oldWidget) => false;
+  bool updateShouldNotify(_Outside oldWidget) => waiting != oldWidget.waiting;
 }
 
 class _ThemeWhenShownState extends State<ThemeWhenShown> {
   /// 這一頁現在用的配色與內容。
   ThemeData? _theme;
   late CupertinoThemeData _cupertino;
+  late DefaultSelectionStyle _selection;
 
   /// 這一頁現在照哪一次的繁簡（[ChineseDisplayLook]）。
   Object? _chinese;
@@ -54,28 +79,80 @@ class _ThemeWhenShownState extends State<ThemeWhenShown> {
   /// 輪到這一頁補換（[StillWork]）。
   bool _due = false;
 
-  void _catchUp() {
-    setState(() => _due = true);
+  void _catchUp() => setState(() => _due = true);
+
+  /// 上一次建的時候這一頁看不看得見。
+  bool _wasCovered = false;
+
+  /// 自己漸變的元件（[Material] 的預設字色、圖示鈕、開關…）換了顏色才開始漸變：
+  /// 看不見時補換，動畫停著、要等露出來才走；還沒補就露出來、換了配色同一格就
+  /// 打開，也是從舊色走起。
+  /// 補換完直接停到新色；同一個元件一起在變的大小、位置照樣慢慢變，露出來那一格
+  /// 剛好改了資料時，該播的動畫都還在。外層停好之後裡面的才跟著換色、開始漸變，
+  /// 所以下一幀再找一次。
+  void _finishFades([int passes = 3]) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) context.visitChildElements(_finishTextFade);
+      if (!mounted) return;
+      var found = false;
+      void visit(Element element) {
+        // 補換之前就播到一半的不是在換色，照樣留著。
+        if (element
+            case StatefulElement(
+              state: final ImplicitlyAnimatedWidgetState state &&
+                  ImplicitlyAnimatedWidgetState(
+                    animation: CurvedAnimation(
+                      parent: final AnimationController fade,
+                    ),
+                  ),
+            )
+            when fade.isAnimating &&
+                fade.value == fade.lowerBound &&
+                _finishColors(state)) {
+          element.markNeedsBuild();
+          found = true;
+        }
+        element.visitChildren(visit);
+      }
+
+      context.visitChildElements(visit);
+      if (found && passes > 1) _finishFades(passes - 1);
     });
   }
 
-  /// [Material] 的預設字色換了會漸變，看不見的頁面動畫停著、要等露出來才算：
-  /// 返回的第一幀會是舊色。趁看不見先停到新色。
-  static void _finishTextFade(Element element) {
-    if (element
-        case StatefulElement(
-          widget: AnimatedDefaultTextStyle(),
-          state: ImplicitlyAnimatedWidgetState(
-            animation: CurvedAnimation(parent: final AnimationController fade),
-          ),
-        )
-        when fade.isAnimating) {
-      fade.value = fade.upperBound;
-    }
-    element.visitChildren(_finishTextFade);
+  /// 把 [state] 只換顏色的那幾段停到新色；有這種的才傳回 true。
+  static bool _finishColors(ImplicitlyAnimatedWidgetState state) {
+    var found = false;
+    // 只有這裡問得到它在漸變哪些東西；原樣傳回去就什麼都沒改。
+    // ignore: invalid_use_of_protected_member
+    state.forEachTween((tween, _, _) {
+      if (tween != null && tween.begin != tween.end && _onlyColors(tween)) {
+        tween.begin = tween.end;
+        found = true;
+      }
+      return tween;
+    });
+    return found;
   }
+
+  static bool _onlyColors(Tween<dynamic> tween) => switch (tween) {
+    Tween<Color?>(end: _?) || ThemeDataTween(end: _?) => true,
+    TextStyleTween(:final begin?, :final end?) =>
+      begin.compareTo(end) != RenderComparison.layout,
+    ShapeBorderTween(
+      begin: final OutlinedBorder begin,
+      end: final OutlinedBorder end,
+    ) =>
+      begin.dimensions == end.dimensions &&
+          begin.copyWith(side: end.side) == end,
+    DecorationTween(
+      begin: final BoxDecoration begin,
+      end: final BoxDecoration end,
+    ) =>
+      begin.padding == end.padding &&
+          begin.borderRadius == end.borderRadius &&
+          begin.shape == end.shape,
+    _ => false,
+  };
 
   @override
   void dispose() {
@@ -89,34 +166,50 @@ class _ThemeWhenShownState extends State<ThemeWhenShown> {
     // [Theme] 的 Cupertino 配色取自上一層，不一起留著的話，每個讀主題的元件還是
     // 會跟著它重建。
     final cupertino = CupertinoTheme.of(context);
+    // 選字的顏色也是：每一段字都會問它，[Theme] 沒指定時沿用 App 根部的。
+    final selection = DefaultSelectionStyle.of(context);
     final chinese = ChineseDisplayLook.of(context);
-    final shown = TickerMode.valuesOf(context).enabled;
+    final batch = widget.batch;
+    // 每次都問，換到別的蓋圖、或又放行一批時才會重建。
+    final cover = batch == null ? null : ThemeCoverScope.of(context);
+    final covered = batch == null && !TickerMode.valuesOf(context).enabled;
     // 都沒變時內容照常更新：推入一頁也會換掉底下那頁的外殼，不必為它補一幀。
-    if (_theme == null ||
-        shown ||
-        _due ||
-        (_theme == theme && _chinese == chinese)) {
+    final waiting =
+        _theme != null &&
+        !_due &&
+        (_theme != theme || _chinese != chinese) &&
+        (batch == null ? covered : (cover?.holds(batch) ?? false));
+    if (!waiting) {
+      if (_wasCovered && _theme != null && _theme != theme) _finishFades();
       _theme = theme;
       _chinese = chinese;
       _cupertino = cupertino;
+      _selection = selection;
       // 換配色時 Navigator 會叫每一個路由重新產生頁面，不是 const 的頁面整頁
       // 重建，所以連內容一起留著。
       _child = widget.child;
-      StillWork.instance.remove(_catchUp);
-    } else {
+      if (batch == null) StillWork.instance.remove(_catchUp);
+    } else if (batch == null) {
       StillWork.instance.add(_catchUp, atMost: AppMotion.latencySettle);
     }
     _due = false;
+    _wasCovered = covered;
     final look = _chinese;
     return _Outside(
       context: ThemeWhenShown.outsideOf(context),
+      waiting: waiting,
       child: CupertinoTheme(
         data: _cupertino,
-        child: Theme(
-          data: _theme!,
-          child: look == null
-              ? _child
-              : ChineseDisplayLook(look: look, child: _child),
+        child: DefaultSelectionStyle(
+          selectionColor: _selection.selectionColor,
+          cursorColor: _selection.cursorColor,
+          mouseCursor: _selection.mouseCursor,
+          child: Theme(
+            data: _theme!,
+            child: look == null
+                ? _child
+                : ChineseDisplayLook(look: look, child: _child),
+          ),
         ),
       ),
     );
