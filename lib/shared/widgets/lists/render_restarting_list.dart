@@ -37,6 +37,9 @@ abstract interface class RestartingOffset {
 
   /// 程式正播著捲回最上面。
   bool get headingToTop;
+
+  /// 手指按著或慣性帶著：換清單的那一格捲了一點，不是另外指定了位置。
+  bool get carried;
 }
 
 /// 換清單前的一列：第幾列、排在哪裡、多高。
@@ -103,15 +106,17 @@ abstract class RenderRestartingList extends RenderSliverList {
   void performLayout() {
     final before = _before;
     _before = null;
+    final offset = _offset;
     if (constraints.scrollOffset > 0 &&
         _rowExtent > 0 &&
         (firstChild == null ||
-            before != null && constraints.scrollOffset == _lastOffset) &&
+            before != null &&
+                (constraints.scrollOffset == _lastOffset ||
+                    (offset?.carried ?? false))) &&
         !_continueNearby(before) &&
         _restart()) {
       return;
     }
-    final offset = _offset;
     if ((offset?.jumped ?? false) &&
         (_guessed ||
             _unsettled &&

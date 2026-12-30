@@ -22,6 +22,7 @@ import 'package:night_reader/shared/widgets/lists/selection_circle.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/painted_rows.dart';
 import '../../support/settle_io.dart';
 
 /// 書源管理換排序、篩選、搜尋與進出多選時，每一幀做多少事（ADR 0037）。
@@ -293,6 +294,118 @@ void main() {
     expect(shown(), everyElement(startsWith('書源29')));
   });
 
+  for (final coasting in [false, true]) {
+    for (final ms in [8, 16, 33, 50]) {
+      testWidgets('捲到深處搜尋、結果變短，備著時${coasting ? '還在滑' : '手指拖著'}'
+          '（一格 $ms 毫秒）：每一格都有書源，手指照樣拖得動', (tester) async {
+        final provider = await pumpPage(tester, count: 300);
+        final tiles = find.byType(SourceItemTile);
+        List<Element> shown() => paintedRows(tester, tiles);
+        ScrollPosition position() => tester
+            .state<ScrollableState>(
+              find
+                  .ancestor(
+                    of: find.byWidget(shown().first.widget),
+                    matching: find.byType(Scrollable),
+                  )
+                  .first,
+            )
+            .position;
+        for (final word in ['書源2', '書源29']) {
+          provider.setSearchQuery('');
+          await tester.pumpAndSettle();
+          position().jumpTo(10000);
+          await tester.pumpAndSettle();
+          final finger = await tester.startGesture(const Offset(200, 600));
+          var time = Duration.zero;
+          Future<void> move(double by) async {
+            time += Duration(milliseconds: ms);
+            await finger.moveBy(Offset(0, by), timeStamp: time);
+            await tester.pump(Duration(milliseconds: ms));
+          }
+
+          if (coasting) {
+            for (var i = 0; i < 6; i++) {
+              time += const Duration(milliseconds: 8);
+              await finger.moveBy(const Offset(0, -16), timeStamp: time);
+              await tester.pump(const Duration(milliseconds: 8));
+            }
+            await finger.up(timeStamp: time);
+            await tester.pump(Duration(milliseconds: ms));
+            expect(position().isScrollingNotifier.value, isTrue);
+          }
+          provider.setSearchQuery(word);
+          for (var i = 0; i < 40; i++) {
+            if (coasting) {
+              await tester.pump(Duration(milliseconds: ms));
+            } else {
+              await move(-15);
+            }
+            expect(shown(), isNotEmpty, reason: '「$word」第 $i 格');
+          }
+          expect(
+            shown().map(
+              (row) => (row.widget as SourceItemTile).source.bookSourceName,
+            ),
+            everyElement(startsWith(word)),
+          );
+          if (!coasting) {
+            final from = position().pixels;
+            await move(20);
+            expect(from - position().pixels, moreOrLessEquals(20));
+            await finger.up(timeStamp: time);
+          }
+          await tester.pumpAndSettle();
+          expect(position().outOfRange, isFalse);
+          expect(shown(), isNotEmpty);
+        }
+      });
+    }
+  }
+
+  testWidgets('新的清單還在備的時候按開關：作用的是看到的那一列', (tester) async {
+    final provider = await pumpPage(tester, count: 300);
+    final list = find.byType(CustomScrollView).hitTestable();
+    tester
+        .state<ScrollableState>(
+          find.ancestor(
+            of: find.byType(SourceItemTile).hitTestable().first,
+            matching: find.byType(Scrollable),
+          ),
+        )
+        .position
+        .jumpTo(10000);
+    await tester.pumpAndSettle();
+    expect(list, findsOneWidget);
+    final switches = find.byType(GroupedSwitch).hitTestable();
+    final seen = tester
+        .widgetList<SourceItemTile>(find.byType(SourceItemTile).hitTestable())
+        .toList()[2]
+        .source;
+    provider.toggleSortDesc();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 8));
+    expect(onScreen(seen.bookSourceName), findsOneWidget, reason: '還沒換上');
+    await tester.tap(
+      find.descendant(
+        of: find.ancestor(
+          of: onScreen(seen.bookSourceName),
+          matching: find.byType(SourceItemTile),
+        ),
+        matching: switches,
+      ),
+    );
+    await settleIo(tester);
+    await tester.pumpAndSettle();
+    expect(
+      [
+        for (final source in provider.allSources)
+          if (!source.enabled) source.bookSourceUrl,
+      ],
+      [seen.bookSourceUrl],
+    );
+  });
+
   testWidgets('重讀清單時只重建真的變了的那一列，之後按下去改的是新讀到的', (tester) async {
     final provider = await pumpPage(tester);
     final dao = GetIt.instance<BookSourceDao>();
@@ -364,48 +477,5 @@ void main() {
     await tapFirst();
     expect(provider.allSources.first.enabled, isFalse);
     await tester.pumpAndSettle();
-  });
-
-  testWidgets('新的清單還在備的時候按開關、刪除：作用的是看到的那一列', (tester) async {
-    final provider = await pumpPage(tester, count: 300);
-    final list = find.byType(CustomScrollView).hitTestable();
-    tester
-        .state<ScrollableState>(
-          find.ancestor(
-            of: find.byType(SourceItemTile).hitTestable().first,
-            matching: find.byType(Scrollable),
-          ),
-        )
-        .position
-        .jumpTo(10000);
-    await tester.pumpAndSettle();
-    expect(list, findsOneWidget);
-    final switches = find.byType(GroupedSwitch).hitTestable();
-    final seen = tester
-        .widgetList<SourceItemTile>(find.byType(SourceItemTile).hitTestable())
-        .toList()[2]
-        .source;
-    provider.toggleSortDesc();
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 8));
-    expect(onScreen(seen.bookSourceName), findsOneWidget, reason: '還沒換上');
-    await tester.tap(
-      find.descendant(
-        of: find.ancestor(
-          of: onScreen(seen.bookSourceName),
-          matching: find.byType(SourceItemTile),
-        ),
-        matching: switches,
-      ),
-    );
-    await settleIo(tester);
-    await tester.pumpAndSettle();
-    expect(
-      [
-        for (final source in provider.allSources)
-          if (!source.enabled) source.bookSourceUrl,
-      ],
-      [seen.bookSourceUrl],
-    );
   });
 }

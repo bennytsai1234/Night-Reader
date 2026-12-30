@@ -153,6 +153,35 @@ class _LayerPosition extends ScrollPositionWithSingleContext
   };
 
   @override
+  bool get carried => switch (activity) {
+    DragScrollActivity() ||
+    BallisticScrollActivity() ||
+    HoldScrollActivity() => true,
+    _ => false,
+  };
+
+  /// 這一格換成比較短的清單，超過底就停在新的底（[stopAtEnd]）。
+  bool _stopsAtEnd = false;
+  bool _stopped = false;
+
+  /// 手指按著時直接換清單：新的比較短、超過底的話，同一格就停在新的底，手指照樣
+  /// 拖得動。不停的話整個畫面是空的，放開才慢慢彈回來。慣性到這裡為止。
+  void stopAtEnd() {
+    if (outOfRange) return;
+    _stopsAtEnd = true;
+    _stopped = false;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _stopsAtEnd = false);
+  }
+
+  @override
+  void applyNewDimensions() {
+    final stopped = _stopped;
+    _stopped = false;
+    if (stopped && activity is BallisticScrollActivity) goIdle();
+    super.applyNewDimensions();
+  }
+
+  @override
   void jumpTo(double value) {
     // 已經在那裡就不會重新排版，不能留著等下一次。
     jumped = value != pixels;
@@ -203,6 +232,13 @@ class _LayerPosition extends ScrollPositionWithSingleContext
         correctPixels(math.max(minScrollExtent, maxScrollExtent));
         return false;
       }
+    }
+    if (_stopsAtEnd && pixels > math.max(minScrollExtent, maxScrollExtent)) {
+      _stopped = true;
+      final end = math.max(minScrollExtent, maxScrollExtent);
+      if (activity case final _Driven driven) driven.shift(pixels, end);
+      correctPixels(end);
+      return false;
     }
     return super.applyContentDimensions(minScrollExtent, maxScrollExtent);
   }
@@ -316,6 +352,10 @@ class _ListSwapState extends State<ListSwap> {
   void _update() {
     _retire(_next);
     _next = null;
+    final controller = _shown.controller;
+    if (controller.hasClients) {
+      (controller.position as _LayerPosition).stopAtEnd();
+    }
     _build(_shown..view = _view);
   }
 

@@ -227,21 +227,24 @@ void main() {
       await backToTop(tester, fling: fling);
     });
 
-    for (final (name, next) in [
-      ('反轉', all.reversed.toList()),
-      (
-        '篩一半',
-        [
-          for (final i in all)
-            if (i.isEven) i,
-        ],
-      ),
+    final reversed = all.reversed.toList();
+    final half = [
+      for (final i in all)
+        if (i.isEven) i,
+    ];
+    for (final (name, from, to) in [
+      ('反轉', all, reversed),
+      ('轉回來', reversed, all),
+      ('篩一半', all, half),
+      ('回到全部', half, all),
     ]) {
       testWidgets('$name之後${fling ? '甩' : '拖'}回最上面，途中不頓', (tester) async {
-        await pumpList(tester, all);
+        // 同一格換成別的列，高度差很多。
+        heightOf = inRuns;
+        await pumpList(tester, from);
         controller.jumpTo(5000);
         await tester.pumpAndSettle();
-        await swap(tester, next);
+        await swap(tester, to);
         await backToTop(tester, fling: fling);
       });
     }

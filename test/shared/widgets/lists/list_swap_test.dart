@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/widgets/lists/list_swap.dart';
 
+import '../../../support/painted_rows.dart';
+
 /// 清單換看法時先在底下排好再換上（ADR 0037 策略一）。
 void main() {
   late ValueNotifier<String> view;
@@ -84,7 +86,7 @@ void main() {
   /// 畫面上看得到的是哪一種看法；中間不能是空的，也不能兩份都在。
   String shownView(WidgetTester tester) {
     final names = {
-      for (final element in find.byType(Text).hitTestable().evaluate())
+      for (final element in paintedRows(tester, find.byType(Text)))
         (element.widget as Text).data!.replaceAll(RegExp(r'\d+$'), ''),
     };
     expect(names, hasLength(1), reason: '畫面上只有一份清單');
@@ -214,6 +216,28 @@ void main() {
     }
     expect(find.textContaining('丙'), findsWidgets);
     expect(find.textContaining('乙'), findsNothing);
+  });
+
+  testWidgets('按住不動時換看法：直接更新畫面上這一份，接著照樣拖得動', (tester) async {
+    // 列可以點：按住時清單還沒算是在捲，只有手指按著看得出來。
+    await pumpList(tester, onTap: (_) {});
+    position(tester).jumpTo(5000);
+    await tester.pumpAndSettle();
+    final shown = position(tester);
+    final finger = await tester.startGesture(const Offset(400, 500));
+    expect(shown.isScrollingNotifier.value, isFalse);
+    view.value = '乙';
+    for (var i = 0; i < 30; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    expect(shownView(tester), '乙');
+    expect(position(tester), same(shown), reason: '整份換掉的話手勢就斷了');
+    await finger.moveBy(const Offset(0, -30));
+    await finger.moveBy(const Offset(0, -40));
+    await tester.pump(const Duration(milliseconds: 8));
+    expect(position(tester).pixels, greaterThan(5000));
+    await finger.up();
+    await tester.pumpAndSettle();
   });
 
   testWidgets('備著的時候按住某一列：放開時作用的還是那一列', (tester) async {
