@@ -279,14 +279,13 @@ class SourceSwitchService {
     required String chapterTitle,
     CancelToken? cancelToken,
   }) async {
-    // getEnabled 已照書源管理排序，順序值相同時也保留加入的先後。
-    final sources = (await _sourceDao.getEnabled())
-        .where(
-          (source) =>
-              source.bookSourceUrl != book.origin &&
-              autoSwitchCandidateSource(source, book.bookKind),
-        )
-        .toList();
+    // 已照書源管理排序，順序值相同時也保留加入的先後。
+    final sources = await _sourceDao.readEnabled(
+      wanted: (source) =>
+          source.bookSourceUrl != book.origin &&
+          autoSwitchCandidateSource(source, book.bookKind),
+      stopped: () => cancelToken?.isCancelled ?? false,
+    );
     if (sources.isEmpty) return null;
     // 章數一樣時照書源管理的排序（上面排好的順序）。
     final rank = {

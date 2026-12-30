@@ -66,8 +66,7 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
   /// 每條規則的那一列。改了一條只有它自己重建，整份清單不動。
   Map<int, _RuleRow> _rows = {};
 
-  /// 置頂、置底之後換一個值：整份清單的順序變了，先排好再換上
-  /// （[ListSwap]）。
+  /// 置頂、置底換了看得到的順序時加一：先排好再換上（[ListSwap]）。
   int _arrangement = 0;
 
   @override
@@ -110,16 +109,24 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
 
   /// 改了規則（新增、編輯、刪除、切換啟用、置頂置底、多選、同步）之後
   /// 重讀：清單留在畫面上，讀到了直接換內容，不回到載入中。
-  Future<void> _refreshRules() async {
+  ///
+  /// [moved]：置頂、置底之後，看得到的順序變了就整份先排好再換上。
+  Future<void> _refreshRules({bool moved = false}) async {
     try {
       final rules = await _replaceDao.getAll();
       if (!mounted) return;
       final before = [for (final rule in _visibleRules) rule.id];
+      final wasEmpty = _rules.isEmpty;
       _adopt(rules);
       final after = [for (final rule in _visibleRules) rule.id];
-      // 看得到的還是同樣幾條、同樣順序：改到的那幾列自己重建。
-      if (_loadError != null || !listEquals(before, after)) {
-        setState(() => _loadError = null);
+      final rearranged = !listEquals(before, after);
+      // 看得到的還是同樣幾條、同樣順序：改到的那幾列自己重建。搜尋不到時前後
+      // 都是空的，整份規則有沒有東西也要看：「還沒有」和「找不到」不一樣。
+      if (_loadError != null || rearranged || wasEmpty != rules.isEmpty) {
+        setState(() {
+          _loadError = null;
+          if (moved && rearranged) _arrangement++;
+        });
       }
       final ids = {for (final rule in rules) rule.id};
       _selection.update(() {
@@ -254,11 +261,12 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
   /// 寫入後重讀清單；沒寫成時說「[action]失敗」。
   Future<void> _writeAndRefresh(
     String action,
-    Future<void> Function() write,
-  ) async {
+    Future<void> Function() write, {
+    bool moved = false,
+  }) async {
     try {
       await write();
-      await _refreshRules();
+      await _refreshRules(moved: moved);
     } catch (error) {
       if (!mounted) return;
       AppNotice.of(context).show(failureMessage(action, error));
@@ -272,12 +280,13 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
       );
 
   Future<void> _moveRule(ReplaceRule rule, {required bool toTop}) =>
-      _writeAndRefresh('移動規則', () async {
-        await (toTop
+      _writeAndRefresh(
+        '移動規則',
+        () => toTop
             ? _replaceDao.moveToTop(rule.id)
-            : _replaceDao.moveToBottom(rule.id));
-        _arrangement++;
-      });
+            : _replaceDao.moveToBottom(rule.id),
+        moved: true,
+      );
 
   /// 拖動一條規則：以整份規則存順序，搜尋中沒列出來的留在原位。先換好清單
   /// 再寫，寫完重讀；沒寫成時重讀會換回原本的順序。

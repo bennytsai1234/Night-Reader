@@ -8,7 +8,7 @@ void main() {
   final gap = AppMotion.stillGap + frame;
 
   /// 排 [count] 件，做了幾件記在回傳的清單。
-  List<int> queue(int count, {bool settled = false}) {
+  List<int> queue(int count, {bool settled = false, Duration? atMost}) {
     final done = <int>[];
     for (var i = 0; i < count; i++) {
       void job() {
@@ -16,7 +16,7 @@ void main() {
         WidgetsBinding.instance.scheduleFrame();
       }
 
-      StillWork.instance.add(job, settled: settled);
+      StillWork.instance.add(job, settled: settled, atMost: atMost);
       addTearDown(() => StillWork.instance.remove(job));
     }
     return done;
@@ -86,6 +86,65 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     await tester.pump(gap);
     await tester.pump(gap);
+    expect(done, [0]);
+  });
+
+  testWidgets('動畫一直在播：訂了最長等待的到期才做，一幀一件；沒訂的不做', (tester) async {
+    await tester.pumpWidget(
+      const Center(
+        child: CircularProgressIndicator(
+          color: Colors.black,
+          backgroundColor: Colors.white,
+        ),
+      ),
+    );
+    await tester.pump(frame);
+    const limit = Duration(milliseconds: 320);
+    final endless = queue(1);
+    final limited = queue(3, atMost: limit);
+    for (var i = 0; i < limit.inMilliseconds ~/ frame.inMilliseconds; i++) {
+      await tester.pump(frame);
+      expect(limited, isEmpty, reason: '第 $i 幀還沒到期');
+    }
+    for (var i = 0; i < 6; i++) {
+      final before = limited.length;
+      await tester.pump(frame);
+      expect(limited.length - before, lessThanOrEqualTo(1));
+    }
+    expect(limited, [0, 1, 2]);
+    expect(endless, isEmpty);
+
+    // 動畫沒了，沒訂的那一件照常輪到。
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(frame);
+    await tester.pump(gap);
+    expect(endless, [0]);
+  });
+
+  testWidgets('動畫一直在播時手指按著：到期也不做，放開後重新等滿', (tester) async {
+    await tester.pumpWidget(
+      const Center(
+        child: CircularProgressIndicator(
+          color: Colors.black,
+          backgroundColor: Colors.white,
+        ),
+      ),
+    );
+    await tester.pump(frame);
+    const limit = Duration(milliseconds: 320);
+    final done = queue(1, atMost: limit);
+    final gesture = await tester.startGesture(const Offset(50, 50));
+    for (var i = 0; i < 60; i++) {
+      await tester.pump(frame);
+    }
+    expect(done, isEmpty, reason: '手指按著');
+    await gesture.up();
+    for (var i = 0; i < limit.inMilliseconds ~/ frame.inMilliseconds; i++) {
+      await tester.pump(frame);
+      expect(done, isEmpty, reason: '放開後第 $i 幀');
+    }
+    await tester.pump(gap);
+    await tester.pump(frame);
     expect(done, [0]);
   });
 

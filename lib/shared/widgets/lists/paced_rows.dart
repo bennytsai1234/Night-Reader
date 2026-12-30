@@ -12,7 +12,11 @@ import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart'
 /// 每格由上往下補幾列。高度第一格就定下，捲動範圍與滑入的軌跡和一次建完時
 /// 一樣。底部面板（[AppBottomSheet]）與書源編輯的分頁共用。
 ///
-/// 系統關閉動畫（第一格就到定位）或讀屏開著時整份一次建完。
+/// 系統關閉動畫時第一格就到定位，整份一次建完。開著讀屏照樣分格：Android 上
+/// 任何無障礙服務（自動點擊、隨選朗讀、密碼管理）讀過一次畫面，引擎就把
+/// `accessibleNavigation` 開著（AccessibilityBridge.java:804，
+/// `createAccessibilityNodeInfo`），看它的話這些手機整套不分格；列幾格內就
+/// 補齊，讀屏拿得到每一列。
 class PacedRows extends StatefulWidget {
   const PacedRows({
     super.key,
@@ -42,9 +46,7 @@ class _PacedRowsState extends State<PacedRows> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_pace != null) return;
-    if (MediaQuery.disableAnimationsOf(context) ||
-        MediaQuery.accessibleNavigationOf(context) ||
-        !widget.unseen(context)) {
+    if (MediaQuery.disableAnimationsOf(context) || !widget.unseen(context)) {
       _pace = RowPace._(null);
       return;
     }

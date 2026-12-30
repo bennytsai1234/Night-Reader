@@ -35,6 +35,8 @@ void main() {
             icon: Icons.book_outlined,
             label: '第$i',
             page: _Tab(name),
+            // 主頁只停掉有這一項的分頁；沒給的話換色那一幀每一頁都重建。
+            prebuild: (_) async {},
           ),
       ],
     );
@@ -58,16 +60,29 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    Finder tabPage(String name) =>
+        find.byKey(ValueKey(name), skipOffstage: false);
+    Color colorOf(String name) =>
+        tester.widget<ColoredBox>(tabPage(name)).color;
+    // 真的畫在畫面上：沒畫的分頁座標是 NaN，拿來比範圍會誤判成露出來。
+    bool painted(String name) {
+      final element = tabPage(name).evaluate().firstOrNull;
+      if (element == null) return false;
+      RenderObject child = element.renderObject!;
+      for (var up = child.parent; up != null; child = up, up = up.parent) {
+        if (!up.paintsChild(child)) return false;
+      }
+      final rect = tester.getRect(tabPage(name));
+      return rect.isFinite && rect.overlaps(Offset.zero & size);
+    }
+
     final shown = <String>{};
     final stale = <String>[];
     void look(int frame) {
       for (final name in names) {
-        final finder = find.byKey(ValueKey(name), skipOffstage: false);
-        if (finder.evaluate().isEmpty) continue;
-        final rect = tester.getRect(finder);
-        if (!rect.overlaps(Offset.zero & size)) continue;
+        if (!painted(name)) continue;
         shown.add(name);
-        if (tester.widget<ColoredBox>(finder).color != color.value) {
+        if (colorOf(name) != color.value) {
           stale.add('第 $frame 格 $name');
         }
       }
@@ -76,6 +91,10 @@ void main() {
     final (first, last) = (tab(0), tab(2));
     color.value = Colors.green;
     final finger = await tester.startGesture(first);
+    await tester.pump();
+    expect(colorOf('甲'), Colors.green);
+    // 沒露出來的真的晚一點才換，下面才測得到東西。
+    expect([colorOf('乙'), colorOf('丙')], everyElement(Colors.red));
     for (var i = 0; i < 140; i++) {
       if (i > 20) {
         await finger.moveTo(

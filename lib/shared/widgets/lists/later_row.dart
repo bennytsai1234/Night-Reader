@@ -17,8 +17,16 @@ class RowBatch {
   int? _built;
   int _generation = 0;
 
-  /// 下一次畫的那一格（正在建的話就是這一格）是一整批新的列。
+  /// 下一次畫的那一格（正在建的話就是這一格）是一整批新的列。系統關閉動畫時
+  /// 內容立刻就看得到，照舊一次建完。
   void begin() {
+    if (SchedulerBinding
+        .instance
+        .platformDispatcher
+        .accessibilityFeatures
+        .disableAnimations) {
+      return;
+    }
     _built = 0;
     final generation = ++_generation;
     SchedulerBinding.instance.endOfFrame.then((_) {

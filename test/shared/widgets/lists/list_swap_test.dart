@@ -8,6 +8,9 @@ void main() {
 
   var swaps = 0;
 
+  /// 每一種看法有幾列。
+  int countOf(String name) => name == '少' ? 20 : 300;
+
   Future<void> pumpList(WidgetTester tester, {bool fromBlank = false}) async {
     swaps = 0;
     view = ValueNotifier('甲');
@@ -24,7 +27,7 @@ void main() {
               builder: (context, controller) => ListView.builder(
                 controller: controller,
                 itemExtent: 50,
-                itemCount: 100,
+                itemCount: countOf(name),
                 itemBuilder: (context, i) => ListSwapSlot(
                   placeholderBuilder: (_) => const SizedBox.expand(),
                   child: Text('$name$i'),
@@ -61,6 +64,57 @@ void main() {
 
     await tester.pumpWidget(const SizedBox());
     expect(tester.takeException(), isNull);
+  });
+
+  ScrollPosition position(WidgetTester tester) =>
+      PrimaryScrollController.of(tester.element(find.byType(ListSwap)))
+          .position;
+
+  testWidgets('捲到深處換看法：下一幀就是新的，位置照舊', (tester) async {
+    await pumpList(tester);
+    position(tester).jumpTo(10000);
+    await tester.pumpAndSettle();
+    expect(find.text('甲205').hitTestable(), findsOneWidget);
+    view.value = '乙';
+    await tester.pump();
+    expect(find.text('乙205').hitTestable(), findsOneWidget);
+    expect(find.textContaining('甲', skipOffstage: false), findsNothing);
+    expect(position(tester).pixels, 10000);
+  });
+
+  testWidgets('捲下去後結果變少：同一幀停到新的底，不往回滑', (tester) async {
+    await pumpList(tester);
+    position(tester).jumpTo(10000);
+    await tester.pumpAndSettle();
+    view.value = '少';
+    final offsets = <double>{};
+    for (var i = 0; i < 40; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      if (find.textContaining('少').evaluate().isEmpty) continue;
+      offsets.add(position(tester).pixels);
+    }
+    expect(offsets, {position(tester).maxScrollExtent});
+    expect(position(tester).maxScrollExtent, 20 * 50 - 600);
+  });
+
+  testWidgets('頂端換到一半就往下捲：手指照舊捲得動，換上後位置不跳回頂端', (tester) async {
+    await pumpList(tester);
+    view.value = '乙';
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 8));
+    final finger = await tester.startGesture(const Offset(400, 500));
+    for (var i = 0; i < 30; i++) {
+      final before = position(tester).pixels;
+      await finger.moveBy(const Offset(0, -20));
+      await tester.pump(const Duration(milliseconds: 8));
+      final moved = position(tester).pixels - before;
+      expect(moved, inInclusiveRange(0, 20), reason: '第 $i 幀');
+      if (i > 1) expect(moved, 20, reason: '第 $i 幀');
+    }
+    await finger.up();
+    await tester.pumpAndSettle();
+    expect(position(tester).pixels, greaterThan(500));
+    expect(find.textContaining('甲', skipOffstage: false), findsNothing);
   });
 
   testWidgets('第一份直接建；換看法時一幀一列', (tester) async {
