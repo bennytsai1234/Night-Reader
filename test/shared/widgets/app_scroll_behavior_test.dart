@@ -177,7 +177,10 @@ void main() {
     return controller;
   }
 
-  Future<ScrollPosition> openComic(WidgetTester tester) async {
+  Future<ScrollPosition> openComic(
+    WidgetTester tester, {
+    bool zoomed = false,
+  }) async {
     tester.view.physicalSize = const Size(400, 800);
     tester.view.devicePixelRatio = 1;
     tester.view.display.refreshRate = 120;
@@ -215,6 +218,14 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
     }
     expect(comicImagesSettled(), isTrue, reason: '滑動前圖片應已準備好');
+    if (zoomed) {
+      await tester.tapAt(const Offset(200, 400));
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.tapAt(const Offset(200, 400));
+      await tester.pumpAndSettle();
+      final box = tester.renderObject<RenderBox>(find.byType(Scrollable));
+      expect(box.getTransformTo(null).getMaxScaleOnAxis(), closeTo(2, .001));
+    }
     return tester.state<ScrollableState>(find.byType(Scrollable)).position;
   }
 
@@ -439,7 +450,7 @@ void main() {
         : const [8, 22, 30, 38, 40];
     final phases = heavyTests ? const [0, 2, 4, 6] : const [0, 5];
     final problems = <String>[];
-    for (final hz in [60, 90, 120, 240]) {
+    for (final hz in [60, 90, 120, 240, 480]) {
       for (final (speed, ease) in [
         (480, false),
         (1440, false),
@@ -813,6 +824,113 @@ void main() {
       );
       expectForward(path);
       expect(path.last, closeTo(2000 + 4 * eased, .01));
+    }
+  });
+
+  // 放手前後照同一套規則判斷算不算甩：清單跟著平台，條漫跟著自己的手勢。
+  group('放手前後判斷一致', () {
+    /// 先等速，再照 [ending] 一步步慢下來，單位是每秒多少邏輯像素。
+    List<double> slowing(List<double> ending) => [
+      for (final speed in [...List.filled(18, ending.first), ...ending])
+        speed / 120,
+    ];
+
+    testWidgets('iOS 估的速度夠快、一般算法不夠快，放開晚到也接著滑', (tester) async {
+      final steps = slowing([340, 320, 220, 150, 130, 100, 55]);
+      Future<List<double>> run(int still) async {
+        final list = await open(tester);
+        return _drag(
+          tester,
+          () => list.offset,
+          moves: steps.length,
+          distances: steps,
+          step: const Offset(0, -1),
+          still: still,
+        );
+      }
+
+      final direct = await run(1000);
+      expect(
+        direct.last - 2000,
+        greaterThan(steps.reduce((a, b) => a + b) + 10),
+      );
+      for (final still in [16000, 23000, 30000]) {
+        final path = await run(still);
+        expect(path.last, closeTo(direct.last, .1), reason: '晚 $still');
+        expect(_dip(path), greaterThan(.5), reason: '晚 $still');
+      }
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+    testWidgets('iOS 放開也不算甩的慢拖，晚放開不多走', (tester) async {
+      final steps = [...List.filled(19, 2.0), ...List.filled(3, 2 / 3)];
+      Future<double> run(int still) async {
+        final list = await open(tester);
+        final path = await _drag(
+          tester,
+          () => list.offset,
+          moves: steps.length,
+          distances: steps,
+          step: const Offset(0, -1),
+          still: still,
+        );
+        return path.last;
+      }
+
+      final direct = await run(1000);
+      // 起步要先走一小段才算拖動，不會比手指多。
+      expect(direct - 2000, inInclusiveRange(30, 40.1));
+      for (final still in [23000, 38000]) {
+        expect(await run(still), closeTo(direct, .1), reason: '晚 $still');
+      }
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+    testWidgets('放大的條漫，放開晚到也接著滑', (tester) async {
+      for (final steps in [
+        slowing([400, 290, 210, 160, 120, 90]),
+        slowing([330, 260, 200, 150, 100, 70]),
+      ]) {
+        Future<List<double>> run(int still) async {
+          final position = await openComic(tester, zoomed: true);
+          final start = position.pixels;
+          return _drag(
+            tester,
+            () => (position.pixels - start) * 2,
+            moves: steps.length,
+            distances: steps,
+            step: const Offset(0, -1),
+            still: still,
+          );
+        }
+
+        final direct = await run(1000);
+        for (final still in [23000, 30000, 38000]) {
+          final path = await run(still);
+          expect(path.last, closeTo(direct.last, .2), reason: '晚 $still');
+          expect(_dip(path), greaterThan(.5), reason: '晚 $still');
+        }
+      }
+    });
+  });
+
+  testWidgets('放大的條漫慢慢收尾才按住，畫面上多走的和沒放大一樣多', (tester) async {
+    for (final zoomed in [false, true]) {
+      Future<double> run({required bool repeat}) async {
+        final position = await openComic(tester, zoomed: zoomed);
+        final start = position.pixels;
+        final path = await _drag(
+          tester,
+          () => (position.pixels - start) * (zoomed ? 2 : 1),
+          moves: 24,
+          step: const Offset(0, -12),
+          distances: _easing,
+          still: 250000,
+          repeat: repeat,
+        );
+        return path.last;
+      }
+
+      final extra = await run(repeat: false) - await run(repeat: true);
+      expect(extra, closeTo(3.5, .02), reason: zoomed ? '放大兩倍' : '原尺寸');
     }
   });
 

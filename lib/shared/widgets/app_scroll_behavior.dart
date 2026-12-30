@@ -28,7 +28,9 @@ class AppScrollBehavior extends MaterialScrollBehavior {
 class _ReleaseVelocityTracker extends VelocityTracker {
   _ReleaseVelocityTracker(this._down, this._build, this._scrollable)
     : _tracker = _build(_down),
-      super.withKind(_down.kind);
+      super.withKind(_down.kind) {
+    TouchTrack.glideOf(_down.pointer)?.onRelease(_scrollable, _speed);
+  }
 
   final PointerEvent _down;
   final GestureVelocityTrackerBuilder _build;
@@ -46,7 +48,21 @@ class _ReleaseVelocityTracker extends VelocityTracker {
       return _tracker.getVelocityEstimate();
     }
     release.scrollable = _scrollable;
-    return _local(release.estimate(_build(_down)));
+    return _estimate(release);
+  }
+
+  VelocityEstimate _estimate(TouchRelease release) =>
+      _local(release.estimate(_build(_down)));
+
+  /// 清單的手勢拿到這個估計會怎麼判斷，和 [VerticalDragGestureRecognizer] 相同。
+  double _speed(TouchRelease release, ScrollPhysics physics) {
+    final estimate = _estimate(release);
+    final dy = estimate.pixelsPerSecond.dy;
+    if (dy.abs() <= physics.minFlingVelocity ||
+        estimate.offset.dy.abs() <= physics.minFlingDistance) {
+      return 0;
+    }
+    return dy.clamp(-physics.maxFlingVelocity, physics.maxFlingVelocity);
   }
 
   /// 觸控是整個畫面的座標，清單可能放在縮放或旋轉過的畫面裡。

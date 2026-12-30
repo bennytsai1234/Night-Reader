@@ -1,8 +1,15 @@
 import 'dart:math' as math;
 
-import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
+import 'package:night_reader/core/input/native_touch.dart';
+
+/// 放開 [release] 這根手指時，接手勢的清單會用多快的速度滑：沿清單的方向，每秒
+/// 多少內容座標，往下為正，不算甩就是零。[physics] 是清單的捲動方式。
+typedef ReleaseSpeed = double Function(
+  TouchRelease release,
+  ScrollPhysics physics,
+);
 
 /// 一次拖動。拖的是哪一個清單、先走了多遠、還差手指多少都記在這裡，跟著這根
 /// 手指走，和清單包了幾層物理、途中換成哪一份清單無關。
@@ -10,12 +17,12 @@ import 'package:flutter/widgets.dart';
 /// 短暫缺少座標時，只推進這個清單，不合成手指事件，也不變更翻頁、面板和返回
 /// 手勢看到的速度。
 final class TouchGlide {
-  /// 最多先走多遠（邏輯像素）。猜錯時文字只多走這一小段。
+  /// 最多先走多遠（畫面上的邏輯像素，放大過也一樣）。猜錯時文字只多走這一小段。
   static const double _limit = 3.5;
 
   /// 走到上限前，每秒至少還留多少可走（邏輯像素）。不在前兩格就用完，等放開的
   /// 這段時間文字不會整個停住。
-  static const double _creep = 85;
+  static const double _creep = 115;
 
   ScrollPositionWithSingleContext? _owner;
   BuildContext? _context;
@@ -23,7 +30,14 @@ final class TouchGlide {
   /// 手勢由哪一個清單接著。途中換了一份時和 [_context] 不同。
   BuildContext? _home;
   bool _applying = false;
+
+  /// 手指按到的每個清單各自怎麼放手，按下時就登記好。先走和真的放手問同一份，
+  /// 不會一邊停住、另一邊又滑出去。
+  final Map<BuildContext, ReleaseSpeed> _speeds = {};
   Simulation? _curve;
+
+  /// 畫面上的一個邏輯像素是多少內容座標。
+  double _unit = 1;
 
   /// 沿曲線先走了多遠，不含清單自己補的位置。
   double _advanced = 0;
@@ -87,6 +101,10 @@ final class TouchGlide {
     if (_owner != null) _owner = to;
   }
 
+  /// 這根手指由 [context] 接著的話，放手的速度照 [speed] 算。
+  void onRelease(BuildContext context, ReleaseSpeed speed) =>
+      _speeds[context] = speed;
+
   /// 接著手勢的清單 [context] 放手時，實際要滑的是哪一個。
   BuildContext heldBy(BuildContext context) =>
       context == _home ? _context! : context;
@@ -101,8 +119,14 @@ final class TouchGlide {
 
   /// 沒有下一筆座標時，只借用捲動中的自由滑行曲線。碰到邊界就停。
   ///
-  /// [elapsed] 是最後的移動走完多久，超過 [window] 才放手就不再滑行。
-  bool advance(int elapsed, int window, VelocityEstimate? Function() speed) {
+  /// [elapsed] 是最後的移動走完多久，超過 [window] 才放手就不再滑行。[release]
+  /// 是現在就放手的話會收到的那一次，手指往 [direction] 走。
+  bool advance(
+    int elapsed,
+    int window,
+    TouchRelease Function() release, {
+    required double direction,
+  }) {
     final owner = _owner;
     if (owner == null || _finished) return false;
     final context = _context!;
@@ -119,20 +143,18 @@ final class TouchGlide {
       if (_credit != 0) return false;
       final box = context.findRenderObject();
       if (box is! RenderBox || !box.attached) return false;
-      final estimate = speed();
+      final speed = _speeds[_home];
+      if (speed == null || !_home!.mounted) return false;
       final physics = owner.physics;
-      if (estimate == null) return false;
-      double along(Offset global) =>
-          (box.globalToLocal(global) - box.globalToLocal(Offset.zero)).dy;
-      final speedAlong = along(estimate.pixelsPerSecond);
-      // 現在放開也不算甩的慢拖，不先走。
-      if (speedAlong.abs() <= physics.minFlingVelocity ||
-          along(estimate.offset).abs() <= physics.minFlingDistance) {
-        return false;
-      }
-      final velocity =
-          (owner.axisDirection == AxisDirection.up ? speedAlong : -speedAlong)
-              .clamp(-physics.maxFlingVelocity, physics.maxFlingVelocity);
+      final along = speed(release(), physics);
+      if (along == 0) return false;
+      final unit =
+          (box.globalToLocal(const Offset(0, 1)) -
+                  box.globalToLocal(Offset.zero))
+              .dy;
+      if (along.sign != direction * unit.sign) return false;
+      _unit = unit.abs();
+      final velocity = owner.axisDirection == AxisDirection.up ? along : -along;
       final curve = physics.createBallisticSimulation(owner, velocity);
       if (curve is! ClampingScrollSimulation &&
           curve is! BouncingScrollSimulation) {
@@ -146,7 +168,7 @@ final class TouchGlide {
     _seen += passed;
     _at = timeAt(
       curve,
-      _limit - _creep * left / Duration.microsecondsPerSecond,
+      _unit * (_limit - _creep * left / Duration.microsecondsPerSecond),
       from: _at,
       to: _at + passed / Duration.microsecondsPerSecond / timeDilation,
     );
@@ -163,7 +185,7 @@ final class TouchGlide {
       _advanced = next;
     }
     _finished =
-        (left == 0 && next.abs() > _limit - .001) ||
+        (left == 0 && next.abs() > _unit * _limit - .001) ||
         curve.isDone(_at) ||
         owner.atEdge;
     return !_finished;

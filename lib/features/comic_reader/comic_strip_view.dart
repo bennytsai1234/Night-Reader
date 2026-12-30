@@ -718,6 +718,12 @@ class _ComicStripViewState extends State<ComicStripView>
   // ─── 手勢 ───────────────────────────────────────────────────────────
 
   void _onPointerDown(PointerDownEvent event) {
+    if (_scroll.hasClients) {
+      TouchTrack.glideOf(event.pointer)?.onRelease(
+        _scroll.position.context.storageContext,
+        (release, _) => _contentSpeed(release.velocity),
+      );
+    }
     _restoring = null;
     _neighboursHeld = false;
     // 慣性滑動或自動捲動中按下去只停下來，不算點擊（同 Mihon）：點擊區域
@@ -785,15 +791,20 @@ class _ComicStripViewState extends State<ComicStripView>
     );
   }
 
+  /// 手指在畫面上的速度，換成清單自己每秒捲多少。
+  double _contentSpeed(Velocity velocity) =>
+      velocity.pixelsPerSecond.dy / _scale;
+
   void _onScaleEnd(ScaleEndDetails details) {
     final release = TouchRelease.current;
-    final velocity = TouchRelease.velocityOr(details.velocity).pixelsPerSecond;
+    final flung = TouchRelease.velocityOr(details.velocity);
+    final velocity = flung.pixelsPerSecond;
     final drag = _drag;
     _drag = null;
     if (drag != null) {
       // 清單自己不收拖動，由這裡告訴放開的是它。
       release?.scrollable = _scroll.position.context.storageContext;
-      final vy = velocity.dy / _scale;
+      final vy = _contentSpeed(flung);
       drag.end(
         DragEndDetails(
           velocity: Velocity(pixelsPerSecond: Offset(0, vy)),
