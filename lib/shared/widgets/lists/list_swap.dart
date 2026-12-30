@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show precisionErrorTolerance;
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/lists/render_restarting_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/cover_reveal.dart';
@@ -124,7 +125,11 @@ class _LayerController extends ScrollController {
 
 /// 在底下備著時超過底就直接停在底，列一一建好、總長變了也跟著貼住底。平常的
 /// 捲動會當成捲過頭，再慢慢彈回來。
-class _LayerPosition extends ScrollPositionWithSingleContext {
+///
+/// 清單校正列的位置時（[RenderRestartingList]），捲動的數字跟著變、畫面不動：
+/// 程式正在播的捲動改從新的數字接著走，跳到某個位置的照樣停在那裡。
+class _LayerPosition extends ScrollPositionWithSingleContext
+    implements RestartingOffset {
   _LayerPosition({
     required super.physics,
     required super.context,
@@ -139,7 +144,59 @@ class _LayerPosition extends ScrollPositionWithSingleContext {
   bool _atEnd = false;
 
   @override
+  bool jumped = false;
+
+  @override
+  bool get headingToTop => switch (activity) {
+    _Driven(:final toTop) => toTop,
+    _ => false,
+  };
+
+  @override
+  void jumpTo(double value) {
+    // 已經在那裡就不會重新排版，不能留著等下一次。
+    jumped = value != pixels;
+    super.jumpTo(value);
+  }
+
+  @override
+  Future<void> animateTo(
+    double to, {
+    required Duration duration,
+    required Curve curve,
+  }) {
+    if ((to - pixels).abs() < physics.toleranceFor(this).distance) {
+      jumpTo(to);
+      return Future.value();
+    }
+    final activity = _Driven(
+      this,
+      from: pixels,
+      to: to,
+      duration: duration,
+      curve: curve,
+      vsync: context.vsync,
+      onTop: () => jumped = true,
+    );
+    beginActivity(activity);
+    return activity.done;
+  }
+
+  @override
+  void correctBy(double correction) {
+    // 跳過去的和原本的畫面不相連，停在指定的位置就好；一格跨過最上面時停在
+    // 最上面，不當成捲過頭。
+    if (jumped) return super.correctBy(0);
+    final target = math.max(math.min(pixels, 0.0), pixels + correction);
+    if (activity case final _Driven driven) {
+      if (!driven.shift(pixels, target)) return super.correctBy(0);
+    }
+    super.correctBy(target - pixels);
+  }
+
+  @override
   bool applyContentDimensions(double minScrollExtent, double maxScrollExtent) {
+    jumped = false;
     if (controller.preparing) {
       _atEnd = _atEnd || pixels > maxScrollExtent;
       if (_atEnd && pixels != maxScrollExtent) {
@@ -148,6 +205,51 @@ class _LayerPosition extends ScrollPositionWithSingleContext {
       }
     }
     return super.applyContentDimensions(minScrollExtent, maxScrollExtent);
+  }
+}
+
+/// 程式播的捲動，途中位置校正時接得下去（[_LayerPosition.correctBy]）。
+class _Driven extends DrivenScrollActivity {
+  _Driven(
+    super.delegate, {
+    required super.from,
+    required super.to,
+    required super.duration,
+    required super.curve,
+    required super.vsync,
+    required this.onTop,
+  }) : _to = to,
+       _target = to;
+
+  /// 要去最上面的到了：上面還有沒排到的列，就直接從第一列排。
+  final VoidCallback onTop;
+
+  /// 原本的終點，與校正後的終點。
+  final double _to;
+  double _target;
+
+  /// 剩下的路比原本長幾倍。
+  double _scale = 1;
+
+  bool get toTop => _to <= 0;
+
+  /// 捲到 [from] 時位置改成 [to]，之後從那裡接著走。要去最上面的終點不變，剩下
+  /// 的路跟著變長變短；要去別的地方的，終點一起挪。已經到了就不挪，回傳
+  /// false。
+  bool shift(double from, double to) {
+    if (!toTop) {
+      _target += to - from;
+      return true;
+    }
+    if ((from - _target).abs() < precisionErrorTolerance) return false;
+    _scale *= (to - _target) / (from - _target);
+    return true;
+  }
+
+  @override
+  bool applyMoveTo(double value) {
+    if (toTop && value <= _to) onTop();
+    return super.applyMoveTo(_target + (value - _to) * _scale);
   }
 }
 

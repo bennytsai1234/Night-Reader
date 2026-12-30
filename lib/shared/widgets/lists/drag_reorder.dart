@@ -237,7 +237,7 @@ class DragReorderSliverList extends SliverList {
   @override
   RenderSliverList createRenderObject(BuildContext context) => _RenderDragList(
     childManager: context as SliverMultiBoxAdaptorElement,
-    rowExtent: ListRowExtent.of(context),
+    rowExtent: ListRowExtent.maybeOf(context),
   )..paintBuffer = _ItemBox._areaOf(context)._paintBuffer;
 
   @override
