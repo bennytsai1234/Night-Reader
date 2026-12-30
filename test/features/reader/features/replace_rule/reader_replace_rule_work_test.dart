@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -222,6 +224,37 @@ void main() {
     expect(rule(299), findsNothing);
     expect(offsets, {position(tester).maxScrollExtent});
   });
+
+  for (final pushed in [false, true]) {
+    testWidgets('捲到深處換搜尋字${pushed ? '（推入的頁面）' : ''}：只建附近的列', (tester) async {
+      await openPage(tester, count: 300);
+      if (pushed) {
+        // 推入的頁面進場時先建好的第一列會一直留著。
+        unawaited(
+          tester
+              .state<NavigatorState>(find.byType(Navigator).first)
+              .push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const ReaderReplaceRulePage(),
+                ),
+              ),
+        );
+        for (var i = 0; i < 100; i++) {
+          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+          await tester.pump(const Duration(milliseconds: 8));
+        }
+      }
+      position(tester).jumpTo(12000);
+      await settleIo(tester);
+      for (final word in ['規則1', '規則2', '']) {
+        final rows = await rowsPerFrame(
+          tester,
+          () => tester.enterText(find.byType(TextField), word),
+        );
+        expect(rows, everyElement(lessThan(20)), reason: '搜尋「$word」');
+      }
+    });
+  }
 
   testWidgets('已經在最上面的再置頂：順序沒變，接著刪除馬上換', (tester) async {
     await openPage(tester);

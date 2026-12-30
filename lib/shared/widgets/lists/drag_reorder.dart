@@ -12,6 +12,7 @@ import '../../theme/app_haptics.dart';
 import '../../theme/app_tokens.dart';
 import '../skeleton/grouped_list_skeleton.dart';
 import 'grouped_section.dart';
+import 'render_restarting_list.dart';
 
 /// 放下時的結果：[id] 這一項移到 [next] 前面；後面沒有東西時 [next] 是
 /// null，接在 [previous] 後面。
@@ -240,12 +241,13 @@ class DragReorderSliverList extends SliverList {
 
   @override
   void updateRenderObject(BuildContext context, RenderSliverList renderObject) {
-    (renderObject as _RenderDragList).paintBuffer = _ItemBox._areaOf(context)
-        ._paintBuffer;
+    (renderObject as _RenderDragList)
+      ..paintBuffer = _ItemBox._areaOf(context)._paintBuffer
+      ..childrenChanged();
   }
 }
 
-class _RenderDragList extends RenderSliverList {
+class _RenderDragList extends RenderRestartingList {
   _RenderDragList({required super.childManager});
 
   ValueListenable<bool>? _paintBuffer;
