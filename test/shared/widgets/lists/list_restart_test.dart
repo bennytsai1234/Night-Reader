@@ -21,16 +21,27 @@ void main() {
   late double Function(int id) heightOf;
   setUp(() => heightOf = mixed);
 
-  Future<void> pumpList(WidgetTester tester, List<int> first) async {
+  /// [keepFirst] 時第一次建的列捲走後留著，和進場先建好的列一樣。
+  Future<void> pumpList(
+    WidgetTester tester,
+    List<int> first, {
+    bool keepFirst = false,
+  }) async {
+    var entering = keepFirst;
     ids = ValueNotifier(first);
     addTearDown(ids.dispose);
     await tester.pumpWidget(
       MaterialApp(
+        // 到頂時的拉長效果會讓每一列移動的距離不同，這裡只量清單排的位置。
+        scrollBehavior: const MaterialScrollBehavior().copyWith(
+          overscroll: false,
+        ),
         home: Scaffold(
           body: ValueListenableBuilder(
             valueListenable: ids,
             builder: (context, list, _) => DragReorder(
               ids: list,
+              slidesChanges: keepFirst,
               onReorder: (_) {},
               // 看法一直不變：每次都直接更新畫面上這一份。
               child: ListSwap(
@@ -47,7 +58,8 @@ void main() {
                         itemBuilder: (context, i) => DragReorderItem(
                           key: ValueKey(list[i]),
                           id: list[i],
-                          child: Builder(
+                          child: _Keep(
+                            keep: () => entering,
                             builder: (context) {
                               built.add(list[i]);
                               return SizedBox(
@@ -71,6 +83,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    entering = false;
   }
 
   List<int> range(int from, int count) => [
@@ -217,6 +230,223 @@ void main() {
     expect(shown(tester)[0], 80);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('開頭的列還留著沒拆時，把看得到的列置頂：交錯滑過去，不出錯', (tester) async {
+    heightOf = (id) => [56.0, 68.0, 80.0, 92.0, 104.0][Random(id).nextInt(5)];
+    for (final by in [200.0, 330.0, 460.0, 700.0]) {
+      await pumpList(tester, all, keepFirst: true);
+      await tester.dragFrom(const Offset(400, 300), Offset(0, -by));
+      await tester.pumpAndSettle();
+      final visible = shown(tester).entries
+          .where((row) => row.value > -40 && row.value < 600)
+          .map((row) => row.key);
+      for (final id in visible.toList()) {
+        ids.value = [id, ...all.where((other) => other != id)];
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: '捲 $by，置頂 $id');
+        ids.value = all;
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: '捲 $by，放回 $id');
+      }
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  for (final (tall, heights) in [('高矮相間', mixed), ('一段矮一段高', inRuns)]) {
+    for (final depth in [150.0, 300.0, 400.0, 900.0, 2500.0, 9000.0]) {
+      testWidgets('捲到 ${depth.toInt()} 一次刪到不滿一個畫面（$tall）：'
+          '同一格就停好，不空白、不彈回', (tester) async {
+        for (final left in [
+          range(0, 5),
+          range(2, 6),
+          range(100, 6),
+          range(295, 5),
+          [for (var i = 7; i < 300; i += 60) i],
+          [299],
+        ]) {
+          heightOf = heights;
+          await pumpList(tester, all);
+          for (var y = 0.0; y < depth; y += 300) {
+            controller.jumpTo(y);
+            await tester.pump();
+          }
+          controller.jumpTo(depth);
+          await tester.pumpAndSettle();
+          await swap(tester, left);
+          final max = controller.position.maxScrollExtent;
+          expect(controller.offset, lessThanOrEqualTo(max), reason: '$left');
+          await expectStill(tester);
+          controller.jumpTo(0);
+          await tester.pump();
+          var top = 80.0;
+          for (final id in left) {
+            if (top >= 600) break;
+            expect(shown(tester)[id], moreOrLessEquals(top), reason: '$left');
+            top += heightOf(id);
+          }
+          expect(tester.takeException(), isNull);
+          await tester.pumpWidget(const SizedBox());
+        }
+      });
+    }
+  }
+
+  // 前面的列比推算的矮：到最上面時第一列還差一點，已經沒得往回捲。
+  for (final (first, sign) in [('矮的', 1), ('高的', -1)]) {
+    for (final step in [150.0, 400.0, 900.0]) {
+      testWidgets('換成$first在前面，一格拖 ${step.toInt()} 到最上面：不空白，從第一列排起', (
+        tester,
+      ) async {
+        for (final depth in [300.0, 700.0, 1500.0, 4000.0]) {
+          heightOf = mixed;
+          final next = [...all]
+            ..sort((a, b) => sign * mixed(a).compareTo(mixed(b)));
+          await pumpList(tester, all);
+          for (var y = 0.0; y < depth; y += 300) {
+            controller.jumpTo(y);
+            await tester.pump();
+          }
+          controller.jumpTo(depth);
+          await tester.pumpAndSettle();
+          await swap(tester, next);
+          final finger = await tester.startGesture(const Offset(400, 20));
+          for (var i = 0; i < 80 && controller.offset > 0; i++) {
+            await finger.moveBy(Offset(0, step));
+            await tester.pump(const Duration(milliseconds: 50));
+            expect(tester.takeException(), isNull, reason: '$depth 第 $i 格');
+            expect(shown(tester), isNotEmpty, reason: '$depth 第 $i 格');
+          }
+          await finger.up();
+          await tester.pumpAndSettle();
+          expect(controller.offset, 0);
+          var top = 80.0;
+          for (final id in next) {
+            if (top >= 600) break;
+            expect(shown(tester)[id], moreOrLessEquals(top), reason: '$depth');
+            top += heightOf(id);
+          }
+          await tester.pumpWidget(const SizedBox());
+        }
+      });
+    }
+  }
+
+  testWidgets('換過清單後把鄰列捲進畫面（讀屏、拖到邊緣）：只挪那一點，看到的列不換掉', (tester) async {
+    heightOf = inRuns;
+    await pumpList(tester, all);
+    controller.jumpTo(12000);
+    await tester.pumpAndSettle();
+    await swap(tester, starting('1'));
+    for (final by in [-40.0, -40.0, 60.0, -300.0, 200.0]) {
+      final before = shown(tester);
+      controller.jumpTo(controller.offset + by);
+      await tester.pump();
+      final now = shown(tester);
+      final moved = [
+        for (final MapEntry(:key, :value) in now.entries)
+          if (before[key] case final from?) value - from,
+      ];
+      expect(moved, isNotEmpty, reason: '挪 $by');
+      for (final each in moved) {
+        expect(each, moreOrLessEquals(-by, epsilon: 0.01));
+      }
+    }
+  });
+
+  for (final (name, to) in [
+    ('反轉', all.reversed.toList()),
+    (
+      '換成另一份、每列都矮',
+      [
+        for (final i in range(1200, 900))
+          if (inRuns(i) == 48) i,
+      ],
+    ),
+    (
+      '篩掉一半',
+      [
+        for (final i in all)
+          if (i.isEven) i,
+      ],
+    ),
+  ]) {
+    testWidgets('手指拖著的那一格清單$name，接著拖回最上面：每一格跟著手指走', (tester) async {
+      // 同一格換成別的列，高度差很多。
+      heightOf = inRuns;
+      await pumpList(tester, all);
+      controller.jumpTo(5000);
+      await tester.pumpAndSettle();
+      final finger = await tester.startGesture(const Offset(400, 100));
+      await finger.moveBy(const Offset(0, 30));
+      await tester.pump();
+      await finger.moveBy(const Offset(0, 45));
+      expect(await swap(tester, to), lessThan(40), reason: '從附近的列重排');
+      var before = shown(tester);
+      expect(before, isNotEmpty);
+      for (var i = 0; i < 2000 && controller.offset > 0; i++) {
+        // 到頂的那一格只走剩下的一點：多走或少走就是那一格跳了一下。
+        final by = min(45.0, controller.offset);
+        await finger.moveBy(const Offset(0, 45));
+        await tester.pump(const Duration(milliseconds: 8));
+        final now = shown(tester);
+        final moved = [
+          for (final MapEntry(:key, :value) in now.entries)
+            if (before[key] case final from?) value - from,
+        ];
+        expect(moved, isNotEmpty);
+        for (final each in moved) {
+          expect(each, moreOrLessEquals(by, epsilon: 0.01));
+        }
+        before = now;
+      }
+      await finger.up();
+      await tester.pumpAndSettle();
+      expect(controller.offset, 0);
+      expect(shown(tester)[to.first], moreOrLessEquals(80));
+    });
+  }
+
+  for (final (name, fling, by) in [
+    ('手指拖著', false, -20.0),
+    ('往下甩、還有慣性', true, -20.0),
+    ('往回甩、還有慣性', true, 20.0),
+  ]) {
+    testWidgets('$name時資料變短：同一格停在新的底，不留白', (tester) async {
+      await pumpList(tester, all);
+      controller.jumpTo(12000);
+      await tester.pumpAndSettle();
+      final finger = await tester.startGesture(const Offset(400, 500));
+      for (var i = 0; i < 6; i++) {
+        await finger.moveBy(
+          Offset(0, by),
+          timeStamp: Duration(milliseconds: 8 * i),
+        );
+        await tester.pump(const Duration(milliseconds: 8));
+      }
+      if (fling) {
+        await finger.up(timeStamp: const Duration(milliseconds: 41));
+        await tester.pump(const Duration(milliseconds: 8));
+        final from = controller.offset;
+        await tester.pump(const Duration(milliseconds: 8));
+        expect((from - controller.offset) * by, greaterThan(0), reason: '還在滑');
+      } else {
+        // 變短的那一格手指也在動：停著的話捲動本來就會自己收回底。
+        await finger.moveBy(Offset(0, by));
+      }
+      await swap(tester, range(0, 20));
+      expect(shown(tester), isNotEmpty);
+      expect(tester.getBottomLeft(find.byKey(const ValueKey(19))).dy, 576);
+      await expectStill(tester);
+      if (!fling) {
+        final before = controller.offset;
+        await finger.moveBy(const Offset(0, 40));
+        await tester.pump(const Duration(milliseconds: 8));
+        expect(controller.offset, before - 40, reason: '手指照樣拖得動');
+        await finger.up();
+        await tester.pumpAndSettle();
+      }
+    });
+  }
 
   for (final fling in [false, true]) {
     testWidgets('換過之後${fling ? '甩' : '拖'}回最上面，途中不跳', (tester) async {
@@ -540,4 +770,25 @@ void main() {
     expect(controller.offset, moreOrLessEquals(5000, epsilon: 150));
     expect(measured, 0);
   });
+}
+
+class _Keep extends StatefulWidget {
+  const _Keep({required this.keep, required this.builder});
+
+  final bool Function() keep;
+  final WidgetBuilder builder;
+
+  @override
+  State<_Keep> createState() => _KeepState();
+}
+
+class _KeepState extends State<_Keep> with AutomaticKeepAliveClientMixin {
+  @override
+  late final bool wantKeepAlive = widget.keep();
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.builder(context);
+  }
 }

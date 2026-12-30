@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
@@ -398,6 +399,72 @@ void main() {
         }
       });
     }
+  }
+
+  for (final depth in [300.0, 900.0, 2500.0]) {
+    testWidgets('捲到 ${depth.toInt()} 一次刪到剩幾個：不空白，換上的那一格就停好', (tester) async {
+      for (final left in [
+        [0, 1, 2, 3, 4],
+        [35, 36, 37, 38, 39, 100],
+        [115, 116, 117, 118, 119],
+        [7, 67],
+      ]) {
+        final provider = await pumpPage(tester, count: 120);
+        final position = tester
+            .state<ScrollableState>(
+              find.descendant(
+                of: find.byType(ListSwap),
+                matching: find.byType(Scrollable),
+              ),
+            )
+            .position;
+        position.jumpTo(depth);
+        await tester.pumpAndSettle();
+        for (var i = 0; i < 120; i++) {
+          if (!left.contains(i)) provider.toggleSelect('https://s$i.example');
+        }
+        await tester.pumpAndSettle();
+        unawaited(provider.deleteSelected());
+        for (var i = 0; provider.totalSourceCount > left.length; i++) {
+          expect(i, lessThan(200));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 1)),
+          );
+          if (provider.totalSourceCount == left.length) break;
+          await tester.pump(const Duration(milliseconds: 8));
+        }
+        for (var i = 0; i < 60; i++) {
+          await tester.pump(const Duration(milliseconds: 8));
+          expect(tester.takeException(), isNull);
+          expect(
+            position.pixels,
+            lessThanOrEqualTo(position.maxScrollExtent),
+            reason: '第 $i 格',
+          );
+          expect(
+            tester
+                .renderObject<RenderSliver>(find.byType(DragReorderSliverList))
+                .geometry!
+                .paintExtent,
+            greaterThan(0),
+            reason: '第 $i 格',
+          );
+        }
+        await settleIo(tester);
+        await tester.pumpAndSettle();
+        for (final i in left) {
+          expect(onScreen(name(i)), findsOneWidget);
+        }
+        await tester.pumpWidget(const SizedBox());
+        for (final i in left) {
+          await tester.runAsync(
+            () => GetIt.instance<BookSourceDao>().deleteByUrl(
+              'https://s$i.example',
+            ),
+          );
+        }
+      }
+    });
   }
 
   testWidgets('新的清單還在備的時候按開關：作用的是看到的那一列', (tester) async {
