@@ -163,6 +163,45 @@ void main() {
     expect(find.textContaining('第 299 行').hitTestable(), findsOneWidget);
   });
 
+  for (final ms in [8, 16, 33, 50, 120]) {
+    testWidgets('一格 $ms 毫秒：補行途中畫面上每一格都沒有露空', (tester) async {
+      final provider = await open(tester);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      provider.write(300, note: '：往下找章節清單，換行的長度也要試到所以多寫幾個字');
+      final blank = <double>[];
+      for (var i = 0; i < 160; i++) {
+        await tester.pump(Duration(milliseconds: ms));
+        final list = find.byType(ListView);
+        if (list.evaluate().isEmpty) continue;
+        final view = tester.getRect(list).deflate(12);
+        final lines = [
+          for (final type in [RichText, EditableText])
+            for (final element
+                in find
+                    .descendant(of: list, matching: find.byType(type))
+                    .evaluate())
+              tester.getRect(find.byWidget(element.widget)),
+        ];
+        // 還沒滿一個畫面時，下面本來就還沒有日誌。
+        if (position(tester).maxScrollExtent == 0 || lines.isEmpty) continue;
+        lines.sort((a, b) => a.top.compareTo(b.top));
+        var end = view.top;
+        var hole = 0.0;
+        for (final line in lines) {
+          if (line.top - end > 6) hole += line.top - end;
+          if (line.bottom > end) end = line.bottom;
+        }
+        if (view.bottom - end > 6) hole += view.bottom - end;
+        blank.add(hole);
+      }
+      expect(blank.length, greaterThan(100));
+      expect(blank, everyElement(0));
+      provider.finish();
+      await tester.pumpAndSettle();
+    });
+  }
+
   /// 還在除錯時進度線一直在動，不能等停下。
   Future<void> run(WidgetTester tester) async {
     for (var i = 0; i < 120; i++) {

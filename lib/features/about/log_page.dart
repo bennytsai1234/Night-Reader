@@ -17,13 +17,13 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
-import 'package:night_reader/shared/widgets/fade_switch.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
-import 'package:night_reader/shared/widgets/lists/later_row.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/loading_spinner.dart';
+import 'package:night_reader/shared/widgets/prepared_fade_switch.dart';
+import 'package:night_reader/shared/widgets/skeleton/cover_reveal.dart';
 import 'package:share_plus/share_plus.dart';
 
 /// 「關於夜讀」裡看一份日誌的頁面：讀出來顯示（[LogTextView]），可以複製、
@@ -154,7 +154,7 @@ class _LogPageState extends State<LogPage> {
           ),
         ],
       ),
-      body: FadeSwitch(child: _buildBody(context)),
+      body: PreparedFadeSwitch(child: _buildBody(context)),
     );
   }
 
@@ -285,25 +285,12 @@ const int _placeholderLines = 16;
 /// 片之間不畫線，看起來是同一段字；可以跨段選取。整份放進同一段字的話，
 /// 百萬字排一次要好幾秒。
 ///
-/// 剛掛上時正在淡入、還全透明：畫面上的幾段一格排一段（[RowBatch]），不全擠
-/// 在同一格。捲進來的照舊當場就排。
-class LogTextView extends StatefulWidget {
+/// 淡入之前先在底下備好（[PreparedFadeSwitch]）：畫面上的幾段一格排一段，不全
+/// 擠在同一格。捲進來的照舊當場就排。
+class LogTextView extends StatelessWidget {
   const LogTextView({super.key, required this.chunks});
 
   final List<String> chunks;
-
-  @override
-  State<LogTextView> createState() => _LogTextViewState();
-}
-
-class _LogTextViewState extends State<LogTextView> {
-  final _opening = RowBatch(first: 1, perFrame: 1);
-
-  @override
-  void initState() {
-    super.initState();
-    _opening.begin();
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -314,7 +301,6 @@ class _LogTextViewState extends State<LogTextView> {
       fontFamily: 'monospace',
       color: Theme.of(context).colorScheme.onSurface,
     );
-    final chunks = widget.chunks;
     final count = chunks.length;
     // 還沒輪到的一段先佔大約的高度：下面沒有東西會被它推著跑。
     final height =
@@ -343,9 +329,8 @@ class _LogTextViewState extends State<LogTextView> {
                 AppGrouped.rowPadding,
                 i == count - 1 ? AppSpacing.md : 0,
               ),
-              child: LaterRow(
-                batch: _opening,
-                height: height,
+              child: CoverRevealSlot(
+                placeholder: SizedBox(height: height),
                 child: _LogChunk(chunk: chunks[i], style: style),
               ),
             ),
