@@ -547,9 +547,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(rows.evaluate(), isNotEmpty);
 
-    Brightness seen() => Theme.of(
-      tester.element(find.byType(ReaderChaptersDrawer, skipOffstage: false)),
-    ).brightness;
+    // 配色和選字、游標的顏色一起換，不會一新一舊。
+    Brightness seen() {
+      final drawer = tester.element(
+        find.byType(ReaderChaptersDrawer, skipOffstage: false),
+      );
+      final theme = Theme.of(drawer);
+      final selection = DefaultSelectionStyle.of(drawer);
+      final primary = theme.colorScheme.primary;
+      expect(selection.cursorColor, primary);
+      expect(selection.selectionColor, primary.withValues(alpha: 0.4));
+      return theme.brightness;
+    }
+
     var rebuilt = 0;
     debugOnRebuildDirtyWidget = (element, _) {
       if (element.widget is ReaderChaptersDrawer ||
