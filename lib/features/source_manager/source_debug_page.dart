@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
@@ -171,7 +172,8 @@ class _DebugConsole extends StatefulWidget {
 }
 
 class _DebugConsoleState extends State<_DebugConsole> {
-  /// 一口氣進來很多行時一幀補一行；落後太多就多補幾行，這麼多幀內補完。
+  /// 一口氣進來很多行時一幀補一批：平常一批一行，落後太多就多補幾行，
+  /// 這麼多幀內補完。
   static const int _catchUpFrames = 60;
 
   final ScrollController _controller = ScrollController();
@@ -183,6 +185,9 @@ class _DebugConsoleState extends State<_DebugConsole> {
   bool _finished = false;
   bool _waiting = false;
 
+  /// 這一次補行，一批幾行。補到一半又進來更多只會加快，不會越補越慢。
+  int _batch = 1;
+
   /// 新的一行進來時跟到最底。只有讀者自己捲才會改：停在底部附近（不到約
   /// 兩行）就跟，往上捲著看前面的日誌時不打斷。補行時不看位置：一口氣進來
   /// 很多行，還沒跟上的那幾格離底部本來就遠。
@@ -190,6 +195,21 @@ class _DebugConsoleState extends State<_DebugConsole> {
 
   /// 讀者正在捲（手指拖著，或放手後還在滑）。
   bool _reading = false;
+
+  /// 按在日誌上的手指，還沒移動也算：這時自動捲動會取消手勢，之後怎麼拖都
+  /// 沒反應，想按住停下來看也停不住。
+  final Set<int> _fingers = {};
+
+  /// 讀者碰著畫面時有新的行沒跟到：放手停下後補到最底。
+  bool _owed = false;
+
+  /// 現在可以自動捲到底：要跟，而且讀者沒碰著畫面。
+  bool get _free =>
+      mounted &&
+      _follow &&
+      !_reading &&
+      _fingers.isEmpty &&
+      _controller.hasClients;
 
   @override
   void initState() {
@@ -213,6 +233,7 @@ class _DebugConsoleState extends State<_DebugConsole> {
         (_logs.isEmpty || !identical(_lines.first.log, _logs.first))) {
       _lines.clear();
       _follow = true;
+      _owed = false;
     }
   }
 
@@ -240,35 +261,37 @@ class _DebugConsoleState extends State<_DebugConsole> {
     SchedulerBinding.instance.ensureVisualUpdate();
   }
 
-  /// 多放一行，跟到最底。
+  /// 多放一批，畫好後跟到最底，同一幀再排下一批：一幀一批。
   void _more() {
     if (!mounted) return;
     final behind = _logs.length - _lines.length;
     if (behind <= 0) {
       _waiting = false;
+      _batch = 1;
       return;
     }
-    final next = _logs
-        .skip(_lines.length)
-        .take((behind / _catchUpFrames).ceil());
+    _batch = math.max(_batch, (behind / _catchUpFrames).ceil());
+    final next = _logs.skip(_lines.length).take(_batch);
     setState(() => _lines.addAll([for (final log in next) _LogLine(log)]));
     SchedulerBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      // 一格一行地補時直接停在最底；每格重開一次捲動動畫會越落越後面。
-      if (_follow && !_reading) _toEnd(animated: behind == 1);
-      if (_lines.length < _logs.length) {
-        _nextFrame();
-      } else {
-        _waiting = false;
+      if (_free) {
+        // 一批接一批地補時直接停在最底；每幀重開一次捲動動畫會越落越後面。
+        _toEnd(animated: behind == 1);
+      } else if (_follow) {
+        _owed = true;
       }
+      _more();
     });
   }
 
   void _toEnd({required bool animated}) {
-    if (!_controller.hasClients) return;
+    _owed = false;
     final position = _controller.position;
-    if (!animated) {
+    // 差超過一個畫面就不播：一路捲過去要把中間每一行都排一次。
+    if (!animated || position.extentAfter > position.viewportDimension) {
       _controller.jumpTo(position.maxScrollExtent);
+      SchedulerBinding.instance.addPostFrameCallback((_) => _reachEnd());
       return;
     }
     unawaited(
@@ -278,18 +301,37 @@ class _DebugConsoleState extends State<_DebugConsole> {
             duration: AppMotion.scroll,
             curve: AppMotion.scrollCurve,
           )
-          .whenComplete(() {
-            // 沒看過的行高度是估的，捲到了才知道真正的底。
-            if (!mounted || !_follow || _reading || !_controller.hasClients) {
-              return;
-            }
-            final position = _controller.position;
-            if (!position.isScrollingNotifier.value &&
-                position.extentAfter > 0) {
-              _controller.jumpTo(position.maxScrollExtent);
-            }
-          }),
+          .whenComplete(_reachEnd),
     );
+  }
+
+  /// 沒看過的行高度是估的，捲到了才知道真正的底：還差一點就補上。動畫是被
+  /// 手指按停的話留在原處，放手再補。
+  void _reachEnd() {
+    if (!mounted || !_controller.hasClients) return;
+    final position = _controller.position;
+    if (position.extentAfter <= 0) return;
+    if (!_free) {
+      if (_follow) _owed = true;
+    } else if (!position.isScrollingNotifier.value) {
+      _toEnd(animated: false);
+    }
+  }
+
+  /// 讀者放手、慣性也停了：碰著的時候沒跟到的補到最底。等這一幀畫完再看，
+  /// 放手接著滑的這時已經在捲。
+  void _resume() {
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (_owed && _free && _controller.position.extentAfter > 0) {
+        _toEnd(animated: true);
+      }
+    });
+    SchedulerBinding.instance.ensureVisualUpdate();
+  }
+
+  void _lift(PointerEvent event) {
+    _fingers.remove(event.pointer);
+    if (_owed && _fingers.isEmpty) _resume();
   }
 
   bool _onScroll(ScrollNotification notification) {
@@ -297,15 +339,10 @@ class _DebugConsoleState extends State<_DebugConsole> {
     switch (notification) {
       case UserScrollNotification(:final direction):
         _reading = direction != ScrollDirection.idle;
-        // 捲的時候又進來幾行：停下時還要跟就補到最底。
-        if (!_reading && _follow && _behindEnd) {
-          SchedulerBinding.instance.addPostFrameCallback((_) {
-            if (mounted && _follow && !_reading) _toEnd(animated: true);
-          });
-          SchedulerBinding.instance.ensureVisualUpdate();
-        }
+        if (!_reading && _owed) _resume();
       case ScrollUpdateNotification(:final metrics) when _reading:
         _follow = metrics.extentAfter < _nearEnd;
+        if (!_follow) _owed = false;
       case _:
     }
     return false;
@@ -313,34 +350,36 @@ class _DebugConsoleState extends State<_DebugConsole> {
 
   static const double _nearEnd = 48;
 
-  bool get _behindEnd =>
-      _controller.hasClients && _controller.position.extentAfter >= _nearEnd;
-
   @override
   Widget build(BuildContext context) {
     return ClipRRect(
       borderRadius: AppGrouped.cardRadius,
-      child: ColoredBox(
-        color: AppPalette.ink700,
-        child: SizedBox.expand(
-          child: _logs.isEmpty
-              ? Center(
-                  child: UiText(
-                    _finished ? '沒有除錯日誌' : '準備除錯…',
-                    style: AppTextStyles.bodySm.copyWith(
-                      color: AppPalette.ink100,
+      child: Listener(
+        onPointerDown: (event) => _fingers.add(event.pointer),
+        onPointerUp: _lift,
+        onPointerCancel: _lift,
+        child: ColoredBox(
+          color: AppPalette.ink700,
+          child: SizedBox.expand(
+            child: _logs.isEmpty
+                ? Center(
+                    child: UiText(
+                      _finished ? '沒有除錯日誌' : '準備除錯…',
+                      style: AppTextStyles.bodySm.copyWith(
+                        color: AppPalette.ink100,
+                      ),
+                    ),
+                  )
+                : NotificationListener<ScrollNotification>(
+                    onNotification: _onScroll,
+                    child: ListView.builder(
+                      controller: _controller,
+                      padding: const EdgeInsets.all(AppSpacing.md),
+                      itemCount: _lines.length,
+                      itemBuilder: (context, index) => _lines[index],
                     ),
                   ),
-                )
-              : NotificationListener<ScrollNotification>(
-                  onNotification: _onScroll,
-                  child: ListView.builder(
-                    controller: _controller,
-                    padding: const EdgeInsets.all(AppSpacing.md),
-                    itemCount: _lines.length,
-                    itemBuilder: (context, index) => _lines[index],
-                  ),
-                ),
+          ),
         ),
       ),
     );

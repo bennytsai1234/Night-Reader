@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
@@ -145,6 +146,133 @@ void main() {
     provider.finish();
     await tester.pumpAndSettle();
     expect(find.textContaining('第 309 行').hitTestable(), findsOneWidget);
+  });
+
+  /// 已經放上來的行數。
+  int lines(WidgetTester tester) {
+    final list = find.byType(ListView).evaluate();
+    if (list.isEmpty) return 0;
+    return (list.single.widget as ListView)
+        .childrenDelegate
+        .estimatedChildCount!;
+  }
+
+  Future<void> frames(WidgetTester tester, int count) async {
+    for (var i = 0; i < count; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+  }
+
+  testWidgets('一次進來 300 行：60 幀內全部放上來，接著就在最底', (tester) async {
+    final provider = await open(tester);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    provider.write(300);
+    var count = 0;
+    var most = 0;
+    while (lines(tester) < 300 && count < 400) {
+      final before = lines(tester);
+      await frames(tester, 1);
+      final added = lines(tester) - before;
+      if (added > most) most = added;
+      count++;
+    }
+    // 第一行在日誌一進來時就放，其餘的 60 幀內補完。
+    expect(count, lessThanOrEqualTo(61));
+    expect(most, 5);
+    await frames(tester, 3);
+    expect(position(tester).extentAfter, 0);
+    provider.finish();
+    await tester.pumpAndSettle();
+  });
+
+  for (final held in [1, 3, 10]) {
+    testWidgets('補行補到一半按住 $held 幀再拖：照手指捲，放手後的慣性也不被拉走', (tester) async {
+      final provider = await open(tester);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      provider.write(300);
+      await frames(tester, 30);
+      final finger = await tester.startGesture(
+        tester.getCenter(find.byType(ListView)),
+      );
+      final from = position(tester).pixels;
+      await frames(tester, held);
+      expect(position(tester).pixels, from, reason: '按著不動');
+      expect(lines(tester), lessThan(300), reason: '按著時還在補');
+      for (var i = 0; i < 8; i++) {
+        await finger.moveBy(
+          const Offset(0, 30),
+          timeStamp: Duration(milliseconds: 8 * (held + i + 1)),
+        );
+        await frames(tester, 1);
+      }
+      // 開頭認出是在拖的那一段（[kTouchSlop]）不算。
+      expect(from - position(tester).pixels, closeTo(240, kTouchSlop));
+      await finger.up(timeStamp: Duration(milliseconds: 8 * (held + 9)));
+      var last = position(tester).pixels;
+      for (var i = 0; i < 200; i++) {
+        await frames(tester, 1);
+        expect(position(tester).pixels, lessThanOrEqualTo(last));
+        last = position(tester).pixels;
+      }
+      expect(from - last, greaterThan(240 + 50), reason: '放手後滑一段');
+      expect(lines(tester), 300);
+      provider.finish();
+      await tester.pumpAndSettle();
+      expect(position(tester).pixels, last);
+    });
+  }
+
+  testWidgets('正在捲到最新一行時按住就停在那裡；點一下放手後接著到底', (tester) async {
+    final provider = await open(tester);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    provider.write(60);
+    await run(tester);
+    expect(position(tester).extentAfter, 0);
+    provider.write(1);
+    await frames(tester, 4);
+    expect(position(tester).isScrollingNotifier.value, isTrue);
+    final finger = await tester.startGesture(
+      tester.getCenter(find.byType(ListView)),
+    );
+    final stopped = position(tester).pixels;
+    expect(position(tester).extentAfter, greaterThan(0));
+    await frames(tester, 40);
+    expect(position(tester).pixels, stopped);
+    await finger.up();
+    await run(tester);
+    expect(position(tester).extentAfter, 0);
+    provider.finish();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('按住時日誌繼續進來：畫面不動，手指全部離開後補到最底', (tester) async {
+    final provider = await open(tester);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    provider.write(60);
+    await run(tester);
+    final center = tester.getCenter(find.byType(ListView));
+    final first = await tester.startGesture(center);
+    final second = await tester.startGesture(center + const Offset(60, 0));
+    final stopped = position(tester).pixels;
+    for (var i = 0; i < 20; i++) {
+      provider.write(1);
+      await frames(tester, 3);
+      expect(position(tester).pixels, stopped, reason: '第 $i 行');
+    }
+    expect(lines(tester), 80);
+    await first.up();
+    await run(tester);
+    expect(position(tester).pixels, stopped, reason: '還有一指按著');
+    await second.cancel();
+    await run(tester);
+    expect(position(tester).extentAfter, 0);
+    provider.finish();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('第 79 行').hitTestable(), findsOneWidget);
   });
 
   testWidgets('往上捲著看時不拉回底部；重新除錯只留新的', (tester) async {
