@@ -72,6 +72,11 @@ class AppBottomSheet extends StatelessWidget {
     AppGrouped.sectionGap,
   );
 
+  /// 自己排版的面板（換源、換封面）矮過這個高度（手機橫拿），固定的頁首資訊
+  /// 會把結果擠掉、排不下：改成和結果一起捲，只留輸入框。直拿叫出鍵盤時
+  /// 面板還比這個高。
+  static const double compactHeight = 340;
+
   /// 沒給寬度限制時面板最寬多少（Material 3 的預設），置中。
   static const double _defaultMaxWidth = 640;
 

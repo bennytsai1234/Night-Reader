@@ -60,10 +60,20 @@ class AppDisabled {
 /// 用 `context.disabledForeground` 的字與圖示）從 [covers] 得知外面已經灰掉，
 /// 不再降一次，灰掉全 App 只有一種深淺。
 class DisabledDim extends StatelessWidget {
-  const DisabledDim({super.key, this.disabled = true, required this.child});
+  const DisabledDim({super.key, this.disabled = true, required this.child})
+    : _sliver = false;
+
+  /// 會捲清單裡的一段（[child] 是 sliver）。
+  const DisabledDim.sliver({
+    super.key,
+    this.disabled = true,
+    required Widget sliver,
+  }) : child = sliver,
+       _sliver = true;
 
   final bool disabled;
   final Widget child;
+  final bool _sliver;
 
   /// [context] 是否在已經灰掉的 [DisabledDim] 裡。
   static bool covers(BuildContext context) =>
@@ -73,10 +83,11 @@ class DisabledDim extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dimmed = disabled || covers(context);
-    return Opacity(
-      opacity: disabled ? AppDisabled.opacity : 1,
-      child: _DisabledDimScope(dimmed: dimmed, child: child),
-    );
+    final opacity = disabled ? AppDisabled.opacity : 1.0;
+    final scoped = _DisabledDimScope(dimmed: dimmed, child: child);
+    return _sliver
+        ? SliverOpacity(opacity: opacity, sliver: scoped)
+        : Opacity(opacity: opacity, child: scoped);
   }
 }
 
