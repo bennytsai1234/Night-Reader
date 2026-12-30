@@ -202,6 +202,61 @@ void main() {
       expect(find.text('刪除'), findsOneWidget);
     });
 
+    testWidgets('進出多選只換能不能滑，列本身不重建；之後照樣滑得開', (tester) async {
+      final enabled = ValueNotifier(true);
+      addTearDown(enabled.dispose);
+      var built = 0;
+      final row = Builder(
+        builder: (context) {
+          built++;
+          return const SizedBox(height: 60, child: Text('那一列'));
+        },
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ValueListenableBuilder(
+              valueListenable: enabled,
+              builder: (context, on, child) => SwipeActions(
+                enabled: on,
+                trailing: [
+                  SwipeAction(
+                    label: '刪除',
+                    icon: Icons.delete,
+                    color: Colors.red,
+                    onPressed: () {},
+                  ),
+                ],
+                child: child!,
+              ),
+              child: row,
+            ),
+          ),
+        ),
+      );
+      final layers = <Type, int>{};
+      debugOnRebuildDirtyWidget = (element, _) {
+        final type = element.widget.runtimeType;
+        layers[type] = (layers[type] ?? 0) + 1;
+      };
+      addTearDown(() => debugOnRebuildDirtyWidget = null);
+      for (final on in [false, true]) {
+        enabled.value = on;
+        await tester.pumpAndSettle();
+      }
+      debugOnRebuildDirtyWidget = null;
+      expect(built, 1);
+      expect(layers[AnimatedBuilder] ?? 0, 0, reason: '$layers');
+
+      await tester.drag(find.text('那一列'), const Offset(-120, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('刪除'), findsOneWidget);
+      enabled.value = false;
+      await tester.pumpAndSettle();
+      expect(find.text('刪除'), findsNothing);
+      expect(tester.getTopLeft(find.text('那一列')).dx, 0);
+    });
+
     /// 清單上面開一個提示框，跟按鈕無關（例如通知點進來）。
     Future<void> openDialog(WidgetTester tester) async {
       showDialog<void>(

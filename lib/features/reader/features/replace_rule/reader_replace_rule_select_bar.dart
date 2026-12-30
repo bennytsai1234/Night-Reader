@@ -42,6 +42,7 @@ class ReaderReplaceRuleSelectBar extends StatelessWidget {
     final actionsEnabled = selected > 0;
     return FloatingGlassToolbar(
       height: height,
+      slidesIn: true,
       child: LayoutBuilder(
         builder: (context, box) {
           final button =

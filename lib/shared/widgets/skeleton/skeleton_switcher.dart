@@ -27,6 +27,7 @@ class SkeletonSwitcher extends StatefulWidget {
     required this.skeleton,
     required this.builder,
     this.waitForCovers,
+    this.slotsPerFrame = 1,
     this.entrance,
     this.backdrop,
     this.onRevealed,
@@ -54,6 +55,10 @@ class SkeletonSwitcher extends StatefulWidget {
   /// （[CoverReveal]），再連同封面一次換場；不會先出現空白的書卡、封面再
   /// 一張張浮出來。null 時不等。
   final CoverWait? waitForCovers;
+
+  /// 骨架底下一幀建幾塊（[CoverRevealSlot]）。書卡很重，一幀一塊；一列字這種
+  /// 輕的可以多幾塊，骨架才不會為了排隊多停一段。
+  final int slotsPerFrame;
 
   /// 開 App 的進場（書架的骨架，見 [LaunchEntrance]）：骨架照它的進度、以
   /// 骨架換場的方式出現；這段期間資料到了也先不建內容、不換場，播完才接著
@@ -176,7 +181,11 @@ class _SkeletonSwitcherState extends State<SkeletonSwitcher>
       return;
     }
     if (wait != null) {
-      final reveal = _reveal = CoverReveal(wait, paced: !launching);
+      final reveal = _reveal = CoverReveal(
+        wait,
+        paced: !launching,
+        perFrame: widget.slotsPerFrame,
+      );
       // 淡回骨架途中又載入完成時，新內容也要從全透明開始等。建畫面途中歸零
       // 會在別人建構時通知聽換場進度的元件；先停住，這一幀畫完再歸零
       // （封面最快也要下一輪才等完）。

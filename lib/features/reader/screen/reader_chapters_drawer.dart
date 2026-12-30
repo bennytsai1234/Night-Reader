@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:provider/provider.dart';
 import 'package:super_sliver_list/super_sliver_list.dart' as super_list;
 import 'package:night_reader/features/settings/settings_provider.dart';
@@ -112,8 +113,8 @@ class ReaderChaptersDrawer extends StatefulWidget {
   final ValueListenable<bool>? settled;
 
   /// 面板還在左邊外面準備（`ReaderSidePanelController.preparing`）：只有這時
-  /// 目錄的列才分格建。手指從左緣拖出來，或準備途中改用拖的，看得到的列
-  /// 當下一次建完。沒給時一律分格。
+  /// 目錄的列才分格建。手指一開始拖，還沒建的看得到的列當下一次建完。沒給時
+  /// 一律分格。
   final ValueListenable<bool>? preparing;
 
   /// 剛打開、開始分格建目錄的列（[DrawerRowPace]），看得到的都建好時完成；
@@ -130,7 +131,10 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
   /// 列高，和書籍詳情的目錄一樣；捲動定位用同一個值。
   double get _tileExtent => tocRowExtentOf(context);
 
-  final ScrollController _scrollController = ScrollController();
+  late final _scrollController = _TocScrollController(_takeLanding);
+
+  /// 剛打開、第一次排目錄時要直接排在目前這章（[_takeLanding]）。
+  bool _landPending = false;
   final super_list.ListController _listController = super_list.ListController();
   int _lastScrolledChapterIndex = -1;
 
@@ -212,6 +216,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
     widget.shown?.addListener(_handleShown);
     widget.settled?.addListener(_handleSettled);
     widget.preparing?.addListener(_handlePreparing);
+    _landPending = _isShown;
     if (widget.shown?.value ?? false) _startPace();
   }
 
@@ -219,7 +224,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
     if (!mounted) return;
     if (!_isShown) {
       _search.clear();
-      _handleSettled();
+      _pace?.stop();
       return;
     }
     setState(() => _resetPending = true);
@@ -263,6 +268,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
     _query = '';
     _resetVolumes();
     _lastScrolledChapterIndex = -1;
+    _landPending = true;
     _scheduleScrollToCurrentChapter();
     _startPace();
   }
@@ -490,13 +496,28 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
     final row = _rows.indexOf(currentChapterIndex);
     if (row < 0) return;
     _lastScrolledChapterIndex = currentChapterIndex;
+    _landPending = false;
 
-    final maxExtent = _scrollController.position.maxScrollExtent;
-    final viewportDimension = _scrollController.position.viewportDimension;
-    final targetOffset =
-        (row * _tileExtent) - ((viewportDimension - _tileExtent) / 2);
-    final safeOffset = targetOffset.clamp(0.0, maxExtent);
-    _scrollController.jumpTo(safeOffset);
+    final position = _scrollController.position;
+    _scrollController.jumpTo(
+      _centred(row, position.viewportDimension, position.maxScrollExtent),
+    );
+  }
+
+  /// 第 [row] 列放在 [viewport] 高的清單正中間時捲到哪。
+  double _centred(int row, double viewport, double maxExtent) =>
+      (row * _tileExtent - (viewport - _tileExtent) / 2).clamp(0.0, maxExtent);
+
+  /// 剛打開時清單第一次排版要排在哪；其他時候是 null，停在原處。先排在上次
+  /// 停的地方、排好再捲過去的話，會白建一整頁馬上就捲走的列。
+  double? _takeLanding(double viewport) {
+    if (!_landPending) return null;
+    _landPending = false;
+    final row = _rows.indexOf(_currentChapterIndex);
+    if (row < 0) return null;
+    final content =
+        _rows.length * _tileExtent + MediaQuery.paddingOf(context).bottom;
+    return _centred(row, viewport, math.max(0, content - viewport));
   }
 
   /// 列高固定，位置直接由捲動位置換算；右側捲動條數的是列，不是章。
@@ -1080,6 +1101,53 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
         ),
       ),
     );
+  }
+}
+
+/// 目錄的捲動位置：剛打開時，第一次排版就停在 [landing] 給的位置。
+class _TocScrollController extends ScrollController {
+  _TocScrollController(this.landing);
+
+  /// 知道清單多高時問一次；null 是停在原處。
+  final double? Function(double viewport) landing;
+
+  @override
+  ScrollPosition createScrollPosition(
+    ScrollPhysics physics,
+    ScrollContext context,
+    ScrollPosition? oldPosition,
+  ) => _TocScrollPosition(
+    landing: landing,
+    physics: physics,
+    context: context,
+    oldPosition: oldPosition,
+  );
+}
+
+class _TocScrollPosition extends ScrollPositionWithSingleContext {
+  _TocScrollPosition({
+    required this.landing,
+    required super.physics,
+    required super.context,
+    super.oldPosition,
+  });
+
+  final double? Function(double viewport) landing;
+
+  @override
+  bool applyViewportDimension(double viewportDimension) {
+    final to = landing(viewportDimension);
+    if (to != null && to != pixels) {
+      final moved = to - pixels;
+      correctPixels(to);
+      // 排版途中不能通知；排好後照平常捲動一樣說一聲，捲動條才會出現。
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (!context.notificationContext!.mounted) return;
+        notifyListeners();
+        didUpdateScrollPositionBy(moved);
+      });
+    }
+    return super.applyViewportDimension(viewportDimension);
   }
 }
 

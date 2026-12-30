@@ -116,6 +116,24 @@ void main() {
     expect(settled, isTrue);
   });
 
+  testWidgets('設成一幀三塊：每幀正好三塊，被回收的不算在內', (tester) async {
+    final reveal = CoverReveal(CoverWait.onDevice, perFrame: 3);
+    await pumpUnder(tester, reveal, slots([for (var i = 0; i < 20; i++) i]));
+    var settled = false;
+    unawaited(reveal.settle().then((_) => settled = true));
+    await pumpUnder(tester, reveal, slots([for (var i = 12; i < 20; i++) i]));
+    final perFrame = <int>[];
+    while (built() < 8 && perFrame.length < 20) {
+      final before = built();
+      await tester.pump();
+      perFrame.add(built() - before);
+    }
+    // 第一塊在換掉清單之前就放行了，跟著那一幀的拿掉。
+    expect(perFrame.where((count) => count > 0), [3, 3, 2]);
+    await tester.pump();
+    expect(settled, isTrue);
+  });
+
   testWidgets('全部在輪到前拿掉：等待照樣結束；之後再排的照樣一幀一塊', (tester) async {
     final empty = CoverReveal(CoverWait.onDevice);
     await pumpUnder(tester, empty, slots([1, 2, 3]));

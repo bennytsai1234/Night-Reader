@@ -171,6 +171,31 @@ typedef _SourceRowShape = ({
   bool hasContentRule,
 });
 
+/// 匯入中：清單的列元件不跟著頁面重建，能不能按各自讀這裡。
+class _ImportingScope extends InheritedWidget {
+  const _ImportingScope({required this.importing, required super.child});
+
+  final bool importing;
+
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_ImportingScope>()!.importing;
+
+  @override
+  bool updateShouldNotify(_ImportingScope oldWidget) =>
+      importing != oldWidget.importing;
+}
+
+/// 書源列現在用的那一筆：重讀清單後換成新讀到的（[_adoptSources]），列元件
+/// 不換，按下去改的也是新的那一筆。
+class _SourceCell {
+  _SourceCell(this.source);
+
+  BookSource source;
+
+  /// 上次建好的列與它當時在清單裡的樣子（標頭、圓角、分隔線）。
+  (Object, Widget)? row;
+}
+
 class _SourceManagerPageContentState extends State<_SourceManagerPageContent>
     with TickerProviderStateMixin {
   final _searchController = TextEditingController();
@@ -331,7 +356,10 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent>
     Widget main, {
     required bool editing,
   }) {
-    final body = SourceEditingScope(editing: editing, child: main);
+    final body = _ImportingScope(
+      importing: _isImporting,
+      child: SourceEditingScope(editing: editing, child: main),
+    );
     final toolbar = _buildSelectActionBar(context);
     final checkBar = _checkBarMotion.turnOf(_checkBar, open: _checkBarShown);
     return AnimatedBuilder(
@@ -816,19 +844,34 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent>
 
     final canReorder = shape.manualOrder;
     final ids = [for (final source in list) source.bookSourceUrl];
+    _adoptSources(list, ids);
     Widget itemAt(int i) {
       final source = list[i];
       final isLastInGroup = i == list.length - 1 || startsHostGroup(i + 1);
-      return CoverRevealSlot(
+      final showHostHeader = !canReorder && startsHostGroup(i);
+      final firstInGroup = i == 0 || startsHostGroup(i);
+      final cell = _cells.putIfAbsent(
+        source.bookSourceUrl,
+        () => _SourceCell(source),
+      );
+      // 位置上的樣子沒變就給同一個元件，那一列不跟著清單重建。
+      final place = (
+        showHostHeader ? hostLabels[i] : null,
+        i == 0,
+        firstInGroup,
+        isLastInGroup,
+      );
+      if (cell.row case (final was, final row) when was == place) return row;
+      final row = CoverRevealSlot(
         key: ValueKey(source.bookSourceUrl),
         placeholderBuilder: (context) => SizedBox(
           height:
               SourceListSkeleton.rowHeightFor(
                 context,
-                source,
+                cell.source,
                 progress: p.checkService.progressOf(source.bookSourceUrl),
               ) +
-              (!canReorder && startsHostGroup(i)
+              (showHostHeader
                   ? SourceItemTile.hostHeaderHeight(
                       context,
                       hostLabels[i],
@@ -837,8 +880,9 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent>
                   : 0),
         ),
         child: Selector<SourceManagerProvider, _SourceRowShape>(
-          selector: (_, provider) => _sourceRowShape(provider, source),
+          selector: (_, provider) => _sourceRowShape(provider, cell.source),
           builder: (context, _, _) {
+            final source = cell.source;
             final content = SourceRowContent(
               source: source,
               checkService: p.checkService,
@@ -848,25 +892,26 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent>
                 builder: (_, selected, _) => builder(selected),
               ),
               showSeparator: !isLastInGroup,
-              exploreDot: _buildExploreDot(source),
-              tags: _buildTags(source),
-              trailing: _buildTrailing(p, source),
+              exploreDot: _buildExploreDot(cell),
+              tags: _buildTags(cell),
+              trailing: _buildTrailing(p, cell),
             );
             final tile = _buildItem(
               p,
-              source,
+              cell,
               index: i,
               content: content,
-              showHostHeader: !canReorder && startsHostGroup(i),
+              showHostHeader: showHostHeader,
               hostLabel: groupByHost ? hostLabels[i] : '',
-              firstInGroup: i == 0 || startsHostGroup(i),
+              firstInGroup: firstInGroup,
               showSeparator: !isLastInGroup,
             );
             // 批次作業、校驗與這一列正在改時整列不能按；用 AbsorbPointer
             // 擋在手勢前面，換了只重建這一層，列本身不動（ADR 0037 策略二）。
             return Selector<SourceManagerProvider, bool>(
-              selector: (_, provider) =>
-                  _isImporting || provider.isSourceLocked(source.bookSourceUrl),
+              selector: (context, provider) =>
+                  _ImportingScope.of(context) ||
+                  provider.isSourceLocked(source.bookSourceUrl),
               builder: (context, locked, child) =>
                   AbsorbPointer(absorbing: locked, child: child),
               child: tile,
@@ -874,6 +919,8 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent>
           },
         ),
       );
+      cell.row = (place, row);
+      return row;
     }
 
     final rows = DragReorderSliverList.builder(
@@ -946,6 +993,20 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent>
     );
   }
 
+  /// 建過的列；重讀清單、匯入、批次作業時列元件都是同一個，只有真的變了的
+  /// 那幾列重建。
+  final Map<String, _SourceCell> _cells = {};
+
+  /// 清單換了一份：建過的列換成新讀到的書源，不在清單裡的不留。
+  void _adoptSources(List<BookSource> list, List<String> ids) {
+    if (_cells.isEmpty) return;
+    for (final source in list) {
+      _cells[source.bookSourceUrl]?.source = source;
+    }
+    final present = ids.toSet();
+    _cells.removeWhere((url, _) => !present.contains(url));
+  }
+
   /// 這一列會跟著變的純值。[BookSource] 是就地修改的（[toggleEnabled] 直接
   /// 改 `enabled`），選物件本身看不到變化；記錄裡的欄位只決定要不要重建，
   /// [SourceRowContent] 照同一筆書源建。開關的值、批次作業的鎖與「發現」
@@ -967,18 +1028,19 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent>
   /// 列尾只聽這一塊會跟著變的值：開關的值、這一列鎖不鎖得住、編輯模式
   /// 現在有沒有排序把手；批次作業、校驗與改一筆都只重建列尾（ADR 0037
   /// 策略二）。
-  Widget _buildTrailing(SourceManagerProvider p, BookSource source) {
-    final url = source.bookSourceUrl;
+  Widget _buildTrailing(SourceManagerProvider p, _SourceCell cell) {
+    final url = cell.source.bookSourceUrl;
     return Selector<
       SourceManagerProvider,
       ({bool editing, bool enabled, bool locked, bool canDrag})
     >(
       selector: (context, provider) {
         final editing = SourceEditingScope.of(context);
-        final locked = _isImporting || provider.isSourceLocked(url);
+        final locked =
+            _ImportingScope.of(context) || provider.isSourceLocked(url);
         return (
           editing: editing,
-          enabled: source.enabled,
+          enabled: cell.source.enabled,
           locked: locked,
           canDrag: editing && provider.canReorder && !locked,
         );
@@ -986,14 +1048,14 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent>
       builder: (context, shape, _) => SourceRowTrailing(
         editing: shape.editing,
         child: shape.editing
-            ? (shape.canDrag ? _buildDragHandle(context, source) : null)
+            ? (shape.canDrag ? _buildDragHandle(context, cell.source) : null)
             : SourceEnabledSwitch(
-                sourceName: source.bookSourceName,
+                sourceName: cell.source.bookSourceName,
                 value: shape.enabled,
                 onChanged: shape.locked
                     ? null
                     : (_) => _runAction(
-                        () => p.toggleEnabled(source),
+                        () => p.toggleEnabled(cell.source),
                         actionName: '更新書源狀態',
                       ),
               ),
@@ -1023,27 +1085,27 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent>
 
   /// 名稱後面的「發現」圓點只聽這一筆的發現開關，換了只重建圓點（ADR 0037
   /// 策略二）；沒有發現規則時是空的。
-  Widget _buildExploreDot(BookSource source) {
-    if (!source.hasExploreUrl) return const SizedBox.shrink();
+  Widget _buildExploreDot(_SourceCell cell) {
+    if (!cell.source.hasExploreUrl) return const SizedBox.shrink();
     return Selector<SourceManagerProvider, bool>(
-      selector: (_, _) => source.enabledExplore,
+      selector: (_, _) => cell.source.enabledExplore,
       builder: (context, enabled, _) => SourceExploreDot(enabled: enabled),
     );
   }
 
   /// 功能標籤那一排只聽這一筆的發現開關：「發／停發」換了只重建標籤。
-  Widget _buildTags(BookSource source) {
+  Widget _buildTags(_SourceCell cell) {
     return Selector<SourceManagerProvider, bool>(
-      selector: (_, _) => source.enabledExplore,
+      selector: (_, _) => cell.source.enabledExplore,
       builder: (context, enabledExplore, _) => SourceFunctionTags(
-        tags: sourceFunctionTags(source, enabledExplore: enabledExplore),
+        tags: sourceFunctionTags(cell.source, enabledExplore: enabledExplore),
       ),
     );
   }
 
   Widget _buildItem(
     SourceManagerProvider p,
-    BookSource s, {
+    _SourceCell cell, {
     required int index,
     required Widget content,
     required bool showHostHeader,
@@ -1051,30 +1113,33 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent>
     required bool firstInGroup,
     required bool showSeparator,
   }) {
+    final url = cell.source.bookSourceUrl;
     // 鎖住時 AbsorbPointer 已經擋掉手指；讀屏的自訂動作不經手勢，這裡再擋一次。
-    bool locked() => _isImporting || p.isSourceLocked(s.bookSourceUrl);
+    bool locked() => _isImporting || p.isSourceLocked(url);
     Widget previewContent(BuildContext context) => SourceRowContent(
-      source: s,
+      source: cell.source,
       checkService: p.checkService,
       showSeparator: false,
-      exploreDot: s.hasExploreUrl
-          ? SourceExploreDot(enabled: s.enabledExplore)
+      exploreDot: cell.source.hasExploreUrl
+          ? SourceExploreDot(enabled: cell.source.enabledExplore)
           : const SizedBox.shrink(),
-      tags: SourceFunctionTags(tags: sourceFunctionTags(s)),
+      tags: SourceFunctionTags(tags: sourceFunctionTags(cell.source)),
       // 預覽不接收觸控，開關保持一般外觀而非停用的淡色。
       trailing: SourceRowTrailing(
         editing: false,
         child: SourceEnabledSwitch(
-          sourceName: s.bookSourceName,
-          value: s.enabled,
-          onChanged: (_) =>
-              _runAction(() => p.toggleEnabled(s), actionName: '更新書源狀態'),
+          sourceName: cell.source.bookSourceName,
+          value: cell.source.enabled,
+          onChanged: (_) => _runAction(
+            () => p.toggleEnabled(cell.source),
+            actionName: '更新書源狀態',
+          ),
         ),
       ),
     );
     final tile = SourceItemTile(
-      key: ValueKey(s.bookSourceUrl),
-      source: s,
+      key: ValueKey(url),
+      source: cell.source,
       index: index,
       showHostHeader: showHostHeader,
       hostLabel: hostLabel,
@@ -1086,35 +1151,35 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent>
         if (locked()) return;
         if (_isEditing(p)) {
           AppHaptics.select();
-          p.toggleSelect(s.bookSourceUrl);
+          p.toggleSelect(url);
           return;
         }
-        await _openEditor(p, s.bookSourceUrl);
+        await _openEditor(p, url);
       },
       onLongPress: (rect, preview) {
         if (locked()) return;
-        _showSourceMenu(p, s, rect, preview);
+        _showSourceMenu(p, cell.source, rect, preview);
       },
       onEdit: () {
         if (locked()) return;
-        _openEditor(p, s.bookSourceUrl);
+        _openEditor(p, url);
       },
       onMoveToTop: () {
         if (locked()) return;
-        _runAction(() => p.moveToTop(s.bookSourceUrl), actionName: '移動書源');
+        _runAction(() => p.moveToTop(url), actionName: '移動書源');
       },
       onDelete: () {
         if (locked()) return;
-        _confirmDeleteSource(p, s);
+        _confirmDeleteSource(p, cell.source);
       },
     );
     return DragReorderItem(
-      id: s.bookSourceUrl,
+      id: url,
       onHold: (rect) {
         if (locked()) return;
         _showSourceMenu(
           p,
-          s,
+          cell.source,
           rect,
           Builder(
             builder: (context) => Material(

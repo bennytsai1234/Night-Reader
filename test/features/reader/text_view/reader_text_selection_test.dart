@@ -764,6 +764,27 @@ void main() {
       expect(open.right, moreOrLessEquals(closed.right));
     });
 
+    testWidgets('系統關閉動畫時展開與收起「⋮」：直接換好，不出錯', (tester) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      mockApps(tester, const {'a': '譯'});
+      setView(tester, const Size(393, 852));
+      await pumpSelected(tester, onHide: (_) {});
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pumpAndSettle();
+      expect(find.text('譯'), findsOneWidget);
+      expect(find.text('複製'), findsNothing);
+
+      await tester.tap(find.byIcon(Icons.arrow_back));
+      await tester.pumpAndSettle();
+      expect(find.text('複製'), findsOneWidget);
+    });
+
     testWidgets('手機上沒有文字處理 App 時，「⋮」裡仍有分享', (tester) async {
       await pumpSelected(tester, onHide: (_) {});
       await tester.pump();

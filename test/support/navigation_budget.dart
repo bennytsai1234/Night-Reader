@@ -13,6 +13,7 @@ import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/network/network_service.dart';
+import 'package:night_reader/features/home/tab_pages.dart';
 import 'package:night_reader/features/reader/screen/reader_page.dart';
 import 'package:night_reader/shared/navigation/app_transition_switch.dart';
 import 'package:night_reader/shared/widgets/glass/floating_tab_bar.dart';
@@ -28,9 +29,13 @@ String selectedTab(WidgetTester tester) {
   return bar.items[bar.currentIndex].label;
 }
 
-/// 分頁列已選到目標，且原頁已退出。
+/// 分頁列已選到目標，頁面停在上面，且原頁已退出。
 bool tabSettled(WidgetTester tester, String target) =>
     selectedTab(tester) == target &&
+    tester.widget<TabPages>(find.byType(TabPages)).controller.page ==
+        tester
+            .widget<FloatingTabBar>(find.byType(FloatingTabBar))
+            .currentIndex &&
     tester
             .widget<AppTransitionSwitch>(find.byType(AppTransitionSwitch))
             .outgoing ==
