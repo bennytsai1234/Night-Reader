@@ -203,7 +203,7 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
   AiFindSession? _finishedHere;
 
   /// 結果一次冒出好幾本：做完時淡入，按「看過沒推薦」時從上往下拉開。
-  final RowBatch _arriving = RowBatch(first: 1, perFrame: 1);
+  final RowBatch _arriving = RowBatch(first: 0, perFrame: 1);
   final RowBatch _expanding = RowBatch(first: 5, perFrame: 2);
 
   @override
@@ -855,7 +855,11 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
     required Object id,
     required RowBatch batch,
   }) {
-    final row = _AiFindPickRow(pick: pick, bookPage: widget.bookPage);
+    final row = _AiFindPickRow(
+      pick: pick,
+      bookPage: widget.bookPage,
+      ownLayer: identical(batch, _arriving),
+    );
     return _pickRows.of(
       id,
       (pick, widget.bookPage),
@@ -1025,10 +1029,17 @@ class _FollowUpRow extends StatelessWidget
 /// 點了照找到它的書源進書籍詳情。從「過去的找書」推入時，骨架照同樣的三段
 /// 字與封面算（[skeletonShape]，ADR 0029）。
 class _AiFindPickRow extends StatelessWidget implements GroupedSkeletonItem {
-  const _AiFindPickRow({required this.pick, required this.bookPage});
+  const _AiFindPickRow({
+    required this.pick,
+    required this.bookPage,
+    required this.ownLayer,
+  });
 
   final AiFindPick pick;
   final Widget Function(AggregatedSearchBook book) bookPage;
+
+  /// 自己一層：一格多一本時，前面畫好的不跟著重畫。
+  final bool ownLayer;
 
   static const EdgeInsets _padding = EdgeInsets.fromLTRB(
     AppGrouped.margin,
@@ -1133,7 +1144,7 @@ class _AiFindPickRow extends StatelessWidget implements GroupedSkeletonItem {
   @override
   Widget build(BuildContext context) {
     final book = pick.book;
-    return PressInk(
+    final row = PressInk(
       onTap: () {
         if (book.bookUrl.isEmpty || book.origin.isEmpty) {
           AppNotice.of(context).show('這本書的連結已無法使用，請重新搜尋書名');
@@ -1187,5 +1198,6 @@ class _AiFindPickRow extends StatelessWidget implements GroupedSkeletonItem {
         ),
       ),
     );
+    return ownLayer ? RepaintBoundary(child: row) : row;
   }
 }
