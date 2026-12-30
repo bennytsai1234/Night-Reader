@@ -994,7 +994,7 @@ void main() {
   }
 
   for (final gap in [16, 50, 120]) {
-    testWidgets('每格 $gap 毫秒：書卡還在補時又到一批、拖動清單、離開，都補得齊', (tester) async {
+    testWidgets('每格 $gap 毫秒：書卡還在補時又到一批、拖動清單，都補得齊；還在補時離開也沒事', (tester) async {
       tester.view
         ..physicalSize = const Size(392, 872)
         ..devicePixelRatio = 1;
@@ -1020,13 +1020,17 @@ void main() {
       await finger.up();
       await tester.pumpAndSettle();
       expect(cards.evaluate().length, rows.evaluate().length);
+      provider.onSearchFinish(isEmpty: false);
+      await tester.pumpAndSettle();
 
-      provider.onSearchStart();
+      await tester.pumpWidget(const SizedBox());
+      final next = await searchPage(tester);
+      next.onSearchStart();
       await tester.pump();
-      provider.onSearchSuccess(batch(40));
+      next.onSearchSuccess(batch(0));
       await tester.pump();
       expect(cards.evaluate().length, lessThan(rows.evaluate().length));
-      provider.onSearchFinish(isEmpty: false);
+      next.onSearchFinish(isEmpty: false);
       await tester.pumpWidget(const SizedBox());
       await tester.pump(Duration(milliseconds: gap));
       expect(tester.takeException(), isNull);

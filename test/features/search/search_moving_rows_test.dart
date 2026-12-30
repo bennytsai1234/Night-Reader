@@ -243,6 +243,8 @@ void main() {
   for (final gap in [33, 50, 85, 120, 200]) {
     testWidgets('每格 $gap 毫秒：換位途中看得見的書卡都已畫好，點了只會打開那一本', (tester) async {
       final provider = await pumpSearch(tester);
+      // 十本都放得下。
+      tester.view.physicalSize = const Size(392, 1200);
       await show(tester, provider, '甲乙丙');
       const after = '甲丁戊己庚辛壬癸乙丙';
       provider.onSearchSuccess(books(after));
@@ -268,7 +270,6 @@ void main() {
           if (fade > 0.05) expect(drawn, findsOneWidget, reason: '第 $at 毫秒');
           if (drawn.evaluate().isEmpty) continue;
           final position = drawnAt(tester, '$name書');
-          if (position.dy > 850) continue;
           final reachable = text.evaluate().isNotEmpty;
           final result = await tapAt(tester, position);
           expect(
@@ -281,9 +282,7 @@ void main() {
       }
       await tester.pumpAndSettle();
       for (final name in after.split('')) {
-        final position = drawnAt(tester, '$name書');
-        if (position.dy > 850) continue;
-        expect(await tapAt(tester, position), '$name書');
+        expect(await tapAt(tester, drawnAt(tester, '$name書')), '$name書');
       }
       await finish(tester, provider);
     });
