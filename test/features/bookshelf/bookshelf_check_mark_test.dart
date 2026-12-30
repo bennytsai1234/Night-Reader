@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_book_tiles.dart';
@@ -86,6 +87,53 @@ void main() {
     expect(marks.toSet(), {0});
   });
 
+  testWidgets('讓出圓圈的位置時，途中只重排卡片裡面，不連外面一起；播完大小照樣跟著內容', (tester) async {
+    var laidOut = 0;
+    Widget counted({required bool selecting, double scale = 1}) => MediaQuery(
+      data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+      child: MaterialApp(
+        home: Scaffold(
+          body: ListView(
+            children: [
+              _LayoutCounter(
+                onLayout: () => laidOut++,
+                child: BookshelfListCard(book: book, selecting: selecting),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    final card = find.byType(BookshelfListCard);
+    final title = find.text('書');
+    await tester.pumpWidget(counted(selecting: false));
+    await tester.pumpAndSettle();
+    final size = tester.getSize(card);
+    final left = tester.getTopLeft(title).dx;
+
+    for (final selecting in [true, false]) {
+      await tester.pumpWidget(counted(selecting: selecting));
+      laidOut = 0;
+      var last = tester.getTopLeft(title).dx;
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        final now = tester.getTopLeft(title).dx;
+        expect(now, selecting ? greaterThan(last) : lessThan(last));
+        expect(tester.getSize(card), size);
+        last = now;
+      }
+      expect(laidOut, 0);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(card), size);
+    }
+    expect(tester.getTopLeft(title).dx, left);
+
+    // 不在滑開途中時，字放大照樣撐高。
+    await tester.pumpWidget(counted(selecting: false, scale: 3));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(card).height, greaterThan(size.height));
+  });
+
   testWidgets('the tick and the card tint change together with the fill', (
     tester,
   ) async {
@@ -164,4 +212,27 @@ void main() {
       expect(tester.hasRunningAnimations, isFalse);
     });
   });
+}
+
+/// 被排版幾次。
+class _LayoutCounter extends SingleChildRenderObjectWidget {
+  const _LayoutCounter({required this.onLayout, required super.child});
+
+  final VoidCallback onLayout;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderLayoutCounter(onLayout);
+}
+
+class _RenderLayoutCounter extends RenderProxyBox {
+  _RenderLayoutCounter(this.onLayout);
+
+  final VoidCallback onLayout;
+
+  @override
+  void performLayout() {
+    onLayout();
+    super.performLayout();
+  }
 }
