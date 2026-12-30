@@ -275,7 +275,12 @@ class _DebugConsoleState extends State<_DebugConsole> {
       return;
     }
     _batch = math.max(_batch, (behind / _catchUpFrames).ceil());
-    if (_batch > 1) _plain.hold();
+    // 讀者按著或往上捲著看時，補好的行不會再被推走，先換成可以選取的。
+    if (_batch > 1 && _follow && !_reading && _fingers.isEmpty) {
+      _plain.hold();
+    } else {
+      _plain.release();
+    }
     final next = _logs.skip(_lines.length).take(_batch);
     setState(
       () => _lines.addAll([for (final log in next) _LogLine(log, _plain)]),
@@ -362,7 +367,10 @@ class _DebugConsoleState extends State<_DebugConsole> {
     return ClipRRect(
       borderRadius: AppGrouped.cardRadius,
       child: Listener(
-        onPointerDown: (event) => _fingers.add(event.pointer),
+        onPointerDown: (event) {
+          _fingers.add(event.pointer);
+          _plain.release();
+        },
         onPointerUp: _lift,
         onPointerCancel: _lift,
         child: ColoredBox(
@@ -394,7 +402,8 @@ class _DebugConsoleState extends State<_DebugConsole> {
 }
 
 /// 一口氣補很多行時，還是一般文字的那幾行。可以選取的文字建一行要好幾倍的
-/// 時間，補行途中每一行只露臉一下就被推上去，不必做成可以選取的。
+/// 時間，補行途中每一行只露臉一下就被推上去，不必做成可以選取的。讀者一碰畫面
+/// 就不再往下推，這時開始換。
 class _PlainLines {
   /// 補完後一格換幾行。
   static const int _perFrame = 2;

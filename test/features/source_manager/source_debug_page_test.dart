@@ -318,6 +318,38 @@ void main() {
     });
   }
 
+  testWidgets('補行補到一半按住：看得到的行先換成可以選取的，不等補完', (tester) async {
+    final provider = await open(tester);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    provider.write(300);
+    await frames(tester, 20);
+    final list = find.byType(ListView);
+    expect(find.byType(SelectableText), findsNothing);
+    final finger = await tester.startGesture(tester.getCenter(list));
+    final box = tester.getRect(list);
+    int shown(Finder rows) => rows
+        .evaluate()
+        .map((row) => tester.getRect(find.byWidget(row.widget)).center)
+        .where(box.contains)
+        .length;
+    final plain = find.descendant(
+      of: list,
+      matching: find.byWidgetPredicate(
+        (w) => w is Text && (w.textSpan?.toPlainText().contains('行') ?? false),
+      ),
+    );
+    final count = shown(plain);
+    expect(count, greaterThan(5));
+    await frames(tester, count);
+    expect(lines(tester), lessThan(300), reason: '還在補');
+    expect(shown(plain), 0);
+    expect(shown(find.byType(SelectableText)), greaterThanOrEqualTo(count - 1));
+    await finger.up();
+    provider.finish();
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('正在捲到最新一行時按住就停在那裡；點一下放手後接著到底', (tester) async {
     final provider = await open(tester);
     await tester.pump(const Duration(seconds: 1));
