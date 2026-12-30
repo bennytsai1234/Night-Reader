@@ -121,8 +121,13 @@ void main() {
             find.byType(SkeletonShapes, skipOffstage: false),
           )
           .toList();
-      // 資訊分組晚一幀，頁面那時才露出來；接著是簡介（第一個形狀是卡片的底），
-      // 最後是目錄標題列的三顆圓鈕。
+      // 第一幀只建頁面的骨幹，資訊分組與簡介從第二幀起。
+      if (shapes.isEmpty) {
+        frames.add((0, false));
+        continue;
+      }
+      // 資訊分組；接著是簡介（第一個形狀是卡片的底），最後是目錄標題列的三顆
+      // 圓鈕。
       final intro = i == 0 ? 0 : 1;
       final buttons = shapes.length - intro - 1;
       expect(buttons, anyOf(0, 3));
@@ -131,27 +136,29 @@ void main() {
     return frames;
   }
 
-  testWidgets('長簡介的骨架第一幀只排前幾段，幾幀內補完', (tester) async {
+  testWidgets('長簡介的骨架第一幀先不排，之後一幀排幾段，幾幀內補完', (tester) async {
     final whole = await push(tester, book(lines), still: true);
     expect(whole.toSet(), hasLength(1), reason: '關閉動畫時一次排完');
     final total = whole.first.$1;
     expect(whole.first.$2, isTrue);
 
     final paced = await push(tester, book(lines));
-    expect(paced.first.$1, lessThan(total ~/ 2));
-    expect(paced.first.$2, isFalse, reason: '目錄標題列跟著整篇的高度');
+    expect(paced.first.$1, 0);
+    expect(paced[1].$1, inExclusiveRange(0, total ~/ 2));
+    expect(paced[1].$2, isFalse, reason: '目錄標題列跟著整篇的高度');
     for (var i = 1; i < paced.length; i++) {
       expect(paced[i].$1 - paced[i - 1].$1, inInclusiveRange(0, total ~/ 2));
     }
-    expect(paced[5], whole.first);
+    expect(paced[6], whole.first);
 
     // Android 上任何無障礙服務讀過一次畫面，accessibleNavigation 就一直是真。
     final accessible = await push(tester, book(lines), accessible: true);
     expect(accessible, paced, reason: '開著無障礙服務時一樣分幾幀');
   });
 
-  testWidgets('短簡介第一幀就排完，沒有簡介就不排', (tester) async {
+  testWidgets('短簡介第二幀（還沒露出來）就排完', (tester) async {
     final short = await push(tester, book(['短短一段簡介。']));
-    expect(short.toSet(), {(1, true)});
+    expect(short.first, (0, false));
+    expect(short.skip(1).toSet(), {(1, true)});
   });
 }

@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart' show CupertinoTheme, CupertinoThemeData;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
 
@@ -18,9 +19,13 @@ import 'theme_cover.dart';
 /// 漸變的元件（沒指定顏色的字、圖示鈕、開關）會從舊色漸變過來，所以上層頁有一直
 /// 在播的動畫時也只等 [AppMotion.latencySettle]。
 ///
+/// 頁面裡重的部分（書卡、清單的列）各自再包一層：輪到這一頁時只換骨幹，還看
+/// 不見的裡層留著舊的、自己排隊，一幀換一塊。露出來時還沒輪到的每一層都在同一
+/// 幀換上。
+///
 /// 看得見的頁面裡也用得到（[batch]）：換配色的蓋圖整張蓋著時，一頁分幾批換，
 /// 一格一批（[ThemeCover]）。這時看不看得見只問蓋圖：圓等每一批都換完才開始
-/// 暈開，沒有蓋圖就馬上換。
+/// 暈開，沒有蓋圖就馬上換。頁面自己被蓋住時，它和其他裡層一樣排隊。
 class ThemeWhenShown extends StatefulWidget {
   const ThemeWhenShown({super.key, required this.child}) : batch = null;
 
@@ -81,8 +86,45 @@ class _ThemeWhenShownState extends State<ThemeWhenShown> {
 
   void _catchUp() => setState(() => _due = true);
 
-  /// 上一次建的時候這一頁看不看得見。
+  /// 還留著舊的配色，等著換。
+  bool _waiting = false;
+
+  /// 這一頁看不看得見。蓋住和露出是每次換頁都有的事：手上沒有還沒換的，就只
+  /// 記下來，不重建（每張書卡都包一層，一起重建會擠在換頁那一幀）。
+  ValueListenable<TickerModeData>? _tickers;
+  bool get _covered => !_tickers!.value.enabled;
+
+  /// 上一幀這一頁看不看得見。
   bool _wasCovered = false;
+
+  void _onCoveredChanged() {
+    if (_waiting) return setState(() {});
+    // 同一幀裡也換了配色的話，還要知道原本是蓋住的（[_finishFades]）。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _wasCovered = _covered;
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final tickers = TickerMode.getValuesNotifier(context);
+    if (tickers == _tickers) return;
+    _tickers?.removeListener(_onCoveredChanged);
+    _tickers = tickers..addListener(_onCoveredChanged);
+  }
+
+  /// 這一幀剛換上，畫完會停掉整層的漸變（[_finishFades]）。
+  bool _finishing = false;
+
+  /// 外面有一層也在這一幀換上：它停漸變時連這一層一起走過，不必各走一次。
+  bool get _finishedOutside {
+    var outer = context.findAncestorStateOfType<_ThemeWhenShownState>();
+    while (outer != null && !outer._finishing) {
+      outer = outer.context.findAncestorStateOfType<_ThemeWhenShownState>();
+    }
+    return outer != null;
+  }
 
   /// 自己漸變的元件（[Material] 的預設字色、圖示鈕、開關…）換了顏色才開始漸變：
   /// 看不見時補換，動畫停著、要等露出來才走；還沒補就露出來、換了配色同一格就
@@ -92,6 +134,7 @@ class _ThemeWhenShownState extends State<ThemeWhenShown> {
   /// 所以下一幀再找一次。
   void _finishFades([int passes = 3]) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _finishing = false;
       if (!mounted) return;
       var found = false;
       void visit(Element element) {
@@ -156,6 +199,7 @@ class _ThemeWhenShownState extends State<ThemeWhenShown> {
 
   @override
   void dispose() {
+    _tickers?.removeListener(_onCoveredChanged);
     StillWork.instance.remove(_catchUp);
     super.dispose();
   }
@@ -172,15 +216,21 @@ class _ThemeWhenShownState extends State<ThemeWhenShown> {
     final batch = widget.batch;
     // 每次都問，換到別的蓋圖、或又放行一批時才會重建。
     final cover = batch == null ? null : ThemeCoverScope.of(context);
-    final covered = batch == null && !TickerMode.valuesOf(context).enabled;
+    final covered = _covered;
     // 都沒變時內容照常更新：推入一頁也會換掉底下那頁的外殼，不必為它補一幀。
     final waiting =
         _theme != null &&
         !_due &&
         (_theme != theme || _chinese != chinese) &&
-        (batch == null ? covered : (cover?.holds(batch) ?? false));
+        (covered || batch != null && (cover?.holds(batch) ?? false));
     if (!waiting) {
-      if (_wasCovered && _theme != null && _theme != theme) _finishFades();
+      if (_wasCovered &&
+          _theme != null &&
+          _theme != theme &&
+          !_finishedOutside) {
+        _finishing = true;
+        _finishFades();
+      }
       _theme = theme;
       _chinese = chinese;
       _cupertino = cupertino;
@@ -188,11 +238,12 @@ class _ThemeWhenShownState extends State<ThemeWhenShown> {
       // 換配色時 Navigator 會叫每一個路由重新產生頁面，不是 const 的頁面整頁
       // 重建，所以連內容一起留著。
       _child = widget.child;
-      if (batch == null) StillWork.instance.remove(_catchUp);
-    } else if (batch == null) {
+      StillWork.instance.remove(_catchUp);
+    } else if (covered) {
       StillWork.instance.add(_catchUp, atMost: AppMotion.latencySettle);
     }
     _due = false;
+    _waiting = waiting;
     _wasCovered = covered;
     final look = _chinese;
     return _Outside(
