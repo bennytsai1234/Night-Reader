@@ -19,18 +19,14 @@ class RowBatch {
   int _generation = 0;
 
   /// 下一次畫的那一格（正在建的話就是這一格）是一整批新的列。系統關閉動畫時
-  /// 內容立刻就看得到，照舊一次建完。
+  /// 內容立刻就看得到，讀屏操作時馬上就會唸到，都照舊一次建完。
   ///
   /// [first] 是這一批前幾列馬上建，沒給就照平常的：看得到幾列每次不同時
   /// （上面還蓋著面板）由呼叫的地方算。
   void begin({int? first}) {
-    if (SchedulerBinding
-        .instance
-        .platformDispatcher
-        .accessibilityFeatures
-        .disableAnimations) {
-      return;
-    }
+    final system =
+        SchedulerBinding.instance.platformDispatcher.accessibilityFeatures;
+    if (system.disableAnimations || system.accessibleNavigation) return;
     _built = 0;
     _first = first ?? this.first;
     final generation = ++_generation;

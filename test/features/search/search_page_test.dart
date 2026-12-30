@@ -786,6 +786,50 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('捲得很深時換排序、換篩選：位置照舊，看得到的書卡幾格內就到齊', (tester) async {
+    final provider = await searchPage(tester);
+    provider.onSearchStart();
+    provider.onSearchSuccess([
+      for (var i = 0; i < 300; i++) book('書${(i * 7919) % 1000}號$i'),
+    ]);
+    provider.onSearchFinish(isEmpty: false);
+    await tester.pumpAndSettle();
+    final cards = find.byType(SearchResultItem);
+    // 用手捲過，順序固定住。
+    await tester.drag(find.byType(ListView).last, const Offset(0, -200));
+    await tester.pumpAndSettle();
+    final position = Scrollable.of(tester.element(cards.first)).position;
+    while (position.pixels < 12000) {
+      position.jumpTo(position.pixels + 600);
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    final deep = position.pixels;
+    final screenful = cards.evaluate().length;
+
+    // 新的列還在淡入，分幾格建；前面捲過的幾百本不排進隊伍。
+    provider.updateSortMode(SearchResultSortMode.name);
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(i == 0 ? null : const Duration(milliseconds: 8));
+      expect(position.pixels, deep);
+    }
+    expect(cards.evaluate().length, greaterThanOrEqualTo(screenful - 1));
+    await tester.pumpAndSettle();
+    expect(position.pixels, deep);
+
+    // 結果變少：同一格就停在底部，書卡都在，之後不再移動。
+    await tester.drag(find.byType(ListView).last, const Offset(0, -50));
+    await tester.pumpAndSettle();
+    provider.setAuthorFilter('沒有這個人');
+    await tester.pumpAndSettle();
+    expect(cards, findsNothing);
+    provider.clearResultFilters();
+    await tester.pump();
+    expect(cards, findsWidgets, reason: '由空變有，當格就有書卡');
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('又到一批結果時，畫面上沒變的書卡不重建', (tester) async {
     final provider = await searchPage(tester);
     provider.onSearchStart();
