@@ -10,6 +10,7 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/lists/hidden_first_frame.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
+import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
 /// 閱讀器內設定面板的唯一開啟入口。
 ///
@@ -169,22 +170,37 @@ class ReaderSheetScaffold extends StatefulWidget {
 }
 
 class _ReaderSheetScaffoldState extends State<ReaderSheetScaffold>
-    with HiddenFirstFrame {
+    with SingleTickerProviderStateMixin, HiddenFirstFrame {
   /// 骨架要的字都量過了；不是剛打開時掛上的不必先量。
   late bool _measured = !firstFrameHidden;
 
+  /// 量字的骨架換成內容的骨架時接著同一口氣：各自計時的話，新的從最深起，
+  /// 量得越久跳得越多。
+  late final SharedSkeletonBreath _breath = SharedSkeletonBreath.immediate(
+    vsync: this,
+  );
+
   @override
-  Widget build(BuildContext context) => AppBottomSheet(
-    title: widget.title,
-    maxHeightFactor: widget.maxHeightFactor,
-    skeletonEntrance: widget.skeletonEntrance,
-    scrollableContent: widget.skeletonEntrance && !_measured
-        ? SheetMeasuring(
-            hidden: firstFrameHidden,
-            onMeasured: () => setState(() => _measured = true),
-            children: widget.children,
-          )
-        : null,
-    children: widget.children,
+  void dispose() {
+    _breath.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SharedSkeletonBreathScope(
+    breath: _breath,
+    child: AppBottomSheet(
+      title: widget.title,
+      maxHeightFactor: widget.maxHeightFactor,
+      skeletonEntrance: widget.skeletonEntrance,
+      scrollableContent: widget.skeletonEntrance && !_measured
+          ? SheetMeasuring(
+              hidden: firstFrameHidden,
+              onMeasured: () => setState(() => _measured = true),
+              children: widget.children,
+            )
+          : null,
+      children: widget.children,
+    ),
   );
 }
