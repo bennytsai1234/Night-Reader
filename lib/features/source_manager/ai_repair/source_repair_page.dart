@@ -328,6 +328,8 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
         : AiRepairStepState.waiting;
   }
 
+  /// 一組可能有上百個書源：一列一項（[GroupedSection.sliced]），跨在畫面底邊的
+  /// 組才不會整組擠在同一幀建。
   List<Widget> _results(BuildContext context) {
     List<RepairItem> of(Set<RepairOutcome> outcomes) => [
       for (final item in _batch.items)
@@ -371,10 +373,13 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
         ),
       if (working.isNotEmpty)
         GroupedSection(
+          key: const ValueKey('working'),
+          sliced: true,
           children: [
             GroupedRow(title: '正在修 · ${working.length}', heading: true),
             for (final item in working)
               GroupedRow(
+                key: _keyOf(item),
                 leading: aiRepairStepIcon(context, AiRepairStepState.running),
                 translateTitle: false,
                 title: item.source.bookSourceName,
@@ -386,6 +391,8 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
         ),
       if (fixed.isNotEmpty)
         GroupedSection(
+          key: const ValueKey('fixed'),
+          sliced: true,
           children: [
             GroupedRow(title: '修好了 · ${fixed.length}', heading: true),
             for (final item in fixed) _itemRow(item),
@@ -399,6 +406,8 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
         )
       else if (goneLeft.isNotEmpty)
         GroupedSection(
+          key: const ValueKey('gone'),
+          sliced: true,
           children: [
             GroupedRow(
               title: '網站不在了 · ${goneLeft.length}',
@@ -433,6 +442,8 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
         )
       else if (unstableLeft.isNotEmpty)
         GroupedSection(
+          key: const ValueKey('unstable'),
+          sliced: true,
           children: [
             GroupedRow(
               title: '網站不穩定 · ${unstableLeft.length}',
@@ -458,6 +469,8 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
         ),
       if (notFixed.isNotEmpty)
         GroupedSection(
+          key: const ValueKey('notFixed'),
+          sliced: true,
           children: [
             GroupedRow(title: '沒修好 · ${notFixed.length}', heading: true),
             for (final item in notFixed) _itemRow(item),
@@ -465,6 +478,8 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
         ),
       if (skipped.isNotEmpty)
         GroupedSection(
+          key: const ValueKey('skipped'),
+          sliced: true,
           children: [
             GroupedRow(title: '不用修', heading: true),
             for (final item in skipped) _nameRow(item),
@@ -472,6 +487,8 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
         ),
       if (unfixable.isNotEmpty)
         GroupedSection(
+          key: const ValueKey('unfixable'),
+          sliced: true,
           children: [
             GroupedRow(title: 'AI 之前修不好', heading: true),
             for (final item in unfixable) _nameRow(item),
@@ -491,8 +508,12 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
   static String? _lastStep(AiRepairSession session) =>
       session.job.steps.lastOrNull?.line ?? '準備中…';
 
+  /// 結果陸續插進來時，每一列還是原本那一列。
+  static Key _keyOf(RepairItem item) => ValueKey(item.source.bookSourceUrl);
+
   /// 只列名稱，點了看原因。
   Widget _nameRow(RepairItem item) => GroupedRow(
+    key: _keyOf(item),
     translateTitle: false,
     title: item.source.bookSourceName,
     showChevron: true,
@@ -510,6 +531,7 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
   Widget _itemRow(RepairItem item) {
     final session = item.session;
     return GroupedRow(
+      key: _keyOf(item),
       translateTitle: false,
       title: item.source.bookSourceName,
       subtitle: item.detail,

@@ -11,6 +11,7 @@ import 'package:night_reader/features/source_manager/ai_repair/repair_runs.dart'
 import 'package:night_reader/features/source_manager/ai_repair/source_repair_page.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/fake_ai.dart';
@@ -178,6 +179,51 @@ void main() {
     expect(find.text('重新校驗就沒問題了'), findsOneWidget);
     expect(find.text('沒問題 1 個'), findsOneWidget, reason: '不修 0 個不寫');
     expect(find.text('完成'), findsOneWidget);
+  });
+
+  testWidgets('修好上百個時，進場換上內容的每一幀只建幾列', (tester) async {
+    tester.view
+      ..physicalSize = const Size(400, 850)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final batch = _batch([
+      for (var i = 0; i < 100; i++) ('書源$i', RepairOutcome.aiFixed),
+    ])..stage = RepairStage.done;
+    final navigator = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: navigator,
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: const Scaffold(),
+      ),
+    );
+    var rows = 0;
+    final previous = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget is GroupedRow) rows++;
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = previous);
+    navigator.currentState!.push(
+      MaterialPageRoute<void>(
+        builder: (_) => SourceRepairPage(
+          run: BatchRepairRun(
+            batch,
+            title: '修復異常書源',
+            work: BackgroundWork(platform: null),
+          ),
+          autoStart: false,
+        ),
+      ),
+    );
+    final perFrame = <int>[];
+    for (var i = 0; i < 180; i++) {
+      rows = 0;
+      await tester.pump(const Duration(milliseconds: 16));
+      perFrame.add(rows);
+    }
+    debugOnRebuildDirtyWidget = previous;
+    expect(find.text('書源0'), findsOneWidget);
+    expect(perFrame, everyElement(lessThanOrEqualTo(3)), reason: '$perFrame');
   });
 
   testWidgets('an unexpected error is visible', (tester) async {
