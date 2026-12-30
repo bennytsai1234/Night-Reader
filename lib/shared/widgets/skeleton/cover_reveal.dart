@@ -34,12 +34,15 @@ enum CoverWait {
 /// 等待結束時不通知底下的元件：各自下次重建（例如封面解碼好）時才看到
 /// 已經不在等待中，結果一樣；一起通知會讓整頁的書卡與封面擠在同一幀重建。
 class CoverReveal {
-  CoverReveal(this.wait, {this.paced = true});
+  CoverReveal(this.wait, {this.paced = true, this.perFrame = 1});
 
   final CoverWait wait;
 
   /// 一幀只建一塊，見 [CoverReveal]。
   final bool paced;
+
+  /// 一幀建幾塊，見 [SkeletonSwitcher.slotsPerFrame]。
+  final int perFrame;
 
   final Set<Object> _pending = {};
   Completer<void>? _drained;
@@ -89,16 +92,16 @@ class CoverReveal {
     _allBuilt = null;
   }
 
-  /// 每一幀畫完放行一塊：一塊書卡在電腦的 debug 模式約 3ms，一幀一塊放得
-  /// 下；整頁一起建要 40ms 以上（`test/frame_budget/`）。
+  /// 每一幀畫完放行 [perFrame] 塊，預設一塊：一塊書卡在電腦的 debug 模式
+  /// 約 3ms，一幀一塊放得下；整頁一起建要 40ms 以上（`test/frame_budget/`）。
   void _grantNext() {
     if (_granting) return;
     _granting = true;
     SchedulerBinding.instance.addPostFrameCallback((_) {
       _granting = false;
-      final slot = _steps.keys.firstOrNull;
-      if (slot == null) return;
-      _steps.remove(slot)!();
+      for (final slot in _steps.keys.take(perFrame).toList()) {
+        _steps.remove(slot)!();
+      }
       if (_steps.isNotEmpty) _grantNext();
     });
     SchedulerBinding.instance.ensureVisualUpdate();

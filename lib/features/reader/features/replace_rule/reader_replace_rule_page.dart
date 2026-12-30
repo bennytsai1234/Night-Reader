@@ -972,10 +972,11 @@ class _RuleRow extends StatelessWidget implements GroupedSkeletonItem {
         height: skeletonShape(context, width: constraints.maxWidth).height,
       ),
     ),
+    // 進出多選只換長按與滑動，列本身不跟著重建。
     child: _SelectionBuilder(
       selection: selection,
       of: (selection) => selection.editing,
-      builder: (context, editing, content) => SwipeActions(
+      builder: (context, editing, row) => SwipeActions(
         enabled: !editing,
         trailing: [
           SwipeAction(
@@ -986,88 +987,98 @@ class _RuleRow extends StatelessWidget implements GroupedSkeletonItem {
             onPressed: onDelete,
           ),
         ],
-        child: Material(
-          color: AppChrome.of(context).groupedSurface,
-          child: Builder(
-            builder: (rowContext) => PressInk(
-              onTap: onTap,
-              onLongPress: editing
-                  ? null
-                  : () => onMenu(globalRectOf(rowContext)),
-              child: content!,
-            ),
-          ),
-        ),
+        child: row!,
       ),
-      child: _SelectionBuilder(
-        selection: selection,
-        of: (selection) =>
-            (editing: selection.editing, selected: _selectedIn(selection)),
-        builder: (context, state, content) => Semantics(
-          selected: state.editing ? state.selected : null,
-          child: ColoredBox(
-            color: state.selected && state.editing
-                ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.06)
-                : Colors.transparent,
-            child: content,
+      child: Material(
+        color: AppChrome.of(context).groupedSurface,
+        child: _SelectionBuilder(
+          selection: selection,
+          of: (selection) => selection.editing,
+          builder: (rowContext, editing, content) => PressInk(
+            onTap: onTap,
+            onLongPress: editing
+                ? null
+                : () => onMenu(globalRectOf(rowContext)),
+            child: content!,
           ),
-        ),
-        child: Padding(
-          padding: _padding,
-          child: TrailingSwap.rowEnd(
-            child: Row(
-              children: [
-                _SelectionBuilder(
-                  selection: selection,
-                  of: (selection) => (
-                    editing: selection.editing,
-                    selected: _selectedIn(selection),
-                  ),
-                  // 多選的勾選圈從左側滑入，收合時由外層裁切（同書源列）。
-                  builder: (context, state, _) => ClipRect(
-                    child: AnimatedSize(
-                      duration: AppMotion.spring,
-                      curve: AppMotion.springCurve,
-                      alignment: Alignment.centerLeft,
-                      child: SizedBox(
-                        width: state.editing ? checkSlotWidth : 0,
-                        child: OverflowBox(
-                          fit: OverflowBoxFit.deferToChild,
+          child: _SelectionBuilder(
+            selection: selection,
+            of: (selection) =>
+                (editing: selection.editing, selected: _selectedIn(selection)),
+            builder: (context, state, content) => Semantics(
+              selected: state.editing ? state.selected : null,
+              child: ColoredBox(
+                color: state.selected && state.editing
+                    ? Theme.of(context).colorScheme.primary
+                          .withValues(alpha: 0.06)
+                    : Colors.transparent,
+                child: content,
+              ),
+            ),
+            child: Padding(
+              padding: _padding,
+              child: TrailingSwap.rowEnd(
+                child: Row(
+                  children: [
+                    _SelectionBuilder(
+                      selection: selection,
+                      of: (selection) => selection.editing,
+                      // 多選的勾選圈從左側滑入，收合時由外層裁切（同書源列）。
+                      builder: (context, editing, circle) => ClipRect(
+                        child: AnimatedSize(
+                          duration: AppMotion.spring,
+                          curve: AppMotion.springCurve,
                           alignment: Alignment.centerLeft,
-                          minWidth: checkSlotWidth,
-                          maxWidth: checkSlotWidth,
-                          child: SelectionCircle(selected: state.selected),
+                          child: SizedBox(
+                            width: editing ? checkSlotWidth : 0,
+                            child: OverflowBox(
+                              fit: OverflowBoxFit.deferToChild,
+                              alignment: Alignment.centerLeft,
+                              minWidth: checkSlotWidth,
+                              maxWidth: checkSlotWidth,
+                              child: circle,
+                            ),
+                          ),
+                        ),
+                      ),
+                      child: _SelectionBuilder(
+                        selection: selection,
+                        of: _selectedIn,
+                        builder: (context, selected, _) =>
+                            SelectionCircle(selected: selected),
+                      ),
+                    ),
+                    Expanded(
+                      child: ListenableBuilder(
+                        listenable: cell,
+                        builder: (context, _) => _buildTexts(context),
+                      ),
+                    ),
+                    _SelectionBuilder(
+                      selection: selection,
+                      of: (selection) => selection.editing,
+                      builder: (context, editing, enabledSwitch) =>
+                          TrailingSwap(
+                            child: editing
+                                ? const SizedBox.shrink()
+                                : enabledSwitch!,
+                          ),
+                      child: Padding(
+                        key: const ValueKey('enabled'),
+                        padding: const EdgeInsets.only(left: AppSpacing.md),
+                        child: ListenableBuilder(
+                          listenable: cell,
+                          builder: (context, _) => GroupedSwitch(
+                            value: rule.isEnabled,
+                            onChanged: onToggle,
+                            semanticLabel: '${context.ui('啟用')} ${rule.name}',
+                          ),
                         ),
                       ),
                     ),
-                  ),
+                  ],
                 ),
-                Expanded(
-                  child: ListenableBuilder(
-                    listenable: cell,
-                    builder: (context, _) => _buildTexts(context),
-                  ),
-                ),
-                _SelectionBuilder(
-                  selection: selection,
-                  of: (selection) => selection.editing,
-                  builder: (context, editing, enabledSwitch) => TrailingSwap(
-                    child: editing ? const SizedBox.shrink() : enabledSwitch!,
-                  ),
-                  child: Padding(
-                    key: const ValueKey('enabled'),
-                    padding: const EdgeInsets.only(left: AppSpacing.md),
-                    child: ListenableBuilder(
-                      listenable: cell,
-                      builder: (context, _) => GroupedSwitch(
-                        value: rule.isEnabled,
-                        onChanged: onToggle,
-                        semanticLabel: '${context.ui('啟用')} ${rule.name}',
-                      ),
-                    ),
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         ),

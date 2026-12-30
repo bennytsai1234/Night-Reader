@@ -1067,10 +1067,15 @@ class FloatingGlassToolbar extends StatelessWidget {
     super.key,
     required this.child,
     this.height = AppGlass.toolbarHeight,
+    this.slidesIn = false,
   });
 
   final Widget child;
   final double height;
+
+  /// 按下去才從畫面外滑進來（進多選）：第一格整條還看不到，只建玻璃，裡面的
+  /// 按鈕下一格才建，不和按下去的那一格擠在一起。
+  final bool slidesIn;
 
   @override
   Widget build(BuildContext context) {
@@ -1082,12 +1087,42 @@ class FloatingGlassToolbar extends StatelessWidget {
           borderRadius: AppRadius.pillShape,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-            child: child,
+            child: slidesIn ? _NextFrame(child: child) : child,
           ),
         ),
       ),
     );
   }
+}
+
+/// 掛上的那一格先空著、佔滿位置，下一格才建 [child]。系統關閉動畫時一出現就
+/// 看得到，馬上建。
+class _NextFrame extends StatefulWidget {
+  const _NextFrame({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_NextFrame> createState() => _NextFrameState();
+}
+
+class _NextFrameState extends State<_NextFrame> {
+  bool? _ready;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_ready != null) return;
+    _ready = MediaQuery.disableAnimationsOf(context);
+    if (_ready!) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() => _ready = true);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      _ready! ? widget.child : const SizedBox.expand();
 }
 
 /// 內容捲到浮動列底下時的邊緣漸隱。

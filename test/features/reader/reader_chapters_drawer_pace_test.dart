@@ -10,6 +10,7 @@ import 'package:night_reader/features/reader/screen/drawer_row_pace.dart';
 import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
 import 'package:night_reader/features/reader/screen/reader_side_panel.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/book/chapter_scrollbar.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 
 import '../../support/screen.dart';
@@ -145,11 +146,22 @@ void main() {
   /// [at] 章，書籤與標註等面板停穩才掛上。
   Future<void> dragOut(WidgetTester tester, {required int at}) async {
     final finger = await tester.startGesture(const Offset(5, 400));
-    // 按著還沒拖的這幾格，面板還在左邊外面。
+    // 按著還沒拖的這幾格，面板整個在左邊外面：列一格最多建兩列，一開始就是目前
+    // 這章附近的，不先建別處的又捲走。
+    var before = 0;
     for (var i = 0; i < 3; i++) {
       await tester.pump(const Duration(milliseconds: 8));
-      expect(blanks(tester), isEmpty, reason: '按下後第 $i 格');
+      expect(left(tester), -tester.getSize(find.byType(Drawer)).width);
+      final built = [
+        for (final row in rows.evaluate())
+          int.parse((row.widget as GroupedRow).title.substring(1)),
+      ];
+      expect(built.length - before, lessThanOrEqualTo(2), reason: '第 $i 格');
+      expect(built, everyElement(inInclusiveRange(at - 15, at + 15)));
+      before = built.length;
+      if (i == 0) expect(blanks(tester).first, inInclusiveRange(at - 15, at));
     }
+    expect(before, greaterThan(0));
     var out = 0;
     for (var i = 0; i < 30; i++) {
       await finger.moveBy(const Offset(10, 0));
@@ -179,6 +191,42 @@ void main() {
     await tester.pumpAndSettle();
     current.value = 200;
     await dragOut(tester, at: 200);
+  });
+
+  testWidgets('按下後馬上拖：露出來的第一格，看得到的列就都在', (tester) async {
+    await pump(tester);
+    for (final at in [100, 200]) {
+      current.value = at;
+      final finger = await tester.startGesture(const Offset(5, 400));
+      await tester.pump(const Duration(milliseconds: 8));
+      await finger.moveBy(const Offset(30, 0));
+      await finger.moveBy(const Offset(30, 0));
+      await tester.pump(const Duration(milliseconds: 8));
+      expect(
+        left(tester),
+        greaterThan(-tester.getSize(find.byType(Drawer)).width),
+      );
+      expect(blanks(tester), isEmpty);
+      expect(shown('章$at'), findsOneWidget);
+      await finger.moveBy(const Offset(250, 0));
+      await finger.up();
+      await tester.pumpAndSettle();
+      panel.close();
+      await tester.pumpAndSettle();
+    }
+  });
+
+  testWidgets('只點一下左緣沒有拖：放開後不再建列', (tester) async {
+    await pump(tester);
+    final finger = await tester.startGesture(const Offset(5, 400));
+    await tester.pump(const Duration(milliseconds: 8));
+    await tester.pump(const Duration(milliseconds: 8));
+    await finger.up();
+    await tester.pump(const Duration(milliseconds: 8));
+    final built = rows.evaluate().length;
+    await tester.pumpAndSettle();
+    expect(rows.evaluate().length, built);
+    await openAndWatch(tester, at: 100);
   });
 
   testWidgets('點了目錄還在準備就開始拖：看得到的列當下補完', (tester) async {
@@ -388,6 +436,58 @@ void main() {
       for (final row in onScreen) {
         expect(find.text('章$row'), findsOneWidget, reason: '第 $i 次捲動後有空白列');
       }
+    }
+  });
+
+  testWidgets('打開時第一格就排在目前這章：頭、中間、最後一章都對，捲動條照樣出現', (tester) async {
+    await pump(tester);
+    for (final at in [100, 299, 0, 200]) {
+      current.value = at;
+      panel.open();
+      await tester.pump(const Duration(milliseconds: 8));
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is PacedDrawerRow &&
+              widget.list == 0 &&
+              widget.index == at,
+        ),
+        findsOneWidget,
+        reason: '第一格排的是別處，第 $at 章還沒掛上',
+      );
+      final list = tester.state<ScrollableState>(
+        find
+            .descendant(
+              of: find.byType(ChapterScrollbar),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      final first = list.position.pixels;
+      final row = tester.getSize(find.byType(PacedDrawerRow).first).height;
+      final view = list.position.viewportDimension;
+      expect(
+        first,
+        moreOrLessEquals(
+          (row * at - (view - row) / 2).clamp(
+            0.0,
+            list.position.maxScrollExtent,
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 8));
+      final thumb = tester.widget<AnimatedOpacity>(
+        find.descendant(
+          of: find.byType(ChapterScrollbar),
+          matching: find.byType(AnimatedOpacity),
+        ),
+      );
+      expect(thumb.opacity, 1);
+      await tester.pumpAndSettle();
+      expect(list.position.pixels, first);
+      expect(shown('章$at'), findsOneWidget);
+      panel.close();
+      await tester.pumpAndSettle(const Duration(milliseconds: 100));
     }
   });
 
