@@ -9,6 +9,7 @@ import 'package:night_reader/core/background_work/work_phase.dart';
 import 'package:night_reader/core/ai_find/ai_find_library.dart';
 import 'package:night_reader/core/ai_find/ai_find_prompt.dart';
 import 'package:night_reader/core/ai_find/ai_find_privacy.dart';
+import 'package:night_reader/core/ai_find/ai_find_progress.dart';
 import 'package:night_reader/core/ai_find/ai_find_session.dart';
 import 'package:night_reader/core/ai_repair/agent_loop.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
@@ -258,9 +259,10 @@ class _Ai {
 }
 
 /// 只收每一輪開頭存的那份；同一輪後來補上用量的不收。
-void Function(String) _eachRound(List<String> saved) {
+void Function(AiFindProgress) _eachRound(List<String> saved) {
   final rounds = <Object?>{};
-  return (text) {
+  return (progress) {
+    final text = progress.text;
     final loop = (jsonDecode(text) as Map)['loop'] as Map;
     if (rounds.add(loop['round'])) saved.add(text);
   };
@@ -1284,7 +1286,7 @@ void main() {
     ]);
     final saved = <String>[];
     final find = session(library, ai, depth: AiFindDepth.quick)
-      ..onCheckpoint = saved.add;
+      ..onCheckpoint = ((progress) => saved.add(progress.text));
     await find.start();
     expect(find.canFollowUp, isTrue);
     final history = find.record!;
@@ -1293,7 +1295,7 @@ void main() {
     expect(history.picks.single.book.intro, contains(aiRepairRedacted));
     expect(history.picks.single.book.coverUrl, isNull);
     expect(first.intro, contains(secret), reason: '不改動來源交來的書卡');
-    final followUp = find.followUpProgress('繼續找');
+    final followUp = find.followUpProgress('繼續找').text;
     for (final data in [...saved, followUp, jsonEncode(history.toJson())]) {
       expect(data, isNot(contains(secret)));
     }
@@ -1305,7 +1307,7 @@ void main() {
       submit,
     ]);
     final next = AiFindSession.restore(
-      followUp,
+      AiFindProgress.parse(followUp),
       library: (_) => _Library({
         '重搜': [_book('獵影人')..intro = null],
       }),
@@ -1348,7 +1350,7 @@ void main() {
     ]);
     final find = session(library, ai, depth: AiFindDepth.quick);
     await find.start();
-    final progress = find.followUpProgress('換一種');
+    final progress = find.followUpProgress('換一種').text;
     expect(progress, isNot(contains(secret)));
     final nextAi = _Ai([
       _calls([
@@ -1356,7 +1358,7 @@ void main() {
       ]),
     ]);
     final next = AiFindSession.restore(
-      progress,
+      AiFindProgress.parse(progress),
       library: (_) => _Library({
         '武俠': [_book('書三')],
       }),
@@ -1646,7 +1648,7 @@ void main() {
         expect(afterSearch, greaterThan(1234));
 
         final resumed = AiFindSession.restore(
-          saved[1],
+          AiFindProgress.parse(saved[1]),
           library: (_) => library,
           ask: _Ai([
             _calls([
@@ -1674,7 +1676,7 @@ void main() {
       ]);
       final full = session(_Library({}), ai);
       final saved = <String>[];
-      full.onCheckpoint = saved.add;
+      full.onCheckpoint = ((progress) => saved.add(progress.text));
       await full.start();
 
       final json = jsonDecode(saved.first) as Map<String, Object?>;
@@ -1687,7 +1689,7 @@ void main() {
         ]),
       ]);
       final resumed = AiFindSession.restore(
-        jsonEncode({...json, 'agent': agent}),
+        AiFindProgress.parse(jsonEncode({...json, 'agent': agent})),
         library: (_) => _Library({}),
         ask: next.call,
         log: AiRepairLog.find(
@@ -1778,7 +1780,7 @@ void main() {
         for (final (k, progress) in saved.indexed) {
           final next = _Ai(script().sublist(k));
           final resumed = AiFindSession.restore(
-            progress,
+            AiFindProgress.parse(progress),
             library: (_) => library(),
             ask: next.call,
             log: AiRepairLog.find(
@@ -1788,7 +1790,7 @@ void main() {
           );
           sessions.add(resumed);
           final again = <String>[];
-          resumed.onCheckpoint = again.add;
+          resumed.onCheckpoint = ((progress) => again.add(progress.text));
           expect(resumed.rounds, hasLength(k));
           expect(resumed.nextRound, k + 1);
           await resumed.start();
@@ -1844,13 +1846,13 @@ void main() {
       ];
       final saved = <String>[];
       final find = session(covered(), _Ai(replies()), depth: AiFindDepth.quick)
-        ..onCheckpoint = saved.add;
+        ..onCheckpoint = ((progress) => saved.add(progress.text));
       await find.start();
       expect(find.picks.single.book.cover, cover);
       expect(find.record!.picks.single.book.toJson()['coverUrl'], isNull);
 
       final resumed = AiFindSession.restore(
-        saved.last,
+        AiFindProgress.parse(saved.last),
         library: (_) => covered(),
         ask: _Ai(replies().sublist(1)).call,
         log: AiRepairLog.find(description: '穿越', directory: () async => logs),
@@ -1866,7 +1868,7 @@ void main() {
       candidate['book']['coverUrl'] = cover.url;
       candidate['detail'] = {'coverUrl': cover.url};
       final legacy = AiFindSession.restore(
-        jsonEncode(old),
+        AiFindProgress.parse(jsonEncode(old)),
         library: (_) => covered(),
         ask: _Ai(replies().sublist(1)).call,
         log: AiRepairLog.find(description: '穿越', directory: () async => logs),
@@ -1894,10 +1896,10 @@ void main() {
         ),
         ask: ai.call,
         log: AiRepairLog.find(description: '穿越', directory: () async => logs),
-      )..onCheckpoint = saved.add;
+      )..onCheckpoint = ((progress) => saved.add(progress.text));
       sessions.add(find);
       await find.start();
-      final followUp = find.followUpProgress('只留第二本');
+      final followUp = find.followUpProgress('只留第二本').text;
       for (final text in [
         ...ai.seen.map(sent),
         ...saved,
@@ -1936,7 +1938,7 @@ void main() {
             );
           },
           log: AiRepairLog.find(description: '穿越', directory: () async => logs),
-        )..onCheckpoint = saved.add;
+        )..onCheckpoint = ((progress) => saved.add(progress.text));
         sessions.add(find);
         await find.start();
         expect(find.isPaused, isTrue);
@@ -1945,7 +1947,7 @@ void main() {
         expect(seen.first, contains('喜歡群像'));
         final ai = _Ai([script().last]);
         final next = AiFindSession.restore(
-          saved.last,
+          AiFindProgress.parse(saved.last),
           library: (_) => library(),
           ask: ai.call,
           log: find.log,
@@ -2006,7 +2008,7 @@ void main() {
         _Ai([]),
         depth: AiFindDepth.quick,
         ask: ask(service.client()),
-      )..onCheckpoint = saved.add;
+      )..onCheckpoint = ((progress) => saved.add(progress.text));
       await find.start();
       expect(service.requests, hasLength(3));
       expect(find.isPaused, isTrue);
@@ -2019,7 +2021,7 @@ void main() {
 
       final reopened = library();
       final next = AiFindSession.restore(
-        saved.last,
+        AiFindProgress.parse(saved.last),
         library: (_) => reopened,
         ask: ask(service.client()),
         log: find.log,
@@ -2056,21 +2058,21 @@ void main() {
             if (empty) throw const AiEmptyReply();
             throw const AiServiceException('斷線', retryable: true);
           },
-        )..onCheckpoint = saved.add;
+        )..onCheckpoint = ((progress) => saved.add(progress.text));
         await find.start();
         expect(find.interrupted, isTrue);
         expect(asked, empty ? 3 : 4, reason: '斷線補送過一次');
 
         var retried = 0;
         final next = AiFindSession.restore(
-          saved.last,
+          AiFindProgress.parse(saved.last),
           library: (_) => library(),
           ask: (_, _) async {
             retried++;
             return text;
           },
           log: find.log,
-        )..onCheckpoint = saved.add;
+        )..onCheckpoint = ((progress) => saved.add(progress.text));
         sessions.add(next);
         await next.start();
         expect(retried, 1);
@@ -2093,7 +2095,7 @@ void main() {
             usage: (prompt: 70, cached: 60, completion: 2, reasoning: 0),
           );
         },
-      )..onCheckpoint = saved.add;
+      )..onCheckpoint = ((progress) => saved.add(progress.text));
       await find.start();
       expect(find.interrupted, isTrue);
       expect(find.isPaused, isTrue);
@@ -2103,7 +2105,7 @@ void main() {
 
       var asked = 0;
       final next = AiFindSession.restore(
-        saved.last,
+        AiFindProgress.parse(saved.last),
         library: (_) => library(),
         ask: (messages, _) async {
           expect(sent(messages), seen.last);
@@ -2111,7 +2113,7 @@ void main() {
           return script().last;
         },
         log: find.log,
-      )..onCheckpoint = saved.add;
+      )..onCheckpoint = ((progress) => saved.add(progress.text));
       sessions.add(next);
       expect(next.conversationId, find.conversationId);
       expect(next.id, find.id);
@@ -2178,8 +2180,8 @@ void main() {
             depth: AiFindDepth.quick,
             ask: flaky(seen),
           );
-          find.onCheckpoint = (text) {
-            saved.add(text);
+          find.onCheckpoint = (progress) {
+            saved.add(progress.text);
             // 兩輪的開頭、第一輪花掉的，第四份是等著補送。
             if (saved.length == 4) {
               Future<void>.microtask(act == 'pause' ? find.pause : find.stop);
@@ -2191,7 +2193,7 @@ void main() {
           final loop = (jsonDecode(saved.last) as Map)['loop'] as Map;
           expect((loop['stats'] as Map)['cached'], 60);
           final next = AiFindSession.restore(
-            saved.last,
+            AiFindProgress.parse(saved.last),
             library: (_) => library(),
             ask: _Ai([script().last]).call,
             log: find.log,
@@ -2211,12 +2213,12 @@ void main() {
       Future<AiReply> stalled(List<AiMessage> _, CancelToken _) async =>
           throw const AiStalled('沒有回應');
       final find = session(library(), _Ai([]), ask: stalled)
-        ..onCheckpoint = saved.add;
+        ..onCheckpoint = ((progress) => saved.add(progress.text));
       await find.start();
       expect(find.interrupted, isTrue);
       var asked = 0;
       final next = AiFindSession.restore(
-        saved.last,
+        AiFindProgress.parse(saved.last),
         library: (_) => library(),
         ask: (_, _) async => ++asked == 1
             ? throw const AiStalled('沒有回應')
@@ -2224,7 +2226,7 @@ void main() {
                 ('submit', {'books': [], 'summary': '沒有合適的'}),
               ]),
         log: find.log,
-      )..onCheckpoint = saved.add;
+      )..onCheckpoint = ((progress) => saved.add(progress.text));
       sessions.add(next);
       await next.start();
       expect(next.isPaused, isFalse);
@@ -2261,7 +2263,7 @@ void main() {
       final find = session(library(), before, depth: AiFindDepth.deep);
       await find.start();
       expect(find.canFollowUp, isTrue);
-      final progress = find.followUpProgress('  只留第二本  ');
+      final progress = find.followUpProgress('  只留第二本  ').text;
       final after = _Ai([
         _calls([
           (
@@ -2276,7 +2278,7 @@ void main() {
         ]),
       ]);
       final next = AiFindSession.restore(
-        progress,
+        AiFindProgress.parse(progress),
         library: (_) => library(),
         ask: after.call,
         log: AiRepairLog.find(description: '補充', directory: () async => logs),
@@ -2326,7 +2328,7 @@ void main() {
           _calls([('shelf', {})]),
           script().first,
         ]),
-      )..onCheckpoint = saved.add;
+      )..onCheckpoint = ((progress) => saved.add(progress.text));
       final running = first.start();
       while (!shelf.calls.contains('search 穿越 novel')) {
         await Future<void>.delayed(Duration.zero);
@@ -2352,7 +2354,7 @@ void main() {
       );
       await done.start();
       late.secrets.add(secret);
-      final followUp = jsonDecode(done.followUpProgress('再找')) as Map;
+      final followUp = jsonDecode(done.followUpProgress('再找').text) as Map;
       expect(jsonEncode(followUp['loop']), contains('夜行'));
       expect(jsonEncode(followUp['loop']), isNot(contains(secret)));
       expect(jsonEncode(followUp), isNot(contains(secret)));
@@ -2370,7 +2372,7 @@ void main() {
       await find.start();
       final ai = _Ai([]);
       final next = AiFindSession.restore(
-        saved[1],
+        AiFindProgress.parse(saved[1]),
         library: (_) => library()..storedSecrets['https://a.test'] = secret,
         ask: ai.call,
         log: find.log,
@@ -2411,7 +2413,7 @@ void main() {
       );
       sessions.add(original);
       await original.start();
-      final data = original.followUpProgress('再找');
+      final data = original.followUpProgress('再找').text;
       expect(data, isNot(contains(service.baseUrl)));
       expect(
         session(library(), _Ai([])).conversationId,
@@ -2424,7 +2426,7 @@ void main() {
       ]) {
         final ai = _Ai([]);
         final next = AiFindSession.restore(
-          data,
+          AiFindProgress.parse(data),
           library: (_) => library(),
           service: (baseUrl: url, model: model, effort: '', apiKey: ''),
           serviceLabel: 'ai.example · $model',
@@ -2447,7 +2449,7 @@ void main() {
         ..remove('conversationId')
         ..remove('serviceStamp');
       final resumed = AiFindSession.restore(
-        jsonEncode(old),
+        AiFindProgress.parse(jsonEncode(old)),
         service: service,
         library: (_) => library(),
         ask: _Ai([]).call,
@@ -2495,7 +2497,7 @@ void main() {
       Future<AiMessage> resumedReply(String label) async {
         final next = _Ai([]);
         final resumed = AiFindSession.restore(
-          saved[1],
+          AiFindProgress.parse(saved[1]),
           library: (_) => library(),
           ask: next.call,
           serviceLabel: label,
@@ -2555,7 +2557,7 @@ void main() {
           ]).toolCalls,
           usage: usage,
         ),
-      )..onCheckpoint = (text) => saved = text;
+      )..onCheckpoint = ((progress) => saved = progress.text);
       final running = find.start();
       await pumpEventQueue();
       find.pause();
@@ -2567,14 +2569,14 @@ void main() {
       expect(((progress['loop'] as Map)['stats'] as Map)['prompt'], 70);
 
       final next = AiFindSession.restore(
-        saved,
+        AiFindProgress.parse(saved),
         library: (_) => _Library({}),
         ask: (_, _) async => throw const AiServiceException(
           '額度用完',
           usage: (prompt: 10, cached: 0, completion: 1, reasoning: 0),
         ),
         log: find.log,
-      )..onCheckpoint = (text) => saved = text;
+      )..onCheckpoint = ((progress) => saved = progress.text);
       sessions.add(next);
       await next.start();
       final again = jsonDecode(saved) as Map;
@@ -2595,8 +2597,8 @@ void main() {
         ),
       );
       final saves = <Map<String, Object?>>[];
-      find.onCheckpoint = (text) =>
-          saves.add(jsonDecode(text) as Map<String, Object?>);
+      find.onCheckpoint = (progress) =>
+          saves.add(jsonDecode(progress.text) as Map<String, Object?>);
       await find.start().timeout(const Duration(seconds: 5));
       expect(find.isFinished, isTrue);
 
@@ -2624,7 +2626,7 @@ void main() {
       find.onCheckpoint = _eachRound(saved);
       await find.start();
       final paused = AiFindSession.restore(
-        saved[2],
+        AiFindProgress.parse(saved[2]),
         library: (_) => library(),
         ask: _Ai(const []).call,
         log: AiRepairLog.find(
@@ -2652,7 +2654,7 @@ void main() {
       });
       expect(
         () => AiFindSession.restore(
-          progress,
+          AiFindProgress.parse(progress),
           library: (_) => library(),
           ask: _Ai(const []).call,
         ),

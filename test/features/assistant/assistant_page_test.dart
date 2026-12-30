@@ -33,6 +33,7 @@ import 'package:night_reader/features/source_manager/ai_repair/ai_repair_setting
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -225,6 +226,63 @@ void main() {
     await tester.tap(find.byTooltip('送出'));
     await tester.pumpAndSettle();
     expect(find.byType(AiRepairSettingsPage), findsOneWidget);
+  });
+
+  testWidgets('量一行多高時疊的內文字樣和列裡實際畫的一樣', (tester) async {
+    await openChat(
+      tester,
+      theme,
+      PageService(),
+      service: (baseUrl: '', apiKey: '', model: '', effort: ''),
+    );
+    final title = find.text('設定 AI 服務');
+    expect(title, findsOneWidget);
+    final measured = DefaultTextStyle.of(
+      tester.element(
+        find
+            .descendant(
+              of: find.byType(AssistantPage),
+              matching: find.byType(LayoutBuilder),
+            )
+            .first,
+      ),
+    ).style;
+    expect(
+      measured.fontFamily,
+      theme.textTheme.bodyMedium!.fontFamily,
+      reason: '最外層的錯誤字樣是等寬字',
+    );
+    final row = find.ancestor(of: title, matching: find.byType(GroupedRow));
+    expect(measured, DefaultTextStyle.of(tester.element(row)).style);
+  });
+
+  testWidgets('按清除對話時，確認框出來的那一格不重建整段對話', (tester) async {
+    final session = await openChat(tester, theme, PageService());
+    await submit(tester, session, '把正文字號改成 20');
+    var rebuilt = 0;
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget is AssistantConversation) rebuilt++;
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = null);
+    final button = find.byTooltip('清除對話');
+    await tester.tap(button);
+    await tester.pump();
+    final inFirstFrame = rebuilt;
+    await tester.pump(const Duration(milliseconds: 8));
+    debugOnRebuildDirtyWidget = null;
+    expect(find.textContaining('無法復原'), findsWidgets);
+    expect(inFirstFrame, 0);
+    // 下一格就換成不能按的樣子。
+    expect(rebuilt, 1);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('無法復原'), findsWidgets);
+    // 等「已套用」的提示收掉。
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
   });
 
   testWidgets('送出後可以按提示復原，清除對話需確認', (tester) async {

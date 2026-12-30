@@ -28,6 +28,7 @@ import 'package:night_reader/features/search/widgets/search_app_bar.dart';
 import 'package:night_reader/features/search/widgets/search_history_view.dart';
 import 'package:night_reader/features/search/widgets/search_suggestion_view.dart';
 import 'package:night_reader/features/search/widgets/search_result_item.dart';
+import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
@@ -585,7 +586,91 @@ void main() {
     expect(find.text('2/2'), findsOneWidget);
   });
 
-  testWidgets('推入時紀錄分兩格建好，看得到的第一格就補滿畫面，畫面外的列等進場播完', (tester) async {
+  for (final transition in AppPageTransition.values) {
+    testWidgets(
+      '推入（${transition.label}）時紀錄分三格建好：每一格都不多，新頁一露出來就補滿畫面，畫面外的列等進場播完',
+      (tester) async {
+        AppPageTransition.current.value = transition;
+        addTearDown(
+          () => AppPageTransition.current.value = AppPageTransition.slide,
+        );
+        await tester.runAsync(() async {
+          final keywords = GetIt.instance<SearchKeywordDao>();
+          for (var i = 0; i < 40; i++) {
+            await keywords.saveKeyword('紀錄$i');
+          }
+          await SearchProvider.prefetchHistory();
+        });
+        final page = find.byType(SearchHistoryView, skipOffstage: false);
+        final rows = find.descendant(
+          of: page,
+          matching: find.byType(GroupedRow, skipOffstage: false),
+          skipOffstage: false,
+        );
+        int built() => rows.evaluate().length;
+        // 列在頁面裡排到多低，不算換頁把整頁移到哪裡。
+        double lowest() {
+          final box = tester.renderObject<RenderBox>(page);
+          return tester
+              .renderObjectList<RenderBox>(rows)
+              .map(
+                (row) => row
+                    .localToGlobal(Offset(0, row.size.height), ancestor: box)
+                    .dy,
+              )
+              .reduce((a, b) => a > b ? a : b);
+        }
+
+        bool shown() {
+          final box = tester.renderObject<RenderBox>(page);
+          if (find.byType(SearchHistoryView).evaluate().isEmpty) return false;
+          final clear = find
+              .ancestor(
+                of: page,
+                matching: find.byWidgetPredicate(
+                  (widget) => widget is Opacity && widget.opacity == 0,
+                ),
+              )
+              .evaluate();
+          return clear.isEmpty &&
+              (Offset.zero & const Size(800, 600)).overlaps(
+                MatrixUtils.transformRect(
+                  box.getTransformTo(null),
+                  Offset.zero & box.size,
+                ),
+              );
+        }
+
+        await pushSearch(tester);
+        await tester.pump();
+        var before = built();
+        expect(before, 1, reason: '這一格還要建頁首');
+        final hidden = [shown()];
+        while (!shown()) {
+          await tester.pump(const Duration(milliseconds: 8));
+          final now = built();
+          expect(now - before, lessThanOrEqualTo(8));
+          before = now;
+          hidden.add(shown());
+          // 縮放前三成時間都是全透明。
+          expect(hidden.length, lessThan(20));
+        }
+        expect(hidden.take(2), [false, false]);
+        expect(lowest(), greaterThanOrEqualTo(600));
+
+        // 換頁途中不多建；播完才建畫面外的列。
+        await tester.pump(const Duration(milliseconds: 60));
+        expect(built(), before);
+        await tester.pumpAndSettle();
+        expect(built(), greaterThan(before));
+      },
+    );
+  }
+
+  testWidgets('系統關閉動畫時，紀錄在新頁露出來的那一格就到齊', (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
     await tester.runAsync(() async {
       final keywords = GetIt.instance<SearchKeywordDao>();
       for (var i = 0; i < 40; i++) {
@@ -593,37 +678,17 @@ void main() {
       }
       await SearchProvider.prefetchHistory();
     });
-    final page = find.byType(SearchHistoryView, skipOffstage: false);
-    int built() => find
-        .descendant(
-          of: page,
-          matching: find.byType(GroupedRow, skipOffstage: false),
-          skipOffstage: false,
-        )
-        .evaluate()
-        .length;
-    double lowest() => tester
-        .renderObjectList<RenderBox>(
-          find.descendant(of: page, matching: find.byType(GroupedRow)),
-        )
-        .map((row) => row.localToGlobal(Offset(0, row.size.height)).dy)
-        .reduce((a, b) => a > b ? a : b);
     await pushSearch(tester);
-
-    // 第一格新頁還藏著（Hero 量位置），只建頁面與前幾列。
     await tester.pump();
-    final hidden = built();
-    // 露出來的第一格，畫面上的列都到齊。
-    await tester.pump(const Duration(milliseconds: 16));
-    final shown = built();
-    expect(hidden, lessThan(shown));
-    expect(lowest(), greaterThanOrEqualTo(600));
-
-    // 換頁途中不多建；播完才建畫面外的列。
-    await tester.pump(const Duration(milliseconds: 250));
-    expect(built(), shown);
+    await tester.pump(const Duration(milliseconds: 8));
+    expect(
+      tester
+          .renderObjectList<RenderBox>(find.byType(GroupedRow))
+          .map((row) => row.localToGlobal(Offset(0, row.size.height)).dy)
+          .reduce((a, b) => a > b ? a : b),
+      greaterThanOrEqualTo(600),
+    );
     await tester.pumpAndSettle();
-    expect(built(), greaterThan(shown));
   });
 
   testWidgets('紀錄很多時只建畫面附近的列，紀錄沒變時通知不重建，捲到底仍是完整的卡片', (tester) async {
@@ -670,9 +735,20 @@ void main() {
     });
     provider().removeListener(count);
     expect(notified, 1);
+    rebuilt = 0;
     await tester.pump();
-    debugOnRebuildDirtyWidget = previous;
     expect(find.text('剛找完的書'), findsOneWidget);
+    // 找書頁蓋在上面時常這樣多一筆：只建新的那一列，和不再是第一列的那一列。
+    expect(rebuilt, 2);
+    rebuilt = 0;
+    await tester.runAsync(
+      () => provider().deletePastFind(pastFind('剛找完的書', day: 20)),
+    );
+    await tester.pump();
+    expect(find.text('剛找完的書'), findsNothing);
+    // 刪掉後補回第一列，畫面底下多露一列。
+    expect(rebuilt, lessThanOrEqualTo(2));
+    debugOnRebuildDirtyWidget = previous;
 
     await tester.scrollUntilVisible(
       find.text('清除搜尋紀錄'),

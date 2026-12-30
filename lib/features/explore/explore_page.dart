@@ -273,6 +273,10 @@ class _SourceScrollController extends ScrollController {
 
   @override
   _SourcePosition get position => super.position as _SourcePosition;
+
+  /// 沒有捲動，但清單裡的書源換了位置：展開中的分類只建看得到的那一段，照
+  /// 新位置重算。
+  void sourcesMoved() => notifyListeners();
 }
 
 class _ExplorePageContentState extends State<_ExplorePageContent>
@@ -286,6 +290,9 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
   final RowBatch _covered = RowBatch(first: 0, perFrame: 4);
 
   final KeptRows _rows = KeptRows();
+
+  /// 清單上次照著畫的書源。
+  List<BookSource>? _drawnSources;
   final _searchController = TextEditingController();
 
   /// 沒有發現書源時用到：連一個書源都沒有時改成帶去匯入。
@@ -648,6 +655,13 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
     }
 
     final sources = state.sources;
+    if (!identical(sources, _drawnSources)) {
+      _drawnSources = sources;
+      // 沿用的列不重建，新位置要等這一格排好才知道。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _scrollController.sourcesMoved();
+      });
+    }
     return NotificationListener<ScrollNotification>(
       onNotification: _onScrollNotification,
       child: OffscreenRowsListView.builder(

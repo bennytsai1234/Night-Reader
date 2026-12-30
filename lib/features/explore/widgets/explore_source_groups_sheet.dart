@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/features/explore/explore_provider.dart';
+import 'package:night_reader/features/explore/widgets/sheet_rows.dart';
 import 'package:night_reader/features/search/widgets/close_sheet_then.dart';
 import 'package:night_reader/shared/widgets/lists/kept_rows.dart';
-import 'package:night_reader/shared/widgets/lists/paced_rows.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/features/source_manager/widgets/source_group_dialogs.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
@@ -73,8 +73,7 @@ class _ExploreSourceGroupsSheetState extends State<_ExploreSourceGroupsSheet> {
             look: const DragReorderLook.slices(roundTop: false),
             onReorder: (move) =>
                 provider.reorderUserGroups(move.applyTo(userGroups, _groupId)),
-            child: PacedRows(
-              unseen: AppBottomSheet.isOpening,
+            child: SheetRows(
               builder: (context, pace) => LayoutBuilder(
                 builder: (context, constraints) => ListView.builder(
                   shrinkWrap: true,
@@ -89,7 +88,6 @@ class _ExploreSourceGroupsSheetState extends State<_ExploreSourceGroupsSheet> {
                     userGroups: userGroups,
                     validationGroups: validationGroups,
                     paced: (row) => pace.row(
-                      context,
                       row,
                       constraints.maxWidth - AppGrouped.margin * 2,
                     ),
@@ -125,11 +123,13 @@ class _ExploreSourceGroupsSheetState extends State<_ExploreSourceGroupsSheet> {
           key: key,
           index: index,
           count: primaryCount,
-          child: _AllSourcesRow(
-            kindName: kindName,
-            count: count,
-            selected: selected,
-            onTap: () => _selectGroup(context, null),
+          child: paced(
+            _AllSourcesRow(
+              kindName: kindName,
+              count: count,
+              selected: selected,
+              onTap: () => _selectGroup(context, null),
+            ),
           ),
         ),
       );
@@ -244,7 +244,8 @@ class _ExploreSourceGroupsSheetState extends State<_ExploreSourceGroupsSheet> {
   }
 }
 
-class _AllSourcesRow extends StatelessWidget implements GroupedRowLike {
+class _AllSourcesRow extends StatelessWidget
+    implements GroupedRowLike, GroupedSkeletonItem {
   const _AllSourcesRow({
     required this.kindName,
     required this.count,
@@ -261,7 +262,13 @@ class _AllSourcesRow extends StatelessWidget implements GroupedRowLike {
   bool get hasLeading => false;
 
   @override
-  Widget build(BuildContext context) => GroupedRow(
+  GroupedItemShape skeletonShape(
+    BuildContext context, {
+    required double width,
+  }) => build(context).skeletonShape(context, width: width);
+
+  @override
+  GroupedRow build(BuildContext context) => GroupedRow(
     title: '全部・$kindName',
     value: '$count',
     trailing: selected
@@ -273,7 +280,7 @@ class _AllSourcesRow extends StatelessWidget implements GroupedRowLike {
 }
 
 class _UserGroupRow extends StatelessWidget
-    implements GroupedRowLike, PaceableRow {
+    implements GroupedRowLike, GroupedSkeletonItem {
   const _UserGroupRow({
     required this.group,
     required this.count,
@@ -342,7 +349,7 @@ class _UserGroupRow extends StatelessWidget
 }
 
 class _ValidationGroupRow extends StatelessWidget
-    implements GroupedRowLike, PaceableRow {
+    implements GroupedRowLike, GroupedSkeletonItem {
   const _ValidationGroupRow({
     required this.group,
     required this.count,

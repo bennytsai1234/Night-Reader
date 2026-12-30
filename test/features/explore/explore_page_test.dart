@@ -174,9 +174,9 @@ void main() {
       expect(find.text('分類0').hitTestable(), findsOneWidget);
     });
 
-    testWidgets('正捲在分類後段時被排到最後：看得到的地方不留空白', (tester) async {
-      await open(tester, [for (var i = 0; i < 30; i++) source(i)]);
-      await tester.tap(find.text('書源3'));
+    /// 點開 [name]，把清單捲到它的分類後段。
+    Future<void> scrollDeepInto(WidgetTester tester, String name) async {
+      await tester.tap(find.text(name));
       await tester.pumpAndSettle();
       final list = Scrollable.of(tester.element(find.text('分類0'))).position;
       while (list.pixels < 2200) {
@@ -184,22 +184,50 @@ void main() {
         await tester.pump();
       }
       await tester.pumpAndSettle();
+    }
 
+    /// 清單看得到的地方（頁首以下）沒有整塊空著。
+    void expectFilled(WidgetTester tester) {
+      expect(tester.takeException(), isNull);
+      final names = find.textContaining(RegExp(r'^(分類|書源)\d+$')).hitTestable();
+      final rows = [
+        for (final name in names.evaluate())
+          tester.getCenter(find.byWidget(name.widget)).dy,
+      ]..sort();
+      expect(rows, isNotEmpty);
+      expect(rows.first, lessThan(150));
+      expect(rows.last, greaterThan(500));
+      for (var i = 1; i < rows.length; i++) {
+        expect(rows[i] - rows[i - 1], lessThan(110));
+      }
+    }
+
+    testWidgets('正捲在分類後段時被排到最後：看得到的地方不留空白', (tester) async {
+      await open(tester, [for (var i = 0; i < 30; i++) source(i)]);
+      await scrollDeepInto(tester, '書源3');
       updates.add([
         for (var i = 0; i < 30; i++)
           if (i != 3) source(i),
         source(3),
       ]);
       await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
-      final kinds = find.textContaining(RegExp(r'^分類\d+$')).hitTestable();
-      final rows = [
-        for (final kind in kinds.evaluate())
-          tester.getCenter(find.byWidget(kind.widget)).dy,
-      ]..sort();
-      expect(rows, isNotEmpty);
-      expect(rows.first, lessThan(150));
-      expect(rows.last, greaterThan(550));
+      expectFilled(tester);
+    });
+
+    testWidgets('正捲在分類後段時，上方多出一批書源：看得到的地方不留空白', (tester) async {
+      await open(tester, [for (var i = 20; i < 50; i++) source(i)]);
+      await scrollDeepInto(tester, '書源23');
+      updates.add([for (var i = 0; i < 50; i++) source(i)]);
+      await tester.pumpAndSettle();
+      expectFilled(tester);
+    });
+
+    testWidgets('正捲在分類後段時整份清單換了順序：看得到的地方不留空白', (tester) async {
+      await open(tester, [for (var i = 0; i < 40; i++) source(i)]);
+      await scrollDeepInto(tester, '書源9');
+      updates.add([for (var i = 39; i >= 0; i--) source(i)]);
+      await tester.pumpAndSettle();
+      expectFilled(tester);
     });
   });
 
