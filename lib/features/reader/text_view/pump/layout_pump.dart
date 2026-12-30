@@ -54,6 +54,10 @@ final class ScrollDemand {
 
 /// I4: this is the only contract allowed to build and lay out [ui.Paragraph].
 final class LayoutPump {
+  /// 測試用：這個程式累計排了幾段。
+  @visibleForTesting
+  static int debugLayoutCount = 0;
+
   static const double _minBlockHeight = 1e-6;
   static const ReaderParagraphLayout _paragraphLayout = ReaderParagraphLayout();
   static const VisualLineLayoutEngine _lineLayoutEngine =
@@ -133,6 +137,14 @@ final class LayoutPump {
   /// Valid chapter preparation can be reused; no screen-side pending ledger
   /// needs a discard callback to roll it back.
   void clearPendingLayouts() => _removeWhere((work) => work is _LayoutWork);
+
+  /// 已經畫得出來、只是要換字色的段落先不排。定位命令要的照排。
+  void clearRecolors() => _removeWhere(
+    (work) =>
+        work is _LayoutWork &&
+        work.priority != LayoutTaskPriority.anchor.index &&
+        _paragraphCache.contains(work.task.block.key, _namespace.epoch),
+  );
 
   /// 快捲離開的視窗不再排段落。定位命令有獨立的持有者與生命週期。
   void retainViewportLayouts(bool Function(BlockKey key) retained) {
@@ -343,6 +355,7 @@ final class LayoutPump {
   }
 
   void _layoutTask(LayoutTask task) {
+    debugLayoutCount += 1;
     final started = _frameWork.lap();
     final paragraph = _buildParagraphFor(task);
     final groupBlocks = task.groupBlocks;
@@ -373,6 +386,7 @@ final class LayoutPump {
       task.epoch,
       paragraph,
       bakedColor: task.textColor,
+      emojiBoxes: (paragraph) => _emojiBoxes(task, paragraph),
     );
     for (var i = 0; i < keys.length; i += 1) {
       metricsList[i] = _measurementStore.put(
@@ -401,7 +415,6 @@ final class LayoutPump {
     required LayoutEpoch epoch,
     required IllustrationPaint? paint,
     required double height,
-    required ui.Color textColor,
   }) {
     if (_disposed ||
         epoch != _namespace.epoch ||
@@ -416,7 +429,7 @@ final class LayoutPump {
       const [0.0],
       epoch,
       paragraph,
-      bakedColor: textColor,
+      bakedColor: null,
       illustration: paint,
     );
     final metrics = _measurementStore.put(
@@ -655,7 +668,29 @@ final class LayoutPump {
       ..layout(ui.ParagraphConstraints(width: task.contentWidth));
   }
 
-  String _indentFor(LayoutTask task) {
+  static List<ui.Rect> _emojiBoxes(LayoutTask task, ui.Paragraph paragraph) {
+    final runs = emojiRuns(task.combinedText);
+    if (runs.isEmpty) return const [];
+    final textMap = ParagraphTextMap.forBlocks(
+      task.groupBlocks,
+      indentLength: _indentFor(task).length,
+    );
+    return [
+      for (final run in runs)
+        if (textMap.paragraphRangeForSourceRange(run.start, run.end) case (
+          :final start,
+          :final end,
+        ))
+          for (final box in paragraph.getBoxesForRange(
+            start,
+            end,
+            boxHeightStyle: ui.BoxHeightStyle.max,
+          ))
+            box.toRect(),
+    ];
+  }
+
+  static String _indentFor(LayoutTask task) {
     return task.indentChars <= 0 ? '' : '　' * task.indentChars.clamp(0, 8);
   }
 }

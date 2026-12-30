@@ -15,9 +15,19 @@ final class IllustrationPaint {
 }
 
 final class _SharedParagraph {
-  _SharedParagraph(this.paragraph, this.references);
+  _SharedParagraph(this.paragraph, this.references, this._emojiBoxes);
   final ui.Paragraph paragraph;
   int references;
+  final EmojiBoxes? _emojiBoxes;
+
+  /// 只有舊字色的段落要染色時才算。
+  late final ui.Path? emoji = () {
+    final boxes = _emojiBoxes?.call(paragraph) ?? const <ui.Rect>[];
+    if (boxes.isEmpty) return null;
+    final path = ui.Path();
+    boxes.forEach(path.addRect);
+    return path;
+  }();
 
   void retain() => references += 1;
 
@@ -86,6 +96,9 @@ final class _DiscardedParagraphs with WidgetsBindingObserver {
   void didHaveMemoryPressure() => _release(_waiting.length);
 }
 
+/// 段落裡每個 emoji 的範圍（段落座標）。
+typedef EmojiBoxes = List<ui.Rect> Function(ui.Paragraph paragraph);
+
 final class ParagraphEntry {
   ParagraphEntry._(
     this._shared,
@@ -94,8 +107,17 @@ final class ParagraphEntry {
     this.illustration,
   ]);
   final _SharedParagraph _shared;
-  final ui.Color bakedColor;
+
+  /// 排版時的字色；插圖塊沒有字，是 null。
+  final ui.Color? bakedColor;
   final double localTop;
+
+  /// 換成 [color] 不用重排。
+  bool matches(ui.Color color) => bakedColor == null || bakedColor == color;
+
+  /// 段落裡的 emoji（段落座標）；沒有就是 null。它們有自己的顏色，染字色時
+  /// 要避開。
+  ui.Path? get emoji => _shared.emoji;
 
   /// 插圖塊要畫的圖；字的塊是 null。
   final IllustrationPaint? illustration;
@@ -190,8 +212,9 @@ final class ParagraphCache {
     List<double> localTops,
     LayoutEpoch epoch,
     ui.Paragraph paragraph, {
-    ui.Color bakedColor = const ui.Color(0xFF000000),
+    required ui.Color? bakedColor,
     IllustrationPaint? illustration,
+    EmojiBoxes? emojiBoxes,
   }) {
     assert(illustration == null || keys.length == 1);
     if (_disposed) {
@@ -200,7 +223,7 @@ final class ParagraphCache {
     }
     assert(keys.isNotEmpty && keys.length == localTops.length);
     _DiscardedParagraphs.instance.makeRoom(keys.length);
-    final shared = _SharedParagraph(paragraph, keys.length);
+    final shared = _SharedParagraph(paragraph, keys.length, emojiBoxes);
     for (var i = 0; i < keys.length; i += 1) {
       final cacheKey = _ParagraphCacheKey(keys[i], epoch);
       final entry = ParagraphEntry._(
@@ -227,9 +250,6 @@ final class ParagraphCache {
 
   bool contains(BlockKey key, LayoutEpoch epoch) =>
       acquireEntry(key, epoch) != null;
-
-  bool containsFresh(BlockKey key, LayoutEpoch epoch, ui.Color color) =>
-      acquireEntry(key, epoch)?.bakedColor == color;
 
   /// Semantic invalidation, not eviction. Consumers must stop drawing content
   /// whose identity was explicitly revoked by the document owner.

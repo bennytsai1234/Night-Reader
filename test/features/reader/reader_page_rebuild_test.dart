@@ -9,12 +9,16 @@ import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart'
 import 'package:night_reader/features/reader/screen/reader_page.dart';
 import 'package:night_reader/features/reader/screen/reader_page_shell.dart';
 import 'package:night_reader/features/reader/session/reader_read_time_scope.dart';
+import 'package:night_reader/features/reader/text_view/pump/layout_pump.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
+import 'package:night_reader/features/reader/text_view/view/cached_block_widget.dart';
+import 'package:night_reader/shared/theme/theme_cover.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 
 import '../../support/app_harness.dart';
 import '../../support/navigation_budget.dart';
+import '../../support/reader_interaction.dart' show useFixedLayoutCost;
 
 void main() {
   /// 做 [action]，先推一格讓按下的回饋畫完，再推兩格，數每一種元件
@@ -80,6 +84,109 @@ void main() {
     await openReader(tester);
     await rest(tester);
   }
+
+  testWidgets('切換日夜：換色與暈開的那幾格正文不重排，圓開始前先排看得到的', (tester) async {
+    await openAppAndReader(tester);
+    final text = tester.state(find.byType(ReaderTextView));
+    final work = text as RecolorWork;
+    final cover = ThemeCoverScope.peek(text.context)!;
+    Future<int> layoutsIn(Future<void> Function() action) async {
+      final before = LayoutPump.debugLayoutCount;
+      await action();
+      return LayoutPump.debugLayoutCount - before;
+    }
+
+    // 換配色會換掉捲動位置，每次重拿。
+    ScrollPosition position() => tester
+        .state<ScrollableState>(
+          find.descendant(
+            of: find.byType(ReaderTextView),
+            matching: find.byType(Scrollable),
+          ),
+        )
+        .position;
+
+    /// 看得到、還是舊字色的段落有幾塊。
+    int staleOnScreen() {
+      final screen = tester.getRect(find.byType(ReaderTextView));
+      var count = 0;
+      for (final element in find.byType(CachedBlockWidget).evaluate()) {
+        final block = element.widget as CachedBlockWidget;
+        final box = element.renderObject! as RenderBox;
+        final rect = box.localToGlobal(Offset.zero) & box.size;
+        if (!rect.overlaps(screen)) continue;
+        final entry = block.paragraphCache.acquireEntry(
+          block.blockKey,
+          block.epoch,
+        );
+        if (!entry!.matches(block.textColor)) count++;
+      }
+      return count;
+    }
+
+    // 捲到章節中間：畫面前後都有同一章看不到的段落。
+    for (var i = 0; i < 4; i++) {
+      final at = position();
+      at.jumpTo(at.pixels + at.viewportDimension / 2);
+      await rest(tester);
+    }
+
+    // 換過去、換回來各一次：先是快的手機，多留的幾格排得完看得到的；再是
+    // 慢的，一格只排得完一塊。
+    await showReaderMenu(tester);
+    for (final fast in [true, false]) {
+      useFixedLayoutCost(fast ? 1 : 3000);
+      final toDark = find.byTooltip('切換深色模式');
+      final button = toDark.evaluate().isNotEmpty
+          ? toDark
+          : find.byTooltip('切換淺色模式');
+      final layouts = <ThemeCoverStage, int>{};
+      layouts[ThemeCoverStage.changing] = await layoutsIn(
+        () => tester.tap(button),
+      );
+      expect(cover.stage, ThemeCoverStage.changing);
+      // 畫面上還有一批沒換：換色不只一格，正文在那之間也不能排。
+      expect(cover.holds(1), isTrue);
+      var sawPending = false;
+      var frames = 0;
+      while (cover.stage != ThemeCoverStage.idle) {
+        expect(frames++, lessThan(200));
+        // 這一格的排版在格子開頭做，算在上一格結束時的那一段。
+        final stage = cover.stage;
+        if (stage == ThemeCoverStage.revealing) {
+          // 暈開途中正文動了，會重新算一次要排哪些。
+          final at = position();
+          at.jumpTo(at.pixels + (frames.isEven ? 0.5 : -0.5));
+        }
+        final count = await layoutsIn(
+          () => tester.pump(const Duration(milliseconds: 8)),
+        );
+        layouts[stage] = (layouts[stage] ?? 0) + count;
+        sawPending |= work.visiblePending;
+      }
+      expect(sawPending, isTrue, reason: '字色真的換了，有東西要重排');
+      expect(layouts[ThemeCoverStage.changing], 0, reason: '換色的那幾格');
+      expect(layouts[ThemeCoverStage.lingering], greaterThan(0));
+      expect(layouts[ThemeCoverStage.revealing], 0, reason: '圓暈開的每一格');
+      final stale = staleOnScreen();
+      expect(stale, fast ? 0 : greaterThan(0));
+      // 圓暈完：看得到的先補，再排看不到的，排到沒有新的為止。
+      var remaining = 0;
+      var idle = 0;
+      while (idle < 5) {
+        final count = await layoutsIn(
+          () => tester.pump(const Duration(milliseconds: 8)),
+        );
+        remaining += count;
+        // 暈開途中正文動過半點，邊上可能多一塊。
+        if (remaining > stale) expect(staleOnScreen(), 0);
+        idle = count == 0 ? idle + 1 : 0;
+      }
+      expect(remaining, greaterThan(stale), reason: '看不到的等圓暈完才排');
+      expect(work.visiblePending, isFalse);
+    }
+    await tearDownApp(tester);
+  });
 
   testWidgets('打開書一格做一件：換頁、建閱讀頁自己、紙與頁首頁尾', (tester) async {
     setUpPhone(tester);
