@@ -14,9 +14,9 @@ import 'theme_cover.dart';
 /// 看不看得見只問 [TickerMode]：被不透明頁面完全蓋住的頁，Overlay 會關掉它；
 /// 沒露出來的分頁由主頁關掉。頁面只要要露出來（返回、右滑返回剛開始、切分頁、
 /// 左右滑動分頁），它在同一幀打開，這裡也在同一幀、畫出來之前換上現在的樣子，
-/// 所以不會有一幀看到舊的。補換只是提早做，沒輪到時也是同一幀換上；差在沒指定
-/// 顏色的字會從舊色漸變過來（[Material] 的預設字色），所以上層頁有一直在播的
-/// 動畫時也只等 [AppMotion.latencySettle]。
+/// 所以不會有一幀看到舊的。補換只是提早做，沒輪到時也是同一幀換上；差在自己
+/// 漸變的元件（沒指定顏色的字、圖示鈕、開關）會從舊色漸變過來，所以上層頁有一直
+/// 在播的動畫時也只等 [AppMotion.latencySettle]。
 ///
 /// 看得見的頁面裡也用得到（[batch]）：換配色的蓋圖整張蓋著時，一頁分幾批換，
 /// 一格一批（[ThemeCover]）。這時看不看得見只問蓋圖：圓等每一批都換完才開始
@@ -69,27 +69,40 @@ class _ThemeWhenShownState extends State<ThemeWhenShown> {
   /// 輪到這一頁補換（[StillWork]）。
   bool _due = false;
 
-  void _catchUp() {
-    setState(() => _due = true);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) context.visitChildElements(_finishTextFade);
-    });
-  }
+  void _catchUp() => setState(() => _due = true);
 
-  /// [Material] 的預設字色換了會漸變，看不見的頁面動畫停著、要等露出來才算：
-  /// 返回的第一幀會是舊色。趁看不見先停到新色。
-  static void _finishTextFade(Element element) {
-    if (element
-        case StatefulElement(
-          widget: AnimatedDefaultTextStyle(),
-          state: ImplicitlyAnimatedWidgetState(
-            animation: CurvedAnimation(parent: final AnimationController fade),
-          ),
-        )
-        when fade.isAnimating) {
-      fade.value = fade.upperBound;
-    }
-    element.visitChildren(_finishTextFade);
+  /// 上一次建的時候這一頁看不看得見。
+  bool _wasCovered = false;
+
+  /// 自己漸變的元件（[Material] 的預設字色、圖示鈕、開關…）換了顏色才開始漸變：
+  /// 看不見時補換，動畫停著、要等露出來才走；還沒補就露出來、換了配色同一格就
+  /// 打開，也是從舊色走起。
+  /// 補換完直接停到新色。外層停好之後裡面的才跟著換色、開始漸變，所以下一幀
+  /// 再找一次。
+  void _finishFades([int passes = 3]) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      var found = false;
+      void visit(Element element) {
+        // 補換之前就播到一半的不是在換色，照樣留著。
+        if (element
+            case StatefulElement(
+              state: ImplicitlyAnimatedWidgetState(
+                animation: CurvedAnimation(
+                  parent: final AnimationController fade,
+                ),
+              ),
+            )
+            when fade.isAnimating && fade.value == fade.lowerBound) {
+          fade.value = fade.upperBound;
+          found = true;
+        }
+        element.visitChildren(visit);
+      }
+
+      context.visitChildElements(visit);
+      if (found && passes > 1) _finishFades(passes - 1);
+    });
   }
 
   @override
@@ -116,6 +129,7 @@ class _ThemeWhenShownState extends State<ThemeWhenShown> {
         _due ||
         (_theme == theme && _chinese == chinese) ||
         !(batch == null ? covered : (cover?.holds(batch) ?? false))) {
+      if (_wasCovered && _theme != null && _theme != theme) _finishFades();
       _theme = theme;
       _chinese = chinese;
       _cupertino = cupertino;
@@ -128,6 +142,7 @@ class _ThemeWhenShownState extends State<ThemeWhenShown> {
       StillWork.instance.add(_catchUp, atMost: AppMotion.latencySettle);
     }
     _due = false;
+    _wasCovered = covered;
     final look = _chinese;
     return _Outside(
       context: ThemeWhenShown.outsideOf(context),

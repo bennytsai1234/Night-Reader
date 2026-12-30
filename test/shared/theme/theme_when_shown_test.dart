@@ -1,9 +1,12 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/theme_when_shown.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_row.dart';
 
 /// 換配色時看不見的頁面晚一點補換：露出來的每一幀都已經是新配色。
 void main() {
@@ -335,6 +338,128 @@ void main() {
       expect(find.byType(CircularProgressIndicator), findsNothing);
     });
   }
+
+  testWidgets('換配色後返回：圖示鈕、開關、進度條不從舊色漸變過來，看得見的頁照舊漸變', (tester) async {
+    ThemeData theme(Brightness brightness) => ThemeData(
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: Colors.teal,
+        brightness: brightness,
+      ),
+    );
+    final mode = ValueNotifier(ThemeMode.light);
+    addTearDown(mode.dispose);
+    final boundary = GlobalKey();
+    Widget body() => Scaffold(
+      body: Builder(
+        builder: (context) {
+          final scheme = Theme.of(context).colorScheme;
+          return Column(
+            children: [
+              const Text('沒指定顏色的字'),
+              IconButton(onPressed: () {}, icon: const Icon(Icons.search)),
+              IconButton.filled(onPressed: () {}, icon: const Icon(Icons.add)),
+              FilledButton(onPressed: () {}, child: const Text('按鈕')),
+              Switch(value: true, onChanged: (_) {}),
+              GroupedSwitch(value: true, onChanged: (_) {}),
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 300),
+                width: 80,
+                height: 20,
+                color: scheme.primary,
+              ),
+              // 外層漸變完，裡面的才跟著換色。
+              AnimatedDefaultTextStyle(
+                duration: const Duration(milliseconds: 300),
+                style: TextStyle(color: scheme.secondary),
+                child: Builder(
+                  builder: (context) => AnimatedContainer(
+                    duration: const Duration(milliseconds: 300),
+                    width: 80,
+                    height: 20,
+                    color: DefaultTextStyle.of(context).style.color,
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    await tester.pumpWidget(
+      ValueListenableBuilder(
+        valueListenable: mode,
+        builder: (context, value, _) => RepaintBoundary(
+          key: boundary,
+          child: MaterialApp(
+            navigatorKey: navigator,
+            debugShowCheckedModeBanner: false,
+            themeAnimationStyle: AnimationStyle.noAnimation,
+            theme: theme(Brightness.light),
+            darkTheme: theme(Brightness.dark),
+            themeMode: value,
+            home: ThemeWhenShown(child: body()),
+          ),
+        ),
+      ),
+    );
+    Future<Uint8List> shot() async => (await tester.runAsync(() async {
+      final image =
+          (boundary.currentContext!.findRenderObject()!
+                  as RenderRepaintBoundary)
+              .toImageSync();
+      final bytes = await image.toByteData();
+      image.dispose();
+      return bytes!.buffer.asUint8List();
+    }))!;
+
+    // 看得見時照舊漸變。
+    mode.value = ThemeMode.dark;
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 8));
+    final fading = await shot();
+    await tester.pumpAndSettle();
+    expect(listEquals(fading, await shot()), isFalse);
+
+    /// 直接蓋上、直接拿掉，返回的第一格就是整頁。蓋著時換成 [to]，[wait] 之後
+    /// 返回；過了 [frames] 格要和停下來時一模一樣。
+    Future<void> comeBack(
+      ThemeMode to,
+      Future<void> Function() wait, {
+      required int frames,
+    }) async {
+      navigator.currentState!.push(
+        PageRouteBuilder<void>(
+          transitionDuration: Duration.zero,
+          reverseTransitionDuration: Duration.zero,
+          pageBuilder: (_, _, _) => const Scaffold(body: Text('乙')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      mode.value = to;
+      await wait();
+      navigator.currentState!.pop();
+      for (var i = 0; i < frames; i++) {
+        await tester.pump(const Duration(milliseconds: 8));
+      }
+      final shown = await shot();
+      await tester.pumpAndSettle();
+      expect(find.text('乙'), findsNothing);
+      expect(listEquals(shown, await shot()), isTrue, reason: '$to');
+    }
+
+    // 補換完才返回：露出來的第一格就是新色。
+    await comeBack(ThemeMode.light, () async {
+      await tester.pump();
+      // 上層那頁自己的字也在漸變，停下來才輪到補換。
+      await tester.pumpAndSettle();
+      await tester.pump(AppMotion.stillGap * 2);
+      await tester.pumpAndSettle();
+    }, frames: 1);
+    // 還沒補換就返回、換配色同一格就返回：返回那一格才換上，那一格真的頁面還
+    // 整個被蓋著；外層與裡層各停一次，第三格起就是新色。
+    await comeBack(ThemeMode.dark, tester.pump, frames: 3);
+    await comeBack(ThemeMode.light, () async {}, frames: 3);
+  });
 
   group('換書名的繁簡', () {
     setUp(() {
