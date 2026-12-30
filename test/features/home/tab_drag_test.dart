@@ -204,11 +204,12 @@ void main() {
 
     final haptics = recordHaptics(tester);
     await tester.tapAt(tab(tester, '三'));
-    var highest = 0.0;
+    var (highest, top) = (0.0, 0.0);
     for (var i = 0; i < 90; i++) {
       await step(tester);
       expect(switching(tester), isFalse);
       final now = lens(tester);
+      top = math.max(top, now.height);
       if (tab(tester, '三').dx - now.center.dx > rest.width / 2) {
         highest = math.max(highest, now.height);
       }
@@ -217,6 +218,7 @@ void main() {
       }
     }
     expect(highest, greaterThan(rest.height + 2), reason: '還在路上時浮著');
+    expect(top, greaterThan(rest.height + 4), reason: '到了才落下');
     expect(haptics, hasLength(1));
     expectSmooth();
     expect(travel(), closeTo(heldTravel, 1));
