@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
 import 'package:night_reader/features/reader/features/settings/reader_settings_controller.dart';
+import 'package:night_reader/shared/layout/readable_width.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
@@ -15,20 +16,17 @@ import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 class ReaderMenuSheet {
   const ReaderMenuSheet._();
 
-  /// Material 3 底部面板預設的最寬寬度。
-  static const double _defaultMaxWidth = 640;
-
   /// 閱讀器裡的面板寬度：正文欄照每行字數收窄時，面板左右緣對齊正文的
-  /// 左右邊（[ReaderSettingsController.menuSideFor]）；沒收窄時照預設
-  /// 最寬 640。
+  /// 左右邊（[ReaderSettingsController.menuSideFor]）。最寬和其他底部面板
+  /// 一樣（[ReadableWidth.maxWidth]），正文再寬也停在那裡、置中，一列的
+  /// 名稱和控制項才不會隔得太遠。
   static double widthFor(
     BuildContext context,
     ReaderSettingsController settings,
   ) {
     final width = MediaQuery.sizeOf(context).width;
-    final side = settings.menuSideFor(width);
-    if (side == null) return math.min(width, _defaultMaxWidth);
-    return width - side * 2;
+    final side = settings.menuSideFor(width) ?? 0;
+    return math.min(width - side * 2, ReadableWidth.maxWidth);
   }
 
   /// 打開時就定下寬度的面板（替換規則、換源）用的寬度限制。
@@ -65,11 +63,14 @@ class ReaderMenuSheet {
           listenable: settings,
           builder: (context, _) {
             final theme = ReaderMenuStyle.cardsMenuThemeOf(Theme.of(context));
+            final width = widthFor(context, settings);
+            final narrowed =
+                settings.menuSideFor(MediaQuery.sizeOf(context).width) != null;
             return Align(
               alignment: Alignment.bottomCenter,
               heightFactor: 1,
               child: SizedBox(
-                width: widthFor(context, settings),
+                width: width,
                 child: GestureDetector(
                   // 面板裡空白的地方不算點到外面。
                   behavior: HitTestBehavior.opaque,
@@ -84,7 +85,12 @@ class ReaderMenuSheet {
                       clipBehavior: Clip.antiAlias,
                       child: DefaultTextStyle.merge(
                         style: TextStyle(color: theme.colorScheme.onSurface),
-                        child: Builder(builder: builder),
+                        // 手機直拿時的寬度只是畫面寬，不往裡傳：轉成橫拿後
+                        // 裡面那張才會和這張一起變寬。
+                        child: SheetWidth(
+                          maxWidth: narrowed ? width : ReadableWidth.maxWidth,
+                          child: Builder(builder: builder),
+                        ),
                       ),
                     ),
                   ),

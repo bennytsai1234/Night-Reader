@@ -123,11 +123,13 @@ class _ReaderStyleSelector extends StatelessWidget
     List<double> columns,
     double gap,
     bool scrolls,
+    double start,
   })
   _layoutOf(BuildContext context, double width) {
     final brightness = StylePalette.of(context).brightness;
+    final choices = ReaderTextStyle.choicesFor(brightness);
     final labels = [
-      for (final style in ReaderTextStyle.choicesFor(brightness))
+      for (final style in choices)
         GroupedItemShape.text(
           context,
           style.label,
@@ -141,16 +143,45 @@ class _ReaderStyleSelector extends StatelessWidget
     final content = columns.fold<double>(0, (sum, column) => sum + column);
     final gaps = columns.length - 1;
     final scrolls = content + gaps * AppSpacing.sm > width;
+    final gap = !scrolls
+        ? (width - content) / gaps
+        : brightness == Brightness.dark
+        ? _scrollingGap(width, columns.reduce(math.max))
+        : AppSpacing.sm;
     return (
       labels: labels,
       columns: columns,
-      gap: !scrolls
-          ? (width - content) / gaps
-          : brightness == Brightness.dark
-          ? _scrollingGap(width, columns.reduce(math.max))
-          : AppSpacing.sm,
+      gap: gap,
       scrolls: scrolls,
+      start: !scrolls
+          ? 0
+          : _startOf(
+              choices.indexOf(
+                context.read<ThemeSettingsProvider>().textStyleFor(brightness),
+              ),
+              columns: columns,
+              gap: gap,
+              width: width,
+            ),
     );
+  }
+
+  /// 打開時捲到哪裡：選中的那一格（[index]）整格看得到就從頭排；被切到或在
+  /// 右緣外面時，捲到它整格露出、後面那一格露出一半。
+  static double _startOf(
+    int index, {
+    required List<double> columns,
+    required double gap,
+    required double width,
+  }) {
+    double endOf(int index) =>
+        columns.take(index + 1).fold<double>(0, (sum, column) => sum + column) +
+        index * gap;
+    final end = endOf(index);
+    if (end <= width) return 0;
+    final last = columns.length - 1;
+    final shown = index == last ? end : end + gap + columns[index + 1] / 2;
+    return math.min(shown, endOf(last)) - width;
   }
 
   /// 深色放不下時的間隔（一般手機就放不下八格；淺色的六格只有很窄的視窗
@@ -170,13 +201,17 @@ class _ReaderStyleSelector extends StatelessWidget
     BuildContext context, {
     required double width,
   }) {
-    final (:labels, :columns, :gap, scrolls: _) = _layoutOf(context, width);
+    final (:labels, :columns, :gap, scrolls: _, :start) = _layoutOf(
+      context,
+      width,
+    );
     return swatchRowShape(
       labels: labels,
       columns: columns,
       gap: gap,
       swatchSize: _swatchSize,
       viewport: width,
+      scrolled: start,
     );
   }
 
@@ -189,8 +224,8 @@ class _ReaderStyleSelector extends StatelessWidget
     return LayoutBuilder(
       builder: (context, constraints) {
         final layout = _layoutOf(context, constraints.maxWidth);
-        return SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
+        return _SwatchScroll(
+          start: layout.start,
           child: ConstrainedBox(
             constraints: BoxConstraints(minWidth: constraints.maxWidth),
             child: Row(
@@ -292,4 +327,34 @@ class _ReaderStyleSelector extends StatelessWidget
       ),
     );
   }
+}
+
+/// 左右捲動的一排色票，打開時從 [start] 開始；之後選別的不跟著捲。
+class _SwatchScroll extends StatefulWidget {
+  const _SwatchScroll({required this.start, required this.child});
+
+  final double start;
+  final Widget child;
+
+  @override
+  State<_SwatchScroll> createState() => _SwatchScrollState();
+}
+
+class _SwatchScrollState extends State<_SwatchScroll> {
+  late final ScrollController _controller = ScrollController(
+    initialScrollOffset: widget.start,
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+    controller: _controller,
+    scrollDirection: Axis.horizontal,
+    child: widget.child,
+  );
 }

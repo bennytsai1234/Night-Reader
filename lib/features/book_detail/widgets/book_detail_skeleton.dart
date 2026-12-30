@@ -88,17 +88,40 @@ class BookDetailSkeleton extends StatelessWidget {
                   ? BookInfoTocBar.buttonGap / 2
                   : BookInfoTocBar.buttonGap,
             ),
-            child: const SkeletonBox(
-              width: BookInfoTocBar.buttonSize,
-              height: BookInfoTocBar.buttonSize,
-              borderRadius: BorderRadius.all(
-                Radius.circular(BookInfoTocBar.buttonSize / 2),
-              ),
-            ),
+            child: const _TocButton(),
           ),
       ],
     ),
   );
+}
+
+/// 目錄標題列的小圓鈕：和真正的圓鈕同一個底，中間是圖示。
+class _TocButton extends StatelessWidget {
+  const _TocButton();
+
+  static const double _size = BookInfoTocBar.buttonSize;
+  static const double _iconSize = BookInfoTocBar.iconSize;
+
+  @override
+  Widget build(BuildContext context) {
+    final fill = AppChrome.of(context).glassTint;
+    return SizedBox(
+      width: _size,
+      child: SkeletonShapes(
+        height: _size,
+        shapes: (_) => [
+          SkeletonShape(
+            Offset.zero & const Size.square(_size),
+            radius: const BorderRadius.all(Radius.circular(_size / 2)),
+            fill: fill,
+          ),
+          ...groupedGlyphShape(_iconSize).marksAt(
+            const Offset((_size - _iconSize) / 2, (_size - _iconSize) / 2),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// [item] 的骨架：照它排出來的字與元件（[GroupedItemShape.of]），分組卡片
