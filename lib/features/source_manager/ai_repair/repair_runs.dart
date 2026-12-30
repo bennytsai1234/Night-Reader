@@ -787,6 +787,11 @@ class SingleRepairRun extends RepairRun {
       } on AiRepairConflict catch (conflict) {
         // 換過規則的書源沒標：頁面說這次的結論不算，不留舊規則的。
         _session.job.explanation = conflict.message;
+      } catch (error, stack) {
+        _session.job.explanation = [
+          ?_session.job.explanation,
+          markNotSaved(error, stack),
+        ].join('\n');
       }
     }
     await _file.close();

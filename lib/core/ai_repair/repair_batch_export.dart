@@ -219,5 +219,6 @@ String _outcomeTitle(RepairOutcome? outcome) => switch (outcome) {
   RepairOutcome.skipped => '不用修',
   RepairOutcome.aiUnfixable => 'AI 之前修不好',
   RepairOutcome.notTried => '沒輪到',
+  RepairOutcome.notSaved => '沒存成功',
   null => '還在修',
 };
