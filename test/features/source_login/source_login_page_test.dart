@@ -345,6 +345,13 @@ void main() {
     expect(stored!.groupTags, contains(loginRequiredSourceGroupTag));
   });
 
+  /// 開著的網頁那一頁換頁時不先畫成一張再縮。
+  void expectScaledLive(WidgetTester tester) => expect(
+    ModalRoute.of(tester.element(find.byType(SourceBrowserPage)))!
+        .allowSnapshotting,
+    isFalse,
+  );
+
   group('a cookie the website set in the cookie jar', () {
     // 網頁登入時網站的回應設了工作階段 Cookie（存在 Cookie 檔，不在表單、
     // 登入標頭與夜讀自己存的 Cookie 裡）：照樣算登入資料變了，讓呼叫端
@@ -375,6 +382,7 @@ void main() {
         until: find.byType(SourceBrowserPage),
       );
       expect(find.byType(SourceBrowserPage), findsOneWidget);
+      expectScaledLive(tester);
 
       await tester.runAsync(
         () => NetworkService().cookieJar.saveFromResponse(
@@ -461,6 +469,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(SourceBrowserPage), findsOneWidget);
+      expectScaledLive(tester);
       expect(find.byType(SourceLoginPage), findsNothing);
       expect(webView.loaded, [Uri.parse(url)]);
 

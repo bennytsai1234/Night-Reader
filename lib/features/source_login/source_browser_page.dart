@@ -26,13 +26,11 @@ Future<void> openSourceVerification(
 }) async {
   SourceInteraction.forgetVerification(sourceUrl);
   await Navigator.of(context).push<String>(
-    MaterialPageRoute(
-      builder: (_) => SourceBrowserPage(
-        sourceUrl: sourceUrl,
-        url: request.url,
-        title: request.title.isEmpty ? sourceName : request.title,
-        headers: request.headers,
-      ),
+    SourceBrowserPage.route(
+      sourceUrl: sourceUrl,
+      url: request.url,
+      title: request.title.isEmpty ? sourceName : request.title,
+      headers: request.headers,
     ),
   );
   if (context.mounted) await TransitionSettled.uncovered(context);
@@ -54,6 +52,23 @@ class SourceBrowserPage extends StatefulWidget {
     required this.title,
     this.headers = const {},
   });
+
+  /// 開這一頁一律用這個路由：網頁是系統元件，換頁縮放時不能把整頁先畫成一
+  /// 張再縮。
+  static MaterialPageRoute<String> route({
+    required String sourceUrl,
+    required String url,
+    required String title,
+    Map<String, String> headers = const {},
+  }) => MaterialPageRoute(
+    allowSnapshotting: false,
+    builder: (_) => SourceBrowserPage(
+      sourceUrl: sourceUrl,
+      url: url,
+      title: title,
+      headers: headers,
+    ),
+  );
 
   /// 書源的網址：Cookie 存在這個網站名下。
   final String sourceUrl;

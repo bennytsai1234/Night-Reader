@@ -46,6 +46,13 @@ double _interval(double t, double begin, double end, [Curve? curve]) {
   return curve?.transform(x) ?? x;
 }
 
+/// 縮放途中的頁面先照原尺寸畫好，再整張縮：直接縮的話，字的大小每一格都
+/// 變，每一格都要重做一份字的貼圖。頁面照樣是活的，停在原尺寸時不經過這一層。
+/// [allowed] 是路由的 [TransitionRoute.allowSnapshotting]：頁面裡有系統元件
+/// （網頁）時不能這樣畫，照舊直接縮。
+FilterQuality? _scaledQuality({required bool scaling, required bool allowed}) =>
+    scaling && allowed ? FilterQuality.low : null;
+
 /// 新開（或正要關掉）的那一頁此刻的樣子。
 class TopPose {
   const TopPose({
@@ -209,7 +216,7 @@ class TopPose {
   /// 就不包（例如圓角到 0 拿掉 ClipRRect、陰影出現才包 Stack），層數一變，
   /// 底下整頁（路由的頁面帶著 GlobalKey）就被搬到新的位置，搬過去的每個
   /// 元件都要重建：換頁的第一、二幀與最後一幀，整頁各重建一次（ADR 0018）。
-  Widget wrap(Widget child, Size size) {
+  Widget wrap(Widget child, Size size, {bool allowSnapshotting = true}) {
     final frame = this.frame;
     final Matrix4 fit;
     final RRect? clip;
@@ -232,6 +239,10 @@ class TopPose {
         fraction: fractionalOffset,
         child: Transform.scale(
           scale: scale,
+          filterQuality: _scaledQuality(
+            scaling: scale != 1,
+            allowed: allowSnapshotting,
+          ),
           child: Stack(
             fit: StackFit.passthrough,
             clipBehavior: Clip.none,
@@ -248,7 +259,14 @@ class TopPose {
                 clipBehavior: clip != null || radius > 0
                     ? Clip.antiAlias
                     : Clip.none,
-                child: Transform(transform: fit, child: child),
+                child: Transform(
+                  transform: fit,
+                  filterQuality: _scaledQuality(
+                    scaling: frame != null,
+                    allowed: allowSnapshotting,
+                  ),
+                  child: child,
+                ),
               ),
             ],
           ),
@@ -359,7 +377,7 @@ class UnderPose {
   /// [background] 墊在淡掉的頁面後面，透出來的是頁面底色而不是視窗底色。
   /// 和 [TopPose.wrap] 一樣每個進度都包同樣的一串元件，底下的頁面不會在
   /// 換頁開始或結束時被搬動、整頁重建。
-  Widget wrap(Widget child, Color background) {
+  Widget wrap(Widget child, Color background, {bool allowSnapshotting = true}) {
     final faded = opacity < 1;
     return _Backdrop(
       color: faded ? background : null,
@@ -369,6 +387,10 @@ class UnderPose {
           fraction: fractionalOffset,
           child: Transform.scale(
             scale: scale,
+            filterQuality: _scaledQuality(
+              scaling: scale != 1,
+              allowed: allowSnapshotting,
+            ),
             child: Stack(
               fit: StackFit.passthrough,
               children: [
