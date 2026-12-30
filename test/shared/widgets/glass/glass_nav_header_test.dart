@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
@@ -239,6 +240,79 @@ void main() {
         expect(tester.takeException(), isNull, reason: reason);
       }
     }
+  });
+
+  testWidgets('多選頁首量按鈕多寬時照按鈕實際的字樣，不看頁面外層的預設字樣', (tester) async {
+    // 頁面的 context 在 Material 之外：繼承到的是最外層的錯誤字樣，和按鈕上
+    // 實際畫的字型、字距都不同。
+    final controller = TextEditingController();
+    addTearDown(controller.dispose);
+    addTearDown(tester.view.reset);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(412, 800);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: DefaultTextStyle(
+          style: const TextStyle(letterSpacing: 40),
+          child: Builder(
+            builder: (context) => Scaffold(
+              appBar: GlassNavHeader.selecting(
+                context,
+                search: SearchField(controller: controller),
+                allSelected: false,
+                onSelectAll: () {},
+                onDone: () {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('全選'), findsOneWidget);
+    expect(find.text('完成'), findsOneWidget);
+  });
+
+  testWidgets('量按鈕字寬：在 Material 外面照內文字樣，裡面照當下的預設字樣', (tester) async {
+    late BuildContext outside;
+    late BuildContext inside;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: DefaultTextStyle(
+          style: const TextStyle(letterSpacing: 40),
+          child: Builder(
+            builder: (context) {
+              outside = context;
+              return Material(
+                child: DefaultTextStyle.merge(
+                  style: const TextStyle(letterSpacing: 10),
+                  child: Builder(
+                    builder: (context) {
+                      inside = context;
+                      return const Center(
+                        child: Text('全不選', style: AppTextStyles.uiMd),
+                      );
+                    },
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    final drawn = tester.getSize(find.text('全不選')).width;
+    double widthIn(BuildContext context) =>
+        barLabelWidth(context, '全不選', AppTextStyles.uiMd);
+    expect(widthIn(inside), moreOrLessEquals(drawn, epsilon: 0.5));
+    // 三個字，每個字的字距從 10 回到內文的。
+    final body = Theme.of(outside).textTheme.bodyMedium!.letterSpacing ?? 0;
+    expect(
+      widthIn(outside),
+      moreOrLessEquals(drawn - 3 * (10 - body), epsilon: 0.5),
+    );
   });
 
   testWidgets('the left button keeps its own height like the right one', (
