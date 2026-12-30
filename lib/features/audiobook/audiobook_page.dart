@@ -44,9 +44,11 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/glass/header_scroll_fade.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/lists/paced_rows.dart';
 import 'package:night_reader/shared/widgets/lists/number_stepper_row.dart';
 import 'package:night_reader/shared/widgets/skeleton/cover_reveal.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
+import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/sleep_timer_section.dart';
 import 'package:night_reader/shared/widgets/book/toc_volume_row.dart';
 
@@ -1250,16 +1252,37 @@ class _ControlDock extends StatelessWidget {
   }
 
   void _showTimer(BuildContext context) {
+    final card = SleepTimerSection.card(player.sleepTimer);
     unawaited(
       AppBottomSheet.showCustom<void>(
         context: context,
         builder: (_) => AppBottomSheet(
           title: '定時',
-          children: [SleepTimerSection.card(player.sleepTimer)],
+          children: [
+            card.withRows([for (final row in card.children) _LaterCard(row)]),
+          ],
         ),
       ),
     );
   }
+}
+
+/// 定時面板的那張卡片：面板還在畫面外的那一格先佔好高度，露出來的那一格才建
+/// （[PaceableRow]）。整張和面板擠在點下去的那一格，會慢一拍才滑出來
+/// （ADR 0037 策略一）。
+class _LaterCard extends StatelessWidget implements PaceableRow {
+  const _LaterCard(this.child);
+
+  final Widget child;
+
+  @override
+  GroupedItemShape skeletonShape(
+    BuildContext context, {
+    required double width,
+  }) => GroupedItemShape.of(child, context: context, width: width);
+
+  @override
+  Widget build(BuildContext context) => child;
 }
 
 /// 進度條與已播／總長；播著時只有這一塊跟著位置重建，看得出差別才重建
