@@ -871,14 +871,19 @@ class _AiFindPickRow extends StatelessWidget implements GroupedSkeletonItem {
     AppSpacing.md,
   );
 
-  /// 封面右邊那一欄的三段字：每段上面空多少、字與字樣。
-  List<(double, String, TextStyle)> _lines(BuildContext context) {
+  /// 封面右邊那一欄的三段字：每段上面空多少、字與字樣。[zh] 換成介面的
+  /// 繁簡，預設是 `context.zh`。
+  List<(double, String, TextStyle)> _lines(
+    BuildContext context, {
+    String Function(String text)? zh,
+  }) {
+    zh ??= context.zh;
     final book = pick.book;
     final scheme = Theme.of(context).colorScheme;
     return [
       (
         0,
-        context.zh(book.name),
+        zh(book.name),
         AppTextStyles.bodyBase.copyWith(
           height: 1.3,
           color: scheme.onSurface,
@@ -888,8 +893,8 @@ class _AiFindPickRow extends StatelessWidget implements GroupedSkeletonItem {
       (
         2,
         formatSearchResultMetadata(
-          author: context.zh(book.author ?? ''),
-          kind: context.zh(book.kind ?? ''),
+          author: zh(book.author ?? ''),
+          kind: zh(book.kind ?? ''),
           wordCount: book.wordCount,
           ui: context.ui,
         ),
@@ -900,13 +905,15 @@ class _AiFindPickRow extends StatelessWidget implements GroupedSkeletonItem {
       ),
       (
         AppSpacing.xs,
-        context.zh(pick.reason),
+        zh(pick.reason),
         AppTextStyles.bodySm.copyWith(height: 1.45, color: scheme.onSurface),
       ),
     ];
   }
 
   /// 這一列大約多高：理由照字數估，不排字。還沒建時佔位用（[LaterRow]）。
+  ///
+  /// 找完的那一格會一次估完所有推薦的書：繁簡換了字數也差不多，不先換。
   double roughHeight(BuildContext context) {
     final width =
         MediaQuery.sizeOf(context).width -
@@ -916,7 +923,7 @@ class _AiFindPickRow extends StatelessWidget implements GroupedSkeletonItem {
         ExploreBookItem.coverWidth -
         AppSpacing.lg;
     var height = 0.0;
-    for (final (gap, text, style) in _lines(context)) {
+    for (final (gap, text, style) in _lines(context, zh: (text) => text)) {
       final size = MediaQuery.textScalerOf(context).scale(style.fontSize!);
       height +=
           gap + (text.length * size / width).ceil() * size * style.height!;
