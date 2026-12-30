@@ -5,6 +5,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
+import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart';
@@ -231,18 +232,8 @@ class GlassMorph extends StatelessWidget {
                   alignment: alignment,
                   clipBehavior: Clip.none,
                   children: [
-                    for (final child in previous)
-                      SizedBox.shrink(
-                        child: OverflowBox(
-                          alignment: alignment,
-                          maxWidth: double.infinity,
-                          maxHeight: double.infinity,
-                          child: IgnorePointer(
-                            child: ExcludeSemantics(child: child),
-                          ),
-                        ),
-                      ),
-                    ?current,
+                    for (final child in previous) _layer(child, gone: true),
+                    if (current != null) _layer(current, gone: false),
                   ],
                 ),
                 child: content,
@@ -250,6 +241,24 @@ class GlassMorph extends StatelessWidget {
             ),
     );
   }
+
+  /// 新舊包同一種外層、用同一個 key：開始淡出的那一格沿用原本那顆按鈕，
+  /// 不重建一顆。
+  Widget _layer(Widget child, {required bool gone}) => SizedBox(
+    key: child.key,
+    width: gone ? 0 : null,
+    height: gone ? 0 : null,
+    child: OverflowBox(
+      alignment: alignment,
+      maxWidth: gone ? double.infinity : null,
+      maxHeight: gone ? double.infinity : null,
+      fit: OverflowBoxFit.deferToChild,
+      child: IgnorePointer(
+        ignoring: gone,
+        child: ExcludeSemantics(excluding: gone, child: child),
+      ),
+    ),
+  );
 }
 
 /// 標出 [GlassMorph] 的內容：底下最近的一塊 [GlassSurface] 不畫自己的玻璃。

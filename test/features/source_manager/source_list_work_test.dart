@@ -16,6 +16,7 @@ import 'package:night_reader/features/source_manager/source_manager_provider.dar
 import 'package:night_reader/features/source_manager/widgets/source_item_tile.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_row.dart';
 import 'package:night_reader/shared/widgets/lists/list_swap.dart';
 import 'package:night_reader/shared/widgets/lists/selection_circle.dart';
@@ -228,6 +229,23 @@ void main() {
           .map((circle) => circle.selected),
       everyElement(isTrue),
     );
+  });
+
+  testWidgets('進出多選的第一格：正要淡出的開關、把手是原本那一個，不重建一份', (tester) async {
+    final provider = await pumpPage(tester);
+    Set<Element> shown(Type type) => find.byType(type).evaluate().toSet();
+    for (final (leaving, change) in [
+      (GroupedSwitch, () => provider.toggleSelect('https://s0.example')),
+      (DragReorderHandle, provider.clearSelection),
+    ]) {
+      final before = shown(leaving);
+      expect(before, isNotEmpty);
+      change();
+      await tester.pump();
+      expect(shown(leaving), before);
+      await tester.pumpAndSettle();
+      expect(shown(leaving), isEmpty);
+    }
   });
 
   testWidgets('清單停住後分幾格先拆好網址的主機，按域名分組時不必一次拆完', (tester) async {

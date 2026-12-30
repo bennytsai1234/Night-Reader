@@ -312,21 +312,11 @@ class SourceRowTrailing extends StatelessWidget {
               duration: AppMotion.fade,
               switchInCurve: AppMotion.fadeCurve,
               switchOutCurve: AppMotion.fadeCurve,
-              layoutBuilder: _layout,
+              layoutBuilder: TrailingSwap.fadeLayers,
               child: shown,
             ),
     );
   }
-
-  /// 大小只取新的那個；淡出中的靠右疊在上面，不撐大版面。
-  static Widget _layout(Widget? current, List<Widget> previous) => Stack(
-    alignment: Alignment.centerRight,
-    clipBehavior: Clip.none,
-    children: [
-      for (final child in previous) Positioned(right: 0, child: child),
-      ?current,
-    ],
-  );
 }
 
 /// 一列進出編輯模式的位移：0 是平常，1 是勾選圈滑進來、字讓到右邊。每一列

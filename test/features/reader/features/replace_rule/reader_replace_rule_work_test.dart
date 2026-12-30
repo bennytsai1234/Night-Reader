@@ -169,6 +169,26 @@ void main() {
     expect(buttons, findsNWidgets(3));
   });
 
+  testWidgets('進多選的第一格：正要淡出的開關是原本那一個，不重建一份', (tester) async {
+    await openPage(tester);
+    await tester.longPress(rule(2));
+    await tester.pumpAndSettle();
+    Set<Element> switches() => find
+        .descendant(
+          of: find.byType(ReaderReplaceRulePage),
+          matching: find.byType(GroupedSwitch),
+        )
+        .evaluate()
+        .toSet();
+    final before = switches();
+    expect(before, isNotEmpty);
+    await tester.tap(find.text('選取'));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+      expect(switches().difference(before), isEmpty, reason: '第 $i 格');
+    }
+  });
+
   testWidgets('搜尋、置頂時一幀最多建一列，建好前留著原本的清單', (tester) async {
     await openPage(tester);
     final search = await rowsPerFrame(

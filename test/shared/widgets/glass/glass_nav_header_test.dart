@@ -146,6 +146,24 @@ void main() {
     expect(contentTop - button.bottom, AppGlass.headerGap);
   });
 
+  testWidgets('頁首換按鈕時，正要淡出的是原本那顆，不重建一顆', (tester) async {
+    GlassNavHeader header(String label) => GlassNavHeader(
+      title: '書源管理',
+      morph: true,
+      automaticallyImplyLeading: false,
+      leading: GlassTextButton(label: label, onPressed: () {}),
+    );
+    Element button(String label) =>
+        tester.element(find.widgetWithText(GlassTextButton, label));
+    await tester.pumpWidget(page(header('全選')));
+    await tester.pumpAndSettle();
+    final old = button('全選');
+    await tester.pumpWidget(page(header('取消全選')));
+    expect(button('全選'), same(old));
+    await tester.pumpAndSettle();
+    expect(find.text('全選'), findsNothing);
+  });
+
   testWidgets('系統關閉動畫時，頁首的按鈕直接換成新的寬度', (tester) async {
     GlassNavHeader header(String? label) => GlassNavHeader(
       title: '書源管理',

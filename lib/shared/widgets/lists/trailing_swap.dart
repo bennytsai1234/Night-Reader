@@ -29,7 +29,7 @@ class TrailingSwap extends StatelessWidget {
             duration: AppMotion.fade,
             switchInCurve: AppMotion.fadeCurve,
             switchOutCurve: AppMotion.fadeCurve,
-            layoutBuilder: _layout,
+            layoutBuilder: fadeLayers,
             child: child,
           ),
         ),
@@ -57,18 +57,18 @@ class TrailingSwap extends StatelessWidget {
     child: child,
   );
 
-  /// 大小只取新的那個，寬度由外層 [AnimatedSize] 從舊寬度接續；淡出中的
-  /// 靠右對齊疊在上面，不撐大版面。
-  static Widget _layout(Widget? current, List<Widget> previous) {
-    return Stack(
-      alignment: Alignment.centerRight,
-      clipBehavior: Clip.none,
-      children: [
-        for (final child in previous) Positioned(right: 0, child: child),
-        ?current,
-      ],
-    );
-  }
+  /// 大小只取新的那個（寬度變了由外層 [AnimatedSize] 從舊寬度接續）；淡出中的
+  /// 靠右對齊疊在上面，不撐大版面。新舊包同一種外層、用同一個 key：開始淡出
+  /// 的那一格沿用原本那個，不重建一份。
+  static Widget fadeLayers(Widget? current, List<Widget> previous) => Stack(
+    alignment: Alignment.centerRight,
+    clipBehavior: Clip.none,
+    children: [
+      for (final child in previous)
+        Positioned(key: child.key, right: 0, child: child),
+      if (current != null) Positioned(key: current.key, child: current),
+    ],
+  );
 }
 
 class _HorizontalClipper extends CustomClipper<Rect> {
