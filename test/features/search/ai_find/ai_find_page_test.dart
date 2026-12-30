@@ -688,9 +688,10 @@ void main() {
     await tester.pump();
     await tester.pump();
     await settle(tester, () => run.isFinished);
-    // 換成結果後一格建一段：書、再來是說明，這時都還看不到。
-    await tester.pump();
-    await tester.pump();
+    // 下一格才換成結果，之後一格建一段：書、再來是說明，這時都還看不到。
+    for (var i = 0; i < 3; i++) {
+      await tester.pump();
+    }
 
     expect(started, (description: '爽文、穿越', depth: AiFindDepth.deep));
     expect(settings.getString(aiFindDepthKey), 'deep', reason: '下次停在深入');
@@ -1238,6 +1239,28 @@ void main() {
       }
     });
   }
+
+  testWidgets('找完那一格照原樣畫、不重建，下一格才換成結果', (tester) async {
+    final run = await finishFind(tester, 5);
+    final built = <String>[];
+    final previous = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (element, _) =>
+        built.add('${element.widget.runtimeType}');
+    addTearDown(() => debugOnRebuildDirtyWidget = previous);
+    while (run.session.outcome == null) {
+      built.clear();
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    debugOnRebuildDirtyWidget = previous;
+    expect(built, contains('AiFindPage'));
+    expect(built, isNot(contains('AiRunList')));
+    expect(find.text('補充條件', skipOffstage: false), findsNothing);
+    await tester.pump(const Duration(milliseconds: 8));
+    expect(find.text('補充條件', skipOffstage: false), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(foundBooks.evaluate().length, 5);
+    await closeFind(tester, run);
+  });
 
   testWidgets('結果淡入途中收尾才做完：整頁不重建，「補充條件」跟著變成能按', (tester) async {
     final saved = Completer<void>();

@@ -265,6 +265,25 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
   /// 這一頁正顯示著的報告。
   AiFindRecord? _shownRecord;
 
+  /// 上一次建好的整頁，與等著下一格換上的報告（[_holdReport]）。
+  Widget? _page;
+  AiFindRecord? _nextReport;
+
+  /// 剛找完、還在這一頁看著：這一格前面接著交件的收尾，再整頁換成結果會太久。
+  /// 這一格照原樣畫，下一格才換上。
+  bool _holdReport(AiFindRecord? record) {
+    if (record == null ||
+        widget.record != null ||
+        _page == null ||
+        identical(record, _shownRecord) ||
+        identical(record, _nextReport)) {
+      return false;
+    }
+    _nextReport = record;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _redraw());
+    return true;
+  }
+
   /// 報告做完就不再變。背景工作收尾、位置空出來時只有「補充條件」跟著換
   /// （[_FollowUpRow]），整頁不在結果淡入的第二格又重建一次。
   void _workChanged() {
@@ -536,6 +555,8 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
   Widget build(BuildContext context) {
     final session = _run?.session;
     final record = widget.record ?? session?.record;
+    if (_holdReport(record)) return _page!;
+    _nextReport = null;
     _shownRecord = record;
     if (_entered && session != null && record == null) {
       _finishedHere = session;
@@ -543,7 +564,7 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
       if (identical(_finishedHere, session)) _arrive();
       _finishedHere = null;
     }
-    return Scaffold(
+    return _page = Scaffold(
       extendBodyBehindAppBar: true,
       appBar: GlassNavHeader(
         title: 'AI 找書',
