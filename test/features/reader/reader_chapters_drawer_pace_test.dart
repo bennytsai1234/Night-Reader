@@ -1,5 +1,7 @@
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -584,6 +586,134 @@ void main() {
     await tester.pump();
     expect(seen(), Brightness.light);
     debugOnRebuildDirtyWidget = null;
+  });
+
+  /// 兩張 393 寬的畫面哪一塊不一樣；都一樣是 null。
+  Rect? differing(Uint8List a, Uint8List b) {
+    if (listEquals(a, b)) return null;
+    Rect? area;
+    for (var i = 0; i < a.length; i += 4) {
+      if (a[i] == b[i] && a[i + 1] == b[i + 1] && a[i + 2] == b[i + 2]) {
+        continue;
+      }
+      final at = Rect.fromLTWH(
+        (i ~/ 4 % 393).toDouble(),
+        (i ~/ 4 ~/ 393).toDouble(),
+        1,
+        1,
+      );
+      area = area?.expandToInclude(at) ?? at;
+    }
+    return area;
+  }
+
+  Future<void> openFully(WidgetTester tester) async {
+    panel.open();
+    for (var i = 0; !panel.settled.value; i++) {
+      expect(i, lessThan(200));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await tester.pumpAndSettle();
+  }
+
+  // 圖示鈕、捲動條的拖曳鈕這類元件自己會把顏色漸變過去，不跟著面板補換。
+  // 收著時換了配色再打開，露出來的每一格都要和「本來就是這個配色」畫的一樣。
+  for (final (name, from, to) in [
+    ('淺切深', ThemeData.light, ThemeData.dark),
+    ('深切淺', ThemeData.dark, ThemeData.light),
+  ]) {
+    for (final dragging in [false, true]) {
+      testWidgets('$name 之後${dragging ? '從左緣拖出' : '點開'}目錄：露出來的第一格起就全是新配色', (
+        tester,
+      ) async {
+        final screen = GlobalKey();
+
+        /// 看過、捲過一次目錄後收起，配色從 [before] 換成新的，隔 [wait] 毫秒
+        /// 再打開；交回露出來的前幾格畫面。
+        Future<List<Uint8List>> frames(ThemeData before, int wait) async {
+          await tester.pumpWidget(const SizedBox());
+          await pump(tester, screen: screen);
+          theme.value = before;
+          await tester.pump();
+          await openFully(tester);
+          // 拖曳鈕停下 1.5 秒後才淡出：打開時它還看得到。
+          await tester.drag(find.text('章100'), const Offset(0, -60));
+          panel.close();
+          await tester.pumpAndSettle();
+          current.value = 200;
+          theme.value = to();
+          if (wait > 0) {
+            await tester.pump();
+            await tester.pump(Duration(milliseconds: wait));
+          }
+
+          TestGesture? finger;
+          if (dragging) {
+            finger = await tester.startGesture(const Offset(5, 400));
+            await tester.pump(const Duration(milliseconds: 16));
+          } else {
+            panel.open();
+          }
+          final seen = <Uint8List>[];
+          for (var i = 0; seen.length < 6; i++) {
+            expect(i, lessThan(100), reason: '一直沒露出來');
+            await finger?.moveBy(const Offset(40, 0));
+            await tester.pump(const Duration(milliseconds: 16));
+            if (left(tester) <= -tester.getSize(find.byType(Drawer)).width) {
+              continue;
+            }
+            final boundary =
+                screen.currentContext!.findRenderObject()!
+                    as RenderRepaintBoundary;
+            seen.add(
+              (await tester.runAsync(() async {
+                final image = await boundary.toImage();
+                final bytes = await image.toByteData();
+                image.dispose();
+                return bytes!.buffer.asUint8List();
+              }))!,
+            );
+          }
+          // 右上的圖示鈕與拖曳鈕都在畫面裡，不是比了一片空的。
+          expect(find.byIcon(Icons.search_rounded), findsOneWidget);
+          expect(find.bySemanticsLabel('快速捲動目錄'), findsOneWidget);
+          await finger?.up();
+          await tester.pumpAndSettle();
+          return seen;
+        }
+
+        for (final wait in [0, 56, 250, 1000]) {
+          final actual = await frames(from(), wait);
+          final expected = await frames(to(), wait);
+          for (final (i, bytes) in actual.indexed) {
+            expect(
+              differing(bytes, expected[i]),
+              isNull,
+              reason: '換配色 $wait 毫秒後打開，露出來的第 $i 格還有舊的顏色',
+            );
+          }
+        }
+      });
+    }
+  }
+
+  testWidgets('拖曳鈕按住時重新整理目錄：顏色與拖動都不中斷', (tester) async {
+    await pump(tester);
+    await openFully(tester);
+    await tester.drag(find.text('章100'), const Offset(0, -60));
+    await tester.pump(const Duration(milliseconds: 300));
+    final thumb = find.bySemanticsLabel('快速捲動目錄');
+    final finger = await tester.startGesture(tester.getCenter(thumb));
+    await finger.moveBy(const Offset(0, 40));
+    await tester.pump(const Duration(milliseconds: 16));
+    final before = tester.getCenter(thumb).dy;
+    theme.value = ThemeData.dark();
+    await tester.pump(const Duration(milliseconds: 16));
+    await finger.moveBy(const Offset(0, 60));
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(tester.getCenter(thumb).dy, closeTo(before + 60, 1));
+    await finger.up();
+    await tester.pumpAndSettle(const Duration(seconds: 1));
   });
 
   testWidgets('還沒滑出就要求收起，再打開照樣完整', (tester) async {
