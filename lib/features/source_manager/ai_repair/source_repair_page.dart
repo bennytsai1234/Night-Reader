@@ -422,6 +422,7 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
                 showChevron: false,
               ),
             GroupedRow(
+              key: _deleteKey,
               title: '刪除這 ${goneLeft.length} 個',
               destructive: true,
               showChevron: false,
@@ -458,6 +459,7 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
                 showChevron: false,
               ),
             GroupedRow(
+              key: _deleteKey,
               title: '刪除這 ${unstableLeft.length} 個',
               destructive: true,
               showChevron: false,
@@ -510,6 +512,9 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
 
   /// 結果陸續插進來時，每一列還是原本那一列。
   static Key _keyOf(RepairItem item) => ValueKey(item.source.bookSourceUrl);
+
+  /// 「刪除這幾個」跟在列後面：按著的時候上面多一列，還是同一顆。
+  static const Key _deleteKey = ValueKey(#delete);
 
   /// 只列名稱，點了看原因。
   Widget _nameRow(RepairItem item) => GroupedRow(

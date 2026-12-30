@@ -78,6 +78,35 @@ void main() {
     expect(batch.goneLeft.single.source.bookSourceName, '乙');
   });
 
+  for (final (outcome, name) in [
+    (RepairOutcome.siteGone, '網站不在了'),
+    (RepairOutcome.notFixed, '沒修好'),
+  ]) {
+    testWidgets('按著刪除鈕時$name的又多一個，放開照樣有反應', (tester) async {
+      final unstable = outcome == RepairOutcome.notFixed;
+      final batch = _batch([('甲', outcome), ('乙', null), ('丙', null)])
+        ..stage = RepairStage.repairing;
+      if (unstable) {
+        for (final item in batch.items) {
+          item.source.bookSourceGroup = unstableSourceGroupTag;
+        }
+      }
+      await _pump(tester, batch);
+      await tester.pump(const Duration(seconds: 1));
+      final finger = await tester.startGesture(
+        tester.getCenter(find.text('刪除這 1 個')),
+      );
+      await tester.pump(const Duration(milliseconds: 150));
+      batch.items[1].outcome = outcome;
+      batch.stop();
+      await tester.pump();
+      expect(find.text('刪除這 2 個'), findsOneWidget);
+      await finger.up();
+      await tester.pumpAndSettle();
+      expect(find.text('刪除 2 個書源？'), findsOneWidget);
+    });
+  }
+
   testWidgets('刪除失敗保留原項目並可再試', (tester) async {
     var attempts = 0;
     final batch = SourceRepairBatch(
