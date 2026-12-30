@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
 import 'package:get_it/get_it.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:night_reader/core/ai_repair/ai_repair_apply.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/core/ai_repair/ai_task_preference.dart';
 import 'package:night_reader/core/database/app_database.dart';
@@ -346,6 +347,44 @@ void main() {
       run.dispose();
     });
   }
+
+  test('a single repair of a source whose rules were replaced meanwhile says '
+      'its conclusion no longer counts', () async {
+    final session = AiRepairSession(
+      source: _s('unstable'),
+      service: testAiService,
+      check: (source, _) async => SourceCheckIsolateResult(
+        stage: 'done',
+        message: '校驗成功',
+        isHealthy: true,
+        updatedSourceJson: source.toJson(),
+        logs: const [],
+      ),
+      probe: (_, _, {start}) async =>
+          const SourceProbeReport(logs: [], requests: []),
+      ask: (_, _) async => fakeAiReply(
+        jsonEncode({
+          'action': 'give_up',
+          'why': 'site_unstable',
+          'reason': '同一請求時好時壞',
+        }),
+      ),
+      secrets: (_) async => <String>{},
+    );
+    final run = SingleRepairRun(
+      session,
+      progress: _MemoryFile(),
+      work: work,
+      navigator: () => null,
+      markUnfixable: (_, _) async => throw const AiRepairConflict('換過規則'),
+    );
+
+    expect(await run.run(), WorkPhase.finished);
+    expect(session.job.explanation, '換過規則');
+    expect(run.sourceEdits, 0);
+    run.disposeWork();
+    run.dispose();
+  });
 
   test('a batch that finishes with no page open stays until its results '
       'are seen, then is let go', () async {

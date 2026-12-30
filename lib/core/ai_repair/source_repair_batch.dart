@@ -561,8 +561,12 @@ class SourceRepairBatch extends ChangeNotifier {
         if (_halting) return;
         item.site = site;
         if (site.verdict == SiteVerdict.gone) {
-          await _markGone(item.source, site);
-          _finish(item, RepairOutcome.siteGone, site.detail);
+          await _finishMarked(
+            item,
+            RepairOutcome.siteGone,
+            site.detail,
+            () => _markGone(item.source, site),
+          );
         }
       }
     });
@@ -625,10 +629,10 @@ class SourceRepairBatch extends ChangeNotifier {
       } else if (!_halting && session.notAsked) {
         notTried(job.explanation!);
       } else if (!_halting) {
-        _finish(lead, RepairOutcome.notFixed, job.explanation ?? '沒修好');
+        final why = job.explanation ?? '沒修好';
         if (job.giveUpWhy == aiDiscoveryUnstable) {
           // 同網站的不跟著標：說的只是這個書源的發現頁。
-          await _markUnfixable(lead.source, job.giveUpWhy);
+          await _finishUnfixable(lead, why, job.giveUpWhy);
           for (final item in others) {
             _finish(
               item,
@@ -637,17 +641,17 @@ class SourceRepairBatch extends ChangeNotifier {
             );
           }
         } else if (job.confirmedUnfixable) {
-          await _markUnfixable(lead.source, job.giveUpWhy);
+          await _finishUnfixable(lead, why, job.giveUpWhy);
           for (final item in others) {
             if (_halting) return;
-            _finish(
+            await _finishUnfixable(
               item,
-              RepairOutcome.notFixed,
               '同網站的「${lead.source.bookSourceName}」沒修好',
+              job.giveUpWhy,
             );
-            await _markUnfixable(item.source, job.giveUpWhy);
           }
         } else {
+          _finish(lead, RepairOutcome.notFixed, why);
           for (final item in others) {
             _finish(item, RepairOutcome.notTried, '同網站的 AI 修復中斷，這次尚未嘗試');
           }
@@ -864,6 +868,37 @@ class SourceRepairBatch extends ChangeNotifier {
     _notify();
   }
 
+  /// 寫好標記才定案；這段時間書源換過規則，標記沒寫，這個結論也不算。
+  Future<void> _finishMarked(
+    RepairItem item,
+    RepairOutcome outcome,
+    String detail,
+    Future<void> Function() mark,
+  ) async {
+    try {
+      await mark();
+    } on AiRepairConflict catch (conflict) {
+      _finish(item, RepairOutcome.notTried, conflict.message);
+      return;
+    } catch (_) {
+      // 標記沒寫成：結論照算，這一組由 [_pool] 記下錯誤。
+      _finish(item, outcome, detail);
+      rethrow;
+    }
+    _finish(item, outcome, detail);
+  }
+
+  Future<void> _finishUnfixable(
+    RepairItem item,
+    String detail,
+    String? reason,
+  ) => _finishMarked(
+    item,
+    RepairOutcome.notFixed,
+    detail,
+    () => _markUnfixable(item.source, reason),
+  );
+
   /// [count] 個工人輪流做 [work]；停下時還沒開始的不做。
   Future<void> _pool<T>(
     List<T> list,
@@ -1029,9 +1064,21 @@ Future<void> markSiteGone(BookSource source, String detail) =>
       return true;
     });
 
-/// 照現在的那一份書源改標記（[BookSourceDao.editStored]）。
-Future<void> _mark(BookSource source, bool Function(BookSource current) edit) =>
-    getIt<BookSourceDao>().editStored(source.bookSourceUrl, edit);
+/// 照現在的那一份書源改標記（[BookSourceDao.editStored]）。結論是 [source] 那
+/// 一版規則的：書源換過規則就不寫（[rulesReplaced]），丟出 [AiRepairConflict]。
+Future<void> _mark(
+  BookSource source,
+  bool Function(BookSource current) edit,
+) async {
+  var replaced = false;
+  await getIt<BookSourceDao>().editStored(source.bookSourceUrl, (current) {
+    replaced = rulesReplaced(source, current);
+    return !replaced && edit(current);
+  });
+  if (replaced) {
+    throw const AiRepairConflict('修的這段時間書源換過規則，這次的結果不算。');
+  }
+}
 
 /// 網站搬到 [movedTo]（`https://www.new.example`）：書源網址換開頭，規則裡寫死的
 /// 舊網域也換成新的，規則改了就記下時間。名稱、分組與註解照舊。
