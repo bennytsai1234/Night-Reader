@@ -199,4 +199,7 @@ class PreferKey {
   static const String readerTtsFollow = 'reader_tts_follow';
 
   static const String speechPitch = 'speech_pitch';
+
+  /// 捲動時請系統維持處理器速度，在這台手機上比出來有沒有用（`ScrollBoost`）。
+  static const String scrollBoost = 'scroll_boost';
 }

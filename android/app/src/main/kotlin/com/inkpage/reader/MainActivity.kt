@@ -192,6 +192,7 @@ class MainActivity : AudioServiceFragmentActivity() {
         ContinueShortcut.install(this, messenger)
         DeviceNetwork.install(this, messenger)
         PhoneFont.install(messenger)
+        ScrollBoost.install(this, messenger)
         privacyWindow.install(messenger)
         val readerDevice = MethodChannel(messenger, "night_reader/reader_device")
         this.readerDevice = readerDevice
