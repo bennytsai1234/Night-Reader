@@ -937,7 +937,7 @@ void main() {
     expect(find.text('沒有結果：用完 36 輪還沒交出'), findsOneWidget);
   });
 
-  testWidgets('拉開「看過沒推薦」時先建前幾本、之後一格兩本；上面推入別頁時報告不重建', (tester) async {
+  testWidgets('拉開「看過沒推薦」時先建前幾本、之後一格兩本', (tester) async {
     await show(
       tester,
       AiFindPage(
@@ -967,6 +967,44 @@ void main() {
     }
     await tester.pumpAndSettle();
     expect(books.evaluate().length, 30);
+  });
+
+  testWidgets('在這一頁找完後，上面推入別頁時報告不重建', (tester) async {
+    late AiFindRun run;
+    await show(
+      tester,
+      AiFindPage(
+        prefs: await prefs(),
+        startRun:
+            ({
+              required description,
+              required depth,
+              required count,
+              required avoid,
+              required preference,
+              required service,
+              required scope,
+            }) => run = AiFindRun(
+              AiFindSession(
+                description: description,
+                depth: depth,
+                library: _Library(),
+                ask: (_, _) async =>
+                    _call('submit', {'books': [], 'summary': '沒找到想要的'}),
+                log: logOf(description),
+              ),
+              save: (_) async {},
+              progress: _MemoryFile(),
+              work: BackgroundWork(platform: _Platform()),
+            ),
+      ),
+    );
+    await tester.enterText(find.byType(TextField), '穿越');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('開始找書'));
+    await settle(tester, () => run.isFinished);
+    await tester.pumpAndSettle();
+    expect(find.text('沒找到想要的'), findsOneWidget);
 
     final rebuilt = <Widget>[];
     final previous = debugOnRebuildDirtyWidget;
