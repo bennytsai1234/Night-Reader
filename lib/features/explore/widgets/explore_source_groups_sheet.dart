@@ -75,6 +75,9 @@ class _ExploreSourceGroupsSheetState extends State<_ExploreSourceGroupsSheet> {
                 provider.reorderUserGroups(move.applyTo(userGroups, _groupId)),
             child: PacedRows(
               unseen: AppBottomSheet.isOpening,
+              // 第一格要建面板的外框與頁首；面板下一格也還在畫面下緣之外，
+              // 列從下一格開始建就趕得上。
+              first: 0,
               builder: (context, pace) => LayoutBuilder(
                 builder: (context, constraints) => ListView.builder(
                   shrinkWrap: true,
@@ -125,11 +128,13 @@ class _ExploreSourceGroupsSheetState extends State<_ExploreSourceGroupsSheet> {
           key: key,
           index: index,
           count: primaryCount,
-          child: _AllSourcesRow(
-            kindName: kindName,
-            count: count,
-            selected: selected,
-            onTap: () => _selectGroup(context, null),
+          child: paced(
+            _AllSourcesRow(
+              kindName: kindName,
+              count: count,
+              selected: selected,
+              onTap: () => _selectGroup(context, null),
+            ),
           ),
         ),
       );
@@ -244,7 +249,8 @@ class _ExploreSourceGroupsSheetState extends State<_ExploreSourceGroupsSheet> {
   }
 }
 
-class _AllSourcesRow extends StatelessWidget implements GroupedRowLike {
+class _AllSourcesRow extends StatelessWidget
+    implements GroupedRowLike, PaceableRow {
   const _AllSourcesRow({
     required this.kindName,
     required this.count,
@@ -261,7 +267,13 @@ class _AllSourcesRow extends StatelessWidget implements GroupedRowLike {
   bool get hasLeading => false;
 
   @override
-  Widget build(BuildContext context) => GroupedRow(
+  GroupedItemShape skeletonShape(
+    BuildContext context, {
+    required double width,
+  }) => build(context).skeletonShape(context, width: width);
+
+  @override
+  GroupedRow build(BuildContext context) => GroupedRow(
     title: '全部・$kindName',
     value: '$count',
     trailing: selected

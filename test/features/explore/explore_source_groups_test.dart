@@ -692,14 +692,14 @@ void main() {
     expect(rows.evaluate().length, settled);
   });
 
-  testWidgets('打開分組面板的第一格還看不到，只建一部分的列', (tester) async {
+  testWidgets('打開分組面板：外框先建、列下一格開始建，露出來的每一格都已經建好', (tester) async {
     await openPage(tester, [
       for (var i = 0; i < 9; i++) source('s$i', '書源$i', group: '分組$i'),
     ]);
     final rows = find.byType(GroupedRow, skipOffstage: false);
     await tester.tap(find.byTooltip('分組'));
     await tester.pump();
-    final hidden = rows.evaluate().length;
+    expect(rows, findsNothing);
     // 還沒建的列先佔真正的高度：面板一開始就是最後的高度。
     final sheet = find.byType(AppBottomSheet, skipOffstage: false);
     final height = tester.getSize(sheet).height;
@@ -707,15 +707,29 @@ void main() {
       tester.getTopLeft(find.text('書源分組', skipOffstage: false)).dy,
       greaterThanOrEqualTo(600),
     );
-    // 看得到之後一格補三列。
-    var shown = hidden;
+    // 之後一格補三列，趕在面板把它露出來之前。
+    final slices = find.descendant(
+      of: sheet,
+      matching: find.byType(GroupedSliceItem, skipOffstage: false),
+    );
+    var shown = 0;
     for (var i = 0; i < 6; i++) {
       await tester.pump(const Duration(milliseconds: 8));
       final now = rows.evaluate().length;
       expect(now - shown, lessThanOrEqualTo(3));
       shown = now;
+      for (final slice in slices.evaluate()) {
+        final box = slice.renderObject! as RenderBox;
+        if (box.localToGlobal(Offset.zero).dy >= 600) continue;
+        expect(
+          find.descendant(
+            of: find.byElementPredicate((e) => identical(e, slice)),
+            matching: find.byType(GroupedRow, skipOffstage: false),
+          ),
+          findsOneWidget,
+        );
+      }
     }
-    expect(hidden, lessThan(shown));
     await tester.pumpAndSettle();
     expect(tester.getSize(sheet).height, height);
     expect(rows.evaluate().length, shown);
