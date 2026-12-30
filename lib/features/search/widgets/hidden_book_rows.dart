@@ -62,10 +62,10 @@ Future<void> showHideBookMenu(
 
 const _notSaved = '書單設定未儲存';
 
+/// [context] 是這一列的，等存好時可能已經捲走了，先取好提示。
 Future<void> _restore(BuildContext context, SearchBook book) async {
-  if (!await HiddenBooks.current.restore(book) && context.mounted) {
-    AppNotice.of(context).show(_notSaved);
-  }
+  final notices = AppNotice.of(context);
+  if (!await HiddenBooks.current.restore(book)) notices.show(_notSaved);
 }
 
 /// 和搜尋或發現的清單共用一個捲動區，展開時也只建畫面附近的列。
