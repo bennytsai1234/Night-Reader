@@ -38,6 +38,41 @@ Widget _landOnMotionChange(BuildContext context, Widget child) => KeyedSubtree(
   child: child,
 );
 
+/// 書卡裡不跟著選取變的一塊（封面、書名與進度線）：[look] 沒變就沿用上次建好
+/// 的那一份。進出選取模式時整頁的書卡都在同一格換，只換勾選圈、角標與底色
+/// （ADR 0037 策略二）。
+///
+/// [builder] 用到的外面的值都要放進 [look]；配色與字級從它自己的 `context` 讀，
+/// 換了會重建。
+class _SteadyPart extends StatefulWidget {
+  const _SteadyPart({required this.look, required this.builder});
+
+  final Object look;
+  final WidgetBuilder builder;
+
+  @override
+  State<_SteadyPart> createState() => _SteadyPartState();
+}
+
+class _SteadyPartState extends State<_SteadyPart> {
+  Widget? _child;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _child = null;
+  }
+
+  @override
+  void didUpdateWidget(_SteadyPart oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.look != widget.look) _child = null;
+  }
+
+  @override
+  Widget build(BuildContext context) => _child ??= widget.builder(context);
+}
+
 /// 書卡上顯示的書名：書名裡的換行當空白，照欄寬換行，放不下時收在「…」。
 /// 匯入的書名可能帶換行，照原樣排時換行後的字被丟掉卻沒有「…」。骨架照同一份
 /// 書名畫。
@@ -367,24 +402,27 @@ class BookshelfListCard extends StatelessWidget {
 
     // 封面另外排一塊：一幀建一塊時（[CoverReveal.paced]）書卡的字和封面
     // 分在不同幀建。
-    Widget cover = CoverRevealSlot(
-      placeholder: const SizedBox(width: coverWidth, height: coverHeight),
-      child: ValueListenableBuilder<bool>(
-        valueListenable: UnifiedCovers.enabled,
-        builder: (context, _, _) {
-          final image = UnifiedCovers.coverOf(book);
-          return BookCoverWidget(
-            bookName: name,
-            bookUrl: book.bookUrl,
-            kind: book.bookKind,
-            author: book.author,
-            coverUrl: image.url,
-            origin: image.origin,
-            width: coverWidth,
-            height: coverHeight,
-            borderRadius: AppRadius.cardXs,
-          );
-        },
+    Widget cover = _SteadyPart(
+      look: (book, name),
+      builder: (_) => CoverRevealSlot(
+        placeholder: const SizedBox(width: coverWidth, height: coverHeight),
+        child: ValueListenableBuilder<bool>(
+          valueListenable: UnifiedCovers.enabled,
+          builder: (context, _, _) {
+            final image = UnifiedCovers.coverOf(book);
+            return BookCoverWidget(
+              bookName: name,
+              bookUrl: book.bookUrl,
+              kind: book.bookKind,
+              author: book.author,
+              coverUrl: image.url,
+              origin: image.origin,
+              width: coverWidth,
+              height: coverHeight,
+              borderRadius: AppRadius.cardXs,
+            );
+          },
+        ),
       ),
     );
     cover = Stack(
@@ -418,39 +456,46 @@ class BookshelfListCard extends StatelessWidget {
             // 書名、作者與進度線另外排一塊：一幀建一塊時（[CoverReveal.paced]）
             // 和書卡外框、封面分在不同幀建。卡片高度由封面撐，
             // 還沒建時不佔高度也不會跳。
-            child: CoverRevealSlot(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // 書架的書名放不下時收在「…」，不像其他過長文字可以拖
-                  //
-                  Padding(
-                    padding: author.isEmpty
-                        ? loneTitlePadding(context)
-                        : EdgeInsets.zero,
-                    child: UiText(
-                      name,
-                      translate: false,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: titleStyle.copyWith(color: scheme.onSurface),
-                    ),
-                  ),
-                  if (author.isNotEmpty) ...[
-                    const SizedBox(height: authorGap),
-                    DragOverflowText(
+            child: _SteadyPart(
+              look: (book, name, author),
+              builder: (context) => CoverRevealSlot(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // 書架的書名放不下時收在「…」，不像其他過長文字可以拖
+                    //
+                    Padding(
+                      padding: author.isEmpty
+                          ? loneTitlePadding(context)
+                          : EdgeInsets.zero,
                       child: UiText(
-                        author,
+                        name,
                         translate: false,
                         maxLines: 1,
-                        style: authorStyle.copyWith(color: chrome.sectionText),
+                        overflow: TextOverflow.ellipsis,
+                        style: titleStyle.copyWith(
+                          color: Theme.of(context).colorScheme.onSurface,
+                        ),
                       ),
                     ),
+                    if (author.isNotEmpty) ...[
+                      const SizedBox(height: authorGap),
+                      DragOverflowText(
+                        child: UiText(
+                          author,
+                          translate: false,
+                          maxLines: 1,
+                          style: authorStyle.copyWith(
+                            color: AppChrome.of(context).sectionText,
+                          ),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: AppSpacing.md),
+                    BookshelfProgressLine(book: book),
                   ],
-                  const SizedBox(height: AppSpacing.md),
-                  BookshelfProgressLine(book: book),
-                ],
+                ),
               ),
             ),
           ),
@@ -837,7 +882,6 @@ class BookshelfGridTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final name = bookshelfTitleText(context, book.name);
 
     final tile = Semantics(
@@ -866,26 +910,29 @@ class BookshelfGridTile extends StatelessWidget {
                       curve: AppMotion.springCurve,
                       // 縮放只改這一層的位置，封面自己一塊：選取每一格縮小時
                       // 不重畫封面（ADR 0037 策略二）。
-                      child: RepaintBoundary(
-                        // 封面另外排一塊：一幀建一塊時（[CoverReveal.paced]）
-                        // 書卡的字和封面分在不同幀建。
-                        child: CoverRevealSlot(
-                          child: ValueListenableBuilder<bool>(
-                            valueListenable: UnifiedCovers.enabled,
-                            builder: (context, _, _) {
-                              final image = UnifiedCovers.coverOf(book);
-                              return BookCoverWidget(
-                                bookName: name,
-                                bookUrl: book.bookUrl,
-                                kind: book.bookKind,
-                                author: book.author,
-                                coverUrl: image.url,
-                                origin: image.origin,
-                                width: double.infinity,
-                                height: double.infinity,
-                                borderRadius: AppRadius.cardXs,
-                              );
-                            },
+                      child: _SteadyPart(
+                        look: (book, name),
+                        builder: (_) => RepaintBoundary(
+                          // 封面另外排一塊：一幀建一塊時（[CoverReveal.paced]）
+                          // 書卡的字和封面分在不同幀建。
+                          child: CoverRevealSlot(
+                            child: ValueListenableBuilder<bool>(
+                              valueListenable: UnifiedCovers.enabled,
+                              builder: (context, _, _) {
+                                final image = UnifiedCovers.coverOf(book);
+                                return BookCoverWidget(
+                                  bookName: name,
+                                  bookUrl: book.bookUrl,
+                                  kind: book.bookKind,
+                                  author: book.author,
+                                  coverUrl: image.url,
+                                  origin: image.origin,
+                                  width: double.infinity,
+                                  height: double.infinity,
+                                  borderRadius: AppRadius.cardXs,
+                                );
+                              },
+                            ),
                           ),
                         ),
                       ),
@@ -926,31 +973,38 @@ class BookshelfGridTile extends StatelessWidget {
               // 進度線與書名另外排一塊：一幀建一塊時（[CoverReveal.paced]）
               // 和書卡外框、封面分在不同幀建。還沒建時照樣佔住
               // 同樣的高度。
-              CoverRevealSlot(
-                placeholder: SizedBox(
-                  height:
-                      BookshelfProgressLine.height +
-                      titleGap +
-                      titleHeightFor(MediaQuery.textScalerOf(context)),
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    BookshelfProgressLine(book: book),
-                    const SizedBox(height: titleGap),
-                    SizedBox(
-                      height: titleHeightFor(MediaQuery.textScalerOf(context)),
-                      // 放不下時收在「…」。
-                      child: UiText(
-                        name,
-                        translate: false,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: titleStyle.copyWith(color: scheme.onSurface),
+              _SteadyPart(
+                look: (book, name),
+                builder: (context) => CoverRevealSlot(
+                  placeholder: SizedBox(
+                    height:
+                        BookshelfProgressLine.height +
+                        titleGap +
+                        titleHeightFor(MediaQuery.textScalerOf(context)),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      BookshelfProgressLine(book: book),
+                      const SizedBox(height: titleGap),
+                      SizedBox(
+                        height: titleHeightFor(
+                          MediaQuery.textScalerOf(context),
+                        ),
+                        // 放不下時收在「…」。
+                        child: UiText(
+                          name,
+                          translate: false,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: titleStyle.copyWith(
+                            color: Theme.of(context).colorScheme.onSurface,
+                          ),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ],

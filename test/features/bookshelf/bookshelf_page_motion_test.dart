@@ -23,6 +23,7 @@ import 'package:night_reader/features/bookshelf/widgets/bookshelf_book_tiles.dar
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/book/book_cover_widget.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
 import 'package:night_reader/shared/widgets/lists/later_row.dart';
@@ -495,6 +496,65 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('檢查更新').hitTestable(), findsOneWidget);
+  });
+
+  for (final grid in [true, false]) {
+    testWidgets('進出選取與勾選只換勾選圈，封面、書名與進度線不重建：'
+        '${grid ? '網格' : '列表'}', (tester) async {
+      await pumpShelf(tester);
+      if (!grid) {
+        provider.setGridView(false);
+        await tester.pumpAndSettle();
+      }
+      final rebuilt = <Type>[];
+      final previous = debugOnRebuildDirtyWidget;
+      debugOnRebuildDirtyWidget = (element, _) {
+        final type = element.widget.runtimeType;
+        if (type == BookCoverWidget || type == BookshelfProgressLine) {
+          rebuilt.add(type);
+        }
+      };
+      await enterSelect(tester);
+      expect(find.byType(BookshelfCheckMark), findsNWidgets(3));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('乙'));
+      await tester.pumpAndSettle();
+      expect(find.text('已選 1 本'), findsOneWidget);
+      await tester.tap(find.text('完成'));
+      await tester.pumpAndSettle();
+      debugOnRebuildDirtyWidget = previous;
+      expect(rebuilt, isEmpty);
+    });
+  }
+
+  testWidgets('換深淺時，書卡留著的書名跟著換色', (tester) async {
+    Future<void> pumpIn(Brightness brightness) => tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, brightness),
+        themeAnimationDuration: Duration.zero,
+        home: ChangeNotifierProvider<BookshelfProvider>.value(
+          value: provider,
+          child: const BookshelfPage(),
+        ),
+      ),
+    );
+    Color titleColor() => tester
+        .widget<RichText>(
+          find.descendant(of: find.text('甲'), matching: find.byType(RichText)),
+        )
+        .text
+        .style!
+        .color!;
+    await pumpIn(Brightness.light);
+    await tester.pumpAndSettle();
+    final light = titleColor();
+    await pumpIn(Brightness.dark);
+    await tester.pumpAndSettle();
+    expect(titleColor(), isNot(light));
+    expect(
+      titleColor(),
+      buildAppTheme(AppStyle.paper, Brightness.dark).colorScheme.onSurface,
+    );
   });
 
   testWidgets('自訂排序的列表進出多選時保留捲動位置，勾選圈滑進來', (tester) async {
