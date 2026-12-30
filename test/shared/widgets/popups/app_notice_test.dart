@@ -171,6 +171,28 @@ void main() {
       expect(strip(tester), before);
     });
 
+    testWidgets('換字途中，新的蓋過一半才按得到，不會看著舊的字按到新的動作', (tester) async {
+      await open(tester);
+      final pressed = <String>[];
+      notices.show('第一則', action: (label: '重試', onPressed: () {}));
+      await tester.pumpAndSettle();
+      final button = tester.getCenter(find.text('重試'));
+      notices.show(
+        '第二則',
+        action: (label: '套用', onPressed: () => pressed.add('套用')),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(look(tester, '第二則').opacity, lessThan(0.5));
+      await tester.tapAt(button);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(pressed, isEmpty);
+      expect(look(tester, '第二則').opacity, greaterThan(0.5));
+      await tester.tapAt(button);
+      await tester.pumpAndSettle();
+      expect(pressed, ['套用']);
+    });
+
     testWidgets('進場途中與收起途中換下一則，都從當下的樣子接著浮上來', (tester) async {
       for (final leaving in [false, true]) {
         await open(tester);

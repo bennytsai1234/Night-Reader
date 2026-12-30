@@ -39,8 +39,9 @@ final class AppNotice {
 
   final ScaffoldMessengerState _host;
 
-  /// 正在顯示的提示：進退場的動畫與它佔的高度。內容貼著畫面底部的頁面（對話）
-  /// 照它讓出位置，不被提示蓋住剛出來的那一則。
+  /// 正在顯示的提示：佔住位置的進度（0 到 1）與它佔的高度。內容貼著畫面底部的
+  /// 頁面（對話）照它讓出位置，不被提示蓋住剛出來的那一則。換下一則時長條留在
+  /// 原位，進度也接著走，不先歸零。
   final presence =
       ValueNotifier<({Animation<double> animation, double height})?>(null);
   NoticeHandle? _current;
@@ -136,7 +137,7 @@ final class AppNotice {
                 final box = context.findRenderObject();
                 if (box is! RenderBox || !box.hasSize) return;
                 presence.value = (
-                  animation: animation,
+                  animation: notice._room!,
                   height: box.size.height,
                 );
               });
@@ -163,6 +164,10 @@ final class AppNotice {
       ),
       snackBarAnimationStyle: _animationStyle,
     );
+    // 換下的那一則進度已經歸零，同一幀就改看新的，讓出的位置才不會縮一下。
+    if (presence.value case (animation: _, :final height)? when over != null) {
+      presence.value = (animation: notice._room!, height: height);
+    }
     unawaited(
       controller.closed.then((_) {
         if (notice._controller != controller) return;
@@ -326,8 +331,8 @@ final class AppNotice {
   }
 }
 
-/// 長條當下的樣子：多濃、比定位低多少。
-typedef _NoticePose = ({double opacity, double drop});
+/// 長條當下的樣子：多濃、比定位低多少、佔住位置的進度（[AppNotice.presence]）。
+typedef _NoticePose = ({double opacity, double drop, double room});
 
 /// 只控制自己送出的提示，過期的回呼不會收掉後來的提示。
 class NoticeHandle {
@@ -351,7 +356,14 @@ class NoticeHandle {
 
   Animation<double>? _animation;
 
-  static const _NoticePose _hidden = (opacity: 0, drop: AppMotion.noticeRise);
+  // 佔住位置的進度，交給 [AppNotice.presence]。
+  Animation<double>? _room;
+
+  static const _NoticePose _hidden = (
+    opacity: 0,
+    drop: AppMotion.noticeRise,
+    room: 0,
+  );
 
   // 進場從哪個樣子開始；換上來時，換下的那一則畫在底下讓字交疊過去。
   _NoticePose _start = _hidden;
@@ -378,18 +390,19 @@ class NoticeHandle {
   /// 進場與收起是兩種動法，收起從開始那一刻的樣子接著走，中途反悔也不跳。
   _NoticePose _poseAt(double value) {
     if (_leave case (:final at, :final pose)) {
-      final left = at == 0
-          ? 0.0
-          : AppMotion.fadeCurve.transform((value / at).clamp(0.0, 1.0));
+      final rest = at == 0 ? 0.0 : (value / at).clamp(0.0, 1.0);
+      final left = AppMotion.fadeCurve.transform(rest);
       return (
         opacity: pose.opacity * left,
         drop: pose.drop + AppMotion.noticeSink * (1 - left),
+        room: pose.room * rest,
       );
     }
     final shown = AppMotion.noticeFadeInCurve.transform(value);
     return (
       opacity: _start.opacity + (1 - _start.opacity) * shown,
       drop: _start.drop * (1 - AppMotion.springCurve.transform(value)),
+      room: _start.room + (1 - _start.room) * value,
     );
   }
 
@@ -885,21 +898,23 @@ class _NoticeBar extends SnackBar {
   // 換頁時 Hero 只把 SnackBar 裡面那一段搬到浮層重建，往上找不到 SnackBar，
   // 所以動畫直接交給內容，飛的那一份才會跟著動。
   @override
-  SnackBar withAnimation(Animation<double> newAnimation, {Key? fallbackKey}) =>
-      SnackBar(
-        key: key ?? fallbackKey,
-        padding: padding,
-        backgroundColor: backgroundColor,
-        clipBehavior: clipBehavior,
-        persist: persist,
-        dismissDirection: dismissDirection,
-        animation: _InPlace(newAnimation),
-        content: _NoticeMotion(
-          notice: notice,
-          animation: newAnimation,
-          child: content,
-        ),
-      );
+  SnackBar withAnimation(Animation<double> newAnimation, {Key? fallbackKey}) {
+    notice._room = _NoticeValue(newAnimation, (v) => notice._poseAt(v).room);
+    return SnackBar(
+      key: key ?? fallbackKey,
+      padding: padding,
+      backgroundColor: backgroundColor,
+      clipBehavior: clipBehavior,
+      persist: persist,
+      dismissDirection: dismissDirection,
+      animation: _InPlace(newAnimation),
+      content: _NoticeMotion(
+        notice: notice,
+        animation: newAnimation,
+        child: content,
+      ),
+    );
+  }
 }
 
 /// 長條的進退場：從下方不遠處浮到定位並淡入，收起時微微沉下去淡出。畫面上
@@ -944,7 +959,8 @@ class _NoticeMotion extends StatelessWidget {
 }
 
 /// 換下一則時長條不動，新的內容帶著底色蓋過舊的：兩則一樣的字（「復原」）
-/// 看起來完全沒變。蓋滿後舊的就拿掉。
+/// 看起來完全沒變。蓋滿後舊的就拿掉。新的蓋過一半才按得到，不會看著舊的字
+/// 按到新的動作。
 class _NoticeDissolve extends StatelessWidget {
   const _NoticeDissolve({
     required this.below,
@@ -968,11 +984,14 @@ class _NoticeDissolve extends StatelessWidget {
               child: ExcludeSemantics(child: IgnorePointer(child: below)),
             ),
           ),
-        child!,
+        IgnorePointer(
+          key: const ValueKey('換上來的內容'),
+          ignoring: opacity.value < 0.5,
+          child: child,
+        ),
       ],
     ),
     child: FadeTransition(
-      key: const ValueKey('換上來的內容'),
       opacity: opacity,
       child: ColoredBox(
         color: NoticeSurface.of(context).background,
