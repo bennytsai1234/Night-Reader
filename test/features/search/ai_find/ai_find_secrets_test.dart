@@ -7,6 +7,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_js/flutter_js.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/ai_find/ai_find_prompt.dart';
+import 'package:night_reader/core/ai_find/ai_find_progress.dart';
 import 'package:night_reader/core/ai_find/ai_find_session.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_log.dart';
@@ -192,7 +193,7 @@ void main() {
         requests++;
         return _calls('submit', {'books': <Object>[], 'summary': '完成'});
       },
-    )..onCheckpoint = saved.add;
+    )..onCheckpoint = ((progress) => saved.add(progress.text));
     final pending = session.start();
     await library.checking.future;
     session.pause();
@@ -203,7 +204,7 @@ void main() {
     expect(saved, hasLength(1));
     expect(saved.single, isNot(contains(_other)));
     final resumed = AiFindSession.restore(
-      saved.single,
+      AiFindProgress.parse(saved.single),
       library: (scope) => AppAiFindLibrary(scope: SearchScope(scope)),
       log: AiRepairLog.find(description: '燈下', directory: () async => logs),
       ask: (_, _) async {
@@ -247,7 +248,7 @@ void main() {
         if (sent.length == 1) return _calls('explore', {});
         throw const AiServiceException('測試中斷');
       },
-    )..onCheckpoint = saved.add;
+    )..onCheckpoint = ((progress) => saved.add(progress.text));
     await first.start();
     expect(first.isPaused, isTrue);
     expect(sent.last, contains('s1｜甲站'));
@@ -256,7 +257,7 @@ void main() {
     expect(saved.last, isNot(contains(_other)));
     await db.bookSourceDao.deleteByUrl(address);
     final resumed = AiFindSession.restore(
-      saved.last,
+      AiFindProgress.parse(saved.last),
       library: (_) => AppAiFindLibrary(scope: SearchScope()),
       log: log(),
       ask: (messages, _) async {
@@ -264,10 +265,10 @@ void main() {
         if (sent.length == 3) return _calls('explore', {'source': 's1'});
         return _calls('submit', {'books': <Object>[], 'summary': '完成'});
       },
-    )..onCheckpoint = saved.add;
+    )..onCheckpoint = ((progress) => saved.add(progress.text));
     await resumed.start();
     expect(sent.last, contains('s1 的網址無法沿用'));
-    final followUp = resumed.followUpProgress('已完結');
+    final followUp = resumed.followUpProgress('已完結').text;
     for (final text in [
       ...saved,
       ...sent,
@@ -326,7 +327,7 @@ void main() {
           if (++round == 1) return _calls('search', {'keyword': '燈下'});
           throw const AiServiceException('測試中斷');
         },
-      )..onCheckpoint = saved.add;
+      )..onCheckpoint = ((progress) => saved.add(progress.text));
       await first.start();
       await searches.wait();
       await first.log.file();
@@ -341,14 +342,14 @@ void main() {
         round = 0;
         hits.clear();
         final run = AiFindSession.restore(
-          progress,
+          AiFindProgress.parse(progress),
           library: (scope) => library(SearchScope(scope)),
           log: log(),
           ask: (_, _) async {
             if (++round == 1) return _calls('search', {'keyword': '燈下'});
             return _calls('submit', {'books': <Object>[], 'summary': '完成'});
           },
-        )..onCheckpoint = saved.add;
+        )..onCheckpoint = ((progress) => saved.add(progress.text));
         await run.start();
         await searches.wait();
         await run.log.file();
@@ -360,7 +361,7 @@ void main() {
       final next = await resume(paused);
       expect(next.canFollowUp, isTrue);
       expect(hits, [url, url]);
-      final extra = next.followUpProgress('結局完整');
+      final extra = next.followUpProgress('結局完整').text;
       expect(extra, isNot(contains(_value)));
       await resume(extra);
       expect(hits, [url, url]);

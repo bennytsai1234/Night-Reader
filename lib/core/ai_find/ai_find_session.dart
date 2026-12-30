@@ -26,6 +26,7 @@ import 'package:uuid/uuid.dart';
 import 'ai_find_library.dart';
 import 'ai_find_prompt.dart';
 import 'ai_find_privacy.dart';
+import 'ai_find_progress.dart';
 import 'ai_find_scope.dart';
 import '../models/json_read.dart';
 
@@ -97,24 +98,21 @@ class AiFindSession extends ChangeNotifier {
 
   /// 讀回暫停時存的 [progress]（每一輪開頭存的那份），還沒開始；[start] 從
   /// 存的那一輪接著問（背景工作接著做，ADR 0058）。[library] 收到存檔裡的
-  /// 搜尋範圍。[serviceLabel] 沒給是照存檔的（只顯示、不接著做）。整份存檔很
-  /// 長，只解析這一次。[log] 是同一次開 App 裡
-  /// 暫停前的紀錄；App 重開後沒有，接著寫同一個檔。格式不對時丟
-  /// [FormatException]。
+  /// 搜尋範圍。[serviceLabel] 沒給是照存檔的（只顯示、不接著做）。[log] 是同
+  /// 一次開 App 裡暫停前的紀錄；App 重開後沒有，接著寫同一個檔。格式不對時
+  /// 丟 [FormatException]。
   factory AiFindSession.restore(
-    String progress, {
+    AiFindProgress progress, {
     required AiFindLibrary Function(String scope) library,
     AgentAsk? ask,
     AiService? service,
     String? serviceLabel,
     AiRepairLog? log,
   }) {
-    final json = switch (jsonDecode(progress)) {
-      final Map<String, Object?> map
-          when map['version'] == 1 || map['version'] == aiFindProgressVersion =>
-        map,
-      _ => throw const FormatException('不是這一版存的找書'),
-    };
+    final json = progress.data;
+    if (json['version'] != 1 && json['version'] != aiFindProgressVersion) {
+      throw const FormatException('不是這一版存的找書');
+    }
     T read<T>(String key) => switch (json[key]) {
       final T value => value,
       _ => throw FormatException('找書的存檔少了 $key'),
@@ -162,6 +160,7 @@ class AiFindSession extends ChangeNotifier {
     );
     session
       .._serviceChanged = !same
+      .._encoder = progress.encoder ?? AiFindProgressEncoder()
       .._interrupted = json['interrupted'] == true
       .._retryAt = same ? aiRetryAtFrom(json) : null
       .._newTurn = json['newTurn'] == true
@@ -170,13 +169,8 @@ class AiFindSession extends ChangeNotifier {
         for (final round in read<List<Object?>>('rounds'))
           AiRepairStep.fromJson(round, kind: AiRepairStepKind.round),
       ])
-      .._resume = switch (AgentCheckpoint.fromJson(
-        read<Map<String, Object?>>('loop'),
-      )) {
-        // 暫停後換了服務或模型：舊服務專用的思考資料不送給新的（程式審查）。
-        final resume when !same => resume.withoutServiceData(),
-        final resume => resume,
-      }
+      // 暫停後換了服務或模型：舊服務專用的思考資料不送給新的（程式審查）。
+      .._resume = same ? progress.loop : progress.loop.withoutServiceData()
       .._agentState = read<Map<String, Object?>>('agent');
     return session;
   }
@@ -254,15 +248,16 @@ class AiFindSession extends ChangeNotifier {
   final CancelToken _cancelToken = CancelToken();
   final DateTime startedAt;
 
-  /// 每一輪開頭存下的那份（JSON 文字），給背景工作寫進檔案。
-  void Function(String progress)? onCheckpoint;
+  /// 每一輪開頭存下的那份，給背景工作寫進檔案。
+  void Function(AiFindProgress progress)? onCheckpoint;
 
   /// 接著做時迴圈與工具的狀態（[restore] 讀回來的）。
   AgentCheckpoint? _resume;
 
-  /// 最近一次存的內容與文字；內容裡的對話、工具狀態是存的當下另外抄的一份。
+  /// 最近一次存的內容，還沒遮登入值；對話與工具狀態是存的當下另外抄的一份。
   /// `secrets` 是那時遮掉的登入值。
-  ({Map<String, Object?> data, String text, Set<String> secrets})? _lastSaved;
+  _Saved? _lastSaved;
+  AiFindProgressEncoder _encoder = AiFindProgressEncoder();
   bool _newTurn = false;
   List<AiMessage>? _accepted;
 
@@ -271,24 +266,28 @@ class AiFindSession extends ChangeNotifier {
       _apiKey.isEmpty ? _library.secrets : {..._library.secrets, _apiKey};
   AiFindPrivacy get _privacy => AiFindPrivacy(_secrets);
 
-  String _progress(Map<String, Object?> data) =>
-      jsonEncode(_privacy.progress(data));
-
-  /// 存 [data] 並記著這份內容，之後補用量、暫停時直接改它再存，不必從文字
-  /// 解析回來。
-  void _save(Map<String, Object?> data) {
-    final secrets = _secrets;
-    final masked = AiFindPrivacy(secrets).progress(data);
-    final text = jsonEncode(masked);
-    _lastSaved = (data: masked, text: text, secrets: {...secrets});
-    onCheckpoint?.call(text);
+  /// 存這一份並記著內容，之後補用量、暫停時直接改它再存。
+  void _save(
+    Map<String, Object?> head,
+    AgentCheckpoint loop,
+    Map<String, Object?> agent,
+  ) {
+    final secrets = {..._secrets};
+    final progress = _encoder.encode(
+      head: head,
+      loop: loop,
+      agent: agent,
+      secrets: secrets,
+    );
+    _lastSaved = (head: head, loop: loop, agent: agent, secrets: secrets);
+    onCheckpoint?.call(progress);
   }
 
   bool get canFollowUp => outcome == AiFindOutcome.found && _accepted != null;
 
   /// 只讓眼前的結果接著問。報告、用量和本輪上限另算，舊的對話和書號照留。
   /// 原對話與標籤不進「過去的找書」或跟著報告同步。
-  String followUpProgress(String text) {
+  AiFindProgress followUpProgress(String text) {
     final extra = text.trim();
     if (extra.isEmpty || !canFollowUp) throw StateError('沒有可接續的找書或補充條件');
     final updated = '$description\n補充：$extra';
@@ -296,18 +295,21 @@ class AiFindSession extends ChangeNotifier {
       '# 補充條件\n$extra\n請沿用先前的要求和查過的書，條件有變時以這次為準，重新交出推薦。',
       _secrets,
     );
-    return _progress({
-      ..._conversation(),
-      'id': const Uuid().v4(),
-      'description': updated,
-      'newTurn': true,
-      'startedAt': DateTime.now().millisecondsSinceEpoch,
-      'log': AiRepairLog.find(description: updated).fileName,
-      'tokens': 0,
-      'rounds': const [],
-      'loop': _opening([..._accepted!, AiMessage.user(turn)]).toJson(),
-      'agent': {...?_agentState, 'readChars': 0},
-    });
+    return _encoder.encode(
+      head: {
+        ..._conversation(),
+        'id': const Uuid().v4(),
+        'description': updated,
+        'newTurn': true,
+        'startedAt': DateTime.now().millisecondsSinceEpoch,
+        'log': AiRepairLog.find(description: updated).fileName,
+        'tokens': 0,
+        'rounds': const <Object?>[],
+      },
+      loop: _opening([..._accepted!, AiMessage.user(turn)]),
+      agent: {...?_agentState, 'readChars': 0},
+      secrets: _secrets,
+    );
   }
 
   static AgentCheckpoint _opening(List<AiMessage> messages) => AgentCheckpoint(
@@ -465,15 +467,18 @@ class AiFindSession extends ChangeNotifier {
         saved != null &&
         _phase == WorkPhase.running) {
       // 不保存錯誤回應（可能含帳戶資訊）或未完成的半輪。開銷仍照服務回報。
-      final progress = saved.data;
       _interrupted = true;
-      progress['interrupted'] = true;
       _retryAt = end.retryAt;
-      progress[aiRetryAtKey] = _retryAt?.millisecondsSinceEpoch;
-      progress['tokens'] = tokens;
-      final loop = progress['loop']! as Map<String, Object?>;
-      AgentCheckpoint.afterInterruption(loop, end.stats);
-      onCheckpoint?.call(_progress(progress));
+      _save(
+        {
+          ...saved.head,
+          'interrupted': true,
+          aiRetryAtKey: _retryAt?.millisecondsSinceEpoch,
+          'tokens': tokens,
+        },
+        saved.loop..spend(end.stats),
+        saved.agent,
+      );
       _phase = WorkPhase.paused;
       log
         ..section('AI 服務中斷')
@@ -486,9 +491,8 @@ class AiFindSession extends ChangeNotifier {
       // 暫停：結果不寫；接著做的是最後存的那一輪開頭，另開一段接著寫同
       // 一個檔，這一段的紀錄放回一般的修剪。
       if (saved != null && !setEquals(saved.secrets, _secrets)) {
-        // 開頭已經存過；之後才知道的登入值遮到東西才再存。
-        final text = _progress(saved.data);
-        if (text != saved.text) onCheckpoint?.call(text);
+        // 開頭已經存過，之後才知道的登入值也要遮掉。
+        _save(saved.head, saved.loop, saved.agent);
       }
       _phase = WorkPhase.paused;
       log
@@ -578,36 +582,45 @@ class AiFindSession extends ChangeNotifier {
   };
 
   /// 存一份「這一輪開頭」的樣子（[AgentTask.checkpoint] 叫的）：同步編成
-  /// 文字，之後的工具改了狀態也不影響存下的這份。
+  /// 文字，之後的工具改了狀態也不影響存下的這份。用量之後會補進這一份
+  /// （[_spent]），所以另抄一份。
   void _checkpoint(AgentCheckpoint state, Map<String, Object?> agent) {
     if (onCheckpoint == null) return;
-    _save({
-      ..._conversation(),
-      'id': id,
-      'description': description,
-      'startedAt': startedAt.millisecondsSinceEpoch,
-      'log': log.fileName,
-      'tokens': tokens,
-      // 存的時候上一輪的每個呼叫都有結果了：還在轉的那一列存成做完。正在問的
-      // 這一輪接續時會重問，不算。
-      'rounds': [
-        for (final round in rounds.take(state.round))
-          if (round.state == AiRepairStepState.running)
-            (AiRepairStep(
-              round.title,
-              detail: round.detail,
-              kind: round.kind,
-            )..state = AiRepairStepState.done).toJson()
-          else
-            round.toJson(),
-      ],
-      // 用量之後會補進這一份（[_spent]）。
-      'loop': {
-        ...state.toJson(),
-        'stats': {...state.stats},
+    _save(
+      {
+        ..._conversation(),
+        'id': id,
+        'description': description,
+        'startedAt': startedAt.millisecondsSinceEpoch,
+        'log': log.fileName,
+        'tokens': tokens,
+        // 存的時候上一輪的每個呼叫都有結果了：還在轉的那一列存成做完。正在問的
+        // 這一輪接續時會重問，不算。
+        'rounds': [
+          for (final round in rounds.take(state.round))
+            if (round.state == AiRepairStepState.running)
+              (AiRepairStep(
+                round.title,
+                detail: round.detail,
+                kind: round.kind,
+              )..state = AiRepairStepState.done).toJson()
+            else
+              round.toJson(),
+        ],
       },
-      'agent': agent,
-    });
+      AgentCheckpoint(
+        attempt: state.attempt,
+        round: state.round,
+        messages: state.messages,
+        noCommand: state.noCommand,
+        badCommand: state.badCommand,
+        rejections: state.rejections,
+        calls: state.calls,
+        lastResult: state.lastResult,
+        stats: {...state.stats},
+      ),
+      agent,
+    );
   }
 
   /// 剛花掉的用量存進這一輪開頭的那份：等補送、跑工具時暫停或關掉夜讀也算
@@ -615,14 +628,12 @@ class AiFindSession extends ChangeNotifier {
   void _spent(AgentStats stats) {
     final saved = _lastSaved;
     if (saved == null) return;
-    final progress = saved.data;
-    if (progress['tokens'] == tokens) return;
-    progress['tokens'] = tokens;
-    AgentCheckpoint.afterInterruption(
-      progress['loop']! as Map<String, Object?>,
-      stats,
+    if (saved.head['tokens'] == tokens) return;
+    _save(
+      {...saved.head, 'tokens': tokens},
+      saved.loop..spend(stats),
+      saved.agent,
     );
-    _save(progress);
   }
 
   void _end(AiFindOutcome value, String? reason) {
@@ -671,6 +682,14 @@ class AiFindSession extends ChangeNotifier {
     super.dispose();
   }
 }
+
+/// 一輪開頭存下的內容（[AiFindSession._save]）。
+typedef _Saved = ({
+  Map<String, Object?> head,
+  AgentCheckpoint loop,
+  Map<String, Object?> agent,
+  Set<String> secrets,
+});
 
 /// 工具找到的一本書與 AI 查過它什麼。
 class _Found {

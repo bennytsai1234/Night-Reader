@@ -1,0 +1,206 @@
+import 'dart:collection';
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/ai_find/ai_find_privacy.dart';
+import 'package:night_reader/core/ai_find/ai_find_progress.dart';
+import 'package:night_reader/core/ai_repair/agent_loop.dart';
+import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
+
+/// 記得被看過幾次的一份服務資料：編過的對話又被拿出來處理時會增加。
+class _Watched extends ListBase<Object?> {
+  _Watched(this._items);
+  final List<Object?> _items;
+  int reads = 0;
+
+  @override
+  int get length => _items.length;
+
+  @override
+  set length(int value) => throw UnsupportedError('只讀');
+
+  @override
+  Object? operator [](int index) {
+    reads++;
+    return _items[index];
+  }
+
+  @override
+  void operator []=(int index, Object? value) => throw UnsupportedError('只讀');
+}
+
+AgentCheckpoint _loop(List<AiMessage> messages, {String result = '沒有結果'}) =>
+    AgentCheckpoint(
+      attempt: 1,
+      round: messages.length,
+      messages: messages,
+      noCommand: 0,
+      badCommand: 1,
+      rejections: 0,
+      calls: {'search {"keyword":"金鑰-甲"}': 2},
+      lastResult: {
+        'search {"keyword":"金鑰-甲"}': result,
+        'detail {"book":"b1"}': '另一段 $result',
+      },
+      stats: {'prompt': messages.length, 'rounds': 1},
+    );
+
+Map<String, Object?> _head({int tokens = 3}) => {
+  'version': 2,
+  'description': '想看「金鑰-甲」\n的書',
+  'serviceLabel': 'ai.example · 金鑰-乙',
+  'avoid': ['女頻', '金鑰-乙'],
+  'tokens': tokens,
+  'rounds': [
+    {'title': '第 1 輪', 'detail': '搜尋「金鑰-甲」', 'state': 'done'},
+  ],
+};
+
+Map<String, Object?> _tools() => {
+  'books': [
+    {
+      'id': 'b1',
+      'book': {'bookUrl': 'https://a.test/1', 'name': '書一 金鑰-甲', 'type': 0},
+      'origins': [
+        ['https://a.test', '書站'],
+        ['https://b.test/金鑰-甲', '另一站'],
+      ],
+    },
+    {
+      'id': 'b2',
+      'book': {'bookUrl': 'https://a.test/2?t=金鑰-乙', 'name': '書二'},
+    },
+  ],
+  'exploreSources': [
+    {'url': 'https://a.test/金鑰-乙', 'name': '書站', 'kind': 'novel'},
+  ],
+  'readChars': 12,
+};
+
+/// 整份一次遮、一次編的樣子。
+String _whole(
+  Map<String, Object?> head,
+  AgentCheckpoint loop,
+  Map<String, Object?> agent,
+  Set<String> secrets,
+) {
+  final json = loop.toJson();
+  if (secrets.isNotEmpty) AgentCheckpoint.hideSecretsIn(json, secrets);
+  final privacy = AiFindPrivacy(secrets);
+  return jsonEncode({
+    ...privacy.head(head),
+    'loop': json,
+    'agent': privacy.agent(agent),
+  });
+}
+
+List<AiMessage> _talk({List<Object?>? items}) => [
+  const AiMessage.system('你幫人找書'),
+  const AiMessage.user('想看「金鑰-甲」的書 "引號" \\ 與換行\n'),
+  AiMessage(
+    'assistant',
+    '先搜尋',
+    reasoning: '想一想 金鑰-乙',
+    toolCalls: [
+      AiToolCall(
+        id: 'c1',
+        name: 'search',
+        arguments: jsonEncode({'keyword': '金鑰-乙'}),
+      ),
+    ],
+    responseItems:
+        items ??
+        [
+          {'type': 'thinking', 'thinking': '想', 'signature': '甲'},
+          {'type': 'text', 'text': '先搜尋'},
+        ],
+  ),
+  const AiMessage.tool('c1', '找到 金鑰-乙 與 3 本'),
+];
+
+void main() {
+  test('每一輪都和整份一次遮、一次編的一字不差：對話變長、登入值途中變多也一樣', () {
+    final encoder = AiFindProgressEncoder();
+    final talk = _talk();
+    final more = [
+      ...talk,
+      const AiMessage(
+        'assistant',
+        '再看詳情',
+        responseItems: [
+          {'type': 'thinking', 'thinking': '再想', 'signature': '乙'},
+          {'type': 'text', 'text': '再看詳情'},
+        ],
+        dropsThinking: true,
+      ),
+      const AiMessage.tool('c2', '金鑰-甲 的簡介'),
+    ];
+    for (final (messages, secrets) in [
+      (talk.take(2).toList(), <String>{}),
+      (talk, <String>{}),
+      (talk, {'金鑰-乙'}),
+      (more, {'金鑰-乙'}),
+      (more, {'金鑰-乙', '金鑰-甲'}),
+      (more, {'金鑰-甲', '金鑰-乙'}),
+    ]) {
+      final loop = _loop(messages, result: '金鑰-甲 金鑰-乙 "書"');
+      final agent = _tools();
+      final progress = encoder.encode(
+        head: _head(),
+        loop: loop,
+        agent: agent,
+        secrets: secrets,
+      );
+      expect(progress.text, _whole(_head(), loop, agent, secrets));
+      for (final secret in secrets) {
+        expect(progress.text, isNot(contains(secret)));
+      }
+      // 直接接著用的和從檔案讀回的是同一份。
+      final read = AiFindProgress.parse(progress.text);
+      expect({...read.data}..remove('loop'), progress.data);
+      expect(read.loop.toJson(), progress.loop.toJson());
+    }
+  });
+
+  test('存過的舊對話不再處理：下一輪、補用量與接著做的那一次都只編新的', () {
+    final items = _Watched([
+      {'type': 'text', 'text': '先搜尋'},
+    ]);
+    final talk = _talk(items: items);
+    final encoder = AiFindProgressEncoder();
+    final agent = _tools();
+    const secrets = {'金鑰-甲', '金鑰-乙'};
+    AiFindProgress save(AiFindProgressEncoder encoder, List<AiMessage> talk) =>
+        encoder.encode(
+          head: _head(tokens: talk.length),
+          loop: _loop(talk),
+          agent: agent,
+          secrets: {...secrets},
+        );
+
+    final first = save(encoder, talk);
+    expect(items.reads, greaterThan(0));
+    items.reads = 0;
+    save(encoder, talk);
+    const extra = AiMessage.user('換一種');
+    final next = save(encoder, [...talk, extra]);
+    expect(items.reads, 0);
+    expect(
+      next.text,
+      _whole(_head(tokens: 5), _loop([...talk, extra]), agent, secrets),
+    );
+
+    // 接著做時拿到的是遮過的那幾句。
+    items.reads = 0;
+    final masked = first.loop.messages;
+    final resumed = save(first.encoder!, [...masked, extra]);
+    expect(items.reads, 0);
+    expect(resumed.text, next.text);
+  });
+
+  test('讀不出來的進度丟格式錯誤', () {
+    for (final text in ['不是 JSON', '[]', '{}', '{"loop":{}}']) {
+      expect(() => AiFindProgress.parse(text), throwsFormatException);
+    }
+  });
+}
