@@ -32,9 +32,9 @@ void main() {
     await GetIt.instance.reset();
   });
 
-  Future<void> openPage(WidgetTester tester) async {
+  Future<void> openPage(WidgetTester tester, {int count = 40}) async {
     await tester.runAsync(() async {
-      for (var i = 0; i < 40; i++) {
+      for (var i = 0; i < count; i++) {
         await dao.upsert(
           ReplaceRule(id: i + 1, name: '規則$i號', pattern: 'p$i', order: i),
         );
@@ -168,5 +168,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(rule(0), findsOneWidget);
     expect(find.text('找不到符合條件的規則'), findsNothing);
+  });
+
+  ScrollPosition position(WidgetTester tester) =>
+      PrimaryScrollController.of(tester.element(find.byType(Scrollable).first))
+          .position;
+
+  testWidgets('捲到深處換搜尋字：下一幀就是新的，停在新的底', (tester) async {
+    await openPage(tester, count: 300);
+    position(tester).jumpTo(12000);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '規則1');
+    await tester.pump();
+    // 符合的有 111 條，比捲到的位置短。
+    final offsets = <double>{};
+    for (var i = 0; i < 30; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      offsets.add(position(tester).pixels);
+    }
+    expect(rule(199), findsOneWidget);
+    expect(rule(299), findsNothing);
+    expect(offsets, {position(tester).maxScrollExtent});
   });
 }
