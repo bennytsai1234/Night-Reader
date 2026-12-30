@@ -465,6 +465,13 @@ class AppMotion {
   static const Duration themeReveal = Duration(milliseconds: 450);
   static const Curve themeRevealCurve = AppCurves.easeInOutCubic;
 
+  /// 點下去之後，蓋圖最多整張蓋多久圓就要開始暈開。再久看起來像沒點到。從
+  /// 換色的第一格算起，點下去到那一格還有不到一格，加起來約 100ms。
+  static const Duration themeCoverAtMost = Duration(milliseconds: 90);
+
+  /// 都換完色後，蓋圖最多再為看得到的重工作（`RecolorWork`）留幾格。
+  static const int themeCoverLinger = 4;
+
   /// 讀過的地圖從正文縮到整本書：倍率差幾十倍，每一步縮放同樣多，比
   /// [themeReveal] 再長一點才看得出落在哪裡。
   static const Duration bookMapOpen = Duration(milliseconds: 480);

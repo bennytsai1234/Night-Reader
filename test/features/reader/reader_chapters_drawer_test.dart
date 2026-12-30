@@ -449,9 +449,11 @@ void main() {
     expect(titleCalls, 0);
 
     // 再打開：分段的選取塊直接停在目錄，不從書籤滑回來（和面板滑出疊在
-    // 一起）。
+    // 一起）。頁首比面板的外框晚一格建，那時面板還在畫面外。
     shown.value = true;
     await tester.pump();
+    expect(find.byIcon(Icons.search_rounded), findsNothing);
+    await tester.pump(const Duration(milliseconds: 16));
     expect(tabIndicator(tester), onChapters);
     await tester.pump(const Duration(milliseconds: 16));
     expect(tabIndicator(tester), onChapters);

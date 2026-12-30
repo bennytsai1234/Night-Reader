@@ -153,6 +153,9 @@ void main() {
     ];
   }
 
+  /// 目錄頂端那一列（右上的搜尋鈕）。
+  final header = find.byIcon(Icons.search_rounded, skipOffstage: false);
+
   /// 手指從左緣把面板拖出來，逐格看：露出來的每一格目錄都是滿的、停在第
   /// [at] 章，書籤與標註等面板停穩才掛上。
   Future<void> dragOut(WidgetTester tester, {required int at}) async {
@@ -160,9 +163,14 @@ void main() {
     // 按著還沒拖的這幾格，面板整個在左邊外面：列一格最多建兩列，一開始就是目前
     // 這章附近的，不先建別處的又捲走。
     var before = 0;
+    Rect? list;
     for (var i = 0; i < 3; i++) {
       await tester.pump(const Duration(milliseconds: 8));
       expect(left(tester), -tester.getSize(find.byType(Drawer)).width);
+      // 頁首不和面板的外框擠在按下的那一格，先留一樣高的位置。
+      expect(header, i == 0 ? findsNothing : findsOneWidget, reason: '第 $i 格');
+      final area = tester.getRect(find.byType(ChapterScrollbar));
+      expect(area, list ??= area, reason: '頁首建好時清單不動');
       final built = [
         for (final row in rows.evaluate())
           int.parse((row.widget as GroupedRow).title.substring(1)),
@@ -204,28 +212,95 @@ void main() {
     await dragOut(tester, at: 200);
   });
 
-  testWidgets('按下後馬上拖：露出來的第一格，看得到的列就都在', (tester) async {
-    await pump(tester);
-    for (final at in [100, 200]) {
-      current.value = at;
-      final finger = await tester.startGesture(const Offset(5, 400));
-      await tester.pump(const Duration(milliseconds: 8));
-      await finger.moveBy(const Offset(30, 0));
-      await finger.moveBy(const Offset(30, 0));
-      await tester.pump(const Duration(milliseconds: 8));
-      expect(
-        left(tester),
-        greaterThan(-tester.getSize(find.byType(Drawer)).width),
-      );
-      expect(blanks(tester), isEmpty);
-      expect(shown('章$at'), findsOneWidget);
-      await finger.moveBy(const Offset(250, 0));
-      await finger.up();
-      await tester.pumpAndSettle();
-      panel.close();
-      await tester.pumpAndSettle();
-    }
-  });
+  for (final together in [false, true]) {
+    testWidgets('按下後馬上拖${together ? '（同一格）' : ''}：露出來的第一格，看得到的列就都在', (
+      tester,
+    ) async {
+      await pump(tester);
+      for (final at in [100, 200]) {
+        current.value = at;
+        final finger = await tester.startGesture(const Offset(5, 400));
+        // 手機忙時，按下和拖會落在同一格。
+        if (!together) await tester.pump(const Duration(milliseconds: 8));
+        await finger.moveBy(const Offset(30, 0));
+        await finger.moveBy(const Offset(30, 0));
+        await tester.pump(const Duration(milliseconds: 8));
+        expect(
+          left(tester),
+          greaterThan(-tester.getSize(find.byType(Drawer)).width),
+        );
+        expect(blanks(tester), isEmpty);
+        expect(header, findsOneWidget);
+        expect(shown('章$at'), findsOneWidget);
+        await finger.moveBy(const Offset(250, 0));
+        await finger.up();
+        await tester.pumpAndSettle();
+        panel.close();
+        await tester.pumpAndSettle();
+      }
+    });
+  }
+
+  // 手機忙時一甩，按下和拖落在同一格，中間沒有別的一格讓清單先回到定位。
+  for (final (name, chapter, colour) in [
+    ('什麼都沒變', false, false),
+    ('換了章', true, false),
+    ('換了配色', false, true),
+    ('換了章與配色', true, true),
+  ]) {
+    testWidgets('捲過目錄收起、$name後從左緣一甩：第一格就在目前這章，下一格不動', (tester) async {
+      await pump(tester);
+      final list = find
+          .descendant(
+            of: find.byType(ChapterScrollbar),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      var at = 100;
+      // 換了之後隔多久才甩，毫秒；null 是同一格。
+      for (final wait in [null, 0, 8, 56, 250, 1000]) {
+        panel.open();
+        await tester.pumpAndSettle();
+        while (!panel.settled.value) {
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        await tester.drag(find.text('章$at'), const Offset(0, -900));
+        await tester.pumpAndSettle();
+        expect(shown('章$at'), findsNothing, reason: '捲走了');
+        panel.close();
+        await tester.pumpAndSettle();
+
+        if (chapter) current.value = at = at == 100 ? 200 : 100;
+        if (colour) {
+          theme.value = theme.value.brightness == Brightness.light
+              ? ThemeData.dark()
+              : ThemeData.light();
+        }
+        if (wait != null) {
+          await tester.pump();
+          await tester.pump(Duration(milliseconds: wait));
+        }
+        final finger = await tester.startGesture(const Offset(5, 400));
+        await finger.moveBy(const Offset(60, 0));
+        await finger.moveBy(const Offset(60, 0));
+        await tester.pump(const Duration(milliseconds: 8));
+        expect(
+          left(tester),
+          greaterThan(-tester.getSize(find.byType(Drawer)).width),
+        );
+        expect(shown('章$at'), findsOneWidget, reason: '隔 $wait 毫秒');
+        expect(blanks(tester), isEmpty, reason: '隔 $wait 毫秒');
+        final first = tester.state<ScrollableState>(list).position.pixels;
+        await finger.moveBy(const Offset(60, 0));
+        await tester.pump(const Duration(milliseconds: 8));
+        expect(tester.state<ScrollableState>(list).position.pixels, first);
+        await finger.up();
+        await tester.pumpAndSettle();
+        panel.close();
+        await tester.pumpAndSettle();
+      }
+    });
+  }
 
   testWidgets('只點一下左緣沒有拖：放開後不再建列', (tester) async {
     await pump(tester);
@@ -549,9 +624,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(rows.evaluate(), isNotEmpty);
 
-    Brightness seen() => Theme.of(
-      tester.element(find.byType(ReaderChaptersDrawer, skipOffstage: false)),
-    ).brightness;
+    // 配色和選字、游標的顏色一起換，不會一新一舊。
+    Brightness seen() {
+      final drawer = tester.element(
+        find.byType(ReaderChaptersDrawer, skipOffstage: false),
+      );
+      final theme = Theme.of(drawer);
+      final selection = DefaultSelectionStyle.of(drawer);
+      final primary = theme.colorScheme.primary;
+      expect(selection.cursorColor, primary);
+      expect(selection.selectionColor, primary.withValues(alpha: 0.4));
+      return theme.brightness;
+    }
+
     var rebuilt = 0;
     debugOnRebuildDirtyWidget = (element, _) {
       if (element.widget is ReaderChaptersDrawer ||
@@ -577,15 +662,24 @@ void main() {
     panel.close();
     await tester.pumpAndSettle();
 
-    // 畫面靜止之後自己補換。
+    // 還沒打開、畫面靜止了：不把整份重換一次顏色，拆掉，下次照第一次那樣
+    // 一格建一兩列。
+    rebuilt = 0;
     theme.value = ThemeData.light();
     await tester.pump();
     expect(seen(), Brightness.dark);
     await tester.pumpAndSettle(AppMotion.stillGap);
     await tester.pump(AppMotion.stillGap);
     await tester.pump();
-    expect(seen(), Brightness.light);
+    expect(rebuilt, 0);
+    expect(
+      find.byType(ReaderChaptersDrawer, skipOffstage: false),
+      findsNothing,
+    );
     debugOnRebuildDirtyWidget = null;
+    current.value = 200;
+    await dragOut(tester, at: 200);
+    expect(seen(), Brightness.light);
   });
 
   /// 兩張 393 寬的畫面哪一塊不一樣；都一樣是 null。
@@ -696,6 +790,85 @@ void main() {
       });
     }
   }
+
+  testWidgets('收著時換配色、目錄拆掉後再打開：和沒換過的一模一樣，建的格數和第一次打開一樣', (tester) async {
+    final screen = GlobalKey();
+    Future<Uint8List> shot() async {
+      final boundary =
+          screen.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+      return (await tester.runAsync(() async {
+        final image = await boundary.toImage();
+        final bytes = await image.toByteData();
+        image.dispose();
+        return bytes!.buffer.asUint8List();
+      }))!;
+    }
+
+    /// 打開，數看得到的列幾格建完；滑出多快還看電腦當下忙不忙，不能數。
+    Future<int> framesToBuild() async {
+      panel.open();
+      var count = 0;
+      do {
+        await tester.pump(const Duration(milliseconds: 8));
+        expect(++count, lessThan(100), reason: '一直沒建完');
+        if (blanks(tester).isNotEmpty) {
+          expect(
+            left(tester),
+            -tester.getSize(find.byType(Drawer)).width,
+            reason: '還沒建完就露出來',
+          );
+        }
+      } while (blanks(tester).isNotEmpty);
+      return count;
+    }
+
+    /// 搜尋過、切到書籤捲走後收起，[recolour] 時換成淺色；再打開，交回目錄與
+    /// 書籤兩頁的畫面。
+    Future<List<Uint8List>> reopened({required bool recolour}) async {
+      await tester.pumpWidget(const SizedBox());
+      await pump(tester, screen: screen);
+      if (recolour) theme.value = ThemeData.dark();
+      final first = await framesToBuild();
+      await openFully(tester);
+      await tester.tap(find.byIcon(Icons.search_rounded));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(EditableText), '章29');
+      await tester.pumpAndSettle();
+      Navigator.of(tester.element(find.byType(EditableText))).pop();
+      await tester.pumpAndSettle();
+      expect(shown('章100'), findsNothing, reason: '正在搜尋');
+      await tester.tap(find.text('書籤'));
+      await tester.pumpAndSettle();
+      await tester.drag(find.text('書籤2'), const Offset(0, -500));
+      await tester.pumpAndSettle();
+      panel.close();
+      await tester.pumpAndSettle();
+      current.value = 200;
+      if (recolour) theme.value = ThemeData.light();
+      await tester.pump();
+      await tester.pumpAndSettle(AppMotion.stillGap);
+      await tester.pump(AppMotion.stillGap);
+      await tester.pump();
+      expect(
+        find.byType(ReaderChaptersDrawer, skipOffstage: false),
+        recolour ? findsNothing : findsOneWidget,
+      );
+      final again = await framesToBuild();
+      if (recolour) expect(again, first);
+      await openFully(tester);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      final toc = await shot();
+      await tester.tap(find.text('書籤'));
+      await tester.pumpAndSettle();
+      return [toc, await shot()];
+    }
+
+    final actual = await reopened(recolour: true);
+    final expected = await reopened(recolour: false);
+    expect(differing(actual[0], expected[0]), isNull, reason: '目錄');
+    expect(differing(actual[1], expected[1]), isNull, reason: '書籤');
+  });
 
   testWidgets('拖曳鈕按住時重新整理目錄：顏色與拖動都不中斷', (tester) async {
     await pump(tester);
