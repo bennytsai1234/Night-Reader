@@ -1,23 +1,56 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/features/reader/features/menu/sheet_measuring.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
+
+import 'skeleton_match.dart';
 
 /// 手機順與忙的時候一格隔多久（毫秒）：120 Hz、60 Hz、掉一格、掉兩格。
 const kSheetFrameGaps = [8, 16, 33, 50];
 
+/// 面板量字用的時鐘換成測試給的：每看一次時間走 [perRow]，等於每量一列花
+/// [perRow]。結果不跟著機器快慢變；[Duration.zero] 是看不到的那一格就全部量完。
+void useSheetClock(Duration perRow) {
+  SheetMeasuring.startClock = () {
+    var elapsed = -perRow;
+    return () => elapsed += perRow;
+  };
+  addTearDown(() => SheetMeasuring.startClock = SheetMeasuring.stopwatchClock);
+}
+
 /// 剛點下去打開閱讀器面板 [label]，還沒畫下一格時呼叫：看不到的那一格只建頁首，
-/// 之後每格隔 [gap] 毫秒，露出來的每一格骨架或內容都鋪到面板底，高度不變。
-Future<void> expectCoveredEntrance(
+/// 之後每格隔 [gap] 毫秒。露出來的每一格骨架或內容都鋪到面板底、高度從頭到尾
+/// 不變；字還沒量完時，露出來的範圍裡骨架已經和量完後一塊不差，沒有空的卡片。
+/// 交回面板高度，與露出來之後量字用了幾格。
+Future<({double height, int measuring})> expectCoveredEntrance(
   WidgetTester tester,
   String label, {
   required int gap,
 }) async {
   final sheet = find.byType(BottomSheet);
+  final measuring = find.byType(SheetMeasuring);
   final body = find.descendant(
     of: sheet,
-    matching: find.byType(GroupedSheetContent),
+    matching: find.byWidgetPredicate(
+      (widget) => widget is SheetMeasuring || widget is GroupedSheetContent,
+    ),
+  );
+  final skeleton = find.descendant(
+    of: body,
+    matching: find.byType(SkeletonShapes),
   );
   final bottom = tester.view.physicalSize.height / tester.view.devicePixelRatio;
+
+  /// 骨架畫的每一塊字與圖示，位置從面板上緣算起。
+  List<Rect> marks() {
+    final top = tester.getRect(sheet).topLeft;
+    return [
+      for (final mark in skeletonLayoutOf(tester, skeleton).marks)
+        mark.shift(-top),
+    ];
+  }
+
   await tester.pump();
   expect(
     tester.getRect(sheet).top,
@@ -25,6 +58,8 @@ Future<void> expectCoveredEntrance(
     reason: '$label 點下去那一格就露出來了',
   );
   final heights = <double>{};
+  final partial = <({double shown, List<Rect> marks})>[];
+  List<Rect>? whole;
   for (var elapsed = gap; elapsed < 600 + gap; elapsed += gap) {
     await tester.pump(Duration(milliseconds: gap));
     final reason = '$label 每格 $gap 毫秒，$elapsed 毫秒時';
@@ -35,6 +70,23 @@ Future<void> expectCoveredEntrance(
       reason: '$reason面板底下空了一段',
     );
     heights.add(tester.getSize(sheet).height);
+    if (measuring.evaluate().isNotEmpty) {
+      partial.add((shown: bottom - tester.getRect(sheet).top, marks: marks()));
+    } else if (skeleton.evaluate().isNotEmpty) {
+      whole ??= marks();
+    }
   }
   expect(heights, hasLength(1), reason: '$label 每格 $gap 毫秒時高度變了');
+  for (final (i, frame) in partial.indexed) {
+    List<Rect> seen(List<Rect> marks) => [
+      for (final mark in marks)
+        if (mark.top < frame.shown) mark,
+    ];
+    expect(
+      seen(frame.marks),
+      seen(whole!),
+      reason: '$label 每格 $gap 毫秒，露出來的第 ${i + 1} 格有空的卡片',
+    );
+  }
+  return (height: heights.single, measuring: partial.length);
 }

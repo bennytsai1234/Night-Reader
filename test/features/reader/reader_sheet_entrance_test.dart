@@ -47,6 +47,8 @@ void main() {
     matching: find.byType(SkeletonShapes),
   );
 
+  setUp(() => useSheetClock(Duration.zero));
+
   /// 這本書目前讀到的第三章，第一段換成很長的一段：替換規則的即時測試框
   /// 會填進這一段，超過三行。
   final longParagraph = kParagraphs.take(5).join();
@@ -283,6 +285,48 @@ void main() {
     }
     await finish(tester);
   });
+
+  // 每量一列花多久由測試給，不跟著機器快慢變。慢手機一格量不完時，露得到的列
+  // 仍然當格量完，高度也在露出來的第一格就定下來；只有內容比面板高、還露不到
+  // 的列才留給後面幾格。
+  for (final (size, spread) in const [
+    (screen, false),
+    (Size(393, 640), true),
+  ]) {
+    testWidgets('量字再慢，露出來的每一格都沒有空卡片、面板高度不變'
+        '（畫面高 ${size.height.toInt()}）', (tester) async {
+      await openReaderOn(tester, size: size);
+      for (final label in ['排版', '朗讀', '替換規則']) {
+        final heights = <double>{};
+        for (final perRow in const [0, 1, 2]) {
+          useSheetClock(Duration(milliseconds: perRow));
+          for (final gap in kSheetFrameGaps) {
+            await tester.tap(
+              label == '替換規則' ? find.byTooltip(label) : find.text(label),
+            );
+            final entrance = await expectCoveredEntrance(
+              tester,
+              '$label 一列 $perRow 毫秒',
+              gap: gap,
+            );
+            heights.add(entrance.height);
+            final reason = '$label 一列 $perRow 毫秒、每格 $gap 毫秒';
+            if (perRow == 0) {
+              expect(entrance.measuring, 0, reason: reason);
+            } else if (!spread) {
+              expect(entrance.measuring, 1, reason: reason);
+            } else if (label == '排版' && perRow == 2 && gap == 8) {
+              expect(entrance.measuring, greaterThan(1), reason: reason);
+            }
+            await settle(tester, const Duration(milliseconds: 400));
+            await closePanel(tester);
+          }
+        }
+        expect(heights, hasLength(1), reason: '$label 的高度跟著量字快慢變');
+      }
+      await finish(tester);
+    });
+  }
 
   // 放大字級時標題會換行（2 倍時「本書套用替換規則」排成兩行），步進列與
   // 組標題也跟著變高；骨架照字與可用寬度真的排。

@@ -41,6 +41,7 @@ void main() {
 
   for (final gap in kSheetFrameGaps) {
     testWidgets('每格隔 $gap 毫秒時，標註面板露出來的每一格都有骨架或內容', (tester) async {
+      useSheetClock(Duration.zero);
       await pumpSheet(tester, gap: gap);
       expect(find.text('燈下的字句'), findsOneWidget);
     });

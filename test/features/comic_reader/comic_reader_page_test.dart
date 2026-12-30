@@ -853,6 +853,7 @@ void main() {
   });
 
   testWidgets('格距拉長時，漫畫偏好露出來的每一格都有骨架或內容', (tester) async {
+    useSheetClock(Duration.zero);
     await open(tester);
     for (final gap in kSheetFrameGaps) {
       await tester.tapAt(const Offset(200, 400));
