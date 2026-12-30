@@ -173,34 +173,32 @@ class SourceItemTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final chrome = AppChrome.of(context);
-    final editing = SourceEditingScope.of(context);
 
-    final row = Builder(
-      builder: (rowContext) {
-        return Material(
-          color: chrome.groupedSurface,
-          child: PressInk(
-            onTap: onTap,
-            onLongPress: editing
-                ? null
-                : () => onLongPress(
-                    globalRectOf(rowContext),
-                    // 底色在預覽裡取，選單開著時系統切換深淺也跟著換。
-                    Builder(
-                      builder: (context) => Material(
-                        color: AppChrome.of(context).groupedSurface,
-                        child: previewBuilder(context),
-                      ),
+    // 進出編輯模式只換長按與滑動，列本身不跟著重建。
+    final row = Material(
+      color: chrome.groupedSurface,
+      child: Builder(
+        builder: (rowContext) => PressInk(
+          onTap: onTap,
+          onLongPress: SourceEditingScope.of(rowContext)
+              ? null
+              : () => onLongPress(
+                  globalRectOf(rowContext),
+                  // 底色在預覽裡取，選單開著時系統切換深淺也跟著換。
+                  Builder(
+                    builder: (context) => Material(
+                      color: AppChrome.of(context).groupedSurface,
+                      child: previewBuilder(context),
                     ),
                   ),
-            child: content,
-          ),
-        );
-      },
+                ),
+          child: content,
+        ),
+      ),
     );
 
-    final swipe = SwipeActions(
-      enabled: !editing,
+    Widget swipeIn(BuildContext context) => SwipeActions(
+      enabled: !SourceEditingScope.of(context),
       leading: [
         SwipeAction(
           label: '編輯',
@@ -236,7 +234,7 @@ class SourceItemTile extends StatelessWidget {
           top: firstInGroup && !showHostHeader ? corner : Radius.zero,
           bottom: showSeparator ? Radius.zero : corner,
         ),
-        child: swipe,
+        child: Builder(builder: swipeIn),
       ),
     );
 

@@ -321,52 +321,68 @@ class _SwipeActionsState extends State<SwipeActions>
     if (mounted) _close();
   }
 
+  /// 上次建好的「列＋底下的動作」。收合著、列也沒變時（進出多選只換
+  /// [SwipeActions.enabled]）沿用同一個，整列不跟著重建。
+  Widget? _moving;
+  Widget? _movingChild;
+
+  Widget _buildMoving() {
+    final last = _moving;
+    if (last != null &&
+        _offset.value == 0 &&
+        identical(_movingChild, widget.child)) {
+      return last;
+    }
+    _movingChild = widget.child;
+    return _moving = AnimatedBuilder(
+      animation: Listenable.merge([_offset, _expand]),
+      child: widget.child,
+      builder: (context, child) {
+        final offset = _offset.value;
+        final actions = _actionsFor(offset);
+        return Stack(
+          clipBehavior: Clip.hardEdge,
+          children: [
+            if (offset != 0 && actions.isNotEmpty)
+              Positioned.fill(
+                child: _ActionStrip(
+                  actions: actions,
+                  trailing: offset < 0,
+                  extent: offset.abs(),
+                  expand: _expand.value,
+                  onTap: _onActionTap,
+                ),
+              ),
+            Transform.translate(
+              offset: Offset(offset, 0),
+              child: Stack(
+                children: [
+                  child!,
+                  // 展開時點列本身只收合，不觸發列的點擊。
+                  if (offset != 0)
+                    Positioned.fill(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        excludeFromSemantics: true,
+                        onTap: _close,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final active = _active;
     return LayoutBuilder(
       builder: (context, constraints) {
         _width = constraints.maxWidth;
-        Widget row = AnimatedBuilder(
-          animation: Listenable.merge([_offset, _expand]),
-          child: widget.child,
-          builder: (context, child) {
-            final offset = _offset.value;
-            final actions = _actionsFor(offset);
-            return Stack(
-              clipBehavior: Clip.hardEdge,
-              children: [
-                if (offset != 0 && actions.isNotEmpty)
-                  Positioned.fill(
-                    child: _ActionStrip(
-                      actions: actions,
-                      trailing: offset < 0,
-                      extent: offset.abs(),
-                      expand: _expand.value,
-                      onTap: _onActionTap,
-                    ),
-                  ),
-                Transform.translate(
-                  offset: Offset(offset, 0),
-                  child: Stack(
-                    children: [
-                      child!,
-                      // 展開時點列本身只收合，不觸發列的點擊。
-                      if (offset != 0)
-                        Positioned.fill(
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            excludeFromSemantics: true,
-                            onTap: _close,
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
-            );
-          },
-        );
+        var row = _buildMoving();
         // 辨識器的設定照 GestureDetector 對水平拖動的做法（裝置觸控門檻、
         // 多指策略），和外層清單的垂直捲動、PageView 用同一個門檻判斷這一下
         // 歸誰；只是換成 [_RowSwipeRecognizer]，偏直向的拖動不接。

@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/app_database.dart';
@@ -12,6 +15,7 @@ import 'package:night_reader/features/source_manager/source_manager_provider.dar
 import 'package:night_reader/features/source_manager/widgets/source_item_tile.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_row.dart';
 import 'package:night_reader/shared/widgets/lists/selection_circle.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -274,5 +278,78 @@ void main() {
     expect(offsets, {position().maxScrollExtent});
     expect(shown(), isNotEmpty);
     expect(shown(), everyElement(startsWith('書源29')));
+  });
+
+  testWidgets('重讀清單時只重建真的變了的那一列，之後按下去改的是新讀到的', (tester) async {
+    final provider = await pumpPage(tester);
+    final dao = GetIt.instance<BookSourceDao>();
+    var tiles = 0;
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget is SourceItemTile) tiles++;
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = null);
+    await tester.runAsync(() async {
+      final changed = (await dao.getAllPart())[2]..bookSourceName = '改過名字';
+      await dao.upsert(changed);
+      // 接在最後面的新書源不影響畫面上的列。
+      await dao.upsert(
+        BookSource(
+          bookSourceUrl: 'https://new.example',
+          bookSourceName: '新的',
+          customOrder: 99,
+        ),
+      );
+      await provider.loadSources();
+    });
+    await tester.pumpAndSettle();
+    expect(tiles, 1);
+    expect(onScreen('改過名字'), findsOneWidget);
+    debugOnRebuildDirtyWidget = null;
+
+    await tester.tap(find.byType(GroupedSwitch).first);
+    await settleIo(tester);
+    await tester.pumpAndSettle();
+    expect(provider.allSources.first.enabled, isFalse);
+    expect(
+      tester.widget<GroupedSwitch>(find.byType(GroupedSwitch).first).value,
+      isFalse,
+    );
+  });
+
+  testWidgets('匯入途中列不能按，匯入結束就按得到', (tester) async {
+    final provider = await pumpPage(tester);
+    final clipboard = Completer<Map<String, Object?>?>();
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async =>
+          call.method == 'Clipboard.getData' ? await clipboard.future : null,
+    );
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    await tester.tap(find.bySemanticsLabel('更多操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('加入書源'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('剪貼簿匯入'));
+    await tester.pump(const Duration(milliseconds: 600));
+    // 途中清單重讀，每一列都重新看過能不能按。
+    await tester.runAsync(() => provider.loadSources(showLoading: false));
+    await tester.pump(const Duration(milliseconds: 100));
+    Future<void> tapFirst() async {
+      await tester.tap(find.byType(GroupedSwitch).first, warnIfMissed: false);
+      await settleIo(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    await tapFirst();
+    expect(provider.allSources.first.enabled, isTrue);
+    clipboard.complete(null);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    await tapFirst();
+    expect(provider.allSources.first.enabled, isFalse);
+    await tester.pumpAndSettle();
   });
 }
