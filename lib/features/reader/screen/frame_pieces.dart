@@ -25,10 +25,9 @@ class FramePieces extends ValueNotifier<int> {
   /// 一起建。在頁面的 `didChangeDependencies` 呼叫，只有第一次有用。
   void enter(BuildContext context) {
     if (_running || done) return;
-    final route = pageRouteOf(context);
     final entering =
-        route != null &&
-        (route.offstage || (route.animation?.isAnimating ?? false));
+        isBeforeFirstShown(context) ||
+        (pageRouteOf(context)?.animation?.isAnimating ?? false);
     if (entering && !MediaQuery.disableAnimationsOf(context)) {
       start();
     } else {

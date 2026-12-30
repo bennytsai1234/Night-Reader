@@ -114,7 +114,6 @@ class AppBottomSheet extends StatelessWidget {
                               children: children,
                             )
                           : PacedRows(
-                              unseen: isOpening,
                               builder: (context, pace) => SingleChildScrollView(
                                 padding: _contentPadding,
                                 child: LayoutBuilder(
@@ -140,14 +139,6 @@ class AppBottomSheet extends StatelessWidget {
       ),
     );
   }
-
-  /// 面板正要滑入的第一格：整個還在畫面下緣之外。
-  static bool isOpening(BuildContext context) =>
-      context
-          .findAncestorWidgetOfExactType<BottomSheet>()
-          ?.animationController
-          ?.value ==
-      0;
 
   /// 靜態便捷方法：顯示標準底欄
   static Future<T?> show<T>({

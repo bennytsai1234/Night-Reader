@@ -61,7 +61,6 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet> {
     trailing: GlassTextButton(label: '清除', onPressed: _clear),
     // 面板在另一條路由上，拿不到頁面的 provider，自己聽它的通知。
     scrollableContent: PacedRows(
-      unseen: AppBottomSheet.isOpening,
       builder: (context, pace) => LayoutBuilder(
         builder: (context, constraints) => ListenableBuilder(
           listenable: _provider,

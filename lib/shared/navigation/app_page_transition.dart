@@ -108,6 +108,15 @@ ModalRoute<Object?>? pageRouteOf(BuildContext context) =>
     context.findAncestorWidgetOfExactType<_AppTransition>()?.route ??
     ModalRoute.of(context);
 
+/// 正要打開的頁面或底部面板，讀者這一格還看不到：頁面在 offstage 給 Hero 量
+/// 位置，面板整個在畫面下緣之外。全 App 要不要把內容分幾格建都問這裡。
+bool isBeforeFirstShown(BuildContext context) {
+  final sheet = context.findAncestorWidgetOfExactType<BottomSheet>();
+  return sheet == null
+      ? pageRouteOf(context)?.offstage ?? false
+      : sheet.animationController?.value == 0;
+}
+
 class _AppTransition extends StatefulWidget {
   const _AppTransition({
     required this.transition,

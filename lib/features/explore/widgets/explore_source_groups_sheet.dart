@@ -73,7 +73,6 @@ class _ExploreSourceGroupsSheetState extends State<_ExploreSourceGroupsSheet> {
             onReorder: (move) =>
                 provider.reorderUserGroups(move.applyTo(userGroups, _groupId)),
             child: PacedRows(
-              unseen: AppBottomSheet.isOpening,
               builder: (context, pace) => LayoutBuilder(
                 builder: (context, constraints) => ListView.builder(
                   shrinkWrap: true,
