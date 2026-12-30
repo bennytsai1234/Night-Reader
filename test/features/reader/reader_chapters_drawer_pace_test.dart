@@ -448,6 +448,46 @@ void main() {
     }
   });
 
+  // 滑出照時間走、分格照格數走：格距拉長（手機忙）時也不能追不上。
+  for (final gap in [8, 16, 33, 50]) {
+    testWidgets('每格隔 $gap 毫秒：點開、收起再點開、從左緣拖出，露出來的目錄都沒有空列', (tester) async {
+      await pump(tester);
+      final step = Duration(milliseconds: gap);
+      bool out() =>
+          left(tester) > -tester.getSize(find.byType(Drawer)).width &&
+          panel.isOnScreen;
+
+      for (final at in [100, 200]) {
+        current.value = at;
+        panel.open();
+        var seen = 0;
+        for (var i = 0; !panel.settled.value; i++) {
+          expect(i, lessThan(200));
+          await tester.pump(step);
+          if (!out()) continue;
+          seen++;
+          expect(blanks(tester), isEmpty, reason: '點開後露出來的第 $seen 格');
+        }
+        expect(seen, greaterThan(0));
+        panel.close();
+        await tester.pumpAndSettle();
+      }
+
+      current.value = 50;
+      final finger = await tester.startGesture(const Offset(5, 400));
+      await tester.pump(step);
+      for (var i = 0; i < 12; i++) {
+        await finger.moveBy(const Offset(25, 0));
+        await tester.pump(step);
+        if (out()) expect(blanks(tester), isEmpty, reason: '拖的第 $i 格');
+      }
+      expect(out(), isTrue);
+      await finger.up();
+      await tester.pumpAndSettle();
+      expect(blanks(tester), isEmpty);
+    });
+  }
+
   testWidgets('打開時第一格就排在目前這章：頭、中間、最後一章都對，捲動條照樣出現', (tester) async {
     await pump(tester);
     for (final at in [100, 299, 0, 200]) {
