@@ -96,8 +96,10 @@ class _ThemeWhenShownState extends State<ThemeWhenShown> {
   ValueListenable<TickerModeData>? _tickers;
   bool get _covered => !_tickers!.value.enabled;
 
-  /// 裡層（書卡、清單的一列）自己的圖層；最外層，和別塊共用圖層的是 null：先畫
-  /// 它等於每換一塊就把整張重畫一次。
+  /// 裡層（書卡、清單的一列）所在的圖層：往外找到的第一個，書架上是整份清單的
+  /// 視窗，不是書卡自己的。先畫它時，剛換好的那張跟著畫到；沒變的書卡各有自己
+  /// 的圖層，不會重畫。再往外就是整頁的（或自己就是最外層）是 null：先畫它等於
+  /// 每換一塊就把整頁重畫一次。
   RenderObject? get _ownLayer {
     final page = context
         .findAncestorStateOfType<_ThemeWhenShownState>()
