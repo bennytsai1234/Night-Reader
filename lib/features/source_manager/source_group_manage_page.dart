@@ -63,6 +63,7 @@ class SourceGroupManagePage extends StatelessWidget {
             child: GroupedListView(
               children: [
                 GroupedSection(
+                  sliced: true,
                   children: [
                     for (final group in groups)
                       SwipeActions(

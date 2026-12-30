@@ -9,6 +9,7 @@ import 'package:night_reader/core/playback/tts_service.dart';
 import 'package:night_reader/features/settings/tts_settings_page.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// 「朗讀與語音」在朗讀引擎開好之前就打開時，引擎開好後選單跟著更新，
@@ -40,7 +41,9 @@ void main() {
             {'name': 'com.google.android.tts', 'label': 'Google 語音'},
           ];
         case 'getVoices':
-          return <Object>[];
+          return <Map<String, String>>[
+            for (var i = 0; i < 200; i++) {'name': '音色$i', 'locale': 'zh-TW'},
+          ];
       }
       return 1;
     });
@@ -64,5 +67,23 @@ void main() {
     await tester.runAsync(() => starting);
     await tester.pumpAndSettle();
     expect(find.text('Google 語音'), findsOneWidget);
+
+    // 幾百個音色：進場換上內容的每一幀只建幾列，不整組擠在一起。
+    var rows = 0;
+    final previous = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget is GroupedCheckRow) rows++;
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = previous);
+    await tester.tap(find.text('音色'));
+    final perFrame = <int>[];
+    for (var i = 0; i < 120; i++) {
+      rows = 0;
+      await tester.pump(const Duration(milliseconds: 16));
+      perFrame.add(rows);
+    }
+    debugOnRebuildDirtyWidget = previous;
+    expect(find.byType(GroupedCheckRow), findsWidgets);
+    expect(perFrame, everyElement(lessThanOrEqualTo(3)), reason: '$perFrame');
   });
 }
