@@ -17,9 +17,11 @@ import '../source_manager_provider.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:night_reader/shared/widgets/loading_spinner.dart';
 
-/// 「已暫停，校驗了 37／199 個」：校驗膠囊與校驗詳情用同一句。
+/// 「已暫停，校驗了 37／199 個」：校驗膠囊與校驗詳情用同一句。有結果沒存成功
+/// 才停在這裡的，改說幾個沒存成功。
 String sourceCheckPausedText(SourceCheckPlan plan) =>
-    '已暫停，校驗了 ${plan.finished.length}／${plan.urls.length} 個';
+    '${plan.unsaved > 0 ? '${plan.unsaved} 個沒存成功' : '已暫停'}，'
+    '校驗了 ${plan.finished.length}／${plan.urls.length} 個';
 
 /// 按了暫停或結束、還沒停好時寫的字；其他時候是 null。校驗膠囊與校驗詳情
 /// 用同一句。

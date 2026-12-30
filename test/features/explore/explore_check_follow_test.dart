@@ -142,7 +142,7 @@ void main() {
             BEGIN SELECT RAISE(ABORT, 'full'); END
           ''');
           finishSite();
-          await expectLater(run, throwsA(anything));
+          expect((await run).unsaved, {'https://s1.example'});
           await db.customStatement('DROP TRIGGER disk_full');
       }
       await expectShown(['新名']);

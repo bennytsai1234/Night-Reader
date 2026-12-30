@@ -39,6 +39,9 @@ class SourceCheckPlan {
   /// 第二次開始，不會校驗到第三次。
   final Set<String> awaitingRecheck;
 
+  /// 上次跑完有幾個結果沒存成功；暫停中的字照它寫，不進存檔。
+  int unsaved = 0;
+
   List<String> get remaining => [
     for (final url in urls)
       if (!finished.contains(url)) url,
@@ -129,7 +132,11 @@ class PausedSourceCheck extends ChangeNotifier {
     final taken = take();
     if (taken == null) return;
     final (plan, file) = taken;
-    service?.showStoppedReport(plan.entries, plan.urls.length);
+    service?.showStoppedReport(
+      plan.entries,
+      plan.urls.length,
+      skipped: plan.finished.length - plan.entries.length,
+    );
     await file.close();
   }
 
@@ -273,6 +280,7 @@ class SourceCheckJob implements BackgroundJob {
     if (!_work.begin(this, status)) return;
     current = this;
     _phase = WorkPhase.running;
+    plan.unsaved = 0;
     void update() => _work.update(this, status);
     _changes.addListener(update);
     _file.saveLater(plan.encode);
@@ -293,11 +301,14 @@ class SourceCheckJob implements BackgroundJob {
           if (_phase != WorkPhase.ending) _file.saveLater(plan.encode);
         },
       );
+      if (_phase == WorkPhase.running) plan.unsaved = plan.remaining.length;
     } finally {
       _changes.removeListener(update);
       if (identical(current, this)) current = null;
       _work.end(this);
-      if (_phase == WorkPhase.pausing && plan.remaining.isNotEmpty) {
+      // 有結果沒存成功、或途中出錯的，和按了暫停一樣留著進度，按繼續只校驗
+      // 剩下的。
+      if (_phase != WorkPhase.ending && plan.remaining.isNotEmpty) {
         _phase = WorkPhase.paused;
         _paused.hold(plan, _file);
       } else {

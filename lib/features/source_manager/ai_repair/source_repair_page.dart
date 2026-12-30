@@ -347,6 +347,7 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
     final notFixed = of(const {RepairOutcome.notFixed})
         .where((item) => !unstable.contains(item))
         .toList();
+    final notSaved = of(const {RepairOutcome.notSaved});
     final skipped = of(const {RepairOutcome.skipped});
     final unfixable = of(const {RepairOutcome.aiUnfixable})
         .where((item) => !unstable.contains(item))
@@ -492,6 +493,19 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
               heading: true,
             ),
             for (final item in notFixed) _itemRow(item),
+          ],
+        ),
+      if (notSaved.isNotEmpty)
+        GroupedSection(
+          key: const ValueKey('notSaved'),
+          sliced: true,
+          children: [
+            GroupedRow(
+              key: _headingKey,
+              title: '沒存成功 · ${notSaved.length}',
+              heading: true,
+            ),
+            for (final item in notSaved) _itemRow(item),
           ],
         ),
       if (skipped.isNotEmpty)

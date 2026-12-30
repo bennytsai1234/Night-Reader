@@ -386,6 +386,44 @@ void main() {
     run.dispose();
   });
 
+  test('a single repair whose mark could not be saved says so and still '
+      'finishes', () async {
+    final session = AiRepairSession(
+      source: _s('unstable'),
+      service: testAiService,
+      check: (source, _) async => SourceCheckIsolateResult(
+        stage: 'done',
+        message: '校驗成功',
+        isHealthy: true,
+        updatedSourceJson: source.toJson(),
+        logs: const [],
+      ),
+      probe: (_, _, {start}) async =>
+          const SourceProbeReport(logs: [], requests: []),
+      ask: (_, _) async => fakeAiReply(
+        jsonEncode({
+          'action': 'give_up',
+          'why': 'site_unstable',
+          'reason': '同一請求時好時壞',
+        }),
+      ),
+      secrets: (_) async => <String>{},
+    );
+    final run = SingleRepairRun(
+      session,
+      progress: _MemoryFile(),
+      work: work,
+      navigator: () => null,
+      markUnfixable: (_, _) async => throw StateError('資料庫寫不進去'),
+    );
+
+    expect(await run.run(), WorkPhase.finished);
+    expect(session.job.explanation, contains('儲存標記失敗：資料庫寫不進去'));
+    expect(run.sourceEdits, 0);
+    run.disposeWork();
+    run.dispose();
+  });
+
   test('a batch that finishes with no page open stays until its results '
       'are seen, then is let go', () async {
     final batch = _batch();

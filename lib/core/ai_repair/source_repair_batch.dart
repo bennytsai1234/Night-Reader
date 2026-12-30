@@ -8,6 +8,7 @@ import 'package:night_reader/core/models/source/source_site.dart';
 import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/source/base_source.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
@@ -79,6 +80,9 @@ enum RepairOutcome {
 
   /// 未處理：校驗沒有結果、花費到了上限，或按了結束。
   notTried,
+
+  /// 有結論，但校驗結果或標記沒存成功：不算做完，接著做時重做。
+  notSaved,
 }
 
 /// 暫停前已經有結果的一個書源（背景工作接著做，ADR 0058）：接著做時直接
@@ -240,6 +244,9 @@ class SourceRepairBatch extends ChangeNotifier {
   /// 同一批問的是同一個 AI 服務：它要求等時，每個書源都等。
   final AiSendGate gate = AiSendGate();
   CheckSourceService? _activeRecheckService;
+
+  /// 重新校驗了、結果卻沒存成功的書源。
+  Set<String> _recheckUnsaved = const {};
   Future<void>? _startTask;
   WorkPhase _phase = WorkPhase.ready;
   bool _disposed = false;
@@ -305,10 +312,12 @@ class SourceRepairBatch extends ChangeNotifier {
     }
   }
 
-  /// 已經有結果的書源（照現在的網址）：暫停的存檔存它。
+  /// 已經有結果的書源（照現在的網址）：暫停的存檔存它。沒存成功的不列，接著做
+  /// 時重做。
   Map<String, RepairDone> get done => {
     for (final item in items)
-      if (item.outcome case final outcome?)
+      if (item.outcome case final outcome?
+          when outcome != RepairOutcome.notSaved)
         item.source.bookSourceUrl: (
           outcome: outcome,
           detail: item.detail ?? '',
@@ -514,7 +523,9 @@ class SourceRepairBatch extends ChangeNotifier {
     final entries = {for (final entry in checked) entry.sourceUrl: entry};
     for (final item in toCheck) {
       final entry = entries[item.source.bookSourceUrl];
-      if (entry == null) {
+      if (_recheckUnsaved.contains(item.source.bookSourceUrl)) {
+        _finish(item, RepairOutcome.notSaved, '校驗結果沒存成功。$_repairAgain');
+      } else if (entry == null) {
         _finish(item, RepairOutcome.notTried, '校驗沒有取得結果，這次不修');
       } else if (entry.isHealthy) {
         item.before = entry.health.category;
@@ -869,7 +880,7 @@ class SourceRepairBatch extends ChangeNotifier {
   }
 
   /// 寫好標記才定案；這段時間書源換過規則，標記沒寫，這個結論也不算。
-  /// 寫入出錯時不定案，由 [_pool] 記下錯誤。
+  /// 寫入出錯時說沒存成功，接著做時重做。
   Future<void> _finishMarked(
     RepairItem item,
     RepairOutcome outcome,
@@ -880,6 +891,9 @@ class SourceRepairBatch extends ChangeNotifier {
       await mark();
     } on AiRepairConflict catch (conflict) {
       _finish(item, RepairOutcome.notTried, conflict.message);
+      return;
+    } catch (error, stack) {
+      _finish(item, RepairOutcome.notSaved, markNotSaved(error, stack));
       return;
     }
     _finish(item, outcome, detail);
@@ -977,6 +991,7 @@ class SourceRepairBatch extends ChangeNotifier {
           return spawnSourceCheck(source, config, timeout, secrets: secrets);
         },
       );
+      _recheckUnsaved = report.unsaved;
       return report.entries;
     } finally {
       checking.removeListener(update);
@@ -1012,6 +1027,12 @@ class SourceRepairBatch extends ChangeNotifier {
         },
       );
 }
+
+const String _repairAgain = '再修一次會重新處理。';
+
+/// 標記沒存成功時給畫面的說明，原始錯誤寫進日誌。
+String markNotSaved(Object error, StackTrace stack) =>
+    '${failureMessage('儲存標記', error, stack)}。$_repairAgain';
 
 /// AI 確認無法修復：標「AI 修不好」，下次整批修復跳過（ADR 0054）。
 /// 網站不穩定時另外標狀態並列入建議清理，讓使用者自行選擇移除。只有發現頁
