@@ -204,28 +204,33 @@ void main() {
     await dragOut(tester, at: 200);
   });
 
-  testWidgets('按下後馬上拖：露出來的第一格，看得到的列就都在', (tester) async {
-    await pump(tester);
-    for (final at in [100, 200]) {
-      current.value = at;
-      final finger = await tester.startGesture(const Offset(5, 400));
-      await tester.pump(const Duration(milliseconds: 8));
-      await finger.moveBy(const Offset(30, 0));
-      await finger.moveBy(const Offset(30, 0));
-      await tester.pump(const Duration(milliseconds: 8));
-      expect(
-        left(tester),
-        greaterThan(-tester.getSize(find.byType(Drawer)).width),
-      );
-      expect(blanks(tester), isEmpty);
-      expect(shown('章$at'), findsOneWidget);
-      await finger.moveBy(const Offset(250, 0));
-      await finger.up();
-      await tester.pumpAndSettle();
-      panel.close();
-      await tester.pumpAndSettle();
-    }
-  });
+  for (final together in [false, true]) {
+    testWidgets('按下後馬上拖${together ? '（同一格）' : ''}：露出來的第一格，看得到的列就都在', (
+      tester,
+    ) async {
+      await pump(tester);
+      for (final at in [100, 200]) {
+        current.value = at;
+        final finger = await tester.startGesture(const Offset(5, 400));
+        // 手機忙時，按下和拖會落在同一格。
+        if (!together) await tester.pump(const Duration(milliseconds: 8));
+        await finger.moveBy(const Offset(30, 0));
+        await finger.moveBy(const Offset(30, 0));
+        await tester.pump(const Duration(milliseconds: 8));
+        expect(
+          left(tester),
+          greaterThan(-tester.getSize(find.byType(Drawer)).width),
+        );
+        expect(blanks(tester), isEmpty);
+        expect(shown('章$at'), findsOneWidget);
+        await finger.moveBy(const Offset(250, 0));
+        await finger.up();
+        await tester.pumpAndSettle();
+        panel.close();
+        await tester.pumpAndSettle();
+      }
+    });
+  }
 
   testWidgets('只點一下左緣沒有拖：放開後不再建列', (tester) async {
     await pump(tester);

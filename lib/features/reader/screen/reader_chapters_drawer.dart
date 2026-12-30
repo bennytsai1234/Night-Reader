@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/scheduler.dart';
 import 'package:provider/provider.dart';
 import 'package:super_sliver_list/super_sliver_list.dart' as super_list;
@@ -269,6 +270,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
     _resetVolumes();
     _lastScrolledChapterIndex = -1;
     _landPending = true;
+    _scrollController.layOut();
     _scheduleScrollToCurrentChapter();
     _startPace();
   }
@@ -1118,6 +1120,19 @@ class _TocScrollController extends ScrollController {
 
   /// 知道清單多高時問一次；null 是停在原處。
   final double? Function(double viewport) landing;
+
+  /// 叫已經掛著的清單這一格一定重排、來問 [landing]：打開時內容都沒變的話，
+  /// 清單不會自己重排，第一格會停在上次的位置。
+  void layOut() {
+    void visit(RenderObject object) => object is RenderAbstractViewport
+        ? object.markNeedsLayout()
+        : object.visitChildren(visit);
+    for (final position in positions) {
+      position.context.notificationContext?.findRenderObject()?.visitChildren(
+        visit,
+      );
+    }
+  }
 
   @override
   ScrollPosition createScrollPosition(
