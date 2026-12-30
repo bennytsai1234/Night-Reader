@@ -864,20 +864,23 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent>
       if (cell.row case (final was, final row) when was == place) return row;
       final row = CoverRevealSlot(
         key: ValueKey(source.bookSourceUrl),
-        placeholderBuilder: (context) => SizedBox(
-          height:
-              SourceListSkeleton.rowHeightFor(
-                context,
-                cell.source,
-                progress: p.checkService.progressOf(source.bookSourceUrl),
-              ) +
-              (showHostHeader
-                  ? SourceItemTile.hostHeaderHeight(
-                      context,
-                      hostLabels[i],
-                      first: i == 0,
-                    )
-                  : 0),
+        placeholderBuilder: (context) => ListSwapSlot.placeholder(
+          context,
+          (context) => SizedBox(
+            height:
+                SourceListSkeleton.rowHeightFor(
+                  context,
+                  cell.source,
+                  progress: p.checkService.progressOf(source.bookSourceUrl),
+                ) +
+                (showHostHeader
+                    ? SourceItemTile.hostHeaderHeight(
+                        context,
+                        hostLabels[i],
+                        first: i == 0,
+                      )
+                    : 0),
+          ),
         ),
         child: Selector<SourceManagerProvider, _SourceRowShape>(
           selector: (_, provider) => _sourceRowShape(provider, cell.source),

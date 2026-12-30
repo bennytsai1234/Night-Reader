@@ -2,7 +2,11 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show precisionErrorTolerance;
+import 'package:flutter/gestures.dart' show Drag;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:night_reader/core/input/native_touch.dart';
 import 'package:night_reader/shared/widgets/lists/render_restarting_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/cover_reveal.dart';
 import 'package:night_reader/shared/widgets/skeleton/painted_when.dart';
@@ -18,7 +22,8 @@ import 'package:night_reader/shared/widgets/skeleton/painted_when.dart';
 /// 不會一直留著。
 ///
 /// 捲下去之後，新的那份從原本捲到的地方開始排（[ListRowExtent]），結果變少就
-/// 排在新的底；換上的那一幀就停在那裡，不往回滑一段。
+/// 排在新的底；換上的那一幀就停在那裡，不往回滑一段。備著的時候清單還有慣性
+/// 或手指正在拖，新的那份跟著一起捲，換上後接著滑完、接著跟手指走。
 class ListSwap extends StatefulWidget {
   const ListSwap({
     super.key,
@@ -56,18 +61,28 @@ class ListSwap extends StatefulWidget {
 
 /// 一份清單。[reveal] 給一幀一列地排隊；一開始就在畫面上的那份沒有。
 class _Layer {
-  _Layer(this.view, {this.reveal, this.from = 0})
-    : controller = _LayerController(from);
+  _Layer(this.view, {this.reveal, this.from = 0, double rowExtent = 0})
+    : controller = _LayerController(from),
+      rowExtent = ListRowExtent(
+        value: rowExtent,
+        rough: reveal != null && from == 0,
+      );
 
   /// 看法與順序。
   (Object, Object?) view;
   final CoverReveal? reveal;
 
-  /// 從哪裡開始排；換上之前畫面上那份又捲走了就用不上。
+  /// 從哪裡開始排。
   final double from;
   final _LayerController controller;
+  final ListRowExtent rowExtent;
   final Key key = UniqueKey();
   late Widget child;
+
+  void dispose() {
+    controller.dispose();
+    rowExtent.dispose();
+  }
 }
 
 /// 還沒有清單時的看法，和哪一種都不一樣。
@@ -216,16 +231,97 @@ class _LayerPosition extends ScrollPositionWithSingleContext
     return activity.done;
   }
 
+  /// 清單校正位置時數字變了多少，畫面沒有動。
+  double _corrected = 0;
+
+  /// 畫面真的捲過的距離，拉過頭的不算。
+  double get travelled => math.max(0.0, pixels) - _corrected;
+
+  /// 正照慣性滑：沒有手指按著，也不是程式在捲，沒有捲過頭。
+  bool get coasting => activity is BallisticScrollActivity && !outOfRange;
+
+  /// 在底下備著，畫面上那份捲了 [delta]，跟著捲。
+  void follow(double delta) {
+    if (_atEnd || delta == 0) return;
+    final target = math.max(0.0, pixels + delta);
+    if (hasContentDimensions) {
+      forcePixels(target);
+    } else {
+      correctPixels(target);
+    }
+  }
+
+  /// 手指正在拖，沒有捲過頭。
+  bool get dragged =>
+      activity is DragScrollActivity && _drag != null && !outOfRange;
+
+  /// 正在拖這份清單的手勢。
+  ScrollDragController? _drag;
+
+  /// [_drag] 是從別份接過來的：手勢由那一份的 [Scrollable] 接著，結束時由這裡
+  /// 收掉。
+  bool _dragTaken = false;
+
+  /// 接著 [other] 的動作：慣性繼續滑，已經停在底的不動；手指正在拖的話換成拖
+  /// 這一份，手勢不中斷、放開的速度照算。
+  void carryOn(_LayerPosition other) {
+    if (other.dragged) {
+      final drag = other._drag!..updateDelegate(this);
+      other._drag = null;
+      beginActivity(_TakenDrag(this, drag));
+      _drag = drag;
+      _dragTaken = true;
+      return;
+    }
+    final speed = other.activity?.velocity ?? 0;
+    if (!_atEnd && speed != 0) goBallistic(speed);
+  }
+
+  @override
+  Drag drag(DragStartDetails details, VoidCallback dragCancelCallback) =>
+      _drag = super.drag(details, dragCancelCallback) as ScrollDragController;
+
+  @override
+  void beginActivity(ScrollActivity? newActivity) {
+    super.beginActivity(newActivity);
+    if (newActivity != null) _endDrag();
+  }
+
+  @override
+  void goBallistic(double velocity) {
+    // 放手的是舊的那份接著的手指，告訴它現在是這一份接著滑：補上手指最後一次
+    // 移動到這一格的時間，不先停一格（[ReleaseFling]）。
+    if (_dragTaken) {
+      TouchRelease.current?.scrollable = context.storageContext;
+    }
+    super.goBallistic(velocity);
+  }
+
+  void _endDrag() {
+    final drag = _drag;
+    _drag = null;
+    if (_dragTaken) drag?.dispose();
+    _dragTaken = false;
+  }
+
+  @override
+  void dispose() {
+    _endDrag();
+    super.dispose();
+  }
+
   @override
   void correctBy(double correction) {
     // 跳過去的和原本的畫面不相連，停在指定的位置就好；一格跨過最上面時停在
     // 最上面，不當成捲過頭。
     if (jumped) return super.correctBy(0);
+    final before = pixels;
     final target = math.max(math.min(pixels, 0.0), pixels + correction);
     if (activity case final _Driven driven) {
       if (!driven.shift(pixels, target)) return super.correctBy(0);
     }
     super.correctBy(target - pixels);
+    _corrected += pixels - before;
   }
 
   @override
@@ -246,6 +342,35 @@ class _LayerPosition extends ScrollPositionWithSingleContext
       return false;
     }
     return super.applyContentDimensions(minScrollExtent, maxScrollExtent);
+  }
+}
+
+/// 從別份清單接過來、拖到一半的手勢（[_LayerPosition.carryOn]）。
+class _TakenDrag extends DragScrollActivity {
+  _TakenDrag(super.delegate, super.controller) : _from = controller.lastDetails;
+
+  /// 接手時手指在哪裡；[DragScrollActivity] 只認剛開始拖的。
+  final Object? _from;
+
+  @override
+  void dispatchScrollStartNotification(
+    ScrollMetrics metrics,
+    BuildContext? context,
+  ) {
+    ScrollStartNotification(
+      metrics: metrics,
+      context: context,
+      dragDetails: switch (_from) {
+        final DragStartDetails start => start,
+        final DragUpdateDetails update => DragStartDetails(
+          sourceTimeStamp: update.sourceTimeStamp,
+          globalPosition: update.globalPosition,
+          localPosition: update.localPosition,
+          kind: update.kind,
+        ),
+        _ => null,
+      },
+    ).dispatch(context);
   }
 }
 
@@ -300,10 +425,19 @@ class _ListSwapState extends State<ListSwap> {
   /// 正在底下建的那一份。
   _Layer? _next;
 
-  ScrollController? _primary;
+  /// 換掉了、手指還按在上面的：拖動的手勢由它們接，手指離開才拿掉。
+  final List<_Layer> _held = [];
 
-  /// 前後幾份共用：新的那份還沒排過，照原本的列高推算從哪一列開始。
-  final ListRowExtent _rowExtent = ListRowExtent();
+  /// 手指正在拖的手勢由換掉的哪一份接著。
+  _Layer? _grip;
+
+  /// 碰到畫面時由哪一份接。拖到一半換了清單，第二根手指也要交給原本那個手勢，
+  /// 不然會被當成重新開始拖，原本的拖動就斷了。看的是接過來的拖動還在不在：
+  /// 原本的手指放開、清單滑出去之後，別的手指還沒離開也歸畫面上這一份。
+  _Layer get _touchable =>
+      (_position?._dragTaken ?? false) ? _grip ?? _shown : _shown;
+
+  ScrollController? _primary;
 
   (Object, Object?) get _view => (widget.view, widget.order);
 
@@ -316,6 +450,7 @@ class _ListSwapState extends State<ListSwap> {
     } else {
       _shown = _build(_Layer(_view))..controller.preparing = false;
     }
+    _shown.controller.addListener(_follow);
   }
 
   @override
@@ -333,7 +468,7 @@ class _ListSwapState extends State<ListSwap> {
     if (view == widget.view &&
         (order == widget.order || _next == null && _offset > 0)) {
       // 沒換看法，資料自己變短（整理、刪除、同步進來的）也一樣不能留白。
-      if (identical(latest, _shown)) _stopAtEnd();
+      if (identical(latest, _shown)) _position?.stopAtEnd();
       _build(latest..view = _view);
     } else {
       _prepare();
@@ -346,29 +481,56 @@ class _ListSwapState extends State<ListSwap> {
     return controller.hasClients ? controller.offset : 0;
   }
 
-  bool get _scrolling {
-    final controller = _shown.controller;
-    return controller.hasClients &&
-        controller.position.isScrollingNotifier.value;
+  _LayerPosition? get _position => _positionOf(_shown);
+
+  static _LayerPosition? _positionOf(_Layer layer) {
+    final controller = layer.controller;
+    return controller.hasClients ? controller.position as _LayerPosition : null;
+  }
+
+  /// 底下備著的那份跟著捲到這裡（[_LayerPosition.travelled]）。
+  double _followed = 0;
+
+  /// 畫面上那份捲動時，底下備著的跟著捲：換上的那一刻就在它捲到的地方。
+  void _follow() {
+    final next = _next;
+    final travelled = _position?.travelled;
+    if (next == null || travelled == null || travelled == _followed) return;
+    if (next.from == 0) next.rowExtent.measure();
+    _positionOf(next)?.follow(travelled - _followed);
+    _followed = travelled;
   }
 
   /// 按著清單的手指有幾根。
   int _touches = 0;
 
+  /// 這一格有手指放開。
+  bool _lifted = false;
+
+  void _lift() {
+    if (!_lifted) {
+      _lifted = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _lifted = false);
+    }
+    if (--_touches > 0 || _held.isEmpty) return;
+    // 這一次放開還要傳給拖動的手勢，傳完才拿掉。
+    scheduleMicrotask(() {
+      if (!mounted || _touches > 0) return;
+      setState(() {
+        _held
+          ..forEach(_retire)
+          ..clear();
+        _grip = null;
+      });
+    });
+  }
+
   /// 不另外排，畫面上這一份直接換成現在的看法。
   void _update() {
     _retire(_next);
     _next = null;
-    _stopAtEnd();
+    _position?.stopAtEnd();
     _build(_shown..view = _view);
-  }
-
-  /// 接著要直接更新畫面上這一份：變短了就停在新的底。
-  void _stopAtEnd() {
-    final controller = _shown.controller;
-    if (controller.hasClients) {
-      (controller.position as _LayerPosition).stopAtEnd();
-    }
   }
 
   /// 在底下排好現在的看法，排好就換上。
@@ -376,6 +538,7 @@ class _ListSwapState extends State<ListSwap> {
     final since = _next?.reveal?.since;
     _retire(_next);
     final from = math.max(0.0, _offset);
+    _followed = _position?.travelled ?? 0;
     final reveal = CoverReveal(
       CoverWait.brief,
       perFrame: from > 0 ? 2 : 1,
@@ -383,26 +546,62 @@ class _ListSwapState extends State<ListSwap> {
       within: _shown.view.$1 is _Blank ? null : ListSwap.longestWait,
       since: since,
     );
-    final next = _next = _build(_Layer(_view, reveal: reveal, from: from));
-    unawaited(
-      reveal.settle().whenComplete(() {
-        if (!mounted || !identical(_next, next)) return;
-        setState(() {
-          // 排的時候捲走了，或手指還在畫面上、還有慣性：換掉整份會斷掉手勢，
-          // 留在捲到的地方直接更新。
-          if (_touches > 0 || _scrolling || math.max(0.0, _offset) != from) {
-            return _update();
-          }
-          _retire(_shown);
-          _shown = next;
-          next.controller
-            ..preparing = false
-            ..primary = _primary;
-          _next = null;
-        });
-        widget.onSwapped?.call();
-      }),
+    final next = _next = _build(
+      _Layer(
+        _view,
+        reveal: reveal,
+        from: from,
+        rowExtent: _shown.rowExtent.value,
+      ),
     );
+    unawaited(reveal.settle().whenComplete(() => _swapNextFrame(next)));
+  }
+
+  /// 等到下一格、慣性先走完這一格才換，接過去的速度中間不停一格。
+  ///
+  /// 剛好在那一格放手的話再晚一格：清單這一格才開始滑，還沒走就換掉，等於停了
+  /// 一格。畫完才排下一格的，排在它的慣性後面。
+  void _swapNextFrame(_Layer next) {
+    SchedulerBinding.instance.scheduleFrameCallback((_) {
+      if (!mounted || !identical(_next, next)) return;
+      if (!_lifted) return _swapTo(next);
+      SchedulerBinding.instance.addPostFrameCallback(
+        (_) => _swapNextFrame(next),
+      );
+    });
+  }
+
+  void _swapTo(_Layer next) {
+    final position = _position;
+    setState(() {
+      // 手指按著還沒拖（可能正要長按、滑開那一列），或程式正在捲：換掉整份會
+      // 斷掉，留在捲到的地方直接更新。
+      final dragged = _touches > 0 && (position?.dragged ?? false);
+      if (!dragged &&
+          (_touches > 0 ||
+              position != null &&
+                  position.isScrollingNotifier.value &&
+                  !position.coasting)) {
+        return _update();
+      }
+      if (dragged) {
+        _grip = _touchable;
+        _shown.controller
+          ..primary = null
+          ..removeListener(_follow);
+        _held.add(_shown);
+      } else {
+        _retire(_shown);
+      }
+      _shown = next;
+      next.controller
+        ..preparing = false
+        ..primary = _primary
+        ..addListener(_follow);
+      _next = null;
+      if (position != null) _positionOf(next)?.carryOn(position);
+    });
+    widget.onSwapped?.call();
   }
 
   _Layer _build(_Layer layer) {
@@ -412,7 +611,7 @@ class _ListSwapState extends State<ListSwap> {
     );
     final reveal = layer.reveal;
     layer.child = ListRowExtentScope(
-      rowExtent: _rowExtent,
+      rowExtent: layer.rowExtent,
       child: _Paced(
         paced: reveal != null,
         child: reveal == null
@@ -426,31 +625,32 @@ class _ListSwapState extends State<ListSwap> {
   /// 清單從畫面上拿掉之後才放掉它的 controller。
   void _retire(_Layer? layer) {
     if (layer == null) return;
-    layer.controller.primary = null;
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => layer.controller.dispose(),
-    );
+    layer.controller
+      ..primary = null
+      ..removeListener(_follow);
+    WidgetsBinding.instance.addPostFrameCallback((_) => layer.dispose());
   }
 
   @override
   void dispose() {
-    _shown.controller.dispose();
-    _next?.controller.dispose();
+    for (final layer in [_shown, ?_next, ..._held]) {
+      layer.dispose();
+    }
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) => Listener(
     onPointerDown: (_) => _touches++,
-    onPointerUp: (_) => _touches--,
-    onPointerCancel: (_) => _touches--,
+    onPointerUp: (_) => _lift(),
+    onPointerCancel: (_) => _lift(),
     child: Stack(
       fit: StackFit.expand,
       children: [
-        for (final layer in [?_next, _shown])
-          IgnorePointer(
+        for (final layer in [?_next, ..._held, _shown])
+          _TouchedWhen(
             key: layer.key,
-            ignoring: !identical(layer, _shown),
+            touched: () => identical(layer, _touchable),
             child: ExcludeSemantics(
               excluding: !identical(layer, _shown),
               child: PaintedWhen(
@@ -462,6 +662,35 @@ class _ListSwapState extends State<ListSwap> {
       ],
     ),
   );
+}
+
+/// 手指碰到的那一刻才問 [touched]，接不接這根手指。
+class _TouchedWhen extends SingleChildRenderObjectWidget {
+  const _TouchedWhen({super.key, required this.touched, required super.child});
+
+  final ValueGetter<bool> touched;
+
+  @override
+  _RenderTouchedWhen createRenderObject(BuildContext context) =>
+      _RenderTouchedWhen(touched);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderTouchedWhen renderObject,
+  ) {
+    renderObject.touched = touched;
+  }
+}
+
+class _RenderTouchedWhen extends RenderProxyBox {
+  _RenderTouchedWhen(this.touched);
+
+  ValueGetter<bool> touched;
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) =>
+      touched() && super.hitTest(result, position: position);
 }
 
 /// 這一份是不是先在底下一幀一列地建。
@@ -483,16 +712,34 @@ class ListSwapSlot extends StatelessWidget {
     required this.child,
   });
 
-  /// 還沒輪到時佔位（[CoverRevealSlot.placeholderBuilder]）。
+  /// 還沒輪到、高度要準時佔位（[CoverRevealSlot.placeholderBuilder]）。
   final WidgetBuilder placeholderBuilder;
   final Widget child;
+
+  /// 還沒輪到的列的佔位。換看法時能不能照原本那一份的平均列高佔，看
+  /// [ListRowExtent.rough]：這一份還在底下，每一列都建好才換上，照字排出真正的
+  /// 高度，第一格要把整個畫面的列都排過一遍。其餘照 [exact] 佔真正的高度。
+  static Widget placeholder(BuildContext context, WidgetBuilder exact) {
+    final rowExtent = ListRowExtent.maybeOf(context);
+    if (rowExtent == null || !rowExtent.rough || rowExtent.value <= 0) {
+      return exact(context);
+    }
+    final height = rowExtent.value;
+    return ListenableBuilder(
+      listenable: rowExtent,
+      builder: (context, _) =>
+          rowExtent.rough ? SizedBox(height: height) : exact(context),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final paced =
         context.dependOnInheritedWidgetOfExactType<_Paced>()?.paced ?? false;
-    return paced
-        ? CoverRevealSlot(placeholderBuilder: placeholderBuilder, child: child)
-        : child;
+    if (!paced) return child;
+    return CoverRevealSlot(
+      placeholderBuilder: (context) => placeholder(context, placeholderBuilder),
+      child: child,
+    );
   }
 }
