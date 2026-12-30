@@ -665,9 +665,12 @@ class _DragReorderState extends State<DragReorder>
         _slides[item.id] = _Slide(shift, Offset.zero, _now);
       }
     }
-    // 清單變短、整份往下補滿時，第一列上面的內容已經到位，往下滑會蓋住它。
+    // 清單變短、整份往下補滿時，第一列上面的內容已經到位，往下滑會蓋住它；
+    // 第一列的上緣在畫面外時上面沒有東西，照樣滑。
     final first = placed.first;
-    if (_indexes[first.id] == 0 && _shiftOf(first.id).dy < 0) {
+    if (_indexes[first.id] == 0 &&
+        _shiftOf(first.id).dy < 0 &&
+        first._originIn(area).dy > 0) {
       _slides.clear();
       return;
     }
@@ -1032,7 +1035,8 @@ class _DragReorderState extends State<DragReorder>
 
   /// 讀屏的「往上移」「移到最前」這些動作。
   void _moveBySemantics(Object id, int Function(int index) target) {
-    if (_active || !_indexes.containsKey(id)) return;
+    // 上一次移動還在滑時照樣接，從當下的位置接著滑。
+    if (_lifted != null || _move != null || !_indexes.containsKey(id)) return;
     final from = _indexes[id]!;
     final to = target(from).clamp(0, widget.ids.length - 1);
     if (from == to) return;

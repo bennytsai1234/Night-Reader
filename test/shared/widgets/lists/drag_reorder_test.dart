@@ -9,6 +9,7 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 
+import '../../../support/drag_reorder.dart';
 import '../../../support/haptics.dart';
 
 enum _Layout { list, section, grid }
@@ -31,6 +32,7 @@ class _HostState extends State<_Host> {
   late List<String> all = widget.all;
   bool Function(String id) visible = (_) => true;
   bool enabled = true;
+  bool slides = false;
   int builds = 0;
   final Map<String, int> rowBuilds = {};
   final List<ReorderMove> moves = [];
@@ -76,6 +78,7 @@ class _HostState extends State<_Host> {
     return DragReorder(
       ids: ids,
       enabled: enabled,
+      slidesChanges: slides,
       onReorder: _reorder,
       grid: grid
           ? DragReorderGrid(
@@ -266,11 +269,13 @@ void main() {
       bool slides = true,
       bool still = false,
       double height = 600,
+      double lead = 0,
+      List<String> from = all,
     }) async {
       tester.view.physicalSize = Size(400, height);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      var ids = all;
+      var ids = from;
       late StateSetter change;
       await tester.pumpWidget(
         MaterialApp(
@@ -292,6 +297,7 @@ void main() {
                     onReorder: (_) {},
                     child: CustomScrollView(
                       slivers: [
+                        SliverToBoxAdapter(child: SizedBox(height: lead)),
                         DragReorderSliverList.builder(
                           itemCount: ids.length,
                           findChildIndexCallback: DragReorder.indexFinder(ids),
@@ -456,16 +462,64 @@ void main() {
       await tester.pumpAndSettle();
     });
 
-    testWidgets('捲到底時少一列：往下補滿的那段也接得上，不跳', (tester) async {
+    testWidgets('捲到底時少一列：上面的列從原本的位置往下補滿，不跳', (tester) async {
       final change = await pumpCard(tester, height: 200);
       await tester.drag(find.byType(CustomScrollView), const Offset(0, -500));
       await tester.pumpAndSettle();
-      final before = top(tester, 'i4');
+      const rest = ['i1', 'i2', 'i4'];
+      final before = {for (final id in rest) id: top(tester, id)};
       change(['i0', 'i1', 'i2', 'i4']);
       await tester.pump();
-      expect(top(tester, 'i4'), moreOrLessEquals(before, epsilon: 0.01));
+      for (final id in rest) {
+        expect(
+          top(tester, id),
+          moreOrLessEquals(before[id]!, epsilon: 0.01),
+          reason: id,
+        );
+      }
       await tester.pumpAndSettle();
+      expect(
+        top(tester, 'i2'),
+        moreOrLessEquals(before['i2']! + 60.4, epsilon: 0.01),
+      );
       expect(top(tester, 'i4'), moreOrLessEquals(200 - 60.4, epsilon: 0.01));
+    });
+
+    testWidgets('少一列而第一列上面的內容看得到時，往下補滿的直接到位，不蓋住它', (tester) async {
+      final change = await pumpCard(tester, height: 300, lead: 100);
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -500));
+      await tester.pumpAndSettle();
+      change(['i0', 'i1', 'i4']);
+      await tester.pump();
+      expect(top(tester, 'i0'), moreOrLessEquals(98.8, epsilon: 0.01));
+    });
+
+    testWidgets('很長的清單捲到中間，把一列移到最前：看得到的往下滑一格', (tester) async {
+      final long = [for (var i = 0; i < 200; i++) 'n$i'];
+      final change = await pumpCard(tester, from: long);
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -3000));
+      await tester.pumpAndSettle();
+      final shown = [
+        for (final id in long)
+          if (find.text(id).hitTestable().evaluate().isNotEmpty) id,
+      ];
+      final moved = shown[4];
+      final before = {for (final id in shown.take(4)) id: top(tester, id)};
+      change([
+        moved,
+        for (final id in long)
+          if (id != moved) id,
+      ]);
+      await tester.pump();
+      for (final MapEntry(key: id, value: at) in before.entries) {
+        expect(
+          top(tester, id),
+          moreOrLessEquals(at, epsilon: 0.01),
+          reason: id,
+        );
+      }
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
     });
 
     for (final (name, slides, still, next) in [
@@ -481,6 +535,28 @@ void main() {
         expect(tester.hasRunningAnimations, isFalse);
       });
     }
+  });
+
+  testWidgets('整組畫底色的卡片用選單換位置也滑過去；讀屏連按兩次都算', (tester) async {
+    final semantics = tester.ensureSemantics();
+    final host = await pump(tester, _Layout.section);
+    host.change(() => host.slides = true);
+    await tester.pump();
+    double top(String id) => tester.getTopLeft(find.text(id)).dy;
+    final before = {for (final id in host.all) id: top(id)};
+    host.change(() => host.all = ['i1', 'i0', 'i2', 'i3', 'i4']);
+    await tester.pump();
+    for (final id in host.all) {
+      expect(top(id), moreOrLessEquals(before[id]!, epsilon: 0.01));
+    }
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(top('i0'), inExclusiveRange(before['i0']!, before['i1']!));
+    moveDownBySemantics(tester, find.text('i0'));
+    await tester.pumpAndSettle();
+    expect(host.all, ['i1', 'i2', 'i0', 'i3', 'i4']);
+    expect(top('i0'), moreOrLessEquals(before['i2']!, epsilon: 0.01));
+    semantics.dispose();
   });
 
   // 放下後換好了、還沒寫完，重讀又帶回舊的順序：照放下後的位置畫的那一列
