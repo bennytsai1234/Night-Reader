@@ -581,6 +581,7 @@ void main() {
           PreferKey.appCoverOnLeave: true,
           PreferKey.downloadsPausedAll: true,
           PreferKey.webViewUserAgent: 'OtherPhone/1',
+          PreferKey.webViewUserAgentSites: ['site.example'],
         }),
       });
 
@@ -591,6 +592,7 @@ void main() {
       for (final key in {
         ...BackupService.deviceOnlyKeys,
         PreferKey.webViewUserAgent,
+        PreferKey.webViewUserAgentSites,
       }) {
         expect(prefs.containsKey(key), isFalse, reason: key);
       }
