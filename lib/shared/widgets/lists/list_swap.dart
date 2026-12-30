@@ -504,7 +504,14 @@ class _ListSwapState extends State<ListSwap> {
   /// 按著清單的手指有幾根。
   int _touches = 0;
 
+  /// 這一格有手指放開。
+  bool _lifted = false;
+
   void _lift() {
+    if (!_lifted) {
+      _lifted = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _lifted = false);
+    }
     if (--_touches > 0 || _held.isEmpty) return;
     // 這一次放開還要傳給拖動的手勢，傳完才拿掉。
     scheduleMicrotask(() {
@@ -547,14 +554,21 @@ class _ListSwapState extends State<ListSwap> {
         rowExtent: _shown.rowExtent.value,
       ),
     );
-    unawaited(
-      reveal.settle().whenComplete(() {
-        // 等到下一格、慣性先走完這一格才換，接過去的速度中間不停一格。
-        SchedulerBinding.instance.scheduleFrameCallback((_) {
-          if (mounted && identical(_next, next)) _swapTo(next);
-        });
-      }),
-    );
+    unawaited(reveal.settle().whenComplete(() => _swapNextFrame(next)));
+  }
+
+  /// 等到下一格、慣性先走完這一格才換，接過去的速度中間不停一格。
+  ///
+  /// 剛好在那一格放手的話再晚一格：清單這一格才開始滑，還沒走就換掉，等於停了
+  /// 一格。畫完才排下一格的，排在它的慣性後面。
+  void _swapNextFrame(_Layer next) {
+    SchedulerBinding.instance.scheduleFrameCallback((_) {
+      if (!mounted || !identical(_next, next)) return;
+      if (!_lifted) return _swapTo(next);
+      SchedulerBinding.instance.addPostFrameCallback(
+        (_) => _swapNextFrame(next),
+      );
+    });
   }
 
   void _swapTo(_Layer next) {

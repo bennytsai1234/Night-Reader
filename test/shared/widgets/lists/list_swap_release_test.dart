@@ -21,12 +21,13 @@ const _frame = Duration(microseconds: 8333);
 void main() {
   _Binding();
 
-  /// 每一筆觸控走 [steps] 點，拖到一半換一份清單，走完放開，逐格記下捲到
-  /// 哪裡。[phase] 是把一格分成八份的第幾份。
-  Future<List<double>> drag(
+  /// 每一筆觸控走 [steps] 點，拖到一半換一份清單（[swap]），走完放開，逐格記下
+  /// 捲到哪裡、第幾格換上。[phase] 是把一格分成八份的第幾份。
+  Future<({List<double> path, int swappedAt, bool beforeLift})> drag(
     WidgetTester tester,
     List<double> steps, {
     required int phase,
+    bool swap = true,
   }) async {
     tester.view.display.refreshRate = 120;
     addTearDown(tester.view.display.reset);
@@ -87,15 +88,20 @@ void main() {
         ..handlePointerEvent(finger.removePointer(timeStamp: t));
     });
     final path = <double>[];
+    var swappedAt = -1;
     await tester.pump(_frame * phase ~/ 8);
     for (var i = 0; i < steps.length + 40; i++) {
-      if (i == 6) view.value = '乙';
+      if (i == 6 && swap) view.value = '乙';
       await tester.pump(_frame);
       path.add(position().pixels);
+      if (swaps == 1 && swappedAt < 0) swappedAt = i;
     }
     await tester.pumpAndSettle();
-    expect(swapped, 1, reason: '放手前已經換好');
-    return path..add(position().pixels);
+    return (
+      path: path..add(position().pixels),
+      swappedAt: swappedAt,
+      beforeLift: swapped == 1,
+    );
   }
 
   final steady = [for (var i = 0; i < 40; i++) 8.0];
@@ -104,12 +110,40 @@ void main() {
 
   testWidgets('拖到一半換了清單，甩出去照樣接著滑，不先停一格', (tester) async {
     for (final phase in phases) {
-      final path = await drag(tester, steady, phase: phase);
+      final (:path, :beforeLift, swappedAt: _) = await drag(
+        tester,
+        steady,
+        phase: phase,
+      );
+      expect(beforeLift, isTrue, reason: '放手前已經換好');
       // 換上的那一格、放手的那一格都在這一段，本來就只會慢慢變短。
       for (var i = 10; i < 60; i++) {
         final before = path[i - 1] - path[i - 2];
         final step = path[i] - path[i - 1];
         expect(step, greaterThan(before * .8), reason: '相位 $phase，第 $i 幀');
+      }
+    }
+  }, variant: TargetPlatformVariant.mobile());
+
+  testWidgets('放手剛好碰上換清單的那一格：每一格和沒換清單一樣', (tester) async {
+    for (final phase in phases) {
+      final (path: _, :swappedAt, beforeLift: _) = await drag(
+        tester,
+        steady,
+        phase: phase,
+      );
+      for (var count = swappedAt - 3; count <= swappedAt + 2; count++) {
+        final steps = steady.sublist(0, count);
+        final plain = await drag(tester, steps, phase: phase, swap: false);
+        final swapped = await drag(tester, steps, phase: phase);
+        expect(swapped.swappedAt, greaterThan(0));
+        for (final (i, at) in plain.path.indexed) {
+          expect(
+            swapped.path[i],
+            moreOrLessEquals(at, epsilon: 1),
+            reason: '相位 $phase，走 $count 格放手，第 $i 幀',
+          );
+        }
       }
     }
   }, variant: TargetPlatformVariant.mobile());
