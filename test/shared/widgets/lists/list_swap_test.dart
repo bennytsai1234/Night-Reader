@@ -9,53 +9,70 @@ import '../../../support/painted_rows.dart';
 void main() {
   late ValueNotifier<String> view;
 
+  /// 一次多進來幾筆，與加一就讓頁面自己重建一次的計數。
+  late ValueNotifier<int> added;
+  late ValueNotifier<int> rebuilds;
+
   var swaps = 0;
 
   /// 建了幾列。
   var built = 0;
 
   /// 每一種看法有幾列。
-  int countOf(String name) => name == '少' ? 20 : 300;
+  int countOf(String name) => (name == '少' ? 20 : 300) + added.value;
 
   Future<void> pumpList(
     WidgetTester tester, {
     bool fromBlank = false,
     ValueChanged<String>? onTap,
+    bool sameHeight = true,
   }) async {
     swaps = 0;
     view = ValueNotifier('甲');
+    added = ValueNotifier(0);
+    rebuilds = ValueNotifier(0);
     addTearDown(view.dispose);
+    addTearDown(added.dispose);
+    addTearDown(rebuilds.dispose);
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: ValueListenableBuilder(
-            valueListenable: view,
-            builder: (context, name, _) => ListSwap(
-              view: name,
-              fromBlank: fromBlank,
-              onSwapped: () => swaps++,
-              builder: (context, controller) => ListView.builder(
-                controller: controller,
-                itemExtent: 50,
-                itemCount: countOf(name),
-                itemBuilder: (context, i) => ListSwapSlot(
-                  placeholderBuilder: (_) => const SizedBox.expand(),
-                  child: onTap == null
-                      ? Builder(
-                          builder: (_) {
-                            built++;
-                            return Text('$name$i');
-                          },
-                        )
-                      : GestureDetector(
-                          key: ValueKey('$name$i'),
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => onTap('$name$i'),
-                          child: Text('$name$i'),
-                        ),
+          body: ListenableBuilder(
+            listenable: Listenable.merge([view, added, rebuilds]),
+            builder: (context, _) {
+              // 每一份清單記著自己是哪一種看法、那時有幾列。
+              final name = view.value;
+              final count = countOf(name);
+              return ListSwap(
+                view: name,
+                fromBlank: fromBlank,
+                onSwapped: () => swaps++,
+                builder: (context, controller) => ListView.builder(
+                  controller: controller,
+                  itemExtent: sameHeight ? 50 : null,
+                  itemCount: count,
+                  itemBuilder: (context, i) => ListSwapSlot(
+                    placeholderBuilder: (_) => const SizedBox(height: 50),
+                    child: onTap == null
+                        ? Builder(
+                            builder: (_) {
+                              built++;
+                              return SizedBox(
+                                height: 50,
+                                child: Text('$name$i'),
+                              );
+                            },
+                          )
+                        : GestureDetector(
+                            key: ValueKey('$name$i'),
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => onTap('$name$i'),
+                            child: Text('$name$i'),
+                          ),
+                  ),
                 ),
-              ),
-            ),
+              );
+            },
           ),
         ),
       ),
@@ -545,9 +562,68 @@ void main() {
     view.value = '丙';
     await tester.pump(const Duration(milliseconds: 8));
     expect(lists, findsNWidgets(2));
+    expect(find.textContaining('乙', skipOffstage: false), findsNothing);
     await tester.pumpAndSettle();
     expect(find.text('丙0').hitTestable(), findsOneWidget);
   });
+
+  testWidgets('頁面每一格都在重建時換看法：照樣在時間內換上', (tester) async {
+    const step = Duration(milliseconds: 8);
+    await pumpList(tester);
+    view.value = '乙';
+    await tester.pump();
+    var waited = Duration.zero;
+    while (shownView(tester) == '甲' && waited < ListSwap.longestWait * 3) {
+      rebuilds.value++;
+      await tester.pump(step);
+      waited += step;
+    }
+    expect(shownView(tester), '乙');
+    expect(waited, lessThanOrEqualTo(ListSwap.longestWait + step * 3));
+  });
+
+  // 換看法的同一格、等著備的那一格、備到一半，一次進來 250 筆。
+  for (final ms in [8, 16, 33, 50]) {
+    for (final arrival in [0, 1, 4]) {
+      for (final (where, from, sameHeight) in [
+        ('頂端', 0.0, true),
+        ('深處', 10000.0, true),
+        ('列高不固定的深處', 10000.0, false),
+      ]) {
+        testWidgets('在$where換看法，第 $arrival 格多 250 筆（一幀 $ms 毫秒）：'
+            '沒有空白，位置照舊', (tester) async {
+          final step = Duration(milliseconds: ms);
+          await pumpList(tester, sameHeight: sameHeight);
+          position(tester).jumpTo(from);
+          await tester.pumpAndSettle();
+          view.value = '乙';
+          if (arrival == 0) added.value = 250;
+          await tester.pump();
+          var waited = Duration.zero;
+          for (var frame = 1; shownView(tester) == '甲'; frame++) {
+            expect(shownOffset(tester), from);
+            if (frame == arrival) added.value = 250;
+            await tester.pump(step);
+            waited += step;
+            expect(waited, lessThan(ListSwap.longestWait * 3));
+          }
+          expect(waited, lessThanOrEqualTo(ListSwap.longestWait + step * 3));
+          for (var i = 0; i < 10; i++) {
+            expect(shownView(tester), '乙');
+            expect(shownOffset(tester), from);
+            await tester.pump(step);
+          }
+          await tester.pumpAndSettle();
+          // 看不到的列多了幾筆，捲動範圍捲了才重算：到底為止。
+          for (var i = 0; i < 2; i++) {
+            position(tester).jumpTo(position(tester).maxScrollExtent);
+            await tester.pumpAndSettle();
+          }
+          expect(find.text('乙549').hitTestable(), findsOneWidget);
+        });
+      }
+    }
+  }
 
   testWidgets('清單還在滑時換看法，那一格就開始備，不延後', (tester) async {
     await pumpList(tester);
