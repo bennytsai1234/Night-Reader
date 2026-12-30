@@ -3,6 +3,7 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/widgets/app_scroll_behavior.dart';
 import 'package:night_reader/shared/widgets/lists/later_row.dart';
 import 'package:night_reader/shared/widgets/lists/press_ink.dart';
@@ -259,6 +260,29 @@ class _GlassMenuRoute<T> extends PopupRoute<T> {
   final PopupOrigin _origin;
   final Widget? preview;
   final BorderRadius previewRadius;
+
+  late final SnapshotController? _still = switch (pageRouteOf(
+    _origin.context,
+  )) {
+    final route? when preview != null => pageStillOf(route),
+    _ => null,
+  };
+
+  void _hold(AnimationStatus status) =>
+      _still?.allowSnapshotting = status.isAnimating;
+
+  @override
+  TickerFuture didPush() {
+    animation!.addStatusListener(_hold);
+    _still?.allowSnapshotting = true;
+    return super.didPush();
+  }
+
+  @override
+  void dispose() {
+    _still?.allowSnapshotting = false;
+    super.dispose();
+  }
 
   @override
   Color? get barrierColor => null;

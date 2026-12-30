@@ -91,10 +91,21 @@ class AppPageTransitionsBuilder extends PageTransitionsBuilder {
       animation: animation,
       secondaryAnimation: secondaryAnimation,
       // 被上面的頁蓋住時換配色，這一頁等靜止再補換。
-      child: ThemeWhenShown(child: child),
+      child: SnapshotWidget(
+        controller: pageStillOf(route),
+        mode: SnapshotMode.permissive,
+        autoresize: true,
+        child: ThemeWhenShown(child: child),
+      ),
     ),
   );
 }
+
+final Expando<SnapshotController> _stills = Expando();
+
+/// [route] 那一頁要不要先畫成一張圖。
+SnapshotController pageStillOf(Route<Object?> route) =>
+    _stills[route] ??= SnapshotController();
 
 /// [context] 所在頁面的路由，不讓呼叫端依賴路由的狀態。
 ///
