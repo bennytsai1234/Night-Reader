@@ -5,6 +5,7 @@ import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
+import 'package:night_reader/core/sync/replace_rule_sync.dart';
 import 'package:night_reader/features/reader/features/replace_rule/reader_replace_rule_page.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
@@ -189,5 +190,33 @@ void main() {
     expect(rule(199), findsOneWidget);
     expect(rule(299), findsNothing);
     expect(offsets, {position(tester).maxScrollExtent});
+  });
+
+  testWidgets('搜尋中刪掉唯一一條，之後同步進來不符合的：說找不到，不說還沒有', (tester) async {
+    await openPage(tester, count: 1);
+    await tester.enterText(find.byType(TextField), '規則0');
+    await settleIo(tester);
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => dao.deleteById(1));
+    ReplaceRuleSync.applied.value++;
+    await settleIo(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('還沒有替換規則').hitTestable(), findsOneWidget);
+
+    await tester.runAsync(
+      () => dao.upsert(ReplaceRule(id: 9, name: '別的', pattern: 'x')),
+    );
+    ReplaceRuleSync.applied.value++;
+    await settleIo(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('找不到符合條件的規則').hitTestable(), findsOneWidget);
+    expect(find.text('還沒有替換規則'), findsNothing);
+
+    // 又刪光：換回「還沒有」。
+    await tester.runAsync(() => dao.deleteById(9));
+    ReplaceRuleSync.applied.value++;
+    await settleIo(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('還沒有替換規則').hitTestable(), findsOneWidget);
   });
 }

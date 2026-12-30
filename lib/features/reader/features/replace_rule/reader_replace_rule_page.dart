@@ -115,10 +115,14 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
       final rules = await _replaceDao.getAll();
       if (!mounted) return;
       final before = [for (final rule in _visibleRules) rule.id];
+      final wasEmpty = _rules.isEmpty;
       _adopt(rules);
       final after = [for (final rule in _visibleRules) rule.id];
-      // 看得到的還是同樣幾條、同樣順序：改到的那幾列自己重建。
-      if (_loadError != null || !listEquals(before, after)) {
+      // 看得到的還是同樣幾條、同樣順序：改到的那幾列自己重建。搜尋不到時前後
+      // 都是空的，整份規則有沒有東西也要看：「還沒有」和「找不到」不一樣。
+      if (_loadError != null ||
+          !listEquals(before, after) ||
+          wasEmpty != rules.isEmpty) {
         setState(() => _loadError = null);
       }
       final ids = {for (final rule in rules) rule.id};
