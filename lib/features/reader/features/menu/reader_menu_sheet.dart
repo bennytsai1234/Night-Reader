@@ -64,6 +64,8 @@ class ReaderMenuSheet {
           builder: (context, _) {
             final theme = ReaderMenuStyle.cardsMenuThemeOf(Theme.of(context));
             final width = widthFor(context, settings);
+            final narrowed =
+                settings.menuSideFor(MediaQuery.sizeOf(context).width) != null;
             return Align(
               alignment: Alignment.bottomCenter,
               heightFactor: 1,
@@ -83,8 +85,10 @@ class ReaderMenuSheet {
                       clipBehavior: Clip.antiAlias,
                       child: DefaultTextStyle.merge(
                         style: TextStyle(color: theme.colorScheme.onSurface),
+                        // 手機直拿時的寬度只是畫面寬，不往裡傳：轉成橫拿後
+                        // 裡面那張才會和這張一起變寬。
                         child: SheetWidth(
-                          maxWidth: width,
+                          maxWidth: narrowed ? width : ReadableWidth.maxWidth,
                           child: Builder(builder: builder),
                         ),
                       ),

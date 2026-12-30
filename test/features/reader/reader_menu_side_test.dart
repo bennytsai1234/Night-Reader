@@ -242,6 +242,50 @@ void main() {
       }
     });
 
+    testWidgets('on a phone both panels widen together when it is turned', (
+      tester,
+    ) async {
+      final settings = await tester.runAsync(() => settingsWith(32));
+      addTearDown(settings!.dispose);
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      expect(settings.menuSideFor(390), isNull);
+
+      late BuildContext inside;
+      Widget panel(String name) => Builder(
+        builder: (context) {
+          inside = context;
+          return SizedBox(key: Key(name), height: 120, width: double.infinity);
+        },
+      );
+      double width(String name) => tester.getSize(find.byKey(Key(name))).width;
+      await pumpOpener(
+        tester,
+        (context) => ReaderMenuSheet.show<void>(
+          context,
+          settings: settings,
+          builder: (_) => panel('first'),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      unawaited(
+        AppBottomSheet.showCustom<void>(
+          context: inside,
+          builder: (_) => panel('second'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(width('first'), 390);
+      expect(width('second'), 390);
+
+      tester.view.physicalSize = const Size(844, 390);
+      await tester.pumpAndSettle();
+      expect(width('first'), greaterThan(390));
+      expect(width('second'), greaterThanOrEqualTo(width('first')));
+    });
+
     testWidgets('panels that fix their width on opening stop at 640 too', (
       tester,
     ) async {
