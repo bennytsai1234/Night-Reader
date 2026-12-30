@@ -201,14 +201,8 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                       sliced: true,
                       separatorIndent: AppGrouped.rowPadding,
                       children: [
-                        for (var index = 0; index < tasks.length; index++)
-                          _buildTaskTile(
-                            context,
-                            service,
-                            tasks[index],
-                            index,
-                            tasks.length,
-                          ),
+                        for (final task in tasks)
+                          _tiles[task] ??= _buildTaskTile(service, task),
                       ],
                     ),
                   ],
@@ -287,41 +281,36 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     ),
   );
 
-  Widget _buildTaskTile(
-    BuildContext context,
-    DownloadService service,
-    DownloadTask task,
-    int index,
-    int taskCount,
-  ) => DragReorderItem(
-    // 列的狀態跟著書走，換順序時整列一起搬。
-    key: ValueKey(task.bookUrl),
-    id: task.bookUrl,
-    onHold: (rect) =>
-        _showTaskMenu(context, rect, service, task, index, taskCount),
-    child: _Subscribed<(bool, int, int, int, int, String?, bool)>(
-      // 任務是可變物件，取值而不是取物件本身，才能辨認哪一列有變。
-      select: (service) => (
-        service.isPaused,
-        task.totalCount,
-        task.successCount,
-        task.errorCount,
-        task.status,
-        task.lastErrorReason,
-        // 按了暫停的那一輪收尾完，鈕才換成失敗時的動作。
-        service.canRetry(task),
-      ),
-      builder: (context, _) =>
-          _buildTaskContent(context, service, task, index, taskCount),
-    ),
-  );
+  /// 每個任務的那一列，佇列換順序、增減時一直是同一個，不跟著清單重建；列上的
+  /// 字各自訂閱，位置要用時才查（[_showTaskMenu]）。
+  final Expando<Widget> _tiles = Expando();
+
+  Widget _buildTaskTile(DownloadService service, DownloadTask task) =>
+      DragReorderItem(
+        // 列的狀態跟著書走，換順序時整列一起搬。
+        key: ValueKey(task.bookUrl),
+        id: task.bookUrl,
+        onHold: (rect) => _showTaskMenu(rect, service, task),
+        child: _Subscribed<(bool, int, int, int, int, String?, bool)>(
+          // 任務是可變物件，取值而不是取物件本身，才能辨認哪一列有變。
+          select: (service) => (
+            service.isPaused,
+            task.totalCount,
+            task.successCount,
+            task.errorCount,
+            task.status,
+            task.lastErrorReason,
+            // 按了暫停的那一輪收尾完，鈕才換成失敗時的動作。
+            service.canRetry(task),
+          ),
+          builder: (context, _) => _buildTaskContent(context, service, task),
+        ),
+      );
 
   Widget _buildTaskContent(
     BuildContext context,
     DownloadService service,
     DownloadTask task,
-    int index,
-    int taskCount,
   ) {
     final rawProgress = task.totalCount <= 0
         ? 0.0
@@ -396,26 +385,24 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
             ? failure
             : '$failure · $reason',
         control: control,
-        onMenu: (rect) =>
-            _showTaskMenu(context, rect, service, task, index, taskCount),
+        onMenu: (rect) => _showTaskMenu(rect, service, task),
       ),
     );
   }
 
   /// [anchor] 是那一列在螢幕上的範圍。
   Future<void> _showTaskMenu(
-    BuildContext context,
     Rect anchor,
     DownloadService service,
     DownloadTask task,
-    int index,
-    int taskCount,
   ) async {
+    final index = service.tasks.indexOf(task);
+    if (!mounted || index < 0) return;
     final value = await showGlassMenu<String>(
       context: context,
       anchor: anchor,
       entries: [
-        ...moveMenuItems(index, taskCount),
+        ...moveMenuItems(index, service.tasks.length),
         GlassMenuItem(
           value: 'details',
           label: '查看失敗原因',
@@ -431,15 +418,13 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
         ),
       ],
     );
-    if (value == null || !context.mounted) return;
-    _handleTaskMenu(context, service, task, index, value);
+    if (value == null || !mounted) return;
+    _handleTaskMenu(service, task, value);
   }
 
   void _handleTaskMenu(
-    BuildContext context,
     DownloadService service,
     DownloadTask task,
-    int index,
     String value,
   ) {
     switch (value) {
@@ -450,7 +435,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
         _moveTask(service, task, 1);
         break;
       case 'details':
-        _showFailureDetails(context, task);
+        _showFailureDetails(task);
         break;
       case 'delete':
         _removeTask(service, task);
@@ -550,7 +535,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
   }
 
   /// 只寫一句原因：失敗的章與章數不列。沒記到完整原因的舊任務退回短原因。
-  void _showFailureDetails(BuildContext context, DownloadTask task) {
+  void _showFailureDetails(DownloadTask task) {
     final reason = [
       task.lastErrorMessage?.trim(),
       DownloadFailure.shownReason(task.lastErrorReason)?.trim(),
