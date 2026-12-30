@@ -93,6 +93,16 @@ void main() {
       return LayoutPump.debugLayoutCount - before;
     }
 
+    // 換配色會換掉捲動位置，每次重拿。
+    ScrollPosition position() => tester
+        .state<ScrollableState>(
+          find.descendant(
+            of: find.byType(ReaderTextView),
+            matching: find.byType(Scrollable),
+          ),
+        )
+        .position;
+
     // 換過去、換回來各一次：上一次的結果不能讓下一次變成沒事做。
     await showReaderMenu(tester);
     for (var round = 0; round < 2; round++) {
@@ -105,12 +115,19 @@ void main() {
         () => tester.tap(button),
       );
       expect(cover.stage, ThemeCoverStage.changing);
+      // 畫面上還有一批沒換：換色不只一格，正文在那之間也不能排。
+      expect(cover.holds(1), isTrue);
       var sawPending = false;
       var frames = 0;
       while (cover.stage != ThemeCoverStage.idle) {
         expect(frames++, lessThan(200));
         // 這一格的排版在格子開頭做，算在上一格結束時的那一段。
         final stage = cover.stage;
+        if (stage == ThemeCoverStage.revealing) {
+          // 暈開途中正文動了，會重新算一次要排哪些。
+          final at = position();
+          at.jumpTo(at.pixels + (frames.isEven ? 0.5 : -0.5));
+        }
         final count = await layoutsIn(
           () => tester.pump(const Duration(milliseconds: 8)),
         );
