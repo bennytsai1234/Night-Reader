@@ -477,6 +477,26 @@ void main() {
     expect(leadingWidth(), iconWidth);
   });
 
+  testWidgets('點「選取」那一格只換書卡與頁首；底部工具列在畫面外，下一格才建', (tester) async {
+    await pumpShelf(tester);
+    await enterSelect(tester);
+    final toolbar = find.byType(BookshelfEditToolbar, skipOffstage: false);
+    expect(find.text('選取書籍'), findsOneWidget);
+    expect(toolbar, findsNothing);
+
+    await tester.pump(const Duration(milliseconds: 8));
+    expect(toolbar, findsOneWidget);
+    final height =
+        tester.view.physicalSize.height / tester.view.devicePixelRatio;
+    expect(
+      tester.getTopLeft(toolbar).dy,
+      greaterThan(height - 30),
+      reason: '工具列還在畫面下緣附近，沒有晚出現',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('檢查更新').hitTestable(), findsOneWidget);
+  });
+
   testWidgets('自訂排序的列表進出多選時保留捲動位置，勾選圈滑進來', (tester) async {
     reshelve([
       for (var i = 0; i < 30; i++)
