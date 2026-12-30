@@ -15,6 +15,7 @@ import 'package:night_reader/features/search/search_provider.dart';
 import 'package:night_reader/features/search/widgets/search_app_bar.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/lists/later_row.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -238,6 +239,59 @@ void main() {
     await tester.pumpAndSettle();
     await finish(tester, provider);
   });
+
+  for (final gap in [33, 50, 85, 120, 200]) {
+    testWidgets('每格 $gap 毫秒：換位途中看得見的書卡都已畫好，點了只會打開那一本', (tester) async {
+      final provider = await pumpSearch(tester);
+      // 十本都放得下。
+      tester.view.physicalSize = const Size(392, 1200);
+      await show(tester, provider, '甲乙丙');
+      const after = '甲丁戊己庚辛壬癸乙丙';
+      provider.onSearchSuccess(books(after));
+      await tester.pump();
+      final rows = find.byType(LaterRow);
+      for (var at = 0; at < 400; at += gap) {
+        await tester.pump(Duration(milliseconds: gap));
+        // 新的書卡至少露出一點時，畫面上每一格都有書。
+        final fade = tester
+            .widget<FadeTransition>(
+              find
+                  .ancestor(
+                    of: rows.at(1),
+                    matching: find.byType(FadeTransition),
+                  )
+                  .first,
+            )
+            .opacity
+            .value;
+        // 先看完整個畫面再點：每點一次多畫一格，沒補完的會跟著補上。
+        if (fade > 0.05) {
+          for (final name in after.split('')) {
+            expect(find.text('$name書'), findsOneWidget, reason: '第 $at 毫秒');
+          }
+        }
+        for (final name in after.split('')) {
+          final text = find.text('$name書').hitTestable(at: Alignment.center);
+          final drawn = find.text('$name書');
+          if (drawn.evaluate().isEmpty) continue;
+          final position = drawnAt(tester, '$name書');
+          final reachable = text.evaluate().isNotEmpty;
+          final result = await tapAt(tester, position);
+          expect(
+            result,
+            reachable ? '$name書' : isNull,
+            reason: '第 $at 毫秒點 $name書',
+          );
+          if (name == '甲') expect(result, '甲書', reason: '沒動的那本一直點得到');
+        }
+      }
+      await tester.pumpAndSettle();
+      for (final name in after.split('')) {
+        expect(await tapAt(tester, drawnAt(tester, '$name書')), '$name書');
+      }
+      await finish(tester, provider);
+    });
+  }
 
   testWidgets('系統關閉動畫時結果一換就能點', (tester) async {
     tester.platformDispatcher.accessibilityFeaturesTestValue =
