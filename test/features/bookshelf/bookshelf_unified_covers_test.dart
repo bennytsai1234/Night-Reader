@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
@@ -9,9 +12,11 @@ import 'package:night_reader/core/sync/settings_sync.dart';
 import 'package:night_reader/shared/widgets/book/book_cover_widget.dart';
 import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
+import 'package:night_reader/features/bookshelf/widgets/bookshelf_book_tiles.dart';
 import 'package:night_reader/shared/shelf_look.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/cover_colors.dart';
 import '../../support/shelf_fakes.dart';
 
 class _FakeBookSourceDao extends Fake implements BookSourceDao {}
@@ -151,4 +156,199 @@ void main() {
     expect(tiles, unorderedEquals(['a', 'b']));
     expect({ShelfLook.positionOf('a'), ShelfLook.positionOf('b')}, {0.0, 1.0});
   });
+
+  /// 八本書，最近閱讀的順序和書名順序相反。
+  List<Book> eight() => [
+    for (var i = 0; i < 8; i++)
+      Book(
+        bookUrl: 'b$i',
+        origin: 'o',
+        name: 'B$i',
+        durChapterTime: i + 1,
+        isInBookshelf: true,
+      ),
+  ];
+
+  /// 交叉淡化的每一格：淡出中的 [old] 顏色一直是 [before]，淡入的 [fresh] 從
+  /// 看得到的第一格起就是停下來之後的顏色。
+  Future<void> expectFadeKeepsColors(
+    WidgetTester tester, {
+    required Finder old,
+    required Finder fresh,
+    required Finder settled,
+    required Map<String, int> before,
+  }) async {
+    final arriving = <Map<String, int>>[];
+    var leaving = 0;
+    while (true) {
+      await tester.pump(const Duration(milliseconds: 16));
+      final views =
+          find.byType(GridView).evaluate().length +
+          find.byType(ListView).evaluate().length;
+      if (views < 2) break;
+      final colors = await coverColors(tester, within: old);
+      expect(colors, before, reason: '淡出的第 $leaving 格');
+      leaving++;
+      final shown = await coverColors(tester, within: fresh);
+      if (shown.isNotEmpty) arriving.add(shown);
+    }
+    expect(leaving, greaterThan(5));
+    expect(arriving, isNotEmpty);
+    await tester.pumpAndSettle();
+    final after = await coverColors(tester, within: settled);
+    for (final colors in arriving) {
+      expect(colors, after);
+    }
+    for (final MapEntry(key: url, value: color) in before.entries) {
+      if (after[url] case final now?) expect(now, isNot(color));
+    }
+  }
+
+  for (final grid in [true, false]) {
+    final view = grid ? GridView : ListView;
+    final other = grid ? ListView : GridView;
+
+    testWidgets('換排序：淡出中的舊書架留著原來的顏色，新的一露出來就是新順序：'
+        '${grid ? '網格' : '列表'}', (tester) async {
+      tester.view.physicalSize = const Size(1200, 2700);
+      addTearDown(tester.view.reset);
+      await setUpShelf({'bookshelf_is_grid': grid}, shelf: eight());
+      await pumpShelf(tester);
+      final before = await coverColors(tester);
+      expect(before, hasLength(8));
+
+      unawaited(provider.setSortMode(BookshelfSortMode.bookName));
+      while (find.byType(view).evaluate().length < 2) {
+        await tester.pump();
+      }
+      expect(
+        await coverColors(tester, within: find.byType(view).first),
+        before,
+      );
+      await expectFadeKeepsColors(
+        tester,
+        old: find.byType(view).at(0),
+        fresh: find.byType(view).at(1),
+        settled: find.byType(view),
+        before: before,
+      );
+    });
+
+    testWidgets('換檢視途中順序變了：淡出中的舊書架留著原來的顏色：'
+        '${grid ? '網格換列表' : '列表換網格'}', (tester) async {
+      tester.view.physicalSize = const Size(1200, 2700);
+      addTearDown(tester.view.reset);
+      await setUpShelf({'bookshelf_is_grid': grid}, shelf: eight());
+      await pumpShelf(tester);
+      final before = await coverColors(tester);
+      expect(before, hasLength(8));
+
+      provider.setGridView(!grid);
+      await tester.pump();
+      // 建好、還沒開始淡時，書架讀到全部反過來的閱讀時間。
+      final dao = GetIt.instance<BookDao>() as ShelfBookDao;
+      for (final (i, book) in eight().indexed) {
+        dao.shelf[i] = book.copyWith(durChapterTime: 20 - i);
+      }
+      await provider.loadBooks();
+      expect(provider.shownBooks.first.bookUrl, 'b0');
+      await expectFadeKeepsColors(
+        tester,
+        old: find.byType(view),
+        fresh: find.byType(other),
+        settled: find.byType(other),
+        before: before,
+      );
+    });
+
+    testWidgets('順序變了，預設封面馬上照新的位置換顏色：${grid ? '網格' : '列表'}', (tester) async {
+      tester.view.physicalSize = const Size(1200, 2700);
+      addTearDown(tester.view.reset);
+      Book shelved(String name, int read) => Book(
+        bookUrl: name,
+        origin: 'o',
+        name: name,
+        durChapterTime: read,
+        isInBookshelf: true,
+      );
+      final shelf = [
+        shelved('甲', 4),
+        shelved('乙', 3),
+        shelved('丙', 2),
+        shelved('丁', 1),
+      ];
+      await setUpShelf({'bookshelf_is_grid': grid}, shelf: shelf);
+      await pumpShelf(tester);
+
+      Future<void> check(String action) async {
+        await tester.pumpAndSettle();
+        await expectFreshCoverColors(tester, provider, reason: action);
+      }
+
+      // 剛讀過的書移到最前面。
+      final dao = GetIt.instance<BookDao>() as ShelfBookDao;
+      dao.shelf[3] = shelved('丁', 9);
+      await provider.loadBooks();
+      expect(provider.shownBooks.first.name, '丁');
+      await check('移到最前面');
+
+      dao.shelf.add(shelved('戊', 10));
+      await provider.loadBooks();
+      expect(provider.shownBooks, hasLength(5));
+      await check('加入新書');
+
+      await provider.setSortMode(BookshelfSortMode.bookName);
+      await check('換排序');
+    });
+
+    testWidgets('同一本書的內容原地改掉，書卡重建時照新的畫：${grid ? '網格' : '列表'}', (tester) async {
+      await setUpShelf({});
+      final book = Book(
+        bookUrl: 'u',
+        origin: 'o',
+        name: '甲',
+        coverUrl: cover,
+        chapterIndex: 1,
+        durChapterTime: 1,
+        totalChapterNum: 10,
+      );
+      Future<void> pumpCard() => tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 200,
+                height: 400,
+                child: grid
+                    ? BookshelfGridTile(book: book)
+                    : BookshelfListCard(book: book),
+              ),
+            ),
+          ),
+        ),
+      );
+      double progress() => tester
+          .widget<FractionallySizedBox>(
+            find.descendant(
+              of: find.byType(BookshelfProgressLine),
+              matching: find.byType(FractionallySizedBox),
+            ),
+          )
+          .widthFactor!;
+      await pumpCard();
+      expect(progress(), 0.2);
+
+      const newCover = 'https://s.example/new.jpg';
+      book
+        ..chapterIndex = 4
+        ..coverUrl = newCover;
+      await pumpCard();
+      expect(progress(), 0.5);
+      expect(tileCover(tester), newCover);
+
+      book.totalChapterNum = 5;
+      await pumpCard();
+      expect(progress(), 1);
+    });
+  }
 }

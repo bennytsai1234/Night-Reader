@@ -1,7 +1,7 @@
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
@@ -33,7 +33,7 @@ abstract final class UnifiedCovers {
 ///
 /// 漫畫與有聲書在同一片天空加一個記號：漫畫在右上角加一片網點，有聲書把
 /// 前面那層山換成一排音量條。
-class DefaultBookCover extends StatelessWidget {
+class DefaultBookCover extends StatefulWidget {
   const DefaultBookCover({
     super.key,
     required this.bookName,
@@ -81,11 +81,60 @@ class DefaultBookCover extends StatelessWidget {
   }
 
   @override
+  State<DefaultBookCover> createState() => _DefaultBookCoverState();
+}
+
+class _DefaultBookCoverState extends State<DefaultBookCover> {
+  /// 書在書架上的位置。變了只重畫封面，書卡不用為了它重建（ADR 0037 策略二）。
+  final ValueNotifier<double?> _position = ValueNotifier<double?>(null);
+
+  /// 所在的書架清單的順序；書架以外的封面是 null，照書架現在的順序。
+  ShelfOrder? _scope;
+
+  @override
+  void initState() {
+    super.initState();
+    ShelfLook.orderChanges.addListener(_followShelf);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _scope = ShelfOrderScope.maybeOf(context, widget.bookUrl);
+    _keepOrTake(_scope ?? ShelfLook.order);
+  }
+
+  @override
+  void didUpdateWidget(DefaultBookCover oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _scope = ShelfOrderScope.maybeOf(context, widget.bookUrl);
+    _position.value = (_scope ?? ShelfLook.order).positionOf(widget.bookUrl);
+  }
+
+  void _followShelf() {
+    if (_scope == null) _keepOrTake(ShelfLook.order);
+  }
+
+  /// 不在書架上了就留著原來的顏色：移出的書正在淡出，換了書源的書還沒換上
+  /// 新網址。
+  void _keepOrTake(ShelfOrder order) {
+    final position = order.positionOf(widget.bookUrl);
+    if (position != null) _position.value = position;
+  }
+
+  @override
+  void dispose() {
+    ShelfLook.orderChanges.removeListener(_followShelf);
+    _position.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) => CustomPaint(
     painter: _SkyPainter(
-      bookName,
-      kind,
-      position: ShelfLook.positionOf(bookUrl),
+      widget.bookName,
+      widget.kind,
+      position: _position,
       day: Theme.of(context).brightness == Brightness.light,
     ),
     size: Size.infinite,
@@ -98,13 +147,13 @@ class _SkyPainter extends CustomPainter {
     this.kind, {
     required this.position,
     required this.day,
-  });
+  }) : super(repaint: position);
 
   final String bookName;
   final BookSourceKind kind;
 
   /// 書架上的位置，0 是最上面、1 是最下面；null 是不在書架上。
-  final double? position;
+  final ValueListenable<double?>? position;
 
   /// 淺色畫白天（太陽、雲），深色畫夜空（月亮、星星）。
   final bool day;
@@ -159,7 +208,7 @@ class _SkyPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
     final rect = Offset.zero & size;
-    final t = position ?? 0.5;
+    final t = position?.value ?? 0.5;
     final sky = _along(day ? _dayStops : _nightStops, t);
     // 白天的上緣加深跟著天空由藍轉黃：藍天配藍灰、黃天配橄欖灰，黃天上緣
     // 才不會混成灰綠，也不會偏橘像黃昏。
