@@ -344,10 +344,21 @@ GroupedItemShape groupedTextFieldShape(
   final fontSize = scaler.scale(
     style.fontSize ?? AppTextStyles.bodyBase.fontSize!,
   );
+  GroupedItemShape hintShape(String hint) => GroupedItemShape.text(
+    context,
+    hint,
+    style: style.merge(hintStyle),
+    width: width,
+    maxLines: hintMaxLines ?? maxLines,
+    ellipsized: true,
+  );
   // 只有會隨字長高的框才要排字，其他的照行數算。
-  final height = maxLines != null && (minLines ?? maxLines) == maxLines
-      ? line * maxLines
-      : GroupedItemShape.strutHeight(
+  final double height;
+  if (maxLines != null && (minLines ?? maxLines) == maxLines) {
+    height = line * maxLines;
+  } else {
+    final typed =
+        GroupedItemShape.strutHeight(
           context,
           text,
           style: style,
@@ -356,6 +367,11 @@ GroupedItemShape groupedTextFieldShape(
           line * (minLines ?? 1),
           maxLines == null ? double.infinity : line * maxLines,
         );
+    // 會長高的框，換了行的提示字也撐高它，填了字以後照樣占著。
+    height = hint == null || hint.isEmpty
+        ? typed
+        : math.max(typed, hintShape(hint).height);
+  }
   // 有字時高度只看字，框裡畫的字不必再排一次。
   if (text.isNotEmpty && GroupedItemShape.onlySizes) {
     return GroupedItemShape(height);
@@ -385,14 +401,15 @@ GroupedItemShape groupedTextFieldShape(
       ellipsized: true,
     ),
     (_, final hint?) when hint.isNotEmpty => () {
-      final shape = GroupedItemShape.text(
-        context,
-        hint,
-        style: style.merge(hintStyle),
-        width: width,
-        maxLines: hintMaxLines ?? maxLines,
-        ellipsized: true,
-      );
+      final shape = hintShape(hint);
+      if (maxLines != 1) {
+        // 多行框的提示字從第一行往下排，第一行對齊輸入的第一行。
+        final hintLine = shape.height / math.max(1, shape.marks.length);
+        return GroupedItemShape(
+          height,
+          marks: shape.marksAt(Offset(0, (line - hintLine) / 2)),
+        );
+      }
       // 換了行的提示字比輸入的那一行高，把框撐高。
       final tall = hintMaxLines == null ? line : math.max(line, shape.height);
       return GroupedItemShape(
