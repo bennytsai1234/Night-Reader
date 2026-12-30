@@ -213,6 +213,32 @@ void main() {
     expect(find.text('模型119').hitTestable(), findsOneWidget);
   });
 
+  testWidgets('項目多到一定要捲的選單，打開那一格不建那一側放不下的項目', (tester) async {
+    await pumpOpener(
+      tester,
+      (context) => showGlassMenu<int>(
+        context: context,
+        anchor: const Rect.fromLTWH(20, 250, 40, 40),
+        entries: [
+          for (var i = 0; i < 120; i++) GlassMenuItem(value: i, label: '模型$i'),
+        ],
+      ),
+      label: '開',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
+    );
+    await tester.tap(find.text('開'));
+    var built = 0;
+    final previous = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (element, again) {
+      if (!again && element.widget is LaterRow) built++;
+    };
+    await tester.pump();
+    debugOnRebuildDirtyWidget = previous;
+    final rows = find.byType(LaterRow, skipOffstage: false).evaluate().length;
+    expect(rows, greaterThan(3));
+    expect(built, rows, reason: '建了又丟掉的項目');
+  });
+
   testWidgets('a toggle reads as a checkbox and a plain action as a button', (
     tester,
   ) async {
