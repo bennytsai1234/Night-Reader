@@ -346,6 +346,66 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final back in [false, true]) {
+    testWidgets(
+      back
+          ? '交給找書、新頁還在滑進來就往回：底下的對話是做完的樣子，還能再送出'
+          : '交給找書時，新頁滑到定位前底下的對話不重建，到了才更新',
+      (tester) async {
+        final gate = Completer<void>();
+        final client = PageService()
+          ..tool = 'handoff_find'
+          ..args = {'description': '想讀海邊的故事'}
+          ..pending = gate;
+        final session = await openChat(tester, theme, client);
+        await tester.enterText(find.byType(EditableText), '找書');
+        await tester.pump();
+        await tester.tap(find.byTooltip('送出'));
+        await waitForChat(tester, () => client.called);
+        var rebuilt = 0;
+        final previous = debugOnRebuildDirtyWidget;
+        debugOnRebuildDirtyWidget = (element, _) {
+          if (element.widget is AssistantPage) rebuilt++;
+        };
+        addTearDown(() => debugOnRebuildDirtyWidget = previous);
+        gate.complete();
+        final page = find.byType(AiFindPage, skipOffstage: false);
+        await waitForChat(
+          tester,
+          () => page.evaluate().isNotEmpty,
+          settle: false,
+        );
+        rebuilt = 0;
+        await waitForChat(tester, () => !session.busy, settle: false);
+        final route = ModalRoute.of(tester.element(page))!;
+        for (var i = 0; i < 10; i++) {
+          await tester.pump(const Duration(milliseconds: 8));
+        }
+        expect(route.animation!.isCompleted, isFalse);
+        expect(rebuilt, 0, reason: '新頁還在滑');
+        if (back) {
+          Navigator.of(tester.element(page)).pop();
+          await tester.pump();
+          await tester.pump();
+          expect(route.animation!.isDismissed, isFalse, reason: '還在往回滑');
+        } else {
+          await waitForChat(tester, () => route.animation!.isCompleted);
+        }
+        expect(rebuilt, greaterThan(0));
+        debugOnRebuildDirtyWidget = previous;
+        Finder answer() => find.textContaining('才會開始', skipOffstage: false);
+        expect(answer(), findsOneWidget);
+        await tester.pumpAndSettle();
+        if (!back) return;
+        client.called = false;
+        await tester.enterText(find.byType(EditableText), '換一批');
+        await tester.pump();
+        await tester.tap(find.byTooltip('送出'));
+        await waitForChat(tester, () => client.called);
+      },
+    );
+  }
+
   testWidgets('服務出錯時原文還在輸入框，可以直接再送', (tester) async {
     final service = PageService()..error = '請求太頻繁或額度用完';
     final session = await openChat(tester, theme, service);
