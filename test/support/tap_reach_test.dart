@@ -35,33 +35,44 @@ class _OtherRecognizer extends OneSequenceGestureRecognizer {
 }
 
 /// 捲動內容裡 34 見方的按鈕（畫面上 305 到 339），上緣 8 點被一條東西蓋住。
-/// [slop] 時點擊範圍補到 44；[floating] 時那條浮在清單上面，否則是清單內容
-/// 自己的一部分。
-Widget _covered({bool slop = true, bool floating = true, bool scrolls = true}) {
-  final button = Semantics(
-    container: true,
-    button: true,
-    label: '搜尋目錄',
-    onTap: () {},
-    child: GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      excludeFromSemantics: true,
+/// [slop] 是點擊範圍往外補多少；[floating] 時那條浮在清單上面，否則是清單內
+/// 容自己的一部分。[cover] 換掉蓋住它的位置，[inRow] 時按鈕放在橫向清單裡。
+Widget _covered({
+  EdgeInsets slop = const EdgeInsets.all(5),
+  bool floating = true,
+  bool scrolls = true,
+  bool inRow = false,
+  Rect cover = const Rect.fromLTWH(0, 263, 360, 50),
+}) {
+  final button = HitSlop(
+    inflate: slop,
+    child: Semantics(
+      container: true,
+      button: true,
+      label: '搜尋目錄',
       onTap: () {},
-      child: const SizedBox.square(dimension: 34),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        excludeFromSemantics: true,
+        onTap: () {},
+        child: const SizedBox.square(dimension: 34),
+      ),
     ),
   );
-  final cover = GestureDetector(
+  final bar = GestureDetector(
     behavior: HitTestBehavior.opaque,
     excludeFromSemantics: true,
     onTap: () {},
   );
+  // 橫向清單比按鈕高：上下不靠清單自己的裁切放行。
   final row = SizedBox(
-    height: 44,
-    child: Center(
-      child: slop
-          ? HitSlop.toMinSize(const Size.square(44), child: button)
-          : button,
-    ),
+    height: inRow ? 100 : 44,
+    child: inRow
+        ? ListView(
+            scrollDirection: Axis.horizontal,
+            children: [Center(child: button)],
+          )
+        : Center(child: button),
   );
   return MaterialApp(
     home: Scaffold(
@@ -79,16 +90,16 @@ Widget _covered({bool slop = true, bool floating = true, bool scrolls = true}) {
                       left: 0,
                       right: 0,
                       top: 0,
-                      height: 13,
-                      child: cover,
+                      // 蓋到按鈕上緣往下 8。
+                      height: inRow ? 41 : 13,
+                      child: bar,
                     ),
                 ],
               ),
               SizedBox(height: scrolls ? 1000 : 0),
             ],
           ),
-          if (floating)
-            Positioned(left: 0, right: 0, top: 263, height: 50, child: cover),
+          if (floating) Positioned.fromRect(rect: cover, child: bar),
         ],
       ),
     ),
@@ -194,13 +205,91 @@ void main() {
   testWidgets('被蓋住一角但自己就不足 44、捲不開或被清單內容搶走的照樣報', (tester) async {
     _phone(tester);
     for (final (reason, page) in [
-      ('沒有補點擊範圍', _covered(slop: false)),
+      ('沒有補點擊範圍', _covered(slop: EdgeInsets.zero)),
+      ('只往下補，實際 40', _covered(slop: const EdgeInsets.only(bottom: 6))),
       ('清單捲不動', _covered(scrolls: false)),
       ('清單內容自己蓋住', _covered(floating: false)),
+      ('橫向清單裡，被直向清單內容蓋住', _covered(floating: false, inRow: true)),
+      ('從上到下的側邊條，捲不開', _covered(cover: const Rect.fromLTWH(0, 0, 176, 640))),
     ]) {
       await tester.pumpWidget(page);
       expect(await _small(tester), hasLength(1), reason: reason);
       await tester.pumpWidget(const SizedBox.shrink());
     }
+  });
+
+  testWidgets('捲到底仍被底部浮動列蓋住的照樣報', (tester) async {
+    _phone(tester);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Stack(
+            children: [
+              ListView(
+                padding: EdgeInsets.zero,
+                children: [
+                  const SizedBox(height: 1000),
+                  SizedBox(
+                    height: 44,
+                    child: Center(
+                      child: HitSlop.toMinSize(
+                        const Size.square(44),
+                        child: Semantics(
+                          container: true,
+                          button: true,
+                          label: '最後一顆',
+                          onTap: () {},
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            excludeFromSemantics: true,
+                            onTap: () {},
+                            child: const SizedBox.square(dimension: 34),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                height: 13,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  excludeFromSemantics: true,
+                  onTap: () {},
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    final scroll = tester.state<ScrollableState>(find.byType(Scrollable));
+    scroll.position.jumpTo(scroll.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(await _small(tester), hasLength(1));
+  });
+
+  testWidgets('分頁列太窄的分頁照樣報', (tester) async {
+    _phone(tester);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          bottomNavigationBar: FloatingTabBar(
+            items: [
+              for (var i = 0; i < 9; i++)
+                const FloatingTabItem(icon: Icons.book, label: '頁'),
+            ],
+            currentIndex: 0,
+            onTap: (_) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(await _small(tester), isNotEmpty);
   });
 }

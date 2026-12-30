@@ -55,24 +55,82 @@ Iterable<Type> _recognizers(RenderPointerListener listener) {
       const [];
 }
 
-/// 點 [position] 時，接到的是不是浮在 [target] 那片直向捲動內容上面的東西
-/// （浮動按鈕、分頁列）：不在捲動範圍裡、也不是包著它的外層。整片捲不動時
-/// [target] 躲不開，不算。
-bool tapFloatsOver(WidgetTester tester, Offset position, Element target) {
-  final scroll = Scrollable.maybeOf(target, axis: Axis.vertical)?.position;
-  if (scroll == null || scroll.maxScrollExtent <= scroll.minScrollExtent) {
-    return false;
+/// 點 [position] 被浮在 [target] 那片直向捲動內容上面的東西（浮動按鈕、分頁
+/// 列）擋住，而且把內容捲一捲能讓 [want]（[target] 該有的點擊範圍）整個露在
+/// 它上面或下面時，回傳略過它之後內容裡接到點擊的東西；否則是 null。
+List<RenderObject>? tapPathUnderFloating(
+  WidgetTester tester,
+  Offset position,
+  Element target,
+  Rect want,
+) {
+  final scrollable = Scrollable.maybeOf(target, axis: Axis.vertical);
+  if (scrollable == null) return null;
+  // [target] 往上到這個捲動元件之間最外面的那個，才是它自己的範圍；橫向清單
+  // 放在裡面時，裡面那一層不是。
+  final outer = scrollable.context.findRenderObject();
+  RenderBox? viewport;
+  for (var at = target.renderObject; at != null && at != outer;) {
+    if (at is RenderBox && at is RenderAbstractViewport) viewport = at;
+    at = at.parent;
   }
-  final viewport = RenderAbstractViewport.maybeOf(target.renderObject);
-  final hit = tester
-      .hitTestOnBinding(position)
-      .path
-      .map((entry) => entry.target)
-      .whereType<RenderObject>()
-      .firstOrNull;
-  if (viewport == null || hit == null) return false;
-  return !_inside(hit, viewport) && !_inside(viewport, hit);
+  if (viewport == null) return null;
+
+  bool floats(Offset at) {
+    final hit = tester
+        .hitTestOnBinding(at)
+        .path
+        .map((entry) => entry.target)
+        .whereType<RenderObject>()
+        .firstOrNull;
+    return hit != null && !_inside(hit, viewport!) && !_inside(viewport, hit);
+  }
+
+  if (!floats(position)) return null;
+  final view = MatrixUtils.transformRect(
+    viewport.getTransformTo(null),
+    Offset.zero & viewport.size,
+  );
+  // 沿著 [position] 上下找出擋住的那一段。
+  double edge(double step) {
+    var at = position;
+    while (view.contains(at) && floats(at)) {
+      at += Offset(0, step);
+    }
+    return at.dy;
+  }
+
+  final (top, bottom) = (edge(-1), edge(1));
+  final scroll = scrollable.position;
+  var downRoom = scroll.pixels - scroll.minScrollExtent;
+  var upRoom = scroll.maxScrollExtent - scroll.pixels;
+  if (scrollable.axisDirection == AxisDirection.up) {
+    (downRoom, upRoom) = (upRoom, downRoom);
+  }
+  final down = bottom - want.top;
+  final up = want.bottom - top;
+  final clears =
+      (down <= downRoom && want.bottom + down <= view.bottom) ||
+      (up <= upRoom && want.top - up >= view.top);
+  if (!clears) return null;
+  final result = BoxHitTestResult();
+  viewport.hitTest(result, position: viewport.globalToLocal(position));
+  return [
+    for (final entry in result.path)
+      if (entry.target case final RenderObject hit) hit,
+  ];
 }
+
+/// [path] 裡有沒有 [root] 或它底下的東西，或最先接到點擊的就是 [listener]。
+bool tapPathReaches(
+  List<RenderObject> path,
+  RenderObject root,
+  RenderObject? listener,
+) =>
+    path.any((hit) => _inside(hit, root)) ||
+    (listener != null &&
+        path.whereType<RenderPointerListener>().where(_takesTap).firstOrNull ==
+            listener);
 
 bool _inside(RenderObject node, RenderObject root) {
   for (RenderObject? at = node; at != null; at = at.parent) {

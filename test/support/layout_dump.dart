@@ -600,27 +600,25 @@ class _Collector {
     // 外面是真的點不到，不算）。
     // 走得夠細，按鈕落在半個像素上時才不會少算到不足 44。
     const pace = 0.25;
-    ({double far, bool covered}) along(Offset step) {
+    final want = Rect.fromCenter(
+      center: rect.center,
+      width: math.max(rect.width, minTapTarget),
+      height: minTapTarget,
+    );
+    double along(Offset step) {
       var far = 0.0;
       while (far < minTapTarget) {
         final at = rect.center + step * (far + pace);
         if ((byPosition || clip.contains(at)) &&
             !tapReachesObject(tester, at, object) &&
             (listener == null || tapListenerAt(tester, at) != listener)) {
-          return (far: far, covered: tapFloatsOver(tester, at, target.owner));
+          // 浮在捲動內容上面、捲一下就讓開的東西不算擋：量它底下的內容。
+          final under = tapPathUnderFloating(tester, at, target.owner, want);
+          if (under == null || !tapPathReaches(under, object, listener)) break;
         }
         far += pace;
       }
-      return (far: far, covered: false);
-    }
-
-    // 浮在捲動內容上面的東西蓋住的那一邊，捲一下就讓開：當作和沒被蓋的另
-    // 一邊一樣大。另一邊自己就不夠的照樣報。
-    double across(Offset step) {
-      final (a, b) = (along(-step), along(step));
-      if (a.covered == b.covered) return a.far + b.far;
-      final (hidden, open) = a.covered ? (a, b) : (b, a);
-      return open.far + math.max(open.far, hidden.far);
+      return far;
     }
 
     final tall =
@@ -630,8 +628,13 @@ class _Collector {
             ?.value ??
         least;
     final enough =
-        (rect.width >= least || across(const Offset(1, 0)) >= least) &&
-        (rect.height >= tall || across(const Offset(0, 1)) >= tall);
+        (rect.width >= least ||
+            // 分頁列左右走過去是隔壁分頁，接的是同一個偵測：寬度只看自己的框。
+            !byPosition &&
+                along(const Offset(-1, 0)) + along(const Offset(1, 0)) >=
+                    least) &&
+        (rect.height >= tall ||
+            along(const Offset(0, -1)) + along(const Offset(0, 1)) >= tall);
     if (enough) return null;
     return (
       problem: '按鈕太小',
