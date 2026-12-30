@@ -4,6 +4,7 @@ import 'package:night_reader/core/chinese/chinese_display.dart';
 
 import '../navigation/still_work.dart';
 import 'app_tokens.dart';
+import 'theme_cover.dart';
 
 /// 換配色或書名的繁簡時，看不見的頁面先留著舊的，等畫面靜止再一頁一幀補換。
 ///
@@ -16,10 +17,21 @@ import 'app_tokens.dart';
 /// 所以不會有一幀看到舊的。補換只是提早做，沒輪到時也是同一幀換上；差在沒指定
 /// 顏色的字會從舊色漸變過來（[Material] 的預設字色），所以上層頁有一直在播的
 /// 動畫時也只等 [AppMotion.latencySettle]。
+///
+/// 看得見的頁面裡也用得到（[batch]）：換配色的蓋圖整張蓋著時，一頁分幾批換，
+/// 一格一批（[ThemeCover]）。這時看不看得見只問蓋圖：圓等每一批都換完才開始
+/// 暈開，沒有蓋圖就馬上換。
 class ThemeWhenShown extends StatefulWidget {
-  const ThemeWhenShown({super.key, required this.child});
+  const ThemeWhenShown({super.key, required this.child}) : batch = null;
+
+  /// 頁面裡的一塊，蓋圖蓋著時第 [batch] 批（從 1 起）才換。
+  const ThemeWhenShown.batch(int this.batch, {super.key, required this.child});
+
+  /// 頁面自己最多分幾批；浮在頁面上的（選單）排在後面一批。
+  static const int pageBatches = 3;
 
   final Widget child;
+  final int? batch;
 
   /// [context] 所在頁面留著配色的那幾層的外面；沒有就是 [context] 自己。
   ///
@@ -46,6 +58,7 @@ class _ThemeWhenShownState extends State<ThemeWhenShown> {
   /// 這一頁現在用的配色與內容。
   ThemeData? _theme;
   late CupertinoThemeData _cupertino;
+  late DefaultSelectionStyle _selection;
 
   /// 這一頁現在照哪一次的繁簡（[ChineseDisplayLook]）。
   Object? _chinese;
@@ -89,21 +102,27 @@ class _ThemeWhenShownState extends State<ThemeWhenShown> {
     // [Theme] 的 Cupertino 配色取自上一層，不一起留著的話，每個讀主題的元件還是
     // 會跟著它重建。
     final cupertino = CupertinoTheme.of(context);
+    // 選字的顏色也是：每一段字都會問它，[Theme] 沒指定時沿用 App 根部的。
+    final selection = DefaultSelectionStyle.of(context);
     final chinese = ChineseDisplayLook.of(context);
-    final shown = TickerMode.valuesOf(context).enabled;
+    final batch = widget.batch;
+    // 每次都問，換到別的蓋圖、或又放行一批時才會重建。
+    final cover = batch == null ? null : ThemeCoverScope.of(context);
+    final covered = batch == null && !TickerMode.valuesOf(context).enabled;
     // 都沒變時內容照常更新：推入一頁也會換掉底下那頁的外殼，不必為它補一幀。
     if (_theme == null ||
-        shown ||
         _due ||
-        (_theme == theme && _chinese == chinese)) {
+        (_theme == theme && _chinese == chinese) ||
+        !(batch == null ? covered : (cover?.holds(batch) ?? false))) {
       _theme = theme;
       _chinese = chinese;
       _cupertino = cupertino;
+      _selection = selection;
       // 換配色時 Navigator 會叫每一個路由重新產生頁面，不是 const 的頁面整頁
       // 重建，所以連內容一起留著。
       _child = widget.child;
-      StillWork.instance.remove(_catchUp);
-    } else {
+      if (batch == null) StillWork.instance.remove(_catchUp);
+    } else if (batch == null) {
       StillWork.instance.add(_catchUp, atMost: AppMotion.latencySettle);
     }
     _due = false;
@@ -112,11 +131,16 @@ class _ThemeWhenShownState extends State<ThemeWhenShown> {
       context: ThemeWhenShown.outsideOf(context),
       child: CupertinoTheme(
         data: _cupertino,
-        child: Theme(
-          data: _theme!,
-          child: look == null
-              ? _child
-              : ChineseDisplayLook(look: look, child: _child),
+        child: DefaultSelectionStyle(
+          selectionColor: _selection.selectionColor,
+          cursorColor: _selection.cursorColor,
+          mouseCursor: _selection.mouseCursor,
+          child: Theme(
+            data: _theme!,
+            child: look == null
+                ? _child
+                : ChineseDisplayLook(look: look, child: _child),
+          ),
         ),
       ),
     );

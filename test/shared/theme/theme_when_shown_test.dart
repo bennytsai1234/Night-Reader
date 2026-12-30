@@ -115,6 +115,52 @@ void main() {
     expect(builds['乙'], 1, reason: '返回時已經換好');
   });
 
+  testWidgets('蓋住的頁裡每一段字也不重建：選字的顏色跟著留住，露出來才換', (tester) async {
+    await tester.pumpWidget(
+      ValueListenableBuilder(
+        valueListenable: seed,
+        builder: (context, color, _) => MaterialApp(
+          navigatorKey: navigator,
+          themeAnimationStyle: AnimationStyle.noAnimation,
+          theme: ThemeData(
+            colorScheme: ColorScheme.fromSeed(seedColor: color),
+            pageTransitionsTheme: const PageTransitionsTheme(
+              builders: {TargetPlatform.android: AppPageTransitionsBuilder()},
+            ),
+          ),
+          home: const Scaffold(body: Text('甲')),
+        ),
+      ),
+    );
+    navigator.currentState!.push(
+      MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('乙'))),
+    );
+    await tester.pumpAndSettle();
+
+    final rebuilt = <String?>[];
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget case final Text text) rebuilt.add(text.data);
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = null);
+    seed.value = Colors.green;
+    await tester.pump();
+    debugOnRebuildDirtyWidget = null;
+    expect(rebuilt, ['乙']);
+
+    navigator.currentState!.pop();
+    await tester.pump(const Duration(milliseconds: 8));
+    final context = tester.element(find.text('甲', skipOffstage: false));
+    expect(
+      DefaultSelectionStyle.of(context).cursorColor,
+      Theme.of(context).colorScheme.primary,
+    );
+    expect(
+      Theme.of(context).colorScheme.primary,
+      ColorScheme.fromSeed(seedColor: Colors.green).primary,
+    );
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('只推入一頁、配色沒換：底下那頁不排補換，不多畫一幀', (tester) async {
     await pumpApp(tester);
     await push(tester, '乙');

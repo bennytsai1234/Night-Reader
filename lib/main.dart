@@ -473,6 +473,8 @@ typedef _AppThemeShape = ({
 class NightReaderApp extends StatelessWidget {
   const NightReaderApp({super.key});
 
+  static final BackdropKey _glassBackdrop = BackdropKey();
+
   @override
   Widget build(BuildContext context) {
     // 一般設定只有深淺與語言影響 App 根部；更新與替換規則等通知不必重建
@@ -544,6 +546,8 @@ class NightReaderApp extends StatelessWidget {
                 child: TransitionOriginRecorder(
                   child: StatusBarStableInset(
                     child: BackdropGroup(
+                      // 每次給新的會讓每一塊玻璃跟著重建。
+                      backdropKey: _glassBackdrop,
                       child: UiLanguageScope(
                         locale: locale,
                         // 切色時暫存的舊畫面也要留在鎖頁下方。
