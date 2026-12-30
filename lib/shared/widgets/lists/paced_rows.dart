@@ -82,7 +82,8 @@ class _PacedRowsState extends State<PacedRows> {
     super.dispose();
   }
 
-  /// 面板由上往下露出：露了多高照動畫算，列離面板上緣多遠每一格都一樣。
+  /// 面板由上往下露出：露了多高照動畫算，列離面板上緣多遠每一格都一樣。多留
+  /// 1 px：列上面的分隔線先露出來。
   void _showExposed() {
     final sheet = _sheet!.findRenderObject();
     if (sheet is! RenderBox || !sheet.hasSize) return;
@@ -90,7 +91,7 @@ class _PacedRowsState extends State<PacedRows> {
         sheet.size.height * AppMotion.sheetCurve.transform(_slide!.value);
     _pace!._batch!.showExposed(
       top: (row) => row.localToGlobal(Offset.zero, ancestor: sheet).dy,
-      shown: shown + math.max(0, _scrolled),
+      shown: shown + 1 + math.max(0, _scrolled),
     );
   }
 
