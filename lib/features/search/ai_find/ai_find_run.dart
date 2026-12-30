@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/background_work/work_phase.dart';
 import 'package:night_reader/core/ai_find/ai_find_library.dart';
+import 'package:night_reader/core/ai_find/ai_find_progress.dart';
 import 'package:night_reader/core/ai_find/ai_find_session.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_log.dart';
@@ -35,7 +36,7 @@ const String aiFindProgressName = 'ai_find';
 /// 讀回暫停的找書，接著做：照存檔建一個新的找書，用現在的 AI 服務設定。
 /// [log] 是同一次開 App 裡暫停前的紀錄。沒有 AI 服務時是 null。
 typedef AiFindReopen = Future<AiFindSession?> Function(
-  String progress,
+  AiFindProgress progress,
   AiRepairLog? log,
 );
 
@@ -61,7 +62,7 @@ class AiFindRun extends RepairRun {
   /// 繼續時照 [progress] 的存檔接著做。
   AiFindRun.paused(
     this._session, {
-    required String this._progress,
+    required AiFindProgress this._progress,
     required this._file,
     Future<void> Function(AiFindRecord record)? save,
     AiFindReopen? reopen,
@@ -84,13 +85,13 @@ class AiFindRun extends RepairRun {
   final AiFindReopen _reopen;
 
   /// 最後存的那一輪開頭（[AiFindSession.restore] 讀的那份）。
-  String? _progress;
+  AiFindProgress? _progress;
 
   static Future<void> _saveRecord(AiFindRecord record) =>
       getIt<AiFindDao>().upsert(record);
 
   static Future<AiFindSession?> _reopenWithService(
-    String progress,
+    AiFindProgress progress,
     AiRepairLog? log,
   ) async {
     final service = await AiRepairSettings().findService();
@@ -110,9 +111,9 @@ class AiFindRun extends RepairRun {
       ..addListener(_sessionChanged);
   }
 
-  void _checkpoint(String progress) {
+  void _checkpoint(AiFindProgress progress) {
     _progress = progress;
-    _file.save(progress);
+    _file.saveLater(() => progress.text);
   }
 
   /// 每一輪的進度從找書本身來：更新通知，也讓頁面重畫。
@@ -194,7 +195,7 @@ class AiFindRun extends RepairRun {
   // 檢查的是即將使用的服務。換了端點或模型，以及舊檔無從核對端點時，
   // 要讓讀者知道舊對話也會一起送出，未確認就保留原狀。
   Future<AiFindSession?> _open(
-    String progress,
+    AiFindProgress progress,
     AiRepairLog? log,
     Future<bool> Function(String label)? confirmChange,
   ) async {
@@ -233,10 +234,10 @@ class AiFindRun extends RepairRun {
 
   @override
   Future<bool> prepareResume() async {
-    final progress = _progress ?? await _file.read();
-    if (progress == null) return false;
     final AiFindSession? next;
     try {
+      final progress = _progress ?? await _readProgress(_file);
+      if (progress == null) return false;
       next = await _open(progress, _session.log, _confirmChange);
     } on FormatException catch (error) {
       AppLog.w('AiFindRun: 接不下去：$error');
@@ -292,7 +293,7 @@ String aiFindServiceLabel(AiService service) =>
     '${service.model}';
 
 /// 只用來顯示的找書（暫停中，還沒按繼續）：不連書源與 AI 服務。
-AiFindSession _display(String progress, AiRepairLog? log) =>
+AiFindSession _display(AiFindProgress progress, AiRepairLog? log) =>
     AiFindSession.restore(
       progress,
       library: (_) => const _NoLibrary(),
@@ -357,6 +358,12 @@ class _NoLibrary implements AiFindLibrary {
 Future<AiReply> _noAsk(List<AiMessage> messages, CancelToken cancelToken) =>
     throw StateError('暫停中的找書不問 AI');
 
+Future<AiFindProgress?> _readProgress(PausedWorkFile file) async =>
+    switch (await file.read()) {
+      final text? => AiFindProgress.parse(text),
+      null => null,
+    };
+
 /// 開 App 時讀回暫停的那一次找書（被系統收掉、從最近使用滑掉都算暫停，
 /// ADR 0058）：搜尋頁的 ✦ 推回它，頁面顯示已暫停。存檔是舊版的、讀不出來
 /// 時照沒找完存成過去的找書。
@@ -367,15 +374,17 @@ Future<void> restorePausedAiFind({
   BackgroundWork? work,
 }) async {
   final store = file ?? PausedWorkFile(aiFindProgressName);
-  final progress = await store.read();
-  if (progress == null || aiFindRuns.current != null) return;
+  final text = await store.read();
+  if (text == null || aiFindRuns.current != null) return;
+  final AiFindProgress progress;
   final AiFindSession session;
   try {
+    progress = AiFindProgress.parse(text);
     session = _display(progress, null);
   } on FormatException catch (error) {
     AppLog.w('AiFindRun: 暫停的找書讀不出來：$error');
     await store.close();
-    final record = AiFindSession.brokenRecord(progress, '夜讀更新了，這次找書接不下去');
+    final record = AiFindSession.brokenRecord(text, '夜讀更新了，這次找書接不下去');
     if (record != null) {
       try {
         await (save ?? AiFindRun._saveRecord)(record);
