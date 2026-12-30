@@ -162,17 +162,17 @@ mixin NativeTouchBinding on GestureBinding, SchedulerBinding {
     super.handleBeginFrame(rawTimeStamp);
   }
 
-  /// 已開始滑行就從走到的地方再走一格，中間沒畫的不補。未開始時最多補一格。
+  /// 放手那一格要走多久。已開始滑行就走一格，中間沒畫的不補。未開始時最多補一格。
   Duration _leadOf(TouchTrack track, int start, Duration frame, int period) {
     final last = _lastFrame;
     if (last == null || frame <= last) return Duration.zero;
     final passed = (frame - last).inMicroseconds;
-    if (track.glide.started) {
-      return Duration(
-        microseconds: track.glide.resumeAt(math.min(passed, period)),
-      );
-    }
-    return Duration(microseconds: math.min(track.sinceMove(start), passed));
+    return Duration(
+      microseconds: math.min(
+        passed,
+        track.glide.started ? period : track.sinceMove(start),
+      ),
+    );
   }
 }
 
@@ -465,7 +465,13 @@ final class TouchTrack {
     if (_time(rest.first) - _recent.last.$1 > _sampleBreak) {
       return TouchRelease._(pointer, Duration.zero, const []);
     }
-    return TouchRelease._(pointer, lead, _recent, glide, !canFling);
+    return TouchRelease._(
+      pointer,
+      lead + glide.reached,
+      _recent,
+      glide,
+      !canFling,
+    );
   }
 
   /// 扣掉顯示取樣的時間，最後的移動已經走完多久。

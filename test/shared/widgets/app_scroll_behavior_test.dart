@@ -400,6 +400,29 @@ void main() {
     expect(path.last, closeTo(atCancel, .01));
   });
 
+  testWidgets('已經先走時離開 App 再回來才放手，從目前的位置接著滑，不回跳', (tester) async {
+    for (final sign in [-1.0, 1.0]) {
+      final list = await open(tester);
+      late double left;
+      final path = await _drag(
+        tester,
+        () => list.offset * -sign,
+        moves: 24,
+        step: Offset(0, 4 * sign),
+        still: 30000,
+        beforeRelease: () {
+          left = list.offset * -sign;
+          tester.binding
+            ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+            ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        },
+      );
+      expect(left - 2000 * -sign, greaterThan(96));
+      expectForward(path);
+      expect(path.last, greaterThan(left + 30));
+    }
+  });
+
   testWidgets('先走碰到邊界就停，不把清單拉出範圍', (tester) async {
     final list = await open(
       tester,

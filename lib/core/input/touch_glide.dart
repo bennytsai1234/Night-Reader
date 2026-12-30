@@ -57,8 +57,8 @@ final class TouchGlide {
 
   bool get started => _curve != null;
 
-  /// 放手那一格經過 [frame] 微秒，要從曲線的哪個時刻接下去。
-  int resumeAt(int frame) => _at.round() + frame;
+  /// 已經走到曲線的哪個時刻，放手從這裡接下去。還沒先走是零。
+  Duration get reached => Duration(microseconds: _at.round());
 
   bool get active => _owner != null && !_finished;
 
