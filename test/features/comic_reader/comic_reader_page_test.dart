@@ -38,7 +38,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../support/reader_menu.dart';
 import '../../support/real_work.dart';
 import '../../support/sheet_entrance.dart';
-import '../../support/sheet_without_motion.dart';
 import 'comic_test_pages.dart';
 import '../../support/volume_keys.dart';
 
@@ -502,6 +501,7 @@ void main() {
       await settle(tester);
       await tester.tap(find.text('漫畫偏好').hitTestable());
       await settle(tester);
+      await waitForSheetContent(tester);
     }
 
     await open(tester, brightness: Brightness.dark);
@@ -846,6 +846,7 @@ void main() {
 
     await tester.tap(find.text('漫畫偏好').hitTestable());
     await settle(tester);
+    await waitForSheetContent(tester);
     expect(readerMenuAt(0), isTrue, reason: '面板開著時選單收起');
 
     await tester.tapAt(const Offset(200, 20));
@@ -876,7 +877,7 @@ void main() {
       await tester.tapAt(const Offset(200, 400));
       await settle(tester);
       await tester.tap(find.text('漫畫偏好').hitTestable());
-      await expectSkeletonWithoutMotion(tester, '漫畫偏好', gap: gap);
+      await expectSkeletonAfterSlide(tester, '漫畫偏好', gap: gap);
       // 關掉面板，再收起選單，下一輪從頭打開。
       await tester.tapAt(const Offset(200, 20));
       await settle(tester);
@@ -891,6 +892,7 @@ void main() {
     await settle(tester);
     await tester.tap(find.text('漫畫偏好').hitTestable());
     await settle(tester);
+    await waitForSheetContent(tester);
     final cell = find.text('喚起選單').first;
     await tester.ensureVisible(cell);
     await settle(tester);

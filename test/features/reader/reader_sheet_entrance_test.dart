@@ -31,7 +31,6 @@ import '../../support/skeleton_match.dart';
 import '../../support/screenshot.dart';
 import '../../support/sheet_edges.dart';
 import '../../support/sheet_entrance.dart';
-import '../../support/sheet_without_motion.dart';
 
 /// 閱讀器內容重的三個面板（外觀與排版、朗讀、替換規則）滑入時先只畫骨架，滑到位
 /// 才在骨架底下逐列建立內容（ADR 0029）。骨架照真的內容的高度畫：從露出來的
@@ -337,7 +336,7 @@ void main() {
         await tester.tap(
           label == '替換規則' ? find.byTooltip(label) : find.text(label),
         );
-        await expectSkeletonWithoutMotion(tester, label, gap: gap);
+        await expectSkeletonAfterSlide(tester, label, gap: gap);
         await closePanel(tester);
       }
     }

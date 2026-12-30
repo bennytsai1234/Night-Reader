@@ -30,6 +30,9 @@ class AppBottomSheet extends StatelessWidget {
   /// 滑入時內容先畫骨架，滑到位才在骨架底下逐列建立、再換成內容
   /// （[GroupedSheetContent]，ADR 0029）。骨架照分組卡片的樣子畫，只放
   /// 分組卡片的面板才開。
+  ///
+  /// 剛打開時先用 [scrollableContent] 頂著、之後才換成 [children] 的，換上時
+  /// 滑入已經播完也照樣先畫骨架；面板開著途中才掛上的整個面板直接畫內容。
   final bool skeletonEntrance;
 
   /// 自訂左側的取消或返回，取代預設關閉鈕。
@@ -74,12 +77,14 @@ class AppBottomSheet extends StatelessWidget {
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     final maxHeight =
         (MediaQuery.sizeOf(context).height - keyboard) * maxHeightFactor;
-    final body = _buildBody(chrome, maxHeight);
+    final body = _WhenOpened(
+      builder: (context, opening) => _buildBody(chrome, maxHeight, opening),
+    );
     if (dirty == null) return body;
     return DiscardChangesScope(dirty: dirty!, blocked: saving, child: body);
   }
 
-  Widget _buildBody(AppChrome chrome, double maxHeight) {
+  Widget _buildBody(AppChrome chrome, double maxHeight, bool opening) {
     return SafeArea(
       top: false,
       child: ConstrainedBox(
@@ -111,6 +116,7 @@ class AppBottomSheet extends StatelessWidget {
                           ? GroupedSheetContent(
                               padding: _contentPadding,
                               background: chrome.groupedBackground,
+                              entrance: opening,
                               children: children,
                             )
                           : PacedRows(
@@ -416,4 +422,21 @@ class SheetHeader extends StatelessWidget {
       ],
     );
   }
+}
+
+/// 記住掛上時面板是不是正要滑入（[AppBottomSheet.isOpening]）。
+class _WhenOpened extends StatefulWidget {
+  const _WhenOpened({required this.builder});
+
+  final Widget Function(BuildContext context, bool opening) builder;
+
+  @override
+  State<_WhenOpened> createState() => _WhenOpenedState();
+}
+
+class _WhenOpenedState extends State<_WhenOpened> {
+  late final bool _opening = AppBottomSheet.isOpening(context);
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _opening);
 }

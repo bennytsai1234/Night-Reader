@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/reader/features/menu/sheet_measuring.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/lists/number_stepper_row.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
 import 'skeleton_match.dart';
@@ -78,7 +79,7 @@ Future<({double height, int measuring})> expectCoveredEntrance(
   }
   expect(heights, hasLength(1), reason: '$label 每格 $gap 毫秒時高度變了');
   if (partial.isNotEmpty) {
-    expect(whole, isNotNull, reason: '$label 每格 $gap 毫秒，滑到位了字還沒量完');
+    expect(whole, isNotNull, reason: '$label 每格 $gap 毫秒，量完就一格建完整個內容');
   }
   // 面板停在小數的位置上時，減回來會差一點點。
   bool near(Rect a, Rect b) =>
@@ -95,4 +96,52 @@ Future<({double height, int measuring})> expectCoveredEntrance(
     expect(missing(frame.marks, from: whole), isEmpty, reason: '$reason多畫了別的');
   }
   return (height: heights.single, measuring: partial.length);
+}
+
+/// 系統開「移除動畫」，測試結束時恢復。
+void removeAnimations(WidgetTester tester) {
+  tester.platformDispatcher.accessibilityFeaturesTestValue =
+      const FakeAccessibilityFeatures(disableAnimations: true);
+  addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+}
+
+/// 剛點下去打開閱讀器面板 [label]，還沒畫下一格時呼叫。露出來的第一格滑入就
+/// 播完了（系統開「移除動畫」、或 [gap] 毫秒比滑入還久）時，那一格照樣只畫
+/// 骨架、一列都還沒建，內容之後在骨架底下建好才換上；不能一格建完整個面板。
+Future<void> expectSkeletonAfterSlide(
+  WidgetTester tester,
+  String label, {
+  required int gap,
+}) async {
+  Finder inSheet(Type type) => find.descendant(
+    of: find.byType(BottomSheet),
+    matching: find.byType(type),
+  );
+  final skeleton = inSheet(SkeletonShapes);
+  bool built() =>
+      inSheet(GroupedSection).evaluate().isNotEmpty ||
+      inSheet(NumberStepperRow).evaluate().isNotEmpty;
+  final reason = '$label 每格 $gap 毫秒';
+  await tester.pump();
+  await tester.pump(Duration(milliseconds: gap));
+  expect(skeleton, findsOneWidget, reason: '$reason，露出來時沒有骨架');
+  expect(built(), isFalse, reason: '$reason，露出來那一格就建了內容');
+  for (var i = 0; i < 100 && !built(); i++) {
+    await tester.pump(const Duration(milliseconds: 16));
+  }
+  expect(built(), isTrue, reason: '$reason，一直沒有內容');
+  expect(skeleton, findsOneWidget, reason: '$reason，內容不是在骨架底下建的');
+  await waitForSheetContent(tester);
+}
+
+/// 等打開的面板換完骨架：格與格隔得久時，滑到位後內容還在骨架底下一列列建。
+Future<void> waitForSheetContent(WidgetTester tester) async {
+  final skeleton = find.descendant(
+    of: find.byType(BottomSheet),
+    matching: find.byType(SkeletonShapes),
+  );
+  for (var i = 0; i < 100 && skeleton.evaluate().isNotEmpty; i++) {
+    await tester.pump(const Duration(milliseconds: 16));
+  }
+  expect(skeleton, findsNothing, reason: '面板的骨架一直沒換完');
 }

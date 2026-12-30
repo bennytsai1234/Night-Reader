@@ -6,7 +6,6 @@ import 'package:night_reader/features/reader/features/highlight/reader_highlight
 import '../../support/tap_reach.dart';
 import '../../support/opener.dart';
 import '../../support/sheet_entrance.dart';
-import '../../support/sheet_without_motion.dart';
 
 void main() {
   final highlight = Highlight(
@@ -38,7 +37,7 @@ void main() {
     await tester.tap(find.text('open'));
     if (gap != null) await expectCoveredEntrance(tester, '標註', gap: gap);
     if (stillGap != null) {
-      await expectSkeletonWithoutMotion(tester, '標註', gap: stillGap);
+      await expectSkeletonAfterSlide(tester, '標註', gap: stillGap);
     }
     await tester.pumpAndSettle();
     return (saved: saved, deleted: deleted);

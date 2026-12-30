@@ -162,11 +162,15 @@ class _GroupedEntrance extends StatefulWidget {
     required this.background,
     required this.builder,
     this.ready = true,
+    this.entrance = false,
     this.fit = StackFit.expand,
   });
 
   final List<Widget> items;
   final bool ready;
+
+  /// 見 [GroupedSheetContent.entrance]。
+  final bool entrance;
   final EdgeInsets padding;
   final Color background;
   final Widget Function(BuildContext context, List<Widget> items) builder;
@@ -185,17 +189,23 @@ class GroupedSheetContent extends StatelessWidget {
     required this.children,
     required this.padding,
     required this.background,
+    this.entrance = false,
   });
 
   final List<Widget> children;
   final EdgeInsets padding;
   final Color background;
 
+  /// 這是面板打開時的內容，只是比滑入晚掛上：滑入已經播完也照樣先畫骨架，
+  /// 不把整個內容擠在一格建完。面板開著途中才換上的內容不給，直接畫。
+  final bool entrance;
+
   @override
   Widget build(BuildContext context) => _GroupedEntrance(
     items: GroupedListView.itemsOf(children),
     padding: padding,
     background: background,
+    entrance: entrance,
     fit: StackFit.loose,
     builder: (context, items) => SingleChildScrollView(
       padding: padding,
@@ -254,8 +264,9 @@ class _GroupedEntranceState extends State<_GroupedEntrance> {
     if (!widget.ready) _entranceShapes = const [];
     final route = pageRouteOf(context);
     final entering =
+        widget.entrance ||
         route != null &&
-        (route.offstage || !(route.animation?.isCompleted ?? true));
+            (route.offstage || !(route.animation?.isCompleted ?? true));
     _stage = entering ? _EntranceStage.entering : _EntranceStage.direct;
     if (!entering) return;
     TransitionSettled.entered(context).then((_) async {
