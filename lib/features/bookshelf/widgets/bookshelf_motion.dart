@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/lists/later_row.dart';
@@ -52,9 +55,10 @@ class BookshelfLayoutMotion {
   final VoidCallback? onRemovalsFaded;
 
   /// 開始一輪動畫、換檢視或換排序的那一格，新露出來的書卡分幾格建
-  /// （[LaterRow]，ADR 0037 策略一）：它們都從全透明淡入，晚幾格看不出來。
-  /// 換檢視時整份在 [AppMotion.stillGap] 內建完，趕在淡化開始之前。
-  final RowBatch newCards = RowBatch(first: 3, perFrame: 3);
+  /// （[LaterRow]，ADR 0037 策略一）。一張都不能在動畫途中才冒出來：換檢視、
+  /// 換排序時趕在 [AppMotion.stillGap]（60Hz 是六格）內建完，淡化在那之後才
+  /// 開始；這裡的動畫則停在起點，建完才起步（[_start]）。
+  final RowBatch newCards = RowBatch(first: 3, perFrame: 3, withinFrames: 5);
 
   final AnimationController _controller;
   final AnimationController _exit;
@@ -125,7 +129,29 @@ class BookshelfLayoutMotion {
   bool? _lastGrid;
   Object? _lastSort;
 
-  bool get _running => _controller.isAnimating;
+  /// 停在起點，等新的書卡建完。
+  bool _held = false;
+
+  bool get _running => _held || _controller.isAnimating;
+
+  /// 從頭播這一輪；新的書卡這一格沒建完的話，停在起點等到最後一張建好的
+  /// 那一格才起步，全部一起淡入。
+  Future<void> _start() async {
+    _held = false;
+    final generation = ++_generation;
+    _controller.forward(from: 0);
+    final frames = await newCards.begin();
+    bool current() => generation == _generation && _running;
+    if (frames == 0 || !current()) return;
+    _held = true;
+    _controller.stop();
+    for (var i = 0; i < frames; i++) {
+      await SchedulerBinding.instance.endOfFrame;
+      if (!current()) return;
+    }
+    _held = false;
+    _controller.forward(from: 0);
+  }
 
   /// 位移還剩下的比例：1 是在舊位置，0 是到定位。
   double get _remaining =>
@@ -158,7 +184,7 @@ class BookshelfLayoutMotion {
       // 不讓新檢視的書卡從舊檢視的位置飛過來。
       _dropLeaving();
       _stop();
-      if (animate && previousGrid != null) newCards.begin();
+      if (animate && previousGrid != null) unawaited(newCards.begin());
       return urls;
     }
     // 淡出中的書又出現在資料裡（例如很快又加回書架）：不再淡出，從當下的
@@ -223,9 +249,7 @@ class BookshelfLayoutMotion {
     _dropLeaving();
     _before = before;
     _beforeOpacity = beforeOpacity;
-    _generation++;
-    newCards.begin();
-    _controller.forward(from: 0);
+    unawaited(_start());
     return urls;
   }
 
@@ -251,11 +275,13 @@ class BookshelfLayoutMotion {
 
   void _stop() {
     if (!_running) return;
+    _held = false;
     _controller.stop();
     _finish();
   }
 
   void dispose() {
+    _held = false;
     _controller.dispose();
     _exit.dispose();
   }

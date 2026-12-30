@@ -36,4 +36,38 @@ void main() {
     await tester.pumpWidget(list(12));
     expect(shown(), hasLength(12));
   });
+
+  testWidgets('限定幾格補完時，列數多就一格多建幾列；第一格畫完就知道還要幾格', (tester) async {
+    final batch = RowBatch(first: 2, perFrame: 3, withinFrames: 2);
+    Future<List<int>> build(int count) async {
+      final frames = batch.begin();
+      int shown() => find.byType(Text).evaluate().length;
+      await tester.pumpWidget(
+        MaterialApp(
+          key: UniqueKey(),
+          home: Column(
+            children: [
+              for (var i = 0; i < count; i++)
+                LaterRow(
+                  batch: batch,
+                  height: 20,
+                  child: SizedBox(height: 20, child: Text('列$i')),
+                ),
+            ],
+          ),
+        ),
+      );
+      final counts = [shown()];
+      for (var left = await frames; left > 0; left--) {
+        await tester.pump();
+        counts.add(shown());
+      }
+      return counts;
+    }
+
+    expect(await build(2), [2]);
+    expect(await build(4), [2, 4]);
+    expect(await build(8), [2, 5, 8]);
+    expect(await build(14), [2, 8, 14]);
+  });
 }

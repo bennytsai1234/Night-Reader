@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 // ignore: implementation_imports
 import 'package:file_picker/src/platform/file_picker_platform_interface.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
@@ -17,6 +18,7 @@ import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/core/chinese/chinese_utils.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
+import 'package:night_reader/features/bookshelf/widgets/bookshelf_motion.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_book_tiles.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -240,12 +242,36 @@ void main() {
             .isNotEmpty)
           i,
     ].length;
+    // 這一幀畫出來的新書卡各是多濃；全透明的不畫。
+    Set<int> alphas() {
+      final shown = <int>{};
+      for (final card in find.byType(BookshelfMotionItem).evaluate()) {
+        final item = card.widget as BookshelfMotionItem;
+        if (int.parse(item.id.substring(1)) < 20) continue;
+        final box = card.renderObject! as RenderProxyBox;
+        if (box.child!.debugLayer?.attached != true) continue;
+        final layer = box.debugLayer;
+        shown.add(layer is OpacityLayer ? layer.alpha! : 255);
+      }
+      return shown;
+    }
+
     // 不在這一組的先淡出，淡完才換上。
     final counts = [fresh()];
+    final faded = <int>{};
+    final seen = <int>{};
     while (tester.binding.hasScheduledFrame) {
-      await tester.pump(const Duration(microseconds: 8333));
+      // 每幀都慢的手機。
+      await tester.pump(const Duration(milliseconds: 33));
       counts.add(fresh());
+      final shown = alphas();
+      if (shown.isEmpty) continue;
+      faded.addAll(shown);
+      seen.add(counts.last);
     }
+    expect(faded, hasLength(greaterThan(3)));
+    expect(faded, contains(255));
+    expect(seen, {counts.last}, reason: '看得到的時候全都建好了，不是一波波冒出來');
     final first = counts.indexWhere((count) => count > 0);
     expect(first, greaterThan(0));
     expect(counts[first + 5], counts.last, reason: '幾幀內就補齊');
