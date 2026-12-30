@@ -452,7 +452,7 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
 
   void _apply(SearchScope scope) {
     final changed = widget.onScopeChanged;
-    closeSheetThen(context, () => changed(scope));
+    closeSheetThen(context, (_) => changed(scope));
   }
 }
 

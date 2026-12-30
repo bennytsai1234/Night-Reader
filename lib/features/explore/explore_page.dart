@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
@@ -28,6 +29,7 @@ import 'package:night_reader/core/models/source/explore_kind.dart';
 import 'package:night_reader/features/search/search_page.dart';
 import 'package:night_reader/shared/widgets/lists/expandable_rows.dart';
 import 'package:night_reader/shared/widgets/lists/kept_rows.dart';
+import 'package:night_reader/shared/widgets/lists/later_row.dart';
 import 'package:night_reader/shared/widgets/lists/offscreen_rows.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/features/source_manager/source_editor_page.dart';
@@ -280,6 +282,9 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
   /// 換分組、換類型時整份清單換掉，畫面外的書源晚一格建。
   final _offscreen = OffscreenRows();
 
+  /// 從分組面板換分組時，面板蓋著的書源列。
+  final RowBatch _covered = RowBatch(first: 0, perFrame: 4);
+
   final KeptRows _rows = KeptRows();
   final _searchController = TextEditingController();
 
@@ -381,6 +386,27 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
     }
   }
 
+  /// 從分組面板選了 [group]：面板才剛開始收，上緣 [sheetTop] 以下的列還看
+  /// 不到，不和看得到的擠在同一格建；之後從上面開始一格補幾列，比面板收得快。
+  /// 畫面外的列最後才建。
+  void _selectGroup(String? group, double sheetTop) {
+    if (!mounted) return;
+    const row = AppGrouped.rowMinHeight;
+    final bottom = MediaQuery.sizeOf(context).height;
+    // 多建兩列：下一格面板往下移了一點，上緣的圓角也露出一塊。
+    final uncovered = ((sheetTop - _bodyPadding.top) / row).ceil() + 2;
+    final covered = (bottom / row).ceil() - uncovered;
+    _covered.begin(first: uncovered);
+    _provider!.setGroupFilter(group);
+    _offscreen.holdUntil(_frames(covered ~/ _covered.perFrame + 2));
+  }
+
+  static Future<void> _frames(int count) async {
+    for (var i = 0; i < count; i++) {
+      await SchedulerBinding.instance.endOfFrame;
+    }
+  }
+
   @override
   void dispose() {
     _provider?.removeListener(_onFilterChanged);
@@ -455,7 +481,11 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
             ? null
             : Theme.of(context).colorScheme.primary,
         onPressed: enabled
-            ? () => showExploreSourceGroupsSheet(context, provider)
+            ? () => showExploreSourceGroupsSheet(
+                context,
+                provider,
+                onSelected: _selectGroup,
+              )
             : null,
       ),
       actions: [
@@ -655,30 +685,34 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
     return _rows.of(
       url,
       (name, first, last),
-      () => GroupedSliceItem(
+      () => LaterRow(
         key: ValueKey(url),
-        // 切片只看是不是第一列、最後一列。
-        index: first ? 0 : 1,
-        count: (first ? 1 : 2) + (last ? 0 : 1),
-        child: Selector<ExploreProvider, _ExploreSourceSelection>(
-          selector: (_, provider) {
-            final isExpanded = provider.expandedSourceUrl == url;
-            return (
-              isExpanded: isExpanded,
-              isLoadingKinds: isExpanded && provider.isLoadingKinds,
-              kinds: isExpanded
-                  ? provider.expandedKinds
-                  : const <ExploreKind>[],
-            );
-          },
-          shouldRebuild: _exploreSourceSelectionChanged,
-          builder: (context, selection, _) => _buildSourceItem(
-            context,
-            provider,
-            source,
-            isExpanded: selection.isExpanded,
-            isLoadingKinds: selection.isLoadingKinds,
-            kinds: selection.kinds,
+        batch: _covered,
+        height: AppGrouped.rowMinHeight,
+        child: GroupedSliceItem(
+          // 切片只看是不是第一列、最後一列。
+          index: first ? 0 : 1,
+          count: (first ? 1 : 2) + (last ? 0 : 1),
+          child: Selector<ExploreProvider, _ExploreSourceSelection>(
+            selector: (_, provider) {
+              final isExpanded = provider.expandedSourceUrl == url;
+              return (
+                isExpanded: isExpanded,
+                isLoadingKinds: isExpanded && provider.isLoadingKinds,
+                kinds: isExpanded
+                    ? provider.expandedKinds
+                    : const <ExploreKind>[],
+              );
+            },
+            shouldRebuild: _exploreSourceSelectionChanged,
+            builder: (context, selection, _) => _buildSourceItem(
+              context,
+              provider,
+              source,
+              isExpanded: selection.isExpanded,
+              isLoadingKinds: selection.isLoadingKinds,
+              kinds: selection.kinds,
+            ),
           ),
         ),
       ),

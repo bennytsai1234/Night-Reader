@@ -753,6 +753,55 @@ void main() {
     expect(find.text('書源分組'), findsNothing);
   });
 
+  testWidgets('選「全部」還原清單：面板蓋著的列晚點建，露出來的每一格都已經建好', (tester) async {
+    await openPage(tester, [
+      for (var i = 0; i < 40; i++)
+        source('s$i', '書源$i', group: i < 5 ? '分組$i' : null),
+    ]);
+    final rows = find.byType(GroupedSliceItem, skipOffstage: false);
+    final names = find.textContaining(RegExp(r'^書源\d+$'), skipOffstage: false);
+    final settled = names.evaluate().length;
+    final onScreen = [
+      for (var i = 0; i < settled; i++)
+        if (tester.getTopLeft(names.at(i)).dy < 600) i,
+    ].length;
+    await openGroupSheet(tester);
+    await tester.tap(find.text('分組2'));
+    await tester.pumpAndSettle();
+    expect(names, findsOneWidget);
+
+    await openGroupSheet(tester);
+    await tester.tap(find.text('全部・小說源'));
+    await tester.pump();
+    final sheet = find.byType(AppBottomSheet, skipOffstage: false);
+    final rowHeight = tester.getSize(rows.first).height;
+    var before = names.evaluate().length;
+    for (var frame = 0; frame < 60; frame++) {
+      await tester.pump(const Duration(milliseconds: 8));
+      final built = names.evaluate().length;
+      if (frame == 0) {
+        expect(built, greaterThan(before));
+        expect(built, lessThan(onScreen - 3), reason: '面板蓋著的先不建');
+      } else {
+        // 蓋著的一格 4 列；最後畫面外預先建的 6 列照舊在同一格。
+        expect(
+          built - before,
+          lessThanOrEqualTo(built > onScreen ? 6 : 4),
+          reason: '第 $frame 格',
+        );
+      }
+      before = built;
+      // 面板上緣以上看得到的列都在。
+      final top = sheet.evaluate().isEmpty
+          ? 600.0
+          : tester.getTopLeft(sheet).dy.clamp(0.0, 600.0);
+      final last = tester.getTopLeft(names.at(built - 1)).dy;
+      expect(last + rowHeight, greaterThanOrEqualTo(top), reason: '第 $frame 格');
+    }
+    await tester.pumpAndSettle();
+    expect(names.evaluate().length, settled);
+  });
+
   testWidgets('dragging groups updates the saved order', (tester) async {
     final provider = await openPage(tester, [
       source('a', '甲書源', group: 'A'),

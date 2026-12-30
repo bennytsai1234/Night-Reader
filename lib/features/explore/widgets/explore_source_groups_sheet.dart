@@ -15,19 +15,23 @@ import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
+/// 選了分組後面板開始收，再叫 [onSelected]：分組（全部是 null）與面板上緣在
+/// 畫面的哪個高度。
 Future<void> showExploreSourceGroupsSheet(
   BuildContext context,
-  ExploreProvider provider,
-) => AppBottomSheet.showCustom<void>(
+  ExploreProvider provider, {
+  required void Function(String? group, double sheetTop) onSelected,
+}) => AppBottomSheet.showCustom<void>(
   context: context,
   isScrollControlled: true,
-  builder: (_) => _ExploreSourceGroupsSheet(provider),
+  builder: (_) => _ExploreSourceGroupsSheet(provider, onSelected),
 );
 
 class _ExploreSourceGroupsSheet extends StatefulWidget {
-  const _ExploreSourceGroupsSheet(this.provider);
+  const _ExploreSourceGroupsSheet(this.provider, this.onSelected);
 
   final ExploreProvider provider;
+  final void Function(String? group, double sheetTop) onSelected;
 
   @override
   State<_ExploreSourceGroupsSheet> createState() =>
@@ -235,8 +239,8 @@ class _ExploreSourceGroupsSheetState extends State<_ExploreSourceGroupsSheet> {
   }
 
   void _selectGroup(BuildContext context, String? group) {
-    final provider = this.provider;
-    closeSheetThen(context, () => provider.setGroupFilter(group));
+    final onSelected = widget.onSelected;
+    closeSheetThen(context, (sheetTop) => onSelected(group, sheetTop));
   }
 }
 

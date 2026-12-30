@@ -15,11 +15,15 @@ class RowBatch {
   final int perFrame;
 
   int? _built;
+  int _first = 0;
   int _generation = 0;
 
   /// 下一次畫的那一格（正在建的話就是這一格）是一整批新的列。系統關閉動畫時
   /// 內容立刻就看得到，照舊一次建完。
-  void begin() {
+  ///
+  /// [first] 是這一批前幾列馬上建，沒給就照平常的：看得到幾列每次不同時
+  /// （上面還蓋著面板）由呼叫的地方算。
+  void begin({int? first}) {
     if (SchedulerBinding
         .instance
         .platformDispatcher
@@ -28,6 +32,7 @@ class RowBatch {
       return;
     }
     _built = 0;
+    _first = first ?? this.first;
     final generation = ++_generation;
     SchedulerBinding.instance.endOfFrame.then((_) {
       if (generation == _generation) _built = null;
@@ -39,7 +44,7 @@ class RowBatch {
     final built = _built;
     if (built == null) return 0;
     _built = built + 1;
-    return built < first ? 0 : (built - first) ~/ perFrame + 1;
+    return built < _first ? 0 : (built - _first) ~/ perFrame + 1;
   }
 }
 

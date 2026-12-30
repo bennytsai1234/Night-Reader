@@ -37,6 +37,31 @@ void main() {
     expect(shown(), hasLength(12));
   });
 
+  testWidgets('這一批可以另外給前幾列馬上建，之後的批次照原本的', (tester) async {
+    final batch = RowBatch(first: 2, perFrame: 3);
+    Future<int> built(String name) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Column(
+            key: ValueKey(name),
+            children: [
+              for (var i = 0; i < 9; i++)
+                LaterRow(batch: batch, height: 20, child: Text('列$i')),
+            ],
+          ),
+        ),
+      );
+      return find.byType(Text).evaluate().length;
+    }
+
+    batch.begin(first: 5);
+    expect(await built('甲'), 5);
+    await tester.pumpAndSettle();
+    batch.begin();
+    expect(await built('乙'), 2);
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('系統關閉動畫時一次建完，不讓空位一格一格補滿', (tester) async {
     tester.platformDispatcher.accessibilityFeaturesTestValue =
         const FakeAccessibilityFeatures(disableAnimations: true);
