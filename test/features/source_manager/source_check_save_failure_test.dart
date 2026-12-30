@@ -53,6 +53,7 @@ void main() {
   late _FailingDao dao;
   late CheckSourceService service;
   late List<String> checked;
+  Future<void> Function(String url)? onCheck;
   final urls = [for (var i = 0; i < 4; i++) 'https://s$i.example'];
 
   setUp(() async {
@@ -69,10 +70,12 @@ void main() {
         BookSource(bookSourceUrl: url, bookSourceName: url),
     ]);
     checked = [];
+    onCheck = null;
     service = CheckSourceService(
       sourceDao: dao,
       spawn: (source, config, timeout) async {
         checked.add(source.bookSourceUrl);
+        await onCheck?.call(source.bookSourceUrl);
         return SourceCheckIsolateHandle(
           result: Future.value(
             SourceCheckIsolateResult(
@@ -106,9 +109,13 @@ void main() {
     expect(job.phase, WorkPhase.paused);
     expect(BackgroundWork.instance.isBusy, isFalse);
     expect(file.closed, isFalse);
-    expect(SourceCheckPlan.decode(file.text!)!.remaining, [urls[1], urls[2]]);
+    // App 重開後從存檔讀回來，說的一樣。
+    final restored = SourceCheckPlan.decode(file.text!)!;
+    expect(restored.remaining, [urls[1], urls[2]]);
     final plan = PausedSourceCheck.instance.plan!;
-    expect(sourceCheckPausedText(plan), '2 個沒存成功，校驗了 2／4 個');
+    for (final kept in [plan, restored]) {
+      expect(sourceCheckPausedText(kept), '2 個沒存成功，校驗了 2／4 個');
+    }
 
     checked.clear();
     dao.failing = {};
@@ -142,9 +149,108 @@ void main() {
   test('ended while paused, the summary counts the skipped ones too', () async {
     final plan = SourceCheckPlan(urls, finished: {urls[0]});
     PausedSourceCheck.instance.hold(plan, _MemoryFile());
-    expect(sourceCheckPausedText(plan), '已暫停，校驗了 1／4 個');
+    expect(sourceCheckPausedText(plan), '已暫停，校驗了 1／4 個，略過 1 個');
     await PausedSourceCheck.instance.end(service: service);
     expect(service.lastReport.summary, startsWith('已結束，校驗了 1/4 個'));
     expect(service.lastReport.summary, endsWith('略過 1'));
+  });
+
+  test('paused while results cannot be saved, it says so until they are, and '
+      'ending says it too', () async {
+    dao.failing = {urls[1]};
+    final job = SourceCheckJob.of(
+      service,
+      SourceCheckPlan(urls),
+      file: _MemoryFile(),
+    );
+    onCheck = (url) async {
+      if (url == urls[3]) job.pauseFromSystem();
+    };
+    await job.run();
+    final plan = PausedSourceCheck.instance.plan!;
+    expect(plan.unsaved, {urls[1]});
+    expect(sourceCheckPausedText(plan), startsWith('1 個沒存成功，校驗了 '));
+
+    await PausedSourceCheck.instance.end(service: service);
+    expect(service.lastReport.summary, startsWith('1 個沒存成功，校驗了 '));
+  });
+
+  test('a source replaced during the check is counted as skipped while '
+      'paused', () async {
+    final job = SourceCheckJob.of(
+      service,
+      SourceCheckPlan(urls),
+      file: _MemoryFile(),
+    );
+    onCheck = (url) async {
+      if (url == urls[0]) {
+        await dao.upsert(
+          BookSource(
+            bookSourceUrl: url,
+            bookSourceName: url,
+            searchUrl: '/new?q={{key}}',
+          ),
+        );
+      }
+    };
+    dao.failing = {urls[1]};
+    await job.run();
+    final plan = PausedSourceCheck.instance.plan!;
+    expect(sourceCheckPausedText(plan), '1 個沒存成功，校驗了 3／4 個，略過 1 個');
+    expect(service.lastReport.summary, startsWith('1 個沒存成功，校驗了 3/4 個'));
+    expect(service.lastReport.summary, endsWith('略過 1'));
+  });
+
+  test('a source whose address ends with a space is the one that is checked, '
+      'not the other one on the same site', () async {
+    final spaced = '${urls[0]} ';
+    await dao.upsert(BookSource(bookSourceUrl: spaced, bookSourceName: '漫畫'));
+    final file = _MemoryFile();
+    await SourceCheckJob.of(
+      service,
+      SourceCheckPlan([spaced, ' ']),
+      file: file,
+    ).run();
+
+    expect(checked, [spaced]);
+    expect(PausedSourceCheck.instance.isPaused, isFalse);
+    expect(file.closed, isTrue);
+    expect(service.lastReport.healthyCount, 1);
+    expect(service.lastReport.stopped, isFalse);
+    expect((await dao.getByUrl(spaced))!.lastCheckTime, greaterThan(0));
+    expect((await dao.getByUrl(urls[0]))!.lastCheckTime, 0);
+  });
+
+  test('a spaced address that could not be saved is checked again on '
+      'continue', () async {
+    final spaced = '${urls[0]} ';
+    await dao.upsert(BookSource(bookSourceUrl: spaced, bookSourceName: '漫畫'));
+    dao.failing = {spaced};
+    await SourceCheckJob.of(
+      service,
+      SourceCheckPlan([spaced, urls[1]]),
+      file: _MemoryFile(),
+    ).run();
+    expect(PausedSourceCheck.instance.plan!.unsaved, {spaced});
+
+    dao.failing = {};
+    checked.clear();
+    final (kept, file) = PausedSourceCheck.instance.take()!;
+    await SourceCheckJob.of(service, kept, file: file).run();
+    expect(checked, [spaced]);
+    expect(PausedSourceCheck.instance.isPaused, isFalse);
+    expect((await dao.getByUrl(spaced))!.lastCheckTime, greaterThan(0));
+  });
+
+  test('progress saved by an older version, with the space cut off, checks '
+      'that source again', () {
+    final spaced = '${urls[0]} ';
+    final saved = SourceCheckPlan(
+      [spaced, urls[1]],
+      finished: {urls[0], urls[1]},
+    );
+    final restored = SourceCheckPlan.decode(saved.encode())!;
+    expect(restored.finished, {urls[1]});
+    expect(restored.remaining, [spaced]);
   });
 }

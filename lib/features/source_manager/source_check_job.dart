@@ -18,13 +18,16 @@ const String sourceCheckProgressName = 'check_sources';
 /// 報告接在做完的那些後面。
 class SourceCheckPlan {
   SourceCheckPlan(
-    this.urls, {
+    Iterable<String> urls, {
     Set<String>? finished,
     List<SourceCheckEntry>? entries,
     Set<String>? awaitingRecheck,
-  }) : finished = finished ?? {},
+    Set<String>? unsaved,
+  }) : urls = CheckSourceService.checkableUrls(urls),
+       finished = finished ?? {},
        entries = entries ?? [],
-       awaitingRecheck = awaitingRecheck ?? {};
+       awaitingRecheck = awaitingRecheck ?? {},
+       unsaved = unsaved ?? {};
 
   /// 這次要校驗的書源，照順序。
   final List<String> urls;
@@ -39,16 +42,20 @@ class SourceCheckPlan {
   /// 第二次開始，不會校驗到第三次。
   final Set<String> awaitingRecheck;
 
-  /// 上次跑完有幾個結果沒存成功；暫停中的字照它寫，不進存檔。
-  int unsaved = 0;
+  /// 校驗過、結果卻沒存成功的書源：不算校驗完，暫停中的字與結束後的摘要說
+  /// 有幾個；接著做時存好了就拿掉。
+  final Set<String> unsaved;
+
+  /// 校驗途中換過規則、或已經刪掉的書源有幾個：算校驗完，但沒有結果。
+  int get skipped => finished.length - entries.length;
 
   List<String> get remaining => [
     for (final url in urls)
       if (!finished.contains(url)) url,
   ];
 
-  /// 存檔的格式版本：舊版讀不懂的改動才加一。[awaitingRecheck] 是後來加的，
-  /// 沒有這一欄的存檔照樣讀得回來。
+  /// 存檔的格式版本：舊版讀不懂的改動才加一。[awaitingRecheck] 與 [unsaved]
+  /// 是後來加的，沒有這兩欄的存檔照樣讀得回來。
   static const int version = 1;
 
   String encode() => jsonEncode({
@@ -57,9 +64,11 @@ class SourceCheckPlan {
     'finished': [...finished],
     'entries': [for (final entry in entries) entry.toJson()],
     'awaitingRecheck': [...awaitingRecheck],
+    'unsaved': [...unsaved],
   });
 
-  /// 讀回 [encode] 存的；格式不對是 null。
+  /// 讀回 [encode] 存的；格式不對是 null。只認 [urls] 裡的：舊版記的網址去掉
+  /// 了頭尾的空格，校驗到的可能是別的書源，不算，重校。
   static SourceCheckPlan? decode(String text) {
     try {
       final json = jsonDecode(text);
@@ -69,14 +78,21 @@ class SourceCheckPlan {
         'finished': final List<Object?> finished,
         'entries': final List<Object?> entries,
       }) {
+        final known = {for (final url in urls) '$url'};
+        Set<String> listed(Object? saved) => {
+          if (saved is List)
+            for (final url in saved)
+              if (known.contains('$url')) '$url',
+        };
         return SourceCheckPlan(
-          [for (final url in urls) '$url'],
-          finished: {for (final url in finished) '$url'},
-          entries: [...entries.map(SourceCheckEntry.fromJson).nonNulls],
-          awaitingRecheck: switch (json['awaitingRecheck']) {
-            final List<Object?> waiting => {for (final url in waiting) '$url'},
-            _ => null,
-          },
+          known,
+          finished: listed(finished),
+          entries: [
+            for (final entry in entries.map(SourceCheckEntry.fromJson).nonNulls)
+              if (known.contains(entry.sourceUrl)) entry,
+          ],
+          awaitingRecheck: listed(json['awaitingRecheck']),
+          unsaved: listed(json['unsaved']),
         );
       }
     } on FormatException {
@@ -135,7 +151,8 @@ class PausedSourceCheck extends ChangeNotifier {
     service?.showStoppedReport(
       plan.entries,
       plan.urls.length,
-      skipped: plan.finished.length - plan.entries.length,
+      unsaved: plan.unsaved,
+      skipped: plan.skipped,
     );
     await file.close();
   }
@@ -160,8 +177,8 @@ class PausedSourceCheck extends ChangeNotifier {
   }
 }
 
-/// 照 [CheckSourceService.check] 校驗：測試換掉它。
-typedef SourceCheckRunner = Future<void> Function(
+/// 照 [CheckSourceService.check] 校驗，回傳這次的報告：測試換掉它。
+typedef SourceCheckRunner = Future<SourceCheckReport?> Function(
   List<String> urls, {
   required int doneBefore,
   required List<SourceCheckEntry> earlier,
@@ -280,18 +297,18 @@ class SourceCheckJob implements BackgroundJob {
     if (!_work.begin(this, status)) return;
     current = this;
     _phase = WorkPhase.running;
-    plan.unsaved = 0;
     void update() => _work.update(this, status);
     _changes.addListener(update);
     _file.saveLater(plan.encode);
     try {
-      await _check(
+      final report = await _check(
         plan.remaining,
         doneBefore: plan.finished.length,
         earlier: [...plan.entries],
         onFinished: (url, entry) {
           plan.finished.add(url);
           plan.awaitingRecheck.remove(url);
+          plan.unsaved.remove(url);
           if (entry != null) plan.entries.add(entry);
           if (_phase != WorkPhase.ending) _file.saveLater(plan.encode);
         },
@@ -301,7 +318,10 @@ class SourceCheckJob implements BackgroundJob {
           if (_phase != WorkPhase.ending) _file.saveLater(plan.encode);
         },
       );
-      if (_phase == WorkPhase.running) plan.unsaved = plan.remaining.length;
+      if (report != null && report.unsaved.isNotEmpty) {
+        plan.unsaved.addAll(report.unsaved);
+        if (_phase != WorkPhase.ending) _file.saveLater(plan.encode);
+      }
     } finally {
       _changes.removeListener(update);
       if (identical(current, this)) current = null;

@@ -18,10 +18,11 @@ import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:night_reader/shared/widgets/loading_spinner.dart';
 
 /// 「已暫停，校驗了 37／199 個」：校驗膠囊與校驗詳情用同一句。有結果沒存成功
-/// 才停在這裡的，改說幾個沒存成功。
+/// 的改說幾個沒存成功；途中換過規則或刪掉的，後面加「，略過 N 個」。
 String sourceCheckPausedText(SourceCheckPlan plan) =>
-    '${plan.unsaved > 0 ? '${plan.unsaved} 個沒存成功' : '已暫停'}，'
-    '校驗了 ${plan.finished.length}／${plan.urls.length} 個';
+    '${plan.unsaved.isNotEmpty ? '${plan.unsaved.length} 個沒存成功' : '已暫停'}，'
+    '校驗了 ${plan.finished.length}／${plan.urls.length} 個'
+    '${plan.skipped > 0 ? '，略過 ${plan.skipped} 個' : ''}';
 
 /// 按了暫停或結束、還沒停好時寫的字；其他時候是 null。校驗膠囊與校驗詳情
 /// 用同一句。

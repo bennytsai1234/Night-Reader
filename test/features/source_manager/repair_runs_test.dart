@@ -565,12 +565,13 @@ void main() {
               for (final (i, url) in urls.indexed) {
                 if (i >= stopAfter) {
                   await cancel.future;
-                  return;
+                  return null;
                 }
                 await Future<void>.delayed(Duration.zero);
                 onFinished(url, entry(url));
                 changes.value++;
               }
+              return null;
             },
         file: file,
         paused: paused,
@@ -618,7 +619,7 @@ void main() {
           required onFinished,
           required awaitingRecheck,
           required onAwaitingRecheck,
-        }) async {},
+        }) async => null,
         file: _MemoryFile(),
         paused: PausedSourceCheck(file: _MemoryFile.new),
         work: work,

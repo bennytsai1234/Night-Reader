@@ -643,6 +643,16 @@ class CheckSourceService extends ChangeNotifier {
     _notifyIfAlive();
   }
 
+  /// [urls] 裡能校驗的：去掉空白的與重複的，照原本的順序。書源網址是書源的
+  /// 識別，頭尾有空格也是它的一部分（匯入原樣保留），整理過就找不到它，或
+  /// 找到同一個網站的另一個書源。
+  static List<String> checkableUrls(Iterable<String> urls) => [
+    ...{
+      for (final url in urls)
+        if (url.trim().isNotEmpty) url,
+    },
+  ];
+
   /// 校驗 [urls]。[onResult] 收到每個書源這次校驗的完整結果（含診斷），
   /// 逾時是 null：整批修復交給 AI 那段沿用，不再校驗一次。
   /// [spawn] 只在這一輪使用，讓整批修復先備妥這個書源要遮的值。
@@ -692,6 +702,7 @@ class CheckSourceService extends ChangeNotifier {
   void showStoppedReport(
     List<SourceCheckEntry> entries,
     int plannedCount, {
+    Set<String> unsaved = const {},
     int skipped = 0,
   }) {
     if (_phase != _CheckPhase.idle) return;
@@ -702,6 +713,7 @@ class CheckSourceService extends ChangeNotifier {
     _lastReport = SourceCheckReport(
       entries,
       plannedCount: plannedCount,
+      unsaved: {...unsaved},
       skipped: skipped,
     );
     _statusMsg = _lastReport.summary;
@@ -718,15 +730,13 @@ class CheckSourceService extends ChangeNotifier {
     void Function(String sourceUrl)? onAwaitingRecheck,
     SourceCheckSpawner spawn,
   ) async {
-    final normalizedUrls = LinkedHashSet<String>.from(
-      urls.map((url) => url.trim()).where((url) => url.isNotEmpty),
-    ).toList(growable: false);
+    final sourceUrls = checkableUrls(urls);
     final config = _config.normalized();
     _phase = _CheckPhase.checking;
     _checkingAgain = false;
     _writeFailureLogged = false;
-    CrashTrail.action('開始校驗書源（${normalizedUrls.length} 個）');
-    _totalCount = doneBefore + normalizedUrls.length;
+    CrashTrail.action('開始校驗書源（${sourceUrls.length} 個）');
+    _totalCount = doneBefore + sourceUrls.length;
     _currentCount = doneBefore;
     _statusMsg = '準備校驗';
     _lastReport = SourceCheckReport.empty;
@@ -735,7 +745,7 @@ class CheckSourceService extends ChangeNotifier {
     _timedOutSourceUrls.clear();
     _awaitingRecheck
       ..clear()
-      ..addAll(normalizedUrls.where(awaitingRecheck.contains));
+      ..addAll(sourceUrls.where(awaitingRecheck.contains));
     _activeTasks.clear();
     _pendingStatusWrites.clear();
     _unwrittenUrls.clear();
@@ -802,7 +812,7 @@ class CheckSourceService extends ChangeNotifier {
 
     try {
       await checkRound([
-        for (final url in normalizedUrls)
+        for (final url in sourceUrls)
           if (!_awaitingRecheck.contains(url)) url,
       ], again: false);
       if (isChecking && _awaitingRecheck.isNotEmpty) {
@@ -842,7 +852,7 @@ class CheckSourceService extends ChangeNotifier {
     _lastReport = SourceCheckReport(
       [
         ...earlier,
-        for (final url in normalizedUrls)
+        for (final url in sourceUrls)
           if (!_discarded.contains(url) && !unsaved.contains(url))
             ?results[url],
       ],

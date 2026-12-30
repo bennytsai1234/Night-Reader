@@ -27,7 +27,11 @@ void main() {
 
   /// 標記存好的書源。
   late List<String> marked;
+
+  /// 正在存標記時要做的事。
+  void Function()? onMark;
   setUp(() {
+    onMark = null;
     asked = [];
     marked = [];
   });
@@ -41,6 +45,7 @@ void main() {
     Map<String, RepairDone> done = const {},
   }) {
     Future<void> mark(BookSource source) async {
+      onMark?.call();
       if (failing.contains(source.bookSourceName)) {
         throw StateError('資料庫寫不進去');
       }
@@ -135,4 +140,17 @@ void main() {
     expect(batch.unstableItems, batch.items.skip(1), reason: '沒標到的不列可移除');
     expect(batch.done, hasLength(2));
   });
+
+  for (final ended in [false, true]) {
+    test('${ended ? 'ended' : 'paused'} while the last mark is being saved '
+        'and it fails, it ${ended ? 'is over' : 'can still go on'}', () async {
+      final batch = batchOf([same(0)], gone: true, failing: {'源0'});
+      onMark = ended ? batch.stop : batch.pause;
+      await batch.start();
+      expect(batch.items.single.outcome, RepairOutcome.notSaved);
+      expect(batch.isPaused, !ended);
+      expect(batch.isFinished, ended);
+      expect(batch.done, isEmpty);
+    });
+  }
 }
