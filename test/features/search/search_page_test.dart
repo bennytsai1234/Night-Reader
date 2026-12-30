@@ -1629,7 +1629,13 @@ void main() {
       matching: find.byType(GroupedRow, skipOffstage: false),
       skipOffstage: false,
     );
-    // 第一格面板還在畫面外，書源列從看得到的下一格起一格補三列。
+    // 第一格面板還在畫面外，書源列一列都不建；從下一格起一格補三列。
+    expect(
+      rows.evaluate().where(
+        (row) => (row.widget as GroupedRow).title.startsWith('書源 '),
+      ),
+      isEmpty,
+    );
     final hidden = rows.evaluate().length;
     var built = hidden;
     for (var i = 0; i < 10; i++) {
