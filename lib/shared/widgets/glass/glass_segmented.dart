@@ -61,6 +61,23 @@ class GlassSegmented<T> extends StatefulWidget implements GroupedSkeletonItem {
       _widestSegment(context, segments, (_) => true, dense: dense) <=
       (width - _kThumbInset * 2) / segments.length;
 
+  /// 不撐滿時整條軌道照字排出來的寬。每段都照選中的粗體量，換選項不會讓
+  /// 呼叫端的排法跟著換。
+  double naturalWidth(BuildContext context) =>
+      segments.length *
+          _widestSegment(context, segments, (_) => true, dense: dense) +
+      _kThumbInset * 2;
+
+  /// 同一條控件改成撐滿可用寬度。
+  GlassSegmented<T> expanded() => GlassSegmented<T>(
+    key: key,
+    segments: segments,
+    selected: selected,
+    onChanged: onChanged,
+    onReselected: onReselected,
+    dense: dense,
+  );
+
   /// [width] 寬的軌道分 [count] 段時，一段多寬。
   static double segmentWidth(double width, int count) =>
       (width - _kThumbInset * 2) / count;
