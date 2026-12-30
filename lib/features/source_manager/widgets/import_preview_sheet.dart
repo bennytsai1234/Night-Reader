@@ -56,6 +56,8 @@ Future<void> importSourcesWithPreview(
   final count = sources.isEmpty
       ? (imported: 0, merged: 0)
       : await (importer ?? importService.importSources)(sources);
+  // 清單換新的那一幀先畫完再提示，兩件事不擠在同一幀（ADR 0037 策略一）。
+  if (sources.isNotEmpty) await WidgetsBinding.instance.endOfFrame;
   final unsupported = sources
       .where((source) => source.sourceKind == BookSourceKind.unsupported)
       .length;

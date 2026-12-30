@@ -846,6 +846,21 @@ void main() {
     expect(tester.getRect(buttons.last).left - field.right, AppSpacing.md);
   });
 
+  testWidgets('系統關閉動畫時進出多選：直接換好，不出錯', (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await pumpPage(tester);
+    await tester.longPress(find.text('書源0'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('選取'));
+    await tester.pumpAndSettle();
+    expect(find.text('完成'), findsOneWidget);
+    await tester.tap(find.text('完成'));
+    await tester.pumpAndSettle();
+    expect(find.text('完成'), findsNothing);
+  });
+
   testWidgets('多選途中可以換關鍵字接著勾，先前勾的還在', (tester) async {
     await pumpPage(tester);
     final provider = Provider.of<SourceManagerProvider>(

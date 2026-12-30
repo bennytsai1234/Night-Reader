@@ -53,6 +53,9 @@ class CoverReveal {
   /// 從 [since] 起排隊最久多久，到了就把剩下的在同一幀建完；null 是不限。
   final Duration? within;
 
+  /// [within] 到了：之後才排進來的（清單還在捲）直接建，不然永遠等不完。
+  bool _late = false;
+
   /// 從哪一幀開始算 [within]；沒給就是第一塊排進來的那一幀。
   Duration? since;
 
@@ -112,9 +115,9 @@ class CoverReveal {
     SchedulerBinding.instance.addPostFrameCallback((now) {
       _granting = false;
       final start = since ??= now;
-      final late = within != null && now - start >= within!;
+      _late = within != null && now - start >= within!;
       for (final slot
-          in _steps.keys.take(late ? _steps.length : perFrame).toList()) {
+          in _steps.keys.take(_late ? _steps.length : perFrame).toList()) {
         _steps.remove(slot)?.call();
       }
       if (_steps.isNotEmpty) _grantNext();
@@ -211,7 +214,7 @@ class _CoverRevealSlotState extends State<CoverRevealSlot> {
     // 換了一輪等待（重新載入）或等待結束：舊的那一輪不再等這一塊，它排著的
     // 這一塊一律作廢（建之前都核對還是不是這一輪的）。
     _release();
-    if (reveal == null || !reveal.paced) {
+    if (reveal == null || !reveal.paced || reveal._late) {
       _granted = true;
       return;
     }
