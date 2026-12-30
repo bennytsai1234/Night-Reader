@@ -509,7 +509,12 @@ class _AppTransitionState extends State<_AppTransition>
                 widget.transition,
                 trip: _under.of(widget.secondaryAnimation),
               );
-        return under.wrap(top.wrap(child!, size), background);
+        final allowSnapshotting = _route.allowSnapshotting;
+        return under.wrap(
+          top.wrap(child!, size, allowSnapshotting: allowSnapshotting),
+          background,
+          allowSnapshotting: allowSnapshotting,
+        );
       },
     );
     return Stack(

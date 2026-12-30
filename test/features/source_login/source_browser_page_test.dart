@@ -135,12 +135,10 @@ void main() {
       ),
     );
     final result = navigator.currentState!.push<String>(
-      MaterialPageRoute(
-        builder: (_) => const SourceBrowserPage(
-          sourceUrl: 'https://site.test',
-          url: 'https://site.test/login',
-          title: '書源',
-        ),
+      SourceBrowserPage.route(
+        sourceUrl: 'https://site.test',
+        url: 'https://site.test/login',
+        title: '書源',
       ),
     );
     await tester.pump();
@@ -154,6 +152,14 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     await tester.pump(const Duration(seconds: 1));
   }
+
+  // 網頁是系統元件，換頁縮放時整頁先畫成一張再縮，樣子可能不對；真的從登入
+  // 與驗證兩個入口開的那一頁也要是這個路由（見 source_login_page_test）。
+  testWidgets('這一頁換頁時不先畫成一張', (tester) async {
+    unawaited(await open(tester));
+    final route = ModalRoute.of(tester.element(find.byType(SourceBrowserPage)));
+    expect(route!.allowSnapshotting, isFalse);
+  });
 
   // 網頁的程式卡住時讀不到內容，「完成」會一直等；這時還要離得開。
   testWidgets('等不到網頁內容時，按返回照樣離開', (tester) async {
