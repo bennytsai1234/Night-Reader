@@ -83,6 +83,7 @@ class LensMotion extends ChangeNotifier {
   bool _tracking = false;
   double _response = 1;
   bool _lifted = false;
+  bool _landing = false;
 
   /// 鏡片中心在第幾格。
   double get position => _anchor + _gap.value;
@@ -96,6 +97,7 @@ class LensMotion extends ChangeNotifier {
   /// 直接放到 [at]，貼平、不動。
   void place(double at) {
     _lifted = false;
+    _landing = false;
     _settle(at);
     notifyListeners();
   }
@@ -129,8 +131,16 @@ class LensMotion extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 放手後停到 [at]：浮著的鏡片一路浮著滑過去，剩 [AppMotion.lensTouchdown]
+  /// 格才落下。點一下和按住拖過去放手，走的是同一段。
+  void landAt(double at, {double? velocity}) {
+    _landing = _lifted;
+    moveTo(at, velocity: velocity);
+  }
+
   /// 按下浮起、放開落下。
   set lifted(bool value) {
+    _landing = false;
     if (_lifted == value) return;
     _lifted = value;
     notifyListeners();
@@ -146,6 +156,10 @@ class LensMotion extends ChangeNotifier {
       damping: AppMotion.lensDamping,
     );
     spring(_gap, 0);
+    if (_landing && _gap.value.abs() < AppMotion.lensTouchdown) {
+      _landing = false;
+      _lifted = false;
+    }
     spring(_lift, _lifted ? 1 : 0);
     if (!_tracking) spring(_pull, 0);
 
