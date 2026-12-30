@@ -22,7 +22,6 @@ void main() {
   late ValueNotifier<int> current;
   late ValueNotifier<List<Bookmark>> bookmarks;
   late ValueNotifier<List<Highlight>> highlights;
-  late ValueNotifier<ThemeData> theme;
 
   final rows = find.byType(GroupedRow, skipOffstage: false);
 
@@ -45,8 +44,6 @@ void main() {
       for (var i = 0; i < 60; i++)
         Highlight(id: i, bookName: '雨城', chapterIndex: i, quote: '標註$i'),
     ]);
-    theme = ValueNotifier(ThemeData.light());
-    addTearDown(theme.dispose);
     addTearDown(panel.dispose);
     addTearDown(current.dispose);
     addTearDown(bookmarks.dispose);
@@ -54,30 +51,24 @@ void main() {
     final chapters = [
       for (var i = 0; i < 300; i++) BookChapter(url: '/c/$i', title: '章$i'),
     ];
-    final home = ReaderSidePanel(
-      controller: panel,
-      panel: ReaderChaptersDrawer(
-        shown: panel.shown,
-        settled: panel.settled,
-        preparing: panel.preparing,
-        onPreparing: panel.waitFor,
-        chapters: chapters,
-        currentChapter: current,
-        titleFor: (index) => chapters[index].title,
-        onChapterTap: (_) {},
-        bookmarks: bookmarks,
-        highlights: highlights,
-      ),
-      child: const ColoredBox(color: Colors.white),
-    );
     await tester.pumpWidget(
-      ValueListenableBuilder(
-        valueListenable: theme,
-        builder: (_, theme, _) => MaterialApp(
-          theme: theme,
-          themeAnimationStyle: AnimationStyle.noAnimation,
-          builder: (_, child) => RepaintBoundary(key: screen, child: child),
-          home: home,
+      MaterialApp(
+        builder: (_, child) => RepaintBoundary(key: screen, child: child),
+        home: ReaderSidePanel(
+          controller: panel,
+          panel: ReaderChaptersDrawer(
+            shown: panel.shown,
+            settled: panel.settled,
+            preparing: panel.preparing,
+            onPreparing: panel.waitFor,
+            chapters: chapters,
+            currentChapter: current,
+            titleFor: (index) => chapters[index].title,
+            onChapterTap: (_) {},
+            bookmarks: bookmarks,
+            highlights: highlights,
+          ),
+          child: const ColoredBox(color: Colors.white),
         ),
       ),
     );
@@ -498,52 +489,6 @@ void main() {
       panel.close();
       await tester.pumpAndSettle(const Duration(milliseconds: 100));
     }
-  });
-
-  testWidgets('面板收著時換配色：那一格不重建目錄；馬上打開，露出來就是新配色', (tester) async {
-    await pump(tester);
-    await openAndWatch(tester, at: 100);
-    panel.close();
-    await tester.pumpAndSettle();
-    expect(rows.evaluate(), isNotEmpty);
-
-    Brightness seen() => Theme.of(
-      tester.element(find.byType(ReaderChaptersDrawer, skipOffstage: false)),
-    ).brightness;
-    var rebuilt = 0;
-    debugOnRebuildDirtyWidget = (element, _) {
-      if (element.widget is ReaderChaptersDrawer ||
-          element.widget is GroupedRow) {
-        rebuilt++;
-      }
-    };
-    addTearDown(() => debugOnRebuildDirtyWidget = null);
-    theme.value = ThemeData.dark();
-    await tester.pump();
-    expect(rebuilt, 0);
-    expect(seen(), Brightness.light);
-
-    // 還沒補換就從左緣拖出來。
-    final finger = await tester.startGesture(const Offset(5, 400));
-    await finger.moveBy(const Offset(60, 0));
-    await tester.pump(const Duration(milliseconds: 8));
-    expect(seen(), Brightness.dark);
-    expect(blanks(tester), isEmpty);
-    await finger.moveBy(const Offset(250, 0));
-    await finger.up();
-    await tester.pumpAndSettle();
-    panel.close();
-    await tester.pumpAndSettle();
-
-    // 畫面靜止之後自己補換。
-    theme.value = ThemeData.light();
-    await tester.pump();
-    expect(seen(), Brightness.dark);
-    await tester.pumpAndSettle(AppMotion.stillGap);
-    await tester.pump(AppMotion.stillGap);
-    await tester.pump();
-    expect(seen(), Brightness.light);
-    debugOnRebuildDirtyWidget = null;
   });
 
   testWidgets('還沒滑出就要求收起，再打開照樣完整', (tester) async {

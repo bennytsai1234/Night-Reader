@@ -6,7 +6,6 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
-import 'package:night_reader/shared/theme/theme_when_shown.dart';
 import 'package:night_reader/shared/widgets/pixel_translation.dart';
 
 /// 開關 [ReaderSidePanel] 的遙控器，由閱讀頁建立與釋放。
@@ -58,8 +57,8 @@ class ReaderSidePanelController {
 /// 速度都照 Flutter 的 Scaffold 抽屜。
 ///
 /// 和 Scaffold 抽屜不同的是面板一直掛著：第一次要用時才建，之後收著時留在
-/// 元件樹裡、不畫，也不跟著閱讀頁重建（沿用上一次的 [panel]）；換配色時等畫面
-/// 靜止才補換，還沒補就打開的話，打開那一幀換上（[ThemeWhenShown]）。打開時先在畫面靜止的那一幀把面板更新好，那一幀很重時再停
+/// 元件樹裡、不畫，也不跟著閱讀頁重建（沿用上一次的 [panel]，主題換了照樣
+/// 跟著變）。打開時先在畫面靜止的那一幀把面板更新好，那一幀很重時再停
 /// [AppMotion.stillGap]，滑出的每一幀只平移面板、改暗幕的濃淡（ADR 0037
 /// 策略一、二）。手指按在左緣時就先準備，往右拖時面板已經建好，只跟著手指
 /// 走（策略四）。
@@ -438,10 +437,7 @@ class _ReaderSidePanelState extends State<ReaderSidePanel>
             ),
             child: FocusScope(
               node: _focusScope,
-              child: RepaintBoundary(
-                key: _panelKey,
-                child: ThemeWhenShown(child: panel),
-              ),
+              child: RepaintBoundary(key: _panelKey, child: panel),
             ),
           ),
         ),
