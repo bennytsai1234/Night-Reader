@@ -30,6 +30,7 @@ import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/widgets/lists/hidden_first_frame.dart';
 import 'package:night_reader/shared/widgets/lists/expandable_rows.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/lists/later_row.dart';
 import 'package:night_reader/shared/widgets/lists/offscreen_rows.dart';
 import 'package:night_reader/features/source_manager/source_editor_page.dart';
 import 'package:night_reader/features/source_manager/source_debug_page.dart';
@@ -189,6 +190,10 @@ class _BookDetailPageState extends State<BookDetailPage>
 
   /// 目錄換倒序、搜尋時整份列都換掉，畫面外的晚一格建。
   final _offscreen = OffscreenRows();
+
+  /// 資料到了，目錄第一批列（連同畫面外預留的）在骨架底下分幾格補。補完才
+  /// 換場，所以最多三格：平板一次有二十幾列，一格就多補幾列，不讓換場更晚。
+  final _firstTocRows = RowBatch(first: 2, perFrame: 3, withinFrames: 3);
 
   BookDetailProvider? _tocOf;
   ({int revision, bool reversed, bool searching})? _shownToc;
@@ -540,6 +545,7 @@ class _BookDetailPageState extends State<BookDetailPage>
               ? const SizedBox.shrink()
               : BookDetailSkeleton(book: book),
           builder: (context) => _buildLoadedSlivers(context),
+          rows: _firstTocRows,
         );
       },
     );
@@ -812,7 +818,11 @@ class _BookDetailPageState extends State<BookDetailPage>
             delegate: SliverChildBuilderDelegate(
               (ctx, i) => KeyedSubtree(
                 key: ValueKey(_tocRowId(provider, i)),
-                child: _tocSlice(ctx, provider, i),
+                child: LaterRow(
+                  batch: _firstTocRows,
+                  height: tocRowExtentOf(ctx),
+                  child: _tocSlice(ctx, provider, i),
+                ),
               ),
               childCount: chapters.length,
               findChildIndexCallback: (key) {

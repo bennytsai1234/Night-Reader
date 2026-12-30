@@ -184,8 +184,8 @@ class BookshelfLayoutMotion {
       // 不讓新檢視的書卡從舊檢視的位置飛過來。
       _dropLeaving();
       _stop();
-      // 按下去那一格還要排整頁的外框，只建一張；其餘五格內建完，手機上看得到
-      // 十幾本時一格四張。
+      // 按下去那一格還要排整頁的外框，只建一張；其餘五格內建完。平常一格三張，
+      // 要建的超過 16 張才變四張（手機的網格連同畫面下緣外預建的共 18 張）。
       if (animate && previousGrid != null) unawaited(newCards.begin(first: 1));
       return urls;
     }

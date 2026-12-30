@@ -43,17 +43,21 @@ void main() {
   });
 
   // 60Hz、每格都慢一倍的手機，與忙到一格隔 50、120 毫秒時。
-  for (final (scale, frame, count) in const [
-    (1.0, Duration(microseconds: 16667), 10),
-    (1.3, Duration(microseconds: 16667), 10),
-    (2.0, Duration(microseconds: 16667), 10),
-    (1.0, Duration(microseconds: 33333), 10),
-    (1.0, Duration(microseconds: 33333), 30),
-    (1.0, Duration(milliseconds: 50), 60),
-    (1.0, Duration(milliseconds: 120), 60),
+  for (final (scale, frame, count, up) in const [
+    (1.0, Duration(microseconds: 16667), 10, false),
+    (1.0, Duration(microseconds: 16667), 10, true),
+    (1.3, Duration(microseconds: 16667), 10, false),
+    (2.0, Duration(microseconds: 16667), 10, false),
+    (2.0, Duration(microseconds: 16667), 10, true),
+    (1.0, Duration(microseconds: 33333), 10, false),
+    (1.0, Duration(microseconds: 33333), 30, false),
+    (1.0, Duration(microseconds: 33333), 30, true),
+    (1.0, Duration(milliseconds: 50), 60, false),
+    (1.0, Duration(milliseconds: 120), 60, false),
+    (1.0, Duration(milliseconds: 120), 60, true),
   ]) {
-    testWidgets('選單打開：第一格只建前三項，其餘兩格內補完，露出來的都建好了；'
-        '選單的大小從頭到尾不變（$count 項、字級 $scale、一格 '
+    testWidgets('選單往${up ? '上' : '下'}打開：第一格一項都不建，其餘三格內補完，露出來的'
+        '都建好了；選單的大小從頭到尾不變（$count 項、字級 $scale、一格 '
         '${frame.inMilliseconds} 毫秒）', (tester) async {
       tester.view.physicalSize = const Size(400, 850);
       tester.view.devicePixelRatio = 1;
@@ -64,7 +68,7 @@ void main() {
         tester,
         (context) => showGlassMenu<int>(
           context: context,
-          anchor: const Rect.fromLTWH(20, 20, 40, 40),
+          anchor: Rect.fromLTWH(20, up ? 780 : 20, 40, 40),
           entries: [
             for (var i = 0; i < 9; i++) ...[
               if (i == 4) const GlassMenuDivider(),
@@ -96,7 +100,7 @@ void main() {
         final clip = tester.renderObject<RenderClipRRect>(
           find.ancestor(of: list, matching: find.byType(ClipRRect)).last,
         );
-        final open = clip.clipper!.getApproximateClipRect(clip.size).bottom;
+        final open = clip.clipper!.getApproximateClipRect(clip.size);
         final waiting = find.descendant(
           of: list,
           matching: find.byType(LaterRow, skipOffstage: false),
@@ -113,15 +117,21 @@ void main() {
               .isNotEmpty;
           if (built) continue;
           final box = row.renderObject! as RenderBox;
-          final top = box.localToGlobal(Offset.zero, ancestor: clip).dy;
-          expect(top, greaterThanOrEqualTo(open), reason: '第 $i 格露出空列');
+          final place = box.localToGlobal(Offset.zero, ancestor: clip);
+          expect(
+            !open.isEmpty && (place & box.size).overlaps(open),
+            isFalse,
+            reason: '第 $i 格露出空列',
+          );
         }
       }
       expect(sizes.toSet(), hasLength(1));
       if (scale == 1) {
-        expect(counts.first, 3);
-        if (count == 10) expect(counts[1], 7);
-        expect(counts[2], counts.last);
+        expect(counts.first, 0);
+        if (count == 10) {
+          expect(counts[1], inInclusiveRange(4, 7));
+          expect(counts[3], counts.last);
+        }
       }
       expect(counts[4], counts.last);
       expect(tester.takeException(), isNull);
@@ -170,6 +180,8 @@ void main() {
     await tester.tap(find.text('開'));
     await tester.pump();
     final item = find.textContaining('項目', skipOffstage: false);
+    expect(item, findsNothing);
+    await tester.pump();
     expect(item, findsNWidgets(3));
     await tester.pump();
     expect(item, findsNWidgets(6));
@@ -180,7 +192,7 @@ void main() {
     semantics.dispose();
   });
 
-  testWidgets('長選單打開的第一格只建看得到的項目，下一格補上畫面外預留的', (tester) async {
+  testWidgets('長選單先補完看得到的項目，畫面外預留的最後才建', (tester) async {
     await pumpOpener(
       tester,
       (context) => showGlassMenu<int>(
@@ -196,17 +208,23 @@ void main() {
     await tester.tap(find.text('開'));
     await tester.pump();
     final list = find.byType(ListView);
-    List<double> tops() => [
-      for (final row
-          in find.textContaining('模型', skipOffstage: false).evaluate())
-        (row.renderObject! as RenderBox).localToGlobal(Offset.zero).dy,
-    ];
+    final rows = find.byType(LaterRow, skipOffstage: false);
+    final built = find.textContaining('模型', skipOffstage: false);
     final bottom = tester.getBottomLeft(list).dy;
-    final first = tops();
-    expect(first, isNotEmpty);
-    expect(first.every((top) => top < bottom), isTrue);
+    final shown = rows.evaluate().length;
+    expect(built, findsNothing);
+    for (final row in rows.evaluate()) {
+      final box = row.renderObject! as RenderBox;
+      expect(box.localToGlobal(Offset.zero).dy, lessThan(bottom));
+    }
+    for (var i = 0; i < 3; i++) {
+      await tester.pump();
+      expect(rows, findsNWidgets(shown), reason: '看得到的還沒補完');
+    }
+    expect(built, findsNWidgets(shown));
     await tester.pump();
-    expect(tops().any((top) => top >= bottom), isTrue);
+    expect(rows.evaluate().length, greaterThan(shown));
+    expect(built, findsNWidgets(rows.evaluate().length));
 
     await tester.pumpAndSettle();
     expect(tester.getBottomLeft(list).dy, bottom, reason: '選單的大小不變');

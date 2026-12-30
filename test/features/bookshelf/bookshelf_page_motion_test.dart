@@ -655,6 +655,117 @@ void main() {
     });
   }
 
+  // 書卡裡面在動、清單同時在捲：讀屏的框一起更新時，框架曾因書卡在動畫途中
+  // 固定大小而拿不到位置，那幾格丟例外、停用的元件也沒清掉。手機開著自動點擊、
+  // 隨選朗讀時讀屏資料一直開著，不限讀屏使用者。
+  group('讀屏資料開著，進出選取途中捲動：沒有例外，讀屏的框和書卡一致', () {
+    Rect spokenRect(SemanticsNode node) {
+      var rect = node.rect;
+      for (SemanticsNode? at = node; at != null; at = at.parent) {
+        if (at.transform case final transform?) {
+          rect = MatrixUtils.transformRect(transform, rect);
+        }
+      }
+      return rect;
+    }
+
+    for (final grid in [false, true]) {
+      for (final leaving in [false, true]) {
+        for (final how in ['100', '600', '-100', '手指']) {
+          testWidgets('${grid ? '網格' : '列表'}'
+              '${leaving ? '離開' : '進入'}選取，捲 $how', (tester) async {
+            tester.view
+              ..physicalSize = const Size(392, 872)
+              ..devicePixelRatio = 1;
+            addTearDown(tester.view.reset);
+            final semantics = tester.ensureSemantics();
+            reshelve([
+              for (var i = 0; i < 200; i++)
+                Book(
+                  bookUrl: 'm$i',
+                  origin: 'o',
+                  name: '書$i',
+                  author: '作者',
+                  durChapterTime: 1000 - i,
+                )..isInBookshelf = true,
+            ]);
+            provider.setGridView(grid);
+            await pumpShelf(tester);
+            final position = tester
+                .stateList<ScrollableState>(
+                  find.byType(Scrollable, skipOffstage: false),
+                )
+                .map((state) => state.position)
+                .singleWhere(
+                  (position) =>
+                      position.axis == Axis.vertical &&
+                      position.maxScrollExtent > 3000,
+                );
+            position.jumpTo(3000);
+            await tester.pumpAndSettle();
+            await enterSelect(tester);
+            if (leaving) {
+              await tester.pumpAndSettle();
+              await tester.tap(find.text('完成'));
+              await tester.pump();
+            }
+            const frame = Duration(milliseconds: 16);
+            await tester.pump(frame);
+            await tester.pump(frame);
+
+            final cards = grid
+                ? find.byType(BookshelfGridTile)
+                : find.byType(BookshelfListCard);
+            Future<int> check() async {
+              await tester.pump(frame);
+              expect(tester.takeException(), isNull);
+              var checked = 0;
+              for (final card in cards.evaluate().toList()) {
+                RenderObject? owner = card.renderObject;
+                while (owner != null && owner.debugSemantics == null) {
+                  owner = owner.parent;
+                }
+                final node = owner?.debugSemantics;
+                // 選單還沒收完時，後面的書架整頁不給讀屏念。
+                if (owner == null || node == null || !node.attached) continue;
+                final at = MatrixUtils.transformRect(
+                  owner.getTransformTo(null),
+                  owner.semanticBounds,
+                );
+                // 只比整張露出來的：頁首、頁尾蓋住的會照邊緣裁。
+                if (at.top < 140 || at.bottom > 740) continue;
+                expect(
+                  spokenRect(node),
+                  rectMoreOrLessEquals(at, epsilon: 0.01),
+                );
+                checked++;
+              }
+              return checked;
+            }
+
+            if (how == '手指') {
+              final finger = await tester.startGesture(const Offset(200, 600));
+              for (var i = 0; i < 8; i++) {
+                await finger.moveBy(const Offset(0, -40));
+                await check();
+              }
+              await finger.up();
+            } else {
+              position.jumpTo(position.pixels + double.parse(how));
+            }
+            var checked = 0;
+            for (var i = 0; i < 24; i++) {
+              checked = await check();
+            }
+            expect(checked, greaterThan(2));
+            await tester.pumpAndSettle();
+            semantics.dispose();
+          });
+        }
+      }
+    }
+  });
+
   testWidgets('換深淺時，書卡留著的書名跟著換色', (tester) async {
     Future<void> pumpIn(Brightness brightness) => tester.pumpWidget(
       MaterialApp(
