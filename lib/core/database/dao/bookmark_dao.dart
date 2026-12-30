@@ -6,7 +6,6 @@ import '../../models/reading/bookmark.dart';
 import '../../models/book/book_chapter.dart';
 import '../tables/app_tables.dart';
 import '../app_database.dart';
-import '../sliced_upsert.dart';
 import 'saved_place.dart';
 
 part 'bookmark_dao.g.dart';
@@ -72,8 +71,12 @@ class BookmarkDao extends DatabaseAccessor<AppDatabase>
     return newId(DateTime.now().millisecondsSinceEpoch, largest, _random);
   }
 
-  Future<void> upsertAll(List<Bookmark> items) =>
-      upsertInSlices(bookmarks, items, (item) => item.toInsertable());
+  Future<void> upsertAll(List<Bookmark> items) => batch(
+    (b) => b.insertAllOnConflictUpdate(
+      bookmarks,
+      items.map((item) => item.toInsertable()).toList(),
+    ),
+  );
 
   Future<void> deleteByIds(Iterable<int> ids) =>
       (delete(bookmarks)..where((t) => t.id.isIn(ids))).go();

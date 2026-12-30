@@ -3,7 +3,6 @@ import 'package:drift/drift.dart';
 import '../../diagnostics/app_log_service.dart';
 import '../../models/search/ai_find_record.dart';
 import '../app_database.dart';
-import '../sliced_upsert.dart';
 import '../tables/app_tables.dart';
 
 part 'ai_find_dao.g.dart';
@@ -61,8 +60,11 @@ class AiFindDao extends DatabaseAccessor<AppDatabase> with _$AiFindDaoMixin {
   Future<void> upsert(AiFindRecord record) =>
       into(aiFindRecords).insertOnConflictUpdate(record.toInsertable());
 
-  Future<void> upsertAll(List<AiFindRecord> records) =>
-      upsertInSlices(aiFindRecords, records, (item) => item.toInsertable());
+  Future<void> upsertAll(List<AiFindRecord> records) => batch(
+    (b) => b.insertAllOnConflictUpdate(aiFindRecords, [
+      for (final record in records) record.toInsertable(),
+    ]),
+  );
 
   Future<void> deleteById(String id) =>
       (delete(aiFindRecords)..where((t) => t.id.equals(id))).go();

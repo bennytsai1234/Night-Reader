@@ -4,7 +4,6 @@ import '../../models/book/book_chapter.dart';
 import '../../models/reading/highlight.dart';
 import '../tables/app_tables.dart';
 import '../app_database.dart';
-import '../sliced_upsert.dart';
 import 'bookmark_dao.dart';
 import 'saved_place.dart';
 
@@ -52,8 +51,12 @@ class HighlightDao extends DatabaseAccessor<AppDatabase>
     return saved;
   });
 
-  Future<void> upsertAll(List<Highlight> items) =>
-      upsertInSlices(highlights, items, (item) => item.toInsertable());
+  Future<void> upsertAll(List<Highlight> items) => batch(
+    (b) => b.insertAllOnConflictUpdate(
+      highlights,
+      items.map((item) => item.toInsertable()).toList(),
+    ),
+  );
 
   /// 只改仍存在的原標註。重試編輯不能重建已刪除的列，也不覆寫換源後
   /// 重新定位的章節與原文。

@@ -1,11 +1,8 @@
-import 'dart:math' as math;
-
 import 'package:drift/drift.dart';
 
 import '../../models/replace_rule.dart';
 import '../tables/app_tables.dart';
 import '../app_database.dart';
-import '../sliced_upsert.dart';
 
 part 'replace_rule_dao.g.dart';
 
@@ -51,33 +48,15 @@ class ReplaceRuleDao extends DatabaseAccessor<AppDatabase>
   });
 
   /// 照每條自己的編號存（匯入、還原、同步）；沒有編號的配新的。
-  Future<void> upsertAll(List<ReplaceRule> rules) async {
-    final fresh = [
-      for (final rule in rules)
-        if (rule.id <= 0) rule,
-    ];
+  Future<void> upsertAll(List<ReplaceRule> rules) => transaction(() async {
     await _assignIds(rules);
-    final write = await prepareUpserts(replaceRules, rules, _toInsertable);
-    await transaction(() async {
-      if (!await _anyExists(fresh)) return write();
-      // 組的時候別處剛好存了同號的新規則：重配編號，不蓋掉它。
-      for (final rule in fresh) {
-        rule.id = 0;
-      }
-      await _assignIds(fresh);
-      await upsertInSlices(replaceRules, rules, _toInsertable);
-    });
-  }
-
-  /// [fresh] 剛配的編號（連號）是不是已經有規則用了。
-  Future<bool> _anyExists(List<ReplaceRule> fresh) async {
-    if (fresh.isEmpty) return false;
-    final taken = selectOnly(replaceRules)
-      ..addColumns([replaceRules.id])
-      ..where(replaceRules.id.isBetweenValues(fresh.first.id, fresh.last.id))
-      ..limit(1);
-    return await taken.getSingleOrNull() != null;
-  }
+    await batch(
+      (b) => b.insertAllOnConflictUpdate(
+        replaceRules,
+        rules.map(_toInsertable).toList(),
+      ),
+    );
+  });
 
   /// 照編號刪，不追換過的編號（同步套用別台的刪除用）。
   Future<void> deleteByIds(Iterable<int> ids) =>
@@ -175,24 +154,20 @@ class ReplaceRuleDao extends DatabaseAccessor<AppDatabase>
         if (rule.id <= 0) rule,
     ];
     if (missing.isEmpty) return;
-    // 同一批裡已經有編號的還沒寫進去，也要避開。
-    final given = rules.map((rule) => rule.id).reduce(math.max);
-    final ids = await _newIds(missing.length, above: given);
+    final ids = await _newIds(missing.length);
     for (var i = 0; i < missing.length; i++) {
       missing[i].id = ids[i];
     }
   }
 
   /// 同一毫秒要好幾個、或現在的時間比已有的編號小時，接在最大的後面。
-  Future<List<int>> _newIds(int count, {int above = 0}) async {
+  Future<List<int>> _newIds(int count) async {
     final maxId = replaceRules.id.max();
-    final largest = math.max(
-      above,
-      await (selectOnly(
-            replaceRules,
-          )..addColumns([maxId])).map((row) => row.read(maxId)).getSingle() ??
-          0,
-    );
+    final largest =
+        await (selectOnly(
+          replaceRules,
+        )..addColumns([maxId])).map((row) => row.read(maxId)).getSingle() ??
+        0;
     final now = DateTime.now().millisecondsSinceEpoch;
     final start = now > largest ? now : largest + 1;
     return [for (var i = 0; i < count; i++) start + i];
