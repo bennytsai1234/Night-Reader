@@ -29,6 +29,9 @@ class _GatedDao extends BookSourceDao {
   /// 卡住開關一個書源的那次寫入。
   Completer<void>? updating;
   var hold = false;
+
+  /// 每次讀完時叫。
+  void Function()? onRead;
   final held = <Completer<void>>[];
 
   @override
@@ -46,6 +49,7 @@ class _GatedDao extends BookSourceDao {
       held.add(release);
       await release.future;
     }
+    onRead?.call();
     return rows;
   }
 }
@@ -176,6 +180,21 @@ void main() {
     expect(provider.isLoading, isFalse);
     expect(provider.isMutationBusy, isFalse);
     expect(provider.totalSourceCount, 4);
+  });
+
+  test('幾百個書源讀完，先讓畫面更新一次再比對重複', () async {
+    await dao.upsertAll([
+      for (var i = 0; i < 300; i++) _source('https://s$i.example', order: i),
+    ]);
+    final provider = await loaded();
+    var frames = 0;
+    dao.onRead = () => Timer.run(() => frames++);
+
+    await provider.loadSources(showLoading: false);
+    expect(frames, 1);
+
+    await mergeDuplicateSources(idle: () => true);
+    expect(frames, 2);
   });
 
   test('first open with duplicates stays loading until the merged list '

@@ -20,6 +20,7 @@ import 'package:night_reader/core/network/source_tls.dart';
 import 'package:night_reader/core/source_check/check_source_service.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/sync/source_sync.dart';
+import 'package:night_reader/core/utils/let_frame_in.dart';
 import 'package:night_reader/features/explore/explore_group_order.dart';
 import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -853,6 +854,13 @@ class SourceManagerProvider with ChangeNotifier {
     }
   }
 
+  /// 讀出整份書源。幾百個時光是轉成物件就佔掉大半幀，先讓畫面更新再往下做。
+  Future<List<BookSource>> _readSources() async {
+    final sources = await _dao.getAllPart();
+    await letFrameIn(sources.length);
+    return sources;
+  }
+
   Future<void> loadSources({bool showLoading = true}) async {
     final generation = ++_loadGeneration;
     // 匯入、批次作業裡的重讀不碰階段：清單已經被它們占著，由它們收。
@@ -863,7 +871,7 @@ class SourceManagerProvider with ChangeNotifier {
     bool stale() => _disposed || generation != _loadGeneration;
     try {
       var mergesSeen = _mergesDone;
-      var loadedSources = await _dao.getAllPart();
+      var loadedSources = await _readSources();
       if (stale()) return;
       // 讀的期間有合併在跑或跑完了：讀到的可能是併之前的清單，等它併完
       // 重讀，直到讀的期間沒有合併。合併出錯由開始併的那一次記。
@@ -871,7 +879,7 @@ class SourceManagerProvider with ChangeNotifier {
         await _merging?.then<void>((_) {}, onError: (Object _) {});
         if (stale()) return;
         mergesSeen = _mergesDone;
-        loadedSources = await _dao.getAllPart();
+        loadedSources = await _readSources();
         if (stale()) return;
       }
       // 重複書源每次讀清單都併（ADR 0062），書源管理自己在改書源時除外
@@ -894,7 +902,7 @@ class SourceManagerProvider with ChangeNotifier {
         }
         if (generation != _loadGeneration) return;
         if (merged > 0) {
-          loadedSources = await _dao.getAllPart();
+          loadedSources = await _readSources();
           if (_disposed || generation != _loadGeneration) return;
         }
       }
@@ -1000,12 +1008,9 @@ class SourceManagerProvider with ChangeNotifier {
   }
 
   void _updateGroups() {
-    final groupSet = <String>{};
-    for (var s in _sources) {
-      if (s.bookSourceGroup != null && s.bookSourceGroup!.isNotEmpty) {
-        groupSet.addAll(_groupLabels(s.bookSourceGroup));
-      }
-    }
+    // 很多書源同一組，一樣的分組文字只拆一次。
+    final texts = {for (final source in _sources) ?source.bookSourceGroup};
+    final groupSet = {for (final text in texts) ..._groupLabels(text)};
     _allGroups = groupSet.toList()..sort();
   }
 

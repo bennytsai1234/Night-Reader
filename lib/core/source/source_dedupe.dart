@@ -6,6 +6,7 @@ import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/background_work/background_work.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/source_check/check_source_service.dart';
+import 'package:night_reader/core/utils/let_frame_in.dart';
 
 /// 重複書源（ADR 0062）：同一個網站（[siteHost]，和「按域名分組」同一個
 /// 分法）、同一類（`bookSourceType`）的書源。每組照 [keeperOrder] 排好，
@@ -77,7 +78,11 @@ Future<int> mergeDuplicateSources({
 }) async {
   if (!(idle ?? _sourcesIdle)()) return 0;
   final dao = getIt<BookSourceDao>();
-  final candidates = duplicateSourceGroups(sources ?? await dao.getAllPart());
+  if (sources == null) {
+    sources = await dao.getAllPart();
+    await letFrameIn(sources.length);
+  }
+  final candidates = duplicateSourceGroups(sources);
   if (candidates.isEmpty) return 0;
   final mergeInto = merge ?? BookSourceService().mergeSources;
   var merged = 0;

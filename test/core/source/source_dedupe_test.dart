@@ -73,6 +73,12 @@ void main() {
       expect(siteHost('https://reader,two@beta.example/x'), 'beta.example');
       expect(siteHost('HTTPS://Site.Example:8080#a'), 'site.example');
       expect(siteHost('本地書源'), isNull);
+      expect(
+        siteHost(' https://u:p@site.example:80, {"a":"/"}'),
+        'site.example',
+      );
+      expect(siteHost('https://site.example?a'), 'site.example');
+      expect(siteHost('https://,{"a":1}'), isNull);
     });
 
     test('an aggregate source and an ordinary one of the same site are not '

@@ -7,6 +7,7 @@ import '../../models/book/book.dart';
 import '../../models/source/book_source_kind.dart';
 import '../tables/app_tables.dart';
 import '../app_database.dart';
+import '../sliced_upsert.dart';
 
 part 'book_dao.g.dart';
 
@@ -566,11 +567,8 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
     );
   }
 
-  Future<void> upsertAll(List<Book> bookList) async {
-    await batch(
-      (b) => b.insertAllOnConflictUpdate(books, bookList.map(_row).toList()),
-    );
-  }
+  Future<void> upsertAll(List<Book> bookList) =>
+      upsertInSlices(books, bookList, _row);
 
   /// 整本寫回時不清掉已經算好的原檔指紋：手上的書可能是背景補算指紋之前
   /// 讀出來的（[updateFileFingerprint]）。

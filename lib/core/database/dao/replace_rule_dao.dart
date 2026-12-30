@@ -3,6 +3,7 @@ import 'package:drift/drift.dart';
 import '../../models/replace_rule.dart';
 import '../tables/app_tables.dart';
 import '../app_database.dart';
+import '../sliced_upsert.dart';
 
 part 'replace_rule_dao.g.dart';
 
@@ -50,12 +51,7 @@ class ReplaceRuleDao extends DatabaseAccessor<AppDatabase>
   /// 照每條自己的編號存（匯入、還原、同步）；沒有編號的配新的。
   Future<void> upsertAll(List<ReplaceRule> rules) => transaction(() async {
     await _assignIds(rules);
-    await batch(
-      (b) => b.insertAllOnConflictUpdate(
-        replaceRules,
-        rules.map(_toInsertable).toList(),
-      ),
-    );
+    await upsertInSlices(replaceRules, rules, _toInsertable);
   });
 
   /// 照編號刪，不追換過的編號（同步套用別台的刪除用）。

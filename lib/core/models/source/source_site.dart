@@ -9,18 +9,22 @@ String? siteOrigin(String sourceUrl) {
   return match?.group(1);
 }
 
+// 書源清單每次重讀都對幾百個網址各問一次，式子只建一次。
+final _authority = RegExp(
+  r'^https?://((?:(?!,\s*\{)[^/#?\s])+)',
+  caseSensitive: false,
+);
+final _port = RegExp(r':\d*$');
+
 /// 書源網址的主機（小寫）；不是 http(s) 的是 null。書源網址後面的
 /// `,{…}` 選項與 `@` 前面的使用者資訊不算，連接埠不分。
 String? siteHost(String sourceUrl) {
-  final head = sourceUrl.trim().split(RegExp(r',\s*\{')).first;
-  final match = RegExp(
-    r'^https?://([^/#?\s]+)',
-    caseSensitive: false,
-  ).firstMatch(head);
+  final match = _authority.firstMatch(sourceUrl.trim());
   if (match == null) return null;
   var authority = match.group(1)!;
   authority = authority.substring(authority.lastIndexOf('@') + 1);
-  final host = authority.replaceFirst(RegExp(r':\d*$'), '').toLowerCase();
+  if (authority.contains(':')) authority = authority.replaceFirst(_port, '');
+  final host = authority.toLowerCase();
   return host.isEmpty ? null : host;
 }
 
