@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/layout/readable_width.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/paced_rows.dart';
 
@@ -14,8 +15,10 @@ class RuleFieldList extends StatelessWidget {
   Widget build(BuildContext context) => PacedRows(
     // 編輯頁本身還在推入時由清單自己的進場處理。
     unseen: (context) => ModalRoute.of(context)?.animation?.isCompleted ?? true,
-    first: 5,
+    first: 2,
     perFrame: 4,
+    // 過了卡片外距與內距就看得到輸入框。
+    tabEdge: AppGrouped.margin + AppGrouped.rowPadding,
     builder: (context, pace) => LayoutBuilder(
       builder: (context, constraints) => GroupedListView(
         children: pace.items(

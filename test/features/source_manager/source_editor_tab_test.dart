@@ -4,6 +4,7 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/features/source_manager/source_editor_page.dart';
 import 'package:night_reader/features/source_manager/widgets/rule_text_field.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 
 import '../../support/opener.dart';
@@ -45,7 +46,7 @@ void main() {
   double extent(WidgetTester tester) =>
       tester.state<ScrollableState>(list.first).position.maxScrollExtent;
 
-  testWidgets('切到搜尋：一格最多建五個輸入框，三格建完，清單高度不變', (tester) async {
+  testWidgets('切到搜尋：第一格只建兩個輸入框，一格最多四個，三格建完，清單高度不變', (tester) async {
     await openEditor(tester);
     await tester.tap(find.text('搜尋'));
     final counts = <int>[];
@@ -56,12 +57,31 @@ void main() {
       counts.add(fields.evaluate().length);
       extents.add(extent(tester));
     }
-    expect(counts.take(3), [5, 9, 9]);
+    expect(counts.take(3), [2, 6, 9]);
     expect(extents.toSet(), hasLength(1));
     await tester.pumpAndSettle();
     expect(find.text('搜尋網址'), findsOneWidget);
     expect(find.text('詳情網址規則'), findsOneWidget);
   });
+
+  for (final ms in [8, 16, 33, 50, 120]) {
+    testWidgets('切到搜尋，一格隔 $ms 毫秒：露出來的地方輸入框都在', (tester) async {
+      await openEditor(tester);
+      await tester.tap(find.text('搜尋'));
+      await tester.pump();
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(Duration(milliseconds: ms));
+        if (fields.evaluate().isEmpty) continue;
+        // 還沒建的只佔高度；露出來的寬度過了卡片外距與內距就看得到輸入框。
+        final edge = tester.getTopLeft(list.first).dx;
+        if (edge + AppGrouped.margin + AppGrouped.rowPadding >= 393) {
+          continue;
+        }
+        expect(fields, findsNWidgets(9), reason: '第 $i 格，左緣在 $edge');
+      }
+      await tester.pumpAndSettle();
+    });
+  }
 
   testWidgets('系統關閉動畫時切過去就是完整的', (tester) async {
     await openEditor(tester, still: true);
