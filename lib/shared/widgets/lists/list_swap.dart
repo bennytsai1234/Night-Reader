@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show precisionErrorTolerance;
 import 'package:flutter/gestures.dart' show Drag;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:night_reader/core/input/native_touch.dart';
 import 'package:night_reader/shared/widgets/lists/render_restarting_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/cover_reveal.dart';
 import 'package:night_reader/shared/widgets/skeleton/painted_when.dart';
@@ -268,6 +269,16 @@ class _LayerPosition extends ScrollPositionWithSingleContext
   void beginActivity(ScrollActivity? newActivity) {
     super.beginActivity(newActivity);
     if (newActivity != null) _endDrag();
+  }
+
+  @override
+  void goBallistic(double velocity) {
+    // 放手的是舊的那份接著的手指，告訴它現在是這一份接著滑：補上手指最後一次
+    // 移動到這一格的時間，不先停一格（[ReleaseFling]）。
+    if (_dragTaken) {
+      TouchRelease.current?.scrollable = context.storageContext;
+    }
+    super.goBallistic(velocity);
   }
 
   void _endDrag() {
