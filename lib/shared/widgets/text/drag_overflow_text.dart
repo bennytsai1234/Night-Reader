@@ -78,6 +78,11 @@ class DragOverflowText extends StatelessWidget {
     final centersItself = identical(child, this.child);
     Widget centered(Widget widget) =>
         centersInk && !centersItself ? InkCentered(child: widget) : widget;
+    // 上次量到放得下的那一段：欄寬一格一格在變（進出多選、列尾收合）時，只要
+    // 還排得下一行就給同一個元件，不重新量。
+    Widget? fitted;
+    Object? fittedFor;
+    var fittedWidth = double.infinity;
     return LayoutBuilder(
       builder: (context, constraints) {
         if (!constraints.hasBoundedWidth || constraints.maxWidth <= 0) {
@@ -99,16 +104,33 @@ class DragOverflowText extends StatelessWidget {
         if (surelyFitsOneLine(span, textScaler, constraints.maxWidth)) {
           return centered(child);
         }
+        final textDirection = child.textDirection ?? Directionality.of(context);
+        final locale = child.locale ?? Localizations.maybeLocaleOf(context);
+        final textHeightBehavior =
+            child.textHeightBehavior ?? defaults.textHeightBehavior;
+        final textWidthBasis = child.textWidthBasis ?? defaults.textWidthBasis;
+        final measured = (
+          span,
+          maxLines,
+          textAlign,
+          textDirection,
+          textScaler,
+          locale,
+          textHeightBehavior,
+          textWidthBasis,
+        );
+        if (constraints.maxWidth >= fittedWidth && measured == fittedFor) {
+          return fitted!;
+        }
         final painter = TextPainter(
           text: span,
           textAlign: textAlign,
-          textDirection: child.textDirection ?? Directionality.of(context),
+          textDirection: textDirection,
           textScaler: textScaler,
-          locale: child.locale ?? Localizations.maybeLocaleOf(context),
+          locale: locale,
           strutStyle: child.strutStyle,
-          textHeightBehavior:
-              child.textHeightBehavior ?? defaults.textHeightBehavior,
-          textWidthBasis: child.textWidthBasis ?? defaults.textWidthBasis,
+          textHeightBehavior: textHeightBehavior,
+          textWidthBasis: textWidthBasis,
           maxLines: maxLines,
           ellipsis: '…',
         )..layout(maxWidth: constraints.maxWidth);
@@ -116,8 +138,17 @@ class DragOverflowText extends StatelessWidget {
         final height = painter.height;
         final data = child.data;
         final cut = exceeds && data != null ? dragOverflowCut(painter) : 0;
+        final oneLine = painter.maxIntrinsicWidth;
         painter.dispose();
-        if (!exceeds) return centered(child);
+        if (!exceeds) {
+          // 折成幾行才放得下的不算：欄寬變了要重排。
+          if (oneLine <= constraints.maxWidth) {
+            fittedWidth = oneLine;
+            fittedFor = measured;
+            return fitted = centered(child);
+          }
+          return centered(child);
+        }
 
         // 介面文字每一段各自置中字墨：可拖的那一行包在捲動裡，從外面量不到
         // 它的基線（會拿整行高度當基線，字偏高約 0.2 個字高）。

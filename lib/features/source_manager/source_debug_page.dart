@@ -185,6 +185,9 @@ class _DebugConsoleState extends State<_DebugConsole> {
   bool _finished = false;
   bool _waiting = false;
 
+  /// 一批好幾行時先畫一般的字，補完再一格換幾行成可以選取的。
+  final _PlainLines _plain = _PlainLines();
+
   /// 這一次補行，一批幾行。補到一半又進來更多只會加快，不會越補越慢。
   int _batch = 1;
 
@@ -268,11 +271,15 @@ class _DebugConsoleState extends State<_DebugConsole> {
     if (behind <= 0) {
       _waiting = false;
       _batch = 1;
+      _plain.release();
       return;
     }
     _batch = math.max(_batch, (behind / _catchUpFrames).ceil());
+    if (_batch > 1) _plain.hold();
     final next = _logs.skip(_lines.length).take(_batch);
-    setState(() => _lines.addAll([for (final log in next) _LogLine(log)]));
+    setState(
+      () => _lines.addAll([for (final log in next) _LogLine(log, _plain)]),
+    );
     SchedulerBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (_free) {
@@ -386,42 +393,113 @@ class _DebugConsoleState extends State<_DebugConsole> {
   }
 }
 
+/// 一口氣補很多行時，還是一般文字的那幾行。可以選取的文字建一行要好幾倍的
+/// 時間，補行途中每一行只露臉一下就被推上去，不必做成可以選取的。
+class _PlainLines {
+  /// 補完後一格換幾行。
+  static const int _perFrame = 2;
+
+  final Set<_LogLineState> _lines = {};
+  bool _held = false;
+  bool _scheduled = false;
+
+  void hold() => _held = true;
+
+  void release() {
+    _held = false;
+    _next();
+  }
+
+  void _next() {
+    if (_held || _scheduled || _lines.isEmpty) return;
+    _scheduled = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _scheduled = false;
+      if (_held) return;
+      for (final line in _lines.take(_perFrame).toList()) {
+        line._makeSelectable();
+      }
+      _next();
+    });
+    SchedulerBinding.instance.ensureVisualUpdate();
+  }
+}
+
 /// 一行日誌：時間加內容，依步驟上色。
-class _LogLine extends StatelessWidget {
-  const _LogLine(this.log);
+class _LogLine extends StatefulWidget {
+  const _LogLine(this.log, this.plain);
 
   final DebugLog log;
+  final _PlainLines plain;
+
+  @override
+  State<_LogLine> createState() => _LogLineState();
+}
+
+class _LogLineState extends State<_LogLine> {
+  late bool _selectable = !widget.plain._held;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!_selectable) widget.plain._lines.add(this);
+  }
+
+  @override
+  void dispose() {
+    widget.plain._lines.remove(this);
+    super.dispose();
+  }
+
+  void _makeSelectable() {
+    widget.plain._lines.remove(this);
+    setState(() => _selectable = true);
+  }
+
+  /// 可以選取的文字右邊固定留給游標的寬度：1 加上游標寬 2。
+  static const double _caret = 3;
 
   @override
   Widget build(BuildContext context) {
+    final log = widget.log;
     final color = switch (log.state) {
       -1 => AppPalette.rustDark,
       1000 => AppPalette.mossDark,
       >= 10 && <= 40 => AppPalette.azuriteDark,
       _ => AppPalette.ink50,
     };
+    final text = TextSpan(
+      children: [
+        TextSpan(
+          text: '${log.formattedTime} ',
+          style: AppTextStyles.labelXs.copyWith(
+            color: AppPalette.ink200,
+            fontFamily: 'monospace',
+          ),
+        ),
+        TextSpan(
+          text: log.message,
+          style: AppTextStyles.labelSm.copyWith(
+            color: color,
+            fontFamily: 'monospace',
+          ),
+        ),
+      ],
+    );
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
-      child: SelectableText.rich(
-        TextSpan(
-          children: [
-            TextSpan(
-              text: '${log.formattedTime} ',
-              style: AppTextStyles.labelXs.copyWith(
-                color: AppPalette.ink200,
-                fontFamily: 'monospace',
+      child: _selectable
+          ? SelectableText.rich(text)
+          // 換行與行高和可以選取的一樣，換過去時字不動。
+          : Padding(
+              padding: const EdgeInsets.only(right: _caret),
+              child: Text.rich(
+                text,
+                strutStyle: const StrutStyle().inheritFromTextStyle(
+                  DefaultTextStyle.of(context).style,
+                ),
               ),
             ),
-            TextSpan(
-              text: log.message,
-              style: AppTextStyles.labelSm.copyWith(
-                color: color,
-                fontFamily: 'monospace',
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }
