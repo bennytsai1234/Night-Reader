@@ -401,8 +401,13 @@ void main() {
     }
   }
 
-  for (final depth in [300.0, 900.0, 2500.0]) {
-    testWidgets('捲到 ${depth.toInt()} 一次刪到剩幾個：不空白，換上的那一格就停好', (tester) async {
+  for (final (depth, motion) in [
+    for (final depth in [300.0, 900.0, 2500.0])
+      for (final motion in ['停著', '手指按著拖', '放手後還在滑']) (depth, motion),
+  ]) {
+    testWidgets('捲到 ${depth.toInt()}、$motion時一次刪到剩幾個：不空白，換上的那一格就停好', (
+      tester,
+    ) async {
       for (final left in [
         [0, 1, 2, 3, 4],
         [35, 36, 37, 38, 39, 100],
@@ -424,6 +429,26 @@ void main() {
           if (!left.contains(i)) provider.toggleSelect('https://s$i.example');
         }
         await tester.pumpAndSettle();
+        TestGesture? finger;
+        var time = Duration.zero;
+        Future<void> frame() async {
+          time += const Duration(milliseconds: 8);
+          await finger?.moveBy(const Offset(0, -4), timeStamp: time);
+          await tester.pump(const Duration(milliseconds: 8));
+        }
+
+        if (motion != '停著') {
+          finger = await tester.startGesture(const Offset(200, 600));
+          for (var i = 0; i < 6; i++) {
+            time += const Duration(milliseconds: 8);
+            await finger.moveBy(const Offset(0, -24), timeStamp: time);
+            await tester.pump(const Duration(milliseconds: 8));
+          }
+          if (motion == '放手後還在滑') {
+            await finger.up(timeStamp: time);
+            finger = null;
+          }
+        }
         unawaited(provider.deleteSelected());
         for (var i = 0; provider.totalSourceCount > left.length; i++) {
           expect(i, lessThan(200));
@@ -431,10 +456,11 @@ void main() {
             () => Future<void>.delayed(const Duration(milliseconds: 1)),
           );
           if (provider.totalSourceCount == left.length) break;
-          await tester.pump(const Duration(milliseconds: 8));
+          await frame();
         }
+        expect(position.isScrollingNotifier.value, motion != '停著');
         for (var i = 0; i < 60; i++) {
-          await tester.pump(const Duration(milliseconds: 8));
+          await frame();
           expect(tester.takeException(), isNull);
           expect(
             position.pixels,
@@ -450,6 +476,7 @@ void main() {
             reason: '第 $i 格',
           );
         }
+        await finger?.up(timeStamp: time);
         await settleIo(tester);
         await tester.pumpAndSettle();
         for (final i in left) {
