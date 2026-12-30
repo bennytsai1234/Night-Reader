@@ -1005,8 +1005,9 @@ class _BookDetailPageState extends State<BookDetailPage>
     return PreferredSize(
       // Selector 不是 PreferredSizeWidget：高度照玻璃頁首自己的算法。
       preferredSize: const GlassNavHeader().preferredSize,
-      // 點下去那一格要建整頁，頁首晚一格，那時頁面才露出來（ADR 0037 策略一）。
-      child: AfterHiddenFrame(
+      // 點下去那一格要建整頁的骨幹，下一格建資訊與簡介；頁首等到頁面露出來的
+      // 那一格（ADR 0037 策略一）。
+      child: AfterHiddenFrame.untilShown(
         // 先佔滿頁首的高度，內容不必在露出來那一格往下移、再排一次。
         placeholder: const SizedBox.expand(),
         child: Selector<BookDetailProvider, _NavHeaderShape>(
