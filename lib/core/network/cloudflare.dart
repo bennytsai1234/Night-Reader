@@ -149,6 +149,11 @@ abstract final class CloudflareClearance {
   static final Map<_Check, Future<ClearanceResult>> _inFlight = {};
   static final Map<_Check, (DateTime, ClearanceResult)> _recentFailures = {};
 
+  /// 書源寫的標識通不過的時間：[failureMemory] 內直接用手機瀏覽器自己的。兩種
+  /// 都試過要一分鐘，搜尋與校驗等不到那時就取消了；不記的話，下次又從通不過
+  /// 的試起，一直等不到結果。
+  static final Map<_Check, DateTime> _writtenFailures = {};
+
   /// [policy] 是發出請求的書源的（[SourceNetPolicy]），[userAgent] 是書源寫的
   /// 標識，沒寫是 null；同一個網站准與不准連區域網路、標識不同的請求各開
   /// 各的瀏覽器，不共用結果。
@@ -179,11 +184,15 @@ abstract final class CloudflareClearance {
   ) async {
     final (host, policy, written) = key;
     try {
+      final failedAt = _writtenFailures[key];
       if (written != null &&
           written.isNotEmpty &&
-          !WebViewUserAgent.usedFor(host, written)) {
+          !WebViewUserAgent.usedFor(host, written) &&
+          (failedAt == null ||
+              DateTime.now().difference(failedAt) >= failureMemory)) {
         final result = await solver.solve(uri, policy, written);
         if (result.outcome == ClearanceOutcome.passed) return result;
+        _writtenFailures[key] = DateTime.now();
       }
       final result = await solver.solve(uri, policy, null);
       if (result.outcome == ClearanceOutcome.passed) {
@@ -231,6 +240,7 @@ abstract final class CloudflareClearance {
   static void reset() {
     _inFlight.clear();
     _recentFailures.clear();
+    _writtenFailures.clear();
   }
 }
 

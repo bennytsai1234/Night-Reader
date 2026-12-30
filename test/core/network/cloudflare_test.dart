@@ -322,6 +322,29 @@ void main() {
       expect(solver.userAgents, ['A', null, null], reason: '不再拿通不過的試');
     });
 
+    // 搜尋與校驗只等一個書源 20 秒，兩種標識都試過要更久：這次來不及用上，
+    // 下次要接得下去，不能每次都從通不過的試起。
+    test('檢查途中請求被取消，下次不再拿通不過的標識試', () async {
+      solver.rejected.add('A');
+      final cancel = CancelToken();
+      final cancelled = NetworkService().dio.get<String>(
+        '$baseUrl/protected/1',
+        cancelToken: cancel,
+        options: Options(headers: {'User-Agent': 'A'}),
+      );
+      unawaited(expectLater(cancelled, throwsA(isA<DioException>())));
+      while (solver.calls < 2) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      cancel.cancel();
+      // 等這次檢查在背景做完。
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      expect(WebViewUserAgent.sites, isEmpty);
+
+      expect(await get('/protected/2', userAgent: 'A'), '<p>正文</p>');
+      expect(solver.userAgents, ['A', null, null]);
+    });
+
     // 瀏覽器過得了、夜讀的請求還是被擋：不是這個網站要手機瀏覽器的標識，
     // 恢復正常後照原本的送。
     test('通過了檢查、重送還是被擋的網站不記住', () async {
