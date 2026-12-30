@@ -918,10 +918,13 @@ class _BookHeader extends StatelessWidget {
                 ],
                 if (episodes > 0) ...[
                   const SizedBox(height: 2),
-                  UiText(
-                    '共 $episodes 集',
-                    style: AppTextStyles.bodySm.copyWith(
-                      color: scheme.onSurfaceVariant,
+                  DragOverflowText(
+                    child: UiText(
+                      '共 $episodes 集',
+                      maxLines: 1,
+                      style: AppTextStyles.bodySm.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
                     ),
                   ),
                 ],
@@ -1440,15 +1443,26 @@ class _ProgressBarState extends State<_ProgressBar> {
               padding: EdgeInsets.symmetric(
                 horizontal: _ControlDock.trackInsetOf(sliderTheme),
               ),
-              child: Row(
-                children: [
-                  UiText(formatPlayTime(at), style: timeStyle),
-                  const Spacer(),
-                  UiText(
-                    total == null ? '--:--' : formatPlayTime(total),
-                    style: timeStyle,
+              // 兩端各一個時間；窄手機把字放很大、並排放不下時一起縮小。
+              child: LayoutBuilder(
+                builder: (context, box) => FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minWidth: box.maxWidth),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        UiText(formatPlayTime(at), style: timeStyle),
+                        const SizedBox(width: AppSpacing.sm),
+                        UiText(
+                          total == null ? '--:--' : formatPlayTime(total),
+                          style: timeStyle,
+                        ),
+                      ],
+                    ),
                   ),
-                ],
+                ),
               ),
             ),
           ],

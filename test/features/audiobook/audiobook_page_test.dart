@@ -19,6 +19,7 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/playback/audio_focus.dart';
+import 'package:night_reader/core/playback/sleep_timer.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/core/storage/book_chapter_files.dart';
 import 'package:night_reader/core/sync/progress_sync.dart';
@@ -33,6 +34,7 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/lists/number_stepper_row.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/sleep_timer_section.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -291,6 +293,68 @@ void main() {
       rows(1),
       reason: '暫停或繼續',
     );
+    await close(tester);
+  });
+
+  testWidgets('最小的手機把字放到最大，頁面與定時、倍速、更多的面板都放得下', (tester) async {
+    final book = _book();
+    world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
+    await tester.runAsync(() => world.seed(book));
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final faults = <String>[];
+    var at = '';
+    final before = FlutterError.onError;
+    FlutterError.onError = (details) {
+      final message = details.exceptionAsString().split('\n').first;
+      if (!message.contains('overflowed by')) return before?.call(details);
+      final source = RegExp(r'lib/[\w/]+\.dart:\d+')
+          .firstMatch('$details')
+          ?.group(0);
+      faults.add('$at：$message $source');
+    };
+    try {
+      world.engine.openDuration = const Duration(hours: 1, minutes: 2);
+      for (final scale in const [2.0, 2.5, 3.0]) {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        at = '字級 $scale，頁面';
+        // 同一個元件放不下只報一次：每種字級都重新打開。
+        await tester.pumpWidget(const SizedBox());
+        await open(tester, book, size: const Size(320, 568));
+        await settle(tester);
+        for (final (panel, timed) in const [
+          ('定時', false),
+          ('定時', true),
+          ('倍速', false),
+          ('更多', false),
+        ]) {
+          at = '字級 $scale，$panel${timed ? '倒數中' : ''}';
+          if (timed) {
+            await world.player.sleepTimer.choose(SleepTimerOption.custom);
+          }
+          await tester.tap(find.byTooltip(panel));
+          for (var i = 0; i < 30; i++) {
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+          expect(
+            switch (panel) {
+              '定時' => find.byType(SleepTimerSection),
+              '倍速' => find.byType(NumberStepperRow),
+              _ => find.text('換源'),
+            },
+            findsOneWidget,
+            reason: at,
+          );
+          await tester.tapAt(const Offset(4, 40));
+          for (var i = 0; i < 40; i++) {
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+          if (timed) await world.player.sleepTimer.choose(SleepTimerOption.off);
+        }
+      }
+    } finally {
+      FlutterError.onError = before;
+    }
+    expect(faults, isEmpty);
     await close(tester);
   });
 
