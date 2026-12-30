@@ -52,6 +52,85 @@ void main() {
     expect(bar, findsNothing);
   });
 
+  testWidgets('提示一路平均淡入、淡出，不會一幀跳到不透明', (tester) async {
+    await open(tester);
+    double shown() => tester
+        .widgetList<FadeTransition>(
+          find.ancestor(
+            of: find.text('已加入書架'),
+            matching: find.byType(FadeTransition),
+          ),
+        )
+        .fold(1, (value, fade) => value * fade.opacity.value);
+    Future<List<double>> film(double end) async {
+      final values = <double>[];
+      while (values.length < 60 && bar.evaluate().isNotEmpty) {
+        values.add(shown());
+        if (values.last == end && values.length > 1) break;
+        await tester.pump(const Duration(microseconds: 8333));
+      }
+      return values;
+    }
+
+    void expectSmooth(List<double> values) {
+      // 250 毫秒、每秒 120 幀約 30 幀；最陡的地方一幀也走不到一成。
+      expect(values.length, greaterThan(25));
+      for (var i = 1; i < values.length; i++) {
+        expect((values[i] - values[i - 1]).abs(), lessThan(0.1), reason: '$i');
+      }
+    }
+
+    final notice = notices.show('已加入書架');
+    await tester.pump();
+    final entering = await film(1);
+    expect(entering.first, 0);
+    expect(entering.last, 1);
+    expectSmooth(entering);
+
+    notice.close();
+    await tester.pump();
+    final leaving = await film(0);
+    expect(leaving.last, lessThan(0.1));
+    expectSmooth(leaving);
+  });
+
+  testWidgets('收起途中換頁，飛到下一頁的那一份跟著一起淡出', (tester) async {
+    await open(tester);
+    final notice = notices.show('已加入書架');
+    await tester.pumpAndSettle();
+    final animation = notices.presence.value!.animation;
+
+    notice.close();
+    unawaited(
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => const Scaffold(body: SizedBox.expand()),
+        ),
+      ),
+    );
+    await tester.pump();
+    final text = find.text('已加入書架', skipOffstage: false);
+    var flying = 0;
+    for (var i = 0; i < 30 && animation.value > 0; i++) {
+      await tester.pump(const Duration(microseconds: 8333));
+      final expected = AppMotion.fadeCurve.transform(animation.value);
+      for (final copy in text.evaluate()) {
+        if (copy.findAncestorWidgetOfExactType<SnackBar>() == null) flying++;
+        var shown = 1.0;
+        copy.visitAncestorElements((element) {
+          if (element.widget case final FadeTransition fade) {
+            shown *= fade.opacity.value;
+          }
+          return true;
+        });
+        expect(shown, lessThanOrEqualTo(expected + 0.001), reason: '$i');
+      }
+    }
+    expect(flying, greaterThan(10));
+    await tester.pumpAndSettle();
+    expect(text, findsNothing);
+  });
+
   testWidgets('下面那頁還沒畫過時顯示提示，不去量它那一份', (tester) async {
     Widget page(_) => Builder(
       builder: (c) {

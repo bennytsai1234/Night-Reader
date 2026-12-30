@@ -5,6 +5,7 @@ import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
+import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
 void main() {
   testWidgets('搜尋框點外面退出輸入並保留內容，點清除仍可接著輸入', (tester) async {
@@ -211,6 +212,78 @@ void main() {
         reason: '字級 $scale',
       );
       expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('放大後縮小的提示字和放大鏡同一個中心，縮到底還放不下就收在「…」', (tester) async {
+    const long = '搜尋書源名稱、網址、分組與說明裡的每一個字';
+    for (final (scale, hintText, whole) in [
+      (1.3, '搜尋書源名稱、網址', true),
+      (2.0, '搜尋書源名稱、網址', true),
+      (2.0, long, false),
+    ]) {
+      final reason = '字級 $scale、「$hintText」';
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: MediaQuery(
+            data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+            child: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  // 寬 320 的手機上，兩側圓鈕之間剩的寬度。
+                  width: 176,
+                  height: AppGlass.buttonSize,
+                  child: SearchField(
+                    controller: TextEditingController(),
+                    hintText: hintText,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final hint = tester.renderObject<RenderParagraph>(
+        find.descendant(
+          of: find.text(hintText),
+          matching: find.byType(RichText),
+        ),
+      );
+      final fontSize = hint.textScaler.scale(hint.text.style!.fontSize!);
+      expect(fontSize, lessThan(15 * scale), reason: '$reason：有縮小');
+      expect(fontSize, greaterThanOrEqualTo(15 * 0.75 - 0.01), reason: reason);
+      expect(hint.didExceedMaxLines, !whole, reason: reason);
+      final baseline = hint
+          .localToGlobal(
+            Offset(
+              0,
+              hint.getDryBaseline(hint.constraints, TextBaseline.alphabetic)!,
+            ),
+          )
+          .dy;
+      final editable = tester.renderObject<RenderBox>(
+        find.byType(EditableText),
+      );
+      final typed = editable
+          .localToGlobal(
+            Offset(
+              0,
+              editable.getDryBaseline(
+                editable.constraints,
+                TextBaseline.alphabetic,
+              )!,
+            ),
+          )
+          .dy;
+      expect(
+        baseline - RenderInkCentered.inkCenter * fontSize,
+        moreOrLessEquals(
+          typed - RenderInkCentered.inkCenter * 15 * scale,
+          epsilon: 0.5,
+        ),
+        reason: '$reason：字墨和輸入的字同一個中心',
+      );
     }
   });
 }

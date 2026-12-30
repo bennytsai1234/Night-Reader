@@ -339,7 +339,8 @@ class BookshelfListCard extends StatelessWidget {
             (authorGap +
                 GroupedItemShape.textSize(
                   context,
-                  '',
+                  // 空字串照主字型量，字放大後和真的作者那一行會差 1。
+                  '作者',
                   style: authorStyle,
                   maxWidth: double.infinity,
                 ).height) /

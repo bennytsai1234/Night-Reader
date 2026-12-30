@@ -29,11 +29,14 @@ import 'package:night_reader/features/book_detail/book_detail_provider.dart';
 import 'package:night_reader/features/book_detail/book_detail_page.dart';
 import 'package:night_reader/features/book_detail/widgets/book_cover_ambience.dart';
 import 'package:night_reader/features/book_detail/widgets/book_info_header.dart';
+import 'package:night_reader/features/book_detail/widgets/book_info_toc_bar.dart';
 import 'package:night_reader/features/book_detail/widgets/book_read_capsule.dart';
+import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
+import 'package:night_reader/shared/widgets/action_tiles.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_text.dart';
@@ -235,7 +238,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('某作者'), findsOneWidget);
-      expect(find.byType(SkeletonBox), findsWidgets);
+      expect(find.byType(ActionTileSkeleton), findsNWidgets(3));
       expect(find.byType(CircularProgressIndicator), findsNothing);
       // 書架狀態還不確定，動作按鈕與閱讀鈕都還沒出現。
       expect(find.text('已在書架'), findsNothing);
@@ -244,7 +247,7 @@ void main() {
       bookDao.gate.complete();
       await tester.pumpAndSettle();
 
-      expect(find.byType(SkeletonBox), findsNothing);
+      expect(find.byType(ActionTileSkeleton), findsNothing);
       expect(find.text('已在書架'), findsOneWidget);
       expect(find.text('目錄（共 40 章）'), findsOneWidget);
       expect(capsule(tester).visible, isTrue);
@@ -327,8 +330,48 @@ void main() {
       expect(skeletonLayer(tester).presence.value, inExclusiveRange(0, 1));
 
       await tester.pumpAndSettle();
-      expect(find.byType(SkeletonBox), findsNothing);
+      expect(find.byType(SkeletonShapes), findsNothing);
       expect(textIn(tocHeader, skeleton: false), findsOneWidget);
+    });
+
+    testWidgets('the small buttons beside the contents title keep their base', (
+      tester,
+    ) async {
+      await pumpDetail(tester, detailedBook());
+      // 目錄旁三顆小圓鈕：和真正的圓鈕同一個底、同一個圓，中間一塊圖示。
+      final tocButtons = find.byWidgetPredicate(
+        (widget) =>
+            widget is SkeletonShapes &&
+            widget.height == BookInfoTocBar.buttonSize,
+        skipOffstage: false,
+      );
+      expect(tocButtons, findsNWidgets(3));
+      final spots = [
+        for (var i = 0; i < 3; i++) tester.getRect(tocButtons.at(i)),
+      ];
+      final tint = AppChrome.of(tester.element(tocButtons.first)).glassTint;
+      for (final shapes in tester.widgetList<SkeletonShapes>(tocButtons)) {
+        final [base, icon] = shapes.shapes(spots.first.size);
+        expect(base.fill, tint);
+        expect(base.rect, Offset.zero & spots.first.size);
+        expect(icon.fill, isNull);
+        expect(icon.rect.center, base.rect.center);
+      }
+
+      bookDao.gate.complete();
+      await tester.pumpAndSettle();
+
+      final buttons = find.descendant(
+        of: find.byType(BookInfoTocBar, skipOffstage: false),
+        matching: find.byType(GlassIconButton, skipOffstage: false),
+        skipOffstage: false,
+      );
+      expect(buttons, findsNWidgets(3));
+      for (var i = 0; i < 3; i++) {
+        final button = tester.getRect(buttons.at(i));
+        expect(button.size, spots[i].size);
+        expect(button.left, closeTo(spots[i].left, 0.01));
+      }
     });
 
     testWidgets('when the data differs the skeleton keeps its shape until '

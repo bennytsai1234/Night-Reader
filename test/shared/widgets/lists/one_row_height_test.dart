@@ -177,21 +177,25 @@ void main() {
 
   testWidgets('箭頭、展開箭頭、打勾與眼睛的字形右緣都停在列的內距', (tester) async {
     await tester.runAsync(_loadIcons);
-    for (final key in ['一般', '展開', '打勾', '密碼框', '分卷']) {
-      final boundary = GlobalKey();
-      await pump(
-        tester,
-        RepaintBoundary(
-          key: boundary,
-          child: Material(color: Colors.white, child: rows[key]),
-        ),
-      );
-      final ink = await _rightmostInk(tester, boundary);
-      expect(
-        ink,
-        moreOrLessEquals(393 - AppGrouped.rowPadding, epsilon: 0.5),
-        reason: key,
-      );
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    for (final scale in [1.0, 2.0]) {
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      for (final key in ['一般', '展開', '打勾', '密碼框', '分卷']) {
+        final boundary = GlobalKey();
+        await pump(
+          tester,
+          RepaintBoundary(
+            key: boundary,
+            child: Material(color: Colors.white, child: rows[key]),
+          ),
+        );
+        final ink = await _rightmostInk(tester, boundary);
+        expect(
+          ink,
+          moreOrLessEquals(393 - AppGrouped.rowPadding, epsilon: 0.5),
+          reason: '$key，字級 $scale',
+        );
+      }
     }
   });
 }

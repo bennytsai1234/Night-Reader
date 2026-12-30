@@ -121,14 +121,12 @@ void main() {
             find.byType(SkeletonShapes, skipOffstage: false),
           )
           .toList();
-      // 資訊分組晚一幀，頁面那時才露出來；最後一塊是簡介（第一個形狀是卡片
-      // 的底）。
-      expect(shapes, hasLength(i == 0 ? 1 : 2));
-      final intro = shapes.last;
-      frames.add((
-        intro.shapes(Size.zero).length - 1,
-        find.byType(SkeletonBox, skipOffstage: false).evaluate().isNotEmpty,
-      ));
+      // 資訊分組晚一幀，頁面那時才露出來；接著是簡介（第一個形狀是卡片的底），
+      // 最後是目錄標題列的三顆圓鈕。
+      final intro = i == 0 ? 0 : 1;
+      final buttons = shapes.length - intro - 1;
+      expect(buttons, anyOf(0, 3));
+      frames.add((shapes[intro].shapes(Size.zero).length - 1, buttons == 3));
     }
     return frames;
   }
