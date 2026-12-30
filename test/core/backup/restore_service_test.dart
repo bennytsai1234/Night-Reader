@@ -580,6 +580,7 @@ void main() {
           PreferKey.appLockMode: 'onLeave',
           PreferKey.appCoverOnLeave: true,
           PreferKey.downloadsPausedAll: true,
+          PreferKey.webViewUserAgent: 'OtherPhone/1',
         }),
       });
 
@@ -587,7 +588,10 @@ void main() {
 
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getInt('reader.fontSize'), 22);
-      for (final key in BackupService.deviceOnlyKeys) {
+      for (final key in {
+        ...BackupService.deviceOnlyKeys,
+        PreferKey.webViewUserAgent,
+      }) {
         expect(prefs.containsKey(key), isFalse, reason: key);
       }
     },
