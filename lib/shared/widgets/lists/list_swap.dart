@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show precisionErrorTolerance;
 import 'package:flutter/gestures.dart' show Drag;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:night_reader/core/input/native_touch.dart';
 import 'package:night_reader/shared/widgets/lists/render_restarting_list.dart';
@@ -427,6 +428,15 @@ class _ListSwapState extends State<ListSwap> {
   /// 換掉了、手指還按在上面的：拖動的手勢由它們接，手指離開才拿掉。
   final List<_Layer> _held = [];
 
+  /// 手指正在拖的手勢由換掉的哪一份接著。
+  _Layer? _grip;
+
+  /// 碰到畫面時由哪一份接。拖到一半換了清單，第二根手指也要交給原本那個手勢，
+  /// 不然會被當成重新開始拖，原本的拖動就斷了。看的是接過來的拖動還在不在：
+  /// 原本的手指放開、清單滑出去之後，別的手指還沒離開也歸畫面上這一份。
+  _Layer get _touchable =>
+      (_position?._dragTaken ?? false) ? _grip ?? _shown : _shown;
+
   ScrollController? _primary;
 
   (Object, Object?) get _view => (widget.view, widget.order);
@@ -503,6 +513,7 @@ class _ListSwapState extends State<ListSwap> {
         _held
           ..forEach(_retire)
           ..clear();
+        _grip = null;
       });
     });
   }
@@ -560,6 +571,7 @@ class _ListSwapState extends State<ListSwap> {
         return _update();
       }
       if (dragged) {
+        _grip = _touchable;
         _shown.controller
           ..primary = null
           ..removeListener(_follow);
@@ -622,9 +634,9 @@ class _ListSwapState extends State<ListSwap> {
       fit: StackFit.expand,
       children: [
         for (final layer in [?_next, ..._held, _shown])
-          IgnorePointer(
+          _TouchedWhen(
             key: layer.key,
-            ignoring: !identical(layer, _shown),
+            touched: () => identical(layer, _touchable),
             child: ExcludeSemantics(
               excluding: !identical(layer, _shown),
               child: PaintedWhen(
@@ -636,6 +648,35 @@ class _ListSwapState extends State<ListSwap> {
       ],
     ),
   );
+}
+
+/// 手指碰到的那一刻才問 [touched]，接不接這根手指。
+class _TouchedWhen extends SingleChildRenderObjectWidget {
+  const _TouchedWhen({super.key, required this.touched, required super.child});
+
+  final ValueGetter<bool> touched;
+
+  @override
+  _RenderTouchedWhen createRenderObject(BuildContext context) =>
+      _RenderTouchedWhen(touched);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderTouchedWhen renderObject,
+  ) {
+    renderObject.touched = touched;
+  }
+}
+
+class _RenderTouchedWhen extends RenderProxyBox {
+  _RenderTouchedWhen(this.touched);
+
+  ValueGetter<bool> touched;
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) =>
+      touched() && super.hitTest(result, position: position);
 }
 
 /// 這一份是不是先在底下一幀一列地建。
