@@ -23,7 +23,6 @@ import 'package:night_reader/features/source_manager/ai_repair/repair_runs.dart'
 import 'package:night_reader/shared/layout/readable_width.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/navigation/book_open_route.dart';
-import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
@@ -116,25 +115,6 @@ class _AssistantPageState extends State<AssistantPage>
   }
 
   void _redraw() {
-    if (!mounted || _waitsForCover) return;
-    final cover = pageRouteOf(context)?.secondaryAnimation;
-    if (cover != null && cover.isForwardOrCompleted) {
-      unawaited(_redrawCovered(cover));
-    } else {
-      setState(() {});
-    }
-  }
-
-  /// 工作交給別頁時，新頁正滑進來，底下的對話還會記上結果：等新頁到定位再更新，
-  /// 不和它的頭幾格擠在一起。還沒到定位就往回，馬上更新。
-  bool _waitsForCover = false;
-
-  Future<void> _redrawCovered(Animation<double> cover) async {
-    _waitsForCover = true;
-    // 推入的第一格新頁在 offstage 量位置，動畫暫時當成播完。
-    await WidgetsBinding.instance.endOfFrame;
-    await TransitionSettled.until(cover, (s) => s != AnimationStatus.forward);
-    _waitsForCover = false;
     if (mounted) setState(() {});
   }
 
