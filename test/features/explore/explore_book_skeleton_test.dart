@@ -41,6 +41,8 @@ void main() {
       double placeholder(int i) =>
           exploreBookRowHeight(tester.element(rows.at(i)), books[i]);
       expect(tester.getSize(rows.first).height, closeTo(placeholder(0), 1));
+      // 折兩行的書名換上真的列會高一點。換的時候書單還全透明，等每一列都
+      // 換好才淡入，看得到的列不會往下推（explore_show_page_test 逐格核對）。
       expect(tester.getSize(rows.last).height, greaterThan(placeholder(1) + 5));
     });
   }

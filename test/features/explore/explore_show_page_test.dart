@@ -20,6 +20,7 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/skeleton/cover_reveal.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
+import 'package:night_reader/shared/widgets/skeleton/painted_when.dart';
 import 'package:provider/provider.dart';
 import 'package:night_reader/features/search/hidden_books.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -239,6 +240,45 @@ void main() {
   int skeletonMarks(WidgetTester tester) =>
       find.byType(SkeletonBox).evaluate().length +
       find.byType(SkeletonShapes).evaluate().length;
+
+  testWidgets('書名折兩行、比佔位高的列：從看得到的第一格起，每一列的位置都不動', (tester) async {
+    final gate = Completer<void>();
+    await pumpCategory(
+      tester,
+      (source, url, {page, cancelToken}) async {
+        await gate.future;
+        return page == 1
+            ? [
+                for (var i = 0; i < 30; i++)
+                  listed(i)..name = '書$i・${'很長的書名' * 6}',
+              ]
+            : [];
+      },
+      extras: (source, book, {cancelToken}) async =>
+          (coverUrl: '', wordCount: ''),
+    );
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    final names = find.textContaining(RegExp(r'^書\d+・'));
+    gate.complete();
+    final placed = <String, double>{};
+    var hiddenFrames = 0;
+    for (var i = 0; i < 90; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      for (final row in names.evaluate()) {
+        if (!row.findAncestorWidgetOfExactType<PaintedWhen>()!.shown) {
+          hiddenFrames++;
+          continue;
+        }
+        final name = (row.widget as Text).data!;
+        final top = tester.getTopLeft(find.byWidget(row.widget)).dy;
+        expect(top, placed[name] ??= top, reason: '第 $i 格 $name');
+      }
+    }
+    expect(hiddenFrames, greaterThan(0), reason: '列是在還看不到時分幾格建的');
+    expect(placed.length, greaterThan(4));
+  });
 
   testWidgets('還不知道有哪些書：載入中留白，書到了直接換成書單', (tester) async {
     final gate = await pumpGated(tester, 30);
