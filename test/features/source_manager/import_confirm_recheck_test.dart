@@ -134,4 +134,41 @@ void main() {
     expect(await nameOf(tester, a), '檔案');
     expect(find.text('已匯入 2 個書源'), findsOneWidget);
   });
+
+  testWidgets('匯入完先畫換上的清單，下一格才跳出提示', (tester) async {
+    final listed = ValueNotifier(false);
+    addTearDown(listed.dispose);
+    await pumpOpener(
+      tester,
+      (context) => importSourcesWithPreview(
+        context,
+        jsonEncode([source(a, 2000, '檔案').toJson()]),
+        service: _SyncParse(dao),
+        importer: (sources) async {
+          // 書源管理寫完、重讀好才回來，那時才換上清單。
+          await dao.upsertAll(sources);
+          listed.value = true;
+          return (imported: sources.length, merged: 0);
+        },
+      ),
+      label: '開',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
+    );
+    await tester.tap(find.text('開'));
+    await settle(tester);
+    await tester.tap(find.text('匯入 1 個'));
+
+    final notice = find.text('已匯入 1 個書源');
+    var listedFrames = 0;
+    while (notice.evaluate().isEmpty) {
+      expect(listedFrames, lessThan(100), reason: '等不到提示');
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+      if (listed.value) listedFrames++;
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    // 第一格換上清單，提示最早第二格。
+    expect(listedFrames, greaterThan(1));
+  });
 }
