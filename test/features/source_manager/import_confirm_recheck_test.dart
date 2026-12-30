@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/core/sync/source_sync.dart';
 import 'package:night_reader/features/source_manager/source_manager_provider.dart';
 import 'package:night_reader/features/source_manager/widgets/import_preview_sheet.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
@@ -88,6 +89,7 @@ void main() {
     await store(tester, source(a, 1000, '這台舊的'));
     await openPreview(tester, [source(a, 2000, '檔案'), source(b, 2000, '新增')]);
     await store(tester, source(a, 3000, '這台剛改過'));
+    final notified = SourceSync.applied.value;
 
     await tester.tap(find.text('匯入 2 個'));
     await settle(tester);
@@ -95,6 +97,8 @@ void main() {
     expect(await nameOf(tester, a), '這台剛改過');
     expect(await nameOf(tester, b), '新增');
     expect(find.text('已匯入 1 個書源，保留這台更新過的 1 個'), findsOneWidget);
+    // 書源管理自己的匯入（給了 importer）寫完會重讀，不再通知一次。
+    expect(SourceSync.applied.value, notified);
   });
 
   testWidgets('預覽時還沒有、確認前這台已有較新的，也不蓋掉', (tester) async {
