@@ -376,9 +376,13 @@ final class TouchTrack {
       for (var i = math.max(1, _recent.length - 5); i < _recent.length; i++)
         _recent[i].$1 - _recent[i - 1].$1,
     ]..sort();
-    final interval = intervals.length < 2
-        ? 0
-        : intervals[(intervals.length - 1) ~/ 2];
+    final interval = switch (intervals) {
+      [] => 0,
+      // 短甩只有按下到移動這一段，也要保留一個 60 Hz 的間隔。
+      // 再長可能包含起步前的等待，不能把它全當成正常取樣時間。
+      [final only] => math.min(only, 17000),
+      _ => intervals[(intervals.length - 1) ~/ 2],
+    };
     final quiet = gap - math.max(_latency, interval);
     if (quiet <= 0) return 1;
     if (quiet >= _latency ~/ 2) return 0;

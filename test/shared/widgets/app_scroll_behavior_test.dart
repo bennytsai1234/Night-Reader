@@ -344,22 +344,37 @@ void main() {
     }
   });
 
-  testWidgets('間隔較長的短甩也有慣性', (tester) async {
-    final ends = <double>[];
-    for (final delay in [0, 16667]) {
-      final list = await open(tester);
-      final path = await _drag(
-        tester,
-        () => list.offset,
-        interval: 16667,
-        moves: 2,
-        step: const Offset(0, -40),
-        still: delay,
-      );
-      ends.add(path.last - 2000);
-    }
-    expect(ends.first, greaterThan(100));
-    expect(ends.last, closeTo(ends.first, .1));
+  for (final moves in [1, 2]) {
+    testWidgets('間隔較長的短甩也有慣性，移動 $moves 次', (tester) async {
+      final ends = <double>[];
+      for (final delay in [0, 16667]) {
+        final list = await open(tester);
+        final path = await _drag(
+          tester,
+          () => list.offset,
+          interval: 16667,
+          moves: moves,
+          step: const Offset(0, -40),
+          still: delay,
+        );
+        ends.add(path.last - 2000);
+      }
+      expect(ends.first, greaterThan(100));
+      expect(ends.last, closeTo(ends.first, .1));
+    });
+  }
+
+  testWidgets('起步前等了一下，只移動一次就按停，不會再滑出去', (tester) async {
+    final list = await open(tester);
+    final path = await _drag(
+      tester,
+      () => list.offset,
+      interval: 30000,
+      moves: 1,
+      step: const Offset(0, -40),
+      still: 30000,
+    );
+    expect(path.last - 2000, closeTo(40, .1));
   });
 
   testWidgets('輕甩翻頁不受清單減速影響，按停後放開不換頁', (tester) async {
