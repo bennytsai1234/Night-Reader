@@ -55,13 +55,7 @@ class AiFindProgressEncoder {
     required Map<String, Object?> agent,
     required Set<String> secrets,
   }) {
-    if (!_privacy.hides(secrets)) {
-      _privacy = AiFindPrivacy({...secrets});
-      _messages = Map.identity();
-      _results = {};
-      _books = Map.identity();
-      _agent = null;
-    }
+    _hide(secrets);
     var tools = _agent;
     if (tools == null || !identical(tools.source, agent)) {
       _agent = tools = _encodeAgent(agent);
@@ -138,11 +132,7 @@ class AiFindProgressEncoder {
     final books = <_EncodedBook>[];
     if (data['books'] case final List<Object?> list) {
       for (final item in list.whereType<Map<String, Object?>>()) {
-        var encoded = _books[item];
-        if (encoded == null) {
-          final masked = _privacy.candidate(item);
-          encoded = (masked: masked, text: jsonEncode(masked));
-        }
+        final encoded = _books[item] ?? _encodeBook(item);
         // 接著做時讀回來的是遮過的這一份。
         kept[item] = kept[encoded.masked] = encoded;
         books.add(encoded);
@@ -171,6 +161,26 @@ class AiFindProgressEncoder {
     for (final (i, item) in items.indexed) ...[if (i > 0) ',', item],
     ']',
   ];
+
+  /// 先編好 [item] 這一本，之後 [encode] 直接用。
+  void prepare(Map<String, Object?> item, Set<String> secrets) {
+    _hide(secrets);
+    _books[item] ??= _encodeBook(item);
+  }
+
+  void _hide(Set<String> secrets) {
+    if (_privacy.hides(secrets)) return;
+    _privacy = AiFindPrivacy({...secrets});
+    _messages = Map.identity();
+    _results = {};
+    _books = Map.identity();
+    _agent = null;
+  }
+
+  _EncodedBook _encodeBook(Map<String, Object?> item) {
+    final masked = _privacy.candidate(item);
+    return (masked: masked, text: jsonEncode(masked));
+  }
 
   Map<String, Object?> _encodeResults(Map<String, String> results) {
     final kept = <String, String>{};

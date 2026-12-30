@@ -248,6 +248,30 @@ void main() {
     expect(book.reads, 0);
   });
 
+  test('先編好的書存檔時直接用；之後才知道的登入值照樣遮掉', () {
+    final book = _Watched({
+      'id': 'b1',
+      'book': {'bookUrl': 'https://a.test/1', 'name': '書一 金鑰-甲'},
+    });
+    final agent = <String, Object?>{
+      'books': [book],
+      'readChars': 0,
+    };
+    final encoder = AiFindProgressEncoder()..prepare(book, {'金鑰-乙'});
+    AiFindProgress save(Set<String> secrets) => encoder.encode(
+      head: _head(),
+      loop: _loop(_talk()),
+      agent: agent,
+      secrets: secrets,
+    );
+    expect(book.reads, greaterThan(0));
+    book.reads = 0;
+    final first = save({'金鑰-乙'});
+    expect(book.reads, 0);
+    expect(first.text, _whole(_head(), _loop(_talk()), agent, {'金鑰-乙'}));
+    expect(save({'金鑰-乙', '金鑰-甲'}).text, isNot(contains('書一 金鑰-甲')));
+  });
+
   test('讀不出來的進度丟格式錯誤', () {
     for (final text in ['不是 JSON', '[]', '{}', '{"loop":{}}']) {
       expect(() => AiFindProgress.parse(text), throwsFormatException);

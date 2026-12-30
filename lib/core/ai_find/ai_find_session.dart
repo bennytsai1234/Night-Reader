@@ -840,7 +840,13 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
 
   Map<String, Object?> snapshot() => {
     if (_bookNumber != _books.length) 'bookNumber': _bookNumber,
-    'books': [for (final found in _books.values) found.toSaved()],
+    'books': [
+      for (final found in _books.values)
+        if (found.saved case final saved? when _prepared)
+          saved
+        else
+          found.toSaved(),
+    ],
     if (_exploreSources case final sources?)
       'exploreSources': [
         for (final source in sources)
@@ -853,6 +859,26 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
     // 舊存檔沒有這欄：當成 0，不讓暫停中的找書作廢。
     'readChars': s.readChars,
   };
+
+  /// 正在跑的工具有幾個。
+  int _working = 0;
+
+  /// 每本書的 [_Found.saved] 都是最新的，存檔不必再逐本比對。
+  bool _prepared = false;
+
+  /// 存檔要在一輪開頭一次做完，分不了段；一次搜到幾百本時，逐本編好就要好幾
+  /// 格。所以工具做完先分段編好。別的工具還在跑時它可能再改書，由最後做完的
+  /// 那個來算數。
+  Future<void> _prepareSave() async {
+    final secrets = {...s._secrets};
+    final slice = _Slice();
+    for (final found in [..._books.values]) {
+      if (slice.isOver) await slice.next();
+      final saved = found.toSaved();
+      if (s.onCheckpoint != null) s._encoder.prepare(saved, secrets);
+    }
+    _prepared = _working <= 1;
+  }
 
   /// 讀回 [checkpoint] 存的工具狀態；[resume] 的對話已經寫進紀錄。
   Future<void> restore(
@@ -934,6 +960,7 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
         for (final saved in sources) _restoreSource(saved, available),
       ];
     }
+    await _prepareSave();
   }
 
   AiFindExploreSource _restoreSource(
@@ -1080,6 +1107,8 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
     if (command is! AiFindSubmit && s.readChars >= aiFindReadBudget) {
       return const AgentToolResult(aiFindReadBudgetSpent);
     }
+    _prepared = false;
+    _working++;
     final AgentResult result;
     try {
       result = switch (command) {
@@ -1091,6 +1120,7 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
         AiFindShelf() => await _shelf(),
         AiFindSubmit() => _submit(command),
       };
+      await _prepareSave();
     } catch (error) {
       if (_cancel.isCancelled) return const AgentToolResult('已停止');
       final message = error is DioException
@@ -1098,6 +1128,8 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
           : '$error';
       s.log.both('工具出錯：$message');
       return _metered(AgentToolResult('# 出錯：$message'));
+    } finally {
+      _working--;
     }
     // 停止或暫停後才回來的不算數：不扣讀取額度，接著做時重問這一輪。
     if (_cancel.isCancelled) return const AgentToolResult('已停止');
