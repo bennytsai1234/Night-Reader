@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
@@ -155,7 +157,110 @@ void main() {
     expect({ShelfLook.positionOf('a'), ShelfLook.positionOf('b')}, {0.0, 1.0});
   });
 
+  /// 八本書，最近閱讀的順序和書名順序相反。
+  List<Book> eight() => [
+    for (var i = 0; i < 8; i++)
+      Book(
+        bookUrl: 'b$i',
+        origin: 'o',
+        name: 'B$i',
+        durChapterTime: i + 1,
+        isInBookshelf: true,
+      ),
+  ];
+
+  /// 交叉淡化的每一格：淡出中的 [old] 顏色一直是 [before]，淡入的 [fresh] 從
+  /// 看得到的第一格起就是停下來之後的顏色。
+  Future<void> expectFadeKeepsColors(
+    WidgetTester tester, {
+    required Finder old,
+    required Finder fresh,
+    required Finder settled,
+    required Map<String, int> before,
+  }) async {
+    final arriving = <Map<String, int>>[];
+    var leaving = 0;
+    while (true) {
+      await tester.pump(const Duration(milliseconds: 16));
+      final views =
+          find.byType(GridView).evaluate().length +
+          find.byType(ListView).evaluate().length;
+      if (views < 2) break;
+      final colors = await coverColors(tester, within: old);
+      expect(colors, before, reason: '淡出的第 $leaving 格');
+      leaving++;
+      final shown = await coverColors(tester, within: fresh);
+      if (shown.isNotEmpty) arriving.add(shown);
+    }
+    expect(leaving, greaterThan(5));
+    expect(arriving, isNotEmpty);
+    await tester.pumpAndSettle();
+    final after = await coverColors(tester, within: settled);
+    for (final colors in arriving) {
+      expect(colors, after);
+    }
+    for (final MapEntry(key: url, value: color) in before.entries) {
+      if (after[url] case final now?) expect(now, isNot(color));
+    }
+  }
+
   for (final grid in [true, false]) {
+    final view = grid ? GridView : ListView;
+    final other = grid ? ListView : GridView;
+
+    testWidgets('換排序：淡出中的舊書架留著原來的顏色，新的一露出來就是新順序：'
+        '${grid ? '網格' : '列表'}', (tester) async {
+      tester.view.physicalSize = const Size(1200, 2700);
+      addTearDown(tester.view.reset);
+      await setUpShelf({'bookshelf_is_grid': grid}, shelf: eight());
+      await pumpShelf(tester);
+      final before = await coverColors(tester);
+      expect(before, hasLength(8));
+
+      unawaited(provider.setSortMode(BookshelfSortMode.bookName));
+      while (find.byType(view).evaluate().length < 2) {
+        await tester.pump();
+      }
+      expect(
+        await coverColors(tester, within: find.byType(view).first),
+        before,
+      );
+      await expectFadeKeepsColors(
+        tester,
+        old: find.byType(view).at(0),
+        fresh: find.byType(view).at(1),
+        settled: find.byType(view),
+        before: before,
+      );
+    });
+
+    testWidgets('換檢視途中順序變了：淡出中的舊書架留著原來的顏色：'
+        '${grid ? '網格換列表' : '列表換網格'}', (tester) async {
+      tester.view.physicalSize = const Size(1200, 2700);
+      addTearDown(tester.view.reset);
+      await setUpShelf({'bookshelf_is_grid': grid}, shelf: eight());
+      await pumpShelf(tester);
+      final before = await coverColors(tester);
+      expect(before, hasLength(8));
+
+      provider.setGridView(!grid);
+      await tester.pump();
+      // 建好、還沒開始淡時，書架讀到全部反過來的閱讀時間。
+      final dao = GetIt.instance<BookDao>() as ShelfBookDao;
+      for (final (i, book) in eight().indexed) {
+        dao.shelf[i] = book.copyWith(durChapterTime: 20 - i);
+      }
+      await provider.loadBooks();
+      expect(provider.shownBooks.first.bookUrl, 'b0');
+      await expectFadeKeepsColors(
+        tester,
+        old: find.byType(view),
+        fresh: find.byType(other),
+        settled: find.byType(other),
+        before: before,
+      );
+    });
+
     testWidgets('順序變了，預設封面馬上照新的位置換顏色：${grid ? '網格' : '列表'}', (tester) async {
       tester.view.physicalSize = const Size(1200, 2700);
       addTearDown(tester.view.reset);

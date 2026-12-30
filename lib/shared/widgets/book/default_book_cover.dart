@@ -85,34 +85,46 @@ class DefaultBookCover extends StatefulWidget {
 }
 
 class _DefaultBookCoverState extends State<DefaultBookCover> {
-  /// 書在書架上的位置。書架順序變了只重畫位置真的變了的封面，書卡不用為了
-  /// 它重建（ADR 0037 策略二）。
-  late final ValueNotifier<double?> _position = ValueNotifier<double?>(
-    ShelfLook.positionOf(widget.bookUrl),
-  );
+  /// 書在書架上的位置。變了只重畫封面，書卡不用為了它重建（ADR 0037 策略二）。
+  final ValueNotifier<double?> _position = ValueNotifier<double?>(null);
+
+  /// 所在的書架清單的順序；書架以外的封面是 null，照書架現在的順序。
+  ShelfOrder? _scope;
 
   @override
   void initState() {
     super.initState();
-    ShelfLook.orderChanges.addListener(_followOrder);
+    ShelfLook.orderChanges.addListener(_followShelf);
   }
 
-  /// 不在書架上了就留著原來的顏色：移出的書正在淡出，換了書源的書還沒換上
-  /// 新網址。
-  void _followOrder() {
-    final position = ShelfLook.positionOf(widget.bookUrl);
-    if (position != null) _position.value = position;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _scope = ShelfOrderScope.maybeOf(context, widget.bookUrl);
+    _keepOrTake(_scope ?? ShelfLook.order);
   }
 
   @override
   void didUpdateWidget(DefaultBookCover oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _position.value = ShelfLook.positionOf(widget.bookUrl);
+    _scope = ShelfOrderScope.maybeOf(context, widget.bookUrl);
+    _position.value = (_scope ?? ShelfLook.order).positionOf(widget.bookUrl);
+  }
+
+  void _followShelf() {
+    if (_scope == null) _keepOrTake(ShelfLook.order);
+  }
+
+  /// 不在書架上了就留著原來的顏色：移出的書正在淡出，換了書源的書還沒換上
+  /// 新網址。
+  void _keepOrTake(ShelfOrder order) {
+    final position = order.positionOf(widget.bookUrl);
+    if (position != null) _position.value = position;
   }
 
   @override
   void dispose() {
-    ShelfLook.orderChanges.removeListener(_followOrder);
+    ShelfLook.orderChanges.removeListener(_followShelf);
     _position.dispose();
     super.dispose();
   }
