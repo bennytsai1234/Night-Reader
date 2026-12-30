@@ -113,8 +113,10 @@ void main() {
             find.byType(SkeletonShapes, skipOffstage: false),
           )
           .toList();
-      // 第一塊是資訊分組，第二塊是簡介（第一個形狀是卡片的底）。
-      final intro = shapes[1];
+      // 資訊分組晚一幀，頁面那時才露出來；最後一塊是簡介（第一個形狀是卡片
+      // 的底）。
+      expect(shapes, hasLength(i == 0 ? 1 : 2));
+      final intro = shapes.last;
       frames.add((
         intro.shapes(Size.zero).length - 1,
         find.byType(SkeletonBox, skipOffstage: false).evaluate().isNotEmpty,

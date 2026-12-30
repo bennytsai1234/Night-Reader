@@ -51,11 +51,13 @@ class BookDetailSkeleton extends StatelessWidget {
         children: [
           // 書源狀態的小膠囊要等資料才知道寫什麼，留白；書源名稱排在它左邊，
           // 位置跟著它的寬度，也留白（本地書沒有膠囊，照畫）。
-          _Shaped(
-            BookInfoDetails(
-              book: book.isLocal ? book : book.copyWith(originName: ''),
-              statusChip: const SizedBox.shrink(),
-              mineScan: hasMines ? MineScanRow.scanning() : null,
+          AfterHiddenFrame(
+            child: _Shaped(
+              BookInfoDetails(
+                book: book.isLocal ? book : book.copyWith(originName: ''),
+                statusChip: const SizedBox.shrink(),
+                mineScan: hasMines ? MineScanRow.scanning() : null,
+              ),
             ),
           ),
           _IntroSkeleton(

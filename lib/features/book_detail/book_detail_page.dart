@@ -27,6 +27,7 @@ import 'package:night_reader/core/models/book/toc_volumes.dart';
 import 'package:night_reader/core/backup/export_book_service.dart';
 import 'package:night_reader/shared/layout/readable_width.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
+import 'package:night_reader/shared/widgets/lists/hidden_first_frame.dart';
 import 'package:night_reader/shared/widgets/lists/expandable_rows.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/features/source_manager/source_editor_page.dart';
@@ -957,21 +958,24 @@ class _BookDetailPageState extends State<BookDetailPage>
     return PreferredSize(
       // Selector 不是 PreferredSizeWidget：高度照玻璃頁首自己的算法。
       preferredSize: const GlassNavHeader().preferredSize,
-      child: Selector<BookDetailProvider, _NavHeaderShape>(
-        selector: (_, provider) => (
-          failed: provider.worldState == BookDetailWorldState.unavailable,
-          ready: provider.hasReadyWorld,
-          name: provider.book.name,
-          cover: provider.cover?.url,
-          local: provider.book.isLocal,
-          inShelf: provider.isInBookshelf,
-          canUpdate: provider.book.canUpdate,
-          kind: provider.book.bookKind,
-          checkingUpdate: provider.isRunning(BookDetailAction.checkUpdate),
-          changingSource: provider.isRunning(BookDetailAction.changeSource),
-          clearingContent: provider.isRunning(BookDetailAction.clearContent),
+      // 點下去那一格要建整頁，頁首晚一格，那時頁面才露出來（ADR 0037 策略一）。
+      child: AfterHiddenFrame(
+        child: Selector<BookDetailProvider, _NavHeaderShape>(
+          selector: (_, provider) => (
+            failed: provider.worldState == BookDetailWorldState.unavailable,
+            ready: provider.hasReadyWorld,
+            name: provider.book.name,
+            cover: provider.cover?.url,
+            local: provider.book.isLocal,
+            inShelf: provider.isInBookshelf,
+            canUpdate: provider.book.canUpdate,
+            kind: provider.book.bookKind,
+            checkingUpdate: provider.isRunning(BookDetailAction.checkUpdate),
+            changingSource: provider.isRunning(BookDetailAction.changeSource),
+            clearingContent: provider.isRunning(BookDetailAction.clearContent),
+          ),
+          builder: (context, shape, _) => _buildNavHeader(context, shape),
         ),
-        builder: (context, shape, _) => _buildNavHeader(context, shape),
       ),
     );
   }

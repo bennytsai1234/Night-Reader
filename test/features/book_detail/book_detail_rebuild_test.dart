@@ -185,6 +185,50 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('打開詳情：頁首晚一幀建，頁面露出來的第一幀就在', (tester) async {
+    await pumpApp(
+      tester,
+      (book) => Builder(
+        builder: (context) => TextButton(
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => BookDetailPage(book: book)),
+          ),
+          child: const Text('開詳情'),
+        ),
+      ),
+    );
+    await tester.tap(find.text('開詳情'));
+    await tester.pump();
+    final page = find.byType(BookDetailPage, skipOffstage: false);
+    final bar = find.descendant(
+      of: page,
+      matching: find.byType(GlassNavHeader, skipOffstage: false),
+      skipOffstage: false,
+    );
+    // 這一幀整頁還沒畫出來。
+    bool hidden() => tester
+        .widgetList<Offstage>(
+          find.ancestor(
+            of: page,
+            matching: find.byType(Offstage, skipOffstage: false),
+          ),
+        )
+        .any((box) => box.offstage);
+    expect(hidden(), isTrue);
+    expect(find.byType(BookInfoHeader, skipOffstage: false), findsOneWidget);
+    expect(bar, findsNothing);
+    final title = tester.getRect(
+      find.byType(BookInfoHeader, skipOffstage: false),
+    );
+
+    await tester.pump();
+    expect(hidden(), isFalse);
+    expect(bar, findsOneWidget);
+    // 頁首的位置一開始就留好，內容不跟著移動（換頁動畫這時還在起點）。
+    expect(tester.getSize(find.byType(BookInfoHeader)), title.size);
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('目錄搜不到結果、清除之後，點章節照樣帶著章節回閱讀器', (tester) async {
     String? opened;
     await pumpApp(
