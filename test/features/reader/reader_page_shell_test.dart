@@ -730,6 +730,66 @@ void main() {
     expect(hidden, 1);
   });
 
+  testWidgets('等畫面停下才建的選單一格只建一塊，先建好的不跟著重建', (tester) async {
+    final ready = ValueNotifier(false);
+    addTearDown(ready.dispose);
+    const bar = Key('brightness');
+    await pumpShell(
+      tester,
+      menusReady: ready,
+      brightnessControl: const SizedBox.expand(key: bar),
+    );
+    int built(Type type) =>
+        find.byType(type, skipOffstage: false).evaluate().length;
+    List<int> pieces() => [
+      built(ReaderTopMenu),
+      built(ReaderBottomMenu),
+      find.byTooltip('替換規則', skipOffstage: false).evaluate().length,
+      find.byKey(bar, skipOffstage: false).evaluate().length,
+    ];
+    expect(pieces(), [0, 0, 0, 0]);
+
+    final rebuilds = <Type, int>{};
+    final previous = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (element, builtOnce) {
+      previous?.call(element, builtOnce);
+      final type = element.widget.runtimeType;
+      rebuilds[type] = (rebuilds[type] ?? 0) + 1;
+    };
+    ready.value = true;
+    try {
+      await tester.pump();
+      expect(pieces(), [1, 0, 0, 0]);
+      await tester.pump();
+      expect(pieces(), [1, 1, 0, 0]);
+      await tester.pump();
+      expect(pieces(), [1, 1, 1, 0]);
+      await tester.pump();
+      expect(pieces(), [1, 1, 1, 1]);
+      await tester.pump();
+    } finally {
+      debugOnRebuildDirtyWidget = previous;
+    }
+    expect(rebuilds[ReaderTopMenu], 1);
+    expect(rebuilds[ReaderBottomMenu], 1);
+  });
+
+  testWidgets('選單一塊一塊建到一半就叫出：其餘當下建好，照常滑入', (tester) async {
+    final ready = ValueNotifier(false);
+    final controls = ValueNotifier(false);
+    addTearDown(ready.dispose);
+    addTearDown(controls.dispose);
+    await pumpShell(tester, controls: controls, menusReady: ready);
+    ready.value = true;
+    await tester.pump();
+    expect(find.byType(ReaderBottomMenu), findsNothing);
+    controls.value = true;
+    await tester.pump();
+    expect(find.byType(ReaderBottomMenu), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(find.text('目錄').hitTestable(), findsOneWidget);
+  });
+
   testWidgets('header and footer open the menu only on a finished tap', (
     tester,
   ) async {

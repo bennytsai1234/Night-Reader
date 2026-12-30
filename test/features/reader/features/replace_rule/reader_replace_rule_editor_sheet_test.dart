@@ -3,32 +3,37 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:night_reader/features/replace_rule/widgets/replace_edit_form.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/features/reader/features/replace_rule/reader_replace_rule_editor_sheet.dart';
 import 'package:night_reader/features/reader/features/replace_rule/replace_rule_drafts.dart';
 import 'package:night_reader/features/replace_rule/widgets/replace_edit_test_panel.dart';
 import 'package:night_reader/shared/localization/app_localizations.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_text.dart';
 
 import '../../../../support/opener.dart';
 import '../../../../support/screen.dart';
 import '../../../../support/clipboard.dart';
 
-/// 打開編輯畫面後等第一次試跑跑完（試跑在另一個 isolate，結果區在那之前是
-/// 呼吸中的骨架），再等畫面靜止。
+/// 面板滑入時整張的骨架，或試跑還沒跑完時結果區的骨架。
+final _pending = find.byWidgetPredicate(
+  (widget) => widget is SkeletonShapes || widget is SkeletonText,
+);
+
+/// 打開編輯畫面後等面板滑到位、內容建完，第一次試跑也跑完（試跑在另一個
+/// isolate，結果區在那之前是呼吸中的骨架），再等畫面靜止。
 Future<void> settleWithFirstPreview(WidgetTester tester) async {
   await tester.pump();
-  final pending = find.byType(SkeletonText);
-  for (var i = 0; i < 200 && pending.evaluate().isNotEmpty; i++) {
+  for (var i = 0; i < 200 && _pending.evaluate().isNotEmpty; i++) {
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 20)),
     );
     // 規則的執行期限照測試的時鐘走，跟著推進。
     await tester.pump(const Duration(milliseconds: 20));
   }
-  expect(pending, findsNothing, reason: '第一次試跑沒有跑完');
+  expect(_pending, findsNothing, reason: '第一次試跑沒有跑完');
   await tester.pumpAndSettle();
 }
 
@@ -51,7 +56,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
 
     expect(find.text('(無結果)'), findsNothing);
-    expect(find.byType(SkeletonText), findsOneWidget);
+    expect(_pending, findsOneWidget);
 
     await settleWithFirstPreview(tester);
     expect(find.text('甲乙'), findsOneWidget);
@@ -104,7 +109,7 @@ void main() {
     debugOnRebuildDirtyWidget = null;
   });
 
-  group('ReplaceEditTestPanel', () {
+  group('測試結果', () {
     Future<void> pumpPanel(WidgetTester tester, String? result) async {
       final input = TextEditingController(text: '甲乙');
       addTearDown(input.dispose);
@@ -112,9 +117,14 @@ void main() {
         MaterialApp(
           home: Scaffold(
             body: SingleChildScrollView(
-              child: ReplaceEditTestPanel(
-                testInputCtrl: input,
-                testResult: result,
+              child: Builder(
+                builder: (context) => Column(
+                  children: replaceEditTestSections(
+                    context,
+                    testInputCtrl: input,
+                    testResult: result,
+                  ),
+                ),
               ),
             ),
           ),
@@ -137,9 +147,14 @@ void main() {
           localizationsDelegates: const [AppMaterialLocalizations.delegate],
           home: Scaffold(
             body: SingleChildScrollView(
-              child: ReplaceEditTestPanel(
-                testInputCtrl: input,
-                testResult: '甲乙丙丁',
+              child: Builder(
+                builder: (context) => Column(
+                  children: replaceEditTestSections(
+                    context,
+                    testInputCtrl: input,
+                    testResult: '甲乙丙丁',
+                  ),
+                ),
               ),
             ),
           ),
@@ -208,14 +223,25 @@ void main() {
             .widget<GlassTextButton>(find.widgetWithText(GlassTextButton, '儲存'))
             .onPressed !=
         null;
-    final form = tester.widget<ReplaceEditForm>(find.byType(ReplaceEditForm));
+    TextEditingController field(Finder row) => tester
+        .widget<TextField>(
+          find.descendant(of: row, matching: find.byType(TextField)),
+        )
+        .controller!;
+    final name = field(find.widgetWithText(GroupedTextFieldRow, '規則名稱 *'));
+    final pattern = field(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is GroupedTextFieldRow && widget.controller?.text == '　　',
+      ),
+    );
     expect(enabled(), isFalse, reason: '沒有名稱');
 
-    form.nameCtrl.text = '移除縮排';
+    name.text = '移除縮排';
     await tester.pump();
     expect(enabled(), isTrue);
 
-    form.patternCtrl.text = '';
+    pattern.text = '';
     await tester.pump();
     expect(enabled(), isFalse, reason: '沒有替換內容');
     await tester.pumpWidget(const SizedBox.shrink());

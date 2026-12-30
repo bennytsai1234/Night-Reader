@@ -4,7 +4,9 @@ import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/features/reader/features/menu/reader_bottom_menu.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_entrance.dart';
+import 'package:night_reader/features/reader/features/menu/reader_menu_layout.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
+import 'package:night_reader/features/reader/screen/frame_pieces.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
@@ -43,6 +45,7 @@ class ComicReaderBottomMenu extends StatefulWidget {
   const ComicReaderBottomMenu({
     super.key,
     required this.controlsVisible,
+    this.built,
     required this.progress,
     required this.chapterCount,
     required this.autoScrolling,
@@ -59,6 +62,9 @@ class ComicReaderBottomMenu extends StatefulWidget {
   });
 
   final ValueListenable<bool> controlsVisible;
+
+  /// 選單建到第幾塊：上方那排圓鈕輪到了才建（[ReaderMenuLayout.buttonsPiece]）。
+  final ValueListenable<int>? built;
   final ValueListenable<ComicMenuProgress> progress;
   final int chapterCount;
   final ValueListenable<bool> autoScrolling;
@@ -104,29 +110,33 @@ class _ComicReaderBottomMenuState extends State<ComicReaderBottomMenu> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  ValueListenableBuilder<bool>(
-                    valueListenable: widget.autoScrolling,
-                    builder: (context, on, _) => GlassIconButton(
-                      icon: Icons.keyboard_double_arrow_down_rounded,
-                      tooltip: on ? '結束自動捲動' : '開始自動捲動',
-                      tint: on
-                          ? Color.alphaBlend(menuStyle.accentMuted, tint)
-                          : tint,
-                      color: on ? menuStyle.accent : menuStyle.foreground,
-                      onPressed: widget.onToggleAutoScroll,
+              FramePiece(
+                index: ReaderMenuLayout.buttonsPiece,
+                built: widget.built,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    ValueListenableBuilder<bool>(
+                      valueListenable: widget.autoScrolling,
+                      builder: (context, on, _) => GlassIconButton(
+                        icon: Icons.keyboard_double_arrow_down_rounded,
+                        tooltip: on ? '結束自動捲動' : '開始自動捲動',
+                        tint: on
+                            ? Color.alphaBlend(menuStyle.accentMuted, tint)
+                            : tint,
+                        color: on ? menuStyle.accent : menuStyle.foreground,
+                        onPressed: widget.onToggleAutoScroll,
+                      ),
                     ),
-                  ),
-                  GlassIconButton(
-                    icon: widget.dayNightIcon,
-                    tooltip: widget.dayNightTooltip,
-                    tint: tint,
-                    color: menuStyle.foreground,
-                    onPressed: widget.onToggleDayNight,
-                  ),
-                ],
+                    GlassIconButton(
+                      icon: widget.dayNightIcon,
+                      tooltip: widget.dayNightTooltip,
+                      tint: tint,
+                      color: menuStyle.foreground,
+                      onPressed: widget.onToggleDayNight,
+                    ),
+                  ],
+                ),
               ),
               const SizedBox(height: AppSpacing.md),
               GlassSurface(

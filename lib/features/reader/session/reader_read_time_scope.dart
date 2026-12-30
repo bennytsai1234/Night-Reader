@@ -6,6 +6,7 @@ import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/read_record_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/features/reader/screen/frame_pieces.dart';
 import 'package:night_reader/features/reader/session/reader_read_time_controller.dart';
 import 'package:night_reader/shared/navigation/app_route_observer.dart';
 
@@ -42,6 +43,10 @@ class _ReaderReadTimeScopeState extends State<ReaderReadTimeScope>
   bool _mapOpen = false;
   bool _appInForeground = true;
 
+  /// 推入的第一格只換頁，閱讀頁（文字、漫畫）下一格才建：建它的控制器、讀
+  /// 設定與開書的準備和換頁擠在同一格會超過上限（[FramePieces.enter]）。
+  final FramePieces _built = FramePieces(1);
+
   @override
   void initState() {
     super.initState();
@@ -75,6 +80,7 @@ class _ReaderReadTimeScopeState extends State<ReaderReadTimeScope>
       appRouteObserver.subscribe(this, route);
     }
     _syncTimer();
+    _built.enter(context);
   }
 
   @override
@@ -124,9 +130,11 @@ class _ReaderReadTimeScopeState extends State<ReaderReadTimeScope>
     WidgetsBinding.instance.removeObserver(this);
     AppLock.instance.lockState.removeListener(_syncTimer);
     unawaited(_controller.close());
+    _built.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => widget.child;
+  Widget build(BuildContext context) =>
+      FramePiece(index: 1, built: _built, child: widget.child);
 }
