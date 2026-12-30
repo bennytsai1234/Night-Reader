@@ -26,6 +26,7 @@ class ChapterScrollbar extends StatefulWidget {
     required this.labelFor,
     required this.child,
     this.padding = EdgeInsets.zero,
+    this.opening = 0,
   });
 
   final int itemCount;
@@ -40,6 +41,10 @@ class ChapterScrollbar extends StatefulWidget {
 
   /// 拖曳軌道上下讓出的距離（玻璃頁首、底部浮動鈕、系統手勢列）。
   final EdgeInsets padding;
+
+  /// 第幾次打開（收著又再打開的面板）：換了的那一格，拖曳鈕直接是現在的
+  /// 顏色，不從收起前的顏色漸變過來。捲動位置與拖動不受影響。
+  final int opening;
 
   @override
   State<ChapterScrollbar> createState() => _ChapterScrollbarState();
@@ -304,6 +309,7 @@ class _ChapterScrollbarState extends State<ChapterScrollbar>
             onVerticalDragCancel: _endDrag,
             child: Center(
               child: AnimatedContainer(
+                key: ValueKey(widget.opening),
                 duration: AppMotion.menu,
                 curve: AppMotion.menuCurve,
                 width: _dragging ? _thumbWidth + 2 : _thumbWidth,

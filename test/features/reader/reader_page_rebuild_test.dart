@@ -168,7 +168,7 @@ void main() {
     await tearDownApp(tester);
   });
 
-  testWidgets('日夜切換只在換色那一格重建，收著的目錄不跟著墨暈每格重做', (tester) async {
+  testWidgets('日夜切換只在換色那一格重建，收著的目錄連那一格也不重做', (tester) async {
     await openAppAndReader(tester);
     // 看過一次目錄，收起後它留在畫面外。
     await showReaderMenu(tester);
@@ -185,12 +185,24 @@ void main() {
     final toDark = find.byTooltip('切換深色模式');
     final toLight = find.byTooltip('切換淺色模式');
     final wasLight = toDark.evaluate().isNotEmpty;
+    // 換色那一格也算：看得到的選單會換色，收著的目錄與它的列不會。
+    final inDrawer = <Widget>[];
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget is ReaderChaptersDrawer ||
+          element.widget is GroupedRow &&
+              element.findAncestorWidgetOfExactType<ReaderChaptersDrawer>() !=
+                  null) {
+        inDrawer.add(element.widget);
+      }
+    };
     final rebuilds = await countRebuilds(
       tester,
       () => tester.tap(wasLight ? toDark : toLight),
       // 頁首的時間也是 DragOverflowText，剛好跨整分就會多算一次。
       within: ReaderChaptersDrawer,
     );
+    debugOnRebuildDirtyWidget = null;
+    expect(inDrawer, isEmpty);
     expect(wasLight ? toLight : toDark, findsOneWidget);
     for (final type in [ReaderChaptersDrawer, DragOverflowText, GroupedRow]) {
       expect(rebuilds[type] ?? 0, 0, reason: '不重建 $type');

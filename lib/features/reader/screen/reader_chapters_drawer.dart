@@ -356,12 +356,6 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final hide =
-        context.watch<SettingsProvider?>()?.hideUnreadChapterTitles ?? false;
-    if (_hideUnread != hide) {
-      _hideUnread = hide;
-      if (_query.isNotEmpty) _rows = _rowsFor();
-    }
     _scheduleScrollToCurrentChapter();
   }
 
@@ -551,6 +545,14 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
 
   @override
   Widget build(BuildContext context) {
+    // 只聽這一項：聽整份設定的話，切換日夜也會叫醒收著的目錄。
+    final hide = context.select<SettingsProvider?, bool>(
+      (settings) => settings?.hideUnreadChapterTitles ?? false,
+    );
+    if (_hideUnread != hide) {
+      _hideUnread = hide;
+      if (_query.isNotEmpty) _rows = _rowsFor();
+    }
     if (_resetPending) _resetForOpening();
     // 目錄屬於閱讀選單區域，配色取選單配色。
     final theme = ReaderMenuStyle.of(context).toSheetTheme(Theme.of(context));
@@ -694,11 +696,16 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
               ),
               child: Align(
                 alignment: Alignment.centerRight,
-                child: switch (_tab.value) {
-                  _DrawerTab.chapters => _buildChapterActions(theme),
-                  _DrawerTab.bookmarks ||
-                  _DrawerTab.highlights => _buildMarksActions(theme),
-                },
+                // 每次打開換一份：圖示鈕自己會把顏色漸變過去，收著時換了配色
+                // 的話，露出來的前幾格還是舊色。
+                child: KeyedSubtree(
+                  key: ValueKey(('actions', _opening)),
+                  child: switch (_tab.value) {
+                    _DrawerTab.chapters => _buildChapterActions(theme),
+                    _DrawerTab.bookmarks ||
+                    _DrawerTab.highlights => _buildMarksActions(theme),
+                  },
+                ),
               ),
             ),
           ),
@@ -1078,6 +1085,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer>
       );
     }
     return ChapterScrollbar(
+      opening: _opening,
       itemCount: _rows.length,
       position: _scrollPosition,
       onJumpTo: _jumpToChapterRow,
