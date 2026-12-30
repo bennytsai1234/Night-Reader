@@ -8,7 +8,8 @@ import 'package:night_reader/shared/widgets/glass/lens_motion.dart';
 /// 膠囊在分頁中央附近時頁面定住，兩個分頁之間平滑通過（[pageUnder]）；頁面再
 /// 落後 [AppMotion.lensPageLag] 跟上，手指的微抖放大到頁面上之前就吃掉。剛接手
 /// 時頁面可能離膠囊很遠，從當下的位置用彈簧補上，不跳。放手後 [settle] 帶著
-/// 當下的速度滑到選定的分頁，和膠囊用同一條彈簧，一起停妥。
+/// 當下的速度滑到選定的分頁，和膠囊用同一條彈簧，一起停妥。點分頁用
+/// [glideTo]，和按住那個分頁不動時走的一模一樣。
 ///
 /// 是分頁（[ScrollPosition]）的一段捲動：這段期間頁面算在捲動中。頁面被手指或別的捲動接走
 /// 時通知 [onInterrupted]。
@@ -37,6 +38,8 @@ class TabScrub extends ScrollActivity {
   final LensSpring _page;
   final LensSpring _behind = LensSpring();
   double? _under;
+
+  /// 要停在哪個分頁；還按著時是 null。
   int? _landing;
 
   static final double _followOmega =
@@ -53,11 +56,31 @@ class TabScrub extends ScrollActivity {
   /// 膠囊走到 [lens]。
   void follow(double lens) {
     final under = pageUnder(lens);
-    // 剛接手，或放手後又按住：差的那一段用彈簧補。
-    if (_under == null) _behind.rest(_page.value - under);
+    // 剛接手，或放手、點了之後又按住：差的那一段用彈簧補。
+    if (_under == null || _landing != null) _catchUpTo(under);
     _landing = null;
     _under = under;
     _wake();
+  }
+
+  /// 點了第 [index] 個分頁：和按住它不動一樣滑過去，然後停妥。
+  void glideTo(int index) {
+    _catchUpTo(index.toDouble());
+    _landing = index;
+    _wake();
+  }
+
+  /// 改跟 [under]，從現在正要去的地方、帶著當下的速度用彈簧補上。
+  void _catchUpTo(double under) {
+    if (_under case final before?) {
+      _behind.value += before - under;
+    } else {
+      _behind
+        ..value = _page.value - under
+        ..velocity = _page.velocity;
+    }
+    _behind.keepFromOvershooting(0, omega: AppMotion.lensOmega);
+    _under = under;
   }
 
   /// 放手，停到第 [index] 個分頁。
@@ -92,7 +115,7 @@ class TabScrub extends ScrollActivity {
     final resting =
         ((_page.value - target) * width).abs() < 0.1 &&
         (_page.velocity * width).abs() < 4 &&
-        (_landing != null || (_behind.value * width).abs() < 0.1);
+        (_under == null || (_behind.value * width).abs() < 0.1);
     if (resting) {
       _behind.rest(0);
       _page.rest(_under ?? target);

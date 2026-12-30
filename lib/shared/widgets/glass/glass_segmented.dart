@@ -206,6 +206,16 @@ class _GlassSegmentedState<T> extends State<GlassSegmented<T>>
     }
   }
 
+  /// 放手後停到第 [index] 段，快到了才落下（[LensMotion.landAt]）。
+  void _landAt(int index, {double? velocity}) {
+    if (_isStill) {
+      _slideTo(index);
+      return;
+    }
+    _lens.landAt(index.toDouble(), velocity: velocity);
+    _wake();
+  }
+
   void _lift(bool lifted) {
     if (_isStill) return;
     _lens.lifted = lifted;
@@ -238,7 +248,7 @@ class _GlassSegmentedState<T> extends State<GlassSegmented<T>>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final current = _selectedIndex;
-      if (current != null) _slideTo(current);
+      if (current != null && _drag == null) _landAt(current);
     });
   }
 
@@ -292,7 +302,7 @@ class _GlassSegmentedState<T> extends State<GlassSegmented<T>>
       count: widget.segments.length,
     );
     _stopDragging();
-    _slideTo(target, velocity: velocity);
+    _landAt(target, velocity: velocity);
     _select(target);
   }
 
@@ -300,12 +310,11 @@ class _GlassSegmentedState<T> extends State<GlassSegmented<T>>
     if (_drag == null) return;
     _stopDragging();
     final index = _selectedIndex;
-    if (index != null) _slideTo(index);
+    if (index != null) _landAt(index);
   }
 
   void _stopDragging() {
     _drag = null;
-    _lift(false);
     setState(() => _dragCell = null);
   }
 
@@ -409,8 +418,10 @@ class _GlassSegmentedState<T> extends State<GlassSegmented<T>>
       onTapDown: _onTapDown,
       onTapCancel: _onTapCancel,
       onTapUp: (details) {
-        _lift(false);
-        _select(_indexAt(details.localPosition.dx));
+        // 點別段時選取塊也浮起來滑過去，和拖過去一樣。
+        final index = _indexAt(details.localPosition.dx);
+        if (widget.segments[index].enabled) _lift(true);
+        _select(index);
       },
       onHorizontalDragStart: _onDragStart,
       onHorizontalDragUpdate: _onDragUpdate,

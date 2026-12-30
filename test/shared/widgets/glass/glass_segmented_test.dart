@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -146,6 +148,26 @@ void main() {
     expect(changes, [2]);
     expect(haptics, hasLength(1));
     expect(thumb(), tapped);
+  });
+
+  testWidgets('點別段時選取塊也浮著滑過去，到了才落下', (tester) async {
+    final changes = await pump(tester);
+    Rect thumb() => lensRect(tester, find.byType(GlassSegmented<int>));
+    final rest = thumb();
+    final end = rest.center.dx + rest.width * 2;
+    await tester.tap(find.text('繁轉簡'));
+    var highest = 0.0;
+    for (var i = 0; i < 90; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      if (end - thumb().center.dx > rest.width / 2) {
+        highest = math.max(highest, thumb().height);
+      }
+    }
+    expect(changes, [2]);
+    expect(highest, greaterThan(rest.height + 0.5));
+    expect(thumb().size, within(distance: 1e-6, from: rest.size));
+    expect(thumb().center.dx, closeTo(end, 1));
+    expect(tester.binding.hasScheduledFrame, isFalse);
   });
 
   testWidgets('系統關閉動畫時選取塊直接到位、不浮起', (tester) async {
