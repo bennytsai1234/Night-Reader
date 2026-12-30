@@ -166,11 +166,14 @@ void main() {
   testWidgets('沒去過的分頁不建，去過的一直留著', (tester) async {
     await open(tester);
     expect([for (final log in logs) log.builds], [1, 0, 0]);
+    await goTo(tester, 2);
+    expect([for (final log in logs) log.builds], [1, 1, 0]);
+    // 滑到第三個會經過第二個。
     await goTo(tester, 3);
-    expect([for (final log in logs) log.builds], [1, 0, 1]);
+    expect([for (final log in logs) log.builds], [1, 1, 1]);
     await goTo(tester, 1);
     await goTo(tester, 3);
-    expect([for (final log in logs) log.builds], [1, 0, 1]);
+    expect([for (final log in logs) log.builds], [1, 1, 1]);
   });
 
   testWidgets('連點去過的分頁，兩頁都不重畫、不重排', (tester) async {
@@ -212,9 +215,7 @@ void main() {
     await open(tester);
     await tester.fling(find.text('甲3'), const Offset(0, -300), 3000);
     await play(tester, 3);
-    await tester.tap(find.text('分頁2'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 16));
+    await goTo(tester, 2);
     final ticks = logs[0].ticks;
     final offset = logs[0].scroll.offset;
     expect(offset, greaterThan(0));
@@ -237,7 +238,8 @@ void main() {
     expect(logs[0].paints, paints);
     await tester.tap(find.text('分頁1'));
     await tester.pump();
-    expect(find.text('甲第7版'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(find.text('甲第7版'), findsOneWidget, reason: '一露出來就是新的');
     await play(tester);
     expect(logs[0].paints, greaterThan(paints));
   });

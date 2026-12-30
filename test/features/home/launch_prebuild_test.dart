@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
 import 'package:night_reader/features/explore/explore_page.dart';
+import 'package:night_reader/features/home/tab_pages.dart';
 import 'package:night_reader/features/reader/screen/reader_page.dart';
 import 'package:night_reader/features/settings/settings_page.dart';
 import 'package:night_reader/features/settings/settings_provider.dart';
@@ -63,6 +64,8 @@ void main() {
 
     AppTransitionSwitch transition() =>
         tester.widget<AppTransitionSwitch>(find.byType(AppTransitionSwitch));
+    double page() =>
+        tester.widget<TabPages>(find.byType(TabPages)).controller.page!;
     await tester.tap(
       find.descendant(
         of: find.byType(FloatingTabBar),
@@ -70,10 +73,9 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(transition().held, isTrue);
+    expect(transition().outgoing, isNull);
     await tester.pump(const Duration(milliseconds: 16));
-    await tester.pump(const Duration(milliseconds: 16));
-    expect(transition().held, isFalse, reason: '第一次切到發現不再停 0.1 秒');
+    expect(page(), greaterThan(0), reason: '第一次切到發現馬上就滑，不停 0.1 秒');
     expect(TickerMode.valuesOf(tester.element(explore)).enabled, isTrue);
     await settle(tester);
     expect(transition().outgoing, isNull);
@@ -130,6 +132,8 @@ void main() {
     expect(rows, isNotEmpty);
     AppTransitionSwitch transition() =>
         tester.widget<AppTransitionSwitch>(find.byType(AppTransitionSwitch));
+    double page() =>
+        tester.widget<TabPages>(find.byType(TabPages)).controller.page!;
     await tester.tap(
       find.descendant(
         of: find.byType(FloatingTabBar),
@@ -137,10 +141,9 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(transition().held, isTrue);
+    expect(transition().outgoing, isNull);
     await tester.pump(const Duration(milliseconds: 16));
-    await tester.pump(const Duration(milliseconds: 16));
-    expect(transition().held, isFalse, reason: '第一次切到我的不再停 0.1 秒');
+    expect(page(), greaterThan(0), reason: '第一次切到我的馬上就滑，不停 0.1 秒');
     await settle(tester);
     expect(transition().outgoing, isNull);
     expect(find.byType(SettingsPage), findsOneWidget);

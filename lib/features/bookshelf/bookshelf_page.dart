@@ -937,11 +937,15 @@ class _BookshelfPageState extends State<BookshelfPage>
           key: ValueKey((grid, sort)),
           // 清單本身另外排一塊：一幀建一塊時（[CoverReveal.paced]），外層與
           // 清單（捲動、每一格的位置）分在不同幀建，之後才一張張建書卡。
-          child: CoverRevealSlot(
-            placeholder: const SizedBox.expand(),
-            child: grid
-                ? _buildGridView(provider, books, insets.top, bottom)
-                : _buildListView(provider, books, insets.top, bottom),
+          child: ShelfOrderScope(
+            // 淡出中的那一份留著換掉之前的順序。
+            order: ShelfLook.order,
+            child: CoverRevealSlot(
+              placeholder: const SizedBox.expand(),
+              child: grid
+                  ? _buildGridView(provider, books, insets.top, bottom)
+                  : _buildListView(provider, books, insets.top, bottom),
+            ),
           ),
         ),
       ),
