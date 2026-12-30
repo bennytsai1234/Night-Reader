@@ -55,10 +55,19 @@ Future<void> importSourcesWithPreview(
   final chosen = await showImportPreviewSheet(context, preview);
   if (chosen == null || chosen.isEmpty) return;
   final sources = await _withoutOutdated(importService, chosen, preview);
-  final count = sources.isEmpty
-      ? (imported: 0, merged: 0)
-      : await (importer ?? importService.importSources)(sources);
-  if (importer == null && sources.isNotEmpty) SourceSync.applied.value++;
+  final SourceImportCount count;
+  if (sources.isEmpty) {
+    count = (imported: 0, merged: 0);
+  } else if (importer != null) {
+    count = await importer(sources);
+  } else {
+    try {
+      count = await importService.importSources(sources);
+    } finally {
+      // 書源寫進去之後才併重複的：那一步出錯也已經有新書源。
+      SourceSync.applied.value++;
+    }
+  }
   // 清單換新的那一幀先畫完再提示，兩件事不擠在同一幀（ADR 0037 策略一）。
   if (sources.isNotEmpty) await WidgetsBinding.instance.endOfFrame;
   final unsupported = sources
