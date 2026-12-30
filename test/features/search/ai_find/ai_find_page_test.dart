@@ -1083,12 +1083,13 @@ void main() {
   }
 
   /// 找完、交出 [count] 本的那一刻；理由長短不一，有的整段英文。[again] 是
-  /// 補充條件送出後 AI 的回覆。
+  /// 補充條件送出後 AI 的回覆。[saved] 是存成過去的找書要等多久。
   Future<AiFindRun> finishFind(
     WidgetTester tester,
     int count, {
     String Function(int i) reason = _mixedReason,
     Completer<AiReply>? again,
+    Future<void>? saved,
   }) async {
     tester.view
       ..physicalSize = const Size(393, 900)
@@ -1133,7 +1134,7 @@ void main() {
                     : submitted.future,
                 log: logOf(description),
               ),
-              save: (_) async {},
+              save: (_) => saved ?? Future.value(),
               progress: _MemoryFile(),
               work: BackgroundWork(platform: _Platform()),
             ),
@@ -1237,6 +1238,40 @@ void main() {
       }
     });
   }
+
+  testWidgets('結果淡入途中收尾才做完：整頁不重建，「補充條件」跟著變成能按', (tester) async {
+    final saved = Completer<void>();
+    final run = await finishFind(tester, 5, saved: saved.future);
+    while (foundBooks.evaluate().isEmpty) {
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    bool followUp() => tester
+        .widget<GroupedRow>(
+          find.ancestor(
+            of: find.text('補充條件', skipOffstage: false),
+            matching: find.byType(GroupedRow, skipOffstage: false),
+          ),
+        )
+        .enabled;
+    expect(run.isFinished, isFalse);
+    expect(followUp(), isFalse);
+    var pages = 0;
+    final previous = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget is AiFindPage) pages++;
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = previous);
+    saved.complete();
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    debugOnRebuildDirtyWidget = previous;
+    expect(run.isFinished, isTrue);
+    expect(followUp(), isTrue);
+    expect(pages, 0);
+    await tester.pumpAndSettle();
+    await closeFind(tester, run);
+  });
 
   testWidgets('結果淡入到一半按「補充條件」或離開頁面，不出錯，回來時都建好', (tester) async {
     for (final leave in [false, true]) {

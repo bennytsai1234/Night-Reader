@@ -222,7 +222,7 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
     _description
       ..addListener(_redraw)
       ..addListener(_saveDescription);
-    BackgroundWork.instance.addListener(_redraw);
+    BackgroundWork.instance.addListener(_workChanged);
     final run = _run;
     if (run != null) {
       _attach(run);
@@ -262,6 +262,16 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
     if (mounted) setState(() {});
   }
 
+  /// 這一頁正顯示著的報告。
+  AiFindRecord? _shownRecord;
+
+  /// 報告做完就不再變。背景工作收尾、位置空出來時只有「補充條件」跟著換
+  /// （[_FollowUpRow]），整頁不在結果淡入的第二格又重建一次。
+  void _workChanged() {
+    final record = _run?.session.record;
+    if (record == null || !identical(record, _shownRecord)) _redraw();
+  }
+
   /// 描述打一個字存一次：退出再進來還在；清空就是沒有。
   void _saveDescription() {
     if (!_draftLoaded || widget.initialDescription != null) return;
@@ -281,7 +291,7 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
   void _attach(AiFindRun run) {
     run
       ..attach()
-      ..addListener(_redraw);
+      ..addListener(_workChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final route = pageRouteOf(context);
@@ -305,11 +315,11 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
   void dispose() {
     _description.dispose();
     _expansion.dispose();
-    BackgroundWork.instance.removeListener(_redraw);
+    BackgroundWork.instance.removeListener(_workChanged);
     final run = _run;
     if (run != null) {
       run
-        ..removeListener(_redraw)
+        ..removeListener(_workChanged)
         ..detach();
     }
     super.dispose();
@@ -526,6 +536,7 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
   Widget build(BuildContext context) {
     final session = _run?.session;
     final record = widget.record ?? session?.record;
+    _shownRecord = record;
     if (_entered && session != null && record == null) {
       _finishedHere = session;
     } else if (_finishedHere != null) {
@@ -939,9 +950,9 @@ class _AiFindPageState extends State<AiFindPage> with TickerProviderStateMixin {
         GroupedSection(
           children: [
             if (_run case final run? when run.session.canFollowUp)
-              GroupedRow(
-                title: '補充條件',
-                enabled: run.isFinished && !_starting && backgroundWorkIdle(),
+              _FollowUpRow(
+                run: run,
+                enabled: !_starting,
                 onTap: () => unawaited(_followUp(run)),
               ),
             GroupedRow(
@@ -974,6 +985,41 @@ double _roughTextHeight(
 
 /// 漢字以外的字最少當幾個字寬。
 const double _narrowEm = 0.4;
+
+/// 「補充條件」：收尾完、背景工作的位置空著才能按，自己跟著換。
+class _FollowUpRow extends StatelessWidget
+    implements GroupedRowLike, GroupedSkeletonItem {
+  const _FollowUpRow({
+    required this.run,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  final AiFindRun run;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  GroupedRow get _row => GroupedRow(
+    title: '補充條件',
+    enabled: enabled && run.isFinished && backgroundWorkIdle(),
+    onTap: onTap,
+  );
+
+  @override
+  bool get hasLeading => false;
+
+  @override
+  GroupedItemShape skeletonShape(
+    BuildContext context, {
+    required double width,
+  }) => _row.skeletonShape(context, width: width);
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([run, BackgroundWork.instance]),
+    builder: (_, _) => _row,
+  );
+}
 
 /// 推薦或排除的一本：封面、書名、「作者 · 字數 · 分類」與理由（不截斷）；
 /// 點了照找到它的書源進書籍詳情。從「過去的找書」推入時，骨架照同樣的三段
