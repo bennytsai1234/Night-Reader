@@ -1314,6 +1314,16 @@ class _ResultMoves {
       row.rememberPosition();
     }
   }
+
+  /// [point]（螢幕座標）上是不是正畫著一張換位中的書卡。
+  bool movingRowAt(Offset point) => _rows.any(
+    (row) =>
+        row._moving &&
+        MatrixUtils.transformRect(
+          row.getTransformTo(null),
+          Offset(0, row._paintShift) & row.size,
+        ).contains(point),
+  );
 }
 
 class _ResultMoveBox extends SingleChildRenderObjectWidget {
@@ -1434,20 +1444,22 @@ class _RenderResultMove extends RenderProxyBox {
 
   double get _paintShift => enabled ? _shift : 0.0;
 
-  // 點擊與讀屏的位置跟著畫的位置走，滑動途中點到的就是看到的那一列。
+  bool get _moving => _paintShift.abs() >= 0.5;
+
+  // 讀屏的框跟著畫的位置走。
   @override
   void applyPaintTransform(RenderBox child, Matrix4 transform) {
     transform.translateByDouble(0, _paintShift, 0, 1);
   }
 
+  /// 換位中的書卡不接點擊與長按（同書架換位）：清單依版面位置分派點擊，
+  /// 畫在別格的書卡收不到自己的點擊，點它反而打開排在那一格的另一本。沒動
+  /// 的書卡上面正有別本經過時也一樣。清單照樣能捲；讀屏走語意動作，不經過
+  /// 這裡。
   @override
-  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
-    return result.addWithPaintOffset(
-      offset: Offset(0, _paintShift),
-      position: position,
-      hitTest: (result, position) =>
-          super.hitTestChildren(result, position: position),
-    );
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    if (_moving || moves.movingRowAt(localToGlobal(position))) return false;
+    return super.hitTest(result, position: position);
   }
 }
 
@@ -1552,7 +1564,34 @@ class _ResultEntranceState extends State<_ResultEntrance>
 
   @override
   Widget build(BuildContext context) {
-    if (_controller == null) return widget.child;
-    return FadeTransition(opacity: _opacity, child: widget.child);
+    final controller = _controller;
+    if (controller == null) return widget.child;
+    return _EntranceHitGate(
+      entrance: controller,
+      child: FadeTransition(opacity: _opacity, child: widget.child),
+    );
   }
+}
+
+/// 淡入完之前不接點擊與長按：新書卡還沒顯示出來時，讀者看到、要點的是原本
+/// 在這一格、正滑開的那一本。
+class _EntranceHitGate extends SingleChildRenderObjectWidget {
+  const _EntranceHitGate({required this.entrance, required super.child});
+
+  /// 同一列一直是同一個（State 擁有）。
+  final AnimationController entrance;
+
+  @override
+  _RenderEntranceHitGate createRenderObject(BuildContext context) =>
+      _RenderEntranceHitGate(entrance);
+}
+
+class _RenderEntranceHitGate extends RenderProxyBox {
+  _RenderEntranceHitGate(this.entrance);
+
+  final AnimationController entrance;
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) =>
+      entrance.isCompleted && super.hitTest(result, position: position);
 }
