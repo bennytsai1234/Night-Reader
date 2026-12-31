@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/shared/layout/readable_width.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_layers.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
@@ -1146,6 +1147,153 @@ void main() {
       Offset.zero & box.size,
     );
   }
+
+  group('平板上和內容欄裡的卡片、分頁列一樣寬', () {
+    var tapped = 0;
+
+    // 畫出來的每一份都是 608 寬、置中，離底 10。
+    void expectAligned(WidgetTester tester, String when) {
+      final size = tester.view.physicalSize;
+      final cards = ReadableWidth.cardInsetOf(context);
+      final copies = painted();
+      expect(copies, isNotEmpty, reason: when);
+      for (final copy in copies) {
+        expect(
+          rectOf(copy),
+          Rect.fromLTRB(
+            cards.left,
+            size.height - 56,
+            size.width - cards.right,
+            size.height - 10,
+          ),
+          reason: when,
+        );
+      }
+    }
+
+    Future<void> start(WidgetTester tester, Size size) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      tapped = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(AppStyle.kraft, Brightness.light),
+          home: Scaffold(
+            body: Builder(
+              builder: (c) {
+                context = c;
+                return GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => tapped++,
+                  child: const SizedBox.expand(),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      AppNotice.of(context)
+          .show('已刪除書籤', action: (label: '復原', onPressed: () {}));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('直拿、橫拿、面板上', (tester) async {
+      await start(tester, const Size(800, 1280));
+      expect(rectOf(painted().single).width, 608);
+      expectAligned(tester, '直拿');
+      tester.view.physicalSize = const Size(1280, 800);
+      await tester.pump();
+      expectAligned(tester, '轉橫拿');
+      unawaited(
+        AppBottomSheet.showCustom<void>(
+          context: context,
+          builder: (_) => const SizedBox(height: 300),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expectAligned(tester, '面板上');
+    });
+
+    testWidgets('換頁途中改了寬度，每一格都照當下的寬度排', (tester) async {
+      for (final (from, to) in [
+        (1280.0, 720.0),
+        (1280.0, 600.0),
+        (800.0, 1280.0),
+      ]) {
+        await start(tester, Size(from, 900));
+        unawaited(
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => const Scaffold(body: SizedBox.expand()),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 80));
+        tester.view.physicalSize = Size(to, 900);
+        for (var i = 0; i < 40; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          expectAligned(tester, '$from → $to 第 $i 格');
+        }
+        await tester.pumpAndSettle();
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    });
+
+    testWidgets('一側有系統區（橫拿的瀏海）時仍置中；內容欄讓得不夠才再讓', (tester) async {
+      await start(tester, const Size(1280, 800));
+      tester.view.padding = const FakeViewPadding(left: 42);
+      await tester.pump();
+      expectAligned(tester, '讓得夠');
+      tester.view.physicalSize = const Size(600, 800);
+      await tester.pump();
+      final rect = rectOf(painted().single);
+      expect((rect.left, rect.right), (58, 584));
+    });
+
+    testWidgets('有系統區時換頁途中改寬度，每一格都不進系統區、也不跳位置', (tester) async {
+      for (final (from, to, right, expected) in [
+        (844.0, 640.0, 0.0, (60.0, 624.0)),
+        (640.0, 844.0, 0.0, (118.0, 726.0)),
+        (844.0, 684.0, 44.0, (60.0, 624.0)),
+      ]) {
+        tester.view.padding = FakeViewPadding(left: 44, right: right);
+        await start(tester, Size(from, 390));
+        unawaited(
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => const Scaffold(body: SizedBox.expand()),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 80));
+        tester.view.physicalSize = Size(to, 390);
+        for (var i = 0; i < 40; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          for (final copy in painted()) {
+            final rect = rectOf(copy);
+            expect(
+              (rect.left, rect.right),
+              expected,
+              reason: '$from → $to 第 $i 格',
+            );
+          }
+        }
+        await tester.pumpAndSettle();
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    });
+
+    testWidgets('兩旁空著的地方點得到底下的頁面，也收起提示', (tester) async {
+      await start(tester, const Size(800, 1280));
+      await tester.tapAt(Offset(40, rectOf(painted().single).center.dy));
+      await tester.pumpAndSettle();
+      expect(tapped, 1);
+      expect(bar, findsNothing);
+    });
+  });
 
   group('面板開著時提示浮在面板上面', () {
     late BuildContext sheet;

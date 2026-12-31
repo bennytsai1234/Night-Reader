@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -6,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/shared/layout/readable_width.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
@@ -836,6 +838,27 @@ class NoticeLayer extends StatelessWidget {
   }
 }
 
+/// 只有提示長條接得到點擊，兩旁空著的地方穿過去給底下的頁面。
+class _NoticeHitArea extends SingleChildRenderObjectWidget {
+  const _NoticeHitArea({required super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderNoticeHitArea();
+}
+
+class _RenderNoticeHitArea extends RenderProxyBox {
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    final probe = BoxHitTestResult();
+    if (!super.hitTest(probe, position: position)) return false;
+    final onNotice = probe.path.any(
+      (entry) => entry.target is _RenderNoticeFrame,
+    );
+    return onNotice && super.hitTest(result, position: position);
+  }
+}
+
 class _NoticeLayerBox extends SingleChildRenderObjectWidget {
   const _NoticeLayerBox({required super.child});
 
@@ -844,7 +867,7 @@ class _NoticeLayerBox extends SingleChildRenderObjectWidget {
 }
 
 /// 面板上那一層：整層平移到頁面上那一份的位置，只讓提示本身接點擊。
-class _RenderNoticeLayer extends RenderProxyBox {
+class _RenderNoticeLayer extends _RenderNoticeHitArea {
   Offset _shift = Offset.zero;
   final _frames = <_RenderNoticeFrame>{};
 
@@ -883,16 +906,6 @@ class _RenderNoticeLayer extends RenderProxyBox {
       position: position,
       hitTest: (result, position) => child.hitTest(result, position: position),
     );
-  }
-
-  @override
-  bool hitTest(BoxHitTestResult result, {required Offset position}) {
-    final probe = BoxHitTestResult();
-    if (!super.hitTest(probe, position: position)) return false;
-    final onNotice = probe.path.any(
-      (entry) => entry.target is _RenderNoticeFrame,
-    );
-    return onNotice && super.hitTest(result, position: position);
   }
 }
 
@@ -958,14 +971,14 @@ class _CoverableSnackBar extends SnackBar {
 }
 
 class _CoverableSnackBarState extends State<SnackBar> {
-  Widget? _bar;
+  bool _built = false;
 
   NoticeHandle get _notice => (widget as _CoverableSnackBar).notice;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_bar != null) return;
+    if (_built) return;
     // 被不透明的路由蓋住的那一層停了計時，和 [_NoticeFrame] 看的是同一件事。
     if (TickerMode.valuesOf(context).enabled) {
       _fill();
@@ -980,15 +993,7 @@ class _CoverableSnackBarState extends State<SnackBar> {
 
   void _fill() {
     _notice._covered.remove(this);
-    _bar = SnackBar(
-      padding: widget.padding,
-      backgroundColor: widget.backgroundColor,
-      clipBehavior: widget.clipBehavior,
-      persist: widget.persist,
-      dismissDirection: widget.dismissDirection,
-      animation: widget.animation,
-      content: widget.content,
-    );
+    _built = true;
   }
 
   @override
@@ -998,7 +1003,79 @@ class _CoverableSnackBarState extends State<SnackBar> {
   }
 
   @override
-  Widget build(BuildContext context) => _bar ?? const SizedBox.shrink();
+  Widget build(BuildContext context) {
+    if (!_built) return const SizedBox.shrink();
+    final system = MediaQuery.paddingOf(context);
+    return _NoticeHitArea(
+      child: SnackBar(
+        padding: widget.padding,
+        backgroundColor: widget.backgroundColor,
+        clipBehavior: widget.clipBehavior,
+        persist: widget.persist,
+        dismissDirection: widget.dismissDirection,
+        animation: widget.animation,
+        content: _NoticeColumn(
+          shift: (system.right - system.left) / 2,
+          child: widget.content,
+        ),
+      ),
+    );
+  }
+}
+
+/// 平板上把長條收在內容欄裡，和卡片、分頁列左右切齊。放在換頁時會飛的那一段
+/// 裡面，照當下排得到的寬度算：飛的途中轉向或改視窗大小也不會被擠掉。
+/// （不用 [LayoutBuilder]：裡面每一格的動畫會讓它連著底下整頁重畫。）
+class _NoticeColumn extends SingleChildRenderObjectWidget {
+  const _NoticeColumn({required this.shift, required super.child});
+
+  /// 系統區兩側不一樣寬（橫拿的瀏海）時，SnackBar 讓出系統區後的中央離畫面
+  /// 中央多遠；放得下就移回畫面中央，不超出讓好的範圍。
+  final double shift;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderNoticeColumn(shift);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderNoticeColumn render) =>
+      render.shift = shift;
+}
+
+class _RenderNoticeColumn extends RenderShiftedBox {
+  _RenderNoticeColumn(this._shift) : super(null);
+
+  static const double _maxWidth =
+      ReadableWidth.maxWidth - AppGrouped.margin * 2;
+
+  double _shift;
+  set shift(double value) {
+    if (value == _shift) return;
+    _shift = value;
+    markNeedsLayout();
+  }
+
+  // 外面給的是固定寬度，先放寬才收得窄。
+  BoxConstraints _inner(BoxConstraints box) =>
+      box.loosen().tighten(width: math.min(box.maxWidth, _maxWidth));
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) => Size(
+    constraints.maxWidth,
+    child!.getDryLayout(_inner(constraints)).height,
+  );
+
+  @override
+  void performLayout() {
+    final child = this.child!;
+    child.layout(_inner(constraints), parentUsesSize: true);
+    size = constraints.constrain(Size(constraints.maxWidth, child.size.height));
+    final spare = size.width - child.size.width;
+    (child.parentData! as BoxParentData).offset = Offset(
+      (spare / 2 + _shift).clamp(0.0, spare),
+      0,
+    );
+  }
 }
 
 /// 長條的進退場：從下方不遠處浮到定位並淡入，收起時微微沉下去淡出。畫面上
