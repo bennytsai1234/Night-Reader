@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 
 /// 捲了 [pixels] 的地方；結果的開頭在捲了 [above] 時接到篩選框下緣。
 typedef _Spot = ({double pixels, double above});
@@ -179,7 +180,7 @@ class _RenderFieldReveal extends RenderProxyBox {
     RenderObject? descendant,
     Rect? rect,
     Duration duration = Duration.zero,
-    Curve curve = Curves.ease,
+    Curve curve = AppMotion.scrollCurve,
   }) => (controller.position as _ChangeSourcePosition)._revealField(
     () => super.showOnScreen(
       descendant: descendant,
