@@ -939,20 +939,10 @@ class _NoticeBar extends SnackBar {
       persist: persist,
       dismissDirection: dismissDirection,
       animation: _InPlace(newAnimation),
-      // 平板上收在內容欄裡，和卡片、分頁列左右切齊。限在換頁時會飛的這一段
-      // 裡面，照當下的寬度排：飛的途中轉向或改視窗大小也不會被擠掉。
-      content: Align(
-        heightFactor: 1,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            maxWidth: ReadableWidth.maxWidth - AppGrouped.margin * 2,
-          ),
-          child: _NoticeMotion(
-            notice: notice,
-            animation: newAnimation,
-            child: content,
-          ),
-        ),
+      content: _NoticeMotion(
+        notice: notice,
+        animation: newAnimation,
+        child: content,
       ),
     );
   }
@@ -1015,32 +1005,75 @@ class _CoverableSnackBarState extends State<SnackBar> {
   @override
   Widget build(BuildContext context) {
     if (!_built) return const SizedBox.shrink();
-    // SnackBar 會再讓出兩側的系統區，和內容欄的留白疊在一起就偏離中央；
-    // 內容欄已經讓得夠的那一段不重複留。
-    final inset = Theme.of(context).snackBarTheme.insetPadding;
     final system = MediaQuery.paddingOf(context);
-    final side = ReadableWidth.sideOf(MediaQuery.sizeOf(context).width);
-    return MediaQuery.removePadding(
-      context: context,
-      removeLeft: inset != null,
-      removeRight: inset != null,
-      child: _NoticeHitArea(
-        child: SnackBar(
-          margin: inset?.add(
-            EdgeInsets.only(
-              left: math.max(0, system.left - side),
-              right: math.max(0, system.right - side),
-            ),
-          ),
-          padding: widget.padding,
-          backgroundColor: widget.backgroundColor,
-          clipBehavior: widget.clipBehavior,
-          persist: widget.persist,
-          dismissDirection: widget.dismissDirection,
-          animation: widget.animation,
-          content: widget.content,
+    return _NoticeHitArea(
+      child: SnackBar(
+        padding: widget.padding,
+        backgroundColor: widget.backgroundColor,
+        clipBehavior: widget.clipBehavior,
+        persist: widget.persist,
+        dismissDirection: widget.dismissDirection,
+        animation: widget.animation,
+        content: _NoticeColumn(
+          shift: (system.right - system.left) / 2,
+          child: widget.content,
         ),
       ),
+    );
+  }
+}
+
+/// 平板上把長條收在內容欄裡，和卡片、分頁列左右切齊。放在換頁時會飛的那一段
+/// 裡面，照當下排得到的寬度算：飛的途中轉向或改視窗大小也不會被擠掉。
+/// （不用 [LayoutBuilder]：裡面每一格的動畫會讓它連著底下整頁重畫。）
+class _NoticeColumn extends SingleChildRenderObjectWidget {
+  const _NoticeColumn({required this.shift, required super.child});
+
+  /// 系統區兩側不一樣寬（橫拿的瀏海）時，SnackBar 讓出系統區後的中央離畫面
+  /// 中央多遠；放得下就移回畫面中央，不超出讓好的範圍。
+  final double shift;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderNoticeColumn(shift);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderNoticeColumn render) =>
+      render.shift = shift;
+}
+
+class _RenderNoticeColumn extends RenderShiftedBox {
+  _RenderNoticeColumn(this._shift) : super(null);
+
+  static const double _maxWidth =
+      ReadableWidth.maxWidth - AppGrouped.margin * 2;
+
+  double _shift;
+  set shift(double value) {
+    if (value == _shift) return;
+    _shift = value;
+    markNeedsLayout();
+  }
+
+  // 外面給的是固定寬度，先放寬才收得窄。
+  BoxConstraints _inner(BoxConstraints box) =>
+      box.loosen().tighten(width: math.min(box.maxWidth, _maxWidth));
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) => Size(
+    constraints.maxWidth,
+    child!.getDryLayout(_inner(constraints)).height,
+  );
+
+  @override
+  void performLayout() {
+    final child = this.child!;
+    child.layout(_inner(constraints), parentUsesSize: true);
+    size = constraints.constrain(Size(constraints.maxWidth, child.size.height));
+    final spare = size.width - child.size.width;
+    (child.parentData! as BoxParentData).offset = Offset(
+      (spare / 2 + _shift).clamp(0.0, spare),
+      0,
     );
   }
 }

@@ -1252,6 +1252,40 @@ void main() {
       expect((rect.left, rect.right), (58, 584));
     });
 
+    testWidgets('有系統區時換頁途中改寬度，每一格都不進系統區、也不跳位置', (tester) async {
+      for (final (from, to, right, expected) in [
+        (844.0, 640.0, 0.0, (60.0, 624.0)),
+        (640.0, 844.0, 0.0, (118.0, 726.0)),
+        (844.0, 684.0, 44.0, (60.0, 624.0)),
+      ]) {
+        tester.view.padding = FakeViewPadding(left: 44, right: right);
+        await start(tester, Size(from, 390));
+        unawaited(
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => const Scaffold(body: SizedBox.expand()),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 80));
+        tester.view.physicalSize = Size(to, 390);
+        for (var i = 0; i < 40; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          for (final copy in painted()) {
+            final rect = rectOf(copy);
+            expect(
+              (rect.left, rect.right),
+              expected,
+              reason: '$from → $to 第 $i 格',
+            );
+          }
+        }
+        await tester.pumpAndSettle();
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    });
+
     testWidgets('兩旁空著的地方點得到底下的頁面，也收起提示', (tester) async {
       await start(tester, const Size(800, 1280));
       await tester.tapAt(Offset(40, rectOf(painted().single).center.dy));
