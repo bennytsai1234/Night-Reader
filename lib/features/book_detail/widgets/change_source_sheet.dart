@@ -23,6 +23,7 @@ import 'package:night_reader/features/book_detail/book_detail_provider.dart';
 import 'package:night_reader/features/book_detail/source/book_detail_change_source_provider.dart';
 import 'package:night_reader/features/book_detail/widgets/book_detail_change_source_filter_bar.dart';
 import 'package:night_reader/features/book_detail/widgets/book_detail_change_source_item.dart';
+import 'package:night_reader/features/book_detail/widgets/change_source_scroll.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/widgets/lists/hidden_first_frame.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
@@ -274,71 +275,43 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent>
   /// 篩選框在固定位置與清單裡之間搬動時帶著輸入焦點。
   final _filterKey = GlobalKey();
 
-  final ScrollController _scroll = ScrollController();
-
-  /// 上一次是不是矮的版面，和那時面板最高到哪裡。
-  bool _compact = false;
-  double _room = double.infinity;
-
-  /// 換成矮的版面時，為了露出篩選框往下捲了多少；換回來時扣掉。
-  double _revealed = 0;
+  final _scroll = ChangeSourceScrollController();
 
   /// 面板佔螢幕高度的比例。
   static const double _heightFactor = 0.75;
 
   /// 固定在清單上方的那幾塊加一點結果要多高：一般字級 320，字放大時跟著
-  /// 長（最大字級約多 165）。
+  /// 長。最大字級時那幾塊約 450，搜尋中的狀態字換成四行時約 570。
   static double _neededOf(BuildContext context) {
     final size = AppTextStyles.bodySm.fontSize!;
     final scale = MediaQuery.textScalerOf(context).scale(size) / size;
-    return 320 + 165 * math.max(0, scale - 1);
+    return 320 + 300 * math.max(0, scale - 1);
   }
 
-  /// 開著鍵盤時版面換了、或面板變矮，讓篩選框留在看得到的地方。
-  ///
-  /// 直拿開著鍵盤轉成橫拿：頁首改和結果一起捲、佔在篩選框上面，鍵盤反而變矮，
-  /// 輸入框不會自己捲到游標（它只在鍵盤變高時捲）。
-  void _followLayout({
-    required bool compact,
-    required double room,
-    required bool keyboard,
-  }) {
-    // 還沒有清單、或剛從借源的目錄回來：清單從頭開始。
-    if (!_scroll.hasClients) {
-      _compact = false;
-      _revealed = 0;
-    }
-    if (_compact && !compact) {
-      // 頁首不在清單裡了：為它捲的那一截還回去，結果停在原本的位置。
-      final position = _scroll.position;
-      position.correctPixels(math.max(0, position.pixels - _revealed));
-      _revealed = 0;
-    }
-    final covers = keyboard && compact && (!_compact || room < _room);
-    _compact = compact;
-    _room = room;
-    if (!covers) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final field = _filterKey.currentContext;
-      if (!mounted || !_compact || field == null || !field.mounted) return;
-      final before = _scroll.offset;
-      unawaited(
-        Scrollable.ensureVisible(
-          field,
-          alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
-        ),
-      );
-      if (_scroll.offset > before) {
-        // 多捲一點，篩選框不貼著鍵盤。
-        _scroll.jumpTo(
-          math.min(
-            _scroll.position.maxScrollExtent,
-            _scroll.offset + AppSpacing.xs,
-          ),
+  /// 頁首到狀態列和結果一起捲（[AppBottomSheet.isCompact]）。畫面大小與字級
+  /// 沒變時，換過去就維持到關掉面板：拖結果會收起鍵盤，跟著換回來的話，整個
+  /// 版面會在手指下換掉。
+  bool _compact = false;
+  (Size, double)? _measured;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final media = MediaQuery.of(context);
+    final needed = _neededOf(context);
+    final measured = (media.size, needed);
+    if (measured != _measured) _compact = false;
+    _measured = measured;
+    _compact =
+        _compact ||
+        AppBottomSheet.isCompact(
+          media,
+          needed: needed,
+          maxHeightFactor: _heightFactor,
         );
-      }
-      _revealed += _scroll.offset - before;
-    });
+    _scroll
+      ..compact = _compact
+      ..keyboard = media.viewInsets.bottom > 0;
   }
 
   @override
@@ -377,22 +350,13 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent>
   ) {
     final chrome = AppChrome.of(context);
     final media = MediaQuery.of(context);
-    final compact = AppBottomSheet.isCompact(
-      media,
-      needed: _neededOf(context),
-      maxHeightFactor: _heightFactor,
-    );
+    final compact = _compact;
     final height = compact
         ? math.min(
             media.size.height * _heightFactor,
             AppBottomSheet.compactMaxHeight(context),
           )
         : media.size.height * _heightFactor;
-    _followLayout(
-      compact: compact,
-      room: height,
-      keyboard: media.viewInsets.bottom > 0,
-    );
     final header = _buildHeader(provider);
     return Container(
       height: height,
@@ -432,6 +396,7 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent>
                     // 篩選框停在最上面，結果捲上去也看得到；點擊範圍用上下
                     // 留的空白補到 44 高。
                     PinnedHeaderSliver(
+                      key: _scroll.pinned,
                       child: ColoredBox(
                         color: chrome.groupedBackground,
                         child: Column(
@@ -455,6 +420,7 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent>
                     SliverToBoxAdapter(child: _currentStatus(provider, notice)),
                   ],
                   SliverIgnorePointer(
+                    key: _scroll.results,
                     ignoring: _isSwitchingSource,
                     // 整份清單一起灰掉，換完或沒換成就恢復。
                     sliver: DisabledDim.sliver(
