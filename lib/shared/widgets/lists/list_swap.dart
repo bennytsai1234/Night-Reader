@@ -268,6 +268,8 @@ class _LayerPosition extends ScrollPositionWithSingleContext
     if (other.dragged) {
       final drag = other._drag!..updateDelegate(this);
       other._drag = null;
+      // 放手時是這一份接著滑，途中先走的也照算（[ReleaseFling]）。
+      TouchTrack.handOver(other, this);
       beginActivity(_TakenDrag(this, drag));
       _drag = drag;
       _dragTaken = true;
@@ -285,16 +287,6 @@ class _LayerPosition extends ScrollPositionWithSingleContext
   void beginActivity(ScrollActivity? newActivity) {
     super.beginActivity(newActivity);
     if (newActivity != null) _endDrag();
-  }
-
-  @override
-  void goBallistic(double velocity) {
-    // 放手的是舊的那份接著的手指，告訴它現在是這一份接著滑：補上手指最後一次
-    // 移動到這一格的時間，不先停一格（[ReleaseFling]）。
-    if (_dragTaken) {
-      TouchRelease.current?.scrollable = context.storageContext;
-    }
-    super.goBallistic(velocity);
   }
 
   void _endDrag() {

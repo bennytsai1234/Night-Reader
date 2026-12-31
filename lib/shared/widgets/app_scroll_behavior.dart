@@ -2,6 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:night_reader/core/input/native_touch.dart';
+import 'package:night_reader/core/input/touch_glide.dart';
 
 /// 全 App 的捲動方式：照平台預設，放手那一格接著滑，不先停一格；觸控被系統
 /// 收走時停在原地，不當成甩出去。
@@ -27,7 +28,9 @@ class AppScrollBehavior extends MaterialScrollBehavior {
 class _ReleaseVelocityTracker extends VelocityTracker {
   _ReleaseVelocityTracker(this._down, this._build, this._scrollable)
     : _tracker = _build(_down),
-      super.withKind(_down.kind);
+      super.withKind(_down.kind) {
+    TouchTrack.glideOf(_down.pointer)?.onRelease(_scrollable, _speed);
+  }
 
   final PointerEvent _down;
   final GestureVelocityTrackerBuilder _build;
@@ -45,7 +48,21 @@ class _ReleaseVelocityTracker extends VelocityTracker {
       return _tracker.getVelocityEstimate();
     }
     release.scrollable = _scrollable;
-    return _local(release.estimate(_build(_down)));
+    return _estimate(release);
+  }
+
+  VelocityEstimate _estimate(TouchRelease release) =>
+      _local(release.estimate(_build(_down)));
+
+  /// 清單的手勢拿到這個估計會怎麼判斷，和 [VerticalDragGestureRecognizer] 相同。
+  double _speed(TouchRelease release, ScrollPhysics physics) {
+    final estimate = _estimate(release);
+    final dy = estimate.pixelsPerSecond.dy;
+    if (dy.abs() <= physics.minFlingVelocity ||
+        estimate.offset.dy.abs() <= physics.minFlingDistance) {
+      return 0;
+    }
+    return dy.clamp(-physics.maxFlingVelocity, physics.maxFlingVelocity);
   }
 
   /// 觸控是整個畫面的座標，清單可能放在縮放或旋轉過的畫面裡。
@@ -66,8 +83,16 @@ class _ReleaseVelocityTracker extends VelocityTracker {
 /// 放手後的慣性從手指最後移動的那一刻算起。
 ///
 /// 慣性在畫這一格的當下才開始，時間從零起算：這一格只剩手指最後的一小截，
-/// 看起來像停了一下。把已經過去的時間補回去，速度、距離與終點都不變。
+/// 看起來像停了一下。把已經過去的時間補回去，放手前先走過的不再滑一次。
 mixin ReleaseFling on ScrollPhysics {
+  @override
+  double applyPhysicsToUserOffset(ScrollMetrics position, double offset) {
+    double apply() => super.applyPhysicsToUserOffset(position, offset);
+    final drag = TouchTrack.dragging;
+    if (drag == null || position is! ScrollPosition) return apply();
+    return drag.drag(position, apply);
+  }
+
   @override
   Simulation? createBallisticSimulation(
     ScrollMetrics position,
@@ -76,18 +101,33 @@ mixin ReleaseFling on ScrollPhysics {
     final simulation = super.createBallisticSimulation(position, velocity);
     if (velocity == 0 || position is! ScrollPosition) return simulation;
     // 翻頁的吸附有自己的節奏，只補慣性。
-    if (simulation is! ClampingScrollSimulation &&
-        simulation is! BouncingScrollSimulation) {
+    if (simulation == null ||
+        simulation is! ClampingScrollSimulation &&
+            simulation is! BouncingScrollSimulation) {
       return simulation;
     }
-    final lead =
-        TouchRelease.current?.takeLead(position.context.storageContext) ??
-        Duration.zero;
-    if (lead == Duration.zero) return simulation;
-    return _StartedSimulation(
-      simulation!,
-      lead.inMicroseconds / Duration.microsecondsPerSecond / timeDilation,
+    final fling = TouchRelease.current?.takeFling(
+      position.context.storageContext,
     );
+    if (fling == null) return simulation;
+    if (position.outOfRange) return simulation;
+    if (fling.stop) return super.createBallisticSimulation(position, 0);
+    final lead =
+        fling.lead.inMicroseconds /
+        Duration.microsecondsPerSecond /
+        timeDilation;
+    if (fling.advanced != 0 && fling.advanced.sign == velocity.sign) {
+      // 用現在的位置和速度重建，才帶得到途中補過的位置和連滑累積的速度。
+      // 起點退回先走之前，從走到這裡的那一刻接下去，總共滑的距離不變。
+      final at = TouchGlide.timeAt(simulation, fling.advanced.abs(), to: .1);
+      final start = position.pixels - (simulation.x(at) - simulation.x(0));
+      final from = position.copyWith(pixels: start);
+      if (!from.outOfRange) {
+        final motion = super.createBallisticSimulation(from, velocity);
+        if (motion != null) return _StartedSimulation(motion, at + lead);
+      }
+    }
+    return lead == 0 ? simulation : _StartedSimulation(simulation, lead);
   }
 }
 
