@@ -394,6 +394,39 @@ void main() {
     });
   }
 
+  for (final (name, open) in [
+    ('換封面', openCoverSheet),
+    ('換源', openSourceSheet),
+  ]) {
+    for (final height in [340.0, 350.0]) {
+      testWidgets('$name：轉橫拿的第一格鍵盤還是直拿的 $height，下一格輸入框就回到畫面、'
+          '還在輸入', (tester) async {
+        screen(tester, const Size(360, 800));
+        await open(tester);
+        await tester.tap(find.byType(TextField));
+        await tester.pump();
+        await keyboard(tester, height);
+        tester.view
+          ..physicalSize = const Size(800, 360)
+          ..viewInsets = FakeViewPadding(bottom: height);
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(tester.takeException(), isNull);
+        tester.view.viewInsets = const FakeViewPadding(bottom: 230);
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(tester.takeException(), isNull);
+        final field = find.byType(TextField);
+        expect(visible(tester, field, 360 - 230), isTrue);
+        expect(
+          tester
+              .widget<EditableText>(find.byType(EditableText))
+              .focusNode
+              .hasFocus,
+          isTrue,
+        );
+      });
+    }
+  }
+
   group('換源：版面換來換去時', () {
     const portrait = Size(390, 844);
     const landscape = Size(844, 390);

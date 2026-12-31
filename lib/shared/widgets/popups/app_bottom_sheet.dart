@@ -93,13 +93,17 @@ class AppBottomSheet extends StatelessWidget {
           needed;
 
   /// 放不下的面板最高到哪裡：鍵盤上方、狀態列下面，輸入框才不會被系統列
-  /// 蓋住。面板路由把上方的系統區從 [MediaQuery] 拿掉了，直接問畫面。
+  /// 蓋住。面板路由把上方的系統區從 [MediaQuery] 拿掉了，直接問畫面。剛轉成
+  /// 橫拿的那一格鍵盤還是直拿的高度，可能比整個畫面剩下的還高，最低是 0。
   static double compactMaxHeight(BuildContext context) {
     final media = MediaQuery.of(context);
     final view = View.of(context);
-    return media.size.height -
-        media.viewInsets.bottom -
-        view.viewPadding.top / view.devicePixelRatio;
+    return math.max(
+      0,
+      media.size.height -
+          media.viewInsets.bottom -
+          view.viewPadding.top / view.devicePixelRatio,
+    );
   }
 
   /// 沒給寬度限制時面板最寬多少（Material 3 的預設），置中。
