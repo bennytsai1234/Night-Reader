@@ -467,8 +467,15 @@ Future<void> pumpApp(
   LaunchEntranceMotion? entrance;
   BookshelfProvider? shelf;
   var finished = false;
-  for (var i = 0; i < 1000 && !finished; i++) {
-    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+  // 書架準備好才換場。資料庫在另一個 isolate 時，機器忙就可能推完 1000 格還沒
+  // 等到回覆，之後改照真實時間等。
+  final entering = Stopwatch()..start();
+  bool mayStillFinish(int frames) =>
+      frames < 1000 ||
+      _databaseInIsolate && entering.elapsed < const Duration(seconds: 30);
+  for (var i = 0; !finished && mayStillFinish(i); i++) {
+    final step = i < 1000 ? Duration.zero : const Duration(milliseconds: 10);
+    await tester.runAsync(() => Future<void>.delayed(step));
     await tester.pump(const Duration(milliseconds: 16));
     if (entrance != null) continue;
     final pages = find.byType(BookshelfPage).evaluate();
@@ -478,9 +485,9 @@ Future<void> pumpApp(
     if (entrance == null) break;
     unawaited(entrance.finished.then((_) => finished = true));
   }
-  if (shelf == null) fail('開 App 推進 1000 格（16 秒）仍未出現書架');
+  if (shelf == null) fail('開 App 推進 1000 格以上仍未出現書架');
   if (entrance != null && !finished) {
-    fail('開 App 的進場推進 1000 格（16 秒）仍沒播完');
+    fail('開 App 的進場推進 1000 格以上仍沒播完');
   }
   if (!_databaseInIsolate || !waitForBackgroundWork) {
     await settle(tester, const Duration(milliseconds: 500));
